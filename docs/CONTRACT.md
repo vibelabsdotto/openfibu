@@ -1,0 +1,202 @@
+# VibeAccounting — Kontrakt v1
+
+Verbindlich für `apps/api`, `apps/web`, `apps/cli`. Abweichungen nur nach Absprache (dann dieses Dokument aktualisieren).
+
+Stack (Next.js + NestJS + **Postgres** + Better Auth + Agent-CLI).
+**Diffs zum Original:** kein Einzelbenutzer-Modus ohne Login (immer Auth, internet-facing) — dafür Better Auth statt scrypt/sessions; **keine SQL-Konsole** (Sicherheitsrisiko, entfällt ersatzlos); **kein lokales Backup nach /backup** (Postgres-Dumps via Coolify statt 7-Zip) — dafür DB-Export als SQL-INSERT-Dump; Rebrand auf VibeAccounting.
+
+## 1. Begriffe & Geld
+
+- **Geld**: alle Beträge als BIGINT Minor Units, SCALE=4 (1 Unit = 0,0001 EUR), ROUND_HALF_UP. API nimmt Euro-Dezimale als String oder Number entgegen (`"19.99"`, `19.99`, deutsches `"1.234,56"` wird akzeptiert), speichert BIGINT. Responses enthalten **beide** Formen: `amount` (Minor Units, Integer) + `amount_eur` (String mit 2 Dezimalen). Steuerberechnung Brutto→MwSt-Anteil in Minor Units.
+- **Booking**: Buchungstransaktion, Typ `bank` (echte Bankbewegung) oder `entry` (Buchungssatz). Splits via `parent_booking_id`. Bank↔Entry auto-verknüpft (Matching wie Original `link_bank_to_entries`: Betrag + Datum + IBAN-Nähe).
+- **Invoice**: Rechnung ODER Angebot (`document_type`: `invoice|quote`). Snapshot-Prinzip: Verkäufer-/Käuferdaten als Kopie auf der Rechnung.
+- **Tenant-Modell v1: Single-Workspace.** Jede authentifizierte Identität (Session ODER Token) hat volles CRUD auf alle Daten. Kein Row-Ownership, kein Sharing.
+- **API-Token**: Personal Access Token für CLI/Agents, Format `va_<48 hex>` (Prefix `va_`).
+
+## 2. Storage — Postgres (drizzle + pg)
+
+`DATABASE_URL` (lokal z. B. `postgres://vibe:vibe@localhost:5432/vibeaccounting`, Prod via Coolify-Postgres). Migrationen via drizzle-kit, committed unter `apps/api/drizzle/`.
+
+### Tabellen `user`, `session`, `account`, `verification` (Better Auth)
+
+Von Better Auth verwaltet (Drizzle-Adapter). Nicht manuell verändern.
+
+### Tabelle `chart_of_accounts` (SKR)
+
+| Spalte | Typ | Constraints |
+| --- | --- | --- |
+| `id` | UUID | PK (App-Layer `randomUUID`) |
+| `framework` | TEXT | NOT NULL (`03|04|07|14|49|51|70`, sonst 400) |
+| `number` | TEXT | NOT NULL (Kontonummer) |
+| `name` | TEXT | NOT NULL |
+| `is_default` | BOOLEAN | NOT NULL DEFAULT false (Standard = nach Entfernen des Hakens editier-/löschbar) |
+| `show_in_menu` | BOOLEAN | NOT NULL DEFAULT true |
+| `created_at`/`updated_at` | TIMESTAMPTZ | NOT NULL DEFAULT now() |
+
+UNIQUE(`framework`,`number`). Referenz-Schutz: Löschen bei Verwendung in Bookings → 409. Seed bei leerer Tabelle: Standard-SKR04 aus `apps/api/src/seed/`.
+
+### Tabelle `bank_accounts`
+
+`id` PK (UUID), `name` TEXT NOT NULL, `holder`/`iban`/`bic`/`bank_name` TEXT DEFAULT `''`, `skr_account` TEXT DEFAULT `''` (Doppik-Erkennung), `is_cash` BOOLEAN DEFAULT false. Kasse wird beim Boot angelegt (`name='Kasse'`, `is_cash=true`), nicht löschbar (409).
+
+### Tabelle `contacts` (+ 3NF)
+
+- `contacts`: `id` PK, `entity_type` (`company|person`), `display_name` NOT NULL, `abbreviation` TEXT DEFAULT `''`, `email`/`phone`/`website`/`notes` DEFAULT `''`, timestamps.
+- `contact_addresses` (1:n): `id`, `contact_id` FK CASCADE, `kind` (`billing|shipping|other`), `street`, `zip`, `city`, `country` DEFAULT `'DE'`.
+- `company_details` (1:1): `contact_id` PK/FK CASCADE, `legal_name`, `tax_id` (USt-IdNr.), `tax_number` (Steuernummer), `commercial_register`, `managing_director`, `logo_path`.
+- `person_details` (1:1): `contact_id` PK/FK CASCADE, `first_name`, `last_name`, `birth_date` (ISO), `position`.
+- `contact_type_links` (n:m): (`contact_id` CASCADE, `type` ENUM `customer|supplier|own|insurance|other`) PK-both.
+- `person_roles` (n:m): (`contact_id` CASCADE, `role` TEXT) — Rollen frei.
+- Eigene Firma: Kontakt mit Typ `own` (für Rechnungs-Snapshot-Auswahl, Multi-Company).
+
+### Tabelle `categories`
+
+`id` PK, `name` NOT NULL, `parent_id` NULL → self FK SET NULL (Hierarchie), `kind` (`private|business`) DEFAULT `'business'`.
+
+### Tabelle `articles`
+
+`id` PK, `name` NOT NULL, `unit` DEFAULT `'Stk'`, `net_price` BIGINT NOT NULL DEFAULT 0 (Minor Units), `net_price_eur` Response-Only, `tax_rate` NUMERIC(5,2) DEFAULT 19, `active` BOOLEAN DEFAULT true.
+
+### Tabelle `number_ranges`
+
+`id` PK, `kind` (`invoice|receipt`) NOT NULL, `prefix` TEXT DEFAULT `''` (z. B. `R`), `letter` TEXT DEFAULT `''`, `current` INTEGER DEFAULT 0, `year` INTEGER (Jahreswechsel-Support). Format: `YY[Buchstabe][Präfix]###` (z. B. `26R001`). `next_number(kind)` vergibt atomar (Transaktion + Row-Lock) und verbraucht die Nummer erst beim Speichern.
+
+### Tabelle `documents` (Belege)
+
+`id` PK, `number` TEXT NOT NULL (aus Nummernkreis `receipt`, manuell übersteuerbar), `date` DATE NOT NULL, `filename`/`path` TEXT (Upload nach `/data/uploads`, Serve via API mit Auth), `info` TEXT DEFAULT `''`, timestamps.
+
+### Tabelle `bookings`
+
+`id` PK, `type` (`bank|entry`) NOT NULL, `parent_booking_id` NULL → self FK CASCADE (Splits: Kinder je Bankbewegung; Umbuchungen wie Privatanteil zählen als nicht-bankwirksam), `booking_date` DATE NOT NULL, `tax_date` DATE NULL (default = booking_date), `coa_id` NULL → chart_of_accounts, `counter_coa_id` NULL, `tax_rate` NUMERIC(5,2) DEFAULT 0, `tax_amount` BIGINT DEFAULT 0, `amount` BIGINT NOT NULL (Minor Units, Vorzeichen wie Original), `currency` (`EUR|USD|GBP|CHF`) DEFAULT `'EUR'`, `contact_id` NULL → contacts SET NULL, `category_id` NULL → categories SET NULL, `document_number` TEXT DEFAULT `''`, `foreign_iban` TEXT DEFAULT `''`, `notes` TEXT DEFAULT `''`, timestamps. Index (`booking_date`), (`coa_id`), (`parent_booking_id`).
+
+- Merged Display: Bankbuchungen liefern verknüpfte Entry-Daten mit (SKR-Konto, Steuersatz, Belegnr.).
+- Status derived: `linked|open` (bank), `ok` (entry / Split-Kopf mit vollständig gebuchten Kindern).
+- Doppik-Filter: reine Gegenbuchungen auf Bankkonten (SKR = `bank_accounts.skr_account`) werden in Listen standardmäßig ausgeblendet (`?include_counter=true` zeigt sie).
+- `GET /v1/bookings/suggest?bank_id=` — Vorschlag aus Historie desselben Empfängers (SKR + Steuer der letzten passenden Buchung, nächste Belegnr.; Split-Vorlage → gesamte Aufteilung als Vorschlag, nichts gespeichert).
+
+### Tabelle `booking_documents` (n:m)
+
+(`booking_id` CASCADE, `document_id` CASCADE) PK-both (UNIQUE verhindert Doppel-Verknüpfung).
+
+### Tabellen `invoices` + `invoice_items`
+
+- `invoices`: `id` PK, `document_type` (`invoice|quote`) DEFAULT `'invoice'`, `number` TEXT UNIQUE NOT NULL (aus Nummernkreis), `status` (`draft|final|sent|paid|partial|overdue|cancelled` für invoices; quotes: `draft|sent|accepted|declined|expired`) DEFAULT `'draft'`, `seller_snapshot` JSONB NOT NULL (eigene Firma als Kopie + Logo), `buyer_snapshot` JSONB NOT NULL (Kontakt als Kopie), `contact_id` NULL → contacts SET NULL (Referenz, Snapshots bleiben), `source_quote_id` NULL → self (Angebot→Rechnung-Umwandlung), `issue_date`/`due_date`/`valid_until` (quotes) DATE, `notes` TEXT DEFAULT `''`, Summen DENORMALISIERT + recompute: `net_total`, `tax_total`, `gross_total` (BIGINT Minor Units), timestamps.
+- `invoice_items`: `id` PK, `invoice_id` FK CASCADE, `position` INTEGER, `article_id` NULL → articles SET NULL, `description` NOT NULL, `quantity` NUMERIC(12,4) DEFAULT 1, `unit` DEFAULT `'Stk'`, `net_price` BIGINT (Minor Units), `tax_rate` NUMERIC(5,2).
+- Status-Flow serverseitig erzwungen: `draft→final→sent→paid`, `sent→partial→paid`, jederzeit `→cancelled`; `final` friert Nummern/Snapshots ein. `sent` bucht Forderung (siehe §8 Offene Posten).
+- Zahlungen: `invoice_payments` (`id`, `invoice_id` CASCADE, `booking_id` NULL → bookings SET NULL, `amount` BIGINT, `paid_at` DATE). Teilzahlungen erlaubt; `paid` erst bei Vollzahlung.
+
+### Tabelle `reminders` (Mahnwesen)
+
+`id` PK, `invoice_id` FK CASCADE, `level` (1=Erinnerung, 2=Mahnung, 3=Inkasso), `sent_at` TIMESTAMPTZ, `notes`. Fälligkeitsvorschau: überfällige + in 7 Tagen fällige `sent`-Rechnungen.
+
+### Tabellen `asset_categories`, `assets`, `asset_depreciations`
+
+- `asset_categories`: 30 BMF-Kategorien aus Original-Seed, `id` PK, `name` NOT NULL, `useful_life_years` NUMERIC, `code` TEXT.
+- `assets`: `id` PK, `inventory_number` UNIQUE (`INV-YY-###`, atomar wie Nummernkreise), `name` NOT NULL, `category_id` → categories, `acquired_at` DATE, `cost` BIGINT (Minor Units), `method` (`linear|declining|gwg`; GWG nur ≤ 800 EUR netto, sonst 400), `useful_life_years` OVERRIDE NULL, `parent_id` NULL → self (Sub-Anlagen), `booking_id` NULL → bookings (AfA-Buchung), `notes`.
+- `asset_depreciations`: (`asset_id` CASCADE, `year`) PK, `amount` BIGINT, `book_value_start`/`book_value_end` BIGINT. `GET /v1/assets/:id/schedule` rechnet AfA-Plan live (linear anteilig, degressiv 25 %, GWG sofort) — gleiche Formeln wie Original.
+
+### Tabelle `work_times`
+
+`id` PK, `person_name` NOT NULL, `date` DATE NOT NULL, `kind` (`work|vacation|sick|holiday`), `start`/`end`/`break_minutes`, `location` TEXT DEFAULT `''`, `contact_id` NULL (Kunde), `notes`. Überlappungsprüfung pro Person/Tag (409 bei Overlap). PDF-Stundenzettel via `GET /v1/worktime/:id/pdf`.
+
+### Tabelle `trips` (Fahrtenbuch)
+
+`id` PK, `driver` NOT NULL, `date` DATE NOT NULL, `start_location`/`destination` NOT NULL, `odometer_start`/`odometer_end` INTEGER (km, end ≥ start sonst 400), `document_id` NULL → documents (Belegverknüpfung), `notes`. `GET /v1/trips/last?driver=` für km-Vorbelegung.
+
+### Tabelle `tax_keys` (BU-Schlüssel)
+
+`key` TEXT PK (WISO BU-Schlüssel), `tax_rate` NUMERIC(5,2), `description`. Seed aus Original.
+
+### Tabelle `api_tokens`
+
+`id` PK (UUID), `owner_email` NOT NULL, `name` NOT NULL, `token_hash` UNIQUE (SHA-256 hex), `prefix` (erste 12 Zeichen), `created_at`, `last_used_at` NULL.
+
+Migrationen via drizzle-kit, committed unter `apps/api/drizzle/`.
+
+**v1-Nicht-Ziele:** SQL-Konsole, lokale 7-Zip-Backups, Mehrbenutzer-Datenverzeichnisse (Single-Workspace), E-Mail-Templates pro Kunde (ein SMTP-Profil reicht).
+
+## 3. Auth
+
+Reihenfolge überall: 1. **Better-Auth-Session (Cookie)**, 2. **API-Token** `Authorization: Bearer va_…` (SHA-256 → Lookup, `last_used_at`-Update throttled 60 s).
+Better-Auth-Handler als Express-Middleware unter `/api/auth/*` (VOR dem Nest-Router, dort kein Guard). Login: Email + Password; Google optional via Env (beide gesetzt = aktiv). Kein E-Mail-Verify (persönliches Tool).
+Guard: globaler `APP_GUARD` + `@Public()` für `/health`. Fehler: `401 { error: 'unauthorized' }`.
+`BETTER_AUTH_SECRET` fehlt/Platzhalter → Boot-Fail.
+
+## 4. API (NestJS, Prefix `/v1`, Port lokal `3120`)
+
+Alle Responses JSON. Fehler flach `{ error: string }`. Codes: `unauthorized` 401, `not_found` 404, `bad_request` 400, `conflict` 409, `unprocessable` 422 (`{ error, unknown_fields, valid_fields }`), `payload_too_large` 413, `rate_limited` 429, `internal_error` 500.
+Body-Limit 3 MB. ValidationPipe (whitelist + forbidNonWhitelisted). POST→201, PUT/PATCH→200, DELETE→200 `{ ok: true }`.
+List-Query: `?page&limit(≤100)&sort&order&search&filters` (`filters` = JSON `[{field,op,value}]`, ops `contains|is|is_not|is_empty|is_not_empty|gt|lt`, Feldnamen gegen Informations-Schema-Allowlist validiert).
+
+### Öffentlich
+
+| Method | Pfad | Verhalten |
+| --- | --- | --- |
+| GET | `/health` | `{ ok: true, db: true }`, DB-Check inkl. |
+| GET | `/api/auth/*` | Better Auth (kein Guard) |
+
+### Authentifiziert
+
+| Method | Pfad | Verhalten |
+| --- | --- | --- |
+| GET | `/v1/stats` | `{ bookings, openBookings, invoicesOpen, revenueYtd_eur, ... }` Dashboard-Kennzahlen |
+| GET/POST | `/v1/bookings` | Liste (merged, Doppik-Filter default an; `?type=&from=&to=&coa=&contact=&currency=&min=&max=&include_counter=`) / `{type!, booking_date!, amount_eur!, ...}` → 201 |
+| GET/PUT/DELETE | `/v1/bookings/:id` | inkl. `entries` (Splits), `documents`; PUT partiell; DELETE kaskadiert Kinder |
+| POST | `/v1/bookings/:id/entries` | Split-Kind anlegen (erbt Bank-Datum/Betrag-Kontext) |
+| GET | `/v1/bookings/suggest` | `?bank_id=` Kontierungsvorschlag aus Historie (nichts gespeichert) |
+| POST/DELETE | `/v1/bookings/:id/documents` | Beleg verknüpfen `{document_id}` / Verknüpfung lösen |
+| GET/POST | `/v1/documents` | Belege-Liste / Upload (multipart, → 201 mit `number` aus Nummernkreis) |
+| GET/PUT/DELETE | `/v1/documents/:id` | Datei-Download mit Auth; Meta-Update; DELETE löst Links |
+| GET/POST | `/v1/bank-accounts` | Liste / anlegen → 201 |
+| PUT/DELETE | `/v1/bank-accounts/:id` | Kasse nicht löschbar (409) |
+| GET/POST | `/v1/skr` | `?framework=` / `{framework!, number!, name!}` → 201 (409 Dup) |
+| PUT/DELETE | `/v1/skr/:id` | Standard-Flag Logik; 409 bei Verwendung |
+| GET/POST | `/v1/contacts` | `?type=&search=` (+Adressen/Details/Links eingebettet) / `{entity_type!, display_name!, ...}` → 201 |
+| GET/PUT/DELETE | `/v1/contacts/:id` | volles 3NF-Objekt; Adressen als Nested-Write |
+| GET/POST | `/v1/categories` | Baum (`children` nested) / `{name!, parent_id?, kind?}` → 201 |
+| GET/POST | `/v1/articles` | `?active=` / `{name!, net_price_eur!, ...}` → 201 |
+| PUT/DELETE | `/v1/articles/:id` | |
+| GET/POST | `/v1/number-ranges` | Liste / `{kind!, prefix?, letter?}` → 201 |
+| GET | `/v1/number-ranges/next` | `?kind=` Peek (verbraucht NICHT) |
+| GET/POST | `/v1/invoices` | `?status=&type=&overdue=` (+Summen, Buyer-Name) / `{contact_id!, items[]!, ...}` → 201 (Nummer aus Kreis) |
+| GET/PUT/DELETE | `/v1/invoices/:id` | inkl. `items`, `payments`, `reminders`; Status-Flow enforced |
+| POST | `/v1/invoices/:id/finalize` | Entwurf → final (friert ein) |
+| POST | `/v1/invoices/:id/payments` | `{amount_eur!, booking_id?, paid_at?}` Teilzahlung; Vollzahlung → `paid` + erzeugt Zahlung+Umbuchung-Entries |
+| GET | `/v1/invoices/:id/pdf` | A4-PDF (Logo aus Seller-Snapshot, Umlaute, 3-spaltiger Footer) |
+| GET | `/v1/invoices/:id/xrechnung` | EN-16931-XML |
+| POST | `/v1/invoices/:id/send` | `{to?}` SMTP-Versand mit PDF-Anhang |
+| POST | `/v1/invoices/:id/convert` | Quote → Invoice (setzt `source_quote_id`) |
+| GET | `/v1/open-items` | Offene Posten (`sent|partial`, mit Restbetrag) |
+| GET/POST | `/v1/reminders` | `?due_within_days=7` Fälligkeitsvorschau / `{invoice_id!, level!, ...}` → 201 |
+| GET/POST | `/v1/assets` | `?method=` / `{name!, category_id!, acquired_at!, cost_eur!, method!}` → 201 (INV-Nr. auto) |
+| GET/PUT/DELETE | `/v1/assets/:id` | inkl. `schedule` (AfA-Plan live) |
+| GET | `/v1/asset-categories` | BMF-Seed-Liste |
+| GET/POST | `/v1/worktime` | `?person=&from=&to=&kind=` / `{person_name!, date!, kind!, ...}` → 201 (Overlap→409) |
+| GET | `/v1/worktime/:id/pdf` | Stundenzettel-PDF |
+| GET/POST | `/v1/trips` | `?driver=&from=&to=` / `{driver!, date!, start_location!, destination!, odometer_start!, odometer_end!}` → 201 |
+| GET | `/v1/trips/last` | `?driver=` letzte Fahrt (km-Vorbelegung) |
+| GET | `/v1/dashboard` | Finanz-Statistiken, Monatsverlauf, Jahresübersicht (`?year=&account_id=`) |
+| GET | `/v1/euer` | EÜR-Blöcke (`?year=`): Betriebseinnahmen, Betriebsausgaben, Sonstige + virtuelle 3806/1401/1406 |
+| POST | `/v1/import/wiso` | WISO-Upload (Original + Tabellen-Export, Auto-Format-Erkennung, BU→Steuer, Preview VOR Commit: `{preview[], errors[]}`, `?commit=true` schreibt + auto-verknüpft) |
+| GET | `/v1/export/datev` | `?from=&to=` DATEV-CSV (nur Entries; Split-Balance-Check: bankwirksame Splits ≠ Bankbetrag → 400 mit Datum/Betrag/Rest; Umbuchungen zählen nicht; ungebuchte Bankbewegungen blockieren nicht) |
+| GET | `/v1/export/db` | SQL-INSERT-Dump (Download) |
+| POST/GET/DELETE | `/v1/tokens` | `{name!}→201 { id, token, prefix }` (einmalig) / Liste camelCase ohne Hash / `:id` → `{ ok: true }` |
+
+
+## 5. Web (Next.js 16, App Router, Port lokal `3020`)
+
+- Routes: `/` (Dashboard + EÜR), `/bookings` (Bank+Entry merged, Filter, Suggest-Button 🪄, Split-Editor), `/documents` (Belege), `/invoices` + `/invoices/:id` (Positionen, PDF/XRechnung/Send-Buttons, Zahlungen, Status-Flow), `/quotes` + `/quotes/:id`, `/reminders` (Ampel-Farbcodierung, Fälligkeitsvorschau), `/assets` + `/assets/:id` (AfA-Live-Vorschau, Schedule), `/worktime`, `/trips`, `/contacts`, `/masterdata` (SKR, Bankkonten, Artikel, Nummernkreise, Kategorien), `/import` (WISO-Preview→Commit), `/export` (DATEV, DB-Dump), `/settings/tokens` (API-Keys), `/sign-in`, `/sign-up`.
+- Shell: Sidebar (vibe-crm/vibevision-Pattern) + sticky Header + mobile Bottom-Nav. Sidebar-Badges: offene Bankbuchungen, überfällige Rechnungen.
+- Tabellen: Sekundärspalten `hidden sm/md/lg:table-cell` + Card-Grid-Fallback + `overflow-x-auto`. Beträge immer mit 2 Dezimalen + EUR.
+- AfA-Rechner + EÜR als Client-Komponenten mit Live-Recalc (Debounce), Server als Source of Truth.
+- Theme: Tailwind v4, Dark-Mode via Klasse + `@custom-variant dark`, VibeLabs-Brand (wie vibe-crm: `--coral #FF7A5C, --teal #2CCABB, --amber #EFBB63, --danger #F1646B, --bg #0B0C0E, --surface-2 #1C1D21, --border #232529, --text #F2F2F2`), Fonts Inter + Space Grotesk + JetBrains Mono, Buttons `min-h-11`.
+- API-Client: `apiFetch` (Bearer + Cookie-Passthrough serverseitig), `NEXT_PUBLIC_API_URL` (Build-Arg), `NEXT_PUBLIC_WEB_URL`.
+- `export const dynamic = "force-dynamic"` auf allen Seiten mit Session-Zugriff.
+
+## 6. CLI (`apps/cli`, plain ESM, `bin/vibe-accounting.js`)
+
+- Instance-Precedence: `--instance > ACCOUNTING_INSTANCE > ./.accounting/accounting.json > ~/.config/vibe-accounting/config.json`.
+- Keys: `./.accounting/instances.json | ~/.config/vibe-accounting/instances.json`, `Record<host, { apiKey, email?, savedAt? }>`, mkdir 0o700 / file 0o600, Anzeige nur redacted.
+- Auth: `auth login --instance <url> --token <va_…>` (Key aus Web `/settings/tokens`; verify via `GET /health` + `GET /v1/stats`) — KEIN Password-Flow. `auth whoami`, `auth logout`, `health` (ohne Key).
+- Befehle: `bookings [--type] [--from] [--to] [--coa] [--contact] [--currency] [--limit]`, `booking show|add|update|rm`, `booking link-doc|--unlink`, `booking suggest --bank-id`, `documents`, `document add|update|rm` (Upload via Datei-Pfad), `accounts`, `account add|update|rm`, `skr [--framework]`, `skr add|update|rm`, `contacts [--type] [--search]`, `contact show|add|update|rm`, `categories`, `category add|rm`, `articles`, `article add|update|rm`, `invoices [--status]`, `invoice show|add|update|finalize|rm|send`, `invoice payment add`, `invoice pdf|xml <id> --out <file>`, `quotes`, `quote add|convert|rm`, `reminders`, `reminder add`, `assets`, `asset add|update|rm|schedule`, `worktime [--person] [--from] [--to]`, `worktime add|rm`, `trips [--driver]`, `trip add|rm`, `dashboard`, `euer [--year]`, `open-items`, `import wiso <file> [--commit]`, `export datev --from --to --out <file>`, `export db --out <file>`, `tokens create|ls|revoke`.
+- `--json` → rohes Objekt, sonst humane Tabelle/Einzeiler. Beträge als EUR-Strings ein-/ausgeben (`--amount 19.99`). Fehler: `✗`-Prefix, exit 1.
