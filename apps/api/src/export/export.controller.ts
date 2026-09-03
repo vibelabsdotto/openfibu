@@ -14,8 +14,14 @@ export class ExportController {
    * ungebuchte Bankzeilen blockieren nicht).
    */
   @Get('datev')
-  async datev(@Query() query: ExportDatevQueryDto, @Res() res: Response): Promise<void> {
-    const { filename, bytes } = await this.exportService.exportDatev(query.from, query.to);
+  async datev(
+    @Query() query: ExportDatevQueryDto,
+    @Res() res: Response,
+  ): Promise<void> {
+    const { filename, bytes } = await this.exportService.exportDatev(
+      query.from,
+      query.to,
+    );
     res.set({
       'Content-Type': 'text/csv; charset=windows-1252',
       'Content-Disposition': `attachment; filename="${filename}"`,
