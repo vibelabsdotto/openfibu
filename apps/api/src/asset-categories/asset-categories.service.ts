@@ -10,17 +10,8 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { assetCategories } from '../db/assets_time';
+import { DatabaseService } from '../database/database.service';
 
-// DatabaseService existiert im Integrator-Slice; nie statisch importieren
-// (Lane-Regel), sondern per Token/Name injizieren.
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const DB_TOKEN: unknown = (() => {
-  try {
-    return require('../database/database.service').DatabaseService;
-  } catch {
-    return 'DatabaseService';
-  }
-})();
 
 export interface AssetCategoryDto {
   id: string;
@@ -59,15 +50,10 @@ function resolveSeedFile(): string | null {
 
 @Injectable()
 export class AssetCategoriesService implements OnModuleInit {
-  constructor(
-    @Optional() @Inject(DB_TOKEN as never) private readonly database?: {
-      db: unknown;
-    },
-  ) {}
+  constructor(private readonly database: DatabaseService) {}
 
   private get db(): any {
-    const d = this.database as any;
-    return d?.db ?? d;
+    return (this.database as any)?.db ?? this.database;
   }
 
   async onModuleInit(): Promise<void> {

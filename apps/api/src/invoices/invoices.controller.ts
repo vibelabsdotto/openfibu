@@ -12,7 +12,7 @@ import {
   Res,
 } from '@nestjs/common';
 import type { Response } from 'express';
-import type {
+import {
   CreateInvoiceDto,
   PaymentDto,
   SendInvoiceDto,

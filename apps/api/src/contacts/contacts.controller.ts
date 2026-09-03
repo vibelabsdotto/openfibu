@@ -10,7 +10,7 @@ import {
   Query,
 } from '@nestjs/common';
 import { ContactsService } from './contacts.service';
-import type { CreateContactDto, UpdateContactDto } from './dto';
+import { CreateContactDto, UpdateContactDto } from './dto';
 
 @Controller('v1/contacts')
 export class ContactsController {

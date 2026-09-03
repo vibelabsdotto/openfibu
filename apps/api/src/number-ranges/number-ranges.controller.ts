@@ -9,7 +9,7 @@ import {
   Put,
   Query,
 } from '@nestjs/common';
-import type { CreateNumberRangeDto, UpdateNumberRangeDto } from './dto';
+import { CreateNumberRangeDto, UpdateNumberRangeDto } from './dto';
 import { NumberRangesService } from './number-ranges.service';
 
 @Controller('v1/number-ranges')

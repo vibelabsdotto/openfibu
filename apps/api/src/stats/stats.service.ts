@@ -1,15 +1,8 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { toEur } from '../money';
+import { DatabaseService } from '../database/database.service';
 
-const DB_TOKEN: unknown = (() => {
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    return require('../database/database.service').DatabaseService;
-  } catch {
-    return 'DatabaseService';
-  }
-})();
 
 export interface StatsShape {
   bookings: number;
@@ -31,13 +24,10 @@ const num = (v: unknown): number => {
  */
 @Injectable()
 export class StatsService {
-  constructor(
-    @Optional() @Inject(DB_TOKEN as never) private readonly database?: { db: any },
-  ) {}
+  constructor(private readonly database: DatabaseService) {}
 
   private get db(): any {
-    const d = this.database as any;
-    return d?.db ?? d;
+    return (this.database as any)?.db ?? this.database;
   }
 
   async stats(): Promise<StatsShape> {

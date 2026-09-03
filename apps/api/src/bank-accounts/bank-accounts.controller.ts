@@ -9,7 +9,7 @@ import {
   Put,
 } from '@nestjs/common';
 import { BankAccountsService } from './bank-accounts.service';
-import type {
+import {
   CreateBankAccountDto,
   UpdateBankAccountDto,
 } from './dto';

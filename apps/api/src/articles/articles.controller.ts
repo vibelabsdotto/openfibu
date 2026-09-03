@@ -10,7 +10,7 @@ import {
   Query,
 } from '@nestjs/common';
 import { ArticlesService } from './articles.service';
-import type { CreateArticleDto, UpdateArticleDto } from './dto';
+import { CreateArticleDto, UpdateArticleDto } from './dto';
 
 @Controller('v1/articles')
 export class ArticlesController {

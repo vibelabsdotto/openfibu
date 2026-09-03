@@ -18,7 +18,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { DocumentsService } from './documents.service';
-import type { CreateDocumentDto, UpdateDocumentDto } from './dto';
+import { CreateDocumentDto, UpdateDocumentDto } from './dto';
 
 /** Upload-Ziel (Prod: Persistent Storage, CONTRACT §7). */
 export const UPLOAD_DIR = process.env.UPLOAD_DIR ?? '/data/uploads';

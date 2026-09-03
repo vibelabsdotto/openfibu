@@ -9,7 +9,7 @@ import {
   Put,
   Query,
 } from '@nestjs/common';
-import type { CreateSkrDto, UpdateSkrDto } from './dto';
+import { CreateSkrDto, UpdateSkrDto } from './dto';
 import { SkrService } from './skr.service';
 
 @Controller('v1/skr')

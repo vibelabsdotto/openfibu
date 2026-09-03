@@ -10,17 +10,8 @@ import { randomUUID } from 'node:crypto';
 import { assetCategories, assets } from '../db/assets_time';
 import { toEur, toMinor } from '../money';
 import { computeSchedule, type ScheduleRow } from './depreciation';
+import { DatabaseService } from '../database/database.service';
 
-// DatabaseService existiert im Integrator-Slice; nie statisch importieren
-// (Lane-Regel), sondern per Token/Name injizieren.
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const DB_TOKEN: unknown = (() => {
-  try {
-    return require('../database/database.service').DatabaseService;
-  } catch {
-    return 'DatabaseService';
-  }
-})();
 
 const METHODS = new Set(['linear', 'declining', 'gwg']);
 const UUID_RE =
@@ -173,15 +164,10 @@ function extractMax(res: unknown): number {
 
 @Injectable()
 export class AssetsService {
-  constructor(
-    @Optional() @Inject(DB_TOKEN as never) private readonly database?: {
-      db: unknown;
-    },
-  ) {}
+  constructor(private readonly database: DatabaseService) {}
 
   private get db(): any {
-    const d = this.database as any;
-    return d?.db ?? d;
+    return (this.database as any)?.db ?? this.database;
   }
 
   private async findById(id: string): Promise<Record<string, any> | null> {

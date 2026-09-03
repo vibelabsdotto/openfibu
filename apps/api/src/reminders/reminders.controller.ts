@@ -9,7 +9,7 @@ import {
   Put,
   Query,
 } from '@nestjs/common';
-import type { CreateReminderDto, UpdateReminderDto } from './dto';
+import { CreateReminderDto, UpdateReminderDto } from './dto';
 import { RemindersService } from './reminders.service';
 
 @Controller('v1/reminders')

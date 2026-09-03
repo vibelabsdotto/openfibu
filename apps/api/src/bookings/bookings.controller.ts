@@ -11,7 +11,7 @@ import {
   Query,
 } from '@nestjs/common';
 import { BookingsService } from './bookings.service';
-import type {
+import {
   CreateBookingDto,
   CreateBookingEntryDto,
   LinkDocumentDto,

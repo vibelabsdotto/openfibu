@@ -9,7 +9,7 @@ import {
   Put,
   Query,
 } from '@nestjs/common';
-import type {
+import {
   CreateInvoiceDto,
   UpdateInvoiceDto,
 } from '../invoices/dto';
