@@ -1,0 +1,260 @@
+import {
+  Logger,
+  OnModuleDestroy,
+  OnModuleInit,
+} from '@nestjs/common';
+import { count } from 'drizzle-orm';
+import { drizzle, NodePgDatabase } from 'drizzle-orm/node-postgres';
+import { sql } from 'drizzle-orm';
+import { existsSync, readFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { readdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { Pool } from 'pg';
+import {
+  assetCategories,
+  bankAccounts,
+  chartOfAccounts,
+  databaseSchema,
+  taxKeys,
+} from './schema';
+
+/**
+ * Postgres via `pg` Pool + drizzle (CONTRACT §2).
+ *
+ * NOTE (nestjs-api-conventions pitfall 2): intentionally NOT @Injectable —
+ * the constructor has a default param, which Nest cannot inject. The
+ * DatabaseModule registers this class via factory provider
+ * (`useFactory: () => new DatabaseService()`); lifecycle hooks still fire.
+ *
+ * `DATABASE_URL` (e.g. `postgres://postgres:***@localhost:5433/vibeaccounting`).
+ * On boot: applies committed `apps/api/drizzle/*.sql` migrations (tracked in
+ * `__vibeaccounting_migrations`), then seeds empty tables from
+ * `src/seed/*.json` (SKR04, BMF asset categories, WISO tax keys) and ensures
+ * the `Kasse` cash account exists. Missing `DATABASE_URL` fails fast.
+ */
+export class DatabaseService implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(DatabaseService.name);
+  readonly pool: Pool;
+  readonly db: NodePgDatabase<typeof databaseSchema>;
+  isReady = false;
+
+  constructor(readonly databaseUrl = process.env.DATABASE_URL ?? '') {
+    if (!databaseUrl) {
+      throw new Error(
+        'DATABASE_URL must be set (e.g. postgres://postgres:***@localhost:5433/vibeaccounting) — see apps/api/.env.example',
+      );
+    }
+    this.pool = new Pool({ connectionString: databaseUrl });
+    this.pool.on('error', (error) => {
+      this.logger.error(`pg pool error: ${stringifyError(error)}`);
+    });
+    this.db = drizzle(this.pool, { schema: databaseSchema });
+  }
+
+  async onModuleInit(): Promise<void> {
+    await this.runMigrations();
+    await this.seedIfEmpty();
+    this.isReady = true;
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    await this.pool.end().catch(() => undefined);
+  }
+
+  /** Liveness probe for `GET /health` — throws when the DB is unreachable. */
+  async check(): Promise<boolean> {
+    await this.db.execute(sql`select 1`);
+    return true;
+  }
+
+  // -- migrations ---------------------------------------------------------
+
+  /** Resolves `apps/api/drizzle/` across tsx/jest/dist/docker layouts. */
+  resolveMigrationDirectory(): string {
+    const candidates = [
+      join(__dirname, '..', '..', 'drizzle'), // tsx: src/database → apps/api/drizzle
+      join(__dirname, '..', '..', '..', 'drizzle'), // dist: dist/src/database → apps/api/drizzle
+      join(process.cwd(), 'drizzle'), // cwd = apps/api (jest/tsx/node dist)
+      join(process.cwd(), 'apps/api/drizzle'), // cwd = repo root (docker WORKDIR /app)
+    ];
+    const found = candidates.find((dir) => existsSync(dir));
+    if (!found) {
+      throw new Error(
+        `drizzle migration directory not found (tried: ${candidates.join(', ')})`,
+      );
+    }
+    return found;
+  }
+
+  private async runMigrations(): Promise<void> {
+    const dir = this.resolveMigrationDirectory();
+    const entries = await readdir(dir);
+    const files = entries.filter((f) => /^\d+.*\.sql$/.test(f)).sort();
+    const client = await this.pool.connect();
+    try {
+      await client.query(`
+        CREATE TABLE IF NOT EXISTS __vibeaccounting_migrations (
+          name TEXT PRIMARY KEY,
+          applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        )
+      `);
+      for (const file of files) {
+        const applied = await client.query(
+          'select 1 from __vibeaccounting_migrations where name = $1',
+          [file],
+        );
+        if (applied.rowCount !== 0) continue;
+        await client.query('BEGIN');
+        try {
+          await client.query(readFileSync(join(dir, file), 'utf8'));
+          await client.query(
+            'insert into __vibeaccounting_migrations (name) values ($1)',
+            [file],
+          );
+          await client.query('COMMIT');
+        } catch (error) {
+          await client.query('ROLLBACK');
+          throw error;
+        }
+        this.logger.log(`applied migration ${file}`);
+      }
+    } finally {
+      client.release();
+    }
+  }
+
+  // -- seeds ---------------------------------------------------------------
+
+  /** Resolves `apps/api/src/seed/` (or `dist/seed/` via nest assets). */
+  private resolveSeedDirectory(): string {
+    const candidates = [
+      join(__dirname, '..', 'seed'), // tsx: src/database → src/seed
+      join(__dirname, '..', '..', 'seed'), // dist: dist/src/database → dist/seed
+      join(process.cwd(), 'src/seed'), // cwd = apps/api
+      join(process.cwd(), 'apps/api/src/seed'), // cwd = repo root
+    ];
+    const found = candidates.find((dir) => existsSync(dir));
+    if (!found) {
+      throw new Error(
+        `seed directory not found (tried: ${candidates.join(', ')})`,
+      );
+    }
+    return found;
+  }
+
+  private async tableIsEmpty(
+    table:
+      | typeof chartOfAccounts
+      | typeof bankAccounts
+      | typeof assetCategories
+      | typeof taxKeys,
+  ): Promise<boolean> {
+    const rows = await this.db.select({ n: count() }).from(table);
+    return Number(rows[0]?.n ?? 0) === 0;
+  }
+
+  private async seedIfEmpty(): Promise<void> {
+    const seedDir = this.resolveSeedDirectory();
+    const readSeed = <T>(file: string): T =>
+      JSON.parse(readFileSync(join(seedDir, file), 'utf8')) as T;
+
+    // Standard-SKR04 (CONTRACT §2 chart_of_accounts).
+    if (await this.tableIsEmpty(chartOfAccounts)) {
+      const seed = readSeed<{
+        framework: number | string;
+        accounts: Array<{
+          account_number: number | string;
+          name: string;
+          is_standard?: boolean;
+        }>;
+      }>('chart_of_accounts_skr04.json');
+      const framework = String(seed.framework).padStart(2, '0');
+      const now = new Date();
+      await this.db.insert(chartOfAccounts).values(
+        seed.accounts.map((a) => ({
+          id: randomUUID(),
+          framework,
+          number: String(a.account_number),
+          name: a.name,
+          isDefault: a.is_standard ?? false,
+          showInMenu: true,
+          createdAt: now,
+          updatedAt: now,
+        })),
+      );
+      this.logger.log(`seeded chart_of_accounts (${seed.accounts.length})`);
+    }
+
+    // Kasse cash account (CONTRACT §2 bank_accounts; not deletable → 409 is
+    // enforced by the bank-accounts slice, here we only ensure existence).
+    if (await this.tableIsEmpty(bankAccounts)) {
+      await this.db.insert(bankAccounts).values({
+        id: randomUUID(),
+        name: 'Kasse',
+        holder: '',
+        iban: '',
+        bic: '',
+        bankName: '',
+        skrAccount: '',
+        isCash: true,
+      });
+      this.logger.log('seeded bank_accounts (Kasse)');
+    }
+
+    // BMF asset categories (CONTRACT §2 asset_categories; shape follows
+    // src/db/assets_time.ts — `coa_id` from the seed JSON has no column
+    // in the assets/time slice and is dropped).
+    if (await this.tableIsEmpty(assetCategories)) {
+      const seed = readSeed<
+        Array<{
+          name: string;
+          useful_life_years: number | null;
+          code?: string | null;
+          depreciation_method?: string | null;
+          notes?: string | null;
+        }>
+      >('asset_categories.json');
+      await this.db.insert(assetCategories).values(
+        seed.map((c) => ({
+          id: randomUUID(),
+          code: c.code ?? '',
+          name: c.name,
+          usefulLifeYears:
+            c.useful_life_years === null || c.useful_life_years === undefined
+              ? null
+              : String(c.useful_life_years),
+          depreciationMethod: c.depreciation_method ?? 'both',
+          notes: c.notes ?? '',
+        })),
+      );
+      this.logger.log(`seeded asset_categories (${seed.length})`);
+    }
+
+    // WISO BU-Schlüssel (CONTRACT §2 tax_keys; shape follows
+    // src/db/assets_time.ts — `tax_type` from the seed JSON has no column
+    // there and is dropped; fractional rates stored as-is).
+    if (await this.tableIsEmpty(taxKeys)) {
+      const seed = readSeed<
+        Array<{
+          code: string;
+          description: string;
+          tax_rate: number | null;
+        }>
+      >('tax_keys.json');
+      await this.db.insert(taxKeys).values(
+        seed.map((t) => ({
+          key: String(t.code),
+          taxRate: t.tax_rate === null ? null : String(t.tax_rate),
+          description: t.description ?? '',
+        })),
+      );
+      this.logger.log(`seeded tax_keys (${seed.length})`);
+    }
+  }
+}
+
+function stringifyError(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  return String(error);
+}
