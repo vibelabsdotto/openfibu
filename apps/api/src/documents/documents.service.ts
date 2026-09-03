@@ -2,7 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { unlink } from 'node:fs/promises';
-import type { DatabaseService } from '../database/database.service';
+import { DatabaseService } from '../database/database.service';
 import type { CreateDocumentDto, UpdateDocumentDto } from './dto';
 
 /** Minimal structural view on DatabaseService.db (raw SQL via drizzle `sql`). */

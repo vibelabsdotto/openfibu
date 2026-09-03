@@ -5,7 +5,7 @@ import {
 } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
-import type { DatabaseService } from '../database/database.service';
+import { DatabaseService } from '../database/database.service';
 import { toEur, toMinor } from '../money';
 import type { CreateArticleDto, UpdateArticleDto } from './dto';
 

@@ -5,7 +5,7 @@ import {
 } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
-import type { DatabaseService } from '../database/database.service';
+import { DatabaseService } from '../database/database.service';
 import type { CreateNumberRangeDto, UpdateNumberRangeDto } from './dto';
 
 /** Minimal structural view on DatabaseService.db (raw SQL via drizzle `sql`). */
