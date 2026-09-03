@@ -1,0 +1,204 @@
+import {
+  IsDateString,
+  IsDefined,
+  IsIn,
+  IsOptional,
+  IsString,
+  IsUUID,
+} from 'class-validator';
+
+export const BOOKING_TYPES = ['bank', 'entry'] as const;
+export const BOOKING_CURRENCIES = ['EUR', 'USD', 'GBP', 'CHF'] as const;
+
+/**
+ * Geld-Eingabe: `amount_eur` (Euro-Dezimal String/Number, deutsches
+ * Format ok) gewinnt vor `amount` (Minor Units, Integer).
+ * `@IsDefined()` statt Typ-Checks, damit beide Formen plus
+ * deutsche Dezimalstrings durchkommen (Service parst via money.ts).
+ */
+export class CreateBookingDto {
+  @IsIn([...BOOKING_TYPES])
+  type!: string;
+
+  @IsOptional()
+  @IsUUID()
+  parent_booking_id?: string | null;
+
+  @IsDateString()
+  booking_date!: string;
+
+  @IsOptional()
+  @IsDateString()
+  tax_date?: string | null;
+
+  @IsOptional()
+  @IsUUID()
+  coa_id?: string | null;
+
+  @IsOptional()
+  @IsUUID()
+  counter_coa_id?: string | null;
+
+  @IsOptional()
+  tax_rate?: string | number;
+
+  @IsOptional()
+  tax_amount_eur?: string | number;
+
+  @IsOptional()
+  tax_amount?: number;
+
+  @IsDefined()
+  amount_eur!: string | number;
+
+  @IsOptional()
+  amount?: number;
+
+  @IsOptional()
+  @IsIn([...BOOKING_CURRENCIES])
+  currency?: string;
+
+  @IsOptional()
+  @IsUUID()
+  contact_id?: string | null;
+
+  @IsOptional()
+  @IsUUID()
+  category_id?: string | null;
+
+  @IsOptional()
+  @IsString()
+  document_number?: string;
+
+  @IsOptional()
+  @IsString()
+  foreign_iban?: string;
+
+  @IsOptional()
+  @IsString()
+  notes?: string;
+}
+
+/** Split-Kind: erbt Datum vom Bank-Kopf, wenn keins mitkommt. */
+export class CreateBookingEntryDto {
+  @IsOptional()
+  @IsDateString()
+  booking_date?: string;
+
+  @IsOptional()
+  @IsDateString()
+  tax_date?: string | null;
+
+  @IsOptional()
+  @IsUUID()
+  coa_id?: string | null;
+
+  @IsOptional()
+  @IsUUID()
+  counter_coa_id?: string | null;
+
+  @IsOptional()
+  tax_rate?: string | number;
+
+  @IsOptional()
+  tax_amount_eur?: string | number;
+
+  @IsOptional()
+  tax_amount?: number;
+
+  @IsDefined()
+  amount_eur!: string | number;
+
+  @IsOptional()
+  amount?: number;
+
+  @IsOptional()
+  @IsIn([...BOOKING_CURRENCIES])
+  currency?: string;
+
+  @IsOptional()
+  @IsUUID()
+  contact_id?: string | null;
+
+  @IsOptional()
+  @IsUUID()
+  category_id?: string | null;
+
+  @IsOptional()
+  @IsString()
+  document_number?: string;
+
+  @IsOptional()
+  @IsString()
+  foreign_iban?: string;
+
+  @IsOptional()
+  @IsString()
+  notes?: string;
+}
+
+export class UpdateBookingDto {
+  @IsOptional()
+  @IsIn([...BOOKING_TYPES])
+  type?: string;
+
+  @IsOptional()
+  @IsDateString()
+  booking_date?: string;
+
+  @IsOptional()
+  @IsDateString()
+  tax_date?: string | null;
+
+  @IsOptional()
+  @IsUUID()
+  coa_id?: string | null;
+
+  @IsOptional()
+  @IsUUID()
+  counter_coa_id?: string | null;
+
+  @IsOptional()
+  tax_rate?: string | number;
+
+  @IsOptional()
+  tax_amount_eur?: string | number;
+
+  @IsOptional()
+  tax_amount?: number;
+
+  @IsOptional()
+  amount_eur?: string | number;
+
+  @IsOptional()
+  amount?: number;
+
+  @IsOptional()
+  @IsIn([...BOOKING_CURRENCIES])
+  currency?: string;
+
+  @IsOptional()
+  @IsUUID()
+  contact_id?: string | null;
+
+  @IsOptional()
+  @IsUUID()
+  category_id?: string | null;
+
+  @IsOptional()
+  @IsString()
+  document_number?: string;
+
+  @IsOptional()
+  @IsString()
+  foreign_iban?: string;
+
+  @IsOptional()
+  @IsString()
+  notes?: string;
+}
+
+export class LinkDocumentDto {
+  @IsUUID()
+  document_id!: string;
+}
