@@ -1,0 +1,45 @@
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  Param,
+  Post,
+  Put,
+  Query,
+} from '@nestjs/common';
+import type { CreateSkrDto, UpdateSkrDto } from './dto';
+import { SkrService } from './skr.service';
+
+@Controller('v1/skr')
+export class SkrController {
+  constructor(private readonly skr: SkrService) {}
+
+  @Get()
+  list(@Query('framework') framework?: string) {
+    return this.skr.list({ framework });
+  }
+
+  @Post()
+  @HttpCode(201)
+  create(@Body() dto: CreateSkrDto) {
+    return this.skr.create(dto);
+  }
+
+  @Get(':id')
+  get(@Param('id') id: string) {
+    return this.skr.get(id);
+  }
+
+  @Put(':id')
+  update(@Param('id') id: string, @Body() dto: UpdateSkrDto) {
+    return this.skr.update(id, dto);
+  }
+
+  @Delete(':id')
+  @HttpCode(200)
+  remove(@Param('id') id: string) {
+    return this.skr.remove(id);
+  }
+}
