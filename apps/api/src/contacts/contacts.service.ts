@@ -1,0 +1,358 @@
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { sql, type SQL } from 'drizzle-orm';
+import { randomUUID } from 'node:crypto';
+import { DatabaseService } from '../database/database.service';
+import type {
+  CompanyDetailsDto,
+  CreateContactDto,
+  PersonDetailsDto,
+  UpdateContactDto,
+} from './dto';
+
+/** Minimal structural view on DatabaseService.db (raw SQL via drizzle `sql`). */
+interface ExecResult {
+  rows: unknown[];
+}
+interface SalesDb {
+  execute(query: unknown): Promise<ExecResult>;
+}
+
+function salesDb(dbService: DatabaseService): SalesDb {
+  return dbService.db as unknown as SalesDb;
+}
+
+export const CONTACT_TYPES = [
+  'customer',
+  'supplier',
+  'own',
+  'insurance',
+  'other',
+] as const;
+
+export interface ContactAddressShape {
+  id: string;
+  kind: string;
+  street: string;
+  zip: string;
+  city: string;
+  country: string;
+}
+
+export interface ContactShape {
+  id: string;
+  entity_type: string;
+  display_name: string;
+  abbreviation: string;
+  email: string;
+  phone: string;
+  website: string;
+  notes: string;
+  created_at: string;
+  updated_at: string;
+  addresses: ContactAddressShape[];
+  company_details: Record<string, unknown> | null;
+  person_details: Record<string, unknown> | null;
+  types: string[];
+  roles: string[];
+}
+
+interface ContactRow {
+  id: string;
+  entity_type: string;
+  display_name: string;
+  abbreviation: string | null;
+  email: string | null;
+  phone: string | null;
+  website: string | null;
+  notes: string | null;
+  created_at: Date | string;
+  updated_at: Date | string;
+}
+
+interface AddressRow {
+  id: string;
+  contact_id: string;
+  kind: string | null;
+  street: string | null;
+  zip: string | null;
+  city: string | null;
+  country: string | null;
+}
+
+const str = (v: unknown, fallback = ''): string =>
+  v === null || v === undefined ? fallback : String(v);
+const iso = (v: Date | string): string =>
+  v instanceof Date ? v.toISOString() : String(v);
+
+function assertTypes(types: string[] | undefined): void {
+  if (!types) return;
+  for (const t of types) {
+    if (!(CONTACT_TYPES as readonly string[]).includes(t)) {
+      throw new BadRequestException({ error: 'bad_request' });
+    }
+  }
+}
+
+/**
+ * Contacts CRUD über das 3NF-Schema aus src/db/sales.ts
+ * (contacts + contact_addresses + company/person_details +
+ * contact_type_links + person_roles). Adressen als Nested-Write,
+ * Details/Links/Rollen eingebettet im Read.
+ */
+@Injectable()
+export class ContactsService {
+  constructor(private readonly databaseService: DatabaseService) {}
+
+  private get db(): SalesDb {
+    return salesDb(this.databaseService);
+  }
+
+  async list(query: {
+    type?: string;
+    search?: string;
+    page?: string | number;
+    limit?: string | number;
+  }): Promise<ContactShape[]> {
+    const page = Math.max(1, Number(query.page ?? 1) || 1);
+    const limit = Math.min(100, Math.max(1, Number(query.limit ?? 50) || 50));
+    const offset = (page - 1) * limit;
+    const search = (query.search ?? '').trim();
+    const type = (query.type ?? '').trim();
+
+    if (type && !(CONTACT_TYPES as readonly string[]).includes(type)) {
+      throw new BadRequestException({ error: 'bad_request' });
+    }
+
+    const conditions: SQL[] = [];
+    if (type) {
+      conditions.push(
+        sql`exists (select 1 from contact_type_links ctl where ctl.contact_id = contacts.id and ctl.type = ${type})`,
+      );
+    }
+    if (search) {
+      const like = `%${search}%`;
+      conditions.push(
+        sql`(contacts.display_name ilike ${like} or contacts.email ilike ${like} or contacts.abbreviation ilike ${like})`,
+      );
+    }
+    const where =
+      conditions.length > 0
+        ? sql`where ${sql.join(conditions, sql` and `)}`
+        : sql``;
+    const result = await this.db.execute(
+      sql`select * from contacts ${where} order by display_name asc limit ${limit} offset ${offset}`,
+    );
+    const rows = result.rows as ContactRow[];
+    return this.withEmbedded(rows);
+  }
+
+  async get(id: string): Promise<ContactShape> {
+    const result = await this.db.execute(
+      sql`select * from contacts where id = ${id}`,
+    );
+    const rows = result.rows as ContactRow[];
+    if (rows.length === 0) throw new NotFoundException({ error: 'not_found' });
+    const embedded = await this.withEmbedded(rows);
+    const first = embedded[0];
+    if (!first) throw new NotFoundException({ error: 'not_found' });
+    return first;
+  }
+
+  async create(dto: CreateContactDto): Promise<ContactShape> {
+    const entityType = dto.entity_type ?? 'company';
+    if (!['company', 'person'].includes(entityType)) {
+      throw new BadRequestException({ error: 'bad_request' });
+    }
+    assertTypes(dto.types);
+    const id = randomUUID();
+    await this.db.execute(
+      sql`insert into contacts (id, entity_type, display_name, abbreviation, email, phone, website, notes)
+        values (${id}, ${entityType}, ${dto.display_name}, ${dto.abbreviation ?? ''}, ${dto.email ?? ''}, ${dto.phone ?? ''}, ${dto.website ?? ''}, ${dto.notes ?? ''})`,
+    );
+    await this.replaceAddresses(id, dto.addresses);
+    await this.upsertDetails(id, entityType, dto.company_details, dto.person_details);
+    await this.replaceLinks(id, dto.types ?? []);
+    await this.replaceRoles(id, dto.roles ?? []);
+    return this.get(id);
+  }
+
+  async update(id: string, dto: UpdateContactDto): Promise<ContactShape> {
+    const current = await this.get(id);
+    const entityType = dto.entity_type ?? current.entity_type;
+    if (!['company', 'person'].includes(entityType)) {
+      throw new BadRequestException({ error: 'bad_request' });
+    }
+    assertTypes(dto.types);
+    await this.db.execute(
+      sql`update contacts set entity_type = ${entityType},
+        display_name = ${dto.display_name ?? current.display_name},
+        abbreviation = ${dto.abbreviation ?? current.abbreviation},
+        email = ${dto.email ?? current.email}, phone = ${dto.phone ?? current.phone},
+        website = ${dto.website ?? current.website}, notes = ${dto.notes ?? current.notes},
+        updated_at = now() where id = ${id}`,
+    );
+    if (dto.addresses !== undefined) {
+      await this.db.execute(
+        sql`delete from contact_addresses where contact_id = ${id}`,
+      );
+      await this.replaceAddresses(id, dto.addresses);
+    }
+    if (dto.company_details !== undefined || dto.person_details !== undefined) {
+      await this.db.execute(
+        sql`delete from company_details where contact_id = ${id}`,
+      );
+      await this.db.execute(
+        sql`delete from person_details where contact_id = ${id}`,
+      );
+      await this.upsertDetails(
+        id,
+        entityType,
+        dto.company_details,
+        dto.person_details,
+      );
+    }
+    if (dto.types !== undefined) await this.replaceLinks(id, dto.types);
+    if (dto.roles !== undefined) await this.replaceRoles(id, dto.roles);
+    return this.get(id);
+  }
+
+  async remove(id: string): Promise<{ ok: true }> {
+    await this.get(id);
+    await this.db.execute(sql`delete from contacts where id = ${id}`);
+    return { ok: true };
+  }
+
+  // -- internals ----------------------------------------------------------
+
+  private async withEmbedded(rows: ContactRow[]): Promise<ContactShape[]> {
+    if (rows.length === 0) return [];
+    const ids = rows.map((r) => r.id);
+    const [addrRes, compRes, persRes, linkRes, roleRes] = await Promise.all([
+      this.db.execute(
+        sql`select * from contact_addresses where contact_id = any(${ids})`,
+      ),
+      this.db.execute(
+        sql`select * from company_details where contact_id = any(${ids})`,
+      ),
+      this.db.execute(
+        sql`select * from person_details where contact_id = any(${ids})`,
+      ),
+      this.db.execute(
+        sql`select contact_id, type from contact_type_links where contact_id = any(${ids})`,
+      ),
+      this.db.execute(
+        sql`select contact_id, role from person_roles where contact_id = any(${ids})`,
+      ),
+    ]);
+    const addrs = addrRes.rows as AddressRow[];
+    const comps = compRes.rows as Record<string, unknown>[];
+    const perss = persRes.rows as Record<string, unknown>[];
+    const links = linkRes.rows as { contact_id: string; type: string }[];
+    const roles = roleRes.rows as { contact_id: string; role: string }[];
+    return rows.map((r) => ({
+      id: r.id,
+      entity_type: r.entity_type,
+      display_name: r.display_name,
+      abbreviation: str(r.abbreviation),
+      email: str(r.email),
+      phone: str(r.phone),
+      website: str(r.website),
+      notes: str(r.notes),
+      created_at: iso(r.created_at),
+      updated_at: iso(r.updated_at),
+      addresses: addrs
+        .filter((a) => a.contact_id === r.id)
+        .map((a) => ({
+          id: a.id,
+          kind: str(a.kind, 'other'),
+          street: str(a.street),
+          zip: str(a.zip),
+          city: str(a.city),
+          country: str(a.country, 'DE'),
+        })),
+      company_details:
+        comps.find((c) => String(c['contact_id']) === r.id) ?? null,
+      person_details:
+        perss.find((p) => String(p['contact_id']) === r.id) ?? null,
+      types: links.filter((l) => l.contact_id === r.id).map((l) => l.type),
+      roles: roles.filter((x) => x.contact_id === r.id).map((x) => x.role),
+    }));
+  }
+
+  private async replaceAddresses(
+    contactId: string,
+    addresses: CreateContactDto['addresses'],
+  ): Promise<void> {
+    for (const a of addresses ?? []) {
+      await this.db.execute(
+        sql`insert into contact_addresses (id, contact_id, kind, street, zip, city, country)
+          values (${a.id ?? randomUUID()}, ${contactId}, ${a.kind ?? 'other'},
+            ${a.street ?? ''}, ${a.zip ?? ''}, ${a.city ?? ''}, ${a.country ?? 'DE'})`,
+      );
+    }
+  }
+
+  private async upsertDetails(
+    contactId: string,
+    entityType: string,
+    company?: CompanyDetailsDto,
+    person?: PersonDetailsDto,
+  ): Promise<void> {
+    if (entityType === 'company' && company) {
+      await this.db.execute(
+        sql`insert into company_details (contact_id, legal_name, tax_id, tax_number, commercial_register, managing_director, logo_path)
+          values (${contactId}, ${company.legal_name ?? ''}, ${company.tax_id ?? ''},
+            ${company.tax_number ?? ''}, ${company.commercial_register ?? ''},
+            ${company.managing_director ?? ''}, ${company.logo_path ?? ''})
+          on conflict (contact_id) do update set legal_name = excluded.legal_name,
+            tax_id = excluded.tax_id, tax_number = excluded.tax_number,
+            commercial_register = excluded.commercial_register,
+            managing_director = excluded.managing_director, logo_path = excluded.logo_path`,
+      );
+    }
+    if (entityType === 'person' && person) {
+      await this.db.execute(
+        sql`insert into person_details (contact_id, first_name, last_name, birth_date, position)
+          values (${contactId}, ${person.first_name ?? ''}, ${person.last_name ?? ''},
+            ${person.birth_date ?? null}, ${person.position ?? ''})
+          on conflict (contact_id) do update set first_name = excluded.first_name,
+            last_name = excluded.last_name, birth_date = excluded.birth_date,
+            position = excluded.position`,
+      );
+    }
+  }
+
+  private async replaceLinks(
+    contactId: string,
+    types: string[],
+  ): Promise<void> {
+    await this.db.execute(
+      sql`delete from contact_type_links where contact_id = ${contactId}`,
+    );
+    for (const t of types) {
+      await this.db.execute(
+        sql`insert into contact_type_links (contact_id, type) values (${contactId}, ${t})
+          on conflict do nothing`,
+      );
+    }
+  }
+
+  private async replaceRoles(
+    contactId: string,
+    roles: string[],
+  ): Promise<void> {
+    await this.db.execute(
+      sql`delete from person_roles where contact_id = ${contactId}`,
+    );
+    for (const role of roles) {
+      await this.db.execute(
+        sql`insert into person_roles (contact_id, role) values (${contactId}, ${role})
+          on conflict do nothing`,
+      );
+    }
+  }
+}
