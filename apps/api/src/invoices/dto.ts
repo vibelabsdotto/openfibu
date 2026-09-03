@@ -51,11 +51,13 @@ export class CreateInvoiceDto {
   @IsString()
   contact_id?: string | null;
 
+  @IsOptional()
   @IsObject()
-  seller_snapshot!: Record<string, unknown>;
+  seller_snapshot?: Record<string, unknown>;
 
+  @IsOptional()
   @IsObject()
-  buyer_snapshot!: Record<string, unknown>;
+  buyer_snapshot?: Record<string, unknown>;
 
   @IsOptional()
   @IsString()
