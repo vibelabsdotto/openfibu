@@ -272,7 +272,7 @@ export class BookingsService {
     if (rows.length === 0) return [];
     const ids = rows.map((r) => String(r.id));
     const childRes = await this.db.execute(
-      sql`select * from bookings where parent_booking_id = any(${ids}) order by created_at asc`,
+      sql`select * from bookings where parent_booking_id IN (${sql.join(ids.map((v) => sql`${v}::uuid`), sql`, `)}) order by created_at asc`,
     );
     const byParent = new Map<string, BookingRow[]>();
     for (const c of childRes.rows as BookingRow[]) {
@@ -571,7 +571,7 @@ export class BookingsService {
     );
     if (ids.length > 0) {
       await this.db.execute(
-        sql`update bookings set parent_booking_id = ${id} where id = any(${ids})`,
+        sql`update bookings set parent_booking_id = ${id} where id IN (${sql.join(ids.map((v) => sql`${v}::uuid`), sql`, `)})`,
       );
     }
   }

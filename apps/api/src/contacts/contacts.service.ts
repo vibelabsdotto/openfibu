@@ -233,19 +233,19 @@ export class ContactsService {
     const ids = rows.map((r) => r.id);
     const [addrRes, compRes, persRes, linkRes, roleRes] = await Promise.all([
       this.db.execute(
-        sql`select * from contact_addresses where contact_id = any(${ids})`,
+        sql`select * from contact_addresses where contact_id IN (${sql.join(ids.map((v) => sql`${v}::uuid`), sql`, `)})`,
       ),
       this.db.execute(
-        sql`select * from company_details where contact_id = any(${ids})`,
+        sql`select * from company_details where contact_id IN (${sql.join(ids.map((v) => sql`${v}::uuid`), sql`, `)})`,
       ),
       this.db.execute(
-        sql`select * from person_details where contact_id = any(${ids})`,
+        sql`select * from person_details where contact_id IN (${sql.join(ids.map((v) => sql`${v}::uuid`), sql`, `)})`,
       ),
       this.db.execute(
-        sql`select contact_id, type from contact_type_links where contact_id = any(${ids})`,
+        sql`select contact_id, type from contact_type_links where contact_id IN (${sql.join(ids.map((v) => sql`${v}::uuid`), sql`, `)})`,
       ),
       this.db.execute(
-        sql`select contact_id, role from person_roles where contact_id = any(${ids})`,
+        sql`select contact_id, role from person_roles where contact_id IN (${sql.join(ids.map((v) => sql`${v}::uuid`), sql`, `)})`,
       ),
     ]);
     const addrs = addrRes.rows as AddressRow[];
