@@ -1,0 +1,163 @@
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { sql } from 'drizzle-orm';
+import { randomUUID } from 'node:crypto';
+import { DatabaseService } from '../database/database.service';
+import { toEur } from '../money';
+import type { CreateReminderDto, UpdateReminderDto } from './dto';
+
+interface ExecResult {
+  rows: unknown[];
+}
+interface SalesDb {
+  execute(query: unknown): Promise<ExecResult>;
+}
+
+const num = (v: unknown): number => Number(v ?? 0);
+const todayIso = (): string => new Date().toISOString().slice(0, 10);
+
+export interface ReminderShape {
+  id: string;
+  invoice_id: string;
+  invoice_number: string | null;
+  level: number;
+  sent_at: string;
+  notes: string;
+}
+
+export interface DuePreviewItem {
+  invoice_id: string;
+  number: string;
+  due_date: string | null;
+  status: string;
+  remaining: number;
+  remaining_eur: string;
+  overdue: boolean;
+  reminders_sent: number;
+  suggested_level: number;
+}
+
+/** Mahnwesen über src/db/sales.ts `reminders` + Fälligkeitsvorschau. */
+@Injectable()
+export class RemindersService {
+  constructor(private readonly databaseService: DatabaseService) {}
+
+  private get db(): SalesDb {
+    return this.databaseService.db as unknown as SalesDb;
+  }
+
+  async list(): Promise<ReminderShape[]> {
+    const res = await this.db.execute(
+      sql`select r.*, i.number as invoice_number from reminders r
+        left join invoices i on i.id = r.invoice_id
+        order by r.sent_at desc`,
+    );
+    return (res.rows as Record<string, unknown>[]).map(mapReminder);
+  }
+
+  /** Fälligkeitsvorschau: überfällige + in N Tagen fällige sent/partial-Rechnungen. */
+  async duePreview(dueWithinDays: number): Promise<DuePreviewItem[]> {
+    const days = Number.isFinite(dueWithinDays) ? Math.max(0, Math.trunc(dueWithinDays)) : 7;
+    const today = todayIso();
+    const horizon = new Date(Date.now() + days * 86400000)
+      .toISOString()
+      .slice(0, 10);
+    const res = await this.db.execute(
+      sql`select i.id, i.number, i.due_date, i.status, i.gross_total,
+        coalesce((select sum(p.amount) from invoice_payments p where p.invoice_id = i.id), 0) as paid_sum,
+        (select count(*) from reminders r where r.invoice_id = i.id) as reminders_sent
+        from invoices i
+        where (i.document_type = 'invoice' or i.document_type is null)
+        and i.status in ('sent', 'partial', 'overdue')
+        and i.due_date is not null and i.due_date <= ${horizon}
+        order by i.due_date asc`,
+    );
+    return (res.rows as Record<string, unknown>[])
+      .map((r) => {
+        const gross = num(r['gross_total']);
+        const paid = num(r['paid_sum']);
+        const sent = num(r['reminders_sent']);
+        const due = typeof r['due_date'] === 'string' ? r['due_date'] : null;
+        return {
+          invoice_id: String(r['id']),
+          number: String(r['number']),
+          due_date: due,
+          status: String(r['status']),
+          remaining: gross - paid,
+          remaining_eur: toEur(gross - paid),
+          overdue: due !== null && due < today,
+          reminders_sent: sent,
+          suggested_level: Math.min(3, sent + 1),
+        };
+      })
+      .filter((item) => item.remaining > 0);
+  }
+
+  async create(dto: CreateReminderDto): Promise<ReminderShape> {
+    assertLevel(dto.level);
+    const inv = await this.db.execute(
+      sql`select id, number from invoices where id = ${dto.invoice_id}`,
+    );
+    if (inv.rows.length === 0) {
+      throw new NotFoundException({ error: 'invoice_not_found' });
+    }
+    const id = randomUUID();
+    await this.db.execute(
+      sql`insert into reminders (id, invoice_id, level, sent_at, notes)
+        values (${id}, ${dto.invoice_id}, ${dto.level},
+          ${dto.sent_at ?? new Date().toISOString()}, ${dto.notes ?? ''})`,
+    );
+    return this.get(id);
+  }
+
+  async get(id: string): Promise<ReminderShape> {
+    const res = await this.db.execute(
+      sql`select r.*, i.number as invoice_number from reminders r
+        left join invoices i on i.id = r.invoice_id where r.id = ${id}`,
+    );
+    const row = res.rows[0] as Record<string, unknown> | undefined;
+    if (!row) throw new NotFoundException({ error: 'not_found' });
+    return mapReminder(row);
+  }
+
+  async update(id: string, dto: UpdateReminderDto): Promise<ReminderShape> {
+    const current = await this.get(id);
+    if (dto.level !== undefined) assertLevel(dto.level);
+    await this.db.execute(
+      sql`update reminders set level = ${dto.level ?? current.level},
+        sent_at = ${dto.sent_at ?? current.sent_at},
+        notes = ${dto.notes ?? current.notes} where id = ${id}`,
+    );
+    return this.get(id);
+  }
+
+  async remove(id: string): Promise<{ ok: true }> {
+    await this.get(id);
+    await this.db.execute(sql`delete from reminders where id = ${id}`);
+    return { ok: true };
+  }
+}
+
+function assertLevel(level: unknown): void {
+  if (level !== 1 && level !== 2 && level !== 3) {
+    throw new BadRequestException({ error: 'invalid_level' });
+  }
+}
+
+function mapReminder(r: Record<string, unknown>): ReminderShape {
+  const sent = r['sent_at'];
+  return {
+    id: String(r['id']),
+    invoice_id: String(r['invoice_id']),
+    invoice_number:
+      r['invoice_number'] === null || r['invoice_number'] === undefined
+        ? null
+        : String(r['invoice_number']),
+    level: Number(r['level']),
+    sent_at: sent instanceof Date ? sent.toISOString() : String(sent),
+    notes: r['notes'] === null || r['notes'] === undefined ? '' : String(r['notes']),
+  };
+}
