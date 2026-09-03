@@ -1,0 +1,1 @@
+{"bin": {"vibe-accounting": "bin/vibe-accounting.js"},"description": "VibeAccounting Agent-CLI (plain ESM, zero deps — läuft mit System-Node).","license": "UNLICENSED","name": "vibe-accounting","private": true,"type": "module","version": "0.1.0"}
