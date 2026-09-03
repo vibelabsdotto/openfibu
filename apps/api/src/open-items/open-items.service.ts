@@ -1,0 +1,80 @@
+import { Injectable } from '@nestjs/common';
+import { sql } from 'drizzle-orm';
+import { DatabaseService } from '../database/database.service';
+import { toEur } from '../money';
+import { OPEN_ITEM_STATUSES } from '../invoices/invoice-math';
+
+interface ExecResult {
+  rows: unknown[];
+}
+interface SalesDb {
+  execute(query: unknown): Promise<ExecResult>;
+}
+
+const num = (v: unknown): number => Number(v ?? 0);
+
+export interface OpenItem {
+  invoice_id: string;
+  number: string;
+  status: string;
+  issue_date: string | null;
+  due_date: string | null;
+  buyer_name: string | null;
+  gross_total: number;
+  gross_total_eur: string;
+  paid_sum: number;
+  paid_sum_eur: string;
+  remaining: number;
+  remaining_eur: string;
+}
+
+/** Offene Posten: sent|partial|overdue-Rechnungen mit Restbetrag (CONTRACT §4/§8). */
+@Injectable()
+export class OpenItemsService {
+  constructor(private readonly databaseService: DatabaseService) {}
+
+  async list(): Promise<OpenItem[]> {
+    const db = this.databaseService.db as unknown as SalesDb;
+    const result = await db.execute(
+      sql`select i.id, i.number, i.status, i.issue_date, i.due_date, i.gross_total,
+        c.display_name as buyer_name,
+        coalesce((select sum(p.amount) from invoice_payments p where p.invoice_id = i.id), 0) as paid_sum
+        from invoices i left join contacts c on c.id = i.contact_id
+        where (i.document_type = 'invoice' or i.document_type is null)
+        and i.status in (${sql.join(
+          OPEN_ITEM_STATUSES.map((s) => sql`${s}`),
+          sql`, `,
+        )})
+        order by i.due_date asc nulls last`,
+    );
+    return (result.rows as Record<string, unknown>[])
+      .map((r) => {
+        const gross = num(r['gross_total']);
+        const paid = num(r['paid_sum']);
+        return {
+          invoice_id: String(r['id']),
+          number: String(r['number']),
+          status: String(r['status']),
+          issue_date:
+            r['issue_date'] === null || r['issue_date'] === undefined
+              ? null
+              : String(r['issue_date']),
+          due_date:
+            r['due_date'] === null || r['due_date'] === undefined
+              ? null
+              : String(r['due_date']),
+          buyer_name:
+            r['buyer_name'] === null || r['buyer_name'] === undefined
+              ? null
+              : String(r['buyer_name']),
+          gross_total: gross,
+          gross_total_eur: toEur(gross),
+          paid_sum: paid,
+          paid_sum_eur: toEur(paid),
+          remaining: gross - paid,
+          remaining_eur: toEur(gross - paid),
+        };
+      })
+      .filter((item) => item.remaining > 0);
+  }
+}
