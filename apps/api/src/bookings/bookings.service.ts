@@ -6,7 +6,8 @@ import {
 } from '@nestjs/common';
 import { sql, type SQL } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
-import { writeAudit, type DbExecutor } from '../common/audit';
+import { writeAudit } from '../common/audit';
+import { assertPeriodOpen } from '../common/periods';
 import { DatabaseService } from '../database/database.service';
 import { toEur, toMinor } from '../money';
 import { BOOKING_TYPES, type CreateBookingDto } from './dto';
@@ -184,11 +185,6 @@ function parseRate(v: string | number | undefined, fallback: number): number {
   return n;
 }
 
-/** Periode YYYY-MM aus ISO-Datum (YYYY-MM-DD). */
-function periodOf(dateStr: string): string {
-  return dateStr.slice(0, 7);
-}
-
 function todayIso(): string {
   return new Date().toISOString().slice(0, 10);
 }
@@ -313,21 +309,6 @@ export class BookingsService {
     return this.databaseService.db;
   }
 
-  /** Sperrprüfung: Buchungsmonat darf nicht gesperrt sein (P0-04). */
-  private async assertPeriodOpen(
-    exec: DbExecutor,
-    dateStr: string,
-  ): Promise<void> {
-    const period = periodOf(dateStr);
-    const res = await exec.execute(
-      sql`select locked from accounting_periods where period = ${period}`,
-    );
-    const row = (res.rows as Array<{ locked: boolean }>)[0];
-    if (row?.locked) {
-      throw new ConflictException({ error: 'period_locked' });
-    }
-  }
-
   async list(query: BookingListQuery): Promise<BookingShape[]> {
     const { type, from, to, coa, contact, currency, min, max } = query;
     const conditions: SQL[] = [];
@@ -403,7 +384,7 @@ export class BookingsService {
     const counterCoaId = dto.counter_coa_id ?? null;
     if (lifecycle === 'posted') {
       assertPostable(coaId, counterCoaId, amount);
-      await this.assertPeriodOpen(this.db, dto.booking_date);
+      await assertPeriodOpen(this.db, dto.booking_date);
     }
     const id = randomUUID();
     const taxRate = String(parseRate(dto.tax_rate, 0));
@@ -490,7 +471,7 @@ export class BookingsService {
       }) ?? current.tax_amount;
     await this.databaseService.transaction(async (tx) => {
       if (targetStatus === 'posted') {
-        await this.assertPeriodOpen(tx, bookingDate);
+        await assertPeriodOpen(tx, bookingDate);
       }
       await tx.execute(
         sql`update bookings set type = ${dto.type ?? current.type},
@@ -532,7 +513,7 @@ export class BookingsService {
     const current = mapBase(header);
     assertPostable(current.coa_id, current.counter_coa_id, current.amount);
     await this.databaseService.transaction(async (tx) => {
-      await this.assertPeriodOpen(tx, current.booking_date);
+      await assertPeriodOpen(tx, current.booking_date);
       await tx.execute(
         sql`update bookings set status = 'posted', posted_at = now(), updated_at = now() where id = ${id}`,
       );
@@ -585,7 +566,7 @@ export class BookingsService {
       throw new ConflictException({ error: 'not_posted' });
     }
     const day = todayIso();
-    await this.assertPeriodOpen(this.db, day);
+    await assertPeriodOpen(this.db, day);
     const current = mapBase(header);
     const childRes = await this.db.execute(
       sql`select * from bookings where parent_booking_id = ${id} order by created_at asc`,

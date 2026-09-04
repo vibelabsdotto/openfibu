@@ -12,6 +12,8 @@ import {
   Res,
 } from '@nestjs/common';
 import type { Response } from 'express';
+import { Auth } from '../auth/auth.decorator';
+import type { AuthContext } from '../auth/auth.types';
 import {
   CreateInvoiceDto,
   PaymentDto,
@@ -34,8 +36,8 @@ export class InvoicesController {
   }
 
   @Post()
-  create(@Body() dto: CreateInvoiceDto) {
-    return this.invoices.create(dto);
+  create(@Body() dto: CreateInvoiceDto, @Auth() auth: AuthContext) {
+    return this.invoices.create(dto, auth.email);
   }
 
   @Get(':id')
@@ -44,35 +46,40 @@ export class InvoicesController {
   }
 
   @Put(':id')
-  update(@Param('id') id: string, @Body() dto: UpdateInvoiceDto) {
-    return this.invoices.update(id, dto);
+  update(
+    @Param('id') id: string,
+    @Body() dto: UpdateInvoiceDto,
+    @Auth() auth: AuthContext,
+  ) {
+    return this.invoices.update(id, dto, auth.email);
   }
 
   @Delete(':id')
   @HttpCode(200)
-  remove(@Param('id') id: string) {
-    return this.invoices.remove(id);
+  remove(@Param('id') id: string, @Auth() auth: AuthContext) {
+    return this.invoices.remove(id, auth.email);
   }
 
   @Post(':id/finalize')
-  finalize(@Param('id') id: string) {
-    return this.invoices.finalize(id);
+  finalize(@Param('id') id: string, @Auth() auth: AuthContext) {
+    return this.invoices.finalize(id, auth.email);
   }
 
   @Post(':id/payments')
   @HttpCode(201)
-  addPayment(@Param('id') id: string, @Body() dto: PaymentDto) {
-    return this.invoices.addPayment(id, dto);
+  addPayment(
+    @Param('id') id: string,
+    @Body() dto: PaymentDto,
+    @Auth() auth: AuthContext,
+  ) {
+    return this.invoices.addPayment(id, dto, auth.email);
   }
 
   @Get(':id/pdf')
   async pdf(@Param('id') id: string, @Res() res: Response): Promise<void> {
     const { filename, buffer } = await this.invoices.getPdf(id);
     res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader(
-      'Content-Disposition',
-      `attachment; filename="${filename}"`,
-    );
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
     res.send(buffer);
   }
 
@@ -83,13 +90,17 @@ export class InvoicesController {
   }
 
   @Post(':id/send')
-  send(@Param('id') id: string, @Body() dto: SendInvoiceDto) {
-    return this.invoices.send(id, dto ?? {});
+  send(
+    @Param('id') id: string,
+    @Body() dto: SendInvoiceDto,
+    @Auth() auth: AuthContext,
+  ) {
+    return this.invoices.send(id, dto ?? {}, auth.email);
   }
 
   @Post(':id/convert')
   @HttpCode(201)
-  convert(@Param('id') id: string) {
-    return this.invoices.convertToInvoice(id);
+  convert(@Param('id') id: string, @Auth() auth: AuthContext) {
+    return this.invoices.convertToInvoice(id, auth.email);
   }
 }

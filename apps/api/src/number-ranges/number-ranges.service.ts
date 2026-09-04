@@ -89,7 +89,7 @@ export class NumberRangesService {
   constructor(private readonly databaseService: DatabaseService) {}
 
   private get db(): RawDb {
-    return this.databaseService.db as unknown as RawDb;
+    return this.databaseService.db;
   }
 
   async list(): Promise<NumberRangeShape[]> {
@@ -123,15 +123,14 @@ export class NumberRangesService {
   }
 
   /**
-   * Atomare Vergabe: Transaktion + Row-Lock (`SELECT ... FOR UPDATE`),
-   * Zaehler erhoehen, formatierte Nummer zurueckgeben. Erst der
-   * aufrufende Save (Document/Invoice) verbraucht sie logisch.
+   * Atomare Vergabe (P1-01/P1-07): Transaktion auf EINER Connection +
+   * Row-Lock — die alte BEGIN/COMMIT-Folge über Pool-Calls war kein
+   * Schutz. Peek (`GET next`) verbraucht weiterhin nichts.
    */
   async nextNumber(kind: string): Promise<string> {
     assertKind(kind);
-    await this.db.execute(sql`begin`);
-    try {
-      const locked = await this.db.execute(
+    return this.databaseService.transaction(async (tx) => {
+      const locked = await tx.execute(
         sql`select * from number_ranges where kind = ${kind} order by year desc nulls last limit 1 for update`,
       );
       const current = (locked.rows as NumberRangeRow[])[0];
@@ -139,10 +138,9 @@ export class NumberRangesService {
         throw new NotFoundException({ error: 'not_found' });
       }
       const seq = Number(current.current ?? 0) + 1;
-      await this.db.execute(
+      await tx.execute(
         sql`update number_ranges set current = ${seq} where id = ${String(current.id)}`,
       );
-      await this.db.execute(sql`commit`);
       return formatNumber(
         {
           prefix: str(current.prefix),
@@ -154,10 +152,7 @@ export class NumberRangesService {
         },
         seq,
       );
-    } catch (error) {
-      await this.db.execute(sql`rollback`).catch(() => undefined);
-      throw error;
-    }
+    });
   }
 
   async create(dto: CreateNumberRangeDto): Promise<NumberRangeShape> {
@@ -176,6 +171,11 @@ export class NumberRangesService {
     dto: UpdateNumberRangeDto,
   ): Promise<NumberRangeShape> {
     const current = await this.get(id);
+    if (dto.current !== undefined && dto.current < current.current) {
+      // P1-07: kein Zurückdrehen verbrauchter Kreise (Lücken dokumentieren,
+      // nicht wiedervergeben).
+      throw new BadRequestException({ error: 'range_rewind' });
+    }
     await this.db.execute(
       sql`update number_ranges set prefix = ${dto.prefix ?? current.prefix},
         letter = ${dto.letter ?? current.letter},
@@ -187,7 +187,20 @@ export class NumberRangesService {
   }
 
   async remove(id: string): Promise<{ ok: true }> {
-    await this.get(id);
+    const current = await this.get(id);
+    // P1-07: geführte Kreise nicht löschen, solange Belege existieren.
+    if (current.kind === 'invoice') {
+      const used = await this.db.execute(sql`select 1 from invoices limit 1`);
+      if (used.rows.length > 0) {
+        throw new BadRequestException({ error: 'range_in_use' });
+      }
+    }
+    if (current.kind === 'receipt') {
+      const used = await this.db.execute(sql`select 1 from documents limit 1`);
+      if (used.rows.length > 0) {
+        throw new BadRequestException({ error: 'range_in_use' });
+      }
+    }
     await this.db.execute(sql`delete from number_ranges where id = ${id}`);
     return { ok: true };
   }
