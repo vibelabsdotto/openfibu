@@ -110,8 +110,10 @@ export class UsersService {
           values (${id}, ${clean.split('@')[0]}, ${clean}, false, ${auth.tenantId}, ${tenantRole}, false, ${now.toISOString()}, ${now.toISOString()})`,
       );
       await tx.execute(
+        // Issuer-Namespace wie Better Auth selbst (`local:credential`) —
+        // sonst findet sign-in den Account nicht (P0-01-Invite).
         sql`insert into account (id, issuer, account_id, provider_id, user_id, password, created_at, updated_at)
-          values (${randomUUID()}, 'credential', ${id}, 'credential', ${id}, ${hash}, ${now.toISOString()}, ${now.toISOString()})`,
+          values (${randomUUID()}, 'local:credential', ${id}, 'credential', ${id}, ${hash}, ${now.toISOString()}, ${now.toISOString()})`,
       );
       await writeAudit(tx, {
         actor: auth.email,
