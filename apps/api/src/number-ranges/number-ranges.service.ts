@@ -6,6 +6,7 @@ import {
 import { sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { DatabaseService } from '../database/database.service';
+import { tenantId } from '../common/tenant';
 import type { CreateNumberRangeDto, UpdateNumberRangeDto } from './dto';
 
 /** Minimal structural view on DatabaseService.db (raw SQL via drizzle `sql`). */
@@ -94,14 +95,14 @@ export class NumberRangesService {
 
   async list(): Promise<NumberRangeShape[]> {
     const result = await this.db.execute(
-      sql`select * from number_ranges order by kind asc`,
+      sql`select * from number_ranges where tenant_id = ${tenantId()} order by kind asc`,
     );
     return (result.rows as NumberRangeRow[]).map(mapRow);
   }
 
   async get(id: string): Promise<NumberRangeShape> {
     const result = await this.db.execute(
-      sql`select * from number_ranges where id = ${id}`,
+      sql`select * from number_ranges where id = ${id} and tenant_id = ${tenantId()}`,
     );
     const first = (result.rows as NumberRangeRow[])[0];
     if (!first) throw new NotFoundException({ error: 'not_found' });
@@ -131,7 +132,7 @@ export class NumberRangesService {
     assertKind(kind);
     return this.databaseService.transaction(async (tx) => {
       const locked = await tx.execute(
-        sql`select * from number_ranges where kind = ${kind} order by year desc nulls last limit 1 for update`,
+        sql`select * from number_ranges where kind = ${kind} and tenant_id = ${tenantId()} order by year desc nulls last limit 1 for update`,
       );
       const current = (locked.rows as NumberRangeRow[])[0];
       if (!current) {
@@ -139,7 +140,7 @@ export class NumberRangesService {
       }
       const seq = Number(current.current ?? 0) + 1;
       await tx.execute(
-        sql`update number_ranges set current = ${seq} where id = ${String(current.id)}`,
+        sql`update number_ranges set current = ${seq} where id = ${String(current.id)} and tenant_id = ${tenantId()}`,
       );
       return formatNumber(
         {
@@ -159,8 +160,8 @@ export class NumberRangesService {
     assertKind(dto.kind);
     const id = randomUUID();
     await this.db.execute(
-      sql`insert into number_ranges (id, kind, prefix, letter, current, year)
-        values (${id}, ${dto.kind}, ${dto.prefix ?? ''}, ${dto.letter ?? ''},
+      sql`insert into number_ranges (id, tenant_id, kind, prefix, letter, current, year)
+        values (${id}, ${tenantId()}, ${dto.kind}, ${dto.prefix ?? ''}, ${dto.letter ?? ''},
           ${dto.current ?? 0}, ${dto.year ?? null})`,
     );
     return this.get(id);
@@ -181,7 +182,7 @@ export class NumberRangesService {
         letter = ${dto.letter ?? current.letter},
         current = ${dto.current ?? current.current},
         year = ${dto.year === undefined ? current.year : dto.year}
-        where id = ${id}`,
+        where id = ${id} and tenant_id = ${tenantId()}`,
     );
     return this.get(id);
   }
@@ -190,24 +191,24 @@ export class NumberRangesService {
     const current = await this.get(id);
     // P1-07: geführte Kreise nicht löschen, solange Belege existieren.
     if (current.kind === 'invoice') {
-      const used = await this.db.execute(sql`select 1 from invoices limit 1`);
+      const used = await this.db.execute(sql`select 1 from invoices where tenant_id = ${tenantId()} limit 1`);
       if (used.rows.length > 0) {
         throw new BadRequestException({ error: 'range_in_use' });
       }
     }
     if (current.kind === 'receipt') {
-      const used = await this.db.execute(sql`select 1 from documents limit 1`);
+      const used = await this.db.execute(sql`select 1 from documents where tenant_id = ${tenantId()} limit 1`);
       if (used.rows.length > 0) {
         throw new BadRequestException({ error: 'range_in_use' });
       }
     }
-    await this.db.execute(sql`delete from number_ranges where id = ${id}`);
+    await this.db.execute(sql`delete from number_ranges where id = ${id} and tenant_id = ${tenantId()}`);
     return { ok: true };
   }
 
   private async findByKind(kind: string): Promise<NumberRangeShape | null> {
     const result = await this.db.execute(
-      sql`select * from number_ranges where kind = ${kind} order by year desc nulls last limit 1`,
+      sql`select * from number_ranges where kind = ${kind} and tenant_id = ${tenantId()} order by year desc nulls last limit 1`,
     );
     const first = (result.rows as NumberRangeRow[])[0];
     return first ? mapRow(first) : null;

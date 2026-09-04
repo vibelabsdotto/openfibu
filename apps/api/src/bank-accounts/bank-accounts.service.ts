@@ -6,6 +6,7 @@ import {
 import { sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { DatabaseService } from '../database/database.service';
+import { tenantId } from '../common/tenant';
 import type {
   CreateBankAccountDto,
   UpdateBankAccountDto,
@@ -73,14 +74,14 @@ export class BankAccountsService {
 
   async list(): Promise<BankAccountShape[]> {
     const result = await this.db.execute(
-      sql`select * from bank_accounts order by name asc`,
+      sql`select * from bank_accounts where tenant_id = ${tenantId()} order by name asc`,
     );
     return (result.rows as BankAccountRow[]).map(mapRow);
   }
 
   async get(id: string): Promise<BankAccountShape> {
     const result = await this.db.execute(
-      sql`select * from bank_accounts where id = ${id}`,
+      sql`select * from bank_accounts where id = ${id} and tenant_id = ${tenantId()}`,
     );
     const rows = result.rows as BankAccountRow[];
     const first = rows[0];
@@ -91,8 +92,8 @@ export class BankAccountsService {
   async create(dto: CreateBankAccountDto): Promise<BankAccountShape> {
     const id = randomUUID();
     await this.db.execute(
-      sql`insert into bank_accounts (id, name, holder, iban, bic, bank_name, skr_account, is_cash)
-        values (${id}, ${dto.name}, ${dto.holder ?? ''}, ${dto.iban ?? ''},
+      sql`insert into bank_accounts (id, tenant_id, name, holder, iban, bic, bank_name, skr_account, is_cash)
+        values (${id}, ${tenantId()}, ${dto.name}, ${dto.holder ?? ''}, ${dto.iban ?? ''},
           ${dto.bic ?? ''}, ${dto.bank_name ?? ''}, ${dto.skr_account ?? ''},
           ${dto.is_cash ?? false})`,
     );
@@ -112,7 +113,7 @@ export class BankAccountsService {
         bank_name = ${dto.bank_name ?? current.bank_name},
         skr_account = ${dto.skr_account ?? current.skr_account},
         is_cash = ${dto.is_cash ?? current.is_cash}
-        where id = ${id}`,
+        where id = ${id} and tenant_id = ${tenantId()}`,
     );
     return this.get(id);
   }
@@ -124,13 +125,13 @@ export class BankAccountsService {
     }
     if (current.iban !== '') {
       const refs = await this.db.execute(
-        sql`select 1 from bookings where foreign_iban = ${current.iban} limit 1`,
+        sql`select 1 from bookings where foreign_iban = ${current.iban} and tenant_id = ${tenantId()} limit 1`,
       );
       if (refs.rows.length > 0) {
         throw new ConflictException({ error: 'conflict' });
       }
     }
-    await this.db.execute(sql`delete from bank_accounts where id = ${id}`);
+    await this.db.execute(sql`delete from bank_accounts where id = ${id} and tenant_id = ${tenantId()}`);
     return { ok: true };
   }
 }

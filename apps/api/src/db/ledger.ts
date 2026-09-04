@@ -46,6 +46,7 @@ export const chartOfAccounts = pgTable(
   'chart_of_accounts',
   {
     id: uuidPk(),
+    tenantId: uuid('tenant_id').notNull(),
     framework: text('framework').notNull(),
     number: text('number').notNull(),
     name: text('name').notNull(),
@@ -64,6 +65,7 @@ export const chartOfAccounts = pgTable(
 /** bank_accounts. Kasse (name='Kasse', is_cash=true) wird von der Foundation geseedet. */
 export const bankAccounts = pgTable('bank_accounts', {
   id: uuidPk(),
+  tenantId: uuid('tenant_id').notNull(),
   name: text('name').notNull(),
   holder: text('holder').notNull().default(''),
   iban: text('iban').notNull().default(''),
@@ -76,6 +78,7 @@ export const bankAccounts = pgTable('bank_accounts', {
 /** categories (Baum via parent_id self FK SET NULL). */
 export const categories = pgTable('categories', {
   id: uuidPk(),
+  tenantId: uuid('tenant_id').notNull(),
   name: text('name').notNull(),
   parentId: uuid('parent_id').references((): AnyPgColumn => categories.id, {
     onDelete: 'set null',
@@ -86,6 +89,7 @@ export const categories = pgTable('categories', {
 /** articles. net_price BIGINT Minor Units (SCALE=4). */
 export const articles = pgTable('articles', {
   id: uuidPk(),
+  tenantId: uuid('tenant_id').notNull(),
   name: text('name').notNull(),
   unit: text('unit').notNull().default('Stk'),
   netPrice: bigint('net_price', { mode: 'number' }).notNull().default(0),
@@ -101,6 +105,7 @@ export const numberRanges = pgTable(
   'number_ranges',
   {
     id: uuidPk(),
+    tenantId: uuid('tenant_id').notNull(),
     kind: text('kind').notNull(),
     prefix: text('prefix').notNull().default(''),
     letter: text('letter').notNull().default(''),
@@ -120,6 +125,7 @@ export const numberRanges = pgTable(
 /** documents (Belege). number aus Nummernkreis receipt, manuell uebersteuerbar. */
 export const documents = pgTable('documents', {
   id: uuidPk(),
+  tenantId: uuid('tenant_id').notNull(),
   number: text('number').notNull(),
   date: date('date').notNull(),
   filename: text('filename').notNull().default(''),
@@ -139,6 +145,7 @@ export const bookings = pgTable(
   'bookings',
   {
     id: uuidPk(),
+    tenantId: uuid('tenant_id').notNull(),
     type: text('type').notNull(),
     parentBookingId: uuid('parent_booking_id').references(
       (): AnyPgColumn => bookings.id,
@@ -190,24 +197,31 @@ export const bookingDocuments = pgTable(
     documentId: uuid('document_id')
       .notNull()
       .references(() => documents.id, { onDelete: 'cascade' }),
+    tenantId: uuid('tenant_id').notNull(),
   },
   (t) => [primaryKey({ columns: [t.bookingId, t.documentId] })],
 );
 
 /** accounting_periods. Gesperrte Monate (YYYY-MM) blockieren Buchen/Storno. */
-export const accountingPeriods = pgTable('accounting_periods', {
-  period: text('period').primaryKey(),
-  locked: boolean('locked').notNull().default(false),
-  lockedAt: timestamp('locked_at', { withTimezone: true }),
-  lockedBy: text('locked_by'),
-  note: text('note').notNull().default(''),
-});
+export const accountingPeriods = pgTable(
+  'accounting_periods',
+  {
+    tenantId: uuid('tenant_id').notNull(),
+    period: text('period').notNull(),
+    locked: boolean('locked').notNull().default(false),
+    lockedAt: timestamp('locked_at', { withTimezone: true }),
+    lockedBy: text('locked_by'),
+    note: text('note').notNull().default(''),
+  },
+  (t) => [primaryKey({ columns: [t.tenantId, t.period] })],
+);
 
 /** audit_events. Append-only Protokoll (kein Update/Delete-Pfad im Code). */
 export const auditEvents = pgTable(
   'audit_events',
   {
     id: uuidPk(),
+    tenantId: uuid('tenant_id').notNull(),
     occurredAt: timestamp('occurred_at', { withTimezone: true })
       .notNull()
       .defaultNow(),

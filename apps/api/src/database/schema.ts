@@ -37,12 +37,13 @@ import {
 } from '../db/sales';
 
 // Personal access tokens for CLI/agents (CONTRACT §2 `api_tokens` +
-// §1 token format `va_<48 hex>`). Single-Workspace: no owner_id — every
-// authenticated identity has full CRUD on all data.
+// §1 token format `va_<48 hex>`). Tenant-scoped; owner sowie Rolle stehen
+// auf der zugehörigen `user`-Zeile (owner_email → user.email).
 export const apiTokens = pgTable(
   'api_tokens',
   {
     id: uuid('id').primaryKey(),
+    tenantId: uuid('tenant_id').notNull(),
     ownerEmail: text('owner_email').notNull(),
     name: text('name').notNull(),
     tokenHash: text('token_hash').notNull().unique(),
@@ -55,6 +56,15 @@ export const apiTokens = pgTable(
   (table) => [index('api_tokens_owner_email_idx').on(table.ownerEmail)],
 );
 
+/** Mandanten (P0-01-Rest). Operativ ein Mandant; Modell trägt mehrere. */
+export const tenants = pgTable('tenants', {
+  id: uuid('id').primaryKey(),
+  name: text('name').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
+
 /** Full schema — used for the drizzle instance. */
 export const databaseSchema = {
   user,
@@ -62,6 +72,7 @@ export const databaseSchema = {
   account,
   verification,
   apiTokens,
+  tenants,
   ...ledgerSchema,
   assetCategories,
   assets,

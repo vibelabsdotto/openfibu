@@ -8,6 +8,7 @@ import { sql, type SQL } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { writeAudit } from '../common/audit';
 import { assertPeriodOpen } from '../common/periods';
+import { tenantId } from '../common/tenant';
 import { DatabaseService } from '../database/database.service';
 import { toEur, toMinor } from '../money';
 import { BOOKING_TYPES, type CreateBookingDto } from './dto';
@@ -311,7 +312,8 @@ export class BookingsService {
 
   async list(query: BookingListQuery): Promise<BookingShape[]> {
     const { type, from, to, coa, contact, currency, min, max } = query;
-    const conditions: SQL[] = [];
+    const tid = tenantId();
+    const conditions: SQL[] = [sql`bookings.tenant_id = ${tid}`];
     if (type !== undefined && type !== '') {
       assertType(type);
       conditions.push(sql`bookings.type = ${type}`);
@@ -358,7 +360,7 @@ export class BookingsService {
       sql`select * from bookings where parent_booking_id IN (${sql.join(
         ids.map((v) => sql`${v}::uuid`),
         sql`, `,
-      )}) order by created_at asc`,
+      )}) and tenant_id = ${tid} order by created_at asc`,
     );
     const byParent = new Map<string, BookingRow[]>();
     for (const c of childRes.rows as BookingRow[]) {
@@ -396,17 +398,17 @@ export class BookingsService {
     await this.databaseService.transaction(async (tx) => {
       if (dto.parent_booking_id) {
         const parent = await tx.execute(
-          sql`select id from bookings where id = ${dto.parent_booking_id}`,
+          sql`select id from bookings where id = ${dto.parent_booking_id} and tenant_id = ${tenantId()}`,
         );
         if (parent.rows.length === 0) {
           throw new NotFoundException({ error: 'not_found' });
         }
       }
       await tx.execute(
-        sql`insert into bookings (id, type, parent_booking_id, booking_date, tax_date,
+        sql`insert into bookings (id, tenant_id, type, parent_booking_id, booking_date, tax_date,
             coa_id, counter_coa_id, tax_rate, tax_amount, amount, currency,
             contact_id, category_id, document_number, foreign_iban, notes, status, posted_at)
-          values (${id}, ${dto.type}, ${dto.parent_booking_id ?? null}, ${dto.booking_date},
+          values (${id}, ${tenantId()}, ${dto.type}, ${dto.parent_booking_id ?? null}, ${dto.booking_date},
             ${dto.tax_date ?? null}, ${coaId}, ${counterCoaId},
             ${taxRate}, ${taxAmount},
             ${amount}, ${dto.currency ?? 'EUR'}, ${dto.contact_id ?? null},
@@ -489,7 +491,7 @@ export class BookingsService {
           notes = ${dto.notes ?? current.notes},
           status = ${targetStatus},
           posted_at = ${targetStatus === 'posted' ? sql`now()` : null},
-          updated_at = now() where id = ${id}`,
+          updated_at = now() where id = ${id} and tenant_id = ${tenantId()}`,
       );
       await writeAudit(tx, {
         actor,
@@ -515,7 +517,7 @@ export class BookingsService {
     await this.databaseService.transaction(async (tx) => {
       await assertPeriodOpen(tx, current.booking_date);
       await tx.execute(
-        sql`update bookings set status = 'posted', posted_at = now(), updated_at = now() where id = ${id}`,
+        sql`update bookings set status = 'posted', posted_at = now(), updated_at = now() where id = ${id} and tenant_id = ${tenantId()}`,
       );
       await writeAudit(tx, {
         actor,
@@ -538,10 +540,12 @@ export class BookingsService {
     const current = mapBase(header);
     await this.databaseService.transaction(async (tx) => {
       await tx.execute(
-        sql`delete from booking_documents where booking_id = ${id}`,
+        sql`delete from booking_documents where booking_id = ${id} and tenant_id = ${tenantId()}`,
       );
       // Kinder kaskadieren per FK (parent_booking_id ON DELETE CASCADE).
-      await tx.execute(sql`delete from bookings where id = ${id}`);
+      await tx.execute(
+        sql`delete from bookings where id = ${id} and tenant_id = ${tenantId()}`,
+      );
       await writeAudit(tx, {
         actor,
         action: 'booking.remove',
@@ -569,7 +573,7 @@ export class BookingsService {
     await assertPeriodOpen(this.db, day);
     const current = mapBase(header);
     const childRes = await this.db.execute(
-      sql`select * from bookings where parent_booking_id = ${id} order by created_at asc`,
+      sql`select * from bookings where parent_booking_id = ${id} and tenant_id = ${tenantId()} order by created_at asc`,
     );
     const children = childRes.rows as BookingRow[];
     for (const child of children) {
@@ -584,11 +588,11 @@ export class BookingsService {
       ): Promise<string> => {
         const revId = randomUUID();
         await tx.execute(
-          sql`insert into bookings (id, type, parent_booking_id, booking_date, tax_date,
+          sql`insert into bookings (id, tenant_id, type, parent_booking_id, booking_date, tax_date,
               coa_id, counter_coa_id, tax_rate, tax_amount, amount, currency,
               contact_id, category_id, document_number, foreign_iban, notes,
               status, posted_at, reversal_of)
-            values (${revId}, ${source.type}, ${newParentId}, ${day},
+            values (${revId}, ${tenantId()}, ${source.type}, ${newParentId}, ${day},
               ${source.tax_date}, ${source.coa_id}, ${source.counter_coa_id},
               ${String(source.tax_rate)}, ${-source.tax_amount}, ${-source.amount},
               ${source.currency}, ${source.contact_id}, ${source.category_id},
@@ -597,7 +601,7 @@ export class BookingsService {
               'posted', now(), ${source.id})`,
         );
         await tx.execute(
-          sql`update bookings set status = 'reversed', reversed_by = ${revId}, updated_at = now() where id = ${source.id}`,
+          sql`update bookings set status = 'reversed', reversed_by = ${revId}, updated_at = now() where id = ${source.id} and tenant_id = ${tenantId()}`,
         );
         await writeAudit(tx, {
           actor,
@@ -655,24 +659,24 @@ export class BookingsService {
     let history: BookingRow | null = null;
     if (iban !== '') {
       const res = await this.db.execute(
-        sql`select * from bookings where type = 'entry' and foreign_iban = ${iban} order by booking_date desc, created_at desc limit 1`,
+        sql`select * from bookings where type = 'entry' and tenant_id = ${tenantId()} and foreign_iban = ${iban} order by booking_date desc, created_at desc limit 1`,
       );
       history = (res.rows as BookingRow[])[0] ?? null;
     }
     if (!history && contactId !== null) {
       const res = await this.db.execute(
-        sql`select * from bookings where type = 'entry' and contact_id = ${contactId} order by booking_date desc, created_at desc limit 1`,
+        sql`select * from bookings where type = 'entry' and tenant_id = ${tenantId()} and contact_id = ${contactId} order by booking_date desc, created_at desc limit 1`,
       );
       history = (res.rows as BookingRow[])[0] ?? null;
     }
     if (!history) {
       const res = await this.db.execute(
-        sql`select * from bookings where type = 'entry' order by booking_date desc, created_at desc limit 1`,
+        sql`select * from bookings where type = 'entry' and tenant_id = ${tenantId()} order by booking_date desc, created_at desc limit 1`,
       );
       history = (res.rows as BookingRow[])[0] ?? null;
     }
     const rangeRes = await this.db.execute(
-      sql`select * from number_ranges where kind = 'receipt' order by year desc nulls last limit 1`,
+      sql`select * from number_ranges where kind = 'receipt' and tenant_id = ${tenantId()} order by year desc nulls last limit 1`,
     );
     const range = (rangeRes.rows as Record<string, unknown>[])[0];
     const amount = minorOf(bank.amount);
@@ -704,7 +708,7 @@ export class BookingsService {
     };
     if (history.parent_booking_id !== null) {
       const sibRes = await this.db.execute(
-        sql`select * from bookings where parent_booking_id = ${String(history.parent_booking_id)} order by created_at asc`,
+        sql`select * from bookings where parent_booking_id = ${String(history.parent_booking_id)} and tenant_id = ${tenantId()} order by created_at asc`,
       );
       proposal.entries = (sibRes.rows as BookingRow[]).map((s) => {
         const a = minorOf(s.amount);
@@ -727,19 +731,19 @@ export class BookingsService {
     const booking = await this.fetchHeader(bookingId);
     if (!booking) throw new NotFoundException({ error: 'not_found' });
     const docRes = await this.db.execute(
-      sql`select id from documents where id = ${documentId}`,
+      sql`select id from documents where id = ${documentId} and tenant_id = ${tenantId()}`,
     );
     if (docRes.rows.length === 0) {
       throw new NotFoundException({ error: 'not_found' });
     }
     const dup = await this.db.execute(
-      sql`select 1 from booking_documents where booking_id = ${bookingId} and document_id = ${documentId} limit 1`,
+      sql`select 1 from booking_documents where booking_id = ${bookingId} and document_id = ${documentId} and tenant_id = ${tenantId()} limit 1`,
     );
     if (dup.rows.length > 0) {
       throw new ConflictException({ error: 'conflict' });
     }
     await this.db.execute(
-      sql`insert into booking_documents (booking_id, document_id) values (${bookingId}, ${documentId})`,
+      sql`insert into booking_documents (booking_id, document_id, tenant_id) values (${bookingId}, ${documentId}, ${tenantId()})`,
     );
     return { ok: true };
   }
@@ -749,13 +753,13 @@ export class BookingsService {
     documentId: string,
   ): Promise<{ ok: true }> {
     const existing = await this.db.execute(
-      sql`select 1 from booking_documents where booking_id = ${bookingId} and document_id = ${documentId} limit 1`,
+      sql`select 1 from booking_documents where booking_id = ${bookingId} and document_id = ${documentId} and tenant_id = ${tenantId()} limit 1`,
     );
     if (existing.rows.length === 0) {
       throw new NotFoundException({ error: 'not_found' });
     }
     await this.db.execute(
-      sql`delete from booking_documents where booking_id = ${bookingId} and document_id = ${documentId}`,
+      sql`delete from booking_documents where booking_id = ${bookingId} and document_id = ${documentId} and tenant_id = ${tenantId()}`,
     );
     return { ok: true };
   }
@@ -764,7 +768,7 @@ export class BookingsService {
 
   private async fetchHeader(id: string): Promise<BookingRow | null> {
     const result = await this.db.execute(
-      sql`select * from bookings where id = ${id}`,
+      sql`select * from bookings where id = ${id} and tenant_id = ${tenantId()}`,
     );
     return (result.rows as BookingRow[])[0] ?? null;
   }
@@ -773,12 +777,12 @@ export class BookingsService {
     const header = await this.fetchHeader(id);
     if (!header) throw new NotFoundException({ error: 'not_found' });
     const childRes = await this.db.execute(
-      sql`select * from bookings where parent_booking_id = ${id} order by created_at asc`,
+      sql`select * from bookings where parent_booking_id = ${id} and tenant_id = ${tenantId()} order by created_at asc`,
     );
     const docRes = await this.db.execute(
       sql`select d.id, d.number, d.date, d.filename, d.info from documents d
-        join booking_documents bd on bd.document_id = d.id
-        where bd.booking_id = ${id} order by d.date desc`,
+        join booking_documents bd on bd.document_id = d.id and bd.tenant_id = ${tenantId()}
+        where bd.booking_id = ${id} and d.tenant_id = ${tenantId()} order by d.date desc`,
     );
     const documents = (docRes.rows as Record<string, unknown>[]).map((d) => ({
       id: String(d.id),
@@ -807,7 +811,7 @@ export class BookingsService {
   ): Promise<void> {
     if (type === 'entry') {
       const candidates = await this.db.execute(
-        sql`select id from bookings where type = 'bank' and amount = ${amount}
+        sql`select id from bookings where type = 'bank' and tenant_id = ${tenantId()} and amount = ${amount}
           and booking_date between (${date}::date - interval '3 days') and (${date}::date + interval '3 days')
           and not exists (select 1 from bookings c where c.parent_booking_id = bookings.id)
           limit 1`,
@@ -815,13 +819,13 @@ export class BookingsService {
       const bankId = (candidates.rows as Record<string, unknown>[])[0]?.id;
       if (bankId !== undefined) {
         await this.db.execute(
-          sql`update bookings set parent_booking_id = ${String(bankId)} where id = ${id}`,
+          sql`update bookings set parent_booking_id = ${String(bankId)} where id = ${id} and tenant_id = ${tenantId()}`,
         );
       }
       return;
     }
     const candidates = await this.db.execute(
-      sql`select id from bookings where type = 'entry' and parent_booking_id is null and amount = ${amount}
+      sql`select id from bookings where type = 'entry' and tenant_id = ${tenantId()} and parent_booking_id is null and amount = ${amount}
         and booking_date between (${date}::date - interval '3 days') and (${date}::date + interval '3 days')
         limit 20`,
     );
@@ -830,7 +834,7 @@ export class BookingsService {
     );
     if (ids.length > 0) {
       await this.db.execute(
-        sql`update bookings set parent_booking_id = ${id} where id IN (${sql.join(
+        sql`update bookings set parent_booking_id = ${id} where tenant_id = ${tenantId()} and id IN (${sql.join(
           ids.map((v) => sql`${v}::uuid`),
           sql`, `,
         )})`,

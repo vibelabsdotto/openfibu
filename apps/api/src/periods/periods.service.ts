@@ -6,6 +6,7 @@ import {
 import { sql } from 'drizzle-orm';
 import { DatabaseService } from '../database/database.service';
 import { writeAudit, type DbExecutor } from '../common/audit';
+import { tenantId } from '../common/tenant';
 
 export const PERIOD_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 
@@ -58,7 +59,7 @@ export class PeriodsService {
   async list(): Promise<PeriodShape[]> {
     const result = await this.db.execute(
       sql`select period, locked, locked_at, locked_by, note
-        from accounting_periods order by period desc`,
+        from accounting_periods where tenant_id = ${tenantId()} order by period desc`,
     );
     return (result.rows as PeriodRow[]).map((r) => mapPeriod(r));
   }
@@ -71,9 +72,9 @@ export class PeriodsService {
     assertPeriodFormat(period);
     const shape = await this.databaseService.transaction(async (tx) => {
       await tx.execute(
-        sql`insert into accounting_periods (period, locked, locked_at, locked_by, note)
-          values (${period}, true, now(), ${actor}, ${note ?? ''})
-          on conflict (period) do update set locked = true, locked_at = now(),
+        sql`insert into accounting_periods (tenant_id, period, locked, locked_at, locked_by, note)
+          values (${tenantId()}, ${period}, true, now(), ${actor}, ${note ?? ''})
+          on conflict (tenant_id, period) do update set locked = true, locked_at = now(),
             locked_by = ${actor}, note = ${note ?? ''}`,
       );
       await writeAudit(tx, {
@@ -97,9 +98,9 @@ export class PeriodsService {
     assertPeriodFormat(period);
     const shape = await this.databaseService.transaction(async (tx) => {
       await tx.execute(
-        sql`insert into accounting_periods (period, locked, locked_at, locked_by, note)
-          values (${period}, false, null, null, ${reason ?? ''})
-          on conflict (period) do update set locked = false, locked_at = null,
+        sql`insert into accounting_periods (tenant_id, period, locked, locked_at, locked_by, note)
+          values (${tenantId()}, ${period}, false, null, null, ${reason ?? ''})
+          on conflict (tenant_id, period) do update set locked = false, locked_at = null,
             locked_by = null, note = ${reason ?? ''}`,
       );
       await writeAudit(tx, {
@@ -121,7 +122,7 @@ export class PeriodsService {
   ): Promise<PeriodShape | null> {
     const result = await tx.execute(
       sql`select period, locked, locked_at, locked_by, note
-        from accounting_periods where period = ${period}`,
+        from accounting_periods where period = ${period} and tenant_id = ${tenantId()}`,
     );
     const r = (result.rows as PeriodRow[])[0];
     if (!r) return null;

@@ -41,6 +41,7 @@ export const contacts = pgTable(
   'contacts',
   {
     id: uuid('id').primaryKey(),
+    tenantId: uuid('tenant_id').notNull(),
     entityType: text('entity_type').notNull().default('company'),
     displayName: text('display_name').notNull(),
     abbreviation: text('abbreviation').notNull().default(''),
@@ -57,6 +58,7 @@ export const contactAddresses = pgTable(
   'contact_addresses',
   {
     id: uuid('id').primaryKey(),
+    tenantId: uuid('tenant_id').notNull(),
     contactId: uuid('contact_id')
       .notNull()
       .references(() => contacts.id, { onDelete: 'cascade' }),
@@ -73,6 +75,7 @@ export const companyDetails = pgTable('company_details', {
   contactId: uuid('contact_id')
     .primaryKey()
     .references(() => contacts.id, { onDelete: 'cascade' }),
+  tenantId: uuid('tenant_id').notNull(),
   legalName: text('legal_name').notNull().default(''),
   taxId: text('tax_id').notNull().default(''),
   taxNumber: text('tax_number').notNull().default(''),
@@ -85,6 +88,7 @@ export const personDetails = pgTable('person_details', {
   contactId: uuid('contact_id')
     .primaryKey()
     .references(() => contacts.id, { onDelete: 'cascade' }),
+  tenantId: uuid('tenant_id').notNull(),
   firstName: text('first_name').notNull().default(''),
   lastName: text('last_name').notNull().default(''),
   birthDate: date('birth_date'),
@@ -97,6 +101,7 @@ export const contactTypeLinks = pgTable(
     contactId: uuid('contact_id')
       .notNull()
       .references(() => contacts.id, { onDelete: 'cascade' }),
+    tenantId: uuid('tenant_id').notNull(),
     type: text('type').notNull(),
   },
   (t) => [primaryKey({ columns: [t.contactId, t.type] })],
@@ -108,6 +113,7 @@ export const personRoles = pgTable(
     contactId: uuid('contact_id')
       .notNull()
       .references(() => contacts.id, { onDelete: 'cascade' }),
+    tenantId: uuid('tenant_id').notNull(),
     role: text('role').notNull(),
   },
   (t) => [primaryKey({ columns: [t.contactId, t.role] })],
@@ -119,6 +125,7 @@ export const invoices = pgTable(
   'invoices',
   {
     id: uuid('id').primaryKey(),
+    tenantId: uuid('tenant_id').notNull(),
     documentType: text('document_type').notNull().default('invoice'),
     number: text('number').notNull().unique(),
     status: text('status').notNull().default('draft'),
@@ -150,6 +157,7 @@ export const invoiceItems = pgTable(
   'invoice_items',
   {
     id: uuid('id').primaryKey(),
+    tenantId: uuid('tenant_id').notNull(),
     invoiceId: uuid('invoice_id')
       .notNull()
       .references(() => invoices.id, { onDelete: 'cascade' }),
@@ -173,6 +181,7 @@ export const invoicePayments = pgTable(
   'invoice_payments',
   {
     id: uuid('id').primaryKey(),
+    tenantId: uuid('tenant_id').notNull(),
     invoiceId: uuid('invoice_id')
       .notNull()
       .references(() => invoices.id, { onDelete: 'cascade' }),
@@ -190,6 +199,7 @@ export const reminders = pgTable(
   'reminders',
   {
     id: uuid('id').primaryKey(),
+    tenantId: uuid('tenant_id').notNull(),
     invoiceId: uuid('invoice_id')
       .notNull()
       .references(() => invoices.id, { onDelete: 'cascade' }),

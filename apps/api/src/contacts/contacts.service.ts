@@ -6,6 +6,7 @@ import {
 import { sql, type SQL } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { DatabaseService } from '../database/database.service';
+import { tenantId } from '../common/tenant';
 import type {
   CompanyDetailsDto,
   CreateContactDto,
@@ -22,7 +23,7 @@ interface SalesDb {
 }
 
 function salesDb(dbService: DatabaseService): SalesDb {
-  return dbService.db as unknown as SalesDb;
+  return dbService.db;
 }
 
 export const CONTACT_TYPES = [
@@ -127,10 +128,10 @@ export class ContactsService {
       throw new BadRequestException({ error: 'bad_request' });
     }
 
-    const conditions: SQL[] = [];
+    const conditions: SQL[] = [sql`contacts.tenant_id = ${tenantId()}`];
     if (type) {
       conditions.push(
-        sql`exists (select 1 from contact_type_links ctl where ctl.contact_id = contacts.id and ctl.type = ${type})`,
+        sql`exists (select 1 from contact_type_links ctl where ctl.contact_id = contacts.id and ctl.type = ${type} and ctl.tenant_id = ${tenantId()})`,
       );
     }
     if (search) {
@@ -152,7 +153,7 @@ export class ContactsService {
 
   async get(id: string): Promise<ContactShape> {
     const result = await this.db.execute(
-      sql`select * from contacts where id = ${id}`,
+      sql`select * from contacts where id = ${id} and tenant_id = ${tenantId()}`,
     );
     const rows = result.rows as ContactRow[];
     if (rows.length === 0) throw new NotFoundException({ error: 'not_found' });
@@ -170,11 +171,16 @@ export class ContactsService {
     assertTypes(dto.types);
     const id = randomUUID();
     await this.db.execute(
-      sql`insert into contacts (id, entity_type, display_name, abbreviation, email, phone, website, notes)
-        values (${id}, ${entityType}, ${dto.display_name}, ${dto.abbreviation ?? ''}, ${dto.email ?? ''}, ${dto.phone ?? ''}, ${dto.website ?? ''}, ${dto.notes ?? ''})`,
+      sql`insert into contacts (id, tenant_id, entity_type, display_name, abbreviation, email, phone, website, notes)
+        values (${id}, ${tenantId()}, ${entityType}, ${dto.display_name}, ${dto.abbreviation ?? ''}, ${dto.email ?? ''}, ${dto.phone ?? ''}, ${dto.website ?? ''}, ${dto.notes ?? ''})`,
     );
     await this.replaceAddresses(id, dto.addresses);
-    await this.upsertDetails(id, entityType, dto.company_details, dto.person_details);
+    await this.upsertDetails(
+      id,
+      entityType,
+      dto.company_details,
+      dto.person_details,
+    );
     await this.replaceLinks(id, dto.types ?? []);
     await this.replaceRoles(id, dto.roles ?? []);
     return this.get(id);
@@ -193,20 +199,20 @@ export class ContactsService {
         abbreviation = ${dto.abbreviation ?? current.abbreviation},
         email = ${dto.email ?? current.email}, phone = ${dto.phone ?? current.phone},
         website = ${dto.website ?? current.website}, notes = ${dto.notes ?? current.notes},
-        updated_at = now() where id = ${id}`,
+        updated_at = now() where id = ${id} and tenant_id = ${tenantId()}`,
     );
     if (dto.addresses !== undefined) {
       await this.db.execute(
-        sql`delete from contact_addresses where contact_id = ${id}`,
+        sql`delete from contact_addresses where contact_id = ${id} and tenant_id = ${tenantId()}`,
       );
       await this.replaceAddresses(id, dto.addresses);
     }
     if (dto.company_details !== undefined || dto.person_details !== undefined) {
       await this.db.execute(
-        sql`delete from company_details where contact_id = ${id}`,
+        sql`delete from company_details where contact_id = ${id} and tenant_id = ${tenantId()}`,
       );
       await this.db.execute(
-        sql`delete from person_details where contact_id = ${id}`,
+        sql`delete from person_details where contact_id = ${id} and tenant_id = ${tenantId()}`,
       );
       await this.upsertDetails(
         id,
@@ -222,7 +228,9 @@ export class ContactsService {
 
   async remove(id: string): Promise<{ ok: true }> {
     await this.get(id);
-    await this.db.execute(sql`delete from contacts where id = ${id}`);
+    await this.db.execute(
+      sql`delete from contacts where id = ${id} and tenant_id = ${tenantId()}`,
+    );
     return { ok: true };
   }
 
@@ -233,19 +241,34 @@ export class ContactsService {
     const ids = rows.map((r) => r.id);
     const [addrRes, compRes, persRes, linkRes, roleRes] = await Promise.all([
       this.db.execute(
-        sql`select * from contact_addresses where contact_id IN (${sql.join(ids.map((v) => sql`${v}::uuid`), sql`, `)})`,
+        sql`select * from contact_addresses where contact_id IN (${sql.join(
+          ids.map((v) => sql`${v}::uuid`),
+          sql`, `,
+        )}) and tenant_id = ${tenantId()}`,
       ),
       this.db.execute(
-        sql`select * from company_details where contact_id IN (${sql.join(ids.map((v) => sql`${v}::uuid`), sql`, `)})`,
+        sql`select * from company_details where contact_id IN (${sql.join(
+          ids.map((v) => sql`${v}::uuid`),
+          sql`, `,
+        )}) and tenant_id = ${tenantId()}`,
       ),
       this.db.execute(
-        sql`select * from person_details where contact_id IN (${sql.join(ids.map((v) => sql`${v}::uuid`), sql`, `)})`,
+        sql`select * from person_details where contact_id IN (${sql.join(
+          ids.map((v) => sql`${v}::uuid`),
+          sql`, `,
+        )}) and tenant_id = ${tenantId()}`,
       ),
       this.db.execute(
-        sql`select contact_id, type from contact_type_links where contact_id IN (${sql.join(ids.map((v) => sql`${v}::uuid`), sql`, `)})`,
+        sql`select contact_id, type from contact_type_links where contact_id IN (${sql.join(
+          ids.map((v) => sql`${v}::uuid`),
+          sql`, `,
+        )}) and tenant_id = ${tenantId()}`,
       ),
       this.db.execute(
-        sql`select contact_id, role from person_roles where contact_id IN (${sql.join(ids.map((v) => sql`${v}::uuid`), sql`, `)})`,
+        sql`select contact_id, role from person_roles where contact_id IN (${sql.join(
+          ids.map((v) => sql`${v}::uuid`),
+          sql`, `,
+        )}) and tenant_id = ${tenantId()}`,
       ),
     ]);
     const addrs = addrRes.rows as AddressRow[];
@@ -289,8 +312,8 @@ export class ContactsService {
   ): Promise<void> {
     for (const a of addresses ?? []) {
       await this.db.execute(
-        sql`insert into contact_addresses (id, contact_id, kind, street, zip, city, country)
-          values (${a.id ?? randomUUID()}, ${contactId}, ${a.kind ?? 'other'},
+        sql`insert into contact_addresses (id, tenant_id, contact_id, kind, street, zip, city, country)
+          values (${a.id ?? randomUUID()}, ${tenantId()}, ${contactId}, ${a.kind ?? 'other'},
             ${a.street ?? ''}, ${a.zip ?? ''}, ${a.city ?? ''}, ${a.country ?? 'DE'})`,
       );
     }
@@ -304,8 +327,8 @@ export class ContactsService {
   ): Promise<void> {
     if (entityType === 'company' && company) {
       await this.db.execute(
-        sql`insert into company_details (contact_id, legal_name, tax_id, tax_number, commercial_register, managing_director, logo_path)
-          values (${contactId}, ${company.legal_name ?? ''}, ${company.tax_id ?? ''},
+        sql`insert into company_details (contact_id, tenant_id, legal_name, tax_id, tax_number, commercial_register, managing_director, logo_path)
+          values (${contactId}, ${tenantId()}, ${company.legal_name ?? ''}, ${company.tax_id ?? ''},
             ${company.tax_number ?? ''}, ${company.commercial_register ?? ''},
             ${company.managing_director ?? ''}, ${company.logo_path ?? ''})
           on conflict (contact_id) do update set legal_name = excluded.legal_name,
@@ -316,8 +339,8 @@ export class ContactsService {
     }
     if (entityType === 'person' && person) {
       await this.db.execute(
-        sql`insert into person_details (contact_id, first_name, last_name, birth_date, position)
-          values (${contactId}, ${person.first_name ?? ''}, ${person.last_name ?? ''},
+        sql`insert into person_details (contact_id, tenant_id, first_name, last_name, birth_date, position)
+          values (${contactId}, ${tenantId()}, ${person.first_name ?? ''}, ${person.last_name ?? ''},
             ${person.birth_date ?? null}, ${person.position ?? ''})
           on conflict (contact_id) do update set first_name = excluded.first_name,
             last_name = excluded.last_name, birth_date = excluded.birth_date,
@@ -331,11 +354,11 @@ export class ContactsService {
     types: string[],
   ): Promise<void> {
     await this.db.execute(
-      sql`delete from contact_type_links where contact_id = ${contactId}`,
+      sql`delete from contact_type_links where contact_id = ${contactId} and tenant_id = ${tenantId()}`,
     );
     for (const t of types) {
       await this.db.execute(
-        sql`insert into contact_type_links (contact_id, type) values (${contactId}, ${t})
+        sql`insert into contact_type_links (contact_id, tenant_id, type) values (${contactId}, ${tenantId()}, ${t})
           on conflict do nothing`,
       );
     }
@@ -346,11 +369,11 @@ export class ContactsService {
     roles: string[],
   ): Promise<void> {
     await this.db.execute(
-      sql`delete from person_roles where contact_id = ${contactId}`,
+      sql`delete from person_roles where contact_id = ${contactId} and tenant_id = ${tenantId()}`,
     );
     for (const role of roles) {
       await this.db.execute(
-        sql`insert into person_roles (contact_id, role) values (${contactId}, ${role})
+        sql`insert into person_roles (contact_id, tenant_id, role) values (${contactId}, ${tenantId()}, ${role})
           on conflict do nothing`,
       );
     }

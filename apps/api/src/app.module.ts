@@ -1,6 +1,6 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
-import { APP_GUARD } from '@nestjs/core';
+import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { ArticlesModule } from './articles/articles.module';
 import { AssetCategoriesModule } from './asset-categories/asset-categories.module';
@@ -31,7 +31,9 @@ import { SkrModule } from './skr/skr.module';
 import { StatsModule } from './stats/stats.module';
 import { TokensController } from './tokens/tokens.controller';
 import { TripsModule } from './trips/trips.module';
+import { UsersModule } from './users/users.module';
 import { WorktimeModule } from './worktime/worktime.module';
+import { TenantInterceptor } from './common/tenant.interceptor';
 
 @Module({
   imports: [
@@ -59,6 +61,7 @@ import { WorktimeModule } from './worktime/worktime.module';
     SkrModule,
     StatsModule,
     TripsModule,
+    UsersModule,
     WorktimeModule,
   ],
   controllers: [HealthController, TokensController],
@@ -74,6 +77,8 @@ import { WorktimeModule } from './worktime/worktime.module';
     // cookie or API token unless marked @Public().
     { provide: APP_GUARD, useClass: AuthGuard },
     { provide: APP_GUARD, useClass: ThrottlerGuard },
+    // Mandantenkontext pro Request (P0-01) — läuft nach dem Guard.
+    { provide: APP_INTERCEPTOR, useClass: TenantInterceptor },
   ],
 })
 export class AppModule {}

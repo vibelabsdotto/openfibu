@@ -1,13 +1,17 @@
 import { Request } from 'express';
+import type { TenantRole } from '../common/tenant';
 
 /**
- * Single-workspace identity (CONTRACT §1): every authenticated identity
- * (session OR token) has full CRUD on all data. No user id, no ownership —
- * just the email for display/audit and the mechanism used.
+ * Identität eines Requests (CONTRACT §1): Session oder API-Token,
+ * immer an genau einen Mandanten gebunden (P0-01). `role` steuert
+ * Verwaltungsrechte (Benutzer, fremde Token, Periodensperren);
+ * Fachdaten-CRUD steht jedem aktiven Mitglied zu.
  */
 export interface AuthContext {
   email: string;
   via: 'session' | 'token';
+  tenantId: string;
+  role: TenantRole;
 }
 
 export interface AuthenticatedRequest extends Request {

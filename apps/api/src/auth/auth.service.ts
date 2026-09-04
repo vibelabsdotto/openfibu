@@ -5,11 +5,12 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { Request } from 'express';
+import { runWithTenant, type TenantRole } from '../common/tenant';
 import { DatabaseService } from '../database/database.service';
-import { apiTokens } from '../database/schema';
+import { apiTokens, user } from '../database/schema';
 import { AuthProviderToken } from './auth.constants';
 import type { AuthContext } from './auth.types';
 import type { Auth } from './auth';
@@ -24,7 +25,7 @@ export interface CreatedToken {
 
 export type TokenMeta = Pick<
   typeof apiTokens.$inferSelect,
-  'id' | 'name' | 'prefix' | 'createdAt' | 'lastUsedAt'
+  'id' | 'name' | 'prefix' | 'createdAt' | 'lastUsedAt' | 'ownerEmail'
 >;
 
 /** `last_used_at` is refreshed at most once per minute (CONTRACT §3). */
@@ -39,6 +40,9 @@ export class AuthService {
 
   private auth?: Auth;
 
+  /** Bootstrap-Owner aus ENV (kein Self-Service). */
+  private readonly ownerEmails: Set<string>;
+
   constructor(
     private readonly database: DatabaseService,
     config: ConfigService,
@@ -52,6 +56,12 @@ export class AuthService {
         'BETTER_AUTH_SECRET must be set to a real secret (32+ bytes) — see .env.example',
       );
     }
+    this.ownerEmails = new Set(
+      (config.get<string>('OWNER_EMAILS') ?? '')
+        .split(',')
+        .map((e) => e.trim().toLowerCase())
+        .filter(Boolean),
+    );
     if (auth) this.auth = auth;
   }
 
@@ -59,7 +69,8 @@ export class AuthService {
    * Verification order per CONTRACT §3:
    * 1. Better-Auth session cookie (verified via `auth.api.getSession`),
    * 2. API token (`Authorization: Bearer *** SHA-256 lookup).
-   * Single-workspace: the identity is just { email, via } — no ownership.
+   * Jede Identität wird an genau einen Mandanten gebunden (P0-01);
+   * deaktivierte Benutzer werden abgewiesen.
    * Returns null when neither mechanism authenticates.
    *
    * P0-02: Es gibt bewusst KEINEN direkten Session-Token-Vergleich gegen
@@ -87,15 +98,41 @@ export class AuthService {
         headers: toPlainHeaders(headers),
       });
       if (result?.user?.id) {
-        return {
-          email: result.user.email.toLowerCase(),
-          via: 'session',
-        };
+        return this.identity(result.user.email.toLowerCase(), 'session');
       }
     } catch (error) {
       this.logger.debug(`session lookup failed: ${stringifyError(error)}`);
     }
     return null;
+  }
+
+  /**
+   * Bindet eine verifizierte E-Mail an Mandant + Rolle (P0-01):
+   * - deaktivierte Benutzer: abgewiesen (null),
+   * - Rolle `owner` per OWNER_EMAILS-ENV oder user.role,
+   * - Mandant aus user.tenant_id, sonst Default-Mandant.
+   */
+  private async identity(
+    email: string,
+    via: 'session' | 'token',
+  ): Promise<AuthContext | null> {
+    const rows = await this.database.db
+      .select()
+      .from(user)
+      .where(sql`lower(${user.email}) = ${email.toLowerCase()}`);
+    const row = rows[0];
+    if (row?.disabled) return null;
+    const tenantId = row?.tenantId ?? (await this.defaultTenant());
+    const role: TenantRole =
+      this.ownerEmails.has(email.toLowerCase()) || row?.role === 'owner'
+        ? 'owner'
+        : 'member';
+    return { email, via, tenantId, role };
+  }
+
+  /** Default-Mandant (Migration 0003; defensiv angelegt, falls leer). */
+  async defaultTenant(): Promise<string> {
+    return this.database.defaultTenantId();
   }
 
   private async authenticateApiToken(
@@ -124,15 +161,20 @@ export class AuthService {
         .set({ lastUsedAt: new Date(now) })
         .where(eq(apiTokens.id, row.id));
     }
-    return { email: row.ownerEmail, via: 'token' };
+    return this.identity(row.ownerEmail, 'token');
   }
 
-  async createToken(ownerEmail: string, name: string): Promise<CreatedToken> {
+  async createToken(
+    ownerEmail: string,
+    name: string,
+    tenantId: string,
+  ): Promise<CreatedToken> {
     const token = `va_${randomBytes(24).toString('hex')}`;
     const id = randomUUID();
     const prefix = token.slice(0, 12);
     await this.database.db.insert(apiTokens).values({
       id,
+      tenantId,
       ownerEmail,
       name,
       tokenHash: hashToken(token),
@@ -141,29 +183,55 @@ export class AuthService {
     return { id, token, prefix };
   }
 
-  /** Single-workspace: lists all tokens, newest first, never hashes. */
-  async listTokens(): Promise<TokenMeta[]> {
-    return this.database.db
+  /**
+   * Token-Metadaten (P1-15): Owner sieht alle (mit Inhaber), Mitglieder
+   * nur eigene. Hashes verlassen den Server nie.
+   */
+  async listTokens(auth: AuthContext): Promise<TokenMeta[]> {
+    const base = this.database.db
       .select({
         id: apiTokens.id,
         name: apiTokens.name,
         prefix: apiTokens.prefix,
         createdAt: apiTokens.createdAt,
         lastUsedAt: apiTokens.lastUsedAt,
+        ownerEmail: apiTokens.ownerEmail,
       })
       .from(apiTokens);
+    if (auth.role === 'owner') return base;
+    return base.where(eq(apiTokens.ownerEmail, auth.email));
   }
 
-  /** Returns false when the token does not exist. */
-  async revokeToken(id: string): Promise<boolean> {
+  /**
+   * Widerruf (P1-15): Owner darf jedes Token des eigenen Mandanten
+   * widerrufen, Mitglieder nur eigene. Fremde IDs melden not_found
+   * statt Zugriff zu verraten. Returns false when nothing revoked.
+   */
+  async revokeToken(id: string, auth: AuthContext): Promise<boolean> {
+    const scope =
+      auth.role === 'owner'
+        ? and(eq(apiTokens.id, id), eq(apiTokens.tenantId, auth.tenantId))
+        : and(
+            eq(apiTokens.id, id),
+            eq(apiTokens.ownerEmail, auth.email),
+            eq(apiTokens.tenantId, auth.tenantId),
+          );
     const rows = await this.database.db
       .select({ id: apiTokens.id })
       .from(apiTokens)
-      .where(eq(apiTokens.id, id));
+      .where(scope);
     if (!rows[0]) return false;
     await this.database.db.delete(apiTokens).where(eq(apiTokens.id, id));
     this.lastUsedCache.delete(id);
     return true;
+  }
+
+  /** Führt `fn` im Kontext dieser Identität aus (Tests, interne Aufrufe). */
+  withAuth<T>(auth: AuthContext, fn: () => T): T {
+    return runWithTenant(
+      { tenantId: auth.tenantId, email: auth.email, role: auth.role },
+      fn,
+    );
   }
 }
 

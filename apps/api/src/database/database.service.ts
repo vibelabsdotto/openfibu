@@ -65,6 +65,30 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
+   * Default-Mandant (Migration 0003; defensiv angelegt, falls leer).
+   * Genutzt für Seeds und Identitäten ohne eigene Zeile.
+   */
+  private cachedTenantId: string | null = null;
+
+  async defaultTenantId(): Promise<string> {
+    if (this.cachedTenantId) return this.cachedTenantId;
+    const { tenants } = databaseSchema;
+    const rows = await this.db
+      .select({ id: tenants.id })
+      .from(tenants)
+      .orderBy(tenants.createdAt)
+      .limit(1);
+    if (rows[0]) {
+      this.cachedTenantId = rows[0].id;
+      return rows[0].id;
+    }
+    const id = randomUUID();
+    await this.db.insert(tenants).values({ id, name: 'VibeLabs' });
+    this.cachedTenantId = id;
+    return id;
+  }
+
+  /**
    * Echte Transaktion auf EINER ausgecheckten Connection (P1-01).
    * Alle Statements in `fn` teilen sich einen Client: BEGIN … COMMIT,
    * bei Fehlern ROLLBACK. `tx` hat dieselbe `{ execute }`-Form wie `db`,
@@ -183,6 +207,7 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
 
     // Standard-SKR04 (CONTRACT §2 chart_of_accounts).
     if (await this.tableIsEmpty(chartOfAccounts)) {
+      const tenantId = await this.defaultTenantId();
       const seed = readSeed<{
         framework: number | string;
         accounts: Array<{
@@ -196,6 +221,7 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       await this.db.insert(chartOfAccounts).values(
         seed.accounts.map((a) => ({
           id: randomUUID(),
+          tenantId,
           framework,
           number: String(a.account_number),
           name: a.name,
@@ -213,6 +239,7 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     if (await this.tableIsEmpty(bankAccounts)) {
       await this.db.insert(bankAccounts).values({
         id: randomUUID(),
+        tenantId: await this.defaultTenantId(),
         name: 'Kasse',
         holder: '',
         iban: '',

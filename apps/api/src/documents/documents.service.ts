@@ -3,6 +3,7 @@ import { sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { unlink } from 'node:fs/promises';
 import { DatabaseService } from '../database/database.service';
+import { tenantId } from '../common/tenant';
 import type { CreateDocumentDto, UpdateDocumentDto } from './dto';
 
 /** Minimal structural view on DatabaseService.db (raw SQL via drizzle `sql`). */
@@ -77,19 +78,19 @@ export class DocumentsService {
   constructor(private readonly databaseService: DatabaseService) {}
 
   private get db(): RawDb {
-    return this.databaseService.db as unknown as RawDb;
+    return this.databaseService.db;
   }
 
   async list(): Promise<DocumentShape[]> {
     const result = await this.db.execute(
-      sql`select * from documents order by date desc, created_at desc`,
+      sql`select * from documents where tenant_id = ${tenantId()} order by date desc, created_at desc`,
     );
     return (result.rows as DocumentRow[]).map(mapRow);
   }
 
   async get(id: string): Promise<DocumentShape> {
     const result = await this.db.execute(
-      sql`select * from documents where id = ${id}`,
+      sql`select * from documents where id = ${id} and tenant_id = ${tenantId()}`,
     );
     const first = (result.rows as DocumentRow[])[0];
     if (!first) throw new NotFoundException({ error: 'not_found' });
@@ -110,8 +111,8 @@ export class DocumentsService {
     const number = dto.number ?? (await this.allocateReceiptNumber());
     const id = randomUUID();
     await this.db.execute(
-      sql`insert into documents (id, number, date, filename, path, info)
-        values (${id}, ${number}, ${dto.date}, ${file?.filename ?? ''},
+      sql`insert into documents (id, tenant_id, number, date, filename, path, info)
+        values (${id}, ${tenantId()}, ${number}, ${dto.date}, ${file?.filename ?? ''},
           ${file?.path ?? ''}, ${dto.info ?? ''})`,
     );
     return this.get(id);
@@ -123,7 +124,7 @@ export class DocumentsService {
       sql`update documents set number = ${dto.number ?? current.number},
         date = ${dto.date ?? current.date},
         info = ${dto.info ?? current.info},
-        updated_at = now() where id = ${id}`,
+        updated_at = now() where id = ${id} and tenant_id = ${tenantId()}`,
     );
     return this.get(id);
   }
@@ -131,12 +132,14 @@ export class DocumentsService {
   async remove(id: string): Promise<{ ok: true }> {
     const current = await this.get(id);
     await this.db.execute(
-      sql`delete from booking_documents where document_id = ${id}`,
+      sql`delete from booking_documents where document_id = ${id} and tenant_id = ${tenantId()}`,
     );
     if (current.path !== '') {
       await unlink(current.path).catch(() => undefined);
     }
-    await this.db.execute(sql`delete from documents where id = ${id}`);
+    await this.db.execute(
+      sql`delete from documents where id = ${id} and tenant_id = ${tenantId()}`,
+    );
     return { ok: true };
   }
 
@@ -148,13 +151,13 @@ export class DocumentsService {
     await this.db.execute(sql`begin`);
     try {
       const locked = await this.db.execute(
-        sql`select * from number_ranges where kind = 'receipt' order by year desc nulls last limit 1 for update`,
+        sql`select * from number_ranges where kind = 'receipt' and tenant_id = ${tenantId()} order by year desc nulls last limit 1 for update`,
       );
       const current = (locked.rows as Record<string, unknown>[])[0];
       if (!current) throw new NotFoundException({ error: 'not_found' });
       const seq = Number(current.current ?? 0) + 1;
       await this.db.execute(
-        sql`update number_ranges set current = ${seq} where id = ${String(current.id)}`,
+        sql`update number_ranges set current = ${seq} where id = ${String(current.id)} and tenant_id = ${tenantId()}`,
       );
       await this.db.execute(sql`commit`);
       const year =

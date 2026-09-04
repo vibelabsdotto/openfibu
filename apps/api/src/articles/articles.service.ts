@@ -6,6 +6,7 @@ import {
 import { sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { DatabaseService } from '../database/database.service';
+import { tenantId } from '../common/tenant';
 import { toEur, toMinor } from '../money';
 import type { CreateArticleDto, UpdateArticleDto } from './dto';
 
@@ -101,16 +102,16 @@ export class ArticlesService {
     const { active } = query;
     const result =
       active === undefined || active === ''
-        ? await this.db.execute(sql`select * from articles order by name asc`)
+        ? await this.db.execute(sql`select * from articles where tenant_id = ${tenantId()} order by name asc`)
         : await this.db.execute(
-            sql`select * from articles where active = ${active === 'true'} order by name asc`,
+            sql`select * from articles where active = ${active === 'true'} and tenant_id = ${tenantId()} order by name asc`,
           );
     return (result.rows as ArticleRow[]).map(mapRow);
   }
 
   async get(id: string): Promise<ArticleShape> {
     const result = await this.db.execute(
-      sql`select * from articles where id = ${id}`,
+      sql`select * from articles where id = ${id} and tenant_id = ${tenantId()}`,
     );
     const first = (result.rows as ArticleRow[])[0];
     if (!first) throw new NotFoundException({ error: 'not_found' });
@@ -121,8 +122,8 @@ export class ArticlesService {
     const netPrice = resolveNetPrice(dto) ?? 0;
     const id = randomUUID();
     await this.db.execute(
-      sql`insert into articles (id, name, unit, net_price, tax_rate, description, active)
-        values (${id}, ${dto.name}, ${dto.unit ?? 'Stk'}, ${netPrice},
+      sql`insert into articles (id, tenant_id, name, unit, net_price, tax_rate, description, active)
+        values (${id}, ${tenantId()}, ${dto.name}, ${dto.unit ?? 'Stk'}, ${netPrice},
           ${dto.tax_rate === undefined ? '19' : String(dto.tax_rate)},
           ${dto.description ?? ''}, ${dto.active ?? true})`,
     );
@@ -138,14 +139,14 @@ export class ArticlesService {
         tax_rate = ${dto.tax_rate === undefined ? String(current.tax_rate) : String(dto.tax_rate)},
         description = ${dto.description ?? current.description},
         active = ${dto.active ?? current.active}
-        where id = ${id}`,
+        where id = ${id} and tenant_id = ${tenantId()}`,
     );
     return this.get(id);
   }
 
   async remove(id: string): Promise<{ ok: true }> {
     await this.get(id);
-    await this.db.execute(sql`delete from articles where id = ${id}`);
+    await this.db.execute(sql`delete from articles where id = ${id} and tenant_id = ${tenantId()}`);
     return { ok: true };
   }
 }

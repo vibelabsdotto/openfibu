@@ -6,6 +6,7 @@ import {
 import { sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { DatabaseService } from '../database/database.service';
+import { tenantId } from '../common/tenant';
 import { toEur } from '../money';
 import type { CreateReminderDto, UpdateReminderDto } from './dto';
 
@@ -52,7 +53,8 @@ export class RemindersService {
   async list(): Promise<ReminderShape[]> {
     const res = await this.db.execute(
       sql`select r.*, i.number as invoice_number from reminders r
-        left join invoices i on i.id = r.invoice_id
+        left join invoices i on i.id = r.invoice_id and i.tenant_id = ${tenantId()}
+        where r.tenant_id = ${tenantId()}
         order by r.sent_at desc`,
     );
     return (res.rows as Record<string, unknown>[]).map(mapReminder);
@@ -67,10 +69,10 @@ export class RemindersService {
       .slice(0, 10);
     const res = await this.db.execute(
       sql`select i.id, i.number, i.due_date, i.status, i.gross_total,
-        coalesce((select sum(p.amount) from invoice_payments p where p.invoice_id = i.id), 0) as paid_sum,
-        (select count(*) from reminders r where r.invoice_id = i.id) as reminders_sent
+        coalesce((select sum(p.amount) from invoice_payments p where p.invoice_id = i.id and p.tenant_id = ${tenantId()}), 0) as paid_sum,
+        (select count(*) from reminders r where r.invoice_id = i.id and r.tenant_id = ${tenantId()}) as reminders_sent
         from invoices i
-        where (i.document_type = 'invoice' or i.document_type is null)
+        where (i.document_type = 'invoice' or i.document_type is null) and i.tenant_id = ${tenantId()}
         and i.status in ('sent', 'partial', 'overdue')
         and i.due_date is not null and i.due_date <= ${horizon}
         order by i.due_date asc`,
@@ -99,15 +101,15 @@ export class RemindersService {
   async create(dto: CreateReminderDto): Promise<ReminderShape> {
     assertLevel(dto.level);
     const inv = await this.db.execute(
-      sql`select id, number from invoices where id = ${dto.invoice_id}`,
+      sql`select id, number from invoices where id = ${dto.invoice_id} and tenant_id = ${tenantId()}`,
     );
     if (inv.rows.length === 0) {
       throw new NotFoundException({ error: 'invoice_not_found' });
     }
     const id = randomUUID();
     await this.db.execute(
-      sql`insert into reminders (id, invoice_id, level, sent_at, notes)
-        values (${id}, ${dto.invoice_id}, ${dto.level},
+      sql`insert into reminders (id, tenant_id, invoice_id, level, sent_at, notes)
+        values (${id}, ${tenantId()}, ${dto.invoice_id}, ${dto.level},
           ${dto.sent_at ?? new Date().toISOString()}, ${dto.notes ?? ''})`,
     );
     return this.get(id);
@@ -116,7 +118,7 @@ export class RemindersService {
   async get(id: string): Promise<ReminderShape> {
     const res = await this.db.execute(
       sql`select r.*, i.number as invoice_number from reminders r
-        left join invoices i on i.id = r.invoice_id where r.id = ${id}`,
+        left join invoices i on i.id = r.invoice_id and i.tenant_id = ${tenantId()} where r.id = ${id} and r.tenant_id = ${tenantId()}`,
     );
     const row = res.rows[0] as Record<string, unknown> | undefined;
     if (!row) throw new NotFoundException({ error: 'not_found' });
@@ -129,14 +131,14 @@ export class RemindersService {
     await this.db.execute(
       sql`update reminders set level = ${dto.level ?? current.level},
         sent_at = ${dto.sent_at ?? current.sent_at},
-        notes = ${dto.notes ?? current.notes} where id = ${id}`,
+        notes = ${dto.notes ?? current.notes} where id = ${id} and tenant_id = ${tenantId()}`,
     );
     return this.get(id);
   }
 
   async remove(id: string): Promise<{ ok: true }> {
     await this.get(id);
-    await this.db.execute(sql`delete from reminders where id = ${id}`);
+    await this.db.execute(sql`delete from reminders where id = ${id} and tenant_id = ${tenantId()}`);
     return { ok: true };
   }
 }

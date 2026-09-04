@@ -11,6 +11,7 @@ import { assetCategories, assets } from '../db/assets_time';
 import { toEur, toMinor } from '../money';
 import { computeSchedule, type ScheduleRow } from './depreciation';
 import { DatabaseService } from '../database/database.service';
+import { tenantId } from '../common/tenant';
 
 
 const METHODS = new Set(['linear', 'declining', 'gwg']);
@@ -174,7 +175,7 @@ export class AssetsService {
     const rows = (await this.db
       .select()
       .from(assets)
-      .where(eq(assets.id, id))
+      .where(and(eq(assets.id, id), eq(assets.tenantId, tenantId())))
       .limit(1)) as Record<string, any>[];
     return rows[0] ?? null;
   }
@@ -217,7 +218,7 @@ export class AssetsService {
     method?: unknown;
     parent_id?: unknown;
   }): Promise<{ assets: AssetDto[] }> {
-    const conds: SQL[] = [];
+    const conds: SQL[] = [eq(assets.tenantId, tenantId())];
     if (query.method !== undefined && query.method !== null && query.method !== '') {
       conds.push(eq(assets.method, assertMethod(query.method)));
     }
@@ -235,6 +236,7 @@ export class AssetsService {
   }
 
   async create(data: CreateAssetInput): Promise<AssetDto> {
+    const tid = tenantId();
     const name = String(data.name ?? '').trim();
     if (!name) bad();
     const method = assertMethod(data.method);
@@ -261,13 +263,14 @@ export class AssetsService {
     const pattern = `INV-${yy}-%`;
     const created = await this.db.transaction(async (tx: any) => {
       const res = await tx.execute(
-        sql`SELECT COALESCE(MAX(CAST(SUBSTRING(inventory_number FROM 8) AS INTEGER)), 0) AS max FROM assets WHERE inventory_number LIKE ${pattern}`,
+        sql`SELECT COALESCE(MAX(CAST(SUBSTRING(inventory_number FROM 8) AS INTEGER)), 0) AS max FROM assets WHERE inventory_number LIKE ${pattern} and tenant_id = ${tid}`,
       );
       const inv = `INV-${yy}-${String(extractMax(res) + 1).padStart(3, '0')}`;
       const rows = (await tx
         .insert(assets)
         .values({
           id: randomUUID(),
+          tenantId: tid,
           inventoryNumber: inv,
           name,
           categoryId,
@@ -294,7 +297,7 @@ export class AssetsService {
     const kids = (await this.db
       .select()
       .from(assets)
-      .where(eq(assets.parentId, id))) as Record<string, any>[];
+      .where(and(eq(assets.parentId, id), eq(assets.tenantId, tenantId())))) as unknown as Record<string, any>[];
     return {
       ...mapAsset(row),
       schedule,
@@ -362,7 +365,7 @@ export class AssetsService {
         bookingId,
         notes,
       })
-      .where(eq(assets.id, id))
+      .where(and(eq(assets.id, id), eq(assets.tenantId, tenantId())))
       .returning()) as Record<string, any>[];
     if (!updated[0]) throw new NotFoundException({ error: 'not_found' });
     return mapAsset(updated[0]);
@@ -371,7 +374,7 @@ export class AssetsService {
   async remove(id: string): Promise<{ ok: boolean }> {
     const row = await this.findById(id);
     if (!row) throw new NotFoundException({ error: 'not_found' });
-    await this.db.delete(assets).where(eq(assets.id, id));
+    await this.db.delete(assets).where(and(eq(assets.id, id), eq(assets.tenantId, tenantId())));
     return { ok: true };
   }
 }

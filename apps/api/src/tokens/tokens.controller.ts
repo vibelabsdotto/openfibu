@@ -32,18 +32,22 @@ export class TokensController {
     @Body() dto: CreateTokenDto,
   ): Promise<{ id: string; token: string; prefix: string }> {
     // Plaintext token is returned exactly once — only the hash is stored.
-    return this.auth.createToken(auth.email, dto.name);
+    return this.auth.createToken(auth.email, dto.name, auth.tenantId);
   }
 
   @Get()
-  async list(): Promise<{ tokens: TokenMeta[] }> {
-    // Single-workspace: all tokens, camelCase, never hashes (CONTRACT §4).
-    return { tokens: await this.auth.listTokens() };
+  async list(@Auth() auth: AuthContext): Promise<{ tokens: TokenMeta[] }> {
+    // Owner: alle (mit Inhaber); Mitglieder: nur eigene (P1-15).
+    return { tokens: await this.auth.listTokens(auth) };
   }
 
   @Delete(':id')
-  async remove(@Param('id') id: string): Promise<{ ok: boolean }> {
-    if (!(await this.auth.revokeToken(id))) {
+  @HttpCode(200)
+  async remove(
+    @Param('id') id: string,
+    @Auth() auth: AuthContext,
+  ): Promise<{ ok: boolean }> {
+    if (!(await this.auth.revokeToken(id, auth))) {
       throw new NotFoundException('not_found');
     }
     return { ok: true };

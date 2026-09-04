@@ -1,5 +1,18 @@
 import { BadRequestException } from '@nestjs/common';
-import { and, asc, desc, eq, gt, ilike, isNotNull, isNull, lt, ne, or, sql } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gt,
+  ilike,
+  isNotNull,
+  isNull,
+  lt,
+  ne,
+  or,
+  sql,
+} from 'drizzle-orm';
 import type { SQL } from 'drizzle-orm';
 import type { Pool } from 'pg';
 
@@ -23,13 +36,7 @@ export interface ListQuery {
 }
 
 export type FilterOp =
-  | 'contains'
-  | 'is'
-  | 'is_not'
-  | 'is_empty'
-  | 'is_not_empty'
-  | 'gt'
-  | 'lt';
+  'contains' | 'is' | 'is_not' | 'is_empty' | 'is_not_empty' | 'gt' | 'lt';
 
 export interface FilterSpec {
   field: string;
@@ -110,7 +117,7 @@ export function parseFilters(
     };
     if (typeof field !== 'string' || !cols.has(field)) continue;
     if (typeof op !== 'string' || !FILTER_OPS.has(op)) continue;
-    out.push({ field, op: op as FilterOp, value });
+    out.push({ field, op: op, value });
   }
   return out;
 }
@@ -121,10 +128,10 @@ type ColumnOf = (field: string) => ReturnType<typeof sql.raw> | never;
  * Build drizzle WHERE conditions from validated filter specs. `column`
  * maps an allowlisted field name to its drizzle column object.
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
+
 export function buildFilterConditions<TColumn = any>(
   specs: FilterSpec[],
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+
   column: (field: string) => any,
 ): SQL[] {
   const conditions: SQL[] = [];
@@ -141,7 +148,9 @@ export function buildFilterConditions<TColumn = any>(
         conditions.push(eq(col as never, value as never));
         break;
       case 'is_not':
-        conditions.push(or(isNull(col as never), ne(col as never, value as never)) as SQL);
+        conditions.push(
+          or(isNull(col as never), ne(col as never, value as never)) as SQL,
+        );
         break;
       case 'is_empty':
         conditions.push(
@@ -178,7 +187,7 @@ export function resolveSort(
 
 /** drizzle order-by helper for a validated sort column object. */
 export function orderByFor<T>(column: T, order: 'asc' | 'desc'): SQL {
-  return (order === 'asc' ? asc(column as never) : desc(column as never)) as SQL;
+  return order === 'asc' ? asc(column as never) : desc(column as never);
 }
 
 export type { ColumnOf };

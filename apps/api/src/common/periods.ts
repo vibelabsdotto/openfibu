@@ -1,6 +1,7 @@
 import { ConflictException } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import type { DbExecutor } from './audit';
+import { tenantId } from './tenant';
 
 /** Periode YYYY-MM aus ISO-Datum (YYYY-MM-DD). */
 export function periodOf(dateStr: string): string {
@@ -14,7 +15,7 @@ export async function assertPeriodOpen(
 ): Promise<void> {
   const period = periodOf(dateStr);
   const res = await exec.execute(
-    sql`select locked from accounting_periods where period = ${period}`,
+    sql`select locked from accounting_periods where period = ${period} and tenant_id = ${tenantId()}`,
   );
   const row = (res.rows as Array<{ locked: boolean }>)[0];
   if (row?.locked) {

@@ -7,6 +7,7 @@ import {
 import { sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { DatabaseService } from '../database/database.service';
+import { tenantId } from '../common/tenant';
 import { SKR_FRAMEWORKS, type CreateSkrDto, type UpdateSkrDto } from './dto';
 
 /** Minimal structural view on DatabaseService.db (raw SQL via drizzle `sql`). */
@@ -85,17 +86,17 @@ export class SkrService {
     const result =
       framework === ''
         ? await this.db.execute(
-            sql`select * from chart_of_accounts order by framework asc, number asc`,
+            sql`select * from chart_of_accounts where tenant_id = ${tenantId()} order by framework asc, number asc`,
           )
         : await this.db.execute(
-            sql`select * from chart_of_accounts where framework = ${framework} order by number asc`,
+            sql`select * from chart_of_accounts where framework = ${framework} and tenant_id = ${tenantId()} order by number asc`,
           );
     return (result.rows as SkrRow[]).map(mapRow);
   }
 
   async get(id: string): Promise<SkrShape> {
     const result = await this.db.execute(
-      sql`select * from chart_of_accounts where id = ${id}`,
+      sql`select * from chart_of_accounts where id = ${id} and tenant_id = ${tenantId()}`,
     );
     const first = (result.rows as SkrRow[])[0];
     if (!first) throw new NotFoundException({ error: 'not_found' });
@@ -105,15 +106,15 @@ export class SkrService {
   async create(dto: CreateSkrDto): Promise<SkrShape> {
     assertFramework(dto.framework);
     const dup = await this.db.execute(
-      sql`select 1 from chart_of_accounts where framework = ${dto.framework} and number = ${dto.number} limit 1`,
+      sql`select 1 from chart_of_accounts where framework = ${dto.framework} and number = ${dto.number} and tenant_id = ${tenantId()} limit 1`,
     );
     if (dup.rows.length > 0) {
       throw new ConflictException({ error: 'conflict' });
     }
     const id = randomUUID();
     await this.db.execute(
-      sql`insert into chart_of_accounts (id, framework, number, name, is_default, show_in_menu)
-        values (${id}, ${dto.framework}, ${dto.number}, ${dto.name},
+      sql`insert into chart_of_accounts (id, tenant_id, framework, number, name, is_default, show_in_menu)
+        values (${id}, ${tenantId()}, ${dto.framework}, ${dto.number}, ${dto.name},
           ${dto.is_default ?? false}, ${dto.show_in_menu ?? true})`,
     );
     return this.get(id);
@@ -138,7 +139,7 @@ export class SkrService {
       nextNumber !== current.number
     ) {
       const dup = await this.db.execute(
-        sql`select 1 from chart_of_accounts where framework = ${nextFramework} and number = ${nextNumber} and id <> ${id} limit 1`,
+        sql`select 1 from chart_of_accounts where framework = ${nextFramework} and number = ${nextNumber} and id <> ${id} and tenant_id = ${tenantId()} limit 1`,
       );
       if (dup.rows.length > 0) {
         throw new ConflictException({ error: 'conflict' });
@@ -149,7 +150,7 @@ export class SkrService {
         number = ${nextNumber}, name = ${dto.name ?? current.name},
         is_default = ${dto.is_default ?? current.is_default},
         show_in_menu = ${dto.show_in_menu ?? current.show_in_menu},
-        updated_at = now() where id = ${id}`,
+        updated_at = now() where id = ${id} and tenant_id = ${tenantId()}`,
     );
     return this.get(id);
   }
@@ -160,13 +161,13 @@ export class SkrService {
       throw new ConflictException({ error: 'conflict' });
     }
     const refs = await this.db.execute(
-      sql`select 1 from bookings where coa_id = ${id} or counter_coa_id = ${id} limit 1`,
+      sql`select 1 from bookings where (coa_id = ${id} or counter_coa_id = ${id}) and tenant_id = ${tenantId()} limit 1`,
     );
     if (refs.rows.length > 0) {
       throw new ConflictException({ error: 'conflict' });
     }
     await this.db.execute(
-      sql`delete from chart_of_accounts where id = ${id}`,
+      sql`delete from chart_of_accounts where id = ${id} and tenant_id = ${tenantId()}`,
     );
     return { ok: true };
   }

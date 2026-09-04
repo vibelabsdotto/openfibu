@@ -6,6 +6,7 @@ import {
 import { sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { DatabaseService } from '../database/database.service';
+import { tenantId } from '../common/tenant';
 import type { CreateCategoryDto, UpdateCategoryDto } from './dto';
 
 /** Minimal structural view on DatabaseService.db (raw SQL via drizzle `sql`). */
@@ -73,7 +74,7 @@ export class CategoriesService {
 
   async list(): Promise<CategoryShape[]> {
     const result = await this.db.execute(
-      sql`select * from categories order by name asc`,
+      sql`select * from categories where tenant_id = ${tenantId()} order by name asc`,
     );
     return toTree(result.rows as CategoryRow[]);
   }
@@ -81,7 +82,7 @@ export class CategoriesService {
   /** Einzelner Teilbaum (Knoten + alle Nachfahren, `children` nested). */
   async get(id: string): Promise<CategoryShape> {
     const result = await this.db.execute(
-      sql`select * from categories order by name asc`,
+      sql`select * from categories where tenant_id = ${tenantId()} order by name asc`,
     );
     const tree = toTree(result.rows as CategoryRow[]);
     const found = findNode(tree, id);
@@ -97,8 +98,8 @@ export class CategoriesService {
     const parentId = dto.parent_id ?? null;
     const kind = dto.kind ?? 'business';
     await this.db.execute(
-      sql`insert into categories (id, name, parent_id, kind)
-        values (${id}, ${dto.name}, ${parentId}, ${kind})`,
+      sql`insert into categories (id, tenant_id, name, parent_id, kind)
+        values (${id}, ${tenantId()}, ${dto.name}, ${parentId}, ${kind})`,
     );
     return { id, name: dto.name, parent_id: parentId, kind, children: [] };
   }
@@ -116,20 +117,20 @@ export class CategoriesService {
       sql`update categories set name = ${dto.name ?? str(current.name)},
         parent_id = ${dto.parent_id === undefined ? current.parent_id : dto.parent_id},
         kind = ${dto.kind ?? str(current.kind, 'business')}
-        where id = ${id}`,
+        where id = ${id} and tenant_id = ${tenantId()}`,
     );
     return this.get(id);
   }
 
   async remove(id: string): Promise<{ ok: true }> {
     await this.requireExists(id);
-    await this.db.execute(sql`delete from categories where id = ${id}`);
+    await this.db.execute(sql`delete from categories where id = ${id} and tenant_id = ${tenantId()}`);
     return { ok: true };
   }
 
   private async requireRows(id: string): Promise<unknown[]> {
     const result = await this.db.execute(
-      sql`select * from categories where id = ${id}`,
+      sql`select * from categories where id = ${id} and tenant_id = ${tenantId()}`,
     );
     if (result.rows.length === 0) {
       throw new NotFoundException({ error: 'not_found' });

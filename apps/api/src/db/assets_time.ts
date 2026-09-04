@@ -31,6 +31,7 @@ export const assetCategories = pgTable('asset_categories', {
 
 export const assets = pgTable('assets', {
   id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id').notNull(),
   inventoryNumber: text('inventory_number').notNull().unique(),
   name: text('name').notNull(),
   // CONTRACT §2: category_id → categories (plain UUID; categories slice owns the table).
@@ -53,6 +54,7 @@ export const assetDepreciations = pgTable(
     assetId: uuid('asset_id')
       .notNull()
       .references(() => assets.id, { onDelete: 'cascade' }),
+    tenantId: uuid('tenant_id').notNull(),
     year: integer('year').notNull(),
     amount: bigint('amount', { mode: 'number' }).notNull().default(0),
     bookValueStart: bigint('book_value_start', { mode: 'number' })
@@ -67,6 +69,7 @@ export const assetDepreciations = pgTable(
 
 export const workTimes = pgTable('work_times', {
   id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id').notNull(),
   personName: text('person_name').notNull(),
   date: date('date').notNull(),
   kind: text('kind').notNull().default('work'),
@@ -81,6 +84,7 @@ export const workTimes = pgTable('work_times', {
 
 export const trips = pgTable('trips', {
   id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id').notNull(),
   driver: text('driver').notNull(),
   date: date('date').notNull(),
   startLocation: text('start_location').notNull(),
