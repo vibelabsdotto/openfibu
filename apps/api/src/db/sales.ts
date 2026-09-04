@@ -82,6 +82,9 @@ export const companyDetails = pgTable('company_details', {
   commercialRegister: text('commercial_register').notNull().default(''),
   managingDirector: text('managing_director').notNull().default(''),
   logoPath: text('logo_path').notNull().default(''),
+  /** Zahlungsverbindung für XRechnung BG-16 (BT-84/BT-85). */
+  iban: text('iban').notNull().default(''),
+  bic: text('bic').notNull().default(''),
 });
 
 export const personDetails = pgTable('person_details', {
@@ -134,12 +137,22 @@ export const invoices = pgTable(
     contactId: uuid('contact_id').references(() => contacts.id, {
       onDelete: 'set null',
     }),
-    sourceQuoteId: uuid('source_quote_id').references((): AnyPgColumn => invoices.id, {
-      onDelete: 'set null',
-    }),
+    sourceQuoteId: uuid('source_quote_id').references(
+      (): AnyPgColumn => invoices.id,
+      {
+        onDelete: 'set null',
+      },
+    ),
     issueDate: date('issue_date'),
     dueDate: date('due_date'),
     validUntil: date('valid_until'),
+    /** Liefer-/Leistungsdatum (§14 Abs. 4 Nr. 6, XRechnung BT-72). */
+    deliveryDate: date('delivery_date'),
+    /** Eingefrorenes XRechnung-XML + Hashes (P0-08, gesetzt bei finalize). */
+    finalizedXml: text('finalized_xml'),
+    finalizedPdfB64: text('finalized_pdf_b64'),
+    xmlSha256: text('xml_sha256'),
+    pdfSha256: text('pdf_sha256'),
     notes: text('notes').notNull().default(''),
     netTotal: bigint('net_total', { mode: 'number' }).notNull().default(0),
     taxTotal: bigint('tax_total', { mode: 'number' }).notNull().default(0),

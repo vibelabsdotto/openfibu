@@ -59,6 +59,14 @@ export class CompanyDetailsDto {
   @IsOptional()
   @IsString()
   logo_path?: string;
+
+  @IsOptional()
+  @IsString()
+  iban?: string;
+
+  @IsOptional()
+  @IsString()
+  bic?: string;
 }
 
 export class PersonDetailsDto {

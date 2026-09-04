@@ -73,6 +73,15 @@ export class CreateInvoiceDto {
 
   @IsOptional()
   @IsString()
+  delivery_date?: string;
+
+  /** Käufer-Referenz/Leitweg-ID (BT-10) — landet im buyer_snapshot. */
+  @IsOptional()
+  @IsString()
+  buyer_reference?: string;
+
+  @IsOptional()
+  @IsString()
   notes?: string;
 
   @IsOptional()
@@ -106,6 +115,15 @@ export class UpdateInvoiceDto {
   @IsOptional()
   @IsString()
   valid_until?: string;
+
+  @IsOptional()
+  @IsString()
+  delivery_date?: string;
+
+  /** Käufer-Referenz/Leitweg-ID (BT-10) — landet im buyer_snapshot. */
+  @IsOptional()
+  @IsString()
+  buyer_reference?: string;
 
   @IsOptional()
   @IsString()
