@@ -1576,8 +1576,27 @@ export async function cmdDashboard(args, ctx) {
     token: key
   });
   if (ctx.json) return emit(ctx, "", { instance: url, dashboard: data });
-  const d = data?.dashboard ?? data;
-  const lines = [`Dashboard ${flag(args, "year") ?? ""}`.trim()];
+  const d = data?.dashboard ?? data ?? {};
+  const lines = [`Dashboard ${flag(args, "year") ?? d.year ?? ""}`.trim()];
+  const t = d.totals ?? {};
+  if (t && typeof t === "object") {
+    for (const [k, v] of Object.entries(t)) {
+      if (v !== null && typeof v !== "object") lines.push(`  ${k}: ${v}`);
+    }
+  }
+  const monthly = Array.isArray(d.monthly) ? d.monthly : [];
+  if (monthly.length) {
+    lines.push(
+      table(
+        monthly.map((m) => ({
+          monat: m.label ?? m.year_month ?? m.month ?? "",
+          einnahmen: m.income_eur ?? m.revenue_eur ?? "",
+          ausgaben: m.expense_eur ?? m.expenses_eur ?? "",
+        })),
+        ["monat", "einnahmen", "ausgaben"],
+      ),
+    );
+  }
   for (const [k, v] of Object.entries(d ?? {})) {
     if (v !== null && typeof v !== "object") lines.push(`  ${k}: ${v}`);
   }
@@ -1596,7 +1615,34 @@ export async function cmdEuer(args, ctx) {
   const { url, key } = connect(args.instance);
   const data = await request(url, { path: "/v1/euer", query: { year: flag(args, "year") }, token: key });
   if (ctx.json) return emit(ctx, "", { instance: url, euer: data });
-  const blocks = Array.isArray(data) ? data : data?.blocks ?? data?.euer ?? [];
+  const e = data?.euer ?? data ?? {};
+  const groups = [
+    ["Betriebseinnahmen", e.einnahmen, e.totals?.einnahmen_eur],
+    ["Betriebsausgaben", e.ausgaben, e.totals?.ausgaben_eur],
+    ["Sonstige", e.sonstige, undefined],
+  ];
+  const hasGroups = groups.some(([, rows]) => Array.isArray(rows));
+  if (hasGroups) {
+    const out = [`EÜR ${e.year ?? flag(args, "year") ?? ""}`.trim()];
+    if (e.totals?.ergebnis_eur !== undefined) out.push(`Ergebnis: ${e.totals.ergebnis_eur} €`);
+    for (const [label, rows, total] of groups) {
+      const safe = Array.isArray(rows) ? rows : [];
+      out.push(`\n${label}${total !== undefined ? ` (${total} €)` : ""}:`);
+      out.push(
+        table(
+          safe.slice(0, 20).map((l) => ({
+            konto: l.account ?? "",
+            name: l.name ?? "",
+            betrag: eurCell(l, "amount_eur", "amount"),
+          })),
+          ["konto", "name", "betrag"],
+        ),
+      );
+    }
+    console.log(out.join("\n"));
+    return;
+  }
+  const blocks = Array.isArray(data) ? data : (data?.blocks ?? []);
   if (Array.isArray(blocks) && blocks.length && typeof blocks[0] === "object") {
     console.log(
       table(
