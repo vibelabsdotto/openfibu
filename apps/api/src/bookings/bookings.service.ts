@@ -8,6 +8,11 @@ import { sql, type SQL } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { writeAudit } from '../common/audit';
 import { assertPeriodOpen } from '../common/periods';
+import {
+  defaultCategoryByRate,
+  isTaxCategory,
+  type TaxCategory,
+} from '../common/tax';
 import { tenantId } from '../common/tenant';
 import { DatabaseService } from '../database/database.service';
 import { toEur, toMinor } from '../money';
@@ -57,6 +62,9 @@ export interface BookingShape {
   credit_coa_id: string | null;
   /** Abgeleitet: `linked|open` (bank), `ok` (entry). */
   status: 'linked' | 'open' | 'ok';
+  /** Steuerkategorie (P0-06) + Posting-Rolle für UStVA. */
+  tax_category: string;
+  posting_kind: string;
   /** Splits (Kinder) — bei Bankzeilen gemergte Entry-Daten. */
   entries: BookingShape[];
   /** Verknuepfte Belege (nur Detail-Read). */
@@ -74,6 +82,8 @@ export interface LinkedDocument {
 export interface BookingRow {
   id: string;
   type: string;
+  tax_category: string | null;
+  posting_kind: string | null;
   parent_booking_id: string | null;
   booking_date: Date | string;
   tax_date: Date | string | null;
@@ -135,6 +145,20 @@ const iso = (v: Date | string): string =>
   v instanceof Date ? v.toISOString() : String(v);
 const minorOf = (v: number | string | null | undefined): number =>
   Math.trunc(Number(v ?? 0));
+
+/** Steuerkategorie validieren oder aus Satz ableiten (P0-06). */
+function validatedCategory(
+  raw: unknown,
+  rateStr: string,
+  fallback?: string,
+): TaxCategory {
+  if (isTaxCategory(raw)) return raw;
+  if (raw !== undefined && raw !== null && raw !== '') {
+    throw new BadRequestException({ error: 'bad_tax_category' });
+  }
+  if (fallback !== undefined && isTaxCategory(fallback)) return fallback;
+  return defaultCategoryByRate(Number(rateStr));
+}
 
 function assertType(type: string): void {
   if (!(BOOKING_TYPES as readonly string[]).includes(type)) {
@@ -243,6 +267,8 @@ function mapBase(
     amount,
     amount_eur: toEur(amount),
     currency: str(r.currency, 'EUR'),
+    tax_category: str(r.tax_category, 'domestic-standard'),
+    posting_kind: str(r.posting_kind, 'manual'),
     contact_id: r.contact_id === null ? null : String(r.contact_id),
     category_id: r.category_id === null ? null : String(r.category_id),
     document_number: str(r.document_number),
@@ -390,6 +416,7 @@ export class BookingsService {
     }
     const id = randomUUID();
     const taxRate = String(parseRate(dto.tax_rate, 0));
+    const taxCategory = validatedCategory(dto.tax_category, taxRate);
     const taxAmount =
       parseOptionalAmount({
         tax_amount_eur: dto.tax_amount_eur,
@@ -407,11 +434,14 @@ export class BookingsService {
       await tx.execute(
         sql`insert into bookings (id, tenant_id, type, parent_booking_id, booking_date, tax_date,
             coa_id, counter_coa_id, tax_rate, tax_amount, amount, currency,
+            tax_category, posting_kind,
             contact_id, category_id, document_number, foreign_iban, notes, status, posted_at)
           values (${id}, ${tenantId()}, ${dto.type}, ${dto.parent_booking_id ?? null}, ${dto.booking_date},
             ${dto.tax_date ?? null}, ${coaId}, ${counterCoaId},
             ${taxRate}, ${taxAmount},
-            ${amount}, ${dto.currency ?? 'EUR'}, ${dto.contact_id ?? null},
+            ${amount}, ${dto.currency ?? 'EUR'},
+            ${taxCategory}, 'manual',
+            ${dto.contact_id ?? null},
             ${dto.category_id ?? null}, ${dto.document_number ?? ''},
             ${dto.foreign_iban ?? ''}, ${dto.notes ?? ''},
             ${lifecycle}, ${lifecycle === 'posted' ? sql`now()` : null})`,
@@ -483,6 +513,7 @@ export class BookingsService {
           counter_coa_id = ${counterCoaId},
           tax_rate = ${taxRate},
           tax_amount = ${taxAmount},
+          tax_category = ${validatedCategory(dto.tax_category, taxRate, current.tax_category)},
           amount = ${amount}, currency = ${dto.currency ?? current.currency},
           contact_id = ${dto.contact_id === undefined ? current.contact_id : dto.contact_id},
           category_id = ${dto.category_id === undefined ? current.category_id : dto.category_id},
@@ -590,12 +621,14 @@ export class BookingsService {
         await tx.execute(
           sql`insert into bookings (id, tenant_id, type, parent_booking_id, booking_date, tax_date,
               coa_id, counter_coa_id, tax_rate, tax_amount, amount, currency,
+              tax_category, posting_kind,
               contact_id, category_id, document_number, foreign_iban, notes,
               status, posted_at, reversal_of)
             values (${revId}, ${tenantId()}, ${source.type}, ${newParentId}, ${day},
               ${source.tax_date}, ${source.coa_id}, ${source.counter_coa_id},
               ${String(source.tax_rate)}, ${-source.tax_amount}, ${-source.amount},
-              ${source.currency}, ${source.contact_id}, ${source.category_id},
+              ${source.currency}, ${source.tax_category}, ${source.posting_kind},
+              ${source.contact_id}, ${source.category_id},
               ${source.document_number}, ${source.foreign_iban},
               ${source.notes === '' ? 'Storno' : `Storno: ${source.notes}`},
               'posted', now(), ${source.id})`,

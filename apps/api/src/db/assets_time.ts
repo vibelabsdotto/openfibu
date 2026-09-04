@@ -99,6 +99,7 @@ export const trips = pgTable('trips', {
 export const taxKeys = pgTable('tax_keys', {
   key: text('key').primaryKey(),
   taxRate: numeric('tax_rate'),
+  taxType: text('tax_type'),
   description: text('description').notNull().default(''),
 });
 

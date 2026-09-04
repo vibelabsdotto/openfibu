@@ -161,6 +161,10 @@ export const bookings = pgTable(
     taxAmount: bigint('tax_amount', { mode: 'number' }).notNull().default(0),
     amount: bigint('amount', { mode: 'number' }).notNull(),
     currency: text('currency').notNull().default('EUR'),
+    /** Steuerliche Einordnung (P0-06, src/common/tax.ts). */
+    taxCategory: text('tax_category').notNull().default('domestic-standard'),
+    /** Buchungstechnische Rolle für UStVA-Abgrenzung. */
+    postingKind: text('posting_kind').notNull().default('manual'),
     // FK auf contacts (3NF-Slice, fremde Datei): bewusst ohne .references(),
     // Integrator/DB-Constraint uebernimmt; Service loescht per SET-NULL-Semantik.
     contactId: uuid('contact_id'),

@@ -280,26 +280,49 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       this.logger.log(`seeded asset_categories (${seed.length})`);
     }
 
-    // WISO BU-Schlüssel (CONTRACT §2 tax_keys; shape follows
-    // src/db/assets_time.ts — `tax_type` from the seed JSON has no column
-    // there and is dropped; fractional rates stored as-is).
+    // WISO BU-Schlüssel (CONTRACT §2 tax_keys).
     if (await this.tableIsEmpty(taxKeys)) {
       const seed = readSeed<
         Array<{
           code: string;
           description: string;
           tax_rate: number | null;
+          tax_type?: string | null;
         }>
       >('tax_keys.json');
       await this.db.insert(taxKeys).values(
         seed.map((t) => ({
           key: String(t.code),
           taxRate: t.tax_rate === null ? null : String(t.tax_rate),
+          taxType: t.tax_type ?? null,
           description: t.description ?? '',
         })),
       );
       this.logger.log(`seeded tax_keys (${seed.length})`);
     }
+    // Backfill für Bestands-DBs (Spalte kam mit 0006).
+    await this.backfillTaxKeyTypes(readSeed);
+  }
+
+  /** Setzt fehlende tax_keys.tax_type aus dem Seed (idempotent). */
+  private async backfillTaxKeyTypes(
+    readSeed: <T>(file: string) => T,
+  ): Promise<void> {
+    const missing = await this.db.execute(
+      sql`select key from tax_keys where tax_type is null limit 1`,
+    );
+    if (missing.rows.length === 0) return;
+    const seed =
+      readSeed<Array<{ code: string; tax_type?: string | null }>>(
+        'tax_keys.json',
+      );
+    for (const t of seed) {
+      if (!t.tax_type) continue;
+      await this.db.execute(
+        sql`update tax_keys set tax_type = ${t.tax_type} where key = ${String(t.code)} and tax_type is null`,
+      );
+    }
+    this.logger.log('backfilled tax_keys.tax_type');
   }
 }
 

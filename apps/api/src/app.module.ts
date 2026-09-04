@@ -32,6 +32,7 @@ import { StatsModule } from './stats/stats.module';
 import { TokensController } from './tokens/tokens.controller';
 import { TripsModule } from './trips/trips.module';
 import { UsersModule } from './users/users.module';
+import { UstvaModule } from './ustva/ustva.module';
 import { WorktimeModule } from './worktime/worktime.module';
 import { TenantInterceptor } from './common/tenant.interceptor';
 
@@ -62,6 +63,7 @@ import { TenantInterceptor } from './common/tenant.interceptor';
     StatsModule,
     TripsModule,
     UsersModule,
+    UstvaModule,
     WorktimeModule,
   ],
   controllers: [HealthController, TokensController],

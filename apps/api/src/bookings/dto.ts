@@ -50,6 +50,10 @@ export class CreateBookingDto {
   @IsOptional()
   tax_amount?: number;
 
+  @IsOptional()
+  @IsString()
+  tax_category?: string;
+
   @IsDefined()
   amount_eur!: string | number;
 
@@ -116,6 +120,10 @@ export class CreateBookingEntryDto {
 
   @IsOptional()
   tax_amount?: number;
+
+  @IsOptional()
+  @IsString()
+  tax_category?: string;
 
   @IsDefined()
   amount_eur!: string | number;
@@ -186,6 +194,10 @@ export class UpdateBookingDto {
 
   @IsOptional()
   tax_amount?: number;
+
+  @IsOptional()
+  @IsString()
+  tax_category?: string;
 
   @IsOptional()
   amount_eur?: string | number;
