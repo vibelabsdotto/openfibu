@@ -1,8 +1,4 @@
-import {
-  Logger,
-  OnModuleDestroy,
-  OnModuleInit,
-} from '@nestjs/common';
+import { Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { count } from 'drizzle-orm';
 import { drizzle, NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { sql } from 'drizzle-orm';
@@ -66,6 +62,32 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
   async check(): Promise<boolean> {
     await this.db.execute(sql`select 1`);
     return true;
+  }
+
+  /**
+   * Echte Transaktion auf EINER ausgecheckten Connection (P1-01).
+   * Alle Statements in `fn` teilen sich einen Client: BEGIN … COMMIT,
+   * bei Fehlern ROLLBACK. `tx` hat dieselbe `{ execute }`-Form wie `db`,
+   * damit Services denselben Code fahren können.
+   */
+  async transaction<T>(
+    fn: (tx: {
+      execute(query: unknown): Promise<{ rows: unknown[] }>;
+    }) => Promise<T>,
+  ): Promise<T> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const txDb = drizzle(client, { schema: databaseSchema });
+      const out = await fn(txDb);
+      await client.query('COMMIT');
+      return out;
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
   }
 
   // -- migrations ---------------------------------------------------------

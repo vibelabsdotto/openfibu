@@ -24,6 +24,7 @@ import { ImportModule } from './import/import.module';
 import { InvoicesModule } from './invoices/invoices.module';
 import { NumberRangesModule } from './number-ranges/number-ranges.module';
 import { OpenItemsModule } from './open-items/open-items.module';
+import { PeriodsModule } from './periods/periods.module';
 import { QuotesModule } from './quotes/quotes.module';
 import { RemindersModule } from './reminders/reminders.module';
 import { SkrModule } from './skr/skr.module';
@@ -52,6 +53,7 @@ import { WorktimeModule } from './worktime/worktime.module';
     InvoicesModule,
     NumberRangesModule,
     OpenItemsModule,
+    PeriodsModule,
     QuotesModule,
     RemindersModule,
     SkrModule,

@@ -12,6 +12,7 @@ import {
   date,
   index,
   integer,
+  jsonb,
   numeric,
   pgTable,
   primaryKey,
@@ -52,7 +53,12 @@ export const chartOfAccounts = pgTable(
     showInMenu: boolean('show_in_menu').notNull().default(true),
     ...timestamps(),
   },
-  (t) => [unique('chart_of_accounts_framework_number_unique').on(t.framework, t.number)],
+  (t) => [
+    unique('chart_of_accounts_framework_number_unique').on(
+      t.framework,
+      t.number,
+    ),
+  ],
 );
 
 /** bank_accounts. Kasse (name='Kasse', is_cash=true) wird von der Foundation geseedet. */
@@ -83,7 +89,9 @@ export const articles = pgTable('articles', {
   name: text('name').notNull(),
   unit: text('unit').notNull().default('Stk'),
   netPrice: bigint('net_price', { mode: 'number' }).notNull().default(0),
-  taxRate: numeric('tax_rate', { precision: 5, scale: 2 }).notNull().default('19'),
+  taxRate: numeric('tax_rate', { precision: 5, scale: 2 })
+    .notNull()
+    .default('19'),
   description: text('description').notNull().default(''),
   active: boolean('active').notNull().default(true),
 });
@@ -120,7 +128,13 @@ export const documents = pgTable('documents', {
   ...timestamps(),
 });
 
-/** bookings. type bank|entry. Splits via parent_booking_id (self CASCADE). */
+/** bookings. type bank|entry. Splits via parent_booking_id (self CASCADE).
+ * Phase 1a: `status` draft|posted|reversed|legacy. posted/reversed/legacy
+ * sind unveränderbar (Service + CHECK); posted braucht zwei verschiedene
+ * Konten und Betrag ≠ 0 (bookings_posted_invariant_check). `reversal_of` /
+ * `reversed_by` verketten Storno und Ursprung. `parent_booking_id` bleibt
+ * bewusst veränderbar (Zuordnung, kein Wert) — siehe BookingsService.
+ */
 export const bookings = pgTable(
   'bookings',
   {
@@ -134,7 +148,9 @@ export const bookings = pgTable(
     taxDate: date('tax_date'),
     coaId: uuid('coa_id').references(() => chartOfAccounts.id),
     counterCoaId: uuid('counter_coa_id').references(() => chartOfAccounts.id),
-    taxRate: numeric('tax_rate', { precision: 5, scale: 2 }).notNull().default('0'),
+    taxRate: numeric('tax_rate', { precision: 5, scale: 2 })
+      .notNull()
+      .default('0'),
     taxAmount: bigint('tax_amount', { mode: 'number' }).notNull().default(0),
     amount: bigint('amount', { mode: 'number' }).notNull(),
     currency: text('currency').notNull().default('EUR'),
@@ -147,6 +163,14 @@ export const bookings = pgTable(
     documentNumber: text('document_number').notNull().default(''),
     foreignIban: text('foreign_iban').notNull().default(''),
     notes: text('notes').notNull().default(''),
+    status: text('status').notNull().default('draft'),
+    reversalOf: uuid('reversal_of').references((): AnyPgColumn => bookings.id, {
+      onDelete: 'set null',
+    }),
+    reversedBy: uuid('reversed_by').references((): AnyPgColumn => bookings.id, {
+      onDelete: 'set null',
+    }),
+    postedAt: timestamp('posted_at', { withTimezone: true }),
     ...timestamps(),
   },
   (t) => [
@@ -170,6 +194,34 @@ export const bookingDocuments = pgTable(
   (t) => [primaryKey({ columns: [t.bookingId, t.documentId] })],
 );
 
+/** accounting_periods. Gesperrte Monate (YYYY-MM) blockieren Buchen/Storno. */
+export const accountingPeriods = pgTable('accounting_periods', {
+  period: text('period').primaryKey(),
+  locked: boolean('locked').notNull().default(false),
+  lockedAt: timestamp('locked_at', { withTimezone: true }),
+  lockedBy: text('locked_by'),
+  note: text('note').notNull().default(''),
+});
+
+/** audit_events. Append-only Protokoll (kein Update/Delete-Pfad im Code). */
+export const auditEvents = pgTable(
+  'audit_events',
+  {
+    id: uuidPk(),
+    occurredAt: timestamp('occurred_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    actor: text('actor').notNull(),
+    action: text('action').notNull(),
+    entity: text('entity').notNull(),
+    entityId: uuid('entity_id'),
+    reason: text('reason').notNull().default(''),
+    before: jsonb('before'),
+    after: jsonb('after'),
+  },
+  (t) => [index('audit_events_entity_idx').on(t.entity, t.entityId)],
+);
+
 /** Gesamtes Ledger-Schema (fuer den Integrator: Spread in databaseSchema). */
 export const ledgerSchema = {
   chartOfAccounts,
@@ -180,6 +232,8 @@ export const ledgerSchema = {
   documents,
   bookings,
   bookingDocuments,
+  accountingPeriods,
+  auditEvents,
 };
 
 export type ChartOfAccountRow = typeof chartOfAccounts.$inferSelect;
@@ -190,3 +244,5 @@ export type NumberRangeRow = typeof numberRanges.$inferSelect;
 export type DocumentRow = typeof documents.$inferSelect;
 export type BookingRow = typeof bookings.$inferSelect;
 export type BookingDocumentRow = typeof bookingDocuments.$inferSelect;
+export type AccountingPeriodRow = typeof accountingPeriods.$inferSelect;
+export type AuditEventRow = typeof auditEvents.$inferSelect;

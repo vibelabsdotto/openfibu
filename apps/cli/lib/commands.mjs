@@ -157,7 +157,7 @@ export async function cmdBookings(args, ctx) {
   console.log(`\n${rows.length}/${total} Buchung(en) auf ${url}`);
 }
 
-export const BOOKING_HELP = `vibe-accounting booking — show | add | update | rm | link-doc | unlink-doc | suggest
+export const BOOKING_HELP = `vibe-accounting booking — show | add | update | rm | post | reverse | link-doc | unlink-doc | suggest
 
 Usage:
   vibe-accounting booking show --id <id>
@@ -165,8 +165,12 @@ Usage:
                               [--tax-rate <n>] [--coa <id>] [--counter-coa <id>]
                               [--contact <id>] [--category <id>] [--doc-number <v>]
                               [--iban <v>] [--currency EUR] [--notes <v>]
+                              [--status draft|posted]
+                              (ohne beide Konten wird automatisch draft angelegt)
   vibe-accounting booking update --id <id> [--amount <eur> ...]
-  vibe-accounting booking rm --id <id>
+  vibe-accounting booking rm --id <id>   (nur drafts; sonst reverse)
+  vibe-accounting booking post --id <id>   (draft festschreiben)
+  vibe-accounting booking reverse --id <id> [--reason <v>]   (Storno per Gegenbuchung)
   vibe-accounting booking link-doc --id <bookingId> --document-id <docId>
   vibe-accounting booking unlink-doc --id <bookingId> --document-id <docId>
   vibe-accounting booking suggest --bank-id <id>`;
@@ -186,7 +190,8 @@ const BOOKING_FIELDS = [
   ["doc-number", "document_number"],
   ["document-number", "document_number"],
   ["iban", "foreign_iban"],
-  ["notes", "notes"]
+  ["notes", "notes"],
+  ["status", "status"]
 ];
 
 export async function cmdBookingShow(args, ctx) {
@@ -232,6 +237,9 @@ export async function cmdBookingAdd(args, ctx) {
   const amount = need(args, "amount", "vibe-accounting booking add needs --amount <eur> (z. B. 19.99)");
   const body = { type, booking_date: date, amount_eur: amount };
   copyOpts(args, body, BOOKING_FIELDS.filter(([o]) => !["type", "date", "amount"].includes(o)));
+  if (!body.status && (!body.coa_id || !body.counter_coa_id)) {
+    body.status = "draft";
+  }
   const data = await request(url, { method: "POST", path: "/v1/bookings", body, token: key });
   const b = data?.booking ?? data;
   emit(ctx, `Buchung angelegt ${b.id ?? ""} (${eurCell({ amount_eur: amount })} €)`, { instance: url, booking: b });
@@ -261,6 +269,32 @@ export async function cmdBookingRm(args, ctx) {
   const id = need(args, "id", "vibe-accounting booking rm needs --id <id>");
   await request(url, { method: "DELETE", path: `/v1/bookings/${encodeURIComponent(id)}`, token: key });
   emit(ctx, `✓ Buchung gelöscht ${id}`, { instance: url, ok: true, id });
+}
+
+export async function cmdBookingPost(args, ctx) {
+  if (wantsHelp(args)) {
+    console.log(BOOKING_HELP);
+    return;
+  }
+  const { url, key } = connect(args.instance);
+  const id = need(args, "id", "vibe-accounting booking post needs --id <id>");
+  const data = await request(url, { method: "POST", path: `/v1/bookings/${encodeURIComponent(id)}/post`, token: key });
+  const b = data?.booking ?? data;
+  emit(ctx, `✓ Buchung festgeschrieben ${b.id ?? id}`, { instance: url, booking: b });
+}
+
+export async function cmdBookingReverse(args, ctx) {
+  if (wantsHelp(args)) {
+    console.log(BOOKING_HELP);
+    return;
+  }
+  const { url, key } = connect(args.instance);
+  const id = need(args, "id", "vibe-accounting booking reverse needs --id <id>");
+  const body = {};
+  if (args.reason) body.reason = args.reason;
+  const data = await request(url, { method: "POST", path: `/v1/bookings/${encodeURIComponent(id)}/reverse`, body, token: key });
+  const b = data?.booking ?? data;
+  emit(ctx, `✓ Buchung storniert ${id} → Gegenbuchung ${b.id ?? ""}`, { instance: url, booking: b });
 }
 
 export async function cmdBookingLinkDoc(args, ctx, unlink = false) {

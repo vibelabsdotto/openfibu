@@ -1,0 +1,130 @@
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { sql } from 'drizzle-orm';
+import { DatabaseService } from '../database/database.service';
+import { writeAudit, type DbExecutor } from '../common/audit';
+
+export const PERIOD_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+
+export function assertPeriodFormat(period: string): void {
+  if (!PERIOD_RE.test(period)) {
+    throw new BadRequestException({ error: 'bad_period' });
+  }
+}
+
+interface PeriodRow {
+  period: string;
+  locked: boolean;
+  locked_at: Date | string | null;
+  locked_by: string | null;
+  note: string | null;
+}
+
+export interface PeriodShape {
+  period: string;
+  locked: boolean;
+  locked_at: string | null;
+  locked_by: string | null;
+  note: string;
+}
+
+function mapPeriod(r: PeriodRow): PeriodShape {
+  return {
+    period: String(r.period),
+    locked: r.locked === true,
+    locked_at: r.locked_at === null ? null : String(r.locked_at),
+    locked_by: r.locked_by === null ? null : String(r.locked_by),
+    note: String(r.note ?? ''),
+  };
+}
+
+/**
+ * Periodensperren (Phase 1a, P0-04). Eine gesperrte Periode (YYYY-MM)
+ * blockiert Buchen/Ändern/Storno mit Buchungsdatum in diesem Monat.
+ * Lock/Unlock sind selbst Audit-Ereignisse. Rollen/Freigaben folgen in
+ * Phase 1b (Tenant-/Rollenmodell).
+ */
+@Injectable()
+export class PeriodsService {
+  constructor(private readonly databaseService: DatabaseService) {}
+
+  private get db(): DbExecutor {
+    return this.databaseService.db;
+  }
+
+  async list(): Promise<PeriodShape[]> {
+    const result = await this.db.execute(
+      sql`select period, locked, locked_at, locked_by, note
+        from accounting_periods order by period desc`,
+    );
+    return (result.rows as PeriodRow[]).map((r) => mapPeriod(r));
+  }
+
+  async lock(
+    period: string,
+    actor: string,
+    note?: string,
+  ): Promise<PeriodShape> {
+    assertPeriodFormat(period);
+    const shape = await this.databaseService.transaction(async (tx) => {
+      await tx.execute(
+        sql`insert into accounting_periods (period, locked, locked_at, locked_by, note)
+          values (${period}, true, now(), ${actor}, ${note ?? ''})
+          on conflict (period) do update set locked = true, locked_at = now(),
+            locked_by = ${actor}, note = ${note ?? ''}`,
+      );
+      await writeAudit(tx, {
+        actor,
+        action: 'period.lock',
+        entity: 'period',
+        reason: note ?? '',
+        after: { period, locked: true },
+      });
+      return this.readTx(tx, period);
+    });
+    if (!shape) throw new NotFoundException({ error: 'not_found' });
+    return shape;
+  }
+
+  async unlock(
+    period: string,
+    actor: string,
+    reason?: string,
+  ): Promise<PeriodShape> {
+    assertPeriodFormat(period);
+    const shape = await this.databaseService.transaction(async (tx) => {
+      await tx.execute(
+        sql`insert into accounting_periods (period, locked, locked_at, locked_by, note)
+          values (${period}, false, null, null, ${reason ?? ''})
+          on conflict (period) do update set locked = false, locked_at = null,
+            locked_by = null, note = ${reason ?? ''}`,
+      );
+      await writeAudit(tx, {
+        actor,
+        action: 'period.unlock',
+        entity: 'period',
+        reason: reason ?? '',
+        after: { period, locked: false },
+      });
+      return this.readTx(tx, period);
+    });
+    if (!shape) throw new NotFoundException({ error: 'not_found' });
+    return shape;
+  }
+
+  private async readTx(
+    tx: DbExecutor,
+    period: string,
+  ): Promise<PeriodShape | null> {
+    const result = await tx.execute(
+      sql`select period, locked, locked_at, locked_by, note
+        from accounting_periods where period = ${period}`,
+    );
+    const r = (result.rows as PeriodRow[])[0];
+    if (!r) return null;
+    return mapPeriod(r);
+  }
+}

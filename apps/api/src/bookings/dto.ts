@@ -9,6 +9,8 @@ import {
 
 export const BOOKING_TYPES = ['bank', 'entry'] as const;
 export const BOOKING_CURRENCIES = ['EUR', 'USD', 'GBP', 'CHF'] as const;
+/** Schreibstatus ab Phase 1a: `draft` (veränderbar) oder `posted` (fix). */
+export const BOOKING_WRITE_STATUS = ['draft', 'posted'] as const;
 
 /**
  * Geld-Eingabe: `amount_eur` (Euro-Dezimal String/Number, deutsches
@@ -53,6 +55,15 @@ export class CreateBookingDto {
 
   @IsOptional()
   amount?: number;
+
+  /**
+   * Phase 1a: Default `posted` (sofort festgeschrieben + validiert).
+   * `draft` für unkontierte Vorstufen (z. B. Bankimport), die später per
+   * Update kategorisiert und per POST /:id/post festgeschrieben werden.
+   */
+  @IsOptional()
+  @IsIn([...BOOKING_WRITE_STATUS])
+  status?: string;
 
   @IsOptional()
   @IsIn([...BOOKING_CURRENCIES])
@@ -111,6 +122,15 @@ export class CreateBookingEntryDto {
 
   @IsOptional()
   amount?: number;
+
+  /**
+   * Phase 1a: Default `posted` (sofort festgeschrieben + validiert).
+   * `draft` für unkontierte Vorstufen (z. B. Bankimport), die später per
+   * Update kategorisiert und per POST /:id/post festgeschrieben werden.
+   */
+  @IsOptional()
+  @IsIn([...BOOKING_WRITE_STATUS])
+  status?: string;
 
   @IsOptional()
   @IsIn([...BOOKING_CURRENCIES])
@@ -173,6 +193,11 @@ export class UpdateBookingDto {
   @IsOptional()
   amount?: number;
 
+  /** Phase 1a: nur `draft` → `posted` ist zulässig (kein Zurück). */
+  @IsOptional()
+  @IsIn([...BOOKING_WRITE_STATUS])
+  status?: string;
+
   @IsOptional()
   @IsIn([...BOOKING_CURRENCIES])
   currency?: string;
@@ -201,4 +226,11 @@ export class UpdateBookingDto {
 export class LinkDocumentDto {
   @IsUUID()
   document_id!: string;
+}
+
+/** Storno-Grund (optional, landet im Audit-Ereignis). */
+export class ReverseBookingDto {
+  @IsOptional()
+  @IsString()
+  reason?: string;
 }

@@ -10,11 +10,14 @@ import {
   Put,
   Query,
 } from '@nestjs/common';
+import { Auth } from '../auth/auth.decorator';
+import type { AuthContext } from '../auth/auth.types';
 import { BookingsService } from './bookings.service';
 import {
   CreateBookingDto,
   CreateBookingEntryDto,
   LinkDocumentDto,
+  ReverseBookingDto,
   UpdateBookingDto,
 } from './dto';
 
@@ -55,8 +58,8 @@ export class BookingsController {
 
   @Post()
   @HttpCode(201)
-  create(@Body() dto: CreateBookingDto) {
-    return this.bookings.create(dto);
+  create(@Body() dto: CreateBookingDto, @Auth() auth: AuthContext) {
+    return this.bookings.create(dto, auth.email);
   }
 
   @Get(':id')
@@ -65,20 +68,46 @@ export class BookingsController {
   }
 
   @Put(':id')
-  update(@Param('id') id: string, @Body() dto: UpdateBookingDto) {
-    return this.bookings.update(id, dto);
+  update(
+    @Param('id') id: string,
+    @Body() dto: UpdateBookingDto,
+    @Auth() auth: AuthContext,
+  ) {
+    return this.bookings.update(id, dto, auth.email);
   }
 
   @Delete(':id')
   @HttpCode(200)
-  remove(@Param('id') id: string) {
-    return this.bookings.remove(id);
+  remove(@Param('id') id: string, @Auth() auth: AuthContext) {
+    return this.bookings.remove(id, auth.email);
+  }
+
+  /** Entwurf festschreiben (draft → posted). */
+  @Post(':id/post')
+  @HttpCode(200)
+  post(@Param('id') id: string, @Auth() auth: AuthContext) {
+    return this.bookings.post(id, auth.email);
+  }
+
+  /** Storno per Gegenbuchung (nur posted, nur offene Periode). */
+  @Post(':id/reverse')
+  @HttpCode(201)
+  reverse(
+    @Param('id') id: string,
+    @Body() dto: ReverseBookingDto,
+    @Auth() auth: AuthContext,
+  ) {
+    return this.bookings.reverse(id, auth.email, dto.reason);
   }
 
   @Post(':id/entries')
   @HttpCode(201)
-  addEntry(@Param('id') id: string, @Body() dto: CreateBookingEntryDto) {
-    return this.bookings.addEntry(id, dto);
+  addEntry(
+    @Param('id') id: string,
+    @Body() dto: CreateBookingEntryDto,
+    @Auth() auth: AuthContext,
+  ) {
+    return this.bookings.addEntry(id, dto, auth.email);
   }
 
   @Post(':id/documents')
