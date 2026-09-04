@@ -202,7 +202,13 @@ export async function download(instance, { path = "/", query, token, out, timeou
     throw new ApiError(`${detail}`, res.status, data);
   }
   const buf = Buffer.from(await res.arrayBuffer());
-  fs.writeFileSync(out, buf);
+  // P2-08: Exporte (DATEV, DB-Dump) enthalten Buchhaltungsdaten — restriktiv.
+  fs.writeFileSync(out, buf, { mode: 0o600 });
+  try {
+    fs.chmodSync(out, 0o600);
+  } catch {
+    /* best effort on odd filesystems */
+  }
   return { ok: true, out, bytes: buf.length };
 }
 

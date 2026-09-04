@@ -8,8 +8,10 @@ import { AssetsModule } from './assets/assets.module';
 import { AuthProviderToken } from './auth/auth.constants';
 import { createAuth } from './auth/auth';
 import { AuthGuard } from './auth/auth.guard';
+import { AuthRateLimiter } from './common/security/auth-rate-limit';
 import { AuthService } from './auth/auth.service';
 import { BankAccountsModule } from './bank-accounts/bank-accounts.module';
+import { BilanzModule } from './bilanz/bilanz.module';
 import { BookingsModule } from './bookings/bookings.module';
 import { CategoriesModule } from './categories/categories.module';
 import { ContactsModule } from './contacts/contacts.module';
@@ -45,6 +47,7 @@ import { TenantInterceptor } from './common/tenant.interceptor';
     AssetCategoriesModule,
     AssetsModule,
     BankAccountsModule,
+    BilanzModule,
     BookingsModule,
     CategoriesModule,
     ContactsModule,
@@ -69,6 +72,8 @@ import { TenantInterceptor } from './common/tenant.interceptor';
   controllers: [HealthController, TokensController],
   providers: [
     AuthService,
+    // P2-01: In-Memory-Fail-Auth-Limiter, VOR dem DB-Lookup im AuthGuard.
+    AuthRateLimiter,
     {
       provide: AuthProviderToken,
       useFactory: (database: DatabaseService, config: ConfigService) =>

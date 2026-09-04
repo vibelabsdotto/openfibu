@@ -19,6 +19,7 @@ import { existsSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { DocumentsService } from './documents.service';
 import { CreateDocumentDto, UpdateDocumentDto } from './dto';
+import { analyzeUpload } from './invoice-format';
 
 /** Upload-Ziel (Prod: Persistent Storage, CONTRACT §7). */
 export const UPLOAD_DIR = process.env.UPLOAD_DIR ?? '/data/uploads';
@@ -40,6 +41,8 @@ export class DocumentsController {
 
   /**
    * Upload (multipart, Feld `file`) ODER reines JSON-Meta.
+   * P1-16/P1-05: Dateiinhalt wird geprüft (Magic-Byte-Whitelist, 400 bei
+   * Ablehnung), Format/sha256/BT-Felder extrahiert und mitgespeichert.
    * Antwort 201 mit `number` aus dem Nummernkreis `receipt`
    * (manuell uebersteuerbar via Feld `number`).
    */
@@ -60,13 +63,28 @@ export class DocumentsController {
       limits: { fileSize: 10 * 1024 * 1024 },
     }),
   )
-  create(
+  async create(
     @Body() dto: CreateDocumentDto,
     @UploadedFile() file?: Express.Multer.File,
   ) {
+    if (!file) return this.documents.create(dto);
+    // Inhaltsprüfung (wirft 400 mit deutschem Grund) + Metadaten.
+    const analysis = await analyzeUpload({
+      filename: file.originalname,
+      path: file.path,
+    });
     return this.documents.create(
       dto,
-      file ? { filename: file.originalname, path: file.path } : undefined,
+      {
+        filename: file.originalname,
+        path: file.path,
+        bytes: analysis.bytes,
+      },
+      {
+        original_format: analysis.original_format,
+        extracted_json: analysis.extracted,
+        content_sha256: analysis.sha256,
+      },
     );
   }
 

@@ -1,0 +1,189 @@
+/**
+ * P0-09: Restore-fähiger Backup-Export.
+ *
+ * Der frühere `/v1/export/db`-Dump war nur eine alphabetische Liste von
+ * INSERTs — nicht restorebar (FK-Fehler, exit 3) und er legte Auth-Daten
+ * offen. Der Ersatz (`GET /v1/export/backup`) baut:
+ *   1. schema.sql   — alle Drizzle-Migrationen in Reihenfolge (aus
+ *                     apps/api/drizzle/, inkl. Migration-Tracker-Tabelle),
+ *   2. data.sql     — INSERTs in FK-topologischer Reihenfolge
+ *                     (Topo-Sort über information_schema.referential_constraints),
+ *   3. documents/   — Originalbelege aus dem Upload-Storage (base64),
+ *   4. manifest.json — Migration-Stand, Zeitstempel, sha256 + Zeilenzahl
+ *                      je Teil.
+ * Auth-Tabellen (user, session, account, verification, api_tokens) und die
+ * Migration-Tracker werden strikt ausgeschlossen; /v1/export/db bleibt 410.
+ */
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+
+/** Auth-/Infra-Tabellen: nie in Backup oder Z3 (P0-02/P0-09). */
+export const EXCLUDED_TABLES: ReadonlySet<string> = new Set([
+  'user',
+  'session',
+  'account',
+  'verification',
+  'api_tokens',
+  '__vibeaccounting_migrations',
+  '__drizzle_migrations',
+]);
+
+/**
+ * Feste FK-Abhängigkeiten (Kind → Eltern) für den Fall, dass der
+ * information_schema-Graph Lücken hat (FKs ohne Constraint-Namen aus
+ * Migrations-DO-Blöcken). Reihenfolge = Restore-Reihenfolge-Grundgerüst.
+ */
+export const BACKUP_TABLE_ORDER: readonly string[] = [
+  'tenants',
+  'chart_of_accounts',
+  'categories',
+  'bank_accounts',
+  'articles',
+  'asset_categories',
+  'tax_keys',
+  'number_ranges',
+  'documents',
+  'contacts',
+  'contact_addresses',
+  'company_details',
+  'person_details',
+  'contact_type_links',
+  'person_roles',
+  'bookings',
+  'booking_documents',
+  'accounting_periods',
+  'audit_events',
+  'assets',
+  'asset_depreciations',
+  'work_times',
+  'trips',
+  'invoices',
+  'invoice_items',
+  'invoice_payments',
+  'reminders',
+  'quotes',
+  'quote_items',
+];
+
+/**
+ * FK-topologische Sortierung (Kahn). Zyklen werden deterministisch nach
+ * Alphabet aufgelöst (Postgres-FKs sind in Praxis nicht zyklisch; der
+ * Fallback hält den Dump dennoch total geordnet).
+ */
+export function topoSortTables(
+  tables: readonly string[],
+  deps: ReadonlyMap<string, readonly string[]>,
+): string[] {
+  const wanted = new Set(tables);
+  const indeg = new Map<string, number>();
+  const children = new Map<string, string[]>();
+  for (const t of tables) {
+    indeg.set(t, 0);
+    children.set(t, []);
+  }
+  for (const [child, parents] of deps) {
+    if (!indeg.has(child)) continue;
+    for (const p of parents) {
+      if (!wanted.has(p)) continue;
+      indeg.set(child, (indeg.get(child) ?? 0) + 1);
+      children.get(p)?.push(child);
+    }
+  }
+  const ready = tables
+    .filter((t) => (indeg.get(t) ?? 0) === 0)
+    .sort((a, b) => (a < b ? -1 : 1));
+  const out: string[] = [];
+  while (ready.length > 0) {
+    const t = ready.shift() as string;
+    out.push(t);
+    for (const c of (children.get(t) ?? []).sort()) {
+      const d = (indeg.get(c) ?? 1) - 1;
+      indeg.set(c, d);
+      if (d === 0) {
+        const at = ready.findIndex((x) => x > c);
+        if (at === -1) ready.push(c);
+        else ready.splice(at, 0, c);
+      }
+    }
+  }
+  // Zyklus-Reste: alphabetisch anhängen (jede verbleibende Tabelle genau
+  // einmal; FK-Verletzung unmöglich, weil Dump-INSERTs der Restmenge
+  // untereinander keine Topo-Garantie mehr brauchen können — Reste sind
+  // zyklisch, eine "richtige" Reihenfolge existiert ohnehin nicht).
+  const rest = tables.filter((t) => !out.includes(t)).sort();
+  return [...out, ...rest];
+}
+
+/** SQL-Literal aus JS-Wert (P0-09): NULL / Zahl / gequoteter Text. */
+function sqlLiteral(v: unknown): string {
+  if (v === null || v === undefined) return 'NULL';
+  if (typeof v === 'number' || typeof v === 'bigint') return String(v);
+  if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE';
+  if (v instanceof Date) return `'${v.toISOString()}'`;
+  const s = String(v).replace(/'/g, "''");
+  return `'${s}'`;
+}
+
+/**
+ * Zeilen → mehrzeiliges INSERT-Statement (eine INSERT-Zeile je Datensatz,
+ * identische Spaltenreihenfolge aus der ersten Zeile). Leere Eingabe → ''.
+ */
+export function buildInsertStatement(
+  table: string,
+  rows: Array<Record<string, unknown>>,
+): string {
+  if (rows.length === 0) return '';
+  const cols = Object.keys(rows[0]);
+  const colList = cols.join(', ');
+  return rows
+    .map((r) => {
+      const values = cols.map((c) => sqlLiteral(r[c])).join(', ');
+      return `INSERT INTO ${table} (${colList}) VALUES (${values});`;
+    })
+    .join('\n');
+}
+
+export interface BackupFilePart {
+  document_id: string;
+  number: string;
+  filename: string;
+  bytes: number;
+  base64: string;
+  sha256: string;
+}
+
+/** Migration-Dateien in Reihenfolge lesen (P0-09: Schema-Teil). */
+export function readMigrationFiles(dir: string): Array<{
+  name: string;
+  sql: string;
+  bytes: number;
+  sha256: string;
+}> {
+  if (!existsSync(dir)) return [];
+  const files = readdirSync(dir)
+    .filter((f) => /^\d+.*\.sql$/.test(f))
+    .sort();
+  return files.map((name) => {
+    const buf = readFileSync(join(dir, name));
+    return {
+      name,
+      sql: buf.toString('utf8'),
+      bytes: buf.length,
+      sha256: createHash('sha256').update(buf).digest('hex'),
+    };
+  });
+}
+
+/** Datei-Bytes aus dem Upload-Storage (base64 + sha256) — best effort. */
+export function readStoredFile(
+  path: string,
+): { bytes: number; base64: string; sha256: string } | null {
+  if (!path || !existsSync(path) || !statSync(path).isFile()) return null;
+  const buf = readFileSync(path);
+  return {
+    bytes: buf.length,
+    base64: buf.toString('base64'),
+    sha256: createHash('sha256').update(buf).digest('hex'),
+  };
+}

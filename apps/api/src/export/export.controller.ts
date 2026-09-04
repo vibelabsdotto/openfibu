@@ -43,4 +43,25 @@ export class ExportController {
       'Voll-Datenbankexport aus Sicherheitsgruenden deaktiviert (P0-02).',
     );
   }
+
+  /**
+   * P0-09: Restorefähiges Fach-Backup (Schema-Migrationen in Reihenfolge +
+   * Daten-INSERTs in FK-Topologie + Belege base64 + manifest.json mit
+   * SHA-256/Zeilenzahlen). Auth-Tabellen sind strikt ausgeschlossen.
+   * Antwort: JSON { filename, body (SQL-Text), parts, rowCounts }.
+   */
+  @Get('backup')
+  backup() {
+    return this.exportService.exportBackup();
+  }
+
+  /**
+   * P1-06: GoBD-Z3-Datenexport (JSON-Bundle: Datenbeschreibung,
+   * Stammdaten + Historie, Journal, Audit-Events, Beziehungen,
+   * Originalbelege, Manifest mit SHA-256).
+   */
+  @Get('z3')
+  z3() {
+    return this.exportService.exportZ3();
+  }
 }

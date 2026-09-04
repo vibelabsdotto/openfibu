@@ -107,6 +107,121 @@ function wantsHelp(args) {
   return args.help === true || args.h === true;
 }
 
+/** Heutiges Datum als ISO-String (YYYY-MM-DD, lokal — nicht UTC). */
+export function todayIso() {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+// --------------------------------------------------- unknown-flag detection
+// P1-19/P2-08: unbekannte Flags werfen einen Fehler statt stillschweigend
+// ignoriert zu werden. Ein Befehl pro Schlüssel ("command sub").
+const GLOBAL_FLAGS = ["instance", "json", "help", "h"];
+
+export const COMMAND_FLAGS = {
+  config: GLOBAL_FLAGS,
+  "auth login": [...GLOBAL_FLAGS, "token"],
+  "auth whoami": GLOBAL_FLAGS,
+  "auth logout": GLOBAL_FLAGS,
+  health: GLOBAL_FLAGS,
+  bookings: [...GLOBAL_FLAGS, "type", "from", "to", "coa", "contact", "currency", "min", "max", "limit", "page"],
+  "booking show": [...GLOBAL_FLAGS, "id"],
+  "booking add": [...GLOBAL_FLAGS, "type", "date", "amount", "tax-date", "tax-rate", "tax-amount", "currency", "coa", "counter-coa", "contact", "category", "doc-number", "document-number", "iban", "notes", "status"],
+  "booking update": [...GLOBAL_FLAGS, "id", "type", "date", "amount", "tax-date", "tax-rate", "tax-amount", "currency", "coa", "counter-coa", "contact", "category", "doc-number", "document-number", "iban", "notes", "status"],
+  "booking rm": [...GLOBAL_FLAGS, "id"],
+  "booking post": [...GLOBAL_FLAGS, "id"],
+  "booking reverse": [...GLOBAL_FLAGS, "id", "reason"],
+  "booking link-doc": [...GLOBAL_FLAGS, "id", "document-id"],
+  "booking unlink-doc": [...GLOBAL_FLAGS, "id", "document-id"],
+  "booking suggest": [...GLOBAL_FLAGS, "bank-id"],
+  documents: [...GLOBAL_FLAGS, "search", "from", "to", "limit", "page"],
+  "document show": [...GLOBAL_FLAGS, "id"],
+  "document add": [...GLOBAL_FLAGS, "file", "date", "info", "number"],
+  "document update": [...GLOBAL_FLAGS, "id", "date", "info", "number"],
+  "document rm": [...GLOBAL_FLAGS, "id"],
+  accounts: GLOBAL_FLAGS,
+  "account add": [...GLOBAL_FLAGS, "name", "holder", "iban", "bic", "bank-name", "skr-account", "cash"],
+  "account update": [...GLOBAL_FLAGS, "id", "name", "holder", "iban", "bic", "bank-name", "skr-account", "cash", "no-cash"],
+  "account rm": [...GLOBAL_FLAGS, "id"],
+  skr: [...GLOBAL_FLAGS, "framework", "search", "limit", "page"],
+  "skr add": [...GLOBAL_FLAGS, "framework", "number", "name"],
+  "skr update": [...GLOBAL_FLAGS, "id", "framework", "number", "name"],
+  "skr rm": [...GLOBAL_FLAGS, "id"],
+  contacts: [...GLOBAL_FLAGS, "type", "search", "limit", "page"],
+  "contact show": [...GLOBAL_FLAGS, "id"],
+  "contact add": [...GLOBAL_FLAGS, "entity-type", "display-name", "abbreviation", "email", "phone", "website", "notes", "type", "street", "zip", "city", "country", "address-kind", "legal-name", "tax-id", "tax-number", "commercial-register", "managing-director", "iban", "bic", "first-name", "last-name", "birth-date", "position"],
+  "contact update": [...GLOBAL_FLAGS, "id", "entity-type", "display-name", "abbreviation", "email", "phone", "website", "notes", "type", "street", "zip", "city", "country", "address-kind", "legal-name", "tax-id", "tax-number", "commercial-register", "managing-director", "iban", "bic", "first-name", "last-name", "birth-date", "position"],
+  "contact rm": [...GLOBAL_FLAGS, "id"],
+  categories: GLOBAL_FLAGS,
+  "category list": GLOBAL_FLAGS,
+  "category add": [...GLOBAL_FLAGS, "name", "parent-id", "kind"],
+  "category rm": [...GLOBAL_FLAGS, "id"],
+  articles: [...GLOBAL_FLAGS, "active", "search", "limit", "page"],
+  "article add": [...GLOBAL_FLAGS, "name", "net-price", "unit", "tax-rate", "active"],
+  "article update": [...GLOBAL_FLAGS, "id", "name", "net-price", "unit", "tax-rate", "active"],
+  "article rm": [...GLOBAL_FLAGS, "id"],
+  invoices: [...GLOBAL_FLAGS, "status", "type", "overdue", "limit", "page"],
+  "invoice show": [...GLOBAL_FLAGS, "id"],
+  "invoice add": [...GLOBAL_FLAGS, "contact-id", "item", "items", "issue-date", "due-date", "valid-until", "notes"],
+  "invoice update": [...GLOBAL_FLAGS, "id", "notes", "due-date", "issue-date"],
+  "invoice finalize": [...GLOBAL_FLAGS, "id"],
+  "invoice rm": [...GLOBAL_FLAGS, "id"],
+  "invoice send": [...GLOBAL_FLAGS, "id", "to"],
+  "invoice payment": GLOBAL_FLAGS,
+  "invoice payment add": [...GLOBAL_FLAGS, "id", "amount", "booking-id", "paid-at"],
+  "invoice pdf": [...GLOBAL_FLAGS, "id", "out"],
+  "invoice xml": [...GLOBAL_FLAGS, "id", "out"],
+  quotes: [...GLOBAL_FLAGS, "status", "limit", "page"],
+  "quote add": [...GLOBAL_FLAGS, "contact-id", "item", "items", "valid-until", "notes"],
+  "quote convert": [...GLOBAL_FLAGS, "id"],
+  "quote rm": [...GLOBAL_FLAGS, "id"],
+  reminders: [...GLOBAL_FLAGS, "due-within-days"],
+  "reminder add": [...GLOBAL_FLAGS, "invoice-id", "level", "notes"],
+  assets: [...GLOBAL_FLAGS, "method", "limit", "page"],
+  "asset add": [...GLOBAL_FLAGS, "name", "category-id", "category", "acquired-at", "cost", "method", "useful-life", "notes"],
+  "asset update": [...GLOBAL_FLAGS, "id", "name", "category-id", "category", "acquired-at", "cost", "method", "useful-life", "notes"],
+  "asset rm": [...GLOBAL_FLAGS, "id"],
+  "asset schedule": [...GLOBAL_FLAGS, "id"],
+  worktime: [...GLOBAL_FLAGS, "person", "from", "to", "kind", "limit", "page"],
+  "worktime add": [...GLOBAL_FLAGS, "person-name", "date", "kind", "start", "end", "break-minutes", "location", "contact-id", "notes"],
+  "worktime rm": [...GLOBAL_FLAGS, "id"],
+  "worktime pdf": [...GLOBAL_FLAGS, "id", "out"],
+  trips: [...GLOBAL_FLAGS, "driver", "from", "to", "limit", "page"],
+  "trip add": [...GLOBAL_FLAGS, "driver", "date", "start-location", "destination", "odometer-start", "odometer-end", "document-id", "notes"],
+  "trip rm": [...GLOBAL_FLAGS, "id"],
+  dashboard: [...GLOBAL_FLAGS, "year", "account-id"],
+  euer: [...GLOBAL_FLAGS, "year"],
+  "open-items": GLOBAL_FLAGS,
+  "import wiso": [...GLOBAL_FLAGS, "file", "commit"],
+  "export datev": [...GLOBAL_FLAGS, "from", "to", "out"],
+  "export db": [...GLOBAL_FLAGS, "out"],
+  "tokens create": [...GLOBAL_FLAGS, "name"],
+  "tokens ls": GLOBAL_FLAGS,
+  "tokens revoke": [...GLOBAL_FLAGS, "id"],
+  "number-ranges": GLOBAL_FLAGS,
+  "number-ranges list": GLOBAL_FLAGS,
+  "number-ranges ensure": [...GLOBAL_FLAGS, "kind", "prefix", "letter", "year", "current"],
+  setup: [...GLOBAL_FLAGS, "display-name", "entity-type", "legal-name", "tax-id", "tax-number", "first-name", "last-name", "email", "phone", "website", "street", "zip", "city", "country", "address-kind", "bank-name", "iban", "bic", "holder", "receipt-prefix", "receipt-letter", "categories", "skip-categories", "skip-bank", "skip-range"]
+};
+
+/**
+ * Wirft einen UsageError bei Flags, die der Befehl nicht kennt (P1-19).
+ * `key` ist "command" oder "command sub" — ohne Tabelleneintrag wird nicht
+ * geprüft (dann greift die "Unknown command"-Meldung).
+ */
+export function checkUnknownFlags(key, flags) {
+  const allowed = COMMAND_FLAGS[key];
+  if (!allowed) return;
+  for (const name of Object.keys(flags)) {
+    if (name === "_positional" || allowed.includes(name)) continue;
+    throw new UsageError(
+      `Unknown flag --${name} for "vibe-accounting ${key}". ` +
+        `Allowed: ${allowed.map((f) => `--${f}`).join(" ")} (try: vibe-accounting ${key.split(" ")[0]} --help)`
+    );
+  }
+}
+
 // ------------------------------------------------------------------- bookings
 
 export const BOOKINGS_HELP = `vibe-accounting bookings — list bookings (bank + entry merged)
@@ -231,6 +346,7 @@ export async function cmdBookingAdd(args, ctx) {
     console.log(BOOKING_HELP);
     return;
   }
+  checkUnknownFlags("booking add", args);
   const { url, key } = connect(args.instance);
   const type = need(args, "type", "vibe-accounting booking add needs --type bank|entry");
   const date = need(args, "date", "vibe-accounting booking add needs --date <iso>");
@@ -390,9 +506,11 @@ export const DOCUMENT_HELP = `vibe-accounting document — show | add | update |
 
 Usage:
   vibe-accounting document show --id <id>
-  vibe-accounting document add <file> [--date <iso>] [--info <text>] [--number <v>]
+  vibe-accounting document add <file> --date <iso> [--info <text>] [--number <v>]
   vibe-accounting document update --id <id> [--date <iso>] [--info <text>] [--number <v>]
-  vibe-accounting document rm --id <id>`;
+  vibe-accounting document rm --id <id>
+
+Ohne --date nutzt die CLI das heutige Datum als Belegdatum (Pflichtfeld der API).`;
 
 export async function cmdDocumentShow(args, ctx) {
   if (wantsHelp(args)) {
@@ -420,21 +538,24 @@ export async function cmdDocumentAdd(args, ctx) {
     console.log(DOCUMENT_HELP);
     return;
   }
+  checkUnknownFlags("document add", args);
   const { url, key } = connect(args.instance);
   const file = flag(args, "file") ?? (args._positional ?? [])[0];
   if (!file) throw new UsageError("vibe-accounting document add needs a file: document add <file> [--date <iso>] [--info <text>]");
+  // Belegdatum ist API-Pflicht (CreateDocumentDto.date) — Default: heute (P1-21).
+  const date = flag(args, "date") ?? todayIso();
   const data = await upload(url, {
     path: "/v1/documents",
     token: key,
     filePath: file,
     fields: {
-      date: flag(args, "date"),
+      date,
       info: flag(args, "info"),
       number: flag(args, "number")
     }
   });
   const d = data?.document ?? data;
-  emit(ctx, `Beleg hochgeladen ${d.id ?? ""} (${d.number ?? ""})`, { instance: url, document: d });
+  emit(ctx, `Beleg hochgeladen ${d.id ?? ""} (${d.number ?? ""}, Belegdatum ${date})`, { instance: url, document: d });
 }
 
 export async function cmdDocumentUpdate(args, ctx) {
@@ -442,6 +563,7 @@ export async function cmdDocumentUpdate(args, ctx) {
     console.log(DOCUMENT_HELP);
     return;
   }
+  checkUnknownFlags("document update", args);
   const { url, key } = connect(args.instance);
   const id = need(args, "id", "vibe-accounting document update needs --id <id>");
   const body = {};
@@ -520,6 +642,7 @@ export async function cmdAccountAdd(args, ctx) {
     console.log(ACCOUNT_HELP);
     return;
   }
+  checkUnknownFlags("account add", args);
   const { url, key } = connect(args.instance);
   const name = need(args, "name", "vibe-accounting account add needs --name <v>");
   const body = { name };
@@ -695,24 +818,70 @@ Usage:
   vibe-accounting contact show --id <id>
   vibe-accounting contact add --entity-type company|person --display-name <v>
                               [--email <v>] [--phone <v>] [--website <v>] [--notes <v>]
-                              [--type customer|supplier|...]... [--first-name <v>] [--last-name <v>]
-  vibe-accounting contact update --id <id> [--display-name <v> ...]
-  vibe-accounting contact rm --id <id>`;
+                              [--type customer|supplier|...]...
+                              [--street <v>] [--zip <v>] [--city <v>] [--country DE] [--address-kind billing|shipping|other]
+                              Firmen: [--legal-name <v>] [--tax-id <v>] [--tax-number <v>]
+                                      [--commercial-register <v>] [--managing-director <v>] [--iban <v>] [--bic <v>]
+                              Personen: [--first-name <v>] [--last-name <v>] [--birth-date <iso>] [--position <v>]
+  vibe-accounting contact update --id <id> [dieselben Flags wie add]
+  vibe-accounting contact rm --id <id>
 
-const CONTACT_FIELDS = [
-  ["entity-type", "entity_type"],
-  ["display-name", "display_name"],
-  ["abbreviation", "abbreviation"],
-  ["email", "email"],
-  ["phone", "phone"],
-  ["website", "website"],
-  ["notes", "notes"],
-  ["first-name", "first_name"],
-  ["last-name", "last_name"],
-  ["legal-name", "legal_name"],
-  ["tax-id", "tax_id"],
-  ["tax-number", "tax_number"]
-];
+Stammdaten werden verschachtelt gesendet: --legal-name/--tax-id/--tax-number/... →
+company_details{...}, --first-name/--last-name/... → person_details{...} (API-Vertrag §2).
+Adressen (--street/...) werden bei add UND update übermittelt.`;
+
+/** Contact-Body-Builder: flache CLI-Flags → verschachtelter API-Payload (P1-19). */
+function buildContactBody(args) {
+  const body = {};
+  copyOpts(args, body, [
+    ["entity-type", "entity_type"],
+    ["display-name", "display_name"],
+    ["abbreviation", "abbreviation"],
+    ["email", "email"],
+    ["phone", "phone"],
+    ["website", "website"],
+    ["notes", "notes"]
+  ]);
+  // Firmen-Stammdaten → company_details{...}
+  const company = {};
+  copyOpts(args, company, [
+    ["legal-name", "legal_name"],
+    ["tax-id", "tax_id"],
+    ["tax-number", "tax_number"],
+    ["commercial-register", "commercial_register"],
+    ["managing-director", "managing_director"],
+    ["iban", "iban"],
+    ["bic", "bic"]
+  ]);
+  if (Object.keys(company).length > 0) body.company_details = company;
+  // Personen-Stammdaten → person_details{...}
+  const person = {};
+  copyOpts(args, person, [
+    ["first-name", "first_name"],
+    ["last-name", "last_name"],
+    ["birth-date", "birth_date"],
+    ["position", "position"]
+  ]);
+  if (Object.keys(person).length > 0) body.person_details = person;
+  // Adresse(n) — bei add UND update (P1-19)
+  const street = flag(args, "street");
+  const zip = flag(args, "zip");
+  const city = flag(args, "city");
+  if (street !== undefined || zip !== undefined || city !== undefined) {
+    body.addresses = [
+      {
+        kind: flag(args, "address-kind") ?? "billing",
+        street: street ?? "",
+        zip: zip ?? "",
+        city: city ?? "",
+        country: flag(args, "country") ?? "DE"
+      }
+    ];
+  }
+  const types = flagAll(args, "type");
+  if (types.length) body.types = types;
+  return body;
+}
 
 export async function cmdContactShow(args, ctx) {
   if (wantsHelp(args)) {
@@ -740,19 +909,13 @@ export async function cmdContactAdd(args, ctx) {
     console.log(CONTACT_HELP);
     return;
   }
+  checkUnknownFlags("contact add", args);
   const { url, key } = connect(args.instance);
   const entityType = need(args, "entity-type", "vibe-accounting contact add needs --entity-type company|person");
   const displayName = need(args, "display-name", "vibe-accounting contact add needs --display-name <v>");
-  const body = { entity_type: entityType, display_name: displayName };
-  copyOpts(args, body, CONTACT_FIELDS.filter(([o]) => !["entity-type", "display-name"].includes(o)));
-  const types = flagAll(args, "type");
-  if (types.length) body.types = types;
-  const street = flag(args, "street");
-  if (street !== undefined) {
-    body.addresses = [
-      { kind: flag(args, "address-kind") ?? "billing", street, zip: flag(args, "zip") ?? "", city: flag(args, "city") ?? "", country: flag(args, "country") ?? "DE" }
-    ];
-  }
+  const body = buildContactBody(args);
+  body.entity_type = entityType;
+  body.display_name = displayName;
   const data = await request(url, { method: "POST", path: "/v1/contacts", body, token: key });
   const c = data?.contact ?? data;
   emit(ctx, `Kontakt angelegt „${c.display_name ?? displayName}" ${c.id ?? ""}`, { instance: url, contact: c });
@@ -763,12 +926,10 @@ export async function cmdContactUpdate(args, ctx) {
     console.log(CONTACT_HELP);
     return;
   }
+  checkUnknownFlags("contact update", args);
   const { url, key } = connect(args.instance);
   const id = need(args, "id", "vibe-accounting contact update needs --id <id>");
-  const body = {};
-  copyOpts(args, body, CONTACT_FIELDS);
-  const types = flagAll(args, "type");
-  if (types.length) body.types = types;
+  const body = buildContactBody(args);
   if (Object.keys(body).length === 0) throw new UsageError("vibe-accounting contact update needs at least one field to change");
   const data = await request(url, { method: "PUT", path: `/v1/contacts/${encodeURIComponent(id)}`, body, token: key });
   const c = data?.contact ?? data;
@@ -815,9 +976,10 @@ export async function cmdCategories(args, ctx) {
   console.log(`\n${rows.length}/${total} Kategorie(n) auf ${url}`);
 }
 
-export const CATEGORY_HELP = `vibe-accounting category — add | rm
+export const CATEGORY_HELP = `vibe-accounting category — list | add | rm
 
 Usage:
+  vibe-accounting category list          (= categories)
   vibe-accounting category add --name <v> [--parent-id <id>] [--kind private|business]
   vibe-accounting category rm --id <id>`;
 
@@ -826,6 +988,7 @@ export async function cmdCategoryAdd(args, ctx) {
     console.log(CATEGORY_HELP);
     return;
   }
+  checkUnknownFlags("category add", args);
   const { url, key } = connect(args.instance);
   const name = need(args, "name", "vibe-accounting category add needs --name <v>");
   const body = { name };
@@ -843,6 +1006,7 @@ export async function cmdCategoryRm(args, ctx) {
     console.log(CATEGORY_HELP);
     return;
   }
+  checkUnknownFlags("category rm", args);
   const { url, key } = connect(args.instance);
   const id = need(args, "id", "vibe-accounting category rm needs --id <id>");
   await request(url, { method: "DELETE", path: `/v1/categories/${encodeURIComponent(id)}`, token: key });
@@ -1069,6 +1233,7 @@ export async function cmdInvoiceAdd(args, ctx, docType = "invoice") {
     console.log(docType === "quote" ? QUOTE_HELP : INVOICE_HELP);
     return;
   }
+  checkUnknownFlags(docType === "quote" ? "quote add" : "invoice add", args);
   const { url, key } = connect(args.instance);
   const contactId = need(args, "contact-id", `vibe-accounting ${docType === "quote" ? "quote" : "invoice"} add needs --contact-id <id>`);
   const items = invoiceItems(args, true);
@@ -1112,6 +1277,7 @@ export async function cmdInvoiceFinalize(args, ctx) {
     console.log(INVOICE_HELP);
     return;
   }
+  checkUnknownFlags("invoice finalize", args);
   const { url, key } = connect(args.instance);
   const id = positionalId(args, "vibe-accounting invoice finalize needs --id <id>");
   const data = await request(url, { method: "POST", path: `/v1/invoices/${encodeURIComponent(id)}/finalize`, token: key });
@@ -1154,6 +1320,7 @@ export async function cmdInvoicePaymentAdd(args, ctx) {
     console.log(INVOICE_HELP);
     return;
   }
+  checkUnknownFlags("invoice payment add", args);
   const { url, key } = connect(args.instance);
   const id = need(args, "id", "vibe-accounting invoice payment add needs --id <invoiceId>");
   const amount = need(args, "amount", "vibe-accounting invoice payment add needs --amount <eur> (z. B. 19.99)");
@@ -1177,6 +1344,7 @@ export async function cmdInvoiceFile(args, ctx, kind) {
     console.log(INVOICE_HELP);
     return;
   }
+  checkUnknownFlags(`invoice ${kind}`, args);
   const { url, key } = connect(args.instance);
   const id = positionalId(args, `vibe-accounting invoice ${kind} needs <id> --out <file>`);
   const out = need(args, "out", `vibe-accounting invoice ${kind} needs --out <file>`);
@@ -1327,10 +1495,17 @@ export async function cmdAssetAdd(args, ctx) {
     console.log(ASSET_HELP);
     return;
   }
+  checkUnknownFlags("asset add", args);
   const { url, key } = connect(args.instance);
+  const categoryId = flag(args, "category-id") ?? flag(args, "category");
+  if (categoryId === undefined || categoryId === "") {
+    throw new UsageError(
+      "vibe-accounting asset add needs --category-id <id> — list available ids with: vibe-accounting category list"
+    );
+  }
   const body = {
     name: need(args, "name", "vibe-accounting asset add needs --name <v>"),
-    category_id: need(args, "category-id", "vibe-accounting asset add needs --category-id <id>"),
+    category_id: categoryId,
     acquired_at: need(args, "acquired-at", "vibe-accounting asset add needs --acquired-at <iso>"),
     cost_eur: need(args, "cost", "vibe-accounting asset add needs --cost <eur> (z. B. 1299.00)"),
     method: need(args, "method", "vibe-accounting asset add needs --method linear|declining|gwg")
@@ -1349,10 +1524,20 @@ export async function cmdAssetUpdate(args, ctx) {
     console.log(ASSET_HELP);
     return;
   }
+  checkUnknownFlags("asset update", args);
   const { url, key } = connect(args.instance);
   const id = need(args, "id", "vibe-accounting asset update needs --id <id>");
   const body = {};
-  copyOpts(args, body, ASSET_FIELDS);
+  copyOpts(args, body, [
+    ["name", "name"],
+    ["category-id", "category_id"],
+    ["category", "category_id"],
+    ["acquired-at", "acquired_at"],
+    ["cost", "cost_eur"],
+    ["method", "method"],
+    ["useful-life", "useful_life_years"],
+    ["notes", "notes"]
+  ]);
   if (Object.keys(body).length === 0) throw new UsageError("vibe-accounting asset update needs at least one field to change");
   const data = await request(url, { method: "PUT", path: `/v1/assets/${encodeURIComponent(id)}`, body, token: key });
   const a = data?.asset ?? data;
@@ -1856,4 +2041,189 @@ export async function cmdTokensRevoke(args, ctx) {
   const id = need(args, "id", "vibe-accounting tokens revoke needs --id <id>");
   await request(url, { method: "DELETE", path: `/v1/tokens/${encodeURIComponent(id)}`, token: key });
   emit(ctx, `✓ Token widerrufen ${id}`, { instance: url, ok: true, id });
+}
+
+// --------------------------------------------------------------- number-ranges (P1-21)
+
+export const NUMBER_RANGES_HELP = `vibe-accounting number-ranges — Nummernkreise (receipt/invoice)
+
+Usage:
+  vibe-accounting number-ranges list
+  vibe-accounting number-ranges ensure --kind receipt|invoice [--prefix <v>] [--letter <v>] [--year <yyyy>] [--current <n>]
+
+ensure legt den Nummernkreis an, falls er fehlt; existiert er schon, wird er nur gemeldet.`;
+
+export async function cmdNumberRanges(args, ctx, sub) {
+  if (wantsHelp(args) || !sub || sub === "list") {
+    console.log(NUMBER_RANGES_HELP);
+    if (!sub || sub === "list") {
+      const { url, key } = connect(args.instance);
+      const data = await request(url, { path: "/v1/number-ranges", token: key });
+      const { rows, total } = asList(data, "number_ranges", "ranges");
+      if (ctx.json) return emit(ctx, "", { instance: url, number_ranges: rows, total });
+      if (rows.length === 0) return console.log("Keine Nummernkreise angelegt.");
+      console.log(
+        table(
+          rows.map((r) => ({
+            id: short(r.id),
+            kind: r.kind ?? "",
+            prefix: r.prefix ?? "",
+            letter: r.letter ?? "",
+            current: r.current ?? 0,
+            next: r.next_preview ?? ""
+          })),
+          ["id", "kind", "prefix", "letter", "current", "next"]
+        )
+      );
+      console.log(`\n${rows.length}/${total} Nummernkreis/Kreise auf ${url}`);
+    }
+    return;
+  }
+  if (sub === "ensure") {
+    checkUnknownFlags("number-ranges ensure", args);
+    const { url, key } = connect(args.instance);
+    const kind = need(args, "kind", 'vibe-accounting number-ranges ensure needs --kind receipt|invoice');
+    if (!["receipt", "invoice"].includes(kind)) {
+      throw new UsageError(`--kind must be receipt|invoice (got "${kind}")`);
+    }
+    const existing = asList(await request(url, { path: "/v1/number-ranges", token: key }), "number_ranges", "ranges").rows;
+    const found = existing.find((r) => r.kind === kind);
+    if (found) {
+      emit(ctx, `Nummernkreis ${kind} existiert bereits (next: ${found.next_preview ?? "?"})`, {
+        instance: url,
+        number_range: found,
+        existed: true
+      });
+      return;
+    }
+    const body = { kind };
+    const prefix = flag(args, "prefix");
+    if (prefix !== undefined) body.prefix = prefix;
+    const letter = flag(args, "letter");
+    if (letter !== undefined) body.letter = letter;
+    const year = flag(args, "year");
+    if (year !== undefined) body.year = Number(year);
+    const current = flag(args, "current");
+    if (current !== undefined) body.current = Number(current);
+    const data = await request(url, { method: "POST", path: "/v1/number-ranges", body, token: key });
+    const r = data?.number_range ?? data?.range ?? data;
+    emit(ctx, `Nummernkreis ${kind} angelegt (next: ${r.next_preview ?? "?"})`, { instance: url, number_range: r });
+    return;
+  }
+  throw new UsageError('vibe-accounting number-ranges needs a subcommand: list | ensure (try: vibe-accounting number-ranges --help)');
+}
+
+// --------------------------------------------------------------- setup (P1-21)
+
+export const SETUP_HELP = `vibe-accounting setup — frische Instanz einrichten (non-interaktiv, idempotent)
+
+Usage: vibe-accounting setup [--instance <url>] [options]
+
+Legt an (falls noch nicht vorhanden):
+  1. Own-Contact (--display-name <v>; Firmen-/Personen-Flags wie bei contact add)
+  2. Kategorien: Gründungskosten, Software & SaaS, App Stores / Plattformumsätze,
+     Steuern & Abgaben  (--skip-categories zum Überspringen)
+  3. Bankkonto (--bank-name <v> oder Standard "Bankkonto"; optional --iban/--bic/--holder)
+  4. Nummernkreis receipt (--receipt-prefix <v>, optional --receipt-letter <v>)
+
+Examples:
+  vibe-accounting setup --instance http://localhost:3120 --display-name "Max Mustermann" \\
+      --entity-type person --first-name Max --last-name Mustermann \\
+      --iban DE02120300000000202051 --receipt-prefix R
+  vibe-accounting setup --display-name "Meine Firma UG" --legal-name "Meine Firma UG" --tax-id DE123...`;
+
+export function setupCategoryNames() {
+  return ["Gründungskosten", "Software & SaaS", "App Stores / Plattformumsätze", "Steuern & Abgaben"];
+}
+
+export async function cmdSetup(args, ctx) {
+  if (wantsHelp(args)) {
+    console.log(SETUP_HELP);
+    return;
+  }
+  checkUnknownFlags("setup", args);
+  const { url, key } = connect(args.instance);
+  const summary = { instance: url, contact: null, categories_created: [], bank_account: null, number_range: null };
+  const createdNames = [];
+
+  // ---- 1. own contact
+  const displayName = need(args, "display-name", "vibe-accounting setup needs --display-name <v> (own contact)");
+  const contactsData = await request(url, {
+    path: "/v1/contacts",
+    query: { type: "own", search: displayName, limit: 50 },
+    token: key
+  });
+  const existingContacts = asList(contactsData, "contacts").rows.filter((c) => c.display_name === displayName);
+  if (existingContacts.length > 0) {
+    summary.contact = existingContacts[0];
+  } else {
+    const body = buildContactBody(args);
+    body.entity_type = flag(args, "entity-type") ?? "company";
+    body.display_name = displayName;
+    body.types = ["own"];
+    const data = await request(url, { method: "POST", path: "/v1/contacts", body, token: key });
+    summary.contact = data?.contact ?? data;
+    createdNames.push("own contact");
+  }
+
+  // ---- 2. Kategorien
+  if (args["skip-categories"] !== true) {
+    const catsData = await request(url, { path: "/v1/categories", token: key });
+    const catRows = asList(catsData, "categories").rows;
+    const byName = new Map(catRows.map((c) => [String(c.name ?? "").toLowerCase(), c]));
+    const wanted = flag(args, "categories")
+      ? String(flag(args, "categories")).split(",").map((s) => s.trim()).filter(Boolean)
+      : setupCategoryNames();
+    for (const name of wanted) {
+      if (byName.has(name.toLowerCase())) continue;
+      const data = await request(url, { method: "POST", path: "/v1/categories", body: { name, kind: "business" }, token: key });
+      summary.categories_created.push(data?.category ?? data);
+      createdNames.push(`Kategorie „${name}"`);
+    }
+  }
+
+  // ---- 3. Bankkonto
+  if (args["skip-bank"] !== true) {
+    const bankName = flag(args, "bank-name") ?? "Bankkonto";
+    const accountsData = await request(url, { path: "/v1/bank-accounts", token: key });
+    const rows = asList(accountsData, "bank_accounts", "accounts").rows;
+    const existing = rows.find((a) => a.name === bankName);
+    if (existing) {
+      summary.bank_account = existing;
+    } else {
+      const body = { name: bankName };
+      for (const [opt, api] of [["iban", "iban"], ["bic", "bic"], ["holder", "holder"]]) {
+        const v = flag(args, opt);
+        if (v !== undefined) body[api] = v;
+      }
+      const data = await request(url, { method: "POST", path: "/v1/bank-accounts", body, token: key });
+      summary.bank_account = data?.bank_account ?? data?.account ?? data;
+      createdNames.push(`Bankkonto „${bankName}"`);
+    }
+  }
+
+  // ---- 4. Nummernkreis receipt
+  if (args["skip-range"] !== true) {
+    const rangesData = await request(url, { path: "/v1/number-ranges", token: key });
+    const rows = asList(rangesData, "number_ranges", "ranges").rows;
+    const existing = rows.find((r) => r.kind === "receipt");
+    if (existing) {
+      summary.number_range = existing;
+    } else {
+      const body = { kind: "receipt" };
+      const prefix = flag(args, "receipt-prefix");
+      if (prefix !== undefined) body.prefix = prefix;
+      const letter = flag(args, "receipt-letter");
+      if (letter !== undefined) body.letter = letter;
+      const data = await request(url, { method: "POST", path: "/v1/number-ranges", body, token: key });
+      summary.number_range = data?.number_range ?? data?.range ?? data;
+      createdNames.push("Nummernkreis receipt");
+    }
+  }
+
+  emit(
+    ctx,
+    `✓ Setup abgeschlossen auf ${url}${createdNames.length ? ` — angelegt: ${createdNames.join(", ")}` : " — alles bereits vorhanden"}`,
+    summary
+  );
 }

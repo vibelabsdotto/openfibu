@@ -8,6 +8,7 @@ import {
   Logger,
 } from '@nestjs/common';
 import { Request, Response } from 'express';
+import { redactMessage, redactStackTrace, redactText } from './log-redaction';
 
 /**
  * Maps every error to the flat contract shape `{ error: string }`
@@ -45,9 +46,14 @@ export class FlatErrorFilter implements ExceptionFilter {
       return;
     }
     if (status >= 500) {
+      // P2-06: 5xx-Log enthält nur METHOD + Pfad (KEINE Query — PII), und
+      // der Stacktrace wird auf Secret-/PII-Muster redigiert. Stack bleibt
+      // serverseitig vollständig erhalten.
       this.logger.error(
-        `${request.method} ${request.originalUrl} failed`,
-        exception instanceof Error ? exception.stack : String(exception),
+        redactMessage(request.method, request.originalUrl ?? ''),
+        exception instanceof Error
+          ? redactStackTrace(exception.stack ?? '')
+          : redactText(String(exception)),
       );
       response.status(status).json({ error: 'internal_error' });
       return;
@@ -92,11 +98,15 @@ export class FlatErrorFilter implements ExceptionFilter {
       response.status(status).json({ error: message ?? 'request_failed' });
       return;
     }
+    // P2-06: Redaktion wie im 5xx-Zweig oben.
     this.logger.error(
-      `${request.method} ${request.originalUrl} failed`,
-      exception instanceof Error ? exception.stack : String(exception),
+      redactMessage(request.method, request.originalUrl ?? ''),
+      exception instanceof Error
+        ? redactStackTrace(exception.stack ?? '')
+        : redactText(String(exception)),
     );
     response.status(status).json({ error: 'internal_error' });
+    return;
   }
 }
 
