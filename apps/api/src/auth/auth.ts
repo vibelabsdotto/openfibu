@@ -12,7 +12,8 @@ import { databaseSchema } from '../database/schema';
  * there, and Better Auth needs the raw request stream):
  * `app.use('/api/auth', toNodeHandler(auth))`.
  *
- * Email + password login; Google OAuth is enabled only when BOTH
+ * Email + password sign-in; öffentliche Selbstregistrierung ist
+ * deaktiviert (P0-01: `disableSignUp`). Google OAuth ist enabled only when BOTH
  * GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are set. No email
  * verification (personal tool) — global rate limiting covers abuse.
  */
@@ -61,7 +62,9 @@ export function createAuth(
         verification: databaseSchema.verification,
       },
     }),
-    emailAndPassword: { enabled: true },
+    // P0-01: Selbstregistrierung ist geschlossen. Konten werden ausserhalb
+    // des Systems angelegt; Anmeldung (sign-in) bleibt aktiv.
+    emailAndPassword: { enabled: true, disableSignUp: true },
     ...(googleClientId && googleClientSecret
       ? {
           socialProviders: {

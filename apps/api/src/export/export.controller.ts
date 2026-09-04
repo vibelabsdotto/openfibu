@@ -1,4 +1,4 @@
-import { Controller, Get, Query, Res } from '@nestjs/common';
+import { Controller, Get, GoneException, Query, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import { ExportDatevQueryDto } from './dto';
 import { ExportService } from './export.service';
@@ -30,16 +30,17 @@ export class ExportController {
     res.send(bytes);
   }
 
-  /** SQL-INSERT-Dump (Download). */
+  /**
+   * P0-02: Der generische SQL-INSERT-Volldump ist dauerhaft deaktiviert.
+   * Er legte Auth-/Session-/OAuth-Daten offen und war nicht restorefähig.
+   * Fach-Exporte (DATEV) bleiben verfügbar; GoBD-Z3-Export ist gesondert
+   * geplant (P1-06). Explizites 410 statt 404, damit CLI-Nutzer den Grund
+   * sehen.
+   */
   @Get('db')
-  async db(@Res() res: Response): Promise<void> {
-    const { filename, sql } = await this.exportService.exportDb();
-    const bytes = Buffer.from(sql, 'utf8');
-    res.set({
-      'Content-Type': 'application/sql; charset=utf-8',
-      'Content-Disposition': `attachment; filename="${filename}"`,
-      'Content-Length': String(bytes.length),
-    });
-    res.send(bytes);
+  db(): void {
+    throw new GoneException(
+      'Voll-Datenbankexport aus Sicherheitsgruenden deaktiviert (P0-02).',
+    );
   }
 }

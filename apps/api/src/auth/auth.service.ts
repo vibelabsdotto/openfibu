@@ -9,7 +9,7 @@ import { eq } from 'drizzle-orm';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { Request } from 'express';
 import { DatabaseService } from '../database/database.service';
-import { apiTokens, session as sessionTable, user } from '../database/schema';
+import { apiTokens } from '../database/schema';
 import { AuthProviderToken } from './auth.constants';
 import type { AuthContext } from './auth.types';
 import type { Auth } from './auth';
@@ -57,10 +57,13 @@ export class AuthService {
 
   /**
    * Verification order per CONTRACT §3:
-   * 1. Better-Auth session cookie (`auth.api.getSession`, join fallback),
-   * 2. API token (`Authorization: Bearer va_…`, SHA-256 lookup).
+   * 1. Better-Auth session cookie (verified via `auth.api.getSession`),
+   * 2. API token (`Authorization: Bearer *** SHA-256 lookup).
    * Single-workspace: the identity is just { email, via } — no ownership.
    * Returns null when neither mechanism authenticates.
+   *
+   * P0-02: Es gibt bewusst KEINEN direkten Session-Token-Vergleich gegen
+   * die Datenbank mehr — das hätte die signierte Cookie-Prüfung umgangen.
    */
   async authenticate(request: Request): Promise<AuthContext | null> {
     const sessionContext = await this.authenticateSession(request.headers);
@@ -91,44 +94,6 @@ export class AuthService {
       }
     } catch (error) {
       this.logger.debug(`session lookup failed: ${stringifyError(error)}`);
-    }
-    // Fallback: direct session↔user join over the same tables Better Auth
-    // uses via the drizzle adapter.
-    return this.authenticateSessionByJoin(headers);
-  }
-
-  private async authenticateSessionByJoin(
-    headers: Request['headers'],
-  ): Promise<AuthContext | null> {
-    let cookies: Record<string, string>;
-    try {
-      cookies = parseCookieHeader(headers.cookie);
-    } catch {
-      return null;
-    }
-    // Split-cookie mode appends a hash suffix to the cookie name, and a
-    // production cookiePrefix renames it — accept anything session-shaped.
-    const candidates = Object.entries(cookies)
-      .filter(([name, value]) => value !== '' && name.includes('session_token'))
-      .map(([, value]) => value);
-    if (candidates.length === 0) return null;
-
-    for (const candidate of candidates) {
-      const rows = await this.database.db
-        .select({
-          email: user.email,
-          expiresAt: sessionTable.expiresAt,
-        })
-        .from(sessionTable)
-        .innerJoin(user, eq(sessionTable.userId, user.id))
-        .where(eq(sessionTable.token, candidate));
-      const row = rows[0];
-      if (!row) continue;
-      if (row.expiresAt.getTime() <= Date.now()) continue;
-      return {
-        email: row.email.toLowerCase(),
-        via: 'session',
-      };
     }
     return null;
   }
