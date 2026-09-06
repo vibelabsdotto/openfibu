@@ -2,21 +2,25 @@
  * Assets/Time drizzle-pg tables (CONTRACT §2: asset_categories, assets,
  * asset_depreciations, work_times, trips, tax_keys).
  *
- * Cross-slice references (category→categories, booking, contact, document)
- * are plain UUID columns WITHOUT drizzle .references(): the owning slices'
- * tables do not exist in this lane. The integrator (foundation slice) adds
- * real FK constraints in a later migration if desired — column names and
- * types are stable and match CONTRACT §2.
+ * Asset mappings include the real tenant-safe constraints from 0013/0018.
+ * Shared asset_categories are deliberately global. Historical plan/journal
+ * fields stay nullable; only an explicit reviewed plan supports posting.
  */
-import type { AnyPgColumn } from 'drizzle-orm/pg-core';
+import type { ScheduleRow } from '../assets/depreciation';
+import { bookings, chartOfAccounts, documents } from './ledger';
+import { invoices } from './sales';
 import {
   bigint,
   date,
+  foreignKey,
   integer,
+  jsonb,
   numeric,
   pgTable,
   primaryKey,
   text,
+  timestamp,
+  unique,
   uuid,
 } from 'drizzle-orm/pg-core';
 
@@ -29,32 +33,69 @@ export const assetCategories = pgTable('asset_categories', {
   notes: text('notes').notNull().default(''),
 });
 
-export const assets = pgTable('assets', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  tenantId: uuid('tenant_id').notNull(),
-  inventoryNumber: text('inventory_number').notNull().unique(),
-  name: text('name').notNull(),
-  // CONTRACT §2: category_id → categories (plain UUID; categories slice owns the table).
-  categoryId: uuid('category_id'),
-  acquiredAt: date('acquired_at').notNull(),
-  cost: bigint('cost', { mode: 'number' }).notNull(),
-  method: text('method').notNull().default('linear'),
-  usefulLifeYears: numeric('useful_life_years'),
-  parentId: uuid('parent_id').references((): AnyPgColumn => assets.id, {
-    onDelete: 'set null',
-  }),
-  // Nullable booking ref (ledger slice owns bookings).
-  bookingId: uuid('booking_id'),
-  notes: text('notes').notNull().default(''),
-});
+export const assets = pgTable(
+  'assets',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    tenantId: uuid('tenant_id').notNull(),
+    inventoryNumber: text('inventory_number').notNull(),
+    name: text('name').notNull(),
+    categoryId: uuid('category_id'),
+    acquiredAt: date('acquired_at').notNull(),
+    cost: bigint('cost', { mode: 'number' }).notNull(),
+    method: text('method').notNull().default('linear'),
+    usefulLifeYears: numeric('useful_life_years'),
+    parentId: uuid('parent_id'),
+    bookingId: uuid('booking_id'),
+    notes: text('notes').notNull().default(''),
+    basisAmount: bigint('basis_amount', { mode: 'number' }),
+    basisYear: integer('basis_year'),
+    planVersion: integer('plan_version').notNull().default(1),
+    disposalYear: integer('disposal_year'),
+    disposalResidual: bigint('disposal_residual', { mode: 'number' }),
+    decliningRatePct: numeric('declining_rate_pct'),
+    fixedAssetCoaId: uuid('fixed_asset_coa_id'),
+    depreciationCoaId: uuid('depreciation_coa_id'),
+    planSnapshot: jsonb('plan_snapshot').$type<ScheduleRow[]>(),
+  },
+  (t) => [
+    unique('assets_tenant_inventory_unique').on(t.tenantId, t.inventoryNumber),
+    unique('assets_tenant_id_unique').on(t.tenantId, t.id),
+    unique('assets_tenant_acquisition_unique').on(t.tenantId, t.bookingId),
+    foreignKey({
+      name: 'assets_category_fk',
+      columns: [t.categoryId],
+      foreignColumns: [assetCategories.id],
+    }),
+    foreignKey({
+      name: 'assets_tenant_parent_fk',
+      columns: [t.tenantId, t.parentId],
+      foreignColumns: [t.tenantId, t.id],
+    }),
+    foreignKey({
+      name: 'assets_tenant_fixed_coa_fk',
+      columns: [t.tenantId, t.fixedAssetCoaId],
+      foreignColumns: [chartOfAccounts.tenantId, chartOfAccounts.id],
+    }),
+    foreignKey({
+      name: 'assets_tenant_depreciation_coa_fk',
+      columns: [t.tenantId, t.depreciationCoaId],
+      foreignColumns: [chartOfAccounts.tenantId, chartOfAccounts.id],
+    }),
+    foreignKey({
+      name: 'assets_tenant_booking_fk',
+      columns: [t.tenantId, t.bookingId],
+      foreignColumns: [bookings.tenantId, bookings.id],
+    }),
+  ],
+);
 
 export const assetDepreciations = pgTable(
   'asset_depreciations',
   {
-    assetId: uuid('asset_id')
-      .notNull()
-      .references(() => assets.id, { onDelete: 'cascade' }),
+    assetId: uuid('asset_id').notNull(),
     tenantId: uuid('tenant_id').notNull(),
+    bookingId: uuid('booking_id'),
     year: integer('year').notNull(),
     amount: bigint('amount', { mode: 'number' }).notNull().default(0),
     bookValueStart: bigint('book_value_start', { mode: 'number' })
@@ -64,8 +105,106 @@ export const assetDepreciations = pgTable(
       .notNull()
       .default(0),
   },
-  (t) => [primaryKey({ columns: [t.assetId, t.year] })],
+  (t) => [
+    primaryKey({ columns: [t.assetId, t.year] }),
+    unique('asset_depreciations_tenant_booking_unique').on(
+      t.tenantId,
+      t.bookingId,
+    ),
+    foreignKey({
+      name: 'asset_depreciations_tenant_asset_fk',
+      columns: [t.tenantId, t.assetId],
+      foreignColumns: [assets.tenantId, assets.id],
+    }),
+    foreignKey({
+      name: 'asset_depreciations_tenant_booking_fk',
+      columns: [t.tenantId, t.bookingId],
+      foreignColumns: [bookings.tenantId, bookings.id],
+    }),
+  ],
 );
+
+export const assetDisposals = pgTable(
+  'asset_disposals',
+  {
+    id: uuid('id').primaryKey(),
+    tenantId: uuid('tenant_id').notNull(),
+    assetId: uuid('asset_id').notNull(),
+    disposedAt: date('disposed_at').notNull(),
+    kind: text('kind').notNull(),
+    reason: text('reason').notNull(),
+    documentId: uuid('document_id').notNull(),
+    documentSha256: text('document_sha256').notNull(),
+    documentBytes: bigint('document_bytes', { mode: 'number' }).notNull(),
+    residualCoaId: uuid('residual_coa_id').notNull(),
+    saleInvoiceId: uuid('sale_invoice_id'),
+    saleRevenueBookingId: uuid('sale_revenue_booking_id'),
+    bookValueStart: bigint('book_value_start', { mode: 'number' }).notNull(),
+    depreciationAmount: bigint('depreciation_amount', {
+      mode: 'number',
+    }).notNull(),
+    residualBookValue: bigint('residual_book_value', {
+      mode: 'number',
+    }).notNull(),
+    depreciationBookingId: uuid('depreciation_booking_id'),
+    residualBookingId: uuid('residual_booking_id'),
+    snapshot: jsonb('snapshot').$type<Record<string, unknown>>().notNull(),
+    createdBy: text('created_by').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    unique('asset_disposals_tenant_id_unique').on(t.tenantId, t.id),
+    unique('asset_disposals_one_asset').on(t.tenantId, t.assetId),
+    unique('asset_disposals_one_invoice').on(t.tenantId, t.saleInvoiceId),
+    unique('asset_disposals_one_revenue').on(
+      t.tenantId,
+      t.saleRevenueBookingId,
+    ),
+    unique('asset_disposals_one_depreciation').on(
+      t.tenantId,
+      t.depreciationBookingId,
+    ),
+    unique('asset_disposals_one_residual').on(t.tenantId, t.residualBookingId),
+    foreignKey({
+      name: 'asset_disposals_tenant_asset_fk',
+      columns: [t.tenantId, t.assetId],
+      foreignColumns: [assets.tenantId, assets.id],
+    }),
+    foreignKey({
+      name: 'asset_disposals_tenant_document_fk',
+      columns: [t.tenantId, t.documentId],
+      foreignColumns: [documents.tenantId, documents.id],
+    }),
+    foreignKey({
+      name: 'asset_disposals_tenant_account_fk',
+      columns: [t.tenantId, t.residualCoaId],
+      foreignColumns: [chartOfAccounts.tenantId, chartOfAccounts.id],
+    }),
+    foreignKey({
+      name: 'asset_disposals_tenant_invoice_fk',
+      columns: [t.tenantId, t.saleInvoiceId],
+      foreignColumns: [invoices.tenantId, invoices.id],
+    }),
+    foreignKey({
+      name: 'asset_disposals_tenant_revenue_fk',
+      columns: [t.tenantId, t.saleRevenueBookingId],
+      foreignColumns: [bookings.tenantId, bookings.id],
+    }),
+    foreignKey({
+      name: 'asset_disposals_tenant_depreciation_fk',
+      columns: [t.tenantId, t.depreciationBookingId],
+      foreignColumns: [bookings.tenantId, bookings.id],
+    }),
+    foreignKey({
+      name: 'asset_disposals_tenant_residual_fk',
+      columns: [t.tenantId, t.residualBookingId],
+      foreignColumns: [bookings.tenantId, bookings.id],
+    }),
+  ],
+);
+export type AssetDisposal = typeof assetDisposals.$inferSelect;
 
 export const workTimes = pgTable('work_times', {
   id: uuid('id').primaryKey().defaultRandom(),

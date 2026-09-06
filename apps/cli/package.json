@@ -8,6 +8,13 @@
   "private": true,
   "type": "module",
   "version": "0.1.0",
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "lint": "eslint . --max-warnings=0",
+    "check:syntax": "node scripts/check.mjs syntax",
+    "typecheck": "node scripts/check.mjs syntax",
+    "build": "node scripts/check.mjs build"
+  },
   "engines": {
     "node": ">=22"
   }

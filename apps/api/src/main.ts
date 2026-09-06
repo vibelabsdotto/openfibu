@@ -3,21 +3,15 @@ import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { toNodeHandler } from 'better-auth/node';
-import { json } from 'express';
-import helmet from 'helmet';
 import { AppModule } from './app.module';
 import { AuthProviderToken } from './auth/auth.constants';
 import type { Auth } from './auth/auth';
 import { FlatErrorFilter } from './common/flat-error.filter';
-import { OriginGuardMiddleware } from './common/security/origin-guard';
+import { configureHttpSecurity } from './common/security/http-security';
+import { AuthRateLimiter } from './common/security/auth-rate-limit';
 
 async function bootstrap(): Promise<void> {
-  const secret = process.env.BETTER_AUTH_SECRET;
-  if (!secret || secret.startsWith('replace-me')) {
-    throw new Error(
-      'BETTER_AUTH_SECRET must be set to a real secret (32+ bytes) — see apps/api/.env.example',
-    );
-  }
+  // AuthService and createAuth validate the ConfigService-resolved secret.
 
   // bodyParser:false — Better Auth under /api/auth/* is mounted BEFORE any
   // JSON parsing so it sees the raw request stream; all other routes get
@@ -43,24 +37,19 @@ async function bootstrap(): Promise<void> {
     });
   }
 
-  // Better Auth handler — BEFORE the Nest router + body parser, so the API
-  // guard never applies here (CONTRACT §3).
   const auth = app.get<Auth>(AuthProviderToken);
-  app.use('/api/auth', toNodeHandler(auth));
-
-  // P2-03: CSRF/Origin-Guard für session-authentifizierte Schreibzugriffe —
-  // NACH Better-Auth-Middleware (eigene CSRF-Verteidigung), VOR dem
-  // Nest-Router. Bearer-Requests sind ausgenommen.
-  app.use(new OriginGuardMiddleware(allowedOrigins));
-
-  // Manual JSON parser for everything else. P2-05: 1 MB Limit nur für
-  // json/urlencoded — Dokument-Uploads sind multipart (multer) und
-  // laufen nicht durch diesen Parser.
-  app.use(json({ limit: '1mb' }));
-
-  // Ops hardening: no framework fingerprint, security headers.
-  app.set('x-powered-by', false);
-  app.use(helmet({ contentSecurityPolicy: false }));
+  configureHttpSecurity(
+    app.getHttpAdapter().getInstance(),
+    {
+      allowedOrigins,
+      trustedProxyCidrs: (config.get<string>('TRUSTED_PROXY_CIDRS') ?? '')
+        .split(',')
+        .map((value) => value.trim())
+        .filter(Boolean),
+    },
+    toNodeHandler(auth),
+    app.get(AuthRateLimiter),
+  );
 
   app.useGlobalPipes(
     new ValidationPipe({

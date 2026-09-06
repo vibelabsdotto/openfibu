@@ -1,4 +1,13 @@
 import {
+  ArrayMaxSize,
+  ArrayUnique,
+  IsArray,
+  IsBoolean,
+  IsInt,
+  Min,
+  Max,
+  MaxLength,
+  MinLength,
   IsDateString,
   IsDefined,
   IsIn,
@@ -19,6 +28,10 @@ export const BOOKING_WRITE_STATUS = ['draft', 'posted'] as const;
  * deutsche Dezimalstrings durchkommen (Service parst via money.ts).
  */
 export class CreateBookingDto {
+  @IsOptional()
+  @IsUUID()
+  document_id?: string;
+
   @IsIn([...BOOKING_TYPES])
   type!: string;
 
@@ -96,6 +109,10 @@ export class CreateBookingDto {
 
 /** Split-Kind: erbt Datum vom Bank-Kopf, wenn keins mitkommt. */
 export class CreateBookingEntryDto {
+  @IsOptional()
+  @IsUUID()
+  document_id?: string;
+
   @IsOptional()
   @IsDateString()
   booking_date?: string;
@@ -238,6 +255,43 @@ export class UpdateBookingDto {
 export class LinkDocumentDto {
   @IsUUID()
   document_id!: string;
+}
+
+export class BookingEvidenceDto {
+  @IsIn(['original', 'internal_exception', 'capture_review'])
+  kind!: 'original' | 'internal_exception' | 'capture_review';
+  @IsUUID()
+  document_id!: string;
+  @IsOptional()
+  @IsString()
+  @MaxLength(4000)
+  reason?: string;
+  @IsOptional()
+  @IsBoolean()
+  no_input_vat?: boolean;
+}
+
+export class BookingCapturePolicyDto {
+  @IsInt()
+  @Min(0)
+  @Max(366)
+  general_capture_days!: number;
+  @IsInt()
+  @Min(1)
+  @Max(366)
+  draft_post_days!: number;
+  @IsArray()
+  @ArrayUnique()
+  @ArrayMaxSize(100)
+  @IsUUID('all', { each: true })
+  cash_coa_ids!: string[];
+  @IsString()
+  @MaxLength(100)
+  timezone!: string;
+  @IsString()
+  @MinLength(10)
+  @MaxLength(4000)
+  reason!: string;
 }
 
 /** Storno-Grund (optional, landet im Audit-Ereignis). */

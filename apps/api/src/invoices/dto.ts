@@ -1,11 +1,14 @@
 import { Type } from 'class-transformer';
 import {
   IsArray,
+  ArrayMaxSize,
+  MaxLength,
   IsIn,
   IsNotEmpty,
   IsObject,
   IsOptional,
   IsString,
+  IsUUID,
   ValidateNested,
 } from 'class-validator';
 
@@ -20,6 +23,7 @@ export class InvoiceItemDto {
 
   @IsString()
   @IsNotEmpty()
+  @MaxLength(2000)
   description!: string;
 
   /** Menge als Dezimal-String oder Number (wird exakt via money.multiply gerechnet). */
@@ -28,6 +32,7 @@ export class InvoiceItemDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(32)
   unit?: string;
 
   /** Netto-Einzelpreis in Minor Units (SCALE=4). Alternativ net_price_eur. */
@@ -78,14 +83,17 @@ export class CreateInvoiceDto {
   /** Käufer-Referenz/Leitweg-ID (BT-10) — landet im buyer_snapshot. */
   @IsOptional()
   @IsString()
+  @MaxLength(256)
   buyer_reference?: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(10000)
   notes?: string;
 
   @IsOptional()
   @IsArray()
+  @ArrayMaxSize(200)
   @ValidateNested({ each: true })
   @Type(() => InvoiceItemDto)
   items?: InvoiceItemDto[];
@@ -123,10 +131,12 @@ export class UpdateInvoiceDto {
   /** Käufer-Referenz/Leitweg-ID (BT-10) — landet im buyer_snapshot. */
   @IsOptional()
   @IsString()
+  @MaxLength(256)
   buyer_reference?: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(10000)
   notes?: string;
 
   @IsOptional()
@@ -135,6 +145,7 @@ export class UpdateInvoiceDto {
 
   @IsOptional()
   @IsArray()
+  @ArrayMaxSize(200)
   @ValidateNested({ each: true })
   @Type(() => InvoiceItemDto)
   items?: InvoiceItemDto[];
@@ -155,11 +166,39 @@ export class PaymentDto {
 
   @IsOptional()
   @IsString()
+  bank_account_id?: string;
+
+  @IsOptional()
+  @IsString()
   paid_at?: string;
+}
+
+export class CorrectionDto {
+  @IsString() issue_date!: string;
+  @IsIn(['agreed_repayment']) legal_ground!: 'agreed_repayment';
+  @IsString() @IsNotEmpty() @MaxLength(2000) reason!: string;
+  @IsUUID() document_id!: string;
+  @IsUUID() vat_pending_account_id!: string;
+}
+
+export class RefundDto {
+  @IsUUID() source_payment_id!: string;
+  @IsIn(['consideration', 'overpayment']) kind!:
+    'consideration' | 'overpayment';
+  @IsOptional() @IsUUID() correction_id?: string;
+  @IsString() @IsNotEmpty() @MaxLength(32) amount_eur!: string;
+  @IsString() refunded_at!: string;
+  @IsUUID() bank_account_id!: string;
+  @IsUUID() document_id!: string;
+  @IsString() @IsNotEmpty() @MaxLength(256) reference!: string;
+  @IsString() @IsNotEmpty() @MaxLength(2000) reason!: string;
+  @IsUUID() idempotency_key!: string;
+  @IsOptional() @IsUUID() booking_id?: string;
 }
 
 export class SendInvoiceDto {
   @IsOptional()
   @IsString()
+  @MaxLength(254)
   to?: string;
 }

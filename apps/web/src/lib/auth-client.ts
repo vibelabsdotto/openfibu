@@ -9,7 +9,7 @@ import { apiUrl } from "./env";
  * Cookies laufen mit credentials: "include".
  */
 export const authClient = createAuthClient({
-  baseURL: `${apiUrl()}/api/auth`,
+  baseURL: `${typeof window !== "undefined" ? window.location.origin : apiUrl()}/api/auth`,
   fetchOptions: {
     credentials: "include",
   },

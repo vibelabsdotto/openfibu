@@ -1,35 +1,42 @@
 import {
   BadRequestException,
-  Inject,
+  ConflictException,
   Injectable,
   NotFoundException,
-  Optional,
+  ForbiddenException,
 } from '@nestjs/common';
-import { and, desc, eq, sql, type SQL } from 'drizzle-orm';
+import { sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
-import { assetCategories, assets } from '../db/assets_time';
+import type { Asset } from '../db/assets_time';
 import { toEur, toMinor } from '../money';
-import { scheduleFrom, type ScheduleRow } from './depreciation';
+import {
+  computeSchedule,
+  normalizeDecliningRate,
+  parseAcquiredAt,
+  type ScheduleRow,
+} from './depreciation';
 import { DatabaseService } from '../database/database.service';
-import { tenantId } from '../common/tenant';
+import { currentTenant, tenantId } from '../common/tenant';
+import { writeAudit, type DbExecutor } from '../common/audit';
+import { assertPeriodOpen } from '../common/periods';
+import {
+  disposalEvidence,
+  readDisposal,
+  type DisposeAssetInput,
+  type DisposalDto,
+} from './disposal';
+export type { DisposeAssetInput } from './disposal';
+export type DisposeResult = DisposalDto;
 
-
-const METHODS = new Set(['linear', 'declining', 'gwg']);
-const UUID_RE =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-/** 800 EUR netto in Minor Units (SCALE=4): GWG-Obergrenze. */
-const GWG_MAX_MINOR = 8_000_000;
-/**
- * SKR04-Standardkonten fuer die AfA-Buchung (P1-12, dokumentierte
- * Defaults aus src/seed/chart_of_accounts_skr04.json): Aufwandkonto
- * "Abschreibungen auf Sachanlagen" (6220) an Anlagekonto 500.
- */
+// These are supported SKR04 mappings, not fallback accounts. Callers select
+// exact IDs; framework, tenant and mapping are checked inside the transaction.
 export const AFA_EXPENSE_ACCOUNT = '6220';
 export const AFA_FIXED_ASSET_ACCOUNT = '500';
-/** Obergrenze des degressiven Satzes: 3x linear (§7 Abs. 5 EStG). */
-const DECLINING_MAX_LINEAR_FACTOR = 3;
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const METHODS = new Set(['linear', 'declining', 'gwg']);
 
+type AssetRow = Asset;
 export interface CreateAssetInput {
   name: unknown;
   category_id?: unknown;
@@ -37,49 +44,23 @@ export interface CreateAssetInput {
   cost_eur: unknown;
   method: unknown;
   useful_life_years?: unknown;
-  /** Degressiver Satz in Prozent (nur method='declining'). */
   declining_rate_pct?: unknown;
   parent_id?: unknown;
   booking_id?: unknown;
+  fixed_asset_coa_id?: unknown;
+  depreciation_coa_id?: unknown;
+  movable_asset?: unknown;
+  independently_usable?: unknown;
   notes?: unknown;
 }
-
-export interface UpdateAssetInput {
-  name?: unknown;
-  category_id?: unknown;
-  acquired_at?: unknown;
-  cost_eur?: unknown;
-  method?: unknown;
-  useful_life_years?: unknown;
-  declining_rate_pct?: unknown;
-  parent_id?: unknown;
-  booking_id?: unknown;
-  notes?: unknown;
-}
-
-export interface DisposeAssetInput {
-  disposal_year?: unknown;
-  note?: unknown;
-}
-
-export interface DisposeResult {
-  id: string;
-  disposal_year: number;
-  disposal_residual: number;
-  disposal_residual_eur: string;
-  note: string;
-}
-
+export type UpdateAssetInput = Partial<CreateAssetInput>;
 export interface RunDepreciationResult {
   posted: boolean;
-  /** Abgeschreibter Betrag des Jahres (Minor Units), nur bei posted. */
   amount?: number;
   amount_eur?: string;
   booking_id?: string;
-  /** Grund, wenn nicht gebucht wurde (missing_accounts | no_depreciation | already_posted). */
   reason?: string;
 }
-
 export interface AssetDto {
   id: string;
   inventory_number: string;
@@ -93,8 +74,12 @@ export interface AssetDto {
   parent_id: string | null;
   booking_id: string | null;
   notes: string;
+  fixed_asset_coa_id: string | null;
+  depreciation_coa_id: string | null;
+  declining_rate_pct: number | null;
+  plan_version: number;
+  schedule_status: 'frozen' | 'review_required';
 }
-
 export interface ScheduleDto {
   year: number;
   amount: number;
@@ -103,514 +88,689 @@ export interface ScheduleDto {
   book_value_start_eur: string;
   book_value_end: number;
   book_value_end_eur: string;
+  booking_id?: string | null;
+  posted?: boolean;
 }
-
-export function mapAsset(row: Record<string, any>): AssetDto {
-  const cost = Number(row.cost);
-  const life = row.usefulLifeYears;
+export function mapAsset(row: AssetRow): AssetDto {
   return {
-    id: String(row.id),
-    inventory_number: String(row.inventoryNumber ?? ''),
-    name: String(row.name ?? ''),
-    category_id: row.categoryId === null || row.categoryId === undefined ? null : String(row.categoryId),
-    acquired_at: String(row.acquiredAt ?? '').slice(0, 10),
-    cost,
-    cost_eur: toEur(cost),
-    method: String(row.method ?? 'linear'),
-    useful_life_years: life === null || life === undefined || life === '' ? null : Number(life),
-    parent_id: row.parentId === null || row.parentId === undefined ? null : String(row.parentId),
-    booking_id: row.bookingId === null || row.bookingId === undefined ? null : String(row.bookingId),
-    notes: String(row.notes ?? ''),
+    id: row.id,
+    inventory_number: row.inventoryNumber,
+    name: row.name,
+    category_id: row.categoryId,
+    acquired_at: row.acquiredAt,
+    cost: Number(row.cost),
+    cost_eur: toEur(Number(row.cost)),
+    method: row.method,
+    useful_life_years:
+      row.usefulLifeYears == null ? null : Number(row.usefulLifeYears),
+    parent_id: row.parentId,
+    booking_id: row.bookingId,
+    notes: row.notes,
+    fixed_asset_coa_id: row.fixedAssetCoaId ?? null,
+    depreciation_coa_id: row.depreciationCoaId ?? null,
+    declining_rate_pct:
+      row.decliningRatePct == null ? null : Number(row.decliningRatePct),
+    plan_version: row.planVersion ?? 1,
+    schedule_status: Array.isArray(row.planSnapshot)
+      ? 'frozen'
+      : 'review_required',
   };
 }
-
-export function mapScheduleRow(r: ScheduleRow): ScheduleDto {
+export function mapScheduleRow(row: ScheduleRow): ScheduleDto {
   return {
-    year: r.year,
-    amount: r.amount,
-    amount_eur: toEur(r.amount),
-    book_value_start: r.bookValueStart,
-    book_value_start_eur: toEur(r.bookValueStart),
-    book_value_end: r.bookValueEnd,
-    book_value_end_eur: toEur(r.bookValueEnd),
+    year: row.year,
+    amount: row.amount,
+    amount_eur: toEur(row.amount),
+    book_value_start: row.bookValueStart,
+    book_value_start_eur: toEur(row.bookValueStart),
+    book_value_end: row.bookValueEnd,
+    book_value_end_eur: toEur(row.bookValueEnd),
   };
 }
-
-function bad(): never {
-  throw new BadRequestException({ error: 'bad_request' });
+function bad(error = 'bad_request'): never {
+  throw new BadRequestException({ error });
 }
-
-function assertMethod(value: unknown): string {
-  const m = String(value ?? '');
-  if (!METHODS.has(m)) bad();
-  return m;
+function conflict(error: string): never {
+  throw new ConflictException({ error });
 }
-
-function assertDate(value: unknown): string {
-  if (typeof value !== 'string' || !DATE_RE.test(value)) bad();
-  const y = Number(value.slice(0, 4));
-  const mo = Number(value.slice(5, 7));
-  const d = Number(value.slice(8, 10));
-  const dt = new Date(Date.UTC(y, mo - 1, d));
-  if (
-    dt.getUTCFullYear() !== y ||
-    dt.getUTCMonth() !== mo - 1 ||
-    dt.getUTCDate() !== d
-  ) {
-    bad();
-  }
+function text(value: unknown): string {
+  if (value == null) return '';
+  if (typeof value !== 'string') bad();
   return value;
 }
-
-/** UUID-Format pruefen (400); leere Optionals -> null. */
-function assertUuid(value: unknown): string | null {
-  if (value === undefined || value === null) return null;
-  const s = String(value);
-  if (!UUID_RE.test(s)) bad();
-  return s;
+function uuid(value: unknown): string | null {
+  if (value == null) return null;
+  if (typeof value !== 'string' || !UUID_RE.test(value)) bad();
+  return value;
 }
-
-function parseCost(value: unknown): number {
+function money(value: unknown): number {
+  if (typeof value !== 'string' && typeof value !== 'number') bad();
   try {
-    if (typeof value === 'number') return toMinor(value);
-    if (typeof value === 'string') return toMinor(value);
-    bad();
-  } catch (e) {
-    if (e instanceof BadRequestException) throw e;
-    bad();
+    const amount = toMinor(value);
+    if (amount <= 0) bad();
+    return amount;
+  } catch {
+    return bad();
   }
-  return 0;
+}
+function lifeOf(value: unknown): number | null {
+  if (value == null || value === '') return null;
+  if (typeof value !== 'string' && typeof value !== 'number') bad();
+  const life = Number(value);
+  if (!Number.isSafeInteger(life * 12) || life <= 0 || life > 100) bad();
+  return life;
 }
 
-function parseLife(value: unknown): number | null {
-  if (value === undefined || value === null || value === '') return null;
-  const n = Number(value);
-  if (!Number.isFinite(n) || n <= 0) bad();
-  return n;
-}
-
-/**
- * Degressiven Satz an der Grenze validieren (P1-12): Prozentzahl > 0,
- * gekappt bei 3x linear wird ABGELEHNT (400) statt still angepasst.
- * Nicht gesetzt -> null (Default 25 % greift in computeSchedule).
- */
-function parseDecliningRate(value: unknown, life: number | null): number | null {
-  if (value === undefined || value === null || value === '') return null;
-  const r = Number(value);
-  if (!Number.isFinite(r) || r <= 0) bad();
-  if (life !== null && life > 0) {
-    const cap = (100 / life) * DECLINING_MAX_LINEAR_FACTOR;
-    if (r > cap) bad();
-  }
-  return r;
-}
-
-/** Eingefrorene Basis eines Asset-Rows (Fallback: Kosten/Anschaffungsjahr). */
-function frozenBasisOf(row: Record<string, any>): {
-  basisAmountMinor: number;
-  basisYear: number;
-  acquiredAt: string;
-  usefulLifeYears: number | null;
-  method: string;
-  decliningRatePct: number | null;
-} {
-  const acquiredAt = String(row.acquiredAt ?? '').slice(0, 10);
-  const lifeRaw = row.usefulLifeYears;
-  const life =
-    lifeRaw === null || lifeRaw === undefined || lifeRaw === ''
-      ? null
-      : Number(lifeRaw);
-  const rateRaw = row.decliningRatePct;
-  return {
-    basisAmountMinor: Number(row.basisAmount ?? row.cost ?? 0),
-    basisYear: Number(
-      row.basisYear ?? (acquiredAt ? acquiredAt.slice(0, 4) : 0),
-    ),
-    acquiredAt,
-    usefulLifeYears: Number.isFinite(life) ? life : null,
-    method: String(row.method ?? ''),
-    decliningRatePct:
-      rateRaw === null || rateRaw === undefined || rateRaw === ''
-        ? null
-        : Number(rateRaw),
-  };
-}
-
-function extractMax(res: unknown): number {
-  const rows = (res as { rows?: unknown })?.rows ?? res;
-  const arr = Array.isArray(rows) ? rows : [];
-  const first = (arr[0] ?? {}) as Record<string, unknown>;
-  const v =
-    first.max ?? first.coalesce ?? Object.values(first)[0] ?? 0;
-  return Number(v) || 0;
+// Explicit SQL aliases also expose nullable legacy migration fields. No
+// TypeScript-only intersection can make Drizzle persist an undeclared column.
+const projection = sql`a.id, a.tenant_id as "tenantId", a.inventory_number as "inventoryNumber", a.name,
+  a.category_id as "categoryId", a.acquired_at::text as "acquiredAt", a.cost, a.method,
+  a.useful_life_years as "usefulLifeYears", a.parent_id as "parentId", a.booking_id as "bookingId", a.notes,
+  a.basis_amount as "basisAmount", a.basis_year as "basisYear", a.plan_version as "planVersion",
+  a.declining_rate_pct as "decliningRatePct", a.fixed_asset_coa_id as "fixedAssetCoaId",
+  a.depreciation_coa_id as "depreciationCoaId", a.plan_snapshot as "planSnapshot",
+  a.disposal_year as "disposalYear", a.disposal_residual as "disposalResidual"`;
+interface PostedRow {
+  year: number;
+  amount: string;
+  book_value_start: string;
+  book_value_end: string;
+  booking_id: string | null;
+  status: string | null;
+  journal_amount: string | null;
+  coa_id: string | null;
+  counter_coa_id: string | null;
 }
 
 @Injectable()
 export class AssetsService {
   constructor(private readonly database: DatabaseService) {}
-
-  private get db(): any {
-    return (this.database as any)?.db ?? this.database;
+  private get db(): DatabaseService['db'] {
+    return this.database.db;
   }
 
-  private async findById(id: string): Promise<Record<string, any> | null> {
-    const rows = (await this.db
-      .select()
-      .from(assets)
-      .where(and(eq(assets.id, id), eq(assets.tenantId, tenantId())))
-      .limit(1)) as Record<string, any>[];
-    return rows[0] ?? null;
+  private async findById(
+    id: string,
+    exec: DbExecutor = this.db,
+    lock = false,
+  ): Promise<AssetRow> {
+    uuid(id);
+    const result = await exec.execute(
+      sql`select ${projection} from assets a where a.id=${id} and a.tenant_id=${tenantId()} ${lock ? sql`for update` : sql``}`,
+    );
+    const row = result.rows[0] as AssetRow | undefined;
+    if (!row) throw new NotFoundException({ error: 'not_found' });
+    return row;
   }
-
-  private async categoryLife(categoryId: string | null): Promise<number | null> {
-    if (!categoryId) return null;
-    const rows = (await this.db
-      .select()
-      .from(assetCategories)
-      .where(eq(assetCategories.id, categoryId))
-      .limit(1)) as Record<string, any>[];
-    const v = rows[0]?.usefulLifeYears;
-    if (v === null || v === undefined || v === '') return null;
-    const n = Number(v);
-    return Number.isFinite(n) && n > 0 ? n : null;
+  private async postedRows(id: string, exec: DbExecutor): Promise<PostedRow[]> {
+    const result =
+      await exec.execute(sql`select d.year,d.amount,d.book_value_start,d.book_value_end,d.booking_id,
+      b.status,b.amount as journal_amount,b.coa_id,b.counter_coa_id
+      from asset_depreciations d left join bookings b on b.id=d.booking_id and b.tenant_id=d.tenant_id
+      where d.asset_id=${id} and d.tenant_id=${tenantId()} order by d.year`);
+    return result.rows as PostedRow[];
   }
-
-  private async buildSchedule(
-    row: Record<string, any>,
-  ): Promise<ScheduleDto[]> {
-    const basis = frozenBasisOf(row);
+  private frozenPlan(row: AssetRow): ScheduleRow[] {
+    const plan = row.planSnapshot;
+    if (!Array.isArray(plan) || !plan.length || row.disposalYear != null)
+      conflict('asset_plan_review_required');
+    let value = Number(row.basisAmount);
     if (
-      basis.usefulLifeYears === null &&
-      String(row.method ?? '') !== 'gwg'
-    ) {
-      basis.usefulLifeYears = await this.categoryLife(
-        row.categoryId === null || row.categoryId === undefined
-          ? null
-          : String(row.categoryId),
-      );
+      !Number.isSafeInteger(value) ||
+      value <= 0 ||
+      value !== Number(row.cost)
+    )
+      conflict('asset_plan_review_required');
+    let year = Number(row.basisYear);
+    for (const item of plan) {
+      if (
+        !Number.isInteger(item.year) ||
+        item.year !== year ||
+        !Number.isSafeInteger(item.amount) ||
+        item.amount < 0 ||
+        item.bookValueStart !== value ||
+        item.bookValueEnd !== value - item.amount ||
+        item.bookValueEnd < 0
+      )
+        conflict('asset_plan_review_required');
+      value = item.bookValueEnd;
+      year++;
     }
-    const plan = scheduleFrom(basis, {
-      planVersion: Number(row.planVersion) || 1,
-      disposalYear: row.disposalYear ?? null,
-    });
-    return plan.rows.map(mapScheduleRow);
+    if (value !== 0) conflict('asset_plan_review_required');
+    return plan;
   }
-
+  private reconcile(
+    row: AssetRow,
+    plan: ScheduleRow[],
+    posted: PostedRow[],
+  ): void {
+    for (const posting of posted) {
+      const expected = plan.find((item) => item.year === posting.year);
+      if (
+        !expected ||
+        !posting.booking_id ||
+        posting.status !== 'posted' ||
+        Number(posting.amount) !== expected.amount ||
+        Number(posting.journal_amount) !== expected.amount ||
+        Number(posting.book_value_start) !== expected.bookValueStart ||
+        Number(posting.book_value_end) !== expected.bookValueEnd ||
+        posting.coa_id !== row.depreciationCoaId ||
+        posting.counter_coa_id !== row.fixedAssetCoaId
+      )
+        conflict('asset_journal_reconciliation_required');
+    }
+  }
+  private async buildSchedule(
+    row: AssetRow,
+    exec: DbExecutor = this.db,
+  ): Promise<ScheduleDto[]> {
+    const posted = await this.postedRows(row.id, exec);
+    if (!Array.isArray(row.planSnapshot)) {
+      // Keep historical recorded amounts visible, but do not invent a fresh
+      // plan from mutable categories or an unreviewed legal regime.
+      return posted.map((item) => ({
+        ...mapScheduleRow({
+          year: item.year,
+          amount: Number(item.amount),
+          bookValueStart: Number(item.book_value_start),
+          bookValueEnd: Number(item.book_value_end),
+        }),
+        booking_id: item.booking_id,
+        posted: item.status === 'posted',
+      }));
+    }
+    const plan = this.frozenPlan(row);
+    this.reconcile(row, plan, posted);
+    const disposal = await readDisposal(exec, row.id);
+    if (disposal) {
+      const year = Number(disposal.disposed_at.slice(0, 4));
+      return [
+        ...plan
+          .filter((item) => item.year < year)
+          .map((item) => ({
+            ...mapScheduleRow(item),
+            booking_id:
+              posted.find((p) => p.year === item.year)?.booking_id ?? null,
+            posted: posted.some((p) => p.year === item.year),
+          })),
+        {
+          ...mapScheduleRow({
+            year,
+            amount: disposal.depreciation_amount,
+            bookValueStart: disposal.book_value_start,
+            bookValueEnd: disposal.residual_book_value,
+          }),
+          booking_id: disposal.depreciation_booking_id,
+          posted: true,
+        },
+      ];
+    }
+    return plan.map((item) => ({
+      ...mapScheduleRow(item),
+      booking_id: posted.find((p) => p.year === item.year)?.booking_id ?? null,
+      posted: posted.some((p) => p.year === item.year),
+    }));
+  }
   async list(query: {
     method?: unknown;
     parent_id?: unknown;
   }): Promise<{ assets: AssetDto[] }> {
-    const conds: SQL[] = [eq(assets.tenantId, tenantId())];
-    if (query.method !== undefined && query.method !== null && query.method !== '') {
-      conds.push(eq(assets.method, assertMethod(query.method)));
-    }
+    const method =
+      query.method == null || query.method === '' ? null : text(query.method);
+    if (method !== null && !METHODS.has(method)) bad();
+    const parent =
+      query.parent_id == null || query.parent_id === ''
+        ? null
+        : uuid(query.parent_id);
+    const result = await this.db.execute(
+      sql`select ${projection} from assets a where a.tenant_id=${tenantId()} ${method ? sql`and a.method=${method}` : sql``} ${parent ? sql`and a.parent_id=${parent}` : sql``} order by a.acquired_at desc, a.id`,
+    );
+    return { assets: (result.rows as unknown as AssetRow[]).map(mapAsset) };
+  }
+
+  private async checkAccounts(
+    exec: DbExecutor,
+    fixed: string | null,
+    expense: string | null,
+    method: string,
+  ): Promise<void> {
+    if (!fixed || !expense || fixed === expense) bad('asset_accounts_invalid');
+    const result = await exec.execute(
+      sql`select id,framework,number from chart_of_accounts where tenant_id=${tenantId()} and id in (${fixed},${expense}) for share`,
+    );
+    const rows = result.rows as Array<{
+      id: string;
+      framework: string;
+      number: string;
+    }>;
+    const asset = rows.find((row) => row.id === fixed);
+    const depreciation = rows.find((row) => row.id === expense);
+    // Only these reviewed SKR04 seed mappings are supported. Vehicles,
+    // buildings, financial assets and pooled assets need separate workflows.
+    const allowedFixed = method === 'gwg' ? ['670'] : ['470', '500'];
     if (
-      query.parent_id !== undefined &&
-      query.parent_id !== null &&
-      query.parent_id !== ''
-    ) {
-      conds.push(eq(assets.parentId, assertUuid(query.parent_id) as string));
-    }
-    let q = this.db.select().from(assets) as any;
-    if (conds.length > 0) q = q.where(conds.length === 1 ? conds[0] : and(...conds));
-    const rows = (await q.orderBy(desc(assets.acquiredAt))) as Record<string, any>[];
-    return { assets: rows.map(mapAsset) };
+      asset?.framework !== '04' ||
+      depreciation?.framework !== '04' ||
+      !allowedFixed.includes(asset.number) ||
+      depreciation.number !== (method === 'gwg' ? '6260' : AFA_EXPENSE_ACCOUNT)
+    )
+      bad('asset_accounts_invalid');
   }
-
+  private async checkAcquisition(
+    exec: DbExecutor,
+    bookingId: string,
+    fixed: string,
+    cost: number,
+    acquiredAt: string,
+  ): Promise<void> {
+    const result = await exec.execute(
+      sql`select type,booking_date::text,coa_id,counter_coa_id,amount,tax_amount,currency,status,posting_kind,reversal_of from bookings where id=${bookingId} and tenant_id=${tenantId()} for update`,
+    );
+    const entry = result.rows[0] as Record<string, unknown> | undefined;
+    // This slice accepts a separately posted net acquisition leg only. It
+    // does not guess VAT, opening balances, allocations, or import direction.
+    if (
+      !entry ||
+      entry.type !== 'entry' ||
+      entry.status !== 'posted' ||
+      entry.currency !== 'EUR' ||
+      entry.coa_id !== fixed ||
+      !entry.counter_coa_id ||
+      entry.counter_coa_id === fixed ||
+      Number(entry.amount) !== cost ||
+      Number(entry.tax_amount) !== 0 ||
+      entry.booking_date !== acquiredAt ||
+      entry.reversal_of ||
+      entry.posting_kind === 'import'
+    )
+      bad('asset_acquisition_mismatch');
+  }
   async create(data: CreateAssetInput): Promise<AssetDto> {
-    const tid = tenantId();
-    const name = String(data.name ?? '').trim();
-    if (!name) bad();
-    const method = assertMethod(data.method);
-    const acquiredAt = assertDate(data.acquired_at);
-    const cost = parseCost(data.cost_eur);
-    const categoryId = assertUuid(data.category_id);
-    const parentId = assertUuid(data.parent_id);
-    const bookingId = assertUuid(data.booking_id);
-    const lifeOverride = parseLife(data.useful_life_years);
-    const notes = data.notes === undefined || data.notes === null ? '' : String(data.notes);
-
-    if (method === 'gwg' && cost > GWG_MAX_MINOR) bad();
-    if (parentId) {
-      const parent = await this.findById(parentId);
-      if (!parent) bad();
-    }
-    let life: number | null = lifeOverride;
-    if (method !== 'gwg' && life === null) {
-      life = await this.categoryLife(categoryId);
-      if (life === null) bad();
-    }
-    // Degressiver Satz: Grenzen werden hier abgelehnt (400), nicht gekappt.
-    const decliningRatePct =
-      method === 'declining' ? parseDecliningRate(data.declining_rate_pct, life) : null;
-
-    const yy = acquiredAt.slice(2, 4);
-    const pattern = `INV-${yy}-%`;
-    const created = await this.db.transaction(async (tx: any) => {
-      const res = await tx.execute(
-        sql`SELECT COALESCE(MAX(CAST(SUBSTRING(inventory_number FROM 8) AS INTEGER)), 0) AS max FROM assets WHERE inventory_number LIKE ${pattern} and tenant_id = ${tid}`,
+    const name = text(data.name).trim();
+    const method = text(data.method);
+    const acquiredAt = text(data.acquired_at);
+    const acquired = parseAcquiredAt(acquiredAt);
+    const cost = money(data.cost_eur);
+    const category = uuid(data.category_id);
+    const parent = uuid(data.parent_id);
+    const bookingId = uuid(data.booking_id);
+    const fixed = uuid(data.fixed_asset_coa_id);
+    const expense = uuid(data.depreciation_coa_id);
+    let life = lifeOf(data.useful_life_years);
+    if (!name || name.length > 255 || !METHODS.has(method) || !acquired) bad();
+    if (method === 'gwg' && cost > 8_000_000) bad();
+    if (!bookingId) bad('asset_acquisition_required');
+    if (
+      data.movable_asset !== true ||
+      (method === 'gwg' && (data.independently_usable !== true || parent))
+    )
+      bad('asset_eligibility_required');
+    if (method !== 'declining' && data.declining_rate_pct != null) bad();
+    if (
+      data.declining_rate_pct != null &&
+      typeof data.declining_rate_pct !== 'string' &&
+      typeof data.declining_rate_pct !== 'number'
+    )
+      bad();
+    const notes = text(data.notes);
+    return this.database.transaction(async (tx) => {
+      const tid = tenantId();
+      await tx.execute(sql`select journal_lock_tenant(${tid}::uuid)`);
+      await assertPeriodOpen(tx, acquiredAt);
+      // Same tenant/year lock covers allocation and duplicate linking checks.
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtextextended(${`asset-inventory:${tid}:${acquired.year}`},0))`,
       );
-      const inv = `INV-${yy}-${String(extractMax(res) + 1).padStart(3, '0')}`;
-      // P1-12: Basis beim Anlegen einfrieren (Plan nie aus veränderbaren
-      // Stammdaten rückwirkend neu berechnet).
-      const values: Record<string, unknown> = {
-        id: randomUUID(),
-        tenantId: tid,
-        inventoryNumber: inv,
-        name,
-        categoryId,
+      if (category) {
+        const cat = (
+          await tx.execute(
+            sql`select useful_life_years from asset_categories where id=${category} for share`,
+          )
+        ).rows[0] as { useful_life_years: string | null } | undefined;
+        if (!cat) bad('asset_category_invalid');
+        if (life === null) life = lifeOf(cat.useful_life_years);
+      }
+      if (parent) await this.findById(parent, tx, true);
+      await this.checkAccounts(tx, fixed, expense, method);
+      await this.checkAcquisition(tx, bookingId, fixed!, cost, acquiredAt);
+      const duplicate = await tx.execute(
+        sql`select id from assets where booking_id=${bookingId} and tenant_id=${tid}`,
+      );
+      if (duplicate.rows.length) conflict('asset_acquisition_already_linked');
+      const rate =
+        method === 'declining'
+          ? normalizeDecliningRate(
+              data.declining_rate_pct == null
+                ? null
+                : Number(data.declining_rate_pct),
+              life,
+            )
+          : null;
+      const plan = computeSchedule({
+        costMinor: cost,
         acquiredAt,
-        cost,
+        usefulLifeYears: life,
         method,
-        usefulLifeYears: life === null ? null : String(life),
-        decliningRatePct: decliningRatePct === null ? null : String(decliningRatePct),
-        basisAmount: cost,
-        basisYear: Number(acquiredAt.slice(0, 4)),
-        planVersion: 1,
-        parentId,
-        bookingId,
-        notes,
-      };
-      const rows = (await tx
-        .insert(assets)
-        .values(values as any)
-        .returning()) as Record<string, any>[];
-      return rows[0];
+        decliningRatePct: rate,
+      });
+      if ((method === 'declining' && rate === null) || !plan.length)
+        bad('asset_depreciation_unsupported');
+      const yy = acquiredAt.slice(2, 4);
+      const prefix = `INV-${yy}-`;
+      const res = await tx.execute(
+        sql`select coalesce(max(substring(inventory_number from 8)::integer),0) as max from assets where tenant_id=${tid} and inventory_number ~ ${`^${prefix}[0-9]+$`}`,
+      );
+      const inventory = `${prefix}${String(Number((res.rows[0] as { max: number }).max) + 1).padStart(3, '0')}`;
+      const id = randomUUID();
+      await tx.execute(sql`insert into assets(id,tenant_id,inventory_number,name,category_id,acquired_at,cost,method,useful_life_years,parent_id,booking_id,notes,basis_amount,basis_year,plan_version,declining_rate_pct,fixed_asset_coa_id,depreciation_coa_id,plan_snapshot,disposal_year,disposal_residual)
+        values(${id},${tid},${inventory},${name},${category},${acquiredAt},${cost},${method},${life},${parent},${bookingId},${notes},${cost},${acquired.year},1,${rate},${fixed},${expense},${JSON.stringify(plan)}::jsonb,null,null)`);
+      const row = await this.findById(id, tx);
+      await writeAudit(tx, {
+        actor: currentTenant().email,
+        action: 'asset.create',
+        entity: 'asset',
+        entityId: id,
+        after: {
+          ...row,
+          movable_asset: true,
+          independently_usable: data.independently_usable === true,
+          legal_rule:
+            method === 'declining'
+              ? 'EStG-7-2-2025-07'
+              : method === 'gwg'
+                ? 'EStG-6-2'
+                : 'EStG-7-1',
+        },
+      });
+      return mapAsset(row);
     });
-    return mapAsset(created);
   }
-
   async get(id: string): Promise<
-    AssetDto & { schedule: ScheduleDto[]; children: { id: string; inventory_number: string; name: string }[] }
+    AssetDto & {
+      schedule: ScheduleDto[];
+      children: { id: string; inventory_number: string; name: string }[];
+      disposal: DisposalDto | null;
+    }
   > {
     const row = await this.findById(id);
-    if (!row) throw new NotFoundException({ error: 'not_found' });
-    const schedule = await this.buildSchedule(row);
-    const kids = (await this.db
-      .select()
-      .from(assets)
-      .where(and(eq(assets.parentId, id), eq(assets.tenantId, tenantId())))) as unknown as Record<string, any>[];
+    const children = await this.db.execute(
+      sql`select id,inventory_number,name from assets where parent_id=${id} and tenant_id=${tenantId()} order by inventory_number`,
+    );
     return {
       ...mapAsset(row),
-      schedule,
-      children: kids.map((k) => ({
-        id: String(k.id),
-        inventory_number: String(k.inventoryNumber ?? ''),
-        name: String(k.name ?? ''),
-      })),
+      schedule: await this.buildSchedule(row),
+      disposal: await readDisposal(this.db, id),
+      children: children.rows as {
+        id: string;
+        inventory_number: string;
+        name: string;
+      }[],
     };
   }
-
   async schedule(id: string): Promise<{ schedule: ScheduleDto[] }> {
-    const row = await this.findById(id);
-    if (!row) throw new NotFoundException({ error: 'not_found' });
-    return { schedule: await this.buildSchedule(row) };
+    return { schedule: await this.buildSchedule(await this.findById(id)) };
   }
-
   async update(id: string, data: UpdateAssetInput): Promise<AssetDto> {
-    const row = await this.findById(id);
-    if (!row) throw new NotFoundException({ error: 'not_found' });
-
-    const name = data.name === undefined ? String(row.name ?? '') : String(data.name ?? '').trim();
-    if (!name) bad();
-    const method = data.method === undefined ? String(row.method ?? 'linear') : assertMethod(data.method);
-    const acquiredAt = data.acquired_at === undefined ? String(row.acquiredAt ?? '').slice(0, 10) : assertDate(data.acquired_at);
-    const cost = data.cost_eur === undefined ? Number(row.cost) : parseCost(data.cost_eur);
-    const categoryId = data.category_id === undefined
-      ? (row.categoryId ?? null)
-      : assertUuid(data.category_id);
-    const parentId = data.parent_id === undefined
-      ? (row.parentId ?? null)
-      : assertUuid(data.parent_id);
-    const bookingId = data.booking_id === undefined
-      ? (row.bookingId ?? null)
-      : assertUuid(data.booking_id);
-    const notes = data.notes === undefined ? String(row.notes ?? '') : String(data.notes ?? '');
-    const lifeOverride = data.useful_life_years === undefined
-      ? (row.usefulLifeYears === null || row.usefulLifeYears === undefined || row.usefulLifeYears === ''
-          ? null
-          : Number(row.usefulLifeYears))
-      : parseLife(data.useful_life_years);
-
-    if (method === 'gwg' && cost > GWG_MAX_MINOR) bad();
-    if (parentId) {
-      if (parentId === id) bad();
-      const parent = await this.findById(parentId);
-      if (!parent) bad();
-    }
-    let life: number | null = lifeOverride;
-    if (method !== 'gwg' && life === null) {
-      life = await this.categoryLife(categoryId ? String(categoryId) : null);
-      if (life === null) bad();
-    }
-    const decliningRatePct =
-      method === 'declining'
-        ? parseDecliningRate(
-            data.declining_rate_pct === undefined
-              ? (row.decliningRatePct ?? null)
-              : data.declining_rate_pct,
-            life,
-          )
-        : null;
-
-    // P1-12: Planrelevante Stammdaten-Änderung erzeugt eine neue
-    // Planversion (bestehende Plaene bleiben historisch erhalten);
-    // die Basis wird auf die neuen Werte neu eingefroren.
-    const planRelevantChange =
-      data.cost_eur !== undefined ||
-      data.method !== undefined ||
-      data.useful_life_years !== undefined ||
-      data.acquired_at !== undefined ||
-      data.category_id !== undefined ||
-      data.declining_rate_pct !== undefined;
-    const nextPlanVersion = planRelevantChange
-      ? (Number(row.planVersion) || 1) + 1
-      : Number(row.planVersion) || 1;
-
-    const updated = (await this.db
-      .update(assets)
-      .set({
-        name,
-        categoryId,
-        acquiredAt,
-        cost,
-        method,
-        usefulLifeYears: life === null ? null : String(life),
-        decliningRatePct: decliningRatePct === null ? null : String(decliningRatePct),
-        ...(planRelevantChange
-          ? {
-              basisAmount: cost,
-              basisYear: Number(String(acquiredAt).slice(0, 4)),
-              planVersion: nextPlanVersion,
-            }
-          : {}),
-        parentId,
-        bookingId,
-        notes,
-      } as any)
-      .where(and(eq(assets.id, id), eq(assets.tenantId, tenantId())))
-      .returning()) as Record<string, any>[];
-    if (!updated[0]) throw new NotFoundException({ error: 'not_found' });
-    return mapAsset(updated[0]);
+    return this.database.transaction(async (tx) => {
+      await tx.execute(sql`select journal_lock_tenant(${tenantId()}::uuid)`);
+      const row = await this.findById(id, tx, true);
+      if (
+        Object.entries(data).some(
+          ([key, value]) =>
+            value !== undefined && key !== 'name' && key !== 'notes',
+        )
+      )
+        conflict('asset_financial_history_immutable');
+      const name = data.name === undefined ? row.name : text(data.name).trim();
+      const notes = data.notes === undefined ? row.notes : text(data.notes);
+      if (!name || name.length > 255) bad();
+      await tx.execute(
+        sql`update assets set name=${name},notes=${notes} where id=${id} and tenant_id=${tenantId()}`,
+      );
+      const after = await this.findById(id, tx);
+      await writeAudit(tx, {
+        actor: currentTenant().email,
+        action: 'asset.metadata',
+        entity: 'asset',
+        entityId: id,
+        before: row,
+        after,
+      });
+      return mapAsset(after);
+    });
   }
-
   async remove(id: string): Promise<{ ok: boolean }> {
-    const row = await this.findById(id);
-    if (!row) throw new NotFoundException({ error: 'not_found' });
-    await this.db.delete(assets).where(and(eq(assets.id, id), eq(assets.tenantId, tenantId())));
-    return { ok: true };
+    await this.findById(id);
+    return conflict('asset_history_retained');
   }
-
-  /**
-   * AfA-Jahreslauf (P1-12): bucht die AfA des Jahres als echte
-   * Journal-Buchung (Abschreibungsaufwand 6220 an Anlagekonto 500)
-   * und speichert die Planzeile in asset_depreciations. Lookup-only:
-   * Fehlen die SKR-Konten im Kontenplan, wird NICHT erfunden
-   * (posted: false, reason: 'missing_accounts'). Idempotent via
-   * asset_depreciations (asset_id, year).
-   */
-  async runDepreciation(id: string, year: number): Promise<RunDepreciationResult> {
-    const y = Number(year);
-    if (!Number.isInteger(y) || y < 2000 || y > 2200) bad();
-    const row = await this.findById(id);
-    if (!row) throw new NotFoundException({ error: 'not_found' });
-    const tid = tenantId();
-
-    // Plan aus der eingefrorenen Basis, Zeile des Zieljahres.
-    const plan = scheduleFrom(frozenBasisOf(row), {
-      planVersion: Number(row.planVersion) || 1,
-      disposalYear: row.disposalYear ?? null,
-    });
-    const planRow = plan.rows.find((r) => r.year === y);
-    const amount = planRow ? Math.trunc(planRow.amount) : 0;
-    if (!planRow || amount <= 0) {
-      return { posted: false, reason: 'no_depreciation' };
-    }
-
-    // SKR-Konten nachschlagen (nie erfinden): Anlagekonto, dann Aufwandkonto.
-    const fixedRes = await this.db.execute(
-      sql`select id from chart_of_accounts where tenant_id = ${tid} and number = ${AFA_FIXED_ASSET_ACCOUNT} limit 1`,
-    );
-    const expenseRes = await this.db.execute(
-      sql`select id from chart_of_accounts where tenant_id = ${tid} and number = ${AFA_EXPENSE_ACCOUNT} limit 1`,
-    );
-    const pickId = (res: unknown): string | null => {
-      const rows = (Array.isArray(res) ? res : (res as { rows?: unknown[] })?.rows ?? []) as Array<{ id?: unknown }>;
-      const v = rows[0]?.id;
-      return v === null || v === undefined ? null : String(v);
-    };
-    const fixedAccountId = pickId(fixedRes);
-    const expenseAccountId = pickId(expenseRes);
-    if (!fixedAccountId || !expenseAccountId) {
-      return { posted: false, reason: 'missing_accounts' };
-    }
-
-    // Idempotenz: bereits gebuchte AfA-Jahre nicht doppelt verbuchen.
-    const existing = await this.db.execute(
-      sql`select amount from asset_depreciations where asset_id = ${id} and year = ${y} and tenant_id = ${tid}`,
-    );
-    const existingRows = (
-      Array.isArray(existing) ? existing : (existing as { rows?: unknown[] })?.rows ?? []
-    ) as Array<{ amount?: unknown }>;
-    if (Number(existingRows[0]?.amount ?? 0) > 0) {
-      return { posted: false, reason: 'already_posted' };
-    }
-
-    const bookingId = randomUUID();
-    const bookingDate = `${y}-12-31`;
-    const notes = `AfA ${y} ${String(row.inventoryNumber ?? row.id)}`;
-    await this.db.transaction(async (tx: any) => {
-      await tx.execute(
-        sql`insert into bookings (id, tenant_id, type, booking_date, coa_id, counter_coa_id, amount, tax_rate, tax_amount, currency, document_number, notes, tax_category, posting_kind, status, posted_at)
-          values (${bookingId}, ${tid}, 'entry', ${bookingDate}, ${expenseAccountId}, ${fixedAccountId},
-            ${amount}, '0', 0, 'EUR', '', ${notes}, 'exempt-review', 'manual', 'posted', now())`,
+  async runDepreciation(
+    id: string,
+    year: number,
+  ): Promise<RunDepreciationResult> {
+    if (!Number.isInteger(year) || year < 2000 || year > 2200) bad();
+    return this.database.transaction(async (tx) => {
+      // Match the journal's lock order before acquiring any row lock. A
+      // concurrent period lock/reversal must not deadlock with an AfA run.
+      await tx.execute(sql`select journal_lock_tenant(${tenantId()}::uuid)`);
+      const row = await this.findById(id, tx, true);
+      if (await readDisposal(tx, id)) conflict('asset_already_disposed');
+      const plan = this.frozenPlan(row);
+      const posted = await this.postedRows(id, tx);
+      this.reconcile(row, plan, posted);
+      const existing = posted.find((item) => item.year === year);
+      if (existing)
+        return {
+          posted: false,
+          reason: 'already_posted',
+          booking_id: existing.booking_id!,
+        };
+      const target = plan.find((item) => item.year === year);
+      if (!target || target.amount === 0)
+        return { posted: false, reason: 'no_depreciation' };
+      if (
+        plan.some(
+          (item) =>
+            item.year < year &&
+            item.amount > 0 &&
+            !posted.some((p) => p.year === item.year),
+        )
+      )
+        conflict('asset_prior_depreciation_missing');
+      await assertPeriodOpen(tx, `${year}-12-31`);
+      await this.checkAccounts(
+        tx,
+        row.fixedAssetCoaId ?? null,
+        row.depreciationCoaId ?? null,
+        row.method,
       );
-      await tx.execute(
-        sql`insert into asset_depreciations (asset_id, tenant_id, year, amount, book_value_start, book_value_end)
-          values (${id}, ${tid}, ${y}, ${amount}, ${Math.trunc(planRow.bookValueStart)}, ${Math.trunc(planRow.bookValueEnd)})
-          on conflict (asset_id, year) do update set amount = excluded.amount,
-            book_value_start = excluded.book_value_start,
-            book_value_end = excluded.book_value_end`,
+      if (!row.bookingId || !row.fixedAssetCoaId)
+        conflict('asset_acquisition_required');
+      await this.checkAcquisition(
+        tx,
+        row.bookingId,
+        row.fixedAssetCoaId,
+        Number(row.cost),
+        row.acquiredAt,
       );
+      const bookingId = randomUUID();
+      const date = `${year}-12-31`;
+      await tx.execute(sql`insert into bookings(id,tenant_id,type,booking_date,tax_date,coa_id,counter_coa_id,amount,tax_rate,tax_amount,currency,document_number,notes,tax_category,posting_kind,status,posted_at)
+        values(${bookingId},${tenantId()},'entry',${date},${date},${row.depreciationCoaId},${row.fixedAssetCoaId},${target.amount},0,0,'EUR',${row.inventoryNumber},${`AfA ${year} ${row.inventoryNumber}`},'exempt-review','asset-depreciation','posted',now())`);
+      // Never upsert a historical amount. Row locking serializes retry runs;
+      // the primary key rejects anything outside this writer's discipline.
+      await tx.execute(sql`insert into asset_depreciations(asset_id,tenant_id,year,amount,book_value_start,book_value_end,booking_id)
+        values(${id},${tenantId()},${year},${target.amount},${target.bookValueStart},${target.bookValueEnd},${bookingId})`);
+      await writeAudit(tx, {
+        actor: currentTenant().email,
+        action: 'asset.depreciate',
+        entity: 'asset',
+        entityId: id,
+        after: {
+          ...target,
+          booking_id: bookingId,
+          plan_version: row.planVersion,
+        },
+      });
+      return {
+        posted: true,
+        amount: target.amount,
+        amount_eur: toEur(target.amount),
+        booking_id: bookingId,
+      };
     });
-    return { posted: true, amount, amount_eur: toEur(amount), booking_id: bookingId };
   }
-
-  /**
-   * Abgang (P1-12): friert Abgangsjahr und Restbuchwert ein. Der
-   * Restbuchwert folgt dem Plan aus der eingefrorenen Basis; ein
-   * Abgang vor dem Basisjahr wird abgelehnt (400).
-   */
-  async dispose(id: string, input: DisposeAssetInput): Promise<DisposeResult> {
-    const row = await this.findById(id);
-    if (!row) throw new NotFoundException({ error: 'not_found' });
-    const basis = frozenBasisOf(row);
-    const dy = Number(input.disposal_year);
-    if (!Number.isInteger(dy) || dy < 2000 || dy > 2200) bad();
-    if (basis.basisYear && dy < basis.basisYear) bad();
-    const note =
-      input.note === undefined || input.note === null ? '' : String(input.note);
-
-    const plan = scheduleFrom(basis, {
-      planVersion: Number(row.planVersion) || 1,
-      disposalYear: dy,
-    });
-    const residual = Math.max(0, Math.trunc(plan.disposal_residual ?? 0));
-
-    await this.db
-      .update(assets)
-      .set({
-        disposalYear: dy,
-        disposalResidual: residual,
-      } as any)
-      .where(and(eq(assets.id, id), eq(assets.tenantId, tenantId())));
-
-    return {
-      id,
-      disposal_year: dy,
-      disposal_residual: residual,
-      disposal_residual_eur: toEur(residual),
-      note,
-    };
+  async dispose(id: string, input: DisposeAssetInput): Promise<DisposalDto> {
+    if (currentTenant().role !== 'owner')
+      throw new ForbiddenException({ error: 'owner_only' });
+    if (
+      !input.disposed_at ||
+      input.disposal_year !== undefined ||
+      input.note !== undefined
+    )
+      bad('asset_disposal_dated_evidence_required');
+    const day = text(input.disposed_at);
+    if (!parseAcquiredAt(day)) bad('asset_disposal_date_invalid');
+    const reason = text(input.reason).trim();
+    const kind = text(input.kind);
+    const document = uuid(input.document_id);
+    const residualCoa = uuid(input.residual_coa_id);
+    const invoice = uuid(input.sale_invoice_id);
+    const revenue = uuid(input.sale_revenue_booking_id);
+    if (!reason || reason.length > 2000 || !document || !residualCoa)
+      bad('asset_disposal_dated_evidence_required');
+    if (!['scrapping', 'invoiced-sale'].includes(kind))
+      bad('asset_disposal_special_case_unsupported');
+    if (
+      (kind === 'scrapping' && (invoice || revenue)) ||
+      (kind === 'invoiced-sale' && (!invoice || !revenue))
+    )
+      bad('asset_disposal_sale_evidence_required');
+    try {
+      return await this.database.transaction(
+        async (tx) => {
+          const tid = tenantId();
+          await tx.execute(sql`set local lock_timeout='5s'`);
+          await tx.execute(sql`select journal_lock_tenant(${tid}::uuid)`);
+          const row = await this.findById(id, tx, true);
+          if (await readDisposal(tx, id)) conflict('asset_already_disposed');
+          const plan = this.frozenPlan(row);
+          const posted = await this.postedRows(id, tx);
+          this.reconcile(row, plan, posted);
+          if (day < row.acquiredAt) bad('asset_disposal_date_invalid');
+          await assertPeriodOpen(tx, day);
+          const year = Number(day.slice(0, 4));
+          if (posted.some((p) => p.year >= year))
+            conflict('asset_disposal_depreciation_conflict');
+          if (
+            plan.some(
+              (p) =>
+                p.year < year &&
+                p.amount > 0 &&
+                !posted.some((d) => d.year === p.year),
+            )
+          )
+            conflict('asset_prior_depreciation_missing');
+          await this.checkAccounts(
+            tx,
+            row.fixedAssetCoaId,
+            row.depreciationCoaId,
+            row.method,
+          );
+          await this.checkAcquisition(
+            tx,
+            row.bookingId!,
+            row.fixedAssetCoaId!,
+            Number(row.cost),
+            row.acquiredAt,
+          );
+          const evidence = await disposalEvidence(tx, document);
+          // Lock external sources before computing the immutable snapshot. Raw
+          // invoice cancellation/reversal uses the same tenant journal lock.
+          await tx.execute(
+            sql`select id from chart_of_accounts where tenant_id=${tid} and id=${residualCoa} for share`,
+          );
+          if (invoice)
+            await tx.execute(
+              sql`select id from invoices where tenant_id=${tid} and id=${invoice} for update`,
+            );
+          if (revenue)
+            await tx.execute(
+              sql`select id from bookings where tenant_id=${tid} and id=${revenue} for update`,
+            );
+          const amounts = (
+            await tx.execute(
+              sql`select asset_disposal_values(a,${day}::date) as values from assets a where tenant_id=${tid} and id=${id}`,
+            )
+          ).rows[0] as {
+            values: {
+              book_value_start: number;
+              depreciation_amount: number;
+              residual_book_value: number;
+            };
+          };
+          const value = amounts.values;
+          const disposalId = randomUUID();
+          const afaBooking =
+            value.depreciation_amount > 0 ? randomUUID() : null;
+          const residualBooking =
+            value.residual_book_value > 0 ? randomUUID() : null;
+          for (const leg of [
+            {
+              id: afaBooking,
+              amount: value.depreciation_amount,
+              coa: row.depreciationCoaId,
+              kind: 'asset-disposal-depreciation',
+            },
+            {
+              id: residualBooking,
+              amount: value.residual_book_value,
+              coa: residualCoa,
+              kind: 'asset-disposal-residual',
+            },
+          ]) {
+            if (!leg.id) continue;
+            await tx.execute(sql`insert into bookings(id,tenant_id,type,booking_date,tax_date,coa_id,counter_coa_id,amount,tax_rate,tax_amount,currency,document_number,notes,tax_category,posting_kind,status,posted_at)
+            values(${leg.id},${tid},'entry',${day},${day},${leg.coa},${row.fixedAssetCoaId},${leg.amount},0,0,'EUR',${row.inventoryNumber},${reason},'exempt-review',${leg.kind},'posted',now())`);
+            await tx.execute(
+              sql`insert into booking_documents(tenant_id,booking_id,document_id) values(${tid},${leg.id},${document})`,
+            );
+          }
+          await tx.execute(sql`insert into asset_disposals(id,tenant_id,asset_id,disposed_at,kind,reason,document_id,document_sha256,document_bytes,residual_coa_id,sale_invoice_id,sale_revenue_booking_id,book_value_start,depreciation_amount,residual_book_value,depreciation_booking_id,residual_booking_id,snapshot,created_by)
+          values(${disposalId},${tid},${id},${day},${kind},${reason},${document},${evidence.hash},${evidence.bytes},${residualCoa},${invoice},${revenue},${value.book_value_start},${value.depreciation_amount},${value.residual_book_value},${afaBooking},${residualBooking},asset_disposal_snapshot(${tid}::uuid,${id}::uuid,${document}::uuid,${invoice}::uuid),${currentTenant().email})`);
+          const result = (await readDisposal(tx, id))!;
+          await writeAudit(tx, {
+            actor: currentTenant().email,
+            action: 'asset.dispose',
+            entity: 'asset',
+            entityId: id,
+            reason,
+            after: result,
+          });
+          return result;
+        },
+        { actor: currentTenant().email, reason },
+      );
+    } catch (error) {
+      let cause: unknown = error;
+      while (cause && typeof cause === 'object') {
+        const pg = cause as {
+          code?: string;
+          message?: string;
+          cause?: unknown;
+        };
+        if (pg.code === '23505') conflict('asset_disposal_duplicate');
+        if (pg.code === '23503') conflict('asset_disposal_reference_invalid');
+        if (
+          pg.code === '23514' &&
+          (pg.message?.startsWith('asset_') || pg.message === 'period_locked')
+        )
+          conflict(pg.message);
+        if (['55P03', '40P01', '40001'].includes(pg.code ?? ''))
+          conflict('asset_disposal_busy');
+        if (pg.cause === cause) break;
+        cause = pg.cause;
+      }
+      throw error;
+    }
   }
 }

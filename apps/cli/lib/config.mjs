@@ -14,13 +14,24 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { writePrivate } from "./files.mjs";
+
+function configDir(dir) {
+  try {
+    const info = fs.lstatSync(dir);
+    if (!info.isDirectory() || info.isSymbolicLink()) throw new Error("Konfigurationsordner muss ein reguläres Verzeichnis sein, kein Symlink");
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+  return dir;
+}
 
 function homeDir() {
-  return path.join(os.homedir(), ".config", "vibe-accounting");
+  return configDir(path.join(os.homedir(), ".config", "vibe-accounting"));
 }
 
 function localDir() {
-  return path.join(process.cwd(), ".accounting");
+  return configDir(path.join(process.cwd(), ".accounting"));
 }
 
 /** Prefer the repo-local dir (when it exists), fall back to ~/.config. */
@@ -37,23 +48,26 @@ function instancesFile() {
 }
 
 function readJson(file) {
+  let text;
   try {
-    return JSON.parse(fs.readFileSync(file, "utf8"));
-  } catch {
-    return null;
+    const info = fs.lstatSync(file);
+    if (!info.isFile() || info.isSymbolicLink()) throw new Error("Konfiguration muss eine reguläre Datei sein, kein Symlink");
+    text = fs.readFileSync(file, "utf8");
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw error;
   }
+  let data;
+  try { data = JSON.parse(text); } catch { throw new Error("Konfiguration enthält ungültiges JSON. Datei wird nicht überschrieben."); }
+  if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("Konfiguration muss ein JSON-Objekt sein");
+  return data;
 }
 
 function writeJsonAtomic(file, data) {
   const dir = path.dirname(file);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  fs.writeFileSync(file, JSON.stringify(data, null, 2) + "\n", { mode: 0o600 });
-  try {
-    fs.chmodSync(dir, 0o700);
-    fs.chmodSync(file, 0o600);
-  } catch {
-    /* best effort on odd filesystems */
-  }
+  fs.chmodSync(dir, 0o700);
+  writePrivate(file, JSON.stringify(data, null, 2) + "\n");
 }
 
 export function loadConfig() {
@@ -69,7 +83,10 @@ export function saveConfig(config) {
 }
 
 export function listInstances() {
-  return readJson(instancesFile()) ?? {};
+  return {
+    ...(readJson(path.join(homeDir(), "instances.json")) ?? {}),
+    ...(readJson(path.join(localDir(), "instances.json")) ?? {})
+  };
 }
 
 export function instancesFilePath() {
@@ -119,12 +136,16 @@ export function saveApiKey(url, apiKey, meta) {
 }
 
 export function deleteApiKey(url) {
-  const file = instancesFile();
-  const store = readJson(file);
-  if (!store?.[instanceKey(url)]) return false;
-  delete store[instanceKey(url)];
-  writeJsonAtomic(file, store);
-  return true;
+  let removed = false;
+  // Remove both matches so a shadowed home token cannot reappear after logout.
+  for (const file of [path.join(localDir(), "instances.json"), path.join(homeDir(), "instances.json")]) {
+    const store = readJson(file);
+    if (!store?.[instanceKey(url)]) continue;
+    delete store[instanceKey(url)];
+    writeJsonAtomic(file, store);
+    removed = true;
+  }
+  return removed;
 }
 
 export function resolveInstance(flag) {

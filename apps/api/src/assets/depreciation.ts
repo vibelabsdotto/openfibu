@@ -1,352 +1,217 @@
 /**
- * AfA-Abschreibungsplan (nach uBuchhaltung (MIT), db/assets.py:
- * `AssetsMixin.calculate_depreciation_plan`) — P1-12-Erweiterung.
- *
- * Reine Funktion, unit-testbar: alle Betraege als BIGINT Minor Units
- * (SCALE=4, siehe ../money), Rundung kaufmaennisch (HALF_UP) auf Cent
- * via roundMinor. Keine Nest-Imports.
- *
- * Port-Notizen (geprueft gegen assets.py):
- * - linear: Jahresrate cost/life, erstes Jahr anteilig (13 - Monat)/12,
- *   Folgejahre min(annual, Rest), letztes Jahr = Rest.
- * - degressiv: Satz konfigurierbar (decliningRatePct, Default 25 %),
- *   Obergrenze 3x linear (§7 Abs. 5 EStG: max. 300 % der linearen AfA,
- *   doppelte lineare AfA als praktische Obergrenze — hier 3x laut
- *   Vorgabe dokumentiert). Wechsel auf linear (Rest/Restjahre inkl.
- *   laufendem Jahr), sobald linear hoeher ist; erstes Jahr anteilig.
- *   Loop-Cap 100.
- * - gwg: volle Kosten im Anschaffungsjahr.
- *
- * P1-12: Plan-Berechnung basiert auf der EINGEFRORENEN Basis
- * (basis_amount/basis_year am Asset), nicht auf veraenderbaren
- * Stammdaten. `scheduleFrom` schneidet den Plan am Abgangsjahr ab
- * (Restbuchwert = Abgangswert) und addiert ausserplanmaessige AfA.
+ * Supported AfA: monthly pro-rata linear; movable fixed assets under
+ * EStG §7(2), acquired 2025-07-01 through 2027-12-31; eligible GWG.
+ * Evidence: https://www.gesetze-im-internet.de/estg/__7.html, §7(1)-(3),
+ * and https://www.gesetze-im-internet.de/estg/__6.html, §6(2). See AUDIT.md.
+ * Eligibility is checked at the service boundary. Unsupported historical
+ * windows, disposal and extraordinary depreciation are never guessed.
+ * SCALE=4 basis is conserved exactly; annual amounts round HALF_UP to cents,
+ * with the final residual preserving any sub-cent acquisition amount.
  */
-import { roundMinor } from '../money';
-
 export interface ScheduleInput {
   costMinor: number;
   acquiredAt: string;
   usefulLifeYears?: number | null;
   method: string;
-  /** Degressiver Satz in Prozent (Default 25); Obergrenze 3x linear. */
   decliningRatePct?: number | null;
 }
-
 export interface ScheduleRow {
   year: number;
   amount: number;
   bookValueStart: number;
   bookValueEnd: number;
 }
-
-export interface DisposalInput {
-  /** Abgangs-/Verkaufsjahr (Plan endet inklusive dieses Jahres). */
-  disposalYear: number;
-  /** Ausserplanmaessige AfA je Jahr (Minor Units). */
-  extraDepreciation?: Array<{ year: number; amountMinor: number }>;
-}
-
-/**
- * Eingefrorene Basis (assets.basis_amount/basis_year, Migration 0012):
- * Der Plan startet bei diesem Wert im Basisjahr — nicht bei den
- * veraenderbaren Stammdaten.
- */
 export interface FrozenPlanBasis {
-  /** Eingefrorene Basis (assets.basis_amount). */
   basisAmountMinor: number;
-  /** Eingefrorenes Basisjahr (assets.basis_year). */
   basisYear: number;
   acquiredAt: string;
   usefulLifeYears?: number | null;
   method: string;
   decliningRatePct?: number | null;
 }
-
-/**
- * Plan-Optionen: Version, Abgangsjahr, ausserplanmaessige AfA.
- * (P1-12: plan_version wird bei Stammdaten-Aenderung erhoeht,
- * bestehende Plaene werden nicht rueckwirkend umgeschrieben.)
- */
 export interface FrozenPlanOptions {
   planVersion: number;
-  /** Abgangs-/Verkaufsjahr (Plan endet inklusive dieses Jahres). */
   disposalYear?: number | null;
-  /** Ausserplanmaessige AfA je Jahr (Minor Units). */
   extraDepreciation?: Array<{ year: number; amountMinor: number }>;
 }
-
 export interface FrozenPlan {
   plan_version: number;
   basis_amount: number;
   basis_year: number;
   rows: ScheduleRow[];
   disposal_year: number | null;
-  /** Restbuchwert beim Abgang (0 ohne Abgang). */
   disposal_residual: number | null;
 }
-
-const LOOP_CAP = 100;
-/** 0,005 EUR in Minor Units: darunter gilt der Rest als abgeschrieben. */
-const EPS_MINOR = 50;
-/** Degressiver Default-Satz (bisher fix 25 %). */
-export const DEFAULT_DECLINING_RATE_PCT = 25;
-/** Obergrenze degressiver Satz: 3x linear (dokumentiert, §7 Abs. 5 EStG). */
-export const DECLINING_RATE_MAX_LINEAR_FACTOR = 3;
-
 export interface ParsedAcquired {
   year: number;
   month: number;
   monthsFirstYear: number;
 }
 
-/** ISO-Datum (YYYY-MM-DD) → Jahr/Monat + anteilige Monate im Erstjahr. */
+export const DEFAULT_DECLINING_RATE_PCT = 30;
+export const DECLINING_RATE_MAX_LINEAR_FACTOR = 3;
+
 export function parseAcquiredAt(acquiredAt: string): ParsedAcquired | null {
-  const s = String(acquiredAt ?? '');
-  const m = /^(\d{4})-(\d{2})-\d{2}$/.exec(s);
-  if (!m) return null;
-  const year = Number(m[1]);
-  const month = Number(m[2]);
-  if (!Number.isInteger(year) || !Number.isInteger(month)) return null;
-  if (month < 1 || month > 12) return null;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(acquiredAt)) return null;
+  const [year, month, day] = acquiredAt.split('-').map(Number);
+  const date = new Date(`${acquiredAt}T00:00:00Z`);
+  if (
+    year < 1000 ||
+    date.getUTCFullYear() !== year ||
+    date.getUTCMonth() + 1 !== month ||
+    date.getUTCDate() !== day
+  )
+    return null;
   return { year, month, monthsFirstYear: 13 - month };
 }
 
-/**
- * Degressiven Satz normalisieren: Prozentzahl, gekappt bei
- * 3x linear (300 %-Grenze), ≤ 0 → null (ungueltig).
- */
 export function normalizeDecliningRate(
   ratePct: number | string | null | undefined,
   usefulLifeYears: number | null,
 ): number | null {
-  if (ratePct === null || ratePct === undefined || ratePct === '') {
-    return DEFAULT_DECLINING_RATE_PCT;
-  }
-  const r = Number(ratePct);
-  if (!Number.isFinite(r) || r <= 0) return null;
-  let capped = r;
-  if (usefulLifeYears && usefulLifeYears > 0) {
-    const linearPct = 100 / usefulLifeYears;
-    const cap = linearPct * DECLINING_RATE_MAX_LINEAR_FACTOR;
-    if (capped > cap) capped = cap;
-  }
-  return capped;
+  if (
+    !usefulLifeYears ||
+    !Number.isFinite(usefulLifeYears) ||
+    usefulLifeYears <= 0
+  )
+    return null;
+  // Store at most four decimal places and never round above the legal cap.
+  const cap =
+    Math.floor(
+      Math.min(DEFAULT_DECLINING_RATE_PCT, 300 / usefulLifeYears) * 10_000,
+    ) / 10_000;
+  if (ratePct === null || ratePct === undefined || ratePct === '') return cap;
+  const rate = Number(ratePct);
+  if (
+    !Number.isFinite(rate) ||
+    rate <= 0 ||
+    rate > cap ||
+    Number(rate.toFixed(4)) !== rate
+  )
+    return null;
+  return rate;
 }
 
-function parseAcquired(acquiredAt: string): {
-  year: number;
-  monthsFirstYear: number;
-} | null {
-  const p = parseAcquiredAt(acquiredAt);
-  return p ? { year: p.year, monthsFirstYear: p.monthsFirstYear } : null;
+/** Exact positive rational to cents, ROUND_HALF_UP. */
+function roundedRatio(numerator: bigint, denominator: bigint): number {
+  const centsDenominator = denominator * 100n;
+  return Number(
+    ((2n * numerator + centsDenominator) / (2n * centsDenominator)) * 100n,
+  );
 }
 
 export function computeSchedule(input: ScheduleInput): ScheduleRow[] {
-  const cost = Math.trunc(Number(input.costMinor));
-  if (!Number.isSafeInteger(cost) || cost <= 0) return [];
-  const acquired = parseAcquired(input.acquiredAt);
-  if (!acquired) return [];
-  const { year: acquireYear, monthsFirstYear } = acquired;
-  const method = String(input.method ?? '');
-
-  if (method === 'gwg') {
-    return [
-      { year: acquireYear, amount: cost, bookValueStart: cost, bookValueEnd: 0 },
-    ];
+  const cost = input.costMinor;
+  const acquired = parseAcquiredAt(input.acquiredAt);
+  if (!Number.isSafeInteger(cost) || cost <= 0 || !acquired) return [];
+  if (input.method === 'gwg') {
+    return cost <= 8_000_000
+      ? [
+          {
+            year: acquired.year,
+            amount: cost,
+            bookValueStart: cost,
+            bookValueEnd: 0,
+          },
+        ]
+      : [];
   }
+  const totalMonths = Number(input.usefulLifeYears) * 12;
+  if (
+    !Number.isSafeInteger(totalMonths) ||
+    totalMonths < 1 ||
+    totalMonths > 1200
+  )
+    return [];
+  if (input.method !== 'linear' && input.method !== 'declining') return [];
+  const rate =
+    input.method === 'declining'
+      ? normalizeDecliningRate(input.decliningRatePct, totalMonths / 12)
+      : null;
+  if (
+    input.method === 'declining' &&
+    (rate === null ||
+      input.acquiredAt < '2025-07-01' ||
+      input.acquiredAt >= '2028-01-01')
+  )
+    return [];
 
-  const life = Number(input.usefulLifeYears);
-  if (!Number.isFinite(life) || life <= 0) return [];
-
-  if (method === 'linear') {
-    const annual = cost / life;
-    const rows: ScheduleRow[] = [];
-    let remaining = cost;
-    const first = Math.min(roundMinor((annual * monthsFirstYear) / 12), remaining);
-    rows.push({
-      year: acquireYear,
-      amount: first,
-      bookValueStart: roundMinor(remaining),
-      bookValueEnd: roundMinor(remaining - first),
-    });
-    remaining = roundMinor(remaining - first);
-    let y = acquireYear + 1;
-    let guard = 0;
-    while (remaining > EPS_MINOR && guard < LOOP_CAP) {
-      let depr = roundMinor(Math.min(annual, remaining));
-      if (depr <= 0) depr = remaining;
-      rows.push({
-        year: y,
-        amount: depr,
-        bookValueStart: roundMinor(remaining),
-        bookValueEnd: roundMinor(remaining - depr),
-      });
-      remaining = roundMinor(remaining - depr);
-      y += 1;
-      guard += 1;
-    }
-    return rows;
-  }
-
-  if (method === 'declining') {
-    const rate = normalizeDecliningRate(
-      input.decliningRatePct,
-      Number.isFinite(life) ? life : null,
+  const rows: ScheduleRow[] = [];
+  let remaining = cost;
+  let remainingMonths = totalMonths;
+  let year = acquired.year;
+  let linearBasis = cost;
+  let linearMonths = totalMonths;
+  let linear = input.method === 'linear';
+  while (remainingMonths > 0 && remaining > 0) {
+    const months = Math.min(
+      remainingMonths,
+      year === acquired.year ? acquired.monthsFirstYear : 12,
     );
-    if (rate === null) return [];
-    const rateFactor = rate / 100;
-    const linearCapFactor =
-      DECLINING_RATE_MAX_LINEAR_FACTOR / life; // 3x linear als Anteil
-    const rows: ScheduleRow[] = [];
-    let remaining = cost;
-    let y = acquireYear;
-    let first = true;
-    let guard = 0;
-    while (remaining > EPS_MINOR && guard < LOOP_CAP) {
-      const remainingYears = Math.max(1, life - (y - acquireYear));
-      // Degressiv: Satz vom Buchwert; Obergrenze 3x linear je Jahr.
-      const declining = remaining * Math.min(rateFactor, linearCapFactor);
-      const linear = remaining / remainingYears;
-      let annual = linear >= declining ? linear : declining;
-      if (first) {
-        annual = (annual * monthsFirstYear) / 12;
-        first = false;
+    if (!linear && rate !== null) {
+      // Compare exact rates before rounding. On switching, freeze the residual
+      // and remaining life so rounding does not change the subsequent annuity.
+      const scaledRate = BigInt(Math.round(rate * 10_000));
+      if (12n * 1_000_000n >= scaledRate * BigInt(remainingMonths)) {
+        linear = true;
+        linearBasis = remaining;
+        linearMonths = remainingMonths;
       }
-      let depr = roundMinor(Math.min(annual, remaining));
-      if (depr <= 0) depr = remaining;
-      rows.push({
-        year: y,
-        amount: depr,
-        bookValueStart: roundMinor(remaining),
-        bookValueEnd: roundMinor(remaining - depr),
-      });
-      remaining = roundMinor(remaining - depr);
-      y += 1;
-      guard += 1;
     }
-    return rows;
+    const scheduled = linear
+      ? roundedRatio(BigInt(linearBasis) * BigInt(months), BigInt(linearMonths))
+      : roundedRatio(
+          BigInt(remaining) *
+            BigInt(Math.round((rate ?? 0) * 10_000)) *
+            BigInt(months),
+          12n * 1_000_000n,
+        );
+    const amount =
+      remainingMonths === months ? remaining : Math.min(remaining, scheduled);
+    rows.push({
+      year,
+      amount,
+      bookValueStart: remaining,
+      bookValueEnd: remaining - amount,
+    });
+    remaining -= amount;
+    remainingMonths -= months;
+    year++;
   }
-
-  return [];
+  return rows;
 }
 
-/**
- * Plan aus der EINGEFRORENEN Basis (P1-12): Der Startwert ist
- * `basis.basisAmountMinor` im Jahr `basis.basisYear` — nicht die
- * aktuellen Stammdaten. Das Pro-rata-Muster im Erstjahr folgt dem
- * echten Anschaffungsdatum (sofern im Basisjahr), sonst Volljahr.
- *
- * Abgang (`options.disposalYear`): Plaene enden inklusive Abgangsjahr.
- * Liegt der Abgang im/vor dem Basisjahr, wird nichts weiter
- * abgeschrieben (Restbuchwert = volle Basis). Im Abgangsjahr wird
- * anteilig abgeschrieben: Restwert zu Jahresbeginn durch die
- * verbleibende Restlaufzeit bis zum urspruenglichen Planende
- * (Restwert/Restlaufzeit), gekappt auf den geplanten Betrag. Der
- * Restbuchwert wird als Abgangswert geliefert. Ausserplanmaessige
- * AfA erhoehrt die Jahresrate (max. auf den Restbuchwert); Foljahre
- * werden am Restbuchwert weitergefuehrt (Summe bleibt <= Basis).
- */
+/** Compatibility wrapper. It is not a historical revision or disposal engine. */
 export function scheduleFrom(
   basis: FrozenPlanBasis,
   options: FrozenPlanOptions,
 ): FrozenPlan {
-  const basisAmount = Math.trunc(Number(basis.basisAmountMinor)) || 0;
-  const basisYear = Math.trunc(Number(basis.basisYear));
-  const planVersion = Math.trunc(Number(options.planVersion)) || 1;
-  const parsed = parseAcquiredAt(basis.acquiredAt);
-  const effectiveAcquired =
-    parsed && parsed.year === basisYear
-      ? basis.acquiredAt
-      : `${basisYear}-01-01`;
-  const full = computeSchedule({
-    costMinor: basisAmount,
-    acquiredAt: effectiveAcquired,
-    usefulLifeYears: basis.usefulLifeYears,
-    method: basis.method,
-    decliningRatePct: basis.decliningRatePct,
-  });
-  const disposalRaw = options.disposalYear;
-  const disposalYear =
-    disposalRaw === null || disposalRaw === undefined
-      ? null
-      : Math.trunc(Number(disposalRaw));
-  const extras = new Map<number, number>();
-  for (const e of options.extraDepreciation ?? []) {
-    const y = Math.trunc(Number(e.year));
-    const a = Math.trunc(Number(e.amountMinor) || 0);
-    if (Number.isFinite(y) && a > 0) {
-      extras.set(y, (extras.get(y) ?? 0) + a);
-    }
-  }
-
-  // Abgang im/vor dem Basisjahr: keine weitere AfA, Restbuchwert = Basis.
-  if (disposalYear !== null && disposalYear <= basisYear) {
-    return {
-      plan_version: planVersion,
-      basis_amount: basisAmount,
-      basis_year: basisYear,
-      rows: [],
-      disposal_year: disposalYear,
-      disposal_residual: basisAmount,
-    };
-  }
-  if (full.length === 0) {
-    return {
-      plan_version: planVersion,
-      basis_amount: basisAmount,
-      basis_year: basisYear,
-      rows: [],
-      disposal_year: disposalYear,
-      disposal_residual: disposalYear !== null ? basisAmount : null,
-    };
-  }
-  const lastPlannedYear = full[full.length - 1].year;
-  const rows: ScheduleRow[] = [];
-  let residual = basisAmount;
-  for (const row of full) {
-    if (disposalYear !== null && row.year > disposalYear) break;
-    const start = residual;
-    let amount = Math.min(row.amount, start);
-    if (disposalYear !== null && row.year === disposalYear) {
-      // Abgangsjahr: anteilige AfA (Restwert/Restlaufzeit inkl. Abgangsjahr),
-      // nie hoeher als der geplante Jahresbetrag.
-      const remainingYears = Math.max(1, lastPlannedYear - row.year + 1);
-      amount = Math.min(amount, Math.floor(start / remainingYears));
-    }
-    const extra = extras.get(row.year) ?? 0;
-    if (extra > 0) {
-      amount = Math.min(amount + extra, start);
-    }
-    const end = Math.max(0, start - amount);
-    rows.push({
-      year: row.year,
-      amount,
-      bookValueStart: start,
-      bookValueEnd: end,
-    });
-    residual = end;
-  }
-  const last = rows[rows.length - 1];
-  const disposalResidual =
-    disposalYear !== null ? (last ? last.bookValueEnd : basisAmount) : null;
+  if (options.disposalYear != null || options.extraDepreciation?.length)
+    throw new RangeError('asset_adjustment_unsupported');
+  if (parseAcquiredAt(basis.acquiredAt)?.year !== basis.basisYear)
+    throw new RangeError('opening_asset_basis_unsupported');
   return {
-    plan_version: planVersion,
-    basis_amount: basisAmount,
-    basis_year: basisYear,
-    rows,
-    disposal_year: disposalYear,
-    disposal_residual: disposalResidual,
+    plan_version: options.planVersion,
+    basis_amount: basis.basisAmountMinor,
+    basis_year: basis.basisYear,
+    rows: computeSchedule({
+      costMinor: basis.basisAmountMinor,
+      acquiredAt: basis.acquiredAt,
+      usefulLifeYears: basis.usefulLifeYears,
+      method: basis.method,
+      decliningRatePct: basis.decliningRatePct,
+    }),
+    disposal_year: null,
+    disposal_residual: null,
   };
 }
 
-/** Zeilen für den AfA-Run splitten: ≤ Jahr (vergangen) / > Jahr (offen). */
 export function splitRows(
   rows: ScheduleRow[],
   year: number,
 ): { past: ScheduleRow[]; future: ScheduleRow[] } {
   return {
-    past: rows.filter((r) => r.year <= year),
-    future: rows.filter((r) => r.year > year),
+    past: rows.filter((row) => row.year <= year),
+    future: rows.filter((row) => row.year > year),
   };
 }

@@ -1,140 +1,135 @@
 import {
+  BadRequestException,
+  ForbiddenException,
   Inject,
   Injectable,
   Logger,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { and, eq, sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { Request } from 'express';
-import { runWithTenant, type TenantRole } from '../common/tenant';
+import { runWithTenant } from '../common/tenant';
+import { writeAudit } from '../common/audit';
 import { DatabaseService } from '../database/database.service';
 import { apiTokens, user } from '../database/schema';
 import { AuthProviderToken } from './auth.constants';
-import type { AuthContext } from './auth.types';
+import type { AuthContext, TokenScope } from './auth.types';
 import type { Auth } from './auth';
 
 export const API_TOKEN_PATTERN = /^va_[0-9a-f]{48}$/;
-
+export const TOKEN_SCOPES: readonly TokenScope[] = ['read', 'write', 'admin'];
 export interface CreatedToken {
   id: string;
   token: string;
   prefix: string;
+  scopes: TokenScope[];
+  expiresAt: string;
+}
+export interface TokenMeta {
+  id: string;
+  name: string;
+  prefix: string;
+  createdAt: Date;
+  lastUsedAt: Date | null;
+  ownerEmail: string;
+  scopes: TokenScope[];
+  expiresAt: Date;
+  revokedAt: Date | null;
 }
 
-export type TokenMeta = Pick<
-  typeof apiTokens.$inferSelect,
-  'id' | 'name' | 'prefix' | 'createdAt' | 'lastUsedAt' | 'ownerEmail'
->;
-
-/** `last_used_at` is refreshed at most once per minute (CONTRACT §3). */
-const LAST_USED_THROTTLE_MS = 60_000;
+import { assertAuthSecret } from '../common/security/auth-config';
+export { assertAuthSecret } from '../common/security/auth-config';
+function validScopes(scopes: unknown): scopes is TokenScope[] {
+  return (
+    Array.isArray(scopes) &&
+    scopes.length > 0 &&
+    scopes.length <= TOKEN_SCOPES.length &&
+    new Set(scopes).size === scopes.length &&
+    scopes.every((s: unknown) => s === 'read' || s === 'write' || s === 'admin')
+  );
+}
 
 @Injectable()
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
-
-  /** In-memory throttle cache for token last_used_at updates. */
-  private readonly lastUsedCache = new Map<string, number>();
-
   private auth?: Auth;
-
-  /** Bootstrap-Owner aus ENV (kein Self-Service). */
-  private readonly ownerEmails: Set<string>;
-
   constructor(
     private readonly database: DatabaseService,
     config: ConfigService,
     @Inject(AuthProviderToken) auth?: Auth,
   ) {
-    // Fail fast on a missing/placeholder secret instead of silently
-    // starting with unsigned sessions (CONTRACT §3).
-    const secret = config.get<string>('BETTER_AUTH_SECRET');
-    if (!secret || secret.startsWith('replace-me')) {
-      throw new Error(
-        'BETTER_AUTH_SECRET must be set to a real secret (32+ bytes) — see .env.example',
-      );
-    }
-    this.ownerEmails = new Set(
-      (config.get<string>('OWNER_EMAILS') ?? '')
-        .split(',')
-        .map((e) => e.trim().toLowerCase())
-        .filter(Boolean),
-    );
-    if (auth) this.auth = auth;
+    assertAuthSecret(config.get<string>('BETTER_AUTH_SECRET'));
+    this.auth = auth;
   }
-
-  /**
-   * Verification order per CONTRACT §3:
-   * 1. Better-Auth session cookie (verified via `auth.api.getSession`),
-   * 2. API token (`Authorization: Bearer *** SHA-256 lookup).
-   * Jede Identität wird an genau einen Mandanten gebunden (P0-01);
-   * deaktivierte Benutzer werden abgewiesen.
-   * Returns null when neither mechanism authenticates.
-   *
-   * P0-02: Es gibt bewusst KEINEN direkten Session-Token-Vergleich gegen
-   * die Datenbank mehr — das hätte die signierte Cookie-Prüfung umgangen.
-   */
   async authenticate(request: Request): Promise<AuthContext | null> {
     const sessionContext = await this.authenticateSession(request.headers);
     if (sessionContext) return sessionContext;
-
     const header = request.header('authorization');
     if (!header?.startsWith('Bearer ')) return null;
-    return this.authenticateApiToken(header.slice(7).trim());
+    // Do not normalize a malformed credential into a valid one.
+    return this.authenticateApiToken(header.slice(7));
   }
-
-  /** Attaches the mounted Better Auth handler (wired in app.module.ts). */
   attachAuth(auth: Auth): void {
     this.auth = auth;
   }
-
   private async authenticateSession(
     headers: Request['headers'],
   ): Promise<AuthContext | null> {
     try {
       const result = await this.auth?.api.getSession({
         headers: toPlainHeaders(headers),
+        query: { disableCookieCache: true },
       });
-      if (result?.user?.id) {
-        return this.identity(result.user.email.toLowerCase(), 'session');
-      }
-    } catch (error) {
-      this.logger.debug(`session lookup failed: ${stringifyError(error)}`);
+      if (result?.user?.id)
+        return this.identity(
+          result.user.id,
+          'session',
+          result.session?.createdAt,
+        );
+    } catch {
+      // Verifier/adapter errors can contain raw cookies, SQL values or secrets.
+      this.logger.debug('session_verification_failed');
     }
     return null;
   }
-
-  /**
-   * Bindet eine verifizierte E-Mail an Mandant + Rolle (P0-01):
-   * - deaktivierte Benutzer: abgewiesen (null),
-   * - Rolle `owner` per OWNER_EMAILS-ENV oder user.role,
-   * - Mandant aus user.tenant_id, sonst Default-Mandant.
-   */
   private async identity(
-    email: string,
+    userId: string,
     via: 'session' | 'token',
+    issuedAt?: Date,
   ): Promise<AuthContext | null> {
     const rows = await this.database.db
       .select()
       .from(user)
-      .where(sql`lower(${user.email}) = ${email.toLowerCase()}`);
+      .where(eq(user.id, userId));
     const row = rows[0];
-    if (row?.disabled) return null;
-    const tenantId = row?.tenantId ?? (await this.defaultTenant());
-    const role: TenantRole =
-      this.ownerEmails.has(email.toLowerCase()) || row?.role === 'owner'
-        ? 'owner'
-        : 'member';
-    return { email, via, tenantId, role };
+    if (
+      !row ||
+      row.id !== userId ||
+      row.disabled ||
+      !row.tenantId ||
+      !row.email?.trim() ||
+      !['member', 'owner'].includes(row.role)
+    )
+      return null;
+    const invalidBefore = row.credentialsInvalidBefore
+      ? new Date(row.credentialsInvalidBefore).getTime()
+      : 0;
+    if (
+      via === 'session' &&
+      invalidBefore > 0 &&
+      (!issuedAt || new Date(issuedAt).getTime() <= invalidBefore)
+    )
+      return null;
+    return {
+      userId: row.id,
+      email: row.email,
+      via,
+      tenantId: row.tenantId,
+      role: row.role as 'member' | 'owner',
+    };
   }
-
-  /** Default-Mandant (Migration 0003; defensiv angelegt, falls leer). */
-  async defaultTenant(): Promise<string> {
-    return this.database.defaultTenantId();
-  }
-
   private async authenticateApiToken(
     token: string,
   ): Promise<AuthContext | null> {
@@ -143,90 +138,120 @@ export class AuthService {
       .select()
       .from(apiTokens)
       .where(eq(apiTokens.tokenHash, hashToken(token)));
-    const row = rows[0];
-    if (!row) return null;
-
-    const now = Date.now();
-    const previous = this.lastUsedCache.get(row.id);
-    const lastUsedMs =
-      row.lastUsedAt === null ? null : new Date(row.lastUsedAt).getTime();
+    const row = rows[0] as
+      | (typeof apiTokens.$inferSelect & {
+          ownerUserId: string;
+          scopes: TokenScope[];
+          expiresAt: Date;
+          revokedAt: Date | null;
+        })
+      | undefined;
     if (
-      previous === undefined ||
-      now - previous >= LAST_USED_THROTTLE_MS ||
-      (lastUsedMs !== null && now - lastUsedMs >= LAST_USED_THROTTLE_MS)
+      !row?.ownerUserId ||
+      row.revokedAt ||
+      !row.expiresAt ||
+      !(new Date(row.expiresAt).getTime() > Date.now()) ||
+      !validScopes(row.scopes)
+    )
+      return null;
+    const identity = await this.identity(row.ownerUserId, 'token');
+    if (!identity || identity.tenantId !== row.tenantId) return null;
+    // No unbounded in-memory identity cache and no success updates for rejected credentials.
+    if (
+      !row.lastUsedAt ||
+      Date.now() - new Date(row.lastUsedAt).getTime() >= 60_000
     ) {
-      this.lastUsedCache.set(row.id, now);
       await this.database.db
         .update(apiTokens)
-        .set({ lastUsedAt: new Date(now) })
+        .set({ lastUsedAt: new Date() })
         .where(eq(apiTokens.id, row.id));
     }
-    return this.identity(row.ownerEmail, 'token');
+    return { ...identity, tokenId: row.id, scopes: row.scopes };
   }
-
   async createToken(
-    ownerEmail: string,
+    auth: AuthContext,
     name: string,
-    tenantId: string,
+    scopes: TokenScope[] = ['read'],
+    expiresInDays = 30,
   ): Promise<CreatedToken> {
+    if (auth.via !== 'session' || !auth.userId)
+      throw new ForbiddenException({ error: 'session_required' });
+    if (
+      typeof name !== 'string' ||
+      !name.trim() ||
+      name.length > 100 ||
+      !validScopes(scopes) ||
+      !Number.isInteger(expiresInDays) ||
+      expiresInDays < 1 ||
+      expiresInDays > 90
+    )
+      throw new BadRequestException({ error: 'invalid_token_options' });
+    const current = await this.identity(auth.userId, 'token');
+    if (!current || current.tenantId !== auth.tenantId)
+      throw new UnauthorizedException('unauthorized');
+    if (scopes.includes('admin') && current.role !== 'owner')
+      throw new ForbiddenException({ error: 'owner_only' });
     const token = `va_${randomBytes(24).toString('hex')}`;
     const id = randomUUID();
     const prefix = token.slice(0, 12);
-    await this.database.db.insert(apiTokens).values({
-      id,
-      tenantId,
-      ownerEmail,
-      name,
-      tokenHash: hashToken(token),
-      prefix,
-    });
-    return { id, token, prefix };
+    const expiresAt = new Date(
+      Date.now() + expiresInDays * 86_400_000,
+    ).toISOString();
+    await this.withAuth(current, () =>
+      this.database.transaction(async (tx) => {
+        const locked = await tx.execute(
+          sql`select id, email, role from "user" where id = ${current.userId} and tenant_id = ${current.tenantId} and disabled = false for update`,
+        );
+        const bound = locked.rows[0] as
+          { id: string; email: string; role: string } | undefined;
+        if (!bound || !['owner', 'member'].includes(bound.role))
+          throw new UnauthorizedException('unauthorized');
+        if (scopes.includes('admin') && bound.role !== 'owner')
+          throw new ForbiddenException({ error: 'owner_only' });
+        await tx.execute(sql`insert into api_tokens (id, tenant_id, owner_user_id, owner_email, name, token_hash, prefix, scopes, expires_at, revoked_at)
+        values (${id}, ${current.tenantId}, ${bound.id}, ${bound.email}, ${name.trim()}, ${hashToken(token)}, ${prefix}, ARRAY(SELECT jsonb_array_elements_text(${JSON.stringify(scopes)}::jsonb)), ${expiresAt}, null)`);
+        await writeAudit(tx, {
+          actor: bound.email,
+          action: 'token.create',
+          entity: 'api_token',
+          entityId: id,
+          after: { name: name.trim(), scopes, expiresAt },
+        });
+      }),
+    );
+    return { id, token, prefix, scopes, expiresAt };
   }
-
-  /**
-   * Token-Metadaten (P1-15): Owner sieht alle (mit Inhaber), Mitglieder
-   * nur eigene. Hashes verlassen den Server nie.
-   */
   async listTokens(auth: AuthContext): Promise<TokenMeta[]> {
-    const base = this.database.db
-      .select({
-        id: apiTokens.id,
-        name: apiTokens.name,
-        prefix: apiTokens.prefix,
-        createdAt: apiTokens.createdAt,
-        lastUsedAt: apiTokens.lastUsedAt,
-        ownerEmail: apiTokens.ownerEmail,
-      })
-      .from(apiTokens);
-    if (auth.role === 'owner') return base;
-    return base.where(eq(apiTokens.ownerEmail, auth.email));
-  }
-
-  /**
-   * Widerruf (P1-15): Owner darf jedes Token des eigenen Mandanten
-   * widerrufen, Mitglieder nur eigene. Fremde IDs melden not_found
-   * statt Zugriff zu verraten. Returns false when nothing revoked.
-   */
-  async revokeToken(id: string, auth: AuthContext): Promise<boolean> {
-    const scope =
-      auth.role === 'owner'
-        ? and(eq(apiTokens.id, id), eq(apiTokens.tenantId, auth.tenantId))
-        : and(
-            eq(apiTokens.id, id),
-            eq(apiTokens.ownerEmail, auth.email),
-            eq(apiTokens.tenantId, auth.tenantId),
-          );
+    if (!auth.userId) throw new UnauthorizedException('unauthorized');
+    const owner =
+      auth.role === 'owner' &&
+      (auth.via === 'session' || auth.scopes?.includes('admin'));
     const rows = await this.database.db
-      .select({ id: apiTokens.id })
-      .from(apiTokens)
-      .where(scope);
-    if (!rows[0]) return false;
-    await this.database.db.delete(apiTokens).where(eq(apiTokens.id, id));
-    this.lastUsedCache.delete(id);
-    return true;
+      .execute(sql`select id, name, prefix, created_at as "createdAt", last_used_at as "lastUsedAt", owner_email as "ownerEmail", scopes, expires_at as "expiresAt", revoked_at as "revokedAt"
+      from api_tokens where tenant_id = ${auth.tenantId} and (${owner} or owner_user_id = ${auth.userId}) order by created_at desc`);
+    return rows.rows as unknown as TokenMeta[];
   }
-
-  /** Führt `fn` im Kontext dieser Identität aus (Tests, interne Aufrufe). */
+  async revokeToken(id: string, auth: AuthContext): Promise<boolean> {
+    if (!auth.userId) throw new UnauthorizedException('unauthorized');
+    const owner =
+      auth.role === 'owner' &&
+      (auth.via === 'session' || auth.scopes?.includes('admin'));
+    return this.withAuth(auth, () =>
+      this.database.transaction(async (tx) => {
+        const rows = await tx.execute(
+          sql`update api_tokens set revoked_at = now() where id = ${id} and tenant_id = ${auth.tenantId} and (${owner} or owner_user_id = ${auth.userId}) and revoked_at is null returning id`,
+        );
+        if (!rows.rows[0]) return false;
+        await writeAudit(tx, {
+          actor: auth.email,
+          action: 'token.revoke',
+          entity: 'api_token',
+          entityId: id,
+        });
+        return true;
+      }),
+    );
+  }
   withAuth<T>(auth: AuthContext, fn: () => T): T {
     return runWithTenant(
       { tenantId: auth.tenantId, email: auth.email, role: auth.role },
@@ -234,12 +259,10 @@ export class AuthService {
     );
   }
 }
-
 export function hashToken(token: string): string {
   return createHash('sha256').update(token).digest('hex');
 }
-
-/** Parses a Cookie header into name→value pairs; throws on malformed input. */
+/** Cookie parsing is not authentication. Only Better Auth verifies sessions. */
 export function parseCookieHeader(header?: string): Record<string, string> {
   const cookies: Record<string, string> = {};
   for (const part of header?.split(';') ?? []) {
@@ -248,17 +271,10 @@ export function parseCookieHeader(header?: string): Record<string, string> {
       if (part.trim() !== '') throw new UnauthorizedException('unauthorized');
       continue;
     }
-    const name = part.slice(0, separator).trim();
-    const value = part.slice(separator + 1).trim();
-    cookies[name] = value;
+    cookies[part.slice(0, separator).trim()] = part.slice(separator + 1).trim();
   }
   return cookies;
 }
-
-/**
- * Converts Express `IncomingHttpHeaders` (string | string[] | undefined)
- * into the plain record shape accepted by Better Auth's `HeadersInit`.
- */
 function toPlainHeaders(headers: Request['headers']): Record<string, string> {
   const plain: Record<string, string> = {};
   for (const [name, value] of Object.entries(headers)) {
@@ -266,9 +282,4 @@ function toPlainHeaders(headers: Request['headers']): Record<string, string> {
     else if (typeof value === 'string') plain[name] = value;
   }
   return plain;
-}
-
-function stringifyError(error: unknown): string {
-  if (error instanceof Error) return error.message;
-  return String(error);
 }

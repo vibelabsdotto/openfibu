@@ -1,4 +1,13 @@
-import { index, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import {
+  check,
+  foreignKey,
+  index,
+  pgTable,
+  text,
+  timestamp,
+  uuid,
+} from 'drizzle-orm/pg-core';
+import { sql } from 'drizzle-orm';
 import { account, session, user, verification } from './schema-auth';
 
 // ---------------------------------------------------------------------------
@@ -13,10 +22,18 @@ export * from './schema-auth';
 export * from '../db/ledger';
 export * from '../db/assets_time';
 export * from '../db/sales';
+export * from '../db/filings';
+export * from '../db/booking-evidence';
+export * from '../closings/schema';
+
+import { filingSchema } from '../db/filings';
+import { bookingEvidenceSchema } from '../db/booking-evidence';
+import { closingSchema } from '../closings/schema';
 
 import {
   assetCategories,
   assetDepreciations,
+  assetDisposals,
   assets,
   taxKeys,
   trips,
@@ -28,8 +45,10 @@ import {
   contactAddresses,
   contacts,
   contactTypeLinks,
+  invoiceCorrections,
   invoiceItems,
   invoicePayments,
+  invoiceRefunds,
   invoices,
   personDetails,
   personRoles,
@@ -37,14 +56,19 @@ import {
 } from '../db/sales';
 
 // Personal access tokens for CLI/agents (CONTRACT §2 `api_tokens` +
-// §1 token format `va_<48 hex>`). Tenant-scoped; owner sowie Rolle stehen
-// auf der zugehörigen `user`-Zeile (owner_email → user.email).
+// §1 token format `va_<48 hex>`). Owner identity is the composite
+// (tenant_id, owner_user_id) FK. owner_email is only a display snapshot.
 export const apiTokens = pgTable(
   'api_tokens',
   {
     id: uuid('id').primaryKey(),
     tenantId: uuid('tenant_id').notNull(),
     ownerEmail: text('owner_email').notNull(),
+    // NULL is retained only for irrevocably revoked legacy orphan records.
+    ownerUserId: text('owner_user_id'),
+    scopes: text('scopes').array().notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
     name: text('name').notNull(),
     tokenHash: text('token_hash').notNull().unique(),
     prefix: text('prefix').notNull(),
@@ -53,7 +77,24 @@ export const apiTokens = pgTable(
       .defaultNow(),
     lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
   },
-  (table) => [index('api_tokens_owner_email_idx').on(table.ownerEmail)],
+  (table) => [
+    index('api_tokens_owner_email_idx').on(table.ownerEmail),
+    index('api_tokens_owner_tenant_idx').on(table.tenantId, table.ownerUserId),
+    foreignKey({
+      name: 'api_tokens_owner_tenant_fk',
+      columns: [table.tenantId, table.ownerUserId],
+      foreignColumns: [user.tenantId, user.id],
+    }).onDelete('cascade'),
+    check(
+      'api_tokens_bound_or_revoked',
+      sql`${table.ownerUserId} is not null or ${table.revokedAt} is not null`,
+    ),
+    check(
+      'api_tokens_scopes_valid',
+      sql`cardinality(${table.scopes}) between 1 and 3 and ${table.scopes} <@ ARRAY['read','write','admin']::text[] and array_position(${table.scopes}, NULL) is null`,
+    ),
+    check('api_tokens_expiry_finite', sql`isfinite(${table.expiresAt})`),
+  ],
 );
 
 /** Mandanten (P0-01-Rest). Operativ ein Mandant; Modell trägt mehrere. */
@@ -74,9 +115,13 @@ export const databaseSchema = {
   apiTokens,
   tenants,
   ...ledgerSchema,
+  ...filingSchema,
+  ...bookingEvidenceSchema,
+  ...closingSchema,
   assetCategories,
   assets,
   assetDepreciations,
+  assetDisposals,
   workTimes,
   trips,
   taxKeys,
@@ -89,7 +134,9 @@ export const databaseSchema = {
   invoices,
   invoiceItems,
   invoicePayments,
+  invoiceRefunds,
   reminders,
+  invoiceCorrections,
 };
 
 export type ApiTokenRow = typeof apiTokens.$inferSelect;

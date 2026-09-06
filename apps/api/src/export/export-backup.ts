@@ -29,6 +29,12 @@ export const EXCLUDED_TABLES: ReadonlySet<string> = new Set([
   '__drizzle_migrations',
 ]);
 
+/** These two reference catalogs are global by schema, never by row fallback. */
+export const GLOBAL_CATALOG_TABLES: ReadonlySet<string> = new Set([
+  'asset_categories',
+  'tax_keys',
+]);
+
 /**
  * Feste FK-Abhängigkeiten (Kind → Eltern) für den Fall, dass der
  * information_schema-Graph Lücken hat (FKs ohne Constraint-Namen aus
@@ -52,24 +58,33 @@ export const BACKUP_TABLE_ORDER: readonly string[] = [
   'person_roles',
   'bookings',
   'booking_documents',
+  'booking_evidence',
+  'booking_capture_policies',
   'accounting_periods',
   'audit_events',
   'assets',
   'asset_depreciations',
+  'asset_disposals',
   'work_times',
   'trips',
   'invoices',
   'invoice_items',
   'invoice_payments',
+  'invoice_corrections',
+  'invoice_refunds',
+  'closing_records',
+  'closing_sources',
+  'closing_documents',
+  'closing_events',
+  'filing_records',
+  'filing_sources',
+  'filing_events',
   'reminders',
-  'quotes',
-  'quote_items',
 ];
 
 /**
- * FK-topologische Sortierung (Kahn). Zyklen werden deterministisch nach
- * Alphabet aufgelöst (Postgres-FKs sind in Praxis nicht zyklisch; der
- * Fallback hält den Dump dennoch total geordnet).
+ * FK-topologische Sortierung (Kahn). Inter-table cycles fail closed;
+ * self-FKs are handled by one multi-row INSERT per table.
  */
 export function topoSortTables(
   tables: readonly string[],
@@ -107,12 +122,10 @@ export function topoSortTables(
       }
     }
   }
-  // Zyklus-Reste: alphabetisch anhängen (jede verbleibende Tabelle genau
-  // einmal; FK-Verletzung unmöglich, weil Dump-INSERTs der Restmenge
-  // untereinander keine Topo-Garantie mehr brauchen können — Reste sind
-  // zyklisch, eine "richtige" Reihenfolge existiert ohnehin nicht).
   const rest = tables.filter((t) => !out.includes(t)).sort();
-  return [...out, ...rest];
+  if (rest.length)
+    throw new Error(`Unsupported inter-table FK cycle: ${rest.join(', ')}`);
+  return out;
 }
 
 /** SQL-Literal aus JS-Wert (P0-09): NULL / Zahl / gequoteter Text. */
@@ -121,13 +134,19 @@ function sqlLiteral(v: unknown): string {
   if (typeof v === 'number' || typeof v === 'bigint') return String(v);
   if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE';
   if (v instanceof Date) return `'${v.toISOString()}'`;
-  const s = String(v).replace(/'/g, "''");
-  return `'${s}'`;
+  if (Buffer.isBuffer(v)) return `decode('${v.toString('hex')}', 'hex')`;
+  if (typeof v === 'object') return quoteSqlText(JSON.stringify(v));
+  return quoteSqlText(v);
+}
+
+/** Preserve JS string coercion before escaping SQL text literals. */
+function quoteSqlText(value: unknown): string {
+  return `'${String(value).replace(/'/g, "''")}'`;
 }
 
 /**
- * Zeilen → mehrzeiliges INSERT-Statement (eine INSERT-Zeile je Datensatz,
- * identische Spaltenreihenfolge aus der ersten Zeile). Leere Eingabe → ''.
+ * One statement per table makes immediate PostgreSQL self-FKs work even
+ * for mutually-referencing rows. Identifiers and JSON are escaped separately.
  */
 export function buildInsertStatement(
   table: string,
@@ -135,17 +154,17 @@ export function buildInsertStatement(
 ): string {
   if (rows.length === 0) return '';
   const cols = Object.keys(rows[0]);
-  const colList = cols.join(', ');
-  return rows
-    .map((r) => {
-      const values = cols.map((c) => sqlLiteral(r[c])).join(', ');
-      return `INSERT INTO ${table} (${colList}) VALUES (${values});`;
-    })
-    .join('\n');
+  const identifier = (name: string) => `"${name.replace(/"/g, '""')}"`;
+  const colList = cols.map(identifier).join(', ');
+  const values = rows.map(
+    (row) => `(${cols.map((column) => sqlLiteral(row[column])).join(', ')})`,
+  );
+  return `INSERT INTO ${identifier(table)} (${colList}) VALUES ${values.join(',\n')};`;
 }
 
 export interface BackupFilePart {
   document_id: string;
+  backup_path: string;
   number: string;
   filename: string;
   bytes: number;

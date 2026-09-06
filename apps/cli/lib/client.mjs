@@ -3,6 +3,8 @@
  * Zero dependencies — global fetch + AbortSignal.timeout (Node >= 22).
  */
 import fs from "node:fs";
+import { createHash } from "node:crypto";
+import { writePrivate } from "./files.mjs";
 import { getApiKey, resolveInstance } from "./config.mjs";
 
 export class UsageError extends Error {}
@@ -33,7 +35,15 @@ export function assertInstance(flag) {
         "  vibe-accounting <cmd> --instance <url>       (per invocation)"
     );
   }
-  return url;
+  return validateInstance(url);
+}
+
+export function validateInstance(value) {
+  let url;
+  try { url = new URL(value); } catch { throw new UsageError("Instanz muss eine gültige HTTP(S)-URL sein"); }
+  if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash) throw new UsageError("Instanz-URL darf keine Zugangsdaten, Query oder Fragmente enthalten und muss HTTP(S) verwenden");
+  if (url.protocol === "http:" && !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)) throw new UsageError("HTTPS ist erforderlich. HTTP ist nur für lokale Loopback-Instanzen erlaubt");
+  return value;
 }
 
 /** Resolve the instance + stored key. Throws UsageError when missing. */
@@ -87,6 +97,7 @@ export async function request(instance, { method = "GET", path = "/", query, bod
     try {
       data = JSON.parse(text);
     } catch {
+      if (res.ok) throw new ApiError("API lieferte keine gültige JSON-Antwort", res.status, { error: "invalid_response" });
       data = text.slice(0, 500);
     }
   }
@@ -96,7 +107,7 @@ export async function request(instance, { method = "GET", path = "/", query, bod
       data && typeof data === "object" && data.valid_fields ? ` (valid: ${(data.valid_fields ?? []).join(", ")})` : "";
     throw new ApiError(`${detail}${extra}`, res.status, data);
   }
-  return data ?? { ok: true };
+  return text ? data : { ok: true };
 }
 
 /**
@@ -148,6 +159,7 @@ export async function upload(instance, { path = "/", query, token, fields = {}, 
     try {
       data = JSON.parse(text);
     } catch {
+      if (res.ok) throw new ApiError("API lieferte keine gültige JSON-Antwort", res.status, { error: "invalid_response" });
       data = text.slice(0, 500);
     }
   }
@@ -155,7 +167,7 @@ export async function upload(instance, { path = "/", query, token, fields = {}, 
     const detail = data && typeof data === "object" && data.error ? data.error : typeof data === "string" ? data : `HTTP ${res.status}`;
     throw new ApiError(`${detail}`, res.status, data);
   }
-  return data ?? { ok: true };
+  return text ? data : { ok: true };
 }
 
 /**
@@ -163,7 +175,7 @@ export async function upload(instance, { path = "/", query, token, fields = {}, 
  * straight to a file.
  * @throws ApiError / UsageError
  */
-export async function download(instance, { path = "/", query, token, out, timeoutMs = 60_000 } = {}) {
+export async function download(instance, { path = "/", query, token, out, timeoutMs = 60_000, verifySha256 = false } = {}) {
   if (!out) throw new UsageError("Download needs --out <file>");
   const base = instance.replace(/\/+$/, "");
   let target = `${base}${path}`;
@@ -195,20 +207,19 @@ export async function download(instance, { path = "/", query, token, out, timeou
       try {
         data = JSON.parse(text);
       } catch {
-        data = text.slice(0, 500);
+        if (res.ok) throw new ApiError("API lieferte keine gültige JSON-Antwort", res.status, { error: "invalid_response" });
+      data = text.slice(0, 500);
       }
     }
     const detail = data && typeof data === "object" && data.error ? data.error : typeof data === "string" ? data : `HTTP ${res.status}`;
     throw new ApiError(`${detail}`, res.status, data);
   }
   const buf = Buffer.from(await res.arrayBuffer());
-  // P2-08: Exporte (DATEV, DB-Dump) enthalten Buchhaltungsdaten — restriktiv.
-  fs.writeFileSync(out, buf, { mode: 0o600 });
-  try {
-    fs.chmodSync(out, 0o600);
-  } catch {
-    /* best effort on odd filesystems */
+  if (verifySha256) {
+    const expected = res.headers.get('x-content-sha256');
+    if (!expected || !/^[a-f0-9]{64}$/.test(expected) || createHash('sha256').update(buf).digest('hex') !== expected) throw new ApiError('Original-Prüfsumme fehlt oder stimmt nicht mit den empfangenen Bytes überein', res.status, { error: 'original_integrity_error' });
   }
+  writePrivate(out, buf);
   return { ok: true, out, bytes: buf.length };
 }
 
@@ -216,6 +227,7 @@ export async function download(instance, { path = "/", query, token, out, timeou
 export async function health(url) {
   try {
     const data = await request(url, { path: "/health", timeoutMs: 10_000 });
+    if (data?.ok !== true || data?.db !== true) return { ok: false, status: 200, body: { error: "unhealthy" } };
     return { ok: true, status: 200, body: data };
   } catch (err) {
     if (err instanceof ApiError) return { ok: false, status: err.status, body: err.body ?? err.message };

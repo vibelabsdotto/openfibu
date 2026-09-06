@@ -25,6 +25,31 @@ export class MoneyParseError extends Error {
   }
 }
 
+function minorInteger(value: number | bigint): bigint {
+  if (typeof value === 'bigint') return value;
+  if (!Number.isSafeInteger(value)) throw new MoneyParseError();
+  return BigInt(value);
+}
+
+function safeNumber(value: bigint): number {
+  const result = Number(value);
+  if (!Number.isSafeInteger(result)) throw new MoneyParseError();
+  return result;
+}
+
+function assertDecimalPlaces(dp: number): void {
+  if (!Number.isInteger(dp) || dp < 0 || dp > 20) {
+    throw new MoneyParseError();
+  }
+}
+
+function taxRateHundredths(rate: number): bigint {
+  if (!Number.isFinite(rate) || rate < 0 || rate > 100) {
+    throw new MoneyParseError();
+  }
+  return BigInt(Math.round(rate * 100));
+}
+
 function divHalfUp(a: bigint, b: bigint): bigint {
   // Ganzzahldivision, kaufmaennisch (half away from zero).
   if (b === 0n) throw new MoneyParseError();
@@ -47,10 +72,14 @@ interface ParsedDecimal {
 }
 
 function parseDecimalString(s: string): ParsedDecimal {
+  if (s.length > 128) throw new MoneyParseError();
   let t = s.trim();
   if (t === '') throw new MoneyParseError();
   if (t.includes(',') && t.includes('.')) {
-    // Deutsches Format: '.' = Tausender, ',' = Dezimal.
+    // Validate German grouping before normalization; never reinterpret malformed input.
+    if (!/^[+-]?\d{1,3}(?:\.\d{3})+,\d+$/.test(t)) {
+      throw new MoneyParseError();
+    }
     t = t.replace(/\./g, '').replace(',', '.');
   } else if (t.includes(',')) {
     t = t.replace(',', '.');
@@ -95,7 +124,7 @@ export function fromMinor(minor: number | bigint): number {
 
 /** Minor Units -> Euro-String mit 2 Dezimalen (Response-Form). */
 export function toEur(minor: number | bigint): string {
-  const m = BigInt(Math.trunc(Number(minor)));
+  const m = minorInteger(minor);
   const neg = m < 0n;
   const abs = neg ? -m : m;
   let cents = abs / 100n;
@@ -107,12 +136,12 @@ export function toEur(minor: number | bigint): string {
 
 /** Maschinenformat mit '.' als Dezimaltrenner ('1234.56', fuer XML/CSV). */
 export function formatPlain(minor: number | bigint, dp = 2): string {
-  return toFixedHalfUp(BigInt(Math.trunc(Number(minor))), dp, '.');
+  return toFixedHalfUp(minorInteger(minor), dp);
 }
 
 /** Deutsches Anzeigeformat mit Tausenderpunkt und Dezimalkomma ('1.234,56'). */
 export function formatDe(minor: number | bigint, dp = 2): string {
-  const plain = toFixedHalfUp(BigInt(Math.trunc(Number(minor))), dp, '.');
+  const plain = toFixedHalfUp(minorInteger(minor), dp);
   const neg = plain.startsWith('-');
   const body = neg ? plain.slice(1) : plain;
   const [intPart, fracPart = ''] = body.split('.');
@@ -128,8 +157,8 @@ export function formatDe(minor: number | bigint, dp = 2): string {
   return `${neg ? '-' : ''}${grouped},${fracPart}`;
 }
 
-function toFixedHalfUp(m: bigint, dp: number, _sep: string): string {
-  if (dp < 0) throw new MoneyParseError();
+function toFixedHalfUp(m: bigint, dp: number): string {
+  assertDecimalPlaces(dp);
   const scaleDiff = SCALE - dp;
   let rounded: bigint;
   if (scaleDiff <= 0) {
@@ -155,7 +184,7 @@ export function multiply(minor: number, factor: string | number): number {
   }
   const { intPart, fracNum, fracDen, sign } = parseDecimalString(f);
   const num = (intPart * fracDen + fracNum) * (sign === -1 ? -1n : 1n);
-  const result = divHalfUp(BigInt(Math.trunc(minor)) * num, fracDen);
+  const result = divHalfUp(minorInteger(minor) * num, fracDen);
   const asNumber = Number(result);
   if (!Number.isSafeInteger(asNumber)) throw new MoneyParseError();
   return asNumber;
@@ -163,15 +192,17 @@ export function multiply(minor: number, factor: string | number): number {
 
 /** Minor-Wert kaufmaennisch auf dp Nachkommastellen runden (bleibt Minor Units). */
 export function roundMinor(minor: number, dp = 2): number {
-  if (dp >= SCALE) return Math.trunc(minor);
-  if (dp < 0) throw new MoneyParseError();
-  const step = BigInt(10 ** (SCALE - dp));
-  return Number(divHalfUp(BigInt(Math.trunc(minor)), step) * step);
+  assertDecimalPlaces(dp);
+  const value = minorInteger(minor);
+  if (dp >= SCALE) return safeNumber(value);
+  const step = 10n ** BigInt(SCALE - dp);
+  return safeNumber(divHalfUp(value, step) * step);
 }
 
 /** Prozent-Satz normalisieren: 0<r<1 (Bruch, z. B. tax_keys-Seed) -> Prozent. */
 export function rateToPct(rate: string | number | null | undefined): number {
-  const r = rate === null || rate === undefined || rate === '' ? 0 : Number(rate);
+  const r =
+    rate === null || rate === undefined || rate === '' ? 0 : Number(rate);
   if (!Number.isFinite(r)) return 0;
   if (r > 0 && r < 1) return r * 100;
   return r;
@@ -179,21 +210,23 @@ export function rateToPct(rate: string | number | null | undefined): number {
 
 /** Steuerbetrag aus Netto. rate in Prozent (19, 7). */
 export function taxFromNet(netMinor: number, ratePct: number): number {
-  const rateHundredths = BigInt(Math.round(ratePct * 100));
-  return Number(divHalfUp(BigInt(Math.trunc(netMinor)) * rateHundredths, 10000n));
+  const rateHundredths = taxRateHundredths(ratePct);
+  return safeNumber(divHalfUp(minorInteger(netMinor) * rateHundredths, 10000n));
 }
 
 /** Im Brutto enthaltener Steueranteil. rate in Prozent. */
 export function taxFromGross(grossMinor: number, ratePct: number): number {
-  const rateHundredths = BigInt(Math.round(ratePct * 100));
-  const g = BigInt(Math.trunc(grossMinor));
+  const rateHundredths = taxRateHundredths(ratePct);
+  const g = minorInteger(grossMinor);
   const net = divHalfUp(g * 10000n, 10000n + rateHundredths);
-  return Number(g - net);
+  return safeNumber(g - net);
 }
 
 /** Brutto = Netto + Steuer (auf Netto). */
 export function grossFromNet(netMinor: number, ratePct: number): number {
-  return Math.trunc(netMinor) + taxFromNet(netMinor, ratePct);
+  return safeNumber(
+    minorInteger(netMinor) + BigInt(taxFromNet(netMinor, ratePct)),
+  );
 }
 
 /** Response-Helfer: { amount, amount_eur } aus Minor Units. */
@@ -202,6 +235,6 @@ export function moneyPair(
   amountKey = 'amount',
   eurKey = 'amount_eur',
 ): Record<string, number | string> {
-  const m = typeof minor === 'bigint' ? Number(minor) : Math.trunc(minor);
+  const m = safeNumber(minorInteger(minor));
   return { [amountKey]: m, [eurKey]: toEur(m) };
 }

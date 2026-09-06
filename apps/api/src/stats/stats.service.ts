@@ -1,14 +1,16 @@
-import { Inject, Injectable, Optional } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { toEur } from '../money';
+import { tenantId } from '../common/tenant';
+import { BilanzService } from '../bilanz/bilanz.service';
 import { DatabaseService } from '../database/database.service';
-
 
 export interface StatsShape {
   bookings: number;
   openBookings: number;
   invoicesOpen: number;
   revenueYtd: number;
+  skipped_foreign: number;
   revenueYtd_eur: string;
 }
 
@@ -26,36 +28,42 @@ const num = (v: unknown): number => {
 export class StatsService {
   constructor(private readonly database: DatabaseService) {}
 
-  private get db(): any {
-    return (this.database as any)?.db ?? this.database;
+  private get db(): DatabaseService['db'] {
+    return this.database.db;
   }
 
   async stats(): Promise<StatsShape> {
-    const bookingsRes = await (this.db as any).execute(
-      sql`select count(*)::int as c from bookings`,
+    const tid = tenantId();
+    const bookingsRes = await this.db.execute(
+      sql`select count(*)::int as c from bookings where tenant_id = ${tid}`,
     );
-    const openRes = await (this.db as any).execute(
+    const openRes = await this.db.execute(
       sql`select count(*)::int as c from bookings b
-        where b.type = 'bank'
-        and not exists (select 1 from bookings k where k.parent_booking_id = b.id)`,
+        where b.tenant_id = ${tid} and b.type = 'bank'
+        and not exists (select 1 from bookings k where k.parent_booking_id = b.id and k.tenant_id = ${tid} and k.status in ('posted', 'reversed', 'legacy'))`,
     );
-    const invoicesRes = await (this.db as any).execute(
-      sql`select count(*)::int as c from invoices where status in ('sent', 'partial')`,
+    const invoicesRes = await this.db.execute(
+      sql`select count(*)::int as c from invoices where tenant_id = ${tid} and document_type = 'invoice' and status in ('final', 'sent', 'partial', 'overdue')`,
     );
-    const revenueRes = await (this.db as any).execute(
-      sql`select coalesce(sum(amount), 0)::bigint as s from bookings
-        where type = 'entry' and amount > 0
-        and booking_date >= date_trunc('year', current_date)::date`,
+    const dates = await this.db.execute<{ from_date: string; to_date: string }>(
+      sql`select to_char(date_trunc('year', current_date), 'YYYY-MM-DD') as from_date,
+        to_char(current_date, 'YYYY-MM-DD') as to_date`,
+    );
+    const { from_date, to_date } = dates.rows[0];
+    const income = await new BilanzService(this.database).incomeStatement(
+      from_date,
+      to_date,
     );
     const bookings = num(bookingsRes.rows[0]?.c);
     const openBookings = num(openRes.rows[0]?.c);
     const invoicesOpen = num(invoicesRes.rows[0]?.c);
-    const revenueYtd = num(revenueRes.rows[0]?.s);
+    const revenueYtd = income.erloese.total;
     return {
       bookings,
       openBookings,
       invoicesOpen,
       revenueYtd,
+      skipped_foreign: income.skipped_foreign,
       revenueYtd_eur: toEur(revenueYtd),
     };
   }

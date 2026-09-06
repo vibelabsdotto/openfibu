@@ -25,15 +25,17 @@ export function moneyMinor(minor: number | null | undefined): string {
  * Wirft bei ungültiger Eingabe.
  */
 export function toEurString(input: string | number): string {
-  if (typeof input === "number") {
-    if (!Number.isFinite(input)) throw new Error("Ungültiger Betrag");
-    return input.toFixed(2);
-  }
-  const t = input.trim().replace(/\s/g, "");
+  const raw = typeof input === "number" ? String(input) : input;
+  const t = raw.trim().replace(/\s/g, "");
   if (!t) throw new Error("Ungültiger Betrag");
+  // Preserve the API's four decimal places; never round a unit price to cents.
   const normalized = t.includes(",") ? t.replace(/\./g, "").replace(",", ".") : t;
-  if (!/^-?\d+(\.\d{1,4})?$/.test(normalized)) throw new Error(`Ungültiger Betrag: ${input}`);
-  return Number(normalized).toFixed(2);
+  if (!/^-?\d+(\.\d{1,4})?$/.test(normalized)) throw new Error("Ungültiger Betrag");
+  const negative = normalized.startsWith("-");
+  const [whole, fraction = ""] = normalized.replace(/^-/, "").split(".");
+  const minor = BigInt(whole) * BigInt(10000) + BigInt(fraction.padEnd(4, "0"));
+  if (minor > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error("Betrag ist zu groß");
+  return `${negative && minor !== BigInt(0) ? "-" : ""}${BigInt(whole)}.${fraction.padEnd(2, "0")}`;
 }
 
 /** ISO-Datum → "03.09.2026", leer → "—". */

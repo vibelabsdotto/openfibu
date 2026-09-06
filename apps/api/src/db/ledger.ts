@@ -6,10 +6,14 @@
  * diese Datei exportiert nur die Tabellen (keine DB-Connection, kein Modul).
  */
 import { randomUUID } from 'node:crypto';
+import { sql } from 'drizzle-orm';
+import { contacts } from './sales';
 import {
   bigint,
   boolean,
   date,
+  check,
+  foreignKey,
   index,
   integer,
   jsonb,
@@ -19,6 +23,7 @@ import {
   text,
   timestamp,
   unique,
+  uniqueIndex,
   uuid,
   type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
@@ -55,7 +60,9 @@ export const chartOfAccounts = pgTable(
     ...timestamps(),
   },
   (t) => [
-    unique('chart_of_accounts_framework_number_unique').on(
+    unique('chart_of_accounts_tenant_id_unique').on(t.tenantId, t.id),
+    unique('chart_of_accounts_tenant_framework_number_unique').on(
+      t.tenantId,
       t.framework,
       t.number,
     ),
@@ -76,15 +83,19 @@ export const bankAccounts = pgTable('bank_accounts', {
 });
 
 /** categories (Baum via parent_id self FK SET NULL). */
-export const categories = pgTable('categories', {
-  id: uuidPk(),
-  tenantId: uuid('tenant_id').notNull(),
-  name: text('name').notNull(),
-  parentId: uuid('parent_id').references((): AnyPgColumn => categories.id, {
-    onDelete: 'set null',
-  }),
-  kind: text('kind').notNull().default('business'),
-});
+export const categories = pgTable(
+  'categories',
+  {
+    id: uuidPk(),
+    tenantId: uuid('tenant_id').notNull(),
+    name: text('name').notNull(),
+    parentId: uuid('parent_id').references((): AnyPgColumn => categories.id, {
+      onDelete: 'set null',
+    }),
+    kind: text('kind').notNull().default('business'),
+  },
+  (t) => [unique('categories_tenant_id_unique').on(t.tenantId, t.id)],
+);
 
 /** articles. net_price BIGINT Minor Units (SCALE=4). */
 export const articles = pgTable('articles', {
@@ -113,33 +124,42 @@ export const numberRanges = pgTable(
     year: integer('year'),
   },
   (t) => [
-    unique('number_ranges_kind_year_letter_prefix_unique').on(
+    uniqueIndex('number_ranges_tenant_kind_year_letter_prefix_unique').on(
+      t.tenantId,
       t.kind,
-      t.year,
+      sql`COALESCE(${t.year}, 0)`,
       t.letter,
       t.prefix,
+    ),
+    check(
+      'number_ranges_values_check',
+      sql`${t.kind} IN ('invoice', 'quote', 'receipt') AND ${t.current} >= 0 AND (${t.year} IS NULL OR ${t.year} BETWEEN 1900 AND 9999)`,
     ),
   ],
 );
 
 /** documents (Belege). number aus Nummernkreis receipt, manuell uebersteuerbar. */
-export const documents = pgTable('documents', {
-  id: uuidPk(),
-  tenantId: uuid('tenant_id').notNull(),
-  number: text('number').notNull(),
-  date: date('date').notNull(),
-  filename: text('filename').notNull().default(''),
-  path: text('path').notNull().default(''),
-  info: text('info').notNull().default(''),
-  ...timestamps(),
-});
+export const documents = pgTable(
+  'documents',
+  {
+    id: uuidPk(),
+    tenantId: uuid('tenant_id').notNull(),
+    number: text('number').notNull(),
+    date: date('date').notNull(),
+    filename: text('filename').notNull().default(''),
+    path: text('path').notNull().default(''),
+    info: text('info').notNull().default(''),
+    ...timestamps(),
+  },
+  (t) => [unique('documents_tenant_id_unique').on(t.tenantId, t.id)],
+);
 
 /** bookings. type bank|entry. Splits via parent_booking_id (self CASCADE).
  * Phase 1a: `status` draft|posted|reversed|legacy. posted/reversed/legacy
- * sind unveränderbar (Service + CHECK); posted braucht zwei verschiedene
+ * sind unveränderbar (Service + DB-Trigger 0013); posted braucht zwei verschiedene
  * Konten und Betrag ≠ 0 (bookings_posted_invariant_check). `reversal_of` /
- * `reversed_by` verketten Storno und Ursprung. `parent_booking_id` bleibt
- * bewusst veränderbar (Zuordnung, kein Wert) — siehe BookingsService.
+ * `reversed_by` verketten Storno und Ursprung. Auch `parent_booking_id` ist
+ * nach Festschreibung unveränderbar. Trigger und FK-Deferral stehen in 0013.
  */
 export const bookings = pgTable(
   'bookings',
@@ -165,6 +185,11 @@ export const bookings = pgTable(
     taxCategory: text('tax_category').notNull().default('domestic-standard'),
     /** Buchungstechnische Rolle für UStVA-Abgrenzung. */
     postingKind: text('posting_kind').notNull().default('manual'),
+    // Composite, deferred source FKs are enforced by migrations 0014/0022.
+    invoiceId: uuid('invoice_id'),
+    invoicePaymentId: uuid('invoice_payment_id'),
+    invoiceCorrectionId: uuid('invoice_correction_id'),
+    invoiceRefundId: uuid('invoice_refund_id'),
     // FK auf contacts (3NF-Slice, fremde Datei): bewusst ohne .references(),
     // Integrator/DB-Constraint uebernimmt; Service loescht per SET-NULL-Semantik.
     contactId: uuid('contact_id'),
@@ -188,6 +213,55 @@ export const bookings = pgTable(
     index('bookings_booking_date_idx').on(t.bookingDate),
     index('bookings_coa_id_idx').on(t.coaId),
     index('bookings_parent_booking_id_idx').on(t.parentBookingId),
+    unique('bookings_tenant_id_unique').on(t.tenantId, t.id),
+    uniqueIndex('bookings_one_reversal_unique')
+      .on(t.tenantId, t.reversalOf)
+      .where(sql`${t.reversalOf} IS NOT NULL`),
+    check(
+      'bookings_status_check',
+      sql`${t.status} IN ('draft', 'posted', 'reversed', 'legacy')`,
+    ),
+    check(
+      'bookings_posted_invariant_check',
+      sql`${t.status} IN ('draft', 'legacy') OR (${t.coaId} IS NOT NULL AND ${t.counterCoaId} IS NOT NULL AND ${t.coaId} <> ${t.counterCoaId} AND ${t.amount} <> 0)`,
+    ),
+    foreignKey({
+      name: 'bookings_tenant_coa_fk',
+      columns: [t.tenantId, t.coaId],
+      foreignColumns: [chartOfAccounts.tenantId, chartOfAccounts.id],
+    }),
+    foreignKey({
+      name: 'bookings_tenant_counter_coa_fk',
+      columns: [t.tenantId, t.counterCoaId],
+      foreignColumns: [chartOfAccounts.tenantId, chartOfAccounts.id],
+    }),
+    foreignKey({
+      name: 'bookings_tenant_contact_fk',
+      columns: [t.tenantId, t.contactId],
+      foreignColumns: [contacts.tenantId, contacts.id],
+    }),
+    foreignKey({
+      name: 'bookings_tenant_category_fk',
+      columns: [t.tenantId, t.categoryId],
+      foreignColumns: [categories.tenantId, categories.id],
+    }),
+    foreignKey({
+      name: 'bookings_tenant_parent_fk',
+      columns: [t.tenantId, t.parentBookingId],
+      foreignColumns: [t.tenantId, t.id],
+    }),
+    // Deferral and all triggers are declared in migration 0013; Drizzle's FK
+    // builder cannot express DEFERRABLE INITIALLY DEFERRED.
+    foreignKey({
+      name: 'bookings_tenant_reversal_of_fk',
+      columns: [t.tenantId, t.reversalOf],
+      foreignColumns: [t.tenantId, t.id],
+    }),
+    foreignKey({
+      name: 'bookings_tenant_reversed_by_fk',
+      columns: [t.tenantId, t.reversedBy],
+      foreignColumns: [t.tenantId, t.id],
+    }),
   ],
 );
 
@@ -203,7 +277,19 @@ export const bookingDocuments = pgTable(
       .references(() => documents.id, { onDelete: 'cascade' }),
     tenantId: uuid('tenant_id').notNull(),
   },
-  (t) => [primaryKey({ columns: [t.bookingId, t.documentId] })],
+  (t) => [
+    primaryKey({ columns: [t.bookingId, t.documentId] }),
+    foreignKey({
+      name: 'booking_documents_tenant_booking_fk',
+      columns: [t.tenantId, t.bookingId],
+      foreignColumns: [bookings.tenantId, bookings.id],
+    }),
+    foreignKey({
+      name: 'booking_documents_tenant_document_fk',
+      columns: [t.tenantId, t.documentId],
+      foreignColumns: [documents.tenantId, documents.id],
+    }),
+  ],
 );
 
 /** accounting_periods. Gesperrte Monate (YYYY-MM) blockieren Buchen/Storno. */
@@ -220,7 +306,7 @@ export const accountingPeriods = pgTable(
   (t) => [primaryKey({ columns: [t.tenantId, t.period] })],
 );
 
-/** audit_events. Append-only Protokoll (kein Update/Delete-Pfad im Code). */
+/** audit_events. Append-only, including DB UPDATE/DELETE/TRUNCATE guards in 0013. */
 export const auditEvents = pgTable(
   'audit_events',
   {

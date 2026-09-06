@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { DatabaseService } from '../database/database.service';
 import { toEur } from '../money';
+import { tenantId } from '../common/tenant';
 import { OPEN_ITEM_STATUSES } from '../invoices/invoice-math';
 
 interface ExecResult {
@@ -9,6 +10,17 @@ interface ExecResult {
 }
 interface SalesDb {
   execute(query: unknown): Promise<ExecResult>;
+}
+
+interface OpenItemRow {
+  id: string;
+  number: string;
+  status: string;
+  issue_date: Date | string | null;
+  due_date: Date | string | null;
+  buyer_name: string | null;
+  gross_total: number | string;
+  paid_sum: number | string;
 }
 
 const num = (v: unknown): number => Number(v ?? 0);
@@ -38,16 +50,16 @@ export class OpenItemsService {
     const result = await db.execute(
       sql`select i.id, i.number, i.status, i.issue_date, i.due_date, i.gross_total,
         c.display_name as buyer_name,
-        coalesce((select sum(p.amount) from invoice_payments p where p.invoice_id = i.id), 0) as paid_sum
-        from invoices i left join contacts c on c.id = i.contact_id
-        where (i.document_type = 'invoice' or i.document_type is null)
+        coalesce((select sum(p.amount) from invoice_payments p where p.invoice_id = i.id and p.tenant_id = ${tenantId()}), 0) as paid_sum
+        from invoices i left join contacts c on c.id = i.contact_id and c.tenant_id = ${tenantId()}
+        where i.tenant_id = ${tenantId()} and (i.document_type = 'invoice' or i.document_type is null)
         and i.status in (${sql.join(
           OPEN_ITEM_STATUSES.map((s) => sql`${s}`),
           sql`, `,
         )})
         order by i.due_date asc nulls last`,
     );
-    return (result.rows as Record<string, unknown>[])
+    return (result.rows as OpenItemRow[])
       .map((r) => {
         const gross = num(r['gross_total']);
         const paid = num(r['paid_sum']);

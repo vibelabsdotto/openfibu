@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Body,
   Controller,
   Delete,
@@ -9,11 +10,15 @@ import {
   Post,
   Put,
   Query,
+  Res,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { Auth } from '../auth/auth.decorator';
 import type { AuthContext } from '../auth/auth.types';
 import { BookingsService } from './bookings.service';
 import {
+  BookingEvidenceDto,
+  BookingCapturePolicyDto,
   CreateBookingDto,
   CreateBookingEntryDto,
   LinkDocumentDto,
@@ -48,6 +53,53 @@ export class BookingsController {
       max,
       include_counter,
     });
+  }
+
+  @Get('controls')
+  controls(@Query('from') from?: string, @Query('to') to?: string) {
+    return this.bookings.controls(from, to);
+  }
+
+  @Get('capture-policy')
+  async capturePolicy(@Res() response: Response) {
+    // Nest otherwise turns null into an empty body; clients expect JSON null.
+    response.json(await this.bookings.capturePolicy());
+  }
+
+  @Post('capture-policy')
+  @HttpCode(201)
+  createCapturePolicy(
+    @Body() dto: BookingCapturePolicyDto,
+    @Auth() auth: AuthContext,
+  ) {
+    this.assertOwner(auth);
+    return this.bookings.createCapturePolicy(dto);
+  }
+
+  @Get(':id/evidence')
+  evidenceReviews(@Param('id') id: string) {
+    return this.bookings.evidenceReviews(id);
+  }
+
+  @Post(':id/evidence')
+  @HttpCode(201)
+  evidence(
+    @Param('id') id: string,
+    @Body() dto: BookingEvidenceDto,
+    @Auth() auth: AuthContext,
+  ) {
+    if (dto.kind !== 'original') this.assertOwner(auth);
+    return this.bookings.evidence(id, dto, auth.email);
+  }
+
+  private assertOwner(auth: AuthContext) {
+    if (auth.role !== 'owner')
+      throw new ForbiddenException({ error: 'owner_only' });
+    if (
+      auth.via === 'token' &&
+      (!auth.scopes?.includes('write') || !auth.scopes.includes('admin'))
+    )
+      throw new ForbiddenException({ error: 'insufficient_scope' });
   }
 
   /** Read-only Kontierungsvorschlag — VOR `:id`, damit kein Param. */

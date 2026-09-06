@@ -36,10 +36,10 @@ export interface NumberRangeRow {
   year: number | null;
 }
 
-const str = (v: unknown, fallback = ''): string =>
+const str = (v: string | null | undefined, fallback = ''): string =>
   v === null || v === undefined ? fallback : String(v);
 
-export const NUMBER_RANGE_KINDS = ['invoice', 'receipt'] as const;
+export const NUMBER_RANGE_KINDS = ['invoice', 'quote', 'receipt'] as const;
 
 /**
  * Format `YY[Buchstabe][Praefix]###` (CONTRACT §2, z. B. `26R001`):
@@ -100,9 +100,13 @@ export class NumberRangesService {
     return (result.rows as NumberRangeRow[]).map(mapRow);
   }
 
-  async get(id: string): Promise<NumberRangeShape> {
-    const result = await this.db.execute(
-      sql`select * from number_ranges where id = ${id} and tenant_id = ${tenantId()}`,
+  async get(
+    id: string,
+    exec: RawDb = this.db,
+    lock = false,
+  ): Promise<NumberRangeShape> {
+    const result = await exec.execute(
+      sql`select * from number_ranges where id = ${id} and tenant_id = ${tenantId()} ${lock ? sql`for update` : sql``}`,
     );
     const first = (result.rows as NumberRangeRow[])[0];
     if (!first) throw new NotFoundException({ error: 'not_found' });
@@ -110,9 +114,12 @@ export class NumberRangesService {
   }
 
   /** Peek: naechste Nummer fuer `kind`, ohne zu verbrauchen. */
-  async peek(kind: string): Promise<{ kind: string; next: string }> {
+  async peek(
+    kind: string,
+    year = new Date().getFullYear(),
+  ): Promise<{ kind: string; next: string }> {
     assertKind(kind);
-    const range = await this.findByKind(kind);
+    const range = await this.findByKind(kind, this.db, false, year);
     if (!range) throw new NotFoundException({ error: 'not_found' });
     return {
       kind,
@@ -128,13 +135,14 @@ export class NumberRangesService {
    * Row-Lock — die alte BEGIN/COMMIT-Folge über Pool-Calls war kein
    * Schutz. Peek (`GET next`) verbraucht weiterhin nichts.
    */
-  async nextNumber(kind: string): Promise<string> {
+  async nextNumber(
+    kind: string,
+    transaction?: RawDb,
+    year = new Date().getFullYear(),
+  ): Promise<string> {
     assertKind(kind);
-    return this.databaseService.transaction(async (tx) => {
-      const locked = await tx.execute(
-        sql`select * from number_ranges where kind = ${kind} and tenant_id = ${tenantId()} order by year desc nulls last limit 1 for update`,
-      );
-      const current = (locked.rows as NumberRangeRow[])[0];
+    const allocate = async (tx: RawDb): Promise<string> => {
+      const current = await this.findByKind(kind, tx, true, year);
       if (!current) {
         throw new NotFoundException({ error: 'not_found' });
       }
@@ -153,64 +161,92 @@ export class NumberRangesService {
         },
         seq,
       );
-    });
+    };
+    return transaction
+      ? allocate(transaction)
+      : this.databaseService.transaction(allocate);
   }
 
   async create(dto: CreateNumberRangeDto): Promise<NumberRangeShape> {
     assertKind(dto.kind);
     const id = randomUUID();
-    await this.db.execute(
-      sql`insert into number_ranges (id, tenant_id, kind, prefix, letter, current, year)
+    return this.databaseService.transaction(async (tx) => {
+      await tx.execute(
+        sql`insert into number_ranges (id, tenant_id, kind, prefix, letter, current, year)
         values (${id}, ${tenantId()}, ${dto.kind}, ${dto.prefix ?? ''}, ${dto.letter ?? ''},
-          ${dto.current ?? 0}, ${dto.year ?? null})`,
-    );
-    return this.get(id);
+          ${dto.current ?? 0}, ${dto.year ?? new Date().getFullYear()})`,
+      );
+      return this.get(id, tx);
+    });
   }
 
   async update(
     id: string,
     dto: UpdateNumberRangeDto,
   ): Promise<NumberRangeShape> {
-    const current = await this.get(id);
-    if (dto.current !== undefined && dto.current < current.current) {
-      // P1-07: kein Zurückdrehen verbrauchter Kreise (Lücken dokumentieren,
-      // nicht wiedervergeben).
-      throw new BadRequestException({ error: 'range_rewind' });
-    }
-    await this.db.execute(
-      sql`update number_ranges set prefix = ${dto.prefix ?? current.prefix},
+    return this.databaseService.transaction(async (tx) => {
+      const current = await this.get(id, tx, true);
+      if (dto.current !== undefined && dto.current < current.current) {
+        // P1-07: kein Zurückdrehen verbrauchter Kreise (Lücken dokumentieren,
+        // nicht wiedervergeben).
+        throw new BadRequestException({ error: 'range_rewind' });
+      }
+      await tx.execute(
+        sql`update number_ranges set prefix = ${dto.prefix ?? current.prefix},
         letter = ${dto.letter ?? current.letter},
         current = ${dto.current ?? current.current},
         year = ${dto.year === undefined ? current.year : dto.year}
         where id = ${id} and tenant_id = ${tenantId()}`,
-    );
-    return this.get(id);
+      );
+      return this.get(id, tx);
+    });
   }
 
   async remove(id: string): Promise<{ ok: true }> {
-    const current = await this.get(id);
-    // P1-07: geführte Kreise nicht löschen, solange Belege existieren.
-    if (current.kind === 'invoice') {
-      const used = await this.db.execute(sql`select 1 from invoices where tenant_id = ${tenantId()} limit 1`);
-      if (used.rows.length > 0) {
-        throw new BadRequestException({ error: 'range_in_use' });
+    return this.databaseService.transaction(async (tx) => {
+      const current = await this.get(id, tx, true);
+      // P1-07: geführte Kreise nicht löschen, solange Belege existieren.
+      if (current.kind === 'invoice' || current.kind === 'quote') {
+        const used = await tx.execute(
+          sql`select 1 from invoices where tenant_id = ${tenantId()} and document_type = ${current.kind} limit 1`,
+        );
+        if (used.rows.length > 0) {
+          throw new BadRequestException({ error: 'range_in_use' });
+        }
       }
-    }
-    if (current.kind === 'receipt') {
-      const used = await this.db.execute(sql`select 1 from documents where tenant_id = ${tenantId()} limit 1`);
-      if (used.rows.length > 0) {
-        throw new BadRequestException({ error: 'range_in_use' });
+      if (current.kind === 'receipt') {
+        const used = await tx.execute(
+          sql`select 1 from documents where tenant_id = ${tenantId()} limit 1`,
+        );
+        if (used.rows.length > 0) {
+          throw new BadRequestException({ error: 'range_in_use' });
+        }
       }
-    }
-    await this.db.execute(sql`delete from number_ranges where id = ${id} and tenant_id = ${tenantId()}`);
-    return { ok: true };
+      await tx.execute(
+        sql`delete from number_ranges where id = ${id} and tenant_id = ${tenantId()}`,
+      );
+      return { ok: true as const };
+    });
   }
 
-  private async findByKind(kind: string): Promise<NumberRangeShape | null> {
-    const result = await this.db.execute(
-      sql`select * from number_ranges where kind = ${kind} and tenant_id = ${tenantId()} order by year desc nulls last limit 1`,
-    );
-    const first = (result.rows as NumberRangeRow[])[0];
-    return first ? mapRow(first) : null;
+  private async findByKind(
+    kind: string,
+    exec: RawDb = this.db,
+    lock = false,
+    year = new Date().getFullYear(),
+  ): Promise<NumberRangeShape | null> {
+    if (!Number.isInteger(year) || year < 1900 || year > 9999) {
+      throw new BadRequestException({ error: 'bad_range_year' });
+    }
+    const result = await exec.execute(sql`select * from number_ranges
+      where kind = ${kind} and tenant_id = ${tenantId()}
+        and (year = ${year} or (year is null and ${year} = ${new Date().getFullYear()}))
+      order by year desc nulls last, id ${lock ? sql`for update` : sql``}`);
+    const rows = result.rows as NumberRangeRow[];
+    const exact = rows.filter((row) => Number(row.year) === year);
+    const eligible = exact.length ? exact : rows;
+    if (eligible.length > 1)
+      throw new BadRequestException({ error: 'ambiguous_number_range' });
+    return eligible[0] ? mapRow(eligible[0]) : null;
   }
 }

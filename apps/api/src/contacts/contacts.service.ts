@@ -7,6 +7,12 @@ import { sql, type SQL } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { DatabaseService } from '../database/database.service';
 import { tenantId } from '../common/tenant';
+import type { DbExecutor } from '../common/audit';
+import {
+  masterdataWrite,
+  masterdataHistory,
+  type HistoryQuery,
+} from '../common/masterdata-history';
 import type {
   CompanyDetailsDto,
   CreateContactDto,
@@ -84,7 +90,7 @@ interface AddressRow {
   country: string | null;
 }
 
-const str = (v: unknown, fallback = ''): string =>
+const str = (v: string | null | undefined, fallback = ''): string =>
   v === null || v === undefined ? fallback : String(v);
 const iso = (v: Date | string): string =>
   v instanceof Date ? v.toISOString() : String(v);
@@ -107,6 +113,10 @@ function assertTypes(types: string[] | undefined): void {
 @Injectable()
 export class ContactsService {
   constructor(private readonly databaseService: DatabaseService) {}
+
+  history(id: string, query: HistoryQuery = {}) {
+    return masterdataHistory(this.db, 'contacts', id, query);
+  }
 
   private get db(): SalesDb {
     return salesDb(this.databaseService);
@@ -151,120 +161,134 @@ export class ContactsService {
     return this.withEmbedded(rows);
   }
 
-  async get(id: string): Promise<ContactShape> {
-    const result = await this.db.execute(
+  async get(id: string, exec: DbExecutor = this.db): Promise<ContactShape> {
+    const result = await exec.execute(
       sql`select * from contacts where id = ${id} and tenant_id = ${tenantId()}`,
     );
     const rows = result.rows as ContactRow[];
     if (rows.length === 0) throw new NotFoundException({ error: 'not_found' });
-    const embedded = await this.withEmbedded(rows);
+    const embedded = await this.withEmbedded(rows, exec);
     const first = embedded[0];
     if (!first) throw new NotFoundException({ error: 'not_found' });
     return first;
   }
 
   async create(dto: CreateContactDto): Promise<ContactShape> {
-    const entityType = dto.entity_type ?? 'company';
-    if (!['company', 'person'].includes(entityType)) {
-      throw new BadRequestException({ error: 'bad_request' });
-    }
-    assertTypes(dto.types);
-    const id = randomUUID();
-    await this.db.execute(
-      sql`insert into contacts (id, tenant_id, entity_type, display_name, abbreviation, email, phone, website, notes)
+    return masterdataWrite(this.databaseService, async (exec) => {
+      const entityType = dto.entity_type ?? 'company';
+      if (!['company', 'person'].includes(entityType)) {
+        throw new BadRequestException({ error: 'bad_request' });
+      }
+      assertTypes(dto.types);
+      const id = randomUUID();
+      await exec.execute(
+        sql`insert into contacts (id, tenant_id, entity_type, display_name, abbreviation, email, phone, website, notes)
         values (${id}, ${tenantId()}, ${entityType}, ${dto.display_name}, ${dto.abbreviation ?? ''}, ${dto.email ?? ''}, ${dto.phone ?? ''}, ${dto.website ?? ''}, ${dto.notes ?? ''})`,
-    );
-    await this.replaceAddresses(id, dto.addresses);
-    await this.upsertDetails(
-      id,
-      entityType,
-      dto.company_details,
-      dto.person_details,
-    );
-    await this.replaceLinks(id, dto.types ?? []);
-    await this.replaceRoles(id, dto.roles ?? []);
-    return this.get(id);
-  }
-
-  async update(id: string, dto: UpdateContactDto): Promise<ContactShape> {
-    const current = await this.get(id);
-    const entityType = dto.entity_type ?? current.entity_type;
-    if (!['company', 'person'].includes(entityType)) {
-      throw new BadRequestException({ error: 'bad_request' });
-    }
-    assertTypes(dto.types);
-    await this.db.execute(
-      sql`update contacts set entity_type = ${entityType},
-        display_name = ${dto.display_name ?? current.display_name},
-        abbreviation = ${dto.abbreviation ?? current.abbreviation},
-        email = ${dto.email ?? current.email}, phone = ${dto.phone ?? current.phone},
-        website = ${dto.website ?? current.website}, notes = ${dto.notes ?? current.notes},
-        updated_at = now() where id = ${id} and tenant_id = ${tenantId()}`,
-    );
-    if (dto.addresses !== undefined) {
-      await this.db.execute(
-        sql`delete from contact_addresses where contact_id = ${id} and tenant_id = ${tenantId()}`,
       );
-      await this.replaceAddresses(id, dto.addresses);
-    }
-    if (dto.company_details !== undefined || dto.person_details !== undefined) {
-      await this.db.execute(
-        sql`delete from company_details where contact_id = ${id} and tenant_id = ${tenantId()}`,
-      );
-      await this.db.execute(
-        sql`delete from person_details where contact_id = ${id} and tenant_id = ${tenantId()}`,
-      );
+      await this.replaceAddresses(id, dto.addresses, exec);
       await this.upsertDetails(
         id,
         entityType,
         dto.company_details,
         dto.person_details,
+        exec,
       );
-    }
-    if (dto.types !== undefined) await this.replaceLinks(id, dto.types);
-    if (dto.roles !== undefined) await this.replaceRoles(id, dto.roles);
-    return this.get(id);
+      await this.replaceLinks(id, dto.types ?? [], exec);
+      await this.replaceRoles(id, dto.roles ?? [], exec);
+      return this.get(id, exec);
+    });
+  }
+
+  async update(id: string, dto: UpdateContactDto): Promise<ContactShape> {
+    return masterdataWrite(this.databaseService, async (exec) => {
+      const current = await this.get(id, exec);
+      const entityType = dto.entity_type ?? current.entity_type;
+      if (!['company', 'person'].includes(entityType)) {
+        throw new BadRequestException({ error: 'bad_request' });
+      }
+      assertTypes(dto.types);
+      await exec.execute(
+        sql`update contacts set entity_type = ${entityType},
+        display_name = ${dto.display_name ?? current.display_name},
+        abbreviation = ${dto.abbreviation ?? current.abbreviation},
+        email = ${dto.email ?? current.email}, phone = ${dto.phone ?? current.phone},
+        website = ${dto.website ?? current.website}, notes = ${dto.notes ?? current.notes},
+        updated_at = now() where id = ${id} and tenant_id = ${tenantId()}`,
+      );
+      if (dto.addresses !== undefined) {
+        await exec.execute(
+          sql`delete from contact_addresses where contact_id = ${id} and tenant_id = ${tenantId()}`,
+        );
+        await this.replaceAddresses(id, dto.addresses, exec);
+      }
+      if (
+        dto.company_details !== undefined ||
+        dto.person_details !== undefined
+      ) {
+        await exec.execute(
+          sql`delete from company_details where contact_id = ${id} and tenant_id = ${tenantId()}`,
+        );
+        await exec.execute(
+          sql`delete from person_details where contact_id = ${id} and tenant_id = ${tenantId()}`,
+        );
+        await this.upsertDetails(
+          id,
+          entityType,
+          dto.company_details,
+          dto.person_details,
+          exec,
+        );
+      }
+      if (dto.types !== undefined) await this.replaceLinks(id, dto.types, exec);
+      if (dto.roles !== undefined) await this.replaceRoles(id, dto.roles, exec);
+      return this.get(id, exec);
+    });
   }
 
   async remove(id: string): Promise<{ ok: true }> {
-    await this.get(id);
-    await this.db.execute(
-      sql`delete from contacts where id = ${id} and tenant_id = ${tenantId()}`,
-    );
-    return { ok: true };
+    return masterdataWrite(this.databaseService, async (exec) => {
+      await this.get(id, exec);
+      await exec.execute(
+        sql`delete from contacts where id = ${id} and tenant_id = ${tenantId()}`,
+      );
+      return { ok: true };
+    });
   }
 
   // -- internals ----------------------------------------------------------
 
-  private async withEmbedded(rows: ContactRow[]): Promise<ContactShape[]> {
+  private async withEmbedded(
+    rows: ContactRow[],
+    exec: DbExecutor = this.db,
+  ): Promise<ContactShape[]> {
     if (rows.length === 0) return [];
     const ids = rows.map((r) => r.id);
     const [addrRes, compRes, persRes, linkRes, roleRes] = await Promise.all([
-      this.db.execute(
+      exec.execute(
         sql`select * from contact_addresses where contact_id IN (${sql.join(
           ids.map((v) => sql`${v}::uuid`),
           sql`, `,
         )}) and tenant_id = ${tenantId()}`,
       ),
-      this.db.execute(
+      exec.execute(
         sql`select * from company_details where contact_id IN (${sql.join(
           ids.map((v) => sql`${v}::uuid`),
           sql`, `,
         )}) and tenant_id = ${tenantId()}`,
       ),
-      this.db.execute(
+      exec.execute(
         sql`select * from person_details where contact_id IN (${sql.join(
           ids.map((v) => sql`${v}::uuid`),
           sql`, `,
         )}) and tenant_id = ${tenantId()}`,
       ),
-      this.db.execute(
+      exec.execute(
         sql`select contact_id, type from contact_type_links where contact_id IN (${sql.join(
           ids.map((v) => sql`${v}::uuid`),
           sql`, `,
         )}) and tenant_id = ${tenantId()}`,
       ),
-      this.db.execute(
+      exec.execute(
         sql`select contact_id, role from person_roles where contact_id IN (${sql.join(
           ids.map((v) => sql`${v}::uuid`),
           sql`, `,
@@ -309,9 +333,10 @@ export class ContactsService {
   private async replaceAddresses(
     contactId: string,
     addresses: CreateContactDto['addresses'],
+    exec: DbExecutor = this.db,
   ): Promise<void> {
     for (const a of addresses ?? []) {
-      await this.db.execute(
+      await exec.execute(
         sql`insert into contact_addresses (id, tenant_id, contact_id, kind, street, zip, city, country)
           values (${a.id ?? randomUUID()}, ${tenantId()}, ${contactId}, ${a.kind ?? 'other'},
             ${a.street ?? ''}, ${a.zip ?? ''}, ${a.city ?? ''}, ${a.country ?? 'DE'})`,
@@ -324,9 +349,10 @@ export class ContactsService {
     entityType: string,
     company?: CompanyDetailsDto,
     person?: PersonDetailsDto,
+    exec: DbExecutor = this.db,
   ): Promise<void> {
     if (entityType === 'company' && company) {
-      await this.db.execute(
+      await exec.execute(
         sql`insert into company_details (contact_id, tenant_id, legal_name, tax_id, tax_number, commercial_register, managing_director, logo_path, iban, bic)
           values (${contactId}, ${tenantId()}, ${company.legal_name ?? ''}, ${company.tax_id ?? ''},
             ${company.tax_number ?? ''}, ${company.commercial_register ?? ''},
@@ -340,7 +366,7 @@ export class ContactsService {
       );
     }
     if (entityType === 'person' && person) {
-      await this.db.execute(
+      await exec.execute(
         sql`insert into person_details (contact_id, tenant_id, first_name, last_name, birth_date, position)
           values (${contactId}, ${tenantId()}, ${person.first_name ?? ''}, ${person.last_name ?? ''},
             ${person.birth_date ?? null}, ${person.position ?? ''})
@@ -354,12 +380,13 @@ export class ContactsService {
   private async replaceLinks(
     contactId: string,
     types: string[],
+    exec: DbExecutor = this.db,
   ): Promise<void> {
-    await this.db.execute(
+    await exec.execute(
       sql`delete from contact_type_links where contact_id = ${contactId} and tenant_id = ${tenantId()}`,
     );
     for (const t of types) {
-      await this.db.execute(
+      await exec.execute(
         sql`insert into contact_type_links (contact_id, tenant_id, type) values (${contactId}, ${tenantId()}, ${t})
           on conflict do nothing`,
       );
@@ -369,12 +396,13 @@ export class ContactsService {
   private async replaceRoles(
     contactId: string,
     roles: string[],
+    exec: DbExecutor = this.db,
   ): Promise<void> {
-    await this.db.execute(
+    await exec.execute(
       sql`delete from person_roles where contact_id = ${contactId} and tenant_id = ${tenantId()}`,
     );
     for (const role of roles) {
-      await this.db.execute(
+      await exec.execute(
         sql`insert into person_roles (contact_id, tenant_id, role) values (${contactId}, ${tenantId()}, ${role})
           on conflict do nothing`,
       );

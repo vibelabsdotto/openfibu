@@ -17,6 +17,15 @@ interface SalesDb {
   execute(query: unknown): Promise<ExecResult>;
 }
 
+interface ReminderRow {
+  id: string;
+  invoice_id: string;
+  invoice_number: string | null;
+  level: number;
+  sent_at: Date | string;
+  notes: string | null;
+}
+
 const num = (v: unknown): number => Number(v ?? 0);
 const todayIso = (): string => new Date().toISOString().slice(0, 10);
 
@@ -47,7 +56,7 @@ export class RemindersService {
   constructor(private readonly databaseService: DatabaseService) {}
 
   private get db(): SalesDb {
-    return this.databaseService.db as unknown as SalesDb;
+    return this.databaseService.db;
   }
 
   async list(): Promise<ReminderShape[]> {
@@ -57,12 +66,14 @@ export class RemindersService {
         where r.tenant_id = ${tenantId()}
         order by r.sent_at desc`,
     );
-    return (res.rows as Record<string, unknown>[]).map(mapReminder);
+    return (res.rows as ReminderRow[]).map(mapReminder);
   }
 
   /** Fälligkeitsvorschau: überfällige + in N Tagen fällige sent/partial-Rechnungen. */
   async duePreview(dueWithinDays: number): Promise<DuePreviewItem[]> {
-    const days = Number.isFinite(dueWithinDays) ? Math.max(0, Math.trunc(dueWithinDays)) : 7;
+    const days = Number.isFinite(dueWithinDays)
+      ? Math.max(0, Math.trunc(dueWithinDays))
+      : 7;
     const today = todayIso();
     const horizon = new Date(Date.now() + days * 86400000)
       .toISOString()
@@ -120,7 +131,7 @@ export class RemindersService {
       sql`select r.*, i.number as invoice_number from reminders r
         left join invoices i on i.id = r.invoice_id and i.tenant_id = ${tenantId()} where r.id = ${id} and r.tenant_id = ${tenantId()}`,
     );
-    const row = res.rows[0] as Record<string, unknown> | undefined;
+    const row = res.rows[0] as ReminderRow | undefined;
     if (!row) throw new NotFoundException({ error: 'not_found' });
     return mapReminder(row);
   }
@@ -138,7 +149,9 @@ export class RemindersService {
 
   async remove(id: string): Promise<{ ok: true }> {
     await this.get(id);
-    await this.db.execute(sql`delete from reminders where id = ${id} and tenant_id = ${tenantId()}`);
+    await this.db.execute(
+      sql`delete from reminders where id = ${id} and tenant_id = ${tenantId()}`,
+    );
     return { ok: true };
   }
 }
@@ -149,7 +162,7 @@ function assertLevel(level: unknown): void {
   }
 }
 
-function mapReminder(r: Record<string, unknown>): ReminderShape {
+function mapReminder(r: ReminderRow): ReminderShape {
   const sent = r['sent_at'];
   return {
     id: String(r['id']),
@@ -160,6 +173,7 @@ function mapReminder(r: Record<string, unknown>): ReminderShape {
         : String(r['invoice_number']),
     level: Number(r['level']),
     sent_at: sent instanceof Date ? sent.toISOString() : String(sent),
-    notes: r['notes'] === null || r['notes'] === undefined ? '' : String(r['notes']),
+    notes:
+      r['notes'] === null || r['notes'] === undefined ? '' : String(r['notes']),
   };
 }

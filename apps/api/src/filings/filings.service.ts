@@ -1,0 +1,325 @@
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  HttpException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { sql } from 'drizzle-orm';
+import { createHash, randomUUID } from 'node:crypto';
+import { constants } from 'node:fs';
+import { open } from 'node:fs/promises';
+import { DatabaseService } from '../database/database.service';
+import type { DbExecutor } from '../common/audit';
+import { currentTenant, tenantId } from '../common/tenant';
+import { UstvaService } from '../ustva/ustva.service';
+import type { UstvaSums } from '../common/tax';
+import type {
+  CreateFilingDto,
+  CreateFilingEventDto,
+  ListFilingsDto,
+} from './dto';
+import type { FilingEvent, FilingRecord } from './filings.types';
+
+const MAX_EVIDENCE_BYTES = 25 * 1024 * 1024;
+type StoredEvent = Omit<FilingEvent, 'created_at' | 'document_bytes'> & {
+  created_at: Date | string;
+  document_bytes: string | number;
+};
+type StoredRecord = Omit<
+  FilingRecord,
+  'created_at' | 'events' | 'status' | 'external_acceptance_verified'
+> & { created_at: Date | string; events: StoredEvent[] };
+const iso = (value: Date | string) => new Date(value).toISOString();
+
+/** One SELECT produces the record and its history at one MVCC snapshot. */
+const projection = sql`f.*,
+  coalesce((select jsonb_agg(to_jsonb(e) order by
+    case when e.type = 'submitted' then 0 else 1 end, e.created_at, e.id)
+    from filing_events e where e.tenant_id=f.tenant_id and e.filing_id=f.id), '[]'::jsonb) as events,
+  coalesce((select array_agg(s.booking_id order by s.booking_id)
+    from filing_sources s where s.tenant_id=f.tenant_id and s.filing_id=f.id), ARRAY[]::uuid[]) as source_booking_ids`;
+
+function record(row: StoredRecord): FilingRecord {
+  const events = row.events.map((event) => ({
+    ...event,
+    created_at: iso(event.created_at),
+    document_bytes: Number(event.document_bytes),
+  }));
+  return {
+    id: row.id,
+    tenant_id: row.tenant_id,
+    kind: row.kind,
+    period: row.period,
+    method: row.method,
+    version: row.version,
+    replaces_id: row.replaces_id,
+    reason: row.reason,
+    created_by: row.created_by,
+    created_at: iso(row.created_at),
+    snapshot: row.snapshot,
+    snapshot_hash: row.snapshot_hash,
+    source_booking_ids: row.source_booking_ids,
+    events,
+    status: events.at(-1)?.type ?? 'prepared',
+    external_acceptance_verified: false,
+  };
+}
+
+@Injectable()
+export class FilingsService {
+  constructor(private readonly database: DatabaseService) {}
+
+  async list(query: ListFilingsDto): Promise<{
+    data: FilingRecord[];
+    total: number;
+    page: number;
+    limit: number;
+  }> {
+    const { page = 1, limit = 25 } = query;
+    const offset = (page - 1) * limit;
+    if (!Number.isSafeInteger(offset))
+      throw new BadRequestException({ error: 'bad_request' });
+    const filters = [sql`f.tenant_id=${tenantId()}`];
+    if (query.kind !== undefined) filters.push(sql`f.kind=${query.kind}`);
+    if (query.period !== undefined) filters.push(sql`f.period=${query.period}`);
+    if (query.method !== undefined) filters.push(sql`f.method=${query.method}`);
+    const result = await this.database.db.execute(sql`with matching as (
+        select ${projection} from filing_records f where ${sql.join(filters, sql` and `)}
+      ), page_rows as (
+        select * from matching order by created_at desc, id desc limit ${limit} offset ${offset}
+      ) select (select count(*) from matching) as total,
+        coalesce((select jsonb_agg(to_jsonb(p) order by p.created_at desc, p.id desc) from page_rows p), '[]'::jsonb) as data`);
+    const row = result.rows[0] as { total: string; data: StoredRecord[] };
+    return {
+      data: row.data.map(record),
+      total: Number(row.total),
+      page,
+      limit,
+    };
+  }
+
+  get(id: string): Promise<FilingRecord> {
+    return this.getFrom(this.database.db, id);
+  }
+
+  async create(dto: CreateFilingDto): Promise<FilingRecord> {
+    this.assertOwner();
+    return this.mutate(async (tx) => {
+      await this.lockJournal(tx);
+      await this.lockChain(tx, dto.kind, dto.period);
+      const previous = dto.replaces_id
+        ? await this.getFrom(tx, dto.replaces_id)
+        : null;
+      const latest = await this.latestId(tx, dto.kind, dto.period);
+      if (
+        (latest && previous?.id !== latest) ||
+        (!latest && previous) ||
+        (previous &&
+          (previous.kind !== dto.kind || previous.period !== dto.period))
+      ) {
+        throw new ConflictException({ error: 'filing_version_conflict' });
+      }
+      const snapshot = await this.preview(tx, dto.period, dto.method);
+      const id = randomUUID();
+      await tx.execute(sql`insert into filing_records
+        (id,tenant_id,kind,period,method,version,replaces_id,reason,created_by,snapshot,snapshot_hash)
+        values (${id},${tenantId()},${dto.kind},${dto.period},${dto.method},${(previous?.version ?? 0) + 1},
+          ${previous?.id ?? null},${dto.reason},${currentTenant().email},${JSON.stringify(snapshot)}::jsonb,${snapshot.snapshot_hash})`);
+      if (snapshot.source_rows.length) {
+        const ids = [
+          ...new Set(snapshot.source_rows.map((row) => row.id)),
+        ].sort();
+        await tx.execute(sql`insert into filing_sources(tenant_id,filing_id,booking_id)
+          select ${tenantId()}::uuid, ${id}::uuid, value::uuid from jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb)`);
+      }
+      return this.getFrom(tx, id);
+    }, dto.reason);
+  }
+
+  async addEvent(id: string, dto: CreateFilingEventDto): Promise<FilingRecord> {
+    this.assertOwner();
+    return this.mutate(async (tx) => {
+      if (dto.type === 'submitted') await this.lockJournal(tx);
+      const identity = await this.getFrom(tx, id);
+      await this.lockChain(tx, identity.kind, identity.period);
+      // Reload history after waiting for a concurrent append to commit.
+      const filing = await this.getFrom(tx, id);
+      if (dto.type === 'submitted') {
+        if (filing.status !== 'prepared')
+          throw new ConflictException({ error: 'filing_event_conflict' });
+        if ((await this.latestId(tx, filing.kind, filing.period)) !== id)
+          throw new ConflictException({ error: 'filing_stale' });
+        const current = await this.preview(tx, filing.period, filing.method);
+        if (current.snapshot_hash !== filing.snapshot_hash)
+          throw new ConflictException({ error: 'filing_stale' });
+        if (current.blocking_issues.length)
+          throw new ConflictException({ error: 'filing_blocked' });
+      } else if (filing.status !== 'submitted') {
+        throw new ConflictException({ error: 'filing_event_conflict' });
+      }
+      const evidence = await this.evidence(tx, dto.document_id);
+      await tx.execute(sql`insert into filing_events
+        (id,tenant_id,filing_id,type,document_id,document_sha256,document_bytes,reference,note,created_by)
+        values (${randomUUID()},${tenantId()},${id},${dto.type},${dto.document_id},${evidence.hash},${evidence.bytes},
+          ${dto.reference},${dto.note},${currentTenant().email})`);
+      return this.getFrom(tx, id);
+    }, dto.note);
+  }
+
+  private assertOwner(): void {
+    if (currentTenant().role !== 'owner')
+      throw new ForbiddenException({ error: 'owner_only' });
+  }
+
+  private async getFrom(tx: DbExecutor, id: string): Promise<FilingRecord> {
+    const result = await tx.execute(
+      sql`select ${projection} from filing_records f where f.tenant_id=${tenantId()} and f.id=${id}`,
+    );
+    const row = result.rows[0] as StoredRecord | undefined;
+    if (!row) throw new NotFoundException({ error: 'not_found' });
+    return record(row);
+  }
+
+  private async latestId(
+    tx: DbExecutor,
+    kind: string,
+    period: string,
+  ): Promise<string | null> {
+    const result = await tx.execute(
+      sql`select id from filing_records where tenant_id=${tenantId()} and kind=${kind} and period=${period} order by version desc limit 1`,
+    );
+    return (result.rows[0] as { id: string } | undefined)?.id ?? null;
+  }
+
+  private async lockChain(
+    tx: DbExecutor,
+    kind: string,
+    period: string,
+  ): Promise<void> {
+    await tx.execute(
+      sql`select filing_lock(${tenantId()}::uuid,${kind},${period})`,
+    );
+  }
+
+  private async lockJournal(tx: DbExecutor): Promise<void> {
+    // The actual calculator joins bookings and invoices. Hold both relations
+    // stable until COMMIT, including writers that do not use service locks.
+    // SHARE locks are compatible between filing readers. Never upgrade them.
+    await tx.execute(sql`lock table bookings, invoices in share mode`);
+  }
+
+  private preview(
+    tx: DbExecutor,
+    period: string,
+    method: string,
+  ): Promise<UstvaSums> {
+    // A transaction-only view, not a new pool and never a changed singleton.
+    // Fail closed if a future calculator starts reaching outside its executor.
+    const transactionDatabase = new Proxy(this.database, {
+      get(_target, key) {
+        if (key === 'db') return tx;
+        throw new Error('filing_calculator_requires_transaction_adapter');
+      },
+    });
+    return new UstvaService(transactionDatabase).preview(period, method);
+  }
+
+  private async evidence(
+    tx: DbExecutor,
+    id: string,
+  ): Promise<{ hash: string; bytes: number }> {
+    const found = await tx.execute(
+      sql`select path,bytes,content_sha256,quarantined from documents where tenant_id=${tenantId()} and id=${id} for share`,
+    );
+    const doc = found.rows[0] as
+      | {
+          path: string | null;
+          bytes: string | number;
+          content_sha256: string | null;
+          quarantined: boolean;
+        }
+      | undefined;
+    if (!doc) throw new NotFoundException({ error: 'not_found' });
+    const invalid = () =>
+      new ConflictException({ error: 'filing_evidence_invalid' });
+    if (
+      !doc.path ||
+      doc.quarantined ||
+      !doc.content_sha256 ||
+      !/^[a-f0-9]{64}$/.test(doc.content_sha256)
+    )
+      throw invalid();
+    if (Number(doc.bytes) > MAX_EVIDENCE_BYTES)
+      throw new HttpException({ error: 'payload_too_large' }, 413);
+    const file = await open(
+      doc.path,
+      constants.O_RDONLY | constants.O_NOFOLLOW,
+    ).catch(() => {
+      throw invalid();
+    });
+    try {
+      const stat = await file.stat();
+      if (!stat.isFile() || stat.size < 1) throw invalid();
+      if (stat.size > MAX_EVIDENCE_BYTES)
+        throw new HttpException({ error: 'payload_too_large' }, 413);
+      const hash = createHash('sha256');
+      let bytes = 0;
+      for await (const chunk of file.createReadStream({
+        autoClose: false,
+        highWaterMark: 64 * 1024,
+      })) {
+        const data = chunk as Buffer;
+        bytes += data.length;
+        if (bytes > MAX_EVIDENCE_BYTES)
+          throw new HttpException({ error: 'payload_too_large' }, 413);
+        hash.update(data);
+      }
+      const digest = hash.digest('hex');
+      if (bytes !== Number(doc.bytes) || digest !== doc.content_sha256)
+        throw invalid();
+      return { hash: digest, bytes };
+    } finally {
+      await file.close();
+    }
+  }
+
+  private async mutate<T>(
+    fn: (tx: DbExecutor) => Promise<T>,
+    reason: string,
+  ): Promise<T> {
+    try {
+      return await this.database.transaction(
+        async (tx) => {
+          await tx.execute(sql`set local lock_timeout = '5s'`);
+          return fn(tx);
+        },
+        { actor: currentTenant().email, reason },
+      );
+    } catch (error) {
+      let cause: unknown = error;
+      while (cause && typeof cause === 'object') {
+        const pg = cause as {
+          code?: string;
+          message?: string;
+          cause?: unknown;
+        };
+        if (pg.code === '55P03' || pg.code === '40P01' || pg.code === '40001')
+          throw new ConflictException({ error: 'filing_busy' });
+        if (pg.code === '23505')
+          throw new ConflictException({ error: 'filing_version_conflict' });
+        if (
+          pg.code === '23514' &&
+          ['filing_version_conflict', 'filing_event_conflict'].includes(
+            pg.message ?? '',
+          )
+        )
+          throw new ConflictException({ error: pg.message });
+        if (pg.cause === cause) break;
+        cause = pg.cause;
+      }
+      throw error;
+    }
+  }
+}

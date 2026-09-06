@@ -12,9 +12,12 @@
  * invoices-Service), damit kein Import ausserhalb des Slice nötig ist.
  */
 import type { AnyPgColumn } from 'drizzle-orm/pg-core';
+import { bookings } from './ledger';
 import {
   bigint,
   date,
+  foreignKey,
+  unique,
   index,
   integer,
   jsonb,
@@ -51,7 +54,10 @@ export const contacts = pgTable(
     notes: text('notes').notNull().default(''),
     ...timestamps,
   },
-  (t) => [index('contacts_display_name_idx').on(t.displayName)],
+  (t) => [
+    index('contacts_display_name_idx').on(t.displayName),
+    unique('contacts_tenant_id_unique').on(t.tenantId, t.id),
+  ],
 );
 
 export const contactAddresses = pgTable(
@@ -130,7 +136,7 @@ export const invoices = pgTable(
     id: uuid('id').primaryKey(),
     tenantId: uuid('tenant_id').notNull(),
     documentType: text('document_type').notNull().default('invoice'),
-    number: text('number').notNull().unique(),
+    number: text('number').notNull(),
     status: text('status').notNull().default('draft'),
     sellerSnapshot: jsonb('seller_snapshot').notNull(),
     buyerSnapshot: jsonb('buyer_snapshot').notNull(),
@@ -160,6 +166,17 @@ export const invoices = pgTable(
     ...timestamps,
   },
   (t) => [
+    unique('invoices_tenant_id_unique').on(t.tenantId, t.id),
+    unique('invoices_tenant_type_number_unique').on(
+      t.tenantId,
+      t.documentType,
+      t.number,
+    ),
+    foreignKey({
+      name: 'invoices_tenant_contact_fk',
+      columns: [t.tenantId, t.contactId],
+      foreignColumns: [contacts.tenantId, contacts.id],
+    }),
     index('invoices_status_idx').on(t.status),
     index('invoices_document_type_idx').on(t.documentType),
     index('invoices_due_date_idx').on(t.dueDate),
@@ -187,7 +204,14 @@ export const invoiceItems = pgTable(
       .notNull()
       .default('19'),
   },
-  (t) => [index('invoice_items_invoice_idx').on(t.invoiceId)],
+  (t) => [
+    index('invoice_items_invoice_idx').on(t.invoiceId),
+    foreignKey({
+      name: 'invoice_items_tenant_invoice_fk',
+      columns: [t.tenantId, t.invoiceId],
+      foreignColumns: [invoices.tenantId, invoices.id],
+    }),
+  ],
 );
 
 export const invoicePayments = pgTable(
@@ -198,12 +222,120 @@ export const invoicePayments = pgTable(
     invoiceId: uuid('invoice_id')
       .notNull()
       .references(() => invoices.id, { onDelete: 'cascade' }),
-    // FK auf bookings zieht der Integrator nach (Tabelle aus Ledger-Slice).
+    // Composite tenant-safe FK is enforced by migration 0013.
     bookingId: uuid('booking_id'),
     amount: bigint('amount', { mode: 'number' }).notNull(),
     paidAt: date('paid_at'),
   },
-  (t) => [index('invoice_payments_invoice_idx').on(t.invoiceId)],
+  (t) => [
+    index('invoice_payments_invoice_idx').on(t.invoiceId),
+    unique('invoice_payments_tenant_id_unique').on(t.tenantId, t.id),
+    foreignKey({
+      name: 'invoice_payments_tenant_booking_fk',
+      columns: [t.tenantId, t.bookingId],
+      foreignColumns: [bookings.tenantId, bookings.id],
+    }),
+    foreignKey({
+      name: 'invoice_payments_tenant_invoice_fk',
+      columns: [t.tenantId, t.invoiceId],
+      foreignColumns: [invoices.tenantId, invoices.id],
+    }),
+  ],
+);
+
+// Immutable full cancellation documents, linked to the retained original.
+export const invoiceCorrections = pgTable(
+  'invoice_corrections',
+  {
+    id: uuid('id').primaryKey(),
+    tenantId: uuid('tenant_id').notNull(),
+    originalInvoiceId: uuid('original_invoice_id').notNull(),
+    number: text('number').notNull(),
+    issueDate: date('issue_date').notNull(),
+    reason: text('reason').notNull(),
+    legalGround: text('legal_ground'),
+    documentId: uuid('document_id'),
+    documentSha256: text('document_sha256'),
+    vatPendingAccountId: uuid('vat_pending_account_id'),
+    netTotal: bigint('net_total', { mode: 'number' }).notNull(),
+    taxTotal: bigint('tax_total', { mode: 'number' }).notNull(),
+    grossTotal: bigint('gross_total', { mode: 'number' }).notNull(),
+    finalizedXml: text('finalized_xml').notNull(),
+    finalizedPdfB64: text('finalized_pdf_b64').notNull(),
+    xmlSha256: text('xml_sha256').notNull(),
+    pdfSha256: text('pdf_sha256').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    unique('invoice_corrections_tenant_id_unique').on(t.tenantId, t.id),
+    unique('invoice_corrections_original_unique').on(
+      t.tenantId,
+      t.originalInvoiceId,
+    ),
+    unique('invoice_corrections_number_unique').on(t.tenantId, t.number),
+    foreignKey({
+      name: 'invoice_corrections_original_fk',
+      columns: [t.tenantId, t.originalInvoiceId],
+      foreignColumns: [invoices.tenantId, invoices.id],
+    }),
+  ],
+);
+
+// Immutable actual cash returns. Composite FKs and allocation guards in 0022.
+export const invoiceRefunds = pgTable(
+  'invoice_refunds',
+  {
+    id: uuid('id').primaryKey(),
+    tenantId: uuid('tenant_id').notNull(),
+    invoiceId: uuid('invoice_id').notNull(),
+    sourcePaymentId: uuid('source_payment_id').notNull(),
+    correctionId: uuid('correction_id'),
+    kind: text('kind').notNull(),
+    amount: bigint('amount', { mode: 'number' }).notNull(),
+    refundedAt: date('refunded_at').notNull(),
+    bankAccountId: uuid('bank_account_id').notNull(),
+    bankCoaId: uuid('bank_coa_id').notNull(),
+    documentId: uuid('document_id').notNull(),
+    documentSha256: text('document_sha256').notNull(),
+    reference: text('reference').notNull(),
+    reason: text('reason').notNull(),
+    idempotencyKey: uuid('idempotency_key').notNull(),
+    sourceBookingId: uuid('source_booking_id'),
+    allocations: jsonb('allocations').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    unique('invoice_refunds_tenant_id_unique').on(t.tenantId, t.id),
+    unique('invoice_refunds_replay_unique').on(t.tenantId, t.idempotencyKey),
+    unique('invoice_refunds_reference_unique').on(
+      t.tenantId,
+      t.bankAccountId,
+      t.reference,
+    ),
+    unique('invoice_refunds_source_booking_unique').on(
+      t.tenantId,
+      t.sourceBookingId,
+    ),
+    foreignKey({
+      name: 'invoice_refunds_invoice_fk',
+      columns: [t.tenantId, t.invoiceId],
+      foreignColumns: [invoices.tenantId, invoices.id],
+    }),
+    foreignKey({
+      name: 'invoice_refunds_payment_fk',
+      columns: [t.tenantId, t.sourcePaymentId],
+      foreignColumns: [invoicePayments.tenantId, invoicePayments.id],
+    }),
+    foreignKey({
+      name: 'invoice_refunds_correction_fk',
+      columns: [t.tenantId, t.correctionId],
+      foreignColumns: [invoiceCorrections.tenantId, invoiceCorrections.id],
+    }),
+  ],
 );
 
 // ---------------------------------------------------------------- reminders -

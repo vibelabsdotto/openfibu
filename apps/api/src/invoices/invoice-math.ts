@@ -1,5 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import { multiply, rateToPct, taxFromNet } from '../money';
+import { multiply, rateToPct, roundMinor, taxFromNet } from '../money';
 
 /**
  * Reine Rechnungs-Mathematik (nach uBuchhaltung (MIT), money SCALE=4).
@@ -20,14 +20,28 @@ export interface InvoiceTotals {
 }
 
 export function computeTotals(items: TotalInput[]): InvoiceTotals {
-  let net = 0;
-  let tax = 0;
+  const groups = new Map<number, number>();
   for (const item of items) {
-    const lineNet = multiply(item.net_price, item.quantity);
-    net += lineNet;
-    tax += taxFromNet(lineNet, rateToPct(item.tax_rate));
+    const rate = rateToPct(item.tax_rate);
+    groups.set(
+      rate,
+      (groups.get(rate) ?? 0) + invoiceLineNet(item.net_price, item.quantity),
+    );
   }
+  const net = [...groups.values()].reduce((sum, value) => sum + value, 0);
+  const tax = [...groups].reduce(
+    (sum, [rate, value]) => sum + roundMinor(taxFromNet(value, rate), 2),
+    0,
+  );
   return { net_total: net, tax_total: tax, gross_total: net + tax };
+}
+
+/** EN16931 line amounts have two decimals; unit prices retain SCALE=4. */
+export function invoiceLineNet(
+  price: number,
+  quantity: string | number,
+): number {
+  return roundMinor(multiply(price, quantity), 2);
 }
 
 /** Status-Flow CONTRACT §2/§4: draft→final→sent→paid, sent→partial→paid, any→cancelled. */
@@ -55,14 +69,15 @@ export function assertInvoiceTransition(
   documentType = 'invoice',
 ): void {
   if (from === to) return;
-  const map = documentType === 'quote' ? QUOTE_TRANSITIONS : INVOICE_TRANSITIONS;
+  const map =
+    documentType === 'quote' ? QUOTE_TRANSITIONS : INVOICE_TRANSITIONS;
   if (!map[from]?.includes(to)) {
     throw new BadRequestException({ error: 'invalid_status_transition' });
   }
 }
 
 /** Offene-Posten-Status (GET /v1/open-items). */
-export const OPEN_ITEM_STATUSES = ['sent', 'partial', 'overdue'];
+export const OPEN_ITEM_STATUSES = ['final', 'sent', 'partial', 'overdue'];
 
 /** SKR04-Kontonummern je Steuersatz (CONTRACT §8). */
 export const WAITING_ACCOUNT_BY_RATE: Record<number, string> = {

@@ -1,58 +1,98 @@
 import { betterAuth } from 'better-auth';
+import { APIError, isAPIError } from 'better-auth/api';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { ConfigService } from '@nestjs/config';
+import { Logger } from '@nestjs/common';
 import { databaseSchema } from '../database/schema';
+import { eq } from 'drizzle-orm';
+import { randomUUID } from 'node:crypto';
+import { assertAuthSecret } from '../common/security/auth-config';
 
-/**
- * Better Auth core instance (CONTRACT §3).
- *
- * Mounted as an Express middleware under `/api/auth/*` in `main.ts`
- * (BEFORE the Nest router + body parser — the API guard must not apply
- * there, and Better Auth needs the raw request stream):
- * `app.use('/api/auth', toNodeHandler(auth))`.
- *
- * Email + password sign-in; öffentliche Selbstregistrierung ist
- * deaktiviert (P0-01: `disableSignUp`). Google OAuth ist enabled only when BOTH
- * GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are set. No email
- * verification (personal tool) — global rate limiting covers abuse.
- */
+/** Mounted on the original /api/auth/* path before Nest's body parser. */
 export function createAuth(
   db: NodePgDatabase<typeof databaseSchema>,
   config: ConfigService,
 ) {
-  const corsOrigin = config.get<string>('CORS_ORIGIN');
+  const secret = config.get<string>('BETTER_AUTH_SECRET');
+  assertAuthSecret(secret);
   const googleClientId = config.get<string>('GOOGLE_CLIENT_ID');
   const googleClientSecret = config.get<string>('GOOGLE_CLIENT_SECRET');
-
-  // Cookie-Domain: In Prod liegen Web und API auf verschiedenen Subdomains.
-  // Damit der OAuth-Callback auf der API die Session für die Web-App lesbar
-  // macht, müssen die Cookies auf der Parent-Domain landen. Lokal
-  // (localhost) darf keine Domain gesetzt werden — Chrome lehnt
-  // Domain-Attribute für Hostnames ohne Punkt ab.
-  const webUrl = config.get<string>('WEB_BASE_URL') ?? '';
-  const isProd = webUrl.includes('https://');
-  const cookieDomain = (() => {
-    if (!isProd) return undefined;
-    try {
-      const host = new URL(webUrl).hostname;
-      const parts = host.split('.');
-      return '.' + parts.slice(-2).join('.');
-    } catch {
-      return undefined;
-    }
-  })();
-
+  const baseURL = config.get<string>('BETTER_AUTH_URL');
+  const logger = new Logger('BetterAuth');
   return betterAuth({
-    secret: config.get<string>('BETTER_AUTH_SECRET') ?? undefined,
-    ...(cookieDomain
-      ? {
-          advanced: {
-            defaultCookieAttributes: { domain: cookieDomain },
-            cookiePrefix: 'vibe-accounting',
+    secret,
+    ...(baseURL ? { baseURL } : {}),
+    advanced: {
+      cookiePrefix: 'vibe-accounting',
+      database: { generateId: () => randomUUID() },
+      // Host-only by default. Web must proxy auth and session calls rather than
+      // expose the accounting session to unrelated sibling applications.
+      defaultCookieAttributes: { httpOnly: true, sameSite: 'lax' as const },
+      ipAddress: { ipAddressHeaders: ['x-va-client-ip'] },
+    },
+    databaseHooks: {
+      session: {
+        create: {
+          before: async (session) => {
+            const rows = await db
+              .select()
+              .from(databaseSchema.user)
+              .where(eq(databaseSchema.user.id, session.userId));
+            const user = rows[0];
+            if (
+              !user ||
+              user.disabled ||
+              !user.tenantId ||
+              !['owner', 'member'].includes(user.role)
+            ) {
+              throw new APIError('FORBIDDEN', { message: 'unauthorized' });
+            }
+            return { data: session };
           },
+        },
+      },
+    },
+    user: {
+      additionalFields: {
+        tenantId: { type: 'string' as const, required: true, input: false },
+        role: {
+          type: 'string' as const,
+          required: true,
+          defaultValue: 'member',
+          input: false,
+        },
+        disabled: {
+          type: 'boolean' as const,
+          required: true,
+          defaultValue: false,
+          input: false,
+        },
+      },
+    },
+    session: {
+      cookieCache: { enabled: false },
+      expiresIn: 86_400,
+      updateAge: 3_600,
+    },
+    onAPIError: {
+      onError(error) {
+        if (!isAPIError(error)) {
+          logger.error('auth_request_failed');
+          // Throw an APIError so better-call never falls back to console.error(raw).
+          throw new APIError('INTERNAL_SERVER_ERROR', {
+            message: 'internal_error',
+          });
         }
-      : {}),
+      },
+    },
+    logger: {
+      log(level) {
+        // Better Auth metadata/messages may carry arbitrary adapter request data.
+        if (level === 'error') logger.error('auth_library_error');
+        else if (level === 'warn') logger.warn('auth_library_warning');
+      },
+    },
     database: drizzleAdapter(db, {
       provider: 'pg',
       schema: {
@@ -62,26 +102,30 @@ export function createAuth(
         verification: databaseSchema.verification,
       },
     }),
-    // P0-01: Selbstregistrierung ist geschlossen. Konten werden ausserhalb
-    // des Systems angelegt; Anmeldung (sign-in) bleibt aktiv.
-    emailAndPassword: { enabled: true, disableSignUp: true },
+    emailAndPassword: {
+      enabled: true,
+      disableSignUp: true,
+      minPasswordLength: 12,
+      maxPasswordLength: 128,
+    },
     ...(googleClientId && googleClientSecret
       ? {
           socialProviders: {
             google: {
               clientId: googleClientId,
               clientSecret: googleClientSecret,
+              disableSignUp: true,
+              disableImplicitSignUp: true,
             },
           },
         }
       : {}),
-    trustedOrigins: corsOrigin
-      ? corsOrigin
-          .split(',')
-          .map((origin) => origin.trim())
-          .filter(Boolean)
-      : [],
+    // Prevent OAuth from silently linking by mutable email identity.
+    account: { accountLinking: { enabled: false } },
+    trustedOrigins: (config.get<string>('CORS_ORIGIN') ?? '')
+      .split(',')
+      .map((o) => o.trim())
+      .filter(Boolean),
   });
 }
-
 export type Auth = ReturnType<typeof createAuth>;

@@ -26,6 +26,15 @@ export class ContactsController {
     return this.contacts.create(dto);
   }
 
+  @Get(':id/history')
+  history(
+    @Param('id') id: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.contacts.history(id, { page, limit });
+  }
+
   @Get(':id')
   get(@Param('id') id: string) {
     return this.contacts.get(id);

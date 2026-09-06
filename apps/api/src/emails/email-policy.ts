@@ -11,7 +11,8 @@ import { BadRequestException, ForbiddenException } from '@nestjs/common';
  */
 
 /** Einfache E-Mail-Regex (wie users.service.ts). */
-export const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+export const EMAIL_RE =
+  /^(?=.{1,254}$)[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+$/;
 
 /** Standard-Quote: 20 Mails/Tag/Tenant (per Env `EMAIL_DAILY_LIMIT`). */
 export const DEFAULT_EMAIL_DAILY_LIMIT = 20;

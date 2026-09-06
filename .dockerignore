@@ -1,0 +1,17 @@
+# Never send local credentials, audit fixtures or host builds to Docker.
+.git
+.hermes
+.agents
+.accounting
+**/.accounting
+**/.git
+**/.hermes
+**/.agents
+**/.env*
+**/node_modules
+**/.next*
+**/dist
+**/coverage
+**/*.tsbuildinfo
+**/.DS_Store
+npm-debug.log*

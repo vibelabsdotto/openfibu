@@ -16,6 +16,8 @@ import { Auth } from '../auth/auth.decorator';
 import type { AuthContext } from '../auth/auth.types';
 import {
   CreateInvoiceDto,
+  CorrectionDto,
+  RefundDto,
   PaymentDto,
   SendInvoiceDto,
   UpdateInvoiceDto,
@@ -87,6 +89,54 @@ export class InvoicesController {
   @Header('Content-Type', 'application/xml')
   xrechnung(@Param('id') id: string) {
     return this.invoices.getXrechnung(id);
+  }
+
+  @Post(':id/correction')
+  createCorrection(
+    @Param('id') id: string,
+    @Body() dto: CorrectionDto,
+    @Auth() auth: AuthContext,
+  ) {
+    return this.invoices.createPaidCorrection(id, dto, auth.email);
+  }
+
+  @Post(':id/refunds')
+  refund(
+    @Param('id') id: string,
+    @Body() dto: RefundDto,
+    @Auth() auth: AuthContext,
+  ) {
+    return this.invoices.addRefund(id, dto, auth.email);
+  }
+
+  @Get(':id/refunds')
+  refunds(@Param('id') id: string) {
+    return this.invoices.getRefunds(id);
+  }
+
+  @Get(':id/correction')
+  correction(@Param('id') id: string) {
+    return this.invoices.getCorrection(id);
+  }
+
+  @Get(':id/correction/pdf')
+  async correctionPdf(
+    @Param('id') id: string,
+    @Res() res: Response,
+  ): Promise<void> {
+    const correction = await this.invoices.getCorrection(id);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="Stornorechnung-${correction.number}.pdf"`,
+    );
+    res.send(Buffer.from(correction.finalized_pdf_b64, 'base64'));
+  }
+
+  @Get(':id/correction/xrechnung')
+  @Header('Content-Type', 'application/xml')
+  async correctionXml(@Param('id') id: string) {
+    return (await this.invoices.getCorrection(id)).finalized_xml;
   }
 
   @Post(':id/send')

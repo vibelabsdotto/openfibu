@@ -7,10 +7,13 @@ import { sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { DatabaseService } from '../database/database.service';
 import { tenantId } from '../common/tenant';
-import type {
-  CreateBankAccountDto,
-  UpdateBankAccountDto,
-} from './dto';
+import type { DbExecutor } from '../common/audit';
+import {
+  masterdataWrite,
+  masterdataHistory,
+  type HistoryQuery,
+} from '../common/masterdata-history';
+import type { CreateBankAccountDto, UpdateBankAccountDto } from './dto';
 
 /** Minimal structural view on DatabaseService.db (raw SQL via drizzle `sql`). */
 interface ExecResult {
@@ -42,7 +45,7 @@ interface BankAccountRow {
   is_cash: boolean | null;
 }
 
-const str = (v: unknown, fallback = ''): string =>
+const str = (v: string | null | undefined, fallback = ''): string =>
   v === null || v === undefined ? fallback : String(v);
 
 function mapRow(r: BankAccountRow): BankAccountShape {
@@ -68,8 +71,12 @@ function mapRow(r: BankAccountRow): BankAccountShape {
 export class BankAccountsService {
   constructor(private readonly databaseService: DatabaseService) {}
 
+  history(id: string, query: HistoryQuery = {}) {
+    return masterdataHistory(this.db, 'bank_accounts', id, query);
+  }
+
   private get db(): RawDb {
-    return this.databaseService.db as unknown as RawDb;
+    return this.databaseService.db;
   }
 
   async list(): Promise<BankAccountShape[]> {
@@ -79,8 +86,8 @@ export class BankAccountsService {
     return (result.rows as BankAccountRow[]).map(mapRow);
   }
 
-  async get(id: string): Promise<BankAccountShape> {
-    const result = await this.db.execute(
+  async get(id: string, exec: DbExecutor = this.db): Promise<BankAccountShape> {
+    const result = await exec.execute(
       sql`select * from bank_accounts where id = ${id} and tenant_id = ${tenantId()}`,
     );
     const rows = result.rows as BankAccountRow[];
@@ -90,23 +97,26 @@ export class BankAccountsService {
   }
 
   async create(dto: CreateBankAccountDto): Promise<BankAccountShape> {
-    const id = randomUUID();
-    await this.db.execute(
-      sql`insert into bank_accounts (id, tenant_id, name, holder, iban, bic, bank_name, skr_account, is_cash)
+    return masterdataWrite(this.databaseService, async (exec) => {
+      const id = randomUUID();
+      await exec.execute(
+        sql`insert into bank_accounts (id, tenant_id, name, holder, iban, bic, bank_name, skr_account, is_cash)
         values (${id}, ${tenantId()}, ${dto.name}, ${dto.holder ?? ''}, ${dto.iban ?? ''},
           ${dto.bic ?? ''}, ${dto.bank_name ?? ''}, ${dto.skr_account ?? ''},
           ${dto.is_cash ?? false})`,
-    );
-    return this.get(id);
+      );
+      return this.get(id, exec);
+    });
   }
 
   async update(
     id: string,
     dto: UpdateBankAccountDto,
   ): Promise<BankAccountShape> {
-    const current = await this.get(id);
-    await this.db.execute(
-      sql`update bank_accounts set name = ${dto.name ?? current.name},
+    return masterdataWrite(this.databaseService, async (exec) => {
+      const current = await this.get(id, exec);
+      await exec.execute(
+        sql`update bank_accounts set name = ${dto.name ?? current.name},
         holder = ${dto.holder ?? current.holder},
         iban = ${dto.iban ?? current.iban},
         bic = ${dto.bic ?? current.bic},
@@ -114,24 +124,29 @@ export class BankAccountsService {
         skr_account = ${dto.skr_account ?? current.skr_account},
         is_cash = ${dto.is_cash ?? current.is_cash}
         where id = ${id} and tenant_id = ${tenantId()}`,
-    );
-    return this.get(id);
+      );
+      return this.get(id, exec);
+    });
   }
 
   async remove(id: string): Promise<{ ok: true }> {
-    const current = await this.get(id);
-    if (current.is_cash) {
-      throw new ConflictException({ error: 'conflict' });
-    }
-    if (current.iban !== '') {
-      const refs = await this.db.execute(
-        sql`select 1 from bookings where foreign_iban = ${current.iban} and tenant_id = ${tenantId()} limit 1`,
-      );
-      if (refs.rows.length > 0) {
+    return masterdataWrite(this.databaseService, async (exec) => {
+      const current = await this.get(id, exec);
+      if (current.is_cash) {
         throw new ConflictException({ error: 'conflict' });
       }
-    }
-    await this.db.execute(sql`delete from bank_accounts where id = ${id} and tenant_id = ${tenantId()}`);
-    return { ok: true };
+      if (current.iban !== '') {
+        const refs = await exec.execute(
+          sql`select 1 from bookings where foreign_iban = ${current.iban} and tenant_id = ${tenantId()} limit 1`,
+        );
+        if (refs.rows.length > 0) {
+          throw new ConflictException({ error: 'conflict' });
+        }
+      }
+      await exec.execute(
+        sql`delete from bank_accounts where id = ${id} and tenant_id = ${tenantId()}`,
+      );
+      return { ok: true };
+    });
   }
 }

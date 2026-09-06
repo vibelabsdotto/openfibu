@@ -5,6 +5,8 @@
  * displayed with 2 decimals + EUR.
  */
 import { UsageError, connect, download, request, upload } from "./client.mjs";
+import { booleanFlag, integerFlag, jsonFlag, LIST_FLAGS, listQuery } from "./fields.mjs";
+import { dateFlag, positiveEuroFlag } from "./financial-commands.mjs";
 
 /** Parsed flag bag — `instance` and `json` are reserved, everything else is a command flag. */
 export function flag(args, ...names) {
@@ -99,7 +101,7 @@ function eurCell(row, eurKey = "amount_eur", minorKey = "amount") {
 function copyOpts(args, body, pairs) {
   for (const [opt, api] of pairs) {
     const v = flag(args, opt);
-    if (v !== undefined) body[api] = v;
+    if (v !== undefined) body[api] = ["active", "is_default", "show_in_menu", "movable_asset", "independently_usable"].includes(api) ? booleanFlag(v, opt) : v;
   }
 }
 
@@ -169,7 +171,7 @@ export const COMMAND_FLAGS = {
   "invoice rm": [...GLOBAL_FLAGS, "id"],
   "invoice send": [...GLOBAL_FLAGS, "id", "to"],
   "invoice payment": GLOBAL_FLAGS,
-  "invoice payment add": [...GLOBAL_FLAGS, "id", "amount", "booking-id", "paid-at"],
+  "invoice payment add": [...GLOBAL_FLAGS, "id", "amount", "booking-id", "bank-account-id", "paid-at"],
   "invoice pdf": [...GLOBAL_FLAGS, "id", "out"],
   "invoice xml": [...GLOBAL_FLAGS, "id", "out"],
   quotes: [...GLOBAL_FLAGS, "status", "limit", "page"],
@@ -196,7 +198,7 @@ export const COMMAND_FLAGS = {
   "import wiso": [...GLOBAL_FLAGS, "file", "commit"],
   "export datev": [...GLOBAL_FLAGS, "from", "to", "out"],
   "export db": [...GLOBAL_FLAGS, "out"],
-  "tokens create": [...GLOBAL_FLAGS, "name"],
+  "tokens create": [...GLOBAL_FLAGS, "name", "scopes", "expires-in-days"],
   "tokens ls": GLOBAL_FLAGS,
   "tokens revoke": [...GLOBAL_FLAGS, "id"],
   "number-ranges": GLOBAL_FLAGS,
@@ -204,6 +206,24 @@ export const COMMAND_FLAGS = {
   "number-ranges ensure": [...GLOBAL_FLAGS, "kind", "prefix", "letter", "year", "current"],
   setup: [...GLOBAL_FLAGS, "display-name", "entity-type", "legal-name", "tax-id", "tax-number", "first-name", "last-name", "email", "phone", "website", "street", "zip", "city", "country", "address-kind", "bank-name", "iban", "bic", "holder", "receipt-prefix", "receipt-letter", "categories", "skip-categories", "skip-bank", "skip-range"]
 };
+
+for (const key of ["bookings", "documents", "accounts", "skr", "contacts", "articles", "invoices", "quotes", "assets", "worktime", "trips", "categories", "category list", "reminders", "open-items"]) {
+  COMMAND_FLAGS[key] = [...new Set([...COMMAND_FLAGS[key], ...LIST_FLAGS])];
+}
+for (const key of ["contact add", "contact update"]) COMMAND_FLAGS[key].push("addresses", "types", "roles", "role", "logo-path");
+for (const key of ["skr add", "skr update"]) COMMAND_FLAGS[key].push("is-default", "show-in-menu");
+for (const key of ["article add", "article update"]) COMMAND_FLAGS[key].push("description");
+for (const key of ["invoice add", "invoice update", "quote add"]) COMMAND_FLAGS[key].push("contact-id", "item", "items", "delivery-date", "buyer-reference", "seller-snapshot", "buyer-snapshot", "valid-until", "issue-date", "due-date");
+COMMAND_FLAGS["invoice update"].push("status");
+COMMAND_FLAGS["quote update"] = COMMAND_FLAGS["invoice update"];
+for (const key of ["booking add", "booking update"]) COMMAND_FLAGS[key].push("tax-category");
+COMMAND_FLAGS.bookings.push("include-counter");
+COMMAND_FLAGS["booking add"].push("document-id");
+for (const key of ["asset add", "asset update"]) COMMAND_FLAGS[key].push("parent-id", "booking-id");
+COMMAND_FLAGS.assets.push("parent-id");
+COMMAND_FLAGS.setup.push("invoice-prefix", "invoice-letter", "quote-prefix", "quote-letter", "skr-account");
+COMMAND_FLAGS["asset add"].push("movable-asset", "independently-usable", "fixed-asset-coa-id", "depreciation-coa-id", "declining-rate");
+COMMAND_FLAGS["asset update"].push("declining-rate");
 
 /**
  * Wirft einen UsageError bei Flags, die der Befehl nicht kennt (P1-19).
@@ -238,8 +258,8 @@ export async function cmdBookings(args, ctx) {
   const { url, key } = connect(args.instance);
   const data = await request(url, {
     path: "/v1/bookings",
-    query: {
-      type: flag(args, "type"),
+    query: { ...listQuery(args),
+      type: flag(args, "type"), include_counter: flag(args, "include-counter"),
       from: flag(args, "from"),
       to: flag(args, "to"),
       coa: flag(args, "coa"),
@@ -253,7 +273,7 @@ export async function cmdBookings(args, ctx) {
     token: key
   });
   const { rows, total } = asList(data, "bookings");
-  if (ctx.json) return emit(ctx, "", { instance: url, bookings: rows, total });
+  if (ctx.json) return emit(ctx, "", data);
   if (rows.length === 0) return console.log("Keine Buchungen gefunden.");
   console.log(
     table(
@@ -297,6 +317,7 @@ const BOOKING_FIELDS = [
   ["amount", "amount_eur"],
   ["tax-rate", "tax_rate"],
   ["tax-amount", "tax_amount_eur"],
+  ["tax-category", "tax_category"],
   ["currency", "currency"],
   ["coa", "coa_id"],
   ["counter-coa", "counter_coa_id"],
@@ -318,7 +339,7 @@ export async function cmdBookingShow(args, ctx) {
   const id = positionalId(args, "vibe-accounting booking show needs --id <id>");
   const data = await request(url, { path: `/v1/bookings/${encodeURIComponent(id)}`, token: key });
   const b = data?.booking ?? data;
-  if (ctx.json) return emit(ctx, "", { instance: url, booking: b });
+  if (ctx.json) return emit(ctx, "", data);
   const lines = [
     `Buchung ${b.id ?? id}`,
     `  Typ:      ${b.type ?? "—"}`,
@@ -352,13 +373,14 @@ export async function cmdBookingAdd(args, ctx) {
   const date = need(args, "date", "vibe-accounting booking add needs --date <iso>");
   const amount = need(args, "amount", "vibe-accounting booking add needs --amount <eur> (z. B. 19.99)");
   const body = { type, booking_date: date, amount_eur: amount };
+  if (args['document-id'] !== undefined) body.document_id = args['document-id'];
   copyOpts(args, body, BOOKING_FIELDS.filter(([o]) => !["type", "date", "amount"].includes(o)));
   if (!body.status && (!body.coa_id || !body.counter_coa_id)) {
     body.status = "draft";
   }
   const data = await request(url, { method: "POST", path: "/v1/bookings", body, token: key });
   const b = data?.booking ?? data;
-  emit(ctx, `Buchung angelegt ${b.id ?? ""} (${eurCell({ amount_eur: amount })} €)`, { instance: url, booking: b });
+  emit(ctx, `Buchung angelegt ${b.id ?? ""} (${eurCell({ amount_eur: amount })} €)`, data);
 }
 
 export async function cmdBookingUpdate(args, ctx) {
@@ -373,7 +395,7 @@ export async function cmdBookingUpdate(args, ctx) {
   if (Object.keys(body).length === 0) throw new UsageError("vibe-accounting booking update needs at least one field to change");
   const data = await request(url, { method: "PUT", path: `/v1/bookings/${encodeURIComponent(id)}`, body, token: key });
   const b = data?.booking ?? data;
-  emit(ctx, `✓ Buchung aktualisiert ${b.id ?? id}`, { instance: url, booking: b });
+  emit(ctx, `✓ Buchung aktualisiert ${b.id ?? id}`, data);
 }
 
 export async function cmdBookingRm(args, ctx) {
@@ -383,8 +405,8 @@ export async function cmdBookingRm(args, ctx) {
   }
   const { url, key } = connect(args.instance);
   const id = need(args, "id", "vibe-accounting booking rm needs --id <id>");
-  await request(url, { method: "DELETE", path: `/v1/bookings/${encodeURIComponent(id)}`, token: key });
-  emit(ctx, `✓ Buchung gelöscht ${id}`, { instance: url, ok: true, id });
+  const data = await request(url, { method: "DELETE", path: `/v1/bookings/${encodeURIComponent(id)}`, token: key });
+  emit(ctx, `✓ Buchung gelöscht ${id}`, data);
 }
 
 export async function cmdBookingPost(args, ctx) {
@@ -396,7 +418,7 @@ export async function cmdBookingPost(args, ctx) {
   const id = need(args, "id", "vibe-accounting booking post needs --id <id>");
   const data = await request(url, { method: "POST", path: `/v1/bookings/${encodeURIComponent(id)}/post`, token: key });
   const b = data?.booking ?? data;
-  emit(ctx, `✓ Buchung festgeschrieben ${b.id ?? id}`, { instance: url, booking: b });
+  emit(ctx, `✓ Buchung festgeschrieben ${b.id ?? id}`, data);
 }
 
 export async function cmdBookingReverse(args, ctx) {
@@ -410,7 +432,7 @@ export async function cmdBookingReverse(args, ctx) {
   if (args.reason) body.reason = args.reason;
   const data = await request(url, { method: "POST", path: `/v1/bookings/${encodeURIComponent(id)}/reverse`, body, token: key });
   const b = data?.booking ?? data;
-  emit(ctx, `✓ Buchung storniert ${id} → Gegenbuchung ${b.id ?? ""}`, { instance: url, booking: b });
+  emit(ctx, `✓ Buchung storniert ${id} → Gegenbuchung ${b.id ?? ""}`, data);
 }
 
 export async function cmdBookingLinkDoc(args, ctx, unlink = false) {
@@ -434,10 +456,7 @@ export async function cmdBookingLinkDoc(args, ctx, unlink = false) {
         body: { document_id: docId },
         token: key
       });
-  emit(ctx, unlink ? `✓ Beleg-Verknüpfung gelöst (${id} ↔ ${docId})` : `✓ Beleg verknüpft (${id} ↔ ${docId})`, {
-    instance: url,
-    ...(data && typeof data === "object" ? data : { ok: true })
-  });
+  emit(ctx, unlink ? `✓ Beleg-Verknüpfung gelöst (${id} ↔ ${docId})` : `✓ Beleg verknüpft (${id} ↔ ${docId})`, data);
 }
 
 export async function cmdBookingSuggest(args, ctx) {
@@ -448,7 +467,7 @@ export async function cmdBookingSuggest(args, ctx) {
   const { url, key } = connect(args.instance);
   const bankId = need(args, "bank-id", "vibe-accounting booking suggest needs --bank-id <id>");
   const data = await request(url, { path: "/v1/bookings/suggest", query: { bank_id: bankId }, token: key });
-  if (ctx.json) return emit(ctx, "", { instance: url, bank_id: bankId, suggestion: data?.suggestion ?? data });
+  if (ctx.json) return emit(ctx, "", data);
   const s = data?.suggestion ?? data ?? {};
   console.log(
     [
@@ -475,7 +494,7 @@ export async function cmdDocuments(args, ctx) {
   const { url, key } = connect(args.instance);
   const data = await request(url, {
     path: "/v1/documents",
-    query: {
+    query: { ...listQuery(args),
       search: flag(args, "search"),
       from: flag(args, "from"),
       to: flag(args, "to"),
@@ -485,7 +504,7 @@ export async function cmdDocuments(args, ctx) {
     token: key
   });
   const { rows, total } = asList(data, "documents");
-  if (ctx.json) return emit(ctx, "", { instance: url, documents: rows, total });
+  if (ctx.json) return emit(ctx, "", data);
   if (rows.length === 0) return console.log("Keine Belege gefunden.");
   console.log(
     table(
@@ -521,7 +540,7 @@ export async function cmdDocumentShow(args, ctx) {
   const id = positionalId(args, "vibe-accounting document show needs --id <id>");
   const data = await request(url, { path: `/v1/documents/${encodeURIComponent(id)}`, token: key });
   const d = data?.document ?? data;
-  if (ctx.json) return emit(ctx, "", { instance: url, document: d });
+  if (ctx.json) return emit(ctx, "", data);
   console.log(
     [
       `Beleg ${d.id ?? id}`,
@@ -555,7 +574,7 @@ export async function cmdDocumentAdd(args, ctx) {
     }
   });
   const d = data?.document ?? data;
-  emit(ctx, `Beleg hochgeladen ${d.id ?? ""} (${d.number ?? ""}, Belegdatum ${date})`, { instance: url, document: d });
+  emit(ctx, `Beleg hochgeladen ${d.id ?? ""} (${d.number ?? ""}, Belegdatum ${date})`, data);
 }
 
 export async function cmdDocumentUpdate(args, ctx) {
@@ -575,7 +594,7 @@ export async function cmdDocumentUpdate(args, ctx) {
   if (Object.keys(body).length === 0) throw new UsageError("vibe-accounting document update needs at least one field to change");
   const data = await request(url, { method: "PUT", path: `/v1/documents/${encodeURIComponent(id)}`, body, token: key });
   const d = data?.document ?? data;
-  emit(ctx, `✓ Beleg aktualisiert ${d.id ?? id}`, { instance: url, document: d });
+  emit(ctx, `✓ Beleg aktualisiert ${d.id ?? id}`, data);
 }
 
 export async function cmdDocumentRm(args, ctx) {
@@ -585,8 +604,8 @@ export async function cmdDocumentRm(args, ctx) {
   }
   const { url, key } = connect(args.instance);
   const id = need(args, "id", "vibe-accounting document rm needs --id <id>");
-  await request(url, { method: "DELETE", path: `/v1/documents/${encodeURIComponent(id)}`, token: key });
-  emit(ctx, `✓ Beleg gelöscht ${id}`, { instance: url, ok: true, id });
+  const data = await request(url, { method: "DELETE", path: `/v1/documents/${encodeURIComponent(id)}`, token: key });
+  emit(ctx, `✓ Beleg gelöscht ${id}`, data);
 }
 
 // ------------------------------------------------------------------- bank accounts
@@ -601,9 +620,9 @@ export async function cmdAccounts(args, ctx) {
     return;
   }
   const { url, key } = connect(args.instance);
-  const data = await request(url, { path: "/v1/bank-accounts", token: key });
+  const data = await request(url, { path: "/v1/bank-accounts", query: listQuery(args), token: key });
   const { rows, total } = asList(data, "bank_accounts", "accounts");
-  if (ctx.json) return emit(ctx, "", { instance: url, accounts: rows, total });
+  if (ctx.json) return emit(ctx, "", data);
   if (rows.length === 0) return console.log("Keine Konten gefunden.");
   console.log(
     table(
@@ -650,7 +669,7 @@ export async function cmdAccountAdd(args, ctx) {
   if (args.cash === true) body.is_cash = true;
   const data = await request(url, { method: "POST", path: "/v1/bank-accounts", body, token: key });
   const a = data?.bank_account ?? data?.account ?? data;
-  emit(ctx, `Konto angelegt „${a.name ?? name}" ${a.id ?? ""}`, { instance: url, account: a });
+  emit(ctx, `Konto angelegt „${a.name ?? name}" ${a.id ?? ""}`, data);
 }
 
 export async function cmdAccountUpdate(args, ctx) {
@@ -667,7 +686,7 @@ export async function cmdAccountUpdate(args, ctx) {
   if (Object.keys(body).length === 0) throw new UsageError("vibe-accounting account update needs at least one field to change");
   const data = await request(url, { method: "PUT", path: `/v1/bank-accounts/${encodeURIComponent(id)}`, body, token: key });
   const a = data?.bank_account ?? data?.account ?? data;
-  emit(ctx, `✓ Konto aktualisiert ${a.id ?? id}`, { instance: url, account: a });
+  emit(ctx, `✓ Konto aktualisiert ${a.id ?? id}`, data);
 }
 
 export async function cmdAccountRm(args, ctx) {
@@ -677,8 +696,8 @@ export async function cmdAccountRm(args, ctx) {
   }
   const { url, key } = connect(args.instance);
   const id = need(args, "id", "vibe-accounting account rm needs --id <id>");
-  await request(url, { method: "DELETE", path: `/v1/bank-accounts/${encodeURIComponent(id)}`, token: key });
-  emit(ctx, `✓ Konto gelöscht ${id}`, { instance: url, ok: true, id });
+  const data = await request(url, { method: "DELETE", path: `/v1/bank-accounts/${encodeURIComponent(id)}`, token: key });
+  emit(ctx, `✓ Konto gelöscht ${id}`, data);
 }
 
 // ------------------------------------------------------------------- SKR chart of accounts
@@ -695,7 +714,7 @@ export async function cmdSkr(args, ctx) {
   const { url, key } = connect(args.instance);
   const data = await request(url, {
     path: "/v1/skr",
-    query: {
+    query: { ...listQuery(args),
       framework: flag(args, "framework"),
       search: flag(args, "search"),
       page: flag(args, "page"),
@@ -704,7 +723,7 @@ export async function cmdSkr(args, ctx) {
     token: key
   });
   const { rows, total } = asList(data, "skr", "accounts", "entries");
-  if (ctx.json) return emit(ctx, "", { instance: url, skr: rows, total });
+  if (ctx.json) return emit(ctx, "", data);
   if (rows.length === 0) return console.log("Keine SKR-Konten gefunden.");
   console.log(
     table(
@@ -736,9 +755,11 @@ export async function cmdSkrAdd(args, ctx) {
   const framework = need(args, "framework", "vibe-accounting skr add needs --framework <03|04|07|14|49|51|70>");
   const number = need(args, "number", "vibe-accounting skr add needs --number <Kontonummer>");
   const name = need(args, "name", "vibe-accounting skr add needs --name <v>");
-  const data = await request(url, { method: "POST", path: "/v1/skr", body: { framework, number, name }, token: key });
+  const body = { framework, number, name };
+  copyOpts(args, body, [["is-default", "is_default"], ["show-in-menu", "show_in_menu"]]);
+  const data = await request(url, { method: "POST", path: "/v1/skr", body, token: key });
   const s = data?.skr ?? data?.account ?? data;
-  emit(ctx, `SKR-Konto angelegt ${s.number ?? number} ${s.name ?? name}`, { instance: url, skr: s });
+  emit(ctx, `SKR-Konto angelegt ${s.number ?? number} ${s.name ?? name}`, data);
 }
 
 export async function cmdSkrUpdate(args, ctx) {
@@ -752,12 +773,12 @@ export async function cmdSkrUpdate(args, ctx) {
   copyOpts(args, body, [
     ["framework", "framework"],
     ["number", "number"],
-    ["name", "name"]
+    ["name", "name"], ["is-default", "is_default"], ["show-in-menu", "show_in_menu"]
   ]);
   if (Object.keys(body).length === 0) throw new UsageError("vibe-accounting skr update needs at least one field to change");
   const data = await request(url, { method: "PUT", path: `/v1/skr/${encodeURIComponent(id)}`, body, token: key });
   const s = data?.skr ?? data?.account ?? data;
-  emit(ctx, `✓ SKR-Konto aktualisiert ${s.id ?? id}`, { instance: url, skr: s });
+  emit(ctx, `✓ SKR-Konto aktualisiert ${s.id ?? id}`, data);
 }
 
 export async function cmdSkrRm(args, ctx) {
@@ -767,8 +788,8 @@ export async function cmdSkrRm(args, ctx) {
   }
   const { url, key } = connect(args.instance);
   const id = need(args, "id", "vibe-accounting skr rm needs --id <id>");
-  await request(url, { method: "DELETE", path: `/v1/skr/${encodeURIComponent(id)}`, token: key });
-  emit(ctx, `✓ SKR-Konto gelöscht ${id}`, { instance: url, ok: true, id });
+  const data = await request(url, { method: "DELETE", path: `/v1/skr/${encodeURIComponent(id)}`, token: key });
+  emit(ctx, `✓ SKR-Konto gelöscht ${id}`, data);
 }
 
 // ------------------------------------------------------------------- contacts
@@ -786,7 +807,7 @@ export async function cmdContacts(args, ctx) {
   const { url, key } = connect(args.instance);
   const data = await request(url, {
     path: "/v1/contacts",
-    query: {
+    query: { ...listQuery(args),
       type: flag(args, "type"),
       search: flag(args, "search"),
       page: flag(args, "page"),
@@ -795,7 +816,7 @@ export async function cmdContacts(args, ctx) {
     token: key
   });
   const { rows, total } = asList(data, "contacts");
-  if (ctx.json) return emit(ctx, "", { instance: url, contacts: rows, total });
+  if (ctx.json) return emit(ctx, "", data);
   if (rows.length === 0) return console.log("Keine Kontakte gefunden.");
   console.log(
     table(
@@ -828,7 +849,9 @@ Usage:
 
 Stammdaten werden verschachtelt gesendet: --legal-name/--tax-id/--tax-number/... →
 company_details{...}, --first-name/--last-name/... → person_details{...} (API-Vertrag §2).
-Adressen (--street/...) werden bei add UND update übermittelt.`;
+Adressen (--street/...) ersetzen bei add UND update die Adressliste.
+--addresses/--types/--roles akzeptieren vollständige JSON-Arrays, [] leert die Liste.
+--role ist wiederholbar. Nicht mit der jeweiligen JSON-Array-Option kombinieren.`;
 
 /** Contact-Body-Builder: flache CLI-Flags → verschachtelter API-Payload (P1-19). */
 function buildContactBody(args) {
@@ -850,6 +873,7 @@ function buildContactBody(args) {
     ["tax-number", "tax_number"],
     ["commercial-register", "commercial_register"],
     ["managing-director", "managing_director"],
+    ["logo-path", "logo_path"],
     ["iban", "iban"],
     ["bic", "bic"]
   ]);
@@ -867,7 +891,7 @@ function buildContactBody(args) {
   const street = flag(args, "street");
   const zip = flag(args, "zip");
   const city = flag(args, "city");
-  if (street !== undefined || zip !== undefined || city !== undefined) {
+  if (street !== undefined || zip !== undefined || city !== undefined || flag(args, "country") !== undefined || flag(args, "address-kind") !== undefined) {
     body.addresses = [
       {
         kind: flag(args, "address-kind") ?? "billing",
@@ -880,6 +904,14 @@ function buildContactBody(args) {
   }
   const types = flagAll(args, "type");
   if (types.length) body.types = types;
+  const roles = flagAll(args, "role");
+  if (roles.length) body.roles = roles;
+  for (const name of ["addresses", "types", "roles"]) {
+    const value = flag(args, name);
+    if (value === undefined) continue;
+    if (body[name] !== undefined) throw new UsageError(`--${name} nicht mit einzelnen ${name}-Feldern kombinieren`);
+    body[name] = jsonFlag(value, name);
+  }
   return body;
 }
 
@@ -892,7 +924,7 @@ export async function cmdContactShow(args, ctx) {
   const id = positionalId(args, "vibe-accounting contact show needs --id <id>");
   const data = await request(url, { path: `/v1/contacts/${encodeURIComponent(id)}`, token: key });
   const c = data?.contact ?? data;
-  if (ctx.json) return emit(ctx, "", { instance: url, contact: c });
+  if (ctx.json) return emit(ctx, "", data);
   console.log(
     [
       `Kontakt ${c.id ?? id}`,
@@ -918,7 +950,7 @@ export async function cmdContactAdd(args, ctx) {
   body.display_name = displayName;
   const data = await request(url, { method: "POST", path: "/v1/contacts", body, token: key });
   const c = data?.contact ?? data;
-  emit(ctx, `Kontakt angelegt „${c.display_name ?? displayName}" ${c.id ?? ""}`, { instance: url, contact: c });
+  emit(ctx, `Kontakt angelegt „${c.display_name ?? displayName}" ${c.id ?? ""}`, data);
 }
 
 export async function cmdContactUpdate(args, ctx) {
@@ -933,7 +965,7 @@ export async function cmdContactUpdate(args, ctx) {
   if (Object.keys(body).length === 0) throw new UsageError("vibe-accounting contact update needs at least one field to change");
   const data = await request(url, { method: "PUT", path: `/v1/contacts/${encodeURIComponent(id)}`, body, token: key });
   const c = data?.contact ?? data;
-  emit(ctx, `✓ Kontakt aktualisiert ${c.id ?? id}`, { instance: url, contact: c });
+  emit(ctx, `✓ Kontakt aktualisiert ${c.id ?? id}`, data);
 }
 
 export async function cmdContactRm(args, ctx) {
@@ -943,8 +975,8 @@ export async function cmdContactRm(args, ctx) {
   }
   const { url, key } = connect(args.instance);
   const id = need(args, "id", "vibe-accounting contact rm needs --id <id>");
-  await request(url, { method: "DELETE", path: `/v1/contacts/${encodeURIComponent(id)}`, token: key });
-  emit(ctx, `✓ Kontakt gelöscht ${id}`, { instance: url, ok: true, id });
+  const data = await request(url, { method: "DELETE", path: `/v1/contacts/${encodeURIComponent(id)}`, token: key });
+  emit(ctx, `✓ Kontakt gelöscht ${id}`, data);
 }
 
 // ------------------------------------------------------------------- categories
@@ -959,9 +991,9 @@ export async function cmdCategories(args, ctx) {
     return;
   }
   const { url, key } = connect(args.instance);
-  const data = await request(url, { path: "/v1/categories", token: key });
+  const data = await request(url, { path: "/v1/categories", query: listQuery(args), token: key });
   const { rows, total } = asList(data, "categories");
-  if (ctx.json) return emit(ctx, "", { instance: url, categories: rows, total });
+  if (ctx.json) return emit(ctx, "", data);
   if (rows.length === 0) return console.log("Keine Kategorien gefunden.");
   const flat = [];
   const walk = (nodes, depth) => {
@@ -998,7 +1030,7 @@ export async function cmdCategoryAdd(args, ctx) {
   ]);
   const data = await request(url, { method: "POST", path: "/v1/categories", body, token: key });
   const c = data?.category ?? data;
-  emit(ctx, `Kategorie angelegt „${c.name ?? name}" ${c.id ?? ""}`, { instance: url, category: c });
+  emit(ctx, `Kategorie angelegt „${c.name ?? name}" ${c.id ?? ""}`, data);
 }
 
 export async function cmdCategoryRm(args, ctx) {
@@ -1009,8 +1041,8 @@ export async function cmdCategoryRm(args, ctx) {
   checkUnknownFlags("category rm", args);
   const { url, key } = connect(args.instance);
   const id = need(args, "id", "vibe-accounting category rm needs --id <id>");
-  await request(url, { method: "DELETE", path: `/v1/categories/${encodeURIComponent(id)}`, token: key });
-  emit(ctx, `✓ Kategorie gelöscht ${id}`, { instance: url, ok: true, id });
+  const data = await request(url, { method: "DELETE", path: `/v1/categories/${encodeURIComponent(id)}`, token: key });
+  emit(ctx, `✓ Kategorie gelöscht ${id}`, data);
 }
 
 // ------------------------------------------------------------------- articles
@@ -1027,7 +1059,7 @@ export async function cmdArticles(args, ctx) {
   const { url, key } = connect(args.instance);
   const data = await request(url, {
     path: "/v1/articles",
-    query: {
+    query: { ...listQuery(args),
       active: flag(args, "active"),
       search: flag(args, "search"),
       page: flag(args, "page"),
@@ -1036,7 +1068,7 @@ export async function cmdArticles(args, ctx) {
     token: key
   });
   const { rows, total } = asList(data, "articles");
-  if (ctx.json) return emit(ctx, "", { instance: url, articles: rows, total });
+  if (ctx.json) return emit(ctx, "", data);
   if (rows.length === 0) return console.log("Keine Artikel gefunden.");
   console.log(
     table(
@@ -1065,6 +1097,7 @@ const ARTICLE_FIELDS = [
   ["net-price", "net_price_eur"],
   ["unit", "unit"],
   ["tax-rate", "tax_rate"],
+  ["description", "description"],
   ["active", "active"]
 ];
 
@@ -1080,7 +1113,7 @@ export async function cmdArticleAdd(args, ctx) {
   copyOpts(args, body, ARTICLE_FIELDS.filter(([o]) => !["name", "net-price"].includes(o)));
   const data = await request(url, { method: "POST", path: "/v1/articles", body, token: key });
   const a = data?.article ?? data;
-  emit(ctx, `Artikel angelegt „${a.name ?? name}" ${a.id ?? ""}`, { instance: url, article: a });
+  emit(ctx, `Artikel angelegt „${a.name ?? name}" ${a.id ?? ""}`, data);
 }
 
 export async function cmdArticleUpdate(args, ctx) {
@@ -1095,7 +1128,7 @@ export async function cmdArticleUpdate(args, ctx) {
   if (Object.keys(body).length === 0) throw new UsageError("vibe-accounting article update needs at least one field to change");
   const data = await request(url, { method: "PUT", path: `/v1/articles/${encodeURIComponent(id)}`, body, token: key });
   const a = data?.article ?? data;
-  emit(ctx, `✓ Artikel aktualisiert ${a.id ?? id}`, { instance: url, article: a });
+  emit(ctx, `✓ Artikel aktualisiert ${a.id ?? id}`, data);
 }
 
 export async function cmdArticleRm(args, ctx) {
@@ -1105,8 +1138,8 @@ export async function cmdArticleRm(args, ctx) {
   }
   const { url, key } = connect(args.instance);
   const id = need(args, "id", "vibe-accounting article rm needs --id <id>");
-  await request(url, { method: "DELETE", path: `/v1/articles/${encodeURIComponent(id)}`, token: key });
-  emit(ctx, `✓ Artikel gelöscht ${id}`, { instance: url, ok: true, id });
+  const data = await request(url, { method: "DELETE", path: `/v1/articles/${encodeURIComponent(id)}`, token: key });
+  emit(ctx, `✓ Artikel gelöscht ${id}`, data);
 }
 
 // ------------------------------------------------------------------- invoices & quotes
@@ -1123,10 +1156,10 @@ export async function cmdInvoices(args, ctx, docType) {
   }
   const { url, key } = connect(args.instance);
   const data = await request(url, {
-    path: "/v1/invoices",
-    query: {
+    path: docType === "quote" ? "/v1/quotes" : "/v1/invoices",
+    query: { ...listQuery(args),
       status: flag(args, "status"),
-      type: docType ?? flag(args, "type"),
+      type: docType === "quote" ? undefined : flag(args, "type"),
       overdue: flag(args, "overdue"),
       page: flag(args, "page"),
       limit: flag(args, "limit")
@@ -1134,8 +1167,7 @@ export async function cmdInvoices(args, ctx, docType) {
     token: key
   });
   const { rows, total } = asList(data, "invoices");
-  const label = docType === "quote" ? "quotes" : "invoices";
-  if (ctx.json) return emit(ctx, "", { instance: url, [label]: rows, total });
+  if (ctx.json) return emit(ctx, "", data);
   if (rows.length === 0) return console.log(docType === "quote" ? "Keine Angebote gefunden." : "Keine Rechnungen gefunden.");
   console.log(
     table(
@@ -1163,7 +1195,20 @@ Usage:
   vibe-accounting invoice finalize --id <id>   (draft → final, friert Nummer/Snapshots ein)
   vibe-accounting invoice rm --id <id>
   vibe-accounting invoice send --id <id> [--to <email>]
-  vibe-accounting invoice payment add --id <invoiceId> --amount <eur> [--booking-id <id>] [--paid-at <iso>]
+  vibe-accounting invoice payment add --id <invoiceId> --amount <eur>
+      [--booking-id <id>] [--bank-account-id <id>] [--paid-at YYYY-MM-DD]
+  vibe-accounting invoice correction add <id> --issue-date YYYY-MM-DD
+      --legal-ground agreed_repayment --reason <grund> --document-id <uuid>
+      --vat-pending-account-id <uuid>
+  vibe-accounting invoice refunds <id>
+  vibe-accounting invoice refund add <id> --source-payment-id <uuid>
+      --kind consideration|overpayment --amount <eur> --refunded-at YYYY-MM-DD
+      --bank-account-id <uuid> --document-id <uuid> --reference <bankreferenz>
+      --reason <grund> --idempotency-key <uuid> [--booking-id <uuid>]
+      --correction-id <uuid> nur und zwingend bei consideration
+  Korrektur und Geldrückzahlung sind getrennt, keine automatische Rückzahlung.
+  Nur belegte vollständige Rückzahlungsvereinbarung, EUR, deutsches 7%/19%-Geschäft.
+  Keine freie Steuerperiode, Teilgutschrift, Aufrechnung oder erfundene Annahme.
   vibe-accounting invoice pdf <id> --out <file>
   vibe-accounting invoice xml <id> --out <file>   (XRechnung EN 16931)`;
 
@@ -1186,9 +1231,9 @@ function invoiceItems(args, required) {
     const [description, qty, net, tax, unit] = parts;
     if (!description) throw new UsageError(`--item needs at least a text (got "${spec}")`);
     const item = { description };
-    if (qty) item.quantity = Number(qty);
+    if (qty) item.quantity = qty;
     if (net) item.net_price_eur = net;
-    if (tax) item.tax_rate = Number(tax);
+    if (tax) item.tax_rate = tax;
     if (unit) item.unit = unit;
     items.push(item);
   }
@@ -1207,7 +1252,7 @@ export async function cmdInvoiceShow(args, ctx) {
   const id = positionalId(args, "vibe-accounting invoice show needs --id <id>");
   const data = await request(url, { path: `/v1/invoices/${encodeURIComponent(id)}`, token: key });
   const inv = data?.invoice ?? data;
-  if (ctx.json) return emit(ctx, "", { instance: url, invoice: inv });
+  if (ctx.json) return emit(ctx, "", data);
   const lines = [
     `Rechnung ${inv.number ?? inv.id ?? id} (${inv.status ?? "—"})`,
     `  Kunde:  ${inv.buyer_name ?? inv.buyer_snapshot?.display_name ?? inv.buyer_snapshot?.name ?? "—"}`,
@@ -1243,17 +1288,16 @@ export async function cmdInvoiceAdd(args, ctx, docType = "invoice") {
     ["issue-date", "issue_date"],
     ["due-date", "due_date"],
     ["valid-until", "valid_until"],
+    ["delivery-date", "delivery_date"], ["buyer-reference", "buyer_reference"],
     ["notes", "notes"]
   ]);
-  const data = await request(url, { method: "POST", path: "/v1/invoices", body, token: key });
+  for (const name of ["seller-snapshot", "buyer-snapshot"]) if (args[name] !== undefined) body[name.replaceAll("-", "_")] = jsonFlag(args[name], name, "object");
+  const data = await request(url, { method: "POST", path: docType === "quote" ? "/v1/quotes" : "/v1/invoices", body, token: key });
   const inv = data?.invoice ?? data;
-  emit(ctx, `${docType === "quote" ? "Angebot" : "Rechnung"} angelegt ${inv.number ?? inv.id ?? ""}`, {
-    instance: url,
-    [docType === "quote" ? "quote" : "invoice"]: inv
-  });
+  emit(ctx, `${docType === "quote" ? "Angebot" : "Rechnung"} angelegt ${inv.number ?? inv.id ?? ""}`, data);
 }
 
-export async function cmdInvoiceUpdate(args, ctx) {
+export async function cmdInvoiceUpdate(args, ctx, docType = "invoice") {
   if (wantsHelp(args)) {
     console.log(INVOICE_HELP);
     return;
@@ -1264,12 +1308,16 @@ export async function cmdInvoiceUpdate(args, ctx) {
   copyOpts(args, body, [
     ["notes", "notes"],
     ["due-date", "due_date"],
-    ["issue-date", "issue_date"]
+    ["issue-date", "issue_date"], ["valid-until", "valid_until"],
+    ["contact-id", "contact_id"], ["delivery-date", "delivery_date"],
+    ["buyer-reference", "buyer_reference"], ["status", "status"]
   ]);
+  if (args.item !== undefined || args.items !== undefined) body.items = invoiceItems(args, false);
+  for (const name of ["seller-snapshot", "buyer-snapshot"]) if (args[name] !== undefined) body[name.replaceAll("-", "_")] = jsonFlag(args[name], name, "object");
   if (Object.keys(body).length === 0) throw new UsageError("vibe-accounting invoice update needs at least one field to change");
-  const data = await request(url, { method: "PUT", path: `/v1/invoices/${encodeURIComponent(id)}`, body, token: key });
+  const data = await request(url, { method: "PUT", path: `/v1/${docType === "quote" ? "quotes" : "invoices"}/${encodeURIComponent(id)}`, body, token: key });
   const inv = data?.invoice ?? data;
-  emit(ctx, `✓ Rechnung aktualisiert ${inv.number ?? inv.id ?? id}`, { instance: url, invoice: inv });
+  emit(ctx, `✓ Rechnung aktualisiert ${inv.number ?? inv.id ?? id}`, data);
 }
 
 export async function cmdInvoiceFinalize(args, ctx) {
@@ -1282,7 +1330,7 @@ export async function cmdInvoiceFinalize(args, ctx) {
   const id = positionalId(args, "vibe-accounting invoice finalize needs --id <id>");
   const data = await request(url, { method: "POST", path: `/v1/invoices/${encodeURIComponent(id)}/finalize`, token: key });
   const inv = data?.invoice ?? data;
-  emit(ctx, `✓ Rechnung finalisiert ${inv.number ?? inv.id ?? id}`, { instance: url, invoice: inv });
+  emit(ctx, `✓ Rechnung finalisiert ${inv.number ?? inv.id ?? id}`, data);
 }
 
 export async function cmdInvoiceRm(args, ctx, docType = "invoice") {
@@ -1292,8 +1340,8 @@ export async function cmdInvoiceRm(args, ctx, docType = "invoice") {
   }
   const { url, key } = connect(args.instance);
   const id = need(args, "id", `vibe-accounting ${docType === "quote" ? "quote" : "invoice"} rm needs --id <id>`);
-  await request(url, { method: "DELETE", path: `/v1/invoices/${encodeURIComponent(id)}`, token: key });
-  emit(ctx, `✓ ${docType === "quote" ? "Angebot" : "Rechnung"} gelöscht ${id}`, { instance: url, ok: true, id });
+  const data = await request(url, { method: "DELETE", path: `/v1/${docType === "quote" ? "quotes" : "invoices"}/${encodeURIComponent(id)}`, token: key });
+  emit(ctx, `✓ ${docType === "quote" ? "Angebot" : "Rechnung"} gelöscht ${id}`, data);
 }
 
 export async function cmdInvoiceSend(args, ctx) {
@@ -1312,7 +1360,7 @@ export async function cmdInvoiceSend(args, ctx) {
     body,
     token: key
   });
-  emit(ctx, `✓ Rechnung versendet ${id}`, { instance: url, ...(data && typeof data === "object" ? data : { ok: true }) });
+  emit(ctx, `✓ Rechnung versendet ${id}`, data);
 }
 
 export async function cmdInvoicePaymentAdd(args, ctx) {
@@ -1322,11 +1370,14 @@ export async function cmdInvoicePaymentAdd(args, ctx) {
   }
   checkUnknownFlags("invoice payment add", args);
   const { url, key } = connect(args.instance);
-  const id = need(args, "id", "vibe-accounting invoice payment add needs --id <invoiceId>");
+  const id = positionalId(args, "vibe-accounting invoice payment add needs --id <invoiceId>");
   const amount = need(args, "amount", "vibe-accounting invoice payment add needs --amount <eur> (z. B. 19.99)");
+  positiveEuroFlag(amount, 'amount', 128);
+  if (args['paid-at'] !== undefined) dateFlag(args['paid-at'], 'paid-at');
   const body = { amount_eur: amount };
   copyOpts(args, body, [
     ["booking-id", "booking_id"],
+    ["bank-account-id", "bank_account_id"],
     ["paid-at", "paid_at"]
   ]);
   const data = await request(url, {
@@ -1335,8 +1386,7 @@ export async function cmdInvoicePaymentAdd(args, ctx) {
     body,
     token: key
   });
-  const p = data?.payment ?? data;
-  emit(ctx, `✓ Zahlung gebucht ${eurCell({ amount_eur: amount })} auf Rechnung ${id}`, { instance: url, payment: p });
+  emit(ctx, `✓ Zahlung gebucht ${eurCell({ amount_eur: amount })} auf Rechnung ${id}`, data);
 }
 
 export async function cmdInvoiceFile(args, ctx, kind) {
@@ -1377,7 +1427,7 @@ export async function cmdQuoteConvert(args, ctx) {
   const id = positionalId(args, "vibe-accounting quote convert needs --id <id>");
   const data = await request(url, { method: "POST", path: `/v1/invoices/${encodeURIComponent(id)}/convert`, token: key });
   const inv = data?.invoice ?? data;
-  emit(ctx, `✓ Angebot ${id} → Rechnung ${inv.number ?? inv.id ?? ""}`, { instance: url, invoice: inv });
+  emit(ctx, `✓ Angebot ${id} → Rechnung ${inv.number ?? inv.id ?? ""}`, data);
 }
 
 // ------------------------------------------------------------------- reminders
@@ -1394,11 +1444,11 @@ export async function cmdReminders(args, ctx) {
   const { url, key } = connect(args.instance);
   const data = await request(url, {
     path: "/v1/reminders",
-    query: { due_within_days: flag(args, "due-within-days") },
+    query: { ...listQuery(args), due_within_days: flag(args, "due-within-days") },
     token: key
   });
   const { rows, total } = asList(data, "reminders");
-  if (ctx.json) return emit(ctx, "", { instance: url, reminders: rows, total });
+  if (ctx.json) return emit(ctx, "", data);
   if (rows.length === 0) return console.log("Keine Mahnungen gefunden.");
   console.log(
     table(
@@ -1432,7 +1482,7 @@ export async function cmdReminderAdd(args, ctx) {
   if (notes !== undefined) body.notes = notes;
   const data = await request(url, { method: "POST", path: "/v1/reminders", body, token: key });
   const r = data?.reminder ?? data;
-  emit(ctx, `Mahnung (Stufe ${level}) angelegt ${r.id ?? ""}`, { instance: url, reminder: r });
+  emit(ctx, `Mahnung (Stufe ${level}) angelegt ${r.id ?? ""}`, data);
 }
 
 // ------------------------------------------------------------------- assets
@@ -1449,11 +1499,11 @@ export async function cmdAssets(args, ctx) {
   const { url, key } = connect(args.instance);
   const data = await request(url, {
     path: "/v1/assets",
-    query: { method: flag(args, "method"), page: flag(args, "page"), limit: flag(args, "limit") },
+    query: { ...listQuery(args), method: flag(args, "method"), parent_id: flag(args, "parent-id"), page: flag(args, "page"), limit: flag(args, "limit") },
     token: key
   });
   const { rows, total } = asList(data, "assets");
-  if (ctx.json) return emit(ctx, "", { instance: url, assets: rows, total });
+  if (ctx.json) return emit(ctx, "", data);
   if (rows.length === 0) return console.log("Keine Anlagen gefunden.");
   console.log(
     table(
@@ -1473,9 +1523,20 @@ export async function cmdAssets(args, ctx) {
 export const ASSET_HELP = `vibe-accounting asset — add | update | rm | schedule
 
 Usage:
-  vibe-accounting asset add --name <v> --category-id <id> --acquired-at <iso>
-                            --cost <eur> --method linear|declining|gwg
-                            [--useful-life <years>] [--notes <v>]
+  vibe-accounting asset add --name <v> --acquired-at <iso> --cost <eur>
+                            --method linear|declining|gwg --movable-asset true|false
+                            --fixed-asset-coa-id <id> --depreciation-coa-id <id>
+                            [--category-id <id>] [--useful-life <years>] [--notes <v>]
+  Kategorien: vibe-accounting asset-categories
+  vibe-accounting asset depreciate --id <id> --year <yyyy>
+  vibe-accounting asset dispose <id> --disposed-at YYYY-MM-DD
+      --kind scrapping|invoiced-sale --reason <grund> --document-id <uuid>
+      --residual-coa-id <uuid>
+      [--sale-invoice-id <uuid> --sale-revenue-booking-id <uuid>]
+  Beide Verkaufsverknüpfungen sind nur bei invoiced-sale erforderlich und erlaubt.
+  Ein Abgangsjahr genügt nicht. Kein Verkaufserlös, keine Steuer oder Bankbewegung
+  wird erneut angelegt. Sonderfälle wie Privatentnahme und freie Barverkäufe
+  sind nicht unterstützt und werden als Fehler abgelehnt.
   vibe-accounting asset update --id <id> [--name <v> ...]
   vibe-accounting asset rm --id <id>
   vibe-accounting asset schedule --id <id>   (AfA-Plan live gerechnet)`;
@@ -1487,6 +1548,7 @@ const ASSET_FIELDS = [
   ["cost", "cost_eur"],
   ["method", "method"],
   ["useful-life", "useful_life_years"],
+  ["parent-id", "parent_id"], ["booking-id", "booking_id"], ["declining-rate", "declining_rate_pct"],
   ["notes", "notes"]
 ];
 
@@ -1498,11 +1560,6 @@ export async function cmdAssetAdd(args, ctx) {
   checkUnknownFlags("asset add", args);
   const { url, key } = connect(args.instance);
   const categoryId = flag(args, "category-id") ?? flag(args, "category");
-  if (categoryId === undefined || categoryId === "") {
-    throw new UsageError(
-      "vibe-accounting asset add needs --category-id <id> — list available ids with: vibe-accounting category list"
-    );
-  }
   const body = {
     name: need(args, "name", "vibe-accounting asset add needs --name <v>"),
     category_id: categoryId,
@@ -1510,13 +1567,10 @@ export async function cmdAssetAdd(args, ctx) {
     cost_eur: need(args, "cost", "vibe-accounting asset add needs --cost <eur> (z. B. 1299.00)"),
     method: need(args, "method", "vibe-accounting asset add needs --method linear|declining|gwg")
   };
-  copyOpts(args, body, [
-    ["useful-life", "useful_life_years"],
-    ["notes", "notes"]
-  ]);
+  copyOpts(args, body, [...ASSET_FIELDS, ["movable-asset", "movable_asset"], ["independently-usable", "independently_usable"], ["fixed-asset-coa-id", "fixed_asset_coa_id"], ["depreciation-coa-id", "depreciation_coa_id"]]);
   const data = await request(url, { method: "POST", path: "/v1/assets", body, token: key });
   const a = data?.asset ?? data;
-  emit(ctx, `Anlage angelegt ${a.inventory_number ?? a.id ?? ""} („${a.name ?? body.name}")`, { instance: url, asset: a });
+  emit(ctx, `Anlage angelegt ${a.inventory_number ?? a.id ?? ""} („${a.name ?? body.name}")`, data);
 }
 
 export async function cmdAssetUpdate(args, ctx) {
@@ -1528,20 +1582,11 @@ export async function cmdAssetUpdate(args, ctx) {
   const { url, key } = connect(args.instance);
   const id = need(args, "id", "vibe-accounting asset update needs --id <id>");
   const body = {};
-  copyOpts(args, body, [
-    ["name", "name"],
-    ["category-id", "category_id"],
-    ["category", "category_id"],
-    ["acquired-at", "acquired_at"],
-    ["cost", "cost_eur"],
-    ["method", "method"],
-    ["useful-life", "useful_life_years"],
-    ["notes", "notes"]
-  ]);
+  copyOpts(args, body, [...ASSET_FIELDS, ["category", "category_id"]]);
   if (Object.keys(body).length === 0) throw new UsageError("vibe-accounting asset update needs at least one field to change");
   const data = await request(url, { method: "PUT", path: `/v1/assets/${encodeURIComponent(id)}`, body, token: key });
   const a = data?.asset ?? data;
-  emit(ctx, `✓ Anlage aktualisiert ${a.id ?? id}`, { instance: url, asset: a });
+  emit(ctx, `✓ Anlage aktualisiert ${a.id ?? id}`, data);
 }
 
 export async function cmdAssetRm(args, ctx) {
@@ -1551,8 +1596,8 @@ export async function cmdAssetRm(args, ctx) {
   }
   const { url, key } = connect(args.instance);
   const id = need(args, "id", "vibe-accounting asset rm needs --id <id>");
-  await request(url, { method: "DELETE", path: `/v1/assets/${encodeURIComponent(id)}`, token: key });
-  emit(ctx, `✓ Anlage gelöscht ${id}`, { instance: url, ok: true, id });
+  const data = await request(url, { method: "DELETE", path: `/v1/assets/${encodeURIComponent(id)}`, token: key });
+  emit(ctx, `✓ Anlage gelöscht ${id}`, data);
 }
 
 export async function cmdAssetSchedule(args, ctx) {
@@ -1562,10 +1607,10 @@ export async function cmdAssetSchedule(args, ctx) {
   }
   const { url, key } = connect(args.instance);
   const id = positionalId(args, "vibe-accounting asset schedule needs --id <id>");
-  const data = await request(url, { path: `/v1/assets/${encodeURIComponent(id)}`, token: key });
+  const data = await request(url, { path: `/v1/assets/${encodeURIComponent(id)}/schedule`, token: key });
   const a = data?.asset ?? data;
   const schedule = a.schedule ?? [];
-  if (ctx.json) return emit(ctx, "", { instance: url, asset: a, schedule });
+  if (ctx.json) return emit(ctx, "", data);
   if (!Array.isArray(schedule) || schedule.length === 0) return console.log(`Kein AfA-Plan für Anlage ${id}.`);
   console.log(`AfA-Plan ${a.inventory_number ?? id} („${a.name ?? ""}", ${a.method ?? ""}):`);
   console.log(
@@ -1602,7 +1647,7 @@ export async function cmdWorktime(args, ctx, sub) {
     const { url, key } = connect(args.instance);
     const data = await request(url, {
       path: "/v1/worktime",
-      query: {
+      query: { ...listQuery(args),
         person: flag(args, "person"),
         from: flag(args, "from"),
         to: flag(args, "to"),
@@ -1613,7 +1658,7 @@ export async function cmdWorktime(args, ctx, sub) {
       token: key
     });
     const { rows, total } = asList(data, "worktime", "entries");
-    if (ctx.json) return emit(ctx, "", { instance: url, worktime: rows, total });
+    if (ctx.json) return emit(ctx, "", data);
     if (rows.length === 0) return console.log("Keine Arbeitszeiten gefunden.");
     console.log(
       table(
@@ -1654,7 +1699,7 @@ export async function cmdWorktimeAdd(args, ctx) {
   ]);
   const data = await request(url, { method: "POST", path: "/v1/worktime", body, token: key });
   const w = data?.worktime ?? data?.entry ?? data;
-  emit(ctx, `Arbeitszeit angelegt ${w.id ?? ""} (${body.person_name}, ${body.date})`, { instance: url, worktime: w });
+  emit(ctx, `Arbeitszeit angelegt ${w.id ?? ""} (${body.person_name}, ${body.date})`, data);
 }
 
 export async function cmdWorktimeRm(args, ctx) {
@@ -1664,8 +1709,8 @@ export async function cmdWorktimeRm(args, ctx) {
   }
   const { url, key } = connect(args.instance);
   const id = need(args, "id", "vibe-accounting worktime rm needs --id <id>");
-  await request(url, { method: "DELETE", path: `/v1/worktime/${encodeURIComponent(id)}`, token: key });
-  emit(ctx, `✓ Arbeitszeit gelöscht ${id}`, { instance: url, ok: true, id });
+  const data = await request(url, { method: "DELETE", path: `/v1/worktime/${encodeURIComponent(id)}`, token: key });
+  emit(ctx, `✓ Arbeitszeit gelöscht ${id}`, data);
 }
 
 export async function cmdWorktimePdf(args, ctx) {
@@ -1701,7 +1746,7 @@ export async function cmdTrips(args, ctx, sub) {
       token: key
     });
     const t = data?.trip ?? data;
-    if (ctx.json) return emit(ctx, "", { instance: url, trip: t });
+    if (ctx.json) return emit(ctx, "", data);
     if (!t || !t.id) return console.log("Keine letzte Fahrt gefunden.");
     console.log(`Letzte Fahrt ${t.driver ?? ""}: ${t.start_location ?? ""} → ${t.destination ?? ""} (km ${t.odometer_start ?? "?"}–${t.odometer_end ?? "?"})`);
     return;
@@ -1709,7 +1754,7 @@ export async function cmdTrips(args, ctx, sub) {
   const { url, key } = connect(args.instance);
   const data = await request(url, {
     path: "/v1/trips",
-    query: {
+    query: { ...listQuery(args),
       driver: flag(args, "driver"),
       from: flag(args, "from"),
       to: flag(args, "to"),
@@ -1719,7 +1764,7 @@ export async function cmdTrips(args, ctx, sub) {
     token: key
   });
   const { rows, total } = asList(data, "trips");
-  if (ctx.json) return emit(ctx, "", { instance: url, trips: rows, total });
+  if (ctx.json) return emit(ctx, "", data);
   if (rows.length === 0) return console.log("Keine Fahrten gefunden.");
   console.log(
     table(
@@ -1763,7 +1808,7 @@ export async function cmdTripAdd(args, ctx) {
   ]);
   const data = await request(url, { method: "POST", path: "/v1/trips", body, token: key });
   const t = data?.trip ?? data;
-  emit(ctx, `Fahrt angelegt ${t.id ?? ""} (${body.start_location} → ${body.destination})`, { instance: url, trip: t });
+  emit(ctx, `Fahrt angelegt ${t.id ?? ""} (${body.start_location} → ${body.destination})`, data);
 }
 
 export async function cmdTripRm(args, ctx) {
@@ -1773,8 +1818,8 @@ export async function cmdTripRm(args, ctx) {
   }
   const { url, key } = connect(args.instance);
   const id = need(args, "id", "vibe-accounting trip rm needs --id <id>");
-  await request(url, { method: "DELETE", path: `/v1/trips/${encodeURIComponent(id)}`, token: key });
-  emit(ctx, `✓ Fahrt gelöscht ${id}`, { instance: url, ok: true, id });
+  const data = await request(url, { method: "DELETE", path: `/v1/trips/${encodeURIComponent(id)}`, token: key });
+  emit(ctx, `✓ Fahrt gelöscht ${id}`, data);
 }
 
 // ------------------------------------------------------------------- dashboard / euer / open-items
@@ -1794,7 +1839,7 @@ export async function cmdDashboard(args, ctx) {
     query: { year: flag(args, "year"), account_id: flag(args, "account-id", "accountId") },
     token: key
   });
-  if (ctx.json) return emit(ctx, "", { instance: url, dashboard: data });
+  if (ctx.json) return emit(ctx, "", data);
   const d = data?.dashboard ?? data ?? {};
   const lines = [`Dashboard ${flag(args, "year") ?? d.year ?? ""}`.trim()];
   const t = d.totals ?? {};
@@ -1833,7 +1878,7 @@ export async function cmdEuer(args, ctx) {
   }
   const { url, key } = connect(args.instance);
   const data = await request(url, { path: "/v1/euer", query: { year: flag(args, "year") }, token: key });
-  if (ctx.json) return emit(ctx, "", { instance: url, euer: data });
+  if (ctx.json) return emit(ctx, "", data);
   const e = data?.euer ?? data ?? {};
   const groups = [
     ["Betriebseinnahmen", e.einnahmen, e.totals?.einnahmen_eur],
@@ -1849,7 +1894,7 @@ export async function cmdEuer(args, ctx) {
       out.push(`\n${label}${total !== undefined ? ` (${total} €)` : ""}:`);
       out.push(
         table(
-          safe.slice(0, 20).map((l) => ({
+          safe.map((l) => ({
             konto: l.account ?? "",
             name: l.name ?? "",
             betrag: eurCell(l, "amount_eur", "amount"),
@@ -1884,9 +1929,9 @@ export async function cmdOpenItems(args, ctx) {
     return;
   }
   const { url, key } = connect(args.instance);
-  const data = await request(url, { path: "/v1/open-items", token: key });
+  const data = await request(url, { path: "/v1/open-items", query: listQuery(args), token: key });
   const { rows, total } = asList(data, "open_items", "openItems", "invoices");
-  if (ctx.json) return emit(ctx, "", { instance: url, open_items: rows, total });
+  if (ctx.json) return emit(ctx, "", data);
   if (rows.length === 0) return console.log("Keine offenen Posten.");
   console.log(
     table(
@@ -1924,7 +1969,7 @@ export async function cmdImportWiso(args, ctx) {
     token: key,
     filePath: file
   });
-  if (ctx.json) return emit(ctx, "", { instance: url, file, commit, ...(data && typeof data === "object" ? data : { result: data }) });
+  if (ctx.json) return emit(ctx, "", data);
   const preview = data?.preview ?? [];
   const errors = data?.errors ?? [];
   if (commit) {
@@ -1951,11 +1996,13 @@ export async function cmdImportWiso(args, ctx) {
   }
 }
 
-export const EXPORT_HELP = `vibe-accounting export — DATEV-CSV | DB-Dump (Download)
+export const EXPORT_HELP = `vibe-accounting export — DATEV-CSV | Fachbackup | Z3 (Download)
 
 Usage:
   vibe-accounting export datev --from <iso> --to <iso> --out <file>
-  vibe-accounting export db --out <file>`;
+  vibe-accounting export backup --out <file>   (vollständiges JSON-Bundle)
+  vibe-accounting export z3 --out <file>       (vollständiges JSON-Bundle)
+  vibe-accounting export db --out <file>       (dauerhaft deaktiviert, HTTP 410)`;
 
 export async function cmdExportDatev(args, ctx) {
   if (wantsHelp(args)) {
@@ -1966,7 +2013,7 @@ export async function cmdExportDatev(args, ctx) {
   const out = need(args, "out", "vibe-accounting export datev needs --out <file>");
   const result = await download(url, {
     path: "/v1/export/datev",
-    query: { from: flag(args, "from"), to: flag(args, "to") },
+    query: { from: need(args, "from", "export datev benötigt --from"), to: need(args, "to", "export datev benötigt --to") },
     token: key,
     out
   });
@@ -1986,7 +2033,7 @@ export async function cmdExportDb(args, ctx) {
 
 // ------------------------------------------------------------------- tokens
 
-export const TOKENS_HELP = `vibe-accounting tokens — manage API tokens (token auth suffices, self-service)
+export const TOKENS_HELP = `vibe-accounting tokens — API-Token verwalten. Neuanlage erfordert eine Web-Session; die Token-CLI meldet session_required
 
 Usage:
   vibe-accounting tokens create --name <label>   (prints the va_… secret ONCE)
@@ -2000,9 +2047,12 @@ export async function cmdTokensCreate(args, ctx) {
   }
   const { url, key } = connect(args.instance);
   const name = need(args, "name", "vibe-accounting tokens create needs --name <label>");
-  const data = await request(url, { method: "POST", path: "/v1/tokens", body: { name }, token: key });
+  const body = { name };
+  if (args.scopes !== undefined) body.scopes = jsonFlag(args.scopes, "scopes");
+  if (args["expires-in-days"] !== undefined) body.expiresInDays = integerFlag(args["expires-in-days"], "expires-in-days");
+  const data = await request(url, { method: "POST", path: "/v1/tokens", body, token: key });
   const token = data?.token ?? data?.secret ?? data?.apiKey;
-  if (ctx.json) return emit(ctx, "", { instance: url, ...(data && typeof data === "object" ? data : { token }) });
+  if (ctx.json) return emit(ctx, "", data);
   console.log(`✓ Token „${name}" angelegt (Prefix ${data?.prefix ?? ""}).`);
   if (token) console.log(`\n  ${token}\n\nDiesen Key SOFORT speichern — er wird nicht erneut angezeigt.`);
 }
@@ -2015,7 +2065,7 @@ export async function cmdTokensLs(args, ctx) {
   const { url, key } = connect(args.instance);
   const data = await request(url, { path: "/v1/tokens", token: key });
   const { rows, total } = asList(data, "tokens");
-  if (ctx.json) return emit(ctx, "", { instance: url, tokens: rows, total });
+  if (ctx.json) return emit(ctx, "", data);
   if (rows.length === 0) return console.log("Keine API-Tokens.");
   console.log(
     table(
@@ -2039,78 +2089,40 @@ export async function cmdTokensRevoke(args, ctx) {
   }
   const { url, key } = connect(args.instance);
   const id = need(args, "id", "vibe-accounting tokens revoke needs --id <id>");
-  await request(url, { method: "DELETE", path: `/v1/tokens/${encodeURIComponent(id)}`, token: key });
-  emit(ctx, `✓ Token widerrufen ${id}`, { instance: url, ok: true, id });
+  const data = await request(url, { method: "DELETE", path: `/v1/tokens/${encodeURIComponent(id)}`, token: key });
+  emit(ctx, `✓ Token widerrufen ${id}`, data);
 }
 
 // --------------------------------------------------------------- number-ranges (P1-21)
 
-export const NUMBER_RANGES_HELP = `vibe-accounting number-ranges — Nummernkreise (receipt/invoice)
+export const NUMBER_RANGES_HELP = `vibe-accounting number-ranges — Nummernkreise (receipt/invoice/quote)
 
 Usage:
   vibe-accounting number-ranges list
-  vibe-accounting number-ranges ensure --kind receipt|invoice [--prefix <v>] [--letter <v>] [--year <yyyy>] [--current <n>]
+  vibe-accounting number-ranges ensure --kind receipt|invoice|quote [--prefix <v>] [--letter <v>] [--year <yyyy>] [--current <n>]
 
 ensure legt den Nummernkreis an, falls er fehlt; existiert er schon, wird er nur gemeldet.`;
 
 export async function cmdNumberRanges(args, ctx, sub) {
-  if (wantsHelp(args) || !sub || sub === "list") {
-    console.log(NUMBER_RANGES_HELP);
-    if (!sub || sub === "list") {
-      const { url, key } = connect(args.instance);
-      const data = await request(url, { path: "/v1/number-ranges", token: key });
-      const { rows, total } = asList(data, "number_ranges", "ranges");
-      if (ctx.json) return emit(ctx, "", { instance: url, number_ranges: rows, total });
-      if (rows.length === 0) return console.log("Keine Nummernkreise angelegt.");
-      console.log(
-        table(
-          rows.map((r) => ({
-            id: short(r.id),
-            kind: r.kind ?? "",
-            prefix: r.prefix ?? "",
-            letter: r.letter ?? "",
-            current: r.current ?? 0,
-            next: r.next_preview ?? ""
-          })),
-          ["id", "kind", "prefix", "letter", "current", "next"]
-        )
-      );
-      console.log(`\n${rows.length}/${total} Nummernkreis/Kreise auf ${url}`);
-    }
+  if (wantsHelp(args)) { console.log(NUMBER_RANGES_HELP); return; }
+  const { url, key } = connect(args.instance);
+  const data = await request(url, { path: "/v1/number-ranges", token: key });
+  const { rows } = asList(data, "number_ranges", "ranges");
+  if (!sub || sub === "list") {
+    emit(ctx, rows.length ? table(rows, ["id", "kind", "prefix", "letter", "year", "current", "next_preview"]) : "Keine Nummernkreise angelegt.", data);
     return;
   }
-  if (sub === "ensure") {
-    checkUnknownFlags("number-ranges ensure", args);
-    const { url, key } = connect(args.instance);
-    const kind = need(args, "kind", 'vibe-accounting number-ranges ensure needs --kind receipt|invoice');
-    if (!["receipt", "invoice"].includes(kind)) {
-      throw new UsageError(`--kind must be receipt|invoice (got "${kind}")`);
-    }
-    const existing = asList(await request(url, { path: "/v1/number-ranges", token: key }), "number_ranges", "ranges").rows;
-    const found = existing.find((r) => r.kind === kind);
-    if (found) {
-      emit(ctx, `Nummernkreis ${kind} existiert bereits (next: ${found.next_preview ?? "?"})`, {
-        instance: url,
-        number_range: found,
-        existed: true
-      });
-      return;
-    }
-    const body = { kind };
-    const prefix = flag(args, "prefix");
-    if (prefix !== undefined) body.prefix = prefix;
-    const letter = flag(args, "letter");
-    if (letter !== undefined) body.letter = letter;
-    const year = flag(args, "year");
-    if (year !== undefined) body.year = Number(year);
-    const current = flag(args, "current");
-    if (current !== undefined) body.current = Number(current);
-    const data = await request(url, { method: "POST", path: "/v1/number-ranges", body, token: key });
-    const r = data?.number_range ?? data?.range ?? data;
-    emit(ctx, `Nummernkreis ${kind} angelegt (next: ${r.next_preview ?? "?"})`, { instance: url, number_range: r });
-    return;
-  }
-  throw new UsageError('vibe-accounting number-ranges needs a subcommand: list | ensure (try: vibe-accounting number-ranges --help)');
+  if (sub !== "ensure") throw new UsageError("number-ranges benötigt list oder ensure");
+  const kind = need(args, "kind", "number-ranges ensure benötigt --kind receipt|invoice|quote");
+  if (!["receipt", "invoice", "quote"].includes(kind)) throw new UsageError("--kind erwartet receipt, invoice oder quote");
+  const year = flag(args, "year");
+  const found = rows.find((r) => r.kind === kind && (year === undefined || r.year === integerFlag(year, "year")));
+  if (found) { emit(ctx, `Nummernkreis ${kind} existiert bereits`, { number_range: found, existed: true }); return; }
+  const body = { kind };
+  copyOpts(args, body, [["prefix", "prefix"], ["letter", "letter"]]);
+  for (const name of ["year", "current"]) if (args[name] !== undefined) body[name] = integerFlag(args[name], name);
+  const created = await request(url, { method: "POST", path: "/v1/number-ranges", body, token: key });
+  emit(ctx, `Nummernkreis ${kind} angelegt`, { number_range: created, existed: false });
 }
 
 // --------------------------------------------------------------- setup (P1-21)
@@ -2124,7 +2136,8 @@ Legt an (falls noch nicht vorhanden):
   2. Kategorien: Gründungskosten, Software & SaaS, App Stores / Plattformumsätze,
      Steuern & Abgaben  (--skip-categories zum Überspringen)
   3. Bankkonto (--bank-name <v> oder Standard "Bankkonto"; optional --iban/--bic/--holder)
-  4. Nummernkreis receipt (--receipt-prefix <v>, optional --receipt-letter <v>)
+  4. Getrennte Nummernkreise receipt, invoice und quote
+     (--receipt-prefix, --invoice-prefix, --quote-prefix sowie jeweils -letter)
 
 Examples:
   vibe-accounting setup --instance http://localhost:3120 --display-name "Max Mustermann" \\
@@ -2143,7 +2156,7 @@ export async function cmdSetup(args, ctx) {
   }
   checkUnknownFlags("setup", args);
   const { url, key } = connect(args.instance);
-  const summary = { instance: url, contact: null, categories_created: [], bank_account: null, number_range: null };
+  const summary = { instance: url, contact: null, categories_created: [], bank_account: null, number_range: null, number_ranges: [] };
   const createdNames = [];
 
   // ---- 1. own contact
@@ -2170,7 +2183,9 @@ export async function cmdSetup(args, ctx) {
   if (args["skip-categories"] !== true) {
     const catsData = await request(url, { path: "/v1/categories", token: key });
     const catRows = asList(catsData, "categories").rows;
-    const byName = new Map(catRows.map((c) => [String(c.name ?? "").toLowerCase(), c]));
+    const byName = new Map();
+    const remember = (rows) => { for (const c of rows) { byName.set(String(c.name ?? "").toLowerCase(), c); if (Array.isArray(c.children)) remember(c.children); } };
+    remember(catRows);
     const wanted = flag(args, "categories")
       ? String(flag(args, "categories")).split(",").map((s) => s.trim()).filter(Boolean)
       : setupCategoryNames();
@@ -2178,6 +2193,7 @@ export async function cmdSetup(args, ctx) {
       if (byName.has(name.toLowerCase())) continue;
       const data = await request(url, { method: "POST", path: "/v1/categories", body: { name, kind: "business" }, token: key });
       summary.categories_created.push(data?.category ?? data);
+      byName.set(name.toLowerCase(), data?.category ?? data);
       createdNames.push(`Kategorie „${name}"`);
     }
   }
@@ -2192,9 +2208,9 @@ export async function cmdSetup(args, ctx) {
       summary.bank_account = existing;
     } else {
       const body = { name: bankName };
-      for (const [opt, api] of [["iban", "iban"], ["bic", "bic"], ["holder", "holder"]]) {
+      for (const [opt, api] of [["iban", "iban"], ["bic", "bic"], ["holder", "holder"], ["skr-account", "skr_account"]]) {
         const v = flag(args, opt);
-        if (v !== undefined) body[api] = v;
+        if (v !== undefined) body[api] = ["active", "is_default", "show_in_menu", "movable_asset", "independently_usable"].includes(api) ? booleanFlag(v, opt) : v;
       }
       const data = await request(url, { method: "POST", path: "/v1/bank-accounts", body, token: key });
       summary.bank_account = data?.bank_account ?? data?.account ?? data;
@@ -2202,22 +2218,20 @@ export async function cmdSetup(args, ctx) {
     }
   }
 
-  // ---- 4. Nummernkreis receipt
+  // Sequential setup is idempotent; transactions/concurrency remain API-owned.
   if (args["skip-range"] !== true) {
     const rangesData = await request(url, { path: "/v1/number-ranges", token: key });
     const rows = asList(rangesData, "number_ranges", "ranges").rows;
-    const existing = rows.find((r) => r.kind === "receipt");
-    if (existing) {
-      summary.number_range = existing;
-    } else {
-      const body = { kind: "receipt" };
-      const prefix = flag(args, "receipt-prefix");
-      if (prefix !== undefined) body.prefix = prefix;
-      const letter = flag(args, "receipt-letter");
-      if (letter !== undefined) body.letter = letter;
-      const data = await request(url, { method: "POST", path: "/v1/number-ranges", body, token: key });
-      summary.number_range = data?.number_range ?? data?.range ?? data;
-      createdNames.push("Nummernkreis receipt");
+    for (const kind of ["receipt", "invoice", "quote"]) {
+      let range = rows.find((r) => r.kind === kind);
+      if (!range) {
+        const body = { kind };
+        for (const name of ["prefix", "letter"]) if (args[`${kind}-${name}`] !== undefined) body[name] = args[`${kind}-${name}`];
+        range = await request(url, { method: "POST", path: "/v1/number-ranges", body, token: key });
+        createdNames.push(`Nummernkreis ${kind}`);
+      }
+      summary.number_ranges.push(range);
+      if (kind === "receipt") summary.number_range = range;
     }
   }
 

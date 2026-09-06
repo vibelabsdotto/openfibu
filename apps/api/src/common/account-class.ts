@@ -21,7 +21,8 @@
  * liegt in Klasse 7 (7700–7789).
  */
 
-export type AccountKind = 'aktiva' | 'passiva' | 'ertrag' | 'aufwand' | 'neutral';
+export type AccountKind =
+  'aktiva' | 'passiva' | 'ertrag' | 'aufwand' | 'neutral';
 
 export type AccountGruppe =
   | 'anlagevermoegen'
@@ -52,7 +53,9 @@ export interface AccountClass {
 const re = /^(\d{1,5})$/;
 
 /** Klassifikation nach Kontonummer (string, führende Nullen optional). */
-export function classifyAccount(number: string | null | undefined): AccountClass {
+export function classifyAccount(
+  number: string | null | undefined,
+): AccountClass {
   if (!number || !re.test(number)) {
     return { kind: 'neutral', gruppe: 'unbekannt' };
   }
@@ -62,7 +65,11 @@ export function classifyAccount(number: string | null | undefined): AccountClass
   const within = n % 1000;
 
   // Overrides vor den Klassenregeln:
-  if (n === 10000) return { kind: 'aktiva', gruppe: 'forderungen-steuern', klasse: 9 };
+  // Four-digit SKR04 with five-digit personal accounts, DATEV standard.
+  if (n >= 10000 && n <= 69999)
+    return { kind: 'aktiva', gruppe: 'forderungen-steuern', klasse: 9 };
+  if (n >= 70000 && n <= 99999)
+    return { kind: 'passiva', gruppe: 'fremdkapital', klasse: 9 };
   // 1000–1099: In SKR04 Vorräte (RHB, unfertige Erzeugnisse) — nicht liquid.
   if (n >= 1000 && n <= 1099) {
     return { kind: 'aktiva', gruppe: 'vorraete', klasse: 1 };
@@ -85,7 +92,11 @@ export function classifyAccount(number: string | null | undefined): AccountClass
         }
         return { kind: 'aktiva', gruppe: 'geldmittel', klasse };
       }
-      return { kind: 'aktiva', gruppe: n <= 1199 ? 'vorraete' : 'forderungen-steuern', klasse };
+      return {
+        kind: 'aktiva',
+        gruppe: n <= 1199 ? 'vorraete' : 'forderungen-steuern',
+        klasse,
+      };
     case 2:
       // 2100–2199 Privatkonten (SKR03-Relikt im Privat-Kontenblock), Rest EK.
       if (within >= 100 && within <= 199) {
@@ -104,10 +115,13 @@ export function classifyAccount(number: string | null | undefined): AccountClass
       // 7000–7299 Erträge (Beteiligungen, Zinsen), 7300–7599 Zins-/Finanz-
       // aufwand, 7600–7699 Steuern, 7700–7899 Ergebnisverwendung (Passiva-
       // gegenkonten zu EK, keine GuV-Salden).
-      if (n <= 7299) return { kind: 'ertrag', gruppe: 'finanz-ertraege', klasse };
-      if (n <= 7599) return { kind: 'aufwand', gruppe: 'finanz-aufwand', klasse };
+      if (n <= 7299)
+        return { kind: 'ertrag', gruppe: 'finanz-ertraege', klasse };
+      if (n <= 7599)
+        return { kind: 'aufwand', gruppe: 'finanz-aufwand', klasse };
       if (n <= 7699) return { kind: 'aufwand', gruppe: 'steuern', klasse };
-      if (n <= 7899) return { kind: 'passiva', gruppe: 'ergebnisverwendung', klasse };
+      if (n <= 7899)
+        return { kind: 'passiva', gruppe: 'ergebnisverwendung', klasse };
       return { kind: 'neutral', gruppe: 'unbekannt', klasse };
     case 8:
       return { kind: 'neutral', gruppe: 'abschluss', klasse };

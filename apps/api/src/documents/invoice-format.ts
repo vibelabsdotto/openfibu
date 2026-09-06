@@ -1,26 +1,7 @@
-/**
- * Eingangsrechnungs-Erkennung (P1-05): Format-Erkennung und
- * BT-Grundfelder-Extraktion bei Upload.
- *
- * Formate:
- * - `xrechnung-xml`: XML mit UBL InvoiceRoot (urn:oasis:...:Invoice-2) oder
- *   CII CrossIndustryInvoice (urn:un:unece:uncefact:...:100). Wohlgeformt-
- *   Check + BT-1/2/115/27 werden extrahiert.
- * - `cii-xml`: siehe oben (eigener Label für Auswertung).
- * - `zugferd-pdf`: PDF mit eingebettetem XML — Erkennung über
- *   `/AF` (Attached Files) + `xmp`-Metadaten im PDF-Bytes. Dokumentiert:
- *   Die XML-Extraktion aus ZUGFeRD-PDFs FOLGT (einfache PDF-Stream-Suche
- *   ist unzuverlässig wegen Kompression) — erstmal nur Erkennung.
- * - `pdf`: plain PDF (Scan/Textbeleg), keine Extraktion.
- * - `txt`: Textbeleg.
- *
- * Für erkannte XML wird geprüft: wohlgeformt (Tag-Balance), sha256 über
- * die Originalbytes, BT-Grundfelder (Rechnungsnummer BT-1, Datum BT-2,
- * Gesamtbetrag BT-115, Lieferant BT-27) → documents.extracted_json.
- * Originalbytes bleiben unverändert gespeichert (pfadbasiert) und sind im
- * Export enthalten — der Export-Slice liest documents.path unverändert
- * (P1-05, Abstimmung mit export/-Eigentümer: keine Änderung nötig, da die
- * Dateien unverändert unter documents.path liegen).
+/** Format hints and best-effort field extraction only. The regex scanner
+ * does not establish XML well-formedness, namespaces, EN16931 or XRechnung
+ * conformity. Original bytes are kept even when validation is unavailable.
+ * ZUGFeRD attachment extraction and an independent validator are not wired.
  */
 import { readFile } from 'node:fs/promises';
 import {
@@ -64,17 +45,8 @@ export interface UploadAnalysis {
   /** null = kein XML; sonst Wohlgeformtheit des XML. */
   well_formed_xml: boolean | null;
   xml_error: string | null;
+  validation: { status: 'not_validated'; validator: null; reason: string };
 }
-
-/** Namespace-URIs (Präfixe sind laut XML-Spec beliebig). */
-const UBL_INVOICE_NS = 'urn:oasis:names:specification:ubl:schema:xsd:Invoice-2';
-const UBL_ROOTS = new Set([
-  'Invoice',
-  'ubl:Invoice',
-  'CrossIndustryInvoice',
-  'rsm:CrossIndustryInvoice',
-]);
-const CII_NS = 'urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100';
 
 /**
  * Minimaler XML-Scanner (keine Dependencies): Tag-Balance + einfache
@@ -258,6 +230,7 @@ export async function analyzeUpload(file: UploadFileInfo): Promise<{
   extracted: XrechnungBt | null;
   well_formed_xml: boolean | null;
   xml_error: string | null;
+  validation: { status: 'not_validated'; validator: null; reason: string };
 }> {
   const bytes = await readFile(file.path);
   const sniff = assertUploadAllowed(bytes, file.filename);
@@ -267,14 +240,15 @@ export async function analyzeUpload(file: UploadFileInfo): Promise<{
   let xmlError: string | null = null;
   if (sniff.format === 'pdf' && looksLikeZugferdPdf(bytes)) {
     // ZUGFeRD: Erkennung ja, XML-Extraktion FOLGT (dokumentiert).
-    originalFormat = 'zugferd-pdf';
+    originalFormat = 'pdf-xml-candidate';
   } else if (sniff.format === 'xml') {
     const scan = scanXml(bytes.toString('utf8'));
-    wellFormed = scan.ok;
+    wellFormed = null; // A regex scanner cannot prove XML well-formedness.
     xmlError = scan.error;
     const bt = extractXrechnungBt(scan);
     if (bt) {
-      originalFormat = bt.standard === 'ubl' ? 'xrechnung-xml' : 'cii-xml';
+      originalFormat =
+        bt.standard === 'ubl' ? 'ubl-xml-candidate' : 'cii-xml-candidate';
       extracted = bt;
     }
   }
@@ -287,5 +261,11 @@ export async function analyzeUpload(file: UploadFileInfo): Promise<{
     extracted,
     well_formed_xml: wellFormed,
     xml_error: xmlError,
+    validation: {
+      status: 'not_validated',
+      validator: null,
+      reason:
+        'Nur Formathinweise und unbestätigte Feldextraktion. Keine XML-/EN16931-/XRechnungsvalidierung; PDF-XML-Extraktion nicht unterstützt.',
+    },
   };
 }

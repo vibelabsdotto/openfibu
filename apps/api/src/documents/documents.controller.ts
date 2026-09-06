@@ -13,13 +13,13 @@ import {
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import type { Response } from 'express';
-import { diskStorage } from 'multer';
+import { memoryStorage } from 'multer';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync } from 'node:fs';
+import { writeFile, unlink } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { DocumentsService } from './documents.service';
 import { CreateDocumentDto, UpdateDocumentDto } from './dto';
-import { analyzeUpload } from './invoice-format';
 
 /** Upload-Ziel (Prod: Persistent Storage, CONTRACT §7). */
 export const UPLOAD_DIR = process.env.UPLOAD_DIR ?? '/data/uploads';
@@ -50,16 +50,7 @@ export class DocumentsController {
   @HttpCode(201)
   @UseInterceptors(
     FileInterceptor('file', {
-      storage: diskStorage({
-        destination: (_req, _file, cb) => {
-          ensureUploadDir();
-          cb(null, UPLOAD_DIR);
-        },
-        filename: (_req, file, cb) => {
-          const safe = file.originalname.replace(/[^a-zA-Z0-9._-]+/g, '_');
-          cb(null, `${randomUUID()}-${safe}`);
-        },
-      }),
+      storage: memoryStorage(),
       limits: { fileSize: 10 * 1024 * 1024 },
     }),
   )
@@ -68,24 +59,21 @@ export class DocumentsController {
     @UploadedFile() file?: Express.Multer.File,
   ) {
     if (!file) return this.documents.create(dto);
-    // Inhaltsprüfung (wirft 400 mit deutschem Grund) + Metadaten.
-    const analysis = await analyzeUpload({
-      filename: file.originalname,
-      path: file.path,
-    });
-    return this.documents.create(
-      dto,
-      {
+    // ValidationPipe has already accepted the metadata. Rejected multipart
+    // payloads never reach disk; failures below remove only this new UUID file.
+    ensureUploadDir();
+    const path = resolve(UPLOAD_DIR, randomUUID());
+    await writeFile(path, file.buffer, { flag: 'wx', mode: 0o600 });
+    try {
+      return await this.documents.create(dto, {
         filename: file.originalname,
-        path: file.path,
-        bytes: analysis.bytes,
-      },
-      {
-        original_format: analysis.original_format,
-        extracted_json: analysis.extracted,
-        content_sha256: analysis.sha256,
-      },
-    );
+        path,
+        bytes: file.buffer.length,
+      });
+    } catch (error) {
+      await unlink(path);
+      throw error;
+    }
   }
 
   @Get(':id')
@@ -96,8 +84,15 @@ export class DocumentsController {
   /** Datei-Download mit Auth (globaler Guard greift auch hier). */
   @Get(':id/file')
   async download(@Param('id') id: string, @Res() res: Response) {
-    const { path, filename } = await this.documents.filePath(id);
-    res.download(resolve(path), filename);
+    const { filename, bytes } = await this.documents.filePath(id);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.attachment(filename);
+    res.send(bytes);
+  }
+
+  @Post(':id/scan')
+  scan(@Param('id') id: string) {
+    return this.documents.scan(id);
   }
 
   @Put(':id')

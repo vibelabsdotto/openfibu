@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Param, Patch, Post } from '@nestjs/common';
-import { Auth } from '../auth/auth.decorator';
+import { Auth, Public } from '../auth/auth.decorator';
 import type { AuthContext } from '../auth/auth.types';
-import { InviteUserDto, UpdateUserDto } from './dto';
+import { AcceptInvitationDto, InviteUserDto, UpdateUserDto } from './dto';
 import { UsersService } from './users.service';
 
 @Controller('v1/users')
@@ -16,6 +16,12 @@ export class UsersController {
   @Post('invite')
   invite(@Body() dto: InviteUserDto, @Auth() auth: AuthContext) {
     return this.users.invite(auth, dto.email, dto.role);
+  }
+
+  @Public()
+  @Post('accept-invitation')
+  accept(@Body() dto: AcceptInvitationDto) {
+    return this.users.acceptInvitation(dto.token, dto.password);
   }
 
   @Patch(':id')

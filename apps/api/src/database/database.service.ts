@@ -7,6 +7,11 @@ import { randomUUID } from 'node:crypto';
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Pool } from 'pg';
+import { currentTenant } from '../common/tenant';
+import {
+  assertOperatorRole,
+  assertRuntimeRole,
+} from '../../scripts/db-privileges';
 import {
   assetCategories,
   bankAccounts,
@@ -23,11 +28,11 @@ import {
  * DatabaseModule registers this class via factory provider
  * (`useFactory: () => new DatabaseService()`); lifecycle hooks still fire.
  *
- * `DATABASE_URL` (e.g. `postgres://postgres:***@localhost:5433/vibeaccounting`).
- * On boot: applies committed `apps/api/drizzle/*.sql` migrations (tracked in
- * `__vibeaccounting_migrations`), then seeds empty tables from
- * `src/seed/*.json` (SKR04, BMF asset categories, WISO tax keys) and ensures
- * the `Kasse` cash account exists. Missing `DATABASE_URL` fails fast.
+ * `DATABASE_URL` belongs only to the HTTP runtime.
+ * Production startup reads the role/catalog/migration state and fails closed.
+ * It never migrates or seeds. Standalone operator scripts initialize the DB,
+ * then grant the separate runtime role its reviewed business permissions.
+ * Local NODE_ENV=development/test retains legacy automatic setup on loopback.
  */
 export class DatabaseService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(DatabaseService.name);
@@ -49,9 +54,83 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
   }
 
   async onModuleInit(): Promise<void> {
-    await this.runMigrations();
-    await this.seedIfEmpty();
+    this.isReady = false;
+    // Compatibility is confined to explicitly labelled local dev/test DBs.
+    // Missing/unknown NODE_ENV takes the production path. No production escape.
+    if (this.localDevelopmentDatabase()) {
+      await this.runMigrations();
+      await this.seedIfEmpty();
+    } else {
+      const client = await this.pool.connect();
+      try {
+        await assertRuntimeRole(client);
+        const schemas = (
+          await client.query<{ names: string[] }>(
+            'SELECT current_schemas(false)::text[] AS names',
+          )
+        ).rows[0].names;
+        if (
+          schemas.some(
+            (name) => !['public', 'pg_catalog', 'pg_temp'].includes(name),
+          )
+        )
+          throw new Error('unsafe_runtime_database_role: search_path');
+        const files = (await readdir(this.resolveMigrationDirectory()))
+          .filter((file) => /^\d+.*\.sql$/.test(file))
+          .sort();
+        const applied = (
+          await client.query<{ name: string }>(
+            'SELECT name FROM public.__vibeaccounting_migrations ORDER BY name',
+          )
+        ).rows.map((row) => row.name);
+        if (JSON.stringify(files) !== JSON.stringify(applied))
+          throw new Error(
+            'database_migrations_required: run standalone db:migrate and db:grant-runtime',
+          );
+        const initialized = (
+          await client.query<{ ready: boolean }>(`SELECT
+          EXISTS(SELECT 1 FROM public.tenants) AND
+          EXISTS(SELECT 1 FROM public.chart_of_accounts) AND
+          EXISTS(SELECT 1 FROM public.bank_accounts WHERE is_cash) AND
+          EXISTS(SELECT 1 FROM public.asset_categories) AND
+          EXISTS(SELECT 1 FROM public.tax_keys) AS ready`)
+        ).rows[0].ready;
+        if (!initialized)
+          throw new Error(
+            'database_initialization_required: run standalone db:migrate',
+          );
+      } finally {
+        client.release();
+      }
+    }
     this.isReady = true;
+  }
+
+  private localDevelopmentDatabase(): boolean {
+    if (!['development', 'test'].includes(process.env.NODE_ENV ?? ''))
+      return false;
+    const url = new URL(this.databaseUrl);
+    return ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname);
+  }
+
+  /** Standalone operator entry only. Never called by Nest lifecycle hooks. */
+  async initializeForOperator(): Promise<void> {
+    const client = await this.pool.connect();
+    try {
+      await assertOperatorRole(client);
+      await client.query(
+        "SELECT pg_advisory_lock(hashtextextended('vibeaccounting:operator-init',0))",
+      );
+      await this.runMigrations();
+      await this.seedIfEmpty();
+    } finally {
+      await client
+        .query(
+          "SELECT pg_advisory_unlock(hashtextextended('vibeaccounting:operator-init',0))",
+        )
+        .catch(() => undefined);
+      client.release();
+    }
   }
 
   async onModuleDestroy(): Promise<void> {
@@ -98,10 +177,29 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     fn: (tx: {
       execute(query: unknown): Promise<{ rows: unknown[] }>;
     }) => Promise<T>,
+    audit?: { actor?: string; reason?: string },
   ): Promise<T> {
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
+      let actor = audit?.actor;
+      if (!actor) {
+        try {
+          actor = currentTenant().email;
+        } catch {
+          /* direct database task */
+        }
+      }
+      // SET, not SELECT set_config: export callers must still be able to set
+      // REPEATABLE READ before their first snapshot-taking statement.
+      if (actor)
+        await client.query(
+          `SET LOCAL vibe.actor = ${client.escapeLiteral(actor)}`,
+        );
+      if (audit?.reason)
+        await client.query(
+          `SET LOCAL vibe.reason = ${client.escapeLiteral(audit.reason)}`,
+        );
       const txDb = drizzle(client, { schema: databaseSchema });
       const out = await fn(txDb);
       await client.query('COMMIT');

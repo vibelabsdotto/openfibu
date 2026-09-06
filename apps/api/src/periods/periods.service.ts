@@ -70,22 +70,25 @@ export class PeriodsService {
     note?: string,
   ): Promise<PeriodShape> {
     assertPeriodFormat(period);
-    const shape = await this.databaseService.transaction(async (tx) => {
-      await tx.execute(
-        sql`insert into accounting_periods (tenant_id, period, locked, locked_at, locked_by, note)
+    const shape = await this.databaseService.transaction(
+      async (tx) => {
+        await tx.execute(
+          sql`insert into accounting_periods (tenant_id, period, locked, locked_at, locked_by, note)
           values (${tenantId()}, ${period}, true, now(), ${actor}, ${note ?? ''})
           on conflict (tenant_id, period) do update set locked = true, locked_at = now(),
             locked_by = ${actor}, note = ${note ?? ''}`,
-      );
-      await writeAudit(tx, {
-        actor,
-        action: 'period.lock',
-        entity: 'period',
-        reason: note ?? '',
-        after: { period, locked: true },
-      });
-      return this.readTx(tx, period);
-    });
+        );
+        await writeAudit(tx, {
+          actor,
+          action: 'period.lock',
+          entity: 'period',
+          reason: note ?? '',
+          after: { period, locked: true },
+        });
+        return this.readTx(tx, period);
+      },
+      { actor },
+    );
     if (!shape) throw new NotFoundException({ error: 'not_found' });
     return shape;
   }
@@ -96,22 +99,28 @@ export class PeriodsService {
     reason?: string,
   ): Promise<PeriodShape> {
     assertPeriodFormat(period);
-    const shape = await this.databaseService.transaction(async (tx) => {
-      await tx.execute(
-        sql`insert into accounting_periods (tenant_id, period, locked, locked_at, locked_by, note)
+    if (!reason?.trim()) {
+      throw new BadRequestException({ error: 'period_reason_required' });
+    }
+    const shape = await this.databaseService.transaction(
+      async (tx) => {
+        await tx.execute(
+          sql`insert into accounting_periods (tenant_id, period, locked, locked_at, locked_by, note)
           values (${tenantId()}, ${period}, false, null, null, ${reason ?? ''})
           on conflict (tenant_id, period) do update set locked = false, locked_at = null,
             locked_by = null, note = ${reason ?? ''}`,
-      );
-      await writeAudit(tx, {
-        actor,
-        action: 'period.unlock',
-        entity: 'period',
-        reason: reason ?? '',
-        after: { period, locked: false },
-      });
-      return this.readTx(tx, period);
-    });
+        );
+        await writeAudit(tx, {
+          actor,
+          action: 'period.unlock',
+          entity: 'period',
+          reason: reason ?? '',
+          after: { period, locked: false },
+        });
+        return this.readTx(tx, period);
+      },
+      { actor },
+    );
     if (!shape) throw new NotFoundException({ error: 'not_found' });
     return shape;
   }

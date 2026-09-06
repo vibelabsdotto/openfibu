@@ -5,37 +5,11 @@ import { tenantId } from '../common/tenant';
 import { classifyAccount, type AccountKind } from '../common/account-class';
 import { toEur } from '../money';
 
-/**
- * Berichte für den UG-Abschluss (P0-07/P0-10/P1-10): SuSa, Kontenblatt,
- * Bilanz, GuV, gesetzliche Rücklage (§ 5a Abs. 3 GmbHG), E-Bilanz-
- * Kontennachweis und Anlagenverzeichnis (read-only).
- *
- * Aggregationsmodell (alle Beträge Minor Units, INTEGER):
- * - Jede Buchungszeile bucht `amount` auf Soll (coa) und Haben (counter).
- * - `import`-Zeilen mit negativem Betrag (Abflüsse, WISO-Konvention) werden
- *   für die Berichte auf klassische Vorzeichen normalisiert (×−1): Danach
- *   stehen Aufwände als positive Soll-Salden, Erträge als positive
- *   Haben-Salden. Gegenläufige Buchungen (Erstattungen) sind
- *   seitenverkehrt zu erfassen (klassischer Storno).
- * - Ausnahme: `import`/`manual`-Zeilen mit Steueranteil. Steht genau eine
- *   Seite auf einem Erfolgskonto (ertrag/aufwand), bucht diese Seite NETTO
- *   (amount − tax_amount) und der Steueranteil geht auf das Steuerkonto
- *   aus `tax_category` (Output → 3806, Input → 1406/1401). Das entspricht
- *   der EÜR-Netto-Konvention und hält jede Zeile centgenau ausgeglichen
- *   (netto + Steuer = brutto). Engine-Zeilen (receivable/settlement/
- *   payment) sind bereits aufgespalten und werden roh aggregiert.
- * - Transitkonten (4405/4345/4340 Wartekonten, 10000 Debitoren-Sammel
- *   nur GuV-seitig) und neutrale Klassen erscheinen NICHT in der GuV,
- *   sondern in der Bilanz nach Vorzeichen (Soll → Aktiva, Haben →
- *   Passiva). Dadurch gilt exakt: Aktiva = Passiva (inkl. Ergebnis).
- * - Eingeschlossen: status posted/legacy. Entwürfe (draft) und stornierte
- *   Ursprünge (reversed) sind ausgeschlossen; ihre Gegenbuchungen sind
- *   eigene posted-Zeilen.
- * - GuV-Ergebnis = Erlöse (Haben-Salden) − Aufwände (Soll-Salden).
- *   Dadurch stimmen SuSa, Bilanz und GuV exakt überein (Audit-Kriterium
- *   15: Aktiva = Passiva inkl. Ergebnis, GuV-Salden = SuSa-Salden).
+/** Journal-based accounting preparation, not an approved HGB or tax filing.
+ * Each persisted entry supplies its own debit/credit pair. Tax metadata never
+ * creates a virtual account or changes either amount. Imported legacy signs
+ * retain the original import direction throughout reversal generations.
  */
-
 interface LegRow {
   id?: unknown;
   booking_date?: unknown;
@@ -45,6 +19,8 @@ interface LegRow {
   tax_amount?: unknown;
   tax_category?: unknown;
   posting_kind?: unknown;
+  reversal_of?: unknown;
+  import_direction?: unknown;
   status?: unknown;
   currency?: unknown;
   document_number?: unknown;
@@ -57,27 +33,15 @@ interface CoaRow {
   name: unknown;
 }
 
-/** Steuerkonto je Steuerkategorie für den Import/Manual-Split. */
-const TAX_ACCOUNT_BY_CATEGORY: Record<string, string> = {
-  'domestic-standard': '3806',
-  'domestic-reduced': '3806', // kein separates 7-%-USt-Konto im Seed
-  'domestic-other': '3806',
-  'input-standard': '1406',
-  'input-reduced': '1401',
-  'input-other': '1406',
-  'input-eu-acquisition': '1406',
-  'input-eu-import': '1406',
-  'input-reverse-charge': '1406',
-};
-
 /** Transitkonten: GuV-neutral, Bilanz nach Vorzeichen (vgl. EÜR). */
 const TRANSIT_NUMBERS = new Set(['10000', '4340', '4345', '4405']);
 
-const POSTED = new Set(['posted', 'legacy']);
+const POSTED = new Set(['posted', 'legacy', 'reversed']);
 
 const num = (v: unknown): number => {
   const n = Number(v ?? 0);
-  return Number.isFinite(n) ? Math.trunc(n) : 0;
+  if (!Number.isSafeInteger(n)) throw new RangeError('unsafe_money_amount');
+  return n;
 };
 const isoDay = (v: unknown): string => {
   if (v instanceof Date) return v.toISOString().slice(0, 10);
@@ -124,20 +88,35 @@ export class BilanzService {
   private async legs(from?: string, to?: string): Promise<LegRow[]> {
     const tid = tenantId();
     const conds = [
-      sql`tenant_id = ${tid}`,
-      sql`status in ('posted', 'legacy')`,
+      sql`b.tenant_id = ${tid}`,
+      sql`b.type = 'entry'`,
+      sql`b.status in ('posted', 'legacy', 'reversed')`,
     ];
-    if (from) conds.push(sql`booking_date >= ${from}`);
-    if (to) conds.push(sql`booking_date <= ${to}`);
+    if (from) conds.push(sql`b.booking_date >= ${from}`);
+    if (to) conds.push(sql`b.booking_date <= ${to}`);
     const res = await this.db.execute(
-      sql`select id, booking_date, coa_id, counter_coa_id, amount, tax_amount,
-          tax_category, posting_kind, status, currency, document_number, notes
-        from bookings where ${sql.join(conds, sql` and `)}
-        order by booking_date asc, created_at asc`,
+      // Resolve import polarity outside the report period, including reversal
+      // chains. Every generation inherits the root's direction. Tenant scope
+      // on both branches prevents a foreign legacy reference affecting signs.
+      sql`with recursive import_directions as (
+          select id, case when amount < 0 then -1 else 1 end as direction
+          from bookings
+          where tenant_id = ${tid} and posting_kind = 'import' and reversal_of is null
+          union all
+          select b.id, d.direction
+          from bookings b join import_directions d on b.reversal_of = d.id
+          where b.tenant_id = ${tid} and b.posting_kind = 'import'
+        )
+        select b.id, b.booking_date, b.coa_id, b.counter_coa_id, b.amount, b.tax_amount,
+          b.tax_category, b.posting_kind, b.status, b.currency, b.document_number,
+          b.notes, b.reversal_of, coalesce(d.direction, 1) as import_direction
+        from bookings b left join import_directions d on d.id = b.id
+        where ${sql.join(conds, sql` and `)}
+        order by b.booking_date asc, b.created_at asc, b.id asc`,
     );
     const rows = (Array.isArray(res) ? res : (res?.rows ?? [])) as LegRow[];
     // Gürtel-und-Hosenträger: Mocks liefern Status-lose Zeilen (einschließen),
-    // echte Entwürfe/Storni sind immer explizit markiert (ausschließen).
+    // echte Entwürfe sind immer explizit markiert (ausschließen).
     return rows.filter((r) => {
       const s = str(r.status, '');
       return s === '' || POSTED.has(s);
@@ -183,7 +162,7 @@ export class BilanzService {
     ): void => {
       if (!number || value === 0) return;
       const cur = sums.get(number) ?? { soll: 0, haben: 0 };
-      cur[side] += value;
+      cur[side] = num(cur[side] + value);
       sums.set(number, cur);
     };
     for (const r of rows) {
@@ -197,50 +176,11 @@ export class BilanzService {
       }
       const coaNum = idToNumber.get(str(r.coa_id)) ?? null;
       const counterNum = idToNumber.get(str(r.counter_coa_id)) ?? null;
-      const kind = str(r.posting_kind, 'manual');
-      // Import-Normalisierung: Abflüsse (negativ) → klassische Vorzeichen.
-      const dir = kind === 'import' && num(r.amount) < 0 ? -1 : 1;
-      const amount = dir * num(r.amount);
-      const tax = dir * num(r.tax_amount);
-      const coaPnl = !!coaNum && isPnl(coaNum);
-      const counterPnl = !!counterNum && isPnl(counterNum);
-      const taxAccount =
-        (kind === 'import' || kind === 'manual') && tax !== 0
-          ? (TAX_ACCOUNT_BY_CATEGORY[str(r.tax_category)] ?? null)
-          : null;
-      if (taxAccount && coaPnl !== counterPnl) {
-        // Split: Erfolgsseite netto, Steuerkonto trägt den Rest (gleiche
-        // Seite), Geld-/Bestandsseite brutto. Bilanziert exakt.
-        const net = amount - tax;
-        if (coaPnl && coaNum) {
-          add(coaNum, 'soll', net);
-          add(taxAccount, 'soll', tax);
-          if (!names.has(taxAccount))
-            names.set(taxAccount, `Konto ${taxAccount}`);
-          add(counterNum, 'haben', amount);
-        } else if (counterNum) {
-          add(counterNum, 'haben', net);
-          add(taxAccount, 'haben', tax);
-          if (!names.has(taxAccount))
-            names.set(taxAccount, `Konto ${taxAccount}`);
-          add(coaNum, 'soll', amount);
-        } else {
-          add(coaNum, 'soll', amount);
-          add(counterNum, 'haben', amount);
-        }
-      } else {
-        add(coaNum, 'soll', amount);
-        add(counterNum, 'haben', amount);
-      }
+      const amount = importDirection(r) * num(r.amount);
+      add(coaNum, 'soll', amount);
+      add(counterNum, 'haben', amount);
     }
     return { sums, names, coaRows, skippedForeign };
-  }
-
-  private async susaAccounts(
-    from?: string,
-    to?: string,
-  ): Promise<SusaAccount[]> {
-    return (await this.susaWithMeta(from, to)).accounts;
   }
 
   private async susaWithMeta(
@@ -271,7 +211,7 @@ export class BilanzService {
           gruppe: cls.gruppe,
           saldo_soll: s.soll,
           saldo_haben: s.haben,
-          balance: s.soll - s.haben,
+          balance: num(s.soll - s.haben),
         };
       });
     return { accounts, skippedForeign };
@@ -291,8 +231,8 @@ export class BilanzService {
     );
     const totals = accounts.reduce(
       (t, a) => ({
-        soll: t.soll + a.saldo_soll,
-        haben: t.haben + a.saldo_haben,
+        soll: num(t.soll + a.saldo_soll),
+        haben: num(t.haben + a.saldo_haben),
       }),
       { soll: 0, haben: 0 },
     );
@@ -339,10 +279,10 @@ export class BilanzService {
               -a.balance,
             );
         } else if (a.kind === 'ertrag') {
-          ergebnis += -a.balance;
+          ergebnis = num(ergebnis - a.balance);
         } else {
           // Aufwand (Soll-Saldo) mindert das Ergebnis.
-          ergebnis -= a.balance;
+          ergebnis = num(ergebnis - a.balance);
         }
       } else {
         // neutral (Abschluss-/Statistikklassen, unbekannt): nach Vorzeichen.
@@ -354,13 +294,10 @@ export class BilanzService {
       }
     }
     const sumGroups = (m: Map<string, GroupTotal>): number =>
-      [...m.values()].reduce((s, g) => s + g.total, 0);
-    // Jahresergebnis auf die Seite, auf der die Bilanz aufgeht.
-    if (ergebnis >= 0) {
-      pushGroup(passiva, 'jahresergebnis', 'Jahresergebnis', '', ergebnis);
-    } else {
-      pushGroup(aktiva, 'jahresergebnis', 'Jahresergebnis', '', ergebnis);
-    }
+      [...m.values()].reduce((s, g) => num(s + g.total), 0);
+    // Gewinne erhöhen, Verluste mindern das Eigenkapital. Ein Verlust ist
+    // keine zusätzliche Vermögensminderung auf der Aktivseite.
+    pushGroup(passiva, 'jahresergebnis', 'Jahresergebnis', '', ergebnis);
     const aktivaGroups = [...aktiva.values()];
     const passivaGroups = [...passiva.values()];
     return {
@@ -399,7 +336,8 @@ export class BilanzService {
           aufwendungen.push({ account: a.number, name: a.name, amount });
       }
     }
-    const sum = (ls: GuvLine[]): number => ls.reduce((s, l) => s + l.amount, 0);
+    const sum = (ls: GuvLine[]): number =>
+      ls.reduce((s, l) => num(s + l.amount), 0);
     const erloeseTotal = sum(erloese);
     const aufwendungenTotal = sum(aufwendungen);
     return {
@@ -408,7 +346,7 @@ export class BilanzService {
       erloese: { lines: erloese, total: erloeseTotal },
       aufwendungen: { lines: aufwendungen, total: aufwendungenTotal },
       // Aufwände (positive Soll-Salden) mindern das Ergebnis.
-      ergebnis: erloeseTotal - aufwendungenTotal,
+      ergebnis: num(erloeseTotal - aufwendungenTotal),
       skipped_foreign: skippedForeign,
     };
   }
@@ -435,7 +373,7 @@ export class BilanzService {
     const postings = sums.get(account) ?? [];
     let running = 0;
     const entries: LedgerEntry[] = postings.map((p) => {
-      running += p.soll - p.haben;
+      running = num(running + num(p.soll - p.haben));
       return { ...p, saldo: running };
     });
     return {
@@ -458,7 +396,11 @@ export class BilanzService {
   private async sideSumsWithPostings(
     from?: string,
     to?: string,
-  ): Promise<{ sums: Map<string, Posting[]>; names: Map<string, string> }> {
+  ): Promise<{
+    sums: Map<string, Posting[]>;
+    names: Map<string, string>;
+    skippedForeign: number;
+  }> {
     const [rows, coaRows] = await Promise.all([
       this.legs(from, to),
       this.coa(),
@@ -472,6 +414,7 @@ export class BilanzService {
       names.set(number, str(c.name, `Konto ${number}`));
     }
     const sums = new Map<string, Posting[]>();
+    let skippedForeign = 0;
     const add = (p: Posting): void => {
       if (!p.account || (p.soll === 0 && p.haben === 0)) return;
       const list = sums.get(p.account) ?? [];
@@ -480,146 +423,93 @@ export class BilanzService {
     };
     for (const r of rows) {
       const currency = str(r.currency, 'EUR').toUpperCase();
-      if (currency !== '' && currency !== 'EUR') continue; // P1-11: kein stilles EUR
+      if (currency !== '' && currency !== 'EUR') {
+        skippedForeign++;
+        continue;
+      }
       const coaNum = idToNumber.get(str(r.coa_id)) ?? null;
       const counterNum = idToNumber.get(str(r.counter_coa_id)) ?? null;
-      const kind = str(r.posting_kind, 'manual');
-      // Import-Normalisierung: Abflüsse (negativ) → klassische Vorzeichen.
-      const dir = kind === 'import' && num(r.amount) < 0 ? -1 : 1;
-      const amount = dir * num(r.amount);
-      const tax = dir * num(r.tax_amount);
+      const amount = importDirection(r) * num(r.amount);
       const date = isoDay(r.booking_date);
       const notes = str(r.notes, str(r.document_number));
-      const coaPnl = !!coaNum && isPnl(coaNum);
-      const counterPnl = !!counterNum && isPnl(counterNum);
-      const taxAccount =
-        (kind === 'import' || kind === 'manual') && tax !== 0
-          ? (TAX_ACCOUNT_BY_CATEGORY[str(r.tax_category)] ?? null)
-          : null;
-      if (taxAccount && coaPnl !== counterPnl) {
-        const net = amount - tax;
-        if (coaPnl && coaNum) {
-          if (!names.has(taxAccount))
-            names.set(taxAccount, `Konto ${taxAccount}`);
-          add({
-            id: `${str(r.id)}-soll`,
-            date,
-            account: coaNum,
-            soll: net,
-            haben: 0,
-            counterparty: counterNum,
-            notes,
-          });
-          add({
-            id: `${str(r.id)}-steuer`,
-            date,
-            account: taxAccount,
-            soll: tax,
-            haben: 0,
-            counterparty: coaNum,
-            notes,
-          });
-          add({
-            id: `${str(r.id)}-haben`,
-            date,
-            account: counterNum ?? taxAccount,
-            soll: 0,
-            haben: amount,
-            counterparty: coaNum,
-            notes,
-          });
-        } else if (counterNum) {
-          if (!names.has(taxAccount))
-            names.set(taxAccount, `Konto ${taxAccount}`);
-          add({
-            id: `${str(r.id)}-soll`,
-            date,
-            account: coaNum ?? taxAccount,
-            soll: amount,
-            haben: 0,
-            counterparty: counterNum,
-            notes,
-          });
-          add({
-            id: `${str(r.id)}-steuer`,
-            date,
-            account: taxAccount,
-            soll: 0,
-            haben: tax,
-            counterparty: counterNum,
-            notes,
-          });
-          add({
-            id: `${str(r.id)}-haben`,
-            date,
-            account: counterNum,
-            soll: 0,
-            haben: net,
-            counterparty: coaNum,
-            notes,
-          });
-        } else {
-          add({
-            id: `${str(r.id)}-soll`,
-            date,
-            account: coaNum ?? taxAccount,
-            soll: amount,
-            haben: 0,
-            counterparty: counterNum,
-            notes,
-          });
-          add({
-            id: `${str(r.id)}-haben`,
-            date,
-            account: counterNum ?? taxAccount,
-            soll: 0,
-            haben: amount,
-            counterparty: coaNum,
-            notes,
-          });
-        }
-      } else {
-        add({
-          id: `${str(r.id)}-soll`,
-          date,
-          account: coaNum ?? '',
-          soll: amount,
-          haben: 0,
-          counterparty: counterNum,
-          notes,
-        });
-        add({
-          id: `${str(r.id)}-haben`,
-          date,
-          account: counterNum ?? '',
-          soll: 0,
-          haben: amount,
-          counterparty: coaNum,
-          notes,
-        });
-      }
+      add({
+        id: `${str(r.id)}-soll`,
+        date,
+        account: coaNum ?? '',
+        soll: amount,
+        haben: 0,
+        counterparty: counterNum,
+        notes,
+      });
+      add({
+        id: `${str(r.id)}-haben`,
+        date,
+        account: counterNum ?? '',
+        soll: 0,
+        haben: amount,
+        counterparty: coaNum,
+        notes,
+      });
     }
     for (const list of sums.values()) {
       list.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
     }
-    return { sums, names };
+    return { sums, names, skippedForeign };
+  }
+
+  async pnlMovements(
+    from: string,
+    to: string,
+    bankAccountId?: string,
+  ): Promise<{
+    movements: Array<{ date: string; income: number; expense: number }>;
+    skipped_foreign: number;
+  }> {
+    let selectedNumber: string | undefined;
+    if (bankAccountId) {
+      const result = await this.db.execute<{ skr_account: string }>(
+        sql`select skr_account from bank_accounts where tenant_id = ${tenantId()} and id = ${bankAccountId}`,
+      );
+      selectedNumber = result.rows[0]?.skr_account;
+      if (!selectedNumber)
+        throw new NotFoundException({
+          error: 'bank_account_not_found_or_unmapped',
+        });
+    }
+    const { sums, skippedForeign } = await this.sideSumsWithPostings(from, to);
+    const out: Array<{ date: string; income: number; expense: number }> = [];
+    for (const [number, postings] of sums) {
+      if (TRANSIT_NUMBERS.has(number)) continue;
+      const kind = classifyAccount(number).kind;
+      if (kind !== 'ertrag' && kind !== 'aufwand') continue;
+      for (const p of postings) {
+        if (selectedNumber && p.counterparty !== selectedNumber) continue;
+        const value = p.haben - p.soll;
+        out.push({
+          date: p.date,
+          income: kind === 'ertrag' ? value : 0,
+          expense: kind === 'aufwand' ? value : 0,
+        });
+      }
+    }
+    return { movements: out, skipped_foreign: skippedForeign };
   }
 
   // -- Gesetzliche Rücklage (§ 5a Abs. 3 GmbHG) ---------------------------------
 
   /**
-   * Zuführung = 1/4 des um Verlustvortrag und Gewinnvortrag geminderten
-   * Jahresüberschusses (abgerundet, nie negativ). Reine Funktion.
+   * § 5a Abs. 3 GmbHG: 1/4 des um Verlustvortrag geminderten
+   * Jahresüberschusses (abgerundet, nie negativ). Kein Gewinnvortrag-Abzug.
    */
   static statutoryReserveAmount(
     jahresueberschuss: number,
     verlustvortrag = 0,
-    gewinnvortrag = 0,
   ): number {
-    return Math.max(
-      0,
-      Math.floor((jahresueberschuss - verlustvortrag - gewinnvortrag) / 4),
-    );
+    num(jahresueberschuss);
+    num(verlustvortrag);
+    if (verlustvortrag < 0) throw new RangeError('invalid_loss_carryforward');
+    if (jahresueberschuss <= verlustvortrag) return 0;
+    return Math.floor((jahresueberschuss - verlustvortrag) / 4);
   }
 
   async statutoryReserve(year: number): Promise<{
@@ -629,64 +519,25 @@ export class BilanzService {
     ruecklage_bestand: number;
     zufuehrung: number;
     formula: string;
+    status: 'preview';
+    approval_required: true;
+    skipped_foreign: number;
+    warn: string[];
   }> {
     const from = `${year}-01-01`;
     const to = `${year}-12-31`;
     const guv = await this.incomeStatement(from, to);
     const jahresueberschuss = guv.ergebnis;
-    // Verlustvortrag (2978, kumuliert, Soll-Bestand) und Rücklagenbestand
-    // (2930, Haben − Soll) in EINER Abfrage mit Seitenerkennung via Join.
-    const tid = tenantId();
-    const carryRes = await this.db.execute(
-      sql`select b.amount, b.status, b.coa_id, b.counter_coa_id,
-          c1.number as coa_number, c2.number as counter_number
-        from bookings b
-        left join chart_of_accounts c1 on c1.id = b.coa_id and c1.tenant_id = ${tid}
-        left join chart_of_accounts c2 on c2.id = b.counter_coa_id and c2.tenant_id = ${tid}
-        where b.tenant_id = ${tid}
-          and (c1.number in ('2978', '2930') or c2.number in ('2978', '2930'))
-          and b.status in ('posted', 'legacy')`,
-    );
-    const carryRows = asLegs(carryRes);
-    let soll2978 = 0;
-    let haben2978 = 0;
-    let soll2930 = 0;
-    let haben2930 = 0;
-    for (const r of carryRows) {
-      const s = str(r.status, '');
-      if (s !== '' && !POSTED.has(s)) continue;
-      const amount = num(r.amount);
-      const ext = r as LegRow & {
-        coa_number?: unknown;
-        counter_number?: unknown;
-      };
-      const coaHit = str(ext.coa_number, '');
-      const counterHit = str(ext.counter_number, '');
-      // Echte Zeilen: Treffer über die Join-Spalten. Mock-Zeilen ohne
-      // Join-Spalten: Seite über vorhandene Kontoseite (counter null → Soll).
-      const onCoa2978 =
-        coaHit === '2978' ||
-        (coaHit === '' && counterHit === '' && r.counter_coa_id === null);
-      const onCounter2978 =
-        counterHit === '2978' ||
-        (coaHit === '' && counterHit === '' && r.coa_id === null);
-      const onCoa2930 =
-        coaHit === '2930' ||
-        (coaHit === '' && counterHit === '' && r.counter_coa_id === null);
-      const onCounter2930 =
-        counterHit === '2930' ||
-        (coaHit === '' && counterHit === '' && r.coa_id === null);
-      if (onCoa2978) soll2978 += amount;
-      if (onCounter2978) haben2978 += amount;
-      if (onCoa2930) soll2930 += amount;
-      if (onCounter2930) haben2930 += amount;
-    }
-    const verlustvortrag = Math.max(0, soll2978 - haben2978);
-    const ruecklageBestand = haben2930 - soll2930;
+    // Use the same as-of balances as SuSa: carryforward and reserve stock
+    // must not include future counterentries or foreign-currency amounts.
+    const { accounts, skippedForeign } = await this.susaWithMeta(undefined, to);
+    const balance = (number: string): number =>
+      accounts.find((account) => account.number === number)?.balance ?? 0;
+    const verlustvortrag = Math.max(0, balance('2978'));
+    const ruecklageBestand = 0 - balance('2930');
     const zufuehrung = BilanzService.statutoryReserveAmount(
       jahresueberschuss,
       verlustvortrag,
-      0,
     );
     return {
       year,
@@ -694,8 +545,14 @@ export class BilanzService {
       verlustvortrag,
       ruecklage_bestand: ruecklageBestand,
       zufuehrung,
+      status: 'preview',
+      approval_required: true,
+      skipped_foreign: skippedForeign,
+      warn: [
+        'Ungebuchter Vorschlag. Freigegebener Abschluss, Verlustvortrag und Gesellschafterbeschluss sind erforderlich. Keine Freigabe einer Ausschüttung oder Rücklagenentnahme.',
+      ],
       formula:
-        'Zuführung = 1/4 × max(0, Jahresüberschuss − Verlustvortrag − Gewinnvortrag), abgerundet (§ 5a Abs. 3 GmbHG)',
+        'Zuführung = 1/4 × max(0, Jahresüberschuss − Verlustvortrag), abgerundet (§ 5a Abs. 3 GmbHG)',
     };
   }
 
@@ -703,6 +560,11 @@ export class BilanzService {
 
   async accountStatement(asOf: string): Promise<{
     as_of: string;
+    artifact_type: 'account-balances-preparation';
+    submission_ready: false;
+    taxonomy: null;
+    skipped_foreign: number;
+    missing_requirements: string[];
     accounts: Array<{
       number: string;
       name: string;
@@ -712,9 +574,23 @@ export class BilanzService {
       saldo_eur: string;
     }>;
   }> {
-    const accounts = await this.susaAccounts(undefined, asOf);
+    const { accounts, skippedForeign } = await this.susaWithMeta(
+      undefined,
+      asOf,
+    );
     return {
       as_of: asOf,
+      artifact_type: 'account-balances-preparation',
+      submission_ready: false,
+      taxonomy: null,
+      skipped_foreign: skippedForeign,
+      missing_requirements: [
+        'versioned_taxonomy_mapping',
+        'approved_closing_version',
+        'tax_reconciliation',
+        'complete_asset_schedule',
+        'filing_snapshot_and_acceptance_evidence',
+      ],
       accounts: accounts.map((a) => ({
         number: a.number,
         name: a.name,
@@ -746,46 +622,180 @@ export class BilanzService {
 
   // -- Anlagenverzeichnis (read-only) --------------------------------------------
 
-  async assetRegister(year: number): Promise<{
-    year: number;
-    assets: Array<Record<string, unknown>>;
-  }> {
+  async assetRegister(year: number) {
     const tid = tenantId();
+    const asOf = `${year}-12-31`;
     const assetsRes = await this.db.execute(
-      sql`select a.id, a.inventory_number, a.name, a.acquired_at, a.cost,
-          a.method, c.name as category_name
+      sql`select a.*, c.name as category_name, f.number as fixed_account,
+        (b.id is not null and b.type='entry' and b.status='posted' and b.currency='EUR'
+          and b.coa_id=a.fixed_asset_coa_id and b.amount=a.cost and b.booking_date=a.acquired_at
+          and b.tax_amount=0 and b.reversal_of is null) as acquisition_verified
         from assets a
-        left join asset_categories c on c.id = a.category_id and c.tenant_id = ${tid}
-        where a.tenant_id = ${tid}
-        order by a.inventory_number asc`,
+        left join asset_categories c on c.id=a.category_id
+        left join chart_of_accounts f on f.tenant_id=a.tenant_id and f.id=a.fixed_asset_coa_id
+        left join bookings b on b.tenant_id=a.tenant_id and b.id=a.booking_id
+        where a.tenant_id=${tid} and a.acquired_at<=${asOf}
+        order by a.inventory_number, a.id`,
     );
-    const depsRes = await this.db.execute(
-      sql`select asset_id, year, amount from asset_depreciations
-        where tenant_id = ${tid} and year <= ${year}
-        order by asset_id asc, year asc`,
-    );
-    const assets = (
-      Array.isArray(assetsRes) ? assetsRes : (assetsRes?.rows ?? [])
+    const depsRes = await this.db
+      .execute(sql`select d.asset_id,d.year,d.amount,d.booking_id,
+        (b.id is not null and b.status='posted' and b.type='entry' and b.currency='EUR'
+          and b.posting_kind='asset-depreciation' and b.amount=d.amount
+          and b.coa_id=a.depreciation_coa_id and b.counter_coa_id=a.fixed_asset_coa_id
+          and b.booking_date=make_date(d.year,12,31) and b.booking_date<=${asOf}
+          and b.tax_amount=0 and b.reversal_of is null and b.reversed_by is null) as verified
+      from asset_depreciations d
+      join assets a on a.tenant_id=d.tenant_id and a.id=d.asset_id
+      left join bookings b on b.tenant_id=d.tenant_id and b.id=d.booking_id
+      where d.tenant_id=${tid} and d.year<=${year} and a.acquired_at<=${asOf}
+      order by d.asset_id,d.year`);
+    const disposalResult = await this.db.execute(sql`select d.*,
+      ((d.depreciation_amount=0 or (p.id is not null and p.type='entry' and p.status='posted' and p.currency='EUR'
+        and p.posting_kind='asset-disposal-depreciation' and p.amount=d.depreciation_amount and p.coa_id=a.depreciation_coa_id
+        and p.counter_coa_id=a.fixed_asset_coa_id and p.booking_date=d.disposed_at and p.reversal_of is null))
+       and (d.residual_book_value=0 or (r.id is not null and r.type='entry' and r.status='posted' and r.currency='EUR'
+        and r.posting_kind='asset-disposal-residual' and r.amount=d.residual_book_value and r.coa_id=d.residual_coa_id
+        and r.counter_coa_id=a.fixed_asset_coa_id and r.booking_date=d.disposed_at and r.reversal_of is null))) as verified
+      from asset_disposals d join assets a on a.tenant_id=d.tenant_id and a.id=d.asset_id
+      left join bookings p on p.tenant_id=d.tenant_id and p.id=d.depreciation_booking_id
+      left join bookings r on r.tenant_id=d.tenant_id and r.id=d.residual_booking_id
+      where d.tenant_id=${tid} and d.disposed_at<=${asOf}`);
+    const disposals = (
+      Array.isArray(disposalResult) ? disposalResult : disposalResult.rows
     ) as Array<Record<string, unknown>>;
-    const deps = (
-      Array.isArray(depsRes) ? depsRes : (depsRes?.rows ?? [])
-    ) as Array<{ asset_id: unknown; year: unknown; amount: unknown }>;
-    const byAsset = new Map<string, number>();
-    for (const d of deps) {
-      const key = String(d.asset_id);
-      byAsset.set(key, (byAsset.get(key) ?? 0) + num(d.amount));
-    }
-    return {
-      year,
-      assets: assets.map((a) => {
-        const dep = byAsset.get(String(a.id)) ?? 0;
+    const raw = (
+      Array.isArray(assetsRes) ? assetsRes : assetsRes.rows
+    ) as Array<Record<string, unknown>>;
+    const deps = (Array.isArray(depsRes) ? depsRes : depsRes.rows) as Array<
+      Record<string, unknown>
+    >;
+    const blocking: Array<{ code: string; action: string; ids?: string[] }> =
+      [];
+    const assets = raw
+      .filter((a) => isoDay(a.acquired_at) <= asOf)
+      .map((a) => {
+        const rows = deps.filter(
+          (d) => String(d.asset_id) === String(a.id) && num(d.year) <= year,
+        );
+        const sum = (values: typeof rows) =>
+          values.reduce((s, d) => num(s + num(d.amount)), 0);
+        const disposal = disposals.find(
+          (d) => String(d.asset_id) === String(a.id),
+        );
+        const disposalYear = disposal
+          ? Number(isoDay(disposal.disposed_at).slice(0, 4))
+          : null;
+        const disposalAfa = disposal ? num(disposal.depreciation_amount) : 0;
+        const disposalResidual = disposal
+          ? num(disposal.residual_book_value)
+          : 0;
+        const cumulative = num(sum(rows) + disposalAfa),
+          annual = num(
+            sum(rows.filter((d) => num(d.year) === year)) +
+              (disposalYear === year ? disposalAfa : 0),
+          );
+        const verified = rows.filter((d) => d.verified === true);
+        const plan = Array.isArray(a.plan_snapshot)
+          ? (a.plan_snapshot as Array<{ year: number; amount: number }>)
+          : null;
+        const pending =
+          plan?.filter(
+            (p) =>
+              p.year <= year &&
+              (disposalYear === null || p.year < disposalYear) &&
+              p.amount > 0 &&
+              !verified.some((d) => num(d.year) === p.year),
+          ) ?? [];
+        const reconciled =
+          !!plan &&
+          a.acquisition_verified === true &&
+          verified.length === rows.length &&
+          pending.length === 0 &&
+          (!disposal || disposal.verified === true);
+        if (!reconciled)
+          blocking.push({
+            code: 'asset_review_required',
+            action:
+              'Anschaffung, historischen Plan und tatsächlich gebuchte AfA prüfen; fehlende AfA über den Anlagenablauf buchen.',
+            ids: [String(a.id)],
+          });
+        const bookValue = num(num(num(a.cost) - cumulative) - disposalResidual);
+        if (bookValue < 0)
+          blocking.push({
+            code: 'asset_negative_book_value',
+            action: 'Anlagenwerte und Ursprungsbuchungen berichtigen.',
+            ids: [String(a.id)],
+          });
+        if (a.disposal_year && num(a.disposal_year) <= year)
+          blocking.push({
+            code: 'asset_disposal_review_required',
+            action:
+              'Belegten Anlagenabgang und Restbuchwertausbuchung abstimmen.',
+            ids: [String(a.id)],
+          });
         return {
           ...a,
           cost: num(a.cost),
-          [`depreciation_${year}`]: dep,
-          book_value: num(a.cost) - dep,
+          acquired_at: isoDay(a.acquired_at),
+          book_value_start:
+            isoDay(a.acquired_at) >= `${year}-01-01`
+              ? 0
+              : num(
+                  num(a.cost) -
+                    num(cumulative - annual) -
+                    (disposalYear !== null && disposalYear < year
+                      ? disposalResidual
+                      : 0),
+                ),
+          [`depreciation_${year}`]: annual,
+          depreciation_cumulative: cumulative,
+          posted_depreciation_cumulative: num(
+            sum(verified) + (disposal?.verified === true ? disposalAfa : 0),
+          ),
+          disposal_id: disposal?.id ?? null,
+          disposed_at: disposal ? isoDay(disposal.disposed_at) : null,
+          disposal_residual: disposalResidual,
+          book_value: bookValue,
+          acquisitions:
+            isoDay(a.acquired_at) >= `${year}-01-01` ? num(a.cost) : 0,
+          reconciliation_status: reconciled ? 'reconciled' : 'review_required',
+          pending_depreciation_years: pending.map((p) => p.year),
         };
-      }),
+      });
+    // Compare every fixed-asset GL account, including balances with no register
+    // entry. Comparing only linked acquisition rows would hide missing assets.
+    const trial = await this.trialBalance(asOf);
+    const accounts = trial.accounts
+      .filter((a) => a.gruppe === 'anlagevermoegen')
+      .map((a) => {
+        const register = assets
+          .filter((x) => str(x.fixed_account) === a.number)
+          .reduce((s, x) => num(s + x.book_value), 0);
+        return {
+          number: a.number,
+          gl_book_value: a.balance,
+          register_book_value: register,
+          difference: num(a.balance - register),
+        };
+      });
+    const registerTotal = assets.reduce((s, a) => num(s + a.book_value), 0);
+    const glTotal = accounts.reduce((s, a) => num(s + a.gl_book_value), 0);
+    if (accounts.some((a) => a.difference !== 0) || glTotal !== registerTotal)
+      blocking.push({
+        code: 'asset_gl_difference',
+        action:
+          'Anlagenverzeichnis und Sachkonten anhand der Originale abstimmen; keine künstliche Ausgleichsbuchung.',
+      });
+    return {
+      year,
+      assets,
+      reconciliation: {
+        accounts,
+        register_book_value: registerTotal,
+        gl_book_value: glTotal,
+        difference: num(glTotal - registerTotal),
+        blocking_issues: blocking,
+      },
     };
   }
 }
@@ -819,9 +829,12 @@ export interface LedgerEntry extends Posting {
   saldo: number;
 }
 
-function isPnl(number: string): boolean {
-  const kind = classifyAccount(number).kind;
-  return kind === 'ertrag' || kind === 'aufwand';
+function importDirection(row: LegRow): number {
+  if (str(row.posting_kind, 'manual') !== 'import') return 1;
+  if (row.import_direction !== undefined) return num(row.import_direction);
+  // Fixture rows may lack the SQL-derived direction. Never normalize an
+  // unresolved reversal with abs(amount): its sign is the correction.
+  return !row.reversal_of && num(row.amount) < 0 ? -1 : 1;
 }
 
 function labelGruppe(gruppe: string): string {
@@ -854,16 +867,10 @@ function pushGroup(
   if (amount === 0 && number !== '') return;
   const g = map.get(key) ?? { key, label, accounts: [], total: 0 };
   if (number !== '') g.accounts.push({ number, amount });
-  g.total += amount;
+  g.total = num(g.total + amount);
   map.set(key, g);
 }
 
 function csvCell(v: string): string {
   return /[;"\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
-}
-
-function asLegs(res: unknown): LegRow[] {
-  if (Array.isArray(res)) return res as LegRow[];
-  const rows = (res as { rows?: unknown } | null)?.rows;
-  return Array.isArray(rows) ? (rows as LegRow[]) : [];
 }

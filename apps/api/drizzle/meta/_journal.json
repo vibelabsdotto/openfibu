@@ -15,6 +15,69 @@
       "when": 1788469278919,
       "tag": "0001_acoustic_killmonger",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1788613596310,
+      "tag": "0002_journal_invariance",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1788613596311,
+      "tag": "0003_tenant_model",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1788613596312,
+      "tag": "0004_period_pk_per_tenant",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1788613596313,
+      "tag": "0005_booking_tax_semantics",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1788613596314,
+      "tag": "0006_tax_key_type",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1788613596315,
+      "tag": "0007_invoice_freeze",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1788613596316,
+      "tag": "0008_company_bank",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1788613596317,
+      "tag": "0012_documents_upload",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1788613596318,
+      "tag": "0013_journal_guards",
+      "breakpoints": true
     }
   ]
 }

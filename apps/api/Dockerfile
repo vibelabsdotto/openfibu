@@ -6,6 +6,8 @@ FROM node:22-alpine AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY apps/api/package.json apps/api/package.json
+COPY apps/web/package.json apps/web/package.json
+COPY apps/cli/package.json apps/cli/package.json
 RUN npm ci --workspace apps/api
 
 FROM deps AS build
@@ -25,10 +27,30 @@ RUN npm ci --omit=dev --workspace apps/api \
 # the COPY below never fails (require() resolves via /app/node_modules).
 RUN mkdir -p /app/apps/api/node_modules
 
+FROM node:22-alpine AS invoice-tools
+RUN apk add --no-cache ca-certificates curl unzip
+# Official releases, pinned to their published SHA-256 digests. Fail the
+# image build rather than shipping an absent or unchecked validator.
+RUN mkdir -p /opt/kosit/config \
+    && curl --fail --location --retry 3 https://github.com/itplr-kosit/validator/releases/download/v1.6.3/validator-1.6.3-standalone.jar -o /opt/kosit/validator.jar \
+    && printf '%s  %s\n' '799e64befca97d4080e03608c80b85dd5a5ecc5f4ae4f35d1116ec2855b9a7c9' '/opt/kosit/validator.jar' | sha256sum -c -
+RUN curl --fail --location --retry 3 https://github.com/itplr-kosit/validator-configuration-xrechnung/releases/download/v2026-01-31/xrechnung-3.0.2-validator-configuration-2026-01-31.zip -o /tmp/xrechnung.zip \
+    && printf '%s  %s\n' '6a5a5911a421b25fbc423f62f93f894df7b236f5d73ca4f84bb222a945082704' '/tmp/xrechnung.zip' | sha256sum -c - \
+    && unzip -q /tmp/xrechnung.zip -d /opt/kosit/config \
+    && test -s /opt/kosit/config/scenarios.xml \
+    && rm /tmp/xrechnung.zip
+
 FROM node:22-alpine AS runtime
+RUN apk add --no-cache openjdk21-jre-headless poppler-utils libxml2-utils
 ENV NODE_ENV=production \
-    PORT=3100
+    PORT=3100 \
+    KOSIT_VALIDATOR_JAR=/opt/kosit/validator.jar \
+    KOSIT_SCENARIOS=/opt/kosit/config/scenarios.xml \
+    KOSIT_RESOURCE_DIR=/opt/kosit/config \
+    PDFDETACH_BIN=/usr/bin/pdfdetach \
+    XMLLINT_BIN=/usr/bin/xmllint
 WORKDIR /app
+COPY --from=invoice-tools /opt/kosit /opt/kosit
 COPY --from=prod-deps --chown=node:node /app/node_modules ./node_modules
 COPY --from=prod-deps --chown=node:node /app/apps/api/node_modules ./apps/api/node_modules
 COPY --from=prod-deps --chown=node:node /app/apps/api/package.json ./apps/api/package.json

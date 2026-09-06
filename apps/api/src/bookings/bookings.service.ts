@@ -7,6 +7,15 @@ import {
 import { sql, type SQL } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { writeAudit } from '../common/audit';
+import {
+  addBookingEvidence,
+  assertBookingEvidence,
+  bookingControls,
+  bookingCapturePolicy,
+  addBookingCapturePolicy,
+  type BookingEvidenceInput,
+  type BookingCapturePolicyInput,
+} from '../common/booking-evidence';
 import { assertPeriodOpen } from '../common/periods';
 import {
   defaultCategoryByRate,
@@ -15,6 +24,7 @@ import {
 } from '../common/tax';
 import { tenantId } from '../common/tenant';
 import { DatabaseService } from '../database/database.service';
+import { NumberRangesService } from '../number-ranges/number-ranges.service';
 import { toEur, toMinor } from '../money';
 import { BOOKING_TYPES, type CreateBookingDto } from './dto';
 
@@ -79,6 +89,10 @@ export interface LinkedDocument {
   info: string;
 }
 
+type LinkedDocumentRow = Omit<LinkedDocument, 'date'> & {
+  date: Date | string;
+};
+
 export interface BookingRow {
   id: string;
   type: string;
@@ -104,6 +118,9 @@ export interface BookingRow {
   reversal_of: string | null;
   reversed_by: string | null;
   posted_at: Date | string | null;
+  invoice_id?: string | null;
+  invoice_payment_id?: string | null;
+  invoice_correction_id?: string | null;
 }
 
 export interface BookingListQuery {
@@ -137,7 +154,7 @@ export interface SuggestShape {
   }>;
 }
 
-const str = (v: unknown, fallback = ''): string =>
+const str = (v: string | null | undefined, fallback = ''): string =>
   v === null || v === undefined ? fallback : String(v);
 const isoDate = (v: Date | string): string =>
   v instanceof Date ? v.toISOString().slice(0, 10) : String(v).slice(0, 10);
@@ -305,10 +322,22 @@ function withChildren(
     entries: [],
     documents: [] as LinkedDocument[],
   }));
+  // Linkage is an exact signed split allocation, not a bank-statement reconciliation.
+  const fullyAllocated =
+    entries.length > 0 &&
+    base.amount !== 0 &&
+    Number.isSafeInteger(base.amount) &&
+    entries.every(
+      (entry) =>
+        entry.type === 'entry' &&
+        entry.currency === base.currency &&
+        Number.isSafeInteger(entry.amount),
+    ) &&
+    entries.reduce((total, entry) => total + BigInt(entry.amount), 0n) ===
+      BigInt(base.amount);
   return {
     ...base,
-    status:
-      base.type === 'bank' ? (entries.length > 0 ? 'linked' : 'open') : 'ok',
+    status: base.type === 'bank' ? (fullyAllocated ? 'linked' : 'open') : 'ok',
     entries,
     documents,
   };
@@ -318,15 +347,17 @@ function withChildren(
  * Buchungen (CONTRACT §2/`bookings`, §4 `/v1/bookings`).
  * Liste merged Kind-Daten auf Bankzeilen, Status abgeleitet,
  * Doppik-Filter default an. Splits via `parent_booking_id`.
- * Bank<->Entry-Auto-Verknuepfung (Betrag + Datum +/-3 Tage,
- * best-effort, scheitert nie laut) nach dem Anlegen.
+ * Bank/Entry-Auto-Verknuepfung nur bei positiver gemeinsamer IBAN oder Kontakt-ID,
+ * kompatiblen übrigen Referenzen und genau einem gleichwährungs-/betragsgleichen Entwurf.
+ * Fehler rollen die gesamte Erstellung zurück.
  *
  * Phase 1a (P0-03/P0-04): Jede Zeile ist ein Buchungssatz mit zwei Seiten
  * (coa=Soll, counter=Haben). `posted`/`reversed`/`legacy` sind
  * unveränderbar — nur `draft` darf geändert/gelöscht werden. Storno nur
  * per Gegenbuchung (`reverse`). Alle Mehrschritt-Schreibzugriffe laufen in
  * EINER Transaktion (P1-01) und schreiben Audit-Ereignisse (P0-04).
- * `parent_booking_id` bleibt als reine Zuordnung veränderbar.
+ * Auch `parent_booking_id` ist nach Festschreibung unveränderbar.
+ * DB-Trigger in 0013 schützen die Zeilen und schreiben vollständige Historie.
  */
 @Injectable()
 export class BookingsService {
@@ -366,8 +397,8 @@ export class BookingsService {
     if (query.include_counter !== 'true') {
       // Doppik-Filter: reine Gegenbuchungen auf Bankkonten ausblenden.
       conditions.push(sql`not (bookings.type = 'entry' and bookings.coa_id in (
-        select coa.id from chart_of_accounts coa where coa.number in (
-          select ba.skr_account from bank_accounts ba where ba.skr_account <> '')))`);
+        select coa.id from chart_of_accounts coa where coa.tenant_id = ${tid} and coa.number in (
+          select ba.skr_account from bank_accounts ba where ba.tenant_id = ${tid} and ba.skr_account <> '')))`);
     }
     const where =
       conditions.length > 0
@@ -404,6 +435,67 @@ export class BookingsService {
     return this.detail(id);
   }
 
+  async evidenceReviews(id: string) {
+    if (!(await this.fetchHeader(id)))
+      throw new NotFoundException({ error: 'not_found' });
+    const result = await this.db.execute(
+      sql`select id,tenant_id,booking_id,kind,document_id,document_sha256,document_bytes,booking_snapshot,reason,no_input_vat,reviewed_by,reviewed_at from booking_evidence where tenant_id=${tenantId()} and booking_id=${id} order by reviewed_at,id`,
+    );
+    return result.rows;
+  }
+
+  async evidence(id: string, input: BookingEvidenceInput, actor: string) {
+    return this.databaseService.transaction(
+      (tx) => addBookingEvidence(tx, id, tenantId(), input, actor),
+      { actor, reason: input.reason },
+    );
+  }
+
+  async capturePolicy() {
+    return bookingCapturePolicy(this.db, tenantId());
+  }
+
+  async createCapturePolicy(input: BookingCapturePolicyInput) {
+    return this.databaseService.transaction((tx) =>
+      addBookingCapturePolicy(tx, tenantId(), input),
+    );
+  }
+
+  async controls(from?: string, to?: string) {
+    for (const date of [from, to]) {
+      if (
+        date &&
+        (!/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+          !Number.isFinite(Date.parse(date)) ||
+          new Date(date).toISOString().slice(0, 10) !== date)
+      )
+        throw new BadRequestException({ error: 'bad_request' });
+    }
+    if (from && to && from > to)
+      throw new BadRequestException({ error: 'bad_request' });
+    return this.databaseService.transaction(async (tx) => {
+      await tx.execute(
+        sql`set transaction isolation level repeatable read read only`,
+      );
+      const result = await bookingControls(tx, tenantId());
+      if (!from && !to) return result;
+      result.items = result.items.filter(
+        (item) =>
+          (!from || item.business_date >= from) &&
+          (!to || item.business_date <= to),
+      );
+      result.total = result.items.length;
+      const ids = new Set(result.items.map((item) => item.booking_id));
+      result.blocking_issues = result.blocking_issues
+        .map((issue) => ({
+          ...issue,
+          ids: issue.ids.filter((id) => ids.has(id)),
+        }))
+        .filter((issue) => issue.ids.length);
+      return result;
+    });
+  }
+
   async create(dto: CreateBookingDto, actor: string): Promise<BookingShape> {
     assertType(dto.type);
     const amount = parseAmount(dto);
@@ -412,7 +504,6 @@ export class BookingsService {
     const counterCoaId = dto.counter_coa_id ?? null;
     if (lifecycle === 'posted') {
       assertPostable(coaId, counterCoaId, amount);
-      await assertPeriodOpen(this.db, dto.booking_date);
     }
     const id = randomUUID();
     const taxRate = String(parseRate(dto.tax_rate, 0));
@@ -422,17 +513,20 @@ export class BookingsService {
         tax_amount_eur: dto.tax_amount_eur,
         tax_amount: dto.tax_amount,
       }) ?? 0;
-    await this.databaseService.transaction(async (tx) => {
-      if (dto.parent_booking_id) {
-        const parent = await tx.execute(
-          sql`select id from bookings where id = ${dto.parent_booking_id} and tenant_id = ${tenantId()}`,
-        );
-        if (parent.rows.length === 0) {
-          throw new NotFoundException({ error: 'not_found' });
+    await this.databaseService.transaction(
+      async (tx) => {
+        if (lifecycle === 'posted')
+          await assertPeriodOpen(tx, dto.booking_date);
+        if (dto.parent_booking_id) {
+          const parent = await tx.execute(
+            sql`select id from bookings where id = ${dto.parent_booking_id} and tenant_id = ${tenantId()}`,
+          );
+          if (parent.rows.length === 0) {
+            throw new NotFoundException({ error: 'not_found' });
+          }
         }
-      }
-      await tx.execute(
-        sql`insert into bookings (id, tenant_id, type, parent_booking_id, booking_date, tax_date,
+        await tx.execute(
+          sql`insert into bookings (id, tenant_id, type, parent_booking_id, booking_date, tax_date,
             coa_id, counter_coa_id, tax_rate, tax_amount, amount, currency,
             tax_category, posting_kind,
             contact_id, category_id, document_number, foreign_iban, notes, status, posted_at)
@@ -445,20 +539,41 @@ export class BookingsService {
             ${dto.category_id ?? null}, ${dto.document_number ?? ''},
             ${dto.foreign_iban ?? ''}, ${dto.notes ?? ''},
             ${lifecycle}, ${lifecycle === 'posted' ? sql`now()` : null})`,
-      );
-      await writeAudit(tx, {
-        actor,
-        action: 'booking.create',
-        entity: 'booking',
-        entityId: id,
-        after: { id, type: dto.type, status: lifecycle, amount },
-      });
-    });
-    if (!dto.parent_booking_id) {
-      await this.autoLink(id, dto.type, amount, dto.booking_date).catch(
-        () => undefined,
-      );
-    }
+        );
+        if (dto.document_id) {
+          const original = await tx.execute(
+            sql`select id from documents where tenant_id=${tenantId()} and id=${dto.document_id} for share`,
+          );
+          if (!original.rows.length)
+            throw new NotFoundException({ error: 'not_found' });
+          await tx.execute(
+            sql`insert into booking_documents(tenant_id,booking_id,document_id) values(${tenantId()},${id},${dto.document_id})`,
+          );
+        }
+        if (lifecycle === 'posted')
+          await assertBookingEvidence(tx, id, tenantId(), actor);
+        await writeAudit(tx, {
+          actor,
+          action: 'booking.create',
+          entity: 'booking',
+          entityId: id,
+          after: { id, type: dto.type, status: lifecycle, amount },
+        });
+        if (!dto.parent_booking_id && lifecycle === 'draft') {
+          await this.autoLink(
+            tx,
+            id,
+            dto.type,
+            amount,
+            dto.booking_date,
+            dto.currency ?? 'EUR',
+            dto.foreign_iban ?? '',
+            dto.contact_id ?? null,
+          );
+        }
+      },
+      { actor },
+    );
     return this.detail(id);
   }
 
@@ -467,46 +582,47 @@ export class BookingsService {
     dto: import('./dto').UpdateBookingDto,
     actor: string,
   ): Promise<BookingShape> {
-    const header = await this.fetchHeader(id);
-    if (!header) throw new NotFoundException({ error: 'not_found' });
-    if (header.status !== 'draft') {
-      throw new ConflictException({ error: 'not_draft' });
-    }
-    const current = mapBase(header);
-    if (dto.type !== undefined) assertType(dto.type);
-    if (
-      dto.status !== undefined &&
-      dto.status !== 'draft' &&
-      dto.status !== 'posted'
-    ) {
-      throw new BadRequestException({ error: 'bad_request' });
-    }
-    const amount = parseOptionalAmount(dto) ?? current.amount;
-    const coaId = dto.coa_id === undefined ? current.coa_id : dto.coa_id;
-    const counterCoaId =
-      dto.counter_coa_id === undefined
-        ? current.counter_coa_id
-        : dto.counter_coa_id;
-    const targetStatus = dto.status ?? 'draft';
-    if (targetStatus === 'posted') {
-      assertPostable(coaId, counterCoaId, amount);
-    }
-    const bookingDate = dto.booking_date ?? current.booking_date;
-    const taxRate =
-      dto.tax_rate === undefined
-        ? String(current.tax_rate)
-        : String(parseRate(dto.tax_rate, 0));
-    const taxAmount =
-      parseOptionalAmount({
-        tax_amount_eur: dto.tax_amount_eur,
-        tax_amount: dto.tax_amount,
-      }) ?? current.tax_amount;
-    await this.databaseService.transaction(async (tx) => {
-      if (targetStatus === 'posted') {
-        await assertPeriodOpen(tx, bookingDate);
-      }
-      await tx.execute(
-        sql`update bookings set type = ${dto.type ?? current.type},
+    await this.databaseService.transaction(
+      async (tx) => {
+        const header = await this.fetchHeader(id, tx, true);
+        if (!header) throw new NotFoundException({ error: 'not_found' });
+        if (header.status !== 'draft') {
+          throw new ConflictException({ error: 'not_draft' });
+        }
+        const current = mapBase(header);
+        if (dto.type !== undefined) assertType(dto.type);
+        if (
+          dto.status !== undefined &&
+          dto.status !== 'draft' &&
+          dto.status !== 'posted'
+        ) {
+          throw new BadRequestException({ error: 'bad_request' });
+        }
+        const amount = parseOptionalAmount(dto) ?? current.amount;
+        const coaId = dto.coa_id === undefined ? current.coa_id : dto.coa_id;
+        const counterCoaId =
+          dto.counter_coa_id === undefined
+            ? current.counter_coa_id
+            : dto.counter_coa_id;
+        const targetStatus = dto.status ?? 'draft';
+        if (targetStatus === 'posted') {
+          assertPostable(coaId, counterCoaId, amount);
+        }
+        const bookingDate = dto.booking_date ?? current.booking_date;
+        const taxRate =
+          dto.tax_rate === undefined
+            ? String(current.tax_rate)
+            : String(parseRate(dto.tax_rate, 0));
+        const taxAmount =
+          parseOptionalAmount({
+            tax_amount_eur: dto.tax_amount_eur,
+            tax_amount: dto.tax_amount,
+          }) ?? current.tax_amount;
+        if (targetStatus === 'posted') {
+          await assertPeriodOpen(tx, bookingDate);
+        }
+        const updated = await tx.execute(
+          sql`update bookings set type = ${dto.type ?? current.type},
           booking_date = ${bookingDate},
           tax_date = ${dto.tax_date === undefined ? header.tax_date : dto.tax_date},
           coa_id = ${coaId},
@@ -522,137 +638,176 @@ export class BookingsService {
           notes = ${dto.notes ?? current.notes},
           status = ${targetStatus},
           posted_at = ${targetStatus === 'posted' ? sql`now()` : null},
-          updated_at = now() where id = ${id} and tenant_id = ${tenantId()}`,
-      );
-      await writeAudit(tx, {
-        actor,
-        action: 'booking.update',
-        entity: 'booking',
-        entityId: id,
-        before: current,
-        after: { ...current, status: targetStatus, amount },
-      });
-    });
+          updated_at = now() where id = ${id} and tenant_id = ${tenantId()} returning *`,
+        );
+        if (targetStatus === 'posted')
+          await assertBookingEvidence(tx, id, tenantId(), actor);
+        await writeAudit(tx, {
+          actor,
+          action: 'booking.update',
+          entity: 'booking',
+          entityId: id,
+          before: header,
+          after: updated.rows[0],
+        });
+      },
+      { actor },
+    );
     return this.detail(id);
   }
 
   /** Entwurf festschreiben (draft → posted, validiert, Periode offen). */
   async post(id: string, actor: string): Promise<BookingShape> {
-    const header = await this.fetchHeader(id);
-    if (!header) throw new NotFoundException({ error: 'not_found' });
-    if (header.status !== 'draft') {
-      throw new ConflictException({ error: 'not_draft' });
-    }
-    const current = mapBase(header);
-    assertPostable(current.coa_id, current.counter_coa_id, current.amount);
-    await this.databaseService.transaction(async (tx) => {
-      await assertPeriodOpen(tx, current.booking_date);
-      await tx.execute(
-        sql`update bookings set status = 'posted', posted_at = now(), updated_at = now() where id = ${id} and tenant_id = ${tenantId()}`,
-      );
-      await writeAudit(tx, {
-        actor,
-        action: 'booking.post',
-        entity: 'booking',
-        entityId: id,
-        before: current,
-        after: { ...current, status: 'posted' },
-      });
-    });
+    await this.databaseService.transaction(
+      async (tx) => {
+        const header = await this.fetchHeader(id, tx, true);
+        if (!header) throw new NotFoundException({ error: 'not_found' });
+        if (header.status !== 'draft') {
+          throw new ConflictException({ error: 'not_draft' });
+        }
+        const current = mapBase(header);
+        assertPostable(current.coa_id, current.counter_coa_id, current.amount);
+        await assertPeriodOpen(tx, current.booking_date);
+        await tx.execute(
+          sql`update bookings set status = 'posted', posted_at = now(), updated_at = now() where id = ${id} and tenant_id = ${tenantId()}`,
+        );
+        await assertBookingEvidence(tx, id, tenantId(), actor);
+        await writeAudit(tx, {
+          actor,
+          action: 'booking.post',
+          entity: 'booking',
+          entityId: id,
+          before: current,
+          after: { ...current, status: 'posted' },
+        });
+      },
+      { actor },
+    );
     return this.detail(id);
   }
 
   async remove(id: string, actor: string): Promise<{ ok: true }> {
-    const header = await this.fetchHeader(id);
-    if (!header) throw new NotFoundException({ error: 'not_found' });
-    if (header.status !== 'draft') {
-      throw new ConflictException({ error: 'not_draft_use_reverse' });
-    }
-    const current = mapBase(header);
-    await this.databaseService.transaction(async (tx) => {
-      await tx.execute(
-        sql`delete from booking_documents where booking_id = ${id} and tenant_id = ${tenantId()}`,
-      );
-      // Kinder kaskadieren per FK (parent_booking_id ON DELETE CASCADE).
-      await tx.execute(
-        sql`delete from bookings where id = ${id} and tenant_id = ${tenantId()}`,
-      );
-      await writeAudit(tx, {
-        actor,
-        action: 'booking.remove',
-        entity: 'booking',
-        entityId: id,
-        before: current,
-      });
-    });
+    await this.databaseService.transaction(
+      async (tx) => {
+        const header = await this.fetchHeader(id, tx, true);
+        if (!header) throw new NotFoundException({ error: 'not_found' });
+        if (header.status !== 'draft') {
+          throw new ConflictException({ error: 'not_draft_use_reverse' });
+        }
+        const current = mapBase(header);
+        await tx.execute(
+          sql`delete from booking_documents where booking_id = ${id} and tenant_id = ${tenantId()}`,
+        );
+        // Kinder kaskadieren per FK (parent_booking_id ON DELETE CASCADE).
+        await tx.execute(
+          sql`delete from bookings where id = ${id} and tenant_id = ${tenantId()}`,
+        );
+        await writeAudit(tx, {
+          actor,
+          action: 'booking.remove',
+          entity: 'booking',
+          entityId: id,
+          before: current,
+        });
+      },
+      { actor },
+    );
     return { ok: true };
   }
 
   /**
    * Storno per Generalumkehr (P0-04): nur `posted`, nur bei offener
    * Storno-Periode. Erzeugt eine verknüpfte Gegenbuchung (Betrag negiert)
-   * mit heutigem Buchungsdatum; Kinder werden zuerst storniert und an den
-   * Storno-Kopf umgehängt. Der Ursprung bleibt lesbar (`reversed`-Status).
+   * mit heutigem Buchungs- und Steuerdatum; Gegenbuchungen der Kinder
+   * hängen am Storno-Kopf. Ursprünge und ihre Beleglinks bleiben erhalten.
    */
   async reverse(id: string, actor: string, reason = ''): Promise<BookingShape> {
-    const header = await this.fetchHeader(id);
-    if (!header) throw new NotFoundException({ error: 'not_found' });
-    if (header.status !== 'posted') {
-      throw new ConflictException({ error: 'not_posted' });
-    }
     const day = todayIso();
-    await assertPeriodOpen(this.db, day);
-    const current = mapBase(header);
-    const childRes = await this.db.execute(
-      sql`select * from bookings where parent_booking_id = ${id} and tenant_id = ${tenantId()} order by created_at asc`,
-    );
-    const children = childRes.rows as BookingRow[];
-    for (const child of children) {
-      if ((child.status ?? 'legacy') !== 'posted') {
-        throw new ConflictException({ error: 'child_not_posted' });
-      }
-    }
-    const newHeaderId = await this.databaseService.transaction(async (tx) => {
-      const reverseOne = async (
-        source: Omit<BookingShape, 'status' | 'entries' | 'documents'>,
-        newParentId: string | null,
-      ): Promise<string> => {
-        const revId = randomUUID();
-        await tx.execute(
-          sql`insert into bookings (id, tenant_id, type, parent_booking_id, booking_date, tax_date,
+    const newHeaderId = await this.databaseService.transaction(
+      async (tx) => {
+        const header = await this.fetchHeader(id, tx, true);
+        if (!header) throw new NotFoundException({ error: 'not_found' });
+        if (header.status !== 'posted') {
+          throw new ConflictException({ error: 'not_posted' });
+        }
+        await assertPeriodOpen(tx, day);
+        const current = mapBase(header);
+        const childRes = await tx.execute(
+          sql`select * from bookings where parent_booking_id = ${id} and tenant_id = ${tenantId()} order by created_at asc for update`,
+        );
+        const children = childRes.rows as BookingRow[];
+        // Invoice components and applied bank receipts must use their subledger
+        // correction/refund workflow, never detach a generic negative pair.
+        const sources = [header, ...children];
+        const applied = await tx.execute(sql`select 1 from invoice_payments
+          where tenant_id = ${tenantId()} and booking_id in (${sql.join(
+            sources.map((source) => sql`${source.id}::uuid`),
+            sql`, `,
+          )}) limit 1`);
+        if (
+          applied.rows.length ||
+          sources.some(
+            (source) =>
+              source.invoice_id ||
+              source.invoice_payment_id ||
+              source.invoice_correction_id ||
+              source.posting_kind?.startsWith('invoice-'),
+          )
+        ) {
+          throw new ConflictException({ error: 'use_invoice_correction' });
+        }
+        for (const child of children) {
+          if ((child.status ?? 'legacy') !== 'posted') {
+            throw new ConflictException({ error: 'child_not_posted' });
+          }
+        }
+        const reverseOne = async (
+          source: Omit<BookingShape, 'status' | 'entries' | 'documents'>,
+          newParentId: string | null,
+        ): Promise<string> => {
+          const revId = randomUUID();
+          await tx.execute(
+            sql`insert into bookings (id, tenant_id, type, parent_booking_id, booking_date, tax_date,
               coa_id, counter_coa_id, tax_rate, tax_amount, amount, currency,
               tax_category, posting_kind,
               contact_id, category_id, document_number, foreign_iban, notes,
               status, posted_at, reversal_of)
             values (${revId}, ${tenantId()}, ${source.type}, ${newParentId}, ${day},
-              ${source.tax_date}, ${source.coa_id}, ${source.counter_coa_id},
+              ${day}, ${source.coa_id}, ${source.counter_coa_id},
               ${String(source.tax_rate)}, ${-source.tax_amount}, ${-source.amount},
               ${source.currency}, ${source.tax_category}, ${source.posting_kind},
               ${source.contact_id}, ${source.category_id},
               ${source.document_number}, ${source.foreign_iban},
               ${source.notes === '' ? 'Storno' : `Storno: ${source.notes}`},
               'posted', now(), ${source.id})`,
-        );
-        await tx.execute(
-          sql`update bookings set status = 'reversed', reversed_by = ${revId}, updated_at = now() where id = ${source.id} and tenant_id = ${tenantId()}`,
-        );
-        await writeAudit(tx, {
-          actor,
-          action: 'booking.reverse',
-          entity: 'booking',
-          entityId: source.id,
-          reason,
-          before: source,
-          after: { reversed_by: revId },
-        });
-        return revId;
-      };
-      const createdHeaderId = await reverseOne(current, null);
-      for (const child of children) {
-        await reverseOne(mapBase(child), createdHeaderId);
-      }
-      return createdHeaderId;
-    });
+          );
+          await tx.execute(
+            sql`update bookings set status = 'reversed', reversed_by = ${revId}, updated_at = now() where id = ${source.id} and tenant_id = ${tenantId()}`,
+          );
+          await writeAudit(tx, {
+            actor,
+            action: 'booking.reverse',
+            entity: 'booking',
+            entityId: source.id,
+            reason,
+            before: source,
+            after: { reversed_by: revId },
+          });
+          await tx.execute(
+            sql`insert into booking_documents (booking_id, document_id, tenant_id)
+            select ${revId}, document_id, tenant_id from booking_documents
+            where booking_id = ${source.id} and tenant_id = ${tenantId()}`,
+          );
+          return revId;
+        };
+        const createdHeaderId = await reverseOne(current, null);
+        for (const child of children) {
+          await reverseOne(mapBase(child), createdHeaderId);
+        }
+        return createdHeaderId;
+      },
+      { actor, reason },
+    );
     return this.detail(newHeaderId);
   }
 
@@ -708,10 +863,14 @@ export class BookingsService {
       );
       history = (res.rows as BookingRow[])[0] ?? null;
     }
-    const rangeRes = await this.db.execute(
-      sql`select * from number_ranges where kind = 'receipt' and tenant_id = ${tenantId()} order by year desc nulls last limit 1`,
-    );
-    const range = (rangeRes.rows as Record<string, unknown>[])[0];
+    let receiptNumber = '';
+    try {
+      receiptNumber = (
+        await new NumberRangesService(this.databaseService).peek('receipt')
+      ).next;
+    } catch (error) {
+      if (!(error instanceof NotFoundException)) throw error;
+    }
     const amount = minorOf(bank.amount);
     const fallback: SuggestShape = {
       bank_id: bankId,
@@ -723,18 +882,14 @@ export class BookingsService {
       entries: [],
     };
     if (!history) {
-      if (range) {
-        fallback.document_number = previewNumber(range);
-      }
+      fallback.document_number = receiptNumber;
       return fallback;
     }
     const proposal: SuggestShape = {
       bank_id: bankId,
       coa_id: history.coa_id === null ? null : String(history.coa_id),
       tax_rate: Number(history.tax_rate ?? 0),
-      document_number: range
-        ? previewNumber(range)
-        : str(history.document_number),
+      document_number: receiptNumber || str(history.document_number),
       amount,
       amount_eur: toEur(amount),
       entries: [],
@@ -761,47 +916,55 @@ export class BookingsService {
     bookingId: string,
     documentId: string,
   ): Promise<{ ok: true }> {
-    const booking = await this.fetchHeader(bookingId);
-    if (!booking) throw new NotFoundException({ error: 'not_found' });
-    const docRes = await this.db.execute(
-      sql`select id from documents where id = ${documentId} and tenant_id = ${tenantId()}`,
-    );
-    if (docRes.rows.length === 0) {
-      throw new NotFoundException({ error: 'not_found' });
-    }
-    const dup = await this.db.execute(
-      sql`select 1 from booking_documents where booking_id = ${bookingId} and document_id = ${documentId} and tenant_id = ${tenantId()} limit 1`,
-    );
-    if (dup.rows.length > 0) {
-      throw new ConflictException({ error: 'conflict' });
-    }
-    await this.db.execute(
-      sql`insert into booking_documents (booking_id, document_id, tenant_id) values (${bookingId}, ${documentId}, ${tenantId()})`,
-    );
-    return { ok: true };
+    return this.databaseService.transaction(async (tx) => {
+      const booking = await this.fetchHeader(bookingId, tx, true);
+      if (!booking) throw new NotFoundException({ error: 'not_found' });
+      const docRes = await tx.execute(
+        sql`select id from documents where id = ${documentId} and tenant_id = ${tenantId()}`,
+      );
+      if (docRes.rows.length === 0) {
+        throw new NotFoundException({ error: 'not_found' });
+      }
+      const dup = await tx.execute(
+        sql`select 1 from booking_documents where booking_id = ${bookingId} and document_id = ${documentId} and tenant_id = ${tenantId()} limit 1`,
+      );
+      if (dup.rows.length > 0) {
+        throw new ConflictException({ error: 'conflict' });
+      }
+      await tx.execute(
+        sql`insert into booking_documents (booking_id, document_id, tenant_id) values (${bookingId}, ${documentId}, ${tenantId()})`,
+      );
+      return { ok: true as const };
+    });
   }
 
   async unlinkDocument(
     bookingId: string,
     documentId: string,
   ): Promise<{ ok: true }> {
-    const existing = await this.db.execute(
-      sql`select 1 from booking_documents where booking_id = ${bookingId} and document_id = ${documentId} and tenant_id = ${tenantId()} limit 1`,
-    );
-    if (existing.rows.length === 0) {
-      throw new NotFoundException({ error: 'not_found' });
-    }
-    await this.db.execute(
-      sql`delete from booking_documents where booking_id = ${bookingId} and document_id = ${documentId} and tenant_id = ${tenantId()}`,
-    );
-    return { ok: true };
+    return this.databaseService.transaction(async (tx) => {
+      const existing = await tx.execute(
+        sql`select 1 from booking_documents where booking_id = ${bookingId} and document_id = ${documentId} and tenant_id = ${tenantId()} limit 1`,
+      );
+      if (existing.rows.length === 0) {
+        throw new NotFoundException({ error: 'not_found' });
+      }
+      await tx.execute(
+        sql`delete from booking_documents where booking_id = ${bookingId} and document_id = ${documentId} and tenant_id = ${tenantId()}`,
+      );
+      return { ok: true as const };
+    });
   }
 
   // -- internals ----------------------------------------------------------
 
-  private async fetchHeader(id: string): Promise<BookingRow | null> {
-    const result = await this.db.execute(
-      sql`select * from bookings where id = ${id} and tenant_id = ${tenantId()}`,
+  private async fetchHeader(
+    id: string,
+    exec: RawDb = this.db,
+    lock = false,
+  ): Promise<BookingRow | null> {
+    const result = await exec.execute(
+      sql`select * from bookings where id = ${id} and tenant_id = ${tenantId()} ${lock ? sql`for update` : sql``}`,
     );
     return (result.rows as BookingRow[])[0] ?? null;
   }
@@ -817,10 +980,10 @@ export class BookingsService {
         join booking_documents bd on bd.document_id = d.id and bd.tenant_id = ${tenantId()}
         where bd.booking_id = ${id} and d.tenant_id = ${tenantId()} order by d.date desc`,
     );
-    const documents = (docRes.rows as Record<string, unknown>[]).map((d) => ({
+    const documents = (docRes.rows as LinkedDocumentRow[]).map((d) => ({
       id: String(d.id),
       number: str(d.number),
-      date: isoDate(d.date as Date | string),
+      date: isoDate(d.date),
       filename: str(d.filename),
       info: str(d.info),
     }));
@@ -831,56 +994,33 @@ export class BookingsService {
     );
   }
 
-  /**
-   * Auto-Verknuepfung (Port von `link_bank_to_entries`): Betrag +
-   * Datum (+/-3 Tage). Entry->offene Bankbewegung als Kind haengen;
-   * Bank->offene Entries als Kinder einsammeln. Schlaegt nie fehl.
-   */
+  /** Only an unambiguous mutable pair is linked, inside creation's transaction. */
   private async autoLink(
+    tx: RawDb,
     id: string,
     type: string,
     amount: number,
     date: string,
+    currency: string,
+    iban: string,
+    contact: string | null,
   ): Promise<void> {
-    if (type === 'entry') {
-      const candidates = await this.db.execute(
-        sql`select id from bookings where type = 'bank' and tenant_id = ${tenantId()} and amount = ${amount}
-          and booking_date between (${date}::date - interval '3 days') and (${date}::date + interval '3 days')
-          and not exists (select 1 from bookings c where c.parent_booking_id = bookings.id)
-          limit 1`,
-      );
-      const bankId = (candidates.rows as Record<string, unknown>[])[0]?.id;
-      if (bankId !== undefined) {
-        await this.db.execute(
-          sql`update bookings set parent_booking_id = ${String(bankId)} where id = ${id} and tenant_id = ${tenantId()}`,
-        );
-      }
-      return;
-    }
-    const candidates = await this.db.execute(
-      sql`select id from bookings where type = 'entry' and tenant_id = ${tenantId()} and parent_booking_id is null and amount = ${amount}
-        and booking_date between (${date}::date - interval '3 days') and (${date}::date + interval '3 days')
-        limit 20`,
-    );
-    const ids = (candidates.rows as Record<string, unknown>[]).map((r) =>
-      String(r.id),
-    );
-    if (ids.length > 0) {
-      await this.db.execute(
-        sql`update bookings set parent_booking_id = ${id} where tenant_id = ${tenantId()} and id IN (${sql.join(
-          ids.map((v) => sql`${v}::uuid`),
-          sql`, `,
-        )})`,
-      );
-    }
+    const candidates = await tx.execute(sql`select id from bookings b
+      where b.type = ${type === 'entry' ? 'bank' : 'entry'}
+        and b.tenant_id = ${tenantId()} and b.status = 'draft'
+        and b.invoice_id is null and b.invoice_payment_id is null and b.invoice_correction_id is null
+        and b.posting_kind not like 'invoice-%'
+        and b.parent_booking_id is null and b.amount = ${amount} and b.amount <> 0 and b.currency = ${currency}
+        and ((btrim(${iban}) <> '' and b.foreign_iban = ${iban}) or (${contact}::uuid is not null and b.contact_id = ${contact}::uuid))
+        and (${iban} = '' or b.foreign_iban = '' or b.foreign_iban = ${iban})
+        and (${contact}::uuid is null or b.contact_id is null or b.contact_id = ${contact}::uuid)
+        and b.booking_date between (${date}::date - interval '3 days') and (${date}::date + interval '3 days')
+        and not exists (select 1 from bookings c where c.tenant_id = b.tenant_id and c.parent_booking_id = b.id)
+        and not exists (select 1 from invoice_payments p where p.tenant_id = b.tenant_id and p.booking_id = b.id)
+      order by b.id limit 2 for update`);
+    if (candidates.rows.length !== 1) return;
+    const candidate = (candidates.rows[0] as { id: string }).id;
+    await tx.execute(sql`update bookings set parent_booking_id = ${type === 'entry' ? candidate : id}, updated_at = now()
+      where id = ${type === 'entry' ? id : candidate} and tenant_id = ${tenantId()} and status = 'draft'`);
   }
-}
-
-function previewNumber(range: Record<string, unknown>): string {
-  const year =
-    range.year === null || range.year === undefined ? null : Number(range.year);
-  const fullYear = year ?? new Date().getFullYear();
-  const yy = String(fullYear % 100).padStart(2, '0');
-  const seq = Number(range.current ?? 0) + 1;
-  return `${yy}${str(range.letter)}${str(range.prefix)}${String(seq).padStart(3, '0')}`;
 }

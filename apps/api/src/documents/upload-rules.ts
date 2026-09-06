@@ -10,7 +10,7 @@
  * - uploadQuotaBytes(): Tenant-Quota in Bytes, konfigurierbar via
  *   UPLOAD_QUOTA_MB (Default 200 MB). Überschreitung → 413.
  * - AvScanner-Interface: bewusst ist KEIN echter Virenscanner angebunden.
- *   `NullAvScanner` meldet jede Datei als sauber; für clamav o. Ä. das
+ *   `NullAvScanner` gibt keine Scanfreigabe; für clamav o. Ä. das
  *   Interface implementieren und im DocumentsModule als Provider
  *   AV_SCANNER registrieren (cleanScan() → false = Quarantäne).
  */
@@ -165,7 +165,7 @@ export function assertQuota(
   if (currentBytesSum + incomingBytes > quota) {
     throw new UploadRejectionError(
       'Upload abgelehnt: Speicherplatz-Kontingent dieses Mandanten ist ' +
-        'erschöpft (413). Bitte nicht mehr benötigte Belege löschen oder ' +
+        'erschöpft (413). Bitte die Aufbewahrung beachten und ' +
         'die Quota via UPLOAD_QUOTA_MB erhöhen.',
       'payload_too_large',
       413,
@@ -176,8 +176,8 @@ export function assertQuota(
 /**
  * AV-Scan-Hook (P1-16): Interface für einen echten Virenscanner (z. B.
  * clamav via clamscan/clamd). Dokumentiert: Aktuell ist KEIN echter
- * Scanner angebunden — `NullAvScanner` ist der Default und meldet jede
- * Datei als sauber. Ein echter Scanner implementiert `cleanScan` und
+ * Scanner angebunden — `NullAvScanner` ist der Default und gibt keine
+ * Scanfreigabe. Ein echter Scanner implementiert `cleanScan` und
  * wird als Provider `AV_SCANNER` registriert; liefert cleanScan() false,
  * landet die Datei mit `quarantined = true` in der Quarantäne.
  */
@@ -195,8 +195,9 @@ export const AV_SCANNER = Symbol('AV_SCANNER');
 
 export class NullAvScanner implements AvScanner {
   cleanScan(_input: AvScanInput): boolean {
-    // Kein echter Scanner angebunden: per Definition sauber (Default true).
-    return true;
+    void _input;
+    // No scanner is not evidence of a clean file. Quarantine by default.
+    return false;
   }
 }
 

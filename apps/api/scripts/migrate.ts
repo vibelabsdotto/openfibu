@@ -1,10 +1,4 @@
-import { DatabaseService } from '../src/database/database.service';
+// Compatibility entrypoint. Use the same explicit operator credentials.
+import { runOperatorMigration } from './db-migrate';
 
-async function main(): Promise<void> {
-  const db = new DatabaseService();
-  await db.onModuleInit();
-  await db.onModuleDestroy();
-  console.log('database_migrated');
-}
-
-void main();
+void runOperatorMigration();

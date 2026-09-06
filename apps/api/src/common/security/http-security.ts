@@ -1,0 +1,81 @@
+import type { Express, RequestHandler } from 'express';
+import { json } from 'express';
+import helmet from 'helmet';
+import { Logger } from '@nestjs/common';
+import { OriginGuardMiddleware } from './origin-guard';
+import {
+  AuthRateLimiter,
+  authRateLimitIpKey,
+  requestIp,
+} from './auth-rate-limit';
+
+/** Shared production/test middleware order. No body parser runs before the
+ * Better Auth handler. Auth requests require a bounded, declared body size. */
+export function configureHttpSecurity(
+  app: Express,
+  options: { allowedOrigins: string[]; trustedProxyCidrs?: string[] },
+  authHandler: RequestHandler,
+  limiter: AuthRateLimiter,
+): void {
+  const logger = new Logger('HttpSecurity');
+  app.set(
+    'trust proxy',
+    options.trustedProxyCidrs?.length ? options.trustedProxyCidrs : false,
+  );
+  app.disable('x-powered-by');
+  app.use(helmet({ contentSecurityPolicy: false }));
+  const originGuard = new OriginGuardMiddleware(options.allowedOrigins);
+  app.use((req, res, next) => {
+    const isAuth = /^\/api\/auth(?:\/|$)/i.test(req.path);
+    const isInvitation = /^\/v1\/users\/accept-invitation\/?$/i.test(req.path);
+    if (!isAuth && !isInvitation) {
+      next();
+      return;
+    }
+    // Replace, never append or trust the client-supplied internal IP header.
+    req.headers['x-va-client-ip'] = requestIp(req);
+    const ipKey = authRateLimitIpKey(req);
+    let complete: (success: boolean) => void;
+    try {
+      complete = limiter.reserve(`auth:${ipKey}`, ipKey);
+    } catch {
+      res.setHeader('Retry-After', '60');
+      res.status(429).json({ error: 'rate_limited' });
+      return;
+    }
+    res.once('finish', () => complete(res.statusCode < 400));
+    if (isAuth && !['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+      const length = req.headers['content-length'];
+      if (length === undefined || !/^\d+$/.test(length)) {
+        res.status(411).json({ error: 'content_length_required' });
+        return;
+      }
+      if (Number(length) > 65_536 || req.headers['content-encoding']) {
+        res.status(413).json({ error: 'payload_too_large' });
+        return;
+      }
+    }
+    if (!isAuth) {
+      next();
+      return;
+    }
+    // Do not strip /api/auth from req.url. Better Auth owns its full base path.
+    try {
+      Promise.resolve(authHandler(req, res, next)).catch(() => {
+        logger.error('auth_handler_failed');
+        if (!res.headersSent) res.status(500).json({ error: 'internal_error' });
+      });
+    } catch {
+      logger.error('auth_handler_failed');
+      if (!res.headersSent) res.status(500).json({ error: 'internal_error' });
+    }
+  });
+  app.use((req, res, next) => {
+    try {
+      originGuard.use(req, res, next);
+    } catch {
+      res.status(401).json({ error: 'unauthorized' });
+    }
+  });
+  app.use(json({ limit: '1mb' }));
+}

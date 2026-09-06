@@ -14,7 +14,18 @@ const storage = new AsyncLocalStorage<TenantContext>();
 
 /** Führt `fn` im Mandantenkontext aus (Request-Interceptor, Tests). */
 export function runWithTenant<T>(ctx: TenantContext, fn: () => T): T {
-  return storage.run(ctx, fn);
+  assertTenantContext(ctx);
+  return storage.run(Object.freeze({ ...ctx }), fn);
+}
+
+export function assertTenantContext(ctx: TenantContext): void {
+  if (
+    !ctx?.tenantId?.trim() ||
+    !ctx.email?.trim() ||
+    !['owner', 'member'].includes(ctx.role)
+  ) {
+    throw new ForbiddenException({ error: 'invalid_tenant_context' });
+  }
 }
 
 /**

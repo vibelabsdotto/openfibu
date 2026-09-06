@@ -1,0 +1,104 @@
+import fs from 'node:fs';
+import { assertInstance, connect, download, request, UsageError } from './client.mjs';
+import { booleanFlag, integerFlag } from './fields.mjs';
+import { FINANCIAL_ROUTES, runCloseCalculators, validateFinancial } from './financial-commands.mjs';
+
+// Additional adapters share only transport/field copying, never accounting logic.
+export const EXTRA_ROUTES = {
+  ...FINANCIAL_ROUTES,
+  'account history': { path: '/v1/bank-accounts/:id/history', query: ['page', 'limit'] },
+  'category history': { path: '/v1/categories/:id/history', query: ['page', 'limit'] },
+  'contact history': { path: '/v1/contacts/:id/history', query: ['page', 'limit'] },
+  'skr history': { path: '/v1/skr/:id/history', query: ['page', 'limit'] },
+  'ustva cases': { path: '/v1/ustva/cases' },
+  filings: { path: '/v1/filings', query: ['page', 'limit', 'kind', 'period', 'method'] },
+  'filing show': { path: '/v1/filings/:id' },
+  'filing add': { method: 'POST', path: '/v1/filings', fields: ['kind', 'period', 'method', 'reason', 'replaces-id'], required: ['kind', 'period', 'method', 'reason'] },
+  'filing event add': { method: 'POST', path: '/v1/filings/:id/events', fields: ['type', 'document-id', 'reference', 'note'], required: ['type', 'document-id', 'reference', 'note'] },
+  'invoice correction show': { path: '/v1/invoices/:id/correction' },
+  'invoice correction pdf': { path: '/v1/invoices/:id/correction/pdf', download: true },
+  'invoice correction xml': { path: '/v1/invoices/:id/correction/xrechnung', download: true },
+  'asset depreciate': { method: 'POST', path: '/v1/assets/:id/depreciations', fields: ['year'], required: ['year'], integers: ['year'] },
+  'user accept-invitation': { method: 'POST', path: '/v1/users/accept-invitation', fields: ['token', 'password-file'], required: ['token', 'password-file'], public: true },
+  stats: { path: '/v1/stats' },
+  'account show': { path: '/v1/bank-accounts/:id' },
+  'skr show': { path: '/v1/skr/:id' },
+  'category show': { path: '/v1/categories/:id' },
+  'category update': { method: 'PUT', path: '/v1/categories/:id', fields: ['name', 'parent-id', 'kind'] },
+  'article show': { path: '/v1/articles/:id' },
+  'asset show': { path: '/v1/assets/:id' },
+  'asset-categories': { path: '/v1/asset-categories' },
+  'asset-category show': { path: '/v1/asset-categories/:id' },
+  'worktime show': { path: '/v1/worktime/:id' },
+  'trip show': { path: '/v1/trips/:id' },
+  'reminder show': { path: '/v1/reminders/:id' },
+  'reminder update': { method: 'PUT', path: '/v1/reminders/:id', fields: ['level', 'sent-at', 'notes'], integers: ['level'] },
+  'reminder rm': { method: 'DELETE', path: '/v1/reminders/:id' },
+  'document download': { path: '/v1/documents/:id/file', download: true },
+  'document scan': { method: 'POST', path: '/v1/documents/:id/scan' },
+  'booking entry add': { method: 'POST', path: '/v1/bookings/:id/entries', fields: ['amount', 'date', 'tax-date', 'coa', 'counter-coa', 'tax-rate', 'tax-amount', 'tax-category', 'status', 'currency', 'contact', 'category', 'doc-number', 'iban', 'notes', 'document-id'], required: ['amount'], map: { amount: 'amount_eur', date: 'booking_date', coa: 'coa_id', 'counter-coa': 'counter_coa_id', 'tax-amount': 'tax_amount_eur', contact: 'contact_id', category: 'category_id', 'doc-number': 'document_number', iban: 'foreign_iban' } },
+  'invoice convert': { method: 'POST', path: '/v1/invoices/:id/convert' },
+  'quote show': { path: '/v1/quotes/:id' },
+  'quote convert': { method: 'POST', path: '/v1/quotes/:id/convert' },
+  'number-ranges show': { path: '/v1/number-ranges/:id' },
+  'number-ranges add': { method: 'POST', path: '/v1/number-ranges', fields: ['kind', 'prefix', 'letter', 'year', 'current'], required: ['kind'], integers: ['year', 'current'] },
+  'number-ranges update': { method: 'PUT', path: '/v1/number-ranges/:id', fields: ['prefix', 'letter', 'year', 'current'], integers: ['year', 'current'] },
+  'number-ranges rm': { method: 'DELETE', path: '/v1/number-ranges/:id' },
+  'number-ranges next': { path: '/v1/number-ranges/next', query: ['kind'], required: ['kind'] },
+  periods: { path: '/v1/periods' },
+  'period lock': { method: 'POST', path: '/v1/periods/:period/lock', fields: ['note'] },
+  'period unlock': { method: 'POST', path: '/v1/periods/:period/unlock', fields: ['reason', 'note'] },
+  'report trial-balance': { path: '/v1/reports/trial-balance', query: ['as-of'], required: ['as-of'] },
+  'report ledger': { path: '/v1/reports/ledger', query: ['account', 'from', 'to'], required: ['account', 'from', 'to'] },
+  'report balance-sheet': { path: '/v1/reports/balance-sheet', query: ['as-of'], required: ['as-of'] },
+  'report income-statement': { path: '/v1/reports/income-statement', query: ['from', 'to'], required: ['from', 'to'] },
+  'report statutory-reserve': { path: '/v1/reports/statutory-reserve', query: ['year'], required: ['year'] },
+  'report account-statement': { path: '/v1/reports/account-statement', query: ['as-of', 'format'], required: ['as-of'], optionalDownload: true },
+  'report asset-register': { path: '/v1/reports/asset-register', query: ['year'], required: ['year'] },
+  'ustva preview': { path: '/v1/ustva/preview', query: ['month', 'method'], required: ['month'] },
+  'export backup': { path: '/v1/export/backup', download: true },
+  'export z3': { path: '/v1/export/z3', download: true },
+  users: { path: '/v1/users' },
+  'user invite': { method: 'POST', path: '/v1/users/invite', fields: ['email', 'role'], required: ['email'] },
+  'user update': { method: 'PATCH', path: '/v1/users/:id', fields: ['role', 'disabled'], booleans: ['disabled'] },
+};
+
+export function extraFlags(spec) {
+  return ['instance', 'json', 'help', 'h', ...(spec.fields ?? []), ...(spec.query ?? []), ...Object.values(spec.params ?? {}), ...(spec.path.includes(':id') ? ['id'] : []), ...(spec.path.includes(':period') ? ['period'] : []), ...(spec.download || spec.optionalDownload ? ['out'] : [])];
+}
+
+export async function runExtra(command, args, ctx) {
+  const spec = EXTRA_ROUTES[command];
+  const need = (name) => { const v = args[name]; if (typeof v !== 'string' || !v) throw new UsageError(`${command} benötigt --${name}`); return v; };
+  for (const name of spec.required ?? []) need(name);
+  const target = spec.path.replace(/:([a-zA-Z]+)/g, (_, name) => encodeURIComponent(args[spec.params?.[name] ?? name] ?? (name === 'id' ? args._positional[0] : undefined) ?? need(spec.params?.[name] ?? name)));
+  const body = {};
+  for (const name of spec.fields ?? []) if (args[name] !== undefined) {
+    body[spec.map?.[name] ?? name.replaceAll('-', '_')] = spec.booleans?.includes(name) ? booleanFlag(args[name], name) : spec.integers?.includes(name) ? integerFlag(args[name], name) : args[name];
+  }
+  if (['PUT', 'PATCH'].includes(spec.method) && !Object.keys(body).length) throw new UsageError(`${command} benötigt mindestens ein Feld`);
+  validateFinancial(spec, args, body);
+  if (spec.contract === 'closing-calculate') return runCloseCalculators(args);
+  if (command === 'user accept-invitation') {
+    if (!/^vai_[0-9a-f]{64}$/.test(body.token)) throw new UsageError('Ungültiges Einladungstoken');
+    const file = need('password-file');
+    const info = fs.lstatSync(file);
+    if (!info.isFile() || info.isSymbolicLink() || (info.mode & 0o077)) throw new UsageError('--password-file muss eine private reguläre Datei sein, Modus 0600');
+    body.password = fs.readFileSync(file, 'utf8');
+    delete body.password_file;
+    if (body.password.length < 12 || body.password.length > 128) throw new UsageError('Passwort muss 12 bis 128 Zeichen enthalten');
+  }
+  const query = Object.fromEntries((spec.query ?? []).filter((name) => args[name] !== undefined).map((name) => [name, args[name]]));
+  if (spec.optionalDownload && args.format !== undefined && !['json', 'csv'].includes(args.format)) throw new UsageError('--format erwartet json oder csv');
+  if (spec.optionalDownload && args.format === 'csv') need('out');
+  if (spec.download) need('out');
+  const { url, key } = spec.public ? { url: assertInstance(args.instance), key: undefined } : connect(args.instance);
+  if (spec.download || (spec.optionalDownload && args.out)) {
+    const result = await download(url, { path: target, query, token: key, out: args.out, verifySha256: spec.verifySha256 });
+    process.stdout.write(ctx.json ? `${JSON.stringify(result, null, 2)}\n` : `✓ Gespeichert: ${result.out} (${result.bytes} Bytes)\n`);
+    return;
+  }
+  const data = await request(url, { method: spec.method ?? 'GET', path: target, query, ...(spec.fields ? { body } : {}), token: key });
+  // JSON keeps every producer field; readable nested JSON is the human fallback.
+  process.stdout.write(`${JSON.stringify(data, null, 2)}\n`);
+}

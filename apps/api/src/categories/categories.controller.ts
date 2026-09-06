@@ -7,6 +7,7 @@ import {
   Param,
   Post,
   Put,
+  Query,
 } from '@nestjs/common';
 import { CategoriesService } from './categories.service';
 import { CreateCategoryDto, UpdateCategoryDto } from './dto';
@@ -24,6 +25,15 @@ export class CategoriesController {
   @HttpCode(201)
   create(@Body() dto: CreateCategoryDto) {
     return this.categories.create(dto);
+  }
+
+  @Get(':id/history')
+  history(
+    @Param('id') id: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.categories.history(id, { page, limit });
   }
 
   @Get(':id')

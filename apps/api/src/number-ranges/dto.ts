@@ -10,7 +10,7 @@ import { Type } from 'class-transformer';
 
 export class CreateNumberRangeDto {
   @IsString()
-  @IsIn(['invoice', 'receipt'])
+  @IsIn(['invoice', 'quote', 'receipt'])
   kind!: string;
 
   @IsOptional()

@@ -10,7 +10,9 @@ import {
   Query,
 } from '@nestjs/common';
 import {
+  IsBoolean,
   IsDefined,
+  IsInt,
   IsNotEmpty,
   IsOptional,
   IsString,
@@ -23,6 +25,22 @@ import {
 } from './assets.service';
 
 export class CreateAssetDto {
+  @IsOptional()
+  declining_rate_pct?: number | string;
+
+  @IsBoolean()
+  movable_asset!: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  independently_usable?: boolean;
+
+  @IsString()
+  fixed_asset_coa_id!: string;
+
+  @IsString()
+  depreciation_coa_id!: string;
+
   @IsString()
   @IsNotEmpty()
   @MaxLength(255)
@@ -61,6 +79,9 @@ export class CreateAssetDto {
 
 export class UpdateAssetDto {
   @IsOptional()
+  declining_rate_pct?: number | string;
+
+  @IsOptional()
   @IsString()
   name?: string;
 
@@ -95,6 +116,37 @@ export class UpdateAssetDto {
   notes?: string;
 }
 
+export class DisposeAssetDto {
+  @IsString()
+  disposed_at!: string;
+
+  @IsString()
+  kind!: string;
+
+  @IsString()
+  @MaxLength(2000)
+  reason!: string;
+
+  @IsString()
+  document_id!: string;
+
+  @IsString()
+  residual_coa_id!: string;
+
+  @IsOptional()
+  @IsString()
+  sale_invoice_id?: string;
+
+  @IsOptional()
+  @IsString()
+  sale_revenue_booking_id?: string;
+}
+
+export class RunDepreciationDto {
+  @IsInt()
+  year!: number;
+}
+
 @Controller('v1/assets')
 export class AssetsController {
   constructor(private readonly service: AssetsService) {}
@@ -118,13 +170,30 @@ export class AssetsController {
     return this.service.schedule(id);
   }
 
+  @Post(':id/disposal')
+  @HttpCode(201)
+  dispose(@Param('id') id: string, @Body() dto: DisposeAssetDto) {
+    return this.service.dispose(id, dto);
+  }
+
+  @Post(':id/depreciations')
+  @HttpCode(200)
+  runDepreciation(@Param('id') id: string, @Body() dto: RunDepreciationDto) {
+    return this.service.runDepreciation(id, dto.year);
+  }
+
   @Get(':id')
-  get(@Param('id') id: string): Promise<AssetDto & { schedule: ScheduleDto[] }> {
+  get(
+    @Param('id') id: string,
+  ): Promise<AssetDto & { schedule: ScheduleDto[] }> {
     return this.service.get(id);
   }
 
   @Put(':id')
-  update(@Param('id') id: string, @Body() dto: UpdateAssetDto): Promise<AssetDto> {
+  update(
+    @Param('id') id: string,
+    @Body() dto: UpdateAssetDto,
+  ): Promise<AssetDto> {
     return this.service.update(id, dto);
   }
 

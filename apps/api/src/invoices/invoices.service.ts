@@ -1,0 +1,2694 @@
+import {
+  BadRequestException,
+  ConflictException,
+  HttpException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { sql } from 'drizzle-orm';
+import { createHash, randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import nodemailer from 'nodemailer';
+import PDFDocument from 'pdfkit';
+import { DatabaseService } from '../database/database.service';
+import { writeAudit, type DbExecutor } from '../common/audit';
+import { assertPeriodOpen } from '../common/periods';
+import { outputCategoryByRate } from '../common/tax';
+import { currentTenant, tenantId } from '../common/tenant';
+import {
+  resolveRecipient,
+  allowFreeRecipientsFromEnv,
+  emailDailyLimitFromEnv,
+  EMAIL_RE,
+} from '../emails/email-policy';
+import type { bookings } from '../db/ledger';
+import {
+  formatPlain,
+  rateToPct,
+  roundMinor,
+  taxFromNet,
+  toEur,
+  toMinor,
+} from '../money';
+import type {
+  CreateInvoiceDto,
+  CorrectionDto,
+  RefundDto,
+  PaymentDto,
+  UpdateInvoiceDto,
+} from './dto';
+import {
+  assertInvoiceTransition,
+  computeTotals,
+  invoiceLineNet,
+  DEBTOR_ACCOUNT_NUMBER,
+  OPEN_ITEM_STATUSES,
+  rateKey,
+  REVENUE_ACCOUNT_BY_RATE,
+} from './invoice-math';
+
+/** Bookings-Zeilen (Ledger-Slice) — nur als Typ genutzt, Zugriff via SQL. */
+type BookingRow = typeof bookings.$inferSelect;
+/** Typ-Verankerung für den Ledger-Import (type-only, kein Laufzeit-Import). */
+export type SettlementBooking = BookingRow;
+
+interface ExecResult {
+  rows: unknown[];
+}
+interface SalesDb {
+  execute(query: unknown): Promise<ExecResult>;
+}
+
+function salesDb(dbService: DatabaseService): SalesDb {
+  return dbService.db;
+}
+
+export interface InvoiceItemShape {
+  id: string;
+  position: number;
+  article_id: string | null;
+  description: string;
+  quantity: string;
+  unit: string;
+  net_price: number;
+  net_price_eur: string;
+  tax_rate: string;
+  line_net: number;
+  line_net_eur: string;
+  line_tax: number;
+  line_tax_eur: string;
+  line_gross: number;
+  line_gross_eur: string;
+}
+
+export interface InvoiceShape {
+  id: string;
+  document_type: string;
+  number: string;
+  status: string;
+  seller_snapshot: Record<string, unknown>;
+  buyer_snapshot: Record<string, unknown>;
+  contact_id: string | null;
+  source_quote_id: string | null;
+  issue_date: string | null;
+  due_date: string | null;
+  valid_until: string | null;
+  delivery_date: string | null;
+  finalized_xml: string | null;
+  finalized_pdf_b64: string | null;
+  xml_sha256: string | null;
+  pdf_sha256: string | null;
+  notes: string;
+  net_total: number;
+  net_total_eur: string;
+  tax_total: number;
+  tax_total_eur: string;
+  gross_total: number;
+  gross_total_eur: string;
+  buyer_name: string | null;
+  paid_sum: number;
+  paid_sum_eur: string;
+  remaining: number;
+  remaining_eur: string;
+  created_at: string;
+  updated_at: string;
+  items: InvoiceItemShape[];
+  payments: Record<string, unknown>[];
+  reminders: Record<string, unknown>[];
+  correction_of?: { id: string; number: string };
+}
+
+interface InvoiceRow {
+  id: string;
+  document_type: string | null;
+  number: string;
+  status: string;
+  seller_snapshot: Record<string, unknown>;
+  buyer_snapshot: Record<string, unknown>;
+  contact_id: string | null;
+  source_quote_id: string | null;
+  issue_date: string | null;
+  due_date: string | null;
+  valid_until: string | null;
+  delivery_date: string | null;
+  finalized_xml: string | null;
+  finalized_pdf_b64: string | null;
+  xml_sha256: string | null;
+  pdf_sha256: string | null;
+  notes: string | null;
+  net_total: string | number;
+  tax_total: string | number;
+  gross_total: string | number;
+  buyer_name?: string | null;
+  paid_sum?: string | number | null;
+  created_at: Date | string;
+  updated_at: Date | string;
+}
+
+interface ItemRow {
+  id: string;
+  invoice_id: string;
+  position: number;
+  article_id: string | null;
+  description: string;
+  quantity: string | number;
+  unit: string | null;
+  net_price: string | number;
+  tax_rate: string | number | null;
+}
+
+interface ContactSnapshotRow {
+  display_name: string;
+  email: string;
+  phone: string;
+  website: string;
+  street: string | null;
+  zip: string | null;
+  city: string | null;
+  country: string | null;
+  legal_name: string | null;
+  tax_id: string | null;
+  tax_number: string | null;
+  commercial_register: string | null;
+  iban: string | null;
+  bic: string | null;
+  first_name: string | null;
+  last_name: string | null;
+}
+
+interface RefundAllocation {
+  source_booking_id: string;
+  rate: number;
+  gross: number;
+  net: number;
+  tax: number;
+}
+interface RefundRow extends Record<string, unknown> {
+  id: string;
+  amount: string | number;
+  refunded_at: string;
+  allocations: RefundAllocation[];
+}
+
+interface PaymentRow {
+  id: string;
+  invoice_id: string;
+  booking_id: string | null;
+  amount: string | number;
+  paid_at: string | null;
+}
+
+const num = (v: unknown): number => Number(v ?? 0);
+const str = (v: unknown, fallback = ''): string => {
+  if (
+    typeof v === 'string' ||
+    typeof v === 'number' ||
+    typeof v === 'boolean' ||
+    typeof v === 'bigint' ||
+    typeof v === 'symbol'
+  ) {
+    return String(v);
+  }
+  return fallback;
+};
+const iso = (v: Date | string): string =>
+  v instanceof Date ? v.toISOString() : String(v);
+const todayIso = (): string => new Date().toISOString().slice(0, 10);
+
+function parseMinorInput(value: unknown, field: string): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value))
+    throw new BadRequestException({ error: `invalid_${field}` });
+  return value;
+}
+function parseEuroInput(value: unknown, field: string): number {
+  try {
+    if (typeof value !== 'string' && typeof value !== 'number')
+      throw new Error();
+    return toMinor(value);
+  } catch {
+    throw new BadRequestException({ error: `invalid_${field}` });
+  }
+}
+function assertDate(value: string | null | undefined, field: string): void {
+  if (
+    !value ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(value) ||
+    !Number.isFinite(Date.parse(value)) ||
+    new Date(value).toISOString().slice(0, 10) !== value
+  )
+    throw new BadRequestException({ error: `invalid_${field}` });
+}
+function taxMethod(
+  header: Pick<InvoiceRow, 'seller_snapshot'>,
+): 'soll' | 'ist' {
+  const method = header.seller_snapshot.tax_method ?? 'soll';
+  if (method !== 'soll' && method !== 'ist')
+    throw new BadRequestException({ error: 'invalid_tax_method' });
+  return method;
+}
+function dueVat(rate: number): string {
+  return rate === 7 ? '3801' : '3806';
+}
+function deferredVat(rate: number): string {
+  return rate === 7 ? '3811' : '3816';
+}
+function roundRatio(
+  value: number,
+  numerator: number,
+  denominator: number,
+): number {
+  return Number(
+    (BigInt(value) * BigInt(numerator) * 2n + BigInt(denominator)) /
+      (2n * BigInt(denominator)),
+  );
+}
+/** Allocate only remaining consideration; residual units go to largest remainders. */
+function allocateProportionally(amount: number, weights: number[]): number[] {
+  const total = weights.reduce((a, b) => a + b, 0);
+  if (amount === 0) return weights.map(() => 0);
+  if (total < amount || weights.some((w) => w < 0))
+    throw new ConflictException({
+      error: 'invoice_payment_reconciliation_required',
+    });
+  const den = BigInt(total);
+  const shares = weights.map((w, i) => {
+    const n = BigInt(w) * BigInt(amount);
+    return { i, amount: Number(n / den), remainder: n % den };
+  });
+  let residual = amount - shares.reduce((s, v) => s + v.amount, 0);
+  for (const share of [...shares].sort((a, b) =>
+    a.remainder === b.remainder
+      ? a.i - b.i
+      : a.remainder > b.remainder
+        ? -1
+        : 1,
+  )) {
+    if (residual-- <= 0) break;
+    share.amount++;
+  }
+  return shares.map((s) => s.amount);
+}
+
+/** Eine Steuergruppe: je Satz genau ein Forderungs-/Umbuchungspaar (P1-03). */
+interface RateGroup {
+  rateKey: number;
+  ratePct: number;
+  net: number;
+  tax: number;
+  gross: number;
+}
+
+/**
+ * Positionen je Steuersatz gruppieren — exakt dieselbe Zeilenmathematik wie
+ * `computeTotals` (netto je Zeile, Steuer HALF_UP). Wirft bei unbekanntem
+ * Satz statt still falsch zu buchen.
+ */
+function rateGroups(
+  items: Array<{
+    quantity: string | number;
+    net_price: string | number;
+    tax_rate: string | number | null;
+  }>,
+): RateGroup[] {
+  const map = new Map<number, { ratePct: number; net: number; tax: number }>();
+  for (const it of items) {
+    const key = rateKey(it.tax_rate);
+    if (key === null) throw new BadRequestException({ error: 'bad_tax_rate' });
+    const pct = rateToPct(it.tax_rate);
+    const lineNet = invoiceLineNet(num(it.net_price), str(it.quantity, '1'));
+    const group = map.get(key) ?? { ratePct: pct, net: 0, tax: 0 };
+    group.net += lineNet;
+    group.tax = roundMinor(taxFromNet(group.net, pct), 2);
+    map.set(key, group);
+  }
+  return [...map.entries()].map(([groupKey, g]) => ({
+    rateKey: groupKey,
+    ratePct: g.ratePct,
+    net: g.net,
+    tax: g.tax,
+    gross: g.net + g.tax,
+  }));
+}
+
+function assertParty(
+  snap: Record<string, unknown> | null | undefined,
+  prefix: string,
+): void {
+  if (!snap || typeof snap !== 'object' || Array.isArray(snap)) {
+    throw new BadRequestException({ error: `missing_${prefix}` });
+  }
+  if (!snapStr(snap, 'name')) {
+    throw new BadRequestException({ error: `missing_${prefix}_name` });
+  }
+  if (
+    !snapStr(snap, 'street') ||
+    !snapStr(snap, 'zip') ||
+    !snapStr(snap, 'city')
+  ) {
+    throw new BadRequestException({ error: `missing_${prefix}_address` });
+  }
+}
+
+/**
+ * §14/§14a-Freigabe vor Finalisierung (P1-02): vollständige Adressen beider
+ * Parteien, Steuernummer/USt-IdNr. des Leistenden, Leistungsdatum,
+ * mindestens eine Position. Angebote sind keine Steuerrechnungen und
+ * brauchen das Gate nicht.
+ */
+function assertFinalizable(header: InvoiceRow, items: ItemRow[]): void {
+  if ((header.document_type ?? 'invoice') !== 'invoice') return;
+  if (!str(header.issue_date)) {
+    throw new BadRequestException({ error: 'missing_issue_date' });
+  }
+  assertDate(header.issue_date, 'issue_date');
+  assertDate(header.delivery_date, 'delivery_date');
+  if (items.length === 0) {
+    throw new BadRequestException({ error: 'empty_items' });
+  }
+  const seller = header.seller_snapshot;
+  const buyer = header.buyer_snapshot;
+  assertParty(seller, 'seller');
+  assertParty(buyer, 'buyer');
+  if (!snapStr(seller, 'tax_number') && !snapStr(seller, 'tax_id')) {
+    throw new BadRequestException({ error: 'missing_seller_tax_id' });
+  }
+}
+
+function escXml(s: string): string {
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+/**
+ * Rechnungen + Angebote (document_type) über src/db/sales.ts.
+ * Nummern aus dem invoice-Nummernkreis (atomares UPDATE…RETURNING),
+ * Summen serverseitig recomputed, Status-Flow erzwungen.
+ * Buchungen (§8) als best-effort SQL auf die Ledger-Tabelle `bookings`
+ * (Lookup-only: fehlen Konten, wird nichts gebucht).
+ */
+@Injectable()
+export class InvoicesService {
+  constructor(private readonly databaseService: DatabaseService) {}
+
+  private get db(): SalesDb {
+    return salesDb(this.databaseService);
+  }
+
+  // -- lesen ---------------------------------------------------------------
+
+  async list(query: {
+    status?: string;
+    type?: string;
+    overdue?: string | boolean;
+  }): Promise<InvoiceShape[]> {
+    const type = (query.type ?? 'invoice').trim() || 'invoice';
+    if (!['invoice', 'quote'].includes(type)) {
+      throw new BadRequestException({ error: 'bad_request' });
+    }
+    const typeCond =
+      type === 'quote'
+        ? sql`i.document_type = 'quote'`
+        : sql`(i.document_type = 'invoice' or i.document_type is null)`;
+    const conds = [typeCond, sql`i.tenant_id = ${tenantId()}`];
+    if (query.status) {
+      conds.push(sql`i.status = ${query.status}`);
+    }
+    if (query.overdue === true || query.overdue === 'true') {
+      conds.push(
+        sql`i.due_date is not null and i.due_date < ${todayIso()} and i.status in ('final','sent','partial','overdue')`,
+      );
+    }
+    const result = await this.db.execute(
+      sql`select i.*, c.display_name as buyer_name,
+        coalesce((select sum(p.amount) from invoice_payments p where p.invoice_id = i.id and p.tenant_id = ${tenantId()}), 0) as paid_sum
+        from invoices i left join contacts c on c.id = i.contact_id and c.tenant_id = ${tenantId()}
+        where ${conds.reduce((a, b) => sql`${a} and ${b}`)}
+        order by i.issue_date desc nulls last, i.number desc`,
+    );
+    return (result.rows as InvoiceRow[]).map((r) => this.mapHeader(r));
+  }
+
+  async get(id: string): Promise<InvoiceShape> {
+    const header = await this.loadHeader(id);
+    const [itemsRes, payRes, remRes] = await Promise.all([
+      this.db.execute(
+        sql`select * from invoice_items where invoice_id = ${id} and tenant_id = ${tenantId()} order by position asc`,
+      ),
+      this.db.execute(
+        sql`select * from invoice_payments where invoice_id = ${id} and tenant_id = ${tenantId()} order by paid_at asc nulls last, id asc`,
+      ),
+      this.db.execute(
+        sql`select * from reminders where invoice_id = ${id} and tenant_id = ${tenantId()} order by level asc`,
+      ),
+    ]);
+    const shape = this.mapHeader(header);
+    shape.items = (itemsRes.rows as ItemRow[]).map(mapItem);
+    shape.payments = (payRes.rows as PaymentRow[]).map((p) => ({
+      id: p.id,
+      booking_id: p.booking_id,
+      amount: num(p.amount),
+      amount_eur: toEur(num(p.amount)),
+      paid_at: p.paid_at,
+    }));
+    shape.reminders = remRes.rows as Record<string, unknown>[];
+    return shape;
+  }
+
+  async getOpenItems(): Promise<InvoiceShape[]> {
+    const result = await this.db.execute(
+      sql`select i.*, c.display_name as buyer_name,
+        coalesce((select sum(p.amount) from invoice_payments p where p.invoice_id = i.id and p.tenant_id = ${tenantId()}), 0) as paid_sum
+        from invoices i left join contacts c on c.id = i.contact_id and c.tenant_id = ${tenantId()}
+        where (i.document_type = 'invoice' or i.document_type is null) and i.tenant_id = ${tenantId()}
+        and i.status in (${sql.join(
+          OPEN_ITEM_STATUSES.map((s) => sql`${s}`),
+          sql`, `,
+        )})
+        order by i.due_date asc nulls last`,
+    );
+    return (result.rows as InvoiceRow[])
+      .map((r) => this.mapHeader(r))
+      .filter((inv) => inv.remaining > 0);
+  }
+
+  // -- schreiben -------------------------------------------------------------
+
+  async create(
+    dto: CreateInvoiceDto,
+    actor: string,
+    forcedType?: string,
+  ): Promise<InvoiceShape> {
+    const documentType = forcedType ?? dto.document_type ?? 'invoice';
+    if (!['invoice', 'quote'].includes(documentType)) {
+      throw new BadRequestException({ error: 'bad_request' });
+    }
+    const sellerSnapshot =
+      dto.seller_snapshot ?? (await this.ownCompanySnapshot());
+    const buyerSnapshot = withBuyerReference(
+      dto.buyer_snapshot ??
+        (await this.contactSnapshot(dto.contact_id ?? null)),
+      dto.buyer_reference,
+    );
+    assertSnapshots(sellerSnapshot, buyerSnapshot);
+    const items = this.normalizeItems(dto.items ?? []);
+    const totals = computeTotals(items);
+    const id = randomUUID();
+    const number = `DRAFT-${id}`;
+    await this.databaseService.transaction(async (tx) => {
+      await tx.execute(
+        sql`insert into invoices (id, tenant_id, document_type, number, status, seller_snapshot, buyer_snapshot,
+            contact_id, source_quote_id, issue_date, due_date, valid_until, delivery_date, notes, net_total, tax_total, gross_total)
+          values (${id}, ${tenantId()}, ${documentType}, ${number}, 'draft',
+            ${JSON.stringify(sellerSnapshot)}, ${JSON.stringify(buyerSnapshot)},
+            ${dto.contact_id ?? null}, ${null}, ${dto.issue_date ?? null},
+            ${dto.due_date ?? null}, ${dto.valid_until ?? null}, ${dto.delivery_date ?? null}, ${dto.notes ?? ''},
+            ${totals.net_total}, ${totals.tax_total}, ${totals.gross_total})`,
+      );
+      await this.insertItems(id, items, tx);
+      await writeAudit(tx, {
+        actor,
+        action: 'invoice.create',
+        entity: 'invoice',
+        entityId: id,
+        after: {
+          number,
+          document_type: documentType,
+          gross: totals.gross_total,
+        },
+      });
+    });
+    return this.get(id);
+  }
+
+  /** Snapshot aus einem Kontakt (Firma/Person + erste Adresse + Details). */
+  private async contactSnapshot(
+    contactId: string | null,
+  ): Promise<Record<string, unknown>> {
+    if (!contactId) return {};
+    const cRes = await this.db.execute(
+      sql`select c.*, a.street, a.zip, a.city, a.country,
+          co.legal_name, co.tax_id, co.tax_number, co.commercial_register,
+          co.iban, co.bic,
+          p.first_name, p.last_name
+        from contacts c
+        left join lateral (select * from contact_addresses where contact_id = c.id and tenant_id = ${tenantId()} order by id limit 1) a on true
+        left join company_details co on co.contact_id = c.id and co.tenant_id = ${tenantId()}
+        left join person_details p on p.contact_id = c.id and p.tenant_id = ${tenantId()}
+        where c.id = ${contactId} and c.tenant_id = ${tenantId()} limit 1`,
+    );
+    const row = (cRes.rows as ContactSnapshotRow[])[0];
+    if (!row) throw new NotFoundException({ error: 'not_found' });
+    const first =
+      typeof row['first_name'] === 'string' ? String(row['first_name']) : '';
+    const last =
+      typeof row['last_name'] === 'string' ? String(row['last_name']) : '';
+    const personName = `${first} ${last}`.trim();
+    return {
+      name:
+        (typeof row['legal_name'] === 'string' && row['legal_name']) ||
+        personName ||
+        String(row['display_name'] ?? ''),
+      display_name: String(row['display_name'] ?? ''),
+      email: String(row['email'] ?? ''),
+      phone: String(row['phone'] ?? ''),
+      website: String(row['website'] ?? ''),
+      street: String(row['street'] ?? ''),
+      zip: String(row['zip'] ?? ''),
+      city: String(row['city'] ?? ''),
+      country: String(row['country'] ?? ''),
+      tax_id: String(row['tax_id'] ?? ''),
+      tax_number: String(row['tax_number'] ?? ''),
+      commercial_register: String(row['commercial_register'] ?? ''),
+      iban: String(row['iban'] ?? ''),
+      bic: String(row['bic'] ?? ''),
+    };
+  }
+
+  /** Verkaeufer-Snapshot aus dem ersten Kontakt mit Typ 'own'. */
+  private async ownCompanySnapshot(): Promise<Record<string, unknown>> {
+    const res = await this.db.execute(
+      sql`select c.id from contacts c
+        join contact_type_links l on l.contact_id = c.id and l.type = 'own' and l.tenant_id = ${tenantId()}
+        where c.tenant_id = ${tenantId()}
+        order by c.created_at asc limit 1`,
+    );
+    const row = (res.rows as Array<{ id: string }>)[0];
+    if (!row) {
+      throw new BadRequestException({ error: 'missing_seller' });
+    }
+    return this.contactSnapshot(row.id);
+  }
+
+  async update(
+    id: string,
+    dto: UpdateInvoiceDto,
+    actor: string,
+  ): Promise<InvoiceShape> {
+    await this.databaseService.transaction(async (tx) => {
+      const header = await this.lockHeader(tx, id);
+      const docType = header.document_type ?? 'invoice';
+      const { status, ...rest } = dto;
+      if (status !== undefined && status !== header.status) {
+        if (Object.values(rest).some((v) => v !== undefined)) {
+          throw new BadRequestException({
+            error: 'status_update_must_be_separate',
+          });
+        }
+        if (
+          docType === 'invoice' &&
+          ['final', 'partial', 'paid'].includes(status)
+        ) {
+          throw new BadRequestException({ error: 'use_invoice_action' });
+        }
+        assertInvoiceTransition(header.status, status, docType);
+        if (status === 'cancelled' && header.status !== 'draft')
+          await this.cancelTx(tx, header, actor);
+        if (
+          docType === 'quote' &&
+          header.status === 'draft' &&
+          status === 'sent'
+        ) {
+          await this.freezeTx(tx, header, actor, 'sent');
+          return;
+        }
+        await tx.execute(
+          sql`update invoices set status = ${status}, updated_at = now() where id = ${id} and tenant_id = ${tenantId()}`,
+        );
+        await writeAudit(tx, {
+          actor,
+          action: 'invoice.status',
+          entity: 'invoice',
+          entityId: id,
+          before: { status: header.status },
+          after: { status },
+        });
+        return;
+      }
+      if (header.status !== 'draft') {
+        if (
+          status === header.status &&
+          Object.values(rest).every((v) => v === undefined)
+        )
+          return;
+        throw new BadRequestException({ error: 'invoice_locked' });
+      }
+      const seller = dto.seller_snapshot ?? header.seller_snapshot;
+      const buyer = withBuyerReference(
+        dto.buyer_snapshot ?? header.buyer_snapshot,
+        dto.buyer_reference,
+      );
+      assertSnapshots(seller, buyer);
+      const items =
+        dto.items === undefined
+          ? await this.loadItems(id, tx)
+          : this.normalizeItems(dto.items);
+      const totals = computeTotals(
+        items.map((it) => ({
+          quantity: it.quantity,
+          net_price: num(it.net_price),
+          tax_rate: str(it.tax_rate),
+        })),
+      );
+      if (dto.items !== undefined) {
+        await tx.execute(
+          sql`delete from invoice_items where invoice_id = ${id} and tenant_id = ${tenantId()}`,
+        );
+        await this.insertItems(id, this.normalizeItems(dto.items), tx);
+      }
+      await tx.execute(sql`update invoices set
+        contact_id = ${dto.contact_id !== undefined ? dto.contact_id : header.contact_id},
+        seller_snapshot = ${JSON.stringify(seller)}, buyer_snapshot = ${JSON.stringify(buyer)},
+        issue_date = ${dto.issue_date ?? header.issue_date}, due_date = ${dto.due_date ?? header.due_date},
+        valid_until = ${dto.valid_until ?? header.valid_until}, delivery_date = ${dto.delivery_date ?? header.delivery_date},
+        notes = ${dto.notes ?? str(header.notes)}, net_total = ${totals.net_total}, tax_total = ${totals.tax_total}, gross_total = ${totals.gross_total},
+        updated_at = now() where id = ${id} and tenant_id = ${tenantId()}`);
+      await writeAudit(tx, {
+        actor,
+        action: 'invoice.update',
+        entity: 'invoice',
+        entityId: id,
+        before: header,
+        after: dto,
+      });
+    });
+    return this.get(id);
+  }
+
+  async remove(id: string, actor: string): Promise<{ ok: true }> {
+    await this.databaseService.transaction(async (tx) => {
+      const header = await this.lockHeader(tx, id);
+      if (header.status !== 'draft')
+        throw new ConflictException({ error: 'invoice_locked' });
+      await tx.execute(
+        sql`delete from invoice_items where invoice_id = ${id} and tenant_id = ${tenantId()}`,
+      );
+      await tx.execute(
+        sql`delete from invoices where id = ${id} and tenant_id = ${tenantId()}`,
+      );
+      await writeAudit(tx, {
+        actor,
+        action: 'invoice.remove',
+        entity: 'invoice',
+        entityId: id,
+        before: header,
+      });
+    });
+    return { ok: true };
+  }
+
+  async finalize(id: string, actor: string): Promise<InvoiceShape> {
+    await this.databaseService.transaction(async (tx) => {
+      const header = await this.lockHeader(tx, id);
+      if (header.status !== 'draft')
+        throw new ConflictException({ error: 'invoice_locked' });
+      await this.freezeTx(
+        tx,
+        header,
+        actor,
+        header.document_type === 'quote' ? 'sent' : 'final',
+      );
+    });
+    return this.get(id);
+  }
+
+  private async freezeTx(
+    tx: DbExecutor,
+    header: InvoiceRow,
+    actor: string,
+    status: string,
+  ): Promise<void> {
+    const items = await this.loadItems(header.id, tx);
+    assertFinalizable(header, items);
+    const number = await this.nextNumberTx(
+      tx,
+      header.document_type === 'quote' ? 'quote' : 'invoice',
+    );
+    const frozen = {
+      ...header,
+      number,
+      status,
+      seller_snapshot: {
+        ...header.seller_snapshot,
+        tax_method: taxMethod(header),
+      },
+    };
+    const shape = this.mapHeader(frozen);
+    shape.items = items.map(mapItem);
+    const xml =
+      header.document_type === 'quote' ? null : buildXrechnungXml(shape);
+    const pdf = await pdfkitBuffer(shape);
+    const xmlHash =
+      xml === null ? null : createHash('sha256').update(xml).digest('hex');
+    const pdfHash = createHash('sha256').update(pdf).digest('hex');
+    if (header.document_type !== 'quote')
+      await this.postReceivableTx(tx, frozen, items, actor);
+    await tx.execute(sql`update invoices set number = ${number}, status = ${status}, seller_snapshot = ${JSON.stringify(frozen.seller_snapshot)},
+      finalized_xml = ${xml}, finalized_pdf_b64 = ${pdf.toString('base64')}, xml_sha256 = ${xmlHash}, pdf_sha256 = ${pdfHash}, updated_at = now()
+      where id = ${header.id} and tenant_id = ${tenantId()}`);
+    await writeAudit(tx, {
+      actor,
+      action: 'invoice.finalize',
+      entity: 'invoice',
+      entityId: header.id,
+      before: { status: header.status },
+      after: {
+        status,
+        number,
+        xml_sha256: xmlHash,
+        pdf_sha256: pdfHash,
+        tax_method: taxMethod(frozen),
+      },
+    });
+  }
+
+  async addPayment(
+    id: string,
+    dto: PaymentDto,
+    actor: string,
+  ): Promise<{
+    payment: Record<string, unknown>;
+    invoice: InvoiceShape;
+    settlement: { bank_booked: boolean; groups: number };
+    warnings: string[];
+  }> {
+    const amount =
+      dto.amount !== undefined
+        ? parseMinorInput(dto.amount, 'amount')
+        : parseEuroInput(dto.amount_eur, 'amount');
+    if (!Number.isSafeInteger(amount) || amount <= 0)
+      throw new BadRequestException({ error: 'invalid_amount' });
+    const paidAt = dto.paid_at ?? todayIso();
+    assertDate(paidAt, 'paid_at');
+    const paymentId = randomUUID();
+    const result = await this.databaseService.transaction(async (tx) => {
+      const header = await this.lockHeader(tx, id);
+      if (
+        header.document_type === 'quote' ||
+        !['final', 'sent', 'partial', 'overdue', 'paid'].includes(header.status)
+      )
+        throw new BadRequestException({ error: 'invoice_not_payable' });
+      if (!header.finalized_pdf_b64 || !header.finalized_xml)
+        throw new ConflictException({ error: 'invoice_original_missing' });
+      if (paidAt < str(header.issue_date))
+        throw new BadRequestException({
+          error: 'prepayment_requires_separate_workflow',
+        });
+      await assertPeriodOpen(tx, paidAt);
+      const groups = rateGroups(await this.loadItems(id, tx)).sort(
+        (a, b) => a.rateKey - b.rateKey,
+      );
+      await this.assertInvoiceSourcesTx(tx, header, groups);
+      const paidRes = await tx.execute(
+        sql`select coalesce(sum(amount), 0) as paid from invoice_payments where invoice_id = ${id} and tenant_id = ${tenantId()}`,
+      );
+      const paid = num((paidRes.rows[0] as { paid: unknown }).paid);
+      const gross = num(header.gross_total);
+      const allocated = Math.min(amount, Math.max(0, gross - paid));
+      const excess = amount - allocated;
+      const bank = await this.paymentBankTx(tx, dto, amount, paidAt);
+      const debtor = await this.requireCoa(tx, DEBTOR_ACCOUNT_NUMBER);
+      const existing = await tx.execute(
+        sql`select tax_rate, sum(amount) as gross, sum(tax_amount) as tax from bookings where tenant_id = ${tenantId()} and document_number = ${header.number} and posting_kind = 'invoice-payment' group by tax_rate`,
+      );
+      const prior = new Map(
+        (
+          existing.rows as Array<{
+            tax_rate: string;
+            gross: string;
+            tax: string;
+          }>
+        ).map((r) => [
+          Number(r.tax_rate),
+          { gross: num(r.gross), tax: num(r.tax) },
+        ]),
+      );
+      const remaining = groups.map(
+        (g) => g.gross - (prior.get(g.ratePct)?.gross ?? 0),
+      );
+      const parts = allocateProportionally(allocated, remaining);
+      let firstBooking: string | null = null;
+      for (let i = 0; i < groups.length; i++) {
+        const group = groups[i];
+        const part = parts[i];
+        if (!group || !part) continue;
+        const prev = prior.get(group.ratePct) ?? { gross: 0, tax: 0 };
+        const tax =
+          roundRatio(group.tax, prev.gross + part, group.gross) - prev.tax;
+        const booking = await this.postPairTx(tx, header, actor, {
+          date: paidAt,
+          debit: bank,
+          credit: debtor,
+          amount: part,
+          tax,
+          rate: group.ratePct,
+          kind: 'invoice-payment',
+          paymentId,
+          parent: dto.booking_id,
+        });
+        firstBooking ??= booking;
+        if (taxMethod(header) === 'ist' && tax !== 0) {
+          await this.postPairTx(tx, header, actor, {
+            date: paidAt,
+            debit: await this.requireCoa(tx, deferredVat(group.ratePct)),
+            credit: await this.requireCoa(tx, dueVat(group.ratePct)),
+            amount: tax,
+            kind: 'invoice-vat-transfer',
+            paymentId,
+          });
+        }
+      }
+      if (excess > 0) {
+        const booking = await this.postPairTx(tx, header, actor, {
+          date: paidAt,
+          debit: bank,
+          credit: await this.requireCoa(tx, '3500'),
+          amount: excess,
+          kind: 'invoice-overpayment',
+          paymentId,
+          parent: dto.booking_id,
+        });
+        firstBooking ??= booking;
+      }
+      const bookingId = dto.booking_id ?? firstBooking;
+      await tx.execute(
+        sql`insert into invoice_payments (id, tenant_id, invoice_id, booking_id, amount, paid_at) values (${paymentId}, ${tenantId()}, ${id}, ${bookingId}, ${amount}, ${paidAt})`,
+      );
+      const status = paid + amount >= gross ? 'paid' : 'partial';
+      await tx.execute(
+        sql`update invoices set status = ${status}, updated_at = now() where id = ${id} and tenant_id = ${tenantId()}`,
+      );
+      await writeAudit(tx, {
+        actor,
+        action: 'invoice.payment',
+        entity: 'invoice',
+        entityId: id,
+        after: {
+          payment: paymentId,
+          booking_id: bookingId,
+          amount,
+          paid_at: paidAt,
+          allocated,
+          overpayment: excess,
+          status,
+        },
+      });
+      return { bookingId, groups: groups.length, excess };
+    });
+    return {
+      payment: {
+        id: paymentId,
+        booking_id: result.bookingId,
+        amount,
+        amount_eur: toEur(amount),
+        paid_at: paidAt,
+      },
+      invoice: await this.get(id),
+      settlement: { bank_booked: true, groups: result.groups },
+      warnings: result.excess > 0 ? ['overpayment'] : [],
+    };
+  }
+
+  async convertToInvoice(id: string, actor: string): Promise<InvoiceShape> {
+    const invoiceId = await this.databaseService.transaction(async (tx) => {
+      const header = await this.lockHeader(tx, id);
+      if (header.document_type !== 'quote')
+        throw new BadRequestException({ error: 'not_a_quote' });
+      const existing = await tx.execute(
+        sql`select id from invoices where source_quote_id = ${id} and tenant_id = ${tenantId()}`,
+      );
+      if (existing.rows.length) return (existing.rows[0] as { id: string }).id;
+      if (!['draft', 'sent', 'accepted'].includes(header.status))
+        throw new BadRequestException({ error: 'quote_not_convertible' });
+      if (header.status === 'draft')
+        await this.freezeTx(tx, header, actor, 'sent');
+      const items = await this.loadItems(id, tx);
+      const newId = randomUUID();
+      const number = `DRAFT-${newId}`;
+      await tx.execute(sql`insert into invoices (id, tenant_id, document_type, number, status, seller_snapshot, buyer_snapshot, contact_id, source_quote_id, issue_date, due_date, delivery_date, notes, net_total, tax_total, gross_total)
+        values (${newId}, ${tenantId()}, 'invoice', ${number}, 'draft', ${JSON.stringify(header.seller_snapshot)}, ${JSON.stringify(header.buyer_snapshot)}, ${header.contact_id}, ${id}, ${todayIso()}, ${header.due_date}, ${header.delivery_date}, ${str(header.notes)}, ${num(header.net_total)}, ${num(header.tax_total)}, ${num(header.gross_total)})`);
+      await this.insertItems(
+        newId,
+        items.map((it) => ({
+          article_id: it.article_id,
+          description: it.description,
+          quantity: str(it.quantity),
+          unit: str(it.unit, 'Stk'),
+          net_price: num(it.net_price),
+          tax_rate: str(it.tax_rate),
+        })),
+        tx,
+      );
+      await tx.execute(
+        sql`update invoices set status = 'accepted', updated_at = now() where id = ${id} and tenant_id = ${tenantId()}`,
+      );
+      await writeAudit(tx, {
+        actor,
+        action: 'invoice.convert',
+        entity: 'invoice',
+        entityId: newId,
+        after: { source_quote_id: id, number },
+      });
+      return newId;
+    });
+    return this.get(invoiceId);
+  }
+
+  // -- PDF / XRechnung / Versand ----------------------------------------------
+
+  async getPdf(id: string): Promise<{ filename: string; buffer: Buffer }> {
+    const invoice = await this.get(id);
+    const filename = `${invoice.document_type === 'quote' ? 'Angebot' : 'Rechnung'}-${invoice.number}.pdf`;
+    if (invoice.status === 'draft')
+      return { filename, buffer: await buildPdfBuffer(invoice) };
+    if (!invoice.finalized_pdf_b64 || !invoice.pdf_sha256)
+      throw new ConflictException({ error: 'invoice_original_missing' });
+    const buffer = Buffer.from(invoice.finalized_pdf_b64, 'base64');
+    if (
+      createHash('sha256').update(buffer).digest('hex') !== invoice.pdf_sha256
+    )
+      throw new ConflictException({ error: 'invoice_original_corrupt' });
+    return { filename, buffer };
+  }
+
+  async getXrechnung(id: string): Promise<string> {
+    const invoice = await this.get(id);
+    if (invoice.document_type === 'quote')
+      throw new BadRequestException({ error: 'xrechnung_invoice_only' });
+    if (invoice.status === 'draft') return buildXrechnungXml(invoice);
+    if (!invoice.finalized_xml || !invoice.xml_sha256)
+      throw new ConflictException({ error: 'invoice_original_missing' });
+    if (
+      createHash('sha256').update(invoice.finalized_xml).digest('hex') !==
+      invoice.xml_sha256
+    )
+      throw new ConflictException({ error: 'invoice_original_corrupt' });
+    return invoice.finalized_xml;
+  }
+
+  async send(
+    id: string,
+    dto: { to?: string },
+    actor: string,
+  ): Promise<{ ok: true }> {
+    if (!process.env.SMTP_HOST)
+      throw new HttpException({ error: 'email_not_configured' }, 501);
+    const invoice = await this.get(id);
+    if (
+      !['final', 'sent', 'partial', 'paid', 'overdue', 'accepted'].includes(
+        invoice.status,
+      )
+    )
+      throw new BadRequestException({ error: 'invoice_not_sendable' });
+    const to = resolveRecipient({
+      requestedTo: dto.to,
+      buyerEmail: invoice.buyer_snapshot.email,
+      allowFree:
+        currentTenant().role === 'owner' &&
+        allowFreeRecipientsFromEnv(process.env),
+    });
+    const { filename, buffer } = await this.getPdf(id);
+    const attachments: Array<{ filename: string; content: Buffer | string }> = [
+      { filename, content: buffer },
+    ];
+    if (invoice.document_type === 'invoice')
+      attachments.push({
+        filename: `Rechnung-${invoice.number}.xml`,
+        content: await this.getXrechnung(id),
+      });
+    const attempt = randomUUID();
+    // Durable, cross-process quota. Attempts count even when SMTP rejects.
+    await this.databaseService.transaction(async (tx) => {
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtextextended(${`invoice-email:${tenantId()}`}, 0))`,
+      );
+      const used = await tx.execute(
+        sql`select count(*) as count from audit_events where tenant_id = ${tenantId()} and action = 'invoice.send_attempt' and occurred_at >= (date_trunc('day', now() at time zone 'UTC') at time zone 'UTC')`,
+      );
+      if (
+        num((used.rows[0] as { count: unknown }).count) >=
+        emailDailyLimitFromEnv(process.env)
+      )
+        throw new HttpException({ error: 'email_daily_limit' }, 429);
+      await writeAudit(tx, {
+        actor,
+        action: 'invoice.send_attempt',
+        entity: 'invoice',
+        entityId: id,
+        after: {
+          attempt,
+          to,
+          pdf_sha256: invoice.pdf_sha256,
+          xml_sha256: invoice.xml_sha256,
+        },
+      });
+    });
+    const port = Number(process.env.SMTP_PORT ?? 587);
+    const user = process.env.SMTP_USER;
+    const transport = nodemailer.createTransport({
+      host: process.env.SMTP_HOST,
+      port,
+      secure: port === 465,
+      requireTLS: !['127.0.0.1', 'localhost', '::1'].includes(
+        process.env.SMTP_HOST,
+      ),
+      connectionTimeout: 10000,
+      greetingTimeout: 10000,
+      socketTimeout: 20000,
+      auth: user ? { user, pass: process.env.SMTP_PASS ?? '' } : undefined,
+    });
+    let accepted = false;
+    try {
+      await this.databaseService.transaction(async (tx) => {
+        const header = await this.lockHeader(tx, id);
+        if (
+          !['final', 'sent', 'partial', 'paid', 'overdue', 'accepted'].includes(
+            header.status,
+          )
+        )
+          throw new ConflictException({ error: 'invoice_not_sendable' });
+        await transport.sendMail({
+          from:
+            process.env.SMTP_FROM ??
+            snapStr(invoice.seller_snapshot, 'email') ??
+            user,
+          to: { name: '', address: to },
+          subject: `${invoice.document_type === 'quote' ? 'Angebot' : 'Rechnung'} ${invoice.number}`,
+          text: `${invoice.document_type === 'quote' ? 'Angebot' : 'Rechnung'} ${invoice.number}, brutto ${invoice.gross_total_eur} EUR.`,
+          attachments,
+        });
+        accepted = true;
+        // The lock prevents sending from overwriting a concurrent payment.
+        if (header.status === 'final')
+          await tx.execute(
+            sql`update invoices set status = 'sent', updated_at = now() where id = ${id} and tenant_id = ${tenantId()}`,
+          );
+        await writeAudit(tx, {
+          actor,
+          action: 'invoice.send',
+          entity: 'invoice',
+          entityId: id,
+          after: {
+            attempt,
+            to,
+            pdf_sha256: invoice.pdf_sha256,
+            xml_sha256: invoice.xml_sha256,
+          },
+        });
+      });
+    } catch (error) {
+      await writeAudit(this.db, {
+        actor,
+        action: 'invoice.send_failed',
+        entity: 'invoice',
+        entityId: id,
+        after: { attempt, possibly_delivered: accepted },
+      });
+      if (accepted)
+        throw new HttpException({ error: 'email_delivery_state_unknown' }, 503);
+      throw error;
+    } finally {
+      transport.close?.();
+    }
+    return { ok: true };
+  }
+
+  // -- Nummernkreis ------------------------------------------------------------
+
+  /**
+   * Atomare Vergabe je Art (P1-07): Transaktion + Row-Lock, Jahreswechsel
+   * ohne Race, fehlender Kreis wird angelegt. Angebote haben einen eigenen
+   * Kreis (`quote`) und verbrauchen den Rechnungskreis nicht mehr.
+   */
+  async nextNumber(kind = 'invoice'): Promise<string> {
+    return this.databaseService.transaction(async (tx) =>
+      this.nextNumberTx(tx, kind),
+    );
+  }
+
+  private async nextNumberTx(exec: DbExecutor, kind: string): Promise<string> {
+    const year = new Date().getFullYear();
+    await exec.execute(
+      sql`select pg_advisory_xact_lock(hashtextextended(${`number-range:${tenantId()}:${kind}`}, 0))`,
+    );
+    const sel = await exec.execute(
+      sql`select id, prefix, letter, year, current from number_ranges
+        where kind = ${kind} and tenant_id = ${tenantId()} order by year desc nulls last limit 1 for update`,
+    );
+    const row = sel.rows[0] as
+      | {
+          id: string;
+          prefix: string | null;
+          letter: string | null;
+          year: number | null;
+          current: number;
+        }
+      | undefined;
+    const fmt = (
+      yr: number,
+      letter: string,
+      prefix: string,
+      seq: number,
+    ): string =>
+      `${String(yr).slice(-2)}${letter}${prefix}${String(seq).padStart(3, '0')}`;
+    if (!row) {
+      const id = randomUUID();
+      await exec.execute(
+        sql`insert into number_ranges (id, tenant_id, kind, prefix, letter, current, year)
+          values (${id}, ${tenantId()}, ${kind}, ${kind === 'quote' ? 'Q' : 'R'}, '', 1, ${year})`,
+      );
+      return fmt(year, '', kind === 'quote' ? 'Q' : 'R', 1);
+    }
+    const letter = row.letter ?? '';
+    const prefix = row.prefix ?? '';
+    if (row.year !== year) {
+      await exec.execute(
+        sql`insert into number_ranges (id,tenant_id,kind,prefix,letter,year,current)
+          values (${randomUUID()},${tenantId()},${kind},${prefix},${letter},${year},1)`,
+      );
+      return fmt(year, letter, prefix, 1);
+    }
+    const upd = await exec.execute(
+      sql`update number_ranges set current = current + 1 where id = ${row.id} returning current`,
+    );
+    const seq = Number(
+      (upd.rows[0] as { current: number } | undefined)?.current ??
+        row.current + 1,
+    );
+    return fmt(year, letter, prefix, seq);
+  }
+
+  // Every invoice leg is a real balanced account pair, not a report adjustment.
+  private async postReceivableTx(
+    exec: DbExecutor,
+    header: InvoiceRow,
+    items: ItemRow[],
+    actor: string,
+  ): Promise<void> {
+    const day = str(header.issue_date);
+    await assertPeriodOpen(exec, day);
+    const debtor = await this.requireCoa(exec, DEBTOR_ACCOUNT_NUMBER);
+    for (const group of rateGroups(items)) {
+      if (![7, 19].includes(group.ratePct))
+        throw new BadRequestException({
+          error: 'unsupported_invoice_tax_case',
+        });
+      await this.postPairTx(exec, header, actor, {
+        date: day,
+        debit: debtor,
+        credit: await this.requireCoa(
+          exec,
+          REVENUE_ACCOUNT_BY_RATE[group.ratePct],
+        ),
+        amount: group.net,
+        tax: group.tax,
+        rate: group.ratePct,
+        kind: 'invoice-revenue',
+      });
+      if (group.tax !== 0)
+        await this.postPairTx(exec, header, actor, {
+          date: day,
+          debit: debtor,
+          credit: await this.requireCoa(
+            exec,
+            taxMethod(header) === 'ist'
+              ? deferredVat(group.ratePct)
+              : dueVat(group.ratePct),
+          ),
+          amount: group.tax,
+          kind: 'invoice-vat',
+        });
+    }
+  }
+
+  private async postPairTx(
+    exec: DbExecutor,
+    header: InvoiceRow,
+    actor: string,
+    v: {
+      date: string;
+      debit: string;
+      credit: string;
+      amount: number;
+      kind: string;
+      tax?: number;
+      rate?: number;
+      paymentId?: string;
+      parent?: string;
+      reversalOf?: string;
+      correctionId?: string;
+      refundId?: string;
+      documentId?: string;
+    },
+  ): Promise<string> {
+    if (
+      v.debit === v.credit ||
+      !Number.isSafeInteger(v.amount) ||
+      v.amount === 0
+    )
+      throw new BadRequestException({ error: 'invalid_posting' });
+    const id = randomUUID();
+    const category =
+      v.rate === undefined ? 'payment' : outputCategoryByRate(v.rate);
+    await exec.execute(sql`insert into bookings (id, tenant_id, type, parent_booking_id, booking_date, tax_date, coa_id, counter_coa_id,
+      tax_rate, tax_amount, amount, currency, contact_id, document_number, notes, tax_category, posting_kind, status, posted_at, reversal_of, invoice_id, invoice_payment_id, invoice_correction_id, invoice_refund_id)
+      values (${id}, ${tenantId()}, 'entry', ${v.parent ?? null}, ${v.date}, ${v.date}, ${v.debit}, ${v.credit}, ${String(v.rate ?? 0)}, ${v.tax ?? 0}, ${v.amount},
+      'EUR', ${header.contact_id}, ${header.number}, ${`${v.kind} ${header.number}`}, ${category}, ${v.kind}, 'posted', now(), ${v.reversalOf ?? null}, ${header.id}, ${v.paymentId ?? null}, ${v.correctionId ?? null}, ${v.refundId ?? null})`);
+    if (v.documentId)
+      await exec.execute(
+        sql`insert into booking_documents(tenant_id,booking_id,document_id) values(${tenantId()},${id},${v.documentId})`,
+      );
+    await writeAudit(exec, {
+      actor,
+      action: v.kind,
+      entity: 'booking',
+      entityId: id,
+      after: {
+        invoice: header.id,
+        payment: v.paymentId ?? null,
+        date: v.date,
+        debit: v.debit,
+        credit: v.credit,
+        amount: v.amount,
+        tax: v.tax ?? 0,
+        rate: v.rate ?? 0,
+        reversal_of: v.reversalOf ?? null,
+      },
+    });
+    return id;
+  }
+
+  private async requireCoa(exec: DbExecutor, number: string): Promise<string> {
+    const result = await exec.execute(
+      sql`select id from chart_of_accounts where tenant_id = ${tenantId()} and number = ${number}`,
+    );
+    if (result.rows.length !== 1)
+      throw new BadRequestException({
+        error: 'missing_or_ambiguous_account',
+        account: number,
+      });
+    return (result.rows[0] as { id: string }).id;
+  }
+
+  private async paymentBankTx(
+    exec: DbExecutor,
+    dto: PaymentDto,
+    amount: number,
+    date: string,
+  ): Promise<string> {
+    if (dto.booking_id) {
+      const result = await exec.execute(
+        sql`select * from bookings where id = ${dto.booking_id} and tenant_id = ${tenantId()} for update`,
+      );
+      const row = result.rows[0] as
+        | {
+            id: string;
+            type: string;
+            coa_id: string;
+            amount: string;
+            booking_date: string;
+            currency: string;
+            status: string;
+          }
+        | undefined;
+      if (
+        !row ||
+        row.type !== 'bank' ||
+        row.currency !== 'EUR' ||
+        num(row.amount) !== amount ||
+        str(row.booking_date) !== date ||
+        row.status !== 'draft'
+      )
+        throw new BadRequestException({ error: 'invalid_payment_booking' });
+      const used =
+        await exec.execute(sql`select id from invoice_payments where tenant_id = ${tenantId()} and booking_id = ${dto.booking_id}
+        union all select id from bookings where tenant_id = ${tenantId()} and parent_booking_id = ${dto.booking_id}`);
+      if (used.rows.length)
+        throw new ConflictException({ error: 'payment_booking_already_used' });
+      const bank = await exec.execute(
+        sql`select c.id from bank_accounts b join chart_of_accounts c on c.number = b.skr_account and c.tenant_id = b.tenant_id where b.tenant_id = ${tenantId()} and c.id = ${row.coa_id}`,
+      );
+      if (bank.rows.length !== 1)
+        throw new BadRequestException({ error: 'invalid_bank_account' });
+      return row.coa_id;
+    }
+    const banks = await exec.execute(
+      sql`select c.id from bank_accounts b join chart_of_accounts c on c.number = b.skr_account and c.tenant_id = b.tenant_id where b.tenant_id = ${tenantId()} and ${dto.bank_account_id ? sql`b.id = ${dto.bank_account_id}` : sql`b.is_cash = false`}`,
+    );
+    if (banks.rows.length !== 1)
+      throw new BadRequestException({ error: 'bank_account_required' });
+    return (banks.rows[0] as { id: string }).id;
+  }
+
+  /** An archived original proves provenance, not the truth of the user's legal facts. */
+  private async refundEvidenceTx(
+    exec: DbExecutor,
+    id: string,
+  ): Promise<string> {
+    const result = await exec.execute(
+      sql`select path,bytes,content_sha256,quarantined from documents where tenant_id=${tenantId()} and id=${id} for share`,
+    );
+    const doc = result.rows[0] as
+      | {
+          path: string;
+          bytes: number;
+          content_sha256: string;
+          quarantined: boolean;
+        }
+      | undefined;
+    if (!doc)
+      throw new NotFoundException({ error: 'refund_evidence_not_found' });
+    if (
+      doc.quarantined ||
+      !doc.path ||
+      !doc.content_sha256 ||
+      num(doc.bytes) <= 0
+    )
+      throw new ConflictException({ error: 'refund_evidence_required' });
+    const bytes = await readFile(doc.path).catch(() => null);
+    if (
+      !bytes ||
+      bytes.length !== num(doc.bytes) ||
+      createHash('sha256').update(bytes).digest('hex') !== doc.content_sha256
+    )
+      throw new ConflictException({
+        error: 'refund_evidence_integrity_failed',
+      });
+    return doc.content_sha256;
+  }
+
+  private async refundScopeTx(
+    exec: DbExecutor,
+    header: InvoiceRow,
+  ): Promise<RateGroup[]> {
+    if (
+      header.document_type !== 'invoice' ||
+      !header.finalized_xml ||
+      !header.finalized_pdf_b64 ||
+      snapStr(header.seller_snapshot, 'country') !== 'DE' ||
+      snapStr(header.buyer_snapshot, 'country') !== 'DE'
+    )
+      throw new ConflictException({ error: 'unsupported_refund_tax_scope' });
+    taxMethod(header);
+    if (
+      createHash('sha256').update(header.finalized_xml).digest('hex') !==
+        header.xml_sha256 ||
+      createHash('sha256')
+        .update(Buffer.from(header.finalized_pdf_b64, 'base64'))
+        .digest('hex') !== header.pdf_sha256
+    )
+      throw new ConflictException({ error: 'invoice_original_corrupt' });
+    const groups = rateGroups(await this.loadItems(header.id, exec)).sort(
+      (a, b) => a.ratePct - b.ratePct,
+    );
+    if (!groups.length || groups.some((g) => ![7, 19].includes(g.ratePct)))
+      throw new ConflictException({ error: 'unsupported_refund_tax_scope' });
+    await this.assertInvoiceSourcesTx(exec, header, groups);
+    return groups;
+  }
+
+  /** Frozen originals alone do not reconcile the legacy transit-account journal. */
+  private async assertInvoiceSourcesTx(
+    exec: DbExecutor,
+    header: InvoiceRow,
+    groups: RateGroup[],
+  ): Promise<void> {
+    const sources = await exec.execute(
+      sql`select b.*, c.framework as debit_framework, cc.framework as credit_framework from bookings b join chart_of_accounts c on c.tenant_id=b.tenant_id and c.id=b.coa_id join chart_of_accounts cc on cc.tenant_id=b.tenant_id and cc.id=b.counter_coa_id where b.tenant_id=${tenantId()} and b.invoice_id=${header.id} and b.posting_kind in ('invoice-revenue','invoice-vat','invoice-payment','invoice-overpayment')`,
+    );
+    const rows = sources.rows as Array<{
+      amount: string;
+      tax_amount: string;
+      tax_rate: string;
+      posting_kind: string;
+      status: string;
+      reversal_of: string | null;
+      debit_framework: string;
+      credit_framework: string;
+    }>;
+    if (
+      rows.some(
+        (r) =>
+          r.status !== 'posted' ||
+          r.reversal_of ||
+          r.debit_framework !== '04' ||
+          r.credit_framework !== '04',
+      ) ||
+      groups.some(
+        (g) =>
+          rows
+            .filter(
+              (r) =>
+                r.posting_kind === 'invoice-revenue' &&
+                num(r.tax_rate) === g.ratePct,
+            )
+            .reduce((s, r) => s + num(r.amount), 0) !== g.net,
+      )
+    )
+      throw new ConflictException({ error: 'legacy_invoice_requires_review' });
+    const total = await exec.execute(
+      sql`select coalesce(sum(amount),0) as paid from invoice_payments where tenant_id=${tenantId()} and invoice_id=${header.id}`,
+    );
+    if (
+      num((total.rows[0] as { paid: string }).paid) !==
+      rows
+        .filter((r) =>
+          ['invoice-payment', 'invoice-overpayment'].includes(r.posting_kind),
+        )
+        .reduce((s, r) => s + num(r.amount), 0)
+    )
+      throw new ConflictException({
+        error: 'invoice_payment_reconciliation_required',
+      });
+  }
+
+  async createPaidCorrection(id: string, dto: CorrectionDto, actor: string) {
+    assertDate(dto.issue_date, 'issue_date');
+    if (dto.legal_ground !== 'agreed_repayment' || !dto.reason?.trim())
+      throw new BadRequestException({ error: 'unsupported_correction_ground' });
+    await this.databaseService.transaction(async (tx) => {
+      const header = await this.lockHeader(tx, id);
+      await tx.execute(sql`select journal_lock_tenant(${tenantId()})`);
+      if (
+        !['final', 'sent', 'partial', 'paid', 'overdue'].includes(header.status)
+      )
+        throw new ConflictException({ error: 'invoice_not_correctable' });
+      const groups = await this.refundScopeTx(tx, header);
+      const latest = await tx.execute(
+        sql`select max(paid_at)::text as day from invoice_payments where tenant_id=${tenantId()} and invoice_id=${id}`,
+      );
+      if (
+        dto.issue_date < str(header.issue_date) ||
+        dto.issue_date > todayIso() ||
+        dto.issue_date < str((latest.rows[0] as { day: string | null }).day)
+      )
+        throw new BadRequestException({ error: 'invalid_correction_date' });
+      await assertPeriodOpen(tx, dto.issue_date);
+      const documentSha = await this.refundEvidenceTx(tx, dto.document_id);
+      const pending = await tx.execute(
+        sql`select id from chart_of_accounts where tenant_id=${tenantId()} and id=${dto.vat_pending_account_id} and framework='04' and number='1300'`,
+      );
+      if (pending.rows.length !== 1)
+        throw new BadRequestException({ error: 'invalid_vat_pending_account' });
+      const correctionId = await this.createCorrectionTx(
+        tx,
+        header,
+        actor,
+        dto.issue_date,
+        { ...dto, document_sha256: documentSha },
+      );
+      const paid = await tx.execute(
+        sql`select tax_rate,sum(amount) as gross,sum(tax_amount) as tax from bookings where tenant_id=${tenantId()} and invoice_id=${id} and posting_kind='invoice-payment' group by tax_rate`,
+      );
+      const payments = paid.rows as Array<{
+        tax_rate: string;
+        gross: string;
+        tax: string;
+      }>;
+      const debtor = await this.requireCoa(tx, '10000');
+      const liability = await this.requireCoa(tx, '3500');
+      for (const g of groups) {
+        const p = payments.find((r) => num(r.tax_rate) === g.ratePct);
+        const gross = num(p?.gross),
+          tax = num(p?.tax),
+          net = gross - tax;
+        if (gross > g.gross || tax > g.tax || net > g.net)
+          throw new ConflictException({
+            error: 'invoice_payment_reconciliation_required',
+          });
+        const base = {
+          date: dto.issue_date,
+          correctionId,
+          documentId: dto.document_id,
+        };
+        const revenue = await this.requireCoa(
+          tx,
+          REVENUE_ACCOUNT_BY_RATE[g.ratePct],
+        );
+        if (g.net - net)
+          await this.postPairTx(tx, header, actor, {
+            ...base,
+            debit: debtor,
+            credit: revenue,
+            amount: -(g.net - net),
+            tax: -(g.tax - tax),
+            rate: g.ratePct,
+            kind: 'invoice-credit-unpaid',
+          });
+        if (net)
+          await this.postPairTx(tx, header, actor, {
+            ...base,
+            debit: debtor,
+            credit: revenue,
+            amount: -net,
+            kind: 'invoice-credit-paid',
+          });
+        if (g.tax - tax)
+          await this.postPairTx(tx, header, actor, {
+            ...base,
+            debit: debtor,
+            credit: await this.requireCoa(
+              tx,
+              taxMethod(header) === 'ist'
+                ? deferredVat(g.ratePct)
+                : dueVat(g.ratePct),
+            ),
+            amount: -(g.tax - tax),
+            kind: 'invoice-credit-vat',
+          });
+        if (tax)
+          await this.postPairTx(tx, header, actor, {
+            ...base,
+            debit: dto.vat_pending_account_id,
+            credit: debtor,
+            amount: tax,
+            kind: 'invoice-credit-vat-pending',
+          });
+        if (gross)
+          await this.postPairTx(tx, header, actor, {
+            ...base,
+            debit: debtor,
+            credit: liability,
+            amount: gross,
+            kind: 'invoice-credit-liability',
+          });
+      }
+      await tx.execute(
+        sql`update invoices set status='cancelled',updated_at=now() where tenant_id=${tenantId()} and id=${id}`,
+      );
+      await writeAudit(tx, {
+        actor,
+        action: 'invoice.credit',
+        entity: 'invoice',
+        entityId: id,
+        reason: dto.reason,
+        after: {
+          correction_id: correctionId,
+          legal_ground: dto.legal_ground,
+          issue_date: dto.issue_date,
+          document_id: dto.document_id,
+          document_sha256: documentSha,
+          cash_refunded: 0,
+        },
+      });
+    });
+    return this.getCorrection(id);
+  }
+
+  async getRefunds(id: string) {
+    const header = await this.loadHeader(id);
+    const result = await this.db.execute(
+      sql`select * from invoice_refunds where tenant_id=${tenantId()} and invoice_id=${id} order by refunded_at,id`,
+    );
+    const refunds = (result.rows as RefundRow[]).map((r) => ({
+      ...r,
+      amount: num(r.amount),
+      amount_eur: toEur(num(r.amount)),
+    }));
+    const refunded = refunds.reduce((s, r) => s + r.amount, 0);
+    const credit =
+      (header.status === 'cancelled'
+        ? num(header.paid_sum)
+        : Math.max(0, num(header.paid_sum) - num(header.gross_total))) -
+      refunded;
+    return {
+      refunds,
+      refunded_sum: refunded,
+      refunded_sum_eur: toEur(refunded),
+      credit_outstanding: credit,
+      credit_outstanding_eur: toEur(credit),
+    };
+  }
+
+  async addRefund(id: string, dto: RefundDto, actor: string) {
+    const amount = parseEuroInput(dto.amount_eur, 'amount');
+    assertDate(dto.refunded_at, 'refunded_at');
+    if (
+      amount <= 0 ||
+      !Number.isSafeInteger(amount) ||
+      !dto.reason?.trim() ||
+      !dto.reference?.trim() ||
+      dto.reference !== dto.reference.trim()
+    )
+      throw new BadRequestException({ error: 'invalid_refund' });
+    if (
+      !['consideration', 'overpayment'].includes(dto.kind) ||
+      (dto.kind === 'consideration') !== !!dto.correction_id
+    )
+      throw new BadRequestException({ error: 'refund_correction_required' });
+    const refundId = randomUUID();
+    await this.databaseService.transaction(async (tx) => {
+      const header = await this.lockHeader(tx, id);
+      await tx.execute(sql`select journal_lock_tenant(${tenantId()})`);
+      await this.refundScopeTx(tx, header);
+      const source = await tx.execute(
+        sql`select * from invoice_payments where tenant_id=${tenantId()} and invoice_id=${id} and id=${dto.source_payment_id}`,
+      );
+      const payment = source.rows[0] as PaymentRow | undefined;
+      if (!payment)
+        throw new NotFoundException({ error: 'refund_source_not_found' });
+      if (
+        dto.refunded_at < str(payment.paid_at) ||
+        dto.refunded_at > todayIso()
+      )
+        throw new BadRequestException({ error: 'invalid_refund_date' });
+      await assertPeriodOpen(tx, dto.refunded_at);
+      const existing = await tx.execute(
+        sql`select id from invoice_refunds where tenant_id=${tenantId()} and (idempotency_key=${dto.idempotency_key} or (bank_account_id=${dto.bank_account_id} and reference=${dto.reference}) or (${dto.booking_id ?? null}::uuid is not null and source_booking_id=${dto.booking_id ?? null}))`,
+      );
+      if (existing.rows.length)
+        throw new ConflictException({ error: 'refund_already_recorded' });
+      let pending: string | undefined;
+      if (dto.kind === 'consideration') {
+        const c = await tx.execute(
+          sql`select * from invoice_corrections where tenant_id=${tenantId()} and original_invoice_id=${id} and id=${dto.correction_id}`,
+        );
+        const correction = c.rows[0] as
+          | {
+              legal_ground: string;
+              issue_date: string;
+              vat_pending_account_id: string;
+              document_id: string;
+              document_sha256: string;
+            }
+          | undefined;
+        if (
+          !correction ||
+          header.status !== 'cancelled' ||
+          correction.legal_ground !== 'agreed_repayment'
+        )
+          throw new ConflictException({ error: 'refund_correction_required' });
+        if (dto.refunded_at < correction.issue_date)
+          throw new BadRequestException({ error: 'invalid_refund_date' });
+        if (
+          (await this.refundEvidenceTx(tx, correction.document_id)) !==
+          correction.document_sha256
+        )
+          throw new ConflictException({
+            error: 'refund_evidence_integrity_failed',
+          });
+        pending = correction.vat_pending_account_id;
+      }
+      const documentSha = await this.refundEvidenceTx(tx, dto.document_id);
+      const bankResult = await tx.execute(
+        sql`select c.id,c.number from bank_accounts b join chart_of_accounts c on c.tenant_id=b.tenant_id and c.number=b.skr_account where b.tenant_id=${tenantId()} and b.id=${dto.bank_account_id} and c.framework='04'`,
+      );
+      const bank = bankResult.rows[0] as
+        { id: string; number: string } | undefined;
+      if (
+        bankResult.rows.length !== 1 ||
+        !bank ||
+        !/^(16[0-2][0-9]|18[0-5][0-9])$/.test(bank.number)
+      )
+        throw new BadRequestException({ error: 'invalid_refund_bank' });
+      if (dto.booking_id) {
+        const b = await this.paymentBankTx(
+          tx,
+          { booking_id: dto.booking_id },
+          -amount,
+          dto.refunded_at,
+        );
+        if (b !== bank.id)
+          throw new BadRequestException({ error: 'refund_bank_mismatch' });
+      }
+      const sources = await tx.execute(
+        sql`select id,amount,tax_amount,tax_rate from bookings where tenant_id=${tenantId()} and invoice_id=${id} and invoice_payment_id=${dto.source_payment_id} and posting_kind=${dto.kind === 'consideration' ? 'invoice-payment' : 'invoice-overpayment'} and status='posted' and reversal_of is null order by tax_rate,id`,
+      );
+      const legs = sources.rows as Array<{
+        id: string;
+        amount: string;
+        tax_amount: string;
+        tax_rate: string;
+      }>;
+      const previous = await tx.execute(
+        sql`select allocations from invoice_refunds where tenant_id=${tenantId()} and source_payment_id=${dto.source_payment_id} and kind=${dto.kind}`,
+      );
+      const prior = (
+        previous.rows as Array<{ allocations: RefundAllocation[] }>
+      ).flatMap((r) => r.allocations);
+      const prev = legs.map((l) =>
+        prior
+          .filter((a) => a.source_booking_id === l.id)
+          .reduce(
+            (s, a) => ({ gross: s.gross + a.gross, tax: s.tax + a.tax }),
+            { gross: 0, tax: 0 },
+          ),
+      );
+      const weights = legs.map((l, i) => num(l.amount) - prev[i].gross);
+      if (!legs.length || amount > weights.reduce((s, v) => s + v, 0))
+        throw new ConflictException({ error: 'refund_exceeds_source' });
+      const shares = allocateProportionally(amount, weights);
+      const allocations = legs.flatMap((l, i): RefundAllocation[] => {
+        const gross = shares[i];
+        if (!gross) return [];
+        const tax =
+          roundRatio(num(l.tax_amount), prev[i].gross + gross, num(l.amount)) -
+          prev[i].tax;
+        return [
+          {
+            source_booking_id: l.id,
+            rate: num(l.tax_rate),
+            gross,
+            net: gross - tax,
+            tax,
+          },
+        ];
+      });
+      await tx.execute(sql`insert into invoice_refunds(id,tenant_id,invoice_id,source_payment_id,correction_id,kind,amount,refunded_at,bank_account_id,bank_coa_id,document_id,document_sha256,reference,reason,idempotency_key,source_booking_id,allocations)
+        values(${refundId},${tenantId()},${id},${dto.source_payment_id},${dto.correction_id ?? null},${dto.kind},${amount},${dto.refunded_at},${dto.bank_account_id},${bank.id},${dto.document_id},${documentSha},${dto.reference},${dto.reason},${dto.idempotency_key},${dto.booking_id ?? null},${JSON.stringify(allocations)}::jsonb)`);
+      const liability = await this.requireCoa(tx, '3500');
+      for (const a of allocations) {
+        const base = {
+          date: dto.refunded_at,
+          refundId,
+          correctionId: dto.correction_id,
+          paymentId: dto.source_payment_id,
+          documentId: dto.document_id,
+        };
+        await this.postPairTx(tx, header, actor, {
+          ...base,
+          debit: bank.id,
+          credit: liability,
+          amount: -a.gross,
+          tax: -a.tax,
+          rate: dto.kind === 'consideration' ? a.rate : undefined,
+          kind:
+            dto.kind === 'consideration'
+              ? 'invoice-refund'
+              : 'invoice-overpayment-refund',
+          parent: dto.booking_id,
+        });
+        if (a.tax && pending)
+          await this.postPairTx(tx, header, actor, {
+            ...base,
+            debit: await this.requireCoa(tx, dueVat(a.rate)),
+            credit: pending,
+            amount: a.tax,
+            kind: 'invoice-refund-vat',
+          });
+      }
+      await writeAudit(tx, {
+        actor,
+        action: 'invoice.refund',
+        entity: 'invoice',
+        entityId: id,
+        reason: dto.reason,
+        after: {
+          refund_id: refundId,
+          source_payment_id: dto.source_payment_id,
+          correction_id: dto.correction_id ?? null,
+          kind: dto.kind,
+          amount,
+          refunded_at: dto.refunded_at,
+          document_id: dto.document_id,
+          document_sha256: documentSha,
+          reference: dto.reference,
+          allocations,
+        },
+      });
+    });
+    const state = await this.getRefunds(id);
+    return { ...state, refund: state.refunds.find((r) => r.id === refundId) };
+  }
+
+  private async cancelTx(
+    exec: DbExecutor,
+    header: InvoiceRow,
+    actor: string,
+  ): Promise<void> {
+    const payments = await exec.execute(
+      sql`select id from invoice_payments where invoice_id=${header.id} and tenant_id=${tenantId()} limit 1`,
+    );
+    if (payments.rows.length)
+      throw new ConflictException({
+        error: 'paid_cancellation_requires_refund',
+      });
+    const date = todayIso();
+    await assertPeriodOpen(exec, date);
+    const result = await exec.execute(
+      sql`select * from bookings where tenant_id = ${tenantId()} and document_number = ${header.number} and posting_kind in ('invoice-revenue', 'invoice-vat', 'invoice-vat-transfer') and status = 'posted' and reversal_of is null for update`,
+    );
+    if (!result.rows.length)
+      throw new ConflictException({ error: 'legacy_invoice_requires_review' });
+    const correctionId = await this.createCorrectionTx(
+      exec,
+      header,
+      actor,
+      date,
+    );
+    for (const row of result.rows as Array<{
+      id: string;
+      coa_id: string;
+      counter_coa_id: string;
+      amount: string;
+      tax_amount: string;
+      tax_rate: string;
+      posting_kind: string;
+      tax_category: string;
+    }>) {
+      const reversal = await this.postPairTx(exec, header, actor, {
+        date,
+        debit: row.coa_id,
+        credit: row.counter_coa_id,
+        amount: -num(row.amount),
+        tax: -num(row.tax_amount),
+        rate: row.tax_category === 'payment' ? undefined : num(row.tax_rate),
+        kind: row.posting_kind,
+        reversalOf: row.id,
+        correctionId,
+      });
+      await exec.execute(
+        sql`update bookings set status = 'reversed', reversed_by = ${reversal} where id = ${row.id} and tenant_id = ${tenantId()}`,
+      );
+    }
+  }
+
+  private async createCorrectionTx(
+    exec: DbExecutor,
+    header: InvoiceRow,
+    actor: string,
+    date: string,
+    evidence?: CorrectionDto & { document_sha256: string },
+  ): Promise<string> {
+    if (!header.finalized_xml || !header.finalized_pdf_b64)
+      throw new ConflictException({ error: 'invoice_original_missing' });
+    const id = randomUUID();
+    const number = await this.nextNumberTx(exec, 'invoice');
+    const reason =
+      evidence?.reason ??
+      `Vollständige Stornierung der Rechnung ${header.number} vom ${header.issue_date}.`;
+    const shape = this.mapHeader({
+      ...header,
+      id,
+      number,
+      issue_date: date,
+      due_date: date,
+      notes: reason,
+      paid_sum: 0,
+    });
+    shape.items = (await this.loadItems(header.id, exec)).map(mapItem);
+    shape.correction_of = { id: header.id, number: header.number };
+    const xml = buildXrechnungXml(shape);
+    const pdf = await pdfkitBuffer(shape);
+    const xmlHash = createHash('sha256').update(xml).digest('hex');
+    const pdfHash = createHash('sha256').update(pdf).digest('hex');
+    await exec.execute(sql`insert into invoice_corrections (id,tenant_id,original_invoice_id,number,issue_date,reason,net_total,tax_total,gross_total,finalized_xml,finalized_pdf_b64,xml_sha256,pdf_sha256,legal_ground,document_id,document_sha256,vat_pending_account_id)
+      values (${id},${tenantId()},${header.id},${number},${date},${reason},${shape.net_total},${shape.tax_total},${shape.gross_total},${xml},${pdf.toString('base64')},${xmlHash},${pdfHash},${evidence?.legal_ground ?? null},${evidence?.document_id ?? null},${evidence?.document_sha256 ?? null},${evidence?.vat_pending_account_id ?? null})`);
+    await writeAudit(exec, {
+      actor,
+      action: 'invoice.correction',
+      entity: 'invoice',
+      entityId: header.id,
+      after: {
+        correction_id: id,
+        number,
+        reason,
+        xml_sha256: xmlHash,
+        pdf_sha256: pdfHash,
+      },
+    });
+    return id;
+  }
+
+  async getCorrection(id: string) {
+    const result = await this.db.execute(
+      sql`select * from invoice_corrections where original_invoice_id=${id} and tenant_id=${tenantId()}`,
+    );
+    const row = result.rows[0] as
+      | {
+          id: string;
+          original_invoice_id: string;
+          number: string;
+          issue_date: string;
+          reason: string;
+          net_total: string;
+          tax_total: string;
+          gross_total: string;
+          finalized_xml: string;
+          finalized_pdf_b64: string;
+          xml_sha256: string;
+          pdf_sha256: string;
+        }
+      | undefined;
+    if (!row) throw new NotFoundException({ error: 'correction_not_found' });
+    if (
+      createHash('sha256').update(row.finalized_xml).digest('hex') !==
+        row.xml_sha256 ||
+      createHash('sha256')
+        .update(Buffer.from(row.finalized_pdf_b64, 'base64'))
+        .digest('hex') !== row.pdf_sha256
+    )
+      throw new ConflictException({ error: 'invoice_original_corrupt' });
+    return {
+      ...row,
+      net_total: num(row.net_total),
+      tax_total: num(row.tax_total),
+      gross_total: num(row.gross_total),
+      net_total_eur: toEur(num(row.net_total)),
+      tax_total_eur: toEur(num(row.tax_total)),
+      gross_total_eur: toEur(num(row.gross_total)),
+    };
+  }
+
+  private async lockHeader(exec: DbExecutor, id: string): Promise<InvoiceRow> {
+    const result = await exec.execute(
+      sql`select * from invoices where id = ${id} and tenant_id = ${tenantId()} for update`,
+    );
+    const header = result.rows[0] as InvoiceRow | undefined;
+    if (!header) throw new NotFoundException({ error: 'not_found' });
+    return header;
+  }
+
+  // -- Loader / Mapper -----------------------------------------------------------
+
+  private async loadHeader(id: string, exec?: DbExecutor): Promise<InvoiceRow> {
+    const result = await (exec ?? this.db).execute(
+      sql`select i.*, c.display_name as buyer_name,
+        coalesce((select sum(p.amount) from invoice_payments p where p.invoice_id = i.id and p.tenant_id = ${tenantId()}), 0) as paid_sum
+        from invoices i left join contacts c on c.id = i.contact_id and c.tenant_id = ${tenantId()}
+        where i.id = ${id} and i.tenant_id = ${tenantId()}`,
+    );
+    const row = result.rows[0] as InvoiceRow | undefined;
+    if (!row) throw new NotFoundException({ error: 'not_found' });
+    return row;
+  }
+
+  private mapHeader(r: InvoiceRow): InvoiceShape {
+    const gross = num(r.gross_total);
+    const paid = num(r.paid_sum ?? 0);
+    const remaining = r.status === 'cancelled' ? 0 : gross - paid;
+    return {
+      id: r.id,
+      document_type: r.document_type ?? 'invoice',
+      number: r.number,
+      status: r.status,
+      seller_snapshot: r.seller_snapshot,
+      buyer_snapshot: r.buyer_snapshot,
+      contact_id: r.contact_id,
+      source_quote_id: r.source_quote_id,
+      issue_date: r.issue_date,
+      due_date: r.due_date,
+      valid_until: r.valid_until,
+      delivery_date: r.delivery_date,
+      finalized_xml: r.finalized_xml,
+      finalized_pdf_b64: r.finalized_pdf_b64,
+      xml_sha256: r.xml_sha256,
+      pdf_sha256: r.pdf_sha256,
+      notes: str(r.notes),
+      net_total: num(r.net_total),
+      net_total_eur: toEur(num(r.net_total)),
+      tax_total: num(r.tax_total),
+      tax_total_eur: toEur(num(r.tax_total)),
+      gross_total: gross,
+      gross_total_eur: toEur(gross),
+      buyer_name: r.buyer_name ?? null,
+      paid_sum: paid,
+      paid_sum_eur: toEur(paid),
+      remaining,
+      remaining_eur: toEur(remaining),
+      created_at: iso(r.created_at),
+      updated_at: iso(r.updated_at),
+      items: [],
+      payments: [],
+      reminders: [],
+    };
+  }
+
+  private async coaIdByNumber(
+    number: string,
+    exec?: DbExecutor,
+  ): Promise<string | null> {
+    const res = await (exec ?? this.db).execute(
+      sql`select id from chart_of_accounts where number = ${number} and tenant_id = ${tenantId()} limit 1`,
+    );
+    const row = res.rows[0] as { id: string } | undefined;
+    return row?.id ?? null;
+  }
+
+  private async loadItems(
+    invoiceId: string,
+    exec?: DbExecutor,
+  ): Promise<ItemRow[]> {
+    const res = await (exec ?? this.db).execute(
+      sql`select * from invoice_items where invoice_id = ${invoiceId} and tenant_id = ${tenantId()} order by position asc`,
+    );
+    return res.rows as ItemRow[];
+  }
+
+  private normalizeItems(
+    raw: {
+      article_id?: string | null;
+      description?: string;
+      quantity?: string | number;
+      unit?: string;
+      net_price?: number;
+      net_price_eur?: string | number;
+      tax_rate?: string | number;
+    }[],
+  ): {
+    article_id: string | null;
+    description: string;
+    quantity: string;
+    unit: string;
+    net_price: number;
+    tax_rate: string;
+  }[] {
+    if (!Array.isArray(raw) || raw.length > 200)
+      throw new BadRequestException({ error: 'too_many_invoice_items' });
+    return raw.map((it) => {
+      if (!it.description || !String(it.description).trim()) {
+        throw new BadRequestException({ error: 'invalid_item_description' });
+      }
+      const quantity = str(it.quantity ?? '1', '1') || '1';
+      if (
+        quantity.length > 32 ||
+        !/^[+]?(\d+([.,]\d{0,4})?|[.,]\d{1,4})$/.test(quantity.trim())
+      ) {
+        throw new BadRequestException({ error: 'invalid_quantity' });
+      }
+      const netPrice =
+        it.net_price !== undefined
+          ? parseMinorInput(it.net_price, 'net_price')
+          : parseEuroInput(it.net_price_eur ?? 0, 'net_price');
+      const pct = rateToPct(it.tax_rate ?? '19');
+      if (
+        ![0, 7, 19].includes(pct) ||
+        Number(quantity.replace(',', '.')) <= 0 ||
+        Number(quantity.replace(',', '.')) > 99999999 ||
+        !Number.isSafeInteger(netPrice) ||
+        netPrice < 0 ||
+        it.description.length > 2000 ||
+        (it.unit?.length ?? 0) > 32
+      )
+        throw new BadRequestException({ error: 'invalid_invoice_item' });
+      return {
+        article_id: it.article_id ?? null,
+        description: String(it.description),
+        quantity: quantity.replace(',', '.'),
+        unit: it.unit ?? 'Stk',
+        net_price: netPrice,
+        tax_rate: String(pct),
+      };
+    });
+  }
+
+  private async insertItems(
+    invoiceId: string,
+    items: {
+      article_id: string | null;
+      description: string;
+      quantity: string;
+      unit: string;
+      net_price: number;
+      tax_rate: string;
+    }[],
+    exec?: DbExecutor,
+  ): Promise<void> {
+    const db = exec ?? this.db;
+    let pos = 0;
+    for (const it of items) {
+      pos += 1;
+      await db.execute(
+        sql`insert into invoice_items (id, tenant_id, invoice_id, position, article_id, description, quantity, unit, net_price, tax_rate)
+          values (${randomUUID()}, ${tenantId()}, ${invoiceId}, ${pos}, ${it.article_id}, ${it.description},
+            ${it.quantity}, ${it.unit}, ${it.net_price}, ${it.tax_rate})`,
+      );
+    }
+  }
+}
+
+function assertSnapshots(seller: unknown, buyer: unknown): void {
+  for (const snap of [seller, buyer]) {
+    if (typeof snap !== 'object' || snap === null || Array.isArray(snap)) {
+      throw new BadRequestException({ error: 'missing_snapshot' });
+    }
+    if (
+      Object.keys(snap).length > 32 ||
+      JSON.stringify(snap).length > 16000 ||
+      Object.values(snap).some(
+        (v) =>
+          typeof v !== 'string' ||
+          v.length > 4000 ||
+          [...v].some(
+            (c) =>
+              c.charCodeAt(0) < 32 && ![9, 10, 13].includes(c.charCodeAt(0)),
+          ),
+      )
+    )
+      throw new BadRequestException({ error: 'invalid_snapshot' });
+  }
+}
+
+export function mapItem(r: ItemRow): InvoiceItemShape {
+  const qty = str(r.quantity, '1');
+  const net = num(r.net_price);
+  const rate = str(r.tax_rate, '19');
+  const lineNet = invoiceLineNet(net, qty);
+  const lineTax = roundMinor(taxFromNet(lineNet, rateToPct(rate)), 2);
+  const lineGross = lineNet + lineTax;
+  return {
+    id: r.id,
+    position: r.position,
+    article_id: r.article_id,
+    description: r.description,
+    quantity: qty,
+    unit: str(r.unit, 'Stk'),
+    net_price: net,
+    net_price_eur: toEur(net),
+    tax_rate: rate,
+    line_net: lineNet,
+    line_net_eur: toEur(lineNet),
+    line_tax: lineTax,
+    line_tax_eur: toEur(lineTax),
+    line_gross: lineGross,
+    line_gross_eur: toEur(lineGross),
+  };
+}
+
+function snapStr(snap: Record<string, unknown>, ...keys: string[]): string {
+  for (const k of keys) {
+    const v = snap[k];
+    if (typeof v === 'string' && v.trim()) return v;
+  }
+  return '';
+}
+
+/** A4-PDF via pdfkit (Helvetica deckt Umlaute ab). Fällt pdfkit aus, greift der Minimal-Builder. */
+export async function buildPdfBuffer(invoice: InvoiceShape): Promise<Buffer> {
+  try {
+    return await pdfkitBuffer(invoice);
+  } catch {
+    return minimalPdfBuffer(invoice);
+  }
+}
+
+function pdfkitBuffer(invoice: InvoiceShape): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const doc = new PDFDocument({
+      size: 'A4',
+      margin: 50,
+      bufferPages: true,
+      info: {
+        Title: `${invoice.document_type === 'quote' ? 'Angebot' : 'Rechnung'} ${invoice.number}`,
+      },
+    });
+    const chunks: Buffer[] = [];
+    doc.on('data', (chunk: Buffer) => chunks.push(chunk));
+    doc.on('end', () => resolve(Buffer.concat(chunks)));
+    doc.on('error', (err: Error) => reject(err));
+
+    const seller = invoice.seller_snapshot;
+    const buyer = invoice.buyer_snapshot;
+    const isQuote = invoice.document_type === 'quote';
+
+    doc.fontSize(10).fillColor('#555');
+    doc.text(snapStr(seller, 'company', 'name'), { align: 'left' });
+    doc.text(
+      [
+        snapStr(seller, 'street'),
+        `${snapStr(seller, 'zip', 'postal_code')} ${snapStr(seller, 'city')}`.trim(),
+        [snapStr(seller, 'email'), snapStr(seller, 'phone')]
+          .filter(Boolean)
+          .join(' · '),
+      ]
+        .filter(Boolean)
+        .join('\n'),
+    );
+    doc.moveDown(1.5);
+    doc.fontSize(11).fillColor('#000');
+    doc.text(
+      snapStr(buyer, 'company', 'name') ||
+        snapStr(buyer, 'buyer_name', 'display_name'),
+    );
+    doc.fontSize(10);
+    doc.text(
+      [
+        snapStr(buyer, 'name'),
+        snapStr(buyer, 'street'),
+        `${snapStr(buyer, 'zip', 'postal_code')} ${snapStr(buyer, 'city')}`.trim(),
+      ]
+        .filter(Boolean)
+        .join('\n'),
+    );
+    doc.moveDown(1.5);
+    doc
+      .fontSize(18)
+      .text(
+        `${invoice.correction_of ? 'Stornorechnung' : isQuote ? 'Angebot' : 'Rechnung'} ${invoice.number}`,
+      );
+    doc.fontSize(10).fillColor('#333');
+    const dateLine = [
+      invoice.issue_date ? `Datum: ${invoice.issue_date}` : '',
+      invoice.delivery_date ? `Leistungsdatum: ${invoice.delivery_date}` : '',
+      invoice.due_date ? `Fällig: ${invoice.due_date}` : '',
+      isQuote && invoice.valid_until
+        ? `Gültig bis: ${invoice.valid_until}`
+        : '',
+    ]
+      .filter(Boolean)
+      .join('   ');
+    if (dateLine) doc.text(dateLine);
+    doc.moveDown();
+
+    // Positionen
+    doc.fontSize(9).fillColor('#000');
+    const colX = [50, 80, 330, 390, 440, 495];
+    const header = [
+      'Pos',
+      'Beschreibung',
+      'Menge',
+      'Preis €',
+      'USt',
+      'Netto €',
+    ];
+    const tableY = doc.y;
+    header.forEach((h, i) =>
+      doc.text(h, colX[i] ?? 50, tableY, {
+        width: (colX[i + 1] ?? 545) - (colX[i] ?? 50) - 4,
+        underline: true,
+      }),
+    );
+    doc.x = 50;
+    doc.y = tableY + 20;
+    for (const it of invoice.items) {
+      const height = Math.max(
+        24,
+        doc.heightOfString(it.description, { width: 240 }) + 6,
+      );
+      if (doc.y + height > 740) doc.addPage();
+      const rowY = doc.y;
+      doc.text(String(it.position), 50, rowY, { width: 26 });
+      doc.text(it.description, 80, rowY, { width: 240 });
+      doc.text(`${it.quantity} ${it.unit}`, 330, rowY, { width: 56 });
+      doc.text(formatPlain(it.net_price, 4), 390, rowY, {
+        width: 46,
+        align: 'right',
+      });
+      doc.text(`${it.tax_rate}%`, 440, rowY, { width: 50, align: 'right' });
+      doc.text(it.line_net_eur, 495, rowY, { width: 50, align: 'right' });
+      doc.x = 50;
+      doc.y = rowY + height;
+    }
+    if (doc.y + 110 > 740) doc.addPage();
+    doc.x = 50;
+    doc.moveDown();
+    doc.fontSize(10);
+    doc.text(`Netto: ${invoice.net_total_eur} €`, 50, doc.y, {
+      width: 495,
+      align: 'right',
+    });
+    for (const group of rateGroups(invoice.items)) {
+      doc.text(
+        `Netto ${group.ratePct}%: ${toEur(group.net)} €; USt ${group.ratePct}%: ${toEur(group.tax)} €`,
+        50,
+        doc.y,
+        { width: 495, align: 'right' },
+      );
+    }
+    doc.text(`MwSt: ${invoice.tax_total_eur} €`, 50, doc.y, {
+      width: 495,
+      align: 'right',
+    });
+    doc.fontSize(12).text(`Brutto: ${invoice.gross_total_eur} €`, 50, doc.y, {
+      width: 495,
+      align: 'right',
+    });
+    if (invoice.notes) {
+      doc.moveDown();
+      doc
+        .fontSize(9)
+        .fillColor('#333')
+        .text(invoice.notes, 50, doc.y, { width: 495 });
+    }
+
+    // 3-spaltiger Footer auf jeder Seite.
+    const range = doc.bufferedPageRange();
+    const left = snapStr(seller, 'company', 'name') || 'VibeAccounting';
+    const mid = [
+      snapStr(seller, 'tax_id', 'vat_id'),
+      snapStr(seller, 'tax_number'),
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    const right = snapStr(seller, 'iban') || snapStr(seller, 'bank_iban');
+    for (let i = 0; i < range.count; i++) {
+      doc.switchToPage(range.start + i);
+      doc.page.margins.bottom = 0;
+      doc.fontSize(8).fillColor('#888');
+      doc.text(left, 50, 800, { width: 165, lineBreak: false });
+      doc.text(mid || `Seite ${range.start + i + 1}`, 215, 800, {
+        width: 165,
+        lineBreak: false,
+        align: 'center',
+      });
+      doc.text(right, 380, 800, {
+        width: 165,
+        align: 'right',
+        lineBreak: false,
+      });
+    }
+    doc.flushPages();
+    doc.end();
+  });
+}
+
+/** Minimaler valider PDF-1.4-Fallback (eine Seite, Helvetica/WinAnsi → Umlaute ok). */
+export function minimalPdfBuffer(invoice: InvoiceShape): Buffer {
+  const lines = [
+    `${invoice.document_type === 'quote' ? 'Angebot' : 'Rechnung'} ${invoice.number}`,
+    `Status: ${invoice.status}`,
+    `Netto: ${invoice.net_total_eur} EUR`,
+    `MwSt: ${invoice.tax_total_eur} EUR`,
+    `Brutto: ${invoice.gross_total_eur} EUR`,
+  ];
+  let content = 'BT /F1 14 Tf 50 790 Td 18 TL ';
+  for (const line of lines) {
+    const safe = line
+      .replace(/\\/g, '\\\\')
+      .replace(/\(/g, '\\(')
+      .replace(/\)/g, '\\)');
+    content += `(${safe}) Tj T* `;
+  }
+  content += 'ET';
+  const contentLen = Buffer.byteLength(content, 'latin1');
+  const objects: string[] = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+    `<< /Length ${contentLen} >>\nstream\n${content}\nendstream`,
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  ];
+  let pdf = '%PDF-1.4\n';
+  const offsets: number[] = [];
+  objects.forEach((body, i) => {
+    offsets.push(Buffer.byteLength(pdf, 'latin1'));
+    pdf += `${i + 1} 0 obj\n${body}\nendobj\n`;
+  });
+  const xrefAt = Buffer.byteLength(pdf, 'latin1');
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (const off of offsets) {
+    pdf += `${String(off).padStart(10, '0')} 00000 n \n`;
+  }
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefAt}\n%%EOF`;
+  return Buffer.from(pdf, 'latin1');
+}
+
+/** Käufer-Referenz (BT-10) in den Buyer-Snapshot einbetten. */
+function withBuyerReference(
+  snap: Record<string, unknown>,
+  ref: string | undefined,
+): Record<string, unknown> {
+  if (ref === undefined) return snap;
+  const next = { ...snap };
+  if (ref === '') delete next['buyer_reference'];
+  else next['buyer_reference'] = ref;
+  return next;
+}
+
+/** IBAN prüfen (Format + Mod-97, BT-84). Leere → null, ungültige → throw. */
+function sellerIbanOf(seller: Record<string, unknown>): string {
+  const raw = snapStr(seller, 'iban').replace(/[\s-]/g, '').toUpperCase();
+  if (!raw) {
+    throw new BadRequestException({ error: 'missing_seller_iban' });
+  }
+  if (!/^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}$/.test(raw)) {
+    throw new BadRequestException({ error: 'bad_seller_iban' });
+  }
+  const rearranged = raw.slice(4) + raw.slice(0, 4);
+  const digits = [...rearranged]
+    .map((ch) => (ch >= 'A' && ch <= 'Z' ? String(ch.charCodeAt(0) - 55) : ch))
+    .join('');
+  let rest = 0;
+  for (const d of digits) rest = (rest * 10 + Number(d)) % 97;
+  if (rest !== 1) {
+    throw new BadRequestException({ error: 'bad_seller_iban' });
+  }
+  return raw;
+}
+
+/** XRechnung-Leitweg-Kennung des Käufers (BT-10, BR-DE-15: Pflicht). */
+function buyerReferenceOf(buyer: Record<string, unknown>): string | null {
+  const v = snapStr(
+    buyer,
+    'buyer_reference',
+    'leitweg_id',
+    'leitwegid',
+    'reference',
+  );
+  return v === '' ? null : v;
+}
+
+/** Ländercode normalisieren (BT-55/80): 'Deutschland'→DE, 2-letter direkt. */
+function countryCodeOf(snap: Record<string, unknown>, role: string): string {
+  const raw = snapStr(snap, 'country').trim();
+  if (/^[A-Za-z]{2}$/.test(raw)) return raw.toUpperCase();
+  const lower = raw.toLowerCase();
+  const map: Record<string, string> = {
+    deutschland: 'DE',
+    germany: 'DE',
+    österreich: 'AT',
+    oesterreich: 'AT',
+    austria: 'AT',
+    schweiz: 'CH',
+    switzerland: 'CH',
+    frankreich: 'FR',
+    france: 'FR',
+    niederlande: 'NL',
+    netherlands: 'NL',
+    belgien: 'BE',
+    belgium: 'BE',
+    italien: 'IT',
+    italy: 'IT',
+    spanien: 'ES',
+    spain: 'ES',
+    polen: 'PL',
+    poland: 'PL',
+  };
+  const hit = map[lower];
+  if (!hit) {
+    throw new BadRequestException({ error: `bad_${role}_country` });
+  }
+  return hit;
+}
+
+/** Mengeneinheit → UNECE-REC-21-Code (BT-130). */
+function unitCodeOf(unit: string): string {
+  const u = unit.trim().toLowerCase();
+  if (u === '' || u === 'stk' || u === 'stück' || u === 'stueck' || u === 'c62')
+    return 'C62';
+  if (
+    u === 'std' ||
+    u === 'stunde' ||
+    u === 'stunden' ||
+    u === 'h' ||
+    u === 'hur'
+  )
+    return 'HUR';
+  if (u === 'tag' || u === 'tage' || u === 'day') return 'DAY';
+  if (u === 'monat' || u === 'monate') return 'MON';
+  if (['kg', 'kgm'].includes(u)) return 'KGM';
+  if (['liter', 'ltr', 'l'].includes(u)) return 'LTR';
+  if (['m', 'mtr'].includes(u)) return 'MTR';
+  throw new BadRequestException({ error: 'unsupported_invoice_unit' });
+}
+
+/** Steuersatz → EN-16931-Kategorie (BT-151): S/E. */
+function vatCategoryOf(ratePct: number): 'S' {
+  if (![7, 19].includes(ratePct))
+    throw new BadRequestException({ error: 'unsupported_invoice_tax_case' });
+  return 'S';
+}
+
+/**
+ * XRechnung 3.0 (CII-Syntax, EN 16931).
+ * Wirft 400 mit spezifischem Code, wenn Pflichtangaben fehlen —
+ * finalize() fängt das ab (Rechnung bleibt Entwurf).
+ */
+export function buildXrechnungXml(invoice: InvoiceShape): string {
+  if ((invoice.document_type ?? 'invoice') !== 'invoice') {
+    throw new BadRequestException({ error: 'xrechnung_invoice_only' });
+  }
+  const seller = invoice.seller_snapshot;
+  const buyer = invoice.buyer_snapshot;
+  const sellerName =
+    snapStr(seller, 'company', 'name') || snapStr(seller, 'name');
+  const buyerName = snapStr(buyer, 'company', 'name') || snapStr(buyer, 'name');
+  if (!sellerName) throw new BadRequestException({ error: 'missing_seller' });
+  if (!buyerName) throw new BadRequestException({ error: 'missing_buyer' });
+  const sellerStreet = snapStr(seller, 'street');
+  const sellerZip = snapStr(seller, 'zip', 'postal_code');
+  const sellerCity = snapStr(seller, 'city');
+  const buyerStreet = snapStr(buyer, 'street');
+  const buyerZip = snapStr(buyer, 'zip', 'postal_code');
+  const buyerCity = snapStr(buyer, 'city');
+  if (!sellerStreet || !sellerZip || !sellerCity) {
+    throw new BadRequestException({ error: 'missing_seller_address' });
+  }
+  if (!buyerStreet || !buyerZip || !buyerCity) {
+    throw new BadRequestException({ error: 'missing_buyer_address' });
+  }
+  const sellerCountry = countryCodeOf(seller, 'seller');
+  const buyerCountry = countryCodeOf(buyer, 'buyer');
+  if (sellerCountry !== 'DE' || buyerCountry !== 'DE')
+    throw new BadRequestException({
+      error: 'unsupported_cross_border_tax_case',
+    });
+  assertDate(invoice.due_date, 'due_date');
+  const sellerEmail = snapStr(seller, 'email');
+  if (!sellerEmail) {
+    throw new BadRequestException({ error: 'missing_seller_email' });
+  }
+  const sellerPhone = snapStr(seller, 'phone', 'tel', 'telefon');
+  if (!sellerPhone) {
+    throw new BadRequestException({ error: 'missing_seller_phone' });
+  }
+  const buyerEmail = snapStr(buyer, 'email');
+  if (!EMAIL_RE.test(sellerEmail) || !EMAIL_RE.test(buyerEmail))
+    throw new BadRequestException({ error: 'invalid_invoice_email' });
+  const sellerVatId = snapStr(seller, 'vat_id', 'ust_id', 'ustid', 'tax_id');
+  const sellerTaxNo = snapStr(seller, 'tax_number', 'steuernummer');
+  if (!sellerVatId && !sellerTaxNo) {
+    throw new BadRequestException({ error: 'missing_seller_tax_id' });
+  }
+  const sellerIban = sellerIbanOf(seller);
+  const sellerBic = snapStr(seller, 'bic').replace(/\s/g, '').toUpperCase();
+  const buyerRef = buyerReferenceOf(buyer);
+  if (!buyerRef) {
+    throw new BadRequestException({ error: 'missing_buyer_reference' });
+  }
+  const delivery = (invoice.delivery_date ?? '').replaceAll('-', '');
+  if (!/^\d{8}$/.test(delivery)) {
+    throw new BadRequestException({ error: 'missing_delivery_date' });
+  }
+  const issue = (invoice.issue_date ?? '').replaceAll('-', '');
+  if (!/^\d{8}$/.test(issue)) {
+    throw new BadRequestException({ error: 'missing_issue_date' });
+  }
+  if (invoice.items.length === 0) {
+    throw new BadRequestException({ error: 'empty_items' });
+  }
+  const vatIdOf = (v: string): { id: string; scheme: 'VA' | 'FC' } | null => {
+    const t = v.trim();
+    if (!t) return null;
+    return /^[A-Za-z]{2}[A-Za-z0-9]+$/.test(t)
+      ? { id: t.toUpperCase(), scheme: 'VA' }
+      : { id: t, scheme: 'FC' };
+  };
+  const sellerRegs: string[] = [];
+  for (const cand of [sellerVatId, sellerTaxNo]) {
+    const r = vatIdOf(cand);
+    if (r) {
+      sellerRegs.push(
+        `        <ram:SpecifiedTaxRegistration><ram:ID schemeID="${r.scheme}">${escXml(r.id)}</ram:ID></ram:SpecifiedTaxRegistration>`,
+      );
+    }
+  }
+  const byRate = new Map<number, { net: number; tax: number }>();
+  for (const it of invoice.items) {
+    const rate = Number(it.tax_rate);
+    if (!Number.isFinite(rate)) {
+      throw new BadRequestException({ error: 'bad_tax_rate' });
+    }
+    const agg = byRate.get(rate) ?? { net: 0, tax: 0 };
+    agg.net += it.line_net;
+    agg.tax = roundMinor(taxFromNet(agg.net, rate), 2);
+    byRate.set(rate, agg);
+  }
+  const taxBlocks = [...byRate.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([rate, v]) => {
+      const cat = vatCategoryOf(rate);
+      const reason = '';
+      return `    <ram:ApplicableTradeTax>
+      <ram:CalculatedAmount>${formatPlain(v.tax)}</ram:CalculatedAmount>
+      <ram:TypeCode>VAT</ram:TypeCode>${reason}
+      <ram:BasisAmount>${formatPlain(v.net)}</ram:BasisAmount>
+      <ram:CategoryCode>${cat}</ram:CategoryCode>
+      <ram:RateApplicablePercent>${String(rate)}</ram:RateApplicablePercent>
+    </ram:ApplicableTradeTax>`;
+    })
+    .join('\n');
+  const lines = invoice.items
+    .map((it) => {
+      const rate = Number(it.tax_rate);
+      const cat = vatCategoryOf(rate);
+      const qty = String(it.quantity).trim();
+      if (!qty || !Number.isFinite(Number(qty))) {
+        throw new BadRequestException({ error: 'bad_quantity' });
+      }
+      return `    <ram:IncludedSupplyChainTradeLineItem>
+      <ram:AssociatedDocumentLineDocument><ram:LineID>${it.position}</ram:LineID></ram:AssociatedDocumentLineDocument>
+      <ram:SpecifiedTradeProduct><ram:Name>${escXml(it.description)}</ram:Name></ram:SpecifiedTradeProduct>
+      <ram:SpecifiedLineTradeAgreement><ram:NetPriceProductTradePrice><ram:ChargeAmount>${formatPlain(it.net_price, 4)}</ram:ChargeAmount></ram:NetPriceProductTradePrice></ram:SpecifiedLineTradeAgreement>
+      <ram:SpecifiedLineTradeDelivery><ram:BilledQuantity unitCode="${unitCodeOf(it.unit)}">${escXml(qty)}</ram:BilledQuantity></ram:SpecifiedLineTradeDelivery>
+      <ram:SpecifiedLineTradeSettlement>
+        <ram:ApplicableTradeTax><ram:TypeCode>VAT</ram:TypeCode><ram:CategoryCode>${cat}</ram:CategoryCode><ram:RateApplicablePercent>${String(rate)}</ram:RateApplicablePercent></ram:ApplicableTradeTax>
+        <ram:SpecifiedTradeSettlementLineMonetarySummation><ram:LineTotalAmount>${formatPlain(it.line_net)}</ram:LineTotalAmount></ram:SpecifiedTradeSettlementLineMonetarySummation>
+      </ram:SpecifiedLineTradeSettlement>
+    </ram:IncludedSupplyChainTradeLineItem>`;
+    })
+    .join('\n');
+  const paid = Math.max(0, Math.round(Number(invoice.paid_sum ?? 0)));
+  const gross = Math.round(Number(invoice.gross_total ?? 0));
+  const prepaid =
+    paid > 0
+      ? `\n        <ram:TotalPrepaidAmount>${formatPlain(paid)}</ram:TotalPrepaidAmount>`
+      : '';
+  const dueDate = (invoice.due_date ?? '').replaceAll('-', '');
+  const paymentTerms =
+    /^\d{8}$/.test(dueDate) && !paid
+      ? `\n      <ram:SpecifiedTradePaymentTerms><ram:DueDateDateTime><udt:DateTimeString format="102">${dueDate}</udt:DateTimeString></ram:DueDateDateTime></ram:SpecifiedTradePaymentTerms>`
+      : '';
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<rsm:CrossIndustryInvoice xmlns:rsm="urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100" xmlns:ram="urn:un:unece:uncefact:data:standard:ReusableAggregateBusinessInformationEntity:100" xmlns:udt="urn:un:unece:uncefact:data:standard:UnqualifiedDataType:100">
+  <rsm:ExchangedDocumentContext><ram:BusinessProcessSpecifiedDocumentContextParameter><ram:ID>urn:factur-x.eu:1p0:basic</ram:ID></ram:BusinessProcessSpecifiedDocumentContextParameter><ram:GuidelineSpecifiedDocumentContextParameter><ram:ID>urn:cen.eu:en16931:2017#compliant#urn:xeinkauf.de:kosit:xrechnung_3.0</ram:ID></ram:GuidelineSpecifiedDocumentContextParameter></rsm:ExchangedDocumentContext>
+  <rsm:ExchangedDocument>
+    <ram:ID>${escXml(invoice.number)}</ram:ID>
+    <ram:TypeCode>${invoice.correction_of ? '381' : '380'}</ram:TypeCode>
+    <ram:IssueDateTime><udt:DateTimeString format="102">${issue}</udt:DateTimeString></ram:IssueDateTime>
+  </rsm:ExchangedDocument>
+  <rsm:SupplyChainTradeTransaction>
+${lines}
+    <ram:ApplicableHeaderTradeAgreement>
+      <ram:BuyerReference>${escXml(buyerRef)}</ram:BuyerReference>
+      <ram:SellerTradeParty>
+        <ram:ID>${escXml(sellerVatId || sellerTaxNo)}</ram:ID>
+        <ram:Name>${escXml(sellerName)}</ram:Name>
+        <ram:DefinedTradeContact><ram:PersonName>${escXml(sellerName)}</ram:PersonName><ram:TelephoneUniversalCommunication><ram:CompleteNumber>${escXml(sellerPhone)}</ram:CompleteNumber></ram:TelephoneUniversalCommunication><ram:EmailURIUniversalCommunication><ram:URIID schemeID="EM">${escXml(sellerEmail)}</ram:URIID></ram:EmailURIUniversalCommunication></ram:DefinedTradeContact>
+        <ram:PostalTradeAddress><ram:PostcodeCode>${escXml(sellerZip)}</ram:PostcodeCode><ram:LineOne>${escXml(sellerStreet)}</ram:LineOne><ram:CityName>${escXml(sellerCity)}</ram:CityName><ram:CountryID>${sellerCountry}</ram:CountryID></ram:PostalTradeAddress>
+        <ram:URIUniversalCommunication><ram:URIID schemeID="EM">${escXml(sellerEmail)}</ram:URIID></ram:URIUniversalCommunication>
+${sellerRegs.join('\n')}
+      </ram:SellerTradeParty>
+      <ram:BuyerTradeParty>
+        <ram:Name>${escXml(buyerName)}</ram:Name>
+        <ram:PostalTradeAddress><ram:PostcodeCode>${escXml(buyerZip)}</ram:PostcodeCode><ram:LineOne>${escXml(buyerStreet)}</ram:LineOne><ram:CityName>${escXml(buyerCity)}</ram:CityName><ram:CountryID>${buyerCountry}</ram:CountryID></ram:PostalTradeAddress>
+${buyerEmail ? `        <ram:URIUniversalCommunication><ram:URIID schemeID="EM">${escXml(buyerEmail)}</ram:URIID></ram:URIUniversalCommunication>\n` : ''}      </ram:BuyerTradeParty>
+    </ram:ApplicableHeaderTradeAgreement>
+    <ram:ApplicableHeaderTradeDelivery>
+      <ram:ActualDeliverySupplyChainEvent><ram:OccurrenceDateTime><udt:DateTimeString format="102">${delivery}</udt:DateTimeString></ram:OccurrenceDateTime></ram:ActualDeliverySupplyChainEvent>
+    </ram:ApplicableHeaderTradeDelivery>
+    <ram:ApplicableHeaderTradeSettlement>
+      <ram:InvoiceCurrencyCode>EUR</ram:InvoiceCurrencyCode>
+      <ram:SpecifiedTradeSettlementPaymentMeans>
+        <ram:TypeCode>58</ram:TypeCode>
+        <ram:PayeePartyCreditorFinancialAccount><ram:IBANID>${sellerIban}</ram:IBANID></ram:PayeePartyCreditorFinancialAccount>${sellerBic ? `\n        <ram:PayeeSpecifiedCreditorFinancialInstitution><ram:BICID>${escXml(sellerBic)}</ram:BICID></ram:PayeeSpecifiedCreditorFinancialInstitution>` : ''}
+      </ram:SpecifiedTradeSettlementPaymentMeans>
+${taxBlocks}${paymentTerms}
+      <ram:SpecifiedTradeSettlementHeaderMonetarySummation>
+        <ram:LineTotalAmount>${formatPlain(invoice.net_total)}</ram:LineTotalAmount>
+        <ram:TaxBasisTotalAmount>${formatPlain(invoice.net_total)}</ram:TaxBasisTotalAmount>
+        <ram:TaxTotalAmount currencyID="EUR">${formatPlain(invoice.tax_total)}</ram:TaxTotalAmount>
+        <ram:GrandTotalAmount>${formatPlain(invoice.gross_total)}</ram:GrandTotalAmount>${prepaid}
+        <ram:DuePayableAmount>${formatPlain(Math.max(0, gross - paid))}</ram:DuePayableAmount>
+      </ram:SpecifiedTradeSettlementHeaderMonetarySummation>${
+        invoice.correction_of
+          ? `
+      <ram:InvoiceReferencedDocument><ram:IssuerAssignedID>${escXml(invoice.correction_of.number)}</ram:IssuerAssignedID></ram:InvoiceReferencedDocument>`
+          : ''
+      }
+    </ram:ApplicableHeaderTradeSettlement>
+  </rsm:SupplyChainTradeTransaction>
+</rsm:CrossIndustryInvoice>`;
+}

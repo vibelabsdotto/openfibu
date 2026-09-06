@@ -14,6 +14,7 @@ import { BankAccountsModule } from './bank-accounts/bank-accounts.module';
 import { BilanzModule } from './bilanz/bilanz.module';
 import { BookingsModule } from './bookings/bookings.module';
 import { CategoriesModule } from './categories/categories.module';
+import { ClosingsModule } from './closings/closings.module';
 import { ContactsModule } from './contacts/contacts.module';
 import { DashboardModule } from './dashboard/dashboard.module';
 import { DatabaseModule } from './database/database.module';
@@ -21,6 +22,7 @@ import { DatabaseService } from './database/database.service';
 import { DocumentsModule } from './documents/documents.module';
 import { EuerModule } from './euer/euer.module';
 import { ExportModule } from './export/export.module';
+import { FilingsModule } from './filings/filings.module';
 import { HealthController } from './health/health.controller';
 import { ImportModule } from './import/import.module';
 import { InvoicesModule } from './invoices/invoices.module';
@@ -50,11 +52,13 @@ import { TenantInterceptor } from './common/tenant.interceptor';
     BilanzModule,
     BookingsModule,
     CategoriesModule,
+    ClosingsModule,
     ContactsModule,
     DashboardModule,
     DocumentsModule,
     EuerModule,
     ExportModule,
+    FilingsModule,
     ImportModule,
     InvoicesModule,
     NumberRangesModule,

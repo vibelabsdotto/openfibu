@@ -45,9 +45,14 @@ const NAV = [
   { href: "/masterdata", label: "Stammdaten", icon: <Coins size={18} /> },
   { href: "/import", label: "Import", icon: <Upload size={18} /> },
   { href: "/export", label: "Export", icon: <ScrollText size={18} /> },
+  { href: "/reports", label: "Berichte", icon: <ScrollText size={18} /> },
+  { href: "/periods", label: "Periodensperren", icon: <Clock size={18} /> },
+  { href: "/filings", label: "Abgabeakte", icon: <ScrollText size={18} /> },
+  { href: "/closings", label: "Abschlussvorbereitung", icon: <ScrollText size={18} /> },
 ];
 
 const SETTINGS_NAV = [
+  { href: "/settings/users", label: "Mitglieder", icon: <Users size={18} /> },
   { href: "/settings/tokens", label: "API-Tokens", icon: <KeyRound size={18} /> },
 ];
 
@@ -149,7 +154,7 @@ export function AppSidebar() {
       </SidebarContent>
 
       <SidebarFooter>
-        <p className="px-2 text-xs muted">Single-Workspace · v1</p>
+        <p className="px-2 text-xs muted">Mandantenbezogener Arbeitsbereich</p>
         {overdueInvoices != null && overdueInvoices > 0 && (
           <p className="px-2 text-xs" style={{ color: "var(--danger)" }}>
             {overdueInvoices} überfällige Rechnung{overdueInvoices === 1 ? "" : "en"}

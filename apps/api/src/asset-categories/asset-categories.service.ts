@@ -1,17 +1,10 @@
-import {
-  Inject,
-  Injectable,
-  NotFoundException,
-  OnModuleInit,
-  Optional,
-} from '@nestjs/common';
+import { Injectable, NotFoundException, OnModuleInit } from '@nestjs/common';
 import { asc, eq } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { assetCategories } from '../db/assets_time';
+import { assetCategories, type AssetCategory } from '../db/assets_time';
 import { DatabaseService } from '../database/database.service';
-
 
 export interface AssetCategoryDto {
   id: string;
@@ -22,18 +15,16 @@ export interface AssetCategoryDto {
   notes: string;
 }
 
-export function mapAssetCategory(row: Record<string, unknown>): AssetCategoryDto {
+export function mapAssetCategory(row: AssetCategory): AssetCategoryDto {
   const life = row.usefulLifeYears;
   return {
     id: String(row.id),
-    code: (row.code as string) ?? '',
-    name: (row.name as string) ?? '',
+    code: row.code ?? '',
+    name: row.name ?? '',
     useful_life_years:
-      life === null || life === undefined || life === ''
-        ? null
-        : Number(life),
-    depreciation_method: (row.depreciationMethod as string) ?? 'both',
-    notes: (row.notes as string) ?? '',
+      life === null || life === undefined || life === '' ? null : Number(life),
+    depreciation_method: row.depreciationMethod ?? 'both',
+    notes: row.notes ?? '',
   };
 }
 
@@ -52,8 +43,8 @@ function resolveSeedFile(): string | null {
 export class AssetCategoriesService implements OnModuleInit {
   constructor(private readonly database: DatabaseService) {}
 
-  private get db(): any {
-    return (this.database as any)?.db ?? this.database;
+  private get db(): DatabaseService['db'] {
+    return this.database.db;
   }
 
   async onModuleInit(): Promise<void> {
@@ -75,7 +66,12 @@ export class AssetCategoriesService implements OnModuleInit {
     }
     if (!Array.isArray(entries)) return;
     for (let i = 0; i < entries.length; i++) {
-      const e = (entries[i] ?? {}) as Record<string, unknown>;
+      const e = (entries[i] ?? {}) as {
+        name?: string | null;
+        useful_life_years?: number | null;
+        depreciation_method?: string | null;
+        notes?: string | null;
+      };
       const v = e.useful_life_years;
       await this.db.insert(assetCategories).values({
         id: randomUUID(),
@@ -93,15 +89,15 @@ export class AssetCategoriesService implements OnModuleInit {
       .select()
       .from(assetCategories)
       .orderBy(asc(assetCategories.name));
-    return { categories: (rows as Record<string, unknown>[]).map(mapAssetCategory) };
+    return { categories: rows.map(mapAssetCategory) };
   }
 
   async get(id: string): Promise<AssetCategoryDto> {
-    const rows = (await this.db
+    const rows = await this.db
       .select()
       .from(assetCategories)
       .where(eq(assetCategories.id, id))
-      .limit(1)) as Record<string, unknown>[];
+      .limit(1);
     if (!rows[0]) throw new NotFoundException({ error: 'not_found' });
     return mapAssetCategory(rows[0]);
   }

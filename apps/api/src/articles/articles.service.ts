@@ -39,7 +39,7 @@ interface ArticleRow {
   active: boolean | null;
 }
 
-const str = (v: unknown, fallback = ''): string =>
+const str = (v: string | null | undefined, fallback = ''): string =>
   v === null || v === undefined ? fallback : String(v);
 const num = (v: unknown, fallback = 0): number => {
   const n = Number(v);
@@ -53,7 +53,7 @@ function resolveNetPrice(dto: {
 }): number | undefined {
   if (dto.net_price_eur !== undefined) {
     try {
-      return toMinor(dto.net_price_eur as string | number);
+      return toMinor(dto.net_price_eur);
     } catch {
       throw new BadRequestException({ error: 'bad_request' });
     }
@@ -70,9 +70,7 @@ function resolveNetPrice(dto: {
 
 function mapRow(r: ArticleRow): ArticleShape {
   const minor =
-    typeof r.net_price === 'string'
-      ? Number(r.net_price)
-      : (r.net_price ?? 0);
+    typeof r.net_price === 'string' ? Number(r.net_price) : (r.net_price ?? 0);
   return {
     id: String(r.id),
     name: str(r.name),
@@ -95,14 +93,16 @@ export class ArticlesService {
   constructor(private readonly databaseService: DatabaseService) {}
 
   private get db(): RawDb {
-    return this.databaseService.db as unknown as RawDb;
+    return this.databaseService.db;
   }
 
   async list(query: { active?: string }): Promise<ArticleShape[]> {
     const { active } = query;
     const result =
       active === undefined || active === ''
-        ? await this.db.execute(sql`select * from articles where tenant_id = ${tenantId()} order by name asc`)
+        ? await this.db.execute(
+            sql`select * from articles where tenant_id = ${tenantId()} order by name asc`,
+          )
         : await this.db.execute(
             sql`select * from articles where active = ${active === 'true'} and tenant_id = ${tenantId()} order by name asc`,
           );
@@ -146,7 +146,9 @@ export class ArticlesService {
 
   async remove(id: string): Promise<{ ok: true }> {
     await this.get(id);
-    await this.db.execute(sql`delete from articles where id = ${id} and tenant_id = ${tenantId()}`);
+    await this.db.execute(
+      sql`delete from articles where id = ${id} and tenant_id = ${tenantId()}`,
+    );
     return { ok: true };
   }
 }

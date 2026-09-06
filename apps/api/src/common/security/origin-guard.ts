@@ -42,7 +42,10 @@ export class OriginGuardMiddleware implements NestMiddleware {
       next();
       return;
     }
-    if (req.headers.authorization?.startsWith('Bearer ')) {
+    if (
+      !req.headers.cookie &&
+      /^Bearer va_[0-9a-f]{48}$/.test(req.headers.authorization ?? '')
+    ) {
       next();
       return;
     }
@@ -75,7 +78,10 @@ export class OriginGuardMiddleware implements NestMiddleware {
 /** Erster Wert eines (ggf. wiederholten) Headers. */
 function firstHeader(req: Request, name: string): string | undefined {
   const value = req.headers[name];
-  if (Array.isArray(value)) return value[0];
+  if (Array.isArray(value)) {
+    if (value.length !== 1) throw new UnauthorizedException('unauthorized');
+    return value[0];
+  }
   return value;
 }
 

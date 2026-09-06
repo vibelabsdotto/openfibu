@@ -7,7 +7,12 @@ import type { TenantRole } from '../common/tenant';
  * Verwaltungsrechte (Benutzer, fremde Token, Periodensperren);
  * Fachdaten-CRUD steht jedem aktiven Mitglied zu.
  */
+export type TokenScope = 'read' | 'write' | 'admin';
+
 export interface AuthContext {
+  userId?: string;
+  tokenId?: string;
+  scopes?: TokenScope[];
   email: string;
   via: 'session' | 'token';
   tenantId: string;

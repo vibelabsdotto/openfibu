@@ -27,6 +27,15 @@ export class SkrController {
     return this.skr.create(dto);
   }
 
+  @Get(':id/history')
+  history(
+    @Param('id') id: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.skr.history(id, { page, limit });
+  }
+
   @Get(':id')
   get(@Param('id') id: string) {
     return this.skr.get(id);

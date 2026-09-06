@@ -1,5 +1,6 @@
 import {
   boolean,
+  check,
   index,
   pgTable,
   text,
@@ -7,6 +8,7 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
+import { sql } from 'drizzle-orm';
 
 // ---------------------------------------------------------------------------
 // Better Auth core tables (CONTRACT §2) — Better Auth 1.7.x default schema,
@@ -19,18 +21,31 @@ import {
 // (issuer, account_id) index.
 // ---------------------------------------------------------------------------
 
-export const user = pgTable('user', {
-  id: text('id').primaryKey(),
-  name: text('name').notNull(),
-  email: text('email').notNull().unique(),
-  emailVerified: boolean('email_verified').notNull().default(false),
-  image: text('image'),
-  tenantId: uuid('tenant_id').notNull(),
-  role: text('role').notNull().default('member'),
-  disabled: boolean('disabled').notNull().default(false),
-  createdAt: timestamp('created_at').notNull(),
-  updatedAt: timestamp('updated_at').notNull(),
-});
+export const user = pgTable(
+  'user',
+  {
+    id: text('id').primaryKey(),
+    name: text('name').notNull(),
+    email: text('email').notNull().unique(),
+    emailVerified: boolean('email_verified').notNull().default(false),
+    image: text('image'),
+    tenantId: uuid('tenant_id').notNull(),
+    role: text('role').notNull().default('member'),
+    disabled: boolean('disabled').notNull().default(false),
+    credentialsInvalidBefore: timestamp('credentials_invalid_before', {
+      withTimezone: true,
+    })
+      .notNull()
+      .default(sql`'1970-01-01 00:00:00+00'::timestamptz`),
+    createdAt: timestamp('created_at').notNull(),
+    updatedAt: timestamp('updated_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('user_tenant_id_unique').on(table.tenantId, table.id),
+    uniqueIndex('user_email_lower_unique').on(sql`lower(${table.email})`),
+    check('user_role_valid', sql`${table.role} in ('member', 'owner')`),
+  ],
+);
 
 export const session = pgTable(
   'session',

@@ -1,6 +1,46 @@
-# VibeAccounting — Kontrakt v1
+# VibeAccounting — Kontrakt v1 mit Audit-Korrekturen
 
 Verbindlich für `apps/api`, `apps/web`, `apps/cli`. Abweichungen nur nach Absprache (dann dieses Dokument aktualisieren).
+
+## Vorrangige Audit-Korrekturen
+
+### Aktueller Lieferumfang: interne Version
+
+Der Auftraggeber hat den Umfang auf die kleinstmögliche funktionierende interne Version für sein Unternehmen begrenzt. Vorhandene Rechnungs-, Zahlungs-, Beleg-, Buchungs-, Anlagen-, Berichts- und Fachbackup-Abläufe werden integriert und Ende-zu-Ende geprüft. Begonnene Ergänzungen werden nur im dafür notwendigen Umfang fertiggestellt. Korrekte Beträge, Belegintegrität, nachvollziehbare Korrekturen und Zugriffsschutz bleiben verbindlich.
+
+Nicht Teil dieser Fertigstellung sind neue MFA-/Datenschutz-Verwaltungssysteme, zusätzliche Steuer-Sonderfälle, eine eigene ELSTER-Übermittlung, vollständige HGB-/E-Bilanz-/Offenlegungserstellung oder eine DATEV-Anbindung. Nicht unterstützte Funktionen bleiben klar gekennzeichnet oder gesperrt. Vorhandene Abschlussvorbereitung ist kein gesetzlicher Jahresabschluss. Externe Pflichten und fachliche Freigaben werden dadurch weder aufgehoben noch als erfüllt erklärt.
+
+### Verbindliche fachliche Korrekturen
+
+Die vom Auftraggeber zur Umsetzung beauftragten Reports `audit-vibeaccounting-2026-09-04.md` und `report-rechtlicher-soll-pruefkatalog-2026-09-04.md` korrigieren die folgenden historischen v1-Regeln. Dieser Abschnitt hat Vorrang vor widersprechenden Passagen weiter unten. Er beschreibt Sollverhalten, keinen Nachweis der vollständigen Implementierung.
+
+- Authentisierung gewährt keinen globalen Datenzugriff. Registrierung ist geschlossen; Benutzer und Tokens sind an Mandant, Eigentümer, Rolle, Scopes und Laufzeit gebunden. Fachliche Exporte enthalten keine Authentifizierungsgeheimnisse.
+- Eine UG führt doppelte Buchführung. Jede festgeschriebene Buchung hat verschiedene, vorhandene Konten und ausgeglichene Soll-/Habenseiten. Festschreibung, Storno, Periodensperren und Historie sind verbindlich. Steuerlich relevante Originale werden nicht regulär hart gelöscht.
+- Der bisherige §8-Wartekontoablauf ist fachlich falsch und wird ersetzt. Bei Rechnungsstellung entsteht die Bruttoforderung gegen Nettoerlös und getrennte Umsatzsteuer je Steuergruppe, unabhängig vom Zahlungsstatus. Jede Zahlung bucht Bank gegen Forderung mit ihrem tatsächlichen Zahlungsdatum. Überzahlungen sind Verbindlichkeiten, keine zusätzlichen Erlöse. Bei Istversteuerung ist nicht fällige von fälliger Umsatzsteuer zu unterscheiden und bei Zahlung proportional umzubuchen. Die handelsrechtliche Erlösrealisierung wird dadurch nicht verschoben. UStVA und EÜR dürfen Erlöse oder Steuern nicht doppelt zählen.
+- Rechnung, Steuerzeilen, Zahlung, Nummernvergabe und zugehörige Audit-Ereignisse werden auf demselben Datenbankclient atomar gespeichert. Keine Erfolgsmeldung bei fehlgeschlagenem Posting. Teilzahlungen, Steuergruppen und Stornos bleiben auf den Ursprung zurückführbar.
+- Rechnungsnummern werden erst bei Finalisierung vergeben. Rechnung, Angebot und Beleg haben getrennte Kreise. Pflichtangaben werden serverseitig geprüft. Finalisierte PDF/XML-Originale werden unveränderbar gehasht gespeichert und unverändert versandt.
+- Dashboard und EÜR sind kein HGB-Abschluss. SuSa, Bilanz und GuV beruhen auf denselben tatsächlichen Journalzeilen. Berichte dürfen fehlende Buchungen nicht durch erfundene Ausgleichsposten kaschieren.
+- Der alte SQL-INSERT-Dump unter `/v1/export/db` bleibt deaktiviert. Fachbackup und Z3-Export benötigen vollständige Beziehungen, Historie, Originalbytes, Manifest und Prüfsummen; Wiederherstellbarkeit ist separat praktisch nachzuweisen.
+- Release-Gates müssen API, Web und CLI wirklich ausführen. Übersprungene Skripte, gemockte Datenbankabfragen und reine Syntaxprüfungen zählen nicht als PostgreSQL-, HTTP- oder Browser-End-to-End-Nachweis.
+- Betriebliche, vertragliche und fachliche Freigaben werden nur mit tatsächlicher Evidenz abgeschlossen. Nicht implementierte oder extern nicht verifizierte Anforderungen bleiben ausdrücklich offen.
+
+### Abgabeakte für externe Steuerübermittlung
+
+Die tatsächliche Steuerübermittlung ist laut ausdrücklicher Nutzerentscheidung nicht Teil dieses Auftrags. Die externe DATEV-Abnahme bleibt offen. Lokale Aufzeichnungen, korrekte Steuerberechnung und Abschlussvorbereitung bleiben technische Anforderungen; ein gespeichertes Dokument beweist keine behördliche Annahme.
+
+`/v1/filings` ergänzt den reinen Bericht um eine unveränderbare Abgabeakte. Das ist keine ELSTER-Übermittlung und erzeugt keine behördliche Annahme.
+
+- `GET /v1/filings` und `GET /v1/filings/:id` liefern ausschließlich Akten des authentisierten Mandanten, mit stabilem Snapshot, Hash, Ursprungsbuchungs-IDs, Version und Ereignissen. Listen sind paginiert.
+- `POST /v1/filings` nimmt `{kind:'ustva', period:'YYYY-MM'|'YYYY-Q1'|'YYYY', method:'soll'|'ist', reason:string, replaces_id?:UUID}` entgegen. Die API erzeugt den Snapshot selbst aus dem aktuellen Journal, nicht aus vom Client behaupteten Summen. Methoden-/Periodenunterstützung richtet sich nach dem tatsächlichen UStVA-Berechner. Eine Folgeversion muss ihre unmittelbare Vorgängerversion derselben Meldeakte referenzieren. Keine still überschriebenen Versionen.
+- `POST /v1/filings/:id/events` nimmt `{type:'submitted'|'accepted'|'rejected', document_id:UUID, reference:string, note:string}` entgegen. Ein Ereignis referenziert ein tatsächlich archiviertes Original desselben Mandanten. `submitted` benötigt eine noch aktuelle Abgabeversion und eine archivierte Abgabedatei. `accepted`/`rejected` benötigen einen vorangegangenen Versand und ein gespeichertes Rückmeldeoriginal. Keine frei gesetzten Erfolgsflags, kein mehrfacher terminaler Zustand. Erneute Meldungen sind neue Versionen.
+- Erstellung und Ereignisse sind Eigentümeraktionen mit transaktionaler Historie. Snapshot und Ereignisse sind auf Datenbankebene gegen Änderung/Löschung geschützt; Verbindungen sind mandantengebundene Fremdschlüssel. API-Token benötigen zusätzlich den passenden Schreib-/Adminscope. Exporte und Fachbackup müssen diese Akten und Dokumentverbindungen vollständig berücksichtigen.
+- Ein hinterlegtes Annahmeprotokoll dokumentiert die Erklärung des zuständigen Benutzers. Echtheit und tatsächliche externe Annahme werden nicht aus Dateiname oder API-Erfolg abgeleitet. Die verantwortliche Person und das externe Übergabeverfahren bleiben nachweispflichtig.
+
+### Noch erforderliche fachliche Abläufe
+
+- Der Jahresabschluss benötigt einen versionierten, unveränderlichen Stand mit zugrunde liegenden Journalzeilen, Kontenzuordnung, Anlagenspiegel, Abstimmungen, Abschlussentscheidungen und archivierten Belegen. Eine fachliche Freigabe darf nur eine zuständige Person erteilen; offene Differenzen und fehlende Pflichtunterlagen sperren die Freigabe. Kein automatischer Statuswechsel von einer Vorschau zum fertigen HGB-/Steuerabschluss. Die Software darf die tatsächlichen Gründungs-, Finanzamts- oder Gesellschafterunterlagen nicht erfinden.
+- Bei bereits bezahlten Rechnungen sind Korrekturrechnung, Rückzahlungsverpflichtung und tatsächliche Rückzahlung getrennte Vorgänge. Der Eingang einer Zahlung darf durch Storno nicht nachträglich gelöscht oder als zurückgezahlt dargestellt werden. Eine Rückzahlung braucht ihren tatsächlichen Tag, Betrag, Bank-/Kassenkonto und Nachweis, unveränderliche Ursprungsverknüpfung sowie Schutz gegen Wiederholung und Überschreitung. Der Zeitpunkt der Umsatzsteuerkorrektur folgt dem belegten Korrekturgrund, nicht pauschal dem Rechnungsstorno.
+- Anlagenabgänge benötigen einen tatsächlichen Abgangstag, Abgangsgrund, Nachweis und nachvollziehbare Restbuchwertausbuchung. Ein bloßes Abgangsjahr ist kein Buchungsauftrag. Verkaufsentgelt und Steuer dürfen bei einer bereits gebuchten Verkaufsrechnung nicht doppelt gebucht werden. Nicht unterstützte Sonderfälle werden begründet gesperrt.
 
 Stack (Next.js + NestJS + **Postgres** + Better Auth + Agent-CLI).
 **Diffs zum Original:** kein Einzelbenutzer-Modus ohne Login (immer Auth, internet-facing) — dafür Better Auth statt scrypt/sessions; **keine SQL-Konsole** (Sicherheitsrisiko, entfällt ersatzlos); **kein lokales Backup nach /backup** (Postgres-Dumps via Coolify statt 7-Zip) — dafür DB-Export als SQL-INSERT-Dump; Rebrand auf VibeAccounting.

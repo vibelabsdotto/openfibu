@@ -2,17 +2,19 @@ import {
   CanActivate,
   ExecutionContext,
   Injectable,
+  ForbiddenException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
+import { PATH_METADATA } from '@nestjs/common/constants';
+import { assertTenantContext } from '../common/tenant';
 import { IS_PUBLIC_KEY } from './auth.decorator';
 import { AuthService } from './auth.service';
 import type { AuthenticatedRequest } from './auth.types';
 import {
-  AuthRateLimitError,
   AuthRateLimiter,
+  authRateLimitIpKey,
   authRateLimitKey,
-  type AuthAttempt,
 } from '../common/security/auth-rate-limit';
 
 /**
@@ -41,21 +43,43 @@ export class AuthGuard implements CanActivate {
 
     const request = context.switchToHttp().getRequest<AuthenticatedRequest>();
 
-    // P2-01: Limiter VOR dem DB-Lookup — Key = IP + SHA-256 des Tokens.
+    // P2-01: Limiter VOR dem DB-Lookup — Identitäts-Key (SHA-256 des
+    // präsentierten Tokens) plus IP-Flutzähler (fängt Random-Token-Flut).
+    const bearer = String(request.headers?.['authorization'] ?? '').replace(
+      /^Bearer\s+/i,
+      '',
+    );
     const key = authRateLimitKey(request, {
-      bearer: String(request.headers?.['authorization'] ?? '').replace(/^Bearer\s+/i, ''),
+      bearer,
       cookieHeader: String(request.headers?.['cookie'] ?? ''),
     });
-    if (!this.limiter.check(key)) {
-      throw new AuthRateLimitError();
-    }
-
+    const floodKey = authRateLimitIpKey(request);
+    const complete = this.limiter.reserve(key, floodKey);
     const auth = await this.auth.authenticate(request);
-    if (!auth) {
-      this.limiter.recordFailure(key);
-      throw new UnauthorizedException('unauthorized');
+    complete(Boolean(auth));
+    if (!auth) throw new UnauthorizedException('unauthorized');
+    assertTenantContext(auth);
+    const route = Reflect.getMetadata(PATH_METADATA, context.getClass()) as
+      string | undefined;
+    const ownerOnly = ['v1/users', 'v1/periods', 'v1/export'].includes(
+      route ?? '',
+    );
+    if (ownerOnly && auth.role !== 'owner')
+      throw new ForbiddenException({ error: 'owner_only' });
+    if (auth.via === 'token') {
+      const scope = ['GET', 'HEAD', 'OPTIONS'].includes(request.method ?? 'GET')
+        ? 'read'
+        : 'write';
+      if (
+        !auth.scopes?.includes(scope) ||
+        (ownerOnly && !auth.scopes.includes('admin'))
+      ) {
+        throw new ForbiddenException({ error: 'insufficient_scope' });
+      }
+      if (route === 'v1/tokens' && request.method === 'POST') {
+        throw new ForbiddenException({ error: 'session_required' });
+      }
     }
-    this.limiter.recordSuccess(key);
     request.auth = auth;
     return true;
   }

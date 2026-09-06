@@ -1,16 +1,27 @@
 import {
   ConflictException,
+  ForbiddenException,
   Injectable,
+  Inject,
+  Optional,
   NotFoundException,
 } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
-import { readFile, unlink } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { DatabaseService } from '../database/database.service';
-import { tenantId } from '../common/tenant';
+import { currentTenant, tenantId } from '../common/tenant';
+import { writeAudit } from '../common/audit';
 import type { CreateDocumentDto, UpdateDocumentDto } from './dto';
-import { assertQuota, NullAvScanner, type AvScanner } from './upload-rules';
+import { ConfiguredAvScanner, scanOriginal } from './av-scanner';
+import { analyzeUpload } from './invoice-format';
+import { extractPdfInvoiceXml, validateInvoiceXml } from './invoice-validation';
+import {
+  assertQuota,
+  AV_SCANNER,
+  sha256Hex,
+  type AvScanner,
+} from './upload-rules';
 
 /** Minimal structural view on DatabaseService.db (raw SQL via drizzle `sql`). */
 interface ExecResult {
@@ -111,14 +122,12 @@ function formatReceiptNumber(
  */
 @Injectable()
 export class DocumentsService {
-  constructor(private readonly databaseService: DatabaseService) {}
-
-  /**
-   * AV-Scanner (P1-16): Default `NullAvScanner` (meldet sauber, kein
-   * echter Scanner angebunden). Echter Scanner (clamav) via Provider
-   * `AV_SCANNER` registrieren und hier injizieren.
-   */
-  private readonly scanner: AvScanner = new NullAvScanner();
+  constructor(
+    private readonly databaseService: DatabaseService,
+    @Optional()
+    @Inject(AV_SCANNER)
+    private readonly scanner: AvScanner = new ConfiguredAvScanner(),
+  ) {}
 
   private get db(): RawDb {
     return this.databaseService.db;
@@ -141,10 +150,24 @@ export class DocumentsService {
   }
 
   /** Dateipfad fuer den authed Download (`GET :id/file`). */
-  async filePath(id: string): Promise<{ path: string; filename: string }> {
+  async filePath(
+    id: string,
+  ): Promise<{ path: string; filename: string; bytes: Buffer }> {
     const doc = await this.get(id);
     if (doc.path === '') throw new NotFoundException({ error: 'not_found' });
-    return { path: doc.path, filename: doc.filename || doc.number };
+    if (doc.quarantined)
+      throw new ConflictException({ error: 'document_quarantined' });
+    const bytes = await readFile(doc.path).catch(() => {
+      throw new ConflictException({ error: 'document_original_missing' });
+    });
+    if (
+      !doc.content_sha256 ||
+      sha256Hex(bytes) !== doc.content_sha256 ||
+      bytes.length !== doc.bytes
+    ) {
+      throw new ConflictException({ error: 'document_integrity_failed' });
+    }
+    return { path: doc.path, filename: doc.filename || doc.number, bytes };
   }
 
   async create(
@@ -156,114 +179,204 @@ export class DocumentsService {
       content_sha256?: string | null;
     },
   ): Promise<DocumentShape> {
-    const incomingBytes = file?.bytes ?? 0;
-    // P1-16: Tenant-Quota VOR allem anderen (SUM(bytes), 413 bei
-    // Erschöpfung) — abgelehnte Uploads dürfen keinen Nummernkreis
-    // verbrauchen (P1-07).
-    if (file && incomingBytes > 0) {
-      const used = await this.db.execute(
-        sql`select coalesce(sum(bytes), 0) as total from documents where tenant_id = ${tenantId()}`,
+    // Actual bytes are authoritative, never caller-supplied byte counts/hashes.
+    const bytes = file ? await readFile(file.path) : null;
+    const incomingBytes = bytes?.length ?? 0;
+    const hash = bytes ? sha256Hex(bytes) : null;
+    const inspection =
+      file && bytes ? await this.inspectFile(file, bytes) : null;
+    const quarantined = inspection
+      ? inspection.extracted.scan.status !== 'clean'
+      : false;
+    void meta; // Client/caller claims are never validator or hash evidence.
+    return this.databaseService.transaction(async (tx) => {
+      // Serialize quota and manual/automatic receipt identity per tenant.
+      await tx.execute(
+        sql`select id from tenants where id = ${tenantId()} for update`,
       );
-      const total = Number(
-        (used.rows as Array<{ total: unknown }>)[0]?.total ?? 0,
+      if (file) {
+        const used = await tx.execute(
+          sql`select coalesce(sum(bytes), 0) as total from documents where tenant_id = ${tenantId()}`,
+        );
+        assertQuota(
+          Number((used.rows as Array<{ total: unknown }>)[0]?.total ?? 0),
+          incomingBytes,
+        );
+      }
+      const number =
+        dto.number ??
+        (await this.allocateReceiptNumber(tx, Number(dto.date.slice(0, 4))));
+      const duplicate = await tx.execute(
+        sql`select id from documents where tenant_id = ${tenantId()} and number = ${number}`,
       );
-      assertQuota(total, incomingBytes);
-    }
-    const number = dto.number ?? (await this.allocateReceiptNumber());
-    const id = randomUUID();
-    // P1-16: AV-Hook — nur wenn die Datei (noch) auf der Platte liegt.
-    let quarantined = false;
-    if (file?.path && existsSync(file.path)) {
-      const buffer = await readFile(file.path);
-      quarantined = !(await this.scanner.cleanScan({
-        filename: file.filename,
-        bytes: buffer,
-      }));
-    }
-    const extractedJson =
-      meta?.extracted_json === undefined || meta?.extracted_json === null
-        ? null
-        : JSON.stringify(meta.extracted_json);
-    await this.db.execute(
-      sql`insert into documents (id, tenant_id, number, date, filename, path, info,
-          bytes, quarantined, original_format, extracted_json, content_sha256)
+      if (duplicate.rows.length)
+        throw new ConflictException({ error: 'document_number_conflict' });
+      const id = randomUUID();
+      const extractedJson = inspection
+        ? JSON.stringify(inspection.extracted)
+        : null;
+      const inserted =
+        await tx.execute(sql`insert into documents (id, tenant_id, number, date, filename, path, info,
+        bytes, quarantined, original_format, extracted_json, content_sha256)
         values (${id}, ${tenantId()}, ${number}, ${dto.date}, ${file?.filename ?? ''},
           ${file?.path ?? ''}, ${dto.info ?? ''}, ${incomingBytes}, ${quarantined},
-          ${meta?.original_format ?? null}, ${extractedJson}::jsonb, ${meta?.content_sha256 ?? null})`,
+          ${inspection?.format ?? null}, ${extractedJson}::jsonb, ${hash}) returning *`);
+      const created = mapRow(inserted.rows[0] as DocumentRow);
+      await writeAudit(tx, {
+        actor: currentTenant().email,
+        action: 'create',
+        entity: 'document',
+        entityId: id,
+        after: created,
+      });
+      return created;
+    });
+  }
+
+  private async inspectFile(
+    file: { path: string; filename: string },
+    bytes: Buffer,
+  ) {
+    const hints = await analyzeUpload(file);
+    if (hints.sha256 !== sha256Hex(bytes))
+      throw new ConflictException({ error: 'document_integrity_failed' });
+    const scan = await scanOriginal(this.scanner, {
+      filename: file.filename,
+      bytes,
+    });
+    let validation: unknown = hints.validation;
+    let embedded: Awaited<ReturnType<typeof extractPdfInvoiceXml>> = {};
+    let format = hints.original_format;
+    // External PDF/XML parsers only see the bytes after a clean AV response.
+    if (scan.status === 'clean') {
+      if (hints.sniffed === 'xml') validation = await validateInvoiceXml(bytes);
+      if (hints.sniffed === 'pdf') {
+        embedded = await extractPdfInvoiceXml(file.path, bytes);
+        if (embedded.embedded_xml) {
+          format = 'pdf-with-invoice-xml';
+          validation = await validateInvoiceXml(
+            Buffer.from(embedded.embedded_xml.base64, 'base64'),
+          );
+        }
+      }
+    }
+    return {
+      format,
+      extracted: {
+        fields: hints.extracted,
+        validation,
+        scan,
+        xml_error: hints.xml_error,
+        ...embedded,
+      },
+    };
+  }
+
+  /** Owner-only retry. No manual clean flag or force-release exists. */
+  async scan(id: string): Promise<DocumentShape> {
+    if (currentTenant().role !== 'owner')
+      throw new ForbiddenException({ error: 'owner_only' });
+    const original = await this.get(id);
+    if (!original.path) throw new NotFoundException({ error: 'not_found' });
+    const bytes = await readFile(original.path).catch(() => {
+      throw new ConflictException({ error: 'document_original_missing' });
+    });
+    if (
+      !original.content_sha256 ||
+      sha256Hex(bytes) !== original.content_sha256 ||
+      bytes.length !== original.bytes
+    )
+      throw new ConflictException({ error: 'document_integrity_failed' });
+    const inspection = await this.inspectFile(
+      { path: original.path, filename: original.filename },
+      bytes,
     );
-    return this.get(id);
+    return this.databaseService.transaction(async (tx) => {
+      const locked = await tx.execute(
+        sql`select * from documents where id = ${id} and tenant_id = ${tenantId()} for update`,
+      );
+      if (!locked.rows[0]) throw new NotFoundException({ error: 'not_found' });
+      const current = mapRow(locked.rows[0] as DocumentRow);
+      if (
+        current.path !== original.path ||
+        current.content_sha256 !== original.content_sha256 ||
+        sha256Hex(await readFile(current.path)) !== original.content_sha256
+      )
+        throw new ConflictException({ error: 'document_integrity_failed' });
+      const result =
+        await tx.execute(sql`update documents set quarantined = ${inspection.extracted.scan.status !== 'clean'}, original_format = ${inspection.format},
+        extracted_json = ${JSON.stringify(inspection.extracted)}::jsonb, updated_at = now() where id = ${id} and tenant_id = ${tenantId()} returning *`);
+      await writeAudit(tx, {
+        actor: currentTenant().email,
+        action: 'scan',
+        entity: 'document',
+        entityId: id,
+        before: {
+          quarantined: current.quarantined,
+          extracted: current.extracted,
+        },
+        after: {
+          quarantined: inspection.extracted.scan.status !== 'clean',
+          ...inspection.extracted,
+        },
+      });
+      return mapRow(result.rows[0] as DocumentRow);
+    });
   }
 
   async update(id: string, dto: UpdateDocumentDto): Promise<DocumentShape> {
-    const current = await this.get(id);
-    await this.db.execute(
-      sql`update documents set number = ${dto.number ?? current.number},
-        date = ${dto.date ?? current.date},
-        info = ${dto.info ?? current.info},
-        updated_at = now() where id = ${id} and tenant_id = ${tenantId()}`,
-    );
-    return this.get(id);
+    return this.databaseService.transaction(async (tx) => {
+      const found = await tx.execute(
+        sql`select * from documents where id = ${id} and tenant_id = ${tenantId()} for update`,
+      );
+      if (!found.rows[0]) throw new NotFoundException({ error: 'not_found' });
+      const current = mapRow(found.rows[0] as DocumentRow);
+      if (
+        (dto.number !== undefined && dto.number !== current.number) ||
+        (dto.date !== undefined && dto.date !== current.date)
+      ) {
+        throw new ConflictException({ error: 'document_locked' });
+      }
+      const result =
+        await tx.execute(sql`update documents set info = ${dto.info ?? current.info}, updated_at = now()
+        where id = ${id} and tenant_id = ${tenantId()} returning *`);
+      const updated = mapRow(result.rows[0] as DocumentRow);
+      await writeAudit(tx, {
+        actor: currentTenant().email,
+        action: 'update',
+        entity: 'document',
+        entityId: id,
+        before: current,
+        after: updated,
+      });
+      return updated;
+    });
   }
 
   async remove(id: string): Promise<{ ok: true }> {
-    const current = await this.get(id);
-    // P1-05: Löschsperre — mit finalisierter Rechnung verknüpfte Belege
-    // (posted/locked Buchung mit Rechnungsnummer) sind unveränderbar.
-    const links = await this.db.execute(
-      sql`select b.document_number as invoice_number
-        from booking_documents bd
-        join bookings b on b.id = bd.booking_id and b.tenant_id = ${tenantId()}
-        where bd.document_id = ${id} and bd.tenant_id = ${tenantId()}
-          and b.status in ('posted', 'locked')
-          and b.document_number <> ''
-        limit 1`,
-    );
-    const locked = str(
-      (links.rows as Array<{ invoice_number: unknown }>)[0]?.invoice_number,
-    );
-    if (locked !== '') {
-      throw new ConflictException({ error: 'document_locked' });
-    }
-    await this.db.execute(
-      sql`delete from booking_documents where document_id = ${id} and tenant_id = ${tenantId()}`,
-    );
-    if (current.path !== '') {
-      await unlink(current.path).catch(() => undefined);
-    }
-    await this.db.execute(
-      sql`delete from documents where id = ${id} and tenant_id = ${tenantId()}`,
-    );
-    return { ok: true };
+    await this.get(id);
+    // No retention disposition/legal-hold workflow exists. Fail closed for
+    // all recorded documents, including unlinked originals, not just invoices.
+    throw new ConflictException({ error: 'document_locked' });
   }
 
-  /**
-   * Atomare Nummernvergabe aus dem Kreis `receipt`
-   * (Transaktion + `SELECT ... FOR UPDATE`).
-   */
-  private async allocateReceiptNumber(): Promise<string> {
-    await this.db.execute(sql`begin`);
-    try {
-      const locked = await this.db.execute(
-        sql`select * from number_ranges where kind = 'receipt' and tenant_id = ${tenantId()} order by year desc nulls last limit 1 for update`,
-      );
-      const current = (locked.rows as Record<string, unknown>[])[0];
-      if (!current) throw new NotFoundException({ error: 'not_found' });
-      const seq = Number(current.current ?? 0) + 1;
-      await this.db.execute(
-        sql`update number_ranges set current = ${seq} where id = ${String(current.id)} and tenant_id = ${tenantId()}`,
-      );
-      await this.db.execute(sql`commit`);
-      const year =
-        current.year === null || current.year === undefined
-          ? null
-          : Number(current.year);
-      return formatReceiptNumber(
-        { prefix: str(current.prefix), letter: str(current.letter), year },
-        seq,
-      );
-    } catch (error) {
-      await this.db.execute(sql`rollback`).catch(() => undefined);
-      throw error;
-    }
+  private async allocateReceiptNumber(
+    tx: RawDb,
+    documentYear: number,
+  ): Promise<string> {
+    const locked = await tx.execute(
+      sql`select * from number_ranges where kind = 'receipt' and tenant_id = ${tenantId()} and (year = ${documentYear} or year is null) order by year desc nulls last limit 1 for update`,
+    );
+    const current = (locked.rows as Record<string, unknown>[])[0];
+    if (!current) throw new NotFoundException({ error: 'not_found' });
+    const seq = Number(current.current ?? 0) + 1;
+    await tx.execute(
+      sql`update number_ranges set current = ${seq} where id = ${String(current.id)} and tenant_id = ${tenantId()}`,
+    );
+    const year = current.year == null ? documentYear : Number(current.year);
+    return formatReceiptNumber(
+      { prefix: str(current.prefix), letter: str(current.letter), year },
+      seq,
+    );
   }
 }

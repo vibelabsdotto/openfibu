@@ -1,7 +1,4 @@
-import {
-  buildInsertStatement,
-  topoSortTables,
-} from './export-backup';
+import { buildInsertStatement, topoSortTables } from './export-backup';
 
 describe('topoSortTables (P0-09)', () => {
   it('orders parents before children over the FK graph', () => {
@@ -48,15 +45,13 @@ describe('topoSortTables (P0-09)', () => {
     expect(new Set(order).size).toBe(10);
   });
 
-  it('breaks FK cycles deterministically (alphabetical fallback)', () => {
+  it('rejects inter-table cycles rather than claiming a valid restore order', () => {
     const deps = new Map<string, string[]>([
       ['a', ['b']],
       ['b', ['a']],
       ['c', []],
     ]);
-    const order = topoSortTables(['b', 'a', 'c'], deps);
-    expect(order).toHaveLength(3);
-    expect(new Set(order)).toEqual(new Set(['a', 'b', 'c']));
+    expect(() => topoSortTables(['b', 'a', 'c'], deps)).toThrow(/cycl/i);
   });
 });
 
@@ -66,7 +61,7 @@ describe('buildInsertStatement (P0-09)', () => {
       { id: 'd1', number: '26R001', path: '/data/uploads/x.pdf' },
     ]);
     expect(out).toBe(
-      "INSERT INTO documents (id, number, path) VALUES ('d1', '26R001', '/data/uploads/x.pdf');",
+      `INSERT INTO "documents" ("id", "number", "path") VALUES ('d1', '26R001', '/data/uploads/x.pdf');`,
     );
   });
 
@@ -75,19 +70,13 @@ describe('buildInsertStatement (P0-09)', () => {
       { notes: "O'Brien's", tax_date: undefined, amount: 4711 },
     ]);
     expect(out).toBe(
-      "INSERT INTO bookings (notes, tax_date, amount) VALUES ('O''Brien''s', NULL, 4711);",
+      `INSERT INTO "bookings" ("notes", "tax_date", "amount") VALUES ('O''Brien''s', NULL, 4711);`,
     );
   });
 
   it('renders multi-row inserts in row order', () => {
-    const out = buildInsertStatement('t', [
-      { a: 1 },
-      { a: 2 },
-      { a: 3 },
-    ]);
-    expect(out).toBe(
-      "INSERT INTO t (a) VALUES (1);\nINSERT INTO t (a) VALUES (2);\nINSERT INTO t (a) VALUES (3);",
-    );
+    const out = buildInsertStatement('t', [{ a: 1 }, { a: 2 }, { a: 3 }]);
+    expect(out).toBe('INSERT INTO "t" ("a") VALUES (1),\n(2),\n(3);');
   });
 
   it('returns empty string for zero rows', () => {
