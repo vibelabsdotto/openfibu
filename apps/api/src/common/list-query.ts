@@ -40,7 +40,7 @@ export type FilterOp =
 
 export interface FilterSpec {
   field: string;
-  op: FilterOp | string;
+  op: string;
   value?: unknown;
 }
 
@@ -142,6 +142,13 @@ export function buildFilterConditions<TColumn = any>(
     const value = spec.value ?? '';
     switch (spec.op) {
       case 'contains':
+        if (
+          typeof value !== 'string' &&
+          typeof value !== 'number' &&
+          typeof value !== 'boolean'
+        ) {
+          throw new BadRequestException('bad_request');
+        }
         conditions.push(ilike(col as never, `%${String(value)}%`));
         break;
       case 'is':
