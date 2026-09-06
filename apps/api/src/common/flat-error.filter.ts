@@ -4,11 +4,10 @@ import {
   Catch,
   ExceptionFilter,
   HttpException,
-  HttpStatus,
   Logger,
 } from '@nestjs/common';
 import { Request, Response } from 'express';
-import { redactMessage, redactStackTrace, redactText } from './log-redaction';
+import { redactMessage, redactStackTrace } from './log-redaction';
 
 /**
  * Maps every error to the flat contract shape `{ error: string }`
@@ -32,16 +31,16 @@ export class FlatErrorFilter implements ExceptionFilter {
     // Raw body-parser errors carry their own HTTP status but are NOT
     // HttpExceptions — statusOf() would report 500 for them.
     if (isBodyParserError(exception, 'entity.too.large')) {
-      status = HttpStatus.PAYLOAD_TOO_LARGE;
+      status = 413;
     } else if (isBodyParserError(exception, 'entity.parse.failed')) {
-      status = HttpStatus.BAD_REQUEST;
+      status = 400;
     }
 
-    if (status === HttpStatus.PAYLOAD_TOO_LARGE) {
+    if (status === 413) {
       response.status(status).json({ error: 'payload_too_large' });
       return;
     }
-    if (status === HttpStatus.TOO_MANY_REQUESTS) {
+    if (status === 429) {
       response.status(status).json({ error: 'rate_limited' });
       return;
     }
@@ -50,10 +49,10 @@ export class FlatErrorFilter implements ExceptionFilter {
       // der Stacktrace wird auf Secret-/PII-Muster redigiert. Stack bleibt
       // serverseitig vollständig erhalten.
       this.logger.error(
-        redactMessage(request.method, request.originalUrl ?? ''),
+        redactMessage(request.method, routeTemplate(request)),
         exception instanceof Error
-          ? redactStackTrace(exception.stack ?? '')
-          : redactText(String(exception)),
+          ? redactStackTrace(exception.stack ?? '', exception.message)
+          : 'non_error_exception',
       );
       response.status(status).json({ error: 'internal_error' });
       return;
@@ -72,11 +71,11 @@ export class FlatErrorFilter implements ExceptionFilter {
       // 401/404 normalize to contract codes BEFORE the passthrough below —
       // Nest's default bodies already contain an `error` key and would
       // otherwise leak through.
-      if (status === HttpStatus.UNAUTHORIZED) {
+      if (status === 401) {
         response.status(status).json({ error: 'unauthorized' });
         return;
       }
-      if (status === HttpStatus.NOT_FOUND) {
+      if (status === 404) {
         response.status(status).json({ error: 'not_found' });
         return;
       }
@@ -87,7 +86,7 @@ export class FlatErrorFilter implements ExceptionFilter {
       }
       const message = typeof raw === 'string' ? raw : undefined;
       if (
-        status === HttpStatus.BAD_REQUEST &&
+        status === 400 &&
         exception instanceof BadRequestException &&
         message !== undefined &&
         isJsonParseMessage(message)
@@ -100,10 +99,10 @@ export class FlatErrorFilter implements ExceptionFilter {
     }
     // P2-06: Redaktion wie im 5xx-Zweig oben.
     this.logger.error(
-      redactMessage(request.method, request.originalUrl ?? ''),
+      redactMessage(request.method, routeTemplate(request)),
       exception instanceof Error
-        ? redactStackTrace(exception.stack ?? '')
-        : redactText(String(exception)),
+        ? redactStackTrace(exception.stack ?? '', exception.message)
+        : 'non_error_exception',
     );
     response.status(status).json({ error: 'internal_error' });
     return;
@@ -113,9 +112,19 @@ export class FlatErrorFilter implements ExceptionFilter {
 /** Backwards-compatible alias (vibe-crm name). */
 export const JsonExceptionFilter = FlatErrorFilter;
 
+function routeTemplate(request: Request): string {
+  const route: unknown = request.route;
+  return typeof route === 'object' &&
+    route !== null &&
+    'path' in route &&
+    typeof route.path === 'string'
+    ? route.path
+    : '[unmatched-route]';
+}
+
 function statusOf(exception: unknown): number {
   if (!(exception instanceof HttpException)) {
-    return HttpStatus.INTERNAL_SERVER_ERROR;
+    return 500;
   }
   return exception.getStatus();
 }

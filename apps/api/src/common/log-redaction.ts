@@ -28,7 +28,15 @@ export function stripQuery(url: string): string {
  * Query — z.B. `?email=…` — landet nicht im Log).
  */
 export function redactMessage(method: string, originalUrl: string): string {
-  return `${method} ${stripQuery(originalUrl)}`;
+  let path = stripQuery(originalUrl);
+  try {
+    path = decodeURIComponent(path);
+  } catch {
+    path = '[invalid-path]';
+  }
+  return `${method.replace(/[^A-Z]/g, '')} ${Array.from(redactText(path))
+    .filter((character) => character.charCodeAt(0) >= 32)
+    .join('')}`;
 }
 
 const BEARER_RE = /Bearer\s+[A-Za-z0-9\-._~+/=]{4,}/gi;
@@ -46,6 +54,15 @@ const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
  */
 export function redactText(text: string): string {
   let out = text;
+  out = out.replace(
+    /([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+:[^\s/@]+@/gi,
+    '$1[REDACTED]@',
+  );
+  out = out.replace(/\b(?:va_[0-9a-f]{48}|vai_[0-9a-f]{64})\b/gi, REDACTED);
+  out = out.replace(
+    /("[^"]*(?:token|secret|password|passwd|pwd|api[-_]?key|cookie|authorization)[^"]*"\s*:\s*)"(?:\\.|[^"\\])*"/gi,
+    '$1"[REDACTED]"',
+  );
   out = out.replace(BEARER_RE, 'Bearer [REDACTED]');
   out = out.replace(TOKENISH_KEY_RE, (_m, key: string) => `${key}=[REDACTED]`);
   out = out.replace(
@@ -57,14 +74,20 @@ export function redactText(text: string): string {
 }
 
 /**
- * Redigierte Stacktrace-Variante: Zeilen mit offensichtlichen
- * Secret-Trägern (Bearer/Cookie-Header) werden abgeschwächt, der Stack
- * bleibt serverseitig vollständig erhalten (P2-06: Stack nicht kürzen).
+ * Keep redacted stack frames, never the Error.message prefix. Database adapter
+ * messages include arbitrary SQL parameter text, including newlines that can
+ * impersonate perfectly valid stack frames. The caller must supply the complete
+ * message so those lines are removed before recognizing frames.
  */
-export function redactStackTrace(stack: string): string {
+export function redactStackTrace(stack: string, message: string): string {
+  const messageLines = message.split('\n').length;
   return stack
     .split('\n')
-    .map((line) => redactText(line))
+    .map((line, index) =>
+      index >= messageLines && /^\s+at [^\r\n]+$/.test(line)
+        ? redactText(line)
+        : '[error details omitted]',
+    )
     .join('\n');
 }
 
