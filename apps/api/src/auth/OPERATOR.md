@@ -26,3 +26,7 @@ Erforderliche JSON-Felder:
 Das JSON darf keine weiteren Felder enthalten und ist auf 16 KiB begrenzt. Bei Erfolg schreibt der Befehl nur `id` und `tenantId` auf stdout. Bei Fehler gibt er Exitcode 1 und `owner_provisioning_failed` auf stderr aus, niemals SQL- oder Adapterdetails. Danach regulär anmelden und `user.bootstrap_owner` im Audit des Mandanten prüfen. Der Befehl ist kein Wiederherstellungs- oder Passwort-Reset-Befehl. Bei gesperrten Konten gelten die gesonderten administrativen Freigabe- und Wiederherstellungsverfahren.
 
 Die Ausführung verlangt nicht, öffentliche Registrierung einzuschalten. Zusätzliche Konten erhalten eine zeitlich begrenzte Einladung aus einer aktiven Owner-Session. Einladungen sind Geheimnisse und müssen über einen geschützten Kanal zugestellt werden.
+
+## HTTPS-Sessions nach dem Upgrade
+
+Bei einer HTTPS-Auth-URL heißen Session-Cookies `__Host-vibe-accounting.session_token`. Sie tragen `Secure`, `HttpOnly` und `Path=/`, aber kein `Domain`-Attribut. Das verhindert Kollisionen mit gleichnamigen alten Cookies für `.vibelabs.to`. Web und Auth müssen weiterhin dieselbe öffentliche Origin verwenden. Nach dem Upgrade ist eine neue Anmeldung nötig. Alte domainweite Cookies werden weder übernommen noch gelöscht. Lokale HTTP-Entwicklung behält den bisherigen Cookie-Namen.

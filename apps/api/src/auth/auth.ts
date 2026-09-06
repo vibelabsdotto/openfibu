@@ -24,11 +24,27 @@ export function createAuth(
     secret,
     ...(baseURL ? { baseURL } : {}),
     advanced: {
-      cookiePrefix: 'vibe-accounting',
+      // Avoid Better Auth's __Secure- prefix: it permits same-named cookies
+      // from a parent domain. __Host- requires Secure, Path=/ and no Domain.
+      ...(baseURL?.startsWith('https://')
+        ? {
+            useSecureCookies: false,
+            cookiePrefix: '__Host-vibe-accounting',
+            defaultCookieAttributes: {
+              secure: true,
+              httpOnly: true,
+              sameSite: 'lax' as const,
+              path: '/',
+            },
+          }
+        : {
+            cookiePrefix: 'vibe-accounting',
+            defaultCookieAttributes: {
+              httpOnly: true,
+              sameSite: 'lax' as const,
+            },
+          }),
       database: { generateId: () => randomUUID() },
-      // Host-only by default. Web must proxy auth and session calls rather than
-      // expose the accounting session to unrelated sibling applications.
-      defaultCookieAttributes: { httpOnly: true, sameSite: 'lax' as const },
       ipAddress: { ipAddressHeaders: ['x-va-client-ip'] },
     },
     databaseHooks: {
