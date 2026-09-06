@@ -8,6 +8,7 @@ import {
 import { hashPassword } from '@better-auth/utils/password';
 import { createLocalAccountIssuer } from '@better-auth/core/db';
 import { sql } from 'drizzle-orm';
+import { isUUID } from 'class-validator';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { writeAudit, type DbExecutor } from '../common/audit';
 import {
@@ -221,9 +222,11 @@ export class UsersService {
           actor: auth.email,
           action: 'user.update',
           entity: 'user',
-          entityId: id,
-          before: { role: target.role, disabled: target.disabled },
-          after: { role: nextRole, disabled: nextDisabled },
+          // Legacy Better Auth IDs are text, while audit entity_id is UUID.
+          // Keep their exact identity in the snapshot instead of coercing it.
+          entityId: isUUID(id) ? id : null,
+          before: { user_id: id, role: target.role, disabled: target.disabled },
+          after: { user_id: id, role: nextRole, disabled: nextDisabled },
         });
         return {
           ...target,
