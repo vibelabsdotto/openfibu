@@ -16,7 +16,7 @@ type GetSessionResponse = {
 /**
  * Better-Auth-Session serverseitig prüfen (Contract §5):
  * GET /api/auth/get-session mit durchgereichtem Cookie, cache: 'no-store'.
- * Liefert den User oder null (nicht eingeloggt / Session ungültig / API down).
+ * Liefert den User oder null bei ungültiger Session. API-Ausfälle werfen Fehler.
  */
 export async function getSession(): Promise<{ user: ServerUser } | null> {
   const jar = await cookies();
@@ -26,8 +26,7 @@ export async function getSession(): Promise<{ user: ServerUser } | null> {
     if (!user || !user.id || !user.email || user.disabled === true) return null;
     return { user: { id: user.id, email: user.email, name: user.name, role: user.role === "owner" ? "owner" : "member" } };
   } catch {
-    // API nicht erreichbar → wie "nicht eingeloggt" behandeln;
-    // die aufrufende Seite zeigt ihren eigenen Fehler-/Login-Pfad.
-    return null;
+    // Ein Transportfehler ist kein Logout. Keine rohen API-/Cookie-Daten melden.
+    throw new Error("Anmeldung konnte nicht geprüft werden. Bitte erneut versuchen.");
   }
 }

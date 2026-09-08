@@ -8,7 +8,7 @@ This contract describes the current server controls. `AUDIT.md` separates verifi
 - Bootstrap is operator-only. `OPERATOR.md` documents the stdin command. It requires an existing tenant and a reason, and creates the first active owner, credential account and audit event in one transaction.
 - Business requests first use Better Auth's signed session verifier, then an exact `Bearer va_<48 lowercase hexadecimal characters>` credential. Raw `session.token` database values do not authenticate cookies.
 - The verified user ID resolves the current database tenant, role and disabled state. No environment email override, session-email lookup or default-tenant fallback grants access.
-- Sessions last one day, refresh after one hour and do not use a cookie cache. Cookies are host-only, HttpOnly and SameSite=Lax. The browser uses the web application's `/api/auth/*` and `/v1/*` rewrites. SSR forwards the cookie to the configured API.
+- Sessions and their persistent cookies last 365 days, refresh on eligible requests after one hour and do not use a cookie cache. Sign-out and account invalidation remain effective. Existing sessions acquire the longer lifetime on their next successful refresh; expired sessions require login again. Cookies are host-only, HttpOnly and SameSite=Lax. The browser uses the web application's `/api/auth/*` and `/v1/*` rewrites. SSR forwards the cookie to the configured API.
 - Production must use HTTPS and a public Better Auth URL consistent with the web BFF, especially for provider callbacks. Actual deployed cookie attributes, proxy/CORS configuration and OAuth callbacks are an operator acceptance gate. Local password-flow evidence is not an OAuth-provider test.
 
 ## Application authorization

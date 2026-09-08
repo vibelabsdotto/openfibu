@@ -88,7 +88,8 @@ export function createAuth(
     },
     session: {
       cookieCache: { enabled: false },
-      expiresIn: 86_400,
+      // Keep browser logins across long breaks; active sessions roll forward.
+      expiresIn: 365 * 24 * 60 * 60,
       updateAge: 3_600,
     },
     onAPIError: {
