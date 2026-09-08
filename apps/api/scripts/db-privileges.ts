@@ -55,6 +55,7 @@ export const runtimeTables: Readonly<Record<string, readonly string[]>> = {
   // SHARE source locks need UPDATE; immutable DB triggers still reject edits.
   booking_evidence: lockableAppend,
   booking_capture_policies: lockableAppend,
+  booking_capital_classifications: append,
 };
 
 // Invoker-rights helpers used by actual triggers and business SQL. Trigger
@@ -80,6 +81,9 @@ export const runtimeFunctions = [
   'booking_evidence_generated(bookings)',
   'booking_evidence_valid(booking_evidence)',
   'booking_evidence_status(bookings)',
+  'capital_classification_eligible(bookings)',
+  'capital_classification_snapshot(bookings,booking_evidence)',
+  'capital_classification_valid(booking_capital_classifications)',
 ];
 
 export function identifier(value: string): string {

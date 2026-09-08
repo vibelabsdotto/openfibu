@@ -34,6 +34,7 @@ export const TAX_CATEGORIES = [
   'input-reverse-charge', // Vorsteuer §13b, Kz 67
   'exempt-review', // steuerfrei/ohne Zuordnung → Klärungsbedarf, keine Auto-Kz
   'payment', // reine Zahlungsbewegung, zählt nie
+  'non-taxable-capital', // SKR04 1298 an 2900, keine Lieferung/Leistung
 ] as const;
 
 export type TaxCategory = (typeof TAX_CATEGORIES)[number];
@@ -112,7 +113,7 @@ export function defaultCategoryByRate(ratePct: number): TaxCategory {
 }
 
 /** Versioned calculation rules, not a persisted filing snapshot. SCALE=4. */
-export const USTVA_MAPPING_VERSION = 'ust-1a-2026-v4-explicit-rc-refunds';
+export const USTVA_MAPPING_VERSION = 'ust-1a-2026-v6-capital-classification';
 
 export const INCOMING_SERVICE_CASES = {
   'rc-incoming-eu-service': {
@@ -153,7 +154,37 @@ export const INCOMING_SERVICE_CASES = {
 export const isIncomingServiceCase = (category: string) =>
   Object.hasOwn(INCOMING_SERVICE_CASES, category);
 
-export interface UstvaInput {
+/** Account metadata must come from same-tenant lookups, never client claims. */
+export interface CapitalBookingContext {
+  type?: string;
+  currency?: string;
+  tax_rate_pct: number;
+  tax_amount: number;
+  coa_id?: string | null;
+  counter_coa_id?: string | null;
+  coa_framework?: string | null;
+  coa_number?: string | null;
+  counter_coa_framework?: string | null;
+  counter_coa_number?: string | null;
+}
+
+export function isValidNonTaxableCapital(row: CapitalBookingContext): boolean {
+  return (
+    row.type === 'entry' &&
+    row.currency === 'EUR' &&
+    row.tax_rate_pct === 0 &&
+    row.tax_amount === 0 &&
+    !!row.coa_id &&
+    !!row.counter_coa_id &&
+    row.coa_id !== row.counter_coa_id &&
+    row.coa_framework === '04' &&
+    row.coa_number === '1298' &&
+    row.counter_coa_framework === '04' &&
+    row.counter_coa_number === '2900'
+  );
+}
+
+export interface UstvaInput extends CapitalBookingContext {
   id: string;
   posting_kind: string;
   tax_category: string;
@@ -173,6 +204,10 @@ export interface UstvaInput {
   invoice_refund_id?: string | null;
   invoice_adjustment_evidence?: { valid: boolean; source: unknown };
   tax_case_evidence?: { valid: boolean; documents: unknown[] };
+  capital_classification?: {
+    valid: boolean;
+    decision: import('../bookings/capital-classification').CapitalClassification;
+  };
 }
 
 export interface UstvaSums {
@@ -280,7 +315,30 @@ export function aggregateUstva(
     ) {
       throw new RangeError('unsafe_money_amount');
     }
+    if (r.capital_classification) {
+      if (
+        !r.capital_classification.valid ||
+        r.tax_category !== 'exempt-review' ||
+        !isValidNonTaxableCapital(r)
+      )
+        block(r, 'invalid_capital_classification');
+      continue;
+    }
     const kind = r.posting_kind;
+    // Validate before role exclusions: malformed explicit capital must never
+    // disappear by using a payment, invoice-VAT or other excluded role.
+    if (r.tax_category === 'non-taxable-capital') {
+      if (!isValidNonTaxableCapital(r)) block(r, 'invalid_non_taxable_capital');
+      continue;
+    }
+    if (
+      r.tax_category === 'payment' &&
+      ['manual', 'import', 'payment'].includes(kind) &&
+      (r.tax_rate_pct !== 0 || r.tax_amount !== 0)
+    ) {
+      block(r, 'unexpected_tax_on_payment');
+      continue;
+    }
     // UStAE 17.1(2): reclassifying paid consideration to a refund liability
     // is not an actual return of consideration. Neither method may treat
     // this as a tax correction without a dated refund/correction record.

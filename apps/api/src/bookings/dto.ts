@@ -7,6 +7,7 @@ import {
   Min,
   Max,
   MaxLength,
+  Matches,
   MinLength,
   IsDateString,
   IsDefined,
@@ -15,6 +16,19 @@ import {
   IsString,
   IsUUID,
 } from 'class-validator';
+
+export class CapitalClassificationDto {
+  @IsString()
+  @MinLength(10)
+  @MaxLength(2000)
+  @Matches(/\S/)
+  reason!: string;
+  @IsUUID()
+  document_id!: string;
+  @IsString()
+  @Matches(/^[a-f0-9]{64}$/)
+  expected_fingerprint!: string;
+}
 
 export const BOOKING_TYPES = ['bank', 'entry'] as const;
 export const BOOKING_CURRENCIES = ['EUR', 'USD', 'GBP', 'CHF'] as const;

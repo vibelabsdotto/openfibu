@@ -7,6 +7,7 @@ import {
   Get,
   HttpCode,
   Param,
+  ParseUUIDPipe,
   Post,
   Put,
   Query,
@@ -17,6 +18,7 @@ import { Auth } from '../auth/auth.decorator';
 import type { AuthContext } from '../auth/auth.types';
 import { BookingsService } from './bookings.service';
 import {
+  CapitalClassificationDto,
   BookingEvidenceDto,
   BookingCapturePolicyDto,
   CreateBookingDto,
@@ -74,6 +76,30 @@ export class BookingsController {
   ) {
     this.assertOwner(auth);
     return this.bookings.createCapturePolicy(dto);
+  }
+
+  @Get(':id/capital-classification/preview')
+  capitalClassificationPreview(@Param('id', ParseUUIDPipe) id: string) {
+    return this.bookings.capitalClassificationPreview(id);
+  }
+
+  @Get(':id/capital-classification')
+  async capitalClassification(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Res() response: Response,
+  ) {
+    response.json(await this.bookings.capitalClassification(id));
+  }
+
+  @Post(':id/capital-classification')
+  @HttpCode(201)
+  classifyCapital(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: CapitalClassificationDto,
+    @Auth() auth: AuthContext,
+  ) {
+    this.assertOwner(auth);
+    return this.bookings.classifyCapital(id, dto, auth.email);
   }
 
   @Get(':id/evidence')

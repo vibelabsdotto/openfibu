@@ -61,6 +61,7 @@ export const BACKUP_TABLE_ORDER: readonly string[] = [
   'booking_documents',
   'booking_evidence',
   'booking_capture_policies',
+  'booking_capital_classifications',
   'accounting_periods',
   'audit_events',
   'assets',
