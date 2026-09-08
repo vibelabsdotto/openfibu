@@ -63,7 +63,10 @@ async function bootstrap(): Promise<void> {
   app.useGlobalFilters(new FlatErrorFilter());
 
   app.enableShutdownHooks();
-  await app.listen(config.get<number>('PORT') ?? 3120, '0.0.0.0');
+  await app.listen(
+    config.get<number>('PORT') ?? 3120,
+    config.get<string>('HOST') ?? '0.0.0.0',
+  );
 }
 
 void bootstrap();

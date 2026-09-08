@@ -15,3 +15,6 @@ data/
 .DS_Store
 .crm/
 .accounting/
+
+# Lokale Operator-/Cleanup-Helfer; reguläre Build-Scripts bleiben versioniert.
+/apps/api/scripts/cleanup-test-bookings*
