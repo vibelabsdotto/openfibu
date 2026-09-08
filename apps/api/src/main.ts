@@ -4,6 +4,7 @@ import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { toNodeHandler } from 'better-auth/node';
 import { AppModule } from './app.module';
+import { validateDocumentStorageConfig } from './documents/document-storage';
 import { AuthProviderToken } from './auth/auth.constants';
 import type { Auth } from './auth/auth';
 import { FlatErrorFilter } from './common/flat-error.filter';
@@ -22,6 +23,7 @@ async function bootstrap(): Promise<void> {
     bodyParser: false,
   });
 
+  validateDocumentStorageConfig();
   const config = app.get(ConfigService);
   const corsOrigin = config.get<string>('CORS_ORIGIN');
   const allowedOrigins = (corsOrigin ?? '')

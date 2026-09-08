@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readDocumentOriginal } from '../documents/document-storage';
 import { sql } from 'drizzle-orm';
 import type { DatabaseService } from '../database/database.service';
 import { isIncomingServiceCase, type UstvaInput } from '../common/tax';
@@ -76,7 +76,11 @@ export async function attachInvoiceAdjustmentSources<T extends UstvaInput>(
     for (const doc of row.source.documents) {
       const bytes =
         typeof doc.path === 'string'
-          ? await readFile(doc.path).catch(() => null)
+          ? await readDocumentOriginal(
+              doc.path,
+              tenant,
+              Number(doc.bytes),
+            ).catch(() => null)
           : null;
       doc.integrity_valid =
         !!bytes &&
@@ -277,7 +281,9 @@ export async function attachTaxCaseEvidence(
   for (const { booking_id, document: doc } of result.rows) {
     const bytes =
       typeof doc.path === 'string'
-        ? await readFile(doc.path).catch(() => null)
+        ? await readDocumentOriginal(doc.path, tenant, Number(doc.bytes)).catch(
+            () => null,
+          )
         : null;
     doc.integrity_valid =
       !!bytes &&

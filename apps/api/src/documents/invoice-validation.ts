@@ -205,7 +205,13 @@ export async function extractPdfInvoiceXml(
 ): Promise<{ embedded_xml?: EmbeddedXmlEvidence; reason?: string }> {
   const bin = process.env.PDFDETACH_BIN;
   if (!bin) return { reason: 'PDF-XML-Extraktion nicht konfiguriert.' };
+  let directory: string | undefined;
   try {
+    // External tools consume a private, short-lived copy of verified bytes,
+    // never a durable storage identifier or a mutable legacy original path.
+    directory = await mkdtemp(join(tmpdir(), 'va-pdf-original-'));
+    path = join(directory, 'original.pdf');
+    await writeFile(path, original, { flag: 'wx', mode: 0o600 });
     const listing = await run(bin, ['-list', '-enc', 'UTF-8', path], {
       timeout: 15000,
       maxBuffer: 65536,
@@ -263,5 +269,7 @@ export async function extractPdfInvoiceXml(
       reason:
         'PDF-XML-Extraktion fehlgeschlagen oder Dateigrenze überschritten.',
     };
+  } finally {
+    if (directory) await rm(directory, { recursive: true, force: true });
   }
 }

@@ -8,8 +8,7 @@ import {
 } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { createHash, randomUUID } from 'node:crypto';
-import { constants } from 'node:fs';
-import { open } from 'node:fs/promises';
+import { readDocumentOriginal } from '../documents/document-storage';
 import { DatabaseService } from '../database/database.service';
 import type { DbExecutor } from '../common/audit';
 import { currentTenant, tenantId } from '../common/tenant';
@@ -612,40 +611,23 @@ export class ClosingsService {
       throw invalid();
     if (expected > MAX_BYTES)
       throw new HttpException({ error: 'payload_too_large' }, 413);
-    const file = await open(
+    const content = await readDocumentOriginal(
       row.path,
-      constants.O_RDONLY | constants.O_NOFOLLOW,
+      tenantId(),
+      MAX_BYTES,
     ).catch(() => {
       throw invalid();
     });
-    try {
-      const stat = await file.stat();
-      if (!stat.isFile() || stat.size !== expected || stat.size > MAX_BYTES)
-        throw invalid();
-      const chunks: Buffer[] = [];
-      let size = 0;
-      for await (const chunk of file.createReadStream({
-        autoClose: false,
-        highWaterMark: 65536,
-      })) {
-        const b = chunk as Buffer;
-        size += b.length;
-        if (size > MAX_BYTES) throw invalid();
-        chunks.push(b);
-      }
-      const content = Buffer.concat(chunks);
-      const digest = createHash('sha256').update(content).digest('hex');
-      if (size !== expected || digest !== d.content_sha256) throw invalid();
-      return {
-        document_id: id,
-        content_base64: content.toString('base64'),
-        content_sha256: digest,
-        bytes: size,
-        metadata: d,
-      };
-    } finally {
-      await file.close();
-    }
+    const digest = createHash('sha256').update(content).digest('hex');
+    if (content.length !== expected || digest !== d.content_sha256)
+      throw invalid();
+    return {
+      document_id: id,
+      content_base64: content.toString('base64'),
+      content_sha256: digest,
+      bytes: content.length,
+      metadata: d,
+    };
   }
   private async storeOriginal(tx: DbExecutor, id: string, o: Original) {
     await tx.execute(sql`insert into closing_documents(tenant_id,closing_id,document_id,content_base64,content_sha256,bytes,metadata)

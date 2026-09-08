@@ -7,7 +7,7 @@ import {
 } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { createHash, randomUUID } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readDocumentOriginal } from '../documents/document-storage';
 import nodemailer from 'nodemailer';
 import PDFDocument from 'pdfkit';
 import { DatabaseService } from '../database/database.service';
@@ -1367,7 +1367,11 @@ export class InvoicesService {
       num(doc.bytes) <= 0
     )
       throw new ConflictException({ error: 'refund_evidence_required' });
-    const bytes = await readFile(doc.path).catch(() => null);
+    const bytes = await readDocumentOriginal(
+      doc.path,
+      tenantId(),
+      Number(doc.bytes),
+    ).catch(() => null);
     if (
       !bytes ||
       bytes.length !== num(doc.bytes) ||

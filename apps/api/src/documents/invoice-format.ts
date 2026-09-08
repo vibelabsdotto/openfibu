@@ -3,7 +3,7 @@
  * conformity. Original bytes are kept even when validation is unavailable.
  * ZUGFeRD attachment extraction and an independent validator are not wired.
  */
-import { readFile } from 'node:fs/promises';
+import { readDocumentOriginal } from './document-storage';
 import {
   assertUploadAllowed,
   sha256Hex,
@@ -232,7 +232,7 @@ export async function analyzeUpload(file: UploadFileInfo): Promise<{
   xml_error: string | null;
   validation: { status: 'not_validated'; validator: null; reason: string };
 }> {
-  const bytes = await readFile(file.path);
+  const bytes = await readDocumentOriginal(file.path);
   const sniff = assertUploadAllowed(bytes, file.filename);
   let originalFormat = ORIGINAL_FORMAT_BY_SNIFF[sniff.format] ?? sniff.format;
   let extracted: XrechnungBt | null = null;

@@ -2,12 +2,12 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  HttpException,
   NotFoundException,
 } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { createHash, randomUUID } from 'node:crypto';
-import { constants } from 'node:fs';
-import { open } from 'node:fs/promises';
+import { readDocumentOriginal } from '../documents/document-storage';
 import { currentTenant } from './tenant';
 
 export interface BookingEvidenceDb {
@@ -115,40 +115,22 @@ export async function addBookingEvidence(
   const limit = 26214400;
   if (!Number.isInteger(Number(doc.bytes)) || Number(doc.bytes) > limit)
     throw invalid();
-  const file = await open(
-    doc.path,
-    constants.O_RDONLY | constants.O_NOFOLLOW,
-  ).catch(() => {
-    throw new ConflictException({ error: 'document_original_missing' });
-  });
-  let bytes: Buffer;
-  try {
-    const stat = await file.stat();
-    if (!stat.isFile() || stat.size !== Number(doc.bytes)) throw invalid();
-    const hash = createHash('sha256');
-    const chunks: Buffer[] = [];
-    let length = 0;
-    for await (const chunk of file.createReadStream({
-      autoClose: false,
-      highWaterMark: 65536,
-    })) {
-      const part = chunk as Buffer;
-      length += part.length;
-      if (length > limit || length > Number(doc.bytes)) throw invalid();
-      hash.update(part);
-      chunks.push(part);
-    }
-    if (
-      length !== Number(doc.bytes) ||
-      hash.digest('hex') !== doc.content_sha256
-    )
-      throw invalid();
-    bytes = Buffer.concat(chunks, length);
-  } catch {
+  const bytes = await readDocumentOriginal(doc.path, tenant, limit).catch(
+    (error: unknown) => {
+      if (
+        error instanceof RangeError ||
+        (error instanceof HttpException && error.getStatus() === 413) ||
+        (error as { code?: string })?.code === 'document_original_too_large'
+      )
+        throw invalid();
+      throw new ConflictException({ error: 'document_original_missing' });
+    },
+  );
+  if (
+    bytes.length !== Number(doc.bytes) ||
+    createHash('sha256').update(bytes).digest('hex') !== doc.content_sha256
+  )
     throw invalid();
-  } finally {
-    await file.close();
-  }
   await tx.execute(
     sql`insert into booking_documents(tenant_id,booking_id,document_id) values(${tenant},${bookingId},${doc.id}) on conflict do nothing`,
   );

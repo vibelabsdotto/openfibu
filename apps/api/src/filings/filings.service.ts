@@ -8,8 +8,7 @@ import {
 } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { createHash, randomUUID } from 'node:crypto';
-import { constants } from 'node:fs';
-import { open } from 'node:fs/promises';
+import { readDocumentOriginal } from '../documents/document-storage';
 import { DatabaseService } from '../database/database.service';
 import type { DbExecutor } from '../common/audit';
 import { currentTenant, tenantId } from '../common/tenant';
@@ -253,36 +252,28 @@ export class FilingsService {
       throw invalid();
     if (Number(doc.bytes) > MAX_EVIDENCE_BYTES)
       throw new HttpException({ error: 'payload_too_large' }, 413);
-    const file = await open(
+    const content = await readDocumentOriginal(
       doc.path,
-      constants.O_RDONLY | constants.O_NOFOLLOW,
-    ).catch(() => {
+      tenantId(),
+      MAX_EVIDENCE_BYTES,
+    ).catch((error: unknown) => {
+      if (error instanceof HttpException && error.getStatus() === 413)
+        throw error;
+      if (
+        error instanceof RangeError ||
+        (error as { code?: string })?.code === 'document_original_too_large'
+      )
+        throw new HttpException({ error: 'payload_too_large' }, 413);
       throw invalid();
     });
-    try {
-      const stat = await file.stat();
-      if (!stat.isFile() || stat.size < 1) throw invalid();
-      if (stat.size > MAX_EVIDENCE_BYTES)
-        throw new HttpException({ error: 'payload_too_large' }, 413);
-      const hash = createHash('sha256');
-      let bytes = 0;
-      for await (const chunk of file.createReadStream({
-        autoClose: false,
-        highWaterMark: 64 * 1024,
-      })) {
-        const data = chunk as Buffer;
-        bytes += data.length;
-        if (bytes > MAX_EVIDENCE_BYTES)
-          throw new HttpException({ error: 'payload_too_large' }, 413);
-        hash.update(data);
-      }
-      const digest = hash.digest('hex');
-      if (bytes !== Number(doc.bytes) || digest !== doc.content_sha256)
-        throw invalid();
-      return { hash: digest, bytes };
-    } finally {
-      await file.close();
-    }
+    const digest = createHash('sha256').update(content).digest('hex');
+    if (
+      content.length < 1 ||
+      content.length !== Number(doc.bytes) ||
+      digest !== doc.content_sha256
+    )
+      throw invalid();
+    return { hash: digest, bytes: content.length };
   }
 
   private async mutate<T>(

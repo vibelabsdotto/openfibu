@@ -1,8 +1,7 @@
 import { ConflictException, NotFoundException } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { createHash } from 'node:crypto';
-import { constants } from 'node:fs';
-import { open } from 'node:fs/promises';
+import { readDocumentOriginal } from '../documents/document-storage';
 import type { DbExecutor } from '../common/audit';
 import { tenantId } from '../common/tenant';
 import { toEur } from '../money';
@@ -110,30 +109,15 @@ export async function disposalEvidence(
     Number(doc.bytes) > 26214400
   )
     throw invalid();
-  const file = await open(
+  const content = await readDocumentOriginal(
     doc.path,
-    constants.O_RDONLY | constants.O_NOFOLLOW,
+    tenantId(),
+    26214400,
   ).catch(() => {
     throw invalid();
   });
-  try {
-    const stat = await file.stat();
-    if (!stat.isFile() || stat.size !== Number(doc.bytes)) throw invalid();
-    const hash = createHash('sha256');
-    let bytes = 0;
-    for await (const chunk of file.createReadStream({
-      autoClose: false,
-      highWaterMark: 65536,
-    })) {
-      bytes += (chunk as Buffer).length;
-      if (bytes > 26214400) throw invalid();
-      hash.update(chunk as Buffer);
-    }
-    const digest = hash.digest('hex');
-    if (bytes !== Number(doc.bytes) || digest !== doc.content_sha256)
-      throw invalid();
-    return { hash: digest, bytes };
-  } finally {
-    await file.close();
-  }
+  const digest = createHash('sha256').update(content).digest('hex');
+  if (content.length !== Number(doc.bytes) || digest !== doc.content_sha256)
+    throw invalid();
+  return { hash: digest, bytes: content.length };
 }

@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto';
-import { constants } from 'node:fs';
-import { open } from 'node:fs/promises';
+import { readDocumentOriginal } from '../documents/document-storage';
 import { Injectable } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { toEur } from '../money';
@@ -170,31 +169,18 @@ export class EuerService {
       ) {
         let valid = e.asset_disposal_valid === true && !!debit;
         const doc = e.asset_document;
-        const file =
+        const content =
           valid && doc?.path
-            ? await open(
-                doc.path,
-                constants.O_RDONLY | constants.O_NOFOLLOW,
-              ).catch(() => null)
+            ? await readDocumentOriginal(doc.path, tenant, 26214400).catch(
+                () => null,
+              )
             : null;
-        try {
-          const stat = await file?.stat();
-          if (
-            !file ||
-            !stat?.isFile() ||
-            stat.size !== Number(doc?.bytes) ||
-            stat.size <= 0 ||
-            stat.size > 26214400
-          )
-            valid = false;
-          else
-            valid =
-              createHash('sha256')
-                .update(await file.readFile())
-                .digest('hex') === doc?.content_sha256;
-        } finally {
-          await file?.close();
-        }
+        valid =
+          !!content &&
+          content.length > 0 &&
+          content.length === Number(doc?.bytes) &&
+          createHash('sha256').update(content).digest('hex') ===
+            doc?.content_sha256;
         if (!valid || !debit)
           blocking.push({
             id: e.id,

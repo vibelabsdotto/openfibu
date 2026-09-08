@@ -14,21 +14,15 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import type { Response } from 'express';
 import { memoryStorage } from 'multer';
-import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync } from 'node:fs';
-import { writeFile, unlink } from 'node:fs/promises';
-import { resolve } from 'node:path';
+import {
+  putDocumentOriginal,
+  deleteDocumentOriginal,
+} from './document-storage';
 import { DocumentsService } from './documents.service';
 import { CreateDocumentDto, UpdateDocumentDto } from './dto';
 
 /** Upload-Ziel (Prod: Persistent Storage, CONTRACT §7). */
 export const UPLOAD_DIR = process.env.UPLOAD_DIR ?? '/data/uploads';
-
-function ensureUploadDir(): void {
-  if (!existsSync(UPLOAD_DIR)) {
-    mkdirSync(UPLOAD_DIR, { recursive: true });
-  }
-}
 
 @Controller('v1/documents')
 export class DocumentsController {
@@ -61,9 +55,7 @@ export class DocumentsController {
     if (!file) return this.documents.create(dto);
     // ValidationPipe has already accepted the metadata. Rejected multipart
     // payloads never reach disk; failures below remove only this new UUID file.
-    ensureUploadDir();
-    const path = resolve(UPLOAD_DIR, randomUUID());
-    await writeFile(path, file.buffer, { flag: 'wx', mode: 0o600 });
+    const path = await putDocumentOriginal(file.buffer);
     try {
       return await this.documents.create(dto, {
         filename: file.originalname,
@@ -71,7 +63,7 @@ export class DocumentsController {
         bytes: file.buffer.length,
       });
     } catch (error) {
-      await unlink(path);
+      await deleteDocumentOriginal(path);
       throw error;
     }
   }

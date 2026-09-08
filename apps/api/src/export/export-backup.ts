@@ -15,7 +15,8 @@
  * Migration-Tracker werden strikt ausgeschlossen; /v1/export/db bleibt 410.
  */
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { readDocumentOriginal } from '../documents/document-storage';
 import { join } from 'node:path';
 
 /** Auth-/Infra-Tabellen: nie in Backup oder Z3 (P0-02/P0-09). */
@@ -195,11 +196,12 @@ export function readMigrationFiles(dir: string): Array<{
 }
 
 /** Datei-Bytes aus dem Upload-Storage (base64 + sha256) — best effort. */
-export function readStoredFile(
+export async function readStoredFile(
   path: string,
-): { bytes: number; base64: string; sha256: string } | null {
-  if (!path || !existsSync(path) || !statSync(path).isFile()) return null;
-  const buf = readFileSync(path);
+): Promise<{ bytes: number; base64: string; sha256: string } | null> {
+  if (!path) return null;
+  const buf = await readDocumentOriginal(path).catch(() => null);
+  if (!buf) return null;
   return {
     bytes: buf.length,
     base64: buf.toString('base64'),

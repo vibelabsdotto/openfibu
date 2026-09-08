@@ -8,7 +8,7 @@ import {
 } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readDocumentOriginal } from './document-storage';
 import { DatabaseService } from '../database/database.service';
 import { currentTenant, tenantId } from '../common/tenant';
 import { writeAudit } from '../common/audit';
@@ -157,7 +157,7 @@ export class DocumentsService {
     if (doc.path === '') throw new NotFoundException({ error: 'not_found' });
     if (doc.quarantined)
       throw new ConflictException({ error: 'document_quarantined' });
-    const bytes = await readFile(doc.path).catch(() => {
+    const bytes = await readDocumentOriginal(doc.path).catch(() => {
       throw new ConflictException({ error: 'document_original_missing' });
     });
     if (
@@ -180,7 +180,7 @@ export class DocumentsService {
     },
   ): Promise<DocumentShape> {
     // Actual bytes are authoritative, never caller-supplied byte counts/hashes.
-    const bytes = file ? await readFile(file.path) : null;
+    const bytes = file ? await readDocumentOriginal(file.path) : null;
     const incomingBytes = bytes?.length ?? 0;
     const hash = bytes ? sha256Hex(bytes) : null;
     const inspection =
@@ -278,7 +278,7 @@ export class DocumentsService {
       throw new ForbiddenException({ error: 'owner_only' });
     const original = await this.get(id);
     if (!original.path) throw new NotFoundException({ error: 'not_found' });
-    const bytes = await readFile(original.path).catch(() => {
+    const bytes = await readDocumentOriginal(original.path).catch(() => {
       throw new ConflictException({ error: 'document_original_missing' });
     });
     if (
@@ -300,7 +300,8 @@ export class DocumentsService {
       if (
         current.path !== original.path ||
         current.content_sha256 !== original.content_sha256 ||
-        sha256Hex(await readFile(current.path)) !== original.content_sha256
+        sha256Hex(await readDocumentOriginal(current.path)) !==
+          original.content_sha256
       )
         throw new ConflictException({ error: 'document_integrity_failed' });
       const result =
