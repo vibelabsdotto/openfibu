@@ -1,0 +1,4884 @@
+# VibeAccounting Agent-CLI
+
+Deutschsprachige Buchhaltung. Plain ESM, Node >=22, keine externen Laufzeitabhängigkeiten.
+
+## Verbindliche Regeln
+
+- Tests ausschließlich lokal auf http://localhost:3020, niemals auf Produktion. Produktion nur für ausdrücklich beauftragte echte beleggestützte Vorgänge.
+- Vor jedem Schreibauftrag Ziel mit context show oder doctor --json prüfen. Keine Testbuchungen oder erfundenen Belege, Beträge, Identitäten, Scopes oder Behördenannahmen.
+- --json liefert rohe API-Daten auf stdout. Fehler als JSON auf stderr, Exit 1. Erfolg nicht aus leerem stdout ableiten.
+- EUR als Dezimalstrings übergeben; API-Minor-Units haben SCALE=4. Keine clientseitige Buchhaltungslogik erfinden.
+- Vollständige IDs unverändert verwenden. Listen sind paginiert: --page und --limit, maximal 100.
+- Vor Mutation präzise Blatthilfe lesen: vibe-accounting invoice refund add --help. commands --json enthält Typen, Pflichtfelder, Bedingungen, Aliase und Wirkungen.
+- write ändert Daten; download schreibt lokale Dateien; conditional-write kann schreiben. Import ohne --commit ist Vorschau. Keine blinden Wiederholungen nach Transportfehlern.
+- Tokens niemals ausgeben oder in Befehlszeilen/Logs kopieren. auth login --token-stdin oder --token-file verwenden. Tokenformat exakt va_ plus 48 kleine Hexzeichen. Genau ein LF/CRLF am Ende der Pipe/Datei erlaubt.
+- Kontextdateien enthalten ausschließlich URLs, niemals Tokens. context add dev --url http://localhost:3020 --scope local; context use dev --scope local. Änderungen verlangen explizites local/global.
+- Auswahl: --instance > ACCOUNTING_INSTANCE > lokale Auswahl > globale Auswahl. --context ist explizite Auswahl vor Umgebung; gemeinsam mit --instance verboten. Gleiche Namen: lokal vor global, --scope bei context show überschreibt dies. Aktive Kontexte werden nur in ihrem eigenen Scope aufgelöst.
+- context use ersetzt die bisherige Instanz im gleichen Scope. Gleichzeitiges instance/context in einer Datei ist ein Fehler, kein stiller Fallback. Entfernen löscht keine Tokens. Tokenauflösung bleibt hostbasiert, lokal vor global.
+- doctor liest nur /health und /v1/stats. 401 ungültig, 403 fehlende Berechtigung, Netzwerkfehler unbestimmt. Keine erfundenen Token-Scopes oder Benutzeridentitäten. --debug enthält nur sichere Transportdiagnose auf stderr; --timeout-ms setzt eine positive Millisekundenfrist.
+- Rechnungsfinalisierung, Versand, Zahlung, Storno, Korrektur und Rückzahlung sind verschiedene Vorgänge. Abschlussvorbereitung ist kein fertiger HGB-Abschluss und keine Steuerübermittlung.
+
+## Einstieg
+
+vibe-accounting --version
+vibe-accounting commands --json
+vibe-accounting context list --json
+vibe-accounting doctor --json
+vibe-accounting completion bash
+vibe-accounting completion zsh
+vibe-accounting docs llms --full
+
+## Stammkapitalentstehung und Einzahlung
+
+--tax-category non-taxable-capital: ausschließlich nicht umsatzsteuerbare Kapitalentstehung, kein steuerfreier oder mit 0 % besteuerter Umsatz. Nur type entry, EUR, SKR04 Soll 1298 an Haben 2900, --tax-rate 0 und --tax-amount 0. --coa und --counter-coa sind die unveränderten Konto-IDs des eigenen Mandanten; die API prüft Rahmen, Konten und vorhandene Entwurfswerte.
+Die spätere Einzahlung, Soll 1800 an Haben 1298, bleibt payment. Ein Bankkopf erfasst die Bankbewegung; nur seine festgeschriebene verknüpfte Entry-Kontierung wirkt im Hauptbuch. Keine zusätzliche freie Zahlungsbuchung.
+Ungeklärte Nullsteuerfälle bleiben exempt-review. Keine Ableitung aus 0 %, Betrag oder Konten. Widersprüchliche Steuerwerte werden abgewiesen, nicht genullt. capture_policy_missing und andere Nachweis-/Periodenblocker bleiben verbindlich.
+
+## Vollständiger Befehlskatalog
+
+### account add
+
+vibe-accounting account add
+account add: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --name <string> (Pflicht)
+  --holder <string>
+  --iban <string>
+  --bic <string>
+  --bank-name <string>
+  --skr-account <string>
+  --cash
+Beispiel:
+  vibe-accounting account add --name '<text>' --instance http://localhost:3020
+
+### account delete
+
+vibe-accounting account delete
+account delete: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Alias für: account rm
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting account delete --id '<uuid>' --instance http://localhost:3020
+
+### account get
+
+vibe-accounting account get
+account get: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Alias für: account show
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting account get --id '<uuid>' --instance http://localhost:3020
+
+### account history
+
+vibe-accounting account history
+account history: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --page <integer>
+  --limit <integer>
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting account history --id '<uuid>' --instance http://localhost:3020
+
+### account list
+
+vibe-accounting account list
+account list: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Alias für: accounts
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --page <integer>
+  --limit <integer>
+  --sort <string>
+  --order <string>: asc|desc
+  --search <string>
+  --filters <json>
+Beispiel:
+  vibe-accounting account list --instance http://localhost:3020
+
+### account rm
+
+vibe-accounting account rm
+account rm: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting account rm --id '<uuid>' --instance http://localhost:3020
+
+### account show
+
+vibe-accounting account show
+account show: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting account show --id '<uuid>' --instance http://localhost:3020
+
+### account update
+
+vibe-accounting account update
+account update: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+  --name <string>
+  --holder <string>
+  --iban <string>
+  --bic <string>
+  --bank-name <string>
+  --skr-account <string>
+  --cash
+  --no-cash
+Bedingungen:
+  {"when":{},"atLeastOne":["name","holder","iban","bic","bank-name","skr-account","cash","no-cash"]}
+Beispiel:
+  vibe-accounting account update --id '<uuid>' --name '<text>' --instance http://localhost:3020
+
+### accounts
+
+vibe-accounting accounts
+accounts: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --page <integer>
+  --limit <integer>
+  --sort <string>
+  --order <string>: asc|desc
+  --search <string>
+  --filters <json>
+Beispiel:
+  vibe-accounting accounts --instance http://localhost:3020
+
+### article add
+
+vibe-accounting article add
+article add: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --name <string> (Pflicht)
+  --net-price <decimal> (Pflicht)
+  --unit <string>
+  --tax-rate <decimal>
+  --active <boolean-string>: true|false
+  --description <string>
+Beispiel:
+  vibe-accounting article add --name '<text>' --net-price 19.99 --instance http://localhost:3020
+
+### article delete
+
+vibe-accounting article delete
+article delete: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Alias für: article rm
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting article delete --id '<uuid>' --instance http://localhost:3020
+
+### article get
+
+vibe-accounting article get
+article get: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Alias für: article show
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting article get --id '<uuid>' --instance http://localhost:3020
+
+### article list
+
+vibe-accounting article list
+article list: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Alias für: articles
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --active <boolean-string>: true|false
+  --search <string>
+  --limit <integer>
+  --page <integer>
+  --sort <string>
+  --order <string>: asc|desc
+  --filters <json>
+Beispiel:
+  vibe-accounting article list --instance http://localhost:3020
+
+### article rm
+
+vibe-accounting article rm
+article rm: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting article rm --id '<uuid>' --instance http://localhost:3020
+
+### article show
+
+vibe-accounting article show
+article show: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting article show --id '<uuid>' --instance http://localhost:3020
+
+### article update
+
+vibe-accounting article update
+article update: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+  --name <string>
+  --net-price <decimal>
+  --unit <string>
+  --tax-rate <decimal>
+  --active <boolean-string>: true|false
+  --description <string>
+Bedingungen:
+  {"when":{},"atLeastOne":["name","net-price","unit","tax-rate","active","description"]}
+Beispiel:
+  vibe-accounting article update --id '<uuid>' --name '<text>' --instance http://localhost:3020
+
+### articles
+
+vibe-accounting articles
+articles: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --active <boolean-string>: true|false
+  --search <string>
+  --limit <integer>
+  --page <integer>
+  --sort <string>
+  --order <string>: asc|desc
+  --filters <json>
+Beispiel:
+  vibe-accounting articles --instance http://localhost:3020
+
+### asset add
+
+vibe-accounting asset add
+asset add: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --name <string> (Pflicht)
+  --category-id <string>
+  --category <string>
+  --acquired-at <date> (Pflicht)
+  --cost <decimal> (Pflicht)
+  --method <string> (Pflicht): linear|declining|gwg
+  --useful-life <decimal>
+  --notes <string>
+  --parent-id <string>
+  --booking-id <string> (Pflicht)
+  --movable-asset <boolean-string> (Pflicht): true|false
+  --independently-usable <boolean-string>: true|false
+  --fixed-asset-coa-id <string> (Pflicht)
+  --depreciation-coa-id <string> (Pflicht)
+  --declining-rate <decimal>
+Bedingungen:
+  {"when":{},"required":["movable-asset"],"values":{"movable-asset":"true"}}
+  {"when":{"method":"gwg"},"required":["independently-usable"],"values":{"independently-usable":"true"},"forbidden":["parent-id"]}
+Beispiel:
+  vibe-accounting asset add --name '<text>' --acquired-at 2026-01-15 --cost 19.99 --method linear --booking-id '<uuid>' --movable-asset true --fixed-asset-coa-id '<uuid>' --depreciation-coa-id '<uuid>' --instance http://localhost:3020
+
+### asset delete
+
+vibe-accounting asset delete
+asset delete: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Alias für: asset rm
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting asset delete --id '<uuid>' --instance http://localhost:3020
+
+### asset depreciate
+
+vibe-accounting asset depreciate
+asset depreciate: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --year <integer> (Pflicht)
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting asset depreciate --year 2026 --id '<uuid>' --instance http://localhost:3020
+
+### asset dispose
+
+vibe-accounting asset dispose
+asset dispose: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --disposed-at <date> (Pflicht)
+  --kind <string> (Pflicht): scrapping|invoiced-sale
+  --reason <string> (Pflicht)
+  --document-id <string> (Pflicht)
+  --residual-coa-id <string> (Pflicht)
+  --sale-invoice-id <string>
+  --sale-revenue-booking-id <string>
+  --id <string> (Pflicht)
+Bedingungen:
+  {"when":{"kind":"invoiced-sale"},"required":["sale-invoice-id","sale-revenue-booking-id"]}
+  {"when":{"kind":"scrapping"},"forbidden":["sale-invoice-id","sale-revenue-booking-id"]}
+Beispiel:
+  vibe-accounting asset dispose --disposed-at 2026-01-15 --kind scrapping --reason '<text>' --document-id '<uuid>' --residual-coa-id '<uuid>' --id '<uuid>' --instance http://localhost:3020
+
+### asset get
+
+vibe-accounting asset get
+asset get: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Alias für: asset show
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting asset get --id '<uuid>' --instance http://localhost:3020
+
+### asset list
+
+vibe-accounting asset list
+asset list: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Alias für: assets
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --method <string>: linear|declining|gwg
+  --limit <integer>
+  --page <integer>
+  --sort <string>
+  --order <string>: asc|desc
+  --search <string>
+  --filters <json>
+  --parent-id <string>
+Beispiel:
+  vibe-accounting asset list --instance http://localhost:3020
+
+### asset rm
+
+vibe-accounting asset rm
+asset rm: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting asset rm --id '<uuid>' --instance http://localhost:3020
+
+### asset schedule
+
+vibe-accounting asset schedule
+asset schedule: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting asset schedule --id '<uuid>' --instance http://localhost:3020
+
+### asset show
+
+vibe-accounting asset show
+asset show: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting asset show --id '<uuid>' --instance http://localhost:3020
+
+### asset update
+
+vibe-accounting asset update
+asset update: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+  --name <string>
+  --category-id <string>
+  --category <string>
+  --acquired-at <date>
+  --cost <decimal>
+  --method <string>: linear|declining|gwg
+  --useful-life <decimal>
+  --notes <string>
+  --parent-id <string>
+  --booking-id <string>
+  --declining-rate <decimal>
+Bedingungen:
+  {"when":{},"atLeastOne":["name","category-id","category","acquired-at","cost","method","useful-life","notes","parent-id","booking-id","declining-rate"]}
+Beispiel:
+  vibe-accounting asset update --id '<uuid>' --name '<text>' --instance http://localhost:3020
+
+### asset-categories
+
+vibe-accounting asset-categories
+asset-categories: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+Beispiel:
+  vibe-accounting asset-categories --instance http://localhost:3020
+
+### asset-category get
+
+vibe-accounting asset-category get
+asset-category get: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Alias für: asset-category show
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting asset-category get --id '<uuid>' --instance http://localhost:3020
+
+### asset-category list
+
+vibe-accounting asset-category list
+asset-category list: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Alias für: asset-categories
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+Beispiel:
+  vibe-accounting asset-category list --instance http://localhost:3020
+
+### asset-category show
+
+vibe-accounting asset-category show
+asset-category show: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting asset-category show --id '<uuid>' --instance http://localhost:3020
+
+### assets
+
+vibe-accounting assets
+assets: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --method <string>: linear|declining|gwg
+  --limit <integer>
+  --page <integer>
+  --sort <string>
+  --order <string>: asc|desc
+  --search <string>
+  --filters <json>
+  --parent-id <string>
+Beispiel:
+  vibe-accounting assets --instance http://localhost:3020
+
+### auth login
+
+vibe-accounting auth login
+Prüft /health und /v1/stats und speichert den Token privat. Keine Tokenausgabe. Pipe/Datei erlauben genau einen abschließenden LF oder CRLF, keine Leerzeichen.
+Wirkung: local-write
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --token <string>
+  --token-stdin
+  --token-file <path>
+Bedingungen:
+  {"when":{},"exactlyOne":["token","token-stdin","token-file"]}
+Beispiel:
+  vibe-accounting auth login --token-stdin --instance http://localhost:3020
+
+### auth logout
+
+vibe-accounting auth logout
+auth logout: Lokaler CLI-Befehl.
+Wirkung: local-write
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+Beispiel:
+  vibe-accounting auth logout --instance http://localhost:3020
+
+### auth whoami
+
+vibe-accounting auth whoami
+auth whoami: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+Beispiel:
+  vibe-accounting auth whoami --instance http://localhost:3020
+
+### booking add
+
+vibe-accounting booking add
+Ohne beide Konten standardmäßig Entwurf. --status posted fordert Festschreibung an; API prüft Konten und Belege.
+--tax-category non-taxable-capital: ausschließlich nicht umsatzsteuerbare Kapitalentstehung, kein steuerfreier oder mit 0 % besteuerter Umsatz. Nur type entry, EUR, SKR04 Soll 1298 an Haben 2900, --tax-rate 0 und --tax-amount 0. --coa und --counter-coa sind die unveränderten Konto-IDs des eigenen Mandanten; die API prüft Rahmen, Konten und vorhandene Entwurfswerte.
+Die spätere Einzahlung, Soll 1800 an Haben 1298, bleibt payment. Ein Bankkopf erfasst die Bankbewegung; nur seine festgeschriebene verknüpfte Entry-Kontierung wirkt im Hauptbuch. Keine zusätzliche freie Zahlungsbuchung.
+Ungeklärte Nullsteuerfälle bleiben exempt-review. Keine Ableitung aus 0 %, Betrag oder Konten. Widersprüchliche Steuerwerte werden abgewiesen, nicht genullt. capture_policy_missing und andere Nachweis-/Periodenblocker bleiben verbindlich.
+Wirkung: write
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --type <string> (Pflicht): bank|entry
+  --date <date> (Pflicht)
+  --amount <decimal> (Pflicht)
+  --tax-date <date>
+  --tax-rate <decimal>
+  --tax-amount <decimal>
+  --currency <string>: EUR|USD|GBP|CHF
+  --coa <string>
+  --counter-coa <string>
+  --contact <string>
+  --category <string>
+  --doc-number <string>
+  --document-number <string>
+  --iban <string>
+  --notes <string>
+  --status <string>: draft|posted
+  --tax-category <string>
+  --document-id <string>
+Beispiel:
+  vibe-accounting booking add --type bank --date 2026-01-15 --amount 19.99 --instance http://localhost:3020
+
+### booking capital classify
+
+vibe-accounting booking capital classify
+Append-only Entscheidung für den belegten posted-Altfall EUR, SKR04 Soll 1298 an Haben 2900, exempt-review zu non-taxable-capital, Steuer null. Originaljournal bleibt unverändert. Nur Owner, bei Token write und admin erforderlich. --expected-fingerprint aus der aktuellen booking capital preview unverändert übernehmen, --document-id und --reason ausdrücklich setzen. Gesperrte Perioden, ungeeignete Quellen und Wiederholungen werden abgewiesen. Produktiver Lauf nur nach gesonderter Freigabe; danach booking capital show und UStVA rücklesen. Kein Storno und kein Journal-PUT.
+Wirkung: write
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --document-id <string> (Pflicht)
+  --reason <string> (Pflicht)
+  --expected-fingerprint <string> (Pflicht)
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting booking capital classify --document-id '<uuid>' --reason '<text>' --expected-fingerprint '<text>' --id '<uuid>' --instance http://localhost:3020
+
+### booking capital get
+
+vibe-accounting booking capital get
+Liest die unveränderliche Kapital-Klassifikationsentscheidung oder null. Nach classify genau diesen Eintrag und die UStVA erneut lesen.
+Wirkung: read
+Alias für: booking capital show
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting booking capital get --id '<uuid>' --instance http://localhost:3020
+
+### booking capital preview
+
+vibe-accounting booking capital preview
+Liest die aktuelle Kapital-Klassifikationsvorschau samt Fingerprint und Originalnachweisen. Keine Änderung und keine Freigabe. Vor classify Quelle und Beleg prüfen.
+Wirkung: read
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting booking capital preview --id '<uuid>' --instance http://localhost:3020
+
+### booking capital show
+
+vibe-accounting booking capital show
+Liest die unveränderliche Kapital-Klassifikationsentscheidung oder null. Nach classify genau diesen Eintrag und die UStVA erneut lesen.
+Wirkung: read
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting booking capital show --id '<uuid>' --instance http://localhost:3020
+
+### booking capture-policy
+
+vibe-accounting booking capture-policy
+Liest die aktuelle interne Erfassungsrichtlinie oder null. Token-Scope read erforderlich. Keine Richtlinie wird angelegt.
+Wirkung: read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+Beispiel:
+  vibe-accounting booking capture-policy --instance http://localhost:3020
+
+### booking capture-policy add
+
+vibe-accounting booking capture-policy add
+Erfassungsrichtlinien schreiben erfordert die aktuelle Owner-Rolle im Zielmandanten und beide Token-Scopes write und admin. read ist zusätzlich für Anmeldung und Rücklesung nötig. Als Owner mit Web-Session unter /settings/tokens der zugehörigen Web-Instanz ausdrücklich read, write und admin samt Laufzeit wählen. Den neuen Token privat speichern und mit vibe-accounting auth login --token-file <private-datei> --instance <ziel-url> anmelden. Bestehende Tokens werden nicht hochgestuft.
+Interne Fristen, keine gesetzlichen Standardfristen. Leere Barkassenliste ausdrücklich mit --cash-coa-ids '[]' angeben. Jede Anlage erzeugt eine neue historische Richtlinie, keine Rückdatierung. Danach mit booking capture-policy --json und booking controls --json auf derselben Instanz zurücklesen. Historische Erfassungslücken und fehlende Originalnachweise bleiben sichtbar. Bei unklarem Transportausgang zuerst lesen, nicht blind erneut anlegen.
+Wirkung: write
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --general-capture-days <integer> (Pflicht)
+  --draft-post-days <integer> (Pflicht)
+  --cash-coa-ids <json> (Pflicht)
+  --timezone <string> (Pflicht)
+  --reason <string> (Pflicht)
+Beispiel:
+  vibe-accounting booking capture-policy add --general-capture-days 1 --draft-post-days 1 --cash-coa-ids '[]' --timezone '<text>' --reason '<text>' --instance http://localhost:3020
+
+### booking controls
+
+vibe-accounting booking controls
+Liest Erfassungskontrollen und unabhängige Blocker unverändert. Token-Scope read erforderlich; keine Freigabe und keine Rückdatierung.
+Wirkung: read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --from <date>
+  --to <date>
+Beispiel:
+  vibe-accounting booking controls --instance http://localhost:3020
+
+### booking delete
+
+vibe-accounting booking delete
+Nur löschbare Entwürfe. Festgeschriebene Buchungen mit booking reverse korrigieren.
+Wirkung: write
+Alias für: booking rm
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting booking delete --id '<uuid>' --instance http://localhost:3020
+
+### booking entry add
+
+vibe-accounting booking entry add
+Erstellt eine Entry-Kontierung am angegebenen Bankkopf. Die API prüft dieselben Kapitalbedingungen wie bei booking add.
+--tax-category non-taxable-capital: ausschließlich nicht umsatzsteuerbare Kapitalentstehung, kein steuerfreier oder mit 0 % besteuerter Umsatz. Nur type entry, EUR, SKR04 Soll 1298 an Haben 2900, --tax-rate 0 und --tax-amount 0. --coa und --counter-coa sind die unveränderten Konto-IDs des eigenen Mandanten; die API prüft Rahmen, Konten und vorhandene Entwurfswerte.
+Die spätere Einzahlung, Soll 1800 an Haben 1298, bleibt payment. Ein Bankkopf erfasst die Bankbewegung; nur seine festgeschriebene verknüpfte Entry-Kontierung wirkt im Hauptbuch. Keine zusätzliche freie Zahlungsbuchung.
+Ungeklärte Nullsteuerfälle bleiben exempt-review. Keine Ableitung aus 0 %, Betrag oder Konten. Widersprüchliche Steuerwerte werden abgewiesen, nicht genullt. capture_policy_missing und andere Nachweis-/Periodenblocker bleiben verbindlich.
+Wirkung: write
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --amount <decimal> (Pflicht)
+  --date <date>
+  --tax-date <date>
+  --coa <string>
+  --counter-coa <string>
+  --tax-rate <decimal>
+  --tax-amount <decimal>
+  --tax-category <string>
+  --status <string>: draft|posted
+  --currency <string>: EUR|USD|GBP|CHF
+  --contact <string>
+  --category <string>
+  --doc-number <string>
+  --iban <string>
+  --notes <string>
+  --document-id <string>
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting booking entry add --amount 19.99 --id '<uuid>' --instance http://localhost:3020
+
+### booking evidence add
+
+vibe-accounting booking evidence add
+booking evidence add: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --kind <string> (Pflicht): original|internal_exception|capture_review
+  --document-id <string> (Pflicht)
+  --reason <string>
+  --no-input-vat <boolean-string>: true|false
+  --id <string> (Pflicht)
+Bedingungen:
+  {"when":{"kind":"internal_exception"},"required":["reason","no-input-vat"],"values":{"no-input-vat":"true"}}
+  {"when":{"kind":"capture_review"},"required":["reason"]}
+Beispiel:
+  vibe-accounting booking evidence add --kind original --document-id '<uuid>' --id '<uuid>' --instance http://localhost:3020
+
+### booking evidence list
+
+vibe-accounting booking evidence list
+booking evidence list: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting booking evidence list --id '<uuid>' --instance http://localhost:3020
+
+### booking get
+
+vibe-accounting booking get
+booking get: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Alias für: booking show
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting booking get --id '<uuid>' --instance http://localhost:3020
+
+### booking link-doc
+
+vibe-accounting booking link-doc
+booking link-doc: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+  --document-id <string> (Pflicht)
+Beispiel:
+  vibe-accounting booking link-doc --id '<uuid>' --document-id '<uuid>' --instance http://localhost:3020
+
+### booking list
+
+vibe-accounting booking list
+booking list: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Alias für: bookings
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --type <string>: bank|entry
+  --from <date>
+  --to <date>
+  --coa <string>
+  --contact <string>
+  --currency <string>: EUR|USD|GBP|CHF
+  --min <decimal>
+  --max <decimal>
+  --limit <integer>
+  --page <integer>
+  --sort <string>
+  --order <string>: asc|desc
+  --search <string>
+  --filters <json>
+  --include-counter <boolean-string>: true|false
+Beispiel:
+  vibe-accounting booking list --instance http://localhost:3020
+
+### booking post
+
+vibe-accounting booking post
+Festschreibung mit serverseitiger Konten-, Perioden- und Belegprüfung.
+Wirkung: write
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting booking post --id '<uuid>' --instance http://localhost:3020
+
+### booking reverse
+
+vibe-accounting booking reverse
+Erzeugt Gegenbuchung, löscht keine Buchungshistorie.
+Wirkung: write
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+  --reason <string>
+Beispiel:
+  vibe-accounting booking reverse --id '<uuid>' --instance http://localhost:3020
+
+### booking rm
+
+vibe-accounting booking rm
+Nur löschbare Entwürfe. Festgeschriebene Buchungen mit booking reverse korrigieren.
+Wirkung: write
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting booking rm --id '<uuid>' --instance http://localhost:3020
+
+### booking show
+
+vibe-accounting booking show
+booking show: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting booking show --id '<uuid>' --instance http://localhost:3020
+
+### booking suggest
+
+vibe-accounting booking suggest
+booking suggest: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --bank-id <string> (Pflicht)
+Beispiel:
+  vibe-accounting booking suggest --bank-id '<uuid>' --instance http://localhost:3020
+
+### booking unlink-doc
+
+vibe-accounting booking unlink-doc
+booking unlink-doc: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+  --document-id <string> (Pflicht)
+Beispiel:
+  vibe-accounting booking unlink-doc --id '<uuid>' --document-id '<uuid>' --instance http://localhost:3020
+
+### booking update
+
+vibe-accounting booking update
+Ändert nur Entwürfe. Ausgelassene Felder bleiben unverändert; die API prüft den vollständigen Entwurf.
+--tax-category non-taxable-capital: ausschließlich nicht umsatzsteuerbare Kapitalentstehung, kein steuerfreier oder mit 0 % besteuerter Umsatz. Nur type entry, EUR, SKR04 Soll 1298 an Haben 2900, --tax-rate 0 und --tax-amount 0. --coa und --counter-coa sind die unveränderten Konto-IDs des eigenen Mandanten; die API prüft Rahmen, Konten und vorhandene Entwurfswerte.
+Die spätere Einzahlung, Soll 1800 an Haben 1298, bleibt payment. Ein Bankkopf erfasst die Bankbewegung; nur seine festgeschriebene verknüpfte Entry-Kontierung wirkt im Hauptbuch. Keine zusätzliche freie Zahlungsbuchung.
+Ungeklärte Nullsteuerfälle bleiben exempt-review. Keine Ableitung aus 0 %, Betrag oder Konten. Widersprüchliche Steuerwerte werden abgewiesen, nicht genullt. capture_policy_missing und andere Nachweis-/Periodenblocker bleiben verbindlich.
+Wirkung: write
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+  --type <string>: bank|entry
+  --date <date>
+  --amount <decimal>
+  --tax-date <date>
+  --tax-rate <decimal>
+  --tax-amount <decimal>
+  --currency <string>: EUR|USD|GBP|CHF
+  --coa <string>
+  --counter-coa <string>
+  --contact <string>
+  --category <string>
+  --doc-number <string>
+  --document-number <string>
+  --iban <string>
+  --notes <string>
+  --status <string>: draft|posted
+  --tax-category <string>
+Bedingungen:
+  {"when":{},"atLeastOne":["type","date","amount","tax-date","tax-rate","tax-amount","currency","coa","counter-coa","contact","category","doc-number","document-number","iban","notes","status","tax-category"]}
+Beispiel:
+  vibe-accounting booking update --id '<uuid>' --type bank --instance http://localhost:3020
+
+### bookings
+
+vibe-accounting bookings
+bookings: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --type <string>: bank|entry
+  --from <date>
+  --to <date>
+  --coa <string>
+  --contact <string>
+  --currency <string>: EUR|USD|GBP|CHF
+  --min <decimal>
+  --max <decimal>
+  --limit <integer>
+  --page <integer>
+  --sort <string>
+  --order <string>: asc|desc
+  --search <string>
+  --filters <json>
+  --include-counter <boolean-string>: true|false
+Beispiel:
+  vibe-accounting bookings --instance http://localhost:3020
+
+### categories
+
+vibe-accounting categories
+categories: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --page <integer>
+  --limit <integer>
+  --sort <string>
+  --order <string>: asc|desc
+  --search <string>
+  --filters <json>
+Beispiel:
+  vibe-accounting categories --instance http://localhost:3020
+
+### category
+
+vibe-accounting category
+category: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --page <integer>
+  --limit <integer>
+  --sort <string>
+  --order <string>: asc|desc
+  --search <string>
+  --filters <json>
+Beispiel:
+  vibe-accounting category --instance http://localhost:3020
+
+### category add
+
+vibe-accounting category add
+category add: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --name <string> (Pflicht)
+  --parent-id <string>
+  --kind <string>: private|business
+Beispiel:
+  vibe-accounting category add --name '<text>' --instance http://localhost:3020
+
+### category delete
+
+vibe-accounting category delete
+category delete: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Alias für: category rm
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting category delete --id '<uuid>' --instance http://localhost:3020
+
+### category get
+
+vibe-accounting category get
+category get: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Alias für: category show
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting category get --id '<uuid>' --instance http://localhost:3020
+
+### category history
+
+vibe-accounting category history
+category history: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --page <integer>
+  --limit <integer>
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting category history --id '<uuid>' --instance http://localhost:3020
+
+### category list
+
+vibe-accounting category list
+category list: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Alias für: categories
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --page <integer>
+  --limit <integer>
+  --sort <string>
+  --order <string>: asc|desc
+  --search <string>
+  --filters <json>
+Beispiel:
+  vibe-accounting category list --instance http://localhost:3020
+
+### category rm
+
+vibe-accounting category rm
+category rm: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting category rm --id '<uuid>' --instance http://localhost:3020
+
+### category show
+
+vibe-accounting category show
+category show: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting category show --id '<uuid>' --instance http://localhost:3020
+
+### category update
+
+vibe-accounting category update
+category update: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --name <string>
+  --parent-id <string>
+  --kind <string>: private|business
+  --id <string> (Pflicht)
+Bedingungen:
+  {"when":{},"atLeastOne":["name","parent-id","kind"]}
+Beispiel:
+  vibe-accounting category update --id '<uuid>' --name '<text>' --instance http://localhost:3020
+
+### closecalc
+
+vibe-accounting closecalc
+Liest mehrere Berichte separat, nicht atomar; keine Paketfreigabe und keine Festschreibung.
+Wirkung: read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --year <integer> (Pflicht)
+Beispiel:
+  vibe-accounting closecalc --year 2026 --instance http://localhost:3020
+
+### closing add
+
+vibe-accounting closing add
+Speichert unveränderbaren Abschlussvorbereitungsstand, keinen abgeschlossenen HGB-Abschluss und keine Behördenannahme.
+Wirkung: write
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --year <integer> (Pflicht)
+  --reason <string> (Pflicht)
+  --replaces-id <string>
+  --decisions <json>
+Beispiel:
+  vibe-accounting closing add --year 2026 --reason '<text>' --instance http://localhost:3020
+
+### closing calculate
+
+vibe-accounting closing calculate
+Liest mehrere Berichte separat. Kein atomarer Snapshot und keine Festschreibung.
+Wirkung: read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --year <integer> (Pflicht)
+Beispiel:
+  vibe-accounting closing calculate --year 2026 --instance http://localhost:3020
+
+### closing event add
+
+vibe-accounting closing event add
+closing event add: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --type <string> (Pflicht): approved_preparation|rejected
+  --document-id <string> (Pflicht)
+  --reference <string> (Pflicht)
+  --note <string> (Pflicht)
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting closing event add --type approved_preparation --document-id '<uuid>' --reference '<text>' --note '<text>' --id '<uuid>' --instance http://localhost:3020
+
+### closing get
+
+vibe-accounting closing get
+closing get: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Alias für: closing show
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting closing get --id '<uuid>' --instance http://localhost:3020
+
+### closing list
+
+vibe-accounting closing list
+closing list: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Alias für: closings
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --page <integer>
+  --limit <integer>
+  --year <integer>
+Beispiel:
+  vibe-accounting closing list --instance http://localhost:3020
+
+### closing original
+
+vibe-accounting closing original
+closing original: Liest Original/Export und schreibt --out privat.
+Wirkung: download
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --document-id <string> (Pflicht)
+  --id <string> (Pflicht)
+  --out <path> (Pflicht)
+Beispiel:
+  vibe-accounting closing original --document-id '<uuid>' --id '<uuid>' --out ./export.dat --instance http://localhost:3020
+
+### closing package
+
+vibe-accounting closing package
+Speichert unveränderbaren Abschlussvorbereitungsstand, keinen abgeschlossenen HGB-Abschluss und keine Behördenannahme.
+Wirkung: write
+Alias für: closing add
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --year <integer> (Pflicht)
+  --reason <string> (Pflicht)
+  --replaces-id <string>
+  --decisions <json>
+Beispiel:
+  vibe-accounting closing package --year 2026 --reason '<text>' --instance http://localhost:3020
+
+### closing show
+
+vibe-accounting closing show
+closing show: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting closing show --id '<uuid>' --instance http://localhost:3020
+
+### closings
+
+vibe-accounting closings
+closings: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --page <integer>
+  --limit <integer>
+  --year <integer>
+Beispiel:
+  vibe-accounting closings --instance http://localhost:3020
+
+### commands
+
+vibe-accounting commands
+commands: Lokaler CLI-Befehl.
+Wirkung: local-read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+Beispiel:
+  vibe-accounting commands
+
+### completion bash
+
+vibe-accounting completion bash
+completion bash: Lokaler CLI-Befehl.
+Wirkung: local-read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+Beispiel:
+  vibe-accounting completion bash
+
+### completion zsh
+
+vibe-accounting completion zsh
+completion zsh: Lokaler CLI-Befehl.
+Wirkung: local-read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+Beispiel:
+  vibe-accounting completion zsh
+
+### config
+
+vibe-accounting config
+config: Lokaler CLI-Befehl.
+Wirkung: local-read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+Beispiel:
+  vibe-accounting config
+
+### config get
+
+vibe-accounting config get
+config get: Lokaler CLI-Befehl.
+Wirkung: local-read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+Beispiel:
+  vibe-accounting config get
+
+### config set
+
+vibe-accounting config set
+config set: Lokaler CLI-Befehl.
+Wirkung: local-write
+Argumente: key (Pflicht), url (Pflicht)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+Beispiel:
+  vibe-accounting config set instance http://localhost:3020
+
+### contact add
+
+vibe-accounting contact add
+contact add: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --entity-type <string> (Pflicht): company|person
+  --display-name <string> (Pflicht)
+  --abbreviation <string>
+  --email <email>
+  --phone <string>
+  --website <string>
+  --notes <string>
+  --type <string> (wiederholbar): customer|supplier|own|insurance|other
+  --street <string>
+  --zip <string>
+  --city <string>
+  --country <string>
+  --address-kind <string>: billing|shipping|other
+  --legal-name <string>
+  --tax-id <string>
+  --tax-number <string>
+  --commercial-register <string>
+  --managing-director <string>
+  --iban <string>
+  --bic <string>
+  --first-name <string>
+  --last-name <string>
+  --birth-date <date>
+  --position <string>
+  --addresses <json>
+  --types <json>
+  --roles <json>
+  --role <string> (wiederholbar)
+  --logo-path <string>
+Bedingungen:
+  {"when":{},"mutuallyExclusive":["addresses","street"]}
+  {"when":{},"mutuallyExclusive":["addresses","zip"]}
+  {"when":{},"mutuallyExclusive":["addresses","city"]}
+  {"when":{},"mutuallyExclusive":["addresses","country"]}
+  {"when":{},"mutuallyExclusive":["addresses","address-kind"]}
+  {"when":{},"mutuallyExclusive":["types","type"]}
+  {"when":{},"mutuallyExclusive":["roles","role"]}
+Beispiel:
+  vibe-accounting contact add --entity-type company --display-name '<text>' --instance http://localhost:3020
+
+### contact delete
+
+vibe-accounting contact delete
+contact delete: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Alias für: contact rm
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting contact delete --id '<uuid>' --instance http://localhost:3020
+
+### contact get
+
+vibe-accounting contact get
+contact get: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Alias für: contact show
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting contact get --id '<uuid>' --instance http://localhost:3020
+
+### contact history
+
+vibe-accounting contact history
+contact history: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --page <integer>
+  --limit <integer>
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting contact history --id '<uuid>' --instance http://localhost:3020
+
+### contact list
+
+vibe-accounting contact list
+contact list: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Alias für: contacts
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --type <string>: customer|supplier|own|insurance|other
+  --search <string>
+  --limit <integer>
+  --page <integer>
+  --sort <string>
+  --order <string>: asc|desc
+  --filters <json>
+Beispiel:
+  vibe-accounting contact list --instance http://localhost:3020
+
+### contact rm
+
+vibe-accounting contact rm
+contact rm: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting contact rm --id '<uuid>' --instance http://localhost:3020
+
+### contact show
+
+vibe-accounting contact show
+contact show: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting contact show --id '<uuid>' --instance http://localhost:3020
+
+### contact update
+
+vibe-accounting contact update
+contact update: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+  --entity-type <string>: company|person
+  --display-name <string>
+  --abbreviation <string>
+  --email <email>
+  --phone <string>
+  --website <string>
+  --notes <string>
+  --type <string> (wiederholbar): customer|supplier|own|insurance|other
+  --street <string>
+  --zip <string>
+  --city <string>
+  --country <string>
+  --address-kind <string>: billing|shipping|other
+  --legal-name <string>
+  --tax-id <string>
+  --tax-number <string>
+  --commercial-register <string>
+  --managing-director <string>
+  --iban <string>
+  --bic <string>
+  --first-name <string>
+  --last-name <string>
+  --birth-date <date>
+  --position <string>
+  --addresses <json>
+  --types <json>
+  --roles <json>
+  --role <string> (wiederholbar)
+  --logo-path <string>
+Bedingungen:
+  {"when":{},"mutuallyExclusive":["addresses","street"]}
+  {"when":{},"mutuallyExclusive":["addresses","zip"]}
+  {"when":{},"mutuallyExclusive":["addresses","city"]}
+  {"when":{},"mutuallyExclusive":["addresses","country"]}
+  {"when":{},"mutuallyExclusive":["addresses","address-kind"]}
+  {"when":{},"mutuallyExclusive":["types","type"]}
+  {"when":{},"mutuallyExclusive":["roles","role"]}
+  {"when":{},"atLeastOne":["entity-type","display-name","abbreviation","email","phone","website","notes","type","street","zip","city","country","address-kind","legal-name","tax-id","tax-number","commercial-register","managing-director","iban","bic","first-name","last-name","birth-date","position","addresses","types","roles","role","logo-path"]}
+Beispiel:
+  vibe-accounting contact update --id '<uuid>' --entity-type company --instance http://localhost:3020
+
+### contacts
+
+vibe-accounting contacts
+contacts: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --type <string>: customer|supplier|own|insurance|other
+  --search <string>
+  --limit <integer>
+  --page <integer>
+  --sort <string>
+  --order <string>: asc|desc
+  --filters <json>
+Beispiel:
+  vibe-accounting contacts --instance http://localhost:3020
+
+### context add
+
+vibe-accounting context add
+Speichert nur URL, niemals Token. Name pro Scope eindeutig. Änderungen verlangen --scope local|global.
+Wirkung: local-write
+Argumente: name (Pflicht)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --url <url> (Pflicht)
+  --scope <string> (Pflicht): local|global
+Beispiel:
+  vibe-accounting context add dev --url http://localhost:3020 --scope local
+
+### context list
+
+vibe-accounting context list
+context list: Lokaler CLI-Befehl.
+Wirkung: local-read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --scope <string>: local|global
+Beispiel:
+  vibe-accounting context list
+
+### context remove
+
+vibe-accounting context remove
+Entfernt nur Kontext und dessen aktive Auswahl im gewählten Scope, niemals Token.
+Wirkung: local-write
+Argumente: name (Pflicht)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --scope <string> (Pflicht): local|global
+Beispiel:
+  vibe-accounting context remove dev --scope local
+
+### context show
+
+vibe-accounting context show
+context show: Lokaler CLI-Befehl.
+Wirkung: local-read
+Argumente: name (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --scope <string>: local|global
+Beispiel:
+  vibe-accounting context show
+
+### context use
+
+vibe-accounting context use
+Aktiviert Kontext nur im gewählten Scope und entfernt dort die bisherige instance-Auswahl.
+Wirkung: local-write
+Argumente: name (Pflicht)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --scope <string> (Pflicht): local|global
+Beispiel:
+  vibe-accounting context use dev --scope local
+
+### dashboard
+
+vibe-accounting dashboard
+dashboard: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --year <integer>
+  --account-id <string>
+Beispiel:
+  vibe-accounting dashboard --instance http://localhost:3020
+
+### docs llms
+
+vibe-accounting docs llms
+docs llms: Lokaler CLI-Befehl.
+Wirkung: local-read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --full
+Beispiel:
+  vibe-accounting docs llms
+
+### doctor
+
+vibe-accounting doctor
+Nur GET /health und GET /v1/stats. 403 beweist keine ungültige Identität. Keine erfundenen Scopes oder Benutzerangaben; kein Schreibtest.
+Wirkung: read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+Beispiel:
+  vibe-accounting doctor --instance http://localhost:3020
+
+### document add
+
+vibe-accounting document add
+document add: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Argumente: file (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --file <path> (Pflicht)
+  --date <date>
+  --info <string>
+  --number <string>
+Beispiel:
+  vibe-accounting document add --file ./eingabe.dat --instance http://localhost:3020
+
+### document delete
+
+vibe-accounting document delete
+document delete: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Alias für: document rm
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting document delete --id '<uuid>' --instance http://localhost:3020
+
+### document download
+
+vibe-accounting document download
+document download: Liest Original/Export und schreibt --out privat.
+Wirkung: download
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+  --out <path> (Pflicht)
+Beispiel:
+  vibe-accounting document download --id '<uuid>' --out ./export.dat --instance http://localhost:3020
+
+### document get
+
+vibe-accounting document get
+document get: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Alias für: document show
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting document get --id '<uuid>' --instance http://localhost:3020
+
+### document list
+
+vibe-accounting document list
+document list: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Alias für: documents
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --search <string>
+  --from <date>
+  --to <date>
+  --limit <integer>
+  --page <integer>
+  --sort <string>
+  --order <string>: asc|desc
+  --filters <json>
+Beispiel:
+  vibe-accounting document list --instance http://localhost:3020
+
+### document rm
+
+vibe-accounting document rm
+document rm: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting document rm --id '<uuid>' --instance http://localhost:3020
+
+### document scan
+
+vibe-accounting document scan
+document scan: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting document scan --id '<uuid>' --instance http://localhost:3020
+
+### document show
+
+vibe-accounting document show
+document show: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting document show --id '<uuid>' --instance http://localhost:3020
+
+### document update
+
+vibe-accounting document update
+document update: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+  --date <date>
+  --info <string>
+  --number <string>
+Bedingungen:
+  {"when":{},"atLeastOne":["date","info","number"]}
+Beispiel:
+  vibe-accounting document update --id '<uuid>' --date 2026-01-15 --instance http://localhost:3020
+
+### documents
+
+vibe-accounting documents
+documents: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --search <string>
+  --from <date>
+  --to <date>
+  --limit <integer>
+  --page <integer>
+  --sort <string>
+  --order <string>: asc|desc
+  --filters <json>
+Beispiel:
+  vibe-accounting documents --instance http://localhost:3020
+
+### euer
+
+vibe-accounting euer
+euer: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --year <integer>
+Beispiel:
+  vibe-accounting euer --instance http://localhost:3020
+
+### export backup
+
+vibe-accounting export backup
+export backup: Liest Original/Export und schreibt --out privat.
+Wirkung: download
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --out <path> (Pflicht)
+Beispiel:
+  vibe-accounting export backup --out ./export.dat --instance http://localhost:3020
+
+### export datev
+
+vibe-accounting export datev
+export datev: Liest Original/Export und schreibt --out privat.
+Wirkung: download
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --from <date> (Pflicht)
+  --to <date> (Pflicht)
+  --out <path> (Pflicht)
+Beispiel:
+  vibe-accounting export datev --from 2026-01-15 --to 2026-01-15 --out ./export.dat --instance http://localhost:3020
+
+### export db
+
+vibe-accounting export db
+Historischer SQL-Dump ist serverseitig deaktiviert. Fachbackup über export backup verwenden.
+Wirkung: download
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --out <path> (Pflicht)
+Beispiel:
+  vibe-accounting export db --out ./export.dat --instance http://localhost:3020
+
+### export z3
+
+vibe-accounting export z3
+export z3: Liest Original/Export und schreibt --out privat.
+Wirkung: download
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --out <path> (Pflicht)
+Beispiel:
+  vibe-accounting export z3 --out ./export.dat --instance http://localhost:3020
+
+### filing add
+
+vibe-accounting filing add
+filing add: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --kind <string> (Pflicht): ustva
+  --period <string> (Pflicht)
+  --method <string> (Pflicht): soll|ist
+  --reason <string> (Pflicht)
+  --replaces-id <string>
+Beispiel:
+  vibe-accounting filing add --kind ustva --period '<text>' --method soll --reason '<text>' --instance http://localhost:3020
+
+### filing event add
+
+vibe-accounting filing event add
+filing event add: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --type <string> (Pflicht): submitted|accepted|rejected
+  --document-id <string> (Pflicht)
+  --reference <string> (Pflicht)
+  --note <string> (Pflicht)
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting filing event add --type submitted --document-id '<uuid>' --reference '<text>' --note '<text>' --id '<uuid>' --instance http://localhost:3020
+
+### filing get
+
+vibe-accounting filing get
+filing get: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Alias für: filing show
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting filing get --id '<uuid>' --instance http://localhost:3020
+
+### filing list
+
+vibe-accounting filing list
+filing list: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Alias für: filings
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --page <integer>
+  --limit <integer>
+  --kind <string>: ustva
+  --period <string>
+  --method <string>: soll|ist
+Beispiel:
+  vibe-accounting filing list --instance http://localhost:3020
+
+### filing show
+
+vibe-accounting filing show
+filing show: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting filing show --id '<uuid>' --instance http://localhost:3020
+
+### filings
+
+vibe-accounting filings
+filings: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --page <integer>
+  --limit <integer>
+  --kind <string>: ustva
+  --period <string>
+  --method <string>: soll|ist
+Beispiel:
+  vibe-accounting filings --instance http://localhost:3020
+
+### health
+
+vibe-accounting health
+health: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+Beispiel:
+  vibe-accounting health --instance http://localhost:3020
+
+### import wiso
+
+vibe-accounting import wiso
+Ohne --commit nur Importvorschau. --commit schreibt Buchungen.
+Wirkung: conditional-write
+Argumente: file (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --file <path> (Pflicht)
+  --commit
+Beispiel:
+  vibe-accounting import wiso --file ./eingabe.dat --instance http://localhost:3020
+
+### invoice add
+
+vibe-accounting invoice add
+invoice add: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --contact-id <string> (Pflicht)
+  --item <string> (wiederholbar)
+  --items <json>
+  --issue-date <date>
+  --due-date <date>
+  --valid-until <date>
+  --notes <string>
+  --delivery-date <date>
+  --buyer-reference <string>
+  --seller-snapshot <json>
+  --buyer-snapshot <json>
+Bedingungen:
+  {"when":{},"atLeastOne":["item","items"]}
+Beispiel:
+  vibe-accounting invoice add --contact-id '<uuid>' --item "Beratung | 1 | 19.99 | 19" --instance http://localhost:3020
+
+### invoice convert
+
+vibe-accounting invoice convert
+invoice convert: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting invoice convert --id '<uuid>' --instance http://localhost:3020
+
+### invoice correction add
+
+vibe-accounting invoice correction add
+Korrektur und tatsächliche Geldrückzahlung sind getrennte Vorgänge.
+Wirkung: write
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --issue-date <date> (Pflicht)
+  --legal-ground <string> (Pflicht): agreed_repayment
+  --reason <string> (Pflicht)
+  --document-id <string> (Pflicht)
+  --vat-pending-account-id <string> (Pflicht)
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting invoice correction add --issue-date 2026-01-15 --legal-ground agreed_repayment --reason '<text>' --document-id '<uuid>' --vat-pending-account-id '<uuid>' --id '<uuid>' --instance http://localhost:3020
+
+### invoice correction get
+
+vibe-accounting invoice correction get
+invoice correction get: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Alias für: invoice correction show
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting invoice correction get --id '<uuid>' --instance http://localhost:3020
+
+### invoice correction pdf
+
+vibe-accounting invoice correction pdf
+invoice correction pdf: Liest Original/Export und schreibt --out privat.
+Wirkung: download
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+  --out <path> (Pflicht)
+Beispiel:
+  vibe-accounting invoice correction pdf --id '<uuid>' --out ./export.dat --instance http://localhost:3020
+
+### invoice correction show
+
+vibe-accounting invoice correction show
+invoice correction show: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting invoice correction show --id '<uuid>' --instance http://localhost:3020
+
+### invoice correction xml
+
+vibe-accounting invoice correction xml
+invoice correction xml: Liest Original/Export und schreibt --out privat.
+Wirkung: download
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+  --out <path> (Pflicht)
+Beispiel:
+  vibe-accounting invoice correction xml --id '<uuid>' --out ./export.dat --instance http://localhost:3020
+
+### invoice delete
+
+vibe-accounting invoice delete
+invoice delete: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Alias für: invoice rm
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting invoice delete --id '<uuid>' --instance http://localhost:3020
+
+### invoice finalize
+
+vibe-accounting invoice finalize
+Vergibt Nummer und friert Rechnung und Originale ein.
+Wirkung: write
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting invoice finalize --id '<uuid>' --instance http://localhost:3020
+
+### invoice get
+
+vibe-accounting invoice get
+invoice get: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Alias für: invoice show
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting invoice get --id '<uuid>' --instance http://localhost:3020
+
+### invoice list
+
+vibe-accounting invoice list
+invoice list: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Alias für: invoices
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --status <string>: draft|final|sent|paid|partial|overdue|cancelled
+  --type <string>: invoice|quote
+  --overdue <boolean-string>: true|false
+  --limit <integer>
+  --page <integer>
+  --sort <string>
+  --order <string>: asc|desc
+  --search <string>
+  --filters <json>
+Beispiel:
+  vibe-accounting invoice list --instance http://localhost:3020
+
+### invoice payment add
+
+vibe-accounting invoice payment add
+Erfasst tatsächlichen Zahlungseingang und zugehörige Buchungen, keine simulierte Zahlung.
+Wirkung: write
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+  --amount <decimal> (Pflicht)
+  --booking-id <string>
+  --bank-account-id <string>
+  --paid-at <date>
+Beispiel:
+  vibe-accounting invoice payment add --id '<uuid>' --amount 19.99 --instance http://localhost:3020
+
+### invoice pdf
+
+vibe-accounting invoice pdf
+invoice pdf: Liest Original/Export und schreibt --out privat.
+Wirkung: download
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+  --out <path> (Pflicht)
+Beispiel:
+  vibe-accounting invoice pdf --id '<uuid>' --out ./export.dat --instance http://localhost:3020
+
+### invoice refund add
+
+vibe-accounting invoice refund add
+Erfasst belegte Geldrückzahlung. Idempotenzschlüssel unverändert wiederverwenden; keine blinden Wiederholungen.
+Wirkung: write
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --source-payment-id <string> (Pflicht)
+  --kind <string> (Pflicht): consideration|overpayment
+  --correction-id <string>
+  --amount <decimal> (Pflicht)
+  --refunded-at <date> (Pflicht)
+  --bank-account-id <string> (Pflicht)
+  --document-id <string> (Pflicht)
+  --reference <string> (Pflicht)
+  --reason <string> (Pflicht)
+  --idempotency-key <string> (Pflicht)
+  --booking-id <string>
+  --id <string> (Pflicht)
+Bedingungen:
+  {"when":{"kind":"consideration"},"required":["correction-id"]}
+  {"when":{"kind":"overpayment"},"forbidden":["correction-id"]}
+Beispiel:
+  vibe-accounting invoice refund add --source-payment-id '<uuid>' --kind consideration --amount 19.99 --refunded-at 2026-01-15 --bank-account-id '<uuid>' --document-id '<uuid>' --reference '<text>' --reason '<text>' --idempotency-key '<uuid>' --id '<uuid>' --correction-id '<uuid>' --instance http://localhost:3020
+
+### invoice refunds
+
+vibe-accounting invoice refunds
+invoice refunds: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting invoice refunds --id '<uuid>' --instance http://localhost:3020
+
+### invoice rm
+
+vibe-accounting invoice rm
+invoice rm: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting invoice rm --id '<uuid>' --instance http://localhost:3020
+
+### invoice send
+
+vibe-accounting invoice send
+Versendet die Rechnung per E-Mail.
+Wirkung: write
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+  --to <email>
+Beispiel:
+  vibe-accounting invoice send --id '<uuid>' --instance http://localhost:3020
+
+### invoice show
+
+vibe-accounting invoice show
+invoice show: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting invoice show --id '<uuid>' --instance http://localhost:3020
+
+### invoice update
+
+vibe-accounting invoice update
+invoice update: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+  --notes <string>
+  --due-date <date>
+  --issue-date <date>
+  --contact-id <string>
+  --item <string> (wiederholbar)
+  --items <json>
+  --delivery-date <date>
+  --buyer-reference <string>
+  --seller-snapshot <json>
+  --buyer-snapshot <json>
+  --valid-until <date>
+  --status <string>: draft|sent|overdue|cancelled
+Bedingungen:
+  {"when":{},"atLeastOne":["notes","due-date","issue-date","contact-id","item","items","delivery-date","buyer-reference","seller-snapshot","buyer-snapshot","valid-until","status"]}
+Beispiel:
+  vibe-accounting invoice update --id '<uuid>' --notes '<text>' --instance http://localhost:3020
+
+### invoice xml
+
+vibe-accounting invoice xml
+invoice xml: Liest Original/Export und schreibt --out privat.
+Wirkung: download
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+  --out <path> (Pflicht)
+Beispiel:
+  vibe-accounting invoice xml --id '<uuid>' --out ./export.dat --instance http://localhost:3020
+
+### invoices
+
+vibe-accounting invoices
+invoices: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --status <string>: draft|final|sent|paid|partial|overdue|cancelled
+  --type <string>: invoice|quote
+  --overdue <boolean-string>: true|false
+  --limit <integer>
+  --page <integer>
+  --sort <string>
+  --order <string>: asc|desc
+  --search <string>
+  --filters <json>
+Beispiel:
+  vibe-accounting invoices --instance http://localhost:3020
+
+### number-range list
+
+vibe-accounting number-range list
+number-range list: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Alias für: number-ranges
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+Beispiel:
+  vibe-accounting number-range list --instance http://localhost:3020
+
+### number-ranges
+
+vibe-accounting number-ranges
+number-ranges: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+Beispiel:
+  vibe-accounting number-ranges --instance http://localhost:3020
+
+### number-ranges add
+
+vibe-accounting number-ranges add
+number-ranges add: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --kind <string> (Pflicht): invoice|quote|receipt
+  --prefix <string>
+  --letter <string>
+  --year <integer>
+  --current <integer>
+Beispiel:
+  vibe-accounting number-ranges add --kind invoice --instance http://localhost:3020
+
+### number-ranges delete
+
+vibe-accounting number-ranges delete
+number-ranges delete: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Alias für: number-ranges rm
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting number-ranges delete --id '<uuid>' --instance http://localhost:3020
+
+### number-ranges ensure
+
+vibe-accounting number-ranges ensure
+number-ranges ensure: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --kind <string> (Pflicht): invoice|quote|receipt
+  --prefix <string>
+  --letter <string>
+  --year <integer>
+  --current <integer>
+Beispiel:
+  vibe-accounting number-ranges ensure --kind invoice --instance http://localhost:3020
+
+### number-ranges get
+
+vibe-accounting number-ranges get
+number-ranges get: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Alias für: number-ranges show
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting number-ranges get --id '<uuid>' --instance http://localhost:3020
+
+### number-ranges list
+
+vibe-accounting number-ranges list
+number-ranges list: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Alias für: number-ranges
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+Beispiel:
+  vibe-accounting number-ranges list --instance http://localhost:3020
+
+### number-ranges next
+
+vibe-accounting number-ranges next
+number-ranges next: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --kind <string> (Pflicht): invoice|quote|receipt
+Beispiel:
+  vibe-accounting number-ranges next --kind invoice --instance http://localhost:3020
+
+### number-ranges rm
+
+vibe-accounting number-ranges rm
+number-ranges rm: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting number-ranges rm --id '<uuid>' --instance http://localhost:3020
+
+### number-ranges show
+
+vibe-accounting number-ranges show
+number-ranges show: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting number-ranges show --id '<uuid>' --instance http://localhost:3020
+
+### number-ranges update
+
+vibe-accounting number-ranges update
+number-ranges update: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --prefix <string>
+  --letter <string>
+  --year <integer>
+  --current <integer>
+  --id <string> (Pflicht)
+Bedingungen:
+  {"when":{},"atLeastOne":["prefix","letter","year","current"]}
+Beispiel:
+  vibe-accounting number-ranges update --id '<uuid>' --prefix '<text>' --instance http://localhost:3020
+
+### open-items
+
+vibe-accounting open-items
+open-items: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --page <integer>
+  --limit <integer>
+  --sort <string>
+  --order <string>: asc|desc
+  --search <string>
+  --filters <json>
+Beispiel:
+  vibe-accounting open-items --instance http://localhost:3020
+
+### period list
+
+vibe-accounting period list
+period list: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Alias für: periods
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+Beispiel:
+  vibe-accounting period list --instance http://localhost:3020
+
+### period lock
+
+vibe-accounting period lock
+period lock: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --note <string>
+  --period <string> (Pflicht)
+Beispiel:
+  vibe-accounting period lock --period '<text>' --instance http://localhost:3020
+
+### period unlock
+
+vibe-accounting period unlock
+period unlock: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --reason <string>
+  --note <string>
+  --period <string> (Pflicht)
+Beispiel:
+  vibe-accounting period unlock --period '<text>' --instance http://localhost:3020
+
+### periods
+
+vibe-accounting periods
+periods: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+Beispiel:
+  vibe-accounting periods --instance http://localhost:3020
+
+### quote add
+
+vibe-accounting quote add
+quote add: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --contact-id <string> (Pflicht)
+  --item <string> (wiederholbar)
+  --items <json>
+  --valid-until <date>
+  --notes <string>
+  --delivery-date <date>
+  --buyer-reference <string>
+  --seller-snapshot <json>
+  --buyer-snapshot <json>
+  --issue-date <date>
+  --due-date <date>
+Bedingungen:
+  {"when":{},"atLeastOne":["item","items"]}
+Beispiel:
+  vibe-accounting quote add --contact-id '<uuid>' --item "Beratung | 1 | 19.99 | 19" --instance http://localhost:3020
+
+### quote convert
+
+vibe-accounting quote convert
+quote convert: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting quote convert --id '<uuid>' --instance http://localhost:3020
+
+### quote delete
+
+vibe-accounting quote delete
+quote delete: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Alias für: quote rm
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting quote delete --id '<uuid>' --instance http://localhost:3020
+
+### quote get
+
+vibe-accounting quote get
+quote get: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Alias für: quote show
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting quote get --id '<uuid>' --instance http://localhost:3020
+
+### quote list
+
+vibe-accounting quote list
+quote list: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Alias für: quotes
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --status <string>: draft|sent|accepted|declined|expired
+  --limit <integer>
+  --page <integer>
+  --sort <string>
+  --order <string>: asc|desc
+  --search <string>
+  --filters <json>
+Beispiel:
+  vibe-accounting quote list --instance http://localhost:3020
+
+### quote rm
+
+vibe-accounting quote rm
+quote rm: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting quote rm --id '<uuid>' --instance http://localhost:3020
+
+### quote show
+
+vibe-accounting quote show
+quote show: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting quote show --id '<uuid>' --instance http://localhost:3020
+
+### quote update
+
+vibe-accounting quote update
+quote update: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+  --notes <string>
+  --due-date <date>
+  --issue-date <date>
+  --contact-id <string>
+  --item <string> (wiederholbar)
+  --items <json>
+  --delivery-date <date>
+  --buyer-reference <string>
+  --seller-snapshot <json>
+  --buyer-snapshot <json>
+  --valid-until <date>
+  --status <string>: draft|sent|accepted|declined|expired
+Bedingungen:
+  {"when":{},"atLeastOne":["notes","due-date","issue-date","contact-id","item","items","delivery-date","buyer-reference","seller-snapshot","buyer-snapshot","valid-until","status"]}
+Beispiel:
+  vibe-accounting quote update --id '<uuid>' --notes '<text>' --instance http://localhost:3020
+
+### quotes
+
+vibe-accounting quotes
+quotes: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --status <string>: draft|sent|accepted|declined|expired
+  --limit <integer>
+  --page <integer>
+  --sort <string>
+  --order <string>: asc|desc
+  --search <string>
+  --filters <json>
+Beispiel:
+  vibe-accounting quotes --instance http://localhost:3020
+
+### reminder add
+
+vibe-accounting reminder add
+reminder add: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --invoice-id <string> (Pflicht)
+  --level <integer> (Pflicht)
+  --notes <string>
+Beispiel:
+  vibe-accounting reminder add --invoice-id '<uuid>' --level 1 --instance http://localhost:3020
+
+### reminder delete
+
+vibe-accounting reminder delete
+reminder delete: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Alias für: reminder rm
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting reminder delete --id '<uuid>' --instance http://localhost:3020
+
+### reminder get
+
+vibe-accounting reminder get
+reminder get: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Alias für: reminder show
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting reminder get --id '<uuid>' --instance http://localhost:3020
+
+### reminder list
+
+vibe-accounting reminder list
+reminder list: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Alias für: reminders
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --due-within-days <integer>
+  --page <integer>
+  --limit <integer>
+  --sort <string>
+  --order <string>: asc|desc
+  --search <string>
+  --filters <json>
+Beispiel:
+  vibe-accounting reminder list --instance http://localhost:3020
+
+### reminder rm
+
+vibe-accounting reminder rm
+reminder rm: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting reminder rm --id '<uuid>' --instance http://localhost:3020
+
+### reminder show
+
+vibe-accounting reminder show
+reminder show: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting reminder show --id '<uuid>' --instance http://localhost:3020
+
+### reminder update
+
+vibe-accounting reminder update
+reminder update: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --level <integer>
+  --sent-at <date>
+  --notes <string>
+  --id <string> (Pflicht)
+Bedingungen:
+  {"when":{},"atLeastOne":["level","sent-at","notes"]}
+Beispiel:
+  vibe-accounting reminder update --id '<uuid>' --level 1 --instance http://localhost:3020
+
+### reminders
+
+vibe-accounting reminders
+reminders: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --due-within-days <integer>
+  --page <integer>
+  --limit <integer>
+  --sort <string>
+  --order <string>: asc|desc
+  --search <string>
+  --filters <json>
+Beispiel:
+  vibe-accounting reminders --instance http://localhost:3020
+
+### report account-statement
+
+vibe-accounting report account-statement
+report account-statement: Lokaler CLI-Befehl.
+Wirkung: read-or-download
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --as-of <date> (Pflicht)
+  --format <string>: json|csv
+  --out <path>
+Bedingungen:
+  {"when":{"format":"csv"},"required":["out"]}
+Beispiel:
+  vibe-accounting report account-statement --as-of 2026-01-15 --instance http://localhost:3020
+
+### report asset-register
+
+vibe-accounting report asset-register
+report asset-register: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --year <integer> (Pflicht)
+Beispiel:
+  vibe-accounting report asset-register --year 2026 --instance http://localhost:3020
+
+### report balance-sheet
+
+vibe-accounting report balance-sheet
+report balance-sheet: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --as-of <date> (Pflicht)
+Beispiel:
+  vibe-accounting report balance-sheet --as-of 2026-01-15 --instance http://localhost:3020
+
+### report income-statement
+
+vibe-accounting report income-statement
+report income-statement: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --from <date> (Pflicht)
+  --to <date> (Pflicht)
+Beispiel:
+  vibe-accounting report income-statement --from 2026-01-15 --to 2026-01-15 --instance http://localhost:3020
+
+### report ledger
+
+vibe-accounting report ledger
+report ledger: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --account <string> (Pflicht)
+  --from <date> (Pflicht)
+  --to <date> (Pflicht)
+Beispiel:
+  vibe-accounting report ledger --account '<text>' --from 2026-01-15 --to 2026-01-15 --instance http://localhost:3020
+
+### report statutory-reserve
+
+vibe-accounting report statutory-reserve
+report statutory-reserve: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --year <integer> (Pflicht)
+Beispiel:
+  vibe-accounting report statutory-reserve --year 2026 --instance http://localhost:3020
+
+### report trial-balance
+
+vibe-accounting report trial-balance
+report trial-balance: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --as-of <date> (Pflicht)
+Beispiel:
+  vibe-accounting report trial-balance --as-of 2026-01-15 --instance http://localhost:3020
+
+### setup
+
+vibe-accounting setup
+setup: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --display-name <string> (Pflicht)
+  --entity-type <string>: company|person
+  --legal-name <string>
+  --tax-id <string>
+  --tax-number <string>
+  --first-name <string>
+  --last-name <string>
+  --email <email>
+  --phone <string>
+  --website <string>
+  --street <string>
+  --zip <string>
+  --city <string>
+  --country <string>
+  --address-kind <string>: billing|shipping|other
+  --bank-name <string>
+  --iban <string>
+  --bic <string>
+  --holder <string>
+  --receipt-prefix <string>
+  --receipt-letter <string>
+  --categories <string>
+  --skip-categories
+  --skip-bank
+  --skip-range
+  --invoice-prefix <string>
+  --invoice-letter <string>
+  --quote-prefix <string>
+  --quote-letter <string>
+  --skr-account <string>
+Beispiel:
+  vibe-accounting setup --display-name '<text>' --instance http://localhost:3020
+
+### skr
+
+vibe-accounting skr
+skr: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --framework <string>: 03|04|07|14|49|51|70
+  --search <string>
+  --limit <integer>
+  --page <integer>
+  --sort <string>
+  --order <string>: asc|desc
+  --filters <json>
+Beispiel:
+  vibe-accounting skr --instance http://localhost:3020
+
+### skr add
+
+vibe-accounting skr add
+skr add: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --framework <string> (Pflicht): 03|04|07|14|49|51|70
+  --number <string> (Pflicht)
+  --name <string> (Pflicht)
+  --is-default <boolean-string>: true|false
+  --show-in-menu <boolean-string>: true|false
+Beispiel:
+  vibe-accounting skr add --framework 03 --number '<text>' --name '<text>' --instance http://localhost:3020
+
+### skr delete
+
+vibe-accounting skr delete
+skr delete: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Alias für: skr rm
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting skr delete --id '<uuid>' --instance http://localhost:3020
+
+### skr get
+
+vibe-accounting skr get
+skr get: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Alias für: skr show
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting skr get --id '<uuid>' --instance http://localhost:3020
+
+### skr history
+
+vibe-accounting skr history
+skr history: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --page <integer>
+  --limit <integer>
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting skr history --id '<uuid>' --instance http://localhost:3020
+
+### skr list
+
+vibe-accounting skr list
+skr list: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Alias für: skr
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --framework <string>: 03|04|07|14|49|51|70
+  --search <string>
+  --limit <integer>
+  --page <integer>
+  --sort <string>
+  --order <string>: asc|desc
+  --filters <json>
+Beispiel:
+  vibe-accounting skr list --instance http://localhost:3020
+
+### skr rm
+
+vibe-accounting skr rm
+skr rm: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting skr rm --id '<uuid>' --instance http://localhost:3020
+
+### skr show
+
+vibe-accounting skr show
+skr show: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting skr show --id '<uuid>' --instance http://localhost:3020
+
+### skr update
+
+vibe-accounting skr update
+skr update: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+  --framework <string>: 03|04|07|14|49|51|70
+  --number <string>
+  --name <string>
+  --is-default <boolean-string>: true|false
+  --show-in-menu <boolean-string>: true|false
+Bedingungen:
+  {"when":{},"atLeastOne":["framework","number","name","is-default","show-in-menu"]}
+Beispiel:
+  vibe-accounting skr update --id '<uuid>' --framework 03 --instance http://localhost:3020
+
+### stats
+
+vibe-accounting stats
+stats: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+Beispiel:
+  vibe-accounting stats --instance http://localhost:3020
+
+### token list
+
+vibe-accounting token list
+token list: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Alias für: tokens ls
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+Beispiel:
+  vibe-accounting token list --instance http://localhost:3020
+
+### tokens create
+
+vibe-accounting tokens create
+Token-Erstellung verlangt eine berechtigte Web-Session unter /settings/tokens. Die Token-CLI kann keine Tokens erzeugen oder eigene Scopes hochstufen. Für Erfassungsrichtlinien als Owner explizit read, write und admin wählen. Standard sind 30 Tage; --expires-in-days erlaubt 1 bis 90. --no-expiry sendet ausdrücklich expiresInDays:null, kein automatischer Ablauf bis zum Widerruf. Nicht mit --expires-in-days kombinieren. Bei Verlust sofort widerrufen; bestehende Tokens werden nicht verlängert.
+Wirkung: write
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --name <string> (Pflicht)
+  --scopes <string>
+  --expires-in-days <integer>
+  --no-expiry
+Bedingungen:
+  {"when":{"no-expiry":true},"forbidden":["expires-in-days"]}
+Beispiel:
+  vibe-accounting tokens create --name '<text>' --instance http://localhost:3020
+
+### tokens ls
+
+vibe-accounting tokens ls
+tokens ls: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+Beispiel:
+  vibe-accounting tokens ls --instance http://localhost:3020
+
+### tokens revoke
+
+vibe-accounting tokens revoke
+tokens revoke: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting tokens revoke --id '<uuid>' --instance http://localhost:3020
+
+### trip add
+
+vibe-accounting trip add
+trip add: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --driver <string> (Pflicht)
+  --date <date> (Pflicht)
+  --start-location <string> (Pflicht)
+  --destination <string> (Pflicht)
+  --odometer-start <integer> (Pflicht)
+  --odometer-end <integer> (Pflicht)
+  --document-id <string>
+  --notes <string>
+Beispiel:
+  vibe-accounting trip add --driver '<text>' --date 2026-01-15 --start-location '<text>' --destination '<text>' --odometer-start 1 --odometer-end 1 --instance http://localhost:3020
+
+### trip delete
+
+vibe-accounting trip delete
+trip delete: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Alias für: trip rm
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting trip delete --id '<uuid>' --instance http://localhost:3020
+
+### trip get
+
+vibe-accounting trip get
+trip get: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Alias für: trip show
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting trip get --id '<uuid>' --instance http://localhost:3020
+
+### trip list
+
+vibe-accounting trip list
+trip list: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Alias für: trips
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --driver <string>
+  --from <date>
+  --to <date>
+  --limit <integer>
+  --page <integer>
+  --sort <string>
+  --order <string>: asc|desc
+  --search <string>
+  --filters <json>
+Beispiel:
+  vibe-accounting trip list --instance http://localhost:3020
+
+### trip rm
+
+vibe-accounting trip rm
+trip rm: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting trip rm --id '<uuid>' --instance http://localhost:3020
+
+### trip show
+
+vibe-accounting trip show
+trip show: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting trip show --id '<uuid>' --instance http://localhost:3020
+
+### trips
+
+vibe-accounting trips
+trips: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --driver <string>
+  --from <date>
+  --to <date>
+  --limit <integer>
+  --page <integer>
+  --sort <string>
+  --order <string>: asc|desc
+  --search <string>
+  --filters <json>
+Beispiel:
+  vibe-accounting trips --instance http://localhost:3020
+
+### trips last
+
+vibe-accounting trips last
+trips last: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --driver <string> (Pflicht)
+Beispiel:
+  vibe-accounting trips last --driver '<text>' --instance http://localhost:3020
+
+### user accept-invitation
+
+vibe-accounting user accept-invitation
+user accept-invitation: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --token <string> (Pflicht)
+  --password-file <path> (Pflicht)
+Beispiel:
+  vibe-accounting user accept-invitation --token '<vai_TOKEN>' --password-file ./eingabe.dat --instance http://localhost:3020
+
+### user invite
+
+vibe-accounting user invite
+user invite: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --email <email> (Pflicht)
+  --role <string>
+Beispiel:
+  vibe-accounting user invite --email '<text>' --instance http://localhost:3020
+
+### user list
+
+vibe-accounting user list
+user list: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Alias für: users
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+Beispiel:
+  vibe-accounting user list --instance http://localhost:3020
+
+### user update
+
+vibe-accounting user update
+user update: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --role <string>
+  --disabled <boolean-string>: true|false
+  --id <string> (Pflicht)
+Bedingungen:
+  {"when":{},"atLeastOne":["role","disabled"]}
+Beispiel:
+  vibe-accounting user update --id '<uuid>' --role '<text>' --instance http://localhost:3020
+
+### users
+
+vibe-accounting users
+users: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+Beispiel:
+  vibe-accounting users --instance http://localhost:3020
+
+### ustva cases
+
+vibe-accounting ustva cases
+ustva cases: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+Beispiel:
+  vibe-accounting ustva cases --instance http://localhost:3020
+
+### ustva preview
+
+vibe-accounting ustva preview
+ustva preview: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --month <string> (Pflicht)
+  --method <string>: soll|ist
+Beispiel:
+  vibe-accounting ustva preview --month '<text>' --instance http://localhost:3020
+
+### version
+
+vibe-accounting version
+version: Lokaler CLI-Befehl.
+Wirkung: local-read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+Beispiel:
+  vibe-accounting version
+
+### worktime
+
+vibe-accounting worktime
+worktime: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --person <string>
+  --from <date>
+  --to <date>
+  --kind <string>: work|vacation|sick|holiday
+  --limit <integer>
+  --page <integer>
+  --sort <string>
+  --order <string>: asc|desc
+  --search <string>
+  --filters <json>
+Beispiel:
+  vibe-accounting worktime --instance http://localhost:3020
+
+### worktime add
+
+vibe-accounting worktime add
+worktime add: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --person-name <string> (Pflicht)
+  --date <date> (Pflicht)
+  --kind <string> (Pflicht): work|vacation|sick|holiday
+  --start <string>
+  --end <string>
+  --break-minutes <integer>
+  --location <string>
+  --contact-id <string>
+  --notes <string>
+Beispiel:
+  vibe-accounting worktime add --person-name '<text>' --date 2026-01-15 --kind work --instance http://localhost:3020
+
+### worktime delete
+
+vibe-accounting worktime delete
+worktime delete: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Alias für: worktime rm
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting worktime delete --id '<uuid>' --instance http://localhost:3020
+
+### worktime get
+
+vibe-accounting worktime get
+worktime get: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Alias für: worktime show
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting worktime get --id '<uuid>' --instance http://localhost:3020
+
+### worktime list
+
+vibe-accounting worktime list
+worktime list: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Alias für: worktime
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --person <string>
+  --from <date>
+  --to <date>
+  --kind <string>: work|vacation|sick|holiday
+  --limit <integer>
+  --page <integer>
+  --sort <string>
+  --order <string>: asc|desc
+  --search <string>
+  --filters <json>
+Beispiel:
+  vibe-accounting worktime list --instance http://localhost:3020
+
+### worktime pdf
+
+vibe-accounting worktime pdf
+worktime pdf: Liest Original/Export und schreibt --out privat.
+Wirkung: download
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+  --out <path> (Pflicht)
+Beispiel:
+  vibe-accounting worktime pdf --id '<uuid>' --out ./export.dat --instance http://localhost:3020
+
+### worktime rm
+
+vibe-accounting worktime rm
+worktime rm: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Wirkung: write
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting worktime rm --id '<uuid>' --instance http://localhost:3020
+
+### worktime show
+
+vibe-accounting worktime show
+worktime show: Liest Daten ohne fachlichen Schreibauftrag.
+Wirkung: read
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting worktime show --id '<uuid>' --instance http://localhost:3020

@@ -7,6 +7,7 @@
 import { UsageError, connect, download, request, upload } from "./client.mjs";
 import { booleanFlag, integerFlag, jsonFlag, LIST_FLAGS, listQuery } from "./fields.mjs";
 import { dateFlag, positiveEuroFlag } from "./financial-commands.mjs";
+import { BOOKING_TAX_HELP, bookingTaxLabel, validateCapitalBooking } from "./booking-tax.mjs";
 
 /** Parsed flag bag — `instance` and `json` are reserved, everything else is a command flag. */
 export function flag(args, ...names) {
@@ -119,7 +120,7 @@ export function todayIso() {
 // --------------------------------------------------- unknown-flag detection
 // P1-19/P2-08: unbekannte Flags werfen einen Fehler statt stillschweigend
 // ignoriert zu werden. Ein Befehl pro Schlüssel ("command sub").
-const GLOBAL_FLAGS = ["instance", "json", "help", "h"];
+const GLOBAL_FLAGS = ["instance", "context", "json", "help", "h", "debug", "timeout-ms", "version"];
 
 export const COMMAND_FLAGS = {
   config: GLOBAL_FLAGS,
@@ -198,7 +199,7 @@ export const COMMAND_FLAGS = {
   "import wiso": [...GLOBAL_FLAGS, "file", "commit"],
   "export datev": [...GLOBAL_FLAGS, "from", "to", "out"],
   "export db": [...GLOBAL_FLAGS, "out"],
-  "tokens create": [...GLOBAL_FLAGS, "name", "scopes", "expires-in-days"],
+  "tokens create": [...GLOBAL_FLAGS, "name", "scopes", "expires-in-days", "no-expiry"],
   "tokens ls": GLOBAL_FLAGS,
   "tokens revoke": [...GLOBAL_FLAGS, "id"],
   "number-ranges": GLOBAL_FLAGS,
@@ -282,11 +283,12 @@ export async function cmdBookings(args, ctx) {
         date: b.booking_date ?? "",
         type: b.type ?? "",
         amount: eurCell(b),
+        Steuerkategorie: bookingTaxLabel(b),
         status: b.status ?? "",
         doc: b.document_number ?? "",
         notes: (b.notes ?? "").slice(0, 40)
       })),
-      ["id", "date", "type", "amount", "status", "doc", "notes"]
+      ["id", "date", "type", "amount", "Steuerkategorie", "status", "doc", "notes"]
     )
   );
   console.log(`\n${rows.length}/${total} Buchung(en) auf ${url}`);
@@ -308,7 +310,10 @@ Usage:
   vibe-accounting booking reverse --id <id> [--reason <v>]   (Storno per Gegenbuchung)
   vibe-accounting booking link-doc --id <bookingId> --document-id <docId>
   vibe-accounting booking unlink-doc --id <bookingId> --document-id <docId>
-  vibe-accounting booking suggest --bank-id <id>`;
+  vibe-accounting booking suggest --bank-id <id>
+  vibe-accounting booking entry add --id <bankkopf-id> --amount <eur> [--tax-category <kategorie> ...]
+
+${BOOKING_TAX_HELP}`;
 
 const BOOKING_FIELDS = [
   ["type", "type"],
@@ -346,6 +351,7 @@ export async function cmdBookingShow(args, ctx) {
     `  Datum:    ${b.booking_date ?? "—"} (Steuer: ${b.tax_date ?? "—"})`,
     `  Betrag:   ${eurCell(b)} ${b.currency ?? ""}`,
     `  Steuer:   ${b.tax_rate ?? "—"} % (${eurCell(b, "tax_amount_eur", "tax_amount")})`,
+    `  Steuerkategorie: ${bookingTaxLabel(b)}`,
     `  Status:   ${b.status ?? "—"}`,
     `  Belegnr.: ${b.document_number ?? "—"}`,
     `  IBAN:     ${b.foreign_iban ?? "—"}`,
@@ -353,7 +359,7 @@ export async function cmdBookingShow(args, ctx) {
   ];
   if (Array.isArray(b.entries) && b.entries.length) {
     lines.push(`  Splits (${b.entries.length}):`);
-    for (const e of b.entries) lines.push(`    - ${short(e.id)} ${e.booking_date ?? ""} ${eurCell(e)} ${e.notes ?? ""}`);
+    for (const e of b.entries) lines.push(`    - ${short(e.id)} ${e.booking_date ?? ""} ${eurCell(e)} ${bookingTaxLabel(e)} ${e.notes ?? ""}`);
   }
   if (Array.isArray(b.documents) && b.documents.length) {
     lines.push(`  Belege (${b.documents.length}):`);
@@ -375,12 +381,13 @@ export async function cmdBookingAdd(args, ctx) {
   const body = { type, booking_date: date, amount_eur: amount };
   if (args['document-id'] !== undefined) body.document_id = args['document-id'];
   copyOpts(args, body, BOOKING_FIELDS.filter(([o]) => !["type", "date", "amount"].includes(o)));
+  validateCapitalBooking(body);
   if (!body.status && (!body.coa_id || !body.counter_coa_id)) {
     body.status = "draft";
   }
   const data = await request(url, { method: "POST", path: "/v1/bookings", body, token: key });
   const b = data?.booking ?? data;
-  emit(ctx, `Buchung angelegt ${b.id ?? ""} (${eurCell({ amount_eur: amount })} €)`, data);
+  emit(ctx, `Buchung angelegt ${b.id ?? ""} (${eurCell({ amount_eur: amount })})\n  Steuerkategorie: ${bookingTaxLabel(b)}`, data);
 }
 
 export async function cmdBookingUpdate(args, ctx) {
@@ -392,10 +399,11 @@ export async function cmdBookingUpdate(args, ctx) {
   const id = need(args, "id", "vibe-accounting booking update needs --id <id>");
   const body = {};
   copyOpts(args, body, BOOKING_FIELDS);
+  validateCapitalBooking(body);
   if (Object.keys(body).length === 0) throw new UsageError("vibe-accounting booking update needs at least one field to change");
   const data = await request(url, { method: "PUT", path: `/v1/bookings/${encodeURIComponent(id)}`, body, token: key });
   const b = data?.booking ?? data;
-  emit(ctx, `✓ Buchung aktualisiert ${b.id ?? id}`, data);
+  emit(ctx, `✓ Buchung aktualisiert ${b.id ?? id}\n  Steuerkategorie: ${bookingTaxLabel(b)}`, data);
 }
 
 export async function cmdBookingRm(args, ctx) {
@@ -418,7 +426,7 @@ export async function cmdBookingPost(args, ctx) {
   const id = need(args, "id", "vibe-accounting booking post needs --id <id>");
   const data = await request(url, { method: "POST", path: `/v1/bookings/${encodeURIComponent(id)}/post`, token: key });
   const b = data?.booking ?? data;
-  emit(ctx, `✓ Buchung festgeschrieben ${b.id ?? id}`, data);
+  emit(ctx, `✓ Buchung festgeschrieben ${b.id ?? id}\n  Steuerkategorie: ${bookingTaxLabel(b)}`, data);
 }
 
 export async function cmdBookingReverse(args, ctx) {
@@ -432,7 +440,7 @@ export async function cmdBookingReverse(args, ctx) {
   if (args.reason) body.reason = args.reason;
   const data = await request(url, { method: "POST", path: `/v1/bookings/${encodeURIComponent(id)}/reverse`, body, token: key });
   const b = data?.booking ?? data;
-  emit(ctx, `✓ Buchung storniert ${id} → Gegenbuchung ${b.id ?? ""}`, data);
+  emit(ctx, `✓ Buchung storniert ${id} → Gegenbuchung ${b.id ?? ""}\n  Steuerkategorie: ${bookingTaxLabel(b)}`, data);
 }
 
 export async function cmdBookingLinkDoc(args, ctx, unlink = false) {
@@ -2049,7 +2057,12 @@ export async function cmdTokensCreate(args, ctx) {
   const name = need(args, "name", "vibe-accounting tokens create needs --name <label>");
   const body = { name };
   if (args.scopes !== undefined) body.scopes = jsonFlag(args.scopes, "scopes");
-  if (args["expires-in-days"] !== undefined) body.expiresInDays = integerFlag(args["expires-in-days"], "expires-in-days");
+  if (args["no-expiry"] === true && args["expires-in-days"] !== undefined) throw new UsageError("--no-expiry und --expires-in-days dürfen nicht kombiniert werden");
+  if (args["no-expiry"] === true) body.expiresInDays = null;
+  else if (args["expires-in-days"] !== undefined) {
+    body.expiresInDays = integerFlag(args["expires-in-days"], "expires-in-days");
+    if (body.expiresInDays < 1 || body.expiresInDays > 90) throw new UsageError("--expires-in-days erwartet 1 bis 90 Tage; unbegrenzt ausdrücklich mit --no-expiry wählen");
+  }
   const data = await request(url, { method: "POST", path: "/v1/tokens", body, token: key });
   const token = data?.token ?? data?.secret ?? data?.apiKey;
   if (ctx.json) return emit(ctx, "", data);
@@ -2074,9 +2087,10 @@ export async function cmdTokensLs(args, ctx) {
         name: t.name ?? "",
         prefix: t.prefix ?? "",
         owner: t.ownerEmail ?? t.owner_email ?? "",
-        last: t.lastUsedAt ?? t.last_used_at ?? ""
+        last: t.lastUsedAt ?? t.last_used_at ?? "",
+        expiry: t.expiresAt === null ? "Unbegrenzt" : t.expiresAt ?? "Unbekannt"
       })),
-      ["id", "name", "prefix", "owner", "last"]
+      ["id", "name", "prefix", "owner", "last", "expiry"]
     )
   );
   console.log(`\n${rows.length}/${total} Token(s) auf ${url}`);

@@ -1,0 +1,35 @@
+# VibeAccounting Agent-CLI
+
+Deutschsprachige Buchhaltung. Plain ESM, Node >=22, keine externen Laufzeitabhängigkeiten.
+
+## Verbindliche Regeln
+
+- Tests ausschließlich lokal auf http://localhost:3020, niemals auf Produktion. Produktion nur für ausdrücklich beauftragte echte beleggestützte Vorgänge.
+- Vor jedem Schreibauftrag Ziel mit context show oder doctor --json prüfen. Keine Testbuchungen oder erfundenen Belege, Beträge, Identitäten, Scopes oder Behördenannahmen.
+- --json liefert rohe API-Daten auf stdout. Fehler als JSON auf stderr, Exit 1. Erfolg nicht aus leerem stdout ableiten.
+- EUR als Dezimalstrings übergeben; API-Minor-Units haben SCALE=4. Keine clientseitige Buchhaltungslogik erfinden.
+- Vollständige IDs unverändert verwenden. Listen sind paginiert: --page und --limit, maximal 100.
+- Vor Mutation präzise Blatthilfe lesen: vibe-accounting invoice refund add --help. commands --json enthält Typen, Pflichtfelder, Bedingungen, Aliase und Wirkungen.
+- write ändert Daten; download schreibt lokale Dateien; conditional-write kann schreiben. Import ohne --commit ist Vorschau. Keine blinden Wiederholungen nach Transportfehlern.
+- Tokens niemals ausgeben oder in Befehlszeilen/Logs kopieren. auth login --token-stdin oder --token-file verwenden. Tokenformat exakt va_ plus 48 kleine Hexzeichen. Genau ein LF/CRLF am Ende der Pipe/Datei erlaubt.
+- Kontextdateien enthalten ausschließlich URLs, niemals Tokens. context add dev --url http://localhost:3020 --scope local; context use dev --scope local. Änderungen verlangen explizites local/global.
+- Auswahl: --instance > ACCOUNTING_INSTANCE > lokale Auswahl > globale Auswahl. --context ist explizite Auswahl vor Umgebung; gemeinsam mit --instance verboten. Gleiche Namen: lokal vor global, --scope bei context show überschreibt dies. Aktive Kontexte werden nur in ihrem eigenen Scope aufgelöst.
+- context use ersetzt die bisherige Instanz im gleichen Scope. Gleichzeitiges instance/context in einer Datei ist ein Fehler, kein stiller Fallback. Entfernen löscht keine Tokens. Tokenauflösung bleibt hostbasiert, lokal vor global.
+- doctor liest nur /health und /v1/stats. 401 ungültig, 403 fehlende Berechtigung, Netzwerkfehler unbestimmt. Keine erfundenen Token-Scopes oder Benutzeridentitäten. --debug enthält nur sichere Transportdiagnose auf stderr; --timeout-ms setzt eine positive Millisekundenfrist.
+- Rechnungsfinalisierung, Versand, Zahlung, Storno, Korrektur und Rückzahlung sind verschiedene Vorgänge. Abschlussvorbereitung ist kein fertiger HGB-Abschluss und keine Steuerübermittlung.
+
+## Einstieg
+
+vibe-accounting --version
+vibe-accounting commands --json
+vibe-accounting context list --json
+vibe-accounting doctor --json
+vibe-accounting completion bash
+vibe-accounting completion zsh
+vibe-accounting docs llms --full
+
+## Stammkapitalentstehung und Einzahlung
+
+--tax-category non-taxable-capital: ausschließlich nicht umsatzsteuerbare Kapitalentstehung, kein steuerfreier oder mit 0 % besteuerter Umsatz. Nur type entry, EUR, SKR04 Soll 1298 an Haben 2900, --tax-rate 0 und --tax-amount 0. --coa und --counter-coa sind die unveränderten Konto-IDs des eigenen Mandanten; die API prüft Rahmen, Konten und vorhandene Entwurfswerte.
+Die spätere Einzahlung, Soll 1800 an Haben 1298, bleibt payment. Ein Bankkopf erfasst die Bankbewegung; nur seine festgeschriebene verknüpfte Entry-Kontierung wirkt im Hauptbuch. Keine zusätzliche freie Zahlungsbuchung.
+Ungeklärte Nullsteuerfälle bleiben exempt-review. Keine Ableitung aus 0 %, Betrag oder Konten. Widersprüchliche Steuerwerte werden abgewiesen, nicht genullt. capture_policy_missing und andere Nachweis-/Periodenblocker bleiben verbindlich.

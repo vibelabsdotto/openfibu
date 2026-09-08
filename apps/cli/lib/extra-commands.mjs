@@ -2,10 +2,14 @@ import fs from 'node:fs';
 import { assertInstance, connect, download, request, UsageError } from './client.mjs';
 import { booleanFlag, integerFlag } from './fields.mjs';
 import { FINANCIAL_ROUTES, runCloseCalculators, validateFinancial } from './financial-commands.mjs';
+import { bookingTaxLabel, validateCapitalBooking } from './booking-tax.mjs';
 
 // Additional adapters share only transport/field copying, never accounting logic.
 export const EXTRA_ROUTES = {
   ...FINANCIAL_ROUTES,
+  'booking capital preview': { path: '/v1/bookings/:id/capital-classification/preview' },
+  'booking capital show': { path: '/v1/bookings/:id/capital-classification' },
+  'booking capital classify': { method: 'POST', path: '/v1/bookings/:id/capital-classification', fields: ['document-id', 'reason', 'expected-fingerprint'], required: ['document-id', 'reason', 'expected-fingerprint'] },
   'account history': { path: '/v1/bank-accounts/:id/history', query: ['page', 'limit'] },
   'category history': { path: '/v1/categories/:id/history', query: ['page', 'limit'] },
   'contact history': { path: '/v1/contacts/:id/history', query: ['page', 'limit'] },
@@ -64,7 +68,7 @@ export const EXTRA_ROUTES = {
 };
 
 export function extraFlags(spec) {
-  return ['instance', 'json', 'help', 'h', ...(spec.fields ?? []), ...(spec.query ?? []), ...Object.values(spec.params ?? {}), ...(spec.path.includes(':id') ? ['id'] : []), ...(spec.path.includes(':period') ? ['period'] : []), ...(spec.download || spec.optionalDownload ? ['out'] : [])];
+  return ['instance', 'context', 'json', 'help', 'h', 'debug', 'timeout-ms', 'version', ...(spec.fields ?? []), ...(spec.query ?? []), ...Object.values(spec.params ?? {}), ...(spec.path.includes(':id') ? ['id'] : []), ...(spec.path.includes(':period') ? ['period'] : []), ...(spec.download || spec.optionalDownload ? ['out'] : [])];
 }
 
 export async function runExtra(command, args, ctx) {
@@ -78,6 +82,7 @@ export async function runExtra(command, args, ctx) {
   }
   if (['PUT', 'PATCH'].includes(spec.method) && !Object.keys(body).length) throw new UsageError(`${command} benötigt mindestens ein Feld`);
   validateFinancial(spec, args, body);
+  if (command === 'booking entry add') validateCapitalBooking(body);
   if (spec.contract === 'closing-calculate') return runCloseCalculators(args);
   if (command === 'user accept-invitation') {
     if (!/^vai_[0-9a-f]{64}$/.test(body.token)) throw new UsageError('Ungültiges Einladungstoken');
@@ -100,5 +105,6 @@ export async function runExtra(command, args, ctx) {
   }
   const data = await request(url, { method: spec.method ?? 'GET', path: target, query, ...(spec.fields ? { body } : {}), token: key });
   // JSON keeps every producer field; readable nested JSON is the human fallback.
+  if (command === 'booking entry add' && !ctx.json) process.stdout.write(`Steuerkategorie: ${bookingTaxLabel(data?.booking ?? data)}\n`);
   process.stdout.write(`${JSON.stringify(data, null, 2)}\n`);
 }

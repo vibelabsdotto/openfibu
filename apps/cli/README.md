@@ -8,6 +8,54 @@ node apps/cli/bin/vibe-accounting.js --help
 
 ## Instanz und Ausgabe
 
+### Hilfe, Katalog und Agent-Dokumentation
+
+`vibe-accounting invoice refund add --help` zeigt nur diesen Blattbefehl mit Typen, Pflichtfeldern, Bedingungen, Wirkung und Beispiel. `invoice --help` bleibt die Gruppenübersicht. `commands --json` liefert den versionierten, strukturierten Katalog aus derselben Metadatenquelle. `help invoice refund add` funktioniert ebenfalls.
+
+Die bisherigen Pluralbefehle bleiben erhalten. Neu sind etwa `contact list`, `booking list`, `invoice list`, `document list`, `account list`, `quote list`, `asset list`, `filing list` und `worktime list`. Alle vorhandenen `show`-Befehle haben `get`, alle `rm`-Befehle `delete` als Alias. Beide Formen akzeptieren dieselbe ID positional oder mit `--id`, nicht beides.
+
+```sh
+vibe-accounting --version
+vibe-accounting commands --json
+vibe-accounting docs llms
+vibe-accounting docs llms --full
+# Bash, für diese Sitzung:
+source <(vibe-accounting completion bash)
+# Zsh nach compinit, für diese Sitzung:
+source <(vibe-accounting completion zsh)
+```
+
+`version` und `--version` lesen die Paketversion. Completion kennt Befehle, blattspezifische Optionen und Enum-Werte, liest aber keine Konfiguration oder Tokens. `docs llms` erzeugt die kurze deutsche Agent-Anleitung, `--full` ergänzt den vollständigen Katalog. Die eingecheckten Dateien [llms.txt](llms.txt) und [llms-full.txt](llms-full.txt) werden mit `node apps/cli/scripts/docs.mjs` aus Metadaten regeneriert. Drift-Tests vergleichen die CLI-Ausgabe bytegenau mit diesen Dateien.
+
+### Benannte Kontexte und Herkunft
+
+```sh
+vibe-accounting context add dev --url http://localhost:3020 --scope local
+vibe-accounting context use dev --scope local
+vibe-accounting context list --json
+vibe-accounting context show --json
+vibe-accounting context show dev --scope local --json
+vibe-accounting contact list --context dev --json
+vibe-accounting context remove dev --scope local
+```
+
+Kontexte enthalten nur `{"name":{"instance":"https://…"}}`, niemals Tokens. Lokal liegen sie in `./.accounting/contexts.json`, global in `~/.config/vibe-accounting/contexts.json`. Add, use und remove benötigen ausdrücklich `--scope local|global`. Ohne Scope lesen list und benannte show beide Stores; bei gleichen Namen gewinnt lokal. `--scope` schränkt diese Leseoperationen ein. Doppelte Namen im selben Scope sind ein Fehler, kein stilles Überschreiben.
+
+`context use` speichert `context` in der Konfiguration des gewählten Scopes und entfernt dort eine bisherige `instance`. Ein aktiver Kontext wird ausschließlich im eigenen Scope aufgelöst; ein fehlender Kontext scheitert ohne Fallback. Gleichzeitiges `instance` und `context` in derselben Datei ist ein Konflikt. `context use` oder das bisherige `config set instance <url>` lösen ihn ausdrücklich auf. `context remove` entfernt eine passende aktive Auswahl desselben Scopes, aber keine Tokens. Danach gilt wieder die normale Auswahlsuche.
+
+Ohne expliziten Kontext bleibt die Reihenfolge `--instance > ACCOUNTING_INSTANCE > lokale Auswahl > globale Auswahl`. `--context` ist eine explizite Auswahl vor der Umgebung. **`--context` zusammen mit `--instance` ist verboten.** Entwicklungs- und Testagents verwenden ausschließlich lokale Instanzen gemäß AGENTS.md, niemals Produktion. Die frühere gehostete Smoke-Umgebung wurde entfernt. Tokens bleiben hostbasiert im bisherigen lokalen/globalen `instances.json`, lokal vor global; Kontextwechsel kopieren keine Schlüssel. `auth login --context dev --token-file <datei>` speichert einen geprüften Schlüssel im bisherigen lokalen/globalen Credential-Store, ohne die persistente Kontextauswahl zu ändern.
+
+`config get --json` und `context show --json` liefern die aufgelöste URL, `source` und gegebenenfalls Kontext, Scope und Quelldatei. Sources sind `flag`, `context-flag`, `environment`, `local`, `global`, `local-context`, `global-context` oder `none`. Benanntes `context show <name>` verwendet `context-name`.
+
+`doctor --json` ändert keine Konfigurationsdatei und sendet ausschließlich GET `/health` sowie bei gespeichertem Token GET `/v1/stats`. Es berichtet URL, Auswahlherkunft, Health und Tokenherkunft. Tokenzustände sind `missing`, `valid`, `invalid` bei 401, `forbidden` bei 403 und `unknown` bei anderen Fehlern. 403 kann fehlende Berechtigung bedeuten, nicht notwendig einen ungültigen Token. Keine Scopes oder Benutzeridentitäten werden erfunden. Diagnosebefunde selbst sind ein erfolgreicher Bericht mit Exit 0; ungültige Optionen/Konfiguration sind weiterhin Fehler mit Exit 1. Ohne URL lautet Health `unconfigured`.
+
+### Sichere Token-Eingabe und Transport
+
+Bevorzugt `auth login --token-stdin` mit einer Pipe aus einem Secret-Manager oder `auth login --token-file <datei>`. Genau eine Quelle aus `--token`, `--token-stdin`, `--token-file` ist erlaubt. Die Datei muss dem aktuellen Benutzer gehören, regulär und privat sein, ohne Symlink und ohne Gruppen-/Fremdrechte. Pipe und Datei erlauben genau einen abschließenden LF oder CRLF. Weitere Zeilen, Leerzeichen und Großbuchstaben werden nicht normalisiert, sondern abgelehnt. Keine interaktive Terminaleingabe und keine Tokenausgabe. Das bisherige `--token` bleibt kompatibel, ist wegen Shell-Historie und Prozessliste aber nicht empfohlen.
+
+`--debug` ist eine boolesche globale Option. Sichere Transportdiagnose erscheint nur auf stderr als JSON-Zeilen mit Methode, Origin, Dauer, Status und Ergebnis, ohne Pfade, Querys, Header oder Payloads. Bei `--json --debug` können vor dem normalen Fehlerobjekt zusätzliche Diagnosezeilen stehen. `--timeout-ms <positive Ganzzahl>` akzeptiert 1 bis 2147483647 Millisekunden und überschreibt die Zeitgrenze einschließlich Antwortbody, Upload, Download und Health. Kein automatischer Retry und kein globales `--format`; das bestehende `report account-statement --format csv|json` bleibt lokal für diesen Befehl.
+
+
 `--instance` und `--json` dürfen vor, zwischen oder nach Befehlen stehen. Die Reihenfolge der Instanzauflösung ist `--instance`, `ACCOUNTING_INSTANCE`, `./.accounting/accounting.json`, `~/.config/vibe-accounting/config.json`.
 
 `auth login --instance <url> --token <token>` prüft `/health` und `/v1/stats`. Erst danach speichert es Token und Instanz. Ein Token hat exakt das Format `va_` plus 48 kleine Hex-Zeichen. HTTPS ist erforderlich, außer für `localhost`, `127.0.0.1` und `::1`.
@@ -57,6 +105,37 @@ Anlagekonten und rechtliche Eignung sind explizite Eingaben für `asset add`: `-
 - `export backup` und `export z3` speichern das vollständige JSON-Bundle samt Manifest und Teilen. Die CLI beweist damit keine Wiederherstellbarkeit. `export db` bleibt ausdrücklich deaktiviert, HTTP 410. DATEV benötigt beide Datumsgrenzen.
 
 Das vollständige Methoden-/Pfadinventar steht in [ROUTES.md](ROUTES.md). Listen reichen `--page`, `--limit`, `--sort`, `--order`, `--search`, `--filters` weiter. Fehlende serverseitige Ausführung dieser Optionen bleibt eine API-Lücke, siehe [AUDIT.md](AUDIT.md). Die CLI erfindet keine Paging-Ergebnisse und lädt nicht implizit alle Seiten.
+
+## Nicht umsatzsteuerbare Stammkapitalentstehung
+
+`booking add`, `booking update` und `booking entry add` reichen `--tax-category` unverändert als `tax_category` weiter. `non-taxable-capital` bezeichnet ausschließlich eine Bareinlageforderung bei Kapitalentstehung. Es ist weder ein steuerfreier noch ein mit 0 % besteuerter Umsatz. Zulässig ist nur eine `entry` in EUR mit SKR04 Soll 1298 an Haben 2900, Steuersatz 0 und Steuerbetrag 0. Die API prüft, dass beide Konto-IDs zum eigenen Mandanten und Rahmen 04 gehören. Die CLI ersetzt keine Konto-IDs durch Kontonummern und führt keine zusätzlichen Kontenabfragen durch.
+
+Vor einer beauftragten Erstellung die Konto-IDs und den Originalbeleg prüfen. Das Beispiel verwendet Platzhalter, keinen Auftrag für Testbuchungen in Produktion:
+
+```sh
+vibe-accounting skr --framework 04 --search 1298 --json
+vibe-accounting skr --framework 04 --search 2900 --json
+vibe-accounting booking add --type entry --date '<tatsaechlicher-tag>' --amount '<belegter-eur-betrag>' \
+  --coa '<eigene-konto-id-1298>' --counter-coa '<eigene-konto-id-2900>' \
+  --tax-category non-taxable-capital --tax-rate 0 --tax-amount 0 --currency EUR \
+  --status draft --document-id '<original-id>' --json
+vibe-accounting booking show '<buchungs-id>'
+vibe-accounting booking post '<buchungs-id>' --json
+```
+
+Widersprüchliche explizite `--tax-rate`- oder `--tax-amount`-Werte scheitern vor HTTP. Auch von null abweichende Nachkommastellen unterhalb SCALE=4 werden nicht weggerundet. Die CLI nullt keine Werte und ergänzt keine fehlenden Steuerfelder. Insbesondere `booking update --id <entwurf-id> --tax-category non-taxable-capital` lässt alle anderen Felder unverändert. Die API prüft den vollständigen Entwurf und weist vorhandene Konflikte ab. Gleiches gilt für Split-Erstellung und Festschreibung. Bankköpfe dürfen diese Kategorie nicht tragen.
+
+Die spätere Einzahlung, etwa Soll 1800 an Haben 1298, bleibt `payment`. Bei einem Bankimport den vorhandenen Bankkopf verwenden und dessen verknüpfte Entry-Kontierung über `booking entry add --id <bankkopf-id> --amount <belegter-eur-betrag> --coa <eigene-konto-id-1800> --counter-coa <eigene-konto-id-1298> --tax-category payment --tax-rate 0 --tax-amount 0 --status draft` erfassen. Nur die festgeschriebene Entry-Zeile wirkt im Hauptbuch. Keinen zweiten Bankkopf und keine zusätzliche freie Zahlungsbuchung neben dieser Zeile anlegen.
+
+Ungeklärte Nullsteuerfälle bleiben `exempt-review`. Weder Betrag noch Konten oder 0 % lösen automatisch die neue Kategorie aus. Menschenlesbare Listen, Details, Split-Zeilen und Schreibbestätigungen unterscheiden Kapitalentstehung, Zahlung und ungeklärte Zuordnung anhand der zurückgegebenen Kategorie. `--json` bleibt die unveränderte API-Antwort.
+
+Die UStVA schließt gültige Kapitalentstehung ohne Kennziffer, Umsatz oder Steuer aus, hält sie aber in `source_rows` und im Fingerprint fest. Fehlerhafte Kapitaldaten und `capture_policy_missing` bleiben Blocker. Die Kategorie ersetzt keine Belege, Erfassungsrichtlinie oder Periodenprüfung. Fehler erzeugen weiterhin Exit 1 und keine Erfolgsausgabe.
+
+### Festgeschriebene Kapital-Altbuchung
+
+`booking capital preview --id '<buchungs-id>'` liest den aktuellen Fingerprint und Originalnachweis. `booking capital show --id '<buchungs-id>'` liefert eine vorhandene unveränderliche Entscheidung oder `null`. `booking capital classify --id '<buchungs-id>' --document-id '<original-id>' --reason '<gepruefte-begruendung>' --expected-fingerprint '<aktueller-fingerprint>'` erstellt ausdrücklich eine ergänzende Klassifikationsentscheidung für den belegten EUR-Altfall SKR04 1298 an 2900, `exempt-review` zu `non-taxable-capital`, Steuer null. Nur ein Owner mit den Token-Scopes `write` und `admin` darf diese Aktion ausführen. Ein produktiver Lauf benötigt einen gesonderten Auftrag.
+
+Originalbuchung, Konten, Beträge und ursprüngliche Kategorie bleiben unverändert. Nach der Aktion die Entscheidung mit `booking capital show`, die Buchung und die betroffenen UStVA-Perioden erneut lesen. Kein Journal-PUT, kein blindes Wiederholen und kein Storno als Ersatz für die Klassifikationsentscheidung. Fremde Belege, gesperrte Perioden, veraltete Fingerprints, ungeeignete Buchungen und Wiederholungen bleiben Fehler. Den Zielserver immer ausdrücklich mit `--instance` wählen; lokale Tests ausschließlich auf `http://localhost:3020`.
 
 ## Abschlussvorbereitung
 
@@ -114,6 +193,28 @@ Der während der Prüfung gelandete Vertrag `apps/api/src/bookings/evidence-cont
 - `booking evidence add <buchungs-uuid> --kind original|internal_exception|capture_review --document-id <original-uuid> [--reason <grund>] [--no-input-vat true|false]` reicht die Nachweiserklärung weiter. Die beiden Sonderarten brauchen einen Grund und Eigentümerrolle mit `write` und `admin`; `internal_exception` verlangt zusätzlich explizit `--no-input-vat true`. Die API prüft das tatsächliche Original und die fachliche Zulässigkeit. Die CLI kann weder einen Prüfer setzen noch eine Ausnahmegenehmigung vortäuschen.
 
 `account history`, `category history`, `contact history` und `skr history` unterstützen die gelandeten Historienrouten mit `--id`, `--page` und `--limit`. `ustva cases` liest die veröffentlichte Fallbeschreibung, ohne einen tatsächlichen Geschäftsfall zu klassifizieren oder zu übermitteln.
+
+## Erfassungsrichtlinie mit Owner-Token
+
+1. In der zugehörigen Web-Instanz mit dem Owner-Konto des Zielmandanten anmelden und **Einstellungen → API-Tokens** unter `/settings/tokens` öffnen. Ein vorhandener Token ersetzt diese Web-Session nicht.
+2. Einen neuen, erkennbar benannten Token anlegen. Die Owner-Option mit den expliziten Scopes `read`, `write`, `admin` wählen und die Laufzeit wählen: standardmäßig 30 Tage, befristet 1 bis 90 Tage oder ausdrücklich **Unbegrenzt, kein automatischer Ablauf**. Unbegrenzte Tokens bleiben bis zum Widerruf gültig, sofern Konto, Rolle und Scopes den Zugriff weiter erlauben. Bei Verlust sofort widerrufen; bestehende Tokens werden nicht verlängert. Standard bleibt nur Lesen. `admin` gewährt weitere Owner-Aktionen, nicht nur die Richtlinie; es ersetzt weder `write` noch `read` und macht einen Nicht-Owner nicht zum Owner.
+3. Den einmalig angezeigten Token über den sicheren Credential-Weg in einer eigenen privaten Datei mit Modus `0600` speichern. Keine Secrets in Shell-Historie, Tickets oder Logs. Die Metadatenliste zeigt die gewählten Scopes und das Ablaufdatum oder **Unbegrenzt** (`expiresAt: null`).
+4. Auf derselben Instanz anmelden, die vorhandene Richtlinie lesen und erst dann den freigegebenen Schreibauftrag ausführen. Die folgende Befehlsfolge zeigt ausschließlich die lokale Entwicklungsinstanz. Für Produktion ist ein gesondert freigegebener Operator-Lauf nötig; niemals Testtokens oder Testbuchungen dort anlegen.
+
+```sh
+vibe-accounting auth login --instance http://localhost:3020 --token-file /privater/pfad/owner-token
+vibe-accounting booking capture-policy --instance http://localhost:3020 --json
+vibe-accounting booking capture-policy add --instance http://localhost:3020 \
+  --general-capture-days 7 --draft-post-days 30 --cash-coa-ids '[]' \
+  --timezone Europe/Berlin \
+  --reason "Wöchentliche Belegsicherung und zeitnaher Abschluss; frühere gesetzliche Steuer-/Abschlussfristen gehen vor." --json
+vibe-accounting booking capture-policy --instance http://localhost:3020 --json
+vibe-accounting booking controls --instance http://localhost:3020 --json
+```
+
+Die Werte 7/30, `[]` und `Europe/Berlin` sind die für diesen Auftrag freigegebene interne Richtlinie bei fehlender betrieblich geführter Barkasse, keine gesetzlichen Standardfristen. Im POST-Ergebnis und anschließenden GET müssen ID, Werte und Begründung übereinstimmen. Kontrollen separat prüfen. Fehlende Originalnachweise und historische Erfassungslücken sind keine durch die Richtlinie erledigten Prüfungen. Jede Anlage ergänzt die Historie mit tatsächlichem Zeitpunkt und handelndem Benutzer. Nie rückdatieren. Nach einem Timeout oder unklarem Ergebnis zuerst zurücklesen, nicht blind erneut POST senden.
+
+Schreiben benötigt Owner plus `write` und `admin`. Anmeldung, Richtlinien-GET und Kontrollen benötigen `read`. Bei `insufficient_scope` oder `owner_only` gibt die CLI konkrete Hilfe auf stderr und Exit 1 zurück. Sie erzeugt weder Ersatzberechtigungen noch Wiederholungsrequests. `tokens create` kann auch mit einem Admin-Token keine neuen Tokens erzeugen; die API verlangt dafür weiterhin eine Web-Session. Bestehende Tokens werden nicht automatisch erweitert. Nach bestätigtem Wechsel nicht mehr benötigte Tokens über den vorgesehenen Weg widerrufen.
 
 ## Abgabeakte
 

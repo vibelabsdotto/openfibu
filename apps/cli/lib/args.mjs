@@ -1,6 +1,6 @@
 import { UsageError } from './client.mjs';
 
-export const BOOLEAN_FLAGS = new Set(['json', 'help', 'h', 'cash', 'no-cash', 'commit', 'skip-categories', 'skip-bank', 'skip-range', 'unlink']);
+export const BOOLEAN_FLAGS = new Set(['json', 'help', 'h', 'cash', 'no-cash', 'commit', 'skip-categories', 'skip-bank', 'skip-range', 'unlink', 'debug', 'version', 'full', 'token-stdin', 'no-expiry']);
 
 /** Parse flags independently of command position; booleans never eat operands. */
 export function parseArgs(argv) {
@@ -41,7 +41,7 @@ export function validateFlags(command, flags, allowed) {
     if (!allowed.includes(name)) throw new UsageError(`Unbekannte Option --${name} für "${command}". Erlaubt: ${allowed.map((v) => `--${v}`).join(' ')}`);
     if (Array.isArray(value) && !repeatable.includes(name)) throw new UsageError(`--${name} darf nur einmal vorkommen`);
   }
-  for (const name of ['page', 'limit']) {
+  for (const name of ['page', 'limit', 'timeout-ms']) {
     if (flags[name] !== undefined && (!/^[1-9]\d*$/.test(flags[name]) || !Number.isSafeInteger(Number(flags[name])) || (name === 'limit' && Number(flags[name]) > 100))) throw new UsageError(`--${name} erwartet eine positive Ganzzahl${name === 'limit' ? ' bis 100' : ''}`);
   }
 }

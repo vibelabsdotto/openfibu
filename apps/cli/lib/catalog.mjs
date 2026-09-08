@@ -1,0 +1,187 @@
+import fs from 'node:fs';
+import { COMMAND_FLAGS } from './commands.mjs';
+import { EXTRA_ROUTES, extraFlags } from './extra-commands.mjs';
+import { BOOLEAN_FLAGS } from './args.mjs';
+import { BOOKING_TAX_HELP } from './booking-tax.mjs';
+import { CAPTURE_POLICY_HELP } from './financial-commands.mjs';
+
+export const VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
+export const GLOBAL_FLAGS = ['instance', 'context', 'json', 'help', 'h', 'debug', 'timeout-ms', 'version'];
+export const LOCAL_FLAGS = {
+  config: [], 'config get': [], 'config set': [],
+  'auth login': ['token', 'token-stdin', 'token-file'], 'auth whoami': [], 'auth logout': [], health: [],
+  commands: [], version: [], 'completion bash': [], 'completion zsh': [], 'docs llms': ['full'], doctor: [],
+  'context add': ['url', 'scope'], 'context list': ['scope'], 'context use': ['scope'], 'context show': ['scope'], 'context remove': ['scope'],
+};
+const LIST_ALIASES = { booking: 'bookings', document: 'documents', account: 'accounts', contact: 'contacts', category: 'categories', article: 'articles', invoice: 'invoices', quote: 'quotes', reminder: 'reminders', asset: 'assets', worktime: 'worktime', trip: 'trips', skr: 'skr', filing: 'filings', closing: 'closings', 'asset-category': 'asset-categories', period: 'periods', user: 'users', token: 'tokens ls', 'number-range': 'number-ranges' };
+export function aliasesFor(handlers) {
+  const aliases = {};
+  for (const [noun, target] of Object.entries(LIST_ALIASES)) aliases[`${noun} list`] = target;
+  for (const name of Object.keys(handlers)) {
+    if (name.endsWith(' show')) aliases[name.replace(/ show$/, ' get')] = name;
+    if (name.endsWith(' rm')) aliases[name.replace(/ rm$/, ' delete')] = name;
+  }
+  return { ...Object.fromEntries(Object.entries(aliases).filter(([name]) => !Object.hasOwn(handlers, name))), 'closing get': 'closing show', 'closing package': 'closing add', 'closing list': 'closings', 'category list': 'categories', 'number-ranges list': 'number-ranges' };
+}
+
+const REQUIRED = {
+  'booking add': ['type', 'date', 'amount'], 'booking link-doc': ['document-id'], 'booking unlink-doc': ['document-id'], 'booking suggest': ['bank-id'],
+  'document add': ['file'], 'account add': ['name'], 'skr add': ['framework', 'number', 'name'],
+  'contact add': ['entity-type', 'display-name'], 'category add': ['name'], 'article add': ['name', 'net-price'],
+  'invoice add': ['contact-id'], 'quote add': ['contact-id'], 'invoice payment add': ['amount'],
+  'reminder add': ['invoice-id', 'level'], 'asset add': ['name', 'acquired-at', 'cost', 'method', 'movable-asset', 'fixed-asset-coa-id', 'depreciation-coa-id', 'booking-id'],
+  'worktime add': ['person-name', 'date', 'kind'], 'trip add': ['driver', 'date', 'start-location', 'destination', 'odometer-start', 'odometer-end'],
+  'trips last': ['driver'], 'import wiso': ['file'], 'export datev': ['from', 'to', 'out'], 'export db': ['out'],
+  'tokens create': ['name'], 'number-ranges ensure': ['kind'], setup: ['display-name'],
+  'context add': ['url', 'scope'], 'context use': ['scope'], 'context remove': ['scope'],
+};
+const ENUMS = {
+  scope: ['local', 'global'], order: ['asc', 'desc'], 'entity-type': ['company', 'person'], currency: ['EUR', 'USD', 'GBP', 'CHF'],
+  'address-kind': ['billing', 'shipping', 'other'], framework: ['03', '04', '07', '14', '49', '51', '70'],
+  'legal-ground': ['agreed_repayment'],
+};
+const CHOICES = {
+  'booking:type': ['bank', 'entry'], 'booking:status': ['draft', 'posted'],
+  'contact:type': ['customer', 'supplier', 'own', 'insurance', 'other'],
+  'invoice:type': ['invoice', 'quote'], 'invoice:status': ['draft', 'final', 'sent', 'paid', 'partial', 'overdue', 'cancelled'],
+  'quote:status': ['draft', 'sent', 'accepted', 'declined', 'expired'],
+  'invoice update:status': ['draft', 'sent', 'overdue', 'cancelled'],
+  'category:kind': ['private', 'business'], 'asset:method': ['linear', 'declining', 'gwg'],
+  'worktime:kind': ['work', 'vacation', 'sick', 'holiday'], 'number-range:kind': ['invoice', 'quote', 'receipt'],
+  'filing:kind': ['ustva'], 'filing:method': ['soll', 'ist'], 'filing event add:type': ['submitted', 'accepted', 'rejected'],
+  'closing event add:type': ['approved_preparation', 'rejected'], 'invoice refund add:kind': ['consideration', 'overpayment'],
+  'asset dispose:kind': ['scrapping', 'invoiced-sale'], 'booking evidence add:kind': ['original', 'internal_exception', 'capture_review'],
+  'report account-statement:format': ['json', 'csv'], 'ustva:method': ['soll', 'ist'],
+};
+const CONDITIONAL = {
+  'tokens create': [{ when: { 'no-expiry': true }, forbidden: ['expires-in-days'] }],
+  'asset add': [{ when: {}, required: ['movable-asset'], values: { 'movable-asset': 'true' } }, { when: { method: 'gwg' }, required: ['independently-usable'], values: { 'independently-usable': 'true' }, forbidden: ['parent-id'] }],
+  'auth login': [{ when: {}, exactlyOne: ['token', 'token-stdin', 'token-file'] }],
+  'invoice add': [{ when: {}, atLeastOne: ['item', 'items'] }],
+  'quote add': [{ when: {}, atLeastOne: ['item', 'items'] }],
+  'invoice refund add': [{ when: { kind: 'consideration' }, required: ['correction-id'] }, { when: { kind: 'overpayment' }, forbidden: ['correction-id'] }],
+  'asset dispose': [{ when: { kind: 'invoiced-sale' }, required: ['sale-invoice-id', 'sale-revenue-booking-id'] }, { when: { kind: 'scrapping' }, forbidden: ['sale-invoice-id', 'sale-revenue-booking-id'] }],
+  'booking evidence add': [{ when: { kind: 'internal_exception' }, required: ['reason', 'no-input-vat'], values: { 'no-input-vat': 'true' } }, { when: { kind: 'capture_review' }, required: ['reason'] }],
+  'report account-statement': [{ when: { format: 'csv' }, required: ['out'] }],
+};
+const NOTES = {
+  'booking capital preview': 'Liest die aktuelle Kapital-Klassifikationsvorschau samt Fingerprint und Originalnachweisen. Keine Änderung und keine Freigabe. Vor classify Quelle und Beleg prüfen.',
+  'booking capital show': 'Liest die unveränderliche Kapital-Klassifikationsentscheidung oder null. Nach classify genau diesen Eintrag und die UStVA erneut lesen.',
+  'booking capital classify': 'Append-only Entscheidung für den belegten posted-Altfall EUR, SKR04 Soll 1298 an Haben 2900, exempt-review zu non-taxable-capital, Steuer null. Originaljournal bleibt unverändert. Nur Owner, bei Token write und admin erforderlich. --expected-fingerprint aus der aktuellen booking capital preview unverändert übernehmen, --document-id und --reason ausdrücklich setzen. Gesperrte Perioden, ungeeignete Quellen und Wiederholungen werden abgewiesen. Produktiver Lauf nur nach gesonderter Freigabe; danach booking capital show und UStVA rücklesen. Kein Storno und kein Journal-PUT.',
+  'booking capture-policy add': CAPTURE_POLICY_HELP,
+  'booking capture-policy': 'Liest die aktuelle interne Erfassungsrichtlinie oder null. Token-Scope read erforderlich. Keine Richtlinie wird angelegt.',
+  'booking controls': 'Liest Erfassungskontrollen und unabhängige Blocker unverändert. Token-Scope read erforderlich; keine Freigabe und keine Rückdatierung.',
+  'tokens create': 'Token-Erstellung verlangt eine berechtigte Web-Session unter /settings/tokens. Die Token-CLI kann keine Tokens erzeugen oder eigene Scopes hochstufen. Für Erfassungsrichtlinien als Owner explizit read, write und admin wählen. Standard sind 30 Tage; --expires-in-days erlaubt 1 bis 90. --no-expiry sendet ausdrücklich expiresInDays:null, kein automatischer Ablauf bis zum Widerruf. Nicht mit --expires-in-days kombinieren. Bei Verlust sofort widerrufen; bestehende Tokens werden nicht verlängert.',
+  'auth login': 'Prüft /health und /v1/stats und speichert den Token privat. Keine Tokenausgabe. Pipe/Datei erlauben genau einen abschließenden LF oder CRLF, keine Leerzeichen.',
+  doctor: 'Nur GET /health und GET /v1/stats. 403 beweist keine ungültige Identität. Keine erfundenen Scopes oder Benutzerangaben; kein Schreibtest.',
+  'booking add': `Ohne beide Konten standardmäßig Entwurf. --status posted fordert Festschreibung an; API prüft Konten und Belege.\n${BOOKING_TAX_HELP}`,
+  'booking update': `Ändert nur Entwürfe. Ausgelassene Felder bleiben unverändert; die API prüft den vollständigen Entwurf.\n${BOOKING_TAX_HELP}`,
+  'booking entry add': `Erstellt eine Entry-Kontierung am angegebenen Bankkopf. Die API prüft dieselben Kapitalbedingungen wie bei booking add.\n${BOOKING_TAX_HELP}`,
+  'booking rm': 'Nur löschbare Entwürfe. Festgeschriebene Buchungen mit booking reverse korrigieren.',
+  'booking post': 'Festschreibung mit serverseitiger Konten-, Perioden- und Belegprüfung.',
+  'booking reverse': 'Erzeugt Gegenbuchung, löscht keine Buchungshistorie.',
+  'invoice finalize': 'Vergibt Nummer und friert Rechnung und Originale ein.',
+  'invoice send': 'Versendet die Rechnung per E-Mail.',
+  'invoice payment add': 'Erfasst tatsächlichen Zahlungseingang und zugehörige Buchungen, keine simulierte Zahlung.',
+  'invoice correction add': 'Korrektur und tatsächliche Geldrückzahlung sind getrennte Vorgänge.',
+  'invoice refund add': 'Erfasst belegte Geldrückzahlung. Idempotenzschlüssel unverändert wiederverwenden; keine blinden Wiederholungen.',
+  'closing add': 'Speichert unveränderbaren Abschlussvorbereitungsstand, keinen abgeschlossenen HGB-Abschluss und keine Behördenannahme.',
+  'closing calculate': 'Liest mehrere Berichte separat. Kein atomarer Snapshot und keine Festschreibung.',
+  closecalc: 'Liest mehrere Berichte separat, nicht atomar; keine Paketfreigabe und keine Festschreibung.',
+  'import wiso': 'Ohne --commit nur Importvorschau. --commit schreibt Buchungen.',
+  'export db': 'Historischer SQL-Dump ist serverseitig deaktiviert. Fachbackup über export backup verwenden.',
+  'context add': 'Speichert nur URL, niemals Token. Name pro Scope eindeutig. Änderungen verlangen --scope local|global.',
+  'context use': 'Aktiviert Kontext nur im gewählten Scope und entfernt dort die bisherige instance-Auswahl.',
+  'context remove': 'Entfernt nur Kontext und dessen aktive Auswahl im gewählten Scope, niemals Token.',
+};
+const INTEGERS = new Set(['page', 'limit', 'timeout-ms', 'year', 'current', 'level', 'expires-in-days', 'due-within-days', 'break-minutes', 'odometer-start', 'odometer-end', 'general-capture-days', 'draft-post-days']);
+const DECIMALS = new Set(['amount', 'cost', 'net-price', 'tax-rate', 'tax-amount', 'min', 'max', 'useful-life', 'declining-rate']);
+const JSON_FLAGS = new Set(['items', 'addresses', 'types', 'roles', 'filters', 'seller-snapshot', 'buyer-snapshot', 'decisions', 'cash-coa-ids']);
+const BOOLEAN_VALUES = new Set(['active', 'is-default', 'show-in-menu', 'movable-asset', 'independently-usable', 'disabled', 'no-input-vat', 'include-counter', 'overdue']);
+function option(name, command, spec, required) {
+  const group = command.split(' ')[0];
+  const noun = Object.entries(LIST_ALIASES).find(([, plural]) => plural === group)?.[0] ?? group;
+  const choices = CHOICES[`${command}:${name}`] ?? CHOICES[`${noun}:${name}`] ?? ENUMS[name] ?? (BOOLEAN_VALUES.has(name) ? ['true', 'false'] : undefined);
+  const type = BOOLEAN_FLAGS.has(name) ? 'boolean' : name === 'email' || (command === 'invoice send' && name === 'to') ? 'email' : INTEGERS.has(name) || spec.integers?.includes(name) ? 'integer' : DECIMALS.has(name) ? 'decimal' : JSON_FLAGS.has(name) ? 'json' : BOOLEAN_VALUES.has(name) || spec.booleans?.includes(name) ? 'boolean-string' : ['url', 'instance'].includes(name) ? 'url' : ['file', 'out', 'token-file', 'password-file'].includes(name) ? 'path' : /^(?:date|from|to|as-of)$|(?:-at|-date|-until)$/.test(name) ? 'date' : 'string';
+  return { name, type, required: required.includes(name), repeatable: name === 'item' || (command.startsWith('contact ') && ['type', 'role'].includes(name)), ...(choices ? { enum: choices } : {}), ...(name === 'timeout-ms' || name === 'page' || name === 'limit' ? { minimum: 1, ...(name === 'limit' ? { maximum: 100 } : {}) } : {}), ...(['token', 'token-file', 'token-stdin', 'password-file'].includes(name) ? { sensitive: true } : {}) };
+}
+function sample(o, command) {
+  if (o.enum) return o.enum[0];
+  if (o.name === 'token') return command === 'user accept-invitation' ? "'<vai_TOKEN>'" : "'<va_TOKEN>'";
+  if (o.type === 'integer') return o.name === 'year' ? '2026' : '1';
+  if (o.type === 'decimal') return '19.99';
+  if (o.type === 'date') return '2026-01-15';
+  if (o.type === 'url') return 'http://localhost:3020';
+  if (o.type === 'json') return "'[]'";
+  if (o.type === 'path') return o.name === 'out' ? './export.dat' : './eingabe.dat';
+  if (o.name === 'id' || o.name.endsWith('-id') || o.name === 'idempotency-key') return "'<uuid>'";
+  return "'<text>'";
+}
+
+export function buildCatalog(handlers, aliases) {
+  const names = [...new Set([...Object.keys(handlers), ...Object.keys(LOCAL_FLAGS), ...Object.keys(aliases)])].sort();
+  const commands = names.map((name) => {
+    const canonical = aliases[name] ?? name;
+    const spec = EXTRA_ROUTES[canonical] ?? {};
+    const flags = [...new Set([...GLOBAL_FLAGS, ...(LOCAL_FLAGS[canonical] ?? COMMAND_FLAGS[canonical] ?? (canonical === 'trips last' ? ['driver'] : canonical === 'category' ? COMMAND_FLAGS.categories : EXTRA_ROUTES[canonical] ? extraFlags(spec) : []))])];
+    const required = [...new Set([...(REQUIRED[canonical] ?? []), ...(spec.required ?? []), ...Object.values(spec.params ?? {}), ...(flags.includes('id') ? ['id'] : []), ...(spec.path?.includes(':period') ? ['period'] : []), ...(spec.download || ['invoice pdf', 'invoice xml', 'worktime pdf'].includes(canonical) ? ['out'] : [])])];
+    const options = flags.map((flag) => option(flag, canonical, spec, required));
+    const conditionalRequirements = [...(CONDITIONAL[canonical] ?? [])];
+    if (['contact add', 'contact update'].includes(canonical)) {
+      for (const field of ['street', 'zip', 'city', 'country', 'address-kind']) conditionalRequirements.push({ when: {}, mutuallyExclusive: ['addresses', field] });
+      conditionalRequirements.push({ when: {}, mutuallyExclusive: ['types', 'type'] }, { when: {}, mutuallyExclusive: ['roles', 'role'] });
+    }
+    if (canonical.endsWith(' update')) conditionalRequirements.push({ when: {}, atLeastOne: flags.filter((f) => !GLOBAL_FLAGS.includes(f) && f !== 'id') });
+    const action = canonical.split(' ').at(-1);
+    let effect = ['add', 'update', 'rm', 'post', 'reverse', 'link-doc', 'unlink-doc', 'finalize', 'send', 'convert', 'create', 'revoke', 'ensure', 'scan', 'lock', 'unlock', 'invite', 'accept-invitation', 'depreciate', 'dispose', 'package'].includes(action) || ['POST', 'PUT', 'PATCH', 'DELETE'].includes(spec.method) || canonical === 'setup' ? 'write' : 'read';
+    if (canonical === 'import wiso') effect = 'conditional-write';
+    if (spec.download || ['invoice pdf', 'invoice xml', 'worktime pdf', 'export datev', 'export db'].includes(canonical)) effect = 'download';
+    if (spec.optionalDownload) effect = 'read-or-download';
+    if (Object.hasOwn(LOCAL_FLAGS, canonical)) effect = ['config set', 'auth login', 'auth logout', 'context add', 'context use', 'context remove'].includes(canonical) ? 'local-write' : ['health', 'auth whoami', 'doctor'].includes(canonical) ? 'read' : 'local-read';
+    const positionals = canonical === 'config set' ? [{ name: 'key', required: true, enum: ['instance'] }, { name: 'url', required: true }] : canonical.startsWith('context ') && canonical !== 'context list' ? [{ name: 'name', required: canonical !== 'context show' }] : flags.includes('id') ? [{ name: 'id', required: false, alternativeTo: 'id' }] : flags.includes('file') ? [{ name: 'file', required: false, alternativeTo: 'file' }] : [];
+    const exampleOptions = options.filter((o) => o.required);
+    if (canonical.endsWith(' update')) exampleOptions.push(options.find((o) => conditionalRequirements.find((r) => r.atLeastOne)?.atLeastOne.includes(o.name)));
+    let example = `vibe-accounting ${name}${positionals.filter((p) => p.required).map((p) => p.name === 'name' ? ' dev' : p.name === 'key' ? ' instance' : ' http://localhost:3020').join('')}${exampleOptions.map((o) => ` --${o.name}${o.type === 'boolean' ? '' : ` ${sample(o, canonical)}`}`).join('')}`;
+    if (['invoice add', 'quote add'].includes(canonical)) example += ' --item "Beratung | 1 | 19.99 | 19"';
+    if (canonical === 'auth login') example += ' --token-stdin';
+    if (canonical === 'invoice refund add') example += " --correction-id '<uuid>'";
+    if (!effect.startsWith('local-') || canonical.startsWith('auth ')) example += ' --instance http://localhost:3020';
+    return { name, ...(aliases[name] ? { aliasOf: canonical } : {}), summary: NOTES[canonical] ?? `${name}: ${effect === 'write' ? 'Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.' : effect === 'download' ? 'Liest Original/Export und schreibt --out privat.' : effect === 'read' ? 'Liest Daten ohne fachlichen Schreibauftrag.' : 'Lokaler CLI-Befehl.'}`, effect, options, positionals, conditionalRequirements, examples: [example] };
+  });
+  return { schemaVersion: 1, version: VERSION, commands };
+}
+
+export function leafHelp(command) {
+  return [`vibe-accounting ${command.name}`, command.summary, `Wirkung: ${command.effect}`, command.aliasOf ? `Alias für: ${command.aliasOf}` : '',
+    command.positionals.length ? `Argumente: ${command.positionals.map((p) => `${p.name}${p.required ? ' (Pflicht)' : ' (optional)'}`).join(', ')}` : '',
+    'Optionen:', ...command.options.map((o) => `  --${o.name}${o.type === 'boolean' ? '' : ` <${o.type}>`}${o.required ? ' (Pflicht)' : ''}${o.repeatable ? ' (wiederholbar)' : ''}${o.enum ? `: ${o.enum.join('|')}` : ''}`),
+    ...(command.conditionalRequirements.length ? ['Bedingungen:', ...command.conditionalRequirements.map((r) => `  ${JSON.stringify(r)}`)] : []),
+    'Beispiel:', ...command.examples.map((e) => `  ${e}`)].filter(Boolean).join('\n');
+}
+
+export function llmsDocs(catalog, full = false) {
+  const intro = `# VibeAccounting Agent-CLI\n\nDeutschsprachige Buchhaltung. Plain ESM, Node >=22, keine externen Laufzeitabhängigkeiten.\n\n## Verbindliche Regeln\n\n- Tests ausschließlich lokal auf http://localhost:3020, niemals auf Produktion. Produktion nur für ausdrücklich beauftragte echte beleggestützte Vorgänge.\n- Vor jedem Schreibauftrag Ziel mit context show oder doctor --json prüfen. Keine Testbuchungen oder erfundenen Belege, Beträge, Identitäten, Scopes oder Behördenannahmen.\n- --json liefert rohe API-Daten auf stdout. Fehler als JSON auf stderr, Exit 1. Erfolg nicht aus leerem stdout ableiten.\n- EUR als Dezimalstrings übergeben; API-Minor-Units haben SCALE=4. Keine clientseitige Buchhaltungslogik erfinden.\n- Vollständige IDs unverändert verwenden. Listen sind paginiert: --page und --limit, maximal 100.\n- Vor Mutation präzise Blatthilfe lesen: vibe-accounting invoice refund add --help. commands --json enthält Typen, Pflichtfelder, Bedingungen, Aliase und Wirkungen.\n- write ändert Daten; download schreibt lokale Dateien; conditional-write kann schreiben. Import ohne --commit ist Vorschau. Keine blinden Wiederholungen nach Transportfehlern.\n- Tokens niemals ausgeben oder in Befehlszeilen/Logs kopieren. auth login --token-stdin oder --token-file verwenden. Tokenformat exakt va_ plus 48 kleine Hexzeichen. Genau ein LF/CRLF am Ende der Pipe/Datei erlaubt.\n- Kontextdateien enthalten ausschließlich URLs, niemals Tokens. context add dev --url http://localhost:3020 --scope local; context use dev --scope local. Änderungen verlangen explizites local/global.\n- Auswahl: --instance > ACCOUNTING_INSTANCE > lokale Auswahl > globale Auswahl. --context ist explizite Auswahl vor Umgebung; gemeinsam mit --instance verboten. Gleiche Namen: lokal vor global, --scope bei context show überschreibt dies. Aktive Kontexte werden nur in ihrem eigenen Scope aufgelöst.\n- context use ersetzt die bisherige Instanz im gleichen Scope. Gleichzeitiges instance/context in einer Datei ist ein Fehler, kein stiller Fallback. Entfernen löscht keine Tokens. Tokenauflösung bleibt hostbasiert, lokal vor global.\n- doctor liest nur /health und /v1/stats. 401 ungültig, 403 fehlende Berechtigung, Netzwerkfehler unbestimmt. Keine erfundenen Token-Scopes oder Benutzeridentitäten. --debug enthält nur sichere Transportdiagnose auf stderr; --timeout-ms setzt eine positive Millisekundenfrist.\n- Rechnungsfinalisierung, Versand, Zahlung, Storno, Korrektur und Rückzahlung sind verschiedene Vorgänge. Abschlussvorbereitung ist kein fertiger HGB-Abschluss und keine Steuerübermittlung.\n\n## Einstieg\n\nvibe-accounting --version\nvibe-accounting commands --json\nvibe-accounting context list --json\nvibe-accounting doctor --json\nvibe-accounting completion bash\nvibe-accounting completion zsh\nvibe-accounting docs llms --full\n`;
+  const bookingNotes = `\n## Stammkapitalentstehung und Einzahlung\n\n${BOOKING_TAX_HELP}\n`;
+  return full ? `${intro}${bookingNotes}\n## Vollständiger Befehlskatalog\n\n${catalog.commands.map((c) => `### ${c.name}\n\n${leafHelp(c)}\n`).join('\n')}` : `${intro}${bookingNotes}`;
+}
+
+/** Emit shell literals only from static metadata. Never inspect config or tokens. */
+export function completionScript(catalog, shell) {
+  const candidates = new Map([['', new Set()]]);
+  for (const command of catalog.commands) {
+    const parts = command.name.split(' ');
+    for (let i = 0; i <= parts.length; i++) {
+      const prefix = parts.slice(0, i).join(' ');
+      if (!candidates.has(prefix)) candidates.set(prefix, new Set());
+      if (i < parts.length) candidates.get(prefix).add(parts[i]);
+      if (i === parts.length) for (const option of command.options) candidates.get(prefix).add(`--${option.name}`);
+    }
+  }
+  for (const values of candidates.values()) for (const flag of GLOBAL_FLAGS) values.add(`--${flag}`);
+  const bools = [...BOOLEAN_FLAGS].map((s) => `--${s}`).join('|');
+  const cases = [...candidates].sort(([a], [b]) => a.localeCompare(b, 'en')).map(([prefix, values]) => `    '${prefix}') choices='${[...values].sort().join(' ')}' ;;`).join('\n');
+  const prefixes = [...candidates.keys()].sort().map((prefix) => `'${prefix}'`).join('|');
+  const enumCases = catalog.commands.flatMap((c) => c.options.filter((o) => o.enum).map((o) => `    '${c.name}|--${o.name}') choices='${o.enum.join(' ')}' ;;`)).join('\n');
+  const zsh = shell === 'zsh';
+  return `${zsh ? '#compdef vibe-accounting\n' : ''}# Aus dem CLI-Befehlskatalog generiert. Keine Konfigurations-/Tokenabfrage.\n_vibe_accounting() {\n  local current previous prefix='' candidate word skip=0 choices='' i\n${zsh ? '  current=${words[CURRENT]}; previous=${words[CURRENT-1]}\n  for ((i=2; i<CURRENT; i++)); do\n    word=${words[i]}' : '  current=${COMP_WORDS[COMP_CWORD]}; previous=${COMP_WORDS[COMP_CWORD-1]}\n  for ((i=1; i<COMP_CWORD; i++)); do\n    word=${COMP_WORDS[i]}'}\n    if [ "$skip" = 1 ]; then skip=0; continue; fi\n    case "$word" in\n      ${bools}|-j|-h|--*=*) continue ;;\n      --*) skip=1; continue ;;\n    esac\n    candidate="\${prefix:+$prefix }$word"\n    case "$candidate" in\n      ${prefixes}) prefix="$candidate" ;;\n    esac\n  done\n  case "$prefix" in\n${cases}\n  esac\n  case "$prefix|$previous" in\n${enumCases}\n  esac\n${zsh ? '  local -a suggestions\n  suggestions=(${=choices})\n  compadd -- $suggestions' : '  COMPREPLY=( $(compgen -W "$choices" -- "$current") )'}\n}\n${zsh ? 'compdef _vibe_accounting vibe-accounting' : 'complete -F _vibe_accounting vibe-accounting'}\n`;
+}

@@ -18,6 +18,9 @@ export const CLOSING_HELP = `vibe-accounting closing: Vorbereitung, kein fertige
   closecalc | closing calculate --year YYYY: getrennte Berichtsabfragen,
       nicht atomar, keine Paketfreigabe. Für den eingefrorenen Stand closing add nutzen.`;
 
+export const CAPTURE_POLICY_ACCESS = 'Erfassungsrichtlinien schreiben erfordert die aktuelle Owner-Rolle im Zielmandanten und beide Token-Scopes write und admin. read ist zusätzlich für Anmeldung und Rücklesung nötig. Als Owner mit Web-Session unter /settings/tokens der zugehörigen Web-Instanz ausdrücklich read, write und admin samt Laufzeit wählen. Den neuen Token privat speichern und mit vibe-accounting auth login --token-file <private-datei> --instance <ziel-url> anmelden. Bestehende Tokens werden nicht hochgestuft.';
+export const CAPTURE_POLICY_HELP = `${CAPTURE_POLICY_ACCESS}\nInterne Fristen, keine gesetzlichen Standardfristen. Leere Barkassenliste ausdrücklich mit --cash-coa-ids '[]' angeben. Jede Anlage erzeugt eine neue historische Richtlinie, keine Rückdatierung. Danach mit booking capture-policy --json und booking controls --json auf derselben Instanz zurücklesen. Historische Erfassungslücken und fehlende Originalnachweise bleiben sichtbar. Bei unklarem Transportausgang zuerst lesen, nicht blind erneut anlegen.`;
+
 // Frozen producers: closings/contract.md, invoices/refund-contract.md,
 // assets/disposal-contract.md. No client accounting or authority inference.
 const createClosing = { method: 'POST', path: '/v1/closings', fields: ['year', 'reason', 'replaces-id', 'decisions'], required: ['year', 'reason'], integers: ['year'], contract: 'closing-create' };

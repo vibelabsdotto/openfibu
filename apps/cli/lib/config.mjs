@@ -15,6 +15,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { writePrivate } from "./files.mjs";
+import { UsageError, validateInstance } from './client.mjs';
 
 function configDir(dir) {
   try {
@@ -148,14 +149,95 @@ export function deleteApiKey(url) {
   return removed;
 }
 
+function scopedFile(scope, contexts = false) {
+  if (!['local', 'global'].includes(scope)) throw new UsageError('--scope local oder global ist für Änderungen erforderlich');
+  return path.join(scope === 'local' ? localDir() : homeDir(), contexts ? 'contexts.json' : scope === 'local' ? 'accounting.json' : 'config.json');
+}
+
+function contextName(name) {
+  if (typeof name !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(name)) throw new UsageError('Kontextname erwartet 1 bis 64 Buchstaben, Ziffern, _ oder -');
+  return name;
+}
+
+function contextStore(scope) {
+  const store = readJson(scopedFile(scope, true)) ?? {};
+  for (const [name, entry] of Object.entries(store)) {
+    contextName(name);
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry) || Object.keys(entry).some((key) => key !== 'instance')) throw new UsageError('Kontexte dürfen ausschließlich eine Instanz-URL enthalten, keine Tokens');
+    validateInstance(entry.instance);
+  }
+  return store;
+}
+
+export function listContexts(scope) {
+  const scopes = scope === undefined ? ['local', 'global'] : [scope];
+  return scopes.flatMap((s) => Object.entries(contextStore(s)).sort(([a], [b]) => a.localeCompare(b, 'en')).map(([name, entry]) => ({ name, instance: entry.instance, scope: s, file: scopedFile(s, true) })));
+}
+
+export function getContext(name, scope) {
+  contextName(name);
+  const entry = listContexts(scope).find((entry) => entry.name === name);
+  if (!entry) throw new UsageError(`Kontext nicht gefunden: ${name}`);
+  return entry;
+}
+
+export function changeContext(action, name, scope, url) {
+  contextName(name);
+  const file = scopedFile(scope, true);
+  const store = contextStore(scope);
+  if (action === 'add') {
+    if (Object.hasOwn(store, name)) throw new UsageError('Kontext existiert bereits. Erst ausdrücklich entfernen oder anderen Namen wählen.');
+    Object.defineProperty(store, name, { value: { instance: validateInstance(url) }, enumerable: true, configurable: true, writable: true });
+    writeJsonAtomic(file, store);
+  } else {
+    if (!Object.hasOwn(store, name)) throw new UsageError(`Kontext nicht gefunden in ${scope}: ${name}`);
+    const configPath = scopedFile(scope);
+    const config = readJson(configPath) ?? {};
+    if (action === 'use') {
+      delete config.instance;
+      config.context = name;
+      writeJsonAtomic(configPath, config);
+    } else if (action === 'remove') {
+      delete store[name];
+      writeJsonAtomic(file, store);
+      if (config.context === name) { delete config.context; writeJsonAtomic(configPath, config); }
+    }
+  }
+  return { ok: true, action, name, scope };
+}
+
+export function resolveSelection(flag, context) {
+  if (flag !== undefined && context !== undefined) throw new UsageError('--instance und --context dürfen nicht gemeinsam verwendet werden');
+  if (context !== undefined) {
+    const selected = getContext(context);
+    return { instance: selected.instance, source: 'context-flag', context, scope: selected.scope, file: selected.file };
+  }
+  if (flag) return { instance: flag, source: 'flag' };
+  if (process.env.ACCOUNTING_INSTANCE) return { instance: process.env.ACCOUNTING_INSTANCE, source: 'environment' };
+  for (const scope of ['local', 'global']) {
+    const file = scopedFile(scope);
+    const config = readJson(file);
+    if (config?.instance && config?.context) throw new UsageError(`Konfiguration in ${scope} enthält instance und context. Konflikt ausdrücklich mit config set oder context use auflösen.`);
+    if (config?.instance) return { instance: config.instance, source: scope, file };
+    if (config?.context) {
+      const selected = getContext(config.context, scope);
+      return { instance: selected.instance, source: `${scope}-context`, context: config.context, scope, file, contextFile: selected.file };
+    }
+  }
+  return { instance: null, source: 'none' };
+}
+
 export function resolveInstance(flag) {
-  if (flag) return flag;
-  if (process.env.ACCOUNTING_INSTANCE) return process.env.ACCOUNTING_INSTANCE;
-  const local = readJson(path.join(localDir(), "accounting.json"));
-  if (local?.instance) return local.instance;
-  const home = readJson(path.join(homeDir(), "config.json"));
-  if (home?.instance) return home.instance;
-  return null;
+  return resolveSelection(flag).instance;
+}
+
+export function tokenProvenance(url) {
+  if (!url) return { state: 'missing', source: 'none' };
+  for (const scope of ['local', 'global']) {
+    const file = path.join(scope === 'local' ? localDir() : homeDir(), 'instances.json');
+    if (readJson(file)?.[instanceKey(url)]?.apiKey) return { state: 'stored', source: scope, file };
+  }
+  return { state: 'missing', source: 'none' };
 }
 
 export function redact(token) {

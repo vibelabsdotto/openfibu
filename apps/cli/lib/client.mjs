@@ -4,6 +4,7 @@
  */
 import fs from "node:fs";
 import { createHash } from "node:crypto";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { writePrivate } from "./files.mjs";
 import { getApiKey, resolveInstance } from "./config.mjs";
 
@@ -16,6 +17,59 @@ export class ApiError extends Error {
     this.name = "ApiError";
     this.status = status;
     this.body = body;
+  }
+}
+
+const transportOptions = new AsyncLocalStorage();
+// Node timers above this limit overflow to 1 ms, despite accepting larger integers.
+const MAX_TIMEOUT_MS = 2 ** 31 - 1;
+
+function validateTimeout(timeoutMs) {
+  if (timeoutMs !== undefined && (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > MAX_TIMEOUT_MS)) {
+    throw new UsageError(`Timeout muss eine ganze Zahl zwischen 1 und ${MAX_TIMEOUT_MS} Millisekunden sein`);
+  }
+}
+
+/** Invocation-local options; an explicit override also applies to health checks. */
+export function withTransportOptions({ debug = false, timeoutMs } = {}, callback) {
+  validateTimeout(timeoutMs);
+  return transportOptions.run({ debug: debug === true, timeoutMs }, callback);
+}
+
+function writeDiagnostic(target, method, started, status, result) {
+  try {
+    // Deliberately omit every path, query, header, payload and exception message.
+    const url = URL.canParse(target) ? new URL(target) : null;
+    const origin = url && ["http:", "https:"].includes(url.protocol) ? url.origin : "unknown";
+    const safeMethod = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"].includes(method) ? method : "OTHER";
+    const record = { method: safeMethod, origin, elapsedMs: Math.round(performance.now() - started), status, result };
+    // A synchronous descriptor write avoids asynchronous stderr stream errors.
+    fs.writeSync(process.stderr.fd, `${JSON.stringify(record)}\n`);
+  } catch {
+    // Diagnostics are best effort and must never change the API result.
+  }
+}
+
+/** One attempt, with the same abort signal active until the body is consumed. */
+async function fetchBody(target, base, options, timeoutMs, binary = false) {
+  const context = transportOptions.getStore();
+  const effectiveTimeout = context?.timeoutMs ?? timeoutMs;
+  validateTimeout(effectiveTimeout);
+  const signal = AbortSignal.timeout(effectiveTimeout);
+  const started = performance.now();
+  let status = 0;
+  let result = "connection_error";
+  try {
+    const res = await fetch(target, { ...options, signal });
+    status = res.status;
+    const content = binary && res.ok ? Buffer.from(await res.arrayBuffer()) : await res.text();
+    result = "http";
+    return { res, content };
+  } catch (err) {
+    result = signal.aborted ? "timeout" : status ? "body_error" : "connection_error";
+    throw new ApiError(`Cannot reach ${base}: ${err instanceof Error ? err.message : String(err)}`, 0, null);
+  } finally {
+    if (context?.debug) writeDiagnostic(target, options.method, started, status, result);
   }
 }
 
@@ -77,21 +131,14 @@ export async function request(instance, { method = "GET", path = "/", query, bod
     const s = qs.toString();
     if (s) target += `?${s}`;
   }
-  let res;
-  try {
-    res = await fetch(target, {
-      method,
-      headers: {
-        ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
-        ...(token ? { Authorization: `Bearer ${token}` } : {})
-      },
-      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-      signal: AbortSignal.timeout(timeoutMs)
-    });
-  } catch (err) {
-    throw new ApiError(`Cannot reach ${base}: ${err instanceof Error ? err.message : String(err)}`, 0, null);
-  }
-  const text = await res.text();
+  const { res, content: text } = await fetchBody(target, base, {
+    method,
+    headers: {
+      ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {})
+    },
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {})
+  }, timeoutMs);
   let data = null;
   if (text) {
     try {
@@ -140,20 +187,13 @@ export async function upload(instance, { path = "/", query, token, fields = {}, 
   }
   const name = filePath.split("/").pop() || "upload";
   form.set(fileField, new Blob([bytes], { type: "application/octet-stream" }), name);
-  let res;
-  try {
-    res = await fetch(target, {
-      method: "POST",
-      headers: {
-        ...(token ? { Authorization: `Bearer ${token}` } : {})
-      },
-      body: form,
-      signal: AbortSignal.timeout(timeoutMs)
-    });
-  } catch (err) {
-    throw new ApiError(`Cannot reach ${base}: ${err instanceof Error ? err.message : String(err)}`, 0, null);
-  }
-  const text = await res.text();
+  const { res, content: text } = await fetchBody(target, base, {
+    method: "POST",
+    headers: {
+      ...(token ? { Authorization: `Bearer ${token}` } : {})
+    },
+    body: form
+  }, timeoutMs);
   let data = null;
   if (text) {
     try {
@@ -188,20 +228,14 @@ export async function download(instance, { path = "/", query, token, out, timeou
     const s = qs.toString();
     if (s) target += `?${s}`;
   }
-  let res;
-  try {
-    res = await fetch(target, {
-      method: "GET",
-      headers: {
-        ...(token ? { Authorization: `Bearer ${token}` } : {})
-      },
-      signal: AbortSignal.timeout(timeoutMs)
-    });
-  } catch (err) {
-    throw new ApiError(`Cannot reach ${base}: ${err instanceof Error ? err.message : String(err)}`, 0, null);
-  }
+  const { res, content } = await fetchBody(target, base, {
+    method: "GET",
+    headers: {
+      ...(token ? { Authorization: `Bearer ${token}` } : {})
+    }
+  }, timeoutMs, true);
   if (!res.ok) {
-    const text = await res.text().catch(() => "");
+    const text = content;
     let data = null;
     if (text) {
       try {
@@ -214,7 +248,7 @@ export async function download(instance, { path = "/", query, token, out, timeou
     const detail = data && typeof data === "object" && data.error ? data.error : typeof data === "string" ? data : `HTTP ${res.status}`;
     throw new ApiError(`${detail}`, res.status, data);
   }
-  const buf = Buffer.from(await res.arrayBuffer());
+  const buf = content;
   if (verifySha256) {
     const expected = res.headers.get('x-content-sha256');
     if (!expected || !/^[a-f0-9]{64}$/.test(expected) || createHash('sha256').update(buf).digest('hex') !== expected) throw new ApiError('Original-Prüfsumme fehlt oder stimmt nicht mit den empfangenen Bytes überein', res.status, { error: 'original_integrity_error' });

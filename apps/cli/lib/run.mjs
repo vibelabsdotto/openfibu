@@ -1,9 +1,11 @@
 import * as C from './commands.mjs';
-import { EXTRA_ROUTES, extraFlags, runExtra } from './extra-commands.mjs';
-import { CLOSING_HELP } from './financial-commands.mjs';
+import { EXTRA_ROUTES, runExtra } from './extra-commands.mjs';
+import { CAPTURE_POLICY_ACCESS, CLOSING_HELP } from './financial-commands.mjs';
 import { parseArgs, validateFlags } from './args.mjs';
-import { ApiError, UsageError, assertInstance, health, request, validateInstance } from './client.mjs';
-import { deleteApiKey, getInstanceEntry, instanceKey, listInstances, loadConfig, redact, resolveInstance, saveApiKey, saveConfig } from './config.mjs';
+import { ApiError, UsageError, assertInstance, health, request, validateInstance, withTransportOptions } from './client.mjs';
+import { changeContext, getContext, listContexts, resolveSelection, tokenProvenance, deleteApiKey, getApiKey, getInstanceEntry, instanceKey, listInstances, loadConfig, redact, saveApiKey, saveConfig } from './config.mjs';
+import { aliasesFor, buildCatalog, completionScript, GLOBAL_FLAGS, leafHelp, llmsDocs, LOCAL_FLAGS, VERSION } from './catalog.mjs';
+import { readLoginToken } from './token-input.mjs';
 
 export const HANDLERS = {
   bookings: C.cmdBookings,
@@ -49,34 +51,67 @@ export const HANDLERS = {
   ...Object.fromEntries(Object.keys(EXTRA_ROUTES).map((command) => [command, (a, c) => runExtra(command, a, c)])),
 };
 
-const LOCAL_COMMANDS = ['config', 'config get', 'config set', 'auth login', 'auth whoami', 'auth logout', 'health'];
+export const ALIASES = aliasesFor(HANDLERS);
+export const CATALOG = buildCatalog(HANDLERS, ALIASES);
+const LOCAL_COMMANDS = Object.keys(LOCAL_FLAGS);
 const HELP = { booking: C.BOOKING_HELP, document: C.DOCUMENT_HELP, account: C.ACCOUNT_HELP, contact: C.CONTACT_HELP, category: C.CATEGORY_HELP, article: C.ARTICLE_HELP, invoice: C.INVOICE_HELP, quote: C.QUOTE_HELP, reminder: C.REMINDERS_HELP, asset: C.ASSET_HELP, worktime: C.WORKTIME_HELP, trips: C.TRIPS_HELP, trip: C.TRIP_HELP, import: C.IMPORT_HELP, export: C.EXPORT_HELP, tokens: C.TOKENS_HELP, 'number-ranges': C.NUMBER_RANGES_HELP, setup: C.SETUP_HELP };
 HELP.closing = CLOSING_HELP;
 HELP.closings = CLOSING_HELP;
 HELP.closecalc = CLOSING_HELP;
-const GLOBAL = ['instance', 'json', 'help', 'h'];
+const GLOBAL = GLOBAL_FLAGS;
 
 function print(ctx, data, text) { C.emit(ctx, text ?? JSON.stringify(data, null, 2), data); }
 function commandHelp(group, mainHelp) {
-  const commands = [...LOCAL_COMMANDS, ...Object.keys(HANDLERS)].filter((name) => name === group || name.startsWith(`${group} `));
-  return [HELP[group] ?? (group === 'auth' || group === 'config' ? mainHelp : `vibe-accounting ${group}`), ...commands.map((name) => {
-    const flags = C.COMMAND_FLAGS[name] ?? (EXTRA_ROUTES[name] ? extraFlags(EXTRA_ROUTES[name]) : GLOBAL);
-    return `\n${name}: ${[...new Set(flags)].map((f) => `--${f}`).join(' ')}`;
-  })].join('\n');
+  const commands = CATALOG.commands.filter((command) => command.name === group || command.name.startsWith(`${group} `));
+  return [HELP[group] ?? (group === 'auth' || group === 'config' ? mainHelp : `vibe-accounting ${group}`), ...commands.map((command) => `\n${command.name}: ${command.options.map((o) => `--${o.name}`).join(' ')}`)].join('\n');
 }
 
 
 async function local(command, args, ctx) {
+  if (command === 'commands') return print(ctx, CATALOG, CATALOG.commands.map((c) => `${c.name}: ${c.summary}`).join('\n'));
+  if (command === 'version') return print(ctx, { version: VERSION }, VERSION);
+  if (command.startsWith('completion ')) return print(ctx, { shell: command.split(' ')[1], script: completionScript(CATALOG, command.split(' ')[1]) }, completionScript(CATALOG, command.split(' ')[1]).replace(/\n$/, ''));
+  if (command === 'docs llms') return print(ctx, { content: llmsDocs(CATALOG, args.full === true) }, llmsDocs(CATALOG, args.full === true).replace(/\n$/, ''));
+  if (command.startsWith('context ')) {
+    const action = command.split(' ')[1];
+    const name = args._positional[0];
+    if (action === 'list') return print(ctx, { contexts: listContexts(args.scope) });
+    if (action === 'show') {
+      if (!name && args.scope) throw new UsageError('context show --scope benötigt einen Kontextnamen');
+      const selection = name ? { ...getContext(name, args.scope), context: name, source: 'context-name' } : resolveSelection(args.instance, args.context);
+      return print(ctx, selection);
+    }
+    return print(ctx, changeContext(action, name, args.scope, args.url));
+  }
+  if (command === 'doctor') {
+    const selection = ctx.selection;
+    const instance = selection.instance ? validateInstance(selection.instance) : null;
+    const token = tokenProvenance(instance);
+    if (!instance) return print(ctx, { ...selection, health: { ok: false, state: 'unconfigured' }, token });
+    const check = await health(instance);
+    if (token.state === 'stored') {
+      try { await request(instance, { path: '/v1/stats', token: getApiKey(instance) }); token.state = 'valid'; token.status = 200; }
+      catch (error) {
+        if (!(error instanceof ApiError)) throw error;
+        token.status = error.status;
+        token.state = error.status === 401 ? 'invalid' : error.status === 403 ? 'forbidden' : 'unknown';
+      }
+    }
+    return print(ctx, { ...selection, health: { ok: check.ok, status: check.status }, token });
+  }
   if (command === 'config set') {
     if (args._positional.length !== 2 || args._positional[0] !== 'instance') throw new UsageError('config set instance <url>');
     const instance = validateInstance(args._positional[1]);
-    saveConfig({ ...loadConfig(), instance });
+    const config = { ...loadConfig(), instance };
+    delete config.context;
+    saveConfig(config);
     return print(ctx, { ok: true, instance }, `Instanz gespeichert: ${instance}`);
   }
   if (command === 'config' || command === 'config get') {
-    const instance = resolveInstance(args.instance);
+    const selection = ctx.selection;
+    const instance = selection.instance;
     const tokens = Object.entries(listInstances()).map(([host, entry]) => ({ host, key: redact(entry.apiKey), ...(entry.email ? { email: entry.email } : {}) }));
-    return print(ctx, { instance, tokens }, `Instanz: ${instance ?? '(nicht gesetzt)'}\n${tokens.map((t) => `${t.host}: ${t.key}`).join('\n')}`);
+    return print(ctx, { ...selection, tokens, token: tokenProvenance(instance) }, `Instanz: ${instance ?? '(nicht gesetzt)'}\n${tokens.map((t) => `${t.host}: ${t.key}`).join('\n')}`);
   }
   const instance = assertInstance(args.instance);
   if (command === 'health') {
@@ -85,13 +120,17 @@ async function local(command, args, ctx) {
     return print(ctx, { instance, ...result }, `✓ ${instance}: API gesund`);
   }
   if (command === 'auth login') {
-    const token = args.token;
-    if (typeof token !== 'string' || !/^va_[a-f0-9]{48}$/.test(token)) throw new UsageError('--token muss exakt va_ gefolgt von 48 Hex-Zeichen enthalten');
+    const token = await readLoginToken(args);
     const check = await health(instance);
     if (!check.ok) throw new ApiError('Instanz nicht gesund. Token nicht gespeichert.', check.status, check.body);
     await request(instance, { path: '/v1/stats', token });
     saveApiKey(instance, token);
-    saveConfig({ ...loadConfig(), instance });
+    // Context selection is per invocation and must not replace an active context.
+    if (!ctx.selection.context) {
+      const config = { ...loadConfig(), instance };
+      delete config.context;
+      saveConfig(config);
+    }
     return print(ctx, { ok: true, instance, key: redact(token) }, `✓ API-Token und Instanz für ${instanceKey(instance)} gespeichert`);
   }
   if (command === 'auth logout') {
@@ -107,32 +146,70 @@ async function local(command, args, ctx) {
 export async function run(argv, mainHelp) {
   const { flags, positional } = parseArgs(argv);
   const ctx = { json: flags.json === true };
-  if (!positional.length || positional[0] === 'help') {
+  if (flags.instance !== undefined && flags.context !== undefined) throw new UsageError('--instance und --context dürfen nicht gemeinsam verwendet werden');
+  if (flags.version === true) {
+    validateFlags('version', flags, GLOBAL);
+    if (positional.length) throw new UsageError('--version ohne Befehl verwenden');
+    return print(ctx, { version: VERSION }, VERSION);
+  }
+  if (positional[0] === 'help') { positional.shift(); flags.help = true; }
+  if (!positional.length) {
     validateFlags('help', flags, GLOBAL);
-    const help = `${mainHelp}\n\nWeitere Befehle: ${Object.keys(HANDLERS).join(', ')}`;
+    const help = `${mainHelp}\n\nWeitere Befehle: ${CATALOG.commands.map((c) => c.name).join(', ')}`;
     return print(ctx, { help }, help);
   }
-  const keys = [...LOCAL_COMMANDS, ...Object.keys(HANDLERS), ...Object.keys(C.COMMAND_FLAGS)].sort((a, b) => b.split(' ').length - a.split(' ').length);
-  const command = keys.find((k) => k.split(' ').every((v, i) => positional[i] === v));
-  if (!command && (flags.help || flags.h) && (HELP[positional[0]] || ['auth', 'config'].includes(positional[0]) || Object.keys(HANDLERS).some((key) => key.startsWith(`${positional[0]} `)))) {
-    validateFlags(positional[0], flags, GLOBAL);
-    const help = commandHelp(positional[0], mainHelp);
+  const keys = CATALOG.commands.map((c) => c.name).sort((a, b) => b.split(' ').length - a.split(' ').length);
+  const invoked = keys.find((k) => k.split(' ').every((v, i) => positional[i] === v));
+  const group = positional.join(' ');
+  if ((flags.help || flags.h) && keys.some((key) => key.startsWith(`${group} `)) && (!invoked || invoked === group)) {
+    validateFlags(group, flags, GLOBAL);
+    const help = commandHelp(group, mainHelp);
     return print(ctx, { help }, help);
   }
-  if (!command) throw new UsageError(`Unbekannter Befehl: ${positional.join(' ')}. --help verwenden.`);
-  const allowed = C.COMMAND_FLAGS[command] ?? (EXTRA_ROUTES[command] ? extraFlags(EXTRA_ROUTES[command]) : undefined) ?? (command.startsWith('config') ? GLOBAL : command === 'category' ? C.COMMAND_FLAGS.categories : command === 'trips last' ? [...GLOBAL, 'driver'] : GLOBAL);
+  if (!invoked && C.COMMAND_FLAGS[group]) validateFlags(group, flags, C.COMMAND_FLAGS[group]);
+  if (!invoked) throw new UsageError(`Unbekannter Befehl: ${positional.join(' ')}. --help verwenden.`);
+  const command = ALIASES[invoked] ?? invoked;
+  const metadata = CATALOG.commands.find((c) => c.name === invoked);
+  const allowed = metadata.options.map((o) => o.name);
   validateFlags(command, flags, allowed);
-  flags._positional = positional.slice(command.split(' ').length);
-  const maxPos = command === 'config set' ? 2 : (allowed.includes('id') || allowed.includes('file')) ? 1 : 0;
-  if (flags._positional.length > maxPos) throw new UsageError(`Unerwartetes Argument: ${flags._positional.join(' ')}`);
+  flags._positional = positional.slice(invoked.split(' ').length);
+  if (flags._positional.length > metadata.positionals.length) throw new UsageError(`Unerwartetes Argument: ${flags._positional.join(' ')}`);
   if (flags._positional.length && flags.id !== undefined && command !== 'config set') throw new UsageError('ID entweder positional oder mit --id angeben');
   if (flags.help || flags.h) {
-    const help = commandHelp(command.split(' ')[0], mainHelp);
-    return print(ctx, { help }, help);
+    const help = leafHelp(metadata);
+    return print(ctx, { help, command: metadata }, help);
   }
-  if (LOCAL_COMMANDS.includes(command)) return local(command, flags, ctx);
-  if (!HANDLERS[command]) throw new UsageError(`Unvollständiger Befehl: ${command}`);
-  return HANDLERS[command](flags, ctx);
+  // Resolve once for every HTTP adapter. Discovery and context administration stay offline,
+  // even when the current selection is broken and needs repair.
+  const needsSelection = !LOCAL_COMMANDS.includes(command) || ['config', 'config get', 'health', 'auth login', 'auth whoami', 'auth logout', 'doctor'].includes(command);
+  if (needsSelection) {
+    ctx.selection = resolveSelection(flags.instance, flags.context);
+    if (ctx.selection.instance) flags.instance = validateInstance(ctx.selection.instance);
+  }
+  // All show/get/delete forms accept the same ID spelling as --id.
+  if (flags._positional.length && allowed.includes('id')) {
+    flags.id = flags._positional[0];
+    flags._positional = [];
+  }
+  return withTransportOptions({ debug: flags.debug === true, timeoutMs: flags['timeout-ms'] ? Number(flags['timeout-ms']) : undefined }, async () => {
+    if (LOCAL_COMMANDS.includes(command)) return local(command, flags, ctx);
+    if (!HANDLERS[command]) throw new UsageError(`Unvollständiger Befehl: ${command}`);
+    try {
+      return await HANDLERS[command](flags, ctx);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 403) {
+        const code = error.body?.error;
+        if (command === 'booking capture-policy add' && ['insufficient_scope', 'owner_only'].includes(code)) {
+          error.message += `\n${CAPTURE_POLICY_ACCESS}`;
+        } else if (['booking capture-policy', 'booking controls'].includes(command) && code === 'insufficient_scope') {
+          error.message += '\nLesen benötigt den Token-Scope read. Einen neuen Token mit read über die berechtigte Web-Session unter /settings/tokens der zugehörigen Web-Instanz erzeugen und mit auth login --token-file <private-datei> --instance <ziel-url> anmelden.';
+        } else if (command === 'tokens create' && ['session_required', 'insufficient_scope'].includes(code)) {
+          error.message += '\nToken-Erstellung benötigt eine berechtigte Web-Session unter /settings/tokens, keine Token-Selbstprivilegierung. Dort als Owner die benötigten Scopes und die Laufzeit explizit auswählen; bestehende Tokens werden nicht hochgestuft.';
+        }
+      }
+      throw error;
+    }
+  });
 }
 
 export function reportError(error, json) {
