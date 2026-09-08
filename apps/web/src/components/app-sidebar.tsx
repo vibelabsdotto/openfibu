@@ -4,65 +4,51 @@ import {
   ArrowDownUp,
   Car,
   Clock,
-  Coins,
-  FileText,
-  FileWarning,
+  DatabaseBackup,
   Inbox,
-  KeyRound,
   Landmark,
   LayoutDashboard,
   Receipt,
   ScrollText,
   Settings,
-  Upload,
   Users,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { apiFetch } from "@/lib/api";
+import { isNavigationActive } from "@/lib/navigation";
 import { asList, type Invoice, type Stats } from "@/lib/types";
+import { AccountMenu } from "./account-menu";
 import {
+  Sidebar,
   SidebarContent,
   SidebarFooter,
-  SidebarGroupLabel,
   SidebarHeader,
   SidebarMenuItem,
+  SidebarTrigger,
   useSidebar,
 } from "./ui/sidebar";
 
-const NAV = [
-  { href: "/", label: "Dashboard", icon: <LayoutDashboard size={18} /> },
-  { href: "/bookings", label: "Buchungen", icon: <ArrowDownUp size={18} /> },
-  { href: "/documents", label: "Belege", icon: <Inbox size={18} /> },
-  { href: "/invoices", label: "Rechnungen", icon: <Receipt size={18} /> },
-  { href: "/quotes", label: "Angebote", icon: <FileText size={18} /> },
-  { href: "/reminders", label: "Mahnungen", icon: <FileWarning size={18} /> },
-  { href: "/assets", label: "Anlagen", icon: <Landmark size={18} /> },
-  { href: "/worktime", label: "Arbeitszeit", icon: <Clock size={18} /> },
-  { href: "/trips", label: "Fahrten", icon: <Car size={18} /> },
-  { href: "/contacts", label: "Kontakte", icon: <Users size={18} /> },
-  { href: "/masterdata", label: "Stammdaten", icon: <Coins size={18} /> },
-  { href: "/import", label: "Import", icon: <Upload size={18} /> },
-  { href: "/export", label: "Export", icon: <ScrollText size={18} /> },
-  { href: "/reports", label: "Berichte", icon: <ScrollText size={18} /> },
-  { href: "/periods", label: "Periodensperren", icon: <Clock size={18} /> },
-  { href: "/filings", label: "Abgabeakte", icon: <ScrollText size={18} /> },
-  { href: "/closings", label: "Abschlussvorbereitung", icon: <ScrollText size={18} /> },
+const NAV_GROUPS = [
+  [{ href: "/", label: "Dashboard", icon: <LayoutDashboard size={18} /> }],
+  [
+    { href: "/bookings", label: "Buchungen", icon: <ArrowDownUp size={18} /> },
+    { href: "/documents", label: "Belege", icon: <Inbox size={18} /> },
+    { href: "/invoices", label: "Rechnungen", icon: <Receipt size={18} /> },
+    { href: "/contacts", label: "Kontakte", icon: <Users size={18} /> },
+    { href: "/assets", label: "Anlagen", icon: <Landmark size={18} /> },
+    { href: "/worktime", label: "Arbeitszeit", icon: <Clock size={18} /> },
+    { href: "/trips", label: "Fahrten", icon: <Car size={18} /> },
+  ],
+  [
+    { href: "/reports", label: "Berichte & Abschluss", icon: <ScrollText size={18} /> },
+    { href: "/import", label: "Datenübertragung", icon: <DatabaseBackup size={18} /> },
+  ],
 ];
-
-const SETTINGS_NAV = [
-  { href: "/settings/users", label: "Mitglieder", icon: <Users size={18} /> },
-  { href: "/settings/tokens", label: "API-Tokens", icon: <KeyRound size={18} /> },
-];
-
-function isActive(pathname: string, href: string) {
-  if (href === "/") return pathname === "/";
-  return pathname === href || pathname.startsWith(`${href}/`);
-}
 
 /** Badge: offene Bankbuchungen via /v1/stats. Fehler → kein Badge. */
-function OpenBookingsBadge() {
+function useOpenBookings() {
   const [count, setCount] = useState<number | null>(null);
   useEffect(() => {
     let cancelled = false;
@@ -82,7 +68,7 @@ function OpenBookingsBadge() {
 }
 
 /** Badge: überfällige Rechnungen. Fehler → kein Badge. */
-function OverdueInvoicesBadge() {
+function useOverdueInvoices() {
   const [count, setCount] = useState<number | null>(null);
   useEffect(() => {
     let cancelled = false;
@@ -101,66 +87,50 @@ function OverdueInvoicesBadge() {
   return count;
 }
 
-export function AppSidebar() {
+export function AppSidebar({ userEmail, userName }: { userEmail: string; userName?: string }) {
   const pathname = usePathname();
-  const { setOpenMobile } = useSidebar();
-  const openBookings = OpenBookingsBadge();
-  const overdueInvoices = OverdueInvoicesBadge();
+  const { open, isMobile, setOpenMobile } = useSidebar();
+  const openBookings = useOpenBookings();
+  const overdueInvoices = useOverdueInvoices();
   const closeMobile = () => setOpenMobile(false);
+  const collapsed = !open && !isMobile;
 
   return (
-    <>
-      <SidebarHeader>
-        <Link href="/" prefetch={false} onClick={closeMobile} className="hover:no-underline">
-          <span className="brand-gradient-text font-display text-lg font-bold tracking-tight">
+    <Sidebar>
+      <SidebarHeader className={isMobile ? "pr-14" : undefined}>
+        {!collapsed && <Link href="/" prefetch={false} onClick={closeMobile} className="flex min-h-11 min-w-0 flex-1 items-center px-2 hover:no-underline">
+          <span className="brand-gradient-text truncate font-display text-base font-bold tracking-tight">
             VibeAccounting
           </span>
-        </Link>
+        </Link>}
+        {!isMobile && <SidebarTrigger />}
       </SidebarHeader>
 
       <SidebarContent>
-        <nav className="flex flex-col gap-1" aria-label="Hauptnavigation">
-          {NAV.map((item) => (
-            <SidebarMenuItem
-              key={item.href}
-              href={item.href}
-              active={isActive(pathname, item.href)}
-              icon={item.icon}
-              label={item.label}
-              badge={item.href === "/bookings" ? openBookings : undefined}
-              badgeTitle={item.href === "/bookings" ? "Offene Bankbuchungen" : undefined}
-              onNavigate={closeMobile}
-            />
-          ))}
-        </nav>
-
-        <SidebarGroupLabel>
-          <span className="inline-flex items-center gap-1">
-            <Settings size={12} /> Einstellungen
-          </span>
-        </SidebarGroupLabel>
-        <nav className="flex flex-col gap-1" aria-label="Einstellungen">
-          {SETTINGS_NAV.map((item) => (
-            <SidebarMenuItem
-              key={item.href}
-              href={item.href}
-              active={isActive(pathname, item.href)}
-              icon={item.icon}
-              label={item.label}
-              onNavigate={closeMobile}
-            />
+        <nav className="flex flex-col gap-4" aria-label="Hauptnavigation">
+          {NAV_GROUPS.map((group) => (
+            <div key={group[0].href} className="flex flex-col gap-1">
+              {group.map((item) => (
+                <SidebarMenuItem
+                  key={item.href}
+                  href={item.href}
+                  active={isNavigationActive(pathname, item.href)}
+                  icon={item.icon}
+                  label={item.label}
+                  badge={item.href === "/bookings" ? openBookings : item.href === "/invoices" ? overdueInvoices : undefined}
+                  badgeTitle={item.href === "/bookings" ? "Offene Bankbuchungen" : item.href === "/invoices" ? "Überfällige Rechnungen" : undefined}
+                  onNavigate={closeMobile}
+                />
+              ))}
+            </div>
           ))}
         </nav>
       </SidebarContent>
 
-      <SidebarFooter>
-        <p className="px-2 text-xs muted">Mandantenbezogener Arbeitsbereich</p>
-        {overdueInvoices != null && overdueInvoices > 0 && (
-          <p className="px-2 text-xs" style={{ color: "var(--danger)" }}>
-            {overdueInvoices} überfällige Rechnung{overdueInvoices === 1 ? "" : "en"}
-          </p>
-        )}
+      <SidebarFooter className="space-y-1">
+        <SidebarMenuItem href="/masterdata" label="Einstellungen" icon={<Settings size={18} />} active={isNavigationActive(pathname, "/masterdata")} onNavigate={closeMobile} />
+        <AccountMenu userEmail={userEmail} userName={userName} />
       </SidebarFooter>
-    </>
+    </Sidebar>
   );
 }
