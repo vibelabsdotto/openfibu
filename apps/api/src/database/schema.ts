@@ -67,7 +67,7 @@ export const apiTokens = pgTable(
     // NULL is retained only for irrevocably revoked legacy orphan records.
     ownerUserId: text('owner_user_id'),
     scopes: text('scopes').array().notNull(),
-    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }),
     revokedAt: timestamp('revoked_at', { withTimezone: true }),
     name: text('name').notNull(),
     tokenHash: text('token_hash').notNull().unique(),

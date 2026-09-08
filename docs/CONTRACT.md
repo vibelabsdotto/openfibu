@@ -24,6 +24,12 @@ Die vom Auftraggeber zur Umsetzung beauftragten Reports `audit-vibeaccounting-20
 - Release-Gates müssen API, Web und CLI wirklich ausführen. Übersprungene Skripte, gemockte Datenbankabfragen und reine Syntaxprüfungen zählen nicht als PostgreSQL-, HTTP- oder Browser-End-to-End-Nachweis.
 - Betriebliche, vertragliche und fachliche Freigaben werden nur mit tatsächlicher Evidenz abgeschlossen. Nicht implementierte oder extern nicht verifizierte Anforderungen bleiben ausdrücklich offen.
 
+### Explizit unbegrenzte API-Tokens
+
+`POST /v1/tokens` bleibt ausschließlich über eine berechtigte Web-Session zulässig. `expiresInDays` fehlt: 30 Tage; Ganzzahl 1 bis 90: befristeter Token; explizit JSON `null`: kein automatischer Ablauf. Andere Werte sind ungültig. Antwort, Metadaten und Audit verwenden für unbegrenzte Tokens `expiresAt: null`, die Datenbank `expires_at IS NULL`. Eine additive Migration erlaubt diese bewusste Neuanlage, ohne vorhandene Tokens zu verlängern oder widerrufene Tokens zu reaktivieren.
+
+Web bietet „Unbegrenzt“ als ausdrückliches Opt-in an, Standard bleiben 30 Tage und Scope `read`. Unbegrenzt ändert weder Rolle noch Scopes; Mandantenbindung, aktuelle Rolle, Kontosperrung und Widerruf werden weiterhin geprüft. Bei Verlust ist ein Widerruf nötig, weil der Token nicht automatisch abläuft. Fehlende oder ungültige Metadaten dürfen nicht als unbegrenzt angezeigt werden. Der CLI-Adapter serialisiert `--no-expiry` als `expiresInDays: null`; mit `--expires-in-days` ist es unvereinbar. Dies hebt die Sessionpflicht zur Ausstellung nicht auf.
+
 ### Nicht umsatzsteuerbare Stammkapitalentstehung
 
 Beauftragte Erweiterung für reine Bareinlageforderungen im SKR04:

@@ -44,7 +44,7 @@ export class CreateTokenDto {
   @IsInt()
   @Min(1)
   @Max(90)
-  expiresInDays?: number;
+  expiresInDays?: number | null;
 }
 
 // Auth comes from the global APP_GUARD (CONTRACT §3) — no controller guard.

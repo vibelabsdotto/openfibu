@@ -38,7 +38,9 @@ Domain controllers may enforce additional authorization. A newly created control
 
 ## API tokens
 
-`POST /v1/tokens` accepts `name`, optional `scopes` and optional `expiresInDays`. The name is at most 100 characters. Scopes are unique values from `read`, `write`, `admin`, defaulting to `read`. Lifetime is 1..90 days, defaulting to 30.
+`POST /v1/tokens` accepts `name`, optional `scopes` and optional `expiresInDays`. The name is at most 100 characters. Scopes are unique values from `read`, `write`, `admin`, defaulting to `read`. Lifetime defaults to 30 days when `expiresInDays` is omitted. An integer from 1 through 90 selects a finite lifetime; explicit JSON `null` selects an unlimited lifetime and returns `expiresAt: null`, persisted as SQL `expires_at NULL`. Zero, negative values, fractions, strings, booleans, arrays and objects are rejected. Unlimited tokens have the same session-only issuance and member/owner scope rules as finite tokens; they remain valid only while their binding, scopes, current account state and revocation checks pass. Missing or invalid expiry metadata is rejected, not treated as unlimited.
+
+Migration `0031_non_expiring_tokens.sql` drops only the token expiry NOT NULL constraint. It does not extend or revive existing active, expired or revoked credentials, and retains finite-timestamp checks and binding/revocation guards. Unlimited credentials should be revoked when no longer needed.
 
 The create response includes `id`, plaintext `token`, `prefix`, `scopes` and `expiresAt`. Plaintext is returned once. Storage contains its SHA-256 digest, exact user and tenant binding, scopes, expiry and terminal revocation metadata. List responses never include token plaintext or its hash. Authentication rechecks expiry, revocation and current account state.
 

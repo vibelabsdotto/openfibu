@@ -25,7 +25,7 @@ export interface CreatedToken {
   token: string;
   prefix: string;
   scopes: TokenScope[];
-  expiresAt: string;
+  expiresAt: string | null;
 }
 export interface TokenMeta {
   id: string;
@@ -35,7 +35,7 @@ export interface TokenMeta {
   lastUsedAt: Date | null;
   ownerEmail: string;
   scopes: TokenScope[];
-  expiresAt: Date;
+  expiresAt: Date | null;
   revokedAt: Date | null;
 }
 
@@ -142,15 +142,15 @@ export class AuthService {
       | (typeof apiTokens.$inferSelect & {
           ownerUserId: string;
           scopes: TokenScope[];
-          expiresAt: Date;
+          expiresAt: Date | null;
           revokedAt: Date | null;
         })
       | undefined;
     if (
       !row?.ownerUserId ||
       row.revokedAt ||
-      !row.expiresAt ||
-      !(new Date(row.expiresAt).getTime() > Date.now()) ||
+      (row.expiresAt !== null &&
+        !(new Date(row.expiresAt).getTime() > Date.now())) ||
       !validScopes(row.scopes)
     )
       return null;
@@ -172,7 +172,7 @@ export class AuthService {
     auth: AuthContext,
     name: string,
     scopes: TokenScope[] = ['read'],
-    expiresInDays = 30,
+    expiresInDays: number | null = 30,
   ): Promise<CreatedToken> {
     if (auth.via !== 'session' || !auth.userId)
       throw new ForbiddenException({ error: 'session_required' });
@@ -181,9 +181,10 @@ export class AuthService {
       !name.trim() ||
       name.length > 100 ||
       !validScopes(scopes) ||
-      !Number.isInteger(expiresInDays) ||
-      expiresInDays < 1 ||
-      expiresInDays > 90
+      (expiresInDays !== null &&
+        (!Number.isInteger(expiresInDays) ||
+          expiresInDays < 1 ||
+          expiresInDays > 90))
     )
       throw new BadRequestException({ error: 'invalid_token_options' });
     const current = await this.identity(auth.userId, 'token');
@@ -194,9 +195,10 @@ export class AuthService {
     const token = `va_${randomBytes(24).toString('hex')}`;
     const id = randomUUID();
     const prefix = token.slice(0, 12);
-    const expiresAt = new Date(
-      Date.now() + expiresInDays * 86_400_000,
-    ).toISOString();
+    const expiresAt =
+      expiresInDays === null
+        ? null
+        : new Date(Date.now() + expiresInDays * 86_400_000).toISOString();
     await this.withAuth(current, () =>
       this.database.transaction(async (tx) => {
         const locked = await tx.execute(
