@@ -13,8 +13,11 @@
  */
 import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import { bookings } from './ledger';
+import { sql } from 'drizzle-orm';
 import {
   bigint,
+  boolean,
+  check,
   date,
   foreignKey,
   unique,
@@ -154,6 +157,11 @@ export const invoices = pgTable(
     validUntil: date('valid_until'),
     /** Liefer-/Leistungsdatum (§14 Abs. 4 Nr. 6, XRechnung BT-72). */
     deliveryDate: date('delivery_date'),
+    invoiceFormat: text('invoice_format').notNull().default('xrechnung'),
+    pdfBusinessCase: text('pdf_business_case'),
+    pdfRecipientConsent: boolean('pdf_recipient_consent')
+      .notNull()
+      .default(false),
     /** Eingefrorenes XRechnung-XML + Hashes (P0-08, gesetzt bei finalize). */
     finalizedXml: text('finalized_xml'),
     finalizedPdfB64: text('finalized_pdf_b64'),
@@ -166,6 +174,10 @@ export const invoices = pgTable(
     ...timestamps,
   },
   (t) => [
+    check(
+      'invoice_format_check',
+      sql`(${t.invoiceFormat}='xrechnung' AND ${t.pdfBusinessCase} IS NULL AND NOT ${t.pdfRecipientConsent}) OR (${t.invoiceFormat}='pdf' AND ${t.documentType}='invoice' AND ${t.pdfBusinessCase} IS NOT DISTINCT FROM 'domestic-standard' AND ${t.pdfRecipientConsent} AND ${t.finalizedXml} IS NULL AND ${t.xmlSha256} IS NULL)`,
+    ),
     unique('invoices_tenant_id_unique').on(t.tenantId, t.id),
     unique('invoices_tenant_type_number_unique').on(
       t.tenantId,

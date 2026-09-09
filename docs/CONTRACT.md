@@ -24,6 +24,10 @@ Die vom Auftraggeber zur Umsetzung beauftragten Reports `audit-vibeaccounting-20
 - Release-Gates müssen API, Web und CLI wirklich ausführen. Übersprungene Skripte, gemockte Datenbankabfragen und reine Syntaxprüfungen zählen nicht als PostgreSQL-, HTTP- oder Browser-End-to-End-Nachweis.
 - Betriebliche, vertragliche und fachliche Freigaben werden nur mit tatsächlicher Evidenz abgeschlossen. Nicht implementierte oder extern nicht verifizierte Anforderungen bleiben ausdrücklich offen.
 
+### Nachvollziehbare Ergänzung einer Steuernummer
+
+Der beauftragte Ergänzungsweg und die ausdrücklich gewählte PDF-Finalisierung folgen [INVOICE-TAX-SUPPLEMENTS.md](INVOICE-TAX-SUPPLEMENTS.md). Dieser Zusatz präzisiert die historische Pflicht zur gemeinsamen PDF/XML-Erzeugung: geprüfte gewöhnliche Inlands-PDF-Rechnungen archivieren nur PDF, niemals unvollständiges XRechnung-XML. Die Kleinbetragsgrenze beträgt einschließlich 250 EUR brutto. Größere Neurechnungen bleiben ohne beide alternativ ausreichenden Nummern gesperrt. Originale und Buchhaltung bleiben bei Ergänzung unverändert; separate Belege und Versandereignisse sind mandantengebunden und historisiert. Nicht unterstützte Formate und Sonderfälle bleiben gesperrt.
+
 ### Explizit unbegrenzte API-Tokens
 
 `POST /v1/tokens` bleibt ausschließlich über eine berechtigte Web-Session zulässig. `expiresInDays` fehlt: 30 Tage; Ganzzahl 1 bis 90: befristeter Token; explizit JSON `null`: kein automatischer Ablauf. Andere Werte sind ungültig. Antwort, Metadaten und Audit verwenden für unbegrenzte Tokens `expiresAt: null`, die Datenbank `expires_at IS NULL`. Eine additive Migration erlaubt diese bewusste Neuanlage, ohne vorhandene Tokens zu verlängern oder widerrufene Tokens zu reaktivieren.

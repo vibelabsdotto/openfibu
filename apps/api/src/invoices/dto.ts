@@ -1,6 +1,7 @@
 import { Type } from 'class-transformer';
 import {
   IsArray,
+  Equals,
   ArrayMaxSize,
   MaxLength,
   IsIn,
@@ -194,6 +195,14 @@ export class RefundDto {
   @IsString() @IsNotEmpty() @MaxLength(2000) reason!: string;
   @IsUUID() idempotency_key!: string;
   @IsOptional() @IsUUID() booking_id?: string;
+}
+
+export class FinalizeInvoiceDto {
+  @IsOptional() @IsIn(['xrechnung', 'pdf']) format?: 'xrechnung' | 'pdf';
+  @IsOptional()
+  @IsIn(['domestic-standard'])
+  business_case?: 'domestic-standard';
+  @IsOptional() @Equals(true) recipient_consent?: true;
 }
 
 export class SendInvoiceDto {

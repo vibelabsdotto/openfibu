@@ -157,6 +157,68 @@ Pakete brauchen `--year` als Kalenderjahr 1900 bis 9998 und `--reason`. Eine Fol
 
 `closing original` verlangt die Paket-ID, `--document-id` und `--out`. Es speichert die eingefrorenen Bytes erst nach Abgleich mit `X-Content-SHA256`. Fehlender/falscher Hash oder HTTP-Fehler lassen eine bestehende Zieldatei unverändert. Die CLI erzeugt das Original nicht neu. Lesen erfordert `read`; Paket- und Ereignisschreiben erfordern Eigentümerrolle und bei Tokens beide Scopes `write` und `admin`. Die CLI ergänzt keine Scopes und wechselt keine Identität.
 
+## PDF-Finalisierung und Steuernummer-Ergänzung
+
+Der verbindliche Umfang steht in [INVOICE-TAX-SUPPLEMENTS.md](../../docs/INVOICE-TAX-SUPPLEMENTS.md). `invoice finalize <invoice-id>` bleibt ohne Body beim bisherigen XRechnung-Weg. `--invoice-format xrechnung` sendet nur `{format:"xrechnung"}`. Der ausdrücklich gewählte PDF-Weg lautet:
+
+```sh
+vibe-accounting invoice finalize '<invoice-id>' --invoice-format pdf \
+  --business-case domestic-standard --recipient-consent true \
+  --instance http://localhost:3020 --json
+vibe-accounting invoice show '<invoice-id>' --instance http://localhost:3020 --json
+vibe-accounting invoice pdf '<invoice-id>' --out original.pdf --instance http://localhost:3020
+```
+
+Die beiden Bestätigungen sind nur bei PDF zulässig und dort Pflicht. Der Payload ist exakt `{format:"pdf",business_case:"domestic-standard",recipient_consent:true}`. Kein globales `--format`, keine PDF-Finalisierung von Quotes. Die API entscheidet über die Eignung; die CLI erfindet keine Zustimmung und keine steuerliche Freigabe.
+
+Unterstützt sind nur gewöhnliche inländische, abgeschlossene Leistungen in EUR mit 7 % oder 19 % Umsatzsteuer. Aussteller und Käufer müssen in DE liegen; der Aussteller bestätigt Geschäftsfall und Zustimmung des Empfängers. Eine Anschrift oder ein Steuersatz allein genügt nicht. Ausgeschlossen sind §§ 3c, 6a und 13b UStG, grenzüberschreitende Umsätze, steuerfreie und Kleinunternehmerfälle, Anzahlungen, Gutschriften, B2G und sonstige Sonderfälle.
+
+Bei positiver Rechnungssumme bis einschließlich 250 EUR brutto dürfen beide Nummern fehlen. Dieser unterstützte Kleinbetrags-PDF-Weg bleibt auch nach 2026 möglich. Käufer, Leistungsdatum und übrige Rechnungsdaten bleiben Pflicht. Ab 250,01 EUR bleibt eine Neurechnung ohne Steuernummer oder USt-IdNr. mit `missing_seller_tax_id` gesperrt. Auch bei Kleinbeträgen müssen nichtleere Nummern die unterstützte Syntax erfüllen. Keine Platzhalter, private Steuer-ID, bewusst unvollständige Neuausstellung oder künstliche Aufteilung.
+
+Über 250 EUR unterstützt diese Version nur Leistungs- und Rechnungsdaten vom 01.01.2025 bis 31.12.2026 sowie tatsächliche Ausstellung/Übermittlung spätestens 31.12.2026. Die Verlängerung 2027 bei höchstens 800.000 EUR Vorjahresumsatz wird nicht automatisch angenommen. Nach Fristablauf bleiben archivierte Downloads möglich, neuer Versand des Standard-PDF-Wegs nicht. Ein Download ist kein Übermittlungsnachweis. Die API archiviert bei PDF kein unvollständiges XRechnung-XML; `invoice xml` meldet `invoice_format_not_supported`. Nicht implementierte wirtschaftliche PDF-Korrektur/Stornowege bleiben gesperrt.
+
+### Separaten Ergänzungsbeleg anlegen und prüfen
+
+Genau eine Ergänzung pro Original ergänzt eine fehlende, tatsächlich erteilte Nummer desselben Ausstellers. Bestehende Angaben werden nicht ersetzt. Bei vorhandener Alternativnummer oder Kleinbetrag ist die Ergänzung freiwillig, keine Nachholung einer zuvor fehlenden Pflichtangabe. Originalbytes, Snapshots, Nummernkreis, Journal, Leistung, Entgelt, Steuer und Zahlungen bleiben unverändert. Entwürfe stattdessen bearbeiten. Der Ergänzungsweg unterstützt nur nachgewiesene PDF-Geschäftsfallfreigaben, keine strukturierten, hybriden oder unbekannten Originalformate. Ein einfaches PDF ist keine korrigierte XRechnung.
+
+```sh
+vibe-accounting invoice tax-supplement list '<invoice-id>' --instance http://localhost:3020 --json
+vibe-accounting invoice tax-supplement add '<invoice-id>' \
+  --kind tax_number --value '<tatsaechlich-erteilte-steuernummer>' \
+  --reason '<gepruefte-begruendung-mit-mindestens-zehn-zeichen>' \
+  --number-assignment-confirmed true --idempotency-key '<erstellungsschluessel-uuid>' \
+  --instance http://localhost:3020 --json
+vibe-accounting invoice tax-supplement show '<invoice-id>' --supplement-id '<supplement-uuid>' \
+  --instance http://localhost:3020 --json
+vibe-accounting invoice tax-supplement pdf '<invoice-id>' --supplement-id '<supplement-uuid>' \
+  --out ergaenzung.pdf --instance http://localhost:3020 --json
+```
+
+`--kind tax_number` erlaubt 2–3/3/4–5 Ziffern mit Schrägstrichen oder 13 Ziffern. `--kind vat_id` erlaubt `DE` plus neun Ziffern. Keine private 11-stellige Steuer-ID und kein „beantragt“. IDs, Nummern und Begründungen werden nicht normalisiert. `--reason` braucht 10 bis 2000 Zeichen und darf nicht nur Leerraum enthalten. `--number-assignment-confirmed true` bestätigt ausdrücklich tatsächliche Erteilung und denselben Aussteller. Die technische Syntaxprüfung ist keine amtliche Gültigkeits- oder Zuordnungsprüfung. Serverzeitpunkt, Akteur und Originalreferenzen sind keine CLI-Eingaben.
+
+`list` liefert das vollständige Array, auch `[]`; es ist in diesem Vertrag nicht paginiert. `show` und Alias `get` liefern den vollständigen Eintrag. `add` sendet ausschließlich `{kind,value,reason,number_assignment_confirmed:true,idempotency_key}` und gibt die vollständige API-Antwort aus. Nach Schreiben denselben Eintrag mit `show` auf derselben Instanz zurücklesen. Diese GET-Rücklesung ist ein ausdrücklicher Folgeschritt, kein automatischer CLI-Request. `pdf` prüft `X-Content-SHA256` vor atomarer Speicherung mit `0600`; fehlender oder falscher Hash lässt eine bestehende Datei unverändert. `invoice pdf` bleibt der Download des unveränderten Originals.
+
+Erstellung und Versand benötigen Owner und bei Tokens beide Scopes `write` und `admin`; Anmeldung und Rücklesung benötigen `read`. `commands --json` enthält diese Anforderungen als `permissions.role` und `permissions.tokenScopes`, ohne eine Berechtigung des angemeldeten Tokens zu behaupten. Tokens werden weiterhin über die berechtigte Web-Session unter `/settings/tokens` ausgestellt.
+
+Nach verlorenem Response zuerst `list`/`show` lesen. Derselbe Erstellungsschlüssel mit identischem Payload liefert den bereits archivierten Beleg. Abweichender Payload mit demselben Schlüssel liefert `idempotency_conflict`, ein zweiter Erstellungsschlüssel nach vorhandener Ergänzung `tax_supplement_exists`. Keine automatisch neuen Schlüssel, kein blindes Wiederholen.
+
+### Versand bleibt ein eigener Auftrag
+
+`add` versendet keine automatische Mail. Erst nach Prüfung und ausdrücklichem Versandauftrag:
+
+```sh
+vibe-accounting invoice tax-supplement send '<invoice-id>' --supplement-id '<supplement-uuid>' \
+  --idempotency-key '<versandschluessel-uuid>' --instance http://localhost:3020 --json
+vibe-accounting invoice tax-supplement show '<invoice-id>' --supplement-id '<supplement-uuid>' \
+  --instance http://localhost:3020 --json
+```
+
+Optionales `--to <email>` reicht genau einen unveränderten Empfänger weiter. Der Body enthält nur `{idempotency_key,to?}`. Die API wendet Empfängerpolicy und gemeinsames Tageslimit an und hängt unverändertes Original-PDF samt Ergänzungs-PDF an. Der Original-Zahlungsstatus bleibt erhalten. Die CLI sendet nicht automatisch erneut und gibt `delivery_status` und `send_attempts` unverändert aus.
+
+Derselbe Versand-Schlüssel löst keinen zweiten Versand aus. `sending` und `unknown` blockieren auch neue Schlüssel. Timeout oder Prozessabbruch ist kein bedenkenlos wiederholbarer Fehlschlag. Nur nach bestätigter Ablehnung ist ein bewusster neuer Versuch möglich. Nach `smtp_accepted` bleibt Neuversand gesperrt. Zustände sind `not_sent|sending|smtp_accepted|failed|unknown`. SMTP-Annahme beweist keinen Zugang und bedeutet nicht „zugestellt“. Ergänzung garantiert weder Vorsteuerabzug noch automatische UStVA-Korrektur und erlaubt keine Rückdatierung.
+
+Die CLI-Verhaltenstests verwenden einen lokalen HTTP-Fixtureserver, keine echte API-Datenbank. Nest-/PostgreSQL-/SMTP-End-to-End-Verifikation ist ein separater Nachweis. Keine Produktionsmigration, kein Deployment und keine echten Kundenmails ohne gesonderten Auftrag.
+
 ## Korrektur und tatsächliche Rückzahlung
 
 `invoice correction add <rechnungs-uuid> --issue-date YYYY-MM-DD --legal-ground agreed_repayment --reason <grund> --document-id <vereinbarungs-original-uuid> --vat-pending-account-id <konto-uuid>` erstellt eine belegte vollständige Korrektur. Das ausgewählte Konto ist nach Producer-Vertrag SKR04 1300. Die Korrektur zahlt kein Geld aus und löscht keine historische Zahlung. `invoice correction show|pdf|xml` liefert weiterhin die Korrekturoriginale, `invoice pdf|xml` die ursprüngliche Rechnung.

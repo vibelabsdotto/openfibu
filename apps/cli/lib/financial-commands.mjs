@@ -1,5 +1,5 @@
 import { connect, request, UsageError } from './client.mjs';
-import { integerFlag, jsonFlag } from './fields.mjs';
+import { booleanFlag, integerFlag, jsonFlag } from './fields.mjs';
 
 export const CLOSING_HELP = `vibe-accounting closing: Vorbereitung, kein fertiger HGB-Abschluss
   closings | closing list [--year YYYY --page 1 --limit 25]
@@ -21,6 +21,70 @@ export const CLOSING_HELP = `vibe-accounting closing: Vorbereitung, kein fertige
 export const CAPTURE_POLICY_ACCESS = 'Erfassungsrichtlinien schreiben erfordert die aktuelle Owner-Rolle im Zielmandanten und beide Token-Scopes write und admin. read ist zusätzlich für Anmeldung und Rücklesung nötig. Als Owner mit Web-Session unter /settings/tokens der zugehörigen Web-Instanz ausdrücklich read, write und admin samt Laufzeit wählen. Den neuen Token privat speichern und mit vibe-accounting auth login --token-file <private-datei> --instance <ziel-url> anmelden. Bestehende Tokens werden nicht hochgestuft.';
 export const CAPTURE_POLICY_HELP = `${CAPTURE_POLICY_ACCESS}\nInterne Fristen, keine gesetzlichen Standardfristen. Leere Barkassenliste ausdrücklich mit --cash-coa-ids '[]' angeben. Jede Anlage erzeugt eine neue historische Richtlinie, keine Rückdatierung. Danach mit booking capture-policy --json und booking controls --json auf derselben Instanz zurücklesen. Historische Erfassungslücken und fehlende Originalnachweise bleiben sichtbar. Bei unklarem Transportausgang zuerst lesen, nicht blind erneut anlegen.`;
 
+export const INVOICE_PDF_HELP = `PDF-Finalisierung ausdrücklich wählen:
+  invoice finalize <invoice-id> --invoice-format pdf
+      --business-case domestic-standard --recipient-consent true
+  Ohne Formatoption bleibt der bisherige POST ohne Body für XRechnung erhalten.
+  --invoice-format xrechnung sendet nur format:xrechnung. Die beiden Bestätigungen
+  sind nur bei pdf zulässig und dort Pflicht. Kein globales --format, keine Quotes.
+  Nur gewöhnliche inländische, abgeschlossene Leistungen in EUR mit 7 % oder 19 %.
+  Aussteller und Käufer in DE; Geschäftsfall und Zustimmung des Empfängers ausdrücklich
+  bestätigen. Anschrift oder Steuersatz allein belegen den Geschäftsfall nicht.
+  Keine §§ 3c, 6a, 13b UStG, grenzüberschreitenden Umsätze, steuerfreien Fälle,
+  Kleinunternehmer, Anzahlungen, Gutschriften, B2G oder sonstigen Sonderfälle.
+  Positive Summe bis einschließlich 250 EUR brutto: beide Nummern dürfen fehlen,
+  PDF auch nach 2026 möglich. Käufer, Leistungsdatum und übrige Pflichtdaten bleiben nötig.
+  Ab 250,01 EUR fehlt ohne Steuernummer oder USt-IdNr. eine Pflichtangabe:
+  missing_seller_tax_id, kein Umgehen durch PDF, Platzhalter oder künstliche Aufteilung.
+  Nichtleere Nummern müssen auch bei Kleinbeträgen das unterstützte Format erfüllen.
+  Über 250 EUR: Leistungs- und Rechnungsdatum nur 01.01.2025 bis 31.12.2026,
+  tatsächliche Ausstellung/Übermittlung spätestens 31.12.2026. Keine automatische
+  Verlängerung 2027 aufgrund höchstens 800.000 EUR Vorjahresumsatz.
+  Danach archivierte Downloads weiter möglich, neuer Standard-PDF-Versand gesperrt.
+  Ein Download ist kein Übermittlungsnachweis. PDF archiviert kein unvollständiges XML;
+  invoice xml liefert invoice_format_not_supported. PDF-Korrektur/Storno nicht unterstützt.
+  Nach Finalisierung mit invoice show <invoice-id> --json zurücklesen.`;
+
+export const TAX_SUPPLEMENT_HELP = `Separate Steuernummer-Ergänzung:
+  invoice tax-supplement list <invoice-id>
+  invoice tax-supplement show|get <invoice-id> --supplement-id <uuid>
+  invoice tax-supplement add <invoice-id> --kind tax_number|vat_id --value <nummer>
+      --reason <grund> --number-assignment-confirmed true --idempotency-key <uuid>
+  invoice tax-supplement pdf <invoice-id> --supplement-id <uuid> --out <datei>
+  invoice tax-supplement send <invoice-id> --supplement-id <uuid>
+      --idempotency-key <uuid> [--to <email>]
+  Original unverändert mit invoice pdf <invoice-id> --out <datei> herunterladen.
+  Ergänzungs-PDF wird vor privater Speicherung gegen X-Content-SHA256 geprüft.
+  Nur nachgewiesene, freigegebene PDF-Originale. XRechnung, hybride/strukturierte und
+  unbekannte Originalformate sind nicht unterstützt; keine korrigierte XRechnung.
+  Genau eine Ergänzung pro Original, nur eine fehlende tatsächlich erteilte Nummer
+  desselben Ausstellers. Keine Ersetzung einer vorhandenen Angabe, keine Änderung
+  von Originalbytes, Snapshots, Nummernkreis, Journal, Leistung, Entgelt, Steuer oder Zahlungen.
+  Bei vorhandener Alternativnummer oder Kleinbetrag ist die Ergänzung freiwillig,
+  nicht die Nachholung einer zuvor fehlenden Pflichtangabe. Entwürfe stattdessen bearbeiten.
+  --value unverändert: tax_number mit 2–3/3/4–5 Ziffern oder 13 Ziffern;
+  vat_id mit DE plus neun Ziffern. Keine private 11-stellige Steuer-ID oder Platzhalter.
+  Keine Normalisierung, keine amtliche Gültigkeits- oder Zuordnungsprüfung.
+  --number-assignment-confirmed true bestätigt ausdrücklich die tatsächliche Erteilung
+  an denselben Rechnungsaussteller. --reason 10 bis 2000 Zeichen, nicht nur Leerraum.
+  Schreiben und Versand nur Owner mit beiden Token-Scopes write und admin.
+  read ist für Anmeldung und Rücklesung erforderlich. Keine automatische Mail bei add.
+  Erst invoice tax-supplement list <invoice-id> --json lesen; nach add und send mit
+  invoice tax-supplement show <invoice-id> --supplement-id <uuid> --json zurücklesen.
+  Die CLI gibt die vollständige API-Antwort aus, führt diese GETs aber nicht automatisch aus.
+  list liefert das vollständige Array, leer als []; diese Liste ist nicht paginiert.
+  Bei verlorenem Response zuerst list/show lesen. Erstellungsschlüssel und Payload stabil
+  wiederverwenden: identisch liefert vorhandenen Beleg, abweichend idempotency_conflict;
+  zweiter Erstellungsschlüssel nach vorhandener Ergänzung liefert tax_supplement_exists.
+  Versand nur ausdrücklich mit send, Original und Ergänzung als unveränderte PDF-Anhänge.
+  Empfängerpolicy und gemeinsames Tageslimit gelten. Kein geänderter Original-Zahlungsstatus.
+  Derselbe Versand-Schlüssel sendet nicht erneut. sending oder unknown blockieren auch
+  neue Schlüssel; Timeout/Abbruch ist unklar, kein bedenkenlos wiederholbarer Fehler.
+  Nach bestätigter Ablehnung ist ein bewusster neuer Versuch möglich. Nach smtp_accepted
+  ist Neuversand gesperrt. SMTP-Annahme ist nicht zugestellt. Zustände bleiben
+  not_sent|sending|smtp_accepted|failed|unknown mit send_attempts unverändert sichtbar.
+  Keine automatische Übermittlung, Rückdatierung, Vorsteuerzusage oder UStVA-Korrektur.`;
+
 // Frozen producers: closings/contract.md, invoices/refund-contract.md,
 // assets/disposal-contract.md. No client accounting or authority inference.
 const createClosing = { method: 'POST', path: '/v1/closings', fields: ['year', 'reason', 'replaces-id', 'decisions'], required: ['year', 'reason'], integers: ['year'], contract: 'closing-create' };
@@ -28,6 +92,11 @@ const listClosings = { path: '/v1/closings', query: ['page', 'limit', 'year'], c
 const getClosing = { path: '/v1/closings/:id', contract: 'closing-read' };
 const calculateClosing = { path: '', query: ['year'], required: ['year'], contract: 'closing-calculate' };
 export const FINANCIAL_ROUTES = {
+  'invoice tax-supplement list': { path: '/v1/invoices/:id/tax-supplements', contract: 'tax-supplement-read', permissions: { tokenScopes: ['read'] } },
+  'invoice tax-supplement show': { path: '/v1/invoices/:id/tax-supplements/:supplementId', params: { supplementId: 'supplement-id' }, contract: 'tax-supplement-read', permissions: { tokenScopes: ['read'] } },
+  'invoice tax-supplement add': { method: 'POST', path: '/v1/invoices/:id/tax-supplements', fields: ['kind', 'value', 'reason', 'number-assignment-confirmed', 'idempotency-key'], required: ['kind', 'value', 'reason', 'number-assignment-confirmed', 'idempotency-key'], booleans: ['number-assignment-confirmed'], contract: 'tax-supplement-create', permissions: { role: 'owner', tokenScopes: ['write', 'admin'] } },
+  'invoice tax-supplement pdf': { path: '/v1/invoices/:id/tax-supplements/:supplementId/pdf', params: { supplementId: 'supplement-id' }, download: true, verifySha256: true, contract: 'tax-supplement-read', permissions: { tokenScopes: ['read'] } },
+  'invoice tax-supplement send': { method: 'POST', path: '/v1/invoices/:id/tax-supplements/:supplementId/send', params: { supplementId: 'supplement-id' }, fields: ['idempotency-key', 'to'], required: ['idempotency-key'], contract: 'tax-supplement-send', permissions: { role: 'owner', tokenScopes: ['write', 'admin'] } },
   'booking evidence list': { path: '/v1/bookings/:id/evidence', contract: 'booking-evidence-read' },
   'booking controls': { path: '/v1/bookings/controls', query: ['from', 'to'], contract: 'booking-controls' },
   'booking capture-policy': { path: '/v1/bookings/capture-policy' },
@@ -103,12 +172,36 @@ function decisions(value) {
   return items;
 }
 
+export function invoiceFinalizeBody(args) {
+  const format = args['invoice-format'];
+  if (format !== undefined) choice(format, 'invoice-format', ['xrechnung', 'pdf']);
+  if (format !== 'pdf') {
+    if (args['business-case'] !== undefined || args['recipient-consent'] !== undefined) throw new UsageError('--business-case und --recipient-consent sind nur mit --invoice-format pdf zulässig');
+    return format === undefined ? undefined : { format };
+  }
+  choice(args['business-case'], 'business-case', ['domestic-standard']);
+  if (booleanFlag(args['recipient-consent'], 'recipient-consent') !== true) throw new UsageError('PDF verlangt die ausdrückliche Zustimmung mit --recipient-consent true');
+  return { format, business_case: args['business-case'], recipient_consent: true };
+}
+
 export function validateFinancial(spec, args, body) {
   if (!spec.contract) return;
   if (spec.path.includes(':id')) uuid(args.id ?? args._positional[0], 'id');
   for (const name of ['document-id', 'replaces-id', 'source-payment-id', 'correction-id', 'bank-account-id', 'vat-pending-account-id', 'idempotency-key', 'booking-id', 'residual-coa-id', 'sale-invoice-id', 'sale-revenue-booking-id']) if (args[name] !== undefined) uuid(args[name], name);
   if (args.year !== undefined) year(args.year);
   for (const name of ['reason', 'note']) if (args[name] !== undefined) text(args[name], name, ['capture-policy', 'booking-evidence'].includes(spec.contract) ? 4000 : 2000);
+  if (spec.contract.startsWith('tax-supplement-')) {
+    if (spec.params?.supplementId) uuid(args['supplement-id'], 'supplement-id');
+    if (spec.contract === 'tax-supplement-create') {
+      choice(args.kind, 'kind', ['tax_number', 'vat_id']);
+      const value = args.value;
+      const syntax = args.kind === 'tax_number' ? /^(?:[0-9]{2,3}\/[0-9]{3}\/[0-9]{4,5}|[0-9]{13})$/ : /^DE[0-9]{9}$/;
+      if (typeof value !== 'string' || value.trim() !== value || !syntax.test(value)) throw new UsageError('--value erwartet eine unveränderte Steuernummer mit 2–3/3/4–5 Ziffern oder 13 Ziffern, bei vat_id DE plus neun Ziffern. Keine private Steuer-ID oder Platzhalter; keine amtliche Gültigkeits- oder Zuordnungsprüfung.');
+      if (args.reason.length < 10) throw new UsageError('--reason erwartet mindestens 10 und höchstens 2000 Zeichen, nicht nur Leerraum');
+      if (body.number_assignment_confirmed !== true) throw new UsageError('--number-assignment-confirmed true muss die tatsächliche Erteilung an denselben Rechnungsaussteller bestätigen');
+    }
+    if (spec.contract === 'tax-supplement-send' && args.to !== undefined && (typeof args.to !== 'string' || args.to.trim() !== args.to || args.to.length > 254 || !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(args.to))) throw new UsageError('--to erwartet genau eine unveränderte E-Mail-Adresse ohne Leerraum');
+  }
   if (spec.contract === 'booking-controls') {
     for (const name of ['from', 'to']) if (args[name] !== undefined) dateFlag(args[name], name);
     if (args.from && args.to && args.from > args.to) throw new UsageError('--from darf nicht nach --to liegen');

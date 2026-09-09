@@ -6,7 +6,7 @@
  */
 import { UsageError, connect, download, request, upload } from "./client.mjs";
 import { booleanFlag, integerFlag, jsonFlag, LIST_FLAGS, listQuery } from "./fields.mjs";
-import { dateFlag, positiveEuroFlag } from "./financial-commands.mjs";
+import { dateFlag, invoiceFinalizeBody, INVOICE_PDF_HELP, TAX_SUPPLEMENT_HELP, positiveEuroFlag } from "./financial-commands.mjs";
 import { BOOKING_TAX_HELP, bookingTaxLabel, validateCapitalBooking } from "./booking-tax.mjs";
 
 /** Parsed flag bag — `instance` and `json` are reserved, everything else is a command flag. */
@@ -168,7 +168,7 @@ export const COMMAND_FLAGS = {
   "invoice show": [...GLOBAL_FLAGS, "id"],
   "invoice add": [...GLOBAL_FLAGS, "contact-id", "item", "items", "issue-date", "due-date", "valid-until", "notes"],
   "invoice update": [...GLOBAL_FLAGS, "id", "notes", "due-date", "issue-date"],
-  "invoice finalize": [...GLOBAL_FLAGS, "id"],
+  "invoice finalize": [...GLOBAL_FLAGS, "id", "invoice-format", "business-case", "recipient-consent"],
   "invoice rm": [...GLOBAL_FLAGS, "id"],
   "invoice send": [...GLOBAL_FLAGS, "id", "to"],
   "invoice payment": GLOBAL_FLAGS,
@@ -1218,7 +1218,11 @@ Usage:
   Nur belegte vollständige Rückzahlungsvereinbarung, EUR, deutsches 7%/19%-Geschäft.
   Keine freie Steuerperiode, Teilgutschrift, Aufrechnung oder erfundene Annahme.
   vibe-accounting invoice pdf <id> --out <file>
-  vibe-accounting invoice xml <id> --out <file>   (XRechnung EN 16931)`;
+  vibe-accounting invoice xml <id> --out <file>   (XRechnung EN 16931)
+
+${INVOICE_PDF_HELP}
+
+${TAX_SUPPLEMENT_HELP}`;
 
 /** --item "Text | Menge | Nettopreis | Steuer" (repeatable) + --items JSON → invoice items. */
 function invoiceItems(args, required) {
@@ -1336,7 +1340,8 @@ export async function cmdInvoiceFinalize(args, ctx) {
   checkUnknownFlags("invoice finalize", args);
   const { url, key } = connect(args.instance);
   const id = positionalId(args, "vibe-accounting invoice finalize needs --id <id>");
-  const data = await request(url, { method: "POST", path: `/v1/invoices/${encodeURIComponent(id)}/finalize`, token: key });
+  const body = invoiceFinalizeBody(args);
+  const data = await request(url, { method: "POST", path: `/v1/invoices/${encodeURIComponent(id)}/finalize`, ...(body === undefined ? {} : { body }), token: key });
   const inv = data?.invoice ?? data;
   emit(ctx, `✓ Rechnung finalisiert ${inv.number ?? inv.id ?? id}`, data);
 }

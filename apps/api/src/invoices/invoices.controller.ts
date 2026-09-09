@@ -16,6 +16,7 @@ import { Auth } from '../auth/auth.decorator';
 import type { AuthContext } from '../auth/auth.types';
 import {
   CreateInvoiceDto,
+  FinalizeInvoiceDto,
   CorrectionDto,
   RefundDto,
   PaymentDto,
@@ -63,8 +64,12 @@ export class InvoicesController {
   }
 
   @Post(':id/finalize')
-  finalize(@Param('id') id: string, @Auth() auth: AuthContext) {
-    return this.invoices.finalize(id, auth.email);
+  finalize(
+    @Param('id') id: string,
+    @Auth() auth: AuthContext,
+    @Body() dto: FinalizeInvoiceDto,
+  ) {
+    return this.invoices.finalize(id, auth.email, dto ?? {});
   }
 
   @Post(':id/payments')

@@ -462,9 +462,16 @@ export class ClosingsService {
           : Buffer.alloc(0);
       if (
         pdf.length &&
-        xml.length &&
         createHash('sha256').update(pdf).digest('hex') === invoice.pdf_sha256 &&
-        createHash('sha256').update(xml).digest('hex') === invoice.xml_sha256
+        (invoice.invoice_format === 'pdf'
+          ? invoice.document_type === 'invoice' &&
+            invoice.pdf_business_case === 'domestic-standard' &&
+            invoice.pdf_recipient_consent === true &&
+            invoice.finalized_xml === null &&
+            invoice.xml_sha256 === null
+          : xml.length &&
+            createHash('sha256').update(xml).digest('hex') ===
+              invoice.xml_sha256)
       )
         validInvoiceOriginals.add(invoice.id);
       else

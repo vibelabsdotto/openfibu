@@ -8,7 +8,7 @@ Deutschsprachige Buchhaltung. Plain ESM, Node >=22, keine externen Laufzeitabhä
 - Vor jedem Schreibauftrag Ziel mit context show oder doctor --json prüfen. Keine Testbuchungen oder erfundenen Belege, Beträge, Identitäten, Scopes oder Behördenannahmen.
 - --json liefert rohe API-Daten auf stdout. Fehler als JSON auf stderr, Exit 1. Erfolg nicht aus leerem stdout ableiten.
 - EUR als Dezimalstrings übergeben; API-Minor-Units haben SCALE=4. Keine clientseitige Buchhaltungslogik erfinden.
-- Vollständige IDs unverändert verwenden. Listen sind paginiert: --page und --limit, maximal 100.
+- Vollständige IDs unverändert verwenden. Bei paginierten Listen --page und --limit verwenden, maximal 100. invoice tax-supplement list liefert dagegen das vollständige Array ohne Paging-Optionen.
 - Vor Mutation präzise Blatthilfe lesen: vibe-accounting invoice refund add --help. commands --json enthält Typen, Pflichtfelder, Bedingungen, Aliase und Wirkungen.
 - write ändert Daten; download schreibt lokale Dateien; conditional-write kann schreiben. Import ohne --commit ist Vorschau. Keine blinden Wiederholungen nach Transportfehlern.
 - Tokens niemals ausgeben oder in Befehlszeilen/Logs kopieren. auth login --token-stdin oder --token-file verwenden. Tokenformat exakt va_ plus 48 kleine Hexzeichen. Genau ein LF/CRLF am Ende der Pipe/Datei erlaubt.
@@ -33,6 +33,72 @@ vibe-accounting docs llms --full
 --tax-category non-taxable-capital: ausschließlich nicht umsatzsteuerbare Kapitalentstehung, kein steuerfreier oder mit 0 % besteuerter Umsatz. Nur type entry, EUR, SKR04 Soll 1298 an Haben 2900, --tax-rate 0 und --tax-amount 0. --coa und --counter-coa sind die unveränderten Konto-IDs des eigenen Mandanten; die API prüft Rahmen, Konten und vorhandene Entwurfswerte.
 Die spätere Einzahlung, Soll 1800 an Haben 1298, bleibt payment. Ein Bankkopf erfasst die Bankbewegung; nur seine festgeschriebene verknüpfte Entry-Kontierung wirkt im Hauptbuch. Keine zusätzliche freie Zahlungsbuchung.
 Ungeklärte Nullsteuerfälle bleiben exempt-review. Keine Ableitung aus 0 %, Betrag oder Konten. Widersprüchliche Steuerwerte werden abgewiesen, nicht genullt. capture_policy_missing und andere Nachweis-/Periodenblocker bleiben verbindlich.
+
+## PDF-Rechnungen und Steuernummer-Ergänzungen
+
+PDF-Finalisierung ausdrücklich wählen:
+  invoice finalize <invoice-id> --invoice-format pdf
+      --business-case domestic-standard --recipient-consent true
+  Ohne Formatoption bleibt der bisherige POST ohne Body für XRechnung erhalten.
+  --invoice-format xrechnung sendet nur format:xrechnung. Die beiden Bestätigungen
+  sind nur bei pdf zulässig und dort Pflicht. Kein globales --format, keine Quotes.
+  Nur gewöhnliche inländische, abgeschlossene Leistungen in EUR mit 7 % oder 19 %.
+  Aussteller und Käufer in DE; Geschäftsfall und Zustimmung des Empfängers ausdrücklich
+  bestätigen. Anschrift oder Steuersatz allein belegen den Geschäftsfall nicht.
+  Keine §§ 3c, 6a, 13b UStG, grenzüberschreitenden Umsätze, steuerfreien Fälle,
+  Kleinunternehmer, Anzahlungen, Gutschriften, B2G oder sonstigen Sonderfälle.
+  Positive Summe bis einschließlich 250 EUR brutto: beide Nummern dürfen fehlen,
+  PDF auch nach 2026 möglich. Käufer, Leistungsdatum und übrige Pflichtdaten bleiben nötig.
+  Ab 250,01 EUR fehlt ohne Steuernummer oder USt-IdNr. eine Pflichtangabe:
+  missing_seller_tax_id, kein Umgehen durch PDF, Platzhalter oder künstliche Aufteilung.
+  Nichtleere Nummern müssen auch bei Kleinbeträgen das unterstützte Format erfüllen.
+  Über 250 EUR: Leistungs- und Rechnungsdatum nur 01.01.2025 bis 31.12.2026,
+  tatsächliche Ausstellung/Übermittlung spätestens 31.12.2026. Keine automatische
+  Verlängerung 2027 aufgrund höchstens 800.000 EUR Vorjahresumsatz.
+  Danach archivierte Downloads weiter möglich, neuer Standard-PDF-Versand gesperrt.
+  Ein Download ist kein Übermittlungsnachweis. PDF archiviert kein unvollständiges XML;
+  invoice xml liefert invoice_format_not_supported. PDF-Korrektur/Storno nicht unterstützt.
+  Nach Finalisierung mit invoice show <invoice-id> --json zurücklesen.
+
+Separate Steuernummer-Ergänzung:
+  invoice tax-supplement list <invoice-id>
+  invoice tax-supplement show|get <invoice-id> --supplement-id <uuid>
+  invoice tax-supplement add <invoice-id> --kind tax_number|vat_id --value <nummer>
+      --reason <grund> --number-assignment-confirmed true --idempotency-key <uuid>
+  invoice tax-supplement pdf <invoice-id> --supplement-id <uuid> --out <datei>
+  invoice tax-supplement send <invoice-id> --supplement-id <uuid>
+      --idempotency-key <uuid> [--to <email>]
+  Original unverändert mit invoice pdf <invoice-id> --out <datei> herunterladen.
+  Ergänzungs-PDF wird vor privater Speicherung gegen X-Content-SHA256 geprüft.
+  Nur nachgewiesene, freigegebene PDF-Originale. XRechnung, hybride/strukturierte und
+  unbekannte Originalformate sind nicht unterstützt; keine korrigierte XRechnung.
+  Genau eine Ergänzung pro Original, nur eine fehlende tatsächlich erteilte Nummer
+  desselben Ausstellers. Keine Ersetzung einer vorhandenen Angabe, keine Änderung
+  von Originalbytes, Snapshots, Nummernkreis, Journal, Leistung, Entgelt, Steuer oder Zahlungen.
+  Bei vorhandener Alternativnummer oder Kleinbetrag ist die Ergänzung freiwillig,
+  nicht die Nachholung einer zuvor fehlenden Pflichtangabe. Entwürfe stattdessen bearbeiten.
+  --value unverändert: tax_number mit 2–3/3/4–5 Ziffern oder 13 Ziffern;
+  vat_id mit DE plus neun Ziffern. Keine private 11-stellige Steuer-ID oder Platzhalter.
+  Keine Normalisierung, keine amtliche Gültigkeits- oder Zuordnungsprüfung.
+  --number-assignment-confirmed true bestätigt ausdrücklich die tatsächliche Erteilung
+  an denselben Rechnungsaussteller. --reason 10 bis 2000 Zeichen, nicht nur Leerraum.
+  Schreiben und Versand nur Owner mit beiden Token-Scopes write und admin.
+  read ist für Anmeldung und Rücklesung erforderlich. Keine automatische Mail bei add.
+  Erst invoice tax-supplement list <invoice-id> --json lesen; nach add und send mit
+  invoice tax-supplement show <invoice-id> --supplement-id <uuid> --json zurücklesen.
+  Die CLI gibt die vollständige API-Antwort aus, führt diese GETs aber nicht automatisch aus.
+  list liefert das vollständige Array, leer als []; diese Liste ist nicht paginiert.
+  Bei verlorenem Response zuerst list/show lesen. Erstellungsschlüssel und Payload stabil
+  wiederverwenden: identisch liefert vorhandenen Beleg, abweichend idempotency_conflict;
+  zweiter Erstellungsschlüssel nach vorhandener Ergänzung liefert tax_supplement_exists.
+  Versand nur ausdrücklich mit send, Original und Ergänzung als unveränderte PDF-Anhänge.
+  Empfängerpolicy und gemeinsames Tageslimit gelten. Kein geänderter Original-Zahlungsstatus.
+  Derselbe Versand-Schlüssel sendet nicht erneut. sending oder unknown blockieren auch
+  neue Schlüssel; Timeout/Abbruch ist unklar, kein bedenkenlos wiederholbarer Fehler.
+  Nach bestätigter Ablehnung ist ein bewusster neuer Versuch möglich. Nach smtp_accepted
+  ist Neuversand gesperrt. SMTP-Annahme ist nicht zugestellt. Zustände bleiben
+  not_sent|sending|smtp_accepted|failed|unknown mit send_attempts unverändert sichtbar.
+  Keine automatische Übermittlung, Rückdatierung, Vorsteuerzusage oder UStVA-Korrektur.
 
 ## Vollständiger Befehlskatalog
 
@@ -2921,7 +2987,29 @@ Beispiel:
 ### invoice finalize
 
 vibe-accounting invoice finalize
-Vergibt Nummer und friert Rechnung und Originale ein.
+PDF-Finalisierung ausdrücklich wählen:
+  invoice finalize <invoice-id> --invoice-format pdf
+      --business-case domestic-standard --recipient-consent true
+  Ohne Formatoption bleibt der bisherige POST ohne Body für XRechnung erhalten.
+  --invoice-format xrechnung sendet nur format:xrechnung. Die beiden Bestätigungen
+  sind nur bei pdf zulässig und dort Pflicht. Kein globales --format, keine Quotes.
+  Nur gewöhnliche inländische, abgeschlossene Leistungen in EUR mit 7 % oder 19 %.
+  Aussteller und Käufer in DE; Geschäftsfall und Zustimmung des Empfängers ausdrücklich
+  bestätigen. Anschrift oder Steuersatz allein belegen den Geschäftsfall nicht.
+  Keine §§ 3c, 6a, 13b UStG, grenzüberschreitenden Umsätze, steuerfreien Fälle,
+  Kleinunternehmer, Anzahlungen, Gutschriften, B2G oder sonstigen Sonderfälle.
+  Positive Summe bis einschließlich 250 EUR brutto: beide Nummern dürfen fehlen,
+  PDF auch nach 2026 möglich. Käufer, Leistungsdatum und übrige Pflichtdaten bleiben nötig.
+  Ab 250,01 EUR fehlt ohne Steuernummer oder USt-IdNr. eine Pflichtangabe:
+  missing_seller_tax_id, kein Umgehen durch PDF, Platzhalter oder künstliche Aufteilung.
+  Nichtleere Nummern müssen auch bei Kleinbeträgen das unterstützte Format erfüllen.
+  Über 250 EUR: Leistungs- und Rechnungsdatum nur 01.01.2025 bis 31.12.2026,
+  tatsächliche Ausstellung/Übermittlung spätestens 31.12.2026. Keine automatische
+  Verlängerung 2027 aufgrund höchstens 800.000 EUR Vorjahresumsatz.
+  Danach archivierte Downloads weiter möglich, neuer Standard-PDF-Versand gesperrt.
+  Ein Download ist kein Übermittlungsnachweis. PDF archiviert kein unvollständiges XML;
+  invoice xml liefert invoice_format_not_supported. PDF-Korrektur/Storno nicht unterstützt.
+  Nach Finalisierung mit invoice show <invoice-id> --json zurücklesen.
 Wirkung: write
 Argumente: id (optional)
 Optionen:
@@ -2934,6 +3022,13 @@ Optionen:
   --timeout-ms <integer>
   --version
   --id <string> (Pflicht)
+  --invoice-format <string>: xrechnung|pdf
+  --business-case <string>: domestic-standard
+  --recipient-consent <boolean-string>: true
+Bedingungen:
+  {"when":{"invoice-format":"pdf"},"required":["business-case","recipient-consent"],"values":{"business-case":"domestic-standard","recipient-consent":"true"}}
+  {"when":{"invoice-format":"xrechnung"},"forbidden":["business-case","recipient-consent"]}
+  {"when":{"invoice-format":null},"forbidden":["business-case","recipient-consent"]}
 Beispiel:
   vibe-accounting invoice finalize --id '<uuid>' --instance http://localhost:3020
 
@@ -3136,6 +3231,217 @@ Optionen:
   --id <string> (Pflicht)
 Beispiel:
   vibe-accounting invoice show --id '<uuid>' --instance http://localhost:3020
+
+### invoice tax-supplement add
+
+vibe-accounting invoice tax-supplement add
+Separate Steuernummer-Ergänzung:
+  invoice tax-supplement list <invoice-id>
+  invoice tax-supplement show|get <invoice-id> --supplement-id <uuid>
+  invoice tax-supplement add <invoice-id> --kind tax_number|vat_id --value <nummer>
+      --reason <grund> --number-assignment-confirmed true --idempotency-key <uuid>
+  invoice tax-supplement pdf <invoice-id> --supplement-id <uuid> --out <datei>
+  invoice tax-supplement send <invoice-id> --supplement-id <uuid>
+      --idempotency-key <uuid> [--to <email>]
+  Original unverändert mit invoice pdf <invoice-id> --out <datei> herunterladen.
+  Ergänzungs-PDF wird vor privater Speicherung gegen X-Content-SHA256 geprüft.
+  Nur nachgewiesene, freigegebene PDF-Originale. XRechnung, hybride/strukturierte und
+  unbekannte Originalformate sind nicht unterstützt; keine korrigierte XRechnung.
+  Genau eine Ergänzung pro Original, nur eine fehlende tatsächlich erteilte Nummer
+  desselben Ausstellers. Keine Ersetzung einer vorhandenen Angabe, keine Änderung
+  von Originalbytes, Snapshots, Nummernkreis, Journal, Leistung, Entgelt, Steuer oder Zahlungen.
+  Bei vorhandener Alternativnummer oder Kleinbetrag ist die Ergänzung freiwillig,
+  nicht die Nachholung einer zuvor fehlenden Pflichtangabe. Entwürfe stattdessen bearbeiten.
+  --value unverändert: tax_number mit 2–3/3/4–5 Ziffern oder 13 Ziffern;
+  vat_id mit DE plus neun Ziffern. Keine private 11-stellige Steuer-ID oder Platzhalter.
+  Keine Normalisierung, keine amtliche Gültigkeits- oder Zuordnungsprüfung.
+  --number-assignment-confirmed true bestätigt ausdrücklich die tatsächliche Erteilung
+  an denselben Rechnungsaussteller. --reason 10 bis 2000 Zeichen, nicht nur Leerraum.
+  Schreiben und Versand nur Owner mit beiden Token-Scopes write und admin.
+  read ist für Anmeldung und Rücklesung erforderlich. Keine automatische Mail bei add.
+  Erst invoice tax-supplement list <invoice-id> --json lesen; nach add und send mit
+  invoice tax-supplement show <invoice-id> --supplement-id <uuid> --json zurücklesen.
+  Die CLI gibt die vollständige API-Antwort aus, führt diese GETs aber nicht automatisch aus.
+  list liefert das vollständige Array, leer als []; diese Liste ist nicht paginiert.
+  Bei verlorenem Response zuerst list/show lesen. Erstellungsschlüssel und Payload stabil
+  wiederverwenden: identisch liefert vorhandenen Beleg, abweichend idempotency_conflict;
+  zweiter Erstellungsschlüssel nach vorhandener Ergänzung liefert tax_supplement_exists.
+  Versand nur ausdrücklich mit send, Original und Ergänzung als unveränderte PDF-Anhänge.
+  Empfängerpolicy und gemeinsames Tageslimit gelten. Kein geänderter Original-Zahlungsstatus.
+  Derselbe Versand-Schlüssel sendet nicht erneut. sending oder unknown blockieren auch
+  neue Schlüssel; Timeout/Abbruch ist unklar, kein bedenkenlos wiederholbarer Fehler.
+  Nach bestätigter Ablehnung ist ein bewusster neuer Versuch möglich. Nach smtp_accepted
+  ist Neuversand gesperrt. SMTP-Annahme ist nicht zugestellt. Zustände bleiben
+  not_sent|sending|smtp_accepted|failed|unknown mit send_attempts unverändert sichtbar.
+  Keine automatische Übermittlung, Rückdatierung, Vorsteuerzusage oder UStVA-Korrektur.
+Wirkung: write
+Berechtigung: Owner; Token-Scopes write und admin
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --kind <string> (Pflicht): tax_number|vat_id
+  --value <string> (Pflicht)
+  --reason <string> (Pflicht)
+  --number-assignment-confirmed <boolean-string> (Pflicht): true
+  --idempotency-key <string> (Pflicht)
+  --id <string> (Pflicht)
+Bedingungen:
+  {"when":{},"values":{"number-assignment-confirmed":"true"}}
+Beispiel:
+  vibe-accounting invoice tax-supplement add --kind tax_number --value '<tatsaechlich-erteilte-steuernummer>' --reason '<text>' --number-assignment-confirmed true --idempotency-key '<uuid>' --id '<uuid>' --instance http://localhost:3020
+
+### invoice tax-supplement get
+
+vibe-accounting invoice tax-supplement get
+Liest die vollständige Ergänzung mit Originalreferenz, Hashes, voluntary, delivery_status und send_attempts. Token-Scope read. SMTP-Annahme ist kein Zustellnachweis.
+Wirkung: read
+Alias für: invoice tax-supplement show
+Berechtigung: Token-Scopes read
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --supplement-id <string> (Pflicht)
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting invoice tax-supplement get --supplement-id '<uuid>' --id '<uuid>' --instance http://localhost:3020
+
+### invoice tax-supplement list
+
+vibe-accounting invoice tax-supplement list
+Liest das vollständige Array, leer ohne Ergänzung. Token-Scope read. Keine automatische Anlage oder Mail.
+Wirkung: read
+Berechtigung: Token-Scopes read
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting invoice tax-supplement list --id '<uuid>' --instance http://localhost:3020
+
+### invoice tax-supplement pdf
+
+vibe-accounting invoice tax-supplement pdf
+Liest nur das archivierte Ergänzungs-PDF, nicht das Original. Token-Scope read. --supplement-id und --out sind Pflicht. X-Content-SHA256 vor atomarer privater Speicherung prüfen; fehlende/falsche Prüfsumme lässt das bestehende Ziel unverändert. Kein Versand- oder Zustellnachweis.
+Wirkung: download
+Berechtigung: Token-Scopes read
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --supplement-id <string> (Pflicht)
+  --id <string> (Pflicht)
+  --out <path> (Pflicht)
+Beispiel:
+  vibe-accounting invoice tax-supplement pdf --supplement-id '<uuid>' --id '<uuid>' --out ./export.dat --instance http://localhost:3020
+
+### invoice tax-supplement send
+
+vibe-accounting invoice tax-supplement send
+Separate Steuernummer-Ergänzung:
+  invoice tax-supplement list <invoice-id>
+  invoice tax-supplement show|get <invoice-id> --supplement-id <uuid>
+  invoice tax-supplement add <invoice-id> --kind tax_number|vat_id --value <nummer>
+      --reason <grund> --number-assignment-confirmed true --idempotency-key <uuid>
+  invoice tax-supplement pdf <invoice-id> --supplement-id <uuid> --out <datei>
+  invoice tax-supplement send <invoice-id> --supplement-id <uuid>
+      --idempotency-key <uuid> [--to <email>]
+  Original unverändert mit invoice pdf <invoice-id> --out <datei> herunterladen.
+  Ergänzungs-PDF wird vor privater Speicherung gegen X-Content-SHA256 geprüft.
+  Nur nachgewiesene, freigegebene PDF-Originale. XRechnung, hybride/strukturierte und
+  unbekannte Originalformate sind nicht unterstützt; keine korrigierte XRechnung.
+  Genau eine Ergänzung pro Original, nur eine fehlende tatsächlich erteilte Nummer
+  desselben Ausstellers. Keine Ersetzung einer vorhandenen Angabe, keine Änderung
+  von Originalbytes, Snapshots, Nummernkreis, Journal, Leistung, Entgelt, Steuer oder Zahlungen.
+  Bei vorhandener Alternativnummer oder Kleinbetrag ist die Ergänzung freiwillig,
+  nicht die Nachholung einer zuvor fehlenden Pflichtangabe. Entwürfe stattdessen bearbeiten.
+  --value unverändert: tax_number mit 2–3/3/4–5 Ziffern oder 13 Ziffern;
+  vat_id mit DE plus neun Ziffern. Keine private 11-stellige Steuer-ID oder Platzhalter.
+  Keine Normalisierung, keine amtliche Gültigkeits- oder Zuordnungsprüfung.
+  --number-assignment-confirmed true bestätigt ausdrücklich die tatsächliche Erteilung
+  an denselben Rechnungsaussteller. --reason 10 bis 2000 Zeichen, nicht nur Leerraum.
+  Schreiben und Versand nur Owner mit beiden Token-Scopes write und admin.
+  read ist für Anmeldung und Rücklesung erforderlich. Keine automatische Mail bei add.
+  Erst invoice tax-supplement list <invoice-id> --json lesen; nach add und send mit
+  invoice tax-supplement show <invoice-id> --supplement-id <uuid> --json zurücklesen.
+  Die CLI gibt die vollständige API-Antwort aus, führt diese GETs aber nicht automatisch aus.
+  list liefert das vollständige Array, leer als []; diese Liste ist nicht paginiert.
+  Bei verlorenem Response zuerst list/show lesen. Erstellungsschlüssel und Payload stabil
+  wiederverwenden: identisch liefert vorhandenen Beleg, abweichend idempotency_conflict;
+  zweiter Erstellungsschlüssel nach vorhandener Ergänzung liefert tax_supplement_exists.
+  Versand nur ausdrücklich mit send, Original und Ergänzung als unveränderte PDF-Anhänge.
+  Empfängerpolicy und gemeinsames Tageslimit gelten. Kein geänderter Original-Zahlungsstatus.
+  Derselbe Versand-Schlüssel sendet nicht erneut. sending oder unknown blockieren auch
+  neue Schlüssel; Timeout/Abbruch ist unklar, kein bedenkenlos wiederholbarer Fehler.
+  Nach bestätigter Ablehnung ist ein bewusster neuer Versuch möglich. Nach smtp_accepted
+  ist Neuversand gesperrt. SMTP-Annahme ist nicht zugestellt. Zustände bleiben
+  not_sent|sending|smtp_accepted|failed|unknown mit send_attempts unverändert sichtbar.
+  Keine automatische Übermittlung, Rückdatierung, Vorsteuerzusage oder UStVA-Korrektur.
+Wirkung: write
+Berechtigung: Owner; Token-Scopes write und admin
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --idempotency-key <string> (Pflicht)
+  --to <email>
+  --supplement-id <string> (Pflicht)
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting invoice tax-supplement send --idempotency-key '<uuid>' --supplement-id '<uuid>' --id '<uuid>' --instance http://localhost:3020
+
+### invoice tax-supplement show
+
+vibe-accounting invoice tax-supplement show
+Liest die vollständige Ergänzung mit Originalreferenz, Hashes, voluntary, delivery_status und send_attempts. Token-Scope read. SMTP-Annahme ist kein Zustellnachweis.
+Wirkung: read
+Berechtigung: Token-Scopes read
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --supplement-id <string> (Pflicht)
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting invoice tax-supplement show --supplement-id '<uuid>' --id '<uuid>' --instance http://localhost:3020
 
 ### invoice update
 

@@ -38,6 +38,13 @@ import type {
   UpdateInvoiceDto,
 } from './dto';
 import {
+  assertPdfScope,
+  sellerNumbers,
+  SMALL_INVOICE_GROSS,
+  assertInvoiceOriginal,
+} from './pdf-invoice-policy';
+import type { FinalizeInvoiceDto } from './dto';
+import {
   assertInvoiceTransition,
   computeTotals,
   invoiceLineNet,
@@ -94,6 +101,9 @@ export interface InvoiceShape {
   due_date: string | null;
   valid_until: string | null;
   delivery_date: string | null;
+  invoice_format?: string;
+  pdf_business_case?: string | null;
+  pdf_recipient_consent?: boolean;
   finalized_xml: string | null;
   finalized_pdf_b64: string | null;
   xml_sha256: string | null;
@@ -131,6 +141,9 @@ interface InvoiceRow {
   due_date: string | null;
   valid_until: string | null;
   delivery_date: string | null;
+  invoice_format?: string;
+  pdf_business_case?: string | null;
+  pdf_recipient_consent?: boolean;
   finalized_xml: string | null;
   finalized_pdf_b64: string | null;
   xml_sha256: string | null;
@@ -355,7 +368,11 @@ function assertParty(
  * mindestens eine Position. Angebote sind keine Steuerrechnungen und
  * brauchen das Gate nicht.
  */
-function assertFinalizable(header: InvoiceRow, items: ItemRow[]): void {
+function assertFinalizable(
+  header: InvoiceRow,
+  items: ItemRow[],
+  pdf = false,
+): void {
   if ((header.document_type ?? 'invoice') !== 'invoice') return;
   if (!str(header.issue_date)) {
     throw new BadRequestException({ error: 'missing_issue_date' });
@@ -369,7 +386,17 @@ function assertFinalizable(header: InvoiceRow, items: ItemRow[]): void {
   const buyer = header.buyer_snapshot;
   assertParty(seller, 'seller');
   assertParty(buyer, 'buyer');
-  if (!snapStr(seller, 'tax_number') && !snapStr(seller, 'tax_id')) {
+  if (pdf) {
+    assertPdfScope(header);
+    sellerNumbers(seller);
+    if (items.some((item) => ![7, 19].includes(Number(item.tax_rate))))
+      throw new BadRequestException({ error: 'unsupported_pdf_business_case' });
+  }
+  if (
+    !(pdf && num(header.gross_total) <= SMALL_INVOICE_GROSS) &&
+    !snapStr(seller, 'tax_number') &&
+    !snapStr(seller, 'tax_id')
+  ) {
     throw new BadRequestException({ error: 'missing_seller_tax_id' });
   }
 }
@@ -699,7 +726,23 @@ export class InvoicesService {
     return { ok: true };
   }
 
-  async finalize(id: string, actor: string): Promise<InvoiceShape> {
+  async finalize(
+    id: string,
+    actor: string,
+    dto: FinalizeInvoiceDto = {},
+  ): Promise<InvoiceShape> {
+    if (
+      ![undefined, 'xrechnung', 'pdf'].includes(dto.format) ||
+      (dto.format !== 'pdf' &&
+        (dto.business_case !== undefined ||
+          dto.recipient_consent !== undefined)) ||
+      (dto.format === 'pdf' &&
+        (dto.business_case !== 'domestic-standard' ||
+          dto.recipient_consent !== true))
+    )
+      throw new BadRequestException({
+        error: 'invalid_invoice_format_options',
+      });
     await this.databaseService.transaction(async (tx) => {
       const header = await this.lockHeader(tx, id);
       if (header.status !== 'draft')
@@ -709,6 +752,7 @@ export class InvoicesService {
         header,
         actor,
         header.document_type === 'quote' ? 'sent' : 'final',
+        dto,
       );
     });
     return this.get(id);
@@ -719,9 +763,19 @@ export class InvoicesService {
     header: InvoiceRow,
     actor: string,
     status: string,
+    dto: FinalizeInvoiceDto = {},
   ): Promise<void> {
+    header = {
+      ...header,
+      invoice_format: dto.format ?? 'xrechnung',
+      pdf_business_case: dto.format === 'pdf' ? dto.business_case : null,
+      pdf_recipient_consent:
+        dto.format === 'pdf' && dto.recipient_consent === true,
+    };
+    if (dto.format === 'pdf' && header.document_type !== 'invoice')
+      throw new BadRequestException({ error: 'unsupported_pdf_business_case' });
     const items = await this.loadItems(header.id, tx);
-    assertFinalizable(header, items);
+    assertFinalizable(header, items, dto.format === 'pdf');
     const number = await this.nextNumberTx(
       tx,
       header.document_type === 'quote' ? 'quote' : 'invoice',
@@ -738,7 +792,9 @@ export class InvoicesService {
     const shape = this.mapHeader(frozen);
     shape.items = items.map(mapItem);
     const xml =
-      header.document_type === 'quote' ? null : buildXrechnungXml(shape);
+      header.document_type === 'quote' || dto.format === 'pdf'
+        ? null
+        : buildXrechnungXml(shape);
     const pdf = await pdfkitBuffer(shape);
     const xmlHash =
       xml === null ? null : createHash('sha256').update(xml).digest('hex');
@@ -746,6 +802,7 @@ export class InvoicesService {
     if (header.document_type !== 'quote')
       await this.postReceivableTx(tx, frozen, items, actor);
     await tx.execute(sql`update invoices set number = ${number}, status = ${status}, seller_snapshot = ${JSON.stringify(frozen.seller_snapshot)},
+      invoice_format=${header.invoice_format}, pdf_business_case=${header.pdf_business_case ?? null}, pdf_recipient_consent=${header.pdf_recipient_consent ?? false},
       finalized_xml = ${xml}, finalized_pdf_b64 = ${pdf.toString('base64')}, xml_sha256 = ${xmlHash}, pdf_sha256 = ${pdfHash}, updated_at = now()
       where id = ${header.id} and tenant_id = ${tenantId()}`);
     await writeAudit(tx, {
@@ -760,6 +817,9 @@ export class InvoicesService {
         xml_sha256: xmlHash,
         pdf_sha256: pdfHash,
         tax_method: taxMethod(frozen),
+        invoice_format: header.invoice_format,
+        pdf_business_case: header.pdf_business_case,
+        pdf_recipient_consent: header.pdf_recipient_consent,
       },
     });
   }
@@ -790,8 +850,7 @@ export class InvoicesService {
         !['final', 'sent', 'partial', 'overdue', 'paid'].includes(header.status)
       )
         throw new BadRequestException({ error: 'invoice_not_payable' });
-      if (!header.finalized_pdf_b64 || !header.finalized_xml)
-        throw new ConflictException({ error: 'invoice_original_missing' });
+      assertInvoiceOriginal(header);
       if (paidAt < str(header.issue_date))
         throw new BadRequestException({
           error: 'prepayment_requires_separate_workflow',
@@ -977,6 +1036,8 @@ export class InvoicesService {
     const invoice = await this.get(id);
     if (invoice.document_type === 'quote')
       throw new BadRequestException({ error: 'xrechnung_invoice_only' });
+    if (invoice.invoice_format === 'pdf')
+      throw new BadRequestException({ error: 'invoice_format_not_supported' });
     if (invoice.status === 'draft') return buildXrechnungXml(invoice);
     if (!invoice.finalized_xml || !invoice.xml_sha256)
       throw new ConflictException({ error: 'invoice_original_missing' });
@@ -1002,6 +1063,10 @@ export class InvoicesService {
       )
     )
       throw new BadRequestException({ error: 'invoice_not_sendable' });
+    if (invoice.invoice_format === 'pdf') {
+      assertInvoiceOriginal(invoice);
+      assertPdfScope(invoice);
+    }
     const to = resolveRecipient({
       requestedTo: dto.to,
       buyerEmail: invoice.buyer_snapshot.email,
@@ -1013,7 +1078,7 @@ export class InvoicesService {
     const attachments: Array<{ filename: string; content: Buffer | string }> = [
       { filename, content: buffer },
     ];
-    if (invoice.document_type === 'invoice')
+    if (invoice.document_type === 'invoice' && invoice.invoice_format !== 'pdf')
       attachments.push({
         filename: `Rechnung-${invoice.number}.xml`,
         content: await this.getXrechnung(id),
@@ -1387,6 +1452,8 @@ export class InvoicesService {
     exec: DbExecutor,
     header: InvoiceRow,
   ): Promise<RateGroup[]> {
+    if (header.invoice_format === 'pdf')
+      throw new BadRequestException({ error: 'invoice_format_not_supported' });
     if (
       header.document_type !== 'invoice' ||
       !header.finalized_xml ||
@@ -1822,6 +1889,8 @@ export class InvoicesService {
     header: InvoiceRow,
     actor: string,
   ): Promise<void> {
+    if (header.invoice_format === 'pdf')
+      throw new BadRequestException({ error: 'invoice_format_not_supported' });
     const payments = await exec.execute(
       sql`select id from invoice_payments where invoice_id=${header.id} and tenant_id=${tenantId()} limit 1`,
     );
@@ -1986,6 +2055,9 @@ export class InvoicesService {
     return {
       id: r.id,
       document_type: r.document_type ?? 'invoice',
+      invoice_format: r.invoice_format ?? 'xrechnung',
+      pdf_business_case: r.pdf_business_case ?? null,
+      pdf_recipient_consent: r.pdf_recipient_consent ?? false,
       number: r.number,
       status: r.status,
       seller_snapshot: r.seller_snapshot,

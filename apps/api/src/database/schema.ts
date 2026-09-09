@@ -23,10 +23,12 @@ export * from '../db/ledger';
 export * from '../db/assets_time';
 export * from '../db/sales';
 export * from '../db/filings';
+export * from '../db/invoice-tax-supplements';
 export * from '../db/booking-evidence';
 export * from '../closings/schema';
 
 import { filingSchema } from '../db/filings';
+import { invoiceTaxSupplementSchema } from '../db/invoice-tax-supplements';
 import { bookingEvidenceSchema } from '../db/booking-evidence';
 import { closingSchema } from '../closings/schema';
 
@@ -116,6 +118,7 @@ export const databaseSchema = {
   tenants,
   ...ledgerSchema,
   ...filingSchema,
+  ...invoiceTaxSupplementSchema,
   ...bookingEvidenceSchema,
   ...closingSchema,
   assetCategories,
