@@ -247,9 +247,9 @@ vibe-accounting invoice tax-supplement show '<invoice-id>' --supplement-id '<sup
 
 Optionales `--to <email>` reicht genau einen unveränderten Empfänger weiter. Der Body enthält nur `{idempotency_key,to?}`. Die API wendet Empfängerpolicy und gemeinsames Tageslimit an und hängt unverändertes Original-PDF samt Ergänzungs-PDF an. Der Original-Zahlungsstatus bleibt erhalten. Die CLI sendet nicht automatisch erneut und gibt `delivery_status` und `send_attempts` unverändert aus.
 
-Derselbe Versand-Schlüssel löst keinen zweiten Versand aus. `sending` und `unknown` blockieren auch neue Schlüssel. Timeout oder Prozessabbruch ist kein bedenkenlos wiederholbarer Fehlschlag. Nur nach bestätigter Ablehnung ist ein bewusster neuer Versuch möglich. Nach `smtp_accepted` bleibt Neuversand gesperrt. Zustände sind `not_sent|sending|smtp_accepted|failed|unknown`. SMTP-Annahme beweist keinen Zugang und bedeutet nicht „zugestellt“. Ergänzung garantiert weder Vorsteuerabzug noch automatische UStVA-Korrektur und erlaubt keine Rückdatierung.
+Derselbe Versand-Schlüssel löst keinen zweiten Versand aus. `sending` und `unknown` blockieren auch neue Schlüssel. Timeout oder Prozessabbruch ist kein bedenkenlos wiederholbarer Fehlschlag. Nur nach bestätigter Ablehnung ist ein bewusster neuer Versuch möglich. Nach `smtp_accepted` bleibt Neuversand gesperrt. Zustände sind `not_sent|sending|smtp_accepted|failed|unknown`. `smtp_accepted` ist ein historischer Kompatibilitätswert für die bestätigte Annahme durch den Versanddienst. Der Versand erfolgt über die Unosend-HTTPS-API, ohne SMTP-Fallback. Provider-Annahme beweist keinen Zugang und bedeutet nicht „zugestellt“. Ergänzung garantiert weder Vorsteuerabzug noch automatische UStVA-Korrektur und erlaubt keine Rückdatierung.
 
-Die CLI-Verhaltenstests verwenden einen lokalen HTTP-Fixtureserver, keine echte API-Datenbank. Nest-/PostgreSQL-/SMTP-End-to-End-Verifikation ist ein separater Nachweis. Keine Produktionsmigration, kein Deployment und keine echten Kundenmails ohne gesonderten Auftrag.
+Die CLI-Verhaltenstests verwenden einen lokalen HTTP-Fixtureserver, keine echte API-Datenbank. Nest-/PostgreSQL-/Unosend-End-to-End-Verifikation ist ein separater Nachweis. Keine Produktionsmigration, kein Deployment und keine echten Kundenmails ohne gesonderten Auftrag.
 
 ## Korrektur und tatsächliche Rückzahlung
 

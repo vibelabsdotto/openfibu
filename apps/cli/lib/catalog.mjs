@@ -96,7 +96,7 @@ const NOTES = {
   'booking reverse': 'Erzeugt Gegenbuchung, löscht keine Buchungshistorie.',
   'invoice finalize': INVOICE_PDF_HELP,
   'invoice tax-supplement list': 'Liest das vollständige Array, leer ohne Ergänzung. Token-Scope read. Keine automatische Anlage oder Mail.',
-  'invoice tax-supplement show': 'Liest die vollständige Ergänzung mit Originalreferenz, Hashes, voluntary, delivery_status und send_attempts. Token-Scope read. SMTP-Annahme ist kein Zustellnachweis.',
+  'invoice tax-supplement show': 'Liest die vollständige Ergänzung mit Originalreferenz, Hashes, voluntary, delivery_status und send_attempts. Token-Scope read. Provider-Annahme ist kein Zustellnachweis.',
   'invoice tax-supplement add': TAX_SUPPLEMENT_HELP,
   'invoice tax-supplement send': TAX_SUPPLEMENT_HELP,
   'invoice tax-supplement pdf': 'Liest nur das archivierte Ergänzungs-PDF, nicht das Original. Token-Scope read. --supplement-id und --out sind Pflicht. X-Content-SHA256 vor atomarer privater Speicherung prüfen; fehlende/falsche Prüfsumme lässt das bestehende Ziel unverändert. Kein Versand- oder Zustellnachweis.',

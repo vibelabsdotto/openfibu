@@ -10,7 +10,7 @@ import { sql } from 'drizzle-orm';
 import { createHash, randomUUID } from 'node:crypto';
 import { isUUID } from 'class-validator';
 import PDFDocument from 'pdfkit';
-import nodemailer from 'nodemailer';
+import { emailConfig, sendEmail } from '../common/unosend';
 import {
   resolveRecipient,
   allowFreeRecipientsFromEnv,
@@ -261,12 +261,11 @@ export class TaxSupplementsService {
           prior.supplement_id !== supplement.id
         )
           throw new ConflictException({ error: 'idempotency_conflict' });
-        return null; // A lost response never causes another SMTP submission.
+        return null; // A lost response never causes another provider submission.
       }
       if (attempts.some((a) => a.status !== 'failed'))
         throw new ConflictException({ error: 'tax_supplement_send_blocked' });
-      if (!process.env.SMTP_HOST)
-        throw new HttpException({ error: 'email_not_configured' }, 501);
+      const config = emailConfig();
       if (
         !['final', 'sent', 'partial', 'paid', 'overdue'].includes(
           original.status,
@@ -311,6 +310,7 @@ export class TaxSupplementsService {
         entity: 'invoice_tax_supplement',
         entityId: id,
         after: {
+          provider: 'unosend',
           attempt,
           to,
           invoice_id: invoiceId,
@@ -318,70 +318,35 @@ export class TaxSupplementsService {
           original_pdf_sha256: original.pdf_sha256,
         },
       });
-      return { attempt, to, original, originalBytes, supplementBytes };
+      return { config, attempt, to, original, originalBytes, supplementBytes };
     });
     if (!reservation) return this.get(invoiceId, id);
-    // The reservation is committed before any SMTP operation. A crash here
+    // The reservation is committed before any provider operation. A crash here
     // leaves an unresolved attempt that blocks all retries, including new keys.
-    let status: 'smtp_accepted' | 'failed' | 'unknown' = 'unknown';
-    let transport: ReturnType<typeof nodemailer.createTransport> | undefined;
-    try {
-      const port = Number(process.env.SMTP_PORT ?? 587);
-      const host = process.env.SMTP_HOST!;
-      const user = process.env.SMTP_USER;
-      transport = nodemailer.createTransport({
-        host,
-        port,
-        secure: port === 465,
-        requireTLS: !['127.0.0.1', 'localhost', '::1'].includes(host),
-        connectionTimeout: 10000,
-        greetingTimeout: 10000,
-        socketTimeout: 20000,
-        auth: user ? { user, pass: process.env.SMTP_PASS ?? '' } : undefined,
-      });
-      const info: unknown = await transport.sendMail({
-        from:
-          process.env.SMTP_FROM ??
-          user ??
-          (typeof reservation.original.seller_snapshot.email === 'string'
-            ? reservation.original.seller_snapshot.email
-            : ''),
-        to: { name: '', address: reservation.to },
-        subject: `Ergänzung zur Rechnung ${reservation.original.number}`,
-        text: 'Anbei die ursprüngliche Rechnung und der separate Ergänzungsbeleg. Alle übrigen Angaben bleiben unverändert. Kein neuer Zahlungsanspruch.',
-        attachments: [
-          {
-            filename: `Rechnung-${invoiceId}.pdf`,
-            content: reservation.originalBytes,
-            contentType: 'application/pdf',
-          },
-          {
-            filename: `Rechnung-Ergaenzung-${id}.pdf`,
-            content: reservation.supplementBytes,
-            contentType: 'application/pdf',
-          },
-        ],
-      });
-      const result = info as { accepted?: unknown[]; rejected?: unknown[] };
-      if (result?.accepted?.includes(reservation.to)) status = 'smtp_accepted';
-      else if (
-        !result?.accepted?.length &&
-        result?.rejected?.includes(reservation.to)
-      )
-        status = 'failed';
-    } catch (error) {
-      // Only an explicit SMTP rejection is retryable. Timeouts, disconnects and
-      // arbitrary transport errors cannot establish whether DATA was accepted.
-      const responseCode = (error as { responseCode?: unknown })?.responseCode;
-      if (
-        typeof responseCode === 'number' &&
-        responseCode >= 400 &&
-        responseCode <= 599
-      )
-        status = 'failed';
-    } finally {
-      transport?.close();
-    }
+    const result = await sendEmail(reservation.config, {
+      to: reservation.to,
+      subject: `Ergänzung zur Rechnung ${reservation.original.number}`,
+      text: 'Anbei die ursprüngliche Rechnung und der separate Ergänzungsbeleg. Alle übrigen Angaben bleiben unverändert. Kein neuer Zahlungsanspruch.',
+      attachments: [
+        {
+          filename: `Rechnung-${invoiceId}.pdf`,
+          content: reservation.originalBytes,
+          contentType: 'application/pdf',
+        },
+        {
+          filename: `Rechnung-Ergaenzung-${id}.pdf`,
+          content: reservation.supplementBytes,
+          contentType: 'application/pdf',
+        },
+      ],
+    });
+    // Legacy stored enum means provider acceptance, not confirmed delivery.
+    const status =
+      result.status === 'accepted'
+        ? 'smtp_accepted'
+        : result.status === 'rejected'
+          ? 'failed'
+          : 'unknown';
     try {
       await this.database.transaction(async (tx) => {
         await tx.execute(
@@ -392,11 +357,18 @@ export class TaxSupplementsService {
           action: 'invoice.tax_supplement.send_result',
           entity: 'invoice_tax_supplement',
           entityId: id,
-          after: { attempt: reservation.attempt, status },
+          after: {
+            attempt: reservation.attempt,
+            status,
+            provider: 'unosend',
+            provider_message_id:
+              result.status === 'accepted' ? result.messageId : null,
+            provider_status: result.status === 'accepted' ? 'queued' : null,
+          },
         });
       });
     } catch {
-      // Never leak SMTP data or describe accepted-but-unrecorded mail as failed.
+      // Never leak provider data or describe accepted-but-unrecorded mail as failed.
       throw new HttpException({ error: 'email_delivery_state_unknown' }, 503);
     }
     return this.get(invoiceId, id);

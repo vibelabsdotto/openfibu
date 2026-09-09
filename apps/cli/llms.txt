@@ -134,6 +134,6 @@ Separate Steuernummer-Ergänzung:
   Derselbe Versand-Schlüssel sendet nicht erneut. sending oder unknown blockieren auch
   neue Schlüssel; Timeout/Abbruch ist unklar, kein bedenkenlos wiederholbarer Fehler.
   Nach bestätigter Ablehnung ist ein bewusster neuer Versuch möglich. Nach smtp_accepted
-  ist Neuversand gesperrt. SMTP-Annahme ist nicht zugestellt. Zustände bleiben
+  ist Neuversand gesperrt. Provider-Annahme ist nicht zugestellt. Zustände bleiben
   not_sent|sending|smtp_accepted|failed|unknown mit send_attempts unverändert sichtbar.
   Keine automatische Übermittlung, Rückdatierung, Vorsteuerzusage oder UStVA-Korrektur.

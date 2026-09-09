@@ -24,6 +24,10 @@ Die vom Auftraggeber zur Umsetzung beauftragten Reports `audit-vibeaccounting-20
 - Release-Gates müssen API, Web und CLI wirklich ausführen. Übersprungene Skripte, gemockte Datenbankabfragen und reine Syntaxprüfungen zählen nicht als PostgreSQL-, HTTP- oder Browser-End-to-End-Nachweis.
 - Betriebliche, vertragliche und fachliche Freigaben werden nur mit tatsächlicher Evidenz abgeschlossen. Nicht implementierte oder extern nicht verifizierte Anforderungen bleiben ausdrücklich offen.
 
+### E-Mail-Versand über Unosend
+
+Rechnungen, Angebote und Steuernummer-Ergänzungen werden ausschließlich über `POST https://api.unosend.co/emails` versandt. Archivierte Originalbytes werden als Base64-Anhänge mit MIME-Typ übertragen. Öffnungs- und Klicktracking sind explizit deaktiviert. Empfängerpolicy, gemeinsames Tageslimit und Audit bleiben verbindlich. Die Annahme durch Unosend bedeutet Einreihung zum Versand, keinen Zustellnachweis. Provider-ID wird bei bestätigter Annahme protokolliert. Timeout, Verbindungsabbruch oder eine unklare Providerantwort dürfen nicht zu automatischen Wiederholungen führen. Der historische Ergänzungsstatus `smtp_accepted` bleibt aus Kompatibilitätsgründen erhalten und bezeichnet auch die bestätigte Provider-Annahme; bestehende Historie wird nicht umgeschrieben.
+
 ### Nachvollziehbare Ergänzung einer Steuernummer
 
 Der beauftragte Ergänzungsweg und die ausdrücklich gewählte PDF-Finalisierung folgen [INVOICE-TAX-SUPPLEMENTS.md](INVOICE-TAX-SUPPLEMENTS.md). Dieser Zusatz präzisiert die historische Pflicht zur gemeinsamen PDF/XML-Erzeugung: geprüfte gewöhnliche Inlands-PDF-Rechnungen archivieren nur PDF, niemals unvollständiges XRechnung-XML. Die Kleinbetragsgrenze beträgt einschließlich 250 EUR brutto. Größere Neurechnungen bleiben ohne beide alternativ ausreichenden Nummern gesperrt. Originale und Buchhaltung bleiben bei Ergänzung unverändert; separate Belege und Versandereignisse sind mandantengebunden und historisiert. Nicht unterstützte Formate und Sonderfälle bleiben gesperrt.
@@ -193,7 +197,7 @@ UNIQUE(`framework`,`number`). Referenz-Schutz: Löschen bei Verwendung in Bookin
 
 Migrationen via drizzle-kit, committed unter `apps/api/drizzle/`.
 
-**v1-Nicht-Ziele:** SQL-Konsole, lokale 7-Zip-Backups, Mehrbenutzer-Datenverzeichnisse (Single-Workspace), E-Mail-Templates pro Kunde (ein SMTP-Profil reicht).
+**v1-Nicht-Ziele:** SQL-Konsole, lokale 7-Zip-Backups, Mehrbenutzer-Datenverzeichnisse (Single-Workspace), E-Mail-Templates pro Kunde (eine serverseitige Unosend-Konfiguration reicht).
 
 ## 3. Auth
 
@@ -244,7 +248,7 @@ List-Query: `?page&limit(≤100)&sort&order&search&filters` (`filters` = JSON `[
 | POST | `/v1/invoices/:id/payments` | `{amount_eur!, booking_id?, paid_at?}` Teilzahlung; Vollzahlung → `paid` + erzeugt Zahlung+Umbuchung-Entries |
 | GET | `/v1/invoices/:id/pdf` | A4-PDF (Logo aus Seller-Snapshot, Umlaute, 3-spaltiger Footer) |
 | GET | `/v1/invoices/:id/xrechnung` | EN-16931-XML |
-| POST | `/v1/invoices/:id/send` | `{to?}` SMTP-Versand mit PDF-Anhang |
+| POST | `/v1/invoices/:id/send` | `{to?}` Versand über die Unosend-HTTPS-API mit archiviertem PDF und gegebenenfalls XML-Anhang |
 | POST | `/v1/invoices/:id/convert` | Quote → Invoice (setzt `source_quote_id`) |
 | GET | `/v1/open-items` | Offene Posten (`sent|partial`, mit Restbetrag) |
 | GET/POST | `/v1/reminders` | `?due_within_days=7` Fälligkeitsvorschau / `{invoice_id!, level!, ...}` → 201 |

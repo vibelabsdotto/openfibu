@@ -8,7 +8,7 @@ import {
 import { sql } from 'drizzle-orm';
 import { createHash, randomUUID } from 'node:crypto';
 import { readDocumentOriginal } from '../documents/document-storage';
-import nodemailer from 'nodemailer';
+import { emailConfig, sendEmail, EmailResult } from '../common/unosend';
 import PDFDocument from 'pdfkit';
 import { DatabaseService } from '../database/database.service';
 import { writeAudit, type DbExecutor } from '../common/audit';
@@ -1073,8 +1073,7 @@ export class InvoicesService {
     dto: { to?: string },
     actor: string,
   ): Promise<{ ok: true }> {
-    if (!process.env.SMTP_HOST)
-      throw new HttpException({ error: 'email_not_configured' }, 501);
+    const config = emailConfig();
     const invoice = await this.get(id);
     if (
       !['final', 'sent', 'partial', 'paid', 'overdue', 'accepted'].includes(
@@ -1094,16 +1093,19 @@ export class InvoicesService {
         allowFreeRecipientsFromEnv(process.env),
     });
     const { filename, buffer } = await this.getPdf(id);
-    const attachments: Array<{ filename: string; content: Buffer | string }> = [
-      { filename, content: buffer },
-    ];
+    const attachments: Array<{
+      filename: string;
+      content: Buffer | string;
+      contentType: string;
+    }> = [{ filename, content: buffer, contentType: 'application/pdf' }];
     if (invoice.document_type === 'invoice' && invoice.invoice_format !== 'pdf')
       attachments.push({
         filename: `Rechnung-${invoice.number}.xml`,
         content: await this.getXrechnung(id),
+        contentType: 'application/xml',
       });
     const attempt = randomUUID();
-    // Durable, cross-process quota. Attempts count even when SMTP rejects.
+    // Durable, cross-process quota. Attempts count even when the provider rejects.
     await this.databaseService.transaction(async (tx) => {
       await tx.execute(
         sql`select pg_advisory_xact_lock(hashtextextended(${`invoice-email:${tenantId()}`}, 0))`,
@@ -1122,6 +1124,7 @@ export class InvoicesService {
         entity: 'invoice',
         entityId: id,
         after: {
+          provider: 'unosend',
           attempt,
           to,
           pdf_sha256: invoice.pdf_sha256,
@@ -1129,20 +1132,7 @@ export class InvoicesService {
         },
       });
     });
-    const port = Number(process.env.SMTP_PORT ?? 587);
-    const user = process.env.SMTP_USER;
-    const transport = nodemailer.createTransport({
-      host: process.env.SMTP_HOST,
-      port,
-      secure: port === 465,
-      requireTLS: !['127.0.0.1', 'localhost', '::1'].includes(
-        process.env.SMTP_HOST,
-      ),
-      connectionTimeout: 10000,
-      greetingTimeout: 10000,
-      socketTimeout: 20000,
-      auth: user ? { user, pass: process.env.SMTP_PASS ?? '' } : undefined,
-    });
+    let result: EmailResult | undefined;
     let accepted = false;
     try {
       await this.databaseService.transaction(async (tx) => {
@@ -1153,16 +1143,22 @@ export class InvoicesService {
           )
         )
           throw new ConflictException({ error: 'invoice_not_sendable' });
-        await transport.sendMail({
-          from:
-            process.env.SMTP_FROM ??
-            snapStr(invoice.seller_snapshot, 'email') ??
-            user,
-          to: { name: '', address: to },
+        result = await sendEmail(config, {
+          to,
           subject: `${invoice.document_type === 'quote' ? 'Angebot' : 'Rechnung'} ${invoice.number}`,
           text: `${invoice.document_type === 'quote' ? 'Angebot' : 'Rechnung'} ${invoice.number}, brutto ${invoice.gross_total_eur} EUR.`,
           attachments,
         });
+        if (result.status !== 'accepted')
+          throw new HttpException(
+            {
+              error:
+                result.status === 'unknown'
+                  ? 'email_delivery_state_unknown'
+                  : 'email_send_failed',
+            },
+            result.status === 'unknown' ? 503 : 500,
+          );
         accepted = true;
         // The lock prevents sending from overwriting a concurrent payment.
         if (header.status === 'final')
@@ -1175,6 +1171,9 @@ export class InvoicesService {
           entity: 'invoice',
           entityId: id,
           after: {
+            provider: 'unosend',
+            provider_message_id: result.messageId,
+            provider_status: 'queued',
             attempt,
             to,
             pdf_sha256: invoice.pdf_sha256,
@@ -1188,13 +1187,18 @@ export class InvoicesService {
         action: 'invoice.send_failed',
         entity: 'invoice',
         entityId: id,
-        after: { attempt, possibly_delivered: accepted },
+        after: {
+          attempt,
+          provider: 'unosend',
+          provider_message_id:
+            result?.status === 'accepted' ? result.messageId : null,
+          outcome: result?.status ?? 'not_submitted',
+          possibly_delivered: accepted || result?.status === 'unknown',
+        },
       });
       if (accepted)
         throw new HttpException({ error: 'email_delivery_state_unknown' }, 503);
       throw error;
-    } finally {
-      transport.close?.();
     }
     return { ok: true };
   }

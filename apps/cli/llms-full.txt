@@ -134,7 +134,7 @@ Separate Steuernummer-Ergänzung:
   Derselbe Versand-Schlüssel sendet nicht erneut. sending oder unknown blockieren auch
   neue Schlüssel; Timeout/Abbruch ist unklar, kein bedenkenlos wiederholbarer Fehler.
   Nach bestätigter Ablehnung ist ein bewusster neuer Versuch möglich. Nach smtp_accepted
-  ist Neuversand gesperrt. SMTP-Annahme ist nicht zugestellt. Zustände bleiben
+  ist Neuversand gesperrt. Provider-Annahme ist nicht zugestellt. Zustände bleiben
   not_sent|sending|smtp_accepted|failed|unknown mit send_attempts unverändert sichtbar.
   Keine automatische Übermittlung, Rückdatierung, Vorsteuerzusage oder UStVA-Korrektur.
 
@@ -3313,7 +3313,7 @@ Separate Steuernummer-Ergänzung:
   Derselbe Versand-Schlüssel sendet nicht erneut. sending oder unknown blockieren auch
   neue Schlüssel; Timeout/Abbruch ist unklar, kein bedenkenlos wiederholbarer Fehler.
   Nach bestätigter Ablehnung ist ein bewusster neuer Versuch möglich. Nach smtp_accepted
-  ist Neuversand gesperrt. SMTP-Annahme ist nicht zugestellt. Zustände bleiben
+  ist Neuversand gesperrt. Provider-Annahme ist nicht zugestellt. Zustände bleiben
   not_sent|sending|smtp_accepted|failed|unknown mit send_attempts unverändert sichtbar.
   Keine automatische Übermittlung, Rückdatierung, Vorsteuerzusage oder UStVA-Korrektur.
 Wirkung: write
@@ -3342,7 +3342,7 @@ Beispiel:
 ### invoice tax-supplement get
 
 vibe-accounting invoice tax-supplement get
-Liest die vollständige Ergänzung mit Originalreferenz, Hashes, voluntary, delivery_status und send_attempts. Token-Scope read. SMTP-Annahme ist kein Zustellnachweis.
+Liest die vollständige Ergänzung mit Originalreferenz, Hashes, voluntary, delivery_status und send_attempts. Token-Scope read. Provider-Annahme ist kein Zustellnachweis.
 Wirkung: read
 Alias für: invoice tax-supplement show
 Berechtigung: Token-Scopes read
@@ -3442,7 +3442,7 @@ Separate Steuernummer-Ergänzung:
   Derselbe Versand-Schlüssel sendet nicht erneut. sending oder unknown blockieren auch
   neue Schlüssel; Timeout/Abbruch ist unklar, kein bedenkenlos wiederholbarer Fehler.
   Nach bestätigter Ablehnung ist ein bewusster neuer Versuch möglich. Nach smtp_accepted
-  ist Neuversand gesperrt. SMTP-Annahme ist nicht zugestellt. Zustände bleiben
+  ist Neuversand gesperrt. Provider-Annahme ist nicht zugestellt. Zustände bleiben
   not_sent|sending|smtp_accepted|failed|unknown mit send_attempts unverändert sichtbar.
   Keine automatische Übermittlung, Rückdatierung, Vorsteuerzusage oder UStVA-Korrektur.
 Wirkung: write
@@ -3467,7 +3467,7 @@ Beispiel:
 ### invoice tax-supplement show
 
 vibe-accounting invoice tax-supplement show
-Liest die vollständige Ergänzung mit Originalreferenz, Hashes, voluntary, delivery_status und send_attempts. Token-Scope read. SMTP-Annahme ist kein Zustellnachweis.
+Liest die vollständige Ergänzung mit Originalreferenz, Hashes, voluntary, delivery_status und send_attempts. Token-Scope read. Provider-Annahme ist kein Zustellnachweis.
 Wirkung: read
 Berechtigung: Token-Scopes read
 Argumente: id (optional)
