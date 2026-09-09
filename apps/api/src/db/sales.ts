@@ -90,6 +90,7 @@ export const companyDetails = pgTable('company_details', {
   taxNumber: text('tax_number').notNull().default(''),
   commercialRegister: text('commercial_register').notNull().default(''),
   managingDirector: text('managing_director').notNull().default(''),
+  registeredOffice: text('registered_office').notNull().default(''),
   logoPath: text('logo_path').notNull().default(''),
   /** Zahlungsverbindung für XRechnung BG-16 (BT-84/BT-85). */
   iban: text('iban').notNull().default(''),
@@ -133,6 +134,50 @@ export const personRoles = pgTable(
 
 // ---------------------------------------------------------------- invoices --
 
+export const invoiceTemplates = pgTable(
+  'invoice_templates',
+  {
+    id: uuid('id').primaryKey(),
+    tenantId: uuid('tenant_id').notNull(),
+    name: text('name').notNull(),
+    contactId: uuid('contact_id'),
+    buyerSnapshot: jsonb('buyer_snapshot').notNull().default({}),
+    notes: text('notes').notNull().default(''),
+    items: jsonb('items').notNull().default([]),
+    version: integer('version').notNull().default(1),
+    idempotencyKey: uuid('idempotency_key').notNull(),
+    requestHash: text('request_hash').notNull(),
+    ...timestamps,
+  },
+  (t) => [
+    unique('invoice_templates_tenant_id_id_key').on(t.tenantId, t.id),
+    unique('invoice_templates_tenant_id_idempotency_key_key').on(
+      t.tenantId,
+      t.idempotencyKey,
+    ),
+    foreignKey({
+      name: 'invoice_templates_tenant_id_contact_id_fkey',
+      columns: [t.tenantId, t.contactId],
+      foreignColumns: [contacts.tenantId, contacts.id],
+    }),
+    check(
+      'invoice_templates_name_check',
+      sql`length(btrim(${t.name})) BETWEEN 1 AND 200`,
+    ),
+    check(
+      'invoice_templates_buyer_snapshot_check',
+      sql`jsonb_typeof(${t.buyerSnapshot})='object'`,
+    ),
+    check('invoice_templates_notes_check', sql`length(${t.notes})<=10000`),
+    check(
+      'invoice_templates_items_check',
+      sql`jsonb_typeof(${t.items})='array' AND jsonb_array_length(${t.items})<=200`,
+    ),
+    check('invoice_templates_version_check', sql`${t.version}>0`),
+    index('invoice_templates_tenant_created').on(t.tenantId, t.createdAt, t.id),
+  ],
+);
+
 export const invoices = pgTable(
   'invoices',
   {
@@ -152,6 +197,10 @@ export const invoices = pgTable(
         onDelete: 'set null',
       },
     ),
+    sourceTemplateId: uuid('source_template_id'),
+    templateMonth: text('template_month'),
+    idempotencyKey: uuid('idempotency_key'),
+    templateRequestHash: text('template_request_hash'),
     issueDate: date('issue_date'),
     dueDate: date('due_date'),
     validUntil: date('valid_until'),
@@ -179,6 +228,18 @@ export const invoices = pgTable(
       sql`(${t.invoiceFormat}='xrechnung' AND ${t.pdfBusinessCase} IS NULL AND NOT ${t.pdfRecipientConsent}) OR (${t.invoiceFormat}='pdf' AND ${t.documentType}='invoice' AND ${t.pdfBusinessCase} IS NOT DISTINCT FROM 'domestic-standard' AND ${t.pdfRecipientConsent} AND ${t.finalizedXml} IS NULL AND ${t.xmlSha256} IS NULL)`,
     ),
     unique('invoices_tenant_id_unique').on(t.tenantId, t.id),
+    unique('invoice_template_request_unique').on(t.tenantId, t.idempotencyKey),
+    foreignKey({
+      name: 'invoice_source_template_tenant_fk',
+      columns: [t.tenantId, t.sourceTemplateId],
+      foreignColumns: [invoiceTemplates.tenantId, invoiceTemplates.id],
+    }),
+    index('invoice_template_drafts').on(
+      t.tenantId,
+      t.sourceTemplateId,
+      t.createdAt,
+      t.id,
+    ),
     unique('invoices_tenant_type_number_unique').on(
       t.tenantId,
       t.documentType,

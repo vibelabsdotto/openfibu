@@ -69,6 +69,7 @@ export const BACKUP_TABLE_ORDER: readonly string[] = [
   'asset_disposals',
   'work_times',
   'trips',
+  'invoice_templates',
   'invoices',
   'invoice_items',
   'invoice_payments',

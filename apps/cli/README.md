@@ -8,6 +8,32 @@ node apps/cli/bin/vibe-accounting.js --help
 
 ## Instanz und Ausgabe
 
+### Rechnungsvorlagen
+
+`invoice-template --help` zeigt den Ablauf; `commands --json`, Completion und beide llms-Dokumente enthalten dieselben Befehle. Vorlagen speichern keine Ausstellerdaten, Termine oder Rechnungsnummern. Es gibt keine automatische Serie, Finalisierung, Buchung oder Mail.
+
+```sh
+vibe-accounting invoice-templates --page 1 --limit 25 --json
+vibe-accounting invoice-template show '<vorlagen-uuid>' --json
+vibe-accounting invoice-template add --name 'Monatliche Beratung' --idempotency-key '<eigene-uuid>' \
+  --buyer-snapshot '{"name":"Kunde"}' \
+  --items '[{"description":"Beratung [MONAT JAHR]","quantity":"1.2345","unit":"Std","net_price":1234567,"tax_rate":"19"}]' --json
+vibe-accounting invoice-template update '<vorlagen-uuid>' --expected-version 1 --notes '[MONAT JAHR]' --json
+vibe-accounting contacts --type own --json
+vibe-accounting invoice-template create-draft '<vorlagen-uuid>' --expected-version 2 --idempotency-key '<andere-eigene-uuid>' \
+  --month 2026-09 --seller-contact-id '<eigener-firmenkontakt-uuid>' \
+  --issue-date 2026-09-09 --delivery-date 2026-09-30 --due-date 2026-10-14 --json
+vibe-accounting invoice-template drafts '<vorlagen-uuid>' --page 1 --limit 25 --json
+```
+
+Die Beispiele enthalten lokale synthetische Platzhalter, keine Buchungsfreigabe. Zielinstanz vorher mit `context show` prüfen. `invoice-template list` ist Alias für `invoice-templates`, `get` für `show`, `list-drafts` für `drafts`. Alle IDs vollständig und unverändert angeben. `--contact-id null` löst die Kundenreferenz; `--items '[]'`, `--buyer-snapshot '{}'` und `--notes=` leeren das jeweilige Feld beim Update.
+
+Kopieren aus einer vorhandenen Rechnung ist mit `invoice-template add --name '<name>' --idempotency-key '<uuid>' --from-invoice-json "$(vibe-accounting invoice show '<rechnungs-uuid>' --json)"` möglich. Die CLI übernimmt ausschließlich Kundenreferenz, Käufersnapshot, Notizen und Positionen. Verkäufer, Daten, Nummer, Ursprungs- und Positions-IDs sowie berechnete Summen bleiben draußen. Nicht gleichzeitig einzelne Kopierfelder übergeben. Käuferdaten und Positionen dürfen unvollständig sein.
+
+Positionen als JSON erhalten vier Nachkommastellen. `net_price` sind sichere ganzzahlige SCALE=4 Minor Units und haben beim Kopieren Vorrang vor gerundetem `net_price_eur`. EUR-Preise als Dezimalstrings mit höchstens vier Nachkommastellen eingeben, etwa `"123.4567"`. Mengen und Steuersätze als Strings behalten. Negative Positionspreise sind nicht zulässig. Die CLI weist sie vor dem Schreiben ab, entsprechend der bestehenden Rechnungsvalidierung der API. `[MONAT JAHR]` ersetzt die API mit dem ausdrücklich gewählten Monat, etwa `September 2026`. Alle tatsächlichen Daten und der eigene Verkäufer bleiben separat Pflicht.
+
+Nach bestätigtem POST/PUT liest die CLI die genaue Vorlage bzw. Rechnung per GET zurück. Nur verifizierte Daten erscheinen auf stdout. Fehlgeschlagene oder widersprüchliche Rücklesung ist kein Erfolg. Nach Timeout, ungültiger Antwort oder Serverfehler zuerst `list/show` bzw. `drafts` lesen, nötigenfalls weitere Seiten bis `total` prüfen. Nie blind erneut schreiben oder einen neuen Schlüssel erzeugen. Identische UUID und Payload liefern das ursprüngliche Objekt; abweichende Payload wird abgewiesen. Änderungen nutzen `--expected-version` aus der letzten Rücklesung.
+
 ### Hilfe, Katalog und Agent-Dokumentation
 
 `vibe-accounting invoice refund add --help` zeigt nur diesen Blattbefehl mit Typen, Pflichtfeldern, Bedingungen, Wirkung und Beispiel. `invoice --help` bleibt die Gruppenübersicht. `commands --json` liefert den versionierten, strukturierten Katalog aus derselben Metadatenquelle. `help invoice refund add` funktioniert ebenfalls.
@@ -89,7 +115,13 @@ vibe-accounting asset-categories --json
 
 Setup legt fehlende eigene Firma, Kategorien, Bankkonto und getrennte `receipt`-, `invoice`- und `quote`-Nummernkreise an. Es füllt keine fachlich unbekannten Pflichtangaben aus. Bei sequenzieller Wiederholung entstehen keine Duplikate. Es ist keine atomare, konkurrierende Einrichtungstransaktion. `ensure --year` berücksichtigt das Jahr; `next` ist ein GET-Peek und verbraucht selbst keine Nummer.
 
-Firma und Person werden bei `contact add` und `contact update` verschachtelt gesendet. `--legal-name`, `--tax-id`, `--tax-number`, `--commercial-register`, `--managing-director`, `--iban`, `--bic` und `--logo-path` gehören zu `company_details`. `--first-name`, `--last-name`, `--birth-date` und `--position` gehören zu `person_details`.
+Firma und Person werden bei `contact add` und `contact update` verschachtelt gesendet. `--legal-name`, `--tax-id`, `--tax-number`, `--commercial-register`, `--managing-director`, `--registered-office`, `--iban`, `--bic` und `--logo-path` gehören zu `company_details`. `--first-name`, `--last-name`, `--birth-date` und `--position` gehören zu `person_details`.
+
+`--registered-office` überträgt den bestätigten Satzungssitz unverändert in `company_details.registered_office`, nicht aus der Postanschrift abgeleitet. `--managing-director` enthält die vollständigen Namen aller Geschäftsführer. `--commercial-register` bleibt das kombinierte Textfeld für Registergericht und tatsächlich erteilte Nummer. Leerzeichen und mehrzeilige Werte bleiben unverändert; `--registered-office=` sendet ausdrücklich einen leeren Wert. Fehlende Angaben werden nicht erfunden. Die CLI ergänzt oder entfernt weder `i.G.` noch andere Teile der Firmierung.
+
+Achtung bei `contact update`: Mit einem Firmenfeld wird `company_details` vollständig ersetzt; mit einem Personenfeld wird `person_details` vollständig ersetzt. Ausgelassene Felder innerhalb des gesendeten Details-Objekts werden gelöscht bzw. auf Standardwerte zurückgesetzt. Alle zu erhaltenden Steuer-, Bank-, Logo- und übrigen Detailwerte ausdrücklich mitsenden. Ohne Details-Flags bleibt das jeweilige Objekt unverändert. Vorher `contact show '<kontakt-id>' --json` prüfen und nachher erneut rücklesen; parallele Änderungen vermeiden. Die CLI führt kein automatisches GET/Merge/PUT aus.
+
+`invoice add` übernimmt automatisch die aktuellen eigenen Verkäuferstammdaten serverseitig, wenn kein expliziter Verkäufer-Snapshot angegeben ist. Dafür ist kein manuelles Verkäufer-JSON nötig. Vor Ausstellung die übernommenen Daten prüfen. Änderungen am Kontakt verändern keine vorhandenen Rechnungssnapshots oder archivierten Originale.
 
 Adress-Flags ersetzen die vollständige Adressliste durch genau eine Adresse. Für mehrere Adressen oder bewusstes Leeren dienen `--addresses '<JSON-Array>'`, `--types '<JSON-Array>'`, `--roles '<JSON-Array>'`. `[]` leert die jeweilige Liste. JSON-Listen dürfen nicht mit deren einzelnen Flags kombiniert werden.
 

@@ -97,6 +97,9 @@ export interface InvoiceShape {
   buyer_snapshot: Record<string, unknown>;
   contact_id: string | null;
   source_quote_id: string | null;
+  source_template_id?: string | null;
+  template_month?: string | null;
+  idempotency_key?: string | null;
   issue_date: string | null;
   due_date: string | null;
   valid_until: string | null;
@@ -137,6 +140,9 @@ interface InvoiceRow {
   buyer_snapshot: Record<string, unknown>;
   contact_id: string | null;
   source_quote_id: string | null;
+  source_template_id?: string | null;
+  template_month?: string | null;
+  idempotency_key?: string | null;
   issue_date: string | null;
   due_date: string | null;
   valid_until: string | null;
@@ -183,6 +189,8 @@ interface ContactSnapshotRow {
   tax_id: string | null;
   tax_number: string | null;
   commercial_register: string | null;
+  managing_director: string | null;
+  registered_office: string | null;
   iban: string | null;
   bic: string | null;
   first_name: string | null;
@@ -458,19 +466,17 @@ export class InvoicesService {
     return (result.rows as InvoiceRow[]).map((r) => this.mapHeader(r));
   }
 
-  async get(id: string): Promise<InvoiceShape> {
-    const header = await this.loadHeader(id);
-    const [itemsRes, payRes, remRes] = await Promise.all([
-      this.db.execute(
-        sql`select * from invoice_items where invoice_id = ${id} and tenant_id = ${tenantId()} order by position asc`,
-      ),
-      this.db.execute(
-        sql`select * from invoice_payments where invoice_id = ${id} and tenant_id = ${tenantId()} order by paid_at asc nulls last, id asc`,
-      ),
-      this.db.execute(
-        sql`select * from reminders where invoice_id = ${id} and tenant_id = ${tenantId()} order by level asc`,
-      ),
-    ]);
+  async get(id: string, exec: DbExecutor = this.db): Promise<InvoiceShape> {
+    const header = await this.loadHeader(id, exec);
+    const itemsRes = await exec.execute(
+      sql`select * from invoice_items where invoice_id = ${id} and tenant_id = ${tenantId()} order by position asc`,
+    );
+    const payRes = await exec.execute(
+      sql`select * from invoice_payments where invoice_id = ${id} and tenant_id = ${tenantId()} order by paid_at asc nulls last, id asc`,
+    );
+    const remRes = await exec.execute(
+      sql`select * from reminders where invoice_id = ${id} and tenant_id = ${tenantId()} order by level asc`,
+    );
     const shape = this.mapHeader(header);
     shape.items = (itemsRes.rows as ItemRow[]).map(mapItem);
     shape.payments = (payRes.rows as PaymentRow[]).map((p) => ({
@@ -551,13 +557,15 @@ export class InvoicesService {
   }
 
   /** Snapshot aus einem Kontakt (Firma/Person + erste Adresse + Details). */
-  private async contactSnapshot(
+  async contactSnapshot(
     contactId: string | null,
+    exec: DbExecutor = this.db,
   ): Promise<Record<string, unknown>> {
     if (!contactId) return {};
-    const cRes = await this.db.execute(
+    const cRes = await exec.execute(
       sql`select c.*, a.street, a.zip, a.city, a.country,
           co.legal_name, co.tax_id, co.tax_number, co.commercial_register,
+          co.managing_director, co.registered_office,
           co.iban, co.bic,
           p.first_name, p.last_name
         from contacts c
@@ -589,6 +597,8 @@ export class InvoicesService {
       tax_id: String(row['tax_id'] ?? ''),
       tax_number: String(row['tax_number'] ?? ''),
       commercial_register: String(row['commercial_register'] ?? ''),
+      managing_director: String(row['managing_director'] ?? ''),
+      registered_office: String(row['registered_office'] ?? ''),
       iban: String(row['iban'] ?? ''),
       bic: String(row['bic'] ?? ''),
     };
@@ -707,7 +717,7 @@ export class InvoicesService {
   async remove(id: string, actor: string): Promise<{ ok: true }> {
     await this.databaseService.transaction(async (tx) => {
       const header = await this.lockHeader(tx, id);
-      if (header.status !== 'draft')
+      if (header.status !== 'draft' || header.source_template_id)
         throw new ConflictException({ error: 'invoice_locked' });
       await tx.execute(
         sql`delete from invoice_items where invoice_id = ${id} and tenant_id = ${tenantId()}`,
@@ -775,6 +785,15 @@ export class InvoicesService {
     if (dto.format === 'pdf' && header.document_type !== 'invoice')
       throw new BadRequestException({ error: 'unsupported_pdf_business_case' });
     const items = await this.loadItems(header.id, tx);
+    if (
+      header.source_template_id &&
+      [header.notes ?? '', ...items.map((it) => it.description)].some((text) =>
+        /\[[^\]\r\n]+\]/.test(text),
+      )
+    )
+      throw new BadRequestException({
+        error: 'unresolved_template_placeholder',
+      });
     assertFinalizable(header, items, dto.format === 'pdf');
     const number = await this.nextNumberTx(
       tx,
@@ -2064,6 +2083,9 @@ export class InvoicesService {
       buyer_snapshot: r.buyer_snapshot,
       contact_id: r.contact_id,
       source_quote_id: r.source_quote_id,
+      source_template_id: r.source_template_id ?? null,
+      template_month: r.template_month ?? null,
+      idempotency_key: r.idempotency_key ?? null,
       issue_date: r.issue_date,
       due_date: r.due_date,
       valid_until: r.valid_until,
@@ -2113,7 +2135,7 @@ export class InvoicesService {
     return res.rows as ItemRow[];
   }
 
-  private normalizeItems(
+  normalizeItems(
     raw: {
       article_id?: string | null;
       description?: string;
@@ -2170,7 +2192,7 @@ export class InvoicesService {
     });
   }
 
-  private async insertItems(
+  async insertItems(
     invoiceId: string,
     items: {
       article_id: string | null;
@@ -2195,7 +2217,7 @@ export class InvoicesService {
   }
 }
 
-function assertSnapshots(seller: unknown, buyer: unknown): void {
+export function assertSnapshots(seller: unknown, buyer: unknown): void {
   for (const snap of [seller, buyer]) {
     if (typeof snap !== 'object' || snap === null || Array.isArray(snap)) {
       throw new BadRequestException({ error: 'missing_snapshot' });
@@ -2251,13 +2273,66 @@ function snapStr(snap: Record<string, unknown>, ...keys: string[]): string {
   return '';
 }
 
-/** A4-PDF via pdfkit (Helvetica deckt Umlaute ab). Fällt pdfkit aus, greift der Minimal-Builder. */
+/** Preview and originals fail closed; an incomplete replacement is not an invoice. */
 export async function buildPdfBuffer(invoice: InvoiceShape): Promise<Buffer> {
-  try {
-    return await pdfkitBuffer(invoice);
-  } catch {
-    return minimalPdfBuffer(invoice);
-  }
+  return pdfkitBuffer(invoice);
+}
+
+/** Localize already exact decimal strings, never round via floating point. */
+function pdfDecimal(plain: string, minimumDecimals = 0): string {
+  const [integer, fraction = ''] = plain.split('.');
+  const decimals = fraction.replace(/0+$/, '').padEnd(minimumDecimals, '0');
+  return (
+    integer.replace(/\B(?=(\d{3})+(?!\d))/g, '.') +
+    (decimals ? `,${decimals}` : '')
+  );
+}
+
+function pdfDate(value: string): string {
+  return value.replace(/^(\d{4})-(\d{2})-(\d{2})$/, '$3.$2.$1');
+}
+
+function pdfTitle(invoice: InvoiceShape): string {
+  const kind = invoice.correction_of
+    ? 'Stornorechnung'
+    : invoice.document_type === 'quote'
+      ? 'Angebot'
+      : 'Rechnung';
+  if (invoice.status === 'draft')
+    return kind === 'Angebot' ? 'Angebotsentwurf' : `${kind}sentwurf`;
+  return `${kind} ${invoice.number}`;
+}
+
+/** Wrap each cell before drawing so no cell can advance the page alone. */
+function pdfCellLines(
+  doc: PDFKit.PDFDocument,
+  text: string,
+  width: number,
+): string[] {
+  return text.split(/\r?\n/).flatMap((paragraph) => {
+    const lines: string[] = [];
+    let line = '';
+    for (const word of paragraph.trim().split(/\s+/).filter(Boolean)) {
+      const next = line ? `${line} ${word}` : word;
+      if (doc.widthOfString(next) <= width) {
+        line = next;
+        continue;
+      }
+      if (line) {
+        lines.push(line);
+        line = '';
+      }
+      for (const character of word) {
+        if (line && doc.widthOfString(line + character) > width) {
+          lines.push(line);
+          line = '';
+        }
+        line += character;
+      }
+    }
+    lines.push(line);
+    return lines;
+  });
 }
 
 function pdfkitBuffer(invoice: InvoiceShape): Promise<Buffer> {
@@ -2267,7 +2342,7 @@ function pdfkitBuffer(invoice: InvoiceShape): Promise<Buffer> {
       margin: 50,
       bufferPages: true,
       info: {
-        Title: `${invoice.document_type === 'quote' ? 'Angebot' : 'Rechnung'} ${invoice.number}`,
+        Title: pdfTitle(invoice),
       },
     });
     const chunks: Buffer[] = [];
@@ -2280,7 +2355,9 @@ function pdfkitBuffer(invoice: InvoiceShape): Promise<Buffer> {
     const isQuote = invoice.document_type === 'quote';
 
     doc.fontSize(10).fillColor('#555');
-    doc.text(snapStr(seller, 'company', 'name'), { align: 'left' });
+    doc.text(snapStr(seller, 'company', 'legal_name', 'name', 'display_name'), {
+      align: 'left',
+    });
     doc.text(
       [
         snapStr(seller, 'street'),
@@ -2294,14 +2371,21 @@ function pdfkitBuffer(invoice: InvoiceShape): Promise<Buffer> {
     );
     doc.moveDown(1.5);
     doc.fontSize(11).fillColor('#000');
-    doc.text(
-      snapStr(buyer, 'company', 'name') ||
-        snapStr(buyer, 'buyer_name', 'display_name'),
+    const recipient = snapStr(
+      buyer,
+      'company',
+      'legal_name',
+      'name',
+      'buyer_name',
+      'display_name',
     );
+    const addressee = snapStr(buyer, 'name');
+    const identity = (value: string) => value.trim().replace(/\s+/g, ' ');
+    doc.text(recipient);
     doc.fontSize(10);
     doc.text(
       [
-        snapStr(buyer, 'name'),
+        identity(addressee) !== identity(recipient) ? addressee : '',
         snapStr(buyer, 'street'),
         `${snapStr(buyer, 'zip', 'postal_code')} ${snapStr(buyer, 'city')}`.trim(),
       ]
@@ -2309,18 +2393,18 @@ function pdfkitBuffer(invoice: InvoiceShape): Promise<Buffer> {
         .join('\n'),
     );
     doc.moveDown(1.5);
-    doc
-      .fontSize(18)
-      .text(
-        `${invoice.correction_of ? 'Stornorechnung' : isQuote ? 'Angebot' : 'Rechnung'} ${invoice.number}`,
-      );
+    doc.fontSize(18).text(pdfTitle(invoice));
     doc.fontSize(10).fillColor('#333');
     const dateLine = [
-      invoice.issue_date ? `Datum: ${invoice.issue_date}` : '',
-      invoice.delivery_date ? `Leistungsdatum: ${invoice.delivery_date}` : '',
-      invoice.due_date ? `Fällig: ${invoice.due_date}` : '',
+      invoice.issue_date ? `Datum: ${pdfDate(invoice.issue_date)}` : '',
+      invoice.delivery_date
+        ? `Leistungsdatum: ${pdfDate(invoice.delivery_date)}`
+        : '',
+      invoice.due_date
+        ? `${invoice.status === 'draft' ? 'Geplante Fälligkeit' : 'Fällig'}: ${pdfDate(invoice.due_date)}`
+        : '',
       isQuote && invoice.valid_until
-        ? `Gültig bis: ${invoice.valid_until}`
+        ? `Gültig bis: ${pdfDate(invoice.valid_until)}`
         : '',
     ]
       .filter(Boolean)
@@ -2328,9 +2412,35 @@ function pdfkitBuffer(invoice: InvoiceShape): Promise<Buffer> {
     if (dateLine) doc.text(dateLine);
     doc.moveDown();
 
-    // Positionen
+    // Plan all six cells together, including rows taller than a whole page.
     doc.fontSize(9).fillColor('#000');
-    const colX = [50, 80, 330, 390, 440, 495];
+    const rows = invoice.items.map((it) => [
+      String(it.position),
+      it.description,
+      `${pdfDecimal(it.quantity)} ${it.unit}`,
+      pdfDecimal(formatPlain(it.net_price, 4), 2),
+      `${pdfDecimal(String(rateToPct(it.tax_rate)))}%`,
+      pdfDecimal(it.line_net_eur, 2),
+    ]);
+    const numericWidth = (column: number, minimum: number) =>
+      Math.max(
+        minimum,
+        ...rows.map((row) => doc.widthOfString(row[column]) + 8),
+      );
+    const widths = [
+      24,
+      0,
+      64,
+      numericWidth(3, 66),
+      numericWidth(4, 34),
+      numericWidth(5, 64),
+    ];
+    widths[1] = 495 - widths.reduce((sum, width) => sum + width, 0);
+    const colX = widths.map(
+      (_, i) => 50 + widths.slice(0, i).reduce((sum, width) => sum + width, 0),
+    );
+    const lineHeight = 12;
+    const tableBottom = 770;
     const header = [
       'Pos',
       'Beschreibung',
@@ -2339,58 +2449,94 @@ function pdfkitBuffer(invoice: InvoiceShape): Promise<Buffer> {
       'USt',
       'Netto €',
     ];
-    const tableY = doc.y;
-    header.forEach((h, i) =>
-      doc.text(h, colX[i] ?? 50, tableY, {
-        width: (colX[i + 1] ?? 545) - (colX[i] ?? 50) - 4,
-        underline: true,
-      }),
-    );
-    doc.x = 50;
-    doc.y = tableY + 20;
-    for (const it of invoice.items) {
-      const height = Math.max(
-        24,
-        doc.heightOfString(it.description, { width: 240 }) + 6,
-      );
-      if (doc.y + height > 740) doc.addPage();
-      const rowY = doc.y;
-      doc.text(String(it.position), 50, rowY, { width: 26 });
-      doc.text(it.description, 80, rowY, { width: 240 });
-      doc.text(`${it.quantity} ${it.unit}`, 330, rowY, { width: 56 });
-      doc.text(formatPlain(it.net_price, 4), 390, rowY, {
-        width: 46,
-        align: 'right',
+    const drawLine = (text: string, column: number, y: number) => {
+      doc.text(text, colX[column], y, {
+        width: widths[column] - 8,
+        lineBreak: false,
+        align: column >= 3 ? 'right' : 'left',
       });
-      doc.text(`${it.tax_rate}%`, 440, rowY, { width: 50, align: 'right' });
-      doc.text(it.line_net_eur, 495, rowY, { width: 50, align: 'right' });
+    };
+    const tableHeader = (continuation = '') => {
+      doc.fontSize(9).fillColor('#000');
+      if (continuation) {
+        doc.text(continuation, 50, doc.y, { width: 495 });
+        doc.moveDown(0.4);
+      }
+      const y = doc.y;
+      header.forEach((text, i) => drawLine(text, i, y));
+      doc
+        .moveTo(50, y + 14)
+        .lineTo(545, y + 14)
+        .strokeColor('#bbb')
+        .stroke();
       doc.x = 50;
-      doc.y = rowY + height;
+      doc.y = y + 22;
+    };
+    if (doc.y + 46 > tableBottom) doc.addPage();
+    tableHeader();
+    for (const row of rows) {
+      const cells = row.map((text, i) =>
+        pdfCellLines(doc, text, widths[i] - 8),
+      );
+      const lineCount = Math.max(...cells.map((lines) => lines.length));
+      const height = Math.max(24, lineCount * lineHeight + 8);
+      // Keep ordinary rows whole; only oversized rows are split.
+      if (
+        doc.y + Math.min(height, 46) > tableBottom ||
+        (height <= 660 && doc.y + height > tableBottom)
+      ) {
+        doc.addPage();
+        tableHeader('Positionen (Fortsetzung)');
+      }
+      let offset = 0;
+      while (offset < lineCount) {
+        const count = Math.min(
+          lineCount - offset,
+          Math.floor((tableBottom - doc.y - 8) / lineHeight),
+        );
+        const y = doc.y;
+        cells.forEach((lines, column) => {
+          lines
+            .slice(offset, offset + count)
+            .forEach((line, index) =>
+              drawLine(line, column, y + index * lineHeight),
+            );
+        });
+        offset += count;
+        doc.x = 50;
+        doc.y = y + Math.max(24, count * lineHeight + 8);
+        if (offset < lineCount) {
+          doc.addPage();
+          tableHeader(`Position ${row[0]} (Fortsetzung)`);
+        }
+      }
     }
     if (doc.y + 110 > 740) doc.addPage();
     doc.x = 50;
     doc.moveDown();
     doc.fontSize(10);
-    doc.text(`Netto: ${invoice.net_total_eur} €`, 50, doc.y, {
+    doc.text(`Netto: ${pdfDecimal(invoice.net_total_eur, 2)} €`, 50, doc.y, {
       width: 495,
       align: 'right',
     });
     for (const group of rateGroups(invoice.items)) {
       doc.text(
-        `Netto ${group.ratePct}%: ${toEur(group.net)} €; USt ${group.ratePct}%: ${toEur(group.tax)} €`,
+        `Netto ${pdfDecimal(String(group.ratePct))}%: ${pdfDecimal(toEur(group.net), 2)} €; USt ${pdfDecimal(String(group.ratePct))}%: ${pdfDecimal(toEur(group.tax), 2)} €`,
         50,
         doc.y,
         { width: 495, align: 'right' },
       );
     }
-    doc.text(`MwSt: ${invoice.tax_total_eur} €`, 50, doc.y, {
+    doc.text(`MwSt: ${pdfDecimal(invoice.tax_total_eur, 2)} €`, 50, doc.y, {
       width: 495,
       align: 'right',
     });
-    doc.fontSize(12).text(`Brutto: ${invoice.gross_total_eur} €`, 50, doc.y, {
-      width: 495,
-      align: 'right',
-    });
+    doc
+      .fontSize(12)
+      .text(`Brutto: ${pdfDecimal(invoice.gross_total_eur, 2)} €`, 50, doc.y, {
+        width: 495,
+        align: 'right',
+      });
     if (invoice.notes) {
       doc.moveDown();
       doc
@@ -2399,28 +2545,36 @@ function pdfkitBuffer(invoice: InvoiceShape): Promise<Buffer> {
         .text(invoice.notes, 50, doc.y, { width: 495 });
     }
 
-    // 3-spaltiger Footer auf jeder Seite.
+    // Seller particulars are flowing text, never clipped into a one-line footer.
+    const particulars = [
+      ['Geschäftsführer', snapStr(seller, 'managing_director')],
+      ['Sitz', snapStr(seller, 'registered_office')],
+      ['Handelsregister', snapStr(seller, 'commercial_register')],
+      ['USt-IdNr.', snapStr(seller, 'tax_id', 'vat_id')],
+      ['Steuernummer', snapStr(seller, 'tax_number')],
+      ['IBAN', snapStr(seller, 'iban', 'bank_iban')],
+      ['BIC', snapStr(seller, 'bic')],
+    ].filter(([, value]) => value);
+    if (particulars.length) {
+      doc.moveDown();
+      doc.fontSize(10).fillColor('#333');
+      for (const [label, value] of particulars) {
+        doc.text(`${label}: ${value}`, 50, doc.y, {
+          width: 495,
+          lineGap: 2,
+          paragraphGap: 4,
+        });
+      }
+    }
+
+    // Only bounded page numbering belongs in the fixed footer.
     const range = doc.bufferedPageRange();
-    const left = snapStr(seller, 'company', 'name') || 'VibeAccounting';
-    const mid = [
-      snapStr(seller, 'tax_id', 'vat_id'),
-      snapStr(seller, 'tax_number'),
-    ]
-      .filter(Boolean)
-      .join(' · ');
-    const right = snapStr(seller, 'iban') || snapStr(seller, 'bank_iban');
     for (let i = 0; i < range.count; i++) {
       doc.switchToPage(range.start + i);
       doc.page.margins.bottom = 0;
       doc.fontSize(8).fillColor('#888');
-      doc.text(left, 50, 800, { width: 165, lineBreak: false });
-      doc.text(mid || `Seite ${range.start + i + 1}`, 215, 800, {
-        width: 165,
-        lineBreak: false,
-        align: 'center',
-      });
-      doc.text(right, 380, 800, {
-        width: 165,
+      doc.text(`Seite ${i + 1} von ${range.count}`, 50, 800, {
+        width: 495,
         align: 'right',
         lineBreak: false,
       });
@@ -2428,47 +2582,6 @@ function pdfkitBuffer(invoice: InvoiceShape): Promise<Buffer> {
     doc.flushPages();
     doc.end();
   });
-}
-
-/** Minimaler valider PDF-1.4-Fallback (eine Seite, Helvetica/WinAnsi → Umlaute ok). */
-export function minimalPdfBuffer(invoice: InvoiceShape): Buffer {
-  const lines = [
-    `${invoice.document_type === 'quote' ? 'Angebot' : 'Rechnung'} ${invoice.number}`,
-    `Status: ${invoice.status}`,
-    `Netto: ${invoice.net_total_eur} EUR`,
-    `MwSt: ${invoice.tax_total_eur} EUR`,
-    `Brutto: ${invoice.gross_total_eur} EUR`,
-  ];
-  let content = 'BT /F1 14 Tf 50 790 Td 18 TL ';
-  for (const line of lines) {
-    const safe = line
-      .replace(/\\/g, '\\\\')
-      .replace(/\(/g, '\\(')
-      .replace(/\)/g, '\\)');
-    content += `(${safe}) Tj T* `;
-  }
-  content += 'ET';
-  const contentLen = Buffer.byteLength(content, 'latin1');
-  const objects: string[] = [
-    '<< /Type /Catalog /Pages 2 0 R >>',
-    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
-    `<< /Length ${contentLen} >>\nstream\n${content}\nendstream`,
-    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
-  ];
-  let pdf = '%PDF-1.4\n';
-  const offsets: number[] = [];
-  objects.forEach((body, i) => {
-    offsets.push(Buffer.byteLength(pdf, 'latin1'));
-    pdf += `${i + 1} 0 obj\n${body}\nendobj\n`;
-  });
-  const xrefAt = Buffer.byteLength(pdf, 'latin1');
-  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
-  for (const off of offsets) {
-    pdf += `${String(off).padStart(10, '0')} 00000 n \n`;
-  }
-  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefAt}\n%%EOF`;
-  return Buffer.from(pdf, 'latin1');
 }
 
 /** Käufer-Referenz (BT-10) in den Buyer-Snapshot einbetten. */

@@ -34,6 +34,44 @@ vibe-accounting docs llms --full
 Die spätere Einzahlung, Soll 1800 an Haben 1298, bleibt payment. Ein Bankkopf erfasst die Bankbewegung; nur seine festgeschriebene verknüpfte Entry-Kontierung wirkt im Hauptbuch. Keine zusätzliche freie Zahlungsbuchung.
 Ungeklärte Nullsteuerfälle bleiben exempt-review. Keine Ableitung aus 0 %, Betrag oder Konten. Widersprüchliche Steuerwerte werden abgewiesen, nicht genullt. capture_policy_missing und andere Nachweis-/Periodenblocker bleiben verbindlich.
 
+## Verkäuferstammdaten
+
+--registered-office überträgt den bestätigten Satzungssitz unverändert in company_details.registered_office, nicht aus der Postanschrift abgeleitet. --managing-director enthält alle Geschäftsführer, --commercial-register das Registergericht und die tatsächlich erteilte Nummer. Mehrzeilige Werte und Leerzeichen bleiben unverändert; leere Angaben bleiben leer. Firmierung einschließlich i.G. unverändert eingeben, keine Registerdaten erfinden.
+Achtung bei contact update: Mit einem Firmenfeld wird company_details vollständig ersetzt; mit einem Personenfeld wird person_details vollständig ersetzt. Ausgelassene Felder innerhalb des gesendeten Details-Objekts werden gelöscht bzw. auf Standardwerte zurückgesetzt. Alle zu erhaltenden Steuer-, Bank-, Logo- und übrigen Detailwerte ausdrücklich mitsenden. Ohne Details-Flags bleibt das jeweilige Objekt unverändert. Die CLI führt kein automatisches GET/Merge aus. Vorher contact show --json prüfen und nachher erneut rücklesen; parallele Änderungen vermeiden.
+
+invoice add übernimmt automatisch die aktuellen eigenen Verkäuferstammdaten serverseitig, wenn kein expliziter Verkäufer-Snapshot angegeben ist. Kein manuelles Verkäufer-JSON nötig. Vor Ausstellung Daten prüfen; bestehende Rechnungssnapshots und archivierte Originale bleiben unverändert.
+
+## Rechnungsvorlagen
+
+Rechnungsvorlagen ohne automatische Serie:
+  invoice-templates | invoice-template list [--search <text> --contact-id <uuid> --page 1 --limit 25]
+  invoice-template show|get <uuid>
+  invoice-template add --name <name> --idempotency-key <uuid>
+      [--contact-id <uuid|null> --buyer-snapshot '<JSON-Objekt>' --notes <text> --items '<JSON-Array>']
+      [--from-invoice-json '<Ausgabe von invoice show --json>']
+  invoice-template update <uuid> --expected-version <version> [Vorlagenfelder]
+  invoice-template create-draft <uuid> --expected-version <version> --idempotency-key <uuid>
+      --month YYYY-MM --seller-contact-id <uuid> --issue-date YYYY-MM-DD
+      --delivery-date YYYY-MM-DD --due-date YYYY-MM-DD
+  invoice-template drafts|list-drafts <uuid> [--page 1 --limit 25]
+  Vorlagen dürfen unvollständige Käuferdaten und leere Positionen enthalten.
+  [MONAT JAHR] ersetzt die API in Notizen und Positionen, etwa durch September 2026.
+  Month und tatsächliche Daten ausdrücklich wählen; keine automatische Datumsableitung.
+  Verkäufer bewusst aus eigenen Firmenkontakten wählen: contacts --type own --json.
+  Keine Verkäuferdaten, Termine, Rechnungsnummern oder Buchungen in der Vorlage.
+  --from-invoice-json übernimmt ausschließlich contact_id, buyer_snapshot, notes und items.
+  Mit einzelnen Kopierfeldern nicht kombinieren. Name und Schlüssel bleiben ausdrücklich nötig.
+  Positionen als JSON: description, quantity, unit, article_id, net_price oder net_price_eur, tax_rate.
+  quantity/tax_rate und EUR-Preise als Dezimalstrings. net_price ist ein sicherer ganzzahliger
+  SCALE=4 Minor-Wert. Negative Positionspreise sind nicht zulässig. Beim Kopieren hat net_price Vorrang vor
+  gerundetem net_price_eur; Positions-IDs und berechnete Summen werden nicht kopiert.
+  Nach erfolgreichem Schreiben führt die CLI einen GET der konkreten Vorlage/Rechnung aus.
+  Erst bestätigte Rücklesung erscheint auf stdout. Bei unklarem Ausgang list/show bzw. drafts
+  lesen, Schlüssel und Payload unverändert aufbewahren, nicht blind erneut schreiben.
+  Identischer Key und Payload liefern das ursprüngliche Objekt, abweichende Payload 409.
+  update nutzt Versionsvergleich; vor neuen Änderungen show lesen. Keine automatische
+  Wiederholung, Finalisierung, Nummernvergabe, Buchung oder Mail. Entwurf separat prüfen.
+
 ## PDF-Rechnungen und Steuernummer-Ergänzungen
 
 PDF-Finalisierung ausdrücklich wählen:

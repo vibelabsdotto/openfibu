@@ -28,6 +28,14 @@ Die vom Auftraggeber zur Umsetzung beauftragten Reports `audit-vibeaccounting-20
 
 Der beauftragte Ergänzungsweg und die ausdrücklich gewählte PDF-Finalisierung folgen [INVOICE-TAX-SUPPLEMENTS.md](INVOICE-TAX-SUPPLEMENTS.md). Dieser Zusatz präzisiert die historische Pflicht zur gemeinsamen PDF/XML-Erzeugung: geprüfte gewöhnliche Inlands-PDF-Rechnungen archivieren nur PDF, niemals unvollständiges XRechnung-XML. Die Kleinbetragsgrenze beträgt einschließlich 250 EUR brutto. Größere Neurechnungen bleiben ohne beide alternativ ausreichenden Nummern gesperrt. Originale und Buchhaltung bleiben bei Ergänzung unverändert; separate Belege und Versandereignisse sind mandantengebunden und historisiert. Nicht unterstützte Formate und Sonderfälle bleiben gesperrt.
 
+### Wiederverwendbare Rechnungsvorlagen
+
+Der beauftragte Vorlagenablauf folgt [INVOICE-TEMPLATES.md](INVOICE-TEMPLATES.md). Benannte kundenbezogene Vorlagen sind von Rechnungen getrennte Arbeitsdaten. Jede Verwendung erzeugt einen unabhängigen Entwurf mit ausdrücklich gewähltem Monat, tatsächlichen Rechnungsdaten und aktuellen eigenen Verkäuferdaten. Kein automatischer Nummernverbrauch, keine Buchung, Finalisierung oder Zustellung. Mandantentrennung, Versionsprüfung und Idempotenz sichern Speichern und Kopieren; historische Rechnungssnapshots bleiben unverändert.
+
+### Vollständige Verkäuferangaben und lesbare PDFs
+
+Der beauftragte Daten- und Darstellungsweg folgt [INVOICE-SELLER-DATA.md](INVOICE-SELLER-DATA.md). Geschäftsführer, separat bestätigter Satzungssitz und vorhandene Registerangaben gehören in neue Verkäufer-Snapshots und deren PDFs. Der Satzungssitz wird nicht aus der Postanschrift geraten; unbekannte Registerdaten bleiben unbekannt. Vorschauen sind sichtbar Entwürfe, Zahlen werden deutsch und ohne Präzisionsverlust dargestellt. Archivierte Originale bleiben unverändert. Diese Felder sind keine umfassende gesellschafts- oder steuerrechtliche Freigabe.
+
 ### Explizit unbegrenzte API-Tokens
 
 `POST /v1/tokens` bleibt ausschließlich über eine berechtigte Web-Session zulässig. `expiresInDays` fehlt: 30 Tage; Ganzzahl 1 bis 90: befristeter Token; explizit JSON `null`: kein automatischer Ablauf. Andere Werte sind ungültig. Antwort, Metadaten und Audit verwenden für unbegrenzte Tokens `expiresAt: null`, die Datenbank `expires_at IS NULL`. Eine additive Migration erlaubt diese bewusste Neuanlage, ohne vorhandene Tokens zu verlängern oder widerrufene Tokens zu reaktivieren.

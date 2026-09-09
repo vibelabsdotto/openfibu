@@ -58,6 +58,10 @@ export class CompanyDetailsDto {
 
   @IsOptional()
   @IsString()
+  registered_office?: string;
+
+  @IsOptional()
+  @IsString()
   logo_path?: string;
 
   @IsOptional()

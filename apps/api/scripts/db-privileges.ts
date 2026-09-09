@@ -39,6 +39,7 @@ export const runtimeTables: Readonly<Record<string, readonly string[]>> = {
   invoice_items: mutable,
   invoice_payments: append,
   invoices: mutable,
+  invoice_templates: lockableAppend,
   person_details: mutable,
   person_roles: mutable,
   reminders: mutable,

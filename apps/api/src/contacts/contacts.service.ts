@@ -353,15 +353,16 @@ export class ContactsService {
   ): Promise<void> {
     if (entityType === 'company' && company) {
       await exec.execute(
-        sql`insert into company_details (contact_id, tenant_id, legal_name, tax_id, tax_number, commercial_register, managing_director, logo_path, iban, bic)
+        sql`insert into company_details (contact_id, tenant_id, legal_name, tax_id, tax_number, commercial_register, managing_director, registered_office, logo_path, iban, bic)
           values (${contactId}, ${tenantId()}, ${company.legal_name ?? ''}, ${company.tax_id ?? ''},
             ${company.tax_number ?? ''}, ${company.commercial_register ?? ''},
-            ${company.managing_director ?? ''}, ${company.logo_path ?? ''},
+            ${company.managing_director ?? ''}, ${company.registered_office ?? ''}, ${company.logo_path ?? ''},
             ${company.iban ?? ''}, ${company.bic ?? ''})
           on conflict (contact_id) do update set legal_name = excluded.legal_name,
             tax_id = excluded.tax_id, tax_number = excluded.tax_number,
             commercial_register = excluded.commercial_register,
-            managing_director = excluded.managing_director, logo_path = excluded.logo_path,
+            managing_director = excluded.managing_director, registered_office = excluded.registered_office,
+            logo_path = excluded.logo_path,
             iban = excluded.iban, bic = excluded.bic`,
       );
     }

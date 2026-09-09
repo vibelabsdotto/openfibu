@@ -153,8 +153,8 @@ export const COMMAND_FLAGS = {
   "skr rm": [...GLOBAL_FLAGS, "id"],
   contacts: [...GLOBAL_FLAGS, "type", "search", "limit", "page"],
   "contact show": [...GLOBAL_FLAGS, "id"],
-  "contact add": [...GLOBAL_FLAGS, "entity-type", "display-name", "abbreviation", "email", "phone", "website", "notes", "type", "street", "zip", "city", "country", "address-kind", "legal-name", "tax-id", "tax-number", "commercial-register", "managing-director", "iban", "bic", "first-name", "last-name", "birth-date", "position"],
-  "contact update": [...GLOBAL_FLAGS, "id", "entity-type", "display-name", "abbreviation", "email", "phone", "website", "notes", "type", "street", "zip", "city", "country", "address-kind", "legal-name", "tax-id", "tax-number", "commercial-register", "managing-director", "iban", "bic", "first-name", "last-name", "birth-date", "position"],
+  "contact add": [...GLOBAL_FLAGS, "entity-type", "display-name", "abbreviation", "email", "phone", "website", "notes", "type", "street", "zip", "city", "country", "address-kind", "legal-name", "tax-id", "tax-number", "commercial-register", "managing-director", "registered-office", "iban", "bic", "first-name", "last-name", "birth-date", "position"],
+  "contact update": [...GLOBAL_FLAGS, "id", "entity-type", "display-name", "abbreviation", "email", "phone", "website", "notes", "type", "street", "zip", "city", "country", "address-kind", "legal-name", "tax-id", "tax-number", "commercial-register", "managing-director", "registered-office", "iban", "bic", "first-name", "last-name", "birth-date", "position"],
   "contact rm": [...GLOBAL_FLAGS, "id"],
   categories: GLOBAL_FLAGS,
   "category list": GLOBAL_FLAGS,
@@ -841,6 +841,9 @@ export async function cmdContacts(args, ctx) {
   console.log(`\n${rows.length}/${total} Kontakt(e) auf ${url}`);
 }
 
+export const CONTACT_DETAILS_HELP = `--registered-office überträgt den bestätigten Satzungssitz unverändert in company_details.registered_office, nicht aus der Postanschrift abgeleitet. --managing-director enthält alle Geschäftsführer, --commercial-register das Registergericht und die tatsächlich erteilte Nummer. Mehrzeilige Werte und Leerzeichen bleiben unverändert; leere Angaben bleiben leer. Firmierung einschließlich i.G. unverändert eingeben, keine Registerdaten erfinden.
+Achtung bei contact update: Mit einem Firmenfeld wird company_details vollständig ersetzt; mit einem Personenfeld wird person_details vollständig ersetzt. Ausgelassene Felder innerhalb des gesendeten Details-Objekts werden gelöscht bzw. auf Standardwerte zurückgesetzt. Alle zu erhaltenden Steuer-, Bank-, Logo- und übrigen Detailwerte ausdrücklich mitsenden. Ohne Details-Flags bleibt das jeweilige Objekt unverändert. Die CLI führt kein automatisches GET/Merge aus. Vorher contact show --json prüfen und nachher erneut rücklesen; parallele Änderungen vermeiden.`;
+
 export const CONTACT_HELP = `vibe-accounting contact — show | add | update | rm
 
 Usage:
@@ -850,13 +853,14 @@ Usage:
                               [--type customer|supplier|...]...
                               [--street <v>] [--zip <v>] [--city <v>] [--country DE] [--address-kind billing|shipping|other]
                               Firmen: [--legal-name <v>] [--tax-id <v>] [--tax-number <v>]
-                                      [--commercial-register <v>] [--managing-director <v>] [--iban <v>] [--bic <v>]
+                                      [--commercial-register <v>] [--managing-director <v>] [--registered-office <v>] [--iban <v>] [--bic <v>]
                               Personen: [--first-name <v>] [--last-name <v>] [--birth-date <iso>] [--position <v>]
   vibe-accounting contact update --id <id> [dieselben Flags wie add]
   vibe-accounting contact rm --id <id>
 
 Stammdaten werden verschachtelt gesendet: --legal-name/--tax-id/--tax-number/... →
 company_details{...}, --first-name/--last-name/... → person_details{...} (API-Vertrag §2).
+${CONTACT_DETAILS_HELP}
 Adressen (--street/...) ersetzen bei add UND update die Adressliste.
 --addresses/--types/--roles akzeptieren vollständige JSON-Arrays, [] leert die Liste.
 --role ist wiederholbar. Nicht mit der jeweiligen JSON-Array-Option kombinieren.`;
@@ -881,6 +885,7 @@ function buildContactBody(args) {
     ["tax-number", "tax_number"],
     ["commercial-register", "commercial_register"],
     ["managing-director", "managing_director"],
+    ["registered-office", "registered_office"],
     ["logo-path", "logo_path"],
     ["iban", "iban"],
     ["bic", "bic"]

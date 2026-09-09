@@ -6,6 +6,7 @@ import { ApiError, UsageError, assertInstance, health, request, validateInstance
 import { changeContext, getContext, listContexts, resolveSelection, tokenProvenance, deleteApiKey, getApiKey, getInstanceEntry, instanceKey, listInstances, loadConfig, redact, saveApiKey, saveConfig } from './config.mjs';
 import { aliasesFor, buildCatalog, completionScript, GLOBAL_FLAGS, leafHelp, llmsDocs, LOCAL_FLAGS, VERSION } from './catalog.mjs';
 import { readLoginToken } from './token-input.mjs';
+import { INVOICE_TEMPLATE_HELP } from './invoice-template-commands.mjs';
 
 export const HANDLERS = {
   bookings: C.cmdBookings,
@@ -57,6 +58,7 @@ const LOCAL_COMMANDS = Object.keys(LOCAL_FLAGS);
 const HELP = { booking: C.BOOKING_HELP, document: C.DOCUMENT_HELP, account: C.ACCOUNT_HELP, contact: C.CONTACT_HELP, category: C.CATEGORY_HELP, article: C.ARTICLE_HELP, invoice: C.INVOICE_HELP, quote: C.QUOTE_HELP, reminder: C.REMINDERS_HELP, asset: C.ASSET_HELP, worktime: C.WORKTIME_HELP, trips: C.TRIPS_HELP, trip: C.TRIP_HELP, import: C.IMPORT_HELP, export: C.EXPORT_HELP, tokens: C.TOKENS_HELP, 'number-ranges': C.NUMBER_RANGES_HELP, setup: C.SETUP_HELP };
 HELP['invoice tax-supplement'] = `${INVOICE_PDF_HELP}\n\n${TAX_SUPPLEMENT_HELP}`;
 HELP.closing = CLOSING_HELP;
+HELP['invoice-template'] = INVOICE_TEMPLATE_HELP;
 HELP.closings = CLOSING_HELP;
 HELP.closecalc = CLOSING_HELP;
 const GLOBAL = GLOBAL_FLAGS;
