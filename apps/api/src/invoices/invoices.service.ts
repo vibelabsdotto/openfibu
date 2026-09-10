@@ -9,7 +9,8 @@ import { sql } from 'drizzle-orm';
 import { createHash, randomUUID } from 'node:crypto';
 import { readDocumentOriginal } from '../documents/document-storage';
 import { emailConfig, sendEmail, EmailResult } from '../common/unosend';
-import PDFDocument from 'pdfkit';
+import { renderInvoicePdf } from './invoice-pdf';
+import { loadInvoiceLogo } from './invoice-logo';
 import { DatabaseService } from '../database/database.service';
 import { writeAudit, type DbExecutor } from '../common/audit';
 import { assertPeriodOpen } from '../common/periods';
@@ -191,6 +192,7 @@ interface ContactSnapshotRow {
   commercial_register: string | null;
   managing_director: string | null;
   registered_office: string | null;
+  logo_path: string | null;
   iban: string | null;
   bic: string | null;
   first_name: string | null;
@@ -565,7 +567,7 @@ export class InvoicesService {
     const cRes = await exec.execute(
       sql`select c.*, a.street, a.zip, a.city, a.country,
           co.legal_name, co.tax_id, co.tax_number, co.commercial_register,
-          co.managing_director, co.registered_office,
+          co.managing_director, co.registered_office, co.logo_path,
           co.iban, co.bic,
           p.first_name, p.last_name
         from contacts c
@@ -599,6 +601,7 @@ export class InvoicesService {
       commercial_register: String(row['commercial_register'] ?? ''),
       managing_director: String(row['managing_director'] ?? ''),
       registered_office: String(row['registered_office'] ?? ''),
+      logo_path: String(row['logo_path'] ?? ''),
       iban: String(row['iban'] ?? ''),
       bic: String(row['bic'] ?? ''),
     };
@@ -2282,310 +2285,12 @@ export async function buildPdfBuffer(invoice: InvoiceShape): Promise<Buffer> {
   return pdfkitBuffer(invoice);
 }
 
-/** Localize already exact decimal strings, never round via floating point. */
-function pdfDecimal(plain: string, minimumDecimals = 0): string {
-  const [integer, fraction = ''] = plain.split('.');
-  const decimals = fraction.replace(/0+$/, '').padEnd(minimumDecimals, '0');
-  return (
-    integer.replace(/\B(?=(\d{3})+(?!\d))/g, '.') +
-    (decimals ? `,${decimals}` : '')
+async function pdfkitBuffer(invoice: InvoiceShape): Promise<Buffer> {
+  return renderInvoicePdf(
+    invoice,
+    rateGroups(invoice.items),
+    await loadInvoiceLogo(invoice.seller_snapshot),
   );
-}
-
-function pdfDate(value: string): string {
-  return value.replace(/^(\d{4})-(\d{2})-(\d{2})$/, '$3.$2.$1');
-}
-
-function pdfTitle(invoice: InvoiceShape): string {
-  const kind = invoice.correction_of
-    ? 'Stornorechnung'
-    : invoice.document_type === 'quote'
-      ? 'Angebot'
-      : 'Rechnung';
-  if (invoice.status === 'draft')
-    return kind === 'Angebot' ? 'Angebotsentwurf' : `${kind}sentwurf`;
-  return `${kind} ${invoice.number}`;
-}
-
-/** Wrap each cell before drawing so no cell can advance the page alone. */
-function pdfCellLines(
-  doc: PDFKit.PDFDocument,
-  text: string,
-  width: number,
-): string[] {
-  return text.split(/\r?\n/).flatMap((paragraph) => {
-    const lines: string[] = [];
-    let line = '';
-    for (const word of paragraph.trim().split(/\s+/).filter(Boolean)) {
-      const next = line ? `${line} ${word}` : word;
-      if (doc.widthOfString(next) <= width) {
-        line = next;
-        continue;
-      }
-      if (line) {
-        lines.push(line);
-        line = '';
-      }
-      for (const character of word) {
-        if (line && doc.widthOfString(line + character) > width) {
-          lines.push(line);
-          line = '';
-        }
-        line += character;
-      }
-    }
-    lines.push(line);
-    return lines;
-  });
-}
-
-function pdfkitBuffer(invoice: InvoiceShape): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    const doc = new PDFDocument({
-      size: 'A4',
-      margin: 50,
-      bufferPages: true,
-      info: {
-        Title: pdfTitle(invoice),
-      },
-    });
-    const chunks: Buffer[] = [];
-    doc.on('data', (chunk: Buffer) => chunks.push(chunk));
-    doc.on('end', () => resolve(Buffer.concat(chunks)));
-    doc.on('error', (err: Error) => reject(err));
-
-    const seller = invoice.seller_snapshot;
-    const buyer = invoice.buyer_snapshot;
-    const isQuote = invoice.document_type === 'quote';
-
-    doc.fontSize(10).fillColor('#555');
-    doc.text(snapStr(seller, 'company', 'legal_name', 'name', 'display_name'), {
-      align: 'left',
-    });
-    doc.text(
-      [
-        snapStr(seller, 'street'),
-        `${snapStr(seller, 'zip', 'postal_code')} ${snapStr(seller, 'city')}`.trim(),
-        [snapStr(seller, 'email'), snapStr(seller, 'phone')]
-          .filter(Boolean)
-          .join(' · '),
-      ]
-        .filter(Boolean)
-        .join('\n'),
-    );
-    doc.moveDown(1.5);
-    doc.fontSize(11).fillColor('#000');
-    const recipient = snapStr(
-      buyer,
-      'company',
-      'legal_name',
-      'name',
-      'buyer_name',
-      'display_name',
-    );
-    const addressee = snapStr(buyer, 'name');
-    const identity = (value: string) => value.trim().replace(/\s+/g, ' ');
-    doc.text(recipient);
-    doc.fontSize(10);
-    doc.text(
-      [
-        identity(addressee) !== identity(recipient) ? addressee : '',
-        snapStr(buyer, 'street'),
-        `${snapStr(buyer, 'zip', 'postal_code')} ${snapStr(buyer, 'city')}`.trim(),
-      ]
-        .filter(Boolean)
-        .join('\n'),
-    );
-    doc.moveDown(1.5);
-    doc.fontSize(18).text(pdfTitle(invoice));
-    doc.fontSize(10).fillColor('#333');
-    const dateLine = [
-      invoice.issue_date ? `Datum: ${pdfDate(invoice.issue_date)}` : '',
-      invoice.delivery_date
-        ? `Leistungsdatum: ${pdfDate(invoice.delivery_date)}`
-        : '',
-      invoice.due_date
-        ? `${invoice.status === 'draft' ? 'Geplante Fälligkeit' : 'Fällig'}: ${pdfDate(invoice.due_date)}`
-        : '',
-      isQuote && invoice.valid_until
-        ? `Gültig bis: ${pdfDate(invoice.valid_until)}`
-        : '',
-    ]
-      .filter(Boolean)
-      .join('   ');
-    if (dateLine) doc.text(dateLine);
-    doc.moveDown();
-
-    // Plan all six cells together, including rows taller than a whole page.
-    doc.fontSize(9).fillColor('#000');
-    const rows = invoice.items.map((it) => [
-      String(it.position),
-      it.description,
-      `${pdfDecimal(it.quantity)} ${it.unit}`,
-      pdfDecimal(formatPlain(it.net_price, 4), 2),
-      `${pdfDecimal(String(rateToPct(it.tax_rate)))}%`,
-      pdfDecimal(it.line_net_eur, 2),
-    ]);
-    const numericWidth = (column: number, minimum: number) =>
-      Math.max(
-        minimum,
-        ...rows.map((row) => doc.widthOfString(row[column]) + 8),
-      );
-    const widths = [
-      24,
-      0,
-      64,
-      numericWidth(3, 66),
-      numericWidth(4, 34),
-      numericWidth(5, 64),
-    ];
-    widths[1] = 495 - widths.reduce((sum, width) => sum + width, 0);
-    const colX = widths.map(
-      (_, i) => 50 + widths.slice(0, i).reduce((sum, width) => sum + width, 0),
-    );
-    const lineHeight = 12;
-    const tableBottom = 770;
-    const header = [
-      'Pos',
-      'Beschreibung',
-      'Menge',
-      'Preis €',
-      'USt',
-      'Netto €',
-    ];
-    const drawLine = (text: string, column: number, y: number) => {
-      doc.text(text, colX[column], y, {
-        width: widths[column] - 8,
-        lineBreak: false,
-        align: column >= 3 ? 'right' : 'left',
-      });
-    };
-    const tableHeader = (continuation = '') => {
-      doc.fontSize(9).fillColor('#000');
-      if (continuation) {
-        doc.text(continuation, 50, doc.y, { width: 495 });
-        doc.moveDown(0.4);
-      }
-      const y = doc.y;
-      header.forEach((text, i) => drawLine(text, i, y));
-      doc
-        .moveTo(50, y + 14)
-        .lineTo(545, y + 14)
-        .strokeColor('#bbb')
-        .stroke();
-      doc.x = 50;
-      doc.y = y + 22;
-    };
-    if (doc.y + 46 > tableBottom) doc.addPage();
-    tableHeader();
-    for (const row of rows) {
-      const cells = row.map((text, i) =>
-        pdfCellLines(doc, text, widths[i] - 8),
-      );
-      const lineCount = Math.max(...cells.map((lines) => lines.length));
-      const height = Math.max(24, lineCount * lineHeight + 8);
-      // Keep ordinary rows whole; only oversized rows are split.
-      if (
-        doc.y + Math.min(height, 46) > tableBottom ||
-        (height <= 660 && doc.y + height > tableBottom)
-      ) {
-        doc.addPage();
-        tableHeader('Positionen (Fortsetzung)');
-      }
-      let offset = 0;
-      while (offset < lineCount) {
-        const count = Math.min(
-          lineCount - offset,
-          Math.floor((tableBottom - doc.y - 8) / lineHeight),
-        );
-        const y = doc.y;
-        cells.forEach((lines, column) => {
-          lines
-            .slice(offset, offset + count)
-            .forEach((line, index) =>
-              drawLine(line, column, y + index * lineHeight),
-            );
-        });
-        offset += count;
-        doc.x = 50;
-        doc.y = y + Math.max(24, count * lineHeight + 8);
-        if (offset < lineCount) {
-          doc.addPage();
-          tableHeader(`Position ${row[0]} (Fortsetzung)`);
-        }
-      }
-    }
-    if (doc.y + 110 > 740) doc.addPage();
-    doc.x = 50;
-    doc.moveDown();
-    doc.fontSize(10);
-    doc.text(`Netto: ${pdfDecimal(invoice.net_total_eur, 2)} €`, 50, doc.y, {
-      width: 495,
-      align: 'right',
-    });
-    for (const group of rateGroups(invoice.items)) {
-      doc.text(
-        `Netto ${pdfDecimal(String(group.ratePct))}%: ${pdfDecimal(toEur(group.net), 2)} €; USt ${pdfDecimal(String(group.ratePct))}%: ${pdfDecimal(toEur(group.tax), 2)} €`,
-        50,
-        doc.y,
-        { width: 495, align: 'right' },
-      );
-    }
-    doc.text(`MwSt: ${pdfDecimal(invoice.tax_total_eur, 2)} €`, 50, doc.y, {
-      width: 495,
-      align: 'right',
-    });
-    doc
-      .fontSize(12)
-      .text(`Brutto: ${pdfDecimal(invoice.gross_total_eur, 2)} €`, 50, doc.y, {
-        width: 495,
-        align: 'right',
-      });
-    if (invoice.notes) {
-      doc.moveDown();
-      doc
-        .fontSize(9)
-        .fillColor('#333')
-        .text(invoice.notes, 50, doc.y, { width: 495 });
-    }
-
-    // Seller particulars are flowing text, never clipped into a one-line footer.
-    const particulars = [
-      ['Geschäftsführer', snapStr(seller, 'managing_director')],
-      ['Sitz', snapStr(seller, 'registered_office')],
-      ['Handelsregister', snapStr(seller, 'commercial_register')],
-      ['USt-IdNr.', snapStr(seller, 'tax_id', 'vat_id')],
-      ['Steuernummer', snapStr(seller, 'tax_number')],
-      ['IBAN', snapStr(seller, 'iban', 'bank_iban')],
-      ['BIC', snapStr(seller, 'bic')],
-    ].filter(([, value]) => value);
-    if (particulars.length) {
-      doc.moveDown();
-      doc.fontSize(10).fillColor('#333');
-      for (const [label, value] of particulars) {
-        doc.text(`${label}: ${value}`, 50, doc.y, {
-          width: 495,
-          lineGap: 2,
-          paragraphGap: 4,
-        });
-      }
-    }
-
-    // Only bounded page numbering belongs in the fixed footer.
-    const range = doc.bufferedPageRange();
-    for (let i = 0; i < range.count; i++) {
-      doc.switchToPage(range.start + i);
-      doc.page.margins.bottom = 0;
-      doc.fontSize(8).fillColor('#888');
-      doc.text(`Seite ${i + 1} von ${range.count}`, 50, 800, {
-        width: 495,
-        align: 'right',
-        lineBreak: false,
-      });
-    }
-    doc.flushPages();
-    doc.end();
-  });
 }
 
 /** Käufer-Referenz (BT-10) in den Buyer-Snapshot einbetten. */

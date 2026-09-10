@@ -7,6 +7,11 @@ import { sql, type SQL } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { DatabaseService } from '../database/database.service';
 import { tenantId } from '../common/tenant';
+import {
+  loadInvoiceLogo,
+  storeInvoiceLogo,
+  validateInvoiceLogo,
+} from '../invoices/invoice-logo';
 import type { DbExecutor } from '../common/audit';
 import {
   masterdataWrite,
@@ -174,6 +179,7 @@ export class ContactsService {
   }
 
   async create(dto: CreateContactDto): Promise<ContactShape> {
+    this.assertLogoAssignment(dto.company_details?.logo_path);
     return masterdataWrite(this.databaseService, async (exec) => {
       const entityType = dto.entity_type ?? 'company';
       if (!['company', 'person'].includes(entityType)) {
@@ -202,6 +208,10 @@ export class ContactsService {
   async update(id: string, dto: UpdateContactDto): Promise<ContactShape> {
     return masterdataWrite(this.databaseService, async (exec) => {
       const current = await this.get(id, exec);
+      this.assertLogoAssignment(
+        dto.company_details?.logo_path,
+        current.company_details?.logo_path,
+      );
       const entityType = dto.entity_type ?? current.entity_type;
       if (!['company', 'person'].includes(entityType)) {
         throw new BadRequestException({ error: 'bad_request' });
@@ -234,7 +244,16 @@ export class ContactsService {
         await this.upsertDetails(
           id,
           entityType,
-          dto.company_details,
+          dto.company_details === undefined
+            ? undefined
+            : {
+                ...dto.company_details,
+                logo_path:
+                  dto.company_details.logo_path ??
+                  (typeof current.company_details?.logo_path === 'string'
+                    ? current.company_details.logo_path
+                    : ''),
+              },
           dto.person_details,
           exec,
         );
@@ -253,6 +272,50 @@ export class ContactsService {
       );
       return { ok: true };
     });
+  }
+
+  /** Stored references are assigned only by the checked upload route. Legacy
+   * relative asset names remain inert for compatibility with existing clients. */
+  private assertLogoAssignment(next: string | undefined, current?: unknown) {
+    if (
+      next !== undefined &&
+      next !== current &&
+      /^(?:invoice-logo:|[a-z][a-z0-9+.-]*:|[/\\])/i.test(next)
+    ) {
+      throw new BadRequestException({ error: 'logo_upload_required' });
+    }
+  }
+
+  async uploadLogo(
+    id: string,
+    file?: Express.Multer.File,
+  ): Promise<ContactShape> {
+    const current = await this.get(id);
+    if (current.entity_type !== 'company' || !current.types.includes('own'))
+      throw new BadRequestException({ error: 'logo_own_company_required' });
+    if (!file) throw new BadRequestException({ error: 'logo_file_required' });
+    // Authorize before writing; storage verifies the newly written bytes. No
+    // business-number allocation and no deletion of historical image versions.
+    const ref = await storeInvoiceLogo(file.buffer, file.mimetype);
+    return masterdataWrite(this.databaseService, async (exec) => {
+      const fresh = await this.get(id, exec);
+      if (fresh.entity_type !== 'company' || !fresh.types.includes('own'))
+        throw new BadRequestException({ error: 'logo_own_company_required' });
+      await exec.execute(
+        sql`insert into company_details(contact_id,tenant_id,logo_path) values(${id},${tenantId()},${ref}) on conflict(contact_id) do update set logo_path=excluded.logo_path where company_details.tenant_id=${tenantId()}`,
+      );
+      await exec.execute(
+        sql`update contacts set updated_at=now() where id=${id} and tenant_id=${tenantId()}`,
+      );
+      return this.get(id, exec);
+    });
+  }
+
+  async logo(id: string) {
+    const contact = await this.get(id);
+    const bytes = await loadInvoiceLogo(contact.company_details ?? {});
+    if (!bytes) throw new NotFoundException({ error: 'logo_not_found' });
+    return { bytes, mime: validateInvoiceLogo(bytes) };
   }
 
   // -- internals ----------------------------------------------------------

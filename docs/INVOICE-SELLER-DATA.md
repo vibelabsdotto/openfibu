@@ -32,6 +32,24 @@ Die PDF-Vorschau muss klar als Entwurf gekennzeichnet sein, ohne technische UUID
 
 Rechnungsentwürfe heißen in PDF und PDF-Metadaten `Rechnungsentwurf`, Angebote entsprechend `Angebotsentwurf`. Finale Dokumente behalten ihre tatsächliche Nummer. Sichtbare Daten verwenden `TT.MM.JJJJ`, Mengen behalten nur notwendige Nachkommastellen, Einzelpreise zwei bis vier Stellen und Geldsummen zwei Stellen. Die deutsche Darstellung entsteht aus exakten Dezimalstrings, nicht durch erneute Float-Rundung. Bei seitenübergreifenden Positionen erscheinen wiederholte Tabellenköpfe und Fortsetzungskennzeichnungen; die numerischen Zellen beginnen neben der ersten Beschreibungszeile. Dedupliziert werden ausschließlich gleiche Empfänger-Identitätszeilen, keine Anschriftenzeilen oder abweichenden Ansprechpartner.
 
+## Briefbogen und Logo
+
+Neue PDF-Vorschauen und neu archivierte Originale verwenden einen A4-Briefbogen. Ein kleines Logo steht oben rechts, darunter die Unternehmensanschrift rechtsbündig an der rechten Logokante. Der Empfängerblock links ist als `Rechnungsempfänger` beziehungsweise `Angebotsempfänger` bezeichnet. Vorhandene Datumsangaben stehen rechts unter den Unternehmensdaten. Ein fehlendes Datum wird nicht erfunden. Eine reine Layoutänderung vergibt keine Rechnungsnummer und ändert keine Buchung.
+
+Der Summenblock enthält den Nettobetrag, genau eine Umsatzsteuerzeile je Steuersatz und den Rechnungsbetrag. Nur bei mehreren Steuersätzen nennt jede Steuerzeile zusätzlich ihre Bemessungsgrundlage. Eine zusätzliche, bereits enthaltene Gesamt-Umsatzsteuerzeile entfällt. Angebote und Stornorechnungen behalten eigene Bezeichnungen. Die bestehende Berechnung und Rundung bleiben unverändert.
+
+Unternehmens-, Kontakt-/Register- und Bankangaben stehen in drei Spalten am unteren Seitenrand, auf jeder Seite wiederholt. Der Renderer misst die Fußzeile vor dem Hauptinhalt und reserviert deren Platz auch für Notizen, Summen und Seitenumbrüche. Lange reguläre Angaben vergrößern die Fußzeile. Außergewöhnlich lange Spalten werden vollständig in einem bezeichneten Anhang ausgegeben; die Fußzeile verweist auf dessen Seite. Es werden keine Pflichtangaben abgeschnitten.
+
+Ein Firmenlogo wird über den Firmenkontakt hochgeladen, nicht über eine frei abrufbare URL oder einen lokalen Dateipfad. Unterstützt sind PNG und JPEG. Der bestehende lokale/R2-Speicher bleibt privat und mandantengebunden. Der Verkäufer-Snapshot übernimmt die Logo-Referenz als `logo_path`; der Renderer erhält geprüfte Bildbytes. Ersetzte Logos ändern keine vorhandenen Snapshots oder eingebetteten PDF-Originale. Legacy-Pfadwerte werden nicht als frei lesbare Dateireferenzen interpretiert.
+
+### Upload und Betrieb
+
+`POST /v1/contacts/:id/logo` nimmt ein Multipart-Feld `file` entgegen; `GET` derselben Route liefert die private Vorschau nur authentifiziert. Uploads sind nur für eigene Firmenkontakte erlaubt. API-Tokens benötigen dafür den Scope `write`. Die Limits betragen 2 MiB, höchstens 2048 Pixel je Seite und 4.000.000 Pixel insgesamt. Leere, beschädigte oder nicht unterstützte Bilder werden abgewiesen. Upload und Austausch verbrauchen keine Rechnungs-/Belegnummer; ältere Bilddateien bleiben für bestehende Snapshots erhalten.
+
+Ein vorhandener Entwurf übernimmt das neue Logo mit dem nächsten expliziten Speichern seiner Absenderdaten. Ein bloßes Lesen aktualisiert keine Snapshots. Ein gesetztes, aber fehlendes, manipuliertes oder mandantenfremdes Upload-Logo bricht die PDF-Erzeugung ab; es wird kein scheinbar erfolgreiches Original ohne das gewählte Logo erzeugt.
+
+Die Logo-Dateien liegen im konfigurierten R2-Bucket unter `<tenant>/<uuid>` beziehungsweise lokal unter `UPLOAD_DIR/<uuid>`. Die signierte Referenz bindet die Datei an ihren Mandanten. Ihre Referenzen sind mit `BETTER_AUTH_SECRET` signiert. Bucket/Upload-Verzeichnis und dieser Schlüssel müssen gesichert und beim Restore beibehalten werden; ein Schlüsselwechsel benötigt eine geplante Referenzmigration. Der bisherige dokumentbasierte Datei-Backup-Export enthält diese zusätzlich gespeicherten Logo-Objekte noch nicht. Bestehende PDF-Originale enthalten ihr Logo bereits als Bild und benötigen den Logo-Speicher beim Download nicht. Eine Live-R2-Abnahme sowie eine Erweiterung des dateibasierten Backup-/Restore-Pfads sind getrennte Release-Prüfungen; die hier ausgeführte Upload-End-to-End-Prüfung verwendet isolierten lokalen Speicher und PostgreSQL.
+
 ## Quellen und Prüfgrenze
 
 Recherche vom 09.09.2026. Vollständiges Rechercheprotokoll und wörtliche Belege liegen im lokalen Bericht `.hermes/reports/report-invoice-seller-legal-2026-09-09.md`, mit Ledger unter `.hermes/reports/evidence-invoice-seller-legal-2026-09-09/`. Tatsächliche Gesellschaftsunterlagen und Registerdaten wurden nicht geprüft. Keine Produktionsmigration, kein Deployment und keine Änderung bestehender Originale durch diesen Implementierungsauftrag.

@@ -8,7 +8,15 @@ import {
   Post,
   Put,
   Query,
+  Res,
+  UploadedFile,
+  UseInterceptors,
+  ParseUUIDPipe,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { memoryStorage } from 'multer';
+import type { Response } from 'express';
+import { INVOICE_LOGO_MAX_BYTES } from '../invoices/invoice-logo';
 import { ContactsService } from './contacts.service';
 import { CreateContactDto, UpdateContactDto } from './dto';
 
@@ -24,6 +32,33 @@ export class ContactsController {
   @Post()
   create(@Body() dto: CreateContactDto) {
     return this.contacts.create(dto);
+  }
+
+  @Post(':id/logo')
+  @HttpCode(201)
+  @UseInterceptors(
+    FileInterceptor('file', {
+      storage: memoryStorage(),
+      limits: { fileSize: INVOICE_LOGO_MAX_BYTES, files: 1 },
+    }),
+  )
+  uploadLogo(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @UploadedFile() file?: Express.Multer.File,
+  ) {
+    return this.contacts.uploadLogo(id, file);
+  }
+
+  @Get(':id/logo')
+  async logo(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Res() res: Response,
+  ) {
+    const { bytes, mime } = await this.contacts.logo(id);
+    res.setHeader('Content-Type', mime);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.send(bytes);
   }
 
   @Get(':id/history')
