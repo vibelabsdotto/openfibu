@@ -1,44 +1,47 @@
 import { Type } from 'class-transformer';
-import {
-  ArrayMaxSize,
-  IsArray,
-  IsInt,
-  IsObject,
-  IsOptional,
-  IsString,
-  IsUUID,
-  Matches,
-  MaxLength,
-  Min,
-  ValidateNested,
-} from 'class-validator';
+import { Allow, ValidateIf, ValidateNested } from 'class-validator';
 import { InvoiceItemDto } from './dto';
-
+import type {
+  PaymentTerms,
+  TemplatePeriod,
+} from './required-fields/payment-terms';
+export class TemplateItemDto extends InvoiceItemDto {
+  @Allow() service_period?: TemplatePeriod;
+}
 export class TemplateFieldsDto {
-  @IsOptional() @IsString() @MaxLength(200) name?: string;
-  @IsOptional() @IsUUID() contact_id?: string | null;
-  @IsOptional() @IsObject() buyer_snapshot?: Record<string, string>;
-  @IsOptional() @IsString() @MaxLength(10000) notes?: string;
-  @IsOptional()
-  @IsArray()
-  @ArrayMaxSize(200)
+  @Allow() name?: string;
+  @Allow() contact_id?: string | null;
+  @Allow() buyer_snapshot?: Record<string, string>;
+  @Allow() notes?: string;
+  @Allow() payment_terms?: PaymentTerms;
+  @Allow()
+  @ValidateIf(
+    (_o, value) =>
+      Array.isArray(value) &&
+      value.every((v) => v && typeof v === 'object' && !Array.isArray(v)),
+  )
   @ValidateNested({ each: true })
-  @Type(() => InvoiceItemDto)
-  items?: InvoiceItemDto[];
+  @Type(() => TemplateItemDto)
+  items?: TemplateItemDto[];
 }
 export class CreateInvoiceTemplateDto extends TemplateFieldsDto {
-  @IsUUID() idempotency_key!: string;
-  @IsString() @MaxLength(200) declare name: string;
+  @Allow() idempotency_key!: string;
+  @Allow() declare name: string;
 }
 export class UpdateInvoiceTemplateDto extends TemplateFieldsDto {
-  @IsInt() @Min(1) expected_version!: number;
+  @Allow() expected_version!: number;
 }
 export class CreateTemplateDraftDto {
-  @IsUUID() idempotency_key!: string;
-  @IsInt() @Min(1) expected_version!: number;
-  @IsString() @Matches(/^\d{4}-(0[1-9]|1[0-2])$/) month!: string;
-  @IsUUID() seller_contact_id!: string;
-  @IsString() @Matches(/^\d{4}-\d{2}-\d{2}$/) issue_date!: string;
-  @IsString() @Matches(/^\d{4}-\d{2}-\d{2}$/) delivery_date!: string;
-  @IsString() @Matches(/^\d{4}-\d{2}-\d{2}$/) due_date!: string;
+  @Allow() idempotency_key!: string;
+  @Allow() expected_version!: number;
+  @Allow() month!: string;
+  @Allow() seller_contact_id!: string;
+  @Allow() issue_date!: string;
+  @Allow() delivery_date?: string;
+  @Allow() due_date?: string;
+  @Allow() payment_terms?: PaymentTerms;
+  @Allow() service_periods?: {
+    service_period_start: string;
+    service_period_end: string;
+  }[];
 }

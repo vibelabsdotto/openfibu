@@ -2,6 +2,12 @@ import { Injectable } from '@nestjs/common';
 import { toEur } from '../money';
 import { DatabaseService } from '../database/database.service';
 import { BilanzService } from '../bilanz/bilanz.service';
+import { currentTenant, tenantId } from '../common/tenant';
+import {
+  readMonthlyTaxReport,
+  type MonthlyReport,
+  type MonthlyReportIssue,
+} from '../invoices/monthly-services/reporting';
 
 export const MONTH_LABELS_DE = [
   'Jan',
@@ -68,6 +74,8 @@ export class DashboardService {
     skipped_foreign: number;
     monthly: DashboardMonth[];
     totals: DashboardTotals;
+    monthly_services: MonthlyReport;
+    blocking_issues: MonthlyReportIssue[];
   }> {
     const { movements, skipped_foreign } = await new BilanzService(
       this.database,
@@ -111,11 +119,22 @@ export class DashboardService {
       });
     }
     const balance = num(tIncome + tPrivate + tExpense);
+    // Supplemental cash and completion status never change journal P&L. The
+    // monthly ledger is tenant-wide, even for an account-filtered P&L view.
+    const monthlyServices = await readMonthlyTaxReport(
+      this.database.db,
+      { tenant_id: tenantId(), actor: currentTenant().email },
+      `${year}-01-01`,
+      `${year}-12-31`,
+      'soll',
+    );
     return {
       year,
       report_scope: 'journal-pnl-eur',
       annual_accounts: false,
       skipped_foreign,
+      monthly_services: monthlyServices,
+      blocking_issues: monthlyServices.blocking_issues,
       monthly,
       totals: {
         income: tIncome,

@@ -4,7 +4,11 @@ import { Injectable } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { toEur } from '../money';
 import { DatabaseService } from '../database/database.service';
-import { tenantId } from '../common/tenant';
+import { currentTenant, tenantId } from '../common/tenant';
+import {
+  readMonthlyTaxReport,
+  type MonthlyReport,
+} from '../invoices/monthly-services/reporting';
 import { classifyAccount, isLiquidAccount } from '../common/account-class';
 import { attachInvoiceAdjustmentSources } from '../ustva/invoice-adjustment-source';
 import type { UstvaInput } from '../common/tax';
@@ -83,6 +87,7 @@ export class EuerService {
     ausgaben: EuerLine[];
     sonstige: EuerLine[];
     totals: EuerTotals;
+    monthly_services: MonthlyReport;
   }> {
     const tenant = tenantId();
     const entriesRes = await this.database.db.execute(sql`
@@ -150,6 +155,8 @@ export class EuerService {
     const isCash = (c: CoaRow | undefined) =>
       !!c && (liquid.has(c.number) || isLiquidAccount(c.number));
     for (const e of entries) {
+      // Every monthly cash leg is classified once from its verified event below.
+      if (e.posting_kind?.startsWith('monthly-service-')) continue;
       if ((e.currency ?? 'EUR') !== 'EUR') {
         skipped++;
         blocking.push({
@@ -244,6 +251,35 @@ export class EuerService {
         continue;
       add(purpose.number, purpose.name, isCash(debit) ? amount : -amount);
     }
+    const monthly = await readMonthlyTaxReport(
+      this.database.db,
+      { tenant_id: tenant, actor: currentTenant().email },
+      `${year}-01-01`,
+      `${year}-12-31`,
+      'soll',
+    );
+    blocking.push(
+      ...monthly.blocking_issues.map((issue) => ({
+        ...issue,
+        id: issue.item_id ?? issue.invoice_id,
+      })),
+    );
+    for (const allocation of monthly.cash_allocations) {
+      const revenue = accounts.get(allocation.revenue_coa_id);
+      if (!revenue || classifyAccount(revenue.number).kind !== 'ertrag') {
+        blocking.push({
+          id: allocation.event_id,
+          reason: 'monthly_cash_revenue_account_missing',
+        });
+        continue;
+      }
+      add(revenue.number, revenue.name, allocation.net);
+      add(
+        'vat-received',
+        'Vereinnahmte Umsatzsteuer aus Rechnungszahlungen',
+        allocation.tax,
+      );
+    }
     const einnahmen: EuerLine[] = [],
       ausgaben: EuerLine[] = [],
       sonstige: EuerLine[] = [];
@@ -267,6 +303,7 @@ export class EuerService {
       report_scope: 'cash-with-evidenced-disposal-deductions',
       status: 'preview',
       skipped_foreign: skipped,
+      monthly_services: monthly,
       blocking_issues: blocking,
       einnahmen,
       ausgaben,

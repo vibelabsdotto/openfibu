@@ -1,0 +1,390 @@
+import { sql } from 'drizzle-orm';
+import { createHash, randomUUID } from 'node:crypto';
+import type { DbExecutor } from '../../common/audit';
+import {
+  createContract,
+  day,
+  MonthlyServiceError,
+  transition,
+  type AccountRole,
+  type ContractInput,
+  type MonthlyCommand,
+  type MonthlyState,
+  type ServiceItemInput,
+  type Transition,
+} from './domain';
+
+export interface MonthlyContext {
+  tenant_id: string;
+  actor: string;
+}
+export interface EvidenceInput {
+  document_id: string;
+  content_base64: string;
+  reason: string;
+}
+export interface RegisterInput {
+  invoice_id: string;
+  idempotency_key: string;
+  domestic_monthly_service_confirmed: boolean;
+  separately_agreed_periods_confirmed: boolean;
+  evidence: EvidenceInput;
+}
+export interface AppendInput {
+  invoice_id: string;
+  idempotency_key: string;
+  command: Record<string, unknown>;
+  evidence: EvidenceInput;
+  source_bank_id?: string;
+}
+interface ContractRow {
+  id: string;
+  invoice_id: string;
+  request_hash: string;
+  initial_state: MonthlyState;
+  account_ids: Record<Exclude<AccountRole, 'bank'>, string>;
+}
+export interface MonthlyEvent extends Transition {
+  id: string;
+  invoice_id: string;
+  version: number;
+  request_hash: string;
+  command: MonthlyCommand;
+  source_bank_id: string | null;
+  invoice_payment_id: string | null;
+}
+const hash = (text: string) => createHash('sha256').update(text).digest('hex');
+function canonical(value: unknown): string {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
+  return `{${Object.entries(value)
+    .filter(([, v]) => v !== undefined)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([k, v]) => `${JSON.stringify(k)}:${canonical(v)}`)
+    .join(',')}}`;
+}
+function fail(code: string): never {
+  throw new MonthlyServiceError(code);
+}
+function uuid(value: string) {
+  if (
+    typeof value !== 'string' ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+      value,
+    )
+  )
+    fail('invalid_uuid');
+}
+async function lock(exec: DbExecutor, ctx: MonthlyContext) {
+  uuid(ctx.tenant_id);
+  const transactionProbe = randomUUID();
+  await exec.execute(
+    sql`select set_config('vibe.monthly_transaction',${transactionProbe},true),journal_lock_tenant(${ctx.tenant_id}::uuid)`,
+  );
+  const probe = await exec.execute(
+    sql`select current_setting('vibe.monthly_transaction',true) token`,
+  );
+  if ((probe.rows[0] as { token: string }).token !== transactionProbe)
+    fail('monthly_transaction_required');
+  const owner = await exec.execute(
+    sql`select booking_evidence_owner(${ctx.tenant_id}::uuid, ${ctx.actor}) allowed`,
+  );
+  if (!(owner.rows[0] as { allowed: boolean }).allowed)
+    fail('monthly_owner_required');
+  await exec.execute(sql`select set_config('vibe.actor',${ctx.actor},true)`);
+}
+async function verifyEvidence(
+  exec: DbExecutor,
+  ctx: MonthlyContext,
+  evidence: EvidenceInput,
+) {
+  uuid(evidence.document_id);
+  if (
+    typeof evidence.reason !== 'string' ||
+    evidence.reason.trim().length < 10 ||
+    evidence.reason.length > 4000
+  )
+    fail('evidence_reason_required');
+  if (
+    typeof evidence.content_base64 !== 'string' ||
+    !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(
+      evidence.content_base64,
+    )
+  )
+    fail('evidence_invalid');
+  const bytes = Buffer.from(evidence.content_base64, 'base64');
+  if (!bytes.length || bytes.length > 26214400) fail('evidence_invalid');
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  const r =
+    await exec.execute(sql`select id from documents where tenant_id=${ctx.tenant_id} and id=${evidence.document_id}
+    and not quarantined and path<>'' and extracted_json->'scan'->>'status'='clean' and bytes=${bytes.length} and content_sha256=${sha256} for share`);
+  if (!r.rows.length) fail('evidence_invalid');
+  return { sha256, bytes: bytes.length };
+}
+async function period(exec: DbExecutor, ctx: MonthlyContext, date: string) {
+  day(date, 'date');
+  const r =
+    await exec.execute(sql`select ((clock_timestamp() at time zone 'Europe/Berlin')::date)::text today,
+    exists(select 1 from accounting_periods where tenant_id=${ctx.tenant_id} and locked and period=${date.slice(0, 7)}) locked`);
+  const row = r.rows[0] as { today: string; locked: boolean };
+  if (date > row.today) fail('future_event');
+  if (row.locked) fail('period_locked');
+  return row.today;
+}
+async function contractRow(
+  exec: DbExecutor,
+  ctx: MonthlyContext,
+  invoice: string,
+): Promise<ContractRow> {
+  uuid(invoice);
+  const r = await exec.execute(
+    sql`select * from invoice_service_contracts where tenant_id=${ctx.tenant_id} and invoice_id=${invoice}`,
+  );
+  if (!r.rows.length) fail('monthly_contract_not_found');
+  return r.rows[0] as ContractRow;
+}
+/** Caller must pass the SAME READ COMMITTED transaction used to freeze/number/archive the invoice. */
+export async function registerMonthlyContractTx(
+  exec: DbExecutor,
+  ctx: MonthlyContext,
+  input: RegisterInput,
+): Promise<ContractRow> {
+  await lock(exec, ctx);
+  uuid(input.invoice_id);
+  uuid(input.idempotency_key);
+  const requestHash = hash(canonical(input));
+  const replay = await exec.execute(
+    sql`select * from invoice_service_contracts where tenant_id=${ctx.tenant_id} and (idempotency_key=${input.idempotency_key} or invoice_id=${input.invoice_id})`,
+  );
+  if (replay.rows.length) {
+    const row = replay.rows[0] as ContractRow;
+    if (row.request_hash !== requestHash) fail('idempotency_conflict');
+    return row;
+  }
+  const e = await verifyEvidence(exec, ctx, input.evidence);
+  const h = await exec.execute(
+    sql`select * from invoices where tenant_id=${ctx.tenant_id} and id=${input.invoice_id} for update`,
+  );
+  const header = h.rows[0] as
+    | {
+        id: string;
+        status: string;
+        document_type: string;
+        issue_date: string;
+        seller_snapshot: Record<string, unknown>;
+        buyer_snapshot: Record<string, unknown>;
+        net_total: string;
+        tax_total: string;
+        gross_total: string;
+        pdf_sha256: string;
+        pending_tax: unknown;
+      }
+    | undefined;
+  if (
+    !header ||
+    !['final', 'sent'].includes(header.status) ||
+    header.document_type !== 'invoice' ||
+    !header.pdf_sha256
+  )
+    fail('finalized_invoice_required');
+  if (header.pending_tax) fail('monthly_pending_tax_combination_unsupported');
+  if (
+    header.seller_snapshot.country !== 'DE' ||
+    header.buyer_snapshot.country !== 'DE'
+  )
+    fail('domestic_eur_19_soll_only');
+  if (
+    (
+      await exec.execute(
+        sql`select id from bookings where tenant_id=${ctx.tenant_id} and invoice_id=${input.invoice_id} limit 1`,
+      )
+    ).rows.length
+  )
+    fail('existing_invoice_postings_unsupported');
+  await period(exec, ctx, header.issue_date);
+  const rows = await exec.execute(
+    sql`select id,position,description,quantity,net_price,tax_rate,service_period_start::text,service_period_end::text from invoice_items where tenant_id=${ctx.tenant_id} and invoice_id=${input.invoice_id} order by position,id`,
+  );
+  const source: ContractInput = {
+    invoice_id: input.invoice_id,
+    issue_date: header.issue_date,
+    currency: 'EUR',
+    tax_method:
+      typeof header.seller_snapshot.tax_method === 'string'
+        ? header.seller_snapshot.tax_method
+        : '',
+    domestic_monthly_service_confirmed:
+      input.domestic_monthly_service_confirmed,
+    separately_agreed_periods_confirmed:
+      input.separately_agreed_periods_confirmed,
+    items: (rows.rows as (ServiceItemInput & { net_price: string })[]).map(
+      (i) => ({ ...i, net_price: Number(i.net_price) }),
+    ),
+  };
+  const state = createContract(source);
+  const sum = (key: 'net' | 'tax' | 'gross') =>
+    state.items.reduce((n, i) => n + BigInt(i[key]), 0n);
+  if (
+    sum('net') !== BigInt(header.net_total) ||
+    sum('tax') !== BigInt(header.tax_total) ||
+    sum('gross') !== BigInt(header.gross_total)
+  )
+    fail('invoice_totals_mismatch');
+  const accountIds = {} as ContractRow['account_ids'];
+  for (const [role, number] of Object.entries({
+    receivable: '10000',
+    revenue: '4400',
+    advances: '3272',
+    vat: '3806',
+    vat_pending: '1300',
+    refund_liability: '3500',
+  })) {
+    const found = await exec.execute(
+      sql`select id from chart_of_accounts where tenant_id=${ctx.tenant_id} and framework='04' and number=${number}`,
+    );
+    if (found.rows.length !== 1) fail(`monthly_account_required_${number}`);
+    accountIds[role as keyof typeof accountIds] = (
+      found.rows[0] as { id: string }
+    ).id;
+  }
+  const result =
+    await exec.execute(sql`insert into invoice_service_contracts(id,tenant_id,invoice_id,idempotency_key,request_hash,initial_state,account_ids,document_id,document_sha256,content_base64,reason,created_by)
+    values(${randomUUID()},${ctx.tenant_id},${input.invoice_id},${input.idempotency_key},${requestHash},${JSON.stringify(state)}::jsonb,${JSON.stringify(accountIds)}::jsonb,${input.evidence.document_id},${e.sha256},${input.evidence.content_base64},${input.evidence.reason},${ctx.actor}) returning *`);
+  return result.rows[0] as ContractRow;
+}
+
+export async function readMonthlyLedger(
+  exec: DbExecutor,
+  ctx: MonthlyContext,
+  invoice: string,
+) {
+  const contract = await contractRow(exec, ctx, invoice);
+  const r = await exec.execute(
+    sql`select * from invoice_service_events where tenant_id=${ctx.tenant_id} and invoice_id=${invoice} order by version`,
+  );
+  const events = r.rows as MonthlyEvent[];
+  let state = contract.initial_state;
+  for (const event of events) {
+    const recalculated = transition(state, event.command, event.command.date);
+    // PostgreSQL JSONB key order is not an identity. Compare canonical values.
+    if (
+      canonical(recalculated.state) !== canonical(event.state) ||
+      canonical(recalculated.pairs) !== canonical(event.pairs) ||
+      canonical(recalculated.tax_facts) !== canonical(event.tax_facts)
+    )
+      fail('monthly_event_integrity_failure');
+    state = recalculated.state;
+  }
+  return { contract, state, events };
+}
+
+/** Immutable event + invoice payment + real account pairs + original evidence, one caller transaction. */
+export async function appendMonthlyEventTx(
+  exec: DbExecutor,
+  ctx: MonthlyContext,
+  input: AppendInput,
+): Promise<MonthlyEvent> {
+  await lock(exec, ctx);
+  uuid(input.invoice_id);
+  uuid(input.idempotency_key);
+  const requestHash = hash(canonical(input));
+  const prior = await exec.execute(
+    sql`select * from invoice_service_events where tenant_id=${ctx.tenant_id} and idempotency_key=${input.idempotency_key}`,
+  );
+  if (prior.rows.length) {
+    const row = prior.rows[0] as MonthlyEvent;
+    if (row.request_hash !== requestHash) fail('idempotency_conflict');
+    return row;
+  }
+  const ledger = await readMonthlyLedger(exec, ctx, input.invoice_id);
+  const e = await verifyEvidence(exec, ctx, input.evidence);
+  const command = {
+    ...input.command,
+    event_id: randomUUID(),
+  } as MonthlyCommand;
+  if (!['receipt', 'complete', 'cancel', 'refund'].includes(command.type))
+    fail('unsupported_monthly_command');
+  const today = await period(exec, ctx, command.date);
+  const result = transition(ledger.state, command, today);
+  let bankCoa: string | null = null,
+    paymentId: string | null = null;
+  if (command.type === 'receipt' || command.type === 'refund') {
+    if (!input.source_bank_id) fail('source_bank_required');
+    uuid(input.source_bank_id);
+    if (
+      (
+        await exec.execute(
+          sql`select id from invoice_service_events where tenant_id=${ctx.tenant_id} and source_bank_id=${input.source_bank_id}`,
+        )
+      ).rows.length ||
+      (
+        await exec.execute(
+          sql`select id from invoice_payments where tenant_id=${ctx.tenant_id} and booking_id=${input.source_bank_id}`,
+        )
+      ).rows.length
+    )
+      fail('bank_already_allocated');
+    const b =
+      await exec.execute(sql`select b.id,b.amount,b.booking_date::text,b.coa_id from bookings b join chart_of_accounts c on c.tenant_id=b.tenant_id and c.id=b.coa_id
+      where b.tenant_id=${ctx.tenant_id} and b.id=${input.source_bank_id} and b.type='bank' and b.currency='EUR' and b.reversal_of is null and b.status in ('draft','legacy')
+      and exists(select 1 from bank_accounts a where a.tenant_id=b.tenant_id and a.skr_account=c.number)
+      and exists(select 1 from booking_documents d where d.tenant_id=b.tenant_id and d.booking_id=b.id and d.document_id=${input.evidence.document_id}) for update of b`);
+    const bank = b.rows[0] as
+      { amount: string; booking_date: string; coa_id: string } | undefined;
+    const gross =
+      command.type === 'receipt'
+        ? command.allocations.reduce((n, a) => n + BigInt(a.gross), 0n)
+        : -BigInt(command.gross);
+    if (
+      !bank ||
+      bank.booking_date !== command.date ||
+      BigInt(bank.amount) !== gross
+    )
+      fail('bank_evidence_mismatch');
+    if (
+      (
+        await exec.execute(
+          sql`select id from bookings where tenant_id=${ctx.tenant_id} and parent_booking_id=${input.source_bank_id}`,
+        )
+      ).rows.length
+    )
+      fail('bank_already_allocated');
+    bankCoa = bank.coa_id;
+    if (command.type === 'receipt') paymentId = randomUUID();
+  } else if (input.source_bank_id) fail('unexpected_bank_source');
+  const h = await exec.execute(
+    sql`select number,status from invoices where tenant_id=${ctx.tenant_id} and id=${input.invoice_id} for update`,
+  );
+  const header = h.rows[0] as { number: string; status: string };
+  if (header.status === 'cancelled') fail('invoice_cancelled');
+  if (paymentId && command.type === 'receipt') {
+    const amount = command.allocations
+      .reduce((n, a) => n + BigInt(a.gross), 0n)
+      .toString();
+    await exec.execute(
+      sql`insert into invoice_payments(id,tenant_id,invoice_id,booking_id,amount,paid_at) values(${paymentId},${ctx.tenant_id},${input.invoice_id},${input.source_bank_id},${amount},${command.date})`,
+    );
+  }
+  const postings = result.pairs.map((p) => ({
+    ...p,
+    id: randomUUID(),
+    debit_id:
+      p.debit === 'bank' ? bankCoa : ledger.contract.account_ids[p.debit],
+    credit_id:
+      p.credit === 'bank' ? bankCoa : ledger.contract.account_ids[p.credit],
+  }));
+  const rows =
+    await exec.execute(sql`insert into invoice_service_events(id,tenant_id,invoice_id,version,previous_event_id,idempotency_key,request_hash,command,state,pairs,tax_facts,postings,source_bank_id,invoice_payment_id,document_id,document_sha256,content_base64,reason,created_by)
+    values(${command.event_id},${ctx.tenant_id},${input.invoice_id},${ledger.events.length + 1},${ledger.events.at(-1)?.id ?? null},${input.idempotency_key},${requestHash},${JSON.stringify(command)}::jsonb,${JSON.stringify(result.state)}::jsonb,${JSON.stringify(result.pairs)}::jsonb,${JSON.stringify(result.tax_facts)}::jsonb,${JSON.stringify(postings)}::jsonb,${input.source_bank_id ?? null},${paymentId},${input.evidence.document_id},${e.sha256},${input.evidence.content_base64},${input.evidence.reason},${ctx.actor}) returning *`);
+  for (const p of postings) {
+    const isCash = p.debit === 'bank' || p.credit === 'bank';
+    await exec.execute(sql`insert into bookings(id,tenant_id,type,status,booking_date,tax_date,coa_id,counter_coa_id,amount,tax_amount,tax_rate,currency,tax_category,posting_kind,invoice_id,invoice_payment_id,parent_booking_id,document_number,notes,posted_at,monthly_service_event_id)
+      values(${p.id},${ctx.tenant_id},'entry','posted',${p.date},${p.date},${p.debit_id},${p.credit_id},${p.amount},0,0,'EUR','payment',${`monthly-service-${command.type}`},${input.invoice_id},${paymentId},${isCash ? (input.source_bank_id ?? null) : null},${header.number},${input.evidence.reason},clock_timestamp(),${command.event_id})`);
+    await exec.execute(
+      sql`insert into booking_documents(tenant_id,booking_id,document_id) values(${ctx.tenant_id},${p.id},${input.evidence.document_id})`,
+    );
+    await exec.execute(sql`insert into booking_evidence(id,tenant_id,booking_id,kind,document_id,document_sha256,document_bytes,content_base64,booking_snapshot,reason,reviewed_by)
+      values(${randomUUID()},${ctx.tenant_id},${p.id},'original',${input.evidence.document_id},${e.sha256},${e.bytes},${input.evidence.content_base64},'{}'::jsonb,${input.evidence.reason},${ctx.actor})`);
+  }
+  return rows.rows[0] as MonthlyEvent;
+}

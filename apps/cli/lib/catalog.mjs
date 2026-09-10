@@ -3,8 +3,10 @@ import { COMMAND_FLAGS, CONTACT_DETAILS_HELP } from './commands.mjs';
 import { EXTRA_ROUTES, extraFlags } from './extra-commands.mjs';
 import { BOOLEAN_FLAGS } from './args.mjs';
 import { BOOKING_TAX_HELP } from './booking-tax.mjs';
-import { CAPTURE_POLICY_HELP, INVOICE_PDF_HELP, TAX_SUPPLEMENT_HELP } from './financial-commands.mjs';
+import { CAPTURE_POLICY_HELP, INVOICE_PDF_HELP, TAX_SUPPLEMENT_HELP, PENDING_TAX_FLAGS, PENDING_TAX_HELP, INVOICE_TRACKING_HELP } from './financial-commands.mjs';
 import { INVOICE_TEMPLATE_HELP } from './invoice-template-commands.mjs';
+import { INVOICE_REQUIRED_FIELDS_HELP } from './invoice-inputs.mjs';
+import { MONTHLY_SERVICE_HELP, MONTHLY_PAYMENT_FLAGS } from './invoice-monthly-commands.mjs';
 
 export const VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 export const GLOBAL_FLAGS = ['instance', 'context', 'json', 'help', 'h', 'debug', 'timeout-ms', 'version'];
@@ -29,7 +31,7 @@ const REQUIRED = {
   'booking add': ['type', 'date', 'amount'], 'booking link-doc': ['document-id'], 'booking unlink-doc': ['document-id'], 'booking suggest': ['bank-id'],
   'document add': ['file'], 'account add': ['name'], 'skr add': ['framework', 'number', 'name'],
   'contact add': ['entity-type', 'display-name'], 'category add': ['name'], 'article add': ['name', 'net-price'],
-  'invoice add': ['contact-id'], 'quote add': ['contact-id'], 'invoice payment add': ['amount'],
+  'invoice add': ['contact-id', 'issue-date', 'idempotency-key', 'payment-terms'], 'quote add': ['contact-id'],
   'reminder add': ['invoice-id', 'level'], 'asset add': ['name', 'acquired-at', 'cost', 'method', 'movable-asset', 'fixed-asset-coa-id', 'depreciation-coa-id', 'booking-id'],
   'worktime add': ['person-name', 'date', 'kind'], 'trip add': ['driver', 'date', 'start-location', 'destination', 'odometer-start', 'odometer-end'],
   'trips last': ['driver'], 'import wiso': ['file'], 'export datev': ['from', 'to', 'out'], 'export db': ['out'],
@@ -46,7 +48,8 @@ const CHOICES = {
   'contact:type': ['customer', 'supplier', 'own', 'insurance', 'other'],
   'invoice:type': ['invoice', 'quote'], 'invoice:status': ['draft', 'final', 'sent', 'paid', 'partial', 'overdue', 'cancelled'],
   'quote:status': ['draft', 'sent', 'accepted', 'declined', 'expired'],
-  'invoice finalize:invoice-format': ['xrechnung', 'pdf'], 'invoice finalize:business-case': ['domestic-standard'], 'invoice finalize:recipient-consent': ['true'],
+  'invoice finalize:format': ['xrechnung', 'pdf'], 'invoice finalize:invoice-format': ['xrechnung', 'pdf'], 'invoice finalize:business-case': ['domestic-standard'], 'invoice finalize:recipient-consent': ['true'],
+  'invoice finalize:pending-tax': [true], 'invoice finalize:confirm-application': [true], 'invoice finalize:confirm-incomplete': [true], 'invoice finalize:confirm-completed-single-period': [true], 'invoice send:pending-tax': [true], 'invoice send:confirm-send': [true],
   'invoice tax-supplement add:kind': ['tax_number', 'vat_id'], 'invoice tax-supplement add:number-assignment-confirmed': ['true'],
   'invoice update:status': ['draft', 'sent', 'overdue', 'cancelled'],
   'category:kind': ['private', 'business'], 'asset:method': ['linear', 'declining', 'gwg'],
@@ -57,7 +60,34 @@ const CHOICES = {
   'report account-statement:format': ['json', 'csv'], 'ustva:method': ['soll', 'ist'],
 };
 const CONDITIONAL = {
-  'invoice finalize': [{ when: { 'invoice-format': 'pdf' }, required: ['business-case', 'recipient-consent'], values: { 'business-case': 'domestic-standard', 'recipient-consent': 'true' } }, { when: { 'invoice-format': 'xrechnung' }, forbidden: ['business-case', 'recipient-consent'] }, { when: { 'invoice-format': null }, forbidden: ['business-case', 'recipient-consent'] }],
+  'invoice update': [{ when: { status: null }, required: ['expected-version'] }],
+  'invoice payment add': [
+    { when: { allocations: null, evidence: null, 'source-bank-id': null, 'idempotency-key': null }, required: ['amount'] },
+    ...MONTHLY_PAYMENT_FLAGS.map((field) => ({ when: { [field]: 'present' }, required: [...MONTHLY_PAYMENT_FLAGS, 'paid-at'], forbidden: ['booking-id', 'bank-account-id'] })),
+  ],
+  'invoice service-event add': [
+    { when: { 'command.type': 'receipt' }, required: ['source-bank-id'] },
+    { when: { 'command.type': 'refund' }, required: ['source-bank-id'] },
+    { when: { 'command.type': 'complete' }, forbidden: ['source-bank-id'] },
+    { when: { 'command.type': 'cancel' }, forbidden: ['source-bank-id'] },
+  ],
+  'invoice finalize': [
+    { when: { 'monthly-services': 'present' }, exactlyOne: ['format', 'invoice-format'], required: ['business-case', 'recipient-consent'], forbidden: ['pending-tax', ...PENDING_TAX_FLAGS] },
+    { when: {}, mutuallyExclusive: ['format', 'invoice-format'] },
+    ...['format', 'invoice-format'].flatMap((name) => [
+      { when: { [name]: 'pdf' }, required: ['business-case', 'recipient-consent'], values: { 'business-case': 'domestic-standard', 'recipient-consent': 'true' } },
+      { when: { [name]: 'xrechnung' }, forbidden: ['business-case', 'recipient-consent', 'pending-tax', ...PENDING_TAX_FLAGS] },
+    ]),
+    { when: { format: null, 'invoice-format': null }, forbidden: ['business-case', 'recipient-consent', 'pending-tax', ...PENDING_TAX_FLAGS] },
+    { when: { 'pending-tax': true }, required: [...PENDING_TAX_FLAGS, 'business-case', 'recipient-consent'], exactlyOne: ['format', 'invoice-format'], values: { 'confirm-application': true, 'confirm-incomplete': true, 'confirm-completed-single-period': true } },
+    { when: { 'pending-tax': null }, forbidden: PENDING_TAX_FLAGS },
+  ],
+  'invoice send': [
+    { when: { 'pending-tax': true }, required: ['idempotency-key', 'confirm-send'], values: { 'confirm-send': true } },
+    { when: { 'confirm-send': true }, required: ['idempotency-key'] },
+    { when: { 'idempotency-key': null }, forbidden: ['pending-tax', 'confirm-send'] },
+    { when: { 'confirm-send': null }, forbidden: ['pending-tax', 'idempotency-key'] },
+  ],
   'invoice tax-supplement add': [{ when: {}, values: { 'number-assignment-confirmed': 'true' } }],
   'tokens create': [{ when: { 'no-expiry': true }, forbidden: ['expires-in-days'] }],
   'asset add': [{ when: {}, required: ['movable-asset'], values: { 'movable-asset': 'true' } }, { when: { method: 'gwg' }, required: ['independently-usable'], values: { 'independently-usable': 'true' }, forbidden: ['parent-id'] }],
@@ -72,7 +102,10 @@ const CONDITIONAL = {
 const NOTES = {
   'contact add': CONTACT_DETAILS_HELP,
   'contact update': CONTACT_DETAILS_HELP,
-  'invoice add': 'invoice add übernimmt automatisch die aktuellen eigenen Verkäuferstammdaten serverseitig, wenn kein expliziter Verkäufer-Snapshot angegeben ist. Kein manuelles Verkäufer-JSON nötig. Vor Ausstellung Daten prüfen; bestehende Rechnungssnapshots und archivierte Originale bleiben unverändert.',
+  'invoice add': INVOICE_REQUIRED_FIELDS_HELP,
+  'invoice update': INVOICE_REQUIRED_FIELDS_HELP,
+  'invoice service-ledger': MONTHLY_SERVICE_HELP,
+  'invoice service-event add': MONTHLY_SERVICE_HELP,
   'invoice-templates': 'Liest paginierte Rechnungsvorlagen ohne fachlichen Schreibauftrag. --contact-id filtert den Kundenkontakt.',
   'invoice-template show': 'Liest die vollständige Vorlage mit Version, Erstellungsschlüssel, Käufersnapshot und exakten SCALE=4-Positionspreisen.',
   'invoice-template drafts': 'Liest paginierte zugehörige Entwürfe/Rechnungen einschließlich template_month und idempotency_key. Keine automatische Neuanlage.',
@@ -94,14 +127,16 @@ const NOTES = {
   'booking rm': 'Nur löschbare Entwürfe. Festgeschriebene Buchungen mit booking reverse korrigieren.',
   'booking post': 'Festschreibung mit serverseitiger Konten-, Perioden- und Belegprüfung.',
   'booking reverse': 'Erzeugt Gegenbuchung, löscht keine Buchungshistorie.',
-  'invoice finalize': INVOICE_PDF_HELP,
+  'invoice finalize': `${MONTHLY_SERVICE_HELP}\n\n${INVOICE_PDF_HELP}`,
+  'invoices': INVOICE_TRACKING_HELP,
+  'invoice show': `${INVOICE_REQUIRED_FIELDS_HELP}\n\n${INVOICE_TRACKING_HELP}`,
   'invoice tax-supplement list': 'Liest das vollständige Array, leer ohne Ergänzung. Token-Scope read. Keine automatische Anlage oder Mail.',
   'invoice tax-supplement show': 'Liest die vollständige Ergänzung mit Originalreferenz, Hashes, voluntary, delivery_status und send_attempts. Token-Scope read. Provider-Annahme ist kein Zustellnachweis.',
   'invoice tax-supplement add': TAX_SUPPLEMENT_HELP,
   'invoice tax-supplement send': TAX_SUPPLEMENT_HELP,
   'invoice tax-supplement pdf': 'Liest nur das archivierte Ergänzungs-PDF, nicht das Original. Token-Scope read. --supplement-id und --out sind Pflicht. X-Content-SHA256 vor atomarer privater Speicherung prüfen; fehlende/falsche Prüfsumme lässt das bestehende Ziel unverändert. Kein Versand- oder Zustellnachweis.',
-  'invoice send': 'Versendet die Rechnung per E-Mail.',
-  'invoice payment add': 'Erfasst tatsächlichen Zahlungseingang und zugehörige Buchungen, keine simulierte Zahlung.',
+  'invoice send': PENDING_TAX_HELP,
+  'invoice payment add': MONTHLY_SERVICE_HELP,
   'invoice correction add': 'Korrektur und tatsächliche Geldrückzahlung sind getrennte Vorgänge.',
   'invoice refund add': 'Erfasst belegte Geldrückzahlung. Idempotenzschlüssel unverändert wiederverwenden; keine blinden Wiederholungen.',
   'closing add': 'Speichert unveränderbaren Abschlussvorbereitungsstand, keinen abgeschlossenen HGB-Abschluss und keine Behördenannahme.',
@@ -113,15 +148,15 @@ const NOTES = {
   'context use': 'Aktiviert Kontext nur im gewählten Scope und entfernt dort die bisherige instance-Auswahl.',
   'context remove': 'Entfernt nur Kontext und dessen aktive Auswahl im gewählten Scope, niemals Token.',
 };
-const INTEGERS = new Set(['page', 'limit', 'timeout-ms', 'year', 'current', 'level', 'expires-in-days', 'due-within-days', 'break-minutes', 'odometer-start', 'odometer-end', 'general-capture-days', 'draft-post-days']);
+const INTEGERS = new Set(['page', 'limit', 'timeout-ms', 'year', 'current', 'level', 'expires-in-days', 'due-within-days', 'break-minutes', 'odometer-start', 'odometer-end', 'general-capture-days', 'draft-post-days', 'expected-version']);
 const DECIMALS = new Set(['amount', 'cost', 'net-price', 'tax-rate', 'tax-amount', 'min', 'max', 'useful-life', 'declining-rate']);
-const JSON_FLAGS = new Set(['items', 'addresses', 'types', 'roles', 'filters', 'seller-snapshot', 'buyer-snapshot', 'decisions', 'cash-coa-ids', 'from-invoice-json']);
+const JSON_FLAGS = new Set(['items', 'addresses', 'types', 'roles', 'filters', 'seller-snapshot', 'buyer-snapshot', 'decisions', 'cash-coa-ids', 'from-invoice-json', 'payment-terms', 'template-periods', 'service-periods', 'monthly-services', 'command', 'evidence', 'allocations']);
 const BOOLEAN_VALUES = new Set(['recipient-consent', 'number-assignment-confirmed', 'active', 'is-default', 'show-in-menu', 'movable-asset', 'independently-usable', 'disabled', 'no-input-vat', 'include-counter', 'overdue']);
 function option(name, command, spec, required) {
   const group = command.split(' ')[0];
   const noun = Object.entries(LIST_ALIASES).find(([, plural]) => plural === group)?.[0] ?? group;
   const choices = CHOICES[`${command}:${name}`] ?? CHOICES[`${noun}:${name}`] ?? ENUMS[name] ?? (BOOLEAN_VALUES.has(name) ? ['true', 'false'] : undefined);
-  const type = BOOLEAN_FLAGS.has(name) ? 'boolean' : name === 'email' || (['invoice send', 'invoice tax-supplement send'].includes(command) && name === 'to') ? 'email' : INTEGERS.has(name) || spec.integers?.includes(name) ? 'integer' : DECIMALS.has(name) ? 'decimal' : JSON_FLAGS.has(name) ? 'json' : BOOLEAN_VALUES.has(name) || spec.booleans?.includes(name) ? 'boolean-string' : ['url', 'instance'].includes(name) ? 'url' : ['file', 'out', 'token-file', 'password-file'].includes(name) ? 'path' : /^(?:date|from|to|as-of)$|(?:-at|-date|-until)$/.test(name) ? 'date' : 'string';
+  const type = BOOLEAN_FLAGS.has(name) ? 'boolean' : name === 'email' || (['invoice send', 'invoice tax-supplement send'].includes(command) && name === 'to') ? 'email' : INTEGERS.has(name) || spec.integers?.includes(name) ? 'integer' : DECIMALS.has(name) ? 'decimal' : JSON_FLAGS.has(name) ? 'json' : BOOLEAN_VALUES.has(name) || spec.booleans?.includes(name) ? 'boolean-string' : ['url', 'instance'].includes(name) ? 'url' : ['file', 'out', 'token-file', 'password-file'].includes(name) ? 'path' : /^(?:date|from|to|as-of|service-period-start|service-period-end)$|(?:-at|-date|-until)$/.test(name) ? 'date' : 'string';
   return { name, type, required: required.includes(name), repeatable: name === 'item' || (command.startsWith('contact ') && ['type', 'role'].includes(name)), ...(choices ? { enum: choices } : {}), ...(name === 'timeout-ms' || name === 'page' || name === 'limit' ? { minimum: 1, ...(name === 'limit' ? { maximum: 100 } : {}) } : {}), ...(['token', 'token-file', 'token-stdin', 'password-file'].includes(name) ? { sensitive: true } : {}) };
 }
 function sample(o, command) {
@@ -132,6 +167,10 @@ function sample(o, command) {
   if (o.type === 'decimal') return '19.99';
   if (o.type === 'date') return '2026-01-15';
   if (o.type === 'url') return 'http://localhost:3020';
+  if (o.name === 'payment-terms') return `'{"kind":"relative","anchor":"issue_date","days":14}'`;
+  if (command === 'invoice-template add' && o.name === 'items') return `'[{"description":"Beratung [MONAT JAHR]","quantity":"1","unit":"Monat","net_price":199900,"tax_rate":"19","service_period":{"kind":"month","offset":0}}]'`;
+  if (command === 'invoice service-event add' && o.name === 'command') return `'{"type":"complete","item_id":"<uuid>","date":"2026-08-31","completed_confirmed":true}'`;
+  if (command === 'invoice service-event add' && o.name === 'evidence') return `'{"document_id":"<uuid>","reason":"Tatsächlich geprüfter Abschlussbeleg"}'`;
   if (o.type === 'json') return "'[]'";
   if (o.type === 'path') return o.name === 'out' ? './export.dat' : './eingabe.dat';
   if (o.name === 'id' || o.name.endsWith('-id') || o.name === 'idempotency-key') return "'<uuid>'";
@@ -147,11 +186,15 @@ export function buildCatalog(handlers, aliases) {
     const required = [...new Set([...(REQUIRED[canonical] ?? []), ...(spec.required ?? []), ...Object.values(spec.params ?? {}), ...(flags.includes('id') ? ['id'] : []), ...(spec.path?.includes(':period') ? ['period'] : []), ...(spec.download || ['invoice pdf', 'invoice xml', 'worktime pdf'].includes(canonical) ? ['out'] : [])])];
     const options = flags.map((flag) => option(flag, canonical, spec, required));
     const conditionalRequirements = [...(CONDITIONAL[canonical] ?? [])];
+    const conditionalPermissions = canonical === 'invoice finalize' ? [{ when: { 'pending-tax': true }, role: 'owner', tokenScopes: ['write', 'admin'] }, { when: { 'monthly-services': 'present' }, role: 'owner', tokenScopes: ['write', 'admin'] }] : canonical === 'invoice send' ? [{ when: { 'invoice.pending_tax': 'present' }, role: 'owner', tokenScopes: ['write', 'admin'] }, { when: { 'invoice.monthly_service': true }, role: 'owner', tokenScopes: ['write', 'admin'] }] : canonical === 'invoice payment add' ? [{ when: { 'invoice.monthly_service': true }, role: 'owner', tokenScopes: ['write', 'admin'] }] : [];
     if (['contact add', 'contact update'].includes(canonical)) {
       for (const field of ['street', 'zip', 'city', 'country', 'address-kind']) conditionalRequirements.push({ when: {}, mutuallyExclusive: ['addresses', field] });
       conditionalRequirements.push({ when: {}, mutuallyExclusive: ['types', 'type'] }, { when: {}, mutuallyExclusive: ['roles', 'role'] });
     }
-    if (canonical === 'invoice-template add') for (const field of ['contact-id', 'buyer-snapshot', 'notes', 'items']) conditionalRequirements.push({ when: {}, mutuallyExclusive: ['from-invoice-json', field] });
+    if (canonical === 'invoice-template add') {
+      for (const field of ['contact-id', 'buyer-snapshot', 'notes', 'items']) conditionalRequirements.push({ when: {}, mutuallyExclusive: ['from-invoice-json', field] });
+      conditionalRequirements.push({ when: { 'from-invoice-json': null }, required: ['contact-id', 'items', 'payment-terms'], forbidden: ['template-periods'] });
+    }
     if (canonical.endsWith(' update')) conditionalRequirements.push({ when: {}, atLeastOne: flags.filter((f) => !GLOBAL_FLAGS.includes(f) && f !== 'id' && f !== 'expected-version') });
     const action = canonical.split(' ').at(-1);
     let effect = ['add', 'update', 'rm', 'post', 'reverse', 'link-doc', 'unlink-doc', 'finalize', 'send', 'convert', 'create', 'revoke', 'ensure', 'scan', 'lock', 'unlock', 'invite', 'accept-invitation', 'depreciate', 'dispose', 'package'].includes(action) || ['POST', 'PUT', 'PATCH', 'DELETE'].includes(spec.method) || canonical === 'setup' ? 'write' : 'read';
@@ -161,13 +204,17 @@ export function buildCatalog(handlers, aliases) {
     if (Object.hasOwn(LOCAL_FLAGS, canonical)) effect = ['config set', 'auth login', 'auth logout', 'context add', 'context use', 'context remove'].includes(canonical) ? 'local-write' : ['health', 'auth whoami', 'doctor'].includes(canonical) ? 'read' : 'local-read';
     const positionals = canonical === 'config set' ? [{ name: 'key', required: true, enum: ['instance'] }, { name: 'url', required: true }] : canonical.startsWith('context ') && canonical !== 'context list' ? [{ name: 'name', required: canonical !== 'context show' }] : flags.includes('id') ? [{ name: 'id', required: false, alternativeTo: 'id' }] : flags.includes('file') ? [{ name: 'file', required: false, alternativeTo: 'file' }] : [];
     const exampleOptions = options.filter((o) => o.required);
+    if (canonical === 'invoice-template add') for (const field of ['contact-id', 'payment-terms', 'items']) exampleOptions.push(options.find((o) => o.name === field));
+    if (canonical === 'invoice update') exampleOptions.push(options.find((o) => o.name === 'expected-version'));
+    if (canonical === 'invoice payment add') exampleOptions.push(options.find((o) => o.name === 'amount'));
     if (canonical.endsWith(' update')) exampleOptions.push(options.find((o) => conditionalRequirements.find((r) => r.atLeastOne)?.atLeastOne.includes(o.name)));
     let example = `vibe-accounting ${name}${positionals.filter((p) => p.required).map((p) => p.name === 'name' ? ' dev' : p.name === 'key' ? ' instance' : ' http://localhost:3020').join('')}${exampleOptions.map((o) => ` --${o.name}${o.type === 'boolean' ? '' : ` ${sample(o, canonical)}`}`).join('')}`;
-    if (['invoice add', 'quote add'].includes(canonical)) example += ' --item "Beratung | 1 | 19.99 | 19"';
+    if (canonical === 'invoice add') example += ' --item "Beratung | 1 | 19.99 | 19 | Std | 2026-01-01 | 2026-01-15"';
+    if (canonical === 'quote add') example += ' --item "Beratung | 1 | 19.99 | 19"';
     if (canonical === 'auth login') example += ' --token-stdin';
     if (canonical === 'invoice refund add') example += " --correction-id '<uuid>'";
     if (!effect.startsWith('local-') || canonical.startsWith('auth ')) example += ' --instance http://localhost:3020';
-    return { name, ...(aliases[name] ? { aliasOf: canonical } : {}), summary: NOTES[canonical] ?? `${name}: ${effect === 'write' ? 'Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.' : effect === 'download' ? 'Liest Original/Export und schreibt --out privat.' : effect === 'read' ? 'Liest Daten ohne fachlichen Schreibauftrag.' : 'Lokaler CLI-Befehl.'}`, effect, ...(spec.permissions ? { permissions: spec.permissions } : {}), options, positionals, conditionalRequirements, examples: [example] };
+    return { name, ...(aliases[name] ? { aliasOf: canonical } : {}), summary: NOTES[canonical] ?? `${name}: ${effect === 'write' ? 'Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.' : effect === 'download' ? 'Liest Original/Export und schreibt --out privat.' : effect === 'read' ? 'Liest Daten ohne fachlichen Schreibauftrag.' : 'Lokaler CLI-Befehl.'}`, effect, ...(spec.permissions ? { permissions: spec.permissions } : {}), ...(conditionalPermissions.length ? { conditionalPermissions } : {}), options, positionals, conditionalRequirements, examples: [example] };
   });
   return { schemaVersion: 1, version: VERSION, commands };
 }
@@ -175,6 +222,7 @@ export function buildCatalog(handlers, aliases) {
 export function leafHelp(command) {
   return [`vibe-accounting ${command.name}`, command.summary, `Wirkung: ${command.effect}`, command.aliasOf ? `Alias für: ${command.aliasOf}` : '',
     command.permissions ? `Berechtigung: ${command.permissions.role ? `Owner; ` : ''}Token-Scopes ${command.permissions.tokenScopes.join(' und ')}` : '',
+    ...(command.conditionalPermissions ?? []).map((p) => `Berechtigung bei ${JSON.stringify(p.when)}: Owner; Token-Scopes ${p.tokenScopes.join(' und ')}`),
     command.positionals.length ? `Argumente: ${command.positionals.map((p) => `${p.name}${p.required ? ' (Pflicht)' : ' (optional)'}`).join(', ')}` : '',
     'Optionen:', ...command.options.map((o) => `  --${o.name}${o.type === 'boolean' ? '' : ` <${o.type}>`}${o.required ? ' (Pflicht)' : ''}${o.repeatable ? ' (wiederholbar)' : ''}${o.enum ? `: ${o.enum.join('|')}` : ''}`),
     ...(command.conditionalRequirements.length ? ['Bedingungen:', ...command.conditionalRequirements.map((r) => `  ${JSON.stringify(r)}`)] : []),
@@ -184,7 +232,7 @@ export function leafHelp(command) {
 export function llmsDocs(catalog, full = false) {
   const intro = `# VibeAccounting Agent-CLI\n\nDeutschsprachige Buchhaltung. Plain ESM, Node >=22, keine externen Laufzeitabhängigkeiten.\n\n## Verbindliche Regeln\n\n- Tests ausschließlich lokal auf http://localhost:3020, niemals auf Produktion. Produktion nur für ausdrücklich beauftragte echte beleggestützte Vorgänge.\n- Vor jedem Schreibauftrag Ziel mit context show oder doctor --json prüfen. Keine Testbuchungen oder erfundenen Belege, Beträge, Identitäten, Scopes oder Behördenannahmen.\n- --json liefert rohe API-Daten auf stdout. Fehler als JSON auf stderr, Exit 1. Erfolg nicht aus leerem stdout ableiten.\n- EUR als Dezimalstrings übergeben; API-Minor-Units haben SCALE=4. Keine clientseitige Buchhaltungslogik erfinden.\n- Vollständige IDs unverändert verwenden. Bei paginierten Listen --page und --limit verwenden, maximal 100. invoice tax-supplement list liefert dagegen das vollständige Array ohne Paging-Optionen.\n- Vor Mutation präzise Blatthilfe lesen: vibe-accounting invoice refund add --help. commands --json enthält Typen, Pflichtfelder, Bedingungen, Aliase und Wirkungen.\n- write ändert Daten; download schreibt lokale Dateien; conditional-write kann schreiben. Import ohne --commit ist Vorschau. Keine blinden Wiederholungen nach Transportfehlern.\n- Tokens niemals ausgeben oder in Befehlszeilen/Logs kopieren. auth login --token-stdin oder --token-file verwenden. Tokenformat exakt va_ plus 48 kleine Hexzeichen. Genau ein LF/CRLF am Ende der Pipe/Datei erlaubt.\n- Kontextdateien enthalten ausschließlich URLs, niemals Tokens. context add dev --url http://localhost:3020 --scope local; context use dev --scope local. Änderungen verlangen explizites local/global.\n- Auswahl: --instance > ACCOUNTING_INSTANCE > lokale Auswahl > globale Auswahl. --context ist explizite Auswahl vor Umgebung; gemeinsam mit --instance verboten. Gleiche Namen: lokal vor global, --scope bei context show überschreibt dies. Aktive Kontexte werden nur in ihrem eigenen Scope aufgelöst.\n- context use ersetzt die bisherige Instanz im gleichen Scope. Gleichzeitiges instance/context in einer Datei ist ein Fehler, kein stiller Fallback. Entfernen löscht keine Tokens. Tokenauflösung bleibt hostbasiert, lokal vor global.\n- doctor liest nur /health und /v1/stats. 401 ungültig, 403 fehlende Berechtigung, Netzwerkfehler unbestimmt. Keine erfundenen Token-Scopes oder Benutzeridentitäten. --debug enthält nur sichere Transportdiagnose auf stderr; --timeout-ms setzt eine positive Millisekundenfrist.\n- Rechnungsfinalisierung, Versand, Zahlung, Storno, Korrektur und Rückzahlung sind verschiedene Vorgänge. Abschlussvorbereitung ist kein fertiger HGB-Abschluss und keine Steuerübermittlung.\n\n## Einstieg\n\nvibe-accounting --version\nvibe-accounting commands --json\nvibe-accounting context list --json\nvibe-accounting doctor --json\nvibe-accounting completion bash\nvibe-accounting completion zsh\nvibe-accounting docs llms --full\n`;
   const bookingNotes = `\n## Stammkapitalentstehung und Einzahlung\n\n${BOOKING_TAX_HELP}\n`;
-  const invoiceNotes = `\n## Verkäuferstammdaten\n\n${CONTACT_DETAILS_HELP}\n\n${NOTES['invoice add']}\n\n## Rechnungsvorlagen\n\n${INVOICE_TEMPLATE_HELP}\n\n## PDF-Rechnungen und Steuernummer-Ergänzungen\n\n${INVOICE_PDF_HELP}\n\n${TAX_SUPPLEMENT_HELP}\n`;
+  const invoiceNotes = `\n## Verkäuferstammdaten\n\n${CONTACT_DETAILS_HELP}\n\n${NOTES['invoice add']}\n\n## Rechnungsvorlagen\n\n${INVOICE_TEMPLATE_HELP}\n\n## Monatsleistungen und belegte Ereignisse\n\n${MONTHLY_SERVICE_HELP}\n\n## PDF-Rechnungen und Steuernummer-Ergänzungen\n\n${INVOICE_PDF_HELP}\n\n${TAX_SUPPLEMENT_HELP}\n`;
   return full ? `${intro}${bookingNotes}${invoiceNotes}\n## Vollständiger Befehlskatalog\n\n${catalog.commands.map((c) => `### ${c.name}\n\n${leafHelp(c)}\n`).join('\n')}` : `${intro}${bookingNotes}${invoiceNotes}`;
 }
 
@@ -204,7 +252,7 @@ export function completionScript(catalog, shell) {
   const bools = [...BOOLEAN_FLAGS].map((s) => `--${s}`).join('|');
   const cases = [...candidates].sort(([a], [b]) => a.localeCompare(b, 'en')).map(([prefix, values]) => `    '${prefix}') choices='${[...values].sort().join(' ')}' ;;`).join('\n');
   const prefixes = [...candidates.keys()].sort().map((prefix) => `'${prefix}'`).join('|');
-  const enumCases = catalog.commands.flatMap((c) => c.options.filter((o) => o.enum).map((o) => `    '${c.name}|--${o.name}') choices='${o.enum.join(' ')}' ;;`)).join('\n');
+  const enumCases = catalog.commands.flatMap((c) => c.options.filter((o) => o.enum && o.type !== 'boolean').map((o) => `    '${c.name}|--${o.name}') choices='${o.enum.join(' ')}' ;;`)).join('\n');
   const zsh = shell === 'zsh';
   return `${zsh ? '#compdef vibe-accounting\n' : ''}# Aus dem CLI-Befehlskatalog generiert. Keine Konfigurations-/Tokenabfrage.\n_vibe_accounting() {\n  local current previous prefix='' candidate word skip=0 choices='' i\n${zsh ? '  current=${words[CURRENT]}; previous=${words[CURRENT-1]}\n  for ((i=2; i<CURRENT; i++)); do\n    word=${words[i]}' : '  current=${COMP_WORDS[COMP_CWORD]}; previous=${COMP_WORDS[COMP_CWORD-1]}\n  for ((i=1; i<COMP_CWORD; i++)); do\n    word=${COMP_WORDS[i]}'}\n    if [ "$skip" = 1 ]; then skip=0; continue; fi\n    case "$word" in\n      ${bools}|-j|-h|--*=*) continue ;;\n      --*) skip=1; continue ;;\n    esac\n    candidate="\${prefix:+$prefix }$word"\n    case "$candidate" in\n      ${prefixes}) prefix="$candidate" ;;\n    esac\n  done\n  case "$prefix" in\n${cases}\n  esac\n  case "$prefix|$previous" in\n${enumCases}\n  esac\n${zsh ? '  local -a suggestions\n  suggestions=(${=choices})\n  compadd -- $suggestions' : '  COMPREPLY=( $(compgen -W "$choices" -- "$current") )'}\n}\n${zsh ? 'compdef _vibe_accounting vibe-accounting' : 'complete -F _vibe_accounting vibe-accounting'}\n`;
 }

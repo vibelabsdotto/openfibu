@@ -21,9 +21,11 @@ import {
   RefundDto,
   PaymentDto,
   SendInvoiceDto,
+  ServiceEventDto,
   UpdateInvoiceDto,
 } from './dto';
 import { InvoicesService } from './invoices.service';
+import { assertTaxSupplementWrite } from './invoice-write-policy';
 
 @Controller('v1/invoices')
 export class InvoicesController {
@@ -69,7 +71,9 @@ export class InvoicesController {
     @Auth() auth: AuthContext,
     @Body() dto: FinalizeInvoiceDto,
   ) {
-    return this.invoices.finalize(id, auth.email, dto ?? {});
+    if (dto?.pending_tax !== undefined) assertTaxSupplementWrite(auth);
+    if (dto?.monthly_services !== undefined) assertTaxSupplementWrite(auth);
+    return this.invoices.finalize(id, auth.email, dto ?? {}, auth);
   }
 
   @Post(':id/payments')
@@ -79,7 +83,22 @@ export class InvoicesController {
     @Body() dto: PaymentDto,
     @Auth() auth: AuthContext,
   ) {
-    return this.invoices.addPayment(id, dto, auth.email);
+    return this.invoices.addPayment(id, dto, auth.email, auth);
+  }
+
+  @Get(':id/service-ledger')
+  serviceLedger(@Param('id') id: string) {
+    return this.invoices.serviceLedger(id);
+  }
+
+  @Post(':id/service-events')
+  serviceEvent(
+    @Param('id') id: string,
+    @Body() dto: ServiceEventDto,
+    @Auth() auth: AuthContext,
+  ) {
+    assertTaxSupplementWrite(auth);
+    return this.invoices.serviceEvent(id, dto, auth);
   }
 
   @Get(':id/pdf')
@@ -145,12 +164,14 @@ export class InvoicesController {
   }
 
   @Post(':id/send')
-  send(
+  async send(
     @Param('id') id: string,
     @Body() dto: SendInvoiceDto,
     @Auth() auth: AuthContext,
   ) {
-    return this.invoices.send(id, dto ?? {}, auth.email);
+    if ((await this.invoices.get(id)).pending_tax)
+      assertTaxSupplementWrite(auth);
+    return this.invoices.send(id, dto ?? {}, auth.email, auth);
   }
 
   @Post(':id/convert')

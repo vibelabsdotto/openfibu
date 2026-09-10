@@ -15,6 +15,7 @@ import { currentTenant, tenantId } from '../common/tenant';
 import { classifyAccount } from '../common/account-class';
 import { bookingControls } from '../common/booking-evidence';
 import { BilanzService } from '../bilanz/bilanz.service';
+import { readMonthlyTaxReport } from '../invoices/monthly-services/reporting';
 import {
   DECISION_KINDS,
   type ClosingDecisionDto,
@@ -257,6 +258,9 @@ export class ClosingsService {
     // Relation locks protect joined mutable catalogs and newly inserted rows,
     // including raw SQL writers. Acquire before the chain lock; never upgrade.
     await tx.execute(sql`select closing_lock_sources()`);
+    await tx.execute(
+      sql`lock table invoice_service_contracts, invoice_service_events, invoice_payments in share mode`,
+    );
     await tx.execute(sql`select closing_lock(${tenantId()}::uuid,${year})`);
   }
   private async calculate(
@@ -286,6 +290,13 @@ export class ClosingsService {
       sources: Sources;
       today: string;
     };
+    const monthly = await readMonthlyTaxReport(
+      tx,
+      { tenant_id: tenantId(), actor: currentTenant().email },
+      from,
+      to,
+      'soll',
+    );
     const controls = await bookingControls(tx, tenantId());
     // The trial balance is cumulative. Prior-year unresolved sources and raw
     // bank captures remain relevant; future-only and foreign rows do not.
@@ -346,6 +357,12 @@ export class ClosingsService {
     const blockers: Blocker[] = [
       ...assets.reconciliation.blocking_issues,
       ...captureBlockers,
+      ...monthly.blocking_issues.map((issue) => ({
+        code: issue.reason,
+        action:
+          'Leistungsabschluss und Originalnachweise der Monatsrechnung klären.',
+        ids: [issue.invoice_id, ...(issue.item_id ? [issue.item_id] : [])],
+      })),
     ];
     const add = (code: string, action: string, ids?: string[]) =>
       blockers.push({ code, action, ...(ids?.length ? { ids } : {}) });
@@ -429,6 +446,11 @@ export class ClosingsService {
       ...new Set([
         ...sources.document_links.map((d) => d.document_id),
         ...persistent.reviews.map((e) => e.document_id),
+        ...monthly.sources.flatMap((source) =>
+          [source.contract, ...source.events].map((row) =>
+            String((row as unknown as { document_id: string }).document_id),
+          ),
+        ),
       ]),
     ].sort()) {
       if (originals.has(id)) continue;
@@ -451,6 +473,7 @@ export class ClosingsService {
     for (const invoice of [
       ...sources.invoices,
       ...sources.invoice_corrections,
+      ...monthly.sources.map((source) => source.invoice as SourceRow),
     ]) {
       const pdf =
         typeof invoice.finalized_pdf_b64 === 'string'
@@ -570,6 +593,7 @@ export class ClosingsService {
       mapping,
       sources,
       source_evidence: sourceEvidence,
+      monthly_services: monthly,
       booking_capture: bookingCapture,
       decisions: sortedDecisions,
       originals: manifest,
@@ -592,6 +616,7 @@ export class ClosingsService {
         calculator_version: CALCULATOR_VERSION,
         mapping,
         sources,
+        monthly_services: monthly,
         booking_capture: bookingCapture,
       }),
     };

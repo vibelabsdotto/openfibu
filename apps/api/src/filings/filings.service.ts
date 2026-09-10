@@ -206,7 +206,8 @@ export class FilingsService {
     // The actual calculator joins bookings and invoices. Hold both relations
     // stable until COMMIT, including writers that do not use service locks.
     // SHARE locks are compatible between filing readers. Never upgrade them.
-    await tx.execute(sql`lock table bookings, invoices in share mode`);
+    await tx.execute(sql`lock table bookings, invoices, invoice_service_contracts, invoice_service_events,
+      invoice_items, invoice_payments, booking_documents, booking_evidence, documents, chart_of_accounts in share mode`);
   }
 
   private preview(

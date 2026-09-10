@@ -190,6 +190,8 @@ export const bookings = pgTable(
     invoicePaymentId: uuid('invoice_payment_id'),
     invoiceCorrectionId: uuid('invoice_correction_id'),
     invoiceRefundId: uuid('invoice_refund_id'),
+    // Tenant-composite, initially deferred FK is owned by migration 0036.
+    monthlyServiceEventId: uuid('monthly_service_event_id'),
     // FK auf contacts (3NF-Slice, fremde Datei): bewusst ohne .references(),
     // Integrator/DB-Constraint uebernimmt; Service loescht per SET-NULL-Semantik.
     contactId: uuid('contact_id'),

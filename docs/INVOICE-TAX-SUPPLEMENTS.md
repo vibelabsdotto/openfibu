@@ -4,7 +4,7 @@
 
 Ein separates Ergänzungsdokument ergänzt genau eine fehlende, tatsächlich erteilte Steuernummer oder deutsche USt-IdNr. desselben Rechnungsausstellers. Es verändert weder Originalbytes und Snapshots noch Leistung, Entgelt, Steuer, Forderung, Zahlungen oder Steuerperioden. Eine bereits vorhandene Angabe wird nicht ersetzt. Wenn die andere zulässige Nummer bereits vorhanden ist oder § 33 UStDV greift, ist die Ergänzung freiwillig. Sie darf dann nicht als vorher fehlende Pflichtangabe bezeichnet werden.
 
-Normale neue Rechnungen über 250 EUR brutto benötigen weiterhin mindestens eine Nummer. Bewusst unvollständige Neuausstellung, Platzhalter wie „beantragt“ und private Steuer-ID werden nicht unterstützt. Entwürfe bleiben bearbeitbar. Keine künstliche Aufteilung größerer Leistungen.
+Normale neue Rechnungen über 250 EUR brutto benötigen weiterhin mindestens eine Nummer. Für tatsächlich beantragte, noch nicht erteilte Nummern existiert der unten beschriebene ausdrücklich formal unvollständige Sonderweg. Er ist keine Zusage einer ordnungsgemäßen Rechnung. Platzhalter wie „beantragt“ in Steuerkennzeichen und private Steuer-ID bleiben ausgeschlossen. Entwürfe bleiben bearbeitbar. Keine künstliche Aufteilung größerer Leistungen.
 
 Der neue einfache PDF-Weg ist ausdrücklich zu wählen und nur für gewöhnliche inländische, abgeschlossene Leistungen in EUR mit 7 % oder 19 % Umsatzsteuer vorgesehen. Aussteller und Käufer müssen in DE liegen. Der Aussteller bestätigt den Geschäftsfall und die Zustimmung des Empfängers zum PDF-Format. Ausgeschlossen sind insbesondere §§ 3c, 6a und 13b UStG, grenzüberschreitende Umsätze, steuerfreie/Kleinunternehmerfälle, Anzahlungen, Gutschriften, B2G und sonstige Sonderfälle. Ein Steuersatz oder eine Anschrift allein belegt den Geschäftsfall nicht.
 
@@ -22,7 +22,45 @@ Strukturierte oder hybride Originale, unbekanntes Originalformat und Rechnungen 
 
 Rechnung speichert unveränderlich `invoice_format:'xrechnung'|'pdf'`, `pdf_business_case:null|'domestic-standard'` und `pdf_recipient_consent:boolean`. Bisherige Datensätze bleiben XRechnung. Bei PDF sind `finalized_xml` und `xml_sha256` null. PDF und Hash bleiben verpflichtend. XRechnung-Download einer finalisierten PDF liefert `invoice_format_not_supported`. PDF-Versand hängt ausschließlich archiviertes PDF an. Zahlungs- und unveränderte Buchhaltungswege akzeptieren gültige PDF-Originale; nicht implementierte wirtschaftliche PDF-Korrektur/Stornowege werden ausdrücklich abgewiesen, nicht teilweise ausgeführt.
 
-Die PDF-Finalisierung bestätigt und auditiert den gewöhnlichen Inlandsfall. Positive Rechnungssumme höchstens 250 EUR brutto erlaubt fehlende beide Nummern. Bei 250,01 EUR oder höher bleibt `missing_seller_tax_id`. Nichtleere Nummern müssen die unterstützte Form besitzen, auch bei Kleinbeträgen. Keine stillen Platzhalter.
+Die PDF-Finalisierung bestätigt und auditiert den gewöhnlichen Inlandsfall. Positive Rechnungssumme höchstens 250 EUR brutto erlaubt fehlende beide Nummern. Ab 250,01 EUR bleibt ohne ausdrückliches `pending_tax`-Opt-in `missing_seller_tax_id`. Nichtleere Nummern müssen die unterstützte Form besitzen, auch bei Kleinbeträgen. Keine stillen Platzhalter.
+
+### Kontrollierte Neuausstellung bei beantragter Steuernummer
+
+Nur Owner, Token zusätzlich `write` und `admin`. Der Antrag muss tatsächlich eingereicht sein; weder Steuernummer noch USt-IdNr. darf bereits erteilt sein. Alle sonstigen Daten und der gewöhnliche Inlands-PDF-Geschäftsfall bleiben zu prüfen. Der Kunde kann Berichtigung und ein Zurückbehaltungsrecht geltend machen; weder PDF-Zustimmung noch Antrag garantieren Zahlung oder Vorsteuerabzug.
+
+Für den Sonderweg enthält der PDF-Finalisierungsbody zusätzlich:
+
+```json
+{
+  "pending_tax": {
+    "application_date": "YYYY-MM-DD",
+    "tax_office": "Tatsächliches Finanzamt",
+    "application_reference": "Referenz des tatsächlich eingereichten Antrags",
+    "application_confirmed": true,
+    "incomplete_invoice_confirmed": true,
+    "service_period_start": "YYYY-MM-DD",
+    "service_period_end": "YYYY-MM-DD",
+    "completed_single_period_confirmed": true,
+    "idempotency_key": "UUID"
+  }
+}
+```
+
+Dies ergänzt `format:'pdf'`, `business_case:'domestic-standard'` und `recipient_consent:true`; es ist kein eigenständiger vollständiger Request. Antragstag, Finanzamt und Referenz bleiben interne Freigabemetadaten, keine Steuerkennzeichen. Der Server speichert Akteur, Annahmezeit und `completion_due_date` unveränderlich. Identischer Schlüssel und Payload liefern das vorhandene Original; Abweichungen führen zum Konflikt, niemals zu einer weiteren Nummer oder Buchung.
+
+Rechnungsdatum muss der aktuelle Berliner Kalendertag in 2026 sein. Alle Positionen müssen tatsächlich abgeschlossen sein und zu genau einem Kalendermonat in 2025/2026 gehören. Das Zeitraumende entspricht dem Leistungsdatum und darf nicht zukünftig sein. Die Sechsmonatsfrist läuft ab Leistungsabschluss, mit Begrenzung auf den letzten Tag des Zielmonats; eine bereits abgelaufene Frist sperrt die neue Sonderausstellung. Nach Erteilung unverzüglich ergänzen und separat übermitteln. Der Antrag verlängert keine Frist. Laufende Monate, Vorausabrechnung und gemischte Leistungsmonate bleiben in diesem Sonderweg ausgeschlossen, auch wenn Vorausabrechnung gesetzlich grundsätzlich möglich sein kann. Daten nicht zur Umgehung verändern.
+
+Forderung, Erlös und Umsatzsteuer werden im Sonderweg dem bestätigten Leistungsende zugeordnet. Zahlungen vor Leistungsabschluss werden abgewiesen. Das Original nennt die formale Unvollständigkeit, den tatsächlichen Zeitraum und die spätere eindeutige Ergänzung; es enthält keine Vorsteuerzusage. Ergänzung und Versand ändern keine Beträge, Originalbytes, Zahlungen oder Journalzeilen.
+
+GET/LIST leiten `tax_completion_status` als `not_required|needs_supplement|needs_transmission|transmission_unknown|provider_accepted` ab. Bei Pending-Originalen wird zusätzlich `delivery_status` als `not_sent|sending|provider_accepted|failed|unknown` und `delivery_attempt:null|{idempotency_key,to,status}` ausgegeben. Der bekannte Versuch benennt damit den konkreten Auftrag. Die Vervollständigung bleibt offen, bis eine Ergänzung archiviert und ihre Übermittlung vom Provider angenommen wurde. Provider-Annahme beweist keinen Zugang. Eine offene Aufgabe bleibt auch nach Frist- oder Jahresablauf sichtbar.
+
+`POST /v1/invoices/:id/send` verlangt für Pending-Originale einen expliziten UUID-`idempotency_key`; `to` ist optional und unterliegt bei neuen Versuchen der bestehenden Empfängerpolicy. Antwort: `{ok:true,delivery_status,delivery_attempt:{idempotency_key,to,status}}`. Der Schlüssel bindet Rechnung und wirksamen Empfänger aus explizitem `to` bzw. unveränderlichem Käufer-Snapshot. Ein geänderter Empfänger im Replay ergibt `409 idempotency_conflict`, auch bei bestätigtem Fehlschlag oder unklarem Ausgang. Ein identischer Replay benötigt keine aktuelle Provider-Konfiguration und ruft den Provider nicht erneut auf. Laufende, unklare und angenommene Versuche sperren neue Schlüssel; nur eine bestätigte Ablehnung erlaubt einen ausdrücklich neuen Versuch. Reservierung und Audit werden vor dem HTTP-Aufruf gemeinsam committed. Festschreiben und Ergänzen versenden nichts automatisch.
+
+### Fälligkeit und Mahnworkflow
+
+Die Fälligkeitsvorschau berücksichtigt Pending-Rechnungen mit Status `final`, sobald Original oder Original-plus-Ergänzung vom Versanddienst angenommen wurden. Sie überschreibt dafür weder Rechnungs- noch Zahlungsstatus. Bezahlte Restbeträge verschwinden wie bisher aus der Vorschau. Web und CLI zeigen den zugehörigen `delivery_notice`.
+
+Solange die Ergänzungsübermittlung nicht bestätigt angenommen wurde, liefert die Vorschau `reminder_blocked_reason:'pending_tax_completion_required'` und `suggested_level:null`. Solche Rechnungen bleiben sichtbar, erhalten aber keinen Mahnstufenvorschlag. Neue Mahneinträge werden serverseitig mit demselben Fehler abgewiesen. Das ist eine konservative Produktgrenze, keine Feststellung über die rechtliche Durchsetzbarkeit des Zahlungsanspruchs. Nach Ergänzungsannahme wird `reminder_blocked_reason:null`; Zugang und Kundenrechte sind vor einer Mahnung weiterhin zu prüfen. Es gibt keinen automatischen Mahnversand und keine nachträgliche Umschreibung bestehender Mahnhistorie.
 
 ### Separater Ergänzungsbeleg
 

@@ -4,6 +4,7 @@ import { DatabaseService } from '../database/database.service';
 import { toEur } from '../money';
 import { tenantId } from '../common/tenant';
 import { OPEN_ITEM_STATUSES } from '../invoices/invoice-math';
+import { supplementAccepted } from '../invoices/tax-completion-query';
 
 interface ExecResult {
   rows: unknown[];
@@ -21,6 +22,8 @@ interface OpenItemRow {
   buyer_name: string | null;
   gross_total: number | string;
   paid_sum: number | string;
+  pending_tax: boolean;
+  supplement_accepted: boolean;
 }
 
 const num = (v: unknown): number => Number(v ?? 0);
@@ -38,6 +41,7 @@ export interface OpenItem {
   paid_sum_eur: string;
   remaining: number;
   remaining_eur: string;
+  reminder_blocked_reason: 'pending_tax_completion_required' | null;
 }
 
 /** Offene Posten: sent|partial|overdue-Rechnungen mit Restbetrag (CONTRACT §4/§8). */
@@ -49,6 +53,7 @@ export class OpenItemsService {
     const db = this.databaseService.db as unknown as SalesDb;
     const result = await db.execute(
       sql`select i.id, i.number, i.status, i.issue_date, i.due_date, i.gross_total,
+        i.pending_tax is not null as pending_tax, ${supplementAccepted} as supplement_accepted,
         c.display_name as buyer_name,
         coalesce((select sum(p.amount) from invoice_payments p where p.invoice_id = i.id and p.tenant_id = ${tenantId()}), 0) as paid_sum
         from invoices i left join contacts c on c.id = i.contact_id and c.tenant_id = ${tenantId()}
@@ -85,6 +90,10 @@ export class OpenItemsService {
           paid_sum_eur: toEur(paid),
           remaining: gross - paid,
           remaining_eur: toEur(gross - paid),
+          reminder_blocked_reason:
+            r.pending_tax === true && r.supplement_accepted !== true
+              ? ('pending_tax_completion_required' as const)
+              : null,
         };
       })
       .filter((item) => item.remaining > 0);

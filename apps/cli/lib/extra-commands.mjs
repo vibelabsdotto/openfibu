@@ -4,11 +4,13 @@ import { booleanFlag, integerFlag } from './fields.mjs';
 import { FINANCIAL_ROUTES, runCloseCalculators, validateFinancial } from './financial-commands.mjs';
 import { bookingTaxLabel, validateCapitalBooking } from './booking-tax.mjs';
 import { INVOICE_TEMPLATE_ROUTES, runInvoiceTemplate } from './invoice-template-commands.mjs';
+import { MONTHLY_SERVICE_ROUTES, runMonthlyService } from './invoice-monthly-commands.mjs';
 
 // Additional adapters share only transport/field copying, never accounting logic.
 export const EXTRA_ROUTES = {
   ...FINANCIAL_ROUTES,
   ...INVOICE_TEMPLATE_ROUTES,
+  ...MONTHLY_SERVICE_ROUTES,
   'booking capital preview': { path: '/v1/bookings/:id/capital-classification/preview' },
   'booking capital show': { path: '/v1/bookings/:id/capital-classification' },
   'booking capital classify': { method: 'POST', path: '/v1/bookings/:id/capital-classification', fields: ['document-id', 'reason', 'expected-fingerprint'], required: ['document-id', 'reason', 'expected-fingerprint'] },
@@ -75,6 +77,7 @@ export function extraFlags(spec) {
 
 export async function runExtra(command, args, ctx) {
   if (Object.hasOwn(INVOICE_TEMPLATE_ROUTES, command)) return runInvoiceTemplate(command, args);
+  if (Object.hasOwn(MONTHLY_SERVICE_ROUTES, command)) return runMonthlyService(command, args);
   const spec = EXTRA_ROUTES[command];
   const need = (name) => { const v = args[name]; if (typeof v !== 'string' || !v) throw new UsageError(`${command} benötigt --${name}`); return v; };
   for (const name of spec.required ?? []) need(name);

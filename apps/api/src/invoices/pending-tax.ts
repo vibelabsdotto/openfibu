@@ -1,0 +1,411 @@
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  HttpException,
+} from '@nestjs/common';
+import { isUUID } from 'class-validator';
+import { createHash, randomUUID } from 'node:crypto';
+import { sql } from 'drizzle-orm';
+import type { DatabaseService } from '../database/database.service';
+import { writeAudit, type DbExecutor } from '../common/audit';
+import { currentTenant, tenantId } from '../common/tenant';
+import { emailConfig, sendEmail } from '../common/unosend';
+import {
+  resolveRecipient,
+  allowFreeRecipientsFromEnv,
+  emailDailyLimitFromEnv,
+} from '../emails/email-policy';
+import {
+  assertInvoiceOriginal,
+  assertPdfScope,
+  berlinDate,
+  sellerNumbers,
+  SMALL_INVOICE_GROSS,
+  verifiedInvoicePdf,
+  type PdfInvoiceSource,
+} from './pdf-invoice-policy';
+import type { FinalizeInvoiceDto, PendingTaxDto, SendInvoiceDto } from './dto';
+import { recheckInvoice } from './required-fields/validation';
+import { storedMinor } from './invoice-lifecycle-policy';
+
+export interface PendingTax extends PendingTaxDto {
+  accepted_at: string;
+  accepted_by: string;
+  completion_due_date: string;
+}
+export type PendingDeliveryStatus =
+  'not_sent' | 'sending' | 'provider_accepted' | 'failed' | 'unknown';
+export type TaxCompletionStatus =
+  | 'not_required'
+  | 'needs_supplement'
+  | 'needs_transmission'
+  | 'transmission_unknown'
+  | 'provider_accepted';
+export function assertPendingOwner(): void {
+  if (currentTenant().role !== 'owner')
+    throw new ForbiddenException({ error: 'owner_only' });
+}
+function validDate(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+    value >= '0001-01-01' &&
+    Number.isFinite(Date.parse(value)) &&
+    new Date(value).toISOString().slice(0, 10) === value
+  );
+}
+export function completionDueDate(end: string): string {
+  const date = new Date(end + 'T12:00:00Z');
+  const day = date.getUTCDate();
+  date.setUTCDate(1);
+  date.setUTCMonth(date.getUTCMonth() + 6);
+  const last = new Date(
+    Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0),
+  ).getUTCDate();
+  date.setUTCDate(Math.min(day, last));
+  return date.toISOString().slice(0, 10);
+}
+const fields = [
+  'application_date',
+  'tax_office',
+  'application_reference',
+  'application_confirmed',
+  'incomplete_invoice_confirmed',
+  'service_period_start',
+  'service_period_end',
+  'completed_single_period_confirmed',
+  'idempotency_key',
+];
+export function pendingTaxFingerprint(dto: FinalizeInvoiceDto): string {
+  const canonical = {
+    format: dto.format,
+    business_case: dto.business_case,
+    recipient_consent: dto.recipient_consent,
+    pending_tax: Object.fromEntries(
+      Object.entries(dto.pending_tax ?? {}).sort(([a], [b]) =>
+        a.localeCompare(b),
+      ),
+    ),
+  };
+  return createHash('sha256').update(JSON.stringify(canonical)).digest('hex');
+}
+export function acceptPendingTax(
+  source: PdfInvoiceSource,
+  dto: PendingTaxDto,
+): PendingTax {
+  assertPendingOwner();
+  if (
+    !dto ||
+    typeof dto !== 'object' ||
+    Array.isArray(dto) ||
+    Object.keys(dto).length !== fields.length ||
+    Object.keys(dto).some((k) => !fields.includes(k)) ||
+    dto.application_confirmed !== true ||
+    dto.incomplete_invoice_confirmed !== true ||
+    dto.completed_single_period_confirmed !== true ||
+    typeof dto.tax_office !== 'string' ||
+    dto.tax_office.trim().length < 3 ||
+    dto.tax_office.length > 200 ||
+    typeof dto.application_reference !== 'string' ||
+    dto.application_reference.trim().length < 3 ||
+    dto.application_reference.length > 500 ||
+    !isUUID(dto.idempotency_key) ||
+    !validDate(dto.application_date) ||
+    !validDate(dto.service_period_start) ||
+    !validDate(dto.service_period_end)
+  ) {
+    throw new BadRequestException({ error: 'invalid_pending_tax' });
+  }
+  const today = berlinDate();
+  if (
+    source.issue_date !== today ||
+    today < '2026-01-01' ||
+    today > '2026-12-31'
+  )
+    throw new BadRequestException({
+      error: 'pending_tax_actual_issue_date_required',
+    });
+  const start = dto.service_period_start,
+    end = dto.service_period_end;
+  if (
+    start < '2025-01-01' ||
+    start > end ||
+    end > today ||
+    start.slice(0, 7) !== end.slice(0, 7) ||
+    source.delivery_date !== end ||
+    dto.application_date > today
+  )
+    throw new BadRequestException({
+      error: 'pending_tax_completed_single_period_required',
+    });
+  const due = completionDueDate(end);
+  if (today > due)
+    throw new BadRequestException({
+      error: 'pending_tax_completion_deadline_expired',
+    });
+  const numbers = sellerNumbers(source.seller_snapshot);
+  if (
+    Object.keys(source.seller_snapshot).some(
+      (key) =>
+        !['tax_number', 'tax_id'].includes(key) &&
+        [
+          'taxnumber',
+          'taxid',
+          'vatid',
+          'vatnumber',
+          'ustid',
+          'ustidnr',
+          'umsatzsteuerid',
+          'steuernummer',
+        ].includes(key.replace(/[^a-z0-9]/gi, '').toLowerCase()),
+    )
+  )
+    throw new BadRequestException({ error: 'unsupported_seller_tax_id_alias' });
+  if (numbers.tax_number || numbers.vat_id)
+    throw new BadRequestException({ error: 'pending_tax_not_required' });
+  if (Number(source.gross_total) <= SMALL_INVOICE_GROSS)
+    throw new BadRequestException({ error: 'pending_tax_not_required' });
+  assertPdfScope(source);
+  return {
+    ...dto,
+    accepted_at: new Date().toISOString(),
+    accepted_by: currentTenant().email,
+    completion_due_date: due,
+  };
+}
+interface PendingOriginal extends PdfInvoiceSource {
+  id: string;
+  number: string;
+  status: string;
+  pending_tax?: PendingTax | null;
+}
+interface Attempt {
+  id: string;
+  invoice_id: string;
+  recipient: string;
+  idempotency_key: string;
+  status: PendingDeliveryStatus;
+}
+interface DeliveryAttempt {
+  idempotency_key: string;
+  to: string;
+  status: PendingDeliveryStatus;
+}
+function deliveryAttempt(attempt: Attempt): DeliveryAttempt {
+  return {
+    idempotency_key: attempt.idempotency_key,
+    to: attempt.recipient,
+    status: attempt.status,
+  };
+}
+async function attempts(tx: DbExecutor, id: string): Promise<Attempt[]> {
+  const result =
+    await tx.execute(sql`select a.id,a.invoice_id,a.recipient,a.idempotency_key,
+    coalesce(o.status,case when a.started_at < clock_timestamp()-interval '60 seconds' then 'unknown' else 'sending' end) status
+    from invoice_pending_tax_attempts a left join invoice_pending_tax_outcomes o on o.tenant_id=a.tenant_id and o.attempt_id=a.id
+    where a.tenant_id=${tenantId()} and a.invoice_id=${id} order by a.started_at,a.id`);
+  return result.rows as Attempt[];
+}
+export async function pendingTaxRead(
+  tx: DbExecutor,
+  id: string,
+): Promise<{
+  delivery_status: PendingDeliveryStatus;
+  delivery_attempt: DeliveryAttempt | null;
+  tax_completion_status: TaxCompletionStatus;
+}> {
+  const deliveries = await attempts(tx, id);
+  const supplements = await tx.execute(sql`select s.id,
+    (select coalesce(o.status,case when a.started_at < clock_timestamp()-interval '60 seconds' then 'unknown' else 'sending' end)
+      from invoice_tax_supplement_attempts a left join invoice_tax_supplement_outcomes o on o.tenant_id=a.tenant_id and o.attempt_id=a.id
+      where a.tenant_id=s.tenant_id and a.supplement_id=s.id order by a.started_at desc,a.id desc limit 1) status
+    from invoice_tax_supplements s where s.tenant_id=${tenantId()} and s.invoice_id=${id}`);
+  const supplement = supplements.rows[0] as
+    { id: string; status: string | null } | undefined;
+  return {
+    delivery_status: deliveries.at(-1)?.status ?? 'not_sent',
+    delivery_attempt: deliveries.length
+      ? deliveryAttempt(deliveries.at(-1)!)
+      : null,
+    tax_completion_status: !supplement
+      ? 'needs_supplement'
+      : supplement.status === 'smtp_accepted'
+        ? 'provider_accepted'
+        : ['unknown', 'sending'].includes(supplement.status ?? '')
+          ? 'transmission_unknown'
+          : 'needs_transmission',
+  };
+}
+export async function sendPendingTax(
+  database: DatabaseService,
+  invoiceId: string,
+  dto: SendInvoiceDto,
+): Promise<{
+  ok: true;
+  delivery_status: PendingDeliveryStatus;
+  delivery_attempt: DeliveryAttempt;
+}> {
+  assertPendingOwner();
+  if (!isUUID(dto.idempotency_key))
+    throw new BadRequestException({ error: 'invalid_idempotency_key' });
+  const actor = currentTenant().email;
+  const reservation = await database.transaction(async (tx) => {
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtextextended(${`invoice-email:${tenantId()}`},0))`,
+    );
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtextextended(${`pending-tax-send:${tenantId()}:${invoiceId}`},0))`,
+    );
+    const rows = await tx.execute(
+      sql`select * from invoices where tenant_id=${tenantId()} and id=${invoiceId} for update`,
+    );
+    const original = rows.rows[0] as PendingOriginal;
+    const prior = await attempts(tx, invoiceId);
+    const known = await tx.execute(
+      sql`select invoice_id = ${invoiceId}::uuid as same_invoice from invoice_pending_tax_attempts where tenant_id=${tenantId()} and idempotency_key=${dto.idempotency_key}`,
+    );
+    if (known.rows.length) {
+      if (!(known.rows[0] as { same_invoice: boolean }).same_invoice)
+        throw new ConflictException({ error: 'idempotency_conflict' });
+      const attempt = prior.find(
+        (a) =>
+          a.idempotency_key.toLowerCase() ===
+          dto.idempotency_key!.toLowerCase(),
+      )!;
+      // The archived buyer snapshot fixes the default recipient. Replays only
+      // compare the effective payload; they never need current provider config
+      // or permission to start a new delivery to the already reserved address.
+      const requestedTo =
+        dto.to?.trim() ||
+        (typeof original.buyer_snapshot.email === 'string'
+          ? original.buyer_snapshot.email.trim()
+          : '');
+      if (requestedTo !== attempt.recipient)
+        throw new ConflictException({ error: 'idempotency_conflict' });
+      return { known: deliveryAttempt(attempt) };
+    }
+    if (prior.some((a) => a.status !== 'failed'))
+      throw new ConflictException({ error: 'pending_tax_send_blocked' });
+    if (
+      !original?.pending_tax ||
+      !['final', 'sent', 'partial', 'paid', 'overdue'].includes(original.status)
+    )
+      throw new BadRequestException({ error: 'invoice_not_sendable' });
+    const to = resolveRecipient({
+      requestedTo: dto.to,
+      buyerEmail: original.buyer_snapshot.email,
+      allowFree: allowFreeRecipientsFromEnv(process.env),
+    });
+    const items = await tx.execute(
+      sql`select * from invoice_items where tenant_id=${tenantId()} and invoice_id=${invoiceId} order by position,id`,
+    );
+    recheckInvoice(
+      {
+        ...original,
+        items: (items.rows as Record<string, unknown>[]).map((item) => ({
+          ...item,
+          net_price: storedMinor(item.net_price),
+        })),
+      },
+      'send',
+      {
+        channel: 'email',
+        to,
+        authoritative: () => {
+          assertInvoiceOriginal(original);
+          assertPdfScope(original);
+        },
+      },
+    );
+    const config = emailConfig();
+    const used = await tx.execute(
+      sql`select count(*) count from audit_events where tenant_id=${tenantId()} and action='invoice.send_attempt' and occurred_at >= (date_trunc('day',now() at time zone 'UTC') at time zone 'UTC')`,
+    );
+    if (
+      Number((used.rows[0] as { count: string }).count) >=
+      emailDailyLimitFromEnv(process.env)
+    )
+      throw new HttpException({ error: 'email_daily_limit' }, 429);
+    const attempt = randomUUID();
+    await tx.execute(
+      sql`insert into invoice_pending_tax_attempts(id,tenant_id,invoice_id,idempotency_key,recipient,created_by) values(${attempt},${tenantId()},${invoiceId},${dto.idempotency_key},${to},${actor})`,
+    );
+    await writeAudit(tx, {
+      actor,
+      action: 'invoice.send_attempt',
+      entity: 'invoice',
+      entityId: invoiceId,
+      after: {
+        attempt,
+        to,
+        provider: 'unosend',
+        pdf_sha256: original.pdf_sha256,
+      },
+    });
+    return {
+      config,
+      to,
+      original,
+      bytes: verifiedInvoicePdf(original),
+      attempt,
+    };
+  });
+  if ('known' in reservation)
+    return {
+      ok: true,
+      delivery_status: reservation.known!.status,
+      delivery_attempt: reservation.known!,
+    };
+  // Only committed reservations reach the provider. An unresolved attempt blocks
+  // fresh keys, even if the process dies after provider acceptance.
+  const result = await sendEmail(reservation.config, {
+    to: reservation.to,
+    subject: `Rechnung ${reservation.original.number}`,
+    text: 'Anbei die formal unvollständige Rechnung. Die fehlende Steuernummer wird nach Erteilung separat ergänzt. Keine Zusage zum Vorsteuerabzug.',
+    attachments: [
+      {
+        filename: `Rechnung-${invoiceId}.pdf`,
+        content: reservation.bytes,
+        contentType: 'application/pdf',
+      },
+    ],
+  });
+  const status =
+    result.status === 'accepted'
+      ? 'provider_accepted'
+      : result.status === 'rejected'
+        ? 'failed'
+        : 'unknown';
+  try {
+    await database.transaction(async (tx) => {
+      await tx.execute(
+        sql`insert into invoice_pending_tax_outcomes(id,tenant_id,invoice_id,attempt_id,status,created_by) values(${randomUUID()},${tenantId()},${invoiceId},${reservation.attempt},${status},${actor})`,
+      );
+      await writeAudit(tx, {
+        actor,
+        action: 'invoice.pending_tax.send_result',
+        entity: 'invoice',
+        entityId: invoiceId,
+        after: {
+          attempt: reservation.attempt,
+          status,
+          provider: 'unosend',
+          provider_message_id:
+            result.status === 'accepted' ? result.messageId : null,
+        },
+      });
+    });
+  } catch {
+    throw new HttpException({ error: 'email_delivery_state_unknown' }, 503);
+  }
+  return {
+    ok: true,
+    delivery_status: status,
+    delivery_attempt: {
+      idempotency_key: dto.idempotency_key!,
+      to: reservation.to,
+      status,
+    },
+  };
+}

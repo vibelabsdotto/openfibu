@@ -299,6 +299,21 @@ export function renderInvoicePdf(
       flow(title(invoice), 22, WIDTH, LEFT, 28, true);
       space(18);
 
+      if (invoice.pending_tax) {
+        const p = invoice.pending_tax;
+        flow('Formal unvollständige Rechnung', 10, WIDTH, LEFT, 14, true);
+        flow(
+          `Tatsächlich abgeschlossener Leistungszeitraum: ${date(p.service_period_start)} bis ${date(p.service_period_end)}. Alle Positionen gehören zu diesem Zeitraum.`,
+          9,
+        );
+        space(6);
+        flow(
+          'Die Steuernummer wurde beantragt und ist noch nicht erteilt. Eine USt-IdNr. liegt nicht vor. Diese Rechnung ist insoweit formal unvollständig. Nach Erteilung ergänzen wir die Angabe durch ein eindeutig zugeordnetes Dokument nach § 31 Absatz 5 UStDV. Eine Zusage zum Vorsteuerabzug ist damit nicht verbunden.',
+          9,
+        );
+        space(16);
+      }
+
       doc.font('Helvetica').fontSize(9);
       const rows = invoice.items.map((it) => [
         String(it.position),

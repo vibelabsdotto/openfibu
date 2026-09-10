@@ -2,7 +2,12 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { DatabaseService } from '../database/database.service';
 import { aggregateUstva, type UstvaInput, type UstvaSums } from '../common/tax';
-import { tenantId } from '../common/tenant';
+import { currentTenant, tenantId } from '../common/tenant';
+import {
+  readMonthlyTaxReport,
+  monthlyMoneySum,
+  monthlyReportHash,
+} from '../invoices/monthly-services/reporting';
 import {
   capitalOriginalValid,
   type CapitalClassification,
@@ -45,7 +50,7 @@ export class UstvaService {
           credit.framework as counter_coa_framework, credit.number as counter_coa_number,
           b.posting_kind, b.tax_category, b.amount, b.tax_amount,
           b.tax_rate, b.currency, b.reversal_of, b.booking_date, b.tax_date, b.status,
-          b.invoice_id, b.invoice_payment_id, b.invoice_correction_id, b.invoice_refund_id,
+          b.invoice_id, b.invoice_payment_id, b.invoice_correction_id, b.invoice_refund_id, b.monthly_service_event_id,
           to_jsonb(cc)::text as classification_json, capital_classification_valid(cc)::text as classification_valid, cd.path as classification_path, ce.document_sha256 as classification_sha256, ce.document_bytes as classification_bytes,
           d.direction as import_direction, i.seller_snapshot->>'tax_method' as invoice_tax_method
         from bookings b left join import_directions d on d.id = b.id
@@ -98,6 +103,9 @@ export class UstvaService {
         r.invoice_refund_id == null ? null : String(r.invoice_refund_id),
       invoice_tax_method:
         r.invoice_tax_method == null ? null : String(r.invoice_tax_method),
+      ...(r.monthly_service_event_id == null
+        ? {}
+        : { monthly_service_event_id: String(r.monthly_service_event_id) }),
     }));
     for (const [index, raw] of result.rows.entries()) {
       if (!raw.classification_json) continue;
@@ -122,11 +130,52 @@ export class UstvaService {
       rows,
       tid,
     );
-    return aggregateUstva(
+    const resultTotals = aggregateUstva(
       await attachTaxCaseEvidence(this.databaseService.db, adjusted, tid),
       period,
       method,
       tid,
     );
+    const to = new Date(Date.UTC(2026, month - 1 + length, 0))
+      .toISOString()
+      .slice(0, 10);
+    const monthly = await readMonthlyTaxReport(
+      this.databaseService.db,
+      { tenant_id: tid, actor: currentTenant().email },
+      from,
+      to,
+      method,
+      { unsupportedAsBlocker: true },
+    );
+    // Preserve legacy fingerprints for tenants with no monthly contract.
+    if (!monthly.sources.length) return resultTotals;
+    resultTotals.kz81_basis_19 = monthlyMoneySum(
+      resultTotals.kz81_basis_19,
+      monthly.kz81_basis_19,
+    );
+    resultTotals.kz81_tax_19 = monthlyMoneySum(
+      resultTotals.kz81_tax_19,
+      monthly.kz81_tax_19,
+    );
+    resultTotals.kz83_balance = monthlyMoneySum(
+      resultTotals.kz83_balance,
+      monthly.kz81_tax_19,
+    );
+    resultTotals.monthly_services = monthly;
+    resultTotals.blocking_issues.push(
+      ...monthly.blocking_issues.map((issue) => ({
+        ...issue,
+        id: issue.item_id ?? issue.invoice_id,
+      })),
+    );
+    resultTotals.warn.push(
+      ...new Set(monthly.blocking_issues.map((issue) => issue.reason)),
+    );
+    resultTotals.mapping_version += '+monthly-v2';
+    resultTotals.snapshot_hash = monthlyReportHash({
+      journal_snapshot_hash: resultTotals.snapshot_hash,
+      monthly_services: monthly,
+    });
+    return resultTotals;
   }
 }

@@ -7,6 +7,8 @@ import { changeContext, getContext, listContexts, resolveSelection, tokenProvena
 import { aliasesFor, buildCatalog, completionScript, GLOBAL_FLAGS, leafHelp, llmsDocs, LOCAL_FLAGS, VERSION } from './catalog.mjs';
 import { readLoginToken } from './token-input.mjs';
 import { INVOICE_TEMPLATE_HELP } from './invoice-template-commands.mjs';
+import { requiredFieldLines } from './invoice-inputs.mjs';
+import { MONTHLY_SERVICE_HELP } from './invoice-monthly-commands.mjs';
 
 export const HANDLERS = {
   bookings: C.cmdBookings,
@@ -59,6 +61,7 @@ const HELP = { booking: C.BOOKING_HELP, document: C.DOCUMENT_HELP, account: C.AC
 HELP['invoice tax-supplement'] = `${INVOICE_PDF_HELP}\n\n${TAX_SUPPLEMENT_HELP}`;
 HELP.closing = CLOSING_HELP;
 HELP['invoice-template'] = INVOICE_TEMPLATE_HELP;
+HELP['invoice service-event'] = MONTHLY_SERVICE_HELP;
 HELP.closings = CLOSING_HELP;
 HELP.closecalc = CLOSING_HELP;
 const GLOBAL = GLOBAL_FLAGS;
@@ -222,7 +225,11 @@ export function reportError(error, json) {
   const result = { error: code, detail: error instanceof Error ? error.message : String(error), ...(status !== undefined ? { status } : {}) };
   for (const name of ['unknown_fields', 'valid_fields']) if (Array.isArray(body[name])) result[name] = body[name];
   if (Array.isArray(body.blocking_issues)) result.blocking_issues = body.blocking_issues.filter((item) => item && typeof item.code === 'string' && typeof item.action === 'string').map((item) => ({ code: item.code, action: item.action, ...(Array.isArray(item.ids) ? { ids: item.ids.filter((id) => typeof id === 'string') } : {}) }));
-  const output = json ? `${JSON.stringify(result, null, 2)}\n` : `✗ ${result.detail}\n`;
+  if (body.error === 'invoice_required_fields') {
+    if (typeof body.stage === 'string') result.stage = body.stage;
+    if (Array.isArray(body.fields)) result.fields = body.fields;
+  }
+  const output = json ? `${JSON.stringify(result, null, 2)}\n` : [`✗ ${result.detail}`, ...requiredFieldLines(result.fields)].join('\n') + '\n';
   process.stderr.write(output.replace(/\bva(?:i)?_[a-zA-Z0-9_]+/g, "[redacted]"));
   process.exitCode = 1;
 }

@@ -30,11 +30,17 @@ Rechnungen, Angebote und Steuernummer-Ergänzungen werden ausschließlich über 
 
 ### Nachvollziehbare Ergänzung einer Steuernummer
 
-Der beauftragte Ergänzungsweg und die ausdrücklich gewählte PDF-Finalisierung folgen [INVOICE-TAX-SUPPLEMENTS.md](INVOICE-TAX-SUPPLEMENTS.md). Dieser Zusatz präzisiert die historische Pflicht zur gemeinsamen PDF/XML-Erzeugung: geprüfte gewöhnliche Inlands-PDF-Rechnungen archivieren nur PDF, niemals unvollständiges XRechnung-XML. Die Kleinbetragsgrenze beträgt einschließlich 250 EUR brutto. Größere Neurechnungen bleiben ohne beide alternativ ausreichenden Nummern gesperrt. Originale und Buchhaltung bleiben bei Ergänzung unverändert; separate Belege und Versandereignisse sind mandantengebunden und historisiert. Nicht unterstützte Formate und Sonderfälle bleiben gesperrt.
+Der beauftragte Ergänzungsweg und die ausdrücklich gewählte PDF-Finalisierung folgen [INVOICE-TAX-SUPPLEMENTS.md](INVOICE-TAX-SUPPLEMENTS.md). Dieser Zusatz präzisiert die historische Pflicht zur gemeinsamen PDF/XML-Erzeugung: geprüfte gewöhnliche Inlands-PDF-Rechnungen archivieren nur PDF, niemals unvollständiges XRechnung-XML. Die Kleinbetragsgrenze beträgt einschließlich 250 EUR brutto. Größere Neurechnungen bleiben ohne beide alternativ ausreichenden Nummern im Normalweg gesperrt. Ausschließlich das ausdrücklich bestätigte `pending_tax`-Opt-in erlaubt den beschriebenen formal unvollständigen Inlands-PDF-Sonderweg bei tatsächlich eingereichtem Antrag und abgeschlossenem Einzelzeitraum. Es ersetzt keine fehlende Pflichtangabe und macht keine Vorsteuer- oder Zahlungszusage. Originale und Buchhaltung bleiben bei Ergänzung unverändert; separate Belege und Versandereignisse sind mandantengebunden und historisiert. Nicht unterstützte Formate und Sonderfälle bleiben gesperrt.
 
 ### Wiederverwendbare Rechnungsvorlagen
 
 Der beauftragte Vorlagenablauf folgt [INVOICE-TEMPLATES.md](INVOICE-TEMPLATES.md). Benannte kundenbezogene Vorlagen sind von Rechnungen getrennte Arbeitsdaten. Jede Verwendung erzeugt einen unabhängigen Entwurf mit ausdrücklich gewähltem Monat, tatsächlichen Rechnungsdaten und aktuellen eigenen Verkäuferdaten. Kein automatischer Nummernverbrauch, keine Buchung, Finalisierung oder Zustellung. Mandantentrennung, Versionsprüfung und Idempotenz sichern Speichern und Kopieren; historische Rechnungssnapshots bleiben unverändert.
+
+### Pflichtfelder und monatliche Leistungszeiträume
+
+Neue und geänderte Rechnungsentwürfe sowie Vorlagen folgen [INVOICE-REQUIRED-FIELDS.md](INVOICE-REQUIRED-FIELDS.md). Leere Kunden-/Positionsdaten und fehlende Zahlungsvereinbarungen sind keine speicherbaren neuen Rechnungszustände. Eine Vorlage verwendet relative Zeitraumregeln, der konkrete Entwurf echte Einzelperioden. Kein automatischer 14-Tage-Standard, kein fiktives globales Leistungsdatum, kein Nummernverbrauch bei Entwurfsanlage. Altbestand bleibt lesbar und bewusst reparierbar.
+
+Der ausdrücklich gewählte Monatsweg folgt [INVOICE-SERVICE-PERIODS.md](INVOICE-SERVICE-PERIODS.md). Für noch unerbrachte Monatsleistungen ist die Rechnung zunächst eine Zahlungsanforderung, keine vorzeitig realisierte Hauptbuchforderung. Echte Vorauszahlungen, belegter Leistungsabschluss und spätere Zahlungen werden getrennt und genau einmal gebucht. Diese Regel präzisiert die allgemeine Rechnungsbuchung oben und hat bei registrierten Monatsleistungen Vorrang. Der neue Writer ersetzt dort den alten, auch beim bestehenden Payments-Endpunkt. Unterstützt sind gewöhnliche Inlandsleistungen in EUR, 19 Prozent, Soll, SKR04. Die Kombination mit `pending_tax` bleibt gesperrt; erlaubte Kleinbetragsrechnungen ohne Steuerkennung bleiben möglich.
 
 ### Vollständige Verkäuferangaben und lesbare PDFs
 
@@ -250,7 +256,7 @@ List-Query: `?page&limit(≤100)&sort&order&search&filters` (`filters` = JSON `[
 | GET | `/v1/invoices/:id/xrechnung` | EN-16931-XML |
 | POST | `/v1/invoices/:id/send` | `{to?}` Versand über die Unosend-HTTPS-API mit archiviertem PDF und gegebenenfalls XML-Anhang |
 | POST | `/v1/invoices/:id/convert` | Quote → Invoice (setzt `source_quote_id`) |
-| GET | `/v1/open-items` | Offene Posten (`sent|partial`, mit Restbetrag) |
+| GET | `/v1/open-items` | Offene Posten mit Restbetrag; jeder Eintrag enthält `reminder_blocked_reason: 'pending_tax_completion_required' \| null`, unabhängig von Fälligkeitsdatum und Vorschauzeitraum |
 | GET/POST | `/v1/reminders` | `?due_within_days=7` Fälligkeitsvorschau / `{invoice_id!, level!, ...}` → 201 |
 | GET/POST | `/v1/assets` | `?method=` / `{name!, category_id!, acquired_at!, cost_eur!, method!}` → 201 (INV-Nr. auto) |
 | GET/PUT/DELETE | `/v1/assets/:id` | inkl. `schedule` (AfA-Plan live) |

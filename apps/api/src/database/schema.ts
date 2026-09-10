@@ -24,11 +24,15 @@ export * from '../db/assets_time';
 export * from '../db/sales';
 export * from '../db/filings';
 export * from '../db/invoice-tax-supplements';
+export * from '../db/invoice-pending-tax';
+export * from '../db/invoice-integration';
 export * from '../db/booking-evidence';
 export * from '../closings/schema';
 
 import { filingSchema } from '../db/filings';
 import { invoiceTaxSupplementSchema } from '../db/invoice-tax-supplements';
+import { invoicePendingTaxSchema } from '../db/invoice-pending-tax';
+import { invoiceIntegrationSchema } from '../db/invoice-integration';
 import { bookingEvidenceSchema } from '../db/booking-evidence';
 import { closingSchema } from '../closings/schema';
 
@@ -120,6 +124,8 @@ export const databaseSchema = {
   ...ledgerSchema,
   ...filingSchema,
   ...invoiceTaxSupplementSchema,
+  ...invoicePendingTaxSchema,
+  ...invoiceIntegrationSchema,
   ...bookingEvidenceSchema,
   ...closingSchema,
   assetCategories,

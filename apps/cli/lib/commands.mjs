@@ -4,10 +4,12 @@
  * Amounts are passed as EUR strings (--amount 19.99 → amount_eur) and
  * displayed with 2 decimals + EUR.
  */
-import { UsageError, connect, download, request, upload } from "./client.mjs";
+import { ApiError, UsageError, connect, download, request, upload } from "./client.mjs";
 import { booleanFlag, integerFlag, jsonFlag, LIST_FLAGS, listQuery } from "./fields.mjs";
-import { dateFlag, invoiceFinalizeBody, INVOICE_PDF_HELP, TAX_SUPPLEMENT_HELP, positiveEuroFlag } from "./financial-commands.mjs";
+import { dateFlag, invoiceFinalizeBody, invoiceSendBody, invoiceTracking, invoiceDeliveryLabel, INVOICE_PDF_HELP, TAX_SUPPLEMENT_HELP, PENDING_TAX_FLAGS, positiveEuroFlag } from "./financial-commands.mjs";
 import { BOOKING_TAX_HELP, bookingTaxLabel, validateCapitalBooking } from "./booking-tax.mjs";
+import { draftDetails, draftFields, draftItemInput, INVOICE_REQUIRED_FIELDS_HELP } from "./invoice-inputs.mjs";
+import { monthlyFinalizeBody, monthlyPaymentBody, MONTHLY_PAYMENT_FLAGS, MONTHLY_SERVICE_HELP } from "./invoice-monthly-commands.mjs";
 
 /** Parsed flag bag — `instance` and `json` are reserved, everything else is a command flag. */
 export function flag(args, ...names) {
@@ -168,9 +170,9 @@ export const COMMAND_FLAGS = {
   "invoice show": [...GLOBAL_FLAGS, "id"],
   "invoice add": [...GLOBAL_FLAGS, "contact-id", "item", "items", "issue-date", "due-date", "valid-until", "notes"],
   "invoice update": [...GLOBAL_FLAGS, "id", "notes", "due-date", "issue-date"],
-  "invoice finalize": [...GLOBAL_FLAGS, "id", "invoice-format", "business-case", "recipient-consent"],
+  "invoice finalize": [...GLOBAL_FLAGS, "id", "format", "invoice-format", "business-case", "recipient-consent", "pending-tax", ...PENDING_TAX_FLAGS],
   "invoice rm": [...GLOBAL_FLAGS, "id"],
-  "invoice send": [...GLOBAL_FLAGS, "id", "to"],
+  "invoice send": [...GLOBAL_FLAGS, "id", "to", "pending-tax", "idempotency-key", "confirm-send"],
   "invoice payment": GLOBAL_FLAGS,
   "invoice payment add": [...GLOBAL_FLAGS, "id", "amount", "booking-id", "bank-account-id", "paid-at"],
   "invoice pdf": [...GLOBAL_FLAGS, "id", "out"],
@@ -216,7 +218,12 @@ for (const key of ["skr add", "skr update"]) COMMAND_FLAGS[key].push("is-default
 for (const key of ["article add", "article update"]) COMMAND_FLAGS[key].push("description");
 for (const key of ["invoice add", "invoice update", "quote add"]) COMMAND_FLAGS[key].push("contact-id", "item", "items", "delivery-date", "buyer-reference", "seller-snapshot", "buyer-snapshot", "valid-until", "issue-date", "due-date");
 COMMAND_FLAGS["invoice update"].push("status");
-COMMAND_FLAGS["quote update"] = COMMAND_FLAGS["invoice update"];
+COMMAND_FLAGS["quote update"] = [...COMMAND_FLAGS["invoice update"]];
+for (const key of ["invoice add", "invoice update"]) COMMAND_FLAGS[key].push("seller-contact-id", "payment-terms");
+COMMAND_FLAGS["invoice add"].push("idempotency-key");
+COMMAND_FLAGS["invoice update"].push("expected-version");
+COMMAND_FLAGS["invoice finalize"].push("monthly-services");
+COMMAND_FLAGS["invoice payment add"].push(...MONTHLY_PAYMENT_FLAGS);
 for (const key of ["booking add", "booking update"]) COMMAND_FLAGS[key].push("tax-category");
 COMMAND_FLAGS.bookings.push("include-counter");
 COMMAND_FLAGS["booking add"].push("document-id");
@@ -1189,9 +1196,10 @@ export async function cmdInvoices(args, ctx, docType) {
         number: inv.number ?? "",
         buyer: inv.buyer_name ?? inv.buyer_snapshot?.name ?? inv.buyer_snapshot?.display_name ?? "",
         gross: eurCell(inv, "gross_total_eur", "gross_total"),
-        status: inv.status ?? ""
+        status: inv.status ?? "",
+        ...invoiceTracking(inv)
       })),
-      ["id", "number", "buyer", "gross", "status"]
+      ["id", "number", "buyer", "gross", "status", ...new Set(rows.flatMap((inv) => Object.keys(invoiceTracking(inv))))]
     )
   );
   console.log(`\n${rows.length}/${total} ${docType === "quote" ? "Angebot(e)" : "Rechnung(en)"} auf ${url}`);
@@ -1225,12 +1233,16 @@ Usage:
   vibe-accounting invoice pdf <id> --out <file>
   vibe-accounting invoice xml <id> --out <file>   (XRechnung EN 16931)
 
+${INVOICE_REQUIRED_FIELDS_HELP}
+
+${MONTHLY_SERVICE_HELP}
+
 ${INVOICE_PDF_HELP}
 
 ${TAX_SUPPLEMENT_HELP}`;
 
 /** --item "Text | Menge | Nettopreis | Steuer" (repeatable) + --items JSON → invoice items. */
-function invoiceItems(args, required) {
+function invoiceItems(args, required, update = false) {
   const items = [];
   const rawJson = flag(args, "items");
   if (rawJson !== undefined) {
@@ -1238,20 +1250,24 @@ function invoiceItems(args, required) {
     try {
       parsed = JSON.parse(rawJson);
     } catch {
-      throw new UsageError(`--items must be valid JSON (got "${rawJson}")`);
+      throw new UsageError("--items must be valid JSON");
     }
     if (!Array.isArray(parsed)) throw new UsageError("--items must be a JSON array");
-    items.push(...parsed);
+    items.push(...parsed.map((item) => draftItemInput(item, update)));
   }
   for (const spec of flagAll(args, "item")) {
     const parts = spec.split("|").map((p) => p.trim());
-    const [description, qty, net, tax, unit] = parts;
+    if (parts.length > 8) throw new UsageError("--item erwartet höchstens acht Felder; Text mit | als --items JSON angeben");
+    const [description, qty, net, tax, unit, start, end, exemption] = parts;
     if (!description) throw new UsageError(`--item needs at least a text (got "${spec}")`);
     const item = { description };
     if (qty) item.quantity = qty;
     if (net) item.net_price_eur = net;
     if (tax) item.tax_rate = tax;
     if (unit) item.unit = unit;
+    if (start) item.service_period_start = start;
+    if (end) item.service_period_end = end;
+    if (exemption) item.tax_exemption_reason = exemption;
     items.push(item);
   }
   if (required && items.length === 0) {
@@ -1278,10 +1294,12 @@ export async function cmdInvoiceShow(args, ctx) {
     `  Steuer: ${eurCell(inv, "tax_total_eur", "tax_total")}`,
     `  Brutto: ${eurCell(inv, "gross_total_eur", "gross_total")}`
   ];
+  lines.push(...draftDetails(inv));
+  for (const [label, value] of Object.entries(invoiceTracking(inv))) lines.push(`  ${label}: ${value}`);
   if (Array.isArray(inv.items) && inv.items.length) {
     lines.push(`  Positionen (${inv.items.length}):`);
     for (const it of inv.items)
-      lines.push(`    ${it.position ?? ""}. ${it.description ?? ""} × ${it.quantity ?? 1} à ${eurCell(it, "net_price_eur", "net_price")}`);
+      lines.push(`    ${it.position ?? ""}. ${it.description ?? ""} × ${it.quantity ?? "?"} ${it.unit ?? ""} à ${eurCell(it, "net_price_eur", "net_price")} | ${it.service_period_start ?? "?"} bis ${it.service_period_end ?? "?"}${it.tax_exemption_reason ? ` | ${it.tax_exemption_reason}` : ""}`);
   }
   if (Array.isArray(inv.payments) && inv.payments.length) {
     lines.push(`  Zahlungen (${inv.payments.length}):`);
@@ -1301,6 +1319,7 @@ export async function cmdInvoiceAdd(args, ctx, docType = "invoice") {
   const items = invoiceItems(args, true);
   const body = { contact_id: contactId, items };
   if (docType === "quote") body.document_type = "quote";
+  else draftFields(args, body, true);
   copyOpts(args, body, [
     ["issue-date", "issue_date"],
     ["due-date", "due_date"],
@@ -1329,9 +1348,10 @@ export async function cmdInvoiceUpdate(args, ctx, docType = "invoice") {
     ["contact-id", "contact_id"], ["delivery-date", "delivery_date"],
     ["buyer-reference", "buyer_reference"], ["status", "status"]
   ]);
-  if (args.item !== undefined || args.items !== undefined) body.items = invoiceItems(args, false);
+  if (args.item !== undefined || args.items !== undefined) body.items = invoiceItems(args, false, docType === "invoice");
   for (const name of ["seller-snapshot", "buyer-snapshot"]) if (args[name] !== undefined) body[name.replaceAll("-", "_")] = jsonFlag(args[name], name, "object");
-  if (Object.keys(body).length === 0) throw new UsageError("vibe-accounting invoice update needs at least one field to change");
+  if (docType === "invoice") draftFields(args, body);
+  if (Object.keys(body).filter((field) => field !== "expected_version").length === 0) throw new UsageError("vibe-accounting invoice update needs at least one field to change");
   const data = await request(url, { method: "PUT", path: `/v1/${docType === "quote" ? "quotes" : "invoices"}/${encodeURIComponent(id)}`, body, token: key });
   const inv = data?.invoice ?? data;
   emit(ctx, `✓ Rechnung aktualisiert ${inv.number ?? inv.id ?? id}`, data);
@@ -1345,10 +1365,13 @@ export async function cmdInvoiceFinalize(args, ctx) {
   checkUnknownFlags("invoice finalize", args);
   const { url, key } = connect(args.instance);
   const id = positionalId(args, "vibe-accounting invoice finalize needs --id <id>");
-  const body = invoiceFinalizeBody(args);
+  const monthly = monthlyFinalizeBody(args);
+  const base = invoiceFinalizeBody(args);
+  const body = monthly ? { ...base, monthly_services: monthly } : base;
   const data = await request(url, { method: "POST", path: `/v1/invoices/${encodeURIComponent(id)}/finalize`, ...(body === undefined ? {} : { body }), token: key });
   const inv = data?.invoice ?? data;
-  emit(ctx, `✓ Rechnung finalisiert ${inv.number ?? inv.id ?? id}`, data);
+  const tracking = Object.entries(invoiceTracking(inv)).map(([label, value]) => `  ${label}: ${value}`);
+  emit(ctx, [`Rechnung finalisiert ${inv.number ?? inv.id ?? id}${body?.pending_tax ? ', formal unvollständig. Keine Vorsteuerzusage.' : ''}`, ...tracking].join('\n'), data);
 }
 
 export async function cmdInvoiceRm(args, ctx, docType = "invoice") {
@@ -1369,16 +1392,15 @@ export async function cmdInvoiceSend(args, ctx) {
   }
   const { url, key } = connect(args.instance);
   const id = need(args, "id", "vibe-accounting invoice send needs --id <id>");
-  const body = {};
-  const to = flag(args, "to");
-  if (to !== undefined) body.to = to;
-  const data = await request(url, {
-    method: "POST",
-    path: `/v1/invoices/${encodeURIComponent(id)}/send`,
-    body,
-    token: key
-  });
-  emit(ctx, `✓ Rechnung versendet ${id}`, data);
+  const body = invoiceSendBody(args);
+  let data;
+  try {
+    data = await request(url, { method: "POST", path: `/v1/invoices/${encodeURIComponent(id)}/send`, body, token: key });
+  } catch (error) {
+    if (body.idempotency_key && error instanceof ApiError) error.message += '\nVersandausgang ggf. unklar. Schlüssel und Payload beibehalten; auf derselben Instanz mit invoice show <invoice-id> --json zurücklesen. Nicht automatisch wiederholen oder einen neuen Schlüssel wählen.';
+    throw error;
+  }
+  emit(ctx, data?.delivery_status !== undefined || body.idempotency_key ? `Originalversand ${id}: ${invoiceDeliveryLabel(data?.delivery_status)}` : `✓ Rechnung versendet ${id}`, data);
 }
 
 export async function cmdInvoicePaymentAdd(args, ctx) {
@@ -1389,10 +1411,11 @@ export async function cmdInvoicePaymentAdd(args, ctx) {
   checkUnknownFlags("invoice payment add", args);
   const { url, key } = connect(args.instance);
   const id = positionalId(args, "vibe-accounting invoice payment add needs --id <invoiceId>");
-  const amount = need(args, "amount", "vibe-accounting invoice payment add needs --amount <eur> (z. B. 19.99)");
-  positiveEuroFlag(amount, 'amount', 128);
+  const monthly = monthlyPaymentBody(args);
+  const amount = monthly ? flag(args, "amount") : need(args, "amount", "vibe-accounting invoice payment add needs --amount <eur> (z. B. 19.99)");
+  if (amount !== undefined) positiveEuroFlag(amount, 'amount', 128);
   if (args['paid-at'] !== undefined) dateFlag(args['paid-at'], 'paid-at');
-  const body = { amount_eur: amount };
+  const body = monthly ?? { amount_eur: amount };
   copyOpts(args, body, [
     ["booking-id", "booking_id"],
     ["bank-account-id", "bank_account_id"],
@@ -1404,7 +1427,7 @@ export async function cmdInvoicePaymentAdd(args, ctx) {
     body,
     token: key
   });
-  emit(ctx, `✓ Zahlung gebucht ${eurCell({ amount_eur: amount })} auf Rechnung ${id}`, data);
+  emit(ctx, `✓ Zahlung gebucht ${eurCell({ amount_eur: amount })} auf Rechnung ${id}${monthly ? "; belegte Monatsallokationen. Mit invoice service-ledger zurücklesen." : ""}`, data);
 }
 
 export async function cmdInvoiceFile(args, ctx, kind) {
@@ -1467,6 +1490,18 @@ export async function cmdReminders(args, ctx) {
   });
   const { rows, total } = asList(data, "reminders");
   if (ctx.json) return emit(ctx, "", data);
+  if (flag(args, "due-within-days") !== undefined) {
+    if (rows.length === 0) return console.log("Keine fälligen Rechnungen gefunden.");
+    console.log(table(rows.map(r => ({
+      Rechnung: r.number ?? short(r.invoice_id),
+      Fällig: r.due_date ?? "",
+      Offen: r.remaining_eur ?? "",
+      Mahnstufe: r.suggested_level ?? "gesperrt",
+      Hinweis: r.delivery_notice ?? "",
+    })), ["Rechnung", "Fällig", "Offen", "Mahnstufe", "Hinweis"]));
+    console.log(`\n${rows.length}/${total} Fällige Rechnung(en) auf ${url}`);
+    return;
+  }
   if (rows.length === 0) return console.log("Keine Mahnungen gefunden.");
   console.log(
     table(

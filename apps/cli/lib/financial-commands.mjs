@@ -21,21 +21,100 @@ export const CLOSING_HELP = `vibe-accounting closing: Vorbereitung, kein fertige
 export const CAPTURE_POLICY_ACCESS = 'Erfassungsrichtlinien schreiben erfordert die aktuelle Owner-Rolle im Zielmandanten und beide Token-Scopes write und admin. read ist zusätzlich für Anmeldung und Rücklesung nötig. Als Owner mit Web-Session unter /settings/tokens der zugehörigen Web-Instanz ausdrücklich read, write und admin samt Laufzeit wählen. Den neuen Token privat speichern und mit vibe-accounting auth login --token-file <private-datei> --instance <ziel-url> anmelden. Bestehende Tokens werden nicht hochgestuft.';
 export const CAPTURE_POLICY_HELP = `${CAPTURE_POLICY_ACCESS}\nInterne Fristen, keine gesetzlichen Standardfristen. Leere Barkassenliste ausdrücklich mit --cash-coa-ids '[]' angeben. Jede Anlage erzeugt eine neue historische Richtlinie, keine Rückdatierung. Danach mit booking capture-policy --json und booking controls --json auf derselben Instanz zurücklesen. Historische Erfassungslücken und fehlende Originalnachweise bleiben sichtbar. Bei unklarem Transportausgang zuerst lesen, nicht blind erneut anlegen.`;
 
+export const INVOICE_TRACKING_HELP = `invoice show|get <invoice-id> und invoices zeigen den serverseitigen Pflichtstatus tax_completion_status getrennt vom Zahlungsstatus und vom Originalversand delivery_status.
+  pending_tax.completion_due_date bleibt auch nach Fristablauf und Jahreswechsel sichtbar.
+  needs_supplement: Ergänzung erforderlich; needs_transmission: erstellt, Übermittlung ausstehend;
+  transmission_unknown: Übermittlung unklar; provider_accepted: Provider-Annahme, kein Zustellnachweis;
+  not_required: keine Pflicht-Ergänzung. Kein frei setzbares Erledigt-Flag.
+  Originalversand: not_sent|sending|provider_accepted|failed|unknown. Unbekannte/fehlende
+  Angaben werden nicht als Erfolg gedeutet. --json erhält die vollständigen API-Felder.
+  Lesen braucht read. Keine automatische Finalisierung, Ergänzung oder Mail durch Rücklesung.`;
+
+export const PENDING_TAX_HELP = `Sonderweg bei tatsächlich beantragter, noch nicht erteilter Steuernummer:
+  invoice finalize <invoice-id> --format pdf --business-case domestic-standard
+      --recipient-consent true --pending-tax --application-date YYYY-MM-DD
+      --tax-office <finanzamt> --application-reference <eingangsbelegreferenz>
+      --confirm-application --confirm-incomplete
+      --service-period-start YYYY-MM-DD --service-period-end YYYY-MM-DD
+      --confirm-completed-single-period --idempotency-key <finalisierungsschluessel-uuid>
+  Das Original ist formal unvollständig, keine Zusage einer ordnungsgemäßen Rechnung.
+  Beide Nummern müssen tatsächlich noch nicht erteilt und die Steuerfelder leer sein.
+  Eine erteilte eigene Alternativnummer gehört in den Normalweg, keine Platzhalter oder
+  private Steuer-ID. Der Antrag allein ersetzt weder Steuernummer noch USt-IdNr.
+  --confirm-application bestätigt die tatsächliche Einreichung. Finanzamt 3..200 Zeichen,
+  Belegreferenz 3..500 Zeichen, nicht nur Leerraum. Antragstag spätestens Ausstellungsdatum.
+  Text und UUID bleiben unverändert; es gibt keine amtliche Zuordnungsprüfung.
+  --confirm-incomplete bestätigt Pflichtmangel, Ergänzungspflicht, Fristen und Kundenrisiko:
+  Kunden können Berichtigung und ggf. Zurückhaltung der Zahlung verlangen, nicht zwingend
+  nur des Steueranteils. Keine Vorsteuerzusage, Zahlungsgarantie oder Fristverlängerung.
+  --confirm-completed-single-period bestätigt alle Positionen in EINEM Kalendermonat,
+  tatsächlich abgeschlossene Leistung und keine vorzeitigen Zahlungen oder Vorauszahlungen.
+  Laufende Monate, Vorausabrechnung/Anzahlungen und gemischte Leistungszeiträume sind
+  nicht unterstützt, auch bei Kleinbeträgen. Nie Daten oder Abschlussbestätigungen erfinden.
+  Nur gewöhnlicher inländischer B2B-Fall in EUR, 7 % oder 19 %, Aussteller und Käufer DE.
+  Leistung 2025/2026, tatsächliche Ausstellung/Übermittlung 2026. Die API verlangt das
+  tatsächliche Berliner Tagesdatum als issue_date, delivery_date gleich service_period_end,
+  Beginn <= Ende <= heute und höchstens sechs Kalendermonate seit Leistungsvollendung.
+  Die API prüft Rechnung, Betragsgrenze, Nummern, tatsächliche Daten und Periodensperren.
+  Bei <=250 EUR brutto den normalen §33-PDF-Weg ohne --pending-tax verwenden.
+  Größere Summen nicht künstlich aufteilen. Die Antragsdaten werden verschachtelt als
+  pending_tax gesendet, keine erfundenen Nummern oder Änderung finanzieller Felder.
+  Akteur, accepted_at und completion_due_date bestimmt ausschließlich der Server.
+  Sonderfinalisierung und Originalversand nur Owner mit beiden Token-Scopes write und admin,
+  read zusätzlich für Anmeldung und Rücklesung. Keine automatische Finalisierung oder Mail.
+  Nach Finalisierung invoice show <invoice-id> --json auf derselben Instanz lesen.
+  Schlüssel und Payload beibehalten: identische Wiederholung liefert dasselbe Original,
+  abweichender Payload oder Schlüssel idempotency_conflict, keine weitere Nummer/Forderung.
+  Bei unklarem Ausgang zuerst lesen, nicht blind wiederholen. CLI erzeugt keine UUID.
+
+Kontrollierter Originalversand als eigener ausdrücklicher Auftrag:
+  invoice send <invoice-id> --pending-tax --confirm-send
+      --idempotency-key <versandschluessel-uuid> [--to <email>]
+  --confirm-send bestätigt den Versand des formal unvollständigen Originals an den Empfänger.
+  --pending-tax beim send erzwingt lokal Schlüssel und Bestätigung, wird nicht im Body gesendet.
+  Auch ein allein angegebener --idempotency-key verlangt --confirm-send. Ohne diese neuen
+  Flags bleibt der bisherige Normalversand erhalten; die API verlangt bei Pending-Originalen
+  immer eine UUID. Versandpayload nur idempotency_key und optional to, ausschließlich Original-PDF.
+  Kein XML, keine automatische Ergänzung, Empfängerpolicy und Tageslimit bleiben verbindlich.
+  Nach send invoice show <invoice-id> --json lesen. Derselbe Schlüssel sendet niemals erneut.
+  sending, unknown und provider_accepted blockieren neue Schlüssel. Nur nach bestätigtem
+  failed einen bewussten neuen Versuch mit neuer UUID wählen. Timeout/Abbruch ist unklar.
+  Provider-Annahme ist kein Zustellnachweis. Original und Ergänzung werden getrennt verfolgt.
+
+${INVOICE_TRACKING_HELP}
+
+  Nach tatsächlicher Nummernerteilung invoice tax-supplement add mit den bestehenden
+  Pflichtflags nutzen, danach ausdrücklich invoice tax-supplement send. Erst Ergänzung UND
+  Provider-Annahme ihrer Übermittlung schließen die Aufgabe technisch, nicht als Zustellgarantie.
+  Originalbytes, Snapshots, Journal, Leistung, Entgelt, Steuer, Zahlungen und Perioden bleiben
+  durch Ergänzung unverändert. Keine automatische UStVA-Korrektur, kein Rückdatieren.
+  Produktgrenzen, keine pauschalen gesetzlichen Verbote. Bei drohender/abgelaufener Frist
+  oder unklaren Fällen Finanzamt/Steuerberatung einschalten. Alternativen: Nummernerteilung
+  beschleunigen, vorhandene eigene Nummer nutzen, bis echter Vollendung mit vereinbartem
+  Termin warten oder fachlich korrekte Vorausrechnung außerhalb dieses Produktwegs verbuchen.
+  Keine Umgehung durch Proforma-Umbenennung oder künstliche Aufteilung. Nach 2026 bleibt
+  die offene Aufgabe sichtbar; spätere Formfrage prüfen, keine automatische PDF-Heilung.`;
+
 export const INVOICE_PDF_HELP = `PDF-Finalisierung ausdrücklich wählen:
   invoice finalize <invoice-id> --invoice-format pdf
       --business-case domestic-standard --recipient-consent true
   Ohne Formatoption bleibt der bisherige POST ohne Body für XRechnung erhalten.
-  --invoice-format xrechnung sendet nur format:xrechnung. Die beiden Bestätigungen
-  sind nur bei pdf zulässig und dort Pflicht. Kein globales --format, keine Quotes.
-  Nur gewöhnliche inländische, abgeschlossene Leistungen in EUR mit 7 % oder 19 %.
+  --format xrechnung sendet nur format:xrechnung. --format und --invoice-format sind
+  alternative Formatoptionen, nie gemeinsam. Die beiden Bestätigungen sind nur bei pdf
+  zulässig und dort Pflicht. Kein globales --format, keine Quotes.
+  Standardweg ohne --monthly-services: nur gewöhnliche inländische, abgeschlossene Leistungen in EUR mit 7 % oder 19 %.
+  Der getrennte Monatsweg verlangt --monthly-services, EUR/19%/Soll/SKR04, eigene Belege
+  und ausdrückliche Bestätigungen. Er unterstützt laufende Monatsleistungen und echte
+  Vorauszahlungen, aber niemals die Kombination mit --pending-tax. Details: invoice service-event add --help.
   Aussteller und Käufer in DE; Geschäftsfall und Zustimmung des Empfängers ausdrücklich
   bestätigen. Anschrift oder Steuersatz allein belegen den Geschäftsfall nicht.
   Keine §§ 3c, 6a, 13b UStG, grenzüberschreitenden Umsätze, steuerfreien Fälle,
-  Kleinunternehmer, Anzahlungen, Gutschriften, B2G oder sonstigen Sonderfälle.
+  Kleinunternehmer, allgemeine Anzahlungen außerhalb des Monatswegs, Gutschriften, B2G oder sonstigen Sonderfälle.
   Positive Summe bis einschließlich 250 EUR brutto: beide Nummern dürfen fehlen,
   PDF auch nach 2026 möglich. Käufer, Leistungsdatum und übrige Pflichtdaten bleiben nötig.
   Ab 250,01 EUR fehlt ohne Steuernummer oder USt-IdNr. eine Pflichtangabe:
-  missing_seller_tax_id, kein Umgehen durch PDF, Platzhalter oder künstliche Aufteilung.
+  Im Normalweg bleibt missing_seller_tax_id. Nur der unten beschriebene ausdrücklich
+  unvollständige Sonderweg ist zusätzlich möglich, kein Platzhalter oder künstliches Aufteilen.
   Nichtleere Nummern müssen auch bei Kleinbeträgen das unterstützte Format erfüllen.
   Über 250 EUR: Leistungs- und Rechnungsdatum nur 01.01.2025 bis 31.12.2026,
   tatsächliche Ausstellung/Übermittlung spätestens 31.12.2026. Keine automatische
@@ -43,7 +122,9 @@ export const INVOICE_PDF_HELP = `PDF-Finalisierung ausdrücklich wählen:
   Danach archivierte Downloads weiter möglich, neuer Standard-PDF-Versand gesperrt.
   Ein Download ist kein Übermittlungsnachweis. PDF archiviert kein unvollständiges XML;
   invoice xml liefert invoice_format_not_supported. PDF-Korrektur/Storno nicht unterstützt.
-  Nach Finalisierung mit invoice show <invoice-id> --json zurücklesen.`;
+  Nach Finalisierung mit invoice show <invoice-id> --json zurücklesen.
+
+${PENDING_TAX_HELP}`;
 
 export const TAX_SUPPLEMENT_HELP = `Separate Steuernummer-Ergänzung:
   invoice tax-supplement list <invoice-id>
@@ -83,7 +164,11 @@ export const TAX_SUPPLEMENT_HELP = `Separate Steuernummer-Ergänzung:
   Nach bestätigter Ablehnung ist ein bewusster neuer Versuch möglich. Nach smtp_accepted
   ist Neuversand gesperrt. Provider-Annahme ist nicht zugestellt. Zustände bleiben
   not_sent|sending|smtp_accepted|failed|unknown mit send_attempts unverändert sichtbar.
-  Keine automatische Übermittlung, Rückdatierung, Vorsteuerzusage oder UStVA-Korrektur.`;
+  Keine automatische Übermittlung, Rückdatierung, Vorsteuerzusage oder UStVA-Korrektur.
+  Bei Pending-Originalen zusätzlich invoice show <invoice-id> --json lesen: Erstellung allein
+  erfüllt die offene Aufgabe nicht. tax_completion_status und completion_due_date bleiben
+  sichtbar bis kontrollierter Übermittlung; provider_accepted ist kein Zustellnachweis.
+  Der historische Ergänzungswert smtp_accepted bleibt unverändert, kein Umbenennen im JSON.`;
 
 // Frozen producers: closings/contract.md, invoices/refund-contract.md,
 // assets/disposal-contract.md. No client accounting or authority inference.
@@ -123,7 +208,7 @@ function text(value, name, max = 2000) {
   return value; // validation is not permission to trim or normalize evidence
 }
 function uuid(value, name) {
-  if (typeof value !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)) throw new UsageError(`--${name} erwartet eine vollständige UUID, unverändert mit Bindestrichen`);
+  if (typeof value !== 'string' || value.trim() !== value || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)) throw new UsageError(`--${name} erwartet eine vollständige UUID, unverändert mit Bindestrichen`);
   return value;
 }
 function choice(value, name, choices) {
@@ -172,16 +257,82 @@ function decisions(value) {
   return items;
 }
 
+const COMPLETION_LABELS = {
+  not_required: 'Keine Pflicht-Ergänzung erforderlich',
+  needs_supplement: 'Steuernummer-Ergänzung erforderlich',
+  needs_transmission: 'Ergänzung erstellt, Übermittlung ausstehend',
+  transmission_unknown: 'Ergänzungsübermittlung unklar, nicht erneut senden',
+  provider_accepted: 'Ergänzung vom Provider angenommen, kein Zustellnachweis',
+};
+const DELIVERY_LABELS = {
+  not_sent: 'Nicht gesendet', sending: 'Versand läuft, nicht erneut senden',
+  provider_accepted: 'Vom Provider angenommen, kein Zustellnachweis',
+  failed: 'Bestätigt fehlgeschlagen', unknown: 'Versandausgang unklar, nicht erneut senden',
+};
+export function invoiceDeliveryLabel(status) {
+  return Object.hasOwn(DELIVERY_LABELS, status) ? DELIVERY_LABELS[status] : 'Status unbekannt, mit invoice show --json zurücklesen';
+}
+export function invoiceTracking(inv) {
+  const fields = {};
+  if (inv.pending_tax || inv.tax_completion_status !== undefined) fields['Ergänzung'] = Object.hasOwn(COMPLETION_LABELS, inv.tax_completion_status) ? COMPLETION_LABELS[inv.tax_completion_status] : 'Status unbekannt, mit invoice show --json zurücklesen';
+  if (inv.pending_tax) fields['Ergänzungsfrist'] = inv.pending_tax.completion_due_date ?? 'Frist unbekannt, mit invoice show --json zurücklesen';
+  if (inv.pending_tax || inv.delivery_status !== undefined) fields['Originalversand'] = invoiceDeliveryLabel(inv.delivery_status);
+  return fields;
+}
+export function invoiceSendBody(args) {
+  const body = {};
+  const controlled = ['pending-tax', 'idempotency-key', 'confirm-send'].some((name) => args[name] !== undefined);
+  if (controlled) {
+    if (args['pending-tax'] !== undefined && args['pending-tax'] !== true) throw new UsageError('--pending-tax muss ausdrücklich gewählt werden');
+    if (args['confirm-send'] !== true) throw new UsageError('Kontrollierter Originalversand verlangt --confirm-send');
+    uuid(args.id ?? args._positional?.[0], 'id');
+    const key = uuid(args['idempotency-key'], 'idempotency-key');
+    body.idempotency_key = key;
+    if (args.to !== undefined && (typeof args.to !== 'string' || args.to.trim() !== args.to || args.to.length > 254 || !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(args.to))) throw new UsageError('--to erwartet genau eine unveränderte E-Mail-Adresse ohne Leerraum');
+  }
+  if (args.to !== undefined) body.to = args.to;
+  return body;
+}
+
+export const PENDING_TAX_FLAGS = ['application-date', 'tax-office', 'application-reference', 'confirm-application', 'confirm-incomplete', 'service-period-start', 'service-period-end', 'confirm-completed-single-period', 'idempotency-key'];
+
+function pendingTaxBody(args) {
+  if (args['pending-tax'] === undefined && !PENDING_TAX_FLAGS.some((name) => args[name] !== undefined)) return undefined;
+  if (args['pending-tax'] !== true) throw new UsageError('Antragsdaten verlangen den ausdrücklich gewählten Sonderweg --pending-tax');
+  uuid(args.id ?? args._positional?.[0], 'id');
+  for (const name of ['confirm-application', 'confirm-incomplete', 'confirm-completed-single-period']) {
+    if (args[name] !== true) throw new UsageError(`--${name} muss ausdrücklich bestätigt werden`);
+  }
+  for (const name of ['application-date', 'service-period-start', 'service-period-end']) dateFlag(args[name], name);
+  for (const [name, max] of [['tax-office', 200], ['application-reference', 500]]) {
+    text(args[name], name, max);
+    if (args[name].length < 3) throw new UsageError(`--${name} erwartet mindestens 3 und höchstens ${max} Zeichen`);
+  }
+  const start = args['service-period-start'], end = args['service-period-end'];
+  if (start > end || start.slice(0, 7) !== end.slice(0, 7)) throw new UsageError('--service-period-start und --service-period-end müssen aufsteigend in demselben Kalendermonat liegen');
+  const key = uuid(args['idempotency-key'], 'idempotency-key');
+  // Actual Berlin issue date, deadline, completion and invoice suitability are
+  // authoritative server checks, never inferred from the workstation clock.
+  return {
+    application_date: args['application-date'], tax_office: args['tax-office'], application_reference: args['application-reference'],
+    application_confirmed: true, incomplete_invoice_confirmed: true,
+    service_period_start: start, service_period_end: end, completed_single_period_confirmed: true, idempotency_key: key,
+  };
+}
+
 export function invoiceFinalizeBody(args) {
-  const format = args['invoice-format'];
-  if (format !== undefined) choice(format, 'invoice-format', ['xrechnung', 'pdf']);
+  if (args.format !== undefined && args['invoice-format'] !== undefined) throw new UsageError('--format und --invoice-format sind Alternativen, nicht gemeinsam zulässig');
+  const format = args.format ?? args['invoice-format'];
+  if (format !== undefined) choice(format, 'format', ['xrechnung', 'pdf']);
+  const pending = pendingTaxBody(args);
+  if (pending && format !== 'pdf') throw new UsageError('--pending-tax verlangt ausdrücklich --format pdf');
   if (format !== 'pdf') {
     if (args['business-case'] !== undefined || args['recipient-consent'] !== undefined) throw new UsageError('--business-case und --recipient-consent sind nur mit --invoice-format pdf zulässig');
     return format === undefined ? undefined : { format };
   }
   choice(args['business-case'], 'business-case', ['domestic-standard']);
   if (booleanFlag(args['recipient-consent'], 'recipient-consent') !== true) throw new UsageError('PDF verlangt die ausdrückliche Zustimmung mit --recipient-consent true');
-  return { format, business_case: args['business-case'], recipient_consent: true };
+  return { format, business_case: args['business-case'], recipient_consent: true, ...(pending ? { pending_tax: pending } : {}) };
 }
 
 export function validateFinancial(spec, args, body) {

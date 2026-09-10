@@ -21,6 +21,7 @@ import {
   date,
   foreignKey,
   unique,
+  uniqueIndex,
   index,
   integer,
   jsonb,
@@ -142,6 +143,7 @@ export const invoiceTemplates = pgTable(
     name: text('name').notNull(),
     contactId: uuid('contact_id'),
     buyerSnapshot: jsonb('buyer_snapshot').notNull().default({}),
+    paymentTerms: jsonb('payment_terms'),
     notes: text('notes').notNull().default(''),
     items: jsonb('items').notNull().default([]),
     version: integer('version').notNull().default(1),
@@ -201,6 +203,9 @@ export const invoices = pgTable(
     templateMonth: text('template_month'),
     idempotencyKey: uuid('idempotency_key'),
     templateRequestHash: text('template_request_hash'),
+    paymentTerms: jsonb('payment_terms'),
+    sellerContactId: uuid('seller_contact_id'),
+    draftVersion: integer('draft_version').notNull().default(1),
     issueDate: date('issue_date'),
     dueDate: date('due_date'),
     validUntil: date('valid_until'),
@@ -211,6 +216,9 @@ export const invoices = pgTable(
     pdfRecipientConsent: boolean('pdf_recipient_consent')
       .notNull()
       .default(false),
+    /** Immutable explicit pending-tax request plus server acceptance stamp. */
+    pendingTax: jsonb('pending_tax'),
+    pendingTaxFingerprint: text('pending_tax_fingerprint'),
     /** Eingefrorenes XRechnung-XML + Hashes (P0-08, gesetzt bei finalize). */
     finalizedXml: text('finalized_xml'),
     finalizedPdfB64: text('finalized_pdf_b64'),
@@ -227,8 +235,20 @@ export const invoices = pgTable(
       'invoice_format_check',
       sql`(${t.invoiceFormat}='xrechnung' AND ${t.pdfBusinessCase} IS NULL AND NOT ${t.pdfRecipientConsent}) OR (${t.invoiceFormat}='pdf' AND ${t.documentType}='invoice' AND ${t.pdfBusinessCase} IS NOT DISTINCT FROM 'domestic-standard' AND ${t.pdfRecipientConsent} AND ${t.finalizedXml} IS NULL AND ${t.xmlSha256} IS NULL)`,
     ),
+    check(
+      'invoice_pending_tax_pair',
+      sql`(${t.pendingTax} is null and ${t.pendingTaxFingerprint} is null) or (${t.pendingTax} is not null and jsonb_typeof(${t.pendingTax})='object' and ${t.pendingTaxFingerprint} is not null and ${t.pendingTaxFingerprint} ~ '^[a-f0-9]{64}$')`,
+    ),
+    uniqueIndex('invoice_pending_tax_request_unique')
+      .on(t.tenantId, sql`lower(${t.pendingTax}->>'idempotency_key')`)
+      .where(sql`${t.pendingTax} is not null`),
     unique('invoices_tenant_id_unique').on(t.tenantId, t.id),
     unique('invoice_template_request_unique').on(t.tenantId, t.idempotencyKey),
+    foreignKey({
+      name: 'invoice_required_seller_tenant_fk',
+      columns: [t.tenantId, t.sellerContactId],
+      foreignColumns: [contacts.tenantId, contacts.id],
+    }),
     foreignKey({
       name: 'invoice_source_template_tenant_fk',
       columns: [t.tenantId, t.sourceTemplateId],
@@ -272,6 +292,9 @@ export const invoiceItems = pgTable(
       .notNull()
       .default('1'),
     unit: text('unit').notNull().default('Stk'),
+    servicePeriodStart: date('service_period_start'),
+    servicePeriodEnd: date('service_period_end'),
+    taxExemptionReason: text('tax_exemption_reason'),
     netPrice: bigint('net_price', { mode: 'number' }).notNull().default(0),
     taxRate: numeric('tax_rate', { precision: 5, scale: 2 })
       .notNull()

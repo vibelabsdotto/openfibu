@@ -40,6 +40,10 @@ export const TAX_CATEGORIES = [
 export type TaxCategory = (typeof TAX_CATEGORIES)[number];
 
 export const POSTING_KINDS = [
+  'monthly-service-receipt',
+  'monthly-service-complete',
+  'monthly-service-cancel',
+  'monthly-service-refund',
   'invoice-revenue', // net receivable against revenue; separate VAT pair
   'invoice-vat',
   'invoice-payment', // gross allocated cash against debtor, tax metadata
@@ -202,6 +206,7 @@ export interface UstvaInput extends CapitalBookingContext {
   invoice_payment_id?: string | null;
   invoice_correction_id?: string | null;
   invoice_refund_id?: string | null;
+  monthly_service_event_id?: string;
   invoice_adjustment_evidence?: { valid: boolean; source: unknown };
   tax_case_evidence?: { valid: boolean; documents: unknown[] };
   capital_classification?: {
@@ -247,7 +252,13 @@ export interface UstvaSums {
   skipped_foreign: number;
   snapshot_hash: string;
   source_rows: UstvaInput[];
-  blocking_issues: Array<{ id: string; reason: string }>;
+  monthly_services?: import('../invoices/monthly-services/reporting').MonthlyReport;
+  blocking_issues: Array<{
+    id: string;
+    reason: string;
+    invoice_id?: string;
+    item_id?: string;
+  }>;
   warn: string[];
 }
 

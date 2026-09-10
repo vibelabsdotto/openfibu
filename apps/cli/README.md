@@ -16,23 +16,90 @@ node apps/cli/bin/vibe-accounting.js --help
 vibe-accounting invoice-templates --page 1 --limit 25 --json
 vibe-accounting invoice-template show '<vorlagen-uuid>' --json
 vibe-accounting invoice-template add --name 'Monatliche Beratung' --idempotency-key '<eigene-uuid>' \
-  --buyer-snapshot '{"name":"Kunde"}' \
-  --items '[{"description":"Beratung [MONAT JAHR]","quantity":"1.2345","unit":"Std","net_price":1234567,"tax_rate":"19"}]' --json
+  --contact-id '<eigener-kundenkontakt-uuid>' \
+  --payment-terms '{"kind":"relative","anchor":"issue_date","days":14}' \
+  --items '[{"description":"Beratung [MONAT JAHR]","quantity":"1.2345","unit":"Std","net_price":1234567,"tax_rate":"19","service_period":{"kind":"month","offset":0}}]' --json
 vibe-accounting invoice-template update '<vorlagen-uuid>' --expected-version 1 --notes '[MONAT JAHR]' --json
 vibe-accounting contacts --type own --json
 vibe-accounting invoice-template create-draft '<vorlagen-uuid>' --expected-version 2 --idempotency-key '<andere-eigene-uuid>' \
   --month 2026-09 --seller-contact-id '<eigener-firmenkontakt-uuid>' \
-  --issue-date 2026-09-09 --delivery-date 2026-09-30 --due-date 2026-10-14 --json
+  --issue-date 2026-09-09 --json
 vibe-accounting invoice-template drafts '<vorlagen-uuid>' --page 1 --limit 25 --json
 ```
 
-Die Beispiele enthalten lokale synthetische Platzhalter, keine Buchungsfreigabe. Zielinstanz vorher mit `context show` prüfen. `invoice-template list` ist Alias für `invoice-templates`, `get` für `show`, `list-drafts` für `drafts`. Alle IDs vollständig und unverändert angeben. `--contact-id null` löst die Kundenreferenz; `--items '[]'`, `--buyer-snapshot '{}'` und `--notes=` leeren das jeweilige Feld beim Update.
+Die Beispiele enthalten lokale synthetische Platzhalter, keine Buchungsfreigabe. Zielinstanz vorher mit `context show` prüfen. `invoice-template list` ist Alias für `invoice-templates`, `get` für `show`, `list-drafts` für `drafts`. Alle IDs vollständig und unverändert angeben. Kundenbezug, vollständige Käuferanschrift, mindestens eine vollständige Position und wiederverwendbare `payment_terms` sind Pflicht. `--notes=` darf Notizen leeren. Kundenreferenz, Käuferpflichtfelder oder Positionen zu leeren wird im vollständigen Zielzustand feldbezogen abgelehnt. Altdaten bleiben mit `required_field_issues` lesbar; keine automatische Reparatur.
 
-Kopieren aus einer vorhandenen Rechnung ist mit `invoice-template add --name '<name>' --idempotency-key '<uuid>' --from-invoice-json "$(vibe-accounting invoice show '<rechnungs-uuid>' --json)"` möglich. Die CLI übernimmt ausschließlich Kundenreferenz, Käufersnapshot, Notizen und Positionen. Verkäufer, Daten, Nummer, Ursprungs- und Positions-IDs sowie berechnete Summen bleiben draußen. Nicht gleichzeitig einzelne Kopierfelder übergeben. Käuferdaten und Positionen dürfen unvollständig sein.
+Kopieren aus `invoice show --json` verwendet `invoice-template add --name '<name>' --idempotency-key '<uuid>' --from-invoice-json '<JSON>' --template-periods '[{"kind":"month","offset":0}]'`. Für jede Quellposition eine bewusste wiederverwendbare Regel angeben. Die CLI übernimmt Kundenreferenz, Käufersnapshot, Notizen, Zahlungsvereinbarung und Positionen. Feste Zahlungsbedingungen ausdrücklich mit `--payment-terms` ersetzen. Verkäufer, konkrete Tage, Nummer, Ursprungs- und Positions-IDs sowie berechnete Summen bleiben draußen. Keine automatische Deutung der Quellzeiträume. Andere einzelne Kopierfelder nicht kombinieren.
 
-Positionen als JSON erhalten vier Nachkommastellen. `net_price` sind sichere ganzzahlige SCALE=4 Minor Units und haben beim Kopieren Vorrang vor gerundetem `net_price_eur`. EUR-Preise als Dezimalstrings mit höchstens vier Nachkommastellen eingeben, etwa `"123.4567"`. Mengen und Steuersätze als Strings behalten. Negative Positionspreise sind nicht zulässig. Die CLI weist sie vor dem Schreiben ab, entsprechend der bestehenden Rechnungsvalidierung der API. `[MONAT JAHR]` ersetzt die API mit dem ausdrücklich gewählten Monat, etwa `September 2026`. Alle tatsächlichen Daten und der eigene Verkäufer bleiben separat Pflicht.
+Positionen als JSON erhalten vier Nachkommastellen. `net_price` sind sichere ganzzahlige SCALE=4 Minor Units und haben beim Kopieren Vorrang vor gerundetem `net_price_eur`. EUR-Preise als Dezimalstrings mit höchstens vier Nachkommastellen eingeben, etwa `"123.4567"`. Mengen und Steuersätze als Strings behalten. Negative Positionspreise sind nicht zulässig. Die CLI weist sie vor dem Schreiben ab, entsprechend der bestehenden Rechnungsvalidierung der API. `[MONAT JAHR]` ersetzt die API passend zur tatsächlichen Einzelperiode. `service_period` ist `{kind:"month",offset:0}` mit ganzzahligem Offset -120 bis 120 oder `{kind:"explicit"}`. Beim Kopieren löst die API Monatsregeln am gewählten Monat auf. `explicit` verlangt `--service-periods` mit genau einem vollständigen `service_period_start`/`service_period_end` je Position. Overrides gelten in Positionsreihenfolge. Rechnungsdatum und eigener Verkäufer bleiben ausdrücklich Pflicht; globale Fälligkeit und Leistungsdatum sind optional und werden nicht erfunden.
 
 Nach bestätigtem POST/PUT liest die CLI die genaue Vorlage bzw. Rechnung per GET zurück. Nur verifizierte Daten erscheinen auf stdout. Fehlgeschlagene oder widersprüchliche Rücklesung ist kein Erfolg. Nach Timeout, ungültiger Antwort oder Serverfehler zuerst `list/show` bzw. `drafts` lesen, nötigenfalls weitere Seiten bis `total` prüfen. Nie blind erneut schreiben oder einen neuen Schlüssel erzeugen. Identische UUID und Payload liefern das ursprüngliche Objekt; abweichende Payload wird abgewiesen. Änderungen nutzen `--expected-version` aus der letzten Rücklesung.
+
+### Vollständige Entwürfe und Pflichtfelder
+
+```sh
+vibe-accounting invoice add --contact-id '<kunden-uuid>' --seller-contact-id '<eigener-aussteller-uuid>' \
+  --issue-date 2026-12-25 --idempotency-key '<eigene-uuid>' \
+  --payment-terms '{"kind":"relative","anchor":"issue_date","days":14}' \
+  --items '[{"description":"Dezemberleistung","quantity":"1","unit":"Monat","net_price":300000,"tax_rate":"19","service_period_start":"2026-12-01","service_period_end":"2026-12-31"}]' --json
+vibe-accounting invoice show '<rechnungs-uuid>' --json
+vibe-accounting invoice update '<rechnungs-uuid>' --expected-version 1 \
+  --payment-terms '{"kind":"custom","text":"Nach dokumentierter Abnahme"}' --json
+vibe-accounting invoice show '<rechnungs-uuid>' --json
+```
+
+Das sind synthetische Syntaxbeispiele, kein Auftrag. `draft_version` aus der Rücklesung ist `--expected-version`. Die API prüft den vollständigen gemergten Zielzustand, auch bei einer Teiländerung. Identischer Erstellungsschlüssel und Payload sind idempotent, geänderte Payload oder veraltete Version liefern HTTP 409. Keine automatische UUID, Wiederholung, Finalisierung oder Mail.
+
+Jede Position benötigt Beschreibung, positive Menge, Einheit, ausdrücklich gewählten Nettopreis und Steuer sowie echte aufsteigende `service_period_start`/`service_period_end`. Preis 0 ist gültig. Steuer 0 braucht `tax_exemption_reason`; bei 7/19 ist diese Begründung widersprüchlich. `0.19` ist nicht 19 Prozent. `--item 'Text | Menge | Nettopreis EUR | Steuer | Einheit | Beginn | Ende | Befreiungsgrund'` ist wiederholbar. Text mit `|` als JSON übergeben. Updates/Kopien aus Rücklesedaten senden nur exakte `net_price`-Minorwerte, nicht zusätzlich gerundetes `net_price_eur`. Direkte Neuanlagen lassen widersprüchliche doppelte Preisangaben von der API ablehnen.
+
+`payment_terms` ist eine tatsächliche Vereinbarung, kein stilles 14-Tage-Default:
+
+- `{"kind":"relative","anchor":"issue_date","days":14}` berechnet Kalendertage ab Rechnungsdatum, auch über Jahreswechsel. 0 bis 3650 Tage sind ausdrücklich möglich. Eine Änderung des Rechnungsdatums berechnet die relative Fälligkeit neu.
+- `{"kind":"fixed","due_date":"2027-01-15","text":"Vereinbarter Tag"}` bewahrt den festen Tag. Nicht in Vorlagen erlaubt.
+- `{"kind":"custom","text":"Nach dokumentierter Abnahme"}` bewahrt den Vertragstext ohne künstlichen Tag. Optionaler `due_date` ist in konkreten Entwürfen erlaubt, in Vorlagen nicht.
+
+| Stufe | Erforderlicher Zustand |
+|---|---|
+| Vorlage | Eigener Kunde mit vollständiger Anschrift, vollständige Positionen mit wiederverwendbaren Periodenregeln und Zahlungsbedingungen. Keine festen Rechnungsdaten oder Ausstellersnapshots. |
+| Entwurf | Zusätzlich geprüfter eigener Aussteller, Rechnungsdatum und Einzelperioden. Fehlende Steuerkennung ist noch keine generelle Ausstellungserlaubnis. |
+| Finalisierung | Tatsächlicher Snapshot, Format/Geschäftsfall, Identität und zulässige gesetzliche Ausnahmen. Geplante Daten beweisen keinen Abschluss. |
+| Versand | Unverändertes Original und weiterhin zulässiger Formatweg; Empfänger-E-Mail erst bei E-Mail erforderlich. |
+
+Diese Produktpflichten sind nicht gleichbedeutend mit gesetzlichen Pflichten zu 14 Tagen oder einem globalen Leistungsdatum. Kleinbetrags- und Pending-Tax-Prüfungen bleiben getrennt. HTTP 422 `invoice_required_fields` enthält `stage` und `fields` mit `path`, `code`, `message`, `requirement`. JSON-stderr bewahrt diese Felder, Klartext zeigt die Reparaturpfade. Lesen historischer unvollständiger Daten verändert diese nicht.
+
+### Belegte monatliche Leistungen
+
+`invoice finalize --monthly-services` ist ein eigener PDF-Weg für gewöhnliche inländische, gesondert vereinbarte Monatsleistungen in EUR, 19 %, Soll, SKR04. Volle vereinbarte Positionspreise bleiben bestehen, auch bei einem Teilmonat. Ein unter §33 zulässiger Kleinbetrag darf ohne Steuerkennung ausgestellt werden. Die Kombination mit `--pending-tax` bleibt gesperrt. Kein allgemeiner Anzahlungs-, Ist-, Mischsteuer- oder Teilpreiskorrekturweg.
+
+```sh
+vibe-accounting invoice finalize '<rechnungs-uuid>' --format pdf \
+  --business-case domestic-standard --recipient-consent true \
+  --monthly-services '{"idempotency_key":"<uuid>","domestic_monthly_service_confirmed":true,"separately_agreed_periods_confirmed":true,"evidence":{"document_id":"<original-uuid>","reason":"Geprüfte Monatsvereinbarung"},"completed_items":[{"item_id":"<august-position-uuid>","idempotency_key":"<andere-uuid>","evidence":{"document_id":"<abschlussbeleg-uuid>","reason":"Tatsächlicher Augustabschluss"}}]}' --json
+vibe-accounting invoice show '<rechnungs-uuid>' --json
+vibe-accounting invoice service-ledger '<rechnungs-uuid>' --json
+vibe-accounting invoice payment add '<rechnungs-uuid>' --paid-at 2026-09-10 \
+  --idempotency-key '<uuid>' --source-bank-id '<bankbewegungs-uuid>' \
+  --evidence '{"document_id":"<bankbeleg-uuid>","reason":"Geprüfter tatsächlicher Eingang"}' \
+  --allocations '[{"item_id":"<positions-uuid>","gross":357000}]' --amount 35.7000 --json
+vibe-accounting invoice service-ledger '<rechnungs-uuid>' --json
+```
+
+`completed_items` ist optional und bestätigt nur tatsächliche, belegte Abschlüsse. Das Datum stammt aus dem gespeicherten Periodenende. Ohne Bestätigung bleibt die laufende Position Zahlungsanforderung, nicht automatisch realisierte GL-Forderung. Dokumentbytes lädt und prüft der Server aus eigener Originalablage. Keine Client-Bytes, Actor-, Tenant- oder Journalfelder. Keine fingierte Erbringung durch Zeitablauf.
+
+Weitere Ereignisse verwenden `invoice service-event add '<rechnungs-uuid>' --idempotency-key '<uuid>' --command '<JSON>' --evidence '{"document_id":"<uuid>","reason":"Geprüfter Nachweis"}'`. `command` ist genau eine dieser Formen:
+
+```json
+{"type":"complete","item_id":"<uuid>","date":"2026-09-30","completed_confirmed":true}
+{"type":"cancel","item_id":"<uuid>","date":"2026-09-15","nonperformance_confirmed":true}
+{"type":"receipt","date":"2026-09-10","allocations":[{"item_id":"<uuid>","gross":357000}]}
+{"type":"refund","item_id":"<uuid>","source_event_id":"<ursprungs-receipt-event-uuid>","date":"2026-09-20","gross":357000}
+```
+
+`receipt`/`refund` brauchen zusätzlich `--source-bank-id` der echten EUR-Bankbewegung mit demselben Datum. `gross` sind positive sichere ganze SCALE=4-Minorwerte, keine EUR-Strings. Explizite Allokationen müssen die ganze Bankbewegung abdecken; optionales `--amount` muss exakt passen. Kein zweiter Import- oder Legacy-Zahlungswriter. `source_event_id` ist das ursprüngliche Receipt-Ereignis, nicht die Zahlungs-ID.
+
+`cancel` betrifft nur eine ganz unerbrachte, unrealisierte Position. Es erzeugt bei schon gezahlten Beträgen eine Bruttorückzahlungspflicht, keine tatsächliche Rückzahlung. Nur ein belegter `refund` korrigiert die entsprechende Umsatzsteuer. Keine Überzahlungen, pauschalen Legacy-Stornos oder Legacy-Refunds für registrierte Monatsrechnungen. Archivierte Originale und historische Zahlungen bleiben unverändert.
+
+Alle Monatsmutationen einschließlich Finalisierung, Zahlung und Versand verlangen Owner mit Token-Scopes `write` und `admin`; Rücklesung und Anmeldung benötigen `read`. Nach Ereignissen das vollständige `{contract,state,events}` mit `service-ledger` lesen. Ohne Registrierung liefert die API einen Fehler, kein leeres Scheinkonto. Identischer Schlüssel und Payload sind idempotent, geänderter Inhalt liefert 409. Keine automatischen Retries. Bei unklarem Ausgang zuerst lesen und Schlüssel/Payload behalten. Versand erfolgt gesondert per `invoice send`.
 
 ### Hilfe, Katalog und Agent-Dokumentation
 
@@ -121,7 +188,7 @@ Firma und Person werden bei `contact add` und `contact update` verschachtelt ges
 
 Achtung bei `contact update`: Mit einem Firmenfeld wird `company_details` vollständig ersetzt; mit einem Personenfeld wird `person_details` vollständig ersetzt. Ausgelassene Felder innerhalb des gesendeten Details-Objekts werden gelöscht bzw. auf Standardwerte zurückgesetzt. Alle zu erhaltenden Steuer-, Bank-, Logo- und übrigen Detailwerte ausdrücklich mitsenden. Ohne Details-Flags bleibt das jeweilige Objekt unverändert. Vorher `contact show '<kontakt-id>' --json` prüfen und nachher erneut rücklesen; parallele Änderungen vermeiden. Die CLI führt kein automatisches GET/Merge/PUT aus.
 
-`invoice add` übernimmt automatisch die aktuellen eigenen Verkäuferstammdaten serverseitig, wenn kein expliziter Verkäufer-Snapshot angegeben ist. Dafür ist kein manuelles Verkäufer-JSON nötig. Vor Ausstellung die übernommenen Daten prüfen. Änderungen am Kontakt verändern keine vorhandenen Rechnungssnapshots oder archivierten Originale.
+`invoice add` übernimmt automatisch genau einen geprüften eigenen Firmenkontakt, wenn `--seller-contact-id` fehlt. Mehrere eigene Firmen verlangen die bewusste Auswahl per `--seller-contact-id`. Ein manuelles Verkäufer-JSON ersetzt den geprüften Bezug nicht. Vor Ausstellung die übernommenen Daten prüfen. Änderungen am Kontakt verändern keine vorhandenen Rechnungssnapshots oder archivierten Originale.
 
 Adress-Flags ersetzen die vollständige Adressliste durch genau eine Adresse. Für mehrere Adressen oder bewusstes Leeren dienen `--addresses '<JSON-Array>'`, `--types '<JSON-Array>'`, `--roles '<JSON-Array>'`. `[]` leert die jeweilige Liste. JSON-Listen dürfen nicht mit deren einzelnen Flags kombiniert werden.
 
@@ -201,13 +268,92 @@ vibe-accounting invoice show '<invoice-id>' --instance http://localhost:3020 --j
 vibe-accounting invoice pdf '<invoice-id>' --out original.pdf --instance http://localhost:3020
 ```
 
-Die beiden Bestätigungen sind nur bei PDF zulässig und dort Pflicht. Der Payload ist exakt `{format:"pdf",business_case:"domestic-standard",recipient_consent:true}`. Kein globales `--format`, keine PDF-Finalisierung von Quotes. Die API entscheidet über die Eignung; die CLI erfindet keine Zustimmung und keine steuerliche Freigabe.
+Die beiden Bestätigungen sind nur bei PDF zulässig und dort Pflicht. Der Payload ist exakt `{format:"pdf",business_case:"domestic-standard",recipient_consent:true}`. `--format` ist für `invoice finalize` eine Alternative zu `--invoice-format`, nie beide gemeinsam. Kein globales `--format`, keine PDF-Finalisierung von Quotes. Die API entscheidet über die Eignung; die CLI erfindet keine Zustimmung und keine steuerliche Freigabe.
 
-Unterstützt sind nur gewöhnliche inländische, abgeschlossene Leistungen in EUR mit 7 % oder 19 % Umsatzsteuer. Aussteller und Käufer müssen in DE liegen; der Aussteller bestätigt Geschäftsfall und Zustimmung des Empfängers. Eine Anschrift oder ein Steuersatz allein genügt nicht. Ausgeschlossen sind §§ 3c, 6a und 13b UStG, grenzüberschreitende Umsätze, steuerfreie und Kleinunternehmerfälle, Anzahlungen, Gutschriften, B2G und sonstige Sonderfälle.
+Der Standardweg ohne `--monthly-services` unterstützt nur gewöhnliche inländische, abgeschlossene Leistungen in EUR mit 7 % oder 19 % Umsatzsteuer. Der getrennte Monatsweg weiter unten erlaubt ausdrücklich vereinbarte laufende Monatsleistungen, aber nur EUR/19%/Soll/SKR04 mit belegten Bestätigungen. Aussteller und Käufer müssen in DE liegen; der Aussteller bestätigt Geschäftsfall und Zustimmung des Empfängers. Eine Anschrift oder ein Steuersatz allein genügt nicht. Ausgeschlossen sind §§ 3c, 6a und 13b UStG, grenzüberschreitende Umsätze, steuerfreie und Kleinunternehmerfälle, allgemeine Anzahlungen außerhalb des Monatswegs, Gutschriften, B2G und sonstige Sonderfälle.
 
-Bei positiver Rechnungssumme bis einschließlich 250 EUR brutto dürfen beide Nummern fehlen. Dieser unterstützte Kleinbetrags-PDF-Weg bleibt auch nach 2026 möglich. Käufer, Leistungsdatum und übrige Rechnungsdaten bleiben Pflicht. Ab 250,01 EUR bleibt eine Neurechnung ohne Steuernummer oder USt-IdNr. mit `missing_seller_tax_id` gesperrt. Auch bei Kleinbeträgen müssen nichtleere Nummern die unterstützte Syntax erfüllen. Keine Platzhalter, private Steuer-ID, bewusst unvollständige Neuausstellung oder künstliche Aufteilung.
+Bei positiver Rechnungssumme bis einschließlich 250 EUR brutto dürfen beide Nummern fehlen. Dieser unterstützte Kleinbetrags-PDF-Weg bleibt auch nach 2026 möglich. Käufer, Leistungsdatum und übrige Rechnungsdaten bleiben Pflicht. Ab 250,01 EUR bleibt der Normalweg ohne Steuernummer oder USt-IdNr. mit `missing_seller_tax_id` gesperrt. Nur der unten beschriebene, ausdrücklich unvollständige Sonderweg ist zusätzlich möglich. Auch bei Kleinbeträgen müssen nichtleere Nummern die unterstützte Syntax erfüllen. Keine Platzhalter, private Steuer-ID oder künstliche Aufteilung. Den §33-Weg ohne `--pending-tax` verwenden.
 
 Über 250 EUR unterstützt diese Version nur Leistungs- und Rechnungsdaten vom 01.01.2025 bis 31.12.2026 sowie tatsächliche Ausstellung/Übermittlung spätestens 31.12.2026. Die Verlängerung 2027 bei höchstens 800.000 EUR Vorjahresumsatz wird nicht automatisch angenommen. Nach Fristablauf bleiben archivierte Downloads möglich, neuer Versand des Standard-PDF-Wegs nicht. Ein Download ist kein Übermittlungsnachweis. Die API archiviert bei PDF kein unvollständiges XRechnung-XML; `invoice xml` meldet `invoice_format_not_supported`. Nicht implementierte wirtschaftliche PDF-Korrektur/Stornowege bleiben gesperrt.
+
+### Sonderweg bei tatsächlich beantragter Steuernummer
+
+Das Original bleibt **formal unvollständig**. Antrag und Bestätigungen ersetzen keine erteilte Nummer und sind keine behördliche oder steuerliche Freigabe. Beide Nummern müssen tatsächlich noch nicht erteilt und die Steuerfelder leer sein. Eine bereits erteilte eigene Steuernummer oder USt-IdNr. gehört in den Normalweg.
+
+Nur abgeschlossene Leistungen in EINEM bestätigten Kalendermonatszeitraum werden unterstützt. Alle Positionen müssen zu diesem Zeitraum gehören. Laufende Monate, Vorausabrechnungen, Anzahlungen und gemischte Leistungszeiträume sind ausgeschlossen, auch bei Kleinbeträgen. Keine vor Vollendung eingegangenen Zahlungen. Diese Produktgrenzen sind keine pauschalen gesetzlichen Verbote. Eine Abschlussbestätigung darf nicht fehlende Leistungs- oder Vorauszahlungslogik ersetzen. Daten nicht ändern, um eine laufende Leistung als abgeschlossen erscheinen zu lassen.
+
+Zusätzlich gelten gewöhnlicher inländischer B2B-Umsatz, EUR, 7 % oder 19 %, Aussteller und Käufer DE. Leistungsvollendung in 2025/2026 und tatsächliche Ausstellung/Übermittlung in 2026. Die API prüft den heutigen Berliner Tag als `issue_date`, `delivery_date == service_period_end`, echte aufsteigende Datumswerte im selben Kalendermonat und Ende spätestens heute. `application_date` darf weder nach heute noch nach dem Ausstellungsdatum liegen. Die erste Sonderausstellung nach der kalendarischen Sechsmonatsfrist wird abgewiesen. Die CLI berechnet weder steuerliche Perioden noch serverseitige Fristen aus der Arbeitsplatzuhr.
+
+Beispielsyntax, kein Auftrag für vorhandene Entwürfe. Platzhalter vor Verwendung durch geprüfte Tatsachen und eigene, dauerhaft aufbewahrte UUIDs ersetzen:
+
+```sh
+vibe-accounting invoice finalize '<invoice-id>' --format pdf \
+  --business-case domestic-standard --recipient-consent true --pending-tax \
+  --application-date '<tatsaechlicher-antragstag-YYYY-MM-DD>' \
+  --tax-office '<zustaendiges-finanzamt>' \
+  --application-reference '<referenz-des-tatsaechlich-eingereichten-antrags>' \
+  --confirm-application --confirm-incomplete \
+  --service-period-start '<tatsaechlicher-beginn-YYYY-MM-DD>' \
+  --service-period-end '<tatsaechliches-ende-YYYY-MM-DD>' \
+  --confirm-completed-single-period --idempotency-key '<finalisierungsschluessel-uuid>' \
+  --instance http://localhost:3020 --json
+vibe-accounting invoice show '<invoice-id>' --instance http://localhost:3020 --json
+```
+
+- `--confirm-application` bestätigt den tatsächlich eingereichten Antrag. Finanzamt braucht 3 bis 200 Zeichen, Referenz 3 bis 500 Zeichen, jeweils nicht nur Leerraum. Die Referenz ist kein Steuerfeld.
+- `--confirm-incomplete` bestätigt Pflichtmangel, Ergänzungspflicht, Fristen und Kundenrisiko. Kunden können Berichtigung und gegebenenfalls Zurückhaltung der Zahlung verlangen, nicht zwingend nur des Steueranteils. Keine Vorsteuerzusage, Zahlungsgarantie oder Fristverlängerung.
+- `--confirm-completed-single-period` bestätigt alle Positionen, tatsächliche Vollendung in dem einen Zeitraum und keine vorzeitigen Zahlungen. Die CLI setzt diese Flags nie automatisch. Bare Flags oder `=true` sind möglich, `false` ist keine Freigabe. `--recipient-consent true` bleibt die etablierte Schreibweise mit Wert.
+
+Der API-Body enthält `format`, `business_case`, `recipient_consent` und genau dieses verschachtelte Objekt:
+
+```json
+{
+  "pending_tax": {
+    "application_date": "YYYY-MM-DD",
+    "tax_office": "Finanzamt ...",
+    "application_reference": "Referenz des eingereichten Antrags",
+    "application_confirmed": true,
+    "incomplete_invoice_confirmed": true,
+    "service_period_start": "YYYY-MM-DD",
+    "service_period_end": "YYYY-MM-DD",
+    "completed_single_period_confirmed": true,
+    "idempotency_key": "UUID"
+  }
+}
+```
+
+Die API bestimmt `accepted_at`, `accepted_by` und `completion_due_date`. Die CLI sendet keine frei gesetzten Erfolgsflags, Geldwerte oder Steuerperioden. Sonderfinalisierung und Versand benötigen Owner und beide Token-Scopes `write` und `admin`; `read` ist zusätzlich für Anmeldung und Rücklesung nötig. `commands --json` veröffentlicht bedingte Rechte unter `conditionalPermissions`, ohne diese für den vorhandenen Token zu behaupten.
+
+Finalisierung versendet nichts. Nach einer Mutation den konkreten Eintrag auf derselben Instanz zurücklesen. Die CLI führt hier keine automatische GET-Rücklesung aus. Bei unklarem Ausgang zuerst `invoice show` lesen, Schlüssel und Payload beibehalten. Identische Wiederholung liefert dasselbe Original; anderer Payload oder Schlüssel kollidieren, keine neue Nummer oder Forderung. Keine still erzeugte UUID.
+
+### Offene Ergänzungen und Originalversand verfolgen
+
+`invoices`, `invoice list` und `invoice show|get` zeigen den serverseitigen Pflichtstatus getrennt von Zahlungsstatus und Originalversand. `--json` behält alle API-Felder unverändert. `pending_tax.completion_due_date` bleibt auch nach Ablauf und Jahreswechsel sichtbar. Die Frist sind sechs Kalendermonate ab tatsächlicher Vollendung, keine Verlängerung wegen beantragter Nummer.
+
+| `tax_completion_status` | Bedeutung |
+| --- | --- |
+| `not_required` | Keine Pflicht-Ergänzung erforderlich, etwa §33 |
+| `needs_supplement` | Steuernummer-Ergänzung erforderlich |
+| `needs_transmission` | Ergänzung erstellt, Übermittlung ausstehend |
+| `transmission_unknown` | Ergänzungsübermittlung unklar, nicht erneut senden |
+| `provider_accepted` | Ergänzung vom Provider angenommen, kein Zustellnachweis |
+
+Originalversand hat ein eigenes `delivery_status` mit `not_sent`, `sending`, `provider_accepted`, `failed` oder `unknown`. Fehlende Angaben sind unbekannt, nicht automatisch erfolgreich. Auch ein bezahltes Original kann noch eine offene Ergänzungspflicht haben. Ergänzung anlegen und kontrolliert übermitteln, nicht nur herunterladen. Original-Provider-Annahme schließt die Ergänzungsaufgabe nicht.
+
+Nach eigener Prüfung und ausdrücklichem Versandauftrag:
+
+```sh
+vibe-accounting invoice send '<invoice-id>' --pending-tax --confirm-send \
+  --idempotency-key '<original-versandschluessel-uuid>' \
+  --instance http://localhost:3020 --json
+vibe-accounting invoice show '<invoice-id>' --instance http://localhost:3020 --json
+```
+
+`--confirm-send` bestätigt den Versand des formal unvollständigen Originals. `--pending-tax` beim Versand erzwingt lokal UUID und Bestätigung, geht aber nicht in den API-Body. Ein angegebener `--idempotency-key` verlangt auch ohne dieses Flag `--confirm-send`. Der Body ist nur `{idempotency_key,to?}`. Ohne neue Flags bleibt der bestehende Normalversand erhalten; die API verlangt bei Pending-Originalen dennoch immer einen Schlüssel. Kein Berechtigungs- oder Idempotenz-Bypass durch Weglassen des Flags.
+
+Der eigene Versand-Schlüssel bleibt bei Wiederholung derselbe. Der Server sendet mit demselben Schlüssel nicht erneut. `sending`, `unknown` und `provider_accepted` blockieren neue Schlüssel. Erst bei bestätigtem `failed` darf ein ausdrücklich neuer Versuch eine neue UUID verwenden. Timeout/Abbruch ist unklar, kein Anlass für einen automatischen Retry. Original-PDF ohne XML, keine automatische Ergänzung. Empfängerpolicy und gemeinsames Tageslimit gelten. Provider-Annahme ist kein Zustellnachweis.
+
+Bei drohender/abgelaufener Frist oder ungeklärter Nummernvergabe Finanzamt/Steuerberatung einschalten. Alternativen sind beschleunigte Nummernerteilung, Verwendung einer bereits erteilten eigenen Alternativnummer, vereinbartes Warten bis zur tatsächlichen Vollendung oder fachlich korrekte Vorausabrechnung außerhalb dieses Produktwegs samt korrekter Verbuchung. Kein bloßes Umbenennen in Proforma und keine künstliche Aufteilung größerer Leistungen. Nach 2026 bleibt die Aufgabe offen; die spätere Formfrage braucht Prüfung statt automatischer PDF-Heilung.
 
 ### Separaten Ergänzungsbeleg anlegen und prüfen
 

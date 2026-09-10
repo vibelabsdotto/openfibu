@@ -1,12 +1,4 @@
-import {
-  Body,
-  Controller,
-  ForbiddenException,
-  Get,
-  Param,
-  Post,
-  Res,
-} from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import { Auth } from '../auth/auth.decorator';
 import type { AuthContext } from '../auth/auth.types';
@@ -15,15 +7,7 @@ import {
   SendTaxSupplementDto,
 } from './tax-supplements.dto';
 import { TaxSupplementsService } from './tax-supplements.service';
-export function assertTaxSupplementWrite(auth: AuthContext): void {
-  if (auth.role !== 'owner')
-    throw new ForbiddenException({ error: 'owner_only' });
-  if (
-    auth.via === 'token' &&
-    (!auth.scopes?.includes('write') || !auth.scopes.includes('admin'))
-  )
-    throw new ForbiddenException({ error: 'insufficient_scope' });
-}
+import { assertTaxSupplementWrite } from './invoice-write-policy';
 @Controller('v1/invoices/:id/tax-supplements')
 export class TaxSupplementsController {
   constructor(private readonly supplements: TaxSupplementsService) {}

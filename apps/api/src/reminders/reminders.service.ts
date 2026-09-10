@@ -9,6 +9,7 @@ import { DatabaseService } from '../database/database.service';
 import { tenantId } from '../common/tenant';
 import { toEur } from '../money';
 import type { CreateReminderDto, UpdateReminderDto } from './dto';
+import { supplementAccepted } from '../invoices/tax-completion-query';
 
 interface ExecResult {
   rows: unknown[];
@@ -29,6 +30,12 @@ interface ReminderRow {
 const num = (v: unknown): number => Number(v ?? 0);
 const todayIso = (): string => new Date().toISOString().slice(0, 10);
 
+const originalAccepted = sql`exists (
+  select 1 from invoice_pending_tax_attempts a
+  join invoice_pending_tax_outcomes o on o.tenant_id=a.tenant_id and o.attempt_id=a.id
+  where a.tenant_id=i.tenant_id and a.invoice_id=i.id and o.status='provider_accepted'
+)`;
+
 export interface ReminderShape {
   id: string;
   invoice_id: string;
@@ -47,7 +54,9 @@ export interface DuePreviewItem {
   remaining_eur: string;
   overdue: boolean;
   reminders_sent: number;
-  suggested_level: number;
+  suggested_level: number | null;
+  reminder_blocked_reason: 'pending_tax_completion_required' | null;
+  delivery_notice: string | null;
 }
 
 /** Mahnwesen über src/db/sales.ts `reminders` + Fälligkeitsvorschau. */
@@ -69,7 +78,7 @@ export class RemindersService {
     return (res.rows as ReminderRow[]).map(mapReminder);
   }
 
-  /** Fälligkeitsvorschau: überfällige + in N Tagen fällige sent/partial-Rechnungen. */
+  /** Due dates remain visible independently of the pending invoice's payment status. */
   async duePreview(dueWithinDays: number): Promise<DuePreviewItem[]> {
     const days = Number.isFinite(dueWithinDays)
       ? Math.max(0, Math.trunc(dueWithinDays))
@@ -80,11 +89,13 @@ export class RemindersService {
       .slice(0, 10);
     const res = await this.db.execute(
       sql`select i.id, i.number, i.due_date, i.status, i.gross_total,
+        i.pending_tax is not null as pending_tax, ${supplementAccepted} as supplement_accepted,
         coalesce((select sum(p.amount) from invoice_payments p where p.invoice_id = i.id and p.tenant_id = ${tenantId()}), 0) as paid_sum,
         (select count(*) from reminders r where r.invoice_id = i.id and r.tenant_id = ${tenantId()}) as reminders_sent
         from invoices i
         where (i.document_type = 'invoice' or i.document_type is null) and i.tenant_id = ${tenantId()}
-        and i.status in ('sent', 'partial', 'overdue')
+        and (i.status in ('sent', 'partial', 'overdue') or
+          (i.status='final' and i.pending_tax is not null and (${originalAccepted} or ${supplementAccepted})))
         and i.due_date is not null and i.due_date <= ${horizon}
         order by i.due_date asc`,
     );
@@ -94,6 +105,8 @@ export class RemindersService {
         const paid = num(r['paid_sum']);
         const sent = num(r['reminders_sent']);
         const due = typeof r['due_date'] === 'string' ? r['due_date'] : null;
+        const blocked =
+          r['pending_tax'] === true && r['supplement_accepted'] !== true;
         return {
           invoice_id: String(r['id']),
           number: String(r['number']),
@@ -103,7 +116,16 @@ export class RemindersService {
           remaining_eur: toEur(gross - paid),
           overdue: due !== null && due < today,
           reminders_sent: sent,
-          suggested_level: Math.min(3, sent + 1),
+          suggested_level: blocked ? null : Math.min(3, sent + 1),
+          reminder_blocked_reason: blocked
+            ? ('pending_tax_completion_required' as const)
+            : null,
+          delivery_notice:
+            r['pending_tax'] === true
+              ? blocked
+                ? 'Formal unvollständige Rechnung: Ergänzung und Übermittlung vor Nutzung des Mahnworkflows klären. Kundenrechte prüfen; keine Zahlungszusage.'
+                : 'Ergänzung vom Versanddienst angenommen, kein Nachweis für den Zugang. Zahlungsanspruch und Kundenrechte vor Mahnung prüfen.'
+              : null,
         };
       })
       .filter((item) => item.remaining > 0);
@@ -112,11 +134,22 @@ export class RemindersService {
   async create(dto: CreateReminderDto): Promise<ReminderShape> {
     assertLevel(dto.level);
     const inv = await this.db.execute(
-      sql`select id, number from invoices where id = ${dto.invoice_id} and tenant_id = ${tenantId()}`,
+      sql`select i.id, i.number, i.pending_tax is not null as pending_tax,
+        ${supplementAccepted} as supplement_accepted
+        from invoices i where i.id = ${dto.invoice_id} and i.tenant_id = ${tenantId()}`,
     );
     if (inv.rows.length === 0) {
       throw new NotFoundException({ error: 'invoice_not_found' });
     }
+    const invoice = inv.rows[0] as {
+      pending_tax?: boolean;
+      supplement_accepted?: boolean;
+    };
+    // Conservative product gate, not a determination of the customer's legal duty to pay.
+    if (invoice.pending_tax && !invoice.supplement_accepted)
+      throw new BadRequestException({
+        error: 'pending_tax_completion_required',
+      });
     const id = randomUUID();
     await this.db.execute(
       sql`insert into reminders (id, tenant_id, invoice_id, level, sent_at, notes)

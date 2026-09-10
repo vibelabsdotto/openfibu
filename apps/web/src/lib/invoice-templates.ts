@@ -1,6 +1,8 @@
 import type { Invoice, InvoiceItem } from "./types";
 
 export type InvoiceTemplate = {
+  payment_terms?: import('./invoice-fields').PaymentTerms | null;
+  required_field_issues?: import('./invoice-fields').FieldIssue[];
   id: string;
   name: string;
   contact_id: string | null;
