@@ -3,6 +3,8 @@
 .hermes
 .agents
 .accounting
+# Local databases and uploaded accounting documents are never build inputs.
+data
 **/.accounting
 **/.git
 **/.hermes
