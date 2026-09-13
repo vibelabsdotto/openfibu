@@ -6,8 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const cliRoot = fileURLToPath(new URL('../', import.meta.url));
-export const bin = path.join(cliRoot, 'bin/vibe-accounting.js');
+const cliRoot = fileURLToPath(new URL('../', import.meta.url));
+const bin = path.join(cliRoot, 'bin/vibe-accounting.js');
 
 /** Real TCP/HTTP transport, isolated credentials and cwd for every test. Not API E2E. */
 export async function fixture(t, options = {}) {
@@ -44,13 +44,13 @@ export async function fixture(t, options = {}) {
   const env = { ...process.env, HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: path.join(home, '.config') };
   delete env.ACCOUNTING_INSTANCE;
   delete env.NODE_OPTIONS;
-  async function run(args, overrides = {}) {
-    const child = spawn(process.execPath, [bin, ...args], { cwd, env: { ...env, ...overrides } });
+  async function run(args) {
+    const child = spawn(process.execPath, [bin, ...args], { cwd, env });
     let stdout = '', stderr = '';
     child.stdout.on('data', (v) => { stdout += v; });
     child.stderr.on('data', (v) => { stderr += v; });
     const code = await new Promise((resolve, reject) => { child.on('error', reject); child.on('close', resolve); });
     return { code, stdout, stderr };
   }
-  return { home, cwd, configDir, token, requests, url, run, setHandler(fn) { handler = fn; } };
+  return { cwd, configDir, token, requests, url, run, setHandler(fn) { handler = fn; } };
 }

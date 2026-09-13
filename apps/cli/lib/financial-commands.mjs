@@ -19,10 +19,43 @@ export const CLOSING_HELP = `vibe-accounting closing: Vorbereitung, kein fertige
       nicht atomar, keine Paketfreigabe. Für den eingefrorenen Stand closing add nutzen.`;
 
 export const CAPTURE_POLICY_ACCESS = 'Erfassungsrichtlinien schreiben erfordert die aktuelle Owner-Rolle im Zielmandanten und beide Token-Scopes write und admin. read ist zusätzlich für Anmeldung und Rücklesung nötig. Als Owner mit Web-Session unter /settings/tokens der zugehörigen Web-Instanz ausdrücklich read, write und admin samt Laufzeit wählen. Den neuen Token privat speichern und mit vibe-accounting auth login --token-file <private-datei> --instance <ziel-url> anmelden. Bestehende Tokens werden nicht hochgestuft.';
-export const CAPTURE_POLICY_HELP = `${CAPTURE_POLICY_ACCESS}\nInterne Fristen, keine gesetzlichen Standardfristen. Leere Barkassenliste ausdrücklich mit --cash-coa-ids '[]' angeben. Jede Anlage erzeugt eine neue historische Richtlinie, keine Rückdatierung. Danach mit booking capture-policy --json und booking controls --json auf derselben Instanz zurücklesen. Historische Erfassungslücken und fehlende Originalnachweise bleiben sichtbar. Bei unklarem Transportausgang zuerst lesen, nicht blind erneut anlegen.`;
+export const BOOKING_CONTROLS_HELP = `Die interne Erfassungsrichtlinie ist optional, keine Voraussetzung für Bankimport, Festschreibung oder UStVA. Ohne Richtlinie keine geratenen Fristen oder automatische Anlage.
+booking controls liest blocking_issues für echte Nachweis-, Journal- und offene Zuordnungsprobleme getrennt von warning_issues für nicht blockierende interne Frist- und Historienhinweise. Historische issues und capture_reviewed bleiben sichtbar; sie sind keine pauschale Sperre. Routinevorgänge mit ausreichenden Originalnachweisen brauchen keine zusätzliche Owner-Einzelprüfung. capture_review bleibt eine freiwillige historische Erklärung, keine Pflicht zum Entsperren.
+Token-Scope read erforderlich. Keine Freigabe, Rückdatierung oder Umschreibung bestehender Historie. --json liefert die vollständigen API-Felder. Fehlende Kontrollarrays älterer Server bleiben unbekannt, nicht automatisch leer.`;
+export const CAPTURE_POLICY_HELP = `${BOOKING_CONTROLS_HELP}\n${CAPTURE_POLICY_ACCESS}\nNur bei ausdrücklich gewünschter Richtlinie alle Felder angeben. Interne Fristen, keine gesetzlichen Standardfristen. Leere Barkassenliste ausdrücklich mit --cash-coa-ids '[]' angeben. Jede Anlage erzeugt eine neue historische Richtlinie, keine Rückdatierung. Danach mit booking capture-policy --json und booking controls --json auf derselben Instanz zurücklesen. Historische Erfassungslücken und fehlende Originalnachweise bleiben sichtbar. Bei unklarem Transportausgang zuerst lesen, nicht blind erneut anlegen.`;
+
+export function controlIssueLines(title, issues) {
+  if (!Array.isArray(issues)) return [title, 'Nicht vom Server geliefert.'];
+  return [title, ...(issues.length ? issues.map(issue => `- ${issue?.code ?? 'Unbekannter Code'}: ${issue?.action ?? 'Keine Aktion angegeben'}${Array.isArray(issue?.ids) ? ` [${issue.ids.join(', ')}]` : ''}`) : ['Keine.'])];
+}
+
+export function bookingControlsText(data) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return JSON.stringify(data, null, 2);
+  const { blocking_issues, warning_issues, ...history } = data;
+  const policy = data.policy === null ? 'Nicht hinterlegt, optional' : data.policy && typeof data.policy === 'object' ? 'Historische interne Richtlinie vorhanden' : 'Unbekannt';
+  return [
+    `Erfassungsrichtlinie: ${policy}`,
+    ...controlIssueLines('Blocker [blocking_issues]', blocking_issues),
+    ...controlIssueLines('Interne Hinweise [warning_issues, nicht blockierend]', warning_issues),
+    'Kontrolldaten und Historie, issues und capture_reviewed sind keine pauschale Sperre:',
+    JSON.stringify(history, null, 2),
+  ].join('\n');
+}
 
 export const INVOICE_TRACKING_HELP = `invoice show|get <invoice-id> und invoices zeigen den serverseitigen Pflichtstatus tax_completion_status getrennt vom Zahlungsstatus und vom Originalversand delivery_status.
   pending_tax.completion_due_date bleibt auch nach Fristablauf und Jahreswechsel sichtbar.
+  Bei service_scope:monthly_services bleibt es die ursprüngliche Kontrolle. Aktuelle
+  tax_completion_due_date und tax_completion_deadlines zeigen die konservative Vollständigkeitskontrolle
+  je Position: item_id, kind service|advance, basis_date, control_date und confirmed.
+  Laufende Leistungsfristen sind vorläufig, keine automatische Abschlussbestätigung.
+  Vorauszahlungsfristen beruhen auf tatsächlicher Vereinnahmung. Kein exaktes gesetzliches
+  Fristende behauptet; Wochenenden/Feiertage können abweichen. Nach Erteilung unverzüglich
+  ergänzen und separat übermitteln. PDF-Neuübermittlungsgrenze bleibt 31.12.2026.
+  Brutto ist die Originalsumme. payment_request_remaining heißt "Noch angefordert, nicht realisiert":
+  nur der offene Anteil noch nicht realisierter Positionen, nicht der gesamte offene Betrag.
+  recognized_receivable_remaining ist die realisierte Hauptbuchforderung offen, refund_due die
+  Rückzahlung offen. SCALE=4, keine Ableitung dieser Beträge aus remaining oder Originalsumme.
+  Fehlende Felder bleiben unbekannt, nicht null EUR oder erledigt.
   needs_supplement: Ergänzung erforderlich; needs_transmission: erstellt, Übermittlung ausstehend;
   transmission_unknown: Übermittlung unklar; provider_accepted: Provider-Annahme, kein Zustellnachweis;
   not_required: keine Pflicht-Ergänzung. Kein frei setzbares Erledigt-Flag.
@@ -30,7 +63,34 @@ export const INVOICE_TRACKING_HELP = `invoice show|get <invoice-id> und invoices
   Angaben werden nicht als Erfolg gedeutet. --json erhält die vollständigen API-Felder.
   Lesen braucht read. Keine automatische Finalisierung, Ergänzung oder Mail durch Rücklesung.`;
 
+export const MONTHLY_PENDING_TAX_HELP = `Kombination --monthly-services UND --pending-tax:
+  invoice finalize <invoice-id> --format pdf --business-case domestic-standard
+      --recipient-consent true --monthly-services '<vollständiger-Monatsauftrag-JSON>'
+      --pending-tax --application-date YYYY-MM-DD --tax-office <finanzamt>
+      --application-reference <antragsreferenz> --confirm-application --confirm-incomplete
+      --idempotency-key <eigene-pending-uuid>
+  Nur Inland B2B, EUR, 19%, Soll, SKR04, gesondert vereinbarte Monatsleistungen.
+  pending_tax erhält service_scope:'monthly_services' neben den Antragsdaten und beiden
+  getrennten Freigaben. --confirm-completed-single-period, --service-period-start und
+  --service-period-end sind hier verboten. Kein globaler Zeitraum oder Gesamtabschluss.
+  monthly_services wird vollständig und unverändert mit eigener idempotency_key übertragen.
+  Nur completed_items bestätigt belegte Einzelabschlüsse mit jeweils eigenem Schlüssel.
+  Antrag und Unvollständigkeit sind keine Abschlussbestätigung der laufenden Position.
+  Keine neue Freigabe für XRechnung oder beliebige Anzahlungen. Das Original bleibt formal
+  unvollständig. Die Monatsengine ist alleiniger wirtschaftlicher Writer, kein Legacy-Doppelposting.
+  tax_completion_deadlines enthält Leistungs- und Vorauszahlungsfristen je Position;
+  tax_completion_due_date ist die früheste konservative Vollständigkeitskontrolle.
+  pending_tax.completion_due_date bleibt unverändert. Laufende Leistungsfrist vorläufig;
+  die laufende Position verlängert nie die Kontrolle einer bereits abgeschlossenen Position.
+  PDF-Neuübermittlungsgrenze 31.12.2026 separat beachten. Nach Erteilung unverzüglich ergänzen
+  und ausdrücklich übermitteln. Keine Vorsteuerzusage; Kundenrechte und Mahnsperre bleiben.
+  Originalsumme, "Noch angefordert, nicht realisiert" und realisierte Hauptbuchforderung offen
+  getrennt lesen. Der noch nicht realisierte Anteil ist nicht der gesamte offene Betrag.
+  Nach finalize invoice show und service-ledger auf derselben Instanz zurücklesen.
+  Schlüssel und ganzen Payload beibehalten, keine automatischen Retries oder Mails.`;
+
 export const PENDING_TAX_HELP = `Sonderweg bei tatsächlich beantragter, noch nicht erteilter Steuernummer:
+  Eigenständiger Einzelzeitraum ohne --monthly-services:
   invoice finalize <invoice-id> --format pdf --business-case domestic-standard
       --recipient-consent true --pending-tax --application-date YYYY-MM-DD
       --tax-office <finanzamt> --application-reference <eingangsbelegreferenz>
@@ -47,10 +107,10 @@ export const PENDING_TAX_HELP = `Sonderweg bei tatsächlich beantragter, noch ni
   --confirm-incomplete bestätigt Pflichtmangel, Ergänzungspflicht, Fristen und Kundenrisiko:
   Kunden können Berichtigung und ggf. Zurückhaltung der Zahlung verlangen, nicht zwingend
   nur des Steueranteils. Keine Vorsteuerzusage, Zahlungsgarantie oder Fristverlängerung.
-  --confirm-completed-single-period bestätigt alle Positionen in EINEM Kalendermonat,
+  Ohne --monthly-services bestätigt --confirm-completed-single-period alle Positionen in EINEM Kalendermonat,
   tatsächlich abgeschlossene Leistung und keine vorzeitigen Zahlungen oder Vorauszahlungen.
-  Laufende Monate, Vorausabrechnung/Anzahlungen und gemischte Leistungszeiträume sind
-  nicht unterstützt, auch bei Kleinbeträgen. Nie Daten oder Abschlussbestätigungen erfinden.
+  In diesem Einzelzeitraumweg sind laufende Monate, Vorausabrechnung/Anzahlungen und gemischte
+  Leistungszeiträume nicht unterstützt, auch bei Kleinbeträgen. Nie Daten oder Abschlussbestätigungen erfinden.
   Nur gewöhnlicher inländischer B2B-Fall in EUR, 7 % oder 19 %, Aussteller und Käufer DE.
   Leistung 2025/2026, tatsächliche Ausstellung/Übermittlung 2026. Die API verlangt das
   tatsächliche Berliner Tagesdatum als issue_date, delivery_date gleich service_period_end,
@@ -66,6 +126,8 @@ export const PENDING_TAX_HELP = `Sonderweg bei tatsächlich beantragter, noch ni
   Schlüssel und Payload beibehalten: identische Wiederholung liefert dasselbe Original,
   abweichender Payload oder Schlüssel idempotency_conflict, keine weitere Nummer/Forderung.
   Bei unklarem Ausgang zuerst lesen, nicht blind wiederholen. CLI erzeugt keine UUID.
+
+${MONTHLY_PENDING_TAX_HELP}
 
 Kontrollierter Originalversand als eigener ausdrücklicher Auftrag:
   invoice send <invoice-id> --pending-tax --confirm-send
@@ -105,7 +167,8 @@ export const INVOICE_PDF_HELP = `PDF-Finalisierung ausdrücklich wählen:
   Standardweg ohne --monthly-services: nur gewöhnliche inländische, abgeschlossene Leistungen in EUR mit 7 % oder 19 %.
   Der getrennte Monatsweg verlangt --monthly-services, EUR/19%/Soll/SKR04, eigene Belege
   und ausdrückliche Bestätigungen. Er unterstützt laufende Monatsleistungen und echte
-  Vorauszahlungen, aber niemals die Kombination mit --pending-tax. Details: invoice service-event add --help.
+  Vorauszahlungen. Mit --pending-tax gilt zusätzlich der ausdrückliche Kombinationsvertrag unten.
+  Details: invoice service-event add --help.
   Aussteller und Käufer in DE; Geschäftsfall und Zustimmung des Empfängers ausdrücklich
   bestätigen. Anschrift oder Steuersatz allein belegen den Geschäftsfall nicht.
   Keine §§ 3c, 6a, 13b UStG, grenzüberschreitenden Umsätze, steuerfreien Fälle,
@@ -272,10 +335,33 @@ const DELIVERY_LABELS = {
 export function invoiceDeliveryLabel(status) {
   return Object.hasOwn(DELIVERY_LABELS, status) ? DELIVERY_LABELS[status] : 'Status unbekannt, mit invoice show --json zurücklesen';
 }
+function monthlyBalance(value) {
+  if (!(typeof value === 'number' && Number.isSafeInteger(value)) && !(typeof value === 'string' && /^-?\d+$/.test(value))) return 'Betrag unbekannt, mit invoice show --json zurücklesen';
+  const units = BigInt(value), absolute = units < 0n ? -units : units;
+  const fraction = String(absolute % 10000n).padStart(4, '0').replace(/0{1,2}$/, '');
+  return `${units < 0n ? '-' : ''}${absolute / 10000n}.${fraction} €`;
+}
 export function invoiceTracking(inv) {
   const fields = {};
+  if (inv.monthly_service === true) {
+    fields['Noch angefordert, nicht realisiert'] = monthlyBalance(inv.payment_request_remaining);
+    fields['Realisierte Hauptbuchforderung offen'] = monthlyBalance(inv.recognized_receivable_remaining);
+    fields['Rückzahlung offen'] = monthlyBalance(inv.refund_due);
+  }
   if (inv.pending_tax || inv.tax_completion_status !== undefined) fields['Ergänzung'] = Object.hasOwn(COMPLETION_LABELS, inv.tax_completion_status) ? COMPLETION_LABELS[inv.tax_completion_status] : 'Status unbekannt, mit invoice show --json zurücklesen';
-  if (inv.pending_tax) fields['Ergänzungsfrist'] = inv.pending_tax.completion_due_date ?? 'Frist unbekannt, mit invoice show --json zurücklesen';
+  if (inv.pending_tax?.service_scope === 'monthly_services') {
+    fields['Ursprüngliche Kontrolle'] = inv.pending_tax.completion_due_date ?? 'Frist unbekannt';
+    fields['Konservative Vollständigkeitskontrolle'] = inv.tax_completion_due_date ?? 'Frist unbekannt, mit invoice show --json zurücklesen';
+    if (Array.isArray(inv.tax_completion_deadlines) && inv.tax_completion_deadlines.length) {
+      for (const [index, deadline] of inv.tax_completion_deadlines.entries()) {
+        const kind = deadline?.kind === 'service' ? 'Leistungsfrist' : deadline?.kind === 'advance' ? 'Vorauszahlungsfrist' : 'Fristart unbekannt';
+        const status = deadline?.confirmed === true ? 'bestätigt' : deadline?.confirmed === false ? 'vorläufig, Abschluss nicht bestätigt' : 'Bestätigung unbekannt';
+        fields[`${kind} ${index + 1} [${deadline?.item_id ?? 'Position unbekannt'}]`] = `${deadline?.basis_date ?? 'Basis unbekannt'} → ${deadline?.control_date ?? 'Kontrolle unbekannt'}, ${status}`;
+      }
+    } else fields['Einzelfristen'] = 'Fristen unbekannt, mit invoice show --json zurücklesen';
+    fields['Fristhinweis'] = 'Konservative Kontrolle, kein exaktes gesetzliches Fristende. Laufende Leistungsfrist vorläufig. Nach Erteilung unverzüglich ergänzen und separat übermitteln.';
+    fields['PDF-Neuübermittlungsgrenze'] = '31.12.2026. Danach offene Ergänzung weiter klären; Provider-Annahme ist kein Zustellnachweis.';
+  } else if (inv.pending_tax) fields['Ergänzungsfrist'] = inv.pending_tax.completion_due_date ?? 'Frist unbekannt, mit invoice show --json zurücklesen';
   if (inv.pending_tax || inv.delivery_status !== undefined) fields['Originalversand'] = invoiceDeliveryLabel(inv.delivery_status);
   return fields;
 }
@@ -294,29 +380,36 @@ export function invoiceSendBody(args) {
   return body;
 }
 
-export const PENDING_TAX_FLAGS = ['application-date', 'tax-office', 'application-reference', 'confirm-application', 'confirm-incomplete', 'service-period-start', 'service-period-end', 'confirm-completed-single-period', 'idempotency-key'];
+export const PENDING_TAX_PERIOD_FLAGS = ['service-period-start', 'service-period-end', 'confirm-completed-single-period'];
+export const PENDING_TAX_APPLICATION_FLAGS = ['application-date', 'tax-office', 'application-reference', 'confirm-application', 'confirm-incomplete', 'idempotency-key'];
+export const PENDING_TAX_FLAGS = [...PENDING_TAX_APPLICATION_FLAGS, ...PENDING_TAX_PERIOD_FLAGS];
 
 function pendingTaxBody(args) {
   if (args['pending-tax'] === undefined && !PENDING_TAX_FLAGS.some((name) => args[name] !== undefined)) return undefined;
   if (args['pending-tax'] !== true) throw new UsageError('Antragsdaten verlangen den ausdrücklich gewählten Sonderweg --pending-tax');
+  const monthly = args['monthly-services'] !== undefined;
+  if (monthly) for (const name of PENDING_TAX_PERIOD_FLAGS) {
+    if (args[name] !== undefined) throw new UsageError(`--${name} ist mit --monthly-services und --pending-tax nicht zulässig; nur completed_items bestätigt einzelne Abschlüsse`);
+  }
   uuid(args.id ?? args._positional?.[0], 'id');
-  for (const name of ['confirm-application', 'confirm-incomplete', 'confirm-completed-single-period']) {
+  for (const name of ['confirm-application', 'confirm-incomplete', ...(monthly ? [] : ['confirm-completed-single-period'])]) {
     if (args[name] !== true) throw new UsageError(`--${name} muss ausdrücklich bestätigt werden`);
   }
-  for (const name of ['application-date', 'service-period-start', 'service-period-end']) dateFlag(args[name], name);
+  for (const name of ['application-date', ...(monthly ? [] : ['service-period-start', 'service-period-end'])]) dateFlag(args[name], name);
   for (const [name, max] of [['tax-office', 200], ['application-reference', 500]]) {
     text(args[name], name, max);
     if (args[name].length < 3) throw new UsageError(`--${name} erwartet mindestens 3 und höchstens ${max} Zeichen`);
   }
   const start = args['service-period-start'], end = args['service-period-end'];
-  if (start > end || start.slice(0, 7) !== end.slice(0, 7)) throw new UsageError('--service-period-start und --service-period-end müssen aufsteigend in demselben Kalendermonat liegen');
+  if (!monthly && (start > end || start.slice(0, 7) !== end.slice(0, 7))) throw new UsageError('--service-period-start und --service-period-end müssen aufsteigend in demselben Kalendermonat liegen');
   const key = uuid(args['idempotency-key'], 'idempotency-key');
   // Actual Berlin issue date, deadline, completion and invoice suitability are
   // authoritative server checks, never inferred from the workstation clock.
   return {
     application_date: args['application-date'], tax_office: args['tax-office'], application_reference: args['application-reference'],
     application_confirmed: true, incomplete_invoice_confirmed: true,
-    service_period_start: start, service_period_end: end, completed_single_period_confirmed: true, idempotency_key: key,
+    ...(monthly ? { service_scope: 'monthly_services' } : { service_period_start: start, service_period_end: end, completed_single_period_confirmed: true }),
+    idempotency_key: key,
   };
 }
 

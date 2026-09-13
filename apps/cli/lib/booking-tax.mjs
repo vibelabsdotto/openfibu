@@ -2,7 +2,7 @@ import { UsageError } from './client.mjs';
 
 export const BOOKING_TAX_HELP = `--tax-category non-taxable-capital: ausschließlich nicht umsatzsteuerbare Kapitalentstehung, kein steuerfreier oder mit 0 % besteuerter Umsatz. Nur type entry, EUR, SKR04 Soll 1298 an Haben 2900, --tax-rate 0 und --tax-amount 0. --coa und --counter-coa sind die unveränderten Konto-IDs des eigenen Mandanten; die API prüft Rahmen, Konten und vorhandene Entwurfswerte.
 Die spätere Einzahlung, Soll 1800 an Haben 1298, bleibt payment. Ein Bankkopf erfasst die Bankbewegung; nur seine festgeschriebene verknüpfte Entry-Kontierung wirkt im Hauptbuch. Keine zusätzliche freie Zahlungsbuchung.
-Ungeklärte Nullsteuerfälle bleiben exempt-review. Keine Ableitung aus 0 %, Betrag oder Konten. Widersprüchliche Steuerwerte werden abgewiesen, nicht genullt. capture_policy_missing und andere Nachweis-/Periodenblocker bleiben verbindlich.`;
+Ungeklärte Nullsteuerfälle bleiben exempt-review. Keine Ableitung aus 0 %, Betrag oder Konten. Widersprüchliche Steuerwerte werden abgewiesen, nicht genullt. Beleg-, Journal- und Periodenprüfungen bleiben verbindlich. Eine Erfassungsrichtlinie ist optional und kein UStVA-Blocker.`;
 
 /** Check only explicit contradictions, without fetching accounts or rewriting inputs. */
 export function validateCapitalBooking(body) {

@@ -1,9 +1,9 @@
 import fs from 'node:fs';
-import { COMMAND_FLAGS, CONTACT_DETAILS_HELP } from './commands.mjs';
+import { BOOKING_STATUS_HELP, COMMAND_FLAGS, CONTACT_DETAILS_HELP } from './commands.mjs';
 import { EXTRA_ROUTES, extraFlags } from './extra-commands.mjs';
 import { BOOLEAN_FLAGS } from './args.mjs';
 import { BOOKING_TAX_HELP } from './booking-tax.mjs';
-import { CAPTURE_POLICY_HELP, INVOICE_PDF_HELP, TAX_SUPPLEMENT_HELP, PENDING_TAX_FLAGS, PENDING_TAX_HELP, INVOICE_TRACKING_HELP } from './financial-commands.mjs';
+import { BOOKING_CONTROLS_HELP, CAPTURE_POLICY_HELP, INVOICE_PDF_HELP, TAX_SUPPLEMENT_HELP, PENDING_TAX_FLAGS, PENDING_TAX_APPLICATION_FLAGS, PENDING_TAX_PERIOD_FLAGS, PENDING_TAX_HELP, INVOICE_TRACKING_HELP } from './financial-commands.mjs';
 import { INVOICE_TEMPLATE_HELP } from './invoice-template-commands.mjs';
 import { INVOICE_REQUIRED_FIELDS_HELP } from './invoice-inputs.mjs';
 import { MONTHLY_SERVICE_HELP, MONTHLY_PAYMENT_FLAGS } from './invoice-monthly-commands.mjs';
@@ -72,14 +72,15 @@ const CONDITIONAL = {
     { when: { 'command.type': 'cancel' }, forbidden: ['source-bank-id'] },
   ],
   'invoice finalize': [
-    { when: { 'monthly-services': 'present' }, exactlyOne: ['format', 'invoice-format'], required: ['business-case', 'recipient-consent'], forbidden: ['pending-tax', ...PENDING_TAX_FLAGS] },
+    { when: { 'monthly-services': 'present' }, exactlyOne: ['format', 'invoice-format'], required: ['business-case', 'recipient-consent'], forbidden: PENDING_TAX_PERIOD_FLAGS },
     { when: {}, mutuallyExclusive: ['format', 'invoice-format'] },
     ...['format', 'invoice-format'].flatMap((name) => [
       { when: { [name]: 'pdf' }, required: ['business-case', 'recipient-consent'], values: { 'business-case': 'domestic-standard', 'recipient-consent': 'true' } },
-      { when: { [name]: 'xrechnung' }, forbidden: ['business-case', 'recipient-consent', 'pending-tax', ...PENDING_TAX_FLAGS] },
+      { when: { [name]: 'xrechnung' }, forbidden: ['business-case', 'recipient-consent', 'monthly-services', 'pending-tax', ...PENDING_TAX_FLAGS] },
     ]),
-    { when: { format: null, 'invoice-format': null }, forbidden: ['business-case', 'recipient-consent', 'pending-tax', ...PENDING_TAX_FLAGS] },
-    { when: { 'pending-tax': true }, required: [...PENDING_TAX_FLAGS, 'business-case', 'recipient-consent'], exactlyOne: ['format', 'invoice-format'], values: { 'confirm-application': true, 'confirm-incomplete': true, 'confirm-completed-single-period': true } },
+    { when: { format: null, 'invoice-format': null }, forbidden: ['business-case', 'recipient-consent', 'monthly-services', 'pending-tax', ...PENDING_TAX_FLAGS] },
+    { when: { 'pending-tax': true, 'monthly-services': null }, required: [...PENDING_TAX_FLAGS, 'business-case', 'recipient-consent'], exactlyOne: ['format', 'invoice-format'], values: { 'confirm-application': true, 'confirm-incomplete': true, 'confirm-completed-single-period': true } },
+    { when: { 'pending-tax': true, 'monthly-services': 'present' }, required: [...PENDING_TAX_APPLICATION_FLAGS, 'business-case', 'recipient-consent'], forbidden: PENDING_TAX_PERIOD_FLAGS, exactlyOne: ['format', 'invoice-format'], values: { 'confirm-application': true, 'confirm-incomplete': true } },
     { when: { 'pending-tax': null }, forbidden: PENDING_TAX_FLAGS },
   ],
   'invoice send': [
@@ -116,9 +117,12 @@ const NOTES = {
   'booking capital show': 'Liest die unveränderliche Kapital-Klassifikationsentscheidung oder null. Nach classify genau diesen Eintrag und die UStVA erneut lesen.',
   'booking capital classify': 'Append-only Entscheidung für den belegten posted-Altfall EUR, SKR04 Soll 1298 an Haben 2900, exempt-review zu non-taxable-capital, Steuer null. Originaljournal bleibt unverändert. Nur Owner, bei Token write und admin erforderlich. --expected-fingerprint aus der aktuellen booking capital preview unverändert übernehmen, --document-id und --reason ausdrücklich setzen. Gesperrte Perioden, ungeeignete Quellen und Wiederholungen werden abgewiesen. Produktiver Lauf nur nach gesonderter Freigabe; danach booking capital show und UStVA rücklesen. Kein Storno und kein Journal-PUT.',
   'booking capture-policy add': CAPTURE_POLICY_HELP,
-  'booking capture-policy': 'Liest die aktuelle interne Erfassungsrichtlinie oder null. Token-Scope read erforderlich. Keine Richtlinie wird angelegt.',
-  'booking controls': 'Liest Erfassungskontrollen und unabhängige Blocker unverändert. Token-Scope read erforderlich; keine Freigabe und keine Rückdatierung.',
-  'tokens create': 'Token-Erstellung verlangt eine berechtigte Web-Session unter /settings/tokens. Die Token-CLI kann keine Tokens erzeugen oder eigene Scopes hochstufen. Für Erfassungsrichtlinien als Owner explizit read, write und admin wählen. Standard sind 30 Tage; --expires-in-days erlaubt 1 bis 90. --no-expiry sendet ausdrücklich expiresInDays:null, kein automatischer Ablauf bis zum Widerruf. Nicht mit --expires-in-days kombinieren. Bei Verlust sofort widerrufen; bestehende Tokens werden nicht verlängert.',
+  'booking capture-policy': 'Liest die aktuelle optionale interne Erfassungsrichtlinie oder null. Kein Pflicht-Setup für Bankimport, Festschreibung oder UStVA. Token-Scope read erforderlich. Keine Richtlinie wird angelegt.',
+  'booking controls': BOOKING_CONTROLS_HELP,
+  'booking evidence add': 'Verknüpft einen Originalnachweis oder ergänzt eine ausdrücklich gewählte historische Erklärung. capture_review ist freiwillig, keine Pflicht für Routinevorgänge und keine Journalfreigabe. internal_exception bleibt eine begründete Owner-Ausnahme ohne Vorsteuer. Vorhandene Nachweise und Historie bleiben unverändert.',
+  bookings: BOOKING_STATUS_HELP,
+  'booking show': BOOKING_STATUS_HELP,
+  'tokens create': 'Token-Erstellung verlangt eine berechtigte Web-Session unter /settings/tokens. Die Token-CLI kann keine Tokens erzeugen oder eigene Scopes hochstufen. Nur für ausdrücklich gewünschte optionale Erfassungsrichtlinien als Owner read, write und admin wählen. Standard sind 30 Tage; --expires-in-days erlaubt 1 bis 90. --no-expiry sendet ausdrücklich expiresInDays:null, kein automatischer Ablauf bis zum Widerruf. Nicht mit --expires-in-days kombinieren. Bei Verlust sofort widerrufen; bestehende Tokens werden nicht verlängert.',
   'auth login': 'Prüft /health und /v1/stats und speichert den Token privat. Keine Tokenausgabe. Pipe/Datei erlauben genau einen abschließenden LF oder CRLF, keine Leerzeichen.',
   doctor: 'Nur GET /health und GET /v1/stats. 403 beweist keine ungültige Identität. Keine erfundenen Scopes oder Benutzerangaben; kein Schreibtest.',
   'booking add': `Ohne beide Konten standardmäßig Entwurf. --status posted fordert Festschreibung an; API prüft Konten und Belege.\n${BOOKING_TAX_HELP}`,
@@ -197,7 +201,7 @@ export function buildCatalog(handlers, aliases) {
     }
     if (canonical.endsWith(' update')) conditionalRequirements.push({ when: {}, atLeastOne: flags.filter((f) => !GLOBAL_FLAGS.includes(f) && f !== 'id' && f !== 'expected-version') });
     const action = canonical.split(' ').at(-1);
-    let effect = ['add', 'update', 'rm', 'post', 'reverse', 'link-doc', 'unlink-doc', 'finalize', 'send', 'convert', 'create', 'revoke', 'ensure', 'scan', 'lock', 'unlock', 'invite', 'accept-invitation', 'depreciate', 'dispose', 'package'].includes(action) || ['POST', 'PUT', 'PATCH', 'DELETE'].includes(spec.method) || canonical === 'setup' ? 'write' : 'read';
+    let effect = ['add', 'update', 'rm', 'post', 'reverse', 'link-doc', 'unlink-doc', 'finalize', 'send', 'convert', 'create', 'revoke', 'ensure', 'lock', 'unlock', 'invite', 'accept-invitation', 'depreciate', 'dispose', 'package'].includes(action) || ['POST', 'PUT', 'PATCH', 'DELETE'].includes(spec.method) || canonical === 'setup' ? 'write' : 'read';
     if (canonical === 'import wiso') effect = 'conditional-write';
     if (spec.download || ['invoice pdf', 'invoice xml', 'worktime pdf', 'export datev', 'export db'].includes(canonical)) effect = 'download';
     if (spec.optionalDownload) effect = 'read-or-download';
@@ -231,7 +235,7 @@ export function leafHelp(command) {
 
 export function llmsDocs(catalog, full = false) {
   const intro = `# VibeAccounting Agent-CLI\n\nDeutschsprachige Buchhaltung. Plain ESM, Node >=22, keine externen Laufzeitabhängigkeiten.\n\n## Verbindliche Regeln\n\n- Tests ausschließlich lokal auf http://localhost:3020, niemals auf Produktion. Produktion nur für ausdrücklich beauftragte echte beleggestützte Vorgänge.\n- Vor jedem Schreibauftrag Ziel mit context show oder doctor --json prüfen. Keine Testbuchungen oder erfundenen Belege, Beträge, Identitäten, Scopes oder Behördenannahmen.\n- --json liefert rohe API-Daten auf stdout. Fehler als JSON auf stderr, Exit 1. Erfolg nicht aus leerem stdout ableiten.\n- EUR als Dezimalstrings übergeben; API-Minor-Units haben SCALE=4. Keine clientseitige Buchhaltungslogik erfinden.\n- Vollständige IDs unverändert verwenden. Bei paginierten Listen --page und --limit verwenden, maximal 100. invoice tax-supplement list liefert dagegen das vollständige Array ohne Paging-Optionen.\n- Vor Mutation präzise Blatthilfe lesen: vibe-accounting invoice refund add --help. commands --json enthält Typen, Pflichtfelder, Bedingungen, Aliase und Wirkungen.\n- write ändert Daten; download schreibt lokale Dateien; conditional-write kann schreiben. Import ohne --commit ist Vorschau. Keine blinden Wiederholungen nach Transportfehlern.\n- Tokens niemals ausgeben oder in Befehlszeilen/Logs kopieren. auth login --token-stdin oder --token-file verwenden. Tokenformat exakt va_ plus 48 kleine Hexzeichen. Genau ein LF/CRLF am Ende der Pipe/Datei erlaubt.\n- Kontextdateien enthalten ausschließlich URLs, niemals Tokens. context add dev --url http://localhost:3020 --scope local; context use dev --scope local. Änderungen verlangen explizites local/global.\n- Auswahl: --instance > ACCOUNTING_INSTANCE > lokale Auswahl > globale Auswahl. --context ist explizite Auswahl vor Umgebung; gemeinsam mit --instance verboten. Gleiche Namen: lokal vor global, --scope bei context show überschreibt dies. Aktive Kontexte werden nur in ihrem eigenen Scope aufgelöst.\n- context use ersetzt die bisherige Instanz im gleichen Scope. Gleichzeitiges instance/context in einer Datei ist ein Fehler, kein stiller Fallback. Entfernen löscht keine Tokens. Tokenauflösung bleibt hostbasiert, lokal vor global.\n- doctor liest nur /health und /v1/stats. 401 ungültig, 403 fehlende Berechtigung, Netzwerkfehler unbestimmt. Keine erfundenen Token-Scopes oder Benutzeridentitäten. --debug enthält nur sichere Transportdiagnose auf stderr; --timeout-ms setzt eine positive Millisekundenfrist.\n- Rechnungsfinalisierung, Versand, Zahlung, Storno, Korrektur und Rückzahlung sind verschiedene Vorgänge. Abschlussvorbereitung ist kein fertiger HGB-Abschluss und keine Steuerübermittlung.\n\n## Einstieg\n\nvibe-accounting --version\nvibe-accounting commands --json\nvibe-accounting context list --json\nvibe-accounting doctor --json\nvibe-accounting completion bash\nvibe-accounting completion zsh\nvibe-accounting docs llms --full\n`;
-  const bookingNotes = `\n## Stammkapitalentstehung und Einzahlung\n\n${BOOKING_TAX_HELP}\n`;
+  const bookingNotes = `\n## Bankquelle, Zuordnung und Journal\n\n${BOOKING_STATUS_HELP}\n\n## Optionale historische Erfassungskontrollen\n\n${BOOKING_CONTROLS_HELP}\n\n## Stammkapitalentstehung und Einzahlung\n\n${BOOKING_TAX_HELP}\n`;
   const invoiceNotes = `\n## Verkäuferstammdaten\n\n${CONTACT_DETAILS_HELP}\n\n${NOTES['invoice add']}\n\n## Rechnungsvorlagen\n\n${INVOICE_TEMPLATE_HELP}\n\n## Monatsleistungen und belegte Ereignisse\n\n${MONTHLY_SERVICE_HELP}\n\n## PDF-Rechnungen und Steuernummer-Ergänzungen\n\n${INVOICE_PDF_HELP}\n\n${TAX_SUPPLEMENT_HELP}\n`;
   return full ? `${intro}${bookingNotes}${invoiceNotes}\n## Vollständiger Befehlskatalog\n\n${catalog.commands.map((c) => `### ${c.name}\n\n${leafHelp(c)}\n`).join('\n')}` : `${intro}${bookingNotes}${invoiceNotes}`;
 }

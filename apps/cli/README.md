@@ -69,7 +69,7 @@ Diese Produktpflichten sind nicht gleichbedeutend mit gesetzlichen Pflichten zu 
 
 ### Belegte monatliche Leistungen
 
-`invoice finalize --monthly-services` ist ein eigener PDF-Weg für gewöhnliche inländische, gesondert vereinbarte Monatsleistungen in EUR, 19 %, Soll, SKR04. Volle vereinbarte Positionspreise bleiben bestehen, auch bei einem Teilmonat. Ein unter §33 zulässiger Kleinbetrag darf ohne Steuerkennung ausgestellt werden. Die Kombination mit `--pending-tax` bleibt gesperrt. Kein allgemeiner Anzahlungs-, Ist-, Mischsteuer- oder Teilpreiskorrekturweg.
+`invoice finalize --monthly-services` ist ein eigener PDF-Weg für gewöhnliche inländische, gesondert vereinbarte Monatsleistungen in EUR, 19 %, Soll, SKR04. Volle vereinbarte Positionspreise bleiben bestehen, auch bei einem Teilmonat. Ein unter §33 zulässiger Kleinbetrag darf ohne Steuerkennung ausgestellt werden. Die Kombination mit `--pending-tax` benötigt den unten beschriebenen zusätzlichen Antrag und die getrennte Freigabe der formalen Unvollständigkeit. Kein allgemeiner Anzahlungs-, Ist-, Mischsteuer- oder Teilpreiskorrekturweg.
 
 ```sh
 vibe-accounting invoice finalize '<rechnungs-uuid>' --format pdf \
@@ -118,7 +118,7 @@ source <(vibe-accounting completion bash)
 source <(vibe-accounting completion zsh)
 ```
 
-`version` und `--version` lesen die Paketversion. Completion kennt Befehle, blattspezifische Optionen und Enum-Werte, liest aber keine Konfiguration oder Tokens. `docs llms` erzeugt die kurze deutsche Agent-Anleitung, `--full` ergänzt den vollständigen Katalog. Die eingecheckten Dateien [llms.txt](llms.txt) und [llms-full.txt](llms-full.txt) werden mit `node apps/cli/scripts/docs.mjs` aus Metadaten regeneriert. Drift-Tests vergleichen die CLI-Ausgabe bytegenau mit diesen Dateien.
+`version` und `--version` lesen die Paketversion. Completion kennt Befehle, blattspezifische Optionen und Enum-Werte, liest aber keine Konfiguration oder Tokens. `docs llms` erzeugt die kurze deutsche Agent-Anleitung, `--full` ergänzt den vollständigen Katalog. Die eingecheckten Dateien [llms.txt](llms.txt) und [llms-full.txt](llms-full.txt) werden mit `node apps/cli/scripts/docs.mjs` aus Metadaten regeneriert.
 
 ### Benannte Kontexte und Herkunft
 
@@ -203,7 +203,7 @@ Anlagekonten und rechtliche Eignung sind explizite Eingaben für `asset add`: `-
 - `report` deckt SuSa, Kontenblatt, Bilanz, GuV, gesetzliche Rücklage, Kontennachweis und Anlagenverzeichnis ab. `report account-statement --format csv` verlangt `--out`. EÜR, Dashboard, offene Posten und UStVA-Vorschau bleiben separate Berichte.
 - `export backup` und `export z3` speichern das vollständige JSON-Bundle samt Manifest und Teilen. Die CLI beweist damit keine Wiederherstellbarkeit. `export db` bleibt ausdrücklich deaktiviert, HTTP 410. DATEV benötigt beide Datumsgrenzen.
 
-Das vollständige Methoden-/Pfadinventar steht in [ROUTES.md](ROUTES.md). Listen reichen `--page`, `--limit`, `--sort`, `--order`, `--search`, `--filters` weiter. Fehlende serverseitige Ausführung dieser Optionen bleibt eine API-Lücke, siehe [AUDIT.md](AUDIT.md). Die CLI erfindet keine Paging-Ergebnisse und lädt nicht implizit alle Seiten.
+`commands --json` zeigt den CLI-Befehlskatalog. Listen reichen `--page`, `--limit`, `--sort`, `--order`, `--search`, `--filters` weiter. Ob die API diese Optionen ausführt, muss am jeweiligen Endpunkt geprüft werden. Die CLI erfindet keine Paging-Ergebnisse und lädt nicht implizit alle Seiten.
 
 ## Nicht umsatzsteuerbare Stammkapitalentstehung
 
@@ -228,7 +228,7 @@ Die spätere Einzahlung, etwa Soll 1800 an Haben 1298, bleibt `payment`. Bei ein
 
 Ungeklärte Nullsteuerfälle bleiben `exempt-review`. Weder Betrag noch Konten oder 0 % lösen automatisch die neue Kategorie aus. Menschenlesbare Listen, Details, Split-Zeilen und Schreibbestätigungen unterscheiden Kapitalentstehung, Zahlung und ungeklärte Zuordnung anhand der zurückgegebenen Kategorie. `--json` bleibt die unveränderte API-Antwort.
 
-Die UStVA schließt gültige Kapitalentstehung ohne Kennziffer, Umsatz oder Steuer aus, hält sie aber in `source_rows` und im Fingerprint fest. Fehlerhafte Kapitaldaten und `capture_policy_missing` bleiben Blocker. Die Kategorie ersetzt keine Belege, Erfassungsrichtlinie oder Periodenprüfung. Fehler erzeugen weiterhin Exit 1 und keine Erfolgsausgabe.
+Die UStVA schließt gültige Kapitalentstehung ohne Kennziffer, Umsatz oder Steuer aus, hält sie aber in `source_rows` und im Fingerprint fest. Fehlerhafte Kapitaldaten bleiben Blocker. Die Kategorie ersetzt keine Belege, Journal- oder Periodenprüfung. Eine Erfassungsrichtlinie ist optional und keine Voraussetzung für die UStVA; interne Frist- und Historienhinweise sind keine steuerlichen Blocker. Fehler erzeugen weiterhin Exit 1 und keine Erfolgsausgabe.
 
 ### Festgeschriebene Kapital-Altbuchung
 
@@ -252,7 +252,7 @@ vibe-accounting closing original <paket-uuid> --document-id <original-uuid> --ou
 
 Pakete brauchen `--year` als Kalenderjahr 1900 bis 9998 und `--reason`. Eine Folgeversion benötigt `--replaces-id <unmittelbare-vorgänger-uuid>`. `--decisions '<JSON-Array>'` enthält ausschließlich Objekte mit `kind`, `document_id`, `note` und optional `amount`. Unterstützt sind `fiscal_basis`, `opening`, `carryforward`, `result`, `reserve`, `notes`, `tax_reconciliation`, `reconciliations`. Doppelte Arten, unbekannte Felder oder unsichere Beträge werden vor HTTP abgelehnt. `amount` ist eine sichere ganzzahlige SCALE=4-Minor-Unit-Zahl, kein EUR-String. Ohne Entscheidungen wird explizit `[]` gesendet, fehlende Nachweise bleiben API-Blocker.
 
-`closing event add <paket-uuid> --type approved_preparation|rejected --document-id <original-uuid> --reference <referenz> --note <notiz>` dokumentiert genau eine Eigentümerentscheidung. `approved_preparation` ist kein fertiger HGB-Abschluss, keine rechtliche Freigabe und keine Steuerübermittlung. `closing_blocked` bleibt Exit 1, mit `blocking_issues` auf JSON-stderr. Andere interne Fehlerfelder wie Dateipfade werden nicht kopiert. Veraltete Versionen und fehlende Nachweise werden nicht lokal übergangen.
+`closing event add <paket-uuid> --type approved_preparation|rejected --document-id <original-uuid> --reference <referenz> --note <notiz>` dokumentiert genau eine Eigentümerentscheidung. `approved_preparation` ist kein fertiger HGB-Abschluss, keine rechtliche Freigabe und keine Steuerübermittlung. `closing_blocked` bleibt Exit 1, mit `blocking_issues` auf JSON-stderr. Mitgelieferte `warning_issues` bleiben getrennte nicht blockierende Hinweise; beide Listen geben nur `code`, `action` und stringförmige `ids` weiter. Andere interne Fehlerfelder wie Dateipfade werden nicht kopiert. Veraltete Versionen und fehlende Nachweise werden nicht lokal übergangen.
 
 `closing original` verlangt die Paket-ID, `--document-id` und `--out`. Es speichert die eingefrorenen Bytes erst nach Abgleich mit `X-Content-SHA256`. Fehlender/falscher Hash oder HTTP-Fehler lassen eine bestehende Zieldatei unverändert. Die CLI erzeugt das Original nicht neu. Lesen erfordert `read`; Paket- und Ereignisschreiben erfordern Eigentümerrolle und bei Tokens beide Scopes `write` und `admin`. Die CLI ergänzt keine Scopes und wechselt keine Identität.
 
@@ -270,7 +270,7 @@ vibe-accounting invoice pdf '<invoice-id>' --out original.pdf --instance http://
 
 Die beiden Bestätigungen sind nur bei PDF zulässig und dort Pflicht. Der Payload ist exakt `{format:"pdf",business_case:"domestic-standard",recipient_consent:true}`. `--format` ist für `invoice finalize` eine Alternative zu `--invoice-format`, nie beide gemeinsam. Kein globales `--format`, keine PDF-Finalisierung von Quotes. Die API entscheidet über die Eignung; die CLI erfindet keine Zustimmung und keine steuerliche Freigabe.
 
-Der Standardweg ohne `--monthly-services` unterstützt nur gewöhnliche inländische, abgeschlossene Leistungen in EUR mit 7 % oder 19 % Umsatzsteuer. Der getrennte Monatsweg weiter unten erlaubt ausdrücklich vereinbarte laufende Monatsleistungen, aber nur EUR/19%/Soll/SKR04 mit belegten Bestätigungen. Aussteller und Käufer müssen in DE liegen; der Aussteller bestätigt Geschäftsfall und Zustimmung des Empfängers. Eine Anschrift oder ein Steuersatz allein genügt nicht. Ausgeschlossen sind §§ 3c, 6a und 13b UStG, grenzüberschreitende Umsätze, steuerfreie und Kleinunternehmerfälle, allgemeine Anzahlungen außerhalb des Monatswegs, Gutschriften, B2G und sonstige Sonderfälle.
+Der Standardweg ohne `--monthly-services` unterstützt nur gewöhnliche inländische, abgeschlossene Leistungen in EUR mit 7 % oder 19 % Umsatzsteuer. Der Monatsweg oben erlaubt ausdrücklich vereinbarte laufende Monatsleistungen, aber nur EUR/19%/Soll/SKR04 mit belegten Bestätigungen. Aussteller und Käufer müssen in DE liegen; der Aussteller bestätigt Geschäftsfall und Zustimmung des Empfängers. Eine Anschrift oder ein Steuersatz allein genügt nicht. Ausgeschlossen sind §§ 3c, 6a und 13b UStG, grenzüberschreitende Umsätze, steuerfreie und Kleinunternehmerfälle, allgemeine Anzahlungen außerhalb des Monatswegs, Gutschriften, B2G und sonstige Sonderfälle.
 
 Bei positiver Rechnungssumme bis einschließlich 250 EUR brutto dürfen beide Nummern fehlen. Dieser unterstützte Kleinbetrags-PDF-Weg bleibt auch nach 2026 möglich. Käufer, Leistungsdatum und übrige Rechnungsdaten bleiben Pflicht. Ab 250,01 EUR bleibt der Normalweg ohne Steuernummer oder USt-IdNr. mit `missing_seller_tax_id` gesperrt. Nur der unten beschriebene, ausdrücklich unvollständige Sonderweg ist zusätzlich möglich. Auch bei Kleinbeträgen müssen nichtleere Nummern die unterstützte Syntax erfüllen. Keine Platzhalter, private Steuer-ID oder künstliche Aufteilung. Den §33-Weg ohne `--pending-tax` verwenden.
 
@@ -280,9 +280,9 @@ Bei positiver Rechnungssumme bis einschließlich 250 EUR brutto dürfen beide Nu
 
 Das Original bleibt **formal unvollständig**. Antrag und Bestätigungen ersetzen keine erteilte Nummer und sind keine behördliche oder steuerliche Freigabe. Beide Nummern müssen tatsächlich noch nicht erteilt und die Steuerfelder leer sein. Eine bereits erteilte eigene Steuernummer oder USt-IdNr. gehört in den Normalweg.
 
-Nur abgeschlossene Leistungen in EINEM bestätigten Kalendermonatszeitraum werden unterstützt. Alle Positionen müssen zu diesem Zeitraum gehören. Laufende Monate, Vorausabrechnungen, Anzahlungen und gemischte Leistungszeiträume sind ausgeschlossen, auch bei Kleinbeträgen. Keine vor Vollendung eingegangenen Zahlungen. Diese Produktgrenzen sind keine pauschalen gesetzlichen Verbote. Eine Abschlussbestätigung darf nicht fehlende Leistungs- oder Vorauszahlungslogik ersetzen. Daten nicht ändern, um eine laufende Leistung als abgeschlossen erscheinen zu lassen.
+Ohne `--monthly-services` werden nur abgeschlossene Leistungen in EINEM bestätigten Kalendermonatszeitraum unterstützt. Alle Positionen müssen zu diesem Zeitraum gehören. Laufende Monate, Vorausabrechnungen, Anzahlungen und gemischte Leistungszeiträume sind ausgeschlossen, auch bei Kleinbeträgen. Keine vor Vollendung eingegangenen Zahlungen. Diese Produktgrenzen sind keine pauschalen gesetzlichen Verbote. Eine Abschlussbestätigung darf nicht fehlende Leistungs- oder Vorauszahlungslogik ersetzen. Daten nicht ändern, um eine laufende Leistung als abgeschlossen erscheinen zu lassen.
 
-Zusätzlich gelten gewöhnlicher inländischer B2B-Umsatz, EUR, 7 % oder 19 %, Aussteller und Käufer DE. Leistungsvollendung in 2025/2026 und tatsächliche Ausstellung/Übermittlung in 2026. Die API prüft den heutigen Berliner Tag als `issue_date`, `delivery_date == service_period_end`, echte aufsteigende Datumswerte im selben Kalendermonat und Ende spätestens heute. `application_date` darf weder nach heute noch nach dem Ausstellungsdatum liegen. Die erste Sonderausstellung nach der kalendarischen Sechsmonatsfrist wird abgewiesen. Die CLI berechnet weder steuerliche Perioden noch serverseitige Fristen aus der Arbeitsplatzuhr.
+Im eigenständigen Einzelzeitraumweg gelten gewöhnlicher inländischer B2B-Umsatz, EUR, 7 % oder 19 %, Aussteller und Käufer DE. Leistungsvollendung in 2025/2026 und tatsächliche Ausstellung/Übermittlung in 2026. Die API prüft den heutigen Berliner Tag als `issue_date`, `delivery_date == service_period_end`, echte aufsteigende Datumswerte im selben Kalendermonat und Ende spätestens heute. `application_date` darf weder nach heute noch nach dem Ausstellungsdatum liegen. Die erste Sonderausstellung nach der kalendarischen Sechsmonatsfrist wird abgewiesen. Die CLI berechnet weder steuerliche Perioden noch serverseitige Fristen aus der Arbeitsplatzuhr.
 
 Beispielsyntax, kein Auftrag für vorhandene Entwürfe. Platzhalter vor Verwendung durch geprüfte Tatsachen und eigene, dauerhaft aufbewahrte UUIDs ersetzen:
 
@@ -326,9 +326,53 @@ Die API bestimmt `accepted_at`, `accepted_by` und `completion_due_date`. Die CLI
 
 Finalisierung versendet nichts. Nach einer Mutation den konkreten Eintrag auf derselben Instanz zurücklesen. Die CLI führt hier keine automatische GET-Rücklesung aus. Bei unklarem Ausgang zuerst `invoice show` lesen, Schlüssel und Payload beibehalten. Identische Wiederholung liefert dasselbe Original; anderer Payload oder Schlüssel kollidieren, keine neue Nummer oder Forderung. Keine still erzeugte UUID.
 
+### Monatsleistungen und beantragte Steuernummer kombinieren
+
+Eine Rechnung darf abgeschlossene und laufende Monatspositionen enthalten. Der zusätzliche Sonderweg bleibt auf Inland B2B, EUR, 19 %, Soll, SKR04 und den zulässigen PDF-Übergang in 2026 beschränkt. Er hebt weder Pflichtfelder noch Nachweise, Berechtigungen oder Periodensperren auf. Keine Freigabe für XRechnung oder allgemeine Projektabschläge. Das Original bleibt formal unvollständig; Kundenrechte, fehlende Vorsteuerzusage und konservative Mahnsperre gelten weiter.
+
+Beispielsyntax ausschließlich für geprüfte lokale Testdaten. Alle Platzhalter durch die eigenen gespeicherten IDs, Nachweise und dauerhaft aufbewahrte UUIDs ersetzen:
+
+```sh
+vibe-accounting invoice finalize '<rechnungs-uuid>' --format pdf \
+  --business-case domestic-standard --recipient-consent true \
+  --monthly-services '{"idempotency_key":"<monats-uuid>","domestic_monthly_service_confirmed":true,"separately_agreed_periods_confirmed":true,"evidence":{"document_id":"<vertragsbeleg-uuid>","reason":"Geprüfte gesonderte Monatsentgelte"},"completed_items":[{"item_id":"<august-position-uuid>","idempotency_key":"<abschluss-uuid>","evidence":{"document_id":"<abschlussbeleg-uuid>","reason":"Tatsächlicher Augustabschluss"}}]}' \
+  --pending-tax --application-date '2026-09-01' \
+  --tax-office 'Finanzamt Teststadt' --application-reference 'TEST-ANTRAG-MONATSABO' \
+  --confirm-application --confirm-incomplete --idempotency-key '<pending-uuid>' \
+  --instance http://localhost:3020 --json
+vibe-accounting invoice show '<rechnungs-uuid>' --instance http://localhost:3020
+vibe-accounting invoice service-ledger '<rechnungs-uuid>' --instance http://localhost:3020 --json
+```
+
+`--monthly-services` überträgt den gesamten vorhandenen Monatsauftrag unverändert. Der separate Pending-Auftrag enthält `service_scope: 'monthly_services'`, `application_date`, `tax_office`, `application_reference`, `application_confirmed: true`, `incomplete_invoice_confirmed: true` und seinen eigenen `idempotency_key`. Die CLI leitet `service_scope` nur aus der ausdrücklich gewählten Kombination ab; kein frei setzbares Scope-Flag. Die API prüft die tatsächliche Monatsregistrierung.
+
+`--service-period-start`, `--service-period-end` und `--confirm-completed-single-period` sind in der Kombination verboten, auch mit `false`. Antrag und bewusste Unvollständigkeit bleiben getrennte Freigaben. Nur `monthly_services.completed_items` bestätigt tatsächlich abgeschlossene Einzelpositionen. September bleibt laufend, wenn ausschließlich August bestätigt wurde. Kein globales Leistungsdatum und keine automatische Vollendung durch Zeitablauf.
+
+Monatsregistrierung, Pending-Auftrag und jeder Einzelabschluss haben jeweils eigene UUIDs. Einen unklaren Schreibausgang zuerst mit `invoice show` und `invoice service-ledger` auf derselben Instanz klären. Alle Schlüssel und den vollständigen Payload beibehalten. Keine automatischen Retries, Mails oder zusätzlichen Legacy-Buchungen. Originalversand, belegte Zahlung, belegter Abschluss, Ergänzung und Ergänzungsversand verwenden die bestehenden getrennten Befehle.
+
+### Beträge und konservative Kontrollen rücklesen
+
+`invoice show|get`, `invoices` und die Finalisierungsantwort unterscheiden die unveränderte Originalsumme von den offenen Teilbeträgen. `payment_request_remaining` heißt "Noch angefordert, nicht realisiert" und enthält ausschließlich den offenen Anteil noch nicht realisierter Positionen, nicht den gesamten offenen Rechnungsbetrag. `recognized_receivable_remaining` ist die realisierte Hauptbuchforderung offen. `refund_due` ist die offene Rückzahlung. Alle drei sind SCALE=4-Minor-Units. Die CLI formatiert ganze Integerstrings ohne Fließkommapräzisionsverlust und leitet fehlende Werte nicht aus der Originalsumme oder `remaining` ab.
+
+Bei der synthetischen Rechnung mit je 129,99 EUR netto und 24,70 EUR USt pro Position fordert das Original 309,38 EUR. Die API liefert je nach belegtem Abschluss und ausdrücklich allokierter Zahlung:
+
+| Stand | Noch angefordert, nicht realisiert | Realisierte Hauptbuchforderung offen |
+|---|---|---|
+| Nur August abgeschlossen, keine Zahlung | 154,69 EUR | 154,69 EUR |
+| August und September abgeschlossen, keine Zahlung | 0,00 EUR | 309,38 EUR |
+| Nur August abgeschlossen, Teilzahlung mit 50,00 EUR auf August und 25,00 EUR auf September | 129,69 EUR | 104,69 EUR |
+
+Null beim noch nicht realisierten Teilbetrag bedeutet deshalb nicht, dass die Rechnung bezahlt ist. Zahlung und Septemberabschluss verändern die zurückgelesenen Beträge, nicht das Original. Die CLI berechnet keinen zusätzlichen Gesamtbetrag. Die tatsächlichen Journalwirkungen prüft die API, nicht der CLI-Formatter.
+
+`tax_completion_deadlines` enthält `{item_id, kind: 'service'|'advance', basis_date, control_date, confirmed}` je Leistungs- oder Vorauszahlungsfrist. `tax_completion_due_date` ist die früheste aktuelle konservative Vollständigkeitskontrolle. `pending_tax.completion_due_date` bleibt davon getrennt die unveränderliche ursprüngliche Kontrolle. Alle Werte kommen aus der API, nicht aus der Arbeitsplatzuhr.
+
+Eine laufende Leistungsfrist ist vorläufig, `confirmed: false` bestätigt keine Erbringung. Eine Vorauszahlungsfrist beruht auf dem tatsächlichen Vereinnahmungstag. Für die Fixture ergibt August die konservative Kontrolle 28.02.2027, September vorläufig 30.03.2027, eine September-Vorauszahlung vom 15.09.2026 zusätzlich 15.03.2027. September verlängert die Augustkontrolle nicht. Das sind keine exakten gesetzlichen Fristenden. Wegen des Sonntags kann das gesetzliche Augustfristende hier der 01.03.2027 sein.
+
+Nach tatsächlicher Nummernerteilung unverzüglich ergänzen und separat übermitteln, nicht bis zum Kontrolldatum warten. Die PDF-Neuübermittlungsgrenze 31.12.2026 ist eine zusätzliche Produktgrenze, keine verlängerte Leistungsfrist. Offene Ergänzungen bleiben nach deren Ablauf sichtbar und brauchen gesonderte Formprüfung. Provider-Annahme ist kein Zustellnachweis. Unbekannte Fristen, Beträge und Bestätigungen werden als unbekannt angezeigt, nicht als erledigt.
+
 ### Offene Ergänzungen und Originalversand verfolgen
 
-`invoices`, `invoice list` und `invoice show|get` zeigen den serverseitigen Pflichtstatus getrennt von Zahlungsstatus und Originalversand. `--json` behält alle API-Felder unverändert. `pending_tax.completion_due_date` bleibt auch nach Ablauf und Jahreswechsel sichtbar. Die Frist sind sechs Kalendermonate ab tatsächlicher Vollendung, keine Verlängerung wegen beantragter Nummer.
+`invoices`, `invoice list` und `invoice show|get` zeigen den serverseitigen Pflichtstatus getrennt von Zahlungsstatus und Originalversand. `--json` behält alle API-Felder unverändert. `pending_tax.completion_due_date` bleibt auch nach Ablauf und Jahreswechsel sichtbar. Im Einzelzeitraumweg liegt die konservative Kontrolle sechs Kalendermonate nach tatsächlicher Vollendung. Im kombinierten Monatsweg gelten zusätzlich die oben beschriebenen aktuellen Einzelfristen. Der Antrag verlängert keine Frist.
 
 | `tax_completion_status` | Bedeutung |
 | --- | --- |
@@ -424,17 +468,29 @@ Die Aktion sendet weder Erlös noch Steuer noch Bankbetrag. Die bereits gebuchte
 
 Bei den neuen Finanzaktionen müssen UUIDs vollständig und unverändert vorliegen. Die CLI trimmt keine IDs, ergänzt keine Bindestriche und normalisiert keine Beweisreferenzen. Beträge, Datumswerte, Begründungen und Nachweise werden vor dem Request geprüft; fachliche Prüfung, Rollen und Scopes bleiben serverseitig.
 
-## Buchungsnachweise und Erfassungskontrollen
+## Bankquelle, Zuordnung und Journal
+
+Ein importierter Bankkopf ist die Bankquelle, keine festgeschriebene Journalbuchung. `bookings` und `booking show` zeigen die vom Server gelieferten Zustände getrennt:
+
+- `allocation_status` gilt nur für Bankköpfe und beschreibt die Zuordnung als `unassigned`, `partial` oder `complete`.
+- `journal_status` gilt nur für Bankköpfe und beschreibt ihre verknüpften Entries als `unposted`, `partial` oder `posted`. Vollständige Zuordnung bedeutet nicht automatisch Festschreibung.
+- Der bisherige `status` mit `open`, `linked` oder `ok` und der eigene `lifecycle` bleiben erhalten. `linked` bedeutet keine Festschreibung. Entries haben für die beiden Bankfelder `null`; maßgeblich bleibt ihr eigener `lifecycle`.
+
+Bei älteren Servern bleiben fehlende oder unbekannte Felder unbekannt. Die CLI leitet keinen Journalstatus aus Bankkopf-Status, Konten oder vorhandenen Verknüpfungen ab. `--json` bewahrt das vollständige API-Objekt, einschließlich verknüpfter Entries und historischer Angaben.
+
+## Buchungsnachweise und optionale Erfassungskontrollen
 
 Der während der Prüfung gelandete Vertrag `apps/api/src/bookings/evidence-contract.md` ergänzt `booking add` und `booking entry add` um `--document-id`. Damit kann die API die Originalverknüpfung und Festschreibung atomar prüfen. Ohne ausreichenden Nachweis wird ausdrücklich ein Entwurf mit `--status draft` angelegt. Die CLI ändert dabei keine Geschäfts- oder Steuerdaten.
 
-- `booking controls [--from YYYY-MM-DD --to YYYY-MM-DD]` liefert die tatsächlichen Kontrollergebnisse einschließlich `history_gap`, Fristen, Nachweisstatus und Blockern unverändert. Es gibt keinen frei gesetzten Prüfzeitpunkt.
-- `booking capture-policy` liest die aktuelle Richtlinie. `booking capture-policy add --general-capture-days 7 --draft-post-days 30 --cash-coa-ids '<JSON-UUID-Array>' --timezone Europe/Berlin --reason <begründung>` legt eine explizite interne Fristregel an. Die Beispielwerte sind keine gesetzlichen Standardfristen. Alle Felder sind Pflicht; Tage und UUID-Array werden typisiert, nicht als Strings gesendet.
-- `booking evidence add <buchungs-uuid> --kind original|internal_exception|capture_review --document-id <original-uuid> [--reason <grund>] [--no-input-vat true|false]` reicht die Nachweiserklärung weiter. Die beiden Sonderarten brauchen einen Grund und Eigentümerrolle mit `write` und `admin`; `internal_exception` verlangt zusätzlich explizit `--no-input-vat true`. Die API prüft das tatsächliche Original und die fachliche Zulässigkeit. Die CLI kann weder einen Prüfer setzen noch eine Ausnahmegenehmigung vortäuschen.
+- `booking controls [--from YYYY-MM-DD --to YYYY-MM-DD]` trennt echte Nachweis-, Journal- und offene Zuordnungsprobleme in `blocking_issues` von nicht blockierenden internen Frist- und Historienhinweisen in `warning_issues`. Die lesbare Ausgabe zeigt getrennte Abschnitte; `--json` erhält alle Felder unverändert. `policy`, `items`, `issues`, `capture_reviewed`, Fristen und `history_gap` bleiben als tatsächliche historische Kontrolldaten sichtbar. Einzelne historische Codes oder ein fehlendes `capture_reviewed` sind keine pauschale Sperre. Fehlende Kontrollarrays älterer Server bleiben unbekannt. Es gibt keinen frei gesetzten Prüfzeitpunkt.
+- `booking capture-policy` liest die aktuelle optionale Richtlinie oder `null`. Eine Richtlinie ist keine Voraussetzung für Bankimport, Festschreibung oder UStVA. `booking capture-policy add --general-capture-days 7 --draft-post-days 30 --cash-coa-ids '<JSON-UUID-Array>' --timezone Europe/Berlin --reason <begründung>` bleibt für ausdrücklich gewünschte interne Fristregeln verfügbar. Nur bei diesem optionalen Schreibauftrag sind alle Felder Pflicht; Tage und UUID-Array werden typisiert, nicht als Strings gesendet. Ohne Auftrag werden weder Standardwerte geraten noch Richtlinien automatisch angelegt.
+- `booking evidence add <buchungs-uuid> --kind original|internal_exception|capture_review --document-id <original-uuid> [--reason <grund>] [--no-input-vat true|false]` reicht die Nachweiserklärung weiter. Die beiden Sonderarten brauchen einen Grund und Eigentümerrolle mit `write` und `admin`; `internal_exception` verlangt zusätzlich explizit `--no-input-vat true`. Die API prüft das tatsächliche Original und die fachliche Zulässigkeit. Die CLI kann weder einen Prüfer setzen noch eine Ausnahmegenehmigung vortäuschen. `capture_review` ist freiwillige historische Dokumentation, kein Pflichtschritt zum Entsperren. Routinevorgänge mit ausreichenden Originalnachweisen brauchen keine zusätzliche Owner-Einzelprüfung.
 
 `account history`, `category history`, `contact history` und `skr history` unterstützen die gelandeten Historienrouten mit `--id`, `--page` und `--limit`. `ustva cases` liest die veröffentlichte Fallbeschreibung, ohne einen tatsächlichen Geschäftsfall zu klassifizieren oder zu übermitteln.
 
-## Erfassungsrichtlinie mit Owner-Token
+## Optionale historische Erfassungsrichtlinie mit Owner-Token
+
+Nur für eine ausdrücklich gewünschte interne Richtlinie. Der Bankimport und gewöhnliche beleggestützte Buchungen benötigen diesen Einrichtungsweg nicht.
 
 1. In der zugehörigen Web-Instanz mit dem Owner-Konto des Zielmandanten anmelden und **Einstellungen → API-Tokens** unter `/settings/tokens` öffnen. Ein vorhandener Token ersetzt diese Web-Session nicht.
 2. Einen neuen, erkennbar benannten Token anlegen. Die Owner-Option mit den expliziten Scopes `read`, `write`, `admin` wählen und die Laufzeit wählen: standardmäßig 30 Tage, befristet 1 bis 90 Tage oder ausdrücklich **Unbegrenzt, kein automatischer Ablauf**. Unbegrenzte Tokens bleiben bis zum Widerruf gültig, sofern Konto, Rolle und Scopes den Zugriff weiter erlauben. Bei Verlust sofort widerrufen; bestehende Tokens werden nicht verlängert. Standard bleibt nur Lesen. `admin` gewährt weitere Owner-Aktionen, nicht nur die Richtlinie; es ersetzt weder `write` noch `read` und macht einen Nicht-Owner nicht zum Owner.
@@ -452,7 +508,7 @@ vibe-accounting booking capture-policy --instance http://localhost:3020 --json
 vibe-accounting booking controls --instance http://localhost:3020 --json
 ```
 
-Die Werte 7/30, `[]` und `Europe/Berlin` sind die für diesen Auftrag freigegebene interne Richtlinie bei fehlender betrieblich geführter Barkasse, keine gesetzlichen Standardfristen. Im POST-Ergebnis und anschließenden GET müssen ID, Werte und Begründung übereinstimmen. Kontrollen separat prüfen. Fehlende Originalnachweise und historische Erfassungslücken sind keine durch die Richtlinie erledigten Prüfungen. Jede Anlage ergänzt die Historie mit tatsächlichem Zeitpunkt und handelndem Benutzer. Nie rückdatieren. Nach einem Timeout oder unklarem Ergebnis zuerst zurücklesen, nicht blind erneut POST senden.
+Die Werte 7/30, `[]` und `Europe/Berlin` sind ausschließlich Beispiele, keine freigegebenen Mandanteneinstellungen oder gesetzlichen Standardfristen. Fristen, Zeitzone und Barkassenliste nur nach tatsächlicher interner Entscheidung ausdrücklich setzen. Im POST-Ergebnis und anschließenden GET müssen ID, Werte und Begründung übereinstimmen. Kontrollen separat prüfen. Fehlende Originalnachweise bleiben unabhängig zu klären. Historische Erfassungslücken und interne Fristüberschreitungen bleiben Hinweise, keine durch die Richtlinie erledigten oder zum Entsperren zwingend einzeln zu bestätigenden Prüfungen. Jede Anlage ergänzt die Historie mit tatsächlichem Zeitpunkt und handelndem Benutzer. Nie rückdatieren. Nach einem Timeout oder unklarem Ergebnis zuerst zurücklesen, nicht blind erneut POST senden.
 
 Schreiben benötigt Owner plus `write` und `admin`. Anmeldung, Richtlinien-GET und Kontrollen benötigen `read`. Bei `insufficient_scope` oder `owner_only` gibt die CLI konkrete Hilfe auf stderr und Exit 1 zurück. Sie erzeugt weder Ersatzberechtigungen noch Wiederholungsrequests. `tokens create` kann auch mit einem Admin-Token keine neuen Tokens erzeugen; die API verlangt dafür weiterhin eine Web-Session. Bestehende Tokens werden nicht automatisch erweitert. Nach bestätigtem Wechsel nicht mehr benötigte Tokens über den vorgesehenen Weg widerrufen.
 
@@ -462,7 +518,7 @@ Schreiben benötigt Owner plus `write` und `admin`. Anmeldung, Richtlinien-GET u
 
 Diese Befehle dokumentieren externe Übermittlung und Rückmeldung. Sie versenden nichts an ELSTER und bestätigen keine behördliche Annahme. `external_acceptance_verified: false` und `submission_ready: false` bleiben unverändert. Das Original muss vorher archiviert sein. Die API prüft Mandant, Rolle, Scopes, Periode, Korrekturfolge und Ereignisreihenfolge. Der Producer-Vertrag unterstützt aktuell Monate und Quartale 2026. Jahresperioden und andere Jahre sind kein unterstützter Live-Pfad.
 
-Die CLI-Adapter sind per HTTP-Fixture geprüft. Die inzwischen vorhandenen Filings- und Closings-Controller sind in `ROUTES.md` inventarisiert. Der echte API-/PostgreSQL-Lauf bleibt ein getrennter Nachweis. Tatsächliche Steuerübermittlung ist vom Nutzer ausgeschlossen, externe DATEV-Abnahme bleibt offen.
+Der reduzierte CLI-Testkern enthält keine vollständige Filings-/Closings-Adapterprüfung. Das tatsächliche API-/PostgreSQL-Verhalten benötigt einen getrennten Nachweis. Tatsächliche Steuerübermittlung ist vom Nutzer ausgeschlossen, externe DATEV-Abnahme bleibt offen.
 
 ## Berechtigungen
 
@@ -483,7 +539,7 @@ npm run build --workspace apps/cli
 
 - `typecheck` ist bei dieser Plain-JavaScript-CLI ausdrücklich ein echter Node-ESM-Syntaxcheck, kein TypeScript-Compiler und kein statischer Typnachweis. `check:syntax` ist derselbe Check unter seinem fachlich richtigen Namen.
 - `lint` führt ESLint aus, Warnungen lassen den Gate fehlschlagen. Die Entwicklungswerkzeuge kommen aus dem installierten Monorepo.
-- `test` führt `node:test` aus. Jeder Verhaltenstest startet die echte CLI mit privatem HOME/cwd und generierten Tokens. HTTP-Tests nutzen einen echten Loopback-TCP-Server als Fixture. Der Routenvergleich liest zusätzlich die tatsächlichen Controller-Quelldateien.
+- `test` führt `node:test` mit einem reduzierten Kern für Parser/JSON, private Credentials, ausgewählte Payload-/Dateipfade, Originalintegrität, kontrollierten Originalversand und Transportdiagnosen aus. CLI-Prozesstests nutzen privates HOME/cwd und generierte Tokens; Transporttests rufen den echten HTTP-Client direkt auf. HTTP-Antworten kommen von einem Loopback-TCP-Fixtureserver. Es gibt keinen vollständigen Routenvergleich und keine flächendeckenden Feature-, Hilfe- oder Dokumentationsmatrizen.
 - `build` prüft ESM-Syntax, lädt alle Command-Module und führt den Bin-Einstieg mit JSON-Hilfe in einem leeren privaten HOME aus. Die Source-Distribution benötigt keinen erzeugten Bundle.
 
-Diese Gates sind kein PostgreSQL-/Nest-/Browser-E2E-Nachweis. Live-Ergebnisse und offene Pfade stehen getrennt in `AUDIT.md`.
+Diese Gates belegen nur die konkret ausgeführten Fälle, keine vollständige CLI-Abdeckung und kein PostgreSQL-/Nest-/Browser-E2E. Fachliche und externe Freigaben benötigen eigene tatsächliche Nachweise.

@@ -1,7 +1,7 @@
 import { ApiError, connect, request, UsageError } from './client.mjs';
 import { jsonFlag } from './fields.mjs';
 import { invoiceUuid } from './invoice-inputs.mjs';
-import { dateFlag, positiveEuroFlag } from './financial-commands.mjs';
+import { dateFlag, positiveEuroFlag, MONTHLY_PENDING_TAX_HELP } from './financial-commands.mjs';
 
 export const MONTHLY_SERVICE_HELP = `Belegte monatliche Leistungen, bewusst gewählter eigener PDF-Weg:
   invoice finalize <uuid> --format pdf --business-case domestic-standard
@@ -14,13 +14,16 @@ export const MONTHLY_SERVICE_HELP = `Belegte monatliche Leistungen, bewusst gew�
        "evidence":{"document_id":"<uuid>","reason":"Tatsächlich abgeschlossen"}}]}
   completed_items ist optional. Nur tatsächlich belegte Abschlüsse bestätigen; deren
   Datum kommt aus dem gespeicherten service_period_end, nicht aus Clientdaten oder Zeitablauf.
-  evidence verweist auf saubere eigene archivierte Originalbelege. Bytes lädt ausschließlich
+  evidence verweist auf unveränderte eigene archivierte Originalbelege. Bytes lädt ausschließlich
   der Server. Keine content_base64-, Actor-, Tenant- oder frei schreibbaren Journalfelder.
   Nur Inland DE/DE, EUR, 19%, Soll, SKR04 und gesondert vereinbarte Monatsentgelte.
   Laufende und abgeschlossene Positionen dürfen zusammenstehen, mit vollen vereinbarten Preisen.
   Kein erfundenes globales Leistungsdatum, keine Aufteilung oder automatische Vollendung.
-  Kombination mit --pending-tax gesperrt. Kleinbetrag ohne Steuerkennung bleibt im geprüften
-  §33-Fall möglich. Sonstige Format-, Identitäts-, Datums- und Periodengates bleiben bestehen.
+  Kleinbetrag ohne Steuerkennung bleibt im geprüften §33-Fall möglich. Sonstige Format-,
+  Identitäts-, Datums- und Periodengates bleiben bestehen.
+
+${MONTHLY_PENDING_TAX_HELP}
+
   invoice service-ledger <uuid> --json
       liest unverändert {contract,state,events}; ohne Registrierung Fehler, kein leeres Scheinkonto.
   invoice service-event add <uuid> --idempotency-key <uuid> --command '<JSON>'
@@ -76,7 +79,6 @@ function allocations(value) {
 }
 export function monthlyFinalizeBody(args) {
   if (args['monthly-services'] === undefined) return undefined;
-  if (args['pending-tax'] !== undefined) throw new UsageError('Monatsleistungen und --pending-tax sind nicht kombinierbar');
   if ((args.format ?? args['invoice-format']) !== 'pdf') throw new UsageError('--monthly-services verlangt ausdrücklich --format pdf');
   invoiceUuid(args.id ?? args._positional?.[0], 'id');
   const value = jsonFlag(args['monthly-services'], 'monthly-services', 'object');

@@ -1,6 +1,6 @@
 import * as C from './commands.mjs';
 import { EXTRA_ROUTES, runExtra } from './extra-commands.mjs';
-import { CAPTURE_POLICY_ACCESS, CLOSING_HELP, INVOICE_PDF_HELP, TAX_SUPPLEMENT_HELP } from './financial-commands.mjs';
+import { CAPTURE_POLICY_ACCESS, CLOSING_HELP, controlIssueLines, INVOICE_PDF_HELP, TAX_SUPPLEMENT_HELP } from './financial-commands.mjs';
 import { parseArgs, validateFlags } from './args.mjs';
 import { ApiError, UsageError, assertInstance, health, request, validateInstance, withTransportOptions } from './client.mjs';
 import { changeContext, getContext, listContexts, resolveSelection, tokenProvenance, deleteApiKey, getApiKey, getInstanceEntry, instanceKey, listInstances, loadConfig, redact, saveApiKey, saveConfig } from './config.mjs';
@@ -37,7 +37,7 @@ export const HANDLERS = {
   'invoice pdf': (a, c) => C.cmdInvoiceFile(a, c, 'pdf'), 'invoice xml': (a, c) => C.cmdInvoiceFile(a, c, 'xml'),
   quotes: (a, c) => C.cmdInvoices(a, c, 'quote'),
   'quote add': (a, c) => C.cmdInvoiceAdd(a, c, 'quote'),
-  'quote convert': C.cmdQuoteConvert, 'quote rm': (a, c) => C.cmdInvoiceRm(a, c, 'quote'),
+  'quote rm': (a, c) => C.cmdInvoiceRm(a, c, 'quote'),
   reminders: C.cmdReminders, 'reminder add': C.cmdReminderAdd,
   assets: C.cmdAssets, 'asset add': C.cmdAssetAdd,
   'asset update': C.cmdAssetUpdate, 'asset rm': C.cmdAssetRm, 'asset schedule': C.cmdAssetSchedule,
@@ -224,12 +224,16 @@ export function reportError(error, json) {
   const code = error instanceof UsageError ? 'usage_error' : status === 0 ? 'connection_error' : typeof body.error === 'string' ? body.error : status ? `api_error_${status}` : 'error';
   const result = { error: code, detail: error instanceof Error ? error.message : String(error), ...(status !== undefined ? { status } : {}) };
   for (const name of ['unknown_fields', 'valid_fields']) if (Array.isArray(body[name])) result[name] = body[name];
-  if (Array.isArray(body.blocking_issues)) result.blocking_issues = body.blocking_issues.filter((item) => item && typeof item.code === 'string' && typeof item.action === 'string').map((item) => ({ code: item.code, action: item.action, ...(Array.isArray(item.ids) ? { ids: item.ids.filter((id) => typeof id === 'string') } : {}) }));
+  for (const name of ['blocking_issues', 'warning_issues']) if (Array.isArray(body[name])) result[name] = body[name].filter((item) => item && typeof item.code === 'string' && typeof item.action === 'string').map((item) => ({ code: item.code, action: item.action, ...(Array.isArray(item.ids) ? { ids: item.ids.filter((id) => typeof id === 'string') } : {}) }));
   if (body.error === 'invoice_required_fields') {
     if (typeof body.stage === 'string') result.stage = body.stage;
     if (Array.isArray(body.fields)) result.fields = body.fields;
   }
-  const output = json ? `${JSON.stringify(result, null, 2)}\n` : [`✗ ${result.detail}`, ...requiredFieldLines(result.fields)].join('\n') + '\n';
+  const output = json ? `${JSON.stringify(result, null, 2)}\n` : [
+    `✗ ${result.detail}`, ...requiredFieldLines(result.fields),
+    ...(result.blocking_issues ? controlIssueLines('Blocker [blocking_issues]', result.blocking_issues) : []),
+    ...(result.warning_issues ? controlIssueLines('Interne Hinweise [warning_issues, nicht blockierend]', result.warning_issues) : []),
+  ].join('\n') + '\n';
   process.stderr.write(output.replace(/\bva(?:i)?_[a-zA-Z0-9_]+/g, "[redacted]"));
   process.exitCode = 1;
 }

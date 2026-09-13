@@ -28,11 +28,22 @@ vibe-accounting completion bash
 vibe-accounting completion zsh
 vibe-accounting docs llms --full
 
+## Bankquelle, Zuordnung und Journal
+
+Ein Bankkopf ist die importierte Bankquelle, keine Journalbuchung. allocation_status beschreibt die Zuordnung: unassigned|partial|complete. journal_status beschreibt die Festschreibung der verknüpften Entries: unposted|partial|posted. Diese Felder gelten nur für Bankköpfe; Entries liefern null und behalten ihren eigenen lifecycle.
+status open|linked|ok und lifecycle bleiben getrennt erhalten. linked bedeutet keine Festschreibung. Fehlende oder unbekannte Statusfelder älterer Server bleiben unbekannt; keine Ableitung aus linked, Konten oder Bankkopf-lifecycle. --json erhält alle API-Felder unverändert.
+
+## Optionale historische Erfassungskontrollen
+
+Die interne Erfassungsrichtlinie ist optional, keine Voraussetzung für Bankimport, Festschreibung oder UStVA. Ohne Richtlinie keine geratenen Fristen oder automatische Anlage.
+booking controls liest blocking_issues für echte Nachweis-, Journal- und offene Zuordnungsprobleme getrennt von warning_issues für nicht blockierende interne Frist- und Historienhinweise. Historische issues und capture_reviewed bleiben sichtbar; sie sind keine pauschale Sperre. Routinevorgänge mit ausreichenden Originalnachweisen brauchen keine zusätzliche Owner-Einzelprüfung. capture_review bleibt eine freiwillige historische Erklärung, keine Pflicht zum Entsperren.
+Token-Scope read erforderlich. Keine Freigabe, Rückdatierung oder Umschreibung bestehender Historie. --json liefert die vollständigen API-Felder. Fehlende Kontrollarrays älterer Server bleiben unbekannt, nicht automatisch leer.
+
 ## Stammkapitalentstehung und Einzahlung
 
 --tax-category non-taxable-capital: ausschließlich nicht umsatzsteuerbare Kapitalentstehung, kein steuerfreier oder mit 0 % besteuerter Umsatz. Nur type entry, EUR, SKR04 Soll 1298 an Haben 2900, --tax-rate 0 und --tax-amount 0. --coa und --counter-coa sind die unveränderten Konto-IDs des eigenen Mandanten; die API prüft Rahmen, Konten und vorhandene Entwurfswerte.
 Die spätere Einzahlung, Soll 1800 an Haben 1298, bleibt payment. Ein Bankkopf erfasst die Bankbewegung; nur seine festgeschriebene verknüpfte Entry-Kontierung wirkt im Hauptbuch. Keine zusätzliche freie Zahlungsbuchung.
-Ungeklärte Nullsteuerfälle bleiben exempt-review. Keine Ableitung aus 0 %, Betrag oder Konten. Widersprüchliche Steuerwerte werden abgewiesen, nicht genullt. capture_policy_missing und andere Nachweis-/Periodenblocker bleiben verbindlich.
+Ungeklärte Nullsteuerfälle bleiben exempt-review. Keine Ableitung aus 0 %, Betrag oder Konten. Widersprüchliche Steuerwerte werden abgewiesen, nicht genullt. Beleg-, Journal- und Periodenprüfungen bleiben verbindlich. Eine Erfassungsrichtlinie ist optional und kein UStVA-Blocker.
 
 ## Verkäuferstammdaten
 
@@ -143,13 +154,40 @@ Belegte monatliche Leistungen, bewusst gewählter eigener PDF-Weg:
        "evidence":{"document_id":"<uuid>","reason":"Tatsächlich abgeschlossen"}}]}
   completed_items ist optional. Nur tatsächlich belegte Abschlüsse bestätigen; deren
   Datum kommt aus dem gespeicherten service_period_end, nicht aus Clientdaten oder Zeitablauf.
-  evidence verweist auf saubere eigene archivierte Originalbelege. Bytes lädt ausschließlich
+  evidence verweist auf unveränderte eigene archivierte Originalbelege. Bytes lädt ausschließlich
   der Server. Keine content_base64-, Actor-, Tenant- oder frei schreibbaren Journalfelder.
   Nur Inland DE/DE, EUR, 19%, Soll, SKR04 und gesondert vereinbarte Monatsentgelte.
   Laufende und abgeschlossene Positionen dürfen zusammenstehen, mit vollen vereinbarten Preisen.
   Kein erfundenes globales Leistungsdatum, keine Aufteilung oder automatische Vollendung.
-  Kombination mit --pending-tax gesperrt. Kleinbetrag ohne Steuerkennung bleibt im geprüften
-  §33-Fall möglich. Sonstige Format-, Identitäts-, Datums- und Periodengates bleiben bestehen.
+  Kleinbetrag ohne Steuerkennung bleibt im geprüften §33-Fall möglich. Sonstige Format-,
+  Identitäts-, Datums- und Periodengates bleiben bestehen.
+
+Kombination --monthly-services UND --pending-tax:
+  invoice finalize <invoice-id> --format pdf --business-case domestic-standard
+      --recipient-consent true --monthly-services '<vollständiger-Monatsauftrag-JSON>'
+      --pending-tax --application-date YYYY-MM-DD --tax-office <finanzamt>
+      --application-reference <antragsreferenz> --confirm-application --confirm-incomplete
+      --idempotency-key <eigene-pending-uuid>
+  Nur Inland B2B, EUR, 19%, Soll, SKR04, gesondert vereinbarte Monatsleistungen.
+  pending_tax erhält service_scope:'monthly_services' neben den Antragsdaten und beiden
+  getrennten Freigaben. --confirm-completed-single-period, --service-period-start und
+  --service-period-end sind hier verboten. Kein globaler Zeitraum oder Gesamtabschluss.
+  monthly_services wird vollständig und unverändert mit eigener idempotency_key übertragen.
+  Nur completed_items bestätigt belegte Einzelabschlüsse mit jeweils eigenem Schlüssel.
+  Antrag und Unvollständigkeit sind keine Abschlussbestätigung der laufenden Position.
+  Keine neue Freigabe für XRechnung oder beliebige Anzahlungen. Das Original bleibt formal
+  unvollständig. Die Monatsengine ist alleiniger wirtschaftlicher Writer, kein Legacy-Doppelposting.
+  tax_completion_deadlines enthält Leistungs- und Vorauszahlungsfristen je Position;
+  tax_completion_due_date ist die früheste konservative Vollständigkeitskontrolle.
+  pending_tax.completion_due_date bleibt unverändert. Laufende Leistungsfrist vorläufig;
+  die laufende Position verlängert nie die Kontrolle einer bereits abgeschlossenen Position.
+  PDF-Neuübermittlungsgrenze 31.12.2026 separat beachten. Nach Erteilung unverzüglich ergänzen
+  und ausdrücklich übermitteln. Keine Vorsteuerzusage; Kundenrechte und Mahnsperre bleiben.
+  Originalsumme, "Noch angefordert, nicht realisiert" und realisierte Hauptbuchforderung offen
+  getrennt lesen. Der noch nicht realisierte Anteil ist nicht der gesamte offene Betrag.
+  Nach finalize invoice show und service-ledger auf derselben Instanz zurücklesen.
+  Schlüssel und ganzen Payload beibehalten, keine automatischen Retries oder Mails.
+
   invoice service-ledger <uuid> --json
       liest unverändert {contract,state,events}; ohne Registrierung Fehler, kein leeres Scheinkonto.
   invoice service-event add <uuid> --idempotency-key <uuid> --command '<JSON>'
@@ -191,7 +229,8 @@ PDF-Finalisierung ausdrücklich wählen:
   Standardweg ohne --monthly-services: nur gewöhnliche inländische, abgeschlossene Leistungen in EUR mit 7 % oder 19 %.
   Der getrennte Monatsweg verlangt --monthly-services, EUR/19%/Soll/SKR04, eigene Belege
   und ausdrückliche Bestätigungen. Er unterstützt laufende Monatsleistungen und echte
-  Vorauszahlungen, aber niemals die Kombination mit --pending-tax. Details: invoice service-event add --help.
+  Vorauszahlungen. Mit --pending-tax gilt zusätzlich der ausdrückliche Kombinationsvertrag unten.
+  Details: invoice service-event add --help.
   Aussteller und Käufer in DE; Geschäftsfall und Zustimmung des Empfängers ausdrücklich
   bestätigen. Anschrift oder Steuersatz allein belegen den Geschäftsfall nicht.
   Keine §§ 3c, 6a, 13b UStG, grenzüberschreitenden Umsätze, steuerfreien Fälle,
@@ -211,6 +250,7 @@ PDF-Finalisierung ausdrücklich wählen:
   Nach Finalisierung mit invoice show <invoice-id> --json zurücklesen.
 
 Sonderweg bei tatsächlich beantragter, noch nicht erteilter Steuernummer:
+  Eigenständiger Einzelzeitraum ohne --monthly-services:
   invoice finalize <invoice-id> --format pdf --business-case domestic-standard
       --recipient-consent true --pending-tax --application-date YYYY-MM-DD
       --tax-office <finanzamt> --application-reference <eingangsbelegreferenz>
@@ -227,10 +267,10 @@ Sonderweg bei tatsächlich beantragter, noch nicht erteilter Steuernummer:
   --confirm-incomplete bestätigt Pflichtmangel, Ergänzungspflicht, Fristen und Kundenrisiko:
   Kunden können Berichtigung und ggf. Zurückhaltung der Zahlung verlangen, nicht zwingend
   nur des Steueranteils. Keine Vorsteuerzusage, Zahlungsgarantie oder Fristverlängerung.
-  --confirm-completed-single-period bestätigt alle Positionen in EINEM Kalendermonat,
+  Ohne --monthly-services bestätigt --confirm-completed-single-period alle Positionen in EINEM Kalendermonat,
   tatsächlich abgeschlossene Leistung und keine vorzeitigen Zahlungen oder Vorauszahlungen.
-  Laufende Monate, Vorausabrechnung/Anzahlungen und gemischte Leistungszeiträume sind
-  nicht unterstützt, auch bei Kleinbeträgen. Nie Daten oder Abschlussbestätigungen erfinden.
+  In diesem Einzelzeitraumweg sind laufende Monate, Vorausabrechnung/Anzahlungen und gemischte
+  Leistungszeiträume nicht unterstützt, auch bei Kleinbeträgen. Nie Daten oder Abschlussbestätigungen erfinden.
   Nur gewöhnlicher inländischer B2B-Fall in EUR, 7 % oder 19 %, Aussteller und Käufer DE.
   Leistung 2025/2026, tatsächliche Ausstellung/Übermittlung 2026. Die API verlangt das
   tatsächliche Berliner Tagesdatum als issue_date, delivery_date gleich service_period_end,
@@ -246,6 +286,32 @@ Sonderweg bei tatsächlich beantragter, noch nicht erteilter Steuernummer:
   Schlüssel und Payload beibehalten: identische Wiederholung liefert dasselbe Original,
   abweichender Payload oder Schlüssel idempotency_conflict, keine weitere Nummer/Forderung.
   Bei unklarem Ausgang zuerst lesen, nicht blind wiederholen. CLI erzeugt keine UUID.
+
+Kombination --monthly-services UND --pending-tax:
+  invoice finalize <invoice-id> --format pdf --business-case domestic-standard
+      --recipient-consent true --monthly-services '<vollständiger-Monatsauftrag-JSON>'
+      --pending-tax --application-date YYYY-MM-DD --tax-office <finanzamt>
+      --application-reference <antragsreferenz> --confirm-application --confirm-incomplete
+      --idempotency-key <eigene-pending-uuid>
+  Nur Inland B2B, EUR, 19%, Soll, SKR04, gesondert vereinbarte Monatsleistungen.
+  pending_tax erhält service_scope:'monthly_services' neben den Antragsdaten und beiden
+  getrennten Freigaben. --confirm-completed-single-period, --service-period-start und
+  --service-period-end sind hier verboten. Kein globaler Zeitraum oder Gesamtabschluss.
+  monthly_services wird vollständig und unverändert mit eigener idempotency_key übertragen.
+  Nur completed_items bestätigt belegte Einzelabschlüsse mit jeweils eigenem Schlüssel.
+  Antrag und Unvollständigkeit sind keine Abschlussbestätigung der laufenden Position.
+  Keine neue Freigabe für XRechnung oder beliebige Anzahlungen. Das Original bleibt formal
+  unvollständig. Die Monatsengine ist alleiniger wirtschaftlicher Writer, kein Legacy-Doppelposting.
+  tax_completion_deadlines enthält Leistungs- und Vorauszahlungsfristen je Position;
+  tax_completion_due_date ist die früheste konservative Vollständigkeitskontrolle.
+  pending_tax.completion_due_date bleibt unverändert. Laufende Leistungsfrist vorläufig;
+  die laufende Position verlängert nie die Kontrolle einer bereits abgeschlossenen Position.
+  PDF-Neuübermittlungsgrenze 31.12.2026 separat beachten. Nach Erteilung unverzüglich ergänzen
+  und ausdrücklich übermitteln. Keine Vorsteuerzusage; Kundenrechte und Mahnsperre bleiben.
+  Originalsumme, "Noch angefordert, nicht realisiert" und realisierte Hauptbuchforderung offen
+  getrennt lesen. Der noch nicht realisierte Anteil ist nicht der gesamte offene Betrag.
+  Nach finalize invoice show und service-ledger auf derselben Instanz zurücklesen.
+  Schlüssel und ganzen Payload beibehalten, keine automatischen Retries oder Mails.
 
 Kontrollierter Originalversand als eigener ausdrücklicher Auftrag:
   invoice send <invoice-id> --pending-tax --confirm-send
@@ -263,6 +329,18 @@ Kontrollierter Originalversand als eigener ausdrücklicher Auftrag:
 
 invoice show|get <invoice-id> und invoices zeigen den serverseitigen Pflichtstatus tax_completion_status getrennt vom Zahlungsstatus und vom Originalversand delivery_status.
   pending_tax.completion_due_date bleibt auch nach Fristablauf und Jahreswechsel sichtbar.
+  Bei service_scope:monthly_services bleibt es die ursprüngliche Kontrolle. Aktuelle
+  tax_completion_due_date und tax_completion_deadlines zeigen die konservative Vollständigkeitskontrolle
+  je Position: item_id, kind service|advance, basis_date, control_date und confirmed.
+  Laufende Leistungsfristen sind vorläufig, keine automatische Abschlussbestätigung.
+  Vorauszahlungsfristen beruhen auf tatsächlicher Vereinnahmung. Kein exaktes gesetzliches
+  Fristende behauptet; Wochenenden/Feiertage können abweichen. Nach Erteilung unverzüglich
+  ergänzen und separat übermitteln. PDF-Neuübermittlungsgrenze bleibt 31.12.2026.
+  Brutto ist die Originalsumme. payment_request_remaining heißt "Noch angefordert, nicht realisiert":
+  nur der offene Anteil noch nicht realisierter Positionen, nicht der gesamte offene Betrag.
+  recognized_receivable_remaining ist die realisierte Hauptbuchforderung offen, refund_due die
+  Rückzahlung offen. SCALE=4, keine Ableitung dieser Beträge aus remaining oder Originalsumme.
+  Fehlende Felder bleiben unbekannt, nicht null EUR oder erledigt.
   needs_supplement: Ergänzung erforderlich; needs_transmission: erstellt, Übermittlung ausstehend;
   transmission_unknown: Übermittlung unklar; provider_accepted: Provider-Annahme, kein Zustellnachweis;
   not_required: keine Pflicht-Ergänzung. Kein frei setzbares Erledigt-Flag.

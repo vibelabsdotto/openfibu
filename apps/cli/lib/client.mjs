@@ -73,12 +73,6 @@ async function fetchBody(target, base, options, timeoutMs, binary = false) {
   }
 }
 
-/** URL passed to the most recent connect() — used for honest connection errors. */
-let lastInstanceUrl = "";
-export function lastConnectedInstance() {
-  return lastInstanceUrl;
-}
-
 export function assertInstance(flag) {
   const url = resolveInstance(flag);
   if (!url) {
@@ -103,7 +97,6 @@ export function validateInstance(value) {
 /** Resolve the instance + stored key. Throws UsageError when missing. */
 export function connect(flag) {
   const url = assertInstance(flag);
-  lastInstanceUrl = url;
   const key = getApiKey(url);
   if (!key) {
     throw new UsageError(
@@ -241,8 +234,7 @@ export async function download(instance, { path = "/", query, token, out, timeou
       try {
         data = JSON.parse(text);
       } catch {
-        if (res.ok) throw new ApiError("API lieferte keine gültige JSON-Antwort", res.status, { error: "invalid_response" });
-      data = text.slice(0, 500);
+        data = text.slice(0, 500);
       }
     }
     const detail = data && typeof data === "object" && data.error ? data.error : typeof data === "string" ? data : `HTTP ${res.status}`;

@@ -75,10 +75,6 @@ export function loadConfig() {
   return readJson(configFile()) ?? {};
 }
 
-export function configFilePath() {
-  return configFile();
-}
-
 export function saveConfig(config) {
   writeJsonAtomic(configFile(), config);
 }
@@ -88,10 +84,6 @@ export function listInstances() {
     ...(readJson(path.join(homeDir(), "instances.json")) ?? {}),
     ...(readJson(path.join(localDir(), "instances.json")) ?? {})
   };
-}
-
-export function instancesFilePath() {
-  return instancesFile();
 }
 
 export function instanceKey(url) {

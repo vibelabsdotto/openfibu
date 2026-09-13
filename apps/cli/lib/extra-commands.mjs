@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import { assertInstance, connect, download, request, UsageError } from './client.mjs';
 import { booleanFlag, integerFlag } from './fields.mjs';
-import { FINANCIAL_ROUTES, runCloseCalculators, validateFinancial } from './financial-commands.mjs';
+import { FINANCIAL_ROUTES, bookingControlsText, runCloseCalculators, validateFinancial } from './financial-commands.mjs';
 import { bookingTaxLabel, validateCapitalBooking } from './booking-tax.mjs';
 import { INVOICE_TEMPLATE_ROUTES, runInvoiceTemplate } from './invoice-template-commands.mjs';
 import { MONTHLY_SERVICE_ROUTES, runMonthlyService } from './invoice-monthly-commands.mjs';
@@ -43,7 +43,6 @@ export const EXTRA_ROUTES = {
   'reminder update': { method: 'PUT', path: '/v1/reminders/:id', fields: ['level', 'sent-at', 'notes'], integers: ['level'] },
   'reminder rm': { method: 'DELETE', path: '/v1/reminders/:id' },
   'document download': { path: '/v1/documents/:id/file', download: true },
-  'document scan': { method: 'POST', path: '/v1/documents/:id/scan' },
   'booking entry add': { method: 'POST', path: '/v1/bookings/:id/entries', fields: ['amount', 'date', 'tax-date', 'coa', 'counter-coa', 'tax-rate', 'tax-amount', 'tax-category', 'status', 'currency', 'contact', 'category', 'doc-number', 'iban', 'notes', 'document-id'], required: ['amount'], map: { amount: 'amount_eur', date: 'booking_date', coa: 'coa_id', 'counter-coa': 'counter_coa_id', 'tax-amount': 'tax_amount_eur', contact: 'contact_id', category: 'category_id', 'doc-number': 'document_number', iban: 'foreign_iban' } },
   'invoice convert': { method: 'POST', path: '/v1/invoices/:id/convert' },
   'quote show': { path: '/v1/quotes/:id' },
@@ -110,6 +109,10 @@ export async function runExtra(command, args, ctx) {
     return;
   }
   const data = await request(url, { method: spec.method ?? 'GET', path: target, query, ...(spec.fields ? { body } : {}), token: key });
+  if (command === 'booking controls' && !ctx.json) {
+    process.stdout.write(`${bookingControlsText(data)}\n`);
+    return;
+  }
   // JSON keeps every producer field; readable nested JSON is the human fallback.
   if (command === 'booking entry add' && !ctx.json) process.stdout.write(`Steuerkategorie: ${bookingTaxLabel(data?.booking ?? data)}\n`);
   process.stdout.write(`${JSON.stringify(data, null, 2)}\n`);
