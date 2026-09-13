@@ -32,7 +32,7 @@ Nach vollständiger Kontierung des Beispiels:
 - UStVA August, September und Q3 enthält aus diesen Vorgängen keine Bemessungsgrundlage, keine Kennziffer für steuerfreie/0%-Umsätze und keine Steuer. Dies gilt in der Rechenvorschau für Soll und Ist.
 - Die ausgeschlossenen Entry-Zeilen bleiben im Arbeitsnachweis `source_rows` und im Snapshot-Fingerprint enthalten. Eine Änderung der Klassifikation darf nicht unsichtbar bleiben.
 
-`capture_policy_missing` und andere Nachweis-/Erfassungskontrollen sind unabhängig von der Steuerkategorie. Die neue Kategorie bestätigt keine Erfassungsrichtlinie, keine steuerliche Freigabe und keine tatsächliche Übermittlung. UStVA bleibt eine Vorschau.
+Originalnachweise, steuerliche Prüfung und Periodenkontrollen bleiben unabhängig von der Steuerkategorie erforderlich. Die optionale Erfassungsrichtlinie ist keine Voraussetzung für Import oder Abschluss und kein eigener UStVA-Blocker. Interne Frist- und Historienhinweise bleiben sichtbar. Die neue Kategorie bestätigt keine steuerliche Freigabe und keine tatsächliche Übermittlung. UStVA bleibt eine Vorschau.
 
 ## Festgeschriebenen Altbestand nicht umetikettieren
 
@@ -71,6 +71,6 @@ Vor jedem produktiven Lauf die konkrete steuerliche Entscheidung und Ausführung
 
 Die API-Regression verwendet eine eigene frisch migrierte PostgreSQL-Datenbank und künstliche Testbelege mit echten archivierten Originalbytes. Sie verändert weder die Entwicklungs-Firmendaten noch Produktion. Die lokale Testkonfiguration steht in [AGENTS.md](../AGENTS.md).
 
-Die zugehörigen CLI-/Web-Tests prüfen explizite Auswahl, Payloads und sichtbare Fehler. Die konkreten ausgeführten Befehle und Ergebnisse stehen im Ticket-Output. Nicht ausgeführte oder übersprungene Tests sind kein Nachweis.
+Die eigene CLI-Klassifikationssuite entfällt mit der freigegebenen Testreduktion. Das neue Web besitzt keine fachlichen UI-Tests; Legacy zählt nicht zu den aktiven Root-Gates. Die vollständige API-Altfallregression bleibt erhalten. Sie erstellt auf dem freigegebenen Docker-Dev-Postgres eine eigene temporäre Datenbank für Rechte- und Restoreprüfungen; bestehende Dev-Daten und deren Rechte bleiben unberührt. Den Testaufruf beschreibt [AGENTS.md](../AGENTS.md#postgresql-integrationstests). Nicht ausgeführte oder übersprungene Tests sind kein Nachweis.
 
 Kein automatischer Push oder Deployment aus diesem Ticket. Ein Push auf `main` würde Produktion ausliefern und benötigt einen gesonderten Auftrag.

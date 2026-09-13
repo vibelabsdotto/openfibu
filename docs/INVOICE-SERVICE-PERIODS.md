@@ -103,7 +103,7 @@ Fachbackup und Z3 müssen Verträge, Ereignisse, Zahlungen, Bankköpfe, Belege u
 
 Nicht umgesetzt sind Istversteuerung dieses Monatswegs, andere Steuersätze oder gemischte Steuersätze, Fremdwährung, grenzüberschreitende Fälle, allgemeine Projektabschläge, Überzahlung, Zahlung vor Rechnungsausstellung, Verrechnung ohne Bankbewegung, nur teilweise erbrachte Leistung innerhalb einer Position, Preisminderung nach Realisierung oder historische Umklassifizierung bereits gebuchter Altbelege.
 
-Die Kombination mit `pending_tax` bleibt gesperrt. Dessen genehmigter Weg gilt weiterhin nur für den belegten abgeschlossenen Einzelzeitraum. Eine reine Nummernergänzung darf weder eine Monatsregistrierung noch eine Buchung auslösen.
+Die Kombination mit `pending_tax` ist ausschließlich über den ausdrücklichen [Kombinationsvertrag](INVOICE-MONTHLY-PENDING-TAX.md) vorgesehen. `pending_tax.service_scope:'monthly_services'` erfordert den bestehenden Monatsauftrag samt dessen Belegen. Die Einzelzeitraumfelder und eine Gesamtabschlussbestätigung sind dabei unzulässig. Nur `completed_items` bestätigt tatsächlich abgeschlossene Einzelpositionen. Die echte Monatsregistrierung bleibt bei allen historischen Mutationen Voraussetzung; ein bloßes JSON-Kennzeichen ist keine Freigabe. Eine reine Nummernergänzung darf weder eine Monatsregistrierung noch eine Buchung auslösen.
 
 Das sind Grenzen dieser Implementierung, keine Behauptung, solche Fälle seien gesetzlich generell unzulässig. Lokale Tests sind keine Produktionsmigration, kein echter Versand und keine ELSTER-Abgabe.
 

@@ -5,15 +5,15 @@ Dieser Zusatz zu `CONTRACT.md` unterscheidet Produktpflichten beim Speichern von
 ## Stufen
 
 - **Vorlage:** eigener Kundenbezug mit vollständigem Namen und Anschrift, mindestens eine vollständige Position, ausdrückliche wiederverwendbare Zahlungsvereinbarung und Zeitraumregel je Position. Kein eingefrorener Aussteller, keine Rechnungsnummer, keine festen Ausstellungs- oder Fälligkeitstage.
-- **Entwurf:** zusätzlich aktueller geprüfter eigener Firmenkontakt, ausdrücklich gewähltes Rechnungsdatum und echte Zeiträume je Position. Fehlende Steuerkennung ist hier möglich. Vorhandene ungültige Kennungen sind nicht möglich. Der Entwurf erzeugt weder Nummernverbrauch noch Buchung, Archivoriginal oder E-Mail.
+- **Entwurf:** speicherbarer, auch unvollständiger Arbeitsstand. Fehlender Empfänger, fehlende Daten, Preise oder Positionsteile bleiben fehlend. Vorhandene Werte müssen dem jeweiligen Format entsprechen; eine fehlende Eingabe ist kein erfundener Nullbetrag. Die Oberfläche und die PDF-Vorschau kennzeichnen den Stand als Entwurf. Kein Nummernverbrauch, keine Buchung, kein Archivoriginal und keine E-Mail.
 - **Finalisierung:** vollständigen tatsächlichen Snapshot vor Nummernvergabe und Buchung erneut prüfen. Format, Geschäftsfall, Kleinbetrag und ausdrücklich bestätigter Nummern-Sonderweg bestimmen die gesetzlichen Anforderungen. Ein Monatsende allein belegt keine Leistung.
 - **Versand:** unveränderliches Original und dessen Kontext unter demselben Schreiblock prüfen. Empfänger-E-Mail ist für E-Mail erforderlich, nicht generell für jeden Entwurf. Keine Neuladung geänderter Kontakte in ein bereits eingefrorenes Original. Historische Downloads bleiben zugänglich.
 
-Kundenbezug, Zahlungsvereinbarung und die vollständige Käuferanschrift sind zusätzliche Produktanforderungen auch dort, wo § 33 UStDV weniger Rechnungsangaben fordert. Die Anwendung erklärt eine unvollständige gewöhnliche Rechnung nicht wegen ihrer späteren Ergänzbarkeit für ordnungsgemäß.
+Ein gespeicherter Kundenkontakt ist für frei erfasste Rechnungsanschriften nicht erforderlich. Gesetzlich notwendige Käuferangaben werden beim Ausstellen geprüft; die zulässige Kleinbetragsausnahme wird dabei berücksichtigt. Ein eindeutiger eigener Firmenkontakt wird automatisch verwendet, bei mehreren Ausstellern wird nicht geraten. Die Anwendung erklärt einen internen Entwurf oder eine unvollständige gewöhnliche Rechnung nicht wegen ihrer späteren Ergänzbarkeit für ordnungsgemäß.
 
 ## Konkrete Positionen
 
-Jede neue oder geänderte Rechnungsposition verlangt:
+Eine vollständig erfasste Position kann eigene Leistungsdaten enthalten:
 
 ```json
 {
@@ -29,11 +29,11 @@ Jede neue oder geänderte Rechnungsposition verlangt:
 
 `net_price` ist SCALE=4, hier 60 EUR. Alternativ ist eine ausdrückliche Euro-Eingabe über `net_price_eur` möglich. Beim Bearbeiten den exakten Minor-Unit-Wert senden, nicht zusätzlich dessen gerundete Zwei-Nachkommastellen-Anzeige. Widersprüchliche Preisrepräsentationen sind Fehler.
 
-- Beschreibung und Einheit dürfen nicht leer sein, Menge muss positiv sein.
+- Beim Ausstellen müssen Titel oder Beschreibung, Einheit und eine positive Menge vorliegen. Leere Angaben sind im Entwurf möglich.
 - Preis null ist nicht Preis 0. Ein ausdrücklich angegebener Preis 0 ist erlaubt; eine fehlende Eingabe wird nicht erfunden.
-- Steuersatz ausdrücklich 0, 7 oder 19. `0.19` bedeutet nicht 19 Prozent. Bei 0 ist `tax_exemption_reason` erforderlich. Diese Entwurfsangabe aktiviert keinen neuen steuerfreien Finalisierungsweg.
+- Ein angegebener Steuersatz ist 0, 7 oder 19. `0.19` bedeutet nicht 19 Prozent. Die bewusste Wahl einer Nullsteuerregel synchronisiert die Positionssteuersätze in der Oberfläche. Ein gemeinsamer Befreiungsgrund genügt für Positionen ohne abweichenden eigenen Grund. Diese Entwurfsangabe aktiviert keinen neuen steuerfreien Finalisierungsweg.
 - Tage sind echte kanonische `YYYY-MM-DD`-Werte, Beginn nicht nach Ende. Unterschiedliche oder zukünftige Zeiträume sind im Entwurf zulässig.
-- Kein Ableiten aus Positionstext, Rechnungsdatum oder globalem `delivery_date`.
+- Ohne abweichende Positionsdaten gilt das ausdrücklich gewählte globale `delivery_date` oder der globale Zeitraum `service_period_start`/`service_period_end`. Das gilt auch für später hinzugefügte Positionen. Keine Ableitung aus Positionstext oder Rechnungsdatum. Ein Datum bestätigt keinen tatsächlichen Leistungsabschluss.
 
 ## Zahlungsvereinbarung
 
@@ -57,7 +57,7 @@ Weitere konkrete Rechnungsvereinbarungen:
 
 ## Bestehende API-Pfade
 
-- `POST /v1/invoices`: `idempotency_key`, `contact_id`, geprüfter `seller_contact_id`, `issue_date`, `payment_terms` und vollständige `items`. Bei genau einem eigenen Firmenkontakt kann der Server die eindeutige eigene Firma auswählen; bei mehreren ist die Auswahl ausdrücklich nötig.
+- `POST /v1/invoices`: `idempotency_key` bleibt erforderlich. Rechnungsangaben dürfen im Entwurf unvollständig sein. Angegebene Kunden- und Ausstellerreferenzen werden weiterhin mandantengebunden geprüft. Bei genau einem eigenen Firmenkontakt kann der Server die eindeutige eigene Firma auswählen; bei mehreren ist die Auswahl vor dem Ausstellen ausdrücklich nötig.
 - `PUT /v1/invoices/:id`: `expected_version` aus `draft_version` und die gewünschten Änderungen. Validiert wird der gesamte zusammengeführte Zielzustand, nicht nur das geänderte Feld.
 - Bestehende Vorlagenpfade und die Monatskopie folgen [INVOICE-TEMPLATES.md](INVOICE-TEMPLATES.md).
 - Rücklesung ergänzt `payment_terms`, `seller_contact_id`, `draft_version`, Einzelperioden und `required_field_issues`. Diagnose verändert keine Daten.
@@ -66,21 +66,21 @@ Mandant und Akteur stammen aus der authentisierten Anfrage. Kunde und Aussteller
 
 ## Fehler, Wiederholung und Altbestand
 
-Ungültige vollständige Zielzustände liefern HTTP 422:
+Ungültig formatierte oder widersprüchliche Angaben liefern HTTP 422. Bloße Unvollständigkeit ist beim Entwurf kein Speicherfehler. Beispiel eines ungültigen Datums:
 
 ```json
 {
   "error": "invoice_required_fields",
   "stage": "draft",
   "fields": [
-    { "path": "items.0.service_period_end", "code": "required", "message": "Bitte vollständig angeben.", "requirement": "product" }
+    { "path": "items.0.service_period_end", "code": "invalid", "message": "Bitte ein gültiges Datum angeben.", "requirement": "product" }
   ]
 }
 ```
 
 Fehler enthalten Feldpfade und keine geheimen Eingabewerte. Die globale Eingabe-Whitelist bleibt aktiv. Ein veralteter Versionsstand liefert 409. Ein identischer mandantengebundener Idempotenzschlüssel mit identischer Payload liefert das ursprüngliche Objekt; ein abweichender Inhalt liefert 409. Keine automatische Wiederholung bei unklaren Schreibantworten.
 
-Alte unvollständige Entwürfe und Vorlagen bleiben lesbar. Der Benutzer vervollständigt sie bewusst. Eine kleine Änderung oder neue Kopie darf keine neue unvollständige Version erzeugen. Historische Werte werden weder automatisch gelöscht noch fiktiv ergänzt. Referenzierte idempotente Erstellungsaufträge dürfen nicht durch Löschen und späteres Wiederholen unbemerkt eine neue Rechnung erzeugen.
+Alte unvollständige Entwürfe und Vorlagen bleiben lesbar. Der Benutzer vervollständigt sie bewusst. Entwürfe dürfen auch zwischenzeitlich unvollständig gespeichert werden; Vorlagen behalten ihre eigenen Anforderungen. Historische finale Werte werden weder umgeschrieben noch fiktiv ergänzt. Referenzierte idempotente Erstellungsaufträge dürfen nicht durch Löschen und späteres Wiederholen unbemerkt eine neue Rechnung erzeugen.
 
 ## Fachliche Grundlage und Nachweisgrenze
 
