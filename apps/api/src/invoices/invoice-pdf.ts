@@ -1,8 +1,52 @@
 import PDFDocument from 'pdfkit';
 import type { InvoiceShape } from './invoices.service';
-import { formatPlain, rateToPct, toEur } from '../money';
+import { formatPlain, toEur } from '../money';
+import { hasAmounts } from './required-fields/validation';
+import {
+  computeInvoiceAmounts,
+  type InvoiceDiscount,
+  type InvoiceTaxGroup,
+} from './invoice-math';
 
 type TaxGroup = { ratePct: number; net: number; tax: number };
+// Structural types keep the renderer compatible with the existing service shape.
+// DocumentSettings and Discount from document-settings are assignable to these.
+interface PdfDocumentSettings {
+  subject?: string | null;
+  header_text?: string | null;
+  footer_text?: string | null;
+  currency?: 'EUR' | 'USD' | 'GBP' | 'CHF';
+  language?: 'de' | 'en';
+  payment_method?:
+    | 'bank_transfer'
+    | 'cash'
+    | 'direct_debit'
+    | 'paypal'
+    | 'credit_card'
+    | 'netting'
+    | 'cheque';
+  contact_person?: string | null;
+  cost_center?: string | null;
+  cash_discount?: { days: number; percent: string } | null;
+  discount?: InvoiceDiscount | null;
+  tax_regime?:
+    | 'domestic'
+    | 'domestic_exempt'
+    | 'reverse_charge'
+    | 'reverse_charge_eu'
+    | 'non_taxable_abroad'
+    | 'intra_community'
+    | 'export'
+    | 'small_business';
+  tax_exemption_reason?: string | null;
+}
+type PdfInvoiceShape = Omit<InvoiceShape, 'items' | 'document_settings'> & {
+  document_settings?: PdfDocumentSettings | null;
+  items: (InvoiceShape['items'][number] & {
+    name?: string | null;
+    discount?: InvoiceDiscount | null;
+  })[];
+};
 const LEFT = 50;
 const WIDTH = 495;
 const RIGHT = LEFT + WIDTH;
@@ -18,27 +62,38 @@ function value(snapshot: Record<string, unknown>, ...keys: string[]): string {
   return '';
 }
 /** Format exact decimals without changing invoice arithmetic or SCALE4 prices. */
-function decimal(plain: string, minimumDecimals = 0): string {
+function decimal(plain: string, minimumDecimals = 0, language = 'de'): string {
   const [integer, fraction = ''] = plain.split('.');
   const decimals = fraction.replace(/0+$/, '').padEnd(minimumDecimals, '0');
   return (
-    integer.replace(/\B(?=(\d{3})+(?!\d))/g, '.') +
-    (decimals ? `,${decimals}` : '')
+    integer.replace(/\B(?=(\d{3})+(?!\d))/g, language === 'en' ? ',' : '.') +
+    (decimals ? `${language === 'en' ? '.' : ','}${decimals}` : '')
   );
 }
-function date(value: string): string {
-  return value.replace(/^(\d{4})-(\d{2})-(\d{2})$/, '$3.$2.$1');
+function displayDate(value: string, language: string): string {
+  return language === 'en'
+    ? value
+    : value.replace(/^(\d{4})-(\d{2})-(\d{2})$/, '$3.$2.$1');
 }
-function title(invoice: InvoiceShape): string {
+function title(invoice: PdfInvoiceShape): string {
+  const english = invoice.document_settings?.language === 'en';
   const kind = invoice.correction_of
-    ? 'Stornorechnung'
+    ? english
+      ? 'Cancellation invoice'
+      : 'Stornorechnung'
     : invoice.document_type === 'quote'
-      ? 'Angebot'
-      : 'Rechnung';
+      ? english
+        ? 'Quote'
+        : 'Angebot'
+      : english
+        ? 'Invoice'
+        : 'Rechnung';
   return invoice.status === 'draft'
-    ? kind === 'Angebot'
-      ? 'Angebotsentwurf'
-      : `${kind}sentwurf`
+    ? english
+      ? `Draft ${kind.toLowerCase()}`
+      : kind === 'Angebot'
+        ? 'Angebotsentwurf'
+        : `${kind}sentwurf`
     : `${kind} ${invoice.number}`;
 }
 /** Pre-wrap all cells so PDFKit cannot advance only one column to another page. */
@@ -71,22 +126,55 @@ function lines(doc: PDFKit.PDFDocument, text: string, width: number): string[] {
 
 /** Pure PDF renderer. Logo bytes must have been validated by the storage boundary. */
 export function renderInvoicePdf(
-  invoice: InvoiceShape,
-  groups: TaxGroup[],
+  invoice: PdfInvoiceShape,
+  groups: readonly (TaxGroup | InvoiceTaxGroup)[] = [],
   logo?: Buffer,
 ): Promise<Buffer> {
+  const settings = invoice.document_settings ?? {};
+  const language = settings.language ?? 'de';
+  const currency = settings.currency ?? 'EUR';
+  const t = (de: string, en: string) => (language === 'en' ? en : de);
+  const number = (plain: string, minimumDecimals = 0) =>
+    decimal(plain, minimumDecimals, language);
+  const money = (minor: number | bigint | null) =>
+    minor === null
+      ? t('unvollständig', 'incomplete')
+      : `${number(toEur(minor), 2)} ${currency}`;
+  const date = (day: string) => displayDate(day, language);
   return new Promise((resolve, reject) => {
     const doc = new PDFDocument({
       size: 'A4',
       margin: LEFT,
       bufferPages: true,
-      info: { Title: title(invoice) },
+      info: {
+        Title: title(invoice),
+        ...(settings.subject ? { Subject: settings.subject } : {}),
+      },
     });
     const chunks: Buffer[] = [];
     doc.on('data', (chunk: Buffer) => chunks.push(chunk));
     doc.on('end', () => resolve(Buffer.concat(chunks)));
     doc.on('error', reject);
     try {
+      // Draft previews cannot trust stale totals or undiscounted caller groups.
+      // Archived originals are returned by the service without calling this renderer.
+      const completeAmounts =
+        invoice.items.length > 0 && invoice.items.every(hasAmounts);
+      const amounts =
+        completeAmounts &&
+        (invoice.status === 'draft' ||
+          groups.length === 0 ||
+          settings.discount ||
+          invoice.items.some((it) => it.discount))
+          ? computeInvoiceAmounts(invoice.items, settings.discount)
+          : null;
+      const taxGroups =
+        amounts?.groups ??
+        groups.map((group) => ({
+          rate: 'rate' in group ? group.rate : group.ratePct,
+          net: group.net,
+          tax: group.tax,
+        }));
       const seller = invoice.seller_snapshot;
       const buyer = invoice.buyer_snapshot;
       const sellerName = value(
@@ -106,32 +194,47 @@ export function renderInvoicePdf(
         text ? `${label}: ${text}` : '';
       const footerColumns = [
         {
-          heading: 'Unternehmen',
+          heading: t('Unternehmen', 'Company'),
           text: [
             sellerName,
             value(seller, 'street'),
             sellerCity,
-            labelled('Geschäftsführer', value(seller, 'managing_director')),
-            labelled('Sitz', value(seller, 'registered_office')),
+            labelled(
+              t('Geschäftsführer', 'Managing director'),
+              value(seller, 'managing_director'),
+            ),
+            labelled(
+              t('Sitz', 'Registered office'),
+              value(seller, 'registered_office'),
+            ),
           ]
             .filter(Boolean)
             .join('\n'),
         },
         {
-          heading: 'Kontakt & Rechtliches',
+          heading: t('Kontakt & Rechtliches', 'Contact & legal details'),
           text: [
             value(seller, 'email'),
             value(seller, 'phone'),
             value(seller, 'website'),
-            labelled('Handelsregister', value(seller, 'commercial_register')),
-            labelled('USt-IdNr.', value(seller, 'tax_id', 'vat_id')),
-            labelled('Steuernummer', value(seller, 'tax_number')),
+            labelled(
+              t('Handelsregister', 'Commercial register'),
+              value(seller, 'commercial_register'),
+            ),
+            labelled(
+              t('USt-IdNr.', 'VAT ID'),
+              value(seller, 'tax_id', 'vat_id'),
+            ),
+            labelled(
+              t('Steuernummer', 'Tax number'),
+              value(seller, 'tax_number'),
+            ),
           ]
             .filter(Boolean)
             .join('\n'),
         },
         {
-          heading: 'Bankverbindung',
+          heading: t('Bankverbindung', 'Bank details'),
           text: [
             labelled('IBAN', value(seller, 'iban', 'bank_iban')),
             labelled('BIC', value(seller, 'bic')),
@@ -228,8 +331,8 @@ export function renderInvoicePdf(
       doc.y = companyPage === 1 ? 133 : companyEnd + 20;
       flow(
         invoice.document_type === 'quote'
-          ? 'Angebotsempfänger'
-          : 'Rechnungsempfänger',
+          ? t('Angebotsempfänger', 'Quote recipient')
+          : t('Rechnungsempfänger', 'Invoice recipient'),
         8,
         280,
         LEFT,
@@ -253,10 +356,12 @@ export function renderInvoicePdf(
       flow(
         [
           identity(addressee) !== identity(recipient) ? addressee : '',
+          value(buyer, 'address_extra'),
           value(buyer, 'street'),
           [value(buyer, 'zip', 'postal_code'), value(buyer, 'city')]
             .filter(Boolean)
             .join(' '),
+          value(buyer, 'country'),
         ]
           .filter(Boolean)
           .join('\n'),
@@ -267,16 +372,27 @@ export function renderInvoicePdf(
       );
       const recipientEnd = doc.y;
       const meta = [
-        invoice.issue_date ? `Datum: ${date(invoice.issue_date)}` : '',
+        invoice.service_period_start || invoice.service_period_end
+          ? `${t('Leistungszeitraum', 'Service period')}: ${invoice.service_period_start ? date(invoice.service_period_start) : '?'} ${t('bis', 'to')} ${invoice.service_period_end ? date(invoice.service_period_end) : '?'}`
+          : '',
+        invoice.issue_date
+          ? `${t('Datum', 'Date')}: ${date(invoice.issue_date)}`
+          : '',
         invoice.delivery_date
-          ? `Leistungsdatum: ${date(invoice.delivery_date)}`
+          ? `${t('Leistungsdatum', 'Service date')}: ${date(invoice.delivery_date)}`
           : '',
         invoice.due_date
-          ? `${invoice.status === 'draft' ? 'Geplante Fälligkeit' : 'Fällig'}: ${date(invoice.due_date)}`
+          ? `${invoice.status === 'draft' ? t('Geplante Fälligkeit', 'Planned due date') : t('Fällig', 'Due date')}: ${date(invoice.due_date)}`
           : '',
         invoice.document_type === 'quote' && invoice.valid_until
-          ? `Gültig bis: ${date(invoice.valid_until)}`
+          ? `${t('Gültig bis', 'Valid until')}: ${date(invoice.valid_until)}`
           : '',
+        labelled(
+          t('Ansprechpartner', 'Contact person'),
+          settings.contact_person ?? '',
+        ),
+        labelled(t('Kostenstelle', 'Cost centre'), settings.cost_center ?? ''),
+        labelled(t('Referenz', 'Reference'), value(buyer, 'buyer_reference')),
       ].filter(Boolean);
       if (meta.length) {
         // Very long recipients may span pages. Metadata follows them in that case.
@@ -298,31 +414,107 @@ export function renderInvoicePdf(
       doc.fillColor(INK);
       flow(title(invoice), 22, WIDTH, LEFT, 28, true);
       space(18);
+      if (invoice.status === 'draft') {
+        const missing = [
+          !sellerName && t('Aussteller', 'Seller'),
+          !value(buyer, 'name') && t('Empfänger', 'Recipient'),
+          !invoice.issue_date && t('Rechnungsdatum', 'Issue date'),
+          !invoice.payment_terms && t('Zahlungsbedingungen', 'Payment terms'),
+          !invoice.items.length && t('Positionen', 'Items'),
+          !completeAmounts && t('Beträge', 'Amounts'),
+        ].filter(Boolean);
+        if (missing.length) {
+          flow(
+            `${t('Noch unvollständig', 'Still incomplete')}: ${missing.join(', ')}.`,
+            9,
+          );
+          space(10);
+        }
+      }
+      if (settings.subject) {
+        flow(settings.subject, 12, WIDTH, LEFT, 17, true);
+        space(10);
+      }
+      if (settings.header_text) {
+        flow(settings.header_text, 9, WIDTH, LEFT, 13);
+        space(16);
+      }
 
       if (invoice.pending_tax) {
         const p = invoice.pending_tax;
-        flow('Formal unvollständige Rechnung', 10, WIDTH, LEFT, 14, true);
         flow(
-          `Tatsächlich abgeschlossener Leistungszeitraum: ${date(p.service_period_start)} bis ${date(p.service_period_end)}. Alle Positionen gehören zu diesem Zeitraum.`,
-          9,
+          t('Formal unvollständige Rechnung', 'Formally incomplete invoice'),
+          10,
+          WIDTH,
+          LEFT,
+          14,
+          true,
         );
+        if (p.service_scope === 'monthly_services') {
+          flow(
+            t(
+              'Die tatsächlichen Einzelzeiträume und der Vorausabrechnungscharakter laufender Monatsleistungen sind je Position angegeben. Nur ausdrücklich belegte Positionen sind abgeschlossen.',
+              'The actual individual service periods and advance billing of ongoing monthly services are stated for each item. Only items with explicit supporting evidence are completed.',
+            ),
+            9,
+          );
+        } else {
+          flow(
+            t(
+              `Tatsächlich abgeschlossener Leistungszeitraum: ${date(p.service_period_start ?? '')} bis ${date(p.service_period_end ?? '')}. Alle Positionen gehören zu diesem Zeitraum.`,
+              `Actual completed service period: ${date(p.service_period_start ?? '')} to ${date(p.service_period_end ?? '')}. All items relate to this period.`,
+            ),
+            9,
+          );
+        }
         space(6);
         flow(
-          'Die Steuernummer wurde beantragt und ist noch nicht erteilt. Eine USt-IdNr. liegt nicht vor. Diese Rechnung ist insoweit formal unvollständig. Nach Erteilung ergänzen wir die Angabe durch ein eindeutig zugeordnetes Dokument nach § 31 Absatz 5 UStDV. Eine Zusage zum Vorsteuerabzug ist damit nicht verbunden.',
+          t(
+            'Die Steuernummer wurde beantragt und ist noch nicht erteilt. Eine USt-IdNr. liegt nicht vor. Diese Rechnung ist insoweit formal unvollständig. Dieser Hinweis ersetzt die fehlende Pflichtangabe nicht. Nach Erteilung ergänzen wir die Angabe durch ein eindeutig zugeordnetes Dokument nach § 31 Absatz 5 UStDV. Eine Zusage zum Vorsteuerabzug ist damit nicht verbunden.',
+            'A tax number has been requested but has not yet been issued. No VAT ID is available. This invoice is formally incomplete in this respect. This notice does not replace the missing mandatory information. Once issued, we will supply it in a clearly referenced supplementary document under section 31(5) UStDV. This does not guarantee entitlement to input VAT deduction.',
+          ),
           9,
         );
         space(16);
       }
 
       doc.font('Helvetica').fontSize(9);
-      const rows = invoice.items.map((it) => [
-        String(it.position),
-        it.description,
-        `${decimal(it.quantity)} ${it.unit}`,
-        decimal(formatPlain(it.net_price, 4), 2),
-        `${decimal(String(rateToPct(it.tax_rate)))}%`,
-        decimal(it.line_net_eur, 2),
-      ]);
+      const discountLabel = (label: string, discount: InvoiceDiscount) =>
+        discount.kind === 'percent'
+          ? `${label} ${number(discount.value)} %`
+          : label;
+      const rows = invoice.items.map((it, index) => {
+        const calculated = amounts?.lines[index];
+        const description = [
+          it.name,
+          it.description,
+          (it.service_period_start || it.service_period_end) &&
+          !/(?:Leistungszeitraum|Service period):/.test(it.description)
+            ? `${t('Leistungszeitraum', 'Service period')}: ${it.service_period_start ? date(it.service_period_start) : '?'} ${t('bis', 'to')} ${it.service_period_end ? date(it.service_period_end) : '?'}`
+            : '',
+          it.tax_exemption_reason,
+          it.discount && calculated
+            ? `${discountLabel(t('Positionsrabatt', 'Line discount'), it.discount)}: -${money(calculated.discount_amount)}`
+            : '',
+          settings.discount && calculated
+            ? `${t('Rechnungsrabatt anteilig', 'Allocated invoice discount')}: -${money(calculated.document_discount_amount)}`
+            : '',
+        ]
+          .filter(Boolean)
+          .join('\n');
+        return [
+          String(it.position),
+          description,
+          `${it.quantity === null ? '?' : number(it.quantity)} ${it.unit}`,
+          it.net_price === null ? '?' : number(formatPlain(it.net_price, 4), 2),
+          it.tax_rate === null ? '?' : `${number(it.tax_rate)}%`,
+          calculated
+            ? number(toEur(calculated.line_net), 2)
+            : it.line_net === null
+              ? '?'
+              : number(toEur(it.line_net), 2),
+        ];
+      });
       const numericWidth = (column: number, minimum: number, maximum: number) =>
         Math.min(
           maximum,
@@ -360,9 +552,14 @@ export function renderInvoicePdf(
         const y = doc.y;
         doc.rect(LEFT, y, WIDTH, 26).fill('#f0f3f4');
         doc.font('Helvetica-Bold').fontSize(8).fillColor(MUTED);
-        ['Pos', 'Beschreibung', 'Menge', 'Preis €', 'USt', 'Netto €'].forEach(
-          (text, i) => drawCell(text, i, y + 9),
-        );
+        [
+          t('Pos', 'No.'),
+          t('Beschreibung', 'Description'),
+          t('Menge', 'Quantity'),
+          `${t('Preis', 'Price')} ${currency}`,
+          t('USt', 'VAT'),
+          `${t('Netto', 'Net')} ${currency}`,
+        ].forEach((text, i) => drawCell(text, i, y + 9));
         doc.font('Helvetica').fontSize(9).fillColor(INK);
         doc.y = y + 34;
         doc.x = LEFT;
@@ -379,14 +576,19 @@ export function renderInvoicePdf(
           (height <= capacity && doc.y + height > bodyBottom)
         ) {
           newPage();
-          tableHeader('Positionen (Fortsetzung)');
+          tableHeader(t('Positionen (Fortsetzung)', 'Items (continued)'));
         }
         let offset = 0;
         while (offset < count) {
           const available = Math.floor((bodyBottom - doc.y - 14) / 13);
           if (available < 1) {
             newPage();
-            tableHeader(`Position ${row[0]} (Fortsetzung)`);
+            tableHeader(
+              t(
+                `Position ${row[0]} (Fortsetzung)`,
+                `Item ${row[0]} (continued)`,
+              ),
+            );
             continue;
           }
           const take = Math.min(count - offset, available);
@@ -407,30 +609,76 @@ export function renderInvoicePdf(
           doc.x = LEFT;
           if (offset < count) {
             newPage();
-            tableHeader(`Position ${row[0]} (Fortsetzung)`);
+            tableHeader(
+              t(
+                `Position ${row[0]} (Fortsetzung)`,
+                `Item ${row[0]} (continued)`,
+              ),
+            );
           }
         }
       }
 
-      // One tax row per rate; show each taxable base only when rates are mixed.
-      const summary = [
-        ['Nettobetrag', `${decimal(invoice.net_total_eur, 2)} €`],
-        ...groups.map((g) => [
-          `Umsatzsteuer ${decimal(String(g.ratePct))} %${groups.length > 1 ? ` auf ${decimal(toEur(g.net), 2)} €` : ''}`,
-          `${decimal(toEur(g.tax), 2)} €`,
+      // Table nets already include the allocated document discount.
+      // The subtotal explains that deduction, rather than applying it twice.
+      const documentDiscount =
+        amounts?.lines.reduce(
+          (sum, line) => sum + BigInt(line.document_discount_amount),
+          0n,
+        ) ?? 0n;
+      const netTotal = amounts?.net_total ?? invoice.net_total;
+      const grossTotal = amounts?.gross_total ?? invoice.gross_total;
+      const summary: string[][] = [];
+      if (settings.discount && amounts) {
+        summary.push(
+          [
+            t(
+              'Zwischensumme nach Positionsrabatten',
+              'Subtotal after line discounts',
+            ),
+            money(BigInt(amounts.net_total) + documentDiscount),
+          ],
+          [
+            discountLabel(
+              t('Rechnungsrabatt', 'Invoice discount'),
+              settings.discount,
+            ),
+            `-${money(documentDiscount)}`,
+          ],
+        );
+      }
+      summary.push(
+        [t('Nettobetrag', 'Net amount'), money(netTotal)],
+        ...taxGroups.map((g) => [
+          `${t('Umsatzsteuer', 'VAT')} ${number(String(g.rate))} %${taxGroups.length > 1 ? ` ${t('auf', 'on')} ${money(g.net)}` : ''}`,
+          money(g.tax),
         ]),
-      ];
-      const summaryHeight = summary.length * 21 + 50;
+      );
+      const summaryX = 150;
+      const summaryLabelWidth = 195;
+      const summaryAmountWidth = 190;
+      const amountX = RIGHT - summaryAmountWidth;
+      doc.font('Helvetica').fontSize(9).fillColor(MUTED);
+      const summaryRows = summary.map(([label, amount]) => {
+        const wrapped = lines(doc, label, summaryLabelWidth);
+        return {
+          wrapped,
+          amount,
+          height: Math.max(21, wrapped.length * 12 + 5),
+        };
+      });
+      const summaryHeight =
+        summaryRows.reduce((sum, row) => sum + row.height, 0) + 50;
       if (doc.y + summaryHeight + 14 > bodyBottom) newPage();
       space(14);
-      const summaryX = 255;
-      doc.font('Helvetica').fontSize(9).fillColor(MUTED);
-      for (const [label, amount] of summary) {
+      for (const row of summaryRows) {
+        if (doc.y + row.height + 50 > bodyBottom) newPage();
         const y = doc.y;
-        const wrapped = lines(doc, label, 205);
-        wrapped.forEach((line, i) => textLine(line, summaryX, y + i * 12, 205));
-        textLine(amount, 461, y, 84, 'right');
-        doc.y = y + Math.max(21, wrapped.length * 12 + 5);
+        row.wrapped.forEach((line, i) =>
+          textLine(line, summaryX, y + i * 12, summaryLabelWidth),
+        );
+        textLine(row.amount, amountX, y, summaryAmountWidth, 'right');
+        doc.y = y + row.height;
       }
       const totalY = doc.y + 2;
       doc
@@ -441,24 +689,125 @@ export function renderInvoicePdf(
         .stroke();
       doc.font('Helvetica-Bold').fontSize(11).fillColor(INK);
       const totalLabel = invoice.correction_of
-        ? 'Stornobetrag'
+        ? t('Stornobetrag', 'Cancellation amount')
         : invoice.document_type === 'quote'
-          ? 'Angebotsbetrag'
-          : 'Rechnungsbetrag';
-      textLine(totalLabel, summaryX, totalY + 12, 175);
+          ? t('Angebotsbetrag', 'Quote total')
+          : t('Rechnungsbetrag', 'Invoice total');
+      textLine(totalLabel, summaryX, totalY + 12, summaryLabelWidth);
       doc.fontSize(14);
       textLine(
-        `${decimal(invoice.gross_total_eur, 2)} €`,
-        421,
+        money(grossTotal),
+        amountX,
         totalY + 10,
-        124,
+        summaryAmountWidth,
         'right',
       );
       doc.y = totalY + 46;
       doc.x = LEFT;
+      doc.fillColor(MUTED);
+      const methods = {
+        bank_transfer: t('Überweisung', 'Bank transfer'),
+        cash: t('Barzahlung', 'Cash'),
+        direct_debit: t('Lastschrift', 'Direct debit'),
+        paypal: t('Online-Zahlung', 'Online payment'),
+        netting: t('Verrechnung', 'Netting'),
+        cheque: t('Scheck', 'Cheque'),
+        credit_card: t('Kreditkarte', 'Credit card'),
+      };
+      if (settings.payment_method) {
+        flow(
+          `${t('Zahlungsart', 'Payment method')}: ${methods[settings.payment_method]}`,
+          9,
+        );
+        space(6);
+      }
+      const terms = invoice.payment_terms;
+      if (terms && typeof terms === 'object') {
+        if ('text' in terms && typeof terms.text === 'string' && terms.text) {
+          flow(
+            `${t('Zahlungsbedingungen', 'Payment terms')}: ${terms.text}`,
+            9,
+          );
+          space(6);
+        } else if (
+          'kind' in terms &&
+          terms.kind === 'relative' &&
+          'days' in terms &&
+          typeof terms.days === 'number'
+        ) {
+          flow(
+            t(
+              `Zahlbar innerhalb von ${terms.days} Tagen ab Rechnungsdatum.`,
+              `Payment due within ${terms.days} days of the invoice date.`,
+            ),
+            9,
+          );
+          space(6);
+        }
+      }
+      if (settings.cash_discount) {
+        const { days, percent } = settings.cash_discount;
+        flow(
+          t(
+            `Bei Zahlung innerhalb von ${days} Tagen ab Rechnungsdatum: ${number(percent)} % Skonto. Der Rechnungsbetrag oben ist ohne Skontoabzug.`,
+            `For payment within ${days} days of the invoice date: ${number(percent)} % early payment discount. The invoice total above is before any early payment discount.`,
+          ),
+          9,
+          WIDTH,
+          LEFT,
+          12.5,
+        );
+        space(8);
+      }
+      const regimes = {
+        domestic: t(
+          'Inland, umsatzsteuerpflichtig',
+          'Domestic, subject to VAT',
+        ),
+        domestic_exempt: t('Inland, umsatzsteuerfrei', 'Domestic, VAT exempt'),
+        reverse_charge: t(
+          'Steuerschuldnerschaft des Leistungsempfängers',
+          'Reverse charge',
+        ),
+        reverse_charge_eu: t(
+          'Sonstige Leistung in der EU, § 18b UStG',
+          'EU service, reverse charge',
+        ),
+        non_taxable_abroad: t(
+          'Nicht im Inland steuerbar',
+          'Outside domestic VAT scope',
+        ),
+        intra_community: t(
+          'Innergemeinschaftliche Lieferung',
+          'Intra-community supply',
+        ),
+        export: t('Ausfuhrlieferung', 'Export supply'),
+        small_business: t(
+          'Kleinunternehmerregelung',
+          'Small business VAT scheme',
+        ),
+      };
+      if (settings.tax_regime) {
+        flow(
+          `${t('Steuerregelung', 'Tax treatment')}: ${regimes[settings.tax_regime]}`,
+          9,
+        );
+        space(6);
+      }
+      if (settings.tax_exemption_reason) {
+        flow(
+          `${t('Steuerbefreiungsgrund', 'Tax exemption reason')}: ${settings.tax_exemption_reason}`,
+          9,
+        );
+        space(8);
+      }
       if (invoice.notes) {
         doc.fillColor(MUTED);
         flow(invoice.notes, 9, WIDTH, LEFT, 12.5);
+      }
+      if (settings.footer_text) {
+        space(12);
+        flow(settings.footer_text, 9, WIDTH, LEFT, 12.5);
       }
 
       // Pathological legal fields remain complete in an appendix, never clipped.
@@ -467,7 +816,14 @@ export function renderInvoicePdf(
         newPage();
         appendixPage = doc.bufferedPageRange().count;
         doc.fillColor(INK);
-        flow('Vollständige Unternehmensangaben', 16, WIDTH, LEFT, 22, true);
+        flow(
+          t('Vollständige Unternehmensangaben', 'Full company details'),
+          16,
+          WIDTH,
+          LEFT,
+          22,
+          true,
+        );
         space(16);
         for (const column of footer.filter((c) => c.overflow)) {
           flow(column.heading, 10, WIDTH, LEFT, 15, true);
@@ -479,6 +835,10 @@ export function renderInvoicePdf(
       for (let i = 0; i < range.count; i++) {
         doc.switchToPage(range.start + i);
         doc.page.margins.bottom = 0;
+        if (invoice.status === 'draft') {
+          doc.font('Helvetica-Bold').fontSize(11).fillColor(MUTED);
+          textLine(t('ENTWURF', 'DRAFT / ENTWURF'), LEFT, 29, 200);
+        }
         doc
           .moveTo(LEFT, footerTop)
           .lineTo(RIGHT, footerTop)
@@ -492,7 +852,12 @@ export function renderInvoicePdf(
           textLine(column.heading, x, footerTop + 12, footerWidth);
           doc.font('Helvetica').fillColor(MUTED);
           const content = column.overflow
-            ? [`Vollständige Angaben ab Seite ${appendixPage}`]
+            ? [
+                t(
+                  `Vollständige Angaben ab Seite ${appendixPage}`,
+                  `Full details from page ${appendixPage}`,
+                ),
+              ]
             : column.lines;
           content.forEach((line, lineIndex) =>
             textLine(
@@ -505,7 +870,10 @@ export function renderInvoicePdf(
         });
         doc.font('Helvetica').fontSize(7).fillColor(MUTED);
         textLine(
-          `Seite ${i + 1} von ${range.count}`,
+          t(
+            `Seite ${i + 1} von ${range.count}`,
+            `Page ${i + 1} of ${range.count}`,
+          ),
           LEFT,
           803,
           WIDTH,

@@ -106,7 +106,7 @@ export class EuerService {
           AND b.counter_coa_id=(ad.snapshot->>'fixed_asset_coa_id')::uuid
           AND ((b.posting_kind='asset-disposal-depreciation' AND b.id=ad.depreciation_booking_id AND b.amount=ad.depreciation_amount AND b.coa_id=(ad.snapshot->>'depreciation_coa_id')::uuid)
             OR (b.posting_kind='asset-disposal-residual' AND b.id=ad.residual_booking_id AND b.amount=ad.residual_book_value AND b.coa_id=ad.residual_coa_id))
-          AND adoc.content_sha256=ad.document_sha256 AND adoc.bytes=ad.document_bytes AND NOT adoc.quarantined
+          AND adoc.content_sha256=ad.document_sha256 AND adoc.bytes=ad.document_bytes
           AND EXISTS(SELECT 1 FROM booking_documents bd WHERE bd.tenant_id=b.tenant_id AND bd.booking_id=b.id AND bd.document_id=ad.document_id)) AS asset_disposal_valid,
         (SELECT r.counter_coa_id FROM bookings r
           WHERE r.tenant_id = b.tenant_id AND r.invoice_id = b.invoice_id

@@ -4,6 +4,8 @@ import { DatabaseService } from '../database/database.service';
 import { tenantId } from '../common/tenant';
 import { classifyAccount, type AccountKind } from '../common/account-class';
 import { toEur } from '../money';
+import type { DbExecutor } from '../common/audit';
+import { validatedFrozenPlan } from '../assets/frozen-plan';
 
 /** Journal-based accounting preparation, not an approved HGB or tax filing.
  * Each persisted entry supplies its own debit/credit pair. Tax metadata never
@@ -27,11 +29,11 @@ interface LegRow {
   notes?: unknown;
 }
 
-interface CoaRow {
+type CoaRow = {
   id: unknown;
   number: unknown;
   name: unknown;
-}
+};
 
 /** Transitkonten: GuV-neutral, Bilanz nach Vorzeichen (vgl. EÜR). */
 const TRANSIT_NUMBERS = new Set(['10000', '4340', '4345', '4405']);
@@ -114,20 +116,15 @@ export class BilanzService {
         where ${sql.join(conds, sql` and `)}
         order by b.booking_date asc, b.created_at asc, b.id asc`,
     );
-    const rows = (Array.isArray(res) ? res : (res?.rows ?? [])) as LegRow[];
-    // Gürtel-und-Hosenträger: Mocks liefern Status-lose Zeilen (einschließen),
-    // echte Entwürfe sind immer explizit markiert (ausschließen).
-    return rows.filter((r) => {
-      const s = str(r.status, '');
-      return s === '' || POSTED.has(s);
-    });
+    const rows = res.rows as LegRow[];
+    return rows.filter((r) => POSTED.has(str(r.status)));
   }
 
   private async coa(): Promise<CoaRow[]> {
-    const res = await this.db.execute(
+    const res = await this.db.execute<CoaRow>(
       sql`select id, number, name from chart_of_accounts where tenant_id = ${tenantId()} order by number asc`,
     );
-    return (Array.isArray(res) ? res : (res?.rows ?? [])) as CoaRow[];
+    return res.rows;
   }
 
   // -- Kern: Zeilen → Seiten-Summen je Kontonummer --------------------------
@@ -622,14 +619,31 @@ export class BilanzService {
 
   // -- Anlagenverzeichnis (read-only) --------------------------------------------
 
-  async assetRegister(year: number) {
+  async assetRegister(year: number, exec?: DbExecutor) {
+    if (exec) {
+      // Include the GL reconciliation in the caller's snapshot.
+      const adapter = new Proxy(this.databaseService, {
+        get(_target, key) {
+          if (key === 'db') return exec;
+          throw new Error('asset_register_requires_transaction_adapter');
+        },
+      });
+      return new BilanzService(adapter).calculateAssetRegister(year);
+    }
+    return this.calculateAssetRegister(year);
+  }
+
+  private async calculateAssetRegister(year: number) {
     const tid = tenantId();
     const asOf = `${year}-12-31`;
     const assetsRes = await this.db.execute(
       sql`select a.*, c.name as category_name, f.number as fixed_account,
-        (b.id is not null and b.type='entry' and b.status='posted' and b.currency='EUR'
+        (b.id is not null and b.type='entry' and (b.status='posted' or
+          (b.status='reversed' and exists(select 1 from bookings r where r.tenant_id=b.tenant_id
+            and r.id=b.reversed_by and r.reversal_of=b.id and r.status in ('posted','reversed') and r.booking_date>${asOf}))) and b.currency='EUR'
           and b.coa_id=a.fixed_asset_coa_id and b.amount=a.cost and b.booking_date=a.acquired_at
-          and b.tax_amount=0 and b.reversal_of is null) as acquisition_verified
+          and b.counter_coa_id is not null and b.counter_coa_id<>b.coa_id
+          and b.tax_amount=0 and b.reversal_of is null and b.posting_kind not in ('import','asset-depreciation')) as acquisition_verified
         from assets a
         left join asset_categories c on c.id=a.category_id
         left join chart_of_accounts f on f.tenant_id=a.tenant_id and f.id=a.fixed_asset_coa_id
@@ -638,12 +652,14 @@ export class BilanzService {
         order by a.inventory_number, a.id`,
     );
     const depsRes = await this.db
-      .execute(sql`select d.asset_id,d.year,d.amount,d.booking_id,
-        (b.id is not null and b.status='posted' and b.type='entry' and b.currency='EUR'
+      .execute(sql`select d.asset_id,d.year,d.amount,d.booking_id,d.book_value_start,d.book_value_end,
+        (b.id is not null and (b.status='posted' or
+          (b.status='reversed' and exists(select 1 from bookings r where r.tenant_id=b.tenant_id
+            and r.id=b.reversed_by and r.reversal_of=b.id and r.status in ('posted','reversed') and r.booking_date>${asOf}))) and b.type='entry' and b.currency='EUR'
           and b.posting_kind='asset-depreciation' and b.amount=d.amount
           and b.coa_id=a.depreciation_coa_id and b.counter_coa_id=a.fixed_asset_coa_id
           and b.booking_date=make_date(d.year,12,31) and b.booking_date<=${asOf}
-          and b.tax_amount=0 and b.reversal_of is null and b.reversed_by is null) as verified
+          and b.tax_amount=0 and b.reversal_of is null) as verified
       from asset_depreciations d
       join assets a on a.tenant_id=d.tenant_id and a.id=d.asset_id
       left join bookings b on b.tenant_id=d.tenant_id and b.id=d.booking_id
@@ -695,9 +711,24 @@ export class BilanzService {
               (disposalYear === year ? disposalAfa : 0),
           );
         const verified = rows.filter((d) => d.verified === true);
-        const plan = Array.isArray(a.plan_snapshot)
-          ? (a.plan_snapshot as Array<{ year: number; amount: number }>)
-          : null;
+        const plan = validatedFrozenPlan({
+          cost: a.cost,
+          basisAmount: a.basis_amount,
+          basisYear: a.basis_year,
+          planSnapshot: a.plan_snapshot,
+          disposalYear: a.disposal_year,
+        });
+        const matchesPlan =
+          !!plan &&
+          rows.every((d) => {
+            const p = plan.find((item) => item.year === num(d.year));
+            return (
+              !!p &&
+              p.amount === num(d.amount) &&
+              p.bookValueStart === num(d.book_value_start) &&
+              p.bookValueEnd === num(d.book_value_end)
+            );
+          });
         const pending =
           plan?.filter(
             (p) =>
@@ -707,7 +738,7 @@ export class BilanzService {
               !verified.some((d) => num(d.year) === p.year),
           ) ?? [];
         const reconciled =
-          !!plan &&
+          matchesPlan &&
           a.acquisition_verified === true &&
           verified.length === rows.length &&
           pending.length === 0 &&
@@ -733,20 +764,51 @@ export class BilanzService {
               'Belegten Anlagenabgang und Restbuchwertausbuchung abstimmen.',
             ids: [String(a.id)],
           });
+        const bookValueStart =
+          isoDay(a.acquired_at) >= `${year}-01-01`
+            ? 0
+            : num(
+                num(a.cost) -
+                  num(cumulative - annual) -
+                  (disposalYear !== null && disposalYear < year
+                    ? disposalResidual
+                    : 0),
+              );
+        // Missing annual AfA is a review issue, not a reason to invent a
+        // lower book value. Unverified records/bases never become confirmed.
+        const valuesVerified =
+          !!plan &&
+          a.acquisition_verified === true &&
+          verified.length === rows.length &&
+          (!disposal || disposal.verified === true) &&
+          bookValue >= 0;
+        const plannedAnnual = plan
+          ? disposalYear !== null && disposalYear <= year
+            ? disposalYear === year
+              ? disposalAfa
+              : 0
+            : (plan.find((p) => p.year === year)?.amount ?? 0)
+          : null;
         return {
           ...a,
           cost: num(a.cost),
           acquired_at: isoDay(a.acquired_at),
-          book_value_start:
-            isoDay(a.acquired_at) >= `${year}-01-01`
-              ? 0
-              : num(
-                  num(a.cost) -
-                    num(cumulative - annual) -
-                    (disposalYear !== null && disposalYear < year
-                      ? disposalResidual
-                      : 0),
-                ),
+          book_value_start: bookValueStart,
+          verified_book_value_start: valuesVerified ? bookValueStart : null,
+          verified_book_value: valuesVerified ? bookValue : null,
+          planned_depreciation: plannedAnnual,
+          posted_depreciation: num(
+            sum(verified.filter((d) => num(d.year) === year)) +
+              (disposalYear === year && disposal?.verified === true
+                ? disposalAfa
+                : 0),
+          ),
+          asset_status:
+            disposal && disposal.verified === true
+              ? ('disposed' as const)
+              : valuesVerified && bookValue === 0
+                ? ('depreciated' as const)
+                : ('active' as const),
           [`depreciation_${year}`]: annual,
           depreciation_cumulative: cumulative,
           posted_depreciation_cumulative: num(
@@ -758,7 +820,10 @@ export class BilanzService {
           book_value: bookValue,
           acquisitions:
             isoDay(a.acquired_at) >= `${year}-01-01` ? num(a.cost) : 0,
-          reconciliation_status: reconciled ? 'reconciled' : 'review_required',
+          reconciliation_status:
+            reconciled && bookValue >= 0
+              ? ('reconciled' as const)
+              : ('review_required' as const),
           pending_depreciation_years: pending.map((p) => p.year),
         };
       });
@@ -831,10 +896,7 @@ export interface LedgerEntry extends Posting {
 
 function importDirection(row: LegRow): number {
   if (str(row.posting_kind, 'manual') !== 'import') return 1;
-  if (row.import_direction !== undefined) return num(row.import_direction);
-  // Fixture rows may lack the SQL-derived direction. Never normalize an
-  // unresolved reversal with abs(amount): its sign is the correction.
-  return !row.reversal_of && num(row.amount) < 0 ? -1 : 1;
+  return num(row.import_direction);
 }
 
 function labelGruppe(gruppe: string): string {

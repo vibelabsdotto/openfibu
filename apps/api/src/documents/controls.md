@@ -2,33 +2,48 @@
 
 ## HTTP contract
 
-`POST /v1/documents` accepts metadata or a multipart `file`, with a 10 MiB file limit. The service reads the stored bytes rather than trusting the supplied size, hash or validation metadata. A tenant row lock covers quota accounting, receipt-number allocation, insert and audit. Rejected multipart metadata never reaches disk. A failed insert removes only the newly created UUID file.
+`GET /v1/documents` and `GET /v1/documents/:id` add `links: DocumentLink[]` to every document, including `bank_source` originals. Each link is `{type:'booking'|'invoice', id:string, number:string, date:string, label:string}`. Unlinked documents return `[]`. A single SQL query batches all direct `booking_documents` and `invoice_attachments` relationships for the selected documents. Document, relationship and target must belong to the authenticated tenant. Parent bookings, invoice-generated originals and equal file hashes do not imply extra relationships.
 
-`GET /v1/documents/:id/file` requires a clean AV result and checks the stored byte count and SHA-256 before returning the verified buffer. Quarantined, missing or changed originals are not downloadable through this route.
+Link IDs identify the actual target. Booking numbers come from `document_number`, dates from `booking_date`, and labels from short notes or the booking type. Invoice numbers and dates come from `number` and `issue_date`; missing draft values stay empty. Invoice labels identify `Rechnung` or `Angebot` and include the buyer snapshot name when available. Quotes share the invoice table and use `type:'invoice'` if an attachment relationship exists; this read contract does not permit new quote attachments. Links are ordered by business date descending, then type and target ID. Metadata write responses include an empty links array; read the exact document again for current relationships.
 
-`POST /v1/documents/:id/scan` is owner-only. It rechecks the original hash, invokes the configured scanner and validators, then saves the outcome and audit in one transaction. There is no force-release or user-supplied clean flag.
+`GET /v1/bookings` forwards `page` and `limit` to the existing list service. Defaults remain page 1 and limit 50, with the existing maximum of 100. This changes pagination only, not booking filters or financial rules.
+
+`POST /v1/documents` accepts metadata or a multipart `file`, with a 10 MiB file limit. The service reads the stored bytes rather than trusting the supplied size, hash or validation metadata. Magic-byte and MIME allowlists reject unsupported content. A tenant row lock covers quota accounting, receipt-number allocation, insert and audit. Rejected multipart metadata never reaches disk. A failed insert removes only the newly created UUID file.
+
+`GET /v1/documents/:id/file` requires authentication and the document's tenant context. It checks the stored byte count and SHA-256 before returning the verified buffer. Missing or changed originals are not downloadable through this route. Bank originals also pass their format and media-type checks again.
+
+There is no antivirus provider, scanner configuration or quarantine gate. Uploads, downloads and bank evidence do not depend on a scan result, and the API does not claim a successful malware check. `POST /v1/documents/:id/scan` no longer exists. The public document shape omits `quarantined` and historical `extracted.scan` metadata. The historical database column, stored JSON and audit records remain untouched. New inserts and explicit document projections do not use the retired column.
 
 Document identity and original-file metadata cannot be changed through the update endpoint. Notes can change with an audit trail. Deletion remains disabled, including for unlinked originals. This conservative block does not implement retention classes, legal holds or a reviewed expiry/deletion procedure.
 
 ## Optional external tools
 
-- `CLAMAV_HOST` enables ClamAV TCP INSTREAM. `CLAMAV_PORT` defaults to `3310`. Use a trusted private endpoint. The application sends bytes, not a path, and limits time and response size. Missing, failed or inconclusive scans retain quarantine.
-- `KOSIT_VALIDATOR_JAR` and `KOSIT_SCENARIOS` enable real XML validation after a clean scan. `JAVA_BIN` defaults to `java`; `XMLLINT_BIN` defaults to `xmllint`.
+- `KOSIT_VALIDATOR_JAR` and `KOSIT_SCENARIOS` enable real XML validation. The document service invokes this inspection independently of any malware service. `JAVA_BIN` defaults to `java`; `XMLLINT_BIN` defaults to `xmllint`.
 - The reviewed standalone KoSIT version is `1.6.3`, pinned to release SHA-256 `799e64befca97d4080e03608c80b85dd5a5ecc5f4ae4f35d1116ec2855b9a7c9`. Other binaries fail closed pending review. Version 1.6.0 is not approved for untrusted XML. JAXP external-access restrictions apply independently of the version pin.
-- `PDFDETACH_BIN` enables Poppler attachment extraction. Only one unambiguous, recognized invoice XML attachment is extracted. Extraction writes to bounded stdout rather than the embedded filename. The original PDF and extracted XML each retain their own hash and provenance.
+- `PDFDETACH_BIN` enables Poppler attachment extraction. Only one unambiguous, recognized invoice XML attachment is extracted. Extraction writes to bounded stdout rather than the embedded filename. The original PDF and extracted XML each retain their own hash and provenance. Extracted invoice XML goes through the same XML validator.
 
-No tools are installed or enabled by these source changes. Deploy the reviewed binary, complete ruleset, Java, xmllint, Poppler and a maintained AV service explicitly.
+No tools are installed or enabled by these source changes. Deploy the reviewed binary, complete ruleset, Java, xmllint and Poppler explicitly where their validation or extraction is needed.
 
 ## Meaning of results
 
-`extracted.scan` records the scanner, raw reply, timestamp, source hash and `clean`, `infected` or `unavailable` status. `extracted.validation` records the KoSIT assessment, unmodified report, report hash, source hash, validator version/digest and complete ruleset fingerprint. Missing tools produce `not_validated` or `error`, not a conformance claim.
+`extracted.validation` records the KoSIT assessment, unmodified report, report hash, source hash, validator version/digest and complete ruleset fingerprint. Missing tools produce `not_validated` or `error`, not a conformance claim. Missing PDF extraction configuration is reported as such.
 
-Magic-byte checks and XML field hints are classification only. They do not prove EN 16931 or XRechnung compliance. KoSIT acceptance applies to the actual configured scenario and its report. A PDF containing an accepted XML invoice is labelled `pdf-with-invoice-xml`, not ZUGFeRD-conformant. PDF/A-3 and the full hybrid profile require separate validation.
+Magic-byte checks and XML field hints are classification only. They do not prove EN 16931 or XRechnung compliance or absence of malware. KoSIT acceptance applies to the actual configured scenario and its report. A PDF containing an accepted XML invoice is labelled `pdf-with-invoice-xml`, not ZUGFeRD-conformant. PDF/A-3 and the full hybrid profile require separate validation.
 
-Input XML is restricted to UTF-8. DTD, entity and external stylesheet declarations are rejected before the validator runs. Preserve rejected originals; do not convert rejection into an import/posting approval.
+Input XML is restricted to UTF-8 before execution of the configured validator. DTD, entity and external stylesheet declarations are rejected before the validator runs. Preserve rejected originals; do not convert rejection into an import/posting approval.
 
-## Integration tests
+## Bank-source originals
 
-`documents-postgres.spec.ts` uses a fresh schema on an explicitly supplied `VA_ISO_DB`. It never selects a default development or production database.
+`DocumentsService.stageBankSource`, `verifyBankSourceOriginal` and `attachBankSourceEvidence` accept the existing transaction executor or a checked-out PostgreSQL client. They never open or commit another transaction. The exact interface and call order are documented in `../banking/document-contract.md`.
 
-The optional real-tool cases require `KOSIT_VALIDATOR_JAR`, `KOSIT_SCENARIOS`, `VA_KOSIT_FIXTURE`, and for PDF extraction `PDFDETACH_BIN`. `VA_KOSIT_FIXTURE` must point to an approved synthetic invoice accepted by the configured ruleset. `VA_REAL_CLAMAV_PORT` enables a separate real ClamAV clean/EICAR HTTP case on loopback. Protocol-double tests are separate from the real-engine case.
+This path stores `kind='bank_source'` with `original_format='camt'|'mt940'` and generated filenames. CAMT requires UTF-8, no DTD/entities/stylesheets, well-formed XML and a CAMT 052/053/054 namespace with its matching statement/report/notification envelope. Bounded `xmllint --nonet` reads stdin and emits only a boolean; raw parser diagnostics are discarded. MT940 requires a complete statement envelope and opening/closing balances, with bounded text content and supported field tags. These are original-format checks, not an invoice validator or full financial/XSD conformance claim. FinTS parsing, transaction normalization and pagination completeness remain adapter duties.
+
+The declared media type is `application/xml` for CAMT and `text/plain` for MT940. It is inferred from verified format, not supplied by the caller. Owner/tenant checks, quota, maximum size, exact byte count and SHA-256 remain mandatory. Bank-source originals are immutable and never pass through invoice validation. Storage failures return sanitized codes, never original content or raw bank replies. A failed enclosing DB transaction can leave an unreferenced immutable storage object; no automatic deletion risks a recorded original after an uncertain commit.
+
+`bank-source.spec.ts` checks format and logging boundaries, and `../export/banking-backup.pg.spec.ts` covers stored bytes, same-client evidence insertion, rollback and backup replay on isolated schemas. Local CAMT tests execute the available `xmllint`; they are not a live-bank acceptance test.
+
+## Verification scope
+
+`documents-no-av.spec.ts` exercises the real document service, local original storage, tenant context, upload classification and hash/length checks with a doubled SQL executor. It checks uploads without a scanner, validator invocation, quota and magic-byte rejection, unchanged historical metadata, exact bank-original staging and verification, owner/tenant checks, and removal of the scan method/route. KoSIT and Poppler are deliberately unconfigured in these cases, so their missing-tool results are checked rather than reported as validation success. This is not a PostgreSQL or HTTP end-to-end test.
+
+The general document PostgreSQL and real-validator suites have been removed under the approved test reduction. `document-storage.spec.ts` retains exact storage bytes, private reference handling, bounded reads and local path checks. The booking evidence and capital-classification suites exercise particular original-file and rollback paths. These are not real KoSIT, Poppler or complete upload/download workflow acceptance. The optional production tools above still require separate deployment and verification.

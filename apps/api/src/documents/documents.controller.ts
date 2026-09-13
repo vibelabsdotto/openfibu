@@ -76,15 +76,11 @@ export class DocumentsController {
   /** Datei-Download mit Auth (globaler Guard greift auch hier). */
   @Get(':id/file')
   async download(@Param('id') id: string, @Res() res: Response) {
-    const { filename, bytes } = await this.documents.filePath(id);
+    const { filename, bytes, media_type } = await this.documents.filePath(id);
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.attachment(filename);
+    if (media_type) res.type(media_type);
     res.send(bytes);
-  }
-
-  @Post(':id/scan')
-  scan(@Param('id') id: string) {
-    return this.documents.scan(id);
   }
 
   @Put(':id')

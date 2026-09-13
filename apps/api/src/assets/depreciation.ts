@@ -2,7 +2,7 @@
  * Supported AfA: monthly pro-rata linear; movable fixed assets under
  * EStG §7(2), acquired 2025-07-01 through 2027-12-31; eligible GWG.
  * Evidence: https://www.gesetze-im-internet.de/estg/__7.html, §7(1)-(3),
- * and https://www.gesetze-im-internet.de/estg/__6.html, §6(2). See AUDIT.md.
+ * and https://www.gesetze-im-internet.de/estg/__6.html, §6(2).
  * Eligibility is checked at the service boundary. Unsupported historical
  * windows, disposal and extraordinary depreciation are never guessed.
  * SCALE=4 basis is conserved exactly; annual amounts round HALF_UP to cents,

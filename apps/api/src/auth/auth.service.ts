@@ -71,9 +71,6 @@ export class AuthService {
     // Do not normalize a malformed credential into a valid one.
     return this.authenticateApiToken(header.slice(7));
   }
-  attachAuth(auth: Auth): void {
-    this.auth = auth;
-  }
   private async authenticateSession(
     headers: Request['headers'],
   ): Promise<AuthContext | null> {
@@ -82,12 +79,14 @@ export class AuthService {
         headers: toPlainHeaders(headers),
         query: { disableCookieCache: true },
       });
-      if (result?.user?.id)
-        return this.identity(
+      if (result?.user?.id && result.session?.id) {
+        const identity = await this.identity(
           result.user.id,
           'session',
           result.session?.createdAt,
         );
+        return identity ? { ...identity, sessionId: result.session.id } : null;
+      }
     } catch {
       // Verifier/adapter errors can contain raw cookies, SQL values or secrets.
       this.logger.debug('session_verification_failed');

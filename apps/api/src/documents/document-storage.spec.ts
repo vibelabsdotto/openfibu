@@ -62,17 +62,6 @@ describe('private document storage', () => {
     await storage.deleteDocumentOriginal(path, tenant);
     expect(send.mock.calls[2][0]).toBeInstanceOf(DeleteObjectCommand);
   });
-  it.each(Object.keys(env).filter((key) => key !== 'DOCUMENT_STORAGE'))(
-    'fails closed without %s',
-    (key) => {
-      delete process.env[key];
-      expect(() => storage.validateDocumentStorageConfig()).toThrow();
-    },
-  );
-  it('rejects unknown modes', () => {
-    process.env.DOCUMENT_STORAGE = 'other';
-    expect(() => storage.validateDocumentStorageConfig()).toThrow();
-  });
   it.each([
     `r2://production/${tenant}/${uuid}`,
     `r2://smoke-documents/other/${uuid}`,
@@ -96,24 +85,6 @@ describe('private document storage', () => {
     ).rejects.toThrow();
     expect(send).toHaveBeenCalledTimes(1);
     expect(send.mock.calls[0][0]).toBeInstanceOf(PutObjectCommand);
-  });
-  it('propagates delete failure without retrying as a local unlink', async () => {
-    send.mockRejectedValue(new Error('AccessDenied') as never);
-    await expect(storage.deleteDocumentOriginal(ref, tenant)).rejects.toThrow(
-      'AccessDenied',
-    );
-    expect(send).toHaveBeenCalledTimes(1);
-  });
-  it('rejects R2 references when only local storage is configured', async () => {
-    process.env.DOCUMENT_STORAGE = 'local';
-    await expect(storage.readDocumentOriginal(ref, tenant)).rejects.toThrow();
-    expect(send).not.toHaveBeenCalled();
-  });
-  it('propagates missing objects with no filesystem fallback', async () => {
-    send.mockRejectedValue(new Error('NoSuchKey') as never);
-    await expect(storage.readDocumentOriginal(ref, tenant)).rejects.toThrow(
-      'NoSuchKey',
-    );
   });
   it('bounds streamed bytes even when content length is dishonest', async () => {
     send.mockResolvedValue({

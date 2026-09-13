@@ -18,12 +18,12 @@ import {
 } from './capital-classification';
 import {
   addBookingEvidence,
-  assertBookingEvidence,
   bookingControls,
   bookingCapturePolicy,
   addBookingCapturePolicy,
   type BookingEvidenceInput,
   type BookingCapturePolicyInput,
+  type BankLifecycle,
 } from '../common/booking-evidence';
 import { assertPeriodOpen } from '../common/periods';
 import {
@@ -37,6 +37,16 @@ import { DatabaseService } from '../database/database.service';
 import { NumberRangesService } from '../number-ranges/number-ranges.service';
 import { toEur, toMinor } from '../money';
 import { BOOKING_TYPES, type CreateBookingDto } from './dto';
+import { journalDetail, journalList, type JournalQuery } from './journal-read';
+import {
+  assertPostingAllowed,
+  commitPosting,
+  inspectPosting,
+  lockPosting,
+  postingStatus,
+  writePosting,
+  type PostingInput,
+} from './posting';
 
 /** Minimal structural view on DatabaseService.db (raw SQL via drizzle `sql`). */
 interface ExecResult {
@@ -46,7 +56,7 @@ interface RawDb {
   execute(query: unknown): Promise<ExecResult>;
 }
 
-export interface BookingShape {
+export interface BookingShape extends BankLifecycle {
   id: string;
   type: string;
   parent_booking_id: string | null;
@@ -106,6 +116,7 @@ type LinkedDocumentRow = Omit<LinkedDocument, 'date'> & {
 };
 
 export interface BookingRow {
+  bank_lifecycle?: BankLifecycle;
   capital_display?: CapitalDisplaySource | null;
   id: string;
   type: string;
@@ -367,6 +378,14 @@ function mapBase(
     created_at: iso(r.created_at),
     updated_at: iso(r.updated_at),
     lifecycle: str(r.status, 'legacy'),
+    allocation_status:
+      r.type === 'bank'
+        ? (r.bank_lifecycle?.allocation_status ?? 'unassigned')
+        : null,
+    journal_status:
+      r.type === 'bank'
+        ? (r.bank_lifecycle?.journal_status ?? 'unposted')
+        : null,
     reversal_of:
       r.reversal_of === null || r.reversal_of === undefined
         ? null
@@ -395,19 +414,8 @@ function withChildren(
     entries: [],
     documents: [] as LinkedDocument[],
   }));
-  // Linkage is an exact signed split allocation, not a bank-statement reconciliation.
-  const fullyAllocated =
-    entries.length > 0 &&
-    base.amount !== 0 &&
-    Number.isSafeInteger(base.amount) &&
-    entries.every(
-      (entry) =>
-        entry.type === 'entry' &&
-        entry.currency === base.currency &&
-        Number.isSafeInteger(entry.amount),
-    ) &&
-    entries.reduce((total, entry) => total + BigInt(entry.amount), 0n) ===
-      BigInt(base.amount);
+  // Compatibility status reports allocation only, never actual journal posting.
+  const fullyAllocated = base.allocation_status === 'complete';
   return {
     ...base,
     status: base.type === 'bank' ? (fullyAllocated ? 'linked' : 'open') : 'ok',
@@ -438,6 +446,44 @@ export class BookingsService {
 
   private get db(): RawDb {
     return this.databaseService.db;
+  }
+
+  journal(query: JournalQuery) {
+    return this.databaseService.transaction(async (tx) => {
+      await tx.execute(
+        sql`set transaction isolation level repeatable read read only`,
+      );
+      return journalList(tx, tenantId(), query);
+    });
+  }
+
+  journalDetail(id: string) {
+    return this.databaseService.transaction(async (tx) => {
+      await tx.execute(
+        sql`set transaction isolation level repeatable read read only`,
+      );
+      return journalDetail(tx, tenantId(), id);
+    });
+  }
+
+  postingPreview(ids: string[]) {
+    return this.databaseService.transaction(async (tx) => {
+      await tx.execute(
+        sql`set transaction isolation level repeatable read read only`,
+      );
+      return (await inspectPosting(tx, tenantId(), ids)).preview;
+    });
+  }
+
+  posting(input: PostingInput, actor: string) {
+    return this.databaseService.transaction(
+      (tx) => commitPosting(tx, tenantId(), input, actor),
+      { actor },
+    );
+  }
+
+  postingStatus(key: string) {
+    return postingStatus(this.db, tenantId(), key);
   }
 
   async list(query: BookingListQuery): Promise<BookingShape[]> {
@@ -481,13 +527,13 @@ export class BookingsService {
     const page = Math.max(1, Number(query.page ?? 1) || 1);
     const offset = (page - 1) * limit;
     const result = await this.db.execute(
-      sql`select bookings.*, ${capitalDisplayProjection} from bookings ${where} order by booking_date desc, created_at desc limit ${limit} offset ${offset}`,
+      sql`select bookings.*, booking_bank_lifecycle(bookings) as bank_lifecycle, ${capitalDisplayProjection} from bookings ${where} order by booking_date desc, created_at desc limit ${limit} offset ${offset}`,
     );
     const rows = result.rows as BookingRow[];
     if (rows.length === 0) return [];
     const ids = rows.map((r) => String(r.id));
     const childRes = await this.db.execute(
-      sql`select bookings.*, ${capitalDisplayProjection} from bookings where parent_booking_id IN (${sql.join(
+      sql`select bookings.*, booking_bank_lifecycle(bookings) as bank_lifecycle, ${capitalDisplayProjection} from bookings where parent_booking_id IN (${sql.join(
         ids.map((v) => sql`${v}::uuid`),
         sql`, `,
       )}) and tenant_id = ${tid} order by created_at asc`,
@@ -592,6 +638,12 @@ export class BookingsService {
           ids: issue.ids.filter((id) => ids.has(id)),
         }))
         .filter((issue) => issue.ids.length);
+      result.warning_issues = result.warning_issues
+        .map((issue) => ({
+          ...issue,
+          ids: issue.ids.filter((id) => ids.has(id)),
+        }))
+        .filter((issue) => issue.ids.length);
       return result;
     });
   }
@@ -615,6 +667,7 @@ export class BookingsService {
       }) ?? 0;
     await this.databaseService.transaction(
       async (tx) => {
+        await tx.execute(sql`select journal_lock_tenant(${tenantId()}::uuid)`);
         await assertManualTaxCategory(
           tx,
           {
@@ -651,7 +704,7 @@ export class BookingsService {
             ${dto.contact_id ?? null},
             ${dto.category_id ?? null}, ${dto.document_number ?? ''},
             ${dto.foreign_iban ?? ''}, ${dto.notes ?? ''},
-            ${lifecycle}, ${lifecycle === 'posted' ? sql`now()` : null})`,
+            'draft', null)`,
         );
         if (dto.document_id) {
           const original = await tx.execute(
@@ -663,15 +716,19 @@ export class BookingsService {
             sql`insert into booking_documents(tenant_id,booking_id,document_id) values(${tenantId()},${id},${dto.document_id})`,
           );
         }
-        if (lifecycle === 'posted')
-          await assertBookingEvidence(tx, id, tenantId(), actor);
         await writeAudit(tx, {
           actor,
           action: 'booking.create',
           entity: 'booking',
           entityId: id,
-          after: { id, type: dto.type, status: lifecycle, amount },
+          after: { id, type: dto.type, status: 'draft', amount },
         });
+        if (lifecycle === 'posted') {
+          await lockPosting(tx, tenantId(), [id]);
+          const inspection = await inspectPosting(tx, tenantId(), [id]);
+          assertPostingAllowed(inspection.preview, true);
+          await writePosting(tx, tenantId(), inspection, actor);
+        }
         if (!dto.parent_booking_id && lifecycle === 'draft') {
           await this.autoLink(
             tx,
@@ -767,12 +824,9 @@ export class BookingsService {
           document_number = ${dto.document_number ?? current.document_number},
           foreign_iban = ${dto.foreign_iban ?? current.foreign_iban},
           notes = ${dto.notes ?? current.notes},
-          status = ${targetStatus},
-          posted_at = ${targetStatus === 'posted' ? sql`now()` : null},
+          status = 'draft', posted_at = null,
           updated_at = now() where id = ${id} and tenant_id = ${tenantId()} returning *`,
         );
-        if (targetStatus === 'posted')
-          await assertBookingEvidence(tx, id, tenantId(), actor);
         await writeAudit(tx, {
           actor,
           action: 'booking.update',
@@ -781,6 +835,12 @@ export class BookingsService {
           before: header,
           after: updated.rows[0],
         });
+        if (targetStatus === 'posted') {
+          await lockPosting(tx, tenantId(), [id]);
+          const inspection = await inspectPosting(tx, tenantId(), [id]);
+          assertPostingAllowed(inspection.preview, true);
+          await writePosting(tx, tenantId(), inspection, actor);
+        }
       },
       { actor },
     );
@@ -791,27 +851,10 @@ export class BookingsService {
   async post(id: string, actor: string): Promise<BookingShape> {
     await this.databaseService.transaction(
       async (tx) => {
-        const header = await this.fetchHeader(id, tx, true);
-        if (!header) throw new NotFoundException({ error: 'not_found' });
-        if (header.status !== 'draft') {
-          throw new ConflictException({ error: 'not_draft' });
-        }
-        const current = mapBase(header);
-        assertPostable(current.coa_id, current.counter_coa_id, current.amount);
-        await assertManualTaxCategory(tx, current);
-        await assertPeriodOpen(tx, current.booking_date);
-        await tx.execute(
-          sql`update bookings set status = 'posted', posted_at = now(), updated_at = now() where id = ${id} and tenant_id = ${tenantId()}`,
-        );
-        await assertBookingEvidence(tx, id, tenantId(), actor);
-        await writeAudit(tx, {
-          actor,
-          action: 'booking.post',
-          entity: 'booking',
-          entityId: id,
-          before: current,
-          after: { ...current, status: 'posted' },
-        });
+        await lockPosting(tx, tenantId(), [id]);
+        const inspection = await inspectPosting(tx, tenantId(), [id]);
+        assertPostingAllowed(inspection.preview, true);
+        await writePosting(tx, tenantId(), inspection, actor);
       },
       { actor },
     );
@@ -1079,6 +1122,7 @@ export class BookingsService {
     documentId: string,
   ): Promise<{ ok: true }> {
     return this.databaseService.transaction(async (tx) => {
+      await tx.execute(sql`select journal_lock_tenant(${tenantId()}::uuid)`);
       const existing = await tx.execute(
         sql`select 1 from booking_documents where booking_id = ${bookingId} and document_id = ${documentId} and tenant_id = ${tenantId()} limit 1`,
       );
@@ -1099,8 +1143,11 @@ export class BookingsService {
     exec: RawDb = this.db,
     lock = false,
   ): Promise<BookingRow | null> {
+    // Every row-locking caller uses the same order as posting and DB guards.
+    if (lock)
+      await exec.execute(sql`select journal_lock_tenant(${tenantId()}::uuid)`);
     const result = await exec.execute(
-      sql`select bookings.*, ${capitalDisplayProjection} from bookings where id = ${id} and tenant_id = ${tenantId()} ${lock ? sql`for update` : sql``}`,
+      sql`select bookings.*, booking_bank_lifecycle(bookings) as bank_lifecycle, ${capitalDisplayProjection} from bookings where id = ${id} and tenant_id = ${tenantId()} ${lock ? sql`for update` : sql``}`,
     );
     return (result.rows as BookingRow[])[0] ?? null;
   }
@@ -1109,7 +1156,7 @@ export class BookingsService {
     const header = await this.fetchHeader(id);
     if (!header) throw new NotFoundException({ error: 'not_found' });
     const childRes = await this.db.execute(
-      sql`select bookings.*, ${capitalDisplayProjection} from bookings where parent_booking_id = ${id} and tenant_id = ${tenantId()} order by created_at asc`,
+      sql`select bookings.*, booking_bank_lifecycle(bookings) as bank_lifecycle, ${capitalDisplayProjection} from bookings where parent_booking_id = ${id} and tenant_id = ${tenantId()} order by created_at asc`,
     );
     const docRes = await this.db.execute(
       sql`select d.id, d.number, d.date, d.filename, d.info from documents d

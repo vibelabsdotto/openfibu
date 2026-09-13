@@ -70,17 +70,21 @@ export const chartOfAccounts = pgTable(
 );
 
 /** bank_accounts. Kasse (name='Kasse', is_cash=true) wird von der Foundation geseedet. */
-export const bankAccounts = pgTable('bank_accounts', {
-  id: uuidPk(),
-  tenantId: uuid('tenant_id').notNull(),
-  name: text('name').notNull(),
-  holder: text('holder').notNull().default(''),
-  iban: text('iban').notNull().default(''),
-  bic: text('bic').notNull().default(''),
-  bankName: text('bank_name').notNull().default(''),
-  skrAccount: text('skr_account').notNull().default(''),
-  isCash: boolean('is_cash').notNull().default(false),
-});
+export const bankAccounts = pgTable(
+  'bank_accounts',
+  {
+    id: uuidPk(),
+    tenantId: uuid('tenant_id').notNull(),
+    name: text('name').notNull(),
+    holder: text('holder').notNull().default(''),
+    iban: text('iban').notNull().default(''),
+    bic: text('bic').notNull().default(''),
+    bankName: text('bank_name').notNull().default(''),
+    skrAccount: text('skr_account').notNull().default(''),
+    isCash: boolean('is_cash').notNull().default(false),
+  },
+  (t) => [unique('bank_accounts_tenant_id_unique').on(t.tenantId, t.id)],
+);
 
 /** categories (Baum via parent_id self FK SET NULL). */
 export const categories = pgTable(
@@ -144,14 +148,21 @@ export const documents = pgTable(
   {
     id: uuidPk(),
     tenantId: uuid('tenant_id').notNull(),
-    number: text('number').notNull(),
-    date: date('date').notNull(),
+    number: text('number'),
+    date: date('date'),
+    kind: text('kind').notNull().default('document'),
     filename: text('filename').notNull().default(''),
     path: text('path').notNull().default(''),
     info: text('info').notNull().default(''),
     ...timestamps(),
   },
-  (t) => [unique('documents_tenant_id_unique').on(t.tenantId, t.id)],
+  (t) => [
+    unique('documents_tenant_id_unique').on(t.tenantId, t.id),
+    check(
+      'documents_kind_check',
+      sql`${t.kind} IN ('document','bank_source','invoice_attachment')`,
+    ),
+  ],
 );
 
 /** bookings. type bank|entry. Splits via parent_booking_id (self CASCADE).
@@ -167,6 +178,7 @@ export const bookings = pgTable(
     id: uuidPk(),
     tenantId: uuid('tenant_id').notNull(),
     type: text('type').notNull(),
+    bankAccountId: uuid('bank_account_id'),
     parentBookingId: uuid('parent_booking_id').references(
       (): AnyPgColumn => bookings.id,
       { onDelete: 'cascade' },
@@ -213,6 +225,12 @@ export const bookings = pgTable(
   },
   (t) => [
     index('bookings_booking_date_idx').on(t.bookingDate),
+    index('bookings_tenant_bank_account_idx').on(t.tenantId, t.bankAccountId),
+    foreignKey({
+      name: 'bookings_tenant_bank_account_fk',
+      columns: [t.tenantId, t.bankAccountId],
+      foreignColumns: [bankAccounts.tenantId, bankAccounts.id],
+    }),
     index('bookings_coa_id_idx').on(t.coaId),
     index('bookings_parent_booking_id_idx').on(t.parentBookingId),
     unique('bookings_tenant_id_unique').on(t.tenantId, t.id),

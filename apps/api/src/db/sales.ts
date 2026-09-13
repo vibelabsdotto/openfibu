@@ -12,7 +12,7 @@
  * invoices-Service), damit kein Import ausserhalb des Slice nötig ist.
  */
 import type { AnyPgColumn } from 'drizzle-orm/pg-core';
-import { bookings } from './ledger';
+import { bookings, documents } from './ledger';
 import { sql } from 'drizzle-orm';
 import {
   bigint,
@@ -205,12 +205,16 @@ export const invoices = pgTable(
     templateRequestHash: text('template_request_hash'),
     paymentTerms: jsonb('payment_terms'),
     sellerContactId: uuid('seller_contact_id'),
+    documentSettings: jsonb('document_settings'),
+    recipient: jsonb('recipient'),
     draftVersion: integer('draft_version').notNull().default(1),
     issueDate: date('issue_date'),
     dueDate: date('due_date'),
     validUntil: date('valid_until'),
     /** Liefer-/Leistungsdatum (§14 Abs. 4 Nr. 6, XRechnung BT-72). */
     deliveryDate: date('delivery_date'),
+    servicePeriodStart: date('service_period_start'),
+    servicePeriodEnd: date('service_period_end'),
     invoiceFormat: text('invoice_format').notNull().default('xrechnung'),
     pdfBusinessCase: text('pdf_business_case'),
     pdfRecipientConsent: boolean('pdf_recipient_consent')
@@ -225,9 +229,9 @@ export const invoices = pgTable(
     xmlSha256: text('xml_sha256'),
     pdfSha256: text('pdf_sha256'),
     notes: text('notes').notNull().default(''),
-    netTotal: bigint('net_total', { mode: 'number' }).notNull().default(0),
-    taxTotal: bigint('tax_total', { mode: 'number' }).notNull().default(0),
-    grossTotal: bigint('gross_total', { mode: 'number' }).notNull().default(0),
+    netTotal: bigint('net_total', { mode: 'number' }),
+    taxTotal: bigint('tax_total', { mode: 'number' }),
+    grossTotal: bigint('gross_total', { mode: 'number' }),
     ...timestamps,
   },
   (t) => [
@@ -288,17 +292,15 @@ export const invoiceItems = pgTable(
     // FK auf articles zieht der Integrator nach (Tabelle aus anderem Slice).
     articleId: uuid('article_id'),
     description: text('description').notNull(),
-    quantity: numeric('quantity', { precision: 12, scale: 4 })
-      .notNull()
-      .default('1'),
+    name: text('name'),
+    discount: jsonb('discount'),
+    quantity: numeric('quantity', { precision: 12, scale: 4 }),
     unit: text('unit').notNull().default('Stk'),
     servicePeriodStart: date('service_period_start'),
     servicePeriodEnd: date('service_period_end'),
     taxExemptionReason: text('tax_exemption_reason'),
-    netPrice: bigint('net_price', { mode: 'number' }).notNull().default(0),
-    taxRate: numeric('tax_rate', { precision: 5, scale: 2 })
-      .notNull()
-      .default('19'),
+    netPrice: bigint('net_price', { mode: 'number' }),
+    taxRate: numeric('tax_rate', { precision: 5, scale: 2 }),
   },
   (t) => [
     index('invoice_items_invoice_idx').on(t.invoiceId),
@@ -435,6 +437,63 @@ export const invoiceRefunds = pgTable(
 );
 
 // ---------------------------------------------------------------- reminders -
+// Invoice attachment originals stay in the existing document store. The SQL
+// migration owns finalized-link, document-integrity and no-TRUNCATE guards.
+export const invoiceAttachments = pgTable(
+  'invoice_attachments',
+  {
+    tenantId: uuid('tenant_id').notNull(),
+    invoiceId: uuid('invoice_id').notNull(),
+    documentId: uuid('document_id').notNull(),
+    position: integer('position').notNull(),
+    filename: text('filename').notNull(),
+    documentPath: text('document_path').notNull(),
+    documentSha256: text('document_sha256').notNull(),
+    documentBytes: integer('document_bytes').notNull(),
+    mediaType: text('media_type').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.tenantId, t.invoiceId, t.documentId] }),
+    unique('invoice_attachments_position_unique').on(
+      t.tenantId,
+      t.invoiceId,
+      t.position,
+    ),
+    foreignKey({
+      columns: [t.tenantId, t.invoiceId],
+      foreignColumns: [invoices.tenantId, invoices.id],
+    }),
+    foreignKey({
+      columns: [t.tenantId, t.documentId],
+      foreignColumns: [documents.tenantId, documents.id],
+    }),
+    index('invoice_attachments_document_idx').on(t.tenantId, t.documentId),
+    check(
+      'invoice_attachments_position_valid',
+      sql`${t.position} between 1 and 20`,
+    ),
+    check(
+      'invoice_attachments_hash_valid',
+      sql`${t.documentSha256} ~ '^[a-f0-9]{64}$'`,
+    ),
+    check(
+      'invoice_attachments_bytes_valid',
+      sql`${t.documentBytes} between 1 and 20971520`,
+    ),
+    check('invoice_attachments_path_valid', sql`${t.documentPath}<>''`),
+    check(
+      'invoice_attachments_filename_valid',
+      sql`length(${t.filename}) between 1 and 255`,
+    ),
+    check(
+      'invoice_attachments_media_valid',
+      sql`${t.mediaType} in ('application/pdf','text/xml','application/zip','image/jpeg','image/png','text/plain')`,
+    ),
+  ],
+);
 
 export const reminders = pgTable(
   'reminders',

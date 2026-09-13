@@ -4,10 +4,12 @@ import {
   assertPdfScope,
   berlinDate,
   SMALL_INVOICE_GROSS,
+  allowsMissingBuyer,
   verifiedInvoicePdf,
   type PdfInvoiceSource,
 } from './pdf-invoice-policy';
 import { isDate } from './required-fields/errors';
+import { effectivePeriod } from './service-period';
 
 export interface ConcretePeriod {
   service_period_start?: string | null;
@@ -27,6 +29,7 @@ export function assertCompletedPdfScope(
   items: ConcretePeriod[],
   checkDeadline = true,
 ): void {
+  items = items.map((item) => ({ ...item, ...effectivePeriod(source, item) }));
   const today = berlinDate();
   const first = items[0];
   if (
@@ -57,7 +60,7 @@ export function assertCompletedPdfScope(
     source.pdf_business_case !== 'domestic-standard' ||
     source.pdf_recipient_consent !== true ||
     source.seller_snapshot.country !== 'DE' ||
-    source.buyer_snapshot.country !== 'DE' ||
+    (source.buyer_snapshot.country !== 'DE' && !allowsMissingBuyer(source)) ||
     [source.seller_snapshot.currency, source.buyer_snapshot.currency].some(
       (c) => c !== undefined && c !== 'EUR',
     ) ||

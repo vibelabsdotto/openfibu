@@ -31,8 +31,115 @@ interface DocumentRow {
   path: string;
   content_sha256: string | null;
   bytes: number | string;
-  quarantined: boolean;
-  extracted_json?: { scan?: { status?: string } };
+}
+/** Byte validation without journal, evidence or audit writes. */
+export async function readBookingOriginal(doc: DocumentRow, tenant: string) {
+  if (!doc.path || !doc.content_sha256 || Number(doc.bytes) < 1)
+    throw new ConflictException({ error: 'document_original_missing' });
+  const invalid = () =>
+    new ConflictException({ error: 'document_integrity_failed' });
+  const limit = 26214400;
+  if (!Number.isInteger(Number(doc.bytes)) || Number(doc.bytes) > limit)
+    throw invalid();
+  const bytes = await readDocumentOriginal(doc.path, tenant, limit).catch(
+    (error: unknown) => {
+      if (
+        error instanceof RangeError ||
+        (error instanceof HttpException && error.getStatus() === 413) ||
+        (error as { code?: string })?.code === 'document_original_too_large'
+      )
+        throw invalid();
+      throw new ConflictException({ error: 'document_original_missing' });
+    },
+  );
+  if (
+    bytes.length !== Number(doc.bytes) ||
+    createHash('sha256').update(bytes).digest('hex') !== doc.content_sha256
+  )
+    throw invalid();
+  return bytes;
+}
+
+export interface BookingEvidenceInspection {
+  status: string;
+  /** Only the writer may persist this explicitly selected valid original. */
+  record_document_id: string | null;
+  snapshot: unknown;
+  reviews: unknown[];
+  originals: Array<{
+    id: string;
+    hash: string | null;
+    bytes: number;
+    valid: boolean;
+  }>;
+}
+
+/** Shared read-only decision used before posting and by the evidence writer.
+ * Origin IDs must be resolved server-side within the same tenant, never supplied
+ * by an HTTP client. Invoice attachments are not bookkeeping evidence. */
+export async function inspectBookingEvidence(
+  tx: BookingEvidenceDb,
+  bookingId: string,
+  tenant: string,
+  originDocumentIds: string[] = [],
+): Promise<BookingEvidenceInspection> {
+  const state =
+    await tx.execute(sql`select booking_evidence_status(b) as status,
+    booking_evidence_snapshot(b) as snapshot from bookings b where tenant_id=${tenant} and id=${bookingId}`);
+  const row = state.rows[0] as
+    { status: string; snapshot: unknown } | undefined;
+  if (!row) throw new NotFoundException({ error: 'not_found' });
+  const reviewRows =
+    await tx.execute(sql`select id,kind,document_id,document_sha256,document_bytes,
+    booking_snapshot,reason,no_input_vat,reviewed_by,reviewed_at from booking_evidence
+    where tenant_id=${tenant} and booking_id=${bookingId} order by id`);
+  const reviews = reviewRows.rows;
+  const documents =
+    await tx.execute(sql`select d.id,d.path,d.content_sha256,d.bytes,
+    exists(select 1 from booking_evidence e join bookings b on b.tenant_id=e.tenant_id and b.id=e.booking_id
+      where e.tenant_id=${tenant} and e.booking_id=${bookingId} and e.document_id=d.id
+      and e.kind in ('original','internal_exception') and e.booking_snapshot=booking_evidence_snapshot(b)
+      and booking_evidence_valid(e)) as reviewed,
+    exists(select 1 from booking_evidence e where e.tenant_id=${tenant}
+      and e.document_id=d.id and e.kind='internal_exception') as internal
+    from documents d where d.tenant_id=${tenant} and d.kind<>'invoice_attachment' and (
+      exists(select 1 from booking_documents l where l.tenant_id=d.tenant_id and l.document_id=d.id and l.booking_id=${bookingId})
+      or d.id=any(ARRAY[${sql.join(
+        originDocumentIds.map((id) => sql`${id}::uuid`),
+        sql`, `,
+      )}]::uuid[]))
+    order by d.id`);
+  const originals: BookingEvidenceInspection['originals'] = [];
+  let reviewed = false;
+  let candidate: string | null = null;
+  for (const doc of documents.rows as Array<
+    DocumentRow & { reviewed: boolean; internal: boolean }
+  >) {
+    let valid = false;
+    try {
+      await readBookingOriginal(doc, tenant);
+      valid = true;
+    } catch (error) {
+      if (!(error instanceof ConflictException)) throw error;
+    }
+    originals.push({
+      id: doc.id,
+      hash: doc.content_sha256,
+      bytes: Number(doc.bytes),
+      valid,
+    });
+    if (valid && doc.reviewed) reviewed = true;
+    if (valid && !doc.internal && candidate === null) candidate = doc.id;
+  }
+  if (row.status === 'generated_source' || reviewed)
+    return { ...row, record_document_id: null, originals, reviews };
+  return {
+    ...row,
+    status: candidate ? 'original_available' : 'missing',
+    record_document_id: candidate,
+    originals,
+    reviews,
+  };
 }
 export interface BookingCapturePolicy extends BookingCapturePolicyInput {
   id: string;
@@ -106,31 +213,7 @@ export async function addBookingEvidence(
   );
   const doc = result.rows[0] as DocumentRow | undefined;
   if (!doc) throw new NotFoundException({ error: 'not_found' });
-  if (doc.quarantined || doc.extracted_json?.scan?.status !== 'clean')
-    throw new ConflictException({ error: 'document_quarantined' });
-  if (!doc.path || !doc.content_sha256 || Number(doc.bytes) < 1)
-    throw new ConflictException({ error: 'document_original_missing' });
-  const invalid = () =>
-    new ConflictException({ error: 'document_integrity_failed' });
-  const limit = 26214400;
-  if (!Number.isInteger(Number(doc.bytes)) || Number(doc.bytes) > limit)
-    throw invalid();
-  const bytes = await readDocumentOriginal(doc.path, tenant, limit).catch(
-    (error: unknown) => {
-      if (
-        error instanceof RangeError ||
-        (error instanceof HttpException && error.getStatus() === 413) ||
-        (error as { code?: string })?.code === 'document_original_too_large'
-      )
-        throw invalid();
-      throw new ConflictException({ error: 'document_original_missing' });
-    },
-  );
-  if (
-    bytes.length !== Number(doc.bytes) ||
-    createHash('sha256').update(bytes).digest('hex') !== doc.content_sha256
-  )
-    throw invalid();
+  const bytes = await readBookingOriginal(doc, tenant);
   await tx.execute(
     sql`insert into booking_documents(tenant_id,booking_id,document_id) values(${tenant},${bookingId},${doc.id}) on conflict do nothing`,
   );
@@ -151,29 +234,17 @@ export async function assertBookingEvidence(
   actor = currentTenant().email,
 ): Promise<void> {
   await tx.execute(sql`select journal_lock_tenant(${tenant}::uuid)`);
-  const state = await tx.execute(
-    sql`select booking_evidence_status(b) as status from bookings b where tenant_id=${tenant} and id=${bookingId}`,
-  );
-  if (!state.rows[0]) throw new NotFoundException({ error: 'not_found' });
-  if ((state.rows[0] as { status: string }).status !== 'missing') return;
-  const linked =
-    await tx.execute(sql`select d.id from booking_documents l join documents d on d.tenant_id=l.tenant_id and d.id=l.document_id
-    where l.tenant_id=${tenant} and l.booking_id=${bookingId} and not exists(select 1 from booking_evidence e where e.tenant_id=l.tenant_id and e.booking_id=l.booking_id and e.document_id=l.document_id and e.kind='internal_exception') order by d.id`);
-  for (const row of linked.rows as Array<{ id: string }>) {
-    try {
-      await addBookingEvidence(
-        tx,
-        bookingId,
-        tenant,
-        { kind: 'original', document_id: row.id },
-        actor,
-      );
-      return;
-    } catch (error) {
-      if (!(error instanceof ConflictException)) throw error;
-    }
-  }
-  throw new ConflictException({ error: 'booking_evidence_required' });
+  const inspection = await inspectBookingEvidence(tx, bookingId, tenant);
+  if (inspection.status === 'missing')
+    throw new ConflictException({ error: 'booking_evidence_required' });
+  if (inspection.record_document_id)
+    await addBookingEvidence(
+      tx,
+      bookingId,
+      tenant,
+      { kind: 'original', document_id: inspection.record_document_id },
+      actor,
+    );
 }
 
 export async function bookingCapturePolicy(
@@ -225,7 +296,11 @@ export async function addBookingCapturePolicy(
   return inserted.rows[0] as BookingCapturePolicy;
 }
 
-export interface BookingControlItem {
+export interface BankLifecycle {
+  allocation_status: 'unassigned' | 'partial' | 'complete' | null;
+  journal_status: 'unposted' | 'partial' | 'posted' | null;
+}
+export interface BookingControlItem extends BankLifecycle {
   booking_id: string;
   lifecycle: string;
   business_date: string;
@@ -246,9 +321,13 @@ export interface BookingControls {
   items: BookingControlItem[];
   total: number;
   blocking_issues: Array<{ code: string; action: string; ids: string[] }>;
+  warning_issues: Array<{ code: string; action: string; ids: string[] }>;
 }
 interface ControlRow {
   id: string;
+  type: string;
+  bank_lifecycle: BankLifecycle;
+  mapped_cash: boolean;
   status: string;
   booking_date: Date | string;
   created_at: Date | string;
@@ -266,12 +345,16 @@ interface ControlRow {
 export async function bookingControls(
   tx: BookingEvidenceDb,
   tenant: string,
+  cutoff: string | null = null,
 ): Promise<BookingControls> {
   const policy = await bookingCapturePolicy(tx, tenant);
   const asOfResult = await tx.execute(sql`select clock_timestamp() as as_of`);
   const asOf = iso((asOfResult.rows[0] as { as_of: Date | string }).as_of);
   const result =
-    await tx.execute(sql`select b.*,posting.occurred_at as posted_at,booking_evidence_status(b) as evidence_status,cap.occurred_at as captured_at,cap.source_date,
+    await tx.execute(sql`select b.*,booking_bank_lifecycle(b,${cutoff}::date) as bank_lifecycle,
+    exists(select 1 from bank_accounts ba where ba.tenant_id=b.tenant_id and ba.is_cash and
+      (ba.id=b.bank_account_id or exists(select 1 from chart_of_accounts a where a.tenant_id=b.tenant_id and a.number=ba.skr_account and a.id in (b.coa_id,b.counter_coa_id)))) as mapped_cash,
+    posting.occurred_at as posted_at,booking_evidence_status(b) as evidence_status,cap.occurred_at as captured_at,cap.source_date,
     (select max(e.reviewed_at) from booking_evidence e where e.tenant_id=b.tenant_id and e.booking_id=b.id and e.kind='capture_review' and e.booking_snapshot=booking_evidence_snapshot(b) and booking_evidence_valid(e)) as review_at,
     (select to_jsonb(p) from booking_capture_policies p where p.tenant_id=b.tenant_id and p.created_at<=cap.occurred_at order by p.created_at desc,p.id desc limit 1) as policy,
     (select to_jsonb(p) from booking_capture_policies p where p.tenant_id=b.tenant_id order by p.created_at,p.id limit 1) as retrospective_policy
@@ -282,35 +365,47 @@ export async function bookingControls(
     where b.tenant_id=${tenant} order by b.booking_date,b.id`);
   const items: BookingControlItem[] = [];
   const blockers = new Map<string, string[]>();
+  const warnings = new Map<string, string[]>();
   for (const row of result.rows as ControlRow[]) {
     const p = row.policy ?? row.retrospective_policy;
     const businessDate = row.source_date ?? day(row.booking_date);
     const captured = row.captured_at ? iso(row.captured_at) : null;
     const posted = row.posted_at ? iso(row.posted_at) : null;
     const generated = row.evidence_status === 'generated_source';
+    const bank = row.type === 'bank';
     const cash =
-      !!p &&
-      (p.cash_coa_ids.includes(row.coa_id ?? '') ||
-        p.cash_coa_ids.includes(row.counter_coa_id ?? ''));
-    const captureDue = p
-      ? plusDays(businessDate, cash ? 0 : p.general_capture_days)
-      : null;
+      row.mapped_cash ||
+      (!!p &&
+        (p.cash_coa_ids.includes(row.coa_id ?? '') ||
+          p.cash_coa_ids.includes(row.counter_coa_id ?? '')));
+    // Imported bank history only dates local intake, not business capture.
+    // Explicit cash mappings retain daily capture without an owner policy.
+    const captureDue = cash
+      ? businessDate
+      : !bank && p
+        ? plusDays(businessDate, p.general_capture_days)
+        : null;
     const postDue =
-      p && captured
+      !bank && p && captured
         ? plusDays(localDay(captured, p.timezone), p.draft_post_days)
         : null;
     const issues: string[] = [];
     if (row.evidence_status === 'missing')
       issues.push('booking_evidence_missing');
+    if (bank) {
+      if (row.bank_lifecycle.allocation_status !== 'complete')
+        issues.push('bank_allocation_incomplete');
+      if (row.bank_lifecycle.journal_status !== 'posted')
+        issues.push('bank_journal_unposted');
+    } else if (['draft', 'legacy'].includes(row.status))
+      issues.push('unposted_sources');
     if (!generated) {
-      if (!p) issues.push('capture_policy_missing');
-      else if (!row.policy) issues.push('capture_policy_missing_at_capture');
+      if (p && !row.policy) issues.push('capture_policy_missing_at_capture');
       if (!captured) issues.push('capture_history_gap');
       if (
-        p &&
         captured &&
         captureDue &&
-        localDay(captured, p.timezone) > captureDue
+        localDay(captured, cash ? 'Europe/Berlin' : p!.timezone) > captureDue
       )
         issues.push('capture_late');
       if (p && postDue) {
@@ -329,6 +424,7 @@ export async function bookingControls(
         );
     items.push({
       booking_id: row.id,
+      ...row.bank_lifecycle,
       lifecycle: row.status,
       business_date: businessDate,
       captured_at: captured,
@@ -343,30 +439,33 @@ export async function bookingControls(
       capture_reviewed: reviewed,
     });
     for (const code of issues) {
-      if (
-        reviewed &&
-        [
-          'capture_late',
-          'posting_late',
-          'capture_history_gap',
-          'capture_policy_missing_at_capture',
-        ].includes(code)
-      )
-        continue;
-      blockers.set(code, [...(blockers.get(code) ?? []), row.id]);
+      const target = [
+        'capture_late',
+        'posting_late',
+        'capture_history_gap',
+        'capture_policy_missing_at_capture',
+        'draft_overdue',
+      ].includes(code)
+        ? warnings
+        : blockers;
+      target.set(code, [...(target.get(code) ?? []), row.id]);
     }
   }
   const actions: Record<string, string> = {
     booking_evidence_missing:
       'Originalbeleg verknüpfen und prüfen oder dokumentierten Eigenbeleg durch den Owner prüfen lassen.',
-    capture_policy_missing:
-      'Owner muss eine ausdrückliche Erfassungsrichtlinie dokumentieren.',
+    bank_allocation_incomplete:
+      'Bankbewegung vollständig und betrags-/währungsgleich den tatsächlichen Buchungssätzen zuordnen.',
+    bank_journal_unposted:
+      'Zugeordnete Buchungssätze mit gültigen Originalnachweisen tatsächlich festschreiben; der Bankumsatz selbst ist kein Journalentwurf.',
+    unposted_sources:
+      'Offene oder historisch nicht verifiziert festgeschriebene Buchungssätze anhand der Originale klären.',
     capture_policy_missing_at_capture:
-      'Fehlende damalige Richtlinie und nachträgliche Beurteilung dokumentiert prüfen.',
+      'Nachträglich erfasste interne Richtlinie; sie belegt keine damalige Vorgabe.',
     capture_history_gap:
-      'Unbekannten historischen Erfassungszeitpunkt offenlegen und dokumentiert prüfen.',
+      'Historischer Erfassungszeitpunkt ist nicht nachgewiesen; keine Zeitangabe ergänzen oder zurückdatieren.',
     capture_late:
-      'Verspätung mit unverändertem Geschäftsdatum und Originalbeleg dokumentiert prüfen.',
+      'Erfassung nach dem ausgewiesenen Kontrolltermin; Geschäftsdatum und Originalnachweis unverändert behalten.',
     posting_late:
       'Verspätete Festschreibung dokumentiert prüfen; Originaldaten behalten.',
     draft_overdue:
@@ -378,6 +477,11 @@ export async function bookingControls(
     items,
     total: items.length,
     blocking_issues: [...blockers].map(([code, ids]) => ({
+      code,
+      action: actions[code],
+      ids,
+    })),
+    warning_issues: [...warnings].map(([code, ids]) => ({
       code,
       action: actions[code],
       ids,

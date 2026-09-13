@@ -15,6 +15,56 @@
 
 export const REDACTED = '[REDACTED]';
 
+const BANK_SECRET_KEY =
+  /^(?:.*(?:pin|tan|userid)|username|bankinginfo(?:rmation)?|.*challenge.*|.*config.*|.*client.*|.*login.*|selectedtan.*|tanmedia.*|tanmethod.*)$/i;
+const SECRET_KEY =
+  /token|secret|password|passwd|pwd|apikey|cookie|authorization/i;
+
+/** Deep structured logging boundary. Never stringify clients, errors or binary bank responses. */
+export function redactValue(
+  value: unknown,
+  seen = new WeakSet<object>(),
+): unknown {
+  if (typeof value === 'string') return redactText(value);
+  if (typeof value === 'bigint') return String(value);
+  if (value === null || typeof value !== 'object') return value;
+  if (
+    value instanceof Error ||
+    Buffer.isBuffer(value) ||
+    ArrayBuffer.isView(value)
+  )
+    return REDACTED;
+  if (seen.has(value)) return REDACTED;
+  seen.add(value);
+  try {
+    if (Array.isArray(value))
+      return value.map((child) => redactValue(child, seen));
+    if (value instanceof Date) return value.toISOString();
+    if (
+      Object.getPrototypeOf(value) !== Object.prototype &&
+      Object.getPrototypeOf(value) !== null
+    )
+      return REDACTED;
+    return Object.fromEntries(
+      Object.entries(Object.getOwnPropertyDescriptors(value)).map(
+        ([key, descriptor]) => {
+          const normalized = key.replace(/[^a-z0-9]/gi, '');
+          return [
+            key,
+            BANK_SECRET_KEY.test(normalized) ||
+            SECRET_KEY.test(normalized) ||
+            !('value' in descriptor)
+              ? REDACTED
+              : redactValue(descriptor.value, seen),
+          ];
+        },
+      ),
+    );
+  } finally {
+    seen.delete(value);
+  }
+}
+
 /** Query-String inkl. `?` aus einer URL entfernen. */
 export function stripQuery(url: string): string {
   const q = url.indexOf('?');
@@ -53,6 +103,16 @@ const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
  * - Cookie-Header-Zeilen (`cookie: a=b; c=d` → Werte redigiert).
  */
 export function redactText(text: string): string {
+  // Bank errors/config dumps may contain unlabeled secrets across lines or
+  // nested serialized objects. Omit the entire payload rather than guessing
+  // where a PIN, TAN, challenge or raw FinTS response ends.
+  if (
+    /(?:^|[^a-z0-9])(?:pin|tan|user[_-]?id|banking[_-]?info(?:rmation)?|[a-z_-]*challenge[a-z_-]*|[a-z_-]*config[a-z_-]*|client|login|selected[_-]?tan[a-z_-]*|tan[_-]?(?:media|method)[a-z_-]*)["']?\s*[:=]/i.test(
+      text,
+    ) ||
+    /\b(?:HNHBK|HNHBS|HIRMG|HIRMS|HNSHK|HNSHA):/i.test(text)
+  )
+    return REDACTED;
   let out = text;
   out = out.replace(
     /([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+:[^\s/@]+@/gi,

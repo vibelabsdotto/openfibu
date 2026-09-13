@@ -24,7 +24,7 @@ import {
   type ListClosingsDto,
 } from './dto';
 
-const CALCULATOR_VERSION = 'skr04-pair-ledger-close-v1';
+const CALCULATOR_VERSION = 'skr04-pair-ledger-close-v3-bank-reversals';
 const MAX_BYTES = 25 * 1024 * 1024;
 interface SourceRow extends Record<string, unknown> {
   id: string;
@@ -203,7 +203,14 @@ export class ClosingsService {
         throw new ConflictException({ error: 'closing_event_conflict' });
       if (dto.type === 'approved_preparation') {
         const capture = closing.snapshot.booking_capture as
-          { bookings?: unknown; approval_blocking_ids?: unknown } | undefined;
+          | {
+              lifecycle_version?: unknown;
+              bookings?: unknown;
+              approval_blocking_ids?: unknown;
+            }
+          | undefined;
+        if (capture?.lifecycle_version !== 'bank-source-v2')
+          throw new ConflictException({ error: 'closing_stale' });
         if (
           !Array.isArray(capture?.bookings) ||
           !Array.isArray(capture?.approval_blocking_ids)
@@ -297,7 +304,7 @@ export class ClosingsService {
       to,
       'soll',
     );
-    const controls = await bookingControls(tx, tenantId());
+    const controls = await bookingControls(tx, tenantId(), to);
     // The trial balance is cumulative. Prior-year unresolved sources and raw
     // bank captures remain relevant; future-only and foreign rows do not.
     const journalIds = new Set(
@@ -308,6 +315,12 @@ export class ClosingsService {
     );
     const relevantIds = new Set(items.map((item) => item.booking_id));
     const captureBlockers = controls.blocking_issues
+      .map((issue) => ({
+        ...issue,
+        ids: issue.ids.filter((id) => relevantIds.has(id)),
+      }))
+      .filter((issue) => issue.ids.length > 0);
+    const captureWarnings = controls.warning_issues
       .map((issue) => ({
         ...issue,
         ids: issue.ids.filter((id) => relevantIds.has(id)),
@@ -324,22 +337,27 @@ export class ClosingsService {
         approval_blocking_ids: string[];
       };
     };
-    // SQL supports reviewed preparation, not a second deadline calculator.
-    // Keep unreviewed/on-time sources preparable, but explicitly non-approvable.
-    if (persistent.approval_blocking_ids.length)
+    // Only genuine deficiencies block approval. Retain a fail-closed diagnostic
+    // if SQL finds a source the application did not classify.
+    const explainedIds = new Set(captureBlockers.flatMap((issue) => issue.ids));
+    const unexplainedIds = persistent.approval_blocking_ids.filter(
+      (id) => !explainedIds.has(id),
+    );
+    if (unexplainedIds.length)
       captureBlockers.push({
-        code: 'capture_preparation_review_required',
+        code: 'booking_source_unresolved',
         action:
-          'Erfassungsrichtlinie, Originale und datierte Erfassungsprüfung durch den Owner vervollständigen; offene Entwürfe klären. Auch fristgerechte manuelle Quellen benötigen diese Prüfung für die Abschlussvorbereitung.',
-        ids: persistent.approval_blocking_ids,
+          'Originalnachweis und tatsächliche Journalzuordnung der Quelle klären.',
+        ids: unexplainedIds,
       });
-    // Never fingerprint the evaluation clock. Approval recalculates live issues,
-    // so a midnight overdue transition cannot reuse yesterday's clean result.
+    // Never fingerprint the evaluation clock. Warning dates and retained history
+    // stay visible; no policy or per-source owner justification is required.
     const bookingCapture = {
       policy: persistent.policies.at(-1) ?? null,
       items,
       total: items.length,
       blocking_issues: captureBlockers,
+      warning_issues: captureWarnings,
       ...persistent,
     };
     const mapping = {
@@ -634,7 +652,6 @@ export class ClosingsService {
       expected = Number(d.bytes);
     if (
       !row.path ||
-      d.quarantined ||
       typeof d.content_sha256 !== 'string' ||
       !/^[a-f0-9]{64}$/.test(d.content_sha256) ||
       !Number.isSafeInteger(expected) ||

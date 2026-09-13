@@ -6,6 +6,14 @@ import type { DatabaseService } from '../../database/database.service';
 import { writeAudit, type DbExecutor } from '../../common/audit';
 import { tenantId } from '../../common/tenant';
 import { invoiceTaxMethod } from '../monthly-lifecycle';
+import {
+  invoiceDocumentIds,
+  prepareInvoiceAttachments,
+  readInvoiceAttachments,
+  replaceInvoiceAttachments,
+  verifiedInvoiceAttachments,
+  type AttachmentLink,
+} from '../invoice-attachments';
 import { fail, record, type InvoiceStage } from './errors';
 import {
   copyTemplateToDraft,
@@ -16,6 +24,7 @@ import {
   type PreparedDraft,
   type PreparedTemplate,
   type RequiredItem,
+  type DraftItem,
 } from './validation';
 
 function uuid(value: unknown, path: string, stage: InvoiceStage): string {
@@ -79,6 +88,7 @@ export class RequiredFieldsStore {
     tx: DbExecutor,
     id: string,
     kind: 'customer' | 'own',
+    lock = true,
   ): Promise<Record<string, unknown> | undefined> {
     const result = await tx.execute(sql`
       SELECT c.id,c.entity_type,c.display_name,c.email,c.phone,c.website,
@@ -91,7 +101,7 @@ export class RequiredFieldsStore {
       LEFT JOIN company_details co ON co.tenant_id=c.tenant_id AND co.contact_id=c.id
       LEFT JOIN person_details p ON p.tenant_id=c.tenant_id AND p.contact_id=c.id
       WHERE c.tenant_id=${tenantId()} AND c.id=${id} AND (${kind}<>'own' OR c.entity_type='company')
-      FOR SHARE OF c`);
+      ${lock ? sql`FOR SHARE OF c` : sql``}`);
     const row = result.rows[0] as Record<string, unknown> | undefined;
     if (!row) return undefined;
     const personName = [row.first_name, row.last_name]
@@ -126,33 +136,39 @@ export class RequiredFieldsStore {
     contact: unknown,
     selectedSeller?: unknown,
     stage: 'template' | 'draft' = 'draft',
+    lock = true,
   ): Promise<CurrentInvoiceContext> {
-    const id = uuid(contact, 'contact_id', stage);
-    const customer = await this.party(tx, id, 'customer');
-    if (!customer) fail(stage, 'contact_id', 'unavailable');
+    const id =
+      stage === 'draft' && contact == null
+        ? null
+        : uuid(contact, 'contact_id', stage);
+    const customer = id
+      ? await this.party(tx, id, 'customer', lock)
+      : undefined;
+    if (id && !customer) fail(stage, 'contact_id', 'unavailable');
     if (stage === 'template')
       return { customer_id: contact as string, customer };
     let seller: string;
-    if (selectedSeller === undefined) {
+    if (selectedSeller == null) {
       const own = await tx.execute(
         sql`SELECT c.id FROM contacts c JOIN contact_type_links l ON l.tenant_id=c.tenant_id AND l.contact_id=c.id AND l.type='own' WHERE c.tenant_id=${tenantId()} AND c.entity_type='company' ORDER BY c.id LIMIT 2`,
       );
-      if (own.rows.length !== 1) fail(stage, 'seller_contact_id', 'required');
+      if (own.rows.length !== 1)
+        return { customer_id: id ?? undefined, customer };
       seller = (own.rows[0] as { id: string }).id;
     } else seller = uuid(selectedSeller, 'seller_contact_id', stage);
-    const sellerSnapshot = await this.party(tx, seller, 'own');
+    const sellerSnapshot = await this.party(tx, seller, 'own', lock);
     if (!sellerSnapshot) fail(stage, 'seller_contact_id', 'unavailable');
     return {
       customer_id: contact as string,
       customer,
-      seller_id:
-        selectedSeller === undefined ? seller : (selectedSeller as string),
+      seller_id: selectedSeller == null ? seller : (selectedSeller as string),
       seller: sellerSnapshot,
     };
   }
   private async articles(
     tx: DbExecutor,
-    items: RequiredItem[],
+    items: (RequiredItem | DraftItem)[],
     stage: InvoiceStage,
   ) {
     for (const [index, item] of items.entries())
@@ -186,6 +202,24 @@ export class RequiredFieldsStore {
   ): Promise<Record<string, unknown>> {
     return this.templateShape(await this.loadTemplate(id, tx));
   }
+  // The request owns identity; its creation audit preserves UUID spelling.
+  async draftRequestKey(id: string, tx: DbExecutor): Promise<string | null> {
+    const result = await tx.execute(sql`
+      SELECT coalesce((
+        SELECT a.after->>'idempotency_key' FROM audit_events a
+        WHERE a.tenant_id=r.tenant_id AND a.entity='invoice' AND a.entity_id=r.invoice_id
+          AND a.action='invoice.required_fields.create'
+          AND lower(a.after->>'idempotency_key')=r.idempotency_key::text
+        ORDER BY a.occurred_at,a.id LIMIT 1
+      ),r.idempotency_key::text) AS idempotency_key
+      FROM invoice_required_field_requests r
+      WHERE r.tenant_id=${tenantId()} AND r.invoice_id=${id}
+      ORDER BY r.created_at,r.id LIMIT 1`);
+    return (
+      (result.rows[0] as { idempotency_key: string } | undefined)
+        ?.idempotency_key ?? null
+    );
+  }
   async getDraft(
     id: string,
     tx: DbExecutor = this.database.db,
@@ -196,6 +230,8 @@ export class RequiredFieldsStore {
     if (!result.rows.length)
       throw new NotFoundException({ error: 'not_found' });
     const row = { ...(result.rows[0] as Record<string, unknown>) };
+    row.idempotency_key =
+      (await this.draftRequestKey(id, tx)) ?? row.idempotency_key;
     const items = await tx.execute(
       sql`SELECT * FROM invoice_items WHERE tenant_id=${tenantId()} AND invoice_id=${id} ORDER BY position,id`,
     );
@@ -205,6 +241,9 @@ export class RequiredFieldsStore {
     }));
     for (const key of ['net_total', 'tax_total', 'gross_total'])
       if (row[key] !== null) row[key] = Number(row[key]);
+    const attachments = await readInvoiceAttachments(tx, id);
+    row.attachments = attachments;
+    row.document_ids = attachments.map((attachment) => attachment.document_id);
     delete row.template_request_hash;
     return row;
   }
@@ -305,12 +344,16 @@ export class RequiredFieldsStore {
       | undefined;
     if (found && (found.request_hash !== hash || found.operation !== operation))
       throw new ConflictException({ error: 'idempotency_conflict' });
-    return { key, hash, existing: found?.invoice_id };
+    return {
+      key: input.idempotency_key as string,
+      hash,
+      existing: found?.invoice_id,
+    };
   }
-  private async saveItems(tx: DbExecutor, id: string, items: RequiredItem[]) {
+  private async saveItems(tx: DbExecutor, id: string, items: DraftItem[]) {
     for (const [position, item] of items.entries())
       await tx.execute(
-        sql`INSERT INTO invoice_items(id,tenant_id,invoice_id,position,article_id,description,quantity,unit,net_price,tax_rate,tax_exemption_reason,service_period_start,service_period_end) VALUES(${randomUUID()},${tenantId()},${id},${position + 1},${item.article_id},${item.description},${item.quantity},${item.unit},${item.net_price},${item.tax_rate},${item.tax_exemption_reason ?? null},${item.service_period_start},${item.service_period_end})`,
+        sql`INSERT INTO invoice_items(id,tenant_id,invoice_id,position,article_id,description,name,discount,quantity,unit,net_price,tax_rate,tax_exemption_reason,service_period_start,service_period_end) VALUES(${randomUUID()},${tenantId()},${id},${position + 1},${item.article_id},${item.description},${item.name ?? null},${item.discount ? JSON.stringify(item.discount) : null},${item.quantity},${item.unit},${item.net_price},${item.tax_rate},${item.tax_exemption_reason ?? null},${item.service_period_start ?? null},${item.service_period_end ?? null})`,
       );
   }
   private async insertDraft(
@@ -319,18 +362,26 @@ export class RequiredFieldsStore {
     request: { key: string; hash: string },
     actor: string,
     source?: { id: string; month: string },
+    attachments: AttachmentLink[] = [],
   ): Promise<Record<string, unknown>> {
-    fields.seller_snapshot = { ...fields.seller_snapshot, tax_method: invoiceTaxMethod(fields.seller_snapshot) };
+    if (fields.seller_contact_id)
+      fields.seller_snapshot = {
+        ...fields.seller_snapshot,
+        tax_method: invoiceTaxMethod(fields.seller_snapshot),
+      };
     await this.articles(tx, fields.items, 'draft');
     const id = randomUUID();
     await tx.execute(
-      sql`INSERT INTO invoices(id,tenant_id,document_type,number,status,seller_snapshot,buyer_snapshot,contact_id,seller_contact_id,issue_date,due_date,delivery_date,notes,payment_terms,net_total,tax_total,gross_total,source_template_id,template_month,idempotency_key,template_request_hash) VALUES(${id},${tenantId()},'invoice',${'DRAFT-' + id},'draft',${JSON.stringify(fields.seller_snapshot)},${JSON.stringify(fields.buyer_snapshot)},${fields.contact_id},${fields.seller_contact_id},${fields.issue_date},${fields.due_date},${fields.delivery_date ?? null},${fields.notes},${JSON.stringify(fields.payment_terms)},${fields.net_total},${fields.tax_total},${fields.gross_total},${source?.id ?? null},${source?.month ?? null},${source ? request.key : null},${source ? request.hash : null})`,
+      sql`INSERT INTO invoices(id,tenant_id,document_type,number,status,seller_snapshot,buyer_snapshot,contact_id,seller_contact_id,issue_date,due_date,delivery_date,service_period_start,service_period_end,valid_until,notes,payment_terms,document_settings,recipient,net_total,tax_total,gross_total,source_template_id,template_month,idempotency_key,template_request_hash) VALUES(${id},${tenantId()},'invoice',${'DRAFT-' + id},'draft',${JSON.stringify(fields.seller_snapshot)},${JSON.stringify(fields.buyer_snapshot)},${fields.contact_id},${fields.seller_contact_id},${fields.issue_date},${fields.due_date},${fields.delivery_date ?? null},${fields.service_period_start ?? null},${fields.service_period_end ?? null},${fields.valid_until},${fields.notes},${fields.payment_terms ? JSON.stringify(fields.payment_terms) : null},${fields.document_settings ? JSON.stringify(fields.document_settings) : null},${fields.recipient ? JSON.stringify(fields.recipient) : null},${fields.net_total},${fields.tax_total},${fields.gross_total},${source?.id ?? null},${source?.month ?? null},${source ? request.key : null},${source ? request.hash : null})`,
     );
     await this.saveItems(tx, id, fields.items);
+    await replaceInvoiceAttachments(tx, id, attachments);
     await tx.execute(
       sql`INSERT INTO invoice_required_field_requests(id,tenant_id,idempotency_key,operation,request_hash,invoice_id) VALUES(${randomUUID()},${tenantId()},${request.key},${source ? 'template.copy' : 'draft.create'},${request.hash},${id})`,
     );
     const result = await this.getDraft(id, tx);
+    // UUID columns canonicalize case; retain the original key in the atomic audit.
+    result.idempotency_key = request.key;
     await writeAudit(tx, {
       actor,
       action: 'invoice.required_fields.create',
@@ -346,6 +397,10 @@ export class RequiredFieldsStore {
   ): Promise<Record<string, unknown>> {
     if (input.document_type !== undefined && input.document_type !== 'invoice')
       fail('draft', 'document_type', 'unsupported');
+    const ids = invoiceDocumentIds(input.document_ids);
+    // Preserve historical request hashes for omission; explicit [] is the same default.
+    input = { ...input };
+    if (!ids.length) delete input.document_ids;
     return this.database.transaction(async (tx) => {
       const request = await this.request(tx, input, 'draft.create');
       if (request.existing) return this.getDraft(request.existing, tx);
@@ -354,8 +409,57 @@ export class RequiredFieldsStore {
         input.contact_id,
         input.seller_contact_id,
       );
-      return this.insertDraft(tx, prepareDraft(input, context), request, actor);
+      const attachments = await prepareInvoiceAttachments(tx, ids);
+      return this.insertDraft(
+        tx,
+        prepareDraft(input, context),
+        request,
+        actor,
+        undefined,
+        attachments,
+      );
     });
+  }
+  /** Read-only preparation, without write locks, request identities or audit. */
+  async previewDraft(input: Record<string, unknown>): Promise<PreparedDraft> {
+    for (const key of ['idempotency_key', 'expected_version'])
+      if (input[key] !== undefined) fail('draft', key, 'forbidden');
+    if (input.document_type !== undefined && input.document_type !== 'invoice')
+      fail('draft', 'document_type', 'unsupported');
+    const previous =
+      input.invoice_id === undefined
+        ? undefined
+        : await this.getDraft(uuid(input.invoice_id, 'invoice_id', 'draft'));
+    if (
+      previous &&
+      (previous.status !== 'draft' || previous.document_type !== 'invoice')
+    )
+      throw new ConflictException({ error: 'invoice_locked' });
+    const context = await this.currentContext(
+      this.database.db,
+      input.contact_id === undefined ? previous?.contact_id : input.contact_id,
+      input.seller_contact_id === undefined
+        ? (previous?.seller_contact_id ?? undefined)
+        : input.seller_contact_id,
+      'draft',
+      false,
+    );
+    // Match PUT: ordinary draft edits refresh current party data and logo.
+    // mergeDraftUpdate retains the draft's accounting tax method in both paths.
+    const fields = previous
+      ? mergeDraftUpdate(previous, input, context)
+      : prepareDraft(input, context);
+    await this.articles(this.database.db, fields.items, 'draft');
+    await prepareInvoiceAttachments(
+      this.database.db,
+      invoiceDocumentIds(
+        input.document_ids === undefined
+          ? previous?.document_ids
+          : input.document_ids,
+      ),
+      false,
+    );
+    return fields;
   }
   async copyTemplate(
     id: string,
@@ -412,15 +516,29 @@ export class RequiredFieldsStore {
           : input.seller_contact_id;
       const context = await this.currentContext(tx, contact, seller);
       const fields = mergeDraftUpdate(before, input, context);
-      fields.seller_snapshot = { ...fields.seller_snapshot, tax_method: invoiceTaxMethod(fields.seller_snapshot) };
+      if (fields.seller_contact_id)
+        fields.seller_snapshot = {
+          ...fields.seller_snapshot,
+          tax_method: invoiceTaxMethod(fields.seller_snapshot),
+        };
       await this.articles(tx, fields.items, 'draft');
+      const attachments =
+        input.document_ids === undefined
+          ? undefined
+          : await prepareInvoiceAttachments(
+              tx,
+              invoiceDocumentIds(input.document_ids),
+            );
+      if (attachments === undefined) await verifiedInvoiceAttachments(tx, id);
       await tx.execute(
-        sql`UPDATE invoices SET contact_id=${fields.contact_id},seller_contact_id=${fields.seller_contact_id},seller_snapshot=${JSON.stringify(fields.seller_snapshot)},buyer_snapshot=${JSON.stringify(fields.buyer_snapshot)},notes=${fields.notes},issue_date=${fields.issue_date},due_date=${fields.due_date},delivery_date=${fields.delivery_date ?? null},payment_terms=${JSON.stringify(fields.payment_terms)},net_total=${fields.net_total},tax_total=${fields.tax_total},gross_total=${fields.gross_total},draft_version=draft_version+1,updated_at=now() WHERE tenant_id=${tenantId()} AND id=${id}`,
+        sql`UPDATE invoices SET contact_id=${fields.contact_id},seller_contact_id=${fields.seller_contact_id},seller_snapshot=${JSON.stringify(fields.seller_snapshot)},buyer_snapshot=${JSON.stringify(fields.buyer_snapshot)},notes=${fields.notes},issue_date=${fields.issue_date},due_date=${fields.due_date},delivery_date=${fields.delivery_date ?? null},service_period_start=${fields.service_period_start ?? null},service_period_end=${fields.service_period_end ?? null},valid_until=${fields.valid_until},payment_terms=${fields.payment_terms ? JSON.stringify(fields.payment_terms) : null},document_settings=${fields.document_settings ? JSON.stringify(fields.document_settings) : null},recipient=${fields.recipient ? JSON.stringify(fields.recipient) : null},net_total=${fields.net_total},tax_total=${fields.tax_total},gross_total=${fields.gross_total},draft_version=draft_version+1,updated_at=now() WHERE tenant_id=${tenantId()} AND id=${id}`,
       );
       await tx.execute(
         sql`DELETE FROM invoice_items WHERE tenant_id=${tenantId()} AND invoice_id=${id}`,
       );
       await this.saveItems(tx, id, fields.items);
+      if (attachments !== undefined)
+        await replaceInvoiceAttachments(tx, id, attachments);
       const after = await this.getDraft(id, tx);
       await writeAudit(tx, {
         actor,

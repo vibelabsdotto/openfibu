@@ -231,14 +231,13 @@ export class FilingsService {
     id: string,
   ): Promise<{ hash: string; bytes: number }> {
     const found = await tx.execute(
-      sql`select path,bytes,content_sha256,quarantined from documents where tenant_id=${tenantId()} and id=${id} for share`,
+      sql`select path,bytes,content_sha256 from documents where tenant_id=${tenantId()} and id=${id} for share`,
     );
     const doc = found.rows[0] as
       | {
           path: string | null;
           bytes: string | number;
           content_sha256: string | null;
-          quarantined: boolean;
         }
       | undefined;
     if (!doc) throw new NotFoundException({ error: 'not_found' });
@@ -246,7 +245,6 @@ export class FilingsService {
       new ConflictException({ error: 'filing_evidence_invalid' });
     if (
       !doc.path ||
-      doc.quarantined ||
       !doc.content_sha256 ||
       !/^[a-f0-9]{64}$/.test(doc.content_sha256)
     )

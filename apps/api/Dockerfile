@@ -15,6 +15,7 @@ COPY apps/api/nest-cli.json apps/api/tsconfig.json apps/api/tsconfig.build.json 
 COPY apps/api/src apps/api/src
 COPY apps/api/scripts apps/api/scripts
 COPY apps/api/drizzle apps/api/drizzle
+COPY apps/api/vendor/lib-fints apps/api/vendor/lib-fints
 RUN npm run build --workspace apps/api
 
 FROM deps AS prod-deps
@@ -56,12 +57,17 @@ COPY --from=prod-deps --chown=node:node /app/apps/api/node_modules ./apps/api/no
 COPY --from=prod-deps --chown=node:node /app/apps/api/package.json ./apps/api/package.json
 COPY --from=build --chown=node:node /app/apps/api/dist ./apps/api/dist
 COPY --from=build --chown=node:node /app/apps/api/drizzle ./apps/api/drizzle
+COPY --from=build --chown=node:node /app/apps/api/vendor/lib-fints ./apps/api/vendor/lib-fints
+COPY --from=build --chown=node:node /app/apps/api/scripts/fints/verify-build.mjs ./apps/api/scripts/fints/verify-build.mjs
 # Seed JSONs ride into dist/seed (nest asset-copy is unreliable) — the
 # DatabaseService resolves src/seed via cwd first, dist/seed as fallback.
 COPY --from=build --chown=node:node /app/apps/api/src/seed ./apps/api/dist/seed
 # Uploads live on persistent storage (CONTRACT §7: /data).
 RUN mkdir -p /data/uploads && chown -R node:node /data
 USER node
+# Exercise the production CJS/ESM boundary and offline dialog with production
+# dependencies only. The build must not contact a bank or require credentials.
+RUN --network=none node apps/api/scripts/fints/verify-build.mjs apps/api/dist/src/banking/fints/index.js
 VOLUME ["/data"]
 EXPOSE 3100
 HEALTHCHECK --interval=30s --timeout=3s --start-period=30s --retries=3 \

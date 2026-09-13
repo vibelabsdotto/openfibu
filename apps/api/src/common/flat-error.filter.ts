@@ -44,6 +44,13 @@ export class FlatErrorFilter implements ExceptionFilter {
       response.status(status).json({ error: 'rate_limited' });
       return;
     }
+    const conflict = !(exception instanceof HttpException)
+      ? monthlyGuardConflict(exception)
+      : undefined;
+    if (conflict) {
+      response.status(409).json({ error: conflict });
+      return;
+    }
     if (status >= 500) {
       // P2-06: 5xx-Log enthält nur METHOD + Pfad (KEINE Query — PII), und
       // der Stacktrace wird auf Secret-/PII-Muster redigiert. Stack bleibt
@@ -109,8 +116,28 @@ export class FlatErrorFilter implements ExceptionFilter {
   }
 }
 
-/** Backwards-compatible alias (vibe-crm name). */
-export const JsonExceptionFilter = FlatErrorFilter;
+/** Drizzle wraps trigger errors in `cause`. Translate only exact, public
+ * domain codes; unknown constraints and SQL messages must remain opaque. */
+function monthlyGuardConflict(error: unknown): string | undefined {
+  const seen = new Set<object>();
+  while (typeof error === 'object' && error !== null && !seen.has(error)) {
+    seen.add(error);
+    const pg = error as { code?: unknown; message?: unknown; cause?: unknown };
+    if (
+      pg.code === '23514' &&
+      typeof pg.message === 'string' &&
+      [
+        'monthly_bank_already_allocated',
+        'monthly_booking_immutable',
+        'monthly_bank_evidence_immutable',
+        'monthly_evidence_immutable',
+      ].includes(pg.message)
+    )
+      return pg.message;
+    error = pg.cause;
+  }
+  return undefined;
+}
 
 function routeTemplate(request: Request): string {
   const route: unknown = request.route;

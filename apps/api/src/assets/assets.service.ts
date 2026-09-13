@@ -4,9 +4,10 @@ import {
   Injectable,
   NotFoundException,
   ForbiddenException,
+  HttpException,
 } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { Asset } from '../db/assets_time';
 import { toEur, toMinor } from '../money';
 import {
@@ -19,6 +20,18 @@ import { DatabaseService } from '../database/database.service';
 import { currentTenant, tenantId } from '../common/tenant';
 import { writeAudit, type DbExecutor } from '../common/audit';
 import { assertPeriodOpen } from '../common/periods';
+import { BilanzService } from '../bilanz/bilanz.service';
+import { validatedFrozenPlan } from './frozen-plan';
+import {
+  accountMappingMatches,
+  accountRef,
+  acquisitionDocuments,
+  acquisitionMatches,
+  assetAccounts,
+  documentRef,
+  type AccountRef,
+  type DocumentRef,
+} from './asset-relations';
 import {
   disposalEvidence,
   readDisposal,
@@ -52,6 +65,7 @@ export interface CreateAssetInput {
   movable_asset?: unknown;
   independently_usable?: unknown;
   notes?: unknown;
+  expected_fingerprint?: unknown;
 }
 export type UpdateAssetInput = Partial<CreateAssetInput>;
 export interface RunDepreciationResult {
@@ -90,6 +104,35 @@ export interface ScheduleDto {
   book_value_end_eur: string;
   booking_id?: string | null;
   posted?: boolean;
+}
+export interface AssetReferences {
+  documents: DocumentRef[];
+  fixed_asset_account: AccountRef | null;
+  depreciation_account: AccountRef | null;
+}
+export interface AssetRegisterRow extends AssetDto, AssetReferences {
+  category_name: string | null;
+  asset_status: 'active' | 'depreciated' | 'disposed';
+  planned_depreciation: number | null;
+  posted_depreciation: number;
+  book_value: number | null;
+  book_value_start: number | null;
+  reconciliation_status: 'reconciled' | 'review_required';
+  pending_depreciation_years: number[];
+  disposed_at: string | null;
+}
+export interface Acquisition {
+  id: string;
+  booking_date: string;
+  amount: number;
+  amount_eur: string;
+  currency: string;
+  document_number: string;
+  notes: string;
+  fixed_asset_account: AccountRef;
+  depreciation_account: AccountRef;
+  allowed_methods: ('linear' | 'declining' | 'gwg')[];
+  documents: DocumentRef[];
 }
 export function mapAsset(row: AssetRow): AssetDto {
   return {
@@ -160,6 +203,32 @@ function lifeOf(value: unknown): number | null {
   if (!Number.isSafeInteger(life * 12) || life <= 0 || life > 100) bad();
   return life;
 }
+function pageValue(value: unknown, fallback: number, max: number): number {
+  if (value === undefined) return fallback;
+  if (typeof value !== 'string' || !/^[1-9]\d*$/.test(value)) bad();
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed) || parsed > max) bad();
+  return parsed;
+}
+function paging(query: Record<string, unknown>) {
+  const page = pageValue(query.page, 1, Number.MAX_SAFE_INTEGER);
+  const limit = pageValue(query.limit, 25, 100);
+  if (!Number.isSafeInteger((page - 1) * limit)) bad();
+  return { page, limit, offset: (page - 1) * limit };
+}
+function searchText(value: unknown): string {
+  const search = text(value).trim().toLocaleLowerCase('de-DE');
+  if (search.length > 500) bad();
+  return search;
+}
+function searchedAmount(search: string): number | null {
+  if (!search) return null;
+  try {
+    return toMinor(search);
+  } catch {
+    return null;
+  }
+}
 
 // Explicit SQL aliases also expose nullable legacy migration fields. No
 // TypeScript-only intersection can make Drizzle persist an undeclared column.
@@ -184,7 +253,10 @@ interface PostedRow {
 
 @Injectable()
 export class AssetsService {
-  constructor(private readonly database: DatabaseService) {}
+  constructor(
+    private readonly database: DatabaseService,
+    private readonly bilanz: BilanzService,
+  ) {}
   private get db(): DatabaseService['db'] {
     return this.database.db;
   }
@@ -211,32 +283,8 @@ export class AssetsService {
     return result.rows as PostedRow[];
   }
   private frozenPlan(row: AssetRow): ScheduleRow[] {
-    const plan = row.planSnapshot;
-    if (!Array.isArray(plan) || !plan.length || row.disposalYear != null)
-      conflict('asset_plan_review_required');
-    let value = Number(row.basisAmount);
-    if (
-      !Number.isSafeInteger(value) ||
-      value <= 0 ||
-      value !== Number(row.cost)
-    )
-      conflict('asset_plan_review_required');
-    let year = Number(row.basisYear);
-    for (const item of plan) {
-      if (
-        !Number.isInteger(item.year) ||
-        item.year !== year ||
-        !Number.isSafeInteger(item.amount) ||
-        item.amount < 0 ||
-        item.bookValueStart !== value ||
-        item.bookValueEnd !== value - item.amount ||
-        item.bookValueEnd < 0
-      )
-        conflict('asset_plan_review_required');
-      value = item.bookValueEnd;
-      year++;
-    }
-    if (value !== 0) conflict('asset_plan_review_required');
+    const plan = validatedFrozenPlan(row);
+    if (!plan) conflict('asset_plan_review_required');
     return plan;
   }
   private reconcile(
@@ -328,33 +376,281 @@ export class AssetsService {
     return { assets: (result.rows as unknown as AssetRow[]).map(mapAsset) };
   }
 
+  async register(query: Record<string, unknown>) {
+    const { page, limit, offset } = paging(query);
+    const search = searchText(query.search);
+    if (typeof query.year !== 'string' || !/^[1-9]\d{3}$/.test(query.year))
+      bad('bad_year');
+    const year = Number(query.year);
+    const status =
+      query.status === undefined || query.status === ''
+        ? null
+        : text(query.status);
+    if (status && !['active', 'depreciated', 'disposed'].includes(status))
+      bad();
+    return this.database.transaction(async (tx) => {
+      await tx.execute(
+        sql`set transaction isolation level repeatable read, read only`,
+      );
+      const report = await this.bilanz.assetRegister(year, tx);
+      const raw = await tx.execute(sql`select ${projection} from assets a
+        where a.tenant_id=${tenantId()} and a.acquired_at<=${`${year}-12-31`}
+        order by a.acquired_at desc,a.id`);
+      const rows = raw.rows as AssetRow[];
+      const references = await this.references(rows, tx);
+      const annual = new Map(report.assets.map((row) => [String(row.id), row]));
+      const items: AssetRegisterRow[] = [];
+      for (const row of rows) {
+        const values = annual.get(row.id);
+        if (!values) throw new Error('asset_register_row_missing');
+        const item: AssetRegisterRow = {
+          ...mapAsset(row),
+          ...references.get(row.id)!,
+          category_name:
+            typeof values.category_name === 'string'
+              ? values.category_name
+              : null,
+          asset_status: values.asset_status,
+          planned_depreciation: values.planned_depreciation,
+          posted_depreciation: values.posted_depreciation,
+          book_value: values.verified_book_value,
+          book_value_start: values.verified_book_value_start,
+          reconciliation_status: values.reconciliation_status,
+          pending_depreciation_years: values.pending_depreciation_years,
+          disposed_at: values.disposed_at,
+        };
+        if (status && item.asset_status !== status) continue;
+        if (
+          search &&
+          ![
+            item.name,
+            item.inventory_number,
+            item.notes,
+            item.category_name,
+            item.acquired_at,
+            ...item.documents.flatMap((d) => [d.number, d.filename]),
+          ]
+            .join(' ')
+            .toLocaleLowerCase('de-DE')
+            .includes(search)
+        )
+          continue;
+        items.push(item);
+      }
+      const yearRows =
+        await tx.execute(sql`select extract(year from min(acquired_at))::int as first,
+        greatest(extract(year from max(acquired_at))::int,extract(year from current_date)::int,${year}::int) as last
+        from assets where tenant_id=${tenantId()}`);
+      const available = yearRows.rows[0] as {
+        first: number | null;
+        last: number;
+      };
+      const years: number[] = [];
+      for (
+        let y = available.last;
+        y >= Math.min(available.first ?? year, year);
+        y--
+      )
+        years.push(y);
+      const issues = [
+        ...new Map(
+          report.reconciliation.blocking_issues.map((issue) => [
+            issue.code,
+            { code: issue.code, message: issue.action },
+          ]),
+        ).values(),
+      ];
+      return {
+        items: items.slice(offset, offset + limit),
+        total: items.length,
+        page,
+        page_size: limit,
+        year,
+        years,
+        issues,
+      };
+    });
+  }
+
+  private async references(
+    rows: AssetRow[],
+    exec: DbExecutor,
+  ): Promise<Map<string, AssetReferences>> {
+    const documents = await acquisitionDocuments(exec, [
+      ...new Set(rows.flatMap((row) => (row.bookingId ? [row.bookingId] : []))),
+    ]);
+    const accounts = await assetAccounts(exec, [
+      ...new Set(
+        rows.flatMap((row) =>
+          [row.fixedAssetCoaId, row.depreciationCoaId].filter(
+            (id): id is string => !!id,
+          ),
+        ),
+      ),
+    ]);
+    return new Map(
+      rows.map((row) => [
+        row.id,
+        {
+          documents: (documents.get(row.bookingId ?? '') ?? []).map(
+            documentRef,
+          ),
+          fixed_asset_account: accountRef(
+            accounts.get(row.fixedAssetCoaId ?? ''),
+          ),
+          depreciation_account: accountRef(
+            accounts.get(row.depreciationCoaId ?? ''),
+          ),
+        },
+      ]),
+    );
+  }
+
+  async acquisitions(query: Record<string, unknown>) {
+    const { page, limit, offset } = paging(query);
+    const search = searchText(query.search);
+    const searchAmount = searchedAmount(search);
+    const documentId =
+      query.document_id === undefined ? null : uuid(query.document_id);
+    return this.database.transaction(async (tx) => {
+      await tx.execute(
+        sql`set transaction isolation level repeatable read, read only`,
+      );
+      const found =
+        await tx.execute(sql`select b.*,b.booking_date::text as booking_date from bookings b
+        where b.tenant_id=${tenantId()} and b.type='entry' and b.status='posted' and b.amount>0
+          and not exists(select 1 from assets a where a.tenant_id=b.tenant_id and a.booking_id=b.id)
+          and not exists(select 1 from accounting_periods p where p.tenant_id=b.tenant_id
+            and p.period=to_char(b.booking_date,'YYYY-MM') and p.locked)
+        order by b.booking_date desc,b.id`);
+      const rows = found.rows as Array<
+        Record<string, unknown> & {
+          id: string;
+          booking_date: string;
+          coa_id: string;
+        }
+      >;
+      const accounts = await assetAccounts(tx);
+      const candidates = rows.filter((row) => {
+        const fixed = accounts.get(row.coa_id);
+        return (
+          !!fixed &&
+          acquisitionMatches(
+            row,
+            fixed.id,
+            Number(row.amount),
+            row.booking_date,
+          ) &&
+          ['linear', 'gwg'].some((method) =>
+            [...accounts.values()].some((expense) =>
+              accountMappingMatches(fixed, expense, method),
+            ),
+          )
+        );
+      });
+      const documents = await acquisitionDocuments(
+        tx,
+        candidates.map((row) => row.id),
+      );
+      const items: Acquisition[] = [];
+      for (const row of candidates) {
+        const cost = Number(row.amount);
+        const fixed = accounts.get(row.coa_id);
+        if (
+          !fixed ||
+          !acquisitionMatches(row, fixed.id, cost, row.booking_date)
+        )
+          continue;
+        const refs = documents.get(row.id) ?? [];
+        if (
+          !refs.some((d) => d.has_original) ||
+          (documentId && !refs.some((d) => d.id === documentId))
+        )
+          continue;
+        const methods: Acquisition['allowed_methods'] = [];
+        let depreciation: AccountRef | null = null;
+        for (const method of ['linear', 'declining', 'gwg'] as const) {
+          const expense = [...accounts.values()].find((account) =>
+            accountMappingMatches(fixed, account, method),
+          );
+          if (
+            !expense ||
+            !computeSchedule({
+              costMinor: cost,
+              acquiredAt: row.booking_date,
+              usefulLifeYears: 1,
+              method,
+            }).length
+          )
+            continue;
+          methods.push(method);
+          depreciation = accountRef(expense);
+        }
+        if (!methods.length || !depreciation) continue;
+        const item: Acquisition = {
+          id: row.id,
+          booking_date: row.booking_date,
+          amount: cost,
+          amount_eur: toEur(cost),
+          currency: String(row.currency),
+          document_number: String(row.document_number),
+          notes: String(row.notes),
+          fixed_asset_account: accountRef(fixed)!,
+          depreciation_account: depreciation,
+          allowed_methods: methods,
+          documents: refs.map(documentRef),
+        };
+        if (
+          search &&
+          cost !== searchAmount &&
+          ![
+            item.document_number,
+            item.notes,
+            item.booking_date,
+            item.booking_date.split('-').reverse().join('.'),
+            item.amount_eur,
+            item.amount_eur.replace('.', ','),
+            String(item.amount),
+            ...item.documents.flatMap((d) => [d.number, d.filename]),
+          ]
+            .join(' ')
+            .toLocaleLowerCase('de-DE')
+            .includes(search)
+        )
+          continue;
+        items.push(item);
+      }
+      return {
+        items: items.slice(offset, offset + limit),
+        total: items.length,
+        page,
+        page_size: limit,
+      };
+    });
+  }
+
   private async checkAccounts(
     exec: DbExecutor,
     fixed: string | null,
     expense: string | null,
     method: string,
-  ): Promise<void> {
+    lock = true,
+  ) {
     if (!fixed || !expense || fixed === expense) bad('asset_accounts_invalid');
     const result = await exec.execute(
-      sql`select id,framework,number from chart_of_accounts where tenant_id=${tenantId()} and id in (${fixed},${expense}) for share`,
+      sql`select id,framework,number,name from chart_of_accounts where tenant_id=${tenantId()} and id in (${fixed},${expense}) order by id ${lock ? sql`for share` : sql``}`,
     );
     const rows = result.rows as Array<{
       id: string;
       framework: string;
       number: string;
+      name: string;
     }>;
     const asset = rows.find((row) => row.id === fixed);
     const depreciation = rows.find((row) => row.id === expense);
-    // Only these reviewed SKR04 seed mappings are supported. Vehicles,
-    // buildings, financial assets and pooled assets need separate workflows.
-    const allowedFixed = method === 'gwg' ? ['670'] : ['470', '500'];
-    if (
-      asset?.framework !== '04' ||
-      depreciation?.framework !== '04' ||
-      !allowedFixed.includes(asset.number) ||
-      depreciation.number !== (method === 'gwg' ? '6260' : AFA_EXPENSE_ACCOUNT)
-    )
+    if (!accountMappingMatches(asset, depreciation, method))
       bad('asset_accounts_invalid');
+    return { fixed: asset!, expense: depreciation! };
   }
   private async checkAcquisition(
     exec: DbExecutor,
@@ -362,30 +658,21 @@ export class AssetsService {
     fixed: string,
     cost: number,
     acquiredAt: string,
-  ): Promise<void> {
+    lock = true,
+  ): Promise<Record<string, unknown>> {
     const result = await exec.execute(
-      sql`select type,booking_date::text,coa_id,counter_coa_id,amount,tax_amount,currency,status,posting_kind,reversal_of from bookings where id=${bookingId} and tenant_id=${tenantId()} for update`,
+      sql`select b.*,b.booking_date::text as booking_date from bookings b where b.id=${bookingId} and b.tenant_id=${tenantId()} ${lock ? sql`for update` : sql``}`,
     );
     const entry = result.rows[0] as Record<string, unknown> | undefined;
-    // This slice accepts a separately posted net acquisition leg only. It
-    // does not guess VAT, opening balances, allocations, or import direction.
-    if (
-      !entry ||
-      entry.type !== 'entry' ||
-      entry.status !== 'posted' ||
-      entry.currency !== 'EUR' ||
-      entry.coa_id !== fixed ||
-      !entry.counter_coa_id ||
-      entry.counter_coa_id === fixed ||
-      Number(entry.amount) !== cost ||
-      Number(entry.tax_amount) !== 0 ||
-      entry.booking_date !== acquiredAt ||
-      entry.reversal_of ||
-      entry.posting_kind === 'import'
-    )
+    if (!acquisitionMatches(entry, fixed, cost, acquiredAt))
       bad('asset_acquisition_mismatch');
+    return entry!;
   }
-  async create(data: CreateAssetInput): Promise<AssetDto> {
+  private async prepareCreate(
+    exec: DbExecutor,
+    data: CreateAssetInput,
+    lock: boolean,
+  ) {
     const name = text(data.name).trim();
     const method = text(data.method);
     const acquiredAt = text(data.acquired_at);
@@ -413,48 +700,180 @@ export class AssetsService {
     )
       bad();
     const notes = text(data.notes);
+    const expected = data.expected_fingerprint;
+    if (
+      expected !== undefined &&
+      (typeof expected !== 'string' || !/^[a-f0-9]{64}$/.test(expected))
+    )
+      bad();
+    const tid = tenantId();
+    await assertPeriodOpen(exec, acquiredAt);
+    if (lock) {
+      // Inventory and duplicate checks remain serialized by the writer.
+      await exec.execute(
+        sql`select pg_advisory_xact_lock(hashtextextended(${`asset-inventory:${tid}:${acquired.year}`},0))`,
+      );
+    }
+    if (category) {
+      const cat = (
+        await exec.execute(
+          sql`select useful_life_years from asset_categories where id=${category} ${lock ? sql`for share` : sql``}`,
+        )
+      ).rows[0] as { useful_life_years: string | null } | undefined;
+      if (!cat) bad('asset_category_invalid');
+      if (life === null) life = lifeOf(cat.useful_life_years);
+    }
+    const parentRow = parent ? await this.findById(parent, exec, lock) : null;
+    if (parentRow && (await readDisposal(exec, parentRow.id)))
+      conflict('asset_already_disposed');
+    const accounts = await this.checkAccounts(
+      exec,
+      fixed,
+      expense,
+      method,
+      lock,
+    );
+    const acquisition = await this.checkAcquisition(
+      exec,
+      bookingId,
+      fixed!,
+      cost,
+      acquiredAt,
+      lock,
+    );
+    const duplicate = await exec.execute(
+      sql`select id from assets where booking_id=${bookingId} and tenant_id=${tid}`,
+    );
+    if (duplicate.rows.length) conflict('asset_acquisition_already_linked');
+    const documents =
+      (await acquisitionDocuments(exec, [bookingId])).get(bookingId) ?? [];
+    if (!documents.some((document) => document.has_original))
+      bad('asset_acquisition_evidence_required');
+    const rate =
+      method === 'declining'
+        ? normalizeDecliningRate(
+            data.declining_rate_pct == null
+              ? null
+              : Number(data.declining_rate_pct),
+            life,
+          )
+        : null;
+    const plan = computeSchedule({
+      costMinor: cost,
+      acquiredAt,
+      usefulLifeYears: life,
+      method,
+      decliningRatePct: rate,
+    });
+    if ((method === 'declining' && rate === null) || !plan.length)
+      bad('asset_depreciation_unsupported');
+    const normalized = {
+      name,
+      method,
+      acquiredAt,
+      cost,
+      category,
+      parent,
+      bookingId,
+      fixed,
+      expense,
+      life,
+      notes,
+      rate,
+      independentlyUsable: data.independently_usable === true,
+    };
+    const fingerprint = createHash('sha256')
+      .update(
+        JSON.stringify({
+          version: 'asset-preview-v1',
+          tenant: tid,
+          input: normalized,
+          accounts,
+          acquisition,
+          documents,
+          parent: parentRow,
+          period: { date: acquiredAt, locked: false },
+          plan,
+        }),
+      )
+      .digest('hex');
+    return { ...normalized, acquired, plan, fingerprint };
+  }
+
+  async preview(
+    data: CreateAssetInput,
+  ): Promise<{ schedule: ScheduleDto[]; fingerprint: string }> {
+    return this.database.transaction(async (tx) => {
+      await tx.execute(
+        sql`set transaction isolation level repeatable read, read only`,
+      );
+      const prepared = await this.prepareCreate(tx, data, false);
+      return {
+        schedule: prepared.plan.map((row) => ({
+          ...mapScheduleRow(row),
+          posted: false,
+          booking_id: null,
+        })),
+        fingerprint: prepared.fingerprint,
+      };
+    });
+  }
+
+  async create(data: CreateAssetInput): Promise<AssetDto> {
     return this.database.transaction(async (tx) => {
       const tid = tenantId();
       await tx.execute(sql`select journal_lock_tenant(${tid}::uuid)`);
-      await assertPeriodOpen(tx, acquiredAt);
-      // Same tenant/year lock covers allocation and duplicate linking checks.
-      await tx.execute(
-        sql`select pg_advisory_xact_lock(hashtextextended(${`asset-inventory:${tid}:${acquired.year}`},0))`,
-      );
-      if (category) {
-        const cat = (
-          await tx.execute(
-            sql`select useful_life_years from asset_categories where id=${category} for share`,
-          )
-        ).rows[0] as { useful_life_years: string | null } | undefined;
-        if (!cat) bad('asset_category_invalid');
-        if (life === null) life = lifeOf(cat.useful_life_years);
-      }
-      if (parent) await this.findById(parent, tx, true);
-      await this.checkAccounts(tx, fixed, expense, method);
-      await this.checkAcquisition(tx, bookingId, fixed!, cost, acquiredAt);
-      const duplicate = await tx.execute(
-        sql`select id from assets where booking_id=${bookingId} and tenant_id=${tid}`,
-      );
-      if (duplicate.rows.length) conflict('asset_acquisition_already_linked');
-      const rate =
-        method === 'declining'
-          ? normalizeDecliningRate(
-              data.declining_rate_pct == null
-                ? null
-                : Number(data.declining_rate_pct),
-              life,
+      const prepared = await this.prepareCreate(tx, data, true).catch(
+        (error: unknown) => {
+          if (
+            data.expected_fingerprint !== undefined &&
+            error instanceof HttpException
+          ) {
+            const response = error.getResponse();
+            const code =
+              typeof response === 'object' &&
+              response !== null &&
+              'error' in response
+                ? String(response.error)
+                : '';
+            if (
+              [
+                'period_locked',
+                'asset_category_invalid',
+                'asset_accounts_invalid',
+                'asset_acquisition_mismatch',
+                'asset_acquisition_evidence_required',
+                'asset_depreciation_unsupported',
+                'asset_already_disposed',
+                'not_found',
+              ].includes(code)
             )
-          : null;
-      const plan = computeSchedule({
-        costMinor: cost,
-        acquiredAt,
-        usefulLifeYears: life,
+              conflict('asset_preview_changed');
+          }
+          throw error;
+        },
+      );
+      if (
+        data.expected_fingerprint !== undefined &&
+        data.expected_fingerprint !== prepared.fingerprint
+      )
+        conflict('asset_preview_changed');
+      const {
+        name,
         method,
-        decliningRatePct: rate,
-      });
-      if ((method === 'declining' && rate === null) || !plan.length)
-        bad('asset_depreciation_unsupported');
+        acquiredAt,
+        cost,
+        category,
+        parent,
+        bookingId,
+        fixed,
+        expense,
+        life,
+        notes,
+        rate,
+        acquired,
+        plan,
+      } = prepared;
       const yy = acquiredAt.slice(2, 4);
       const prefix = `INV-${yy}-`;
       const res = await tx.execute(
@@ -486,11 +905,12 @@ export class AssetsService {
     });
   }
   async get(id: string): Promise<
-    AssetDto & {
-      schedule: ScheduleDto[];
-      children: { id: string; inventory_number: string; name: string }[];
-      disposal: DisposalDto | null;
-    }
+    AssetDto &
+      AssetReferences & {
+        schedule: ScheduleDto[];
+        children: { id: string; inventory_number: string; name: string }[];
+        disposal: DisposalDto | null;
+      }
   > {
     const row = await this.findById(id);
     const children = await this.db.execute(
@@ -498,6 +918,7 @@ export class AssetsService {
     );
     return {
       ...mapAsset(row),
+      ...(await this.references([row], this.db)).get(row.id)!,
       schedule: await this.buildSchedule(row),
       disposal: await readDisposal(this.db, id),
       children: children.rows as {

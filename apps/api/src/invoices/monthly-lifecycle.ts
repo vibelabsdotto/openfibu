@@ -111,7 +111,7 @@ export async function loadServiceEvidence(
   )
     throw new BadRequestException({ error: 'evidence_invalid' });
   const rows = await tx.execute(
-    sql`select path,bytes,content_sha256 from documents where tenant_id=${tenantId()} and id=${input.document_id} and not quarantined and path<>'' and extracted_json->'scan'->>'status'='clean' for share`,
+    sql`select path,bytes,content_sha256 from documents where tenant_id=${tenantId()} and id=${input.document_id} and kind<>'invoice_attachment' and path<>'' for share`,
   );
   const row = rows.rows[0] as
     | { path: string; bytes: string | number; content_sha256: string }
@@ -137,14 +137,22 @@ export async function loadServiceEvidence(
 }
 /** No synthetic delivery date: structured item periods are the monthly business-case gate. */
 export function assertMonthlyPdfScope(
-  source: PdfInvoiceSource & { id: string; pending_tax?: unknown },
+  source: PdfInvoiceSource & {
+    id: string;
+    pending_tax?: { service_scope?: unknown } | null;
+  },
   items: ServiceItemInput[],
   request?: MonthlyServicesDto,
   deadline = true,
+  pendingTaxApproved = false,
 ): void {
-  if (source.pending_tax)
+  if (
+    source.pending_tax &&
+    (!pendingTaxApproved ||
+      source.pending_tax.service_scope !== 'monthly_services')
+  )
     throw new BadRequestException({
-      error: 'monthly_pending_tax_combination_unsupported',
+      error: 'pending_tax_service_scope_mismatch',
     });
   const today = berlinDate();
   if (
@@ -170,7 +178,14 @@ export function assertMonthlyPdfScope(
     throw new BadRequestException({ error: 'unsupported_pdf_business_case' });
   const numbers = sellerNumbers(source.seller_snapshot);
   if (Number(source.gross_total) > SMALL_INVOICE_GROSS) {
-    if (!numbers.tax_number && !numbers.vat_id)
+    if (
+      !numbers.tax_number &&
+      !numbers.vat_id &&
+      !(
+        pendingTaxApproved &&
+        source.pending_tax?.service_scope === 'monthly_services'
+      )
+    )
       throw new BadRequestException({ error: 'missing_seller_tax_id' });
     if (
       source.issue_date < '2025-01-01' ||
@@ -204,24 +219,67 @@ export function assertMonthlyPdfScope(
 export function assertMonthlyOriginal(
   source: PdfInvoiceSource & { id: string },
   items: ServiceItemInput[],
+  pendingTaxApproved = false,
 ): void {
   verifiedInvoicePdf(source);
-  assertMonthlyPdfScope(source, items, undefined, false);
+  assertMonthlyPdfScope(source, items, undefined, false, pendingTaxApproved);
   if (source.finalized_xml !== null || source.xml_sha256 !== null)
     throw new ConflictException({ error: 'invoice_original_corrupt' });
+}
+/** Persisted registration, not a JSON flag, authorizes historical monthly mutations. */
+export async function assertRegisteredMonthlyOriginal(
+  tx: DbExecutor,
+  source: PdfInvoiceSource & {
+    id: string;
+    pending_tax?: { service_scope?: unknown } | null;
+  },
+  items?: ServiceItemInput[],
+  checkDeadline = false,
+): Promise<void> {
+  if (!items) {
+    const rows = await tx.execute(
+      sql`select * from invoice_items where tenant_id=${tenantId()} and invoice_id=${source.id} order by position,id`,
+    );
+    items = serviceItems(rows.rows as Parameters<typeof serviceItems>[0]);
+  }
+  const expected = createContract({
+    invoice_id: source.id,
+    issue_date: source.issue_date!,
+    currency: 'EUR',
+    tax_method: source.seller_snapshot.tax_method as string,
+    domestic_monthly_service_confirmed: true,
+    separately_agreed_periods_confirmed: true,
+    items,
+  });
+  const registration =
+    await tx.execute(sql`select id from invoice_service_contracts
+    where tenant_id=${tenantId()} and invoice_id=${source.id} and initial_state=${JSON.stringify(expected)}::jsonb`);
+  if (registration.rows.length !== 1)
+    throw new ConflictException({
+      error: 'monthly_original_registration_mismatch',
+    });
+  assertMonthlyOriginal(source, items, true);
+  if (checkDeadline)
+    assertMonthlyPdfScope(source, items, undefined, true, true);
 }
 export function serviceItems(
   items: Array<{
     id: string;
     position: number;
     description: string;
-    quantity: string | number;
-    net_price: string | number;
+    quantity: string | number | null;
+    net_price: string | number | null;
     tax_rate: string | number | null;
     service_period_start?: string | null;
     service_period_end?: string | null;
   }>,
 ): ServiceItemInput[] {
+  if (
+    items.some(
+      (i) => i.quantity === null || i.net_price === null || i.tax_rate === null,
+    )
+  )
+    throw new BadRequestException({ error: 'incomplete_monthly_items' });
   return items.map((i) => ({
     id: i.id,
     position: i.position,
@@ -237,14 +295,16 @@ export function invoicePeriodView(
   invoice: InvoiceShape,
   completed?: Set<string>,
 ): InvoiceShape {
-  const date = (value: string) => value.split('-').reverse().join('.');
+  const english = invoice.document_settings?.language === 'en';
+  const date = (value: string) =>
+    english ? value : value.split('-').reverse().join('.');
   return {
     ...invoice,
     items: invoice.items.map((item) => ({
       ...item,
       description:
         item.service_period_start && item.service_period_end
-          ? `${item.description}\n${completed ? (completed.has(item.id) ? 'Abgeschlossene Monatsleistung' : 'Vorausabrechnung, voraussichtlicher Leistungszeitraum') : 'Leistungszeitraum'}: ${date(item.service_period_start)} bis ${date(item.service_period_end)}`
+          ? `${item.description}\n${completed ? (completed.has(item.id) ? 'Abgeschlossene Monatsleistung' : 'Vorausabrechnung, voraussichtlicher Leistungszeitraum') : english ? 'Service period' : 'Leistungszeitraum'}: ${date(item.service_period_start)} ${english ? 'to' : 'bis'} ${date(item.service_period_end)}`
           : item.description,
     })),
   };

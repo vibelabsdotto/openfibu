@@ -53,7 +53,7 @@ Eine Meldeaktenkette ist `(tenant_id, kind, period)`. Die Methodenwahl steht auf
 
 `submitted` ist genau einmal und nur für die neueste Version erlaubt. Journal/Fingerprint müssen noch übereinstimmen, sonst 409 `filing_stale`. Berechner-Klärungsfälle blockieren den Versand mit 409 `filing_blocked`. Vorheriger Versand für `accepted`/`rejected` erforderlich. Genau ein terminales Ereignis; ungültiger Übergang: 409 `filing_event_conflict`. Nach neuer Version kann eine externe Rückmeldung zur alten, tatsächlich versandten Version weiterhin erfasst werden.
 
-Jedes Ereignis benötigt ein vorhandenes, nicht quarantänisiertes Dokument desselben Mandanten mit lesbarem Original. Die API prüft SHA-256 und Länge gegen die tatsächlichen Bytes, begrenzt auf 25 MiB. Fehlendes Dokument 404, fehlendes/quarantänisiertes/inkonsistentes Original 409 `filing_evidence_invalid`. Übergröße 413 `payload_too_large`. Weder Dateiname noch Inhalt werden als amtliche Echtheitsprüfung gewertet. Keine Upload-Bytes oder Serverpfade im Ereignis-DTO.
+Jedes Ereignis benötigt ein vorhandenes Dokument desselben Mandanten mit lesbarem Original. Die API prüft SHA-256 und Länge gegen die tatsächlichen Bytes, begrenzt auf 25 MiB. Fehlendes Dokument 404, fehlendes/inkonsistentes Original 409 `filing_evidence_invalid`. Übergröße 413 `payload_too_large`. Weder Dateiname noch Inhalt werden als amtliche Echtheitsprüfung gewertet. Keine Upload-Bytes oder Serverpfade im Ereignis-DTO.
 
 ## SQL und Export
 

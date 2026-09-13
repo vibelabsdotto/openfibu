@@ -1,0 +1,105 @@
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  Param,
+  Patch,
+  Post,
+  Put,
+  Query,
+  Req,
+  UseFilters,
+  UseInterceptors,
+} from '@nestjs/common';
+import type { AuthenticatedRequest } from '../auth/auth.types';
+import { BankingService } from './banking.service';
+import { BankingErrorFilter, BankingNoStore } from './banking.http';
+
+@Controller('v1/banking')
+@UseFilters(BankingErrorFilter)
+@UseInterceptors(BankingNoStore)
+export class BankingController {
+  constructor(private readonly banking: BankingService) {}
+  @Get('status') status(@Req() r: AuthenticatedRequest) {
+    return this.banking.status(r.auth!);
+  }
+  @Get('connections') connections(
+    @Req() r: AuthenticatedRequest,
+    @Query() q: Record<string, unknown>,
+  ) {
+    return this.banking.connections(r.auth!, q);
+  }
+  @Post('connections') create(
+    @Req() r: AuthenticatedRequest,
+    @Body() input: unknown,
+  ) {
+    return this.banking.create(r.auth!, input);
+  }
+  @Patch('connections/:id') patch(
+    @Req() r: AuthenticatedRequest,
+    @Param('id') id: string,
+    @Body() input: unknown,
+  ) {
+    return this.banking.patch(r.auth!, id, input);
+  }
+  @Delete('connections/:id') disconnect(
+    @Req() r: AuthenticatedRequest,
+    @Param('id') id: string,
+  ) {
+    return this.banking.disconnect(r.auth!, id);
+  }
+  @Post('connections/:id/operations') @HttpCode(202) start(
+    @Req() r: AuthenticatedRequest,
+    @Param('id') id: string,
+    @Body() input: unknown,
+  ) {
+    return this.banking.start(r.auth!, id, input);
+  }
+  @Get('operations/:id') operation(
+    @Req() r: AuthenticatedRequest,
+    @Param('id') id: string,
+  ) {
+    return this.banking.getOperation(r.auth!, id);
+  }
+  @Post('operations/:id/continue') @HttpCode(200) continue(
+    @Req() r: AuthenticatedRequest,
+    @Param('id') id: string,
+    @Body() input: unknown,
+  ) {
+    return this.banking.continue(r.auth!, id, input);
+  }
+  @Post('operations/:id/cancel') @HttpCode(200) cancel(
+    @Req() r: AuthenticatedRequest,
+    @Param('id') id: string,
+  ) {
+    return this.banking.cancel(r.auth!, id);
+  }
+  @Put('connections/:id/accounts') accounts(
+    @Req() r: AuthenticatedRequest,
+    @Param('id') id: string,
+    @Body() input: unknown,
+  ) {
+    return this.banking.accounts(r.auth!, id, input);
+  }
+  @Get('imports') imports(
+    @Req() r: AuthenticatedRequest,
+    @Query() q: Record<string, unknown>,
+  ) {
+    return this.banking.imports(r.auth!, q);
+  }
+  @Get('imports/:id') import(
+    @Req() r: AuthenticatedRequest,
+    @Param('id') id: string,
+  ) {
+    return this.banking.import(r.auth!, id);
+  }
+  @Post('imports/:id/commit') @HttpCode(200) commit(
+    @Req() r: AuthenticatedRequest,
+    @Param('id') id: string,
+    @Body() input: unknown,
+  ) {
+    return this.banking.commit(r.auth!, id, input);
+  }
+}

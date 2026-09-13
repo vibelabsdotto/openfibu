@@ -11,6 +11,7 @@ import { AuthGuard } from './auth/auth.guard';
 import { AuthRateLimiter } from './common/security/auth-rate-limit';
 import { AuthService } from './auth/auth.service';
 import { BankAccountsModule } from './bank-accounts/bank-accounts.module';
+import { BankingModule } from './banking/banking.module';
 import { BilanzModule } from './bilanz/bilanz.module';
 import { BookingsModule } from './bookings/bookings.module';
 import { CategoriesModule } from './categories/categories.module';
@@ -49,6 +50,7 @@ import { TenantInterceptor } from './common/tenant.interceptor';
     AssetCategoriesModule,
     AssetsModule,
     BankAccountsModule,
+    BankingModule,
     BilanzModule,
     BookingsModule,
     CategoriesModule,

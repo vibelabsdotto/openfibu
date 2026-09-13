@@ -88,14 +88,13 @@ export async function disposalEvidence(
   documentId: string,
 ): Promise<{ hash: string; bytes: number }> {
   const result = await exec.execute(
-    sql`select path,bytes,content_sha256,quarantined from documents where tenant_id=${tenantId()} and id=${documentId} for share`,
+    sql`select path,bytes,content_sha256 from documents where tenant_id=${tenantId()} and id=${documentId} for share`,
   );
   const doc = result.rows[0] as
     | {
         path: string;
         bytes: number;
         content_sha256: string;
-        quarantined: boolean;
       }
     | undefined;
   if (!doc) throw new NotFoundException({ error: 'not_found' });
@@ -103,7 +102,6 @@ export async function disposalEvidence(
     new ConflictException({ error: 'asset_disposal_evidence_invalid' });
   if (
     !doc.path ||
-    doc.quarantined ||
     !/^[a-f0-9]{64}$/.test(doc.content_sha256 ?? '') ||
     Number(doc.bytes) < 1 ||
     Number(doc.bytes) > 26214400

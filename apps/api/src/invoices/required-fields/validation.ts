@@ -2,8 +2,26 @@ import { isEmail, isUUID } from 'class-validator';
 import { HttpException } from '@nestjs/common';
 import { isDeepStrictEqual } from 'node:util';
 import { toMinor } from '../../money';
-import { computeTotals, type InvoiceTotals } from '../invoice-math';
-import { TAX_NUMBER_RE, VAT_ID_RE } from '../pdf-invoice-policy';
+import {
+  computeTotals,
+  invoiceLineNet,
+  type InvoiceTotals,
+} from '../invoice-math';
+import {
+  documentSettingsField,
+  recipientField,
+  discountField,
+  optionalText,
+  type DocumentSettings,
+  type Recipient,
+  type Discount,
+} from '../document-settings';
+import {
+  TAX_NUMBER_RE,
+  VAT_ID_RE,
+  allowsMissingBuyer,
+} from '../pdf-invoice-policy';
+import { effectivePeriod, effectivePeriods } from '../service-period';
 import {
   RequiredFieldsError,
   fail,
@@ -29,6 +47,8 @@ export interface CurrentInvoiceContext {
   seller?: Record<string, unknown>;
 }
 export interface RequiredItem {
+  name?: string | null;
+  discount?: Discount | null;
   article_id: string | null;
   description: string;
   quantity: string;
@@ -48,17 +68,129 @@ export interface PreparedTemplate extends Record<string, unknown> {
   payment_terms: PaymentTerms;
   items: RequiredItem[];
 }
-export interface PreparedDraft extends InvoiceTotals, Record<string, unknown> {
-  contact_id: string;
-  seller_contact_id: string;
+export type DraftItem = Omit<
+  RequiredItem,
+  'quantity' | 'net_price' | 'tax_rate' | 'unit'
+> & {
+  quantity: string | null;
+  net_price: number | null;
+  tax_rate: string | null;
+  unit: string;
+};
+export type DraftPaymentTerms = Partial<PaymentTerms>;
+export interface PreparedDraft extends Record<string, unknown> {
+  net_total: number | null;
+  tax_total: number | null;
+  gross_total: number | null;
+  document_settings: DocumentSettings | null;
+  recipient: Recipient | null;
+  contact_id: string | null;
+  seller_contact_id: string | null;
   seller_snapshot: Record<string, unknown>;
   buyer_snapshot: Record<string, unknown>;
   notes: string;
-  issue_date: string;
+  issue_date: string | null;
   due_date: string | null;
+  valid_until: string | null;
   delivery_date?: string;
-  payment_terms: PaymentTerms;
-  items: RequiredItem[];
+  service_period_start?: string;
+  service_period_end?: string;
+  payment_terms: DraftPaymentTerms | null;
+  items: DraftItem[];
+}
+export function hasAmounts<
+  T extends { quantity: unknown; net_price: unknown; tax_rate: unknown },
+>(
+  item: T,
+): item is T & {
+  quantity: string | number;
+  net_price: number;
+  tax_rate: string | number;
+} {
+  return (
+    item.quantity != null &&
+    item.quantity !== '' &&
+    item.net_price != null &&
+    item.tax_rate != null &&
+    item.tax_rate !== ''
+  );
+}
+function draftPayment(input: Record<string, unknown>, issues: FieldIssue[]) {
+  const raw = input.payment_terms;
+  const terms = record(raw);
+  const suppliedDue = isDate(input.due_date) ? input.due_date : null;
+  if (raw == null) {
+    issues.push(issue('payment_terms'));
+    return { payment_terms: null, due_date: suppliedDue };
+  }
+  if (!terms) {
+    issues.push(issue('payment_terms', 'invalid'));
+    return { payment_terms: null, due_date: suppliedDue };
+  }
+  const kind = terms.kind;
+  if (
+    kind != null &&
+    (typeof kind !== 'string' ||
+      !['relative', 'fixed', 'custom'].includes(kind))
+  )
+    issues.push(issue('payment_terms.kind', 'invalid'));
+  for (const key of Object.keys(terms)) {
+    if (
+      !(
+        kind === 'relative'
+          ? ['kind', 'anchor', 'days', 'text']
+          : kind == null
+            ? ['kind', 'anchor', 'days', 'due_date', 'text']
+            : ['kind', 'due_date', 'text']
+      ).includes(key)
+    )
+      issues.push(issue(`payment_terms.${key}`, 'forbidden'));
+  }
+  if (terms.anchor != null && terms.anchor !== 'issue_date')
+    issues.push(issue('payment_terms.anchor', 'invalid'));
+  if (
+    terms.days != null &&
+    (typeof terms.days !== 'number' ||
+      !Number.isInteger(terms.days) ||
+      terms.days < 0 ||
+      terms.days > 3650)
+  )
+    issues.push(issue('payment_terms.days', 'invalid'));
+  if (terms.due_date != null && !isDate(terms.due_date))
+    issues.push(issue('payment_terms.due_date', 'invalid'));
+  optionalText(terms.text, 'payment_terms.text', 2000, issues);
+  let due = suppliedDue;
+  if (
+    kind === 'relative' &&
+    terms.anchor === 'issue_date' &&
+    typeof terms.days === 'number' &&
+    isDate(input.issue_date) &&
+    !issues.some(
+      (i) => i.path.startsWith('payment_terms') && i.code === 'invalid',
+    )
+  ) {
+    const date = new Date(input.issue_date + 'T12:00:00Z');
+    date.setUTCDate(date.getUTCDate() + terms.days);
+    due = date.toISOString().slice(0, 10);
+    if (!isDate(due)) issues.push(issue('due_date', 'invalid'));
+  } else if (isDate(terms.due_date)) due = terms.due_date;
+  if (suppliedDue && due && suppliedDue !== due)
+    issues.push(issue('due_date', 'conflict'));
+  // Diagnostics stay strict, persistence retains the entered partial structure.
+  try {
+    resolvePaymentTerms(
+      terms,
+      'finalization',
+      input.issue_date,
+      input.due_date,
+    );
+  } catch (error) {
+    if (!(error instanceof RequiredFieldsError)) throw error;
+    issues.push(
+      ...error.fields.map((field) => ({ ...field, code: 'required' })),
+    );
+  }
+  return { payment_terms: { ...terms } as DraftPaymentTerms, due_date: due };
 }
 const placeholder = (v: unknown) =>
   typeof v === 'string' &&
@@ -120,19 +252,41 @@ function itemFields(
   raw: unknown,
   stage: InvoiceStage,
   issues: FieldIssue[],
-): RequiredItem[] {
+  exemptionReason?: string | null,
+): DraftItem[] {
   if (!Array.isArray(raw) || !raw.length || raw.length > 200) {
-    issues.push(issue('items', 'required'));
+    issues.push(
+      issue(
+        'items',
+        raw == null || (Array.isArray(raw) && !raw.length)
+          ? 'required'
+          : 'invalid',
+      ),
+    );
     return [];
   }
   return raw.map((value, index) => {
-    const it = record(value) ?? {},
+    const it = { ...record(value) },
       path = `items.${index}`;
-    for (const key of ['description', 'unit']) {
-      if (!nonblank(it[key], key === 'description' ? 2000 : 32))
-        issues.push(issue(`${path}.${key}`));
-      else if (stage !== 'template' && placeholder(it[key]))
-        issues.push(issue(`${path}.${key}`, 'placeholder'));
+    if (!record(value)) issues.push(issue(path, 'invalid'));
+    if (it.unit != null && (typeof it.unit !== 'string' || it.unit.length > 32))
+      issues.push(issue(`${path}.unit`, 'invalid'));
+    const effectiveReason = it.tax_exemption_reason || exemptionReason;
+    optionalText(
+      it.tax_exemption_reason,
+      `${path}.tax_exemption_reason`,
+      2000,
+      issues,
+    );
+    const name = optionalText(it.name, `${path}.name`, 300, issues);
+    const description =
+      optionalText(it.description, `${path}.description`, 2000, issues) ?? '';
+    if (!name && !description) issues.push(issue(`${path}.description`));
+    if (!nonblank(it.unit, 32)) issues.push(issue(`${path}.unit`));
+    if (stage !== 'template') {
+      for (const key of ['name', 'description', 'unit'])
+        if (placeholder(it[key]))
+          issues.push(issue(`${path}.${key}`, 'placeholder'));
     }
     if (
       it.article_id !== undefined &&
@@ -152,11 +306,11 @@ function itemFields(
       issues.push(
         issue(
           `${path}.quantity`,
-          it.quantity === undefined ? 'required' : 'invalid',
+          it.quantity == null || it.quantity === '' ? 'required' : 'invalid',
         ),
       );
     let price: number | undefined;
-    if (it.net_price !== undefined) {
+    if (it.net_price != null) {
       if (
         typeof it.net_price !== 'number' ||
         !Number.isSafeInteger(it.net_price) ||
@@ -165,7 +319,7 @@ function itemFields(
         issues.push(issue(`${path}.net_price`, 'invalid'));
       else price = it.net_price;
     }
-    if (it.net_price_eur !== undefined) {
+    if (it.net_price_eur != null && it.net_price_eur !== '') {
       try {
         const euro = toMinor(it.net_price_eur as string | number);
         if (euro < 0) throw new Error('negative');
@@ -176,7 +330,11 @@ function itemFields(
         issues.push(issue(`${path}.net_price_eur`, 'invalid'));
       }
     }
-    if (it.net_price === undefined && it.net_price_eur === undefined)
+    if (
+      price === undefined &&
+      it.net_price == null &&
+      (it.net_price_eur == null || it.net_price_eur === '')
+    )
       issues.push(issue(`${path}.net_price`));
     const rate =
       typeof it.tax_rate === 'number' || typeof it.tax_rate === 'string'
@@ -186,17 +344,15 @@ function itemFields(
       issues.push(
         issue(
           `${path}.tax_rate`,
-          it.tax_rate === undefined ? 'required' : 'invalid',
+          it.tax_rate == null || it.tax_rate === '' ? 'required' : 'invalid',
         ),
       );
     const numericRate = Number(rate);
-    if (
-      rate !== '' &&
-      numericRate === 0 &&
-      !nonblank(it.tax_exemption_reason, 2000)
-    )
+    if (rate !== '' && numericRate === 0 && !nonblank(effectiveReason, 2000))
       issues.push(issue(`${path}.tax_exemption_reason`));
     if (
+      stage !== 'draft' &&
+      rate !== '' &&
       numericRate !== 0 &&
       it.tax_exemption_reason !== undefined &&
       it.tax_exemption_reason !== null &&
@@ -240,13 +396,22 @@ function itemFields(
         issues.push(issue(`${path}.service_period`, 'forbidden'));
     }
     return {
+      name,
+      discount: discountField(it.discount, `${path}.discount`, issues),
       article_id: typeof it.article_id === 'string' ? it.article_id : null,
-      description: it.description as string,
-      quantity: qty.replace(',', '.'),
-      unit: it.unit as string,
-      net_price: price as number,
-      tax_rate: String(numericRate),
-      ...(numericRate === 0 && nonblank(it.tax_exemption_reason)
+      description,
+      quantity:
+        qty === ''
+          ? null
+          : qty
+              .replace(',', '.')
+              .replace(/^\+/, '')
+              .replace(/^\./, '0.')
+              .replace(/\.$/, ''),
+      unit: typeof it.unit === 'string' ? it.unit : '',
+      net_price: price ?? null,
+      tax_rate: rate === '' ? null : String(numericRate),
+      ...(nonblank(it.tax_exemption_reason)
         ? { tax_exemption_reason: it.tax_exemption_reason }
         : {}),
       ...periods,
@@ -255,12 +420,37 @@ function itemFields(
 }
 function analyze(input: Record<string, unknown>, stage: InvoiceStage) {
   const issues: FieldIssue[] = [];
-  if (typeof input.contact_id !== 'string' || !isUUID(input.contact_id))
+  if (
+    stage === 'template' &&
+    (typeof input.contact_id !== 'string' || !isUUID(input.contact_id))
+  )
     issues.push(issue('contact_id'));
-  checkParty(input.buyer_snapshot, 'buyer_snapshot', issues);
+  if (!allowsMissingBuyer(input))
+    checkParty(input.buyer_snapshot, 'buyer_snapshot', issues);
   if (stage !== 'template') {
     checkParty(input.seller_snapshot, 'seller_snapshot', issues);
-    if (!isDate(input.issue_date)) issues.push(issue('issue_date'));
+    if (!isDate(input.issue_date))
+      issues.push(
+        issue('issue_date', input.issue_date == null ? 'required' : 'invalid'),
+      );
+    for (const key of [
+      'valid_until',
+      'due_date',
+      'service_period_start',
+      'service_period_end',
+    ])
+      if (input[key] != null && !isDate(input[key]))
+        issues.push(issue(key, 'invalid'));
+    if (
+      isDate(input.service_period_start) &&
+      isDate(input.service_period_end) &&
+      input.service_period_start > input.service_period_end
+    )
+      issues.push(issue('service_period_end', 'conflict'));
+    if (input.service_period_start != null && input.service_period_end == null)
+      issues.push(issue('service_period_end'));
+    if (input.service_period_end != null && input.service_period_start == null)
+      issues.push(issue('service_period_start'));
     if (
       input.delivery_date !== undefined &&
       input.delivery_date !== null &&
@@ -290,24 +480,64 @@ function analyze(input: Record<string, unknown>, stage: InvoiceStage) {
     (typeof input.notes !== 'string' || input.notes.length > 10000)
   )
     issues.push(issue('notes', 'invalid'));
-  const items = itemFields(input.items, stage, issues);
-  let payment: ReturnType<typeof resolvePaymentTerms> | undefined;
+  const settings = documentSettingsField(input.document_settings, issues);
+  const recipient = recipientField(input.recipient, issues);
+  const items = itemFields(
+    stage === 'draft' ? input.items : effectivePeriods(input, input.items),
+    stage,
+    issues,
+    settings?.tax_exemption_reason,
+  );
+  if (settings?.tax_regime && settings.tax_regime !== 'domestic') {
+    items.forEach((item, index) => {
+      if (item.tax_rate !== null && item.tax_rate !== '0')
+        issues.push(issue(`items.${index}.tax_rate`, 'conflict'));
+    });
+  }
+  let payment:
+    | { payment_terms: DraftPaymentTerms | null; due_date: string | null }
+    | undefined;
   capture(issues, () => {
-    payment = resolvePaymentTerms(
-      input.payment_terms,
-      stage,
-      input.issue_date,
-      input.due_date,
-    );
+    payment =
+      stage === 'draft'
+        ? draftPayment(input, issues)
+        : resolvePaymentTerms(
+            input.payment_terms,
+            stage,
+            input.issue_date,
+            input.due_date,
+          );
   });
-  let totals: InvoiceTotals = { net_total: 0, tax_total: 0, gross_total: 0 };
-  if (!issues.some((i) => i.path.startsWith('items'))) {
+  let totals: { [K in keyof InvoiceTotals]: number | null } = {
+    net_total: null,
+    tax_total: null,
+    gross_total: null,
+  };
+  if (
+    items.length &&
+    items.every(hasAmounts) &&
+    !issues.some(
+      (i) =>
+        i.code !== 'required' &&
+        i.code !== 'placeholder' &&
+        i.path.startsWith('items'),
+    )
+  ) {
     try {
-      totals = computeTotals(items);
+      totals = computeTotals(items, settings?.discount);
       if (Object.values(totals).some((n) => !Number.isSafeInteger(n)))
         throw new Error('overflow');
-    } catch {
-      issues.push(issue('items', 'invalid'));
+    } catch (error) {
+      const detail =
+        error instanceof HttpException
+          ? record(error.getResponse())
+          : undefined;
+      issues.push(
+        issue(
+          typeof detail?.path === 'string' ? detail.path : 'items',
+          'invalid',
+        ),
+      );
     }
   }
   return {
@@ -317,6 +547,8 @@ function analyze(input: Record<string, unknown>, stage: InvoiceStage) {
     items,
     payment,
     totals,
+    settings,
+    recipient,
   };
 }
 /** Read-only diagnostics for legacy UI. Never backfills or mutates the source. */
@@ -324,7 +556,12 @@ export function inspectRequiredFields(
   input: Record<string, unknown>,
   stage: InvoiceStage,
 ): FieldIssue[] {
-  return analyze(input, stage).issues;
+  return analyze(
+    stage === 'draft'
+      ? { ...input, items: effectivePeriods(input, input.items) }
+      : input,
+    stage,
+  ).issues;
 }
 function current(
   input: Record<string, unknown>,
@@ -332,10 +569,14 @@ function current(
   stage: 'template' | 'draft',
 ): { issues: FieldIssue[]; source: Record<string, unknown> } {
   const issues: FieldIssue[] = [];
-  if (!context.customer || input.contact_id !== context.customer_id)
+  if (
+    (stage === 'template' || input.contact_id != null) &&
+    (!context.customer || input.contact_id !== context.customer_id)
+  )
     issues.push(issue('contact_id', 'unavailable'));
   if (
     stage === 'draft' &&
+    input.seller_contact_id != null &&
     (!context.seller ||
       !context.seller_id ||
       (input.seller_contact_id !== undefined &&
@@ -347,14 +588,17 @@ function current(
     ['seller_snapshot', context.seller],
   ] as const) {
     if (stage === 'template' && key === 'seller_snapshot') continue;
-    if (input[key] !== undefined && !isDeepStrictEqual(input[key], value))
+    if (input[key] !== undefined && !isDeepStrictEqual(input[key], value ?? {}))
       issues.push(issue(key, 'conflict'));
   }
   return {
     issues,
     source: {
       ...input,
-      buyer_snapshot: context.customer,
+      buyer_snapshot:
+        stage === 'draft' && record(input.recipient)
+          ? { ...context.customer, ...record(input.recipient) }
+          : context.customer,
       ...(stage === 'draft' ? { seller_snapshot: context.seller } : {}),
     },
   };
@@ -372,8 +616,8 @@ export function prepareTemplate(
     contact_id: source.contact_id as string,
     buyer_snapshot: structuredClone(context.customer!),
     notes: (source.notes as string | undefined) ?? '',
-    items: result.items,
-    payment_terms: result.payment!.payment_terms,
+    items: result.items as RequiredItem[],
+    payment_terms: result.payment!.payment_terms as PaymentTerms,
   };
 }
 export function prepareDraft(
@@ -388,21 +632,43 @@ export function prepareDraft(
   ])
     if (input[key] !== undefined) issues.push(issue(key, 'forbidden'));
   const result = analyze(source, 'draft');
-  if (issues.length || result.issues.length)
-    throw new RequiredFieldsError('draft', [...issues, ...result.issues]);
+  const invalid = result.issues.filter(
+    (field) => !['required', 'placeholder'].includes(field.code),
+  );
+  result.items.forEach((item, index) => {
+    if (item.net_price !== null && item.quantity !== null) {
+      try {
+        invoiceLineNet(item.net_price, item.quantity, item.discount);
+      } catch {
+        invalid.push(issue(`items.${index}`, 'invalid'));
+      }
+    }
+  });
+  if (issues.length || invalid.length)
+    throw new RequiredFieldsError('draft', [...issues, ...invalid]);
   return {
-    contact_id: source.contact_id as string,
-    seller_contact_id: context.seller_id!,
-    seller_snapshot: structuredClone(context.seller!),
+    document_settings: result.settings,
+    recipient: result.recipient,
+    contact_id: (source.contact_id as string | undefined) ?? null,
+    seller_contact_id: context.seller_id ?? null,
+    seller_snapshot: structuredClone(context.seller ?? {}),
     buyer_snapshot: {
       ...structuredClone(context.customer!),
+      ...(result.recipient ?? {}),
       ...(nonblank(input.buyer_reference, 256)
         ? { buyer_reference: input.buyer_reference }
         : {}),
     },
     notes: (source.notes as string | undefined) ?? '',
-    issue_date: source.issue_date as string,
+    issue_date: (source.issue_date as string | undefined) ?? null,
+    valid_until: (source.valid_until as string | undefined) ?? null,
     ...result.payment!,
+    ...(isDate(source.service_period_start)
+      ? { service_period_start: source.service_period_start }
+      : {}),
+    ...(isDate(source.service_period_end)
+      ? { service_period_end: source.service_period_end }
+      : {}),
     items: result.items,
     ...result.totals,
     ...(isDate(source.delivery_date)
@@ -524,10 +790,11 @@ export function copyTemplateToDraft(
     return {
       ...line,
       ...period,
+      name: line.name?.replaceAll('[MONAT JAHR]', lineLabel) ?? null,
       description: line.description.replaceAll('[MONAT JAHR]', lineLabel),
     };
   });
-  return prepareDraft(
+  const draft = prepareDraft(
     {
       contact_id: template.contact_id,
       seller_contact_id: request.seller_contact_id,
@@ -545,6 +812,9 @@ export function copyTemplateToDraft(
     },
     context,
   );
+  const required = analyze(draft, 'finalization').issues;
+  if (required.length) throw new RequiredFieldsError('draft', required);
+  return draft;
 }
 /** Caller supplies its real format/business-case policy; this function never grants a tax exception. */
 export function recheckInvoice(
@@ -574,14 +844,21 @@ export function recheckInvoice(
     }
   }
   const pending = record(source.pending_tax);
-  if (pending && Array.isArray(source.items)) {
+  if (
+    pending &&
+    pending.service_scope !== 'monthly_services' &&
+    Array.isArray(source.items)
+  ) {
     if (pending.completed_single_period_confirmed !== true)
       issues.push(
         issue('pending_tax.completed_single_period_confirmed', 'required'),
       );
     source.items.forEach((value: unknown, index: number) => {
-      const it = record(value);
-      for (const key of ['service_period_start', 'service_period_end'])
+      const it = {
+        ...record(value),
+        ...effectivePeriod(source, record(value) ?? {}),
+      };
+      for (const key of ['service_period_start', 'service_period_end'] as const)
         if (it?.[key] !== pending[key])
           issues.push(issue(`items.${index}.${key}`, 'conflict'));
     });

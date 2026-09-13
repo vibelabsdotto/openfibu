@@ -1,5 +1,6 @@
 import {
   ArrayMaxSize,
+  ArrayMinSize,
   ArrayUnique,
   IsArray,
   IsBoolean,
@@ -16,6 +17,24 @@ import {
   IsString,
   IsUUID,
 } from 'class-validator';
+
+export class PostingPreviewDto {
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(100)
+  @ArrayUnique()
+  @IsUUID('all', { each: true })
+  ids!: string[];
+}
+
+export class PostingDto extends PostingPreviewDto {
+  @IsString()
+  @Matches(/^[a-f0-9]{64}$/)
+  expected_fingerprint!: string;
+
+  @IsUUID()
+  idempotency_key!: string;
+}
 
 export class CapitalClassificationDto {
   @IsString()

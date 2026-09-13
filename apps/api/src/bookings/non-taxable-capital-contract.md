@@ -14,7 +14,7 @@ Die additive Migration `0029_non_taxable_capital.sql` validiert Kapitaldaten auc
 
 1. Belegoriginal hochladen, unveränderte Bytes und SHA-256 prüfen.
 2. Entwurf über `POST /v1/bookings` mit `booking_date: '2026-08-24'`, `tax_date: '2026-08-24'`, `amount_eur: '1500.00'`, `status: 'draft'`, `type: 'entry'`, `currency: 'EUR'`, der expliziten Kapitalkategorie sowie den mandanteneigenen IDs für 1298 und 2900 anlegen.
-3. Original über `POST /v1/bookings/:id/evidence` mit `{kind:'original',document_id}` dokumentieren, über `POST /v1/bookings/:id/post` festschreiben und per GET zurücklesen. Die Kategorie ersetzt keine Belegprüfung und keine Erfassungsrichtlinie.
+3. Original über `POST /v1/bookings/:id/evidence` mit `{kind:'original',document_id}` dokumentieren, über `POST /v1/bookings/:id/post` festschreiben und per GET zurücklesen. Die Kategorie ersetzt keine Belegprüfung. Eine Erfassungsrichtlinie ist keine Voraussetzung.
 4. Die tatsächliche Einzahlung vom `2026-09-07` als Bankkopf und genau eine verknüpfte Entry-Zeile Soll 1800 an Haben 1298 mit `tax_category: 'payment'` erfassen. Keine weitere freie Zahlungsbuchung erzeugen. Nur die festgeschriebene Entry-Zeile wirkt im Hauptbuch.
 
 Danach zeigt die SuSa Bank 1500 EUR Sollsaldo, eingefordertes Kapital 0 EUR und gezeichnetes Kapital 1500 EUR Habensaldo. Bilanzsumme je Seite 1500 EUR, GuV-Ergebnis und Erlöse null. Die Kapitalentstehung wird nicht zur Betriebseinnahme umgedeutet.
@@ -23,7 +23,7 @@ Danach zeigt die SuSa Bank 1500 EUR Sollsaldo, eingefordertes Kapital 0 EUR und 
 
 Mapping-Version `ust-1a-2026-v6-capital-classification`. Gültiges Kapital erhält weder Kennziffer noch Umsatz- oder Steuerbetrag und zählt nicht als steuerliche Buchung. Es bleibt mitsamt Typ, Konten-IDs, Kontenrahmen und Kontonummern in `source_rows` und im Fingerprint enthalten. Das gilt für August, September und Q3 jeweils unter Soll- und Istversteuerung. Bankköpfe werden wie bisher nicht als zusätzliche Zahlung gezählt.
 
-Ungültige explizite Kapitaldaten bleiben als `invalid_non_taxable_capital` sichtbar, auch wenn ein sonst ausgeschlossener Buchungszweck oder ein Banktyp hinterlegt ist. Der Leser prüft vor diesen Ausschlüssen und verwendet nur mandantengebundene Kontenverbindungen. `exempt-review` und `capture_policy_missing` bleiben unabhängige Blocker. Ein neuer Mapping-Fingerprint verändert keine bereits archivierte Abgabeversion.
+Ungültige explizite Kapitaldaten bleiben als `invalid_non_taxable_capital` sichtbar, auch wenn ein sonst ausgeschlossener Buchungszweck oder ein Banktyp hinterlegt ist. Der Leser prüft vor diesen Ausschlüssen und verwendet nur mandantengebundene Kontenverbindungen. Ungeklärtes `exempt-review`, fehlende Originalnachweise und offene Journalbuchungen bleiben unabhängig zu klären. Eine fehlende optionale Erfassungsrichtlinie ist kein Blocker. Ein neuer Mapping-Fingerprint verändert keine bereits archivierte Abgabeversion.
 
 ## Append-only Korrektur festgeschriebener Altbuchungen
 
@@ -59,10 +59,10 @@ Generalumkehr allein löst den historischen `exempt-review`-Blocker weiterhin ni
 
 ## Lokaler Nachweis
 
-`src/bookings/non-taxable-capital-http.pg.spec.ts` nutzt eine neue leere Datenbank über `freshFilingsDatabase`, alle SQL-Migrationen, echte Bearer-Authentisierung, Loopback-HTTP, Originaldateien, Downloads, Hashes, Evidenz, Festschreibung, Rücklesen und die tatsächlichen Reports. Die Datenbank und ihre Dateien werden danach entfernt, die Entfernung der Datenbank wird geprüft. Kein Baseline-Reset und kein Zugriff auf produktive Finanzdaten.
+Die zusätzliche Suite für Kapital-Neubuchungen ist mit der freigegebenen Testreduktion entfernt. `capital-classification-http.pg.spec.ts` bleibt als unveränderte Altfallregression erhalten. Sie nutzt eine eigene neue Datenbank auf dem vorhandenen Docker-Dev-Postgres über `freshFilingsDatabase`, alle SQL-Migrationen, echte Bearer-Authentisierung, Loopback-HTTP, Originaldateien und einen spezifischen Restore. Die Datenbank und ihre Dateien werden danach entfernt, die Entfernung der Datenbank wird geprüft. Kein Baseline-Reset und kein Zugriff auf produktive Finanzdaten.
 
-Nur die Malware-Engine ist in diesem fachlichen Test ein ausdrücklich synthetischer Testadapter, der ausschließlich die bekannten Testbytes akzeptiert. Dies ist kein echter ClamAV-Nachweis. Die Testoriginale sind als synthetische Daten gekennzeichnet.
+HTTP, Speicherung, Hashprüfung, Belegbezug, Transaktionen, Authentifizierung und Migrationen werden mit dem tatsächlichen Anwendungscode geprüft. Die Testoriginale sind als synthetische Daten gekennzeichnet. Es ist kein Virenscanner oder Scanner-Testadapter beteiligt.
 
 ```sh
-DOCUMENT_STORAGE=local VA_ISO_DB=postgres://vibe@127.0.0.1:55435/closure_baseline npm test --workspace apps/api -- --runInBand --watchman=false --runTestsByPath src/common/non-taxable-capital.spec.ts src/bookings/non-taxable-capital-http.pg.spec.ts src/bookings/capital-classification-http.pg.spec.ts
+env -u DATABASE_URL NODE_ENV=test DOCUMENT_STORAGE=local VA_ISO_DB=postgres://postgres@127.0.0.1:55436/vibeaccounting_dev npm test --workspace apps/api -- --runInBand --watchman=false --runTestsByPath src/bookings/capital-classification-http.pg.spec.ts
 ```

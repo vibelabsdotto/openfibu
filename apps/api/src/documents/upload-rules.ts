@@ -1,6 +1,6 @@
 /**
  * Upload-Härtung (P1-16): Magic-Byte-Sniffing + MIME-Whitelist,
- * Tenant-Quota und AV-Scan-Hook.
+ * Tenant-Quota und Originalhash.
  *
  * - sniffMagic(): erkennt PDF (%PDF-), XML (< nach BOM/Whitespace), ZIP (PK),
  *   JPEG (FFD8FF), PNG (89504E47...), fallback TXT (druckbare Zeichen).
@@ -9,10 +9,6 @@
  *   Ablehnungsgrund (400), falls Inhalt nicht in der Whitelist ist.
  * - uploadQuotaBytes(): Tenant-Quota in Bytes, konfigurierbar via
  *   UPLOAD_QUOTA_MB (Default 200 MB). Überschreitung → 413.
- * - AvScanner-Interface: bewusst ist KEIN echter Virenscanner angebunden.
- *   `NullAvScanner` gibt keine Scanfreigabe; für clamav o. Ä. das
- *   Interface implementieren und im DocumentsModule als Provider
- *   AV_SCANNER registrieren (cleanScan() → false = Quarantäne).
  */
 import { HttpException } from '@nestjs/common';
 import { createHash } from 'node:crypto';
@@ -170,34 +166,6 @@ export function assertQuota(
       'payload_too_large',
       413,
     );
-  }
-}
-
-/**
- * AV-Scan-Hook (P1-16): Interface für einen echten Virenscanner (z. B.
- * clamav via clamscan/clamd). Dokumentiert: Aktuell ist KEIN echter
- * Scanner angebunden — `NullAvScanner` ist der Default und gibt keine
- * Scanfreigabe. Ein echter Scanner implementiert `cleanScan` und
- * wird als Provider `AV_SCANNER` registriert; liefert cleanScan() false,
- * landet die Datei mit `quarantined = true` in der Quarantäne.
- */
-export interface AvScanInput {
-  filename: string;
-  bytes: Buffer;
-}
-
-export interface AvScanner {
-  /** true = Datei ist sauber; false = in Quarantäne verschieben. */
-  cleanScan(input: AvScanInput): boolean | Promise<boolean>;
-}
-
-export const AV_SCANNER = Symbol('AV_SCANNER');
-
-export class NullAvScanner implements AvScanner {
-  cleanScan(_input: AvScanInput): boolean {
-    void _input;
-    // No scanner is not evidence of a clean file. Quarantine by default.
-    return false;
   }
 }
 

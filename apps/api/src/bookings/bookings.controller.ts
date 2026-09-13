@@ -17,6 +17,7 @@ import type { Response } from 'express';
 import { Auth } from '../auth/auth.decorator';
 import type { AuthContext } from '../auth/auth.types';
 import { BookingsService } from './bookings.service';
+import type { JournalQuery } from './journal-read';
 import {
   CapitalClassificationDto,
   BookingEvidenceDto,
@@ -24,6 +25,8 @@ import {
   CreateBookingDto,
   CreateBookingEntryDto,
   LinkDocumentDto,
+  PostingDto,
+  PostingPreviewDto,
   ReverseBookingDto,
   UpdateBookingDto,
 } from './dto';
@@ -31,6 +34,36 @@ import {
 @Controller('v1/bookings')
 export class BookingsController {
   constructor(private readonly bookings: BookingsService) {}
+
+  @Get('journal')
+  journal(@Query() query: JournalQuery) {
+    return this.bookings.journal(query);
+  }
+
+  @Get('journal/:id')
+  journalDetail(@Param('id', ParseUUIDPipe) id: string) {
+    return this.bookings.journalDetail(id);
+  }
+
+  @Post('posting-preview')
+  @HttpCode(200)
+  postingPreview(@Body() dto: PostingPreviewDto) {
+    return this.bookings.postingPreview(dto.ids);
+  }
+
+  @Post('posting')
+  @HttpCode(200)
+  posting(@Body() dto: PostingDto, @Auth() auth: AuthContext) {
+    return this.bookings.posting(dto, auth.email);
+  }
+
+  @Get('posting/:key')
+  async postingStatus(
+    @Param('key', ParseUUIDPipe) key: string,
+    @Res() response: Response,
+  ) {
+    response.json(await this.bookings.postingStatus(key));
+  }
 
   @Get()
   list(
@@ -43,6 +76,8 @@ export class BookingsController {
     @Query('min') min?: string,
     @Query('max') max?: string,
     @Query('include_counter') include_counter?: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
   ) {
     return this.bookings.list({
       type,
@@ -54,6 +89,8 @@ export class BookingsController {
       min,
       max,
       include_counter,
+      page,
+      limit,
     });
   }
 
@@ -163,7 +200,7 @@ export class BookingsController {
   /** Entwurf festschreiben (draft → posted). */
   @Post(':id/post')
   @HttpCode(200)
-  post(@Param('id') id: string, @Auth() auth: AuthContext) {
+  post(@Param('id', ParseUUIDPipe) id: string, @Auth() auth: AuthContext) {
     return this.bookings.post(id, auth.email);
   }
 

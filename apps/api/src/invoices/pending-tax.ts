@@ -11,6 +11,7 @@ import type { DatabaseService } from '../database/database.service';
 import { writeAudit, type DbExecutor } from '../common/audit';
 import { currentTenant, tenantId } from '../common/tenant';
 import { emailConfig, sendEmail } from '../common/unosend';
+import { verifiedInvoiceAttachments } from './invoice-attachments';
 import {
   resolveRecipient,
   allowFreeRecipientsFromEnv,
@@ -28,6 +29,13 @@ import {
 import type { FinalizeInvoiceDto, PendingTaxDto, SendInvoiceDto } from './dto';
 import { recheckInvoice } from './required-fields/validation';
 import { storedMinor } from './invoice-lifecycle-policy';
+import {
+  assertMonthlyPdfScope,
+  assertRegisteredMonthlyOriginal,
+} from './monthly-lifecycle';
+import type { readMonthlyLedger } from './monthly-services/persistence';
+import type { ServiceItemInput } from './monthly-services/domain';
+import type { MonthlyServicesDto } from './dto';
 
 export interface PendingTax extends PendingTaxDto {
   accepted_at: string;
@@ -91,19 +99,41 @@ export function pendingTaxFingerprint(dto: FinalizeInvoiceDto): string {
   return createHash('sha256').update(JSON.stringify(canonical)).digest('hex');
 }
 export function acceptPendingTax(
-  source: PdfInvoiceSource,
+  source: PdfInvoiceSource & { id?: string },
   dto: PendingTaxDto,
+  monthly?: { items: ServiceItemInput[]; request: MonthlyServicesDto },
 ): PendingTax {
   assertPendingOwner();
+  const combined = dto?.service_scope === 'monthly_services';
+  if (combined !== Boolean(monthly))
+    throw new BadRequestException({
+      error: 'pending_tax_service_scope_mismatch',
+    });
+  const allowed = combined
+    ? fields
+        .filter(
+          (k) =>
+            ![
+              'service_period_start',
+              'service_period_end',
+              'completed_single_period_confirmed',
+            ].includes(k),
+        )
+        .concat('service_scope')
+    : fields;
+  // class-transformer may emit declared but absent undefined fields. They are not JSON input.
+  const supplied = Object.keys(dto ?? {}).filter(
+    (key) => dto[key as keyof PendingTaxDto] !== undefined,
+  );
   if (
     !dto ||
     typeof dto !== 'object' ||
     Array.isArray(dto) ||
-    Object.keys(dto).length !== fields.length ||
-    Object.keys(dto).some((k) => !fields.includes(k)) ||
+    supplied.length !== allowed.length ||
+    supplied.some((k) => !allowed.includes(k)) ||
     dto.application_confirmed !== true ||
     dto.incomplete_invoice_confirmed !== true ||
-    dto.completed_single_period_confirmed !== true ||
+    (!combined && dto.completed_single_period_confirmed !== true) ||
     typeof dto.tax_office !== 'string' ||
     dto.tax_office.trim().length < 3 ||
     dto.tax_office.length > 200 ||
@@ -112,8 +142,9 @@ export function acceptPendingTax(
     dto.application_reference.length > 500 ||
     !isUUID(dto.idempotency_key) ||
     !validDate(dto.application_date) ||
-    !validDate(dto.service_period_start) ||
-    !validDate(dto.service_period_end)
+    (!combined &&
+      (!validDate(dto.service_period_start) ||
+        !validDate(dto.service_period_end)))
   ) {
     throw new BadRequestException({ error: 'invalid_pending_tax' });
   }
@@ -126,20 +157,34 @@ export function acceptPendingTax(
     throw new BadRequestException({
       error: 'pending_tax_actual_issue_date_required',
     });
-  const start = dto.service_period_start,
-    end = dto.service_period_end;
+  const start = dto.service_period_start!,
+    end = dto.service_period_end!;
   if (
-    start < '2025-01-01' ||
-    start > end ||
-    end > today ||
-    start.slice(0, 7) !== end.slice(0, 7) ||
-    source.delivery_date !== end ||
-    dto.application_date > today
+    dto.application_date > today ||
+    (!combined &&
+      (start < '2025-01-01' ||
+        start > end ||
+        end > today ||
+        start.slice(0, 7) !== end.slice(0, 7) ||
+        source.delivery_date !== end))
   )
     throw new BadRequestException({
       error: 'pending_tax_completed_single_period_required',
     });
-  const due = completionDueDate(end);
+  if (monthly) {
+    assertMonthlyPdfScope(
+      { ...source, id: source.id!, pending_tax: dto },
+      monthly.items,
+      monthly.request,
+      true,
+      true,
+    );
+  }
+  const due = monthly
+    ? monthly.items
+        .map((item) => completionDueDate(item.service_period_end))
+        .sort()[0]
+    : completionDueDate(end);
   if (today > due)
     throw new BadRequestException({
       error: 'pending_tax_completion_deadline_expired',
@@ -166,12 +211,66 @@ export function acceptPendingTax(
     throw new BadRequestException({ error: 'pending_tax_not_required' });
   if (Number(source.gross_total) <= SMALL_INVOICE_GROSS)
     throw new BadRequestException({ error: 'pending_tax_not_required' });
-  assertPdfScope(source);
+  if (!monthly) assertPdfScope(source);
   return {
     ...dto,
     accepted_at: new Date().toISOString(),
     accepted_by: currentTenant().email,
     completion_due_date: due,
+  };
+}
+export interface TaxCompletionDeadline {
+  item_id: string;
+  kind: 'service' | 'advance';
+  basis_date: string;
+  control_date: string;
+  confirmed: boolean;
+}
+export function monthlyTaxDeadlines(
+  ledger: Awaited<ReturnType<typeof readMonthlyLedger>>,
+) {
+  const deadlines: TaxCompletionDeadline[] =
+    ledger.contract.initial_state.source.items.map((item) => ({
+      item_id: item.id,
+      kind: 'service',
+      basis_date: item.service_period_end,
+      control_date: completionDueDate(item.service_period_end),
+      confirmed: ledger.events.some(
+        (event) =>
+          event.command.type === 'complete' &&
+          event.command.item_id === item.id,
+      ),
+    }));
+  for (const event of ledger.events) {
+    for (const fact of event.tax_facts) {
+      if (
+        fact.reason === 'advance' &&
+        fact.basis > 0 &&
+        !deadlines.some(
+          (d) =>
+            d.kind === 'advance' &&
+            d.item_id === fact.item_id &&
+            d.basis_date === fact.date,
+        )
+      )
+        deadlines.push({
+          item_id: fact.item_id,
+          kind: 'advance',
+          basis_date: fact.date,
+          control_date: completionDueDate(fact.date),
+          confirmed: true,
+        });
+    }
+  }
+  deadlines.sort(
+    (a, b) =>
+      a.control_date.localeCompare(b.control_date) ||
+      a.item_id.localeCompare(b.item_id) ||
+      a.kind.localeCompare(b.kind),
+  );
+  return {
+    tax_completion_deadlines: deadlines,
+    tax_completion_due_date: deadlines[0].control_date,
   };
 }
 interface PendingOriginal extends PdfInvoiceSource {
@@ -261,6 +360,8 @@ export async function sendPendingTax(
       sql`select * from invoices where tenant_id=${tenantId()} and id=${invoiceId} for update`,
     );
     const original = rows.rows[0] as PendingOriginal;
+    if (original?.pending_tax?.service_scope === 'monthly_services')
+      await assertRegisteredMonthlyOriginal(tx, original);
     const prior = await attempts(tx, invoiceId);
     const known = await tx.execute(
       sql`select invoice_id = ${invoiceId}::uuid as same_invoice from invoice_pending_tax_attempts where tenant_id=${tenantId()} and idempotency_key=${dto.idempotency_key}`,
@@ -300,6 +401,9 @@ export async function sendPendingTax(
     const items = await tx.execute(
       sql`select * from invoice_items where tenant_id=${tenantId()} and invoice_id=${invoiceId} order by position,id`,
     );
+    const combined = original.pending_tax.service_scope === 'monthly_services';
+    if (combined)
+      await assertRegisteredMonthlyOriginal(tx, original, undefined, true);
     recheckInvoice(
       {
         ...original,
@@ -313,11 +417,14 @@ export async function sendPendingTax(
         channel: 'email',
         to,
         authoritative: () => {
-          assertInvoiceOriginal(original);
-          assertPdfScope(original);
+          if (!combined) {
+            assertInvoiceOriginal(original);
+            assertPdfScope(original);
+          }
         },
       },
     );
+    const attachments = await verifiedInvoiceAttachments(tx, invoiceId);
     const config = emailConfig();
     const used = await tx.execute(
       sql`select count(*) count from audit_events where tenant_id=${tenantId()} and action='invoice.send_attempt' and occurred_at >= (date_trunc('day',now() at time zone 'UTC') at time zone 'UTC')`,
@@ -341,6 +448,7 @@ export async function sendPendingTax(
         to,
         provider: 'unosend',
         pdf_sha256: original.pdf_sha256,
+        attachments: attachments.map((attachment) => attachment.metadata),
       },
     });
     return {
@@ -348,6 +456,7 @@ export async function sendPendingTax(
       to,
       original,
       bytes: verifiedInvoicePdf(original),
+      attachments,
       attempt,
     };
   });
@@ -369,6 +478,7 @@ export async function sendPendingTax(
         content: reservation.bytes,
         contentType: 'application/pdf',
       },
+      ...reservation.attachments,
     ],
   });
   const status =

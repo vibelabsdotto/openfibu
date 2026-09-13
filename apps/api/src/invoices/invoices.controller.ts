@@ -10,12 +10,18 @@ import {
   Put,
   Query,
   Res,
+  BadRequestException,
+  UploadedFile,
+  UseInterceptors,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { memoryStorage } from 'multer';
 import type { Response } from 'express';
 import { Auth } from '../auth/auth.decorator';
 import type { AuthContext } from '../auth/auth.types';
 import {
   CreateInvoiceDto,
+  PreviewInvoiceDto,
   FinalizeInvoiceDto,
   CorrectionDto,
   RefundDto,
@@ -45,9 +51,64 @@ export class InvoicesController {
     return this.invoices.create(dto, auth.email);
   }
 
+  @Post('preview')
+  @HttpCode(200)
+  async preview(
+    @Body() dto: PreviewInvoiceDto,
+    @Res() res: Response,
+  ): Promise<void> {
+    const buffer = await this.invoices.preview(dto);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader(
+      'Content-Disposition',
+      'inline; filename="Rechnungsentwurf.pdf"',
+    );
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(buffer);
+  }
+
+  @Get('attachments')
+  listAttachments() {
+    return this.invoices.listAttachments();
+  }
+
+  @Post('attachments')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      storage: memoryStorage(),
+      limits: { fileSize: 10 * 1024 * 1024, files: 1, fields: 0 },
+    }),
+  )
+  async uploadAttachment(
+    @UploadedFile() file?: Express.Multer.File,
+    @Body() body?: Record<string, unknown>,
+  ) {
+    if (!file) throw new BadRequestException({ error: 'file_required' });
+    if (body && Object.keys(body).length)
+      throw new BadRequestException({ error: 'file_only' });
+    return this.invoices.uploadAttachment(file);
+  }
+
   @Get(':id')
   get(@Param('id') id: string) {
     return this.invoices.get(id);
+  }
+
+  @Get(':id/attachments/:documentId/file')
+  async attachmentFile(
+    @Param('id') id: string,
+    @Param('documentId') documentId: string,
+    @Res() res: Response,
+  ) {
+    const file = await this.invoices.getAttachmentFile(id, documentId);
+    res.setHeader('Content-Type', file.media_type);
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename*=UTF-8''${encodeURIComponent(file.filename)}`,
+    );
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.send(file.buffer);
   }
 
   @Put(':id')

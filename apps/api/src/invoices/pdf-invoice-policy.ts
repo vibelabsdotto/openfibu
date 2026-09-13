@@ -4,6 +4,37 @@ import { createHash } from 'node:crypto';
 export const TAX_NUMBER_RE = /^(?:\d{2,3}\/\d{3}\/\d{4,5}|\d{13})$/;
 export const VAT_ID_RE = /^DE\d{9}$/;
 export const SMALL_INVOICE_GROSS = 2500000;
+/** The PDF business-case opt-in is still required; absence is not foreign-country permission. */
+export function allowsMissingBuyer(source: {
+  invoice_format?: unknown;
+  pdf_business_case?: unknown;
+  pdf_recipient_consent?: unknown;
+  gross_total?: unknown;
+  seller_snapshot?: unknown;
+  buyer_snapshot?: unknown;
+  document_settings?: unknown;
+}): boolean {
+  const seller = source.seller_snapshot as Record<string, unknown> | undefined;
+  const buyer = source.buyer_snapshot as Record<string, unknown> | undefined;
+  const settings = source.document_settings as
+    Record<string, unknown> | undefined;
+  return (
+    source.invoice_format === 'pdf' &&
+    source.pdf_business_case === 'domestic-standard' &&
+    source.pdf_recipient_consent === true &&
+    Number(source.gross_total) > 0 &&
+    Number(source.gross_total) <= SMALL_INVOICE_GROSS &&
+    seller?.country === 'DE' &&
+    (buyer?.country == null ||
+      buyer.country === '' ||
+      buyer.country === 'DE') &&
+    (settings?.currency == null || settings.currency === 'EUR') &&
+    (settings?.tax_regime == null || settings.tax_regime === 'domestic') &&
+    [seller?.currency, buyer?.currency].every(
+      (c) => c === undefined || c === 'EUR',
+    )
+  );
+}
 export function berlinDate(now = new Date()): string {
   return new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Europe/Berlin',
@@ -19,9 +50,11 @@ export interface PdfInvoiceSource {
   pdf_recipient_consent?: boolean;
   seller_snapshot: Record<string, unknown>;
   buyer_snapshot: Record<string, unknown>;
-  gross_total: number | string;
+  gross_total: number | string | null;
   issue_date: string | null;
   delivery_date: string | null;
+  service_period_start?: string | null;
+  service_period_end?: string | null;
   finalized_pdf_b64: string | null;
   finalized_xml: string | null;
   pdf_sha256: string | null;
@@ -72,7 +105,7 @@ export function assertPdfScope(
     source.pdf_business_case !== 'domestic-standard' ||
     source.pdf_recipient_consent !== true ||
     source.seller_snapshot.country !== 'DE' ||
-    source.buyer_snapshot.country !== 'DE' ||
+    (source.buyer_snapshot.country !== 'DE' && !allowsMissingBuyer(source)) ||
     [source.seller_snapshot.currency, source.buyer_snapshot.currency].some(
       (c) => c !== undefined && c !== 'EUR',
     ) ||

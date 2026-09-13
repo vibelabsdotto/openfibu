@@ -19,29 +19,37 @@ import {
 export class InvoiceItemDto {
   @Allow() id?: string;
   @Allow() article_id?: string | null;
-  @Allow() description!: string;
-  @Allow() quantity?: string | number;
+  @Allow() name?: string | null;
+  @Allow() discount?: import('./document-settings').Discount | null;
+  @Allow() description?: string;
+  @Allow() quantity?: string | number | null;
   @Allow() unit?: string;
-  @Allow() net_price?: number;
-  @Allow() net_price_eur?: string | number;
-  @Allow() tax_rate?: string | number;
-  @Allow() service_period_start?: string;
-  @Allow() service_period_end?: string;
+  @Allow() net_price?: number | null;
+  @Allow() net_price_eur?: string | number | null;
+  @Allow() tax_rate?: string | number | null;
+  @Allow() service_period_start?: string | null;
+  @Allow() service_period_end?: string | null;
   @Allow() tax_exemption_reason?: string;
 }
-export class CreateInvoiceDto {
+export class InvoiceDraftFieldsDto {
+  @Allow() document_ids?: string[];
+  @Allow() document_settings?:
+    import('./document-settings').DocumentSettings | null;
+  @Allow() recipient?: import('./document-settings').Recipient | null;
   @IsOptional() @IsIn(['invoice', 'quote']) document_type?: string;
   @Allow() contact_id?: string | null;
-  @Allow() seller_contact_id?: string;
-  @Allow() idempotency_key?: string;
+  @Allow() seller_contact_id?: string | null;
   @Allow()
-  payment_terms?: import('./required-fields/payment-terms').PaymentTerms;
+  payment_terms?:
+    import('./required-fields/validation').DraftPaymentTerms | null;
   @Allow() seller_snapshot?: Record<string, unknown>;
   @Allow() buyer_snapshot?: Record<string, unknown>;
-  @Allow() issue_date?: string;
-  @Allow() due_date?: string;
-  @Allow() valid_until?: string;
-  @Allow() delivery_date?: string;
+  @Allow() issue_date?: string | null;
+  @Allow() due_date?: string | null;
+  @Allow() valid_until?: string | null;
+  @Allow() delivery_date?: string | null;
+  @Allow() service_period_start?: string | null;
+  @Allow() service_period_end?: string | null;
   @Allow() buyer_reference?: string;
   @Allow() notes?: string;
   @Allow()
@@ -54,18 +62,31 @@ export class CreateInvoiceDto {
   @Type(() => InvoiceItemDto)
   items?: InvoiceItemDto[];
 }
+export class CreateInvoiceDto extends InvoiceDraftFieldsDto {
+  @Allow() idempotency_key?: string;
+}
+export class PreviewInvoiceDto extends InvoiceDraftFieldsDto {
+  @Allow() invoice_id?: string;
+}
 export class UpdateInvoiceDto {
+  @Allow() document_ids?: string[];
+  @Allow() document_settings?:
+    import('./document-settings').DocumentSettings | null;
+  @Allow() recipient?: import('./document-settings').Recipient | null;
   @Allow() contact_id?: string | null;
-  @Allow() seller_contact_id?: string;
+  @Allow() seller_contact_id?: string | null;
   @Allow() expected_version?: number;
   @Allow()
-  payment_terms?: import('./required-fields/payment-terms').PaymentTerms;
+  payment_terms?:
+    import('./required-fields/validation').DraftPaymentTerms | null;
   @Allow() seller_snapshot?: Record<string, unknown>;
   @Allow() buyer_snapshot?: Record<string, unknown>;
-  @Allow() issue_date?: string;
-  @Allow() due_date?: string;
-  @Allow() valid_until?: string;
-  @Allow() delivery_date?: string;
+  @Allow() issue_date?: string | null;
+  @Allow() due_date?: string | null;
+  @Allow() valid_until?: string | null;
+  @Allow() delivery_date?: string | null;
+  @Allow() service_period_start?: string | null;
+  @Allow() service_period_end?: string | null;
   @Allow() buyer_reference?: string;
   @Allow() notes?: string;
   @IsOptional() @IsString() status?: string;
@@ -202,9 +223,27 @@ export class PendingTaxDto {
   @IsString() @MaxLength(500) application_reference!: string;
   @Equals(true) application_confirmed!: true;
   @Equals(true) incomplete_invoice_confirmed!: true;
-  @IsString() service_period_start!: string;
-  @IsString() service_period_end!: string;
-  @Equals(true) completed_single_period_confirmed!: true;
+  @ValidateIf((_o, value) => value !== undefined)
+  @IsIn(['monthly_services'])
+  service_scope?: 'monthly_services';
+  @ValidateIf(
+    (o: PendingTaxDto, value) =>
+      o.service_scope !== 'monthly_services' || value !== undefined,
+  )
+  @IsString()
+  service_period_start?: string | null;
+  @ValidateIf(
+    (o: PendingTaxDto, value) =>
+      o.service_scope !== 'monthly_services' || value !== undefined,
+  )
+  @IsString()
+  service_period_end?: string | null;
+  @ValidateIf(
+    (o: PendingTaxDto, value) =>
+      o.service_scope !== 'monthly_services' || value !== undefined,
+  )
+  @Equals(true)
+  completed_single_period_confirmed?: true;
   @IsUUID() idempotency_key!: string;
 }
 

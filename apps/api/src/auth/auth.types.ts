@@ -11,6 +11,8 @@ export type TokenScope = 'read' | 'write' | 'admin';
 
 export interface AuthContext {
   userId?: string;
+  /** Actual verified Better Auth session ID, never a client header. */
+  sessionId?: string;
   tokenId?: string;
   scopes?: TokenScope[];
   email: string;

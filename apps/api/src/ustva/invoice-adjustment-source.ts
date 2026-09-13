@@ -161,7 +161,6 @@ function validSource(s: Source, tenant: string): boolean {
         d.id === record.document_id &&
         d.content_sha256 === record.document_sha256 &&
         /^[0-9a-f]{64}$/.test(String(d.content_sha256)) &&
-        d.quarantined === false &&
         d.integrity_valid === true &&
         Number(d.bytes) > 0,
     );
@@ -288,8 +287,7 @@ export async function attachTaxCaseEvidence(
     doc.integrity_valid =
       !!bytes &&
       bytes.length === Number(doc.bytes) &&
-      createHash('sha256').update(bytes).digest('hex') === doc.content_sha256 &&
-      doc.quarantined === false;
+      createHash('sha256').update(bytes).digest('hex') === doc.content_sha256;
     delete doc.path;
     evidence.set(booking_id, [...(evidence.get(booking_id) ?? []), doc]);
   }

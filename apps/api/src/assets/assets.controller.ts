@@ -16,6 +16,7 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
+  Matches,
   MaxLength,
 } from 'class-validator';
 import {
@@ -25,6 +26,11 @@ import {
 } from './assets.service';
 
 export class CreateAssetDto {
+  @IsOptional()
+  @IsString()
+  @Matches(/^[a-f0-9]{64}$/)
+  expected_fingerprint?: string;
+
   @IsOptional()
   declining_rate_pct?: number | string;
 
@@ -163,6 +169,22 @@ export class AssetsController {
   @HttpCode(201)
   create(@Body() dto: CreateAssetDto): Promise<AssetDto> {
     return this.service.create(dto);
+  }
+
+  @Get('register')
+  register(@Query() query: Record<string, unknown>) {
+    return this.service.register(query);
+  }
+
+  @Get('acquisitions')
+  acquisitions(@Query() query: Record<string, unknown>) {
+    return this.service.acquisitions(query);
+  }
+
+  @Post('preview')
+  @HttpCode(200)
+  preview(@Body() dto: CreateAssetDto) {
+    return this.service.preview(dto);
   }
 
   @Get(':id/schedule')

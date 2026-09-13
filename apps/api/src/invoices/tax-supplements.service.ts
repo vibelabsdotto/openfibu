@@ -35,7 +35,12 @@ import type {
   SendTaxSupplementDto,
 } from './tax-supplements.dto';
 
+import {
+  isMonthlyInvoice,
+  assertRegisteredMonthlyOriginal,
+} from './monthly-lifecycle';
 interface Original extends PdfInvoiceSource {
+  pending_tax?: { service_scope?: unknown } | null;
   id: string;
   number: string;
   status: string;
@@ -149,6 +154,17 @@ export class TaxSupplementsService {
     if (!original) throw new NotFoundException({ error: 'not_found' });
     return original;
   }
+  private async assertOriginalScope(tx: DbExecutor, original: Original) {
+    if (
+      original.pending_tax?.service_scope === 'monthly_services' ||
+      (await isMonthlyInvoice(tx, original.id))
+    ) {
+      await assertRegisteredMonthlyOriginal(tx, original, undefined, true);
+    } else {
+      assertInvoiceOriginal(original);
+      assertPdfScope(original);
+    }
+  }
   private async archived(
     invoiceId: string,
     id: string,
@@ -243,6 +259,8 @@ export class TaxSupplementsService {
         sql`select pg_advisory_xact_lock(hashtextextended(${`invoice-email:${tenantId()}`},0))`,
       );
       const original = await this.original(invoiceId, tx, true);
+      if (original.pending_tax?.service_scope === 'monthly_services')
+        await assertRegisteredMonthlyOriginal(tx, original);
       const supplement = await this.archived(invoiceId, id, tx);
       await tx.execute(
         sql`select pg_advisory_xact_lock(hashtextextended(${`tax-supplement-send:${tenantId()}:${id}`},0))`,
@@ -261,6 +279,18 @@ export class TaxSupplementsService {
           prior.supplement_id !== supplement.id
         )
           throw new ConflictException({ error: 'idempotency_conflict' });
+        const attempt = attempts.find(
+          (a) =>
+            a.idempotency_key.toLowerCase() ===
+            dto.idempotency_key.toLowerCase(),
+        );
+        const requestedTo =
+          dto.to?.trim() ||
+          (typeof original.buyer_snapshot.email === 'string'
+            ? original.buyer_snapshot.email.trim()
+            : '');
+        if (!attempt || attempt.recipient !== requestedTo)
+          throw new ConflictException({ error: 'idempotency_conflict' });
         return null; // A lost response never causes another provider submission.
       }
       if (attempts.some((a) => a.status !== 'failed'))
@@ -275,8 +305,7 @@ export class TaxSupplementsService {
         throw new BadRequestException({
           error: 'tax_supplement_unsupported_original',
         });
-      assertInvoiceOriginal(original);
-      assertPdfScope(original);
+      await this.assertOriginalScope(tx, original);
       if (
         supplement.original_pdf_sha256 !== original.pdf_sha256 ||
         supplement.original_number !== original.number ||
@@ -381,6 +410,8 @@ export class TaxSupplementsService {
         sql`select pg_advisory_xact_lock(hashtextextended(${`tax-supplement-create:${tenantId()}`},0))`,
       );
       const original = await this.original(invoiceId, tx, true);
+      if (original.pending_tax?.service_scope === 'monthly_services')
+        await assertRegisteredMonthlyOriginal(tx, original);
       const existing = await tx.execute(
         sql`select *,idempotency_key=${dto.idempotency_key}::uuid same_key from invoice_tax_supplements where tenant_id=${tenantId()} and (invoice_id=${invoiceId} or idempotency_key=${dto.idempotency_key}) order by (idempotency_key=${dto.idempotency_key}::uuid) desc`,
       );
@@ -409,8 +440,7 @@ export class TaxSupplementsService {
         throw new BadRequestException({
           error: 'tax_supplement_unsupported_original',
         });
-      assertInvoiceOriginal(original);
-      assertPdfScope(original);
+      await this.assertOriginalScope(tx, original);
       const numbers = sellerNumbers(original.seller_snapshot);
       if (numbers[dto.kind])
         throw new ConflictException({ error: 'tax_supplement_target_exists' });

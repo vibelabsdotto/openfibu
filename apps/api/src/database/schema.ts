@@ -1,7 +1,14 @@
 import {
+  bigint,
+  boolean,
   check,
+  date,
   foreignKey,
   index,
+  integer,
+  jsonb,
+  unique,
+  uniqueIndex,
   pgTable,
   text,
   timestamp,
@@ -45,7 +52,7 @@ import {
   trips,
   workTimes,
 } from '../db/assets_time';
-import { ledgerSchema } from '../db/ledger';
+import { bankAccounts, bookings, documents, ledgerSchema } from '../db/ledger';
 import {
   companyDetails,
   contactAddresses,
@@ -53,6 +60,7 @@ import {
   contactTypeLinks,
   invoiceCorrections,
   invoiceItems,
+  invoiceAttachments,
   invoiceTemplates,
   invoicePayments,
   invoiceRefunds,
@@ -113,6 +121,397 @@ export const tenants = pgTable('tenants', {
     .defaultNow(),
 });
 
+// FinTS durable data only. PIN/TAN and live client/dialog objects stay in memory.
+// Immutable source/history triggers and evidence FK deferral are in migration 0041.
+export const bankConnections = pgTable(
+  'bank_connections',
+  {
+    id: uuid('id').primaryKey(),
+    tenantId: uuid('tenant_id').notNull(),
+    name: text('name').notNull(),
+    bankId: text('bank_id').notNull(),
+    bankUrl: text('bank_url').notNull(),
+    userId: text('user_id'),
+    status: text('status', {
+      enum: ['draft', 'connected', 'disconnected', 'error'],
+    })
+      .notNull()
+      .default('draft'),
+    bankingInfo: jsonb('banking_info').$type<Record<string, unknown>>(),
+    selectedTanMethodId: integer('selected_tan_method_id'),
+    selectedTanMediaName: text('selected_tan_media_name'),
+    lastSyncAt: timestamp('last_sync_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    unique('bank_connections_tenant_id_unique').on(t.tenantId, t.id),
+    foreignKey({
+      name: 'bank_connections_tenant_id_fkey',
+      columns: [t.tenantId],
+      foreignColumns: [tenants.id],
+    }),
+    index('bank_connections_tenant_created_idx').on(
+      t.tenantId,
+      t.createdAt,
+      t.id,
+    ),
+    check('bank_connections_name_check', sql`btrim(${t.name})<>''`),
+    check('bank_connections_bank_id_check', sql`${t.bankId} ~ '^[0-9]{8}$'`),
+    check('bank_connections_bank_url_check', sql`btrim(${t.bankUrl})<>''`),
+    check(
+      'bank_connections_status_check',
+      sql`${t.status} IN ('draft','connected','disconnected','error')`,
+    ),
+    check(
+      'bank_connections_banking_info_check',
+      sql`jsonb_typeof(${t.bankingInfo})='object'`,
+    ),
+  ],
+);
+
+export const bankAccountLinks = pgTable(
+  'bank_account_links',
+  {
+    id: uuid('id').primaryKey(),
+    tenantId: uuid('tenant_id').notNull(),
+    connectionId: uuid('connection_id').notNull(),
+    bankAccountId: uuid('bank_account_id').notNull(),
+    accountKey: text('account_key').notNull(),
+    accountIdentity: text('account_identity').notNull(),
+    accountNumber: text('account_number').notNull().default(''),
+    subAccount: text('sub_account').notNull().default(''),
+    iban: text('iban').notNull().default(''),
+    bic: text('bic').notNull().default(''),
+    name: text('name').notNull().default(''),
+    holder: text('holder').notNull().default(''),
+    currency: text('currency').notNull().default('EUR'),
+    canSync: boolean('can_sync').notNull().default(false),
+    canBalance: boolean('can_balance').notNull().default(false),
+    active: boolean('active').notNull().default(true),
+    lastSyncAt: timestamp('last_sync_at', { withTimezone: true }),
+    balanceEur: text('balance_eur'),
+    balanceAsOf: timestamp('balance_as_of', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    unique('bank_account_links_tenant_id_unique').on(t.tenantId, t.id),
+    unique('bank_account_links_account_scope_unique').on(
+      t.tenantId,
+      t.id,
+      t.bankAccountId,
+      t.accountIdentity,
+    ),
+    foreignKey({
+      name: 'bank_account_links_tenant_id_fkey',
+      columns: [t.tenantId],
+      foreignColumns: [tenants.id],
+    }),
+    foreignKey({
+      name: 'bank_account_links_connection_fk',
+      columns: [t.tenantId, t.connectionId],
+      foreignColumns: [bankConnections.tenantId, bankConnections.id],
+    }),
+    foreignKey({
+      name: 'bank_account_links_bank_account_fk',
+      columns: [t.tenantId, t.bankAccountId],
+      foreignColumns: [bankAccounts.tenantId, bankAccounts.id],
+    }),
+    index('bank_account_links_connection_idx').on(t.tenantId, t.connectionId),
+    uniqueIndex('bank_account_links_active_account_unique')
+      .on(t.tenantId, t.bankAccountId)
+      .where(sql`${t.active}`),
+    uniqueIndex('bank_account_links_active_key_unique')
+      .on(t.tenantId, t.connectionId, t.accountKey)
+      .where(sql`${t.active}`),
+    check(
+      'bank_account_links_account_key_check',
+      sql`btrim(${t.accountKey})<>''`,
+    ),
+    check(
+      'bank_account_links_account_identity_check',
+      sql`btrim(${t.accountIdentity})<>''`,
+    ),
+    check(
+      'bank_account_links_currency_check',
+      sql`${t.currency} ~ '^[A-Z]{3}$'`,
+    ),
+  ],
+);
+
+export const bankSyncRuns = pgTable(
+  'bank_sync_runs',
+  {
+    id: uuid('id').primaryKey(),
+    tenantId: uuid('tenant_id').notNull(),
+    connectionId: uuid('connection_id').notNull(),
+    status: text('status', { enum: ['preview', 'committed', 'failed'] })
+      .notNull()
+      .default('preview'),
+    version: integer('version').notNull().default(1),
+    fromDate: date('from_date').notNull(),
+    toDate: date('to_date').notNull(),
+    commitHash: text('commit_hash'),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    committedAt: timestamp('committed_at', { withTimezone: true }),
+  },
+  (t) => [
+    unique('bank_sync_runs_tenant_id_unique').on(t.tenantId, t.id),
+    foreignKey({
+      name: 'bank_sync_runs_tenant_id_fkey',
+      columns: [t.tenantId],
+      foreignColumns: [tenants.id],
+    }),
+    foreignKey({
+      name: 'bank_sync_runs_connection_fk',
+      columns: [t.tenantId, t.connectionId],
+      foreignColumns: [bankConnections.tenantId, bankConnections.id],
+    }),
+    index('bank_sync_runs_tenant_created_idx').on(
+      t.tenantId,
+      t.createdAt,
+      t.id,
+    ),
+    index('bank_sync_runs_connection_idx').on(t.tenantId, t.connectionId),
+    check(
+      'bank_sync_runs_status_check',
+      sql`${t.status} IN ('preview','committed','failed')`,
+    ),
+    check('bank_sync_runs_version_check', sql`${t.version}>0`),
+    check(
+      'bank_sync_runs_commit_hash_check',
+      sql`${t.commitHash} ~ '^[a-f0-9]{64}$'`,
+    ),
+    check(
+      'bank_sync_runs_dates_check',
+      sql`isfinite(${t.fromDate}) AND isfinite(${t.toDate}) AND ${t.fromDate}<=${t.toDate}`,
+    ),
+    check(
+      'bank_sync_runs_commit_check',
+      sql`(${t.status}='committed' AND ${t.commitHash} IS NOT NULL AND ${t.committedAt} IS NOT NULL) OR (${t.status}<>'committed' AND ${t.commitHash} IS NULL AND ${t.committedAt} IS NULL)`,
+    ),
+  ],
+);
+
+export const bankSources = pgTable(
+  'bank_sources',
+  {
+    id: uuid('id').primaryKey(),
+    tenantId: uuid('tenant_id').notNull(),
+    runId: uuid('run_id').notNull(),
+    documentId: uuid('document_id').notNull(),
+    sourceKey: text('source_key').notNull(),
+    accountLinkId: uuid('account_link_id').notNull(),
+    sha256: text('sha256').notNull(),
+    format: text('format', { enum: ['camt', 'mt940'] }).notNull(),
+  },
+  (t) => [
+    unique('bank_sources_tenant_id_unique').on(t.tenantId, t.id),
+    unique('bank_sources_run_key_unique').on(t.tenantId, t.runId, t.sourceKey),
+    unique('bank_sources_scope_unique').on(
+      t.tenantId,
+      t.runId,
+      t.accountLinkId,
+      t.id,
+    ),
+    foreignKey({
+      name: 'bank_sources_tenant_id_fkey',
+      columns: [t.tenantId],
+      foreignColumns: [tenants.id],
+    }),
+    foreignKey({
+      name: 'bank_sources_run_fk',
+      columns: [t.tenantId, t.runId],
+      foreignColumns: [bankSyncRuns.tenantId, bankSyncRuns.id],
+    }),
+    foreignKey({
+      name: 'bank_sources_document_fk',
+      columns: [t.tenantId, t.documentId],
+      foreignColumns: [documents.tenantId, documents.id],
+    }),
+    foreignKey({
+      name: 'bank_sources_account_link_fk',
+      columns: [t.tenantId, t.accountLinkId],
+      foreignColumns: [bankAccountLinks.tenantId, bankAccountLinks.id],
+    }),
+    index('bank_sources_document_idx').on(t.tenantId, t.documentId),
+    index('bank_sources_account_link_idx').on(t.tenantId, t.accountLinkId),
+    check('bank_sources_source_key_check', sql`btrim(${t.sourceKey})<>''`),
+    check('bank_sources_sha256_check', sql`${t.sha256} ~ '^[a-f0-9]{64}$'`),
+    check('bank_sources_format_check', sql`${t.format} IN ('camt','mt940')`),
+  ],
+);
+
+export const bankTransactions = pgTable(
+  'bank_transactions',
+  {
+    id: uuid('id').primaryKey(),
+    tenantId: uuid('tenant_id').notNull(),
+    runId: uuid('run_id').notNull(),
+    accountLinkId: uuid('account_link_id').notNull(),
+    bankAccountId: uuid('bank_account_id').notNull(),
+    accountIdentity: text('account_identity').notNull(),
+    sourceId: uuid('source_id').notNull(),
+    sourceEntryKey: text('source_entry_key').notNull(),
+    identityKey: text('identity_key').notNull(),
+    fingerprint: text('fingerprint').notNull(),
+    bankReference: text('bank_reference'),
+    bookingDate: date('booking_date').notNull(),
+    valueDate: date('value_date'),
+    amount: bigint('amount', { mode: 'number' }).notNull(),
+    amountDecimal: text('amount_decimal').notNull(),
+    currency: text('currency').notNull(),
+    counterpartyName: text('counterparty_name').notNull().default(''),
+    counterpartyIban: text('counterparty_iban').notNull().default(''),
+    purpose: text('purpose').notNull().default(''),
+    booked: boolean('booked').notNull(),
+    status: text('status', {
+      enum: ['new', 'duplicate', 'review', 'unsupported', 'imported'],
+    })
+      .notNull()
+      .default('new'),
+    reviewReason: text('review_reason'),
+    bookingId: uuid('booking_id'),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    unique('bank_transactions_tenant_id_unique').on(t.tenantId, t.id),
+    unique('bank_transactions_source_entry_unique').on(
+      t.tenantId,
+      t.sourceId,
+      t.sourceEntryKey,
+    ),
+    foreignKey({
+      name: 'bank_transactions_tenant_id_fkey',
+      columns: [t.tenantId],
+      foreignColumns: [tenants.id],
+    }),
+    foreignKey({
+      name: 'bank_transactions_run_fk',
+      columns: [t.tenantId, t.runId],
+      foreignColumns: [bankSyncRuns.tenantId, bankSyncRuns.id],
+    }),
+    foreignKey({
+      name: 'bank_transactions_account_link_fk',
+      columns: [
+        t.tenantId,
+        t.accountLinkId,
+        t.bankAccountId,
+        t.accountIdentity,
+      ],
+      foreignColumns: [
+        bankAccountLinks.tenantId,
+        bankAccountLinks.id,
+        bankAccountLinks.bankAccountId,
+        bankAccountLinks.accountIdentity,
+      ],
+    }),
+    foreignKey({
+      name: 'bank_transactions_bank_account_fk',
+      columns: [t.tenantId, t.bankAccountId],
+      foreignColumns: [bankAccounts.tenantId, bankAccounts.id],
+    }),
+    foreignKey({
+      name: 'bank_transactions_source_fk',
+      columns: [t.tenantId, t.runId, t.accountLinkId, t.sourceId],
+      foreignColumns: [
+        bankSources.tenantId,
+        bankSources.runId,
+        bankSources.accountLinkId,
+        bankSources.id,
+      ],
+    }),
+    foreignKey({
+      name: 'bank_transactions_booking_fk',
+      columns: [t.tenantId, t.bookingId],
+      foreignColumns: [bookings.tenantId, bookings.id],
+    }),
+    uniqueIndex('bank_transactions_imported_identity_unique')
+      .on(t.tenantId, t.accountIdentity, t.identityKey)
+      .where(sql`${t.status}='imported'`),
+    uniqueIndex('bank_transactions_imported_account_identity_unique')
+      .on(t.tenantId, t.bankAccountId, t.identityKey)
+      .where(sql`${t.status}='imported'`),
+    uniqueIndex('bank_transactions_booking_unique')
+      .on(t.tenantId, t.bookingId)
+      .where(sql`${t.bookingId} IS NOT NULL`),
+    index('bank_transactions_run_idx').on(
+      t.tenantId,
+      t.runId,
+      t.createdAt,
+      t.id,
+    ),
+    index('bank_transactions_fingerprint_idx').on(
+      t.tenantId,
+      t.accountIdentity,
+      t.fingerprint,
+    ),
+    check(
+      'bank_transactions_account_identity_check',
+      sql`btrim(${t.accountIdentity})<>''`,
+    ),
+    check(
+      'bank_transactions_source_entry_key_check',
+      sql`btrim(${t.sourceEntryKey})<>''`,
+    ),
+    check(
+      'bank_transactions_identity_key_check',
+      sql`btrim(${t.identityKey})<>''`,
+    ),
+    check(
+      'bank_transactions_fingerprint_check',
+      sql`btrim(${t.fingerprint})<>''`,
+    ),
+    check(
+      'bank_transactions_booking_date_check',
+      sql`isfinite(${t.bookingDate})`,
+    ),
+    check('bank_transactions_value_date_check', sql`isfinite(${t.valueDate})`),
+    check(
+      'bank_transactions_currency_check',
+      sql`${t.currency} ~ '^[A-Z]{3}$'`,
+    ),
+    check(
+      'bank_transactions_status_check',
+      sql`${t.status} IN ('new','duplicate','review','unsupported','imported')`,
+    ),
+    check(
+      'bank_transactions_amount_check',
+      sql`CASE WHEN length(${t.amountDecimal})<=100 AND ${t.amountDecimal} ~ '^-?[0-9]+([.][0-9]+)?$' THEN round(${t.amountDecimal}::numeric*10000)=${t.amount}::numeric ELSE false END`,
+    ),
+    check(
+      'bank_transactions_imported_check',
+      sql`(${t.status}='imported' AND ${t.bookingId} IS NOT NULL AND ${t.booked} AND ${t.currency}='EUR') OR (${t.status}<>'imported' AND ${t.bookingId} IS NULL)`,
+    ),
+  ],
+);
+
+export const bankingSchema = {
+  bankConnections,
+  bankAccountLinks,
+  bankSyncRuns,
+  bankSources,
+  bankTransactions,
+};
+export type BankConnectionRow = typeof bankConnections.$inferSelect;
+export type BankAccountLinkRow = typeof bankAccountLinks.$inferSelect;
+export type BankSyncRunRow = typeof bankSyncRuns.$inferSelect;
+export type BankSourceRow = typeof bankSources.$inferSelect;
+export type BankTransactionRow = typeof bankTransactions.$inferSelect;
+
 /** Full schema — used for the drizzle instance. */
 export const databaseSchema = {
   user,
@@ -122,6 +521,7 @@ export const databaseSchema = {
   apiTokens,
   tenants,
   ...ledgerSchema,
+  ...bankingSchema,
   ...filingSchema,
   ...invoiceTaxSupplementSchema,
   ...invoicePendingTaxSchema,
@@ -143,6 +543,7 @@ export const databaseSchema = {
   personRoles,
   invoices,
   invoiceItems,
+  invoiceAttachments,
   invoiceTemplates,
   invoicePayments,
   invoiceRefunds,

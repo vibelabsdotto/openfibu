@@ -69,7 +69,7 @@ The initial chart includes due VAT 3801 and deferred VAT 3811/3816 as well as ex
 
 ## Verification evidence
 
-All report PostgreSQL fixtures execute the real migration set with triggers and composite tenant FKs. Former LIKE-table clones were removed; impossible foreign/legacy fixtures now assert the real database rejection instead of disabling guards.
+The following records are historical execution evidence. The report suites and their additional producer matrices have since been removed under the approved test reduction. They do not describe the current executable coverage, which is defined in `../../../../docs/CONTRACT.md`. At the time, the report fixtures executed the real migration set with triggers and composite tenant FKs rather than LIKE-table clones.
 
 - Refund consumer RED: `gates/b2de4f97a32a4e19b7cbeb0061d8e5b0`, missing unpaid correction/refund totals and evidence blocking reproduced through actual invoice HTTP production.
 - Empty-database bootstrap RED: `gates/4ce40f84edf648f296c972d660d9503b`, actual mixed-rate finalize failed due to missing required accounts. No manually inserted fixture account masked it.

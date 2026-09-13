@@ -25,8 +25,13 @@ export class ContactsController {
   constructor(private readonly contacts: ContactsService) {}
 
   @Get()
-  list(@Query('type') type?: string, @Query('search') search?: string) {
-    return this.contacts.list({ type, search });
+  list(
+    @Query('type') type?: string,
+    @Query('search') search?: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.contacts.list({ type, search, page, limit });
   }
 
   @Post()

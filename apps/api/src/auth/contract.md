@@ -1,6 +1,6 @@
 # Authentication and authorization contract
 
-This contract describes the current server controls. `AUDIT.md` separates verified code from outstanding deployment and organizational controls. It does not claim production or DSGVO compliance.
+This contract describes the current server controls. Local tests do not establish deployed controls or production or DSGVO compliance. The delivery and verification scope is defined in `../../../../docs/CONTRACT.md`.
 
 ## Identity and sessions
 
@@ -56,8 +56,6 @@ Migration `0016_auth_controls.sql` contains legacy credentials without deleting 
 
 ## Verification
 
-`app-security.pg.spec.ts` starts the real AppModule against a newly migrated loopback PostgreSQL database. It enumerates registered controllers and checks every private route over HTTP for missing-auth and insufficient-scope rejection. It exercises ordinary Better Auth login, signed/raw cookies, one-use invitations, roles, disabling, re-enabling, token revocation and tenant separation.
+The AppModule-wide authentication and route/scope suite has been removed under the approved test reduction. The capital-classification suite retains actual AuthGuard and bearer authorization for its specific endpoints. `../common/security/http-security.spec.ts` checks production middleware and the raw Better Auth handler, not a real session or every private route. Log-redaction tests, CLI credential handling and the Web server-session test remain separate checks.
 
-Its BFF test copies the real web source/configuration to a disposable directory and starts an actual Next server. Password login, session reads, token creation, CSRF denial and sign-out pass through the real rewrites. It neither replaces auth/authorization providers with mocks nor modifies the shared `.next` build.
-
-Use an explicitly created `auth_security_*` database on `127.0.0.1:55435` with `AUTH_TEST_DATABASE_URL`. Set `VA_ISO_DB` as well to run tenant-isolation tests instead of skipping them. `AUTH_SECURITY_EVIDENCE_DIR` optionally records the actual route and scope matrices. The integration suite removes its own database and Next process/directory on completion.
+Ordinary password login, invitation concurrency, cookie signatures, account lifecycle and the full permission matrix are no longer automatically verified. No remaining API assertion establishes browser login or deployed OAuth behavior. Local database tests are authorized on the existing Docker development PostgreSQL under `../../../../AGENTS.md`; the native test cluster remains removed.

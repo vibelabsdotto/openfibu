@@ -133,8 +133,11 @@ export class ContactsService {
     page?: string | number;
     limit?: string | number;
   }): Promise<ContactShape[]> {
-    const page = Math.max(1, Number(query.page ?? 1) || 1);
-    const limit = Math.min(100, Math.max(1, Number(query.limit ?? 50) || 50));
+    const page = Math.max(1, parseInt(String(query.page ?? 1), 10) || 1);
+    const limit = Math.min(
+      100,
+      Math.max(1, parseInt(String(query.limit ?? 50), 10) || 50),
+    );
     const offset = (page - 1) * limit;
     const search = (query.search ?? '').trim();
     const type = (query.type ?? '').trim();
@@ -160,7 +163,7 @@ export class ContactsService {
         ? sql`where ${sql.join(conditions, sql` and `)}`
         : sql``;
     const result = await this.db.execute(
-      sql`select * from contacts ${where} order by display_name asc limit ${limit} offset ${offset}`,
+      sql`select * from contacts ${where} order by display_name asc, id asc limit ${limit} offset ${offset}`,
     );
     const rows = result.rows as ContactRow[];
     return this.withEmbedded(rows);

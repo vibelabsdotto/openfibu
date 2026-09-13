@@ -117,7 +117,7 @@ async function verifyEvidence(
   const sha256 = createHash('sha256').update(bytes).digest('hex');
   const r =
     await exec.execute(sql`select id from documents where tenant_id=${ctx.tenant_id} and id=${evidence.document_id}
-    and not quarantined and path<>'' and extracted_json->'scan'->>'status'='clean' and bytes=${bytes.length} and content_sha256=${sha256} for share`);
+    and path<>'' and bytes=${bytes.length} and content_sha256=${sha256} for share`);
   if (!r.rows.length) fail('evidence_invalid');
   return { sha256, bytes: bytes.length };
 }
@@ -177,7 +177,7 @@ export async function registerMonthlyContractTx(
         tax_total: string;
         gross_total: string;
         pdf_sha256: string;
-        pending_tax: unknown;
+        pending_tax: { service_scope?: unknown } | null;
       }
     | undefined;
   if (
@@ -187,7 +187,11 @@ export async function registerMonthlyContractTx(
     !header.pdf_sha256
   )
     fail('finalized_invoice_required');
-  if (header.pending_tax) fail('monthly_pending_tax_combination_unsupported');
+  if (
+    header.pending_tax &&
+    header.pending_tax.service_scope !== 'monthly_services'
+  )
+    fail('pending_tax_service_scope_mismatch');
   if (
     header.seller_snapshot.country !== 'DE' ||
     header.buyer_snapshot.country !== 'DE'

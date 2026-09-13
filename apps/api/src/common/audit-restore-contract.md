@@ -1,6 +1,6 @@
 # Restricted restore and audit contract
 
-Authoritative implementation is `drizzle/0020_core_followup.sql`. This file freezes the exporter integration contract. It supersedes the earlier `.db.restore_insert` note in `bookings/AUDIT.md`.
+Authoritative implementation is `drizzle/0020_core_followup.sql`. This file describes the exporter integration contract.
 
 ## Required order on one client
 
@@ -22,6 +22,6 @@ The helper does not disable triggers, permit posted-row UPDATE/DELETE, waive clo
 - Check that normal application changes after commit no longer receive restore labels. Check that a least-privilege runtime role cannot call the helper or forge authorization through `SET vibe.restore='on'`.
 - A restored number range may reuse an already imported original `number_range.allocate` reservation only when tenant, emitted kind/number, range ID and sequence match. Its row-insert restore observation still gets recorded. No number or audit event is silently discarded.
 
-`bookings-postgres.spec.ts` covers exact preservation of existing source audit rows, a restored full-row snapshot, central labelling of a non-core audit writer, legacy capability checks, transaction reset, and runtime role denial. Parent/export owns fresh backup replay with exact whole-database equality and enumerated observation proof.
+The general export/replay and runtime-role suites have been removed under the approved test reduction. `../bookings/capital-classification-http.pg.spec.ts` retains a particular capital replay, source-row equality, restore-observation and restricted-role case. It does not establish restoration of every business data type or the complete operator privilege matrix above. The current verification scope and database restrictions are defined in `../../../../docs/CONTRACT.md`.
 
-This does not establish deployed runtime/owner credential separation, independent database-administrator logging, an approved emergency procedure, or historical audit recovery before the original baseline migration.
+This does not establish deployed runtime/owner credential separation, independent database-administrator logging, an approved emergency procedure, or historical audit recovery before the original baseline migration. A role with arbitrary audit INSERT can still add misleading history; a table owner can replace functions or disable triggers. Restricted restore is not an audit anti-forgery mechanism.

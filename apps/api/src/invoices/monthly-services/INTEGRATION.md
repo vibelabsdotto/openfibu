@@ -74,7 +74,7 @@ const refund = {
 };
 ```
 
-`event_id` is generated server-side; `source_event_id` identifies the original receipt event, not `invoice_payments.id`. The stored event exposes its `invoice_payment_id` separately. `content_base64` is an internal integration input obtained from document storage, not a replacement for original-byte download/verification or a public assertion of actual performance. The evidence document must be nonquarantined, clean-scanned, byte/hash matching and tenant-bound. All custom entries receive the existing `booking_evidence` original review and audit.
+`event_id` is generated server-side; `source_event_id` identifies the original receipt event, not `invoice_payments.id`. The stored event exposes its `invoice_payment_id` separately. `content_base64` is an internal integration input obtained from document storage, not a replacement for original-byte download/verification or a public assertion of actual performance. The evidence document must be byte/hash matching and tenant-bound. All custom entries receive the existing `booking_evidence` original review and audit.
 
 `reporting.ts`:
 

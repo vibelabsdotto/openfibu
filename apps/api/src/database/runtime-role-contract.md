@@ -1,10 +1,10 @@
 # Production database roles and operator sequence
 
-This contract replaces automatic production setup by `DatabaseService.onModuleInit`. No production role or database was created by this implementation. The PostgreSQL proof uses disposable roles and databases on the authorized loopback test server.
+This contract replaces automatic production setup by `DatabaseService.onModuleInit`. No production role or database was created by this implementation. The general operator/runtime regression suite has been removed under the approved test reduction; the production requirements below remain unchanged.
 
 ## Deployment boundary
 
-Use a dedicated application database with application objects in `public`. The tested server is PostgreSQL 17. The operator scripts reject a superuser or a role that does not own the database and all its application tables. Do not use the cluster administrator as the migration login.
+Use a dedicated application database with application objects in `public`. Earlier operator verification used PostgreSQL 17; the current local test server uses PostgreSQL 16 and does not repeat that complete proof. The operator scripts reject a superuser or a role that does not own the database and all its application tables. Do not use the cluster administrator as the migration login.
 
 - `va_owner` owns the application database, schema objects, tables and routines. Its credentials belong only to an operator migration, initialization, bootstrap or restore job. They must not be mounted in the HTTP container.
 - `va_runtime` is a separate login with no role memberships, including NOINHERIT memberships that would allow SET ROLE. It has no SUPERUSER, CREATEDB, CREATEROLE, REPLICATION or BYPASSRLS attribute. It owns no application object. It receives CONNECT, schema USAGE and the explicit table/function permissions in `scripts/db-privileges.ts`.
@@ -71,7 +71,7 @@ NODE_ENV=production node apps/api/dist/src/main.js
 
 The image's operator commands are `node apps/api/dist/scripts/db-migrate.js` and `DB_RUNTIME_ROLE=va_runtime node apps/api/dist/scripts/db-runtime-grants.js`. Keep migration SQL and seed assets packaged for the operator command; the production HTTP command does not write them.
 
-GET `/health` must return `{"ok":true,"db":true}`. Test an authenticated business write, then inspect its stored row and audit events using runtime credentials. The local regression uses an actual password session and a posted booking with immutable source evidence, not a mocked database or a substituted controller.
+GET `/health` must return `{"ok":true,"db":true}`. Test an authenticated business write, then inspect its stored row and audit events using runtime credentials. This is an operator acceptance requirement, not a claim that the reduced local test set verifies real password login and production-role startup.
 
 ## Upgrade and restore
 
@@ -90,7 +90,7 @@ Audit triggers and application audit writers run with invoker privileges. They r
 
 ## Expected negative results
 
-Run destructive probes only in a disposable verification database. They are covered by `runtime-role.pg.spec.ts`.
+Run destructive probes only in a disposable verification database. The general automated privilege matrix has been removed; these expected results remain requirements, not current test coverage.
 
 | Attempt using the runtime login | Expected result |
 | --- | --- |
@@ -109,19 +109,10 @@ Run destructive probes only in a disposable verification database. They are cove
 
 Existing posted/source rows and existing audit rows resist runtime UPDATE, DELETE, TRUNCATE and disabled-trigger/restore bypasses under the verified grants. That does not make a compromised database login harmless. The runtime can still perform allowed business mutations, read data across application tenants at the database layer, create identity/session records, set application-attribution GUCs and append audit rows with claimed actors, reasons or action labels. An appended `restore.*` label is not proof that the restricted restore helper ran. Authenticated HTTP guards are not a boundary against direct SQL using stolen runtime credentials.
 
-The regression deliberately demonstrates that the runtime can append an untrusted actor claim while it cannot rewrite the original event set. There is no signing service, external witness or independent administrator audit chain here. Separate DBA logging, credential incident response, backup retention, tenant isolation policy, encryption and production deployment verification remain operator responsibilities.
+A runtime INSERT permission does not authenticate an appended actor claim. There is no signing service, external witness or independent administrator audit chain here. Separate DBA logging, credential incident response, backup retention, tenant isolation policy, encryption and production deployment verification remain operator responsibilities.
 
 ## Verification
 
-From the repository with the authorized disposable PostgreSQL control URL:
-
-```sh
-VA_ISO_DB=postgres://vibe@127.0.0.1:55435/closure_baseline \
-  npm run test --workspace apps/api -- --runInBand src/database/runtime-role.pg.spec.ts
-npm run typecheck --workspace apps/api
-npm run build --workspace apps/api
-```
-
-The suite creates only random `va_runtime_*` databases and `va_owner_*`/`va_http_*` test roles, compiles the real application into a disposable tree, invokes the compiled standalone operator programs, starts the compiled real `main.js`, verifies fresh and upgraded health, signed password login, business posting/audits and the negative capability matrix, then drops its databases/roles and checks their absence. Its synthetic source document fixture does not claim antivirus verification. No deployed HTTPS, production role state or production migration is established by this local proof.
+The remaining capital-classification suite checks specific restricted-role operations in its own temporary database on the existing Docker development PostgreSQL. It is not an execution test for compiled operator programs, a complete startup/upgrade matrix, password authentication, PG17 MAINTAIN privileges or deployed role separation. The current command and limits are in `../../../../AGENTS.md` and `../../../../docs/CONTRACT.md`.
 
 Parent integration requires package scripts `db:migrate = tsx scripts/db-migrate.ts` and `db:grant-runtime = tsx scripts/db-runtime-grants.ts`, the built operator scripts and `db-privileges.js` in build verification, and the full `dist`, seed and numbered SQL assets in the API image. Remove or explicitly redirect the obsolete `scripts/migrate.ts` entry; it must not call the HTTP lifecycle to perform operator work.

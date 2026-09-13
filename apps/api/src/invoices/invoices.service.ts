@@ -8,9 +8,17 @@ import {
 import { sql } from 'drizzle-orm';
 import { createHash, randomUUID } from 'node:crypto';
 import { readDocumentOriginal } from '../documents/document-storage';
+import { DocumentsService } from '../documents/documents.service';
 import { emailConfig, sendEmail, EmailResult } from '../common/unosend';
 import { renderInvoicePdf } from './invoice-pdf';
 import { loadInvoiceLogo } from './invoice-logo';
+import {
+  assertEditorFinalization,
+  type DocumentSettings,
+  type Recipient,
+  type Discount,
+} from './document-settings';
+import { fail } from './required-fields/errors';
 import { DatabaseService } from '../database/database.service';
 import { writeAudit, type DbExecutor } from '../common/audit';
 import { assertPeriodOpen } from '../common/periods';
@@ -33,6 +41,7 @@ import {
 } from '../money';
 import type {
   CreateInvoiceDto,
+  PreviewInvoiceDto,
   CorrectionDto,
   RefundDto,
   PaymentDto,
@@ -41,12 +50,19 @@ import type {
 import {
   sellerNumbers,
   SMALL_INVOICE_GROSS,
+  allowsMissingBuyer,
   assertInvoiceOriginal,
 } from './pdf-invoice-policy';
 import type { FinalizeInvoiceDto, SendInvoiceDto } from './dto';
 import type { AuthContext } from '../auth/auth.types';
 import { assertTaxSupplementWrite } from './invoice-write-policy';
 import { RequiredFieldsStore } from './required-fields/store';
+import {
+  invoiceAttachmentFile,
+  readInvoiceAttachments,
+  verifiedInvoiceAttachments,
+  type InvoiceAttachment,
+} from './invoice-attachments';
 import {
   assertCompletedOriginal,
   assertCompletedPdfScope,
@@ -55,9 +71,11 @@ import {
 import {
   inspectRequiredFields,
   prepareDraft,
+  hasAmounts,
   recheckInvoice,
 } from './required-fields/validation';
 import type { FieldIssue } from './required-fields/errors';
+import { effectivePeriod } from './service-period';
 import {
   appendMonthlyEventTx,
   registerMonthlyContractTx,
@@ -65,6 +83,7 @@ import {
 } from './monthly-services/persistence';
 import {
   assertMonthlyOriginal,
+  assertRegisteredMonthlyOriginal,
   assertMonthlyPdfScope,
   assertServiceCommand,
   invoicePeriodView,
@@ -79,6 +98,7 @@ import {
 import type { ServiceEventDto } from './dto';
 import {
   acceptPendingTax,
+  monthlyTaxDeadlines,
   assertPendingOwner,
   pendingTaxFingerprint,
   pendingTaxRead,
@@ -90,9 +110,9 @@ import {
 import {
   assertInvoiceTransition,
   computeTotals,
+  computeInvoiceAmounts,
   invoiceLineNet,
   DEBTOR_ACCOUNT_NUMBER,
-  OPEN_ITEM_STATUSES,
   rateKey,
   REVENUE_ACCOUNT_BY_RATE,
 } from './invoice-math';
@@ -114,27 +134,37 @@ function salesDb(dbService: DatabaseService): SalesDb {
 }
 
 export interface InvoiceItemShape {
+  name?: string | null;
+  discount?: Discount | null;
+  base_net?: number;
+  discount_amount?: number;
+  document_discount_amount?: number;
   id: string;
   position: number;
   article_id: string | null;
   description: string;
-  quantity: string;
+  quantity: string | null;
   unit: string;
-  net_price: number;
-  net_price_eur: string;
-  tax_rate: string;
+  net_price: number | null;
+  net_price_eur: string | null;
+  tax_rate: string | null;
   service_period_start?: string | null;
   service_period_end?: string | null;
   tax_exemption_reason?: string | null;
-  line_net: number;
-  line_net_eur: string;
-  line_tax: number;
-  line_tax_eur: string;
-  line_gross: number;
-  line_gross_eur: string;
+  line_net: number | null;
+  line_net_eur: string | null;
+  line_tax: number | null;
+  line_tax_eur: string | null;
+  line_gross: number | null;
+  line_gross_eur: string | null;
 }
 
 export interface InvoiceShape {
+  totals_complete: boolean;
+  document_ids: string[];
+  attachments: InvoiceAttachment[];
+  document_settings?: DocumentSettings | null;
+  recipient?: Recipient | null;
   id: string;
   document_type: string;
   number: string;
@@ -147,6 +177,10 @@ export interface InvoiceShape {
   draft_version?: number;
   required_field_issues?: FieldIssue[];
   monthly_service?: boolean;
+  tax_completion_deadlines?: ReturnType<
+    typeof monthlyTaxDeadlines
+  >['tax_completion_deadlines'];
+  tax_completion_due_date?: string;
   payment_request_remaining?: number;
   recognized_receivable_remaining?: number;
   refund_due?: number;
@@ -158,6 +192,8 @@ export interface InvoiceShape {
   due_date: string | null;
   valid_until: string | null;
   delivery_date: string | null;
+  service_period_start?: string | null;
+  service_period_end?: string | null;
   invoice_format?: string;
   pdf_business_case?: string | null;
   pdf_recipient_consent?: boolean;
@@ -170,17 +206,17 @@ export interface InvoiceShape {
   xml_sha256: string | null;
   pdf_sha256: string | null;
   notes: string;
-  net_total: number;
-  net_total_eur: string;
-  tax_total: number;
-  tax_total_eur: string;
-  gross_total: number;
-  gross_total_eur: string;
+  net_total: number | null;
+  net_total_eur: string | null;
+  tax_total: number | null;
+  tax_total_eur: string | null;
+  gross_total: number | null;
+  gross_total_eur: string | null;
   buyer_name: string | null;
   paid_sum: number;
   paid_sum_eur: string;
-  remaining: number;
-  remaining_eur: string;
+  remaining: number | null;
+  remaining_eur: string | null;
   created_at: string;
   updated_at: string;
   items: InvoiceItemShape[];
@@ -190,6 +226,8 @@ export interface InvoiceShape {
 }
 
 interface InvoiceRow {
+  document_settings?: DocumentSettings | null;
+  recipient?: Recipient | null;
   id: string;
   document_type: string | null;
   number: string;
@@ -202,6 +240,10 @@ interface InvoiceRow {
   draft_version?: number;
   required_field_issues?: FieldIssue[];
   monthly_service?: boolean;
+  tax_completion_deadlines?: ReturnType<
+    typeof monthlyTaxDeadlines
+  >['tax_completion_deadlines'];
+  tax_completion_due_date?: string;
   payment_request_remaining?: number;
   recognized_receivable_remaining?: number;
   refund_due?: number;
@@ -213,6 +255,8 @@ interface InvoiceRow {
   due_date: string | null;
   valid_until: string | null;
   delivery_date: string | null;
+  service_period_start?: string | null;
+  service_period_end?: string | null;
   invoice_format?: string;
   pdf_business_case?: string | null;
   pdf_recipient_consent?: boolean;
@@ -225,9 +269,9 @@ interface InvoiceRow {
   xml_sha256: string | null;
   pdf_sha256: string | null;
   notes: string | null;
-  net_total: string | number;
-  tax_total: string | number;
-  gross_total: string | number;
+  net_total: string | number | null;
+  tax_total: string | number | null;
+  gross_total: string | number | null;
   buyer_name?: string | null;
   paid_sum?: string | number | null;
   created_at: Date | string;
@@ -235,14 +279,16 @@ interface InvoiceRow {
 }
 
 interface ItemRow {
+  name?: string | null;
+  discount?: Discount | null;
   id: string;
   invoice_id: string;
   position: number;
   article_id: string | null;
   description: string;
-  quantity: string | number;
+  quantity: string | number | null;
   unit: string | null;
-  net_price: string | number;
+  net_price: string | number | null;
   tax_rate: string | number | null;
   service_period_start?: string | null;
   service_period_end?: string | null;
@@ -397,13 +443,15 @@ interface RateGroup {
  */
 function rateGroups(
   items: Array<{
-    quantity: string | number;
-    net_price: string | number;
+    quantity: string | number | null;
+    net_price: string | number | null;
     tax_rate: string | number | null;
   }>,
 ): RateGroup[] {
   const map = new Map<number, { ratePct: number; net: number; tax: number }>();
   for (const it of items) {
+    if (it.quantity === null || it.net_price === null || it.tax_rate === null)
+      throw new BadRequestException({ error: 'incomplete_invoice_items' });
     const key = rateKey(it.tax_rate);
     if (key === null) throw new BadRequestException({ error: 'bad_tax_rate' });
     const pct = rateToPct(it.tax_rate);
@@ -465,7 +513,7 @@ function assertFinalizable(
   const seller = header.seller_snapshot;
   const buyer = header.buyer_snapshot;
   assertParty(seller, 'seller');
-  assertParty(buyer, 'buyer');
+  if (!allowsMissingBuyer(header)) assertParty(buyer, 'buyer');
   sellerNumbers(seller);
   if (pdf) {
     assertCompletedPdfScope(header, items);
@@ -494,8 +542,8 @@ function escXml(s: string): string {
  * Rechnungen + Angebote (document_type) über src/db/sales.ts.
  * Nummern aus dem invoice-Nummernkreis (atomares UPDATE…RETURNING),
  * Summen serverseitig recomputed, Status-Flow erzwungen.
- * Buchungen (§8) als best-effort SQL auf die Ledger-Tabelle `bookings`
- * (Lookup-only: fehlen Konten, wird nichts gebucht).
+ * Finalisierung, Nummernvergabe und Journalbuchungen erfolgen atomar;
+ * fehlende Konten lassen die gesamte Transaktion fehlschlagen.
  */
 @Injectable()
 export class InvoicesService {
@@ -561,7 +609,18 @@ export class InvoicesService {
       sql`select * from reminders where invoice_id = ${id} and tenant_id = ${tenantId()} order by level asc`,
     );
     const shape = this.mapHeader(header);
-    shape.items = (itemsRes.rows as ItemRow[]).map(mapItem);
+    shape.attachments = await readInvoiceAttachments(exec, id);
+    shape.document_ids = shape.attachments.map(
+      (attachment) => attachment.document_id,
+    );
+    if (header.document_type !== 'quote')
+      shape.idempotency_key =
+        (await this.requiredFields.draftRequestKey(id, exec)) ??
+        shape.idempotency_key;
+    shape.items = mapItems(
+      itemsRes.rows as ItemRow[],
+      header.document_settings?.discount,
+    );
     shape.payments = (payRes.rows as PaymentRow[]).map((p) => ({
       id: p.id,
       booking_id: p.booking_id,
@@ -578,7 +637,7 @@ export class InvoicesService {
               ...header,
               items: (itemsRes.rows as ItemRow[]).map((i) => ({
                 ...i,
-                net_price: num(i.net_price),
+                net_price: i.net_price === null ? null : num(i.net_price),
               })),
             },
             'draft',
@@ -593,6 +652,8 @@ export class InvoicesService {
         ),
       );
       const balance = monthlyBalances(ledger.state);
+      if (shape.pending_tax?.service_scope === 'monthly_services')
+        Object.assign(shape, monthlyTaxDeadlines(ledger));
       Object.assign(shape, {
         remaining: balance.remaining,
         remaining_eur: toEur(balance.remaining),
@@ -603,23 +664,6 @@ export class InvoicesService {
     }
     if (shape.pending_tax) Object.assign(shape, await pendingTaxRead(exec, id));
     return shape;
-  }
-
-  async getOpenItems(): Promise<InvoiceShape[]> {
-    const result = await this.db.execute(
-      sql`select i.*, c.display_name as buyer_name,
-        coalesce((select sum(p.amount) from invoice_payments p where p.invoice_id = i.id and p.tenant_id = ${tenantId()}), 0) as paid_sum
-        from invoices i left join contacts c on c.id = i.contact_id and c.tenant_id = ${tenantId()}
-        where (i.document_type = 'invoice' or i.document_type is null) and i.tenant_id = ${tenantId()}
-        and i.status in (${sql.join(
-          OPEN_ITEM_STATUSES.map((s) => sql`${s}`),
-          sql`, `,
-        )})
-        order by i.due_date asc nulls last`,
-    );
-    return (result.rows as InvoiceRow[])
-      .map((r) => this.mapHeader(r))
-      .filter((inv) => inv.remaining > 0);
   }
 
   // -- schreiben -------------------------------------------------------------
@@ -637,6 +681,7 @@ export class InvoicesService {
       const saved = await this.requiredFields.createDraft({ ...dto }, actor);
       return this.get(String(saved.id));
     }
+    this.assertLegacyQuoteFields(dto);
     const sellerSnapshot =
       dto.seller_snapshot ?? (await this.ownCompanySnapshot());
     const buyerSnapshot = withBuyerReference(
@@ -745,6 +790,7 @@ export class InvoicesService {
     actor: string,
   ): Promise<InvoiceShape> {
     const current = await this.loadHeader(id);
+    if (current.document_type === 'quote') this.assertLegacyQuoteFields(dto);
     const content = Object.entries(dto).some(
       ([key, value]) => key !== 'status' && value !== undefined,
     );
@@ -901,9 +947,13 @@ export class InvoicesService {
       throw new BadRequestException({
         error: 'invalid_invoice_format_options',
       });
-    if (dto.pending_tax !== undefined && dto.monthly_services !== undefined)
+    if (
+      dto.pending_tax !== undefined &&
+      (dto.pending_tax?.service_scope === 'monthly_services') !==
+        (dto.monthly_services !== undefined)
+    )
       throw new BadRequestException({
-        error: 'monthly_pending_tax_combination_unsupported',
+        error: 'pending_tax_service_scope_mismatch',
       });
     if (dto.monthly_services !== undefined) monthlyContext(auth);
     if (dto.pending_tax !== undefined) assertPendingOwner();
@@ -928,13 +978,16 @@ export class InvoicesService {
             );
             if (!(same.rows[0] as { same: boolean }).same)
               throw new ConflictException({ error: 'idempotency_conflict' });
-            assertMonthlyOriginal(
+            await assertRegisteredMonthlyOriginal(
+              tx,
               header,
               serviceItems(await this.loadItems(id, tx)),
             );
             return;
           }
           if (header.pending_tax && dto.pending_tax !== undefined) {
+            if (header.pending_tax.service_scope === 'monthly_services')
+              throw new ConflictException({ error: 'idempotency_conflict' });
             if (header.pending_tax_fingerprint !== pendingTaxFingerprint(dto))
               throw new ConflictException({ error: 'idempotency_conflict' });
             assertInvoiceOriginal(header);
@@ -977,7 +1030,13 @@ export class InvoicesService {
     };
     if (dto.format === 'pdf' && header.document_type !== 'invoice')
       throw new BadRequestException({ error: 'unsupported_pdf_business_case' });
-    const items = await this.loadItems(header.id, tx);
+    const items = (await this.loadItems(header.id, tx)).map((item) =>
+      dto.monthly_services
+        ? item
+        : { ...item, ...effectivePeriod(header, item) },
+    );
+    if (header.document_type !== 'quote')
+      assertEditorFinalization(header, items, dto.format ?? 'xrechnung');
     if (
       header.source_template_id &&
       [header.notes ?? '', ...items.map((it) => it.description)].some((text) =>
@@ -988,7 +1047,13 @@ export class InvoicesService {
         error: 'unresolved_template_placeholder',
       });
     if (dto.pending_tax !== undefined) {
-      header.pending_tax = acceptPendingTax(header, dto.pending_tax);
+      header.pending_tax = acceptPendingTax(
+        header,
+        dto.pending_tax,
+        dto.monthly_services
+          ? { items: serviceItems(items), request: dto.monthly_services }
+          : undefined,
+      );
       header.pending_tax_fingerprint = pendingTaxFingerprint(dto);
       await assertPeriodOpen(tx, str(header.issue_date));
     }
@@ -1009,12 +1074,15 @@ export class InvoicesService {
                   header,
                   serviceItems(items),
                   dto.monthly_services,
+                  true,
+                  header.pending_tax?.service_scope === 'monthly_services',
                 )
               : assertFinalizable(header, items, dto.format === 'pdf'),
         },
       );
     }
     const completed = new Set<string>();
+    const attachmentOriginals = await verifiedInvoiceAttachments(tx, header.id);
     for (const attestation of dto.monthly_services?.completed_items ?? []) {
       if (
         completed.has(attestation.item_id) ||
@@ -1037,7 +1105,7 @@ export class InvoicesService {
       },
     };
     const shape = this.mapHeader(frozen);
-    shape.items = items.map(mapItem);
+    shape.items = mapItems(items, header.document_settings?.discount);
     const xml =
       header.document_type === 'quote' || dto.format === 'pdf'
         ? null
@@ -1100,6 +1168,9 @@ export class InvoicesService {
         pending_tax: header.pending_tax ?? null,
         pending_tax_fingerprint: header.pending_tax_fingerprint ?? null,
         monthly_services_request: dto.monthly_services ? dto : null,
+        attachments: attachmentOriginals.map(
+          (attachment) => attachment.metadata,
+        ),
       },
     });
   }
@@ -1126,7 +1197,11 @@ export class InvoicesService {
     const context = monthlyContext(auth);
     assertServiceCommand(dto.command);
     const header = await this.lockHeader(tx, id);
-    assertMonthlyOriginal(header, serviceItems(await this.loadItems(id, tx)));
+    await assertRegisteredMonthlyOriginal(
+      tx,
+      header,
+      serviceItems(await this.loadItems(id, tx)),
+    );
     const event = await appendMonthlyEventTx(tx, context, {
       invoice_id: id,
       idempotency_key: dto.idempotency_key,
@@ -1439,11 +1514,81 @@ export class InvoicesService {
 
   // -- PDF / XRechnung / Versand ----------------------------------------------
 
+  private assertLegacyQuoteFields(
+    dto: CreateInvoiceDto | UpdateInvoiceDto,
+  ): void {
+    for (const key of [
+      'document_settings',
+      'recipient',
+      'document_ids',
+    ] as const)
+      if (dto[key] !== undefined && dto[key] !== null)
+        fail('draft', key, 'unsupported');
+    if (Array.isArray(dto.items))
+      dto.items.forEach((item, index) => {
+        if (!item || typeof item !== 'object') return;
+        if (item.name) fail('draft', `items.${index}.name`, 'unsupported');
+        if (item.discount)
+          fail('draft', `items.${index}.discount`, 'unsupported');
+      });
+  }
+
+  async preview(dto: PreviewInvoiceDto): Promise<Buffer> {
+    const fields = await this.requiredFields.previewDraft({ ...dto });
+    const invoice = this.mapHeader({
+      ...fields,
+      id: dto.invoice_id ?? '',
+      document_type: 'invoice',
+      number: '',
+      status: 'draft',
+      source_quote_id: null,
+      valid_until: fields.valid_until,
+      delivery_date: fields.delivery_date ?? null,
+      finalized_xml: null,
+      finalized_pdf_b64: null,
+      xml_sha256: null,
+      pdf_sha256: null,
+      created_at: '',
+      updated_at: '',
+    });
+    invoice.items = mapItems(
+      fields.items.map((item, index) => ({
+        ...item,
+        id: '',
+        invoice_id: '',
+        position: index + 1,
+      })),
+      fields.document_settings?.discount,
+    );
+    return buildPdfBuffer(invoicePeriodView(invoice));
+  }
+
+  async listAttachments() {
+    return new DocumentsService(this.databaseService).list(
+      'invoice_attachment',
+    );
+  }
+
+  async uploadAttachment(file: Express.Multer.File) {
+    return new DocumentsService(this.databaseService).uploadInvoiceAttachment(
+      file,
+    );
+  }
+
+  async getAttachmentFile(id: string, documentId: string) {
+    return this.databaseService.transaction((tx) =>
+      invoiceAttachmentFile(tx, id, documentId),
+    );
+  }
+
   async getPdf(id: string): Promise<{ filename: string; buffer: Buffer }> {
     const invoice = await this.get(id);
     const filename = `${invoice.document_type === 'quote' ? 'Angebot' : 'Rechnung'}-${invoice.number}.pdf`;
     if (invoice.status === 'draft')
-      return { filename, buffer: await buildPdfBuffer(invoice) };
+      return {
+        filename,
+        buffer: await buildPdfBuffer(invoicePeriodView(invoice)),
+      };
     if (!invoice.finalized_pdf_b64 || !invoice.pdf_sha256)
       throw new ConflictException({ error: 'invoice_original_missing' });
     const buffer = Buffer.from(invoice.finalized_pdf_b64, 'base64');
@@ -1460,7 +1605,10 @@ export class InvoicesService {
       throw new BadRequestException({ error: 'xrechnung_invoice_only' });
     if (invoice.invoice_format === 'pdf')
       throw new BadRequestException({ error: 'invoice_format_not_supported' });
-    if (invoice.status === 'draft') return buildXrechnungXml(invoice);
+    if (invoice.status === 'draft') {
+      assertEditorFinalization(invoice, invoice.items, 'xrechnung');
+      return buildXrechnungXml(invoice);
+    }
     if (!invoice.finalized_xml || !invoice.xml_sha256)
       throw new ConflictException({ error: 'invoice_original_missing' });
     if (
@@ -1479,7 +1627,10 @@ export class InvoicesService {
       )
     )
       throw new BadRequestException({ error: 'invoice_not_sendable' });
-    const items = await this.loadItems(id, tx);
+    const items = (await this.loadItems(id, tx)).map((item) => ({
+      ...item,
+      ...effectivePeriod(header, item),
+    }));
     const to = resolveRecipient({
       requestedTo: dto.to,
       buyerEmail: header.buyer_snapshot.email,
@@ -1516,6 +1667,7 @@ export class InvoicesService {
     return {
       invoice: { ...this.mapHeader(header), items: items.map(mapItem) },
       to,
+      linkedAttachments: await verifiedInvoiceAttachments(tx, id),
     };
   }
 
@@ -1530,9 +1682,10 @@ export class InvoicesService {
       if (auth) assertTaxSupplementWrite(auth);
       return sendPendingTax(this.databaseService, id, dto);
     }
-    const { invoice, to } = await this.databaseService.transaction((tx) =>
-      this.recheckSendTx(tx, id, dto),
-    );
+    const { invoice, to, linkedAttachments } =
+      await this.databaseService.transaction((tx) =>
+        this.recheckSendTx(tx, id, dto),
+      );
     const config = emailConfig();
     const { filename, buffer } = await this.getPdf(id);
     const attachments: Array<{
@@ -1572,6 +1725,9 @@ export class InvoicesService {
           to,
           pdf_sha256: invoice.pdf_sha256,
           xml_sha256: invoice.xml_sha256,
+          attachments: linkedAttachments.map(
+            (attachment) => attachment.metadata,
+          ),
         },
       });
     });
@@ -1579,12 +1735,13 @@ export class InvoicesService {
     let accepted = false;
     try {
       await this.databaseService.transaction(async (tx) => {
-        const { invoice: header } = await this.recheckSendTx(tx, id, dto);
+        const { invoice: header, linkedAttachments: verifiedAttachments } =
+          await this.recheckSendTx(tx, id, dto);
         result = await sendEmail(config, {
           to,
           subject: `${invoice.document_type === 'quote' ? 'Angebot' : 'Rechnung'} ${invoice.number}`,
           text: `${invoice.document_type === 'quote' ? 'Angebot' : 'Rechnung'} ${invoice.number}, brutto ${invoice.gross_total_eur} EUR.`,
-          attachments,
+          attachments: [...attachments, ...verifiedAttachments],
         });
         if (result.status !== 'accepted')
           throw new HttpException(
@@ -1615,6 +1772,9 @@ export class InvoicesService {
             to,
             pdf_sha256: invoice.pdf_sha256,
             xml_sha256: invoice.xml_sha256,
+            attachments: verifiedAttachments.map(
+              (attachment) => attachment.metadata,
+            ),
           },
         });
       });
@@ -1647,12 +1807,6 @@ export class InvoicesService {
    * ohne Race, fehlender Kreis wird angelegt. Angebote haben einen eigenen
    * Kreis (`quote`) und verbrauchen den Rechnungskreis nicht mehr.
    */
-  async nextNumber(kind = 'invoice'): Promise<string> {
-    return this.databaseService.transaction(async (tx) =>
-      this.nextNumberTx(tx, kind),
-    );
-  }
-
   private async nextNumberTx(exec: DbExecutor, kind: string): Promise<string> {
     const year = new Date().getFullYear();
     await exec.execute(
@@ -1874,24 +2028,18 @@ export class InvoicesService {
     id: string,
   ): Promise<string> {
     const result = await exec.execute(
-      sql`select path,bytes,content_sha256,quarantined from documents where tenant_id=${tenantId()} and id=${id} for share`,
+      sql`select path,bytes,content_sha256 from documents where tenant_id=${tenantId()} and id=${id} for share`,
     );
     const doc = result.rows[0] as
       | {
           path: string;
           bytes: number;
           content_sha256: string;
-          quarantined: boolean;
         }
       | undefined;
     if (!doc)
       throw new NotFoundException({ error: 'refund_evidence_not_found' });
-    if (
-      doc.quarantined ||
-      !doc.path ||
-      !doc.content_sha256 ||
-      num(doc.bytes) <= 0
-    )
+    if (!doc.path || !doc.content_sha256 || num(doc.bytes) <= 0)
       throw new ConflictException({ error: 'refund_evidence_required' });
     const bytes = await readDocumentOriginal(
       doc.path,
@@ -2513,9 +2661,10 @@ export class InvoicesService {
   }
 
   private mapHeader(r: InvoiceRow): InvoiceShape {
-    const gross = num(r.gross_total);
+    const gross = r.gross_total === null ? null : num(r.gross_total);
     const paid = num(r.paid_sum ?? 0);
-    const remaining = r.status === 'cancelled' ? 0 : gross - paid;
+    const remaining =
+      r.status === 'cancelled' ? 0 : gross === null ? null : gross - paid;
     return {
       id: r.id,
       document_type: r.document_type ?? 'invoice',
@@ -2533,6 +2682,8 @@ export class InvoicesService {
       contact_id: r.contact_id,
       seller_contact_id: r.seller_contact_id ?? null,
       payment_terms: r.payment_terms ?? null,
+      document_settings: r.document_settings ?? null,
+      recipient: r.recipient ?? null,
       draft_version: r.draft_version ?? 1,
       monthly_service: false,
       required_field_issues: [],
@@ -2544,25 +2695,32 @@ export class InvoicesService {
       due_date: r.due_date,
       valid_until: r.valid_until,
       delivery_date: r.delivery_date,
+      service_period_start: r.service_period_start ?? null,
+      service_period_end: r.service_period_end ?? null,
       finalized_xml: r.finalized_xml,
       finalized_pdf_b64: r.finalized_pdf_b64,
       xml_sha256: r.xml_sha256,
       pdf_sha256: r.pdf_sha256,
       notes: str(r.notes),
-      net_total: num(r.net_total),
-      net_total_eur: toEur(num(r.net_total)),
-      tax_total: num(r.tax_total),
-      tax_total_eur: toEur(num(r.tax_total)),
+      net_total: r.net_total === null ? null : num(r.net_total),
+      net_total_eur: r.net_total === null ? null : toEur(num(r.net_total)),
+      tax_total: r.tax_total === null ? null : num(r.tax_total),
+      tax_total_eur: r.tax_total === null ? null : toEur(num(r.tax_total)),
+      totals_complete:
+        r.net_total !== null && r.tax_total !== null && r.gross_total !== null,
       gross_total: gross,
-      gross_total_eur: toEur(gross),
-      buyer_name: r.buyer_name ?? null,
+      gross_total_eur: gross === null ? null : toEur(gross),
+      buyer_name:
+        r.recipient?.name ?? r.buyer_name ?? snapStr(r.buyer_snapshot, 'name'),
       paid_sum: paid,
       paid_sum_eur: toEur(paid),
       remaining,
-      remaining_eur: toEur(remaining),
+      remaining_eur: remaining === null ? null : toEur(remaining),
       created_at: iso(r.created_at),
       updated_at: iso(r.updated_at),
       items: [],
+      document_ids: [],
+      attachments: [],
       payments: [],
       reminders: [],
     };
@@ -2593,11 +2751,11 @@ export class InvoicesService {
     raw: {
       article_id?: string | null;
       description?: string;
-      quantity?: string | number;
+      quantity?: string | number | null;
       unit?: string;
-      net_price?: number;
-      net_price_eur?: string | number;
-      tax_rate?: string | number;
+      net_price?: number | null;
+      net_price_eur?: string | number | null;
+      tax_rate?: string | number | null;
       service_period_start?: string | null;
       service_period_end?: string | null;
       tax_exemption_reason?: string | null;
@@ -2644,7 +2802,15 @@ export class InvoicesService {
       return {
         article_id: it.article_id ?? null,
         description: String(it.description),
-        quantity: quantity.replace(',', '.'),
+        // Canonicalize only after the legacy quote grammar and bounds pass.
+        quantity: (() => {
+          const [whole, fraction = ''] = quantity
+            .trim()
+            .replace(/^\+/, '')
+            .replace(',', '.')
+            .split('.');
+          return `${BigInt(whole || '0')}.${fraction.padEnd(4, '0')}`;
+        })(),
         unit: it.unit ?? 'Stk',
         net_price: netPrice,
         tax_rate: String(pct),
@@ -2660,10 +2826,10 @@ export class InvoicesService {
     items: {
       article_id: string | null;
       description: string;
-      quantity: string;
+      quantity: string | null;
       unit: string;
-      net_price: number;
-      tax_rate: string;
+      net_price: number | null;
+      tax_rate: string | null;
       service_period_start?: string | null;
       service_period_end?: string | null;
       tax_exemption_reason?: string | null;
@@ -2705,33 +2871,72 @@ export function assertSnapshots(seller: unknown, buyer: unknown): void {
   }
 }
 
+/** Allocate group rounding and document discounts back onto returned lines. */
+function mapItems(
+  rows: ItemRow[],
+  discount?: Discount | null,
+): InvoiceItemShape[] {
+  const items = rows.map(mapItem);
+  if (!items.every(hasAmounts))
+    return items.map((item) => ({
+      ...item,
+      line_net: null,
+      line_tax: null,
+      line_gross: null,
+      line_net_eur: null,
+      line_tax_eur: null,
+      line_gross_eur: null,
+    }));
+  const amounts = computeInvoiceAmounts(items, discount);
+  return items.map((item, index) => ({
+    ...item,
+    ...amounts.lines[index],
+    line_net_eur: toEur(amounts.lines[index].line_net),
+    line_tax_eur: toEur(amounts.lines[index].line_tax),
+    line_gross_eur: toEur(amounts.lines[index].line_gross),
+  }));
+}
+
 export function mapItem(r: ItemRow): InvoiceItemShape {
-  const qty = str(r.quantity, '1');
-  const net = num(r.net_price);
-  const rate = str(r.tax_rate, '19');
-  const lineNet = invoiceLineNet(net, qty);
-  const lineTax = roundMinor(taxFromNet(lineNet, rateToPct(rate)), 2);
-  const lineGross = lineNet + lineTax;
+  const qty = r.quantity === null ? null : str(r.quantity);
+  const net = r.net_price === null ? null : num(r.net_price);
+  const rate = r.tax_rate === null ? null : str(r.tax_rate);
+  const lineNet =
+    net === null || qty === null ? null : invoiceLineNet(net, qty, r.discount);
+  const lineTax =
+    lineNet === null || rate === null
+      ? null
+      : roundMinor(taxFromNet(lineNet, rateToPct(rate)), 2);
+  const lineGross =
+    lineNet === null || lineTax === null ? null : lineNet + lineTax;
   return {
     id: r.id,
     position: r.position,
     article_id: r.article_id,
     description: r.description,
+    name: r.name ?? null,
+    discount: r.discount ?? null,
     quantity: qty,
     unit: str(r.unit, 'Stk'),
     net_price: net,
-    net_price_eur: toEur(net),
+    net_price_eur: net === null ? null : toEur(net),
     tax_rate: rate,
     service_period_start: r.service_period_start ?? null,
     service_period_end: r.service_period_end ?? null,
     tax_exemption_reason: r.tax_exemption_reason ?? null,
     line_net: lineNet,
-    line_net_eur: toEur(lineNet),
+    line_net_eur: lineNet === null ? null : toEur(lineNet),
     line_tax: lineTax,
-    line_tax_eur: toEur(lineTax),
+    line_tax_eur: lineTax === null ? null : toEur(lineTax),
     line_gross: lineGross,
-    line_gross_eur: toEur(lineGross),
+    line_gross_eur: lineGross === null ? null : toEur(lineGross),
   };
+}
+
+function completeAmount(value: number | null): number {
+  if (value === null)
+    throw new BadRequestException({ error: 'incomplete_invoice_amounts' });
+  return value;
 }
 
 function snapStr(snap: Record<string, unknown>, ...keys: string[]): string {
@@ -2750,7 +2955,12 @@ export async function buildPdfBuffer(invoice: InvoiceShape): Promise<Buffer> {
 async function pdfkitBuffer(invoice: InvoiceShape): Promise<Buffer> {
   return renderInvoicePdf(
     invoice,
-    rateGroups(invoice.items),
+    invoice.items.every(hasAmounts)
+      ? computeInvoiceAmounts(
+          invoice.items,
+          invoice.document_settings?.discount,
+        ).groups
+      : [],
     await loadInvoiceLogo(invoice.seller_snapshot),
   );
 }
@@ -2867,6 +3077,7 @@ function vatCategoryOf(ratePct: number): 'S' {
  * finalize() fängt das ab (Rechnung bleibt Entwurf).
  */
 export function buildXrechnungXml(invoice: InvoiceShape): string {
+  assertEditorFinalization(invoice, invoice.items, 'xrechnung');
   if ((invoice.document_type ?? 'invoice') !== 'invoice') {
     throw new BadRequestException({ error: 'xrechnung_invoice_only' });
   }
@@ -2947,7 +3158,7 @@ export function buildXrechnungXml(invoice: InvoiceShape): string {
       throw new BadRequestException({ error: 'bad_tax_rate' });
     }
     const agg = byRate.get(rate) ?? { net: 0, tax: 0 };
-    agg.net += it.line_net;
+    agg.net += completeAmount(it.line_net);
     agg.tax = roundMinor(taxFromNet(agg.net, rate), 2);
     byRate.set(rate, agg);
   }
@@ -2976,11 +3187,11 @@ export function buildXrechnungXml(invoice: InvoiceShape): string {
       return `    <ram:IncludedSupplyChainTradeLineItem>
       <ram:AssociatedDocumentLineDocument><ram:LineID>${it.position}</ram:LineID></ram:AssociatedDocumentLineDocument>
       <ram:SpecifiedTradeProduct><ram:Name>${escXml(it.description)}</ram:Name></ram:SpecifiedTradeProduct>
-      <ram:SpecifiedLineTradeAgreement><ram:NetPriceProductTradePrice><ram:ChargeAmount>${formatPlain(it.net_price, 4)}</ram:ChargeAmount></ram:NetPriceProductTradePrice></ram:SpecifiedLineTradeAgreement>
+      <ram:SpecifiedLineTradeAgreement><ram:NetPriceProductTradePrice><ram:ChargeAmount>${formatPlain(completeAmount(it.net_price), 4)}</ram:ChargeAmount></ram:NetPriceProductTradePrice></ram:SpecifiedLineTradeAgreement>
       <ram:SpecifiedLineTradeDelivery><ram:BilledQuantity unitCode="${unitCodeOf(it.unit)}">${escXml(qty)}</ram:BilledQuantity></ram:SpecifiedLineTradeDelivery>
       <ram:SpecifiedLineTradeSettlement>
         <ram:ApplicableTradeTax><ram:TypeCode>VAT</ram:TypeCode><ram:CategoryCode>${cat}</ram:CategoryCode><ram:RateApplicablePercent>${String(rate)}</ram:RateApplicablePercent></ram:ApplicableTradeTax>
-        <ram:SpecifiedTradeSettlementLineMonetarySummation><ram:LineTotalAmount>${formatPlain(it.line_net)}</ram:LineTotalAmount></ram:SpecifiedTradeSettlementLineMonetarySummation>
+        <ram:SpecifiedTradeSettlementLineMonetarySummation><ram:LineTotalAmount>${formatPlain(completeAmount(it.line_net))}</ram:LineTotalAmount></ram:SpecifiedTradeSettlementLineMonetarySummation>
       </ram:SpecifiedLineTradeSettlement>
     </ram:IncludedSupplyChainTradeLineItem>`;
     })
@@ -3032,10 +3243,10 @@ ${buyerEmail ? `        <ram:URIUniversalCommunication><ram:URIID schemeID="EM">
       </ram:SpecifiedTradeSettlementPaymentMeans>
 ${taxBlocks}${paymentTerms}
       <ram:SpecifiedTradeSettlementHeaderMonetarySummation>
-        <ram:LineTotalAmount>${formatPlain(invoice.net_total)}</ram:LineTotalAmount>
-        <ram:TaxBasisTotalAmount>${formatPlain(invoice.net_total)}</ram:TaxBasisTotalAmount>
-        <ram:TaxTotalAmount currencyID="EUR">${formatPlain(invoice.tax_total)}</ram:TaxTotalAmount>
-        <ram:GrandTotalAmount>${formatPlain(invoice.gross_total)}</ram:GrandTotalAmount>${prepaid}
+        <ram:LineTotalAmount>${formatPlain(completeAmount(invoice.net_total))}</ram:LineTotalAmount>
+        <ram:TaxBasisTotalAmount>${formatPlain(completeAmount(invoice.net_total))}</ram:TaxBasisTotalAmount>
+        <ram:TaxTotalAmount currencyID="EUR">${formatPlain(completeAmount(invoice.tax_total))}</ram:TaxTotalAmount>
+        <ram:GrandTotalAmount>${formatPlain(completeAmount(invoice.gross_total))}</ram:GrandTotalAmount>${prepaid}
         <ram:DuePayableAmount>${formatPlain(Math.max(0, gross - paid))}</ram:DuePayableAmount>
       </ram:SpecifiedTradeSettlementHeaderMonetarySummation>${
         invoice.correction_of
