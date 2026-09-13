@@ -1,0 +1,119 @@
+"use client"
+
+import { useState } from "react"
+import { FileSearchIcon, XIcon } from "lucide-react"
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import { Drawer, DrawerContent, DrawerDescription, DrawerFooter, DrawerHeader, DrawerTitle } from "@/components/ui/drawer"
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
+import { Separator } from "@/components/ui/separator"
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { formatDate, formatMoney } from "@/lib/invoices"
+import { taxIssueLabel, type UstvaReport, type UstvaSource } from "@/lib/ustva"
+
+function SourceClassification({ source, blocked }: { source: UstvaSource; blocked: boolean }) {
+  const classification = source.capital_classification
+  return (
+    <div className="mt-1 flex flex-col gap-1 text-xs text-muted-foreground">
+      <span>Ursprüngliche Steuerkategorie: {source.tax_category}</span>
+      <span>Buchungsart: {source.posting_kind}</span>
+      {classification ? <>
+        <span className={blocked || !classification.valid ? "text-destructive" : undefined}>
+          {classification.valid && !blocked
+            ? "Wirksame Einordnung: nicht umsatzsteuerbare Kapitalentstehung. Nicht in den Kennziffern enthalten."
+            : "Kapitalentscheidung nicht wirksam bestätigt. Prüfhinweise beachten."}
+        </span>
+        <span className="break-all">Entscheidung {classification.decision.id} vom {formatDate(classification.decision.created_at.slice(0, 10))}</span>
+        <span className="whitespace-pre-wrap break-words">Begründung: {classification.decision.reason}</span>
+      </> : source.tax_category === "non-taxable-capital" && !blocked
+        ? <span>Nicht umsatzsteuerbare Kapitalentstehung. Nicht in den Kennziffern enthalten.</span>
+        : null}
+    </div>
+  )
+}
+
+export function UstvaReview({ report, label, opener, onClosed }: {
+  report: UstvaReport; label: string; opener: HTMLElement; onClosed: () => void
+}) {
+  const [open, setOpen] = useState(true)
+  const monthly = report.monthly_services
+  const warnings = report.warn.filter((warning) => !report.blocking_issues.some((issue) => issue.reason === warning))
+  return (
+    <Drawer open={open} swipeDirection="right" onOpenChange={setOpen} onOpenChangeComplete={(next) => { if (!next) onClosed() }}>
+      <DrawerContent className="h-dvh w-full max-w-full sm:w-[min(54rem,calc(100vw-3rem))] motion-reduce:transition-none"
+        finalFocus={() => opener.isConnected ? opener : document.getElementById("review-ustva")}>
+        <DrawerHeader className="gap-2 p-4 sm:p-6">
+          <div className="flex items-start justify-between gap-4">
+            <div className="flex min-w-0 flex-col gap-2">
+              <DrawerTitle>Umsatzsteuervoranmeldung prüfen</DrawerTitle>
+              <DrawerDescription>{label} · {report.method === "soll" ? "Sollversteuerung" : "Istversteuerung"}</DrawerDescription>
+            </div>
+            <Button variant="ghost" size="icon" aria-label="Steuerprüfung schließen" onClick={() => setOpen(false)}><XIcon /></Button>
+          </div>
+        </DrawerHeader>
+        <Separator />
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-6 overflow-y-auto p-4 sm:p-6">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="flex flex-col gap-1">
+              <p className="text-sm text-muted-foreground">Zahllast laut Rechenvorschau</p>
+              <p className="text-2xl font-semibold tabular-nums">{formatMoney(report.kz83_balance)}</p>
+              {report.kz83_balance < 0 && <p className="text-sm text-muted-foreground">Negativer Betrag = Überschuss</p>}
+            </div>
+            <Badge variant={report.blocking_issues.length ? "destructive" : "secondary"}>
+              {report.blocking_issues.length ? `${report.blocking_issues.length} Prüfhinweise` : "Rechenvorschau"}
+            </Badge>
+          </div>
+          <Alert>
+            <AlertTitle>Keine Übermittlung an das Finanzamt</AlertTitle>
+            <AlertDescription>Die Berechnung ist weder eine abgegebene Meldung noch eine steuerliche Freigabe. Nicht unterstützte Positionen und die endgültigen ELSTER-Eingaben müssen gesondert geprüft werden.</AlertDescription>
+          </Alert>
+          {report.blocking_issues.length > 0 && <section className="flex flex-col gap-3" aria-label="Offene Prüfhinweise">
+            <h3 className="font-medium">Vor Verwendung klären</h3>
+            {report.blocking_issues.map((issue, index) => <Alert key={`${issue.id}:${issue.reason}:${index}`} variant="destructive">
+              <AlertTitle>{taxIssueLabel(issue.reason)}</AlertTitle>
+              <AlertDescription>
+                <span className="break-all">Vorgang {issue.id}</span>
+                <span className="break-all text-xs">{issue.reason}</span>
+              </AlertDescription>
+            </Alert>)}
+          </section>}
+          {warnings.length > 0 && <section className="flex flex-col gap-2" aria-label="Berechnungshinweise">
+            <h3 className="font-medium">Hinweise zur Berechnung</h3>
+            <ul className="flex list-disc flex-col gap-2 pl-5 text-sm text-muted-foreground">{warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul>
+          </section>}
+          <section className="flex min-w-0 flex-col gap-3" aria-label="Ursprungsbuchungen">
+            <h3 className="font-medium">Ursprungsbuchungen <span className="text-muted-foreground">{report.source_rows.length}</span></h3>
+            <p className="text-sm text-muted-foreground">Alle Journalquellen des Berechnungsstands, auch ausgeschlossene und ungeklärte Zeilen. Buchungsbeträge sind nicht automatisch Bemessungsgrundlagen. Im steuerlichen Prüfumfang sind {report.booking_count} Buchungen{monthly ? " sowie die separat berechneten Monatsleistungen" : ""}.</p>
+            {report.source_rows.length ? <div className="min-w-0 rounded-lg border">
+              <Table className="min-w-145" aria-label="Journalquellen der Steuerberechnung">
+                <TableHeader><TableRow><TableHead>Steuerdatum</TableHead><TableHead>Vorgang</TableHead><TableHead className="text-right">Buchungsbetrag</TableHead><TableHead className="text-right">Steuer</TableHead></TableRow></TableHeader>
+                <TableBody>{report.source_rows.map((source) => <TableRow key={source.id}>
+                  <TableCell>{formatDate(source.tax_date || source.booking_date)}</TableCell>
+                  <TableCell className="whitespace-normal"><span className="block text-xs" title={source.id}>{source.id}</span><SourceClassification source={source} blocked={report.blocking_issues.some((issue) => issue.id === source.id)} /></TableCell>
+                  <TableCell className="text-right tabular-nums">{formatMoney(source.amount, source.currency ?? "EUR")}</TableCell>
+                  <TableCell className="text-right tabular-nums">{formatMoney(source.tax_amount, source.currency ?? "EUR")}</TableCell>
+                </TableRow>)}</TableBody>
+              </Table>
+            </div> : <Empty className="border"><EmptyHeader><EmptyMedia variant="icon"><FileSearchIcon /></EmptyMedia><EmptyTitle>Keine Journalquellen im Zeitraum</EmptyTitle><EmptyDescription>Entwürfe und ungebuchte Bankumsätze werden nicht als Steuerbuchungen gerechnet.</EmptyDescription></EmptyHeader></Empty>}
+          </section>
+          {monthly && <section className="flex flex-col gap-3" aria-label="Monatsleistungen">
+            <h3 className="font-medium">Monatsleistungen</h3>
+            <p className="text-sm text-muted-foreground">Separater Anteil an Kennziffer 81: {formatMoney(monthly.kz81_basis_19)} Bemessungsgrundlage und {formatMoney(monthly.kz81_tax_19)} Steuer. Bereits in der Gesamtsumme enthalten.</p>
+            <ul className="flex flex-col gap-2">{monthly.sources.map((source) => <li key={source.invoice.id} className="text-sm">{source.invoice.number}<span className="block break-all text-xs text-muted-foreground">{source.invoice.id}</span></li>)}</ul>
+          </section>}
+          <section className="flex flex-col gap-2" aria-label="Berechnungsstand">
+            <h3 className="font-medium">Berechnungsstand</h3>
+            <p className="break-all text-xs text-muted-foreground">{report.mapping_version}</p>
+            <p className="break-all font-mono text-xs text-muted-foreground">{report.snapshot_hash}</p>
+            <p className="text-xs text-muted-foreground">Der Fingerabdruck identifiziert die zugrunde liegenden Daten. Er ersetzt keine archivierte Abgabeakte.</p>
+          </section>
+        </div>
+        <Separator />
+        <DrawerFooter className="p-4 sm:flex-row sm:justify-end sm:px-6">
+          <Button variant="outline" onClick={() => setOpen(false)}>Zurück zur Übersicht</Button>
+        </DrawerFooter>
+      </DrawerContent>
+    </Drawer>
+  )
+}

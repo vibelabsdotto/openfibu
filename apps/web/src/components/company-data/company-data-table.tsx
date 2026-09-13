@@ -1,0 +1,690 @@
+"use client";
+
+import { useEffect, useMemo, useRef } from "react";
+import {
+  columnFilteringFeature,
+  createColumnHelper,
+  createFilteredRowModel,
+  createPaginatedRowModel,
+  createSortedRowModel,
+  rowPaginationFeature,
+  rowSortingFeature,
+  sortFn_basic,
+  sortFn_text,
+  tableFeatures,
+  useTable,
+  type Column,
+  type HeaderContext,
+} from "@tanstack/react-table";
+import {
+  ArrowDownIcon,
+  ArrowUpDownIcon,
+  ArrowUpIcon,
+  Building2Icon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  MoreHorizontalIcon,
+  PackageIcon,
+  PencilIcon,
+  RefreshCwIcon,
+  SearchIcon,
+  UsersIcon,
+  XIcon,
+} from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { toast } from "@/components/ui/toast";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/ui/empty";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+} from "@/components/ui/input-group";
+import {
+  Pagination,
+  PaginationContent,
+  PaginationItem,
+} from "@/components/ui/pagination";
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+
+export type CompanyArea = "contacts" | "own" | "products";
+/** Display rows only. Editors always load the complete object by its stable ID. */
+export type CompanyDataRow = {
+  id: string;
+  name: string;
+  detail: string;
+  search: string;
+  email: string;
+  phone: string;
+  place: string;
+  types: string[];
+  registration: string;
+  netPrice: number;
+  priceLabel: string;
+  taxRate: number;
+  unit: string;
+  active: boolean;
+};
+export type OpenCompanyData = (id: string, opener: HTMLElement) => void;
+export const contactTypeLabels: Record<string, string> = {
+  customer: "Kunde",
+  supplier: "Lieferant",
+  own: "Eigenes Unternehmen",
+  insurance: "Versicherung",
+  other: "Sonstiges",
+};
+const features = tableFeatures({
+  columnFilteringFeature,
+  rowPaginationFeature,
+  rowSortingFeature,
+  filteredRowModel: createFilteredRowModel(),
+  paginatedRowModel: createPaginatedRowModel(),
+  sortedRowModel: createSortedRowModel(),
+  sortFns: { basic: sortFn_basic, text: sortFn_text },
+  columnMeta: {} as { headerClassName?: string; cellClassName?: string },
+});
+type Features = typeof features;
+const helper = createColumnHelper<Features, CompanyDataRow>();
+const collator = new Intl.Collator("de-DE", {
+  numeric: true,
+  sensitivity: "base",
+});
+
+function SortHeader<T>({
+  column,
+  label,
+  reset,
+}: {
+  column: Column<Features, CompanyDataRow, T>;
+  label: string;
+  reset: () => void;
+}) {
+  const sorted = column.getIsSorted();
+  const Icon =
+    sorted === "asc"
+      ? ArrowUpIcon
+      : sorted === "desc"
+        ? ArrowDownIcon
+        : ArrowUpDownIcon;
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      className="h-8 max-w-full gap-1 px-1"
+      aria-label={`${label} ${sorted === "asc" ? "absteigend" : "aufsteigend"} sortieren`}
+      onClick={() => {
+        column.toggleSorting(sorted === "asc");
+        reset();
+      }}
+    >
+      {label}
+      <Icon data-icon="inline-end" />
+    </Button>
+  );
+}
+function RowActions({
+  row,
+  onOpen,
+}: {
+  row: CompanyDataRow;
+  onOpen: OpenCompanyData;
+}) {
+  const trigger = useRef<HTMLButtonElement>(null);
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        ref={trigger}
+        render={
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={`Aktionen für ${row.name}`}
+          />
+        }
+      >
+        <MoreHorizontalIcon />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        <DropdownMenuGroup>
+          <DropdownMenuItem
+            onClick={() => {
+              if (trigger.current) onOpen(row.id, trigger.current);
+            }}
+          >
+            <PencilIcon />
+            Bearbeiten
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={async () => {
+            try {
+              await navigator.clipboard.writeText(row.id);
+              toast.add({ title: "Datensatz-ID kopiert", type: "success", timeout: 3000 });
+            } catch {
+              toast.add({ title: "ID konnte nicht kopiert werden", description: row.id, type: "error" });
+            }
+          }}>ID kopieren</DropdownMenuItem>
+        </DropdownMenuGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+function TypeBadges({ types }: { types: string[] }) {
+  return (
+    <div className="flex flex-wrap gap-1">
+      {types.length ? (
+        types.map((type) => (
+          <Badge key={type} variant="outline">
+            {contactTypeLabels[type] ?? type}
+          </Badge>
+        ))
+      ) : (
+        <span className="text-muted-foreground">Nicht zugeordnet</span>
+      )}
+    </div>
+  );
+}
+function columnsFor(area: CompanyArea, onOpen: OpenCompanyData) {
+  const product = area === "products";
+  const header = (label: string) =>
+    function Header<T>({
+      column,
+      table,
+    }: HeaderContext<Features, CompanyDataRow, T>) {
+      return (
+        <SortHeader
+          column={column}
+          label={label}
+          reset={() => table.setPageIndex(0)}
+        />
+      );
+    };
+  const columns = helper.columns([
+    helper.accessor("name", {
+      header: header(
+        product ? "Produkt" : area === "own" ? "Unternehmen" : "Kontakt",
+      ),
+      meta: { headerClassName: "pl-3", cellClassName: "min-w-0 py-4 pl-4" },
+      sortFn: (a, b) => collator.compare(a.original.name, b.original.name),
+      filterFn: (row, _id, value: string) =>
+        row.original.search
+          .toLocaleLowerCase("de-DE")
+          .includes(value.trim().toLocaleLowerCase("de-DE")),
+      cell: ({ row: { original: row } }) => (
+        <div className="flex min-w-0 flex-col items-start gap-1.5">
+          <Button
+            data-company-open
+            variant="link"
+            className="h-auto max-w-full justify-start whitespace-normal p-0 text-left [overflow-wrap:anywhere]"
+            aria-label={`${row.name} bearbeiten`}
+            onClick={(event) => onOpen(row.id, event.currentTarget)}
+          >
+            {row.name}
+          </Button>
+          {row.detail && (
+            <span
+              className="max-w-full truncate text-xs text-muted-foreground"
+              title={row.detail}
+            >
+              {row.detail}
+            </span>
+          )}
+          <div className="md:hidden">
+            {product ? (
+              <Badge variant={row.active ? "secondary" : "outline"}>
+                {row.active ? "Aktiv" : "Inaktiv"}
+              </Badge>
+            ) : (
+              <TypeBadges types={row.types} />
+            )}
+          </div>
+        </div>
+      ),
+    }),
+    helper.accessor("netPrice", {
+      header: header("Netto"),
+      sortFn: "basic",
+      meta: {
+        headerClassName: "w-28 text-right sm:w-36",
+        cellClassName: "text-right tabular-nums",
+      },
+      cell: ({ row }) => (
+        <div className="flex flex-col gap-1">
+          <span>{row.original.priceLabel}</span>
+          <span className="text-xs text-muted-foreground">
+            je {row.original.unit || "Einheit"}
+          </span>
+        </div>
+      ),
+    }),
+    helper.accessor("taxRate", {
+      header: header("USt."),
+      sortFn: "basic",
+      meta: {
+        headerClassName: "hidden w-24 text-right lg:table-cell",
+        cellClassName: "hidden text-right tabular-nums lg:table-cell",
+      },
+      cell: ({ getValue }) => `${getValue().toLocaleString("de-DE")} %`,
+    }),
+    helper.accessor("active", {
+      header: header("Status"),
+      sortFn: "basic",
+      filterFn: (row, _id, value: string) =>
+        row.original.active === (value === "active"),
+      meta: {
+        headerClassName: "hidden w-28 md:table-cell",
+        cellClassName: "hidden md:table-cell",
+      },
+      cell: ({ getValue }) => (
+        <Badge variant={getValue() ? "secondary" : "outline"}>
+          {getValue() ? "Aktiv" : "Inaktiv"}
+        </Badge>
+      ),
+    }),
+    helper.accessor("email", {
+      header: header("Kontaktangaben"),
+      sortFn: "text",
+      meta: {
+        headerClassName: "hidden md:table-cell",
+        cellClassName: "hidden md:table-cell",
+      },
+      cell: ({ row }) => (
+        <div className="flex min-w-0 flex-col gap-1">
+          <span className="truncate" title={row.original.email}>
+            {row.original.email || "Keine E-Mail"}
+          </span>
+          <span
+            className="truncate text-xs text-muted-foreground"
+            title={row.original.phone}
+          >
+            {row.original.phone || "Keine Telefonnummer"}
+          </span>
+        </div>
+      ),
+    }),
+    helper.accessor("place", {
+      header: header("Ort"),
+      sortFn: (a, b) => collator.compare(a.original.place, b.original.place),
+      meta: {
+        headerClassName: "hidden lg:table-cell",
+        cellClassName: "hidden lg:table-cell",
+      },
+      cell: ({ getValue }) => (
+        <span className="block truncate" title={getValue()}>
+          {getValue() || "Nicht angegeben"}
+        </span>
+      ),
+    }),
+    helper.accessor("registration", {
+      header: header("Steuerkennung"),
+      sortFn: "text",
+      meta: {
+        headerClassName: "hidden xl:table-cell",
+        cellClassName: "hidden xl:table-cell",
+      },
+      cell: ({ getValue }) => (
+        <span className="block truncate" title={getValue()}>
+          {getValue() || "Noch nicht hinterlegt"}
+        </span>
+      ),
+    }),
+    helper.accessor("types", {
+      header: () => "Zuordnung",
+      enableSorting: false,
+      filterFn: (row, _id, value: string) => row.original.types.includes(value),
+      meta: {
+        headerClassName: "hidden md:table-cell",
+        cellClassName: "hidden md:table-cell",
+      },
+      cell: ({ getValue }) => <TypeBadges types={getValue()} />,
+    }),
+    helper.display({
+      id: "actions",
+      header: () => <span className="sr-only">Aktionen</span>,
+      meta: { headerClassName: "w-10 sm:w-12" },
+      cell: ({ row }) => <RowActions row={row.original} onOpen={onOpen} />,
+    }),
+  ]);
+  const included = product
+    ? ["name", "netPrice", "taxRate", "active", "actions"]
+    : [
+        "name",
+        "email",
+        "place",
+        area === "own" ? "registration" : "types",
+        "actions",
+      ];
+  return columns.filter((column) =>
+    included.includes(
+      String("accessorKey" in column ? column.accessorKey : column.id),
+    ),
+  );
+}
+const contactFilters = [
+  { value: "all", label: "Alle Zuordnungen" },
+  ...["customer", "supplier", "insurance", "other"].map((value) => ({
+    value,
+    label: contactTypeLabels[value],
+  })),
+];
+const productFilters = [
+  { value: "all", label: "Alle Status" },
+  { value: "active", label: "Aktiv" },
+  { value: "inactive", label: "Inaktiv" },
+];
+const nouns = {
+  contacts: "Kontakte",
+  own: "Unternehmen",
+  products: "Produkte",
+};
+
+export function CompanyDataTable({
+  area,
+  data,
+  loading,
+  onRefresh,
+  onOpen,
+  onCreate,
+}: {
+  area: CompanyArea;
+  data: CompanyDataRow[];
+  loading: boolean;
+  onRefresh: () => void;
+  onOpen: OpenCompanyData;
+  onCreate: (opener: HTMLElement) => void;
+}) {
+  const columns = useMemo(() => columnsFor(area, onOpen), [area, onOpen]);
+  const table = useTable({
+    features,
+    data,
+    columns,
+    getRowId: (row) => row.id,
+    initialState: {
+      sorting: [{ id: "name", desc: false }],
+      pagination: { pageIndex: 0, pageSize: 25 },
+    },
+    autoResetPageIndex: false,
+    enableMultiSort: false,
+    enableSortingRemoval: false,
+  });
+  const query = (table.getColumn("name")?.getFilterValue() as string) ?? "";
+  const filterColumn = table.getColumn(
+    area === "products" ? "active" : "types",
+  );
+  const filterValue = (filterColumn?.getFilterValue() as string) ?? "all";
+  const hasFilters = !!query || filterValue !== "all";
+  const options = area === "products" ? productFilters : contactFilters;
+  const count = table.getFilteredRowModel().rows.length;
+  const pageCount = Math.max(1, table.getPageCount());
+  const pageIndex = table.state.pagination.pageIndex;
+  useEffect(() => {
+    if (pageIndex >= pageCount) table.setPageIndex(pageCount - 1);
+  }, [table, pageIndex, pageCount]);
+  function reset() {
+    table.resetColumnFilters();
+    table.setPageIndex(0);
+  }
+  const EmptyIcon =
+    area === "products"
+      ? PackageIcon
+      : area === "own"
+        ? Building2Icon
+        : UsersIcon;
+  const createLabel =
+    area === "products"
+      ? "Produkt anlegen"
+      : area === "own"
+        ? "Unternehmen hinzufügen"
+        : "Kontakt anlegen";
+  return (
+    <div className="flex min-w-0 flex-col gap-4">
+      <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
+        <InputGroup className="min-w-0 sm:max-w-sm sm:flex-1">
+          <InputGroupInput
+            aria-label={`${nouns[area]} durchsuchen`}
+            placeholder={
+              area === "products"
+                ? "Produkt oder Beschreibung suchen …"
+                : "Name, E-Mail oder Ort suchen …"
+            }
+            value={query}
+            onChange={(event) => {
+              table.getColumn("name")?.setFilterValue(event.target.value);
+              table.setPageIndex(0);
+            }}
+          />
+          <InputGroupAddon>
+            <SearchIcon />
+          </InputGroupAddon>
+        </InputGroup>
+        <div className="flex flex-wrap items-center gap-2">
+          {area !== "own" && (
+            <Select
+              items={options}
+              value={filterValue}
+              onValueChange={(value) => {
+                filterColumn?.setFilterValue(
+                  value === "all" ? undefined : value,
+                );
+                table.setPageIndex(0);
+              }}
+            >
+              <SelectTrigger
+                aria-label={
+                  area === "products" ? "Produktstatus" : "Kontaktzuordnung"
+                }
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent alignItemWithTrigger={false}>
+                <SelectGroup>
+                  {options.map((option) => (
+                    <SelectItem key={option.value} value={option.value}>
+                      {option.label}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+          )}
+          {hasFilters && (
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Filter zurücksetzen"
+              onClick={reset}
+            >
+              <XIcon />
+            </Button>
+          )}
+          <Button
+            variant="outline"
+            size="icon"
+            aria-label={`${nouns[area]} aktualisieren`}
+            disabled={loading}
+            onClick={onRefresh}
+          >
+            <RefreshCwIcon />
+          </Button>
+        </div>
+      </div>
+      {!count ? (
+        <Empty className="min-h-72 rounded-xl border bg-background">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <EmptyIcon />
+            </EmptyMedia>
+            <EmptyTitle>
+              {hasFilters
+                ? `Keine passenden ${nouns[area]}`
+                : area === "own"
+                  ? "Dein Unternehmen hinterlegen"
+                  : `Noch keine ${nouns[area]}`}
+            </EmptyTitle>
+            <EmptyDescription>
+              {hasFilters
+                ? "Ändere die Suche oder setze die Filter zurück."
+                : area === "products"
+                  ? "Hinterlege Produkte und Dienstleistungen mit Einheit, Nettopreis und Umsatzsteuer für deine Rechnungen."
+                  : area === "own"
+                    ? "Pflege die Firmierung, Rechnungsanschrift und Steuerangaben deines Unternehmens."
+                    : "Lege Kunden, Lieferanten und weitere Geschäftspartner an. Ein Kontakt kann mehrere Zuordnungen haben."}
+            </EmptyDescription>
+          </EmptyHeader>
+          <Button
+            variant={hasFilters ? "outline" : "default"}
+            onClick={(event) =>
+              hasFilters ? reset() : onCreate(event.currentTarget)
+            }
+          >
+            {hasFilters ? "Filter zurücksetzen" : createLabel}
+          </Button>
+        </Empty>
+      ) : (
+        <>
+          <div className="min-w-0 overflow-hidden rounded-xl border bg-background">
+            <Table
+              className="table-fixed"
+              aria-label={`${nouns[area]}liste`}
+              aria-busy={loading}
+            >
+              <TableHeader>
+                {table.getHeaderGroups().map((group) => (
+                  <TableRow key={group.id}>
+                    {group.headers.map((header) => (
+                      <TableHead
+                        key={header.id}
+                        scope="col"
+                        className={
+                          header.column.columnDef.meta?.headerClassName
+                        }
+                        aria-sort={
+                          header.column.getIsSorted() === "asc"
+                            ? "ascending"
+                            : header.column.getIsSorted() === "desc"
+                              ? "descending"
+                              : undefined
+                        }
+                      >
+                        {header.isPlaceholder ? null : (
+                          <table.FlexRender header={header} />
+                        )}
+                      </TableHead>
+                    ))}
+                  </TableRow>
+                ))}
+              </TableHeader>
+              <TableBody>
+                {table.getRowModel().rows.map((row) => (
+                  <TableRow
+                    key={row.id}
+                    className="cursor-pointer"
+                    onClick={(event) => {
+                      const target = event.target;
+                      if (!(target instanceof Element)) return;
+                      const control = target.closest(
+                        'button, a, input, select, textarea, label, summary, [role], [tabindex], [contenteditable]:not([contenteditable="false"])',
+                      );
+                      if (
+                        event.defaultPrevented ||
+                        event.button !== 0 ||
+                        event.metaKey ||
+                        event.ctrlKey ||
+                        event.altKey ||
+                        event.shiftKey ||
+                        !event.currentTarget.contains(target) ||
+                        (control && event.currentTarget.contains(control)) ||
+                        window.getSelection()?.toString()
+                      )
+                        return;
+                      const opener =
+                        event.currentTarget.querySelector<HTMLElement>(
+                          "[data-company-open]",
+                        );
+                      if (opener) onOpen(row.original.id, opener);
+                    }}
+                  >
+                    {row.getAllCells().map((cell) => (
+                      <TableCell
+                        key={cell.id}
+                        className={cell.column.columnDef.meta?.cellClassName}
+                      >
+                        <table.FlexRender cell={cell} />
+                      </TableCell>
+                    ))}
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
+            <p className="text-xs text-muted-foreground" aria-live="polite">
+              {pageIndex * 25 + 1}–{Math.min((pageIndex + 1) * 25, count)} von{" "}
+              {count} {nouns[area]}
+            </p>
+            <Pagination
+              className="mx-0 w-auto"
+              aria-label={`${nouns[area]}seiten`}
+            >
+              <PaginationContent>
+                <PaginationItem>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label="Vorherige Seite"
+                    disabled={!table.getCanPreviousPage()}
+                    onClick={() => table.previousPage()}
+                  >
+                    <ChevronLeftIcon />
+                  </Button>
+                </PaginationItem>
+                <PaginationItem>
+                  <span className="px-2 text-xs tabular-nums">
+                    Seite {pageIndex + 1} von {pageCount}
+                  </span>
+                </PaginationItem>
+                <PaginationItem>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label="Nächste Seite"
+                    disabled={!table.getCanNextPage()}
+                    onClick={() => table.nextPage()}
+                  >
+                    <ChevronRightIcon />
+                  </Button>
+                </PaginationItem>
+              </PaginationContent>
+            </Pagination>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

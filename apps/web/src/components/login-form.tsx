@@ -1,0 +1,114 @@
+"use client"
+
+import { useRef, useState, type FormEvent } from "react"
+import { useRouter } from "next/navigation"
+import { cn } from "cn"
+import { authClient } from "@/lib/auth-client"
+import { Alert, AlertDescription } from "@/components/ui/alert"
+import { Spinner } from "@/components/ui/spinner"
+
+import { Button } from "@/components/ui/button"
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card"
+import {
+  Field,
+  FieldGroup,
+  FieldLabel,
+} from "@/components/ui/field"
+import { Input } from "@/components/ui/input"
+
+export function LoginForm({
+  className,
+  ...props
+}: React.ComponentProps<"div">) {
+  const router = useRouter()
+  const submitting = useRef(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const invalid = error === "E-Mail oder Passwort ist nicht korrekt."
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (submitting.current || !event.currentTarget.checkValidity()) return
+    const form = new FormData(event.currentTarget)
+    submitting.current = true
+    setBusy(true)
+    setError(null)
+    try {
+      const result = await authClient.signIn.email({
+        email: String(form.get("email") ?? "").trim(),
+        password: String(form.get("password") ?? ""),
+      })
+      if (result.error) {
+        setError(result.error.status === 429
+          ? "Zu viele Anmeldeversuche. Bitte warte einen Moment."
+          : result.error.status >= 500
+            ? "Anmeldung ist gerade nicht möglich. Bitte versuche es erneut."
+            : "E-Mail oder Passwort ist nicht korrekt.")
+        return
+      }
+      if (!result.data?.user) throw new Error("Missing authenticated user")
+      router.replace("/")
+      router.refresh()
+    } catch {
+      setError("Anmeldung ist gerade nicht möglich. Bitte versuche es erneut.")
+    } finally {
+      submitting.current = false
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className={cn("flex flex-col gap-6", className)} {...props}>
+      <Card>
+        <CardHeader>
+          <CardTitle><h1>Anmelden</h1></CardTitle>
+          <CardDescription>
+            Melde dich mit deinem VibeAccounting-Konto an.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <form onSubmit={handleSubmit} aria-busy={busy}>
+            <FieldGroup>
+              <Field data-disabled={busy || undefined} data-invalid={invalid || undefined}>
+                <FieldLabel htmlFor="email">E-Mail</FieldLabel>
+                <Input
+                  id="email"
+                  name="email"
+                  type="email"
+                  autoComplete="username"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  placeholder="name@beispiel.de"
+                  disabled={busy}
+                  aria-invalid={invalid || undefined}
+                  aria-describedby={error ? "login-error" : undefined}
+                  onChange={() => setError(null)}
+                  required
+                />
+              </Field>
+              <Field data-disabled={busy || undefined} data-invalid={invalid || undefined}>
+                <FieldLabel htmlFor="password">Passwort</FieldLabel>
+                <Input id="password" name="password" type="password" autoComplete="current-password"
+                  maxLength={128} disabled={busy} aria-invalid={invalid || undefined}
+                  aria-describedby={error ? "login-error" : undefined} onChange={() => setError(null)} required />
+              </Field>
+              {error && <Alert id="login-error" variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
+              <Field>
+                <Button type="submit" disabled={busy}>
+                  {busy && <Spinner data-icon="inline-start" aria-label="Anmeldung läuft" />}
+                  {busy ? "Wird angemeldet…" : "Anmelden"}
+                </Button>
+              </Field>
+            </FieldGroup>
+          </form>
+        </CardContent>
+      </Card>
+    </div>
+  )
+}

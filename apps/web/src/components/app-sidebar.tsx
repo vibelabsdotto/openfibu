@@ -1,136 +1,128 @@
-"use client";
+"use client"
 
-import {
-  ArrowDownUp,
-  Car,
-  Clock,
-  DatabaseBackup,
-  Inbox,
-  Landmark,
-  LayoutDashboard,
-  Receipt,
-  ScrollText,
-  Settings,
-  Users,
-} from "lucide-react";
-import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
-import { apiFetch } from "@/lib/api";
-import { isNavigationActive } from "@/lib/navigation";
-import { asList, type Invoice, type Stats } from "@/lib/types";
-import { AccountMenu } from "./account-menu";
+import * as React from "react"
+import Link from "next/link"
+import { usePathname } from "next/navigation"
+import { cn } from "cn"
+import { NavUser } from "@/components/nav-user"
+import type { SessionUser } from "@/lib/server-auth"
 import {
   Sidebar,
   SidebarContent,
   SidebarFooter,
   SidebarHeader,
+  SidebarGroup,
+  SidebarGroupContent,
+  SidebarMenu,
   SidebarMenuItem,
+  SidebarMenuButton,
+  SidebarRail,
   SidebarTrigger,
   useSidebar,
-} from "./ui/sidebar";
+} from "@/components/ui/sidebar"
+import {
+  ArrowRightLeftIcon,
+  BookOpenIcon,
+  Building2Icon,
+  ChartNoAxesCombinedIcon,
+  FileTextIcon,
+  GalleryVerticalEndIcon,
+  LayoutDashboardIcon,
+  ReceiptTextIcon,
+  SettingsIcon,
+} from "lucide-react"
 
-const NAV_GROUPS = [
-  [{ href: "/", label: "Dashboard", icon: <LayoutDashboard size={18} /> }],
-  [
-    { href: "/bookings", label: "Buchungen", icon: <ArrowDownUp size={18} /> },
-    { href: "/documents", label: "Belege", icon: <Inbox size={18} /> },
-    { href: "/invoices", label: "Rechnungen", icon: <Receipt size={18} /> },
-    { href: "/contacts", label: "Kontakte", icon: <Users size={18} /> },
-    { href: "/assets", label: "Anlagen", icon: <Landmark size={18} /> },
-    { href: "/worktime", label: "Arbeitszeit", icon: <Clock size={18} /> },
-    { href: "/trips", label: "Fahrten", icon: <Car size={18} /> },
-  ],
-  [
-    { href: "/reports", label: "Berichte & Abschluss", icon: <ScrollText size={18} /> },
-    { href: "/import", label: "Datenübertragung", icon: <DatabaseBackup size={18} /> },
-  ],
-];
+const navigation = [
+  { href: "/", label: "Übersicht", icon: LayoutDashboardIcon },
+  { href: "/invoices", label: "Rechnungen", icon: FileTextIcon },
+  { href: "/documents", label: "Belege", icon: ReceiptTextIcon },
+  { href: "/transactions", label: "Umsätze", icon: ArrowRightLeftIcon },
+  { href: "/contacts", label: "Unternehmensdaten", icon: Building2Icon },
+  { href: "/bookkeeping", label: "Buchhaltung", icon: BookOpenIcon },
+  { href: "/reports", label: "Steuern", icon: ChartNoAxesCombinedIcon },
+]
 
-/** Badge: offene Bankbuchungen via /v1/stats. Fehler → kein Badge. */
-function useOpenBookings() {
-  const [count, setCount] = useState<number | null>(null);
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const stats = await apiFetch<Stats>("/v1/stats");
-        if (!cancelled) setCount(stats.openBookings ?? null);
-      } catch {
-        if (!cancelled) setCount(null);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-  return count;
-}
+export function AppSidebar({ user, ...props }: React.ComponentProps<typeof Sidebar> & { user: SessionUser }) {
+  const pathname = usePathname()
+  const { state, isMobile, openMobile, setOpenMobile } = useSidebar()
+  const collapsed = !isMobile && state === "collapsed"
+  const expanded = isMobile ? openMobile : !collapsed
+  const toggleLabel = expanded ? "Seitenleiste einklappen" : "Seitenleiste aufklappen"
 
-/** Badge: überfällige Rechnungen. Fehler → kein Badge. */
-function useOverdueInvoices() {
-  const [count, setCount] = useState<number | null>(null);
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const data = await apiFetch<unknown>("/v1/invoices?overdue=true&limit=100");
-        if (!cancelled) setCount(asList<Invoice>(data, "invoices").length);
-      } catch {
-        if (!cancelled) setCount(null);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-  return count;
-}
-
-export function AppSidebar({ userEmail, userName }: { userEmail: string; userName?: string }) {
-  const pathname = usePathname();
-  const { open, isMobile, setOpenMobile } = useSidebar();
-  const openBookings = useOpenBookings();
-  const overdueInvoices = useOverdueInvoices();
-  const closeMobile = () => setOpenMobile(false);
-  const collapsed = !open && !isMobile;
+  function isActive(href: string) {
+    return pathname === href || (href !== "/" && pathname.startsWith(`${href}/`))
+  }
 
   return (
-    <Sidebar>
-      <SidebarHeader className={isMobile ? "pr-14" : undefined}>
-        {!collapsed && <Link href="/" prefetch={false} onClick={closeMobile} className="flex min-h-11 min-w-0 flex-1 items-center px-2 hover:no-underline">
-          <span className="brand-gradient-text truncate font-display text-base font-bold tracking-tight">
-            VibeAccounting
-          </span>
-        </Link>}
-        {!isMobile && <SidebarTrigger />}
+    <>
+    {isMobile && (
+      <Sidebar collapsible="none" className="sticky top-0 h-svh w-(--sidebar-width-icon) shrink-0 border-r">
+        <SidebarHeader className="h-16 items-center justify-center">
+          <SidebarTrigger aria-label="Seitenleiste aufklappen" title="Seitenleiste aufklappen" aria-expanded={openMobile} />
+        </SidebarHeader>
+      </Sidebar>
+    )}
+    <Sidebar collapsible="icon" {...props}>
+      <SidebarHeader className={cn("h-16 flex-row items-center", collapsed && "justify-center")}>
+        {!collapsed && <SidebarMenu className="flex-1">
+          <SidebarMenuItem>
+            <SidebarMenuButton render={<Link href="/" onNavigate={() => setOpenMobile(false)} />}>
+              <GalleryVerticalEndIcon />
+              <span>VibeAccounting</span>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+        </SidebarMenu>}
+        <SidebarTrigger aria-label={toggleLabel} title={toggleLabel} aria-expanded={expanded} />
       </SidebarHeader>
-
       <SidebarContent>
-        <nav className="flex flex-col gap-4" aria-label="Hauptnavigation">
-          {NAV_GROUPS.map((group) => (
-            <div key={group[0].href} className="flex flex-col gap-1">
-              {group.map((item) => (
-                <SidebarMenuItem
-                  key={item.href}
-                  href={item.href}
-                  active={isNavigationActive(pathname, item.href)}
-                  icon={item.icon}
-                  label={item.label}
-                  badge={item.href === "/bookings" ? openBookings : item.href === "/invoices" ? overdueInvoices : undefined}
-                  badgeTitle={item.href === "/bookings" ? "Offene Bankbuchungen" : item.href === "/invoices" ? "Überfällige Rechnungen" : undefined}
-                  onNavigate={closeMobile}
-                />
+        <SidebarGroup>
+          <SidebarGroupContent>
+            <SidebarMenu>
+              {navigation.map((item) => (
+                <SidebarMenuItem key={item.href}>
+                  <SidebarMenuButton
+                    isActive={isActive(item.href)}
+                    tooltip={item.label}
+                    render={
+                      <Link
+                        href={item.href}
+                        aria-current={isActive(item.href) ? "page" : undefined}
+                        onNavigate={() => setOpenMobile(false)}
+                      />
+                    }
+                  >
+                    <item.icon />
+                    <span>{item.label}</span>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
               ))}
-            </div>
-          ))}
-        </nav>
+            </SidebarMenu>
+          </SidebarGroupContent>
+        </SidebarGroup>
       </SidebarContent>
-
-      <SidebarFooter className="space-y-1">
-        <SidebarMenuItem href="/masterdata" label="Einstellungen" icon={<Settings size={18} />} active={isNavigationActive(pathname, "/masterdata")} onNavigate={closeMobile} />
-        <AccountMenu userEmail={userEmail} userName={userName} />
+      <SidebarFooter>
+        <SidebarMenu>
+          <SidebarMenuItem>
+            <SidebarMenuButton
+              isActive={isActive("/settings")}
+              tooltip="Einstellungen"
+              render={
+                <Link
+                  href="/settings"
+                  aria-current={isActive("/settings") ? "page" : undefined}
+                  onNavigate={() => setOpenMobile(false)}
+                />
+              }
+            >
+              <SettingsIcon />
+              <span>Einstellungen</span>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+        </SidebarMenu>
+        <NavUser user={user} />
       </SidebarFooter>
+      <SidebarRail />
     </Sidebar>
-  );
+    </>
+  )
 }

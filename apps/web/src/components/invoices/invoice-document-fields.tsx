@@ -1,0 +1,494 @@
+"use client";
+
+import { useState } from "react";
+import { Button } from "@/components/ui/button";
+import {
+  FieldDescription,
+  FieldGroup,
+  FieldLegend,
+  FieldSet,
+} from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { Field, FieldLabel } from "@/components/ui/field";
+import {
+  ContactPicker,
+  InvoiceInput,
+  InvoiceSelect,
+  InvoiceTextarea,
+  PaymentFields,
+} from "./invoice-fields";
+import {
+  changeTaxRegime,
+  type DocumentSettings,
+  type DraftForm,
+  type FieldIssue,
+  type InvoiceContact,
+} from "@/lib/invoices";
+
+type DocumentProps = {
+  form: DraftForm;
+  onChange: (form: DraftForm) => void;
+  issues: FieldIssue[];
+  disabled: boolean;
+};
+
+export function InvoiceInformationFields({
+  form,
+  onChange,
+  issues,
+  disabled,
+  number,
+}: DocumentProps & { number?: string | null }) {
+  const [range, setRange] = useState(
+    !!form.service_period_start || !!form.service_period_end,
+  );
+  function togglePeriod() {
+    setRange(!range);
+    onChange({
+      ...form,
+      delivery_date: range ? form.service_period_start : "",
+      service_period_start: range ? "" : form.delivery_date,
+      service_period_end: range ? "" : form.delivery_date,
+    });
+  }
+  return (
+    <FieldSet disabled={disabled} className="min-w-0">
+      <FieldLegend>Rechnungsinformationen</FieldLegend>
+      <FieldGroup className="grid items-start gap-4 sm:grid-cols-2">
+        <InvoiceInput
+          path="issue_date"
+          label="Rechnungsdatum"
+          type="date"
+          value={form.issue_date}
+          onValue={(issue_date) => onChange({ ...form, issue_date })}
+          issues={issues}
+          disabled={disabled}
+        />
+        <FieldGroup className="min-w-0 gap-2">
+          {!range && (
+            <InvoiceInput
+              path="delivery_date"
+              label="Liefer-/Leistungsdatum"
+              type="date"
+              value={form.delivery_date}
+              onValue={(delivery_date) => onChange({ ...form, delivery_date })}
+              issues={issues}
+              disabled={disabled}
+            />
+          )}
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="w-fit"
+            disabled={disabled}
+            aria-expanded={range}
+            aria-controls="invoice-shared-period"
+            onClick={togglePeriod}
+          >
+            {range ? "Einzelnes Datum verwenden" : "Zeitraum angeben"}
+          </Button>
+        </FieldGroup>
+        <Field>
+          <FieldLabel htmlFor="invoice-number">Rechnungsnummer</FieldLabel>
+          <Input
+            id="invoice-number"
+            value={number ?? "Wird beim Finalisieren vergeben"}
+            readOnly
+            aria-readonly
+          />
+        </Field>
+        <InvoiceInput
+          path="buyer_reference"
+          label="Referenznummer / Leitweg-ID"
+          value={form.buyer_reference}
+          onValue={(buyer_reference) => onChange({ ...form, buyer_reference })}
+          issues={issues}
+          disabled={disabled}
+          maxLength={200}
+        />
+      </FieldGroup>
+      <FieldGroup id="invoice-shared-period" className="gap-3">
+        {range && (
+          <FieldGroup className="grid gap-3 sm:grid-cols-2">
+            <InvoiceInput
+              path="service_period_start"
+              label="Leistungszeitraum von"
+              type="date"
+              value={form.service_period_start ?? ""}
+              onValue={(service_period_start) => onChange({ ...form, service_period_start })}
+              issues={issues}
+              disabled={disabled}
+            />
+            <InvoiceInput
+              path="service_period_end"
+              label="Leistungszeitraum bis"
+              type="date"
+              value={form.service_period_end ?? ""}
+              onValue={(service_period_end) => onChange({ ...form, service_period_end })}
+              issues={issues}
+              disabled={disabled}
+              min={form.service_period_start || undefined}
+            />
+          </FieldGroup>
+        )}
+        <FieldDescription>
+          Gilt für alle Positionen, auch später hinzugefügte. Abweichende
+          Leistungszeiträume lassen sich an der jeweiligen Position angeben.
+        </FieldDescription>
+      </FieldGroup>
+      <PaymentFields
+        form={form}
+        onChange={onChange}
+        issues={issues}
+        disabled={disabled}
+      />
+    </FieldSet>
+  );
+}
+
+export function InvoiceHeaderFields({
+  form,
+  onChange,
+  issues,
+  disabled,
+}: DocumentProps) {
+  const settings = form.document_settings ?? {};
+  return (
+    <FieldSet disabled={disabled}>
+      <FieldLegend>Kopftext</FieldLegend>
+      <InvoiceInput
+        path="document_settings.subject"
+        label="Betreff"
+        value={settings.subject ?? ""}
+        onValue={(subject) =>
+          onChange({ ...form, document_settings: { ...settings, subject } })
+        }
+        issues={issues}
+        disabled={disabled}
+        maxLength={500}
+      />
+      <InvoiceTextarea
+        path="document_settings.header_text"
+        label="Einleitungstext"
+        value={settings.header_text ?? ""}
+        onValue={(header_text) =>
+          onChange({ ...form, document_settings: { ...settings, header_text } })
+        }
+        issues={issues}
+        disabled={disabled}
+        rows={3}
+        maxLength={10000}
+      />
+    </FieldSet>
+  );
+}
+
+export function InvoiceFooterFields({
+  form,
+  onChange,
+  issues,
+  disabled,
+}: DocumentProps) {
+  const settings = form.document_settings ?? {};
+  return (
+    <FieldSet disabled={disabled}>
+      <FieldLegend>Fußtext</FieldLegend>
+      <InvoiceTextarea
+        path="document_settings.footer_text"
+        label="Abschlusstext"
+        value={settings.footer_text ?? ""}
+        onValue={(footer_text) =>
+          onChange({ ...form, document_settings: { ...settings, footer_text } })
+        }
+        issues={issues}
+        disabled={disabled}
+        rows={3}
+        maxLength={10000}
+      />
+    </FieldSet>
+  );
+}
+
+const taxOptions = [
+  {
+    group: "In Deutschland",
+    value: "domestic",
+    label: "Umsatzsteuer ausweisen",
+  },
+  {
+    group: "In Deutschland",
+    value: "domestic_exempt",
+    label: "Steuerbefreite Umsätze",
+  },
+  {
+    group: "In Deutschland",
+    value: "small_business",
+    label: "Kleinunternehmer, § 19 UStG",
+  },
+  {
+    group: "In Deutschland",
+    value: "reverse_charge",
+    label: "Reverse Charge, § 13b UStG",
+  },
+  {
+    group: "Im EU-Ausland",
+    value: "intra_community",
+    label: "Innergemeinschaftliche Lieferung",
+  },
+  {
+    group: "Im EU-Ausland",
+    value: "reverse_charge_eu",
+    label: "Reverse Charge gem. § 18b UStG",
+  },
+  {
+    group: "Im EU-Ausland",
+    value: "oss",
+    label: "OSS, noch nicht unterstützt",
+    disabled: true,
+  },
+  { group: "Außerhalb der EU", value: "export", label: "Ausfuhrlieferung" },
+  {
+    group: "Außerhalb der EU",
+    value: "non_taxable_abroad",
+    label: "Nicht im Inland steuerbare Leistung",
+  },
+];
+
+export function InvoiceDocumentOptions({
+  form,
+  onChange,
+  issues,
+  disabled,
+  sellers,
+  loading,
+}: DocumentProps & {
+  sellers: InvoiceContact[];
+  loading: boolean;
+}) {
+  const settings = form.document_settings ?? {};
+  const cash = settings.cash_discount;
+  const [showExistingNotes] = useState(!!form.notes);
+  const singleSeller = sellers.length === 1 &&
+    (!form.seller_contact_id || form.seller_contact_id === sellers[0].id);
+  function update<K extends keyof DocumentSettings>(
+    key: K,
+    value: DocumentSettings[K],
+  ) {
+    onChange({ ...form, document_settings: { ...settings, [key]: value } });
+  }
+  return (
+    <FieldSet disabled={disabled} className="min-w-0">
+      <FieldLegend>Weitere Optionen</FieldLegend>
+      <FieldGroup className="grid items-start gap-4 sm:grid-cols-2">
+        <FieldGroup className="min-w-0 gap-4">
+          <InvoiceSelect
+            id="document_settings.currency"
+            label="Währung"
+            value={settings.currency ?? ""}
+            onValue={(value) =>
+              update("currency", value as DocumentSettings["currency"])
+            }
+            issues={issues}
+            disabled={disabled}
+            placeholder="EUR, Standard"
+            options={[
+              { value: "EUR", label: "EUR, Euro" },
+              { value: "USD", label: "USD, US-Dollar" },
+              { value: "GBP", label: "GBP, Britisches Pfund" },
+              { value: "CHF", label: "CHF, Schweizer Franken" },
+            ]}
+          />
+          {settings.currency && settings.currency !== "EUR" && (
+            <FieldDescription>
+              Die Währung ändert keine Preise. Keine Wechselkursumrechnung.
+            </FieldDescription>
+          )}
+          <InvoiceSelect
+            id="document_settings.language"
+            label="Sprache"
+            value={settings.language ?? ""}
+            onValue={(value) =>
+              update("language", value as DocumentSettings["language"])
+            }
+            issues={issues}
+            disabled={disabled}
+            placeholder="Deutsch, Standard"
+            options={[
+              { value: "de", label: "Deutsch" },
+              { value: "en", label: "Englisch" },
+            ]}
+          />
+          <InvoiceSelect
+            id="document_settings.payment_method"
+            label="Zahlungsmethode"
+            value={settings.payment_method ?? ""}
+            onValue={(value) =>
+              update(
+                "payment_method",
+                value
+                  ? (value as DocumentSettings["payment_method"])
+                  : undefined,
+              )
+            }
+            issues={issues}
+            disabled={disabled}
+            options={[
+              { value: "bank_transfer", label: "Überweisung" },
+              { value: "cash", label: "Barzahlung" },
+              { value: "direct_debit", label: "Lastschrift" },
+              { value: "netting", label: "Verrechnung" },
+              { value: "cheque", label: "Scheck" },
+              { value: "paypal", label: "Online-Zahlung" },
+              ...(settings.payment_method === "credit_card"
+                ? [
+                    {
+                      value: "credit_card",
+                      label: "Kreditkarte, gespeichert",
+                      disabled: true,
+                    },
+                  ]
+                : []),
+            ]}
+          />
+        </FieldGroup>
+        <FieldGroup className="min-w-0 gap-4">
+          <InvoiceInput
+            path="document_settings.contact_person"
+            label="Interne Kontaktperson"
+            value={settings.contact_person ?? ""}
+            onValue={(value) => update("contact_person", value)}
+            issues={issues}
+            disabled={disabled}
+            maxLength={300}
+          />
+          <InvoiceInput
+            path="document_settings.cost_center"
+            label="Kostenstelle"
+            value={settings.cost_center ?? ""}
+            onValue={(value) => update("cost_center", value)}
+            issues={issues}
+            disabled={disabled}
+            maxLength={200}
+          />
+          <FieldSet className="min-w-0 gap-3">
+            <FieldLegend variant="label">Skonto</FieldLegend>
+            {cash ? (
+              <>
+                <FieldGroup className="grid grid-cols-2 gap-3">
+                  <InvoiceInput
+                    path="document_settings.cash_discount.days"
+                    label="Tage"
+                    inputMode="numeric"
+                    value={Number.isFinite(cash.days) ? String(cash.days) : ""}
+                    onValue={(value) =>
+                      update("cash_discount", {
+                        ...cash,
+                        days: /^\d+$/.test(value) ? Number(value) : Number.NaN,
+                      })
+                    }
+                    issues={issues}
+                    disabled={disabled}
+                  />
+                  <InvoiceInput
+                    path="document_settings.cash_discount.percent"
+                    label="Skonto, %"
+                    inputMode="decimal"
+                    value={cash.percent}
+                    onValue={(percent) =>
+                      update("cash_discount", { ...cash, percent })
+                    }
+                    issues={issues}
+                    disabled={disabled}
+                  />
+                </FieldGroup>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="w-fit"
+                  disabled={disabled}
+                  onClick={() => update("cash_discount", null)}
+                >
+                  Skonto entfernen
+                </Button>
+              </>
+            ) : (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="w-fit"
+                disabled={disabled}
+                onClick={() =>
+                  update("cash_discount", { days: Number.NaN, percent: "" })
+                }
+              >
+                Skonto hinzufügen
+              </Button>
+            )}
+          </FieldSet>
+        </FieldGroup>
+      </FieldGroup>
+      <InvoiceSelect
+        id="document_settings.tax_regime"
+        label="Umsatzsteuerregelung"
+        value={settings.tax_regime ?? ""}
+        onValue={(value) =>
+          onChange(changeTaxRegime(form, value as NonNullable<DocumentSettings["tax_regime"]>))
+        }
+        issues={issues}
+        disabled={disabled}
+        placeholder="Inland, Standard"
+        options={taxOptions}
+      />
+      {((settings.tax_regime && settings.tax_regime !== "domestic") ||
+        settings.tax_exemption_reason) && (
+        <InvoiceTextarea
+          path="document_settings.tax_exemption_reason"
+          label="Hinweis zur Steuerbefreiung"
+          rows={2}
+          maxLength={2000}
+          value={settings.tax_exemption_reason ?? ""}
+          onValue={(value) => update("tax_exemption_reason", value)}
+          issues={issues}
+          disabled={disabled}
+        />
+      )}
+      {settings.tax_regime && settings.tax_regime !== "domestic" && (
+        <FieldDescription>
+          Für diese Regel gelten 0 % in allen Positionen. Der Hinweis gilt
+          gemeinsam; eigene Hinweise einzelner Positionen bleiben erhalten.
+        </FieldDescription>
+      )}
+      {singleSeller ? (
+        <FieldDescription>Rechnungsaussteller: {sellers[0].display_name}</FieldDescription>
+      ) : (
+        <ContactPicker
+          path="seller_contact_id"
+          label="Rechnungsaussteller"
+          contacts={sellers}
+          value={form.seller_contact_id}
+          onValue={(seller_contact_id) => onChange({ ...form, seller_contact_id })}
+          issues={issues}
+          disabled={disabled || loading}
+        />
+      )}
+      {showExistingNotes && (
+        <FieldGroup className="gap-2">
+          <InvoiceTextarea
+            path="notes"
+            label="Zusätzlicher Rechnungstext aus dem Bestand"
+            rows={3}
+            value={form.notes}
+            maxLength={10000}
+            onValue={(notes) => onChange({ ...form, notes })}
+            issues={issues}
+            disabled={disabled}
+          />
+          <FieldDescription>Dieser bestehende Text erscheint im PDF. Er ist keine interne Notiz.</FieldDescription>
+        </FieldGroup>
+      )}
+    </FieldSet>
+  );
+}

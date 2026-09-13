@@ -1,51 +1,58 @@
-# VibeAccounting Web
+# VibeAccounting: neues Frontend
 
-Next.js App Router mit deutscher Buchhaltungsoberfläche. Die API bleibt Autorität für Mandant, Rolle, Periodensperren, Beträge, Originalnachweise und unveränderliche Zustände.
+Das npm-Workspace `@vibe-accounting/web` liegt unter `apps/web`, zuvor `apps/web-next`, und verwendet Next.js App Router, React, Tailwind CSS und shadcn/ui. Das bisherige Frontend bleibt als `apps/legacy` bestehen. Keine alten Fachseiten, Styles oder Frontend-Abstraktionen werden importiert.
 
-## Arbeitsabläufe
+- `/sign-in`: E-Mail und Passwort. Keine Registrierung, Social-Logins oder Passwort-Reset-Links.
+- `/`: serverseitig geschützte Startseite mit dem shadcn-Block `sidebar-07`, neutralem Nova-Design und leeren Inhaltsflächen. Das Benutzermenü zeigt den angemeldeten Benutzer und bietet Abmelden.
+- Bestehende Konten und Sessions laufen weiter über Better Auth im Nest-Backend. Das Frontend enthält keinen eigenen Auth-Server und benötigt keine Auth-Secrets.
 
-- `/closings` erstellt echte unveränderliche Abschlussvorbereitungen. Acht dokumentierte Entscheidungen benötigen vorhandene Beleg-UUIDs und Notizen. Vier Betragsentscheidungen nehmen EUR mit bis zu vier Nachkommastellen entgegen und senden sichere SCALE=4-Integer. Fehlende Entscheidungen bleiben Sperrgründe. Folgeversionen verweisen auf den unmittelbaren Vorgänger. Die Eigentümerentscheidung benötigt ein Original, Referenz und Notiz. Originaldownloads lesen die eingefrorenen Paketbytes.
-- Rechnungsdetails trennen Original-PDF/XML, Korrekturrechnung, historische Zahlungseingänge, offene Rückzahlungsverbindlichkeit und tatsächliche Rückzahlungen. Die alte unbelegte Status-Stornierung wird bei bezahlten oder teilbezahlten Rechnungen nicht angeboten. Korrektur und Rückzahlung sind getrennte ausdrückliche Formulare. Kein Banktransfer wird ausgelöst. Wiederholungsschlüssel bleiben nach unsicherem Ausgang erhalten; erneutes Lesen und Abgleich sind vor Wiederholung erforderlich.
-- Anlagendetails buchen einen tatsächlichen Abgangstag mit Originalbeleg und Restbuchwertkonto. Verschrottung und belegter Rechnungsverkauf verwenden ausschließlich den datierten DTO. Kein freier Erlösbetrag, kein bloßes Abgangsjahr und keine zweite Verkaufs-/Steuerbuchung. Originalplan, anteilige AfA, Restbuchwertausbuchung und Journal-IDs bleiben sichtbar.
-- Eigentümerkontrollen stammen aus der tatsächlich gelesenen Sessionrolle. Fehlende oder unbekannte Rollen erhalten keine neuen Eigentümeraktionen. UI-Kontrollen ersetzen keine API-Autorisierung.
-- Belege zeigen AV/Quarantäne getrennt von XML-Validierung. Die Beleg-UUID wird für Entscheidungs-, Rückzahlungs- und Abgangsnachweise benötigt. Quarantäne ist kein manueller Freigabeschalter. Originale sind nicht über die UI löschbar.
+## Lokal starten
 
-Verbindliche Erzeugerverträge liegen in `apps/api/src/closings/contract.md`, `invoices/refund-contract.md`, `assets/disposal-contract.md` und `common/audit-restore-contract.md`. Keine Abschlussbuchungen, HGB-/Steuerfreigabe, amtliche Taxonomie oder elektronische Übermittlung werden hier behauptet. Tatsächliche Steuerübermittlung ist ausgeschlossen; externe DATEV-Abnahme bleibt offen. Wiederherstellung ist ein administrativer Ablauf in einer separaten leeren Umgebung, kein Web-Upload.
+Aus dem Repository-Root, nachdem die Workspace-Abhängigkeiten zentral mit `npm ci` installiert wurden:
 
-## Same-origin-Proxy und Docker
+```sh
+API_URL=http://localhost:3120 npm run dev:web
+```
 
-Build-Kontext ist der Repository-Root. Das Dockerfile kopiert die Manifeste aller gegenwärtigen Workspaces, API, CLI und Web, vor `npm ci` und auch in die Build-Stufe. Root-Lockfile und `.dockerignore` werden zentral verwaltet. Neue Workspaces müssen in beiden Docker-Stufen ergänzt werden. Das Image startet als unprivilegierter Benutzer mit `node apps/web/server.js` auf Port 3000. Der Bildbau und ein echter Container-Smoke-Test gehören zum zentralen Release-Gate.
+Adresse: `http://localhost:3020`.
 
-Beispiel mit Platzhalter-Origins, keine produktive Konfiguration:
+**Das neue und das alte Frontend verwenden absichtlich denselben Port.** Sie liegen im Code nebeneinander, laufen lokal aber alternativ. So passen weiterhin die bestehende Better-Auth-Origin und die lokalen Cookies. Vor dem Start muss der bisherige Frontend-Prozess auf 3020 ausdrücklich gestoppt werden. Kein Script beendet oder startet andere Dienste automatisch.
+
+Backend und PostgreSQL separat nach `AGENTS.md` starten, nur auf ausdrücklichen Auftrag. Das Frontend startet keine Datenbank und keinen Backend-Prozess. Für einen anderen Frontend-Port müssen auch `BETTER_AUTH_URL` bzw. die erlaubten Origins des Backends passend konfiguriert werden. Nicht einfach den Origin-Header im Proxy umschreiben.
+
+`API_URL` ist die serverseitige Backend-Adresse und hat lokal den Standard `http://localhost:3120`. Next leitet `/api/auth/*` und `/v1/*` unverändert an das Backend weiter. Login und Abmelden bleiben im Browser same-origin. Die CLI kann weiterhin den Web-Ursprung als Instanz verwenden. Der serverseitige Session-Check verwendet dieselbe Backend-Adresse, `cache: no-store` und ein Timeout. Backend-Ausfälle werden als Fehler mit Wiederholen-Aktion angezeigt, nicht als erfolgreiche Abmeldung.
+
+Es wurden keine Benutzer angelegt und keine bestehenden Zugangsdaten geändert. Neue lokale Konten bei Bedarf über den bestehenden Operator-Ablauf in `apps/api/src/auth/OPERATOR.md` provisionieren.
+
+## Prüfen
+
+Aus dem Repository-Root:
+
+```sh
+npm test --workspace @vibe-accounting/web
+npm run typecheck --workspace @vibe-accounting/web
+npm run lint --workspace @vibe-accounting/web
+npm run build --workspace @vibe-accounting/web
+```
+
+Nur `tests/server-auth.test.ts` bleibt. Vitest führt den echten Session-Helper unter Node aus; HTTP und Next-Headers sind an ihren Grenzen gemockt. Es gibt keinen DOM-Testsetup und keine automatischen UI- oder Page-Guard-Tests mehr. Der verbleibende Test belegt weder Browserlogin und Logout noch, dass die Seiten ihren Session-Guard korrekt aufrufen.
+
+## Docker und bestehender Deployment-Vertrag
+
+Der externe Dockerfile-Pfad bleibt `/apps/web/Dockerfile`, der Build-Kontext bleibt der Repository-Root. Die Umbenennung ist lokal; es wurden keine externen Deployment-Einstellungen geändert und kein Deployment ausgeführt.
 
 ```sh
 docker build -f apps/web/Dockerfile \
   --build-arg API_URL=http://api-service:3100 \
+  --build-arg NEXT_PUBLIC_API_URL=https://accounting.example.test \
   --build-arg NEXT_PUBLIC_WEB_URL=https://accounting.example.test \
   -t vibeaccounting-web .
-docker run --rm -p 3000:3000 \
-  -e API_URL=http://api-service:3100 \
-  vibeaccounting-web
 ```
 
-`api-service` muss im tatsächlichen Containernetz erreichbar sein. Das Beispiel richtet dieses Netz nicht ein. Keine Zugangsdaten in API_URL, Image oder öffentliche Build-Args schreiben.
+Die Origins im Beispiel sind Platzhalter, keine produktive Konfiguration. `API_URL` muss ein expliziter HTTP(S)-Ursprung ohne Zugangsdaten, Pfad, Query oder Fragment sein. Er muss im Zielnetz zur API führen, niemals zum Web-Proxy selbst. Keine Secrets als Build-Argumente verwenden. Die bisherigen `NEXT_PUBLIC_*`-Build-Argumente bleiben akzeptiert; Browser-Auth und CLI benötigen keinen direkten öffentlichen API-Zugriff.
 
-Wichtig: `next.config.ts` legt `/api/auth/*` und `/v1/*` als Rewrites zur **Build-Zeit** fest. Eine Änderung von API_URL nur zur **Runtime** ändert diese Rewrites nicht. SSR liest API_URL zur Laufzeit. Deshalb bei einem Zielwechsel das Image **neu bauen** und denselben API-Ursprung zur Runtime setzen. Unterschiedliche Ziele würden Browser- und SSR-Anfragen auf verschiedene APIs leiten. Nicht den Web-Proxy als API_URL verwenden, sonst entsteht eine Schleife. Docker verlangt einen expliziten HTTP(S)-API-Ursprung ohne Pfad. Lokale Builds außerhalb von Docker haben weiterhin den Entwicklungs-Fallback `http://localhost:3120`.
+Das Dockerfile löst alle vier Workspace-Manifeste mit dem Root-Lockfile auf und kopiert auch workspace-lokale Abhängigkeiten. Es erzeugt Next-Standalone-Ausgabe und kopiert `.next/static`. Ein `public`-Verzeichnis ist optional, die Build-Stufe legt bei Bedarf ein leeres Verzeichnis an. Der Runner startet als unprivilegierter Benutzer mit `node apps/web/server.js`, `PORT=3000` und `HOSTNAME=0.0.0.0`. Der bestehende Healthcheck kann weiterhin `/sign-in` auf `127.0.0.1:3000` prüfen.
 
-Browseranfragen bleiben relativ zum Web-Ursprung. `NEXT_PUBLIC_API_URL` ist nur ein historischer Fallback, nicht erforderlich bei gesetztem serverseitigen API_URL. Better Auth benötigt auf der API den externen **Web-Ursprung** als BETTER_AUTH_URL sowie denselben erlaubten CORS-/Origin-Ursprung. Cookies bleiben host-only. SSR leitet den Session-Cookie an die interne API weiter. API-URL, Cookie-Flags, Login, Logout und Origin-Abweisung müssen im tatsächlichen Zielnetz geprüft werden. Ein erfolgreicher Next-Build beweist diese Laufzeitverbindung nicht.
+Next legt beide Proxy-Ziele zur Build-Zeit fest. Das Image übernimmt denselben `API_URL` als Runtime-Standard für den serverseitigen Session-Check. Eine bereits extern gesetzte Runtime-Variable muss dazu passen. Bei einem API-Zielwechsel das Image neu bauen und Build- und Runtime-Origin gemeinsam ändern; ein Runtime-Override allein ändert die Rewrites nicht. Die API benötigt weiterhin den öffentlichen Web-Ursprung für Better Auth und die erlaubten Origins. Das Web selbst enthält keine Auth-Secrets.
 
-## Prüfungen
-
-```sh
-npm test --workspace=@vibe-accounting/web
-npm run test:rtl --workspace=@vibe-accounting/web
-npm run typecheck --workspace=@vibe-accounting/web
-npm run lint --workspace=@vibe-accounting/web
-npm run build --workspace=@vibe-accounting/web
-```
-
-`npm test` führt beide Pflicht-Gates aus, zuerst `test:contracts`, dann `test:rtl`. Ein fehlendes RTL-Laufzeitsystem lässt damit auch das normale Workspace-/Root-Testgate fehlschlagen. `test:contracts` enthält Node-Komponenten-/Ereignis- und Serverseiten-Vertragstests. Deren kleiner Harness ersetzt React-Scheduling und HTTP. Sie sind keine DOM-/Browser- oder PostgreSQL-Evidenz.
-
-`test:rtl` rendert reale React-Komponenten mit React Testing Library und jsdom und betätigt beschriftete Formulare, Schaltflächen und Downloads. HTTP bleibt eine kontrollierte Testgrenze. Benötigt zentral installierte Entwicklungsabhängigkeiten `@testing-library/react`, `@testing-library/user-event` und `jsdom`. Fehlende Abhängigkeiten führen zu einem echten Testfehler, nicht zu einem Skip. Solange dieses Gate nicht ausgeführt wurde, ist RTL nicht als bestanden zu zählen. Der zentrale Parent besitzt Installation, Lockfile und echte gemeinsame Browser/API-E2E.
-
-`AUDIT.md` dokumentiert die tatsächlich ausgeführten Gates und verbleibenden Grenzen. Mockantworten, Downloadfixtures, Tests und Build sind keine Rechtsfreigabe oder Behauptung produktiver Originalintegrität.
+Ein Build oder ein isolierter Container-Smoke-Test belegt keine Anmeldung gegen die echte API. Login, Logout und erlaubte Origins müssen vor einer späteren Freigabe im vorgesehenen Zielnetz geprüft werden. Die neue Oberfläche enthält weiterhin nur Anmeldung und Startseite, keine Legacy-Fachseiten.

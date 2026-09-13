@@ -1,0 +1,133 @@
+import { authClient } from "@/lib/auth-client"
+
+export type BookkeepingOwner = { userId: string; tenantId: string; sessionId: string }
+export type BookkeepingAccount = { id: string; number: string; name: string }
+export type BookkeepingDocumentRef = { id: string; number: string | null; filename: string | null; date: string | null }
+export type BookkeepingSource = { kind: "invoice" | "booking" | "bank" | "asset" | "document" | "import"; id: string; label: string }
+export const bookkeepingId = (value: unknown): value is string => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)
+export const ownerKey = (owner: BookkeepingOwner) => JSON.stringify([owner.userId, owner.tenantId, owner.sessionId])
+export class BookkeepingUiError extends Error {}
+export class BookkeepingApiError extends Error {
+  constructor(public status: number, public code: string) { super(code) }
+}
+const messages: Record<string, string> = {
+  posting_changed: "Der geprüfte Buchungsstand hat sich geändert. Auswahl erneut prüfen und bestätigen.",
+  posting_blocked: "Die Auswahl enthält gesperrte Buchungen. Es wird keine Teilmenge festgeschrieben. Bitte die Prüfhinweise beachten.",
+  idempotency_conflict: "Dieser Auftragsschlüssel gehört zu einem anderen Inhalt. Gespeicherten Auftrag prüfen; keinen neuen Auftrag senden.",
+  entry_required: "Nur tatsächliche Journalbuchungen dürfen festgeschrieben werden, keine Bankquellen.",
+  period_locked: "Die Buchungsperiode ist gesperrt.",
+  tax_period_locked: "Die Steuerperiode ist gesperrt.",
+  booking_period_locked: "Die Buchungsperiode ist gesperrt.",
+  booking_already_posted: "Die Buchung ist bereits festgeschrieben. Den aktuellen Stand prüfen.",
+  booking_evidence_required: "Ein prüfbarer Originalnachweis fehlt. Den Beleg im Ursprungsablauf ergänzen.",
+  document_original_missing: "Der Originalnachweis ist nicht verfügbar.",
+  document_integrity_failed: "Die Originaldatei stimmt nicht mit der gespeicherten Prüfsumme überein.",
+  tax_review_required: "Die steuerliche Behandlung benötigt eine fachliche Prüfung.",
+  booking_evidence_review_required: "Originalbelege sind verknüpft. Ihre Verwendbarkeit ist noch nicht bestätigt; die schreibfreie Festschreibungsvorschau prüft die aktuellen Originale.",
+  booking_accounts_required: "Für diese Buchung fehlen Soll- oder Habenkonten. Im Ursprungsablauf vervollständigen.",
+  booking_accounts_distinct: "Soll- und Habenkonto müssen verschieden sein. Den Buchungsursprung prüfen.",
+  booking_amount_required: "Der Buchungsbetrag ist null. Den Ursprung fachlich prüfen.",
+  legacy_posting_unverified: "Altbestand ist kein Nachweis eines tatsächlichen Festschreibungszeitpunkts.",
+  capital_classification_evidence_invalid: "Der Nachweis der Kapital-Klassifikation ist ungültig. Entscheidung und Originalbeleg prüfen.",
+  foreign_currency_not_converted: "Für diese Währung erfolgt keine automatische EUR-Umrechnung.",
+  not_draft: "Nur ein Entwurf darf festgeschrieben werden. Den aktuellen Buchungsstand prüfen.",
+  same_account: "Soll- und Habenkonto müssen verschieden sein. Den Buchungsursprung korrigieren.",
+  invalid_amount: "Der gespeicherte Betrag ist nicht sicher verarbeitbar. Den Buchungsursprung fachlich prüfen.",
+  zero_amount: "Der Buchungsbetrag darf nicht null sein.",
+  accounts_required: "Soll- und Habenkonto müssen vollständig angegeben sein.",
+  bad_tax_category: "Die Steuerkategorie ist ungültig. Im Ursprungsablauf prüfen.",
+  invalid_tax_amount: "Steuerbetrag oder Steuersatz ist ungültig.",
+  invalid_non_taxable_capital: "Kapitalentstehung erfordert EUR, Steuerbetrag und Steuersatz null sowie SKR04 1298 an 2900.",
+  unexpected_tax_on_payment: "Eine reine Zahlung darf keine Steuer enthalten.",
+  tax_category_rate_mismatch: "Steuerkategorie und Steuersatz widersprechen sich.",
+  tax_amount_inconsistent: "Steuerbetrag, Betrag oder Buchungsrichtung widersprechen sich. Im Ursprungsablauf prüfen.",
+  unexpected_tax_on_exempt_supply: "Diese Steuerkategorie erlaubt keinen Steuerbetrag.",
+}
+export function bookkeepingIssue(code: string) { return messages[code] ?? "Dieser Vorgang benötigt eine fachliche Prüfung anhand der Buchung und ihrer Originalnachweise." }
+export function bookkeepingError(error: unknown) {
+  if (error instanceof BookkeepingUiError) return error.message
+  if (error instanceof BookkeepingApiError) return messages[error.code] ?? (error.status === 401 ? "Die Sitzung ist abgelaufen. Bitte erneut anmelden."
+    : error.status === 403 ? "Dir fehlt die Berechtigung für diesen Vorgang."
+    : error.status === 404 ? "Der Vorgang ist in diesem Mandanten nicht verfügbar."
+    : [400, 422].includes(error.status) ? "Die Angaben wurden abgelehnt. Bitte Auswahl, Datum und Voraussetzungen prüfen."
+    : "Die Anfrage konnte nicht bestätigt werden. Den aktuellen Stand prüfen.")
+  return "Die Verbindung oder Antwort konnte nicht bestätigt werden. Bei einem Schreibauftrag zuerst den gespeicherten Stand prüfen."
+}
+export async function currentBookkeepingOwner(userId: string, expected?: BookkeepingOwner, signal?: AbortSignal): Promise<BookkeepingOwner> {
+  signal?.throwIfAborted()
+  const { data, error } = await authClient.getSession({ query: { disableCookieCache: true }, fetchOptions: { cache: "no-store", signal } })
+  signal?.throwIfAborted()
+  const user = data?.user as { id?: string; tenantId?: string; disabled?: boolean } | undefined
+  const sessionId = data?.session?.id
+  if (error || !user?.id || !user.tenantId || !sessionId || user.disabled || user.id !== userId)
+    throw new BookkeepingUiError("Die Anmeldung hat sich geändert oder konnte nicht geprüft werden. Bitte die Seite neu öffnen.")
+  const owner = { userId: user.id, tenantId: user.tenantId, sessionId }
+  if (expected && ownerKey(expected) !== ownerKey(owner)) throw new BookkeepingUiError("Konto, Mandant oder Sitzung gewechselt. Auswahl und Prüfbestätigung wurden verworfen.")
+  return owner
+}
+export async function bookkeepingRequest<T>(owner: BookkeepingOwner, path: string, signal: AbortSignal, method = "GET", body?: object): Promise<T> {
+  if (!path.startsWith("/v1/")) throw new BookkeepingUiError("Ungültiger Anfragepfad.")
+  await currentBookkeepingOwner(owner.userId, owner, signal)
+  const response = await fetch(path, { method, signal, credentials: "same-origin", mode: "same-origin", redirect: "error", cache: "no-store", ...(body ? { body: JSON.stringify(body), headers: { "Content-Type": "application/json" } } : {}) })
+  if (!response.ok) {
+    const data = await response.json().catch(() => null)
+    throw new BookkeepingApiError(response.status, typeof data?.error === "string" ? data.error : "request_failed")
+  }
+  const result = await response.json() as T
+  await currentBookkeepingOwner(owner.userId, owner, signal)
+  signal.throwIfAborted()
+  return result
+}
+
+export type JournalRow = {
+  id: string; booking_date: string; tax_date: string | null; document_number: string; notes: string; currency: string;
+  amount: number; amount_eur: string; tax_amount: number; tax_amount_eur: string; tax_rate: number | string;
+  lifecycle: "draft" | "posted" | "reversed" | "legacy"; posting_kind: string; origin: string;
+  created_at: string; updated_at: string; posted_at: string | null; reversal_of: string | null; reversed_by: string | null;
+  tax_category: string; effective_tax_category: string; capital_classification_id: string | null;
+  debit_account: BookkeepingAccount | null; credit_account: BookkeepingAccount | null; contact: { id: string; name: string } | null;
+  sources: BookkeepingSource[]; documents: BookkeepingDocumentRef[];
+}
+export type JournalDetail = JournalRow & { history: { id: string; action: string; actor: string; created_at: string; reason: string }[]; issues: { code: string; message: string }[] }
+export type JournalList = { items: JournalRow[]; total: number; page: number; page_size: number; years: number[] }
+export type PostingPreview = { ids: string[]; fingerprint: string; can_post: boolean; items: JournalRow[]; blocking_issues: { id: string; code: string; message: string }[]; warning_issues: { id: string; code: string; message: string }[] }
+export type PostingIntent = { ids: string[]; expected_fingerprint: string; idempotency_key: string; items: JournalRow[] }
+export type PostingResult = { ids: string[]; posted: true; replayed: boolean }
+export const lifecycleLabels = { draft: "Entwurf", posted: "Festgeschrieben", reversed: "Storniert", legacy: "Altbestand" }
+export const originLabels: Record<string, string> = { manual: "Manuell", invoice: "Rechnung", payment: "Zahlung", asset: "Anlage", import: "Import", correction: "Korrektur", other: "Sonstige" }
+export const accountText = (account: BookkeepingAccount | null) => account ? `${account.number} · ${account.name}` : "Nicht angegeben"
+export const sameIds = (a: string[], b: string[]) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && new Set(a).size === a.length && [...a].sort().every((id, index) => id === [...b].sort()[index])
+export function validJournal(row: JournalRow | null): row is JournalRow {
+  return !!row && bookkeepingId(row.id) && Number.isSafeInteger(row.amount) && Number.isSafeInteger(row.tax_amount) && Object.hasOwn(lifecycleLabels, row.lifecycle) && Array.isArray(row.sources) && Array.isArray(row.documents)
+}
+export async function readJournal(owner: BookkeepingOwner, id: string, signal: AbortSignal) {
+  if (!bookkeepingId(id)) throw new BookkeepingUiError("Ungültige Buchungsreferenz.")
+  const result = await bookkeepingRequest<JournalDetail>(owner, `/v1/bookings/journal/${encodeURIComponent(id)}`, signal)
+  if (!validJournal(result) || result.id !== id || !Array.isArray(result.history) || !Array.isArray(result.issues)) throw new BookkeepingUiError("Die konkrete Journalbuchung konnte nicht bestätigt werden.")
+  return result
+}
+export const postingStorageKey = (owner: BookkeepingOwner) => `va:bookkeeping:posting:${ownerKey(owner)}`
+export function pendingPosting(owner: BookkeepingOwner): PostingIntent | null {
+  const raw = sessionStorage.getItem(postingStorageKey(owner))
+  if (!raw) return null
+  const result = JSON.parse(raw) as PostingIntent
+  if (!Array.isArray(result.ids) || result.ids.length < 1 || result.ids.length > 100 || !result.ids.every(bookkeepingId) || !bookkeepingId(result.idempotency_key) || !/^[a-f0-9]{64}$/i.test(result.expected_fingerprint) || !Array.isArray(result.items) || !sameIds(result.ids, result.items.map((item) => item.id))) throw new BookkeepingUiError("Der offene Festschreibungsauftrag ist nicht lesbar. Nicht erneut schreiben; den Auftrag fachlich klären.")
+  return result
+}
+export function storePosting(owner: BookkeepingOwner, intent: PostingIntent | null) {
+  const key = postingStorageKey(owner)
+  if (intent) sessionStorage.setItem(key, JSON.stringify(intent)); else sessionStorage.removeItem(key)
+}
+export async function confirmPosting(owner: BookkeepingOwner, intent: PostingIntent, signal: AbortSignal) {
+  const result = await bookkeepingRequest<PostingResult | null>(owner, `/v1/bookings/posting/${encodeURIComponent(intent.idempotency_key)}`, signal)
+  if (result?.posted !== true || !sameIds(result.ids, intent.ids)) throw new BookkeepingUiError("Noch kein bestätigter Abschluss. Der ursprüngliche Auftrag kann noch laufen. Erneut prüfen oder ausschließlich denselben idempotenten Auftrag fortsetzen.")
+  const rows = await Promise.all(intent.ids.map((id) => readJournal(owner, id, signal)))
+  for (const row of rows) {
+    const before = intent.items.find((item) => item.id === row.id)
+    if (!before || row.lifecycle !== "posted" || !row.posted_at || row.amount !== before.amount || row.tax_amount !== before.tax_amount || row.currency !== before.currency || row.booking_date !== before.booking_date || row.tax_date !== before.tax_date || row.document_number !== before.document_number || row.notes !== before.notes || row.debit_account?.id !== before.debit_account?.id || row.credit_account?.id !== before.credit_account?.id || row.tax_category !== before.tax_category || row.effective_tax_category !== before.effective_tax_category || row.capital_classification_id !== before.capital_classification_id || row.tax_rate !== before.tax_rate || row.posting_kind !== before.posting_kind || row.contact?.id !== before.contact?.id || !sameIds(row.sources.map((item) => `${item.kind}:${item.id}`), before.sources.map((item) => `${item.kind}:${item.id}`)) || row.reversal_of !== before.reversal_of || !sameIds(row.documents.map((item) => item.id), before.documents.map((item) => item.id)))
+      throw new BookkeepingUiError("Das Journal bestätigt den Auftrag nicht vollständig. Nicht erneut festschreiben; die konkreten Buchungen prüfen.")
+  }
+  await currentBookkeepingOwner(owner.userId, owner, signal)
+  storePosting(owner, null)
+  return rows
+}

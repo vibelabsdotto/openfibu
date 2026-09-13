@@ -1,0 +1,479 @@
+"use client"
+
+import { useEffect, useRef, useState } from "react"
+import { RefreshCwIcon } from "lucide-react"
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
+  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader,
+  AlertDialogTitle, AlertDialogTrigger,
+} from "@/components/ui/alert-dialog"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
+import {
+  Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
+} from "@/components/ui/dialog"
+import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
+import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
+import { Input } from "@/components/ui/input"
+import {
+  Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue,
+} from "@/components/ui/select"
+import { Skeleton } from "@/components/ui/skeleton"
+import { Spinner } from "@/components/ui/spinner"
+import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import {
+  BankingApiError, bankingError, bankingRequest, currentBankingOwner,
+  type BankingOwner, type ImportDetail, type ImportItem,
+} from "@/lib/banking-api"
+
+export const importStatusLabels: Record<ImportItem["status"], string> = {
+  new: "Neu",
+  duplicate: "Duplikat",
+  review: "Prüfen",
+  unsupported: "Nicht unterstützt",
+  imported: "Erfasst",
+}
+
+export type ImportFilters = {
+  query: string
+  status: ImportItem["status"] | "all"
+  accountId: string
+}
+
+export type ImportCommit = {
+  version: number
+  transaction_ids: string[]
+  reviewed_ids: string[]
+}
+
+/** Keep the decimal source intact, including all four fractional places. */
+export function formatImportAmount(amountEur: string, currency: string) {
+  return `${amountEur.replace(".", ",")} ${currency}`
+}
+export function formatReviewReason(reason: string) {
+  const labels: Record<string, string> = {
+    bank_reference_reused: "Die Bankreferenz wurde mehrfach verwendet. Prüfe, ob dies ein zusätzlicher Umsatz ist.",
+    bank_reference_changed: "Die Bankreferenz unterscheidet sich vom ähnlichen vorhandenen Umsatz.",
+    existing_booking_overlap: "Eine vorhandene Bankbewegung hat dasselbe Datum und denselben Betrag. Prüfe den Altbestand und das Konto.",
+    not_booked: "Die Bank hat den Umsatz noch nicht gebucht.",
+    currency_not_supported: "Die Währung wird nicht unterstützt. Nur EUR ist importierbar.",
+  }
+  return labels[reason] ?? reason
+}
+
+export function formatBankDate(value: string | null) {
+  if (!value) return "Nicht angegeben"
+  return /^\d{4}-\d{2}-\d{2}$/.test(value)
+    ? `${value.slice(8, 10)}.${value.slice(5, 7)}.${value.slice(0, 4)}`
+    : value
+}
+
+/** Do not silently drop stale, foreign or ineligible IDs from a commit. */
+export function buildImportCommit(
+  detail: ImportDetail,
+  selectedIds: readonly string[],
+  reviewedIds: readonly string[],
+): ImportCommit {
+  if (detail.status !== "preview") throw new Error("Dieser Import ist nicht mehr zur Übernahme offen.")
+  if (!Number.isInteger(detail.version) || detail.version < 1) throw new Error("Die Vorschauversion ist ungültig. Bitte neu laden.")
+  const selected = new Set(selectedIds)
+  const reviewed = new Set(reviewedIds)
+  if (!selected.size) throw new Error("Wähle mindestens einen Umsatz aus.")
+  if (selected.size !== selectedIds.length || reviewed.size !== reviewedIds.length) {
+    throw new Error("Die Auswahl enthält doppelte IDs. Bitte neu auswählen.")
+  }
+  const rows = new Map(detail.items.map((item) => [item.id, item]))
+  if (rows.size !== detail.items.length) throw new Error("Die Vorschau enthält doppelte IDs. Bitte neu laden.")
+  for (const id of selected) {
+    const row = rows.get(id)
+    if (!row || !["new", "review"].includes(row.status) || row.currency !== "EUR" || row.booking_id) {
+      throw new Error("Die Auswahl enthält einen nicht importierbaren Umsatz. Bitte neu laden.")
+    }
+    if (row.status === "review" && !reviewed.has(id)) {
+      throw new Error("Bestätige jeden ausgewählten Prüffall ausdrücklich als geprüft.")
+    }
+  }
+  for (const id of reviewed) {
+    if (!selected.has(id) || rows.get(id)?.status !== "review") {
+      throw new Error("Eine Prüfbestätigung gehört nicht zur ausgewählten Prüfzeile.")
+    }
+  }
+  // Only persisted identity and version cross this boundary. Never send amounts.
+  return { version: detail.version, transaction_ids: [...selected], reviewed_ids: [...reviewed] }
+}
+
+export function verifyImportedSelection(detail: ImportDetail, importId: string, ids: readonly string[]) {
+  if (detail.id !== importId || detail.status !== "committed" || !ids.length || !Array.isArray(detail.items)) return false
+  const rows = new Map(detail.items.map((item) => [item.id, item]))
+  if (rows.size !== detail.items.length || new Set(ids).size !== ids.length) return false
+  return ids.every((id) => {
+    const row = rows.get(id)
+    return row?.status === "imported" && typeof row.booking_id === "string" && row.booking_id.trim().length > 0
+  })
+}
+
+export async function readBankingImport(importId: string, userId: string, owner: BankingOwner, signal: AbortSignal) {
+  signal.throwIfAborted()
+  await currentBankingOwner(userId, owner, signal)
+  signal.throwIfAborted()
+  const result = await bankingRequest<ImportDetail>(`/v1/banking/imports/${encodeURIComponent(importId)}`, { signal })
+  signal.throwIfAborted()
+  await currentBankingOwner(userId, owner, signal)
+  signal.throwIfAborted()
+  if (result.id !== importId || !Array.isArray(result.items)) throw new Error("Die Importvorschau konnte nicht eindeutig gelesen werden.")
+  return result
+}
+
+export async function commitBankingImport(
+  detail: ImportDetail,
+  selectedIds: readonly string[],
+  reviewedIds: readonly string[],
+  userId: string,
+  owner: BankingOwner,
+  signal: AbortSignal,
+) {
+  const body = buildImportCommit(detail, selectedIds, reviewedIds)
+  signal.throwIfAborted()
+  await currentBankingOwner(userId, owner, signal)
+  signal.throwIfAborted()
+  await bankingRequest<ImportDetail>(`/v1/banking/imports/${encodeURIComponent(detail.id)}/commit`, {
+    method: "POST", body, signal,
+  })
+  signal.throwIfAborted()
+  // A successful POST is not proof. Read the exact saved run with the same owner.
+  const saved = await readBankingImport(detail.id, userId, owner, signal)
+  if (!verifyImportedSelection(saved, detail.id, body.transaction_ids)) {
+    throw new Error("Der gespeicherte Import bestätigt die ausgewählten Bankbewegungen noch nicht.")
+  }
+  return saved
+}
+
+export function filterImportItems(items: ImportItem[], filters: ImportFilters) {
+  const query = filters.query.trim().toLocaleLowerCase("de-DE")
+  return items.filter((item) =>
+    (filters.status === "all" || item.status === filters.status) &&
+    (filters.accountId === "all" || item.bank_account_id === filters.accountId) &&
+    (!query || [item.account_name, item.counterparty_name, item.counterparty_iban, item.purpose, item.amount_eur]
+      .some((value) => value.toLocaleLowerCase("de-DE").includes(query))),
+  )
+}
+
+export function ImportPreview({
+  userId, owner, importId, filters, opener, onFiltersChange, onClose, onCommitted,
+}: {
+  userId: string
+  owner: BankingOwner
+  importId: string
+  filters: ImportFilters
+  opener?: HTMLElement
+  onFiltersChange: (filters: ImportFilters) => void
+  onClose: () => void
+  onCommitted: (detail: ImportDetail, count: number) => void
+}) {
+  const [detail, setDetail] = useState<ImportDetail | null>(null)
+  const [busy, setBusy] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const [selected, setSelected] = useState<string[]>([])
+  const [reviewed, setReviewed] = useState<string[]>([])
+  const [confirmOpen, setConfirmOpen] = useState(false)
+  const [uncertain, setUncertain] = useState<string[] | null>(null)
+  const [commitRecovery, setCommitRecovery] = useState<"reload" | "stop" | null>(null)
+  const [revision, setRevision] = useState(0)
+  const [invalidated, setInvalidated] = useState(false)
+  const active = useRef<AbortController | null>(null)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    active.current = controller
+    void readBankingImport(importId, userId, owner, controller.signal)
+      .then((result) => {
+        if (!controller.signal.aborted) setDetail(result)
+      })
+      .catch((cause: unknown) => {
+        if (!controller.signal.aborted) setError(bankingError(cause))
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setBusy(false)
+      })
+    return () => { controller.abort(); active.current?.abort() }
+  }, [importId, userId, owner, revision])
+
+  useEffect(() => {
+    const invalidate = () => {
+      active.current?.abort()
+      setInvalidated(true)
+      setSelected([])
+      setReviewed([])
+      setDetail(null)
+      setConfirmOpen(false)
+      setUncertain(null)
+    }
+    window.addEventListener("va-banking-invalidated", invalidate)
+    return () => { window.removeEventListener("va-banking-invalidated", invalidate); active.current?.abort() }
+  }, [])
+
+  function close() {
+    active.current?.abort()
+    setSelected([])
+    setReviewed([])
+    setConfirmOpen(false)
+    onClose()
+  }
+
+  function reload() {
+    active.current?.abort()
+    setBusy(true)
+    setError(null)
+    setSelected([])
+    setReviewed([])
+    setCommitRecovery(null)
+    setRevision((value) => value + 1)
+  }
+
+  function toggleItem(id: string, checked: boolean) {
+    setSelected((ids) => checked ? [...ids.filter((value) => value !== id), id] : ids.filter((value) => value !== id))
+    // Removing a row always revokes its separate review consent.
+    setReviewed((ids) => ids.filter((value) => value !== id))
+  }
+
+  function succeeded(result: ImportDetail, count: number) {
+    setDetail(result)
+    setSelected([])
+    setReviewed([])
+    setUncertain(null)
+    setCommitRecovery(null)
+    setError(null)
+    onCommitted(result, count)
+  }
+
+  async function commit() {
+    if (!detail || busy || uncertain || commitRecovery || invalidated) return
+    try { buildImportCommit(detail, selected, reviewed) } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Bitte Auswahl prüfen.")
+      setConfirmOpen(false)
+      return
+    }
+    const ids = [...selected]
+    const controller = new AbortController()
+    active.current?.abort()
+    active.current = controller
+    setBusy(true)
+    setError(null)
+    setConfirmOpen(false)
+    setUncertain(ids)
+    try {
+      const result = await commitBankingImport(detail, ids, reviewed, userId, owner, controller.signal)
+      if (!controller.signal.aborted) succeeded(result, ids.length)
+    } catch (cause) {
+      if (controller.signal.aborted) return
+      if (cause instanceof BankingApiError && [409, 410, 422].includes(cause.status)) {
+        setUncertain(null)
+        // A 409 alone does not prove a stale preview or a concurrent write.
+        const canReload = cause.status !== 409 || ["preview_stale", "commit_conflict", "transaction_not_importable"].includes(cause.code)
+        setCommitRecovery(canReload ? "reload" : "stop")
+        setSelected([])
+        setReviewed([])
+        setError(bankingError(cause))
+      } else {
+        setError(`${bankingError(cause)} Die Übernahme ist nicht bestätigt. Prüfe zuerst den gespeicherten Stand. Es wird nicht automatisch erneut importiert.`)
+      }
+    } finally {
+      if (!controller.signal.aborted) setBusy(false)
+    }
+  }
+
+  async function checkSaved() {
+    if (!uncertain || busy || invalidated) return
+    const ids = [...uncertain]
+    const controller = new AbortController()
+    active.current?.abort()
+    active.current = controller
+    setBusy(true)
+    try {
+      const result = await readBankingImport(importId, userId, owner, controller.signal)
+      if (controller.signal.aborted) return
+      setDetail(result)
+      if (verifyImportedSelection(result, importId, ids)) {
+        succeeded(result, ids.length)
+      } else {
+        setError("Der gespeicherte Stand bestätigt diese Übernahme nicht vollständig. Ein laufender Schreibvorgang kann noch abschließen. Bitte den Stand erneut prüfen; nicht erneut importieren.")
+      }
+    } catch (cause) {
+      if (!controller.signal.aborted) setError(`${bankingError(cause)} Die Übernahme bleibt ungeklärt.`)
+    } finally {
+      if (!controller.signal.aborted) setBusy(false)
+    }
+  }
+
+  if (invalidated) return null
+  const rows = detail ? filterImportItems(detail.items, filters) : []
+  const accountOptions = [
+    { value: "all", label: "Alle Konten" },
+    ...Array.from(new Map(detail?.items.map((row) => [row.bank_account_id, row.account_name]) ?? []).entries())
+      .map(([value, label]) => ({ value, label })),
+  ]
+  const statusOptions = [
+    { value: "all", label: "Alle Status" },
+    ...Object.entries(importStatusLabels).map(([value, label]) => ({ value, label })),
+  ]
+  const selectedReviewCount = detail?.items.filter((row) => row.status === "review" && selected.includes(row.id)).length ?? 0
+  const missingReview = selectedReviewCount !== reviewed.length
+  const selectable = detail?.status === "preview" && !busy && !uncertain && !commitRecovery
+  const canCommit = selectable && selected.length > 0 && !missingReview
+  const hiddenSelected = selected.filter((id) => !rows.some((row) => row.id === id)).length
+
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open) close() }}>
+      <DialogContent className="flex max-h-[90dvh] w-[calc(100%-2rem)] flex-col sm:max-w-6xl" showCloseButton={false} finalFocus={() => opener?.isConnected ? opener : true}>
+        <DialogHeader>
+          <DialogTitle>Importvorschau{detail ? ` · ${detail.connection_name}` : ""}</DialogTitle>
+          <DialogDescription>
+            {detail && `${formatBankDate(detail.from)} bis ${formatBankDate(detail.to)}. `}
+            Nur ausdrücklich ausgewählte Bankbewegungen werden erfasst. Der Import ordnet keine Beträge zu, bucht nichts ins Journal und markiert keine Rechnung als bezahlt.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="flex min-h-0 min-w-0 flex-col gap-4 overflow-y-auto" aria-busy={busy}>
+          {error && (
+            <Alert variant="destructive">
+              <AlertTitle>{uncertain ? "Übernahme nicht bestätigt" : "Import konnte nicht verarbeitet werden"}</AlertTitle>
+              <AlertDescription>
+                <p>{error}</p>
+                {commitRecovery !== "stop" && <Button variant="outline" className="h-auto w-fit whitespace-normal" disabled={busy} onClick={uncertain ? checkSaved : reload}>
+                  <RefreshCwIcon data-icon="inline-start" />
+                  {uncertain ? "Gespeicherten Stand prüfen" : "Vorschau neu laden"}
+                </Button>}
+              </AlertDescription>
+            </Alert>
+          )}
+          {uncertain && !error && (
+            <Alert>
+              <AlertTitle>Übernahme wird gespeichert und geprüft</AlertTitle>
+              <AlertDescription>Schließen beendet nur die Anzeige und die laufende Anfrage im Browser. Eine bereits gesendete Übernahme kann trotzdem abschließen. Prüfe ihren Stand später in der Importhistorie.</AlertDescription>
+            </Alert>
+          )}
+          {!detail && busy && <div role="status" className="flex flex-col gap-3"><span className="sr-only">Importvorschau wird geladen</span><Skeleton className="h-10 w-full" /><Skeleton className="h-48 w-full" /></div>}
+          {detail && (
+            <>
+              <div className="flex flex-wrap gap-2" aria-label="Umsatzstatus im Import">
+                {Object.entries(importStatusLabels).map(([status, label]) => (
+                  <Badge key={status} variant={status === "review" ? "outline" : "secondary"}>
+                    {label}: {detail.counts[status as ImportItem["status"]]}
+                  </Badge>
+                ))}
+              </div>
+              {detail.status !== "preview" && (
+                <Alert>
+                  <AlertTitle>{detail.status === "committed" ? "Abgeschlossener Import" : "Fehlgeschlagener Import"}</AlertTitle>
+                  <AlertDescription>
+                    {detail.status === "committed"
+                      ? "Die ausgewählten Bankbewegungen wurden erfasst. Das bestätigt keine Journalbuchung. Nicht ausgewählte Zeilen bleiben unverändert; aus diesem Lauf ist keine weitere Übernahme möglich."
+                      : "Dieser Lauf kann nicht übernommen werden. Starte bei Bedarf einen neuen Bankabruf."}
+                  </AlertDescription>
+                </Alert>
+              )}
+              <FieldGroup className="grid gap-3 sm:grid-cols-3">
+                <Field>
+                  <FieldLabel htmlFor="import-search">Umsätze suchen</FieldLabel>
+                  <Input id="import-search" value={filters.query} placeholder="Name, IBAN, Verwendungszweck" onChange={(event) => onFiltersChange({ ...filters, query: event.target.value })} />
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="import-account">Eigenes Konto</FieldLabel>
+                  <Select items={accountOptions} value={filters.accountId} onValueChange={(value) => { if (value) onFiltersChange({ ...filters, accountId: value }) }}>
+                    <SelectTrigger id="import-account" className="w-full min-w-0"><SelectValue /></SelectTrigger>
+                    <SelectContent><SelectGroup>{accountOptions.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}</SelectGroup></SelectContent>
+                  </Select>
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="import-status">Status</FieldLabel>
+                  <Select items={statusOptions} value={filters.status} onValueChange={(value) => { if (value) onFiltersChange({ ...filters, status: value as ImportFilters["status"] }) }}>
+                    <SelectTrigger id="import-status" className="w-full"><SelectValue /></SelectTrigger>
+                    <SelectContent><SelectGroup>{statusOptions.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}</SelectGroup></SelectContent>
+                  </Select>
+                </Field>
+              </FieldGroup>
+              <p className="text-sm text-muted-foreground" aria-live="polite">
+                {rows.length} von {detail.items.length} Umsätzen angezeigt. {selected.length} ausgewählt.
+                {hiddenSelected > 0 && ` Davon ${hiddenSelected} durch Filter ausgeblendet.`}
+              </p>
+              {rows.length ? (
+                <Table>
+                  <TableCaption>Beträge aus der gespeicherten Bankantwort, ohne Rundung im Browser. Prüffälle benötigen Auswahl und eine eigene Prüfbestätigung.</TableCaption>
+                  <TableHeader><TableRow>
+                    <TableHead>Auswahl</TableHead><TableHead>Eigenes Konto</TableHead>
+                    <TableHead>Bankbuchung / Wertstellung</TableHead><TableHead>Betrag</TableHead>
+                    <TableHead>Gegenpartei / Verwendungszweck</TableHead><TableHead>Importstatus / Prüfung</TableHead>
+                  </TableRow></TableHeader>
+                  <TableBody>{rows.map((row) => {
+                    const eligible = ["new", "review"].includes(row.status) && row.currency === "EUR" && !row.booking_id
+                    const checked = selected.includes(row.id)
+                    return (
+                      <TableRow key={row.id} data-state={checked ? "selected" : undefined}>
+                        <TableCell>
+                          <Checkbox aria-label={`Umsatz auswählen: ${row.counterparty_name || row.purpose || row.id}`} checked={checked} disabled={!selectable || !eligible} onCheckedChange={(value) => toggleItem(row.id, value)} />
+                        </TableCell>
+                        <TableCell className="max-w-48 whitespace-normal wrap-anywhere">
+                          {row.account_name}<span className="block text-xs text-muted-foreground">Konto-ID: {row.bank_account_id}</span>
+                        </TableCell>
+                        <TableCell>{formatBankDate(row.booking_date)}<span className="block text-muted-foreground">{formatBankDate(row.value_date)}</span></TableCell>
+                        <TableCell className="tabular-nums">{formatImportAmount(row.amount_eur, row.currency)}</TableCell>
+                        <TableCell className="min-w-48 max-w-96 whitespace-normal wrap-anywhere">
+                          <span className="block font-medium">{row.counterparty_name || "Gegenpartei nicht angegeben"}</span>
+                          {row.counterparty_iban && <span className="block text-xs text-muted-foreground">{row.counterparty_iban}</span>}
+                          <p className="mt-1 whitespace-pre-wrap">{row.purpose || "Kein Verwendungszweck"}</p>
+                        </TableCell>
+                        <TableCell className="min-w-44 max-w-72 whitespace-normal wrap-anywhere">
+                          <div className="flex flex-col items-start gap-2">
+                            <Badge variant={row.status === "unsupported" ? "outline" : "secondary"}>{importStatusLabels[row.status]}</Badge>
+                            {row.review_reason && <p className="text-xs text-muted-foreground">{formatReviewReason(row.review_reason)}</p>}
+                            {row.status === "duplicate" && <p className="text-xs text-muted-foreground">Wird nicht erneut importiert.</p>}
+                            {row.status === "unsupported" && <p className="text-xs text-muted-foreground">Nur von der Bank gebuchte EUR-Umsätze sind importierbar.</p>}
+                            {row.status === "review" && (
+                              <Field orientation="horizontal" data-disabled={!selectable || !checked}>
+                                <Checkbox id={`review-${row.id}`} checked={reviewed.includes(row.id)} disabled={!selectable || !checked} onCheckedChange={(value) => setReviewed((ids) => value ? [...ids.filter((id) => id !== row.id), row.id] : ids.filter((id) => id !== row.id))} />
+                                <FieldLabel htmlFor={`review-${row.id}`}>Geprüft, trotzdem übernehmen</FieldLabel>
+                              </Field>
+                            )}
+                            {row.booking_id && <p className="text-xs text-muted-foreground">Bankbewegung-ID: {row.booking_id}</p>}
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    )
+                  })}</TableBody>
+                </Table>
+              ) : (
+                <Empty><EmptyHeader><EmptyTitle>{detail.items.length ? "Keine Treffer" : "Keine Umsätze in diesem Lauf"}</EmptyTitle><EmptyDescription>{detail.items.length ? "Passe die Suche oder Filter an. Deine Auswahl bleibt erhalten." : "Für diesen Abruf liegen keine importierbaren Kontobewegungen vor."}</EmptyDescription></EmptyHeader></Empty>
+              )}
+            </>
+          )}
+        </div>
+        <DialogFooter className="flex-wrap">
+          {busy && <span role="status" className="flex items-center gap-2 text-sm"><Spinner />{uncertain ? "Übernahme wird geprüft" : "Bitte warten"}</span>}
+          {!busy && missingReview && <p className="text-sm text-muted-foreground">Prüfbestätigung für ausgewählte Prüffälle fehlt.</p>}
+          <Button variant="outline" onClick={close}>Schließen</Button>
+          <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
+            <AlertDialogTrigger render={<Button disabled={!canCommit} className="h-auto whitespace-normal" />}>
+              {selected.length} Bankbewegungen erfassen
+            </AlertDialogTrigger>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>{selected.length} Bankbewegungen erfassen?</AlertDialogTitle>
+                <AlertDialogDescription>
+                  Du erfasst {selected.length} Bankbewegungen, davon {selectedReviewCount} ausdrücklich geprüfte Prüffälle.
+                  {hiddenSelected > 0 && ` ${hiddenSelected} ausgewählte Umsätze sind gerade ausgeblendet.`}
+                  {" "}Beträge zuordnen und ins Journal buchen sind separate Schritte. Jetzt erfolgt keine Zuordnung, keine Journalbuchung und keine Rechnung wird als bezahlt markiert.
+                  Nicht ausgewählte Umsätze bleiben unverändert. Dieser Importlauf wird abgeschlossen.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>Abbrechen</AlertDialogCancel>
+                <AlertDialogAction disabled={!canCommit} className="h-auto whitespace-normal" onClick={commit}>Bankbewegungen erfassen</AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}

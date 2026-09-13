@@ -1,0 +1,256 @@
+import { authClient } from "@/lib/auth-client"
+import { documentFileIssue, isDocumentDate, isDocumentId, type DocumentBooking, type DocumentRecord } from "@/lib/documents"
+
+export type DocumentOwner = { userId: string; tenantId: string }
+export type DocumentWrite = {
+  type: "create" | "update" | "link"
+  owner: DocumentOwner
+  documentId?: string
+  bookingId?: string
+  date: string
+  info: string
+  filename: string
+  bytes: number
+  hash: string | null
+  previousIds: string[]
+}
+const MAX_ORIGINAL_BYTES = 25 * 1024 * 1024
+class DocumentApiError extends Error {
+  constructor(public status: number, public code: string) {
+    super(status === 401 ? "Deine Sitzung ist abgelaufen. Bitte erneut anmelden."
+      : status === 403 ? "Dir fehlt die Berechtigung für diesen Vorgang."
+      : status === 404 ? "Der Beleg oder der gewählte Vorgang ist nicht mehr verfügbar."
+      : status === 413 ? "Die Datei oder das Speicherplatz-Kontingent ist zu groß. Bitte die Dateigröße und den verfügbaren Speicher prüfen."
+      : code === "document_locked" ? "Belegnummer, Belegdatum und Originaldatei bleiben nach dem Speichern unverändert."
+      : code === "document_integrity_failed" || code === "document_original_missing" ? "Die Originaldatei fehlt oder stimmt nicht mit dem gespeicherten Beleg überein."
+      : status === 409 ? "Der Vorgang wurde nicht übernommen. Bitte den aktuellen Stand prüfen."
+      : status === 400 || status === 422 ? "Die Angaben oder der Dateiinhalt wurden abgelehnt. Bitte Datum und Dateiformat prüfen."
+      : `Die Anfrage ist fehlgeschlagen (${status}).`)
+  }
+}
+export function documentError(error: unknown): string {
+  return error instanceof Error && error.name === "Error" ? error.message : "Die Verbindung wurde unterbrochen. Bitte den gespeicherten Stand prüfen."
+}
+async function request<T>(path: string, signal: AbortSignal, method = "GET", body?: FormData | object): Promise<T> {
+  const response = await fetch(path, {
+    method, credentials: "same-origin", mode: "same-origin", redirect: "error", cache: "no-store", signal,
+    ...(body instanceof FormData ? { body } : body ? { body: JSON.stringify(body), headers: { "Content-Type": "application/json" } } : {}),
+  })
+  if (!response.ok) {
+    const details = await response.json().catch(() => ({}))
+    throw new DocumentApiError(response.status, typeof details.error === "string" ? details.error : "request_failed")
+  }
+  return response.json() as Promise<T>
+}
+export async function currentDocumentOwner(userId: string, expected?: DocumentOwner, signal?: AbortSignal): Promise<DocumentOwner> {
+  signal?.throwIfAborted()
+  const { data, error } = await authClient.getSession({ query: { disableCookieCache: true }, fetchOptions: { cache: "no-store", signal } })
+  signal?.throwIfAborted()
+  const user = data?.user as { id?: string; tenantId?: string; disabled?: boolean } | undefined
+  if (error || !user?.id || !user.tenantId || user.disabled) throw new Error("Die Anmeldung konnte nicht geprüft werden. Bitte erneut anmelden.")
+  if (user.id !== userId || (expected && (user.id !== expected.userId || user.tenantId !== expected.tenantId)))
+    throw new Error("Konto oder Mandant gewechselt. Bitte die Seite im ursprünglichen Konto neu öffnen.")
+  return { userId: user.id, tenantId: user.tenantId }
+}
+function record(value: unknown, id?: string): DocumentRecord {
+  const doc = value as DocumentRecord | null
+  if (!doc || !isDocumentId(doc.id) || (id && doc.id !== id) || !["document", "bank_source"].includes(doc.kind)
+    || typeof doc.number !== "string" || typeof doc.date !== "string" || !isDocumentDate(doc.date)
+    || typeof doc.info !== "string" || typeof doc.filename !== "string" || !Number.isSafeInteger(doc.bytes) || doc.bytes < 0
+    || typeof doc.created_at !== "string" || typeof doc.updated_at !== "string"
+    || !(doc.original_format === null || typeof doc.original_format === "string")
+    || !(doc.content_sha256 === null || (typeof doc.content_sha256 === "string" && /^[a-f0-9]{64}$/.test(doc.content_sha256)))
+    || !Array.isArray(doc.links) || doc.links.some((link) => !link || !["booking", "invoice"].includes(link.type) || !isDocumentId(link.id)
+      || typeof link.number !== "string" || typeof link.date !== "string" || typeof link.label !== "string"))
+    throw new Error("Die Belegdaten oder ihre Verknüpfungen konnten nicht bestätigt werden.")
+  if (new Set(doc.links.map((link) => `${link.type}:${link.id}`)).size !== doc.links.length)
+    throw new Error("Die Belegliste enthält widersprüchliche Verknüpfungen.")
+  return doc
+}
+async function ownedDocuments(owner: DocumentOwner, signal: AbortSignal): Promise<DocumentRecord[]> {
+  await currentDocumentOwner(owner.userId, owner, signal)
+  const value = await request<unknown>("/v1/documents", signal)
+  if (!Array.isArray(value)) throw new Error("Die Belegliste konnte nicht bestätigt werden.")
+  const docs = value.map((doc) => record(doc))
+  if (new Set(docs.map((doc) => doc.id)).size !== docs.length) throw new Error("Die Belegliste enthält doppelte IDs.")
+  await currentDocumentOwner(owner.userId, owner, signal)
+  return docs
+}
+export async function listDocuments(userId: string, signal: AbortSignal) {
+  const owner = await currentDocumentOwner(userId, undefined, signal)
+  return { owner, documents: await ownedDocuments(owner, signal) }
+}
+export async function readDocument(id: string, owner: DocumentOwner, signal: AbortSignal): Promise<DocumentRecord> {
+  if (!isDocumentId(id)) throw new Error("Die Beleg-ID ist ungültig.")
+  await currentDocumentOwner(owner.userId, owner, signal)
+  const doc = record(await request<unknown>(`/v1/documents/${encodeURIComponent(id)}`, signal), id)
+  await currentDocumentOwner(owner.userId, owner, signal)
+  return doc
+}
+async function hashBytes(bytes: ArrayBuffer): Promise<string> {
+  const hash = await crypto.subtle.digest("SHA-256", bytes)
+  return Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("")
+}
+export function documentPreviewType(bytes: Uint8Array): { type: "pdf" | "image" | null; mime: string } {
+  if (bytes.length >= 5 && String.fromCharCode(...bytes.subarray(0, 5)) === "%PDF-") return { type: "pdf", mime: "application/pdf" }
+  if (bytes.length >= 8 && [137, 80, 78, 71, 13, 10, 26, 10].every((value, index) => bytes[index] === value)) return { type: "image", mime: "image/png" }
+  if (bytes.length >= 3 && bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) return { type: "image", mime: "image/jpeg" }
+  return { type: null, mime: "application/octet-stream" }
+}
+export async function downloadDocument(id: string, owner: DocumentOwner, signal: AbortSignal) {
+  const doc = await readDocument(id, owner, signal)
+  if (!doc.filename || !doc.content_sha256 || doc.bytes < 1 || doc.bytes > MAX_ORIGINAL_BYTES)
+    throw new Error("Für diesen Beleg ist kein lesbares, prüfbares Original vorhanden.")
+  const response = await fetch(`/v1/documents/${encodeURIComponent(id)}/file`, {
+    credentials: "same-origin", mode: "same-origin", cache: "no-store", redirect: "error", signal,
+  })
+  if (!response.ok) throw new DocumentApiError(response.status, (await response.json().catch(() => ({}))).error ?? "download_failed")
+  if (!response.body || Number(response.headers.get("content-length")) > doc.bytes) {
+    await response.body?.cancel()
+    throw new Error("Die Größe der Originaldatei stimmt nicht mit dem Beleg überein.")
+  }
+  const reader = response.body.getReader()
+  const chunks: Uint8Array<ArrayBuffer>[] = []
+  let length = 0
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      length += value.byteLength
+      if (length > doc.bytes || length > MAX_ORIGINAL_BYTES) { await reader.cancel(); throw new Error("Die Originaldatei ist größer als erwartet.") }
+      chunks.push(new Uint8Array(value))
+    }
+  } finally { reader.releaseLock() }
+  const bytes = await new Blob(chunks).arrayBuffer()
+  if (length !== doc.bytes || await hashBytes(bytes) !== doc.content_sha256) throw new Error("Die Originaldatei stimmt nicht mit der gespeicherten Prüfsumme überein.")
+  await currentDocumentOwner(owner.userId, owner, signal)
+  const preview = documentPreviewType(new Uint8Array(bytes))
+  return { blob: new Blob([bytes], { type: preview.mime }), filename: doc.filename, previewType: preview.type }
+}
+function writeKey(owner: DocumentOwner): string { return `va-document-write:${owner.tenantId}:${owner.userId}` }
+export function pendingDocumentWrite(owner: DocumentOwner): DocumentWrite | null {
+  const raw = sessionStorage.getItem(writeKey(owner))
+  if (!raw) return null
+  const value = JSON.parse(raw) as DocumentWrite
+  if (!value || value.owner?.userId !== owner.userId || value.owner.tenantId !== owner.tenantId || !["create", "update", "link"].includes(value.type)
+    || !Array.isArray(value.previousIds) || value.previousIds.some((id) => !isDocumentId(id))
+    || typeof value.info !== "string" || typeof value.filename !== "string" || !isDocumentDate(value.date)
+    || !Number.isSafeInteger(value.bytes) || value.bytes < 0
+    || !(value.hash === null || (typeof value.hash === "string" && /^[a-f0-9]{64}$/.test(value.hash)))
+    || (value.documentId !== undefined && !isDocumentId(value.documentId))
+    || (value.type !== "create" && !isDocumentId(value.documentId)) || (value.type === "link" && !isDocumentId(value.bookingId)))
+    throw new Error("Der offene Belegauftrag ist nicht lesbar. Bitte diesen Auftrag klären, statt erneut zu speichern.")
+  return value
+}
+function storeWrite(attempt: DocumentWrite) { sessionStorage.setItem(writeKey(attempt.owner), JSON.stringify(attempt)) }
+function snapshot(doc: DocumentRecord, owner: DocumentOwner, type: DocumentWrite["type"]): DocumentWrite {
+  return { type, owner, documentId: doc.id, date: doc.date, info: doc.info, filename: doc.filename, bytes: doc.bytes, hash: doc.content_sha256, previousIds: [] }
+}
+function matches(attempt: DocumentWrite, doc: DocumentRecord): boolean {
+  return doc.date === attempt.date && doc.filename === attempt.filename && doc.bytes === attempt.bytes && doc.content_sha256 === attempt.hash
+    && (attempt.type === "link" || doc.info === attempt.info)
+}
+async function write(attempt: DocumentWrite, path: string, method: string, body: FormData | object, signal: AbortSignal): Promise<unknown> {
+  if (pendingDocumentWrite(attempt.owner)) throw new Error("Zuerst den offenen Speicherauftrag prüfen. Es wird kein zweiter Auftrag gesendet.")
+  await currentDocumentOwner(attempt.owner.userId, attempt.owner, signal)
+  storeWrite(attempt)
+  try { return await request<unknown>(path, signal, method, body) }
+  catch (error) {
+    // A definite validation/auth/conflict rejection precedes a commit. Network,
+    // malformed success and server failures stay blocked until exact readback.
+    if (error instanceof DocumentApiError && error.status >= 400 && error.status < 500) sessionStorage.removeItem(writeKey(attempt.owner))
+    throw error
+  }
+}
+export async function confirmDocumentWrite(owner: DocumentOwner, signal: AbortSignal): Promise<DocumentRecord> {
+  await currentDocumentOwner(owner.userId, owner, signal)
+  const attempt = pendingDocumentWrite(owner)
+  if (!attempt) throw new Error("Es ist kein offener Belegauftrag vorhanden.")
+  let id = attempt.documentId
+  if (!id) {
+    const candidates = (await ownedDocuments(owner, signal)).filter((doc) => !attempt.previousIds.includes(doc.id) && matches(attempt, doc))
+    if (candidates.length !== 1) throw new Error("Der Upload konnte noch nicht eindeutig gefunden werden. Nicht erneut hochladen. Bitte die Belegliste prüfen.")
+    id = candidates[0].id
+    attempt.documentId = id
+    storeWrite(attempt)
+  }
+  const doc = await readDocument(id, owner, signal)
+  if (!matches(attempt, doc)) throw new Error("Der gespeicherte Stand bestätigt den Auftrag nicht. Bitte nicht erneut speichern.")
+  if (attempt.type === "link") {
+    const booking = await readDocumentBooking(attempt.bookingId!, owner, signal)
+    if (!booking.documents.some((item) => item.id === id) || !doc.links.some((link) => link.type === "booking" && link.id === booking.id))
+      throw new Error("Die Verknüpfung ist noch nicht bestätigt. Es wurde keine weitere Buchung angelegt.")
+  }
+  if (attempt.hash) await downloadDocument(id, owner, signal)
+  await currentDocumentOwner(owner.userId, owner, signal)
+  sessionStorage.removeItem(writeKey(owner))
+  return doc
+}
+export async function createDocument(file: File, date: string, info: string, owner: DocumentOwner, signal: AbortSignal): Promise<DocumentRecord> {
+  const issue = documentFileIssue(file)
+  if (issue) throw new Error(issue)
+  if (!isDocumentDate(date)) throw new Error("Bitte das tatsächliche Belegdatum angeben.")
+  const bytes = await file.arrayBuffer()
+  if (bytes.byteLength !== file.size) throw new Error("Die ausgewählte Datei konnte nicht vollständig gelesen werden.")
+  const hash = await hashBytes(bytes)
+  await currentDocumentOwner(owner.userId, owner, signal)
+  const ranges = await request<unknown>("/v1/number-ranges", signal)
+  if (!Array.isArray(ranges) || !ranges.some((range) => range && range.kind === "receipt" && (range.year === null || range.year === Number(date.slice(0, 4)))))
+    throw new Error(`Für das Belegjahr ${date.slice(0, 4)} fehlt ein Belegnummernkreis. Es wurde keine Datei hochgeladen.`)
+  const attempt: DocumentWrite = { type: "create", owner, date, info, filename: file.name, bytes: file.size, hash, previousIds: [] }
+  attempt.previousIds = (await ownedDocuments(owner, signal)).filter((doc) => matches(attempt, doc)).map((doc) => doc.id)
+  const body = new FormData()
+  body.append("file", file, file.name)
+  body.append("date", date)
+  body.append("info", info)
+  const result = await write(attempt, "/v1/documents", "POST", body, signal) as { id?: unknown } | null
+  if (result && isDocumentId(result.id)) { attempt.documentId = result.id; storeWrite(attempt) }
+  return confirmDocumentWrite(owner, signal)
+}
+export async function updateDocument(doc: DocumentRecord, info: string, owner: DocumentOwner, signal: AbortSignal): Promise<DocumentRecord> {
+  const current = await readDocument(doc.id, owner, signal)
+  if (current.info !== doc.info || current.updated_at !== doc.updated_at) throw new Error("Die Beschreibung wurde zwischenzeitlich geändert. Bitte den Beleg neu öffnen.")
+  const attempt = { ...snapshot(current, owner, "update"), info }
+  await write(attempt, `/v1/documents/${encodeURIComponent(doc.id)}`, "PUT", { info }, signal)
+  return confirmDocumentWrite(owner, signal)
+}
+function bookingRecord(value: unknown, id?: string): DocumentBooking {
+  const booking = value as DocumentBooking | null
+  if (!booking || !isDocumentId(booking.id) || (id && booking.id !== id) || typeof booking.type !== "string" || typeof booking.notes !== "string"
+    || typeof booking.booking_date !== "string" || !isDocumentDate(booking.booking_date) || typeof booking.amount_eur !== "string"
+    || typeof booking.currency !== "string" || typeof booking.document_number !== "string" || typeof booking.lifecycle !== "string"
+    || !Array.isArray(booking.documents) || booking.documents.some((doc) => !doc || !isDocumentId(doc.id))) throw new Error("Die Buchungsdaten konnten nicht bestätigt werden.")
+  return booking
+}
+async function readDocumentBooking(id: string, owner: DocumentOwner, signal: AbortSignal): Promise<DocumentBooking> {
+  if (!isDocumentId(id)) throw new Error("Die Buchungs-ID ist ungültig.")
+  await currentDocumentOwner(owner.userId, owner, signal)
+  const booking = bookingRecord(await request(`/v1/bookings/${encodeURIComponent(id)}`, signal), id)
+  await currentDocumentOwner(owner.userId, owner, signal)
+  return booking
+}
+export async function listDocumentBookings(owner: DocumentOwner, signal: AbortSignal): Promise<DocumentBooking[]> {
+  await currentDocumentOwner(owner.userId, owner, signal)
+  const result = new Map<string, DocumentBooking>()
+  for (let page = 1; ; page++) {
+    const rows = await request<unknown>(`/v1/bookings?include_counter=true&limit=100&page=${page}`, signal)
+    if (!Array.isArray(rows)) throw new Error("Die Buchungsliste konnte nicht bestätigt werden.")
+    for (const value of rows) {
+      const booking = bookingRecord(value)
+      if (result.has(booking.id)) throw new Error("Die Buchungsliste hat sich beim Laden geändert. Bitte erneut laden.")
+      result.set(booking.id, booking)
+    }
+    if (rows.length < 100) break
+  }
+  await currentDocumentOwner(owner.userId, owner, signal)
+  return [...result.values()]
+}
+export async function linkDocument(doc: DocumentRecord, bookingId: string, owner: DocumentOwner, signal: AbortSignal): Promise<DocumentRecord> {
+  const current = await readDocument(doc.id, owner, signal)
+  await downloadDocument(doc.id, owner, signal)
+  const booking = await readDocumentBooking(bookingId, owner, signal)
+  if (booking.documents.some((item) => item.id === doc.id)) throw new Error("Dieser Beleg ist bereits mit dem Vorgang verknüpft. Bitte den aktuellen Belegstand laden.")
+  const attempt = { ...snapshot(current, owner, "link"), bookingId }
+  await write(attempt, `/v1/bookings/${encodeURIComponent(bookingId)}/documents`, "POST", { document_id: doc.id }, signal)
+  return confirmDocumentWrite(owner, signal)
+}

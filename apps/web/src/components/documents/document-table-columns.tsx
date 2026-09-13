@@ -1,0 +1,352 @@
+"use client"
+
+import { useRef } from "react"
+import {
+  columnFilteringFeature,
+  createColumnHelper,
+  createFilteredRowModel,
+  createPaginatedRowModel,
+  createSortedRowModel,
+  rowPaginationFeature,
+  rowSortingFeature,
+  sortFn_basic,
+  sortFn_text,
+  tableFeatures,
+  type Column,
+} from "@tanstack/react-table"
+import {
+  ArrowDownIcon,
+  ArrowUpDownIcon,
+  ArrowUpIcon,
+  DownloadIcon,
+  EyeIcon,
+  LinkIcon,
+  MoreHorizontalIcon,
+  PencilIcon,
+} from "lucide-react"
+
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
+import {
+  documentDate,
+  hasDocumentOriginal,
+  type DocumentRecord,
+  type DocumentView,
+} from "@/lib/documents"
+
+type DocumentColumnMeta = {
+  headerClassName?: string
+  cellClassName?: string
+}
+
+export const documentTableFeatures = tableFeatures({
+  columnFilteringFeature,
+  rowPaginationFeature,
+  rowSortingFeature,
+  filteredRowModel: createFilteredRowModel(),
+  paginatedRowModel: createPaginatedRowModel(),
+  sortedRowModel: createSortedRowModel(),
+  sortFns: { basic: sortFn_basic, text: sortFn_text },
+  columnMeta: {} as DocumentColumnMeta,
+})
+
+type DocumentTableFeatures = typeof documentTableFeatures
+export type OpenDocument = (
+  id: string,
+  view: DocumentView,
+  opener: HTMLElement,
+) => void
+const columnHelper = createColumnHelper<DocumentTableFeatures, DocumentRecord>()
+const germanCollator = new Intl.Collator("de-DE", {
+  numeric: true,
+  sensitivity: "base",
+})
+
+function DocumentLinks({ document }: { document: DocumentRecord }) {
+  if (!document.links.length)
+    return <span className="text-xs text-muted-foreground">Nicht verknüpft</span>
+  return (
+    <div className="flex min-w-0 flex-col items-start gap-1.5">
+      {document.links.map((link) => (
+        <Badge
+          key={`${link.type}:${link.id}`}
+          variant="secondary"
+          className="h-auto min-h-5 max-w-full whitespace-normal py-0.5 text-left [overflow-wrap:anywhere]"
+          title={[link.label, documentDate(link.date)].filter(Boolean).join(" · ")}
+        >
+          {link.type === "booking" ? "Buchung" : "Rechnung"}{" "}
+          {link.number || link.label || "ohne Nummer"}
+        </Badge>
+      ))}
+    </div>
+  )
+}
+
+function SortableHeader<TValue>({
+  column,
+  title,
+  onSort,
+}: {
+  column: Column<DocumentTableFeatures, DocumentRecord, TValue>
+  title: string
+  onSort: () => void
+}) {
+  const sorted = column.getIsSorted()
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      className="h-8 max-w-full gap-1 px-1"
+      aria-label={`${title} ${sorted === "asc" ? "absteigend" : "aufsteigend"} sortieren`}
+      onClick={() => {
+        column.toggleSorting(sorted === "asc")
+        onSort()
+      }}
+    >
+      {title}
+      {sorted === "asc" ? (
+        <ArrowUpIcon data-icon="inline-end" />
+      ) : sorted === "desc" ? (
+        <ArrowDownIcon data-icon="inline-end" />
+      ) : (
+        <ArrowUpDownIcon data-icon="inline-end" />
+      )}
+    </Button>
+  )
+}
+
+function DocumentActions({
+  document,
+  onOpen,
+  onDownload,
+  downloadingId,
+}: {
+  document: DocumentRecord
+  onOpen: OpenDocument
+  onDownload: (id: string) => void
+  downloadingId: string | null
+}) {
+  const trigger = useRef<HTMLButtonElement>(null)
+  const label = document.number || document.filename || "Beleg ohne Nummer"
+  const hasOriginal = hasDocumentOriginal(document)
+  return (
+    <div className="flex min-w-0 flex-col items-stretch gap-1.5 xl:flex-row xl:items-center xl:justify-end">
+      <Button
+        variant="outline"
+        size="sm"
+        className="h-auto min-h-7 min-w-0 shrink whitespace-normal py-1"
+        aria-label={`Vorschau für ${label}`}
+        disabled={!hasOriginal}
+        title={hasOriginal ? undefined : "Kein Original vorhanden"}
+        onClick={(event) => onOpen(document.id, "preview", event.currentTarget)}
+      >
+        <EyeIcon data-icon="inline-start" />
+        Vorschau
+      </Button>
+      <Button
+        variant="outline"
+        size="sm"
+        className="h-auto min-h-7 min-w-0 shrink whitespace-normal py-1"
+        aria-label={`${label} verknüpfen`}
+        disabled={!hasOriginal}
+        title={hasOriginal ? undefined : "Zum Verknüpfen wird ein Original benötigt"}
+        onClick={(event) => onOpen(document.id, "link", event.currentTarget)}
+      >
+        <LinkIcon data-icon="inline-start" />
+        Verknüpfen
+      </Button>
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          ref={trigger}
+          render={
+            <Button
+              id={`document-actions-${document.id}`}
+              variant="ghost"
+              size="icon-sm"
+              className="self-end xl:self-auto"
+              aria-label={`Aktionen für ${label}`}
+            />
+          }
+        >
+          <MoreHorizontalIcon />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-52">
+          <DropdownMenuGroup>
+            <DropdownMenuItem
+              onClick={() => {
+                // The menu item disappears. Restore focus to its durable trigger.
+                if (trigger.current)
+                  onOpen(document.id, "data", trigger.current)
+              }}
+            >
+              <PencilIcon />
+              Angaben bearbeiten
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              disabled={!hasOriginal || downloadingId !== null}
+              onClick={() => onDownload(document.id)}
+            >
+              <DownloadIcon />
+              {downloadingId === document.id ? "Wird heruntergeladen …" : "Herunterladen"}
+            </DropdownMenuItem>
+          </DropdownMenuGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
+  )
+}
+
+export function documentTableColumns(
+  onOpen: OpenDocument,
+  onDownload: (id: string) => void,
+  downloadingId: string | null,
+) {
+  return columnHelper.columns([
+    columnHelper.accessor("number", {
+      header: ({ column, table }) => (
+        <SortableHeader
+          column={column}
+          title="Beleg"
+          onSort={() => table.setPageIndex(0)}
+        />
+      ),
+      meta: {
+        headerClassName: "pl-3",
+        cellClassName: "min-w-0 py-4 pl-4 whitespace-normal",
+      },
+      sortFn: (a, b) =>
+        germanCollator.compare(a.getValue("number"), b.getValue("number")) ||
+        a.id.localeCompare(b.id),
+      filterFn: (row, _columnId, value: string) =>
+        [row.original.number, row.original.filename, row.original.info]
+          .join(" ")
+          .toLocaleLowerCase("de-DE")
+          .includes(value.trim().toLocaleLowerCase("de-DE")),
+      cell: ({ row }) => {
+        const document = row.original
+        const label = document.number || "Beleg ohne Nummer"
+        return (
+          <div className="flex min-w-0 flex-col items-start gap-1.5">
+            <Button
+              id={`document-open-${document.id}`}
+              data-document-open
+              variant="link"
+              className="h-auto max-w-full justify-start whitespace-normal p-0 text-left [overflow-wrap:anywhere]"
+              aria-label={`${label}, ${document.filename || "ohne Original"}, Angaben bearbeiten`}
+              onClick={(event) => onOpen(document.id, "data", event.currentTarget)}
+            >
+              {label}
+            </Button>
+            <span
+              className="max-w-full truncate text-xs text-muted-foreground"
+              title={document.filename || "Kein Original vorhanden"}
+            >
+              {document.filename || "Kein Original vorhanden"}
+            </span>
+            {document.kind === "bank_source" && (
+              <Badge variant="outline">Bankoriginal</Badge>
+            )}
+            <span className="text-xs text-muted-foreground xl:hidden">
+              {documentDate(document.date)}
+            </span>
+            {document.info && (
+              <span
+                className="line-clamp-2 max-w-full whitespace-pre-wrap text-xs text-muted-foreground [overflow-wrap:anywhere] lg:hidden"
+                title={document.info}
+              >
+                {document.info}
+              </span>
+            )}
+            <div className="max-w-full md:hidden">
+              <DocumentLinks document={document} />
+            </div>
+          </div>
+        )
+      },
+    }),
+    columnHelper.accessor("date", {
+      header: ({ column, table }) => (
+        <SortableHeader
+          column={column}
+          title="Datum"
+          onSort={() => table.setPageIndex(0)}
+        />
+      ),
+      meta: {
+        headerClassName: "hidden w-28 xl:table-cell",
+        cellClassName: "hidden xl:table-cell",
+      },
+      sortDescFirst: true,
+      sortFn: (a, b) =>
+        a.getValue<string>("date").localeCompare(b.getValue<string>("date")) ||
+        a.original.created_at.localeCompare(b.original.created_at) ||
+        a.id.localeCompare(b.id),
+      filterFn: (row, _columnId, value: string) => row.original.date.startsWith(value),
+      cell: ({ getValue }) => documentDate(getValue()),
+    }),
+    columnHelper.accessor("info", {
+      header: ({ column, table }) => (
+        <SortableHeader
+          column={column}
+          title="Beschreibung"
+          onSort={() => table.setPageIndex(0)}
+        />
+      ),
+      meta: {
+        headerClassName: "hidden lg:table-cell",
+        cellClassName: "hidden min-w-0 whitespace-normal lg:table-cell",
+      },
+      sortFn: (a, b) =>
+        germanCollator.compare(a.getValue("info"), b.getValue("info")),
+      cell: ({ getValue }) => (
+        <span
+          className="line-clamp-3 whitespace-pre-wrap [overflow-wrap:anywhere]"
+          title={getValue()}
+        >
+          {getValue() || "Keine Beschreibung"}
+        </span>
+      ),
+    }),
+    columnHelper.accessor((document) => document.links.length, {
+      id: "links",
+      header: ({ column, table }) => (
+        <SortableHeader
+          column={column}
+          title="Verknüpfungen"
+          onSort={() => table.setPageIndex(0)}
+        />
+      ),
+      meta: {
+        headerClassName: "hidden w-40 md:table-cell xl:w-48",
+        cellClassName: "hidden min-w-0 whitespace-normal md:table-cell",
+      },
+      sortFn: "basic",
+      filterFn: (row, _columnId, value: string) =>
+        value === "linked" ? row.original.links.length > 0 : row.original.links.length === 0,
+      cell: ({ row }) => <DocumentLinks document={row.original} />,
+    }),
+    columnHelper.display({
+      id: "actions",
+      header: () => <span className="sr-only">Aktionen</span>,
+      meta: {
+        headerClassName: "w-32 xl:w-64",
+        cellClassName: "min-w-0 whitespace-normal",
+      },
+      cell: ({ row }) => (
+        <DocumentActions
+          document={row.original}
+          onOpen={onOpen}
+          onDownload={onDownload}
+          downloadingId={downloadingId}
+        />
+      ),
+    }),
+  ])
+}

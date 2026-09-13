@@ -1,16 +1,9 @@
 "use client";
 
 import { createAuthClient } from "better-auth/react";
-import { apiUrl } from "./env";
 
-/**
- * Better-Auth-Client gegen apps/api (Contract §3/§5).
- * Der Better-Auth-Handler ist dort unter /api/auth/* gemountet.
- * Cookies laufen mit credentials: "include".
- */
+// Same-origin Next rewrite forwards to the existing Nest/Better Auth backend.
 export const authClient = createAuthClient({
-  baseURL: `${typeof window !== "undefined" ? window.location.origin : apiUrl()}/api/auth`,
-  fetchOptions: {
-    credentials: "include",
-  },
+  basePath: "/api/auth",
+  fetchOptions: { credentials: "include" },
 });

@@ -1,0 +1,605 @@
+"use client"
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useTable } from "@tanstack/react-table"
+import {
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  FileTextIcon,
+  PlusIcon,
+  RefreshCwIcon,
+  SearchIcon,
+  XIcon,
+} from "lucide-react"
+
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import { Button } from "@/components/ui/button"
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/ui/empty"
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+} from "@/components/ui/input-group"
+import {
+  Pagination,
+  PaginationContent,
+  PaginationItem,
+} from "@/components/ui/pagination"
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
+import { Skeleton } from "@/components/ui/skeleton"
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table"
+import { toast } from "@/components/ui/toast"
+import { authClient } from "@/lib/auth-client"
+import {
+  documentError,
+  downloadDocument,
+  listDocuments,
+  type DocumentOwner,
+} from "@/lib/document-api"
+import { type DocumentRecord, type DocumentView } from "@/lib/documents"
+import { DocumentDrawer } from "./document-drawer"
+import {
+  documentTableColumns,
+  documentTableFeatures,
+  type OpenDocument,
+} from "./document-table-columns"
+
+const pageSize = 25
+const emptyDocuments: DocumentRecord[] = []
+const linkOptions = [
+  { value: "all", label: "Alle Verknüpfungen" },
+  { value: "linked", label: "Verknüpft" },
+  { value: "unlinked", label: "Nicht verknüpft" },
+]
+
+type DocumentSelection = {
+  id?: string
+  view: DocumentView
+  opener: HTMLElement
+  ownerKey: string
+}
+type DocumentResource = {
+  revision: number
+  owner: DocumentOwner | null
+  documents: DocumentRecord[]
+  error: string | null
+}
+function ownerKey(owner: DocumentOwner | null) {
+  return owner ? JSON.stringify([owner.userId, owner.tenantId]) : ""
+}
+
+export function DocumentsPage({ userId }: { userId: string }) {
+  const session = authClient.useSession()
+  const liveUser = session.data?.user as
+    | { id?: string; tenantId?: string; disabled?: boolean }
+    | undefined
+  const sessionStatus =
+    session.isPending && !liveUser
+      ? "pending"
+      : !session.error && liveUser?.id === userId && liveUser.tenantId && !liveUser.disabled
+        ? "ready"
+        : "invalid"
+  const sessionOwnerKey =
+    liveUser?.id && liveUser.tenantId
+      ? ownerKey({ userId: liveUser.id, tenantId: liveUser.tenantId })
+      : ""
+  // Better Auth broadcasts logout and session changes. Unmount the complete
+  // owner workspace immediately, including its rows, Drawer and requests.
+  return (
+    <DocumentsWorkspace
+      key={JSON.stringify([userId, sessionOwnerKey, session.data?.session.id, sessionStatus])}
+      userId={userId}
+      sessionOwnerKey={sessionOwnerKey}
+      sessionStatus={sessionStatus}
+    />
+  )
+}
+
+function DocumentsWorkspace({ userId, sessionOwnerKey, sessionStatus }: {
+  userId: string
+  sessionOwnerKey: string
+  sessionStatus: "pending" | "ready" | "invalid"
+}) {
+  const [revision, setRevision] = useState(0)
+  const [resource, setResource] = useState<DocumentResource | null>(null)
+  const [selection, setSelection] = useState<DocumentSelection | null>(null)
+  const [downloadError, setDownloadError] = useState<string | null>(null)
+  const [downloadingId, setDownloadingId] = useState<string | null>(null)
+  const confirmedOwner = useRef<DocumentOwner | null>(null)
+  const downloadRequest = useRef<AbortController | null>(null)
+  const downloads = useRef(new Map<string, ReturnType<typeof setTimeout>>())
+  const createButton = useRef<HTMLButtonElement>(null)
+  const loading = sessionStatus === "pending" || (sessionStatus === "ready" && resource?.revision !== revision)
+  const error = sessionStatus === "invalid"
+    ? "Konto oder Sitzung geändert. Bitte lade die Seite neu oder melde dich erneut an."
+    : loading ? null : resource?.error
+  const documents = resource?.documents ?? emptyDocuments
+  const currentOwnerKey = ownerKey(resource?.owner ?? null)
+
+  useEffect(() => {
+    if (sessionStatus !== "ready") return
+    const controller = new AbortController()
+    const timeout = setTimeout(() => controller.abort(), 30000)
+    let active = true
+    async function load() {
+      try {
+        const result = await listDocuments(userId, controller.signal)
+        if (!active || controller.signal.aborted) return
+        if (ownerKey(result.owner) !== sessionOwnerKey)
+          throw new Error("Konto oder Mandant gewechselt. Bitte lade die Seite neu.")
+        if (ownerKey(confirmedOwner.current) !== ownerKey(result.owner)) {
+          setSelection(null)
+          setDownloadError(null)
+          setDownloadingId(null)
+          downloadRequest.current?.abort()
+          downloadRequest.current = null
+        }
+        // Keep the owner object stable across a confirmed same-owner refresh.
+        const owner =
+          ownerKey(confirmedOwner.current) === ownerKey(result.owner)
+            ? confirmedOwner.current!
+            : result.owner
+        confirmedOwner.current = owner
+        setResource({ revision, owner, documents: result.documents, error: null })
+      } catch (error) {
+        if (!active) return
+        confirmedOwner.current = null
+        downloadRequest.current?.abort()
+        downloadRequest.current = null
+        setDownloadingId(null)
+        setDownloadError(null)
+        setSelection(null)
+        setResource({
+          revision,
+          owner: null,
+          documents: emptyDocuments,
+          error: controller.signal.aborted
+            ? "Die Belege konnten nicht rechtzeitig geladen werden. Bitte versuche es erneut."
+            : documentError(error),
+        })
+      } finally {
+        clearTimeout(timeout)
+      }
+    }
+    void load()
+    return () => {
+      active = false
+      controller.abort()
+      clearTimeout(timeout)
+    }
+  }, [revision, userId, sessionOwnerKey, sessionStatus])
+
+  useEffect(() => {
+    const urls = downloads.current
+    return () => {
+      downloadRequest.current?.abort()
+      downloadRequest.current = null
+      for (const [url, timeout] of urls) {
+        clearTimeout(timeout)
+        URL.revokeObjectURL(url)
+      }
+      urls.clear()
+    }
+  }, [currentOwnerKey])
+
+  const openDocument = useCallback<OpenDocument>((id, view, opener) => {
+    if (!confirmedOwner.current) return
+    setDownloadError(null)
+    setSelection({ id, view, opener, ownerKey: ownerKey(confirmedOwner.current) })
+  }, [])
+
+  const startDownload = useCallback((id: string) => {
+    const owner = confirmedOwner.current
+    if (!owner || downloadRequest.current) return
+    const controller = new AbortController()
+    downloadRequest.current = controller
+    setDownloadError(null)
+    setDownloadingId(id)
+    const timeout = setTimeout(() => controller.abort(), 60000)
+    const download = async () => {
+      try {
+        // The API helper also verifies the live user/tenant before and after I/O.
+        const result = await downloadDocument(id, owner, controller.signal)
+        if (
+          controller.signal.aborted ||
+          downloadRequest.current !== controller ||
+          ownerKey(confirmedOwner.current) !== ownerKey(owner)
+        ) return
+        const url = URL.createObjectURL(result.blob)
+        const cleanup = setTimeout(() => {
+          URL.revokeObjectURL(url)
+          downloads.current.delete(url)
+        }, 60000)
+        downloads.current.set(url, cleanup)
+        const anchor = document.createElement("a")
+        anchor.href = url
+        anchor.download = result.filename
+        document.body.append(anchor)
+        try {
+          anchor.click()
+        } finally {
+          anchor.remove()
+        }
+      } catch (error) {
+        if (
+          downloadRequest.current === controller &&
+          ownerKey(confirmedOwner.current) === ownerKey(owner)
+        ) {
+          setDownloadError(
+            controller.signal.aborted
+              ? "Der Download hat zu lange gedauert. Bitte versuche es erneut."
+              : documentError(error),
+          )
+        }
+      } finally {
+        clearTimeout(timeout)
+        if (downloadRequest.current === controller) {
+          downloadRequest.current = null
+          setDownloadingId(null)
+        }
+      }
+    }
+    void download()
+  }, [])
+
+  const columns = useMemo(
+    // The column factory stores event handlers; it never invokes them in render.
+    // eslint-disable-next-line react-hooks/refs
+    () => documentTableColumns(openDocument, startDownload, downloadingId),
+    [openDocument, startDownload, downloadingId],
+  )
+  const table = useTable({
+    features: documentTableFeatures,
+    data: documents,
+    columns,
+    getRowId: (document) => document.id,
+    initialState: {
+      sorting: [{ id: "date", desc: true }],
+      pagination: { pageIndex: 0, pageSize },
+    },
+    // Preserve durable row openers while a same-owner refresh is in flight.
+    autoResetPageIndex: false,
+    enableMultiSort: false,
+    enableSortingRemoval: false,
+  })
+  const query = (table.getColumn("number")?.getFilterValue() as string) ?? ""
+  const links = (table.getColumn("links")?.getFilterValue() as string) ?? "all"
+  const year = (table.getColumn("date")?.getFilterValue() as string) ?? "all"
+  const years = useMemo(() => {
+    const values = new Set(
+      documents.map((document) => document.date.slice(0, 4)).filter((value) => /^\d{4}$/.test(value)),
+    )
+    // Keep an active year readable even if the refreshed list no longer has it.
+    if (year !== "all") values.add(year)
+    return [
+      { value: "all", label: "Alle Jahre" },
+      ...[...values].sort().reverse().map((value) => ({ value, label: value })),
+    ]
+  }, [documents, year])
+  const pageCount = Math.max(1, table.getPageCount())
+  const pageIndex = table.state.pagination.pageIndex
+  const currentPage = pageIndex + 1
+  const filteredCount = table.getFilteredRowModel().rows.length
+  const rows = table.getRowModel().rows
+  const hasFilters = !!query || links !== "all" || year !== "all"
+  const previousOwnerKey = useRef(currentOwnerKey)
+
+  useEffect(() => {
+    if (pageIndex >= pageCount) table.setPageIndex(pageCount - 1)
+  }, [table, pageIndex, pageCount])
+  useEffect(() => {
+    // useTable returns a new wrapper with new options; only an owner change
+    // may reset filters, not an ordinary table render or same-owner refresh.
+    if (previousOwnerKey.current === currentOwnerKey) return
+    previousOwnerKey.current = currentOwnerKey
+    table.resetColumnFilters()
+    table.setPageIndex(0)
+  }, [table, currentOwnerKey])
+
+  function filter(columnId: string, value: string) {
+    table.getColumn(columnId)?.setFilterValue(value === "all" ? undefined : value)
+    table.setPageIndex(0)
+  }
+  function resetFilters() {
+    table.resetColumnFilters()
+    table.setPageIndex(0)
+  }
+  function refresh() {
+    if (sessionStatus === "invalid") {
+      window.location.reload()
+      return
+    }
+    setDownloadError(null)
+    setRevision((value) => value + 1)
+  }
+  function createDocument(opener: HTMLElement) {
+    if (!confirmedOwner.current) return
+    setDownloadError(null)
+    setSelection({
+      view: "data",
+      opener,
+      ownerKey: ownerKey(confirmedOwner.current),
+    })
+  }
+  function saved(message: string) {
+    if (!selection || selection.ownerKey !== ownerKey(confirmedOwner.current)) return
+    toast.add({ title: message, type: "success", priority: "low", timeout: 5000 })
+    refresh()
+  }
+
+  return (
+    <div className="mx-auto flex w-full max-w-7xl flex-col gap-6 p-4 md:p-8">
+      <header className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+        <div className="flex min-w-0 flex-col gap-2">
+          <h1 className="text-2xl font-semibold tracking-tight">Belege</h1>
+          <p className="text-sm text-muted-foreground">
+            Originalbelege sammeln, Angaben bearbeiten und mit vorhandenen Vorgängen verbinden.
+          </p>
+        </div>
+        <Button
+          ref={createButton}
+          id="create-document"
+          className="w-fit shrink-0"
+          disabled={!resource?.owner}
+          onClick={(event) => createDocument(event.currentTarget)}
+        >
+          <PlusIcon data-icon="inline-start" />
+          Beleg erstellen
+        </Button>
+      </header>
+      <section aria-label="Belegübersicht" className="flex min-w-0 flex-col gap-4">
+        <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
+          <InputGroup className="min-w-0 sm:max-w-sm sm:flex-1">
+            <InputGroupInput
+              aria-label="Belege durchsuchen"
+              placeholder="Nummer, Dateiname oder Beschreibung suchen …"
+              value={query}
+              onChange={(event) => {
+                table.getColumn("number")?.setFilterValue(event.target.value)
+                table.setPageIndex(0)
+              }}
+            />
+            <InputGroupAddon>
+              <SearchIcon />
+            </InputGroupAddon>
+          </InputGroup>
+          <div className="flex flex-wrap items-center gap-2">
+            <Select
+              items={linkOptions}
+              value={links}
+              onValueChange={(value) => filter("links", value ?? "all")}
+            >
+              <SelectTrigger aria-label="Verknüpfungsstatus">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent alignItemWithTrigger={false}>
+                <SelectGroup>
+                  {linkOptions.map((option) => (
+                    <SelectItem key={option.value} value={option.value}>
+                      {option.label}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+            <Select
+              items={years}
+              value={year}
+              onValueChange={(value) => filter("date", value ?? "all")}
+            >
+              <SelectTrigger aria-label="Belegjahr">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent alignItemWithTrigger={false}>
+                <SelectGroup>
+                  {years.map((option) => (
+                    <SelectItem key={option.value} value={option.value}>
+                      {option.label}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+            {hasFilters && (
+              <Button variant="ghost" size="icon" aria-label="Filter zurücksetzen" onClick={resetFilters}>
+                <XIcon />
+              </Button>
+            )}
+            <Button
+              variant="outline"
+              size="icon"
+              aria-label="Belege aktualisieren"
+              disabled={loading}
+              onClick={refresh}
+            >
+              <RefreshCwIcon />
+            </Button>
+          </div>
+        </div>
+        {downloadError && (
+          <Alert variant="destructive">
+            <AlertTitle>Beleg nicht heruntergeladen</AlertTitle>
+            <AlertDescription>{downloadError}</AlertDescription>
+          </Alert>
+        )}
+        {downloadingId && (
+          <p role="status" className="text-sm text-muted-foreground">Original wird heruntergeladen …</p>
+        )}
+        {error ? (
+          <Alert variant="destructive">
+            <AlertTitle>Belege nicht geladen</AlertTitle>
+            <AlertDescription>
+              {error}
+              <Button variant="outline" className="w-fit" onClick={refresh}>
+                Erneut versuchen
+              </Button>
+            </AlertDescription>
+          </Alert>
+        ) : loading && !documents.length ? (
+          <div
+            role="status"
+            aria-label="Belege werden geladen"
+            className="flex flex-col gap-3 rounded-xl border p-4"
+          >
+            <Skeleton className="h-8 w-full" />
+            {Array.from({ length: 5 }, (_, index) => (
+              <Skeleton key={index} className="h-14 w-full" />
+            ))}
+          </div>
+        ) : !filteredCount ? (
+          <Empty className="min-h-72 rounded-xl border bg-background">
+            <EmptyHeader>
+              <EmptyMedia variant="icon"><FileTextIcon /></EmptyMedia>
+              <EmptyTitle>{hasFilters ? "Keine passenden Belege" : "Noch keine Belege"}</EmptyTitle>
+              <EmptyDescription>
+                {hasFilters
+                  ? "Ändere die Suche oder setze die Filter zurück."
+                  : "Lade deinen ersten Originalbeleg hoch. Ein Beleg allein erzeugt noch keine Buchung."}
+              </EmptyDescription>
+            </EmptyHeader>
+            <EmptyContent>
+              {hasFilters ? (
+                <Button variant="outline" onClick={resetFilters}>Filter zurücksetzen</Button>
+              ) : (
+                <Button
+                  disabled={!resource?.owner}
+                  onClick={(event) => createDocument(createButton.current ?? event.currentTarget)}
+                >
+                  <PlusIcon data-icon="inline-start" />
+                  Beleg erstellen
+                </Button>
+              )}
+            </EmptyContent>
+          </Empty>
+        ) : (
+          <>
+            <div className="min-w-0 rounded-xl border bg-background">
+              <Table aria-label="Belegliste" aria-busy={loading} className="table-fixed">
+                <TableHeader>
+                  {table.getHeaderGroups().map((headerGroup) => (
+                    <TableRow key={headerGroup.id}>
+                      {headerGroup.headers.map((header) => (
+                        <TableHead
+                          key={header.id}
+                          scope="col"
+                          className={header.column.columnDef.meta?.headerClassName}
+                          aria-sort={
+                            header.column.getIsSorted() === "asc"
+                              ? "ascending"
+                              : header.column.getIsSorted() === "desc"
+                                ? "descending"
+                                : undefined
+                          }
+                        >
+                          {header.isPlaceholder ? null : <table.FlexRender header={header} />}
+                        </TableHead>
+                      ))}
+                    </TableRow>
+                  ))}
+                </TableHeader>
+                <TableBody>
+                  {rows.map((row) => (
+                    <TableRow
+                      key={row.id}
+                      className="cursor-pointer"
+                      onClick={(event) => {
+                        const target = event.target
+                        if (!(target instanceof Element)) return
+                        const control = target.closest(
+                          'button, a, input, select, textarea, label, summary, [role], [tabindex], [contenteditable]:not([contenteditable="false"]), [data-no-row-open]',
+                        )
+                        if (
+                          event.defaultPrevented ||
+                          event.button !== 0 ||
+                          event.metaKey || event.ctrlKey || event.altKey || event.shiftKey ||
+                          !event.currentTarget.contains(target) ||
+                          (control && event.currentTarget.contains(control)) ||
+                          window.getSelection()?.toString()
+                        ) return
+                        // Ignore only row-descendant controls, not ancestor roles.
+                        const opener = event.currentTarget.querySelector<HTMLButtonElement>("[data-document-open]")
+                        if (opener) openDocument(row.original.id, "data", opener)
+                      }}
+                    >
+                      {row.getAllCells().map((cell) => (
+                        <TableCell key={cell.id} className={cell.column.columnDef.meta?.cellClassName}>
+                          <table.FlexRender cell={cell} />
+                        </TableCell>
+                      ))}
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <p role="status" className="text-sm text-muted-foreground">
+                {loading ? "Belege werden aktualisiert. " : ""}
+                {pageIndex * pageSize + 1}–{Math.min(currentPage * pageSize, filteredCount)} von {filteredCount} Belegen
+              </p>
+              <Pagination aria-label="Belegseiten" className="mx-0 w-auto justify-start">
+                <PaginationContent>
+                  <PaginationItem>
+                    <Button
+                      variant="outline"
+                      size="icon"
+                      disabled={!table.getCanPreviousPage()}
+                      aria-label="Vorherige Belegseite"
+                      onClick={() => table.previousPage()}
+                    >
+                      <ChevronLeftIcon />
+                    </Button>
+                  </PaginationItem>
+                  <PaginationItem>
+                    <span className="px-3 text-sm tabular-nums">Seite {currentPage} von {pageCount}</span>
+                  </PaginationItem>
+                  <PaginationItem>
+                    <Button
+                      variant="outline"
+                      size="icon"
+                      disabled={!table.getCanNextPage()}
+                      aria-label="Nächste Belegseite"
+                      onClick={() => table.nextPage()}
+                    >
+                      <ChevronRightIcon />
+                    </Button>
+                  </PaginationItem>
+                </PaginationContent>
+              </Pagination>
+            </div>
+          </>
+        )}
+      </section>
+      {selection && selection.ownerKey === currentOwnerKey && (
+        <DocumentDrawer
+          documentId={selection.id}
+          userId={userId}
+          initialView={selection.view}
+          opener={selection.opener}
+          onClosed={() => setSelection(null)}
+          onSaved={saved}
+        />
+      )}
+    </div>
+  )
+}

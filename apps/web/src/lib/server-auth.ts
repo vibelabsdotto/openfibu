@@ -1,36 +1,33 @@
+import "server-only";
 import { cookies } from "next/headers";
-import { serverApiFetch } from "./api";
 
-export type ServerUser = {
-  id: string;
-  email: string;
-  name?: string;
-  role?: "owner" | "member";
-  disabled?: boolean;
-};
+export type SessionUser = { id: string; email: string; name: string };
 
-type GetSessionResponse = {
-  user?: Partial<ServerUser> | null;
-} | null;
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
 
-/**
- * Better-Auth-Session serverseitig prüfen (Contract §5):
- * GET /api/auth/get-session mit durchgereichtem Cookie, cache: 'no-store'.
- * Liefert den User oder null bei ungültiger Session. API-Ausfälle werfen Fehler.
- */
-export async function getSession(): Promise<{ user: ServerUser } | null> {
-  const jar = await cookies();
-  const cookie = jar.toString();
-  // Cookie-free healthchecks cannot have a session. Do not spend the shared
-  // API auth rate limit on them or tie the login page's health to the API.
+export async function getSession(): Promise<{ user: SessionUser } | null> {
+  const cookie = (await cookies()).toString();
   if (!cookie) return null;
+
   try {
-    const data = await serverApiFetch<GetSessionResponse>("/api/auth/get-session", cookie);
-    const user = data?.user;
-    if (!user || !user.id || !user.email || user.disabled === true) return null;
-    return { user: { id: user.id, email: user.email, name: user.name, role: user.role === "owner" ? "owner" : "member" } };
+    const origin = new URL(process.env.API_URL || "http://localhost:3120").origin;
+    const response = await fetch(`${origin}/api/auth/get-session`, {
+      headers: { cookie },
+      cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.timeout(5000),
+    });
+    if (response.status === 401) return null;
+    if (!response.ok) throw new Error("Session service unavailable");
+    const data: unknown = await response.json();
+    if (!isRecord(data) || !isRecord(data.session) || !isRecord(data.user)) return null;
+    const user = data.user;
+    if (typeof user.id !== "string" || !user.id || typeof user.email !== "string" || !user.email || user.disabled === true) return null;
+    return { user: { id: user.id, email: user.email, name: typeof user.name === "string" && user.name ? user.name : user.email } };
   } catch {
-    // Ein Transportfehler ist kein Logout. Keine rohen API-/Cookie-Daten melden.
-    throw new Error("Anmeldung konnte nicht geprüft werden. Bitte erneut versuchen.");
+    // A backend outage is not a logout. Never expose cookie/transport details.
+    throw new Error("Anmeldung konnte nicht geprüft werden.");
   }
 }
