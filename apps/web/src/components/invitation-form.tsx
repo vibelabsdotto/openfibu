@@ -57,7 +57,6 @@ export function InvitationForm({ className, ...props }: React.ComponentProps<"di
         mode: "same-origin",
         cache: "no-store",
         redirect: "error",
-        referrerPolicy: "no-referrer",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ token, password }),
       })

@@ -31,7 +31,6 @@ async function loadStatus(signal: AbortSignal): Promise<StatusState> {
     mode: "same-origin",
     cache: "no-store",
     redirect: "error",
-    referrerPolicy: "no-referrer",
     signal,
   })
   if (!response.ok) throw new Error("Status nicht lesbar")
@@ -86,7 +85,6 @@ export function SignUpForm({ className, ...props }: React.ComponentProps<"div">)
         mode: "same-origin",
         cache: "no-store",
         redirect: "error",
-        referrerPolicy: "no-referrer",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           email: emailValue,
