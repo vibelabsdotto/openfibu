@@ -58,6 +58,7 @@ export const ALIASES = aliasesFor(HANDLERS);
 export const CATALOG = buildCatalog(HANDLERS, ALIASES);
 const LOCAL_COMMANDS = Object.keys(LOCAL_FLAGS);
 const HELP = { booking: C.BOOKING_HELP, document: C.DOCUMENT_HELP, account: C.ACCOUNT_HELP, contact: C.CONTACT_HELP, category: C.CATEGORY_HELP, article: C.ARTICLE_HELP, invoice: C.INVOICE_HELP, quote: C.QUOTE_HELP, reminder: C.REMINDERS_HELP, asset: C.ASSET_HELP, worktime: C.WORKTIME_HELP, trips: C.TRIPS_HELP, trip: C.TRIP_HELP, import: C.IMPORT_HELP, export: C.EXPORT_HELP, tokens: C.TOKENS_HELP, 'number-ranges': C.NUMBER_RANGES_HELP, setup: C.SETUP_HELP };
+HELP['booking journal'] = CATALOG.commands.find((command) => command.name === 'booking journal').summary;
 HELP['invoice tax-supplement'] = `${INVOICE_PDF_HELP}\n\n${TAX_SUPPLEMENT_HELP}`;
 HELP.closing = CLOSING_HELP;
 HELP['invoice-template'] = INVOICE_TEMPLATE_HELP;

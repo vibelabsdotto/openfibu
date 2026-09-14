@@ -6,13 +6,24 @@ import { classifyAccount, type AccountKind } from '../common/account-class';
 import { toEur } from '../money';
 import type { DbExecutor } from '../common/audit';
 import { validatedFrozenPlan } from '../assets/frozen-plan';
+import {
+  readTaxFields,
+  readTaxSource,
+  taxSourceColumns,
+} from '../ustva/tax-source';
+import {
+  deductibleTaxAmount,
+  isPairedReverseCharge,
+  taxCaseIssues,
+  type TaxFields,
+} from '../common/tax-cases';
 
 /** Journal-based accounting preparation, not an approved HGB or tax filing.
  * Each persisted entry supplies its own debit/credit pair. Tax metadata never
  * creates a virtual account or changes either amount. Imported legacy signs
  * retain the original import direction throughout reversal generations.
  */
-interface LegRow {
+interface LegRow extends Record<string, unknown> {
   id?: unknown;
   booking_date?: unknown;
   coa_id?: unknown;
@@ -38,7 +49,7 @@ type CoaRow = {
 /** Transitkonten: GuV-neutral, Bilanz nach Vorzeichen (vgl. EÜR). */
 const TRANSIT_NUMBERS = new Set(['10000', '4340', '4345', '4405']);
 
-const POSTED = new Set(['posted', 'legacy', 'reversed']);
+const POSTED = new Set(['posted', 'reversed']);
 
 const num = (v: unknown): number => {
   const n = Number(v ?? 0);
@@ -92,7 +103,7 @@ export class BilanzService {
     const conds = [
       sql`b.tenant_id = ${tid}`,
       sql`b.type = 'entry'`,
-      sql`b.status in ('posted', 'legacy', 'reversed')`,
+      sql`b.status in ('posted', 'reversed')`,
     ];
     if (from) conds.push(sql`b.booking_date >= ${from}`);
     if (to) conds.push(sql`b.booking_date <= ${to}`);
@@ -110,7 +121,7 @@ export class BilanzService {
           where b.tenant_id = ${tid} and b.posting_kind = 'import'
         )
         select b.id, b.booking_date, b.coa_id, b.counter_coa_id, b.amount, b.tax_amount,
-          b.tax_category, b.posting_kind, b.status, b.currency, b.document_number,
+          ${taxSourceColumns}, b.posting_kind, b.status, b.currency, b.document_number,
           b.notes, b.reversal_of, coalesce(d.direction, 1) as import_direction
         from bookings b left join import_directions d on d.id = b.id
         where ${sql.join(conds, sql` and `)}
@@ -429,7 +440,16 @@ export class BilanzService {
       const amount = importDirection(r) * num(r.amount);
       const date = isoDay(r.booking_date);
       const notes = str(r.notes, str(r.document_number));
+      const tax = {
+        ...readTaxFields(r),
+        booking_id: str(r.id),
+        posting_kind: str(r.posting_kind),
+        tax_source_booking_id:
+          r.tax_source_booking_id == null ? null : str(r.tax_source_booking_id),
+        tax_amount: num(r.tax_amount),
+      };
       add({
+        ...tax,
         id: `${str(r.id)}-soll`,
         date,
         account: coaNum ?? '',
@@ -439,6 +459,7 @@ export class BilanzService {
         notes,
       });
       add({
+        ...tax,
         id: `${str(r.id)}-haben`,
         date,
         account: counterNum ?? '',
@@ -638,12 +659,14 @@ export class BilanzService {
     const asOf = `${year}-12-31`;
     const assetsRes = await this.db.execute(
       sql`select a.*, c.name as category_name, f.number as fixed_account,
+        to_jsonb(b) as acquisition_tax_source,
+        booking_tax_components_valid(b) as acquisition_tax_components_valid,
         (b.id is not null and b.type='entry' and (b.status='posted' or
           (b.status='reversed' and exists(select 1 from bookings r where r.tenant_id=b.tenant_id
             and r.id=b.reversed_by and r.reversal_of=b.id and r.status in ('posted','reversed') and r.booking_date>${asOf}))) and b.currency='EUR'
-          and b.coa_id=a.fixed_asset_coa_id and b.amount=a.cost and b.booking_date=a.acquired_at
+          and b.coa_id=a.fixed_asset_coa_id and b.booking_date=a.acquired_at
           and b.counter_coa_id is not null and b.counter_coa_id<>b.coa_id
-          and b.tax_amount=0 and b.reversal_of is null and b.posting_kind not in ('import','asset-depreciation')) as acquisition_verified
+          and b.reversal_of is null and b.posting_kind='manual') as acquisition_verified
         from assets a
         left join asset_categories c on c.id=a.category_id
         left join chart_of_accounts f on f.tenant_id=a.tenant_id and f.id=a.fixed_asset_coa_id
@@ -659,7 +682,8 @@ export class BilanzService {
           and b.posting_kind='asset-depreciation' and b.amount=d.amount
           and b.coa_id=a.depreciation_coa_id and b.counter_coa_id=a.fixed_asset_coa_id
           and b.booking_date=make_date(d.year,12,31) and b.booking_date<=${asOf}
-          and b.tax_amount=0 and b.reversal_of is null) as verified
+          and b.tax_amount=0 and b.tax_rate is null and b.tax_rate_status='not-applicable'
+          and b.tax_category is null and b.input_tax_deduction='not-applicable' and b.reversal_of is null) as verified
       from asset_depreciations d
       join assets a on a.tenant_id=d.tenant_id and a.id=d.asset_id
       left join bookings b on b.tenant_id=d.tenant_id and b.id=d.booking_id
@@ -687,6 +711,51 @@ export class BilanzService {
     >;
     const blocking: Array<{ code: string; action: string; ids?: string[] }> =
       [];
+    for (const asset of raw) {
+      const source = asset.acquisition_tax_source as Record<
+        string,
+        unknown
+      > | null;
+      if (!source) {
+        asset.acquisition_verified = false;
+        continue;
+      }
+      const row = readTaxSource(source);
+      const issues = taxCaseIssues(row, 'posting');
+      const purchase =
+        row.tax_category === 'domestic-purchase' ||
+        isPairedReverseCharge(row.tax_category);
+      if (
+        issues.length ||
+        !purchase ||
+        row.posting_kind !== 'manual' ||
+        asset.acquisition_tax_components_valid !== true
+      ) {
+        asset.acquisition_verified = false;
+        blocking.push({
+          code: 'asset_tax_cost_allocation_unsupported',
+          action:
+            'Anlagenkosten benötigen einen geprüften Eingangsfall mit bestätigtem Vorsteueranteil und vollständigen Steuerkomponenten.',
+          ids: [String(asset.id), row.id],
+        });
+        continue;
+      }
+      // Source amount is net. Only non-deductible VAT increases acquisition
+      // cost; the corresponding fixed-asset component must actually be posted.
+      const cost = num(
+        row.amount + row.tax_amount - deductibleTaxAmount(row.tax_amount, row),
+      );
+      asset.acquisition_verified =
+        asset.acquisition_verified === true && cost === num(asset.cost);
+      asset.verified_tax_cost = cost;
+      if (cost !== num(asset.cost))
+        blocking.push({
+          code: 'asset_tax_cost_mismatch',
+          action:
+            'Anschaffungskosten anhand Netto zuzüglich nicht abziehbarer Vorsteuer berichtigen.',
+          ids: [String(asset.id), row.id],
+        });
+    }
     const assets = raw
       .filter((a) => isoDay(a.acquired_at) <= asOf)
       .map((a) => {
@@ -880,8 +949,12 @@ interface GuvLine {
   amount: number;
 }
 
-interface Posting {
+interface Posting extends TaxFields {
   id: string;
+  booking_id: string;
+  posting_kind: string;
+  tax_source_booking_id: string | null;
+  tax_amount: number;
   date: string;
   account: string;
   soll: number;

@@ -20,12 +20,18 @@ import { DatabaseService } from '../database/database.service';
 import { currentTenant, tenantId } from '../common/tenant';
 import { writeAudit, type DbExecutor } from '../common/audit';
 import { assertPeriodOpen } from '../common/periods';
+import {
+  TAX_MODEL_VERSION,
+  TAX_RULE_VERSION,
+  taxCaseIssues,
+} from '../common/tax-cases';
 import { BilanzService } from '../bilanz/bilanz.service';
 import { validatedFrozenPlan } from './frozen-plan';
 import {
   accountMappingMatches,
   accountRef,
   acquisitionDocuments,
+  acquisitionCost,
   acquisitionMatches,
   assetAccounts,
   documentRef,
@@ -48,6 +54,42 @@ export const AFA_FIXED_ASSET_ACCOUNT = '500';
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const METHODS = new Set(['linear', 'declining', 'gwg']);
+
+function assertAssetTaxComponent(
+  kind: string,
+  day: string,
+  amount: number,
+  assetId: string,
+  disposalId?: string,
+): void {
+  const issues = taxCaseIssues(
+    {
+      tax_category: null,
+      tax_subcase: null,
+      tax_rate_status: 'not-applicable',
+      tax_rate: null,
+      input_tax_deduction: 'not-applicable',
+      input_tax_deduction_percent: null,
+      input_tax_deduction_basis: null,
+      input_tax_deduction_reason: null,
+      tax_context: {},
+      tax_model_version: TAX_MODEL_VERSION,
+      tax_rule_version: TAX_RULE_VERSION,
+      type: 'entry',
+      posting_kind: kind,
+      currency: 'EUR',
+      amount,
+      tax_amount: 0,
+      booking_date: day,
+      tax_date: day,
+      asset_id: assetId,
+      asset_disposal_id: disposalId ?? null,
+    },
+    'posting',
+  );
+  if (issues.length)
+    throw new BadRequestException({ error: 'asset_tax_case_invalid', issues });
+}
 
 type AssetRow = Asset;
 export interface CreateAssetInput {
@@ -517,7 +559,7 @@ export class AssetsService {
         sql`set transaction isolation level repeatable read, read only`,
       );
       const found =
-        await tx.execute(sql`select b.*,b.booking_date::text as booking_date from bookings b
+        await tx.execute(sql`select b.*,b.booking_date::text as booking_date,booking_tax_components_valid(b) as tax_components_valid from bookings b
         where b.tenant_id=${tenantId()} and b.type='entry' and b.status='posted' and b.amount>0
           and not exists(select 1 from assets a where a.tenant_id=b.tenant_id and a.booking_id=b.id)
           and not exists(select 1 from accounting_periods p where p.tenant_id=b.tenant_id
@@ -538,7 +580,7 @@ export class AssetsService {
           acquisitionMatches(
             row,
             fixed.id,
-            Number(row.amount),
+            acquisitionCost(row) ?? -1,
             row.booking_date,
           ) &&
           ['linear', 'gwg'].some((method) =>
@@ -554,7 +596,8 @@ export class AssetsService {
       );
       const items: Acquisition[] = [];
       for (const row of candidates) {
-        const cost = Number(row.amount);
+        const cost = acquisitionCost(row);
+        if (cost === null) continue;
         const fixed = accounts.get(row.coa_id);
         if (
           !fixed ||
@@ -661,7 +704,7 @@ export class AssetsService {
     lock = true,
   ): Promise<Record<string, unknown>> {
     const result = await exec.execute(
-      sql`select b.*,b.booking_date::text as booking_date from bookings b where b.id=${bookingId} and b.tenant_id=${tenantId()} ${lock ? sql`for update` : sql``}`,
+      sql`select b.*,b.booking_date::text as booking_date,booking_tax_components_valid(b) as tax_components_valid from bookings b where b.id=${bookingId} and b.tenant_id=${tenantId()} ${lock ? sql`for update` : sql``}`,
     );
     const entry = result.rows[0] as Record<string, unknown> | undefined;
     if (!acquisitionMatches(entry, fixed, cost, acquiredAt))
@@ -1015,8 +1058,11 @@ export class AssetsService {
       );
       const bookingId = randomUUID();
       const date = `${year}-12-31`;
-      await tx.execute(sql`insert into bookings(id,tenant_id,type,booking_date,tax_date,coa_id,counter_coa_id,amount,tax_rate,tax_amount,currency,document_number,notes,tax_category,posting_kind,status,posted_at)
-        values(${bookingId},${tenantId()},'entry',${date},${date},${row.depreciationCoaId},${row.fixedAssetCoaId},${target.amount},0,0,'EUR',${row.inventoryNumber},${`AfA ${year} ${row.inventoryNumber}`},'exempt-review','asset-depreciation','posted',now())`);
+      assertAssetTaxComponent('asset-depreciation', date, target.amount, id);
+      await tx.execute(sql`insert into bookings(id,tenant_id,type,booking_date,tax_date,coa_id,counter_coa_id,amount,tax_rate,tax_amount,currency,document_number,notes,tax_category,posting_kind,status,posted_at,
+        tax_subcase,tax_rate_status,input_tax_deduction,input_tax_deduction_percent,input_tax_deduction_basis,input_tax_deduction_reason,tax_context,tax_model_version,tax_rule_version)
+        values(${bookingId},${tenantId()},'entry',${date},${date},${row.depreciationCoaId},${row.fixedAssetCoaId},${target.amount},null,0,'EUR',${row.inventoryNumber},${`AfA ${year} ${row.inventoryNumber}`},null,'asset-depreciation','posted',now(),
+        null,'not-applicable','not-applicable',null,null,null,'{}'::jsonb,${TAX_MODEL_VERSION},${TAX_RULE_VERSION})`);
       // Never upsert a historical amount. Row locking serializes retry runs;
       // the primary key rejects anything outside this writer's discipline.
       await tx.execute(sql`insert into asset_depreciations(asset_id,tenant_id,year,amount,book_value_start,book_value_end,booking_id)
@@ -1150,8 +1196,11 @@ export class AssetsService {
             },
           ]) {
             if (!leg.id) continue;
-            await tx.execute(sql`insert into bookings(id,tenant_id,type,booking_date,tax_date,coa_id,counter_coa_id,amount,tax_rate,tax_amount,currency,document_number,notes,tax_category,posting_kind,status,posted_at)
-            values(${leg.id},${tid},'entry',${day},${day},${leg.coa},${row.fixedAssetCoaId},${leg.amount},0,0,'EUR',${row.inventoryNumber},${reason},'exempt-review',${leg.kind},'posted',now())`);
+            assertAssetTaxComponent(leg.kind, day, leg.amount, id, disposalId);
+            await tx.execute(sql`insert into bookings(id,tenant_id,type,booking_date,tax_date,coa_id,counter_coa_id,amount,tax_rate,tax_amount,currency,document_number,notes,tax_category,posting_kind,status,posted_at,
+            tax_subcase,tax_rate_status,input_tax_deduction,input_tax_deduction_percent,input_tax_deduction_basis,input_tax_deduction_reason,tax_context,tax_model_version,tax_rule_version)
+            values(${leg.id},${tid},'entry',${day},${day},${leg.coa},${row.fixedAssetCoaId},${leg.amount},null,0,'EUR',${row.inventoryNumber},${reason},null,${leg.kind},'posted',now(),
+            null,'not-applicable','not-applicable',null,null,null,'{}'::jsonb,${TAX_MODEL_VERSION},${TAX_RULE_VERSION})`);
             await tx.execute(
               sql`insert into booking_documents(tenant_id,booking_id,document_id) values(${tid},${leg.id},${document})`,
             );

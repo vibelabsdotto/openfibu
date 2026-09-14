@@ -2,6 +2,8 @@ import { sql } from 'drizzle-orm';
 import type { DbExecutor } from '../common/audit';
 import { tenantId } from '../common/tenant';
 import { journalRows } from '../bookings/journal-read';
+import { deductibleTaxAmount, taxCaseIssues } from '../common/tax-cases';
+import { readTaxSource } from '../ustva/tax-source';
 
 export interface AccountRef {
   id: string;
@@ -121,7 +123,33 @@ export function accountMappingMatches(
   );
 }
 
-/** No VAT, opening balance or imported-sign inference. */
+/** Basis is the same signed, persisted net plus non-deductible tax used in the
+ * actual asset ledger. Unknown entitlement or incomplete components never become zero. */
+export function acquisitionCost(
+  entry: Record<string, unknown> | undefined,
+): number | null {
+  if (
+    !entry ||
+    entry.posting_kind !== 'manual' ||
+    entry.tax_source_booking_id != null ||
+    ![
+      'domestic-purchase',
+      'rc-incoming-eu-service',
+      'rc-incoming-foreign-service',
+    ].includes(String(entry.tax_category)) ||
+    entry.tax_components_valid !== true
+  )
+    return null;
+  const source = readTaxSource(entry);
+  if (taxCaseIssues(source, 'posting').length) return null;
+  const cost =
+    source.amount +
+    source.tax_amount -
+    deductibleTaxAmount(source.tax_amount, source);
+  return Number.isSafeInteger(cost) && cost > 0 ? cost : null;
+}
+
+/** Only an evidenced, posted acquisition source may anchor an asset. */
 export function acquisitionMatches(
   entry: Record<string, unknown> | undefined,
   fixed: string,
@@ -138,8 +166,7 @@ export function acquisitionMatches(
     entry.counter_coa_id !== fixed &&
     Number.isSafeInteger(cost) &&
     cost > 0 &&
-    Number(entry.amount) === cost &&
-    Number(entry.tax_amount) === 0 &&
+    acquisitionCost(entry) === cost &&
     entry.booking_date === acquiredAt &&
     !entry.reversal_of &&
     !entry.reversed_by &&

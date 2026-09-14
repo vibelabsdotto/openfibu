@@ -1,0 +1,311 @@
+import { ConflictException, NotFoundException } from '@nestjs/common';
+import { sql } from 'drizzle-orm';
+import { randomUUID } from 'node:crypto';
+import { type DbExecutor, writeAudit } from '../common/audit';
+import {
+  normalizeTaxFields,
+  taxCaseIssues,
+  type TaxCaseRow,
+  type TaxIssue,
+} from '../common/tax-cases';
+import { tenantId } from '../common/tenant';
+
+export interface TaxComponent {
+  coa_id: string;
+  counter_coa_id: string;
+  amount: number;
+  parent_booking_id: string | null;
+  component: string;
+}
+export interface TaxComponentInspection {
+  components: TaxComponent[];
+  blocking_issues: TaxIssue[];
+}
+type Source = { id: string; [key: string]: unknown };
+interface StoredComponent extends Source {
+  coa_id: string;
+  counter_coa_id: string;
+  amount: string | number;
+  status: string;
+  reversal_of: string | null;
+  reversed_by: string | null;
+}
+const CORE = new Set([
+  'domestic-sale',
+  'domestic-purchase',
+  'rc-incoming-eu-service',
+  'rc-incoming-foreign-service',
+]);
+const day = (value: unknown): string | undefined =>
+  value instanceof Date
+    ? value.toISOString().slice(0, 10)
+    : typeof value === 'string'
+      ? value.slice(0, 10)
+      : undefined;
+const nullableNumber = (value: unknown): number | null =>
+  value === null || value === undefined ? null : Number(value);
+const blocked = (error: string, blocking_issues?: TaxIssue[]): never => {
+  throw new ConflictException({
+    error,
+    ...(blocking_issues ? { blocking_issues } : {}),
+  });
+};
+
+async function readSource(tx: DbExecutor, tenant: string, id: string) {
+  const result =
+    await tx.execute(sql`select b.*,a.number as coa_number,a.framework as coa_framework,
+    c.number as counter_coa_number,c.framework as counter_coa_framework
+    from bookings b left join chart_of_accounts a on a.tenant_id=b.tenant_id and a.id=b.coa_id
+    left join chart_of_accounts c on c.tenant_id=b.tenant_id and c.id=b.counter_coa_id
+    where b.tenant_id=${tenant} and b.id=${id}::uuid`);
+  const row = result.rows[0] as Source | undefined;
+  if (!row) throw new NotFoundException({ error: 'not_found' });
+  return row;
+}
+
+/** Read-only, no locks and no guessed accounts. Only the persisted same-tenant
+ * source is authoritative; supplied display/account metadata is never trusted.
+ * Evidence and period admission remain the transaction-bound posting gate's job.
+ */
+export async function inspectTaxComponents(
+  tx: DbExecutor,
+  tenant: string,
+  source: Source,
+): Promise<TaxComponentInspection> {
+  const row = await readSource(tx, tenant, source.id);
+  if (row.posting_kind === 'manual-tax' || row.tax_source_booking_id != null)
+    return {
+      components: [],
+      blocking_issues: [
+        {
+          code: 'tax_component_source_invalid',
+          message:
+            'Eine Steuerkomponente darf nicht selbst als Nettoquelle festgeschrieben werden.',
+        },
+      ],
+    };
+  if (
+    !['manual', 'import'].includes(String(row.posting_kind)) ||
+    !CORE.has(String(row.tax_category))
+  )
+    return { components: [], blocking_issues: [] };
+  const fields = {
+    ...row,
+    amount: Number(row.amount),
+    tax_amount: Number(row.tax_amount),
+    tax_rate: nullableNumber(row.tax_rate),
+    input_tax_deduction_percent: nullableNumber(
+      row.input_tax_deduction_percent,
+    ),
+    booking_date: day(row.booking_date),
+    tax_date: row.tax_date == null ? null : day(row.tax_date),
+  } as unknown as TaxCaseRow; // Raw SQL fields are validated by taxCaseIssues below.
+  const blocking_issues = taxCaseIssues(fields, 'posting');
+  // The SQL calculator is also used by the deferred guard, so account direction,
+  // minor-unit rounding and component cardinality cannot diverge between writers.
+  const result =
+    await tx.execute(sql`select booking_tax_component_plan(b) as plan
+    from bookings b where b.tenant_id=${tenant} and b.id=${source.id}::uuid`);
+  const plan = (result.rows[0] as { plan: TaxComponentInspection } | undefined)
+    ?.plan;
+  if (!plan) throw new NotFoundException({ error: 'not_found' });
+  for (const issue of plan.blocking_issues)
+    if (!blocking_issues.some((existing) => existing.code === issue.code))
+      blocking_issues.push(issue);
+  if (
+    plan.components.some((component) => !Number.isSafeInteger(component.amount))
+  )
+    blocking_issues.push({
+      code: 'unsafe_money_amount',
+      message:
+        'Der Steuerkomponentenbetrag ist keine sichere Minor-Unit-Ganzzahl.',
+    });
+  return {
+    components: blocking_issues.length ? [] : plan.components,
+    blocking_issues,
+  };
+}
+
+async function readComponents(
+  tx: DbExecutor,
+  tenant: string,
+  sourceId: string,
+) {
+  const result =
+    await tx.execute(sql`select * from bookings where tenant_id=${tenant}
+    and tax_source_booking_id=${sourceId}::uuid order by coa_id,counter_coa_id,id`);
+  return result.rows as StoredComponent[];
+}
+async function verifyComponents(
+  tx: DbExecutor,
+  tenant: string,
+  sourceId: string,
+) {
+  const result =
+    await tx.execute(sql`select booking_tax_components_valid(b) as valid,
+    booking_evidence_status(b) as evidence_status from bookings b
+    where tenant_id=${tenant} and id=${sourceId}::uuid`);
+  const proof = result.rows[0] as
+    { valid: boolean; evidence_status: string } | undefined;
+  if (!proof?.valid || proof.evidence_status === 'missing')
+    blocked('tax_components_incomplete');
+}
+const orderedIds = (plan: TaxComponent[], rows: StoredComponent[]) =>
+  plan.map((leg) => {
+    const row = rows.find(
+      (item) =>
+        item.coa_id === leg.coa_id &&
+        item.counter_coa_id === leg.counter_coa_id,
+    );
+    if (!row || Number(row.amount) !== leg.amount)
+      return blocked('tax_components_incomplete');
+    return row.id;
+  });
+
+/** Call within the source posting transaction, after source.status='posted' and
+ * original evidence are saved. For a reversal, first post the signed source and
+ * set its original to reversed. This writes real pair-ledger rows, not balances.
+ * It never commits, changes the source amount, or fabricates evidence. Retry is
+ * accepted only for a complete, exactly verified existing component group.
+ */
+export async function writeTaxComponents(
+  tx: DbExecutor,
+  tenant: string,
+  sourceId: string,
+  actor: string,
+): Promise<string[]> {
+  if (tenantId() !== tenant) blocked('tax_component_tenant_mismatch');
+  await tx.execute(sql`select journal_lock_tenant(${tenant}::uuid)`);
+  await tx.execute(
+    sql`select id from bookings where tenant_id=${tenant} and id=${sourceId}::uuid for update`,
+  );
+  const source = await readSource(tx, tenant, sourceId);
+  const inspection = await inspectTaxComponents(tx, tenant, source);
+  if (inspection.blocking_issues.length)
+    blocked('tax_components_blocked', inspection.blocking_issues);
+  if (!['posted', 'reversed'].includes(String(source.status)))
+    blocked('tax_component_source_not_posted');
+  if (
+    source.posting_kind !== 'manual' ||
+    !CORE.has(String(source.tax_category))
+  )
+    return [];
+
+  const existing = await readComponents(tx, tenant, sourceId);
+  if (existing.length || inspection.components.length === 0) {
+    await verifyComponents(tx, tenant, sourceId);
+    return orderedIds(inspection.components, existing);
+  }
+  if (source.status !== 'posted') blocked('tax_component_source_not_posted');
+  const evidence =
+    await tx.execute(sql`select booking_evidence_status(b) as status
+    from bookings b where tenant_id=${tenant} and id=${sourceId}::uuid`);
+  if (
+    (evidence.rows[0] as { status: string } | undefined)?.status === 'missing'
+  )
+    blocked('booking_evidence_required');
+
+  let originals: StoredComponent[] = [];
+  if (typeof source.reversal_of === 'string') {
+    const previous =
+      await tx.execute(sql`select o.id from bookings o join bookings b
+      on b.tenant_id=o.tenant_id and b.reversal_of=o.id
+      where b.tenant_id=${tenant} and b.id=${sourceId}::uuid and o.status='reversed' and o.reversed_by=b.id
+      and o.posting_kind='manual' and o.tax_source_booking_id is null
+      and b.amount::numeric=-o.amount::numeric and b.tax_amount::numeric=-o.tax_amount::numeric
+      and booking_tax_fields(b)=booking_tax_fields(o)
+      and row(b.coa_id,b.counter_coa_id,b.currency,b.contact_id,b.category_id,b.document_number,b.foreign_iban)
+        is not distinct from row(o.coa_id,o.counter_coa_id,o.currency,o.contact_id,o.category_id,o.document_number,o.foreign_iban)
+      and b.booking_date>=o.booking_date`);
+    if (previous.rows.length !== 1)
+      blocked('tax_component_reversal_source_invalid');
+    originals = await readComponents(tx, tenant, source.reversal_of);
+    if (
+      originals.length !== inspection.components.length ||
+      inspection.components.some(
+        (leg) =>
+          !originals.some(
+            (old) =>
+              old.coa_id === leg.coa_id &&
+              old.counter_coa_id === leg.counter_coa_id &&
+              Number(old.amount) === -leg.amount &&
+              old.status === 'posted' &&
+              old.reversed_by === null,
+          ),
+      )
+    )
+      blocked('tax_component_reversal_source_invalid');
+  }
+
+  const stamp = normalizeTaxFields({
+    tax_category: null,
+    tax_subcase: null,
+    tax_rate_status: 'not-applicable',
+    tax_rate: null,
+    input_tax_deduction: 'not-applicable',
+    input_tax_deduction_percent: null,
+    input_tax_deduction_basis: null,
+    input_tax_deduction_reason: null,
+    tax_context: {},
+  });
+  for (const leg of inspection.components) {
+    const id = randomUUID();
+    const original = originals.find(
+      (old) =>
+        old.coa_id === leg.coa_id && old.counter_coa_id === leg.counter_coa_id,
+    );
+    // SELECT copies immutable source dates and business references without a
+    // lossy JS money/date conversion; every technical tax field is explicit.
+    await tx.execute(sql`insert into bookings (id,tenant_id,type,bank_account_id,parent_booking_id,
+      booking_date,tax_date,coa_id,counter_coa_id,amount,currency,tax_category,tax_subcase,tax_rate_status,tax_rate,tax_amount,
+      input_tax_deduction,input_tax_deduction_percent,input_tax_deduction_basis,input_tax_deduction_reason,
+      tax_context,tax_model_version,tax_rule_version,posting_kind,tax_source_booking_id,
+      invoice_id,invoice_payment_id,invoice_correction_id,invoice_refund_id,monthly_service_event_id,
+      contact_id,category_id,document_number,foreign_iban,notes,status,posted_at,reversal_of,reversed_by,created_at,updated_at)
+      select ${id}::uuid,b.tenant_id,'entry',null,${leg.parent_booking_id}::uuid,b.booking_date,b.tax_date,
+      ${leg.coa_id}::uuid,${leg.counter_coa_id}::uuid,${leg.amount},b.currency,
+      ${stamp.tax_category},${stamp.tax_subcase},${stamp.tax_rate_status},${stamp.tax_rate},0,
+      ${stamp.input_tax_deduction},${stamp.input_tax_deduction_percent},${stamp.input_tax_deduction_basis},${stamp.input_tax_deduction_reason},
+      ${JSON.stringify(stamp.tax_context)}::jsonb,${stamp.tax_model_version},${stamp.tax_rule_version},'manual-tax',b.id,
+      null,null,null,null,null,b.contact_id,b.category_id,b.document_number,b.foreign_iban,
+      ${`Steuerkomponente ${leg.component} zu ${sourceId}`},'posted',now(),${original?.id ?? null}::uuid,null,now(),now()
+      from bookings b where b.tenant_id=${tenant} and b.id=${sourceId}::uuid and b.status='posted'`);
+    if (original) {
+      const updated =
+        await tx.execute(sql`update bookings set status='reversed',reversed_by=${id}::uuid,updated_at=now()
+        where tenant_id=${tenant} and id=${original.id}::uuid and status='posted' and reversed_by is null returning id`);
+      if (updated.rows.length !== 1) blocked('tax_component_reversal_changed');
+      await writeAudit(tx, {
+        actor,
+        action: 'booking.reverse',
+        entity: 'booking',
+        entityId: original.id,
+        reason: `Steuerkomponentenstorno über Nettoquelle ${sourceId}`,
+        before: original,
+        after: { status: 'reversed', reversed_by: id },
+      });
+    }
+    await writeAudit(tx, {
+      actor,
+      action: 'booking.tax-component.post',
+      entity: 'booking',
+      entityId: id,
+      after: {
+        ...leg,
+        ...stamp,
+        tax_amount: 0,
+        posting_kind: 'manual-tax',
+        tax_source_booking_id: sourceId,
+        reversal_of: original?.id ?? null,
+        status: 'posted',
+      },
+    });
+  }
+  await verifyComponents(tx, tenant, sourceId);
+  if (typeof source.reversal_of === 'string')
+    await verifyComponents(tx, tenant, source.reversal_of);
+  return orderedIds(
+    inspection.components,
+    await readComponents(tx, tenant, sourceId),
+  );
+}

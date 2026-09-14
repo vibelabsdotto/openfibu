@@ -6,6 +6,7 @@ import { DocumentsService } from '../documents/documents.service';
 import type { AuthContext } from '../auth/auth.types';
 import { currentTenant } from '../common/tenant';
 import { writeAudit, type DbExecutor } from '../common/audit';
+import { TAX_MODEL_VERSION, TAX_RULE_VERSION } from '../common/tax-cases';
 import { toEur, toMinor } from '../money';
 import type { FintsAccount, FintsStep } from './fints/types';
 import { bankingInformation } from './banking.types';
@@ -808,8 +809,11 @@ export class BankingStore {
         const booking = randomUUID();
         // Capture immutable bank source only. Journal-period admission belongs
         // to later posting, not the source's original bank date.
-        await tx.execute(sql`INSERT INTO bookings(id,tenant_id,type,status,booking_date,tax_date,amount,currency,bank_account_id,foreign_iban,notes,tax_rate,tax_amount,tax_category,posting_kind)
-          VALUES(${booking},${auth.tenantId},'bank','draft',${day(t.booking_date)},${day(t.booking_date)},${t.amount},'EUR',${t.bank_account_id},${t.counterparty_iban},${[t.counterparty_name, t.purpose].filter(Boolean).join(' · ')},0,0,'payment','manual')`);
+        await tx.execute(sql`INSERT INTO bookings(id,tenant_id,type,status,booking_date,tax_date,amount,currency,bank_account_id,foreign_iban,notes,
+          tax_rate,tax_amount,tax_category,tax_subcase,tax_rate_status,input_tax_deduction,input_tax_deduction_percent,
+          input_tax_deduction_basis,input_tax_deduction_reason,tax_context,tax_model_version,tax_rule_version,tax_source_booking_id,posting_kind)
+          VALUES(${booking},${auth.tenantId},'bank','draft',${day(t.booking_date)},${day(t.booking_date)},${t.amount},'EUR',${t.bank_account_id},${t.counterparty_iban},${[t.counterparty_name, t.purpose].filter(Boolean).join(' · ')},
+          NULL,0,NULL,NULL,'not-applicable','not-applicable',NULL,NULL,NULL,'{}'::jsonb,${TAX_MODEL_VERSION},${TAX_RULE_VERSION},NULL,'payment')`);
         await tx.execute(
           sql`UPDATE bank_transactions SET status='imported',booking_id=${booking} WHERE tenant_id=${auth.tenantId} AND id=${t.id}`,
         );

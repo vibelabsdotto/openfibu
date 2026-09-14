@@ -1,6 +1,14 @@
 # Restricted restore and audit contract
 
-Authoritative implementation is `drizzle/0020_core_followup.sql`. This file describes the exporter integration contract.
+The restricted restore mechanism originates in `drizzle/0020_core_followup.sql`; the current tax-model constraints also apply. This file describes the exporter integration contract.
+
+## Tax-model cutover
+
+Current packages declare `manifest.schema='vibeaccounting-backup/2'`, `tax_model_version='datev-v1'` and `tax_rule_version='datev-v1-2026.1'`. Before any replay, reject older financial packages with `incompatible_tax_model`. Do not restamp missing fields, convert null rates to zero, map historical categories or translate capital decisions into new tax cases.
+
+The exporter checks the actual booking-column set even when it is empty. It validates every booking before emitting backup or Z3 data. The SQL statement builder repeats the row check and rejects unequal column sets rather than silently dropping fields. Generated `data.sql` starts with a target-schema preflight before its first INSERT. Full replay remains one transaction with constraints, audit history and original bytes intact.
+
+There is no HTTP backup-import endpoint or general SQL-upload executor. Historical self-contained SQL dumps are not input to the current application. An operator must inspect their manifest before executing anything, use the matching old application in an isolated environment for historical inspection, and never run an old dump into the current schema. A new-model replay drill has not been run under this task's no-test/no-database restriction.
 
 ## Required order on one client
 
@@ -8,7 +16,7 @@ Authoritative implementation is `drizzle/0020_core_followup.sql`. This file desc
 2. Begin the restore transaction. Insert the source tenant and prerequisite un-audited identity rows as necessary.
 3. Replay every original `audit_events` row with its exact ID and all original values. Do this **before** enabling restore mode. A previous restore's observation events, if present in the source, are also original source data and must be replayed unchanged.
 4. Execute `SELECT journal_begin_restore('restore:<backup identifier>; <reviewed reason>')`. The nonempty reason must identify this restore. Public execution is revoked. The function requires actual current-role membership in the `bookings` table-owner role. A runtime role cannot activate it by setting a custom GUC. Runtime credentials must not inherit table ownership.
-5. Insert business data in FK/guard-compatible order. All existing business constraints still apply. `legacy` INSERT is allowed only through this explicit restricted capability. Every newly generated audit row receives a fresh UUID in the central BEFORE INSERT trigger, including deterministic `INSERT ... ON CONFLICT DO NOTHING` writers. This happens only after restore activation, never while importing original audit rows. Every newly generated audit row, including filings or assets whose triggers do not call `journal_row_audit`, receives `action = 'restore.' + original_generated_action`, the supplied restore reason, and the restore actor from transaction-local `vibe.actor`, otherwise the actual database role. The generated before/after snapshots and timestamps remain present.
+5. Insert business data in FK/guard-compatible order. All existing business constraints still apply. Only `draft`, `posted` and `reversed` are accepted. Restore mode does not admit a removed lifecycle value or an older tax model. Every newly generated audit row receives a fresh UUID in the central BEFORE INSERT trigger, including deterministic `INSERT ... ON CONFLICT DO NOTHING` writers. This happens only after restore activation, never while importing original audit rows. Every newly generated audit row, including filings or assets whose triggers do not call `journal_row_audit`, receives `action = 'restore.' + original_generated_action`, the supplied restore reason, and the restore actor from transaction-local `vibe.actor`, otherwise the actual database role. The generated before/after snapshots and timestamps remain present.
 6. Commit. The restore flag, reason and actor are transaction-local and reset. All subsequent normal writes produce ordinary events. On any failure, roll back the entire restore transaction.
 
 The helper does not disable triggers, permit posted-row UPDATE/DELETE, waive closed periods, or bypass invoice-item guards. Restore accounting periods after bookings. The exporter remains responsible for invoice-item ordering and whole-business-object restoration under the existing immutable-original rules.

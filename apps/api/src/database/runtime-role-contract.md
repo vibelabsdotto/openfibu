@@ -1,6 +1,6 @@
-# Production database roles and operator sequence
+# Production database roles and upgrade job
 
-This contract replaces automatic production setup by `DatabaseService.onModuleInit`. No production role or database was created by this implementation. The general operator/runtime regression suite has been removed under the approved test reduction; the production requirements below remain unchanged.
+Production setup runs in the standalone `db-upgrade` job, never in `DatabaseService.onModuleInit`. This code does not create database roles or databases. The general operator/runtime regression suite remains removed under the approved test reduction.
 
 ## Deployment boundary
 
@@ -10,8 +10,9 @@ Use a dedicated application database with application objects in `public`. Earli
 - `va_runtime` is a separate login with no role memberships, including NOINHERIT memberships that would allow SET ROLE. It has no SUPERUSER, CREATEDB, CREATEROLE, REPLICATION or BYPASSRLS attribute. It owns no application object. It receives CONNECT, schema USAGE and the explicit table/function permissions in `scripts/db-privileges.ts`.
 - The runtime gets no database CREATE/TEMP, schema CREATE, table TRUNCATE/REFERENCES/TRIGGER/MAINTAIN, grant options, sequence access, or restore helper EXECUTE. No GRANT ALL ON FUNCTIONS is used. PUBLIC defaults and existing PUBLIC permissions are revoked by the operator grant step.
 - Production startup only reads role, object ACL, migration ledger and initialization state. Unsafe role attributes, memberships, ownership or grants fail with `unsafe_runtime_database_role: <reason>`. An unapplied or unknown migration fails with `database_migrations_required`. Missing initialization fails with `database_initialization_required`. Startup does not repair grants, migrate, seed or perform restore.
-- The committed numbered SQL files are applied in lexical order, including gaps in numbering. Do not use only the Drizzle metadata journal or a hand-picked migration subset. Readiness compares the complete filenames with `__vibeaccounting_migrations` and checks the required runtime tables. This is not a checksum-based migration integrity system.
-- Only explicit `NODE_ENV=development` or `NODE_ENV=test` with a loopback database host preserves the old automatic setup. Missing, empty, unknown and production values take the restrictive path. There is no production bypass flag. Do not mislabel deployed environments as development or expose a privileged development API. This local convenience is not a secure production mode.
+- The committed numbered SQL files are applied in lexical order, including gaps in numbering. Do not use only the Drizzle metadata journal or a hand-picked migration subset. Before any DDL, seed or grant write, setup inspects the existing ledger. Unknown applied filenames or a ledger that is not a prefix of the artifact's sorted migration files fail closed. An older artifact cannot migrate or seed a newer database. The standalone grant command requires the exact current ledger before changing ACLs. Empty migration assets are also rejected. This is not a checksum-based migration integrity system.
+- All setup commands share the database-wide session advisory lock `hashtextextended('vibeaccounting:operator-init',0)`. One checked-out connection holds that lock and executes the migrations, seed, grants and readback. The lock spans the entire upgrade job, including the commits between phases. Local automatic setup and the compatibility commands use the same lock. The setup connection is destroyed on both success and failure so a pooled session cannot retain a lock or failed transaction. No automatic DDL retry is performed.
+- Only explicit `NODE_ENV=development` or `NODE_ENV=test` with a loopback database host preserves automatic migration and seed setup. Missing, empty, unknown and production values take the restrictive path. There is no production bypass flag. Setup rejects a connection whose current schema is not `public`; it does not redirect an isolated test schema into `public`. Local setup does not grant a runtime role and retains its existing development-role compatibility. Do not mislabel deployed environments as development or expose a privileged development API. This local convenience is not a secure production mode.
 
 Role grants are checked at startup. An administrator can change them later; deployment monitoring and administrator access control remain required.
 
@@ -33,34 +34,26 @@ Set each login's distinct secret through the deployment secret manager or psql's
 
 On PostgreSQL 17 the new database's `public` schema is owned by `pg_database_owner`; the database-owning operator has that capability implicitly. Do not grant that role, the operator role, or any predefined elevated role to the runtime. Existing installations need a separately reviewed DBA ownership transfer to the new operator, including database, schema, tables, sequences and routines. The scripts do not silently transfer ownership or repair arbitrary historic schemas.
 
-## Fresh installation
+## Fresh installation and automatic deployment job
 
-Run these in the built API image or from the repository. The image and migration job must use the same reviewed release and numbered SQL files. Keep the API stopped until the grant step completes.
+The operator job and HTTP image must use the same reviewed release and numbered SQL files. Deployment must wait for a successful job exit before starting HTTP. A failed job blocks rollout; restarting HTTP cannot repair it. Keep HTTP writers stopped during an upgrade. The advisory lock serializes setup jobs, not normal business writes.
 
-1. In a dedicated operator job, provide only its protected `MIGRATION_DATABASE_URL`. The scripts never fall back to the HTTP `DATABASE_URL` and do not load `.env` files.
+1. In a dedicated operator job, inject the protected `MIGRATION_DATABASE_URL` for the non-superuser database owner and explicitly set `DB_RUNTIME_ROLE` to the existing separate runtime role. Both are required. The scripts never fall back to HTTP `DATABASE_URL`, do not load `.env` files and reject command-line arguments. They neither create roles nor bootstrap application users.
 
 ```sh
 # Repository, after npm run build --workspace apps/api:
-node apps/api/dist/scripts/db-migrate.js
-# Or development tooling:
-npm run db:migrate --workspace apps/api
+DB_RUNTIME_ROLE=va_runtime node apps/api/dist/scripts/db-upgrade.js
+# API image WORKDIR /app uses the same apps/api layout.
+# The deployment secret manager supplies MIGRATION_DATABASE_URL.
 ```
 
-Expected stdout is `database_migrated_and_initialized`, after applying all missing migrations and seeding the required catalogs and initial cash account. Failures exit nonzero with `database_operator_migration_failed`; inspect the reviewed schema/owner state through operator tools, not by enabling HTTP privileges. The migration ledger records each SQL file in the same transaction as that file. The standalone initialization path holds an advisory lock across migration and seed setup.
+The final success line is `database_upgrade_verified`. The job applies pending SQL files, seeds the required tenant/catalogs and cash account, installs reviewed runtime grants, and reads the committed migration ledger, initialization state and target-role ACLs back before releasing the lock. Migration and seed progress messages contain only asset names and counts, not application rows. Failures exit nonzero with `database_upgrade_failed`; driver errors and credentials are not printed. Inspect the reviewed schema/owner state through operator tools, not by enabling HTTP privileges.
 
-2. In that same operator job, name the already existing runtime role explicitly:
+Each migration and its ledger entry commit in one transaction. Required seeds and their initialization check share a separate transaction. The grant phase remains transactional: it revokes PUBLIC and runtime rights, installs explicit permissions, and verifies effective target-role ACLs before commit, then reads those committed ACLs again. A failure does not undo earlier committed migration files. A seed or grant failure rolls back its own phase and fails the job. Memberships, privilege-bearing runtime role attributes, unexpected owners and unsafe residual column/default grants remain rejected.
 
-```sh
-DB_RUNTIME_ROLE=va_runtime node apps/api/dist/scripts/db-runtime-grants.js
-# Or:
-DB_RUNTIME_ROLE=va_runtime npm run db:grant-runtime --workspace apps/api
-```
+2. If this is the first installation, provision the first application owner using `auth/OPERATOR.md`. That stdin-only bootstrap is an operator action, not a signup endpoint or automatic startup task. A PostgreSQL role and an application owner are different identities.
 
-Expected stdout is `database_runtime_grants_verified`. The grant step is transactional, revokes PUBLIC and runtime rights, installs the reviewed permissions, and reads the effective target-role ACLs back before committing. It does not CREATE ROLE. Memberships, privilege-bearing role attributes, unexpected owners and unsafe residual column/default grants cause rejection and rollback. A failed step exits nonzero with `database_runtime_grants_failed`.
-
-3. If this is the first installation, provision the first application owner using `auth/OPERATOR.md`. That stdin-only bootstrap is an operator action, not a signup endpoint or automatic startup task. A PostgreSQL role and an application owner are different identities.
-
-4. End the operator job. Start a separate HTTP job with only runtime credentials in `DATABASE_URL`, `NODE_ENV=production`, and the normal application auth/configuration secrets. Do not pass `MIGRATION_DATABASE_URL` or an owner connection string to it.
+3. End the operator job. Start a separate HTTP job with only runtime credentials in `DATABASE_URL`, `NODE_ENV=production`, and the normal application auth/configuration secrets. Do not pass `MIGRATION_DATABASE_URL` or an owner connection string to it.
 
 ```sh
 # Repository layout; the HTTP environment was injected by its own secret scope.
@@ -69,16 +62,30 @@ NODE_ENV=production node apps/api/dist/src/main.js
 NODE_ENV=production node apps/api/dist/src/main.js
 ```
 
-The image's operator commands are `node apps/api/dist/scripts/db-migrate.js` and `DB_RUNTIME_ROLE=va_runtime node apps/api/dist/scripts/db-runtime-grants.js`. Keep migration SQL and seed assets packaged for the operator command; the production HTTP command does not write them.
+Keep the compiled operator scripts, migration SQL and seed assets packaged in the image. The production HTTP command only checks readiness; it does not run an upgrade.
 
 GET `/health` must return `{"ok":true,"db":true}`. Test an authenticated business write, then inspect its stored row and audit events using runtime credentials. This is an operator acceptance requirement, not a claim that the reduced local test set verifies real password login and production-role startup.
+
+## Compatibility commands
+
+Existing callers may still run these separately with the injected owner `MIGRATION_DATABASE_URL`:
+
+```sh
+node apps/api/dist/scripts/db-migrate.js
+DB_RUNTIME_ROLE=va_runtime node apps/api/dist/scripts/db-runtime-grants.js
+# Repository tooling remains available:
+npm run db:migrate --workspace apps/api
+DB_RUNTIME_ROLE=va_runtime npm run db:grant-runtime --workspace apps/api
+```
+
+`db:migrate` migrates and initializes without requiring or applying a runtime role. Its final success line remains `database_migrated_and_initialized`; failure is `database_operator_migration_failed`. `db:grant-runtime` requires `DB_RUNTIME_ROLE`, a current migration ledger and initialization, and installs the grants without migrations or seeds. Success remains `database_runtime_grants_verified`; failure is `database_runtime_grants_failed`. Each command holds the shared setup lock only for its own invocation. Use the single `db-upgrade.js` entry for deployment so there is no unlocked gap between migration and grants.
 
 ## Upgrade and restore
 
 1. Take and verify the approved backup; stop the HTTP writers. Upgrade the operator and runtime artifacts together.
-2. Run `db-migrate.js` as the database-owning operator with `MIGRATION_DATABASE_URL`. Already applied filenames remain unchanged. A migration failure rolls back that file and stops; do not mark it applied manually.
-3. Run `db-runtime-grants.js` after every migration. New tables/functions receive no automatic runtime access. Review and update the explicit capability list when a new business feature needs access.
-4. Start the separate runtime job and verify health and business writes. Restarting HTTP is not a migration strategy.
+2. Run `db-upgrade.js` with `MIGRATION_DATABASE_URL` and explicit `DB_RUNTIME_ROLE`. Already applied filenames remain unchanged. A migration failure rolls back that file and stops; do not mark it applied manually or retry a nontransient DDL failure without fixing its cause.
+3. Review and update the explicit capability list when a new business feature needs access. New tables/functions receive no blanket runtime grants.
+4. Only after the job succeeds, start the separate runtime job and verify health and business writes. Restarting HTTP is not a migration strategy.
 
 For a restore, follow `common/audit-restore-contract.md` using the owner on an empty fully migrated target. Replay original audit rows before `journal_begin_restore`, retain all triggers, and verify source equality plus enumerated restore observations. Apply runtime grants afterward. A runtime connection cannot activate that helper or gain its capability by `SET vibe.restore='on'`.
 
@@ -113,6 +120,6 @@ A runtime INSERT permission does not authenticate an appended actor claim. There
 
 ## Verification
 
-The remaining capital-classification suite checks specific restricted-role operations in its own temporary database on the existing Docker development PostgreSQL. It is not an execution test for compiled operator programs, a complete startup/upgrade matrix, password authentication, PG17 MAINTAIN privileges or deployed role separation. The current command and limits are in `../../../../AGENTS.md` and `../../../../docs/CONTRACT.md`.
+The remaining application suites are not an execution test for compiled operator programs, a complete startup/upgrade matrix, password authentication, PG17 MAINTAIN privileges or deployed role separation. Database verification may use only the existing `vibeaccounting_dev`, without creating another database or changing its public grants. The current command and limits are in `../../../../AGENTS.md` and `../../../../docs/CONTRACT.md`. Typecheck, lint and build do not establish database execution or deployment acceptance.
 
-Parent integration requires package scripts `db:migrate = tsx scripts/db-migrate.ts` and `db:grant-runtime = tsx scripts/db-runtime-grants.ts`, the built operator scripts and `db-privileges.js` in build verification, and the full `dist`, seed and numbered SQL assets in the API image. Remove or explicitly redirect the obsolete `scripts/migrate.ts` entry; it must not call the HTTP lifecycle to perform operator work.
+Packaging requires the existing `db:migrate = tsx scripts/db-migrate.ts` and `db:grant-runtime = tsx scripts/db-runtime-grants.ts`, the compiled `db-upgrade.js`, compatibility scripts and `db-privileges.js`, and the full `dist`, seed and numbered SQL assets in the API image. Deployment automation must inject owner credentials only into the upgrade job and gate HTTP startup on its successful exit. The obsolete `scripts/migrate.ts` compatibility entry must not call the HTTP lifecycle to perform operator work.

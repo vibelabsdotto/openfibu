@@ -1,6 +1,20 @@
 # Tax and cash-report integration contract
 
-Implementation version `ust-1a-2026-v4-explicit-rc-refunds`. This is a local calculation contract, not a completed tax return, legal approval, verified Store contract, or transmission receipt.
+Current calculation uses the `datev-v1` tax model and the version exported by `USTVA_MAPPING_VERSION`; the previous `ust-1a-2026-v4-explicit-rc-refunds` record below is historical. This is a local calculation contract, not a completed tax return, legal approval, verified Store contract, or transmission receipt.
+
+## Current tax-model integration
+
+Readers preserve `tax_category`, `tax_subcase`, rate status and nullable rate, deduction treatment/percentage/basis/reason, context and model/rule stamps. Unknown, not applicable and a known zero rate never collapse into one value. Model validation precedes technical/payment exclusions. Source fingerprints include all these values, generated tax-source IDs and same-tenant asset provenance. Capital-classification history remains history and is not applied as the new model.
+
+`manual` taxable amounts are net. The source carries total VAT; persisted `manual-tax` pairs carry no separate tax case and refer to their source with `tax_source_booking_id`. The reader verifies their exact source/component set. UStVA counts only the source; source-side RC liability and confirmed deductible input VAT are calculated together. Bilanz/SuSa/GuV retain only physical debit/credit pairs.
+
+EÜR uses actual cash-linked net and tax components, including domestic full/partial/non-deductible VAT, and retains the source and validation gates before exclusions. RC with a non-deductible share explicitly blocks with `euer_reverse_charge_non_deductible_cash_allocation_unsupported`; the current cash report cannot date that Finanzamt allocation safely. Asset-register cost checking uses net plus non-deductible VAT and requires the physical component set; unsupported acquisition sources return `asset_tax_cost_allocation_unsupported`. This does not expand the asset writer's supported acquisition workflow.
+
+Technical asset disposals require `tax_rate IS NULL` plus `tax_rate_status='not-applicable'`, no tax case and no input-tax deduction. Numeric zero is not a substitute. Only `posted` and `reversed` entries contribute; raw bank heads remain draft payment-role sources outside the journal.
+
+The previous separate `input-rc-*` and third-country-only categories below describe historical implementation evidence, not current input values. Current incoming cases are `rc-incoming-eu-service` and `rc-incoming-foreign-service`. Their confirmed deduction is a field on the same case. Current WISO import does not classify from a key or account number; raw keys/type/rate/amount and original columns are retained in audit.
+
+No tests, database access or services were run for this cutover. Historical execution records below do not verify the new calculation.
 
 ## Report endpoints and preserved history
 
@@ -30,7 +44,11 @@ New adjustment rows require the actual same-tenant producer invoice, correction,
 
 The agreement reduces unpaid Soll consideration only. Returning received consideration changes the paid part on the actual evidenced refund dates. The refund does not reverse a receipt or change original PDF/XML bytes. No report fabricates VAT journal pairs to reconcile a source error.
 
-## Explicit incoming service cases
+## Historische Implementierungsdetails vor datev-v1
+
+Die folgenden Abschnitte einschließlich ihrer Unterstützungs- und Ausführungsangaben sind historische Nachweise. Für den aktuellen Vertrag sind ausschließlich die Abschnitte oben und `docs/TAX-MODEL.md` maßgeblich.
+
+### Explicit incoming service cases
 
 These declarations apply only after the responsible user has established the actual contractual parties, B2B service, place of supply and entitlement. An archived file proves provenance and integrity, not that its contents establish those facts. Nothing maps Apple, Google, a supplier name or a §13b import key to one of these cases automatically.
 

@@ -7,7 +7,7 @@
 import { ApiError, UsageError, connect, download, request, upload } from "./client.mjs";
 import { booleanFlag, integerFlag, jsonFlag, LIST_FLAGS, listQuery } from "./fields.mjs";
 import { dateFlag, invoiceFinalizeBody, invoiceSendBody, invoiceTracking, invoiceDeliveryLabel, INVOICE_PDF_HELP, TAX_SUPPLEMENT_HELP, PENDING_TAX_FLAGS, positiveEuroFlag } from "./financial-commands.mjs";
-import { BOOKING_TAX_HELP, bookingTaxLabel, validateCapitalBooking } from "./booking-tax.mjs";
+import { BOOKING_TAX_HELP, BOOKING_TAX_FLAGS, bookingLifecycleLabel, bookingTaxFields, bookingTaxLines, copyBookingTax, sameBookingId, validateBookingFilters, writeBooking } from "./booking-tax.mjs";
 import { draftDetails, draftFields, draftItemInput, INVOICE_REQUIRED_FIELDS_HELP } from "./invoice-inputs.mjs";
 import { monthlyFinalizeBody, monthlyPaymentBody, MONTHLY_PAYMENT_FLAGS, MONTHLY_SERVICE_HELP } from "./invoice-monthly-commands.mjs";
 
@@ -220,7 +220,7 @@ COMMAND_FLAGS["invoice add"].push("idempotency-key");
 COMMAND_FLAGS["invoice update"].push("expected-version");
 COMMAND_FLAGS["invoice finalize"].push("monthly-services");
 COMMAND_FLAGS["invoice payment add"].push(...MONTHLY_PAYMENT_FLAGS);
-for (const key of ["booking add", "booking update"]) COMMAND_FLAGS[key].push("tax-category");
+for (const key of ["booking add", "booking update"]) COMMAND_FLAGS[key] = [...new Set([...COMMAND_FLAGS[key], ...BOOKING_TAX_FLAGS])];
 COMMAND_FLAGS.bookings.push("include-counter");
 COMMAND_FLAGS["booking add"].push("document-id");
 for (const key of ["asset add", "asset update"]) COMMAND_FLAGS[key].push("parent-id", "booking-id");
@@ -248,11 +248,11 @@ export function checkUnknownFlags(key, flags) {
 
 // ------------------------------------------------------------------- bookings
 
-export const BOOKING_STATUS_HELP = `Ein Bankkopf ist die importierte Bankquelle, keine Journalbuchung. allocation_status beschreibt die Zuordnung: unassigned|partial|complete. journal_status beschreibt die Festschreibung der verknüpften Entries: unposted|partial|posted. Diese Felder gelten nur für Bankköpfe; Entries liefern null und behalten ihren eigenen lifecycle.
+export const BOOKING_STATUS_HELP = `Ein Bankkopf ist die importierte Bankquelle, keine Journalbuchung. allocation_status beschreibt die Zuordnung: unassigned|partial|complete. journal_status beschreibt die Festschreibung der verknüpften Entries: unposted|partial|posted. Diese Felder gelten nur für Bankköpfe; Entries liefern null und behalten ihren eigenen lifecycle draft|posted|reversed.
 status open|linked|ok und lifecycle bleiben getrennt erhalten. linked bedeutet keine Festschreibung. Fehlende oder unbekannte Statusfelder älterer Server bleiben unbekannt; keine Ableitung aus linked, Konten oder Bankkopf-lifecycle. --json erhält alle API-Felder unverändert.`;
 
 function bookingStatusFields(booking) {
-  const fields = { lifecycle: booking?.lifecycle ?? 'Unbekannt' };
+  const fields = { lifecycle: bookingLifecycleLabel(booking?.lifecycle) };
   if (booking?.type !== 'bank') return fields;
   const label = (value, labels) => Object.hasOwn(labels, value) ? `${labels[value]} [${value}]` : 'Unbekannt';
   fields.Zuordnung = label(booking.allocation_status, { unassigned: 'Nicht zugeordnet', partial: 'Teilweise zugeordnet', complete: 'Vollständig zugeordnet' });
@@ -265,6 +265,7 @@ function bookingStatusLines(booking) {
 }
 
 export async function cmdBookings(args, ctx) {
+  validateBookingFilters(args);
   const { url, key } = connect(args.instance);
   const data = await request(url, {
     path: "/v1/bookings",
@@ -292,28 +293,31 @@ export async function cmdBookings(args, ctx) {
         date: b.booking_date ?? "",
         type: b.type ?? "",
         amount: eurCell(b),
-        Steuerkategorie: bookingTaxLabel(b),
+        ...bookingTaxFields(b),
         status: b.status ?? "",
         ...bookingStatusFields(b),
         doc: b.document_number ?? "",
         notes: (b.notes ?? "").slice(0, 40)
       })),
-      ["id", "date", "type", "amount", "Steuerkategorie", "status", "lifecycle", "Zuordnung", "Journal", "doc", "notes"]
+      ["id", "date", "type", "amount", ...Object.keys(bookingTaxFields({})), "status", "lifecycle", "Zuordnung", "Journal", "doc", "notes"]
     )
   );
   console.log(`\n${rows.length}/${total} Buchung(en) auf ${url}`);
 }
 
-export const BOOKING_HELP = `vibe-accounting booking — show | add | update | rm | post | reverse | link-doc | unlink-doc | suggest
+export const BOOKING_HELP = `vibe-accounting booking — show | add | update | entry add | journal | journal show | tax-cases | rm | post | reverse | link-doc | unlink-doc | suggest
 
 Usage:
   vibe-accounting booking show --id <id>
+  vibe-accounting booking tax-cases [--json]
+  vibe-accounting booking journal [--lifecycle draft|posted|reversed] [--page 1 --limit 25]
+  vibe-accounting booking journal show --id <entry-id>
   vibe-accounting booking add --type bank|entry --date <iso> --amount <eur>
                               [--tax-rate <n>] [--coa <id>] [--counter-coa <id>]
                               [--contact <id>] [--category <id>] [--doc-number <v>]
                               [--iban <v>] [--currency EUR] [--notes <v>]
                               [--status draft|posted]
-                              (ohne beide Konten wird automatisch draft angelegt)
+                              (standardmäßig draft, auch mit beiden Konten)
   vibe-accounting booking update --id <id> [--amount <eur> ...]
   vibe-accounting booking rm --id <id>   (nur drafts; sonst reverse)
   vibe-accounting booking post --id <id>   (draft festschreiben)
@@ -332,9 +336,7 @@ const BOOKING_FIELDS = [
   ["date", "booking_date"],
   ["tax-date", "tax_date"],
   ["amount", "amount_eur"],
-  ["tax-rate", "tax_rate"],
   ["tax-amount", "tax_amount_eur"],
-  ["tax-category", "tax_category"],
   ["currency", "currency"],
   ["coa", "coa_id"],
   ["counter-coa", "counter_coa_id"],
@@ -358,8 +360,8 @@ export async function cmdBookingShow(args, ctx) {
     `  Typ:      ${b.type ?? "—"}`,
     `  Datum:    ${b.booking_date ?? "—"} (Steuer: ${b.tax_date ?? "—"})`,
     `  Betrag:   ${eurCell(b)} ${b.currency ?? ""}`,
-    `  Steuer:   ${b.tax_rate ?? "—"} % (${eurCell(b, "tax_amount_eur", "tax_amount")})`,
-    `  Steuerkategorie: ${bookingTaxLabel(b)}`,
+    `  Steuerbetrag: ${eurCell(b, "tax_amount_eur", "tax_amount")}`,
+    bookingTaxLines(b),
     `  Status:   ${b.status ?? "—"}`,
     bookingStatusLines(b),
     `  Belegnr.: ${b.document_number ?? "—"}`,
@@ -368,7 +370,7 @@ export async function cmdBookingShow(args, ctx) {
   ];
   if (Array.isArray(b.entries) && b.entries.length) {
     lines.push(`  Splits (${b.entries.length}):`);
-    for (const e of b.entries) lines.push(`    - ${short(e.id)} ${e.booking_date ?? ""} ${eurCell(e)} ${bookingTaxLabel(e)} Status: ${e.status ?? "Unbekannt"}, lifecycle: ${e.lifecycle ?? "Unbekannt"} ${e.notes ?? ""}`);
+    for (const e of b.entries) lines.push(`    - ${e.id} ${e.booking_date ?? ""} ${eurCell(e)} Status: ${e.status ?? "Unbekannt"}, lifecycle: ${bookingLifecycleLabel(e.lifecycle)} ${e.notes ?? ""}\n${bookingTaxLines(e, "      ")}`);
   }
   if (Array.isArray(b.documents) && b.documents.length) {
     lines.push(`  Belege (${b.documents.length}):`);
@@ -386,13 +388,10 @@ export async function cmdBookingAdd(args, ctx) {
   const body = { type, booking_date: date, amount_eur: amount };
   if (args['document-id'] !== undefined) body.document_id = args['document-id'];
   copyOpts(args, body, BOOKING_FIELDS.filter(([o]) => !["type", "date", "amount"].includes(o)));
-  validateCapitalBooking(body);
-  if (!body.status && (!body.coa_id || !body.counter_coa_id)) {
-    body.status = "draft";
-  }
-  const data = await request(url, { method: "POST", path: "/v1/bookings", body, token: key });
+  copyBookingTax(args, body, true);
+  const data = await writeBooking(url, { key, method: "POST", path: "/v1/bookings", body });
   const b = data?.booking ?? data;
-  emit(ctx, `Buchung angelegt ${b.id ?? ""} (${eurCell({ amount_eur: amount })})\n  Steuerkategorie: ${bookingTaxLabel(b)}\n${bookingStatusLines(b)}`, data);
+  emit(ctx, `Buchung angelegt und zurückgelesen ${b.id} (${eurCell(b)})\n${bookingTaxLines(b)}\n${bookingStatusLines(b)}`, data);
 }
 
 export async function cmdBookingUpdate(args, ctx) {
@@ -400,11 +399,11 @@ export async function cmdBookingUpdate(args, ctx) {
   const id = need(args, "id", "vibe-accounting booking update needs --id <id>");
   const body = {};
   copyOpts(args, body, BOOKING_FIELDS);
-  validateCapitalBooking(body);
+  copyBookingTax(args, body);
   if (Object.keys(body).length === 0) throw new UsageError("vibe-accounting booking update needs at least one field to change");
-  const data = await request(url, { method: "PUT", path: `/v1/bookings/${encodeURIComponent(id)}`, body, token: key });
+  const data = await writeBooking(url, { key, method: "PUT", path: `/v1/bookings/${encodeURIComponent(id)}`, body, id });
   const b = data?.booking ?? data;
-  emit(ctx, `✓ Buchung aktualisiert ${b.id ?? id}\n  Steuerkategorie: ${bookingTaxLabel(b)}\n${bookingStatusLines(b)}`, data);
+  emit(ctx, `✓ Buchung aktualisiert und zurückgelesen ${b.id}\n${bookingTaxLines(b)}\n${bookingStatusLines(b)}`, data);
 }
 
 export async function cmdBookingRm(args, ctx) {
@@ -417,9 +416,9 @@ export async function cmdBookingRm(args, ctx) {
 export async function cmdBookingPost(args, ctx) {
   const { url, key } = connect(args.instance);
   const id = need(args, "id", "vibe-accounting booking post needs --id <id>");
-  const data = await request(url, { method: "POST", path: `/v1/bookings/${encodeURIComponent(id)}/post`, token: key });
+  const data = await writeBooking(url, { key, method: "POST", path: `/v1/bookings/${encodeURIComponent(id)}/post`, id, expected: { status: "posted" } });
   const b = data?.booking ?? data;
-  emit(ctx, `✓ ${b.type === "bank" ? "Bankkopf-Status gespeichert" : "Buchung festgeschrieben"} ${b.id ?? id}\n  Steuerkategorie: ${bookingTaxLabel(b)}\n${bookingStatusLines(b)}`, data);
+  emit(ctx, `✓ Buchung festgeschrieben und zurückgelesen ${b.id}\n${bookingTaxLines(b)}\n${bookingStatusLines(b)}`, data);
 }
 
 export async function cmdBookingReverse(args, ctx) {
@@ -427,9 +426,12 @@ export async function cmdBookingReverse(args, ctx) {
   const id = need(args, "id", "vibe-accounting booking reverse needs --id <id>");
   const body = {};
   if (args.reason) body.reason = args.reason;
-  const data = await request(url, { method: "POST", path: `/v1/bookings/${encodeURIComponent(id)}/reverse`, body, token: key });
+  const data = await writeBooking(url, { key, method: "POST", path: `/v1/bookings/${encodeURIComponent(id)}/reverse`, body });
   const b = data?.booking ?? data;
-  emit(ctx, `✓ Buchung storniert ${id} → Gegenbuchung ${b.id ?? ""}\n  Steuerkategorie: ${bookingTaxLabel(b)}\n${bookingStatusLines(b)}`, data);
+  const originalData = await request(url, { path: `/v1/bookings/${encodeURIComponent(id)}`, token: key });
+  const original = originalData?.booking ?? originalData;
+  if (!sameBookingId(original?.id, id) || original.lifecycle !== "reversed" || !sameBookingId(original.reversed_by, b.id) || !sameBookingId(b.reversal_of, id)) throw new UsageError(`Stornorücklesung nicht bestätigt. booking show ${id} --json lesen; nicht erneut stornieren.`);
+  emit(ctx, `✓ Buchung storniert ${id} → Gegenbuchung ${b.id}, beide zurückgelesen\n${bookingTaxLines(b)}\n${bookingStatusLines(b)}`, data);
 }
 
 export async function cmdBookingLinkDoc(args, ctx, unlink = false) {
@@ -462,9 +464,9 @@ export async function cmdBookingSuggest(args, ctx) {
     [
       `Kontierungsvorschlag für Bankbuchung ${short(bankId)}`,
       `  SKR:      ${s.coa_id ?? s.coa ?? "—"}`,
-      `  Steuer:   ${s.tax_rate ?? "—"} %`,
+      bookingTaxLines(s),
       `  Belegnr.: ${s.document_number ?? "—"}`,
-      ...(Array.isArray(s.splits) ? [`  Splits:   ${s.splits.length} Vorlage(n)`] : [])
+      ...(Array.isArray(s.splits) ? [`  Splits:   ${s.splits.length} Vorlage(n)`, ...s.splits.map((split) => bookingTaxLines(split, "    "))] : [])
     ].join("\n")
   );
 }
@@ -1128,7 +1130,7 @@ export async function cmdInvoiceShow(args, ctx) {
   if (Array.isArray(inv.items) && inv.items.length) {
     lines.push(`  Positionen (${inv.items.length}):`);
     for (const it of inv.items)
-      lines.push(`    ${it.position ?? ""}. ${it.description ?? ""} × ${it.quantity ?? "?"} ${it.unit ?? ""} à ${eurCell(it, "net_price_eur", "net_price")} | ${it.service_period_start ?? "?"} bis ${it.service_period_end ?? "?"}${it.tax_exemption_reason ? ` | ${it.tax_exemption_reason}` : ""}`);
+      lines.push(`    ${it.position ?? ""}. ${it.description ?? ""} × ${it.quantity ?? "?"} ${it.unit ?? ""} à ${eurCell(it, "net_price_eur", "net_price")} | ${it.service_period_start ?? "?"} bis ${it.service_period_end ?? "?"}${it.tax_exemption_reason ? ` | ${it.tax_exemption_reason}` : ""}`, bookingTaxLines(it, "      ", true));
   }
   if (Array.isArray(inv.payments) && inv.payments.length) {
     lines.push(`  Zahlungen (${inv.payments.length}):`);

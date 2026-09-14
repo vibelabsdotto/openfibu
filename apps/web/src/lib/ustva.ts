@@ -1,4 +1,6 @@
-// Read-only UStVA contract: apps/api/src/common/tax.ts and ustva/report-contract.md.
+import { taxModelIssueLabels, validTaxFields, type TaxFields } from "@/lib/tax-model"
+
+// Read-only UStVA contract: server-calculated amounts and exact source metadata.
 // Every amount is an integer in SCALE=4 minor units, including tax bases.
 export const ustvaMoneyFields = [
   "kz81_basis_19", "kz81_tax_19", "kz86_basis_7", "kz86_tax_7",
@@ -11,12 +13,10 @@ export const ustvaMoneyFields = [
 ] as const
 export type UstvaMoneyField = typeof ustvaMoneyFields[number]
 export type TaxMethod = "soll" | "ist"
-export type UstvaSource = {
+export type UstvaSource = TaxFields & {
   id: string
   booking_date?: string
   tax_date?: string | null
-  posting_kind: string
-  tax_category: string
   amount: number
   tax_amount: number
   currency?: string
@@ -101,9 +101,9 @@ export const taxGroups: TaxGroup[] = [
     id: "reverse-charge", label: "Leistungsempfänger als Steuerschuldner (§ 13b UStG)",
     lines: [
       { label: "Sonstige Leistungen eines im übrigen Gemeinschaftsgebiet ansässigen Unternehmens", basis: "kz46_eu_service_basis", basisCode: "46", tax: "kz47_eu_service_tax", taxCode: "47" },
-      { label: "Sonstige Leistungen eines im Drittland ansässigen Unternehmens", basis: "kz84_rc_basis", basisCode: "84", tax: "kz85_rc_tax", taxCode: "85" },
+      { label: "Leistungen ausländischer Unternehmer nach § 13b Abs. 2 Nr. 1", basis: "kz84_rc_basis", basisCode: "84", tax: "kz85_rc_tax", taxCode: "85" },
     ],
-    unsupported: "Unterstützt werden die ausdrücklich erfassten EU- und Drittlandsleistungen mit 19 %. Weitere §-13b-Fälle und teilweise Vorsteuerberechtigung werden noch nicht berechnet.",
+    unsupported: "Der konkrete §-13b-Tatbestand und die Vorsteuerbehandlung bleiben getrennt. Unterstützung, bestätigte Teilabzüge und fehlende Voraussetzungen ergeben sich aus Serverkatalog und Buchungsprüfung.",
   },
   {
     id: "additional", label: "Ergänzende Angaben zu Umsätzen", lines: [],
@@ -146,7 +146,7 @@ export function parseUstvaReport(value: unknown, period: string, method: TaxMeth
     || !Array.isArray(value.warn) || value.warn.some((warning) => typeof warning !== "string")
     || !Array.isArray(value.blocking_issues) || value.blocking_issues.some((issue) => !record(issue) || typeof issue.id !== "string" || typeof issue.reason !== "string")
     || !Array.isArray(value.source_rows) || value.source_rows.some((row) => !record(row)
-      || typeof row.id !== "string" || !row.id || typeof row.posting_kind !== "string" || typeof row.tax_category !== "string"
+      || typeof row.id !== "string" || !row.id || !validTaxFields(row)
       || !Number.isSafeInteger(row.amount) || !Number.isSafeInteger(row.tax_amount)
       || (row.currency !== undefined && (typeof row.currency !== "string" || !/^[A-Z]{3}$/.test(row.currency)))
       || (row.booking_date !== undefined && typeof row.booking_date !== "string")
@@ -171,6 +171,7 @@ export function parseUstvaReport(value: unknown, period: string, method: TaxMeth
 }
 
 const issueLabels: Record<string, string> = {
+  ...taxModelIssueLabels,
   "exempt-review": "Die steuerliche Einordnung ist noch ungeklärt.",
   invalid_capital_classification: "Die Kapital-Klassifikation ist nicht ausreichend belegt.",
   invalid_non_taxable_capital: "Die Angaben zur nicht umsatzsteuerbaren Kapitalentstehung sind widersprüchlich.",

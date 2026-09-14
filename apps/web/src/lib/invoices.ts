@@ -1,3 +1,5 @@
+import type { TaxFields } from "@/lib/tax-model"
+
 export type InvoiceStatus =
   "draft" | "final" | "sent" | "paid" | "partial" | "overdue" | "cancelled"
 export type PaymentTerms =
@@ -58,7 +60,9 @@ export function documentSettingsForm(settings?: DocumentSettings | null): Docume
     if (form[key] === null) form[key] = ""
   return form
 }
-export type InvoiceItem = {
+// Invoice editor inputs retain their document conventions. Tax-model metadata,
+// if supplied by the server, is read-only and never copied into draft writes.
+export type InvoiceItem = Partial<TaxFields> & {
   id: string
   article_id: string | null
   name?: string | null

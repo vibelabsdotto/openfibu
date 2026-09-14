@@ -2,13 +2,15 @@ import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { sql, type SQL } from 'drizzle-orm';
 import type { DbExecutor } from '../common/audit';
 import { toEur } from '../money';
+import type { TaxFields } from '../common/tax-cases';
+import { readTaxFields } from '../ustva/tax-source';
 import {
   capitalDisplayProjection,
   validateCapitalDisplay,
   type CapitalDisplaySource,
 } from './capital-classification';
 
-export type JournalLifecycle = 'draft' | 'posted' | 'reversed' | 'legacy';
+export type JournalLifecycle = 'draft' | 'posted' | 'reversed';
 export type JournalOrigin =
   | 'manual'
   | 'invoice'
@@ -49,7 +51,7 @@ export interface JournalSource {
   id: string;
   label: string;
 }
-export interface JournalRow {
+export interface JournalRow extends TaxFields {
   id: string;
   booking_date: string;
   tax_date: string | null;
@@ -62,7 +64,7 @@ export interface JournalRow {
   /** Retained tax metadata; never used to create another ledger leg. */
   tax_amount: number;
   tax_amount_eur: string;
-  tax_rate: number;
+  tax_rate: number | null;
   lifecycle: JournalLifecycle;
   posting_kind: string;
   origin: JournalOrigin;
@@ -71,8 +73,10 @@ export interface JournalRow {
   posted_at: string | null;
   reversal_of: string | null;
   reversed_by: string | null;
-  tax_category: string;
-  effective_tax_category: string;
+  tax_category: string | null;
+  effective_tax_category: string | null;
+  tax_source_booking_id: string | null;
+  tax_component_ids: string[];
   capital_classification_id: string | null;
   debit_account: JournalAccountRef | null;
   credit_account: JournalAccountRef | null;
@@ -105,6 +109,9 @@ export interface JournalDetail extends JournalRow {
 
 type Timestamp = Date | string;
 interface StoredRow {
+  [key: string]: unknown;
+  tax_source_booking_id: string | null;
+  tax_component_ids: string[];
   id: string;
   booking_date: Timestamp;
   tax_date: Timestamp | null;
@@ -217,7 +224,6 @@ function queryValues(query: JournalQuery) {
       'draft',
       'posted',
       'reversed',
-      'legacy',
     ] as const),
     from,
     to,
@@ -316,7 +322,7 @@ function sourceCtes(tenant: string, ids: string[]): SQL {
   return sql`source_edges(from_kind,from_id,kind,id) as not materialized (
     select 'booking',b.id,v.kind,v.id from bookings b
     cross join lateral (values
-      ('booking',b.parent_booking_id),('booking',b.reversal_of),
+      ('booking',b.parent_booking_id),('booking',b.reversal_of),('booking',b.tax_source_booking_id),
       ('invoice',b.invoice_id),('invoice_payment',b.invoice_payment_id),
       ('invoice_correction',b.invoice_correction_id),('invoice_refund',b.invoice_refund_id),
       ('monthly_service_event',b.monthly_service_event_id)
@@ -458,7 +464,10 @@ async function storedRows(
       bookings.currency,bookings.amount::numeric*coalesce(d.direction,1) as amount,
       bookings.tax_amount,bookings.tax_rate,bookings.status,bookings.posting_kind,${originProjection} as origin,
       bookings.created_at,bookings.updated_at,bookings.posted_at,bookings.reversal_of,bookings.reversed_by,
-      bookings.tax_category,${capitalDisplayProjection},
+      bookings.tax_category,bookings.tax_subcase,bookings.tax_rate_status,bookings.input_tax_deduction,
+      bookings.input_tax_deduction_percent,bookings.input_tax_deduction_basis,bookings.input_tax_deduction_reason,
+      bookings.tax_context,bookings.tax_model_version,bookings.tax_rule_version,bookings.tax_source_booking_id,
+      ARRAY(select c.id from bookings c where c.tenant_id=bookings.tenant_id and c.tax_source_booking_id=bookings.id order by c.id) as tax_component_ids,${capitalDisplayProjection},
       case when debit.id is null then null else jsonb_build_object('id',debit.id,'number',debit.number,'name',debit.name) end as debit_account,
       case when credit.id is null then null else jsonb_build_object('id',credit.id,'number',credit.number,'name',credit.name) end as credit_account,
       case when c.id is null then null else jsonb_build_object('id',c.id,'name',c.display_name) end as contact
@@ -478,8 +487,7 @@ function publicRow(
 ): JournalRow {
   const amount = minor(row.amount);
   const tax = minor(row.tax_amount);
-  const rate = Number(row.tax_rate);
-  if (!Number.isFinite(rate)) throw new RangeError('invalid_tax_rate');
+  const fields = readTaxFields(row);
   return {
     id: row.id,
     booking_date: day(row.booking_date),
@@ -491,7 +499,9 @@ function publicRow(
     amount_eur: toEur(amount),
     tax_amount: tax,
     tax_amount_eur: toEur(tax),
-    tax_rate: rate,
+    ...fields,
+    tax_source_booking_id: row.tax_source_booking_id,
+    tax_component_ids: row.tax_component_ids,
     lifecycle: row.status,
     posting_kind: row.posting_kind,
     origin: row.origin,
@@ -663,14 +673,13 @@ export async function journalDetail(
     );
   if (row.amount === 0)
     add('booking_amount_required', 'Der Buchungsbetrag ist null.');
-  if (row.lifecycle === 'legacy')
-    add(
-      'legacy_posting_unverified',
-      'Altbestand ist kein nachgewiesener Festschreibungszeitpunkt.',
-    );
   if (row.lifecycle === 'draft' && flags.period_locked)
     add('period_locked', 'Die Buchungs- oder Steuerperiode ist gesperrt.');
-  if (row.effective_tax_category === 'exempt-review')
+  if (
+    row.tax_rate_status === 'unknown' ||
+    row.input_tax_deduction === 'unknown' ||
+    (row.tax_category === null && row.posting_kind === 'manual')
+  )
     add(
       'tax_review_required',
       'Die steuerliche Einordnung ist noch zu prüfen.',

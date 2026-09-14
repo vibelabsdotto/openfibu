@@ -5,6 +5,8 @@ import {
   IsArray,
   IsBoolean,
   IsInt,
+  IsNumber,
+  IsObject,
   Min,
   Max,
   MaxLength,
@@ -60,7 +62,54 @@ export const BOOKING_WRITE_STATUS = ['draft', 'posted'] as const;
  * `@IsDefined()` statt Typ-Checks, damit beide Formen plus
  * deutsche Dezimalstrings durchkommen (Service parst via money.ts).
  */
-export class CreateBookingDto {
+export class BookingTaxDto {
+  @IsOptional()
+  @IsString()
+  tax_category?: string | null;
+  @IsOptional()
+  @IsString()
+  tax_subcase?: string | null;
+  @IsOptional()
+  @IsIn(['known', 'not-applicable', 'unknown'])
+  tax_rate_status?: 'known' | 'not-applicable' | 'unknown';
+  @IsOptional()
+  tax_rate?: string | number | null;
+  @IsOptional()
+  @IsIn([
+    'deductible',
+    'not-deductible',
+    'to-apportion',
+    'not-applicable',
+    'unknown',
+  ])
+  input_tax_deduction?:
+    | 'deductible'
+    | 'not-deductible'
+    | 'to-apportion'
+    | 'not-applicable'
+    | 'unknown';
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 4 })
+  @Min(0)
+  @Max(100)
+  input_tax_deduction_percent?: number | null;
+  @IsOptional()
+  @IsString()
+  @MaxLength(4000)
+  input_tax_deduction_basis?: string | null;
+  @IsOptional()
+  @IsString()
+  @MaxLength(4000)
+  input_tax_deduction_reason?: string | null;
+  @IsOptional()
+  @IsObject()
+  tax_context?: Record<string, unknown>;
+  @IsOptional()
+  @IsIn(['manual', 'payment'])
+  posting_kind?: 'manual' | 'payment';
+}
+
+export class CreateBookingDto extends BookingTaxDto {
   @IsOptional()
   @IsUUID()
   document_id?: string;
@@ -88,17 +137,10 @@ export class CreateBookingDto {
   counter_coa_id?: string | null;
 
   @IsOptional()
-  tax_rate?: string | number;
-
-  @IsOptional()
   tax_amount_eur?: string | number;
 
   @IsOptional()
   tax_amount?: number;
-
-  @IsOptional()
-  @IsString()
-  tax_category?: string;
 
   @IsDefined()
   amount_eur!: string | number;
@@ -107,7 +149,7 @@ export class CreateBookingDto {
   amount?: number;
 
   /**
-   * Phase 1a: Default `posted` (sofort festgeschrieben + validiert).
+   * Phase 1a: Default `draft`; Festschreibung ist eine ausdrückliche Aktion.
    * `draft` für unkontierte Vorstufen (z. B. Bankimport), die später per
    * Update kategorisiert und per POST /:id/post festgeschrieben werden.
    */
@@ -141,7 +183,7 @@ export class CreateBookingDto {
 }
 
 /** Split-Kind: erbt Datum vom Bank-Kopf, wenn keins mitkommt. */
-export class CreateBookingEntryDto {
+export class CreateBookingEntryDto extends BookingTaxDto {
   @IsOptional()
   @IsUUID()
   document_id?: string;
@@ -163,17 +205,10 @@ export class CreateBookingEntryDto {
   counter_coa_id?: string | null;
 
   @IsOptional()
-  tax_rate?: string | number;
-
-  @IsOptional()
   tax_amount_eur?: string | number;
 
   @IsOptional()
   tax_amount?: number;
-
-  @IsOptional()
-  @IsString()
-  tax_category?: string;
 
   @IsDefined()
   amount_eur!: string | number;
@@ -182,7 +217,7 @@ export class CreateBookingEntryDto {
   amount?: number;
 
   /**
-   * Phase 1a: Default `posted` (sofort festgeschrieben + validiert).
+   * Phase 1a: Default `draft`; Festschreibung ist eine ausdrückliche Aktion.
    * `draft` für unkontierte Vorstufen (z. B. Bankimport), die später per
    * Update kategorisiert und per POST /:id/post festgeschrieben werden.
    */
@@ -215,7 +250,7 @@ export class CreateBookingEntryDto {
   notes?: string;
 }
 
-export class UpdateBookingDto {
+export class UpdateBookingDto extends BookingTaxDto {
   @IsOptional()
   @IsIn([...BOOKING_TYPES])
   type?: string;
@@ -237,17 +272,10 @@ export class UpdateBookingDto {
   counter_coa_id?: string | null;
 
   @IsOptional()
-  tax_rate?: string | number;
-
-  @IsOptional()
   tax_amount_eur?: string | number;
 
   @IsOptional()
   tax_amount?: number;
-
-  @IsOptional()
-  @IsString()
-  tax_category?: string;
 
   @IsOptional()
   amount_eur?: string | number;

@@ -1,4 +1,5 @@
 import { authClient } from "@/lib/auth-client"
+import { sameTaxFields, taxModelIssueLabels, validTaxFields, type TaxFields } from "@/lib/tax-model"
 
 export type BookkeepingOwner = { userId: string; tenantId: string; sessionId: string }
 export type BookkeepingAccount = { id: string; number: string; name: string }
@@ -11,6 +12,7 @@ export class BookkeepingApiError extends Error {
   constructor(public status: number, public code: string) { super(code) }
 }
 const messages: Record<string, string> = {
+  ...taxModelIssueLabels,
   posting_changed: "Der geprüfte Buchungsstand hat sich geändert. Auswahl erneut prüfen und bestätigen.",
   posting_blocked: "Die Auswahl enthält gesperrte Buchungen. Es wird keine Teilmenge festgeschrieben. Bitte die Prüfhinweise beachten.",
   idempotency_conflict: "Dieser Auftragsschlüssel gehört zu einem anderen Inhalt. Gespeicherten Auftrag prüfen; keinen neuen Auftrag senden.",
@@ -27,7 +29,6 @@ const messages: Record<string, string> = {
   booking_accounts_required: "Für diese Buchung fehlen Soll- oder Habenkonten. Im Ursprungsablauf vervollständigen.",
   booking_accounts_distinct: "Soll- und Habenkonto müssen verschieden sein. Den Buchungsursprung prüfen.",
   booking_amount_required: "Der Buchungsbetrag ist null. Den Ursprung fachlich prüfen.",
-  legacy_posting_unverified: "Altbestand ist kein Nachweis eines tatsächlichen Festschreibungszeitpunkts.",
   capital_classification_evidence_invalid: "Der Nachweis der Kapital-Klassifikation ist ungültig. Entscheidung und Originalbeleg prüfen.",
   foreign_currency_not_converted: "Für diese Währung erfolgt keine automatische EUR-Umrechnung.",
   not_draft: "Nur ein Entwurf darf festgeschrieben werden. Den aktuellen Buchungsstand prüfen.",
@@ -37,7 +38,7 @@ const messages: Record<string, string> = {
   accounts_required: "Soll- und Habenkonto müssen vollständig angegeben sein.",
   bad_tax_category: "Die Steuerkategorie ist ungültig. Im Ursprungsablauf prüfen.",
   invalid_tax_amount: "Steuerbetrag oder Steuersatz ist ungültig.",
-  invalid_non_taxable_capital: "Kapitalentstehung erfordert EUR, Steuerbetrag und Steuersatz null sowie SKR04 1298 an 2900.",
+  invalid_non_taxable_capital: "Kapitalentstehung und Einzahlung benötigen den bestätigten Unterfall, nicht anwendbaren Steuersatz und Vorsteuerabzug sowie das passende SKR04-Kontenpaar.",
   unexpected_tax_on_payment: "Eine reine Zahlung darf keine Steuer enthalten.",
   tax_category_rate_mismatch: "Steuerkategorie und Steuersatz widersprechen sich.",
   tax_amount_inconsistent: "Steuerbetrag, Betrag oder Buchungsrichtung widersprechen sich. Im Ursprungsablauf prüfen.",
@@ -79,12 +80,12 @@ export async function bookkeepingRequest<T>(owner: BookkeepingOwner, path: strin
   return result
 }
 
-export type JournalRow = {
+export type JournalRow = TaxFields & {
   id: string; booking_date: string; tax_date: string | null; document_number: string; notes: string; currency: string;
-  amount: number; amount_eur: string; tax_amount: number; tax_amount_eur: string; tax_rate: number | string;
-  lifecycle: "draft" | "posted" | "reversed" | "legacy"; posting_kind: string; origin: string;
+  amount: number; amount_eur: string; tax_amount: number; tax_amount_eur: string;
+  lifecycle: "draft" | "posted" | "reversed"; origin: string;
   created_at: string; updated_at: string; posted_at: string | null; reversal_of: string | null; reversed_by: string | null;
-  tax_category: string; effective_tax_category: string; capital_classification_id: string | null;
+  effective_tax_category?: string | null; capital_classification_id?: string | null;
   debit_account: BookkeepingAccount | null; credit_account: BookkeepingAccount | null; contact: { id: string; name: string } | null;
   sources: BookkeepingSource[]; documents: BookkeepingDocumentRef[];
 }
@@ -93,12 +94,12 @@ export type JournalList = { items: JournalRow[]; total: number; page: number; pa
 export type PostingPreview = { ids: string[]; fingerprint: string; can_post: boolean; items: JournalRow[]; blocking_issues: { id: string; code: string; message: string }[]; warning_issues: { id: string; code: string; message: string }[] }
 export type PostingIntent = { ids: string[]; expected_fingerprint: string; idempotency_key: string; items: JournalRow[] }
 export type PostingResult = { ids: string[]; posted: true; replayed: boolean }
-export const lifecycleLabels = { draft: "Entwurf", posted: "Festgeschrieben", reversed: "Storniert", legacy: "Altbestand" }
+export const lifecycleLabels = { draft: "Entwurf", posted: "Festgeschrieben", reversed: "Storniert" }
 export const originLabels: Record<string, string> = { manual: "Manuell", invoice: "Rechnung", payment: "Zahlung", asset: "Anlage", import: "Import", correction: "Korrektur", other: "Sonstige" }
 export const accountText = (account: BookkeepingAccount | null) => account ? `${account.number} · ${account.name}` : "Nicht angegeben"
 export const sameIds = (a: string[], b: string[]) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && new Set(a).size === a.length && [...a].sort().every((id, index) => id === [...b].sort()[index])
 export function validJournal(row: JournalRow | null): row is JournalRow {
-  return !!row && bookkeepingId(row.id) && Number.isSafeInteger(row.amount) && Number.isSafeInteger(row.tax_amount) && Object.hasOwn(lifecycleLabels, row.lifecycle) && Array.isArray(row.sources) && Array.isArray(row.documents)
+  return !!row && validTaxFields(row) && bookkeepingId(row.id) && Number.isSafeInteger(row.amount) && Number.isSafeInteger(row.tax_amount) && Object.hasOwn(lifecycleLabels, row.lifecycle) && Array.isArray(row.sources) && Array.isArray(row.documents)
 }
 export async function readJournal(owner: BookkeepingOwner, id: string, signal: AbortSignal) {
   if (!bookkeepingId(id)) throw new BookkeepingUiError("Ungültige Buchungsreferenz.")
@@ -111,7 +112,7 @@ export function pendingPosting(owner: BookkeepingOwner): PostingIntent | null {
   const raw = sessionStorage.getItem(postingStorageKey(owner))
   if (!raw) return null
   const result = JSON.parse(raw) as PostingIntent
-  if (!Array.isArray(result.ids) || result.ids.length < 1 || result.ids.length > 100 || !result.ids.every(bookkeepingId) || !bookkeepingId(result.idempotency_key) || !/^[a-f0-9]{64}$/i.test(result.expected_fingerprint) || !Array.isArray(result.items) || !sameIds(result.ids, result.items.map((item) => item.id))) throw new BookkeepingUiError("Der offene Festschreibungsauftrag ist nicht lesbar. Nicht erneut schreiben; den Auftrag fachlich klären.")
+  if (!Array.isArray(result.ids) || result.ids.length < 1 || result.ids.length > 100 || !result.ids.every(bookkeepingId) || !bookkeepingId(result.idempotency_key) || !/^[a-f0-9]{64}$/i.test(result.expected_fingerprint) || !Array.isArray(result.items) || !result.items.every(validJournal) || !sameIds(result.ids, result.items.map((item) => item.id))) throw new BookkeepingUiError("Der offene Festschreibungsauftrag ist nicht lesbar. Nicht erneut schreiben; den Auftrag fachlich klären.")
   return result
 }
 export function storePosting(owner: BookkeepingOwner, intent: PostingIntent | null) {
@@ -124,7 +125,7 @@ export async function confirmPosting(owner: BookkeepingOwner, intent: PostingInt
   const rows = await Promise.all(intent.ids.map((id) => readJournal(owner, id, signal)))
   for (const row of rows) {
     const before = intent.items.find((item) => item.id === row.id)
-    if (!before || row.lifecycle !== "posted" || !row.posted_at || row.amount !== before.amount || row.tax_amount !== before.tax_amount || row.currency !== before.currency || row.booking_date !== before.booking_date || row.tax_date !== before.tax_date || row.document_number !== before.document_number || row.notes !== before.notes || row.debit_account?.id !== before.debit_account?.id || row.credit_account?.id !== before.credit_account?.id || row.tax_category !== before.tax_category || row.effective_tax_category !== before.effective_tax_category || row.capital_classification_id !== before.capital_classification_id || row.tax_rate !== before.tax_rate || row.posting_kind !== before.posting_kind || row.contact?.id !== before.contact?.id || !sameIds(row.sources.map((item) => `${item.kind}:${item.id}`), before.sources.map((item) => `${item.kind}:${item.id}`)) || row.reversal_of !== before.reversal_of || !sameIds(row.documents.map((item) => item.id), before.documents.map((item) => item.id)))
+    if (!before || row.lifecycle !== "posted" || !row.posted_at || row.amount !== before.amount || row.tax_amount !== before.tax_amount || row.currency !== before.currency || row.booking_date !== before.booking_date || row.tax_date !== before.tax_date || row.document_number !== before.document_number || row.notes !== before.notes || row.debit_account?.id !== before.debit_account?.id || row.credit_account?.id !== before.credit_account?.id || !sameTaxFields(row, before) || row.effective_tax_category !== before.effective_tax_category || row.capital_classification_id !== before.capital_classification_id || row.contact?.id !== before.contact?.id || !sameIds(row.sources.map((item) => `${item.kind}:${item.id}`), before.sources.map((item) => `${item.kind}:${item.id}`)) || row.reversal_of !== before.reversal_of || !sameIds(row.documents.map((item) => item.id), before.documents.map((item) => item.id)))
       throw new BookkeepingUiError("Das Journal bestätigt den Auftrag nicht vollständig. Nicht erneut festschreiben; die konkreten Buchungen prüfen.")
   }
   await currentBookkeepingOwner(owner.userId, owner, signal)

@@ -11,13 +11,13 @@ import { Separator } from "@/components/ui/separator"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { formatDate, formatMoney } from "@/lib/invoices"
 import { taxIssueLabel, type UstvaReport, type UstvaSource } from "@/lib/ustva"
+import { TaxCatalogState, TaxDetails } from "./tax-details"
+import { useTaxCaseCatalog } from "./use-tax-case-catalog"
 
 function SourceClassification({ source, blocked }: { source: UstvaSource; blocked: boolean }) {
   const classification = source.capital_classification
   return (
     <div className="mt-1 flex flex-col gap-1 text-xs text-muted-foreground">
-      <span>Ursprüngliche Steuerkategorie: {source.tax_category}</span>
-      <span>Buchungsart: {source.posting_kind}</span>
       {classification ? <>
         <span className={blocked || !classification.valid ? "text-destructive" : undefined}>
           {classification.valid && !blocked
@@ -26,17 +26,17 @@ function SourceClassification({ source, blocked }: { source: UstvaSource; blocke
         </span>
         <span className="break-all">Entscheidung {classification.decision.id} vom {formatDate(classification.decision.created_at.slice(0, 10))}</span>
         <span className="whitespace-pre-wrap break-words">Begründung: {classification.decision.reason}</span>
-      </> : source.tax_category === "non-taxable-capital" && !blocked
-        ? <span>Nicht umsatzsteuerbare Kapitalentstehung. Nicht in den Kennziffern enthalten.</span>
-        : null}
+      </> : null}
     </div>
   )
 }
 
-export function UstvaReview({ report, label, opener, onClosed }: {
-  report: UstvaReport; label: string; opener: HTMLElement; onClosed: () => void
+export function UstvaReview({ report, label, opener, onClosed, userId }: {
+  report: UstvaReport; label: string; opener: HTMLElement; onClosed: () => void; userId: string
 }) {
   const [open, setOpen] = useState(true)
+  const [catalogRevision, setCatalogRevision] = useState(0)
+  const catalog = useTaxCaseCatalog(userId, undefined, catalogRevision)
   const monthly = report.monthly_services
   const warnings = report.warn.filter((warning) => !report.blocking_issues.some((issue) => issue.reason === warning))
   return (
@@ -82,6 +82,7 @@ export function UstvaReview({ report, label, opener, onClosed }: {
             <h3 className="font-medium">Hinweise zur Berechnung</h3>
             <ul className="flex list-disc flex-col gap-2 pl-5 text-sm text-muted-foreground">{warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul>
           </section>}
+          <TaxCatalogState resource={catalog} onRetry={() => setCatalogRevision((value) => value + 1)} />
           <section className="flex min-w-0 flex-col gap-3" aria-label="Ursprungsbuchungen">
             <h3 className="font-medium">Ursprungsbuchungen <span className="text-muted-foreground">{report.source_rows.length}</span></h3>
             <p className="text-sm text-muted-foreground">Alle Journalquellen des Berechnungsstands, auch ausgeschlossene und ungeklärte Zeilen. Buchungsbeträge sind nicht automatisch Bemessungsgrundlagen. Im steuerlichen Prüfumfang sind {report.booking_count} Buchungen{monthly ? " sowie die separat berechneten Monatsleistungen" : ""}.</p>
@@ -90,7 +91,7 @@ export function UstvaReview({ report, label, opener, onClosed }: {
                 <TableHeader><TableRow><TableHead>Steuerdatum</TableHead><TableHead>Vorgang</TableHead><TableHead className="text-right">Buchungsbetrag</TableHead><TableHead className="text-right">Steuer</TableHead></TableRow></TableHeader>
                 <TableBody>{report.source_rows.map((source) => <TableRow key={source.id}>
                   <TableCell>{formatDate(source.tax_date || source.booking_date)}</TableCell>
-                  <TableCell className="whitespace-normal"><span className="block text-xs" title={source.id}>{source.id}</span><SourceClassification source={source} blocked={report.blocking_issues.some((issue) => issue.id === source.id)} /></TableCell>
+                  <TableCell className="whitespace-normal"><span className="block text-xs" title={source.id}>{source.id}</span><TaxDetails value={source} catalog={catalog.data} /><SourceClassification source={source} blocked={report.blocking_issues.some((issue) => issue.id === source.id)} /></TableCell>
                   <TableCell className="text-right tabular-nums">{formatMoney(source.amount, source.currency ?? "EUR")}</TableCell>
                   <TableCell className="text-right tabular-nums">{formatMoney(source.tax_amount, source.currency ?? "EUR")}</TableCell>
                 </TableRow>)}</TableBody>

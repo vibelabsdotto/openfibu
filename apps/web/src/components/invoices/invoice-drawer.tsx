@@ -25,6 +25,9 @@ import {
 } from "@/components/ui/drawer";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
+import { hasTaxMetadata, taxRateText } from "@/lib/tax-model";
+import { TaxCatalogState, TaxDetails } from "@/components/taxes/tax-details";
+import { useTaxCaseCatalog } from "@/components/taxes/use-tax-case-catalog";
 import {
   PillTabs,
   PillTabsList,
@@ -78,6 +81,7 @@ export function InvoiceDrawer({
     invoice?: Invoice;
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const catalog = useTaxCaseCatalog(userId, loaded?.owner, revision);
   useEffect(() => {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 15000);
@@ -284,6 +288,7 @@ export function InvoiceDrawer({
                   aria-label="Rechnungspositionen"
                   className="flex flex-col gap-5"
                 >
+                  {invoice.items.some(hasTaxMetadata) && <TaxCatalogState resource={catalog} />}
                   {invoice.items.map((item, index) => (
                     <div key={item.id} className="flex flex-col gap-1 text-sm">
                       <h3 className="whitespace-pre-wrap break-words font-medium">
@@ -297,13 +302,14 @@ export function InvoiceDrawer({
                       <p className="text-muted-foreground">
                         {item.quantity} {item.unit} ·{" "}
                         {formatMoney(item.net_price, currency)} netto je Einheit
-                        · {Number(item.tax_rate)} % USt.
+                        · USt.: {taxRateText(item.tax_rate, item.tax_rate_status)}
                       </p>
                       <p className="text-muted-foreground">
                         Leistungszeitraum:{" "}
                         {formatDate(item.service_period_start)} bis{" "}
                         {formatDate(item.service_period_end)}
                       </p>
+                      {hasTaxMetadata(item) && <TaxDetails value={item} catalog={catalog.data} />}
                     </div>
                   ))}
                 </section>

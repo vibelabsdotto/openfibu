@@ -15,6 +15,7 @@
  * Migration-Tracker werden strikt ausgeschlossen; /v1/export/db bleibt 410.
  */
 import { createHash } from 'node:crypto';
+import { assertTaxModelRows } from './tax-model-export';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { readDocumentOriginal } from '../documents/document-storage';
 import { join } from 'node:path';
@@ -170,7 +171,11 @@ export function buildInsertStatement(
   rows: Array<Record<string, unknown>>,
 ): string {
   if (rows.length === 0) return '';
+  if (table === 'bookings') assertTaxModelRows(rows);
   const cols = Object.keys(rows[0]);
+  const expected = JSON.stringify([...cols].sort());
+  if (rows.some((row) => JSON.stringify(Object.keys(row).sort()) !== expected))
+    throw new Error(`incomplete_restore_row_columns:${table}`);
   const identifier = (name: string) => `"${name.replace(/"/g, '""')}"`;
   const colList = cols.map(identifier).join(', ');
   const values = rows.map(

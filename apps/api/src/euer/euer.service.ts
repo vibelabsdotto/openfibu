@@ -11,7 +11,17 @@ import {
 } from '../invoices/monthly-services/reporting';
 import { classifyAccount, isLiquidAccount } from '../common/account-class';
 import { attachInvoiceAdjustmentSources } from '../ustva/invoice-adjustment-source';
-import type { UstvaInput } from '../common/tax';
+import {
+  deductibleTaxAmount,
+  isPairedReverseCharge,
+  taxCaseIssues,
+  TAX_RULE_VERSION,
+} from '../common/tax-cases';
+import {
+  assetSourceColumns,
+  readTaxSource,
+  taxSourceColumns,
+} from '../ustva/tax-source';
 
 export const NEUTRAL_ACCOUNT_NUMBERS = ['10000', '4340', '4345', '4405'];
 export interface EuerLine {
@@ -28,7 +38,7 @@ export interface EuerTotals {
   ergebnis: number;
   ergebnis_eur: string;
 }
-interface EntryRow {
+interface EntryRow extends Record<string, unknown> {
   id: string;
   amount: string | number;
   tax_amount: string | number;
@@ -38,8 +48,8 @@ interface EntryRow {
   currency: string;
   import_direction: number | null;
   invoice_revenue_coa_id: string | null;
-  tax_category: string;
-  tax_rate: string | number;
+  tax_category: string | null;
+  tax_rate: string | number | null;
   asset_disposal_valid?: boolean;
   asset_document?: {
     path: string;
@@ -61,9 +71,11 @@ const TAX_CASH_ACCOUNTS = new Set([
   '1400',
   '1401',
   '1406',
+  '1407',
   '3801',
   '3806',
   '3830',
+  '3837',
   '3840',
 ]);
 
@@ -81,6 +93,7 @@ export class EuerService {
     annual_accounts: false;
     report_scope: 'cash-with-evidenced-disposal-deductions';
     status: 'preview';
+    calculator_version: string;
     skipped_foreign: number;
     blocking_issues: Array<{ id: string; reason: string }>;
     einnahmen: EuerLine[];
@@ -98,11 +111,15 @@ export class EuerService {
         SELECT b.id, d.direction FROM bookings b JOIN import_directions d ON b.reversal_of = d.id
         WHERE b.tenant_id = ${tenant} AND b.posting_kind = 'import'
       )
-      SELECT b.id, b.amount, b.coa_id, b.counter_coa_id, b.tax_amount, b.posting_kind,
-        b.currency, b.tax_rate, b.tax_category, d.direction AS import_direction,
+      SELECT b.*, ${taxSourceColumns}, ${assetSourceColumns},
+        debit.number AS coa_number, debit.framework AS coa_framework,
+        credit.number AS counter_coa_number, credit.framework AS counter_coa_framework,
+        d.direction AS import_direction,
         jsonb_build_object('path',adoc.path,'bytes',adoc.bytes,'content_sha256',adoc.content_sha256) AS asset_document,
         (ad.id IS NOT NULL AND b.booking_date=ad.disposed_at AND b.status='posted'
-          AND b.reversal_of IS NULL AND b.tax_amount=0 AND b.tax_rate=0
+          AND b.reversal_of IS NULL AND b.tax_amount=0 AND b.tax_rate IS NULL
+          AND b.tax_rate_status='not-applicable' AND b.tax_category IS NULL AND b.tax_subcase IS NULL
+          AND b.input_tax_deduction='not-applicable'
           AND b.counter_coa_id=(ad.snapshot->>'fixed_asset_coa_id')::uuid
           AND ((b.posting_kind='asset-disposal-depreciation' AND b.id=ad.depreciation_booking_id AND b.amount=ad.depreciation_amount AND b.coa_id=(ad.snapshot->>'depreciation_coa_id')::uuid)
             OR (b.posting_kind='asset-disposal-residual' AND b.id=ad.residual_booking_id AND b.amount=ad.residual_book_value AND b.coa_id=ad.residual_coa_id))
@@ -114,10 +131,12 @@ export class EuerService {
             AND r.tax_rate = b.tax_rate AND r.reversal_of IS NULL
             AND r.status IN ('posted', 'reversed')) AS invoice_revenue_coa_id
       FROM bookings b LEFT JOIN import_directions d ON d.id = b.id
+      LEFT JOIN chart_of_accounts debit ON debit.tenant_id=b.tenant_id AND debit.id=b.coa_id
+      LEFT JOIN chart_of_accounts credit ON credit.tenant_id=b.tenant_id AND credit.id=b.counter_coa_id
       LEFT JOIN asset_disposals ad ON ad.tenant_id=b.tenant_id AND b.id IN (ad.depreciation_booking_id,ad.residual_booking_id)
       LEFT JOIN documents adoc ON adoc.tenant_id=ad.tenant_id AND adoc.id=ad.document_id
       WHERE b.tenant_id = ${tenant} AND b.type = 'entry'
-        AND b.status IN ('posted', 'reversed', 'legacy')
+        AND b.status IN ('posted', 'reversed')
         AND b.booking_date >= ${`${year}-01-01`} AND b.booking_date <= ${`${year}-12-31`}`);
     const coaRes = await this.database.db.execute<CoaRow>(
       sql`SELECT id, number, name FROM chart_of_accounts WHERE tenant_id = ${tenant}`,
@@ -126,14 +145,8 @@ export class EuerService {
       sql`SELECT skr_account FROM bank_accounts WHERE tenant_id = ${tenant}`,
     );
     const entries = entriesRes.rows as unknown as EntryRow[];
-    const sourceRows: UstvaInput[] = entries.map((e) => ({
-      id: e.id,
-      posting_kind: e.posting_kind,
-      amount: minor(e.amount),
-      tax_amount: minor(e.tax_amount),
-      tax_category: e.tax_category,
-      tax_rate_pct: Number(e.tax_rate),
-    }));
+    const sourceRows = entries.map(readTaxSource);
+    const taxSources = new Map(sourceRows.map((row) => [row.id, row]));
     const evidence = new Map(
       (
         await attachInvoiceAdjustmentSources(
@@ -155,16 +168,29 @@ export class EuerService {
     const isCash = (c: CoaRow | undefined) =>
       !!c && (liquid.has(c.number) || isLiquidAccount(c.number));
     for (const e of entries) {
-      // Every monthly cash leg is classified once from its verified event below.
-      if (e.posting_kind?.startsWith('monthly-service-')) continue;
-      if ((e.currency ?? 'EUR') !== 'EUR') {
-        skipped++;
+      const source = taxSources.get(e.id)!;
+      if ((e.currency ?? 'EUR') !== 'EUR') skipped++;
+      // Check facts and provenance before excluding non-cash or technical rows.
+      const issues = taxCaseIssues(source, 'posting');
+      blocking.push(
+        ...issues.map((issue) => ({ id: e.id, reason: issue.code })),
+      );
+      if (source.tax_components_valid === false)
+        blocking.push({ id: e.id, reason: 'tax_component_provenance_invalid' });
+      if (issues.length || source.tax_components_valid === false) continue;
+      if (
+        isPairedReverseCharge(source.tax_category) &&
+        deductibleTaxAmount(source.tax_amount, source) !== source.tax_amount
+      ) {
         blocking.push({
           id: e.id,
-          reason: 'foreign_currency_without_eur_basis',
+          reason:
+            'euer_reverse_charge_non_deductible_cash_allocation_unsupported',
         });
         continue;
       }
+      // Every monthly cash leg is classified once from its verified event below.
+      if (e.posting_kind?.startsWith('monthly-service-')) continue;
       const debit = accounts.get(e.coa_id ?? '');
       const credit = accounts.get(e.counter_coa_id ?? '');
       const amount =
@@ -302,6 +328,7 @@ export class EuerService {
       annual_accounts: false,
       report_scope: 'cash-with-evidenced-disposal-deductions',
       status: 'preview',
+      calculator_version: `cash-tax-components-v1+${TAX_RULE_VERSION}`,
       skipped_foreign: skipped,
       monthly_services: monthly,
       blocking_issues: blocking,

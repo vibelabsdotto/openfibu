@@ -16,7 +16,7 @@ Keine neue freie Buchungserfassung, keine automatische Festschreibung, keine aut
 
 `GET /v1/bookings/journal`
 
-Query: `search`, `lifecycle=draft|posted|reversed|legacy`, `from`, `to`, `coa`, `origin=manual|invoice|payment|asset|import|correction|other`, `currency`, `page` ab 1, `limit` 1 bis 100, `sort=booking_date|amount|document_number`, `direction=asc|desc`. Standard: alle Jahre/Status, Datum absteigend, Seite 1, 25 Zeilen.
+Query: `search`, `lifecycle=draft|posted|reversed`, `from`, `to`, `coa`, `origin=manual|invoice|payment|asset|import|correction|other`, `currency`, `page` ab 1, `limit` 1 bis 100, `sort=booking_date|amount|document_number`, `direction=asc|desc`. Standard: alle Jahre/Status, Datum absteigend, Seite 1, 25 Zeilen.
 
 Antwort: `{ items: JournalRow[], total, page, page_size, years: number[] }`. `years` sind die verfügbaren Journaljahre des Mandanten, unabhängig von der gerade geladenen Seite.
 
@@ -24,7 +24,7 @@ Antwort: `{ items: JournalRow[], total, page, page_size, years: number[] }`. `ye
 - `id`, `booking_date`, `tax_date`, `document_number`, `notes`, `currency`.
 - `amount` als Minor-Integer, `amount_eur`, `tax_amount` als Minor-Integer, `tax_amount_eur`, `tax_rate`.
 - `lifecycle`, `posting_kind`, `origin`, `created_at`, `updated_at`, `posted_at: string|null`, `reversal_of: string|null`, `reversed_by: string|null`.
-- `tax_category`, `effective_tax_category`, `capital_classification_id: string|null`.
+- `tax_category`, `tax_subcase`, `tax_rate_status`, `input_tax_deduction`, `input_tax_deduction_percent`, `input_tax_deduction_basis`, `input_tax_deduction_reason`, `tax_context`, `tax_model_version`, `tax_rule_version` gemäß [Steuerfallmodell](TAX-MODEL.md). Nicht anwendbare/unbekannte Sätze bleiben `null`, nicht numerische Null. Historische Klassifikationsmetadaten sind keine neue Steuerauswahl.
 - `debit_account: AccountRef|null`, `credit_account: AccountRef|null`, `contact: {id,name}|null`.
 - `sources: {kind:'invoice'|'booking'|'bank'|'asset'|'document'|'import',id,label}[]`, `documents: DocumentRef[]`.
 

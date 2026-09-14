@@ -1,0 +1,2111 @@
+import { BadRequestException } from '@nestjs/common';
+import { multiply, roundMinor, taxFromGross, taxFromNet } from '../money';
+
+export const TAX_MODEL_VERSION = 'datev-v1';
+export const TAX_RULE_VERSION = 'datev-v1-2026.1';
+export const DATEV_ADAPTER_VERSION = 'datev-bu-2026.1';
+
+export interface TaxFields {
+  tax_category: string | null;
+  tax_subcase: string | null;
+  tax_rate_status: 'known' | 'not-applicable' | 'unknown';
+  tax_rate: number | null;
+  input_tax_deduction:
+    | 'deductible'
+    | 'not-deductible'
+    | 'to-apportion'
+    | 'not-applicable'
+    | 'unknown';
+  input_tax_deduction_percent: number | null;
+  input_tax_deduction_basis: string | null;
+  input_tax_deduction_reason: string | null;
+  tax_context: Record<string, unknown>;
+  tax_model_version: string;
+  tax_rule_version: string;
+}
+
+type Deduction = TaxFields['input_tax_deduction'];
+export interface TaxSubcase {
+  id: string;
+  label: string;
+  required_fields?: string[];
+}
+export interface TaxCase {
+  id: string;
+  label: string;
+  kind: 'transaction' | 'correction';
+  subcases: TaxSubcase[];
+  allowed_rates: number[];
+  /** Selectable rates are capture parameters, not released calculations. */
+  selectable_rate: boolean;
+  rate_statuses: TaxFields['tax_rate_status'][];
+  input_tax_deductions: Deduction[];
+  required_fields: string[];
+  support: {
+    capture: boolean;
+    posting: boolean;
+    correction: boolean;
+    ustva: boolean;
+    datev: boolean;
+  };
+  blocking_reason: string | null;
+  sources: string[];
+  datev: { path: 'key' | 'account'; reference_keys: string[] };
+}
+
+const INPUT: Deduction[] = ['deductible', 'not-deductible', 'to-apportion'];
+const OUTPUT: Deduction[] = ['not-applicable'];
+const SOURCE =
+  'st63880282379_de.xlsx / Tabelle1; Modellauftrag 3db8f86d-c2d3-818a-9cd2-e6d040b27167';
+const sub = (
+  id: string,
+  label: string,
+  required_fields?: string[],
+): TaxSubcase => ({
+  id,
+  label,
+  ...(required_fields ? { required_fields } : {}),
+});
+const context = (...fields: string[]) => fields.map((f) => `tax_context.${f}`);
+function entry(
+  id: string,
+  label: string,
+  options: Partial<Omit<TaxCase, 'id' | 'label'>> = {},
+): TaxCase {
+  const result: TaxCase = {
+    id,
+    label,
+    kind: 'transaction',
+    subcases: [],
+    allowed_rates: [],
+    selectable_rate: false,
+    rate_statuses: ['not-applicable'],
+    input_tax_deductions: OUTPUT,
+    required_fields: context('legal_basis'),
+    support: {
+      capture: true,
+      posting: false,
+      correction: false,
+      ustva: false,
+      datev: false,
+    },
+    blocking_reason: 'tax_case_capture_only',
+    sources: [SOURCE],
+    datev: { path: 'key', reference_keys: [] },
+    ...options,
+  };
+  if (
+    result.subcases.length > 1 &&
+    !['domestic-sale', 'rc-incoming-foreign-service'].includes(id)
+  ) {
+    result.required_fields = [
+      ...new Set(['tax_subcase', ...result.required_fields]),
+    ];
+  }
+  return result;
+}
+const CORE_SUPPORT: TaxCase['support'] = {
+  capture: true,
+  posting: true,
+  correction: true,
+  ustva: true,
+  // A keyed mapping is not a validated production DATEV export release.
+  datev: false,
+};
+const incoming = (legalBasis: string): Partial<TaxCase> => ({
+  allowed_rates: [7, 19],
+  rate_statuses: ['known'],
+  input_tax_deductions: INPUT,
+  required_fields: [
+    'tax_date',
+    ...context(
+      'legal_basis',
+      'supplier_country',
+      'tax_country',
+      'reporting_scheme',
+    ),
+  ],
+  sources: [SOURCE, legalBasis],
+});
+
+/** The 52 ticket labels are preserved verbatim. Support is combination-specific;
+ * a reference key never grants permission to post, report or export a special case.
+ */
+export const TAX_CASES: TaxCase[] = [
+  entry('domestic-sale', 'Steuerpflichtiger Inlandsumsatz', {
+    subcases: [
+      sub('ordinary', 'Gewöhnlicher Inlandsumsatz'),
+      sub(
+        'zero-rated-pv',
+        'Nullsteuersatz für Photovoltaik nach § 12 Abs. 3',
+        context('legal_basis'),
+      ),
+    ],
+    allowed_rates: [0, 7, 19],
+    selectable_rate: true,
+    rate_statuses: ['known'],
+    required_fields: [],
+    support: { ...CORE_SUPPORT },
+    blocking_reason: null,
+    datev: { path: 'key', reference_keys: ['101', '102', '100'] },
+  }),
+  entry('domestic-purchase', 'Eingangsrechnung Inland', {
+    subcases: [sub('ordinary', 'Gewöhnliche Eingangsrechnung Inland')],
+    allowed_rates: [0, 7, 19],
+    selectable_rate: true,
+    rate_statuses: ['known'],
+    input_tax_deductions: INPUT,
+    required_fields: [],
+    support: { ...CORE_SUPPORT },
+    blocking_reason: null,
+    datev: {
+      path: 'key',
+      reference_keys: ['400', '401', '402', '490', '9401', '9402'],
+    },
+    sources: [SOURCE, 'src/seed/tax_keys.json'],
+  }),
+  entry(
+    'exempt-sale-with-deduction',
+    'Steuerfreier Umsatz mit Vorsteuerabzugsrecht',
+    {
+      subcases: [
+        sub(
+          'export',
+          'Ausfuhrlieferung',
+          context('origin_country', 'destination_country'),
+        ),
+        sub('section-4-nos-2-7', 'Steuerbefreiung nach § 4 Nr. 2–7'),
+        sub('offshore-agreement', 'Offshore-Abkommen'),
+        sub('third-country-travel', 'Steuerfreie Drittlands-Reiseleistung'),
+      ],
+      required_fields: ['tax_subcase', ...context('legal_basis')],
+    },
+  ),
+  entry(
+    'exempt-sale-without-deduction',
+    'Steuerfreier Umsatz ohne Vorsteuerabzugsrecht',
+    {
+      subcases: [
+        sub('section-4-nos-8-following', 'Steuerbefreiung nach § 4 Nr. 8 ff.'),
+        sub('section-4-no-12', 'Grundstücksvermietung nach § 4 Nr. 12'),
+        sub(
+          'included-in-total-turnover',
+          'In den Gesamtumsatz einzubeziehender steuerfreier Umsatz',
+        ),
+        sub(
+          'excluded-from-total-turnover',
+          'Nicht in den Gesamtumsatz einzubeziehender steuerfreier Umsatz',
+        ),
+      ],
+      required_fields: [
+        'tax_subcase',
+        ...context('legal_basis', 'total_turnover_treatment'),
+      ],
+    },
+  ),
+  entry('small-business-sale', 'Kleinunternehmerumsatz', {
+    subcases: [
+      sub('domestic', 'Kleinunternehmerumsatz im Inland'),
+      sub(
+        'eu-abroad',
+        'Kleinunternehmerumsatz im EU-Ausland',
+        context('tax_country', 'reporting_scheme'),
+      ),
+    ],
+    required_fields: [
+      'tax_subcase',
+      ...context(
+        'legal_basis',
+        'tax_profile_id',
+        'tax_profile_valid_from',
+        'tax_profile_valid_to',
+      ),
+    ],
+  }),
+  entry('eu-supply', 'Innergemeinschaftliche Lieferung', {
+    subcases: [
+      sub('ordinary', 'Gewöhnliche innergemeinschaftliche Lieferung'),
+      sub(
+        'new-vehicle',
+        'Innergemeinschaftliche Lieferung eines neuen Fahrzeugs',
+      ),
+      sub(
+        'foreign-origin',
+        'Innergemeinschaftliche Lieferung mit ausländischem Ursprung',
+      ),
+    ],
+    required_fields: [
+      'tax_subcase',
+      ...context(
+        'legal_basis',
+        'origin_country',
+        'destination_country',
+        'customer_country',
+        'vat_id',
+        'reporting_scheme',
+      ),
+    ],
+  }),
+  entry(
+    'eu-own-goods-transfer',
+    'Innergemeinschaftliche Verbringung eigener Waren',
+    {
+      subcases: [sub('outgoing', 'Ausgangsverbringung eigener Waren')],
+      required_fields: [
+        ...context(
+          'legal_basis',
+          'origin_country',
+          'destination_country',
+          'vat_id',
+          'reporting_scheme',
+        ),
+      ],
+    },
+  ),
+  entry('eu-distance-sale', 'EU-Fernverkauf von Waren', {
+    subcases: [
+      sub(
+        'de-origin-foreign-destination',
+        'Deutscher Ursprung, anderes EU-Bestimmungsland',
+      ),
+      sub(
+        'foreign-origin-de-destination-oss',
+        'Ausländischer Ursprung, Deutschland, nur OSS',
+      ),
+      sub(
+        'foreign-origin-de-destination-ustva',
+        'Ausländischer Ursprung, Deutschland, nur UStVA',
+      ),
+      sub(
+        'foreign-origin-foreign-destination',
+        'Ausländischer Ursprung und ausländisches Bestimmungsland',
+      ),
+    ],
+    rate_statuses: ['known'],
+    selectable_rate: true,
+    required_fields: [
+      'tax_subcase',
+      ...context(
+        'legal_basis',
+        'origin_country',
+        'destination_country',
+        'tax_country',
+        'customer_type',
+        'reporting_scheme',
+      ),
+    ],
+    datev: { path: 'key', reference_keys: ['285', '290'] },
+  }),
+  entry(
+    'eu-foreign-taxable-goods-vat-id',
+    'Im anderen EU-Land steuerpflichtige Warenlieferung an Abnehmer mit USt-IdNr.',
+    {
+      subcases: [
+        sub(
+          'vat-identified-customer',
+          'Warenlieferung an Abnehmer mit USt-IdNr.',
+        ),
+      ],
+      rate_statuses: ['known'],
+      selectable_rate: true,
+      required_fields: context(
+        'legal_basis',
+        'origin_country',
+        'destination_country',
+        'tax_country',
+        'vat_id',
+        'reporting_scheme',
+      ),
+    },
+  ),
+  entry(
+    'eu-foreign-taxable-service',
+    'Im anderen EU-Land steuerpflichtige Dienstleistung',
+    {
+      subcases: [
+        sub(
+          'electronic-b2c',
+          'Elektronische Dienstleistung an Nichtunternehmer',
+        ),
+        sub('electronic-b2b', 'Elektronische Dienstleistung an Unternehmer'),
+        sub('other-b2c', 'Sonstige Dienstleistung an Nichtunternehmer'),
+        sub(
+          'other-b2b-special-place',
+          'Dienstleistung an Unternehmer mit besonderem Leistungsort',
+        ),
+      ],
+      rate_statuses: ['known', 'not-applicable'],
+      selectable_rate: true,
+      required_fields: [
+        'tax_subcase',
+        ...context(
+          'legal_basis',
+          'customer_country',
+          'customer_type',
+          'service_type',
+          'tax_country',
+          'reporting_scheme',
+        ),
+      ],
+    },
+  ),
+  entry('eu-b2b-service', 'EU-B2B-Dienstleistung nach § 18b Satz 1 Nr. 2', {
+    subcases: [
+      sub('section-18b-no-2', 'Sonstige B2B-Leistung nach § 18b Satz 1 Nr. 2'),
+    ],
+    required_fields: context(
+      'legal_basis',
+      'customer_country',
+      'tax_country',
+      'vat_id',
+      'reporting_scheme',
+    ),
+  }),
+  entry(
+    'foreign-sale-net',
+    'Im Inland nicht steuerbarer Auslandsumsatz mit Nettoerfassung',
+    {
+      subcases: [
+        sub('goods', 'Auslandswarenlieferung mit Nettoerfassung'),
+        sub('service', 'Auslandsdienstleistung mit Nettoerfassung'),
+      ],
+      required_fields: [
+        'tax_subcase',
+        ...context(
+          'legal_basis',
+          'tax_country',
+          'customer_country',
+          'reporting_scheme',
+        ),
+      ],
+    },
+  ),
+  entry(
+    'eu-triangular-transaction',
+    'Innergemeinschaftliches Dreiecksgeschäft',
+    {
+      subcases: [
+        sub('first-customer-acquisition', 'Erwerb des ersten Abnehmers'),
+        sub(
+          'first-customer-onward-supply',
+          'Weiterlieferung des ersten Abnehmers',
+        ),
+        sub('last-customer-acquisition', 'Erwerb des letzten Abnehmers'),
+      ],
+      rate_statuses: ['known', 'not-applicable'],
+      allowed_rates: [7, 19],
+      input_tax_deductions: [...INPUT, ...OUTPUT],
+      required_fields: [
+        'tax_subcase',
+        ...context(
+          'legal_basis',
+          'supplier_country',
+          'customer_country',
+          'origin_country',
+          'destination_country',
+          'tax_country',
+          'vat_id',
+          'reporting_scheme',
+        ),
+      ],
+    },
+  ),
+  entry('eu-acquisition', 'Steuerpflichtiger innergemeinschaftlicher Erwerb', {
+    subcases: [sub('ordinary', 'Steuerpflichtiger Erwerb von Waren')],
+    allowed_rates: [0, 7, 19],
+    rate_statuses: ['known'],
+    input_tax_deductions: INPUT,
+    required_fields: [
+      'tax_date',
+      ...context(
+        'legal_basis',
+        'supplier_country',
+        'origin_country',
+        'destination_country',
+        'vat_id',
+        'reporting_scheme',
+      ),
+    ],
+  }),
+  entry(
+    'eu-new-vehicle-acquisition',
+    'Innergemeinschaftlicher Erwerb neuer Fahrzeuge',
+    {
+      subcases: [
+        sub(
+          'vat-identified-supplier',
+          'Neues Fahrzeug von Lieferer mit USt-IdNr.',
+        ),
+        sub('other-supplier', 'Neues Fahrzeug von anderem Lieferer'),
+      ],
+      allowed_rates: [19],
+      rate_statuses: ['known'],
+      input_tax_deductions: INPUT,
+      required_fields: [
+        'tax_subcase',
+        'tax_date',
+        ...context(
+          'legal_basis',
+          'supplier_country',
+          'origin_country',
+          'destination_country',
+          'vehicle_id',
+          'reporting_scheme',
+        ),
+      ],
+    },
+  ),
+  entry(
+    'eu-exempt-acquisition',
+    'Steuerfreier innergemeinschaftlicher Erwerb',
+    {
+      subcases: [sub('section-4b', 'Steuerbefreiung des Erwerbs nach § 4b')],
+      input_tax_deductions: ['not-applicable'],
+      required_fields: context(
+        'legal_basis',
+        'origin_country',
+        'destination_country',
+        'reporting_scheme',
+      ),
+    },
+  ),
+  entry(
+    'eu-own-goods-acquisition',
+    'Innergemeinschaftlicher Verbringungserwerb eigener Waren',
+    {
+      subcases: [sub('incoming', 'Erwerb durch Verbringung eigener Waren')],
+      allowed_rates: [0, 7, 19],
+      rate_statuses: ['known'],
+      input_tax_deductions: INPUT,
+      required_fields: [
+        'tax_date',
+        ...context(
+          'legal_basis',
+          'origin_country',
+          'destination_country',
+          'vat_id',
+          'reporting_scheme',
+        ),
+      ],
+    },
+  ),
+  entry('foreign-eu-input-tax', 'Vorsteuer eines anderen EU-Landes', {
+    subcases: [
+      sub('foreign-return', 'Vorsteuer in ausländischer Steuererklärung'),
+      sub('refund-procedure', 'Ausländisches Vorsteuervergütungsverfahren'),
+    ],
+    selectable_rate: true,
+    rate_statuses: ['known'],
+    input_tax_deductions: INPUT,
+    required_fields: [
+      'tax_subcase',
+      ...context('legal_basis', 'tax_country', 'reporting_scheme'),
+    ],
+  }),
+  entry('import-vat', 'Einfuhrumsatzsteuer', {
+    subcases: [sub('customs-assessment', 'Einfuhrumsatzsteuer laut Zollbeleg')],
+    allowed_rates: [0, 7, 19],
+    rate_statuses: ['known'],
+    input_tax_deductions: INPUT,
+    required_fields: [
+      'tax_date',
+      ...context(
+        'legal_basis',
+        'origin_country',
+        'destination_country',
+        'customs_document_id',
+      ),
+    ],
+    datev: { path: 'account', reference_keys: [] },
+  }),
+  entry('rc-outgoing', 'Reverse Charge Ausgangsleistung nach § 13b', {
+    subcases: [
+      sub(
+        'foreign-recipient',
+        'Leistung mit Steuerschuld des ausländischen Leistungsempfängers',
+      ),
+      sub(
+        'domestic-recipient',
+        'Leistung mit Steuerschuld des inländischen Leistungsempfängers',
+      ),
+    ],
+    required_fields: [
+      'tax_subcase',
+      ...context(
+        'legal_basis',
+        'customer_country',
+        'tax_country',
+        'service_type',
+        'reporting_scheme',
+      ),
+    ],
+  }),
+  entry(
+    'rc-incoming-eu-service',
+    'Reverse Charge Eingangsleistung: EU-Dienstleistung nach § 13b Abs. 1',
+    {
+      ...incoming('UStG § 3a Abs. 2, § 13b Abs. 1, § 15 Abs. 1 Nr. 4'),
+      subcases: [
+        sub('b2b-service', 'Sonstige EU-B2B-Leistung nach § 13b Abs. 1'),
+      ],
+      allowed_rates: [19],
+      support: { ...CORE_SUPPORT },
+      blocking_reason: null,
+      datev: { path: 'key', reference_keys: ['506', '6506', '9506'] },
+    },
+  ),
+  entry(
+    'rc-incoming-foreign-service',
+    'Reverse Charge Eingangsleistung: Leistung ausländischer Unternehmer nach § 13b Abs. 2 Nr. 1',
+    {
+      ...incoming('UStG § 13b Abs. 2 Nr. 1, § 15 Abs. 1 Nr. 4'),
+      subcases: [
+        sub(
+          'other-service',
+          'Sonstige Leistung eines ausländischen Unternehmers',
+        ),
+        sub('work-supply', 'Werklieferung eines ausländischen Unternehmers'),
+      ],
+      allowed_rates: [19],
+      support: { ...CORE_SUPPORT, datev: false },
+      blocking_reason: null,
+      datev: { path: 'key', reference_keys: ['510', '511'] },
+    },
+  ),
+  entry(
+    'rc-incoming-security-transfer',
+    'Reverse Charge Eingangsleistung: Sicherungsübereignete Gegenstände',
+    {
+      ...incoming('UStG § 13b Abs. 2 Nr. 2'),
+      subcases: [
+        sub(
+          'security-realisation',
+          'Lieferung sicherungsübereigneter Gegenstände',
+        ),
+      ],
+    },
+  ),
+  entry(
+    'rc-incoming-real-estate',
+    'Reverse Charge Eingangsleistung: Grundstücksumsätze',
+    {
+      ...incoming('UStG § 13b Abs. 2 Nr. 3'),
+      subcases: [
+        sub('taxable-real-estate', 'Steuerpflichtiger Grundstücksumsatz'),
+      ],
+    },
+  ),
+  entry(
+    'rc-incoming-construction',
+    'Reverse Charge Eingangsleistung: Bauleistungen',
+    {
+      ...incoming('UStG § 13b Abs. 2 Nr. 4'),
+      subcases: [
+        sub(
+          'construction-service',
+          'Bauleistung mit Steuerschuld des Leistungsempfängers',
+        ),
+      ],
+    },
+  ),
+  entry(
+    'rc-incoming-energy-foreign',
+    'Reverse Charge Eingangsleistung: Gas/Elektrizität ausländischer Unternehmer',
+    {
+      ...incoming('UStG § 13b Abs. 2 Nr. 5'),
+      subcases: [
+        sub('gas', 'Gaslieferung ausländischer Unternehmer'),
+        sub('electricity', 'Elektrizitätslieferung ausländischer Unternehmer'),
+      ],
+    },
+  ),
+  entry(
+    'rc-incoming-energy-domestic',
+    'Reverse Charge Eingangsleistung: Gas/Elektrizität inländischer Unternehmer',
+    {
+      ...incoming('UStG § 13b Abs. 2 Nr. 5'),
+      subcases: [
+        sub('gas-reseller', 'Inländische Gaslieferung an Wiederverkäufer'),
+        sub(
+          'electricity-reseller',
+          'Inländische Elektrizitätslieferung an Wiederverkäufer',
+        ),
+      ],
+    },
+  ),
+  entry(
+    'rc-incoming-emissions',
+    'Reverse Charge Eingangsleistung: Emissionszertifikate',
+    {
+      ...incoming('UStG § 13b Abs. 2 Nr. 6'),
+      subcases: [
+        sub('emission-certificates', 'Übertragung von Emissionsberechtigungen'),
+      ],
+    },
+  ),
+  entry(
+    'rc-incoming-scrap',
+    'Reverse Charge Eingangsleistung: Altstoffe nach Anlage 3',
+    {
+      ...incoming('UStG § 13b Abs. 2 Nr. 7'),
+      subcases: [sub('annex-3-goods', 'Altstoffe nach Anlage 3')],
+    },
+  ),
+  entry(
+    'rc-incoming-cleaning',
+    'Reverse Charge Eingangsleistung: Gebäudereinigung',
+    {
+      ...incoming('UStG § 13b Abs. 2 Nr. 8'),
+      subcases: [sub('building-cleaning', 'Gebäudereinigungsleistung')],
+    },
+  ),
+  entry('rc-incoming-gold', 'Reverse Charge Eingangsleistung: Gold', {
+    ...incoming('UStG § 13b Abs. 2 Nr. 9'),
+    subcases: [
+      sub('qualifying-gold', 'Gold mit gesetzlich bestimmtem Feingehalt'),
+    ],
+  }),
+  entry(
+    'rc-incoming-electronics',
+    'Reverse Charge Eingangsleistung: Mobilfunkgeräte, Tablets, Spielekonsolen und integrierte Schaltkreise',
+    {
+      ...incoming('UStG § 13b Abs. 2 Nr. 10'),
+      subcases: [
+        sub('mobile-devices', 'Mobilfunkgeräte'),
+        sub('tablets', 'Tablet-Computer'),
+        sub('game-consoles', 'Spielekonsolen'),
+        sub('integrated-circuits', 'Integrierte Schaltkreise'),
+      ],
+    },
+  ),
+  entry(
+    'rc-incoming-annex-4',
+    'Reverse Charge Eingangsleistung: Gegenstände nach Anlage 4',
+    {
+      ...incoming('UStG § 13b Abs. 2 Nr. 11'),
+      subcases: [sub('annex-4-goods', 'Gegenstände nach Anlage 4')],
+    },
+  ),
+  entry(
+    'rc-incoming-telecommunications',
+    'Reverse Charge Eingangsleistung: Telekommunikationsleistungen',
+    {
+      ...incoming('UStG § 13b Abs. 2 Nr. 12'),
+      subcases: [
+        sub(
+          'telecommunications-reseller',
+          'Telekommunikationsleistung an Wiederverkäufer',
+        ),
+      ],
+    },
+  ),
+  entry('deemed-goods-withdrawal', 'Unentgeltliche Entnahme von Gegenständen', {
+    subcases: [
+      sub('private-withdrawal', 'Entnahme für unternehmensfremde Zwecke'),
+    ],
+    allowed_rates: [7, 19],
+    rate_statuses: ['known'],
+    required_fields: context(
+      'legal_basis',
+      'valuation_basis',
+      'reference_object_id',
+    ),
+  }),
+  entry('deemed-goods-use', 'Unentgeltliche Verwendung von Gegenständen', {
+    subcases: [
+      sub('private-use', 'Unternehmensfremde Verwendung eines Gegenstands'),
+    ],
+    allowed_rates: [19],
+    rate_statuses: ['known'],
+    required_fields: context(
+      'legal_basis',
+      'valuation_basis',
+      'reference_object_id',
+    ),
+  }),
+  entry('deemed-other-service', 'Unentgeltliche sonstige Leistung', {
+    subcases: [
+      sub('private-service', 'Sonstige Leistung für unternehmensfremde Zwecke'),
+    ],
+    allowed_rates: [7, 19],
+    rate_statuses: ['known'],
+    required_fields: context('legal_basis', 'valuation_basis'),
+  }),
+  entry('deemed-gift', 'Unentgeltliche Zuwendung', {
+    subcases: [
+      sub('staff-gift', 'Zuwendung an Personal'),
+      sub('business-gift', 'Sonstige unentgeltliche Zuwendung'),
+    ],
+    allowed_rates: [7, 19],
+    rate_statuses: ['known'],
+    required_fields: [
+      'tax_subcase',
+      ...context('legal_basis', 'valuation_basis', 'recipient_type'),
+    ],
+  }),
+  entry(
+    'agriculture-output-flat-rate',
+    'Land-/Forstwirtschaft: Ausgangsumsätze bei Pauschalierung mit Regelbesteuerung',
+    {
+      subcases: [
+        sub('agriculture', 'Landwirtschaftlicher Ausgangsumsatz'),
+        sub('forestry', 'Forstwirtschaftlicher Ausgangsumsatz'),
+        sub(
+          'regular-tax-component',
+          'Regelbesteuerter Ausgangsumsatz im Pauschalierungsbetrieb',
+        ),
+      ],
+      selectable_rate: true,
+      rate_statuses: ['known'],
+      required_fields: [
+        'tax_subcase',
+        ...context(
+          'legal_basis',
+          'calculation_basis',
+          'tax_components',
+          'tax_profile_id',
+        ),
+      ],
+      datev: { path: 'key', reference_keys: ['352'] },
+    },
+  ),
+  entry(
+    'agriculture-input-flat-rate',
+    'Land-/Forstwirtschaft: Eingangsumsätze bei Pauschalierung mit Regelbesteuerung',
+    {
+      subcases: [
+        sub('agriculture', 'Landwirtschaftlicher Eingangsumsatz'),
+        sub('forestry', 'Forstwirtschaftlicher Eingangsumsatz'),
+        sub(
+          'regular-tax-component',
+          'Regelbesteuerter Eingangsumsatz im Pauschalierungsbetrieb',
+        ),
+      ],
+      selectable_rate: true,
+      rate_statuses: ['known'],
+      input_tax_deductions: INPUT,
+      required_fields: [
+        'tax_subcase',
+        ...context(
+          'legal_basis',
+          'calculation_basis',
+          'tax_components',
+          'tax_profile_id',
+        ),
+      ],
+    },
+  ),
+  entry(
+    'agriculture-incorrect-vat',
+    'Land-/Forstwirtschaft: Pauschalierung und unrichtig ausgewiesene Umsatzsteuer',
+    {
+      subcases: [
+        sub('incorrect-vat', 'Unrichtiger Steuerausweis bei Pauschalierung'),
+      ],
+      selectable_rate: true,
+      rate_statuses: ['known'],
+      required_fields: context(
+        'legal_basis',
+        'calculation_basis',
+        'tax_components',
+        'tax_profile_id',
+      ),
+    },
+  ),
+  entry('travel-margin', 'Steuerpflichtige Reiseleistungen nach § 25', {
+    subcases: [
+      sub('individual-margin', 'Einzelmarge für Reiseleistungen'),
+      sub(
+        'eligible-global-margin',
+        'Gesamtmarge für Reiseleistungen nach maßgeblicher Regel',
+      ),
+    ],
+    allowed_rates: [19],
+    rate_statuses: ['known'],
+    required_fields: [
+      'tax_subcase',
+      ...context('legal_basis', 'calculation_basis', 'tax_components'),
+    ],
+    datev: { path: 'key', reference_keys: ['391'] },
+  }),
+  entry('differential-margin', 'Differenzbesteuerung nach § 25a', {
+    subcases: [
+      sub('individual-margin', 'Einzeldifferenz'),
+      sub('global-margin', 'Gesamtdifferenz'),
+    ],
+    allowed_rates: [19],
+    rate_statuses: ['known'],
+    required_fields: [
+      'tax_subcase',
+      ...context('legal_basis', 'calculation_basis', 'tax_components'),
+    ],
+    datev: { path: 'key', reference_keys: ['396'] },
+  }),
+  entry('used-parts-output-tax', 'Altteilesteuer auf Ausgangsumsätze', {
+    subcases: [sub('exchange-parts', 'Altteilesteuer beim Austauschverfahren')],
+    allowed_rates: [19],
+    rate_statuses: ['known'],
+    required_fields: context(
+      'legal_basis',
+      'calculation_basis',
+      'tax_components',
+    ),
+  }),
+  entry('used-parts-input-tax', 'Vorsteuer auf Altteile', {
+    subcases: [
+      sub('exchange-parts', 'Vorsteuer auf Altteile beim Austauschverfahren'),
+    ],
+    allowed_rates: [19],
+    rate_statuses: ['known'],
+    input_tax_deductions: INPUT,
+    required_fields: context(
+      'legal_basis',
+      'calculation_basis',
+      'tax_components',
+    ),
+  }),
+  entry(
+    'vat-warehouse-release',
+    'Steuerschuld bei Auslagerung nach § 13a Abs. 1 Nr. 6',
+    {
+      subcases: [
+        sub('warehouse-release', 'Auslagerung aus einem Umsatzsteuerlager'),
+      ],
+      allowed_rates: [7, 19],
+      rate_statuses: ['known'],
+      input_tax_deductions: INPUT,
+      required_fields: [
+        'tax_date',
+        ...context('legal_basis', 'reference_object_id', 'calculation_basis'),
+      ],
+    },
+  ),
+  entry(
+    'general-average-input-tax',
+    'Vorsteuer nach allgemeinen Durchschnittssätzen',
+    {
+      subcases: [
+        sub(
+          'general-average',
+          'Vorsteuer nach maßgeblichem allgemeinen Durchschnittssatz',
+        ),
+      ],
+      selectable_rate: true,
+      rate_statuses: ['known'],
+      input_tax_deductions: INPUT,
+      required_fields: context('legal_basis', 'calculation_basis'),
+      datev: { path: 'account', reference_keys: [] },
+    },
+  ),
+  entry('input-tax-adjustment-15a', 'Vorsteuerberichtigung nach § 15a', {
+    kind: 'correction',
+    subcases: [
+      sub('change-of-use', 'Änderung der Verhältnisse'),
+      sub(
+        'sale-or-withdrawal',
+        'Veräußerung oder Entnahme im Berichtigungszeitraum',
+      ),
+    ],
+    input_tax_deductions: INPUT,
+    required_fields: [
+      'tax_subcase',
+      'tax_date',
+      ...context(
+        'legal_basis',
+        'adjustment_reason',
+        'asset_type',
+        'reference_object_id',
+        'correction_direction',
+        'original_tax_period',
+        'calculation_basis',
+      ),
+    ],
+    datev: { path: 'account', reference_keys: [] },
+  }),
+  entry('oss-reporting-correction', 'OSS-Meldekorrektur', {
+    kind: 'correction',
+    subcases: [sub('prior-period', 'Berichtigung einer früheren OSS-Meldung')],
+    selectable_rate: true,
+    rate_statuses: ['known'],
+    required_fields: [
+      'tax_date',
+      ...context(
+        'legal_basis',
+        'tax_country',
+        'reporting_scheme',
+        'original_tax_period',
+        'reference_object_id',
+        'correction_direction',
+      ),
+    ],
+  }),
+  entry('subsequent-tax', 'Nachsteuer', {
+    kind: 'correction',
+    subcases: [
+      sub(
+        'statutory-subsequent-tax',
+        'Nachsteuer nach konkretem gesetzlichem Tatbestand',
+      ),
+    ],
+    required_fields: [
+      'tax_date',
+      ...context(
+        'legal_basis',
+        'reference_object_id',
+        'original_tax_period',
+        'calculation_basis',
+      ),
+    ],
+    datev: { path: 'account', reference_keys: [] },
+  }),
+  entry(
+    'incorrect-or-unauthorised-vat',
+    'Unrichtig oder unberechtigt ausgewiesene Umsatzsteuer',
+    {
+      kind: 'correction',
+      subcases: [
+        sub(
+          'incorrect-section-14c-1',
+          'Unrichtiger Steuerausweis nach § 14c Abs. 1',
+        ),
+        sub(
+          'unauthorised-section-14c-2',
+          'Unberechtigter Steuerausweis nach § 14c Abs. 2',
+        ),
+      ],
+      required_fields: [
+        'tax_subcase',
+        'tax_date',
+        ...context(
+          'legal_basis',
+          'reference_object_id',
+          'correction_direction',
+          'calculation_basis',
+        ),
+      ],
+      datev: { path: 'account', reference_keys: [] },
+    },
+  ),
+  entry(
+    'non-taxable-outside-exchange',
+    'Nicht umsatzsteuerbarer Vorgang außerhalb eines Leistungsaustauschs',
+    {
+      subcases: [sub('share-capital-contribution', 'Stammkapitaleinzahlung')],
+      required_fields: ['tax_subcase'],
+      support: { ...CORE_SUPPORT },
+      blocking_reason: null,
+      datev: { path: 'account', reference_keys: [] },
+    },
+  ),
+];
+
+const CASES = new Map(TAX_CASES.map((c) => [c.id, c]));
+export const taxCaseById = (
+  id: string | null | undefined,
+): TaxCase | undefined => (id == null ? undefined : CASES.get(id));
+
+function fail(code: string, message: string, field?: string): never {
+  throw new BadRequestException({
+    error: code,
+    code,
+    message,
+    ...(field ? { field } : {}),
+  });
+}
+function plainObject(value: unknown): value is Record<string, unknown> {
+  return (
+    value !== null &&
+    typeof value === 'object' &&
+    !Array.isArray(value) &&
+    [Object.prototype, null].includes(
+      Object.getPrototypeOf(value) as object | null,
+    )
+  );
+}
+const text = (value: unknown): value is string =>
+  typeof value === 'string' && value.trim().length > 0 && value.length <= 4000;
+const dateValid = (value: unknown): value is string => {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value))
+    return false;
+  const date = new Date(`${value}T00:00:00Z`);
+  return (
+    Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value
+  );
+};
+const EU = new Set(
+  'AT BE BG HR CY CZ DK EE FI FR DE GR HU IE IT LV LT LU MT NL PL PT RO SK SI ES SE'.split(
+    ' ',
+  ),
+);
+const COUNTRIES = new Set(
+  'AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW'.split(
+    ' ',
+  ),
+);
+const CONTEXT_ENUMS: Record<string, readonly string[]> = {
+  reporting_scheme: [
+    'ustva',
+    'zm',
+    'ustva-zm',
+    'oss',
+    'ioss',
+    'foreign-return',
+    'foreign-refund',
+    'none',
+  ],
+  customer_type: ['business', 'consumer', 'public-body'],
+  recipient_type: ['staff', 'business', 'other'],
+  service_type: [
+    'service',
+    'electronic-service',
+    'telecommunications',
+    'work-supply',
+    'goods',
+  ],
+  correction_direction: ['increase', 'decrease'],
+  asset_type: ['movable', 'immovable', 'other-service', 'other'],
+  total_turnover_treatment: ['included', 'excluded'],
+};
+const CONTEXT_TEXT = new Set([
+  'legal_basis',
+  'vat_id',
+  'valuation_basis',
+  'calculation_basis',
+  'adjustment_reason',
+  'reference_object_id',
+  'customs_document_id',
+  'vehicle_id',
+  'tax_profile_id',
+]);
+const COUNTRY_FIELDS = new Set([
+  'supplier_country',
+  'customer_country',
+  'origin_country',
+  'destination_country',
+  'tax_country',
+]);
+function validateContext(value: unknown): Record<string, unknown> {
+  if (!plainObject(value))
+    fail(
+      'invalid_tax_context',
+      'Steuerkontext muss ein Objekt sein.',
+      'tax_context',
+    );
+  const result: Record<string, unknown> = {};
+  for (const [key, field] of Object.entries(value)) {
+    let valid = false;
+    if (COUNTRY_FIELDS.has(key))
+      valid = typeof field === 'string' && COUNTRIES.has(field);
+    else if (Object.hasOwn(CONTEXT_ENUMS, key))
+      valid = typeof field === 'string' && CONTEXT_ENUMS[key].includes(field);
+    else if (key === 'vat_id')
+      valid =
+        typeof field === 'string' && /^[A-Z]{2}[A-Z0-9]{2,12}$/.test(field);
+    else if (CONTEXT_TEXT.has(key)) valid = text(field);
+    else if (['tax_profile_valid_from', 'tax_profile_valid_to'].includes(key))
+      valid = dateValid(field);
+    else if (key === 'original_tax_period')
+      valid =
+        typeof field === 'string' &&
+        /^\d{4}-(?:0[1-9]|1[0-2]|Q[1-4])$/.test(field);
+    else if (key === 'tax_components') {
+      valid =
+        Array.isArray(field) &&
+        field.length > 0 &&
+        field.length <= 20 &&
+        field.every(
+          (component: unknown) =>
+            plainObject(component) &&
+            Object.keys(component).every((k) =>
+              ['kind', 'basis', 'rate', 'tax'].includes(k),
+            ) &&
+            text(component.kind) &&
+            Number.isSafeInteger(component.basis) &&
+            Number.isSafeInteger(component.tax) &&
+            typeof component.rate === 'number' &&
+            Number.isFinite(component.rate) &&
+            component.rate >= 0 &&
+            component.rate <= 100,
+        );
+    }
+    if (!valid)
+      fail(
+        'invalid_tax_context_field',
+        `Unbekannte oder ungültige Kontextangabe: ${key}.`,
+        `tax_context.${key}`,
+      );
+    result[key] = structuredClone(field);
+  }
+  if (
+    typeof result.tax_profile_valid_from === 'string' &&
+    typeof result.tax_profile_valid_to === 'string' &&
+    result.tax_profile_valid_from > result.tax_profile_valid_to
+  )
+    fail(
+      'invalid_tax_profile_period',
+      'Der Gültigkeitszeitraum des Steuerprofils ist widersprüchlich.',
+    );
+  return result;
+}
+
+/** Capture validation only. Missing facts remain unknown. Context replaces the
+ * previous object atomically; stale country/profile facts are never deep-merged.
+ * Writer stamps are fixed, not a client-selectable historical rule version.
+ */
+export function normalizeTaxFields(
+  input: Partial<TaxFields>,
+  previous: Partial<TaxFields> = {},
+): TaxFields {
+  if (!plainObject(input) || !plainObject(previous))
+    fail('invalid_tax_fields', 'Steuerangaben müssen ein Objekt sein.');
+  const defaults: TaxFields = {
+    tax_category: null,
+    tax_subcase: null,
+    tax_rate_status: 'unknown',
+    tax_rate: null,
+    input_tax_deduction: 'unknown',
+    input_tax_deduction_percent: null,
+    input_tax_deduction_basis: null,
+    input_tax_deduction_reason: null,
+    tax_context: {},
+    tax_model_version: TAX_MODEL_VERSION,
+    tax_rule_version: TAX_RULE_VERSION,
+  };
+  const result = { ...defaults };
+  for (const key of Object.keys(defaults) as (keyof TaxFields)[]) {
+    const value = input[key] !== undefined ? input[key] : previous[key];
+    if (value !== undefined) Object.assign(result, { [key]: value });
+  }
+  if (
+    result.tax_model_version !== TAX_MODEL_VERSION ||
+    result.tax_rule_version !== TAX_RULE_VERSION
+  )
+    fail(
+      'tax_version_not_writable',
+      'Modell- und Regelversion werden vom Server festgelegt.',
+    );
+  const selected = taxCaseById(result.tax_category);
+  if (result.tax_category !== null && (!text(result.tax_category) || !selected))
+    fail(
+      'invalid_tax_category',
+      'Unbekannter Steuerfall. Ungeklärte Vorgänge mit tax_category=null erfassen.',
+      'tax_category',
+    );
+  if (
+    result.tax_subcase !== null &&
+    (!selected || !selected.subcases.some((s) => s.id === result.tax_subcase))
+  )
+    fail(
+      'invalid_tax_subcase',
+      'Der Unterfall gehört nicht zum gewählten Steuerfall.',
+      'tax_subcase',
+    );
+  if (!['known', 'not-applicable', 'unknown'].includes(result.tax_rate_status))
+    fail(
+      'invalid_tax_rate_status',
+      'Ungültiger Steuersatzstatus.',
+      'tax_rate_status',
+    );
+  if (result.tax_rate_status === 'known') {
+    if (
+      typeof result.tax_rate !== 'number' ||
+      !Number.isFinite(result.tax_rate) ||
+      result.tax_rate < 0 ||
+      result.tax_rate > 100 ||
+      !/^\d+(?:\.\d{1,2})?$/.test(String(result.tax_rate))
+    )
+      fail(
+        'invalid_tax_rate',
+        'Bekannter Steuersatz erfordert eine Prozentzahl von 0 bis 100 mit höchstens zwei Nachkommastellen.',
+        'tax_rate',
+      );
+    if (
+      selected &&
+      !selected.selectable_rate &&
+      !selected.allowed_rates.includes(result.tax_rate)
+    )
+      fail(
+        'tax_category_rate_mismatch',
+        'Dieser Steuersatz ist für den Fall nicht vorgesehen.',
+        'tax_rate',
+      );
+  } else if (result.tax_rate !== null)
+    fail(
+      'tax_rate_status_mismatch',
+      'Unbekannter oder nicht anwendbarer Steuersatz muss null sein.',
+      'tax_rate',
+    );
+  if (
+    selected &&
+    result.tax_rate_status !== 'unknown' &&
+    !selected.rate_statuses.includes(result.tax_rate_status)
+  )
+    fail(
+      'tax_category_rate_status_mismatch',
+      'Der Steuersatzstatus widerspricht dem Steuerfall.',
+      'tax_rate_status',
+    );
+  if (![...INPUT, ...OUTPUT, 'unknown'].includes(result.input_tax_deduction))
+    fail(
+      'invalid_input_tax_deduction',
+      'Ungültige Vorsteuerbehandlung.',
+      'input_tax_deduction',
+    );
+  if (
+    selected &&
+    result.input_tax_deduction !== 'unknown' &&
+    !selected.input_tax_deductions.includes(result.input_tax_deduction)
+  )
+    fail(
+      'tax_category_deduction_mismatch',
+      'Die Vorsteuerbehandlung passt nicht zum Steuerfall.',
+      'input_tax_deduction',
+    );
+  const percent = result.input_tax_deduction_percent;
+  if (
+    percent !== null &&
+    (typeof percent !== 'number' ||
+      !Number.isFinite(percent) ||
+      percent < 0 ||
+      percent > 100 ||
+      !/^\d+(?:\.\d{1,4})?$/.test(String(percent)))
+  )
+    fail(
+      'invalid_input_tax_deduction_percent',
+      'Abziehbarer Anteil muss zwischen 0 und 100 mit höchstens vier Nachkommastellen liegen.',
+      'input_tax_deduction_percent',
+    );
+  for (const key of [
+    'input_tax_deduction_basis',
+    'input_tax_deduction_reason',
+  ] as const)
+    if (result[key] !== null && !text(result[key]))
+      fail(
+        'invalid_input_tax_deduction_context',
+        'Grundlage und Begründung müssen nichtleere Texte sein.',
+        key,
+      );
+  if (
+    (['not-applicable', 'unknown'].includes(result.input_tax_deduction) &&
+      percent !== null) ||
+    (result.input_tax_deduction === 'not-deductible' &&
+      percent !== null &&
+      percent !== 0)
+  )
+    fail(
+      'input_tax_deduction_percent_mismatch',
+      'Abziehbarer Anteil und Vorsteuerbehandlung widersprechen sich.',
+    );
+  result.tax_context = validateContext(result.tax_context);
+  return result;
+}
+
+export interface TaxCaseRow extends TaxFields {
+  type?: string;
+  posting_kind: string;
+  currency?: string;
+  amount: number;
+  tax_amount: number;
+  tax_date?: string | null;
+  booking_date?: string;
+  coa_number?: string | null;
+  counter_coa_number?: string | null;
+  coa_framework?: string | null;
+  counter_coa_framework?: string | null;
+  parent_booking_id?: string | null;
+  invoice_id?: string | null;
+  [key: string]: unknown;
+}
+export interface TaxIssue {
+  code: string;
+  message: string;
+}
+export type TaxStep = 'posting' | 'ustva' | 'datev';
+const RC = new Set(['rc-incoming-eu-service', 'rc-incoming-foreign-service']);
+export function isPairedReverseCharge(
+  category: string | null | undefined,
+): boolean {
+  return category != null && RC.has(category);
+}
+export const NON_TAX_TECHNICAL_KINDS = [
+  'manual-tax',
+  'invoice-vat',
+  'invoice-vat-transfer',
+  'invoice-overpayment',
+  'invoice-credit-paid',
+  'invoice-credit-vat',
+  'invoice-credit-vat-pending',
+  'invoice-credit-liability',
+  'invoice-refund-vat',
+  'invoice-overpayment-refund',
+  'asset-depreciation',
+  'asset-disposal-depreciation',
+  'asset-disposal-residual',
+  'monthly-service-receipt',
+  'monthly-service-complete',
+  'monthly-service-cancel',
+  'monthly-service-refund',
+] as const;
+const TECHNICAL = new Set<string>(NON_TAX_TECHNICAL_KINDS);
+const ALL_KINDS = new Set([
+  ...NON_TAX_TECHNICAL_KINDS,
+  'invoice-revenue',
+  'invoice-payment',
+  'invoice-cancellation',
+  'invoice-credit-unpaid',
+  'invoice-refund',
+  'receivable',
+  'settlement',
+  'manual',
+  'import',
+  'payment',
+]);
+function provenanceIssues(row: TaxCaseRow): TaxIssue[] {
+  const missing: string[] = [];
+  const kind = row.posting_kind;
+  if (
+    kind === 'manual-tax' &&
+    (!text(row.tax_source_booking_id) || row.tax_components_valid !== true)
+  )
+    missing.push('tax_source_booking_id/verified_components');
+  if (
+    kind.startsWith('invoice-') ||
+    ['receivable', 'settlement'].includes(kind)
+  ) {
+    if (!text(row.invoice_id)) missing.push('invoice_id');
+    if (
+      [
+        'invoice-payment',
+        'invoice-vat-transfer',
+        'invoice-overpayment',
+      ].includes(kind) &&
+      !text(row.invoice_payment_id)
+    )
+      missing.push('invoice_payment_id');
+    if (kind.startsWith('invoice-credit-') && !text(row.invoice_correction_id))
+      missing.push('invoice_correction_id');
+    if (
+      [
+        'invoice-refund',
+        'invoice-refund-vat',
+        'invoice-overpayment-refund',
+      ].includes(kind) &&
+      !text(row.invoice_refund_id)
+    )
+      missing.push('invoice_refund_id');
+  }
+  if (
+    kind.startsWith('monthly-service-') &&
+    (!text(row.invoice_id) || !text(row.monthly_service_event_id))
+  )
+    missing.push('invoice_id/monthly_service_event_id');
+  if (kind.startsWith('asset-') && !text(row.asset_id))
+    missing.push('asset_id');
+  if (kind.startsWith('asset-disposal-') && !text(row.asset_disposal_id))
+    missing.push('asset_disposal_id');
+  return missing.map((field) => ({
+    code: 'tax_role_provenance_required',
+    message: `Die technische Buchungsrolle benötigt den serverseitig geprüften Ursprung ${field}.`,
+  }));
+}
+function sameFramework(row: TaxCaseRow, framework: string): boolean {
+  return (
+    row.coa_framework === framework && row.counter_coa_framework === framework
+  );
+}
+function pair(row: TaxCaseRow, debit: string, credit: string): boolean {
+  return row.coa_number === debit && row.counter_coa_number === credit;
+}
+function bank(number: string | null | undefined, framework: string): boolean {
+  return (
+    typeof number === 'string' &&
+    (framework === '04'
+      ? /^18\d{2}$/.test(number)
+      : framework === '03' && /^12\d{2}$/.test(number))
+  );
+}
+/** Only a bank/clearing or bank/personal-account balance pair is a payment.
+ * Account numbers/frameworks are supplied by same-tenant DB joins, not a DTO.
+ */
+function paymentPair(row: TaxCaseRow): boolean {
+  const framework = row.coa_framework;
+  if (
+    !framework ||
+    !sameFramework(row, framework) ||
+    !['03', '04'].includes(framework) ||
+    row.coa_number === row.counter_coa_number
+  )
+    return false;
+  const counterpart = (number: string | null | undefined) =>
+    typeof number === 'string' &&
+    (/^[1-9]\d{4}$/.test(number) ||
+      bank(number, framework) ||
+      (framework === '04'
+        ? ['1298', '1360', '1460', '3300'].includes(number)
+        : ['1360'].includes(number)));
+  return (
+    (bank(row.coa_number, framework) && counterpart(row.counter_coa_number)) ||
+    (bank(row.counter_coa_number, framework) && counterpart(row.coa_number))
+  );
+}
+function deductionIssues(fields: TaxFields): TaxIssue[] {
+  const issues: TaxIssue[] = [];
+  const mode = fields.input_tax_deduction,
+    percent = fields.input_tax_deduction_percent;
+  if (mode === 'unknown')
+    issues.push({
+      code: 'input_tax_deduction_unknown',
+      message: 'Die Vorsteuerbehandlung ist noch ungeklärt.',
+    });
+  if (mode === 'to-apportion' && percent === null)
+    issues.push({
+      code: 'input_tax_apportionment_unconfirmed',
+      message:
+        'Aufzuteilende Vorsteuer benötigt einen bestätigten abziehbaren Anteil.',
+    });
+  if (
+    (mode === 'to-apportion' ||
+      (mode === 'deductible' && percent !== null && percent < 100)) &&
+    (!fields.input_tax_deduction_basis || !fields.input_tax_deduction_reason)
+  )
+    issues.push({
+      code: 'input_tax_apportionment_evidence_required',
+      message:
+        'Teilabzug benötigt bestätigte Berechnungsgrundlage und Begründung.',
+    });
+  return issues;
+}
+
+/** Check supplied, DB-resolved accounts without deriving a tax case from them.
+ * Missing ordinary-account metadata is checked by the posting reader; payment
+ * and capital, whose exclusion depends on it, always require a proven pair.
+ */
+function commercialAccountPair(row: TaxCaseRow, sale: boolean): boolean {
+  const framework = row.coa_framework;
+  if (
+    !framework ||
+    !sameFramework(row, framework) ||
+    !['03', '04'].includes(framework)
+  )
+    return false;
+  const balance = (number: string) =>
+    /^[1-9]\d{4}$/.test(number) ||
+    (framework === '04'
+      ? /^[0-3]\d{3}$/.test(number)
+      : /^[01]\d{3}$/.test(number));
+  const commercial = (number: string) =>
+    sale
+      ? framework === '04'
+        ? /^4\d{3}$/.test(number)
+        : /^8\d{3}$/.test(number)
+      : framework === '04'
+        ? /^(?:[5-7]\d{3}|0\d{3}|1[01]\d{2}|470|500|670)$/.test(number)
+        : /^(?:[3-6]\d{3}|0[0-7]\d{2})$/.test(number);
+  const debit = row.coa_number ?? '',
+    credit = row.counter_coa_number ?? '';
+  return (
+    debit !== credit &&
+    ((commercial(debit) && balance(credit)) ||
+      (commercial(credit) && balance(debit)))
+  );
+}
+
+/** Pure semantic gate. It does not replace original-document, producer, profile,
+ * permission or period-lock checks in the transaction-bound posting reader.
+ * Validation always precedes role exclusions, including capital and payment.
+ */
+export function taxCaseIssues(row: TaxCaseRow, step: TaxStep): TaxIssue[] {
+  const issues: TaxIssue[] = [];
+  const add = (code: string, message: string) => issues.push({ code, message });
+  let fields: TaxFields;
+  try {
+    fields = normalizeTaxFields(row);
+  } catch (error) {
+    if (!(error instanceof BadRequestException)) throw error;
+    const response = error.getResponse();
+    const body =
+      typeof response === 'object' ? (response as Record<string, unknown>) : {};
+    return [
+      {
+        code:
+          typeof body.code === 'string'
+            ? body.code
+            : typeof body.error === 'string'
+              ? body.error
+              : 'invalid_tax_fields',
+        message:
+          typeof body.message === 'string' ? body.message : error.message,
+      },
+    ];
+  }
+  if (
+    row.tax_model_version !== TAX_MODEL_VERSION ||
+    row.tax_rule_version !== TAX_RULE_VERSION
+  )
+    add(
+      'tax_rule_version_unsupported',
+      'Für diese Modell-/Regelversion ist der Berechnungsschritt nicht freigegeben.',
+    );
+  if (
+    !Number.isSafeInteger(row.amount) ||
+    !Number.isSafeInteger(row.tax_amount)
+  ) {
+    add(
+      'unsafe_money_amount',
+      'Beträge müssen sichere SCALE=4-Ganzzahlen sein.',
+    );
+    return issues;
+  }
+  if (!ALL_KINDS.has(row.posting_kind))
+    add('invalid_posting_kind', 'Unbekannte buchungstechnische Rolle.');
+  issues.push(...provenanceIssues(row));
+  const effectiveDate = row.tax_date ?? row.booking_date;
+  if (!dateValid(effectiveDate))
+    add(
+      'tax_date_required',
+      'Ein gültiges Steuer- oder Buchungsdatum ist erforderlich.',
+    );
+  else if (!effectiveDate.startsWith('2026-'))
+    add(
+      'tax_rule_period_unsupported',
+      'Die aktive Steuerregel ist nur für 2026 freigegeben.',
+    );
+  if (row.booking_date !== undefined && !dateValid(row.booking_date))
+    add('invalid_booking_date', 'Ungültiges Buchungsdatum.');
+  if (
+    step === 'datev' &&
+    (!dateValid(row.booking_date) || !row.booking_date.startsWith('2026-'))
+  )
+    add(
+      'datev_period_unsupported',
+      'Der DATEV-Adapter gilt ausschließlich für Buchungsdaten in 2026.',
+    );
+  if ((row.currency ?? 'EUR') !== 'EUR')
+    add(
+      'foreign_currency_without_eur_basis',
+      'Ohne belegte EUR-Bemessungsgrundlage wird diese Währung nicht berechnet.',
+    );
+  if (fields.tax_rate_status === 'unknown')
+    add('tax_rate_unknown', 'Der Steuersatz ist noch ungeklärt.');
+  issues.push(...deductionIssues(fields));
+  if (fields.tax_rate_status !== 'known' && row.tax_amount !== 0)
+    add(
+      'unexpected_tax_without_rate',
+      'Nicht anwendbarer oder unbekannter Steuersatz erlaubt keinen Steuerbetrag.',
+    );
+  if (fields.tax_rate === 0 && row.tax_amount !== 0)
+    add(
+      'unexpected_tax_on_zero_rate',
+      'Ein echter Nullsteuersatz erlaubt keinen Steuerbetrag.',
+    );
+  if (row.posting_kind === 'invoice-cancellation')
+    add(
+      'paid_cancellation_requires_refund_evidence',
+      'Eine Stornierung bezahlten Entgelts ist ohne tatsächliche Rückzahlung keine Steuerkorrektur.',
+    );
+
+  if (
+    step !== 'posting' &&
+    row.posting_kind === 'manual' &&
+    [
+      'domestic-sale',
+      'domestic-purchase',
+      'rc-incoming-eu-service',
+      'rc-incoming-foreign-service',
+    ].includes(fields.tax_category ?? '') &&
+    row.tax_components_valid !== true
+  )
+    add(
+      'tax_components_incomplete',
+      'Die gebuchten Steuerkomponenten der Quelle sind nicht vollständig oder widersprüchlich.',
+    );
+  const selected = taxCaseById(fields.tax_category);
+  const technical = TECHNICAL.has(row.posting_kind);
+  const purePayment = row.posting_kind === 'payment';
+  if (technical) {
+    if (
+      fields.tax_category !== null ||
+      fields.tax_subcase !== null ||
+      fields.tax_rate_status !== 'not-applicable' ||
+      fields.input_tax_deduction !== 'not-applicable' ||
+      row.tax_amount !== 0
+    )
+      add(
+        'invalid_technical_tax_fields',
+        'Nicht steuerliche Komponenten benötigen keinen Steuerfall, nicht anwendbaren Satz/Vorsteuerabzug und Steuerbetrag null.',
+      );
+    if (step === 'datev')
+      add(
+        'datev_component_export_unsupported',
+        'Explizite Steuer-/Anlagenkomponenten benötigen einen geprüften Kontenexport ohne doppelte Steuerautomatik.',
+      );
+    return issues;
+  }
+  if (purePayment) {
+    if (
+      fields.tax_rate_status !== 'not-applicable' ||
+      fields.input_tax_deduction !== 'not-applicable' ||
+      row.tax_amount !== 0
+    )
+      add(
+        'unexpected_tax_on_payment',
+        'Eine reine Zahlung benötigt nicht anwendbaren Steuersatz/Vorsteuerabzug und Steuerbetrag null.',
+      );
+    if (row.type !== 'entry' || !paymentPair(row))
+      add(
+        'payment_balance_pair_required',
+        'Reine Zahlung erfordert ein geprüftes Bank-/Bestandskontenpaar ohne Erlös oder Aufwand.',
+      );
+    if (
+      fields.tax_category !== null &&
+      fields.tax_category !== 'non-taxable-outside-exchange'
+    )
+      add(
+        'payment_tax_case_mismatch',
+        'Ein Steuerfall darf nicht durch die Rolle payment aus der Prüfung entfernt werden.',
+      );
+  }
+  if (!selected) {
+    if (!purePayment)
+      add(
+        'tax_case_unknown',
+        'Steuerfall ungeklärt. Fall bestimmen, bevor gebucht, gemeldet oder exportiert wird.',
+      );
+    return issues;
+  }
+  const required = [
+    ...selected.required_fields,
+    ...(selected.subcases.find((s) => s.id === fields.tax_subcase)
+      ?.required_fields ?? []),
+  ];
+  for (const name of required) {
+    const value = name.startsWith('tax_context.')
+      ? fields.tax_context[name.slice('tax_context.'.length)]
+      : row[name];
+    if (value == null || value === '')
+      add('tax_context_required', `Für ${selected.label} fehlt ${name}.`);
+  }
+  if (!selected.support[step])
+    add(
+      `${step}_tax_case_unsupported`,
+      `${selected.label}: ${step} ist nicht freigegeben. Entwurf ergänzen oder fachlich unterstützten Bearbeitungsweg wählen.`,
+    );
+  if (fields.tax_category === 'non-taxable-outside-exchange') {
+    const emergence =
+      row.posting_kind === 'manual' &&
+      sameFramework(row, '04') &&
+      pair(row, '1298', '2900');
+    const contribution =
+      purePayment && sameFramework(row, '04') && pair(row, '1800', '1298');
+    if (
+      row.type !== 'entry' ||
+      row.currency !== 'EUR' ||
+      fields.tax_subcase !== 'share-capital-contribution' ||
+      fields.tax_rate_status !== 'not-applicable' ||
+      fields.input_tax_deduction !== 'not-applicable' ||
+      row.tax_amount !== 0 ||
+      (!emergence && !contribution)
+    )
+      add(
+        'invalid_non_taxable_capital',
+        'Stammkapital erfordert SKR04 1298 an 2900 als manual oder 1800 an 1298 als payment, EUR und nicht anwendbare Steuerangaben.',
+      );
+    if (row.amount === 0 || (row.amount < 0 && !text(row.reversal_of)))
+      add(
+        'capital_reversal_reference_required',
+        'Kapitalminderung benötigt den belegten Stornobezug; ein Nullbetrag ist kein Kapitalvorgang.',
+      );
+    return issues;
+  }
+  if (purePayment) return issues;
+  if (
+    selected.support.posting &&
+    selected.id !== 'domestic-sale' &&
+    !['manual', 'import'].includes(row.posting_kind)
+  )
+    add(
+      'tax_case_posting_role_mismatch',
+      'Eingangsleistungen dürfen nicht als ausgehende Rechnungs- oder Zahlungsbestandteile gebucht werden.',
+    );
+  if (
+    selected.support.posting &&
+    ['manual', 'import'].includes(row.posting_kind) &&
+    (row.coa_number != null || row.counter_coa_number != null) &&
+    !commercialAccountPair(row, selected.id === 'domestic-sale')
+  )
+    add(
+      'tax_case_account_effect_mismatch',
+      'Der Steuerfall benötigt ein passendes Erlös- beziehungsweise Aufwands-/Anlagenkonto und ein Bestandsgegenkonto.',
+    );
+  if (
+    selected.support.posting &&
+    fields.tax_rate_status === 'known' &&
+    ![7, 19].includes(fields.tax_rate!)
+  )
+    add(
+      'tax_rate_combination_unsupported',
+      'Dieser Satz ist erfassbar, aber für die Berechnung und Festschreibung noch nicht freigegeben.',
+    );
+  if (
+    fields.tax_category === 'domestic-sale' &&
+    fields.tax_subcase === 'zero-rated-pv'
+  )
+    add(
+      'tax_subcase_capture_only',
+      'Photovoltaik-Nullsteuersatz benötigt eine gesondert freigegebene Sachverhaltsprüfung.',
+    );
+  const ctx = fields.tax_context;
+  if (
+    selected.support.posting &&
+    [
+      'tax_components',
+      'calculation_basis',
+      'valuation_basis',
+      'correction_direction',
+      'original_tax_period',
+    ].some((key) => Object.hasOwn(ctx, key))
+  )
+    add(
+      'special_tax_calculation_unsupported',
+      'Sonderberechnungen und eigenständige Steuerkorrekturen dürfen nicht als gewöhnlicher Kernfall berechnet werden.',
+    );
+  if (['domestic-sale', 'domestic-purchase'].includes(selected.id)) {
+    if (ctx.tax_country !== undefined && ctx.tax_country !== 'DE')
+      add(
+        'domestic_tax_country_mismatch',
+        'Der Inlandsfall benötigt Deutschland als Steuerland.',
+      );
+    if (ctx.reporting_scheme !== undefined && ctx.reporting_scheme !== 'ustva')
+      add(
+        'domestic_reporting_scheme_mismatch',
+        'Dieser Inlandsfall gehört zur UStVA, nicht zu einem Sondermeldeweg.',
+      );
+  }
+  if (isPairedReverseCharge(selected.id)) {
+    if (fields.tax_rate !== 19)
+      add(
+        'reverse_charge_service_rate_unsupported',
+        'Freigegeben ist derzeit ausschließlich der Satz 19 %.',
+      );
+    if (ctx.tax_country !== 'DE' || ctx.reporting_scheme !== 'ustva')
+      add(
+        'reverse_charge_reporting_context_invalid',
+        'Eingangs-RC benötigt Steuerland DE und Meldeweg ustva.',
+      );
+    if (
+      ctx.supplier_country === 'DE' ||
+      typeof ctx.supplier_country !== 'string'
+    )
+      add(
+        'reverse_charge_supplier_country_invalid',
+        'Der Lieferant muss nach erklärtem Sachverhalt im Ausland ansässig sein.',
+      );
+    if (
+      selected.id === 'rc-incoming-eu-service' &&
+      (!EU.has(String(ctx.supplier_country)) || ctx.supplier_country === 'DE')
+    )
+      add(
+        'reverse_charge_eu_supplier_required',
+        '§ 13b Abs. 1 erfordert einen Lieferanten aus einem anderen EU-Mitgliedstaat.',
+      );
+    const legal = (typeof ctx.legal_basis === 'string' ? ctx.legal_basis : '')
+      .replace(/\s/g, '')
+      .toLowerCase();
+    const legalValid =
+      selected.id === 'rc-incoming-eu-service'
+        ? /§?13b(?:abs\.?1|\(1\))/.test(legal)
+        : /§?13b(?:abs\.?2|\(2\))(?:nr\.?1)/.test(legal);
+    if (!legalValid)
+      add(
+        'reverse_charge_legal_basis_mismatch',
+        'Die erklärte Rechtsgrundlage muss den ausgewählten §-13b-Tatbestand konkret benennen.',
+      );
+    if (
+      selected.id === 'rc-incoming-foreign-service' &&
+      fields.tax_subcase === 'work-supply'
+    )
+      add(
+        'tax_subcase_capture_only',
+        'Werklieferungen benötigen eine gesonderte Sachverhaltsprüfung; freigegeben ist die sonstige Eingangsleistung.',
+      );
+    if (!dateValid(row.tax_date))
+      add(
+        'reverse_charge_tax_date_required',
+        'Reverse Charge benötigt ein ausdrücklich bestimmtes Steuerdatum.',
+      );
+    if (step === 'ustva') {
+      const evidence = row.tax_case_evidence;
+      if (
+        !plainObject(evidence) ||
+        evidence.valid !== true ||
+        !Array.isArray(evidence.documents) ||
+        evidence.documents.length === 0
+      )
+        add(
+          'reverse_charge_case_evidence_required',
+          'Reverse Charge benötigt serverseitig geprüfte Originalbelege.',
+        );
+    }
+  }
+  if (selected.id === 'eu-distance-sale') {
+    if (fields.tax_subcase?.endsWith('-oss') && ctx.reporting_scheme !== 'oss')
+      add(
+        'distance_sale_reporting_scheme_mismatch',
+        'Dieser Unterfall ist ausschließlich OSS zugeordnet.',
+      );
+    if (
+      fields.tax_subcase?.endsWith('-ustva') &&
+      ctx.reporting_scheme !== 'ustva'
+    )
+      add(
+        'distance_sale_reporting_scheme_mismatch',
+        'Dieser Unterfall ist ausschließlich UStVA zugeordnet.',
+      );
+  }
+  if (
+    typeof ctx.tax_profile_valid_from === 'string' &&
+    dateValid(effectiveDate) &&
+    ctx.tax_profile_valid_from > effectiveDate
+  )
+    add(
+      'tax_profile_period_mismatch',
+      'Das angegebene Steuerprofil gilt am Steuerdatum noch nicht.',
+    );
+  if (
+    typeof ctx.tax_profile_valid_to === 'string' &&
+    dateValid(effectiveDate) &&
+    ctx.tax_profile_valid_to < effectiveDate
+  )
+    add(
+      'tax_profile_period_mismatch',
+      'Das angegebene Steuerprofil gilt am Steuerdatum nicht mehr.',
+    );
+  // Producer-specific invoice allocations are checked against their immutable
+  // originals separately; rounding an allocated payment anew loses cents.
+  if (
+    ['manual', 'import'].includes(row.posting_kind) &&
+    selected.support.posting &&
+    fields.tax_rate !== null
+  ) {
+    const expected =
+      row.posting_kind === 'import' && !isPairedReverseCharge(selected.id)
+        ? taxFromGross(row.amount, fields.tax_rate)
+        : taxFromNet(row.amount, fields.tax_rate);
+    if (
+      row.tax_amount !== expected &&
+      row.tax_amount !== roundMinor(expected, 2)
+    )
+      add(
+        'tax_amount_inconsistent',
+        'Der Steuerbetrag stimmt nicht mit Bemessungsgrundlage und Satz überein.',
+      );
+  }
+  if (step === 'datev' && fields.input_tax_deduction === 'to-apportion')
+    add(
+      'datev_apportionment_export_unsupported',
+      'DATEV-Aufteilungsschlüssel ist bekannt, die Übergabe der bestätigten Aufteilung aber noch nicht freigegeben.',
+    );
+  if (
+    step === 'datev' &&
+    fields.input_tax_deduction === 'deductible' &&
+    fields.input_tax_deduction_percent !== null &&
+    fields.input_tax_deduction_percent !== 100
+  )
+    add(
+      'datev_partial_deduction_export_unsupported',
+      'Die DATEV-Übergabe eines bestätigten Teilabzugs ist noch nicht freigegeben.',
+    );
+  return issues;
+}
+
+/** SCALE=4, exact decimal factor, ROUND_HALF_UP. Unknown is never zero. */
+export function deductibleTaxAmount(
+  tax: number,
+  fields: Pick<
+    TaxFields,
+    'input_tax_deduction' | 'input_tax_deduction_percent'
+  >,
+): number {
+  if (!Number.isSafeInteger(tax)) throw new RangeError('unsafe_money_amount');
+  const percent = fields.input_tax_deduction_percent;
+  if (fields.input_tax_deduction === 'unknown')
+    fail('input_tax_deduction_unknown', 'Vorsteuerabzug ist noch ungeklärt.');
+  if (
+    fields.input_tax_deduction === 'not-applicable' ||
+    fields.input_tax_deduction === 'not-deductible'
+  ) {
+    if (
+      percent !== null &&
+      !(fields.input_tax_deduction === 'not-deductible' && percent === 0)
+    )
+      fail(
+        'input_tax_deduction_percent_mismatch',
+        'Vorsteueranteil widerspricht der Abzugsbehandlung.',
+      );
+    return 0;
+  }
+  if (!['deductible', 'to-apportion'].includes(fields.input_tax_deduction))
+    fail('invalid_input_tax_deduction', 'Ungültige Vorsteuerbehandlung.');
+  if (percent === null) {
+    if (fields.input_tax_deduction === 'deductible') return tax;
+    fail(
+      'input_tax_apportionment_unconfirmed',
+      'Aufzuteilende Vorsteuer benötigt einen bestätigten Anteil.',
+    );
+  }
+  if (
+    !Number.isFinite(percent) ||
+    percent < 0 ||
+    percent > 100 ||
+    !/^\d+(?:\.\d{1,4})?$/.test(String(percent))
+  )
+    fail('invalid_input_tax_deduction_percent', 'Ungültiger Vorsteueranteil.');
+  // Shift the decimal string, rather than divide a binary float by 100.
+  const [whole, fraction = ''] = String(percent).split('.');
+  const digits = whole.padStart(3, '0');
+  const factor = `${digits.slice(0, -2)}.${digits.slice(-2)}${fraction}`;
+  return multiply(tax, factor);
+}
+
+export interface ReverseChargeAmounts {
+  basis: number;
+  tax_liability: number;
+  deductible_input_tax: number;
+  non_deductible_tax: number;
+}
+/** One source, paired liability and input VAT. An optional checked tax amount
+ * preserves the source invoice's accepted cent rounding, also on reversal.
+ */
+export function reverseChargeAmounts(
+  net: number,
+  fields: TaxFields,
+  taxAmount?: number,
+): ReverseChargeAmounts {
+  const normalized = normalizeTaxFields(fields);
+  if (
+    !isPairedReverseCharge(normalized.tax_category) ||
+    normalized.tax_rate_status !== 'known' ||
+    normalized.tax_rate !== 19
+  )
+    fail(
+      'reverse_charge_combination_unsupported',
+      'Dieser Reverse-Charge-Rechenfall ist nicht freigegeben.',
+    );
+  const issue = deductionIssues(normalized)[0];
+  if (issue) fail(issue.code, issue.message);
+  const expected = taxFromNet(net, normalized.tax_rate);
+  const liability = taxAmount ?? expected;
+  if (
+    !Number.isSafeInteger(liability) ||
+    (liability !== expected && liability !== roundMinor(expected, 2))
+  )
+    fail(
+      'tax_amount_inconsistent',
+      'Die Reverse-Charge-Steuerschuld entspricht nicht der Bemessungsgrundlage.',
+    );
+  const input = deductibleTaxAmount(liability, normalized);
+  return {
+    basis: net,
+    tax_liability: liability,
+    deductible_input_tax: input,
+    non_deductible_tax: liability - input,
+  };
+}
+
+export interface DatevTaxMapping {
+  version: string;
+  key: string | null;
+  rate: number | null;
+  path: 'key' | 'account';
+  supported: boolean;
+  blocking_reason: string | null;
+}
+/** Versioned mapping, not an EXTF export approval. A known reference key is
+ * returned even for a blocked combination, preserving the distinction between
+ * 100/101/102, 506/6506/9506 and OSS-only 285 versus UStVA-only 290.
+ */
+export function datevTaxMapping(
+  row: TaxFields & { booking_date: string; [key: string]: unknown },
+): DatevTaxMapping {
+  const selected = taxCaseById(row.tax_category);
+  let key: string | null = null;
+  let path: 'key' | 'account' = selected?.datev.path ?? 'key';
+  if (row.tax_category === 'domestic-sale')
+    key =
+      row.tax_rate === 19
+        ? '101'
+        : row.tax_rate === 7
+          ? '102'
+          : row.tax_rate_status === 'known'
+            ? '100'
+            : null;
+  const partial =
+    row.input_tax_deduction === 'deductible' &&
+    row.input_tax_deduction_percent !== null &&
+    row.input_tax_deduction_percent !== 100;
+  const apportion = row.input_tax_deduction === 'to-apportion' || partial;
+  if (row.tax_category === 'domestic-purchase') {
+    if (apportion)
+      key = row.tax_rate === 19 ? '9401' : row.tax_rate === 7 ? '9402' : null;
+    else if (row.input_tax_deduction === 'not-deductible') key = '490';
+    else if (row.input_tax_deduction === 'deductible')
+      key =
+        row.tax_rate === 19
+          ? '401'
+          : row.tax_rate === 7
+            ? '402'
+            : row.tax_rate_status === 'known'
+              ? '400'
+              : null;
+  }
+  if (row.tax_category === 'rc-incoming-eu-service' && row.tax_rate === 19) {
+    key = apportion
+      ? '9506'
+      : row.input_tax_deduction === 'deductible'
+        ? '506'
+        : row.input_tax_deduction === 'not-deductible'
+          ? '6506'
+          : row.input_tax_deduction === 'to-apportion'
+            ? '9506'
+            : null;
+  }
+  if (row.tax_category === 'eu-distance-sale') {
+    if (
+      row.tax_subcase === 'foreign-origin-de-destination-oss' &&
+      row.tax_context?.reporting_scheme === 'oss'
+    )
+      key = '285';
+    if (
+      row.tax_subcase === 'foreign-origin-de-destination-ustva' &&
+      row.tax_context?.reporting_scheme === 'ustva'
+    )
+      key = '290';
+  }
+  if (row.tax_category === 'travel-margin' && row.tax_rate === 19) key = '391';
+  if (row.tax_category === 'differential-margin' && row.tax_rate === 19)
+    key = '396';
+  if (row.posting_kind === 'payment' || TECHNICAL.has(String(row.posting_kind)))
+    path = 'account';
+  const issues = taxCaseIssues(
+    {
+      ...row,
+      posting_kind:
+        typeof row.posting_kind === 'string' ? row.posting_kind : '',
+      amount: row.amount as number,
+      tax_amount: row.tax_amount as number,
+    },
+    'datev',
+  );
+  let reason = issues[0]?.code ?? null;
+  if (!reason && partial) reason = 'datev_partial_deduction_export_unsupported';
+  if (!reason && path === 'key' && key === null)
+    reason = 'datev_key_mapping_unverified';
+  return {
+    version: DATEV_ADAPTER_VERSION,
+    key,
+    rate: row.tax_rate_status === 'known' ? row.tax_rate : null,
+    path,
+    supported: reason === null,
+    blocking_reason: reason,
+  };
+}

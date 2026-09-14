@@ -1,3 +1,5 @@
+import type { TaxFields } from "@/lib/tax-model"
+
 export type DocumentView = "data" | "preview" | "link"
 export type DocumentLink = {
   type: "booking" | "invoice"
@@ -20,7 +22,7 @@ export type DocumentRecord = {
   updated_at: string
   links: DocumentLink[]
 }
-export type DocumentBooking = {
+export type DocumentBooking = TaxFields & {
   id: string
   type: string
   booking_date: string
@@ -28,7 +30,7 @@ export type DocumentBooking = {
   notes: string
   amount_eur: string
   currency: string
-  lifecycle: string
+  lifecycle: "draft" | "posted" | "reversed"
   documents: { id: string }[]
 }
 export const DOCUMENT_ACCEPT = ".pdf,.png,.jpg,.jpeg,.xml,.txt,.zip"

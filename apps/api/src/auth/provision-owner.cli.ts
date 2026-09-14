@@ -1,15 +1,26 @@
 import 'reflect-metadata';
 import { ConfigService } from '@nestjs/config';
 import { DatabaseService } from '../database/database.service';
-import { provisionFirstOwner, type FirstOwnerInput } from './provision-owner';
+import {
+  issueFirstOwnerInvitation,
+  provisionFirstOwner,
+  type FirstOwnerInput,
+  type FirstOwnerInvitationInput,
+} from './provision-owner';
 import { assertAuthSecret } from '../common/security/auth-config';
 
-interface OperatorInput extends FirstOwnerInput {
+interface PasswordOperatorInput extends FirstOwnerInput {
+  mode?: never;
   databaseUrl: string;
   authSecret: string;
   authUrl: string;
 }
-const fields = [
+interface InvitationOperatorInput extends FirstOwnerInvitationInput {
+  mode: 'invitation';
+  databaseUrl: string;
+}
+type OperatorInput = PasswordOperatorInput | InvitationOperatorInput;
+const passwordFields = [
   'databaseUrl',
   'authSecret',
   'authUrl',
@@ -19,9 +30,21 @@ const fields = [
   'password',
   'reason',
 ];
+const invitationFields = [
+  'mode',
+  'databaseUrl',
+  'tenantId',
+  'email',
+  'name',
+  'reason',
+];
 function validInput(value: unknown): value is OperatorInput {
-  if (typeof value !== 'object' || value === null) return false;
+  if (typeof value !== 'object' || value === null || Array.isArray(value))
+    return false;
   const record = value as Record<string, unknown>;
+  if ('mode' in record && record.mode !== 'invitation') return false;
+  const fields =
+    record.mode === 'invitation' ? invitationFields : passwordFields;
   return (
     Object.keys(record).length === fields.length &&
     fields.every((key) => typeof record[key] === 'string')
@@ -47,6 +70,18 @@ async function main(): Promise<void> {
     const databaseUrl = new URL(value.databaseUrl);
     if (!['postgres:', 'postgresql:'].includes(databaseUrl.protocol))
       throw new Error('invalid_input');
+    if (value.mode === 'invitation') {
+      database = new DatabaseService(value.databaseUrl);
+      const invitation = await issueFirstOwnerInvitation(database, {
+        tenantId: value.tenantId,
+        email: value.email,
+        name: value.name,
+        reason: value.reason,
+      });
+      // This one-time bearer token must be redirected to protected output.
+      process.stdout.write(JSON.stringify(invitation) + '\n');
+      return;
+    }
     const authUrl = new URL(value.authUrl);
     if (
       !['https:', 'http:'].includes(authUrl.protocol) ||

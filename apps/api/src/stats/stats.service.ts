@@ -40,7 +40,7 @@ export class StatsService {
     const openRes = await this.db.execute(
       sql`select count(*)::int as c from bookings b
         where b.tenant_id = ${tid} and b.type = 'bank'
-        and not exists (select 1 from bookings k where k.parent_booking_id = b.id and k.tenant_id = ${tid} and k.status in ('posted', 'reversed', 'legacy'))`,
+        and not exists (select 1 from bookings k where k.parent_booking_id = b.id and k.tenant_id = ${tid} and k.status in ('posted', 'reversed'))`,
     );
     const invoicesRes = await this.db.execute(
       sql`select count(*)::int as c from invoices where tenant_id = ${tid} and document_type = 'invoice' and status in ('final', 'sent', 'partial', 'overdue')`,

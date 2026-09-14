@@ -8,7 +8,7 @@ The allowlist includes `booking_evidence`, `booking_capture_policies`, `invoice_
 
 ### Exact flags and metadata
 
-- `manifest.schema = 'vibeaccounting-backup/1'`.
+- `manifest.schema = 'vibeaccounting-backup/2'`, `tax_model_version='datev-v1'`, `tax_rule_version='datev-v1-2026.1'`.
 - `manifest.backup_id` identifies this backup using a fresh UUID.
 - `manifest.source_provenance` enumerates sorted original booking baseline IDs, actual `booking.db.insert` capture-event IDs and earlier `restore.*` observation IDs. Z3 exposes the same classification in `bundle.audit.source_provenance` and its manifest. These are retained source IDs, not inferred history. Baseline and restore observations never establish original capture time.
 - `manifest.restore_audit.actor = 'current_user'` explicitly means the actual database role executing the restore, not the exporting HTTP user's identity.
@@ -16,8 +16,12 @@ The allowlist includes `booking_evidence`, `booking_capture_policies`, `invoice_
 - `manifest.restore_audit.source_events` is the exact source `audit_events` row count, including observations of any earlier restore.
 - `manifest.restore_audit.observation_counts` enumerates each allowed `restore.<entity>.db.insert` count. It also includes `restore.number_range.allocate`, zero when the original ordinary reservation is reusable. An older high-water mark without that reservation generates a separately counted allocation observation.
 - `rowCounts` and `manifest.row_counts` describe source rows. Restored audit total is source events plus the sum of expected observation counts, never simple whole-table source equality.
-- Z3 `format = 'vibeaccounting-gobd-z3/1'`; its manifest hashes every non-manifest bundle part. `bundle.audit.entity_links` documents masterdata root IDs and contact-child parent IDs. Deleted historical entities are not represented as guaranteed live FKs.
+- Z3 `format = 'vibeaccounting-gobd-z3/2'` with the same tax-model/rule stamps; its manifest hashes every non-manifest bundle part. `bundle.audit.entity_links` documents masterdata root IDs and contact-child parent IDs. Deleted historical entities are not represented as guaranteed live FKs.
 - Closing snapshots retain their producer flags unchanged, including `completed_hgb:false`, `submission_ready:false` and `taxonomy:null`. `approved_preparation` is an attributed preparation review, not legal completion or transmission.
+
+All new tax fields, nulls and `tax_source_booking_id` are exported from actual columns, with the tenant-composite relationship and unchanged audit snapshots. `manual` sources contain net amounts; `manual-tax` rows are physical journal pairs and retain their source ID. No report or replay synthesizes additional VAT legs. WISO original keys, tax types and raw columns remain in their import audit event, separate from current tax context.
+
+Missing tax-model columns, removed lifecycle values and older financial rows fail before replay SQL is generated with `incompatible_tax_model`. A target preflight is the first statement of `data.sql`. See `../common/audit-restore-contract.md` for the operator boundary: there is no SQL-upload/backup-import HTTP endpoint. Old self-contained dumps cannot be executed as current-model restores.
 
 ## Execution order
 
@@ -52,6 +56,6 @@ The retained capital suite creates its own temporary databases on the authorized
 
 ## Technical writer and external scope
 
-`GET /v1/export/datev` remains blocked with `409`, `error:'datev_mapping_not_verified'`. The unused low-level DATEV formatter helpers have been removed. DATEV output remains unavailable and unaccepted. This lane has no reviewed replacement field mapping, automatic-tax-account policy, reversal mapping or genuine DATEV import acceptance evidence. Endpoint refusal is not DATEV success evidence.
+`GET /v1/export/datev` reads every journal candidate before role/status filtering and returns `409`, `error:'datev_export_blocked'` with per-source issues and the versioned reference mapping. Unknown cases, unsupported deduction combinations, unposted sources and technical components remain visible in the refusal. Manual taxable sources receive `datev_source_component_adapter_unsupported`: exporting a source through tax automation as well as its explicit tax pairs would double tax. When no source blocker applies, the endpoint still returns `datev_mapping_not_verified` because EXTF field mapping and actual DATEV acceptance are not approved. No CSV is emitted and no tax line is silently omitted.
 
 Actual tax transmission remains excluded by the user. External DATEV acceptance stays open. No operational backup scheduling, encrypted offsite retention, key recovery, deployed runtime/owner credential separation, production restore drill, legal approval or global release is claimed by these tests.

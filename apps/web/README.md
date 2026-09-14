@@ -24,6 +24,16 @@ Backend und PostgreSQL separat nach `AGENTS.md` starten, nur auf ausdrücklichen
 
 Es wurden keine Benutzer angelegt und keine bestehenden Zugangsdaten geändert. Neue lokale Konten bei Bedarf über den bestehenden Operator-Ablauf in `apps/api/src/auth/OPERATOR.md` provisionieren.
 
+## Steuerfallmodell im vorhandenen Frontend
+
+Journal, Festschreibungsvorschau, Bankquellen, Belegzuordnung und UStVA-Quellen lesen das Modell `datev-v1`. Steuerfall, Unterfall, Satzstatus, Prozentwert, Vorsteuerbehandlung, bestätigter Anteil, Grundlage, Begründung, Kontext, Buchungsrolle und Server-Regelversion bleiben getrennt. `null` wird nicht als 0 % angezeigt. Der aktive Buchungslebenszyklus umfasst nur `draft`, `posted` und `reversed`.
+
+Bezeichnungen und Unterstützung kommen aus `GET /v1/bookings/tax-cases`. Erfassung, Festschreibung, Korrektur, UStVA und DATEV werden getrennt dargestellt. Ein Katalogeintrag ist keine Freigabe einer konkreten Kombination. Bei fehlendem Katalog bleiben gespeicherte IDs sichtbar, ohne daraus Unterstützung abzuleiten. Die vorhandene Festschreibungsprüfung bleibt serverseitig; die Rücklesung vergleicht sämtliche Steuerfelder einschließlich Kontext und Regelversion mit dem geprüften Auftrag.
+
+Es gibt keinen neuen universellen Buchungseditor und keine neue Client-Steuerberechnung. Die Rechnungserfassung behält ihre bisherigen Dokument-/Positionsfelder. Ergänzende serverseitige Steuermetadaten werden gelesen, nicht als frei wählbare Schreibfelder in Rechnungskopien übernommen. Historische Kapitalentscheidungen bleiben separat lesbar und sind kein neuer Erfassungsweg.
+
+Die DATEV-Umstellung wurde ohne laufende Web/API-Dienste bearbeitet. Typecheck, Lint und Build ersetzen weder Browser-Abnahme noch HTTP-Rückleseprüfung. Für diesen Auftrag werden keine Tests ausgeführt oder ergänzt.
+
 ## Prüfen
 
 Aus dem Repository-Root:

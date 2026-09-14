@@ -205,36 +205,69 @@ Anlagekonten und rechtliche Eignung sind explizite Eingaben für `asset add`: `-
 
 `commands --json` zeigt den CLI-Befehlskatalog. Listen reichen `--page`, `--limit`, `--sort`, `--order`, `--search`, `--filters` weiter. Ob die API diese Optionen ausführt, muss am jeweiligen Endpunkt geprüft werden. Die CLI erfindet keine Paging-Ergebnisse und lädt nicht implizit alle Seiten.
 
-## Nicht umsatzsteuerbare Stammkapitalentstehung
+## Steuerfälle, Vorsteuer und Stammkapital
 
-`booking add`, `booking update` und `booking entry add` reichen `--tax-category` unverändert als `tax_category` weiter. `non-taxable-capital` bezeichnet ausschließlich eine Bareinlageforderung bei Kapitalentstehung. Es ist weder ein steuerfreier noch ein mit 0 % besteuerter Umsatz. Zulässig ist nur eine `entry` in EUR mit SKR04 Soll 1298 an Haben 2900, Steuersatz 0 und Steuerbetrag 0. Die API prüft, dass beide Konto-IDs zum eigenen Mandanten und Rahmen 04 gehören. Die CLI ersetzt keine Konto-IDs durch Kontonummern und führt keine zusätzlichen Kontenabfragen durch.
+Bei manuellen steuerpflichtigen Inlandsverkaufs-, Inlandskaufs- und RC-Buchungen bezeichnet `--amount` beziehungsweise `--amount-eur` die **Nettoquelle**. Die API erzeugt bei Festschreibung zusätzlich die tatsächlichen Steuerkomponenten. Bankimporte behalten den tatsächlichen Geldbetrag. Brutto nicht als Netto eingeben.
 
-Vor einer beauftragten Erstellung die Konto-IDs und den Originalbeleg prüfen. Das Beispiel verwendet Platzhalter, keinen Auftrag für Testbuchungen in Produktion:
+`booking tax-cases` liest ausschließlich `GET /v1/bookings/tax-cases`. Die Klartextanzeige nennt je Fall ID, Label, Unterfälle, zulässige Sätze, Vorsteuerbehandlungen und Pflichtfelder. Support für Erfassung, Festschreibung, Korrektur, UStVA und DATEV sowie `blocking_reason` stehen getrennt. `--json` liefert den vollständigen Katalog samt Modellversion und zusätzlichen Serverfeldern. Es gibt keine zweite festgeschriebene Fallliste in der CLI. Erfassungssupport ist keine Freigabe für Buchung, Meldung oder Export.
+
+`booking add`, `booking update` und `booking entry add` übertragen dieselben getrennten Steuerangaben:
+
+| CLI-Option | API-Feld | Eingabe |
+| --- | --- | --- |
+| `--tax-category` | `tax_category` | Fall-ID aus dem Katalog oder `null` für ungeklärt |
+| `--tax-subcase` | `tax_subcase` | Konkrete Unterfall-ID oder `null` |
+| `--tax-rate-status` | `tax_rate_status` | `known`, `not-applicable`, `unknown` |
+| `--tax-rate` | `tax_rate` | Unveränderter Prozentstring oder `null` |
+| `--input-tax-deduction` | `input_tax_deduction` | `deductible`, `not-deductible`, `to-apportion`, `not-applicable`, `unknown` |
+| `--input-tax-deduction-percent` | `input_tax_deduction_percent` | Bestätigter Anteil als JSON-Zahl von 0 bis 100 oder `null` |
+| `--input-tax-deduction-basis` | `input_tax_deduction_basis` | Bestätigte Grundlage oder `null` |
+| `--input-tax-deduction-reason` | `input_tax_deduction_reason` | Begründung oder `null` |
+| `--tax-context` | `tax_context` | JSON-Objekt mit fallabhängigen, vom Server validierten Angaben |
+| `--posting-kind` | `posting_kind` | Technische Rolle `manual` oder ausdrücklich `payment` |
+
+Nur das Literal `null` leert ein nullable Feld. Ausgelassene Update-Felder bleiben unberührt, auch beim Wechsel des Steuerfalls. `--tax-context '{}'` überträgt einen leeren Kontext; ein übergebenes Objekt ersetzt den Kontext ausdrücklich. Der Server prüft den vollständigen Zielzustand. Die CLI ergänzt weder Länder noch rechtliche Tatsachen, Kontometadaten oder steuerliche Freigaben.
+
+`known` mit `--tax-rate 0` ist ein echter Nullsteuersatz. `not-applicable` und `unknown` benötigen dagegen `tax_rate: null`. Ein fehlender Satz wird nie als 0 angezeigt oder übertragen; 0.19 wird nicht zu 19 Prozent. `to-apportion` bleibt ohne bestätigten Anteil offen. Die CLI berechnet weder Reverse Charge noch Vorsteuer oder steuerliche Sonderfälle. `tax_model_version` und `tax_rule_version` sind ausschließlich Serverangaben, keine Schreiboptionen.
+
+Neue Buchungen und Splits sind immer standardmäßig `draft`, auch mit beiden Konten. `--status posted` bleibt der ausdrücklich gewählte Festschreibungsauftrag. `posting_kind: payment` ersetzt keinen Steuerfall. `payment` und `exempt-review` werden als neue Fall-IDs abgewiesen; ungeklärt ist `tax_category: null`. Konten-, Beleg-, Perioden- und Fachprüfungen liegen bei der API.
+
+### Belegte Stammkapitalvorgänge
+
+Kapitalentstehung und tatsächliche Einzahlung sind wirtschaftlich getrennt. Das folgende Beispiel enthält Platzhalter und ist kein Auftrag für Testbuchungen oder Produktion:
 
 ```sh
+vibe-accounting booking tax-cases --json
 vibe-accounting skr --framework 04 --search 1298 --json
 vibe-accounting skr --framework 04 --search 2900 --json
 vibe-accounting booking add --type entry --date '<tatsaechlicher-tag>' --amount '<belegter-eur-betrag>' \
   --coa '<eigene-konto-id-1298>' --counter-coa '<eigene-konto-id-2900>' \
-  --tax-category non-taxable-capital --tax-rate 0 --tax-amount 0 --currency EUR \
+  --tax-category non-taxable-outside-exchange --tax-subcase share-capital-contribution \
+  --tax-rate-status not-applicable --tax-rate null --tax-amount 0 \
+  --input-tax-deduction not-applicable --input-tax-deduction-percent null \
+  --input-tax-deduction-basis null --input-tax-deduction-reason null \
+  --tax-context '{}' --posting-kind manual --currency EUR \
   --status draft --document-id '<original-id>' --json
-vibe-accounting booking show '<buchungs-id>'
-vibe-accounting booking post '<buchungs-id>' --json
+vibe-accounting booking show '<buchungs-id>' --json
 ```
 
-Widersprüchliche explizite `--tax-rate`- oder `--tax-amount`-Werte scheitern vor HTTP. Auch von null abweichende Nachkommastellen unterhalb SCALE=4 werden nicht weggerundet. Die CLI nullt keine Werte und ergänzt keine fehlenden Steuerfelder. Insbesondere `booking update --id <entwurf-id> --tax-category non-taxable-capital` lässt alle anderen Felder unverändert. Die API prüft den vollständigen Entwurf und weist vorhandene Konflikte ab. Gleiches gilt für Split-Erstellung und Festschreibung. Bankköpfe dürfen diese Kategorie nicht tragen.
+Die spätere Einzahlung Soll 1800 an Haben 1298 verwendet denselben fachlichen Unterfall und `--posting-kind payment`. Einen vorhandenen Bankkopf über `booking entry add --id '<bankkopf-id>'` kontieren, nicht einen zweiten Bankeingang oder eine zusätzliche freie Zahlung anlegen. Für beide Vorgänge die tatsächlichen Konto-IDs und Originalnachweise verwenden. Nicht aus Betrag, Konto oder Steuerbetrag 0 auf den Sachverhalt schließen. Festschreibung bleibt ein eigener ausdrücklicher Auftrag mit `booking post`.
 
-Die spätere Einzahlung, etwa Soll 1800 an Haben 1298, bleibt `payment`. Bei einem Bankimport den vorhandenen Bankkopf verwenden und dessen verknüpfte Entry-Kontierung über `booking entry add --id <bankkopf-id> --amount <belegter-eur-betrag> --coa <eigene-konto-id-1800> --counter-coa <eigene-konto-id-1298> --tax-category payment --tax-rate 0 --tax-amount 0 --status draft` erfassen. Nur die festgeschriebene Entry-Zeile wirkt im Hauptbuch. Keinen zweiten Bankkopf und keine zusätzliche freie Zahlungsbuchung neben dieser Zeile anlegen.
+### Rücklesung und Journal
 
-Ungeklärte Nullsteuerfälle bleiben `exempt-review`. Weder Betrag noch Konten oder 0 % lösen automatisch die neue Kategorie aus. Menschenlesbare Listen, Details, Split-Zeilen und Schreibbestätigungen unterscheiden Kapitalentstehung, Zahlung und ungeklärte Zuordnung anhand der zurückgegebenen Kategorie. `--json` bleibt die unveränderte API-Antwort.
+Nach Create, Update, Split und Festschreibung liest die CLI automatisch die konkrete Buchung über `GET /v1/bookings/:id`. Sie vergleicht die Steuerangaben mit Auftrag und Schreibantwort, einschließlich `null`, Prozentwerten, Kontextobjekt, Rolle und serverseitigen Modell-/Regelversionen. Bei Splits muss die gelesene `parent_booking_id` zum gewählten Kopf passen. Storno liest sowohl Gegenbuchung als auch Ursprung und prüft die gegenseitigen Verweise. Erst bestätigte Rücklesung erzeugt Erfolgsausgabe; `--json` liefert das vollständige zurückgelesene API-Objekt. Bei fehlenden Feldern, abweichendem Zustand oder einem Lesefehler erscheint keine Erfolgsausgabe. Eine fehlgeschlagene Rücklesung nimmt einen bereits erfolgten Schreibvorgang nicht zurück. Vor einer Wiederholung zuerst lesen, niemals blind erneut schreiben.
 
-Die UStVA schließt gültige Kapitalentstehung ohne Kennziffer, Umsatz oder Steuer aus, hält sie aber in `source_rows` und im Fingerprint fest. Fehlerhafte Kapitaldaten bleiben Blocker. Die Kategorie ersetzt keine Belege, Journal- oder Periodenprüfung. Eine Erfassungsrichtlinie ist optional und keine Voraussetzung für die UStVA; interne Frist- und Historienhinweise sind keine steuerlichen Blocker. Fehler erzeugen weiterhin Exit 1 und keine Erfolgsausgabe.
+`booking show` samt Splits, `bookings` und Kontierungsvorschläge zeigen Steuerfall, Unterfall, Satzstatus, Steuersatz, Vorsteuerbehandlung, Anteil, Grundlage, Begründung, Kontext, Rolle und Versionen getrennt. Fehlende Metadaten bleiben sichtbar unbekannt. Historische Klassifikationsentscheidungen werden getrennt von der ursprünglichen Kategorie gelesen, nicht als Neuanlageweg verwendet.
 
-### Festgeschriebene Kapital-Altbuchung
+```sh
+vibe-accounting booking journal --lifecycle draft --from 2026-01-01 --to 2026-12-31 --page 1 --limit 25 --json
+vibe-accounting booking journal --sort booking_date --direction desc --json
+vibe-accounting booking journal show '<entry-id>' --json
+```
 
-`booking capital preview --id '<buchungs-id>'` liest den aktuellen Fingerprint und Originalnachweis. `booking capital show --id '<buchungs-id>'` liefert eine vorhandene unveränderliche Entscheidung oder `null`. `booking capital classify --id '<buchungs-id>' --document-id '<original-id>' --reason '<gepruefte-begruendung>' --expected-fingerprint '<aktueller-fingerprint>'` erstellt ausdrücklich eine ergänzende Klassifikationsentscheidung für den belegten EUR-Altfall SKR04 1298 an 2900, `exempt-review` zu `non-taxable-capital`, Steuer null. Nur ein Owner mit den Token-Scopes `write` und `admin` darf diese Aktion ausführen. Ein produktiver Lauf benötigt einen gesonderten Auftrag.
+Die Journalabfragen verwenden die bestehenden Endpunkte `/v1/bookings/journal` und `/v1/bookings/journal/:id`. Antworten bleiben unverändert, einschließlich aller Steuerfelder, Konten, Originalverweise, Pagination, Jahre, Historie und Blocker. Nur Journal-Entries, keine Bankköpfe oder zusätzliche berechnete Steuerzeilen. Der aktive Lebenszyklus und Filter enthält ausschließlich `draft`, `posted`, `reversed`. Bankzuordnung, `journal_status` und der kompatible Anzeigestatus `open|linked|ok` bleiben davon getrennt.
 
-Originalbuchung, Konten, Beträge und ursprüngliche Kategorie bleiben unverändert. Nach der Aktion die Entscheidung mit `booking capital show`, die Buchung und die betroffenen UStVA-Perioden erneut lesen. Kein Journal-PUT, kein blindes Wiederholen und kein Storno als Ersatz für die Klassifikationsentscheidung. Fremde Belege, gesperrte Perioden, veraltete Fingerprints, ungeeignete Buchungen und Wiederholungen bleiben Fehler. Den Zielserver immer ausdrücklich mit `--instance` wählen; lokale Tests ausschließlich auf `http://localhost:3020`.
+Rechnungspositionen behalten ihren bestehenden Prozent- und SCALE=4-Vertrag. `invoice show --json` und Vorlagenrücklesung behalten zusätzliche Servermetadaten. Beim Kopieren in eine neue Vorlage oder einen Rechnungsentwurf werden serverseitige Buchungs-/Steuermetadaten nicht als frei gewählte Steuerwirkung mitgeschrieben. Das bestehende Positionsfeld `tax_rate` und seine Nullwerte bleiben erhalten. Keine neue Steuerfinalisierung durch bloße Metadatenübernahme.
 
 ## Abschlussvorbereitung
 

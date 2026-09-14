@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import { BOOKING_STATUS_HELP, COMMAND_FLAGS, CONTACT_DETAILS_HELP } from './commands.mjs';
 import { EXTRA_ROUTES, extraFlags } from './extra-commands.mjs';
 import { BOOLEAN_FLAGS } from './args.mjs';
-import { BOOKING_TAX_HELP } from './booking-tax.mjs';
+import { BOOKING_TAX_HELP, BOOKING_LIFECYCLES, TAX_RATE_STATUSES, INPUT_TAX_DEDUCTIONS } from './booking-tax.mjs';
 import { BOOKING_CONTROLS_HELP, CAPTURE_POLICY_HELP, INVOICE_PDF_HELP, TAX_SUPPLEMENT_HELP, PENDING_TAX_FLAGS, PENDING_TAX_APPLICATION_FLAGS, PENDING_TAX_PERIOD_FLAGS, PENDING_TAX_HELP, INVOICE_TRACKING_HELP } from './financial-commands.mjs';
 import { INVOICE_TEMPLATE_HELP } from './invoice-template-commands.mjs';
 import { INVOICE_REQUIRED_FIELDS_HELP } from './invoice-inputs.mjs';
@@ -45,6 +45,10 @@ const ENUMS = {
 };
 const CHOICES = {
   'booking:type': ['bank', 'entry'], 'booking:status': ['draft', 'posted'],
+  'booking:tax-rate-status': TAX_RATE_STATUSES, 'booking:input-tax-deduction': INPUT_TAX_DEDUCTIONS, 'booking:posting-kind': ['manual', 'payment'],
+  'booking:lifecycle': BOOKING_LIFECYCLES,
+  'booking journal:origin': ['manual', 'invoice', 'payment', 'asset', 'import', 'correction', 'other'],
+  'booking journal:sort': ['booking_date', 'amount', 'document_number'], 'booking journal:direction': ['asc', 'desc'],
   'contact:type': ['customer', 'supplier', 'own', 'insurance', 'other'],
   'invoice:type': ['invoice', 'quote'], 'invoice:status': ['draft', 'final', 'sent', 'paid', 'partial', 'overdue', 'cancelled'],
   'quote:status': ['draft', 'sent', 'accepted', 'declined', 'expired'],
@@ -113,21 +117,24 @@ const NOTES = {
   'invoice-template add': INVOICE_TEMPLATE_HELP,
   'invoice-template update': INVOICE_TEMPLATE_HELP,
   'invoice-template create-draft': INVOICE_TEMPLATE_HELP,
-  'booking capital preview': 'Liest die aktuelle Kapital-Klassifikationsvorschau samt Fingerprint und Originalnachweisen. Keine Änderung und keine Freigabe. Vor classify Quelle und Beleg prüfen.',
-  'booking capital show': 'Liest die unveränderliche Kapital-Klassifikationsentscheidung oder null. Nach classify genau diesen Eintrag und die UStVA erneut lesen.',
-  'booking capital classify': 'Append-only Entscheidung für den belegten posted-Altfall EUR, SKR04 Soll 1298 an Haben 2900, exempt-review zu non-taxable-capital, Steuer null. Originaljournal bleibt unverändert. Nur Owner, bei Token write und admin erforderlich. --expected-fingerprint aus der aktuellen booking capital preview unverändert übernehmen, --document-id und --reason ausdrücklich setzen. Gesperrte Perioden, ungeeignete Quellen und Wiederholungen werden abgewiesen. Produktiver Lauf nur nach gesonderter Freigabe; danach booking capital show und UStVA rücklesen. Kein Storno und kein Journal-PUT.',
+  'booking capital preview': 'Historischer Altfallweg, nicht für neue Stammkapitalbuchungen. Liest die aktuelle Kapital-Klassifikationsvorschau samt Fingerprint und Originalnachweisen. Keine Änderung und keine Freigabe. Vor classify Quelle und Beleg prüfen.',
+  'booking capital show': 'Historischer Altfallweg, nicht für neue Stammkapitalbuchungen. Liest die unveränderliche Kapital-Klassifikationsentscheidung oder null. Nach classify genau diesen Eintrag und die UStVA erneut lesen.',
+  'booking capital classify': 'Historischer Altfallweg, nicht der neue Steuerfall- oder Korrekturweg. Keine Reparaturfreigabe. Append-only Entscheidung für den belegten posted-Altfall EUR, SKR04 Soll 1298 an Haben 2900, exempt-review zu non-taxable-capital, Steuer null. Originaljournal bleibt unverändert. Nur Owner, bei Token write und admin erforderlich. --expected-fingerprint aus der aktuellen booking capital preview unverändert übernehmen, --document-id und --reason ausdrücklich setzen. Gesperrte Perioden, ungeeignete Quellen und Wiederholungen werden abgewiesen. Produktiver Lauf nur nach gesonderter Freigabe; danach booking capital show und UStVA rücklesen. Kein Storno und kein Journal-PUT.',
   'booking capture-policy add': CAPTURE_POLICY_HELP,
   'booking capture-policy': 'Liest die aktuelle optionale interne Erfassungsrichtlinie oder null. Kein Pflicht-Setup für Bankimport, Festschreibung oder UStVA. Token-Scope read erforderlich. Keine Richtlinie wird angelegt.',
   'booking controls': BOOKING_CONTROLS_HELP,
   'booking evidence add': 'Verknüpft einen Originalnachweis oder ergänzt eine ausdrücklich gewählte historische Erklärung. capture_review ist freiwillig, keine Pflicht für Routinevorgänge und keine Journalfreigabe. internal_exception bleibt eine begründete Owner-Ausnahme ohne Vorsteuer. Vorhandene Nachweise und Historie bleiben unverändert.',
-  bookings: BOOKING_STATUS_HELP,
-  'booking show': BOOKING_STATUS_HELP,
+  bookings: `${BOOKING_STATUS_HELP}\n${BOOKING_TAX_HELP}`,
+  'booking show': `${BOOKING_STATUS_HELP}\n${BOOKING_TAX_HELP}`,
+  'booking tax-cases': `GET /v1/bookings/tax-cases, ausschließlich lesend. Fall-IDs, Unterfälle, allowed_rates, input_tax_deductions und required_fields vom Server, kein zweiter Client-Katalog. Support capture/posting/correction/ustva/datev und blocking_reason getrennt anzeigen. --json erhält sämtliche API-Felder unverändert. Ein Katalogeintrag allein gibt keinen Vorgang frei.`,
+  'booking journal': `GET /v1/bookings/journal, nur Journal-Entries, keine Bankköpfe und keine zusätzliche Steuerberechnung. Stabile serverseitige Pagination und originale Kontenwirkung, Rohdaten inklusive aller Steuerfelder, Kontext, Rolle, Modell-/Regelversionen und null. lifecycle ausschließlich draft|posted|reversed. --direction statt --order.`,
+  'booking journal show': `GET /v1/bookings/journal/:id mit sämtlichen Steuerangaben, Nachweisen, Ursprüngen, Historie und Blockern. JSON unverändert, null ist kein Nullsteuersatz. Keine Mutation.`,
   'tokens create': 'Token-Erstellung verlangt eine berechtigte Web-Session unter /settings/tokens. Die Token-CLI kann keine Tokens erzeugen oder eigene Scopes hochstufen. Nur für ausdrücklich gewünschte optionale Erfassungsrichtlinien als Owner read, write und admin wählen. Standard sind 30 Tage; --expires-in-days erlaubt 1 bis 90. --no-expiry sendet ausdrücklich expiresInDays:null, kein automatischer Ablauf bis zum Widerruf. Nicht mit --expires-in-days kombinieren. Bei Verlust sofort widerrufen; bestehende Tokens werden nicht verlängert.',
   'auth login': 'Prüft /health und /v1/stats und speichert den Token privat. Keine Tokenausgabe. Pipe/Datei erlauben genau einen abschließenden LF oder CRLF, keine Leerzeichen.',
   doctor: 'Nur GET /health und GET /v1/stats. 403 beweist keine ungültige Identität. Keine erfundenen Scopes oder Benutzerangaben; kein Schreibtest.',
-  'booking add': `Ohne beide Konten standardmäßig Entwurf. --status posted fordert Festschreibung an; API prüft Konten und Belege.\n${BOOKING_TAX_HELP}`,
+  'booking add': `Immer standardmäßig Entwurf, auch mit beiden Konten. --status posted fordert Festschreibung an; API prüft Konten und Belege.\n${BOOKING_TAX_HELP}`,
   'booking update': `Ändert nur Entwürfe. Ausgelassene Felder bleiben unverändert; die API prüft den vollständigen Entwurf.\n${BOOKING_TAX_HELP}`,
-  'booking entry add': `Erstellt eine Entry-Kontierung am angegebenen Bankkopf. Die API prüft dieselben Kapitalbedingungen wie bei booking add.\n${BOOKING_TAX_HELP}`,
+  'booking entry add': `Erstellt standardmäßig eine Entry-Kontierung als Entwurf am angegebenen Bankkopf. Die API prüft denselben Steuerfallvertrag wie bei booking add. Rücklesung prüft die konkrete Kind-ID und parent_booking_id.\n${BOOKING_TAX_HELP}`,
   'booking rm': 'Nur löschbare Entwürfe. Festgeschriebene Buchungen mit booking reverse korrigieren.',
   'booking post': 'Festschreibung mit serverseitiger Konten-, Perioden- und Belegprüfung.',
   'booking reverse': 'Erzeugt Gegenbuchung, löscht keine Buchungshistorie.',
@@ -153,15 +160,16 @@ const NOTES = {
   'context remove': 'Entfernt nur Kontext und dessen aktive Auswahl im gewählten Scope, niemals Token.',
 };
 const INTEGERS = new Set(['page', 'limit', 'timeout-ms', 'year', 'current', 'level', 'expires-in-days', 'due-within-days', 'break-minutes', 'odometer-start', 'odometer-end', 'general-capture-days', 'draft-post-days', 'expected-version']);
-const DECIMALS = new Set(['amount', 'cost', 'net-price', 'tax-rate', 'tax-amount', 'min', 'max', 'useful-life', 'declining-rate']);
-const JSON_FLAGS = new Set(['items', 'addresses', 'types', 'roles', 'filters', 'seller-snapshot', 'buyer-snapshot', 'decisions', 'cash-coa-ids', 'from-invoice-json', 'payment-terms', 'template-periods', 'service-periods', 'monthly-services', 'command', 'evidence', 'allocations']);
+const DECIMALS = new Set(['amount', 'cost', 'net-price', 'tax-rate', 'tax-amount', 'min', 'max', 'useful-life', 'declining-rate', 'input-tax-deduction-percent']);
+const JSON_FLAGS = new Set(['items', 'addresses', 'types', 'roles', 'filters', 'seller-snapshot', 'buyer-snapshot', 'decisions', 'cash-coa-ids', 'from-invoice-json', 'payment-terms', 'template-periods', 'service-periods', 'monthly-services', 'command', 'evidence', 'allocations', 'tax-context']);
 const BOOLEAN_VALUES = new Set(['recipient-consent', 'number-assignment-confirmed', 'active', 'is-default', 'show-in-menu', 'movable-asset', 'independently-usable', 'disabled', 'no-input-vat', 'include-counter', 'overdue']);
 function option(name, command, spec, required) {
   const group = command.split(' ')[0];
   const noun = Object.entries(LIST_ALIASES).find(([, plural]) => plural === group)?.[0] ?? group;
   const choices = CHOICES[`${command}:${name}`] ?? CHOICES[`${noun}:${name}`] ?? ENUMS[name] ?? (BOOLEAN_VALUES.has(name) ? ['true', 'false'] : undefined);
   const type = BOOLEAN_FLAGS.has(name) ? 'boolean' : name === 'email' || (['invoice send', 'invoice tax-supplement send'].includes(command) && name === 'to') ? 'email' : INTEGERS.has(name) || spec.integers?.includes(name) ? 'integer' : DECIMALS.has(name) ? 'decimal' : JSON_FLAGS.has(name) ? 'json' : BOOLEAN_VALUES.has(name) || spec.booleans?.includes(name) ? 'boolean-string' : ['url', 'instance'].includes(name) ? 'url' : ['file', 'out', 'token-file', 'password-file'].includes(name) ? 'path' : /^(?:date|from|to|as-of|service-period-start|service-period-end)$|(?:-at|-date|-until)$/.test(name) ? 'date' : 'string';
-  return { name, type, required: required.includes(name), repeatable: name === 'item' || (command.startsWith('contact ') && ['type', 'role'].includes(name)), ...(choices ? { enum: choices } : {}), ...(name === 'timeout-ms' || name === 'page' || name === 'limit' ? { minimum: 1, ...(name === 'limit' ? { maximum: 100 } : {}) } : {}), ...(['token', 'token-file', 'token-stdin', 'password-file'].includes(name) ? { sensitive: true } : {}) };
+  const nullable = noun === 'booking' && ['tax-category', 'tax-subcase', 'tax-rate', 'input-tax-deduction-percent', 'input-tax-deduction-basis', 'input-tax-deduction-reason'].includes(name);
+  return { name, type, ...(nullable ? { nullable: true, nullLiteral: 'null' } : {}), ...(['tax-category', 'tax-subcase'].includes(name) ? { valuesFrom: 'booking tax-cases --json' } : {}), ...(name === 'input-tax-deduction-percent' ? { minimum: 0, maximum: 100 } : {}), required: required.includes(name), repeatable: name === 'item' || (command.startsWith('contact ') && ['type', 'role'].includes(name)), ...(choices ? { enum: choices } : {}), ...(name === 'timeout-ms' || name === 'page' || name === 'limit' ? { minimum: 1, ...(name === 'limit' ? { maximum: 100 } : {}) } : {}), ...(['token', 'token-file', 'token-stdin', 'password-file'].includes(name) ? { sensitive: true } : {}) };
 }
 function sample(o, command) {
   if (o.enum) return o.enum[0];
@@ -175,6 +183,7 @@ function sample(o, command) {
   if (command === 'invoice-template add' && o.name === 'items') return `'[{"description":"Beratung [MONAT JAHR]","quantity":"1","unit":"Monat","net_price":199900,"tax_rate":"19","service_period":{"kind":"month","offset":0}}]'`;
   if (command === 'invoice service-event add' && o.name === 'command') return `'{"type":"complete","item_id":"<uuid>","date":"2026-08-31","completed_confirmed":true}'`;
   if (command === 'invoice service-event add' && o.name === 'evidence') return `'{"document_id":"<uuid>","reason":"Tatsächlich geprüfter Abschlussbeleg"}'`;
+  if (o.name === 'tax-context') return "'{}'";
   if (o.type === 'json') return "'[]'";
   if (o.type === 'path') return o.name === 'out' ? './export.dat' : './eingabe.dat';
   if (o.name === 'id' || o.name.endsWith('-id') || o.name === 'idempotency-key') return "'<uuid>'";
@@ -228,14 +237,14 @@ export function leafHelp(command) {
     command.permissions ? `Berechtigung: ${command.permissions.role ? `Owner; ` : ''}Token-Scopes ${command.permissions.tokenScopes.join(' und ')}` : '',
     ...(command.conditionalPermissions ?? []).map((p) => `Berechtigung bei ${JSON.stringify(p.when)}: Owner; Token-Scopes ${p.tokenScopes.join(' und ')}`),
     command.positionals.length ? `Argumente: ${command.positionals.map((p) => `${p.name}${p.required ? ' (Pflicht)' : ' (optional)'}`).join(', ')}` : '',
-    'Optionen:', ...command.options.map((o) => `  --${o.name}${o.type === 'boolean' ? '' : ` <${o.type}>`}${o.required ? ' (Pflicht)' : ''}${o.repeatable ? ' (wiederholbar)' : ''}${o.enum ? `: ${o.enum.join('|')}` : ''}`),
+    'Optionen:', ...command.options.map((o) => `  --${o.name}${o.type === 'boolean' ? '' : ` <${o.type}>`}${o.required ? ' (Pflicht)' : ''}${o.repeatable ? ' (wiederholbar)' : ''}${o.nullable ? ' (Literal null erlaubt)' : ''}${o.valuesFrom ? `, Werte: ${o.valuesFrom}` : ''}${o.enum ? `: ${o.enum.join('|')}` : ''}`),
     ...(command.conditionalRequirements.length ? ['Bedingungen:', ...command.conditionalRequirements.map((r) => `  ${JSON.stringify(r)}`)] : []),
     'Beispiel:', ...command.examples.map((e) => `  ${e}`)].filter(Boolean).join('\n');
 }
 
 export function llmsDocs(catalog, full = false) {
   const intro = `# VibeAccounting Agent-CLI\n\nDeutschsprachige Buchhaltung. Plain ESM, Node >=22, keine externen Laufzeitabhängigkeiten.\n\n## Verbindliche Regeln\n\n- Tests ausschließlich lokal auf http://localhost:3020, niemals auf Produktion. Produktion nur für ausdrücklich beauftragte echte beleggestützte Vorgänge.\n- Vor jedem Schreibauftrag Ziel mit context show oder doctor --json prüfen. Keine Testbuchungen oder erfundenen Belege, Beträge, Identitäten, Scopes oder Behördenannahmen.\n- --json liefert rohe API-Daten auf stdout. Fehler als JSON auf stderr, Exit 1. Erfolg nicht aus leerem stdout ableiten.\n- EUR als Dezimalstrings übergeben; API-Minor-Units haben SCALE=4. Keine clientseitige Buchhaltungslogik erfinden.\n- Vollständige IDs unverändert verwenden. Bei paginierten Listen --page und --limit verwenden, maximal 100. invoice tax-supplement list liefert dagegen das vollständige Array ohne Paging-Optionen.\n- Vor Mutation präzise Blatthilfe lesen: vibe-accounting invoice refund add --help. commands --json enthält Typen, Pflichtfelder, Bedingungen, Aliase und Wirkungen.\n- write ändert Daten; download schreibt lokale Dateien; conditional-write kann schreiben. Import ohne --commit ist Vorschau. Keine blinden Wiederholungen nach Transportfehlern.\n- Tokens niemals ausgeben oder in Befehlszeilen/Logs kopieren. auth login --token-stdin oder --token-file verwenden. Tokenformat exakt va_ plus 48 kleine Hexzeichen. Genau ein LF/CRLF am Ende der Pipe/Datei erlaubt.\n- Kontextdateien enthalten ausschließlich URLs, niemals Tokens. context add dev --url http://localhost:3020 --scope local; context use dev --scope local. Änderungen verlangen explizites local/global.\n- Auswahl: --instance > ACCOUNTING_INSTANCE > lokale Auswahl > globale Auswahl. --context ist explizite Auswahl vor Umgebung; gemeinsam mit --instance verboten. Gleiche Namen: lokal vor global, --scope bei context show überschreibt dies. Aktive Kontexte werden nur in ihrem eigenen Scope aufgelöst.\n- context use ersetzt die bisherige Instanz im gleichen Scope. Gleichzeitiges instance/context in einer Datei ist ein Fehler, kein stiller Fallback. Entfernen löscht keine Tokens. Tokenauflösung bleibt hostbasiert, lokal vor global.\n- doctor liest nur /health und /v1/stats. 401 ungültig, 403 fehlende Berechtigung, Netzwerkfehler unbestimmt. Keine erfundenen Token-Scopes oder Benutzeridentitäten. --debug enthält nur sichere Transportdiagnose auf stderr; --timeout-ms setzt eine positive Millisekundenfrist.\n- Rechnungsfinalisierung, Versand, Zahlung, Storno, Korrektur und Rückzahlung sind verschiedene Vorgänge. Abschlussvorbereitung ist kein fertiger HGB-Abschluss und keine Steuerübermittlung.\n\n## Einstieg\n\nvibe-accounting --version\nvibe-accounting commands --json\nvibe-accounting context list --json\nvibe-accounting doctor --json\nvibe-accounting completion bash\nvibe-accounting completion zsh\nvibe-accounting docs llms --full\n`;
-  const bookingNotes = `\n## Bankquelle, Zuordnung und Journal\n\n${BOOKING_STATUS_HELP}\n\n## Optionale historische Erfassungskontrollen\n\n${BOOKING_CONTROLS_HELP}\n\n## Stammkapitalentstehung und Einzahlung\n\n${BOOKING_TAX_HELP}\n`;
+  const bookingNotes = `\n## Bankquelle, Zuordnung und Journal\n\n${BOOKING_STATUS_HELP}\n\n## Optionale historische Erfassungskontrollen\n\n${BOOKING_CONTROLS_HELP}\n\n## Steuerfälle, Vorsteuer und Stammkapital\n\n${BOOKING_TAX_HELP}\n`;
   const invoiceNotes = `\n## Verkäuferstammdaten\n\n${CONTACT_DETAILS_HELP}\n\n${NOTES['invoice add']}\n\n## Rechnungsvorlagen\n\n${INVOICE_TEMPLATE_HELP}\n\n## Monatsleistungen und belegte Ereignisse\n\n${MONTHLY_SERVICE_HELP}\n\n## PDF-Rechnungen und Steuernummer-Ergänzungen\n\n${INVOICE_PDF_HELP}\n\n${TAX_SUPPLEMENT_HELP}\n`;
   return full ? `${intro}${bookingNotes}${invoiceNotes}\n## Vollständiger Befehlskatalog\n\n${catalog.commands.map((c) => `### ${c.name}\n\n${leafHelp(c)}\n`).join('\n')}` : `${intro}${bookingNotes}${invoiceNotes}`;
 }

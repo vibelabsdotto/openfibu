@@ -166,7 +166,7 @@ export const documents = pgTable(
 );
 
 /** bookings. type bank|entry. Splits via parent_booking_id (self CASCADE).
- * Phase 1a: `status` draft|posted|reversed|legacy. posted/reversed/legacy
+ * `status` draft|posted|reversed. posted/reversed
  * sind unveränderbar (Service + DB-Trigger 0013); posted braucht zwei verschiedene
  * Konten und Betrag ≠ 0 (bookings_posted_invariant_check). `reversal_of` /
  * `reversed_by` verketten Storno und Ursprung. Auch `parent_booking_id` ist
@@ -187,14 +187,43 @@ export const bookings = pgTable(
     taxDate: date('tax_date'),
     coaId: uuid('coa_id').references(() => chartOfAccounts.id),
     counterCoaId: uuid('counter_coa_id').references(() => chartOfAccounts.id),
-    taxRate: numeric('tax_rate', { precision: 5, scale: 2 })
-      .notNull()
-      .default('0'),
+    taxRate: numeric('tax_rate', { precision: 5, scale: 2 }),
     taxAmount: bigint('tax_amount', { mode: 'number' }).notNull().default(0),
     amount: bigint('amount', { mode: 'number' }).notNull(),
     currency: text('currency').notNull().default('EUR'),
-    /** Steuerliche Einordnung (P0-06, src/common/tax.ts). */
-    taxCategory: text('tax_category').notNull().default('domestic-standard'),
+    /** Tax cases, rates and deduction are independent, versioned facts. */
+    taxCategory: text('tax_category'),
+    taxSubcase: text('tax_subcase'),
+    taxRateStatus: text('tax_rate_status', {
+      enum: ['known', 'not-applicable', 'unknown'],
+    })
+      .notNull()
+      .default('unknown'),
+    inputTaxDeduction: text('input_tax_deduction', {
+      enum: [
+        'deductible',
+        'not-deductible',
+        'to-apportion',
+        'not-applicable',
+        'unknown',
+      ],
+    })
+      .notNull()
+      .default('unknown'),
+    inputTaxDeductionPercent: numeric('input_tax_deduction_percent', {
+      precision: 7,
+      scale: 4,
+    }),
+    inputTaxDeductionBasis: text('input_tax_deduction_basis'),
+    inputTaxDeductionReason: text('input_tax_deduction_reason'),
+    taxContext: jsonb('tax_context')
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default({}),
+    taxModelVersion: text('tax_model_version').notNull(),
+    taxRuleVersion: text('tax_rule_version').notNull(),
+    /** Generated manual-tax pair; tenant-composite deferred FK in 0050. */
+    taxSourceBookingId: uuid('tax_source_booking_id'),
     /** Buchungstechnische Rolle für UStVA-Abgrenzung. */
     postingKind: text('posting_kind').notNull().default('manual'),
     // Composite, deferred source FKs are enforced by migrations 0014/0022.
@@ -239,12 +268,54 @@ export const bookings = pgTable(
       .where(sql`${t.reversalOf} IS NOT NULL`),
     check(
       'bookings_status_check',
-      sql`${t.status} IN ('draft', 'posted', 'reversed', 'legacy')`,
+      sql`${t.status} IN ('draft', 'posted', 'reversed')`,
     ),
     check(
       'bookings_posted_invariant_check',
-      sql`${t.status} IN ('draft', 'legacy') OR (${t.coaId} IS NOT NULL AND ${t.counterCoaId} IS NOT NULL AND ${t.coaId} <> ${t.counterCoaId} AND ${t.amount} <> 0)`,
+      sql`${t.status} = 'draft' OR (${t.type} = 'entry' AND ${t.coaId} IS NOT NULL AND ${t.counterCoaId} IS NOT NULL AND ${t.coaId} <> ${t.counterCoaId} AND ${t.amount} <> 0)`,
     ),
+    check(
+      'bookings_tax_rate_state_check',
+      sql`(${t.taxRateStatus} = 'known' AND ${t.taxRate} IS NOT NULL AND ${t.taxRate} BETWEEN 0 AND 100) OR (${t.taxRateStatus} IN ('not-applicable','unknown') AND ${t.taxRate} IS NULL)`,
+    ),
+    check(
+      'bookings_input_tax_deduction_check',
+      sql`${t.inputTaxDeduction} IN ('deductible','not-deductible','to-apportion','not-applicable','unknown') AND (${t.inputTaxDeductionPercent} IS NULL OR ${t.inputTaxDeductionPercent} BETWEEN 0 AND 100)`,
+    ),
+    check(
+      'bookings_tax_identity_check',
+      sql`(${t.taxCategory} IS NULL OR (${t.taxCategory} ~ '^[a-z][a-z0-9]*(-[a-z0-9]+)*$' AND ${t.taxCategory} NOT IN ('payment','exempt-review','non-taxable-capital','domestic-standard','domestic-reduced','domestic-other','domestic-zero','input-standard','input-reduced','input-other','input-rc-eu-service','input-rc-third-country-service','rc-incoming-third-country-service'))) AND (${t.taxSubcase} IS NULL OR (${t.taxCategory} IS NOT NULL AND ${t.taxSubcase} ~ '^[a-z][a-z0-9]*(-[a-z0-9]+)*$'))`,
+    ),
+    check(
+      'bookings_tax_context_check',
+      sql`jsonb_typeof(${t.taxContext}) = 'object'`,
+    ),
+    check(
+      'bookings_tax_context_values_check',
+      sql`booking_tax_context_valid(${t.taxContext})`,
+    ),
+    check(
+      'bookings_tax_deduction_context_check',
+      sql`(${t.inputTaxDeductionBasis} IS NULL OR (length(btrim(${t.inputTaxDeductionBasis}))>0 AND length(${t.inputTaxDeductionBasis})<=4000)) AND (${t.inputTaxDeductionReason} IS NULL OR (length(btrim(${t.inputTaxDeductionReason}))>0 AND length(${t.inputTaxDeductionReason})<=4000)) AND (${t.inputTaxDeduction} NOT IN ('not-applicable','unknown') OR ${t.inputTaxDeductionPercent} IS NULL) AND (${t.inputTaxDeduction} <> 'not-deductible' OR ${t.inputTaxDeductionPercent} IS NULL OR ${t.inputTaxDeductionPercent}=0)`,
+    ),
+    check(
+      'bookings_tax_version_check',
+      sql`${t.taxModelVersion} = 'datev-v1' AND ${t.taxRuleVersion} = 'datev-v1-2026.1'`,
+    ),
+    index('bookings_tax_source_idx').on(t.tenantId, t.taxSourceBookingId),
+    uniqueIndex('bookings_tax_source_pair_unique')
+      .on(t.tenantId, t.taxSourceBookingId, t.coaId, t.counterCoaId)
+      .where(sql`${t.taxSourceBookingId} IS NOT NULL`),
+    foreignKey({
+      name: 'bookings_tenant_tax_source_fk',
+      columns: [t.tenantId, t.taxSourceBookingId],
+      foreignColumns: [t.tenantId, t.id],
+    }),
+    check(
+      'bookings_tax_source_role_check',
+      sql`(${t.postingKind} = 'manual-tax') = (${t.taxSourceBookingId} IS NOT NULL) AND (${t.taxSourceBookingId} IS NULL OR (${t.taxSourceBookingId} <> ${t.id} AND ${t.type} = 'entry' AND ${t.status} IN ('posted','reversed')))`,
+    ),
+    check('bookings_tax_capture_check', sql`booking_tax_capture_valid(${t})`),
     foreignKey({
       name: 'bookings_tenant_coa_fk',
       columns: [t.tenantId, t.coaId],

@@ -1,0 +1,165 @@
+# DATEV-orientiertes Steuerfallmodell
+
+## Umfang und Einführung
+
+Dieses Dokument konkretisiert das vereinbarte Modell. Max hat dessen lokale Umsetzung und die Entfernung des Buchungsstatus `legacy` beauftragt. Der neue Vertrag ersetzt das frühere Steuerkategorienmodell für neue Erfassungen nach dem Cutover.
+
+Der Katalog ist kein Versprechen vollständiger Steuerunterstützung. Nicht beauftragte Sonderberechnungen, OSS, ZM, ELSTER und externe DATEV-Abnahme bleiben gesonderte Arbeit. Ein gespeicherter Entwurf darf solche Fälle erfassen, aber nicht still als freigegebenen normalen Inlandsumsatz verbuchen. Die serverseitige Katalogantwort nennt unterstützte Schritte und Blocker.
+
+Der geplante Neuanfang ist ein **separater Operatorvorgang**. Die vorbereitete Migration darf bei vorhandenem betroffenen Finanzbestand nur abbrechen. Sie darf weder löschen noch historische Kategorien in neue Bedeutungen umschreiben. Bereits angewendete Migrationsdateien bleiben erhalten. Die lokale Umsetzung ist keine Freigabe für Datenbankreset, produktive Migration, Push oder Deployment.
+
+Vor einem später freigegebenen Reset sind Originaldaten, Buchungen, Auditspur, Snapshots, Entscheidungen und Abgabeakten mit der zugehörigen Software-/Schemafassung zu archivieren. Die Originalbelege allein ersetzen diese Historie nicht. Ein alter Export ist kein ungeprüft in das neue Modell importierbarer Finanzbestand. Historische Daten werden nicht durch neue Defaultwerte oder neu berechnete Hashes passend gemacht.
+
+## Getrennte Angaben
+
+- `tax_category`: stabile fachliche Fall-ID ohne Prozent im Namen; `null` ist ungeklärt.
+- `tax_subcase`: konkreter Unterfall, soweit die Fallgruppe ihn verlangt.
+- `tax_rate_status`: `known`, `not-applicable` oder `unknown`.
+- `tax_rate`: Prozentwert nur bei `known`; sonst `null`. `known` mit `0` ist ein echter Nullsteuersatz, keine Steuerbefreiung und kein Nicht-Leistungsaustausch.
+- `input_tax_deduction`: `deductible`, `not-deductible`, `to-apportion`, `not-applicable` oder `unknown`.
+- `input_tax_deduction_percent`: bestätigter abziehbarer Anteil von 0 bis 100, soweit benötigt.
+- `input_tax_deduction_basis` und `input_tax_deduction_reason`: bestätigte Grundlage und Begründung für den Teilabzug. Ein unbekannter Anteil wird nicht auf null Prozent reduziert.
+- `tax_context`: fallabhängig validierte Angaben, insbesondere `legal_basis`, `supplier_country`, `customer_country`, `origin_country`, `destination_country`, `tax_country`, `vat_id` und `reporting_scheme`.
+- `tax_model_version` und `tax_rule_version`: vom Server vergebene Versionen des erfassten Fachfalls. Keine freie Schreibwahl des Clients.
+- `posting_kind`: Buchungsrolle, getrennt vom Steuerfall. `payment` ist eine reine Zahlung, nicht die Sammelkategorie für ungeklärte Vorgänge.
+
+Konten, organisatorische Kategorien und ertragsteuerlicher Betriebsausgabenabzug sind weitere getrennte Angaben. Ein ausgewähltes Konto oder eine Kategorie `business` bestätigt keinen Vorsteuerabzug. Die Kombination muss zum Fall, Datum, Steuerprofil und Nachweis passen. Teilweise bestätigte Angaben bleiben ein Entwurf mit Blocker.
+
+## Beträge und aktuell freigegebener Rechenumfang
+
+Bei manuellen steuerpflichtigen Inlandsverkaufs-, Inlandskaufs- und RC-Quellen ist `amount` der Nettobetrag der Hauptbuchungszeile. `tax_amount` ist die dazugehörige gesamte Steuer, vor Begrenzung des Vorsteuerabzugs. Die Festschreibung erzeugt die erforderlichen echten Steuerkomponenten als eigene `manual-tax`-Zeilen mit `tax_source_booking_id`. Der Bankursprung bleibt dagegen die tatsächliche Geldbewegung. Einen Bruttobetrag nicht unverändert als Nettoquelle eingeben.
+
+Zur Festschreibung sind derzeit die abgegrenzten Kernfälle `domestic-sale`, `domestic-purchase`, `rc-incoming-eu-service`, `rc-incoming-foreign-service` und `non-taxable-outside-exchange` implementiert. Die konkrete Unterfall-, Satz-, EUR-/Konten-/Nachweis- und Kontextprüfung bleibt verbindlich. Die gegenwärtige Regelversion ist `datev-v1-2026.1`; kein beliebiges Jahr ist damit freigegeben. Weitere Katalogfälle sind als Entwurf erfassbar, nicht automatisch buchbar.
+
+EÜR kann RC mit nichtabziehbarem Anteil noch nicht verlässlich der Geldbewegung zuordnen. Solche Fälle blockieren dort ausdrücklich mit `euer_reverse_charge_non_deductible_cash_allocation_unsupported`. Das ist eine Grenze dieses Berichts, kein fehlender Ausweis der physischen Steuerkomponenten im Journal. DATEV-Ausgabe bleibt insgesamt bis zur gesonderten Abnahme gesperrt.
+
+## Buchungslebenszyklus
+
+`draft` → `posted` → `reversed`.
+
+Neue manuelle Buchungen beginnen ohne ausdrückliche Festschreibung als `draft`. Die positive Fachprüfung schreibt nichts. Die berechtigte Festschreibungsaktion prüft den aktuellen Stand erneut und bindet ihn an den vorhandenen Fingerprint-/Idempotenzvertrag. Entwürfe bleiben nur im Rahmen ihrer geschützten Ursprungs- und Belegbeziehungen löschbar. Originale und Auditspur werden dadurch nicht vernichtet.
+
+Festgeschriebenes geht nicht zurück auf Entwurf. Korrekturen erzeugen verknüpfte Folgeereignisse, mit unverändertem Original und Regelstand. Der Prüfzustand, die Bankzuordnung, Zahlung, Periodensperre und Meldung sind keine weiteren Buchungsstatus. `legacy` ist kein neuer Lifecycle-Wert. Historische SQL-Migrationen und das Referenzfrontend `apps/legacy` werden nicht wegen dieses Namens gelöscht.
+
+## Katalog und Agent-Vertrag
+
+`GET /v1/bookings/tax-cases` liefert unter den bestehenden Mandanten-/Authentisierungsregeln:
+
+```ts
+{
+  model_version: 'datev-v1',
+  cases: Array<{
+    id: string;
+    label: string;
+    kind: 'transaction' | 'correction';
+    subcases: Array<{ id: string; label: string }>;
+    allowed_rates: number[];
+    input_tax_deductions: string[];
+    required_fields: string[];
+    support: {
+      capture: boolean;
+      posting: boolean;
+      correction: boolean;
+      ustva: boolean;
+      datev: boolean;
+    };
+    blocking_reason: string | null;
+  }>;
+}
+```
+
+Der Katalog ersetzt unabhängige Steuerlisten in API, CLI und Web. Ein Supportwert beschreibt den implementierten Weg, nicht die Freigabe eines konkreten Belegs. Konkrete Buchungen brauchen weiterhin die schreibfreie Prüfung. Die statische Route steht vor dynamischen `:id`-Routen.
+
+## Fachliche Grenzen
+
+- Inlandsverkauf und Inlandskauf haben jeweils eine Fall-ID, unabhängig vom Steuersatz. Beim Kauf wird der bestätigte Vorsteuerabzug eigenständig berücksichtigt.
+- Eingehendes Reverse Charge erzeugt die Steuerschuld und den zulässigen Vorsteueranteil aus demselben Fachvorgang. Beide Komponenten bleiben getrennt nachvollziehbar. Keine zwei frei voneinander unabhängigen `input-rc-*`-Kategorien und keine doppelte Wirkung aus mehreren Reportzeilen.
+- `to-apportion` ohne bestätigte Aufteilung sperrt die Festschreibung. Geld bleibt SCALE=4 mit den gemeinsamen ROUND_HALF_UP-Hilfen, keine zweite Browserberechnung.
+- § 13b Abs. 2 Nr. 1 bezeichnet Leistungen ausländischer Unternehmer, nicht ausschließlich Drittlandsleistungen. Die konkreten weiteren §-13b-Tatbestände bleiben eigene IDs.
+- Technische Gegen-, Steuer-, Monatsleistungs- und AfA-Zeilen dürfen keinen Kapitalunterfall vortäuschen. Ihre Rolle und ihr bestätigter fachlicher Ursprung bestimmen, ob sie selbst eine zusätzliche Steuerwirkung tragen.
+- Bankköpfe bleiben Bankursprünge, keine nochmals steuerwirksamen Journalzeilen. Ein ungeklärter Import bleibt ungeklärt. DATEV-/WISO-Originalschlüssel, Funktionen und Quellkontext bleiben erhalten.
+- UStVA, Jahres-/Kontenberichte, Export, Fachbackup und Restore dürfen neue Steuerangaben nicht verlieren. Neue Snapshots binden die relevanten Felder. Nicht unterstützte Formate oder Steuerwirkungen scheitern mit konkretem Grund statt auf alte Defaultwerte zurückzufallen.
+
+## Stammkapital
+
+Die Kapitalentstehung wird ausdrücklich als `non-taxable-outside-exchange` mit `tax_subcase: 'share-capital-contribution'` erfasst. Satzstatus und Vorsteuerabzug sind `not-applicable`, der Satz ist `null`, Steuer null. Das ist kein Umsatz zum Nullsteuersatz.
+
+Der abgegrenzte Fall bleibt die vollständig eingeforderte EUR-Bareinlage im SKR04, Soll 1298 an Haben 2900. Die spätere Einzahlung, Soll 1800 an Haben 1298, hat die Rolle `payment`. Der Bankkopf und seine Kontierungszeile dürfen nicht zu zwei Zahlungen werden. Der Ablauf erzeugt weder Umsatz noch Aufwand. Andere Kapital- oder Bilanzfälle brauchen eine eigene ausdrücklich unterstützte Einordnung.
+
+Neue Fälle benötigen keine einmalige Altfall-Klassifikationsentscheidung. Der bekannte produktive Altfall und sein Nachweisfehler werden durch diesen lokalen Modellumbau nicht repariert. Sein Original bleibt bis zu einem gesonderten Vorgang unverändert.
+
+## DATEV als versionierter Adapter
+
+Interne IDs sind keine BU-Schlüssel. Die Referenz ist die von Max bereitgestellte Originaldatei `st63880282379_de.xlsx`, `Tabelle1` einschließlich Fußnoten, [DATEV-Dokument 0907048](https://wissensplattform.apps.datev.de/help/document/0907048). Quelle und Zielversion gehören zur Zuordnung.
+
+- 101, 102 und 100 unterscheiden Satz-/Schlüsselvarianten desselben gewöhnlichen Inlandsumsatzes.
+- 506, 6506 und 9506 unterscheiden den Vorsteuerabzug bei derselben EU-Dienstleistung nach § 13b Abs. 1.
+- 285 und 290 bleiben wegen OSS gegenüber UStVA verschiedene Zuordnungen. Eine ähnliche Länder-/Satzkombination beseitigt diesen Unterschied nicht.
+- 101, 391 und 396 bleiben verschiedene Berechnungsregeln trotz 19 Prozent und Kz 81. Reiseleistung und Differenzbesteuerung erhalten keine gewöhnliche Netto-mal-Satz-Berechnung.
+- Einfuhrumsatzsteuer, Durchschnittssatzvorsteuer, §-15a-Berichtigung, Nachsteuer und §-14c-Fälle können einen Konten-/Funktionsweg statt eines normalen Steuerschlüssels brauchen.
+- Historische Mehrdeutigkeiten wie Schlüssel 49 und zusammengesetzte Werte wie 7/0,8 werden nicht geraten. Ohne vollständigen Quellkontext bleibt ein Import blockiert.
+
+Ein Exportmapping ist keine externe DATEV-Abnahme. Unvollständige Melde-/Exportwege bleiben gesperrt. Korrekturereignisse wie § 15a, OSS-Korrektur, Nachsteuer und § 14c werden nicht als gewöhnliche Verkaufsumsätze modelliert.
+
+## Vollständiger Bezeichnungskatalog
+
+Die 52 folgenden Bezeichnungen stammen unverändert aus dem bestätigten Ticket. Die konkreten IDs, Pflichtangaben, Unterfälle und aktuellen Supportgrenzen liefert der Server.
+
+- Steuerpflichtiger Inlandsumsatz
+- Eingangsrechnung Inland
+- Steuerfreier Umsatz mit Vorsteuerabzugsrecht
+- Steuerfreier Umsatz ohne Vorsteuerabzugsrecht
+- Kleinunternehmerumsatz
+- Innergemeinschaftliche Lieferung
+- Innergemeinschaftliche Verbringung eigener Waren
+- EU-Fernverkauf von Waren
+- Im anderen EU-Land steuerpflichtige Warenlieferung an Abnehmer mit USt-IdNr.
+- Im anderen EU-Land steuerpflichtige Dienstleistung
+- EU-B2B-Dienstleistung nach § 18b Satz 1 Nr. 2
+- Im Inland nicht steuerbarer Auslandsumsatz mit Nettoerfassung
+- Innergemeinschaftliches Dreiecksgeschäft
+- Steuerpflichtiger innergemeinschaftlicher Erwerb
+- Innergemeinschaftlicher Erwerb neuer Fahrzeuge
+- Steuerfreier innergemeinschaftlicher Erwerb
+- Innergemeinschaftlicher Verbringungserwerb eigener Waren
+- Vorsteuer eines anderen EU-Landes
+- Einfuhrumsatzsteuer
+- Reverse Charge Ausgangsleistung nach § 13b
+- Reverse Charge Eingangsleistung: EU-Dienstleistung nach § 13b Abs. 1
+- Reverse Charge Eingangsleistung: Leistung ausländischer Unternehmer nach § 13b Abs. 2 Nr. 1
+- Reverse Charge Eingangsleistung: Sicherungsübereignete Gegenstände
+- Reverse Charge Eingangsleistung: Grundstücksumsätze
+- Reverse Charge Eingangsleistung: Bauleistungen
+- Reverse Charge Eingangsleistung: Gas/Elektrizität ausländischer Unternehmer
+- Reverse Charge Eingangsleistung: Gas/Elektrizität inländischer Unternehmer
+- Reverse Charge Eingangsleistung: Emissionszertifikate
+- Reverse Charge Eingangsleistung: Altstoffe nach Anlage 3
+- Reverse Charge Eingangsleistung: Gebäudereinigung
+- Reverse Charge Eingangsleistung: Gold
+- Reverse Charge Eingangsleistung: Mobilfunkgeräte, Tablets, Spielekonsolen und integrierte Schaltkreise
+- Reverse Charge Eingangsleistung: Gegenstände nach Anlage 4
+- Reverse Charge Eingangsleistung: Telekommunikationsleistungen
+- Unentgeltliche Entnahme von Gegenständen
+- Unentgeltliche Verwendung von Gegenständen
+- Unentgeltliche sonstige Leistung
+- Unentgeltliche Zuwendung
+- Land-/Forstwirtschaft: Ausgangsumsätze bei Pauschalierung mit Regelbesteuerung
+- Land-/Forstwirtschaft: Eingangsumsätze bei Pauschalierung mit Regelbesteuerung
+- Land-/Forstwirtschaft: Pauschalierung und unrichtig ausgewiesene Umsatzsteuer
+- Steuerpflichtige Reiseleistungen nach § 25
+- Differenzbesteuerung nach § 25a
+- Altteilesteuer auf Ausgangsumsätze
+- Vorsteuer auf Altteile
+- Steuerschuld bei Auslagerung nach § 13a Abs. 1 Nr. 6
+- Vorsteuer nach allgemeinen Durchschnittssätzen
+- Vorsteuerberichtigung nach § 15a
+- OSS-Meldekorrektur
+- Nachsteuer
+- Unrichtig oder unberechtigt ausgewiesene Umsatzsteuer
+- Nicht umsatzsteuerbarer Vorgang außerhalb eines Leistungsaustauschs
+
+Steuerfreie Umsätze erhalten den konkreten Befreiungstatbestand. Kleinunternehmerfälle unterscheiden Inland und EU-Ausland samt zeitbezogenem Steuerprofil. Innergemeinschaftliche Lieferungen unterscheiden gewöhnliche Waren, neue Fahrzeuge und ausländischen Ursprung; Verbringungen erhalten beide Länderrollen. Dreiecksgeschäfte trennen Erwerb und Weiterlieferung des ersten Abnehmers vom Erwerb des letzten Abnehmers. Bei § 15a bleiben Anlass, Wirtschaftsgut, Bezugsobjekt und Korrekturrichtung erhalten. Nicht alle diese Unterfälle sind zur Festschreibung freigegeben.
+
+## Verifikation und Betriebsgrenze
+
+Für diesen Auftrag sind Build, Typprüfung und Lint vorgesehen. Es werden keine Tests neu angelegt oder ausgeführt und keine Dienste ungefragt gestartet. Ohne laufende lokale API und angewendetes neues Schema gibt es keine vollständige HTTP-/Browser-/PostgreSQL-Abnahme. Ein erfolgreicher Build ist kein Nachweis einer produktiven Migration oder fachlichen Gesamtfreigabe. Die tatsächlichen Ergebnisse und verbleibenden Einführungsblocker gehören in den Umsetzungsbericht.

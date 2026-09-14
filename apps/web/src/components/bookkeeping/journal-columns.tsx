@@ -9,6 +9,8 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { accountText, lifecycleLabels, originLabels, type JournalRow } from "@/lib/bookkeeping-api"
 import { formatDate, formatMoney } from "@/lib/invoices"
+import { TaxCaseSummary } from "@/components/taxes/tax-details"
+import type { TaxCaseCatalog } from "@/lib/tax-model"
 
 export const journalFeatures = tableFeatures({ rowPaginationFeature, columnMeta: {} as { className?: string } })
 const helper = createColumnHelper<typeof journalFeatures, JournalRow>()
@@ -16,6 +18,11 @@ export type JournalSort = "booking_date" | "document_number" | "amount"
 type Actions = { onOpen: (id: string, opener: HTMLElement) => void; onPost: (ids: string[], opener: HTMLElement) => void }
 type JournalControls = { selected: string[]; pageIds: string[]; toggle: (id: string, checked: boolean) => void; selectPage: (checked: boolean) => void; sort: JournalSort; direction: "asc" | "desc"; onSort: (sort: JournalSort) => void }
 export const JournalTableContext = createContext<JournalControls | null>(null)
+export const JournalTaxCatalogContext = createContext<TaxCaseCatalog | null>(null)
+function RowTaxCase({ row }: { row: JournalRow }) {
+  const catalog = useContext(JournalTaxCatalogContext)
+  return <TaxCaseSummary value={row} catalog={catalog} />
+}
 function useControls() { const value = useContext(JournalTableContext); if (!value) throw new Error("Journal controls missing"); return value }
 function PageCheckbox() {
   const { pageIds, selected, selectPage } = useControls()
@@ -43,7 +50,8 @@ export function journalColumns({ onOpen, onPost }: Actions) {
     helper.accessor("debit_account", { header: "Soll", cell: ({ row }) => <span className="block max-w-52 whitespace-normal">{accountText(row.original.debit_account)}</span> }),
     helper.accessor("credit_account", { header: "Haben", cell: ({ row }) => <span className="block max-w-52 whitespace-normal">{accountText(row.original.credit_account)}</span> }),
     helper.accessor("amount", { header: () => sortHeader("amount", "Betrag"), meta: { className: "text-right tabular-nums" }, cell: ({ row }) => formatMoney(row.original.amount, row.original.currency) }),
-    helper.accessor("lifecycle", { header: "Status", cell: ({ row }) => <Badge variant={row.original.lifecycle === "draft" || row.original.lifecycle === "legacy" ? "outline" : "secondary"}>{lifecycleLabels[row.original.lifecycle]}</Badge> }),
+    helper.display({ id: "tax_case", header: "Steuerfall", cell: ({ row }) => <RowTaxCase row={row.original} /> }),
+    helper.accessor("lifecycle", { header: "Status", cell: ({ row }) => <Badge variant={row.original.lifecycle === "draft" ? "outline" : "secondary"}>{lifecycleLabels[row.original.lifecycle]}</Badge> }),
     helper.display({ id: "actions", header: () => <span className="sr-only">Aktionen</span>, cell: ({ row }) => <RowActions row={row.original} onOpen={onOpen} onPost={onPost} /> }),
   ])
 }

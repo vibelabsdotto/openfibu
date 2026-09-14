@@ -31,6 +31,30 @@ export class AcceptInvitationDto {
   password!: string;
 }
 
+/** Öffentliche Ersterfassung / Registrierung: E-Mail, optionaler Name,
+ * Passwort mit derselben 12..128-Richtlinie wie die Einlösung. */
+export class PublicAccountDto {
+  @IsString()
+  @MaxLength(320)
+  email!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  name?: string;
+
+  @IsString()
+  @MinLength(12)
+  @MaxLength(128)
+  password!: string;
+}
+
+/** Öffentliche Registrierung öffnen/schließen (nur Owner-Session). */
+export class RegistrationPolicyDto {
+  @IsBoolean()
+  registrationOpen!: boolean;
+}
+
 export class UpdateUserDto {
   @IsOptional()
   @IsIn(['owner', 'member'])

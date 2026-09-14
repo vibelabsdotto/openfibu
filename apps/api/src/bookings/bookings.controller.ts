@@ -18,6 +18,7 @@ import { Auth } from '../auth/auth.decorator';
 import type { AuthContext } from '../auth/auth.types';
 import { BookingsService } from './bookings.service';
 import type { JournalQuery } from './journal-read';
+import { TAX_CASES, TAX_MODEL_VERSION } from '../common/tax-cases';
 import {
   CapitalClassificationDto,
   BookingEvidenceDto,
@@ -34,6 +35,11 @@ import {
 @Controller('v1/bookings')
 export class BookingsController {
   constructor(private readonly bookings: BookingsService) {}
+
+  @Get('tax-cases')
+  taxCases() {
+    return { model_version: TAX_MODEL_VERSION, cases: TAX_CASES };
+  }
 
   @Get('journal')
   journal(@Query() query: JournalQuery) {

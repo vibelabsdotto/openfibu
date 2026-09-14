@@ -10,7 +10,6 @@ import { writeAudit } from '../common/audit';
 import {
   capitalClassificationGet,
   capitalClassificationPreview,
-  capitalClassificationCreate,
   type CapitalClassificationInput,
   capitalDisplayProjection,
   validateCapitalDisplay,
@@ -26,16 +25,19 @@ import {
   type BankLifecycle,
 } from '../common/booking-evidence';
 import { assertPeriodOpen } from '../common/periods';
+import type { TaxFields } from '../common/tax-cases';
+import { readTaxFields } from '../ustva/tax-source';
 import {
-  defaultCategoryByRate,
-  isTaxCategory,
-  isValidNonTaxableCapital,
-  type TaxCategory,
-} from '../common/tax';
+  taxInput,
+  taxAssignments,
+  taxInsertColumns,
+  taxInsertValues,
+} from './tax-input';
+import { writeTaxComponents } from './tax-components';
 import { tenantId } from '../common/tenant';
 import { DatabaseService } from '../database/database.service';
 import { NumberRangesService } from '../number-ranges/number-ranges.service';
-import { toEur, toMinor } from '../money';
+import { toEur, toMinor, taxFromNet } from '../money';
 import { BOOKING_TYPES, type CreateBookingDto } from './dto';
 import { journalDetail, journalList, type JournalQuery } from './journal-read';
 import {
@@ -56,7 +58,7 @@ interface RawDb {
   execute(query: unknown): Promise<ExecResult>;
 }
 
-export interface BookingShape extends BankLifecycle {
+export interface BookingShape extends BankLifecycle, TaxFields {
   id: string;
   type: string;
   parent_booking_id: string | null;
@@ -64,7 +66,7 @@ export interface BookingShape extends BankLifecycle {
   tax_date: string;
   coa_id: string | null;
   counter_coa_id: string | null;
-  tax_rate: number;
+  tax_rate: number | null;
   tax_amount: number;
   tax_amount_eur: string;
   amount: number;
@@ -77,7 +79,7 @@ export interface BookingShape extends BankLifecycle {
   notes: string;
   created_at: string;
   updated_at: string;
-  /** Phase 1a: draft|posted|reversed|legacy (Festschreibestatus). */
+  /** Phase 1a: draft|posted|reversed (Festschreibestatus). */
   lifecycle: string;
   reversal_of: string | null;
   reversed_by: string | null;
@@ -93,8 +95,10 @@ export interface BookingShape extends BankLifecycle {
   /** Abgeleitet: `linked|open` (bank), `ok` (entry). */
   status: 'linked' | 'open' | 'ok';
   /** Steuerkategorie (P0-06) + Posting-Rolle für UStVA. */
-  tax_category: string;
-  effective_tax_category: string;
+  tax_category: string | null;
+  effective_tax_category: string | null;
+  tax_source_booking_id: string | null;
+  tax_component_ids: string[];
   capital_classification_id: string | null;
   posting_kind: string;
   /** Splits (Kinder) — bei Bankzeilen gemergte Entry-Daten. */
@@ -118,6 +122,8 @@ type LinkedDocumentRow = Omit<LinkedDocument, 'date'> & {
 export interface BookingRow {
   bank_lifecycle?: BankLifecycle;
   capital_display?: CapitalDisplaySource | null;
+  tax_source_booking_id?: string | null;
+  [key: string]: unknown;
   id: string;
   type: string;
   tax_category: string | null;
@@ -161,21 +167,23 @@ export interface BookingListQuery {
   limit?: string | number;
 }
 
-export interface SuggestShape {
+export interface SuggestShape extends TaxFields {
   bank_id: string;
   coa_id: string | null;
-  tax_rate: number;
+  tax_rate: number | null;
   document_number: string;
   amount: number;
   amount_eur: string;
   /** Split-Vorlage: gesamte Aufteilung als Vorschlag, nichts gespeichert. */
-  entries: Array<{
-    coa_id: string | null;
-    tax_rate: number;
-    amount: number;
-    amount_eur: string;
-    document_number: string;
-  }>;
+  entries: Array<
+    TaxFields & {
+      coa_id: string | null;
+      tax_rate: number | null;
+      amount: number;
+      amount_eur: string;
+      document_number: string;
+    }
+  >;
 }
 
 const str = (v: string | null | undefined, fallback = ''): string =>
@@ -186,74 +194,6 @@ const iso = (v: Date | string): string =>
   v instanceof Date ? v.toISOString() : String(v);
 const minorOf = (v: number | string | null | undefined): number =>
   Math.trunc(Number(v ?? 0));
-
-/** Steuerkategorie validieren oder aus Satz ableiten (P0-06). */
-function validatedCategory(
-  raw: unknown,
-  rateStr: string,
-  fallback?: string,
-): TaxCategory {
-  if (isTaxCategory(raw)) return raw;
-  if (raw !== undefined && raw !== null && raw !== '') {
-    throw new BadRequestException({ error: 'bad_tax_category' });
-  }
-  if (fallback !== undefined && isTaxCategory(fallback)) return fallback;
-  return defaultCategoryByRate(Number(rateStr));
-}
-
-/** Manual zero-tax declarations reject contradictions rather than truncating
- * or overwriting supplied tax. Invoice-engine payment metadata is separate. */
-async function assertManualTaxCategory(
-  tx: RawDb,
-  value: {
-    type: string;
-    currency: string;
-    tax_category: string;
-    tax_rate: number;
-    tax_amount: number;
-    coa_id: string | null;
-    counter_coa_id: string | null;
-  },
-  raw: { tax_amount?: number; tax_amount_eur?: string | number } = {},
-): Promise<void> {
-  const capital = value.tax_category === 'non-taxable-capital';
-  if (!capital && value.tax_category !== 'payment') return;
-  const error = capital
-    ? 'invalid_non_taxable_capital'
-    : 'unexpected_tax_on_payment';
-  if (
-    value.tax_rate !== 0 ||
-    value.tax_amount !== 0 ||
-    (raw.tax_amount !== undefined && raw.tax_amount !== 0) ||
-    (raw.tax_amount_eur !== undefined &&
-      (toMinor(raw.tax_amount_eur) !== 0 ||
-        /[1-9]/.test(String(raw.tax_amount_eur))))
-  )
-    throw new BadRequestException({ error });
-  if (!capital) return;
-  await tx.execute(sql`select journal_lock_tenant(${tenantId()}::uuid)`);
-  const accounts =
-    await tx.execute(sql`select id,framework,number from chart_of_accounts
-    where tenant_id=${tenantId()} and id in (${value.coa_id},${value.counter_coa_id}) for share`);
-  const rows = accounts.rows as Array<{
-    id: string;
-    framework: string;
-    number: string;
-  }>;
-  const debit = rows.find((row) => row.id === value.coa_id);
-  const credit = rows.find((row) => row.id === value.counter_coa_id);
-  if (
-    !isValidNonTaxableCapital({
-      ...value,
-      tax_rate_pct: value.tax_rate,
-      coa_framework: debit?.framework,
-      coa_number: debit?.number,
-      counter_coa_framework: credit?.framework,
-      counter_coa_number: credit?.number,
-    })
-  )
-    throw new BadRequestException({ error });
-}
 
 function assertType(type: string): void {
   if (!(BOOKING_TYPES as readonly string[]).includes(type)) {
@@ -297,12 +237,17 @@ function parseOptionalAmount(dto: {
   return parseAmount({ amount_eur: eur, amount: minor });
 }
 
-function parseRate(v: string | number | undefined, fallback: number): number {
-  if (v === undefined) return fallback;
-  const n = Number(v);
-  if (!Number.isFinite(n))
-    throw new BadRequestException({ error: 'bad_request' });
-  return n;
+function calculatedTax(fields: TaxFields, amount: number): number {
+  return fields.tax_rate_status === 'known' &&
+    fields.tax_rate !== null &&
+    [
+      'domestic-sale',
+      'domestic-purchase',
+      'rc-incoming-eu-service',
+      'rc-incoming-foreign-service',
+    ].includes(fields.tax_category ?? '')
+    ? taxFromNet(amount, fields.tax_rate)
+    : 0;
 }
 
 function todayIso(): string {
@@ -331,7 +276,7 @@ function assertPostable(
 }
 
 function assertCreatableStatus(status: string | undefined): 'draft' | 'posted' {
-  const s = status ?? 'posted';
+  const s = status ?? 'draft';
   if (s !== 'draft' && s !== 'posted') {
     throw new BadRequestException({ error: 'bad_request' });
   }
@@ -356,19 +301,23 @@ function mapBase(
     tax_date: r.tax_date === null ? bookingDate : isoDate(r.tax_date),
     coa_id: coaId,
     counter_coa_id: counterCoaId,
-    tax_rate: Number(r.tax_rate ?? 0),
+    ...readTaxFields(r),
     tax_amount: taxAmount,
     tax_amount_eur: toEur(taxAmount),
     amount,
     amount_eur: toEur(amount),
     currency: str(r.currency, 'EUR'),
-    tax_category: str(r.tax_category, 'domestic-standard'),
+    tax_category: r.tax_category,
     effective_tax_category: r.capital_display?.valid
       ? 'non-taxable-capital'
-      : str(r.tax_category, 'domestic-standard'),
+      : r.tax_category,
     capital_classification_id: r.capital_display?.valid
       ? r.capital_display.id
       : null,
+    tax_source_booking_id: r.tax_source_booking_id ?? null,
+    tax_component_ids: Array.isArray(r.tax_component_ids)
+      ? (r.tax_component_ids as string[])
+      : [],
     posting_kind: str(r.posting_kind, 'manual'),
     contact_id: r.contact_id === null ? null : String(r.contact_id),
     category_id: r.category_id === null ? null : String(r.category_id),
@@ -377,7 +326,7 @@ function mapBase(
     notes: str(r.notes),
     created_at: iso(r.created_at),
     updated_at: iso(r.updated_at),
-    lifecycle: str(r.status, 'legacy'),
+    lifecycle: str(r.status),
     allocation_status:
       r.type === 'bank'
         ? (r.bank_lifecycle?.allocation_status ?? 'unassigned')
@@ -433,7 +382,7 @@ function withChildren(
  * Fehler rollen die gesamte Erstellung zurück.
  *
  * Phase 1a (P0-03/P0-04): Jede Zeile ist ein Buchungssatz mit zwei Seiten
- * (coa=Soll, counter=Haben). `posted`/`reversed`/`legacy` sind
+ * (coa=Soll, counter=Haben). `posted`/`reversed` sind
  * unveränderbar — nur `draft` darf geändert/gelöscht werden. Storno nur
  * per Gegenbuchung (`reverse`). Alle Mehrschritt-Schreibzugriffe laufen in
  * EINER Transaktion (P1-01) und schreiben Audit-Ereignisse (P0-04).
@@ -527,13 +476,13 @@ export class BookingsService {
     const page = Math.max(1, Number(query.page ?? 1) || 1);
     const offset = (page - 1) * limit;
     const result = await this.db.execute(
-      sql`select bookings.*, booking_bank_lifecycle(bookings) as bank_lifecycle, ${capitalDisplayProjection} from bookings ${where} order by booking_date desc, created_at desc limit ${limit} offset ${offset}`,
+      sql`select bookings.*, ARRAY(select c.id from bookings c where c.tenant_id=bookings.tenant_id and c.tax_source_booking_id=bookings.id order by c.id) as tax_component_ids, booking_bank_lifecycle(bookings) as bank_lifecycle, ${capitalDisplayProjection} from bookings ${where} order by booking_date desc, created_at desc limit ${limit} offset ${offset}`,
     );
     const rows = result.rows as BookingRow[];
     if (rows.length === 0) return [];
     const ids = rows.map((r) => String(r.id));
     const childRes = await this.db.execute(
-      sql`select bookings.*, booking_bank_lifecycle(bookings) as bank_lifecycle, ${capitalDisplayProjection} from bookings where parent_booking_id IN (${sql.join(
+      sql`select bookings.*, ARRAY(select c.id from bookings c where c.tenant_id=bookings.tenant_id and c.tax_source_booking_id=bookings.id order by c.id) as tax_component_ids, booking_bank_lifecycle(bookings) as bank_lifecycle, ${capitalDisplayProjection} from bookings where parent_booking_id IN (${sql.join(
         ids.map((v) => sql`${v}::uuid`),
         sql`, `,
       )}) and tenant_id = ${tid} order by created_at asc`,
@@ -568,16 +517,19 @@ export class BookingsService {
     );
   }
 
-  classifyCapital(
+  async classifyCapital(
     id: string,
     input: CapitalClassificationInput,
     actor: string,
   ) {
-    if (input.reason.trim().length < 10)
-      throw new BadRequestException({ error: 'bad_request' });
-    return this.databaseService.transaction(
-      (tx) => capitalClassificationCreate(tx, id, tenantId(), input, actor),
-      { actor, reason: input.reason },
+    void id;
+    void input;
+    void actor;
+    return Promise.reject(
+      new ConflictException({
+        error: 'historical_capital_classification_closed',
+        action: 'use_tax_case_non_taxable_outside_exchange',
+      }),
     );
   }
 
@@ -658,29 +610,25 @@ export class BookingsService {
       assertPostable(coaId, counterCoaId, amount);
     }
     const id = randomUUID();
-    const taxRate = String(parseRate(dto.tax_rate, 0));
-    const taxCategory = validatedCategory(dto.tax_category, taxRate);
+    const fields = taxInput(
+      dto.type === 'bank'
+        ? {
+            tax_rate_status: 'not-applicable',
+            input_tax_deduction: 'not-applicable',
+            ...dto,
+          }
+        : dto,
+    );
+    const postingKind =
+      dto.posting_kind ?? (dto.type === 'bank' ? 'payment' : 'manual');
     const taxAmount =
       parseOptionalAmount({
         tax_amount_eur: dto.tax_amount_eur,
         tax_amount: dto.tax_amount,
-      }) ?? 0;
+      }) ?? calculatedTax(fields, amount);
     await this.databaseService.transaction(
       async (tx) => {
         await tx.execute(sql`select journal_lock_tenant(${tenantId()}::uuid)`);
-        await assertManualTaxCategory(
-          tx,
-          {
-            type: dto.type,
-            currency: dto.currency ?? 'EUR',
-            tax_category: taxCategory,
-            tax_rate: Number(taxRate),
-            tax_amount: taxAmount,
-            coa_id: coaId,
-            counter_coa_id: counterCoaId,
-          },
-          dto,
-        );
         if (lifecycle === 'posted')
           await assertPeriodOpen(tx, dto.booking_date);
         if (dto.parent_booking_id) {
@@ -693,14 +641,14 @@ export class BookingsService {
         }
         await tx.execute(
           sql`insert into bookings (id, tenant_id, type, parent_booking_id, booking_date, tax_date,
-            coa_id, counter_coa_id, tax_rate, tax_amount, amount, currency,
-            tax_category, posting_kind,
+            coa_id, counter_coa_id, tax_amount, amount, currency,
+            ${taxInsertColumns}, posting_kind,
             contact_id, category_id, document_number, foreign_iban, notes, status, posted_at)
           values (${id}, ${tenantId()}, ${dto.type}, ${dto.parent_booking_id ?? null}, ${dto.booking_date},
             ${dto.tax_date ?? null}, ${coaId}, ${counterCoaId},
-            ${taxRate}, ${taxAmount},
+            ${taxAmount},
             ${amount}, ${dto.currency ?? 'EUR'},
-            ${taxCategory}, 'manual',
+            ${taxInsertValues(fields)}, ${postingKind},
             ${dto.contact_id ?? null},
             ${dto.category_id ?? null}, ${dto.document_number ?? ''},
             ${dto.foreign_iban ?? ''}, ${dto.notes ?? ''},
@@ -768,7 +716,11 @@ export class BookingsService {
         ) {
           throw new BadRequestException({ error: 'bad_request' });
         }
-        const amount = parseOptionalAmount(dto) ?? current.amount;
+        const amount =
+          parseOptionalAmount({
+            amount_eur: dto.amount_eur,
+            amount: dto.amount,
+          }) ?? current.amount;
         const coaId = dto.coa_id === undefined ? current.coa_id : dto.coa_id;
         const counterCoaId =
           dto.counter_coa_id === undefined
@@ -779,33 +731,18 @@ export class BookingsService {
           assertPostable(coaId, counterCoaId, amount);
         }
         const bookingDate = dto.booking_date ?? current.booking_date;
-        const taxRate =
-          dto.tax_rate === undefined
-            ? String(current.tax_rate)
-            : String(parseRate(dto.tax_rate, 0));
+        const fields = taxInput(dto, readTaxFields(header));
         const taxAmount =
           parseOptionalAmount({
             tax_amount_eur: dto.tax_amount_eur,
             tax_amount: dto.tax_amount,
-          }) ?? current.tax_amount;
-        const taxCategory = validatedCategory(
-          dto.tax_category,
-          taxRate,
-          current.tax_category,
-        );
-        await assertManualTaxCategory(
-          tx,
-          {
-            type: dto.type ?? current.type,
-            currency: dto.currency ?? current.currency,
-            tax_category: taxCategory,
-            tax_rate: Number(taxRate),
-            tax_amount: taxAmount,
-            coa_id: coaId,
-            counter_coa_id: counterCoaId,
-          },
-          dto,
-        );
+          }) ??
+          (dto.amount_eur !== undefined ||
+          dto.amount !== undefined ||
+          dto.tax_rate !== undefined
+            ? calculatedTax(fields, amount)
+            : current.tax_amount);
+        const postingKind = dto.posting_kind ?? current.posting_kind;
         if (targetStatus === 'posted') {
           await assertPeriodOpen(tx, bookingDate);
         }
@@ -815,9 +752,9 @@ export class BookingsService {
           tax_date = ${dto.tax_date === undefined ? header.tax_date : dto.tax_date},
           coa_id = ${coaId},
           counter_coa_id = ${counterCoaId},
-          tax_rate = ${taxRate},
+          ${taxAssignments(fields)},
           tax_amount = ${taxAmount},
-          tax_category = ${taxCategory},
+          posting_kind = ${postingKind},
           amount = ${amount}, currency = ${dto.currency ?? current.currency},
           contact_id = ${dto.contact_id === undefined ? current.contact_id : dto.contact_id},
           category_id = ${dto.category_id === undefined ? current.category_id : dto.category_id},
@@ -897,6 +834,8 @@ export class BookingsService {
    * hängen am Storno-Kopf. Ursprünge und ihre Beleglinks bleiben erhalten.
    */
   async reverse(id: string, actor: string, reason = ''): Promise<BookingShape> {
+    if (reason.trim().length < 10)
+      throw new BadRequestException({ error: 'reversal_reason_required' });
     const day = todayIso();
     const newHeaderId = await this.databaseService.transaction(
       async (tx) => {
@@ -906,9 +845,11 @@ export class BookingsService {
           throw new ConflictException({ error: 'not_posted' });
         }
         await assertPeriodOpen(tx, day);
+        if (header.tax_source_booking_id)
+          throw new ConflictException({ error: 'use_tax_source_reversal' });
         const current = mapBase(header);
         const childRes = await tx.execute(
-          sql`select bookings.*, ${capitalDisplayProjection} from bookings where parent_booking_id = ${id} and tenant_id = ${tenantId()} order by created_at asc for update`,
+          sql`select bookings.*, ${capitalDisplayProjection} from bookings where parent_booking_id = ${id} and tenant_id = ${tenantId()} and tax_source_booking_id is null order by created_at asc for update`,
         );
         const children = childRes.rows as BookingRow[];
         // Invoice components and applied bank receipts must use their subledger
@@ -936,7 +877,7 @@ export class BookingsService {
           throw new ConflictException({ error: 'use_invoice_correction' });
         }
         for (const child of children) {
-          if ((child.status ?? 'legacy') !== 'posted') {
+          if (child.status !== 'posted') {
             throw new ConflictException({ error: 'child_not_posted' });
           }
         }
@@ -947,14 +888,14 @@ export class BookingsService {
           const revId = randomUUID();
           await tx.execute(
             sql`insert into bookings (id, tenant_id, type, parent_booking_id, booking_date, tax_date,
-              coa_id, counter_coa_id, tax_rate, tax_amount, amount, currency,
-              tax_category, posting_kind,
+              coa_id, counter_coa_id, tax_amount, amount, currency,
+              ${taxInsertColumns}, posting_kind,
               contact_id, category_id, document_number, foreign_iban, notes,
               status, posted_at, reversal_of)
             values (${revId}, ${tenantId()}, ${source.type}, ${newParentId}, ${day},
               ${day}, ${source.coa_id}, ${source.counter_coa_id},
-              ${String(source.tax_rate)}, ${-source.tax_amount}, ${-source.amount},
-              ${source.currency}, ${source.tax_category}, ${source.posting_kind},
+              ${-source.tax_amount}, ${-source.amount},
+              ${source.currency}, ${taxInsertValues(source)}, ${source.posting_kind},
               ${source.contact_id}, ${source.category_id},
               ${source.document_number}, ${source.foreign_iban},
               ${source.notes === '' ? 'Storno' : `Storno: ${source.notes}`},
@@ -977,6 +918,7 @@ export class BookingsService {
             select ${revId}, document_id, tenant_id from booking_documents
             where booking_id = ${source.id} and tenant_id = ${tenantId()}`,
           );
+          await writeTaxComponents(tx, tenantId(), revId, actor);
           return revId;
         };
         const createdHeaderId = await reverseOne(current, null);
@@ -1054,7 +996,8 @@ export class BookingsService {
     const fallback: SuggestShape = {
       bank_id: bankId,
       coa_id: null,
-      tax_rate: 0,
+      ...taxInput({}),
+      tax_rate: null,
       document_number: '',
       amount,
       amount_eur: toEur(amount),
@@ -1067,7 +1010,7 @@ export class BookingsService {
     const proposal: SuggestShape = {
       bank_id: bankId,
       coa_id: history.coa_id === null ? null : String(history.coa_id),
-      tax_rate: Number(history.tax_rate ?? 0),
+      ...readTaxFields(history),
       document_number: receiptNumber || str(history.document_number),
       amount,
       amount_eur: toEur(amount),
@@ -1081,7 +1024,7 @@ export class BookingsService {
         const a = minorOf(s.amount);
         return {
           coa_id: s.coa_id === null ? null : String(s.coa_id),
-          tax_rate: Number(s.tax_rate ?? 0),
+          ...readTaxFields(s),
           amount: a,
           amount_eur: toEur(a),
           document_number: str(s.document_number),
@@ -1147,7 +1090,7 @@ export class BookingsService {
     if (lock)
       await exec.execute(sql`select journal_lock_tenant(${tenantId()}::uuid)`);
     const result = await exec.execute(
-      sql`select bookings.*, booking_bank_lifecycle(bookings) as bank_lifecycle, ${capitalDisplayProjection} from bookings where id = ${id} and tenant_id = ${tenantId()} ${lock ? sql`for update` : sql``}`,
+      sql`select bookings.*, ARRAY(select c.id from bookings c where c.tenant_id=bookings.tenant_id and c.tax_source_booking_id=bookings.id order by c.id) as tax_component_ids, booking_bank_lifecycle(bookings) as bank_lifecycle, ${capitalDisplayProjection} from bookings where id = ${id} and tenant_id = ${tenantId()} ${lock ? sql`for update` : sql``}`,
     );
     return (result.rows as BookingRow[])[0] ?? null;
   }
@@ -1156,7 +1099,7 @@ export class BookingsService {
     const header = await this.fetchHeader(id);
     if (!header) throw new NotFoundException({ error: 'not_found' });
     const childRes = await this.db.execute(
-      sql`select bookings.*, booking_bank_lifecycle(bookings) as bank_lifecycle, ${capitalDisplayProjection} from bookings where parent_booking_id = ${id} and tenant_id = ${tenantId()} order by created_at asc`,
+      sql`select bookings.*, ARRAY(select c.id from bookings c where c.tenant_id=bookings.tenant_id and c.tax_source_booking_id=bookings.id order by c.id) as tax_component_ids, booking_bank_lifecycle(bookings) as bank_lifecycle, ${capitalDisplayProjection} from bookings where parent_booking_id = ${id} and tenant_id = ${tenantId()} order by created_at asc`,
     );
     const docRes = await this.db.execute(
       sql`select d.id, d.number, d.date, d.filename, d.info from documents d

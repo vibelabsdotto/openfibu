@@ -1,6 +1,8 @@
 import { sql } from 'drizzle-orm';
 import { createHash, randomUUID } from 'node:crypto';
 import type { DbExecutor } from '../../common/audit';
+import { componentTaxFields } from '../posting-tax-fields';
+import { taxCaseIssues } from '../../common/tax-cases';
 import {
   createContract,
   day,
@@ -330,7 +332,7 @@ export async function appendMonthlyEventTx(
       fail('bank_already_allocated');
     const b =
       await exec.execute(sql`select b.id,b.amount,b.booking_date::text,b.coa_id from bookings b join chart_of_accounts c on c.tenant_id=b.tenant_id and c.id=b.coa_id
-      where b.tenant_id=${ctx.tenant_id} and b.id=${input.source_bank_id} and b.type='bank' and b.currency='EUR' and b.reversal_of is null and b.status in ('draft','legacy')
+      where b.tenant_id=${ctx.tenant_id} and b.id=${input.source_bank_id} and b.type='bank' and b.currency='EUR' and b.reversal_of is null and b.status='draft'
       and exists(select 1 from bank_accounts a where a.tenant_id=b.tenant_id and a.skr_account=c.number)
       and exists(select 1 from booking_documents d where d.tenant_id=b.tenant_id and d.booking_id=b.id and d.document_id=${input.evidence.document_id}) for update of b`);
     const bank = b.rows[0] as
@@ -382,8 +384,27 @@ export async function appendMonthlyEventTx(
     values(${command.event_id},${ctx.tenant_id},${input.invoice_id},${ledger.events.length + 1},${ledger.events.at(-1)?.id ?? null},${input.idempotency_key},${requestHash},${JSON.stringify(command)}::jsonb,${JSON.stringify(result.state)}::jsonb,${JSON.stringify(result.pairs)}::jsonb,${JSON.stringify(result.tax_facts)}::jsonb,${JSON.stringify(postings)}::jsonb,${input.source_bank_id ?? null},${paymentId},${input.evidence.document_id},${e.sha256},${input.evidence.content_base64},${input.evidence.reason},${ctx.actor}) returning *`);
   for (const p of postings) {
     const isCash = p.debit === 'bank' || p.credit === 'bank';
-    await exec.execute(sql`insert into bookings(id,tenant_id,type,status,booking_date,tax_date,coa_id,counter_coa_id,amount,tax_amount,tax_rate,currency,tax_category,posting_kind,invoice_id,invoice_payment_id,parent_booking_id,document_number,notes,posted_at,monthly_service_event_id)
-      values(${p.id},${ctx.tenant_id},'entry','posted',${p.date},${p.date},${p.debit_id},${p.credit_id},${p.amount},0,0,'EUR','payment',${`monthly-service-${command.type}`},${input.invoice_id},${paymentId},${isCash ? (input.source_bank_id ?? null) : null},${header.number},${input.evidence.reason},clock_timestamp(),${command.event_id})`);
+    const fields = componentTaxFields();
+    const taxIssues = taxCaseIssues(
+      {
+        ...fields,
+        type: 'entry',
+        posting_kind: `monthly-service-${command.type}`,
+        currency: 'EUR',
+        booking_date: p.date,
+        tax_date: p.date,
+        amount: Number(p.amount),
+        tax_amount: 0,
+        invoice_id: input.invoice_id,
+        monthly_service_event_id: command.event_id,
+      },
+      'posting',
+    );
+    if (taxIssues.length) fail(taxIssues[0].code);
+    await exec.execute(sql`insert into bookings(id,tenant_id,type,status,booking_date,tax_date,coa_id,counter_coa_id,amount,tax_amount,tax_rate,currency,tax_category,posting_kind,invoice_id,invoice_payment_id,parent_booking_id,document_number,notes,posted_at,monthly_service_event_id,
+      tax_subcase,tax_rate_status,input_tax_deduction,input_tax_deduction_percent,input_tax_deduction_basis,input_tax_deduction_reason,tax_context,tax_model_version,tax_rule_version)
+      values(${p.id},${ctx.tenant_id},'entry','posted',${p.date},${p.date},${p.debit_id},${p.credit_id},${p.amount},0,${fields.tax_rate},'EUR',${fields.tax_category},${`monthly-service-${command.type}`},${input.invoice_id},${paymentId},${isCash ? (input.source_bank_id ?? null) : null},${header.number},${input.evidence.reason},clock_timestamp(),${command.event_id},
+      ${fields.tax_subcase},${fields.tax_rate_status},${fields.input_tax_deduction},${fields.input_tax_deduction_percent},${fields.input_tax_deduction_basis},${fields.input_tax_deduction_reason},${JSON.stringify(fields.tax_context)}::jsonb,${fields.tax_model_version},${fields.tax_rule_version})`);
     await exec.execute(
       sql`insert into booking_documents(tenant_id,booking_id,document_id) values(${ctx.tenant_id},${p.id},${input.evidence.document_id})`,
     );

@@ -1,34 +1,188 @@
-import { UsageError } from './client.mjs';
+import { isDeepStrictEqual } from 'node:util';
+import { ApiError, request, UsageError } from './client.mjs';
+import { jsonFlag } from './fields.mjs';
 
-export const BOOKING_TAX_HELP = `--tax-category non-taxable-capital: ausschließlich nicht umsatzsteuerbare Kapitalentstehung, kein steuerfreier oder mit 0 % besteuerter Umsatz. Nur type entry, EUR, SKR04 Soll 1298 an Haben 2900, --tax-rate 0 und --tax-amount 0. --coa und --counter-coa sind die unveränderten Konto-IDs des eigenen Mandanten; die API prüft Rahmen, Konten und vorhandene Entwurfswerte.
-Die spätere Einzahlung, Soll 1800 an Haben 1298, bleibt payment. Ein Bankkopf erfasst die Bankbewegung; nur seine festgeschriebene verknüpfte Entry-Kontierung wirkt im Hauptbuch. Keine zusätzliche freie Zahlungsbuchung.
-Ungeklärte Nullsteuerfälle bleiben exempt-review. Keine Ableitung aus 0 %, Betrag oder Konten. Widersprüchliche Steuerwerte werden abgewiesen, nicht genullt. Beleg-, Journal- und Periodenprüfungen bleiben verbindlich. Eine Erfassungsrichtlinie ist optional und kein UStVA-Blocker.`;
+export const TAX_RATE_STATUSES = ['known', 'not-applicable', 'unknown'];
+export const INPUT_TAX_DEDUCTIONS = ['deductible', 'not-deductible', 'to-apportion', 'not-applicable', 'unknown'];
+export const BOOKING_LIFECYCLES = ['draft', 'posted', 'reversed'];
+export const BOOKING_TAX_FLAGS = ['tax-category', 'tax-subcase', 'tax-rate-status', 'tax-rate', 'input-tax-deduction', 'input-tax-deduction-percent', 'input-tax-deduction-basis', 'input-tax-deduction-reason', 'tax-context', 'posting-kind'];
+export const BOOKING_TAX_FIELDS = BOOKING_TAX_FLAGS.map((name) => name.replaceAll('-', '_'));
+export const BOOKING_TAX_READ_FIELDS = [...BOOKING_TAX_FIELDS, 'tax_model_version', 'tax_rule_version'];
 
-/** Check only explicit contradictions, without fetching accounts or rewriting inputs. */
-export function validateCapitalBooking(body) {
-  if (body.tax_category !== 'non-taxable-capital') return;
-  if (body.type !== undefined && body.type !== 'entry') throw new UsageError('--tax-category non-taxable-capital erlaubt nur --type entry, keinen Bankkopf');
-  if (body.currency !== undefined && body.currency !== 'EUR') throw new UsageError('--tax-category non-taxable-capital erlaubt nur --currency EUR');
-  for (const [field, flag] of [['tax_rate', 'tax-rate'], ['tax_amount_eur', 'tax-amount']]) {
-    const value = body[field];
-    // Inspect decimal digits, not rounded minor units or floating-point numbers.
-    // Even a nonzero fraction below SCALE=4 conflicts with explicit zero tax.
-    if (value !== undefined && !/^[+-]?(?:0+(?:[.,]0*)?|[.,]0+)$/.test(value)) {
-      throw new UsageError(`--tax-category non-taxable-capital verlangt --${flag} 0; widersprüchliche Steuerwerte werden nicht genullt`);
+export const BOOKING_TAX_HELP = `Steuerfälle ausschließlich vom Server lesen: booking tax-cases --json.
+Der Katalog liefert Modellversion, stabile IDs, Unterfälle, zulässige Sätze, Vorsteuerbehandlungen, Pflichtfelder und getrennten Support für capture, posting, correction, ustva und datev samt blocking_reason. Ein erfasster Fall ist keine Buchungs- oder Exportfreigabe.
+Create, Update und Split verwenden dieselben getrennten Angaben:
+  --tax-category <fall-id|null> --tax-subcase <unterfall-id|null>
+  --tax-rate-status known|not-applicable|unknown --tax-rate <prozent|null>
+  --input-tax-deduction deductible|not-deductible|to-apportion|not-applicable|unknown
+  --input-tax-deduction-percent <0..100|null>
+  --input-tax-deduction-basis <text|null> --input-tax-deduction-reason <text|null>
+  --tax-context '<JSON-Objekt>' --posting-kind manual|payment
+Nur das Literal null leert nullable Felder. Ausgelassene Update-Felder bleiben unverändert; --tax-context '{}' leert den Kontext, sonst wird das ausdrücklich übergebene Objekt gesendet. Fallabhängige Schlüssel wie legal_basis, supplier_country, customer_country, origin_country, destination_country, tax_country, vat_id und reporting_scheme prüft der Server. Keine frei erfundenen Flags oder Kontometadaten.
+Steuersätze bleiben Prozentwerte, 0.19 ist nicht 19 Prozent. known mit 0 ist ein echter Nullsteuersatz. not-applicable und unknown brauchen tax_rate:null, nicht 0. Ein ungeklärter Fall hat tax_category:null. payment ist eine technische Rolle, exempt-review kein neuer Fall. Aufzuteilen ohne bestätigten Anteil bleibt offen; keine automatische Vorsteuerberechnung oder 0%-Ableitung. Modell- und Regelversion stempelt nur der Server.
+Neue Buchungen und Splits sind standardmäßig draft, auch mit beiden Konten. --status posted ist ein ausdrücklicher Festschreibungsauftrag; Fallkombination, Belege, Konten und Perioden prüft die API.
+Stammkapital: non-taxable-outside-exchange mit tax_subcase share-capital-contribution, tax_rate_status not-applicable, tax_rate null und input_tax_deduction not-applicable. Kapitalentstehung SKR04 Soll 1298 an Haben 2900 und Einzahlung Soll 1800 an Haben 1298 bleiben getrennt. Für die reine Einzahlung --posting-kind payment, nicht --tax-category payment. Vorhandenen Bankkopf und seine Entry-Kontierung verwenden, keine doppelte Zahlungsbuchung. Konto-IDs unverändert übergeben.
+Nach Create/Update/Split/Festschreibung liest die CLI die genaue Buchungs-ID zurück und vergleicht alle Steuerfelder samt null, Kontext, Rolle und Serverversionen. Erst bestätigte Rücklesung erscheint auf stdout, --json liefert das vollständige gelesene Objekt. Bei unklarem Ausgang zuerst booking show bzw. bookings lesen, nie blind erneut schreiben. Originale und historische Klassifikationsentscheidungen bleiben getrennt.`;
+
+function choice(value, name, choices) {
+  if (!choices.includes(value)) throw new UsageError(`--${name} erwartet ${choices.join('|')}`);
+}
+
+// Exact decimal identity, not a tax calculation. Null never enters Number().
+function decimal(value) {
+  if (typeof value !== 'string' && typeof value !== 'number') return undefined;
+  const match = /^([+-]?)(\d*)(?:[.,](\d*))?$/.exec(String(value));
+  if (!match || !(match[2] || match[3])) return undefined;
+  const whole = (match[2] || '0').replace(/^0+(?=\d)/, '');
+  const fraction = (match[3] || '').replace(/0+$/, '');
+  return `${match[1] === '-' && (whole !== '0' || fraction) ? '-' : ''}${whole}${fraction ? `.${fraction}` : ''}`;
+}
+export function sameBookingId(actual, expected) {
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  // Compare UUID identity only, never rewrite outgoing IDs.
+  return typeof actual === 'string' && typeof expected === 'string' && uuid.test(actual) && uuid.test(expected) && actual.toLowerCase() === expected.toLowerCase();
+}
+function sameValue(field, actual, expected) {
+  if (actual === null || expected === null || actual === undefined || expected === undefined) return actual === expected;
+  if (['tax_rate', 'input_tax_deduction_percent'].includes(field)) return decimal(actual) !== undefined && decimal(actual) === decimal(expected);
+  return isDeepStrictEqual(actual, expected);
+}
+
+/** Preserve IDs and raw percent strings; validate structure, not tax rules. */
+export function copyBookingTax(args, body, create = false) {
+  for (const name of BOOKING_TAX_FLAGS) {
+    const value = args[name];
+    if (value === undefined) continue;
+    if (typeof value !== 'string') throw new UsageError(`--${name} benötigt genau einen Wert`);
+    const field = name.replaceAll('-', '_');
+    if (name === 'tax-context') body[field] = jsonFlag(value, name, 'object');
+    else if (name === 'tax-rate-status') { choice(value, name, TAX_RATE_STATUSES); body[field] = value; }
+    else if (name === 'input-tax-deduction') { choice(value, name, INPUT_TAX_DEDUCTIONS); body[field] = value; }
+    else if (name === 'posting-kind') { choice(value, name, ['manual', 'payment']); body[field] = value; }
+    else if (value === 'null') body[field] = null;
+    else if (name === 'input-tax-deduction-percent') {
+      const parsed = decimal(value);
+      if (parsed === undefined || Number(parsed) < 0 || Number(parsed) > 100) throw new UsageError(`--${name} erwartet 0..100 oder null`);
+      const number = Number(parsed);
+      if (!Number.isFinite(number) || decimal(number) !== parsed) throw new UsageError(`--${name} lässt sich nicht verlustfrei als JSON-Zahl übertragen`);
+      body[field] = number;
+    } else if (name === 'tax-rate') {
+      if (decimal(value) === undefined) throw new UsageError('--tax-rate erwartet einen Prozentwert oder null');
+      body[field] = value;
+    } else {
+      if (!value.trim()) throw new UsageError(`--${name} erwartet Text oder null`);
+      body[field] = value;
+    }
+  }
+  if (['payment', 'exempt-review'].includes(body.tax_category)) throw new UsageError('Kein Steuerfall: payment als --posting-kind payment angeben; ungeklärt als --tax-category null. booking tax-cases liefert die Fall-IDs.');
+  if (body.tax_rate_status !== undefined && body.tax_rate !== undefined) {
+    if (body.tax_rate_status === 'known' ? body.tax_rate === null : body.tax_rate !== null) throw new UsageError('known benötigt einen Prozentwert; not-applicable und unknown benötigen --tax-rate null. Keine automatische Änderung.');
+  }
+  if (body.status !== undefined) choice(body.status, 'status', ['draft', 'posted']);
+  if (create && body.status === undefined) body.status = 'draft';
+  return body;
+}
+
+export function bookingLifecycleLabel(value) {
+  return BOOKING_LIFECYCLES.includes(value) ? value : 'Unbekannt';
+}
+export function validateBookingFilters(args) {
+  if (args.lifecycle !== undefined) choice(args.lifecycle, 'lifecycle', BOOKING_LIFECYCLES);
+  if (args.filters !== undefined) {
+    const filters = jsonFlag(args.filters, 'filters');
+    for (const filter of filters) if (['lifecycle', 'status'].includes(filter?.field) && !['is_empty', 'is_not_empty'].includes(filter.op)) {
+      const choices = filter.field === 'lifecycle' ? BOOKING_LIFECYCLES : [...BOOKING_LIFECYCLES, 'open', 'linked', 'ok'];
+      for (const value of Array.isArray(filter.value) ? filter.value : [filter.value]) choice(value, `filters.${filter.field}`, choices);
     }
   }
 }
 
-/** Show only the producer's classification; missing/unknown categories stay explicit. */
+function display(value) {
+  return value === null ? 'null' : value === undefined ? 'Nicht vom Server geliefert' : typeof value === 'object' ? JSON.stringify(value) : String(value);
+}
 export function bookingTaxLabel(booking) {
-  const category = booking?.tax_category;
-  const labels = {
-    'non-taxable-capital': 'Kapitalentstehung, nicht umsatzsteuerbar',
-    payment: 'Zahlung',
-    'exempt-review': 'Ungeklärte Zuordnung',
-  };
-  const label = (value) => Object.hasOwn(labels, value) ? `${labels[value]} [${value}]` : value || 'Nicht angegeben';
-  const original = label(category);
+  const original = booking?.tax_category === null ? 'Ungeklärt [null]' : display(booking?.tax_category);
   if (!booking?.capital_classification_id) return original;
-  return `${label(booking.effective_tax_category)}. Ursprünglich: ${original}. Entscheidung: ${booking.capital_classification_id}`;
+  return `${original}. Historisch wirksam: ${display(booking.effective_tax_category)}. Entscheidung: ${booking.capital_classification_id}`;
+}
+export function bookingTaxFields(booking) {
+  return {
+    Steuerfall: bookingTaxLabel(booking),
+    Unterfall: display(booking?.tax_subcase),
+    Satzstatus: display(booking?.tax_rate_status),
+    Steuersatz: booking?.tax_rate === null || booking?.tax_rate === undefined ? display(booking?.tax_rate) : `${booking.tax_rate} %`,
+    Vorsteuerabzug: display(booking?.input_tax_deduction),
+    Abziehbarer_Anteil: booking?.input_tax_deduction_percent === null || booking?.input_tax_deduction_percent === undefined ? display(booking?.input_tax_deduction_percent) : `${booking.input_tax_deduction_percent} %`,
+    Abzugsgrundlage: display(booking?.input_tax_deduction_basis),
+    Abzugsbegründung: display(booking?.input_tax_deduction_reason),
+    Steuerkontext: display(booking?.tax_context),
+    Buchungsrolle: display(booking?.posting_kind),
+    Steuermodell: display(booking?.tax_model_version),
+    Steuerregel: display(booking?.tax_rule_version),
+  };
+}
+export function bookingTaxLines(booking, indent = '  ', onlyPresent = false) {
+  return Object.entries(bookingTaxFields(booking)).filter(([, value]) => !onlyPresent || value !== 'Nicht vom Server geliefert').map(([label, value]) => `${indent}${label}: ${value}`).join('\n');
+}
+export function taxCasesText(data) {
+  if (!Array.isArray(data?.cases)) throw new UsageError('Ungültige Steuerkatalogantwort: cases fehlt. Kein Supportstatus ableitbar.');
+  const support = (value) => value === true ? 'unterstützt' : value === false ? 'nicht unterstützt' : 'nicht angegeben';
+  return [
+    `Steuerfallkatalog ${display(data.model_version)}`,
+    'Katalogsupport ist keine Freigabe eines konkreten Vorgangs. Voraussetzungen und Blocker serverseitig prüfen.',
+    ...data.cases.map((item) => [
+      `\n${display(item.label)} [${display(item.id)}], Art: ${display(item.kind)}`,
+      `  Unterfälle: ${display(item.subcases)}`,
+      `  Erlaubte Sätze: ${display(item.allowed_rates)}`,
+      `  Vorsteuerbehandlungen: ${display(item.input_tax_deductions)}`,
+      `  Pflichtfelder: ${display(item.required_fields)}`,
+      ...Object.entries({ capture: 'Erfassung', posting: 'Festschreibung', correction: 'Korrektur', ustva: 'UStVA', datev: 'DATEV' }).map(([key, label]) => `  ${label} [${key}]: ${support(item.support?.[key])}`),
+      `  Sperrgrund [blocking_reason]: ${display(item.blocking_reason)}`,
+    ].join('\n')),
+  ].join('\n');
+}
+
+function verifyTaxShape(row, fail) {
+  for (const field of BOOKING_TAX_READ_FIELDS) if (!Object.hasOwn(row, field)) fail(`Steuerfeld ${field} fehlt`);
+  for (const field of ['tax_category', 'tax_subcase', 'input_tax_deduction_basis', 'input_tax_deduction_reason']) if (row[field] !== null && typeof row[field] !== 'string') fail(`Ungültiges Steuerfeld ${field}`);
+  if (!TAX_RATE_STATUSES.includes(row.tax_rate_status) || (row.tax_rate_status === 'known' ? decimal(row.tax_rate) === undefined : row.tax_rate !== null)) fail('Satzstatus und Steuersatz widersprechen dem Vertrag');
+  if (!INPUT_TAX_DEDUCTIONS.includes(row.input_tax_deduction)) fail('Vorsteuerbehandlung fehlt oder ist unbekannt');
+  if (row.input_tax_deduction_percent !== null && (typeof row.input_tax_deduction_percent !== 'number' || !Number.isFinite(row.input_tax_deduction_percent) || row.input_tax_deduction_percent < 0 || row.input_tax_deduction_percent > 100)) fail('Ungültiger Vorsteueranteil');
+  if (!row.tax_context || typeof row.tax_context !== 'object' || Array.isArray(row.tax_context)) fail('Steuerkontext ist kein Objekt');
+  if (row.tax_model_version !== 'datev-v1' || typeof row.tax_rule_version !== 'string' || !row.tax_rule_version || typeof row.posting_kind !== 'string' || !row.posting_kind) fail('Modellversion, Regelversion oder Buchungsrolle fehlt');
+  if (!BOOKING_LIFECYCLES.includes(row.lifecycle)) fail('Ungültiger Buchungslebenszyklus');
+}
+
+/** GET the exact write target. Emit nothing and never retry on uncertainty. */
+export async function readBackBooking(url, key, written, { id, body = {}, parentId } = {}) {
+  const returned = written?.booking ?? written;
+  const resultId = returned?.id;
+  const readHelp = `Zuerst ${id || resultId ? `booking show ${id || resultId} --json` : 'bookings --json'} auf derselben Instanz lesen; nicht erneut schreiben.`;
+  const fail = (message) => { throw new UsageError(`Rücklesung nach Schreiben nicht bestätigt: ${message}. ${readHelp}`); };
+  if (!sameBookingId(resultId, resultId) || (id !== undefined && !sameBookingId(resultId, id))) fail('Schreibantwort ohne passende Ziel-ID');
+  let saved;
+  try { saved = await request(url, { path: `/v1/bookings/${encodeURIComponent(resultId)}`, token: key }); }
+  catch (error) { error.message += `\nRücklesung nach Schreiben fehlgeschlagen. ${readHelp}`; throw error; }
+  const row = saved?.booking ?? saved;
+  if (!row || !sameBookingId(row.id, resultId) || (parentId !== undefined && !sameBookingId(row.parent_booking_id, parentId))) fail('Falsche Buchung oder Split-Zuordnung');
+  verifyTaxShape(row, fail);
+  for (const field of BOOKING_TAX_READ_FIELDS) {
+    if (Object.hasOwn(returned, field) && !sameValue(field, row[field], returned[field])) fail(`Steuerfeld ${field} weicht von Schreibantwort ab`);
+    if (Object.hasOwn(body, field) && !sameValue(field, row[field], body[field])) fail(`Steuerfeld ${field} weicht vom Auftrag ab`);
+  }
+  for (const field of ['type', 'parent_booking_id', 'booking_date', 'tax_date', 'coa_id', 'counter_coa_id', 'amount', 'tax_amount', 'currency', 'document_number', 'foreign_iban', 'notes', 'lifecycle', 'reversal_of', 'reversed_by']) {
+    if (Object.hasOwn(returned, field) && !isDeepStrictEqual(row[field], returned[field])) fail(`Buchungsfeld ${field} weicht von Schreibantwort ab`);
+  }
+  if (body.status !== undefined && row.lifecycle !== body.status) fail('Lebenszyklus weicht vom Auftrag ab');
+  return saved;
+}
+
+export async function writeBooking(url, { key, method, path, body, id, parentId, expected = body }) {
+  let data;
+  try { data = await request(url, { method, path, ...(body === undefined ? {} : { body }), token: key }); }
+  catch (error) {
+    if (error instanceof ApiError && (error.status === 0 || error.status >= 500 || error.body?.error === 'invalid_response')) error.message += `\nSchreibausgang unklar. Zuerst ${id ? `booking show ${id} --json` : 'bookings --json'} auf derselben Instanz lesen; nicht blind wiederholen.`;
+    throw error;
+  }
+  return readBackBooking(url, key, data, { id, body: expected, parentId });
 }

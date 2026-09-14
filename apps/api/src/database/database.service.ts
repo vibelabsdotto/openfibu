@@ -1,16 +1,17 @@
 import { Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
-import { count } from 'drizzle-orm';
+import { count, eq } from 'drizzle-orm';
 import { drizzle, NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { sql } from 'drizzle-orm';
 import { existsSync, readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { Pool } from 'pg';
+import { Pool, PoolClient } from 'pg';
 import { currentTenant } from '../common/tenant';
 import {
   assertOperatorRole,
   assertRuntimeRole,
+  grantRuntimeRole,
 } from '../../scripts/db-privileges';
 import {
   assetCategories,
@@ -47,8 +48,9 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       );
     }
     this.pool = new Pool({ connectionString: databaseUrl });
-    this.pool.on('error', (error) => {
-      this.logger.error(`pg pool error: ${stringifyError(error)}`);
+    this.pool.on('error', () => {
+      // Driver errors may contain credentials or application rows.
+      this.logger.error('database_pool_error');
     });
     this.db = drizzle(this.pool, { schema: databaseSchema });
   }
@@ -58,8 +60,11 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     // Compatibility is confined to explicitly labelled local dev/test DBs.
     // Missing/unknown NODE_ENV takes the production path. No production escape.
     if (this.localDevelopmentDatabase()) {
-      await this.runMigrations();
-      await this.seedIfEmpty();
+      try {
+        await this.withSetupLock((client) => this.migrateAndSeed(client));
+      } catch {
+        throw new Error('database_local_initialization_failed');
+      }
     } else {
       const client = await this.pool.connect();
       try {
@@ -75,30 +80,8 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
           )
         )
           throw new Error('unsafe_runtime_database_role: search_path');
-        const files = (await readdir(this.resolveMigrationDirectory()))
-          .filter((file) => /^\d+.*\.sql$/.test(file))
-          .sort();
-        const applied = (
-          await client.query<{ name: string }>(
-            'SELECT name FROM public.__vibeaccounting_migrations ORDER BY name',
-          )
-        ).rows.map((row) => row.name);
-        if (JSON.stringify(files) !== JSON.stringify(applied))
-          throw new Error(
-            'database_migrations_required: run standalone db:migrate and db:grant-runtime',
-          );
-        const initialized = (
-          await client.query<{ ready: boolean }>(`SELECT
-          EXISTS(SELECT 1 FROM public.tenants) AND
-          EXISTS(SELECT 1 FROM public.chart_of_accounts) AND
-          EXISTS(SELECT 1 FROM public.bank_accounts WHERE is_cash) AND
-          EXISTS(SELECT 1 FROM public.asset_categories) AND
-          EXISTS(SELECT 1 FROM public.tax_keys) AS ready`)
-        ).rows[0].ready;
-        if (!initialized)
-          throw new Error(
-            'database_initialization_required: run standalone db:migrate',
-          );
+        await this.assertMigrationsCurrent(client);
+        await this.assertInitialized(client);
       } finally {
         client.release();
       }
@@ -114,23 +97,91 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Standalone operator entry only. Never called by Nest lifecycle hooks. */
-  async initializeForOperator(): Promise<void> {
-    const client = await this.pool.connect();
-    try {
+  async initializeForOperator(runtimeRole?: string): Promise<void> {
+    await this.withSetupLock(async (client) => {
       await assertOperatorRole(client);
+      await this.migrateAndSeed(client);
+      if (runtimeRole !== undefined) {
+        await grantRuntimeRole(client, runtimeRole);
+        // grantRuntimeRole verifies inside its transaction; read committed ACLs
+        // back as well, before releasing the lock or reporting job success.
+        await assertRuntimeRole(client, runtimeRole);
+      }
+    });
+  }
+
+  /** Compatibility grant command; serialize with upgrades and local setup. */
+  async grantRuntimeForOperator(runtimeRole: string): Promise<void> {
+    await this.withSetupLock(async (client) => {
+      await assertOperatorRole(client);
+      // An older artifact must not install its obsolete ACL list.
+      await this.assertMigrationsCurrent(client);
+      await this.assertInitialized(client);
+      await grantRuntimeRole(client, runtimeRole);
+      await assertRuntimeRole(client, runtimeRole);
+    });
+  }
+
+  /** One session owns the global lock AND all setup work. No pool side work. */
+  private async withSetupLock(
+    action: (client: PoolClient) => Promise<void>,
+  ): Promise<void> {
+    const client = await this.pool.connect();
+    client.on('error', () =>
+      this.logger.error('database_setup_connection_error'),
+    );
+    try {
       await client.query(
         "SELECT pg_advisory_lock(hashtextextended('vibeaccounting:operator-init',0))",
       );
-      await this.runMigrations();
-      await this.seedIfEmpty();
+      const schema = await client.query<{ name: string }>(
+        'SELECT current_schema() AS name',
+      );
+      // Do not silently redirect a connection configured for another schema.
+      if (schema.rows[0]?.name !== 'public')
+        throw new Error('database_setup_public_schema_required');
+      await client.query('SET search_path TO public, pg_catalog, pg_temp');
+      await action(client);
+      const unlocked = await client.query<{ unlocked: boolean }>(
+        "SELECT pg_advisory_unlock(hashtextextended('vibeaccounting:operator-init',0)) AS unlocked",
+      );
+      if (unlocked.rows[0]?.unlocked !== true)
+        throw new Error('database_setup_lock_lost');
     } finally {
-      await client
-        .query(
-          "SELECT pg_advisory_unlock(hashtextextended('vibeaccounting:operator-init',0))",
-        )
-        .catch(() => undefined);
-      client.release();
+      // Destroy even on failure: no pooled session can retain this lock,
+      // a failed transaction or the setup-specific search_path.
+      client.release(true);
     }
+  }
+
+  private async migrateAndSeed(client: PoolClient): Promise<void> {
+    await this.runMigrations(client);
+    await client.query('BEGIN');
+    try {
+      await this.seedIfEmpty(drizzle(client, { schema: databaseSchema }));
+      await this.assertInitialized(client);
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw error;
+    }
+    await this.assertMigrationsCurrent(client);
+    await this.assertInitialized(client);
+  }
+
+  private async assertInitialized(client: PoolClient): Promise<void> {
+    const initialized = (
+      await client.query<{ ready: boolean }>(`SELECT
+        EXISTS(SELECT 1 FROM public.tenants) AND
+        EXISTS(SELECT 1 FROM public.chart_of_accounts) AND
+        EXISTS(SELECT 1 FROM public.bank_accounts WHERE is_cash) AND
+        EXISTS(SELECT 1 FROM public.asset_categories) AND
+        EXISTS(SELECT 1 FROM public.tax_keys) AS ready`)
+    ).rows[0]?.ready;
+    if (!initialized)
+      throw new Error(
+        'database_initialization_required: run standalone db:upgrade',
+      );
   }
 
   async onModuleDestroy(): Promise<void> {
@@ -151,19 +202,22 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
 
   async defaultTenantId(): Promise<string> {
     if (this.cachedTenantId) return this.cachedTenantId;
+    this.cachedTenantId = await this.resolveDefaultTenantId(this.db);
+    return this.cachedTenantId;
+  }
+
+  private async resolveDefaultTenantId(
+    db: NodePgDatabase<typeof databaseSchema>,
+  ): Promise<string> {
     const { tenants } = databaseSchema;
-    const rows = await this.db
+    const rows = await db
       .select({ id: tenants.id })
       .from(tenants)
       .orderBy(tenants.createdAt)
       .limit(1);
-    if (rows[0]) {
-      this.cachedTenantId = rows[0].id;
-      return rows[0].id;
-    }
+    if (rows[0]) return rows[0].id;
     const id = randomUUID();
-    await this.db.insert(tenants).values({ id, name: 'VibeLabs' });
-    this.cachedTenantId = id;
+    await db.insert(tenants).values({ id, name: 'VibeLabs' });
     return id;
   }
 
@@ -231,40 +285,71 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     return found;
   }
 
-  private async runMigrations(): Promise<void> {
-    const dir = this.resolveMigrationDirectory();
-    const entries = await readdir(dir);
-    const files = entries.filter((f) => /^\d+.*\.sql$/.test(f)).sort();
-    const client = await this.pool.connect();
-    try {
-      await client.query(`
-        CREATE TABLE IF NOT EXISTS __vibeaccounting_migrations (
-          name TEXT PRIMARY KEY,
-          applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
-        )
-      `);
-      for (const file of files) {
-        const applied = await client.query(
-          'select 1 from __vibeaccounting_migrations where name = $1',
+  private async migrationState(client: PoolClient): Promise<{
+    directory: string;
+    files: string[];
+    applied: string[];
+  }> {
+    const directory = this.resolveMigrationDirectory();
+    const files = (await readdir(directory))
+      .filter((file) => /^\d+.*\.sql$/.test(file))
+      .sort();
+    if (files.length === 0)
+      throw new Error('database_migration_assets_required');
+    const ledgerExists = (
+      await client.query<{ present: boolean }>(
+        "SELECT to_regclass('public.__vibeaccounting_migrations') IS NOT NULL AS present",
+      )
+    ).rows[0].present;
+    const applied = ledgerExists
+      ? (
+          await client.query<{ name: string }>(
+            'SELECT name FROM public.__vibeaccounting_migrations',
+          )
+        ).rows
+          .map((row) => row.name)
+          .sort()
+      : [];
+    return { directory, files, applied };
+  }
+
+  private async assertMigrationsCurrent(client: PoolClient): Promise<void> {
+    const { files, applied } = await this.migrationState(client);
+    if (JSON.stringify(files) !== JSON.stringify(applied))
+      throw new Error(
+        'database_migrations_required: run standalone db:upgrade',
+      );
+  }
+
+  private async runMigrations(client: PoolClient): Promise<void> {
+    const { directory, files, applied } = await this.migrationState(client);
+    // Inspect history BEFORE any DDL/seed/grants. An older release cannot
+    // overwrite a newer database's readiness, nor fill a hole behind its head.
+    const known = new Set(files);
+    if (applied.some((name) => !known.has(name)))
+      throw new Error('database_unknown_applied_migrations');
+    if (applied.some((name, index) => name !== files[index]))
+      throw new Error('database_migration_history_mismatch');
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS public.__vibeaccounting_migrations (
+        name TEXT PRIMARY KEY,
+        applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      )
+    `);
+    for (const file of files.slice(applied.length)) {
+      await client.query('BEGIN');
+      try {
+        await client.query(readFileSync(join(directory, file), 'utf8'));
+        await client.query(
+          'INSERT INTO public.__vibeaccounting_migrations (name) VALUES ($1)',
           [file],
         );
-        if (applied.rowCount !== 0) continue;
-        await client.query('BEGIN');
-        try {
-          await client.query(readFileSync(join(dir, file), 'utf8'));
-          await client.query(
-            'insert into __vibeaccounting_migrations (name) values ($1)',
-            [file],
-          );
-          await client.query('COMMIT');
-        } catch (error) {
-          await client.query('ROLLBACK');
-          throw error;
-        }
-        this.logger.log(`applied migration ${file}`);
+        await client.query('COMMIT');
+      } catch (error) {
+        await client.query('ROLLBACK').catch(() => undefined);
+        throw error;
       }
-    } finally {
-      client.release();
+      this.logger.log(`applied migration ${file}`);
     }
   }
 
@@ -288,24 +373,23 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async tableIsEmpty(
-    table:
-      | typeof chartOfAccounts
-      | typeof bankAccounts
-      | typeof assetCategories
-      | typeof taxKeys,
+    db: NodePgDatabase<typeof databaseSchema>,
+    table: typeof chartOfAccounts | typeof assetCategories | typeof taxKeys,
   ): Promise<boolean> {
-    const rows = await this.db.select({ n: count() }).from(table);
+    const rows = await db.select({ n: count() }).from(table);
     return Number(rows[0]?.n ?? 0) === 0;
   }
 
-  private async seedIfEmpty(): Promise<void> {
+  private async seedIfEmpty(
+    db: NodePgDatabase<typeof databaseSchema>,
+  ): Promise<void> {
     const seedDir = this.resolveSeedDirectory();
     const readSeed = <T>(file: string): T =>
       JSON.parse(readFileSync(join(seedDir, file), 'utf8')) as T;
+    const tenantId = await this.resolveDefaultTenantId(db);
 
     // Standard-SKR04 (CONTRACT §2 chart_of_accounts).
-    if (await this.tableIsEmpty(chartOfAccounts)) {
-      const tenantId = await this.defaultTenantId();
+    if (await this.tableIsEmpty(db, chartOfAccounts)) {
       const seed = readSeed<{
         framework: number | string;
         accounts: Array<{
@@ -316,7 +400,7 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       }>('chart_of_accounts_skr04.json');
       const framework = String(seed.framework).padStart(2, '0');
       const now = new Date();
-      await this.db.insert(chartOfAccounts).values(
+      await db.insert(chartOfAccounts).values(
         seed.accounts.map((a) => ({
           id: randomUUID(),
           tenantId,
@@ -334,10 +418,15 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
 
     // Kasse cash account (CONTRACT §2 bank_accounts; not deletable → 409 is
     // enforced by the bank-accounts slice, here we only ensure existence).
-    if (await this.tableIsEmpty(bankAccounts)) {
-      await this.db.insert(bankAccounts).values({
+    const cashAccounts = await db
+      .select({ id: bankAccounts.id })
+      .from(bankAccounts)
+      .where(eq(bankAccounts.isCash, true))
+      .limit(1);
+    if (cashAccounts.length === 0) {
+      await db.insert(bankAccounts).values({
         id: randomUUID(),
-        tenantId: await this.defaultTenantId(),
+        tenantId,
         name: 'Kasse',
         holder: '',
         iban: '',
@@ -352,7 +441,7 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     // BMF asset categories (CONTRACT §2 asset_categories; shape follows
     // src/db/assets_time.ts — `coa_id` from the seed JSON has no column
     // in the assets/time slice and is dropped).
-    if (await this.tableIsEmpty(assetCategories)) {
+    if (await this.tableIsEmpty(db, assetCategories)) {
       const seed = readSeed<
         Array<{
           name: string;
@@ -362,7 +451,7 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
           notes?: string | null;
         }>
       >('asset_categories.json');
-      await this.db.insert(assetCategories).values(
+      await db.insert(assetCategories).values(
         seed.map((c) => ({
           id: randomUUID(),
           code: c.code ?? '',
@@ -379,7 +468,7 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     }
 
     // WISO BU-Schlüssel (CONTRACT §2 tax_keys).
-    if (await this.tableIsEmpty(taxKeys)) {
+    if (await this.tableIsEmpty(db, taxKeys)) {
       const seed = readSeed<
         Array<{
           code: string;
@@ -388,7 +477,7 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
           tax_type?: string | null;
         }>
       >('tax_keys.json');
-      await this.db.insert(taxKeys).values(
+      await db.insert(taxKeys).values(
         seed.map((t) => ({
           key: String(t.code),
           taxRate: t.tax_rate === null ? null : String(t.tax_rate),
@@ -399,14 +488,15 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       this.logger.log(`seeded tax_keys (${seed.length})`);
     }
     // Backfill für Bestands-DBs (Spalte kam mit 0006).
-    await this.backfillTaxKeyTypes(readSeed);
+    await this.backfillTaxKeyTypes(db, readSeed);
   }
 
   /** Setzt fehlende tax_keys.tax_type aus dem Seed (idempotent). */
   private async backfillTaxKeyTypes(
+    db: NodePgDatabase<typeof databaseSchema>,
     readSeed: <T>(file: string) => T,
   ): Promise<void> {
-    const missing = await this.db.execute(
+    const missing = await db.execute(
       sql`select key from tax_keys where tax_type is null limit 1`,
     );
     if (missing.rows.length === 0) return;
@@ -416,15 +506,10 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       );
     for (const t of seed) {
       if (!t.tax_type) continue;
-      await this.db.execute(
+      await db.execute(
         sql`update tax_keys set tax_type = ${t.tax_type} where key = ${String(t.code)} and tax_type is null`,
       );
     }
     this.logger.log('backfilled tax_keys.tax_type');
   }
-}
-
-function stringifyError(error: unknown): string {
-  if (error instanceof Error) return error.message;
-  return String(error);
 }

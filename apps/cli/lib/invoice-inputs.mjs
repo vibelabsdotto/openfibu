@@ -1,5 +1,6 @@
 import { UsageError } from './client.mjs';
 import { integerFlag, jsonFlag } from './fields.mjs';
+import { BOOKING_TAX_READ_FIELDS } from './booking-tax.mjs';
 
 export const INVOICE_REQUIRED_FIELDS_HELP = `Vollständige Rechnungsentwürfe und Vorlagen:
   invoice add --contact-id <uuid> --seller-contact-id <uuid> --issue-date YYYY-MM-DD
@@ -16,7 +17,7 @@ export const INVOICE_REQUIRED_FIELDS_HELP = `Vollständige Rechnungsentwürfe un
   Steuer 0 benötigt tax_exemption_reason; 7/19 verträgt keine Befreiungsbegründung.
   0.19 ist nicht 19 Prozent. net_price sind sichere ganzzahlige SCALE=4 Minor Units.
   Bei Update aus invoice show --json bleibt net_price maßgeblich; gerundetes net_price_eur,
-  Positions-IDs und berechnete Summen werden nicht mitgeschrieben.
+  Positions-IDs, berechnete Summen und serverseitige Buchungs-/Steuermetadaten werden nicht mitgeschrieben. tax_rate bleibt das bestehende Positionsfeld; null wird niemals 0.
   payment_terms ist eine ausdrückliche Vereinbarung, niemals ein stilles 14-Tage-Default:
     {"kind":"relative","anchor":"issue_date","days":14,"text":"Ohne Abzug"}
     {"kind":"fixed","due_date":"2027-01-15","text":"Vereinbarter Tag"}
@@ -66,7 +67,7 @@ export function draftFields(args, body, create = false) {
   return body;
 }
 
-const displayFields = new Set(['id', 'invoice_id', 'position', 'net_total', 'tax_total', 'gross_total', 'net_total_eur', 'tax_total_eur', 'gross_total_eur', 'line_net', 'line_net_eur', 'line_tax', 'line_tax_eur', 'line_gross', 'line_gross_eur']);
+const displayFields = new Set(['id', 'invoice_id', 'position', 'net_total', 'tax_total', 'gross_total', 'net_total_eur', 'tax_total_eur', 'gross_total_eur', 'line_net', 'line_net_eur', 'line_tax', 'line_tax_eur', 'line_gross', 'line_gross_eur', ...BOOKING_TAX_READ_FIELDS.filter((field) => field !== 'tax_rate')]);
 export function draftItemInput(item, update) {
   if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
   return Object.fromEntries(Object.entries(item).filter(([key]) => !displayFields.has(key) && !(update && key === 'net_price_eur' && item.net_price !== undefined)));

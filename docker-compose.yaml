@@ -1,0 +1,80 @@
+# Production API and its one-shot upgrade job. The database stays external.
+# Coolify must use raw Compose so it does not inject .env into every service.
+# Standalone upgrades: sh deploy/update-api.sh (not a bare compose up).
+services:
+  db-upgrade:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    image: ${DB_UPGRADE_IMAGE:-qbusvlruwvw95dpgewerks9p:pr}
+    command: ["node", "apps/api/dist/scripts/db-upgrade.js"]
+    environment:
+      NODE_ENV: production
+      MIGRATION_DATABASE_URL: postgresql://va_accounting_owner@127.0.0.1:5432/vibeaccounting
+      DB_RUNTIME_ROLE: va_accounting_runtime
+    network_mode: "container:yw7osvmcoktd74dmnurskh4f"
+    restart: "no"
+    healthcheck:
+      disable: true
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    image: ${API_IMAGE:-qbusvlruwvw95dpgewerks9p:pr}
+    command: ["node", "apps/api/dist/src/main.js"]
+    depends_on:
+      db-upgrade:
+        condition: service_completed_successfully
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: "3100"
+      DATABASE_URL: ${DATABASE_URL:-}
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:-}
+      BETTER_AUTH_URL: ${BETTER_AUTH_URL:-}
+      CORS_ORIGIN: ${CORS_ORIGIN:-}
+      WEB_BASE_URL: ${WEB_BASE_URL:-}
+      DOCUMENT_STORAGE: ${DOCUMENT_STORAGE:-r2}
+      UPLOAD_DIR: /data/uploads
+      R2_ENDPOINT: ${R2_ENDPOINT:-}
+      R2_BUCKET: ${R2_BUCKET:-}
+      R2_ACCESS_KEY_ID: ${R2_ACCESS_KEY_ID:-}
+      R2_SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      UNOSEND_API_KEY: ${UNOSEND_API_KEY:-}
+      UNOSEND_FROM: ${UNOSEND_FROM:-}
+      FINTS_PRODUCT_ID: ${FINTS_PRODUCT_ID:-}
+      SOURCE_COMMIT: ${SOURCE_COMMIT:-unknown}
+    restart: unless-stopped
+    stop_grace_period: 30s
+    networks:
+      accounting-shared:
+        aliases: [vibeaccounting-api]
+    volumes:
+      - accounting-data:/data
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=${APP_DOCKER_NETWORK:-coolify}"
+      - "traefik.http.middlewares.${APP_ROUTE_NAME:-vibeaccounting}-redirect.redirectscheme.scheme=https"
+      - "traefik.http.routers.${APP_ROUTE_NAME:-vibeaccounting}-http.entrypoints=http"
+      - "traefik.http.routers.${APP_ROUTE_NAME:-vibeaccounting}-http.rule=Host(`${API_DOMAIN:-localhost}`)"
+      - "traefik.http.routers.${APP_ROUTE_NAME:-vibeaccounting}-http.middlewares=${APP_ROUTE_NAME:-vibeaccounting}-redirect"
+      - "traefik.http.routers.${APP_ROUTE_NAME:-vibeaccounting}-http.service=${APP_ROUTE_NAME:-vibeaccounting}-api"
+      - "traefik.http.routers.${APP_ROUTE_NAME:-vibeaccounting}-https.entrypoints=https"
+      - "traefik.http.routers.${APP_ROUTE_NAME:-vibeaccounting}-https.rule=Host(`${API_DOMAIN:-localhost}`)"
+      - "traefik.http.routers.${APP_ROUTE_NAME:-vibeaccounting}-https.tls=true"
+      - "traefik.http.routers.${APP_ROUTE_NAME:-vibeaccounting}-https.tls.certresolver=letsencrypt"
+      - "traefik.http.routers.${APP_ROUTE_NAME:-vibeaccounting}-https.service=${APP_ROUTE_NAME:-vibeaccounting}-api"
+      - "traefik.http.services.${APP_ROUTE_NAME:-vibeaccounting}-api.loadbalancer.server.port=3100"
+
+networks:
+  accounting-shared:
+    name: ${APP_DOCKER_NETWORK:-coolify}
+    external: true
+
+volumes:
+  accounting-data:
+    name: ${APP_DATA_VOLUME:-vibeaccounting-data}
+    external: true

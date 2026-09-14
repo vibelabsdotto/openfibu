@@ -23,6 +23,8 @@ import { account, session, user, verification } from './schema-auth';
 // re-exported below. `src/db/ledger.ts` (ledger slice) and
 // `src/db/assets_time.ts` (assets/time slice) already exist on disk, so
 // their defs are the single source of truth — no local duplicates.
+// The versioned booking tax fields and capture constraints are declared in
+// ledger.ts and installed by the empty-state migration 0050_tax_case_model.sql.
 // ---------------------------------------------------------------------------
 
 export * from './schema-auth';
@@ -117,6 +119,19 @@ export const tenants = pgTable('tenants', {
   id: uuid('id').primaryKey(),
   name: text('name').notNull(),
   createdAt: timestamp('created_at', { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
+
+/** Owner-controlled tenant switches (migration 0052). A missing row means
+ * registration_open=false; public signup only ever happens through an
+ * explicit owner decision recorded here. */
+export const tenantSettings = pgTable('tenant_settings', {
+  tenantId: uuid('tenant_id')
+    .primaryKey()
+    .references(() => tenants.id, { onDelete: 'cascade' }),
+  registrationOpen: boolean('registration_open').notNull().default(false),
+  updatedAt: timestamp('updated_at', { withTimezone: true })
     .notNull()
     .defaultNow(),
 });
@@ -520,6 +535,7 @@ export const databaseSchema = {
   verification,
   apiTokens,
   tenants,
+  tenantSettings,
   ...ledgerSchema,
   ...bankingSchema,
   ...filingSchema,

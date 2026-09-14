@@ -1,4 +1,6 @@
-# Nicht umsatzsteuerbare Stammkapitalentstehung
+# Historisch: Nicht umsatzsteuerbare Stammkapitalentstehung
+
+> Dieser Vertrag und seine Ausführungsnachweise beschreiben ausschließlich das Vor-Cutover-Modell. Für neue Buchungen gilt `docs/TAX-MODEL.md`: `non-taxable-outside-exchange` + `share-capital-contribution`, `tax_rate_status='not-applicable'`, `tax_rate=null`, `input_tax_deduction='not-applicable'`. Der frühere Klassifikations-Writer ist geschlossen (`historical_capital_classification_closed`); Historienleser sind kein neuer Buchungsweg. Die additive Migration `0050_tax_case_model.sql` löscht oder klassifiziert keinen Altbestand. Die neue Implementierung wurde nicht gegen eine Datenbank ausgeführt.
 
 ## API-Regel
 

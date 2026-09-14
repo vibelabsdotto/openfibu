@@ -1,12 +1,15 @@
 import { DatabaseService } from '../src/database/database.service';
 
-/** No .env loading and no fallback to HTTP DATABASE_URL. */
+/** Compatibility migration/seed command; deployments use db-upgrade instead.
+ * No .env loading and no fallback to HTTP DATABASE_URL.
+ */
 export async function runOperatorMigration(): Promise<void> {
   let database: DatabaseService | undefined;
   try {
-    if (process.argv.length !== 2 || !process.env.MIGRATION_DATABASE_URL)
+    const url = process.env.MIGRATION_DATABASE_URL;
+    if (process.argv.length !== 2 || !url)
       throw new Error('migration_database_url_required');
-    database = new DatabaseService(process.env.MIGRATION_DATABASE_URL);
+    database = new DatabaseService(url);
     await database.initializeForOperator();
     process.stdout.write('database_migrated_and_initialized\n');
   } catch {

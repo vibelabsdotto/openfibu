@@ -14,6 +14,7 @@ import type { DbExecutor } from '../common/audit';
 import { currentTenant, tenantId } from '../common/tenant';
 import { classifyAccount } from '../common/account-class';
 import { bookingControls } from '../common/booking-evidence';
+import { TAX_MODEL_VERSION, TAX_RULE_VERSION } from '../common/tax-cases';
 import { BilanzService } from '../bilanz/bilanz.service';
 import { readMonthlyTaxReport } from '../invoices/monthly-services/reporting';
 import {
@@ -24,7 +25,7 @@ import {
   type ListClosingsDto,
 } from './dto';
 
-const CALCULATOR_VERSION = 'skr04-pair-ledger-close-v3-bank-reversals';
+const CALCULATOR_VERSION = 'skr04-pair-ledger-close-v4-tax-components';
 const MAX_BYTES = 25 * 1024 * 1024;
 interface SourceRow extends Record<string, unknown> {
   id: string;
@@ -209,7 +210,12 @@ export class ClosingsService {
               approval_blocking_ids?: unknown;
             }
           | undefined;
-        if (capture?.lifecycle_version !== 'bank-source-v2')
+        if (
+          capture?.lifecycle_version !== 'bank-source-v2' ||
+          closing.snapshot.calculator_version !== CALCULATOR_VERSION ||
+          closing.snapshot.tax_model_version !== TAX_MODEL_VERSION ||
+          closing.snapshot.tax_rule_version !== TAX_RULE_VERSION
+        )
           throw new ConflictException({ error: 'closing_stale' });
         if (
           !Array.isArray(capture?.bookings) ||
@@ -526,8 +532,28 @@ export class ClosingsService {
       sources.document_links
         .filter((d) => d.booking_id === booking && originals.has(d.document_id))
         .map((d) => d.document_id);
+    const componentResult =
+      await tx.execute(sql`select b.id,b.tax_source_booking_id from bookings b
+      join bookings source on source.tenant_id=b.tenant_id and source.id=b.tax_source_booking_id
+      where b.tenant_id=${tenantId()} and b.type='entry' and b.status in ('posted','reversed')
+        and b.booking_date<=${to}::date and b.posting_kind='manual-tax'
+        and booking_tax_components_valid(source)`);
+    const componentSources = new Map(
+      (
+        componentResult.rows as Array<{
+          id: string;
+          tax_source_booking_id: string;
+        }>
+      ).map((row) => [row.id, row.tax_source_booking_id]),
+    );
     const sourceEvidence = sources.bookings.map((b) => {
-      const documentIds = directDocuments(b.id);
+      const taxSourceId = componentSources.get(b.id);
+      const documentIds = [
+        ...new Set([
+          ...directDocuments(b.id),
+          ...(taxSourceId ? directDocuments(taxSourceId) : []),
+        ]),
+      ];
       const invoiceId =
         ['invoice-revenue', 'invoice-vat'].includes(String(b.posting_kind)) &&
         validInvoiceOriginals.has(String(b.invoice_id)) &&
@@ -549,6 +575,7 @@ export class ClosingsService {
         : undefined;
       return {
         booking_id: b.id,
+        tax_source_booking_id: taxSourceId ?? null,
         evidence_status:
           items.find((item) => item.booking_id === b.id)?.evidence_status ??
           'missing',
@@ -601,6 +628,8 @@ export class ClosingsService {
       tenant_id: tenantId(),
       year,
       calculator_version: CALCULATOR_VERSION,
+      tax_model_version: TAX_MODEL_VERSION,
+      tax_rule_version: TAX_RULE_VERSION,
       opening_trial_balance: opening,
       trial_balance: trial,
       balance_sheet: balance,
@@ -632,6 +661,8 @@ export class ClosingsService {
         tenant_id: tenantId(),
         year,
         calculator_version: CALCULATOR_VERSION,
+        tax_model_version: TAX_MODEL_VERSION,
+        tax_rule_version: TAX_RULE_VERSION,
         mapping,
         sources,
         monthly_services: monthly,

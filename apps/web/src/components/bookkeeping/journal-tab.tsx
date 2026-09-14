@@ -11,10 +11,12 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/in
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { accountText, lifecycleLabels, originLabels, pendingPosting, validJournal, type BookkeepingAccount, type BookkeepingOwner, type JournalList } from "@/lib/bookkeeping-api"
 import { BookkeepingPagination, BookkeepingSelect, ResourceState } from "./bookkeeping-shared"
-import { JournalTableContext, journalColumns, journalFeatures, type JournalSort } from "./journal-columns"
+import { JournalTaxCatalogContext, JournalTableContext, journalColumns, journalFeatures, type JournalSort } from "./journal-columns"
 import { JournalDrawer } from "./journal-drawer"
 import { PostingDialog } from "./posting-dialog"
 import { useBookkeepingResource } from "./use-bookkeeping-resource"
+import { useTaxCaseCatalog } from "@/components/taxes/use-tax-case-catalog"
+import { TaxCatalogState } from "@/components/taxes/tax-details"
 
 const initialFilters = { search: "", lifecycle: "all", year: "all", origin: "all", currency: "all", coa: "all", from: "", to: "" }
 export function JournalTab({ owner }: { owner: BookkeepingOwner }) {
@@ -38,6 +40,7 @@ export function JournalTab({ owner }: { owner: BookkeepingOwner }) {
   const invalidDates = !!filters.from && !!filters.to && filters.from > filters.to
   const resource = useBookkeepingResource<JournalList>(owner, invalidDates ? null : `/v1/bookings/journal?${query}`, revision)
   const accounts = useBookkeepingResource<BookkeepingAccount[]>(owner, expanded ? "/v1/skr?framework=04" : null)
+  const catalog = useTaxCaseCatalog(owner.userId, owner, revision)
   const data = resource.data
   const valid = !!data && Array.isArray(data.items) && data.items.every(validJournal) && Number.isSafeInteger(data.total) && data.total >= data.items.length && data.page === pagination.pageIndex + 1 && data.page_size === pagination.pageSize && Array.isArray(data.years) && new Set(data.items.map((row) => row.id)).size === data.items.length
   const rows = valid ? data.items : []
@@ -69,16 +72,17 @@ export function JournalTab({ owner }: { owner: BookkeepingOwner }) {
       <Field><FieldLabel>Konto auf Soll- oder Habenseite</FieldLabel><BookkeepingSelect label="Journal-Konto" value={filters.coa} disabled={accounts.loading || !!accounts.error} options={[{ value: "all", label: accounts.loading ? "Konten werden geladen" : "Alle Konten" }, ...(Array.isArray(accounts.data) ? accounts.data.map((account) => ({ value: account.id, label: accountText(account) })) : [])]} onChange={(value) => filter("coa", value)} />{accounts.error && <p role="alert" className="text-xs text-destructive">{accounts.error}</p>}</Field>
       <Field><FieldLabel>Währung</FieldLabel><BookkeepingSelect label="Buchungswährung" value={filters.currency} options={[{ value: "all", label: "Alle Währungen" }, ...["EUR", "USD", "GBP", "CHF"].map((value) => ({ value, label: value }))]} onChange={(value) => filter("currency", value)} /></Field>
     </FieldGroup>}
+    <TaxCatalogState resource={catalog} onRetry={refresh} />
     {pending && <Alert><AlertTitle>Festschreibung noch zu prüfen</AlertTitle><AlertDescription>Ein Auftrag dieser Sitzung ist noch offen. Vor einer neuen Festschreibung den gespeicherten Stand prüfen.</AlertDescription></Alert>}
     <ResourceState loading={resource.loading} error={invalidDates ? "Das Enddatum muss am oder nach dem Startdatum liegen." : resource.error ?? (!resource.loading && !valid ? "Die Journalliste konnte nicht bestätigt werden." : null)} empty={valid && !rows.length} onRetry={refresh} emptyTitle="Keine Buchungen in dieser Auswahl" emptyDescription="Suche oder Filter ändern. Hier erscheinen tatsächliche Journalbuchungen, keine unzugeordneten Bankbewegungen.">
-      <JournalTableContext.Provider value={controls}><div className="min-w-0 overflow-hidden rounded-xl border bg-background"><Table className="min-w-[1080px]" aria-label="Buchungsjournal"><TableHeader>{table.getHeaderGroups().map((group) => <TableRow key={group.id}>{group.headers.map((header) => <TableHead key={header.id} scope="col" className={header.column.columnDef.meta?.className} aria-sort={header.column.id === sort ? direction === "asc" ? "ascending" : "descending" : undefined}><table.FlexRender header={header} /></TableHead>)}</TableRow>)}</TableHeader><TableBody>{table.getRowModel().rows.map((row) => <TableRow key={row.id} data-booking-id={row.id} data-state={selected.includes(row.id) ? "selected" : undefined} className="cursor-pointer" onClick={(event) => {
+      <JournalTaxCatalogContext.Provider value={catalog.data}><JournalTableContext.Provider value={controls}><div className="min-w-0 overflow-hidden rounded-xl border bg-background"><Table className="min-w-[1080px]" aria-label="Buchungsjournal"><TableHeader>{table.getHeaderGroups().map((group) => <TableRow key={group.id}>{group.headers.map((header) => <TableHead key={header.id} scope="col" className={header.column.columnDef.meta?.className} aria-sort={header.column.id === sort ? direction === "asc" ? "ascending" : "descending" : undefined}><table.FlexRender header={header} /></TableHead>)}</TableRow>)}</TableHeader><TableBody>{table.getRowModel().rows.map((row) => <TableRow key={row.id} data-booking-id={row.id} data-state={selected.includes(row.id) ? "selected" : undefined} className="cursor-pointer" onClick={(event) => {
         const target = event.target
         if (!(target instanceof Element)) return
         const control = target.closest('button, a, input, select, textarea, label, summary, [role], [tabindex], [contenteditable]:not([contenteditable="false"])')
         if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || !event.currentTarget.contains(target) || (control && event.currentTarget.contains(control)) || window.getSelection()?.toString()) return
         const opener = event.currentTarget.querySelector<HTMLButtonElement>("[data-journal-open]")
         if (opener) open(row.id, opener)
-      }}>{row.getAllCells().map((cell) => <TableCell key={cell.id} className={cell.column.columnDef.meta?.className}><table.FlexRender cell={cell} /></TableCell>)}</TableRow>)}</TableBody></Table></div></JournalTableContext.Provider>
+      }}>{row.getAllCells().map((cell) => <TableCell key={cell.id} className={cell.column.columnDef.meta?.className}><table.FlexRender cell={cell} /></TableCell>)}</TableRow>)}</TableBody></Table></div></JournalTableContext.Provider></JournalTaxCatalogContext.Provider>
     </ResourceState>
     {valid && <BookkeepingPagination page={data.page} total={data.total} pageSize={data.page_size} label="Buchungen" disabled={resource.loading} onPage={(page) => { setSelected([]); table.setPageIndex(page - 1) }} />}
     {selection && <JournalDrawer owner={owner} bookingId={selection.id} opener={selection.opener} onClosed={() => { setSelection(null); closeOverlay() }} onSaved={() => { changed.current = true }} />}

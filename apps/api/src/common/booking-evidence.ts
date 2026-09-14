@@ -193,7 +193,13 @@ export async function addBookingEvidence(
     sql`select * from bookings where tenant_id=${tenant} and id=${bookingId} for update`,
   );
   const booking = found.rows[0] as
-    { tax_amount: number | string; tax_rate: number | string } | undefined;
+    | {
+        tax_amount: number | string;
+        tax_rate: number | string | null;
+        tax_rate_status: string;
+        input_tax_deduction: string;
+      }
+    | undefined;
   if (!booking) throw new NotFoundException({ error: 'not_found' });
   if (input.kind === 'internal_exception') {
     const inputTax =
@@ -201,7 +207,16 @@ export async function addBookingEvidence(
       where b.id=${bookingId} and b.tenant_id=${tenant} and ((a.framework='04' and a.number ~ '^140[0-9]$') or (a.framework='03' and a.number ~ '^157[0-9]$')) limit 1`);
     if (
       Number(booking.tax_amount) !== 0 ||
-      Number(booking.tax_rate) !== 0 ||
+      !(
+        (booking.tax_rate_status === 'not-applicable' &&
+          booking.tax_rate === null) ||
+        (booking.tax_rate_status === 'known' &&
+          booking.tax_rate !== null &&
+          Number(booking.tax_rate) === 0)
+      ) ||
+      !['not-applicable', 'not-deductible'].includes(
+        booking.input_tax_deduction,
+      ) ||
       inputTax.rows.length
     )
       throw new ConflictException({
@@ -397,8 +412,7 @@ export async function bookingControls(
         issues.push('bank_allocation_incomplete');
       if (row.bank_lifecycle.journal_status !== 'posted')
         issues.push('bank_journal_unposted');
-    } else if (['draft', 'legacy'].includes(row.status))
-      issues.push('unposted_sources');
+    } else if (row.status === 'draft') issues.push('unposted_sources');
     if (!generated) {
       if (p && !row.policy) issues.push('capture_policy_missing_at_capture');
       if (!captured) issues.push('capture_history_gap');

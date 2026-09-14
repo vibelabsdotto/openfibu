@@ -8,6 +8,24 @@ import { sql } from 'drizzle-orm';
 import { createHash, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { tenantId } from '../common/tenant';
+import {
+  datevTaxMapping,
+  taxCaseIssues,
+  TAX_MODEL_VERSION,
+  TAX_RULE_VERSION,
+} from '../common/tax-cases';
+import {
+  assetSourceColumns,
+  readTaxSource,
+  taxSourceColumns,
+} from '../ustva/tax-source';
+import {
+  assertTaxModelColumns,
+  assertTaxModelRows,
+  BACKUP_SCHEMA,
+  Z3_SCHEMA,
+  TAX_RESTORE_PREFLIGHT,
+} from './tax-model-export';
 import { validateBankSourceContent } from '../documents/bank-source';
 import {
   BANK_EXPORT_COLUMNS,
@@ -76,10 +94,68 @@ export class ExportService {
     to: string,
     opts: { beraterNr?: string; mandantenNr?: string } = {},
   ): Promise<{ filename: string; bytes: Buffer; exported: number }> {
-    return Promise.resolve().then(() => {
+    return this.withExportSnapshot(async (service) => {
       this.assertRange(from, to);
-      tenantId();
+      const tid = tenantId();
       void opts;
+      // All journal candidates are inspected before any role/status exclusion.
+      // A component or unknown imported case must never disappear from refusal.
+      const result = await service.db
+        .execute(sql`select b.*, ${taxSourceColumns}, ${assetSourceColumns},
+        debit.number as coa_number, debit.framework as coa_framework,
+        credit.number as counter_coa_number, credit.framework as counter_coa_framework
+        from bookings b
+        left join chart_of_accounts debit on debit.tenant_id=b.tenant_id and debit.id=b.coa_id
+        left join chart_of_accounts credit on credit.tenant_id=b.tenant_id and credit.id=b.counter_coa_id
+        where b.tenant_id=${tid} and b.type='entry' and b.booking_date>=${from}::date and b.booking_date<=${to}::date
+        order by b.booking_date,b.id`);
+      const blockers = result.rows.flatMap((raw) => {
+        const row = readTaxSource(raw);
+        const mapping = datevTaxMapping({
+          ...row,
+          booking_date: row.booking_date!,
+        });
+        const issues = taxCaseIssues(row, 'datev');
+        if (row.status === 'draft')
+          issues.push({
+            code: 'datev_unposted_source',
+            message: 'Entwurf vor Export prüfen und festschreiben.',
+          });
+        if (row.tax_components_valid === false)
+          issues.push({
+            code: 'tax_component_provenance_invalid',
+            message:
+              'Steuerkomponenten und Ursprungsbuchung stimmen nicht überein.',
+          });
+        if (row.posting_kind === 'manual' && row.tax_amount !== 0)
+          issues.push({
+            code: 'datev_source_component_adapter_unsupported',
+            message:
+              'Quelle mit expliziten Steuerkomponenten benötigt einen geprüften DATEV-Kontenadapter ohne zweite Steuerautomatik.',
+          });
+        if (
+          mapping.blocking_reason &&
+          !issues.some((issue) => issue.code === mapping.blocking_reason)
+        )
+          issues.push({
+            code: mapping.blocking_reason,
+            message:
+              'Für diese Fall-/Satz-/Abzugskombination ist kein DATEV-Export freigegeben.',
+          });
+        return issues.map((issue) => ({
+          id: row.id,
+          reason: issue.code,
+          message: issue.message,
+          mapping,
+        }));
+      });
+      if (blockers.length)
+        throw new ConflictException({
+          error: 'datev_export_blocked',
+          blocking_issues: blockers,
+          message:
+            'DATEV-Export gesperrt. Die genannten Quellfälle oder Komponenten sind nicht exportierbar. Z3 erhält die Originaldaten vollständig.',
+        });
       // The prior writer put tax basis/amount in EXTF fields "Forderungsart"
       // and "Veranlagungsjahr", mixed sign conventions and could duplicate
       // explicit VAT journal lines through DATEV automatic accounts. Do not
@@ -110,6 +186,10 @@ export class ExportService {
       select column_name, data_type from information_schema.columns
       where table_schema = current_schema() and table_name = ${table}
       order by ordinal_position`);
+    if (table === 'bookings')
+      assertTaxModelColumns(
+        columns.rows.map((column) => String(column.column_name)),
+      );
     const hasTenant = columns.rows.some(
       (column) => column.column_name === 'tenant_id',
     );
@@ -144,6 +224,7 @@ export class ExportService {
     const result = await this.db.execute(
       sql`select ${fields} from ${sql.identifier(table)} where ${filter}`,
     );
+    if (table === 'bookings') assertTaxModelRows(result.rows);
     return table === 'audit_events'
       ? result.rows.map(projectBankAudit)
       : result.rows;
@@ -481,7 +562,7 @@ export class ExportService {
     const restoreReason = `restore:${backupId}; Fresh tenant backup replay with preserved source history`;
     const literal = (value: unknown) =>
       `'${String(value).replace(/'/g, "''")}'`;
-    const dataChunks: string[] = [];
+    const dataChunks: string[] = [TAX_RESTORE_PREFLIGHT];
     for (const table of ordered) {
       if (
         filingTables.has(table) ||
@@ -681,7 +762,9 @@ export class ExportService {
       };
     }
     const manifest = {
-      schema: 'vibeaccounting-backup/1',
+      schema: BACKUP_SCHEMA,
+      tax_model_version: TAX_MODEL_VERSION,
+      tax_rule_version: TAX_RULE_VERSION,
       backup_id: backupId,
       source_provenance: this.sourceProvenance(daten.audit_events ?? []),
       restore_audit: {
@@ -811,7 +894,9 @@ export class ExportService {
       (t) => t !== 'bookings' && t !== 'audit_events' && (counts[t] ?? 0) > 0,
     );
     const bundle = {
-      format: 'vibeaccounting-gobd-z3/1',
+      format: Z3_SCHEMA,
+      tax_model_version: TAX_MODEL_VERSION,
+      tax_rule_version: TAX_RULE_VERSION,
       erzeugt_am: new Date().toISOString(),
       tenant_id: tid,
       datenbeschreibung: {
@@ -827,8 +912,10 @@ export class ExportService {
       stammdaten: stammdatenTabellen,
       journal: {
         beschreibung:
-          'Buchungssätze: coa_id = Sollkonto, counter_coa_id = Habenkonto. amount hat Maßstab 10000 je EUR. Für posting_kind=import wird der Betrag mit dem Vorzeichen der ursprünglichen Importbuchung multipliziert; reversal_of bis zur Wurzel verfolgen. Andere Buchungen verwenden amount direkt. Storno ist über reversal_of/reversed_by verknüpft. Die Auswertung berücksichtigt posted, legacy und reversed; draft und Bankbewegungen werden separat aufbewahrt. Währungen getrennt auswerten, keine impliziten Steuerbuchungen aus tax_amount erzeugen. audit_events enthält die verfügbare Historie.',
-        included_statuses: ['posted', 'legacy', 'reversed'],
+          'Buchungssätze: coa_id = Sollkonto, counter_coa_id = Habenkonto. amount hat Maßstab 10000 je EUR. Für posting_kind=import wird der Betrag mit dem Vorzeichen der ursprünglichen Importbuchung multipliziert; reversal_of bis zur Wurzel verfolgen. Andere Buchungen verwenden amount direkt. Storno ist über reversal_of/reversed_by verknüpft. Die Auswertung berücksichtigt posted und reversed; draft und Bankbewegungen werden separat aufbewahrt. Währungen getrennt auswerten, keine impliziten Steuerbuchungen aus tax_amount erzeugen. audit_events enthält die verfügbare Historie.',
+        included_statuses: ['posted', 'reversed'],
+        tax_components:
+          'manual: amount ist Netto, tax_amount ist die Gesamtsteuer des Quellfalls. manual-tax: echtes Kontenpaar mit tax_source_booking_id, ohne eigene Steuerberechnung. RC-Steuerschuld und abziehbare Vorsteuer werden aus derselben Quelle ermittelt; keine synthetischen Journalzeilen.',
         amount_scale: 10000,
         tabellen: ['bookings', 'audit_events'],
         zeilen: journal.length,

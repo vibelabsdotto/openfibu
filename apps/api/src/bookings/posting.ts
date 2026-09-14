@@ -11,8 +11,13 @@ import {
   inspectBookingEvidence,
   type BookingEvidenceInspection,
 } from '../common/booking-evidence';
-import { isTaxCategory, isValidNonTaxableCapital } from '../common/tax';
-import { roundMinor, taxFromGross, taxFromNet } from '../money';
+import { taxCaseIssues } from '../common/tax-cases';
+import { readTaxFields } from '../ustva/tax-source';
+import {
+  inspectTaxComponents,
+  writeTaxComponents,
+  type TaxComponent,
+} from './tax-components';
 import { journalRows, type JournalRow } from './journal-read';
 
 export interface PostingIssue {
@@ -27,6 +32,7 @@ export interface PostingPreview {
   items: JournalRow[];
   blocking_issues: PostingIssue[];
   warning_issues: PostingIssue[];
+  tax_components: Array<TaxComponent & { tax_source_booking_id: string }>;
 }
 export interface PostingInput {
   ids: string[];
@@ -109,106 +115,24 @@ function taxIssues(
   accounts: Account[],
   add: (code: string, message: string) => void,
 ) {
-  const rate = Number(row.tax_rate),
-    tax = Number(row.tax_amount),
-    amount = Number(row.amount);
-  const category = row.tax_category;
-  if (!isTaxCategory(category)) {
-    add('bad_tax_category', 'Die Steuerkategorie ist ungültig.');
-    return;
-  }
-  if (
-    !Number.isSafeInteger(tax) ||
-    !Number.isFinite(rate) ||
-    rate < 0 ||
-    rate > 100
-  ) {
-    add('invalid_tax_amount', 'Steuerbetrag oder Steuersatz ist ungültig.');
-    return;
-  }
-  if (category === 'non-taxable-capital') {
-    const debit = accounts.find((a) => a.id === row.coa_id),
-      credit = accounts.find((a) => a.id === row.counter_coa_id);
-    if (
-      !isValidNonTaxableCapital({
-        ...row,
-        tax_rate_pct: rate,
-        tax_amount: tax,
-        coa_framework: debit?.framework,
-        coa_number: debit?.number,
-        counter_coa_framework: credit?.framework,
-        counter_coa_number: credit?.number,
-      })
-    )
-      add(
-        'invalid_non_taxable_capital',
-        'Kapitalentstehung erfordert EUR, Steuerbetrag und Steuersatz null sowie SKR04 1298 an 2900.',
-      );
-    return;
-  }
-  if (
-    category === 'payment' &&
-    ['manual', 'import', 'payment'].includes(row.posting_kind) &&
-    (rate !== 0 || tax !== 0)
-  )
-    add(
-      'unexpected_tax_on_payment',
-      'Eine reine Zahlung darf keine Steuer enthalten.',
-    );
-  const expectedRate = ['domestic-standard', 'input-standard'].includes(
-    category,
-  )
-    ? 19
-    : ['domestic-reduced', 'input-reduced'].includes(category)
-      ? 7
-      : category === 'domestic-zero'
-        ? 0
-        : null;
-  if (expectedRate !== null && rate !== expectedRate)
-    add(
-      'tax_category_rate_mismatch',
-      'Steuerkategorie und Steuersatz widersprechen sich.',
-    );
-  if (['manual', 'import'].includes(row.posting_kind)) {
-    if (
-      Number.isSafeInteger(amount) &&
-      [
-        'domestic-standard',
-        'domestic-reduced',
-        'domestic-other',
-        'input-standard',
-        'input-reduced',
-        'input-other',
-      ].includes(category)
-    ) {
-      const expected =
-        row.posting_kind === 'import'
-          ? taxFromGross(amount, rate)
-          : taxFromNet(amount, rate);
-      // Preserve the existing SCALE=4 calculation and accepted cent rounding.
-      if (tax !== expected && tax !== roundMinor(expected, 2))
-        add(
-          'tax_amount_inconsistent',
-          'Der Steuerbetrag entspricht nicht dem Betrag und Steuersatz.',
-        );
-    }
-    if (
-      (rate === 0 && tax !== 0) ||
-      (tax !== 0 && Math.sign(tax) !== Math.sign(amount))
-    )
-      add(
-        'tax_amount_inconsistent',
-        'Steuerbetrag, Steuersatz und Buchungsrichtung widersprechen sich.',
-      );
-    if (
-      ['domestic-zero', 'eu-supply', 'export'].includes(category) &&
-      tax !== 0
-    )
-      add(
-        'unexpected_tax_on_exempt_supply',
-        'Diese Steuerkategorie erlaubt keinen Steuerbetrag.',
-      );
-  }
+  const debit = accounts.find((a) => a.id === row.coa_id);
+  const credit = accounts.find((a) => a.id === row.counter_coa_id);
+  for (const issue of taxCaseIssues(
+    {
+      ...row,
+      ...readTaxFields(row),
+      amount: Number(row.amount),
+      tax_amount: Number(row.tax_amount),
+      booking_date: date(row.booking_date),
+      tax_date: row.tax_date === null ? null : date(row.tax_date),
+      coa_number: debit?.number,
+      coa_framework: debit?.framework,
+      counter_coa_number: credit?.number,
+      counter_coa_framework: credit?.framework,
+    },
+    'posting',
+  ))
+    add(issue.code, issue.message);
 }
 
 /** Archived invoice bytes are DB originals, not fabricated document references. */
@@ -271,6 +195,7 @@ export async function inspectPosting(
   );
   const originals = await invoiceOriginals(tx, tenant, items);
   const evidence = new Map<string, BookingEvidenceInspection>();
+  const tax_components: PostingPreview['tax_components'] = [];
   const blocking_issues: PostingIssue[] = [],
     warning_issues: PostingIssue[] = [];
   for (const row of rows) {
@@ -305,6 +230,15 @@ export async function inspectPosting(
     else if (Number(row.amount) === 0)
       add('zero_amount', 'Der Buchungsbetrag darf nicht null sein.');
     taxIssues(row, accounts, add);
+    const components = await inspectTaxComponents(tx, tenant, row);
+    for (const issue of components.blocking_issues)
+      add(issue.code, issue.message);
+    tax_components.push(
+      ...components.components.map((component) => ({
+        ...component,
+        tax_source_booking_id: row.id,
+      })),
+    );
     if (
       locked.has(date(row.booking_date).slice(0, 7)) ||
       locked.has(date(row.tax_date ?? row.booking_date).slice(0, 7))
@@ -333,13 +267,6 @@ export async function inspectPosting(
           'Der erzeugte Buchungssatz hat keinen prüfbaren Originalnachweis am Ursprung.',
         );
     }
-    if (row.tax_category === 'exempt-review')
-      warning_issues.push({
-        id: row.id,
-        code: 'tax_review_required',
-        message:
-          'Die ungeklärte Steuerkategorie bleibt bei steuerlichen Auswertungen ein Prüfpunkt.',
-      });
     if (row.currency !== 'EUR')
       warning_issues.push({
         id: row.id,
@@ -349,7 +276,7 @@ export async function inspectPosting(
       });
   }
   const fingerprint = digest({
-    version: 'journal-posting-v1',
+    version: 'journal-posting-datev-v1',
     tenant,
     ids,
     rows,
@@ -359,6 +286,7 @@ export async function inspectPosting(
     originals,
     evidence: [...evidence.entries()],
     blocking_issues,
+    tax_components,
   });
   const preview: PostingPreview = {
     ids,
@@ -367,6 +295,7 @@ export async function inspectPosting(
     items,
     blocking_issues,
     warning_issues,
+    tax_components,
   };
   return { preview, evidence };
 }
@@ -436,6 +365,8 @@ export async function writePosting(
     where tenant_id=${tenant} and id=any(${idArray(inspection.preview.ids)}) and type='entry' and status='draft' returning id`);
   if (updated.rows.length !== inspection.preview.ids.length)
     throw new ConflictException({ error: 'posting_changed' });
+  for (const item of inspection.preview.items)
+    await writeTaxComponents(tx, tenant, item.id, actor);
   for (const item of inspection.preview.items)
     await writeAudit(tx, {
       actor,

@@ -11,6 +11,8 @@ import { toast } from "@/components/ui/toast"
 import { BookkeepingApiError, BookkeepingUiError, bookkeepingError, bookkeepingIssue, bookkeepingRequest, confirmPosting, currentBookkeepingOwner, pendingPosting, sameIds, storePosting, validJournal, type BookkeepingOwner, type PostingIntent, type PostingPreview, type PostingResult } from "@/lib/bookkeeping-api"
 import { formatDate, formatMoney } from "@/lib/invoices"
 import { ResourceState } from "./bookkeeping-shared"
+import { TaxCatalogState, TaxDetails } from "@/components/taxes/tax-details"
+import { useTaxCaseCatalog } from "@/components/taxes/use-tax-case-catalog"
 
 export function PostingDialog({ owner, ids, opener, onClosed, onSaved }: { owner: BookkeepingOwner; ids: string[]; opener: HTMLElement; onClosed: () => void; onSaved: () => void }) {
   const [open, setOpen] = useState(true)
@@ -21,6 +23,7 @@ export function PostingDialog({ owner, ids, opener, onClosed, onSaved }: { owner
   const [reviewed, setReviewed] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [revision, setRevision] = useState(0)
+  const catalog = useTaxCaseCatalog(owner.userId, owner, revision)
   const action = useRef<AbortController | null>(null)
   const succeeded = useRef(false)
   const stableDrawerFocus = useRef(opener.closest('[data-slot="drawer-popup"]')?.querySelector<HTMLElement>('[aria-label="Drawer schließen"]') ?? null)
@@ -87,7 +90,8 @@ export function PostingDialog({ owner, ids, opener, onClosed, onSaved }: { owner
       <DialogHeader><DialogTitle>{pending ? "Festschreibungsauftrag prüfen" : "Ausgewählte Buchungen festschreiben"}</DialogTitle><DialogDescription>Nur diese Buchungen werden atomar festgeschrieben. Danach sind sie nicht mehr frei bearbeitbar. Es wird keine Periode automatisch gesperrt.</DialogDescription></DialogHeader>
       {error && <Alert variant="destructive"><AlertTitle>{pending ? "Ergebnis noch ungeklärt" : "Festschreibung nicht bestätigt"}</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>}
       {pending ? <Alert><AlertTitle>Offener Auftrag dieser Sitzung</AlertTitle><AlertDescription>Der erste Auftrag kann bereits gespeichert sein oder noch laufen. Zuerst zurücklesen. „Denselben Auftrag fortsetzen“ verwendet unverändert dieselben IDs, denselben Fingerprint und denselben Wiederholungsschlüssel.</AlertDescription></Alert> : <ResourceState loading={!preview && !error} error={null} empty={false} onRetry={() => { setPreview(null); setReviewed(false); setError(null); setRevision((value) => value + 1) }} emptyTitle="Keine Auswahl" emptyDescription="Wähle Entwürfe aus.">{null}</ResourceState>}
-      {!!items.length && <><p className="text-sm font-medium">{items.length} {items.length === 1 ? "Buchung" : "Buchungen"} · {formatDate(dates[0])} bis {formatDate(dates.at(-1))}</p><ul className="flex max-h-60 flex-col gap-2 overflow-y-auto rounded-lg border p-3">{items.map((item) => <li key={item.id} className="flex flex-wrap justify-between gap-2 text-sm"><span className="min-w-0 break-words">{item.document_number || "Ohne Belegnummer"} · {formatDate(item.booking_date)}<span className="block text-xs text-muted-foreground">{item.notes || "Ohne Buchungstext"}</span></span><span className="tabular-nums">{formatMoney(item.amount, item.currency)}</span></li>)}</ul></>}
+      <TaxCatalogState resource={catalog} />
+      {!!items.length && <><p className="text-sm font-medium">{items.length} {items.length === 1 ? "Buchung" : "Buchungen"} · {formatDate(dates[0])} bis {formatDate(dates.at(-1))}</p><ul className="flex max-h-60 flex-col gap-2 overflow-y-auto rounded-lg border p-3">{items.map((item) => <li key={item.id} className="flex flex-wrap justify-between gap-2 text-sm"><span className="min-w-0 break-words">{item.document_number || "Ohne Belegnummer"} · {formatDate(item.booking_date)}<span className="block text-xs text-muted-foreground">{item.notes || "Ohne Buchungstext"}</span></span><span className="tabular-nums">{formatMoney(item.amount, item.currency)}</span><TaxDetails value={item} catalog={catalog.data} /></li>)}</ul></>}
       {preview && [...preview.blocking_issues, ...preview.warning_issues].map((issue, index) => <Alert key={`${issue.id}:${issue.code}:${index}`} variant={index < preview.blocking_issues.length ? "destructive" : "default"}><AlertTitle>{index < preview.blocking_issues.length ? "Blocker" : "Hinweis"}: {preview.items.find((item) => item.id === issue.id)?.document_number || issue.id}</AlertTitle><AlertDescription>{bookkeepingIssue(issue.code)}<span className="mt-1 block text-xs">Prüfcode: {issue.code}</span></AlertDescription></Alert>)}
       {!pending && preview?.can_post && !preview.blocking_issues.length && <Field orientation="horizontal"><Checkbox id="posting-reviewed" checked={reviewed} disabled={busy} onCheckedChange={setReviewed} /><FieldLabel htmlFor="posting-reviewed">Ich habe die Auswahl geprüft und möchte genau diese Buchungen unveränderbar festschreiben.</FieldLabel></Field>}
       <DialogFooter className="flex-wrap">

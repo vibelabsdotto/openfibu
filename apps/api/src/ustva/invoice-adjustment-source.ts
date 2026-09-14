@@ -146,11 +146,12 @@ function validSource(s: Source, tenant: string): boolean {
     !['soll', 'ist'].includes(String(seller?.tax_method))
   )
     return false;
-  const rate = Number(b.tax_rate);
+  const rate = b.tax_rate == null ? null : Number(b.tax_rate);
   if (
+    rate === null ||
     ![7, 19].includes(rate) ||
-    b.tax_category !==
-      (rate === 19 ? 'domestic-standard' : 'domestic-reduced') ||
+    b.tax_rate_status !== 'known' ||
+    b.tax_category !== 'domestic-sale' ||
     integer(b.amount) >= 0n ||
     integer(b.tax_amount) > 0n
   )
@@ -171,7 +172,9 @@ function validSource(s: Source, tenant: string): boolean {
     (b.tax_date ?? b.booking_date) !== effectiveDate
   )
     return false;
-  const sources = s.origins.filter((o) => Number(o.tax_rate) === rate);
+  const sources = s.origins.filter(
+    (o) => o.tax_rate != null && Number(o.tax_rate) === rate,
+  );
   if (
     sources.some(
       (o) => o.status !== 'posted' || o.reversal_of || o.invoice_id !== i.id,
@@ -192,7 +195,9 @@ function validSource(s: Source, tenant: string): boolean {
       s.linked_documents.includes(String(c.document_id)) &&
       s.debit.number === '10000' &&
       b.counter_coa_id === revenue[0].counter_coa_id &&
-      s.siblings.filter((o) => Number(o.tax_rate) === rate).length === 1 &&
+      s.siblings.filter(
+        (o) => o.tax_rate != null && Number(o.tax_rate) === rate,
+      ).length === 1 &&
       integer(b.amount) ===
         -(
           integer(revenue[0].amount) -
@@ -234,11 +239,16 @@ function validSource(s: Source, tenant: string): boolean {
         !o.reversal_of,
     );
     const legs = s.siblings.filter(
-      (o) => Number(o.tax_rate) === Number(a.rate),
+      (o) =>
+        o.tax_rate != null &&
+        a.rate != null &&
+        Number(o.tax_rate) === Number(a.rate),
     );
     return (
       !!origin &&
       origin.invoice_id === i.id &&
+      origin.tax_rate != null &&
+      a.rate != null &&
       Number(origin.tax_rate) === Number(a.rate) &&
       String(f.refunded_at) >= String(origin.booking_date) &&
       integer(a.gross) > 0n &&

@@ -22,7 +22,8 @@ import { fail } from './required-fields/errors';
 import { DatabaseService } from '../database/database.service';
 import { writeAudit, type DbExecutor } from '../common/audit';
 import { assertPeriodOpen } from '../common/periods';
-import { outputCategoryByRate } from '../common/tax';
+import { taxCaseIssues, type TaxFields } from '../common/tax-cases';
+import { invoicePostingTaxFields } from './posting-tax-fields';
 import { currentTenant, tenantId } from '../common/tenant';
 import {
   resolveRecipient,
@@ -1930,12 +1931,52 @@ export class InvoicesService {
     )
       throw new BadRequestException({ error: 'invalid_posting' });
     const id = randomUUID();
-    const category =
-      v.rate === undefined ? 'payment' : outputCategoryByRate(v.rate);
+    let fields = invoicePostingTaxFields(
+      v.rate,
+      header.seller_snapshot,
+      header.buyer_snapshot,
+    );
+    if (v.reversalOf) {
+      // General reversals preserve the source's exact tax facts and versions.
+      // Never normalize an archived rule version into today's version.
+      const result =
+        await exec.execute(sql`select tax_category,tax_subcase,tax_rate_status,tax_rate::float8 as tax_rate,
+        input_tax_deduction,input_tax_deduction_percent::float8 as input_tax_deduction_percent,input_tax_deduction_basis,input_tax_deduction_reason,
+        tax_context,tax_model_version,tax_rule_version from bookings
+        where tenant_id=${tenantId()} and id=${v.reversalOf} and invoice_id=${header.id}`);
+      const source = result.rows[0] as TaxFields | undefined;
+      if (!source)
+        throw new ConflictException({ error: 'reversal_source_missing' });
+      fields = source;
+    }
+    const issues = taxCaseIssues(
+      {
+        ...fields,
+        type: 'entry',
+        currency: 'EUR',
+        posting_kind: v.kind,
+        booking_date: v.date,
+        tax_date: v.date,
+        amount: v.amount,
+        tax_amount: v.tax ?? 0,
+        invoice_id: header.id,
+        invoice_payment_id: v.paymentId ?? null,
+        invoice_correction_id: v.correctionId ?? null,
+        invoice_refund_id: v.refundId ?? null,
+      },
+      'posting',
+    );
+    if (issues.length)
+      throw new BadRequestException({
+        error: 'invoice_tax_case_invalid',
+        issues,
+      });
     await exec.execute(sql`insert into bookings (id, tenant_id, type, parent_booking_id, booking_date, tax_date, coa_id, counter_coa_id,
-      tax_rate, tax_amount, amount, currency, contact_id, document_number, notes, tax_category, posting_kind, status, posted_at, reversal_of, invoice_id, invoice_payment_id, invoice_correction_id, invoice_refund_id)
-      values (${id}, ${tenantId()}, 'entry', ${v.parent ?? null}, ${v.date}, ${v.date}, ${v.debit}, ${v.credit}, ${String(v.rate ?? 0)}, ${v.tax ?? 0}, ${v.amount},
-      'EUR', ${header.contact_id}, ${header.number}, ${`${v.kind} ${header.number}`}, ${category}, ${v.kind}, 'posted', now(), ${v.reversalOf ?? null}, ${header.id}, ${v.paymentId ?? null}, ${v.correctionId ?? null}, ${v.refundId ?? null})`);
+      tax_rate, tax_amount, amount, currency, contact_id, document_number, notes, tax_category, posting_kind, status, posted_at, reversal_of, invoice_id, invoice_payment_id, invoice_correction_id, invoice_refund_id,
+      tax_subcase,tax_rate_status,input_tax_deduction,input_tax_deduction_percent,input_tax_deduction_basis,input_tax_deduction_reason,tax_context,tax_model_version,tax_rule_version)
+      values (${id}, ${tenantId()}, 'entry', ${v.parent ?? null}, ${v.date}, ${v.date}, ${v.debit}, ${v.credit}, ${fields.tax_rate}, ${v.tax ?? 0}, ${v.amount},
+      'EUR', ${header.contact_id}, ${header.number}, ${`${v.kind} ${header.number}`}, ${fields.tax_category}, ${v.kind}, 'posted', now(), ${v.reversalOf ?? null}, ${header.id}, ${v.paymentId ?? null}, ${v.correctionId ?? null}, ${v.refundId ?? null},
+      ${fields.tax_subcase},${fields.tax_rate_status},${fields.input_tax_deduction},${fields.input_tax_deduction_percent},${fields.input_tax_deduction_basis},${fields.input_tax_deduction_reason},${JSON.stringify(fields.tax_context)}::jsonb,${fields.tax_model_version},${fields.tax_rule_version})`);
     if (v.documentId)
       await exec.execute(
         sql`insert into booking_documents(tenant_id,booking_id,document_id) values(${tenantId()},${id},${v.documentId})`,
@@ -1953,7 +1994,7 @@ export class InvoicesService {
         credit: v.credit,
         amount: v.amount,
         tax: v.tax ?? 0,
-        rate: v.rate ?? 0,
+        ...fields,
         reversal_of: v.reversalOf ?? null,
       },
     });
@@ -2529,9 +2570,9 @@ export class InvoicesService {
       counter_coa_id: string;
       amount: string;
       tax_amount: string;
-      tax_rate: string;
+      tax_rate: string | null;
       posting_kind: string;
-      tax_category: string;
+      tax_category: string | null;
     }>) {
       const reversal = await this.postPairTx(exec, header, actor, {
         date,
@@ -2539,7 +2580,7 @@ export class InvoicesService {
         credit: row.counter_coa_id,
         amount: -num(row.amount),
         tax: -num(row.tax_amount),
-        rate: row.tax_category === 'payment' ? undefined : num(row.tax_rate),
+        rate: row.tax_rate === null ? undefined : num(row.tax_rate),
         kind: row.posting_kind,
         reversalOf: row.id,
         correctionId,

@@ -3,6 +3,7 @@ import { integerFlag, jsonFlag } from './fields.mjs';
 import { dateFlag } from './financial-commands.mjs';
 import { isDeepStrictEqual } from 'node:util';
 import { paymentTerms } from './invoice-inputs.mjs';
+import { BOOKING_TAX_READ_FIELDS } from './booking-tax.mjs';
 
 export const INVOICE_TEMPLATE_HELP = `Rechnungsvorlagen ohne automatische Serie:
   invoice-templates | invoice-template list [--search <text> --contact-id <uuid> --page 1 --limit 25]
@@ -43,7 +44,7 @@ export const INVOICE_TEMPLATE_HELP = `Rechnungsvorlagen ohne automatische Serie:
   quantity/tax_rate und EUR-Preise als Dezimalstrings. net_price ist ein sicherer ganzzahliger
   SCALE=4 Minor-Wert. Beim Kopieren/Update hat net_price Vorrang vor gerundetem net_price_eur;
   direkte Neuanlage bewahrt beide expliziten Preise für die Konfliktprüfung der API.
-  Positions-IDs und berechnete Summen werden nicht kopiert.
+  Positions-IDs, berechnete Summen und serverseitige Buchungs-/Steuermetadaten werden nicht kopiert. tax_rate bleibt das bestehende Positionsfeld; null wird niemals 0. Für Buchungssteuerfälle booking tax-cases lesen.
   Die API validiert den vollständigen Zielzustand, auch bei partiellen Änderungen.
   Altdaten bleiben mit required_field_issues lesbar, keine automatische Reparatur.
   HTTP 422 invoice_required_fields bewahrt stage und fields mit konkreten Reparaturpfaden.
@@ -80,7 +81,7 @@ function normalizeItems(value, preferMinor) {
   if (!Array.isArray(value) || value.length > 200) throw new UsageError('--items erwartet ein Array mit höchstens 200 Positionen');
   return value.map((item) => {
     if (!item || typeof item !== 'object' || Array.isArray(item) || typeof item.description !== 'string' || !item.description.trim()) throw new UsageError('--items benötigt description pro Position');
-    const accepted = ['article_id', 'description', 'quantity', 'unit', 'tax_rate', 'net_price', 'net_price_eur', 'service_period', 'tax_exemption_reason', 'id', 'invoice_id', 'position', 'net_total', 'tax_total', 'gross_total', 'line_net', 'line_net_eur', 'line_tax', 'line_tax_eur', 'line_gross', 'line_gross_eur'];
+    const accepted = ['article_id', 'description', 'quantity', 'unit', 'tax_rate', 'net_price', 'net_price_eur', 'service_period', 'tax_exemption_reason', 'id', 'invoice_id', 'position', 'net_total', 'tax_total', 'gross_total', 'line_net', 'line_net_eur', 'line_tax', 'line_tax_eur', 'line_gross', 'line_gross_eur', ...BOOKING_TAX_READ_FIELDS];
     const unknown = Object.keys(item).filter((field) => !accepted.includes(field));
     if (unknown.length) throw new UsageError(`--items enthält unbekannte Felder: ${unknown.join(', ')}`);
     const result = {};
@@ -112,6 +113,7 @@ function euroMinor(value) {
   return Number(minor);
 }
 function sameDecimal(a, b, field) {
+  if (a === null || b === null || a === undefined || b === undefined) return a === b;
   const canonical = (value) => String(value).replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '');
   // Normalize only the expected value, not the outgoing payload or readback.
   // The API stores dot quantities and percentage tax rates. Use exact strings,

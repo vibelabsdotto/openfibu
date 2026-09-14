@@ -104,7 +104,7 @@ export function TaxesPage({ userId, initialMonth }: { userId: string; initialMon
           </Tabs>
         </TabsContent>
       </Tabs>
-      {report && review?.key === reviewKey && <UstvaReview key={reviewKey} report={report} label={label} opener={review.opener} onClosed={() => setReview(null)} />}
+      {report && review?.key === reviewKey && <UstvaReview key={reviewKey} userId={userId} report={report} label={label} opener={review.opener} onClosed={() => setReview(null)} />}
     </div>
   )
 }

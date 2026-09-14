@@ -1,5 +1,7 @@
 # Stammkapital erfassen und Altbestand prüfen
 
+> Historischer Vertrag des bisherigen Modells. Für Neuerfassungen nach dem DATEV-Cutover gilt [TAX-MODEL.md](TAX-MODEL.md): `non-taxable-outside-exchange` / `share-capital-contribution`, Satz und Vorsteuer nicht anwendbar. Die unten beschriebenen alten Werte und Klassifikationsentscheidungen sind keine neue Erfassungsanleitung. Der produktive Altfall wurde mit diesem Modellumbau nicht geändert.
+
 ## Unterstützter Fall
 
 Die ausdrücklich ausgewählte Steuerkategorie `non-taxable-capital` bezeichnet die Entstehung einer vollständig eingeforderten Bareinlage im SKR04, Soll 1298 an Haben 2900. Sie ist kein steuerfreier Umsatz und kein Umsatz zum Steuersatz 0 %. Die Kategorie ist auf dieses Kontenpaar, `entry`, EUR und Steuerbetrag/Steuersatz null begrenzt. Andere Kapital- oder Bilanzfälle brauchen eine eigene fachliche Prüfung und werden nicht automatisch einbezogen.

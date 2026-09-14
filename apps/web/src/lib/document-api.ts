@@ -1,4 +1,5 @@
 import { authClient } from "@/lib/auth-client"
+import { validTaxFields } from "@/lib/tax-model"
 import { documentFileIssue, isDocumentDate, isDocumentId, type DocumentBooking, type DocumentRecord } from "@/lib/documents"
 
 export type DocumentOwner = { userId: string; tenantId: string }
@@ -218,7 +219,7 @@ function bookingRecord(value: unknown, id?: string): DocumentBooking {
   const booking = value as DocumentBooking | null
   if (!booking || !isDocumentId(booking.id) || (id && booking.id !== id) || typeof booking.type !== "string" || typeof booking.notes !== "string"
     || typeof booking.booking_date !== "string" || !isDocumentDate(booking.booking_date) || typeof booking.amount_eur !== "string"
-    || typeof booking.currency !== "string" || typeof booking.document_number !== "string" || typeof booking.lifecycle !== "string"
+    || typeof booking.currency !== "string" || typeof booking.document_number !== "string" || !["draft", "posted", "reversed"].includes(booking.lifecycle) || !validTaxFields(booking)
     || !Array.isArray(booking.documents) || booking.documents.some((doc) => !doc || !isDocumentId(doc.id))) throw new Error("Die Buchungsdaten konnten nicht bestätigt werden.")
   return booking
 }

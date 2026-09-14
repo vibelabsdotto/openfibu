@@ -11,6 +11,9 @@ export const runtimeTables: Readonly<Record<string, readonly string[]>> = {
   // UPDATE is required by existing SELECT ... FOR UPDATE/FOR SHARE and the
   // closing source SHARE locks. No INSERT or DELETE of global catalogs/tenant.
   tenants: ['SELECT', 'UPDATE'],
+  // Public registration gate. Runtime reads it and upserts (INSERT ... ON
+  // CONFLICT DO UPDATE) per owner decision; rows are never deleted.
+  tenant_settings: lockableAppend,
   asset_categories: ['SELECT', 'UPDATE'],
   tax_keys: read,
   audit_events: append,
@@ -78,6 +81,12 @@ export const runtimeTables: Readonly<Record<string, readonly string[]>> = {
 // Invoker-rights helpers used by actual triggers and business SQL. Trigger
 // invocation does not require an EXECUTE grant. Restore is deliberately absent.
 export const runtimeFunctions = [
+  'booking_acquisition_cost(bookings)',
+  'booking_tax_fields(bookings)',
+  'booking_tax_context_valid(jsonb)',
+  'booking_tax_capture_valid(bookings)',
+  'booking_tax_component_plan(bookings)',
+  'booking_tax_components_valid(bookings)',
   'journal_lock_tenant(uuid)',
   'invoice_payment_terms_valid(jsonb,boolean)',
   'monthly_service_ratio(bigint,bigint,bigint)',
