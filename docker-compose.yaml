@@ -76,5 +76,5 @@ networks:
 
 volumes:
   accounting-data:
-    name: ${APP_DATA_VOLUME:-vibeaccounting-data}
+    name: ${APP_DATA_VOLUME:-qbusvlruwvw95dpgewerks9p-vibeaccounting-data}
     external: true
