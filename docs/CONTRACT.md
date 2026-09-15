@@ -267,8 +267,12 @@ List-Query: `?page&limit(≤100)&sort&order&search&filters` (`filters` = JSON `[
 | GET/POST | `/v1/bookings` | Liste (merged, Doppik-Filter default an; `?type=&from=&to=&coa=&contact=&currency=&min=&max=&include_counter=`) / `{type!, booking_date!, amount_eur!, ...}` → 201 |
 | GET/PUT/DELETE | `/v1/bookings/:id` | inkl. `entries` (Splits), `documents`; PUT partiell; DELETE kaskadiert Kinder |
 | POST | `/v1/bookings/:id/entries` | Split-Kind anlegen (erbt Bank-Datum/Betrag-Kontext) |
-| GET | `/v1/bookings/suggest` | `?bank_id=` Kontierungsvorschlag aus Historie (nichts gespeichert) |
+| GET | `/v1/bookings/suggest` | `?bank_id=` Kontierungsvorschlag aus Historie (nichts gespeichert); `source`/`missing` additiv, kein Fallback auf fremde Vorgänge |
+| GET | `/v1/bookings/bank-transactions` | Tabellenfähige Liste erfasster Bankquellen (alle Importläufe): `?search=&from=&to=&bank_account=&allocation=&journal=&documents=&sort=&direction=&page=&limit=` → `{items,total,page,page_size}` |
+| GET | `/v1/bookings/bank-transactions/:id` | Bankkopf mit Belegen, Kindern und bankwirksamem Rest; `bank_coa_id` aus derselben Auflösung wie `booking_bank_lifecycle` |
+| POST | `/v1/bookings/kontierung-preview` | Schreibfreie Prüfung eines noch nicht gespeicherten Kontierungsentwurfs → `{can_save,blocking_issues,warning_issues,effect,accounts,positions,tax}` |
 | POST/DELETE | `/v1/bookings/:id/documents` | Beleg verknüpfen `{document_id}` / Verknüpfung lösen |
+| GET | `/v1/invoices/payment-commands/:key` | Gespeicherten Zahlungsauftrag zurücklesen; `null` = kein bestätigter Abschluss, löst nie eine zweite Zahlung aus |
 | GET/POST | `/v1/documents` | Belege-Liste / Upload (multipart, → 201 mit `number` aus Nummernkreis) |
 | GET/PUT/DELETE | `/v1/documents/:id` | Datei-Download mit Auth; Meta-Update; DELETE löst Links |
 | GET/POST | `/v1/bank-accounts` | Liste / anlegen → 201 |
