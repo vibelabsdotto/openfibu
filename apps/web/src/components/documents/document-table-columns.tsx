@@ -81,7 +81,7 @@ function DocumentLinks({ document }: { document: DocumentRecord }) {
           className="h-auto min-h-5 max-w-full whitespace-normal py-0.5 text-left [overflow-wrap:anywhere]"
           title={[link.label, documentDate(link.date)].filter(Boolean).join(" · ")}
         >
-          {link.type === "booking" ? "Buchung" : "Rechnung"}{" "}
+          {link.type === "booking" ? link.booking_type === "bank" ? "Banktransaktion" : "Buchung" : "Rechnung"}{" "}
           {link.number || link.label || "ohne Nummer"}
         </Badge>
       ))}
@@ -150,7 +150,7 @@ function DocumentActions({
         <EyeIcon data-icon="inline-start" />
         Vorschau
       </Button>
-      <Button
+      {document.kind !== "bank_source" && <Button
         variant="outline"
         size="sm"
         className="h-auto min-h-7 min-w-0 shrink whitespace-normal py-1"
@@ -161,7 +161,7 @@ function DocumentActions({
       >
         <LinkIcon data-icon="inline-start" />
         Verknüpfen
-      </Button>
+      </Button>}
       <DropdownMenu>
         <DropdownMenuTrigger
           ref={trigger}
@@ -207,13 +207,14 @@ export function documentTableColumns(
   onOpen: OpenDocument,
   onDownload: (id: string) => void,
   downloadingId: string | null,
+  kind: DocumentRecord["kind"] = "document",
 ) {
   return columnHelper.columns([
     columnHelper.accessor("number", {
       header: ({ column, table }) => (
         <SortableHeader
           column={column}
-          title="Beleg"
+          title={kind === "bank_source" ? "Import-Nachweis-ID" : "Beleg"}
           onSort={() => table.setPageIndex(0)}
         />
       ),
@@ -231,7 +232,7 @@ export function documentTableColumns(
           .includes(value.trim().toLocaleLowerCase("de-DE")),
       cell: ({ row }) => {
         const document = row.original
-        const label = document.number || "Beleg ohne Nummer"
+        const label = document.number || (document.kind === "bank_source" ? "Bankimport-Nachweis" : "Beleg ohne Nummer")
         return (
           <div className="flex min-w-0 flex-col items-start gap-1.5">
             <Button
@@ -251,7 +252,7 @@ export function documentTableColumns(
               {document.filename || "Kein Original vorhanden"}
             </span>
             {document.kind === "bank_source" && (
-              <Badge variant="outline">Bankoriginal</Badge>
+              <Badge variant="outline" className="h-auto max-w-full whitespace-normal">Bankimport-Nachweis</Badge>
             )}
             <span className="text-xs text-muted-foreground xl:hidden">
               {documentDate(document.date)}
@@ -275,12 +276,12 @@ export function documentTableColumns(
       header: ({ column, table }) => (
         <SortableHeader
           column={column}
-          title="Datum"
+          title={kind === "bank_source" ? "Nachweisdatum" : "Datum"}
           onSort={() => table.setPageIndex(0)}
         />
       ),
       meta: {
-        headerClassName: "hidden w-28 xl:table-cell",
+        headerClassName: kind === "bank_source" ? "hidden w-36 xl:table-cell" : "hidden w-28 xl:table-cell",
         cellClassName: "hidden xl:table-cell",
       },
       sortDescFirst: true,

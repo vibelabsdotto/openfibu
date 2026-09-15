@@ -41,6 +41,7 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import {
   Table,
   TableBody,
@@ -55,6 +56,8 @@ import {
   documentError,
   downloadDocument,
   listDocuments,
+  pendingDocumentDelete,
+  type DocumentDeletion,
   type DocumentOwner,
 } from "@/lib/document-api"
 import { type DocumentRecord, type DocumentView } from "@/lib/documents"
@@ -84,6 +87,7 @@ type DocumentResource = {
   owner: DocumentOwner | null
   documents: DocumentRecord[]
   error: string | null
+  deletion: DocumentDeletion | null
 }
 function ownerKey(owner: DocumentOwner | null) {
   return owner ? JSON.stringify([owner.userId, owner.tenantId]) : ""
@@ -122,6 +126,7 @@ function DocumentsWorkspace({ userId, sessionOwnerKey, sessionStatus }: {
   sessionStatus: "pending" | "ready" | "invalid"
 }) {
   const [revision, setRevision] = useState(0)
+  const [kind, setKind] = useState<DocumentRecord["kind"]>("document")
   const [resource, setResource] = useState<DocumentResource | null>(null)
   const [selection, setSelection] = useState<DocumentSelection | null>(null)
   const [downloadError, setDownloadError] = useState<string | null>(null)
@@ -134,7 +139,9 @@ function DocumentsWorkspace({ userId, sessionOwnerKey, sessionStatus }: {
   const error = sessionStatus === "invalid"
     ? "Konto oder Sitzung geändert. Bitte lade die Seite neu oder melde dich erneut an."
     : loading ? null : resource?.error
-  const documents = resource?.documents ?? emptyDocuments
+  const allDocuments = resource?.documents ?? emptyDocuments
+  const documents = useMemo(() => allDocuments.filter((document) => document.kind === kind), [allDocuments, kind])
+  const bankSources = kind === "bank_source"
   const currentOwnerKey = ownerKey(resource?.owner ?? null)
 
   useEffect(() => {
@@ -161,7 +168,7 @@ function DocumentsWorkspace({ userId, sessionOwnerKey, sessionStatus }: {
             ? confirmedOwner.current!
             : result.owner
         confirmedOwner.current = owner
-        setResource({ revision, owner, documents: result.documents, error: null })
+        setResource({ revision, owner, documents: result.documents, error: null, deletion: pendingDocumentDelete(owner) })
       } catch (error) {
         if (!active) return
         confirmedOwner.current = null
@@ -174,6 +181,7 @@ function DocumentsWorkspace({ userId, sessionOwnerKey, sessionStatus }: {
           revision,
           owner: null,
           documents: emptyDocuments,
+          deletion: null,
           error: controller.signal.aborted
             ? "Die Belege konnten nicht rechtzeitig geladen werden. Bitte versuche es erneut."
             : documentError(error),
@@ -266,8 +274,8 @@ function DocumentsWorkspace({ userId, sessionOwnerKey, sessionStatus }: {
   const columns = useMemo(
     // The column factory stores event handlers; it never invokes them in render.
     // eslint-disable-next-line react-hooks/refs
-    () => documentTableColumns(openDocument, startDownload, downloadingId),
-    [openDocument, startDownload, downloadingId],
+    () => documentTableColumns(openDocument, startDownload, downloadingId, kind),
+    [openDocument, startDownload, downloadingId, kind],
   )
   const table = useTable({
     features: documentTableFeatures,
@@ -342,8 +350,9 @@ function DocumentsWorkspace({ userId, sessionOwnerKey, sessionStatus }: {
       ownerKey: ownerKey(confirmedOwner.current),
     })
   }
-  function saved(message: string) {
+  function saved(message: string, deletedId?: string) {
     if (!selection || selection.ownerKey !== ownerKey(confirmedOwner.current)) return
+    if (deletedId) setResource((current) => current ? { ...current, documents: current.documents.filter((document) => document.id !== deletedId), deletion: null } : current)
     toast.add({ title: message, type: "success", priority: "low", timeout: 5000 })
     refresh()
   }
@@ -361,19 +370,28 @@ function DocumentsWorkspace({ userId, sessionOwnerKey, sessionStatus }: {
           ref={createButton}
           id="create-document"
           className="w-fit shrink-0"
-          disabled={!resource?.owner}
+          disabled={!resource?.owner || !!resource.deletion}
+          title={resource?.deletion ? "Zuerst den offenen Löschauftrag prüfen" : undefined}
           onClick={(event) => createDocument(event.currentTarget)}
         >
           <PlusIcon data-icon="inline-start" />
           Beleg erstellen
         </Button>
       </header>
-      <section aria-label="Belegübersicht" className="flex min-w-0 flex-col gap-4">
+      {resource?.deletion && <Alert variant="destructive"><AlertTitle>Löschung noch nicht bestätigt</AlertTitle><AlertDescription><p className="break-all">{resource.deletion.document.number} · {resource.deletion.document.filename}</p><p>Der Auftrag kann bereits ausgeführt worden sein. Nur den Löschstatus prüfen, nicht erneut löschen.</p><Button variant="outline" className="h-auto min-h-8 w-fit whitespace-normal" onClick={(event) => openDocument(resource.deletion!.document.id, "data", event.currentTarget)}>Löschauftrag öffnen</Button></AlertDescription></Alert>}
+      <Tabs value={kind} onValueChange={(value) => { if (value === "document" || value === "bank_source") { setKind(value); resetFilters() } }} className="min-w-0 gap-4">
+        <TabsList aria-label="Dokumentart" className="min-h-10 max-w-full">
+          <TabsTrigger value="document">Belege{resource?.owner ? ` (${allDocuments.filter((document) => document.kind === "document").length})` : ""}</TabsTrigger>
+          <TabsTrigger value="bank_source" className="min-w-0 whitespace-normal text-center">Bankimport-Nachweise{resource?.owner ? ` (${allDocuments.filter((document) => document.kind === "bank_source").length})` : ""}</TabsTrigger>
+        </TabsList>
+        <TabsContent value={kind} className="min-w-0">
+      <section aria-label={bankSources ? "Bankimport-Nachweise" : "Belegübersicht"} className="flex min-w-0 flex-col gap-4">
+        <p className="text-sm text-muted-foreground">{bankSources ? "Originaldateien aus Bankimporten. Sie belegen die Herkunft der Banktransaktionen, sind keine Rechnungsbelege und bleiben unverändert gespeichert." : "Deine Belege für Buchungen und Rechnungen. Originaldateien aus Bankimporten findest du separat unter Bankimport-Nachweise."}</p>
         <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
           <InputGroup className="min-w-0 sm:max-w-sm sm:flex-1">
             <InputGroupInput
-              aria-label="Belege durchsuchen"
-              placeholder="Nummer, Dateiname oder Beschreibung suchen …"
+              aria-label={bankSources ? "Bankimport-Nachweise durchsuchen" : "Belege durchsuchen"}
+              placeholder={bankSources ? "Nachweis-ID, Dateiname oder Beschreibung suchen …" : "Nummer, Dateiname oder Beschreibung suchen …"}
               value={query}
               onChange={(event) => {
                 table.getColumn("number")?.setFilterValue(event.target.value)
@@ -408,7 +426,7 @@ function DocumentsWorkspace({ userId, sessionOwnerKey, sessionStatus }: {
               value={year}
               onValueChange={(value) => filter("date", value ?? "all")}
             >
-              <SelectTrigger aria-label="Belegjahr">
+              <SelectTrigger aria-label={bankSources ? "Nachweisjahr" : "Belegjahr"}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent alignItemWithTrigger={false}>
@@ -429,7 +447,7 @@ function DocumentsWorkspace({ userId, sessionOwnerKey, sessionStatus }: {
             <Button
               variant="outline"
               size="icon"
-              aria-label="Belege aktualisieren"
+              aria-label={bankSources ? "Bankimport-Nachweise aktualisieren" : "Belege aktualisieren"}
               disabled={loading}
               onClick={refresh}
             >
@@ -439,7 +457,7 @@ function DocumentsWorkspace({ userId, sessionOwnerKey, sessionStatus }: {
         </div>
         {downloadError && (
           <Alert variant="destructive">
-            <AlertTitle>Beleg nicht heruntergeladen</AlertTitle>
+            <AlertTitle>Original nicht heruntergeladen</AlertTitle>
             <AlertDescription>{downloadError}</AlertDescription>
           </Alert>
         )}
@@ -471,31 +489,31 @@ function DocumentsWorkspace({ userId, sessionOwnerKey, sessionStatus }: {
           <Empty className="min-h-72 rounded-xl border bg-background">
             <EmptyHeader>
               <EmptyMedia variant="icon"><FileTextIcon /></EmptyMedia>
-              <EmptyTitle>{hasFilters ? "Keine passenden Belege" : "Noch keine Belege"}</EmptyTitle>
+              <EmptyTitle>{bankSources ? hasFilters ? "Keine passenden Bankimport-Nachweise" : "Noch keine Bankimport-Nachweise" : hasFilters ? "Keine passenden Belege" : "Noch keine Belege"}</EmptyTitle>
               <EmptyDescription>
                 {hasFilters
                   ? "Ändere die Suche oder setze die Filter zurück."
-                  : "Lade deinen ersten Originalbeleg hoch. Ein Beleg allein erzeugt noch keine Buchung."}
+                  : bankSources ? "Nachweise entstehen beim Import einer Bankdatei. Sie werden hier dauerhaft separat von Belegen angezeigt." : "Lade deinen ersten Originalbeleg hoch. Ein Beleg allein erzeugt noch keine Buchung."}
               </EmptyDescription>
             </EmptyHeader>
             <EmptyContent>
               {hasFilters ? (
                 <Button variant="outline" onClick={resetFilters}>Filter zurücksetzen</Button>
-              ) : (
+              ) : !bankSources ? (
                 <Button
-                  disabled={!resource?.owner}
+                  disabled={!resource?.owner || !!resource.deletion}
                   onClick={(event) => createDocument(createButton.current ?? event.currentTarget)}
                 >
                   <PlusIcon data-icon="inline-start" />
                   Beleg erstellen
                 </Button>
-              )}
+              ) : null}
             </EmptyContent>
           </Empty>
         ) : (
           <>
             <div className="min-w-0 rounded-xl border bg-background">
-              <Table aria-label="Belegliste" aria-busy={loading} className="table-fixed">
+              <Table aria-label={bankSources ? "Bankimport-Nachweisliste" : "Belegliste"} aria-busy={loading} className="table-fixed">
                 <TableHeader>
                   {table.getHeaderGroups().map((headerGroup) => (
                     <TableRow key={headerGroup.id}>
@@ -554,8 +572,8 @@ function DocumentsWorkspace({ userId, sessionOwnerKey, sessionStatus }: {
             </div>
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <p role="status" className="text-sm text-muted-foreground">
-                {loading ? "Belege werden aktualisiert. " : ""}
-                {pageIndex * pageSize + 1}–{Math.min(currentPage * pageSize, filteredCount)} von {filteredCount} Belegen
+                {loading ? "Dokumente werden aktualisiert. " : ""}
+                {pageIndex * pageSize + 1}–{Math.min(currentPage * pageSize, filteredCount)} von {filteredCount} {bankSources ? "Bankimport-Nachweisen" : "Belegen"}
               </p>
               <Pagination aria-label="Belegseiten" className="mx-0 w-auto justify-start">
                 <PaginationContent>
@@ -590,13 +608,15 @@ function DocumentsWorkspace({ userId, sessionOwnerKey, sessionStatus }: {
           </>
         )}
       </section>
+        </TabsContent>
+      </Tabs>
       {selection && selection.ownerKey === currentOwnerKey && (
         <DocumentDrawer
           documentId={selection.id}
           userId={userId}
           initialView={selection.view}
           opener={selection.opener}
-          onClosed={() => setSelection(null)}
+          onClosed={() => { setSelection(null); refresh() }}
           onSaved={saved}
         />
       )}

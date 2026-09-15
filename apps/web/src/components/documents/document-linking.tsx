@@ -18,10 +18,10 @@ export function DocumentLinks({ document }: { document: DocumentRecord }) {
   return <section aria-label="Bestehende Verknüpfungen" className="flex min-w-0 flex-col gap-3">
     <h3 className="text-sm font-medium">Verknüpfungen</h3>
     {document.links.length ? <ul className="flex flex-col gap-3">{document.links.map((link) => <li key={`${link.type}:${link.id}`} className="flex min-w-0 flex-col gap-1">
-      <div className="flex flex-wrap items-center gap-2"><Badge variant="outline">{link.type === "invoice" ? "Anhang" : "Buchungsbeleg"}</Badge><span className="break-all text-sm">{link.number || "Ohne Nummer"}</span><span className="text-xs text-muted-foreground">{documentDate(link.date)}</span></div>
+      <div className="flex flex-wrap items-center gap-2"><Badge variant="outline">{link.type === "invoice" ? "Anhang" : link.booking_type === "bank" ? "Banktransaktion" : "Buchung"}</Badge><span className="break-all text-sm">{link.number || "Ohne Nummer"}</span><span className="text-xs text-muted-foreground">{documentDate(link.date)}</span></div>
       <p className="break-words text-sm text-muted-foreground">{link.label}</p>
     </li>)}</ul> : <p className="text-sm text-muted-foreground">Noch nicht mit einem Vorgang verknüpft.</p>}
-    <p className="text-xs text-muted-foreground">Eine Verknüpfung ist keine Festschreibung und keine Zahlungsbestätigung.</p>
+    <p className="text-xs text-muted-foreground">{document.kind === "bank_source" ? "Die Banktransaktion stammt aus dem Import. Diese Zuordnung ist keine Finanzbuchung und keine Zahlungsbestätigung." : "Eine Verknüpfung ist keine Festschreibung und keine Zahlungsbestätigung."}</p>
   </section>
 }
 export function DocumentLinking({ document, owner, selected, onSelect, disabled }: {
@@ -40,11 +40,12 @@ export function DocumentLinking({ document, owner, selected, onSelect, disabled 
   }, [userId, tenantId, revision])
   const linked = new Set(document.links.filter((link) => link.type === "booking").map((link) => link.id))
   const available = resource.rows?.filter((row) => !linked.has(row.id)) ?? []
+  if (document.kind === "bank_source") return <DocumentLinks document={document} />
   return <div className="flex flex-col gap-6">
     <DocumentLinks document={document} />
     <FieldGroup>
       <Field data-disabled={disabled}>
-        <FieldLabel htmlFor="document-booking">Buchung oder Kontobewegung auswählen</FieldLabel>
+        <FieldLabel htmlFor="document-booking">Buchung oder Banktransaktion auswählen</FieldLabel>
         <FieldDescription>Suche nach Beschreibung, Belegnummer, Datum oder Betrag. Es wird nur der vorhandene Vorgang verknüpft, keine neue Buchung angelegt.</FieldDescription>
         {!resource.rows && !resource.error ? <Skeleton className="h-10 w-full" aria-label="Buchungen werden geladen" /> : resource.error ? <Alert variant="destructive"><AlertTitle>Buchungen nicht geladen</AlertTitle><AlertDescription>{resource.error}<Button type="button" variant="outline" disabled={disabled} onClick={() => { setResource({}); setRevision((value) => value + 1) }}><RefreshCwIcon data-icon="inline-start" />Erneut laden</Button></AlertDescription></Alert>
           : !available.length ? <Empty className="border"><EmptyHeader><EmptyMedia variant="icon"><LinkIcon /></EmptyMedia><EmptyTitle>Keine weiteren Vorgänge verfügbar</EmptyTitle><EmptyDescription>Es gibt noch keine Buchungen oder Kontobewegungen, oder alle vorhandenen Vorgänge sind bereits mit diesem Beleg verknüpft.</EmptyDescription></EmptyHeader></Empty>
@@ -53,7 +54,7 @@ export function DocumentLinking({ document, owner, selected, onSelect, disabled 
               filter={(booking, query) => `${bookingLabel(booking)} ${booking.document_number} ${booking.booking_date} ${documentDate(booking.booking_date)} ${booking.amount_eur} ${bookingAmount(booking)}`.toLocaleLowerCase("de-DE").includes(query.toLocaleLowerCase("de-DE"))}>
               <ComboboxInput id="document-booking" placeholder="Vorgang suchen …" disabled={disabled} showClear />
               <ComboboxContent><ComboboxEmpty>Keine passenden Vorgänge gefunden.</ComboboxEmpty><ComboboxList>{(booking: DocumentBooking) => <ComboboxItem key={booking.id} value={booking}>
-                <div className="flex min-w-0 flex-col gap-1 py-1"><span className="break-words">{bookingLabel(booking)}</span><span className="text-xs text-muted-foreground">{documentDate(booking.booking_date)} · {bookingAmount(booking)} · {booking.type === "bank" ? "Kontobewegung" : "Buchung"}{booking.document_number ? ` · ${booking.document_number}` : ""}</span></div>
+                <div className="flex min-w-0 flex-col gap-1 py-1"><span className="break-words">{bookingLabel(booking)}</span><span className="text-xs text-muted-foreground">{documentDate(booking.booking_date)} · {bookingAmount(booking)} · {booking.type === "bank" ? "Banktransaktion" : "Buchung"}{booking.document_number ? ` · ${booking.document_number}` : ""}</span></div>
               </ComboboxItem>}</ComboboxList></ComboboxContent>
             </Combobox>}
       </Field>

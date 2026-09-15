@@ -7,6 +7,7 @@ export type DocumentLink = {
   number: string
   date: string
   label: string
+  booking_type?: string
 }
 export type DocumentRecord = {
   id: string
@@ -21,6 +22,37 @@ export type DocumentRecord = {
   created_at: string
   updated_at: string
   links: DocumentLink[]
+  can_delete: boolean
+  delete_block_reason: string | null
+}
+
+export function documentDeletionReason(reason: string): string {
+  switch (reason) {
+    case "bank_source":
+    case "document_bank_source":
+      return "Bankimport-Nachweise bleiben als Originalnachweis erhalten und können hier nicht gelöscht werden."
+    case "booking_linked":
+      return "Dieser Beleg ist mit einer Buchung oder Banktransaktion verknüpft und kann nicht gelöscht werden, auch nicht bei einem Entwurf."
+    case "invoice_linked":
+    case "invoice_attachment":
+      return "Dieser Nachweis wird für eine Rechnung verwendet und kann nicht gelöscht werden."
+    case "document_in_use":
+      return "Dieser Beleg wird bereits von einer Buchung, Banktransaktion oder Rechnung verwendet und kann nicht gelöscht werden."
+    case "retained_evidence":
+      return "Dieser Beleg ist als verwendeter oder archivierter Nachweis geschützt und kann nicht gelöscht werden."
+    case "document_protected":
+    case "document_referenced":
+      return "Dieser Beleg ist durch eine weitere Verwendung geschützt und kann nicht gelöscht werden."
+    default:
+      return "Die Löschfreigabe konnte nicht bestätigt werden. Bitte den Beleg neu öffnen."
+  }
+}
+export function documentDeleteBlockReason(doc: DocumentRecord): string | null {
+  if (doc.kind === "bank_source") return documentDeletionReason("bank_source")
+  if (doc.delete_block_reason) return documentDeletionReason(doc.delete_block_reason)
+  if (doc.links.length) return documentDeletionReason("document_in_use")
+  if (doc.can_delete !== true || doc.delete_block_reason !== null) return documentDeletionReason("unknown")
+  return null
 }
 export type DocumentBooking = TaxFields & {
   id: string

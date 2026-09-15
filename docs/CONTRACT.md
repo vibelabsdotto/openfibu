@@ -183,9 +183,13 @@ UNIQUE(`framework`,`number`). Referenz-Schutz: Löschen bei Verwendung in Bookin
 
 `id` PK, `kind` (`invoice|receipt`) NOT NULL, `prefix` TEXT DEFAULT `''` (z. B. `R`), `letter` TEXT DEFAULT `''`, `current` INTEGER DEFAULT 0, `year` INTEGER (Jahreswechsel-Support). Format: `YY[Buchstabe][Präfix]###` (z. B. `26R001`). `next_number(kind)` vergibt atomar (Transaktion + Row-Lock) und verbraucht die Nummer erst beim Speichern.
 
-### Tabelle `documents` (Belege)
+### Tabelle `documents` (Dokumente mit unterschiedlicher fachlicher Rolle)
 
-`id` PK, `number` TEXT NOT NULL (aus Nummernkreis `receipt`, manuell übersteuerbar), `date` DATE NOT NULL, `filename`/`path` TEXT (Upload nach `/data/uploads`, Serve via API mit Auth), `info` TEXT DEFAULT `''`, timestamps.
+Begriffe und Beziehungen sind in [GLOSSARY.md](GLOSSARY.md) definiert. `kind='document'` bezeichnet einen gewöhnlichen Beleg, `kind='bank_source'` einen Bankimport-Nachweis und `kind='invoice_attachment'` einen separat verwalteten Rechnungsanhang. Eine XML-Datei ist nicht automatisch eine Rechnung.
+
+`id` PK, `number` TEXT NOT NULL (bei gewöhnlichen Belegen aus Nummernkreis `receipt`, manuell übersteuerbar), `date` DATE NOT NULL, `filename`/`path` TEXT (Originalspeicher, Serve via API mit Auth), `info` TEXT DEFAULT `''`, `kind`, timestamps. Bankimport-Nachweise erhalten eine technische Kennung `BANK-<UUID>` und verbrauchen keine Belegnummer. Der FinTS-Vorschauablauf erhält CAMT-/MT940-Originalbytes und verknüpft sie über `bank_sources` mit dem Importlauf; eine spätere Übernahme bindet die importierten Banktransaktionen an diesen Nachweis. Das erzeugt weder eine Eingangsrechnung noch eine Festschreibung.
+
+`GET /v1/documents` liefert gewöhnliche Belege und Bankimport-Nachweise, keine separat verwalteten Rechnungsanhänge. Die Weboberfläche trennt Belege und Bankimport-Nachweise anhand von `kind`, ohne die Originale zu löschen. `links[].type='booking'` ist eine technische Relation zur Tabelle `bookings`; das additive `booking_type='bank'` kennzeichnet dabei eine Banktransaktion und keine Finanzbuchhaltungsbuchung.
 
 Die Anwendung benötigt keinen Virenscanner und führt keine automatische Malwareprüfung aus. Uploads und Bankoriginale behalten Typ-/Formatprüfung, Größenlimits, Mandantentrennung, sichere Download-Header und bytegenaue SHA-256-Integritätsprüfung. Der frühere Endpunkt `POST /v1/documents/:id/scan` entfällt. Historische Scanner-Metadaten und die ungenutzte Datenbankspalte `quarantined` bleiben für unveränderte Altbelege und Backups erhalten, beeinflussen aber keine Freigabe oder Fachprüfung. Migration `0046_remove_antivirus_dependency.sql` entfernt ausschließlich die entsprechenden Bedingungen aus bestehenden Datenbank-Guards, ohne Originale, Audit oder Fachhistorie umzuschreiben.
 
@@ -277,8 +281,9 @@ List-Query: `?page&limit(≤100)&sort&order&search&filters` (`filters` = JSON `[
 | POST | `/v1/bookings/bank-transactions/:id/entries` | `{entry_id}` bindet genau einen passenden Entwurf atomar an diese Bankquelle; erneute Prüfung in der Transaktion, idempotente Wiederholung, `409 entry_not_eligible` bei Abweichung |
 | POST/DELETE | `/v1/bookings/:id/documents` | Beleg verknüpfen `{document_id}` / Verknüpfung lösen |
 | GET | `/v1/invoices/payment-commands/:key` | Gespeicherten Zahlungsauftrag mit `invoice_id`, `payment_id`, `booking_id`, Betrag, Datum und `journal_ids` zurücklesen; `booked` bestätigt den passenden Zahlungsdatensatz samt festgeschriebenen Zahlungszeilen. `null` = kein bestätigter Abschluss, löst nie eine zweite Zahlung aus |
-| GET/POST | `/v1/documents` | Belege-Liste / Upload (multipart, → 201 mit `number` aus Nummernkreis) |
-| GET/PUT/DELETE | `/v1/documents/:id` | Datei-Download mit Auth; Meta-Update; DELETE löst Links |
+| GET/POST | `/v1/documents` | Dokumentliste mit `kind`, direkten `links`, `can_delete` und `delete_block_reason` / Upload (multipart, → 201 mit `number` aus Belegnummernkreis) |
+| GET/PUT/DELETE | `/v1/documents/:id` | Detail inkl. Löschfreigabe / Meta-Update / unbenutzten gewöhnlichen Belegdatensatz löschen, **keine Links lösen**; Erfolg `{ok:true,id,deleted:true}` nach Commit |
+| GET | `/v1/documents/:id/file` | Authentifizierter Download des nach Länge und SHA-256 geprüften Originals |
 | GET/POST | `/v1/bank-accounts` | Liste / anlegen → 201 |
 | PUT/DELETE | `/v1/bank-accounts/:id` | Kasse nicht löschbar (409) |
 | GET/POST | `/v1/skr` | `?framework=` / `{framework!, number!, name!}` → 201 (409 Dup) |

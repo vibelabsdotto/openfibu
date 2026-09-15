@@ -1,0 +1,182 @@
+# Fachglossar
+
+Dieses Glossar legt die Begriffe für VibeAccounting fest. Es gilt für Produkttexte, API-Dokumentation, Tickets und die Arbeit von Agents. Technische Tabellen- oder Feldnamen ändern diese fachliche Bedeutung nicht. Den konkreten API- und Datenvertrag beschreibt [CONTRACT.md](CONTRACT.md).
+
+## Buchung
+
+Eine Buchung bildet einen Geschäftsvorfall in der Finanzbuchhaltung ab. Sie ist weder eine Datei noch der tatsächliche Zahlungsfluss.
+
+Typische Angaben:
+
+- Buchungsdatum und gegebenenfalls abweichendes Steuerdatum
+- Sollkonto und Habenkonto
+- Betrag und Währung
+- Steuerfall, Steuersatz und gegebenenfalls Vorsteuerabzug
+- Buchungstext
+- gegebenenfalls Belegnummer
+- Verknüpfungen zu Belegen und/oder Banktransaktionen
+
+Beispiel einer Eingangsrechnung:
+
+```text
+Softwareaufwand 100 EUR
+Vorsteuer       19 EUR
+an Verbindlichkeiten 119 EUR
+```
+
+Eine Buchung kann mehrere zusammengehörige Journalzeilen benötigen, etwa für Aufwand und Vorsteuer. Diese Zeilen bilden denselben Geschäftsvorfall ab; sie sind keine zusätzlichen Banktransaktionen.
+
+Ein Buchungsentwurf ist noch nicht festgeschrieben. Festschreiben und späteres Stornieren oder Korrigieren sind eigene Schritte. Ein Belegupload oder Bankimport schreibt keine Buchung fest.
+
+## Banktransaktion
+
+Eine Banktransaktion ist eine tatsächliche Bewegung auf einem Bankkonto. Beispiele sind Überweisung, Kundenzahlung, Lastschrift, Kartenzahlung, Bankgebühr, Zinsgutschrift und Rückerstattung.
+
+Typische Angaben:
+
+- Buchungsdatum der Bank
+- Wertstellungsdatum
+- Betrag und Währung
+- Empfänger oder Absender
+- IBAN
+- Verwendungszweck
+- Bankreferenz
+
+Banktransaktionen können über eine Bank-API, Open Banking, Kontoauszüge, CSV, MT940 oder CAMT erfasst werden. Eine vorgemerkte oder lediglich angekündigte Bewegung ist noch keine bestätigte Kontobewegung. Importvorschau und ausdrückliche Übernahme bleiben getrennt.
+
+Die Banktransaktion belegt zunächst den Geldfluss. Sie bestimmt nicht automatisch den Geschäftsvorfall, das passende Buchungskonto oder die Steuerbehandlung. Der Name eines Zahlungsempfängers ist keine ausreichende Kontierung.
+
+Das Buchungsdatum der Bank und das Datum einer Finanzbuchhaltungsbuchung sind verschiedene Angaben. Wertstellung bezeichnet ebenfalls kein Leistungs- oder Steuerdatum.
+
+## Beleg
+
+Ein Beleg ist der Nachweis oder die Grundlage eines Geschäftsvorfalls. Er kann den Vorgang selbst oder einen Teil davon belegen, zum Beispiel dessen Zahlung.
+
+Typische Belege:
+
+- Eingangsrechnung und Ausgangsrechnung
+- Kassenbon und Quittung
+- Gutschrift
+- Vertrag und Abrechnung
+- Reisekostenbeleg und Lohnabrechnung
+- Kontoauszug
+- Eigenbeleg
+
+Mögliche Formen:
+
+- PDF
+- Bild oder Scan
+- Papier
+- elektronische Rechnung, etwa XRechnung oder ZUGFeRD
+- strukturierte Daten, etwa XML
+- intern erzeugter Datensatz, etwa eine Ausgangsrechnung
+
+Ein Beleg beantwortet, worauf der Geschäftsvorfall oder der nachgewiesene Teil beruht. Ein Kontoauszug belegt beispielsweise die Kontobewegung. Er ersetzt nicht automatisch die zugehörige Rechnung oder den erforderlichen Nachweis zum Vorsteuerabzug.
+
+Dateiformat und fachliche Rolle sind getrennt. XML kann eine Rechnung, einen Bankkontoauszug oder etwas anderes enthalten. Eine Datei wird nicht allein durch ihre Endung zur Rechnung. Eine Buchung benötigt umgekehrt nicht zwingend eine PDF-Datei.
+
+## Bankimport-Nachweis
+
+Ein Bankimport-Nachweis ist die gespeicherte Originalquelle eines Bankabrufs oder Imports. Beim FinTS-Abruf sind das derzeit CAMT-XML oder MT940-Daten. Diese Quelle bleibt mit Prüfsumme, Importlauf und den daraus gelesenen Banktransaktionen verbunden.
+
+Der Nachweis dient der Herkunfts- und Integritätsprüfung. Er ist kein zusätzlich zu kontierender Geschäftsvorfall und keine Eingangsrechnung. Eine Quelldatei kann mehrere Banktransaktionen enthalten. Ein Importlauf kann mehrere Quelldateien enthalten.
+
+Bankimport-Nachweise werden in der Oberfläche von der normalen Belegbearbeitung getrennt dargestellt. Sie bleiben lesbar und herunterladbar. Das Ausblenden aus der normalen Belegliste löscht weder die Quelle noch importierte Banktransaktionen.
+
+Eine Quelle kann bereits während der Importvorschau gespeichert sein. Ihre Existenz bestätigt weder die Übernahme sämtlicher enthaltener Transaktionen noch deren Kontierung oder Festschreibung.
+
+## Dokument und Originaldatei
+
+Ein Dokument ist im technischen Speichermodell ein Datensatz für eine Datei oder dokumentierte Angaben. Die Tabelle `documents` enthält unterschiedliche fachliche Rollen:
+
+- `kind='document'`: gewöhnlicher Belegdatensatz
+- `kind='bank_source'`: Originalquelle eines Bankimports
+- `kind='invoice_attachment'`: separat verwalteter Rechnungsanhang
+
+Die Originaldatei sind die gespeicherten Bytes. Dateiname, Dokument-ID, Belegnummer und Bankreferenz sind unterschiedliche Identifikatoren.
+
+Die technische Kennung `BANK-<UUID>` eines Bankoriginals ist keine Nummer einer Eingangsrechnung. Sie stammt auch nicht aus dem normalen Belegnummernkreis.
+
+Ein Rechnungsanhang ist nicht automatisch die Rechnung selbst. Eine fehlende PDF-Datei bedeutet umgekehrt nicht, dass kein strukturierter oder intern erzeugter Beleg vorhanden ist.
+
+## Rechnung und offener Posten
+
+Eine Rechnung dokumentiert eine abgerechnete Lieferung oder Leistung. Ihr Beleg, die buchhalterische Erfassung und ihre Zahlung bleiben getrennt.
+
+Ein offener Posten ist eine noch auszugleichende Forderung oder Verbindlichkeit. Er ist keine weitere Datei und keine Banktransaktion. Eine Rechnung kann durch mehrere Teilzahlungen ausgeglichen werden; eine Sammelzahlung kann mehrere Rechnungen betreffen.
+
+Rechnungsbetrag, bereits buchhalterisch realisierter Betrag und Zahlungsstand sind nicht zwangsläufig identisch. Insbesondere Monatsleistungen und Vorauszahlungen verwenden ihren vorhandenen Fachablauf.
+
+## Kontierung, Zuordnung und Festschreibung
+
+**Kontierung** bestimmt die buchhalterische Behandlung, insbesondere Konten, Betrag, Steuerangaben und Buchungstext. Ein Vorschlag ist noch kein gespeicherter oder festgeschriebener Buchungssatz.
+
+**Zuordnung** verbindet vorhandene Objekte. Eine Belegverknüpfung erzeugt nicht automatisch eine Buchung. Wird beim Rechnungsausgleich zusätzlich eine Zahlungsbuchung benötigt, muss der Bedienweg diese wirtschaftliche Wirkung ausdrücklich benennen und genau einmal ausführen. Eine bereits erfasste Zahlungsbuchung darf nicht erneut entstehen, nur weil ihr Bankbezug ergänzt wird.
+
+**Festschreibung** übernimmt einen geprüften Buchungsentwurf unveränderbar ins Journal. Historische Buchungen werden über den vorgesehenen Storno- oder Korrekturweg berichtigt, nicht durch heimliches Überschreiben.
+
+## Zusammenspiel
+
+Es gibt keine verbindliche Reihenfolge für die Erfassung in der Software. Häufig liegt zunächst eine Rechnung vor, später die Zahlung. Die Banktransaktion kann aber auch vor dem zugehörigen Beleg importiert werden.
+
+### Eingangsrechnung mit späterer Zahlung
+
+1. Beleg erfassen: Rechnung über 100 EUR netto, 19 EUR Umsatzsteuer, 119 EUR brutto.
+2. Geschäftsvorfall buchen:
+
+   ```text
+   Softwareaufwand 100 EUR
+   Vorsteuer       19 EUR
+   an Verbindlichkeiten 119 EUR
+   ```
+
+3. Später Banktransaktion erfassen: 119 EUR Abgang an den Lieferanten.
+4. Zahlung zuordnen und die Verbindlichkeit ausgleichen:
+
+   ```text
+   Verbindlichkeiten 119 EUR an Bank 119 EUR
+   ```
+
+Die Zahlung erzeugt keinen zweiten Softwareaufwand und keine zweite Vorsteuer.
+
+### Sofort bezahlter Aufwand
+
+Beleg: Tankquittung über 59,50 EUR. Banktransaktion: 59,50 EUR Abgang an die Tankstelle.
+
+Bei entsprechend belegtem und unterstütztem Steuerfall kann die Buchung direkt lauten:
+
+```text
+Kfz-Aufwand und gegebenenfalls abziehbare Vorsteuer an Bank
+```
+
+Ein gesonderter offener Posten über Verbindlichkeiten ist dann nicht zwingend erforderlich. Die Konten- und Steuerentscheidung ergibt sich aus dem tatsächlichen Sachverhalt, nicht allein aus dem Zahlungsempfänger.
+
+### Beziehungen sind nicht strikt 1:1
+
+- Ein Beleg kann mehrere Buchungen begründen.
+- Eine Buchung kann mehrere Belege oder Nachweise haben.
+- Eine Rechnung kann mehrere Zahlungen haben.
+- Eine Banktransaktion kann mehrere Rechnungen bezahlen.
+- Eine Buchung kann ohne Banktransaktion existieren, etwa bei einer Abschreibung.
+- Ein Bankimport-Nachweis kann mehrere Banktransaktionen enthalten.
+
+Die fachlich flexible Beziehung ist keine Behauptung, dass bereits jeder dieser Bedienwege implementiert ist. Ein noch nicht unterstützter Split oder Zuordnungsweg bleibt ausdrücklich gesperrt, bis sein atomarer Writer und die Abnahme vorliegen.
+
+## Löschung und Aufbewahrung
+
+Ein versehentlich angelegter, tatsächlich unbenutzter gewöhnlicher Beleg kann aus der aktiven Belegverwaltung gelöscht werden. Bereits mit einer Buchung verknüpfte Belege sind gesperrt, auch wenn die Buchung noch ein Entwurf ist.
+
+Fehlende sichtbare Buchungslinks allein genügen nicht als Löschfreigabe. Bankimport-Nachweise, Rechnungsbezüge, archivierte Nachweise und weitere geschützte Verwendungen bleiben erhalten. Auch das Lösen einer aktuellen Verknüpfung macht einen bereits verwendeten Nachweis nicht automatisch unbenutzt.
+
+Die API prüft die Löschbarkeit unmittelbar beim Schreibvorgang erneut. Ein ausgeblendeter oder deaktivierter Button ist kein serverseitiger Schutz. Es werden keine Verknüpfungen automatisch gelöst und keine Buchungen mitgelöscht.
+
+Die Löschfunktion ist keine Vernichtung von Originaldateien oder Auditdaten und keine pauschale Freigabe, aufbewahrungspflichtige Unterlagen zu entfernen. Sie gibt belegte Aufbewahrungspflichten nicht aufgrund eines fehlenden Buchungslinks auf.
+
+## Hinweise für Agents und Codeänderungen
+
+- In Fachtexten "Buchung", "Banktransaktion" und "Beleg" entsprechend diesem Glossar verwenden. Den mehrdeutigen Ausdruck "Bankbuchung" durch "Banktransaktion" oder "Zahlungsbuchung" präzisieren.
+- Die historische Tabelle `bookings` enthält auch Datensätze mit `type='bank'`. Diese Bankköpfe sind technische Träger einer erfassten Bankquelle, keine bereits festgeschriebenen Finanzbuchhaltungsbuchungen.
+- `bookings.type='bank'`, `status='draft'` und ein Beleglink am Bankkopf bedeuten nicht, dass der importierte Umsatz bereits kontiert oder festgeschrieben wurde.
+- Bankimport, Belegerfassung, Zuordnung, Kontierung und Festschreibung in UI und API nicht gleichsetzen. Herkunftsnachweis, verfügbarer Bankrest und Journalstatus getrennt darstellen.
+- Bestehende Tabellen, IDs, Originale und archivierte Snapshots nicht allein wegen einer Begriffsbereinigung umbenennen oder migrieren. Fachliche Klarheit zuerst in DTOs, Anzeigen und Dokumentation herstellen.
+- Unterstützte Beziehungen und Schreibwege am aktuellen [API-Vertrag](CONTRACT.md) und am Code prüfen. Dieses Glossar führt keine neuen Buchungs- oder Steuerregeln ein.

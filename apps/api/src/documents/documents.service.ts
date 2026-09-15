@@ -12,6 +12,11 @@ import { randomUUID } from 'node:crypto';
 import { putDocumentOriginal, readDocumentOriginal } from './document-storage';
 import { addBookingEvidence } from '../common/booking-evidence';
 import {
+  documentDeleteBlockSql,
+  documentDeleteDatabaseBlock,
+  type DocumentDeleteBlockReason,
+} from './document-deletion';
+import {
   bankDocumentExecutor,
   BANK_SOURCE_MAX_BYTES,
   validateBankSourceContent,
@@ -43,6 +48,7 @@ interface RawDb {
 
 export interface DocumentLink {
   type: 'booking' | 'invoice';
+  booking_type?: string;
   id: string;
   number: string;
   date: string;
@@ -66,6 +72,8 @@ export interface DocumentShape {
   /** Extrahierte BT-Grundfelder (XRechnung/CII) oder null. */
   extracted: unknown;
   links: DocumentLink[];
+  can_delete: boolean;
+  delete_block_reason: DocumentDeleteBlockReason | null;
   created_at: string;
   updated_at: string;
 }
@@ -83,6 +91,7 @@ interface DocumentRow {
   extracted_json: unknown;
   content_sha256: string | null;
   links?: DocumentLink[];
+  delete_block_reason?: DocumentDeleteBlockReason | null;
   created_at: Date | string;
   updated_at: Date | string;
 }
@@ -129,6 +138,11 @@ function mapRow(r: DocumentRow): DocumentShape {
     content_sha256: r.content_sha256 ?? null,
     extracted: publicExtracted,
     links: r.links ?? [],
+    can_delete: r.delete_block_reason === null,
+    delete_block_reason:
+      r.delete_block_reason === undefined
+        ? 'document_referenced'
+        : r.delete_block_reason,
     created_at: iso(r.created_at),
     updated_at: iso(r.updated_at),
   };
@@ -315,22 +329,27 @@ export class DocumentsService {
   private async readDocuments(
     id?: string,
     kind?: 'invoice_attachment',
+    exec: RawDb = this.db,
   ): Promise<DocumentShape[]> {
+    // Resolve request identity before any catalog or tenant-data access.
+    const tenant = tenantId();
+    // Advisory metadata only. DELETE repeats the same checks under write locks.
+    const deleteBlock = await documentDeleteBlockSql(exec);
     // Batch direct relationships in one snapshot, without parent/hash inference.
-    const result = await this.db.execute(sql`
+    const result = await exec.execute(sql`
       with selected_documents as (
-        select ${documentColumns}, tenant_id from documents
-        where tenant_id = ${tenantId()} ${id !== undefined ? sql`and id = ${id}` : kind === 'invoice_attachment' ? sql`and kind='invoice_attachment'` : sql`and kind<>'invoice_attachment'`}
+        select * from documents
+        where tenant_id = ${tenant} ${id !== undefined ? sql`and id = ${id}` : kind === 'invoice_attachment' ? sql`and kind='invoice_attachment'` : sql`and kind<>'invoice_attachment'`}
       ), linked_targets as (
-        select d.id as document_id, 'booking' as type, b.id,
+        select d.id as document_id, 'booking' as type, b.type as booking_type, b.id,
           coalesce(b.document_number, '') as number, to_char(b.booking_date, 'YYYY-MM-DD') as date,
           left(coalesce(nullif(btrim(b.notes), ''),
-            case when b.type = 'bank' then 'Bankbuchung' else 'Buchung' end), 120) as label
+            case when b.type = 'bank' then 'Banktransaktion' else 'Buchung' end), 120) as label
         from selected_documents d
         join booking_documents bd on bd.document_id = d.id and bd.tenant_id = d.tenant_id
         join bookings b on b.id = bd.booking_id and b.tenant_id = bd.tenant_id
         union all
-        select d.id as document_id, 'invoice' as type, i.id,
+        select d.id as document_id, 'invoice' as type, null::text as booking_type, i.id,
           coalesce(i.number, '') as number, coalesce(to_char(i.issue_date, 'YYYY-MM-DD'), '') as date,
           left(concat_ws(' · ',
             case when i.document_type = 'quote' then 'Angebot' else 'Rechnung' end,
@@ -342,10 +361,10 @@ export class DocumentsService {
       ), document_links as (
         select document_id, jsonb_agg(jsonb_build_object(
           'type', type, 'id', id, 'number', number, 'date', date, 'label', label
-        ) order by date desc, type, id) as links
+        ) || case when type='booking' then jsonb_build_object('booking_type',booking_type) else '{}'::jsonb end order by date desc, type, id) as links
         from linked_targets group by document_id
       )
-      select d.*, coalesce(l.links, '[]'::jsonb) as links
+      select d.*, coalesce(l.links, '[]'::jsonb) as links, ${deleteBlock} as delete_block_reason
       from selected_documents d left join document_links l on l.document_id = d.id
       order by d.date desc, d.created_at desc`);
     return (result.rows as DocumentRow[]).map(mapRow);
@@ -520,7 +539,7 @@ export class DocumentsService {
         entityId: id,
         after: created,
       });
-      return created;
+      return (await this.readDocuments(id, undefined, tx))[0];
     });
   }
 
@@ -581,15 +600,59 @@ export class DocumentsService {
         before: current,
         after: updated,
       });
-      return updated;
+      return (await this.readDocuments(id, undefined, tx))[0];
     });
   }
 
-  async remove(id: string): Promise<{ ok: true }> {
-    await this.get(id);
-    // No retention disposition/legal-hold workflow exists. Fail closed for
-    // all recorded documents, including unlinked originals, not just invoices.
-    throw new ConflictException({ error: 'document_locked' });
+  async remove(id: string): Promise<{ ok: true; id: string; deleted: true }> {
+    try {
+      return await this.databaseService.transaction(async (tx) => {
+        // Match booking/evidence writers: tenant journal before document row.
+        // READ COMMITTED takes a fresh snapshot after either lock has waited.
+        await tx.execute(sql`select journal_lock_tenant(${tenantId()}::uuid)`);
+        // Hold DELETE's table lock before catalog discovery too: concurrent FK
+        // installation must not add a cascading reference after our check.
+        await tx.execute(sql`lock table documents in row exclusive mode`);
+        const found = await tx.execute(sql`select * from documents
+          where id=${id} and tenant_id=${tenantId()} for update`);
+        if (!found.rows[0]) throw new NotFoundException({ error: 'not_found' });
+        const deleteBlock = await documentDeleteBlockSql(tx);
+        const checked = await tx.execute(sql`select ${deleteBlock} as reason
+          from documents d where d.id=${id} and d.tenant_id=${tenantId()}`);
+        const reason = (
+          checked.rows[0] as { reason: DocumentDeleteBlockReason | null }
+        ).reason;
+        if (reason !== null)
+          throw new ConflictException({
+            error: 'document_locked',
+            delete_block_reason: reason,
+          });
+        const deleted = await tx.execute(sql`delete from documents
+          where id=${id} and tenant_id=${tenantId()} returning id`);
+        if (deleted.rows.length !== 1)
+          throw new NotFoundException({ error: 'not_found' });
+        // Retain the full original row, storage reference and historical metadata.
+        // This removes only the unused register entry, never its storage bytes.
+        await writeAudit(tx, {
+          actor: currentTenant().email,
+          action: 'delete',
+          entity: 'document',
+          entityId: id,
+          reason: 'unused_document',
+          before: found.rows[0],
+          after: { id, deleted: true, original_retained: true },
+        });
+        return { ok: true as const, id, deleted: true as const };
+      });
+    } catch (error) {
+      const reason = documentDeleteDatabaseBlock(error);
+      if (reason)
+        throw new ConflictException({
+          error: 'document_locked',
+          delete_block_reason: reason,
+        });
+      throw error;
+    }
   }
 
   private async allocateReceiptNumber(
