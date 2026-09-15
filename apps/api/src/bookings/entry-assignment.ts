@@ -7,8 +7,12 @@ import { sql } from 'drizzle-orm';
 import { type DbExecutor, writeAudit } from '../common/audit';
 import { toEur } from '../money';
 import { readTaxFields } from '../ustva/tax-source';
-import { bankSourceCoaId } from './bank-read';
 import type { BankTransactionEntry } from './bank-read';
+import {
+  bankAccountSql,
+  projectedBankEffectSql,
+  readBankAllocation,
+} from './bank-allocation';
 
 /**
  * Expliziter, atomarer Zuordnungsbefehl für geeignete Entwürfe (CONTRACT §2).
@@ -45,9 +49,9 @@ export interface EntryCandidate {
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
- * Ein Entwurf ist nur zuordenbar, wenn er vollständig passt: gleicher
- * Betrag mit gleichem Vorzeichen, gleiche Währung, Bankseite auf der
- * richtigen Seite, zwei vorhandene verschiedene Konten, kein Kind, keine
+ * Ein Entwurf ist nur zuordenbar, wenn er vollständig passt: gleiche
+ * signierte Bankwirkung einschließlich geplanter Steuer, gleiche Währung,
+ * zwei vorhandene verschiedene Konten, kein Kind, keine
  * Rechnungs- oder Steuerrolle und keine bereits verbrauchte Quelle.
  * Die Bedingungen stehen bewusst in SQL, damit Anzeige und Schreibprüfung
  * nicht auseinanderlaufen können.
@@ -66,29 +70,27 @@ function candidateConditions(bankAlias = 'b', entryAlias = 'e') {
     and ${e}.posting_kind not like 'invoice-%'
     and ${e}.posting_kind <> 'manual-tax'
     and coalesce(${e}.posting_kind,'') not like 'monthly-service-%'
-    and ${e}.amount = ${b}.amount and ${e}.amount <> 0
+    and ${e}.amount <> 0
     and ${e}.currency = ${b}.currency
     and ${e}.coa_id is not null and ${e}.counter_coa_id is not null
     and ${e}.coa_id <> ${e}.counter_coa_id
     and exists(select 1 from chart_of_accounts a where a.tenant_id=${e}.tenant_id and a.id=${e}.coa_id)
     and exists(select 1 from chart_of_accounts a where a.tenant_id=${e}.tenant_id and a.id=${e}.counter_coa_id)
     and not exists(select 1 from bookings c where c.tenant_id=${e}.tenant_id and c.parent_booking_id=${e}.id)
+    and not exists(select 1 from bookings tc where tc.tenant_id=${e}.tenant_id and tc.tax_source_booking_id=${e}.id)
     and not exists(select 1 from invoice_payments p where p.tenant_id=${e}.tenant_id and p.booking_id=${e}.id)
-    and (
-      (${b}.amount > 0 and ${e}.coa_id = bank_coa.coa_id)
-      or (${b}.amount < 0 and ${e}.counter_coa_id = bank_coa.coa_id)
-    )`;
+    and ${b}.status='draft'
+    and not exists(select 1 from bookings used where used.tenant_id=${b}.tenant_id and used.parent_booking_id=${b}.id)
+    and not exists(select 1 from invoice_payments p where p.tenant_id=${b}.tenant_id and (p.booking_id=${b}.id or p.id=${b}.invoice_payment_id))
+    and exists(select 1 from jsonb_populate_record(null::bookings,
+      to_jsonb(${e})||jsonb_build_object('parent_booking_id',${b}.id)) intent
+      cross join lateral (${projectedBankEffectSql(sql`intent`, sql`bank_coa.id`)}) projected
+      where projected.valid and projected.effect=${b}.amount::numeric)`;
 }
 
 /** Dieselbe Bankseiten-Auflösung wie das Lesemodell und `booking_bank_lifecycle`. */
 const BANK_COA_LATERAL = sql`left join lateral (
-  select c.id as coa_id from chart_of_accounts c
-  where c.tenant_id=b.tenant_id and (
-    c.id=b.coa_id
-    or (b.coa_id is null and b.bank_account_id is not null and exists(
-      select 1 from bank_accounts ba2 where ba2.tenant_id=b.tenant_id
-        and ba2.id=b.bank_account_id and ba2.skr_account=c.number)))
-  order by c.id limit 1
+  ${bankAccountSql()} order by a.id limit 1
 ) bank_coa on true`;
 
 interface RawCandidateRow {
@@ -108,27 +110,6 @@ interface RawCandidateRow {
   document_count: number | string | null;
 }
 
-async function loadBankHeader(
-  tx: DbExecutor,
-  tenant: string,
-  bankId: string,
-): Promise<{ id: string; amount: number; currency: string; status: string }> {
-  const result = await tx.execute(
-    sql`select id,amount,currency,status from bookings
-    where tenant_id=${tenant} and type='bank' and id=${bankId}::uuid`,
-  );
-  const row = result.rows[0] as
-    | { id: string; amount: number | string; currency: string; status: string }
-    | undefined;
-  if (!row) throw new NotFoundException({ error: 'not_found' });
-  return {
-    id: String(row.id),
-    amount: Math.trunc(Number(row.amount)),
-    currency: String(row.currency),
-    status: String(row.status),
-  };
-}
-
 /**
  * Kandidaten für die Zuordnung an eine Bankquelle. Schreibfrei; das Ergebnis
  * ist eine Auswahlliste, keine Reservierung. Die erneute Prüfung erfolgt
@@ -143,7 +124,9 @@ export async function bankEntryCandidates(
     throw new BadRequestException({ error: 'bad_request' });
   if (!UUID.test(bankId))
     throw new BadRequestException({ error: 'bad_request', field: 'id' });
-  const bank = await loadBankHeader(tx, tenant, bankId);
+  const bank = await readBankAllocation(tx, tenant, bankId);
+  if (bank.status !== 'draft' || !bank.valid || !bank.unused)
+    return { bank_id: bank.id, items: [] };
   const result =
     await tx.execute(sql`select e.id,e.booking_date,e.amount,e.currency,e.document_number,e.notes,
     e.status,e.posting_kind,e.coa_id,e.counter_coa_id,
@@ -216,7 +199,7 @@ export async function assignEntryToBank(
       sql`, `,
     )}) order by id for update`);
 
-  const bank = await loadBankHeader(tx, tenant, bankId);
+  const bank = await readBankAllocation(tx, tenant, bankId);
   if (bank.status !== 'draft')
     throw new ConflictException({ error: 'bank_source_not_draft' });
 
@@ -250,9 +233,12 @@ export async function assignEntryToBank(
   if (String(row.type) !== 'entry' || String(row.status) !== 'draft')
     throw new BadRequestException({ error: 'entry_not_assignable' });
 
-  const bankCoaId = await bankSourceCoaId(tx, tenant, bankId);
-  if (!bankCoaId)
+  if (!bank.bank_coa_id)
     throw new ConflictException({ error: 'bank_source_unresolved' });
+  if (!bank.unused)
+    throw new ConflictException({ error: 'bank_source_already_used' });
+  if (!bank.valid)
+    throw new ConflictException({ error: 'bank_source_invalid' });
 
   const eligible = await tx.execute(
     sql`select 1 from bookings b
@@ -337,6 +323,9 @@ async function entryById(
   const amount = Math.trunc(Number(row.amount));
   const taxAmount = Math.trunc(Number(row.tax_amount));
   const postedAt = row.posted_at;
+  const allocation = row.parent_booking_id
+    ? await readBankAllocation(tx, tenant, row.parent_booking_id)
+    : null;
   return {
     ...readTaxFields(row),
     id: String(row.id),
@@ -369,6 +358,8 @@ async function entryById(
     document_ids: Array.isArray(row.document_ids)
       ? row.document_ids.map(String)
       : [],
-    allocation_effect: 0,
+    allocation_effect:
+      allocation?.entry_effects.find((entry) => entry.id === entryId)?.effect ??
+      0,
   };
 }

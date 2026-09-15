@@ -270,11 +270,13 @@ List-Query: `?page&limit(≤100)&sort&order&search&filters` (`filters` = JSON `[
 | GET | `/v1/bookings/suggest` | `?bank_id=` Kontierungsvorschlag aus Historie (nichts gespeichert); `source`/`missing` additiv, kein Fallback auf fremde Vorgänge |
 | GET | `/v1/bookings/bank-transactions` | Tabellenfähige Liste erfasster Bankquellen (alle Importläufe): `?search=&from=&to=&bank_account=&allocation=&journal=&documents=&sort=&direction=&page=&limit=` → `{items,total,page,page_size}` |
 | GET | `/v1/bookings/bank-transactions/:id` | Bankkopf mit Belegen, Kindern und bankwirksamem Rest; `bank_coa_id` aus derselben Auflösung wie `booking_bank_lifecycle` |
-| POST | `/v1/bookings/kontierung-preview` | Schreibfreie Prüfung eines noch nicht gespeicherten Kontierungsentwurfs → `{can_save,blocking_issues,warning_issues,effect,accounts,positions,tax}` |
+| POST | `/v1/bookings/kontierung-preview` | Schreibfreie Prüfung des Formularstands einschließlich Betrag, Konten, Steuerfeldern, Buchungs-/Steuerdatum, Buchungstext und Originalbeleg → `{fingerprint,draft,can_save,blocking_issues,warning_issues,effect,accounts,positions,tax}`. Splitpositionen bleiben mit `split_writer_unsupported` gesperrt. |
+| POST | `/v1/bookings/kontierung` | Unveränderter Preview-Payload plus `expected_fingerprint` und UUID `idempotency_key` → `{id,bank_id,saved:true,replayed}`. Mandanten-/Quellsperre, erneute Prüfung, Entwurf, Originalnachweis und Befehlsaudit bilden eine Transaktion. Veralteter Stand `409 kontierung_changed`, Fachblocker `409 kontierung_blocked`, abweichender Replay `409 idempotency_conflict`. |
+| GET | `/v1/bookings/kontierung/:key` | Gespeicherten Kontierungsauftrag zurücklesen → `{id,bank_id,saved:true,replayed:true}` oder JSON `null`. `null` beweist keinen fehlgeschlagenen Schreibversuch. Ein ungeklärter Auftrag darf nur mit identischem Payload, Fingerprint und Schlüssel fortgesetzt werden. |
 | GET | `/v1/bookings/bank-transactions/:id/candidates` | Schreibfreie Kandidatenliste: nur vollständig passende, ungebundene Entwürfe (Betrag, Währung, Bankseite, Konten, Verwendung) |
 | POST | `/v1/bookings/bank-transactions/:id/entries` | `{entry_id}` bindet genau einen passenden Entwurf atomar an diese Bankquelle; erneute Prüfung in der Transaktion, idempotente Wiederholung, `409 entry_not_eligible` bei Abweichung |
 | POST/DELETE | `/v1/bookings/:id/documents` | Beleg verknüpfen `{document_id}` / Verknüpfung lösen |
-| GET | `/v1/invoices/payment-commands/:key` | Gespeicherten Zahlungsauftrag zurücklesen; `null` = kein bestätigter Abschluss, löst nie eine zweite Zahlung aus |
+| GET | `/v1/invoices/payment-commands/:key` | Gespeicherten Zahlungsauftrag mit `invoice_id`, `payment_id`, `booking_id`, Betrag, Datum und `journal_ids` zurücklesen; `booked` bestätigt den passenden Zahlungsdatensatz samt festgeschriebenen Zahlungszeilen. `null` = kein bestätigter Abschluss, löst nie eine zweite Zahlung aus |
 | GET/POST | `/v1/documents` | Belege-Liste / Upload (multipart, → 201 mit `number` aus Nummernkreis) |
 | GET/PUT/DELETE | `/v1/documents/:id` | Datei-Download mit Auth; Meta-Update; DELETE löst Links |
 | GET/POST | `/v1/bank-accounts` | Liste / anlegen → 201 |
@@ -291,7 +293,7 @@ List-Query: `?page&limit(≤100)&sort&order&search&filters` (`filters` = JSON `[
 | GET/POST | `/v1/invoices` | `?status=&type=&overdue=` (+Summen, Buyer-Name) / `{contact_id!, items[]!, ...}` → 201 (Nummer aus Kreis) |
 | GET/PUT/DELETE | `/v1/invoices/:id` | inkl. `items`, `payments`, `reminders`; Status-Flow enforced |
 | POST | `/v1/invoices/:id/finalize` | Entwurf → final (friert ein) |
-| POST | `/v1/invoices/:id/payments` | `{amount_eur!, booking_id?, paid_at?}` Teilzahlung; Vollzahlung → `paid` + erzeugt Zahlung+Umbuchung-Entries |
+| POST | `/v1/invoices/:id/payments` | `{amount_eur!, booking_id?, bank_account_id?, paid_at?, idempotency_key?}` Teilzahlung; Vollzahlung → `paid` + erzeugt Zahlung+Umbuchung-Entries. Mit Schlüssel erfolgen Lookup, Inhaltsvergleich und Zahlung unter derselben Mandanten-Journalsperre; parallele Wiederholungen liefern dieselbe gespeicherte Zahlungs-ID, anderer Inhalt `409 idempotency_conflict`. |
 | GET | `/v1/invoices/:id/pdf` | A4-PDF (Logo aus Seller-Snapshot, Umlaute, 3-spaltiger Footer) |
 | GET | `/v1/invoices/:id/xrechnung` | EN-16931-XML |
 | POST | `/v1/invoices/:id/send` | `{to?}` Versand über die Unosend-HTTPS-API mit archiviertem PDF und gegebenenfalls XML-Anhang |
@@ -311,6 +313,8 @@ List-Query: `?page&limit(≤100)&sort&order&search&filters` (`filters` = JSON `[
 | GET | `/v1/export/datev` | `?from=&to=` DATEV-CSV (nur Entries; Split-Balance-Check: bankwirksame Splits ≠ Bankbetrag → 400 mit Datum/Betrag/Rest; Umbuchungen zählen nicht; ungebuchte Bankbewegungen blockieren nicht) |
 | GET | `/v1/export/db` | SQL-INSERT-Dump (Download) |
 | POST/GET/DELETE | `/v1/tokens` | `{name!}→201 { id, token, prefix }` (einmalig) / Liste camelCase ohne Hash / `:id` → `{ ok: true }` |
+
+Das Bank-Lesemodell trennt tatsächliche Ledgerwirkung `ledger_allocated` von noch nicht materialisierter Entwurfssteuer `reserved_tax`. `allocated` und `remainder` berücksichtigen beide. Nach Festschreibung ersetzen tatsächliche technische Steuerzeilen die Reservierung, ohne doppelte Steuerwirkung. Der Gesamtstatus `journal_status` berücksichtigt zusätzlich den Originalnachweis der Bankquelle und ersetzt deshalb nicht das exakte Rücklesen der Zahlungs-/Journal-IDs. Der Kontierungs-Readback verwendet Journal-Details, weil der ältere Booking-Reader ein fehlendes Steuerdatum durch das Buchungsdatum ersetzt.
 
 
 ## 5. Web (Next.js 16, App Router, Port lokal `3020`)

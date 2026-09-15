@@ -4,6 +4,11 @@ import { toEur } from '../money';
 import type { DbExecutor } from '../common/audit';
 import { readTaxFields } from '../ustva/tax-source';
 import type { TaxFields } from '../common/tax-cases';
+import {
+  bankAccountSql,
+  bankAllocationSql,
+  type BankAllocationEntryEffect,
+} from './bank-allocation';
 
 /**
  * Tabellenfähiges Lesemodell für erfasste Bankquellen (CONTRACT §2/`bookings`).
@@ -11,8 +16,8 @@ import type { TaxFields } from '../common/tax-cases';
  * Eine Zeile je `bookings.type='bank'` aller Importläufe. Die fachlichen
  * Statuswerte stammen ausschließlich aus dem vorhandenen SQL-Vertrag
  * `booking_bank_lifecycle(bookings)`; der bankwirksame Rest wird mit derselben
- * Vorzeichenregel (Bankkonto auf Soll = +|Betrag|, auf Haben = -|Betrag|)
- * abgeleitet und ist reine Anzeige. Keine zweite Statuslogik, keine neue
+ * signierten Pair-Ledger-Regel samt Stornoketten abgeleitet. Noch nicht
+ * materialisierte Steuerzeilen werden für Entwürfe reserviert. Keine neue
  * Tabelle, keine Zusammenführung roher Importvorschauen.
  */
 
@@ -53,8 +58,11 @@ export interface BankTransactionRow {
   documents: BankTransactionDocument[];
   allocation_status: AllocationStatus;
   journal_status: JournalStatus;
-  /** Summe der bankwirksamen Kindbeträge (Vorzeichen wie die Quelle). */
+  /** Signierte Journalwirkung samt noch nicht materialisierter Entwurfssteuer. */
   allocated: number;
+  ledger_allocated: number;
+  reserved_tax: number;
+  allocation_valid: boolean;
   remainder: number;
   remainder_eur: string;
   created_at: string;
@@ -243,51 +251,23 @@ const isoDay = (value: Date | string): string =>
     : String(value).slice(0, 10);
 
 /**
- * Effektive Bankseite — exakt die Semantik von `booking_bank_lifecycle`:
- * bevorzugt das gespeicherte `coa_id` der Bankquelle; nur wenn dieses fehlt
- * (FinTS-Commit), wird über die zugeordnete `bank_account_id` und deren
- * SKR-Konto aufgelöst. Keine zweite, abweichende Deutung der Bankseite.
- */
-const BANK_COA_LATERAL = sql`left join lateral (
-    select c.id as coa_id from chart_of_accounts c
-    where c.tenant_id=b.tenant_id and (
-      c.id=b.coa_id
-      or (b.coa_id is null and b.bank_account_id is not null and exists(
-        select 1 from bank_accounts ba2 where ba2.tenant_id=b.tenant_id
-          and ba2.id=b.bank_account_id and ba2.skr_account=c.number)))
-    order by c.id limit 1
-  ) bank_coa on true`;
-
-/**
- * Eine Zeile je erfasster Bankquelle. `bank_coa` löst die Bankseite wie der
- * SQL-Fachvertrag auf; `alloc` bildet die Vorzeichenregel aus
- * `booking_bank_lifecycle` nach.
+ * Eine Zeile je Bankquelle; derselbe Allokationskern wie Vorschau und Writer.
  */
 function rowProjection(): SQL {
   return sql`select b.id,b.booking_date,b.amount,b.currency,b.bank_account_id,b.coa_id,b.notes,
     b.document_number,b.foreign_iban,b.created_at,b.updated_at,
-    bank_coa.coa_id as bank_coa_id,
+    alloc.bank_coa_id,
     booking_bank_lifecycle(b) as bank_lifecycle,
     bt.value_date,bt.counterparty_name,bt.purpose,bt.bank_reference,
-    case when ba.id is null then null else jsonb_build_object('id',ba.id,'name',ba.name,'skr_account',ba.skr_account,'coa_id',bank_coa.coa_id) end as bank_account,
+    case when ba.id is null then null else jsonb_build_object('id',ba.id,'name',ba.name,'skr_account',ba.skr_account,'coa_id',alloc.bank_coa_id) end as bank_account,
     coalesce((select jsonb_agg(jsonb_build_object('id',d.id,'number',d.number,'date',d.date,'filename',d.filename,'info',d.info) order by d.date desc,d.id)
       from booking_documents bd join documents d on d.tenant_id=bd.tenant_id and d.id=bd.document_id
       where bd.tenant_id=b.tenant_id and bd.booking_id=b.id),'[]'::jsonb) as documents,
-    coalesce(alloc.effect,0) as allocated
+    alloc.allocated,alloc.ledger_allocated,alloc.reserved_tax,alloc.valid as allocation_valid,alloc.entry_effects
   from bookings b
-  ${BANK_COA_LATERAL}
+  cross join lateral (${bankAllocationSql()}) alloc
   left join bank_accounts ba on ba.tenant_id=b.tenant_id and ba.id=b.bank_account_id
-  left join bank_transactions bt on bt.tenant_id=b.tenant_id and bt.booking_id=b.id
-  left join lateral (
-    select sum(case when e.coa_id=bank_coa.coa_id then abs(e.amount::numeric)
-      when e.counter_coa_id=bank_coa.coa_id then -abs(e.amount::numeric) else 0 end) as effect
-    from bookings e where e.tenant_id=b.tenant_id and e.parent_booking_id=b.id and e.type='entry'
-      and e.status in ('draft','posted') and e.reversal_of is null and e.reversed_by is null
-      and e.amount<>0 and e.currency=b.currency and e.coa_id<>e.counter_coa_id
-      and exists(select 1 from chart_of_accounts a where a.tenant_id=e.tenant_id and a.id=e.coa_id)
-      and exists(select 1 from chart_of_accounts a where a.tenant_id=e.tenant_id and a.id=e.counter_coa_id)
-      and not exists(select 1 from bookings g where g.tenant_id=e.tenant_id and g.parent_booking_id=e.id)
-  ) alloc on true`;
+  left join bank_transactions bt on bt.tenant_id=b.tenant_id and bt.booking_id=b.id`;
 }
 
 interface RawRow {
@@ -307,6 +287,10 @@ interface RawRow {
   bank_coa_id: string | null;
   documents: BankTransactionDocument[] | null;
   allocated: number | string;
+  ledger_allocated: number | string;
+  reserved_tax: number | string;
+  allocation_valid: boolean;
+  entry_effects: BankAllocationEntryEffect[];
   notes: string | null;
   document_number: string | null;
   foreign_iban: string | null;
@@ -346,6 +330,9 @@ function mapRow(row: RawRow): BankTransactionRow {
     allocation_status: row.bank_lifecycle?.allocation_status ?? 'unassigned',
     journal_status: row.bank_lifecycle?.journal_status ?? 'unposted',
     allocated,
+    ledger_allocated: minor(row.ledger_allocated),
+    reserved_tax: minor(row.reserved_tax),
+    allocation_valid: row.allocation_valid,
     remainder,
     remainder_eur: toEur(remainder),
     created_at: timestamp(row.created_at),
@@ -437,8 +424,10 @@ async function entryRows(
   tx: DbExecutor,
   tenant: string,
   bankId: string,
-  bankCoaId: string | null,
+  entryEffects: BankAllocationEntryEffect[],
 ): Promise<BankTransactionEntry[]> {
+  const effects = new Map(entryEffects.map((e) => [e.id, Number(e.effect)]));
+  const familyIds = entryEffects.map((e) => e.id);
   const result = await tx.execute(sql`select e.*,
     case when a.id is null then null else jsonb_build_object('id',a.id,'number',a.number,'name',a.name) end as debit_account,
     case when k.id is null then null else jsonb_build_object('id',k.id,'number',k.number,'name',k.name) end as credit_account,
@@ -447,7 +436,11 @@ async function entryRows(
     from bookings e
     left join chart_of_accounts a on a.tenant_id=e.tenant_id and a.id=e.coa_id
     left join chart_of_accounts k on k.tenant_id=e.tenant_id and k.id=e.counter_coa_id
-    where e.tenant_id=${tenant} and e.parent_booking_id=${bankId}::uuid and e.type='entry'
+    where e.tenant_id=${tenant} and e.type='entry'
+      and (e.parent_booking_id=${bankId}::uuid or e.id=any(array[${sql.join(
+        familyIds.map((id) => sql`${id}::uuid`),
+        sql`, `,
+      )}]::uuid[]))
     order by e.created_at,e.id`);
   return (result.rows as RawEntryRow[]).map((row) => {
     const amount = minor(row.amount);
@@ -455,14 +448,7 @@ async function entryRows(
     const coaId = row.coa_id === null ? null : String(row.coa_id);
     const counterCoaId =
       row.counter_coa_id === null ? null : String(row.counter_coa_id);
-    const effect =
-      bankCoaId === null
-        ? 0
-        : coaId === bankCoaId
-          ? Math.abs(amount)
-          : counterCoaId === bankCoaId
-            ? -Math.abs(amount)
-            : 0;
+    const effect = effects.get(row.id) ?? 0;
     return {
       ...readTaxFields(row),
       id: String(row.id),
@@ -508,7 +494,7 @@ export async function bankTransactionDetail(
   const row = (result.rows as RawRow[])[0];
   if (!row) throw new NotFoundException({ error: 'not_found' });
   const mapped = mapRow(row);
-  const entries = await entryRows(tx, tenant, id, mapped.bank_coa_id);
+  const entries = await entryRows(tx, tenant, id, row.entry_effects);
   return { ...mapped, entries };
 }
 
@@ -519,8 +505,8 @@ export async function bankSourceCoaId(
   bookingId: string,
 ): Promise<string | null> {
   const result =
-    await tx.execute(sql`select bank_coa.coa_id as coa_id from bookings b
-    ${BANK_COA_LATERAL}
+    await tx.execute(sql`select bank_coa.id as coa_id from bookings b
+    left join lateral (${bankAccountSql()} order by a.id limit 1) bank_coa on true
     where b.tenant_id=${tenant} and b.type='bank' and b.id=${bookingId}::uuid`);
   const row = result.rows[0] as { coa_id: string | null } | undefined;
   return row?.coa_id ?? null;

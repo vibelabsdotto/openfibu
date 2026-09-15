@@ -1,4 +1,4 @@
-import { validTaxFields, type TaxFields } from "@/lib/tax-model"
+import { sameTaxFields, validTaxFields, type TaxFields } from "@/lib/tax-model"
 
 /**
  * Lesemodell für erfasste Kontobewegungen (`/v1/bookings/bank-transactions`).
@@ -52,6 +52,7 @@ export type BankTransactionRow = {
   bank_coa_id: string | null
   documents: BankDocumentRef[]
   allocation_status: AllocationStatus
+  allocation_valid?: boolean
   journal_status: JournalStatus
   allocated: number
   remainder: number
@@ -112,8 +113,32 @@ export type EntryCandidate = {
   document_count: number
 }
 
+export type KontierungDraft = TaxFields & {
+  amount: number
+  tax_amount: number
+  currency: string
+  booking_date: string
+  tax_date: string | null
+  coa_id: string | null
+  counter_coa_id: string | null
+  notes: string
+  document_id: string | null
+}
+export type KontierungPayload = {
+  bank_id: string
+  amount_eur: string
+  coa_id: string | null
+  counter_coa_id: string | null
+  notes: string
+  booking_date: string
+  tax_date: string | null
+  document_id: string | null
+} & Omit<TaxFields, "tax_model_version" | "tax_rule_version">
+
 export type KontierungPreview = {
   bank_id: string
+  fingerprint: string
+  draft: KontierungDraft | null
   effect: {
     amount: number
     amount_eur: string
@@ -132,7 +157,7 @@ export type KontierungPreview = {
   can_save: boolean
   blocking_issues: { code: string; message: string }[]
   warning_issues: { code: string; message: string }[]
-  tax: TaxFields
+  tax: Omit<TaxFields, "posting_kind">
 }
 
 export type BankSuggestion = {
@@ -162,7 +187,7 @@ export const allocationLabels: Record<AllocationStatus, string> = {
 
 export const journalStatusLabels: Record<JournalStatus, string> = {
   unposted: "Ungebucht",
-  partial: "Entwurf vorhanden",
+  partial: "Teilweise gebucht",
   posted: "Gebucht",
 }
 
@@ -243,11 +268,22 @@ export function validBankDetail(value: unknown, id: string): value is BankTransa
   )
 }
 
+export function validKontierungDraft(value: unknown): value is KontierungDraft {
+  const draft = value as KontierungDraft
+  return !!draft && validTaxFields(draft) && integer(draft.amount) && integer(draft.tax_amount) &&
+    typeof draft.currency === "string" && typeof draft.booking_date === "string" &&
+    (draft.tax_date === null || typeof draft.tax_date === "string") &&
+    (draft.coa_id === null || uuid(draft.coa_id)) && (draft.counter_coa_id === null || uuid(draft.counter_coa_id)) &&
+    typeof draft.notes === "string" && (draft.document_id === null || uuid(draft.document_id))
+}
+
 export function validKontierungPreview(value: unknown, bankId: string): value is KontierungPreview {
   const preview = value as KontierungPreview
   return (
     !!preview &&
     preview.bank_id === bankId &&
+    typeof preview.fingerprint === "string" && /^[a-f0-9]{64}$/i.test(preview.fingerprint) &&
+    (preview.draft === null ? preview.can_save === false : validKontierungDraft(preview.draft)) &&
     !!preview.effect &&
     integer(preview.effect.amount) &&
     integer(preview.effect.tax_amount) &&
@@ -256,6 +292,10 @@ export function validKontierungPreview(value: unknown, bankId: string): value is
     Array.isArray(preview.blocking_issues) &&
     Array.isArray(preview.warning_issues) &&
     Array.isArray(preview.positions) &&
-    validTaxFields(preview.tax)
+    !!preview.draft && validTaxFields({ ...preview.tax, posting_kind: preview.draft.posting_kind }) &&
+    sameTaxFields({ ...preview.tax, posting_kind: preview.draft.posting_kind }, preview.draft) &&
+    !!preview.accounts && integer(preview.effect.bank_effect) && typeof preview.effect.currency === "string" &&
+    preview.draft.amount === preview.effect.amount && preview.draft.tax_amount === preview.effect.tax_amount &&
+    preview.draft.currency === preview.effect.currency && (!preview.can_save || preview.blocking_issues.length === 0)
   )
 }

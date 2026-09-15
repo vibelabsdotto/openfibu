@@ -1374,6 +1374,10 @@ export class InvoicesService {
       assertIdempotencyKey(dto.idempotency_key);
     const commandHash = paymentCommandHash(id, dto, amount, paidAt);
     const result = await this.databaseService.transaction(async (tx) => {
+      // Der Monatscheck hat seine Transaktion bereits beendet. Replay und
+      // Zahlung müssen unter derselben Mandantensperre geprüft werden,
+      // bevor Rechnungs- oder Bankzeilen gesperrt werden.
+      await tx.execute(sql`select journal_lock_tenant(${tenantId()}::uuid)`);
       if (dto.idempotency_key !== undefined) {
         const previous = await this.paymentCommand(tx, dto.idempotency_key);
         if (previous) {
@@ -1534,7 +1538,7 @@ export class InvoicesService {
     });
     return {
       payment: {
-        id: paymentId,
+        id: result.paymentId,
         booking_id: result.bookingId,
         amount,
         amount_eur: toEur(amount),
@@ -2815,16 +2819,26 @@ export class InvoicesService {
   async paymentStatus(idempotencyKey: string) {
     const command = await this.paymentCommand(this.db, idempotencyKey);
     if (!command) return null;
-    const bookingExists = await this.db.execute(
-      sql`select 1 from bookings where tenant_id=${tenantId()} and id=${command.booking_id}::uuid limit 1`,
+    const journal = await this.db.execute(
+      sql`select b.id from invoice_payments p
+        join bookings b on b.tenant_id=p.tenant_id and b.invoice_payment_id=p.id
+        where p.tenant_id=${tenantId()} and p.id=${command.payment_id}::uuid
+          and p.invoice_id=${command.invoice_id}::uuid and p.amount=${command.amount}
+          and p.paid_at=${command.paid_at}::date
+          and p.booking_id is not distinct from ${command.booking_id}::uuid
+          and b.invoice_id=p.invoice_id and b.status='posted' and b.reversal_of is null
+          and b.posting_kind in ('invoice-payment','invoice-overpayment','invoice-vat-transfer')
+        order by b.id`,
     );
     return {
       invoice_id: command.invoice_id,
+      payment_id: command.payment_id,
       amount: command.amount,
       amount_eur: toEur(command.amount),
       paid_at: command.paid_at,
       booking_id: command.booking_id,
-      booked: bookingExists.rows.length > 0,
+      journal_ids: (journal.rows as Array<{ id: string }>).map((row) => row.id),
+      booked: journal.rows.length > 0,
       replayed: true,
     };
   }

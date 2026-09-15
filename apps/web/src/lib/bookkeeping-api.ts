@@ -13,6 +13,12 @@ export class BookkeepingApiError extends Error {
 }
 const messages: Record<string, string> = {
   ...taxModelIssueLabels,
+  kontierung_changed: "Der geprüfte Kontierungsstand hat sich geändert. Den gespeicherten Auftrag zuerst prüfen.",
+  kontierung_blocked: "Die Kontierung ist fachlich gesperrt. Den ursprünglichen Auftrag und seine Prüfhinweise klären.",
+  bank_allocation_blocked: "Die Bankquelle hat keinen passenden verfügbaren Rest. Den Zuordnungsstand prüfen.",
+  bank_source_already_used: "Die Bankquelle ist bereits verwendet. Den bestehenden Auftrag prüfen.",
+  entry_not_eligible: "Der Entwurf passt nicht mehr vollständig zur Bankquelle. Auswahl und Zuordnungsstand prüfen.",
+  entry_already_assigned: "Die Buchung ist bereits einer anderen Quelle zugeordnet.",
   posting_changed: "Der geprüfte Buchungsstand hat sich geändert. Auswahl erneut prüfen und bestätigen.",
   posting_blocked: "Die Auswahl enthält gesperrte Buchungen. Es wird keine Teilmenge festgeschrieben. Bitte die Prüfhinweise beachten.",
   idempotency_conflict: "Dieser Auftragsschlüssel gehört zu einem anderen Inhalt. Gespeicherten Auftrag prüfen; keinen neuen Auftrag senden.",
@@ -72,6 +78,8 @@ export async function bookkeepingRequest<T>(owner: BookkeepingOwner, path: strin
   const response = await fetch(path, { method, signal, credentials: "same-origin", mode: "same-origin", redirect: "error", cache: "no-store", ...(body ? { body: JSON.stringify(body), headers: { "Content-Type": "application/json" } } : {}) })
   if (!response.ok) {
     const data = await response.json().catch(() => null)
+    await currentBookkeepingOwner(owner.userId, owner, signal)
+    signal.throwIfAborted()
     throw new BookkeepingApiError(response.status, typeof data?.error === "string" ? data.error : "request_failed")
   }
   const result = await response.json() as T

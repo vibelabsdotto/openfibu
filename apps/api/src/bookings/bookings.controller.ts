@@ -28,6 +28,7 @@ import {
   CreateBookingEntryDto,
   AssignBankEntryDto,
   KontierungPreviewDto,
+  KontierungDto,
   LinkDocumentDto,
   PostingDto,
   PostingPreviewDto,
@@ -142,6 +143,20 @@ export class BookingsController {
   @HttpCode(200)
   kontierungPreview(@Body() dto: KontierungPreviewDto) {
     return this.bookings.kontierungPreview(dto);
+  }
+
+  @Post('kontierung')
+  @HttpCode(201)
+  kontierung(@Body() dto: KontierungDto, @Auth() auth: AuthContext) {
+    return this.bookings.kontierung(dto, auth.email);
+  }
+
+  @Get('kontierung/:key')
+  async kontierungStatus(
+    @Param('key', ParseUUIDPipe) key: string,
+    @Res() response: Response,
+  ) {
+    response.json(await this.bookings.kontierungStatus(key));
   }
 
   @Get('controls')

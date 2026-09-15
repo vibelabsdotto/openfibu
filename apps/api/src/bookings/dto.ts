@@ -404,6 +404,15 @@ export class KontierungPositionDto {
 }
 
 export class KontierungPreviewDto extends BookingTaxDto {
+  @IsOptional()
+  @IsUUID()
+  document_id?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(4000)
+  notes?: string;
+
   @IsUUID()
   bank_id!: string;
 
@@ -436,6 +445,15 @@ export class KontierungPreviewDto extends BookingTaxDto {
   @ValidateNested({ each: true })
   @Type(() => KontierungPositionDto)
   positions?: KontierungPositionDto[];
+}
+
+export class KontierungDto extends KontierungPreviewDto {
+  @IsString()
+  @Matches(/^[a-f0-9]{64}$/)
+  expected_fingerprint!: string;
+
+  @IsUUID()
+  idempotency_key!: string;
 }
 
 export class BookingEvidenceDto {

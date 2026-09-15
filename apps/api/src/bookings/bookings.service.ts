@@ -6,7 +6,7 @@ import {
 } from '@nestjs/common';
 import { sql, type SQL } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
-import { writeAudit } from '../common/audit';
+import { writeAudit, type DbExecutor } from '../common/audit';
 import {
   capitalClassificationGet,
   capitalClassificationPreview,
@@ -37,8 +37,12 @@ import { writeTaxComponents } from './tax-components';
 import { tenantId } from '../common/tenant';
 import { DatabaseService } from '../database/database.service';
 import { NumberRangesService } from '../number-ranges/number-ranges.service';
-import { toEur, toMinor, taxFromNet } from '../money';
-import { BOOKING_TYPES, type CreateBookingDto } from './dto';
+import { toEur, toMinor, taxFromNet, formatPlain } from '../money';
+import {
+  BOOKING_TYPES,
+  type CreateBookingDto,
+  type KontierungDto,
+} from './dto';
 import { journalDetail, journalList, type JournalQuery } from './journal-read';
 import {
   bankTransactionDetail,
@@ -47,9 +51,17 @@ import {
 } from './bank-read';
 import {
   kontierungPreview,
+  bankAllocationIssues,
+  kontierungDigest,
+  KONTIERUNG_UUID,
   type KontierungPreviewInput,
 } from './kontierung-preview';
 import { assignEntryToBank, bankEntryCandidates } from './entry-assignment';
+import {
+  projectedBankEffect,
+  readBankAllocation,
+  type BankEffectIntent,
+} from './bank-allocation';
 import {
   assertPostingAllowed,
   commitPosting,
@@ -449,6 +461,164 @@ export class BookingsService {
     return postingStatus(this.db, tenantId(), key);
   }
 
+  private async kontierungCommand(tx: DbExecutor, key: string) {
+    if (typeof key !== 'string' || !KONTIERUNG_UUID.test(key))
+      throw new BadRequestException({
+        error: 'bad_request',
+        field: 'idempotency_key',
+      });
+    const result =
+      await tx.execute(sql`select after from audit_events where tenant_id=${tenantId()}
+      and entity='booking_kontierung' and action='booking.kontierung.saved' and entity_id=${key}::uuid order by occurred_at,id limit 1`);
+    return (
+      (
+        result.rows[0] as
+          | {
+              after: {
+                id: string;
+                bank_id: string;
+                saved: true;
+                fingerprint: string;
+                request_digest: string;
+              };
+            }
+          | undefined
+      )?.after ?? null
+    );
+  }
+
+  async kontierungStatus(key: string) {
+    const command = await this.kontierungCommand(this.db, key);
+    return command
+      ? {
+          id: command.id,
+          bank_id: command.bank_id,
+          saved: true as const,
+          replayed: true,
+        }
+      : null;
+  }
+
+  kontierung(input: KontierungDto, actor: string) {
+    if (
+      !KONTIERUNG_UUID.test(input.bank_id) ||
+      !KONTIERUNG_UUID.test(input.idempotency_key) ||
+      !/^[a-f0-9]{64}$/.test(input.expected_fingerprint)
+    )
+      throw new BadRequestException({ error: 'bad_request' });
+    const { expected_fingerprint, idempotency_key, ...original } = input;
+    const requestDigest = kontierungDigest(original);
+    return this.databaseService.transaction(
+      async (tx) => {
+        await tx.execute(sql`select journal_lock_tenant(${tenantId()}::uuid)`);
+        await tx.execute(
+          sql`select id from bookings where tenant_id=${tenantId()} and id=${input.bank_id}::uuid for update`,
+        );
+        if (original.document_id)
+          await tx.execute(
+            sql`select id from documents where tenant_id=${tenantId()} and id=${original.document_id}::uuid for share`,
+          );
+        // Always inspect under the same journal/source lock, before command lookup.
+        // A replay ignores consumption caused by its own already committed draft.
+        const preview = await kontierungPreview(tx, tenantId(), original);
+        const previous = await this.kontierungCommand(tx, idempotency_key);
+        if (previous) {
+          if (
+            previous.fingerprint !== expected_fingerprint ||
+            previous.request_digest !== requestDigest ||
+            previous.bank_id !== input.bank_id
+          )
+            throw new ConflictException({ error: 'idempotency_conflict' });
+          return {
+            id: previous.id,
+            bank_id: previous.bank_id,
+            saved: true as const,
+            replayed: true,
+          };
+        }
+        if (preview.fingerprint !== expected_fingerprint)
+          throw new ConflictException({
+            error: 'kontierung_changed',
+            blocking_issues: preview.blocking_issues,
+          });
+        if (!preview.can_save)
+          throw new ConflictException({
+            error: 'kontierung_blocked',
+            blocking_issues: preview.blocking_issues,
+          });
+        const {
+          tax_model_version: modelVersion,
+          tax_rule_version: ruleVersion,
+          document_id,
+          ...draft
+        } = preview.draft;
+        void modelVersion;
+        void ruleVersion;
+        const id = await this.createInTransaction(
+          tx,
+          {
+            ...draft,
+            type: 'entry',
+            parent_booking_id: input.bank_id,
+            status: 'draft',
+            amount_eur: formatPlain(draft.amount, 4),
+            document_id: document_id ?? undefined,
+          },
+          actor,
+        );
+        if (document_id)
+          await addBookingEvidence(
+            tx,
+            id,
+            tenantId(),
+            { kind: 'original', document_id },
+            actor,
+          );
+        await writeAudit(tx, {
+          actor,
+          action: 'booking.kontierung.saved',
+          entity: 'booking_kontierung',
+          entityId: idempotency_key,
+          after: {
+            id,
+            bank_id: input.bank_id,
+            saved: true,
+            fingerprint: expected_fingerprint,
+            request_digest: requestDigest,
+            draft: preview.draft,
+          },
+        });
+        return {
+          id,
+          bank_id: input.bank_id,
+          saved: true as const,
+          replayed: false,
+        };
+      },
+      { actor },
+    );
+  }
+
+  private async assertBankChild(
+    tx: DbExecutor,
+    bankId: string,
+    intent: Omit<BankEffectIntent, 'bank_coa_id' | 'parent_booking_id'>,
+    excludeId?: string,
+  ) {
+    const bank = await readBankAllocation(tx, tenantId(), bankId, excludeId);
+    const effect = await projectedBankEffect(tx, tenantId(), {
+      ...intent,
+      bank_coa_id: bank.bank_coa_id,
+      parent_booking_id: bankId,
+    });
+    const issues = bankAllocationIssues(bank, effect, intent.currency);
+    if (issues.length)
+      throw new ConflictException({
+        error: 'bank_allocation_blocked',
+        blocking_issues: issues,
+      });
+  }
+
   /**
    * Tabellenfähige Bankliste (additiver Lesezugriff). Fachlicher Lesezugriff
    * auf bereits erfasste Kontobewegungen; die Owner-only-Grenze gilt weiter
@@ -673,6 +843,19 @@ export class BookingsService {
   }
 
   async create(dto: CreateBookingDto, actor: string): Promise<BookingShape> {
+    const id = await this.databaseService.transaction(
+      (tx) => this.createInTransaction(tx, dto, actor),
+      { actor },
+    );
+    return this.detail(id);
+  }
+
+  /** The generic writer also serves kontierung, without a nested commit. */
+  private async createInTransaction(
+    tx: DbExecutor,
+    dto: CreateBookingDto,
+    actor: string,
+  ): Promise<string> {
     assertType(dto.type);
     const amount = parseAmount(dto);
     const lifecycle = assertCreatableStatus(dto.status);
@@ -698,21 +881,32 @@ export class BookingsService {
         tax_amount_eur: dto.tax_amount_eur,
         tax_amount: dto.tax_amount,
       }) ?? calculatedTax(fields, amount);
-    await this.databaseService.transaction(
-      async (tx) => {
-        await tx.execute(sql`select journal_lock_tenant(${tenantId()}::uuid)`);
-        if (lifecycle === 'posted')
-          await assertPeriodOpen(tx, dto.booking_date);
-        if (dto.parent_booking_id) {
-          const parent = await tx.execute(
-            sql`select id from bookings where id = ${dto.parent_booking_id} and tenant_id = ${tenantId()}`,
-          );
-          if (parent.rows.length === 0) {
-            throw new NotFoundException({ error: 'not_found' });
-          }
-        }
-        await tx.execute(
-          sql`insert into bookings (id, tenant_id, type, parent_booking_id, booking_date, tax_date,
+    await tx.execute(sql`select journal_lock_tenant(${tenantId()}::uuid)`);
+    if (lifecycle === 'posted') await assertPeriodOpen(tx, dto.booking_date);
+    if (dto.parent_booking_id) {
+      const parent = await tx.execute(
+        sql`select id,type from bookings where id = ${dto.parent_booking_id} and tenant_id = ${tenantId()} for update`,
+      );
+      if (parent.rows.length === 0) {
+        throw new NotFoundException({ error: 'not_found' });
+      }
+      if ((parent.rows[0] as { type: string }).type === 'bank') {
+        await this.assertBankChild(tx, dto.parent_booking_id, {
+          ...fields,
+          type: dto.type,
+          amount,
+          tax_amount: taxAmount,
+          currency: dto.currency ?? 'EUR',
+          coa_id: coaId,
+          counter_coa_id: counterCoaId,
+          posting_kind: postingKind,
+          booking_date: dto.booking_date,
+          tax_date: dto.tax_date ?? null,
+        });
+      }
+    }
+    await tx.execute(
+      sql`insert into bookings (id, tenant_id, type, parent_booking_id, booking_date, tax_date,
             coa_id, counter_coa_id, tax_amount, amount, currency,
             ${taxInsertColumns}, posting_kind,
             contact_id, category_id, document_number, foreign_iban, notes, status, posted_at)
@@ -725,46 +919,43 @@ export class BookingsService {
             ${dto.category_id ?? null}, ${dto.document_number ?? ''},
             ${dto.foreign_iban ?? ''}, ${dto.notes ?? ''},
             'draft', null)`,
-        );
-        if (dto.document_id) {
-          const original = await tx.execute(
-            sql`select id from documents where tenant_id=${tenantId()} and id=${dto.document_id} for share`,
-          );
-          if (!original.rows.length)
-            throw new NotFoundException({ error: 'not_found' });
-          await tx.execute(
-            sql`insert into booking_documents(tenant_id,booking_id,document_id) values(${tenantId()},${id},${dto.document_id})`,
-          );
-        }
-        await writeAudit(tx, {
-          actor,
-          action: 'booking.create',
-          entity: 'booking',
-          entityId: id,
-          after: { id, type: dto.type, status: 'draft', amount },
-        });
-        if (lifecycle === 'posted') {
-          await lockPosting(tx, tenantId(), [id]);
-          const inspection = await inspectPosting(tx, tenantId(), [id]);
-          assertPostingAllowed(inspection.preview, true);
-          await writePosting(tx, tenantId(), inspection, actor);
-        }
-        if (!dto.parent_booking_id && lifecycle === 'draft') {
-          await this.autoLink(
-            tx,
-            id,
-            dto.type,
-            amount,
-            dto.booking_date,
-            dto.currency ?? 'EUR',
-            dto.foreign_iban ?? '',
-            dto.contact_id ?? null,
-          );
-        }
-      },
-      { actor },
     );
-    return this.detail(id);
+    if (dto.document_id) {
+      const original = await tx.execute(
+        sql`select id from documents where tenant_id=${tenantId()} and id=${dto.document_id} for share`,
+      );
+      if (!original.rows.length)
+        throw new NotFoundException({ error: 'not_found' });
+      await tx.execute(
+        sql`insert into booking_documents(tenant_id,booking_id,document_id) values(${tenantId()},${id},${dto.document_id})`,
+      );
+    }
+    await writeAudit(tx, {
+      actor,
+      action: 'booking.create',
+      entity: 'booking',
+      entityId: id,
+      after: { id, type: dto.type, status: 'draft', amount },
+    });
+    if (lifecycle === 'posted') {
+      await lockPosting(tx, tenantId(), [id]);
+      const inspection = await inspectPosting(tx, tenantId(), [id]);
+      assertPostingAllowed(inspection.preview, true);
+      await writePosting(tx, tenantId(), inspection, actor);
+    }
+    if (!dto.parent_booking_id && lifecycle === 'draft') {
+      await this.autoLink(
+        tx,
+        id,
+        dto.type,
+        amount,
+        dto.booking_date,
+        dto.currency ?? 'EUR',
+        dto.foreign_iban ?? '',
+        dto.contact_id ?? null,
+      );
+    }
+    return id;
   }
 
   async update(
@@ -815,6 +1006,46 @@ export class BookingsService {
             ? calculatedTax(fields, amount)
             : current.tax_amount);
         const postingKind = dto.posting_kind ?? current.posting_kind;
+        if (current.parent_booking_id) {
+          const parent = await tx.execute(
+            sql`select type from bookings where tenant_id=${tenantId()} and id=${current.parent_booking_id}::uuid for update`,
+          );
+          if ((parent.rows[0] as { type: string } | undefined)?.type === 'bank')
+            await this.assertBankChild(
+              tx,
+              current.parent_booking_id,
+              {
+                ...fields,
+                id,
+                type: dto.type ?? current.type,
+                amount,
+                tax_amount: taxAmount,
+                currency: dto.currency ?? current.currency,
+                coa_id: coaId,
+                counter_coa_id: counterCoaId,
+                posting_kind: postingKind,
+                booking_date: bookingDate,
+                tax_date:
+                  dto.tax_date === undefined
+                    ? header.tax_date === null
+                      ? null
+                      : isoDate(header.tax_date)
+                    : dto.tax_date,
+              },
+              id,
+            );
+        }
+        if (current.type === 'bank') {
+          const used = await readBankAllocation(tx, tenantId(), id);
+          if (
+            !used.unused &&
+            (amount !== current.amount ||
+              (dto.currency ?? current.currency) !== current.currency ||
+              coaId !== current.coa_id ||
+              (dto.type ?? current.type) !== 'bank')
+          )
+            throw new ConflictException({ error: 'bank_source_in_use' });
+        }
         if (targetStatus === 'posted') {
           await assertPeriodOpen(tx, bookingDate);
         }
@@ -1255,6 +1486,11 @@ export class BookingsService {
       order by b.id limit 2 for update`);
     if (candidates.rows.length !== 1) return;
     const candidate = (candidates.rows[0] as { id: string }).id;
+    const bankId = type === 'entry' ? candidate : id;
+    const entryId = type === 'entry' ? id : candidate;
+    // Implicit matching is best effort, but may not bypass explicit eligibility.
+    const eligible = await bankEntryCandidates(tx, tenantId(), bankId);
+    if (!eligible.items.some((item) => item.id === entryId)) return;
     await tx.execute(sql`update bookings set parent_booking_id = ${type === 'entry' ? candidate : id}, updated_at = now()
       where id = ${type === 'entry' ? id : candidate} and tenant_id = ${tenantId()} and status = 'draft'`);
   }
