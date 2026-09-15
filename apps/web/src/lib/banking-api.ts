@@ -15,12 +15,13 @@ export const bankingRequestTimeout = 120_000
 export const bankingInvalidationEvent = "va-banking-invalidated"
 
 /**
- * Fachlicher Lesezugriff auf erfasste Umsätze. Bewusst nicht an die
- * Owner-only-Bankverwaltung gekoppelt: Mitglieder lesen Kontobewegungen im
- * Rahmen ihrer Mandantenrechte.
+ * Fachlicher Lesezugriff auf erfasste Umsätze und die dafür nötigen
+ * Stammdaten. Bewusst nicht an die Owner-only-Bankverwaltung gekoppelt:
+ * Mitglieder lesen Kontobewegungen im Rahmen ihrer Mandantenrechte.
  */
 export async function transactionsRequest<T>(path: string, options: { method?: "GET" | "POST"; body?: unknown; signal?: AbortSignal } = {}): Promise<T> {
-  if (!path.startsWith("/v1/bookings/") && path !== "/v1/bookings") throw new Error("Ungültiger Umsatz-API-Pfad.")
+  const allowed = path.startsWith("/v1/bookings") || path.startsWith("/v1/bank-accounts")
+  if (!allowed) throw new Error("Ungültiger Umsatz-API-Pfad.")
   const timeout = AbortSignal.timeout(bankingRequestTimeout)
   const response = await fetch(path, {
     method: options.method ?? "GET", credentials: "same-origin", cache: "no-store", redirect: "error",

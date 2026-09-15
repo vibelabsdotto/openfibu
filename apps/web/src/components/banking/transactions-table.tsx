@@ -76,13 +76,18 @@ export function TransactionsTable({ today, onOpenDetail, revision: externalRevis
     if (invalidDates) return
     const controller = new AbortController()
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30000)])
-    void transactionsRequest<unknown>(query, { signal }).then((value) => {
-      if (controller.signal.aborted) return
-      if (!validBankList(value)) throw new Error("Die Umsatzliste konnte nicht bestätigt werden.")
-      setResult({ key, data: value, error: null })
-    }).catch((cause) => {
-      if (!controller.signal.aborted) setResult({ key, data: null, error: bankingError(cause) })
-    })
+    // Der Aufruf steht in der Kette, damit auch ein synchroner Guard-Fehler
+    // den Ladezustand nicht dauerhaft blockiert.
+    void Promise.resolve()
+      .then(() => transactionsRequest<unknown>(query, { signal }))
+      .then((value) => {
+        if (controller.signal.aborted) return
+        if (!validBankList(value)) throw new Error("Die Umsatzliste konnte nicht bestätigt werden.")
+        setResult({ key, data: value, error: null })
+      })
+      .catch((cause) => {
+        if (!controller.signal.aborted) setResult({ key, data: null, error: bankingError(cause) })
+      })
     return () => controller.abort()
   }, [query, key, revision, invalidDates, externalRevision])
 
