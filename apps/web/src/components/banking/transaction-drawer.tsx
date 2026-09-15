@@ -13,7 +13,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { toast } from "@/components/ui/toast"
 import {
   allocationLabels, journalStatusLabels, suggestionMissingLabels, validKontierungPreview,
-  type BankSuggestion, type BankTransactionEntry, type KontierungPreview,
+  type BankSuggestion, type BankTransactionEntry, type EntryCandidate, type KontierungPreview,
 } from "@/lib/bank-transactions"
 import { bankingError, transactionsRequest } from "@/lib/banking-api"
 import { formatDate, formatMoney, type Invoice } from "@/lib/invoices"
@@ -48,6 +48,7 @@ export function TransactionDrawer({ owner, bankId, opener, onChanged, onClosed }
   const [document, setDocument] = useState<{ id: string; opener: HTMLElement } | null>(null)
   const [kontierung, setKontierung] = useState<HTMLElement | null>(null)
   const [invoiceAssign, setInvoiceAssign] = useState<HTMLElement | null>(null)
+  const [entryAssign, setEntryAssign] = useState<HTMLElement | null>(null)
   const [suggestion, setSuggestion] = useState<{ key: string; value: BankSuggestion | null; error: string | null; loading: boolean } | null>(null)
   const suggestionKey = `${bankId}:${row?.updated_at ?? ""}`
 
@@ -148,12 +149,14 @@ export function TransactionDrawer({ owner, bankId, opener, onChanged, onClosed }
         <Separator />
         <FieldGroup className="grid gap-3 sm:grid-cols-3">
           <Field><FieldLabel>Rechnung zuordnen</FieldLabel><FieldDescription>Zahlung zu einer bestehenden Ausgangsrechnung erfassen und buchen.</FieldDescription><Button className="h-auto min-h-8 w-fit whitespace-normal" variant="outline" disabled={row.amount <= 0} onClick={(event) => setInvoiceAssign(event.currentTarget)}>Rechnung zuordnen</Button></Field>
+          <Field><FieldLabel>Bestehende Buchung zuordnen</FieldLabel><FieldDescription>Einen vorhandenen, vollständig passenden Entwurf ausdrücklich an diese Kontobewegung binden.</FieldDescription><Button className="h-auto min-h-8 w-fit whitespace-normal" variant="outline" onClick={(event) => setEntryAssign(event.currentTarget)}>Buchung zuordnen</Button></Field>
           <Field><FieldLabel>Neu kontieren</FieldLabel><FieldDescription>Belegten Vorgang prüfen und als Journalentwurf speichern.</FieldDescription><Button className="h-auto min-h-8 w-fit whitespace-normal" variant="outline" onClick={(event) => setKontierung(event.currentTarget)}><PlusIcon data-icon="inline-start" />Neu kontieren</Button></Field>
           <Field><FieldLabel>Stand aktualisieren</FieldLabel><FieldDescription>Belege, Zuordnung und Journalstatus erneut lesen.</FieldDescription><Button className="h-auto min-h-8 w-fit whitespace-normal" variant="outline" disabled={detail.loading} onClick={refresh}>Aktualisieren</Button></Field>
         </FieldGroup>
       </>}
     </ResourceState>
     {row && kontierung && <KontierungForm owner={owner} row={row} suggestion={currentSuggestion?.value ?? null} opener={kontierung} onSaved={() => { setKontierung(null); refresh() }} onClosed={() => setKontierung(null)} />}
+    {row && entryAssign && <EntryAssignForm owner={owner} row={row} opener={entryAssign} onSaved={() => { setEntryAssign(null); refresh() }} onClosed={() => setEntryAssign(null)} />}
     {row && invoiceAssign && <InvoiceAssignForm owner={owner} row={row} opener={invoiceAssign} onSaved={() => { setInvoiceAssign(null); refresh() }} onClosed={() => setInvoiceAssign(null)} />}
     {posting && <PostingDialog owner={owner} ids={[posting.entry.id]} opener={posting.opener} onSaved={() => { setPosting(null); refresh() }} onClosed={() => setPosting(null)} />}
     {document && <BookkeepingDocumentDrawer owner={owner} documentId={document.id} opener={document.opener} onClosed={() => setDocument(null)} onSaved={refresh} />}
@@ -280,6 +283,67 @@ function KontierungForm({ owner, row, suggestion, opener, onSaved, onClosed }: {
       {preview.warning_issues.map((issue, index) => <Alert key={`${issue.code}:${index}`}><AlertTitle>Hinweis</AlertTitle><AlertDescription>{issue.message}<span className="mt-1 block text-xs">Prüfcode: {issue.code}</span></AlertDescription></Alert>)}
       <TaxDetails value={preview.tax} catalog={catalog.data} />
     </>}
+  </BookkeepingDrawer>
+}
+
+/** Zuordnung eines vorhandenen, vollständig passenden Entwurfs an diese Bewegung. */
+function EntryAssignForm({ owner, row, opener, onSaved, onClosed }: {
+  owner: { userId: string; tenantId: string; sessionId: string }
+  row: { id: string; amount: number; amount_eur: string; currency: string }
+  opener: HTMLElement
+  onSaved: () => void
+  onClosed: () => void
+}) {
+  const [revision, setRevision] = useState(0)
+  const candidates = useBookkeepingResource<{ bank_id: string; items: EntryCandidate[] }>(owner, `/v1/bookings/bank-transactions/${encodeURIComponent(row.id)}/candidates`, revision)
+  const [selected, setSelected] = useState<EntryCandidate | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  async function assign() {
+    if (!selected) return
+    setBusy(true); setError(null)
+    try {
+      const controller = new AbortController()
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30000)])
+      const result = await transactionsRequest<{ bank_id?: string; entry?: { id: string; parent_booking_id: string | null } }>(
+        `/v1/bookings/bank-transactions/${encodeURIComponent(row.id)}/entries`,
+        { method: "POST", body: { entry_id: selected.id }, signal },
+      )
+      if (result.entry?.id !== selected.id || result.entry?.parent_booking_id !== row.id)
+        throw new Error("Die Zuordnung wurde nicht bestätigt. Keinen zweiten Schreibversuch senden; den aktuellen Stand prüfen.")
+      toast.add({ title: "Buchung zugeordnet", description: "Die vorhandene Buchung wurde an diese Kontobewegung gebunden. Es entstand keine neue Buchung und keine neue Zahlung.", type: "success", timeout: 6000 })
+      onSaved()
+    } catch (cause) { setError(bankingError(cause)) } finally { setBusy(false) }
+  }
+
+  return <BookkeepingDrawer title="Bestehende Buchung zuordnen" description="Es wird ausschließlich eine vorhandene, vollständig passende Buchung gebunden. Keine neue Buchung, keine neue Zahlung, keine Änderung am Betrag." opener={opener} onClosed={onClosed}
+    footer={<Button disabled={busy || !selected} onClick={assign}>{busy ? "Ordnet zu …" : "Buchung zuordnen"}</Button>}>
+    {error && <Alert variant="destructive"><AlertTitle>Zuordnung nicht bestätigt</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>}
+    <Alert><AlertTitle>Nur vollständig passende Entwürfe</AlertTitle><AlertDescription>Betrag, Währung, Bankseite, Konten und Verwendung müssen übereinstimmen. Bereits festgeschriebene Buchungen und bereits anderweitig verbrauchte Quellen werden nicht angeboten.</AlertDescription></Alert>
+    <Field><FieldLabel htmlFor="entry-assign-select">Passender Entwurf</FieldLabel>
+      <FieldDescription>Suche nach Buchungstext, Belegnummer oder Datum.</FieldDescription>
+      {candidates.loading && !candidates.data ? <Skeleton className="h-10 w-full" />
+        : candidates.error ? <Alert variant="destructive"><AlertTitle>Kandidaten nicht geladen</AlertTitle><AlertDescription>{candidates.error}<Button variant="outline" className="w-fit" onClick={() => setRevision((value) => value + 1)}>Erneut laden</Button></AlertDescription></Alert>
+          : !candidates.data?.items.length ? <p className="text-sm text-muted-foreground">Kein vollständig passender Entwurf vorhanden. Lege die Kontierung über „Neu kontieren“ an.</p>
+            : <Combobox items={candidates.data.items} value={selected} onValueChange={setSelected}
+              itemToStringLabel={(entry) => entry.notes || entry.document_number || "Entwurf"}
+              isItemEqualToValue={(a, b) => a.id === b.id}
+              filter={(entry, query) => `${entry.notes} ${entry.document_number} ${entry.booking_date}`.toLocaleLowerCase("de-DE").includes(query.toLocaleLowerCase("de-DE"))}>
+              <ComboboxInput id="entry-assign-select" placeholder="Entwurf suchen …" showClear />
+              <ComboboxContent><ComboboxEmpty>Kein passender Entwurf gefunden.</ComboboxEmpty><ComboboxList>{(entry: EntryCandidate) => <ComboboxItem key={entry.id} value={entry}>
+                <div className="flex min-w-0 flex-col gap-1 py-1">
+                  <span className="break-words">{entry.notes || entry.document_number || "Entwurf ohne Text"}</span>
+                  <span className="text-xs text-muted-foreground">{formatDate(entry.booking_date)} · {formatMoney(entry.amount, entry.currency)} · Soll {(entry.debit_account ?? {}).number ?? "—"} · Belege: {entry.document_count}</span>
+                </div>
+              </ComboboxItem>}</ComboboxList></ComboboxContent>
+            </Combobox>}
+    </Field>
+    {selected && <Alert><AlertTitle>Ausgewählte Zuordnung</AlertTitle><AlertDescription>
+      <p>{selected.notes || selected.document_number || "Entwurf"} · {formatMoney(selected.amount, selected.currency)} · {formatDate(selected.booking_date)}</p>
+      <p>Soll {(selected.debit_account ?? {}).number ?? "—"} {selected.debit_account?.name ?? ""} · Haben {(selected.credit_account ?? {}).number ?? "—"} {selected.credit_account?.name ?? ""}</p>
+      <p>Erst mit „Buchung zuordnen“ bestätigen. Betrag und Zahlungsstand bleiben unverändert.</p>
+    </AlertDescription></Alert>}
   </BookkeepingDrawer>
 }
 

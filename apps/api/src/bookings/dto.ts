@@ -325,6 +325,15 @@ export class LinkDocumentDto {
  * Geldbeträge folgen demselben Doppelformat wie `CreateBookingDto`
  * (`amount_eur` als Dezimalstring gewinnt vor `amount` als Minor-Integer).
  */
+/**
+ * Ausdrückliche Zuordnung genau eines Entwurfs an eine Bankquelle.
+ * Kein implizites Matching: der Befehl nennt die konkrete Zeile.
+ */
+export class AssignBankEntryDto {
+  @IsUUID()
+  entry_id!: string;
+}
+
 export class KontierungPositionDto {
   @IsUUID()
   coa_id!: string;

@@ -271,6 +271,8 @@ List-Query: `?page&limit(≤100)&sort&order&search&filters` (`filters` = JSON `[
 | GET | `/v1/bookings/bank-transactions` | Tabellenfähige Liste erfasster Bankquellen (alle Importläufe): `?search=&from=&to=&bank_account=&allocation=&journal=&documents=&sort=&direction=&page=&limit=` → `{items,total,page,page_size}` |
 | GET | `/v1/bookings/bank-transactions/:id` | Bankkopf mit Belegen, Kindern und bankwirksamem Rest; `bank_coa_id` aus derselben Auflösung wie `booking_bank_lifecycle` |
 | POST | `/v1/bookings/kontierung-preview` | Schreibfreie Prüfung eines noch nicht gespeicherten Kontierungsentwurfs → `{can_save,blocking_issues,warning_issues,effect,accounts,positions,tax}` |
+| GET | `/v1/bookings/bank-transactions/:id/candidates` | Schreibfreie Kandidatenliste: nur vollständig passende, ungebundene Entwürfe (Betrag, Währung, Bankseite, Konten, Verwendung) |
+| POST | `/v1/bookings/bank-transactions/:id/entries` | `{entry_id}` bindet genau einen passenden Entwurf atomar an diese Bankquelle; erneute Prüfung in der Transaktion, idempotente Wiederholung, `409 entry_not_eligible` bei Abweichung |
 | POST/DELETE | `/v1/bookings/:id/documents` | Beleg verknüpfen `{document_id}` / Verknüpfung lösen |
 | GET | `/v1/invoices/payment-commands/:key` | Gespeicherten Zahlungsauftrag zurücklesen; `null` = kein bestätigter Abschluss, löst nie eine zweite Zahlung aus |
 | GET/POST | `/v1/documents` | Belege-Liste / Upload (multipart, → 201 mit `number` aus Nummernkreis) |

@@ -26,6 +26,7 @@ import {
   BookingCapturePolicyDto,
   CreateBookingDto,
   CreateBookingEntryDto,
+  AssignBankEntryDto,
   KontierungPreviewDto,
   LinkDocumentDto,
   PostingDto,
@@ -115,6 +116,25 @@ export class BookingsController {
   @Get('bank-transactions/:id')
   bankTransaction(@Param('id', ParseUUIDPipe) id: string) {
     return this.bookings.bankTransaction(id);
+  }
+
+  /**
+   * Zuordnung eines geeigneten Entwurfs an eine Bankquelle. Die Kandidaten
+   * sind eine Auswahlliste; der Schreibbefehl prüft erneut.
+   */
+  @Get('bank-transactions/:id/candidates')
+  bankTransactionCandidates(@Param('id', ParseUUIDPipe) id: string) {
+    return this.bookings.bankTransactionCandidates(id);
+  }
+
+  @Post('bank-transactions/:id/entries')
+  @HttpCode(201)
+  assignBankEntry(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: AssignBankEntryDto,
+    @Auth() auth: AuthContext,
+  ) {
+    return this.bookings.assignBankEntry(id, dto.entry_id, auth.email);
   }
 
   /** Schreibfreie Prüfung eines noch nicht gespeicherten Kontierungsentwurfs. */

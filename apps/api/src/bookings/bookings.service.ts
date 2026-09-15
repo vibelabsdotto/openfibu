@@ -49,6 +49,7 @@ import {
   kontierungPreview,
   type KontierungPreviewInput,
 } from './kontierung-preview';
+import { assignEntryToBank, bankEntryCandidates } from './entry-assignment';
 import {
   assertPostingAllowed,
   commitPosting,
@@ -482,6 +483,28 @@ export class BookingsService {
       );
       return kontierungPreview(tx, tenantId(), input);
     });
+  }
+
+  /** Schreibfreie Kandidatenliste für die Zuordnung eines Entwurfs. */
+  bankTransactionCandidates(bankId: string) {
+    return this.databaseService.transaction(async (tx) => {
+      await tx.execute(
+        sql`set transaction isolation level repeatable read read only`,
+      );
+      return bankEntryCandidates(tx, tenantId(), bankId);
+    });
+  }
+
+  /**
+   * Bindet genau einen vollständig passenden Entwurf an eine Bankquelle.
+   * Kein implizites Matching: die Auswahl ist ausdrücklich, die Prüfung
+   * läuft innerhalb der Schreibtransaktion erneut.
+   */
+  async assignBankEntry(bankId: string, entryId: string, actor: string) {
+    return this.databaseService.transaction(
+      (tx) => assignEntryToBank(tx, tenantId(), bankId, entryId, actor),
+      { actor },
+    );
   }
 
   async list(query: BookingListQuery): Promise<BookingShape[]> {

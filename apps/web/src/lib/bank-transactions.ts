@@ -95,6 +95,23 @@ export type BankTransactionList = {
   page_size: number
 }
 
+export type EntryCandidate = {
+  id: string
+  booking_date: string
+  amount: number
+  amount_eur: string
+  currency: string
+  document_number: string
+  notes: string
+  lifecycle: string
+  posting_kind: string
+  coa_id: string | null
+  counter_coa_id: string | null
+  debit_account: BankAccountDisplay | null
+  credit_account: BankAccountDisplay | null
+  document_count: number
+}
+
 export type KontierungPreview = {
   bank_id: string
   effect: {
