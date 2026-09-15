@@ -18,7 +18,9 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  ValidateNested,
 } from 'class-validator';
+import { Type } from 'class-transformer';
 
 export class PostingPreviewDto {
   @IsArray()
@@ -316,6 +318,115 @@ export class UpdateBookingDto extends BookingTaxDto {
 export class LinkDocumentDto {
   @IsUUID()
   document_id!: string;
+}
+
+/**
+ * Schreibfreie Prüfung eines noch nicht gespeicherten Kontierungsentwurfs.
+ * Geldbeträge folgen demselben Doppelformat wie `CreateBookingDto`
+ * (`amount_eur` als Dezimalstring gewinnt vor `amount` als Minor-Integer).
+ */
+export class KontierungPositionDto {
+  @IsUUID()
+  coa_id!: string;
+
+  @IsUUID()
+  counter_coa_id!: string;
+
+  @IsOptional()
+  amount_eur?: string | number;
+
+  @IsOptional()
+  @IsInt()
+  amount?: number;
+
+  @IsOptional()
+  @IsString()
+  tax_category?: string | null;
+
+  @IsOptional()
+  @IsString()
+  tax_subcase?: string | null;
+
+  @IsOptional()
+  @IsIn(['known', 'not-applicable', 'unknown'])
+  tax_rate_status?: 'known' | 'not-applicable' | 'unknown';
+
+  @IsOptional()
+  tax_rate?: string | number | null;
+
+  @IsOptional()
+  @IsIn([
+    'deductible',
+    'not-deductible',
+    'to-apportion',
+    'not-applicable',
+    'unknown',
+  ])
+  input_tax_deduction?:
+    | 'deductible'
+    | 'not-deductible'
+    | 'to-apportion'
+    | 'not-applicable'
+    | 'unknown';
+
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 4 })
+  @Min(0)
+  @Max(100)
+  input_tax_deduction_percent?: number | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(4000)
+  input_tax_deduction_basis?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(4000)
+  input_tax_deduction_reason?: string | null;
+
+  @IsOptional()
+  @IsObject()
+  tax_context?: Record<string, unknown>;
+
+  @IsOptional()
+  @IsString()
+  notes?: string;
+}
+
+export class KontierungPreviewDto extends BookingTaxDto {
+  @IsUUID()
+  bank_id!: string;
+
+  @IsOptional()
+  @IsUUID()
+  coa_id?: string | null;
+
+  @IsOptional()
+  @IsUUID()
+  counter_coa_id?: string | null;
+
+  @IsOptional()
+  amount_eur?: string | number;
+
+  @IsOptional()
+  @IsInt()
+  amount?: number;
+
+  @IsOptional()
+  @IsDateString()
+  booking_date?: string;
+
+  @IsOptional()
+  @IsDateString()
+  tax_date?: string | null;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(50)
+  @ValidateNested({ each: true })
+  @Type(() => KontierungPositionDto)
+  positions?: KontierungPositionDto[];
 }
 
 export class BookingEvidenceDto {

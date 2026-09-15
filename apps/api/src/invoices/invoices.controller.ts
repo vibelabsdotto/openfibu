@@ -89,6 +89,17 @@ export class InvoicesController {
     return this.invoices.uploadAttachment(file);
   }
 
+  /**
+   * Klärung eines ungewissen Zahlungsergebnisses. `null` bedeutet kein
+   * bestätigter Abschluss; es wird niemals eine weitere Zahlung ausgelöst.
+   * Statische Route vor `:id` registriert.
+   */
+  @Get('payment-commands/:key')
+  @HttpCode(200)
+  async paymentStatus(@Param('key') key: string, @Res() res: Response) {
+    res.json(await this.invoices.paymentStatus(key));
+  }
+
   @Get(':id')
   get(@Param('id') id: string) {
     return this.invoices.get(id);

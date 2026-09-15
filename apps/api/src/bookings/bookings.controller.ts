@@ -18,6 +18,7 @@ import { Auth } from '../auth/auth.decorator';
 import type { AuthContext } from '../auth/auth.types';
 import { BookingsService } from './bookings.service';
 import type { JournalQuery } from './journal-read';
+import type { BankTransactionQuery } from './bank-read';
 import { TAX_CASES, TAX_MODEL_VERSION } from '../common/tax-cases';
 import {
   CapitalClassificationDto,
@@ -25,6 +26,7 @@ import {
   BookingCapturePolicyDto,
   CreateBookingDto,
   CreateBookingEntryDto,
+  KontierungPreviewDto,
   LinkDocumentDto,
   PostingDto,
   PostingPreviewDto,
@@ -98,6 +100,28 @@ export class BookingsController {
       page,
       limit,
     });
+  }
+
+  /**
+   * Tabellenfähige Bankliste und Einzeldetail (additiv). Beide Routen sind
+   * statisch bzw. nutzen `:id` mit explizitem Präfix und stehen vor den
+   * generischen `:id`-Routen, damit kein Param-Pfad sie abfängt.
+   */
+  @Get('bank-transactions')
+  bankTransactions(@Query() query: BankTransactionQuery) {
+    return this.bookings.bankTransactions(query);
+  }
+
+  @Get('bank-transactions/:id')
+  bankTransaction(@Param('id', ParseUUIDPipe) id: string) {
+    return this.bookings.bankTransaction(id);
+  }
+
+  /** Schreibfreie Prüfung eines noch nicht gespeicherten Kontierungsentwurfs. */
+  @Post('kontierung-preview')
+  @HttpCode(200)
+  kontierungPreview(@Body() dto: KontierungPreviewDto) {
+    return this.bookings.kontierungPreview(dto);
   }
 
   @Get('controls')

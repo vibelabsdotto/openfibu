@@ -1,0 +1,192 @@
+"use client"
+
+import { useCallback, useEffect, useMemo, useState } from "react"
+import { ChevronLeftIcon, ChevronRightIcon, ListFilterIcon, RefreshCwIcon, SearchIcon, XIcon } from "lucide-react"
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
+import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
+import { Input } from "@/components/ui/input"
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group"
+import { Pagination, PaginationContent, PaginationItem } from "@/components/ui/pagination"
+import { Skeleton } from "@/components/ui/skeleton"
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import {
+  allocationLabels, journalStatusLabels, validBankDetail, validBankList,
+  type BankAccountOption, type BankTransactionDetail, type BankTransactionList,
+} from "@/lib/bank-transactions"
+import { bankingError, transactionsRequest } from "@/lib/banking-api"
+import { formatDate, formatMoney } from "@/lib/invoices"
+import { BookkeepingSelect } from "@/components/bookkeeping/bookkeeping-shared"
+
+const pageSize = 25
+const initialFilters = {
+  search: "", bankAccount: "all", from: "", to: "",
+  allocation: "all", journal: "all", documents: "all",
+}
+
+function formatAmount(row: { amount: number; currency: string }) {
+  return formatMoney(row.amount, row.currency)
+}
+
+/** Signierter Betrag mit Richtung: Abfluss negativ, Zufluss positiv. */
+function amountClass(amount: number) {
+  return amount < 0 ? "text-destructive" : undefined
+}
+
+export function TransactionsTable({ today, onOpenDetail, revision: externalRevision = 0 }: {
+  today: string
+  onOpenDetail: (id: string, opener: HTMLElement) => void
+  revision?: number
+}) {
+  const [filters, setFilters] = useState(initialFilters)
+  const [page, setPage] = useState(1)
+  const [expanded, setExpanded] = useState(false)
+  const [revision, setRevision] = useState(0)
+  const [accounts, setAccounts] = useState<BankAccountOption[] | null>(null)
+  const [result, setResult] = useState<{ key: string; data: BankTransactionList | null; error: string | null } | null>(null)
+  const key = useMemo(
+    () => JSON.stringify({ filters, page, revision, externalRevision }),
+    [filters, page, revision, externalRevision],
+  )
+  const invalidDates = !!filters.from && !!filters.to && filters.from > filters.to
+  const query = useMemo(() => {
+    const params = new URLSearchParams({ page: String(page), limit: String(pageSize) })
+    if (filters.search) params.set("search", filters.search)
+    if (filters.bankAccount !== "all") params.set("bank_account", filters.bankAccount)
+    if (filters.from) params.set("from", filters.from)
+    if (filters.to) params.set("to", filters.to)
+    if (filters.allocation !== "all") params.set("allocation", filters.allocation)
+    if (filters.journal !== "all") params.set("journal", filters.journal)
+    if (filters.documents !== "all") params.set("documents", filters.documents)
+    return `/v1/bookings/bank-transactions?${params}`
+  }, [filters, page])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30000)])
+    void transactionsRequest<unknown>("/v1/bank-accounts", { signal }).then((value) => {
+      if (!controller.signal.aborted && Array.isArray(value)) setAccounts(value as BankAccountOption[])
+    }).catch(() => { /* Die Kontenauswahl ist optional; die Liste bleibt nutzbar. */ })
+    return () => controller.abort()
+  }, [revision])
+
+  useEffect(() => {
+    if (invalidDates) return
+    const controller = new AbortController()
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30000)])
+    void transactionsRequest<unknown>(query, { signal }).then((value) => {
+      if (controller.signal.aborted) return
+      if (!validBankList(value)) throw new Error("Die Umsatzliste konnte nicht bestätigt werden.")
+      setResult({ key, data: value, error: null })
+    }).catch((cause) => {
+      if (!controller.signal.aborted) setResult({ key, data: null, error: bankingError(cause) })
+    })
+    return () => controller.abort()
+  }, [query, key, revision, invalidDates, externalRevision])
+
+  const current = result?.key === key ? result : null
+  const loading = !invalidDates && !current
+  const data = current?.data ?? null
+  const rows = data?.items ?? []
+  const pages = data ? Math.max(1, Math.ceil(data.total / data.page_size)) : 1
+  const hasFilters = Object.values(filters).some((value, index) => value !== Object.values(initialFilters)[index])
+
+  function filter(next: Partial<typeof filters>) {
+    setFilters((value) => ({ ...value, ...next }))
+    setPage(1)
+  }
+  function reset() {
+    setFilters(initialFilters)
+    setPage(1)
+  }
+
+  return <div className="flex min-w-0 flex-col gap-4">
+    <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
+      <InputGroup className="min-w-0 sm:max-w-sm sm:flex-1">
+        <InputGroupInput aria-label="Umsätze durchsuchen" placeholder="Gegenpartei, Zweck, Beleg …" value={filters.search} onChange={(event) => filter({ search: event.target.value })} />
+        <InputGroupAddon><SearchIcon /></InputGroupAddon>
+      </InputGroup>
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <BookkeepingSelect label="Bankkonto" value={filters.bankAccount} disabled={!accounts} options={[{ value: "all", label: accounts ? "Alle Konten" : "Konten werden geladen" }, ...(accounts ?? []).map((account) => ({ value: account.id, label: account.name || account.skr_account || account.id }))]} onChange={(value) => filter({ bankAccount: value })} />
+        <Button variant="outline" aria-expanded={expanded} aria-controls="transaction-filters" onClick={() => setExpanded((value) => !value)}><ListFilterIcon data-icon="inline-start" />Filter</Button>
+        <Button variant="outline" size="icon" aria-label="Umsätze aktualisieren" disabled={loading} onClick={() => setRevision((value) => value + 1)}><RefreshCwIcon /></Button>
+        {hasFilters && <Button variant="ghost" size="icon" aria-label="Umsatzfilter zurücksetzen" onClick={reset}><XIcon /></Button>}
+      </div>
+    </div>
+    {expanded && <FieldGroup id="transaction-filters" className="grid gap-3 rounded-xl border p-4 sm:grid-cols-2 lg:grid-cols-3">
+      <Field><FieldLabel htmlFor="transaction-from">Von</FieldLabel><Input id="transaction-from" type="date" value={filters.from} max={today} onChange={(event) => filter({ from: event.target.value })} /></Field>
+      <Field><FieldLabel htmlFor="transaction-to">Bis</FieldLabel><Input id="transaction-to" type="date" value={filters.to} max={today} aria-invalid={invalidDates} onChange={(event) => filter({ to: event.target.value })} /></Field>
+      <Field><FieldLabel>Zuordnung</FieldLabel><BookkeepingSelect label="Zuordnungsstatus" value={filters.allocation} options={[{ value: "all", label: "Alle Zuordnungen" }, ...Object.entries(allocationLabels).map(([value, label]) => ({ value, label }))]} onChange={(value) => filter({ allocation: value })} /></Field>
+      <Field><FieldLabel>Journal</FieldLabel><BookkeepingSelect label="Journalstatus" value={filters.journal} options={[{ value: "all", label: "Alle Journalstatus" }, ...Object.entries(journalStatusLabels).map(([value, label]) => ({ value, label }))]} onChange={(value) => filter({ journal: value })} /></Field>
+      <Field><FieldLabel>Beleg</FieldLabel><BookkeepingSelect label="Belegstatus" value={filters.documents} options={[{ value: "all", label: "Beleg egal" }, { value: "present", label: "Beleg vorhanden" }, { value: "missing", label: "Kein Beleg" }]} onChange={(value) => filter({ documents: value })} /></Field>
+    </FieldGroup>}
+    {current?.error ? (
+      <Alert variant="destructive"><AlertTitle>Umsätze nicht bestätigt</AlertTitle><AlertDescription>{current.error}<Button variant="outline" className="w-fit" onClick={() => setRevision((value) => value + 1)}>Erneut laden</Button></AlertDescription></Alert>
+    ) : invalidDates ? (
+      <Alert variant="destructive"><AlertTitle>Zeitraum ungültig</AlertTitle><AlertDescription>Das Enddatum muss am oder nach dem Startdatum liegen.</AlertDescription></Alert>
+    ) : loading && !data ? (
+      <div role="status" aria-label="Umsätze werden geladen" className="flex flex-col gap-3 rounded-xl border p-4"><Skeleton className="h-8 w-2/3" /><Skeleton className="h-16 w-full" /><Skeleton className="h-16 w-full" /></div>
+    ) : !rows.length ? (
+      <Empty className="min-h-64 rounded-xl border bg-background"><EmptyHeader><EmptyMedia variant="icon"><SearchIcon /></EmptyMedia><EmptyTitle>{page > 1 ? "Keine Umsätze auf dieser Seite" : hasFilters ? "Keine Umsätze in dieser Auswahl" : "Noch keine Umsätze erfasst"}</EmptyTitle><EmptyDescription>{page > 1 ? "Die Liste hat sich geändert. Gehe zur ersten Seite zurück." : hasFilters ? "Suche oder Filter anpassen." : "Rufe Umsätze über die Importhistorie von deiner Bank ab. Vorschauen erzeugen noch keine erfassten Kontobewegungen."}</EmptyDescription></EmptyHeader>{page > 1 && <Button variant="outline" onClick={() => setPage(1)}>Erste Seite</Button>}</Empty>
+    ) : (
+      <div className="min-w-0 overflow-hidden rounded-xl border bg-background">
+        <div className="min-w-0 overflow-x-auto">
+          <Table className="min-w-[1040px]" aria-label="Erfasste Umsätze">
+            <TableHeader><TableRow>
+              <TableHead>Datum</TableHead><TableHead>Gegenpartei / Zweck</TableHead>
+              <TableHead className="text-right">Betrag</TableHead><TableHead>Konto</TableHead>
+              <TableHead>Belege</TableHead><TableHead>Zuordnung</TableHead><TableHead>Journal</TableHead>
+              <TableHead><span className="sr-only">Aktion</span></TableHead>
+            </TableRow></TableHeader>
+            <TableBody>{rows.map((row) => <TableRow key={row.id} data-transaction-id={row.id}>
+              <TableCell className="whitespace-nowrap">{formatDate(row.booking_date)}</TableCell>
+              <TableCell className="min-w-0 max-w-72">
+                <span className="block break-words">{row.counterparty_name || "Ohne Gegenpartei"}</span>
+                <span className="block break-words text-xs text-muted-foreground">{row.purpose || row.notes || "Ohne Verwendungszweck"}</span>
+              </TableCell>
+              <TableCell className={`whitespace-nowrap text-right tabular-nums ${amountClass(row.amount) ?? ""}`}>{formatAmount(row)}</TableCell>
+              <TableCell className="max-w-40 break-words">{row.bank_account?.name || "Nicht zugeordnet"}</TableCell>
+              <TableCell className="max-w-48 break-words">{row.documents.length ? `${row.documents.length} verknüpft` : "Kein Beleg"}</TableCell>
+              <TableCell><Badge variant={row.allocation_status === "complete" ? "secondary" : "outline"}>{allocationLabels[row.allocation_status]}</Badge></TableCell>
+              <TableCell><Badge variant={row.journal_status === "posted" ? "secondary" : "outline"}>{journalStatusLabels[row.journal_status]}</Badge></TableCell>
+              <TableCell>
+                <Button variant="outline" size="sm" id={`transaction-open-${row.id}`} data-transaction-open aria-label={`Umsatz vom ${formatDate(row.booking_date)} öffnen`} onClick={(event) => onOpenDetail(row.id, event.currentTarget)}>Öffnen</Button>
+              </TableCell>
+            </TableRow>)}</TableBody>
+          </Table>
+        </div>
+      </div>
+    )}
+    {data && <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <p role="status" className="text-sm text-muted-foreground">{data.total} Kontobewegungen insgesamt · Seite {data.page} von {pages}</p>
+      <Pagination aria-label="Seiten der Umsatzliste" className="mx-0 w-auto justify-start"><PaginationContent>
+        <PaginationItem><Button variant="outline" size="icon" aria-label="Vorherige Seite" disabled={loading || page <= 1} onClick={() => setPage((value) => Math.max(1, value - 1))}><ChevronLeftIcon /></Button></PaginationItem>
+        <PaginationItem><Button variant="outline" size="icon" aria-label="Nächste Seite" disabled={loading || page >= pages} onClick={() => setPage((value) => value + 1)}><ChevronRightIcon /></Button></PaginationItem>
+      </PaginationContent></Pagination>
+    </div>}
+  </div>
+}
+
+/** Wird vom Drawer genutzt, um nach dem Speichern die Liste zu aktualisieren. */
+export function useTransactionDetail(bankId: string | null) {
+  const [result, setResult] = useState<{ key: string; data: BankTransactionDetail | null; error: string | null } | null>(null)
+  const [revision, setRevision] = useState(0)
+  const key = useMemo(() => `${bankId ?? ""}:${revision}`, [bankId, revision])
+  useEffect(() => {
+    if (!bankId) return
+    const controller = new AbortController()
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30000)])
+    void transactionsRequest<unknown>(`/v1/bookings/bank-transactions/${encodeURIComponent(bankId)}`, { signal }).then((value) => {
+      if (controller.signal.aborted) return
+      if (!validBankDetail(value, bankId)) throw new Error("Die Kontobewegung konnte nicht bestätigt werden.")
+      setResult({ key, data: value, error: null })
+    }).catch((cause) => {
+      if (!controller.signal.aborted) setResult({ key, data: null, error: bankingError(cause) })
+    })
+    return () => controller.abort()
+  }, [bankId, key, revision])
+  const current = result?.key === key ? result : null
+  return { data: current?.data ?? null, error: current?.error ?? null, loading: !!bankId && !current, refresh: useCallback(() => setRevision((value) => value + 1), []) }
+}

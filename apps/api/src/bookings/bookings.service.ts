@@ -41,6 +41,15 @@ import { toEur, toMinor, taxFromNet } from '../money';
 import { BOOKING_TYPES, type CreateBookingDto } from './dto';
 import { journalDetail, journalList, type JournalQuery } from './journal-read';
 import {
+  bankTransactionDetail,
+  bankTransactionList,
+  type BankTransactionQuery,
+} from './bank-read';
+import {
+  kontierungPreview,
+  type KontierungPreviewInput,
+} from './kontierung-preview';
+import {
   assertPostingAllowed,
   commitPosting,
   inspectPosting,
@@ -184,6 +193,10 @@ export interface SuggestShape extends TaxFields {
       document_number: string;
     }
   >;
+  /** Nachvollziehbare Herkunft; `null` ohne belastbare Grundlage. */
+  source: { kind: 'iban' | 'contact'; id: string; label: string } | null;
+  /** Maschinenlesbarer Grund, warum kein belastbarer Vorschlag vorliegt. */
+  missing: string | null;
 }
 
 const str = (v: string | null | undefined, fallback = ''): string =>
@@ -433,6 +446,42 @@ export class BookingsService {
 
   postingStatus(key: string) {
     return postingStatus(this.db, tenantId(), key);
+  }
+
+  /**
+   * Tabellenfähige Bankliste (additiver Lesezugriff). Fachlicher Lesezugriff
+   * auf bereits erfasste Kontobewegungen; die Owner-only-Grenze gilt weiter
+   * nur für Bankverbindungen und Importhistorie (`/v1/banking`).
+   */
+  bankTransactions(query: BankTransactionQuery) {
+    return this.databaseService.transaction(async (tx) => {
+      await tx.execute(
+        sql`set transaction isolation level repeatable read read only`,
+      );
+      return bankTransactionList(tx, tenantId(), query);
+    });
+  }
+
+  bankTransaction(id: string) {
+    return this.databaseService.transaction(async (tx) => {
+      await tx.execute(
+        sql`set transaction isolation level repeatable read read only`,
+      );
+      return bankTransactionDetail(tx, tenantId(), id);
+    });
+  }
+
+  /**
+   * Schreibfreie Prüfung eines noch nicht gespeicherten Kontierungsentwurfs.
+   * Es wird nichts angelegt; das vorhandene Fachmodell bewertet die Wirkung.
+   */
+  async kontierungPreview(input: KontierungPreviewInput) {
+    return this.databaseService.transaction(async (tx) => {
+      await tx.execute(
+        sql`set transaction isolation level repeatable read read only`,
+      );
+      return kontierungPreview(tx, tenantId(), input);
+    });
   }
 
   async list(query: BookingListQuery): Promise<BookingShape[]> {
@@ -953,9 +1002,11 @@ export class BookingsService {
 
   /**
    * Kontierungsvorschlag aus der Historie (read-only, CONTRACT §2):
-   * SKR + Steuer der letzten passenden Buchung desselben Empfaengers
-   * (IBAN-, sonst Kontakt-, sonst letzte Entry-Historie), naechste
-   * Belegnr. aus dem Kreis `receipt`, Split-Vorlage als Gesamtbild.
+   * SKR + Steuer einer geeigneten festgeschriebenen Buchung desselben
+   * Empfängers. Es gibt keinen Fallback auf die letzte beliebige Buchung:
+   * ohne belastbare Grundlage bleibt der Vorschlag leer und nennt den Grund.
+   * Die kompatible Antwortform des bestehenden Vertrags bleibt erhalten;
+   * `source` und `missing` sind additive, begründende Felder.
    */
   async suggest(bankId: string): Promise<SuggestShape> {
     const bank = await this.fetchHeader(bankId);
@@ -965,24 +1016,41 @@ export class BookingsService {
     }
     const iban = str(bank.foreign_iban);
     const contactId = bank.contact_id === null ? null : String(bank.contact_id);
+    // Nur geeignete Quellen: festgeschrieben, nicht storniert, echte
+    // Journalbuchung, ohne technische Steuer-/Rechnungsrollen und mit
+    // vollständiger Steuerzuordnung. Entwürfe und technische Komponenten
+    // taugen nicht als Kontierungsvorlage.
     let history: BookingRow | null = null;
+    let source: SuggestShape['source'] = null;
+    const eligible = sql`select * from bookings where tenant_id = ${tenantId()}
+      and status = 'posted' and reversal_of is null and reversed_by is null
+      and parent_booking_id is null and invoice_id is null and invoice_payment_id is null
+      and invoice_correction_id is null and tax_source_booking_id is null
+      and posting_kind not like 'invoice-%' and posting_kind not in ('payment','import','manual-tax')
+      and coalesce(tax_category,'') <> ''`;
     if (iban !== '') {
       const res = await this.db.execute(
-        sql`select * from bookings where type = 'entry' and tenant_id = ${tenantId()} and foreign_iban = ${iban} order by booking_date desc, created_at desc limit 1`,
+        sql`${eligible} and foreign_iban = ${iban} order by booking_date desc, created_at desc limit 1`,
       );
       history = (res.rows as BookingRow[])[0] ?? null;
+      if (history)
+        source = {
+          kind: 'iban',
+          id: String(history.id),
+          label: `Gleiche IBAN wie Buchung ${history.document_number || history.id}`,
+        };
     }
     if (!history && contactId !== null) {
       const res = await this.db.execute(
-        sql`select * from bookings where type = 'entry' and tenant_id = ${tenantId()} and contact_id = ${contactId} order by booking_date desc, created_at desc limit 1`,
+        sql`${eligible} and contact_id = ${contactId} order by booking_date desc, created_at desc limit 1`,
       );
       history = (res.rows as BookingRow[])[0] ?? null;
-    }
-    if (!history) {
-      const res = await this.db.execute(
-        sql`select * from bookings where type = 'entry' and tenant_id = ${tenantId()} order by booking_date desc, created_at desc limit 1`,
-      );
-      history = (res.rows as BookingRow[])[0] ?? null;
+      if (history)
+        source = {
+          kind: 'contact',
+          id: String(history.id),
+          label: `Gleicher Kontakt wie Buchung ${history.document_number || history.id}`,
+        };
     }
     let receiptNumber = '';
     try {
@@ -1002,19 +1070,33 @@ export class BookingsService {
       amount,
       amount_eur: toEur(amount),
       entries: [],
+      source: null,
+      missing: 'keine_belastbare_grundlage',
     };
     if (!history) {
       fallback.document_number = receiptNumber;
       return fallback;
     }
+    const taxFields = readTaxFields(history);
+    // Ohne vollständige Steuerzuordnung ist die Historie keine Vorlage.
+    if (
+      taxFields.tax_category === null ||
+      taxFields.tax_category.trim() === ''
+    ) {
+      fallback.document_number = receiptNumber;
+      fallback.missing = 'historische_quelle_ohne_steuerfall';
+      return fallback;
+    }
     const proposal: SuggestShape = {
       bank_id: bankId,
       coa_id: history.coa_id === null ? null : String(history.coa_id),
-      ...readTaxFields(history),
+      ...taxFields,
       document_number: receiptNumber || str(history.document_number),
       amount,
       amount_eur: toEur(amount),
       entries: [],
+      source,
+      missing: null,
     };
     if (history.parent_booking_id !== null) {
       const sibRes = await this.db.execute(

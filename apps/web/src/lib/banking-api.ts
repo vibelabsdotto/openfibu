@@ -14,6 +14,27 @@ export type BankingFieldIssue = { path: string; message: string }
 export const bankingRequestTimeout = 120_000
 export const bankingInvalidationEvent = "va-banking-invalidated"
 
+/**
+ * Fachlicher Lesezugriff auf erfasste Umsätze. Bewusst nicht an die
+ * Owner-only-Bankverwaltung gekoppelt: Mitglieder lesen Kontobewegungen im
+ * Rahmen ihrer Mandantenrechte.
+ */
+export async function transactionsRequest<T>(path: string, options: { method?: "GET" | "POST"; body?: unknown; signal?: AbortSignal } = {}): Promise<T> {
+  if (!path.startsWith("/v1/bookings/") && path !== "/v1/bookings") throw new Error("Ungültiger Umsatz-API-Pfad.")
+  const timeout = AbortSignal.timeout(bankingRequestTimeout)
+  const response = await fetch(path, {
+    method: options.method ?? "GET", credentials: "same-origin", cache: "no-store", redirect: "error",
+    signal: options.signal ? AbortSignal.any([options.signal, timeout]) : timeout,
+    ...(options.body !== undefined ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(options.body) } : {}),
+  })
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}))
+    if (response.status === 401 || response.status === 403) invalidateBanking()
+    throw new BankingApiError(response.status, typeof body.error === "string" ? body.error : "request_failed")
+  }
+  return response.json() as Promise<T>
+}
+
 export function invalidateBanking() {
   if (typeof window !== "undefined") window.dispatchEvent(new Event(bankingInvalidationEvent))
 }

@@ -123,6 +123,46 @@ type BookingRow = typeof bookings.$inferSelect;
 /** Typ-Verankerung für den Ledger-Import (type-only, kein Laufzeit-Import). */
 export type SettlementBooking = BookingRow;
 
+const IDEMPOTENCY_KEY =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function assertIdempotencyKey(value: string): void {
+  if (typeof value !== 'string' || !IDEMPOTENCY_KEY.test(value))
+    throw new BadRequestException({
+      error: 'bad_request',
+      field: 'idempotency_key',
+    });
+}
+/** Deterministischer Befehlsinhalt: gleicher Schlüssel + gleicher Inhalt = Replay. */
+function paymentCommandHash(
+  invoiceId: string,
+  dto: PaymentDto,
+  amount: number,
+  paidAt: string,
+): string {
+  return createHash('sha256')
+    .update(
+      JSON.stringify({
+        invoice_id: invoiceId,
+        amount,
+        paid_at: paidAt,
+        booking_id: dto.booking_id ?? null,
+        bank_account_id: dto.bank_account_id ?? null,
+        source_bank_id: dto.source_bank_id ?? null,
+      }),
+    )
+    .digest('hex');
+}
+interface PaymentCommand {
+  invoice_id: string;
+  payment_id: string;
+  hash: string;
+  amount: number;
+  paid_at: string;
+  booking_id: string | null;
+  groups: number;
+  excess: number;
+}
+
 interface ExecResult {
   rows: unknown[];
 }
@@ -1243,6 +1283,7 @@ export class InvoicesService {
     payment: Record<string, unknown>;
     invoice: InvoiceShape;
     settlement: { bank_booked: boolean; groups: number };
+    replayed: boolean;
     warnings: string[];
   }> {
     const monthlyPayment = await monthlyBoundary(() =>
@@ -1313,6 +1354,7 @@ export class InvoicesService {
           bank_booked: true,
           groups: monthlyPayment.event.pairs.length,
         },
+        replayed: false,
         warnings: [],
       };
     const amount =
@@ -1324,7 +1366,34 @@ export class InvoicesService {
     const paidAt = dto.paid_at ?? todayIso();
     assertDate(paidAt, 'paid_at');
     const paymentId = randomUUID();
+    // Dauerhafter Befehls-Replay wie beim Posting-Vertrag: derselbe Schlüssel
+    // mit demselben Inhalt liefert das bestätigte Ergebnis; derselbe Schlüssel
+    // mit anderem Inhalt wird abgewiesen. Ein unklares Netzwerkresultat führt
+    // damit nie zu einer zweiten Zahlung.
+    if (dto.idempotency_key !== undefined)
+      assertIdempotencyKey(dto.idempotency_key);
+    const commandHash = paymentCommandHash(id, dto, amount, paidAt);
     const result = await this.databaseService.transaction(async (tx) => {
+      if (dto.idempotency_key !== undefined) {
+        const previous = await this.paymentCommand(tx, dto.idempotency_key);
+        if (previous) {
+          if (previous.invoice_id !== id || previous.hash !== commandHash)
+            throw new ConflictException({ error: 'idempotency_conflict' });
+          if (
+            !Number.isSafeInteger(previous.amount) ||
+            previous.amount !== amount ||
+            previous.paid_at !== paidAt
+          )
+            throw new ConflictException({ error: 'idempotency_conflict' });
+          return {
+            bookingId: previous.booking_id,
+            groups: previous.groups,
+            excess: previous.excess,
+            replayed: true,
+            paymentId: previous.payment_id,
+          };
+        }
+      }
       const header = await this.lockHeader(tx, id);
       await this.assertNotMonthly(tx, id);
       if (
@@ -1438,7 +1507,30 @@ export class InvoicesService {
           status,
         },
       });
-      return { bookingId, groups: groups.length, excess };
+      if (dto.idempotency_key !== undefined)
+        await writeAudit(tx, {
+          actor,
+          action: 'invoice.payment.committed',
+          entity: 'invoice_payment_command',
+          entityId: dto.idempotency_key,
+          after: {
+            invoice_id: id,
+            payment_id: paymentId,
+            hash: commandHash,
+            amount,
+            paid_at: paidAt,
+            booking_id: bookingId,
+            groups: groups.length,
+            excess,
+          } satisfies PaymentCommand,
+        });
+      return {
+        bookingId,
+        groups: groups.length,
+        excess,
+        replayed: false,
+        paymentId,
+      };
     });
     return {
       payment: {
@@ -1450,6 +1542,7 @@ export class InvoicesService {
       },
       invoice: await this.get(id),
       settlement: { bank_booked: true, groups: result.groups },
+      replayed: result.replayed,
       warnings: result.excess > 0 ? ['overpayment'] : [],
     };
   }
@@ -2027,7 +2120,8 @@ export class InvoicesService {
         | {
             id: string;
             type: string;
-            coa_id: string;
+            coa_id: string | null;
+            bank_account_id: string | null;
             amount: string;
             booking_date: string;
             currency: string;
@@ -2048,12 +2142,26 @@ export class InvoicesService {
         union all select id from bookings where tenant_id = ${tenantId()} and parent_booking_id = ${dto.booking_id}`);
       if (used.rows.length)
         throw new ConflictException({ error: 'payment_booking_already_used' });
-      const bank = await exec.execute(
-        sql`select c.id from bank_accounts b join chart_of_accounts c on c.number = b.skr_account and c.tenant_id = b.tenant_id where b.tenant_id = ${tenantId()} and c.id = ${row.coa_id}`,
-      );
+      // Eine FinTS-erfasste Bankquelle hat kein `coa_id`, sondern die
+      // gespeicherte `bank_account_id`. Die Bankseite wird deshalb über die
+      // echte Quellenidentität aufgelöst: bevorzugt über das zugeordnete
+      // Fachkonto (SKR-Konto des Bankkontos), sonst über ein bereits
+      // gesetztes `coa_id`. Das Bankoriginal wird nicht nachträglich
+      // umgeschrieben.
+      const bank = row.bank_account_id
+        ? await exec.execute(
+            sql`select c.id from bank_accounts b join chart_of_accounts c
+            on c.number = b.skr_account and c.tenant_id = b.tenant_id
+            where b.tenant_id = ${tenantId()} and b.id = ${row.bank_account_id}`,
+          )
+        : await exec.execute(
+            sql`select c.id from chart_of_accounts c
+            where c.tenant_id = ${tenantId()} and c.id = ${row.coa_id}
+              and exists(select 1 from bank_accounts b where b.tenant_id = c.tenant_id and b.skr_account = c.number)`,
+          );
       if (bank.rows.length !== 1)
         throw new BadRequestException({ error: 'invalid_bank_account' });
-      return row.coa_id;
+      return (bank.rows[0] as { id: string }).id;
     }
     const banks = await exec.execute(
       sql`select c.id from bank_accounts b join chart_of_accounts c on c.number = b.skr_account and c.tenant_id = b.tenant_id where b.tenant_id = ${tenantId()} and ${dto.bank_account_id ? sql`b.id = ${dto.bank_account_id}` : sql`b.is_cash = false`}`,
@@ -2685,6 +2793,40 @@ export class InvoicesService {
     const header = result.rows[0] as InvoiceRow | undefined;
     if (!header) throw new NotFoundException({ error: 'not_found' });
     return header;
+  }
+
+  /** Gespeicherter Zahlungsauftrag unter seinem Wiederholungsschlüssel. */
+  private async paymentCommand(
+    exec: DbExecutor,
+    idempotencyKey: string,
+  ): Promise<PaymentCommand | null> {
+    assertIdempotencyKey(idempotencyKey);
+    const result = await exec.execute(
+      sql`select after from audit_events where tenant_id=${tenantId()}
+      and entity='invoice_payment_command' and action='invoice.payment.committed'
+      and entity_id=${idempotencyKey}::uuid order by occurred_at,id limit 1`,
+    );
+    return (
+      (result.rows[0] as { after: PaymentCommand } | undefined)?.after ?? null
+    );
+  }
+
+  /** Klärung eines ungewissen Zahlungsergebnisses ohne neue Zahlung. */
+  async paymentStatus(idempotencyKey: string) {
+    const command = await this.paymentCommand(this.db, idempotencyKey);
+    if (!command) return null;
+    const bookingExists = await this.db.execute(
+      sql`select 1 from bookings where tenant_id=${tenantId()} and id=${command.booking_id}::uuid limit 1`,
+    );
+    return {
+      invoice_id: command.invoice_id,
+      amount: command.amount,
+      amount_eur: toEur(command.amount),
+      paid_at: command.paid_at,
+      booking_id: command.booking_id,
+      booked: bookingExists.rows.length > 0,
+      replayed: true,
+    };
   }
 
   // -- Loader / Mapper -----------------------------------------------------------

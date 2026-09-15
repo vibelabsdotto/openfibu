@@ -16,6 +16,7 @@ import { Pagination, PaginationContent, PaginationItem } from "@/components/ui/p
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { toast } from "@/components/ui/toast"
 import {
   bankingConfigurationMessage, bankingError, bankingRequest, currentBankingOwner,
@@ -23,6 +24,8 @@ import {
 } from "@/lib/banking-api"
 import { BankingOperationDialog } from "./banking-operation-dialog"
 import { ImportPreview, formatBankDate, importStatusLabels, type ImportFilters } from "./import-preview"
+import { TransactionDrawer } from "./transaction-drawer"
+import { TransactionsTable } from "./transactions-table"
 import { useBankingAccess } from "./use-banking-access"
 
 const historyPageSize = 25
@@ -87,33 +90,57 @@ export function TransactionsPage({ userId, today }: { userId: string; today: str
   const owner = useMemo(() => ownerUserId && tenantId && sessionId
     ? { userId: ownerUserId, tenantId, sessionId }
     : null, [ownerUserId, tenantId, sessionId])
+  const [tab, setTab] = useState("transactions")
+  const [selection, setSelection] = useState<{ id: string; opener: HTMLElement } | null>(null)
+  const [revision, setRevision] = useState(0)
   return (
     <div className="mx-auto flex w-full max-w-7xl flex-col gap-6 p-4 md:p-8 **:data-[slot=button]:min-h-8">
       <header className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div className="flex min-w-0 flex-col gap-2">
           <h1 className="text-2xl font-semibold tracking-tight">Umsätze</h1>
-          <p className="text-sm text-muted-foreground">Bankbewegungen abrufen, prüfen und erfassen. Beträge zuordnen und ins Journal buchen sind separate Schritte. Kontobewegungen sind keine Umsatzerlöse.</p>
+          <p className="text-sm text-muted-foreground">Kontobewegungen prüfen, Belege zuordnen und verbuchen.</p>
         </div>
-        <Link href="/settings" className={cn(buttonVariants({ variant: "outline" }), "h-auto min-h-8 w-fit shrink-0 whitespace-normal")}>Bankverbindungen verwalten</Link>
+        <div className="flex w-fit shrink-0 flex-wrap gap-2">
+          <Button className="h-auto min-h-8 whitespace-normal" onClick={() => setTab("import")} disabled={!access.status?.can_manage}>
+            <DownloadIcon data-icon="inline-start" />Umsätze abrufen
+          </Button>
+          <Link href="/settings" className={cn(buttonVariants({ variant: "outline" }), "h-auto min-h-8 w-fit shrink-0 whitespace-normal")}>Bankverbindungen verwalten</Link>
+        </div>
       </header>
       {access.invalidated ? (
         <Alert variant="destructive"><AlertTitle>Sitzung oder Mandant geändert</AlertTitle><AlertDescription>Bankdaten und laufende Auswahl wurden verworfen. Melde dich bei Bedarf erneut an und lade die Seite neu.</AlertDescription></Alert>
-      ) : access.error ? (
-        <Alert variant="destructive"><AlertTitle>Bankzugriff konnte nicht geprüft werden</AlertTitle><AlertDescription><p>{access.error}</p><Button variant="outline" className="w-fit" onClick={access.refresh}>Erneut prüfen</Button></AlertDescription></Alert>
-      ) : !access.status ? (
-        <BankingLoading label="Bankberechtigung wird geprüft" />
-      ) : !access.status.can_manage ? (
-        <Alert><AlertTitle>Bankimport nur für Eigentümer</AlertTitle><AlertDescription>Als Mitglied kannst du vorhandene Fachdaten im Rahmen deiner Mandantenrechte lesen. Bankverbindungen, Abrufe und die Importhistorie sind ausschließlich Eigentümern mit aktiver Web-Sitzung zugänglich. Bitte wende dich für einen Import an einen Eigentümer.</AlertDescription></Alert>
-      ) : owner?.userId === userId ? (
-        <OwnerTransactions key={`${owner.userId}:${owner.tenantId}:${owner.sessionId}`} userId={userId} owner={owner} status={access.status} today={today} />
       ) : (
-        <Alert variant="destructive"><AlertTitle>Keine aktive Eigentümer-Sitzung</AlertTitle><AlertDescription>Bitte melde dich erneut an, bevor du Bankdaten abrufst.</AlertDescription></Alert>
+        <Tabs value={tab} onValueChange={setTab} className="min-w-0 gap-6">
+          <div className="min-w-0 overflow-x-auto border-b pb-1">
+            <TabsList variant="line" className="w-max justify-start gap-4 px-0" aria-label="Umsatzbereiche">
+              <TabsTrigger value="transactions">Kontobewegungen</TabsTrigger>
+              <TabsTrigger value="import">Importhistorie</TabsTrigger>
+            </TabsList>
+          </div>
+          <TabsContent value="transactions" className="min-w-0">
+            <TransactionsTable today={today} revision={revision} onOpenDetail={(id, opener) => setSelection({ id, opener })} />
+          </TabsContent>
+          <TabsContent value="import" className="min-w-0">
+            {access.error ? (
+              <Alert variant="destructive"><AlertTitle>Bankzugriff konnte nicht geprüft werden</AlertTitle><AlertDescription><p>{access.error}</p><Button variant="outline" className="w-fit" onClick={access.refresh}>Erneut prüfen</Button></AlertDescription></Alert>
+            ) : !access.status ? (
+              <BankingLoading label="Bankberechtigung wird geprüft" />
+            ) : !access.status.can_manage ? (
+              <Alert><AlertTitle>Bankimport nur für Eigentümer</AlertTitle><AlertDescription>Als Mitglied kannst du vorhandene Kontobewegungen im Rahmen deiner Mandantenrechte lesen. Bankverbindungen, Abrufe und die Importhistorie sind ausschließlich Eigentümern mit aktiver Web-Sitzung zugänglich. Bitte wende dich für einen Import an einen Eigentümer.</AlertDescription></Alert>
+            ) : owner?.userId === userId ? (
+              <OwnerTransactions key={`${owner.userId}:${owner.tenantId}:${owner.sessionId}`} userId={userId} owner={owner} status={access.status} today={today} onCommitted={() => setRevision((value) => value + 1)} />
+            ) : (
+              <Alert variant="destructive"><AlertTitle>Keine aktive Eigentümer-Sitzung</AlertTitle><AlertDescription>Bitte melde dich erneut an, bevor du Bankdaten abrufst.</AlertDescription></Alert>
+            )}
+          </TabsContent>
+        </Tabs>
       )}
+      {selection && owner?.userId === userId && <TransactionDrawer key={selection.id} owner={owner} bankId={selection.id} opener={selection.opener} onChanged={() => setRevision((value) => value + 1)} onClosed={() => setSelection(null)} />}
     </div>
   )
 }
 
-function OwnerTransactions({ userId, owner, status, today }: { userId: string; owner: BankingOwner; status: BankingStatus; today: string }) {
+function OwnerTransactions({ userId, owner, status, today, onCommitted }: { userId: string; owner: BankingOwner; status: BankingStatus; today: string; onCommitted: () => void }) {
   const [revision, setRevision] = useState(0)
   const [connectionPage, setConnectionPage] = useState(1)
   const connections = useBankingList<BankConnection>(`/v1/banking/connections?page=${connectionPage}&limit=50`, userId, owner, revision)
@@ -264,9 +291,10 @@ function OwnerTransactions({ userId, owner, status, today }: { userId: string; o
         if (result.importDetail && fetchButton.current) openPreview(result.importDetail.id, fetchButton.current)
       }} />}
       {preview?.open && <ImportPreview key={preview.id} userId={userId} owner={owner} importId={preview.id} filters={preview.filters} opener={preview.opener} onFiltersChange={(filters) => setPreview((current) => current ? { ...current, filters } : null)} onClose={() => setPreview((current) => current ? { ...current, open: false } : null)} onCommitted={(_detail, count) => {
-        toast.add({ title: `${count} Bankbewegungen erfasst`, description: "Gespeicherten Import geprüft. Der Import hat keine Beträge zugeordnet, nichts ins Journal gebucht und keine Rechnung als bezahlt markiert.", type: "success", timeout: 5000 })
-        setRevision((value) => value + 1)
-      }} />}
+   toast.add({ title: `${count} Kontobewegungen erfasst`, description: "Gespeicherten Import geprüft. Der Import hat keine Beträge zugeordnet, nichts ins Journal gebucht und keine Rechnung als bezahlt markiert.", type: "success", timeout: 5000 })
+   setRevision((value) => value + 1)
+   onCommitted()
+ }} />}
     </>
   )
 }
