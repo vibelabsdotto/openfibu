@@ -22,6 +22,14 @@ export const invoicePendingTaxAttempts = pgTable(
     invoiceId: uuid('invoice_id').notNull(),
     idempotencyKey: uuid('idempotency_key').notNull(),
     recipient: text('recipient').notNull(),
+    cc: text('cc')
+      .array()
+      .notNull()
+      .default(sql`ARRAY[]::text[]`),
+    bcc: text('bcc')
+      .array()
+      .notNull()
+      .default(sql`ARRAY[]::text[]`),
     createdBy: text('created_by').notNull(),
     startedAt: timestamp('started_at', { withTimezone: true })
       .notNull()

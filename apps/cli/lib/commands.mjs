@@ -168,7 +168,7 @@ export const COMMAND_FLAGS = {
   "invoice update": [...GLOBAL_FLAGS, "id", "notes", "due-date", "issue-date"],
   "invoice finalize": [...GLOBAL_FLAGS, "id", "format", "invoice-format", "business-case", "recipient-consent", "pending-tax", ...PENDING_TAX_FLAGS],
   "invoice rm": [...GLOBAL_FLAGS, "id"],
-  "invoice send": [...GLOBAL_FLAGS, "id", "to", "pending-tax", "idempotency-key", "confirm-send"],
+  "invoice send": [...GLOBAL_FLAGS, "id", "to", "cc", "bcc", "pending-tax", "idempotency-key", "confirm-send"],
   "invoice payment": GLOBAL_FLAGS,
   "invoice payment add": [...GLOBAL_FLAGS, "id", "amount", "booking-id", "bank-account-id", "paid-at"],
   "invoice pdf": [...GLOBAL_FLAGS, "id", "out"],
@@ -1050,7 +1050,7 @@ Usage:
   vibe-accounting invoice update --id <id> [--notes <v>] [--due-date <iso>]
   vibe-accounting invoice finalize --id <id>   (draft → final, friert Nummer/Snapshots ein)
   vibe-accounting invoice rm --id <id>
-  vibe-accounting invoice send --id <id> [--to <email>]
+  vibe-accounting invoice send --id <id> [--to <email>] [--cc <email>]... [--bcc <email>]...
   vibe-accounting invoice payment add --id <invoiceId> --amount <eur>
       [--booking-id <id>] [--bank-account-id <id>] [--paid-at YYYY-MM-DD]
   vibe-accounting invoice correction add <id> --issue-date YYYY-MM-DD

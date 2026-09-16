@@ -92,6 +92,14 @@ export const invoiceTaxSupplementAttempts = pgTable(
     supplementId: uuid('supplement_id').notNull(),
     idempotencyKey: uuid('idempotency_key').notNull(),
     recipient: text('recipient').notNull(),
+    cc: text('cc')
+      .array()
+      .notNull()
+      .default(sql`ARRAY[]::text[]`),
+    bcc: text('bcc')
+      .array()
+      .notNull()
+      .default(sql`ARRAY[]::text[]`),
     startedAt: timestamp('started_at', { withTimezone: true })
       .notNull()
       .default(sql`clock_timestamp()`),

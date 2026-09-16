@@ -1,5 +1,7 @@
 import {
+  ArrayMaxSize,
   Equals,
+  IsArray,
   IsIn,
   IsOptional,
   IsString,
@@ -7,6 +9,7 @@ import {
   MaxLength,
   MinLength,
 } from 'class-validator';
+import { INVOICE_COPY_LIMIT } from '../emails/email-policy';
 export class CreateTaxSupplementDto {
   @IsIn(['tax_number', 'vat_id']) kind!: 'tax_number' | 'vat_id';
   @IsString() @MaxLength(32) value!: string;
@@ -17,4 +20,16 @@ export class CreateTaxSupplementDto {
 export class SendTaxSupplementDto {
   @IsUUID() idempotency_key!: string;
   @IsOptional() @IsString() @MaxLength(254) to?: string;
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(INVOICE_COPY_LIMIT)
+  @IsString({ each: true })
+  @MaxLength(254, { each: true })
+  cc?: string[];
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(INVOICE_COPY_LIMIT)
+  @IsString({ each: true })
+  @MaxLength(254, { each: true })
+  bcc?: string[];
 }

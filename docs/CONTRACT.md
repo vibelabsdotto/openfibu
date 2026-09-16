@@ -301,7 +301,7 @@ List-Query: `?page&limit(≤100)&sort&order&search&filters` (`filters` = JSON `[
 | POST | `/v1/invoices/:id/payments` | `{amount_eur!, booking_id?, bank_account_id?, paid_at?, idempotency_key?}` Teilzahlung; Vollzahlung → `paid` + erzeugt Zahlung+Umbuchung-Entries. Mit Schlüssel erfolgen Lookup, Inhaltsvergleich und Zahlung unter derselben Mandanten-Journalsperre; parallele Wiederholungen liefern dieselbe gespeicherte Zahlungs-ID, anderer Inhalt `409 idempotency_conflict`. |
 | GET | `/v1/invoices/:id/pdf` | A4-PDF (Logo aus Seller-Snapshot, Umlaute, 3-spaltiger Footer) |
 | GET | `/v1/invoices/:id/xrechnung` | EN-16931-XML |
-| POST | `/v1/invoices/:id/send` | `{to?}` Versand über die Unosend-HTTPS-API mit archiviertem PDF und gegebenenfalls XML-Anhang |
+| POST | `/v1/invoices/:id/send` | `{to?, cc?:string[], bcc?:string[], idempotency_key?:UUID}` Versand über Unosend mit archiviertem PDF und gegebenenfalls XML. `cc` ist sichtbar, `bcc` verdeckt; zusammen höchstens 10 Kopien. Freie Empfänger brauchen Owner-Rolle und `EMAIL_ALLOW_FREE_RECIPIENTS`. Ungültige oder doppelte Adressen werden vor Reservierung und Versand abgewiesen. Ein reservierter Versuch zählt einmal gegen die Tagesquote, unabhängig von der Kopienzahl und auch bei Providerfehlern. Derselbe Schlüssel mit demselben effektiven Empfängerpayload liefert den gespeicherten Ausgang ohne zweiten Versand; anderer Inhalt oder andere Rechnung meldet `409 idempotency_conflict`. Unaufgelöste Versuche sperren auch neue Schlüssel. Ohne Kopien und Schlüssel bleibt der bisherige Erfolgs-Response `{ok:true}` erhalten. |
 | POST | `/v1/invoices/:id/convert` | Quote → Invoice (setzt `source_quote_id`) |
 | GET | `/v1/open-items` | Offene Posten mit Restbetrag; jeder Eintrag enthält `reminder_blocked_reason: 'pending_tax_completion_required' \| null`, unabhängig von Fälligkeitsdatum und Vorschauzeitraum |
 | GET/POST | `/v1/reminders` | `?due_within_days=7` Fälligkeitsvorschau / `{invoice_id!, level!, ...}` → 201 |
@@ -320,6 +320,8 @@ List-Query: `?page&limit(≤100)&sort&order&search&filters` (`filters` = JSON `[
 | POST/GET/DELETE | `/v1/tokens` | `{name!}→201 { id, token, prefix }` (einmalig) / Liste camelCase ohne Hash / `:id` → `{ ok: true }` |
 
 Das Bank-Lesemodell trennt tatsächliche Ledgerwirkung `ledger_allocated` von noch nicht materialisierter Entwurfssteuer `reserved_tax`. `allocated` und `remainder` berücksichtigen beide. Nach Festschreibung ersetzen tatsächliche technische Steuerzeilen die Reservierung, ohne doppelte Steuerwirkung. Der Gesamtstatus `journal_status` berücksichtigt zusätzlich den Originalnachweis der Bankquelle und ersetzt deshalb nicht das exakte Rücklesen der Zahlungs-/Journal-IDs. Der Kontierungs-Readback verwendet Journal-Details, weil der ältere Booking-Reader ein fehlendes Steuerdatum durch das Buchungsdatum ersetzt.
+
+CC/BCC gelten für Normalversand, Pending-Tax-Originale und Steuerergänzungen. Rechnung und Originalbytes bleiben unverändert; der normale Statuswechsel bei Versand bleibt derselbe wie ohne Kopien. Die getrennten Empfänger sind im Audit und beim Zurücklesen sichtbar: Normalversand unter `send_attempts`, Pending-Tax unter `delivery_attempt`, Ergänzungen unter `send_attempts`. Provider-Annahme ist kein Zustellnachweis. Pending-Tax und Ergänzungen verlangen weiterhin einen Schlüssel und sperren neue Versuche auch nach Provider-Annahme; beim Normalversand bleibt ein bewusst beauftragter Neuversand nach geklärtem Ausgang möglich.
 
 
 ## 5. Web (Next.js 16, App Router, Port lokal `3020`)

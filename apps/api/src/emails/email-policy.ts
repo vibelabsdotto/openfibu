@@ -23,6 +23,12 @@ export const EMAIL_DAILY_LIMIT_ENV = 'EMAIL_DAILY_LIMIT';
 /** Env-Name für die Freigabe freier Empfänger. */
 export const EMAIL_ALLOW_FREE_RECIPIENTS_ENV = 'EMAIL_ALLOW_FREE_RECIPIENTS';
 
+/**
+ * Obergrenze für Kopie-Adressen (cc+bcc zusammen) pro Rechnungsversand.
+ * Einzige Quelle für DTO-Grenze, Versandprüfung und Dokumentation.
+ */
+export const INVOICE_COPY_LIMIT = 10;
+
 /** Liest die Tagesquote aus der Env (Default 20, ungültige Werte → Default). */
 export function emailDailyLimitFromEnv(env: NodeJS.ProcessEnv): number {
   const raw = env[EMAIL_DAILY_LIMIT_ENV];
@@ -76,4 +82,58 @@ export function resolveRecipient(options: {
     throw new ForbiddenException({ error: 'recipient_not_allowed' });
   }
   return requested;
+}
+
+/**
+ * Kopie-Adressen (cc/bcc) für den Rechnungsversand.
+ *
+ * Kontrakt:
+ * - Ohne Angabe → leere Arrays; der Versand verhält sich exakt wie bisher.
+ * - Jede Adresse wird gegen EMAIL_RE geprüft → 400 `invalid_recipient`.
+ * - cc+bcc zusammen maximal `limit` Adressen → 400 `copy_limit_exceeded`.
+ * - Keine Adresse darf dem Hauptempfänger oder einer anderen Kopie
+ *   entsprechen (Case-insensitiv) → 400 `duplicate_recipient`.
+ * - Eine Kopie, die nicht dem Rechnungskontakt entspricht, ist ein freier
+ *   Empfänger: ohne `allowFree` → 403 `recipient_not_allowed`, gleiche
+ *   Policy wie `to`. Entspricht sie dem Rechnungskontakt, ist sie erlaubt.
+ */
+export function resolveCopies(options: {
+  cc?: unknown;
+  bcc?: unknown;
+  buyerEmail: unknown;
+  to: string;
+  allowFree: boolean;
+  limit: number;
+}): { cc: string[]; bcc: string[] } {
+  const buyer =
+    typeof options.buyerEmail === 'string'
+      ? options.buyerEmail.trim().toLowerCase()
+      : '';
+  const seen = new Set<string>([options.to.trim().toLowerCase()]);
+  const out = { cc: [] as string[], bcc: [] as string[] };
+  const take = (raw: unknown, bucket: 'cc' | 'bcc') => {
+    if (typeof raw !== 'string' || !EMAIL_RE.test(raw.trim()))
+      throw new BadRequestException({ error: 'invalid_recipient' });
+    const value = raw.trim();
+    const lower = value.toLowerCase();
+    if (seen.has(lower))
+      throw new BadRequestException({ error: 'duplicate_recipient' });
+    if (lower !== buyer && !options.allowFree)
+      throw new ForbiddenException({ error: 'recipient_not_allowed' });
+    seen.add(lower);
+    out[bucket].push(value);
+  };
+  const list = (value: unknown): unknown[] => {
+    if (value === undefined || value === null) return [];
+    if (!Array.isArray(value))
+      throw new BadRequestException({ error: 'invalid_recipient' });
+    return value;
+  };
+  const ccList = list(options.cc);
+  const bccList = list(options.bcc);
+  if (ccList.length + bccList.length > options.limit)
+    throw new BadRequestException({ error: 'copy_limit_exceeded' });
+  for (const entry of ccList) take(entry, 'cc');
+  for (const entry of bccList) take(entry, 'bcc');
+  return out;
 }

@@ -14,6 +14,7 @@ import {
   ValidateNested,
   ValidateIf,
 } from 'class-validator';
+import { INVOICE_COPY_LIMIT } from '../emails/email-policy';
 
 /** Raw required-field values are checked by the staged domain validator. */
 export class InvoiceItemDto {
@@ -273,4 +274,18 @@ export class SendInvoiceDto {
   @IsString()
   @MaxLength(254)
   to?: string;
+  /** Kopien (sichtbar im E-Mail-Kopf). Maximal INVOICE_COPY_LIMIT pro Versand. */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(INVOICE_COPY_LIMIT)
+  @IsString({ each: true })
+  @MaxLength(254, { each: true })
+  cc?: string[];
+  /** Verdeckte Kopien (nicht im E-Mail-Kopf sichtbar). */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(INVOICE_COPY_LIMIT)
+  @IsString({ each: true })
+  @MaxLength(254, { each: true })
+  bcc?: string[];
 }

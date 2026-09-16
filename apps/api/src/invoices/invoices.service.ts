@@ -27,8 +27,10 @@ import { invoicePostingTaxFields } from './posting-tax-fields';
 import { currentTenant, tenantId } from '../common/tenant';
 import {
   resolveRecipient,
+  resolveCopies,
   allowFreeRecipientsFromEnv,
   emailDailyLimitFromEnv,
+  INVOICE_COPY_LIMIT,
   EMAIL_RE,
 } from '../emails/email-policy';
 import type { bookings } from '../db/ledger';
@@ -97,6 +99,11 @@ import {
   serviceItems,
 } from './monthly-lifecycle';
 import type { ServiceEventDto } from './dto';
+import {
+  invoiceSendAttempts,
+  invoiceSendReplay,
+  type InvoiceSendAttempt,
+} from './invoice-send-state';
 import {
   acceptPendingTax,
   monthlyTaxDeadlines,
@@ -263,6 +270,7 @@ export interface InvoiceShape {
   items: InvoiceItemShape[];
   payments: Record<string, unknown>[];
   reminders: Record<string, unknown>[];
+  send_attempts?: InvoiceSendAttempt[];
   correction_of?: { id: string; number: string };
 }
 
@@ -704,6 +712,7 @@ export class InvoicesService {
       });
     }
     if (shape.pending_tax) Object.assign(shape, await pendingTaxRead(exec, id));
+    else shape.send_attempts = await invoiceSendAttempts(exec, id);
     return shape;
   }
 
@@ -1679,8 +1688,11 @@ export class InvoicesService {
     );
   }
 
-  async getPdf(id: string): Promise<{ filename: string; buffer: Buffer }> {
-    const invoice = await this.get(id);
+  async getPdf(
+    id: string,
+    exec: DbExecutor = this.db,
+  ): Promise<{ filename: string; buffer: Buffer }> {
+    const invoice = await this.get(id, exec);
     const filename = `${invoice.document_type === 'quote' ? 'Angebot' : 'Rechnung'}-${invoice.number}.pdf`;
     if (invoice.status === 'draft')
       return {
@@ -1697,8 +1709,8 @@ export class InvoicesService {
     return { filename, buffer };
   }
 
-  async getXrechnung(id: string): Promise<string> {
-    const invoice = await this.get(id);
+  async getXrechnung(id: string, exec: DbExecutor = this.db): Promise<string> {
+    const invoice = await this.get(id, exec);
     if (invoice.document_type === 'quote')
       throw new BadRequestException({ error: 'xrechnung_invoice_only' });
     if (invoice.invoice_format === 'pdf')
@@ -1736,6 +1748,16 @@ export class InvoicesService {
         currentTenant().role === 'owner' &&
         allowFreeRecipientsFromEnv(process.env),
     });
+    const copies = resolveCopies({
+      cc: dto.cc,
+      bcc: dto.bcc,
+      buyerEmail: header.buyer_snapshot.email,
+      to,
+      allowFree:
+        currentTenant().role === 'owner' &&
+        allowFreeRecipientsFromEnv(process.env),
+      limit: INVOICE_COPY_LIMIT,
+    });
     if (header.document_type !== 'quote') {
       const monthly = await isMonthlyInvoice(tx, id);
       recheckInvoice(
@@ -1765,6 +1787,7 @@ export class InvoicesService {
     return {
       invoice: { ...this.mapHeader(header), items: items.map(mapItem) },
       to,
+      copies,
       linkedAttachments: await verifiedInvoiceAttachments(tx, id),
     };
   }
@@ -1775,35 +1798,46 @@ export class InvoicesService {
     actor: string,
     auth?: AuthContext,
   ): Promise<{ ok: true; delivery_status?: PendingDeliveryStatus }> {
+    if (dto.idempotency_key !== undefined)
+      assertIdempotencyKey(dto.idempotency_key);
     const initial = await this.loadHeader(id);
     if (initial.pending_tax) {
       if (auth) assertTaxSupplementWrite(auth);
       return sendPendingTax(this.databaseService, id, dto);
     }
-    const { invoice, to, linkedAttachments } =
-      await this.databaseService.transaction((tx) =>
-        this.recheckSendTx(tx, id, dto),
-      );
-    const config = emailConfig();
-    const { filename, buffer } = await this.getPdf(id);
-    const attachments: Array<{
-      filename: string;
-      content: Buffer | string;
-      contentType: string;
-    }> = [{ filename, content: buffer, contentType: 'application/pdf' }];
-    if (invoice.document_type === 'invoice' && invoice.invoice_format !== 'pdf')
-      attachments.push({
-        filename: `Rechnung-${invoice.number}.xml`,
-        content: await this.getXrechnung(id),
-        contentType: 'application/xml',
-      });
-    const attempt = randomUUID();
-    // Durable, cross-process quota. Attempts count even when the provider rejects.
-    await this.databaseService.transaction(async (tx) => {
+    // Commit the reservation before provider IO. The audit also binds retries.
+    const reservation = await this.databaseService.transaction(async (tx) => {
+      await tx.execute(sql`select journal_lock_tenant(${tenantId()}::uuid)`);
       await tx.execute(
         sql`select pg_advisory_xact_lock(hashtextextended(${`invoice-email:${tenantId()}`}, 0))`,
       );
-      await this.recheckSendTx(tx, id, dto);
+      const header = await this.lockHeader(tx, id);
+      const known = await invoiceSendReplay(
+        tx,
+        id,
+        dto,
+        header.buyer_snapshot.email,
+      );
+      if (known) return { kind: 'known' as const, known };
+      const { invoice, to, copies, linkedAttachments } =
+        await this.recheckSendTx(tx, id, dto);
+      const config = emailConfig();
+      const { filename, buffer } = await this.getPdf(id, tx);
+      const attachments: Array<{
+        filename: string;
+        content: Buffer | string;
+        contentType: string;
+      }> = [{ filename, content: buffer, contentType: 'application/pdf' }];
+      if (
+        invoice.document_type === 'invoice' &&
+        invoice.invoice_format !== 'pdf'
+      )
+        attachments.push({
+          filename: `Rechnung-${invoice.number}.xml`,
+          content: await this.getXrechnung(id, tx),
+          contentType: 'application/xml',
+        });
+      const attempt = randomUUID();
       const used = await tx.execute(
         sql`select count(*) as count from audit_events where tenant_id = ${tenantId()} and action = 'invoice.send_attempt' and occurred_at >= (date_trunc('day', now() at time zone 'UTC') at time zone 'UTC')`,
       );
@@ -1820,7 +1854,12 @@ export class InvoicesService {
         after: {
           provider: 'unosend',
           attempt,
+          ...(dto.idempotency_key
+            ? { idempotency_key: dto.idempotency_key.toLowerCase() }
+            : {}),
           to,
+          ...(copies.cc.length ? { cc: copies.cc } : {}),
+          ...(copies.bcc.length ? { bcc: copies.bcc } : {}),
           pdf_sha256: invoice.pdf_sha256,
           xml_sha256: invoice.xml_sha256,
           attachments: linkedAttachments.map(
@@ -1828,15 +1867,30 @@ export class InvoicesService {
           ),
         },
       });
+      return {
+        kind: 'reserved' as const,
+        invoice,
+        to,
+        copies,
+        config,
+        attachments,
+        attempt,
+      };
     });
+    if (reservation.kind === 'known')
+      return { ok: true, delivery_status: reservation.known.status };
+    const { invoice, to, copies, config, attachments, attempt } = reservation;
     let result: EmailResult | undefined;
     let accepted = false;
     try {
       await this.databaseService.transaction(async (tx) => {
+        await tx.execute(sql`select journal_lock_tenant(${tenantId()}::uuid)`);
         const { invoice: header, linkedAttachments: verifiedAttachments } =
           await this.recheckSendTx(tx, id, dto);
         result = await sendEmail(config, {
           to,
+          cc: copies.cc,
+          bcc: copies.bcc,
           subject: `${invoice.document_type === 'quote' ? 'Angebot' : 'Rechnung'} ${invoice.number}`,
           text: `${invoice.document_type === 'quote' ? 'Angebot' : 'Rechnung'} ${invoice.number}, brutto ${invoice.gross_total_eur} EUR.`,
           attachments: [...attachments, ...verifiedAttachments],
@@ -1868,6 +1922,8 @@ export class InvoicesService {
             provider_status: 'queued',
             attempt,
             to,
+            ...(copies.cc.length ? { cc: copies.cc } : {}),
+            ...(copies.bcc.length ? { bcc: copies.bcc } : {}),
             pdf_sha256: invoice.pdf_sha256,
             xml_sha256: invoice.xml_sha256,
             attachments: verifiedAttachments.map(
@@ -1895,7 +1951,9 @@ export class InvoicesService {
         throw new HttpException({ error: 'email_delivery_state_unknown' }, 503);
       throw error;
     }
-    return { ok: true };
+    return dto.idempotency_key
+      ? { ok: true, delivery_status: 'provider_accepted' }
+      : { ok: true };
   }
 
   // -- Nummernkreis ------------------------------------------------------------

@@ -327,12 +327,15 @@ Kombination --monthly-services UND --pending-tax:
 Kontrollierter Originalversand als eigener ausdrücklicher Auftrag:
   invoice send <invoice-id> --pending-tax --confirm-send
       --idempotency-key <versandschluessel-uuid> [--to <email>]
+      [--cc <email>]... [--bcc <email>]...
   --confirm-send bestätigt den Versand des formal unvollständigen Originals an den Empfänger.
   --pending-tax beim send erzwingt lokal Schlüssel und Bestätigung, wird nicht im Body gesendet.
   Auch ein allein angegebener --idempotency-key verlangt --confirm-send. Ohne diese neuen
   Flags bleibt der bisherige Normalversand erhalten; die API verlangt bei Pending-Originalen
-  immer eine UUID. Versandpayload nur idempotency_key und optional to, ausschließlich Original-PDF.
-  Kein XML, keine automatische Ergänzung, Empfängerpolicy und Tageslimit bleiben verbindlich.
+  immer eine UUID. Versandpayload idempotency_key, optional to sowie cc/bcc als Listen.
+  --cc wiederholbar für sichtbare Kopien, --bcc wiederholbar für verdeckte Kopien;
+  zusammen höchstens 10 Adressen. Kopien folgen derselben Empfängerpolicy wie --to.
+  Ausschließlich Original-PDF, kein XML, keine automatische Ergänzung.
   Nach send invoice show <invoice-id> --json lesen. Derselbe Schlüssel sendet niemals erneut.
   sending, unknown und provider_accepted blockieren neue Schlüssel. Nur nach bestätigtem
   failed einen bewussten neuen Versuch mit neuer UUID wählen. Timeout/Abbruch ist unklar.
@@ -379,6 +382,7 @@ Separate Steuernummer-Ergänzung:
   invoice tax-supplement pdf <invoice-id> --supplement-id <uuid> --out <datei>
   invoice tax-supplement send <invoice-id> --supplement-id <uuid>
       --idempotency-key <uuid> [--to <email>]
+      [--cc <email>]... [--bcc <email>]...
   Original unverändert mit invoice pdf <invoice-id> --out <datei> herunterladen.
   Ergänzungs-PDF wird vor privater Speicherung gegen X-Content-SHA256 geprüft.
   Nur nachgewiesene, freigegebene PDF-Originale. XRechnung, hybride/strukturierte und

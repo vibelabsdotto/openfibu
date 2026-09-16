@@ -35,7 +35,7 @@ export function parseArgs(argv) {
 }
 
 export function validateFlags(command, flags, allowed) {
-  const repeatable = command.startsWith('contact ') ? ['type', 'role'] : ['item'];
+  const repeatable = command.startsWith('contact ') ? ['type', 'role'] : ['item', 'cc', 'bcc'];
   for (const [name, value] of Object.entries(flags)) {
     if (name === '_positional') continue;
     if (!allowed.includes(name)) throw new UsageError(`Unbekannte Option --${name} für "${command}". Erlaubt: ${allowed.map((v) => `--${v}`).join(' ')}`);

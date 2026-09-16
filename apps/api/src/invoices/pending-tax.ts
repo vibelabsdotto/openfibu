@@ -11,11 +11,14 @@ import type { DatabaseService } from '../database/database.service';
 import { writeAudit, type DbExecutor } from '../common/audit';
 import { currentTenant, tenantId } from '../common/tenant';
 import { emailConfig, sendEmail } from '../common/unosend';
+import { textArray } from '../common/sql-arrays';
 import { verifiedInvoiceAttachments } from './invoice-attachments';
 import {
   resolveRecipient,
+  resolveCopies,
   allowFreeRecipientsFromEnv,
   emailDailyLimitFromEnv,
+  INVOICE_COPY_LIMIT,
 } from '../emails/email-policy';
 import {
   assertInvoiceOriginal,
@@ -283,24 +286,30 @@ interface Attempt {
   id: string;
   invoice_id: string;
   recipient: string;
+  cc: string[] | null;
+  bcc: string[] | null;
   idempotency_key: string;
   status: PendingDeliveryStatus;
 }
 interface DeliveryAttempt {
   idempotency_key: string;
   to: string;
+  cc: string[];
+  bcc: string[];
   status: PendingDeliveryStatus;
 }
 function deliveryAttempt(attempt: Attempt): DeliveryAttempt {
   return {
     idempotency_key: attempt.idempotency_key,
     to: attempt.recipient,
+    cc: attempt.cc ?? [],
+    bcc: attempt.bcc ?? [],
     status: attempt.status,
   };
 }
 async function attempts(tx: DbExecutor, id: string): Promise<Attempt[]> {
   const result =
-    await tx.execute(sql`select a.id,a.invoice_id,a.recipient,a.idempotency_key,
+    await tx.execute(sql`select a.id,a.invoice_id,a.recipient,a.cc,a.bcc,a.idempotency_key,
     coalesce(o.status,case when a.started_at < clock_timestamp()-interval '60 seconds' then 'unknown' else 'sending' end) status
     from invoice_pending_tax_attempts a left join invoice_pending_tax_outcomes o on o.tenant_id=a.tenant_id and o.attempt_id=a.id
     where a.tenant_id=${tenantId()} and a.invoice_id=${id} order by a.started_at,a.id`);
@@ -384,6 +393,20 @@ export async function sendPendingTax(
           : '');
       if (requestedTo !== attempt.recipient)
         throw new ConflictException({ error: 'idempotency_conflict' });
+      // Replays compare the full effective copy payload, never just `to`.
+      const replay = resolveCopies({
+        cc: dto.cc,
+        bcc: dto.bcc,
+        buyerEmail: original.buyer_snapshot.email,
+        to: attempt.recipient,
+        allowFree: true,
+        limit: INVOICE_COPY_LIMIT,
+      });
+      if (
+        JSON.stringify(replay.cc) !== JSON.stringify(attempt.cc ?? []) ||
+        JSON.stringify(replay.bcc) !== JSON.stringify(attempt.bcc ?? [])
+      )
+        throw new ConflictException({ error: 'idempotency_conflict' });
       return { known: deliveryAttempt(attempt) };
     }
     if (prior.some((a) => a.status !== 'failed'))
@@ -397,6 +420,14 @@ export async function sendPendingTax(
       requestedTo: dto.to,
       buyerEmail: original.buyer_snapshot.email,
       allowFree: allowFreeRecipientsFromEnv(process.env),
+    });
+    const copies = resolveCopies({
+      cc: dto.cc,
+      bcc: dto.bcc,
+      buyerEmail: original.buyer_snapshot.email,
+      to,
+      allowFree: allowFreeRecipientsFromEnv(process.env),
+      limit: INVOICE_COPY_LIMIT,
     });
     const items = await tx.execute(
       sql`select * from invoice_items where tenant_id=${tenantId()} and invoice_id=${invoiceId} order by position,id`,
@@ -436,7 +467,7 @@ export async function sendPendingTax(
       throw new HttpException({ error: 'email_daily_limit' }, 429);
     const attempt = randomUUID();
     await tx.execute(
-      sql`insert into invoice_pending_tax_attempts(id,tenant_id,invoice_id,idempotency_key,recipient,created_by) values(${attempt},${tenantId()},${invoiceId},${dto.idempotency_key},${to},${actor})`,
+      sql`insert into invoice_pending_tax_attempts(id,tenant_id,invoice_id,idempotency_key,recipient,cc,bcc,created_by) values(${attempt},${tenantId()},${invoiceId},${dto.idempotency_key},${to},${textArray(copies.cc)},${textArray(copies.bcc)},${actor})`,
     );
     await writeAudit(tx, {
       actor,
@@ -446,6 +477,8 @@ export async function sendPendingTax(
       after: {
         attempt,
         to,
+        ...(copies.cc.length ? { cc: copies.cc } : {}),
+        ...(copies.bcc.length ? { bcc: copies.bcc } : {}),
         provider: 'unosend',
         pdf_sha256: original.pdf_sha256,
         attachments: attachments.map((attachment) => attachment.metadata),
@@ -454,6 +487,7 @@ export async function sendPendingTax(
     return {
       config,
       to,
+      copies,
       original,
       bytes: verifiedInvoicePdf(original),
       attachments,
@@ -470,6 +504,8 @@ export async function sendPendingTax(
   // fresh keys, even if the process dies after provider acceptance.
   const result = await sendEmail(reservation.config, {
     to: reservation.to,
+    cc: reservation.copies.cc,
+    bcc: reservation.copies.bcc,
     subject: `Rechnung ${reservation.original.number}`,
     text: 'Anbei die formal unvollständige Rechnung. Die fehlende Steuernummer wird nach Erteilung separat ergänzt. Keine Zusage zum Vorsteuerabzug.',
     attachments: [
@@ -515,6 +551,8 @@ export async function sendPendingTax(
     delivery_attempt: {
       idempotency_key: dto.idempotency_key!,
       to: reservation.to,
+      cc: reservation.copies.cc,
+      bcc: reservation.copies.bcc,
       status,
     },
   };

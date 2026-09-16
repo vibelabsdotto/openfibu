@@ -132,12 +132,15 @@ ${MONTHLY_PENDING_TAX_HELP}
 Kontrollierter Originalversand als eigener ausdrücklicher Auftrag:
   invoice send <invoice-id> --pending-tax --confirm-send
       --idempotency-key <versandschluessel-uuid> [--to <email>]
+      [--cc <email>]... [--bcc <email>]...
   --confirm-send bestätigt den Versand des formal unvollständigen Originals an den Empfänger.
   --pending-tax beim send erzwingt lokal Schlüssel und Bestätigung, wird nicht im Body gesendet.
   Auch ein allein angegebener --idempotency-key verlangt --confirm-send. Ohne diese neuen
   Flags bleibt der bisherige Normalversand erhalten; die API verlangt bei Pending-Originalen
-  immer eine UUID. Versandpayload nur idempotency_key und optional to, ausschließlich Original-PDF.
-  Kein XML, keine automatische Ergänzung, Empfängerpolicy und Tageslimit bleiben verbindlich.
+  immer eine UUID. Versandpayload idempotency_key, optional to sowie cc/bcc als Listen.
+  --cc wiederholbar für sichtbare Kopien, --bcc wiederholbar für verdeckte Kopien;
+  zusammen höchstens 10 Adressen. Kopien folgen derselben Empfängerpolicy wie --to.
+  Ausschließlich Original-PDF, kein XML, keine automatische Ergänzung.
   Nach send invoice show <invoice-id> --json lesen. Derselbe Schlüssel sendet niemals erneut.
   sending, unknown und provider_accepted blockieren neue Schlüssel. Nur nach bestätigtem
   failed einen bewussten neuen Versuch mit neuer UUID wählen. Timeout/Abbruch ist unklar.
@@ -197,6 +200,7 @@ export const TAX_SUPPLEMENT_HELP = `Separate Steuernummer-Ergänzung:
   invoice tax-supplement pdf <invoice-id> --supplement-id <uuid> --out <datei>
   invoice tax-supplement send <invoice-id> --supplement-id <uuid>
       --idempotency-key <uuid> [--to <email>]
+      [--cc <email>]... [--bcc <email>]...
   Original unverändert mit invoice pdf <invoice-id> --out <datei> herunterladen.
   Ergänzungs-PDF wird vor privater Speicherung gegen X-Content-SHA256 geprüft.
   Nur nachgewiesene, freigegebene PDF-Originale. XRechnung, hybride/strukturierte und
@@ -244,7 +248,7 @@ export const FINANCIAL_ROUTES = {
   'invoice tax-supplement show': { path: '/v1/invoices/:id/tax-supplements/:supplementId', params: { supplementId: 'supplement-id' }, contract: 'tax-supplement-read', permissions: { tokenScopes: ['read'] } },
   'invoice tax-supplement add': { method: 'POST', path: '/v1/invoices/:id/tax-supplements', fields: ['kind', 'value', 'reason', 'number-assignment-confirmed', 'idempotency-key'], required: ['kind', 'value', 'reason', 'number-assignment-confirmed', 'idempotency-key'], booleans: ['number-assignment-confirmed'], contract: 'tax-supplement-create', permissions: { role: 'owner', tokenScopes: ['write', 'admin'] } },
   'invoice tax-supplement pdf': { path: '/v1/invoices/:id/tax-supplements/:supplementId/pdf', params: { supplementId: 'supplement-id' }, download: true, verifySha256: true, contract: 'tax-supplement-read', permissions: { tokenScopes: ['read'] } },
-  'invoice tax-supplement send': { method: 'POST', path: '/v1/invoices/:id/tax-supplements/:supplementId/send', params: { supplementId: 'supplement-id' }, fields: ['idempotency-key', 'to'], required: ['idempotency-key'], contract: 'tax-supplement-send', permissions: { role: 'owner', tokenScopes: ['write', 'admin'] } },
+  'invoice tax-supplement send': { method: 'POST', path: '/v1/invoices/:id/tax-supplements/:supplementId/send', params: { supplementId: 'supplement-id' }, fields: ['idempotency-key', 'to', 'cc', 'bcc'], required: ['idempotency-key'], contract: 'tax-supplement-send', permissions: { role: 'owner', tokenScopes: ['write', 'admin'] } },
   'booking evidence list': { path: '/v1/bookings/:id/evidence', contract: 'booking-evidence-read' },
   'booking controls': { path: '/v1/bookings/controls', query: ['from', 'to'], contract: 'booking-controls' },
   'booking capture-policy': { path: '/v1/bookings/capture-policy' },
@@ -377,7 +381,28 @@ export function invoiceSendBody(args) {
     if (args.to !== undefined && (typeof args.to !== 'string' || args.to.trim() !== args.to || args.to.length > 254 || !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(args.to))) throw new UsageError('--to erwartet genau eine unveränderte E-Mail-Adresse ohne Leerraum');
   }
   if (args.to !== undefined) body.to = args.to;
+  for (const name of ['cc', 'bcc']) {
+    if (args[name] === undefined) continue;
+    body[name] = copyList(args[name], name);
+  }
+  assertCopyLimit(body);
   return body;
+}
+
+function assertCopyLimit(body) {
+  if ((body.cc?.length ?? 0) + (body.bcc?.length ?? 0) > 10)
+    throw new UsageError('--cc und --bcc erlauben zusammen höchstens 10 Adressen');
+}
+
+/** Wiederholbare Kopie-Flags: dieselbe Adresssyntax wie die API-Empfängerpolicy. */
+function copyList(raw, name) {
+  const values = Array.isArray(raw) ? raw : [raw];
+  if (values.length > 10) throw new UsageError(`--${name} erlaubt höchstens 10 Adressen`);
+  const email = /^(?=.{1,254}$)[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+$/;
+  for (const value of values) {
+    if (typeof value !== 'string' || value.trim() !== value || !email.test(value)) throw new UsageError(`--${name} erwartet je Flag eine unveränderte E-Mail-Adresse ohne Leerraum`);
+  }
+  return values;
 }
 
 export const PENDING_TAX_PERIOD_FLAGS = ['service-period-start', 'service-period-end', 'confirm-completed-single-period'];
@@ -445,6 +470,12 @@ export function validateFinancial(spec, args, body) {
       if (body.number_assignment_confirmed !== true) throw new UsageError('--number-assignment-confirmed true muss die tatsächliche Erteilung an denselben Rechnungsaussteller bestätigen');
     }
     if (spec.contract === 'tax-supplement-send' && args.to !== undefined && (typeof args.to !== 'string' || args.to.trim() !== args.to || args.to.length > 254 || !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(args.to))) throw new UsageError('--to erwartet genau eine unveränderte E-Mail-Adresse ohne Leerraum');
+    if (spec.contract === 'tax-supplement-send') {
+      for (const name of ['cc', 'bcc']) {
+        if (args[name] !== undefined) body[name] = copyList(args[name], name);
+      }
+      assertCopyLimit(body);
+    }
   }
   if (spec.contract === 'booking-controls') {
     for (const name of ['from', 'to']) if (args[name] !== undefined) dateFlag(args[name], name);

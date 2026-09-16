@@ -11,10 +11,13 @@ import { createHash, randomUUID } from 'node:crypto';
 import { isUUID } from 'class-validator';
 import PDFDocument from 'pdfkit';
 import { emailConfig, sendEmail } from '../common/unosend';
+import { textArray } from '../common/sql-arrays';
 import {
   resolveRecipient,
+  resolveCopies,
   allowFreeRecipientsFromEnv,
   emailDailyLimitFromEnv,
+  INVOICE_COPY_LIMIT,
 } from '../emails/email-policy';
 import { DatabaseService } from '../database/database.service';
 import { currentTenant, tenantId } from '../common/tenant';
@@ -64,6 +67,8 @@ interface AttemptRow {
   id: string;
   idempotency_key: string;
   recipient: string;
+  cc: string[] | null;
+  bcc: string[] | null;
   started_at: string;
   status: Exclude<DeliveryStatus, 'not_sent'>;
   finished_at: string | null;
@@ -184,7 +189,7 @@ export class TaxSupplementsService {
     tx: DbExecutor = this.database.db,
   ): Promise<AttemptRow[]> {
     const result =
-      await tx.execute(sql`select a.id,a.idempotency_key,a.recipient,a.started_at,o.finished_at,
+      await tx.execute(sql`select a.id,a.idempotency_key,a.recipient,a.cc,a.bcc,a.started_at,o.finished_at,
       coalesce(o.status,case when a.started_at < clock_timestamp()-interval '60 seconds' then 'unknown' else 'sending' end) status
       from invoice_tax_supplement_attempts a left join invoice_tax_supplement_outcomes o on o.tenant_id=a.tenant_id and o.attempt_id=a.id
       where a.tenant_id=${tenantId()} and a.invoice_id=${invoiceId} and a.supplement_id=${id} order by a.started_at,a.id`);
@@ -210,6 +215,8 @@ export class TaxSupplementsService {
       send_attempts: attempts.map((a) => ({
         idempotency_key: a.idempotency_key,
         to: a.recipient,
+        cc: a.cc ?? [],
+        bcc: a.bcc ?? [],
         started_at: a.started_at,
         status: a.status,
         finished_at: a.finished_at,
@@ -291,6 +298,20 @@ export class TaxSupplementsService {
             : '');
         if (!attempt || attempt.recipient !== requestedTo)
           throw new ConflictException({ error: 'idempotency_conflict' });
+        // Replays compare the full effective copy payload, never just `to`.
+        const replay = resolveCopies({
+          cc: dto.cc,
+          bcc: dto.bcc,
+          buyerEmail: original.buyer_snapshot.email,
+          to: attempt.recipient,
+          allowFree: true,
+          limit: INVOICE_COPY_LIMIT,
+        });
+        if (
+          JSON.stringify(replay.cc) !== JSON.stringify(attempt.cc ?? []) ||
+          JSON.stringify(replay.bcc) !== JSON.stringify(attempt.bcc ?? [])
+        )
+          throw new ConflictException({ error: 'idempotency_conflict' });
         return null; // A lost response never causes another provider submission.
       }
       if (attempts.some((a) => a.status !== 'failed'))
@@ -321,6 +342,14 @@ export class TaxSupplementsService {
         buyerEmail: original.buyer_snapshot.email,
         allowFree: allowFreeRecipientsFromEnv(process.env),
       });
+      const copies = resolveCopies({
+        cc: dto.cc,
+        bcc: dto.bcc,
+        buyerEmail: original.buyer_snapshot.email,
+        to,
+        allowFree: allowFreeRecipientsFromEnv(process.env),
+        limit: INVOICE_COPY_LIMIT,
+      });
       const used = await tx.execute(
         sql`select count(*) count from audit_events where tenant_id=${tenantId()} and action='invoice.send_attempt' and occurred_at >= (date_trunc('day',now() at time zone 'UTC') at time zone 'UTC')`,
       );
@@ -331,7 +360,7 @@ export class TaxSupplementsService {
         throw new HttpException({ error: 'email_daily_limit' }, 429);
       const attempt = randomUUID();
       await tx.execute(
-        sql`insert into invoice_tax_supplement_attempts(id,tenant_id,invoice_id,supplement_id,idempotency_key,recipient,created_by) values(${attempt},${tenantId()},${invoiceId},${id},${dto.idempotency_key},${to},${actor})`,
+        sql`insert into invoice_tax_supplement_attempts(id,tenant_id,invoice_id,supplement_id,idempotency_key,recipient,cc,bcc,created_by) values(${attempt},${tenantId()},${invoiceId},${id},${dto.idempotency_key},${to},${textArray(copies.cc)},${textArray(copies.bcc)},${actor})`,
       );
       await writeAudit(tx, {
         actor,
@@ -342,18 +371,30 @@ export class TaxSupplementsService {
           provider: 'unosend',
           attempt,
           to,
+          ...(copies.cc.length ? { cc: copies.cc } : {}),
+          ...(copies.bcc.length ? { bcc: copies.bcc } : {}),
           invoice_id: invoiceId,
           pdf_sha256: supplement.pdf_sha256,
           original_pdf_sha256: original.pdf_sha256,
         },
       });
-      return { config, attempt, to, original, originalBytes, supplementBytes };
+      return {
+        config,
+        attempt,
+        to,
+        copies,
+        original,
+        originalBytes,
+        supplementBytes,
+      };
     });
     if (!reservation) return this.get(invoiceId, id);
     // The reservation is committed before any provider operation. A crash here
     // leaves an unresolved attempt that blocks all retries, including new keys.
     const result = await sendEmail(reservation.config, {
       to: reservation.to,
+      cc: reservation.copies.cc,
+      bcc: reservation.copies.bcc,
       subject: `Ergänzung zur Rechnung ${reservation.original.number}`,
       text: 'Anbei die ursprüngliche Rechnung und der separate Ergänzungsbeleg. Alle übrigen Angaben bleiben unverändert. Kein neuer Zahlungsanspruch.',
       attachments: [
