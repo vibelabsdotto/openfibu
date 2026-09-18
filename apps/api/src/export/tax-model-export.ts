@@ -6,7 +6,6 @@ import {
 } from '../common/tax-cases';
 import { readTaxFields } from '../ustva/tax-source';
 
-export const BACKUP_SCHEMA = 'vibeaccounting-backup/2';
 export const Z3_SCHEMA = 'vibeaccounting-gobd-z3/2';
 export const TAX_BOOKING_COLUMNS = [
   'tax_category',
@@ -73,18 +72,3 @@ export function assertTaxModelColumns(columns: string[]): void {
   const missing = TAX_BOOKING_COLUMNS.filter((key) => !columns.includes(key));
   if (missing.length) incompatible({ missing_columns: missing });
 }
-
-/** The generated data.sql checks the target before its first INSERT. Schema
- * replay remains in the same transaction; no guards or audit checks are disabled.
- */
-export const TAX_RESTORE_PREFLIGHT = `DO $tax_model_restore$
-BEGIN
-  IF EXISTS (
-    SELECT name FROM unnest(ARRAY[${TAX_BOOKING_COLUMNS.map((name) => `'${name}'`).join(',')}]::text[]) AS required(name)
-    WHERE NOT EXISTS (SELECT 1 FROM information_schema.columns c
-      WHERE c.table_schema=current_schema() AND c.table_name='bookings' AND c.column_name=required.name)
-  ) OR to_regprocedure('booking_tax_components_valid(bookings)') IS NULL THEN
-    RAISE EXCEPTION 'incompatible_tax_model: restore requires ${TAX_MODEL_VERSION}/${TAX_RULE_VERSION}' USING ERRCODE='23514';
-  END IF;
-END;
-$tax_model_restore$;`;

@@ -52,8 +52,6 @@ import {
   assetDisposals,
   assets,
   taxKeys,
-  trips,
-  workTimes,
 } from '../db/assets_time';
 import { bankAccounts, bookings, documents, ledgerSchema } from '../db/ledger';
 import {
@@ -570,8 +568,6 @@ export const databaseSchema = {
   assets,
   assetDepreciations,
   assetDisposals,
-  workTimes,
-  trips,
   taxKeys,
   contacts,
   contactAddresses,

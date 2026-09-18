@@ -6,15 +6,7 @@ import {
   IsString,
 } from 'class-validator';
 
-export const SKR_FRAMEWORKS = [
-  '03',
-  '04',
-  '07',
-  '14',
-  '49',
-  '51',
-  '70',
-] as const;
+export const SKR_FRAMEWORKS = ['04'] as const;
 
 export class CreateSkrDto {
   @IsString()

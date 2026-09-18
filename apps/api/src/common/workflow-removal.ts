@@ -18,8 +18,6 @@ export type WorkflowEntityKind =
   | 'article'
   | 'number_range'
   | 'invoice_template'
-  | 'trip'
-  | 'worktime'
   | 'reminder'
   | 'closing'
   | 'filing'

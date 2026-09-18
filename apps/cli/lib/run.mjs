@@ -41,11 +41,7 @@ export const HANDLERS = {
   reminders: C.cmdReminders, 'reminder add': C.cmdReminderAdd,
   assets: C.cmdAssets, 'asset add': C.cmdAssetAdd,
   'asset update': C.cmdAssetUpdate, 'asset rm': C.cmdAssetRm, 'asset schedule': C.cmdAssetSchedule,
-  worktime: C.cmdWorktime, 'worktime add': C.cmdWorktimeAdd, 'worktime rm': C.cmdWorktimeRm, 'worktime pdf': C.cmdWorktimePdf,
-  trips: C.cmdTrips, 'trips last': (a, c) => C.cmdTrips(a, c, 'last'),
-  'trip add': C.cmdTripAdd, 'trip rm': C.cmdTripRm,
   dashboard: C.cmdDashboard, euer: C.cmdEuer, 'open-items': C.cmdOpenItems,
-  'import wiso': C.cmdImportWiso, 'export datev': C.cmdExportDatev, 'export db': C.cmdExportDb,
   'tokens create': C.cmdTokensCreate, 'tokens ls': C.cmdTokensLs, 'tokens revoke': C.cmdTokensRevoke,
   'number-ranges': C.cmdNumberRanges,
   'number-ranges list': (a, c) => C.cmdNumberRanges(a, c, 'list'),
@@ -57,7 +53,7 @@ export const HANDLERS = {
 export const ALIASES = aliasesFor(HANDLERS);
 export const CATALOG = buildCatalog(HANDLERS, ALIASES);
 const LOCAL_COMMANDS = Object.keys(LOCAL_FLAGS);
-const HELP = { booking: C.BOOKING_HELP, document: C.DOCUMENT_HELP, account: C.ACCOUNT_HELP, contact: C.CONTACT_HELP, category: C.CATEGORY_HELP, article: C.ARTICLE_HELP, invoice: C.INVOICE_HELP, quote: C.QUOTE_HELP, reminder: C.REMINDERS_HELP, asset: C.ASSET_HELP, worktime: C.WORKTIME_HELP, trips: C.TRIPS_HELP, trip: C.TRIP_HELP, import: C.IMPORT_HELP, export: C.EXPORT_HELP, tokens: C.TOKENS_HELP, 'number-ranges': C.NUMBER_RANGES_HELP, setup: C.SETUP_HELP };
+const HELP = { booking: C.BOOKING_HELP, document: C.DOCUMENT_HELP, account: C.ACCOUNT_HELP, contact: C.CONTACT_HELP, category: C.CATEGORY_HELP, article: C.ARTICLE_HELP, invoice: C.INVOICE_HELP, quote: C.QUOTE_HELP, reminder: C.REMINDERS_HELP, asset: C.ASSET_HELP, export: C.EXPORT_HELP, tokens: C.TOKENS_HELP, 'number-ranges': C.NUMBER_RANGES_HELP, setup: C.SETUP_HELP };
 HELP['booking journal'] = CATALOG.commands.find((command) => command.name === 'booking journal').summary;
 HELP['invoice tax-supplement'] = `${INVOICE_PDF_HELP}\n\n${TAX_SUPPLEMENT_HELP}`;
 HELP.closing = CLOSING_HELP;

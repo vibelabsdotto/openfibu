@@ -1,21 +1,11 @@
 /**
- * P0-09: Restore-fähiger Backup-Export.
+ * Gemeinsame Export-Infrastruktur für den GoBD-Z3-Export (`GET /v1/export/z3`):
+ * Allowlist der Fach-Tabellen (fail-closed), Migrationsdateien, Originalbelege.
  *
- * Der frühere `/v1/export/db`-Dump war nur eine alphabetische Liste von
- * INSERTs — nicht restorebar (FK-Fehler, exit 3) und er legte Auth-Daten
- * offen. Der Ersatz (`GET /v1/export/backup`) baut:
- *   1. schema.sql   — alle Drizzle-Migrationen in Reihenfolge (aus
- *                     apps/api/drizzle/, inkl. Migration-Tracker-Tabelle),
- *   2. data.sql     — INSERTs in FK-topologischer Reihenfolge
- *                     (Topo-Sort über information_schema.referential_constraints),
- *   3. documents/   — Originalbelege aus dem Upload-Storage (base64),
- *   4. manifest.json — Migration-Stand, Zeitstempel, sha256 + Zeilenzahl
- *                      je Teil.
  * Auth-Tabellen (user, session, account, verification, api_tokens) und die
- * Migration-Tracker werden strikt ausgeschlossen; /v1/export/db bleibt 410.
+ * Migration-Tracker werden strikt ausgeschlossen.
  */
 import { createHash } from 'node:crypto';
-import { assertTaxModelRows } from './tax-model-export';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { readDocumentOriginal } from '../documents/document-storage';
 import { join } from 'node:path';
@@ -76,8 +66,6 @@ export const BACKUP_TABLE_ORDER: readonly string[] = [
   'assets',
   'asset_depreciations',
   'asset_disposals',
-  'work_times',
-  'trips',
   'invoice_templates',
   'invoices',
   'invoice_items',
@@ -148,44 +136,6 @@ export function topoSortTables(
   if (rest.length)
     throw new Error(`Unsupported inter-table FK cycle: ${rest.join(', ')}`);
   return out;
-}
-
-/** SQL-Literal aus JS-Wert (P0-09): NULL / Zahl / gequoteter Text. */
-function sqlLiteral(v: unknown): string {
-  if (v === null || v === undefined) return 'NULL';
-  if (typeof v === 'number' || typeof v === 'bigint') return String(v);
-  if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE';
-  if (v instanceof Date) return `'${v.toISOString()}'`;
-  if (Buffer.isBuffer(v)) return `decode('${v.toString('hex')}', 'hex')`;
-  if (typeof v === 'object') return quoteSqlText(JSON.stringify(v));
-  return quoteSqlText(v);
-}
-
-/** Preserve JS string coercion before escaping SQL text literals. */
-function quoteSqlText(value: unknown): string {
-  return `'${String(value).replace(/'/g, "''")}'`;
-}
-
-/**
- * One statement per table makes immediate PostgreSQL self-FKs work even
- * for mutually-referencing rows. Identifiers and JSON are escaped separately.
- */
-export function buildInsertStatement(
-  table: string,
-  rows: Array<Record<string, unknown>>,
-): string {
-  if (rows.length === 0) return '';
-  if (table === 'bookings') assertTaxModelRows(rows);
-  const cols = Object.keys(rows[0]);
-  const expected = JSON.stringify([...cols].sort());
-  if (rows.some((row) => JSON.stringify(Object.keys(row).sort()) !== expected))
-    throw new Error(`incomplete_restore_row_columns:${table}`);
-  const identifier = (name: string) => `"${name.replace(/"/g, '""')}"`;
-  const colList = cols.map(identifier).join(', ');
-  const values = rows.map(
-    (row) => `(${cols.map((column) => sqlLiteral(row[column])).join(', ')})`,
-  );
-  return `INSERT INTO ${identifier(table)} (${colList}) VALUES ${values.join(',\n')};`;
 }
 
 export interface BackupFilePart {

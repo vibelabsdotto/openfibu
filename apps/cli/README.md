@@ -105,7 +105,7 @@ Alle Monatsmutationen einschließlich Finalisierung, Zahlung und Versand verlang
 
 `vibe-accounting invoice refund add --help` zeigt nur diesen Blattbefehl mit Typen, Pflichtfeldern, Bedingungen, Wirkung und Beispiel. `invoice --help` bleibt die Gruppenübersicht. `commands --json` liefert den versionierten, strukturierten Katalog aus derselben Metadatenquelle. `help invoice refund add` funktioniert ebenfalls.
 
-Die bisherigen Pluralbefehle bleiben erhalten. Neu sind etwa `contact list`, `booking list`, `invoice list`, `document list`, `account list`, `quote list`, `asset list`, `filing list` und `worktime list`. Alle vorhandenen `show`-Befehle haben `get`, alle `rm`-Befehle `delete` als Alias. Beide Formen akzeptieren dieselbe ID positional oder mit `--id`, nicht beides.
+Die bisherigen Pluralbefehle bleiben erhalten. Neu sind etwa `contact list`, `booking list`, `invoice list`, `document list`, `account list`, `quote list`, `asset list`, `filing list`. Alle vorhandenen `show`-Befehle haben `get`, alle `rm`-Befehle `delete` als Alias. Beide Formen akzeptieren dieselbe ID positional oder mit `--id`, nicht beides.
 
 ```sh
 vibe-accounting --version
@@ -201,7 +201,7 @@ Anlagekonten und rechtliche Eignung sind explizite Eingaben für `asset add`: `-
 - `document add <datei> --date YYYY-MM-DD` lädt Originalbytes hoch. Ohne Datum verwendet die CLI das lokale heutige Datum. `document download --id <id> --out <datei>` verwendet `/:id/file`, nicht die Metadatenroute.
 - `invoice update` und `quote update` unterstützen Positionen, Snapshots, Lieferdatum, Käuferreferenz und Status. EUR-Werte und Positionsmengen bleiben Dezimalstrings. Finalisierung, Zahlung, Versand und Original-PDF/XML sind eigene Befehle.
 - `report` deckt SuSa, Kontenblatt, Bilanz, GuV, gesetzliche Rücklage, Kontennachweis und Anlagenverzeichnis ab. `report account-statement --format csv` verlangt `--out`. EÜR, Dashboard, offene Posten und UStVA-Vorschau bleiben separate Berichte.
-- `export backup` und `export z3` speichern das vollständige JSON-Bundle samt Manifest und Teilen. Die CLI beweist damit keine Wiederherstellbarkeit. `export db` bleibt ausdrücklich deaktiviert, HTTP 410. DATEV benötigt beide Datumsgrenzen.
+- `export z3` speichert das vollständige GoBD-JSON-Bundle samt Manifest und Teilen.
 
 `commands --json` zeigt den CLI-Befehlskatalog. Listen reichen `--page`, `--limit`, `--sort`, `--order`, `--search`, `--filters` weiter. Ob die API diese Optionen ausführt, muss am jeweiligen Endpunkt geprüft werden. Die CLI erfindet keine Paging-Ergebnisse und lädt nicht implizit alle Seiten.
 
