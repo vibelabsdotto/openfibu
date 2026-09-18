@@ -83,6 +83,7 @@ export interface Operation {
   challenge?: { text: string; decoupled: boolean; retry_after_ms: number };
   accounts?: FintsAccount[];
   import_id?: string;
+  transaction_count?: number;
   error?: { code: string; message: string };
 }
 export interface ConnectionRow {

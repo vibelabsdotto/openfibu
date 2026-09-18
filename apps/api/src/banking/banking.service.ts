@@ -483,10 +483,9 @@ export class BankingService implements OnModuleDestroy {
     };
     if (typeof code === 'string' && Object.hasOwn(messages, code))
       failure = { code, message: messages[code] };
-    let importId: string | undefined;
     if (d.view.action === 'sync' && d.from && d.to) {
       try {
-        importId = await this.store.recordFailure(
+        await this.store.recordFailure(
           auth,
           d.view.connection_id,
           d.from,
@@ -505,7 +504,6 @@ export class BankingService implements OnModuleDestroy {
     }
     this.finish(d, 'failed');
     d.view.error = failure;
-    if (importId) d.view.import_id = importId;
   }
   private safeText(d: Dialog, value: string, max = 5000) {
     let text = value
@@ -614,8 +612,14 @@ export class BankingService implements OnModuleDestroy {
           { ...step, banking_information: d.bankingInformation },
           () => this.assertActive(d),
         );
-        d.view.import_id = importId;
-        this.finish(d, 'preview_ready');
+        if (importId) {
+          d.view.import_id = importId;
+          this.finish(d, 'preview_ready');
+        } else {
+          d.view = { ...base, state: 'running' };
+          this.finish(d, 'completed');
+          d.view.transaction_count = 0;
+        }
         break;
       }
       default:
@@ -726,10 +730,6 @@ export class BankingService implements OnModuleDestroy {
     uuid(id);
     return this.store.importDetail(auth, id);
   }
-  async commit(auth: AuthContext, id: string, input: unknown) {
-    await this.store.authorize(auth);
-    uuid(id);
-    commitInput(input);
   async removeImport(auth: AuthContext, id: string) {
     await this.store.authorize(auth);
     uuid(id);
@@ -740,6 +740,10 @@ export class BankingService implements OnModuleDestroy {
     uuid(id);
     return this.store.restoreBooking(auth, id);
   }
+  async commit(auth: AuthContext, id: string, input: unknown) {
+    await this.store.authorize(auth);
+    uuid(id);
+    commitInput(input);
     return this.store.commit(auth, id, input);
   }
   onModuleDestroy() {

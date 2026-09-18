@@ -16,7 +16,7 @@ export type BankingOperationDialogProps = {
   userId: string; owner: BankingOwner; connection: BankConnection; action: "connect" | "sync";
   sync?: { account_ids: string[]; from: string; to: string };
   onClose: () => void;
-  onSuccess: (result: { connection?: BankConnection; importDetail?: ImportDetail }) => void;
+  onSuccess: (result: { connection?: BankConnection; importDetail?: ImportDetail; empty?: boolean }) => void;
 }
 const operationLabels: Record<BankOperation["state"], string> = {
   running: "Bankanfrage läuft", select_tan_method: "TAN-Verfahren wählen", select_tan_media: "TAN-Medium wählen",
@@ -93,6 +93,15 @@ export function BankingOperationDialog({ userId, owner, connection, action, sync
   async function verifyResult(next: BankOperation, signal: AbortSignal) {
     await currentBankingOwner(userId, owner, signal)
     if (action === "sync") {
+      if (next.state === "completed" && next.transaction_count === 0 && !next.import_id) {
+        const saved = await bankingRequest<BankOperation>(`/v1/banking/operations/${encodeURIComponent(next.id)}`, { signal })
+        if (saved.id !== next.id || saved.connection_id !== connection.id || saved.action !== "sync" || saved.state !== "completed" || saved.transaction_count !== 0 || saved.import_id) throw new Error("Der leere Bankabruf konnte nicht bestätigt werden.")
+        await currentBankingOwner(userId, owner, signal)
+        signal.throwIfAborted()
+        finished.current = true
+        callbacks.current.onSuccess({ empty: true })
+        return
+      }
       if (!next.import_id) throw new Error("Die Bank hat keine gespeicherte Importvorschau bestätigt.")
       const detail = await bankingRequest<ImportDetail>(`/v1/banking/imports/${encodeURIComponent(next.import_id)}`, { signal })
       if (detail.id !== next.import_id || detail.connection_id !== connection.id || !Array.isArray(detail.items) || detail.status === "failed") throw new Error("Die gespeicherte Vorschau konnte nicht bestätigt werden.")
