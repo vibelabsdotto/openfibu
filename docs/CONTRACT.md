@@ -6,7 +6,7 @@ Verbindlich für `apps/api`, `apps/web`, `apps/cli` und das bisherige Frontend u
 
 ### Aktueller Lieferumfang: interne Version
 
-Der Auftraggeber hat den Umfang auf die kleinstmögliche funktionierende interne Version für sein Unternehmen begrenzt. Vorhandene Rechnungs-, Zahlungs-, Beleg-, Buchungs-, Anlagen-, Berichts- und Fachbackup-Abläufe gehören zum funktionalen Umfang. Der freigegebene reduzierte Testumfang steht unten; eine vollständige Ende-zu-Ende-Abnahme aller Abläufe wird nicht behauptet. Begonnene Ergänzungen werden nur im dafür notwendigen Umfang fertiggestellt. Korrekte Beträge, Belegintegrität, nachvollziehbare Korrekturen und Zugriffsschutz bleiben verbindlich.
+Der Auftraggeber hat den Umfang auf die kleinstmögliche funktionierende interne Version für sein Unternehmen begrenzt. Vorhandene Rechnungs-, Zahlungs-, Beleg-, Buchungs-, Anlagen- und Berichtsabläufe sowie der Z3-Export gehören zum funktionalen Umfang. Der freigegebene reduzierte Testumfang steht unten; eine vollständige Ende-zu-Ende-Abnahme aller Abläufe wird nicht behauptet. Begonnene Ergänzungen werden nur im dafür notwendigen Umfang fertiggestellt. Korrekte Beträge, Belegintegrität, nachvollziehbare Korrekturen und Zugriffsschutz bleiben verbindlich.
 
 Nicht Teil dieser Fertigstellung sind neue MFA-/Datenschutz-Verwaltungssysteme, zusätzliche Steuer-Sonderfälle, eine eigene ELSTER-Übermittlung, vollständige HGB-/E-Bilanz-/Offenlegungserstellung oder eine DATEV-Anbindung. Nicht unterstützte Funktionen bleiben klar gekennzeichnet oder gesperrt. Vorhandene Abschlussvorbereitung ist kein gesetzlicher Jahresabschluss. Externe Pflichten und fachliche Freigaben werden dadurch weder aufgehoben noch als erfüllt erklärt.
 
@@ -52,7 +52,7 @@ Die vom Auftraggeber zur Umsetzung beauftragten Reports `audit-vibeaccounting-20
 - Rechnung, Steuerzeilen, Zahlung, Nummernvergabe und zugehörige Audit-Ereignisse werden auf demselben Datenbankclient atomar gespeichert. Keine Erfolgsmeldung bei fehlgeschlagenem Posting. Teilzahlungen, Steuergruppen und Stornos bleiben auf den Ursprung zurückführbar.
 - Rechnungsnummern werden erst bei Finalisierung vergeben. Rechnung, Angebot und Beleg haben getrennte Kreise. Pflichtangaben werden serverseitig geprüft. Finalisierte PDF/XML-Originale werden unveränderbar gehasht gespeichert und unverändert versandt.
 - Dashboard und EÜR sind kein HGB-Abschluss. SuSa, Bilanz und GuV beruhen auf denselben tatsächlichen Journalzeilen. Berichte dürfen fehlende Buchungen nicht durch erfundene Ausgleichsposten kaschieren.
-- Der alte SQL-INSERT-Dump unter `/v1/export/db` bleibt deaktiviert. Fachbackup und Z3-Export benötigen vollständige Beziehungen, Historie, Originalbytes, Manifest und Prüfsummen; Wiederherstellbarkeit ist separat praktisch nachzuweisen.
+- Der Z3-Export liefert vollständige Beziehungen, Historie, Originalbytes, Manifest und Prüfsummen.
 - Release-Gates müssen API, Web und CLI wirklich ausführen. Übersprungene Skripte, gemockte Datenbankabfragen und reine Syntaxprüfungen zählen nicht als PostgreSQL-, HTTP- oder Browser-End-to-End-Nachweis.
 - Betriebliche, vertragliche und fachliche Freigaben werden nur mit tatsächlicher Evidenz abgeschlossen. Nicht implementierte oder extern nicht verifizierte Anforderungen bleiben ausdrücklich offen.
 
@@ -74,7 +74,7 @@ Der aktuelle Auftrag zur sevdesk-orientierten Erfassung korrigiert die bisherige
 
 Ein ausdrücklich gewähltes gemeinsames Liefer-/Leistungsdatum oder ein gemeinsamer Zeitraum genügt für gewöhnliche Positionen. Abweichende Einzelperioden und die gesonderten Monatsleistungswege bleiben verfügbar, sind aber keine allgemeine Eingabepflicht. Ein Datum oder abgelaufener Zeitraum bestätigt weiterhin keinen Leistungsabschluss. Ein gespeicherter Kundenkontakt ist keine Voraussetzung für eine Rechnung mit frei erfasstem Empfänger; gesetzliche Käuferangaben und zulässige Kleinbetragsausnahmen werden beim Ausstellen geprüft. Bei genau einer eigenen Firma wird der Aussteller eindeutig aufgelöst, bei mehreren nicht geraten.
 
-Rechnungsanhänge dürfen ohne Belegdatum und ohne Verbrauch eines Belegnummernkreises als reine Anhänge gespeichert werden. Originalintegrität, Mandantentrennung, Uploadlimits, Schutz gebundener finaler Originale und Fachbackup bleiben verbindlich; die Anforderungen an gewöhnliche Buchhaltungsbelege werden dadurch nicht gelockert. Länderwahl und Steuerregelwahl verbergen technische Codes und synchronisieren zusammengehörige Eingaben. Bestehende zusätzliche Rechnungstexte bleiben erhalten; ein neues internes Notizsystem wird nicht eingeführt. Rich Text, Dokumentdesign, zusätzliche Ausstellungs-/Versandfunktionen sowie neue Rabatt-/Währungs-/Steuerfinalisierungen sind nicht Teil dieser Erfassungsvereinfachung. OSS ist ausdrücklich zurückgestellt.
+Rechnungsanhänge dürfen ohne Belegdatum und ohne Verbrauch eines Belegnummernkreises als reine Anhänge gespeichert werden. Originalintegrität, Mandantentrennung, Uploadlimits, Schutz gebundener finaler Originale und Z3-Export bleiben verbindlich; die Anforderungen an gewöhnliche Buchhaltungsbelege werden dadurch nicht gelockert. Länderwahl und Steuerregelwahl verbergen technische Codes und synchronisieren zusammengehörige Eingaben. Bestehende zusätzliche Rechnungstexte bleiben erhalten; ein neues internes Notizsystem wird nicht eingeführt. Rich Text, Dokumentdesign, zusätzliche Ausstellungs-/Versandfunktionen sowie neue Rabatt-/Währungs-/Steuerfinalisierungen sind nicht Teil dieser Erfassungsvereinfachung. OSS ist ausdrücklich zurückgestellt.
 
 Diese Regeln haben Vorrang vor den früheren Entwurfspflichten in [INVOICE-REQUIRED-FIELDS.md](INVOICE-REQUIRED-FIELDS.md). Vorlagen behalten ihre bisherigen wiederverwendbaren Zeitraum- und Zahlungsregeln. Historische finale Daten und Originale werden nicht umgeschrieben; kein automatischer 14-Tage-Standard wird eingeführt.
 
@@ -115,7 +115,7 @@ Die tatsächliche Steuerübermittlung ist laut ausdrücklicher Nutzerentscheidun
 - `GET /v1/filings` und `GET /v1/filings/:id` liefern ausschließlich Akten des authentisierten Mandanten, mit stabilem Snapshot, Hash, Ursprungsbuchungs-IDs, Version und Ereignissen. Listen sind paginiert.
 - `POST /v1/filings` nimmt `{kind:'ustva', period:'YYYY-MM'|'YYYY-Q1'|'YYYY', method:'soll'|'ist', reason:string, replaces_id?:UUID}` entgegen. Die API erzeugt den Snapshot selbst aus dem aktuellen Journal, nicht aus vom Client behaupteten Summen. Methoden-/Periodenunterstützung richtet sich nach dem tatsächlichen UStVA-Berechner. Eine Folgeversion muss ihre unmittelbare Vorgängerversion derselben Meldeakte referenzieren. Keine still überschriebenen Versionen.
 - `POST /v1/filings/:id/events` nimmt `{type:'submitted'|'accepted'|'rejected', document_id:UUID, reference:string, note:string}` entgegen. Ein Ereignis referenziert ein tatsächlich archiviertes Original desselben Mandanten. `submitted` benötigt eine noch aktuelle Abgabeversion und eine archivierte Abgabedatei. `accepted`/`rejected` benötigen einen vorangegangenen Versand und ein gespeichertes Rückmeldeoriginal. Keine frei gesetzten Erfolgsflags, kein mehrfacher terminaler Zustand. Erneute Meldungen sind neue Versionen.
-- Erstellung und Ereignisse sind Eigentümeraktionen mit transaktionaler Historie. Snapshot und Ereignisse sind auf Datenbankebene gegen Änderung/Löschung geschützt; Verbindungen sind mandantengebundene Fremdschlüssel. API-Token benötigen zusätzlich den passenden Schreib-/Adminscope. Exporte und Fachbackup müssen diese Akten und Dokumentverbindungen vollständig berücksichtigen.
+- Erstellung und Ereignisse sind Eigentümeraktionen mit transaktionaler Historie. Snapshot und Ereignisse sind auf Datenbankebene gegen Änderung/Löschung geschützt; Verbindungen sind mandantengebundene Fremdschlüssel. API-Token benötigen zusätzlich den passenden Schreib-/Adminscope. Exporte (Z3) müssen diese Akten und Dokumentverbindungen vollständig berücksichtigen.
 - Ein hinterlegtes Annahmeprotokoll dokumentiert die Erklärung des zuständigen Benutzers. Echtheit und tatsächliche externe Annahme werden nicht aus Dateiname oder API-Erfolg abgeleitet. Die verantwortliche Person und das externe Übergabeverfahren bleiben nachweispflichtig.
 
 ### Noch erforderliche fachliche Abläufe
@@ -148,7 +148,7 @@ Von Better Auth verwaltet (Drizzle-Adapter). Nicht manuell verändern.
 | Spalte | Typ | Constraints |
 | --- | --- | --- |
 | `id` | UUID | PK (App-Layer `randomUUID`) |
-| `framework` | TEXT | NOT NULL (`03|04|07|14|49|51|70`, sonst 400) |
+| `framework` | TEXT | NOT NULL (nur `04`, sonst 400) |
 | `number` | TEXT | NOT NULL (Kontonummer) |
 | `name` | TEXT | NOT NULL |
 | `is_default` | BOOLEAN | NOT NULL DEFAULT false (Standard = nach Entfernen des Hakens editier-/löschbar) |
@@ -222,14 +222,6 @@ Die Anwendung benötigt keinen Virenscanner und führt keine automatische Malwar
 - `asset_categories`: 30 BMF-Kategorien aus Original-Seed, `id` PK, `name` NOT NULL, `useful_life_years` NUMERIC, `code` TEXT.
 - `assets`: `id` PK, `inventory_number` UNIQUE (`INV-YY-###`, atomar wie Nummernkreise), `name` NOT NULL, `category_id` → categories, `acquired_at` DATE, `cost` BIGINT (Minor Units), `method` (`linear|declining|gwg`; GWG nur ≤ 800 EUR netto, sonst 400), `useful_life_years` OVERRIDE NULL, `parent_id` NULL → self (Sub-Anlagen), `booking_id` NULL → bookings (AfA-Buchung), `notes`.
 - `asset_depreciations`: (`asset_id` CASCADE, `year`) PK, `amount` BIGINT, `book_value_start`/`book_value_end` BIGINT. `GET /v1/assets/:id/schedule` rechnet AfA-Plan live (linear anteilig, degressiv 25 %, GWG sofort) — gleiche Formeln wie Original.
-
-### Tabelle `work_times`
-
-`id` PK, `person_name` NOT NULL, `date` DATE NOT NULL, `kind` (`work|vacation|sick|holiday`), `start`/`end`/`break_minutes`, `location` TEXT DEFAULT `''`, `contact_id` NULL (Kunde), `notes`. Überlappungsprüfung pro Person/Tag (409 bei Overlap). PDF-Stundenzettel via `GET /v1/worktime/:id/pdf`.
-
-### Tabelle `trips` (Fahrtenbuch)
-
-`id` PK, `driver` NOT NULL, `date` DATE NOT NULL, `start_location`/`destination` NOT NULL, `odometer_start`/`odometer_end` INTEGER (km, end ≥ start sonst 400), `document_id` NULL → documents (Belegverknüpfung), `notes`. `GET /v1/trips/last?driver=` für km-Vorbelegung.
 
 ### Tabelle `tax_keys` (BU-Schlüssel)
 
@@ -308,15 +300,9 @@ List-Query: `?page&limit(≤100)&sort&order&search&filters` (`filters` = JSON `[
 | GET/POST | `/v1/assets` | `?method=` / `{name!, category_id!, acquired_at!, cost_eur!, method!}` → 201 (INV-Nr. auto) |
 | GET/PUT/DELETE | `/v1/assets/:id` | inkl. `schedule` (AfA-Plan live) |
 | GET | `/v1/asset-categories` | BMF-Seed-Liste |
-| GET/POST | `/v1/worktime` | `?person=&from=&to=&kind=` / `{person_name!, date!, kind!, ...}` → 201 (Overlap→409) |
-| GET | `/v1/worktime/:id/pdf` | Stundenzettel-PDF |
-| GET/POST | `/v1/trips` | `?driver=&from=&to=` / `{driver!, date!, start_location!, destination!, odometer_start!, odometer_end!}` → 201 |
-| GET | `/v1/trips/last` | `?driver=` letzte Fahrt (km-Vorbelegung) |
 | GET | `/v1/dashboard` | Finanz-Statistiken, Monatsverlauf, Jahresübersicht (`?year=&account_id=`) |
 | GET | `/v1/euer` | EÜR-Blöcke (`?year=`): Betriebseinnahmen, Betriebsausgaben, Sonstige + virtuelle 3806/1401/1406 |
-| POST | `/v1/import/wiso` | WISO-Upload (Original + Tabellen-Export, Auto-Format-Erkennung, BU→Steuer, Preview VOR Commit: `{preview[], errors[]}`, `?commit=true` schreibt + auto-verknüpft) |
-| GET | `/v1/export/datev` | `?from=&to=` DATEV-CSV (nur Entries; Split-Balance-Check: bankwirksame Splits ≠ Bankbetrag → 400 mit Datum/Betrag/Rest; Umbuchungen zählen nicht; ungebuchte Bankbewegungen blockieren nicht) |
-| GET | `/v1/export/db` | SQL-INSERT-Dump (Download) |
+| GET | `/v1/export/z3` | GoBD-Z3-JSON-Bundle (Datenbeschreibung, Stammdaten + Historie, Journal, Beziehungen, Originalbelege, Manifest mit SHA-256) |
 | POST/GET/DELETE | `/v1/tokens` | `{name!}→201 { id, token, prefix }` (einmalig) / Liste camelCase ohne Hash / `:id` → `{ ok: true }` |
 
 Das Bank-Lesemodell trennt tatsächliche Ledgerwirkung `ledger_allocated` von noch nicht materialisierter Entwurfssteuer `reserved_tax`. `allocated` und `remainder` berücksichtigen beide. Nach Festschreibung ersetzen tatsächliche technische Steuerzeilen die Reservierung, ohne doppelte Steuerwirkung. Der Gesamtstatus `journal_status` berücksichtigt zusätzlich den Originalnachweis der Bankquelle und ersetzt deshalb nicht das exakte Rücklesen der Zahlungs-/Journal-IDs. Der Kontierungs-Readback verwendet Journal-Details, weil der ältere Booking-Reader ein fehlendes Steuerdatum durch das Buchungsdatum ersetzt.
@@ -344,7 +330,7 @@ Der gemeinsame Fachvertrag ist [im Glossar](GLOSSARY.md#löschung-und-aufbewahru
 
 Die folgenden Fachseiten beschreiben den erhaltenen Referenzbestand in `apps/legacy`. Das neue `apps/web`, Paket `@vibe-accounting/web`, enthält derzeit nur Anmeldung und geschützte Startseite. Die Umbenennung überträgt keine Legacy-Fachseiten und ist kein Deployment.
 
-- Routes: `/` (Dashboard + EÜR), `/bookings` (Bank+Entry merged, Filter, Suggest-Button 🪄, Split-Editor), `/documents` (Belege), `/invoices` + `/invoices/:id` (Positionen, PDF/XRechnung/Send-Buttons, Zahlungen, Status-Flow), `/quotes` + `/quotes/:id`, `/reminders` (Ampel-Farbcodierung, Fälligkeitsvorschau), `/assets` + `/assets/:id` (AfA-Live-Vorschau, Schedule), `/worktime`, `/trips`, `/contacts`, `/masterdata` (SKR, Bankkonten, Artikel, Nummernkreise, Kategorien), `/import` (WISO-Preview→Commit), `/export` (DATEV, DB-Dump), `/settings/tokens` (API-Keys), `/sign-in`, `/sign-up`.
+- Routes: `/` (Dashboard + EÜR), `/bookings` (Bank+Entry merged, Filter, Suggest-Button 🪄, Split-Editor), `/documents` (Belege), `/invoices` + `/invoices/:id` (Positionen, PDF/XRechnung/Send-Buttons, Zahlungen, Status-Flow), `/quotes` + `/quotes/:id`, `/reminders` (Ampel-Farbcodierung, Fälligkeitsvorschau), `/assets` + `/assets/:id` (AfA-Live-Vorschau, Schedule), `/contacts`, `/masterdata` (SKR, Bankkonten, Artikel, Nummernkreise, Kategorien), `/export` (GoBD-Z3), `/settings/tokens` (API-Keys), `/sign-in`, `/sign-up`.
 - Shell: Sidebar (vibe-crm/vibevision-Pattern) + sticky Header + mobile Bottom-Nav. Sidebar-Badges: offene Bankbuchungen, überfällige Rechnungen.
 - Tabellen: Sekundärspalten `hidden sm/md/lg:table-cell` + Card-Grid-Fallback + `overflow-x-auto`. Beträge immer mit 2 Dezimalen + EUR.
 - AfA-Rechner + EÜR als Client-Komponenten mit Live-Recalc (Debounce), Server als Source of Truth.
@@ -362,5 +348,5 @@ Die folgenden Fachseiten beschreiben den erhaltenen Referenzbestand in `apps/leg
 - `--debug` schreibt ausschließlich sichere Transportmetadaten auf stderr, keine Pfade, Querys, Header oder Payloads. Mit Debug sind zusätzliche JSON-Diagnosezeilen vor dem normalen Fehlerobjekt möglich. `--timeout-ms` akzeptiert ganze Millisekunden von 1 bis 2147483647 und gilt bis zum vollständigen Antwortbody, auch bei Upload/Download/Health. Keine automatischen Wiederholungen und kein globales `--format`.
 - Keys: `./.accounting/instances.json | ~/.config/vibe-accounting/instances.json`, `Record<host, { apiKey, email?, savedAt? }>`, mkdir 0o700 / file 0o600, Anzeige nur redacted.
 - Auth: `auth login --instance <url> --token <va_…>` (Key aus Web `/settings/tokens`; verify via `GET /health` + `GET /v1/stats`) — KEIN Password-Flow. `auth whoami`, `auth logout`, `health` (ohne Key).
-- Befehle: `bookings [--type] [--from] [--to] [--coa] [--contact] [--currency] [--limit]`, `booking show|add|update|rm`, `booking link-doc|--unlink`, `booking suggest --bank-id`, `documents`, `document add|update|rm` (Upload via Datei-Pfad), `accounts`, `account add|update|rm`, `skr [--framework]`, `skr add|update|rm`, `contacts [--type] [--search]`, `contact show|add|update|rm`, `categories`, `category add|rm`, `articles`, `article add|update|rm`, `invoices [--status]`, `invoice show|add|update|finalize|rm|send`, `invoice payment add`, `invoice pdf|xml <id> --out <file>`, `quotes`, `quote add|convert|rm`, `reminders`, `reminder add`, `assets`, `asset add|update|rm|schedule`, `worktime [--person] [--from] [--to]`, `worktime add|rm`, `trips [--driver]`, `trip add|rm`, `dashboard`, `euer [--year]`, `open-items`, `import wiso <file> [--commit]`, `export datev --from --to --out <file>`, `export db --out <file>`, `tokens create|ls|revoke`.
+- Befehle: `bookings [--type] [--from] [--to] [--coa] [--contact] [--currency] [--limit]`, `booking show|add|update|rm`, `booking link-doc|--unlink`, `booking suggest --bank-id`, `documents`, `document add|update|rm` (Upload via Datei-Pfad), `accounts`, `account add|update|rm`, `skr [--framework]`, `skr add|update|rm`, `contacts [--type] [--search]`, `contact show|add|update|rm`, `categories`, `category add|rm`, `articles`, `article add|update|rm`, `invoices [--status]`, `invoice show|add|update|finalize|rm|send`, `invoice payment add`, `invoice pdf|xml <id> --out <file>`, `quotes`, `quote add|convert|rm`, `reminders`, `reminder add`, `assets`, `asset add|update|rm|schedule`, `dashboard`, `euer [--year]`, `open-items`, `export z3 --out <file>`, `tokens create|ls|revoke`.
 - `--json` → rohes Objekt, sonst humane Tabelle/Einzeiler. Beträge als EUR-Strings ein-/ausgeben (`--amount 19.99`). Fehler: `✗`-Prefix, exit 1.

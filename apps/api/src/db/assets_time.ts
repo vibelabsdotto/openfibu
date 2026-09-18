@@ -1,6 +1,6 @@
 /**
- * Assets/Time drizzle-pg tables (CONTRACT §2: asset_categories, assets,
- * asset_depreciations, work_times, trips, tax_keys).
+ * Assets drizzle-pg tables (CONTRACT §2: asset_categories, assets,
+ * asset_depreciations, tax_keys).
  *
  * Asset mappings include the real tenant-safe constraints from 0013/0018.
  * Shared asset_categories are deliberately global. Historical plan/journal
@@ -206,35 +206,6 @@ export const assetDisposals = pgTable(
 );
 export type AssetDisposal = typeof assetDisposals.$inferSelect;
 
-export const workTimes = pgTable('work_times', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  tenantId: uuid('tenant_id').notNull(),
-  personName: text('person_name').notNull(),
-  date: date('date').notNull(),
-  kind: text('kind').notNull().default('work'),
-  start: text('start').notNull().default(''),
-  end: text('end').notNull().default(''),
-  breakMinutes: integer('break_minutes').notNull().default(0),
-  location: text('location').notNull().default(''),
-  // Nullable customer ref (contacts slice owns contacts).
-  contactId: uuid('contact_id'),
-  notes: text('notes').notNull().default(''),
-});
-
-export const trips = pgTable('trips', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  tenantId: uuid('tenant_id').notNull(),
-  driver: text('driver').notNull(),
-  date: date('date').notNull(),
-  startLocation: text('start_location').notNull(),
-  destination: text('destination').notNull(),
-  odometerStart: integer('odometer_start').notNull(),
-  odometerEnd: integer('odometer_end').notNull(),
-  // Nullable document ref (documents live in the ledger/documents slice).
-  documentId: uuid('document_id'),
-  notes: text('notes').notNull().default(''),
-});
-
 export const taxKeys = pgTable('tax_keys', {
   key: text('key').primaryKey(),
   taxRate: numeric('tax_rate'),
@@ -245,6 +216,4 @@ export const taxKeys = pgTable('tax_keys', {
 export type AssetCategory = typeof assetCategories.$inferSelect;
 export type Asset = typeof assets.$inferSelect;
 export type AssetDepreciation = typeof assetDepreciations.$inferSelect;
-export type WorkTime = typeof workTimes.$inferSelect;
-export type Trip = typeof trips.$inferSelect;
 export type TaxKey = typeof taxKeys.$inferSelect;

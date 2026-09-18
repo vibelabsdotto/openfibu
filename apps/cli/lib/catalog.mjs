@@ -17,7 +17,7 @@ export const LOCAL_FLAGS = {
   commands: [], version: [], 'completion bash': [], 'completion zsh': [], 'docs llms': ['full'], doctor: [],
   'context add': ['url', 'scope'], 'context list': ['scope'], 'context use': ['scope'], 'context show': ['scope'], 'context remove': ['scope'],
 };
-const LIST_ALIASES = { booking: 'bookings', document: 'documents', account: 'accounts', contact: 'contacts', category: 'categories', article: 'articles', invoice: 'invoices', quote: 'quotes', reminder: 'reminders', asset: 'assets', worktime: 'worktime', trip: 'trips', skr: 'skr', filing: 'filings', closing: 'closings', 'asset-category': 'asset-categories', period: 'periods', user: 'users', token: 'tokens ls', 'number-range': 'number-ranges' };
+const LIST_ALIASES = { booking: 'bookings', document: 'documents', account: 'accounts', contact: 'contacts', category: 'categories', article: 'articles', invoice: 'invoices', quote: 'quotes', reminder: 'reminders', asset: 'assets', skr: 'skr', filing: 'filings', closing: 'closings', 'asset-category': 'asset-categories', period: 'periods', user: 'users', token: 'tokens ls', 'number-range': 'number-ranges' };
 export function aliasesFor(handlers) {
   const aliases = { 'invoice-template list': 'invoice-templates', 'invoice-template list-drafts': 'invoice-template drafts' };
   for (const [noun, target] of Object.entries(LIST_ALIASES)) aliases[`${noun} list`] = target;
@@ -34,14 +34,12 @@ const REQUIRED = {
   'contact add': ['entity-type', 'display-name'], 'category add': ['name'], 'article add': ['name', 'net-price'],
   'invoice add': ['contact-id', 'issue-date', 'idempotency-key', 'payment-terms'], 'quote add': ['contact-id'],
   'reminder add': ['invoice-id', 'level'], 'asset add': ['name', 'acquired-at', 'cost', 'method', 'movable-asset', 'fixed-asset-coa-id', 'depreciation-coa-id', 'booking-id'],
-  'worktime add': ['person-name', 'date', 'kind'], 'trip add': ['driver', 'date', 'start-location', 'destination', 'odometer-start', 'odometer-end'],
-  'trips last': ['driver'], 'import wiso': ['file'], 'export datev': ['from', 'to', 'out'], 'export db': ['out'],
   'tokens create': ['name'], 'number-ranges ensure': ['kind'], setup: ['display-name'],
   'context add': ['url', 'scope'], 'context use': ['scope'], 'context remove': ['scope'],
 };
 const ENUMS = {
   scope: ['local', 'global'], order: ['asc', 'desc'], 'entity-type': ['company', 'person'], currency: ['EUR', 'USD', 'GBP', 'CHF'],
-  'address-kind': ['billing', 'shipping', 'other'], framework: ['03', '04', '07', '14', '49', '51', '70'],
+  'address-kind': ['billing', 'shipping', 'other'], framework: ['04'],
   'legal-ground': ['agreed_repayment'],
 };
 const CHOICES = {
@@ -58,7 +56,7 @@ const CHOICES = {
   'invoice tax-supplement add:kind': ['tax_number', 'vat_id'], 'invoice tax-supplement add:number-assignment-confirmed': ['true'],
   'invoice update:status': ['draft', 'sent', 'overdue', 'cancelled'],
   'category:kind': ['private', 'business'], 'asset:method': ['linear', 'declining', 'gwg'],
-  'worktime:kind': ['work', 'vacation', 'sick', 'holiday'], 'number-range:kind': ['invoice', 'quote', 'receipt'],
+  'number-range:kind': ['invoice', 'quote', 'receipt'],
   'filing:kind': ['ustva'], 'filing:method': ['soll', 'ist'], 'filing event add:type': ['submitted', 'accepted', 'rejected'],
   'closing event add:type': ['approved_preparation', 'rejected'], 'invoice refund add:kind': ['consideration', 'overpayment'],
   'asset dispose:kind': ['scrapping', 'invoiced-sale'], 'booking evidence add:kind': ['original', 'internal_exception', 'capture_review'],
@@ -154,8 +152,6 @@ const NOTES = {
   'closing add': 'Speichert unveränderbaren Abschlussvorbereitungsstand, keinen abgeschlossenen HGB-Abschluss und keine Behördenannahme.',
   'closing calculate': 'Liest mehrere Berichte separat. Kein atomarer Snapshot und keine Festschreibung.',
   closecalc: 'Liest mehrere Berichte separat, nicht atomar; keine Paketfreigabe und keine Festschreibung.',
-  'import wiso': 'Ohne --commit nur Importvorschau. --commit schreibt Buchungen.',
-  'export db': 'Historischer SQL-Dump ist serverseitig deaktiviert. Fachbackup über export backup verwenden.',
   'context add': 'Speichert nur URL, niemals Token. Name pro Scope eindeutig. Änderungen verlangen --scope local|global.',
   'context use': 'Aktiviert Kontext nur im gewählten Scope und entfernt dort die bisherige instance-Auswahl.',
   'context remove': 'Entfernt nur Kontext und dessen aktive Auswahl im gewählten Scope, niemals Token.',
@@ -163,7 +159,7 @@ const NOTES = {
 for (const command of [...Object.keys(COMMAND_FLAGS), ...Object.keys(EXTRA_ROUTES)]) {
   if (command.endsWith(' rm')) NOTES[command] = WORKFLOW_REMOVAL_HELP;
 }
-const INTEGERS = new Set(['page', 'limit', 'timeout-ms', 'year', 'current', 'level', 'expires-in-days', 'due-within-days', 'break-minutes', 'odometer-start', 'odometer-end', 'general-capture-days', 'draft-post-days', 'expected-version']);
+const INTEGERS = new Set(['page', 'limit', 'timeout-ms', 'year', 'current', 'level', 'expires-in-days', 'due-within-days', 'general-capture-days', 'draft-post-days', 'expected-version']);
 const DECIMALS = new Set(['amount', 'cost', 'net-price', 'tax-rate', 'tax-amount', 'min', 'max', 'useful-life', 'declining-rate', 'input-tax-deduction-percent']);
 const JSON_FLAGS = new Set(['items', 'addresses', 'types', 'roles', 'filters', 'seller-snapshot', 'buyer-snapshot', 'decisions', 'cash-coa-ids', 'from-invoice-json', 'payment-terms', 'template-periods', 'service-periods', 'monthly-services', 'command', 'evidence', 'allocations', 'tax-context']);
 const BOOLEAN_VALUES = new Set(['recipient-consent', 'number-assignment-confirmed', 'active', 'archived', 'is-default', 'show-in-menu', 'movable-asset', 'independently-usable', 'disabled', 'no-input-vat', 'include-counter', 'overdue']);
@@ -200,8 +196,8 @@ export function buildCatalog(handlers, aliases) {
   const commands = names.map((name) => {
     const canonical = aliases[name] ?? name;
     const spec = EXTRA_ROUTES[canonical] ?? {};
-    const flags = [...new Set([...GLOBAL_FLAGS, ...(LOCAL_FLAGS[canonical] ?? COMMAND_FLAGS[canonical] ?? (canonical === 'trips last' ? ['driver'] : canonical === 'category' ? COMMAND_FLAGS.categories : EXTRA_ROUTES[canonical] ? extraFlags(spec) : []))])];
-    const required = [...new Set([...(REQUIRED[canonical] ?? []), ...(spec.required ?? []), ...Object.values(spec.params ?? {}), ...(flags.includes('id') ? ['id'] : []), ...(spec.path?.includes(':period') ? ['period'] : []), ...(spec.download || ['invoice pdf', 'invoice xml', 'worktime pdf'].includes(canonical) ? ['out'] : [])])];
+    const flags = [...new Set([...GLOBAL_FLAGS, ...(LOCAL_FLAGS[canonical] ?? COMMAND_FLAGS[canonical] ?? (canonical === 'category' ? COMMAND_FLAGS.categories : EXTRA_ROUTES[canonical] ? extraFlags(spec) : []))])];
+    const required = [...new Set([...(REQUIRED[canonical] ?? []), ...(spec.required ?? []), ...Object.values(spec.params ?? {}), ...(flags.includes('id') ? ['id'] : []), ...(spec.path?.includes(':period') ? ['period'] : []), ...(spec.download || ['invoice pdf', 'invoice xml'].includes(canonical) ? ['out'] : [])])];
     const options = flags.map((flag) => option(flag, canonical, spec, required));
     const conditionalRequirements = [...(CONDITIONAL[canonical] ?? [])];
     const conditionalPermissions = canonical === 'invoice finalize' ? [{ when: { 'pending-tax': true }, role: 'owner', tokenScopes: ['write', 'admin'] }, { when: { 'monthly-services': 'present' }, role: 'owner', tokenScopes: ['write', 'admin'] }] : canonical === 'invoice send' ? [{ when: { 'invoice.pending_tax': 'present' }, role: 'owner', tokenScopes: ['write', 'admin'] }, { when: { 'invoice.monthly_service': true }, role: 'owner', tokenScopes: ['write', 'admin'] }] : canonical === 'invoice payment add' ? [{ when: { 'invoice.monthly_service': true }, role: 'owner', tokenScopes: ['write', 'admin'] }] : [];
@@ -216,8 +212,7 @@ export function buildCatalog(handlers, aliases) {
     if (canonical.endsWith(' update')) conditionalRequirements.push({ when: {}, atLeastOne: flags.filter((f) => !GLOBAL_FLAGS.includes(f) && f !== 'id' && f !== 'expected-version') });
     const action = canonical.split(' ').at(-1);
     let effect = ['add', 'update', 'rm', 'post', 'reverse', 'link-doc', 'unlink-doc', 'finalize', 'send', 'convert', 'create', 'revoke', 'ensure', 'lock', 'unlock', 'invite', 'accept-invitation', 'depreciate', 'dispose', 'package'].includes(action) || ['POST', 'PUT', 'PATCH', 'DELETE'].includes(spec.method) || canonical === 'setup' ? 'write' : 'read';
-    if (canonical === 'import wiso') effect = 'conditional-write';
-    if (spec.download || ['invoice pdf', 'invoice xml', 'worktime pdf', 'export datev', 'export db'].includes(canonical)) effect = 'download';
+    if (spec.download || ['invoice pdf', 'invoice xml'].includes(canonical)) effect = 'download';
     if (spec.optionalDownload) effect = 'read-or-download';
     if (Object.hasOwn(LOCAL_FLAGS, canonical)) effect = ['config set', 'auth login', 'auth logout', 'context add', 'context use', 'context remove'].includes(canonical) ? 'local-write' : ['health', 'auth whoami', 'doctor'].includes(canonical) ? 'read' : 'local-read';
     const positionals = canonical === 'config set' ? [{ name: 'key', required: true, enum: ['instance'] }, { name: 'url', required: true }] : canonical.startsWith('context ') && canonical !== 'context list' ? [{ name: 'name', required: canonical !== 'context show' }] : flags.includes('id') ? [{ name: 'id', required: false, alternativeTo: 'id' }] : flags.includes('file') ? [{ name: 'file', required: false, alternativeTo: 'file' }] : [];

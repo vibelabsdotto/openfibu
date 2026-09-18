@@ -5,11 +5,7 @@ import {
   isExportColumn,
   projectBankAudit,
 } from './banking-export';
-import {
-  BACKUP_TABLE_ORDER,
-  buildInsertStatement,
-  topoSortTables,
-} from './export-backup';
+import { BACKUP_TABLE_ORDER, topoSortTables } from './export-backup';
 
 describe('banking export projections', () => {
   it('allowlists all five tables and preserves financial/dedupe keys', () => {
@@ -61,7 +57,7 @@ describe('banking export projections', () => {
       selected_tan_media_name: null,
       last_sync_at: input.last_sync_at,
     });
-    expect(buildInsertStatement('bank_connections', [restored])).not.toMatch(
+    expect(JSON.stringify(restored)).not.toMatch(
       /login-secret|parameter-secret|device-secret|future-secret/,
     );
     expect(input.status).toBe('connected');

@@ -185,19 +185,9 @@ export const COMMAND_FLAGS = {
   "asset update": [...GLOBAL_FLAGS, "id", "name", "category-id", "category", "acquired-at", "cost", "method", "useful-life", "notes"],
   "asset rm": [...GLOBAL_FLAGS, "id"],
   "asset schedule": [...GLOBAL_FLAGS, "id"],
-  worktime: [...GLOBAL_FLAGS, "person", "from", "to", "kind", "limit", "page"],
-  "worktime add": [...GLOBAL_FLAGS, "person-name", "date", "kind", "start", "end", "break-minutes", "location", "contact-id", "notes"],
-  "worktime rm": [...GLOBAL_FLAGS, "id"],
-  "worktime pdf": [...GLOBAL_FLAGS, "id", "out"],
-  trips: [...GLOBAL_FLAGS, "driver", "from", "to", "limit", "page"],
-  "trip add": [...GLOBAL_FLAGS, "driver", "date", "start-location", "destination", "odometer-start", "odometer-end", "document-id", "notes"],
-  "trip rm": [...GLOBAL_FLAGS, "id"],
   dashboard: [...GLOBAL_FLAGS, "year", "account-id"],
   euer: [...GLOBAL_FLAGS, "year"],
   "open-items": GLOBAL_FLAGS,
-  "import wiso": [...GLOBAL_FLAGS, "file", "commit"],
-  "export datev": [...GLOBAL_FLAGS, "from", "to", "out"],
-  "export db": [...GLOBAL_FLAGS, "out"],
   "tokens create": [...GLOBAL_FLAGS, "name", "scopes", "expires-in-days", "no-expiry"],
   "tokens ls": GLOBAL_FLAGS,
   "tokens revoke": [...GLOBAL_FLAGS, "id"],
@@ -207,7 +197,7 @@ export const COMMAND_FLAGS = {
   setup: [...GLOBAL_FLAGS, "display-name", "entity-type", "legal-name", "tax-id", "tax-number", "first-name", "last-name", "email", "phone", "website", "street", "zip", "city", "country", "address-kind", "bank-name", "iban", "bic", "holder", "receipt-prefix", "receipt-letter", "categories", "skip-categories", "skip-bank", "skip-range"]
 };
 
-for (const key of ["bookings", "documents", "accounts", "skr", "contacts", "articles", "invoices", "quotes", "assets", "worktime", "trips", "categories", "category list", "reminders", "open-items"]) {
+for (const key of ["bookings", "documents", "accounts", "skr", "contacts", "articles", "invoices", "quotes", "assets", "categories", "category list", "reminders", "open-items"]) {
   COMMAND_FLAGS[key] = [...new Set([...COMMAND_FLAGS[key], ...LIST_FLAGS])];
 }
 for (const key of ["contact add", "contact update"]) COMMAND_FLAGS[key].push("addresses", "types", "roles", "role", "logo-path");
@@ -226,7 +216,7 @@ COMMAND_FLAGS.bookings.push("include-counter");
 COMMAND_FLAGS["booking add"].push("document-id");
 for (const key of ["asset add", "asset update"]) COMMAND_FLAGS[key].push("parent-id", "booking-id");
 COMMAND_FLAGS.assets.push("parent-id");
-for (const key of ["bookings", "documents", "accounts", "skr", "contacts", "articles", "invoices", "quotes", "assets", "worktime", "trips", "categories", "category list", "reminders", "number-ranges", "number-ranges list"]) COMMAND_FLAGS[key].push("archived");
+for (const key of ["bookings", "documents", "accounts", "skr", "contacts", "articles", "invoices", "quotes", "assets", "categories", "category list", "reminders", "number-ranges", "number-ranges list"]) COMMAND_FLAGS[key].push("archived");
 COMMAND_FLAGS.setup.push("invoice-prefix", "invoice-letter", "quote-prefix", "quote-letter", "skr-account");
 COMMAND_FLAGS["asset add"].push("movable-asset", "independently-usable", "fixed-asset-coa-id", "depreciation-coa-id", "declining-rate");
 COMMAND_FLAGS["asset update"].push("declining-rate");
@@ -686,7 +676,7 @@ export async function cmdSkr(args, ctx) {
 
 export async function cmdSkrAdd(args, ctx) {
   const { url, key } = connect(args.instance);
-  const framework = need(args, "framework", "vibe-accounting skr add needs --framework <03|04|07|14|49|51|70>");
+  const framework = need(args, "framework", "vibe-accounting skr add needs --framework 04 (nur SKR04 wird angeboten)");
   const number = need(args, "number", "vibe-accounting skr add needs --number <Kontonummer>");
   const name = need(args, "name", "vibe-accounting skr add needs --name <v>");
   const body = { framework, number, name };
@@ -1448,174 +1438,6 @@ export async function cmdAssetSchedule(args, ctx) {
   );
 }
 
-// ------------------------------------------------------------------- worktime
-
-export const WORKTIME_HELP = `vibe-accounting worktime — list | add | rm | pdf
-
-Usage:
-  vibe-accounting worktime [--person <name>] [--from <iso>] [--to <iso>] [--kind work|vacation|sick|holiday]
-  vibe-accounting worktime add --person-name <v> --date <iso> --kind <kind>
-                              [--start <HH:MM>] [--end <HH:MM>] [--break-minutes <n>]
-                              [--location <v>] [--notes <v>]
-  vibe-accounting worktime rm --id <id>
-  vibe-accounting worktime pdf --id <id> --out <file>   (Stundenzettel)`;
-
-export async function cmdWorktime(args, ctx, sub) {
-  if (!sub) {
-    const { url, key } = connect(args.instance);
-    const data = await request(url, {
-      path: "/v1/worktime",
-      query: { ...listQuery(args),
-        person: flag(args, "person"),
-        from: flag(args, "from"),
-        to: flag(args, "to"),
-        kind: flag(args, "kind"),
-        page: flag(args, "page"),
-        limit: flag(args, "limit")
-      },
-      token: key
-    });
-    const { rows, total } = asList(data, "worktime", "entries");
-    if (ctx.json) return emit(ctx, "", data);
-    if (rows.length === 0) return console.log("Keine Arbeitszeiten gefunden.");
-    console.log(
-      table(
-        rows.map((w) => ({
-          id: short(w.id),
-          person: w.person_name ?? "",
-          date: w.date ?? "",
-          kind: w.kind ?? "",
-          time: `${w.start ?? ""}–${w.end ?? ""}`,
-          notes: (w.notes ?? "").slice(0, 30)
-        })),
-        ["id", "person", "date", "kind", "time", "notes"]
-      )
-    );
-    console.log(`\n${rows.length}/${total} Einträge auf ${url}`);
-    return;
-  }
-}
-
-export async function cmdWorktimeAdd(args, ctx) {
-  const { url, key } = connect(args.instance);
-  const body = {
-    person_name: need(args, "person-name", "vibe-accounting worktime add needs --person-name <v>"),
-    date: need(args, "date", "vibe-accounting worktime add needs --date <iso>"),
-    kind: need(args, "kind", "vibe-accounting worktime add needs --kind work|vacation|sick|holiday")
-  };
-  copyOpts(args, body, [
-    ["start", "start"],
-    ["end", "end"],
-    ["break-minutes", "break_minutes"],
-    ["location", "location"],
-    ["contact-id", "contact_id"],
-    ["notes", "notes"]
-  ]);
-  const data = await request(url, { method: "POST", path: "/v1/worktime", body, token: key });
-  const w = data?.worktime ?? data?.entry ?? data;
-  emit(ctx, `Arbeitszeit angelegt ${w.id ?? ""} (${body.person_name}, ${body.date})`, data);
-}
-
-export async function cmdWorktimeRm(args, ctx) {
-  const { url, key } = connect(args.instance);
-  const id = need(args, "id", "vibe-accounting worktime rm needs --id <id>");
-  const data = await removeWorkflowRecord(url, { path: `/v1/worktime/${encodeURIComponent(id)}`, id, token: key });
-  emit(ctx, `✓ Arbeitszeit gelöscht ${id}`, data);
-}
-
-export async function cmdWorktimePdf(args, ctx) {
-  const { url, key } = connect(args.instance);
-  const id = positionalId(args, "vibe-accounting worktime pdf needs --id <id> --out <file>");
-  const out = need(args, "out", "vibe-accounting worktime pdf needs --out <file>");
-  const result = await download(url, { path: `/v1/worktime/${encodeURIComponent(id)}/pdf`, token: key, out });
-  emit(ctx, `✓ Stundenzettel gespeichert: ${out} (${result.bytes} Bytes)`, { instance: url, ...result });
-}
-
-// ------------------------------------------------------------------- trips
-
-export const TRIPS_HELP = `vibe-accounting trips — list | last
-
-Usage:
-  vibe-accounting trips [--driver <name>] [--from <iso>] [--to <iso>] [--limit <n>]
-  vibe-accounting trips last --driver <name>   (km-Vorbelegung)`;
-
-export async function cmdTrips(args, ctx, sub) {
-  if (sub === "last") {
-    const { url, key } = connect(args.instance);
-    const data = await request(url, {
-      path: "/v1/trips/last",
-      query: { driver: need(args, "driver", "vibe-accounting trips last needs --driver <name>") },
-      token: key
-    });
-    const t = data?.trip ?? data;
-    if (ctx.json) return emit(ctx, "", data);
-    if (!t || !t.id) return console.log("Keine letzte Fahrt gefunden.");
-    console.log(`Letzte Fahrt ${t.driver ?? ""}: ${t.start_location ?? ""} → ${t.destination ?? ""} (km ${t.odometer_start ?? "?"}–${t.odometer_end ?? "?"})`);
-    return;
-  }
-  const { url, key } = connect(args.instance);
-  const data = await request(url, {
-    path: "/v1/trips",
-    query: { ...listQuery(args),
-      driver: flag(args, "driver"),
-      from: flag(args, "from"),
-      to: flag(args, "to"),
-      page: flag(args, "page"),
-      limit: flag(args, "limit")
-    },
-    token: key
-  });
-  const { rows, total } = asList(data, "trips");
-  if (ctx.json) return emit(ctx, "", data);
-  if (rows.length === 0) return console.log("Keine Fahrten gefunden.");
-  console.log(
-    table(
-      rows.map((t) => ({
-        id: short(t.id),
-        driver: t.driver ?? "",
-        date: t.date ?? "",
-        route: `${t.start_location ?? ""} → ${t.destination ?? ""}`,
-        km: `${t.odometer_start ?? "?"}–${t.odometer_end ?? "?"}`
-      })),
-      ["id", "driver", "date", "route", "km"]
-    )
-  );
-  console.log(`\n${rows.length}/${total} Fahrt(en) auf ${url}`);
-}
-
-export const TRIP_HELP = `vibe-accounting trip — add | rm
-
-Usage:
-  vibe-accounting trip add --driver <name> --date <iso> --start-location <v> --destination <v>
-                           --odometer-start <km> --odometer-end <km> [--notes <v>]
-  vibe-accounting trip rm --id <id>`;
-
-export async function cmdTripAdd(args, ctx) {
-  const { url, key } = connect(args.instance);
-  const body = {
-    driver: need(args, "driver", "vibe-accounting trip add needs --driver <name>"),
-    date: need(args, "date", "vibe-accounting trip add needs --date <iso>"),
-    start_location: need(args, "start-location", "vibe-accounting trip add needs --start-location <v>"),
-    destination: need(args, "destination", "vibe-accounting trip add needs --destination <v>"),
-    odometer_start: Number(need(args, "odometer-start", "vibe-accounting trip add needs --odometer-start <km>")),
-    odometer_end: Number(need(args, "odometer-end", "vibe-accounting trip add needs --odometer-end <km>"))
-  };
-  copyOpts(args, body, [
-    ["document-id", "document_id"],
-    ["notes", "notes"]
-  ]);
-  const data = await request(url, { method: "POST", path: "/v1/trips", body, token: key });
-  const t = data?.trip ?? data;
-  emit(ctx, `Fahrt angelegt ${t.id ?? ""} (${body.start_location} → ${body.destination})`, data);
-}
-
-export async function cmdTripRm(args, ctx) {
-  const { url, key } = connect(args.instance);
-  const id = need(args, "id", "vibe-accounting trip rm needs --id <id>");
-  const data = await removeWorkflowRecord(url, { path: `/v1/trips/${encodeURIComponent(id)}`, id, token: key });
-  emit(ctx, `✓ Fahrt gelöscht ${id}`, data);
-}
-
 // ------------------------------------------------------------------- dashboard / euer / open-items
 
 export async function cmdDashboard(args, ctx) {
@@ -1720,74 +1542,10 @@ export async function cmdOpenItems(args, ctx) {
 
 // ------------------------------------------------------------------- import / export
 
-export const IMPORT_HELP = `vibe-accounting import — WISO-Import (Preview vor Commit)
-
-Usage: vibe-accounting import wiso <file> [--commit]`;
-
-export async function cmdImportWiso(args, ctx) {
-  const { url, key } = connect(args.instance);
-  const file = (args._positional ?? [])[0] ?? flag(args, "file");
-  if (!file) throw new UsageError("vibe-accounting import wiso needs a file: import wiso <file> [--commit]");
-  const commit = args.commit === true;
-  const data = await upload(url, {
-    path: "/v1/import/wiso",
-    query: commit ? { commit: "true" } : {},
-    token: key,
-    filePath: file
-  });
-  if (ctx.json) return emit(ctx, "", data);
-  const preview = data?.preview ?? [];
-  const errors = data?.errors ?? [];
-  if (commit) {
-    console.log(`✓ WISO-Import committed (${data?.written ?? preview.length ?? "?"} Buchungen aus ${file})`);
-  } else {
-    console.log(`Vorschau ${file}: ${preview.length} Zeile(n), ${errors.length} Fehler — mit --commit schreiben.`);
-  }
-  if (Array.isArray(preview) && preview.length && !commit) {
-    console.log(
-      table(
-        preview.slice(0, 20).map((p) => ({
-          date: p.date ?? p.booking_date ?? "",
-          amount: p.amount_eur ?? p.amount ?? "",
-          text: String(p.text ?? p.notes ?? p.booking_text ?? "").slice(0, 40)
-        })),
-        ["date", "amount", "text"]
-      )
-    );
-    if (preview.length > 20) console.log(`… +${preview.length - 20} weitere (siehe --json)`);
-  }
-  if (Array.isArray(errors) && errors.length) {
-    console.log("Fehler:");
-    for (const e of errors.slice(0, 10)) console.log(`  ✗ ${typeof e === "string" ? e : JSON.stringify(e)}`);
-  }
-}
-
-export const EXPORT_HELP = `vibe-accounting export — DATEV-CSV | Fachbackup | Z3 (Download)
+export const EXPORT_HELP = `vibe-accounting export — GoBD-Z3-Datenexport (Download)
 
 Usage:
-  vibe-accounting export datev --from <iso> --to <iso> --out <file>
-  vibe-accounting export backup --out <file>   (vollständiges JSON-Bundle)
-  vibe-accounting export z3 --out <file>       (vollständiges JSON-Bundle)
-  vibe-accounting export db --out <file>       (dauerhaft deaktiviert, HTTP 410)`;
-
-export async function cmdExportDatev(args, ctx) {
-  const { url, key } = connect(args.instance);
-  const out = need(args, "out", "vibe-accounting export datev needs --out <file>");
-  const result = await download(url, {
-    path: "/v1/export/datev",
-    query: { from: need(args, "from", "export datev benötigt --from"), to: need(args, "to", "export datev benötigt --to") },
-    token: key,
-    out
-  });
-  emit(ctx, `✓ DATEV-CSV gespeichert: ${out} (${result.bytes} Bytes)`, { instance: url, ...result });
-}
-
-export async function cmdExportDb(args, ctx) {
-  const { url, key } = connect(args.instance);
-  const out = need(args, "out", "vibe-accounting export db needs --out <file>");
-  const result = await download(url, { path: "/v1/export/db", token: key, out });
-  emit(ctx, `✓ DB-Dump gespeichert: ${out} (${result.bytes} Bytes)`, { instance: url, ...result });
-}
+  vibe-accounting export z3 --out <file>       (vollständiges JSON-Bundle)`;
 
 // ------------------------------------------------------------------- tokens
 

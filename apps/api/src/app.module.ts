@@ -25,7 +25,6 @@ import { EuerModule } from './euer/euer.module';
 import { ExportModule } from './export/export.module';
 import { FilingsModule } from './filings/filings.module';
 import { HealthController } from './health/health.controller';
-import { ImportModule } from './import/import.module';
 import { InvoicesModule } from './invoices/invoices.module';
 import { NumberRangesModule } from './number-ranges/number-ranges.module';
 import { OpenItemsModule } from './open-items/open-items.module';
@@ -35,10 +34,8 @@ import { RemindersModule } from './reminders/reminders.module';
 import { SkrModule } from './skr/skr.module';
 import { StatsModule } from './stats/stats.module';
 import { TokensController } from './tokens/tokens.controller';
-import { TripsModule } from './trips/trips.module';
 import { UsersModule } from './users/users.module';
 import { UstvaModule } from './ustva/ustva.module';
-import { WorktimeModule } from './worktime/worktime.module';
 import { TenantInterceptor } from './common/tenant.interceptor';
 
 @Module({
@@ -61,7 +58,6 @@ import { TenantInterceptor } from './common/tenant.interceptor';
     EuerModule,
     ExportModule,
     FilingsModule,
-    ImportModule,
     InvoicesModule,
     NumberRangesModule,
     OpenItemsModule,
@@ -70,10 +66,8 @@ import { TenantInterceptor } from './common/tenant.interceptor';
     RemindersModule,
     SkrModule,
     StatsModule,
-    TripsModule,
     UsersModule,
     UstvaModule,
-    WorktimeModule,
   ],
   controllers: [HealthController, TokensController],
   providers: [

@@ -80,7 +80,7 @@ function assertFramework(framework: string): void {
 
 /**
  * SKR-Konten-CRUD (CONTRACT §2/`chart_of_accounts`, §4 `/v1/skr`).
- * Framework ausserhalb 03/04/07/14/49/51/70 -> 400. UNIQUE(framework,
+ * Nur SKR04 wird angeboten; jedes andere Framework -> 400. UNIQUE(framework,
  * number) -> 409. Änderungen an Name, Nummer und Rahmen eines Standardkontos
  * benötigen `is_default:false` im selben Update. Die zentrale Workflow-Policy
  * prüft das Entfernen aus der aktiven Kontenauswahl.
