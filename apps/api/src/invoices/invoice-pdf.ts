@@ -391,7 +391,6 @@ export function renderInvoicePdf(
           t('Ansprechpartner', 'Contact person'),
           settings.contact_person ?? '',
         ),
-        labelled(t('Kostenstelle', 'Cost centre'), settings.cost_center ?? ''),
         labelled(t('Referenz', 'Reference'), value(buyer, 'buyer_reference')),
       ].filter(Boolean);
       if (meta.length) {
@@ -721,30 +720,6 @@ export function renderInvoicePdf(
         );
         space(6);
       }
-      const terms = invoice.payment_terms;
-      if (terms && typeof terms === 'object') {
-        if ('text' in terms && typeof terms.text === 'string' && terms.text) {
-          flow(
-            `${t('Zahlungsbedingungen', 'Payment terms')}: ${terms.text}`,
-            9,
-          );
-          space(6);
-        } else if (
-          'kind' in terms &&
-          terms.kind === 'relative' &&
-          'days' in terms &&
-          typeof terms.days === 'number'
-        ) {
-          flow(
-            t(
-              `Zahlbar innerhalb von ${terms.days} Tagen ab Rechnungsdatum.`,
-              `Payment due within ${terms.days} days of the invoice date.`,
-            ),
-            9,
-          );
-          space(6);
-        }
-      }
       if (settings.cash_discount) {
         const { days, percent } = settings.cash_discount;
         flow(
@@ -787,7 +762,9 @@ export function renderInvoicePdf(
           'Small business VAT scheme',
         ),
       };
-      if (settings.tax_regime) {
+      // Plain domestic VAT is internal bookkeeping; only special regimes
+      // carry a statutory hint for the recipient.
+      if (settings.tax_regime && settings.tax_regime !== 'domestic') {
         flow(
           `${t('Steuerregelung', 'Tax treatment')}: ${regimes[settings.tax_regime]}`,
           9,
