@@ -42,6 +42,14 @@ import {
 } from "./invoice-editor";
 import { InvoicePreview, InvoiceOriginalPreview } from "./invoice-preview";
 import { InvoiceRetainedDetails } from "./invoice-retained-details";
+import { QuoteEditor } from "./quote-editor";
+import {
+  convertQuote,
+  isConvertible,
+  quoteError,
+  setQuoteStatus,
+  type QuoteStatus,
+} from "@/lib/quotes";
 import {
   buyerName,
   formatDate,
@@ -60,6 +68,7 @@ import {
 export function InvoiceDrawer({
   invoiceId,
   userId,
+  today,
   opener,
   onClosed,
   onSaved,
@@ -68,6 +77,7 @@ export function InvoiceDrawer({
 }: {
   invoiceId?: string;
   userId: string;
+  today: string;
   opener: HTMLElement;
   onClosed: () => void;
   onSaved: (invoice: Invoice) => void;
@@ -83,6 +93,20 @@ export function InvoiceDrawer({
   });
   const [discard, setDiscard] = useState(false);
   const [revision, setRevision] = useState(0);
+  const [editingQuote, setEditingQuote] = useState(false);
+  const [convertArmed, setConvertArmed] = useState(false);
+  const [convertBusy, setConvertBusy] = useState(false);
+  const [convertError, setConvertError] = useState<string | null>(null);
+  const [converted, setConverted] = useState<{
+    id: string;
+    number: string;
+    gross: string;
+  } | null>(null);
+  // Einmalige Nonce pro Drawer-Öffnung, damit „Mahnung anlegen" auch bei
+  // wiederholtem Klick auf dieselbe Rechnung neu vorbelegt.
+  const [reminderNonce] = useState(() => Date.now());
+  const [statusBusy, setStatusBusy] = useState<QuoteStatus | null>(null);
+  const [quoteActionError, setQuoteActionError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState<{
     owner: InvoiceOwner;
     invoice?: Invoice;
@@ -131,9 +155,64 @@ export function InvoiceDrawer({
     if (guard.dirty) setDiscard(true);
     else setOpen(false);
   }
+  async function convertToInvoice() {
+    if (!invoice || convertBusy) return;
+    setConvertBusy(true);
+    setConvertError(null);
+    setQuoteActionError(null);
+    try {
+      const result = await convertQuote(invoice.id);
+      setConverted({
+        id: result.id,
+        number: result.number ?? "Entwurf ohne Nummer",
+        gross: formatMoney(result.gross_total, result.document_settings?.currency ?? "EUR"),
+      });
+      setConvertArmed(false);
+      setRevision((value) => value + 1);
+      onSaved(result);
+    } catch (cause) {
+      setConvertError(quoteError(cause));
+    } finally {
+      setConvertBusy(false);
+    }
+  }
+  async function changeQuoteStatus(status: QuoteStatus) {
+    if (!invoice || statusBusy) return;
+    setStatusBusy(status);
+    setQuoteActionError(null);
+    try {
+      const saved = await setQuoteStatus(invoice.id, status);
+      setRevision((value) => value + 1);
+      onSaved(saved);
+    } catch (cause) {
+      setQuoteActionError(quoteError(cause));
+    } finally {
+      setStatusBusy(null);
+    }
+  }
   const invoice = loaded?.invoice;
+  const isQuote = invoice?.document_type === "quote";
   const editable = !invoice || (!invoice.archived && invoice.document_type === "invoice" && invoice.status === "draft");
-  const label = invoice?.document_type === "quote" ? "Angebot" : "Rechnung";
+  const quoteEditable = !!invoice && !invoice.archived && isQuote && invoice.status === "draft" && editingQuote;
+  const quoteStatus = invoice?.document_type === "quote" ? (invoice.status as QuoteStatus) : null;
+  const convertible = !!invoice && !invoice.archived && isQuote && !!quoteStatus && isConvertible(quoteStatus);
+  const label = isQuote ? "Angebot" : "Rechnung";
+  const quoteTransitions: Array<{ status: QuoteStatus; label: string }> =
+    !invoice || invoice.archived || !isQuote
+      ? []
+      : invoice.status === "draft"
+        ? [
+            { status: "sent", label: "Als versandt markieren" },
+            { status: "declined", label: "Ablehnen" },
+            { status: "expired", label: "Ablaufen lassen" },
+          ]
+        : invoice.status === "sent"
+          ? [
+              { status: "accepted", label: "Annehmen" },
+              { status: "declined", label: "Ablehnen" },
+              { status: "expired", label: "Ablaufen lassen" },
+            ]
+          : [];
   const currency = invoice?.document_settings?.currency ?? "EUR";
   const deleteAction = invoice && loaded && !error && !invoice.archived && invoice.status === "draft" && !invoice.pdf_sha256 && !invoice.xml_sha256 ? (
     <div className="mr-auto">
@@ -248,6 +327,19 @@ export function InvoiceDrawer({
                 onSaved(saved);
               }}
             />
+          ) : quoteEditable && invoice ? (
+            <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-4 sm:p-6">
+              <QuoteEditor
+                initial={invoice}
+                today={today}
+                onSaved={(saved) => {
+                  setEditingQuote(false);
+                  setRevision((value) => value + 1);
+                  onSaved(saved);
+                }}
+                onCancel={() => setEditingQuote(false)}
+              />
+            </div>
           ) : (
             <>
               <PillTabsContent
@@ -407,16 +499,71 @@ export function InvoiceDrawer({
                   ))}
               </PillTabsContent>
               <Separator />
+              {quoteActionError && (
+                <div className="px-4 sm:px-6">
+                  <Alert variant="destructive">
+                    <AlertTitle>Vorgang nicht ausgeführt</AlertTitle>
+                    <AlertDescription>{quoteActionError}</AlertDescription>
+                  </Alert>
+                </div>
+              )}
+              {convertError && (
+                <div className="px-4 sm:px-6">
+                  <Alert variant="destructive">
+                    <AlertTitle>Nicht umgewandelt</AlertTitle>
+                    <AlertDescription>{convertError}</AlertDescription>
+                  </Alert>
+                </div>
+              )}
+              {converted && (
+                <div className="px-4 sm:px-6">
+                  <Alert>
+                    <AlertTitle>In Rechnung umgewandelt</AlertTitle>
+                    <AlertDescription>
+                      Rechnung {converted.number} über {converted.gross} ist angelegt.{" "}
+                      <a className="underline underline-offset-4" href="/invoices">
+                        Zu den Rechnungen
+                      </a>
+                    </AlertDescription>
+                  </Alert>
+                </div>
+              )}
               <DrawerFooter className="flex-row flex-wrap justify-end gap-2 p-4 sm:px-6">
                 {deleteAction}
                 <Button variant="outline" onClick={close}>
                   Schließen
                 </Button>
+                {isQuote && !invoice.archived && invoice.status === "draft" && !editingQuote && (
+                  <Button variant="outline" onClick={() => setEditingQuote(true)}>
+                    Bearbeiten
+                  </Button>
+                )}
+                {isQuote && !invoice.archived && quoteTransitions.map((transition) => (
+                  <Button
+                    key={transition.status}
+                    variant="outline"
+                    disabled={statusBusy !== null}
+                    onClick={() => void changeQuoteStatus(transition.status)}
+                  >
+                    {statusBusy === transition.status ? "Wird gespeichert …" : transition.label}
+                  </Button>
+                ))}
+                {convertible && !converted && (
+                  convertArmed ? (
+                    <Button disabled={convertBusy} onClick={() => void convertToInvoice()}>
+                      {convertBusy ? "Wird umgewandelt …" : "Wirklich umwandeln"}
+                    </Button>
+                  ) : (
+                    <Button variant="outline" onClick={() => { setConvertError(null); setConvertArmed(true); }}>
+                      In Rechnung umwandeln
+                    </Button>
+                  )
+                )}
                 {invoice.document_type === "invoice" && !invoice.archived &&
                   ["sent", "partial", "overdue"].includes(invoice.status) && (
                     <a
                       className={buttonVariants({ variant: "outline" })}
-                      href={`/reminders?invoice_id=${encodeURIComponent(invoice.id)}`}
+                      href={`/invoices?tab=reminders&invoice_id=${encodeURIComponent(invoice.id)}&nonce=${reminderNonce}`}
                     >
                       <BellRingIcon data-icon="inline-start" />Mahnung anlegen
                     </a>

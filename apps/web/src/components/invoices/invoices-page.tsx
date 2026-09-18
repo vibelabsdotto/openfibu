@@ -1,6 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useState } from "react"
+import { useSearchParams } from "next/navigation"
 import { useTable } from "@tanstack/react-table"
 import {
   ChevronLeftIcon,
@@ -13,8 +14,14 @@ import {
 } from "lucide-react"
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
 
 import {
   Empty,
@@ -56,6 +63,10 @@ import { useInvoiceList } from "./use-invoice-list"
 import { useInvoiceOwner, type InvoiceOwner } from "@/lib/invoice-api"
 import { RemovalRecovery } from "@/components/removal/removal-workflow"
 import { InvoiceDrawer } from "./invoice-drawer"
+import { QuoteEditor } from "./quote-editor"
+import { OpenItemsTab } from "./open-items-tab"
+import { TemplatesTab } from "./templates-tab"
+import { RemindersTab } from "./reminders-tab"
 import {
   invoiceTableColumns,
   invoiceTableFeatures,
@@ -74,22 +85,14 @@ const statusOptions = [
   { value: "sent", label: "Versandt" },
   { value: "cancelled", label: "Storniert" },
 ]
-const plannedTabs = [
-  {
-    value: "templates",
-    label: "Vorlagen",
-    title: "Wiederkehrende Rechnungen vorbereiten",
-    description:
-      "Kundenbezogene Vorlagen mit Positionen, Zahlungsvereinbarung und relativen Leistungszeiträumen werden hier verwaltet. Jede Verwendung erzeugt einen eigenständigen Entwurf.",
-  },
-  {
-    value: "reminders",
-    label: "Mahnungen",
-    title: "Fällige Rechnungen nachverfolgen",
-    description:
-      "Hier werden Zahlungserinnerungen und Mahnungen mit dem offenen Betrag, der Mahnstufe und dem bisherigen Versandverlauf zusammengeführt.",
-  },
-]
+const invoiceTabs = [
+  { value: "invoices", label: "Rechnungen" },
+  { value: "quotes", label: "Angebote" },
+  { value: "open-items", label: "Offene Posten" },
+  { value: "templates", label: "Vorlagen" },
+  { value: "reminders", label: "Mahnungen" },
+] as const
+type InvoiceTab = (typeof invoiceTabs)[number]["value"]
 export function InvoicesPage({
   userId,
   today,
@@ -103,9 +106,28 @@ export function InvoicesPage({
     : <Alert variant="destructive"><AlertTitle>Sitzung nicht bestätigt</AlertTitle><AlertDescription>Bitte im gewünschten Konto erneut anmelden oder die Seite neu öffnen.</AlertDescription></Alert>}</div>
   return <OwnerInvoicesPage key={`${owner.userId}:${owner.tenantId}:${owner.sessionId}`} userId={userId} today={today} owner={owner} />
 }
+function validInvoiceTab(value: string | null): InvoiceTab | null {
+  return value === "invoices" ||
+    value === "quotes" ||
+    value === "open-items" ||
+    value === "templates" ||
+    value === "reminders"
+    ? value
+    : null
+}
 function OwnerInvoicesPage({ userId, today, owner }: { userId: string; today: string; owner: InvoiceOwner }) {
   const [revision, setRevision] = useState(0)
-  const [tab, setTab] = useState("invoices")
+  const searchParams = useSearchParams()
+  // Einstieg aus dem Rechnungs-Drawer („Mahnung anlegen"): Der Link lädt
+  // /invoices neu, daher werden Tab und Vorbelegung einmalig initialisiert.
+  const [tab, setTab] = useState<InvoiceTab>(() => validInvoiceTab(searchParams.get("tab")) ?? "invoices")
+  const [quoteCreate, setQuoteCreate] = useState(false)
+  const [reminderPrefill] = useState<{ invoiceId: string; nonce: number } | null>(() => {
+    const invoiceId = searchParams.get("invoice_id")
+    const nonce = Number(searchParams.get("nonce") ?? "")
+    if (searchParams.get("tab") !== "reminders" || !invoiceId) return null
+    return { invoiceId, nonce: Number.isSafeInteger(nonce) ? nonce : 0 }
+  })
   const archived = false
   const documentType = tab === "quotes" ? "quote" : "invoice"
   const noun = documentType === "quote" ? "Angebote" : "Rechnungen"
@@ -203,7 +225,7 @@ function OwnerInvoicesPage({ userId, today, owner }: { userId: string; today: st
   }
   function saved() {
     toast.add({
-      title: "Entwurf gespeichert",
+      title: "Gespeichert",
       type: "success",
       priority: "low",
       timeout: 5000,
@@ -233,6 +255,14 @@ function OwnerInvoicesPage({ userId, today, owner }: { userId: string; today: st
           <PlusIcon data-icon="inline-start" />
           Rechnung erstellen
         </Button>}
+        {!archived && tab === "quotes" && <Button
+          id="create-quote"
+          className="w-fit shrink-0"
+          onClick={() => setQuoteCreate(true)}
+        >
+          <PlusIcon data-icon="inline-start" />
+          Angebot erstellen
+        </Button>}
       </header>
       <RemovalRecovery resource="invoices" owner={owner} onRemoved={removed} finalFocus={finalFocus} />
       <Tabs value={tab} onValueChange={(value) => { setTab(value); setRevision((current) => current + 1); resetFilters() }} className="min-w-0 gap-6">
@@ -242,9 +272,7 @@ function OwnerInvoicesPage({ userId, today, owner }: { userId: string; today: st
             className="w-max justify-start gap-4 px-0"
             aria-label="Rechnungsbereiche"
           >
-            <TabsTrigger value="invoices">Rechnungen</TabsTrigger>
-            <TabsTrigger value="quotes">Angebote</TabsTrigger>
-            {plannedTabs.map((item) => (
+            {invoiceTabs.map((item) => (
               <TabsTrigger key={item.value} value={item.value}>
                 {item.label}
               </TabsTrigger>
@@ -368,7 +396,7 @@ function OwnerInvoicesPage({ userId, today, owner }: { userId: string; today: st
                   {hasFilters
                     ? "Ändere die Suche oder setze die Filter zurück."
                     : archived ? "Entfernte Datensätze erscheinen hier. Sie bleiben dauerhaft lesbar."
-                    : documentType === "quote" ? "Gespeicherte Angebote werden hier angezeigt. Die Angebotserstellung ist im neuen Frontend noch nicht verfügbar."
+                    : documentType === "quote" ? "Lege ein Angebot mit Positionen und Gültigkeit an."
                     : "Erstelle deinen ersten Rechnungsentwurf. Eine Nummer wird erst bei der Finalisierung vergeben."}
                 </EmptyDescription>
               </EmptyHeader>
@@ -514,28 +542,31 @@ function OwnerInvoicesPage({ userId, today, owner }: { userId: string; today: st
             </>
           )}
         </TabsContent>}
-        {plannedTabs.map((item) => (
-          <TabsContent key={item.value} value={item.value}>
-            <Empty className="min-h-72 rounded-xl border bg-background">
-              <EmptyHeader>
-                <Badge variant="secondary" className="self-center">
-                  Geplant
-                </Badge>
-                <EmptyTitle>{item.title}</EmptyTitle>
-                <EmptyDescription>
-                  {item.description} Dieser Bereich ist im neuen Frontend noch
-                  nicht verfügbar.
-                </EmptyDescription>
-              </EmptyHeader>
-            </Empty>
-          </TabsContent>
-        ))}
+        {tab === "open-items" && <TabsContent value="open-items" className="min-w-0">
+          <OpenItemsTab
+            key={`${owner.userId}:${owner.tenantId}:${owner.sessionId}`}
+            userId={userId}
+            today={today}
+            owner={owner}
+          />
+        </TabsContent>}
+        {tab === "templates" && <TabsContent value="templates" className="min-w-0">
+          <TemplatesTab
+            key={`${owner.userId}:${owner.tenantId}:${owner.sessionId}`}
+            today={today}
+            owner={owner}
+          />
+        </TabsContent>}
+        {tab === "reminders" && <TabsContent value="reminders" className="min-w-0">
+          <RemindersTab prefill={reminderPrefill} />
+        </TabsContent>}
       </Tabs>
       {selection && (
         <InvoiceDrawer
           key={`${owner.userId}:${owner.tenantId}:${owner.sessionId}:${selection.id ?? "new"}`}
           invoiceId={selection.id}
           userId={userId}
+          today={today}
           opener={selection.opener}
           onClosed={() => setSelection(null)}
           onSaved={saved}
@@ -543,6 +574,32 @@ function OwnerInvoicesPage({ userId, today, owner }: { userId: string; today: st
           finalFocus={finalFocus}
         />
       )}
+      <Dialog
+        open={quoteCreate}
+        onOpenChange={(next) => {
+          if (!next) setQuoteCreate(false)
+        }}
+      >
+        <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>Angebot erstellen</DialogTitle>
+            <DialogDescription>
+              Kunde, Positionen und Gültigkeit festlegen. Das Angebot lässt sich
+              später aus der Übersicht in eine Rechnung umwandeln.
+            </DialogDescription>
+          </DialogHeader>
+          {quoteCreate && (
+            <QuoteEditor
+              today={today}
+              onSaved={() => {
+                setQuoteCreate(false)
+                saved()
+              }}
+              onCancel={() => setQuoteCreate(false)}
+            />
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }
