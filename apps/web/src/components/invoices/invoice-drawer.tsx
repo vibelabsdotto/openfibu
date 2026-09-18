@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { DownloadIcon } from "lucide-react";
+import { BellRingIcon, DownloadIcon } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
   AlertDialog,
@@ -412,6 +412,15 @@ export function InvoiceDrawer({
                 <Button variant="outline" onClick={close}>
                   Schließen
                 </Button>
+                {invoice.document_type === "invoice" && !invoice.archived &&
+                  ["sent", "partial", "overdue"].includes(invoice.status) && (
+                    <a
+                      className={buttonVariants({ variant: "outline" })}
+                      href={`/reminders?invoice_id=${encodeURIComponent(invoice.id)}`}
+                    >
+                      <BellRingIcon data-icon="inline-start" />Mahnung anlegen
+                    </a>
+                  )}
                 {invoice.pdf_sha256 && (
                   <a className={buttonVariants()} href={`/v1/invoices/${encodeURIComponent(invoice.id)}/pdf`} download>
                     <DownloadIcon data-icon="inline-start" />Original-PDF

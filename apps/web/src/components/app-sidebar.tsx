@@ -22,23 +22,33 @@ import {
 } from "@/components/ui/sidebar"
 import {
   ArrowRightLeftIcon,
+  BellRingIcon,
   BookOpenIcon,
   Building2Icon,
   ChartNoAxesCombinedIcon,
   FileTextIcon,
+  FilePlus2Icon,
   GalleryVerticalEndIcon,
   LayoutDashboardIcon,
+  LayoutTemplateIcon,
+  LockIcon,
   ReceiptTextIcon,
   SettingsIcon,
+  WalletIcon,
 } from "lucide-react"
 
 const navigation = [
   { href: "/", label: "Übersicht", icon: LayoutDashboardIcon },
   { href: "/invoices", label: "Rechnungen", icon: FileTextIcon },
+  { href: "/quotes", label: "Angebote", icon: FilePlus2Icon },
+  { href: "/invoices/open-items", label: "Offene Posten", icon: WalletIcon },
+  { href: "/invoice-templates", label: "Vorlagen", icon: LayoutTemplateIcon },
+  { href: "/reminders", label: "Mahnungen", icon: BellRingIcon },
   { href: "/documents", label: "Belege", icon: ReceiptTextIcon },
   { href: "/transactions", label: "Umsätze", icon: ArrowRightLeftIcon },
   { href: "/contacts", label: "Unternehmensdaten", icon: Building2Icon },
   { href: "/bookkeeping", label: "Buchhaltung", icon: BookOpenIcon },
+  { href: "/periods", label: "Perioden", icon: LockIcon },
   { href: "/reports", label: "Steuern", icon: ChartNoAxesCombinedIcon },
 ]
 
