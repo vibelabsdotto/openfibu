@@ -10,6 +10,7 @@ import {
   unique,
   uniqueIndex,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   uuid,
@@ -527,6 +528,26 @@ export type BankSyncRunRow = typeof bankSyncRuns.$inferSelect;
 export type BankSourceRow = typeof bankSources.$inferSelect;
 export type BankTransactionRow = typeof bankTransactions.$inferSelect;
 
+/** Retained workflow state never adds columns to hashed business originals. */
+export const workflowRemovals = pgTable(
+  'workflow_removals',
+  {
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => tenants.id),
+    entityKind: text('entity_kind').notNull(),
+    entityId: uuid('entity_id').notNull(),
+    archivedAt: timestamp('archived_at', { withTimezone: true })
+      .notNull()
+      .default(sql`clock_timestamp()`),
+    actor: text('actor').notNull(),
+    originalState: jsonb('original_state').notNull(),
+    restoredAt: timestamp('restored_at', { withTimezone: true }),
+    restoredBy: text('restored_by'),
+  },
+  (t) => [primaryKey({ columns: [t.tenantId, t.entityKind, t.entityId] })],
+);
+
 /** Full schema — used for the drizzle instance. */
 export const databaseSchema = {
   user,
@@ -536,6 +557,7 @@ export const databaseSchema = {
   apiTokens,
   tenants,
   tenantSettings,
+  workflowRemovals,
   ...ledgerSchema,
   ...bankingSchema,
   ...filingSchema,

@@ -17,6 +17,8 @@ export const runtimeTables: Readonly<Record<string, readonly string[]>> = {
   asset_categories: ['SELECT', 'UPDATE'],
   tax_keys: read,
   audit_events: append,
+  // Archive markers are retained; UPDATE only for audited bank recovery.
+  workflow_removals: lockableAppend,
   account: mutable,
   session: mutable,
   user: mutable,
@@ -65,15 +67,19 @@ export const runtimeTables: Readonly<Record<string, readonly string[]>> = {
   invoice_service_contracts: lockableAppend,
   invoice_service_events: lockableAppend,
   invoice_required_field_requests: append,
-  filing_records: append,
+  // Retained removal locks these roots; immutable row triggers still reject
+  // ordinary UPDATEs. DELETE remains ungranted because removal is a sidecar.
+  filing_records: lockableAppend,
   filing_sources: append,
   filing_events: append,
-  closing_records: append,
+  closing_records: lockableAppend,
   closing_sources: append,
   closing_documents: append,
   closing_events: append,
   // SHARE source locks need UPDATE; immutable DB triggers still reject edits.
-  booking_evidence: lockableAppend,
+  // DELETE only within an audited draft delete. Deferred SQL guard requires
+  // the draft to be gone; ordinary evidence UPDATE/DELETE remains forbidden.
+  booking_evidence: mutable,
   booking_capture_policies: lockableAppend,
   booking_capital_classifications: append,
 };
@@ -81,6 +87,10 @@ export const runtimeTables: Readonly<Record<string, readonly string[]>> = {
 // Invoker-rights helpers used by actual triggers and business SQL. Trigger
 // invocation does not require an EXECUTE grant. Restore is deliberately absent.
 export const runtimeFunctions = [
+  'va_workflow_delete_active()',
+  'va_workflow_archive_reason(uuid,text,uuid)',
+  'va_delete_workflow_record(uuid,text,uuid,text)',
+  'va_workflow_delete_state(uuid,text,uuid)',
   'booking_acquisition_cost(bookings)',
   'booking_tax_fields(bookings)',
   'booking_tax_context_valid(jsonb)',
@@ -88,6 +98,15 @@ export const runtimeFunctions = [
   'booking_tax_component_plan(bookings)',
   'booking_tax_components_valid(bookings)',
   'journal_lock_tenant(uuid)',
+  'va_workflow_table(text)',
+  'va_workflow_kind(text)',
+  'va_workflow_is_removed(uuid,text,uuid)',
+  'va_workflow_invoice_issued(uuid,jsonb)',
+  'va_workflow_protected(uuid,regclass,jsonb,text[])',
+  'va_workflow_delete_reason(uuid,text,uuid)',
+  'va_workflow_removal_state(uuid,text,uuid)',
+  'va_withdraw_imported_booking(uuid,text,uuid,text)',
+  'va_restore_workflow_record(uuid,text,uuid,text)',
   'invoice_payment_terms_valid(jsonb,boolean)',
   'monthly_service_ratio(bigint,bigint,bigint)',
   'monthly_service_pair(text,text,text,text,bigint)',

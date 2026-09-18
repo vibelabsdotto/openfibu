@@ -27,6 +27,9 @@ export const EXCLUDED_TABLES: ReadonlySet<string> = new Set([
   'account',
   'verification',
   'api_tokens',
+  // Registration admission is auth policy, not financial backup data. Restore
+  // leaves registration closed until the owner deliberately configures it.
+  'tenant_settings',
   '__vibeaccounting_migrations',
   '__drizzle_migrations',
 ]);
@@ -98,6 +101,7 @@ export const BACKUP_TABLE_ORDER: readonly string[] = [
   'filing_sources',
   'filing_events',
   'reminders',
+  'workflow_removals',
 ];
 
 /**

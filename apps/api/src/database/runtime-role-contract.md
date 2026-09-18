@@ -89,15 +89,36 @@ DB_RUNTIME_ROLE=va_runtime npm run db:grant-runtime --workspace apps/api
 
 For a restore, follow `common/audit-restore-contract.md` using the owner on an empty fully migrated target. Replay original audit rows before `journal_begin_restore`, retain all triggers, and verify source equality plus enumerated restore observations. Apply runtime grants afterward. A runtime connection cannot activate that helper or gain its capability by `SET vibe.restore='on'`.
 
+## Retained workflow removals
+
+Migration `0053_workflow_removal.sql` adds only `workflow_removals`, not fields on business rows. Archive metadata therefore does not change existing `to_jsonb` originals or snapshot hashes. Runtime receives SELECT, INSERT and UPDATE on this sidecar, never DELETE/TRUNCATE. The reviewed `va_workflow_*`, `va_remove_workflow_record` and `va_restore_workflow_record` invoker functions are listed in `db-privileges.ts`, including `va_workflow_invoice_issued(uuid,jsonb)` from `0054`. No SECURITY DEFINER function or new owner-only restore capability is introduced. The runtime's bank-workflow recovery function is distinct from the forbidden `journal_begin_restore(text)` helper.
+
+Database guards validate eligibility under the tenant journal lock, retain the full original row in audited markers, protect archived rows and nested contents against changes, and reject unknown or unreadable foreign-key dependencies. Draft bank withdrawal detaches active draft children rather than deleting them. Only an imported draft bank head can be explicitly restored, with timestamps and audit retained. A restored identity is never replaced by a new duplicate import.
+
+Original files remain available through the existing download. Existing evidence links to archived documents remain valid, including generated posting evidence. Archive state is not an integrity failure. The API rejects new manual assignment to removed working records. Exact authenticated backup restore inserts markers after the complete business graph and before period locks; original audit events and archive timestamps are preserved, with normal restore observations. Public Dev grants must not be changed for verification.
+
 ## Why some UPDATE grants remain
+
+Draft purge also grants DELETE on `booking_evidence`. This is not an ordinary
+evidence-editing capability: migration `0058_draft_evidence_purge.sql` requires
+the exact tenant/draft purge context and the complete existing purge admission.
+A deferred constraint checks that the draft is actually gone and its purge
+audit exists before commit. Standalone evidence deletion, every evidence UPDATE,
+and deletion of posted/reversed/archived or otherwise protected sources remain
+rejected. Each deleted draft-evidence row is retained byte-for-byte in a new
+`booking_evidence.db.delete` audit before-image; earlier audit events and original
+documents remain unchanged. Existing backup export includes these audit rows.
+No FK, restore permission, or general immutable-row guard is removed.
 
 PostgreSQL requires UPDATE permission for existing `SELECT ... FOR UPDATE/FOR SHARE` statements and for the closing source table SHARE locks. The runtime therefore needs UPDATE on `tenants`, `asset_categories`, `asset_depreciations`, `asset_disposals`, `invoice_corrections`, `booking_evidence` and `booking_capture_policies`, in addition to ordinarily mutable business tables. Immutable accounting rows still have their existing database guards. The global asset catalog and tenant rows are not claimed to be immutable against stolen database credentials. The runtime receives no INSERT or DELETE on those two global tables. Removing these lock-required grants without changing the actual business SQL breaks documents/import/auth locking, asset creation and closing preparation.
 
 Audit triggers and application audit writers run with invoker privileges. They require INSERT on `audit_events` and EXECUTE on specifically listed helper functions. Trigger invocation itself does not require a runtime grant on each trigger routine. The grant step does not convert triggers to SECURITY DEFINER and does not introduce privileged functions or cryptographic infrastructure.
 
+Retained closing and filing removals also lock their original roots with `SELECT ... FOR UPDATE`. `closing_records` and `filing_records` therefore use SELECT, INSERT and UPDATE, with no DELETE. Their immutable triggers still reject ordinary row UPDATEs. Archive markers do not change the roots, snapshots, hashes or events.
+
 ## Expected negative results
 
-Run destructive probes only in a disposable verification database. The general automated privilege matrix has been removed; these expected results remain requirements, not current test coverage.
+Run local destructive probes only inside a fresh verification-owned schema in the existing `vibeaccounting_dev` on loopback port 55436. Do not create another database or change database or `public` ACLs. Close the separate ephemeral LOGIN connections, drop only the owned schema and role, and read back their absence. The general automated privilege matrix has been removed; these expected results remain requirements, not complete current test coverage.
 
 | Attempt using the runtime login | Expected result |
 | --- | --- |
@@ -109,7 +130,7 @@ Run destructive probes only in a disposable verification database. The general a
 | UPDATE/DELETE audit_events; UPDATE migration ledger | SQLSTATE `42501` |
 | SELECT journal_begin_restore('restore:unauthorized') | SQLSTATE `42501`, helper execution denied |
 | SET session_replication_role='replica'; SET ROLE va_owner | SQLSTATE `42501` |
-| SET LOCAL vibe.restore='on' then legacy INSERT | `journal_restore_allowed()` stays false; INSERT fails `23514`, `restricted_restore_required` |
+| SET LOCAL vibe.restore='on' then attempt restore-only archive state | `journal_restore_allowed()` stays false; live guards replace supplied archive timestamps and original-state claims. The removed legacy lifecycle is not a current restore probe. |
 | GRANT TRUNCATE ON bookings TO itself | PostgreSQL may only warn; readback must still show no TRUNCATE privilege |
 
 ## Protected history is not authenticated provenance
@@ -121,5 +142,11 @@ A runtime INSERT permission does not authenticate an appended actor claim. There
 ## Verification
 
 The remaining application suites are not an execution test for compiled operator programs, a complete startup/upgrade matrix, password authentication, PG17 MAINTAIN privileges or deployed role separation. Database verification may use only the existing `vibeaccounting_dev`, without creating another database or changing its public grants. The current command and limits are in `../../../../AGENTS.md` and `../../../../docs/CONTRACT.md`. Typecheck, lint and build do not establish database execution or deployment acceptance.
+
+The local retained-removal check uses a separate non-owner LOGIN, not owner `SET ROLE`, and imports the exact runtime capabilities into a fully migrated private schema. Its scope is private-schema equivalence, not production startup. Ambient database PUBLIC TEMP remains unchanged and makes the real `assertRuntimeRole` fail with `database_owner_create_or_temp`. Application identity is synthetic; trust authentication and direct service calls do not verify HTTP authorization or production credentials.
+
+Migration `0055_workflow_consumers.sql` aligns the current closing source-hash projection with the API, including `tax_model_version` and `tax_rule_version`. New preparation and approval require the current calculator/tax version tuple; historical snapshots remain readable, and exact restricted restore preserves their original hash projection. The private-schema non-owner check now creates a closing through the real service before exercising removal and the independent immutable UPDATE and DELETE restrictions. Actual ExportService backup replay also preserves a service-created closing successor and its archived predecessor. This replaces the earlier SQL-compatible fixture workaround, not the production-startup and authentication limits above.
+
+The same additive migration excludes removed drafts from live closing sources, allows only the validated self-FK `replaces_id` ancestry of closing/filing roots, and rejects new template JSON references to archived articles. It preserves routine OIDs, ACLs, fixed search paths and existing triggers. No new runtime function capability is required; a drifted prior routine body aborts the migration instead of silently widening its changes.
 
 Packaging requires the existing `db:migrate = tsx scripts/db-migrate.ts` and `db:grant-runtime = tsx scripts/db-runtime-grants.ts`, the compiled `db-upgrade.js`, compatibility scripts and `db-privileges.js`, and the full `dist`, seed and numbered SQL assets in the API image. Deployment automation must inject owner credentials only into the upgrade job and gate HTTP startup on its successful exit. The obsolete `scripts/migrate.ts` compatibility entry must not call the HTTP lifecycle to perform operator work.

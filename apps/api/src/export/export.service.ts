@@ -568,6 +568,7 @@ export class ExportService {
         filingTables.has(table) ||
         closingTables.has(table) ||
         table === 'accounting_periods' ||
+        table === 'workflow_removals' ||
         table === 'invoice_tax_supplement_attempts' ||
         table === 'invoice_tax_supplement_outcomes' ||
         table === 'invoice_pending_tax_attempts' ||
@@ -661,6 +662,14 @@ export class ExportService {
         if (rows.length) dataChunks.push(buildInsertStatement(table, rows));
       }
     }
+    // Removal guards inspect complete retained records and their source/event
+    // chains. Do not freeze a restored invoice before its items and final state
+    // have been reconstructed. Keep every ordinary database guard enabled.
+    const removals = buildInsertStatement(
+      'workflow_removals',
+      daten.workflow_removals ?? [],
+    );
+    if (removals) dataChunks.push(removals);
     const periods = buildInsertStatement(
       'accounting_periods',
       daten.accounting_periods ?? [],
@@ -713,6 +722,14 @@ export class ExportService {
         rowCounts[table] ?? 0,
       ]),
     );
+    // The central restore audit trigger prefixes the original marker event.
+    // Both active and already-restored markers produce one observation each.
+    observationCounts['restore.workflow.archive'] = (
+      daten.workflow_removals ?? []
+    ).filter((row) => row.restored_at === null).length;
+    observationCounts['restore.workflow.restore'] = (
+      daten.workflow_removals ?? []
+    ).filter((row) => row.restored_at !== null).length;
     // A legacy high-water mark without an imported ordinary reservation
     // causes the guarded writer to add one separately labelled observation.
     const allocations = await this.db.execute(sql`

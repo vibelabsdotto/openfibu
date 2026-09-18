@@ -377,7 +377,9 @@ export async function bookingControls(
     left join lateral(select a.occurred_at from audit_events a where a.tenant_id=b.tenant_id and a.entity_id=b.id and
       ((a.action='booking.db.insert' and a.after->>'status'='posted') or (a.action='booking.db.update' and a.before->>'status'='draft' and a.after->>'status'='posted'))
       order by a.occurred_at,a.id limit 1) posting on true
-    where b.tenant_id=${tenant} order by b.booking_date,b.id`);
+    where b.tenant_id=${tenant}
+      and not va_workflow_is_removed(b.tenant_id,'booking',b.id)
+    order by b.booking_date,b.id`);
   const items: BookingControlItem[] = [];
   const blockers = new Map<string, string[]>();
   const warnings = new Map<string, string[]>();

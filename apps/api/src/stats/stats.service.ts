@@ -4,6 +4,7 @@ import { toEur } from '../money';
 import { tenantId } from '../common/tenant';
 import { BilanzService } from '../bilanz/bilanz.service';
 import { DatabaseService } from '../database/database.service';
+import { workflowRecordFilter } from '../common/workflow-removal';
 
 export interface StatsShape {
   bookings: number;
@@ -35,11 +36,13 @@ export class StatsService {
   async stats(): Promise<StatsShape> {
     const tid = tenantId();
     const bookingsRes = await this.db.execute(
-      sql`select count(*)::int as c from bookings where tenant_id = ${tid}`,
+      sql`select count(*)::int as c from bookings where tenant_id = ${tid}
+        and ${workflowRecordFilter('booking', sql`bookings.id`)}`,
     );
     const openRes = await this.db.execute(
       sql`select count(*)::int as c from bookings b
         where b.tenant_id = ${tid} and b.type = 'bank'
+        and ${workflowRecordFilter('booking', sql`b.id`)}
         and not exists (select 1 from bookings k where k.parent_booking_id = b.id and k.tenant_id = ${tid} and k.status in ('posted', 'reversed'))`,
     );
     const invoicesRes = await this.db.execute(
