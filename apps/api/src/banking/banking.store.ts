@@ -1,11 +1,18 @@
-import { Injectable } from '@nestjs/common';
+import { HttpException, Injectable } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { DatabaseService } from '../database/database.service';
 import { DocumentsService } from '../documents/documents.service';
+import { validateBankSourceContent } from '../documents/bank-source';
 import type { AuthContext } from '../auth/auth.types';
 import { currentTenant } from '../common/tenant';
 import { writeAudit, type DbExecutor } from '../common/audit';
+import {
+  readWorkflowRemoval,
+  readImportedBookingWithdrawal,
+  withdrawImportedBooking,
+  workflowRecordFilter,
+} from '../common/workflow-removal';
 import { TAX_MODEL_VERSION, TAX_RULE_VERSION } from '../common/tax-cases';
 import { toEur, toMinor } from '../money';
 import type { FintsAccount, FintsStep } from './fints/types';
@@ -18,6 +25,8 @@ import type {
   MappingInput,
   RunRow,
   TransactionRow,
+  BankingRecoveryAction,
+  ImportItemStatus,
 } from './banking.types';
 import {
   accountIdentity,
@@ -36,8 +45,8 @@ const connectionColumns = sql.raw(
 
 type DedupeRow = Pick<
   TransactionRow,
-  'identity_key' | 'fingerprint' | 'bank_reference' | 'status'
-> & { run_id: string };
+  'identity_key' | 'fingerprint' | 'bank_reference' | 'status' | 'booking_id'
+> & { run_id: string; archived: boolean };
 
 /** Source rows survive partial commits, disconnects and restore. A reference
  * once seen reused must never become a stable ID again in a smaller window. */
@@ -58,8 +67,12 @@ function dedupeKnowledge(history: DedupeRow[]) {
     runs.add(runRef);
     fingerprints.set(ref, t.fingerprint);
   }
-  const imported = history.filter((t) => t.status === 'imported');
-  return { reused, imported };
+  // Removed occurrences still reserve their identity and multiplicity. They
+  // are not active duplicates and can only return through explicit restore.
+  const retained = history.filter((t) => t.status === 'imported');
+  const imported = retained.filter((t) => !t.archived);
+  const removed = retained.filter((t) => t.archived);
+  return { reused, retained, imported, removed };
 }
 
 function fallbackOrdinal(identity: string) {
@@ -77,29 +90,56 @@ function dedupeIdentity(
   const reused = ref !== null && knowledge.reused.has(ref);
   if (ref && !reused) {
     const identity = 'ref:' + digest(ref);
+    const match = knowledge.retained.find((t) => t.identity_key === identity);
     return {
       identity,
       reused,
-      duplicate: knowledge.imported.some((t) => t.identity_key === identity),
+      duplicate: !!match && !match.archived,
+      removed: match?.archived
+        ? match
+        : !match
+          ? knowledge.removed.find((t) => t.fingerprint === fingerprint)
+          : undefined,
     };
   }
   // Stable IDs imported before reuse was discovered consume an occurrence too.
   // Count imports, not their largest ordinal: a partial commit can leave holes.
-  const imported = knowledge.imported.filter(
+  const retained = knowledge.retained.filter(
     (t) =>
       t.fingerprint === fingerprint &&
       (t.identity_key.startsWith('fallback:') ||
         (t.bank_reference !== null && knowledge.reused.has(t.bank_reference))),
   );
-  const duplicate = occurrence <= imported.length;
-  const highest = imported.reduce(
-    (n, t) => Math.max(n, fallbackOrdinal(t.identity_key)),
-    imported.length,
+  retained.sort(
+    (a, b) => fallbackOrdinal(a.identity_key) - fallbackOrdinal(b.identity_key),
   );
-  const ordinal = duplicate
-    ? occurrence
-    : highest + occurrence - imported.length;
-  return { identity: `fallback:${fingerprint}:${ordinal}`, reused, duplicate };
+  const match = retained[occurrence - 1];
+  const highest = retained.reduce(
+    (n, t) => Math.max(n, fallbackOrdinal(t.identity_key)),
+    retained.length,
+  );
+  const ordinal = match ? occurrence : highest + occurrence - retained.length;
+  return {
+    identity: `fallback:${fingerprint}:${ordinal}`,
+    reused,
+    duplicate: !!match && !match.archived,
+    removed: match?.archived
+      ? match
+      : !match
+        ? knowledge.removed.find(
+            (t) => t.fingerprint === fingerprint && !retained.includes(t),
+          )
+        : undefined,
+  };
+}
+
+function recovery(bookingId: string): BankingRecoveryAction {
+  return {
+    action: 'restore_bank_transaction',
+    method: 'POST',
+    path: `/v1/banking/bookings/${bookingId}/restore`,
+    booking_id: bookingId,
+  };
 }
 
 @Injectable()
@@ -403,7 +443,10 @@ export class BankingStore {
   private async history(tx: DbExecutor, auth: AuthContext, account: string) {
     return (
       await tx.execute(
-        sql`SELECT run_id,identity_key,fingerprint,bank_reference,status FROM bank_transactions WHERE tenant_id=${auth.tenantId} AND bank_account_id=${account}`,
+        sql`SELECT t.run_id,t.identity_key,t.fingerprint,t.bank_reference,t.status,t.booking_id,
+          ${workflowRecordFilter('booking', sql`t.booking_id`, true)} AS archived
+          FROM bank_transactions t WHERE t.tenant_id=${auth.tenantId} AND t.bank_account_id=${account}
+          ORDER BY t.created_at,t.id`,
       )
     ).rows as DedupeRow[];
   }
@@ -417,6 +460,7 @@ export class BankingStore {
     return (
       (
         await tx.execute(sql`SELECT 1 FROM bookings b WHERE b.tenant_id=${auth.tenantId} AND b.type='bank' AND b.booking_date=${date} AND b.amount=${amount}
+      AND ${workflowRecordFilter('booking', sql`b.id`)}
       AND (b.bank_account_id IS NULL OR b.bank_account_id=${a}) AND NOT EXISTS(SELECT 1 FROM bank_transactions t WHERE t.tenant_id=b.tenant_id AND t.booking_id=b.id) LIMIT 1`)
       ).rows.length > 0
     );
@@ -447,17 +491,24 @@ export class BankingStore {
       const current = await this.links(auth, connectionId, tx);
       if (links.some((l) => !current.some((c) => c.id === l.id)))
         fail('account_mapping_changed', 409);
-      await tx.execute(
-        sql`INSERT INTO bank_sync_runs(id,tenant_id,connection_id,from_date,to_date) VALUES(${id},${auth.tenantId},${connectionId},${from},${to})`,
-      );
+      if (transactions.length)
+        await tx.execute(
+          sql`INSERT INTO bank_sync_runs(id,tenant_id,connection_id,from_date,to_date) VALUES(${id},${auth.tenantId},${connectionId},${from},${to})`,
+        );
       const docs = new Map<
         string,
         { id: string; document: string; sha: string; link: LinkRow }
       >();
+      const sourceKeys = new Set<string>();
       for (const source of sources) {
         const link = links.find((l) => l.account_key === source.account_key);
-        if (!link || docs.has(source.source_key) || !source.source_key)
+        if (!link || sourceKeys.has(source.source_key) || !source.source_key)
           fail('bank_result_incomplete', 409);
+        sourceKeys.add(source.source_key);
+        if (!transactions.length) {
+          await validateBankSourceContent(source.bytes, source.format);
+          continue;
+        }
         const document = await this.documents.stageBankSource(tx, {
           bytes: source.bytes,
           format: source.format,
@@ -475,7 +526,7 @@ export class BankingStore {
         });
       }
       if (
-        links.some((l) => ![...docs.values()].some((d) => d.link.id === l.id))
+        links.some((l) => !sources.some((s) => s.account_key === l.account_key))
       )
         fail('bank_result_incomplete', 409);
       const occurrences = new Map<string, number>();
@@ -521,6 +572,8 @@ export class BankingStore {
             fingerprint: fp,
             bank_reference: ref,
             status: 'new',
+            booking_id: null,
+            archived: false,
           }));
         knowledgeByAccount.set(
           account,
@@ -535,7 +588,7 @@ export class BankingStore {
         const prior = knowledge.imported;
         const occurrenceKey = digest([account, fp]);
         const ordinal = (occurrences.get(occurrenceKey) ?? 0) + 1;
-        const { identity, reused, duplicate } = dedupeIdentity(
+        const { identity, reused, duplicate, removed } = dedupeIdentity(
           knowledge,
           fp,
           ref,
@@ -547,6 +600,11 @@ export class BankingStore {
         if (!t.booked || t.currency !== 'EUR') {
           status = 'unsupported';
           review = !t.booked ? 'not_booked' : 'currency_not_supported';
+        } else if (removed) {
+          // Preserve the existing raw status contract. Public state is derived
+          // from the retained head, including after it is restored.
+          status = 'review';
+          review = 'bank_transaction_removed';
         } else if (duplicate) status = 'duplicate';
         else if (reused) {
           status = 'review';
@@ -600,9 +658,11 @@ export class BankingStore {
       await this.authorize(auth, true, tx);
       await writeAudit(tx, {
         actor: auth.email,
-        action: 'banking.sync.preview',
-        entity: 'bank_sync_run',
-        entityId: id,
+        action: transactions.length
+          ? 'banking.sync.preview'
+          : 'banking.sync.completed',
+        entity: transactions.length ? 'bank_sync_run' : 'bank_connection',
+        entityId: transactions.length ? id : connectionId,
         after: {
           connection_id: connectionId,
           transaction_count: transactions.length,
@@ -610,7 +670,7 @@ export class BankingStore {
         },
       });
     });
-    return id;
+    return transactions.length ? id : undefined;
   }
 
   async recordFailure(
@@ -619,24 +679,76 @@ export class BankingStore {
     from: string,
     to: string,
   ) {
-    const id = randomUUID();
     await this.atomic(auth, async (tx) => {
       await this.connection(auth, connectionId, tx);
-      await tx.execute(
-        sql`INSERT INTO bank_sync_runs(id,tenant_id,connection_id,from_date,to_date) VALUES(${id},${auth.tenantId},${connectionId},${from},${to})`,
-      );
-      await tx.execute(
-        sql`UPDATE bank_sync_runs SET status='failed' WHERE tenant_id=${auth.tenantId} AND id=${id}`,
-      );
       await writeAudit(tx, {
         actor: auth.email,
         action: 'banking.sync.failed',
-        entity: 'bank_sync_run',
-        entityId: id,
-        after: { connection_id: connectionId, status: 'failed' },
+        entity: 'bank_connection',
+        entityId: connectionId,
+        after: { connection_id: connectionId, status: 'failed', from, to },
       });
     });
-    return id;
+  }
+
+  private async dedupeDecisions(
+    tx: DbExecutor,
+    auth: AuthContext,
+    rows: TransactionRow[],
+    ownRunId?: string,
+  ) {
+    const knowledgeByAccount = new Map<
+      string,
+      ReturnType<typeof dedupeKnowledge>
+    >();
+    const decisions = new Map<string, ReturnType<typeof dedupeIdentity>>();
+    const occurrences = new Map<string, number>();
+    for (const t of [...rows].sort(
+      (a, b) =>
+        fallbackOrdinal(a.identity_key) - fallbackOrdinal(b.identity_key) ||
+        a.id.localeCompare(b.id),
+    )) {
+      if (!knowledgeByAccount.has(t.bank_account_id))
+        knowledgeByAccount.set(
+          t.bank_account_id,
+          dedupeKnowledge(
+            (await this.history(tx, auth, t.bank_account_id)).map((prior) =>
+              // A partial commit does not turn this run's unselected siblings
+              // into duplicates of its own selected occurrences.
+              prior.run_id === ownRunId && prior.status === 'imported'
+                ? { ...prior, status: 'new' }
+                : prior,
+            ),
+          ),
+        );
+      const knowledge = knowledgeByAccount.get(t.bank_account_id)!;
+      const key = digest([t.bank_account_id, t.fingerprint]);
+      const ordinal = (occurrences.get(key) ?? 0) + 1;
+      const decision = dedupeIdentity(
+        knowledge,
+        t.fingerprint,
+        t.bank_reference,
+        ordinal,
+      );
+      if (
+        !decision.duplicate &&
+        !decision.removed &&
+        t.review_reason === 'bank_transaction_removed'
+      ) {
+        // A removed preview may have arrived with a changed/missing reference.
+        // Restoring its retained head must not make that preview importable.
+        const retained = knowledge.retained.find(
+          (p) => p.fingerprint === t.fingerprint,
+        );
+        if (retained) {
+          decision.duplicate = !retained.archived;
+          decision.removed = retained.archived ? retained : undefined;
+        }
+      }
+      if (!t.bank_reference || decision.reused) occurrences.set(key, ordinal);
+      decisions.set(t.id, decision);
+    }
+    return { knowledgeByAccount, decisions };
   }
 
   async importDetail(
@@ -654,25 +766,28 @@ export class BankingStore {
         sql`SELECT t.*,a.name AS account_name FROM bank_transactions t JOIN bank_accounts a ON a.tenant_id=t.tenant_id AND a.id=t.bank_account_id WHERE t.tenant_id=${auth.tenantId} AND t.run_id=${id} ORDER BY t.booking_date,t.created_at,t.id`,
       )
     ).rows as TransactionRow[];
-    const counts = {
-      new: 0,
-      duplicate: 0,
-      review: 0,
-      unsupported: 0,
-      imported: 0,
-    };
-    for (const t of rows) counts[t.status]++;
-    return {
-      id: run.id,
-      connection_id: run.connection_id,
-      connection_name: run.connection_name,
-      status: run.status,
-      version: run.version,
-      from: day(run.from_date),
-      to: day(run.to_date),
-      created_at: iso(run.created_at)!,
-      counts,
-      items: rows.map((t) => ({
+    const { decisions } = await this.dedupeDecisions(tx, auth, rows, id);
+    const removals = new Map<
+      string,
+      Awaited<ReturnType<typeof readImportedBookingWithdrawal>>
+    >();
+    const items = [];
+    for (const t of rows) {
+      const decision = decisions.get(t.id)!;
+      const removedId =
+        t.status !== 'unsupported' ? decision.removed?.booking_id : null;
+      const stateId = t.booking_id ?? removedId;
+      if (stateId && !removals.has(stateId))
+        removals.set(stateId, await readImportedBookingWithdrawal(tx, stateId));
+      const removal = stateId ? removals.get(stateId) : undefined;
+      const status: ImportItemStatus = removal?.archived
+        ? 'removed'
+        : t.status !== 'imported' &&
+            t.status !== 'unsupported' &&
+            decision.duplicate
+          ? 'duplicate'
+          : t.status;
+      items.push({
         id: t.id,
         bank_account_id: t.bank_account_id,
         account_name: t.account_name,
@@ -684,18 +799,85 @@ export class BankingStore {
         counterparty_name: t.counterparty_name,
         counterparty_iban: t.counterparty_iban,
         purpose: t.purpose,
-        status: t.status,
-        review_reason: t.review_reason,
+        status,
+        review_reason:
+          status === 'removed'
+            ? 'bank_transaction_removed'
+            : t.review_reason === 'bank_transaction_removed'
+              ? null
+              : t.review_reason,
         booking_id: t.booking_id,
-      })),
+        archived: removal?.archived ?? false,
+        archived_at: removal?.archived_at ? iso(removal.archived_at) : null,
+        can_delete: status === 'imported' && removal?.can_delete === true,
+        delete_block_reason:
+          removal?.delete_block_reason ??
+          (status === 'imported' ? null : 'not_imported_by_run'),
+        recovery: status === 'removed' && stateId ? recovery(stateId) : null,
+      });
+    }
+    const counts = {
+      new: 0,
+      duplicate: 0,
+      review: 0,
+      unsupported: 0,
+      imported: 0,
+      removed: 0,
+    };
+    for (const t of items) counts[t.status]++;
+    // A duplicate in this preview may refer to a different run's removed head.
+    // Only this run's own committed heads determine its withdrawal state.
+    const owned = items.filter((t) => t.booking_id !== null);
+    const active = owned.filter((t) => !t.archived);
+    const archived = owned.length > 0 && active.length === 0;
+    const blocked = active.find((t) => !t.can_delete);
+    const canDelete =
+      run.status === 'committed' && active.length > 0 && !blocked;
+    return {
+      id: run.id,
+      connection_id: run.connection_id,
+      connection_name: run.connection_name,
+      status: run.status,
+      version: run.version,
+      from: day(run.from_date),
+      to: day(run.to_date),
+      created_at: iso(run.created_at)!,
+      counts,
+      archived,
+      archived_at: archived
+        ? (owned
+            .map((t) => t.archived_at)
+            .filter((t): t is string => typeof t === 'string')
+            .sort()
+            .at(-1) ?? null)
+        : null,
+      can_delete: canDelete,
+      delete_block_reason: canDelete
+        ? null
+        : archived
+          ? 'already_removed'
+          : (blocked?.delete_block_reason ??
+            (run.status !== 'committed'
+              ? 'import_not_committed'
+              : 'no_imported_transactions')),
+      items,
     };
   }
-  async listImports(auth: AuthContext, limit: number, offset: number) {
+  async listImports(
+    auth: AuthContext,
+    limit: number,
+    offset: number,
+    archived = false,
+  ) {
+    const removed = sql`(exists(select 1 from bank_transactions t where t.tenant_id=r.tenant_id and t.run_id=r.id and t.status='imported')
+      and not exists(select 1 from bank_transactions t where t.tenant_id=r.tenant_id and t.run_id=r.id and t.status='imported' and ${workflowRecordFilter('booking', sql`t.booking_id`)}))`;
+    const filter = sql`r.tenant_id=${auth.tenantId} and ${removed}=${archived}
+      and exists(select 1 from bank_transactions t where t.tenant_id=r.tenant_id and t.run_id=r.id)`;
     const result = await this.database.db.execute(
-      sql`SELECT id FROM bank_sync_runs WHERE tenant_id=${auth.tenantId} ORDER BY created_at DESC,id DESC LIMIT ${limit} OFFSET ${offset}`,
+      sql`SELECT r.id FROM bank_sync_runs r WHERE ${filter} ORDER BY r.created_at DESC,r.id DESC LIMIT ${limit} OFFSET ${offset}`,
     );
     const count = await this.database.db.execute(
-      sql`SELECT count(*)::int AS n FROM bank_sync_runs WHERE tenant_id=${auth.tenantId}`,
+      sql`SELECT count(*)::int AS n FROM bank_sync_runs r WHERE ${filter}`,
     );
     const items = await Promise.all(
       (result.rows as { id: string }[]).map(async (r) => {
@@ -706,13 +888,138 @@ export class BankingStore {
     );
     return { items, total: Number((count.rows[0] as { n: number }).n) };
   }
+  async removeImport(auth: AuthContext, id: string) {
+    return this.atomic(auth, async (tx) => {
+      // atomic() acquires the tenant journal lock before any row lock.
+      const run = (
+        await tx.execute(sql`SELECT status FROM bank_sync_runs
+        WHERE tenant_id=${auth.tenantId} AND id=${id} FOR UPDATE`)
+      ).rows[0] as { status: RunRow['status'] } | undefined;
+      if (!run) fail('not_found', 404);
+      if (run.status !== 'committed') fail('import_not_committed', 409);
+      const active = (
+        await tx.execute(sql`SELECT b.id,b.type,b.status,b.parent_booking_id
+        FROM bank_transactions t JOIN bookings b ON b.tenant_id=t.tenant_id AND b.id=t.booking_id
+        WHERE t.tenant_id=${auth.tenantId} AND t.run_id=${id} AND t.status='imported'
+          AND ${workflowRecordFilter('booking', sql`b.id`)}
+        ORDER BY b.id FOR UPDATE OF b`)
+      ).rows as {
+        id: string;
+        type: string;
+        status: string;
+        parent_booking_id: string | null;
+      }[];
+      const before = await this.importDetail(auth, id, tx);
+      if (!before.items.some((t) => t.booking_id))
+        fail('no_imported_transactions', 409);
+      const blocked = active.filter(
+        (b) =>
+          b.type !== 'bank' ||
+          b.status !== 'draft' ||
+          b.parent_booking_id !== null ||
+          !before.items.find((t) => t.booking_id === b.id)?.can_delete,
+      );
+      if (blocked.length)
+        throw new HttpException(
+          {
+            error: 'bank_import_removal_blocked',
+            message:
+              'Mindestens eine Banktransaktion wird bereits verwendet. Der Import wurde nicht entfernt.',
+            delete_block_reason:
+              before.items.find((t) => t.booking_id === blocked[0].id)
+                ?.delete_block_reason ?? 'booking_protected',
+            blocked_ids: blocked.map((b) => b.id),
+          },
+          409,
+        );
+      // Do not follow duplicate identities into another run or remove entries,
+      // source links, original documents or immutable import rows.
+      for (const b of active)
+        await withdrawImportedBooking(tx, b.id, auth.email);
+      if (active.length)
+        await writeAudit(tx, {
+          actor: auth.email,
+          action: 'banking.import.remove',
+          entity: 'bank_sync_run',
+          entityId: id,
+          after: { removed_booking_ids: active.map((b) => b.id) },
+        });
+      const detail = await this.importDetail(auth, id, tx);
+      if (!detail.archived) fail('bank_import_removal_unconfirmed', 409);
+      const removedIds = detail.items.flatMap((t) =>
+        t.booking_id && t.archived ? [t.booking_id] : [],
+      );
+      return {
+        ok: true as const,
+        id,
+        withdrawn: true as const,
+        archived: true as const,
+        removed_count: removedIds.length,
+        removed_booking_ids: removedIds,
+        replayed: active.length === 0,
+        import: detail,
+      };
+    });
+  }
+
+  async restoreBooking(auth: AuthContext, id: string) {
+    return this.atomic(auth, async (tx) => {
+      const original = (
+        await tx.execute(sql`SELECT t.run_id,t.id AS transaction_id,s.document_id,s.sha256
+        FROM bookings b JOIN bank_transactions t ON t.tenant_id=b.tenant_id AND t.booking_id=b.id
+        JOIN bank_sources s ON s.tenant_id=t.tenant_id AND s.id=t.source_id
+        WHERE b.tenant_id=${auth.tenantId} AND b.id=${id} AND b.type='bank'
+          AND b.parent_booking_id IS NULL AND t.status='imported' FOR UPDATE OF b`)
+      ).rows[0] as
+        | {
+            run_id: string;
+            transaction_id: string;
+            document_id: string;
+            sha256: string;
+          }
+        | undefined;
+      if (!original) fail('not_found', 404);
+      const before = await readWorkflowRemoval(tx, 'booking', id);
+      if (before.archived) {
+        await this.documents.verifyBankSourceOriginal(
+          tx,
+          original.document_id,
+          original.sha256,
+        );
+        await tx.execute(
+          sql`SELECT va_restore_workflow_record(${auth.tenantId}::uuid,'booking',${id}::uuid,${auth.email})`,
+        );
+      }
+      const removal = await readWorkflowRemoval(tx, 'booking', id);
+      const detail = await this.importDetail(auth, original.run_id, tx);
+      const transaction = detail.items.find(
+        (t) => t.id === original.transaction_id,
+      );
+      if (
+        removal.archived ||
+        transaction?.status !== 'imported' ||
+        transaction.booking_id !== id
+      )
+        fail('bank_transaction_restore_unconfirmed', 409);
+      return {
+        ok: true as const,
+        id,
+        restored: true as const,
+        replayed: !before.archived,
+        ...removal,
+        import_id: original.run_id,
+        transaction,
+      };
+    });
+  }
+
   async commit(auth: AuthContext, id: string, input: CommitInput) {
     const hash = digest([
       input.version,
       [...input.transaction_ids].sort(),
       [...(input.reviewed_ids ?? [])].sort(),
     ]);
-    await this.atomic(auth, async (tx) => {
+    return this.atomic(auth, async (tx) => {
       const run = (
         await tx.execute(
           sql`SELECT * FROM bank_sync_runs WHERE tenant_id=${auth.tenantId} AND id=${id} FOR UPDATE`,
@@ -721,7 +1028,7 @@ export class BankingStore {
       if (!run) fail('not_found', 404);
       if (run.status === 'committed') {
         if (run.commit_hash !== hash) fail('commit_conflict', 409);
-        return;
+        return this.importDetail(auth, id, tx);
       }
       if (run.status !== 'preview' || run.version !== input.version)
         fail('preview_stale', 409);
@@ -739,42 +1046,31 @@ export class BankingStore {
       // tenant journal lock covers this snapshot and every following insert.
       // Immutable preview identities cannot be rewritten when new knowledge
       // demotes a reference; require a fresh preview instead.
-      const knowledgeByAccount = new Map<
-        string,
-        ReturnType<typeof dedupeKnowledge>
-      >();
-      const decisions = new Map<string, ReturnType<typeof dedupeIdentity>>();
-      const occurrences = new Map<string, number>();
-      for (const t of [...rows].sort(
-        (a, b) =>
-          fallbackOrdinal(a.identity_key) - fallbackOrdinal(b.identity_key) ||
-          a.id.localeCompare(b.id),
-      )) {
-        if (!knowledgeByAccount.has(t.bank_account_id))
-          knowledgeByAccount.set(
-            t.bank_account_id,
-            dedupeKnowledge(await this.history(tx, auth, t.bank_account_id)),
-          );
-        const knowledge = knowledgeByAccount.get(t.bank_account_id)!;
-        const key = digest([t.bank_account_id, t.fingerprint]);
-        const ordinal = (occurrences.get(key) ?? 0) + 1;
-        const decision = dedupeIdentity(
-          knowledge,
-          t.fingerprint,
-          t.bank_reference,
-          ordinal,
-        );
-        if (!t.bank_reference || decision.reused) occurrences.set(key, ordinal);
-        decisions.set(t.id, decision);
-      }
+      const { knowledgeByAccount, decisions } = await this.dedupeDecisions(
+        tx,
+        auth,
+        rows,
+      );
       const selectedKeys = new Set<string>();
       for (const t of selected) {
+        const decision = decisions.get(t.id)!;
+        if (decision.removed?.booking_id)
+          throw new HttpException(
+            {
+              error: 'bank_transaction_removed',
+              message:
+                'Diese Banktransaktion wurde entfernt. Bitte den erhaltenen Vorgang ausdrücklich wiederherstellen.',
+              recovery: recovery(decision.removed.booking_id),
+            },
+            409,
+          );
         if (!['new', 'review'].includes(t.status))
           fail('transaction_not_importable', 409);
+        if (t.review_reason === 'bank_transaction_removed')
+          fail('preview_stale', 409);
         if (t.status === 'review' && !input.reviewed_ids?.includes(t.id))
           fail('transaction_review_required', 422);
         const prior = knowledgeByAccount.get(t.bank_account_id)!.imported;
-        const decision = decisions.get(t.id)!;
         const key = digest([t.bank_account_id, t.identity_key]);
         if (
           selectedKeys.has(key) ||
@@ -825,7 +1121,13 @@ export class BankingStore {
         );
         // Later selections must still see imports made earlier in this commit
         // for changed-reference/identity checks, without renumbering the plan.
-        prior.push({ ...t, run_id: id, status: 'imported' });
+        prior.push({
+          ...t,
+          run_id: id,
+          status: 'imported',
+          booking_id: booking,
+          archived: false,
+        });
       }
       // Even an empty or partial commit must retain verified originals for the whole immutable run.
       const sources = (
@@ -853,7 +1155,7 @@ export class BankingStore {
           reviewed: input.reviewed_ids?.length ?? 0,
         },
       });
+      return this.importDetail(auth, id, tx);
     });
-    return this.importDetail(auth, id);
   }
 }

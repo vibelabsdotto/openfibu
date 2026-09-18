@@ -21,6 +21,7 @@ import {
 } from '../emails/email-policy';
 import { DatabaseService } from '../database/database.service';
 import { currentTenant, tenantId } from '../common/tenant';
+import { assertWorkflowRecordActive } from '../common/workflow-removal';
 import { writeAudit, type DbExecutor } from '../common/audit';
 import {
   assertInvoiceOriginal,
@@ -261,6 +262,7 @@ export class TaxSupplementsService {
       throw new BadRequestException({ error: 'invalid_idempotency_key' });
     const actor = currentTenant().email;
     const reservation = await this.database.transaction(async (tx) => {
+      await assertWorkflowRecordActive(tx, 'invoice', invoiceId);
       // The same tenant quota and lock as ordinary invoice send.
       await tx.execute(
         sql`select pg_advisory_xact_lock(hashtextextended(${`invoice-email:${tenantId()}`},0))`,
@@ -447,6 +449,7 @@ export class TaxSupplementsService {
     assertSupplementOwner();
     validateInput(dto);
     const id = await this.database.transaction(async (tx) => {
+      await assertWorkflowRecordActive(tx, 'invoice', invoiceId);
       await tx.execute(
         sql`select pg_advisory_xact_lock(hashtextextended(${`tax-supplement-create:${tenantId()}`},0))`,
       );

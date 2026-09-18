@@ -3,6 +3,7 @@ import { isUUID } from 'class-validator';
 import { sql } from 'drizzle-orm';
 import type { DbExecutor } from '../common/audit';
 import { tenantId } from '../common/tenant';
+import { workflowRecordFilter } from '../common/workflow-removal';
 import { readDocumentOriginal } from '../documents/document-storage';
 import { sha256Hex, sniffMagic } from '../documents/upload-rules';
 import { fail } from './required-fields/errors';
@@ -64,10 +65,15 @@ export async function loadInvoiceAttachmentLinks(
   return rows.rows as AttachmentLink[];
 }
 
-async function documentOriginal(tx: DbExecutor, id: string, lock: boolean) {
+async function documentOriginal(
+  tx: DbExecutor,
+  id: string,
+  lock: boolean,
+  activeOnly = false,
+) {
   const rows = await tx.execute(sql`
     SELECT id,filename,path,bytes,content_sha256
-    FROM documents WHERE tenant_id=${tenantId()} AND id=${id} ${lock ? sql`FOR SHARE` : sql``}`);
+    FROM documents WHERE tenant_id=${tenantId()} AND id=${id} ${activeOnly ? sql`AND ${workflowRecordFilter('document', sql`documents.id`)}` : sql``} ${lock ? sql`FOR SHARE` : sql``}`);
   const row = rows.rows[0] as DocumentOriginal | undefined;
   return row ? { ...row, bytes: Number(row.bytes) } : undefined;
 }
@@ -113,8 +119,10 @@ export async function prepareInvoiceAttachments(
 ): Promise<AttachmentLink[]> {
   const links: AttachmentLink[] = [];
   let bytes = 0;
+  if (lock)
+    await tx.execute(sql`select journal_lock_tenant(${tenantId()}::uuid)`);
   for (const [index, id] of ids.entries()) {
-    const doc = await documentOriginal(tx, id, lock);
+    const doc = await documentOriginal(tx, id, lock, true);
     if (
       doc &&
       (doc.bytes > MAX_INVOICE_ATTACHMENT_BYTES ||

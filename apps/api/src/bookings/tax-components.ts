@@ -9,6 +9,10 @@ import {
   type TaxIssue,
 } from '../common/tax-cases';
 import { tenantId } from '../common/tenant';
+import {
+  assertWorkflowRecordActive,
+  workflowRecordFilter,
+} from '../common/workflow-removal';
 
 export interface TaxComponent {
   coa_id: string;
@@ -72,6 +76,7 @@ export async function inspectTaxComponents(
   tenant: string,
   source: Source,
 ): Promise<TaxComponentInspection> {
+  await assertWorkflowRecordActive(tx, 'booking', source.id);
   const row = await readSource(tx, tenant, source.id);
   if (row.posting_kind === 'manual-tax' || row.tax_source_booking_id != null)
     return {
@@ -133,7 +138,8 @@ async function readComponents(
 ) {
   const result =
     await tx.execute(sql`select * from bookings where tenant_id=${tenant}
-    and tax_source_booking_id=${sourceId}::uuid order by coa_id,counter_coa_id,id`);
+    and tax_source_booking_id=${sourceId}::uuid
+    and ${workflowRecordFilter('booking', sql`bookings.id`)} order by coa_id,counter_coa_id,id`);
   return result.rows as StoredComponent[];
 }
 async function verifyComponents(

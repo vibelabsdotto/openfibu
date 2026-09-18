@@ -86,6 +86,7 @@ export class BookingsController {
     @Query('min') min?: string,
     @Query('max') max?: string,
     @Query('include_counter') include_counter?: string,
+    @Query('archived') archived?: string,
     @Query('page') page?: string,
     @Query('limit') limit?: string,
   ) {
@@ -99,6 +100,7 @@ export class BookingsController {
       min,
       max,
       include_counter,
+      archived,
       page,
       limit,
     });
@@ -258,8 +260,8 @@ export class BookingsController {
 
   @Delete(':id')
   @HttpCode(200)
-  remove(@Param('id') id: string, @Auth() auth: AuthContext) {
-    return this.bookings.remove(id, auth.email);
+  delete(@Param('id') id: string, @Auth() auth: AuthContext) {
+    return this.bookings.delete(id, auth.email);
   }
 
   /** Entwurf festschreiben (draft → posted). */

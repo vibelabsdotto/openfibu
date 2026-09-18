@@ -6,6 +6,7 @@ import {
 import { sql } from 'drizzle-orm';
 import { createHash } from 'node:crypto';
 import type { DbExecutor } from '../common/audit';
+import { assertWorkflowRecordActive } from '../common/workflow-removal';
 import { readBookingOriginal } from '../common/booking-evidence';
 import { taxCaseIssues, type TaxFields } from '../common/tax-cases';
 import { taxFromNet, toEur, toMinor } from '../money';
@@ -342,6 +343,7 @@ export async function kontierungPreview(
     );
   let original: unknown = null;
   if (draft.document_id) {
+    await assertWorkflowRecordActive(tx, 'document', draft.document_id);
     const result = await tx.execute(
       sql`select id,path,content_sha256,bytes,kind from documents where tenant_id=${tenant} and id=${draft.document_id}::uuid`,
     );

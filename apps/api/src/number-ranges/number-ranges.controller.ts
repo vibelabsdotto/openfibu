@@ -17,8 +17,8 @@ export class NumberRangesController {
   constructor(private readonly ranges: NumberRangesService) {}
 
   @Get()
-  list() {
-    return this.ranges.list();
+  list(@Query('archived') archived?: string) {
+    return this.ranges.list({ archived });
   }
 
   /** Peek ohne Verbrauch — steht VOR `:id`, damit `next` kein Param ist. */
@@ -44,8 +44,7 @@ export class NumberRangesController {
   }
 
   @Delete(':id')
-  @HttpCode(200)
-  remove(@Param('id') id: string) {
+  delete(@Param('id') id: string) {
     return this.ranges.remove(id);
   }
 }

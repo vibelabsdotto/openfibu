@@ -8,6 +8,11 @@ import { isUUID } from 'class-validator';
 import { DatabaseService } from '../database/database.service';
 import { type DbExecutor } from '../common/audit';
 import { tenantId } from '../common/tenant';
+import {
+  readWorkflowRemoval,
+  removeWorkflowRecord,
+  workflowRecordFilter,
+} from '../common/workflow-removal';
 import { InvoicesService } from './invoices.service';
 import { RequiredFieldsStore } from './required-fields/store';
 import { inspectRequiredFields } from './required-fields/validation';
@@ -92,11 +97,26 @@ export class InvoiceTemplatesService {
     return row;
   }
   async get(id: string) {
-    return shape(await this.load(id));
+    return {
+      ...shape(await this.load(id)),
+      ...(await readWorkflowRemoval(this.database.db, 'invoice_template', id)),
+    };
+  }
+  async remove(id: string, actor: string) {
+    return this.database.transaction((tx) =>
+      removeWorkflowRecord(tx, 'invoice_template', uuid(id), actor),
+    );
   }
   async list(query: Record<string, string | undefined>) {
     const { page, limit } = pagination(query);
-    const conditions = [sql`tenant_id=${tenantId()}`];
+    const conditions = [
+      sql`tenant_id=${tenantId()}`,
+      workflowRecordFilter(
+        'invoice_template',
+        sql`invoice_templates.id`,
+        query.archived === 'true',
+      ),
+    ];
     if (query.search)
       conditions.push(sql`name ILIKE ${'%' + query.search + '%'}`);
     if (query.contact_id)
@@ -111,7 +131,12 @@ export class InvoiceTemplatesService {
         sql`SELECT * FROM invoice_templates WHERE ${where} ORDER BY created_at DESC,id DESC LIMIT ${limit} OFFSET ${(page - 1) * limit}`,
       );
       return {
-        data: (rows.rows as TemplateRow[]).map(shape),
+        data: await Promise.all(
+          (rows.rows as TemplateRow[]).map(async (row) => ({
+            ...shape(row),
+            ...(await readWorkflowRemoval(tx, 'invoice_template', row.id)),
+          })),
+        ),
         total: (count.rows[0] as { total: number }).total,
         page,
         limit,
@@ -133,13 +158,18 @@ export class InvoiceTemplatesService {
   async drafts(id: string, query: Record<string, string | undefined>) {
     await this.load(id);
     const { page, limit } = pagination(query);
+    const active = workflowRecordFilter(
+      'invoice',
+      sql`invoices.id`,
+      query.archived === 'true',
+    );
     return this.database.transaction(async (tx) => {
       await tx.execute(sql`SET TRANSACTION ISOLATION LEVEL REPEATABLE READ`);
       const count = await tx.execute(
-        sql`SELECT count(*)::integer total FROM invoices WHERE tenant_id=${tenantId()} AND source_template_id=${id}`,
+        sql`SELECT count(*)::integer total FROM invoices WHERE tenant_id=${tenantId()} AND source_template_id=${id} AND ${active}`,
       );
       const rows = await tx.execute(
-        sql`SELECT id FROM invoices WHERE tenant_id=${tenantId()} AND source_template_id=${id} ORDER BY created_at DESC,id DESC LIMIT ${limit} OFFSET ${(page - 1) * limit}`,
+        sql`SELECT id FROM invoices WHERE tenant_id=${tenantId()} AND source_template_id=${id} AND ${active} ORDER BY created_at DESC,id DESC LIMIT ${limit} OFFSET ${(page - 1) * limit}`,
       );
       const data = [];
       for (const row of rows.rows as { id: string }[])

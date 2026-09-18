@@ -13,6 +13,48 @@ import type { Response } from 'express';
 import type { Observable } from 'rxjs';
 import { bankingErrorCode } from './banking.diagnostics';
 
+const uuidPattern =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+/** Only expose the structured fields of our removal conflicts, never raw errors. */
+function removalErrorDetails(body: object & { error: string }) {
+  const fields: Record<string, unknown> = {};
+  if (body.error === 'bank_import_removal_blocked') {
+    if (
+      'delete_block_reason' in body &&
+      typeof body.delete_block_reason === 'string' &&
+      /^[a-z][a-z0-9_]{0,100}$/.test(body.delete_block_reason)
+    )
+      fields.delete_block_reason = body.delete_block_reason;
+    if (
+      'blocked_ids' in body &&
+      Array.isArray(body.blocked_ids) &&
+      body.blocked_ids.every(
+        (id: unknown) => typeof id === 'string' && uuidPattern.test(id),
+      )
+    )
+      fields.blocked_ids = body.blocked_ids;
+  }
+  if (
+    body.error === 'bank_transaction_removed' &&
+    'recovery' in body &&
+    body.recovery &&
+    typeof body.recovery === 'object' &&
+    'booking_id' in body.recovery &&
+    typeof body.recovery.booking_id === 'string' &&
+    uuidPattern.test(body.recovery.booking_id)
+  ) {
+    const id = body.recovery.booking_id;
+    fields.recovery = {
+      action: 'restore_bank_transaction',
+      method: 'POST',
+      path: `/v1/banking/bookings/${id}/restore`,
+      booking_id: id,
+    };
+  }
+  return fields;
+}
+
 /** Do not send operations/challenges to HTTP caches or raw SQL/adapter errors to logs. */
 @Injectable()
 export class BankingNoStore implements NestInterceptor {
@@ -51,6 +93,7 @@ export class BankingErrorFilter implements ExceptionFilter {
       ) {
         response.status(status).json({
           error: body.error,
+          ...removalErrorDetails(body as object & { error: string }),
           ...('message' in body && typeof body.message === 'string'
             ? { message: body.message }
             : {}),

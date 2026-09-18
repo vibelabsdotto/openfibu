@@ -2,6 +2,10 @@ import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { sql, type SQL } from 'drizzle-orm';
 import { toEur } from '../money';
 import type { DbExecutor } from '../common/audit';
+import {
+  readWorkflowRemoval,
+  workflowRecordFilter,
+} from '../common/workflow-removal';
 import { readTaxFields } from '../ustva/tax-source';
 import type { TaxFields } from '../common/tax-cases';
 import {
@@ -9,6 +13,8 @@ import {
   bankAllocationSql,
   type BankAllocationEntryEffect,
 } from './bank-allocation';
+
+type RemovalState = Awaited<ReturnType<typeof readWorkflowRemoval>>;
 
 /**
  * Tabellenfähiges Lesemodell für erfasste Bankquellen (CONTRACT §2/`bookings`).
@@ -34,13 +40,14 @@ export interface BankAccountRef {
 
 export interface BankTransactionDocument {
   id: string;
+  kind: 'document' | 'bank_source' | 'invoice_attachment';
   number: string;
   date: string;
   filename: string;
   info: string;
 }
 
-export interface BankTransactionRow {
+export interface BankTransactionRow extends RemovalState {
   id: string;
   booking_date: string;
   amount: number;
@@ -94,6 +101,11 @@ export interface BankTransactionEntry extends TaxFields {
 
 export interface BankTransactionDetail extends BankTransactionRow {
   entries: BankTransactionEntry[];
+  import_source: {
+    run_id: string;
+    transaction_id: string;
+    document_id: string;
+  } | null;
 }
 
 export interface BankTransactionList {
@@ -104,6 +116,7 @@ export interface BankTransactionList {
 }
 
 export interface BankTransactionQuery {
+  archived?: string;
   search?: string;
   from?: string;
   to?: string;
@@ -119,6 +132,7 @@ export interface BankTransactionQuery {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const QUERY_FIELDS = new Set([
+  'archived',
   'search',
   'from',
   'to',
@@ -196,6 +210,7 @@ function positiveInteger(
 }
 
 export interface BankQueryValues {
+  archived: boolean;
   search?: string;
   from?: string;
   to?: string;
@@ -218,6 +233,8 @@ export function bankQueryValues(query: BankTransactionQuery): BankQueryValues {
   const to = day(query.to, 'to');
   if (from && to && from > to) invalid('to');
   return {
+    archived:
+      choice(query.archived, 'archived', ['true', 'false'] as const) === 'true',
     search: optionalText(query.search, 'search', 200),
     from,
     to,
@@ -260,7 +277,7 @@ function rowProjection(): SQL {
     booking_bank_lifecycle(b) as bank_lifecycle,
     bt.value_date,bt.counterparty_name,bt.purpose,bt.bank_reference,
     case when ba.id is null then null else jsonb_build_object('id',ba.id,'name',ba.name,'skr_account',ba.skr_account,'coa_id',alloc.bank_coa_id) end as bank_account,
-    coalesce((select jsonb_agg(jsonb_build_object('id',d.id,'number',d.number,'date',d.date,'filename',d.filename,'info',d.info) order by d.date desc,d.id)
+    coalesce((select jsonb_agg(jsonb_build_object('id',d.id,'kind',d.kind,'number',d.number,'date',d.date,'filename',d.filename,'info',d.info) order by d.date desc,d.id)
       from booking_documents bd join documents d on d.tenant_id=bd.tenant_id and d.id=bd.document_id
       where bd.tenant_id=b.tenant_id and bd.booking_id=b.id),'[]'::jsonb) as documents,
     alloc.allocated,alloc.ledger_allocated,alloc.reserved_tax,alloc.valid as allocation_valid,alloc.entry_effects
@@ -298,11 +315,12 @@ interface RawRow {
   updated_at: Date | string;
 }
 
-function mapRow(row: RawRow): BankTransactionRow {
+function mapRow(row: RawRow, removal: RemovalState): BankTransactionRow {
   const amount = minor(row.amount);
   const allocated = minor(row.allocated);
   const remainder = amount - allocated;
   return {
+    ...removal,
     id: String(row.id),
     booking_date: isoDay(row.booking_date),
     amount,
@@ -322,6 +340,7 @@ function mapRow(row: RawRow): BankTransactionRow {
         : String(row.bank_coa_id),
     documents: (row.documents ?? []).map((d) => ({
       id: String(d.id),
+      kind: d.kind,
       number: String(d.number ?? ''),
       date: d.date === null ? '' : isoDay(d.date),
       filename: String(d.filename ?? ''),
@@ -341,7 +360,11 @@ function mapRow(row: RawRow): BankTransactionRow {
 }
 
 function filters(tenant: string, q: BankQueryValues): SQL[] {
-  const conditions: SQL[] = [sql`b.tenant_id=${tenant}`, sql`b.type='bank'`];
+  const conditions: SQL[] = [
+    sql`b.tenant_id=${tenant}`,
+    sql`b.type='bank'`,
+    workflowRecordFilter('booking', sql`b.id`, q.archived),
+  ];
   if (q.from) conditions.push(sql`b.booking_date>=${q.from}`);
   if (q.to) conditions.push(sql`b.booking_date<=${q.to}`);
   if (q.bankAccount)
@@ -393,7 +416,11 @@ export async function bankTransactionList(
   const result = await tx.execute(sql`${rowProjection()} where ${where}
     order by ${sort} ${direction},b.id ${direction} limit ${q.limit} offset ${(q.page - 1) * q.limit}`);
   return {
-    items: (result.rows as RawRow[]).map(mapRow),
+    items: await Promise.all(
+      (result.rows as RawRow[]).map(async (row) =>
+        mapRow(row, await readWorkflowRemoval(tx, 'booking', row.id)),
+      ),
+    ),
     total,
     page: q.page,
     page_size: q.limit,
@@ -437,6 +464,7 @@ async function entryRows(
     left join chart_of_accounts a on a.tenant_id=e.tenant_id and a.id=e.coa_id
     left join chart_of_accounts k on k.tenant_id=e.tenant_id and k.id=e.counter_coa_id
     where e.tenant_id=${tenant} and e.type='entry'
+      and ${workflowRecordFilter('booking', sql`e.id`)}
       and (e.parent_booking_id=${bankId}::uuid or e.id=any(array[${sql.join(
         familyIds.map((id) => sql`${id}::uuid`),
         sql`, `,
@@ -493,9 +521,16 @@ export async function bankTransactionDetail(
   );
   const row = (result.rows as RawRow[])[0];
   if (!row) throw new NotFoundException({ error: 'not_found' });
-  const mapped = mapRow(row);
+  const mapped = mapRow(row, await readWorkflowRemoval(tx, 'booking', row.id));
   const entries = await entryRows(tx, tenant, id, row.entry_effects);
-  return { ...mapped, entries };
+  const source =
+    await tx.execute(sql`select t.run_id,t.id as transaction_id,s.document_id
+    from bank_transactions t
+    join bank_sources s on s.tenant_id=t.tenant_id and s.id=t.source_id and s.run_id=t.run_id
+    where t.tenant_id=${tenant} and t.booking_id=${id}::uuid`);
+  const importSource = source.rows[0] as
+    BankTransactionDetail['import_source'] | undefined;
+  return { ...mapped, entries, import_source: importSource ?? null };
 }
 
 /** Effektive Bankseite eines Bankkopfs — dieselbe Auflösung wie im Lesemodell. */
@@ -507,7 +542,8 @@ export async function bankSourceCoaId(
   const result =
     await tx.execute(sql`select bank_coa.id as coa_id from bookings b
     left join lateral (${bankAccountSql()} order by a.id limit 1) bank_coa on true
-    where b.tenant_id=${tenant} and b.type='bank' and b.id=${bookingId}::uuid`);
+    where b.tenant_id=${tenant} and b.type='bank' and b.id=${bookingId}::uuid
+      and ${workflowRecordFilter('booking', sql`b.id`)}`);
   const row = result.rows[0] as { coa_id: string | null } | undefined;
   return row?.coa_id ?? null;
 }

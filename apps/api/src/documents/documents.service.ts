@@ -9,13 +9,22 @@ import {
 } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
-import { putDocumentOriginal, readDocumentOriginal } from './document-storage';
+import {
+  deleteDocumentOriginal,
+  putDocumentOriginal,
+  readDocumentOriginal,
+} from './document-storage';
 import { addBookingEvidence } from '../common/booking-evidence';
 import {
   documentDeleteBlockSql,
-  documentDeleteDatabaseBlock,
   type DocumentDeleteBlockReason,
 } from './document-deletion';
+import {
+  assertWorkflowRecordActive,
+  deleteWorkflowRecord,
+  workflowRecordFilter,
+  type WorkflowDeleteResult,
+} from '../common/workflow-removal';
 import {
   bankDocumentExecutor,
   BANK_SOURCE_MAX_BYTES,
@@ -72,6 +81,8 @@ export interface DocumentShape {
   /** Extrahierte BT-Grundfelder (XRechnung/CII) oder null. */
   extracted: unknown;
   links: DocumentLink[];
+  archived: boolean;
+  archived_at: string | null;
   can_delete: boolean;
   delete_block_reason: DocumentDeleteBlockReason | null;
   created_at: string;
@@ -92,6 +103,8 @@ interface DocumentRow {
   content_sha256: string | null;
   links?: DocumentLink[];
   delete_block_reason?: DocumentDeleteBlockReason | null;
+  archived?: boolean;
+  archived_at?: string | null;
   created_at: Date | string;
   updated_at: Date | string;
 }
@@ -138,7 +151,9 @@ function mapRow(r: DocumentRow): DocumentShape {
     content_sha256: r.content_sha256 ?? null,
     extracted: publicExtracted,
     links: r.links ?? [],
-    can_delete: r.delete_block_reason === null,
+    archived: r.archived === true,
+    archived_at: r.archived_at ?? null,
+    can_delete: r.archived !== true && r.delete_block_reason === null,
     delete_block_reason:
       r.delete_block_reason === undefined
         ? 'document_referenced'
@@ -330,6 +345,7 @@ export class DocumentsService {
     id?: string,
     kind?: 'invoice_attachment',
     exec: RawDb = this.db,
+    archived = false,
   ): Promise<DocumentShape[]> {
     // Resolve request identity before any catalog or tenant-data access.
     const tenant = tenantId();
@@ -339,7 +355,7 @@ export class DocumentsService {
     const result = await exec.execute(sql`
       with selected_documents as (
         select * from documents
-        where tenant_id = ${tenant} ${id !== undefined ? sql`and id = ${id}` : kind === 'invoice_attachment' ? sql`and kind='invoice_attachment'` : sql`and kind<>'invoice_attachment'`}
+        where tenant_id = ${tenant} ${id === undefined ? sql`and ${workflowRecordFilter('document', sql`documents.id`, archived)}` : sql``} ${id !== undefined ? sql`and id = ${id}` : kind === 'invoice_attachment' ? sql`and kind='invoice_attachment'` : sql`and kind<>'invoice_attachment'`}
       ), linked_targets as (
         select d.id as document_id, 'booking' as type, b.type as booking_type, b.id,
           coalesce(b.document_number, '') as number, to_char(b.booking_date, 'YYYY-MM-DD') as date,
@@ -364,14 +380,19 @@ export class DocumentsService {
         ) || case when type='booking' then jsonb_build_object('booking_type',booking_type) else '{}'::jsonb end order by date desc, type, id) as links
         from linked_targets group by document_id
       )
-      select d.*, coalesce(l.links, '[]'::jsonb) as links, ${deleteBlock} as delete_block_reason
+      select d.*, coalesce(l.links, '[]'::jsonb) as links, ${deleteBlock} as delete_block_reason,
+        va_workflow_is_removed(d.tenant_id,'document',d.id) as archived,
+        (select wr.archived_at from workflow_removals wr where wr.tenant_id=d.tenant_id and wr.entity_kind='document' and wr.entity_id=d.id and wr.restored_at is null) as archived_at
       from selected_documents d left join document_links l on l.document_id = d.id
       order by d.date desc, d.created_at desc`);
     return (result.rows as DocumentRow[]).map(mapRow);
   }
 
-  async list(kind?: 'invoice_attachment'): Promise<DocumentShape[]> {
-    return this.readDocuments(undefined, kind);
+  async list(
+    kind?: 'invoice_attachment',
+    archived = false,
+  ): Promise<DocumentShape[]> {
+    return this.readDocuments(undefined, kind, this.db, archived);
   }
 
   async get(id: string): Promise<DocumentShape> {
@@ -577,6 +598,8 @@ export class DocumentsService {
 
   async update(id: string, dto: UpdateDocumentDto): Promise<DocumentShape> {
     return this.databaseService.transaction(async (tx) => {
+      await tx.execute(sql`select journal_lock_tenant(${tenantId()}::uuid)`);
+      await assertWorkflowRecordActive(tx, 'document', id);
       const found = await tx.execute(
         sql`select ${documentColumns} from documents where id = ${id} and tenant_id = ${tenantId()} for update`,
       );
@@ -604,55 +627,17 @@ export class DocumentsService {
     });
   }
 
-  async remove(id: string): Promise<{ ok: true; id: string; deleted: true }> {
-    try {
-      return await this.databaseService.transaction(async (tx) => {
-        // Match booking/evidence writers: tenant journal before document row.
-        // READ COMMITTED takes a fresh snapshot after either lock has waited.
-        await tx.execute(sql`select journal_lock_tenant(${tenantId()}::uuid)`);
-        // Hold DELETE's table lock before catalog discovery too: concurrent FK
-        // installation must not add a cascading reference after our check.
-        await tx.execute(sql`lock table documents in row exclusive mode`);
-        const found = await tx.execute(sql`select * from documents
-          where id=${id} and tenant_id=${tenantId()} for update`);
-        if (!found.rows[0]) throw new NotFoundException({ error: 'not_found' });
-        const deleteBlock = await documentDeleteBlockSql(tx);
-        const checked = await tx.execute(sql`select ${deleteBlock} as reason
-          from documents d where d.id=${id} and d.tenant_id=${tenantId()}`);
-        const reason = (
-          checked.rows[0] as { reason: DocumentDeleteBlockReason | null }
-        ).reason;
-        if (reason !== null)
-          throw new ConflictException({
-            error: 'document_locked',
-            delete_block_reason: reason,
-          });
-        const deleted = await tx.execute(sql`delete from documents
-          where id=${id} and tenant_id=${tenantId()} returning id`);
-        if (deleted.rows.length !== 1)
-          throw new NotFoundException({ error: 'not_found' });
-        // Retain the full original row, storage reference and historical metadata.
-        // This removes only the unused register entry, never its storage bytes.
-        await writeAudit(tx, {
-          actor: currentTenant().email,
-          action: 'delete',
-          entity: 'document',
-          entityId: id,
-          reason: 'unused_document',
-          before: found.rows[0],
-          after: { id, deleted: true, original_retained: true },
-        });
-        return { ok: true as const, id, deleted: true as const };
-      });
-    } catch (error) {
-      const reason = documentDeleteDatabaseBlock(error);
-      if (reason)
-        throw new ConflictException({
-          error: 'document_locked',
-          delete_block_reason: reason,
-        });
-      throw error;
-    }
+  /**
+   * Physische Löschung eines unbenutzten gewöhnlichen Belegs samt
+   * Originaldatei. Der Storage-Aufruf läuft nach dem Commit; die verwaiste
+   * Datei bleibt andernfalls unbedenklich im Storage liegen.
+   */
+  async delete(id: string): Promise<WorkflowDeleteResult> {
+    const result = await this.databaseService.transaction((tx) =>
+      deleteWorkflowRecord(tx, 'document', id, currentTenant().email),
+    );
+    if (result.path) await deleteDocumentOriginal(result.path);
+    return result;
   }
 
   private async allocateReceiptNumber(
@@ -660,7 +645,7 @@ export class DocumentsService {
     documentYear: number,
   ): Promise<string> {
     const locked = await tx.execute(
-      sql`select * from number_ranges where kind = 'receipt' and tenant_id = ${tenantId()} and (year = ${documentYear} or year is null) order by year desc nulls last limit 1 for update`,
+      sql`select * from number_ranges where kind = 'receipt' and tenant_id = ${tenantId()} and ${workflowRecordFilter('number_range', sql`number_ranges.id`)} and (year = ${documentYear} or year is null) order by year desc nulls last limit 1 for update`,
     );
     const current = (locked.rows as Record<string, unknown>[])[0];
     if (!current) throw new NotFoundException({ error: 'not_found' });

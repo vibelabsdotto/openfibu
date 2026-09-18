@@ -42,8 +42,9 @@ export class InvoicesController {
     @Query('status') status?: string,
     @Query('type') type?: string,
     @Query('overdue') overdue?: string,
+    @Query('archived') archived?: string,
   ) {
-    return this.invoices.list({ status, type, overdue });
+    return this.invoices.list({ status, type, overdue, archived });
   }
 
   @Post()
@@ -133,8 +134,8 @@ export class InvoicesController {
 
   @Delete(':id')
   @HttpCode(200)
-  remove(@Param('id') id: string, @Auth() auth: AuthContext) {
-    return this.invoices.remove(id, auth.email);
+  delete(@Param('id') id: string, @Auth() auth: AuthContext) {
+    return this.invoices.delete(id, auth.email);
   }
 
   @Post(':id/finalize')

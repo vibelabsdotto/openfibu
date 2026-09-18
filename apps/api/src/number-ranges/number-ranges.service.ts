@@ -6,8 +6,17 @@ import {
 import { sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { DatabaseService } from '../database/database.service';
-import { tenantId } from '../common/tenant';
+import { currentTenant, tenantId } from '../common/tenant';
+import {
+  assertWorkflowRecordActive,
+  readWorkflowRemoval,
+  removeWorkflowRecord,
+  workflowRecordFilter,
+} from '../common/workflow-removal';
 import type { CreateNumberRangeDto, UpdateNumberRangeDto } from './dto';
+import { masterdataWrite } from '../common/masterdata-history';
+
+type WorkflowRemoval = Awaited<ReturnType<typeof readWorkflowRemoval>>;
 
 /** Minimal structural view on DatabaseService.db (raw SQL via drizzle `sql`). */
 interface ExecResult {
@@ -17,7 +26,7 @@ interface RawDb {
   execute(query: unknown): Promise<ExecResult>;
 }
 
-export interface NumberRangeShape {
+export interface NumberRangeShape extends WorkflowRemoval {
   id: string;
   kind: string;
   prefix: string;
@@ -55,7 +64,9 @@ export function formatNumber(
   return `${yy}${range.letter}${range.prefix}${String(seq).padStart(3, '0')}`;
 }
 
-function mapRow(r: NumberRangeRow): NumberRangeShape {
+function mapRow(
+  r: NumberRangeRow,
+): Omit<NumberRangeShape, keyof WorkflowRemoval> {
   const letter = str(r.letter);
   const prefix = str(r.prefix);
   const current = Number(r.current ?? 0);
@@ -93,11 +104,18 @@ export class NumberRangesService {
     return this.databaseService.db;
   }
 
-  async list(): Promise<NumberRangeShape[]> {
+  async list(query: { archived?: string } = {}): Promise<NumberRangeShape[]> {
     const result = await this.db.execute(
-      sql`select * from number_ranges where tenant_id = ${tenantId()} order by kind asc`,
+      sql`select * from number_ranges where tenant_id = ${tenantId()}
+        and ${workflowRecordFilter('number_range', sql`number_ranges.id`, query.archived === 'true')}
+        order by kind asc, id asc`,
     );
-    return (result.rows as NumberRangeRow[]).map(mapRow);
+    return Promise.all(
+      (result.rows as NumberRangeRow[]).map(async (row) => ({
+        ...mapRow(row),
+        ...(await readWorkflowRemoval(this.db, 'number_range', row.id)),
+      })),
+    );
   }
 
   async get(
@@ -110,7 +128,10 @@ export class NumberRangesService {
     );
     const first = (result.rows as NumberRangeRow[])[0];
     if (!first) throw new NotFoundException({ error: 'not_found' });
-    return mapRow(first);
+    return {
+      ...mapRow(first),
+      ...(await readWorkflowRemoval(exec, 'number_range', id)),
+    };
   }
 
   /** Peek: naechste Nummer fuer `kind`, ohne zu verbrauchen. */
@@ -142,10 +163,12 @@ export class NumberRangesService {
   ): Promise<string> {
     assertKind(kind);
     const allocate = async (tx: RawDb): Promise<string> => {
+      await tx.execute(sql`select journal_lock_tenant(${tenantId()}::uuid)`);
       const current = await this.findByKind(kind, tx, true, year);
       if (!current) {
         throw new NotFoundException({ error: 'not_found' });
       }
+      await assertWorkflowRecordActive(tx, 'number_range', current.id);
       const seq = Number(current.current ?? 0) + 1;
       await tx.execute(
         sql`update number_ranges set current = ${seq} where id = ${String(current.id)} and tenant_id = ${tenantId()}`,
@@ -170,7 +193,7 @@ export class NumberRangesService {
   async create(dto: CreateNumberRangeDto): Promise<NumberRangeShape> {
     assertKind(dto.kind);
     const id = randomUUID();
-    return this.databaseService.transaction(async (tx) => {
+    return masterdataWrite(this.databaseService, async (tx) => {
       await tx.execute(
         sql`insert into number_ranges (id, tenant_id, kind, prefix, letter, current, year)
         values (${id}, ${tenantId()}, ${dto.kind}, ${dto.prefix ?? ''}, ${dto.letter ?? ''},
@@ -184,7 +207,8 @@ export class NumberRangesService {
     id: string,
     dto: UpdateNumberRangeDto,
   ): Promise<NumberRangeShape> {
-    return this.databaseService.transaction(async (tx) => {
+    return masterdataWrite(this.databaseService, async (tx) => {
+      await assertWorkflowRecordActive(tx, 'number_range', id);
       const current = await this.get(id, tx, true);
       if (dto.current !== undefined && dto.current < current.current) {
         // P1-07: kein Zurückdrehen verbrauchter Kreise (Lücken dokumentieren,
@@ -202,31 +226,10 @@ export class NumberRangesService {
     });
   }
 
-  async remove(id: string): Promise<{ ok: true }> {
-    return this.databaseService.transaction(async (tx) => {
-      const current = await this.get(id, tx, true);
-      // P1-07: geführte Kreise nicht löschen, solange Belege existieren.
-      if (current.kind === 'invoice' || current.kind === 'quote') {
-        const used = await tx.execute(
-          sql`select 1 from invoices where tenant_id = ${tenantId()} and document_type = ${current.kind} limit 1`,
-        );
-        if (used.rows.length > 0) {
-          throw new BadRequestException({ error: 'range_in_use' });
-        }
-      }
-      if (current.kind === 'receipt') {
-        const used = await tx.execute(
-          sql`select 1 from documents where tenant_id = ${tenantId()} limit 1`,
-        );
-        if (used.rows.length > 0) {
-          throw new BadRequestException({ error: 'range_in_use' });
-        }
-      }
-      await tx.execute(
-        sql`delete from number_ranges where id = ${id} and tenant_id = ${tenantId()}`,
-      );
-      return { ok: true as const };
-    });
+  async remove(id: string) {
+    return masterdataWrite(this.databaseService, (tx) =>
+      removeWorkflowRecord(tx, 'number_range', id, currentTenant().email),
+    );
   }
 
   private async findByKind(
@@ -234,12 +237,13 @@ export class NumberRangesService {
     exec: RawDb = this.db,
     lock = false,
     year = new Date().getFullYear(),
-  ): Promise<NumberRangeShape | null> {
+  ): Promise<ReturnType<typeof mapRow> | null> {
     if (!Number.isInteger(year) || year < 1900 || year > 9999) {
       throw new BadRequestException({ error: 'bad_range_year' });
     }
     const result = await exec.execute(sql`select * from number_ranges
       where kind = ${kind} and tenant_id = ${tenantId()}
+        and ${workflowRecordFilter('number_range', sql`number_ranges.id`)}
         and (year = ${year} or (year is null and ${year} = ${new Date().getFullYear()}))
       order by year desc nulls last, id ${lock ? sql`for update` : sql``}`);
     const rows = result.rows as NumberRangeRow[];

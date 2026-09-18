@@ -714,7 +714,12 @@ export class BankingService implements OnModuleDestroy {
   async imports(auth: AuthContext, query: Record<string, unknown>) {
     await this.store.authorize(auth);
     const p = pagination(query);
-    return this.store.listImports(auth, p.limit, p.offset);
+    return this.store.listImports(
+      auth,
+      p.limit,
+      p.offset,
+      query.archived === 'true',
+    );
   }
   async import(auth: AuthContext, id: string) {
     await this.store.authorize(auth);
@@ -725,6 +730,16 @@ export class BankingService implements OnModuleDestroy {
     await this.store.authorize(auth);
     uuid(id);
     commitInput(input);
+  async removeImport(auth: AuthContext, id: string) {
+    await this.store.authorize(auth);
+    uuid(id);
+    return this.store.removeImport(auth, id);
+  }
+  async restoreBooking(auth: AuthContext, id: string) {
+    await this.store.authorize(auth);
+    uuid(id);
+    return this.store.restoreBooking(auth, id);
+  }
     return this.store.commit(auth, id, input);
   }
   onModuleDestroy() {

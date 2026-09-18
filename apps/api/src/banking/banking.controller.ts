@@ -95,6 +95,18 @@ export class BankingController {
   ) {
     return this.banking.import(r.auth!, id);
   }
+  @Post('imports/:id/withdraw') @HttpCode(200) removeImport(
+    @Req() r: AuthenticatedRequest,
+    @Param('id') id: string,
+  ) {
+    return this.banking.removeImport(r.auth!, id);
+  }
+  @Post('bookings/:id/restore') @HttpCode(200) restoreBooking(
+    @Req() r: AuthenticatedRequest,
+    @Param('id') id: string,
+  ) {
+    return this.banking.restoreBooking(r.auth!, id);
+  }
   @Post('imports/:id/commit') @HttpCode(200) commit(
     @Req() r: AuthenticatedRequest,
     @Param('id') id: string,

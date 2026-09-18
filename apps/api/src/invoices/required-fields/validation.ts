@@ -483,7 +483,9 @@ function analyze(input: Record<string, unknown>, stage: InvoiceStage) {
   const settings = documentSettingsField(input.document_settings, issues);
   const recipient = recipientField(input.recipient, issues);
   const items = itemFields(
-    stage === 'draft' ? input.items : effectivePeriods(input, input.items),
+    stage === 'draft' || stage === 'template'
+      ? input.items
+      : effectivePeriods(input, input.items),
     stage,
     issues,
     settings?.tax_exemption_reason,

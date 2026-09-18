@@ -5,6 +5,12 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { DatabaseService } from '../../database/database.service';
 import { writeAudit, type DbExecutor } from '../../common/audit';
 import { tenantId } from '../../common/tenant';
+import {
+  assertWorkflowRecordActive,
+  readWorkflowRemoval,
+  workflowRecordFilter,
+  type WorkflowEntityKind,
+} from '../../common/workflow-removal';
 import { invoiceTaxMethod } from '../monthly-lifecycle';
 import {
   invoiceDocumentIds,
@@ -84,6 +90,21 @@ export class RequiredFieldsStore {
     private readonly database: Pick<DatabaseService, 'db' | 'transaction'>,
   ) {}
 
+  private async activeCommandResult(
+    tx: DbExecutor,
+    kind: WorkflowEntityKind,
+    id: string,
+  ) {
+    if ((await readWorkflowRemoval(tx, kind, id)).archived)
+      throw new ConflictException({
+        error: 'command_result_deleted',
+        id,
+        archived: true,
+        deleted: true,
+      });
+    await assertWorkflowRecordActive(tx, kind, id);
+  }
+
   private async party(
     tx: DbExecutor,
     id: string,
@@ -100,7 +121,7 @@ export class RequiredFieldsStore {
       LEFT JOIN LATERAL (SELECT * FROM contact_addresses a WHERE a.tenant_id=c.tenant_id AND a.contact_id=c.id ORDER BY CASE WHEN a.kind='billing' THEN 0 ELSE 1 END,a.id LIMIT 1) a ON true
       LEFT JOIN company_details co ON co.tenant_id=c.tenant_id AND co.contact_id=c.id
       LEFT JOIN person_details p ON p.tenant_id=c.tenant_id AND p.contact_id=c.id
-      WHERE c.tenant_id=${tenantId()} AND c.id=${id} AND (${kind}<>'own' OR c.entity_type='company')
+      WHERE c.tenant_id=${tenantId()} AND c.id=${id} AND (${kind}<>'own' OR c.entity_type='company') AND ${workflowRecordFilter('contact', sql`c.id`)}
       ${lock ? sql`FOR SHARE OF c` : sql``}`);
     const row = result.rows[0] as Record<string, unknown> | undefined;
     if (!row) return undefined;
@@ -151,7 +172,7 @@ export class RequiredFieldsStore {
     let seller: string;
     if (selectedSeller == null) {
       const own = await tx.execute(
-        sql`SELECT c.id FROM contacts c JOIN contact_type_links l ON l.tenant_id=c.tenant_id AND l.contact_id=c.id AND l.type='own' WHERE c.tenant_id=${tenantId()} AND c.entity_type='company' ORDER BY c.id LIMIT 2`,
+        sql`SELECT c.id FROM contacts c JOIN contact_type_links l ON l.tenant_id=c.tenant_id AND l.contact_id=c.id AND l.type='own' WHERE c.tenant_id=${tenantId()} AND c.entity_type='company' AND ${workflowRecordFilter('contact', sql`c.id`)} ORDER BY c.id LIMIT 2`,
       );
       if (own.rows.length !== 1)
         return { customer_id: id ?? undefined, customer };
@@ -174,7 +195,7 @@ export class RequiredFieldsStore {
     for (const [index, item] of items.entries())
       if (item.article_id) {
         const result = await tx.execute(
-          sql`SELECT id FROM articles WHERE tenant_id=${tenantId()} AND id=${item.article_id}`,
+          sql`SELECT id FROM articles WHERE tenant_id=${tenantId()} AND id=${item.article_id} AND ${workflowRecordFilter('article', sql`articles.id`)}`,
         );
         if (!result.rows.length)
           fail(stage, `items.${index}.article_id`, 'unavailable');
@@ -200,7 +221,10 @@ export class RequiredFieldsStore {
     id: string,
     tx: DbExecutor = this.database.db,
   ): Promise<Record<string, unknown>> {
-    return this.templateShape(await this.loadTemplate(id, tx));
+    return {
+      ...this.templateShape(await this.loadTemplate(id, tx)),
+      ...(await readWorkflowRemoval(tx, 'invoice_template', id)),
+    };
   }
   // The request owns identity; its creation audit preserves UUID spelling.
   async draftRequestKey(id: string, tx: DbExecutor): Promise<string | null> {
@@ -245,6 +269,7 @@ export class RequiredFieldsStore {
     row.attachments = attachments;
     row.document_ids = attachments.map((attachment) => attachment.document_id);
     delete row.template_request_hash;
+    Object.assign(row, await readWorkflowRemoval(tx, 'invoice', id));
     return row;
   }
   async createTemplate(
@@ -254,6 +279,7 @@ export class RequiredFieldsStore {
     const key = uuid(input.idempotency_key, 'idempotency_key', 'template'),
       hash = fingerprint(input);
     return this.database.transaction(async (tx) => {
+      await tx.execute(sql`select journal_lock_tenant(${tenantId()}::uuid)`);
       await tx.execute(
         sql`SELECT pg_advisory_xact_lock(hashtextextended(${tenantId() + ':template-create:' + key},0))`,
       );
@@ -264,7 +290,8 @@ export class RequiredFieldsStore {
         const row = prior.rows[0] as Record<string, unknown>;
         if (row.request_hash !== hash)
           throw new ConflictException({ error: 'idempotency_conflict' });
-        return this.templateShape(row);
+        await this.activeCommandResult(tx, 'invoice_template', String(row.id));
+        return this.getTemplate(String(row.id), tx);
       }
       const context = await this.currentContext(
         tx,
@@ -295,6 +322,8 @@ export class RequiredFieldsStore {
     actor: string,
   ): Promise<Record<string, unknown>> {
     return this.database.transaction(async (tx) => {
+      await tx.execute(sql`select journal_lock_tenant(${tenantId()}::uuid)`);
+      await assertWorkflowRecordActive(tx, 'invoice_template', id);
       const before = await this.loadTemplate(id, tx, true);
       expectedVersion(before.version, input.expected_version, 'template');
       const merged = {
@@ -344,6 +373,7 @@ export class RequiredFieldsStore {
       | undefined;
     if (found && (found.request_hash !== hash || found.operation !== operation))
       throw new ConflictException({ error: 'idempotency_conflict' });
+    if (found) await this.activeCommandResult(tx, 'invoice', found.invoice_id);
     return {
       key: input.idempotency_key as string,
       hash,
@@ -402,6 +432,7 @@ export class RequiredFieldsStore {
     input = { ...input };
     if (!ids.length) delete input.document_ids;
     return this.database.transaction(async (tx) => {
+      await tx.execute(sql`select journal_lock_tenant(${tenantId()}::uuid)`);
       const request = await this.request(tx, input, 'draft.create');
       if (request.existing) return this.getDraft(request.existing, tx);
       const context = await this.currentContext(
@@ -468,11 +499,13 @@ export class RequiredFieldsStore {
   ): Promise<Record<string, unknown>> {
     id = uuid(id, 'id', 'template');
     return this.database.transaction(async (tx) => {
+      await tx.execute(sql`select journal_lock_tenant(${tenantId()}::uuid)`);
       const request = await this.request(
         tx,
         { ...input, source_template_id: id },
         'template.copy',
       );
+      await assertWorkflowRecordActive(tx, 'invoice_template', id);
       if (request.existing) return this.getDraft(request.existing, tx);
       const template = await this.loadTemplate(id, tx, true);
       expectedVersion(template.version, input.expected_version, 'template');
@@ -499,6 +532,8 @@ export class RequiredFieldsStore {
   ): Promise<Record<string, unknown>> {
     id = uuid(id, 'id', 'draft');
     return this.database.transaction(async (tx) => {
+      await tx.execute(sql`select journal_lock_tenant(${tenantId()}::uuid)`);
+      await assertWorkflowRecordActive(tx, 'invoice', id);
       const locked = await tx.execute(
         sql`SELECT id,status,document_type,draft_version FROM invoices WHERE tenant_id=${tenantId()} AND id=${id} FOR UPDATE`,
       );

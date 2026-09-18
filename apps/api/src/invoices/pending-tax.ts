@@ -10,6 +10,7 @@ import { sql } from 'drizzle-orm';
 import type { DatabaseService } from '../database/database.service';
 import { writeAudit, type DbExecutor } from '../common/audit';
 import { currentTenant, tenantId } from '../common/tenant';
+import { assertWorkflowRecordActive } from '../common/workflow-removal';
 import { emailConfig, sendEmail } from '../common/unosend';
 import { textArray } from '../common/sql-arrays';
 import { verifiedInvoiceAttachments } from './invoice-attachments';
@@ -359,6 +360,7 @@ export async function sendPendingTax(
     throw new BadRequestException({ error: 'invalid_idempotency_key' });
   const actor = currentTenant().email;
   const reservation = await database.transaction(async (tx) => {
+    await assertWorkflowRecordActive(tx, 'invoice', invoiceId);
     await tx.execute(
       sql`select pg_advisory_xact_lock(hashtextextended(${`invoice-email:${tenantId()}`},0))`,
     );

@@ -35,6 +35,13 @@ import {
 } from './tax-input';
 import { writeTaxComponents } from './tax-components';
 import { tenantId } from '../common/tenant';
+import {
+  assertWorkflowRecordActive,
+  deleteWorkflowRecord,
+  readWorkflowRemoval,
+  workflowRecordFilter,
+  type WorkflowDeleteResult,
+} from '../common/workflow-removal';
 import { DatabaseService } from '../database/database.service';
 import { NumberRangesService } from '../number-ranges/number-ranges.service';
 import { toEur, toMinor, taxFromNet, formatPlain } from '../money';
@@ -129,6 +136,11 @@ export interface BookingShape extends BankLifecycle, TaxFields {
   documents: LinkedDocument[];
 }
 
+export type RetainedBookingShape = BookingShape &
+  Awaited<ReturnType<typeof readWorkflowRemoval>> & {
+    entries: RetainedBookingShape[];
+  };
+
 export interface LinkedDocument {
   id: string;
   number: string;
@@ -176,6 +188,7 @@ export interface BookingRow {
 }
 
 export interface BookingListQuery {
+  archived?: string;
   type?: string;
   from?: string;
   to?: string;
@@ -409,7 +422,7 @@ function withChildren(
  *
  * Phase 1a (P0-03/P0-04): Jede Zeile ist ein Buchungssatz mit zwei Seiten
  * (coa=Soll, counter=Haben). `posted`/`reversed` sind
- * unveränderbar — nur `draft` darf geändert/gelöscht werden. Storno nur
+ * unveränderbar. Aktive Entwürfe sind editierbar; Entfernen bewahrt den Datensatz. Storno nur
  * per Gegenbuchung (`reverse`). Alle Mehrschritt-Schreibzugriffe laufen in
  * EINER Transaktion (P1-01) und schreiben Audit-Ereignisse (P0-04).
  * Auch `parent_booking_id` ist nach Festschreibung unveränderbar.
@@ -458,7 +471,12 @@ export class BookingsService {
   }
 
   postingStatus(key: string) {
-    return postingStatus(this.db, tenantId(), key);
+    return this.databaseService.transaction(async (tx) => {
+      await tx.execute(
+        sql`set transaction isolation level repeatable read read only`,
+      );
+      return postingStatus(tx, tenantId(), key);
+    });
   }
 
   private async kontierungCommand(tx: DbExecutor, key: string) {
@@ -488,15 +506,50 @@ export class BookingsService {
   }
 
   async kontierungStatus(key: string) {
-    const command = await this.kontierungCommand(this.db, key);
-    return command
-      ? {
-          id: command.id,
-          bank_id: command.bank_id,
-          saved: true as const,
-          replayed: true,
-        }
-      : null;
+    return this.databaseService.transaction(async (tx) => {
+      await tx.execute(
+        sql`set transaction isolation level repeatable read read only`,
+      );
+      const command = await this.kontierungCommand(tx, key);
+      if (!command) return null;
+      return this.kontierungReplay(tx, command);
+    });
+  }
+
+  private async kontierungReplay(
+    tx: DbExecutor,
+    command: { id: string; bank_id: string },
+  ) {
+    // The audit proves a past write, not that its draft is still active.
+    const current =
+      await tx.execute(sql`select id,type,parent_booking_id from bookings
+      where tenant_id=${tenantId()} and id in (${command.id}::uuid,${command.bank_id}::uuid)`);
+    const rows = current.rows as Array<{
+      id: string;
+      type: string;
+      parent_booking_id: string | null;
+    }>;
+    const entry = rows.find((row) => row.id === command.id.toLowerCase());
+    const bank = rows.find((row) => row.id === command.bank_id.toLowerCase());
+    if (!entry || !bank)
+      throw new ConflictException({
+        error: 'record_removed',
+        id: !entry ? command.id : command.bank_id,
+      });
+    await assertWorkflowRecordActive(tx, 'booking', command.id);
+    await assertWorkflowRecordActive(tx, 'booking', command.bank_id);
+    if (
+      entry.type !== 'entry' ||
+      bank.type !== 'bank' ||
+      entry.parent_booking_id !== bank.id
+    )
+      throw new ConflictException({ error: 'kontierung_changed' });
+    return {
+      id: command.id,
+      bank_id: command.bank_id,
+      saved: true as const,
+      replayed: true,
+    };
   }
 
   kontierung(input: KontierungDto, actor: string) {
@@ -518,9 +571,8 @@ export class BookingsService {
           await tx.execute(
             sql`select id from documents where tenant_id=${tenantId()} and id=${original.document_id}::uuid for share`,
           );
-        // Always inspect under the same journal/source lock, before command lookup.
-        // A replay ignores consumption caused by its own already committed draft.
-        const preview = await kontierungPreview(tx, tenantId(), original);
+        // Replay checks the committed IDs before inspecting a new intent.
+        // Its own committed draft may already have consumed the bank remainder.
         const previous = await this.kontierungCommand(tx, idempotency_key);
         if (previous) {
           if (
@@ -529,13 +581,9 @@ export class BookingsService {
             previous.bank_id !== input.bank_id
           )
             throw new ConflictException({ error: 'idempotency_conflict' });
-          return {
-            id: previous.id,
-            bank_id: previous.bank_id,
-            saved: true as const,
-            replayed: true,
-          };
+          return this.kontierungReplay(tx, previous);
         }
+        const preview = await kontierungPreview(tx, tenantId(), original);
         if (preview.fingerprint !== expected_fingerprint)
           throw new ConflictException({
             error: 'kontierung_changed',
@@ -677,10 +725,37 @@ export class BookingsService {
     );
   }
 
-  async list(query: BookingListQuery): Promise<BookingShape[]> {
+  async list(query: BookingListQuery): Promise<RetainedBookingShape[]> {
+    return this.databaseService.transaction(async (tx) => {
+      await tx.execute(
+        sql`set transaction isolation level repeatable read read only`,
+      );
+      return this.listInTransaction(tx, query);
+    });
+  }
+
+  private async listInTransaction(
+    tx: DbExecutor,
+    query: BookingListQuery,
+  ): Promise<RetainedBookingShape[]> {
     const { type, from, to, coa, contact, currency, min, max } = query;
     const tid = tenantId();
-    const conditions: SQL[] = [sql`bookings.tenant_id = ${tid}`];
+    if (
+      query.archived !== undefined &&
+      !['true', 'false'].includes(query.archived)
+    )
+      throw new BadRequestException({
+        error: 'bad_request',
+        field: 'archived',
+      });
+    const conditions: SQL[] = [
+      sql`bookings.tenant_id = ${tid}`,
+      workflowRecordFilter(
+        'booking',
+        sql`bookings.id`,
+        query.archived === 'true',
+      ),
+    ];
     if (type !== undefined && type !== '') {
       assertType(type);
       conditions.push(sql`bookings.type = ${type}`);
@@ -717,17 +792,17 @@ export class BookingsService {
     const limit = Math.min(100, Math.max(1, Number(query.limit ?? 50) || 50));
     const page = Math.max(1, Number(query.page ?? 1) || 1);
     const offset = (page - 1) * limit;
-    const result = await this.db.execute(
-      sql`select bookings.*, ARRAY(select c.id from bookings c where c.tenant_id=bookings.tenant_id and c.tax_source_booking_id=bookings.id order by c.id) as tax_component_ids, booking_bank_lifecycle(bookings) as bank_lifecycle, ${capitalDisplayProjection} from bookings ${where} order by booking_date desc, created_at desc limit ${limit} offset ${offset}`,
+    const result = await tx.execute(
+      sql`select bookings.*, ARRAY(select c.id from bookings c where c.tenant_id=bookings.tenant_id and c.tax_source_booking_id=bookings.id and ${workflowRecordFilter('booking', sql`c.id`)} order by c.id) as tax_component_ids, booking_bank_lifecycle(bookings) as bank_lifecycle, ${capitalDisplayProjection} from bookings ${where} order by booking_date desc, created_at desc limit ${limit} offset ${offset}`,
     );
     const rows = result.rows as BookingRow[];
     if (rows.length === 0) return [];
     const ids = rows.map((r) => String(r.id));
-    const childRes = await this.db.execute(
-      sql`select bookings.*, ARRAY(select c.id from bookings c where c.tenant_id=bookings.tenant_id and c.tax_source_booking_id=bookings.id order by c.id) as tax_component_ids, booking_bank_lifecycle(bookings) as bank_lifecycle, ${capitalDisplayProjection} from bookings where parent_booking_id IN (${sql.join(
+    const childRes = await tx.execute(
+      sql`select bookings.*, ARRAY(select c.id from bookings c where c.tenant_id=bookings.tenant_id and c.tax_source_booking_id=bookings.id and ${workflowRecordFilter('booking', sql`c.id`)} order by c.id) as tax_component_ids, booking_bank_lifecycle(bookings) as bank_lifecycle, ${capitalDisplayProjection} from bookings where parent_booking_id IN (${sql.join(
         ids.map((v) => sql`${v}::uuid`),
         sql`, `,
-      )}) and tenant_id = ${tid} order by created_at asc`,
+      )}) and tenant_id = ${tid} and ${workflowRecordFilter('booking', sql`bookings.id`)} order by created_at asc`,
     );
     await validateCapitalDisplay(
       [...rows, ...(childRes.rows as BookingRow[])],
@@ -740,12 +815,17 @@ export class BookingsService {
       group.push(c);
       byParent.set(key, group);
     }
-    return rows.map((r) =>
-      withChildren(mapBase(r), byParent.get(String(r.id)) ?? []),
+    return Promise.all(
+      rows.map((r) =>
+        this.removalDetails(
+          withChildren(mapBase(r), byParent.get(String(r.id)) ?? []),
+          tx,
+        ),
+      ),
     );
   }
 
-  async get(id: string): Promise<BookingShape> {
+  async get(id: string): Promise<RetainedBookingShape> {
     return this.detail(id);
   }
 
@@ -786,7 +866,13 @@ export class BookingsService {
 
   async evidence(id: string, input: BookingEvidenceInput, actor: string) {
     return this.databaseService.transaction(
-      (tx) => addBookingEvidence(tx, id, tenantId(), input, actor),
+      async (tx) => {
+        await tx.execute(sql`select journal_lock_tenant(${tenantId()}::uuid)`);
+        await assertWorkflowRecordActive(tx, 'booking', id);
+        if (input.document_id)
+          await assertWorkflowRecordActive(tx, 'document', input.document_id);
+        return addBookingEvidence(tx, id, tenantId(), input, actor);
+      },
       { actor, reason: input.reason },
     );
   }
@@ -818,9 +904,14 @@ export class BookingsService {
         sql`set transaction isolation level repeatable read read only`,
       );
       const result = await bookingControls(tx, tenantId());
-      if (!from && !to) return result;
+      const active = await tx.execute(sql`select id from bookings
+        where tenant_id=${tenantId()} and ${workflowRecordFilter('booking', sql`bookings.id`)}`);
+      const activeIds = new Set(
+        (active.rows as Array<{ id: string }>).map((row) => row.id),
+      );
       result.items = result.items.filter(
         (item) =>
+          activeIds.has(item.booking_id) &&
           (!from || item.business_date >= from) &&
           (!to || item.business_date <= to),
       );
@@ -842,7 +933,10 @@ export class BookingsService {
     });
   }
 
-  async create(dto: CreateBookingDto, actor: string): Promise<BookingShape> {
+  async create(
+    dto: CreateBookingDto,
+    actor: string,
+  ): Promise<RetainedBookingShape> {
     const id = await this.databaseService.transaction(
       (tx) => this.createInTransaction(tx, dto, actor),
       { actor },
@@ -884,6 +978,7 @@ export class BookingsService {
     await tx.execute(sql`select journal_lock_tenant(${tenantId()}::uuid)`);
     if (lifecycle === 'posted') await assertPeriodOpen(tx, dto.booking_date);
     if (dto.parent_booking_id) {
+      await assertWorkflowRecordActive(tx, 'booking', dto.parent_booking_id);
       const parent = await tx.execute(
         sql`select id,type from bookings where id = ${dto.parent_booking_id} and tenant_id = ${tenantId()} for update`,
       );
@@ -921,6 +1016,7 @@ export class BookingsService {
             'draft', null)`,
     );
     if (dto.document_id) {
+      await assertWorkflowRecordActive(tx, 'document', dto.document_id);
       const original = await tx.execute(
         sql`select id from documents where tenant_id=${tenantId()} and id=${dto.document_id} for share`,
       );
@@ -962,7 +1058,7 @@ export class BookingsService {
     id: string,
     dto: import('./dto').UpdateBookingDto,
     actor: string,
-  ): Promise<BookingShape> {
+  ): Promise<RetainedBookingShape> {
     await this.databaseService.transaction(
       async (tx) => {
         const header = await this.fetchHeader(id, tx, true);
@@ -1007,6 +1103,11 @@ export class BookingsService {
             : current.tax_amount);
         const postingKind = dto.posting_kind ?? current.posting_kind;
         if (current.parent_booking_id) {
+          await assertWorkflowRecordActive(
+            tx,
+            'booking',
+            current.parent_booking_id,
+          );
           const parent = await tx.execute(
             sql`select type from bookings where tenant_id=${tenantId()} and id=${current.parent_booking_id}::uuid for update`,
           );
@@ -1088,7 +1189,7 @@ export class BookingsService {
   }
 
   /** Entwurf festschreiben (draft → posted, validiert, Periode offen). */
-  async post(id: string, actor: string): Promise<BookingShape> {
+  async post(id: string, actor: string): Promise<RetainedBookingShape> {
     await this.databaseService.transaction(
       async (tx) => {
         await lockPosting(tx, tenantId(), [id]);
@@ -1101,33 +1202,12 @@ export class BookingsService {
     return this.detail(id);
   }
 
-  async remove(id: string, actor: string): Promise<{ ok: true }> {
-    await this.databaseService.transaction(
-      async (tx) => {
-        const header = await this.fetchHeader(id, tx, true);
-        if (!header) throw new NotFoundException({ error: 'not_found' });
-        if (header.status !== 'draft') {
-          throw new ConflictException({ error: 'not_draft_use_reverse' });
-        }
-        const current = mapBase(header);
-        await tx.execute(
-          sql`delete from booking_documents where booking_id = ${id} and tenant_id = ${tenantId()}`,
-        );
-        // Kinder kaskadieren per FK (parent_booking_id ON DELETE CASCADE).
-        await tx.execute(
-          sql`delete from bookings where id = ${id} and tenant_id = ${tenantId()}`,
-        );
-        await writeAudit(tx, {
-          actor,
-          action: 'booking.remove',
-          entity: 'booking',
-          entityId: id,
-          before: current,
-        });
-      },
+  /** Physische Löschung eines nie festgeschriebenen Entwurfs. */
+  async delete(id: string, actor: string): Promise<WorkflowDeleteResult> {
+    return this.databaseService.transaction(
+      (tx) => deleteWorkflowRecord(tx, 'booking', id, actor),
       { actor },
     );
-    return { ok: true };
   }
 
   /**
@@ -1136,7 +1216,11 @@ export class BookingsService {
    * mit heutigem Buchungs- und Steuerdatum; Gegenbuchungen der Kinder
    * hängen am Storno-Kopf. Ursprünge und ihre Beleglinks bleiben erhalten.
    */
-  async reverse(id: string, actor: string, reason = ''): Promise<BookingShape> {
+  async reverse(
+    id: string,
+    actor: string,
+    reason = '',
+  ): Promise<RetainedBookingShape> {
     if (reason.trim().length < 10)
       throw new BadRequestException({ error: 'reversal_reason_required' });
     const day = todayIso();
@@ -1152,7 +1236,7 @@ export class BookingsService {
           throw new ConflictException({ error: 'use_tax_source_reversal' });
         const current = mapBase(header);
         const childRes = await tx.execute(
-          sql`select bookings.*, ${capitalDisplayProjection} from bookings where parent_booking_id = ${id} and tenant_id = ${tenantId()} and tax_source_booking_id is null order by created_at asc for update`,
+          sql`select bookings.*, ${capitalDisplayProjection} from bookings where parent_booking_id = ${id} and tenant_id = ${tenantId()} and tax_source_booking_id is null and ${workflowRecordFilter('booking', sql`bookings.id`)} order by created_at asc for update`,
         );
         const children = childRes.rows as BookingRow[];
         // Invoice components and applied bank receipts must use their subledger
@@ -1240,7 +1324,7 @@ export class BookingsService {
     parentId: string,
     dto: import('./dto').CreateBookingEntryDto,
     actor: string,
-  ): Promise<BookingShape> {
+  ): Promise<RetainedBookingShape> {
     const parent = await this.fetchHeader(parentId);
     if (!parent) throw new NotFoundException({ error: 'not_found' });
     return this.create(
@@ -1263,6 +1347,7 @@ export class BookingsService {
    * `source` und `missing` sind additive, begründende Felder.
    */
   async suggest(bankId: string): Promise<SuggestShape> {
+    await assertWorkflowRecordActive(this.db, 'booking', bankId);
     const bank = await this.fetchHeader(bankId);
     if (!bank) throw new NotFoundException({ error: 'not_found' });
     if (bank.type !== 'bank') {
@@ -1277,6 +1362,7 @@ export class BookingsService {
     let history: BookingRow | null = null;
     let source: SuggestShape['source'] = null;
     const eligible = sql`select * from bookings where tenant_id = ${tenantId()}
+      and ${workflowRecordFilter('booking', sql`bookings.id`)}
       and status = 'posted' and reversal_of is null and reversed_by is null
       and parent_booking_id is null and invoice_id is null and invoice_payment_id is null
       and invoice_correction_id is null and tax_source_booking_id is null
@@ -1354,7 +1440,7 @@ export class BookingsService {
     };
     if (history.parent_booking_id !== null) {
       const sibRes = await this.db.execute(
-        sql`select * from bookings where parent_booking_id = ${String(history.parent_booking_id)} and tenant_id = ${tenantId()} order by created_at asc`,
+        sql`select * from bookings where parent_booking_id = ${String(history.parent_booking_id)} and tenant_id = ${tenantId()} and ${workflowRecordFilter('booking', sql`bookings.id`)} order by created_at asc`,
       );
       proposal.entries = (sibRes.rows as BookingRow[]).map((s) => {
         const a = minorOf(s.amount);
@@ -1377,6 +1463,7 @@ export class BookingsService {
     return this.databaseService.transaction(async (tx) => {
       const booking = await this.fetchHeader(bookingId, tx, true);
       if (!booking) throw new NotFoundException({ error: 'not_found' });
+      await assertWorkflowRecordActive(tx, 'document', documentId);
       const docRes = await tx.execute(
         sql`select id from documents where id = ${documentId} and tenant_id = ${tenantId()}`,
       );
@@ -1402,6 +1489,8 @@ export class BookingsService {
   ): Promise<{ ok: true }> {
     return this.databaseService.transaction(async (tx) => {
       await tx.execute(sql`select journal_lock_tenant(${tenantId()}::uuid)`);
+      await assertWorkflowRecordActive(tx, 'booking', bookingId);
+      await assertWorkflowRecordActive(tx, 'document', documentId);
       const existing = await tx.execute(
         sql`select 1 from booking_documents where booking_id = ${bookingId} and document_id = ${documentId} and tenant_id = ${tenantId()} limit 1`,
       );
@@ -1415,6 +1504,19 @@ export class BookingsService {
     });
   }
 
+  private async removalDetails(
+    record: BookingShape,
+    tx: DbExecutor,
+  ): Promise<RetainedBookingShape> {
+    return {
+      ...record,
+      ...(await readWorkflowRemoval(tx, 'booking', record.id)),
+      entries: await Promise.all(
+        record.entries.map((entry) => this.removalDetails(entry, tx)),
+      ),
+    };
+  }
+
   // -- internals ----------------------------------------------------------
 
   private async fetchHeader(
@@ -1423,21 +1525,35 @@ export class BookingsService {
     lock = false,
   ): Promise<BookingRow | null> {
     // Every row-locking caller uses the same order as posting and DB guards.
-    if (lock)
+    if (lock) {
       await exec.execute(sql`select journal_lock_tenant(${tenantId()}::uuid)`);
+      await assertWorkflowRecordActive(exec, 'booking', id);
+    }
     const result = await exec.execute(
-      sql`select bookings.*, ARRAY(select c.id from bookings c where c.tenant_id=bookings.tenant_id and c.tax_source_booking_id=bookings.id order by c.id) as tax_component_ids, booking_bank_lifecycle(bookings) as bank_lifecycle, ${capitalDisplayProjection} from bookings where id = ${id} and tenant_id = ${tenantId()} ${lock ? sql`for update` : sql``}`,
+      sql`select bookings.*, ARRAY(select c.id from bookings c where c.tenant_id=bookings.tenant_id and c.tax_source_booking_id=bookings.id and ${workflowRecordFilter('booking', sql`c.id`)} order by c.id) as tax_component_ids, booking_bank_lifecycle(bookings) as bank_lifecycle, ${capitalDisplayProjection} from bookings where id = ${id} and tenant_id = ${tenantId()} ${lock ? sql`for update` : sql``}`,
     );
     return (result.rows as BookingRow[])[0] ?? null;
   }
 
-  private async detail(id: string): Promise<BookingShape> {
-    const header = await this.fetchHeader(id);
+  private async detail(id: string): Promise<RetainedBookingShape> {
+    return this.databaseService.transaction(async (tx) => {
+      await tx.execute(
+        sql`set transaction isolation level repeatable read read only`,
+      );
+      return this.detailInTransaction(tx, id);
+    });
+  }
+
+  private async detailInTransaction(
+    tx: DbExecutor,
+    id: string,
+  ): Promise<RetainedBookingShape> {
+    const header = await this.fetchHeader(id, tx);
     if (!header) throw new NotFoundException({ error: 'not_found' });
-    const childRes = await this.db.execute(
-      sql`select bookings.*, ARRAY(select c.id from bookings c where c.tenant_id=bookings.tenant_id and c.tax_source_booking_id=bookings.id order by c.id) as tax_component_ids, booking_bank_lifecycle(bookings) as bank_lifecycle, ${capitalDisplayProjection} from bookings where parent_booking_id = ${id} and tenant_id = ${tenantId()} order by created_at asc`,
+    const childRes = await tx.execute(
+      sql`select bookings.*, ARRAY(select c.id from bookings c where c.tenant_id=bookings.tenant_id and c.tax_source_booking_id=bookings.id and ${workflowRecordFilter('booking', sql`c.id`)} order by c.id) as tax_component_ids, booking_bank_lifecycle(bookings) as bank_lifecycle, ${capitalDisplayProjection} from bookings where parent_booking_id = ${id} and tenant_id = ${tenantId()} and ${workflowRecordFilter('booking', sql`bookings.id`)} order by created_at asc`,
     );
-    const docRes = await this.db.execute(
+    const docRes = await tx.execute(
       sql`select d.id, d.number, d.date, d.filename, d.info from documents d
         join booking_documents bd on bd.document_id = d.id and bd.tenant_id = ${tenantId()}
         where bd.booking_id = ${id} and d.tenant_id = ${tenantId()} order by d.date desc`,
@@ -1453,10 +1569,9 @@ export class BookingsService {
       [header, ...(childRes.rows as BookingRow[])],
       tenantId(),
     );
-    return withChildren(
-      mapBase(header),
-      childRes.rows as BookingRow[],
-      documents,
+    return this.removalDetails(
+      withChildren(mapBase(header), childRes.rows as BookingRow[], documents),
+      tx,
     );
   }
 
@@ -1474,6 +1589,7 @@ export class BookingsService {
     const candidates = await tx.execute(sql`select id from bookings b
       where b.type = ${type === 'entry' ? 'bank' : 'entry'}
         and b.tenant_id = ${tenantId()} and b.status = 'draft'
+        and ${workflowRecordFilter('booking', sql`b.id`)}
         and b.invoice_id is null and b.invoice_payment_id is null and b.invoice_correction_id is null
         and b.posting_kind not like 'invoice-%'
         and b.parent_booking_id is null and b.amount = ${amount} and b.amount <> 0 and b.currency = ${currency}
@@ -1481,7 +1597,7 @@ export class BookingsService {
         and (${iban} = '' or b.foreign_iban = '' or b.foreign_iban = ${iban})
         and (${contact}::uuid is null or b.contact_id is null or b.contact_id = ${contact}::uuid)
         and b.booking_date between (${date}::date - interval '3 days') and (${date}::date + interval '3 days')
-        and not exists (select 1 from bookings c where c.tenant_id = b.tenant_id and c.parent_booking_id = b.id)
+        and not exists (select 1 from bookings c where c.tenant_id = b.tenant_id and c.parent_booking_id = b.id and ${workflowRecordFilter('booking', sql`c.id`)})
         and not exists (select 1 from invoice_payments p where p.tenant_id = b.tenant_id and p.booking_id = b.id)
       order by b.id limit 2 for update`);
     if (candidates.rows.length !== 1) return;

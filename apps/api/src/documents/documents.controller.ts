@@ -7,6 +7,7 @@ import {
   Param,
   Post,
   Put,
+  Query,
   Res,
   UploadedFile,
   UseInterceptors,
@@ -29,8 +30,8 @@ export class DocumentsController {
   constructor(private readonly documents: DocumentsService) {}
 
   @Get()
-  list() {
-    return this.documents.list();
+  list(@Query('archived') archived?: string) {
+    return this.documents.list(undefined, archived === 'true');
   }
 
   /**
@@ -90,7 +91,7 @@ export class DocumentsController {
 
   @Delete(':id')
   @HttpCode(200)
-  remove(@Param('id') id: string) {
-    return this.documents.remove(id);
+  delete(@Param('id') id: string) {
+    return this.documents.delete(id);
   }
 }

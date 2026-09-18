@@ -26,6 +26,13 @@ import { taxCaseIssues, type TaxFields } from '../common/tax-cases';
 import { invoicePostingTaxFields } from './posting-tax-fields';
 import { currentTenant, tenantId } from '../common/tenant';
 import {
+  assertWorkflowRecordActive,
+  deleteWorkflowRecord,
+  readWorkflowRemoval,
+  workflowRecordFilter,
+  type WorkflowDeleteResult,
+} from '../common/workflow-removal';
+import {
   resolveRecipient,
   resolveCopies,
   allowFreeRecipientsFromEnv,
@@ -208,6 +215,10 @@ export interface InvoiceItemShape {
 }
 
 export interface InvoiceShape {
+  archived?: boolean;
+  archived_at?: string | null;
+  can_delete?: boolean;
+  delete_block_reason?: string | null;
   totals_complete: boolean;
   document_ids: string[];
   attachments: InvoiceAttachment[];
@@ -611,6 +622,7 @@ export class InvoicesService {
     status?: string;
     type?: string;
     overdue?: string | boolean;
+    archived?: string | boolean;
   }): Promise<InvoiceShape[]> {
     const type = (query.type ?? 'invoice').trim() || 'invoice';
     if (!['invoice', 'quote'].includes(type)) {
@@ -620,7 +632,15 @@ export class InvoicesService {
       type === 'quote'
         ? sql`i.document_type = 'quote'`
         : sql`(i.document_type = 'invoice' or i.document_type is null)`;
-    const conds = [typeCond, sql`i.tenant_id = ${tenantId()}`];
+    const conds = [
+      typeCond,
+      sql`i.tenant_id = ${tenantId()}`,
+      workflowRecordFilter(
+        'invoice',
+        sql`i.id`,
+        query.archived === true || query.archived === 'true',
+      ),
+    ];
     if (query.status) {
       conds.push(sql`i.status = ${query.status}`);
     }
@@ -658,6 +678,7 @@ export class InvoicesService {
       sql`select * from reminders where invoice_id = ${id} and tenant_id = ${tenantId()} order by level asc`,
     );
     const shape = this.mapHeader(header);
+    Object.assign(shape, await readWorkflowRemoval(exec, 'invoice', id));
     shape.attachments = await readInvoiceAttachments(exec, id);
     shape.document_ids = shape.attachments.map(
       (attachment) => attachment.document_id,
@@ -745,6 +766,11 @@ export class InvoicesService {
     const id = randomUUID();
     const number = `DRAFT-${id}`;
     await this.databaseService.transaction(async (tx) => {
+      await tx.execute(sql`select journal_lock_tenant(${tenantId()}::uuid)`);
+      if (dto.contact_id)
+        await assertWorkflowRecordActive(tx, 'contact', dto.contact_id);
+      if (dto.seller_contact_id)
+        await assertWorkflowRecordActive(tx, 'contact', dto.seller_contact_id);
       await tx.execute(
         sql`insert into invoices (id, tenant_id, document_type, number, status, seller_snapshot, buyer_snapshot,
             contact_id, seller_contact_id, payment_terms, source_quote_id, issue_date, due_date, valid_until, delivery_date, notes, net_total, tax_total, gross_total)
@@ -786,7 +812,7 @@ export class InvoicesService {
         left join lateral (select * from contact_addresses where contact_id = c.id and tenant_id = ${tenantId()} order by id limit 1) a on true
         left join company_details co on co.contact_id = c.id and co.tenant_id = ${tenantId()}
         left join person_details p on p.contact_id = c.id and p.tenant_id = ${tenantId()}
-        where c.id = ${contactId} and c.tenant_id = ${tenantId()} limit 1`,
+        where c.id = ${contactId} and c.tenant_id = ${tenantId()} and ${workflowRecordFilter('contact', sql`c.id`)} limit 1`,
     );
     const row = (cRes.rows as ContactSnapshotRow[])[0];
     if (!row) throw new NotFoundException({ error: 'not_found' });
@@ -824,7 +850,7 @@ export class InvoicesService {
     const res = await this.db.execute(
       sql`select c.id from contacts c
         join contact_type_links l on l.contact_id = c.id and l.type = 'own' and l.tenant_id = ${tenantId()}
-        where c.tenant_id = ${tenantId()}
+        where c.tenant_id = ${tenantId()} and ${workflowRecordFilter('contact', sql`c.id`)}
         order by c.created_at asc limit 1`,
     );
     const row = (res.rows as Array<{ id: string }>)[0];
@@ -858,6 +884,10 @@ export class InvoicesService {
     await this.databaseService.transaction(async (tx) => {
       const header = await this.lockHeader(tx, id);
       const docType = header.document_type ?? 'invoice';
+      if (dto.contact_id)
+        await assertWorkflowRecordActive(tx, 'contact', dto.contact_id);
+      if (dto.seller_contact_id)
+        await assertWorkflowRecordActive(tx, 'contact', dto.seller_contact_id);
       const { status, ...rest } = dto;
       if (status !== undefined && status !== header.status) {
         await this.assertNotMonthly(tx, id);
@@ -948,33 +978,11 @@ export class InvoicesService {
     return this.get(id);
   }
 
-  async remove(id: string, actor: string): Promise<{ ok: true }> {
-    await this.databaseService.transaction(async (tx) => {
-      const header = await this.lockHeader(tx, id);
-      const requests = await tx.execute(
-        sql`select id from invoice_required_field_requests where tenant_id=${tenantId()} and invoice_id=${id} limit 1`,
-      );
-      if (
-        header.status !== 'draft' ||
-        header.source_template_id ||
-        requests.rows.length
-      )
-        throw new ConflictException({ error: 'invoice_locked' });
-      await tx.execute(
-        sql`delete from invoice_items where invoice_id = ${id} and tenant_id = ${tenantId()}`,
-      );
-      await tx.execute(
-        sql`delete from invoices where id = ${id} and tenant_id = ${tenantId()}`,
-      );
-      await writeAudit(tx, {
-        actor,
-        action: 'invoice.remove',
-        entity: 'invoice',
-        entityId: id,
-        before: header,
-      });
-    });
-    return { ok: true };
+  /** Physische Löschung eines nie ausgestellten Rechnungs- oder Angebotentwurfs. */
+  async delete(id: string, actor: string): Promise<WorkflowDeleteResult> {
+    return this.databaseService.transaction((tx) =>
+      deleteWorkflowRecord(tx, 'invoice', id, actor),
+    );
   }
 
   async finalize(
@@ -1009,10 +1017,7 @@ export class InvoicesService {
     if (dto.pending_tax !== undefined) assertPendingOwner();
     const freeze = () =>
       this.databaseService.transaction(async (tx) => {
-        if (dto.monthly_services !== undefined)
-          await tx.execute(
-            sql`select journal_lock_tenant(${tenantId()}::uuid)`,
-          );
+        await tx.execute(sql`select journal_lock_tenant(${tenantId()}::uuid)`);
         if (dto.pending_tax !== undefined)
           await tx.execute(
             sql`select pg_advisory_xact_lock(hashtextextended(${`pending-tax-finalize:${tenantId()}`},0))`,
@@ -1133,6 +1138,12 @@ export class InvoicesService {
     }
     const completed = new Set<string>();
     const attachmentOriginals = await verifiedInvoiceAttachments(tx, header.id);
+    for (const attachment of attachmentOriginals)
+      await assertWorkflowRecordActive(
+        tx,
+        'document',
+        attachment.metadata.document_id,
+      );
     for (const attestation of dto.monthly_services?.completed_items ?? []) {
       if (
         completed.has(attestation.item_id) ||
@@ -1568,7 +1579,18 @@ export class InvoicesService {
       const existing = await tx.execute(
         sql`select id from invoices where source_quote_id = ${id} and tenant_id = ${tenantId()}`,
       );
-      if (existing.rows.length) return (existing.rows[0] as { id: string }).id;
+      if (existing.rows.length) {
+        const targetId = (existing.rows[0] as { id: string }).id;
+        if ((await readWorkflowRemoval(tx, 'invoice', targetId)).archived)
+          throw new ConflictException({
+            error: 'command_result_deleted',
+            id: targetId,
+            archived: true,
+            deleted: true,
+          });
+        await assertWorkflowRecordActive(tx, 'invoice', targetId);
+        return targetId;
+      }
       if (!['draft', 'sent', 'accepted'].includes(header.status))
         throw new BadRequestException({ error: 'quote_not_convertible' });
       const items = await this.loadItems(id, tx);
@@ -1965,12 +1987,13 @@ export class InvoicesService {
    */
   private async nextNumberTx(exec: DbExecutor, kind: string): Promise<string> {
     const year = new Date().getFullYear();
+    await exec.execute(sql`select journal_lock_tenant(${tenantId()}::uuid)`);
     await exec.execute(
       sql`select pg_advisory_xact_lock(hashtextextended(${`number-range:${tenantId()}:${kind}`}, 0))`,
     );
     const sel = await exec.execute(
       sql`select id, prefix, letter, year, current from number_ranges
-        where kind = ${kind} and tenant_id = ${tenantId()} order by year desc nulls last limit 1 for update`,
+        where kind = ${kind} and tenant_id = ${tenantId()} and ${workflowRecordFilter('number_range', sql`number_ranges.id`)} order by year desc nulls last limit 1 for update`,
     );
     const row = sel.rows[0] as
       | {
@@ -2158,7 +2181,7 @@ export class InvoicesService {
 
   private async requireCoa(exec: DbExecutor, number: string): Promise<string> {
     const result = await exec.execute(
-      sql`select id from chart_of_accounts where tenant_id = ${tenantId()} and number = ${number}`,
+      sql`select id from chart_of_accounts where tenant_id = ${tenantId()} and number = ${number} and ${workflowRecordFilter('skr', sql`chart_of_accounts.id`)}`,
     );
     if (result.rows.length !== 1)
       throw new BadRequestException({
@@ -2175,6 +2198,7 @@ export class InvoicesService {
     date: string,
   ): Promise<string> {
     if (dto.booking_id) {
+      await assertWorkflowRecordActive(exec, 'booking', dto.booking_id);
       const result = await exec.execute(
         sql`select * from bookings where id = ${dto.booking_id} and tenant_id = ${tenantId()} for update`,
       );
@@ -2226,7 +2250,7 @@ export class InvoicesService {
       return (bank.rows[0] as { id: string }).id;
     }
     const banks = await exec.execute(
-      sql`select c.id from bank_accounts b join chart_of_accounts c on c.number = b.skr_account and c.tenant_id = b.tenant_id where b.tenant_id = ${tenantId()} and ${dto.bank_account_id ? sql`b.id = ${dto.bank_account_id}` : sql`b.is_cash = false`}`,
+      sql`select c.id from bank_accounts b join chart_of_accounts c on c.number = b.skr_account and c.tenant_id = b.tenant_id where b.tenant_id = ${tenantId()} and ${workflowRecordFilter('bank_account', sql`b.id`)} and ${workflowRecordFilter('skr', sql`c.id`)} and ${dto.bank_account_id ? sql`b.id = ${dto.bank_account_id}` : sql`b.is_cash = false`}`,
     );
     if (banks.rows.length !== 1)
       throw new BadRequestException({ error: 'bank_account_required' });
@@ -2238,6 +2262,7 @@ export class InvoicesService {
     exec: DbExecutor,
     id: string,
   ): Promise<string> {
+    await assertWorkflowRecordActive(exec, 'document', id);
     const result = await exec.execute(
       sql`select path,bytes,content_sha256 from documents where tenant_id=${tenantId()} and id=${id} for share`,
     );
@@ -2849,6 +2874,7 @@ export class InvoicesService {
   }
 
   private async lockHeader(exec: DbExecutor, id: string): Promise<InvoiceRow> {
+    await assertWorkflowRecordActive(exec, 'invoice', id);
     const result = await exec.execute(
       sql`select * from invoices where id = ${id} and tenant_id = ${tenantId()} for update`,
     );
@@ -3092,8 +3118,11 @@ export class InvoicesService {
     exec?: DbExecutor,
   ): Promise<void> {
     const db = exec ?? this.db;
+    await assertWorkflowRecordActive(db, 'invoice', invoiceId);
     let pos = 0;
     for (const it of items) {
+      if (it.article_id)
+        await assertWorkflowRecordActive(db, 'article', it.article_id);
       pos += 1;
       await db.execute(
         sql`insert into invoice_items (id, tenant_id, invoice_id, position, article_id, description, quantity, unit, net_price, tax_rate, service_period_start, service_period_end, tax_exemption_reason)

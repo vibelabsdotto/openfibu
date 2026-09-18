@@ -51,6 +51,14 @@ export interface CommitInput {
   transaction_ids: string[];
   reviewed_ids?: string[];
 }
+export interface BankingRecoveryAction {
+  action: 'restore_bank_transaction';
+  method: 'POST';
+  path: string;
+  booking_id: string;
+}
+/** Public state only. Immutable bank_transactions retain their raw status. */
+export type ImportItemStatus = TransactionRow['status'] | 'removed';
 export type ContinueInput = FintsContinueInput;
 export type OperationState =
   | 'running'

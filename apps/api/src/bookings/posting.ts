@@ -7,6 +7,11 @@ import { sql } from 'drizzle-orm';
 import { createHash } from 'node:crypto';
 import { type DbExecutor, writeAudit } from '../common/audit';
 import {
+  assertWorkflowRecordActive,
+  readWorkflowRemoval,
+  workflowRecordFilter,
+} from '../common/workflow-removal';
+import {
   addBookingEvidence,
   inspectBookingEvidence,
   type BookingEvidenceInspection,
@@ -201,6 +206,28 @@ export async function inspectPosting(
   for (const row of rows) {
     const add = (code: string, message: string) =>
       blocking_issues.push({ id: row.id, code, message });
+    const removal = await readWorkflowRemoval(tx, 'booking', row.id);
+    if (removal.archived) {
+      add(
+        'record_removed',
+        'Diese Buchung wurde aus der aktiven Bearbeitung entfernt und darf nicht festgeschrieben werden.',
+      );
+      continue;
+    }
+    if (typeof row.parent_booking_id === 'string') {
+      const parentRemoval = await readWorkflowRemoval(
+        tx,
+        'booking',
+        row.parent_booking_id,
+      );
+      if (parentRemoval.archived) {
+        add(
+          'record_removed',
+          'Die verknüpfte Quelle wurde aus der aktiven Bearbeitung entfernt.',
+        );
+        continue;
+      }
+    }
     if (row.type !== 'entry') {
       add(
         'entry_required',
@@ -362,7 +389,9 @@ export async function writePosting(
   }
   const updated =
     await tx.execute(sql`update bookings set status='posted',posted_at=now(),updated_at=now()
-    where tenant_id=${tenant} and id=any(${idArray(inspection.preview.ids)}) and type='entry' and status='draft' returning id`);
+    where tenant_id=${tenant} and id=any(${idArray(inspection.preview.ids)})
+      and ${workflowRecordFilter('booking', sql`bookings.id`)}
+      and type='entry' and status='draft' returning id`);
   if (updated.rows.length !== inspection.preview.ids.length)
     throw new ConflictException({ error: 'posting_changed' });
   for (const item of inspection.preview.items)
@@ -396,13 +425,39 @@ async function command(
     (result.rows[0] as { after: StoredCommand } | undefined)?.after ?? null
   );
 }
+async function verifiedPostingReplay(
+  tx: DbExecutor,
+  tenant: string,
+  ids: string[],
+): Promise<PostingResult> {
+  postingIds(ids);
+  const result = await tx.execute(sql`select id,type,status from bookings
+    where tenant_id=${tenant} and id=any(${idArray(ids)})`);
+  const rows = result.rows as Array<{
+    id: string;
+    type: string;
+    status: string;
+  }>;
+  if (rows.length !== ids.length)
+    throw new ConflictException({ error: 'record_removed' });
+  for (const id of ids) await assertWorkflowRecordActive(tx, 'booking', id);
+  if (
+    rows.some(
+      (row) =>
+        row.type !== 'entry' || !['posted', 'reversed'].includes(row.status),
+    )
+  )
+    throw new ConflictException({ error: 'posting_changed' });
+  return { ids, posted: true, replayed: true };
+}
+
 export async function postingStatus(
   tx: DbExecutor,
   tenant: string,
   idempotencyKey: string,
 ): Promise<PostingResult | null> {
   const found = await command(tx, tenant, idempotencyKey);
-  return found ? { ids: found.ids, posted: true, replayed: true } : null;
+  return found ? verifiedPostingReplay(tx, tenant, found.ids) : null;
 }
 export async function commitPosting(
   tx: DbExecutor,
@@ -428,7 +483,7 @@ export async function commitPosting(
       previous.fingerprint !== input.expected_fingerprint
     )
       throw new ConflictException({ error: 'idempotency_conflict' });
-    return { ids: previous.ids, posted: true, replayed: true };
+    return verifiedPostingReplay(tx, tenant, previous.ids);
   }
   const inspection = await inspectPosting(tx, tenant, input.ids);
   if (inspection.preview.fingerprint !== input.expected_fingerprint)

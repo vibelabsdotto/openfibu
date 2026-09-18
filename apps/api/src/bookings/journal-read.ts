@@ -1,6 +1,10 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { sql, type SQL } from 'drizzle-orm';
 import type { DbExecutor } from '../common/audit';
+import {
+  readWorkflowRemoval,
+  workflowRecordFilter,
+} from '../common/workflow-removal';
 import { toEur } from '../money';
 import type { TaxFields } from '../common/tax-cases';
 import { readTaxFields } from '../ustva/tax-source';
@@ -9,6 +13,8 @@ import {
   validateCapitalDisplay,
   type CapitalDisplaySource,
 } from './capital-classification';
+
+type RemovalState = Awaited<ReturnType<typeof readWorkflowRemoval>>;
 
 export type JournalLifecycle = 'draft' | 'posted' | 'reversed';
 export type JournalOrigin =
@@ -22,6 +28,7 @@ export type JournalOrigin =
 
 /** HTTP query values are validated here, including arrays/objects at runtime. */
 export interface JournalQuery {
+  archived?: string;
   search?: string;
   lifecycle?: string;
   from?: string;
@@ -51,7 +58,7 @@ export interface JournalSource {
   id: string;
   label: string;
 }
-export interface JournalRow extends TaxFields {
+export interface JournalRow extends TaxFields, RemovalState {
   id: string;
   booking_date: string;
   tax_date: string | null;
@@ -144,6 +151,7 @@ interface SourceBundle {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const QUERY_FIELDS = new Set([
+  'archived',
   'search',
   'lifecycle',
   'from',
@@ -219,6 +227,8 @@ function queryValues(query: JournalQuery) {
   const page = positiveInteger(query.page, 'page', 1, 2147483647);
   const limit = positiveInteger(query.limit, 'limit', 25, 100);
   return {
+    archived:
+      choice(query.archived, 'archived', ['true', 'false'] as const) === 'true',
     search: text(query.search, 'search', 1000),
     lifecycle: choice(query.lifecycle, 'lifecycle', [
       'draft',
@@ -458,6 +468,7 @@ async function storedRows(
   tx: DbExecutor,
   tenant: string,
   ids: string[],
+  includeArchived = false,
 ): Promise<StoredRow[]> {
   const result = await tx.execute(sql`with recursive ${importDirections(tenant)}
     select bookings.id,bookings.booking_date,bookings.tax_date,bookings.document_number,bookings.notes,
@@ -467,7 +478,7 @@ async function storedRows(
       bookings.tax_category,bookings.tax_subcase,bookings.tax_rate_status,bookings.input_tax_deduction,
       bookings.input_tax_deduction_percent,bookings.input_tax_deduction_basis,bookings.input_tax_deduction_reason,
       bookings.tax_context,bookings.tax_model_version,bookings.tax_rule_version,bookings.tax_source_booking_id,
-      ARRAY(select c.id from bookings c where c.tenant_id=bookings.tenant_id and c.tax_source_booking_id=bookings.id order by c.id) as tax_component_ids,${capitalDisplayProjection},
+      ARRAY(select c.id from bookings c where c.tenant_id=bookings.tenant_id and c.tax_source_booking_id=bookings.id and ${workflowRecordFilter('booking', sql`c.id`)} order by c.id) as tax_component_ids,${capitalDisplayProjection},
       case when debit.id is null then null else jsonb_build_object('id',debit.id,'number',debit.number,'name',debit.name) end as debit_account,
       case when credit.id is null then null else jsonb_build_object('id',credit.id,'number',credit.number,'name',credit.name) end as credit_account,
       case when c.id is null then null else jsonb_build_object('id',c.id,'name',c.display_name) end as contact
@@ -476,6 +487,7 @@ async function storedRows(
     left join chart_of_accounts credit on credit.id=bookings.counter_coa_id and credit.tenant_id=bookings.tenant_id
     left join contacts c on c.id=bookings.contact_id and c.tenant_id=bookings.tenant_id
     where bookings.tenant_id=${tenant} and bookings.type='entry' and bookings.id=any(${uuidArray(ids)})
+      and ${includeArchived ? sql`true` : workflowRecordFilter('booking', sql`bookings.id`)}
     order by array_position(${uuidArray(ids)},bookings.id),bookings.id`);
   const rows = result.rows as StoredRow[];
   await validateCapitalDisplay(rows, tenant);
@@ -484,11 +496,13 @@ async function storedRows(
 function publicRow(
   row: StoredRow,
   bundle: SourceBundle | undefined,
+  removal: RemovalState,
 ): JournalRow {
   const amount = minor(row.amount);
   const tax = minor(row.tax_amount);
   const fields = readTaxFields(row);
   return {
+    ...removal,
     id: row.id,
     booking_date: day(row.booking_date),
     tax_date: row.tax_date === null ? null : day(row.tax_date),
@@ -524,23 +538,33 @@ function publicRow(
 }
 
 /** Read-only, at most 100 IDs, deduplicated in selection order. Missing/foreign
- * IDs and bank heads are omitted; callers requiring exact coverage must check.
+ * IDs, removed entries and bank heads are omitted; exact-coverage callers must check.
+ * Retained details and the archive list explicitly include archived selections.
  * The caller owns the transaction and its repeatable-read/read-only settings. */
 export async function journalRows(
   tx: DbExecutor,
   tenant: string,
   ids: string[],
+  includeArchived = false,
 ): Promise<JournalRow[]> {
   uuid(tenant, 'tenant');
   const selected = selection(ids);
   if (!selected.length) return [];
-  const rows = await storedRows(tx, tenant, selected);
+  const rows = await storedRows(tx, tenant, selected, includeArchived);
   const bundles = await sourceBundles(
     tx,
     tenant,
     rows.map((row) => row.id),
   );
-  return rows.map((row) => publicRow(row, bundles.get(row.id)));
+  return Promise.all(
+    rows.map(async (row) =>
+      publicRow(
+        row,
+        bundles.get(row.id),
+        await readWorkflowRemoval(tx, 'booking', row.id),
+      ),
+    ),
+  );
 }
 
 /** Filters/count/pagination are SQL operations over entries, never merged bank
@@ -584,6 +608,7 @@ export async function journalList(
         bookings.amount::numeric*coalesce(d.direction,1) as amount,${originProjection} as origin
       from bookings left join import_directions d on d.id=bookings.id
       where bookings.tenant_id=${tenant} and bookings.type='entry'
+        and ${workflowRecordFilter('booking', sql`bookings.id`, q.archived)}
     ), filtered as (select j.* from journal j where ${filters.length ? sql.join(filters, sql` and `) : sql`true`}),
     page_rows as (select j.id,row_number() over(order by ${sort} ${direction},j.id ${direction}) as position
       from filtered j order by ${sort} ${direction},j.id ${direction} limit ${q.limit} offset ${(q.page - 1) * q.limit})
@@ -592,6 +617,7 @@ export async function journalList(
       coalesce((select jsonb_agg(year order by year desc) from (
         select distinct extract(year from booking_date)::int as year from bookings
         where tenant_id=${tenant} and type='entry'
+          and ${workflowRecordFilter('booking', sql`bookings.id`, q.archived)}
       ) available),'[]'::jsonb) as years`);
   const page = result.rows[0] as {
     total: string | number;
@@ -599,7 +625,7 @@ export async function journalList(
     years: number[];
   };
   return {
-    items: await journalRows(tx, tenant, page.ids),
+    items: await journalRows(tx, tenant, page.ids, q.archived),
     total: minor(page.total),
     page: q.page,
     page_size: q.limit,
@@ -646,10 +672,14 @@ export async function journalDetail(
 ): Promise<JournalDetail> {
   uuid(tenant, 'tenant');
   uuid(id, 'id');
-  const stored = (await storedRows(tx, tenant, [id]))[0];
+  const stored = (await storedRows(tx, tenant, [id], true))[0];
   if (!stored) throw new NotFoundException({ error: 'not_found' });
   const bundle = (await sourceBundles(tx, tenant, [id])).get(stored.id);
-  const row = publicRow(stored, bundle);
+  const row = publicRow(
+    stored,
+    bundle,
+    await readWorkflowRemoval(tx, 'booking', id),
+  );
   const state =
     await tx.execute(sql`select booking_evidence_status(b) as evidence_status,
     exists(select 1 from accounting_periods p where p.tenant_id=b.tenant_id and p.locked
@@ -661,6 +691,18 @@ export async function journalDetail(
   };
   const issues: JournalIssue[] = [];
   const add = (code: string, message: string) => issues.push({ code, message });
+  if (row.archived)
+    return {
+      ...row,
+      history: await history(tx, tenant, id),
+      issues: [
+        {
+          code: 'record_removed',
+          message:
+            'Diese Buchung wurde aus der aktiven Bearbeitung entfernt und bleibt nur lesbar.',
+        },
+      ],
+    };
   if (!row.debit_account || !row.credit_account)
     add(
       'booking_accounts_required',

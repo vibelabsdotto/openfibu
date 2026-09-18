@@ -1,6 +1,10 @@
 import { NotFoundException } from '@nestjs/common';
 import { sql, type SQL } from 'drizzle-orm';
 import type { DbExecutor } from '../common/audit';
+import {
+  assertWorkflowRecordActive,
+  workflowRecordFilter,
+} from '../common/workflow-removal';
 import type { TaxFields } from '../common/tax-cases';
 
 export interface BankAllocationIssue {
@@ -120,7 +124,7 @@ function draftTaxPlanSql(entry: SQL): SQL {
     and ${entry}.tax_source_booking_id is null
     and ${entry}.posting_kind in ('manual','import')
     and ${entry}.tax_category in ('domestic-sale','domestic-purchase','rc-incoming-eu-service','rc-incoming-foreign-service')
-    and not exists(select 1 from bookings tc where tc.tenant_id=${entry}.tenant_id and tc.tax_source_booking_id=${entry}.id)
+    and not exists(select 1 from bookings tc where tc.tenant_id=${entry}.tenant_id and tc.tax_source_booking_id=${entry}.id and ${workflowRecordFilter('booking', sql`tc.id`)})
     then booking_tax_component_plan(${entry}) else ${EMPTY_PLAN} end`;
 }
 
@@ -130,6 +134,7 @@ export function projectedBankEffectSql(entry: SQL, bankCoaId: SQL): SQL {
     pair.effect+tax.effect as effect, plan.value->'components' as components,
     plan.value->'blocking_issues' as blocking_issues,
     (${bankCoaId} is not null and ${entry}.type='entry' and ${entry}.amount<>0
+      and ${workflowRecordFilter('booking', sql`${entry}.id`)}
       and ${entry}.coa_id<>${entry}.counter_coa_id
       and exists(select 1 from chart_of_accounts a where a.tenant_id=${entry}.tenant_id and a.id=${entry}.coa_id)
       and exists(select 1 from chart_of_accounts a where a.tenant_id=${entry}.tenant_id and a.id=${entry}.counter_coa_id)
@@ -187,7 +192,10 @@ export function bankAllocationSql(
   excludeEntryId?: string,
 ): SQL {
   const excluded = sql`${excludeEntryId ?? null}::uuid`;
-  const retained = (e: SQL) => sql`${e}.id is distinct from ${excluded}
+  const retained = (
+    e: SQL,
+  ) => sql`${workflowRecordFilter('booking', sql`${e}.id`)}
+    and ${e}.id is distinct from ${excluded}
     and (${excluded} is null or ${e}.tax_source_booking_id is distinct from ${excluded})`;
   return sql`with recursive bank_account as (
     ${bankAccountSql(bank)}
@@ -202,7 +210,7 @@ export function bankAllocationSql(
       case when f.import_chain and r.posting_kind='import' then f.direction else 1 end,
       f.import_chain and r.posting_kind='import'
     from family f join bookings r on r.tenant_id=${bank}.tenant_id and r.id=(f.node).reversed_by
-    where not r.id=any(f.path)
+    where not r.id=any(f.path) and ${workflowRecordFilter('booking', sql`r.id`)}
   ), evaluated as (
     select f.root_id,e.id,
       case when e.coa_id in (select id from bank_account) then f.direction*e.amount::numeric
@@ -210,7 +218,7 @@ export function bankAllocationSql(
       (e.type='entry' and e.currency=${bank}.currency and e.amount<>0 and e.coa_id<>e.counter_coa_id
        and exists(select 1 from chart_of_accounts a where a.tenant_id=e.tenant_id and a.id=e.coa_id)
        and exists(select 1 from chart_of_accounts a where a.tenant_id=e.tenant_id and a.id=e.counter_coa_id)
-       and not exists(select 1 from bookings c where c.tenant_id=e.tenant_id and c.parent_booking_id=e.id)
+       and not exists(select 1 from bookings c where c.tenant_id=e.tenant_id and c.parent_booking_id=e.id and ${workflowRecordFilter('booking', sql`c.id`)})
        and (e.reversal_of is null or exists(select 1 from bookings s where s.tenant_id=e.tenant_id and s.id=e.reversal_of
          and s.status='reversed' and s.reversed_by=e.id and e.booking_date>=s.booking_date
          and e.amount::numeric=-s.amount::numeric and e.tax_amount::numeric=-s.tax_amount::numeric
@@ -240,7 +248,8 @@ export function bankAllocationSql(
   ), state as (
     select coalesce(sum(effect),0) as ledger_allocated,coalesce(sum(posted_effect),0) as posted_allocated,
       coalesce(sum(tax_effect),0) as reserved_tax,
-      (${bank}.amount<>0 and ${bank}.parent_booking_id is null and ${bank}.reversal_of is null and ${bank}.reversed_by is null
+      (${workflowRecordFilter('booking', sql`${bank}.id`)}
+       and ${bank}.amount<>0 and ${bank}.parent_booking_id is null and ${bank}.reversal_of is null and ${bank}.reversed_by is null
        and ${bank}.status<>'reversed' and (select count(*) from bank_account)=1
        and not exists(select 1 from bookings e where e.tenant_id=${bank}.tenant_id and e.parent_booking_id=${bank}.id
          and ${retained(sql`e`)} and e.id not in (select id from evaluated))
@@ -275,6 +284,7 @@ export async function readBankAllocation(
   bankId: string,
   excludeEntryId?: string,
 ): Promise<BankAllocation> {
+  await assertWorkflowRecordActive(tx, 'booking', bankId);
   const result =
     await tx.execute(sql`select b.id,b.booking_date::text as booking_date,b.amount,b.currency,b.status,b.bank_account_id,b.coa_id,
     allocation.*,booking_bank_lifecycle(b) as lifecycle

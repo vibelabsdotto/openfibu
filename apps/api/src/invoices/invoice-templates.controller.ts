@@ -1,4 +1,13 @@
-import { Body, Controller, Get, Param, Post, Put, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  Post,
+  Put,
+  Query,
+} from '@nestjs/common';
 import { Auth } from '../auth/auth.decorator';
 import type { AuthContext } from '../auth/auth.types';
 import { InvoiceTemplatesService } from './invoice-templates.service';
@@ -22,6 +31,11 @@ export class InvoiceTemplatesController {
   ) {
     return this.templates.create(dto, auth.email);
   }
+  @Delete(':id')
+  delete(@Param('id') id: string, @Auth() auth: AuthContext) {
+    return this.templates.remove(id, auth.email);
+  }
+
   @Put(':id') update(
     @Param('id') id: string,
     @Body() dto: UpdateInvoiceTemplateDto,

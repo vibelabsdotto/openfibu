@@ -5,6 +5,10 @@ import {
 } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { type DbExecutor, writeAudit } from '../common/audit';
+import {
+  assertWorkflowRecordActive,
+  workflowRecordFilter,
+} from '../common/workflow-removal';
 import { toEur } from '../money';
 import { readTaxFields } from '../ustva/tax-source';
 import type { BankTransactionEntry } from './bank-read';
@@ -61,6 +65,8 @@ function candidateConditions(bankAlias = 'b', entryAlias = 'e') {
   const e = sql.raw(entryAlias);
   return sql`${e}.tenant_id=${b}.tenant_id
     and ${e}.type='entry' and ${e}.status='draft'
+    and ${workflowRecordFilter('booking', sql`${e}.id`)}
+    and ${workflowRecordFilter('booking', sql`${b}.id`)}
     and ${e}.parent_booking_id is null
     and ${e}.reversal_of is null and ${e}.reversed_by is null
     and ${e}.invoice_id is null and ${e}.invoice_payment_id is null
@@ -76,11 +82,11 @@ function candidateConditions(bankAlias = 'b', entryAlias = 'e') {
     and ${e}.coa_id <> ${e}.counter_coa_id
     and exists(select 1 from chart_of_accounts a where a.tenant_id=${e}.tenant_id and a.id=${e}.coa_id)
     and exists(select 1 from chart_of_accounts a where a.tenant_id=${e}.tenant_id and a.id=${e}.counter_coa_id)
-    and not exists(select 1 from bookings c where c.tenant_id=${e}.tenant_id and c.parent_booking_id=${e}.id)
-    and not exists(select 1 from bookings tc where tc.tenant_id=${e}.tenant_id and tc.tax_source_booking_id=${e}.id)
+    and not exists(select 1 from bookings c where c.tenant_id=${e}.tenant_id and c.parent_booking_id=${e}.id and ${workflowRecordFilter('booking', sql`c.id`)})
+    and not exists(select 1 from bookings tc where tc.tenant_id=${e}.tenant_id and tc.tax_source_booking_id=${e}.id and ${workflowRecordFilter('booking', sql`tc.id`)})
     and not exists(select 1 from invoice_payments p where p.tenant_id=${e}.tenant_id and p.booking_id=${e}.id)
     and ${b}.status='draft'
-    and not exists(select 1 from bookings used where used.tenant_id=${b}.tenant_id and used.parent_booking_id=${b}.id)
+    and not exists(select 1 from bookings used where used.tenant_id=${b}.tenant_id and used.parent_booking_id=${b}.id and ${workflowRecordFilter('booking', sql`used.id`)})
     and not exists(select 1 from invoice_payments p where p.tenant_id=${b}.tenant_id and (p.booking_id=${b}.id or p.id=${b}.invoice_payment_id))
     and exists(select 1 from jsonb_populate_record(null::bookings,
       to_jsonb(${e})||jsonb_build_object('parent_booking_id',${b}.id)) intent
@@ -199,6 +205,7 @@ export async function assignEntryToBank(
       sql`, `,
     )}) order by id for update`);
 
+  await assertWorkflowRecordActive(tx, 'booking', entryId);
   const bank = await readBankAllocation(tx, tenant, bankId);
   if (bank.status !== 'draft')
     throw new ConflictException({ error: 'bank_source_not_draft' });
@@ -317,7 +324,8 @@ async function entryById(
     from bookings e
     left join chart_of_accounts a on a.tenant_id=e.tenant_id and a.id=e.coa_id
     left join chart_of_accounts k on k.tenant_id=e.tenant_id and k.id=e.counter_coa_id
-    where e.tenant_id=${tenant} and e.id=${entryId}::uuid`);
+    where e.tenant_id=${tenant} and e.id=${entryId}::uuid
+      and ${workflowRecordFilter('booking', sql`e.id`)}`);
   const row = result.rows[0] as RawEntry | undefined;
   if (!row) throw new NotFoundException({ error: 'not_found' });
   const amount = Math.trunc(Number(row.amount));

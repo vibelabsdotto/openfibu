@@ -146,7 +146,13 @@ export function commitInput(value: unknown): asserts value is CommitInput {
     fail('invalid_review_selection');
 }
 export function pagination(input: Record<string, unknown>) {
-  fields(input, ['page', 'limit']);
+  fields(input, ['page', 'limit', 'archived']);
+  if (
+    input.archived !== undefined &&
+    input.archived !== 'true' &&
+    input.archived !== 'false'
+  )
+    fail('invalid_archive_filter');
   const parse = (v: unknown, fallback: number) =>
     v === undefined
       ? fallback
