@@ -168,7 +168,7 @@ export function OutstandingInvoices({
           }}
         </ResourceContent>
       </CardContent>
-      <CardFooter>
+      <CardFooter className="flex-wrap gap-2">
         <Button
           variant="ghost"
           size="sm"
@@ -188,6 +188,12 @@ export function OutstandingInvoices({
             <ChevronDownIcon data-icon="inline-end" />
           )}
         </Button>
+        <a
+          href="/invoices"
+          className="ml-auto text-sm font-medium text-primary underline-offset-4 hover:underline"
+        >
+          Zu den Rechnungen
+        </a>
       </CardFooter>
     </Card>
   )

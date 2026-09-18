@@ -9,7 +9,6 @@ import { authClient } from "@/lib/auth-client"
 import { bookkeepingError, currentBookkeepingOwner, ownerKey, type BookkeepingOwner } from "@/lib/bookkeeping-api"
 import { AssetsTab } from "./assets-tab"
 import { JournalTab } from "./journal-tab"
-import { PeriodsTab } from "./periods-tab"
 
 export function BookkeepingPage({ userId, year }: { userId: string; year: number }) {
   const session = authClient.useSession()
@@ -36,6 +35,6 @@ function BookkeepingContent({ owner, year }: { owner: BookkeepingOwner; year: nu
   const [tab, setTab] = useState("journal")
   return <div className="mx-auto flex w-full max-w-7xl flex-col gap-6 p-4 md:p-8">
     <header className="flex min-w-0 flex-col gap-2"><h1 id="bookkeeping-title" tabIndex={-1} className="text-2xl font-semibold tracking-tight">Buchhaltung</h1><p className="text-sm text-muted-foreground">Buchungen nachvollziehen, festschreiben und Anlagen verwalten.</p></header>
-    <Tabs value={tab} onValueChange={setTab} className="min-w-0 gap-6"><div className="min-w-0 overflow-x-auto border-b pb-1"><TabsList variant="line" className="w-max justify-start gap-4 px-0" aria-label="Buchhaltungsbereiche"><TabsTrigger value="journal">Buchungen</TabsTrigger><TabsTrigger value="assets">Anlagen</TabsTrigger><TabsTrigger value="periods">Perioden</TabsTrigger></TabsList></div><TabsContent value="journal" className="min-w-0"><JournalTab owner={owner} /></TabsContent><TabsContent value="assets" className="min-w-0"><AssetsTab owner={owner} year={year} /></TabsContent><TabsContent value="periods" className="min-w-0"><PeriodsTab /></TabsContent></Tabs>
+    <Tabs value={tab} onValueChange={setTab} className="min-w-0 gap-6"><div className="min-w-0 overflow-x-auto border-b pb-1"><TabsList variant="line" className="w-max justify-start gap-4 px-0" aria-label="Buchhaltungsbereiche"><TabsTrigger value="journal">Buchungen</TabsTrigger><TabsTrigger value="assets">Anlagen</TabsTrigger></TabsList></div><TabsContent value="journal" className="min-w-0"><JournalTab owner={owner} /></TabsContent><TabsContent value="assets" className="min-w-0"><AssetsTab owner={owner} year={year} /></TabsContent></Tabs>
   </div>
 }

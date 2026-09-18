@@ -64,7 +64,6 @@ import { useInvoiceOwner, type InvoiceOwner } from "@/lib/invoice-api"
 import { RemovalRecovery } from "@/components/removal/removal-workflow"
 import { InvoiceDrawer } from "./invoice-drawer"
 import { QuoteEditor } from "./quote-editor"
-import { OpenItemsTab } from "./open-items-tab"
 import { TemplatesTab } from "./templates-tab"
 import { RemindersTab } from "./reminders-tab"
 import {
@@ -88,7 +87,6 @@ const statusOptions = [
 const invoiceTabs = [
   { value: "invoices", label: "Rechnungen" },
   { value: "quotes", label: "Angebote" },
-  { value: "open-items", label: "Offene Posten" },
   { value: "templates", label: "Vorlagen" },
   { value: "reminders", label: "Mahnungen" },
 ] as const
@@ -109,7 +107,6 @@ export function InvoicesPage({
 function validInvoiceTab(value: string | null): InvoiceTab | null {
   return value === "invoices" ||
     value === "quotes" ||
-    value === "open-items" ||
     value === "templates" ||
     value === "reminders"
     ? value
@@ -541,14 +538,6 @@ function OwnerInvoicesPage({ userId, today, owner }: { userId: string; today: st
               </div>
             </>
           )}
-        </TabsContent>}
-        {tab === "open-items" && <TabsContent value="open-items" className="min-w-0">
-          <OpenItemsTab
-            key={`${owner.userId}:${owner.tenantId}:${owner.sessionId}`}
-            userId={userId}
-            today={today}
-            owner={owner}
-          />
         </TabsContent>}
         {tab === "templates" && <TabsContent value="templates" className="min-w-0">
           <TemplatesTab

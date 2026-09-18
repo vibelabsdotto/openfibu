@@ -14,7 +14,9 @@ import { accountText, lifecycleLabels, originLabels, pendingPosting, validJourna
 import { BookkeepingPagination, BookkeepingSelect, ResourceState } from "./bookkeeping-shared"
 import { JournalTaxCatalogContext, JournalTableContext, journalColumns, journalFeatures, type JournalSort } from "./journal-columns"
 import { JournalDrawer } from "./journal-drawer"
+import { PeriodLockControl } from "./period-lock-control"
 import { PostingDialog } from "./posting-dialog"
+import { ClosingsSection } from "./closings-section"
 import { useBookkeepingResource } from "./use-bookkeeping-resource"
 import { useTaxCaseCatalog } from "@/components/taxes/use-tax-case-catalog"
 import { TaxCatalogState } from "@/components/taxes/tax-details"
@@ -71,6 +73,7 @@ export function JournalTab({ owner }: { owner: BookkeepingOwner }) {
 
       <InputGroup className="min-w-0 sm:max-w-sm sm:flex-1"><InputGroupInput aria-label="Buchungen durchsuchen" placeholder="Beleg, Buchungstext, Kontakt oder Konto …" value={filters.search} onChange={(event) => filter("search", event.target.value)} /><InputGroupAddon><SearchIcon /></InputGroupAddon></InputGroup>
       <div className="flex min-w-0 flex-wrap items-center gap-2"><BookkeepingSelect label="Buchungsstatus" value={filters.lifecycle} options={[{ value: "all", label: "Alle Status" }, ...Object.entries(lifecycleLabels).map(([value, label]) => ({ value, label }))]} onChange={(value) => filter("lifecycle", value)} /><BookkeepingSelect label="Buchungsjahr" value={filters.year} options={years} onChange={(value) => filter("year", value)} /><Button variant="outline" aria-expanded={expanded} aria-controls="journal-filters" onClick={() => setExpanded((value) => !value)}><ListFilterIcon data-icon="inline-start" />Filter</Button><Button variant="outline" size="icon" aria-label="Buchungen aktualisieren" disabled={resource.loading} onClick={refresh}><RefreshCwIcon /></Button>{JSON.stringify(filters) !== JSON.stringify(initialFilters) && <Button variant="ghost" size="icon" aria-label="Buchungsfilter zurücksetzen" onClick={reset}><XIcon /></Button>}</div>
+      <PeriodLockControl />
       {(!archived || pending) && <Button className="h-auto min-h-8 w-fit max-w-full whitespace-normal sm:ml-auto" disabled={!selected.length && !pending} onClick={(event) => post(selected, event.currentTarget)}><LockKeyholeIcon data-icon="inline-start" />{pending ? "Offenen Auftrag prüfen" : selected.length ? `${selected.length} festschreiben` : "Festschreiben"}</Button>}
     </div>
     {expanded && <FieldGroup id="journal-filters" className="grid gap-3 rounded-xl border p-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -93,6 +96,7 @@ export function JournalTab({ owner }: { owner: BookkeepingOwner }) {
       }}>{row.getAllCells().map((cell) => <TableCell key={cell.id} className={cell.column.columnDef.meta?.className}><table.FlexRender cell={cell} /></TableCell>)}</TableRow>)}</TableBody></Table></div></JournalTableContext.Provider></JournalTaxCatalogContext.Provider>
     </ResourceState>
     {valid && <BookkeepingPagination page={data.page} total={data.total} pageSize={data.page_size} label="Buchungen" disabled={resource.loading} onPage={(page) => { setSelected([]); table.setPageIndex(page - 1) }} />}
+    <ClosingsSection />
     {selection && <JournalDrawer owner={owner} bookingId={selection.id} opener={selection.opener} onClosed={() => { setSelection(null); closeOverlay() }} onSaved={() => { changed.current = true }} />}
     {posting && <PostingDialog owner={owner} ids={posting.ids} opener={posting.opener} onClosed={() => { setPosting(null); closeOverlay() }} onSaved={() => { changed.current = true }} />}
   </div>
