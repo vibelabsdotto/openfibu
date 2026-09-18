@@ -164,13 +164,23 @@ Die fachlich flexible Beziehung ist keine Behauptung, dass bereits jeder dieser 
 
 ## Löschung und Aufbewahrung
 
-Ein versehentlich angelegter, tatsächlich unbenutzter gewöhnlicher Beleg kann aus der aktiven Belegverwaltung gelöscht werden. Bereits mit einer Buchung verknüpfte Belege sind gesperrt, auch wenn die Buchung noch ein Entwurf ist.
+**Löschen** entfernt einen zulässigen Datensatz physisch. DELETE, `rm` und `delete` bezeichnen denselben Vorgang. Es gibt weder einen gesonderten Purge-Modus noch eine allgemeine Archivierungsaktion. Eine Löschung wird durch das anschließende Nichtvorhandensein derselben ID bestätigt, nicht durch das Verschwinden aus einer Liste.
 
-Fehlende sichtbare Buchungslinks allein genügen nicht als Löschfreigabe. Bankimport-Nachweise, Rechnungsbezüge, archivierte Nachweise und weitere geschützte Verwendungen bleiben erhalten. Auch das Lösen einer aktuellen Verknüpfung macht einen bereits verwendeten Nachweis nicht automatisch unbenutzt.
+Festgeschriebene, stornierte und ausgestellte Originale sowie geschützte Verwendungen sperren die Löschung. Auditzeilen mit dem vollständigen Vorherzustand und Akteur bleiben erhalten; Nummernkreise werden nicht zurückgespult. Ein Originalnachweis allein macht einen Buchungsentwurf nicht zur festgeschriebenen Buchung. Beim Löschen eines zulässigen Entwurfs bleiben dessen Belege und die Nachweishistorie erhalten. Ein danach ungenutzter gewöhnlicher Beleg kann gesondert samt Originaldatei gelöscht werden, sofern keine andere geschützte Verwendung vorliegt.
 
-Die API prüft die Löschbarkeit unmittelbar beim Schreibvorgang erneut. Ein ausgeblendeter oder deaktivierter Button ist kein serverseitiger Schutz. Es werden keine Verknüpfungen automatisch gelöst und keine Buchungen mitgelöscht.
+Historische Archivmarkierungen werden nicht rückwirkend umgedeutet oder durch eine Migration vernichtet. Die alten Datensätze bleiben lesbar und im Backup erhalten; es werden keine neuen allgemeinen Archivierungen angeboten. Die Aufbewahrung unveränderlicher Rechnungsoriginale und Abschluss-/Abgabeakten ist davon getrennt.
 
-Die Löschfunktion ist keine Vernichtung von Originaldateien oder Auditdaten und keine pauschale Freigabe, aufbewahrungspflichtige Unterlagen zu entfernen. Sie gibt belegte Aufbewahrungspflichten nicht aufgrund eines fehlenden Buchungslinks auf.
+**Rücknahme eines Fehlimports** entfernt die betroffenen noch nicht geschützten Banktransaktionen aus dem aktiven Importbestand. Sie macht keinen tatsächlichen Geldfluss rückgängig. Zugeordnete ungebuchte Entwürfe werden gelöst und bleiben erhalten; eine solche Rücknahme löscht weder fremde Geschäftsvorfälle noch gemeinsam verwendete Originale. Der Bestätigungsdialog muss diese Auswirkungen benennen. Zurückgenommene Importidentitäten bleiben von tatsächlich neu eingegangenen Banktransaktionen unterscheidbar.
+
+Echte Rechnungs- und Buchungsentwürfe dürfen im geprüften Löschweg gelöscht werden. Ein technischer Wiederholungsschutz oder der Typ `bank_source` allein ist kein Festschreibungsgrund. Bankimport-Nachweise und verwendete Rechnungsanhänge bleiben jedoch als Herkunftsnachweise geschützt. Die Rücknahme eines Imports ist deshalb eine ausdrückliche Fachaktion, kein DELETE.
+
+Festgeschriebene und stornierte Journalhistorie, ausgestellte Rechnungen sowie ihre geschützten Nachweise bleiben im vorgesehenen Storno- oder Korrekturweg. Ein finalisiertes Rechnungsoriginal kann auch ohne zugehörige Journalbuchung existieren. Vorbereitete Abschluss- oder Abgabeakten sind bereits unveränderliche Nachweisstände und nicht löschbar. Eine neue Version darf ihren historischen Vorgänger weiterhin benennen.
+
+Die Prüfung folgt den tatsächlichen Herkunftsbeziehungen. Ein Bankkopf mit technischem Status `draft` kann bereits Quelle festgeschriebener Buchungen sein. Umgekehrt macht ein gemeinsam verwendetes Original nicht automatisch jede andere, ungebuchte Banktransaktion unveränderlich. Maßgeblich ist, ob die konkrete Entfernung einen geschützten Vorgang oder Nachweis berührt.
+
+Die API prüft die Freigabe atomar mit der Entfernung unter den vorhandenen Mandanten-/Journalsperren erneut. Die Oberfläche zeigt die serverseitige Entscheidung und ihren konkreten Sperrgrund. Nach einer unklaren Antwort wird dieselbe ID zurückgelesen, nicht automatisch erneut gelöscht.
+
+Aufbewahrung und Journalstatus sind getrennte Fragen. Ein fehlender Buchungslink oder der Status `draft` gibt aufbewahrungspflichtige Unterlagen nicht zur Vernichtung frei. Geschützte Unterlagen müssen ihren vollständigen Inhalt, Zuordnung, Lesbarkeit und erforderliche Auswertbarkeit behalten.
 
 ## Hinweise für Agents und Codeänderungen
 

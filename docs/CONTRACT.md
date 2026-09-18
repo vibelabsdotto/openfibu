@@ -269,7 +269,7 @@ List-Query: `?page&limit(≤100)&sort&order&search&filters` (`filters` = JSON `[
 | --- | --- | --- |
 | GET | `/v1/stats` | `{ bookings, openBookings, invoicesOpen, revenueYtd_eur, ... }` Dashboard-Kennzahlen |
 | GET/POST | `/v1/bookings` | Liste (merged, Doppik-Filter default an; `?type=&from=&to=&coa=&contact=&currency=&min=&max=&include_counter=`) / `{type!, booking_date!, amount_eur!, ...}` → 201 |
-| GET/PUT/DELETE | `/v1/bookings/:id` | inkl. `entries` (Splits), `documents`; PUT partiell; DELETE kaskadiert Kinder |
+| GET/PUT/DELETE | `/v1/bookings/:id` | inkl. `entries` (Splits), `documents`; PUT partiell; DELETE löscht einen zulässigen nie festgeschriebenen Kopf-Entwurf ohne Kinder physisch, erhält Originalbelege und Nachweishistorie. Sonst 409 mit `delete_block_reason`; kein zweiter Löschmodus |
 | POST | `/v1/bookings/:id/entries` | Split-Kind anlegen (erbt Bank-Datum/Betrag-Kontext) |
 | GET | `/v1/bookings/suggest` | `?bank_id=` Kontierungsvorschlag aus Historie (nichts gespeichert); `source`/`missing` additiv, kein Fallback auf fremde Vorgänge |
 | GET | `/v1/bookings/bank-transactions` | Tabellenfähige Liste erfasster Bankquellen (alle Importläufe): `?search=&from=&to=&bank_account=&allocation=&journal=&documents=&sort=&direction=&page=&limit=` → `{items,total,page,page_size}` |
@@ -282,7 +282,7 @@ List-Query: `?page&limit(≤100)&sort&order&search&filters` (`filters` = JSON `[
 | POST/DELETE | `/v1/bookings/:id/documents` | Beleg verknüpfen `{document_id}` / Verknüpfung lösen |
 | GET | `/v1/invoices/payment-commands/:key` | Gespeicherten Zahlungsauftrag mit `invoice_id`, `payment_id`, `booking_id`, Betrag, Datum und `journal_ids` zurücklesen; `booked` bestätigt den passenden Zahlungsdatensatz samt festgeschriebenen Zahlungszeilen. `null` = kein bestätigter Abschluss, löst nie eine zweite Zahlung aus |
 | GET/POST | `/v1/documents` | Dokumentliste mit `kind`, direkten `links`, `can_delete` und `delete_block_reason` / Upload (multipart, → 201 mit `number` aus Belegnummernkreis) |
-| GET/PUT/DELETE | `/v1/documents/:id` | Detail inkl. Löschfreigabe / Meta-Update / unbenutzten gewöhnlichen Belegdatensatz löschen, **keine Links lösen**; Erfolg `{ok:true,id,deleted:true}` nach Commit |
+| GET/PUT/DELETE | `/v1/documents/:id` | Detail inkl. Löschfreigabe / Meta-Update / unbenutzten gewöhnlichen Beleg samt Originaldatei löschen. Erfolg `{ok:true,id,deleted:true}`, danach dieselbe ID 404; geschützte Verwendungen und Bankimport-Nachweise gesperrt, 409 mit `delete_block_reason` |
 | GET | `/v1/documents/:id/file` | Authentifizierter Download des nach Länge und SHA-256 geprüften Originals |
 | GET/POST | `/v1/bank-accounts` | Liste / anlegen → 201 |
 | PUT/DELETE | `/v1/bank-accounts/:id` | Kasse nicht löschbar (409) |
@@ -296,7 +296,7 @@ List-Query: `?page&limit(≤100)&sort&order&search&filters` (`filters` = JSON `[
 | GET/POST | `/v1/number-ranges` | Liste / `{kind!, prefix?, letter?}` → 201 |
 | GET | `/v1/number-ranges/next` | `?kind=` Peek (verbraucht NICHT) |
 | GET/POST | `/v1/invoices` | `?status=&type=&overdue=` (+Summen, Buyer-Name) / `{contact_id!, items[]!, ...}` → 201 (Nummer aus Kreis) |
-| GET/PUT/DELETE | `/v1/invoices/:id` | inkl. `items`, `payments`, `reminders`; Status-Flow enforced |
+| GET/PUT/DELETE | `/v1/invoices/:id` | inkl. `items`, `payments`, `reminders`; Status-Flow enforced; DELETE löscht einen zulässigen nie ausgestellten Rechnungs- oder Angebotentwurf physisch. Sonst 409 mit `delete_block_reason`; kein Archivierungsmodus |
 | POST | `/v1/invoices/:id/finalize` | Entwurf → final (friert ein) |
 | POST | `/v1/invoices/:id/payments` | `{amount_eur!, booking_id?, bank_account_id?, paid_at?, idempotency_key?}` Teilzahlung; Vollzahlung → `paid` + erzeugt Zahlung+Umbuchung-Entries. Mit Schlüssel erfolgen Lookup, Inhaltsvergleich und Zahlung unter derselben Mandanten-Journalsperre; parallele Wiederholungen liefern dieselbe gespeicherte Zahlungs-ID, anderer Inhalt `409 idempotency_conflict`. |
 | GET | `/v1/invoices/:id/pdf` | A4-PDF (Logo aus Seller-Snapshot, Umlaute, 3-spaltiger Footer) |
@@ -322,6 +322,22 @@ List-Query: `?page&limit(≤100)&sort&order&search&filters` (`filters` = JSON `[
 Das Bank-Lesemodell trennt tatsächliche Ledgerwirkung `ledger_allocated` von noch nicht materialisierter Entwurfssteuer `reserved_tax`. `allocated` und `remainder` berücksichtigen beide. Nach Festschreibung ersetzen tatsächliche technische Steuerzeilen die Reservierung, ohne doppelte Steuerwirkung. Der Gesamtstatus `journal_status` berücksichtigt zusätzlich den Originalnachweis der Bankquelle und ersetzt deshalb nicht das exakte Rücklesen der Zahlungs-/Journal-IDs. Der Kontierungs-Readback verwendet Journal-Details, weil der ältere Booking-Reader ein fehlendes Steuerdatum durch das Buchungsdatum ersetzt.
 
 CC/BCC gelten für Normalversand, Pending-Tax-Originale und Steuerergänzungen. Rechnung und Originalbytes bleiben unverändert; der normale Statuswechsel bei Versand bleibt derselbe wie ohne Kopien. Die getrennten Empfänger sind im Audit und beim Zurücklesen sichtbar: Normalversand unter `send_attempts`, Pending-Tax unter `delivery_attempt`, Ergänzungen unter `send_attempts`. Provider-Annahme ist kein Zustellnachweis. Pending-Tax und Ergänzungen verlangen weiterhin einen Schlüssel und sperren neue Versuche auch nach Provider-Annahme; beim Normalversand bleibt ein bewusst beauftragter Neuversand nach geklärtem Ausgang möglich.
+
+### Löschen und getrennte Bankrücknahme
+
+Der gemeinsame Fachvertrag ist [im Glossar](GLOSSARY.md#löschung-und-aufbewahrung) definiert. DELETE löscht physisch. Es gibt keinen gesonderten Purge-Befehl, kein `?purge=true` und keinen allgemeinen Archivierungs-Endpunkt.
+
+- `can_delete:boolean` und `delete_block_reason:string|null` stammen aus derselben Zulässigkeitsprüfung wie DELETE. Der Writer prüft erneut unter der Mandanten-Journalsperre; Ablehnung ist `409 workflow_delete_blocked` mit dem konkreten Grund.
+- Erfolg ist `{ok:true,id,deleted:true}` nach dem Commit. Web und CLI bestätigen ihn durch `404 not_found` auf exakt dieselbe ID. Bei Antwortverlust wird nur gelesen, kein zweiter DELETE gesendet.
+- Zulässige Buchungsköpfe müssen nie festgeschrieben sein und dürfen keine Kinder oder geschützten Verwendungen haben. Originalnachweise allein sperren einen Entwurf nicht. Gelöschte Nachweiszeilen bleiben vollständig in der Audit-Historie; Originalbelege werden nicht mitgelöscht.
+- Nie ausgestellte Rechnungs-/Angebotsentwürfe bleiben unter den bestehenden Zahlungs-, Versand-, Korrektur-, Anhangs- und Folgeverwendungssperren löschbar. Vorbereitete Abschluss-/Abgabeakten und stabile Vorlagenidentitäten bleiben geschützt. Bei anderen Arbeits-/Stammdaten sperren auch abhängige Datensätze die Löschung; keine impliziten FK-Kaskaden.
+- Ein gewöhnlicher ungenutzter Beleg ist einschließlich Originaldatei löschbar. Ausschließlich genau nachgewiesene Verknüpfungen/Nachweise zu bereits gelöschten, nie festgeschriebenen Entwürfen begründen keine dauerhafte Sperre. Unbekannte Auditverweise, erhaltene Snapshots, Bankquellen, ausgestellte Originale und andere geschützte Verwendungen bleiben gesperrt.
+- Neue Löschungen schreiben `<kind>.delete` samt vollständigem Before-Image und Akteur. Frühere `.purge`-Audits und bereits angewandte Migrationen werden nicht umgeschrieben. Nummernkreise werden nie zurückgespult.
+- Migration `0059_delete_contract.sql` benennt die SQL-Löschfunktionen unter Erhalt ihrer OIDs und ACLs um. Historische `workflow_removals` bleiben unverändert lesbar/exportierbar und vor Löschung geschützt. Neue allgemeine Archivmarkierungen sind gesperrt; die bestehende authentifizierte Backup-Wiederherstellung bleibt erhalten.
+- `archived`, `archived_at` und `?archived=true` bleiben ausschließlich für historische Rücklesung und zurückgezogene Bankidentitäten kompatibel. Ein neuer DELETE erzeugt keine Archivmarkierung. Ungeklärte alte Browseraufträge werden nur nach ihrem alten Vertrag zurückgelesen, niemals in neue Löschaufträge umgewandelt.
+- Die Bankrücknahme heißt ausdrücklich `POST /v1/banking/imports/:id/withdraw`, Erfolg mit `withdrawn:true`, nicht `deleted:true`. Sie erhält Herkunft, Importidentitäten und Originale, löst zulässige Entwurfszuordnungen und sperrt festgeschriebene Verwendungen. `POST /v1/banking/bookings/:id/restore` nimmt dieselbe Identität wieder auf; Reimport erzeugt kein Duplikat.
+- Der Dokument-Writer entfernt die Originaldatei nach dem Datenbank-Commit. Ein Storagefehler kann eine verwaiste Datei hinterlassen; Datenbank- und Storage-Löschung sind keine gemeinsame Transaktion.
+- Ein erneut ausdrücklich gesendeter Erstellungsauftrag kann nach physischer Löschung gemäß bisherigem Hard-Delete-Vertrag einen neuen Ergebnisträger erzeugen. Das ist keine automatische Wiederholung durch die Löschclients; geänderter Inhalt unter einem erhaltenen Schlüssel bleibt ein Idempotenzkonflikt.
 
 
 ## 5. Web (Next.js 16, App Router, Port lokal `3020`)
