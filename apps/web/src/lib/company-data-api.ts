@@ -53,7 +53,7 @@ export function readCompanyDataAttempt(key: string, owner: CompanyDataOwner, kin
   const raw = sessionStorage.getItem(key)
   if (!raw) return null
   const attempt = JSON.parse(raw) as CompanyDataAttempt
-  if (!attempt || attempt.kind !== kind || !sameCompanyData(attempt.owner, owner) || !attempt.body || !attempt.form ||
+  if (!attempt || attempt.kind !== kind || (attempt.owner?.userId !== owner.userId || attempt.owner?.tenantId !== owner.tenantId || (attempt.owner?.sessionId !== undefined && attempt.owner.sessionId !== owner.sessionId)) || !attempt.body || !attempt.form ||
     !["save", "logo"].includes(attempt.operation) || (attempt.id !== undefined && !isCompanyDataId(attempt.id)) ||
     (attempt.operation === "logo" && (!attempt.id || !attempt.logo || !/^[a-f0-9]{64}$/.test(attempt.logo.sha256) || !Number.isSafeInteger(attempt.logo.bytes))))
     throw new Error("Der offene Speicherauftrag ist nicht lesbar. Bitte im ursprünglichen Konto klären, nicht erneut anlegen.")
@@ -110,6 +110,7 @@ export async function writeCompanyData(
   await ownerCheck(attempt.owner, signal)
   if (baseline) {
     const current = await readCompanyData(attempt.kind, baseline.id, attempt.owner, signal)
+    if (current.archived || baseline.archived) throw new Error("Archivierte Daten sind schreibgeschützt. Es wurden keine Änderungen gesendet.")
     if (!sameCompanyData(companyDataSnapshot(current), companyDataSnapshot(baseline)))
       throw new Error("Der gespeicherte Stand wurde inzwischen geändert. Bitte schließen und erneut öffnen; deine Eingaben wurden nicht gesendet.")
   }

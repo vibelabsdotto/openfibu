@@ -2,12 +2,13 @@
 
 import { createContext, useContext, useRef } from "react"
 import { createColumnHelper, rowPaginationFeature, tableFeatures } from "@tanstack/react-table"
-import { ArrowDownIcon, ArrowUpIcon, MoreHorizontalIcon } from "lucide-react"
+import { ArrowDownIcon, ArrowUpIcon, MoreHorizontalIcon, Trash2Icon } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { RemovalDeleteAction } from "@/components/removal/removal-workflow"
 import { Checkbox } from "@/components/ui/checkbox"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
-import { accountText, lifecycleLabels, originLabels, type JournalRow } from "@/lib/bookkeeping-api"
+import { accountText, lifecycleLabels, originLabels, type BookkeepingOwner, type JournalRow } from "@/lib/bookkeeping-api"
 import { formatDate, formatMoney } from "@/lib/invoices"
 import { TaxCaseSummary } from "@/components/taxes/tax-details"
 import type { TaxCaseCatalog } from "@/lib/tax-model"
@@ -15,7 +16,7 @@ import type { TaxCaseCatalog } from "@/lib/tax-model"
 export const journalFeatures = tableFeatures({ rowPaginationFeature, columnMeta: {} as { className?: string } })
 const helper = createColumnHelper<typeof journalFeatures, JournalRow>()
 export type JournalSort = "booking_date" | "document_number" | "amount"
-type Actions = { onOpen: (id: string, opener: HTMLElement) => void; onPost: (ids: string[], opener: HTMLElement) => void }
+type Actions = { onOpen: (id: string, opener: HTMLElement) => void; onPost: (ids: string[], opener: HTMLElement) => void; owner?: BookkeepingOwner; onRemoved?: () => void }
 type JournalControls = { selected: string[]; pageIds: string[]; toggle: (id: string, checked: boolean) => void; selectPage: (checked: boolean) => void; sort: JournalSort; direction: "asc" | "desc"; onSort: (sort: JournalSort) => void }
 export const JournalTableContext = createContext<JournalControls | null>(null)
 export const JournalTaxCatalogContext = createContext<TaxCaseCatalog | null>(null)
@@ -30,17 +31,28 @@ function PageCheckbox() {
 }
 function RowCheckbox({ row }: { row: JournalRow }) {
   const { selected, toggle } = useControls()
-  return <Checkbox aria-label={`${row.document_number || "Buchung"} vom ${formatDate(row.booking_date)} auswählen`} checked={selected.includes(row.id)} disabled={row.lifecycle !== "draft"} onCheckedChange={(checked) => toggle(row.id, checked)} />
+  return <Checkbox aria-label={`${row.document_number || "Buchung"} vom ${formatDate(row.booking_date)} auswählen`} checked={selected.includes(row.id)} disabled={!!row.archived || row.lifecycle !== "draft"} onCheckedChange={(checked) => toggle(row.id, checked)} />
 }
 function SortHeader({ id, label }: { id: JournalSort; label: string }) {
   const { sort, direction, onSort } = useControls()
   return <Button variant="ghost" size="sm" aria-label={`${label} ${sort === id && direction === "asc" ? "absteigend" : "aufsteigend"} sortieren`} onClick={() => onSort(id)}>{label}{sort === id && (direction === "asc" ? <ArrowUpIcon data-icon="inline-end" /> : <ArrowDownIcon data-icon="inline-end" />)}</Button>
 }
-function RowActions({ row, onOpen, onPost }: { row: JournalRow } & Actions) {
+function RowActions({ row, onOpen, onPost, owner, onRemoved }: { row: JournalRow } & Actions) {
   const trigger = useRef<HTMLButtonElement>(null)
-  return <DropdownMenu><DropdownMenuTrigger ref={trigger} render={<Button variant="ghost" size="icon-sm" aria-label={`Aktionen für ${row.document_number || "Buchung"}`} />}><MoreHorizontalIcon /></DropdownMenuTrigger><DropdownMenuContent align="end"><DropdownMenuGroup><DropdownMenuItem onClick={() => { if (trigger.current) onOpen(row.id, trigger.current) }}>Buchung ansehen</DropdownMenuItem>{row.lifecycle === "draft" && <DropdownMenuItem onClick={() => { if (trigger.current) onPost([row.id], trigger.current) }}>Festschreibung prüfen</DropdownMenuItem>}</DropdownMenuGroup></DropdownMenuContent></DropdownMenu>
+  const menu = (onDelete?: () => void, disabled = false, dialogOpen = false) => <DropdownMenu>
+    <DropdownMenuTrigger ref={trigger} render={<Button variant="ghost" size="icon-sm" aria-label={`Aktionen für ${row.document_number || "Buchung"}`} />}><MoreHorizontalIcon /></DropdownMenuTrigger>
+    <DropdownMenuContent align="end" finalFocus={dialogOpen ? false : undefined}><DropdownMenuGroup>
+      <DropdownMenuItem onClick={() => { if (trigger.current) onOpen(row.id, trigger.current) }}>Buchung ansehen</DropdownMenuItem>
+      {!row.archived && row.lifecycle === "draft" && <DropdownMenuItem onClick={() => { if (trigger.current) onPost([row.id], trigger.current) }}>Festschreibung prüfen</DropdownMenuItem>}
+      {onDelete && <DropdownMenuItem variant="destructive" disabled={disabled} onClick={onDelete}><Trash2Icon />Löschen</DropdownMenuItem>}
+    </DropdownMenuGroup></DropdownMenuContent>
+  </DropdownMenu>
+  return owner && onRemoved && !row.archived && row.lifecycle === "draft"
+    ? <RemovalDeleteAction resource="bookings" owner={owner} record={row} label="Buchungsentwurf" actionLabel="Löschen"
+      onDeleted={onRemoved} renderTrigger={menu} finalFocus={() => trigger.current?.isConnected ? trigger.current : document.getElementById("bookkeeping-title")} />
+    : menu()
 }
-export function journalColumns({ onOpen, onPost }: Actions) {
+export function journalColumns({ onOpen, onPost, owner, onRemoved }: Actions) {
   const sortHeader = (id: JournalSort, label: string) => <SortHeader id={id} label={label} />
   return helper.columns([
     helper.display({ id: "selection", header: () => <PageCheckbox />, meta: { className: "w-10" }, cell: ({ row }) => <RowCheckbox row={row.original} /> }),
@@ -51,7 +63,7 @@ export function journalColumns({ onOpen, onPost }: Actions) {
     helper.accessor("credit_account", { header: "Haben", cell: ({ row }) => <span className="block max-w-52 whitespace-normal">{accountText(row.original.credit_account)}</span> }),
     helper.accessor("amount", { header: () => sortHeader("amount", "Betrag"), meta: { className: "text-right tabular-nums" }, cell: ({ row }) => formatMoney(row.original.amount, row.original.currency) }),
     helper.display({ id: "tax_case", header: "Steuerfall", cell: ({ row }) => <RowTaxCase row={row.original} /> }),
-    helper.accessor("lifecycle", { header: "Status", cell: ({ row }) => <Badge variant={row.original.lifecycle === "draft" ? "outline" : "secondary"}>{lifecycleLabels[row.original.lifecycle]}</Badge> }),
-    helper.display({ id: "actions", header: () => <span className="sr-only">Aktionen</span>, cell: ({ row }) => <RowActions row={row.original} onOpen={onOpen} onPost={onPost} /> }),
+    helper.accessor("lifecycle", { header: "Status", cell: ({ row }) => <div className="flex flex-col items-start gap-1.5"><Badge variant={row.original.lifecycle === "draft" ? "outline" : "secondary"}>{lifecycleLabels[row.original.lifecycle]}</Badge>{row.original.archived && <Badge variant="outline">Archiviert</Badge>}</div> }),
+    helper.display({ id: "actions", header: () => <span className="sr-only">Aktionen</span>, cell: ({ row }) => <RowActions row={row.original} onOpen={onOpen} onPost={onPost} owner={owner} onRemoved={onRemoved} /> }),
   ])
 }

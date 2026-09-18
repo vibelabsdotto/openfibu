@@ -11,6 +11,9 @@ import { ContactDrawer } from "./contact-drawer";
 import { ProductDrawer } from "./product-drawer";
 import { CompanyDataTable, type CompanyArea } from "./company-data-table";
 import { useCompanyData } from "./use-company-data";
+import { RemovalRecovery } from "@/components/removal/removal-workflow";
+import { useInvoiceOwner, type InvoiceOwner } from "@/lib/invoice-api";
+
 
 const areas: {
   value: CompanyArea;
@@ -38,11 +41,18 @@ const areas: {
   },
 ];
 export function CompanyDataPage({ userId }: { userId: string }) {
+  const { owner, loading } = useInvoiceOwner(userId);
+  if (!owner) return <div className="p-4 md:p-8">{loading ? <p role="status">Sitzung wird geprüft …</p>
+    : <Alert variant="destructive"><AlertTitle>Sitzung nicht bestätigt</AlertTitle><AlertDescription>Bitte im gewünschten Konto erneut anmelden oder die Seite neu öffnen.</AlertDescription></Alert>}</div>;
+  return <OwnerCompanyDataPage key={`${owner.userId}:${owner.tenantId}:${owner.sessionId}`} userId={userId} owner={owner} />;
+}
+function OwnerCompanyDataPage({ userId, owner }: { userId: string; owner: InvoiceOwner }) {
   const [tab, setTab] = useState<CompanyArea>("contacts");
   const [contactRevision, setContactRevision] = useState(0);
   const [productRevision, setProductRevision] = useState(0);
-  const contacts = useCompanyData("contacts", userId, contactRevision);
-  const products = useCompanyData("products", userId, productRevision);
+  const archived = false;
+  const contacts = useCompanyData("contacts", userId, contactRevision, archived, owner);
+  const products = useCompanyData("products", userId, productRevision, archived, owner);
   const [selection, setSelection] = useState<{
     area: CompanyArea;
     id?: string;
@@ -85,19 +95,24 @@ export function CompanyDataPage({ userId }: { userId: string }) {
     });
     refresh(selection.area);
   }
+  function removed(area: CompanyArea, id: string) {
+    (area === "products" ? products : contacts).removeRow(id);
+    refresh(area);
+  }
+  function finalFocus() { return document.getElementById("company-data-list-focus"); }
   const currentArea = areas.find((area) => area.value === tab)!;
   return (
     <div className="mx-auto flex w-full max-w-7xl flex-col gap-6 p-4 md:p-8">
       <header className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div className="flex min-w-0 flex-col gap-2">
-          <h1 className="text-2xl font-semibold tracking-tight">
+          <h1 id="company-data-list-focus" tabIndex={-1} className="text-2xl font-semibold tracking-tight">
             Unternehmensdaten
           </h1>
           <p className="text-sm text-muted-foreground">
             Kontakte, eigene Firmendaten und Produkte an einem Ort pflegen.
           </p>
         </div>
-        <Button
+        {!archived && <Button
           id="create-company-data"
           className="w-fit max-w-full shrink-0 whitespace-normal"
           onClick={(event) =>
@@ -106,8 +121,11 @@ export function CompanyDataPage({ userId }: { userId: string }) {
         >
           <PlusIcon data-icon="inline-start" />
           {currentArea.create}
-        </Button>
+        </Button>}
       </header>
+      <RemovalRecovery resource="contacts" owner={owner} onRemoved={(id: string) => removed("contacts", id)} finalFocus={finalFocus} />
+      <RemovalRecovery resource="articles" owner={owner} onRemoved={(id: string) => removed("products", id)} finalFocus={finalFocus} />
+
       <Tabs
         value={tab}
         onValueChange={(value) => {
@@ -146,8 +164,7 @@ export function CompanyDataPage({ userId }: { userId: string }) {
             >
               {area.value === "own" && (
                 <p className="text-sm text-muted-foreground">
-                  Diese Angaben werden für neue Rechnungsentwürfe übernommen.
-                  Bereits gespeicherte Rechnungssnapshots bleiben unverändert.
+                  {archived ? "Archivierte Unternehmensangaben bleiben als historischer Stand lesbar. Sie stehen nicht für neue Entwürfe zur Auswahl." : "Diese Angaben werden für neue Rechnungsentwürfe übernommen. Bereits gespeicherte Rechnungssnapshots bleiben unverändert."}
                 </p>
               )}
               {resource.error ? (
@@ -177,7 +194,9 @@ export function CompanyDataPage({ userId }: { userId: string }) {
                 </div>
               ) : (
                 <CompanyDataTable
+                  key={`${area.value}:${archived}`}
                   area={area.value}
+                  archived={archived}
                   data={rows}
                   loading={resource.loading}
                   onRefresh={() => refresh(area.value)}
@@ -206,6 +225,8 @@ export function CompanyDataPage({ userId }: { userId: string }) {
             opener={selection.opener}
             onClosed={() => setSelection(null)}
             onSaved={saved}
+            onRemoved={(id) => removed("products", id)}
+            finalFocus={finalFocus}
           />
         ) : (
           <ContactDrawer
@@ -216,6 +237,8 @@ export function CompanyDataPage({ userId }: { userId: string }) {
             opener={selection.opener}
             onClosed={() => setSelection(null)}
             onSaved={saved}
+            onRemoved={(id) => removed(selection.area, id)}
+            finalFocus={finalFocus}
           />
         ))}
     </div>

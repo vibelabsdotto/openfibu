@@ -1,7 +1,8 @@
 "use client"
 
-import { useEffect, useState, type ReactNode } from "react"
-import { ChevronLeftIcon, ChevronRightIcon, FileTextIcon, XIcon } from "lucide-react"
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react"
+import { createPortal } from "react-dom"
+import { ChevronLeftIcon, ChevronRightIcon, FileTextIcon } from "lucide-react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
@@ -35,7 +36,13 @@ export function BookkeepingPagination({ page, total, pageSize, onPage, label, di
     </PaginationContent></Pagination>
   </div>
 }
-export function BookkeepingDrawer({ title, description, opener, onClosed, children, busy = false, dirty = false, footer }: { title: string; description: string; opener: HTMLElement; onClosed: () => void; children: ReactNode; busy?: boolean; dirty?: boolean; footer?: ReactNode }) {
+const DrawerActionsContext = createContext<HTMLDivElement | null>(null)
+export function BookkeepingDrawerActions({ children }: { children: ReactNode }) {
+  const target = useContext(DrawerActionsContext)
+  return target ? createPortal(children, target) : null
+}
+export function BookkeepingDrawer({ title, description, opener, onClosed, children, busy = false, dirty = false, closed = false, footer, finalFocus }: { title: string; description: string; opener: HTMLElement; onClosed: () => void; children: ReactNode; busy?: boolean; dirty?: boolean; closed?: boolean; footer?: ReactNode; finalFocus?: () => HTMLElement | null | false }) {
+  const [actionsTarget, setActionsTarget] = useState<HTMLDivElement | null>(null)
   const [open, setOpen] = useState(true)
   const [discard, setDiscard] = useState(false)
   useEffect(() => {
@@ -45,11 +52,11 @@ export function BookkeepingDrawer({ title, description, opener, onClosed, childr
     return () => window.removeEventListener("beforeunload", prevent)
   }, [busy, dirty])
   function close() { if (busy) return; if (dirty) setDiscard(true); else setOpen(false) }
-  return <Drawer open={open} swipeDirection="right" onOpenChange={(next, details) => { if (!next) { details.cancel(); close() } }} onOpenChangeComplete={(next) => { if (!next) onClosed() }}>
-    <DrawerContent className="h-dvh w-full max-w-full sm:w-[min(54rem,calc(100vw-3rem))] motion-reduce:transition-none" finalFocus={() => opener.isConnected ? opener : document.getElementById("bookkeeping-title")}>
-      <DrawerHeader className="p-4 sm:p-6"><div className="flex min-w-0 items-start justify-between gap-3"><div className="flex min-w-0 flex-col gap-2"><DrawerTitle className="break-words">{title}</DrawerTitle><DrawerDescription>{description}</DrawerDescription></div><Button variant="ghost" size="icon" aria-label="Drawer schließen" disabled={busy} onClick={close}><XIcon /></Button></div></DrawerHeader>
-      <Separator /><div className="flex min-h-0 min-w-0 flex-1 flex-col gap-5 overflow-y-auto p-4 sm:p-6">{children}</div><Separator />
-      <DrawerFooter className="flex-row flex-wrap justify-end p-4 sm:px-6">{footer}<Button variant="outline" disabled={busy} onClick={close}>Schließen</Button></DrawerFooter>
+  return <Drawer open={open && !closed} swipeDirection="right" onOpenChange={(next, details) => { if (!next) { details.cancel(); close() } }} onOpenChangeComplete={(next) => { if (!next) onClosed() }}>
+    <DrawerContent className="h-dvh w-full max-w-full sm:w-[min(54rem,calc(100vw-3rem))] motion-reduce:transition-none" finalFocus={finalFocus ?? (() => opener.isConnected ? opener : document.getElementById("bookkeeping-title") ?? document.getElementById("transactions-title"))}>
+      <DrawerHeader className="p-4 sm:p-6"><DrawerTitle className="break-words">{title}</DrawerTitle><DrawerDescription className="sr-only">{description}</DrawerDescription></DrawerHeader>
+      <Separator /><DrawerActionsContext.Provider value={actionsTarget}><div className="flex min-h-0 min-w-0 flex-1 flex-col gap-5 overflow-y-auto p-4 sm:p-6">{children}</div></DrawerActionsContext.Provider><Separator />
+      <DrawerFooter className="flex-row flex-wrap justify-end gap-2 p-4 sm:px-6"><div ref={setActionsTarget} className="contents" />{footer}<Button variant="outline" aria-label="Drawer schließen" disabled={busy} onClick={close}>Schließen</Button></DrawerFooter>
       <AlertDialog open={discard} onOpenChange={setDiscard}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Ungespeicherte Eingaben verwerfen?</AlertDialogTitle><AlertDialogDescription>Gespeicherte Finanzdaten bleiben unverändert. Ein ungeklärter Schreibauftrag bleibt für diese Sitzung hinterlegt und muss beim nächsten Öffnen geprüft werden.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Weiter bearbeiten</AlertDialogCancel><AlertDialogAction variant="destructive" onClick={() => { setDiscard(false); setOpen(false) }}>Verwerfen und schließen</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
     </DrawerContent>
   </Drawer>

@@ -1,11 +1,12 @@
 "use client"
 
-import { useEffect, useState, type ReactNode } from "react"
-import { XIcon } from "lucide-react"
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react"
+import { createPortal } from "react-dom"
+import { Badge } from "@/components/ui/badge"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
-import { Drawer, DrawerContent, DrawerDescription, DrawerFooter, DrawerHeader, DrawerTitle } from "@/components/ui/drawer"
+import { Drawer, DrawerContent, DrawerFooter, DrawerHeader, DrawerTitle } from "@/components/ui/drawer"
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Separator } from "@/components/ui/separator"
@@ -14,13 +15,26 @@ import { Spinner } from "@/components/ui/spinner"
 import type { CompanyDataAttempt } from "@/lib/company-data-api"
 import { isCompanyDataId } from "@/lib/company-data"
 import type { EditorGuard } from "./editor-session"
+import { RemovalAction } from "@/components/removal/removal-workflow"
+import type { CompanyDataKind, CompanyDataRecord } from "@/lib/company-data"
+import type { CompanyDataOwner } from "@/lib/company-data-api"
 
-export type EditorActions = { onGuard: (guard: EditorGuard) => void; onClose: () => void; onSaved: () => void }
-export function EditorDrawer({ title, description, opener, onClosed, onSaved, children }: {
-  title: string; description: string; opener: HTMLElement; onClosed: () => void; onSaved: () => void
+const FooterContext = createContext<{ target: HTMLDivElement | null; setTarget: (target: HTMLDivElement | null) => void } | null>(null)
+
+export function EditorFooterAction({ children }: { children: ReactNode }) {
+  const footer = useContext(FooterContext)
+  return footer?.target ? createPortal(children, footer.target) : null
+}
+
+export type EditorActions = { onGuard: (guard: EditorGuard) => void; onClose: () => void; onSaved: () => void; onRemoved: (id: string) => void; finalFocus: () => HTMLElement | null | false }
+export function EditorDrawer({ title, hasTabs = false, opener, onClosed, onSaved, onRemoved, finalFocus, children }: {
+  title: string; hasTabs?: boolean; opener: HTMLElement; onClosed: () => void; onSaved: () => void
+  onRemoved: (id: string) => void; finalFocus: () => HTMLElement | null | false
   children: (actions: EditorActions) => ReactNode
 }) {
+  const [footerTarget, setFooterTarget] = useState<HTMLDivElement | null>(null)
   const [open, setOpen] = useState(true)
+  const [removed, setRemoved] = useState(false)
   const [guard, setGuard] = useState<EditorGuard>({ dirty: false, locked: false, uncertain: false })
   const [discard, setDiscard] = useState(false)
   useEffect(() => {
@@ -35,19 +49,17 @@ export function EditorDrawer({ title, description, opener, onClosed, onSaved, ch
     else setOpen(false)
   }
   return (
+    <FooterContext.Provider value={{ target: footerTarget, setTarget: setFooterTarget }}>
     <Drawer open={open} swipeDirection="right" onOpenChange={(next, details) => {
       if (!next) { details.cancel(); close() }
     }} onOpenChangeComplete={(next) => { if (!next) onClosed() }}>
       <DrawerContent className="h-dvh w-full max-w-full sm:w-[min(54rem,calc(100vw-3rem))] motion-reduce:transition-none"
-        finalFocus={() => opener.isConnected ? opener : document.getElementById("create-company-data")}>
-        <DrawerHeader className="gap-2 p-4 sm:p-6">
-          <div className="flex items-start justify-between gap-4">
-            <div className="flex min-w-0 flex-col gap-2"><DrawerTitle>{title}</DrawerTitle><DrawerDescription>{description}</DrawerDescription></div>
-            <Button type="button" variant="ghost" size="icon" disabled={guard.locked} aria-label="Drawer schließen" onClick={close}><XIcon /></Button>
-          </div>
+        finalFocus={() => removed ? finalFocus() : opener.isConnected ? opener : finalFocus()}>
+        <DrawerHeader className={hasTabs ? "gap-2 p-4 pb-2 sm:p-6 sm:pb-2" : "gap-2 p-4 sm:p-6"}>
+          <DrawerTitle>{title}</DrawerTitle>
         </DrawerHeader>
-        <Separator />
-        {children({ onGuard: setGuard, onClose: close, onSaved: () => { setOpen(false); onSaved() } })}
+        {!hasTabs && <Separator />}
+        {children({ onGuard: setGuard, onClose: close, onSaved: () => { setOpen(false); onSaved() }, onRemoved: (id) => { setRemoved(true); setOpen(false); onRemoved(id) }, finalFocus })}
         <AlertDialog open={discard} onOpenChange={setDiscard}>
           <AlertDialogContent>
             <AlertDialogHeader>
@@ -64,15 +76,16 @@ export function EditorDrawer({ title, description, opener, onClosed, onSaved, ch
         </AlertDialog>
       </DrawerContent>
     </Drawer>
+    </FooterContext.Provider>
   )
 }
 export function EditorLoading({ error, retry, close }: { error: string | null; retry: () => void; close: () => void }) {
   return <>
     <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-4 sm:p-6">
-      {error ? <Alert variant="destructive"><AlertTitle>Daten nicht geladen</AlertTitle><AlertDescription>{error}<Button type="button" variant="outline" onClick={retry}>Erneut laden</Button></AlertDescription></Alert>
+      {error ? <Alert variant="destructive"><AlertTitle>Daten nicht geladen</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>
         : <div className="flex flex-col gap-6" role="status" aria-label="Daten werden geladen"><Skeleton className="h-10 w-2/3" /><Skeleton className="h-32 w-full" /><Skeleton className="h-64 w-full" /></div>}
     </div>
-    <Separator /><DrawerFooter className="flex-row justify-end p-4 sm:px-6"><Button type="button" variant="outline" onClick={close}>Schließen</Button></DrawerFooter>
+    <Separator /><DrawerFooter className="flex-row flex-wrap justify-end gap-2 p-4 sm:px-6">{error && <Button type="button" variant="outline" onClick={retry}>Erneut laden</Button>}<Button type="button" variant="outline" onClick={close}>Schließen</Button></DrawerFooter>
   </>
 }
 export function EditorFeedback({ error, attempt, busy, onConfirm }: {
@@ -91,16 +104,35 @@ export function EditorFeedback({ error, attempt, busy, onConfirm }: {
           <Input id="company-data-recovery-id" value={candidate} disabled={busy} onChange={(event) => setCandidate(event.target.value)} placeholder="UUID aus der Kontakt- oder Produktliste" />
           <FieldDescription>Die Anlageantwort fehlt. Erst die Liste prüfen. Nur eine exakte Übereinstimmung aller gesendeten Angaben bestätigt den gewählten Datensatz.</FieldDescription>
         </Field>}
-        <Button type="button" variant="outline" disabled={busy || (!attempt.id && !isCompanyDataId(candidate))} className="h-auto min-h-8 whitespace-normal" onClick={() => onConfirm(attempt.id ?? candidate)}>
+        <EditorFooterAction><Button type="button" variant="outline" disabled={busy || (!attempt.id && !isCompanyDataId(candidate))} className="h-auto min-h-8 whitespace-normal" onClick={() => onConfirm(attempt.id ?? candidate)}>
           {busy && <Spinner data-icon="inline-start" />}Gespeicherten Stand prüfen
-        </Button>
+        </Button></EditorFooterAction>
       </>}
     </AlertDescription>
   </Alert>
 }
-export function EditorFooter({ busy, disabled, onClose, label = "Speichern" }: { busy: boolean; disabled: boolean; onClose: () => void; label?: string }) {
+export function EditorFooter({ busy, disabled, onClose, label = "Speichern", readOnly = false, removal }: { busy: boolean; disabled: boolean; onClose: () => void; label?: string; readOnly?: boolean; removal?: ReactNode }) {
+  const footer = useContext(FooterContext)
   return <><Separator /><DrawerFooter className="flex-row flex-wrap justify-end gap-2 p-4 sm:px-6">
-    <Button type="button" variant="outline" disabled={busy} onClick={onClose}>Abbrechen</Button>
-    <Button type="submit" disabled={disabled}>{busy && <Spinner data-icon="inline-start" />}{busy ? "Wird geprüft …" : label}</Button>
+    {removal}
+    <div ref={footer?.setTarget} className="flex flex-wrap gap-2 empty:hidden" />
+    <Button type="button" variant="outline" disabled={busy} onClick={onClose}>{readOnly ? "Schließen" : "Abbrechen"}</Button>
+    {!readOnly && <Button type="submit" disabled={disabled}>{busy && <Spinner data-icon="inline-start" />}{busy ? "Wird geprüft …" : label}</Button>}
   </DrawerFooter></>
+}
+
+export function ArchiveNotice({ record }: { record?: CompanyDataRecord }) {
+  if (!record?.archived) return null
+  return <Badge variant="secondary" className="w-fit">Archiviert</Badge>
+}
+export function CompanyRemoval({ kind, record, owner, disabled, onRemoved, finalFocus }: {
+  kind: CompanyDataKind; record?: CompanyDataRecord; owner?: CompanyDataOwner; disabled: boolean;
+  onRemoved: (id: string) => void; finalFocus: () => HTMLElement | null | false
+}) {
+  if (!record || !owner || record.archived) return null
+  return <RemovalAction key={`${owner.userId}:${owner.tenantId}:${owner.sessionId}:${record.id}`}
+    resource={kind} record={record} owner={owner} disabled={disabled}
+    label={"display_name" in record ? record.display_name : record.name}
+    description="Der Datensatz wird gelöscht. Bestehende Verwendungen können die Löschung sperren. Historie und Rechnungsoriginale bleiben unverändert. Die Löschung lässt sich nicht rückgängig machen."
+    onRemoved={onRemoved} finalFocus={finalFocus} />
 }

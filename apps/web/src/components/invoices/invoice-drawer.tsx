@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { DownloadIcon, XIcon } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { DownloadIcon } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
   AlertDialog,
@@ -14,7 +14,8 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { RemovalDeleteAction } from "@/components/removal/removal-workflow";
 import {
   Drawer,
   DrawerContent,
@@ -40,6 +41,7 @@ import {
   type InvoiceEditorView,
 } from "./invoice-editor";
 import { InvoicePreview, InvoiceOriginalPreview } from "./invoice-preview";
+import { InvoiceRetainedDetails } from "./invoice-retained-details";
 import {
   buyerName,
   formatDate,
@@ -61,14 +63,19 @@ export function InvoiceDrawer({
   opener,
   onClosed,
   onSaved,
+  onRemoved,
+  finalFocus,
 }: {
   invoiceId?: string;
   userId: string;
   opener: HTMLElement;
   onClosed: () => void;
   onSaved: (invoice: Invoice) => void;
+  onRemoved: (id: string) => void;
+  finalFocus: () => HTMLElement | null | false;
 }) {
   const [open, setOpen] = useState(true);
+  const removed = useRef(false);
   const [view, setView] = useState<InvoiceEditorView>("data");
   const [guard, setGuard] = useState<EditorGuard>({
     dirty: false,
@@ -86,21 +93,21 @@ export function InvoiceDrawer({
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 15000);
     let active = true;
-    Promise.all([
-      currentInvoiceOwner(userId),
-      invoiceId
-        ? invoiceRequest<Invoice>(
-            `/v1/invoices/${encodeURIComponent(invoiceId)}`,
-            { signal: controller.signal },
-          )
-        : undefined,
-    ])
-      .then(async ([owner, invoice]) => {
+    (async () => {
+      const owner = await currentInvoiceOwner(userId);
+      controller.signal.throwIfAborted();
+      const invoice = invoiceId ? await invoiceRequest<Invoice>(
+        `/v1/invoices/${encodeURIComponent(invoiceId)}`, { signal: controller.signal },
+      ) : undefined;
+      return { owner, invoice };
+    })()
+      .then(async ({ owner, invoice }) => {
         await currentInvoiceOwner(userId, owner);
+        controller.signal.throwIfAborted();
         if (
           invoice &&
           (invoice.id !== invoiceId ||
-            invoice.document_type !== "invoice" ||
+            !["invoice", "quote"].includes(invoice.document_type) ||
             !Array.isArray(invoice.items))
         )
           throw new Error("Die Rechnungsdaten konnten nicht bestätigt werden.");
@@ -125,8 +132,19 @@ export function InvoiceDrawer({
     else setOpen(false);
   }
   const invoice = loaded?.invoice;
-  const editable = !invoice || invoice.status === "draft";
+  const editable = !invoice || (!invoice.archived && invoice.document_type === "invoice" && invoice.status === "draft");
+  const label = invoice?.document_type === "quote" ? "Angebot" : "Rechnung";
   const currency = invoice?.document_settings?.currency ?? "EUR";
+  const deleteAction = invoice && loaded && !error && !invoice.archived && invoice.status === "draft" && !invoice.pdf_sha256 && !invoice.xml_sha256 ? (
+    <div className="mr-auto">
+      <RemovalDeleteAction
+        resource="invoices" record={invoice} owner={loaded.owner}
+        label={`${label} ${invoice.number || "Entwurf ohne Nummer"}`}
+        disabled={guard.dirty || guard.locked}
+        onDeleted={(id: string) => { removed.current = true; setOpen(false); onRemoved(id); }}
+      />
+    </div>
+  ) : null;
   return (
     <Drawer
       open={open}
@@ -144,9 +162,9 @@ export function InvoiceDrawer({
       <DrawerContent
         className="h-dvh w-full max-w-full sm:w-[min(54rem,calc(100vw-3rem))] motion-reduce:transition-none"
         finalFocus={() =>
-          opener.isConnected
+          removed.current ? finalFocus() : opener.isConnected
             ? opener
-            : document.getElementById("create-invoice")
+            : finalFocus()
         }
       >
         <PillTabs
@@ -163,29 +181,17 @@ export function InvoiceDrawer({
                   {invoiceId
                     ? editable
                       ? "Entwurf bearbeiten"
-                      : invoice?.number || "Rechnung ansehen"
+                      : invoice?.number || `${label} ansehen`
                     : "Rechnung erstellen"}
                 </DrawerTitle>
-                <DrawerDescription>
-                  {editable
-                    ? "Rechnungsdaten und Positionen erfassen. Die Liste bleibt im Hintergrund."
-                    : "Gespeicherte Rechnungsangaben. Finalisierte Inhalte sind nicht frei bearbeitbar."}
+                <DrawerDescription className="sr-only">
+                  {invoice ? buyerName(invoice) : "Neue Rechnung"}
                 </DrawerDescription>
               </div>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                disabled={guard.locked}
-                aria-label="Rechnungsdrawer schließen"
-                onClick={close}
-              >
-                <XIcon />
-              </Button>
             </div>
             <PillTabsList
               aria-label="Rechnungsansicht"
-              className="mt-3 self-center"
+              className="self-start"
             >
               <PillTabsTrigger value="data">Daten</PillTabsTrigger>
               <PillTabsTrigger value="preview" disabled={!loaded || !!error}>
@@ -221,6 +227,7 @@ export function InvoiceDrawer({
             </div>
           ) : editable ? (
             <InvoiceEditor
+              footerActions={deleteAction}
               initial={invoice}
               view={view}
               onViewChange={setView}
@@ -248,9 +255,11 @@ export function InvoiceDrawer({
                 className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-4 sm:p-6"
               >
                 <div className="flex flex-wrap items-center gap-2">
+                  {invoice.archived && <Badge variant="outline">Archiviert</Badge>}
                   <Badge variant="secondary">
                     {statusLabels[invoice.status] ?? invoice.status}
                   </Badge>
+                  {invoice.source_template_id && <Badge variant="outline">Aus Vorlage</Badge>}
                   {invoice.monthly_service && (
                     <Badge variant="outline">Monatsleistung</Badge>
                   )}
@@ -269,20 +278,21 @@ export function InvoiceDrawer({
                     <dd className="mt-1 break-words">
                       {String(
                         invoice.seller_snapshot.display_name ||
-                          invoice.seller_snapshot.legal_name ||
+                          invoice.seller_snapshot.legal_name || invoice.seller_snapshot.name || invoice.seller_snapshot.company ||
                           "Nicht angegeben",
                       )}
                     </dd>
                   </div>
                   <div>
-                    <dt className="text-muted-foreground">Rechnungsdatum</dt>
+                    <dt className="text-muted-foreground">{label === "Angebot" ? "Angebotsdatum" : "Rechnungsdatum"}</dt>
                     <dd className="mt-1">{formatDate(invoice.issue_date)}</dd>
                   </div>
                   <div>
-                    <dt className="text-muted-foreground">Fällig am</dt>
-                    <dd className="mt-1">{formatDate(invoice.due_date)}</dd>
+                    <dt className="text-muted-foreground">{label === "Angebot" ? "Gültig bis" : "Fällig am"}</dt>
+                    <dd className="mt-1">{formatDate(label === "Angebot" ? invoice.valid_until : invoice.due_date)}</dd>
                   </div>
                 </dl>
+                <InvoiceRetainedDetails invoice={invoice} />
                 <Separator />
                 <section
                   aria-label="Rechnungspositionen"
@@ -309,6 +319,7 @@ export function InvoiceDrawer({
                         {formatDate(item.service_period_start)} bis{" "}
                         {formatDate(item.service_period_end)}
                       </p>
+                      {item.tax_exemption_reason && <p className="whitespace-pre-wrap break-words text-muted-foreground">{item.tax_exemption_reason}</p>}
                       {hasTaxMetadata(item) && <TaxDetails value={item} catalog={catalog.data} />}
                     </div>
                   ))}
@@ -327,11 +338,11 @@ export function InvoiceDrawer({
                   <dd className="text-right font-semibold">
                     {formatMoney(invoice.gross_total, currency)}
                   </dd>
-                  <dt>Bezahlt</dt>
+                  {invoice.document_type === "invoice" && <><dt>Bezahlt</dt>
                   <dd className="text-right">
                     {formatMoney(invoice.paid_sum, currency)}
-                  </dd>
-                  {invoice.status !== "cancelled" && (
+                  </dd></>}
+                  {invoice.document_type === "invoice" && invoice.status !== "cancelled" && (
                     <>
                       <dt>Offen</dt>
                       <dd className="text-right">
@@ -350,8 +361,7 @@ export function InvoiceDrawer({
                         invoice.recognized_receivable_remaining ?? 0,
                         currency,
                       )}
-                      . Leistungsabschluss und Zahlungszuordnung werden im
-                      bisherigen Frontend bearbeitet.
+                      .
                     </AlertDescription>
                   </Alert>
                 )}
@@ -363,23 +373,28 @@ export function InvoiceDrawer({
                     </p>
                   </section>
                 )}
-                <p className="text-xs text-muted-foreground">
-                  Finalisieren, Versenden, Zahlungszuordnung und Korrekturen
-                  sind im neuen Frontend noch nicht verfügbar.
-                </p>
+                {!!invoice.attachments?.length && <section className="flex flex-col gap-3" aria-label="Originalanhänge">
+                  <h3 className="text-sm font-medium">Originalanhänge</h3>
+                  {invoice.attachments.map((attachment) => <div key={attachment.document_id} className="flex flex-col items-start gap-1">
+                    <a className={`${buttonVariants({ variant: "outline" })} h-auto min-h-8 max-w-full whitespace-normal [overflow-wrap:anywhere]`} href={`/v1/invoices/${encodeURIComponent(invoice.id)}/attachments/${encodeURIComponent(attachment.document_id)}/file`} download>
+                      <DownloadIcon data-icon="inline-start" />{attachment.filename}
+                    </a>
+                    {attachment.integrity !== "verified" && <p className="text-sm text-destructive">Originalintegrität nicht bestätigt. Der Download prüft die vorhandene Datei.</p>}
+                  </div>)}
+                </section>}
+
               </PillTabsContent>
               <PillTabsContent
                 value="preview"
                 className="flex min-h-0 flex-1 flex-col overflow-y-auto"
               >
                 {view === "preview" &&
-                  (invoice.status === "cancelled" && !invoice.pdf_sha256 ? (
+                  (!invoice.pdf_sha256 ? (
                     <div className="p-4 sm:p-6">
                       <Alert>
                         <AlertTitle>Kein archiviertes Original</AlertTitle>
                         <AlertDescription>
-                          Für diesen abgebrochenen Entwurf wurde keine finale
-                          Rechnung erzeugt.
+                          Kein Original-PDF vorhanden.
                         </AlertDescription>
                       </Alert>
                     </div>
@@ -392,27 +407,23 @@ export function InvoiceDrawer({
                   ))}
               </PillTabsContent>
               <Separator />
-              <DrawerFooter className="flex-row justify-end gap-2 p-4 sm:px-6">
+              <DrawerFooter className="flex-row flex-wrap justify-end gap-2 p-4 sm:px-6">
+                {deleteAction}
                 <Button variant="outline" onClick={close}>
                   Schließen
                 </Button>
                 {invoice.pdf_sha256 && (
-                  <Button
-                    nativeButton={false}
-                    render={
-                      <a
-                        href={`/v1/invoices/${encodeURIComponent(invoice.id)}/pdf`}
-                        download
-                      />
-                    }
-                  >
-                    <DownloadIcon data-icon="inline-start" />
-                    Original-PDF
-                  </Button>
+                  <a className={buttonVariants()} href={`/v1/invoices/${encodeURIComponent(invoice.id)}/pdf`} download>
+                    <DownloadIcon data-icon="inline-start" />Original-PDF
+                  </a>
                 )}
+                {invoice.xml_sha256 && <a className={buttonVariants({ variant: "outline" })} href={`/v1/invoices/${encodeURIComponent(invoice.id)}/xrechnung`} download><DownloadIcon data-icon="inline-start" />Original-XML</a>}
               </DrawerFooter>
             </>
           )}
+          {(!loaded || error) && <DrawerFooter className="flex-row justify-end p-4 sm:px-6">
+            <Button variant="outline" onClick={close}>Schließen</Button>
+          </DrawerFooter>}
         </PillTabs>
         <AlertDialog open={discard} onOpenChange={setDiscard}>
           <AlertDialogContent>

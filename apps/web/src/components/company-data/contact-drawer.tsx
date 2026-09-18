@@ -1,11 +1,12 @@
 "use client"
 
 import { useEffect, useState } from "react"
+import { useRemovalPending } from "@/components/removal/removal-workflow"
 import { PlusIcon, Trash2Icon } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
-import { Field, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field"
+import { Field, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field"
 import { PillTabs, PillTabsContent, PillTabsList, PillTabsTrigger } from "@/components/ui/pill-tabs"
 import { Separator } from "@/components/ui/separator"
 import {
@@ -15,14 +16,14 @@ import {
 import { EditorInput, EditorSelect } from "./editor-fields"
 import { EditorLogo } from "./editor-logo"
 import { useEditorSession } from "./editor-session"
-import { EditorDrawer, EditorFeedback, EditorFooter, EditorLoading, type EditorActions } from "./editor-shell"
+import { ArchiveNotice, CompanyRemoval, EditorDrawer, EditorFeedback, EditorFooter, EditorLoading, type EditorActions } from "./editor-shell"
 
-export function ContactDrawer({ contactId, own, userId, opener, onClosed, onSaved }: {
+export function ContactDrawer({ contactId, own, userId, opener, onClosed, onSaved, onRemoved, finalFocus }: {
   contactId?: string; own: boolean; userId: string; opener: HTMLElement; onClosed: () => void; onSaved: () => void
+  onRemoved: (id: string) => void; finalFocus: () => HTMLElement | null | false
 }) {
-  return <EditorDrawer title={own ? (contactId ? "Mein Unternehmen bearbeiten" : "Eigenes Unternehmen erstellen") : (contactId ? "Kontakt bearbeiten" : "Kontakt erstellen")}
-    description={own ? "Unternehmensangaben für neue Rechnungen pflegen. Bestehende Rechnungsoriginale bleiben unverändert." : "Kontaktdaten, Adressen und Zuordnungen bearbeiten. Die Liste bleibt im Hintergrund."}
-    opener={opener} onClosed={onClosed} onSaved={onSaved}>
+  return <EditorDrawer hasTabs title={own ? (contactId ? "Mein Unternehmen" : "Eigenes Unternehmen erstellen") : (contactId ? "Kontakt" : "Kontakt erstellen")}
+    opener={opener} onClosed={onClosed} onSaved={onSaved} onRemoved={onRemoved} finalFocus={finalFocus}>
     {(actions) => <ContactEditor key={`${userId}:${contactId ?? "new"}:${own}`} contactId={contactId} own={own} userId={userId} {...actions} />}
   </EditorDrawer>
 }
@@ -32,17 +33,19 @@ function ContactEditor({ contactId, own, userId, ...actions }: { contactId?: str
   // The own route must not silently turn a stale, unrelated row into a seller.
   if (own && session.loaded.record && !(session.loaded.record as Contact).types.includes("own"))
     return <EditorLoading error="Dieser Kontakt ist nicht mehr als eigenes Unternehmen zugeordnet. Bitte die Liste neu laden." retry={session.reload} close={actions.onClose} />
-  return <ContactFields own={own} session={session} {...actions} />
+  return <ContactFields key={String(session.loaded.record?.archived ?? false)} own={own} session={session} {...actions} />
 }
-function ContactFields({ own, session, onGuard, onClose, onSaved }: { own: boolean; session: ReturnType<typeof useEditorSession> } & EditorActions) {
+function ContactFields({ own, session, onGuard, onClose, onSaved, onRemoved, finalFocus }: { own: boolean; session: ReturnType<typeof useEditorSession> } & EditorActions) {
   const contact = session.loaded?.record as Contact | undefined
+  const archived = !!contact?.archived
+  const removalPending = useRemovalPending("contacts", session.loaded?.owner)
   const [initial] = useState(() => contactForm(contact, own))
-  const [form, setForm] = useState<ContactForm>(() => session.loaded?.attempt?.form as ContactForm | undefined ?? initial)
+  const [form, setForm] = useState<ContactForm>(() => archived ? initial : session.loaded?.attempt?.form as ContactForm | undefined ?? initial)
   const [tab, setTab] = useState("data")
   const [submitted, setSubmitted] = useState(false)
   const [logoFile, setLogoFile] = useState<File | null>(null)
   const dirty = !sameCompanyData(form, initial)
-  const locked = session.busy || !!session.pending
+  const locked = archived || removalPending || session.busy || !!session.pending
   const issues = contactIssues(form)
   const fixedOwn = own || !!contact?.types.includes("own")
   useEffect(() => { onGuard({ dirty: dirty || !!logoFile, locked: session.busy, uncertain: !!session.pending }) }, [dirty, logoFile, session.busy, session.pending, onGuard])
@@ -63,27 +66,27 @@ function ContactFields({ own, session, onGuard, onClose, onSaved }: { own: boole
     if (await session.save(contactPayload(form, own, contact), form)) onSaved()
   }}>
     <PillTabs value={tab} onValueChange={(value) => { if (typeof value === "string") setTab(value) }} className="flex-1 gap-0 overflow-hidden">
-      <div className="flex shrink-0 justify-center p-4"><PillTabsList aria-label="Kontaktangaben" className="w-full max-w-96">
+      <div className="flex shrink-0 px-4 pb-4 sm:px-6 sm:pb-6"><PillTabsList aria-label="Kontaktangaben">
         <PillTabsTrigger value="data">Kontakt</PillTabsTrigger>
         <PillTabsTrigger value="addresses">Adressen</PillTabsTrigger>
         <PillTabsTrigger value="details">Details</PillTabsTrigger>
       </PillTabsList></div>
-      <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-4 pt-0 sm:px-6 sm:pb-6">
+      <Separator />
+      <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-4 sm:p-6">
+        <ArchiveNotice record={contact} />
         <EditorFeedback error={session.error} attempt={session.pending} busy={session.busy} onConfirm={async (id) => { if (await session.confirm(id)) onSaved() }} />
         <PillTabsContent value="data" keepMounted className="flex flex-col gap-6">
           <FieldSet disabled={locked}>
             <FieldLegend>Kontaktdaten</FieldLegend>
             <FieldGroup>
               <EditorSelect label="Kontaktart" value={form.entity_type} items={[{ value: "company", label: "Unternehmen" }, { value: "person", label: "Person" }]}
-                disabled={locked || own || !!contact} onChange={(value) => { if (value === "company" || value === "person") update("entity_type", value) }}
-                description={contact ? "Die Kontaktart bleibt erhalten, damit vorhandene Unternehmens- oder Personendetails nicht gelöscht werden." : undefined} />
+                disabled={locked || own || !!contact} onChange={(value) => { if (value === "company" || value === "person") update("entity_type", value) }} />
               <EditorInput label={form.entity_type === "company" ? "Anzeigename / Unternehmen" : "Anzeigename / Person"} required value={form.display_name} onChange={(value) => update("display_name", value)} disabled={locked} issue={submitted ? issues.display_name : undefined} autoComplete="off" />
               <EditorInput label="Kürzel" value={form.abbreviation} onChange={(value) => update("abbreviation", value)} disabled={locked} />
             </FieldGroup>
           </FieldSet>
           <FieldSet disabled={locked}>
             <FieldLegend>Zuordnungen</FieldLegend>
-            <FieldDescription>Mehrere Zuordnungen sind möglich.</FieldDescription>
             {fixedOwn && <Badge variant="secondary" className="w-fit">Eigenes Unternehmen</Badge>}
             <FieldGroup className="grid gap-4 sm:grid-cols-2">
               {(["customer", "supplier", "insurance", "other"] as ContactType[]).map((type) => <Field key={type} orientation="horizontal" data-disabled={locked}>
@@ -103,7 +106,6 @@ function ContactFields({ own, session, onGuard, onClose, onSaved }: { own: boole
           </FieldSet>
         </PillTabsContent>
         <PillTabsContent value="addresses" keepMounted className="flex flex-col gap-6">
-          <FieldDescription>Alle gespeicherten Adressen bleiben erhalten. Änderungen gelten nur für neue Dokumente.</FieldDescription>
           {form.addresses.map((address, index) => <FieldSet key={address.id} disabled={locked}>
             <FieldLegend>Adresse {index + 1}</FieldLegend>
             <FieldGroup>
@@ -115,21 +117,20 @@ function ContactFields({ own, session, onGuard, onClose, onSaved }: { own: boole
               </FieldGroup>
               <EditorInput label="Land" value={address.country} disabled={locked} required issue={submitted ? issues[`address.${index}.country`] : undefined} onChange={(value) => updateAddress(address.id, "country", value)} description="Ländercode, zum Beispiel DE für Deutschland." />
             </FieldGroup>
-            <Button type="button" variant="outline" className="self-start" disabled={locked} onClick={() => update("addresses", form.addresses.filter((item) => item.id !== address.id))}><Trash2Icon data-icon="inline-start" />Adresse {index + 1} entfernen</Button>
+            {!archived && <Button type="button" variant="outline" className="self-start" disabled={locked} onClick={() => update("addresses", form.addresses.filter((item) => item.id !== address.id))}><Trash2Icon data-icon="inline-start" />Adresse {index + 1} entfernen</Button>}
             <Separator />
           </FieldSet>)}
-          <Button type="button" variant="outline" className="self-start" disabled={locked} onClick={() => update("addresses", [...form.addresses, { id: crypto.randomUUID(), kind: form.addresses.length ? "other" : "billing", street: "", zip: "", city: "", country: "DE" }])}><PlusIcon data-icon="inline-start" />Adresse hinzufügen</Button>
+          {!archived && <Button type="button" variant="outline" className="self-start" disabled={locked} onClick={() => update("addresses", [...form.addresses, { id: crypto.randomUUID(), kind: form.addresses.length ? "other" : "billing", street: "", zip: "", city: "", country: "DE" }])}><PlusIcon data-icon="inline-start" />Adresse hinzufügen</Button>}
         </PillTabsContent>
         <PillTabsContent value="details" keepMounted className="flex flex-col gap-6">
           {form.entity_type === "company" ? <>
             <FieldSet disabled={locked}>
               <FieldLegend>Unternehmensangaben</FieldLegend>
               <FieldGroup className="grid gap-5 sm:grid-cols-2">
-                {(Object.keys(companyDetailLabels) as CompanyDetailField[]).map((field) => <EditorInput key={field} label={companyDetailLabels[field]} value={form.company_details[field]} onChange={(value) => companyField(field, value)} disabled={locked}
-                  description={field === "registered_office" ? "Satzungssitz ausdrücklich angeben. Er wird nicht aus der Postanschrift abgeleitet." : undefined} />)}
+                {(Object.keys(companyDetailLabels) as CompanyDetailField[]).map((field) => <EditorInput key={field} label={companyDetailLabels[field]} value={form.company_details[field]} onChange={(value) => companyField(field, value)} disabled={locked} />)}
               </FieldGroup>
             </FieldSet>
-            {(fixedOwn || contact?.company_details?.logo_path) && session.loaded && <EditorLogo contact={contact} owner={session.loaded.owner} disabled={locked} dirty={dirty} file={logoFile} onFileChange={setLogoFile} onUpload={async () => {
+            {(fixedOwn || contact?.company_details?.logo_path) && session.loaded && <EditorLogo contact={contact} owner={session.loaded.owner} readOnly={archived} disabled={locked} dirty={dirty} file={logoFile} onFileChange={setLogoFile} onUpload={async () => {
               if (!logoFile || dirty || locked) return
               if (await session.save(contactPayload(form, own, contact), form, logoFile)) onSaved()
             }} />}
@@ -145,19 +146,19 @@ function ContactFields({ own, session, onGuard, onClose, onSaved }: { own: boole
             </FieldSet>
             <FieldSet disabled={locked}>
               <FieldLegend>Rollen</FieldLegend>
-              <FieldDescription>Freie Rollen werden unabhängig von den Kontaktzuordnungen gespeichert.</FieldDescription>
               <FieldGroup>
                 {form.roles.map((role, index) => <FieldGroup key={index} className="flex-row items-end">
                   <EditorInput label={`Rolle ${index + 1}`} value={role} disabled={locked} onChange={(value) => update("roles", form.roles.map((item, roleIndex) => roleIndex === index ? value : item))} />
-                  <Button type="button" variant="ghost" size="icon" disabled={locked} aria-label={`Rolle ${index + 1} entfernen`} onClick={() => update("roles", form.roles.filter((_, roleIndex) => roleIndex !== index))}><Trash2Icon /></Button>
+                  {!archived && <Button type="button" variant="ghost" size="icon" disabled={locked} aria-label={`Rolle ${index + 1} entfernen`} onClick={() => update("roles", form.roles.filter((_, roleIndex) => roleIndex !== index))}><Trash2Icon /></Button>}
                 </FieldGroup>)}
-                <Button type="button" variant="outline" disabled={locked} className="self-start" onClick={() => update("roles", [...form.roles, ""])}><PlusIcon data-icon="inline-start" />Rolle hinzufügen</Button>
+                {!archived && <Button type="button" variant="outline" disabled={locked} className="self-start" onClick={() => update("roles", [...form.roles, ""])}><PlusIcon data-icon="inline-start" />Rolle hinzufügen</Button>}
               </FieldGroup>
             </FieldSet>
           </>}
         </PillTabsContent>
       </div>
     </PillTabs>
-    <EditorFooter busy={session.busy} disabled={locked || !!logoFile} onClose={onClose} />
+    <EditorFooter busy={session.busy} disabled={locked || !!logoFile} onClose={onClose} readOnly={archived}
+      removal={<CompanyRemoval kind="contacts" record={contact} owner={session.loaded?.owner} disabled={locked || dirty || !!logoFile} onRemoved={onRemoved} finalFocus={finalFocus} />} />
   </form>
 }

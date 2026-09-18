@@ -11,6 +11,7 @@ export const assetMethodLabels: Record<AssetMethod, string> = {
 export const assetStatusLabels = { active: "Aktiv", depreciated: "Vollständig abgeschrieben", disposed: "Abgegangen" }
 export type AssetCategory = { id: string; code: string; name: string; useful_life_years: number | null; depreciation_method: string; notes: string }
 export type Asset = {
+  archived?: boolean; archived_at?: string | null; can_delete?: boolean; delete_block_reason?: string | null;
   id: string; inventory_number: string; name: string; category_id: string | null;
   acquired_at: string; cost: number; cost_eur: string; method: AssetMethod;
   useful_life_years: number | null; parent_id: string | null; booking_id: string | null;

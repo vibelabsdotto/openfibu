@@ -32,8 +32,9 @@ export function useEditorSession(kind: CompanyDataKind, userId: string, id?: str
       const owner = await currentInvoiceOwner(userId)
       signal.throwIfAborted()
       const key = companyDataAttemptKey(owner, kind, id)
-      const attempt = readCompanyDataAttempt(key, owner, kind)
       const record = id ? await readCompanyData(kind, id, owner, signal) : undefined
+      // Retain any uncertain write in storage, but never let it hide a readonly archive.
+      const attempt = record?.archived ? null : readCompanyDataAttempt(key, owner, kind)
       await currentInvoiceOwner(userId, owner)
       signal.throwIfAborted()
       if (active) {
@@ -46,7 +47,7 @@ export function useEditorSession(kind: CompanyDataKind, userId: string, id?: str
   }, [id, kind, userId, revision])
 
   async function save(body: CompanyDataPayload, form: ContactForm | ProductForm, file?: File) {
-    if (running.current || !loaded || pending) return false
+    if (running.current || !loaded || pending || loaded.record?.archived) return false
     running.current = true
     setBusy(true)
     setError(null)

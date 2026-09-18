@@ -78,6 +78,10 @@ import {
 export type CompanyArea = "contacts" | "own" | "products";
 /** Display rows only. Editors always load the complete object by its stable ID. */
 export type CompanyDataRow = {
+  archived?: boolean;
+  archived_at?: string | null;
+  can_delete?: boolean;
+  delete_block_reason?: string | null;
   id: string;
   name: string;
   detail: string;
@@ -180,7 +184,7 @@ function RowActions({
             }}
           >
             <PencilIcon />
-            Bearbeiten
+            {row.archived ? "Archiv ansehen" : "Bearbeiten"}
           </DropdownMenuItem>
           <DropdownMenuItem onClick={async () => {
             try {
@@ -242,11 +246,12 @@ function columnsFor(area: CompanyArea, onOpen: OpenCompanyData) {
             data-company-open
             variant="link"
             className="h-auto max-w-full justify-start whitespace-normal p-0 text-left [overflow-wrap:anywhere]"
-            aria-label={`${row.name} bearbeiten`}
+            aria-label={`${row.name} ${row.archived ? "ansehen" : "bearbeiten"}`}
             onClick={(event) => onOpen(row.id, event.currentTarget)}
           >
             {row.name}
           </Button>
+          {row.archived && <Badge variant="outline">Archiviert</Badge>}
           {row.detail && (
             <span
               className="max-w-full truncate text-xs text-muted-foreground"
@@ -411,8 +416,10 @@ export function CompanyDataTable({
   onRefresh,
   onOpen,
   onCreate,
+  archived = false,
 }: {
   area: CompanyArea;
+  archived?: boolean;
   data: CompanyDataRow[];
   loading: boolean;
   onRefresh: () => void;
@@ -543,35 +550,35 @@ export function CompanyDataTable({
             <EmptyTitle>
               {hasFilters
                 ? `Keine passenden ${nouns[area]}`
-                : area === "own"
+                : archived ? `Keine ${nouns[area]} im Archiv` : area === "own"
                   ? "Dein Unternehmen hinterlegen"
                   : `Noch keine ${nouns[area]}`}
             </EmptyTitle>
             <EmptyDescription>
               {hasFilters
                 ? "Ändere die Suche oder setze die Filter zurück."
-                : area === "products"
+                : archived ? "Entfernte Datensätze erscheinen hier. Die gespeicherten Angaben bleiben erhalten." : area === "products"
                   ? "Hinterlege Produkte und Dienstleistungen mit Einheit, Nettopreis und Umsatzsteuer für deine Rechnungen."
                   : area === "own"
                     ? "Pflege die Firmierung, Rechnungsanschrift und Steuerangaben deines Unternehmens."
                     : "Lege Kunden, Lieferanten und weitere Geschäftspartner an. Ein Kontakt kann mehrere Zuordnungen haben."}
             </EmptyDescription>
           </EmptyHeader>
-          <Button
+          {(!archived || hasFilters) && <Button
             variant={hasFilters ? "outline" : "default"}
             onClick={(event) =>
               hasFilters ? reset() : onCreate(event.currentTarget)
             }
           >
             {hasFilters ? "Filter zurücksetzen" : createLabel}
-          </Button>
+          </Button>}
         </Empty>
       ) : (
         <>
           <div className="min-w-0 overflow-hidden rounded-xl border bg-background">
             <Table
               className="table-fixed"
-              aria-label={`${nouns[area]}liste`}
+              aria-label={`${archived ? "Archivierte " : ""}${nouns[area]}liste`}
               aria-busy={loading}
             >
               <TableHeader>

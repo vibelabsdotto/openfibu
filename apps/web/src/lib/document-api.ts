@@ -25,7 +25,7 @@ class DocumentApiError extends Error {
       : code === "document_in_use" ? "Dieser Beleg wird inzwischen von einer Buchung, Banktransaktion oder Rechnung verwendet und kann nicht gelöscht werden."
       : code === "document_bank_source" ? "Bankimport-Nachweise bleiben als Originalnachweis erhalten und können nicht gelöscht werden."
       : code === "document_protected" ? "Dieser Beleg ist geschützt und kann nicht gelöscht werden."
-      : code === "document_locked" && deletionReason ? documentDeletionReason(deletionReason)
+      : deletionReason ? documentDeletionReason(deletionReason)
       : code === "document_locked" ? "Belegnummer, Belegdatum und Originaldatei bleiben nach dem Speichern unverändert."
       : code === "document_integrity_failed" || code === "document_original_missing" ? "Die Originaldatei fehlt oder stimmt nicht mit dem gespeicherten Beleg überein."
       : status === 409 ? "Der Vorgang wurde nicht übernommen. Bitte den aktuellen Stand prüfen."
@@ -78,18 +78,18 @@ function record(value: unknown, id?: string): DocumentRecord {
   return { ...doc, can_delete: deletionMetadata && doc.can_delete,
     delete_block_reason: deletionMetadata ? doc.delete_block_reason : "delete_permission_unknown" }
 }
-async function ownedDocuments(owner: DocumentOwner, signal: AbortSignal): Promise<DocumentRecord[]> {
+async function ownedDocuments(owner: DocumentOwner, signal: AbortSignal, archived = false): Promise<DocumentRecord[]> {
   await currentDocumentOwner(owner.userId, owner, signal)
-  const value = await request<unknown>("/v1/documents", signal)
+  const value = await request<unknown>(`/v1/documents${archived ? "?archived=true" : ""}`, signal)
   if (!Array.isArray(value)) throw new Error("Die Belegliste konnte nicht bestätigt werden.")
   const docs = value.map((doc) => record(doc))
   if (new Set(docs.map((doc) => doc.id)).size !== docs.length) throw new Error("Die Belegliste enthält doppelte IDs.")
   await currentDocumentOwner(owner.userId, owner, signal)
   return docs
 }
-export async function listDocuments(userId: string, signal: AbortSignal) {
+export async function listDocuments(userId: string, signal: AbortSignal, archived = false) {
   const owner = await currentDocumentOwner(userId, undefined, signal)
-  return { owner, documents: await ownedDocuments(owner, signal) }
+  return { owner, documents: await ownedDocuments(owner, signal, archived) }
 }
 export async function readDocument(id: string, owner: DocumentOwner, signal: AbortSignal): Promise<DocumentRecord> {
   if (!isDocumentId(id)) throw new Error("Die Beleg-ID ist ungültig.")
@@ -98,7 +98,7 @@ export async function readDocument(id: string, owner: DocumentOwner, signal: Abo
   await currentDocumentOwner(owner.userId, owner, signal)
   return doc
 }
-export type DocumentDeletion = { token: string; owner: DocumentOwner; document: DocumentRecord }
+export type DocumentDeletion = { operation?: "delete"; token: string; owner: DocumentOwner; document: DocumentRecord }
 function deleteKey(owner: DocumentOwner) { return `va-document-delete:${owner.tenantId}:${owner.userId}` }
 export function pendingDocumentDelete(owner: DocumentOwner): DocumentDeletion | null {
   const raw = sessionStorage.getItem(deleteKey(owner))
@@ -106,7 +106,7 @@ export function pendingDocumentDelete(owner: DocumentOwner): DocumentDeletion | 
   try {
     const value = JSON.parse(raw) as DocumentDeletion
     if (!value || !isDocumentId(value.token) || value.owner?.userId !== owner.userId || value.owner.tenantId !== owner.tenantId
-      || typeof value.owner.sessionId !== "string" || !value.owner.sessionId || record(value.document).kind !== "document") throw new Error()
+      || typeof value.owner.sessionId !== "string" || !value.owner.sessionId || !record(value.document)) throw new Error()
     return value
   } catch {
     throw new Error("Der offene Löschauftrag ist nicht lesbar. Bitte den Auftrag klären, statt erneut zu löschen.")
@@ -114,17 +114,24 @@ export function pendingDocumentDelete(owner: DocumentOwner): DocumentDeletion | 
 }
 function clearDocumentDelete(attempt: DocumentDeletion) {
   // Never clear a newer command that replaced the one we just checked.
-  if (sessionStorage.getItem(deleteKey(attempt.owner)) === JSON.stringify(attempt))
-    sessionStorage.removeItem(deleteKey(attempt.owner))
+  if (sessionStorage.getItem(deleteKey(attempt.owner)) !== JSON.stringify(attempt))
+    throw new Error("Der gespeicherte Löschauftrag hat sich geändert. Kein anderer Auftrag wurde bestätigt.")
+  sessionStorage.removeItem(deleteKey(attempt.owner))
 }
 export async function confirmDocumentDelete(id: string, owner: DocumentOwner, signal: AbortSignal): Promise<string> {
   if (!isDocumentId(id) || !owner.sessionId) throw new Error("Beleg-ID oder Sitzung konnte nicht bestätigt werden.")
   const attempt = pendingDocumentDelete(owner)
   if (!attempt || attempt.document.id !== id) throw new Error("Für diesen Beleg ist kein offener Löschauftrag vorhanden.")
+  if (attempt.owner.sessionId !== owner.sessionId) throw new Error("Der Auftrag gehört zu einer anderen Sitzung. Es wird kein neuer Löschauftrag gesendet.")
   await currentDocumentOwner(owner.userId, owner, signal)
   try {
     // A missing row in a filtered list, null JSON or an unrelated 404 is not proof.
-    record(await request<unknown>(`/v1/documents/${encodeURIComponent(id)}`, signal), id)
+    const retained = record(await request<unknown>(`/v1/documents/${encodeURIComponent(id)}`, signal), id)
+    if (!attempt.operation && retained.archived === true && typeof retained.archived_at === "string" && Number.isFinite(Date.parse(retained.archived_at)) && retained.can_delete === false) {
+      await currentDocumentOwner(owner.userId, owner, signal)
+      clearDocumentDelete(attempt)
+      return id
+    }
   } catch (error) {
     if (!(error instanceof DocumentApiError) || error.status !== 404 || error.code !== "not_found") throw error
     await currentDocumentOwner(owner.userId, owner, signal)
@@ -148,11 +155,11 @@ export async function deleteDocument(doc: DocumentRecord, owner: DocumentOwner, 
   signal.throwIfAborted()
   if (pendingDocumentWrite(owner) || pendingDocumentDelete(owner))
     throw new Error("Inzwischen wurde ein anderer Belegauftrag begonnen. Es wird kein weiterer Auftrag gesendet.")
-  const attempt: DocumentDeletion = { token: crypto.randomUUID(), owner, document: current }
+  const attempt: DocumentDeletion = { operation: "delete", token: crypto.randomUUID(), owner, document: current }
   // Persist before DELETE; a lost response must never enable a blind replay.
   sessionStorage.setItem(deleteKey(owner), JSON.stringify(attempt))
   try {
-    const result = await request<{ ok?: unknown; id?: unknown; deleted?: unknown } | null>(`/v1/documents/${encodeURIComponent(doc.id)}`, signal, "DELETE")
+    const result = await request<{ ok?: unknown; id?: unknown; deleted?: unknown; archived?: unknown } | null>(`/v1/documents/${encodeURIComponent(doc.id)}`, signal, "DELETE")
     if (!result || result.ok !== true || result.id !== doc.id || result.deleted !== true)
       throw new Error("Die Löschantwort konnte nicht bestätigt werden. Bitte nur den Löschstatus prüfen.")
   } catch (error) {
@@ -287,6 +294,7 @@ export async function createDocument(file: File, date: string, info: string, own
 }
 export async function updateDocument(doc: DocumentRecord, info: string, owner: DocumentOwner, signal: AbortSignal): Promise<DocumentRecord> {
   const current = await readDocument(doc.id, owner, signal)
+  if (current.archived) throw new Error("Archivierte Belege sind schreibgeschützt.")
   if (current.info !== doc.info || current.updated_at !== doc.updated_at) throw new Error("Die Beschreibung wurde zwischenzeitlich geändert. Bitte den Beleg neu öffnen.")
   const attempt = { ...snapshot(current, owner, "update"), info }
   await write(attempt, `/v1/documents/${encodeURIComponent(doc.id)}`, "PUT", { info }, signal)
@@ -326,6 +334,7 @@ export async function listDocumentBookings(owner: DocumentOwner, signal: AbortSi
 export async function linkDocument(doc: DocumentRecord, bookingId: string, owner: DocumentOwner, signal: AbortSignal): Promise<DocumentRecord> {
   if (doc.kind === "bank_source") throw new Error("Bankimport-Nachweise werden ausschließlich über den Bankimport zugeordnet.")
   const current = await readDocument(doc.id, owner, signal)
+  if (current.archived) throw new Error("Archivierte Belege können nicht neu verknüpft werden.")
   if (current.kind === "bank_source") throw new Error("Bankimport-Nachweise werden ausschließlich über den Bankimport zugeordnet.")
   await downloadDocument(doc.id, owner, signal)
   const booking = await readDocumentBooking(bookingId, owner, signal)

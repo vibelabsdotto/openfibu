@@ -11,13 +11,14 @@ import { documentDeleteBlockReason, type DocumentRecord } from "@/lib/documents"
 
 export type DocumentDeleteGuard = { busy: boolean; uncertain: boolean }
 
-export function DocumentDelete({ document: doc, owner, disabled, dirty, onGuard, onDeleted }: {
+export function DocumentDelete({ document: doc, owner, disabled, dirty, onGuard, onDeleted, recoveryOnly = false }: {
   document: DocumentRecord
   owner: DocumentOwner
   disabled: boolean
   dirty: boolean
   onGuard: (guard: DocumentDeleteGuard) => void
   onDeleted: () => void
+  recoveryOnly?: boolean
 }) {
   const [pending, setPending] = useState(() => pendingDocumentDelete(owner))
   const [open, setOpen] = useState(pending?.document.id === doc.id)
@@ -74,15 +75,14 @@ export function DocumentDelete({ document: doc, owner, disabled, dirty, onGuard,
     }
   }
 
-  // Bank originals never render a delete action, even with inconsistent metadata.
-  if (doc.kind === "bank_source") return null
+  if ((recoveryOnly || doc.archived) && !ownPending) return null
   return <section aria-label="Beleg löschen" className="flex flex-col items-start gap-2">
     <Button ref={trigger} type="button" variant="destructive" disabled={busy || (!ownPending && !!reason)} aria-describedby={reasonId} onClick={() => setOpen(true)}>
-      <Trash2Icon data-icon="inline-start" />{ownPending ? "Löschstatus prüfen" : "Beleg löschen"}
+      <Trash2Icon data-icon="inline-start" />{ownPending ? "Löschstatus prüfen" : "Löschen"}
     </Button>
     <p id={reasonId} className="text-xs text-muted-foreground">
       {ownPending ? "Löschung noch nicht bestätigt. Nur den gespeicherten Stand prüfen, nicht erneut löschen."
-        : reason ?? "Nur ungenutzte Belege können gelöscht werden. Der Server prüft die Verwendung erneut."}
+        : reason ?? "Beleg und Originaldatei werden gelöscht. Der Server prüft geschützte Verwendungen erneut."}
     </p>
     <AlertDialog open={open} onOpenChange={(next, details) => { if (busy) details.cancel(); else setOpen(next) }}>
       <AlertDialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto" initialFocus={cancel} finalFocus={() => completed.current ? false : trigger.current}>
@@ -92,7 +92,7 @@ export function DocumentDelete({ document: doc, owner, disabled, dirty, onGuard,
             {ownPending ? "Der Löschauftrag für " : "Möchtest du den Beleg "}
             <strong>{doc.number || doc.id}</strong>{doc.filename ? ` · ${doc.filename}` : ""}
             {ownPending ? " kann bereits ausgeführt worden sein. Die Statusprüfung liest ausschließlich diesen Beleg zurück und sendet keinen neuen Löschauftrag."
-              : " löschen? Der ungenutzte Belegdatensatz wird aus der aktiven Belegverwaltung entfernt. Das lässt sich hier nicht rückgängig machen. Originaldateien und Auditdaten bleiben gespeichert. Es werden keine Buchungen gelöscht und keine Verknüpfungen gelöst. Entferne keine Unterlagen, die du noch aufbewahren musst."}
+              : " samt Originaldatei löschen? Historienzeilen und andere Vorgänge bleiben erhalten. Geschützte Verwendungen sperren die Löschung. Dies lässt sich nicht rückgängig machen."}
           </AlertDialogDescription>
         </AlertDialogHeader>
         {error && <Alert variant="destructive"><AlertTitle>{ownPending ? "Löschstatus ungeklärt" : "Beleg nicht gelöscht"}</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>}
@@ -100,7 +100,7 @@ export function DocumentDelete({ document: doc, owner, disabled, dirty, onGuard,
         <AlertDialogFooter>
           <AlertDialogCancel ref={cancel} disabled={busy}>{ownPending ? "Später prüfen" : "Abbrechen"}</AlertDialogCancel>
           {ownPending ? <Button type="button" variant="outline" className="h-auto min-h-8 whitespace-normal" disabled={busy} onClick={() => void run(true)}>{busy && <Spinner data-icon="inline-start" />}Löschstatus prüfen</Button>
-            : <AlertDialogAction type="button" variant="destructive" className="h-auto min-h-8 whitespace-normal" disabled={busy || !!reason || rejected} onClick={() => void run(false)}>{busy && <Spinner data-icon="inline-start" />}{busy ? "Wird geprüft …" : "Beleg löschen"}</AlertDialogAction>}
+            : <AlertDialogAction type="button" variant="destructive" className="h-auto min-h-8 whitespace-normal" disabled={busy || !!reason || rejected} onClick={() => void run(false)}>{busy && <Spinner data-icon="inline-start" />}{busy ? "Wird geprüft …" : "Wirklich löschen"}</AlertDialogAction>}
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

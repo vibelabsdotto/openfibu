@@ -21,7 +21,7 @@ import { formatDate, formatMoney, minorInput } from "@/lib/invoices"
 import { AssetAcquisitionPicker } from "./asset-acquisition-picker"
 import { AssetSchedule } from "./asset-schedule"
 import { AssetWriteNotice, useAssetWrite } from "./asset-write"
-import { BookkeepingDrawer, BookkeepingSelect } from "./bookkeeping-shared"
+import { BookkeepingDrawer, BookkeepingDrawerActions, BookkeepingSelect } from "./bookkeeping-shared"
 import { SourceLinks } from "./bookkeeping-sources"
 import { useBookkeepingResource } from "./use-bookkeeping-resource"
 
@@ -112,7 +112,7 @@ function AssetCreateContent({ owner, opener, documentId, onClosed, onSaved }: Pr
       <AssetWriteNotice {...write} onVerify={verify} />
       {created ? <>
         <div className="flex flex-col gap-2"><Badge variant="secondary" className="w-fit">Gespeichert und geprüft</Badge><h3 className="text-lg font-medium">{created.name}</h3><p className="text-sm text-muted-foreground">{created.inventory_number} · {formatMoney(created.cost)}</p></div>
-        <p className="text-sm">Die Anschaffung ist verknüpft. Jahres-AfA wird erst durch eine weitere ausdrückliche Bestätigung gebucht und festgeschrieben.</p>
+
         <SourceLinks owner={owner} sources={[{ kind: "asset", id: created.id, label: "Gespeicherte Anlage öffnen" }]} documents={created.documents} onSaved={onSaved} />
         <AssetSchedule owner={owner} schedule={created.schedule} />
       </> : write.pending ? <p className="text-sm text-muted-foreground">Der vorherige Erfassungsauftrag wird anhand der exakten Anschaffungsbuchung und des geprüften Plans geklärt. Die Auswahl einer anderen Anschaffung bleibt bis dahin gesperrt.</p> : <>
@@ -126,7 +126,7 @@ function AssetCreateContent({ owner, opener, documentId, onClosed, onSaved }: Pr
               <div><dt className="text-muted-foreground">AfA-Konto</dt><dd className="break-words">{accountLabel(acquisition.depreciation_account)}</dd></div>
             </dl>
             <SourceLinks owner={owner} sources={[{ kind: "booking", id: acquisition.id, label: "Anschaffungsbuchung öffnen" }]} documents={acquisition.documents} />
-            <Button variant="outline" disabled={locked} className="w-fit" onClick={() => { setAcquisition(null); changed() }}>Andere Anschaffung wählen</Button>
+            <BookkeepingDrawerActions><Button variant="outline" disabled={locked} className="h-auto min-h-8 whitespace-normal" onClick={() => { setAcquisition(null); changed() }}>Andere Anschaffung wählen</Button></BookkeepingDrawerActions>
           </>}
         </section>
         {acquisition && <>
@@ -149,7 +149,7 @@ function AssetCreateContent({ owner, opener, documentId, onClosed, onSaved }: Pr
               {needsLife && <Field data-invalid={!!life && !lifeValid}>
                 <FieldLabel htmlFor={`${fieldId}-life`}>Nutzungsdauer in Jahren</FieldLabel>
                 <Input id={`${fieldId}-life`} inputMode="decimal" value={life} aria-invalid={!!life && !lifeValid} onChange={(event) => { setLife(event.target.value.replace(",", ".")); changed() }} />
-                <FieldDescription>Die API prüft Dauer und zulässige Methode. Ohne gültige Grundlage entsteht kein Plan.</FieldDescription>
+
               </Field>}
               {method === "declining" && <Field data-invalid={!!rate && !rateValid}>
                 <FieldLabel htmlFor={`${fieldId}-rate`}>Degressiver Satz in Prozent</FieldLabel>
@@ -166,7 +166,7 @@ function AssetCreateContent({ owner, opener, documentId, onClosed, onSaved }: Pr
           <Separator />
           <section className="flex min-w-0 flex-col gap-4" aria-label="Abschreibungsvorschau prüfen">
             <h3 className="font-medium">3. Verlauf prüfen</h3>
-            <Button variant="outline" className="w-fit" disabled={!valid || locked} onClick={() => {
+            <BookkeepingDrawerActions><Button variant="outline" className="h-auto min-h-8 whitespace-normal" disabled={!valid || locked} onClick={() => {
               const request = input(); if (!request) return
               setPreview(null); setReviewed(false)
               void write.perform(async (signal) => {
@@ -174,12 +174,12 @@ function AssetCreateContent({ owner, opener, documentId, onClosed, onSaved }: Pr
                 if (!validAssetPreview(data)) throw new AssetUiError("Die Servervorschau konnte nicht bestätigt werden.")
                 signal.throwIfAborted(); setPreview({ data, request })
               })
-            }}>{write.busy && <Spinner data-icon="inline-start" />}Vorschau prüfen</Button>
+            }}>{write.busy && <Spinner data-icon="inline-start" />}Vorschau prüfen</Button></BookkeepingDrawerActions>
             {!valid && <p className="text-sm text-muted-foreground">{needsLife ? "Name, Methode, Nutzungsdauer und fachliche Bestätigungen vervollständigen." : "Name, Methode und fachliche Bestätigungen vervollständigen."}</p>}
             {preview && <>
               <AssetSchedule owner={owner} schedule={preview.data.schedule} preview />
               <Field orientation="horizontal" data-disabled={locked}><Checkbox id={`${fieldId}-reviewed`} checked={reviewed} disabled={locked} onCheckedChange={setReviewed} /><FieldLabel htmlFor={`${fieldId}-reviewed`}>{needsLife ? "Ich habe Kategorie, Nutzungsdauer, Methode und Abschreibungsplan für diese Anschaffung geprüft." : "Ich habe Methode, GWG-Voraussetzungen und Abschreibungsplan für diese Anschaffung geprüft."}</FieldLabel></Field>
-              <p className="text-sm text-muted-foreground">Die Inventarnummer wird erst beim Anlegen vergeben. Der geprüfte Plan wird gespeichert, noch keine Jahres-AfA gebucht.</p>
+
             </>}
           </section>
         </>}

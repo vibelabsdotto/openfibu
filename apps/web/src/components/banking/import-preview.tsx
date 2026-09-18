@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react"
 import { RefreshCwIcon } from "lucide-react"
+import { RemovalAction, RemovalRecovery, useRemovalPending } from "@/components/removal/removal-workflow"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
@@ -25,7 +26,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import {
   BankingApiError, bankingError, bankingRequest, currentBankingOwner,
-  type BankingOwner, type ImportDetail, type ImportItem,
+  type BankingOwner, type ImportDetail, type RetainedImportItem as ImportItem,
 } from "@/lib/banking-api"
 
 export const importStatusLabels: Record<ImportItem["status"], string> = {
@@ -34,6 +35,7 @@ export const importStatusLabels: Record<ImportItem["status"], string> = {
   review: "Prüfen",
   unsupported: "Nicht unterstützt",
   imported: "Erfasst",
+  removed: "Zurückgezogen",
 }
 
 export type ImportFilters = {
@@ -59,6 +61,7 @@ export function formatReviewReason(reason: string) {
     existing_booking_overlap: "Eine vorhandene Bankbewegung hat dasselbe Datum und denselben Betrag. Prüfe den Altbestand und das Konto.",
     not_booked: "Die Bank hat den Umsatz noch nicht gebucht.",
     currency_not_supported: "Die Währung wird nicht unterstützt. Nur EUR ist importierbar.",
+    bank_transaction_removed: "Diese Kontobewegung wurde zurückgezogen. Die ursprüngliche Identität bleibt erhalten; ein erneuter Import erzeugt kein Duplikat.",
   }
   return labels[reason] ?? reason
 }
@@ -76,7 +79,7 @@ export function buildImportCommit(
   selectedIds: readonly string[],
   reviewedIds: readonly string[],
 ): ImportCommit {
-  if (detail.status !== "preview") throw new Error("Dieser Import ist nicht mehr zur Übernahme offen.")
+  if (detail.archived || detail.status !== "preview") throw new Error("Dieser Import ist nicht mehr zur Übernahme offen.")
   if (!Number.isInteger(detail.version) || detail.version < 1) throw new Error("Die Vorschauversion ist ungültig. Bitte neu laden.")
   const selected = new Set(selectedIds)
   const reviewed = new Set(reviewedIds)
@@ -161,7 +164,7 @@ export function filterImportItems(items: ImportItem[], filters: ImportFilters) {
 }
 
 export function ImportPreview({
-  userId, owner, importId, filters, opener, onFiltersChange, onClose, onCommitted,
+  userId, owner, importId, filters, opener, onFiltersChange, onClose, onCommitted, onRestored, onOpenTransaction,
 }: {
   userId: string
   owner: BankingOwner
@@ -171,8 +174,11 @@ export function ImportPreview({
   onFiltersChange: (filters: ImportFilters) => void
   onClose: () => void
   onCommitted: (detail: ImportDetail, count: number) => void
+  onRestored?: () => void
+  onOpenTransaction?: (id: string) => void
 }) {
   const [detail, setDetail] = useState<ImportDetail | null>(null)
+  const restoring = useRemovalPending("banking/bookings", owner)
   const [busy, setBusy] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [selected, setSelected] = useState<string[]>([])
@@ -320,7 +326,7 @@ export function ImportPreview({
   ]
   const selectedReviewCount = detail?.items.filter((row) => row.status === "review" && selected.includes(row.id)).length ?? 0
   const missingReview = selectedReviewCount !== reviewed.length
-  const selectable = detail?.status === "preview" && !busy && !uncertain && !commitRecovery
+  const selectable = !detail?.archived && detail?.status === "preview" && !busy && !uncertain && !commitRecovery && !restoring
   const canCommit = selectable && selected.length > 0 && !missingReview
   const hiddenSelected = selected.filter((id) => !rows.some((row) => row.id === id)).length
 
@@ -328,13 +334,16 @@ export function ImportPreview({
     <Dialog open onOpenChange={(open) => { if (!open) close() }}>
       <DialogContent className="flex max-h-[90dvh] w-[calc(100%-2rem)] flex-col sm:max-w-6xl" showCloseButton={false} finalFocus={() => opener?.isConnected ? opener : true}>
         <DialogHeader>
-          <DialogTitle>Importvorschau{detail ? ` · ${detail.connection_name}` : ""}</DialogTitle>
+          <DialogTitle id="bank-import-detail-title" tabIndex={-1}>{detail?.archived ? "Archivierter Bankimport" : "Importvorschau"}{detail ? ` · ${detail.connection_name}` : ""}</DialogTitle>
           <DialogDescription>
             {detail && `${formatBankDate(detail.from)} bis ${formatBankDate(detail.to)}. `}
             Nur ausdrücklich ausgewählte Bankbewegungen werden erfasst. Der Import ordnet keine Beträge zu, bucht nichts ins Journal und markiert keine Rechnung als bezahlt.
           </DialogDescription>
         </DialogHeader>
         <div className="flex min-h-0 min-w-0 flex-col gap-4 overflow-y-auto" aria-busy={busy}>
+          {detail?.archived && <Alert><AlertTitle>Zurückgezogen · Originalhistorie erhalten</AlertTitle><AlertDescription>Die ursprünglichen Importzeilen bleiben schreibgeschützt gespeichert. Die API kann für einzelne Kontobewegungen eine ausdrückliche Wiederaufnahme derselben Identität anbieten. Gelöste Entwürfe werden dabei nicht erneut zugeordnet.</AlertDescription></Alert>}
+          <RemovalRecovery resource="banking/bookings" owner={owner} onRemoved={() => { reload(); onRestored?.() }} finalFocus={() => document.getElementById("bank-import-detail-title")} />
+          {detail?.items.filter((item) => item.status === "removed" && item.recovery).map((item) => <div key={item.id} className="flex min-w-0 flex-col gap-2 rounded-lg border p-3"><p className="break-words text-sm">{item.counterparty_name} · {formatBankDate(item.booking_date)} · {formatImportAmount(item.amount_eur, item.currency)}</p><RemovalAction resource="banking/bookings" owner={owner} record={{ id: item.recovery!.booking_id, recovery: item.recovery }} label="Zurückgezogene Kontobewegung" description="Die ursprüngliche Banktransaktion wird mit derselben ID wieder in die aktive Liste aufgenommen. Originalnachweis und Importidentität bleiben erhalten. Es wird kein Duplikat angelegt, kein gelöster Entwurf erneut zugeordnet und nichts festgeschrieben. Die API prüft Originalnachweis und Schutzregeln erneut." disabled={busy || !!uncertain || !!selected.length} onRemoved={() => { reload(); onRestored?.() }} finalFocus={() => document.getElementById("bank-import-detail-title")} /></div>)}
           {error && (
             <Alert variant="destructive">
               <AlertTitle>{uncertain ? "Übernahme nicht bestätigt" : "Import konnte nicht verarbeitet werden"}</AlertTitle>
@@ -435,7 +444,7 @@ export function ImportPreview({
                                 <FieldLabel htmlFor={`review-${row.id}`}>Geprüft, trotzdem übernehmen</FieldLabel>
                               </Field>
                             )}
-                            {row.booking_id && <p className="text-xs text-muted-foreground">Bankbewegung-ID: {row.booking_id}</p>}
+                            {row.booking_id && (onOpenTransaction ? <Button variant="link" className="h-auto max-w-full whitespace-normal p-0 text-left" disabled={busy} onClick={() => onOpenTransaction(row.booking_id!)}>Zugehörigen Umsatz ansehen</Button> : <p className="text-xs text-muted-foreground">Bankbewegung-ID: {row.booking_id}</p>)}
                           </div>
                         </TableCell>
                       </TableRow>

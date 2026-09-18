@@ -1,7 +1,7 @@
 import type { TaxFields } from "@/lib/tax-model"
 
 export type InvoiceStatus =
-  "draft" | "final" | "sent" | "paid" | "partial" | "overdue" | "cancelled"
+  "draft" | "final" | "sent" | "paid" | "partial" | "overdue" | "cancelled" | "accepted" | "declined" | "expired"
 export type PaymentTerms =
   | { kind: "relative"; anchor: "issue_date"; days: number; text?: string }
   | { kind: "fixed"; due_date: string; text?: string }
@@ -86,7 +86,13 @@ export type InvoiceAttachmentSnapshot = {
   integrity: "verified" | "missing" | "corrupt"
   download_url: string
 }
-export type Invoice = {
+export type ArchiveMetadata = {
+  archived?: boolean
+  archived_at?: string | null
+  can_delete?: boolean
+  delete_block_reason?: string | null
+}
+export type Invoice = ArchiveMetadata & {
   id: string
   document_type: "invoice" | "quote"
   number: string | null
@@ -119,6 +125,9 @@ export type Invoice = {
   payment_request_remaining?: number
   recognized_receivable_remaining?: number
   pdf_sha256?: string | null
+  xml_sha256?: string | null
+  valid_until?: string | null
+  source_template_id?: string | null
   items: InvoiceItem[]
   required_field_issues?: FieldIssue[]
 }
@@ -150,6 +159,9 @@ export const statusLabels: Record<InvoiceStatus, string> = {
   partial: "Teilbezahlt",
   overdue: "Überfällig",
   cancelled: "Storniert",
+  accepted: "Angenommen",
+  declined: "Abgelehnt",
+  expired: "Abgelaufen",
 }
 export const openStatuses: InvoiceStatus[] = [
   "final",
@@ -163,7 +175,7 @@ export function buyerName(invoice: Invoice) {
     invoice.buyer_name ||
     String(
       invoice.buyer_snapshot?.display_name ||
-        invoice.buyer_snapshot?.legal_name ||
+        invoice.buyer_snapshot?.legal_name || invoice.buyer_snapshot?.name || invoice.buyer_snapshot?.company ||
         "Kunde nicht angegeben",
     )
   )
@@ -175,6 +187,7 @@ export function openAmount(invoice: Invoice) {
 }
 export function isOverdue(invoice: Invoice, today: string) {
   return (
+    invoice.document_type === "invoice" && !invoice.archived &&
     openStatuses.includes(invoice.status) &&
     (openAmount(invoice) ?? 0) > 0 &&
     !!invoice.due_date &&

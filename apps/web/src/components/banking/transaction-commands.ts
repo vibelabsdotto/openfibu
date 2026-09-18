@@ -76,7 +76,7 @@ export function useBankCommand(owner: BookkeepingOwner) {
   return { busy, error, setError, run }
 }
 export function allocationAvailable(bank: BankTransactionDetail) {
-  return Number.isSafeInteger(bank.remainder) && bank.amount !== 0 && bank.remainder !== 0 &&
+  return !bank.archived && Number.isSafeInteger(bank.remainder) && bank.amount !== 0 && bank.remainder !== 0 &&
     Math.sign(bank.remainder) === Math.sign(bank.amount) && bank.allocation_status !== "complete" && bank.allocation_valid !== false && bank.currency === "EUR"
 }
 export function sameBankSource(a: BankTransactionDetail, b: BankTransactionDetail) {

@@ -75,7 +75,7 @@ function InvoiceStatus({
   invoice: Invoice;
   today: string;
 }) {
-  const overdue = isOverdue(invoice, today);
+  const overdue = !invoice.archived && invoice.document_type === "invoice" && isOverdue(invoice, today);
   return (
     <Badge
       variant={
@@ -157,12 +157,12 @@ function InvoiceActions({
               if (trigger.current) onOpen(invoice.id, trigger.current);
             }}
           >
-            {invoice.status === "draft" ? <PencilIcon /> : <FileTextIcon />}
-            {invoice.status === "draft"
+            {!invoice.archived && invoice.document_type === "invoice" && invoice.status === "draft" ? <PencilIcon /> : <FileTextIcon />}
+            {!invoice.archived && invoice.document_type === "invoice" && invoice.status === "draft"
               ? "Entwurf bearbeiten"
-              : "Rechnung ansehen"}
+              : invoice.archived ? "Archiv ansehen" : invoice.document_type === "quote" ? "Angebot ansehen" : "Rechnung ansehen"}
           </DropdownMenuItem>
-          {invoice.status !== "draft" && invoice.pdf_sha256 && (
+          {invoice.pdf_sha256 && (
             <DropdownMenuItem
               render={
                 <a
@@ -181,14 +181,14 @@ function InvoiceActions({
   );
 }
 
-export function invoiceTableColumns(today: string, onOpen: OpenInvoice) {
+export function invoiceTableColumns(today: string, onOpen: OpenInvoice, documentType: Invoice["document_type"] = "invoice") {
   return columnHelper.columns([
     columnHelper.accessor((invoice) => invoice.number ?? "", {
       id: "number",
       header: ({ column, table }) => (
         <SortableHeader
           column={column}
-          title="Rechnung"
+          title={documentType === "quote" ? "Angebot" : "Rechnung"}
           onSort={() => table.setPageIndex(0)}
         />
       ),
@@ -212,7 +212,7 @@ export function invoiceTableColumns(today: string, onOpen: OpenInvoice) {
               data-invoice-open
               variant="link"
               className="h-auto max-w-full justify-start whitespace-normal p-0 text-left"
-              aria-label={`${label}, ${buyerName(invoice)}, ${invoice.status === "draft" ? "bearbeiten" : "ansehen"}`}
+              aria-label={`${label}, ${buyerName(invoice)}, ${!invoice.archived && invoice.document_type === "invoice" && invoice.status === "draft" ? "bearbeiten" : "ansehen"}`}
               onClick={(event) => onOpen(invoice.id, event.currentTarget)}
             >
               {label}
@@ -226,6 +226,8 @@ export function invoiceTableColumns(today: string, onOpen: OpenInvoice) {
             <span className="md:hidden">
               <InvoiceStatus invoice={invoice} today={today} />
             </span>
+            {invoice.archived && <Badge variant="outline">Archiviert</Badge>}
+            {invoice.source_template_id && <span className="text-xs text-muted-foreground">Aus Vorlage</span>}
             {invoice.monthly_service && (
               <span className="text-xs text-muted-foreground">
                 Monatsleistung
@@ -279,12 +281,12 @@ export function invoiceTableColumns(today: string, onOpen: OpenInvoice) {
         !!row.original.issue_date?.startsWith(value),
       cell: ({ row }) => formatDate(row.original.issue_date),
     }),
-    columnHelper.accessor((invoice) => invoice.due_date ?? undefined, {
+    columnHelper.accessor((invoice) => (invoice.document_type === "quote" ? invoice.valid_until : invoice.due_date) ?? undefined, {
       id: "due_date",
       header: ({ column, table }) => (
         <SortableHeader
           column={column}
-          title="Fällig am"
+          title={documentType === "quote" ? "Gültig bis" : "Fällig am"}
           onSort={() => table.setPageIndex(0)}
         />
       ),
@@ -298,7 +300,7 @@ export function invoiceTableColumns(today: string, onOpen: OpenInvoice) {
         <span
           className={cn(isOverdue(row.original, today) && "text-destructive")}
         >
-          {formatDate(row.original.due_date)}
+          {formatDate(documentType === "quote" ? row.original.valid_until : row.original.due_date)}
         </span>
       ),
     }),
@@ -362,7 +364,7 @@ export function invoiceTableColumns(today: string, onOpen: OpenInvoice) {
           a.getValue<number>("remaining") - b.getValue<number>("remaining"),
         sortUndefined: "last",
         cell: ({ row }) =>
-          row.original.status === "draft" || row.original.status === "cancelled"
+          row.original.document_type === "quote" || row.original.status === "draft" || row.original.status === "cancelled"
             ? "—"
             : formatMoney(
                 openAmount(row.original),

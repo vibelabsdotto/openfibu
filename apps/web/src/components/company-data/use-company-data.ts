@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { currentInvoiceOwner, invoiceRequest } from "@/lib/invoice-api";
+import { currentInvoiceOwner, invoiceRequest, type InvoiceOwner } from "@/lib/invoice-api";
 import type { Contact, Product } from "@/lib/company-data";
 import type { CompanyDataRow } from "./company-data-table";
 
@@ -33,6 +33,7 @@ function contactRow(contact: Contact): CompanyDataRow {
     contact.company_details?.tax_id || contact.company_details?.tax_number;
   return {
     id: contact.id,
+    archived: contact.archived, archived_at: contact.archived_at, can_delete: contact.can_delete, delete_block_reason: contact.delete_block_reason,
     name: contact.display_name,
     detail,
     search: [
@@ -80,6 +81,7 @@ function productRow(product: Product): CompanyDataRow {
   const priceLabel = `${value < BigInt(0) ? "−" : ""}${(absolute / BigInt(10000)).toLocaleString("de-DE")},${fraction} €`;
   return {
     id: product.id,
+    archived: product.archived, archived_at: product.archived_at, can_delete: product.can_delete, delete_block_reason: product.delete_block_reason,
     name: product.name,
     detail: product.description ?? "",
     search: [product.name, product.description, product.unit]
@@ -103,10 +105,13 @@ export function useCompanyData(
   kind: "contacts" | "products",
   userId: string,
   revision: number,
+  archived: boolean,
+  expectedOwner: InvoiceOwner,
 ) {
   const [result, setResult] = useState<{
     userId: string;
     kind: string;
+    archived: boolean;
     revision: number;
     rows: CompanyDataRow[];
     error: string | null;
@@ -117,14 +122,15 @@ export function useCompanyData(
     let active = true;
     async function load() {
       try {
-        const owner = await currentInvoiceOwner(userId);
+        const owner = await currentInvoiceOwner(userId, expectedOwner);
+        controller.signal.throwIfAborted();
         let rows: CompanyDataRow[];
         if (kind === "contacts") {
           const all: CompanyDataRow[] = [];
           const ids = new Set<string>();
           for (let page = 1; ; page++) {
             const contacts = await invoiceRequest<Contact[]>(
-              `/v1/contacts?limit=100&page=${page}`,
+              `/v1/contacts?limit=100&page=${page}${archived ? "&archived=true" : ""}`,
               { signal: controller.signal },
             );
             if (!Array.isArray(contacts) || contacts.length > 100)
@@ -144,7 +150,7 @@ export function useCompanyData(
           }
           rows = all;
         } else {
-          const products = await invoiceRequest<Product[]>("/v1/articles", {
+          const products = await invoiceRequest<Product[]>(`/v1/articles${archived ? "?archived=true" : ""}`, {
             signal: controller.signal,
           });
           if (!Array.isArray(products))
@@ -155,13 +161,16 @@ export function useCompanyData(
               "Die Produktliste enthält doppelte Einträge. Bitte aktualisieren.",
             );
         }
+        if (rows.some((row) => (row.archived === true) !== archived)) throw new Error("Die Antwort bestätigt die gewählte aktive Liste oder das Archiv nicht. Bitte aktualisieren.");
         await currentInvoiceOwner(userId, owner);
-        if (active) setResult({ userId, kind, revision, rows, error: null });
+        controller.signal.throwIfAborted();
+        if (active) setResult({ userId, kind, archived, revision, rows, error: null });
       } catch (error) {
         if (active)
           setResult({
             userId,
             kind,
+            archived,
             revision,
             rows: [],
             error:
@@ -179,12 +188,13 @@ export function useCompanyData(
       clearTimeout(timeout);
       controller.abort();
     };
-  }, [kind, userId, revision]);
+  }, [kind, userId, revision, archived, expectedOwner]);
   const current =
-    result?.userId === userId && result.kind === kind ? result : null;
+    result?.userId === userId && result.kind === kind && result.archived === archived ? result : null;
   return {
     rows: current?.rows ?? [],
     error: current?.revision === revision ? current.error : null,
     loading: current?.revision !== revision,
+    removeRow: (id: string) => setResult((value) => value ? { ...value, rows: value.rows.filter((row) => row.id !== id) } : null),
   };
 }

@@ -19,6 +19,7 @@ export type BankAccountRef = {
 
 export type BankDocumentRef = {
   id: string
+  kind?: "document" | "bank_source" | "invoice_attachment"
   number: string
   date: string
   filename: string
@@ -38,6 +39,10 @@ export type BankAccountOption = {
 
 export type BankTransactionRow = {
   id: string
+  archived?: boolean
+  archived_at?: string | null
+  can_delete?: boolean
+  delete_block_reason?: string | null
   booking_date: string
   amount: number
   amount_eur: string
@@ -65,6 +70,7 @@ export type BankAccountDisplay = { id: string; number: string; name: string }
 
 export type BankTransactionEntry = TaxFields & {
   id: string
+  archived?: boolean
   parent_booking_id: string | null
   lifecycle: "draft" | "posted" | "reversed"
   posting_kind: string
@@ -87,6 +93,7 @@ export type BankTransactionEntry = TaxFields & {
 
 export type BankTransactionDetail = BankTransactionRow & {
   entries: BankTransactionEntry[]
+  import_source?: { run_id: string; transaction_id: string; document_id: string } | null
 }
 
 export type BankTransactionList = {
@@ -261,6 +268,7 @@ export function validBankDetail(value: unknown, id: string): value is BankTransa
   return (
     validRow(detail) &&
     detail.id === id &&
+    (detail.import_source == null || (uuid(detail.import_source.run_id) && uuid(detail.import_source.transaction_id) && uuid(detail.import_source.document_id))) &&
     Array.isArray(detail.entries) &&
     detail.entries.every(validEntry) &&
     new Set(detail.entries.map((entry) => entry.id)).size === detail.entries.length &&

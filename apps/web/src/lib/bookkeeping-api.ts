@@ -89,6 +89,7 @@ export async function bookkeepingRequest<T>(owner: BookkeepingOwner, path: strin
 }
 
 export type JournalRow = TaxFields & {
+  archived?: boolean; archived_at?: string | null; can_delete?: boolean; delete_block_reason?: string | null;
   id: string; booking_date: string; tax_date: string | null; document_number: string; notes: string; currency: string;
   amount: number; amount_eur: string; tax_amount: number; tax_amount_eur: string;
   lifecycle: "draft" | "posted" | "reversed"; origin: string;

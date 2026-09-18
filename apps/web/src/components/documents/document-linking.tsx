@@ -21,7 +21,7 @@ export function DocumentLinks({ document }: { document: DocumentRecord }) {
       <div className="flex flex-wrap items-center gap-2"><Badge variant="outline">{link.type === "invoice" ? "Anhang" : link.booking_type === "bank" ? "Banktransaktion" : "Buchung"}</Badge><span className="break-all text-sm">{link.number || "Ohne Nummer"}</span><span className="text-xs text-muted-foreground">{documentDate(link.date)}</span></div>
       <p className="break-words text-sm text-muted-foreground">{link.label}</p>
     </li>)}</ul> : <p className="text-sm text-muted-foreground">Noch nicht mit einem Vorgang verknüpft.</p>}
-    <p className="text-xs text-muted-foreground">{document.kind === "bank_source" ? "Die Banktransaktion stammt aus dem Import. Diese Zuordnung ist keine Finanzbuchung und keine Zahlungsbestätigung." : "Eine Verknüpfung ist keine Festschreibung und keine Zahlungsbestätigung."}</p>
+
   </section>
 }
 export function DocumentLinking({ document, owner, selected, onSelect, disabled }: {
@@ -46,7 +46,7 @@ export function DocumentLinking({ document, owner, selected, onSelect, disabled 
     <FieldGroup>
       <Field data-disabled={disabled}>
         <FieldLabel htmlFor="document-booking">Buchung oder Banktransaktion auswählen</FieldLabel>
-        <FieldDescription>Suche nach Beschreibung, Belegnummer, Datum oder Betrag. Es wird nur der vorhandene Vorgang verknüpft, keine neue Buchung angelegt.</FieldDescription>
+        <FieldDescription>Suche nach Beschreibung, Belegnummer, Datum oder Betrag.</FieldDescription>
         {!resource.rows && !resource.error ? <Skeleton className="h-10 w-full" aria-label="Buchungen werden geladen" /> : resource.error ? <Alert variant="destructive"><AlertTitle>Buchungen nicht geladen</AlertTitle><AlertDescription>{resource.error}<Button type="button" variant="outline" disabled={disabled} onClick={() => { setResource({}); setRevision((value) => value + 1) }}><RefreshCwIcon data-icon="inline-start" />Erneut laden</Button></AlertDescription></Alert>
           : !available.length ? <Empty className="border"><EmptyHeader><EmptyMedia variant="icon"><LinkIcon /></EmptyMedia><EmptyTitle>Keine weiteren Vorgänge verfügbar</EmptyTitle><EmptyDescription>Es gibt noch keine Buchungen oder Kontobewegungen, oder alle vorhandenen Vorgänge sind bereits mit diesem Beleg verknüpft.</EmptyDescription></EmptyHeader></Empty>
             : <Combobox items={available} value={selected} onValueChange={onSelect} disabled={disabled}

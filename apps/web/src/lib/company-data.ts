@@ -1,4 +1,4 @@
-import { isIsoDate, minorInput, parseMinor } from "@/lib/invoices"
+import { isIsoDate, minorInput, parseMinor, type ArchiveMetadata } from "@/lib/invoices"
 
 export type ContactType = "customer" | "supplier" | "own" | "insurance" | "other"
 export type ContactAddress = {
@@ -30,7 +30,7 @@ export type PersonDetails = {
   birth_date?: string | null
   position?: string | null
 }
-export type Contact = {
+export type Contact = ArchiveMetadata & {
   id: string
   entity_type: "company" | "person"
   display_name: string
@@ -47,7 +47,7 @@ export type Contact = {
   types: ContactType[]
   roles: string[]
 }
-export type Product = {
+export type Product = ArchiveMetadata & {
   id: string
   name: string
   description: string
@@ -88,7 +88,7 @@ export type ContactPayload = Omit<ContactForm, "company_details" | "person_detai
   person_details?: { first_name: string; last_name: string; birth_date: string | null; position: string }
 }
 export type ProductForm = { name: string; description: string; unit: string; price: string; tax_rate: string; active: boolean }
-export type ProductPayload = Omit<Product, "id" | "net_price_eur">
+export type ProductPayload = Pick<Product, "name" | "description" | "unit" | "net_price" | "tax_rate" | "active">
 export type EditorIssues = Record<string, string>
 export type CompanyDataKind = "contacts" | "articles"
 export type CompanyDataRecord = Contact | Product
@@ -175,9 +175,8 @@ export function matchesContact(saved: Contact, payload: ContactPayload): boolean
   return sameCompanyData(normalizedContact(contactPayload(contactForm(saved))), normalizedContact(payload))
 }
 export function matchesProduct(saved: Product, payload: ProductPayload): boolean {
-  const { id, net_price_eur, ...actual } = saved
-  void id; void net_price_eur
-  return sameCompanyData(actual, payload)
+  const { name, description, unit, net_price, tax_rate, active } = saved
+  return sameCompanyData({ name, description, unit, net_price, tax_rate, active }, payload)
 }
 /** Ignore DB array ordering, but keep all values and the protected logo reference. */
 export function companyDataSnapshot(record: CompanyDataRecord): unknown {

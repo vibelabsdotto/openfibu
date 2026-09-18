@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { CheckIcon, SaveIcon } from "lucide-react";
+import { useRemovalPending } from "@/components/removal/removal-workflow";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { DrawerFooter } from "@/components/ui/drawer";
@@ -62,6 +63,7 @@ export function InvoiceEditor({
   renderPreview,
   onShowData,
   onViewChange,
+  footerActions,
 }: {
   initial?: Invoice;
   userId: string;
@@ -73,8 +75,10 @@ export function InvoiceEditor({
   onViewChange?: (view: InvoiceEditorView) => void;
   renderPreview?: (form: DraftForm, contacts: InvoiceContact[]) => ReactNode;
   onShowData?: () => void;
+  footerActions?: ReactNode;
 }) {
   const key = intentKey(userId, initial?.id);
+  const removalPending = useRemovalPending("invoices", owner);
   const [recovery] = useState(() => {
     try {
       return { attempt: readAttempt(key), error: null };
@@ -102,7 +106,7 @@ export function InvoiceEditor({
   const feedback = useRef<HTMLDivElement>(null);
   const dirty = JSON.stringify(form) !== JSON.stringify(original);
   const uncertain = !!attempt || !!recovery.error;
-  const disabled = busy || uncertain;
+  const disabled = busy || uncertain || removalPending || !!initial?.archived;
   const settings = form.document_settings ?? {};
   const currency = settings.currency ?? "EUR";
   const totals = previewTotals(form.items, settings);
@@ -182,6 +186,7 @@ export function InvoiceEditor({
   }
   async function save(retry = false, repeatUpdate = false) {
     if (
+      initial?.archived ||
       lock.current ||
       attachmentLock.current ||
       recovery.error ||
@@ -202,7 +207,7 @@ export function InvoiceEditor({
         if (
           initial &&
           (!Number.isSafeInteger(initial.draft_version) ||
-            initial.status !== "draft")
+            initial.archived || initial.status !== "draft")
         )
           throw new Error(
             "Aktuelle Entwurfsversion fehlt. Bitte den Drawer schließen und die Rechnung neu öffnen.",
@@ -237,7 +242,7 @@ export function InvoiceEditor({
         );
         if (
           current.draft_version !== value.body.expected_version ||
-          current.status !== "draft"
+          current.archived || current.status !== "draft"
         ) {
           await confirm(value);
           return;
@@ -519,10 +524,8 @@ export function InvoiceEditor({
       </div>
       <Separator />
       <DrawerFooter className="gap-3 p-4 sm:px-6">
-        <p className="text-xs text-muted-foreground">
-          Nur Entwurf speichern. Keine Rechnungsnummer, Buchung oder E-Mail.
-        </p>
         <div className="flex flex-wrap justify-end gap-2">
+          {footerActions}
           <Button
             type="button"
             variant="outline"

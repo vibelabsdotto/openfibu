@@ -1,4 +1,5 @@
 "use client"
+import { useRemovalPending } from "@/components/removal/removal-workflow"
 
 import { useId, useRef, useState } from "react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -20,9 +21,10 @@ import {
 import { formatDate, formatMoney } from "@/lib/invoices"
 import { AssetSchedule } from "./asset-schedule"
 import { AssetWriteNotice, useAssetWrite } from "./asset-write"
-import { BookkeepingDrawer, ResourceState } from "./bookkeeping-shared"
+import { BookkeepingDrawer, BookkeepingDrawerActions, ResourceState } from "./bookkeeping-shared"
 import { SourceLinks } from "./bookkeeping-sources"
 import { useBookkeepingResource } from "./use-bookkeeping-resource"
+import { RecordRemoval } from "./record-removal"
 
 type Props = { owner: BookkeepingOwner; assetId: string; opener: HTMLElement; onClosed: () => void; onSaved: () => void }
 export function AssetDrawer(props: Props) {
@@ -31,6 +33,7 @@ export function AssetDrawer(props: Props) {
 function AssetDrawerContent({ owner, assetId, opener, onClosed, onSaved }: Props) {
   const [revision, setRevision] = useState(0)
   const [dirty, setDirty] = useState(false)
+  const [removed, setRemoved] = useState(false)
   const resource = useBookkeepingResource<AssetDetail>(owner, `/v1/assets/${encodeURIComponent(assetId)}`, revision)
   const write = useAssetWrite(owner, `asset:${assetId}`)
   function saved(title: string) {
@@ -48,18 +51,18 @@ function AssetDrawerContent({ owner, assetId, opener, onClosed, onSaved }: Props
   }
   const asset = resource.data
   const valid = asset?.id === assetId && Array.isArray(asset.schedule) && Array.isArray(asset.documents) && Array.isArray(asset.children)
-  return <BookkeepingDrawer title={valid ? asset.name : "Anlage"} description={valid ? asset.inventory_number : "Anschaffung, Abschreibungsplan und gebuchte AfA nachvollziehen."} opener={opener} onClosed={onClosed} busy={write.busy} dirty={dirty}>
+  return <BookkeepingDrawer title={valid ? asset.name : "Anlage"} description={valid ? asset.inventory_number : "Anschaffung, Abschreibungsplan und gebuchte AfA nachvollziehen."} opener={opener} onClosed={onClosed} busy={write.busy} dirty={dirty} finalFocus={removed ? () => document.getElementById("bookkeeping-title") : undefined}>
     <div className="flex min-w-0 flex-col gap-5">
       <AssetWriteNotice {...write} onVerify={verify} />
       <ResourceState loading={resource.loading} error={resource.error ?? (!resource.loading && !valid ? "Die Anlage konnte nicht bestätigt werden." : null)} empty={false} onRetry={() => setRevision((value) => value + 1)} emptyTitle="Anlage nicht gefunden" emptyDescription="Die Anlage ist in dieser Sitzung nicht verfügbar.">
-        {valid && <AssetDetailContent key={`${asset.id}:${revision}`} owner={owner} asset={asset} write={write} onDirty={setDirty} onSaved={saved} onSourceSaved={onSaved} onReload={() => setRevision((value) => value + 1)} />}
+        {valid && <AssetDetailContent key={`${asset.id}:${revision}`} owner={owner} asset={{ ...asset, archived: removed || asset.archived }} write={write} onDirty={setDirty} onSaved={saved} onSourceSaved={onSaved} onReload={() => setRevision((value) => value + 1)} onRemoved={() => { setRemoved(true); setDirty(false); onSaved(); setRevision((value) => value + 1) }} />}
       </ResourceState>
     </div>
   </BookkeepingDrawer>
 }
-function AssetDetailContent({ owner, asset, write, onDirty, onSaved, onSourceSaved, onReload }: {
+function AssetDetailContent({ owner, asset, write, onDirty, onSaved, onSourceSaved, onReload, onRemoved }: {
   owner: BookkeepingOwner; asset: AssetDetail; write: ReturnType<typeof useAssetWrite>;
-  onDirty: (dirty: boolean) => void; onSaved: (title: string) => void; onSourceSaved: () => void; onReload: () => void;
+  onDirty: (dirty: boolean) => void; onSaved: (title: string) => void; onSourceSaved: () => void; onReload: () => void; onRemoved: () => void;
 }) {
   const fieldId = useId()
   const category = useBookkeepingResource<AssetCategory>(owner, asset.category_id ? `/v1/asset-categories/${encodeURIComponent(asset.category_id)}` : null)
@@ -67,9 +70,11 @@ function AssetDetailContent({ owner, asset, write, onDirty, onSaved, onSourceSav
   const [notes, setNotes] = useState(asset.notes)
   const [confirm, setConfirm] = useState<{ row: AssetScheduleRow; opener: HTMLElement } | null>(null)
   const confirmOpener = useRef<HTMLElement | null>(null)
-  const locked = write.busy || !!write.pending || !!write.storageError
+  const removalPending = useRemovalPending("assets", owner)
+  const locked = !!asset.archived || removalPending || write.busy || !!write.pending || !!write.storageError
   const dirty = name !== asset.name || notes !== asset.notes
   const disposal = asset.disposal
+  const nextDepreciation = asset.schedule.filter((row) => row.amount > 0 && !row.posted).sort((a, b) => a.year - b.year)[0]
   const sources: BookkeepingSource[] = [
     ...(asset.booking_id ? [{ kind: "booking" as const, id: asset.booking_id, label: "Anschaffungsbuchung öffnen" }] : []),
     ...(asset.parent_id ? [{ kind: "asset" as const, id: asset.parent_id, label: "Übergeordnete Anlage öffnen" }] : []),
@@ -94,7 +99,7 @@ function AssetDetailContent({ owner, asset, write, onDirty, onSaved, onSourceSav
       // Confirm against the current immutable plan before dispatching a write.
       const fresh = await readAsset(owner, asset.id, signal)
       const row = fresh.schedule.find((item) => item.year === intent.row.year)
-      if (!row || row.posted || fresh.disposal || fresh.plan_version !== asset.plan_version ||
+      if (fresh.archived || !row || row.posted || fresh.disposal || fresh.plan_version !== asset.plan_version ||
           fresh.schedule_status !== "frozen" || row.amount !== intent.row.amount ||
           row.book_value_start !== intent.row.book_value_start || row.book_value_end !== intent.row.book_value_end ||
           fresh.fixed_asset_coa_id !== intent.fixedId || fresh.depreciation_coa_id !== intent.expenseId)
@@ -114,10 +119,18 @@ function AssetDetailContent({ owner, asset, write, onDirty, onSaved, onSourceSav
     })
   }
   return <div className="flex min-w-0 flex-col gap-6">
+    <BookkeepingDrawerActions><RecordRemoval resource="assets" owner={owner} record={asset} label="Anlage" disabled={locked || dirty || !!confirm}
+      description="Vor dem Entfernen wird die Verwendung dieser Anlage geprüft. Eine festgeschriebene Anschaffung, gebuchte AfA oder ein dokumentierter Abgang können die Entfernung sperren. Entfernen ersetzt keinen Anlagenabgang; Originale und Historie bleiben erhalten."
+      onRemoved={onRemoved} />
+      <Button variant="outline" disabled={write.busy || dirty} onClick={onReload}>Aktualisieren</Button>
+      {!asset.archived && <Button disabled={locked || !dirty || !name.trim()} className="h-auto min-h-8 whitespace-normal" onClick={edit}>{write.busy && <Spinner data-icon="inline-start" />}Änderungen speichern</Button>}
+      {!asset.archived && !disposal && asset.schedule_status === "frozen" && nextDepreciation && <Button variant="outline" disabled={locked || dirty || !asset.fixed_asset_account || !asset.depreciation_account} onClick={(event) => { confirmOpener.current = event.currentTarget; setConfirm({ row: nextDepreciation, opener: event.currentTarget }) }}>AfA {nextDepreciation.year} buchen</Button>}
+    </BookkeepingDrawerActions>
     <div className="flex flex-wrap gap-2">
+      {asset.archived && <Badge variant="outline">Archiviert</Badge>}
       <Badge variant={asset.schedule_status === "frozen" ? "secondary" : "outline"}>{asset.schedule_status === "frozen" ? "Gesicherter Plan" : "Planbasis prüfen"}</Badge>
       {disposal && <Badge variant="outline">Abgegangen am {formatDate(disposal.disposed_at)}</Badge>}
-      <Button variant="outline" size="sm" disabled={locked || dirty} onClick={onReload}>Anlage aktualisieren</Button>
+
     </div>
     {asset.schedule_status !== "frozen" && <Alert><AlertTitle>Ungeklärte Planbasis</AlertTitle><AlertDescription>Historisch gespeicherte Beträge bleiben sichtbar. Daraus wird kein bestätigter neuer Plan abgeleitet; weitere AfA ist gesperrt.</AlertDescription></Alert>}
     <dl className="grid min-w-0 grid-cols-1 gap-4 text-sm sm:grid-cols-2">
@@ -132,17 +145,16 @@ function AssetDetailContent({ owner, asset, write, onDirty, onSaved, onSourceSav
     </dl>
     <section className="flex min-w-0 flex-col gap-3" aria-label="Anlagenursprung und Originale"><h3 className="font-medium">Ursprung und Originalbelege</h3><SourceLinks owner={owner} sources={sources} documents={asset.documents} onSaved={onSourceSaved} /></section>
     <Separator />
-    <FieldSet disabled={locked}><FieldLegend>Name und Notiz</FieldLegend><FieldGroup>
+    {asset.archived ? <section className="flex flex-col gap-3"><h3 className="font-medium">Name und Notiz</h3><p className="break-words text-sm">{asset.name}</p><p className="whitespace-pre-wrap break-words text-sm">{asset.notes || "Keine Notiz hinterlegt."}</p></section> : <FieldSet disabled={locked}><FieldLegend>Name und Notiz</FieldLegend><FieldGroup>
       <Field data-invalid={!name.trim()}><FieldLabel htmlFor={`${fieldId}-name`}>Name der Anlage</FieldLabel><Input id={`${fieldId}-name`} maxLength={255} value={name} aria-invalid={!name.trim()} onChange={(event) => { setName(event.target.value); onDirty(event.target.value !== asset.name || notes !== asset.notes) }} /></Field>
       <Field><FieldLabel htmlFor={`${fieldId}-notes`}>Notiz</FieldLabel><Textarea id={`${fieldId}-notes`} value={notes} onChange={(event) => { setNotes(event.target.value); onDirty(name !== asset.name || event.target.value !== asset.notes) }} /></Field>
-      <p className="text-sm text-muted-foreground">Finanzielle Daten und Planhistorie bleiben unverändert.</p>
-      <Button disabled={locked || !dirty || !name.trim()} className="h-auto min-h-8 w-fit whitespace-normal" onClick={edit}>{write.busy && <Spinner data-icon="inline-start" />}Name und Notiz speichern</Button>
-    </FieldGroup></FieldSet>
+
+    </FieldGroup></FieldSet>}
     <Separator />
     <section className="flex min-w-0 flex-col gap-3" aria-label="Abschreibungsverlauf"><h3 className="font-medium">Abschreibungsverlauf</h3>
-      {!disposal && <p className="text-sm text-muted-foreground">Jede Jahres-AfA wird ausdrücklich zum 31.12. gebucht und sofort festgeschrieben. Fehlende Vorjahre sind zuerst zu buchen. Vollständige Abschreibung ist kein Abgang.</p>}
+
       {dirty && <p className="text-sm text-muted-foreground">Vor einer AfA-Buchung zuerst Name und Notiz speichern oder die Änderungen zurücknehmen.</p>}
-      <AssetSchedule owner={owner} schedule={asset.schedule} reviewed={asset.schedule_status === "frozen"} disabled={locked || dirty || !asset.fixed_asset_account || !asset.depreciation_account} onPost={disposal ? undefined : (row, button) => { confirmOpener.current = button; setConfirm({ row, opener: button }) }} />
+      <AssetSchedule owner={owner} schedule={asset.schedule} reviewed={asset.schedule_status === "frozen"} />
     </section>
     {disposal && <section className="flex min-w-0 flex-col gap-3" aria-label="Vorhandener Anlagenabgang"><Separator /><h3 className="font-medium">Dokumentierter Abgang</h3>
       <p className="text-sm">{formatDate(disposal.disposed_at)} · {disposal.kind === "invoiced-sale" ? "Belegter Verkauf" : "Aussonderung"}</p>
@@ -155,7 +167,7 @@ function AssetDetailContent({ owner, asset, write, onDirty, onSaved, onSourceSav
         ...(disposal.depreciation_booking_id ? [{ kind: "booking" as const, id: disposal.depreciation_booking_id, label: "AfA zum Abgang öffnen" }] : []),
         ...(disposal.residual_booking_id ? [{ kind: "booking" as const, id: disposal.residual_booking_id, label: "Restbuchwertausbuchung öffnen" }] : []),
       ]} onSaved={onSourceSaved} />
-      <p className="text-sm text-muted-foreground">Abgänge sind hier nur lesbar. Es gibt keinen Statusschalter und keine Löschaktion.</p>
+
     </section>}
     <AlertDialog open={!!confirm} onOpenChange={(open) => { if (!open && !write.busy) setConfirm(null) }}>
       <AlertDialogContent finalFocus={confirmOpener}>

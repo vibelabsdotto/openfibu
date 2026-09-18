@@ -1,3 +1,4 @@
+import { useMemo } from "react"
 import { authClient } from "@/lib/auth-client"
 import {
   documentSettingsForm,
@@ -94,7 +95,20 @@ export async function loadContacts(
     if (rows.length < 100) return [...result.values()]
   }
 }
-export type InvoiceOwner = { userId: string; tenantId: string }
+export type InvoiceOwner = { userId: string; tenantId: string; sessionId?: string }
+
+/** Stable identity for page state and removal commands; same-session refetches keep it mounted. */
+export function useInvoiceOwner(expectedUserId: string) {
+  const session = authClient.useSession()
+  const user = session.data?.user as { id?: string; tenantId?: string; disabled?: boolean } | undefined
+  const userId = user?.id
+  const tenantId = user?.tenantId
+  const sessionId = session.data?.session?.id
+  const allowed = !session.error && !user?.disabled && userId === expectedUserId
+  const owner = useMemo(() => allowed && userId && tenantId && sessionId
+    ? { userId, tenantId, sessionId } : null, [allowed, userId, tenantId, sessionId])
+  return { owner, loading: session.isPending }
+}
 export async function currentInvoiceOwner(
   expectedUserId: string,
   expectedOwner?: InvoiceOwner,
@@ -113,12 +127,13 @@ export async function currentInvoiceOwner(
     user.id !== expectedUserId ||
     (expectedOwner &&
       (user.id !== expectedOwner.userId ||
-        user.tenantId !== expectedOwner.tenantId))
+        user.tenantId !== expectedOwner.tenantId ||
+        (expectedOwner.sessionId !== undefined && data?.session?.id !== expectedOwner.sessionId)))
   )
     throw new Error(
       "Konto oder Mandant gewechselt. Bitte die Seite im ursprünglichen Konto neu öffnen.",
     )
-  return { userId: user.id, tenantId: user.tenantId }
+  return { userId: user.id, tenantId: user.tenantId, ...(data?.session?.id ? { sessionId: data.session.id } : {}) }
 }
 export type DraftAttempt = {
   owner: InvoiceOwner

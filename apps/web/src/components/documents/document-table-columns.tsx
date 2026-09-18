@@ -69,23 +69,24 @@ const germanCollator = new Intl.Collator("de-DE", {
   sensitivity: "base",
 })
 
-function DocumentLinks({ document }: { document: DocumentRecord }) {
-  if (!document.links.length)
+function DocumentLinks({ document, onOpen }: { document: DocumentRecord; onOpen: OpenDocument }) {
+  const link = document.links[0]
+  if (!link)
     return <span className="text-xs text-muted-foreground">Nicht verknüpft</span>
   return (
-    <div className="flex min-w-0 flex-col items-start gap-1.5">
-      {document.links.map((link) => (
-        <Badge
-          key={`${link.type}:${link.id}`}
-          variant="secondary"
-          className="h-auto min-h-5 max-w-full whitespace-normal py-0.5 text-left [overflow-wrap:anywhere]"
-          title={[link.label, documentDate(link.date)].filter(Boolean).join(" · ")}
-        >
-          {link.type === "booking" ? link.booking_type === "bank" ? "Banktransaktion" : "Buchung" : "Rechnung"}{" "}
-          {link.number || link.label || "ohne Nummer"}
-        </Badge>
-      ))}
-    </div>
+    <Button
+      variant="link"
+      className="h-auto max-w-full justify-start gap-1 p-0 text-left text-xs"
+      aria-label={`Verknüpfungen für ${document.number || document.filename || "Beleg"} anzeigen`}
+      title={[link.label, documentDate(link.date)].filter(Boolean).join(" · ")}
+      onClick={(event) => onOpen(document.id, "data", event.currentTarget)}
+    >
+      <span className="truncate">
+        {link.type === "booking" ? link.booking_type === "bank" ? "Banktransaktion" : "Buchung" : "Rechnung"}{" "}
+        {link.number || link.label || "ohne Nummer"}
+      </span>
+      {document.links.length > 1 && <span className="shrink-0" aria-hidden="true">…</span>}
+    </Button>
   )
 }
 
@@ -150,7 +151,7 @@ function DocumentActions({
         <EyeIcon data-icon="inline-start" />
         Vorschau
       </Button>
-      {document.kind !== "bank_source" && <Button
+      {!document.archived && document.kind !== "bank_source" && <Button
         variant="outline"
         size="sm"
         className="h-auto min-h-7 min-w-0 shrink whitespace-normal py-1"
@@ -187,7 +188,7 @@ function DocumentActions({
               }}
             >
               <PencilIcon />
-              Angaben bearbeiten
+              {document.archived ? "Archivierte Angaben ansehen" : "Angaben bearbeiten"}
             </DropdownMenuItem>
             <DropdownMenuItem
               disabled={!hasOriginal || downloadingId !== null}
@@ -240,7 +241,7 @@ export function documentTableColumns(
               data-document-open
               variant="link"
               className="h-auto max-w-full justify-start whitespace-normal p-0 text-left [overflow-wrap:anywhere]"
-              aria-label={`${label}, ${document.filename || "ohne Original"}, Angaben bearbeiten`}
+              aria-label={`${label}, ${document.filename || "ohne Original"}, ${document.archived ? "Archivierte Angaben ansehen" : "Angaben bearbeiten"}`}
               onClick={(event) => onOpen(document.id, "data", event.currentTarget)}
             >
               {label}
@@ -251,6 +252,7 @@ export function documentTableColumns(
             >
               {document.filename || "Kein Original vorhanden"}
             </span>
+            {document.archived && <Badge variant="secondary">Archiviert</Badge>}
             {document.kind === "bank_source" && (
               <Badge variant="outline" className="h-auto max-w-full whitespace-normal">Bankimport-Nachweis</Badge>
             )}
@@ -266,7 +268,7 @@ export function documentTableColumns(
               </span>
             )}
             <div className="max-w-full md:hidden">
-              <DocumentLinks document={document} />
+              <DocumentLinks document={document} onOpen={onOpen} />
             </div>
           </div>
         )
@@ -331,7 +333,7 @@ export function documentTableColumns(
       sortFn: "basic",
       filterFn: (row, _columnId, value: string) =>
         value === "linked" ? row.original.links.length > 0 : row.original.links.length === 0,
-      cell: ({ row }) => <DocumentLinks document={row.original} />,
+      cell: ({ row }) => <DocumentLinks document={row.original} onOpen={onOpen} />,
     }),
     columnHelper.display({
       id: "actions",

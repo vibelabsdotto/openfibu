@@ -52,7 +52,9 @@ import {
 } from "@/components/ui/table"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { toast } from "@/components/ui/toast"
-import { useDashboardResource } from "@/components/dashboard/use-dashboard-resource"
+import { useInvoiceList } from "./use-invoice-list"
+import { useInvoiceOwner, type InvoiceOwner } from "@/lib/invoice-api"
+import { RemovalRecovery } from "@/components/removal/removal-workflow"
 import { InvoiceDrawer } from "./invoice-drawer"
 import {
   invoiceTableColumns,
@@ -73,13 +75,6 @@ const statusOptions = [
   { value: "cancelled", label: "Storniert" },
 ]
 const plannedTabs = [
-  {
-    value: "quotes",
-    label: "Angebote",
-    title: "Angebote erstellen und übernehmen",
-    description:
-      "Hier kannst du künftig Angebote erfassen, ihren Status verfolgen und angenommene Angebote in einen Rechnungsentwurf übernehmen.",
-  },
   {
     value: "templates",
     label: "Vorlagen",
@@ -102,12 +97,25 @@ export function InvoicesPage({
   userId: string
   today: string
 }) {
+  const { owner, loading } = useInvoiceOwner(userId)
+  if (!owner) return <div className="p-4 md:p-8">{loading
+    ? <p role="status">Sitzung wird geprüft …</p>
+    : <Alert variant="destructive"><AlertTitle>Sitzung nicht bestätigt</AlertTitle><AlertDescription>Bitte im gewünschten Konto erneut anmelden oder die Seite neu öffnen.</AlertDescription></Alert>}</div>
+  return <OwnerInvoicesPage key={`${owner.userId}:${owner.tenantId}:${owner.sessionId}`} userId={userId} today={today} owner={owner} />
+}
+function OwnerInvoicesPage({ userId, today, owner }: { userId: string; today: string; owner: InvoiceOwner }) {
   const [revision, setRevision] = useState(0)
-  const resource = useDashboardResource<Invoice[]>(
-    "/v1/invoices?type=invoice",
-    revision,
-  )
   const [tab, setTab] = useState("invoices")
+  const archived = false
+  const documentType = tab === "quotes" ? "quote" : "invoice"
+  const noun = documentType === "quote" ? "Angebote" : "Rechnungen"
+  const listKey = `${documentType}:${archived}`
+  const resource = useInvoiceList(`/v1/invoices?type=${documentType}${archived ? "&archived=true" : ""}`, revision, owner)
+  const statuses = documentType === "quote" ? [
+    { value: "all", label: "Alle Status" }, { value: "draft", label: "Entwürfe" },
+    { value: "sent", label: "Versandt" }, { value: "accepted", label: "Angenommen" },
+    { value: "declined", label: "Abgelehnt" }, { value: "expired", label: "Abgelaufen" },
+  ] : statusOptions
   const [selection, setSelection] = useState<{
     id?: string
     opener: HTMLElement
@@ -116,25 +124,26 @@ export function InvoicesPage({
   // during same-user refreshes so the Drawer's opener survives a save/reorder.
   const [confirmed, setConfirmed] = useState<{
     userId: string
+    listKey: string
     data: Invoice[]
-  }>({ userId, data: [] })
+  }>({ userId, listKey, data: [] })
   const invalidResponse =
     !resource.loading && !resource.error && !Array.isArray(resource.data)
   if (
-    confirmed.userId !== userId ||
+    confirmed.userId !== userId || confirmed.listKey !== listKey ||
     ((resource.error || invalidResponse) && confirmed.data.length > 0)
   ) {
-    setConfirmed({ userId, data: [] })
+    setConfirmed({ userId, listKey, data: [] })
   } else if (Array.isArray(resource.data) && resource.data !== confirmed.data) {
-    setConfirmed({ userId, data: resource.data })
+    setConfirmed({ userId, listKey, data: resource.data })
   }
   const invoices = confirmed.data
   const openInvoice = useCallback((id: string, opener: HTMLElement) => {
     setSelection({ id, opener })
-  }, [])
+  }, [setSelection])
   const columns = useMemo(
-    () => invoiceTableColumns(today, openInvoice),
-    [today, openInvoice],
+    () => invoiceTableColumns(today, openInvoice, documentType),
+    [today, openInvoice, documentType],
   )
   const table = useTable({
     features: invoiceTableFeatures,
@@ -201,26 +210,32 @@ export function InvoicesPage({
     })
     setRevision((value) => value + 1)
   }
+  function removed(id: string) {
+    setRevision((value) => value + 1)
+    setConfirmed((value) => ({ ...value, data: value.data.filter((row) => row.id !== id) }))
+  }
+  function finalFocus() { return document.getElementById("invoice-list-focus") }
   return (
     <div className="mx-auto flex w-full max-w-7xl flex-col gap-6 p-4 md:p-8">
       <header className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div className="flex min-w-0 flex-col gap-2">
-          <h1 className="text-2xl font-semibold tracking-tight">Rechnungen</h1>
+          <h1 id="invoice-list-focus" tabIndex={-1} className="text-2xl font-semibold tracking-tight">Rechnungen</h1>
           <p className="text-sm text-muted-foreground">
             Entwürfe bearbeiten und den Zahlungsstand deiner Rechnungen im Blick
             behalten.
           </p>
         </div>
-        <Button
+        {!archived && tab === "invoices" && <Button
           id="create-invoice"
           className="w-fit shrink-0"
           onClick={(event) => setSelection({ opener: event.currentTarget })}
         >
           <PlusIcon data-icon="inline-start" />
           Rechnung erstellen
-        </Button>
+        </Button>}
       </header>
-      <Tabs value={tab} onValueChange={setTab} className="min-w-0 gap-6">
+      <RemovalRecovery resource="invoices" owner={owner} onRemoved={removed} finalFocus={finalFocus} />
+      <Tabs value={tab} onValueChange={(value) => { setTab(value); setRevision((current) => current + 1); resetFilters() }} className="min-w-0 gap-6">
         <div className="min-w-0 overflow-x-auto border-b pb-1">
           <TabsList
             variant="line"
@@ -228,6 +243,7 @@ export function InvoicesPage({
             aria-label="Rechnungsbereiche"
           >
             <TabsTrigger value="invoices">Rechnungen</TabsTrigger>
+            <TabsTrigger value="quotes">Angebote</TabsTrigger>
             {plannedTabs.map((item) => (
               <TabsTrigger key={item.value} value={item.value}>
                 {item.label}
@@ -235,12 +251,13 @@ export function InvoicesPage({
             ))}
           </TabsList>
         </div>
-        <TabsContent value="invoices" className="flex min-w-0 flex-col gap-4">
+        {(tab === "invoices" || tab === "quotes") && <TabsContent value={tab} className="flex min-w-0 flex-col gap-4">
+          {archived && <Alert><AlertTitle>Archiv</AlertTitle><AlertDescription>Entfernte {noun} bleiben schreibgeschützt zugänglich. Vorhandene Originale und Anhänge bleiben erhalten.</AlertDescription></Alert>}
           <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
             <InputGroup className="min-w-0 sm:max-w-sm sm:flex-1">
               <InputGroupInput
-                aria-label="Rechnungen durchsuchen"
-                placeholder="Rechnungsnummer oder Kunde suchen …"
+                aria-label={`${noun} durchsuchen`}
+                placeholder="Dokumentnummer oder Kunde suchen …"
                 value={query}
                 onChange={(event) => {
                   table.getColumn("number")?.setFilterValue(event.target.value)
@@ -252,17 +269,18 @@ export function InvoicesPage({
               </InputGroupAddon>
             </InputGroup>
             <div className="flex flex-wrap items-center gap-2">
+
               <Select
-                items={statusOptions}
+                items={statuses}
                 value={status}
                 onValueChange={(value) => filter("status", value ?? "all")}
               >
-                <SelectTrigger aria-label="Rechnungsstatus">
+                <SelectTrigger aria-label={documentType === "quote" ? "Angebotsstatus" : "Rechnungsstatus"}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent alignItemWithTrigger={false}>
                   <SelectGroup>
-                    {statusOptions.map((option) => (
+                    {statuses.map((option) => (
                       <SelectItem key={option.value} value={option.value}>
                         {option.label}
                       </SelectItem>
@@ -275,7 +293,7 @@ export function InvoicesPage({
                 value={year}
                 onValueChange={(value) => filter("issue_date", value ?? "all")}
               >
-                <SelectTrigger aria-label="Rechnungsjahr">
+                <SelectTrigger aria-label={documentType === "quote" ? "Angebotsjahr" : "Rechnungsjahr"}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent alignItemWithTrigger={false}>
@@ -301,7 +319,7 @@ export function InvoicesPage({
               <Button
                 variant="outline"
                 size="icon"
-                aria-label="Rechnungen aktualisieren"
+                aria-label={`${noun} aktualisieren`}
                 disabled={resource.loading}
                 onClick={() => setRevision((value) => value + 1)}
               >
@@ -311,10 +329,10 @@ export function InvoicesPage({
           </div>
           {resource.error || invalidResponse ? (
             <Alert variant="destructive">
-              <AlertTitle>Rechnungen nicht geladen</AlertTitle>
+              <AlertTitle>{noun} nicht geladen</AlertTitle>
               <AlertDescription>
                 {resource.error ??
-                  "Die Antwort enthält keine bestätigte Rechnungsliste."}
+                  "Die Antwort enthält keine bestätigte Dokumentliste."}
                 <Button
                   variant="outline"
                   className="w-fit"
@@ -327,7 +345,7 @@ export function InvoicesPage({
           ) : resource.loading && !invoices.length ? (
             <div
               role="status"
-              aria-label="Rechnungen werden geladen"
+              aria-label={`${noun} werden geladen`}
               className="flex flex-col gap-3 rounded-xl border p-4"
             >
               <Skeleton className="h-8 w-full" />
@@ -343,12 +361,14 @@ export function InvoicesPage({
                 </EmptyMedia>
                 <EmptyTitle>
                   {hasFilters
-                    ? "Keine passenden Rechnungen"
-                    : "Noch keine Rechnungen"}
+                    ? `Keine passenden ${noun}`
+                    : archived ? `Keine ${noun} im Archiv` : `Noch keine ${noun}`}
                 </EmptyTitle>
                 <EmptyDescription>
                   {hasFilters
                     ? "Ändere die Suche oder setze die Filter zurück."
+                    : archived ? "Entfernte Datensätze erscheinen hier. Sie bleiben dauerhaft lesbar."
+                    : documentType === "quote" ? "Gespeicherte Angebote werden hier angezeigt. Die Angebotserstellung ist im neuen Frontend noch nicht verfügbar."
                     : "Erstelle deinen ersten Rechnungsentwurf. Eine Nummer wird erst bei der Finalisierung vergeben."}
                 </EmptyDescription>
               </EmptyHeader>
@@ -356,7 +376,7 @@ export function InvoicesPage({
                 <Button variant="outline" onClick={resetFilters}>
                   Filter zurücksetzen
                 </Button>
-              ) : (
+              ) : !archived && documentType === "invoice" ? (
                 <Button
                   onClick={(event) =>
                     setSelection({ opener: event.currentTarget })
@@ -365,13 +385,13 @@ export function InvoicesPage({
                   <PlusIcon data-icon="inline-start" />
                   Rechnung erstellen
                 </Button>
-              )}
+              ) : null}
             </Empty>
           ) : (
             <>
               <div className="min-w-0 overflow-hidden rounded-xl border bg-background">
                 <Table
-                  aria-label="Rechnungsliste"
+                  aria-label={`${archived ? "Archivierte " : ""}${noun}`}
                   aria-busy={resource.loading}
                   className="table-fixed"
                 >
@@ -451,13 +471,13 @@ export function InvoicesPage({
               </div>
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <p role="status" className="text-sm text-muted-foreground">
-                  {resource.loading ? "Rechnungen werden aktualisiert. " : ""}
+                  {resource.loading ? `${noun} werden aktualisiert. ` : ""}
                   {pageIndex * pageSize + 1}–
                   {Math.min(currentPage * pageSize, filteredCount)} von{" "}
-                  {filteredCount} Rechnungen
+                  {filteredCount} {noun}
                 </p>
                 <Pagination
-                  aria-label="Rechnungsseiten"
+                  aria-label={`${noun}: Seiten`}
                   className="mx-0 w-auto justify-start"
                 >
                   <PaginationContent>
@@ -466,7 +486,7 @@ export function InvoicesPage({
                         variant="outline"
                         size="icon"
                         disabled={!table.getCanPreviousPage()}
-                        aria-label="Vorherige Rechnungsseite"
+                        aria-label="Vorherige Seite"
                         onClick={() => table.previousPage()}
                       >
                         <ChevronLeftIcon />
@@ -482,7 +502,7 @@ export function InvoicesPage({
                         variant="outline"
                         size="icon"
                         disabled={!table.getCanNextPage()}
-                        aria-label="Nächste Rechnungsseite"
+                        aria-label="Nächste Seite"
                         onClick={() => table.nextPage()}
                       >
                         <ChevronRightIcon />
@@ -493,7 +513,7 @@ export function InvoicesPage({
               </div>
             </>
           )}
-        </TabsContent>
+        </TabsContent>}
         {plannedTabs.map((item) => (
           <TabsContent key={item.value} value={item.value}>
             <Empty className="min-h-72 rounded-xl border bg-background">
@@ -513,11 +533,14 @@ export function InvoicesPage({
       </Tabs>
       {selection && (
         <InvoiceDrawer
+          key={`${owner.userId}:${owner.tenantId}:${owner.sessionId}:${selection.id ?? "new"}`}
           invoiceId={selection.id}
           userId={userId}
           opener={selection.opener}
           onClosed={() => setSelection(null)}
           onSaved={saved}
+          onRemoved={removed}
+          finalFocus={finalFocus}
         />
       )}
     </div>
