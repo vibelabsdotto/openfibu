@@ -20,5 +20,8 @@ export function integerFlag(value, name) {
 
 export const LIST_FLAGS = ['page', 'limit', 'sort', 'order', 'search', 'filters'];
 export function listQuery(args) {
-  return Object.fromEntries(LIST_FLAGS.filter((key) => args[key] !== undefined).map((key) => [key, args[key]]));
+  return {
+    ...Object.fromEntries(LIST_FLAGS.filter((key) => args[key] !== undefined).map((key) => [key, args[key]])),
+    ...(args.archived === undefined ? {} : { archived: booleanFlag(args.archived === true ? "true" : args.archived, "archived") }),
+  };
 }

@@ -1,13 +1,15 @@
 import { ApiError, connect, request, UsageError } from './client.mjs';
-import { integerFlag, jsonFlag } from './fields.mjs';
+import { booleanFlag, integerFlag, jsonFlag } from './fields.mjs';
 import { dateFlag } from './financial-commands.mjs';
 import { isDeepStrictEqual } from 'node:util';
 import { paymentTerms } from './invoice-inputs.mjs';
 import { BOOKING_TAX_READ_FIELDS } from './booking-tax.mjs';
+import { removeWorkflowRecord, WORKFLOW_REMOVAL_HELP } from './workflow-removal.mjs';
 
 export const INVOICE_TEMPLATE_HELP = `Rechnungsvorlagen ohne automatische Serie:
-  invoice-templates | invoice-template list [--search <text> --contact-id <uuid> --page 1 --limit 25]
+  invoice-templates | invoice-template list [--search <text> --contact-id <uuid> --page 1 --limit 25 --archived true]
   invoice-template show|get <uuid>
+  invoice-template rm <uuid>
   invoice-template add --name <name> --idempotency-key <uuid> --contact-id <uuid>
       --payment-terms '<JSON-Objekt>' --items '<JSON-Array>' [--notes <text>]
   invoice-template add --name <name> --idempotency-key <uuid>
@@ -53,16 +55,18 @@ export const INVOICE_TEMPLATE_HELP = `Rechnungsvorlagen ohne automatische Serie:
   lesen, Schlüssel und Payload unverändert aufbewahren, nicht blind erneut schreiben.
   Identischer Key und Payload liefern das ursprüngliche Objekt, abweichende Payload 409.
   update nutzt Versionsvergleich; vor neuen Änderungen show lesen. Keine automatische
-  Wiederholung, Finalisierung, Nummernvergabe, Buchung oder Mail. Entwurf separat prüfen.`;
+  Wiederholung, Finalisierung, Nummernvergabe, Buchung oder Mail. Entwurf separat prüfen.
+${WORKFLOW_REMOVAL_HELP}`;
 
 const fields = ['name', 'contact-id', 'buyer-snapshot', 'notes', 'items', 'payment-terms'];
 export const INVOICE_TEMPLATE_ROUTES = {
-  'invoice-templates': { path: '/v1/invoice-templates', query: ['page', 'limit', 'search', 'contact-id'] },
+  'invoice-templates': { path: '/v1/invoice-templates', query: ['page', 'limit', 'search', 'contact-id', 'archived'] },
   'invoice-template show': { path: '/v1/invoice-templates/:id' },
+  'invoice-template rm': { method: 'DELETE', path: '/v1/invoice-templates/:id' },
   'invoice-template add': { method: 'POST', path: '/v1/invoice-templates', fields: [...fields, 'idempotency-key', 'from-invoice-json', 'template-periods'], required: ['name', 'idempotency-key'] },
   'invoice-template update': { method: 'PUT', path: '/v1/invoice-templates/:id', fields: [...fields, 'expected-version'], required: ['expected-version'], integers: ['expected-version'] },
   'invoice-template create-draft': { method: 'POST', path: '/v1/invoice-templates/:id/drafts', fields: ['idempotency-key', 'expected-version', 'month', 'seller-contact-id', 'issue-date', 'delivery-date', 'due-date', 'service-periods', 'payment-terms'], required: ['idempotency-key', 'expected-version', 'month', 'seller-contact-id', 'issue-date'], integers: ['expected-version'] },
-  'invoice-template drafts': { path: '/v1/invoice-templates/:id/drafts', query: ['page', 'limit'] },
+  'invoice-template drafts': { path: '/v1/invoice-templates/:id/drafts', query: ['page', 'limit', 'archived'] },
 };
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 function uuid(value, name) {
@@ -191,6 +195,12 @@ export async function runInvoiceTemplate(command, args) {
   const spec = INVOICE_TEMPLATE_ROUTES[command];
   const id = spec.path.includes(':id') ? uuid(args.id, 'id') : undefined;
   const target = spec.path.replace(':id', id);
+  if (spec.method === 'DELETE') {
+    const { url, key } = connect(args.instance);
+    const removed = await removeWorkflowRecord(url, { path: target, id, token: key });
+    process.stdout.write(`${JSON.stringify(removed, null, 2)}\n`);
+    return;
+  }
   const body = spec.method ? payload(command, args, spec) : undefined;
   const query = {};
   for (const field of spec.query ?? []) if (args[field] !== undefined) {
@@ -200,6 +210,7 @@ export async function runInvoiceTemplate(command, args) {
       if (value < 1 || (field === 'limit' && value > 100)) throw new UsageError(`--${field} außerhalb des gültigen Bereichs`);
     }
     if (field === 'contact-id') value = uuid(value, field);
+    if (field === 'archived') value = booleanFlag(value === true ? 'true' : value, field);
     query[field.replaceAll('-', '_')] = value;
   }
   const { url, key } = connect(args.instance);

@@ -7,6 +7,7 @@ import { BOOKING_CONTROLS_HELP, CAPTURE_POLICY_HELP, INVOICE_PDF_HELP, TAX_SUPPL
 import { INVOICE_TEMPLATE_HELP } from './invoice-template-commands.mjs';
 import { INVOICE_REQUIRED_FIELDS_HELP } from './invoice-inputs.mjs';
 import { MONTHLY_SERVICE_HELP, MONTHLY_PAYMENT_FLAGS } from './invoice-monthly-commands.mjs';
+import { WORKFLOW_REMOVAL_HELP } from './workflow-removal.mjs';
 
 export const VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 export const GLOBAL_FLAGS = ['instance', 'context', 'json', 'help', 'h', 'debug', 'timeout-ms', 'version'];
@@ -159,10 +160,13 @@ const NOTES = {
   'context use': 'Aktiviert Kontext nur im gewählten Scope und entfernt dort die bisherige instance-Auswahl.',
   'context remove': 'Entfernt nur Kontext und dessen aktive Auswahl im gewählten Scope, niemals Token.',
 };
+for (const command of [...Object.keys(COMMAND_FLAGS), ...Object.keys(EXTRA_ROUTES)]) {
+  if (command.endsWith(' rm')) NOTES[command] = WORKFLOW_REMOVAL_HELP;
+}
 const INTEGERS = new Set(['page', 'limit', 'timeout-ms', 'year', 'current', 'level', 'expires-in-days', 'due-within-days', 'break-minutes', 'odometer-start', 'odometer-end', 'general-capture-days', 'draft-post-days', 'expected-version']);
 const DECIMALS = new Set(['amount', 'cost', 'net-price', 'tax-rate', 'tax-amount', 'min', 'max', 'useful-life', 'declining-rate', 'input-tax-deduction-percent']);
 const JSON_FLAGS = new Set(['items', 'addresses', 'types', 'roles', 'filters', 'seller-snapshot', 'buyer-snapshot', 'decisions', 'cash-coa-ids', 'from-invoice-json', 'payment-terms', 'template-periods', 'service-periods', 'monthly-services', 'command', 'evidence', 'allocations', 'tax-context']);
-const BOOLEAN_VALUES = new Set(['recipient-consent', 'number-assignment-confirmed', 'active', 'is-default', 'show-in-menu', 'movable-asset', 'independently-usable', 'disabled', 'no-input-vat', 'include-counter', 'overdue']);
+const BOOLEAN_VALUES = new Set(['recipient-consent', 'number-assignment-confirmed', 'active', 'archived', 'is-default', 'show-in-menu', 'movable-asset', 'independently-usable', 'disabled', 'no-input-vat', 'include-counter', 'overdue']);
 function option(name, command, spec, required) {
   const group = command.split(' ')[0];
   const noun = Object.entries(LIST_ALIASES).find(([, plural]) => plural === group)?.[0] ?? group;

@@ -32,6 +32,13 @@ vibe-accounting docs llms --full
 
 Ein Bankkopf ist die importierte Bankquelle, keine Journalbuchung. allocation_status beschreibt die Zuordnung: unassigned|partial|complete. journal_status beschreibt die Festschreibung der verknüpften Entries: unposted|partial|posted. Diese Felder gelten nur für Bankköpfe; Entries liefern null und behalten ihren eigenen lifecycle draft|posted|reversed.
 status open|linked|ok und lifecycle bleiben getrennt erhalten. linked bedeutet keine Festschreibung. Fehlende oder unbekannte Statusfelder älterer Server bleiben unbekannt; keine Ableitung aus linked, Konten oder Bankkopf-lifecycle. --json erhält alle API-Felder unverändert.
+Löschen:
+  rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
+  can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
+  Festgeschriebene Buchungen, ausgestellte Originale und geschützte Verwendungen
+  bleiben gesperrt. Historische Auditzeilen und verbrauchte Nummern bleiben erhalten.
+  Genau ein DELETE, anschließend GET auf dieselbe ID. Erst 404 bestätigt die Löschung.
+  Bei Antwortverlust nur den angegebenen GET prüfen, nicht blind erneut löschen.
 
 ## Optionale historische Erfassungskontrollen
 
@@ -103,8 +110,9 @@ Vollständige Rechnungsentwürfe und Vorlagen:
 ## Rechnungsvorlagen
 
 Rechnungsvorlagen ohne automatische Serie:
-  invoice-templates | invoice-template list [--search <text> --contact-id <uuid> --page 1 --limit 25]
+  invoice-templates | invoice-template list [--search <text> --contact-id <uuid> --page 1 --limit 25 --archived true]
   invoice-template show|get <uuid>
+  invoice-template rm <uuid>
   invoice-template add --name <name> --idempotency-key <uuid> --contact-id <uuid>
       --payment-terms '<JSON-Objekt>' --items '<JSON-Array>' [--notes <text>]
   invoice-template add --name <name> --idempotency-key <uuid>
@@ -151,6 +159,13 @@ Rechnungsvorlagen ohne automatische Serie:
   Identischer Key und Payload liefern das ursprüngliche Objekt, abweichende Payload 409.
   update nutzt Versionsvergleich; vor neuen Änderungen show lesen. Keine automatische
   Wiederholung, Finalisierung, Nummernvergabe, Buchung oder Mail. Entwurf separat prüfen.
+Löschen:
+  rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
+  can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
+  Festgeschriebene Buchungen, ausgestellte Originale und geschützte Verwendungen
+  bleiben gesperrt. Historische Auditzeilen und verbrauchte Nummern bleiben erhalten.
+  Genau ein DELETE, anschließend GET auf dieselbe ID. Erst 404 bestätigt die Löschung.
+  Bei Antwortverlust nur den angegebenen GET prüfen, nicht blind erneut löschen.
 
 ## Monatsleistungen und belegte Ereignisse
 

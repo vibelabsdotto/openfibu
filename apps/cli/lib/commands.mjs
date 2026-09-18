@@ -10,6 +10,7 @@ import { dateFlag, invoiceFinalizeBody, invoiceSendBody, invoiceTracking, invoic
 import { BOOKING_TAX_HELP, BOOKING_TAX_FLAGS, bookingLifecycleLabel, bookingTaxFields, bookingTaxLines, copyBookingTax, sameBookingId, validateBookingFilters, writeBooking } from "./booking-tax.mjs";
 import { draftDetails, draftFields, draftItemInput, INVOICE_REQUIRED_FIELDS_HELP } from "./invoice-inputs.mjs";
 import { monthlyFinalizeBody, monthlyPaymentBody, MONTHLY_PAYMENT_FLAGS, MONTHLY_SERVICE_HELP } from "./invoice-monthly-commands.mjs";
+import { removeWorkflowRecord, WORKFLOW_REMOVAL_HELP } from "./workflow-removal.mjs";
 
 /** Parsed flag bag — `instance` and `json` are reserved, everything else is a command flag. */
 export function flag(args, ...names) {
@@ -52,7 +53,7 @@ export function emit(ctx, text, data) {
   if (ctx.json) {
     process.stdout.write(JSON.stringify(data, null, 2) + "\n");
   } else {
-    process.stdout.write(text + "\n");
+    process.stdout.write(text + (data?.archived === true ? `\nArchiviert seit ${data.archived_at}. Original und Historie bleiben lesbar.` : "") + "\n");
   }
 }
 
@@ -225,6 +226,7 @@ COMMAND_FLAGS.bookings.push("include-counter");
 COMMAND_FLAGS["booking add"].push("document-id");
 for (const key of ["asset add", "asset update"]) COMMAND_FLAGS[key].push("parent-id", "booking-id");
 COMMAND_FLAGS.assets.push("parent-id");
+for (const key of ["bookings", "documents", "accounts", "skr", "contacts", "articles", "invoices", "quotes", "assets", "worktime", "trips", "categories", "category list", "reminders", "number-ranges", "number-ranges list"]) COMMAND_FLAGS[key].push("archived");
 COMMAND_FLAGS.setup.push("invoice-prefix", "invoice-letter", "quote-prefix", "quote-letter", "skr-account");
 COMMAND_FLAGS["asset add"].push("movable-asset", "independently-usable", "fixed-asset-coa-id", "depreciation-coa-id", "declining-rate");
 COMMAND_FLAGS["asset update"].push("declining-rate");
@@ -249,7 +251,8 @@ export function checkUnknownFlags(key, flags) {
 // ------------------------------------------------------------------- bookings
 
 export const BOOKING_STATUS_HELP = `Ein Bankkopf ist die importierte Bankquelle, keine Journalbuchung. allocation_status beschreibt die Zuordnung: unassigned|partial|complete. journal_status beschreibt die Festschreibung der verknüpften Entries: unposted|partial|posted. Diese Felder gelten nur für Bankköpfe; Entries liefern null und behalten ihren eigenen lifecycle draft|posted|reversed.
-status open|linked|ok und lifecycle bleiben getrennt erhalten. linked bedeutet keine Festschreibung. Fehlende oder unbekannte Statusfelder älterer Server bleiben unbekannt; keine Ableitung aus linked, Konten oder Bankkopf-lifecycle. --json erhält alle API-Felder unverändert.`;
+status open|linked|ok und lifecycle bleiben getrennt erhalten. linked bedeutet keine Festschreibung. Fehlende oder unbekannte Statusfelder älterer Server bleiben unbekannt; keine Ableitung aus linked, Konten oder Bankkopf-lifecycle. --json erhält alle API-Felder unverändert.
+${WORKFLOW_REMOVAL_HELP}`;
 
 function bookingStatusFields(booking) {
   const fields = { lifecycle: bookingLifecycleLabel(booking?.lifecycle) };
@@ -409,7 +412,8 @@ export async function cmdBookingUpdate(args, ctx) {
 export async function cmdBookingRm(args, ctx) {
   const { url, key } = connect(args.instance);
   const id = need(args, "id", "vibe-accounting booking rm needs --id <id>");
-  const data = await request(url, { method: "DELETE", path: `/v1/bookings/${encodeURIComponent(id)}`, token: key });
+
+  const data = await removeWorkflowRecord(url, { path: `/v1/bookings/${encodeURIComponent(id)}`, id, token: key });
   emit(ctx, `✓ Buchung gelöscht ${id}`, data);
 }
 
@@ -512,7 +516,8 @@ Usage:
   vibe-accounting document update --id <id> [--date <iso>] [--info <text>] [--number <v>]
   vibe-accounting document rm --id <id>
 
-Ohne --date nutzt die CLI das heutige Datum als Belegdatum (Pflichtfeld der API).`;
+Ohne --date nutzt die CLI das heutige Datum als Belegdatum (Pflichtfeld der API).
+${WORKFLOW_REMOVAL_HELP}`;
 
 export async function cmdDocumentShow(args, ctx) {
   const { url, key } = connect(args.instance);
@@ -571,7 +576,8 @@ export async function cmdDocumentUpdate(args, ctx) {
 export async function cmdDocumentRm(args, ctx) {
   const { url, key } = connect(args.instance);
   const id = need(args, "id", "vibe-accounting document rm needs --id <id>");
-  const data = await request(url, { method: "DELETE", path: `/v1/documents/${encodeURIComponent(id)}`, token: key });
+
+  const data = await removeWorkflowRecord(url, { path: `/v1/documents/${encodeURIComponent(id)}`, id, token: key });
   emit(ctx, `✓ Beleg gelöscht ${id}`, data);
 }
 
@@ -643,7 +649,7 @@ export async function cmdAccountUpdate(args, ctx) {
 export async function cmdAccountRm(args, ctx) {
   const { url, key } = connect(args.instance);
   const id = need(args, "id", "vibe-accounting account rm needs --id <id>");
-  const data = await request(url, { method: "DELETE", path: `/v1/bank-accounts/${encodeURIComponent(id)}`, token: key });
+  const data = await removeWorkflowRecord(url, { path: `/v1/bank-accounts/${encodeURIComponent(id)}`, id, token: key });
   emit(ctx, `✓ Konto gelöscht ${id}`, data);
 }
 
@@ -708,7 +714,7 @@ export async function cmdSkrUpdate(args, ctx) {
 export async function cmdSkrRm(args, ctx) {
   const { url, key } = connect(args.instance);
   const id = need(args, "id", "vibe-accounting skr rm needs --id <id>");
-  const data = await request(url, { method: "DELETE", path: `/v1/skr/${encodeURIComponent(id)}`, token: key });
+  const data = await removeWorkflowRecord(url, { path: `/v1/skr/${encodeURIComponent(id)}`, id, token: key });
   emit(ctx, `✓ SKR-Konto gelöscht ${id}`, data);
 }
 
@@ -875,7 +881,7 @@ export async function cmdContactUpdate(args, ctx) {
 export async function cmdContactRm(args, ctx) {
   const { url, key } = connect(args.instance);
   const id = need(args, "id", "vibe-accounting contact rm needs --id <id>");
-  const data = await request(url, { method: "DELETE", path: `/v1/contacts/${encodeURIComponent(id)}`, token: key });
+  const data = await removeWorkflowRecord(url, { path: `/v1/contacts/${encodeURIComponent(id)}`, id, token: key });
   emit(ctx, `✓ Kontakt gelöscht ${id}`, data);
 }
 
@@ -925,7 +931,7 @@ export async function cmdCategoryRm(args, ctx) {
   checkUnknownFlags("category rm", args);
   const { url, key } = connect(args.instance);
   const id = need(args, "id", "vibe-accounting category rm needs --id <id>");
-  const data = await request(url, { method: "DELETE", path: `/v1/categories/${encodeURIComponent(id)}`, token: key });
+  const data = await removeWorkflowRecord(url, { path: `/v1/categories/${encodeURIComponent(id)}`, id, token: key });
   emit(ctx, `✓ Kategorie gelöscht ${id}`, data);
 }
 
@@ -1002,7 +1008,7 @@ export async function cmdArticleUpdate(args, ctx) {
 export async function cmdArticleRm(args, ctx) {
   const { url, key } = connect(args.instance);
   const id = need(args, "id", "vibe-accounting article rm needs --id <id>");
-  const data = await request(url, { method: "DELETE", path: `/v1/articles/${encodeURIComponent(id)}`, token: key });
+  const data = await removeWorkflowRecord(url, { path: `/v1/articles/${encodeURIComponent(id)}`, id, token: key });
   emit(ctx, `✓ Artikel gelöscht ${id}`, data);
 }
 
@@ -1067,6 +1073,8 @@ Usage:
   Keine freie Steuerperiode, Teilgutschrift, Aufrechnung oder erfundene Annahme.
   vibe-accounting invoice pdf <id> --out <file>
   vibe-accounting invoice xml <id> --out <file>   (XRechnung EN 16931)
+
+${WORKFLOW_REMOVAL_HELP}
 
 ${INVOICE_REQUIRED_FIELDS_HELP}
 
@@ -1204,8 +1212,10 @@ export async function cmdInvoiceFinalize(args, ctx) {
 export async function cmdInvoiceRm(args, ctx, docType = "invoice") {
   const { url, key } = connect(args.instance);
   const id = need(args, "id", `vibe-accounting ${docType === "quote" ? "quote" : "invoice"} rm needs --id <id>`);
-  const data = await request(url, { method: "DELETE", path: `/v1/${docType === "quote" ? "quotes" : "invoices"}/${encodeURIComponent(id)}`, token: key });
-  emit(ctx, `✓ ${docType === "quote" ? "Angebot" : "Rechnung"} gelöscht ${id}`, data);
+  const noun = docType === "quote" ? "Angebot" : "Rechnung";
+
+  const data = await removeWorkflowRecord(url, { path: `/v1/${docType === "quote" ? "quotes" : "invoices"}/${encodeURIComponent(id)}`, id, token: key });
+  emit(ctx, `✓ ${noun} gelöscht ${id}`, data);
 }
 
 export async function cmdInvoiceSend(args, ctx) {
@@ -1412,7 +1422,7 @@ export async function cmdAssetUpdate(args, ctx) {
 export async function cmdAssetRm(args, ctx) {
   const { url, key } = connect(args.instance);
   const id = need(args, "id", "vibe-accounting asset rm needs --id <id>");
-  const data = await request(url, { method: "DELETE", path: `/v1/assets/${encodeURIComponent(id)}`, token: key });
+  const data = await removeWorkflowRecord(url, { path: `/v1/assets/${encodeURIComponent(id)}`, id, token: key });
   emit(ctx, `✓ Anlage gelöscht ${id}`, data);
 }
 
@@ -1509,7 +1519,7 @@ export async function cmdWorktimeAdd(args, ctx) {
 export async function cmdWorktimeRm(args, ctx) {
   const { url, key } = connect(args.instance);
   const id = need(args, "id", "vibe-accounting worktime rm needs --id <id>");
-  const data = await request(url, { method: "DELETE", path: `/v1/worktime/${encodeURIComponent(id)}`, token: key });
+  const data = await removeWorkflowRecord(url, { path: `/v1/worktime/${encodeURIComponent(id)}`, id, token: key });
   emit(ctx, `✓ Arbeitszeit gelöscht ${id}`, data);
 }
 
@@ -1602,7 +1612,7 @@ export async function cmdTripAdd(args, ctx) {
 export async function cmdTripRm(args, ctx) {
   const { url, key } = connect(args.instance);
   const id = need(args, "id", "vibe-accounting trip rm needs --id <id>");
-  const data = await request(url, { method: "DELETE", path: `/v1/trips/${encodeURIComponent(id)}`, token: key });
+  const data = await removeWorkflowRecord(url, { path: `/v1/trips/${encodeURIComponent(id)}`, id, token: key });
   emit(ctx, `✓ Fahrt gelöscht ${id}`, data);
 }
 
@@ -1847,7 +1857,7 @@ ensure legt den Nummernkreis an, falls er fehlt; existiert er schon, wird er nur
 
 export async function cmdNumberRanges(args, ctx, sub) {
   const { url, key } = connect(args.instance);
-  const data = await request(url, { path: "/v1/number-ranges", token: key });
+  const data = await request(url, { path: "/v1/number-ranges", query: listQuery(args), token: key });
   const { rows } = asList(data, "number_ranges", "ranges");
   if (!sub || sub === "list") {
     emit(ctx, rows.length ? table(rows, ["id", "kind", "prefix", "letter", "year", "current", "next_preview"]) : "Keine Nummernkreise angelegt.", data);

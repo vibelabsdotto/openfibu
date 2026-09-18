@@ -2,8 +2,9 @@ import { connect, request, UsageError } from './client.mjs';
 import { booleanFlag, integerFlag, jsonFlag } from './fields.mjs';
 
 export const CLOSING_HELP = `vibe-accounting closing: Vorbereitung, kein fertiger HGB-Abschluss
-  closings | closing list [--year YYYY --page 1 --limit 25]
+  closings | closing list [--year YYYY --page 1 --limit 25 --archived true]
   closing show|get <id>
+  closing rm <id>   Vorbereitung aus aktiver Liste entfernen, Akte bleibt im Archiv
   closing add|package --year YYYY --reason <grund> [--replaces-id <uuid>]
       [--decisions '[{"kind":"opening","document_id":"<uuid>","note":"Prüfung","amount":10000}]']
   Entscheidungen: fiscal_basis, opening, carryforward, result, reserve, notes,
@@ -240,7 +241,7 @@ export const TAX_SUPPLEMENT_HELP = `Separate Steuernummer-Ergänzung:
 // Frozen producers: closings/contract.md, invoices/refund-contract.md,
 // assets/disposal-contract.md. No client accounting or authority inference.
 const createClosing = { method: 'POST', path: '/v1/closings', fields: ['year', 'reason', 'replaces-id', 'decisions'], required: ['year', 'reason'], integers: ['year'], contract: 'closing-create' };
-const listClosings = { path: '/v1/closings', query: ['page', 'limit', 'year'], contract: 'closing-list' };
+const listClosings = { path: '/v1/closings', query: ['page', 'limit', 'year', 'archived'], contract: 'closing-list' };
 const getClosing = { path: '/v1/closings/:id', contract: 'closing-read' };
 const calculateClosing = { path: '', query: ['year'], required: ['year'], contract: 'closing-calculate' };
 export const FINANCIAL_ROUTES = {
@@ -258,6 +259,7 @@ export const FINANCIAL_ROUTES = {
   'closing list': listClosings,
   'closing show': getClosing,
   'closing get': getClosing,
+  'closing rm': { method: 'DELETE', path: '/v1/closings/:id' },
   'closing add': createClosing,
   'closing package': createClosing,
   'closing event add': { method: 'POST', path: '/v1/closings/:id/events', fields: ['type', 'document-id', 'reference', 'note'], required: ['type', 'document-id', 'reference', 'note'], contract: 'closing-event' },

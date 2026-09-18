@@ -32,6 +32,13 @@ vibe-accounting docs llms --full
 
 Ein Bankkopf ist die importierte Bankquelle, keine Journalbuchung. allocation_status beschreibt die Zuordnung: unassigned|partial|complete. journal_status beschreibt die Festschreibung der verknüpften Entries: unposted|partial|posted. Diese Felder gelten nur für Bankköpfe; Entries liefern null und behalten ihren eigenen lifecycle draft|posted|reversed.
 status open|linked|ok und lifecycle bleiben getrennt erhalten. linked bedeutet keine Festschreibung. Fehlende oder unbekannte Statusfelder älterer Server bleiben unbekannt; keine Ableitung aus linked, Konten oder Bankkopf-lifecycle. --json erhält alle API-Felder unverändert.
+Löschen:
+  rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
+  can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
+  Festgeschriebene Buchungen, ausgestellte Originale und geschützte Verwendungen
+  bleiben gesperrt. Historische Auditzeilen und verbrauchte Nummern bleiben erhalten.
+  Genau ein DELETE, anschließend GET auf dieselbe ID. Erst 404 bestätigt die Löschung.
+  Bei Antwortverlust nur den angegebenen GET prüfen, nicht blind erneut löschen.
 
 ## Optionale historische Erfassungskontrollen
 
@@ -103,8 +110,9 @@ Vollständige Rechnungsentwürfe und Vorlagen:
 ## Rechnungsvorlagen
 
 Rechnungsvorlagen ohne automatische Serie:
-  invoice-templates | invoice-template list [--search <text> --contact-id <uuid> --page 1 --limit 25]
+  invoice-templates | invoice-template list [--search <text> --contact-id <uuid> --page 1 --limit 25 --archived true]
   invoice-template show|get <uuid>
+  invoice-template rm <uuid>
   invoice-template add --name <name> --idempotency-key <uuid> --contact-id <uuid>
       --payment-terms '<JSON-Objekt>' --items '<JSON-Array>' [--notes <text>]
   invoice-template add --name <name> --idempotency-key <uuid>
@@ -151,6 +159,13 @@ Rechnungsvorlagen ohne automatische Serie:
   Identischer Key und Payload liefern das ursprüngliche Objekt, abweichende Payload 409.
   update nutzt Versionsvergleich; vor neuen Änderungen show lesen. Keine automatische
   Wiederholung, Finalisierung, Nummernvergabe, Buchung oder Mail. Entwurf separat prüfen.
+Löschen:
+  rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
+  can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
+  Festgeschriebene Buchungen, ausgestellte Originale und geschützte Verwendungen
+  bleiben gesperrt. Historische Auditzeilen und verbrauchte Nummern bleiben erhalten.
+  Genau ein DELETE, anschließend GET auf dieselbe ID. Erst 404 bestätigt die Löschung.
+  Bei Antwortverlust nur den angegebenen GET prüfen, nicht blind erneut löschen.
 
 ## Monatsleistungen und belegte Ereignisse
 
@@ -448,7 +463,13 @@ Beispiel:
 ### account delete
 
 vibe-accounting account delete
-account delete: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Löschen:
+  rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
+  can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
+  Festgeschriebene Buchungen, ausgestellte Originale und geschützte Verwendungen
+  bleiben gesperrt. Historische Auditzeilen und verbrauchte Nummern bleiben erhalten.
+  Genau ein DELETE, anschließend GET auf dieselbe ID. Erst 404 bestätigt die Löschung.
+  Bei Antwortverlust nur den angegebenen GET prüfen, nicht blind erneut löschen.
 Wirkung: write
 Alias für: account rm
 Argumente: id (optional)
@@ -527,13 +548,20 @@ Optionen:
   --order <string>: asc|desc
   --search <string>
   --filters <json>
+  --archived <boolean-string>: true|false
 Beispiel:
   vibe-accounting account list --instance http://localhost:3020
 
 ### account rm
 
 vibe-accounting account rm
-account rm: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Löschen:
+  rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
+  can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
+  Festgeschriebene Buchungen, ausgestellte Originale und geschützte Verwendungen
+  bleiben gesperrt. Historische Auditzeilen und verbrauchte Nummern bleiben erhalten.
+  Genau ein DELETE, anschließend GET auf dieselbe ID. Erst 404 bestätigt die Löschung.
+  Bei Antwortverlust nur den angegebenen GET prüfen, nicht blind erneut löschen.
 Wirkung: write
 Argumente: id (optional)
 Optionen:
@@ -617,6 +645,7 @@ Optionen:
   --order <string>: asc|desc
   --search <string>
   --filters <json>
+  --archived <boolean-string>: true|false
 Beispiel:
   vibe-accounting accounts --instance http://localhost:3020
 
@@ -646,7 +675,13 @@ Beispiel:
 ### article delete
 
 vibe-accounting article delete
-article delete: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Löschen:
+  rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
+  can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
+  Festgeschriebene Buchungen, ausgestellte Originale und geschützte Verwendungen
+  bleiben gesperrt. Historische Auditzeilen und verbrauchte Nummern bleiben erhalten.
+  Genau ein DELETE, anschließend GET auf dieselbe ID. Erst 404 bestätigt die Löschung.
+  Bei Antwortverlust nur den angegebenen GET prüfen, nicht blind erneut löschen.
 Wirkung: write
 Alias für: article rm
 Argumente: id (optional)
@@ -705,13 +740,20 @@ Optionen:
   --sort <string>
   --order <string>: asc|desc
   --filters <json>
+  --archived <boolean-string>: true|false
 Beispiel:
   vibe-accounting article list --instance http://localhost:3020
 
 ### article rm
 
 vibe-accounting article rm
-article rm: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Löschen:
+  rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
+  can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
+  Festgeschriebene Buchungen, ausgestellte Originale und geschützte Verwendungen
+  bleiben gesperrt. Historische Auditzeilen und verbrauchte Nummern bleiben erhalten.
+  Genau ein DELETE, anschließend GET auf dieselbe ID. Erst 404 bestätigt die Löschung.
+  Bei Antwortverlust nur den angegebenen GET prüfen, nicht blind erneut löschen.
 Wirkung: write
 Argumente: id (optional)
 Optionen:
@@ -794,6 +836,7 @@ Optionen:
   --sort <string>
   --order <string>: asc|desc
   --filters <json>
+  --archived <boolean-string>: true|false
 Beispiel:
   vibe-accounting articles --instance http://localhost:3020
 
@@ -835,7 +878,13 @@ Beispiel:
 ### asset delete
 
 vibe-accounting asset delete
-asset delete: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Löschen:
+  rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
+  can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
+  Festgeschriebene Buchungen, ausgestellte Originale und geschützte Verwendungen
+  bleiben gesperrt. Historische Auditzeilen und verbrauchte Nummern bleiben erhalten.
+  Genau ein DELETE, anschließend GET auf dieselbe ID. Erst 404 bestätigt die Löschung.
+  Bei Antwortverlust nur den angegebenen GET prüfen, nicht blind erneut löschen.
 Wirkung: write
 Alias für: asset rm
 Argumente: id (optional)
@@ -944,13 +993,20 @@ Optionen:
   --search <string>
   --filters <json>
   --parent-id <string>
+  --archived <boolean-string>: true|false
 Beispiel:
   vibe-accounting asset list --instance http://localhost:3020
 
 ### asset rm
 
 vibe-accounting asset rm
-asset rm: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Löschen:
+  rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
+  can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
+  Festgeschriebene Buchungen, ausgestellte Originale und geschützte Verwendungen
+  bleiben gesperrt. Historische Auditzeilen und verbrauchte Nummern bleiben erhalten.
+  Genau ein DELETE, anschließend GET auf dieselbe ID. Erst 404 bestätigt die Löschung.
+  Bei Antwortverlust nur den angegebenen GET prüfen, nicht blind erneut löschen.
 Wirkung: write
 Argumente: id (optional)
 Optionen:
@@ -1132,6 +1188,7 @@ Optionen:
   --search <string>
   --filters <json>
   --parent-id <string>
+  --archived <boolean-string>: true|false
 Beispiel:
   vibe-accounting assets --instance http://localhost:3020
 
@@ -1395,7 +1452,13 @@ Beispiel:
 ### booking delete
 
 vibe-accounting booking delete
-Nur löschbare Entwürfe. Festgeschriebene Buchungen mit booking reverse korrigieren.
+Löschen:
+  rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
+  can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
+  Festgeschriebene Buchungen, ausgestellte Originale und geschützte Verwendungen
+  bleiben gesperrt. Historische Auditzeilen und verbrauchte Nummern bleiben erhalten.
+  Genau ein DELETE, anschließend GET auf dieselbe ID. Erst 404 bestätigt die Löschung.
+  Bei Antwortverlust nur den angegebenen GET prüfen, nicht blind erneut löschen.
 Wirkung: write
 Alias für: booking rm
 Argumente: id (optional)
@@ -1519,6 +1582,13 @@ Beispiel:
 vibe-accounting booking get
 Ein Bankkopf ist die importierte Bankquelle, keine Journalbuchung. allocation_status beschreibt die Zuordnung: unassigned|partial|complete. journal_status beschreibt die Festschreibung der verknüpften Entries: unposted|partial|posted. Diese Felder gelten nur für Bankköpfe; Entries liefern null und behalten ihren eigenen lifecycle draft|posted|reversed.
 status open|linked|ok und lifecycle bleiben getrennt erhalten. linked bedeutet keine Festschreibung. Fehlende oder unbekannte Statusfelder älterer Server bleiben unbekannt; keine Ableitung aus linked, Konten oder Bankkopf-lifecycle. --json erhält alle API-Felder unverändert.
+Löschen:
+  rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
+  can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
+  Festgeschriebene Buchungen, ausgestellte Originale und geschützte Verwendungen
+  bleiben gesperrt. Historische Auditzeilen und verbrauchte Nummern bleiben erhalten.
+  Genau ein DELETE, anschließend GET auf dieselbe ID. Erst 404 bestätigt die Löschung.
+  Bei Antwortverlust nur den angegebenen GET prüfen, nicht blind erneut löschen.
 Steuerfälle ausschließlich vom Server lesen: booking tax-cases --json.
 Der Katalog liefert Modellversion, stabile IDs, Unterfälle, zulässige Sätze, Vorsteuerbehandlungen, Pflichtfelder und getrennten Support für capture, posting, correction, ustva und datev samt blocking_reason. Ein erfasster Fall ist keine Buchungs- oder Exportfreigabe.
 Create, Update und Split verwenden dieselben getrennten Angaben:
@@ -1574,6 +1644,7 @@ Optionen:
   --limit <integer>
   --sort <string>: booking_date|amount|document_number
   --direction <string>: asc|desc
+  --archived <boolean-string>: true|false
 Beispiel:
   vibe-accounting booking journal --instance http://localhost:3020
 
@@ -1641,6 +1712,13 @@ Beispiel:
 vibe-accounting booking list
 Ein Bankkopf ist die importierte Bankquelle, keine Journalbuchung. allocation_status beschreibt die Zuordnung: unassigned|partial|complete. journal_status beschreibt die Festschreibung der verknüpften Entries: unposted|partial|posted. Diese Felder gelten nur für Bankköpfe; Entries liefern null und behalten ihren eigenen lifecycle draft|posted|reversed.
 status open|linked|ok und lifecycle bleiben getrennt erhalten. linked bedeutet keine Festschreibung. Fehlende oder unbekannte Statusfelder älterer Server bleiben unbekannt; keine Ableitung aus linked, Konten oder Bankkopf-lifecycle. --json erhält alle API-Felder unverändert.
+Löschen:
+  rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
+  can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
+  Festgeschriebene Buchungen, ausgestellte Originale und geschützte Verwendungen
+  bleiben gesperrt. Historische Auditzeilen und verbrauchte Nummern bleiben erhalten.
+  Genau ein DELETE, anschließend GET auf dieselbe ID. Erst 404 bestätigt die Löschung.
+  Bei Antwortverlust nur den angegebenen GET prüfen, nicht blind erneut löschen.
 Steuerfälle ausschließlich vom Server lesen: booking tax-cases --json.
 Der Katalog liefert Modellversion, stabile IDs, Unterfälle, zulässige Sätze, Vorsteuerbehandlungen, Pflichtfelder und getrennten Support für capture, posting, correction, ustva und datev samt blocking_reason. Ein erfasster Fall ist keine Buchungs- oder Exportfreigabe.
 Create, Update und Split verwenden dieselben getrennten Angaben:
@@ -1681,6 +1759,7 @@ Optionen:
   --search <string>
   --filters <json>
   --include-counter <boolean-string>: true|false
+  --archived <boolean-string>: true|false
 Beispiel:
   vibe-accounting booking list --instance http://localhost:3020
 
@@ -1726,7 +1805,13 @@ Beispiel:
 ### booking rm
 
 vibe-accounting booking rm
-Nur löschbare Entwürfe. Festgeschriebene Buchungen mit booking reverse korrigieren.
+Löschen:
+  rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
+  can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
+  Festgeschriebene Buchungen, ausgestellte Originale und geschützte Verwendungen
+  bleiben gesperrt. Historische Auditzeilen und verbrauchte Nummern bleiben erhalten.
+  Genau ein DELETE, anschließend GET auf dieselbe ID. Erst 404 bestätigt die Löschung.
+  Bei Antwortverlust nur den angegebenen GET prüfen, nicht blind erneut löschen.
 Wirkung: write
 Argumente: id (optional)
 Optionen:
@@ -1747,6 +1832,13 @@ Beispiel:
 vibe-accounting booking show
 Ein Bankkopf ist die importierte Bankquelle, keine Journalbuchung. allocation_status beschreibt die Zuordnung: unassigned|partial|complete. journal_status beschreibt die Festschreibung der verknüpften Entries: unposted|partial|posted. Diese Felder gelten nur für Bankköpfe; Entries liefern null und behalten ihren eigenen lifecycle draft|posted|reversed.
 status open|linked|ok und lifecycle bleiben getrennt erhalten. linked bedeutet keine Festschreibung. Fehlende oder unbekannte Statusfelder älterer Server bleiben unbekannt; keine Ableitung aus linked, Konten oder Bankkopf-lifecycle. --json erhält alle API-Felder unverändert.
+Löschen:
+  rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
+  can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
+  Festgeschriebene Buchungen, ausgestellte Originale und geschützte Verwendungen
+  bleiben gesperrt. Historische Auditzeilen und verbrauchte Nummern bleiben erhalten.
+  Genau ein DELETE, anschließend GET auf dieselbe ID. Erst 404 bestätigt die Löschung.
+  Bei Antwortverlust nur den angegebenen GET prüfen, nicht blind erneut löschen.
 Steuerfälle ausschließlich vom Server lesen: booking tax-cases --json.
 Der Katalog liefert Modellversion, stabile IDs, Unterfälle, zulässige Sätze, Vorsteuerbehandlungen, Pflichtfelder und getrennten Support für capture, posting, correction, ustva und datev samt blocking_reason. Ein erfasster Fall ist keine Buchungs- oder Exportfreigabe.
 Create, Update und Split verwenden dieselben getrennten Angaben:
@@ -1896,6 +1988,13 @@ Beispiel:
 vibe-accounting bookings
 Ein Bankkopf ist die importierte Bankquelle, keine Journalbuchung. allocation_status beschreibt die Zuordnung: unassigned|partial|complete. journal_status beschreibt die Festschreibung der verknüpften Entries: unposted|partial|posted. Diese Felder gelten nur für Bankköpfe; Entries liefern null und behalten ihren eigenen lifecycle draft|posted|reversed.
 status open|linked|ok und lifecycle bleiben getrennt erhalten. linked bedeutet keine Festschreibung. Fehlende oder unbekannte Statusfelder älterer Server bleiben unbekannt; keine Ableitung aus linked, Konten oder Bankkopf-lifecycle. --json erhält alle API-Felder unverändert.
+Löschen:
+  rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
+  can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
+  Festgeschriebene Buchungen, ausgestellte Originale und geschützte Verwendungen
+  bleiben gesperrt. Historische Auditzeilen und verbrauchte Nummern bleiben erhalten.
+  Genau ein DELETE, anschließend GET auf dieselbe ID. Erst 404 bestätigt die Löschung.
+  Bei Antwortverlust nur den angegebenen GET prüfen, nicht blind erneut löschen.
 Steuerfälle ausschließlich vom Server lesen: booking tax-cases --json.
 Der Katalog liefert Modellversion, stabile IDs, Unterfälle, zulässige Sätze, Vorsteuerbehandlungen, Pflichtfelder und getrennten Support für capture, posting, correction, ustva und datev samt blocking_reason. Ein erfasster Fall ist keine Buchungs- oder Exportfreigabe.
 Create, Update und Split verwenden dieselben getrennten Angaben:
@@ -1935,6 +2034,7 @@ Optionen:
   --search <string>
   --filters <json>
   --include-counter <boolean-string>: true|false
+  --archived <boolean-string>: true|false
 Beispiel:
   vibe-accounting bookings --instance http://localhost:3020
 
@@ -1958,6 +2058,7 @@ Optionen:
   --order <string>: asc|desc
   --search <string>
   --filters <json>
+  --archived <boolean-string>: true|false
 Beispiel:
   vibe-accounting categories --instance http://localhost:3020
 
@@ -1981,6 +2082,7 @@ Optionen:
   --order <string>: asc|desc
   --search <string>
   --filters <json>
+  --archived <boolean-string>: true|false
 Beispiel:
   vibe-accounting category --instance http://localhost:3020
 
@@ -2007,7 +2109,13 @@ Beispiel:
 ### category delete
 
 vibe-accounting category delete
-category delete: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Löschen:
+  rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
+  can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
+  Festgeschriebene Buchungen, ausgestellte Originale und geschützte Verwendungen
+  bleiben gesperrt. Historische Auditzeilen und verbrauchte Nummern bleiben erhalten.
+  Genau ein DELETE, anschließend GET auf dieselbe ID. Erst 404 bestätigt die Löschung.
+  Bei Antwortverlust nur den angegebenen GET prüfen, nicht blind erneut löschen.
 Wirkung: write
 Alias für: category rm
 Argumente: id (optional)
@@ -2086,13 +2194,20 @@ Optionen:
   --order <string>: asc|desc
   --search <string>
   --filters <json>
+  --archived <boolean-string>: true|false
 Beispiel:
   vibe-accounting category list --instance http://localhost:3020
 
 ### category rm
 
 vibe-accounting category rm
-category rm: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Löschen:
+  rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
+  can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
+  Festgeschriebene Buchungen, ausgestellte Originale und geschützte Verwendungen
+  bleiben gesperrt. Historische Auditzeilen und verbrauchte Nummern bleiben erhalten.
+  Genau ein DELETE, anschließend GET auf dieselbe ID. Erst 404 bestätigt die Löschung.
+  Bei Antwortverlust nur den angegebenen GET prüfen, nicht blind erneut löschen.
 Wirkung: write
 Argumente: id (optional)
 Optionen:
@@ -2208,6 +2323,32 @@ Optionen:
 Beispiel:
   vibe-accounting closing calculate --year 2026 --instance http://localhost:3020
 
+### closing delete
+
+vibe-accounting closing delete
+Löschen:
+  rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
+  can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
+  Festgeschriebene Buchungen, ausgestellte Originale und geschützte Verwendungen
+  bleiben gesperrt. Historische Auditzeilen und verbrauchte Nummern bleiben erhalten.
+  Genau ein DELETE, anschließend GET auf dieselbe ID. Erst 404 bestätigt die Löschung.
+  Bei Antwortverlust nur den angegebenen GET prüfen, nicht blind erneut löschen.
+Wirkung: write
+Alias für: closing rm
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting closing delete --id '<uuid>' --instance http://localhost:3020
+
 ### closing event add
 
 vibe-accounting closing event add
@@ -2269,6 +2410,7 @@ Optionen:
   --page <integer>
   --limit <integer>
   --year <integer>
+  --archived <boolean-string>: true|false
 Beispiel:
   vibe-accounting closing list --instance http://localhost:3020
 
@@ -2315,6 +2457,31 @@ Optionen:
 Beispiel:
   vibe-accounting closing package --year 2026 --reason '<text>' --instance http://localhost:3020
 
+### closing rm
+
+vibe-accounting closing rm
+Löschen:
+  rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
+  can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
+  Festgeschriebene Buchungen, ausgestellte Originale und geschützte Verwendungen
+  bleiben gesperrt. Historische Auditzeilen und verbrauchte Nummern bleiben erhalten.
+  Genau ein DELETE, anschließend GET auf dieselbe ID. Erst 404 bestätigt die Löschung.
+  Bei Antwortverlust nur den angegebenen GET prüfen, nicht blind erneut löschen.
+Wirkung: write
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting closing rm --id '<uuid>' --instance http://localhost:3020
+
 ### closing show
 
 vibe-accounting closing show
@@ -2351,6 +2518,7 @@ Optionen:
   --page <integer>
   --limit <integer>
   --year <integer>
+  --archived <boolean-string>: true|false
 Beispiel:
   vibe-accounting closings --instance http://localhost:3020
 
@@ -2516,7 +2684,13 @@ Beispiel:
 ### contact delete
 
 vibe-accounting contact delete
-contact delete: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Löschen:
+  rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
+  can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
+  Festgeschriebene Buchungen, ausgestellte Originale und geschützte Verwendungen
+  bleiben gesperrt. Historische Auditzeilen und verbrauchte Nummern bleiben erhalten.
+  Genau ein DELETE, anschließend GET auf dieselbe ID. Erst 404 bestätigt die Löschung.
+  Bei Antwortverlust nur den angegebenen GET prüfen, nicht blind erneut löschen.
 Wirkung: write
 Alias für: contact rm
 Argumente: id (optional)
@@ -2596,13 +2770,20 @@ Optionen:
   --sort <string>
   --order <string>: asc|desc
   --filters <json>
+  --archived <boolean-string>: true|false
 Beispiel:
   vibe-accounting contact list --instance http://localhost:3020
 
 ### contact rm
 
 vibe-accounting contact rm
-contact rm: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Löschen:
+  rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
+  can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
+  Festgeschriebene Buchungen, ausgestellte Originale und geschützte Verwendungen
+  bleiben gesperrt. Historische Auditzeilen und verbrauchte Nummern bleiben erhalten.
+  Genau ein DELETE, anschließend GET auf dieselbe ID. Erst 404 bestätigt die Löschung.
+  Bei Antwortverlust nur den angegebenen GET prüfen, nicht blind erneut löschen.
 Wirkung: write
 Argumente: id (optional)
 Optionen:
@@ -2717,6 +2898,7 @@ Optionen:
   --sort <string>
   --order <string>: asc|desc
   --filters <json>
+  --archived <boolean-string>: true|false
 Beispiel:
   vibe-accounting contacts --instance http://localhost:3020
 
@@ -2894,7 +3076,13 @@ Beispiel:
 ### document delete
 
 vibe-accounting document delete
-document delete: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Löschen:
+  rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
+  can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
+  Festgeschriebene Buchungen, ausgestellte Originale und geschützte Verwendungen
+  bleiben gesperrt. Historische Auditzeilen und verbrauchte Nummern bleiben erhalten.
+  Genau ein DELETE, anschließend GET auf dieselbe ID. Erst 404 bestätigt die Löschung.
+  Bei Antwortverlust nur den angegebenen GET prüfen, nicht blind erneut löschen.
 Wirkung: write
 Alias für: document rm
 Argumente: id (optional)
@@ -2974,13 +3162,20 @@ Optionen:
   --sort <string>
   --order <string>: asc|desc
   --filters <json>
+  --archived <boolean-string>: true|false
 Beispiel:
   vibe-accounting document list --instance http://localhost:3020
 
 ### document rm
 
 vibe-accounting document rm
-document rm: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Löschen:
+  rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
+  can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
+  Festgeschriebene Buchungen, ausgestellte Originale und geschützte Verwendungen
+  bleiben gesperrt. Historische Auditzeilen und verbrauchte Nummern bleiben erhalten.
+  Genau ein DELETE, anschließend GET auf dieselbe ID. Erst 404 bestätigt die Löschung.
+  Bei Antwortverlust nur den angegebenen GET prüfen, nicht blind erneut löschen.
 Wirkung: write
 Argumente: id (optional)
 Optionen:
@@ -3061,6 +3256,7 @@ Optionen:
   --sort <string>
   --order <string>: asc|desc
   --filters <json>
+  --archived <boolean-string>: true|false
 Beispiel:
   vibe-accounting documents --instance http://localhost:3020
 
@@ -3178,6 +3374,32 @@ Optionen:
 Beispiel:
   vibe-accounting filing add --kind ustva --period '<text>' --method soll --reason '<text>' --instance http://localhost:3020
 
+### filing delete
+
+vibe-accounting filing delete
+Löschen:
+  rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
+  can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
+  Festgeschriebene Buchungen, ausgestellte Originale und geschützte Verwendungen
+  bleiben gesperrt. Historische Auditzeilen und verbrauchte Nummern bleiben erhalten.
+  Genau ein DELETE, anschließend GET auf dieselbe ID. Erst 404 bestätigt die Löschung.
+  Bei Antwortverlust nur den angegebenen GET prüfen, nicht blind erneut löschen.
+Wirkung: write
+Alias für: filing rm
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting filing delete --id '<uuid>' --instance http://localhost:3020
+
 ### filing event add
 
 vibe-accounting filing event add
@@ -3241,8 +3463,34 @@ Optionen:
   --kind <string>: ustva
   --period <string>
   --method <string>: soll|ist
+  --archived <boolean-string>: true|false
 Beispiel:
   vibe-accounting filing list --instance http://localhost:3020
+
+### filing rm
+
+vibe-accounting filing rm
+Löschen:
+  rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
+  can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
+  Festgeschriebene Buchungen, ausgestellte Originale und geschützte Verwendungen
+  bleiben gesperrt. Historische Auditzeilen und verbrauchte Nummern bleiben erhalten.
+  Genau ein DELETE, anschließend GET auf dieselbe ID. Erst 404 bestätigt die Löschung.
+  Bei Antwortverlust nur den angegebenen GET prüfen, nicht blind erneut löschen.
+Wirkung: write
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting filing rm --id '<uuid>' --instance http://localhost:3020
 
 ### filing show
 
@@ -3282,6 +3530,7 @@ Optionen:
   --kind <string>: ustva
   --period <string>
   --method <string>: soll|ist
+  --archived <boolean-string>: true|false
 Beispiel:
   vibe-accounting filings --instance http://localhost:3020
 
@@ -3517,7 +3766,13 @@ Beispiel:
 ### invoice delete
 
 vibe-accounting invoice delete
-invoice delete: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Löschen:
+  rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
+  can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
+  Festgeschriebene Buchungen, ausgestellte Originale und geschützte Verwendungen
+  bleiben gesperrt. Historische Auditzeilen und verbrauchte Nummern bleiben erhalten.
+  Genau ein DELETE, anschließend GET auf dieselbe ID. Erst 404 bestätigt die Löschung.
+  Bei Antwortverlust nur den angegebenen GET prüfen, nicht blind erneut löschen.
 Wirkung: write
 Alias für: invoice rm
 Argumente: id (optional)
@@ -3918,6 +4173,7 @@ Optionen:
   --order <string>: asc|desc
   --search <string>
   --filters <json>
+  --archived <boolean-string>: true|false
 Beispiel:
   vibe-accounting invoice list --instance http://localhost:3020
 
@@ -4102,7 +4358,13 @@ Beispiel:
 ### invoice rm
 
 vibe-accounting invoice rm
-invoice rm: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Löschen:
+  rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
+  can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
+  Festgeschriebene Buchungen, ausgestellte Originale und geschützte Verwendungen
+  bleiben gesperrt. Historische Auditzeilen und verbrauchte Nummern bleiben erhalten.
+  Genau ein DELETE, anschließend GET auf dieselbe ID. Erst 404 bestätigt die Löschung.
+  Bei Antwortverlust nur den angegebenen GET prüfen, nicht blind erneut löschen.
 Wirkung: write
 Argumente: id (optional)
 Optionen:
@@ -4853,8 +5115,9 @@ Beispiel:
 
 vibe-accounting invoice-template add
 Rechnungsvorlagen ohne automatische Serie:
-  invoice-templates | invoice-template list [--search <text> --contact-id <uuid> --page 1 --limit 25]
+  invoice-templates | invoice-template list [--search <text> --contact-id <uuid> --page 1 --limit 25 --archived true]
   invoice-template show|get <uuid>
+  invoice-template rm <uuid>
   invoice-template add --name <name> --idempotency-key <uuid> --contact-id <uuid>
       --payment-terms '<JSON-Objekt>' --items '<JSON-Array>' [--notes <text>]
   invoice-template add --name <name> --idempotency-key <uuid>
@@ -4901,6 +5164,13 @@ Rechnungsvorlagen ohne automatische Serie:
   Identischer Key und Payload liefern das ursprüngliche Objekt, abweichende Payload 409.
   update nutzt Versionsvergleich; vor neuen Änderungen show lesen. Keine automatische
   Wiederholung, Finalisierung, Nummernvergabe, Buchung oder Mail. Entwurf separat prüfen.
+Löschen:
+  rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
+  can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
+  Festgeschriebene Buchungen, ausgestellte Originale und geschützte Verwendungen
+  bleiben gesperrt. Historische Auditzeilen und verbrauchte Nummern bleiben erhalten.
+  Genau ein DELETE, anschließend GET auf dieselbe ID. Erst 404 bestätigt die Löschung.
+  Bei Antwortverlust nur den angegebenen GET prüfen, nicht blind erneut löschen.
 Wirkung: write
 Optionen:
   --instance <url>
@@ -4933,8 +5203,9 @@ Beispiel:
 
 vibe-accounting invoice-template create-draft
 Rechnungsvorlagen ohne automatische Serie:
-  invoice-templates | invoice-template list [--search <text> --contact-id <uuid> --page 1 --limit 25]
+  invoice-templates | invoice-template list [--search <text> --contact-id <uuid> --page 1 --limit 25 --archived true]
   invoice-template show|get <uuid>
+  invoice-template rm <uuid>
   invoice-template add --name <name> --idempotency-key <uuid> --contact-id <uuid>
       --payment-terms '<JSON-Objekt>' --items '<JSON-Array>' [--notes <text>]
   invoice-template add --name <name> --idempotency-key <uuid>
@@ -4981,6 +5252,13 @@ Rechnungsvorlagen ohne automatische Serie:
   Identischer Key und Payload liefern das ursprüngliche Objekt, abweichende Payload 409.
   update nutzt Versionsvergleich; vor neuen Änderungen show lesen. Keine automatische
   Wiederholung, Finalisierung, Nummernvergabe, Buchung oder Mail. Entwurf separat prüfen.
+Löschen:
+  rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
+  can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
+  Festgeschriebene Buchungen, ausgestellte Originale und geschützte Verwendungen
+  bleiben gesperrt. Historische Auditzeilen und verbrauchte Nummern bleiben erhalten.
+  Genau ein DELETE, anschließend GET auf dieselbe ID. Erst 404 bestätigt die Löschung.
+  Bei Antwortverlust nur den angegebenen GET prüfen, nicht blind erneut löschen.
 Wirkung: write
 Argumente: id (optional)
 Optionen:
@@ -5005,6 +5283,32 @@ Optionen:
 Beispiel:
   vibe-accounting invoice-template create-draft --idempotency-key '<uuid>' --expected-version 1 --month '<text>' --seller-contact-id '<uuid>' --issue-date 2026-01-15 --id '<uuid>' --instance http://localhost:3020
 
+### invoice-template delete
+
+vibe-accounting invoice-template delete
+Löschen:
+  rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
+  can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
+  Festgeschriebene Buchungen, ausgestellte Originale und geschützte Verwendungen
+  bleiben gesperrt. Historische Auditzeilen und verbrauchte Nummern bleiben erhalten.
+  Genau ein DELETE, anschließend GET auf dieselbe ID. Erst 404 bestätigt die Löschung.
+  Bei Antwortverlust nur den angegebenen GET prüfen, nicht blind erneut löschen.
+Wirkung: write
+Alias für: invoice-template rm
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting invoice-template delete --id '<uuid>' --instance http://localhost:3020
+
 ### invoice-template drafts
 
 vibe-accounting invoice-template drafts
@@ -5022,6 +5326,7 @@ Optionen:
   --version
   --page <integer>
   --limit <integer>
+  --archived <boolean-string>: true|false
   --id <string> (Pflicht)
 Beispiel:
   vibe-accounting invoice-template drafts --id '<uuid>' --instance http://localhost:3020
@@ -5065,6 +5370,7 @@ Optionen:
   --limit <integer>
   --search <string>
   --contact-id <string>
+  --archived <boolean-string>: true|false
 Beispiel:
   vibe-accounting invoice-template list --instance http://localhost:3020
 
@@ -5086,9 +5392,35 @@ Optionen:
   --version
   --page <integer>
   --limit <integer>
+  --archived <boolean-string>: true|false
   --id <string> (Pflicht)
 Beispiel:
   vibe-accounting invoice-template list-drafts --id '<uuid>' --instance http://localhost:3020
+
+### invoice-template rm
+
+vibe-accounting invoice-template rm
+Löschen:
+  rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
+  can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
+  Festgeschriebene Buchungen, ausgestellte Originale und geschützte Verwendungen
+  bleiben gesperrt. Historische Auditzeilen und verbrauchte Nummern bleiben erhalten.
+  Genau ein DELETE, anschließend GET auf dieselbe ID. Erst 404 bestätigt die Löschung.
+  Bei Antwortverlust nur den angegebenen GET prüfen, nicht blind erneut löschen.
+Wirkung: write
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  vibe-accounting invoice-template rm --id '<uuid>' --instance http://localhost:3020
 
 ### invoice-template show
 
@@ -5113,8 +5445,9 @@ Beispiel:
 
 vibe-accounting invoice-template update
 Rechnungsvorlagen ohne automatische Serie:
-  invoice-templates | invoice-template list [--search <text> --contact-id <uuid> --page 1 --limit 25]
+  invoice-templates | invoice-template list [--search <text> --contact-id <uuid> --page 1 --limit 25 --archived true]
   invoice-template show|get <uuid>
+  invoice-template rm <uuid>
   invoice-template add --name <name> --idempotency-key <uuid> --contact-id <uuid>
       --payment-terms '<JSON-Objekt>' --items '<JSON-Array>' [--notes <text>]
   invoice-template add --name <name> --idempotency-key <uuid>
@@ -5161,6 +5494,13 @@ Rechnungsvorlagen ohne automatische Serie:
   Identischer Key und Payload liefern das ursprüngliche Objekt, abweichende Payload 409.
   update nutzt Versionsvergleich; vor neuen Änderungen show lesen. Keine automatische
   Wiederholung, Finalisierung, Nummernvergabe, Buchung oder Mail. Entwurf separat prüfen.
+Löschen:
+  rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
+  can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
+  Festgeschriebene Buchungen, ausgestellte Originale und geschützte Verwendungen
+  bleiben gesperrt. Historische Auditzeilen und verbrauchte Nummern bleiben erhalten.
+  Genau ein DELETE, anschließend GET auf dieselbe ID. Erst 404 bestätigt die Löschung.
+  Bei Antwortverlust nur den angegebenen GET prüfen, nicht blind erneut löschen.
 Wirkung: write
 Argumente: id (optional)
 Optionen:
@@ -5203,6 +5543,7 @@ Optionen:
   --limit <integer>
   --search <string>
   --contact-id <string>
+  --archived <boolean-string>: true|false
 Beispiel:
   vibe-accounting invoice-templates --instance http://localhost:3020
 
@@ -5248,6 +5589,7 @@ Optionen:
   --order <string>: asc|desc
   --search <string>
   --filters <json>
+  --archived <boolean-string>: true|false
 Beispiel:
   vibe-accounting invoices --instance http://localhost:3020
 
@@ -5266,6 +5608,7 @@ Optionen:
   --debug
   --timeout-ms <integer>
   --version
+  --archived <boolean-string>: true|false
 Beispiel:
   vibe-accounting number-range list --instance http://localhost:3020
 
@@ -5283,6 +5626,7 @@ Optionen:
   --debug
   --timeout-ms <integer>
   --version
+  --archived <boolean-string>: true|false
 Beispiel:
   vibe-accounting number-ranges --instance http://localhost:3020
 
@@ -5311,7 +5655,13 @@ Beispiel:
 ### number-ranges delete
 
 vibe-accounting number-ranges delete
-number-ranges delete: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Löschen:
+  rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
+  can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
+  Festgeschriebene Buchungen, ausgestellte Originale und geschützte Verwendungen
+  bleiben gesperrt. Historische Auditzeilen und verbrauchte Nummern bleiben erhalten.
+  Genau ein DELETE, anschließend GET auf dieselbe ID. Erst 404 bestätigt die Löschung.
+  Bei Antwortverlust nur den angegebenen GET prüfen, nicht blind erneut löschen.
 Wirkung: write
 Alias für: number-ranges rm
 Argumente: id (optional)
@@ -5385,6 +5735,7 @@ Optionen:
   --debug
   --timeout-ms <integer>
   --version
+  --archived <boolean-string>: true|false
 Beispiel:
   vibe-accounting number-ranges list --instance http://localhost:3020
 
@@ -5409,7 +5760,13 @@ Beispiel:
 ### number-ranges rm
 
 vibe-accounting number-ranges rm
-number-ranges rm: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Löschen:
+  rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
+  can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
+  Festgeschriebene Buchungen, ausgestellte Originale und geschützte Verwendungen
+  bleiben gesperrt. Historische Auditzeilen und verbrauchte Nummern bleiben erhalten.
+  Genau ein DELETE, anschließend GET auf dieselbe ID. Erst 404 bestätigt die Löschung.
+  Bei Antwortverlust nur den angegebenen GET prüfen, nicht blind erneut löschen.
 Wirkung: write
 Argumente: id (optional)
 Optionen:
@@ -5618,7 +5975,13 @@ Beispiel:
 ### quote delete
 
 vibe-accounting quote delete
-quote delete: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Löschen:
+  rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
+  can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
+  Festgeschriebene Buchungen, ausgestellte Originale und geschützte Verwendungen
+  bleiben gesperrt. Historische Auditzeilen und verbrauchte Nummern bleiben erhalten.
+  Genau ein DELETE, anschließend GET auf dieselbe ID. Erst 404 bestätigt die Löschung.
+  Bei Antwortverlust nur den angegebenen GET prüfen, nicht blind erneut löschen.
 Wirkung: write
 Alias für: quote rm
 Argumente: id (optional)
@@ -5677,13 +6040,20 @@ Optionen:
   --order <string>: asc|desc
   --search <string>
   --filters <json>
+  --archived <boolean-string>: true|false
 Beispiel:
   vibe-accounting quote list --instance http://localhost:3020
 
 ### quote rm
 
 vibe-accounting quote rm
-quote rm: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Löschen:
+  rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
+  can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
+  Festgeschriebene Buchungen, ausgestellte Originale und geschützte Verwendungen
+  bleiben gesperrt. Historische Auditzeilen und verbrauchte Nummern bleiben erhalten.
+  Genau ein DELETE, anschließend GET auf dieselbe ID. Erst 404 bestätigt die Löschung.
+  Bei Antwortverlust nur den angegebenen GET prüfen, nicht blind erneut löschen.
 Wirkung: write
 Argumente: id (optional)
 Optionen:
@@ -5772,6 +6142,7 @@ Optionen:
   --order <string>: asc|desc
   --search <string>
   --filters <json>
+  --archived <boolean-string>: true|false
 Beispiel:
   vibe-accounting quotes --instance http://localhost:3020
 
@@ -5798,7 +6169,13 @@ Beispiel:
 ### reminder delete
 
 vibe-accounting reminder delete
-reminder delete: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Löschen:
+  rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
+  can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
+  Festgeschriebene Buchungen, ausgestellte Originale und geschützte Verwendungen
+  bleiben gesperrt. Historische Auditzeilen und verbrauchte Nummern bleiben erhalten.
+  Genau ein DELETE, anschließend GET auf dieselbe ID. Erst 404 bestätigt die Löschung.
+  Bei Antwortverlust nur den angegebenen GET prüfen, nicht blind erneut löschen.
 Wirkung: write
 Alias für: reminder rm
 Argumente: id (optional)
@@ -5857,13 +6234,20 @@ Optionen:
   --order <string>: asc|desc
   --search <string>
   --filters <json>
+  --archived <boolean-string>: true|false
 Beispiel:
   vibe-accounting reminder list --instance http://localhost:3020
 
 ### reminder rm
 
 vibe-accounting reminder rm
-reminder rm: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Löschen:
+  rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
+  can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
+  Festgeschriebene Buchungen, ausgestellte Originale und geschützte Verwendungen
+  bleiben gesperrt. Historische Auditzeilen und verbrauchte Nummern bleiben erhalten.
+  Genau ein DELETE, anschließend GET auf dieselbe ID. Erst 404 bestätigt die Löschung.
+  Bei Antwortverlust nur den angegebenen GET prüfen, nicht blind erneut löschen.
 Wirkung: write
 Argumente: id (optional)
 Optionen:
@@ -5943,6 +6327,7 @@ Optionen:
   --order <string>: asc|desc
   --search <string>
   --filters <json>
+  --archived <boolean-string>: true|false
 Beispiel:
   vibe-accounting reminders --instance http://localhost:3020
 
@@ -6147,6 +6532,7 @@ Optionen:
   --sort <string>
   --order <string>: asc|desc
   --filters <json>
+  --archived <boolean-string>: true|false
 Beispiel:
   vibe-accounting skr --instance http://localhost:3020
 
@@ -6175,7 +6561,13 @@ Beispiel:
 ### skr delete
 
 vibe-accounting skr delete
-skr delete: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Löschen:
+  rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
+  can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
+  Festgeschriebene Buchungen, ausgestellte Originale und geschützte Verwendungen
+  bleiben gesperrt. Historische Auditzeilen und verbrauchte Nummern bleiben erhalten.
+  Genau ein DELETE, anschließend GET auf dieselbe ID. Erst 404 bestätigt die Löschung.
+  Bei Antwortverlust nur den angegebenen GET prüfen, nicht blind erneut löschen.
 Wirkung: write
 Alias für: skr rm
 Argumente: id (optional)
@@ -6255,13 +6647,20 @@ Optionen:
   --sort <string>
   --order <string>: asc|desc
   --filters <json>
+  --archived <boolean-string>: true|false
 Beispiel:
   vibe-accounting skr list --instance http://localhost:3020
 
 ### skr rm
 
 vibe-accounting skr rm
-skr rm: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Löschen:
+  rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
+  can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
+  Festgeschriebene Buchungen, ausgestellte Originale und geschützte Verwendungen
+  bleiben gesperrt. Historische Auditzeilen und verbrauchte Nummern bleiben erhalten.
+  Genau ein DELETE, anschließend GET auf dieselbe ID. Erst 404 bestätigt die Löschung.
+  Bei Antwortverlust nur den angegebenen GET prüfen, nicht blind erneut löschen.
 Wirkung: write
 Argumente: id (optional)
 Optionen:
@@ -6354,6 +6753,7 @@ Optionen:
   --debug
   --timeout-ms <integer>
   --version
+  --archived <boolean-string>: true|false
 Beispiel:
   vibe-accounting token list --instance http://localhost:3020
 
@@ -6394,6 +6794,7 @@ Optionen:
   --debug
   --timeout-ms <integer>
   --version
+  --archived <boolean-string>: true|false
 Beispiel:
   vibe-accounting tokens ls --instance http://localhost:3020
 
@@ -6444,7 +6845,13 @@ Beispiel:
 ### trip delete
 
 vibe-accounting trip delete
-trip delete: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Löschen:
+  rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
+  can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
+  Festgeschriebene Buchungen, ausgestellte Originale und geschützte Verwendungen
+  bleiben gesperrt. Historische Auditzeilen und verbrauchte Nummern bleiben erhalten.
+  Genau ein DELETE, anschließend GET auf dieselbe ID. Erst 404 bestätigt die Löschung.
+  Bei Antwortverlust nur den angegebenen GET prüfen, nicht blind erneut löschen.
 Wirkung: write
 Alias für: trip rm
 Argumente: id (optional)
@@ -6505,13 +6912,20 @@ Optionen:
   --order <string>: asc|desc
   --search <string>
   --filters <json>
+  --archived <boolean-string>: true|false
 Beispiel:
   vibe-accounting trip list --instance http://localhost:3020
 
 ### trip rm
 
 vibe-accounting trip rm
-trip rm: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Löschen:
+  rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
+  can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
+  Festgeschriebene Buchungen, ausgestellte Originale und geschützte Verwendungen
+  bleiben gesperrt. Historische Auditzeilen und verbrauchte Nummern bleiben erhalten.
+  Genau ein DELETE, anschließend GET auf dieselbe ID. Erst 404 bestätigt die Löschung.
+  Bei Antwortverlust nur den angegebenen GET prüfen, nicht blind erneut löschen.
 Wirkung: write
 Argumente: id (optional)
 Optionen:
@@ -6569,6 +6983,7 @@ Optionen:
   --order <string>: asc|desc
   --search <string>
   --filters <json>
+  --archived <boolean-string>: true|false
 Beispiel:
   vibe-accounting trips --instance http://localhost:3020
 
@@ -6763,6 +7178,7 @@ Optionen:
   --order <string>: asc|desc
   --search <string>
   --filters <json>
+  --archived <boolean-string>: true|false
 Beispiel:
   vibe-accounting worktime --instance http://localhost:3020
 
@@ -6795,7 +7211,13 @@ Beispiel:
 ### worktime delete
 
 vibe-accounting worktime delete
-worktime delete: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Löschen:
+  rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
+  can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
+  Festgeschriebene Buchungen, ausgestellte Originale und geschützte Verwendungen
+  bleiben gesperrt. Historische Auditzeilen und verbrauchte Nummern bleiben erhalten.
+  Genau ein DELETE, anschließend GET auf dieselbe ID. Erst 404 bestätigt die Löschung.
+  Bei Antwortverlust nur den angegebenen GET prüfen, nicht blind erneut löschen.
 Wirkung: write
 Alias für: worktime rm
 Argumente: id (optional)
@@ -6857,6 +7279,7 @@ Optionen:
   --order <string>: asc|desc
   --search <string>
   --filters <json>
+  --archived <boolean-string>: true|false
 Beispiel:
   vibe-accounting worktime list --instance http://localhost:3020
 
@@ -6883,7 +7306,13 @@ Beispiel:
 ### worktime rm
 
 vibe-accounting worktime rm
-worktime rm: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Löschen:
+  rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
+  can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
+  Festgeschriebene Buchungen, ausgestellte Originale und geschützte Verwendungen
+  bleiben gesperrt. Historische Auditzeilen und verbrauchte Nummern bleiben erhalten.
+  Genau ein DELETE, anschließend GET auf dieselbe ID. Erst 404 bestätigt die Löschung.
+  Bei Antwortverlust nur den angegebenen GET prüfen, nicht blind erneut löschen.
 Wirkung: write
 Argumente: id (optional)
 Optionen:

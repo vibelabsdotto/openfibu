@@ -5,6 +5,7 @@ import { FINANCIAL_ROUTES, bookingControlsText, runCloseCalculators, validateFin
 import { BOOKING_TAX_FLAGS, bookingTaxLines, copyBookingTax, taxCasesText, validateBookingFilters, writeBooking } from './booking-tax.mjs';
 import { INVOICE_TEMPLATE_ROUTES, runInvoiceTemplate } from './invoice-template-commands.mjs';
 import { MONTHLY_SERVICE_ROUTES, runMonthlyService } from './invoice-monthly-commands.mjs';
+import { removeWorkflowRecord } from './workflow-removal.mjs';
 
 // Additional adapters share only transport/field copying, never accounting logic.
 export const EXTRA_ROUTES = {
@@ -12,7 +13,7 @@ export const EXTRA_ROUTES = {
   ...INVOICE_TEMPLATE_ROUTES,
   ...MONTHLY_SERVICE_ROUTES,
   'booking tax-cases': { path: '/v1/bookings/tax-cases' },
-  'booking journal': { path: '/v1/bookings/journal', query: ['search', 'lifecycle', 'from', 'to', 'coa', 'origin', 'currency', 'page', 'limit', 'sort', 'direction'] },
+  'booking journal': { path: '/v1/bookings/journal', query: ['search', 'lifecycle', 'from', 'to', 'coa', 'origin', 'currency', 'page', 'limit', 'sort', 'direction', 'archived'] },
   'booking journal show': { path: '/v1/bookings/journal/:id' },
   'booking capital preview': { path: '/v1/bookings/:id/capital-classification/preview' },
   'booking capital show': { path: '/v1/bookings/:id/capital-classification' },
@@ -22,8 +23,9 @@ export const EXTRA_ROUTES = {
   'contact history': { path: '/v1/contacts/:id/history', query: ['page', 'limit'] },
   'skr history': { path: '/v1/skr/:id/history', query: ['page', 'limit'] },
   'ustva cases': { path: '/v1/ustva/cases' },
-  filings: { path: '/v1/filings', query: ['page', 'limit', 'kind', 'period', 'method'] },
+  filings: { path: '/v1/filings', query: ['page', 'limit', 'kind', 'period', 'method', 'archived'] },
   'filing show': { path: '/v1/filings/:id' },
+  'filing rm': { method: 'DELETE', path: '/v1/filings/:id' },
   'filing add': { method: 'POST', path: '/v1/filings', fields: ['kind', 'period', 'method', 'reason', 'replaces-id'], required: ['kind', 'period', 'method', 'reason'] },
   'filing event add': { method: 'POST', path: '/v1/filings/:id/events', fields: ['type', 'document-id', 'reference', 'note'], required: ['type', 'document-id', 'reference', 'note'] },
   'invoice correction show': { path: '/v1/invoices/:id/correction' },
@@ -102,7 +104,7 @@ export async function runExtra(command, args, ctx) {
     delete body.password_file;
     if (body.password.length < 12 || body.password.length > 128) throw new UsageError('Passwort muss 12 bis 128 Zeichen enthalten');
   }
-  const query = Object.fromEntries((spec.query ?? []).filter((name) => args[name] !== undefined).map((name) => [name, args[name]]));
+  const query = Object.fromEntries((spec.query ?? []).filter((name) => args[name] !== undefined).map((name) => [name, name === 'archived' ? booleanFlag(args[name] === true ? 'true' : args[name], name) : args[name]]));
   if (spec.optionalDownload && args.format !== undefined && !['json', 'csv'].includes(args.format)) throw new UsageError('--format erwartet json oder csv');
   if (spec.optionalDownload && args.format === 'csv') need('out');
   if (spec.download) need('out');
@@ -114,7 +116,9 @@ export async function runExtra(command, args, ctx) {
   }
   const data = command === 'booking entry add'
     ? await writeBooking(url, { key, method: 'POST', path: target, body, parentId: args.id })
-    : await request(url, { method: spec.method ?? 'GET', path: target, query, ...(spec.fields ? { body } : {}), token: key });
+    : spec.method === 'DELETE'
+      ? await removeWorkflowRecord(url, { path: target, id: args.id ?? args._positional[0], token: key })
+      : await request(url, { method: spec.method ?? 'GET', path: target, query, ...(spec.fields ? { body } : {}), token: key });
   if (command === 'booking tax-cases' && !ctx.json) {
     process.stdout.write(`${taxCasesText(data)}\n`);
     return;
