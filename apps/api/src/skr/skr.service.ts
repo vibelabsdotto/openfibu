@@ -7,7 +7,13 @@ import {
 import { sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { DatabaseService } from '../database/database.service';
-import { tenantId } from '../common/tenant';
+import { currentTenant, tenantId } from '../common/tenant';
+import {
+  assertWorkflowRecordActive,
+  readWorkflowRemoval,
+  removeWorkflowRecord,
+  workflowRecordFilter,
+} from '../common/workflow-removal';
 import type { DbExecutor } from '../common/audit';
 import {
   masterdataWrite,
@@ -15,6 +21,8 @@ import {
   type HistoryQuery,
 } from '../common/masterdata-history';
 import { SKR_FRAMEWORKS, type CreateSkrDto, type UpdateSkrDto } from './dto';
+
+type WorkflowRemoval = Awaited<ReturnType<typeof readWorkflowRemoval>>;
 
 /** Minimal structural view on DatabaseService.db (raw SQL via drizzle `sql`). */
 interface ExecResult {
@@ -24,7 +32,7 @@ interface RawDb {
   execute(query: unknown): Promise<ExecResult>;
 }
 
-export interface SkrShape {
+export interface SkrShape extends WorkflowRemoval {
   id: string;
   framework: string;
   number: string;
@@ -51,7 +59,7 @@ const str = (v: string | null | undefined, fallback = ''): string =>
 const iso = (v: Date | string): string =>
   v instanceof Date ? v.toISOString() : String(v);
 
-function mapRow(r: SkrRow): SkrShape {
+function mapRow(r: SkrRow): Omit<SkrShape, keyof WorkflowRemoval> {
   return {
     id: String(r.id),
     framework: str(r.framework),
@@ -73,10 +81,9 @@ function assertFramework(framework: string): void {
 /**
  * SKR-Konten-CRUD (CONTRACT §2/`chart_of_accounts`, §4 `/v1/skr`).
  * Framework ausserhalb 03/04/07/14/49/51/70 -> 400. UNIQUE(framework,
- * number) -> 409. Standardkonten (`is_default=true`) sind schreib-/loesch-
- * geschuetzt, bis der Haken entfernt wird (`is_default:false` im selben
- * Update macht die Zeile editierbar). Loeschen bei Verwendung in
- * Bookings (`coa_id`/`counter_coa_id`) -> 409.
+ * number) -> 409. Änderungen an Name, Nummer und Rahmen eines Standardkontos
+ * benötigen `is_default:false` im selben Update. Die zentrale Workflow-Policy
+ * prüft das Entfernen aus der aktiven Kontenauswahl.
  */
 @Injectable()
 export class SkrService {
@@ -90,18 +97,30 @@ export class SkrService {
     return this.databaseService.db;
   }
 
-  async list(query: { framework?: string }): Promise<SkrShape[]> {
+  async list(query: {
+    framework?: string;
+    archived?: string;
+  }): Promise<SkrShape[]> {
     const framework = (query.framework ?? '').trim();
     if (framework) assertFramework(framework);
     const result =
       framework === ''
         ? await this.db.execute(
-            sql`select * from chart_of_accounts where tenant_id = ${tenantId()} order by framework asc, number asc`,
+            sql`select * from chart_of_accounts where tenant_id = ${tenantId()}
+              and ${workflowRecordFilter('skr', sql`chart_of_accounts.id`, query.archived === 'true')}
+              order by framework asc, number asc`,
           )
         : await this.db.execute(
-            sql`select * from chart_of_accounts where framework = ${framework} and tenant_id = ${tenantId()} order by number asc`,
+            sql`select * from chart_of_accounts where framework = ${framework} and tenant_id = ${tenantId()}
+              and ${workflowRecordFilter('skr', sql`chart_of_accounts.id`, query.archived === 'true')}
+              order by number asc`,
           );
-    return (result.rows as SkrRow[]).map(mapRow);
+    return Promise.all(
+      (result.rows as SkrRow[]).map(async (row) => ({
+        ...mapRow(row),
+        ...(await readWorkflowRemoval(this.db, 'skr', row.id)),
+      })),
+    );
   }
 
   async get(id: string, exec: DbExecutor = this.db): Promise<SkrShape> {
@@ -110,7 +129,10 @@ export class SkrService {
     );
     const first = (result.rows as SkrRow[])[0];
     if (!first) throw new NotFoundException({ error: 'not_found' });
-    return mapRow(first);
+    return {
+      ...mapRow(first),
+      ...(await readWorkflowRemoval(exec, 'skr', id)),
+    };
   }
 
   async create(dto: CreateSkrDto): Promise<SkrShape> {
@@ -134,6 +156,7 @@ export class SkrService {
 
   async update(id: string, dto: UpdateSkrDto): Promise<SkrShape> {
     return masterdataWrite(this.databaseService, async (exec) => {
+      await assertWorkflowRecordActive(exec, 'skr', id);
       const current = await this.get(id, exec);
       if (dto.framework !== undefined) assertFramework(dto.framework);
       const nextFramework = dto.framework ?? current.framework;
@@ -168,22 +191,9 @@ export class SkrService {
     });
   }
 
-  async remove(id: string): Promise<{ ok: true }> {
-    return masterdataWrite(this.databaseService, async (exec) => {
-      const current = await this.get(id, exec);
-      if (current.is_default) {
-        throw new ConflictException({ error: 'conflict' });
-      }
-      const refs = await exec.execute(
-        sql`select 1 from bookings where (coa_id = ${id} or counter_coa_id = ${id}) and tenant_id = ${tenantId()} limit 1`,
-      );
-      if (refs.rows.length > 0) {
-        throw new ConflictException({ error: 'conflict' });
-      }
-      await exec.execute(
-        sql`delete from chart_of_accounts where id = ${id} and tenant_id = ${tenantId()}`,
-      );
-      return { ok: true };
-    });
+  async remove(id: string) {
+    return masterdataWrite(this.databaseService, (exec) =>
+      removeWorkflowRecord(exec, 'skr', id, currentTenant().email),
+    );
   }
 }

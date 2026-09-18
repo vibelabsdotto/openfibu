@@ -18,6 +18,12 @@ import {
 } from './depreciation';
 import { DatabaseService } from '../database/database.service';
 import { currentTenant, tenantId } from '../common/tenant';
+import {
+  assertWorkflowRecordActive,
+  readWorkflowRemoval,
+  removeWorkflowRecord,
+  workflowRecordFilter,
+} from '../common/workflow-removal';
 import { writeAudit, type DbExecutor } from '../common/audit';
 import { assertPeriodOpen } from '../common/periods';
 import {
@@ -152,7 +158,8 @@ export interface AssetReferences {
   fixed_asset_account: AccountRef | null;
   depreciation_account: AccountRef | null;
 }
-export interface AssetRegisterRow extends AssetDto, AssetReferences {
+type AssetView = AssetDto & Awaited<ReturnType<typeof readWorkflowRemoval>>;
+export interface AssetRegisterRow extends AssetView, AssetReferences {
   category_name: string | null;
   asset_status: 'active' | 'depreciated' | 'disposed';
   planned_depreciation: number | null;
@@ -309,6 +316,7 @@ export class AssetsService {
     lock = false,
   ): Promise<AssetRow> {
     uuid(id);
+    if (lock) await assertWorkflowRecordActive(exec, 'asset', id);
     const result = await exec.execute(
       sql`select ${projection} from assets a where a.id=${id} and a.tenant_id=${tenantId()} ${lock ? sql`for update` : sql``}`,
     );
@@ -402,9 +410,10 @@ export class AssetsService {
     }));
   }
   async list(query: {
+    archived?: unknown;
     method?: unknown;
     parent_id?: unknown;
-  }): Promise<{ assets: AssetDto[] }> {
+  }): Promise<{ assets: AssetView[] }> {
     const method =
       query.method == null || query.method === '' ? null : text(query.method);
     if (method !== null && !METHODS.has(method)) bad();
@@ -413,9 +422,16 @@ export class AssetsService {
         ? null
         : uuid(query.parent_id);
     const result = await this.db.execute(
-      sql`select ${projection} from assets a where a.tenant_id=${tenantId()} ${method ? sql`and a.method=${method}` : sql``} ${parent ? sql`and a.parent_id=${parent}` : sql``} order by a.acquired_at desc, a.id`,
+      sql`select ${projection} from assets a where a.tenant_id=${tenantId()} and ${workflowRecordFilter('asset', sql`a.id`, query.archived === 'true')} ${method ? sql`and a.method=${method}` : sql``} ${parent ? sql`and a.parent_id=${parent}` : sql``} order by a.acquired_at desc, a.id`,
     );
-    return { assets: (result.rows as unknown as AssetRow[]).map(mapAsset) };
+    return {
+      assets: await Promise.all(
+        (result.rows as unknown as AssetRow[]).map(async (row) => ({
+          ...mapAsset(row),
+          ...(await readWorkflowRemoval(this.db, 'asset', row.id)),
+        })),
+      ),
+    };
   }
 
   async register(query: Record<string, unknown>) {
@@ -437,6 +453,7 @@ export class AssetsService {
       const report = await this.bilanz.assetRegister(year, tx);
       const raw = await tx.execute(sql`select ${projection} from assets a
         where a.tenant_id=${tenantId()} and a.acquired_at<=${`${year}-12-31`}
+        and ${workflowRecordFilter('asset', sql`a.id`, query.archived === 'true')}
         order by a.acquired_at desc,a.id`);
       const rows = raw.rows as AssetRow[];
       const references = await this.references(rows, tx);
@@ -447,6 +464,7 @@ export class AssetsService {
         if (!values) throw new Error('asset_register_row_missing');
         const item: AssetRegisterRow = {
           ...mapAsset(row),
+          ...(await readWorkflowRemoval(tx, 'asset', row.id)),
           ...references.get(row.id)!,
           category_name:
             typeof values.category_name === 'string'
@@ -482,7 +500,7 @@ export class AssetsService {
       const yearRows =
         await tx.execute(sql`select extract(year from min(acquired_at))::int as first,
         greatest(extract(year from max(acquired_at))::int,extract(year from current_date)::int,${year}::int) as last
-        from assets where tenant_id=${tenantId()}`);
+        from assets where tenant_id=${tenantId()} and ${workflowRecordFilter('asset', sql`assets.id`, query.archived === 'true')}`);
       const available = yearRows.rows[0] as {
         first: number | null;
         last: number;
@@ -561,6 +579,7 @@ export class AssetsService {
       const found =
         await tx.execute(sql`select b.*,b.booking_date::text as booking_date,booking_tax_components_valid(b) as tax_components_valid from bookings b
         where b.tenant_id=${tenantId()} and b.type='entry' and b.status='posted' and b.amount>0
+          and ${workflowRecordFilter('booking', sql`b.id`)}
           and not exists(select 1 from assets a where a.tenant_id=b.tenant_id and a.booking_id=b.id)
           and not exists(select 1 from accounting_periods p where p.tenant_id=b.tenant_id
             and p.period=to_char(b.booking_date,'YYYY-MM') and p.locked)
@@ -572,7 +591,7 @@ export class AssetsService {
           coa_id: string;
         }
       >;
-      const accounts = await assetAccounts(tx);
+      const accounts = await assetAccounts(tx, undefined, true);
       const candidates = rows.filter((row) => {
         const fixed = accounts.get(row.coa_id);
         return (
@@ -593,6 +612,7 @@ export class AssetsService {
       const documents = await acquisitionDocuments(
         tx,
         candidates.map((row) => row.id),
+        true,
       );
       const items: Acquisition[] = [];
       for (const row of candidates) {
@@ -680,8 +700,12 @@ export class AssetsService {
     lock = true,
   ) {
     if (!fixed || !expense || fixed === expense) bad('asset_accounts_invalid');
+    if (lock) {
+      await assertWorkflowRecordActive(exec, 'skr', fixed);
+      await assertWorkflowRecordActive(exec, 'skr', expense);
+    }
     const result = await exec.execute(
-      sql`select id,framework,number,name from chart_of_accounts where tenant_id=${tenantId()} and id in (${fixed},${expense}) order by id ${lock ? sql`for share` : sql``}`,
+      sql`select id,framework,number,name from chart_of_accounts where tenant_id=${tenantId()} and id in (${fixed},${expense}) and ${workflowRecordFilter('skr', sql`chart_of_accounts.id`)} order by id ${lock ? sql`for share` : sql``}`,
     );
     const rows = result.rows as Array<{
       id: string;
@@ -703,8 +727,9 @@ export class AssetsService {
     acquiredAt: string,
     lock = true,
   ): Promise<Record<string, unknown>> {
+    if (lock) await assertWorkflowRecordActive(exec, 'booking', bookingId);
     const result = await exec.execute(
-      sql`select b.*,b.booking_date::text as booking_date,booking_tax_components_valid(b) as tax_components_valid from bookings b where b.id=${bookingId} and b.tenant_id=${tenantId()} ${lock ? sql`for update` : sql``}`,
+      sql`select b.*,b.booking_date::text as booking_date,booking_tax_components_valid(b) as tax_components_valid from bookings b where b.id=${bookingId} and b.tenant_id=${tenantId()} and ${workflowRecordFilter('booking', sql`b.id`)} ${lock ? sql`for update` : sql``}`,
     );
     const entry = result.rows[0] as Record<string, unknown> | undefined;
     if (!acquisitionMatches(entry, fixed, cost, acquiredAt))
@@ -767,6 +792,11 @@ export class AssetsService {
       if (life === null) life = lifeOf(cat.useful_life_years);
     }
     const parentRow = parent ? await this.findById(parent, exec, lock) : null;
+    if (
+      parentRow &&
+      (await readWorkflowRemoval(exec, 'asset', parentRow.id)).archived
+    )
+      conflict('workflow_record_archived');
     if (parentRow && (await readDisposal(exec, parentRow.id)))
       conflict('asset_already_disposed');
     const accounts = await this.checkAccounts(
@@ -789,9 +819,13 @@ export class AssetsService {
     );
     if (duplicate.rows.length) conflict('asset_acquisition_already_linked');
     const documents =
-      (await acquisitionDocuments(exec, [bookingId])).get(bookingId) ?? [];
+      (await acquisitionDocuments(exec, [bookingId], true)).get(bookingId) ??
+      [];
     if (!documents.some((document) => document.has_original))
       bad('asset_acquisition_evidence_required');
+    if (lock)
+      for (const document of documents)
+        await assertWorkflowRecordActive(exec, 'document', document.id);
     const rate =
       method === 'declining'
         ? normalizeDecliningRate(
@@ -948,7 +982,7 @@ export class AssetsService {
     });
   }
   async get(id: string): Promise<
-    AssetDto &
+    AssetView &
       AssetReferences & {
         schedule: ScheduleDto[];
         children: { id: string; inventory_number: string; name: string }[];
@@ -961,6 +995,7 @@ export class AssetsService {
     );
     return {
       ...mapAsset(row),
+      ...(await readWorkflowRemoval(this.db, 'asset', id)),
       ...(await this.references([row], this.db)).get(row.id)!,
       schedule: await this.buildSchedule(row),
       disposal: await readDisposal(this.db, id),
@@ -1003,9 +1038,11 @@ export class AssetsService {
       return mapAsset(after);
     });
   }
-  async remove(id: string): Promise<{ ok: boolean }> {
-    await this.findById(id);
-    return conflict('asset_history_retained');
+  async remove(id: string) {
+    uuid(id);
+    return this.database.transaction((tx) =>
+      removeWorkflowRecord(tx, 'asset', id, currentTenant().email),
+    );
   }
   async runDepreciation(
     id: string,
@@ -1151,6 +1188,9 @@ export class AssetsService {
             row.acquiredAt,
           );
           const evidence = await disposalEvidence(tx, document);
+          await assertWorkflowRecordActive(tx, 'skr', residualCoa);
+          if (invoice) await assertWorkflowRecordActive(tx, 'invoice', invoice);
+          if (revenue) await assertWorkflowRecordActive(tx, 'booking', revenue);
           // Lock external sources before computing the immutable snapshot. Raw
           // invoice cancellation/reversal uses the same tenant journal lock.
           await tx.execute(

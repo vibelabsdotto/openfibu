@@ -17,8 +17,11 @@ export class SkrController {
   constructor(private readonly skr: SkrService) {}
 
   @Get()
-  list(@Query('framework') framework?: string) {
-    return this.skr.list({ framework });
+  list(
+    @Query('framework') framework?: string,
+    @Query('archived') archived?: string,
+  ) {
+    return this.skr.list({ framework, archived });
   }
 
   @Post()
@@ -47,8 +50,7 @@ export class SkrController {
   }
 
   @Delete(':id')
-  @HttpCode(200)
-  remove(@Param('id') id: string) {
+  delete(@Param('id') id: string) {
     return this.skr.remove(id);
   }
 }

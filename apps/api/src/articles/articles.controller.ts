@@ -17,8 +17,8 @@ export class ArticlesController {
   constructor(private readonly articles: ArticlesService) {}
 
   @Get()
-  list(@Query('active') active?: string) {
-    return this.articles.list({ active });
+  list(@Query('active') active?: string, @Query('archived') archived?: string) {
+    return this.articles.list({ active, archived });
   }
 
   @Post()
@@ -38,8 +38,7 @@ export class ArticlesController {
   }
 
   @Delete(':id')
-  @HttpCode(200)
-  remove(@Param('id') id: string) {
+  delete(@Param('id') id: string) {
     return this.articles.remove(id);
   }
 }

@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   Post,
@@ -29,6 +30,11 @@ export class FilingsController {
   @Get(':id')
   get(@Param() params: FilingIdDto) {
     return this.filings.get(params.id);
+  }
+
+  @Delete(':id')
+  delete(@Param() params: FilingIdDto) {
+    return this.filings.remove(params.id);
   }
 
   @Post()

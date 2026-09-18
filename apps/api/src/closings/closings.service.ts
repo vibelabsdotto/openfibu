@@ -12,6 +12,12 @@ import { readDocumentOriginal } from '../documents/document-storage';
 import { DatabaseService } from '../database/database.service';
 import type { DbExecutor } from '../common/audit';
 import { currentTenant, tenantId } from '../common/tenant';
+import {
+  assertWorkflowRecordActive,
+  readWorkflowRemoval,
+  removeWorkflowRecord,
+  workflowRecordFilter,
+} from '../common/workflow-removal';
 import { classifyAccount } from '../common/account-class';
 import { bookingControls } from '../common/booking-evidence';
 import { TAX_MODEL_VERSION, TAX_RULE_VERSION } from '../common/tax-cases';
@@ -135,7 +141,10 @@ export class ClosingsService {
     const offset = (page - 1) * limit;
     if (!Number.isSafeInteger(offset))
       throw new BadRequestException({ error: 'bad_request' });
-    const where = [sql`c.tenant_id=${tenantId()}`];
+    const where = [
+      sql`c.tenant_id=${tenantId()}`,
+      workflowRecordFilter('closing', sql`c.id`, query.archived === 'true'),
+    ];
     if (query.year !== undefined) where.push(sql`c.year=${query.year}`);
     const result = await this.database.db
       .execute(sql`with matching as (select ${projection} from closing_records c where ${sql.join(where, sql` and `)}),
@@ -143,7 +152,12 @@ export class ClosingsService {
    select (select count(*) from matching) as total,coalesce((select jsonb_agg(to_jsonb(p) order by p.created_at desc,p.id desc) from page_rows p),'[]'::jsonb) as data`);
     const row = result.rows[0] as { total: string; data: ClosingRecord[] };
     return {
-      data: row.data.map(record),
+      data: await Promise.all(
+        row.data.map(async (item) => ({
+          ...record(item),
+          ...(await readWorkflowRemoval(this.database.db, 'closing', item.id)),
+        })),
+      ),
       total: Number(row.total),
       page,
       limit,
@@ -151,6 +165,13 @@ export class ClosingsService {
   }
   get(id: string) {
     return this.getFrom(this.database.db, id);
+  }
+  async remove(id: string) {
+    this.owner();
+    return this.mutate(
+      (tx) => removeWorkflowRecord(tx, 'closing', id, currentTenant().email),
+      'Aus dem aktiven Abschlussworkflow entfernt; Originalstand bleibt erhalten.',
+    );
   }
   async document(id: string, documentId: string) {
     await this.get(id);
@@ -173,6 +194,8 @@ export class ClosingsService {
     return this.mutate(async (tx) => {
       await this.lock(tx, dto.year);
       const latest = await this.latest(tx, dto.year);
+      // An archived predecessor is retained ancestry, not a workflow target.
+      // Never filter or renumber the immutable version chain.
       const previous = dto.replaces_id
         ? await this.getFrom(tx, dto.replaces_id)
         : null;
@@ -199,6 +222,7 @@ export class ClosingsService {
     return this.mutate(async (tx) => {
       const identity = await this.getFrom(tx, id);
       await this.lock(tx, identity.year);
+      await assertWorkflowRecordActive(tx, 'closing', id);
       const closing = await this.getFrom(tx, id);
       if (closing.events.length)
         throw new ConflictException({ error: 'closing_event_conflict' });
@@ -253,13 +277,16 @@ export class ClosingsService {
     if (currentTenant().role !== 'owner')
       throw new ForbiddenException({ error: 'owner_only' });
   }
-  private async getFrom(tx: DbExecutor, id: string): Promise<ClosingRecord> {
+  private async getFrom(tx: DbExecutor, id: string) {
     const result = await tx.execute(
       sql`select ${projection} from closing_records c where c.tenant_id=${tenantId()} and c.id=${id}`,
     );
     const row = result.rows[0] as ClosingRecord | undefined;
     if (!row) throw new NotFoundException({ error: 'not_found' });
-    return record(row);
+    return {
+      ...record(row),
+      ...(await readWorkflowRemoval(tx, 'closing', id)),
+    };
   }
   private async latest(tx: DbExecutor, year: number) {
     const result = await tx.execute(
@@ -671,6 +698,7 @@ export class ClosingsService {
     };
   }
   private async original(tx: DbExecutor, id: string): Promise<Original> {
+    await assertWorkflowRecordActive(tx, 'document', id);
     const result = await tx.execute(
       sql`select to_jsonb(d)-'path' as metadata,path from documents d where tenant_id=${tenantId()} and id=${id} for share`,
     );
@@ -721,6 +749,9 @@ export class ClosingsService {
       return await this.database.transaction(
         async (tx) => {
           await tx.execute(sql`set local lock_timeout='5s'`);
+          await tx.execute(
+            sql`select journal_lock_tenant(${tenantId()}::uuid)`,
+          );
           return fn(tx);
         },
         { actor: currentTenant().email, reason },

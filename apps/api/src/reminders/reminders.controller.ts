@@ -3,7 +3,6 @@ import {
   Controller,
   Delete,
   Get,
-  HttpCode,
   Param,
   Post,
   Put,
@@ -17,11 +16,14 @@ export class RemindersController {
   constructor(private readonly reminders: RemindersService) {}
 
   @Get()
-  list(@Query('due_within_days') dueWithinDays?: string) {
+  list(
+    @Query('due_within_days') dueWithinDays?: string,
+    @Query('archived') archived?: string,
+  ) {
     if (dueWithinDays !== undefined) {
       return this.reminders.duePreview(Number(dueWithinDays));
     }
-    return this.reminders.list();
+    return this.reminders.list(archived === 'true');
   }
 
   @Post()
@@ -40,8 +42,7 @@ export class RemindersController {
   }
 
   @Delete(':id')
-  @HttpCode(200)
-  remove(@Param('id') id: string) {
+  delete(@Param('id') id: string) {
     return this.reminders.remove(id);
   }
 }

@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import type { DbExecutor } from '../common/audit';
 import { tenantId } from '../common/tenant';
+import { workflowRecordFilter } from '../common/workflow-removal';
 import { journalRows } from '../bookings/journal-read';
 import { deductibleTaxAmount, taxCaseIssues } from '../common/tax-cases';
 import { readTaxSource } from '../ustva/tax-source';
@@ -34,6 +35,7 @@ export function documentRef(document: AssetDocument): DocumentRef {
 export async function acquisitionDocuments(
   exec: DbExecutor,
   bookingIds: string[],
+  activeOnly = false,
 ): Promise<Map<string, AssetDocument[]>> {
   const result = new Map<string, AssetDocument[]>();
   const tid = tenantId();
@@ -55,6 +57,7 @@ export async function acquisitionDocuments(
       await exec.execute(sql`select d.id,d.number,d.filename,d.date::text,d.content_sha256,d.bytes,
       (d.path<>'' and d.content_sha256 ~ '^[a-f0-9]{64}$' and d.bytes>0) as has_original
       from documents d where d.tenant_id=${tid}
+        ${activeOnly ? sql`and ${workflowRecordFilter('document', sql`d.id`)}` : sql``}
         and d.id in (${sql.join(
           ids.map((id) => sql`${id}::uuid`),
           sql`,`,
@@ -75,10 +78,12 @@ export async function acquisitionDocuments(
 export async function assetAccounts(
   exec: DbExecutor,
   ids?: string[],
+  activeOnly = false,
 ): Promise<Map<string, AccountRef & { framework: string }>> {
   const result =
     await exec.execute(sql`select id,number,name,framework from chart_of_accounts
     where tenant_id=${tenantId()}
+    ${activeOnly ? sql`and ${workflowRecordFilter('skr', sql`chart_of_accounts.id`)}` : sql``}
     ${
       ids
         ? ids.length

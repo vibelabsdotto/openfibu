@@ -6,7 +6,13 @@ import {
 import { sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { DatabaseService } from '../database/database.service';
-import { tenantId } from '../common/tenant';
+import { currentTenant, tenantId } from '../common/tenant';
+import {
+  assertWorkflowRecordActive,
+  readWorkflowRemoval,
+  removeWorkflowRecord,
+  workflowRecordFilter,
+} from '../common/workflow-removal';
 import { toEur } from '../money';
 import type { CreateReminderDto, UpdateReminderDto } from './dto';
 import { supplementAccepted } from '../invoices/tax-completion-query';
@@ -68,14 +74,19 @@ export class RemindersService {
     return this.databaseService.db;
   }
 
-  async list(): Promise<ReminderShape[]> {
+  async list(archived = false) {
     const res = await this.db.execute(
       sql`select r.*, i.number as invoice_number from reminders r
         left join invoices i on i.id = r.invoice_id and i.tenant_id = ${tenantId()}
-        where r.tenant_id = ${tenantId()}
+        where r.tenant_id = ${tenantId()} and ${workflowRecordFilter('reminder', sql`r.id`, archived)}
         order by r.sent_at desc`,
     );
-    return (res.rows as ReminderRow[]).map(mapReminder);
+    return Promise.all(
+      (res.rows as ReminderRow[]).map(async (row) => ({
+        ...mapReminder(row),
+        ...(await readWorkflowRemoval(this.db, 'reminder', row.id)),
+      })),
+    );
   }
 
   /** Due dates remain visible independently of the pending invoice's payment status. */
@@ -91,9 +102,10 @@ export class RemindersService {
       sql`select i.id, i.number, i.due_date, i.status, i.gross_total,
         i.pending_tax is not null as pending_tax, ${supplementAccepted} as supplement_accepted,
         coalesce((select sum(p.amount) from invoice_payments p where p.invoice_id = i.id and p.tenant_id = ${tenantId()}), 0) as paid_sum,
-        (select count(*) from reminders r where r.invoice_id = i.id and r.tenant_id = ${tenantId()}) as reminders_sent
+        (select count(*) from reminders r where r.invoice_id = i.id and r.tenant_id = ${tenantId()} and ${workflowRecordFilter('reminder', sql`r.id`)}) as reminders_sent
         from invoices i
         where (i.document_type = 'invoice' or i.document_type is null) and i.tenant_id = ${tenantId()}
+        and ${workflowRecordFilter('invoice', sql`i.id`)}
         and (i.status in ('sent', 'partial', 'overdue') or
           (i.status='final' and i.pending_tax is not null and (${originalAccepted} or ${supplementAccepted})))
         and i.due_date is not null and i.due_date <= ${horizon}
@@ -133,59 +145,69 @@ export class RemindersService {
 
   async create(dto: CreateReminderDto): Promise<ReminderShape> {
     assertLevel(dto.level);
-    const inv = await this.db.execute(
-      sql`select i.id, i.number, i.pending_tax is not null as pending_tax,
+    return this.databaseService.transaction(async (tx) => {
+      await tx.execute(sql`select journal_lock_tenant(${tenantId()}::uuid)`);
+      await assertWorkflowRecordActive(tx, 'invoice', dto.invoice_id);
+      const inv = await tx.execute(
+        sql`select i.id, i.number, i.pending_tax is not null as pending_tax,
         ${supplementAccepted} as supplement_accepted
         from invoices i where i.id = ${dto.invoice_id} and i.tenant_id = ${tenantId()}`,
-    );
-    if (inv.rows.length === 0) {
-      throw new NotFoundException({ error: 'invoice_not_found' });
-    }
-    const invoice = inv.rows[0] as {
-      pending_tax?: boolean;
-      supplement_accepted?: boolean;
-    };
-    // Conservative product gate, not a determination of the customer's legal duty to pay.
-    if (invoice.pending_tax && !invoice.supplement_accepted)
-      throw new BadRequestException({
-        error: 'pending_tax_completion_required',
-      });
-    const id = randomUUID();
-    await this.db.execute(
-      sql`insert into reminders (id, tenant_id, invoice_id, level, sent_at, notes)
+      );
+      if (inv.rows.length === 0) {
+        throw new NotFoundException({ error: 'invoice_not_found' });
+      }
+      const invoice = inv.rows[0] as {
+        pending_tax?: boolean;
+        supplement_accepted?: boolean;
+      };
+      // Conservative product gate, not a determination of the customer's legal duty to pay.
+      if (invoice.pending_tax && !invoice.supplement_accepted)
+        throw new BadRequestException({
+          error: 'pending_tax_completion_required',
+        });
+      const id = randomUUID();
+      await tx.execute(
+        sql`insert into reminders (id, tenant_id, invoice_id, level, sent_at, notes)
         values (${id}, ${tenantId()}, ${dto.invoice_id}, ${dto.level},
           ${dto.sent_at ?? new Date().toISOString()}, ${dto.notes ?? ''})`,
-    );
-    return this.get(id);
+      );
+      return this.get(id, tx);
+    });
   }
 
-  async get(id: string): Promise<ReminderShape> {
-    const res = await this.db.execute(
+  async get(id: string, tx: SalesDb = this.db) {
+    const res = await tx.execute(
       sql`select r.*, i.number as invoice_number from reminders r
         left join invoices i on i.id = r.invoice_id and i.tenant_id = ${tenantId()} where r.id = ${id} and r.tenant_id = ${tenantId()}`,
     );
     const row = res.rows[0] as ReminderRow | undefined;
     if (!row) throw new NotFoundException({ error: 'not_found' });
-    return mapReminder(row);
+    return {
+      ...mapReminder(row),
+      ...(await readWorkflowRemoval(tx, 'reminder', id)),
+    };
   }
 
   async update(id: string, dto: UpdateReminderDto): Promise<ReminderShape> {
-    const current = await this.get(id);
     if (dto.level !== undefined) assertLevel(dto.level);
-    await this.db.execute(
-      sql`update reminders set level = ${dto.level ?? current.level},
+    return this.databaseService.transaction(async (tx) => {
+      await tx.execute(sql`select journal_lock_tenant(${tenantId()}::uuid)`);
+      await assertWorkflowRecordActive(tx, 'reminder', id);
+      const current = await this.get(id, tx);
+      await assertWorkflowRecordActive(tx, 'invoice', current.invoice_id);
+      await tx.execute(
+        sql`update reminders set level = ${dto.level ?? current.level},
         sent_at = ${dto.sent_at ?? current.sent_at},
         notes = ${dto.notes ?? current.notes} where id = ${id} and tenant_id = ${tenantId()}`,
-    );
-    return this.get(id);
+      );
+      return this.get(id, tx);
+    });
   }
 
-  async remove(id: string): Promise<{ ok: true }> {
-    await this.get(id);
-    await this.db.execute(
-      sql`delete from reminders where id = ${id} and tenant_id = ${tenantId()}`,
+  async remove(id: string) {
+    return this.databaseService.transaction((tx) =>
+      removeWorkflowRecord(tx, 'reminder', id, currentTenant().email),
     );
-    return { ok: true };
   }
 }
 

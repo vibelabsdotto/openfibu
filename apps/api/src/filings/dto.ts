@@ -37,6 +37,9 @@ function queryInteger({ value }: { value: unknown }): unknown {
     : value;
 }
 export class ListFilingsDto {
+  @ValidateIf((_object, value: unknown) => value !== undefined)
+  @IsIn(['true', 'false'])
+  archived?: string;
   @Transform(queryInteger)
   @IsInt()
   @Min(1)

@@ -12,6 +12,12 @@ import { readDocumentOriginal } from '../documents/document-storage';
 import { DatabaseService } from '../database/database.service';
 import type { DbExecutor } from '../common/audit';
 import { currentTenant, tenantId } from '../common/tenant';
+import {
+  assertWorkflowRecordActive,
+  readWorkflowRemoval,
+  removeWorkflowRecord,
+  workflowRecordFilter,
+} from '../common/workflow-removal';
 import { UstvaService } from '../ustva/ustva.service';
 import type { UstvaSums } from '../common/tax';
 import type {
@@ -22,6 +28,8 @@ import type {
 import type { FilingEvent, FilingRecord } from './filings.types';
 
 const MAX_EVIDENCE_BYTES = 25 * 1024 * 1024;
+type FilingView = FilingRecord &
+  Awaited<ReturnType<typeof readWorkflowRemoval>>;
 type StoredEvent = Omit<FilingEvent, 'created_at' | 'document_bytes'> & {
   created_at: Date | string;
   document_bytes: string | number;
@@ -71,7 +79,7 @@ export class FilingsService {
   constructor(private readonly database: DatabaseService) {}
 
   async list(query: ListFilingsDto): Promise<{
-    data: FilingRecord[];
+    data: FilingView[];
     total: number;
     page: number;
     limit: number;
@@ -80,7 +88,10 @@ export class FilingsService {
     const offset = (page - 1) * limit;
     if (!Number.isSafeInteger(offset))
       throw new BadRequestException({ error: 'bad_request' });
-    const filters = [sql`f.tenant_id=${tenantId()}`];
+    const filters = [
+      sql`f.tenant_id=${tenantId()}`,
+      workflowRecordFilter('filing', sql`f.id`, query.archived === 'true'),
+    ];
     if (query.kind !== undefined) filters.push(sql`f.kind=${query.kind}`);
     if (query.period !== undefined) filters.push(sql`f.period=${query.period}`);
     if (query.method !== undefined) filters.push(sql`f.method=${query.method}`);
@@ -92,15 +103,28 @@ export class FilingsService {
         coalesce((select jsonb_agg(to_jsonb(p) order by p.created_at desc, p.id desc) from page_rows p), '[]'::jsonb) as data`);
     const row = result.rows[0] as { total: string; data: StoredRecord[] };
     return {
-      data: row.data.map(record),
+      data: await Promise.all(
+        row.data.map(async (item) => ({
+          ...record(item),
+          ...(await readWorkflowRemoval(this.database.db, 'filing', item.id)),
+        })),
+      ),
       total: Number(row.total),
       page,
       limit,
     };
   }
 
-  get(id: string): Promise<FilingRecord> {
+  get(id: string): Promise<FilingView> {
     return this.getFrom(this.database.db, id);
+  }
+
+  async remove(id: string) {
+    this.assertOwner();
+    return this.mutate(
+      (tx) => removeWorkflowRecord(tx, 'filing', id, currentTenant().email),
+      'Aus dem aktiven Abgabeworkflow entfernt; Originalstand bleibt erhalten.',
+    );
   }
 
   async create(dto: CreateFilingDto): Promise<FilingRecord> {
@@ -108,6 +132,8 @@ export class FilingsService {
     return this.mutate(async (tx) => {
       await this.lockJournal(tx);
       await this.lockChain(tx, dto.kind, dto.period);
+      // An archived predecessor is retained ancestry, not a workflow target.
+      // Never filter or renumber the immutable version chain.
       const previous = dto.replaces_id
         ? await this.getFrom(tx, dto.replaces_id)
         : null;
@@ -143,6 +169,7 @@ export class FilingsService {
       if (dto.type === 'submitted') await this.lockJournal(tx);
       const identity = await this.getFrom(tx, id);
       await this.lockChain(tx, identity.kind, identity.period);
+      await assertWorkflowRecordActive(tx, 'filing', id);
       // Reload history after waiting for a concurrent append to commit.
       const filing = await this.getFrom(tx, id);
       if (dto.type === 'submitted') {
@@ -172,13 +199,13 @@ export class FilingsService {
       throw new ForbiddenException({ error: 'owner_only' });
   }
 
-  private async getFrom(tx: DbExecutor, id: string): Promise<FilingRecord> {
+  private async getFrom(tx: DbExecutor, id: string): Promise<FilingView> {
     const result = await tx.execute(
       sql`select ${projection} from filing_records f where f.tenant_id=${tenantId()} and f.id=${id}`,
     );
     const row = result.rows[0] as StoredRecord | undefined;
     if (!row) throw new NotFoundException({ error: 'not_found' });
-    return record(row);
+    return { ...record(row), ...(await readWorkflowRemoval(tx, 'filing', id)) };
   }
 
   private async latestId(
@@ -230,6 +257,7 @@ export class FilingsService {
     tx: DbExecutor,
     id: string,
   ): Promise<{ hash: string; bytes: number }> {
+    await assertWorkflowRecordActive(tx, 'document', id);
     const found = await tx.execute(
       sql`select path,bytes,content_sha256 from documents where tenant_id=${tenantId()} and id=${id} for share`,
     );
@@ -283,6 +311,9 @@ export class FilingsService {
       return await this.database.transaction(
         async (tx) => {
           await tx.execute(sql`set local lock_timeout = '5s'`);
+          await tx.execute(
+            sql`select journal_lock_tenant(${tenantId()}::uuid)`,
+          );
           return fn(tx);
         },
         { actor: currentTenant().email, reason },

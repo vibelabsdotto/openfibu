@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { readDocumentOriginal } from '../documents/document-storage';
 import type { DbExecutor } from '../common/audit';
 import { tenantId } from '../common/tenant';
+import { assertWorkflowRecordActive } from '../common/workflow-removal';
 import { toEur } from '../money';
 
 export interface DisposeAssetInput {
@@ -87,6 +88,7 @@ export async function disposalEvidence(
   exec: DbExecutor,
   documentId: string,
 ): Promise<{ hash: string; bytes: number }> {
+  await assertWorkflowRecordActive(exec, 'document', documentId);
   const result = await exec.execute(
     sql`select path,bytes,content_sha256 from documents where tenant_id=${tenantId()} and id=${documentId} for share`,
   );

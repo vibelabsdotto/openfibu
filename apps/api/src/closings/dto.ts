@@ -66,6 +66,9 @@ function integer({ value }: { value: unknown }) {
     : value;
 }
 export class ListClosingsDto {
+  @ValidateIf((_object, value: unknown) => value !== undefined)
+  @IsIn(['true', 'false'])
+  archived?: string;
   @Transform(integer) @IsInt() @Min(1) @Max(Number.MAX_SAFE_INTEGER) page = 1;
   @Transform(integer) @IsInt() @Min(1) @Max(100) limit = 25;
   @ValidateIf((_object, value: unknown) => value !== undefined)

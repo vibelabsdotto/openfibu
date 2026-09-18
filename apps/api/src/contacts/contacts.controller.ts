@@ -30,8 +30,9 @@ export class ContactsController {
     @Query('search') search?: string,
     @Query('page') page?: string,
     @Query('limit') limit?: string,
+    @Query('archived') archived?: string,
   ) {
-    return this.contacts.list({ type, search, page, limit });
+    return this.contacts.list({ type, search, page, limit, archived });
   }
 
   @Post()
@@ -86,8 +87,7 @@ export class ContactsController {
   }
 
   @Delete(':id')
-  @HttpCode(200)
-  remove(@Param('id') id: string) {
+  delete(@Param('id') id: string) {
     return this.contacts.remove(id);
   }
 }

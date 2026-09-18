@@ -17,8 +17,8 @@ export class BankAccountsController {
   constructor(private readonly accounts: BankAccountsService) {}
 
   @Get()
-  list() {
-    return this.accounts.list();
+  list(@Query('archived') archived?: string) {
+    return this.accounts.list({ archived });
   }
 
   @Post()
@@ -47,8 +47,7 @@ export class BankAccountsController {
   }
 
   @Delete(':id')
-  @HttpCode(200)
-  remove(@Param('id') id: string) {
+  delete(@Param('id') id: string) {
     return this.accounts.remove(id);
   }
 }

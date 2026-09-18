@@ -6,7 +6,13 @@ import {
 import { sql, type SQL } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { DatabaseService } from '../database/database.service';
-import { tenantId } from '../common/tenant';
+import { currentTenant, tenantId } from '../common/tenant';
+import {
+  assertWorkflowRecordActive,
+  readWorkflowRemoval,
+  removeWorkflowRecord,
+  workflowRecordFilter,
+} from '../common/workflow-removal';
 import {
   loadInvoiceLogo,
   storeInvoiceLogo,
@@ -24,6 +30,8 @@ import type {
   PersonDetailsDto,
   UpdateContactDto,
 } from './dto';
+
+type WorkflowRemoval = Awaited<ReturnType<typeof readWorkflowRemoval>>;
 
 /** Minimal structural view on DatabaseService.db (raw SQL via drizzle `sql`). */
 interface ExecResult {
@@ -54,7 +62,7 @@ export interface ContactAddressShape {
   country: string;
 }
 
-export interface ContactShape {
+export interface ContactShape extends WorkflowRemoval {
   id: string;
   entity_type: string;
   display_name: string;
@@ -132,6 +140,7 @@ export class ContactsService {
     search?: string;
     page?: string | number;
     limit?: string | number;
+    archived?: string;
   }): Promise<ContactShape[]> {
     const page = Math.max(1, parseInt(String(query.page ?? 1), 10) || 1);
     const limit = Math.min(
@@ -146,7 +155,14 @@ export class ContactsService {
       throw new BadRequestException({ error: 'bad_request' });
     }
 
-    const conditions: SQL[] = [sql`contacts.tenant_id = ${tenantId()}`];
+    const conditions: SQL[] = [
+      sql`contacts.tenant_id = ${tenantId()}`,
+      workflowRecordFilter(
+        'contact',
+        sql`contacts.id`,
+        query.archived === 'true',
+      ),
+    ];
     if (type) {
       conditions.push(
         sql`exists (select 1 from contact_type_links ctl where ctl.contact_id = contacts.id and ctl.type = ${type} and ctl.tenant_id = ${tenantId()})`,
@@ -210,6 +226,7 @@ export class ContactsService {
 
   async update(id: string, dto: UpdateContactDto): Promise<ContactShape> {
     return masterdataWrite(this.databaseService, async (exec) => {
+      await assertWorkflowRecordActive(exec, 'contact', id);
       const current = await this.get(id, exec);
       this.assertLogoAssignment(
         dto.company_details?.logo_path,
@@ -267,14 +284,10 @@ export class ContactsService {
     });
   }
 
-  async remove(id: string): Promise<{ ok: true }> {
-    return masterdataWrite(this.databaseService, async (exec) => {
-      await this.get(id, exec);
-      await exec.execute(
-        sql`delete from contacts where id = ${id} and tenant_id = ${tenantId()}`,
-      );
-      return { ok: true };
-    });
+  async remove(id: string) {
+    return masterdataWrite(this.databaseService, (exec) =>
+      removeWorkflowRecord(exec, 'contact', id, currentTenant().email),
+    );
   }
 
   /** Stored references are assigned only by the checked upload route. Legacy
@@ -293,6 +306,7 @@ export class ContactsService {
     id: string,
     file?: Express.Multer.File,
   ): Promise<ContactShape> {
+    await assertWorkflowRecordActive(this.db, 'contact', id);
     const current = await this.get(id);
     if (current.entity_type !== 'company' || !current.types.includes('own'))
       throw new BadRequestException({ error: 'logo_own_company_required' });
@@ -301,6 +315,7 @@ export class ContactsService {
     // business-number allocation and no deletion of historical image versions.
     const ref = await storeInvoiceLogo(file.buffer, file.mimetype);
     return masterdataWrite(this.databaseService, async (exec) => {
+      await assertWorkflowRecordActive(exec, 'contact', id);
       const fresh = await this.get(id, exec);
       if (fresh.entity_type !== 'company' || !fresh.types.includes('own'))
         throw new BadRequestException({ error: 'logo_own_company_required' });
@@ -366,34 +381,37 @@ export class ContactsService {
     const perss = persRes.rows as Record<string, unknown>[];
     const links = linkRes.rows as { contact_id: string; type: string }[];
     const roles = roleRes.rows as { contact_id: string; role: string }[];
-    return rows.map((r) => ({
-      id: r.id,
-      entity_type: r.entity_type,
-      display_name: r.display_name,
-      abbreviation: str(r.abbreviation),
-      email: str(r.email),
-      phone: str(r.phone),
-      website: str(r.website),
-      notes: str(r.notes),
-      created_at: iso(r.created_at),
-      updated_at: iso(r.updated_at),
-      addresses: addrs
-        .filter((a) => a.contact_id === r.id)
-        .map((a) => ({
-          id: a.id,
-          kind: str(a.kind, 'other'),
-          street: str(a.street),
-          zip: str(a.zip),
-          city: str(a.city),
-          country: str(a.country, 'DE'),
-        })),
-      company_details:
-        comps.find((c) => String(c['contact_id']) === r.id) ?? null,
-      person_details:
-        perss.find((p) => String(p['contact_id']) === r.id) ?? null,
-      types: links.filter((l) => l.contact_id === r.id).map((l) => l.type),
-      roles: roles.filter((x) => x.contact_id === r.id).map((x) => x.role),
-    }));
+    return Promise.all(
+      rows.map(async (r) => ({
+        ...(await readWorkflowRemoval(exec, 'contact', r.id)),
+        id: r.id,
+        entity_type: r.entity_type,
+        display_name: r.display_name,
+        abbreviation: str(r.abbreviation),
+        email: str(r.email),
+        phone: str(r.phone),
+        website: str(r.website),
+        notes: str(r.notes),
+        created_at: iso(r.created_at),
+        updated_at: iso(r.updated_at),
+        addresses: addrs
+          .filter((a) => a.contact_id === r.id)
+          .map((a) => ({
+            id: a.id,
+            kind: str(a.kind, 'other'),
+            street: str(a.street),
+            zip: str(a.zip),
+            city: str(a.city),
+            country: str(a.country, 'DE'),
+          })),
+        company_details:
+          comps.find((c) => String(c['contact_id']) === r.id) ?? null,
+        person_details:
+          perss.find((p) => String(p['contact_id']) === r.id) ?? null,
+        types: links.filter((l) => l.contact_id === r.id).map((l) => l.type),
+        roles: roles.filter((x) => x.contact_id === r.id).map((x) => x.role),
+      })),
+    );
   }
 
   private async replaceAddresses(

@@ -23,8 +23,8 @@ export class QuotesController {
   constructor(private readonly invoices: InvoicesService) {}
 
   @Get()
-  list(@Query('status') status?: string) {
-    return this.invoices.list({ status, type: 'quote' });
+  list(@Query('status') status?: string, @Query('archived') archived?: string) {
+    return this.invoices.list({ status, type: 'quote', archived });
   }
 
   @Post()
@@ -48,8 +48,8 @@ export class QuotesController {
 
   @Delete(':id')
   @HttpCode(200)
-  remove(@Param('id') id: string, @Auth() auth: AuthContext) {
-    return this.invoices.remove(id, auth.email);
+  delete(@Param('id') id: string, @Auth() auth: AuthContext) {
+    return this.invoices.delete(id, auth.email);
   }
 
   @Post(':id/convert')

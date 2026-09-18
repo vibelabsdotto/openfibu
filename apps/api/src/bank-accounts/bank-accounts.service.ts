@@ -1,12 +1,14 @@
-import {
-  ConflictException,
-  Injectable,
-  NotFoundException,
-} from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { DatabaseService } from '../database/database.service';
-import { tenantId } from '../common/tenant';
+import { currentTenant, tenantId } from '../common/tenant';
+import {
+  assertWorkflowRecordActive,
+  readWorkflowRemoval,
+  removeWorkflowRecord,
+  workflowRecordFilter,
+} from '../common/workflow-removal';
 import type { DbExecutor } from '../common/audit';
 import {
   masterdataWrite,
@@ -14,6 +16,8 @@ import {
   type HistoryQuery,
 } from '../common/masterdata-history';
 import type { CreateBankAccountDto, UpdateBankAccountDto } from './dto';
+
+type WorkflowRemoval = Awaited<ReturnType<typeof readWorkflowRemoval>>;
 
 /** Minimal structural view on DatabaseService.db (raw SQL via drizzle `sql`). */
 interface ExecResult {
@@ -23,7 +27,7 @@ interface RawDb {
   execute(query: unknown): Promise<ExecResult>;
 }
 
-export interface BankAccountShape {
+export interface BankAccountShape extends WorkflowRemoval {
   id: string;
   name: string;
   holder: string;
@@ -48,7 +52,9 @@ interface BankAccountRow {
 const str = (v: string | null | undefined, fallback = ''): string =>
   v === null || v === undefined ? fallback : String(v);
 
-function mapRow(r: BankAccountRow): BankAccountShape {
+function mapRow(
+  r: BankAccountRow,
+): Omit<BankAccountShape, keyof WorkflowRemoval> {
   return {
     id: String(r.id),
     name: str(r.name),
@@ -63,9 +69,8 @@ function mapRow(r: BankAccountRow): BankAccountShape {
 
 /**
  * Bankkonten-CRUD (CONTRACT §2/`bank_accounts`, §4 `/v1/bank-accounts`).
- * Die Kasse (`is_cash=true`) ist nicht loeschbar (409). Loeschen bei
- * Referenz durch Buchungen (gleiche IBAN in `bookings.foreign_iban`)
- * wird mit 409 abgelehnt.
+ * Die zentrale Workflow-Policy schützt Kasse und tatsächliche Finanzverwendung.
+ * Entfernte Konten bleiben für historische Referenzen lesbar.
  */
 @Injectable()
 export class BankAccountsService {
@@ -79,11 +84,18 @@ export class BankAccountsService {
     return this.databaseService.db;
   }
 
-  async list(): Promise<BankAccountShape[]> {
+  async list(query: { archived?: string } = {}): Promise<BankAccountShape[]> {
     const result = await this.db.execute(
-      sql`select * from bank_accounts where tenant_id = ${tenantId()} order by name asc`,
+      sql`select * from bank_accounts where tenant_id = ${tenantId()}
+        and ${workflowRecordFilter('bank_account', sql`bank_accounts.id`, query.archived === 'true')}
+        order by name asc, id asc`,
     );
-    return (result.rows as BankAccountRow[]).map(mapRow);
+    return Promise.all(
+      (result.rows as BankAccountRow[]).map(async (row) => ({
+        ...mapRow(row),
+        ...(await readWorkflowRemoval(this.db, 'bank_account', row.id)),
+      })),
+    );
   }
 
   async get(id: string, exec: DbExecutor = this.db): Promise<BankAccountShape> {
@@ -93,11 +105,15 @@ export class BankAccountsService {
     const rows = result.rows as BankAccountRow[];
     const first = rows[0];
     if (!first) throw new NotFoundException({ error: 'not_found' });
-    return mapRow(first);
+    return {
+      ...mapRow(first),
+      ...(await readWorkflowRemoval(exec, 'bank_account', id)),
+    };
   }
 
   async create(dto: CreateBankAccountDto): Promise<BankAccountShape> {
     return masterdataWrite(this.databaseService, async (exec) => {
+      await this.assertSkrActive(dto.skr_account, exec);
       const id = randomUUID();
       await exec.execute(
         sql`insert into bank_accounts (id, tenant_id, name, holder, iban, bic, bank_name, skr_account, is_cash)
@@ -114,7 +130,9 @@ export class BankAccountsService {
     dto: UpdateBankAccountDto,
   ): Promise<BankAccountShape> {
     return masterdataWrite(this.databaseService, async (exec) => {
+      await assertWorkflowRecordActive(exec, 'bank_account', id);
       const current = await this.get(id, exec);
+      await this.assertSkrActive(dto.skr_account, exec);
       await exec.execute(
         sql`update bank_accounts set name = ${dto.name ?? current.name},
         holder = ${dto.holder ?? current.holder},
@@ -129,24 +147,20 @@ export class BankAccountsService {
     });
   }
 
-  async remove(id: string): Promise<{ ok: true }> {
-    return masterdataWrite(this.databaseService, async (exec) => {
-      const current = await this.get(id, exec);
-      if (current.is_cash) {
-        throw new ConflictException({ error: 'conflict' });
-      }
-      if (current.iban !== '') {
-        const refs = await exec.execute(
-          sql`select 1 from bookings where foreign_iban = ${current.iban} and tenant_id = ${tenantId()} limit 1`,
-        );
-        if (refs.rows.length > 0) {
-          throw new ConflictException({ error: 'conflict' });
-        }
-      }
-      await exec.execute(
-        sql`delete from bank_accounts where id = ${id} and tenant_id = ${tenantId()}`,
-      );
-      return { ok: true };
-    });
+  async remove(id: string) {
+    return masterdataWrite(this.databaseService, (exec) =>
+      removeWorkflowRecord(exec, 'bank_account', id, currentTenant().email),
+    );
+  }
+
+  private async assertSkrActive(number: string | undefined, exec: DbExecutor) {
+    if (!number) return;
+    const result = await exec.execute(
+      sql`select id from chart_of_accounts where tenant_id = ${tenantId()}
+        and framework = '04' and number = ${number}`,
+    );
+    for (const row of result.rows as Array<{ id: string }>) {
+      await assertWorkflowRecordActive(exec, 'skr', row.id);
+    }
   }
 }

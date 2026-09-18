@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   Post,
@@ -28,6 +29,10 @@ export class ClosingsController {
   @Get(':id') get(@Param() params: ClosingIdDto) {
     return this.service.get(params.id);
   }
+  @Delete(':id') delete(@Param() params: ClosingIdDto) {
+    return this.service.remove(params.id);
+  }
+
   @Post() create(@Body() dto: CreateClosingDto) {
     return this.service.create(dto);
   }

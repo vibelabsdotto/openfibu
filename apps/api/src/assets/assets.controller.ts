@@ -161,8 +161,9 @@ export class AssetsController {
   list(
     @Query('method') method?: string,
     @Query('parent_id') parentId?: string,
-  ): Promise<{ assets: AssetDto[] }> {
-    return this.service.list({ method, parent_id: parentId });
+    @Query('archived') archived?: string,
+  ) {
+    return this.service.list({ method, parent_id: parentId, archived });
   }
 
   @Post()
@@ -205,9 +206,7 @@ export class AssetsController {
   }
 
   @Get(':id')
-  get(
-    @Param('id') id: string,
-  ): Promise<AssetDto & { schedule: ScheduleDto[] }> {
+  get(@Param('id') id: string) {
     return this.service.get(id);
   }
 
@@ -220,7 +219,7 @@ export class AssetsController {
   }
 
   @Delete(':id')
-  remove(@Param('id') id: string): Promise<{ ok: boolean }> {
+  delete(@Param('id') id: string) {
     return this.service.remove(id);
   }
 }

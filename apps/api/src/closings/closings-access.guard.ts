@@ -12,7 +12,7 @@ export class ClosingsAccessGuard implements CanActivate {
     const request = context.switchToHttp().getRequest<AuthenticatedRequest>();
     const auth = request.auth;
     if (!auth) throw new UnauthorizedException();
-    const writing = request.method === 'POST';
+    const writing = !['GET', 'HEAD', 'OPTIONS'].includes(request.method);
     if (writing && auth.role !== 'owner')
       throw new ForbiddenException({ error: 'owner_only' });
     if (

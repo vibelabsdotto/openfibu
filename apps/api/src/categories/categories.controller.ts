@@ -17,8 +17,8 @@ export class CategoriesController {
   constructor(private readonly categories: CategoriesService) {}
 
   @Get()
-  list() {
-    return this.categories.list();
+  list(@Query('archived') archived?: string) {
+    return this.categories.list({ archived });
   }
 
   @Post()
@@ -47,8 +47,7 @@ export class CategoriesController {
   }
 
   @Delete(':id')
-  @HttpCode(200)
-  remove(@Param('id') id: string) {
+  delete(@Param('id') id: string) {
     return this.categories.remove(id);
   }
 }
