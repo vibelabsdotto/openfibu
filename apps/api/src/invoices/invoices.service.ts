@@ -1874,7 +1874,7 @@ export class InvoicesService {
       await tx.execute(
         sql`select pg_advisory_xact_lock(hashtextextended(${`invoice-email:${tenantId()}`}, 0))`,
       );
-      const header = await this.lockHeader(tx, id);
+      let header = await this.lockHeader(tx, id);
       const known = await invoiceSendReplay(
         tx,
         id,
@@ -1882,6 +1882,17 @@ export class InvoicesService {
         header.buyer_snapshot.email,
       );
       if (known) return { kind: 'known' as const, known };
+      // Ausstehender Versand stellt einen Rechnungsentwurf zuerst aus (draft→
+      // final→sent): Nummer, Originale und Forderungsbuchung entstehen atomar
+      // mit der Versandreservierung. Scheitert der Provider, bleibt die
+      // Rechnung ausgestellt (final) und kann erneut versandt werden.
+      if (header.status === 'draft' && !header.pending_tax) {
+        if ((header.document_type ?? 'invoice') !== 'invoice')
+          throw new BadRequestException({ error: 'invoice_not_sendable' });
+        await this.assertNotMonthly(tx, id);
+        await this.freezeTx(tx, header, actor, 'final', {});
+        header = await this.lockHeader(tx, id);
+      }
       const { invoice, to, copies, linkedAttachments } =
         await this.recheckSendTx(tx, id, dto);
       const config = emailConfig();

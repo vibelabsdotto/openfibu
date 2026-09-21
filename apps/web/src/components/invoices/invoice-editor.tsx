@@ -8,7 +8,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { CheckIcon, SaveIcon } from "lucide-react";
+import { CheckIcon, SaveIcon, SendIcon } from "lucide-react";
 import { useRemovalPending } from "@/components/removal/removal-workflow";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -64,6 +64,7 @@ export function InvoiceEditor({
   onShowData,
   onViewChange,
   footerActions,
+  onSendRequested,
 }: {
   initial?: Invoice;
   userId: string;
@@ -76,9 +77,13 @@ export function InvoiceEditor({
   renderPreview?: (form: DraftForm, contacts: InvoiceContact[]) => ReactNode;
   onShowData?: () => void;
   footerActions?: ReactNode;
+  onSendRequested?: (invoice: Invoice) => void;
 }) {
   const key = intentKey(userId, initial?.id);
   const removalPending = useRemovalPending("invoices", owner);
+  // „Abschicken“ speichert zuerst; der Drawer behält danach dieselbe
+  // Rechnung offen und öffnet den Versand-Dialog.
+  const sendAfterSave = useRef(false);
   const [recovery] = useState(() => {
     try {
       return { attempt: readAttempt(key), error: null };
@@ -182,6 +187,11 @@ export function InvoiceEditor({
   async function confirm(value: DraftAttempt) {
     const saved = await readConfirmedDraft(value, userId);
     remember(null);
+    if (sendAfterSave.current && onSendRequested) {
+      sendAfterSave.current = false;
+      onSendRequested(saved);
+      return;
+    }
     onSaved(saved);
   }
   async function save(retry = false, repeatUpdate = false) {
@@ -264,6 +274,7 @@ export function InvoiceEditor({
       remember(value);
       await confirm(value);
     } catch (error) {
+      sendAfterSave.current = false;
       onViewChange?.("data");
       onShowData?.();
       if (
@@ -534,6 +545,19 @@ export function InvoiceEditor({
           >
             Abbrechen
           </Button>
+          {onSendRequested && (
+            <Button
+              type="button"
+              disabled={disabled || attachmentsBusy || busy}
+              onClick={() => {
+                sendAfterSave.current = true;
+                void save();
+              }}
+            >
+              {busy ? <Spinner data-icon="inline-start" /> : <SendIcon data-icon="inline-start" />}
+              Abschicken
+            </Button>
+          )}
           <Button
             type="submit"
             disabled={disabled || attachmentsBusy}
