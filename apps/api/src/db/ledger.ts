@@ -243,6 +243,11 @@ export const bookings = pgTable(
     foreignIban: text('foreign_iban').notNull().default(''),
     notes: text('notes').notNull().default(''),
     status: text('status').notNull().default('draft'),
+    /** Immutable generated draft identity; NULL on ordinary and historical rows. */
+    journalDraftVersion: text('journal_draft_version', {
+      enum: ['period-lock-v1'],
+    }),
+    journalGroupId: uuid('journal_group_id'),
     reversalOf: uuid('reversal_of').references((): AnyPgColumn => bookings.id, {
       onDelete: 'set null',
     }),
@@ -266,6 +271,11 @@ export const bookings = pgTable(
     uniqueIndex('bookings_one_reversal_unique')
       .on(t.tenantId, t.reversalOf)
       .where(sql`${t.reversalOf} IS NOT NULL`),
+    index('bookings_journal_group_idx').on(t.tenantId, t.journalGroupId),
+    check(
+      'bookings_journal_draft_check',
+      sql`(${t.journalDraftVersion} IS NULL AND ${t.journalGroupId} IS NULL) OR (${t.journalDraftVersion} IS NOT NULL AND ${t.journalDraftVersion} = 'period-lock-v1' AND ${t.journalGroupId} IS NOT NULL AND ${t.type} = 'entry')`,
+    ),
     check(
       'bookings_status_check',
       sql`${t.status} IN ('draft', 'posted', 'reversed')`,
@@ -313,7 +323,7 @@ export const bookings = pgTable(
     }),
     check(
       'bookings_tax_source_role_check',
-      sql`(${t.postingKind} = 'manual-tax') = (${t.taxSourceBookingId} IS NOT NULL) AND (${t.taxSourceBookingId} IS NULL OR (${t.taxSourceBookingId} <> ${t.id} AND ${t.type} = 'entry' AND ${t.status} IN ('posted','reversed')))`,
+      sql`(${t.postingKind} = 'manual-tax') = (${t.taxSourceBookingId} IS NOT NULL) AND (${t.taxSourceBookingId} IS NULL OR (${t.taxSourceBookingId} <> ${t.id} AND ${t.type} = 'entry' AND (${t.status} IN ('posted','reversed') OR (${t.status} = 'draft' AND ${t.journalDraftVersion} IS NOT NULL AND ${t.journalDraftVersion} = 'period-lock-v1' AND ${t.journalGroupId} IS NOT NULL))))`,
     ),
     check('bookings_tax_capture_check', sql`booking_tax_capture_valid(${t})`),
     foreignKey({
