@@ -229,7 +229,12 @@ export async function assertRuntimeRole(
   const catalog = new Set(
     tables.rows.filter((t) => t.nspname === 'public').map((t) => t.relname),
   );
-  if (Object.keys(runtimeTables).some((name) => !catalog.has(name)))
+  // The predecessor ledger exists only on historical installations.
+  if (
+    Object.keys(runtimeTables).some(
+      (name) => name !== '__vibeaccounting_migrations' && !catalog.has(name),
+    )
+  )
     fail('missing_runtime_table');
   const serverVersion = Number(
     (await client.query('SHOW server_version_num')).rows[0].server_version_num,
@@ -401,10 +406,20 @@ export async function grantRuntimeRole(
     await client.query(
       `ALTER DEFAULT PRIVILEGES REVOKE ALL ON FUNCTIONS FROM PUBLIC, ${target}`,
     );
-    for (const [table, rights] of Object.entries(runtimeTables))
+    for (const [table, rights] of Object.entries(runtimeTables)) {
+      if (
+        table === '__vibeaccounting_migrations' &&
+        !(
+          await client.query(
+            "SELECT to_regclass('public.__vibeaccounting_migrations') IS NOT NULL AS present",
+          )
+        ).rows[0].present
+      )
+        continue;
       await client.query(
         `GRANT ${rights.join(', ')} ON TABLE public.${identifier(table)} TO ${target}`,
       );
+    }
     for (const routine of runtimeFunctions)
       await client.query(
         `GRANT EXECUTE ON FUNCTION public.${routine} TO ${target}`,

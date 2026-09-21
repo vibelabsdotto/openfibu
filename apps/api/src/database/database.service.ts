@@ -1,9 +1,12 @@
 import { Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { count, eq } from 'drizzle-orm';
 import { drizzle, NodePgDatabase } from 'drizzle-orm/node-postgres';
-import { migrate } from 'drizzle-orm/node-postgres/migrator';
+import {
+  migrateDatabase,
+  readMigrationLedger,
+  recognizeMigrationLineage,
+} from './migration-lineage';
 import { sql } from 'drizzle-orm';
-import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
@@ -295,53 +298,15 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     return found;
   }
 
-  private migrationConfig() {
-    return {
-      migrationsFolder: this.resolveMigrationDirectory(),
-      migrationsTable: '__drizzle_migrations',
-      migrationsSchema: 'public',
-    };
-  }
-
-  /** File hashes exactly as Drizzle's migrator computes them (sha256/utf8). */
-  private journalFileHashes(): string[] {
-    const directory = this.resolveMigrationDirectory();
-    const journal = JSON.parse(
-      readFileSync(join(directory, 'meta', '_journal.json'), 'utf8'),
-    ) as { entries: Array<{ tag: string }> };
-    return journal.entries.map((entry) =>
-      createHash('sha256')
-        .update(
-          readFileSync(join(directory, `${entry.tag}.sql`), 'utf8'),
-        )
-        .digest('hex'),
+  private async assertMigrationsCurrent(client: PoolClient): Promise<void> {
+    recognizeMigrationLineage(
+      this.resolveMigrationDirectory(),
+      (await readMigrationLedger(client)) ?? [],
     );
   }
 
-  private async assertMigrationsCurrent(client: PoolClient): Promise<void> {
-    const expected = this.journalFileHashes();
-    const ledgerExists = (
-      await client.query<{ present: boolean }>(
-        "SELECT to_regclass('public.__drizzle_migrations') IS NOT NULL AS present",
-      )
-    ).rows[0].present;
-    if (!ledgerExists)
-      throw new Error(
-        'database_migrations_required: run standalone db:upgrade',
-      );
-    const applied = (
-      await client.query<{ hash: string }>(
-        'SELECT hash FROM public.__drizzle_migrations ORDER BY id',
-      )
-    ).rows.map((row) => row.hash);
-    if (JSON.stringify(applied) !== JSON.stringify(expected))
-      throw new Error(
-        'database_migrations_required: run standalone db:upgrade',
-      );
-  }
-
   private async runMigrations(client: PoolClient): Promise<void> {
-    await migrate(drizzle(client), this.migrationConfig());
+    await migrateDatabase(client, this.resolveMigrationDirectory());
     this.logger.log('applied pending migrations via drizzle migrator');
   }
 

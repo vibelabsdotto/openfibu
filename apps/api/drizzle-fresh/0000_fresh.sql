@@ -6,16 +6,16 @@
 
 
 
-SET statement_timeout = 0;
-SET lock_timeout = 0;
-SET idle_in_transaction_session_timeout = 0;
-SET client_encoding = 'UTF8';
-SET standard_conforming_strings = on;
-SELECT pg_catalog.set_config('search_path', '', false);
-SET check_function_bodies = false;
-SET xmloption = content;
-SET client_min_messages = warning;
-SET row_security = off;
+SET LOCAL statement_timeout = 0;
+SET LOCAL lock_timeout = 0;
+SET LOCAL idle_in_transaction_session_timeout = 0;
+SET LOCAL client_encoding = 'UTF8';
+SET LOCAL standard_conforming_strings = on;
+SELECT pg_catalog.set_config('search_path', '', true);
+SET LOCAL check_function_bodies = false;
+SET LOCAL xmloption = content;
+SET LOCAL client_min_messages = warning;
+SET LOCAL row_security = off;
 
 --
 -- Name: public; Type: SCHEMA; Schema: -; Owner: -
@@ -47,9 +47,9 @@ CREATE FUNCTION public.asset_disposal_snapshot(tid uuid, aid uuid, did uuid, iid
 $$;
 
 
-SET default_tablespace = '';
+SET LOCAL default_tablespace = '';
 
-SET default_table_access_method = heap;
+SET LOCAL default_table_access_method = heap;
 
 --
 -- Name: assets; Type: TABLE; Schema: public; Owner: -
@@ -6296,3 +6296,7 @@ ALTER TABLE ONLY public.workflow_removals
 --
 
 
+
+-- Restore normal name resolution and routine validation for later migrations.
+SET LOCAL search_path TO DEFAULT;
+SET LOCAL check_function_bodies TO DEFAULT;

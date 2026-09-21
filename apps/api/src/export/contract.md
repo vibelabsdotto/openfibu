@@ -9,8 +9,11 @@ SHA-256). Tenant isolation, actual global catalogs and auth exclusions
 hold. The complete reviewed business-table set is `BACKUP_TABLE_ORDER`.
 Missing required tables and newly discovered tables fail closed. `quotes`
 and `quote_items` are not actual tables; quotes are rows of `invoices`
-and `invoice_items`. A mismatch between applied migration names and
-available migration files is rejected.
+and `invoice_items`. The ledger must exactly match the hashes and timestamps
+of either the historical chain or the fresh baseline plus its shared historical
+suffix. Partial, unknown, mixed and future lineages fail closed. The manifest
+records `migration_lineage`, `migration_journal` and lineage-specific
+`migrations_version`; schema SQL comes only from that recognized lineage.
 
 The allowlist includes `booking_evidence`, `booking_capture_policies`,
 `invoice_refunds`, `closing_records`, `closing_sources`,

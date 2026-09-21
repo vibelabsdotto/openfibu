@@ -16,6 +16,7 @@ COPY apps/api/nest-cli.json apps/api/tsconfig.json apps/api/tsconfig.build.json 
 COPY apps/api/src apps/api/src
 COPY apps/api/scripts apps/api/scripts
 COPY apps/api/drizzle apps/api/drizzle
+COPY apps/api/drizzle-fresh apps/api/drizzle-fresh
 COPY apps/api/vendor/lib-fints apps/api/vendor/lib-fints
 RUN npm run build --workspace apps/api
 
@@ -58,6 +59,7 @@ COPY --from=prod-deps --chown=node:node /app/apps/api/node_modules ./apps/api/no
 COPY --from=prod-deps --chown=node:node /app/apps/api/package.json ./apps/api/package.json
 COPY --from=build --chown=node:node /app/apps/api/dist ./apps/api/dist
 COPY --from=build --chown=node:node /app/apps/api/drizzle ./apps/api/drizzle
+COPY --from=build --chown=node:node /app/apps/api/drizzle-fresh ./apps/api/drizzle-fresh
 COPY --from=build --chown=node:node /app/apps/api/vendor/lib-fints ./apps/api/vendor/lib-fints
 COPY --from=build --chown=node:node /app/apps/api/scripts/fints/verify-build.mjs ./apps/api/scripts/fints/verify-build.mjs
 # Seed JSONs ride into dist/seed (nest asset-copy is unreliable) — the

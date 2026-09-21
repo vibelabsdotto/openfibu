@@ -6,9 +6,12 @@
  * Migration-Tracker werden strikt ausgeschlossen.
  */
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import {
+  recognizeMigrationLineage,
+  type MigrationLedgerRow,
+  type MigrationFile,
+} from '../database/migration-lineage';
 import { readDocumentOriginal } from '../documents/document-storage';
-import { join } from 'node:path';
 
 /** Auth-/Infra-Tabellen: nie in Backup oder Z3 (P0-02/P0-09). */
 export const EXCLUDED_TABLES: ReadonlySet<string> = new Set([
@@ -149,25 +152,11 @@ export interface BackupFilePart {
 }
 
 /** Migration-Dateien in Reihenfolge lesen (P0-09: Schema-Teil). */
-export function readMigrationFiles(dir: string): Array<{
-  name: string;
-  sql: string;
-  bytes: number;
-  sha256: string;
-}> {
-  if (!existsSync(dir)) return [];
-  const files = readdirSync(dir)
-    .filter((f) => /^\d+.*\.sql$/.test(f))
-    .sort();
-  return files.map((name) => {
-    const buf = readFileSync(join(dir, name));
-    return {
-      name,
-      sql: buf.toString('utf8'),
-      bytes: buf.length,
-      sha256: createHash('sha256').update(buf).digest('hex'),
-    };
-  });
+export function readMigrationFiles(
+  dir: string,
+  applied: readonly MigrationLedgerRow[],
+): MigrationFile[] {
+  return recognizeMigrationLineage(dir, applied).files;
 }
 
 /** Datei-Bytes aus dem Upload-Storage (base64 + sha256) — best effort. */
