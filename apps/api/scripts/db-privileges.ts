@@ -8,6 +8,10 @@ const mutable = ['SELECT', 'INSERT', 'UPDATE', 'DELETE'];
 const lockableAppend = ['SELECT', 'INSERT', 'UPDATE'];
 export const runtimeTables: Readonly<Record<string, readonly string[]>> = {
   __vibeaccounting_migrations: read,
+  // Drizzle's ledger: the boot assert reads it as the runtime role (SELECT
+  // only, like its predecessor). Without this grant the app crash-loops
+  // with "permission denied for table __drizzle_migrations".
+  __drizzle_migrations: read,
   // UPDATE is required by existing SELECT ... FOR UPDATE/FOR SHARE and the
   // closing source SHARE locks. No INSERT or DELETE of global catalogs/tenant.
   tenants: ['SELECT', 'UPDATE'],
