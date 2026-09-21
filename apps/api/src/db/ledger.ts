@@ -302,7 +302,7 @@ export const bookings = pgTable(
     ),
     check(
       'bookings_tax_context_values_check',
-      sql`booking_tax_context_valid(${t.taxContext})`,
+      sql`booking_tax_context_valid(${t.taxContext} - 'invoice_service') AND (${t.taxContext}->'invoice_service' IS NULL OR jsonb_typeof(${t.taxContext}->'invoice_service') = 'object')`,
     ),
     check(
       'bookings_tax_deduction_context_check',

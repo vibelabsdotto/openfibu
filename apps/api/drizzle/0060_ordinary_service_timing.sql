@@ -1,0 +1,2 @@
+ALTER TABLE "bookings" DROP CONSTRAINT "bookings_tax_context_values_check";--> statement-breakpoint
+ALTER TABLE "bookings" ADD CONSTRAINT "bookings_tax_context_values_check" CHECK (booking_tax_context_valid("bookings"."tax_context" - 'invoice_service') AND ("bookings"."tax_context"->'invoice_service' IS NULL OR jsonb_typeof("bookings"."tax_context"->'invoice_service') = 'object'));

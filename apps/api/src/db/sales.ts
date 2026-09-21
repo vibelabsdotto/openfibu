@@ -358,9 +358,9 @@ export const invoiceCorrections = pgTable(
     netTotal: bigint('net_total', { mode: 'number' }).notNull(),
     taxTotal: bigint('tax_total', { mode: 'number' }).notNull(),
     grossTotal: bigint('gross_total', { mode: 'number' }).notNull(),
-    finalizedXml: text('finalized_xml').notNull(),
+    finalizedXml: text('finalized_xml'),
     finalizedPdfB64: text('finalized_pdf_b64').notNull(),
-    xmlSha256: text('xml_sha256').notNull(),
+    xmlSha256: text('xml_sha256'),
     pdfSha256: text('pdf_sha256').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
