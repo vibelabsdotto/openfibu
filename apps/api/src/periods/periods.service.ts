@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -7,6 +8,13 @@ import { sql } from 'drizzle-orm';
 import { DatabaseService } from '../database/database.service';
 import { writeAudit, type DbExecutor } from '../common/audit';
 import { tenantId } from '../common/tenant';
+import {
+  commitPeriodLock,
+  inspectPeriodLock,
+  periodLockStatus,
+  type PeriodLockInput,
+} from './period-lock';
+import { workflowRecordFilter } from '../common/workflow-removal';
 
 export const PERIOD_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 
@@ -72,6 +80,15 @@ export class PeriodsService {
     assertPeriodFormat(period);
     const shape = await this.databaseService.transaction(
       async (tx) => {
+        await tx.execute(sql`select journal_lock_tenant(${tenantId()}::uuid)`);
+        const drafts =
+          await tx.execute(sql`select id from bookings b where tenant_id=${tenantId()} and type='entry' and status='draft'
+          and ${workflowRecordFilter('booking', sql`b.id`)}
+          and (to_char(booking_date,'YYYY-MM')=${period} or to_char(coalesce(tax_date,booking_date),'YYYY-MM')=${period}) limit 1`);
+        if (drafts.rows.length)
+          throw new ConflictException({
+            error: 'period_lock_preview_required',
+          });
         await tx.execute(
           sql`insert into accounting_periods (tenant_id, period, locked, locked_at, locked_by, note)
           values (${tenantId()}, ${period}, true, now(), ${actor}, ${note ?? ''})
@@ -104,6 +121,7 @@ export class PeriodsService {
     }
     const shape = await this.databaseService.transaction(
       async (tx) => {
+        await tx.execute(sql`select journal_lock_tenant(${tenantId()}::uuid)`);
         await tx.execute(
           sql`insert into accounting_periods (tenant_id, period, locked, locked_at, locked_by, note)
           values (${tenantId()}, ${period}, false, null, null, ${reason ?? ''})
@@ -123,6 +141,34 @@ export class PeriodsService {
     );
     if (!shape) throw new NotFoundException({ error: 'not_found' });
     return shape;
+  }
+
+  lockPreview(period: string) {
+    assertPeriodFormat(period);
+    return this.databaseService.transaction(async (tx) => {
+      await tx.execute(
+        sql`set transaction isolation level repeatable read read only`,
+      );
+      return (await inspectPeriodLock(tx, tenantId(), period)).preview;
+    });
+  }
+
+  lockCommit(period: string, input: PeriodLockInput, actor: string) {
+    assertPeriodFormat(period);
+    return this.databaseService.transaction(
+      (tx) => commitPeriodLock(tx, tenantId(), period, input, actor),
+      { actor },
+    );
+  }
+
+  lockStatus(period: string, key: string) {
+    assertPeriodFormat(period);
+    return this.databaseService.transaction(async (tx) => {
+      await tx.execute(
+        sql`set transaction isolation level repeatable read read only`,
+      );
+      return periodLockStatus(tx, tenantId(), period, key);
+    });
   }
 
   private async readTx(

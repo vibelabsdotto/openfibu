@@ -73,6 +73,8 @@ export interface JournalRow extends TaxFields, RemovalState {
   tax_amount_eur: string;
   tax_rate: number | null;
   lifecycle: JournalLifecycle;
+  journal_draft_version: string | null;
+  journal_group_id: string | null;
   posting_kind: string;
   origin: JournalOrigin;
   created_at: string;
@@ -129,6 +131,8 @@ interface StoredRow {
   tax_amount: number | string;
   tax_rate: number | string;
   status: JournalLifecycle;
+  journal_draft_version: string | null;
+  journal_group_id: string | null;
   posting_kind: string;
   origin: JournalOrigin;
   created_at: Timestamp;
@@ -474,6 +478,7 @@ async function storedRows(
     select bookings.id,bookings.booking_date,bookings.tax_date,bookings.document_number,bookings.notes,
       bookings.currency,bookings.amount::numeric*coalesce(d.direction,1) as amount,
       bookings.tax_amount,bookings.tax_rate,bookings.status,bookings.posting_kind,${originProjection} as origin,
+      bookings.journal_draft_version,bookings.journal_group_id,
       bookings.created_at,bookings.updated_at,bookings.posted_at,bookings.reversal_of,bookings.reversed_by,
       bookings.tax_category,bookings.tax_subcase,bookings.tax_rate_status,bookings.input_tax_deduction,
       bookings.input_tax_deduction_percent,bookings.input_tax_deduction_basis,bookings.input_tax_deduction_reason,
@@ -517,6 +522,8 @@ function publicRow(
     tax_source_booking_id: row.tax_source_booking_id,
     tax_component_ids: row.tax_component_ids,
     lifecycle: row.status,
+    journal_draft_version: row.journal_draft_version,
+    journal_group_id: row.journal_group_id,
     posting_kind: row.posting_kind,
     origin: row.origin,
     created_at: timestamp(row.created_at),

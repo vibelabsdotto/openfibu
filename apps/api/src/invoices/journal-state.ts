@@ -1,0 +1,69 @@
+import { sql, type SQL } from 'drizzle-orm';
+import type { DbExecutor } from '../common/audit';
+
+export interface InvoiceJournalRow {
+  id: string;
+  status: string;
+  journal_draft_version: string | null;
+  journal_group_id: string | null;
+  invoice_id?: string | null;
+  invoice_payment_id?: string | null;
+  invoice_refund_id?: string | null;
+  invoice_correction_id?: string | null;
+  posting_kind?: string;
+  monthly_service_event_id?: string | null;
+}
+
+/** Only explicitly versioned generated drafts are economic source rows. */
+export function invoiceJournalState(rows: InvoiceJournalRow[]) {
+  const valid = rows.filter((r) => {
+    if (
+      r.journal_draft_version === 'period-lock-v1' &&
+      r.journal_group_id !==
+        (r.monthly_service_event_id ??
+          r.invoice_refund_id ??
+          r.invoice_correction_id ??
+          r.invoice_payment_id ??
+          r.invoice_id)
+    )
+      return false;
+    return (
+      ['posted', 'reversed'].includes(r.status) ||
+      (r.status === 'draft' &&
+        r.journal_draft_version === 'period-lock-v1' &&
+        !!r.journal_group_id)
+    );
+  });
+  const posted =
+    valid.length > 0 &&
+    valid.length === rows.length &&
+    valid.every((r) => r.status === 'posted' || r.status === 'reversed');
+  const journal_status =
+    rows.length === 0
+      ? 'unposted'
+      : valid.length !== rows.length
+        ? 'invalid'
+        : posted
+          ? 'posted'
+          : valid.every((r) => r.status === 'draft')
+            ? 'draft'
+            : 'partial';
+  return {
+    journal_ids: valid.map((r) => r.id),
+    journal_status,
+    posted,
+    journal: rows,
+  };
+}
+
+export async function readInvoiceJournal(
+  exec: DbExecutor,
+  tenant: string,
+  where: SQL,
+) {
+  const result =
+    await exec.execute(sql`select id,status,journal_draft_version,journal_group_id,
+    invoice_id,invoice_payment_id,invoice_refund_id,invoice_correction_id,monthly_service_event_id,posting_kind from bookings
+    where tenant_id=${tenant} and type='entry' and ${where} order by id`);
+  return invoiceJournalState(result.rows as unknown as InvoiceJournalRow[]);
+}

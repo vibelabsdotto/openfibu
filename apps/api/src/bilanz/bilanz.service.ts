@@ -676,6 +676,7 @@ export class BilanzService {
     );
     const depsRes = await this.db
       .execute(sql`select d.asset_id,d.year,d.amount,d.booking_id,d.book_value_start,d.book_value_end,
+        b.status as journal_status,
         (b.id is not null and (b.status='posted' or
           (b.status='reversed' and exists(select 1 from bookings r where r.tenant_id=b.tenant_id
             and r.id=b.reversed_by and r.reversal_of=b.id and r.status in ('posted','reversed') and r.booking_date>${asOf}))) and b.type='entry' and b.currency='EUR'
@@ -690,6 +691,8 @@ export class BilanzService {
       where d.tenant_id=${tid} and d.year<=${year} and a.acquired_at<=${asOf}
       order by d.asset_id,d.year`);
     const disposalResult = await this.db.execute(sql`select d.*,
+      ((d.depreciation_booking_id is null or p.status in ('posted','reversed'))
+        and (d.residual_booking_id is null or r.status in ('posted','reversed'))) as journal_posted,
       ((d.depreciation_amount=0 or (p.id is not null and p.type='entry' and p.status='posted' and p.currency='EUR'
         and p.posting_kind='asset-disposal-depreciation' and p.amount=d.depreciation_amount and p.coa_id=a.depreciation_coa_id
         and p.counter_coa_id=a.fixed_asset_coa_id and p.booking_date=d.disposed_at and p.reversal_of is null))
@@ -764,19 +767,32 @@ export class BilanzService {
         );
         const sum = (values: typeof rows) =>
           values.reduce((s, d) => num(s + num(d.amount)), 0);
+        const actualRows = rows.filter((d) =>
+          ['posted', 'reversed'].includes(String(d.journal_status)),
+        );
+        const acquisitionSource = a.acquisition_tax_source as Record<
+          string,
+          unknown
+        > | null;
+        const acquisitionPending = acquisitionSource?.status === 'draft';
+        const actualCost = acquisitionPending ? 0 : num(a.cost);
         const disposal = disposals.find(
           (d) => String(d.asset_id) === String(a.id),
         );
         const disposalYear = disposal
           ? Number(isoDay(disposal.disposed_at).slice(0, 4))
           : null;
-        const disposalAfa = disposal ? num(disposal.depreciation_amount) : 0;
-        const disposalResidual = disposal
-          ? num(disposal.residual_book_value)
-          : 0;
-        const cumulative = num(sum(rows) + disposalAfa),
+        const disposalAfa =
+          disposal?.journal_posted === true
+            ? num(disposal.depreciation_amount)
+            : 0;
+        const disposalResidual =
+          disposal?.journal_posted === true
+            ? num(disposal.residual_book_value)
+            : 0;
+        const cumulative = num(sum(actualRows) + disposalAfa),
           annual = num(
-            sum(rows.filter((d) => num(d.year) === year)) +
+            sum(actualRows.filter((d) => num(d.year) === year)) +
               (disposalYear === year ? disposalAfa : 0),
           );
         const verified = rows.filter((d) => d.verified === true);
@@ -819,7 +835,7 @@ export class BilanzService {
               'Anschaffung, historischen Plan und tatsächlich gebuchte AfA prüfen; fehlende AfA über den Anlagenablauf buchen.',
             ids: [String(a.id)],
           });
-        const bookValue = num(num(num(a.cost) - cumulative) - disposalResidual);
+        const bookValue = num(num(actualCost - cumulative) - disposalResidual);
         if (bookValue < 0)
           blocking.push({
             code: 'asset_negative_book_value',
@@ -837,7 +853,7 @@ export class BilanzService {
           isoDay(a.acquired_at) >= `${year}-01-01`
             ? 0
             : num(
-                num(a.cost) -
+                actualCost -
                   num(cumulative - annual) -
                   (disposalYear !== null && disposalYear < year
                     ? disposalResidual
@@ -854,12 +870,17 @@ export class BilanzService {
         const plannedAnnual = plan
           ? disposalYear !== null && disposalYear <= year
             ? disposalYear === year
-              ? disposalAfa
+              ? num(disposal?.depreciation_amount)
               : 0
             : (plan.find((p) => p.year === year)?.amount ?? 0)
           : null;
         return {
           ...a,
+          acquisition_pending: acquisitionPending,
+          disposal_pending: !!disposal && disposal.journal_posted !== true,
+          pending_journal_depreciation_years: rows
+            .filter((d) => d.journal_status === 'draft')
+            .map((d) => num(d.year)),
           cost: num(a.cost),
           acquired_at: isoDay(a.acquired_at),
           book_value_start: bookValueStart,
@@ -888,7 +909,7 @@ export class BilanzService {
           disposal_residual: disposalResidual,
           book_value: bookValue,
           acquisitions:
-            isoDay(a.acquired_at) >= `${year}-01-01` ? num(a.cost) : 0,
+            isoDay(a.acquired_at) >= `${year}-01-01` ? actualCost : 0,
           reconciliation_status:
             reconciled && bookValue >= 0
               ? ('reconciled' as const)

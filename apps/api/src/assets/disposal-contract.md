@@ -4,6 +4,22 @@ This is an implementation/integration contract, not a release or legal approval.
 
 ## HTTP request
 
+## Draft lifecycle addendum
+
+New annual AfA and disposal commands create protected `draft` journal rows with `journal_draft_version='period-lock-v1'`, a shared `journal_group_id` per command, and null `posted_at`. There is no `bookings.posted_by` column. Only the period-lock workflow posts them. This supersedes immediate-posting statements below; legacy posted/reversed data is not rewritten.
+
+Acquisition discovery/creation accepts a manual draft only with that exact version, a group ID, null posting metadata, valid tax classification and complete materialized tax components. Unversioned editable drafts are rejected. The asset writer consumes an acquisition; it does not generate another acquisition booking. Acquisition sources, annual AfA records and disposal sources/generated rows remain immutable under database guards.
+
+Annual AfA retry returns `posted:false,pending:true,reason:'already_pending'` for an existing protected draft. New AfA returns `posted:false,pending:true`. Run, schedule, acquisition and disposal responses expose `journal_draft_version` and `journal_group_id`; schedules and disposal also expose `posted`/`pending`. Pending disposal has `book_value_after:null` and `planned_book_value_after:0`, not an actual zero carrying value. No-journal, zero-value disposal has no pending journal.
+
+Asset register responses expose `acquisition_pending`, `disposal_pending` and `pending_journal_depreciation_years`. Existing `pending_depreciation_years` still means missing verified annual AfA, not necessarily a saved draft. Annual and cumulative financial totals exclude draft journal effects. Plans remain visible separately.
+
+Report consumer inventory: `bilanz/bilanz.service.ts` supplies SuSa, balance sheet, income statement, reserve and asset register; the asset register now excludes drafts from financial amounts. `assets/assets.service.ts` and `bilanz/bilanz.controller.ts` consume that register; `closings/closings.service.ts` snapshots it. `euer/euer.service.ts` and `ustva/ustva.service.ts` already select posted/reversed journal rows. `stats/stats.service.ts` obtains financial revenue from Bilanz, while its source/workflow counts are not financial actuals. `ustva/tax-source.ts` and `bookings/journal-read.ts` resolve asset provenance without financial aggregation. Z3/backup must retain drafts and their relationships, not filter them out as if they were financial reports.
+
+Required database integration remains outside this directory: acquisition guards, AfA/deferred-disposal guards, `asset_disposal_values`, `asset_disposal_snapshot`, sale-source validation and immutable booking guards must accept only explicit protected pending rows where needed. Archived disposal snapshots must not change when a source draft is later posted. Runtime database verification is not covered by the typecheck.
+
+## Legacy HTTP details
+
 `POST /v1/assets/:id/disposal` is an owner-only action. API tokens also need `write`. Normal tenant authentication and the global validation pipe apply. Success is `201`; the transaction must commit before the response succeeds.
 
 ```ts
@@ -61,12 +77,12 @@ There is one disposal per tenant/asset, one whole-asset link per sale invoice an
 
 The transaction creates at most two actual balanced journal pairs:
 
-| Role | Debit | Credit | Amount |
-| --- | --- | --- | --- |
-| `asset-disposal-depreciation` | Asset's frozen depreciation account | Asset's frozen fixed-asset account | Actual partial-year AfA |
-| `asset-disposal-residual` | Explicitly selected residual account | Asset's frozen fixed-asset account | Actual remaining book value after AfA |
+| Role                          | Debit                                | Credit                             | Amount                                |
+| ----------------------------- | ------------------------------------ | ---------------------------------- | ------------------------------------- |
+| `asset-disposal-depreciation` | Asset's frozen depreciation account  | Asset's frozen fixed-asset account | Actual partial-year AfA               |
+| `asset-disposal-residual`     | Explicitly selected residual account | Asset's frozen fixed-asset account | Actual remaining book value after AfA |
 
-Both use the actual `disposed_at` as booking and tax date, `type='entry'`, `currency='EUR'`, `status='posted'`, zero `tax_rate` and `tax_amount`, and `tax_category='exempt-review'`. Both reference the same archived original through `booking_documents`. Zero amounts create no fake zero journal. No bank/cash, receivable, sale proceeds, VAT or invoice payment is created by disposal.
+Both use the actual `disposed_at` as booking and tax date, `type='entry'`, `currency='EUR'`, zero `tax_rate` and `tax_amount`, and `tax_category='exempt-review'`. New rows use protected `status='draft'` with `journal_draft_version='period-lock-v1'` and the disposal's `journal_group_id`; they become `posted` only through period locking. Historical posted rows remain unchanged. Both reference the same archived original through `booking_documents`. Zero amounts create no fake zero journal. No bank/cash, receivable, sale proceeds, VAT or invoice payment is created by disposal.
 
 Scrapping requires SKR04 6895. For invoiced sales, net proceeds below the actual residual require 6895; net proceeds equal to or above it require 4855. This includes fully depreciated assets, where the selected account is still checked although no residual pair is created. Existing fixed/AfA mappings remain 470/500 against 6220 or GWG 670 against 6260. SKR04 bank remains 1800, not the unrelated SKR03 bank number 1200. SKR04 1200 here is the invoice debtor account.
 

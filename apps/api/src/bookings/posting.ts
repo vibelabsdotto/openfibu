@@ -17,7 +17,7 @@ import {
   type BookingEvidenceInspection,
 } from '../common/booking-evidence';
 import { taxCaseIssues } from '../common/tax-cases';
-import { readTaxFields } from '../ustva/tax-source';
+import { assetSourceColumns, readTaxFields } from '../ustva/tax-source';
 import {
   inspectTaxComponents,
   writeTaxComponents,
@@ -178,11 +178,29 @@ export async function inspectPosting(
 ) {
   const ids = postingIds(suppliedIds);
   const selected = await tx.execute(
-    sql`select * from bookings where tenant_id=${tenant} and id=any(${idArray(ids)}) order by id`,
+    sql`select b.*,case when b.tax_source_booking_id is not null then
+      exists(select 1 from bookings s where s.tenant_id=b.tenant_id and s.id=b.tax_source_booking_id
+        and booking_tax_components_valid(s))
+      else booking_tax_components_valid(b) end as tax_components_valid
+      from bookings b where b.tenant_id=${tenant} and b.id=any(${idArray(ids)}) order by b.id`,
   );
   const rows = selected.rows as StoredBooking[];
   if (rows.length !== ids.length)
     throw new NotFoundException({ error: 'not_found' });
+  // Keep derived validation context out of the historical stored-row fingerprint.
+  // These identities come only from authoritative same-tenant asset relations.
+  const assetSources = await tx.execute(sql`select b.id,${assetSourceColumns}
+    from bookings b where b.tenant_id=${tenant} and b.id=any(${idArray(ids)})
+      and b.posting_kind like 'asset-%' order by b.id`);
+  const assetProvenance = new Map(
+    (
+      assetSources.rows as Array<{
+        id: string;
+        asset_id: string | null;
+        asset_disposal_id: string | null;
+      }>
+    ).map((row) => [row.id, row]),
+  );
   const items = await journalRows(tx, tenant, ids);
   const accountResult =
     await tx.execute(sql`select id,framework,number,name from chart_of_accounts where tenant_id=${tenant}
@@ -256,8 +274,12 @@ export async function inspectPosting(
       );
     else if (Number(row.amount) === 0)
       add('zero_amount', 'Der Buchungsbetrag darf nicht null sein.');
-    taxIssues(row, accounts, add);
-    const components = await inspectTaxComponents(tx, tenant, row);
+    taxIssues({ ...row, ...assetProvenance.get(row.id) }, accounts, add);
+    const components =
+      row.journal_draft_version === 'period-lock-v1' &&
+      row.tax_source_booking_id != null
+        ? { components: [], blocking_issues: [] }
+        : await inspectTaxComponents(tx, tenant, row);
     for (const issue of components.blocking_issues)
       add(issue.code, issue.message);
     tax_components.push(
@@ -364,6 +386,7 @@ export async function writePosting(
   tenant: string,
   inspection: Awaited<ReturnType<typeof inspectPosting>>,
   actor: string,
+  deferTaxComponents = false,
 ) {
   assertPostingAllowed(inspection.preview);
   const documentIds = [
@@ -394,8 +417,21 @@ export async function writePosting(
       and type='entry' and status='draft' returning id`);
   if (updated.rows.length !== inspection.preview.ids.length)
     throw new ConflictException({ error: 'posting_changed' });
-  for (const item of inspection.preview.items)
-    await writeTaxComponents(tx, tenant, item.id, actor);
+  const reversals =
+    await tx.execute(sql`update bookings o set status='reversed',reversed_by=r.id,updated_at=now()
+    from bookings r where r.tenant_id=${tenant} and r.id=any(${idArray(inspection.preview.ids)})
+    and r.reversal_of=o.id and o.tenant_id=r.tenant_id and o.status='posted' and o.reversed_by is null
+    returning o.id,r.id as reversal_id`);
+  for (const row of reversals.rows as { id: string; reversal_id: string }[])
+    await writeAudit(tx, {
+      actor,
+      action: 'booking.reverse',
+      entity: 'booking',
+      entityId: row.id,
+      after: { status: 'reversed', reversed_by: row.reversal_id },
+    });
+  if (!deferTaxComponents)
+    await finishPostingTaxComponents(tx, tenant, inspection, actor);
   for (const item of inspection.preview.items)
     await writeAudit(tx, {
       actor,
@@ -405,6 +441,25 @@ export async function writePosting(
       before: { lifecycle: item.lifecycle },
       after: { status: 'posted' },
     });
+}
+
+/** Complete tax groups only after every period batch has transitioned. */
+export async function finishPostingTaxComponents(
+  tx: DbExecutor,
+  tenant: string,
+  inspection: Awaited<ReturnType<typeof inspectPosting>>,
+  actor: string,
+) {
+  for (const item of inspection.preview.items) {
+    const source = await tx.execute(
+      sql`select tax_source_booking_id from bookings where tenant_id=${tenant} and id=${item.id}::uuid`,
+    );
+    if (
+      (source.rows[0] as { tax_source_booking_id: string | null })
+        .tax_source_booking_id === null
+    )
+      await writeTaxComponents(tx, tenant, item.id, actor);
+  }
 }
 
 interface StoredCommand {
@@ -463,8 +518,9 @@ export async function commitPosting(
   tx: DbExecutor,
   tenant: string,
   input: PostingInput,
-  actor: string,
+  _actor: string,
 ): Promise<PostingResult> {
+  void _actor;
   postingIds(input.ids);
   key(input.idempotency_key);
   if (
@@ -485,24 +541,5 @@ export async function commitPosting(
       throw new ConflictException({ error: 'idempotency_conflict' });
     return verifiedPostingReplay(tx, tenant, previous.ids);
   }
-  const inspection = await inspectPosting(tx, tenant, input.ids);
-  if (inspection.preview.fingerprint !== input.expected_fingerprint)
-    throw new ConflictException({
-      error: 'posting_changed',
-      blocking_issues: inspection.preview.blocking_issues,
-    });
-  assertPostingAllowed(inspection.preview);
-  await writePosting(tx, tenant, inspection, actor);
-  await writeAudit(tx, {
-    actor,
-    action: 'booking.posting.committed',
-    entity: 'booking_posting',
-    entityId: input.idempotency_key,
-    after: {
-      ids: input.ids,
-      fingerprint: input.expected_fingerprint,
-      posted: true,
-    } satisfies StoredCommand,
-  });
-  return { ids: input.ids, posted: true, replayed: false };
+  throw new ConflictException({ error: 'use_period_lock' });
 }

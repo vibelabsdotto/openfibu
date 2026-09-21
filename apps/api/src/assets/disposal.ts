@@ -21,6 +21,10 @@ export interface DisposeAssetInput {
 }
 export interface DisposalDto {
   id: string;
+  posted: boolean;
+  pending: boolean;
+  journal_draft_version: string | null;
+  journal_group_id: string | null;
   asset_id: string;
   disposed_at: string;
   kind: 'scrapping' | 'invoiced-sale';
@@ -36,7 +40,8 @@ export interface DisposalDto {
   depreciation_amount_eur: string;
   residual_book_value: number;
   residual_book_value_eur: string;
-  book_value_after: 0;
+  book_value_after: 0 | null;
+  planned_book_value_after: 0;
   depreciation_booking_id: string | null;
   residual_booking_id: string | null;
   snapshot: Record<string, unknown>;
@@ -46,6 +51,10 @@ export interface DisposalDto {
 export function mapDisposal(row: Record<string, unknown>): DisposalDto {
   return {
     id: row.id as string,
+    posted: row.posted === true,
+    pending: row.pending === true,
+    journal_draft_version: row.journal_draft_version as string | null,
+    journal_group_id: row.journal_group_id as string | null,
     asset_id: row.asset_id as string,
     disposed_at: row.disposed_at as string,
     kind: row.kind as DisposalDto['kind'],
@@ -61,7 +70,8 @@ export function mapDisposal(row: Record<string, unknown>): DisposalDto {
     depreciation_amount_eur: toEur(Number(row.depreciation_amount)),
     residual_book_value: Number(row.residual_book_value),
     residual_book_value_eur: toEur(Number(row.residual_book_value)),
-    book_value_after: 0,
+    book_value_after: row.posted === true ? 0 : null,
+    planned_book_value_after: 0,
     depreciation_booking_id: row.depreciation_booking_id as string | null,
     residual_booking_id: row.residual_booking_id as string | null,
     snapshot: row.snapshot as Record<string, unknown>,
@@ -74,7 +84,19 @@ export async function readDisposal(
   assetId: string,
 ): Promise<DisposalDto | null> {
   const result = await exec.execute(
-    sql`select d.*,d.disposed_at::text as disposed_at from asset_disposals d where tenant_id=${tenantId()} and asset_id=${assetId}`,
+    sql`select d.*,d.disposed_at::text as disposed_at,
+      ((d.depreciation_booking_id is null or p.status in ('posted','reversed'))
+        and (d.residual_booking_id is null or r.status in ('posted','reversed'))) as posted,
+      exists(select 1 from bookings b where b.tenant_id=d.tenant_id
+        and b.id in (d.depreciation_booking_id,d.residual_booking_id) and b.status='draft'
+        and b.journal_draft_version='period-lock-v1' and b.journal_group_id is not null
+        and b.posted_at is null) as pending,
+      coalesce(p.journal_draft_version,r.journal_draft_version) as journal_draft_version,
+      coalesce(p.journal_group_id,r.journal_group_id) as journal_group_id
+      from asset_disposals d
+      left join bookings p on p.tenant_id=d.tenant_id and p.id=d.depreciation_booking_id
+      left join bookings r on r.tenant_id=d.tenant_id and r.id=d.residual_booking_id
+      where d.tenant_id=${tenantId()} and d.asset_id=${assetId}`,
   );
   return result.rows.length
     ? mapDisposal(result.rows[0] as Record<string, unknown>)

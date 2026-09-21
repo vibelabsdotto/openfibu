@@ -2,6 +2,16 @@
 
 This replaces the legacy transit-account implementation. Authoritative implementation is `invoices.service.ts`; migrations are additive, including authorized `0014_invoice_corrections.sql`.
 
+## Period-lock lifecycle
+
+New invoice, payment, correction and refund account pairs are generated drafts with `journal_draft_version='period-lock-v1'` and null `posted_at`. There is no `bookings.posted_by` column. One economic command shares one `journal_group_id`: invoice ID for issuance, payment ID for payment, correction ID for credit/cancellation, refund ID for refund. The period lock alone posts these groups. The descriptions of immediate posting below describe the historical lifecycle, not the new writer.
+
+Operational source reconciliation accepts posted originals or explicitly versioned generated drafts, never arbitrary drafts. Unpaid cancellation creates negative drafts with the existing physical `reversal_of` source column; it does not set the original's `status` or `reversed_by`. Period locking must perform that transition atomically. Actual refunds keep the existing source-payment/allocation relationships, not a cash-reversal link.
+
+Invoice, payment, correction and refund readback adds `journal_status`, `journal_ids`, `journal` and `posted`. Payment settlement keeps `bank_booked`, which is false while its journal is draft. Invoice finalization/payment/cancellation status remains separate from journal status. Originals, archived hashes and historical rows are not rewritten.
+
+Parent-owned SQL must admit exact versioned draft groups in invoice refund/credit/source completeness guards, preserve their financial/source fields against mutation or deletion, and allow only period-lock lifecycle transitions. Monthly services additionally require the changes documented in their integration contract.
+
 ## Actual journal pairs
 
 - `invoice-revenue`: debtor -> revenue, amount NET, tax_amount VAT metadata. `invoice-vat`: debtor -> VAT due or deferred, amount VAT, tax_amount 0. Both are real ledger pairs posted atomically at finalization; reports must not synthesize further VAT legs.

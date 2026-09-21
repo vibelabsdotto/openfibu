@@ -295,6 +295,8 @@ interface RawEntry {
   [key: string]: unknown;
   id: string;
   status: string | null;
+  journal_draft_version: string | null;
+  journal_group_id: string | null;
   posting_kind: string | null;
   parent_booking_id: string | null;
   booking_date: Date | string;
@@ -340,6 +342,8 @@ async function entryById(
     parent_booking_id:
       row.parent_booking_id === null ? null : String(row.parent_booking_id),
     lifecycle: row.status ?? 'draft',
+    journal_draft_version: row.journal_draft_version ?? null,
+    journal_group_id: row.journal_group_id ?? null,
     posting_kind: row.posting_kind ?? 'manual',
     booking_date:
       row.booking_date instanceof Date

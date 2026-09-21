@@ -188,7 +188,18 @@ export async function readMonthlyTaxReport(
           reason: 'service_completion_unconfirmed',
         });
     }
+    const related = await relatedSources(exec, ctx, invoice_id);
     for (const event of ledger.events) {
+      const journal = related.journal.filter(
+        (r) => r.monthly_service_event_id === event.id,
+      );
+      // Economic events remain available to the operational ledger, but draft
+      // journal groups contribute neither tax facts nor cash report amounts.
+      if (journal.some((r) => r.status === 'draft')) {
+        if (event.command.date >= from && event.command.date <= to)
+          blocking_issues.push({ invoice_id, reason: 'monthly_journal_draft' });
+        continue;
+      }
       for (const fact of event.tax_facts) {
         if (method !== 'soll' || fact.date < from || fact.date > to) continue;
         basis = monthlyMoneySum(basis, fact.basis);
@@ -244,7 +255,7 @@ export async function readMonthlyTaxReport(
     sources.push({
       ...ledger,
       invoice,
-      related_sources: await relatedSources(exec, ctx, invoice_id),
+      related_sources: related,
     });
   }
   const cash_totals = cash_allocations.reduce(
@@ -256,7 +267,7 @@ export async function readMonthlyTaxReport(
     { gross: 0, net: 0, tax: 0 },
   );
   const identity = {
-    mapping_version: 'monthly-domestic-19-soll-v2-cash-provenance',
+    mapping_version: 'monthly-domestic-19-soll-v3-period-lock',
     tenant_id: ctx.tenant_id,
     from,
     to,

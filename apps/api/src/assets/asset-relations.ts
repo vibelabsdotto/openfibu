@@ -154,7 +154,17 @@ export function acquisitionCost(
   return Number.isSafeInteger(cost) && cost > 0 ? cost : null;
 }
 
-/** Only an evidenced, posted acquisition source may anchor an asset. */
+/** Only this explicit immutable draft contract may stand in for a posted source. */
+export function protectedJournalDraft(entry: Record<string, unknown>): boolean {
+  return (
+    entry.status === 'draft' &&
+    entry.journal_draft_version === 'period-lock-v1' &&
+    typeof entry.journal_group_id === 'string' &&
+    entry.posted_at == null
+  );
+}
+
+/** Evidenced posted sources and protected, fully materialized drafts only. */
 export function acquisitionMatches(
   entry: Record<string, unknown> | undefined,
   fixed: string,
@@ -164,7 +174,7 @@ export function acquisitionMatches(
   return (
     !!entry &&
     entry.type === 'entry' &&
-    entry.status === 'posted' &&
+    (entry.status === 'posted' || protectedJournalDraft(entry)) &&
     entry.currency === 'EUR' &&
     entry.coa_id === fixed &&
     !!entry.counter_coa_id &&

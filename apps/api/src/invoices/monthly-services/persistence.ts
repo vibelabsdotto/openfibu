@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import { createHash, randomUUID } from 'node:crypto';
 import type { DbExecutor } from '../../common/audit';
 import { componentTaxFields } from '../posting-tax-fields';
+import { readInvoiceJournal } from '../journal-state';
 import { taxCaseIssues } from '../../common/tax-cases';
 import {
   createContract,
@@ -279,17 +280,48 @@ export async function readMonthlyLedger(
       canonical(recalculated.tax_facts) !== canonical(event.tax_facts)
     )
       fail('monthly_event_integrity_failure');
+    await readMonthlyEventJournal(exec, ctx, event);
     state = recalculated.state;
   }
   return { contract, state, events };
 }
 
-/** Immutable event + invoice payment + real account pairs + original evidence, one caller transaction. */
+/** Validate persisted source rows without changing immutable event snapshots. */
+export async function readMonthlyEventJournal(
+  exec: DbExecutor,
+  ctx: MonthlyContext,
+  event: MonthlyEvent,
+) {
+  const journal = await readInvoiceJournal(
+    exec,
+    ctx.tenant_id,
+    sql`invoice_id=${event.invoice_id} and monthly_service_event_id=${event.id}`,
+  );
+  if (
+    journal.journal.length !== event.pairs.length ||
+    journal.journal_status === 'invalid' ||
+    journal.journal_status === 'partial' ||
+    journal.journal.some(
+      (r) =>
+        r.journal_draft_version === 'period-lock-v1' &&
+        r.journal_group_id !== event.id,
+    )
+  )
+    fail('monthly_event_journal_integrity_failure');
+  return journal;
+}
+
+/** Immutable event + invoice payment + draft account pairs + original evidence, one caller transaction. */
 export async function appendMonthlyEventTx(
   exec: DbExecutor,
   ctx: MonthlyContext,
   input: AppendInput,
-): Promise<MonthlyEvent> {
+): Promise<
+  MonthlyEvent & {
+    journal_state: Awaited<ReturnType<typeof readInvoiceJournal>>;
+    replayed: boolean;
+  }
+> {
   await lock(exec, ctx);
   uuid(input.invoice_id);
   uuid(input.idempotency_key);
@@ -300,7 +332,11 @@ export async function appendMonthlyEventTx(
   if (prior.rows.length) {
     const row = prior.rows[0] as MonthlyEvent;
     if (row.request_hash !== requestHash) fail('idempotency_conflict');
-    return row;
+    return {
+      ...row,
+      replayed: true,
+      journal_state: await readMonthlyEventJournal(exec, ctx, row),
+    };
   }
   const ledger = await readMonthlyLedger(exec, ctx, input.invoice_id);
   const e = await verifyEvidence(exec, ctx, input.evidence);
@@ -401,9 +437,9 @@ export async function appendMonthlyEventTx(
       'posting',
     );
     if (taxIssues.length) fail(taxIssues[0].code);
-    await exec.execute(sql`insert into bookings(id,tenant_id,type,status,booking_date,tax_date,coa_id,counter_coa_id,amount,tax_amount,tax_rate,currency,tax_category,posting_kind,invoice_id,invoice_payment_id,parent_booking_id,document_number,notes,posted_at,monthly_service_event_id,
+    await exec.execute(sql`insert into bookings(id,tenant_id,type,status,booking_date,tax_date,coa_id,counter_coa_id,amount,tax_amount,tax_rate,currency,tax_category,posting_kind,invoice_id,invoice_payment_id,parent_booking_id,document_number,notes,posted_at,journal_draft_version,journal_group_id,monthly_service_event_id,
       tax_subcase,tax_rate_status,input_tax_deduction,input_tax_deduction_percent,input_tax_deduction_basis,input_tax_deduction_reason,tax_context,tax_model_version,tax_rule_version)
-      values(${p.id},${ctx.tenant_id},'entry','posted',${p.date},${p.date},${p.debit_id},${p.credit_id},${p.amount},0,${fields.tax_rate},'EUR',${fields.tax_category},${`monthly-service-${command.type}`},${input.invoice_id},${paymentId},${isCash ? (input.source_bank_id ?? null) : null},${header.number},${input.evidence.reason},clock_timestamp(),${command.event_id},
+      values(${p.id},${ctx.tenant_id},'entry','draft',${p.date},${p.date},${p.debit_id},${p.credit_id},${p.amount},0,${fields.tax_rate},'EUR',${fields.tax_category},${`monthly-service-${command.type}`},${input.invoice_id},${paymentId},${isCash ? (input.source_bank_id ?? null) : null},${header.number},${input.evidence.reason},null,'period-lock-v1',${command.event_id},${command.event_id},
       ${fields.tax_subcase},${fields.tax_rate_status},${fields.input_tax_deduction},${fields.input_tax_deduction_percent},${fields.input_tax_deduction_basis},${fields.input_tax_deduction_reason},${JSON.stringify(fields.tax_context)}::jsonb,${fields.tax_model_version},${fields.tax_rule_version})`);
     await exec.execute(
       sql`insert into booking_documents(tenant_id,booking_id,document_id) values(${ctx.tenant_id},${p.id},${input.evidence.document_id})`,
@@ -411,5 +447,10 @@ export async function appendMonthlyEventTx(
     await exec.execute(sql`insert into booking_evidence(id,tenant_id,booking_id,kind,document_id,document_sha256,document_bytes,content_base64,booking_snapshot,reason,reviewed_by)
       values(${randomUUID()},${ctx.tenant_id},${p.id},'original',${input.evidence.document_id},${e.sha256},${e.bytes},${input.evidence.content_base64},'{}'::jsonb,${input.evidence.reason},${ctx.actor})`);
   }
-  return rows.rows[0] as MonthlyEvent;
+  const event = rows.rows[0] as MonthlyEvent;
+  return {
+    ...event,
+    replayed: false,
+    journal_state: await readMonthlyEventJournal(exec, ctx, event),
+  };
 }

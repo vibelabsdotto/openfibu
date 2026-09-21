@@ -2,6 +2,14 @@
 
 Ticket `3d78f86d-c2d3-8102-8b8c-d2c89661ba2d`. Implemented in this directory and additive migration `../../../drizzle/0036_invoice_service_periods.sql`. Shared source files were not edited. This is a tested backend library, **not an enabled invoice route or a completed cross-channel ticket**.
 
+## Period-lock lifecycle
+
+All new receipt, completion, cancellation and refund journal pairs use `status='draft'`, null posting metadata, `journal_draft_version='period-lock-v1'` and `journal_group_id=event.id`. Immutable events and operational balances remain available before period lock. Returned events add `journal_state` from persisted rows; event JSON and historical hashes are not rewritten. The reader rejects unversioned drafts, missing groups and mismatched event/group identities.
+
+The tax/cash report excludes entire draft event groups and reports `monthly_journal_draft` for affected periods. New calculations use `monthly-domestic-19-soll-v3-period-lock`; stored historical reports remain unchanged.
+
+Parent SQL integration must update `monthly_service_journal_complete` to admit exact versioned draft groups, and `monthly_service_source_guard` to allow only the period-lock transition while retaining immutable account/amount/date/source/document relationships. `closing_monthly_report` must use the same posted-only event scope as the TypeScript report; no tax facts or cash allocations from unposted groups. Keep original event, payment and source-bank protections intact.
+
 ## Supported scope
 
 - Explicitly confirmed ordinary domestic monthly services, separately agreed period fees, EUR, 19%, **Soll only**, SKR04. Seller and buyer country must be `DE`. `seller_snapshot.tax_method` must explicitly be `soll`; no default from a missing method.

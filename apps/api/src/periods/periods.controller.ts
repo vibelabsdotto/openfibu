@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Param, Post } from '@nestjs/common';
 import { Auth } from '../auth/auth.decorator';
 import type { AuthContext } from '../auth/auth.types';
-import { PeriodNoteDto } from './dto';
+import { PeriodLockDto, PeriodNoteDto } from './dto';
 import { PeriodsService } from './periods.service';
 
 @Controller('v1/periods')
@@ -20,6 +20,25 @@ export class PeriodsController {
     @Auth() auth: AuthContext,
   ) {
     return this.periods.lock(period, auth.email, dto.note);
+  }
+
+  @Get(':period/lock-preview')
+  lockPreview(@Param('period') period: string) {
+    return this.periods.lockPreview(period);
+  }
+
+  @Post(':period/lock-commit')
+  lockCommit(
+    @Param('period') period: string,
+    @Body() dto: PeriodLockDto,
+    @Auth() auth: AuthContext,
+  ) {
+    return this.periods.lockCommit(period, dto, auth.email);
+  }
+
+  @Get(':period/lock-commands/:key')
+  lockStatus(@Param('period') period: string, @Param('key') key: string) {
+    return this.periods.lockStatus(period, key);
   }
 
   @Post(':period/unlock')

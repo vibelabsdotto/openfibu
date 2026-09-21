@@ -267,15 +267,18 @@ export async function writeTaxComponents(
       input_tax_deduction,input_tax_deduction_percent,input_tax_deduction_basis,input_tax_deduction_reason,
       tax_context,tax_model_version,tax_rule_version,posting_kind,tax_source_booking_id,
       invoice_id,invoice_payment_id,invoice_correction_id,invoice_refund_id,monthly_service_event_id,
-      contact_id,category_id,document_number,foreign_iban,notes,status,posted_at,reversal_of,reversed_by,created_at,updated_at)
+      contact_id,category_id,document_number,foreign_iban,notes,status,posted_at,reversal_of,reversed_by,created_at,updated_at,journal_draft_version,journal_group_id)
       select ${id}::uuid,b.tenant_id,'entry',null,${leg.parent_booking_id}::uuid,b.booking_date,b.tax_date,
       ${leg.coa_id}::uuid,${leg.counter_coa_id}::uuid,${leg.amount},b.currency,
       ${stamp.tax_category},${stamp.tax_subcase},${stamp.tax_rate_status},${stamp.tax_rate},0,
       ${stamp.input_tax_deduction},${stamp.input_tax_deduction_percent},${stamp.input_tax_deduction_basis},${stamp.input_tax_deduction_reason},
       ${JSON.stringify(stamp.tax_context)}::jsonb,${stamp.tax_model_version},${stamp.tax_rule_version},'manual-tax',b.id,
       null,null,null,null,null,b.contact_id,b.category_id,b.document_number,b.foreign_iban,
-      ${`Steuerkomponente ${leg.component} zu ${sourceId}`},'posted',now(),${original?.id ?? null}::uuid,null,now(),now()
+      ${`Steuerkomponente ${leg.component} zu ${sourceId}`},'draft',null,${original?.id ?? null}::uuid,null,now(),now(),'period-lock-v1',coalesce(b.journal_group_id,b.id)
       from bookings b where b.tenant_id=${tenant} and b.id=${sourceId}::uuid and b.status='posted'`);
+    await tx.execute(
+      sql`update bookings set status='posted',posted_at=now(),updated_at=now() where tenant_id=${tenant} and id=${id}::uuid`,
+    );
     if (original) {
       const updated =
         await tx.execute(sql`update bookings set status='reversed',reversed_by=${id}::uuid,updated_at=now()

@@ -39,6 +39,7 @@ import {
   acquisitionDocuments,
   acquisitionCost,
   acquisitionMatches,
+  protectedJournalDraft,
   assetAccounts,
   documentRef,
   type AccountRef,
@@ -118,6 +119,9 @@ export interface CreateAssetInput {
 export type UpdateAssetInput = Partial<CreateAssetInput>;
 export interface RunDepreciationResult {
   posted: boolean;
+  pending?: boolean;
+  journal_draft_version?: string | null;
+  journal_group_id?: string | null;
   amount?: number;
   amount_eur?: string;
   booking_id?: string;
@@ -152,6 +156,9 @@ export interface ScheduleDto {
   book_value_end_eur: string;
   booking_id?: string | null;
   posted?: boolean;
+  pending?: boolean;
+  journal_draft_version?: string | null;
+  journal_group_id?: string | null;
 }
 export interface AssetReferences {
   documents: DocumentRef[];
@@ -168,10 +175,16 @@ export interface AssetRegisterRow extends AssetView, AssetReferences {
   book_value_start: number | null;
   reconciliation_status: 'reconciled' | 'review_required';
   pending_depreciation_years: number[];
+  pending_journal_depreciation_years: number[];
+  acquisition_pending: boolean;
+  disposal_pending: boolean;
   disposed_at: string | null;
 }
 export interface Acquisition {
   id: string;
+  pending: boolean;
+  journal_draft_version: string | null;
+  journal_group_id: string | null;
   booking_date: string;
   amount: number;
   amount_eur: string;
@@ -295,6 +308,9 @@ interface PostedRow {
   book_value_end: string;
   booking_id: string | null;
   status: string | null;
+  journal_draft_version: string | null;
+  journal_group_id: string | null;
+  posted_at: unknown;
   journal_amount: string | null;
   coa_id: string | null;
   counter_coa_id: string | null;
@@ -327,7 +343,7 @@ export class AssetsService {
   private async postedRows(id: string, exec: DbExecutor): Promise<PostedRow[]> {
     const result =
       await exec.execute(sql`select d.year,d.amount,d.book_value_start,d.book_value_end,d.booking_id,
-      b.status,b.amount as journal_amount,b.coa_id,b.counter_coa_id
+      b.status,b.journal_draft_version,b.journal_group_id,b.posted_at,b.amount as journal_amount,b.coa_id,b.counter_coa_id
       from asset_depreciations d left join bookings b on b.id=d.booking_id and b.tenant_id=d.tenant_id
       where d.asset_id=${id} and d.tenant_id=${tenantId()} order by d.year`);
     return result.rows as PostedRow[];
@@ -347,7 +363,8 @@ export class AssetsService {
       if (
         !expected ||
         !posting.booking_id ||
-        posting.status !== 'posted' ||
+        (posting.status !== 'posted' &&
+          !protectedJournalDraft({ ...posting })) ||
         Number(posting.amount) !== expected.amount ||
         Number(posting.journal_amount) !== expected.amount ||
         Number(posting.book_value_start) !== expected.bookValueStart ||
@@ -375,6 +392,9 @@ export class AssetsService {
         }),
         booking_id: item.booking_id,
         posted: item.status === 'posted',
+        pending: protectedJournalDraft({ ...item }),
+        journal_draft_version: item.journal_draft_version,
+        journal_group_id: item.journal_group_id,
       }));
     }
     const plan = this.frozenPlan(row);
@@ -389,7 +409,9 @@ export class AssetsService {
             ...mapScheduleRow(item),
             booking_id:
               posted.find((p) => p.year === item.year)?.booking_id ?? null,
-            posted: posted.some((p) => p.year === item.year),
+            ...this.scheduleJournalState(
+              posted.find((p) => p.year === item.year),
+            ),
           })),
         {
           ...mapScheduleRow({
@@ -399,15 +421,26 @@ export class AssetsService {
             bookValueEnd: disposal.residual_book_value,
           }),
           booking_id: disposal.depreciation_booking_id,
-          posted: true,
+          posted: disposal.posted,
+          pending: disposal.pending,
+          journal_draft_version: disposal.journal_draft_version,
+          journal_group_id: disposal.journal_group_id,
         },
       ];
     }
     return plan.map((item) => ({
       ...mapScheduleRow(item),
       booking_id: posted.find((p) => p.year === item.year)?.booking_id ?? null,
-      posted: posted.some((p) => p.year === item.year),
+      ...this.scheduleJournalState(posted.find((p) => p.year === item.year)),
     }));
+  }
+  private scheduleJournalState(row: PostedRow | undefined) {
+    return {
+      posted: row?.status === 'posted',
+      pending: !!row && protectedJournalDraft({ ...row }),
+      journal_draft_version: row?.journal_draft_version ?? null,
+      journal_group_id: row?.journal_group_id ?? null,
+    };
   }
   async list(query: {
     archived?: unknown;
@@ -477,6 +510,10 @@ export class AssetsService {
           book_value_start: values.verified_book_value_start,
           reconciliation_status: values.reconciliation_status,
           pending_depreciation_years: values.pending_depreciation_years,
+          pending_journal_depreciation_years:
+            values.pending_journal_depreciation_years,
+          acquisition_pending: values.acquisition_pending,
+          disposal_pending: values.disposal_pending,
           disposed_at: values.disposed_at,
         };
         if (status && item.asset_status !== status) continue;
@@ -578,7 +615,7 @@ export class AssetsService {
       );
       const found =
         await tx.execute(sql`select b.*,b.booking_date::text as booking_date,booking_tax_components_valid(b) as tax_components_valid from bookings b
-        where b.tenant_id=${tenantId()} and b.type='entry' and b.status='posted' and b.amount>0
+        where b.tenant_id=${tenantId()} and b.type='entry' and (b.status='posted' or (b.status='draft' and b.journal_draft_version='period-lock-v1' and b.journal_group_id is not null and b.posted_at is null)) and b.amount>0
           and ${workflowRecordFilter('booking', sql`b.id`)}
           and not exists(select 1 from assets a where a.tenant_id=b.tenant_id and a.booking_id=b.id)
           and not exists(select 1 from accounting_periods p where p.tenant_id=b.tenant_id
@@ -652,6 +689,9 @@ export class AssetsService {
         if (!methods.length || !depreciation) continue;
         const item: Acquisition = {
           id: row.id,
+          pending: protectedJournalDraft(row),
+          journal_draft_version: row.journal_draft_version as string | null,
+          journal_group_id: row.journal_group_id as string | null,
           booking_date: row.booking_date,
           amount: cost,
           amount_eur: toEur(cost),
@@ -1062,7 +1102,11 @@ export class AssetsService {
       if (existing)
         return {
           posted: false,
-          reason: 'already_posted',
+          reason:
+            existing.status === 'posted' ? 'already_posted' : 'already_pending',
+          pending: protectedJournalDraft({ ...existing }),
+          journal_draft_version: existing.journal_draft_version,
+          journal_group_id: existing.journal_group_id,
           booking_id: existing.booking_id!,
         };
       const target = plan.find((item) => item.year === year);
@@ -1094,11 +1138,12 @@ export class AssetsService {
         row.acquiredAt,
       );
       const bookingId = randomUUID();
+      const journalGroupId = randomUUID();
       const date = `${year}-12-31`;
       assertAssetTaxComponent('asset-depreciation', date, target.amount, id);
-      await tx.execute(sql`insert into bookings(id,tenant_id,type,booking_date,tax_date,coa_id,counter_coa_id,amount,tax_rate,tax_amount,currency,document_number,notes,tax_category,posting_kind,status,posted_at,
+      await tx.execute(sql`insert into bookings(id,tenant_id,type,booking_date,tax_date,coa_id,counter_coa_id,amount,tax_rate,tax_amount,currency,document_number,notes,tax_category,posting_kind,status,posted_at,journal_draft_version,journal_group_id,
         tax_subcase,tax_rate_status,input_tax_deduction,input_tax_deduction_percent,input_tax_deduction_basis,input_tax_deduction_reason,tax_context,tax_model_version,tax_rule_version)
-        values(${bookingId},${tenantId()},'entry',${date},${date},${row.depreciationCoaId},${row.fixedAssetCoaId},${target.amount},null,0,'EUR',${row.inventoryNumber},${`AfA ${year} ${row.inventoryNumber}`},null,'asset-depreciation','posted',now(),
+        values(${bookingId},${tenantId()},'entry',${date},${date},${row.depreciationCoaId},${row.fixedAssetCoaId},${target.amount},null,0,'EUR',${row.inventoryNumber},${`AfA ${year} ${row.inventoryNumber}`},null,'asset-depreciation','draft',null,'period-lock-v1',${journalGroupId},
         null,'not-applicable','not-applicable',null,null,null,'{}'::jsonb,${TAX_MODEL_VERSION},${TAX_RULE_VERSION})`);
       // Never upsert a historical amount. Row locking serializes retry runs;
       // the primary key rejects anything outside this writer's discipline.
@@ -1113,10 +1158,16 @@ export class AssetsService {
           ...target,
           booking_id: bookingId,
           plan_version: row.planVersion,
+          pending: true,
+          journal_draft_version: 'period-lock-v1',
+          journal_group_id: journalGroupId,
         },
       });
       return {
-        posted: true,
+        posted: false,
+        pending: true,
+        journal_draft_version: 'period-lock-v1',
+        journal_group_id: journalGroupId,
         amount: target.amount,
         amount_eur: toEur(target.amount),
         booking_id: bookingId,
@@ -1217,6 +1268,7 @@ export class AssetsService {
           };
           const value = amounts.values;
           const disposalId = randomUUID();
+          const journalGroupId = randomUUID();
           const afaBooking =
             value.depreciation_amount > 0 ? randomUUID() : null;
           const residualBooking =
@@ -1237,9 +1289,9 @@ export class AssetsService {
           ]) {
             if (!leg.id) continue;
             assertAssetTaxComponent(leg.kind, day, leg.amount, id, disposalId);
-            await tx.execute(sql`insert into bookings(id,tenant_id,type,booking_date,tax_date,coa_id,counter_coa_id,amount,tax_rate,tax_amount,currency,document_number,notes,tax_category,posting_kind,status,posted_at,
+            await tx.execute(sql`insert into bookings(id,tenant_id,type,booking_date,tax_date,coa_id,counter_coa_id,amount,tax_rate,tax_amount,currency,document_number,notes,tax_category,posting_kind,status,posted_at,journal_draft_version,journal_group_id,
             tax_subcase,tax_rate_status,input_tax_deduction,input_tax_deduction_percent,input_tax_deduction_basis,input_tax_deduction_reason,tax_context,tax_model_version,tax_rule_version)
-            values(${leg.id},${tid},'entry',${day},${day},${leg.coa},${row.fixedAssetCoaId},${leg.amount},null,0,'EUR',${row.inventoryNumber},${reason},null,${leg.kind},'posted',now(),
+            values(${leg.id},${tid},'entry',${day},${day},${leg.coa},${row.fixedAssetCoaId},${leg.amount},null,0,'EUR',${row.inventoryNumber},${reason},null,${leg.kind},'draft',null,'period-lock-v1',${journalGroupId},
             null,'not-applicable','not-applicable',null,null,null,'{}'::jsonb,${TAX_MODEL_VERSION},${TAX_RULE_VERSION})`);
             await tx.execute(
               sql`insert into booking_documents(tenant_id,booking_id,document_id) values(${tid},${leg.id},${document})`,
