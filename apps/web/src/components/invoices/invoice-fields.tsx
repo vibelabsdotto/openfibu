@@ -829,7 +829,7 @@ function InvoiceItemFields({
           setPeriodOpen(false);
           onChange({ ...item, service_period_start: "", service_period_end: "" });
         }}>
-        Gemeinsames Leistungsdatum verwenden
+        Gemeinsame Leistungsangabe verwenden
       </Button>
       </FieldGroup>
       ) : (
@@ -897,7 +897,7 @@ export function InvoiceItemsFields({
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
           <FieldDescription>
-            Preise in {currency}. Das gemeinsame Leistungsdatum gilt automatisch.
+            Preise in {currency}. Die gemeinsame Leistungsangabe gilt für Positionen ohne eigenen Zeitraum.
           </FieldDescription>
           <TabsList aria-label="Preiseingabe">
             <TabsTrigger value="net" disabled={disabled}>

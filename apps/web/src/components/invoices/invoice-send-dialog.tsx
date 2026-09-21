@@ -1,10 +1,13 @@
 "use client"
 
-import { useState } from "react"
+import { useRef, useState } from "react"
 
 import { toast } from "@/components/ui/toast"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
+import { Field, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field"
+import { InvoiceSelect } from "./invoice-fields"
 import {
   Dialog,
   DialogContent,
@@ -20,6 +23,8 @@ import {
   InvoiceApiError,
   invoiceError,
   invoiceRequest,
+  currentInvoiceOwner,
+  type InvoiceOwner,
 } from "@/lib/invoice-api"
 import type { Invoice } from "@/lib/invoices"
 
@@ -66,6 +71,25 @@ function sendErrorMessage(error: unknown): string {
         return `Höchstens ${COPY_LIMIT} Kopie-Adressen (CC und BCC zusammen).`
       case "duplicate_recipient":
         return "Eine Adresse kommt doppelt vor."
+      case "unsupported_pdf_business_case":
+        return "PDF ist für diese Angaben nicht freigegeben. Unterstützt wird der gewöhnliche Inlandsfall in EUR. Bitte Leistungs-, Länder- und Steuerangaben prüfen."
+      case "invalid_invoice_format_options":
+        return "Bitte Rechnungsformat, Inlandsfall und tatsächliche Zustimmung des Empfängers prüfen."
+      case "pdf_transition_expired":
+        return "Die zulässige Übergangsfrist für diese PDF-Rechnung ist nicht erfüllt. Bitte Rechnungs- und Leistungsdatum prüfen oder XRechnung wählen."
+      case "seller_tax_id_required":
+      case "missing_seller_tax_id":
+      case "invalid_seller_tax_id":
+        return "Steuernummer oder USt-IdNr. des Ausstellers fehlt oder ist ungültig. PDF umgeht diese Prüfung nicht."
+      case "invoice_format_not_supported":
+      case "invoice_locked":
+      case "invoice_format_locked":
+        return "Das ausgestellte Original kann nicht in ein anderes Format geändert werden. Bitte den gespeicherten Stand neu öffnen."
+      case "invoice_original_missing":
+      case "invoice_original_corrupt":
+        return "Das archivierte Original fehlt oder seine Integrität konnte nicht bestätigt werden. Kein Versand möglich."
+      case "future_service_requires_monthly_workflow":
+        return "Zukünftige Leistungen benötigen den vorgesehenen Monatsleistungsablauf. Bitte die Leistungsangabe prüfen."
       case "invoice_not_sendable":
         return "Dieses Dokument kann nicht versandt werden."
       case "invoice_send_blocked":
@@ -81,6 +105,7 @@ function sendErrorMessage(error: unknown): string {
       default:
         if (error.status === 422)
           return "Die Rechnung ist unvollständig. Bitte Pflichtangaben im Entwurf prüfen."
+        if (error.status === 409) return "Der Vorgang ist für diesen Rechnungsstand gesperrt. Bitte den gespeicherten Stand und die Format- und Steuerangaben prüfen."
         return error.message
     }
   }
@@ -92,14 +117,23 @@ export function InvoiceSendDialog({
   open,
   onOpenChange,
   onSent,
+  owner,
 }: {
   invoice: Invoice
   open: boolean
   onOpenChange: (open: boolean) => void
   onSent: (invoice: Invoice) => void
+  owner: InvoiceOwner
 }) {
   const isQuote = invoice.document_type === "quote"
   const label = isQuote ? "Angebot" : "Rechnung"
+  const isDraft = invoice.status === "draft" && !isQuote
+  const [format, setFormat] = useState<"pdf" | "xrechnung">(invoice.invoice_format ?? "xrechnung")
+  const [domesticConfirmed, setDomesticConfirmed] = useState(false)
+  const [consent, setConsent] = useState(false)
+  const [fields, setFields] = useState<Array<{ path: string; message: string }>>([])
+  const [uncertain, setUncertain] = useState(false)
+  const lock = useRef(false)
   const buyerEmail =
     typeof invoice.buyer_snapshot?.email === "string"
       ? invoice.buyer_snapshot.email.trim()
@@ -130,42 +164,70 @@ export function InvoiceSendDialog({
       ? "Weder Kontakt-E-Mail noch Empfänger angegeben."
       : null)
 
-  async function send() {
-    if (busy || issue) return
+  const formatIssue = isDraft && format === "pdf" && (!domesticConfirmed || !consent)
+    ? "Für PDF bitte den zutreffenden Inlandsfall und die tatsächlich vorliegende Empfängerzustimmung bestätigen."
+    : null
+
+  async function send(finalizeOnly = false) {
+    if (lock.current || uncertain || formatIssue || (!finalizeOnly && issue)) return
+    lock.current = true
     setBusy(true)
     setError(null)
+    setFields([])
+    let submitted = false
     try {
-      const body: Record<string, unknown> = { idempotency_key: idempotencyKey }
-      if (toList.length) body.to = toList[0]
-      if (ccList.length) body.cc = ccList
-      if (bccList.length) body.bcc = bccList
-      await invoiceRequest<{ ok: boolean }>(
-        `/v1/invoices/${encodeURIComponent(invoice.id)}/send`,
+      await currentInvoiceOwner(owner.userId, owner)
+      const body: Record<string, unknown> = finalizeOnly ? {} : { idempotency_key: idempotencyKey }
+      if (isDraft) {
+        body.format = format
+        if (format === "pdf") {
+          body.business_case = "domestic-standard"
+          body.recipient_consent = true
+        }
+      }
+      if (!finalizeOnly) {
+        if (toList.length) body.to = toList[0]
+        if (ccList.length) body.cc = ccList
+        if (bccList.length) body.bcc = bccList
+      }
+      submitted = true
+      await invoiceRequest<unknown>(
+        `/v1/invoices/${encodeURIComponent(invoice.id)}/${finalizeOnly ? "finalize" : "send"}`,
         { method: "POST", body },
       )
+      const saved = await invoiceRequest<Invoice>(`/v1/invoices/${encodeURIComponent(invoice.id)}`)
+      await currentInvoiceOwner(owner.userId, owner)
+      const expectedFormat = isDraft ? format : invoice.invoice_format
+      if (saved.id !== invoice.id || !saved.pdf_sha256 || saved.status === "draft" ||
+        (expectedFormat && saved.invoice_format !== expectedFormat) ||
+        (!isQuote && expectedFormat === "xrechnung" && !saved.xml_sha256) ||
+        (expectedFormat === "pdf" && (saved.xml_sha256 || saved.pdf_business_case !== "domestic-standard" || saved.pdf_recipient_consent !== true)) ||
+        (!finalizeOnly && !saved.send_attempts?.some((attempt) => attempt.idempotency_key === idempotencyKey && attempt.status === "provider_accepted")))
+        throw new Error("Der gelesene Stand bestätigt diesen Auftrag noch nicht. Bitte den gespeicherten Stand prüfen, nicht erneut senden.")
       toast.add({
-        title: `${label} versendet`,
-        description: toList.length ? toList[0] : buyerEmail,
+        title: finalizeOnly ? "Rechnung finalisiert" : "Vom Versanddienst angenommen",
+        description: finalizeOnly ? "Original gespeichert. Es wurde keine E-Mail versandt." : "Die Annahme bestätigt noch keine Zustellung.",
         type: "success",
         timeout: 5000,
       })
       onOpenChange(false)
-      onSent({
-        ...invoice,
-        status: invoice.status === "final" || invoice.status === "draft" ? "sent" : invoice.status,
-      })
+      onSent(saved)
     } catch (cause) {
       setError(sendErrorMessage(cause))
+      if (cause instanceof InvoiceApiError) setFields(cause.fields)
+      // Never repeat an uncertain write, including finalization before a failed send.
+      if (submitted) setUncertain(true)
     } finally {
+      lock.current = false
       setBusy(false)
     }
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
+    <Dialog open={open} onOpenChange={(value) => { if (!busy) onOpenChange(value) }}>
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>{label} versenden</DialogTitle>
+          <DialogTitle>{isDraft ? "Rechnung ausstellen und versenden" : `${label} versenden`}</DialogTitle>
           <DialogDescription>
             {buyerEmail
               ? `Ohne abweichende Eingabe geht die E-Mail an ${buyerEmail}.`
@@ -179,6 +241,27 @@ export function InvoiceSendDialog({
             void send()
           }}
         >
+          {isDraft ? (
+            <FieldSet disabled={busy || uncertain} className="gap-3">
+              <FieldLegend>Rechnungsformat</FieldLegend>
+              <InvoiceSelect id="invoice-send-format" label="Format beim Ausstellen" value={format}
+                onValue={(value) => { if (value === "pdf" || value === "xrechnung") setFormat(value) }}
+                issues={[]} disabled={busy || uncertain}
+                options={[{ value: "pdf", label: "PDF-Rechnung, ohne XRechnung" }, { value: "xrechnung", label: "XRechnung mit PDF und XML" }]} />
+              <FieldDescription>Das Format wird beim Ausstellen festgelegt. Ein ausgestelltes Original bleibt unverändert.</FieldDescription>
+              {format === "pdf" && <FieldGroup className="gap-3">
+                <Field orientation="horizontal">
+                  <Checkbox id="invoice-pdf-domestic" checked={domesticConfirmed} onCheckedChange={setDomesticConfirmed} disabled={busy || uncertain} />
+                  <FieldLabel htmlFor="invoice-pdf-domestic">Gewöhnlicher Inlandsfall in EUR mit Aussteller und Empfänger in Deutschland.</FieldLabel>
+                </Field>
+                <Field orientation="horizontal">
+                  <Checkbox id="invoice-pdf-consent" checked={consent} onCheckedChange={setConsent} disabled={busy || uncertain} />
+                  <FieldLabel htmlFor="invoice-pdf-consent">Der Empfänger hat der elektronischen PDF-Rechnung zugestimmt.</FieldLabel>
+                </Field>
+                <FieldDescription>Nur bestätigen, wenn dies tatsächlich zutrifft. Steuerangaben, Pflichtfelder und die zulässige PDF-Frist werden weiter geprüft. Es wird keine XRechnung erzeugt oder versandt.</FieldDescription>
+              </FieldGroup>}
+            </FieldSet>
+          ) : <p className="text-sm text-muted-foreground">{isQuote || invoice.invoice_format === "pdf" ? "Versand des unveränderten Original-PDFs, ohne XRechnung." : "Versand der unveränderten PDF- und XRechnung-Originale."}</p>}
           <div className="flex flex-col gap-2">
             <Label htmlFor="invoice-send-to">Empfänger</Label>
             <Input
@@ -188,6 +271,7 @@ export function InvoiceSendDialog({
               spellCheck={false}
               placeholder={buyerEmail || "name@example.de"}
               value={to}
+              disabled={busy || uncertain}
               onChange={(event) => setTo(event.target.value)}
             />
           </div>
@@ -199,6 +283,7 @@ export function InvoiceSendDialog({
               spellCheck={false}
               placeholder="Komma-getrennt, sichtbar im E-Mail-Kopf"
               value={cc}
+              disabled={busy || uncertain}
               onChange={(event) => setCc(event.target.value)}
             />
           </div>
@@ -210,25 +295,30 @@ export function InvoiceSendDialog({
               spellCheck={false}
               placeholder="Komma-getrennt, nicht sichtbar"
               value={bcc}
+              disabled={busy || uncertain}
               onChange={(event) => setBcc(event.target.value)}
             />
             <p className="text-sm text-muted-foreground">
               CC und BCC zusammen höchstens {COPY_LIMIT} Adressen.
             </p>
           </div>
-          {issue && (
+          {(issue || formatIssue) && (
             <Alert variant="destructive">
               <AlertTitle>Eingabe unvollständig</AlertTitle>
-              <AlertDescription>{issue}</AlertDescription>
+              <AlertDescription>{formatIssue || issue}</AlertDescription>
             </Alert>
           )}
           {error && (
             <Alert variant="destructive">
-              <AlertTitle>Nicht versendet</AlertTitle>
-              <AlertDescription>{error}</AlertDescription>
+              <AlertTitle>Auftrag nicht bestätigt</AlertTitle>
+              <AlertDescription>
+                {error}
+                {fields.length > 0 && <ul className="list-disc pl-4">{fields.map((field, index) => <li key={`${field.path}:${index}`}>{field.message}</li>)}</ul>}
+                {uncertain && <p>Die Rechnung kann bereits finalisiert sein. Dialog schließen und den aktuellen Rechnungsstand erneut öffnen, bevor ein neuer Auftrag erteilt wird.</p>}
+              </AlertDescription>
             </Alert>
           )}
-          <DialogFooter>
+          <DialogFooter className="flex-wrap">
             <Button
               type="button"
               variant="outline"
@@ -237,11 +327,12 @@ export function InvoiceSendDialog({
             >
               Abbrechen
             </Button>
-            <Button type="submit" disabled={busy || !!issue}>
+            {isDraft && <Button type="button" variant="outline" disabled={busy || uncertain || !!formatIssue} onClick={() => void send(true)}>Nur finalisieren</Button>}
+            <Button type="submit" disabled={busy || uncertain || !!issue || !!formatIssue}>
               {busy ? (
                 <Spinner data-icon="inline-start" />
               ) : null}
-              {busy ? "Wird versendet …" : "Versenden"}
+              {busy ? "Wird verarbeitet …" : isDraft ? "Ausstellen und versenden" : "Versenden"}
             </Button>
           </DialogFooter>
         </form>

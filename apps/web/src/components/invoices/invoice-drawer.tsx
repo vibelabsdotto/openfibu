@@ -596,7 +596,7 @@ export function InvoiceDrawer({
                     <DownloadIcon data-icon="inline-start" />Original-PDF
                   </a>
                 )}
-                {invoice.xml_sha256 && <a className={buttonVariants({ variant: "outline" })} href={`/v1/invoices/${encodeURIComponent(invoice.id)}/xrechnung`} download><DownloadIcon data-icon="inline-start" />Original-XML</a>}
+                {invoice.invoice_format !== "pdf" && invoice.xml_sha256 && <a className={buttonVariants({ variant: "outline" })} href={`/v1/invoices/${encodeURIComponent(invoice.id)}/xrechnung`} download><DownloadIcon data-icon="inline-start" />Original-XML</a>}
               </DrawerFooter>
             </>
           )}
@@ -604,9 +604,10 @@ export function InvoiceDrawer({
             <Button variant="outline" onClick={close}>Schließen</Button>
           </DrawerFooter>}
         </PillTabs>
-        {invoice && (
+        {invoice && loaded && sendOpen && (
           <InvoiceSendDialog
             invoice={invoice}
+            owner={loaded.owner}
             open={sendOpen}
             onOpenChange={setSendOpen}
             onSent={() => setRevision((value) => value + 1)}

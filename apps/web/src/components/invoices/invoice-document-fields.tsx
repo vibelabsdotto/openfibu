@@ -19,6 +19,10 @@ import {
 } from "./invoice-fields";
 import {
   changeTaxRegime,
+  changeServiceTiming,
+  serviceTimingMode,
+  formatDate,
+  type ServiceTiming,
   type DocumentSettings,
   type DraftForm,
   type FieldIssue,
@@ -33,116 +37,62 @@ type DocumentProps = {
 };
 
 export function InvoiceInformationFields({
-  form,
-  onChange,
-  issues,
-  disabled,
-  number,
+  form, onChange, issues, disabled, number,
 }: DocumentProps & { number?: string | null }) {
-  const [range, setRange] = useState(
-    !!form.service_period_start || !!form.service_period_end,
-  );
-  function togglePeriod() {
-    setRange(!range);
-    onChange({
-      ...form,
-      delivery_date: range ? form.service_period_start : "",
-      service_period_start: range ? "" : form.delivery_date,
-      service_period_end: range ? "" : form.delivery_date,
-    });
-  }
+  const mode = serviceTimingMode(form);
+  const timing = form.document_settings.service_timing;
   return (
     <FieldSet disabled={disabled} className="min-w-0">
       <FieldLegend>Rechnungsinformationen</FieldLegend>
       <FieldGroup className="grid items-start gap-4 sm:grid-cols-2">
-        <InvoiceInput
-          path="issue_date"
-          label="Rechnungsdatum"
-          type="date"
-          value={form.issue_date}
-          onValue={(issue_date) => onChange({ ...form, issue_date })}
-          issues={issues}
-          disabled={disabled}
-        />
-        <FieldGroup className="min-w-0 gap-2">
-          {!range && (
-            <InvoiceInput
-              path="delivery_date"
-              label="Liefer-/Leistungsdatum"
-              type="date"
-              value={form.delivery_date}
-              onValue={(delivery_date) => onChange({ ...form, delivery_date })}
-              issues={issues}
-              disabled={disabled}
-            />
-          )}
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="w-fit"
-            disabled={disabled}
-            aria-expanded={range}
-            aria-controls="invoice-shared-period"
-            onClick={togglePeriod}
-          >
-            {range ? "Einzelnes Datum verwenden" : "Zeitraum angeben"}
-          </Button>
-        </FieldGroup>
+        <InvoiceInput path="issue_date" label="Rechnungsdatum" type="date"
+          value={form.issue_date} onValue={(issue_date) => onChange({ ...form, issue_date })}
+          issues={issues} disabled={disabled} />
         <Field>
           <FieldLabel htmlFor="invoice-number">Rechnungsnummer</FieldLabel>
-          <Input
-            id="invoice-number"
-            value={number ?? "Wird beim Finalisieren vergeben"}
-            readOnly
-            aria-readonly
-          />
+          <Input id="invoice-number" value={number ?? "Wird beim Finalisieren vergeben"} readOnly aria-readonly />
         </Field>
-        <InvoiceInput
-          path="buyer_reference"
-          label="Referenznummer / Leitweg-ID"
-          value={form.buyer_reference}
-          onValue={(buyer_reference) => onChange({ ...form, buyer_reference })}
-          issues={issues}
-          disabled={disabled}
-          maxLength={200}
-        />
+        <InvoiceInput path="buyer_reference" label="Referenznummer / Leitweg-ID"
+          value={form.buyer_reference} onValue={(buyer_reference) => onChange({ ...form, buyer_reference })}
+          issues={issues} disabled={disabled} maxLength={200} />
       </FieldGroup>
-      <FieldGroup id="invoice-shared-period" className="gap-3">
-        {range && (
-          <FieldGroup className="grid gap-3 sm:grid-cols-2">
-            <InvoiceInput
-              path="service_period_start"
-              label="Leistungszeitraum von"
-              type="date"
-              value={form.service_period_start ?? ""}
-              onValue={(service_period_start) => onChange({ ...form, service_period_start })}
-              issues={issues}
-              disabled={disabled}
-            />
-            <InvoiceInput
-              path="service_period_end"
-              label="Leistungszeitraum bis"
-              type="date"
-              value={form.service_period_end ?? ""}
-              onValue={(service_period_end) => onChange({ ...form, service_period_end })}
-              issues={issues}
-              disabled={disabled}
-              min={form.service_period_start || undefined}
-            />
-          </FieldGroup>
-        )}
+      <FieldSet className="min-w-0 gap-3" disabled={disabled}>
+        <FieldLegend variant="label">Leistungsangabe</FieldLegend>
+        <InvoiceSelect id="document_settings.service_timing.mode" label="Art der Leistungsangabe" value={mode}
+          onValue={(value) => {
+            if (["date", "range", "month", "issue_date"].includes(value))
+              onChange(changeServiceTiming(form, value as ServiceTiming["mode"]));
+          }} issues={issues} disabled={disabled}
+          options={[
+            { value: "date", label: "Einzelnes Leistungsdatum" },
+            { value: "range", label: "Leistungszeitraum" },
+            { value: "month", label: "Leistungsmonat" },
+            { value: "issue_date", label: "Leistungsdatum entspricht Rechnungsdatum" },
+          ]} />
+        {mode === "date" && <InvoiceInput path="delivery_date" label="Leistungsdatum" type="date"
+          value={form.delivery_date} onValue={(delivery_date) => onChange({ ...form, delivery_date })}
+          issues={issues} disabled={disabled} />}
+        {mode === "range" && <FieldGroup className="grid gap-3 sm:grid-cols-2">
+          <InvoiceInput path="service_period_start" label="Leistungszeitraum von" type="date"
+            value={form.service_period_start ?? ""} onValue={(service_period_start) => onChange({ ...form, service_period_start })}
+            issues={issues} disabled={disabled} />
+          <InvoiceInput path="service_period_end" label="Leistungszeitraum bis" type="date"
+            value={form.service_period_end ?? ""} onValue={(service_period_end) => onChange({ ...form, service_period_end })}
+            issues={issues} disabled={disabled} min={form.service_period_start || undefined} />
+        </FieldGroup>}
+        {mode === "month" && <InvoiceInput path="document_settings.service_timing.month" label="Leistungsmonat" type="month"
+          value={timing?.month ?? ""}
+          onValue={(month) => onChange({ ...form, document_settings: { ...form.document_settings, service_timing: { mode: "month", month: month || null } } })}
+          issues={issues} disabled={disabled} />}
+        {mode === "issue_date" && <FieldDescription>
+          Leistungsdatum entspricht Rechnungsdatum: {formatDate(form.issue_date)}. Änderungen am Rechnungsdatum gelten auch für diese Leistungsangabe.
+        </FieldDescription>}
         <FieldDescription>
-          Gilt für alle Positionen, auch später hinzugefügte. Abweichende
-          Leistungszeiträume lassen sich an der jeweiligen Position angeben.
+          Gilt für alle Positionen ohne eigenen Leistungszeitraum. Abweichende Positionsangaben bleiben beim Wechsel erhalten.
+          {mode === "month" && " Die Monatsangabe bestätigt keinen bestimmten Tag der Leistungserbringung."}
         </FieldDescription>
-      </FieldGroup>
-      <PaymentFields
-        form={form}
-        onChange={onChange}
-        issues={issues}
-        disabled={disabled}
-      />
+      </FieldSet>
+      <PaymentFields form={form} onChange={onChange} issues={issues} disabled={disabled} />
     </FieldSet>
   );
 }

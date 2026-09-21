@@ -535,6 +535,9 @@ export function InvoiceEditor({
       </div>
       <Separator />
       <DrawerFooter className="gap-3 p-4 sm:px-6">
+        <p className="text-sm text-muted-foreground">
+          {onSendRequested ? "Beim Ausstellen wählst du PDF ohne XRechnung oder XRechnung mit XML." : "Zuerst den Entwurf speichern. Beim anschließenden Ausstellen wählst du PDF ohne XRechnung oder XRechnung mit XML."}
+        </p>
         <div className="flex flex-wrap justify-end gap-2">
           {footerActions}
           <Button
@@ -555,7 +558,7 @@ export function InvoiceEditor({
               }}
             >
               {busy ? <Spinner data-icon="inline-start" /> : <SendIcon data-icon="inline-start" />}
-              Abschicken
+              Ausstellen / senden
             </Button>
           )}
           <Button

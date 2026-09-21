@@ -23,7 +23,9 @@ export type InvoiceRecipient = {
   country: string
   address_extra?: string | null
 }
+export type ServiceTiming = { mode: "date" | "range" | "month" | "issue_date"; month?: string | null }
 export type DocumentSettings = {
+  service_timing?: ServiceTiming | null
   subject?: string | null
   header_text?: string | null
   footer_text?: string | null
@@ -39,6 +41,7 @@ export type DocumentSettings = {
 }
 export function defaultDocumentSettings(): DocumentSettings {
   return {
+    service_timing: null,
     subject: "",
     header_text: "",
     footer_text: "",
@@ -124,6 +127,16 @@ export type Invoice = ArchiveMetadata & {
   monthly_service?: boolean
   payment_request_remaining?: number
   recognized_receivable_remaining?: number
+  invoice_format?: "pdf" | "xrechnung"
+  pdf_business_case?: "domestic-standard" | null
+  pdf_recipient_consent?: boolean
+  send_attempts?: Array<{
+    idempotency_key: string | null
+    to: string
+    cc: string[]
+    bcc: string[]
+    status: "sending" | "unknown" | "failed" | "provider_accepted"
+  }>
   pdf_sha256?: string | null
   xml_sha256?: string | null
   valid_until?: string | null
@@ -288,6 +301,21 @@ export type DraftForm = {
   service_period_end: string
   notes: string
 }
+/** Legacy absence stays absent until the user explicitly changes the mode. */
+export function serviceTimingMode(form: Pick<DraftForm, "document_settings" | "service_period_start" | "service_period_end">): ServiceTiming["mode"] {
+  return form.document_settings.service_timing?.mode ?? (form.service_period_start || form.service_period_end ? "range" : "date")
+}
+export function changeServiceTiming(form: DraftForm, mode: ServiceTiming["mode"]): DraftForm {
+  return {
+    ...form,
+    document_settings: { ...form.document_settings, service_timing: mode === "month"
+      ? { mode, month: form.document_settings.service_timing?.mode === "month" ? form.document_settings.service_timing.month ?? null : null }
+      : { mode } },
+    delivery_date: mode === "date" ? form.delivery_date : "",
+    service_period_start: mode === "range" ? form.service_period_start : "",
+    service_period_end: mode === "range" ? form.service_period_end : "",
+  }
+}
 export function blankItem(): ItemForm {
   return {
     key: crypto.randomUUID(),
@@ -413,6 +441,21 @@ function documentSettingsPayload(value: unknown, fields: FieldIssue[]): Document
       fields.push({ path: `document_settings.${key}`, message: "Bitte eine gültige Option wählen." })
     else Object.assign(settings, { [key]: value[key] })
   }
+  if (value.service_timing != null) {
+    const timing = value.service_timing
+    const path = "document_settings.service_timing"
+    if (!isRecord(timing)) fields.push({ path, message: "Bitte eine gültige Leistungsangabe wählen." })
+    else {
+      unknownFields(timing, ["mode", "month"], path, fields)
+      if (!["date", "range", "month", "issue_date"].includes(String(timing.mode)))
+        fields.push({ path: `${path}.mode`, message: "Bitte Datum, Zeitraum, Monat oder Rechnungsdatum wählen." })
+      if (timing.month != null && (typeof timing.month !== "string" || !/^\d{4}-\d{2}$/.test(timing.month) || !isIsoDate(`${timing.month}-01`)))
+        fields.push({ path: `${path}.month`, message: "Bitte einen gültigen Leistungsmonat angeben." })
+      if (timing.mode !== "month" && timing.month != null)
+        fields.push({ path: `${path}.month`, message: "Der Leistungsmonat gehört nur zur Auswahl Monat." })
+      settings.service_timing = { mode: timing.mode as ServiceTiming["mode"], ...(timing.month !== undefined ? { month: timing.month as string | null } : {}) }
+    }
+  }
   settings.discount = discountPayload(value.discount, "document_settings.discount", fields)
   if (value.cash_discount != null) {
     const cash = value.cash_discount
@@ -520,6 +563,12 @@ export function draftPayload(form: DraftForm) {
   const document_ids = documentIdsPayload(form.document_ids, fields)
   const check = (condition: boolean, path: string, message: string) => {
     if (!condition) fields.push({ path, message })
+  }
+  const timing = document_settings.service_timing
+  if (timing) {
+    check(timing.mode === "date" || !form.delivery_date, "delivery_date", "Das einzelne Leistungsdatum gehört nur zur Auswahl Datum.")
+    for (const key of ["service_period_start", "service_period_end"] as const)
+      check(timing.mode === "range" || !form[key], key, "Der Leistungszeitraum gehört nur zur Auswahl Zeitraum.")
   }
   check(
     !form.issue_date || isIsoDate(form.issue_date),
