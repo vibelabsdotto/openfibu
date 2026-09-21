@@ -1,10 +1,11 @@
 import { Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { count, eq } from 'drizzle-orm';
 import { drizzle, NodePgDatabase } from 'drizzle-orm/node-postgres';
+import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { sql } from 'drizzle-orm';
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Pool, PoolClient } from 'pg';
 import { currentTenant } from '../common/tenant';
@@ -267,6 +268,10 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
   }
 
   // -- migrations ---------------------------------------------------------
+  // DDL application and history tracking are owned by Drizzle's migrator.
+  // History source is drizzle/meta/_journal.json; the ledger table is
+  // public.__drizzle_migrations. Nothing here tracks, orders, or applies
+  // migration files by hand.
 
   /** Resolves `apps/api/drizzle/` across tsx/jest/dist/docker layouts. */
   resolveMigrationDirectory(): string {
@@ -285,72 +290,54 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     return found;
   }
 
-  private async migrationState(client: PoolClient): Promise<{
-    directory: string;
-    files: string[];
-    applied: string[];
-  }> {
+  private migrationConfig() {
+    return {
+      migrationsFolder: this.resolveMigrationDirectory(),
+      migrationsTable: '__drizzle_migrations',
+      migrationsSchema: 'public',
+    };
+  }
+
+  /** File hashes exactly as Drizzle's migrator computes them (sha256/utf8). */
+  private journalFileHashes(): string[] {
     const directory = this.resolveMigrationDirectory();
-    const files = (await readdir(directory))
-      .filter((file) => /^\d+.*\.sql$/.test(file))
-      .sort();
-    if (files.length === 0)
-      throw new Error('database_migration_assets_required');
-    const ledgerExists = (
-      await client.query<{ present: boolean }>(
-        "SELECT to_regclass('public.__vibeaccounting_migrations') IS NOT NULL AS present",
-      )
-    ).rows[0].present;
-    const applied = ledgerExists
-      ? (
-          await client.query<{ name: string }>(
-            'SELECT name FROM public.__vibeaccounting_migrations',
-          )
-        ).rows
-          .map((row) => row.name)
-          .sort()
-      : [];
-    return { directory, files, applied };
+    const journal = JSON.parse(
+      readFileSync(join(directory, 'meta', '_journal.json'), 'utf8'),
+    ) as { entries: Array<{ tag: string }> };
+    return journal.entries.map((entry) =>
+      createHash('sha256')
+        .update(
+          readFileSync(join(directory, `${entry.tag}.sql`), 'utf8'),
+        )
+        .digest('hex'),
+    );
   }
 
   private async assertMigrationsCurrent(client: PoolClient): Promise<void> {
-    const { files, applied } = await this.migrationState(client);
-    if (JSON.stringify(files) !== JSON.stringify(applied))
+    const expected = this.journalFileHashes();
+    const ledgerExists = (
+      await client.query<{ present: boolean }>(
+        "SELECT to_regclass('public.__drizzle_migrations') IS NOT NULL AS present",
+      )
+    ).rows[0].present;
+    if (!ledgerExists)
+      throw new Error(
+        'database_migrations_required: run standalone db:upgrade',
+      );
+    const applied = (
+      await client.query<{ hash: string }>(
+        'SELECT hash FROM public.__drizzle_migrations ORDER BY id',
+      )
+    ).rows.map((row) => row.hash);
+    if (JSON.stringify(applied) !== JSON.stringify(expected))
       throw new Error(
         'database_migrations_required: run standalone db:upgrade',
       );
   }
 
   private async runMigrations(client: PoolClient): Promise<void> {
-    const { directory, files, applied } = await this.migrationState(client);
-    // Inspect history BEFORE any DDL/seed/grants. An older release cannot
-    // overwrite a newer database's readiness, nor fill a hole behind its head.
-    const known = new Set(files);
-    if (applied.some((name) => !known.has(name)))
-      throw new Error('database_unknown_applied_migrations');
-    if (applied.some((name, index) => name !== files[index]))
-      throw new Error('database_migration_history_mismatch');
-    await client.query(`
-      CREATE TABLE IF NOT EXISTS public.__vibeaccounting_migrations (
-        name TEXT PRIMARY KEY,
-        applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
-      )
-    `);
-    for (const file of files.slice(applied.length)) {
-      await client.query('BEGIN');
-      try {
-        await client.query(readFileSync(join(directory, file), 'utf8'));
-        await client.query(
-          'INSERT INTO public.__vibeaccounting_migrations (name) VALUES ($1)',
-          [file],
-        );
-        await client.query('COMMIT');
-      } catch (error) {
-        await client.query('ROLLBACK').catch(() => undefined);
-        throw error;
-      }
-      this.logger.log(`applied migration ${file}`);
-    }
+    await migrate(drizzle(client), this.migrationConfig());
+    this.logger.log('applied pending migrations via drizzle migrator');
   }
 
   // -- seeds ---------------------------------------------------------------

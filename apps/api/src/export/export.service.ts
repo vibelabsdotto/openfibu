@@ -381,12 +381,12 @@ export class ExportService {
         join(process.cwd(), 'drizzle'),
     );
     const applied = await this.db.execute(
-      sql`select name from __vibeaccounting_migrations order by name`,
+      sql`select hash from public.__drizzle_migrations order by id`,
     );
     if (
       !migrations.length ||
-      JSON.stringify(applied.rows.map((row) => row.name)) !==
-        JSON.stringify(migrations.map((migration) => migration.name))
+      JSON.stringify(applied.rows.map((row) => row.hash)) !==
+        JSON.stringify(migrations.map((migration) => migration.sha256))
     ) {
       throw new ConflictException(
         'Migrationsstand und Schema-Dateien stimmen nicht überein.',
@@ -541,12 +541,21 @@ export class ExportService {
       originalbelege: belege,
       manifest: {},
     };
+    const appliedHashes = (
+      await this.db.execute(
+        sql`select hash from public.__drizzle_migrations order by id`,
+      )
+    ).rows.map((r: Record<string, unknown>) => String(r.hash));
+    const localByHash = new Map(
+      readMigrationFiles(
+        this.database.resolveMigrationDirectory?.() ??
+          join(process.cwd(), 'drizzle'),
+      ).map((m) => [m.sha256, m.name] as const),
+    );
     const manifest = {
-      migrations_version: (
-        await this.db.execute(
-          sql`select name from __vibeaccounting_migrations order by name`,
-        )
-      ).rows.map((r: Record<string, unknown>) => String(r.name)),
+      migrations_version: appliedHashes.map(
+        (hash) => localByHash.get(hash) ?? `sha256:${hash.slice(0, 12)}`,
+      ),
       erzeugt_am: bundle.erzeugt_am,
       source_provenance: bundle.audit.source_provenance,
       zeilenzahl_je_tabelle: counts,
