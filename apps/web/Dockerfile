@@ -39,6 +39,8 @@ RUN mkdir -p /app/apps/web/public
 FROM node:22-alpine AS runner
 WORKDIR /app
 ARG API_URL
+# Coolify healthchecks the container with curl; Alpine ships without it.
+RUN apk add --no-cache curl
 ENV NODE_ENV=production \
     NEXT_TELEMETRY_DISABLED=1 \
     API_URL=$API_URL \
