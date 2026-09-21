@@ -1,419 +1,426 @@
 {
-	"version": 7,
-	"dialect": "postgresql",
-	"entries": [
-		{
-			"idx": 0,
-			"version": "7",
-			"when": 1,
-			"tag": "0000_bored_overlord",
-			"breakpoints": true
-		},
-		{
-			"idx": 1,
-			"version": "7",
-			"when": 2,
-			"tag": "0001_acoustic_killmonger",
-			"breakpoints": true
-		},
-		{
-			"idx": 2,
-			"version": "7",
-			"when": 3,
-			"tag": "0002_journal_invariance",
-			"breakpoints": true
-		},
-		{
-			"idx": 3,
-			"version": "7",
-			"when": 4,
-			"tag": "0003_tenant_model",
-			"breakpoints": true
-		},
-		{
-			"idx": 4,
-			"version": "7",
-			"when": 5,
-			"tag": "0004_period_pk_per_tenant",
-			"breakpoints": true
-		},
-		{
-			"idx": 5,
-			"version": "7",
-			"when": 6,
-			"tag": "0005_booking_tax_semantics",
-			"breakpoints": true
-		},
-		{
-			"idx": 6,
-			"version": "7",
-			"when": 7,
-			"tag": "0006_tax_key_type",
-			"breakpoints": false
-		},
-		{
-			"idx": 7,
-			"version": "7",
-			"when": 8,
-			"tag": "0007_invoice_freeze",
-			"breakpoints": true
-		},
-		{
-			"idx": 8,
-			"version": "7",
-			"when": 9,
-			"tag": "0008_company_bank",
-			"breakpoints": true
-		},
-		{
-			"idx": 9,
-			"version": "7",
-			"when": 10,
-			"tag": "0012_documents_upload",
-			"breakpoints": true
-		},
-		{
-			"idx": 10,
-			"version": "7",
-			"when": 11,
-			"tag": "0013_journal_guards",
-			"breakpoints": false
-		},
-		{
-			"idx": 11,
-			"version": "7",
-			"when": 12,
-			"tag": "0014_invoice_corrections",
-			"breakpoints": false
-		},
-		{
-			"idx": 12,
-			"version": "7",
-			"when": 13,
-			"tag": "0016_auth_controls",
-			"breakpoints": false
-		},
-		{
-			"idx": 13,
-			"version": "7",
-			"when": 14,
-			"tag": "0017_filing_records",
-			"breakpoints": false
-		},
-		{
-			"idx": 14,
-			"version": "7",
-			"when": 15,
-			"tag": "0018_asset_journal",
-			"breakpoints": false
-		},
-		{
-			"idx": 15,
-			"version": "7",
-			"when": 16,
-			"tag": "0020_core_followup",
-			"breakpoints": false
-		},
-		{
-			"idx": 16,
-			"version": "7",
-			"when": 17,
-			"tag": "0021_annual_closing",
-			"breakpoints": false
-		},
-		{
-			"idx": 17,
-			"version": "7",
-			"when": 18,
-			"tag": "0022_invoice_refunds",
-			"breakpoints": false
-		},
-		{
-			"idx": 18,
-			"version": "7",
-			"when": 19,
-			"tag": "0023_asset_disposals",
-			"breakpoints": false
-		},
-		{
-			"idx": 19,
-			"version": "7",
-			"when": 20,
-			"tag": "0024_masterdata_history",
-			"breakpoints": false
-		},
-		{
-			"idx": 20,
-			"version": "7",
-			"when": 21,
-			"tag": "0025_required_tax_accounts",
-			"breakpoints": false
-		},
-		{
-			"idx": 21,
-			"version": "7",
-			"when": 22,
-			"tag": "0026_booking_evidence",
-			"breakpoints": false
-		},
-		{
-			"idx": 22,
-			"version": "7",
-			"when": 23,
-			"tag": "0027_asset_sale_debtor",
-			"breakpoints": false
-		},
-		{
-			"idx": 23,
-			"version": "7",
-			"when": 24,
-			"tag": "0028_closing_capture_guard",
-			"breakpoints": false
-		},
-		{
-			"idx": 24,
-			"version": "7",
-			"when": 25,
-			"tag": "0029_non_taxable_capital",
-			"breakpoints": false
-		},
-		{
-			"idx": 25,
-			"version": "7",
-			"when": 26,
-			"tag": "0030_capital_classification",
-			"breakpoints": false
-		},
-		{
-			"idx": 26,
-			"version": "7",
-			"when": 27,
-			"tag": "0031_non_expiring_tokens",
-			"breakpoints": false
-		},
-		{
-			"idx": 27,
-			"version": "7",
-			"when": 28,
-			"tag": "0032_invoice_tax_supplements",
-			"breakpoints": false
-		},
-		{
-			"idx": 28,
-			"version": "7",
-			"when": 29,
-			"tag": "0033_invoice_templates",
-			"breakpoints": false
-		},
-		{
-			"idx": 29,
-			"version": "7",
-			"when": 30,
-			"tag": "0034_invoice_seller_registered_office",
-			"breakpoints": false
-		},
-		{
-			"idx": 30,
-			"version": "7",
-			"when": 31,
-			"tag": "0035_invoice_pending_tax",
-			"breakpoints": false
-		},
-		{
-			"idx": 31,
-			"version": "7",
-			"when": 32,
-			"tag": "0036_invoice_service_periods",
-			"breakpoints": false
-		},
-		{
-			"idx": 32,
-			"version": "7",
-			"when": 33,
-			"tag": "0037_invoice_required_fields",
-			"breakpoints": false
-		},
-		{
-			"idx": 33,
-			"version": "7",
-			"when": 34,
-			"tag": "0038_invoice_integration",
-			"breakpoints": false
-		},
-		{
-			"idx": 34,
-			"version": "7",
-			"when": 35,
-			"tag": "0039_closing_monthly_sources",
-			"breakpoints": false
-		},
-		{
-			"idx": 35,
-			"version": "7",
-			"when": 36,
-			"tag": "0040_monthly_pending_tax",
-			"breakpoints": false
-		},
-		{
-			"idx": 36,
-			"version": "7",
-			"when": 37,
-			"tag": "0041_banking_fints",
-			"breakpoints": false
-		},
-		{
-			"idx": 37,
-			"version": "7",
-			"when": 38,
-			"tag": "0042_invoice_editor",
-			"breakpoints": false
-		},
-		{
-			"idx": 38,
-			"version": "7",
-			"when": 39,
-			"tag": "0043_banking_account_dedupe",
-			"breakpoints": false
-		},
-		{
-			"idx": 39,
-			"version": "7",
-			"when": 40,
-			"tag": "0044_invoice_attachments",
-			"breakpoints": false
-		},
-		{
-			"idx": 40,
-			"version": "7",
-			"when": 41,
-			"tag": "0045_banking_skr_completion",
-			"breakpoints": false
-		},
-		{
-			"idx": 41,
-			"version": "7",
-			"when": 42,
-			"tag": "0046_remove_antivirus_dependency",
-			"breakpoints": false
-		},
-		{
-			"idx": 42,
-			"version": "7",
-			"when": 43,
-			"tag": "0047_invoice_partial_drafts",
-			"breakpoints": false
-		},
-		{
-			"idx": 43,
-			"version": "7",
-			"when": 44,
-			"tag": "0048_bank_capture_lifecycle",
-			"breakpoints": false
-		},
-		{
-			"idx": 44,
-			"version": "7",
-			"when": 45,
-			"tag": "0049_bank_capture_reversals",
-			"breakpoints": false
-		},
-		{
-			"idx": 45,
-			"version": "7",
-			"when": 46,
-			"tag": "0050_tax_case_model",
-			"breakpoints": true
-		},
-		{
-			"idx": 46,
-			"version": "7",
-			"when": 47,
-			"tag": "0051_trade_payable_payment",
-			"breakpoints": false
-		},
-		{
-			"idx": 47,
-			"version": "7",
-			"when": 48,
-			"tag": "0052_registration_setting",
-			"breakpoints": false
-		},
-		{
-			"idx": 48,
-			"version": "7",
-			"when": 49,
-			"tag": "0053_workflow_removal",
-			"breakpoints": false
-		},
-		{
-			"idx": 49,
-			"version": "7",
-			"when": 50,
-			"tag": "0054_workflow_invoice_drafts",
-			"breakpoints": false
-		},
-		{
-			"idx": 50,
-			"version": "7",
-			"when": 51,
-			"tag": "0055_workflow_consumers",
-			"breakpoints": false
-		},
-		{
-			"idx": 51,
-			"version": "7",
-			"when": 52,
-			"tag": "0056_workflow_purge",
-			"breakpoints": false
-		},
-		{
-			"idx": 52,
-			"version": "7",
-			"when": 53,
-			"tag": "0057_invoice_send_copies",
-			"breakpoints": false
-		},
-		{
-			"idx": 53,
-			"version": "7",
-			"when": 54,
-			"tag": "0058_draft_evidence_purge",
-			"breakpoints": false
-		},
-		{
-			"idx": 54,
-			"version": "7",
-			"when": 55,
-			"tag": "0059_delete_contract",
-			"breakpoints": false
-		},
-		{
-			"idx": 55,
-			"version": "7",
-			"when": 56,
-			"tag": "0060_drop_slop_tables",
-			"breakpoints": false
-		},
-		{
-			"idx": 56,
-			"version": "7",
-			"when": 57,
-			"tag": "0061_document_delete_removed_trips",
-			"breakpoints": false
-		},
-		{
-			"idx": 57,
-			"version": "7",
-			"when": 58,
-			"tag": "0062_period_lock_drafts",
-			"breakpoints": true
-		},
-		{
-			"idx": 58,
-			"version": "7",
-			"when": 59,
-			"tag": "0063_converge_prod_state",
-			"breakpoints": true
-		}
-	]
+  "version": 7,
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1,
+      "tag": "0000_bored_overlord",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 2,
+      "tag": "0001_acoustic_killmonger",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 3,
+      "tag": "0002_journal_invariance",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 4,
+      "tag": "0003_tenant_model",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 5,
+      "tag": "0004_period_pk_per_tenant",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 6,
+      "tag": "0005_booking_tax_semantics",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 7,
+      "tag": "0006_tax_key_type",
+      "breakpoints": false
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 8,
+      "tag": "0007_invoice_freeze",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 9,
+      "tag": "0008_company_bank",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 10,
+      "tag": "0012_documents_upload",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 11,
+      "tag": "0013_journal_guards",
+      "breakpoints": false
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 12,
+      "tag": "0014_invoice_corrections",
+      "breakpoints": false
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 13,
+      "tag": "0016_auth_controls",
+      "breakpoints": false
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 14,
+      "tag": "0017_filing_records",
+      "breakpoints": false
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 15,
+      "tag": "0018_asset_journal",
+      "breakpoints": false
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 16,
+      "tag": "0020_core_followup",
+      "breakpoints": false
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 17,
+      "tag": "0021_annual_closing",
+      "breakpoints": false
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 18,
+      "tag": "0022_invoice_refunds",
+      "breakpoints": false
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 19,
+      "tag": "0023_asset_disposals",
+      "breakpoints": false
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 20,
+      "tag": "0024_masterdata_history",
+      "breakpoints": false
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 21,
+      "tag": "0025_required_tax_accounts",
+      "breakpoints": false
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 22,
+      "tag": "0026_booking_evidence",
+      "breakpoints": false
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 23,
+      "tag": "0027_asset_sale_debtor",
+      "breakpoints": false
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 24,
+      "tag": "0028_closing_capture_guard",
+      "breakpoints": false
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 25,
+      "tag": "0029_non_taxable_capital",
+      "breakpoints": false
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 26,
+      "tag": "0030_capital_classification",
+      "breakpoints": false
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 27,
+      "tag": "0031_non_expiring_tokens",
+      "breakpoints": false
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 28,
+      "tag": "0032_invoice_tax_supplements",
+      "breakpoints": false
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 29,
+      "tag": "0033_invoice_templates",
+      "breakpoints": false
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 30,
+      "tag": "0034_invoice_seller_registered_office",
+      "breakpoints": false
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 31,
+      "tag": "0035_invoice_pending_tax",
+      "breakpoints": false
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 32,
+      "tag": "0036_invoice_service_periods",
+      "breakpoints": false
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 33,
+      "tag": "0037_invoice_required_fields",
+      "breakpoints": false
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 34,
+      "tag": "0038_invoice_integration",
+      "breakpoints": false
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 35,
+      "tag": "0039_closing_monthly_sources",
+      "breakpoints": false
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 36,
+      "tag": "0040_monthly_pending_tax",
+      "breakpoints": false
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 37,
+      "tag": "0041_banking_fints",
+      "breakpoints": false
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 38,
+      "tag": "0042_invoice_editor",
+      "breakpoints": false
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 39,
+      "tag": "0043_banking_account_dedupe",
+      "breakpoints": false
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 40,
+      "tag": "0044_invoice_attachments",
+      "breakpoints": false
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 41,
+      "tag": "0045_banking_skr_completion",
+      "breakpoints": false
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 42,
+      "tag": "0046_remove_antivirus_dependency",
+      "breakpoints": false
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 43,
+      "tag": "0047_invoice_partial_drafts",
+      "breakpoints": false
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 44,
+      "tag": "0048_bank_capture_lifecycle",
+      "breakpoints": false
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 45,
+      "tag": "0049_bank_capture_reversals",
+      "breakpoints": false
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 46,
+      "tag": "0050_tax_case_model",
+      "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "7",
+      "when": 47,
+      "tag": "0051_trade_payable_payment",
+      "breakpoints": false
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 48,
+      "tag": "0052_registration_setting",
+      "breakpoints": false
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 49,
+      "tag": "0053_workflow_removal",
+      "breakpoints": false
+    },
+    {
+      "idx": 49,
+      "version": "7",
+      "when": 50,
+      "tag": "0054_workflow_invoice_drafts",
+      "breakpoints": false
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 51,
+      "tag": "0055_workflow_consumers",
+      "breakpoints": false
+    },
+    {
+      "idx": 51,
+      "version": "7",
+      "when": 52,
+      "tag": "0056_workflow_purge",
+      "breakpoints": false
+    },
+    {
+      "idx": 52,
+      "version": "7",
+      "when": 53,
+      "tag": "0057_invoice_send_copies",
+      "breakpoints": false
+    },
+    {
+      "idx": 53,
+      "version": "7",
+      "when": 54,
+      "tag": "0058_draft_evidence_purge",
+      "breakpoints": false
+    },
+    {
+      "idx": 54,
+      "version": "7",
+      "when": 55,
+      "tag": "0059_delete_contract",
+      "breakpoints": false
+    },
+    {
+      "idx": 55,
+      "version": "7",
+      "when": 56,
+      "tag": "0060_drop_slop_tables",
+      "breakpoints": false
+    },
+    {
+      "idx": 56,
+      "version": "7",
+      "when": 57,
+      "tag": "0061_document_delete_removed_trips",
+      "breakpoints": false
+    },
+    {
+      "idx": 57,
+      "version": "7",
+      "when": 58,
+      "tag": "0062_period_lock_drafts",
+      "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "7",
+      "when": 59,
+      "tag": "0063_converge_prod_state",
+      "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "7",
+      "when": 60,
+      "tag": "0064_dumb_db_drop_guards",
+      "breakpoints": true
+    }
+  ]
 }
