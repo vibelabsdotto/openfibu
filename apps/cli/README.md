@@ -311,9 +311,34 @@ Pakete brauchen `--year` als Kalenderjahr 1900 bis 9998 und `--reason`. Eine Fol
 
 `closing original` verlangt die Paket-ID, `--document-id` und `--out`. Es speichert die eingefrorenen Bytes erst nach Abgleich mit `X-Content-SHA256`. Fehlender/falscher Hash oder HTTP-Fehler lassen eine bestehende Zieldatei unverändert. Die CLI erzeugt das Original nicht neu. Lesen erfordert `read`; Paket- und Ereignisschreiben erfordern Eigentümerrolle und bei Tokens beide Scopes `write` und `admin`. Die CLI ergänzt keine Scopes und wechselt keine Identität.
 
-## PDF-Finalisierung und Steuernummer-Ergänzung
+## Gewöhnliche PDF-Rechnung ohne XRechnung
 
-Der verbindliche Umfang steht in [INVOICE-TAX-SUPPLEMENTS.md](../../docs/INVOICE-TAX-SUPPLEMENTS.md). `invoice finalize <invoice-id>` bleibt ohne Body beim bisherigen XRechnung-Weg. `--invoice-format xrechnung` sendet nur `{format:"xrechnung"}`. Der ausdrücklich gewählte PDF-Weg lautet:
+Der verbindliche Umfang steht in [INVOICE-TAX-SUPPLEMENTS.md](../../docs/INVOICE-TAX-SUPPLEMENTS.md). PDF ist ein eigener Normalweg, nicht nur der Sonderweg bei beantragter Steuernummer. Es werden weder XRechnung-XML noch Leitweg-ID oder KoSIT-Prüfung benötigt. Steuerkennung, Rechnungsdaten, Zustimmung und die unten beschriebenen fachlichen Grenzen bleiben geprüft.
+
+`invoice add` und `invoice update` erfassen den Entwurf. `--items`, `--payment-terms` und `--document-settings` nehmen JSON entgegen. PDF wird erst beim `finalize` oder `send` ausdrücklich gewählt. Zustimmung nur nach tatsächlicher Zustimmung bestätigen, nicht aus E-Mail oder Anschrift ableiten. `invoice_format`, `pdf_business_case` und `pdf_recipient_consent` sind lesbare Ausstellungsdaten, keine add/update-Felder.
+
+Ein vorhandener Entwurf lässt sich versioniert bearbeiten und als PDF ausstellen. Beispielsyntax, kein Versandauftrag. Platzhalter durch vorhandene IDs und eine eigene Versand-UUID ersetzen:
+
+```sh
+vibe-accounting invoice update '<invoice-id>' --expected-version '<draft_version>' --notes '<notiz>' --json
+vibe-accounting invoice show '<invoice-id>' --json
+vibe-accounting invoice finalize '<invoice-id>' --invoice-format pdf \
+  --business-case domestic-standard --recipient-consent true --json
+vibe-accounting invoice show '<invoice-id>' --json
+vibe-accounting invoice send '<invoice-id>' --confirm-send --idempotency-key '<versand-uuid>' --json
+vibe-accounting invoice show '<invoice-id>' --json
+vibe-accounting invoice pdf '<invoice-id>' --out original.pdf --json
+```
+
+Alternativ einen gewöhnlichen Entwurf direkt mit `invoice send '<invoice-id>' --invoice-format pdf --business-case domestic-standard --recipient-consent true --confirm-send --idempotency-key '<versand-uuid>' --json` ausstellen und senden. Der API-Body enthält `format:"pdf", business_case:"domestic-standard", recipient_consent:true` plus Versanddaten. Kein `--pending-tax` nötig. Ohne Formatwahl bleibt für Entwürfe XRechnung der Standard. Ein Providerfehler lässt die Rechnung ausgestellt, daher zuerst zurücklesen und nicht blind wiederholen. Ausgestellte Originale ohne Formatflags senden; eine abweichende Formatwahl liefert `409 invoice_format_locked`. Format und archivierte Bytes bleiben erhalten. Downloads versenden nichts, ein Entwurfs-PDF ist noch kein ausgestelltes Original.
+
+### Leistungszeitpunkt im Entwurf
+
+`--document-settings` übermittelt das JSON-Objekt unverändert. Unter `service_timing` unterstützt die API `{ "mode":"date" }` mit `--delivery-date`, `{ "mode":"range" }` mit `--service-period-start` und `--service-period-end`, `{ "mode":"month", "month":"YYYY-MM" }` oder `{ "mode":"issue_date" }`. `service_timing:null` entfernt die explizite Moduswahl. Gewünschte übrige Dokumenteinstellungen im JSON beibehalten. Bei Moduswechsel inaktive Wurzeldaten ausdrücklich mit `--delivery-date null`, `--service-period-start null` und `--service-period-end null` löschen. Positionszeiträume bleiben eigenständige Überschreibungen; die CLI erfindet und entfernt sie nicht. Ein Leistungsmonat bestätigt keinen Abschluss. Zukünftige effektive Leistung bleibt mit `future_service_requires_monthly_workflow` gesperrt. Leere `required_field_issues` beweisen keine Finalisierbarkeit.
+
+`--json` liefert unveränderte API-Ergebnisse und strukturierte Fehler. `commands --json` dokumentiert die Optionen samt Typen. `invoice show` zeigt im Klartext Format, PDF-Geschäftsfall und Zustimmung. Fehlende Zustimmung wird nicht als Zustimmung dargestellt. Nach jedem Schreiben dieselbe ID zurücklesen.
+
+Alternativ kann die Formatwahl erst ausdrücklich bei Finalisierung erfolgen. `--invoice-format xrechnung` sendet nur `{format:"xrechnung"}`. Der ausdrücklich gewählte PDF-Weg lautet:
 
 ```sh
 vibe-accounting invoice finalize '<invoice-id>' --invoice-format pdf \

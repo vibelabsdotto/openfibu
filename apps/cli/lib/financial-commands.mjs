@@ -161,10 +161,26 @@ ${INVOICE_TRACKING_HELP}
   Keine Umgehung durch Proforma-Umbenennung oder künstliche Aufteilung. Nach 2026 bleibt
   die offene Aufgabe sichtbar; spätere Formfrage prüfen, keine automatische PDF-Heilung.`;
 
-export const INVOICE_PDF_HELP = `PDF-Finalisierung ausdrücklich wählen:
+export const INVOICE_PDF_HELP = `Gewöhnliche PDF-Rechnung ohne XRechnung und ohne --pending-tax:
+  invoice add [Pflichtfelder, siehe --help]
+  invoice update <invoice-id> --expected-version <draft_version> [Entwurfsfelder]
+  invoice show <invoice-id> --json
+  invoice send <invoice-id> --invoice-format pdf --business-case domestic-standard
+      --recipient-consent true --confirm-send --idempotency-key <eigene-versand-uuid>
+  invoice pdf <invoice-id> --out ./rechnung.pdf
+  add/update erfassen nur den Entwurf, keine automatische Ausstellung oder Mail.
+  Beim finalize/send eines Entwurfs PDF ausdrücklich wählen. Ohne Formatwahl XRechnung.
+  Zustimmung wird nie aus Adresse oder E-Mail abgeleitet. send stellt gewöhnliche Entwürfe
+  atomar vor Versand aus und verschickt nur die archivierten Originalbytes. Ein Providerfehler
+  lässt das Original ausgestellt. Danach zuerst invoice show --json, nicht blind erneut senden.
+  Ausgestellte Originale ohne Formatflags senden. Andere Formatwahl: invoice_format_locked.
+  invoice_format, pdf_business_case, pdf_recipient_consent sind lesbare Ausstellungsdaten,
+  keine add/update-Felder. Finalisierte Originale behalten Format und Bytes.
+  PDF braucht kein XRechnung-XML, keinen Leitweg und keine XRechnung-Validierung.
+  --json erhält API-Felder und strukturierte Fehler unverändert.
+  Alternativ vor dem gesonderten Versand PDF ausdrücklich finalisieren:
   invoice finalize <invoice-id> --invoice-format pdf
       --business-case domestic-standard --recipient-consent true
-  Ohne Formatoption bleibt der bisherige POST ohne Body für XRechnung erhalten.
   --format xrechnung sendet nur format:xrechnung. --format und --invoice-format sind
   alternative Formatoptionen, nie gemeinsam. Die beiden Bestätigungen sind nur bei pdf
   zulässig und dort Pflicht. Kein globales --format, keine Quotes.
@@ -372,7 +388,7 @@ export function invoiceTracking(inv) {
   return fields;
 }
 export function invoiceSendBody(args) {
-  const body = {};
+  const body = invoiceFinalizeBody(Object.fromEntries(['format', 'invoice-format', 'business-case', 'recipient-consent'].filter((name) => args[name] !== undefined).map((name) => [name, args[name]]))) ?? {};
   const controlled = ['pending-tax', 'idempotency-key', 'confirm-send'].some((name) => args[name] !== undefined);
   if (controlled) {
     if (args['pending-tax'] !== undefined && args['pending-tax'] !== true) throw new UsageError('--pending-tax muss ausdrücklich gewählt werden');

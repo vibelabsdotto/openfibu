@@ -6,11 +6,29 @@ export const INVOICE_REQUIRED_FIELDS_HELP = `Vollständige Rechnungsentwürfe un
   invoice add --contact-id <uuid> --seller-contact-id <uuid> --issue-date YYYY-MM-DD
       --idempotency-key <uuid> --payment-terms '<JSON-Objekt>' --items '<JSON-Array>'
   invoice update <uuid> --expected-version <draft_version> [Entwurfsfelder]
+  Gewöhnliches PDF ohne XRechnung beim finalize ODER send ausdrücklich auswählen:
+    --invoice-format pdf --business-case domestic-standard --recipient-consent true
+  Kein --pending-tax für eine gewöhnliche PDF-Rechnung. Zustimmung niemals ableiten.
+  send stellt gewöhnliche Entwürfe vor Versand aus; bei Providerfehler bleibt das Original.
+  Für kontrollierten Versand --confirm-send --idempotency-key <eigene-versand-uuid> ergänzen.
+  Format und Zustimmung sind Ausstellungsoptionen, keine add/update-Felder.
+  invoice pdf <uuid> --out ./rechnung.pdf lädt das PDF. PDF ist keine XRechnung;
+  invoice xml kann für PDF-Originale kein XML liefern. Nach jedem Schreiben invoice show --json.
+  --document-settings '<JSON-Objekt>' wird unverändert als document_settings gesendet.
+  service_timing: {"mode":"date"|"range"|"month"|"issue_date","month":"YYYY-MM"} oder null.
+  date nutzt --delivery-date, range --service-period-start/--service-period-end,
+  month nur month, issue_date das Rechnungsdatum. month gehört nur zum Modus month.
+  Inaktive Wurzeldaten beim Moduswechsel ausdrücklich mit --delivery-date null bzw.
+  --service-period-start null --service-period-end null löschen. Positionszeiträume bleiben.
+  Fehlende Update-Felder bleiben unverändert; alle gewünschten document_settings mitgeben.
+  Zukunftsleistung: future_service_requires_monthly_workflow. Leere required_field_issues
+  bedeuten keine Finalisierungsfreigabe; keine Abschlussbestätigung aus einer Datumswahl.
   invoice add übernimmt automatisch genau einen geprüften eigenen Firmenkontakt, wenn
   --seller-contact-id fehlt. Mehrere eigene Firmen verlangen bewusste Auswahl. Kein
   Verkäufer-Snapshot ersetzt diesen Bezug. Angebote behalten ihren getrennten Vertrag.
   Jede Position benötigt description, quantity, unit, net_price ODER net_price_eur,
-  tax_rate und service_period_start/service_period_end als echte YYYY-MM-DD-Tage.
+  tax_rate und einen gültigen effektiven Leistungszeitpunkt. Eigene Positionszeiträume
+  service_period_start/service_period_end sind echte YYYY-MM-DD-Tage; sonst gilt der Kopfmodus.
   --item 'Text | Menge | Nettopreis EUR | Steuerprozent | Einheit | Beginn | Ende | Befreiungsgrund'
   ist wiederholbar. Für Text mit | und exakte vierstellige Preise --items JSON verwenden.
   Kein Mengen-/Einheiten-/Steuerdefault. Preis 0 und relative days:0 sind ausdrücklich gültig.
@@ -26,10 +44,10 @@ export const INVOICE_REQUIRED_FIELDS_HELP = `Vollständige Rechnungsentwürfe un
   über Jahreswechsel, und berechnet sie bei geändertem Rechnungsdatum neu. fixed/custom
   bleiben vereinbart. Optionaler due_date bei custom ist ein echter vereinbarter Tag.
   --due-date nur bei tatsächlich bekanntem, widerspruchsfreiem Tag. Kein globales
-  --delivery-date erfinden: Einzelperioden sind maßgeblich und beweisen keine Erbringung.
+  --delivery-date erfinden: expliziter Kopfmodus und Einzelperioden beweisen keine Erbringung.
   Stufenmatrix: Vorlage braucht Kundenbezug, vollständige Käuferanschrift, Positionen,
   wiederverwendbare payment_terms und service_period-Regeln, aber keine festen Daten.
-  Entwurf braucht zusätzlich geprüften Aussteller, issue_date und reale Einzelperioden.
+  Entwurf braucht zusätzlich geprüften Aussteller, issue_date und gültige Leistungszeitpunkte.
   Finalisierung prüft Snapshot, Identität, Format/Geschäftsfall und gesetzliche Ausnahmen
   erneut. E-Mail zusätzlich erst beim gesonderten Versand nötig. Fehlende Steuerkennung
   ist im Entwurf möglich, aber keine generelle Freigabe zur Ausstellung.
@@ -62,6 +80,10 @@ export function draftFields(args, body, create = false) {
   }
   if (args['seller-contact-id'] !== undefined) body.seller_contact_id = invoiceUuid(args['seller-contact-id'], 'seller-contact-id');
   if (args['payment-terms'] !== undefined) body.payment_terms = paymentTerms(args['payment-terms']);
+  if (args['document-settings'] !== undefined) body.document_settings = jsonFlag(args['document-settings'], 'document-settings', 'object');
+  for (const name of ['delivery-date', 'service-period-start', 'service-period-end']) {
+    if (args[name] !== undefined) body[name.replaceAll('-', '_')] = args[name] === 'null' ? null : args[name];
+  }
   if (create) body.idempotency_key = invoiceUuid(args['idempotency-key'], 'idempotency-key');
   else if (args['expected-version'] !== undefined || Object.keys(body).some((k) => k !== 'status')) body.expected_version = invoiceVersion(args['expected-version']);
   return body;
@@ -77,6 +99,8 @@ export function requiredFieldLines(issues) {
 }
 export function draftDetails(invoice) {
   return [
+    ...(invoice.invoice_format !== undefined ? [`  Rechnungsformat: ${invoice.invoice_format === 'pdf' ? 'PDF, keine XRechnung' : invoice.invoice_format}`] : []),
+    ...(invoice.invoice_format === 'pdf' ? [`  PDF-Geschäftsfall: ${invoice.pdf_business_case ?? 'Nicht bestätigt'}`, `  PDF-Empfängerzustimmung: ${invoice.pdf_recipient_consent === true ? 'Bestätigt' : invoice.pdf_recipient_consent === false ? 'Nicht bestätigt' : 'Unbekannt'}`] : []),
     ...(invoice.draft_version !== undefined ? [`  Version: ${invoice.draft_version}`] : []),
     ...(invoice.payment_terms !== undefined ? [`  Zahlungsvereinbarung: ${JSON.stringify(invoice.payment_terms)}`] : []),
     ...(invoice.seller_contact_id ? [`  Ausstellerkontakt: ${invoice.seller_contact_id}`] : []),

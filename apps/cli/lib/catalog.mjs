@@ -4,7 +4,7 @@ import { BOOKING_STATUS_HELP, COMMAND_FLAGS, CONTACT_DETAILS_HELP } from './comm
 import { EXTRA_ROUTES, extraFlags } from './extra-commands.mjs';
 import { BOOLEAN_FLAGS } from './args.mjs';
 import { BOOKING_TAX_HELP, BOOKING_LIFECYCLES, TAX_RATE_STATUSES, INPUT_TAX_DEDUCTIONS } from './booking-tax.mjs';
-import { BOOKING_CONTROLS_HELP, CAPTURE_POLICY_HELP, INVOICE_PDF_HELP, TAX_SUPPLEMENT_HELP, PENDING_TAX_FLAGS, PENDING_TAX_APPLICATION_FLAGS, PENDING_TAX_PERIOD_FLAGS, PENDING_TAX_HELP, INVOICE_TRACKING_HELP } from './financial-commands.mjs';
+import { BOOKING_CONTROLS_HELP, CAPTURE_POLICY_HELP, INVOICE_PDF_HELP, TAX_SUPPLEMENT_HELP, PENDING_TAX_FLAGS, PENDING_TAX_APPLICATION_FLAGS, PENDING_TAX_PERIOD_FLAGS, INVOICE_TRACKING_HELP } from './financial-commands.mjs';
 import { INVOICE_TEMPLATE_HELP } from './invoice-template-commands.mjs';
 import { INVOICE_REQUIRED_FIELDS_HELP } from './invoice-inputs.mjs';
 import { MONTHLY_SERVICE_HELP, MONTHLY_PAYMENT_FLAGS } from './invoice-monthly-commands.mjs';
@@ -51,6 +51,7 @@ const CHOICES = {
   'booking journal:sort': ['booking_date', 'amount', 'document_number'], 'booking journal:direction': ['asc', 'desc'],
   'contact:type': ['customer', 'supplier', 'own', 'insurance', 'other'],
   'invoice:type': ['invoice', 'quote'], 'invoice:status': ['draft', 'final', 'sent', 'paid', 'partial', 'overdue', 'cancelled'],
+  'invoice send:format': ['xrechnung', 'pdf'], 'invoice send:invoice-format': ['xrechnung', 'pdf'], 'invoice send:business-case': ['domestic-standard'], 'invoice send:recipient-consent': ['true'],
   'quote:status': ['draft', 'sent', 'accepted', 'declined', 'expired'],
   'invoice finalize:format': ['xrechnung', 'pdf'], 'invoice finalize:invoice-format': ['xrechnung', 'pdf'], 'invoice finalize:business-case': ['domestic-standard'], 'invoice finalize:recipient-consent': ['true'],
   'invoice finalize:pending-tax': [true], 'invoice finalize:confirm-application': [true], 'invoice finalize:confirm-incomplete': [true], 'invoice finalize:confirm-completed-single-period': [true], 'invoice send:pending-tax': [true], 'invoice send:confirm-send': [true],
@@ -88,6 +89,12 @@ const CONDITIONAL = {
     { when: { 'pending-tax': null }, forbidden: PENDING_TAX_FLAGS },
   ],
   'invoice send': [
+    { when: {}, mutuallyExclusive: ['format', 'invoice-format'] },
+    ...['format', 'invoice-format'].flatMap((name) => [
+      { when: { [name]: 'pdf' }, required: ['business-case', 'recipient-consent'], values: { 'business-case': 'domestic-standard', 'recipient-consent': 'true' } },
+      { when: { [name]: 'xrechnung' }, forbidden: ['business-case', 'recipient-consent'] },
+    ]),
+    { when: { format: null, 'invoice-format': null }, forbidden: ['business-case', 'recipient-consent'] },
     { when: { 'pending-tax': true }, required: ['idempotency-key', 'confirm-send'], values: { 'confirm-send': true } },
     { when: { 'confirm-send': true }, required: ['idempotency-key'] },
     { when: { 'idempotency-key': null }, forbidden: ['pending-tax', 'confirm-send'] },
@@ -141,7 +148,7 @@ const NOTES = {
   'booking entry add': `Erstellt standardmäßig eine Entry-Kontierung als Entwurf am angegebenen Bankkopf. Die API prüft denselben Steuerfallvertrag wie bei booking add. Rücklesung prüft die konkrete Kind-ID und parent_booking_id.\n${BOOKING_TAX_HELP}`,
   'booking rm': 'Nur löschbare Entwürfe. Festgeschriebene Buchungen mit booking reverse korrigieren.',
   'booking reverse': 'Erzeugt Gegenbuchung, löscht keine Buchungshistorie.',
-  'invoice finalize': `${MONTHLY_SERVICE_HELP}\n\n${INVOICE_PDF_HELP}`,
+  'invoice finalize': `${INVOICE_PDF_HELP}\n\n${MONTHLY_SERVICE_HELP}`,
   'invoices': INVOICE_TRACKING_HELP,
   'invoice show': `${INVOICE_REQUIRED_FIELDS_HELP}\n\n${INVOICE_TRACKING_HELP}`,
   'invoice tax-supplement list': 'Liest das vollständige Array, leer ohne Ergänzung. Token-Scope read. Keine automatische Anlage oder Mail.',
@@ -149,7 +156,9 @@ const NOTES = {
   'invoice tax-supplement add': TAX_SUPPLEMENT_HELP,
   'invoice tax-supplement send': TAX_SUPPLEMENT_HELP,
   'invoice tax-supplement pdf': 'Liest nur das archivierte Ergänzungs-PDF, nicht das Original. Token-Scope read. --supplement-id und --out sind Pflicht. X-Content-SHA256 vor atomarer privater Speicherung prüfen; fehlende/falsche Prüfsumme lässt das bestehende Ziel unverändert. Kein Versand- oder Zustellnachweis.',
-  'invoice send': PENDING_TAX_HELP,
+  'invoice send': INVOICE_PDF_HELP,
+  'invoice pdf': 'Lädt das PDF ohne XRechnung-Anforderung. Bei ausgestellten Rechnungen unverändertes archiviertes Original, bei Entwürfen nur Entwurfs-PDF. Kein Versandnachweis. --out ist Pflicht, --json liefert Downloadmetadaten.',
+  'invoice xml': 'Nur für ausgestellte XRechnungen. PDF-Originale bleiben PDF und liefern invoice_format_not_supported; kein XML erzeugen oder das Original umwandeln. Für PDF invoice pdf <uuid> --out <datei> verwenden.',
   'invoice payment add': MONTHLY_SERVICE_HELP,
   'invoice correction add': 'Korrektur und tatsächliche Geldrückzahlung sind getrennte Vorgänge.',
   'invoice refund add': 'Erfasst belegte Geldrückzahlung. Idempotenzschlüssel unverändert wiederverwenden; keine blinden Wiederholungen.',
@@ -165,14 +174,14 @@ for (const command of [...Object.keys(COMMAND_FLAGS), ...Object.keys(EXTRA_ROUTE
 }
 const INTEGERS = new Set(['page', 'limit', 'timeout-ms', 'year', 'current', 'level', 'expires-in-days', 'due-within-days', 'general-capture-days', 'draft-post-days', 'expected-version']);
 const DECIMALS = new Set(['amount', 'cost', 'net-price', 'tax-rate', 'tax-amount', 'min', 'max', 'useful-life', 'declining-rate', 'input-tax-deduction-percent']);
-const JSON_FLAGS = new Set(['items', 'addresses', 'types', 'roles', 'filters', 'seller-snapshot', 'buyer-snapshot', 'decisions', 'cash-coa-ids', 'from-invoice-json', 'payment-terms', 'template-periods', 'service-periods', 'monthly-services', 'command', 'evidence', 'allocations', 'tax-context']);
+const JSON_FLAGS = new Set(['document-settings', 'items', 'addresses', 'types', 'roles', 'filters', 'seller-snapshot', 'buyer-snapshot', 'decisions', 'cash-coa-ids', 'from-invoice-json', 'payment-terms', 'template-periods', 'service-periods', 'monthly-services', 'command', 'evidence', 'allocations', 'tax-context']);
 const BOOLEAN_VALUES = new Set(['recipient-consent', 'number-assignment-confirmed', 'active', 'archived', 'is-default', 'show-in-menu', 'movable-asset', 'independently-usable', 'disabled', 'no-input-vat', 'include-counter', 'overdue']);
 function option(name, command, spec, required) {
   const group = command.split(' ')[0];
   const noun = Object.entries(LIST_ALIASES).find(([, plural]) => plural === group)?.[0] ?? group;
   const choices = CHOICES[`${command}:${name}`] ?? CHOICES[`${noun}:${name}`] ?? ENUMS[name] ?? (BOOLEAN_VALUES.has(name) ? ['true', 'false'] : undefined);
   const type = BOOLEAN_FLAGS.has(name) ? 'boolean' : name === 'email' || (['invoice send', 'invoice tax-supplement send'].includes(command) && name === 'to') ? 'email' : ['cc', 'bcc'].includes(name) && ['invoice send', 'invoice tax-supplement send'].includes(command) ? 'email' : INTEGERS.has(name) || spec.integers?.includes(name) ? 'integer' : DECIMALS.has(name) ? 'decimal' : JSON_FLAGS.has(name) ? 'json' : BOOLEAN_VALUES.has(name) || spec.booleans?.includes(name) ? 'boolean-string' : ['url', 'instance'].includes(name) ? 'url' : ['file', 'out', 'token-file', 'password-file'].includes(name) ? 'path' : /^(?:date|from|to|as-of|service-period-start|service-period-end)$|(?:-at|-date|-until)$/.test(name) ? 'date' : 'string';
-  const nullable = noun === 'booking' && ['tax-category', 'tax-subcase', 'tax-rate', 'input-tax-deduction-percent', 'input-tax-deduction-basis', 'input-tax-deduction-reason'].includes(name);
+  const nullable = (noun === 'booking' && ['tax-category', 'tax-subcase', 'tax-rate', 'input-tax-deduction-percent', 'input-tax-deduction-basis', 'input-tax-deduction-reason'].includes(name)) || (['invoice add', 'invoice update'].includes(command) && ['delivery-date', 'service-period-start', 'service-period-end'].includes(name));
   return { name, type, ...(nullable ? { nullable: true, nullLiteral: 'null' } : {}), ...(['tax-category', 'tax-subcase'].includes(name) ? { valuesFrom: 'booking tax-cases --json' } : {}), ...(name === 'input-tax-deduction-percent' ? { minimum: 0, maximum: 100 } : {}), required: required.includes(name), repeatable: name === 'item' || (['cc', 'bcc'].includes(name) && ['invoice send', 'invoice tax-supplement send'].includes(command)) || (command.startsWith('contact ') && ['type', 'role'].includes(name)), ...(choices ? { enum: choices } : {}), ...(name === 'timeout-ms' || name === 'page' || name === 'limit' ? { minimum: 1, ...(name === 'limit' ? { maximum: 100 } : {}) } : {}), ...(['token', 'token-file', 'token-stdin', 'password-file'].includes(name) ? { sensitive: true } : {}) };
 }
 function sample(o, command) {

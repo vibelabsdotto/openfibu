@@ -80,11 +80,29 @@ Vollständige Rechnungsentwürfe und Vorlagen:
   invoice add --contact-id <uuid> --seller-contact-id <uuid> --issue-date YYYY-MM-DD
       --idempotency-key <uuid> --payment-terms '<JSON-Objekt>' --items '<JSON-Array>'
   invoice update <uuid> --expected-version <draft_version> [Entwurfsfelder]
+  Gewöhnliches PDF ohne XRechnung beim finalize ODER send ausdrücklich auswählen:
+    --invoice-format pdf --business-case domestic-standard --recipient-consent true
+  Kein --pending-tax für eine gewöhnliche PDF-Rechnung. Zustimmung niemals ableiten.
+  send stellt gewöhnliche Entwürfe vor Versand aus; bei Providerfehler bleibt das Original.
+  Für kontrollierten Versand --confirm-send --idempotency-key <eigene-versand-uuid> ergänzen.
+  Format und Zustimmung sind Ausstellungsoptionen, keine add/update-Felder.
+  invoice pdf <uuid> --out ./rechnung.pdf lädt das PDF. PDF ist keine XRechnung;
+  invoice xml kann für PDF-Originale kein XML liefern. Nach jedem Schreiben invoice show --json.
+  --document-settings '<JSON-Objekt>' wird unverändert als document_settings gesendet.
+  service_timing: {"mode":"date"|"range"|"month"|"issue_date","month":"YYYY-MM"} oder null.
+  date nutzt --delivery-date, range --service-period-start/--service-period-end,
+  month nur month, issue_date das Rechnungsdatum. month gehört nur zum Modus month.
+  Inaktive Wurzeldaten beim Moduswechsel ausdrücklich mit --delivery-date null bzw.
+  --service-period-start null --service-period-end null löschen. Positionszeiträume bleiben.
+  Fehlende Update-Felder bleiben unverändert; alle gewünschten document_settings mitgeben.
+  Zukunftsleistung: future_service_requires_monthly_workflow. Leere required_field_issues
+  bedeuten keine Finalisierungsfreigabe; keine Abschlussbestätigung aus einer Datumswahl.
   invoice add übernimmt automatisch genau einen geprüften eigenen Firmenkontakt, wenn
   --seller-contact-id fehlt. Mehrere eigene Firmen verlangen bewusste Auswahl. Kein
   Verkäufer-Snapshot ersetzt diesen Bezug. Angebote behalten ihren getrennten Vertrag.
   Jede Position benötigt description, quantity, unit, net_price ODER net_price_eur,
-  tax_rate und service_period_start/service_period_end als echte YYYY-MM-DD-Tage.
+  tax_rate und einen gültigen effektiven Leistungszeitpunkt. Eigene Positionszeiträume
+  service_period_start/service_period_end sind echte YYYY-MM-DD-Tage; sonst gilt der Kopfmodus.
   --item 'Text | Menge | Nettopreis EUR | Steuerprozent | Einheit | Beginn | Ende | Befreiungsgrund'
   ist wiederholbar. Für Text mit | und exakte vierstellige Preise --items JSON verwenden.
   Kein Mengen-/Einheiten-/Steuerdefault. Preis 0 und relative days:0 sind ausdrücklich gültig.
@@ -100,10 +118,10 @@ Vollständige Rechnungsentwürfe und Vorlagen:
   über Jahreswechsel, und berechnet sie bei geändertem Rechnungsdatum neu. fixed/custom
   bleiben vereinbart. Optionaler due_date bei custom ist ein echter vereinbarter Tag.
   --due-date nur bei tatsächlich bekanntem, widerspruchsfreiem Tag. Kein globales
-  --delivery-date erfinden: Einzelperioden sind maßgeblich und beweisen keine Erbringung.
+  --delivery-date erfinden: expliziter Kopfmodus und Einzelperioden beweisen keine Erbringung.
   Stufenmatrix: Vorlage braucht Kundenbezug, vollständige Käuferanschrift, Positionen,
   wiederverwendbare payment_terms und service_period-Regeln, aber keine festen Daten.
-  Entwurf braucht zusätzlich geprüften Aussteller, issue_date und reale Einzelperioden.
+  Entwurf braucht zusätzlich geprüften Aussteller, issue_date und gültige Leistungszeitpunkte.
   Finalisierung prüft Snapshot, Identität, Format/Geschäftsfall und gesetzliche Ausnahmen
   erneut. E-Mail zusätzlich erst beim gesonderten Versand nötig. Fehlende Steuerkennung
   ist im Entwurf möglich, aber keine generelle Freigabe zur Ausstellung.
@@ -253,10 +271,26 @@ Kombination --monthly-services UND --pending-tax:
 
 ## PDF-Rechnungen und Steuernummer-Ergänzungen
 
-PDF-Finalisierung ausdrücklich wählen:
+Gewöhnliche PDF-Rechnung ohne XRechnung und ohne --pending-tax:
+  invoice add [Pflichtfelder, siehe --help]
+  invoice update <invoice-id> --expected-version <draft_version> [Entwurfsfelder]
+  invoice show <invoice-id> --json
+  invoice send <invoice-id> --invoice-format pdf --business-case domestic-standard
+      --recipient-consent true --confirm-send --idempotency-key <eigene-versand-uuid>
+  invoice pdf <invoice-id> --out ./rechnung.pdf
+  add/update erfassen nur den Entwurf, keine automatische Ausstellung oder Mail.
+  Beim finalize/send eines Entwurfs PDF ausdrücklich wählen. Ohne Formatwahl XRechnung.
+  Zustimmung wird nie aus Adresse oder E-Mail abgeleitet. send stellt gewöhnliche Entwürfe
+  atomar vor Versand aus und verschickt nur die archivierten Originalbytes. Ein Providerfehler
+  lässt das Original ausgestellt. Danach zuerst invoice show --json, nicht blind erneut senden.
+  Ausgestellte Originale ohne Formatflags senden. Andere Formatwahl: invoice_format_locked.
+  invoice_format, pdf_business_case, pdf_recipient_consent sind lesbare Ausstellungsdaten,
+  keine add/update-Felder. Finalisierte Originale behalten Format und Bytes.
+  PDF braucht kein XRechnung-XML, keinen Leitweg und keine XRechnung-Validierung.
+  --json erhält API-Felder und strukturierte Fehler unverändert.
+  Alternativ vor dem gesonderten Versand PDF ausdrücklich finalisieren:
   invoice finalize <invoice-id> --invoice-format pdf
       --business-case domestic-standard --recipient-consent true
-  Ohne Formatoption bleibt der bisherige POST ohne Body für XRechnung erhalten.
   --format xrechnung sendet nur format:xrechnung. --format und --invoice-format sind
   alternative Formatoptionen, nie gemeinsam. Die beiden Bestätigungen sind nur bei pdf
   zulässig und dort Pflicht. Kein globales --format, keine Quotes.

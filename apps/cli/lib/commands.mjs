@@ -205,7 +205,8 @@ for (const key of ["article add", "article update"]) COMMAND_FLAGS[key].push("de
 for (const key of ["invoice add", "invoice update", "quote add"]) COMMAND_FLAGS[key].push("contact-id", "item", "items", "delivery-date", "buyer-reference", "seller-snapshot", "buyer-snapshot", "valid-until", "issue-date", "due-date");
 COMMAND_FLAGS["invoice update"].push("status");
 COMMAND_FLAGS["quote update"] = [...COMMAND_FLAGS["invoice update"]];
-for (const key of ["invoice add", "invoice update"]) COMMAND_FLAGS[key].push("seller-contact-id", "payment-terms");
+for (const key of ["invoice add", "invoice update"]) COMMAND_FLAGS[key].push("seller-contact-id", "payment-terms", "document-settings", "service-period-start", "service-period-end");
+COMMAND_FLAGS["invoice send"].push("format", "invoice-format", "business-case", "recipient-consent");
 COMMAND_FLAGS["invoice add"].push("idempotency-key");
 COMMAND_FLAGS["invoice update"].push("expected-version");
 COMMAND_FLAGS["invoice finalize"].push("monthly-services");
@@ -1136,7 +1137,6 @@ export async function cmdInvoiceAdd(args, ctx, docType = "invoice") {
   const items = invoiceItems(args, true);
   const body = { contact_id: contactId, items };
   if (docType === "quote") body.document_type = "quote";
-  else draftFields(args, body, true);
   copyOpts(args, body, [
     ["issue-date", "issue_date"],
     ["due-date", "due_date"],
@@ -1145,6 +1145,7 @@ export async function cmdInvoiceAdd(args, ctx, docType = "invoice") {
     ["notes", "notes"]
   ]);
   for (const name of ["seller-snapshot", "buyer-snapshot"]) if (args[name] !== undefined) body[name.replaceAll("-", "_")] = jsonFlag(args[name], name, "object");
+  if (docType === "invoice") draftFields(args, body, true);
   const data = await request(url, { method: "POST", path: docType === "quote" ? "/v1/quotes" : "/v1/invoices", body, token: key });
   const inv = data?.invoice ?? data;
   emit(ctx, `${docType === "quote" ? "Angebot" : "Rechnung"} angelegt ${inv.number ?? inv.id ?? ""}`, data);
