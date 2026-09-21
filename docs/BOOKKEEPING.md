@@ -6,6 +6,8 @@ Keine neue freie Buchungserfassung, keine automatische Festschreibung, keine aut
 
 ## Gemeinsame Regeln
 
+Die neu beauftragte vollständige Umstellung auf die Periodensperre als einzigen Journalabschluss hat Vorrang vor den historischen Einzel-/Batch-Posting- und Sofort-AfA-Abläufen dieses Dokuments. Maßgeblich ist [CONTRACT.md, Periodensperre als gemeinsamer Journalabschluss](CONTRACT.md#periodensperre-als-gemeinsamer-journalabschluss). Historische Festschreibungen und bereits bestätigte Aufträge bleiben lesbar; das Entfernen eines Bedienwegs entfernt keine Historie. Die Umstellung gilt erst nach tatsächlicher Prüfung der betroffenen Fachabläufe als abgenommen.
+
 - Der authentisierte Mandant ist die einzige Datenquelle. Benutzer-/Mandanten-/Sessionwechsel verwirft Auswahl, Detail und Vorschau. Schreibvorgänge prüfen dieselbe Identität vor und nach der Anfrage. Unklare Schreibantworten zuerst klären, nicht blind erneut ausführen.
 - Geld bleibt SCALE=4, bestehende Minor-Unit-Berechnung und ROUND_HALF_UP. Euro-Strings dienen der Anzeige, nicht neuen Berechnungen im Browser.
 - Bestehende `/v1/bookings`- und `/v1/assets`-Antworten bleiben kompatibel. Neue statische Routen stehen vor `:id`. Alle UUIDs, Datumswerte, Enums und Pagingwerte serverseitig validieren. Keine freien SQL-Sortierfragmente.
