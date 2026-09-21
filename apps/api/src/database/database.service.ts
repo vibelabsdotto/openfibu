@@ -100,14 +100,17 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
   /** Standalone operator entry only. Never called by Nest lifecycle hooks. */
   async initializeForOperator(runtimeRole?: string): Promise<void> {
     await this.withSetupLock(async (client) => {
+      this.logger.log('operator_phase:role');
       await assertOperatorRole(client);
       await this.migrateAndSeed(client);
       if (runtimeRole !== undefined) {
+        this.logger.log('operator_phase:grant');
         await grantRuntimeRole(client, runtimeRole);
         // grantRuntimeRole verifies inside its transaction; read committed ACLs
         // back as well, before releasing the lock or reporting job success.
         await assertRuntimeRole(client, runtimeRole);
       }
+      this.logger.log('operator_phase:verify');
     });
   }
 
@@ -156,7 +159,9 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async migrateAndSeed(client: PoolClient): Promise<void> {
+    this.logger.log('operator_phase:migrate');
     await this.runMigrations(client);
+    this.logger.log('operator_phase:seed');
     await client.query('BEGIN');
     try {
       await this.seedIfEmpty(drizzle(client, { schema: databaseSchema }));

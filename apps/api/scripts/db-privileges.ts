@@ -40,8 +40,6 @@ export const runtimeTables: Readonly<Record<string, readonly string[]>> = {
   assets: mutable,
   asset_depreciations: lockableAppend,
   asset_disposals: lockableAppend,
-  trips: mutable,
-  work_times: mutable,
   company_details: mutable,
   contact_addresses: mutable,
   contact_type_links: mutable,
