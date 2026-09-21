@@ -77,6 +77,7 @@ import {
 import {
   assertCompletedOriginal,
   assertCompletedPdfScope,
+  assertOrdinaryTiming,
   storedMinor,
 } from './invoice-lifecycle-policy';
 import {
@@ -609,8 +610,8 @@ function assertFinalizable(
     throw new BadRequestException({ error: 'missing_issue_date' });
   }
   assertDate(header.issue_date, 'issue_date');
-  if (!pdf || header.delivery_date !== null)
-    assertDate(header.delivery_date, 'delivery_date');
+  // Every ordinary output uses the same explicit/effective timing gate.
+  assertOrdinaryTiming(header, items);
   if (items.length === 0) {
     throw new BadRequestException({ error: 'empty_items' });
   }
@@ -631,6 +632,33 @@ function assertFinalizable(
     !snapStr(seller, 'tax_id')
   ) {
     throw new BadRequestException({ error: 'missing_seller_tax_id' });
+  }
+}
+
+function assertSendFormat(header: InvoiceRow, dto: SendInvoiceDto): void {
+  if (
+    ![undefined, 'pdf', 'xrechnung'].includes(dto.format) ||
+    (dto.format !== 'pdf' &&
+      (dto.business_case !== undefined || dto.recipient_consent !== undefined))
+  )
+    throw new BadRequestException({ error: 'invalid_invoice_format_options' });
+  if (header.status === 'draft') {
+    if (
+      dto.format === 'pdf' &&
+      (dto.business_case !== 'domestic-standard' ||
+        dto.recipient_consent !== true)
+    )
+      throw new BadRequestException({
+        error: 'invalid_invoice_format_options',
+      });
+  } else if (
+    (dto.format !== undefined && dto.format !== header.invoice_format) ||
+    (dto.business_case !== undefined &&
+      dto.business_case !== header.pdf_business_case) ||
+    (dto.recipient_consent !== undefined &&
+      dto.recipient_consent !== header.pdf_recipient_consent)
+  ) {
+    throw new ConflictException({ error: 'invoice_format_locked' });
   }
 }
 
@@ -1140,7 +1168,8 @@ export class InvoicesService {
     };
     if (dto.format === 'pdf' && header.document_type !== 'invoice')
       throw new BadRequestException({ error: 'unsupported_pdf_business_case' });
-    const items = (await this.loadItems(header.id, tx)).map((item) =>
+    const rawItems = await this.loadItems(header.id, tx);
+    const items = rawItems.map((item) =>
       dto.monthly_services
         ? item
         : { ...item, ...effectivePeriod(header, item) },
@@ -1221,7 +1250,10 @@ export class InvoicesService {
       },
     };
     const shape = this.mapHeader(frozen);
-    shape.items = mapItems(items, header.document_settings?.discount);
+    shape.items = mapItems(
+      header.document_settings?.service_timing ? rawItems : items,
+      header.document_settings?.discount,
+    );
     const xml =
       header.document_type === 'quote' || dto.format === 'pdf'
         ? null
@@ -1904,6 +1936,7 @@ export class InvoicesService {
     if (dto.idempotency_key !== undefined)
       assertIdempotencyKey(dto.idempotency_key);
     const initial = await this.loadHeader(id);
+    assertSendFormat(initial, dto);
     if (initial.pending_tax) {
       if (auth) assertTaxSupplementWrite(auth);
       return sendPendingTax(this.databaseService, id, dto);
@@ -1915,6 +1948,7 @@ export class InvoicesService {
         sql`select pg_advisory_xact_lock(hashtextextended(${`invoice-email:${tenantId()}`}, 0))`,
       );
       let header = await this.lockHeader(tx, id);
+      assertSendFormat(header, dto);
       const known = await invoiceSendReplay(
         tx,
         id,
@@ -1930,7 +1964,11 @@ export class InvoicesService {
         if ((header.document_type ?? 'invoice') !== 'invoice')
           throw new BadRequestException({ error: 'invoice_not_sendable' });
         await this.assertNotMonthly(tx, id);
-        await this.freezeTx(tx, header, actor, 'final', {});
+        await this.freezeTx(tx, header, actor, 'final', {
+          format: dto.format,
+          business_case: dto.business_case,
+          recipient_consent: dto.recipient_consent,
+        });
         header = await this.lockHeader(tx, id);
       }
       const { invoice, to, copies, linkedAttachments } =
@@ -3552,9 +3590,62 @@ export function buildXrechnungXml(invoice: InvoiceShape): string {
   if (!buyerRef) {
     throw new BadRequestException({ error: 'missing_buyer_reference' });
   }
-  const delivery = (invoice.delivery_date ?? '').replaceAll('-', '');
-  if (!/^\d{8}$/.test(delivery)) {
-    throw new BadRequestException({ error: 'missing_delivery_date' });
+  const timingMode = invoice.document_settings?.service_timing?.mode;
+  const periodXml = (
+    start: string | null | undefined,
+    end: string | null | undefined,
+  ) => {
+    assertDate(start, 'service_period_start');
+    assertDate(end, 'service_period_end');
+    if (start! > end!)
+      throw new BadRequestException({ error: 'invalid_service_period' });
+    return `<ram:BillingSpecifiedPeriod><ram:StartDateTime><udt:DateTimeString format="102">${start!.replaceAll('-', '')}</udt:DateTimeString></ram:StartDateTime><ram:EndDateTime><udt:DateTimeString format="102">${end!.replaceAll('-', '')}</udt:DateTimeString></ram:EndDateTime></ram:BillingSpecifiedPeriod>`;
+  };
+  let billingPeriod = '';
+  let timingNote = '';
+  let delivery = '';
+  if (timingMode === 'month') {
+    const month = invoice.document_settings?.service_timing?.month;
+    if (!month || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month))
+      throw new BadRequestException({ error: 'invalid_performance_month' });
+    const start = `${month}-01`;
+    const last = new Date(`${start}T00:00:00Z`);
+    last.setUTCMonth(last.getUTCMonth() + 1, 0);
+    billingPeriod = periodXml(start, last.toISOString().slice(0, 10));
+    const label = new Intl.DateTimeFormat('de-DE', {
+      month: 'long',
+      year: 'numeric',
+      timeZone: 'UTC',
+    }).format(new Date(`${start}T00:00:00Z`));
+    timingNote = `Leistungsmonat: ${label}. Die Grenzen des Abrechnungszeitraums bilden ausschließlich den Kalendermonat maschinell ab, keine taggenauen tatsächlichen Leistungsdaten. Die Monatsangabe bestätigt keinen Leistungsabschluss. Abweichende Leistungszeiträume sind je Position angegeben.`;
+  } else if (
+    timingMode === 'range' ||
+    (!timingMode &&
+      (invoice.service_period_start != null ||
+        invoice.service_period_end != null))
+  ) {
+    billingPeriod = periodXml(
+      invoice.service_period_start,
+      invoice.service_period_end,
+    );
+  } else {
+    const day =
+      timingMode === 'issue_date' ? invoice.issue_date : invoice.delivery_date;
+    delivery = (day ?? '').replaceAll('-', '');
+    if (!/^\d{8}$/.test(delivery)) {
+      if (
+        timingMode ||
+        !invoice.items.length ||
+        invoice.items.some(
+          (it) => !it.service_period_start || !it.service_period_end,
+        )
+      )
+        throw new BadRequestException({ error: 'missing_delivery_date' });
+      delivery = '';
+    }
+    if (timingMode === 'issue_date')
+      timingNote =
+        'Leistungsdatum entspricht Rechnungsdatum. Diese Datumsangabe bestätigt keinen Leistungsabschluss.';
   }
   const issue = (invoice.issue_date ?? '').replaceAll('-', '');
   if (!/^\d{8}$/.test(issue)) {
@@ -3607,13 +3698,17 @@ export function buildXrechnungXml(invoice: InvoiceShape): string {
       if (!qty || !Number.isFinite(Number(qty))) {
         throw new BadRequestException({ error: 'bad_quantity' });
       }
+      const linePeriod =
+        it.service_period_start != null || it.service_period_end != null
+          ? periodXml(it.service_period_start, it.service_period_end)
+          : '';
       return `    <ram:IncludedSupplyChainTradeLineItem>
       <ram:AssociatedDocumentLineDocument><ram:LineID>${it.position}</ram:LineID></ram:AssociatedDocumentLineDocument>
       <ram:SpecifiedTradeProduct><ram:Name>${escXml(it.description)}</ram:Name></ram:SpecifiedTradeProduct>
       <ram:SpecifiedLineTradeAgreement><ram:NetPriceProductTradePrice><ram:ChargeAmount>${formatPlain(completeAmount(it.net_price), 4)}</ram:ChargeAmount></ram:NetPriceProductTradePrice></ram:SpecifiedLineTradeAgreement>
       <ram:SpecifiedLineTradeDelivery><ram:BilledQuantity unitCode="${unitCodeOf(it.unit)}">${escXml(qty)}</ram:BilledQuantity></ram:SpecifiedLineTradeDelivery>
       <ram:SpecifiedLineTradeSettlement>
-        <ram:ApplicableTradeTax><ram:TypeCode>VAT</ram:TypeCode><ram:CategoryCode>${cat}</ram:CategoryCode><ram:RateApplicablePercent>${String(rate)}</ram:RateApplicablePercent></ram:ApplicableTradeTax>
+        <ram:ApplicableTradeTax><ram:TypeCode>VAT</ram:TypeCode><ram:CategoryCode>${cat}</ram:CategoryCode><ram:RateApplicablePercent>${String(rate)}</ram:RateApplicablePercent></ram:ApplicableTradeTax>${linePeriod}
         <ram:SpecifiedTradeSettlementLineMonetarySummation><ram:LineTotalAmount>${formatPlain(completeAmount(it.line_net))}</ram:LineTotalAmount></ram:SpecifiedTradeSettlementLineMonetarySummation>
       </ram:SpecifiedLineTradeSettlement>
     </ram:IncludedSupplyChainTradeLineItem>`;
@@ -3636,7 +3731,7 @@ export function buildXrechnungXml(invoice: InvoiceShape): string {
   <rsm:ExchangedDocument>
     <ram:ID>${escXml(invoice.number)}</ram:ID>
     <ram:TypeCode>${invoice.correction_of ? '381' : '380'}</ram:TypeCode>
-    <ram:IssueDateTime><udt:DateTimeString format="102">${issue}</udt:DateTimeString></ram:IssueDateTime>
+    <ram:IssueDateTime><udt:DateTimeString format="102">${issue}</udt:DateTimeString></ram:IssueDateTime>${timingNote ? `\n    <ram:IncludedNote><ram:Content>${escXml(timingNote)}</ram:Content></ram:IncludedNote>` : ''}
   </rsm:ExchangedDocument>
   <rsm:SupplyChainTradeTransaction>
 ${lines}
@@ -3656,7 +3751,7 @@ ${sellerRegs.join('\n')}
 ${buyerEmail ? `        <ram:URIUniversalCommunication><ram:URIID schemeID="EM">${escXml(buyerEmail)}</ram:URIID></ram:URIUniversalCommunication>\n` : ''}      </ram:BuyerTradeParty>
     </ram:ApplicableHeaderTradeAgreement>
     <ram:ApplicableHeaderTradeDelivery>
-      <ram:ActualDeliverySupplyChainEvent><ram:OccurrenceDateTime><udt:DateTimeString format="102">${delivery}</udt:DateTimeString></ram:OccurrenceDateTime></ram:ActualDeliverySupplyChainEvent>
+      ${delivery ? `<ram:ActualDeliverySupplyChainEvent><ram:OccurrenceDateTime><udt:DateTimeString format="102">${delivery}</udt:DateTimeString></ram:OccurrenceDateTime></ram:ActualDeliverySupplyChainEvent>` : ''}
     </ram:ApplicableHeaderTradeDelivery>
     <ram:ApplicableHeaderTradeSettlement>
       <ram:InvoiceCurrencyCode>EUR</ram:InvoiceCurrencyCode>
@@ -3664,7 +3759,7 @@ ${buyerEmail ? `        <ram:URIUniversalCommunication><ram:URIID schemeID="EM">
         <ram:TypeCode>58</ram:TypeCode>
         <ram:PayeePartyCreditorFinancialAccount><ram:IBANID>${sellerIban}</ram:IBANID></ram:PayeePartyCreditorFinancialAccount>${sellerBic ? `\n        <ram:PayeeSpecifiedCreditorFinancialInstitution><ram:BICID>${escXml(sellerBic)}</ram:BICID></ram:PayeeSpecifiedCreditorFinancialInstitution>` : ''}
       </ram:SpecifiedTradeSettlementPaymentMeans>
-${taxBlocks}${paymentTerms}
+${taxBlocks}${billingPeriod ? `\n      ${billingPeriod}` : ''}${paymentTerms}
       <ram:SpecifiedTradeSettlementHeaderMonetarySummation>
         <ram:LineTotalAmount>${formatPlain(completeAmount(invoice.net_total))}</ram:LineTotalAmount>
         <ram:TaxBasisTotalAmount>${formatPlain(completeAmount(invoice.net_total))}</ram:TaxBasisTotalAmount>

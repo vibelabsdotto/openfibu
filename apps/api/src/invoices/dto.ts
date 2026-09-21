@@ -267,6 +267,12 @@ export class FinalizeInvoiceDto {
 }
 
 export class SendInvoiceDto {
+  /** Explicit draft issuance format. Finalized originals are never converted. */
+  @IsOptional() @IsIn(['xrechnung', 'pdf']) format?: 'xrechnung' | 'pdf';
+  @IsOptional()
+  @IsIn(['domestic-standard'])
+  business_case?: 'domestic-standard';
+  @IsOptional() @Equals(true) recipient_consent?: true;
   @ValidateIf((_object, value) => value !== undefined)
   @IsUUID()
   idempotency_key?: string;

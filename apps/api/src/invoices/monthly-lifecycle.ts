@@ -298,6 +298,23 @@ export function invoicePeriodView(
   const english = invoice.document_settings?.language === 'en';
   const date = (value: string) =>
     english ? value : value.split('-').reverse().join('.');
+  const month = invoice.document_settings?.service_timing?.month;
+  const inheritedTiming =
+    invoice.document_settings?.service_timing?.mode === 'month' &&
+    month &&
+    /^\d{4}-(0[1-9]|1[0-2])$/.test(month)
+      ? `${english ? 'Service month' : 'Leistungsmonat'}: ${new Intl.DateTimeFormat(
+          english ? 'en-GB' : 'de-DE',
+          {
+            month: 'long',
+            year: 'numeric',
+            timeZone: 'UTC',
+          },
+        ).format(new Date(`${month}-01T00:00:00Z`))}`
+      : invoice.document_settings?.service_timing?.mode === 'issue_date' &&
+          invoice.issue_date
+        ? `${english ? 'Service date equals invoice date' : 'Leistungsdatum entspricht Rechnungsdatum'}: ${date(invoice.issue_date)}`
+        : '';
   return {
     ...invoice,
     items: invoice.items.map((item) => ({
@@ -305,7 +322,12 @@ export function invoicePeriodView(
       description:
         item.service_period_start && item.service_period_end
           ? `${item.description}\n${completed ? (completed.has(item.id) ? 'Abgeschlossene Monatsleistung' : 'Vorausabrechnung, voraussichtlicher Leistungszeitraum') : english ? 'Service period' : 'Leistungszeitraum'}: ${date(item.service_period_start)} ${english ? 'to' : 'bis'} ${date(item.service_period_end)}`
-          : item.description,
+          : inheritedTiming &&
+              item.service_period_start == null &&
+              item.service_period_end == null &&
+              !item.description.endsWith(`\n${inheritedTiming}`)
+            ? `${item.description}\n${inheritedTiming}`
+            : item.description,
     })),
   };
 }

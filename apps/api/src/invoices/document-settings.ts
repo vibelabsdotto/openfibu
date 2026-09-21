@@ -7,6 +7,8 @@ import {
   RequiredFieldsError,
 } from './required-fields/errors';
 
+import { serviceTimingField, type ServiceTiming } from './service-period';
+
 export type Discount = InvoiceDiscount;
 export interface Recipient {
   name?: string | null;
@@ -17,6 +19,7 @@ export interface Recipient {
   address_extra?: string | null;
 }
 export interface DocumentSettings {
+  service_timing?: ServiceTiming | null;
   subject?: string | null;
   header_text?: string | null;
   footer_text?: string | null;
@@ -154,6 +157,7 @@ export function documentSettingsField(
       ...Object.keys(textLimits),
       'discount',
       'cash_discount',
+      'service_timing',
     ],
     path,
     issues,
@@ -169,6 +173,8 @@ export function documentSettingsField(
     if (object[key] !== undefined)
       output[key] = optionalText(object[key], `${path}.${key}`, max, issues);
   output.discount = discountField(object.discount, `${path}.discount`, issues);
+  if (object.service_timing !== undefined)
+    output.service_timing = serviceTimingField(object.service_timing, issues);
   output.cash_discount = null;
   if (object.cash_discount !== undefined && object.cash_discount !== null) {
     const cash = record(object.cash_discount);

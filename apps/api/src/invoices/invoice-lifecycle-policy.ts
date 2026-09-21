@@ -23,7 +23,29 @@ export function storedMinor(value: unknown): unknown {
     : value;
 }
 
-/** The ordinary path is one completed period. Mixed/planned services need the monthly writer. */
+/** Planned periods cannot realize an ordinary receivable; dates never create a completion event. */
+export function assertOrdinaryTiming(
+  source: import('./service-period').ServicePeriodInput,
+  items: ConcretePeriod[],
+): void {
+  const periods = items.map((item) => effectivePeriod(source, item));
+  const today = berlinDate();
+  if (
+    !periods.length ||
+    periods.some(
+      (item) =>
+        !isDate(item.service_period_start) ||
+        !isDate(item.service_period_end) ||
+        item.service_period_start > item.service_period_end,
+    )
+  )
+    throw new BadRequestException({ error: 'missing_service_timing' });
+  if (periods.some((item) => item.service_period_end! > today))
+    throw new BadRequestException({
+      error: 'future_service_requires_monthly_workflow',
+    });
+}
+/** PDF form/tax/consent gates do not impose an identical period on every item. */
 export function assertCompletedPdfScope(
   source: PdfInvoiceSource,
   items: ConcretePeriod[],
@@ -31,6 +53,7 @@ export function assertCompletedPdfScope(
 ): void {
   items = items.map((item) => ({ ...item, ...effectivePeriod(source, item) }));
   const today = berlinDate();
+  assertOrdinaryTiming(source, items);
   const first = items[0];
   if (
     !first ||
@@ -39,21 +62,12 @@ export function assertCompletedPdfScope(
         !isDate(item.service_period_start) ||
         !isDate(item.service_period_end) ||
         item.service_period_start > item.service_period_end ||
-        item.service_period_end > today ||
-        item.service_period_start !== first.service_period_start ||
-        item.service_period_end !== first.service_period_end,
+        item.service_period_end > today,
     )
   )
     throw new BadRequestException({ error: 'unsupported_pdf_business_case' });
-  if (
-    source.delivery_date !== null &&
-    source.delivery_date !== first.service_period_end
-  )
-    throw new BadRequestException({ error: 'unsupported_pdf_business_case' });
-  if (source.delivery_date !== null) {
+  if (source.delivery_date !== null)
     assertPdfScope(source, today, checkDeadline);
-    return;
-  }
   // Structured periods replace only the global date requirement, not the other format gates.
   if (
     source.document_type !== 'invoice' ||
@@ -74,8 +88,11 @@ export function assertCompletedPdfScope(
     Number(source.gross_total) > SMALL_INVOICE_GROSS &&
     (source.issue_date < '2025-01-01' ||
       source.issue_date > '2026-12-31' ||
-      first.service_period_start! < '2025-01-01' ||
-      first.service_period_end! > '2026-12-31' ||
+      items.some(
+        (item) =>
+          item.service_period_start! < '2025-01-01' ||
+          item.service_period_end! > '2026-12-31',
+      ) ||
       (checkDeadline && today > '2026-12-31'))
   )
     throw new BadRequestException({ error: 'pdf_transition_expired' });

@@ -12,6 +12,7 @@ type TaxGroup = { ratePct: number; net: number; tax: number };
 // Structural types keep the renderer compatible with the existing service shape.
 // DocumentSettings and Discount from document-settings are assignable to these.
 interface PdfDocumentSettings {
+  service_timing?: import('./service-period').ServiceTiming | null;
   subject?: string | null;
   header_text?: string | null;
   footer_text?: string | null;
@@ -371,14 +372,30 @@ export function renderInvoicePdf(
         14,
       );
       const recipientEnd = doc.y;
+      const timingMode = invoice.document_settings?.service_timing?.mode;
+      const timingMonth = invoice.document_settings?.service_timing?.month;
+      const monthLabel =
+        timingMonth && /^\d{4}-(0[1-9]|1[0-2])$/.test(timingMonth)
+          ? new Intl.DateTimeFormat(language === 'en' ? 'en-GB' : 'de-DE', {
+              month: 'long',
+              year: 'numeric',
+              timeZone: 'UTC',
+            }).format(new Date(`${timingMonth}-01T00:00:00Z`))
+          : '?';
       const meta = [
-        invoice.service_period_start || invoice.service_period_end
+        timingMode === 'month'
+          ? `${t('Leistungsmonat', 'Service month')}: ${monthLabel}`
+          : timingMode === 'issue_date'
+            ? `${t('Leistungsdatum entspricht Rechnungsdatum', 'Service date equals invoice date')}: ${invoice.issue_date ? date(invoice.issue_date) : '?'}`
+            : '',
+        (!timingMode || timingMode === 'range') &&
+        (invoice.service_period_start || invoice.service_period_end)
           ? `${t('Leistungszeitraum', 'Service period')}: ${invoice.service_period_start ? date(invoice.service_period_start) : '?'} ${t('bis', 'to')} ${invoice.service_period_end ? date(invoice.service_period_end) : '?'}`
           : '',
         invoice.issue_date
           ? `${t('Datum', 'Date')}: ${date(invoice.issue_date)}`
           : '',
-        invoice.delivery_date
+        (!timingMode || timingMode === 'date') && invoice.delivery_date
           ? `${t('Leistungsdatum', 'Service date')}: ${date(invoice.delivery_date)}`
           : '',
         invoice.due_date

@@ -21,7 +21,11 @@ import {
   VAT_ID_RE,
   allowsMissingBuyer,
 } from '../pdf-invoice-policy';
-import { effectivePeriod, effectivePeriods } from '../service-period';
+import {
+  effectivePeriod,
+  effectivePeriods,
+  timingIssues,
+} from '../service-period';
 import {
   RequiredFieldsError,
   fail,
@@ -482,6 +486,8 @@ function analyze(input: Record<string, unknown>, stage: InvoiceStage) {
     issues.push(issue('notes', 'invalid'));
   const settings = documentSettingsField(input.document_settings, issues);
   const recipient = recipientField(input.recipient, issues);
+  if (stage !== 'template')
+    issues.push(...timingIssues({ ...input, document_settings: settings }));
   const items = itemFields(
     stage === 'draft' || stage === 'template'
       ? input.items

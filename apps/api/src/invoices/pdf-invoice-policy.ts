@@ -44,6 +44,7 @@ export function berlinDate(now = new Date()): string {
   }).format(now);
 }
 export interface PdfInvoiceSource {
+  document_settings?: import('./document-settings').DocumentSettings | null;
   document_type: string | null;
   invoice_format?: string;
   pdf_business_case?: string | null;

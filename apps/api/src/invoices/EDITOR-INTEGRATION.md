@@ -15,7 +15,16 @@ Die folgenden Regeln ersetzen frühere Vollständigkeitspflichten für gewöhnli
 
 ### Gemeinsames Leistungsdatum und Zeitraum
 
-Ein Einzeldatum steht ausschließlich in `delivery_date`, ein gemeinsamer Zeitraum in den Root-Feldern `service_period_start`/`service_period_end`. Der Zeitraum bleibt auch mit null Positionen gespeichert. Beim Wechsel der Darstellungsart die anderen Root-Felder ausdrücklich auf null setzen.
+Die ausdrückliche Auswahl steht in `document_settings.service_timing: { mode: 'date' | 'range' | 'month' | 'issue_date', month?: string | null } | null`:
+
+- `date`: Einzeldatum in `delivery_date`.
+- `range`: gemeinsamer Zeitraum in den Root-Feldern `service_period_start`/`service_period_end`.
+- `month`: ausschließlich `month:'YYYY-MM'`; PDF nennt den Leistungsmonat, XML bezeichnet dessen rechnerische Kalendermonatsgrenzen als Abrechnungszeitraum mit ausdrücklichem Präzisionshinweis, nicht als tatsächliche taggenaue Lieferung.
+- `issue_date`: ausdrücklich „Leistungsdatum entspricht Rechnungsdatum“; bleibt an spätere Entwurfsänderungen von `issue_date` gebunden, ohne `delivery_date` zu materialisieren.
+
+Beim Wechsel die inaktiven Root-Daten ausdrücklich auf null setzen; widersprechende Felder ergeben `conflict`. Andere Einstellungen im vollständig ersetzten `document_settings` erhalten. Fehlende aktive Daten/Monate dürfen im Entwurf bleiben, sperren aber die Finalisierung. Auswahl und Monat bleiben auch ohne Positionen gespeichert. Fehlendes/null `service_timing` behält die historische Auswertung; keine Migration, keine Datenkonvertierung und kein Umschreiben alter Originale. Vorhandene Item-Overrides bleiben ausdrücklich erhalten.
+
+PDF und XML verwenden dieselbe Prüfung der effektiven Zeitangaben. Ein zukünftiges Periodenende ergibt im gewöhnlichen Weg `future_service_requires_monthly_workflow`; ein abgelaufener Zeitraum erzeugt kein Abschlussereignis. Die PDF-Prüfung verlangt nicht länger identische Perioden aller Positionen. Die gesonderte Monatsregistrierung, Leistungsabschlussnachweise und Vorauszahlungsbuchung bleiben unverändert; eine bloße Monatsangabe registriert keine Monatsleistung.
 
 Die Item-Felder enthalten **nur explizite Overrides**. Bei beiden Item-Werten null/ausgelassen erbt die Position für Prüfung/Rendering den gemeinsamen Zeitraum, sonst das Lieferdatum als Einzeldatum. Die API materialisiert die Vererbung nicht in der Speicherung oder im GET. Ein einzelner vorhandener Override-Endpunkt bleibt unvollständig und leiht sich nicht die andere Grenze. Alte explizite Perioden bleiben explizit, auch wenn sie zufällig gleich dem Header sind. Headeränderungen beeinflussen deshalb nur Positionen ohne Override. Kein Datum bestätigt einen Leistungsabschluss; gemischte/plangemäße Monatsleistungen behalten ihre Registrierung und Nachweise.
 
@@ -55,6 +64,12 @@ Line amounts returned by GET allocate grouped VAT rounding and the overall disco
 The preparation path executes reads only, without write locks, draft/request IDs, number reservations, audits, storage writes or bookings. It checks any selected tenant/customer/seller/article references and structural validity of the merged target, not completeness. The shared PDF renderer shows ENTWURF, actual entered periods/settings, unknown numeric cells as `?` and unknown totals as `unvollständig`. Errors use `invoice_required_fields`, stage `draft` and field paths. Successful responses are HTTP 200, application/pdf, inline, Cache-Control no-store.
 
 Finalized `GET /v1/invoices/:id/pdf` still returns and verifies the exact archived bytes. The legacy draft GET remains available.
+
+## Versandformat ohne XRechnung
+
+`POST /v1/invoices/:id/send` akzeptiert zusätzlich dieselben Formatfelder wie `/finalize`: `format:'pdf'`, `business_case:'domestic-standard'`, `recipient_consent:true`. Bei einem gewöhnlichen Entwurf werden PDF-Finalisierung und Versandreservierung atomar ausgeführt. Ohne ausdrückliche Auswahl bleibt das bisherige XRechnung-Verhalten bestehen. Unzulässige oder unvollständige PDF-Optionen liefern `invalid_invoice_format_options`. Gesetzliche Verkäufer-/Steuer-/Formvoraussetzungen und die belegten Monatswege bleiben verbindlich.
+
+Ausgestellte Rechnungen verwenden ihre unveränderten gespeicherten Originale. Die Formatfelder können beim Versand ausgelassen werden; eine ausdrücklich andere Formatwahl liefert `409 invoice_format_locked`. Es gibt keine XML→PDF-Konvertierung oder Neugenerierung finaler Originale. PDF-Rechnungen erzeugen und versenden kein Rechnungs-XML; gespeicherte zusätzliche Anhänge bleiben normale Anhänge. Nummerierung, Audit, Versandwiederholungsschutz und mehrdeutiger Providerstatus bleiben unverändert.
 
 ## Attachments
 
