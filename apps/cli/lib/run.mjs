@@ -226,15 +226,27 @@ export function reportError(error, json) {
   if (['period_lock_blocked', 'period_lock_changed'].includes(body.error)) {
     for (const name of ['blocking_issues', 'warning_issues']) if (Array.isArray(body[name])) result[name] = body[name].filter((item) => item && typeof item.id === 'string' && typeof item.code === 'string' && typeof item.message === 'string').map(({ id, code, message }) => ({ id, code, message }));
   }
-  if (body.error === 'invoice_required_fields') {
+  if (['invoice_required_fields', 'missing_service_timing'].includes(body.error)) {
+    // Keep API diagnostics intact for agents, including fields added by the server.
+    // The existing token redaction still applies to all stderr output below.
+    result.server_response = body;
     if (typeof body.stage === 'string') result.stage = body.stage;
     if (Array.isArray(body.fields)) result.fields = body.fields;
   }
+  const timingError = body.error === 'missing_service_timing' || (body.error === 'invoice_required_fields' && Array.isArray(body.fields) && body.fields.some((field) =>
+    typeof field?.path === 'string' && /^(document_settings\.service_timing(?:\.|$)|delivery_date$|service_period_(?:start|end)$|items\[\d+\]\.service_period_(?:start|end)$)/.test(field.path)));
+  const timingLines = timingError ? [
+    ...(typeof body.message === 'string' ? [body.message] : []),
+    ...(typeof body.action === 'string' ? [body.action] : []),
+    'Leistungszeitpunkt prüfen: date mit --delivery-date, range mit --service-period-start und --service-period-end, month mit document_settings.service_timing.month oder ausdrücklich issue_date.',
+    'Zuerst invoice show <uuid> --json lesen. --document-settings enthält {"service_timing":{"mode":"…"}} samt übrigen gewünschten Dokumenteinstellungen. Bei Moduswechsel nur inaktive Wurzelfelder ausdrücklich auf null setzen; Positionszeiträume getrennt prüfen.',
+    'Korrektur mit invoice update <uuid> --expected-version <draft_version>. Fehlende tatsächliche Angaben erfragen, keine Daten erfinden. Eine zukünftige Abrechnung bestätigt keine Erbringung. Beispiele: invoice update --help.',
+  ] : [];
   const issueLines = (title, issues) => ['period_lock_blocked', 'period_lock_changed'].includes(body.error)
     ? [title, ...issues.map((item) => `  ${item.id}: ${item.code}: ${item.message}`)]
     : controlIssueLines(title, issues);
   const output = json ? `${JSON.stringify(result, null, 2)}\n` : [
-    `✗ ${result.detail}`, ...requiredFieldLines(result.fields),
+    `✗ ${result.detail}`, ...requiredFieldLines(result.fields), ...timingLines,
     ...(result.blocking_issues ? issueLines('Blocker [blocking_issues]', result.blocking_issues) : []),
     ...(result.warning_issues ? issueLines('Interne Hinweise [warning_issues, nicht blockierend]', result.warning_issues) : []),
   ].join('\n') + '\n';

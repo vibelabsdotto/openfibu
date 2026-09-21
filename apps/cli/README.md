@@ -334,7 +334,33 @@ Alternativ einen gewöhnlichen Entwurf direkt mit `invoice send '<invoice-id>' -
 
 ### Leistungszeitpunkt im Entwurf
 
-`--document-settings` übermittelt das JSON-Objekt unverändert. Unter `service_timing` unterstützt die API `{ "mode":"date" }` mit `--delivery-date`, `{ "mode":"range" }` mit `--service-period-start` und `--service-period-end`, `{ "mode":"month", "month":"YYYY-MM" }` oder `{ "mode":"issue_date" }`. `service_timing:null` entfernt die explizite Moduswahl. Gewünschte übrige Dokumenteinstellungen im JSON beibehalten. Bei Moduswechsel inaktive Wurzeldaten ausdrücklich mit `--delivery-date null`, `--service-period-start null` und `--service-period-end null` löschen. Positionszeiträume bleiben eigenständige Überschreibungen; die CLI erfindet und entfernt sie nicht. Ein Leistungsmonat bestätigt keinen Abschluss. Zukünftige effektive Leistung bleibt mit `future_service_requires_monthly_workflow` gesperrt. Leere `required_field_issues` beweisen keine Finalisierbarkeit.
+`--document-settings` übermittelt das JSON-Objekt unverändert. Unter `service_timing` unterstützt die API `{ "mode":"date" }` mit `--delivery-date`, `{ "mode":"range" }` mit `--service-period-start` und `--service-period-end`, `{ "mode":"month", "month":"YYYY-MM" }` oder `{ "mode":"issue_date" }`. `service_timing:null` entfernt die explizite Moduswahl. Gewünschte übrige Dokumenteinstellungen im JSON beibehalten. Bei Moduswechsel inaktive Wurzeldaten ausdrücklich mit `--delivery-date null`, `--service-period-start null` und `--service-period-end null` löschen. Positionszeiträume bleiben eigenständige Überschreibungen; die CLI erfindet und entfernt sie nicht. Ein Leistungsmonat bestätigt keinen Abschluss. Auch zukünftige Leistungsdaten sind möglich; Abrechnung vor Leistung ist keine Bestätigung der Erbringung. Weder Daten zurückdatieren noch einen anderen Modus wählen, um fehlende Tatsachen zu umgehen. `issue_date` nur ausdrücklich wählen, wenn Leistungs- und Rechnungsdatum tatsächlich übereinstimmen. Leere `required_field_issues` beweisen keine Finalisierbarkeit.
+
+Vor einer Änderung `invoice show '<invoice-id>' --json` lesen. Die folgenden Befehle sind alternative Beispiele für einen bestehenden Entwurf, keine Folge von Reparaturen. Platzhalter durch bestätigte Angaben und die aktuelle `draft_version` ersetzen, übrige gewünschte Dokumenteinstellungen im JSON ergänzen. Der CLI-Adapter ändert keine bestehenden Daten ohne ausdrückliche Flags.
+
+```sh
+# Bestätigter einzelner Leistungstag
+vibe-accounting invoice update '<invoice-id>' --expected-version '<draft_version>' \
+  --document-settings '{"service_timing":{"mode":"date"}}' \
+  --delivery-date '<YYYY-MM-DD>' --service-period-start null --service-period-end null --json
+
+# Bestätigter Leistungszeitraum
+vibe-accounting invoice update '<invoice-id>' --expected-version '<draft_version>' \
+  --document-settings '{"service_timing":{"mode":"range"}}' \
+  --delivery-date null --service-period-start '<YYYY-MM-DD>' --service-period-end '<YYYY-MM-DD>' --json
+
+# Bestätigter Leistungsmonat, keine erfundenen exakten Leistungstage
+vibe-accounting invoice update '<invoice-id>' --expected-version '<draft_version>' \
+  --document-settings '{"service_timing":{"mode":"month","month":"YYYY-MM"}}' \
+  --delivery-date null --service-period-start null --service-period-end null --json
+
+# Nur bei bestätigter Übereinstimmung mit dem bestehenden Rechnungsdatum
+vibe-accounting invoice update '<invoice-id>' --expected-version '<draft_version>' \
+  --document-settings '{"service_timing":{"mode":"issue_date"}}' \
+  --delivery-date null --service-period-start null --service-period-end null --json
+```
+
+Bei `missing_service_timing` oder Leistungsfeldern in `invoice_required_fields` nennt die Klartextausgabe die Korrekturmöglichkeiten. Für diese Fehler erhält `--json` den vollständigen Serverbody in `server_response`, zusätzlich zu den bisherigen Feldern `error`, `detail`, `status` und gegebenenfalls `stage` und `fields`. Die bestehende Token-Redaktion bleibt aktiv. Serverpfade, Codes und weitere Details auswerten; bei fehlenden tatsächlichen Angaben nachfragen. Nach einer ausdrücklichen Änderung dieselbe ID zurücklesen. Finalisierung und Versand bleiben getrennte Schreibaufträge.
 
 `--json` liefert unveränderte API-Ergebnisse und strukturierte Fehler. `commands --json` dokumentiert die Optionen samt Typen. `invoice show` zeigt im Klartext Format, PDF-Geschäftsfall und Zustimmung. Fehlende Zustimmung wird nicht als Zustimmung dargestellt. Nach jedem Schreiben dieselbe ID zurücklesen.
 

@@ -21,8 +21,16 @@ export const INVOICE_REQUIRED_FIELDS_HELP = `Vollständige Rechnungsentwürfe un
   Inaktive Wurzeldaten beim Moduswechsel ausdrücklich mit --delivery-date null bzw.
   --service-period-start null --service-period-end null löschen. Positionszeiträume bleiben.
   Fehlende Update-Felder bleiben unverändert; alle gewünschten document_settings mitgeben.
-  Zukunftsleistung: future_service_requires_monthly_workflow. Leere required_field_issues
-  bedeuten keine Finalisierungsfreigabe; keine Abschlussbestätigung aus einer Datumswahl.
+  Auch zukünftige Leistungsdaten sind möglich. Abrechnung vor Leistung bestätigt weder
+  Erbringung noch Abschluss. Keine Daten erfinden, zurückdatieren oder zum Entsperren ändern.
+  issue_date ausdrücklich nur wählen, wenn Leistungs- und Rechnungsdatum übereinstimmen.
+  Leere required_field_issues bedeuten keine Finalisierungsfreigabe.
+  Beispiel für einen bestätigten Leistungsmonat, Platzhalter ersetzen:
+    invoice update <uuid> --expected-version <draft_version>
+      --document-settings '{"service_timing":{"mode":"month","month":"YYYY-MM"}}'
+      --delivery-date null --service-period-start null --service-period-end null --json
+  Zuerst invoice show <uuid> --json lesen; übrige Dokumenteinstellungen beibehalten.
+  Bei fehlenden Leistungsangaben tatsächlichen Tag, Zeitraum oder Monat erfragen.
   invoice add übernimmt automatisch genau einen geprüften eigenen Firmenkontakt, wenn
   --seller-contact-id fehlt. Mehrere eigene Firmen verlangen bewusste Auswahl. Kein
   Verkäufer-Snapshot ersetzt diesen Bezug. Angebote behalten ihren getrennten Vertrag.
@@ -54,7 +62,8 @@ export const INVOICE_REQUIRED_FIELDS_HELP = `Vollständige Rechnungsentwürfe un
   Altdaten bleiben lesbar: required_field_issues nennt Reparaturfelder. Updates prüfen
   serverseitig den vollständigen gemergten Zielzustand, keine automatische Reparatur.
   HTTP 422 invoice_required_fields enthält stage und fields mit path/code/message/requirement.
-  --json bewahrt diese Feldfehler, Klartext zeigt die Pfade. Veraltete Version oder geänderte
+  --json bewahrt den Serverbody in server_response für invoice_required_fields und
+  missing_service_timing; Klartext zeigt Feldpfade und Hinweise zur Korrektur. Veraltete Version oder geänderte
   Idempotenzpayload: HTTP 409. Schlüssel explizit aufbewahren, keine automatische UUID.
   Nach Schreiben invoice show <uuid> --json zurücklesen; bei unklarem Ausgang zuerst lesen.
   Keine automatische Finalisierung, Nummernvergabe, Buchung oder Mail durch Entwurfsanlage.`;
