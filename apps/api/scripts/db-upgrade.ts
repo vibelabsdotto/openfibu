@@ -13,15 +13,9 @@ export async function runDatabaseUpgrade(): Promise<void> {
     database = new DatabaseService(url);
     await database.initializeForOperator(role);
     process.stdout.write('database_upgrade_verified\n');
-  } catch (error) {
-    // TEMP-DIAGNOSE (wird nach dem Cutover wieder entfernt): nur die erste
-    // Zeile der Fehlermeldung, kein Stack, keine Query, keine Secrets.
-    const message = String(
-      (error as { message?: unknown } | null)?.message ?? error,
-    )
-      .split('\n')[0]
-      .slice(0, 300);
-    process.stderr.write(`database_upgrade_failed:${message}\n`);
+  } catch {
+    // Never print driver errors, connection strings or application rows.
+    process.stderr.write('database_upgrade_failed\n');
     process.exitCode = 1;
   } finally {
     await database?.onModuleDestroy();
