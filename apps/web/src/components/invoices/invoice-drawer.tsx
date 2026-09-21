@@ -42,6 +42,7 @@ import {
 } from "./invoice-editor";
 import { InvoicePreview, InvoiceOriginalPreview } from "./invoice-preview";
 import { InvoiceRetainedDetails } from "./invoice-retained-details";
+import { InvoiceSendDialog } from "./invoice-send-dialog";
 import { QuoteEditor } from "./quote-editor";
 import {
   convertQuote,
@@ -105,6 +106,7 @@ export function InvoiceDrawer({
   // Einmalige Nonce pro Drawer-Öffnung, damit „Mahnung anlegen" auch bei
   // wiederholtem Klick auf dieselbe Rechnung neu vorbelegt.
   const [reminderNonce] = useState(() => Date.now());
+  const [sendOpen, setSendOpen] = useState(false);
   const [statusBusy, setStatusBusy] = useState<QuoteStatus | null>(null);
   const [quoteActionError, setQuoteActionError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState<{
@@ -197,6 +199,13 @@ export function InvoiceDrawer({
   const quoteStatus = invoice?.document_type === "quote" ? (invoice.status as QuoteStatus) : null;
   const convertible = !!invoice && !invoice.archived && isQuote && !!quoteStatus && isConvertible(quoteStatus);
   const label = isQuote ? "Angebot" : "Rechnung";
+  const sendable =
+    !!invoice &&
+    !invoice.archived &&
+    !!invoice.pdf_sha256 &&
+    ["final", "sent", "partial", "paid", "overdue", "accepted"].includes(
+      invoice.status,
+    );
   const quoteTransitions: Array<{ status: QuoteStatus; label: string }> =
     !invoice || invoice.archived || !isQuote
       ? []
@@ -322,6 +331,15 @@ export function InvoiceDrawer({
               owner={loaded.owner}
               onGuard={setGuard}
               onClose={close}
+              {...(invoiceId
+                ? {
+                    onSendRequested: (saved: Invoice) => {
+                      onSaved(saved);
+                      setRevision((value) => value + 1);
+                      setSendOpen(true);
+                    },
+                  }
+                : {})}
               onSaved={(saved) => {
                 setOpen(false);
                 onSaved(saved);
@@ -530,6 +548,11 @@ export function InvoiceDrawer({
               )}
               <DrawerFooter className="flex-row flex-wrap justify-end gap-2 p-4 sm:px-6">
                 {deleteAction}
+                {sendable && (
+                  <Button variant="outline" onClick={() => setSendOpen(true)}>
+                    {isQuote ? "Angebot senden" : "Rechnung senden"}
+                  </Button>
+                )}
                 <Button variant="outline" onClick={close}>
                   Schließen
                 </Button>
@@ -581,6 +604,14 @@ export function InvoiceDrawer({
             <Button variant="outline" onClick={close}>Schließen</Button>
           </DrawerFooter>}
         </PillTabs>
+        {invoice && (
+          <InvoiceSendDialog
+            invoice={invoice}
+            open={sendOpen}
+            onOpenChange={setSendOpen}
+            onSent={() => setRevision((value) => value + 1)}
+          />
+        )}
         <AlertDialog open={discard} onOpenChange={setDiscard}>
           <AlertDialogContent>
             <AlertDialogHeader>
