@@ -496,6 +496,46 @@ function analyze(input: Record<string, unknown>, stage: InvoiceStage) {
     issues,
     settings?.tax_exemption_reason,
   );
+  if (stage !== 'template' && Array.isArray(input.items)) {
+    let missingHeaderTiming = false;
+    input.items.forEach((value: unknown, index: number) => {
+      const item = record(value);
+      if (
+        !item ||
+        item.service_period_start != null ||
+        item.service_period_end != null
+      )
+        return; // An explicit partial override keeps its own endpoint errors.
+      const period = effectivePeriod(input, item);
+      if (
+        period.service_period_start != null &&
+        period.service_period_end != null
+      )
+        return;
+      for (let i = issues.length - 1; i >= 0; i--) {
+        if (
+          [
+            `items.${index}.service_period_start`,
+            `items.${index}.service_period_end`,
+          ].includes(issues[i].path)
+        )
+          issues.splice(i, 1);
+      }
+      missingHeaderTiming = true;
+    });
+    if (
+      missingHeaderTiming &&
+      !settings?.service_timing &&
+      input.delivery_date == null &&
+      input.service_period_start == null &&
+      input.service_period_end == null
+    )
+      issues.push({
+        ...issue('document_settings.service_timing', 'required', 'product'),
+        message:
+          'Liefer-/Leistungszeitpunkt fehlt. Eine gemeinsame Angabe genügt: document_settings.service_timing.mode="date" mit delivery_date (YYYY-MM-DD), "range" mit service_period_start und service_period_end, "month" mit document_settings.service_timing.month (YYYY-MM) oder ausdrücklich "issue_date" für Leistung am Rechnungsdatum. Abweichende Positionen können eigene vollständige Zeiträume erhalten. Keine Angabe bestätigt einen Leistungsabschluss.',
+      });
+  }
   if (settings?.tax_regime && settings.tax_regime !== 'domestic') {
     items.forEach((item, index) => {
       if (item.tax_rate !== null && item.tax_rate !== '0')

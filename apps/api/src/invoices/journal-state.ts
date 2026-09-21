@@ -11,6 +11,13 @@ export interface InvoiceJournalRow {
   invoice_refund_id?: string | null;
   invoice_correction_id?: string | null;
   posting_kind?: string;
+  tax_context?: {
+    invoice_service?: {
+      item_id: string;
+      service_date: string;
+      version: string;
+    };
+  };
   monthly_service_event_id?: string | null;
 }
 
@@ -20,10 +27,21 @@ export function invoiceJournalState(rows: InvoiceJournalRow[]) {
     if (
       r.journal_draft_version === 'period-lock-v1' &&
       r.journal_group_id !==
-        (r.monthly_service_event_id ??
+        (([
+          'invoice-revenue',
+          'invoice-vat',
+          'invoice-advance-settlement',
+        ].includes(r.posting_kind ?? '') &&
+        r.journal_group_id === r.tax_context?.invoice_service?.item_id
+          ? r.tax_context.invoice_service.item_id
+          : undefined) ??
+          r.monthly_service_event_id ??
           r.invoice_refund_id ??
           r.invoice_correction_id ??
-          r.invoice_payment_id ??
+          (r.posting_kind === 'invoice-advance-settlement'
+            ? r.tax_context?.invoice_service?.item_id
+            : r.invoice_payment_id) ??
+          r.tax_context?.invoice_service?.item_id ??
           r.invoice_id)
     )
       return false;
@@ -63,7 +81,7 @@ export async function readInvoiceJournal(
 ) {
   const result =
     await exec.execute(sql`select id,status,journal_draft_version,journal_group_id,
-    invoice_id,invoice_payment_id,invoice_refund_id,invoice_correction_id,monthly_service_event_id,posting_kind from bookings
+    invoice_id,invoice_payment_id,invoice_refund_id,invoice_correction_id,monthly_service_event_id,posting_kind,tax_context from bookings
     where tenant_id=${tenant} and type='entry' and ${where} order by id`);
   return invoiceJournalState(result.rows as unknown as InvoiceJournalRow[]);
 }

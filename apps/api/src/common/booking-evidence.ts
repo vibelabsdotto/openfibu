@@ -9,6 +9,7 @@ import { sql } from 'drizzle-orm';
 import { createHash, randomUUID } from 'node:crypto';
 import { readDocumentOriginal } from '../documents/document-storage';
 import { currentTenant } from './tenant';
+import { ordinaryAdvanceEvidence } from './invoice-source-evidence';
 
 export interface BookingEvidenceDb {
   execute(query: unknown): Promise<{ rows: unknown[] }>;
@@ -89,6 +90,11 @@ export async function inspectBookingEvidence(
   const row = state.rows[0] as
     { status: string; snapshot: unknown } | undefined;
   if (!row) throw new NotFoundException({ error: 'not_found' });
+  if (
+    row.status === 'missing' &&
+    (await ordinaryAdvanceEvidence(tx, tenant, bookingId)).has(bookingId)
+  )
+    row.status = 'generated_source';
   const reviewRows =
     await tx.execute(sql`select id,kind,document_id,document_sha256,document_bytes,
     booking_snapshot,reason,no_input_vat,reviewed_by,reviewed_at from booking_evidence
@@ -380,10 +386,13 @@ export async function bookingControls(
     where b.tenant_id=${tenant}
       and not va_workflow_is_removed(b.tenant_id,'booking',b.id)
     order by b.booking_date,b.id`);
+  const advanceEvidence = await ordinaryAdvanceEvidence(tx, tenant);
   const items: BookingControlItem[] = [];
   const blockers = new Map<string, string[]>();
   const warnings = new Map<string, string[]>();
   for (const row of result.rows as ControlRow[]) {
+    if (row.evidence_status === 'missing' && advanceEvidence.has(row.id))
+      row.evidence_status = 'generated_source';
     const p = row.policy ?? row.retrospective_policy;
     const businessDate = row.source_date ?? day(row.booking_date);
     const captured = row.captured_at ? iso(row.captured_at) : null;

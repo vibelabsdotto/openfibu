@@ -2,7 +2,11 @@ import { createHash } from 'node:crypto';
 import { readDocumentOriginal } from '../documents/document-storage';
 import { sql } from 'drizzle-orm';
 import type { DatabaseService } from '../database/database.service';
-import { isIncomingServiceCase, type UstvaInput } from '../common/tax';
+import {
+  isIncomingServiceCase,
+  ordinaryInvoiceService,
+  type UstvaInput,
+} from '../common/tax';
 
 type RecordRow = Record<string, unknown>;
 type Source = {
@@ -46,16 +50,22 @@ export async function attachInvoiceAdjustmentSources<T extends UstvaInput>(
       'refund', to_jsonb(f), 'debit', to_jsonb(ca), 'credit', to_jsonb(cc),
       'originals_valid', coalesce(
         i.pdf_sha256=encode(sha256(decode(i.finalized_pdf_b64,'base64')),'hex') and
-        i.xml_sha256=encode(sha256(convert_to(i.finalized_xml,'UTF8')),'hex') and
+        (case when i.invoice_format='pdf' then i.finalized_xml is null and i.xml_sha256 is null else i.xml_sha256=encode(sha256(convert_to(i.finalized_xml,'UTF8')),'hex') end) and
         c.pdf_sha256=encode(sha256(decode(c.finalized_pdf_b64,'base64')),'hex') and
-        c.xml_sha256=encode(sha256(convert_to(c.finalized_xml,'UTF8')),'hex'), false),
+        (case when i.invoice_format='pdf' then c.finalized_xml is null and c.xml_sha256 is null else c.xml_sha256=encode(sha256(convert_to(c.finalized_xml,'UTF8')),'hex') end), false),
       'documents', coalesce((select jsonb_agg(to_jsonb(d) order by d.id) from documents d
         where d.tenant_id=b.tenant_id and d.id in (c.document_id,f.document_id)), '[]'::jsonb),
       'linked_documents', coalesce((select jsonb_agg(bd.document_id order by bd.document_id) from booking_documents bd
         where bd.tenant_id=b.tenant_id and bd.booking_id=b.id), '[]'::jsonb),
-      'origins', coalesce((select jsonb_agg(to_jsonb(o) order by o.id) from bookings o
+      'origins', coalesce((select jsonb_agg(to_jsonb(o) || case when o.tax_context->'invoice_service' is not null then jsonb_build_object('service_reversal_valid',exists(
+          select 1 from bookings reverse where reverse.tenant_id=o.tenant_id and reverse.id=o.reversed_by
+          and reverse.reversal_of=o.id and reverse.invoice_id=o.invoice_id and reverse.invoice_correction_id=b.invoice_correction_id
+          and reverse.status in ('posted','reversed') and reverse.tax_context=o.tax_context
+          and reverse.coa_id=o.coa_id and reverse.counter_coa_id=o.counter_coa_id
+          and reverse.amount=-o.amount and reverse.tax_amount=-o.tax_amount and reverse.booking_date=o.booking_date
+        )) else '{}'::jsonb end order by o.id) from bookings o
         where o.tenant_id=b.tenant_id and o.invoice_id=b.invoice_id
-          and o.posting_kind in ('invoice-revenue','invoice-payment')), '[]'::jsonb),
+          and o.posting_kind in ('invoice-revenue','invoice-payment') and o.reversal_of is null), '[]'::jsonb),
       'siblings', coalesce((select jsonb_agg(to_jsonb(s) order by s.id) from bookings s
         where s.tenant_id=b.tenant_id and s.posting_kind=b.posting_kind and
         ((b.invoice_refund_id is not null and s.invoice_refund_id=b.invoice_refund_id) or
@@ -172,12 +182,32 @@ function validSource(s: Source, tenant: string): boolean {
     (b.tax_date ?? b.booking_date) !== effectiveDate
   )
     return false;
+  const service = ordinaryInvoiceService(b);
+  const sameItem = (o: RecordRow) => {
+    if (!service) return true;
+    const identity = ordinaryInvoiceService(o);
+    return (
+      identity?.item_id === service.item_id &&
+      identity.service_date === service.service_date
+    );
+  };
   const sources = s.origins.filter(
-    (o) => o.tax_rate != null && Number(o.tax_rate) === rate,
+    (o) => o.tax_rate != null && Number(o.tax_rate) === rate && sameItem(o),
   );
   if (
     sources.some(
-      (o) => o.status !== 'posted' || o.reversal_of || o.invoice_id !== i.id,
+      (o) =>
+        o.reversal_of ||
+        o.invoice_id !== i.id ||
+        (o.status !== 'posted' &&
+          !(
+            service &&
+            b.posting_kind === 'invoice-refund' &&
+            o.posting_kind === 'invoice-revenue' &&
+            (o.status === 'draft' ||
+              (o.status === 'reversed' && o.service_reversal_valid === true)) &&
+            service.service_date > String(c.issue_date)
+          )),
     )
   )
     return false;
@@ -196,7 +226,7 @@ function validSource(s: Source, tenant: string): boolean {
       s.debit.number === '10000' &&
       b.counter_coa_id === revenue[0].counter_coa_id &&
       s.siblings.filter(
-        (o) => o.tax_rate != null && Number(o.tax_rate) === rate,
+        (o) => o.tax_rate != null && Number(o.tax_rate) === rate && sameItem(o),
       ).length === 1 &&
       integer(b.amount) ===
         -(
@@ -242,7 +272,12 @@ function validSource(s: Source, tenant: string): boolean {
       (o) =>
         o.tax_rate != null &&
         a.rate != null &&
-        Number(o.tax_rate) === Number(a.rate),
+        Number(o.tax_rate) === Number(a.rate) &&
+        (!ordinaryInvoiceService(origin ?? {}) ||
+          (ordinaryInvoiceService(o)?.item_id ===
+            ordinaryInvoiceService(origin!)?.item_id &&
+            ordinaryInvoiceService(o)?.service_date ===
+              ordinaryInvoiceService(origin!)?.service_date)),
     );
     return (
       !!origin &&

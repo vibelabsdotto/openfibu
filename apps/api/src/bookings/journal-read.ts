@@ -1,6 +1,7 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { sql, type SQL } from 'drizzle-orm';
 import type { DbExecutor } from '../common/audit';
+import { ordinaryAdvanceEvidence } from '../common/invoice-source-evidence';
 import {
   readWorkflowRemoval,
   workflowRecordFilter,
@@ -670,8 +671,8 @@ async function history(
   }));
 }
 
-/** Detail hints are not a posting approval or an original-byte integrity test.
- * Only capital decisions use their existing byte-verifying read helper here. */
+/** Detail hints are not a posting approval or a general document-byte check.
+ * Capital decisions and ordinary advance provenance use their shared proof readers. */
 export async function journalDetail(
   tx: DbExecutor,
   tenant: string,
@@ -743,12 +744,25 @@ export async function journalDetail(
       'foreign_currency_not_converted',
       'Diese Währung wird in EUR-Auswertungen nicht automatisch umgerechnet.',
     );
-  if (!row.documents.length && !bundle?.has_invoice_original)
+  // The legacy source graph checks only the presence of archived invoice fields.
+  // New advance roles need the same hash, tenant and creation-audit proof as
+  // controls and posting, not an invoice link that can hide a missing proof.
+  const advance = [
+    'invoice-advance',
+    'invoice-advance-vat',
+    'invoice-advance-settlement',
+  ].includes(row.posting_kind);
+  const hasInvoiceOriginal = advance
+    ? (await ordinaryAdvanceEvidence(tx, tenant, id)).has(id)
+    : bundle?.has_invoice_original;
+  if (flags.evidence_status === 'missing' && advance && hasInvoiceOriginal)
+    flags.evidence_status = 'generated_source';
+  if (!row.documents.length && !hasInvoiceOriginal)
     add(
       'booking_evidence_required',
       'Über die vorhandenen Beziehungen ist kein Originalbeleg erreichbar. Den Ursprung und seine Nachweise prüfen.',
     );
-  else if (flags.evidence_status === 'missing' && !bundle?.has_invoice_original)
+  else if (flags.evidence_status === 'missing' && !hasInvoiceOriginal)
     add(
       'booking_evidence_review_required',
       'Belege sind verknüpft. Die erforderliche Nachweisprüfung ist damit noch nicht bestätigt.',

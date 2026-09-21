@@ -23,13 +23,12 @@ export function storedMinor(value: unknown): unknown {
     : value;
 }
 
-/** Planned periods cannot realize an ordinary receivable; dates never create a completion event. */
+/** Validate service timing independently of issuance; posting requires period review. */
 export function assertOrdinaryTiming(
   source: import('./service-period').ServicePeriodInput,
   items: ConcretePeriod[],
 ): void {
   const periods = items.map((item) => effectivePeriod(source, item));
-  const today = berlinDate();
   if (
     !periods.length ||
     periods.some(
@@ -40,10 +39,6 @@ export function assertOrdinaryTiming(
     )
   )
     throw new BadRequestException({ error: 'missing_service_timing' });
-  if (periods.some((item) => item.service_period_end! > today))
-    throw new BadRequestException({
-      error: 'future_service_requires_monthly_workflow',
-    });
 }
 /** PDF form/tax/consent gates do not impose an identical period on every item. */
 export function assertCompletedPdfScope(
@@ -61,8 +56,7 @@ export function assertCompletedPdfScope(
       (item) =>
         !isDate(item.service_period_start) ||
         !isDate(item.service_period_end) ||
-        item.service_period_start > item.service_period_end ||
-        item.service_period_end > today,
+        item.service_period_start > item.service_period_end,
     )
   )
     throw new BadRequestException({ error: 'unsupported_pdf_business_case' });

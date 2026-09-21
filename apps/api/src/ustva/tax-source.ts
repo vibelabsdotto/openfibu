@@ -90,8 +90,15 @@ export function readTaxSource(row: Record<string, unknown>): UstvaInput {
     value instanceof Date
       ? value.toISOString().slice(0, 10)
       : databaseText(value);
+  const source = { ...row };
+  if (source.invoice_service_payments == null)
+    delete source.invoice_service_payments;
+  else if (Array.isArray(source.invoice_service_payments))
+    source.invoice_service_payments = source.invoice_service_payments.map(
+      (payment: Record<string, unknown>) => readTaxSource(payment),
+    );
   return {
-    ...row,
+    ...source,
     ...readTaxFields(row),
     id: String(row.id),
     posting_kind: databaseText(row.posting_kind),

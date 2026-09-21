@@ -20,6 +20,10 @@ import {
 } from '../common/workflow-removal';
 import { classifyAccount } from '../common/account-class';
 import { bookingControls } from '../common/booking-evidence';
+import {
+  ordinaryAdvanceEvidence,
+  validInvoiceOriginal,
+} from '../common/invoice-source-evidence';
 import { TAX_MODEL_VERSION, TAX_RULE_VERSION } from '../common/tax-cases';
 import { BilanzService } from '../bilanz/bilanz.service';
 import { readMonthlyTaxReport } from '../invoices/monthly-services/reporting';
@@ -370,6 +374,20 @@ export class ClosingsService {
         approval_blocking_ids: string[];
       };
     };
+    const advanceEvidence = await ordinaryAdvanceEvidence(tx, tenantId());
+    // The retained SQL reader predates ordinary advances. Replace only its
+    // missing-evidence verdict for proven, already posted technical legs.
+    // Draft and bank-allocation deficiencies remain blockers.
+    persistent.approval_blocking_ids = persistent.approval_blocking_ids.filter(
+      (id) =>
+        !advanceEvidence.has(id) ||
+        !sources.bookings.some(
+          (booking) =>
+            booking.id === id &&
+            booking.type === 'entry' &&
+            ['posted', 'reversed'].includes(String(booking.status)),
+        ),
+    );
     // Only genuine deficiencies block approval. Retain a fail-closed diagnostic
     // if SQL finds a source the application did not classify.
     const explainedIds = new Set(captureBlockers.flatMap((issue) => issue.ids));
@@ -526,26 +544,17 @@ export class ClosingsService {
       ...sources.invoice_corrections,
       ...monthly.sources.map((source) => source.invoice as SourceRow),
     ]) {
-      const pdf =
-        typeof invoice.finalized_pdf_b64 === 'string'
-          ? Buffer.from(invoice.finalized_pdf_b64, 'base64')
-          : Buffer.alloc(0);
-      const xml =
-        typeof invoice.finalized_xml === 'string'
-          ? Buffer.from(invoice.finalized_xml, 'utf8')
-          : Buffer.alloc(0);
+      const original = invoice.original_invoice_id
+        ? sources.invoices.find(
+            (source) =>
+              source.id === invoice.original_invoice_id &&
+              source.tenant_id === invoice.tenant_id,
+          )
+        : invoice;
       if (
-        pdf.length &&
-        createHash('sha256').update(pdf).digest('hex') === invoice.pdf_sha256 &&
-        (invoice.invoice_format === 'pdf'
-          ? invoice.document_type === 'invoice' &&
-            invoice.pdf_business_case === 'domestic-standard' &&
-            invoice.pdf_recipient_consent === true &&
-            invoice.finalized_xml === null &&
-            invoice.xml_sha256 === null
-          : xml.length &&
-            createHash('sha256').update(xml).digest('hex') ===
-              invoice.xml_sha256)
+        original &&
+        validInvoiceOriginal(invoice, original) &&
+        (original === invoice || validInvoiceOriginal(original))
       )
         validInvoiceOriginals.add(invoice.id);
       else
@@ -582,7 +591,8 @@ export class ClosingsService {
         ]),
       ];
       const invoiceId =
-        ['invoice-revenue', 'invoice-vat'].includes(String(b.posting_kind)) &&
+        (['invoice-revenue', 'invoice-vat'].includes(String(b.posting_kind)) ||
+          advanceEvidence.has(b.id)) &&
         validInvoiceOriginals.has(String(b.invoice_id)) &&
         (!b.invoice_correction_id ||
           (typeof b.invoice_correction_id === 'string' &&
@@ -611,6 +621,11 @@ export class ClosingsService {
           .map((review) => review.id),
         document_ids: documentIds,
         invoice_original_id: invoiceId,
+        ...(advanceEvidence.has(b.id)
+          ? {
+              invoice_payment_id: advanceEvidence.get(b.id)!.invoice_payment_id,
+            }
+          : {}),
         asset_plan_id: asset?.id ?? null,
       };
     });

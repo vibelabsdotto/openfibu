@@ -34,7 +34,15 @@ export function issue(
   return {
     path,
     code,
-    message: messages[code] ?? messages.invalid,
+    message:
+      code === 'required' && /(?:^|\.)service_period_(?:start|end)$/.test(path)
+        ? `Bitte ${path.endsWith('start') ? 'Beginn' : 'Ende'} des Leistungszeitraums unter ${path} als YYYY-MM-DD angeben; Beginn darf nicht nach Ende liegen.`
+        : code === 'required' && path === 'delivery_date'
+          ? 'Für Leistungsdatum bitte delivery_date als YYYY-MM-DD angeben oder unter document_settings.service_timing einen anderen Zeitmodus wählen.'
+          : code === 'required' &&
+              path === 'document_settings.service_timing.month'
+            ? 'Für Leistungsmonat bitte document_settings.service_timing.month als YYYY-MM angeben (z. B. 2026-10).'
+            : (messages[code] ?? messages.invalid),
     requirement,
   };
 }

@@ -58,6 +58,15 @@ export class UstvaService {
           b.parent_booking_id, b.currency, b.reversal_of, b.booking_date, b.tax_date, b.status,
           b.invoice_id, b.invoice_payment_id, b.invoice_correction_id, b.invoice_refund_id, b.monthly_service_event_id,
           to_jsonb(cc)::text as classification_json, capital_classification_valid(cc)::text as classification_valid, cd.path as classification_path, ce.document_sha256 as classification_sha256, ce.document_bytes as classification_bytes,
+          case when b.posting_kind='invoice-revenue'
+            and b.tax_context->'invoice_service'->>'version'='ordinary-service-v1'
+          then coalesce((select jsonb_agg(to_jsonb(p) order by p.id) from bookings p
+            where p.tenant_id=b.tenant_id and p.invoice_id=b.invoice_id
+              and p.posting_kind='invoice-payment' and p.status in ('posted','reversed')
+              and p.tax_context->'invoice_service'->>'version'='ordinary-service-v1'
+              and p.tax_context->'invoice_service'->>'item_id'=b.tax_context->'invoice_service'->>'item_id'
+              and p.booking_date::text < p.tax_context->'invoice_service'->>'service_date'), '[]'::jsonb)
+          else null end as invoice_service_payments,
           d.direction as import_direction, i.seller_snapshot->>'tax_method' as invoice_tax_method
         from bookings b left join import_directions d on d.id = b.id
         left join booking_capital_classifications cc on cc.tenant_id=b.tenant_id and cc.booking_id=b.id

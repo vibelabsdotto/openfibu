@@ -79,6 +79,29 @@ export async function inspectPeriodLock(
   for (let i = 0; i < ids.length; i += 100)
     inspections.push(await inspectPosting(tx, tenant, ids.slice(i, i + 100)));
   const blocking_issues = inspections.flatMap((i) => i.preview.blocking_issues);
+  // Service recognition may not precede the actual posting of its advances.
+  // Same-period receipts are already part of this atomic posting selection.
+  const dependencies =
+    await tx.execute(sql`select distinct s.id from bookings s join bookings p
+    on p.tenant_id=s.tenant_id and p.invoice_id=s.invoice_id and p.posting_kind='invoice-payment'
+    and p.tax_context->'invoice_service'=s.tax_context->'invoice_service'
+    and p.booking_date < (s.tax_context->'invoice_service'->>'service_date')::date
+    where s.tenant_id=${tenant} and s.id=any(ARRAY[${sql.join(
+      ids.map((id) => sql`${id}::uuid`),
+      sql`, `,
+    )}]::uuid[])
+      and s.posting_kind='invoice-revenue' and p.status='draft'
+      and not (p.id=any(ARRAY[${sql.join(
+        ids.map((id) => sql`${id}::uuid`),
+        sql`, `,
+      )}]::uuid[]))`);
+  for (const row of dependencies.rows as { id: string }[])
+    blocking_issues.push({
+      id: row.id,
+      code: 'advance_receipt_not_posted',
+      message:
+        'Zuerst die Zahlungsperiode der zugehörigen Vorauszahlung prüfen und festschreiben.',
+    });
   if (state.locked)
     blocking_issues.unshift({
       id: period,

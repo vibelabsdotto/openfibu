@@ -26,6 +26,9 @@ export const POSTING_KINDS = [
   'invoice-vat',
   'invoice-payment',
   'invoice-vat-transfer',
+  'invoice-advance',
+  'invoice-advance-settlement',
+  'invoice-advance-vat',
   'invoice-overpayment',
   'invoice-cancellation',
   'invoice-credit-unpaid',
@@ -160,6 +163,8 @@ export interface UstvaInput
   monthly_service_event_id?: string;
   asset_id?: string | null;
   asset_disposal_id?: string | null;
+  /** Complete posted/reversed early payment sources for this service item. */
+  invoice_service_payments?: UstvaInput[];
   invoice_adjustment_evidence?: { valid: boolean; source: unknown };
   tax_case_evidence?: { valid: boolean; documents: unknown[] };
   /** Retained source metadata is not applied by the new-model calculator. */
@@ -168,6 +173,41 @@ export interface UstvaInput
     decision: import('../bookings/capital-classification').CapitalClassification;
   };
   [key: string]: unknown;
+}
+
+/** Versioned per-item identity; unmarked historical sources retain old semantics. */
+export function ordinaryInvoiceService(row: { tax_context?: unknown }): {
+  version: 'ordinary-service-v1';
+  item_id: string;
+  service_date: string;
+} | null {
+  const context = row.tax_context;
+  if (!context || typeof context !== 'object') return null;
+  const service = (context as Record<string, unknown>).invoice_service;
+  if (!service || typeof service !== 'object') return null;
+  const value = service as Record<string, unknown>;
+  return value.version === 'ordinary-service-v1' &&
+    typeof value.item_id === 'string' &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+      value.item_id,
+    ) &&
+    typeof value.service_date === 'string' &&
+    /^\d{4}-\d{2}-\d{2}$/.test(value.service_date)
+    ? (value as {
+        version: 'ordinary-service-v1';
+        item_id: string;
+        service_date: string;
+      })
+    : null;
+}
+export function isEarlyInvoicePayment(row: UstvaInput): boolean {
+  const service = ordinaryInvoiceService(row);
+  return (
+    row.posting_kind === 'invoice-payment' &&
+    !!service &&
+    !!row.booking_date &&
+    row.booking_date < service.service_date
+  );
 }
 
 export interface UstvaSums {
@@ -260,7 +300,9 @@ export function aggregateUstva(
     throw new BadRequestException({ error: 'bad_tax_method' });
   const s: UstvaSums = {
     schema: '2026',
-    mapping_version: USTVA_MAPPING_VERSION,
+    mapping_version:
+      USTVA_MAPPING_VERSION +
+      (rows.some(ordinaryInvoiceService) ? '+ordinary-service-v1' : ''),
     status: 'preview',
     submission_ready: false,
     method,
@@ -344,7 +386,9 @@ export function aggregateUstva(
           ['receivable', 'invoice-revenue', 'invoice-credit-unpaid'].includes(
             kind,
           )) ||
-        (method === 'ist' && ['settlement', 'invoice-payment'].includes(kind)));
+        (method === 'ist' &&
+          ['settlement', 'invoice-payment'].includes(kind)) ||
+        (method === 'soll' && isEarlyInvoicePayment(r)));
     if (inScope) s.booking_count = checked(s.booking_count + 1);
     // Keep the report's unresolved-basis field without inventing an exempt case.
     if (inScope && r.tax_category === null && (r.currency ?? 'EUR') === 'EUR') {
@@ -392,8 +436,49 @@ export function aggregateUstva(
     }
     const dir =
       kind === 'import' ? (r.import_direction ?? (input ? -1 : 1)) : 1;
-    const amount = checked(r.amount * dir),
+    let amount = checked(r.amount * dir),
       tax = checked(r.tax_amount * dir);
+    const service = ordinaryInvoiceService(r);
+    if (method === 'soll' && kind === 'invoice-revenue' && service) {
+      const payments = r.invoice_service_payments;
+      if (!Array.isArray(payments)) {
+        block(r, 'invoice_service_payment_sources_missing');
+        continue;
+      }
+      const revenueDirection = r.amount < 0 ? -1 : 1;
+      const paymentIds = new Set<string>();
+      let invalid = false;
+      for (const payment of payments) {
+        const identity = ordinaryInvoiceService(payment);
+        if (
+          paymentIds.has(payment.id) ||
+          !isEarlyInvoicePayment(payment) ||
+          payment.invoice_id !== r.invoice_id ||
+          identity?.item_id !== service.item_id ||
+          identity.service_date !== service.service_date ||
+          !['posted', 'reversed'].includes(payment.status ?? '') ||
+          payment.tax_rate !== r.tax_rate ||
+          payment.tax_category !== r.tax_category ||
+          payment.currency !== r.currency ||
+          taxCaseIssues(payment, 'ustva').length
+        ) {
+          invalid = true;
+          break;
+        }
+        paymentIds.add(payment.id);
+        amount = checked(
+          amount -
+            checked(
+              checked(payment.amount - payment.tax_amount) * revenueDirection,
+            ),
+        );
+        tax = checked(tax - checked(payment.tax_amount * revenueDirection));
+      }
+      if (invalid) {
+        block(r, 'invoice_service_payment_sources_invalid');
+        continue;
+      }
+    }
     const rc = isIncomingServiceCase(r.tax_category);
     const basis =
       !rc &&
@@ -474,7 +559,7 @@ export function aggregateUstva(
           tenant,
           period,
           method,
-          mapping_version: USTVA_MAPPING_VERSION,
+          mapping_version: s.mapping_version,
           tax_model_version: TAX_MODEL_VERSION,
           tax_rule_version: TAX_RULE_VERSION,
           rows: s.source_rows,

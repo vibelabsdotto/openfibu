@@ -4,7 +4,7 @@ This replaces the legacy transit-account implementation. Authoritative implement
 
 ## Period-lock lifecycle
 
-New invoice, payment, correction and refund account pairs are generated drafts with `journal_draft_version='period-lock-v1'` and null `posted_at`. There is no `bookings.posted_by` column. One economic command shares one `journal_group_id`: invoice ID for issuance, payment ID for payment, correction ID for credit/cancellation, refund ID for refund. The period lock alone posts these groups. The descriptions of immediate posting below describe the historical lifecycle, not the new writer.
+New invoice, payment, correction and refund account pairs are generated drafts with `journal_draft_version='period-lock-v1'` and null `posted_at`. There is no `bookings.posted_by` column. Ordinary service version `ordinary-service-v1` uses the source item UUID for scheduled issuance and advance-settlement groups; receipt, current correction and refund groups retain their command UUID. Historical unmarked groups retain their identity. The period lock alone posts these groups. The descriptions of immediate posting below describe the historical lifecycle, not the new writer.
 
 Operational source reconciliation accepts posted originals or explicitly versioned generated drafts, never arbitrary drafts. Unpaid cancellation creates negative drafts with the existing physical `reversal_of` source column; it does not set the original's `status` or `reversed_by`. Period locking must perform that transition atomically. Actual refunds keep the existing source-payment/allocation relationships, not a cash-reversal link.
 
@@ -12,9 +12,23 @@ Invoice, payment, correction and refund readback adds `journal_status`, `journal
 
 Parent-owned SQL must admit exact versioned draft groups in invoice refund/credit/source completeness guards, preserve their financial/source fields against mutation or deletion, and allow only period-lock lifecycle transitions. Monthly services additionally require the changes documented in their integration contract.
 
+## Ordinary service timing (`ordinary-service-v1`)
+
+This section supersedes the historical issue-date-only descriptions below.
+
+- `issue_date` is the original issue date, never an inferred service date. Explicit `date`, `range`, `month` or `issue_date` timing is required; explicit item periods remain valid. Missing-timing errors list all four alternatives. Raw inherited item dates remain null in GET; month precision is retained in PDF/XML.
+- Each source item keeps its own service date/interval-end and tax allocation, preserving invoice VAT-group cent rounding. An arbitrary multi-month interval is one source segment, not invented monthly partial services. Separately agreed monthly intervals require separate items.
+- New rows persist server-owned `tax_context.invoice_service={version:'ordinary-service-v1',item_id,service_date}`. No old originals, hashes or rows are rewritten.
+- Scheduled revenue/VAT uses the service date/interval-end. Preview refuses premature recognition with `service_date_not_reached`. Period lock is the explicit performance review, not a clock-generated completion event; no extra archived service proof is required. Prior-period advances must first be posted (`advance_receipt_not_posted`); same-period legs post atomically.
+- Early receipt uses the normal payment endpoint: `invoice-payment` bank/debtor gross, `invoice-advance` debtor/advance liability net (3272 for 19%, 3260 for 7%), `invoice-advance-vat` debtor/due VAT. Scheduled `invoice-advance-settlement` clears advance net and due/deferred VAT against debtor on the service date. Full scheduled revenue/VAT and these real clearing pairs avoid double recognition.
+- Soll reports early receipt basis/VAT and deducts the exact posted receipts from later service basis/VAT. Ist remains receipt-based. Full receipt sources participate in fingerprints, with mapping suffix `+ordinary-service-v1`. EÜR resolves receipt cash to its source item's revenue account even while that revenue is draft; no synthetic ledger rows.
+- Future cancellation retains schedules and adds opposite scheduled rows in the same item group. Paid net becomes a refund liability now; VAT remains due until actual refund. Completed-service credits retain the existing correction/refund path. PDF corrections have null XML/hash, not fabricated XML. Corrections retain original service timing even for original `issue_date` timing.
+- Every generated leg checks its own open period; backdated receipts cannot add settlement into a locked service month. Future `paid_at` is rejected as `future_payment_date`.
+- The existing supported 2026 domestic 7%/19% tax model and PDF consent/transition scope remain unchanged. No automatic 2027 rules, legacy transit-account conversion or changes to explicitly registered monthly contracts.
+
 ## Actual journal pairs
 
-- `invoice-revenue`: debtor -> revenue, amount NET, tax_amount VAT metadata. `invoice-vat`: debtor -> VAT due or deferred, amount VAT, tax_amount 0. Both are real ledger pairs posted atomically at finalization; reports must not synthesize further VAT legs.
+- `invoice-revenue`: debtor -> revenue, amount NET, tax_amount VAT metadata. `invoice-vat`: debtor -> VAT due or deferred, amount VAT, tax_amount 0. Both are real ledger drafts created at finalization and posted by period review; reports must not synthesize further VAT legs.
 - `invoice-payment`: bank -> debtor per allocated VAT group, amount allocated GROSS, tax_amount allocated VAT metadata. Every installment is posted on its actual `paid_at`; full payment does not post revenue again.
 - `invoice-overpayment`: bank -> SKR04 3500 liability, no revenue or VAT. Extra consideration is never allocated beyond the invoice gross.
 - `invoice-vat-transfer`: deferred -> due VAT, amount VAT, tax_amount 0, proportional to Ist payment. Revenue remains accrual-based.

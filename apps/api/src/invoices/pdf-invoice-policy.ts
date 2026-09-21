@@ -114,8 +114,7 @@ export function assertPdfScope(
     Number(source.gross_total) <= 0 ||
     !source.issue_date ||
     !source.delivery_date ||
-    source.issue_date > today ||
-    source.delivery_date > today
+    source.issue_date > today
   ) {
     throw new BadRequestException({ error: 'unsupported_pdf_business_case' });
   }

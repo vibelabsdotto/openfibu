@@ -253,6 +253,27 @@ export async function inspectPosting(
       );
       continue;
     }
+    const service = (
+      row.tax_context as
+        { invoice_service?: { service_date: string } } | undefined
+    )?.invoice_service;
+    if (
+      service &&
+      ['invoice-revenue', 'invoice-vat', 'invoice-advance-settlement'].includes(
+        String(row.posting_kind),
+      ) &&
+      service.service_date >
+        new Intl.DateTimeFormat('en-CA', {
+          timeZone: 'Europe/Berlin',
+          year: 'numeric',
+          month: '2-digit',
+          day: '2-digit',
+        }).format(new Date())
+    )
+      add(
+        'service_date_not_reached',
+        'Die geplante Leistung kann erst zum Leistungsdatum in der ausdrücklichen Periodenprüfung festgeschrieben werden.',
+      );
     if (row.status !== 'draft')
       add('not_draft', 'Nur ein Entwurf kann festgeschrieben werden.');
     if (!row.coa_id || !row.counter_coa_id)

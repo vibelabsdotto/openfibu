@@ -1108,7 +1108,17 @@ function validateContext(value: unknown): Record<string, unknown> {
       valid =
         typeof field === 'string' &&
         /^\d{4}-(?:0[1-9]|1[0-2]|Q[1-4])$/.test(field);
-    else if (key === 'tax_components') {
+    else if (key === 'invoice_service') {
+      valid =
+        plainObject(field) &&
+        Object.keys(field).length === 3 &&
+        field.version === 'ordinary-service-v1' &&
+        typeof field.item_id === 'string' &&
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+          field.item_id,
+        ) &&
+        dateValid(field.service_date);
+    } else if (key === 'tax_components') {
       valid =
         Array.isArray(field) &&
         field.length > 0 &&
@@ -1331,6 +1341,9 @@ export const NON_TAX_TECHNICAL_KINDS = [
   'manual-tax',
   'invoice-vat',
   'invoice-vat-transfer',
+  'invoice-advance',
+  'invoice-advance-settlement',
+  'invoice-advance-vat',
   'invoice-overpayment',
   'invoice-credit-paid',
   'invoice-credit-vat',
@@ -1377,6 +1390,9 @@ function provenanceIssues(row: TaxCaseRow): TaxIssue[] {
       [
         'invoice-payment',
         'invoice-vat-transfer',
+        'invoice-advance',
+        'invoice-advance-settlement',
+        'invoice-advance-vat',
         'invoice-overpayment',
       ].includes(kind) &&
       !text(row.invoice_payment_id)

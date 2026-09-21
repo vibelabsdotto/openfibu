@@ -539,6 +539,39 @@ interface RateGroup {
   net: number;
   tax: number;
   gross: number;
+  service?: {
+    version: 'ordinary-service-v1';
+    item_id: string;
+    service_date: string;
+  };
+}
+
+/** Preserve source items; never split an arbitrary interval into invented monthly services. */
+function serviceGroups(header: InvoiceRow, items: ItemRow[]): RateGroup[] {
+  const cumulative = new Map<number, { net: number; tax: number }>();
+  return items.map((item) => {
+    const group = rateGroups([item])[0];
+    const prior = cumulative.get(group.rateKey) ?? { net: 0, tax: 0 };
+    const totalTax = roundMinor(
+      taxFromNet(prior.net + group.net, group.ratePct),
+      2,
+    );
+    const tax = totalTax - prior.tax;
+    cumulative.set(group.rateKey, {
+      net: prior.net + group.net,
+      tax: totalTax,
+    });
+    return {
+      ...group,
+      tax,
+      gross: group.net + tax,
+      service: {
+        version: 'ordinary-service-v1',
+        item_id: item.id,
+        service_date: effectivePeriod(header, item).service_period_end!,
+      },
+    };
+  });
 }
 
 /**
@@ -1200,7 +1233,7 @@ export class InvoicesService {
       recheckInvoice(
         {
           ...header,
-          items: items.map((i) => ({
+          items: rawItems.map((i) => ({
             ...i,
             net_price: storedMinor(i.net_price),
           })),
@@ -1489,6 +1522,8 @@ export class InvoicesService {
       throw new BadRequestException({ error: 'invalid_amount' });
     const paidAt = dto.paid_at ?? todayIso();
     assertDate(paidAt, 'paid_at');
+    if (paidAt > todayIso())
+      throw new BadRequestException({ error: 'future_payment_date' });
     const paymentId = randomUUID();
     // Dauerhafter Befehls-Replay wie beim Posting-Vertrag: derselbe Schlüssel
     // mit demselben Inhalt liefert das bestätigte Ergebnis; derselbe Schlüssel
@@ -1539,8 +1574,13 @@ export class InvoicesService {
           error: 'prepayment_requires_separate_workflow',
         });
       await assertPeriodOpen(tx, paidAt);
-      const groups = rateGroups(items).sort((a, b) => a.rateKey - b.rateKey);
-      await this.assertInvoiceSourcesTx(tx, header, groups);
+      const marked = await tx.execute(
+        sql`select 1 from bookings where tenant_id=${tenantId()} and invoice_id=${id} and posting_kind='invoice-revenue' and tax_context->'invoice_service'->>'version'='ordinary-service-v1' limit 1`,
+      );
+      const groups = marked.rows.length
+        ? serviceGroups(header, items)
+        : rateGroups(items).sort((a, b) => a.rateKey - b.rateKey);
+      await this.assertInvoiceSourcesTx(tx, header);
       const paidRes = await tx.execute(
         sql`select coalesce(sum(amount), 0) as paid from invoice_payments where invoice_id = ${id} and tenant_id = ${tenantId()}`,
       );
@@ -1551,22 +1591,25 @@ export class InvoicesService {
       const bank = await this.paymentBankTx(tx, dto, amount, paidAt);
       const debtor = await this.requireCoa(tx, DEBTOR_ACCOUNT_NUMBER);
       const existing = await tx.execute(
-        sql`select tax_rate, sum(amount) as gross, sum(tax_amount) as tax from bookings where tenant_id = ${tenantId()} and invoice_id = ${header.id} and posting_kind = 'invoice-payment' and (status='posted' or (status='draft' and journal_draft_version='period-lock-v1' and journal_group_id is not null)) and reversal_of is null group by tax_rate`,
+        sql`select tax_rate, tax_context->'invoice_service'->>'item_id' as item_id, sum(amount) as gross, sum(tax_amount) as tax from bookings where tenant_id = ${tenantId()} and invoice_id = ${header.id} and posting_kind = 'invoice-payment' and (status='posted' or (status='draft' and journal_draft_version='period-lock-v1' and journal_group_id is not null)) and reversal_of is null group by tax_rate,tax_context->'invoice_service'->>'item_id'`,
       );
       const prior = new Map(
         (
           existing.rows as Array<{
             tax_rate: string;
+            item_id: string | null;
             gross: string;
             tax: string;
           }>
         ).map((r) => [
-          Number(r.tax_rate),
+          r.item_id ?? String(r.tax_rate),
           { gross: num(r.gross), tax: num(r.tax) },
         ]),
       );
       const remaining = groups.map(
-        (g) => g.gross - (prior.get(g.ratePct)?.gross ?? 0),
+        (g) =>
+          g.gross -
+          (prior.get(g.service?.item_id ?? String(g.ratePct))?.gross ?? 0),
       );
       const parts = allocateProportionally(allocated, remaining);
       let firstBooking: string | null = null;
@@ -1574,7 +1617,9 @@ export class InvoicesService {
         const group = groups[i];
         const part = parts[i];
         if (!group || !part) continue;
-        const prev = prior.get(group.ratePct) ?? { gross: 0, tax: 0 };
+        const prev = prior.get(
+          group.service?.item_id ?? String(group.ratePct),
+        ) ?? { gross: 0, tax: 0 };
         const tax =
           roundRatio(group.tax, prev.gross + part, group.gross) - prev.tax;
         const booking = await this.postPairTx(tx, header, actor, {
@@ -1585,11 +1630,61 @@ export class InvoicesService {
           tax,
           rate: group.ratePct,
           kind: 'invoice-payment',
+          service: group.service,
           paymentId,
           parent: dto.booking_id,
         });
         firstBooking ??= booking;
-        if (taxMethod(header) === 'ist' && tax !== 0) {
+        if (group.service && paidAt < group.service.service_date) {
+          const advances = await this.requireCoa(
+            tx,
+            group.ratePct === 7 ? '3260' : '3272',
+          );
+          const base = { paymentId, service: group.service };
+          if (part - tax) {
+            await this.postPairTx(tx, header, actor, {
+              ...base,
+              date: paidAt,
+              debit: debtor,
+              credit: advances,
+              amount: part - tax,
+              kind: 'invoice-advance',
+            });
+            await this.postPairTx(tx, header, actor, {
+              ...base,
+              date: group.service.service_date,
+              debit: advances,
+              credit: debtor,
+              amount: part - tax,
+              kind: 'invoice-advance-settlement',
+              groupId: group.service.item_id,
+            });
+          }
+          if (tax) {
+            await this.postPairTx(tx, header, actor, {
+              ...base,
+              date: paidAt,
+              debit: debtor,
+              credit: await this.requireCoa(tx, dueVat(group.ratePct)),
+              amount: tax,
+              kind: 'invoice-advance-vat',
+            });
+            await this.postPairTx(tx, header, actor, {
+              ...base,
+              date: group.service.service_date,
+              debit: await this.requireCoa(
+                tx,
+                taxMethod(header) === 'ist'
+                  ? deferredVat(group.ratePct)
+                  : dueVat(group.ratePct),
+              ),
+              credit: debtor,
+              amount: tax,
+              kind: 'invoice-advance-settlement',
+              groupId: group.service.item_id,
+            });
+          }
+        } else if (taxMethod(header) === 'ist' && tax !== 0) {
           await this.postPairTx(tx, header, actor, {
             date: paidAt,
             debit: await this.requireCoa(tx, deferredVat(group.ratePct)),
@@ -1663,7 +1758,7 @@ export class InvoicesService {
     const journal = await readInvoiceJournal(
       this.db,
       tenantId(),
-      sql`invoice_id=${id} and invoice_payment_id=${result.paymentId} and posting_kind in ('invoice-payment','invoice-overpayment','invoice-vat-transfer')`,
+      sql`invoice_id=${id} and invoice_payment_id=${result.paymentId} and posting_kind in ('invoice-payment','invoice-overpayment','invoice-vat-transfer','invoice-advance','invoice-advance-vat')`,
     );
     return {
       payment: {
@@ -2194,11 +2289,11 @@ export class InvoicesService {
     items: ItemRow[],
     actor: string,
   ): Promise<void> {
-    const day =
-      header.pending_tax?.service_period_end ?? str(header.issue_date);
-    await assertPeriodOpen(exec, day);
     const debtor = await this.requireCoa(exec, DEBTOR_ACCOUNT_NUMBER);
-    for (const group of rateGroups(items)) {
+    for (const group of serviceGroups(header, items)) {
+      const day =
+        header.pending_tax?.service_period_end ?? group.service!.service_date;
+      await assertPeriodOpen(exec, day);
       if (![7, 19].includes(group.ratePct))
         throw new BadRequestException({
           error: 'unsupported_invoice_tax_case',
@@ -2214,6 +2309,8 @@ export class InvoicesService {
         tax: group.tax,
         rate: group.ratePct,
         kind: 'invoice-revenue',
+        service: group.service,
+        groupId: group.service!.item_id,
       });
       if (group.tax !== 0)
         await this.postPairTx(exec, header, actor, {
@@ -2227,6 +2324,8 @@ export class InvoicesService {
           ),
           amount: group.tax,
           kind: 'invoice-vat',
+          service: group.service,
+          groupId: group.service!.item_id,
         });
     }
   }
@@ -2249,6 +2348,8 @@ export class InvoicesService {
       correctionId?: string;
       refundId?: string;
       documentId?: string;
+      service?: RateGroup['service'];
+      groupId?: string;
     },
   ): Promise<string> {
     if (
@@ -2257,8 +2358,10 @@ export class InvoicesService {
       v.amount === 0
     )
       throw new BadRequestException({ error: 'invalid_posting' });
+    await assertPeriodOpen(exec, v.date);
     const id = randomUUID();
-    const groupId = v.refundId ?? v.correctionId ?? v.paymentId ?? header.id;
+    const groupId =
+      v.groupId ?? v.refundId ?? v.correctionId ?? v.paymentId ?? header.id;
     let fields = invoicePostingTaxFields(
       v.rate,
       header.seller_snapshot,
@@ -2277,6 +2380,11 @@ export class InvoicesService {
         throw new ConflictException({ error: 'reversal_source_missing' });
       fields = source;
     }
+    if (v.service)
+      fields.tax_context = {
+        ...fields.tax_context,
+        invoice_service: v.service,
+      };
     const issues = taxCaseIssues(
       {
         ...fields,
@@ -2450,11 +2558,9 @@ export class InvoicesService {
     exec: DbExecutor,
     header: InvoiceRow,
   ): Promise<RateGroup[]> {
-    if (header.invoice_format === 'pdf')
-      throw new BadRequestException({ error: 'invoice_format_not_supported' });
     if (
       header.document_type !== 'invoice' ||
-      !header.finalized_xml ||
+      (header.invoice_format !== 'pdf' && !header.finalized_xml) ||
       !header.finalized_pdf_b64 ||
       snapStr(header.seller_snapshot, 'country') !== 'DE' ||
       snapStr(header.buyer_snapshot, 'country') !== 'DE'
@@ -2462,19 +2568,24 @@ export class InvoicesService {
       throw new ConflictException({ error: 'unsupported_refund_tax_scope' });
     taxMethod(header);
     if (
-      createHash('sha256').update(header.finalized_xml).digest('hex') !==
-        header.xml_sha256 ||
+      (header.invoice_format !== 'pdf' &&
+        createHash('sha256').update(header.finalized_xml!).digest('hex') !==
+          header.xml_sha256) ||
       createHash('sha256')
         .update(Buffer.from(header.finalized_pdf_b64, 'base64'))
         .digest('hex') !== header.pdf_sha256
     )
       throw new ConflictException({ error: 'invoice_original_corrupt' });
-    const groups = rateGroups(await this.loadItems(header.id, exec)).sort(
-      (a, b) => a.ratePct - b.ratePct,
+    const items = await this.loadItems(header.id, exec);
+    const marked = await exec.execute(
+      sql`select 1 from bookings where tenant_id=${tenantId()} and invoice_id=${header.id} and posting_kind='invoice-revenue' and tax_context->'invoice_service'->>'version'='ordinary-service-v1' limit 1`,
     );
+    const groups = marked.rows.length
+      ? serviceGroups(header, items)
+      : rateGroups(items).sort((a, b) => a.ratePct - b.ratePct);
     if (!groups.length || groups.some((g) => ![7, 19].includes(g.ratePct)))
       throw new ConflictException({ error: 'unsupported_refund_tax_scope' });
-    await this.assertInvoiceSourcesTx(exec, header, groups);
+    await this.assertInvoiceSourcesTx(exec, header);
     return groups;
   }
 
@@ -2482,10 +2593,9 @@ export class InvoicesService {
   private async assertInvoiceSourcesTx(
     exec: DbExecutor,
     header: InvoiceRow,
-    groups: RateGroup[],
   ): Promise<void> {
     const sources = await exec.execute(
-      sql`select b.*, c.framework as debit_framework, cc.framework as credit_framework from bookings b join chart_of_accounts c on c.tenant_id=b.tenant_id and c.id=b.coa_id join chart_of_accounts cc on cc.tenant_id=b.tenant_id and cc.id=b.counter_coa_id where b.tenant_id=${tenantId()} and b.invoice_id=${header.id} and b.posting_kind in ('invoice-revenue','invoice-vat','invoice-payment','invoice-overpayment')`,
+      sql`select b.*, c.framework as debit_framework, cc.framework as credit_framework from bookings b join chart_of_accounts c on c.tenant_id=b.tenant_id and c.id=b.coa_id join chart_of_accounts cc on cc.tenant_id=b.tenant_id and cc.id=b.counter_coa_id where b.tenant_id=${tenantId()} and b.invoice_id=${header.id} and b.posting_kind in ('invoice-revenue','invoice-vat','invoice-payment','invoice-overpayment') and (b.reversal_of is null or b.tax_context->'invoice_service' is null)`,
     );
     const rows = sources.rows as Array<{
       amount: string;
@@ -2497,6 +2607,7 @@ export class InvoicesService {
       journal_group_id: string | null;
       invoice_payment_id: string | null;
       reversal_of: string | null;
+      tax_context: { invoice_service?: RateGroup['service'] };
       debit_framework: string;
       credit_framework: string;
     }>;
@@ -2505,17 +2616,23 @@ export class InvoicesService {
         (r) =>
           !(
             r.status === 'posted' ||
+            (r.status === 'reversed' &&
+              !!r.tax_context?.invoice_service &&
+              header.status === 'cancelled') ||
             (r.status === 'draft' &&
               r.journal_draft_version === 'period-lock-v1' &&
               r.journal_group_id)
           ) ||
           (r.journal_draft_version === 'period-lock-v1' &&
-            r.journal_group_id !== (r.invoice_payment_id ?? header.id)) ||
+            r.journal_group_id !==
+              (r.invoice_payment_id ??
+                r.tax_context?.invoice_service?.item_id ??
+                header.id)) ||
           r.reversal_of ||
           r.debit_framework !== '04' ||
           r.credit_framework !== '04',
       ) ||
-      groups.some(
+      rateGroups(await this.loadItems(header.id, exec)).some(
         (g) =>
           rows
             .filter(
@@ -2580,9 +2697,10 @@ export class InvoicesService {
         { ...dto, document_sha256: documentSha },
       );
       const paid = await tx.execute(
-        sql`select tax_rate,sum(amount) as gross,sum(tax_amount) as tax from bookings where tenant_id=${tenantId()} and invoice_id=${id} and posting_kind='invoice-payment' and (status='posted' or (status='draft' and journal_draft_version='period-lock-v1' and journal_group_id is not null)) and reversal_of is null group by tax_rate`,
+        sql`select tax_rate,tax_context->'invoice_service'->>'item_id' as item_id,sum(amount) as gross,sum(tax_amount) as tax from bookings where tenant_id=${tenantId()} and invoice_id=${id} and posting_kind='invoice-payment' and (status='posted' or (status='draft' and journal_draft_version='period-lock-v1' and journal_group_id is not null)) and reversal_of is null group by tax_rate,tax_context->'invoice_service'->>'item_id'`,
       );
       const payments = paid.rows as Array<{
+        item_id: string | null;
         tax_rate: string;
         gross: string;
         tax: string;
@@ -2590,7 +2708,11 @@ export class InvoicesService {
       const debtor = await this.requireCoa(tx, '10000');
       const liability = await this.requireCoa(tx, '3500');
       for (const g of groups) {
-        const p = payments.find((r) => num(r.tax_rate) === g.ratePct);
+        const p = payments.find(
+          (r) =>
+            num(r.tax_rate) === g.ratePct &&
+            (!g.service || r.item_id === g.service.item_id),
+        );
         const gross = num(p?.gross),
           tax = num(p?.tax),
           net = gross - tax;
@@ -2602,7 +2724,59 @@ export class InvoicesService {
           date: dto.issue_date,
           correctionId,
           documentId: dto.document_id,
+          service: g.service,
         };
+        if (g.service && g.service.service_date > dto.issue_date) {
+          // A cancelled executory service never becomes current revenue. Retain
+          // scheduled sources and add equal opposite legs in their own group.
+          const scheduled =
+            await tx.execute(sql`select * from bookings where tenant_id=${tenantId()} and invoice_id=${id}
+            and tax_context->'invoice_service'->>'item_id'=${g.service.item_id}
+            and posting_kind in ('invoice-revenue','invoice-vat','invoice-advance-settlement') and reversal_of is null`);
+          for (const row of scheduled.rows as Array<{
+            id: string;
+            coa_id: string;
+            counter_coa_id: string;
+            amount: string;
+            tax_amount: string;
+            tax_rate: string | null;
+            posting_kind: string;
+            invoice_payment_id: string | null;
+          }>)
+            await this.postPairTx(tx, header, actor, {
+              ...base,
+              date: g.service.service_date,
+              debit: row.coa_id,
+              credit: row.counter_coa_id,
+              amount: -num(row.amount),
+              tax: -num(row.tax_amount),
+              rate: row.tax_rate == null ? undefined : num(row.tax_rate),
+              kind: row.posting_kind,
+              reversalOf: row.id,
+              paymentId: row.invoice_payment_id ?? undefined,
+              groupId: g.service.item_id,
+            });
+          if (net)
+            await this.postPairTx(tx, header, actor, {
+              ...base,
+              debit: await this.requireCoa(
+                tx,
+                g.ratePct === 7 ? '3260' : '3272',
+              ),
+              credit: liability,
+              amount: net,
+              kind: 'invoice-credit-liability',
+            });
+          if (tax)
+            await this.postPairTx(tx, header, actor, {
+              ...base,
+              debit: dto.vat_pending_account_id,
+              credit: liability,
+              amount: tax,
+              kind: 'invoice-credit-vat-pending',
+            });
+          continue;
+        }
         const revenue = await this.requireCoa(
           tx,
           REVENUE_ACCOUNT_BY_RATE[g.ratePct],
@@ -2802,9 +2976,10 @@ export class InvoicesService {
           throw new BadRequestException({ error: 'refund_bank_mismatch' });
       }
       const sources = await tx.execute(
-        sql`select id,amount,tax_amount,tax_rate from bookings where tenant_id=${tenantId()} and invoice_id=${id} and invoice_payment_id=${dto.source_payment_id} and posting_kind=${dto.kind === 'consideration' ? 'invoice-payment' : 'invoice-overpayment'} and (status='posted' or (status='draft' and journal_draft_version='period-lock-v1' and journal_group_id is not null)) and reversal_of is null order by tax_rate,id`,
+        sql`select id,amount,tax_amount,tax_rate,tax_context from bookings where tenant_id=${tenantId()} and invoice_id=${id} and invoice_payment_id=${dto.source_payment_id} and posting_kind=${dto.kind === 'consideration' ? 'invoice-payment' : 'invoice-overpayment'} and (status='posted' or (status='draft' and journal_draft_version='period-lock-v1' and journal_group_id is not null)) and reversal_of is null order by tax_rate,id`,
       );
       const legs = sources.rows as Array<{
+        tax_context: { invoice_service?: RateGroup['service'] };
         id: string;
         amount: string;
         tax_amount: string;
@@ -2862,6 +3037,8 @@ export class InvoicesService {
           amount: -a.gross,
           tax: -a.tax,
           rate: dto.kind === 'consideration' ? a.rate : undefined,
+          service: legs.find((l) => l.id === a.source_booking_id)?.tax_context
+            ?.invoice_service,
           kind:
             dto.kind === 'consideration'
               ? 'invoice-refund'
@@ -2907,8 +3084,6 @@ export class InvoicesService {
     actor: string,
   ): Promise<void> {
     await this.assertNotMonthly(exec, header.id);
-    if (header.invoice_format === 'pdf')
-      throw new BadRequestException({ error: 'invoice_format_not_supported' });
     const payments = await exec.execute(
       sql`select id from invoice_payments where invoice_id=${header.id} and tenant_id=${tenantId()} limit 1`,
     );
@@ -2938,9 +3113,14 @@ export class InvoicesService {
       tax_rate: string | null;
       posting_kind: string;
       tax_category: string | null;
+      tax_context: { invoice_service?: RateGroup['service'] };
     }>) {
+      const service = row.tax_context?.invoice_service;
       await this.postPairTx(exec, header, actor, {
-        date,
+        date:
+          service && service.service_date > date ? service.service_date : date,
+        groupId:
+          service && service.service_date > date ? service.item_id : undefined,
         debit: row.coa_id,
         credit: row.counter_coa_id,
         amount: -num(row.amount),
@@ -2961,7 +3141,10 @@ export class InvoicesService {
     date: string,
     evidence?: CorrectionDto & { document_sha256: string },
   ): Promise<string> {
-    if (!header.finalized_xml || !header.finalized_pdf_b64)
+    if (
+      (header.invoice_format !== 'pdf' && !header.finalized_xml) ||
+      !header.finalized_pdf_b64
+    )
       throw new ConflictException({ error: 'invoice_original_missing' });
     const id = randomUUID();
     const number = await this.nextNumberTx(exec, 'invoice');
@@ -2973,15 +3156,32 @@ export class InvoicesService {
       id,
       number,
       issue_date: date,
+      ...(header.document_settings?.service_timing?.mode === 'issue_date'
+        ? {
+            delivery_date: header.issue_date,
+            document_settings: {
+              ...header.document_settings,
+              service_timing: { mode: 'date' as const },
+            },
+          }
+        : {}),
       due_date: date,
       notes: reason,
       paid_sum: 0,
     });
-    shape.items = (await this.loadItems(header.id, exec)).map(mapItem);
+    shape.items = (await this.loadItems(header.id, exec)).map((item) =>
+      mapItem(
+        header.document_settings?.service_timing?.mode === 'issue_date'
+          ? { ...item, ...effectivePeriod(header, item) }
+          : item,
+      ),
+    );
     shape.correction_of = { id: header.id, number: header.number };
-    const xml = buildXrechnungXml(shape);
-    const pdf = await pdfkitBuffer(shape);
-    const xmlHash = createHash('sha256').update(xml).digest('hex');
+    const xml =
+      header.invoice_format === 'pdf' ? null : buildXrechnungXml(shape);
+    const pdf = await pdfkitBuffer(invoicePeriodView(shape));
+    const xmlHash =
+      xml === null ? null : createHash('sha256').update(xml).digest('hex');
     const pdfHash = createHash('sha256').update(pdf).digest('hex');
     await exec.execute(sql`insert into invoice_corrections (id,tenant_id,original_invoice_id,number,issue_date,reason,net_total,tax_total,gross_total,finalized_xml,finalized_pdf_b64,xml_sha256,pdf_sha256,legal_ground,document_id,document_sha256,vat_pending_account_id)
       values (${id},${tenantId()},${header.id},${number},${date},${reason},${shape.net_total},${shape.tax_total},${shape.gross_total},${xml},${pdf.toString('base64')},${xmlHash},${pdfHash},${evidence?.legal_ground ?? null},${evidence?.document_id ?? null},${evidence?.document_sha256 ?? null},${evidence?.vat_pending_account_id ?? null})`);
@@ -3015,16 +3215,18 @@ export class InvoicesService {
           net_total: string;
           tax_total: string;
           gross_total: string;
-          finalized_xml: string;
+          finalized_xml: string | null;
           finalized_pdf_b64: string;
-          xml_sha256: string;
+          xml_sha256: string | null;
           pdf_sha256: string;
         }
       | undefined;
     if (!row) throw new NotFoundException({ error: 'correction_not_found' });
     if (
-      createHash('sha256').update(row.finalized_xml).digest('hex') !==
-        row.xml_sha256 ||
+      (row.finalized_xml === null
+        ? row.xml_sha256 !== null
+        : createHash('sha256').update(row.finalized_xml).digest('hex') !==
+          row.xml_sha256) ||
       createHash('sha256')
         .update(Buffer.from(row.finalized_pdf_b64, 'base64'))
         .digest('hex') !== row.pdf_sha256
@@ -3084,7 +3286,7 @@ export class InvoicesService {
           and p.paid_at=${command.paid_at}::date
           and p.booking_id is not distinct from ${command.booking_id}::uuid
           and b.invoice_id=p.invoice_id and (b.status='posted' or (b.status='draft' and b.journal_draft_version='period-lock-v1' and b.journal_group_id is not null)) and b.reversal_of is null
-          and b.posting_kind in ('invoice-payment','invoice-overpayment','invoice-vat-transfer')
+          and b.posting_kind in ('invoice-payment','invoice-overpayment','invoice-vat-transfer','invoice-advance','invoice-advance-vat')
         order by b.id`,
     );
     return {

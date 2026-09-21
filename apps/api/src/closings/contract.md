@@ -53,6 +53,33 @@ New snapshots use calculator `skr04-pair-ledger-close-v4-tax-components` and exp
 
 The retained `booking-evidence.pg.spec.ts` exercises the real PostgreSQL migration and controller/service paths. It verifies policy-free HTTP approval, raw-SQL approval of a fully posted bank allocation whose source remains `draft`, rejection of true deficiencies and forged status fields, stale historical-version refusal, exact preservation of pre-migration rows/audit/routine attributes, and restricted replay of a prior-version preparation. The fixtures are synthetic and isolated in random test-owned schemas. This is not a full annual-close, authentication, bank-connectivity or historical-approval export acceptance test.
 
+## Ordinary invoice source evidence
+
+`ordinaryAdvanceEvidence` is the shared API reader for posting inspection,
+booking controls and closing collection. It recognizes ordinary advance net,
+VAT and settlement legs only with same-tenant invoice/item/payment provenance,
+versioned journal identity, matching writer audit facts and a hash-valid issued
+original. Closing capture replaces the retained SQL reader's missing-evidence
+verdict only for these already posted technical entries. Draft and bank-source
+blockers remain active. Payment entries still need their own bank/cash original;
+the invoice is not payment evidence.
+
+PDF corrections derive their format and PDF consent policy from the same-tenant
+original invoice. Both archived PDFs must pass their hashes, and both XML fields
+must be null for the PDF path. Missing XML on an XML invoice remains invalid.
+Archived closing packages are not rewritten; recalculation uses current evidence.
+
+The bounded rollback rehearsal is retained under
+`.hermes/scripts/verify-ordinary-rollback.cjs`. It exercises issuance before
+service, partial early receipt, January lock, rest receipt, March settlement
+lock, PDF correction, partial refund and April lock, with closing collection
+before and after correction. This is service-level verification, not HTTP/auth,
+imported bank integration, closing approval or external export acceptance.
+Historical SQL-only evidence readers and journal-detail hints have not been
+migrated by this change. They may still report missing evidence for new ordinary
+advance roles; manual-tax and bank-parent allocation consumers retain their
+existing scope. Direct SQL closing capture still uses its historical classifier.
+
 ## Export/restore tables
 
 New migration `0021_annual_closing.sql` adds `closing_records`, `closing_sources`, `closing_documents`, `closing_events`. All contain `tenant_id`; composite FKs retain tenant identity. `closing_sources.booking_id` references actual journal rows. `closing_documents` has `(tenant_id,closing_id,document_id)` identity, immutable `content_base64`, `content_sha256`, `bytes`, `metadata` and original document FK. No disk path should be reconstructed by export; use the copied bytes. `closing_events` references a frozen document in the same package. Decisions and mappings live inside the immutable snapshot.

@@ -5,6 +5,7 @@ import { sql } from 'drizzle-orm';
 import { toEur } from '../money';
 import { DatabaseService } from '../database/database.service';
 import { currentTenant, tenantId } from '../common/tenant';
+import { ordinaryInvoiceService } from '../common/tax';
 import {
   readMonthlyTaxReport,
   type MonthlyReport,
@@ -129,7 +130,12 @@ export class EuerService {
           WHERE r.tenant_id = b.tenant_id AND r.invoice_id = b.invoice_id
             AND b.posting_kind IN ('invoice-payment','invoice-refund') AND r.posting_kind = 'invoice-revenue'
             AND r.tax_rate = b.tax_rate AND r.reversal_of IS NULL
-            AND r.status IN ('posted', 'reversed')) AS invoice_revenue_coa_id
+            AND (CASE WHEN b.tax_context->'invoice_service'->>'version'='ordinary-service-v1'
+              THEN r.tax_context->'invoice_service'->>'version'='ordinary-service-v1'
+                AND r.tax_context->'invoice_service'->>'item_id'=b.tax_context->'invoice_service'->>'item_id'
+                AND r.tax_context->'invoice_service'->>'service_date'=b.tax_context->'invoice_service'->>'service_date'
+                AND r.status IN ('draft','posted','reversed','cancelled')
+              ELSE r.status IN ('posted', 'reversed') END)) AS invoice_revenue_coa_id
       FROM bookings b LEFT JOIN import_directions d ON d.id = b.id
       LEFT JOIN chart_of_accounts debit ON debit.tenant_id=b.tenant_id AND debit.id=b.coa_id
       LEFT JOIN chart_of_accounts credit ON credit.tenant_id=b.tenant_id AND credit.id=b.counter_coa_id
@@ -328,7 +334,7 @@ export class EuerService {
       annual_accounts: false,
       report_scope: 'cash-with-evidenced-disposal-deductions',
       status: 'preview',
-      calculator_version: `cash-tax-components-v1+${TAX_RULE_VERSION}`,
+      calculator_version: `cash-tax-components-v1${sourceRows.some(ordinaryInvoiceService) ? '+ordinary-service-v1' : ''}+${TAX_RULE_VERSION}`,
       skipped_foreign: skipped,
       monthly_services: monthly,
       blocking_issues: blocking,
