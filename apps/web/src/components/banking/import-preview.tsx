@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react"
 import { RefreshCwIcon } from "lucide-react"
+import { BankingRowMenu } from "./banking-row-menu"
 import { RemovalAction, RemovalRecovery, useRemovalPending } from "@/components/removal/removal-workflow"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import {
@@ -413,6 +414,7 @@ export function ImportPreview({
                     <TableHead>Auswahl</TableHead><TableHead>Eigenes Konto</TableHead>
                     <TableHead>Bankbuchung / Wertstellung</TableHead><TableHead>Betrag</TableHead>
                     <TableHead>Gegenpartei / Verwendungszweck</TableHead><TableHead>Importstatus / Prüfung</TableHead>
+                    <TableHead><span className="sr-only">Aktionen</span></TableHead>
                   </TableRow></TableHeader>
                   <TableBody>{rows.map((row) => {
                     const eligible = ["new", "review"].includes(row.status) && row.currency === "EUR" && !row.booking_id
@@ -447,6 +449,7 @@ export function ImportPreview({
                             {row.booking_id && (onOpenTransaction ? <Button variant="link" className="h-auto max-w-full whitespace-normal p-0 text-left" disabled={busy} onClick={() => onOpenTransaction(row.booking_id!)}>Zugehörigen Umsatz ansehen</Button> : <p className="text-xs text-muted-foreground">Bankbewegung-ID: {row.booking_id}</p>)}
                           </div>
                         </TableCell>
+                        <TableCell><BankingRowMenu label={`Importzeile ${row.counterparty_name || row.purpose || row.id}`} onOpen={row.booking_id && onOpenTransaction ? () => onOpenTransaction(row.booking_id!) : undefined} openLabel="Zugehörigen Umsatz ansehen" openDisabled={busy} blockedReason={row.booking_id ? "Diese Zeile dokumentiert den Bankimport und bleibt als Herkunftsnachweis erhalten. Prüfe eine zulässige Entfernung an der zugehörigen Kontobewegung oder am gesamten Importlauf." : "Vorschau- und Nachweiszeilen sind keine eigenständig löschbaren Kontobewegungen. Wähle diese Zeile nicht zur Übernahme aus; die Originalquelle bleibt erhalten."} /></TableCell>
                       </TableRow>
                     )
                   })}</TableBody>

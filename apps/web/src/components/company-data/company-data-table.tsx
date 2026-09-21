@@ -1,6 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useRef } from "react";
+import { createContext, useContext, useEffect, useId, useMemo, useRef } from "react";
+import { RemovalAction } from "@/components/removal/removal-workflow";
+import type { InvoiceOwner } from "@/lib/invoice-api";
 import {
   columnFilteringFeature,
   createColumnHelper,
@@ -28,6 +30,7 @@ import {
   PencilIcon,
   RefreshCwIcon,
   SearchIcon,
+  Trash2Icon,
   UsersIcon,
   XIcon,
 } from "lucide-react";
@@ -154,6 +157,16 @@ function SortHeader<T>({
     </Button>
   );
 }
+type RemovalContextValue = {
+  resource: "contacts" | "articles";
+  owner: InvoiceOwner;
+  loading: boolean;
+  onRemoved: (id: string) => void;
+  finalFocus: () => HTMLElement | null | false;
+};
+// Mutable removal state must not rebuild TanStack cells and their menu triggers.
+const RemovalContext = createContext<RemovalContextValue | null>(null);
+
 function RowActions({
   row,
   onOpen,
@@ -162,7 +175,18 @@ function RowActions({
   onOpen: OpenCompanyData;
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
-  return (
+  const removal = useContext(RemovalContext)!;
+  const reasonId = useId();
+  return <RemovalAction
+    resource={removal.resource}
+    owner={removal.owner}
+    record={row}
+    label={row.name}
+    disabled={removal.loading}
+    onRemoved={removal.onRemoved}
+    finalFocus={removal.finalFocus}
+    returnFocus={() => trigger.current}
+    renderTrigger={({ open: openDelete, disabled, hint, pending, dialogOpen }) => (
     <DropdownMenu>
       <DropdownMenuTrigger
         ref={trigger}
@@ -176,7 +200,7 @@ function RowActions({
       >
         <MoreHorizontalIcon />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
+      <DropdownMenuContent align="end" className="w-72 max-w-[calc(100vw-2rem)]" finalFocus={dialogOpen ? false : undefined}>
         <DropdownMenuGroup>
           <DropdownMenuItem
             onClick={() => {
@@ -194,10 +218,21 @@ function RowActions({
               toast.add({ title: "ID konnte nicht kopiert werden", description: row.id, type: "error" });
             }
           }}>ID kopieren</DropdownMenuItem>
+          <DropdownMenuItem
+            variant="destructive"
+            disabled={disabled || pending}
+            aria-describedby={hint ? reasonId : undefined}
+            onClick={openDelete}
+          >
+            <Trash2Icon />Löschen
+          </DropdownMenuItem>
+          {pending && <DropdownMenuItem onClick={openDelete}>Löschstatus prüfen</DropdownMenuItem>}
         </DropdownMenuGroup>
+        {hint && <p id={reasonId} className="px-2 py-1.5 text-xs text-muted-foreground [overflow-wrap:anywhere]">{removal.loading && hint === "Zuerst offene Änderungen oder Aufträge abschließen." ? "Die Liste wird aktualisiert. Bitte den aktuellen Stand abwarten." : hint}</p>}
       </DropdownMenuContent>
     </DropdownMenu>
-  );
+    )}
+  />;
 }
 function TypeBadges({ types }: { types: string[] }) {
   return (
@@ -416,6 +451,9 @@ export function CompanyDataTable({
   onRefresh,
   onOpen,
   onCreate,
+  owner,
+  onRemoved,
+  finalFocus,
   archived = false,
 }: {
   area: CompanyArea;
@@ -425,6 +463,9 @@ export function CompanyDataTable({
   onRefresh: () => void;
   onOpen: OpenCompanyData;
   onCreate: (opener: HTMLElement) => void;
+  owner: InvoiceOwner;
+  onRemoved: (id: string) => void;
+  finalFocus: () => HTMLElement | null | false;
 }) {
   const columns = useMemo(() => columnsFor(area, onOpen), [area, onOpen]);
   const table = useTable({
@@ -470,6 +511,7 @@ export function CompanyDataTable({
         ? "Unternehmen hinzufügen"
         : "Kontakt anlegen";
   return (
+    <RemovalContext.Provider value={{ resource: area === "products" ? "articles" : "contacts", owner, loading, onRemoved, finalFocus }}>
     <div className="flex min-w-0 flex-col gap-4">
       <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
         <InputGroup className="min-w-0 sm:max-w-sm sm:flex-1">
@@ -693,5 +735,6 @@ export function CompanyDataTable({
         </>
       )}
     </div>
+    </RemovalContext.Provider>
   );
 }

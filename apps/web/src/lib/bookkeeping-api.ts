@@ -1,6 +1,15 @@
 import { authClient } from "@/lib/auth-client"
 import { sameTaxFields, taxModelIssueLabels, validTaxFields, type TaxFields } from "@/lib/tax-model"
 
+export type JournalGeneration = { journal_draft_version?: string | null; journal_group_id?: string | null }
+export function validJournalGeneration(row: JournalGeneration) {
+  return row.journal_draft_version == null && row.journal_group_id == null ||
+    row.journal_draft_version === "period-lock-v1" && bookkeepingId(row.journal_group_id)
+}
+export function protectedJournalDraft(row: JournalGeneration & { lifecycle: string; posted_at: string | null }) {
+  return row.lifecycle === "draft" && row.posted_at === null &&
+    row.journal_draft_version === "period-lock-v1" && bookkeepingId(row.journal_group_id)
+}
 export type BookkeepingOwner = { userId: string; tenantId: string; sessionId: string }
 export type BookkeepingAccount = { id: string; number: string; name: string }
 export type BookkeepingDocumentRef = { id: string; number: string | null; filename: string | null; date: string | null }
@@ -23,6 +32,8 @@ const messages: Record<string, string> = {
   posting_blocked: "Die Auswahl enthält gesperrte Buchungen. Es wird keine Teilmenge festgeschrieben. Bitte die Prüfhinweise beachten.",
   idempotency_conflict: "Dieser Auftragsschlüssel gehört zu einem anderen Inhalt. Gespeicherten Auftrag prüfen; keinen neuen Auftrag senden.",
   entry_required: "Nur tatsächliche Journalbuchungen dürfen festgeschrieben werden, keine Bankquellen.",
+  use_period_lock: "Journalentwürfe werden erst beim Sperren der Periode festgeschrieben.",
+  generated_draft_immutable: "Dieser erzeugte Journalentwurf ist geschützt. Korrekturen erfolgen im Ursprungsablauf.",
   period_locked: "Die Buchungsperiode ist gesperrt.",
   tax_period_locked: "Die Steuerperiode ist gesperrt.",
   booking_period_locked: "Die Buchungsperiode ist gesperrt.",
@@ -88,7 +99,7 @@ export async function bookkeepingRequest<T>(owner: BookkeepingOwner, path: strin
   return result
 }
 
-export type JournalRow = TaxFields & {
+export type JournalRow = TaxFields & JournalGeneration & {
   archived?: boolean; archived_at?: string | null; can_delete?: boolean; delete_block_reason?: string | null;
   id: string; booking_date: string; tax_date: string | null; document_number: string; notes: string; currency: string;
   amount: number; amount_eur: string; tax_amount: number; tax_amount_eur: string;
@@ -108,7 +119,7 @@ export const originLabels: Record<string, string> = { manual: "Manuell", invoice
 export const accountText = (account: BookkeepingAccount | null) => account ? `${account.number} · ${account.name}` : "Nicht angegeben"
 export const sameIds = (a: string[], b: string[]) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && new Set(a).size === a.length && [...a].sort().every((id, index) => id === [...b].sort()[index])
 export function validJournal(row: JournalRow | null): row is JournalRow {
-  return !!row && validTaxFields(row) && bookkeepingId(row.id) && Number.isSafeInteger(row.amount) && Number.isSafeInteger(row.tax_amount) && Object.hasOwn(lifecycleLabels, row.lifecycle) && Array.isArray(row.sources) && Array.isArray(row.documents)
+  return !!row && validJournalGeneration(row) && validTaxFields(row) && bookkeepingId(row.id) && Number.isSafeInteger(row.amount) && Number.isSafeInteger(row.tax_amount) && Object.hasOwn(lifecycleLabels, row.lifecycle) && Array.isArray(row.sources) && Array.isArray(row.documents)
 }
 export async function readJournal(owner: BookkeepingOwner, id: string, signal: AbortSignal) {
   if (!bookkeepingId(id)) throw new BookkeepingUiError("Ungültige Buchungsreferenz.")

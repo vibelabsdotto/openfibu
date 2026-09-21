@@ -21,6 +21,10 @@ import { formatDate, formatMoney } from "@/lib/invoices"
 import { BookkeepingSelect } from "@/components/bookkeeping/bookkeeping-shared"
 import { bookkeepingError, bookkeepingRequest, type BookkeepingOwner } from "@/lib/bookkeeping-api"
 
+import { BankingRowMenu } from "./banking-row-menu"
+import { hasPendingInvoiceAssignment } from "./invoice-assign-form"
+import { hasPendingBankCommand } from "./transaction-commands"
+
 const pageSize = 25
 const initialFilters = {
   search: "", bankAccount: "all", from: "", to: "",
@@ -153,7 +157,7 @@ export function TransactionsTable({ today, owner, onOpenDetail, revision: extern
       <Empty className="min-h-64 rounded-xl border bg-background"><EmptyHeader><EmptyMedia variant="icon"><SearchIcon /></EmptyMedia><EmptyTitle>{page > 1 ? "Keine Umsätze auf dieser Seite" : hasFilters ? "Keine Umsätze in dieser Auswahl" : "Noch keine Umsätze erfasst"}</EmptyTitle><EmptyDescription>{page > 1 ? "Die Liste hat sich geändert. Gehe zur ersten Seite zurück." : hasFilters ? "Suche oder Filter anpassen." : "Rufe Umsätze über die Importhistorie von deiner Bank ab. Vorschauen erzeugen noch keine erfassten Kontobewegungen."}</EmptyDescription></EmptyHeader>{page > 1 && <Button variant="outline" onClick={() => setPage(1)}>Erste Seite</Button>}</Empty>
     ) : (
       <div className="min-w-0 rounded-xl border bg-background">
-          <Table className="table-fixed" aria-label="Erfasste Umsätze" aria-busy={loading}>
+          <Table className="table-fixed lg:min-w-[880px] xl:min-w-[1120px]" aria-label="Erfasste Umsätze" aria-busy={loading}>
             <TableHeader><TableRow>
               <TableHead className="pl-4">Umsatz</TableHead>
               <TableHead className="hidden w-28 xl:table-cell" aria-sort={sorting.column === "booking_date" ? sorting.direction === "asc" ? "ascending" : "descending" : undefined}>{sortHeader("booking_date", "Datum")}</TableHead>
@@ -162,6 +166,7 @@ export function TransactionsTable({ today, owner, onOpenDetail, revision: extern
               <TableHead className="hidden w-40 md:table-cell">Belege</TableHead>
               <TableHead className="hidden w-36 lg:table-cell">Zuordnung</TableHead>
               <TableHead className="hidden w-36 xl:table-cell">Journal</TableHead>
+              <TableHead className="w-12"><span className="sr-only">Aktionen</span></TableHead>
             </TableRow></TableHeader>
             <TableBody>{rows.map((row) => {
               const receipts = row.documents.filter((doc) => doc.kind !== "bank_source")
@@ -189,6 +194,13 @@ export function TransactionsTable({ today, owner, onOpenDetail, revision: extern
               <TableCell className="hidden min-w-0 md:table-cell">{receipts[0] ? <Button variant="link" className="h-auto max-w-full justify-start gap-1 p-0 text-left" aria-label="Verknüpfte Belege anzeigen" onClick={(event) => onOpenDetail(row.id, event.currentTarget)}><span className="truncate">{receipts[0].number || receipts[0].filename}</span>{receipts.length > 1 && <span className="shrink-0" aria-hidden="true">…</span>}</Button> : <span className="text-xs text-muted-foreground">Kein Beleg</span>}</TableCell>
               <TableCell className="hidden whitespace-normal lg:table-cell"><Badge className="h-auto max-w-full whitespace-normal" variant={row.allocation_status === "complete" ? "secondary" : "outline"}>{allocationLabels[row.allocation_status]}</Badge></TableCell>
               <TableCell className="hidden whitespace-normal xl:table-cell"><Badge className="h-auto max-w-full whitespace-normal" variant={row.journal_status === "posted" ? "secondary" : "outline"}>{journalStatusLabels[row.journal_status]}</Badge></TableCell>
+              <TableCell>{owner ? <BankingRowMenu label={`${row.counterparty_name || "Kontobewegung"}, ${formatDate(row.booking_date)}`} onOpen={(opener) => onOpenDetail(row.id, opener)} removal={{
+                resource: "bookings", owner, record: row, label: "Kontobewegung",
+                description: "Die zulässige Kontobewegung wird aus dem aktiven Bestand entfernt. Der tatsächliche Geldfluss wird dadurch nicht rückgängig gemacht. Originalbelege und Nachweishistorie bleiben erhalten. Untergeordnete Vorgänge und geschützte Verwendungen sperren die Entfernung; Buchungen werden nicht mitgelöscht. Die API prüft die Freigabe erneut.",
+                disabled: hasPendingInvoiceAssignment(owner, row.id) || hasPendingBankCommand("entry-assignment", owner, row.id) || hasPendingBankCommand("kontierung", owner, row.id),
+                onRemoved: () => setRevision((value) => value + 1),
+                finalFocus: () => document.getElementById("transactions-title") ?? document.getElementById("bookkeeping-title"),
+              }} /> : <BankingRowMenu label="Kontobewegung" onOpen={(opener) => onOpenDetail(row.id, opener)} blockedReason="Die aktive Sitzung und der Mandant müssen vor einer Entfernung bestätigt werden." />}</TableCell>
             </TableRow>})}</TableBody>
           </Table>
       </div>

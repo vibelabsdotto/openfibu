@@ -14,8 +14,8 @@ import { toast } from "@/components/ui/toast"
 import { validBankDetail, type BankTransactionDetail } from "@/lib/bank-transactions"
 import {
   BookkeepingApiError, BookkeepingUiError, bookkeepingError, bookkeepingId,
-  bookkeepingRequest, currentBookkeepingOwner, ownerKey, readJournal, sameIds,
-  type BookkeepingOwner,
+  bookkeepingRequest, currentBookkeepingOwner, ownerKey, readJournal, sameIds, protectedJournalDraft, validJournalGeneration,
+  type BookkeepingOwner, type JournalGeneration,
 } from "@/lib/bookkeeping-api"
 import { formatDate, formatMoney, isIsoDate, parseMinor, type Invoice } from "@/lib/invoices"
 import { sameTaxFields, taxRecord } from "@/lib/tax-model"
@@ -41,6 +41,8 @@ type PendingAssignment = Readonly<{
 type PaymentStatus = {
   invoice_id: string; payment_id: string; amount: number; amount_eur: string;
   paid_at: string; booking_id: string | null; journal_ids: string[]; booked: boolean; replayed: boolean;
+  posted?: boolean; journal_status?: "draft" | "posted" | "partial" | "unposted" | "invalid";
+  journal?: Array<JournalGeneration & { id: string; status: string; invoice_id?: string | null; invoice_payment_id?: string | null }>;
 }
 type InvoiceAssignProps = {
   owner: BookkeepingOwner
@@ -168,11 +170,27 @@ async function confirmAssignment(intent: PendingAssignment, signal: AbortSignal)
   const status = await bookkeepingRequest<PaymentStatus | null>(owner, `/v1/invoices/payment-commands/${encodeURIComponent(payload.idempotency_key)}`, phaseSignal(signal))
   signal.throwIfAborted()
   if (status === null) return false
-  if (!status || status.booked !== true || status.replayed !== true || status.invoice_id !== before.id ||
+  if (!status || status.replayed !== true || status.invoice_id !== before.id ||
     status.booking_id !== payload.booking_id || status.amount !== source.amount || !matchesEuro(status.amount_eur, source.amount) ||
     status.paid_at !== payload.paid_at || !bookkeepingId(status.payment_id) ||
     !Array.isArray(status.journal_ids) || !status.journal_ids.length || !status.journal_ids.every(bookkeepingId) ||
     new Set(status.journal_ids).size !== status.journal_ids.length) throw new BookkeepingUiError(mismatch)
+  // Old commands retain their strict posted-only recovery. Draft acceptance requires
+  // the complete new wire contract and payment-specific protected group.
+  const generated = status.journal_status !== undefined || status.posted !== undefined || status.journal !== undefined
+  const draft = status.journal_status === "draft"
+  if (generated) {
+    if (!["draft", "posted"].includes(status.journal_status ?? "") || status.posted !== !draft || status.booked !== !draft ||
+      !Array.isArray(status.journal) || !sameIds(status.journal_ids, status.journal.map((item) => item.id)) ||
+      !status.journal.every((item) => validJournalGeneration(item) && item.status === (draft ? "draft" : "posted") &&
+        item.invoice_id === before.id && item.invoice_payment_id === status.payment_id &&
+        (item.journal_draft_version == null ? !draft : item.journal_group_id === status.payment_id))) throw new BookkeepingUiError(mismatch)
+  } else if (status.booked !== true) throw new BookkeepingUiError(mismatch)
+  function expectedLifecycle(item: JournalGeneration & { lifecycle: string; posted_at: string | null }) {
+    return validJournalGeneration(item) &&
+      (item.journal_draft_version == null ? !draft : item.journal_group_id === status!.payment_id) &&
+      (draft ? protectedJournalDraft(item) : item.lifecycle === "posted" && !!item.posted_at)
+  }
   const [invoice, bank] = await Promise.all([
     bookkeepingRequest<unknown>(owner, `/v1/invoices/${encodeURIComponent(before.id)}`, phaseSignal(signal)),
     bookkeepingRequest<unknown>(owner, `/v1/bookings/bank-transactions/${encodeURIComponent(payload.booking_id)}`, phaseSignal(signal)),
@@ -193,7 +211,7 @@ async function confirmAssignment(intent: PendingAssignment, signal: AbortSignal)
   const remaining = BigInt(before.remaining!) > BigInt(0) ? BigInt(before.remaining!) : BigInt(0)
   const excess = BigInt(source.amount) > remaining ? BigInt(source.amount) - remaining : BigInt(0)
   // The bank's aggregate journal status also depends on its own original evidence.
-  // Confirm this payment from its exact posted journal rows below, not that status.
+  // Confirm this payment from its exact journal rows below, not that status.
   if (!sameJson(original, saved) || BigInt(invoice.paid_sum) !== paid ||
     BigInt(invoice.remaining!) !== BigInt(before.gross_total!) - paid || invoice.status !== (paid >= BigInt(before.gross_total!) ? "paid" : "partial") ||
     bank.allocated !== source.amount || bank.remainder !== 0 || bank.allocation_status !== "complete" ||
@@ -205,7 +223,10 @@ async function confirmAssignment(intent: PendingAssignment, signal: AbortSignal)
   for (const journalId of status.journal_ids) {
     const journal = await readJournal(owner, journalId, phaseSignal(signal))
     signal.throwIfAborted()
-    if (journal.lifecycle !== "posted" || !journal.posted_at || journal.reversal_of !== null || journal.reversed_by !== null ||
+    const commandRow = status.journal?.find((item) => item.id === journal.id)
+    if ((generated && (!commandRow || (commandRow.journal_draft_version ?? null) !== (journal.journal_draft_version ?? null) ||
+      (commandRow.journal_group_id ?? null) !== (journal.journal_group_id ?? null))) ||
+      !expectedLifecycle(journal) || journal.reversal_of !== null || journal.reversed_by !== null ||
       journal.origin !== "payment" || journal.amount <= 0 || !matchesEuro(journal.amount_eur, journal.amount) ||
       journal.currency !== source.currency || journal.booking_date !== payload.paid_at || journal.tax_date !== payload.paid_at ||
       journal.document_number !== before.number || (journal.contact?.id ?? null) !== before.contact_id ||
@@ -220,12 +241,14 @@ async function confirmAssignment(intent: PendingAssignment, signal: AbortSignal)
   if (!sameIds(journals.filter((journal) => journal.posting_kind !== "invoice-vat-transfer").map((journal) => journal.id), bank.entries.map((entry) => entry.id))) throw new BookkeepingUiError(mismatch)
   for (const entry of bank.entries) {
     if (!["invoice-payment", "invoice-overpayment"].includes(entry.posting_kind) || entry.parent_booking_id !== source.id ||
-      entry.lifecycle !== "posted" || !entry.posted_at || entry.currency !== source.currency || entry.booking_date !== payload.paid_at ||
+      !expectedLifecycle(entry) || entry.currency !== source.currency || entry.booking_date !== payload.paid_at ||
       entry.document_number !== before.number || entry.amount <= 0 || !matchesEuro(entry.amount_eur, entry.amount) ||
       entry.allocation_effect !== entry.amount || entry.coa_id !== source.bank_coa_id || entry.debit_account?.id !== source.bank_coa_id ||
       !entry.credit_account || entry.credit_account.id !== entry.counter_coa_id || entry.credit_account.id === source.bank_coa_id) throw new BookkeepingUiError(mismatch)
     const journal = journals.find((item) => item.id === entry.id)
-    if (!journal || journal.lifecycle !== "posted" || journal.posted_at !== entry.posted_at || journal.reversal_of !== null || journal.reversed_by !== null ||
+    if (!journal || !expectedLifecycle(journal) || journal.lifecycle !== entry.lifecycle ||
+      (journal.journal_draft_version ?? null) !== (entry.journal_draft_version ?? null) ||
+      (journal.journal_group_id ?? null) !== (entry.journal_group_id ?? null) || journal.posted_at !== entry.posted_at || journal.reversal_of !== null || journal.reversed_by !== null ||
       journal.origin !== "payment" || journal.amount !== entry.amount || journal.amount_eur !== entry.amount_eur || journal.currency !== entry.currency ||
       journal.tax_amount !== entry.tax_amount || journal.tax_amount_eur !== entry.tax_amount_eur || !sameTaxFields(journal, entry) ||
       journal.booking_date !== payload.paid_at || journal.tax_date !== payload.paid_at || journal.document_number !== before.number || journal.notes !== entry.notes ||
@@ -299,7 +322,7 @@ function InvoiceAssignSession({ owner, row, opener, onSaved, onClosed }: Invoice
       // Clear only the exact intent whose readbacks just succeeded.
       clearConfirmed(success)
       setCompleted(true); setPending(null); setConfirmed(false)
-      toast.add({ title: "Zahlung erfasst und zurückgelesen", description: "Zahlung, Rechnungsstand und festgeschriebene Bankzuordnung wurden bestätigt.", type: "success", timeout: 6000 })
+      toast.add({ title: "Zahlung erfasst und zurückgelesen", description: "Zahlung, Rechnungsstand und konkrete Journalzuordnung wurden bestätigt. Entwürfe werden erst mit der Periodensperre festgeschrieben.", type: "success", timeout: 6000 })
       onSaved()
     }).catch((cause) => {
       if (!signal.aborted) setError(bookkeepingError(cause))
@@ -382,7 +405,7 @@ function InvoiceAssignSession({ owner, row, opener, onSaved, onClosed }: Invoice
     footer={pending ? <>
       <Button variant="outline" className="h-auto min-h-8 whitespace-normal" disabled={busy || completed} onClick={() => recover(false)}>Gespeicherten Stand prüfen</Button>
       <Button className="h-auto min-h-8 whitespace-normal" disabled={busy || !replayAllowed || completed} onClick={() => recover(true)}>Denselben Auftrag fortsetzen</Button>
-    </> : <Button className="h-auto min-h-8 whitespace-normal" disabled={!canPay} onClick={assign}>{busy ? "Prüft und bucht …" : "Zahlung erfassen und buchen"}</Button>}>
+    </> : <Button className="h-auto min-h-8 whitespace-normal" disabled={!canPay} onClick={assign}>{busy ? "Prüft und erfasst …" : "Zahlung erfassen"}</Button>}>
     {error && <Alert variant="destructive"><AlertTitle>{pending ? "Zahlungsauftrag noch ungeklärt" : "Zuordnung nicht bestätigt"}</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>}
     {pending ? <>
       <Alert><AlertTitle>Ursprünglicher Auftrag dieser Sitzung</AlertTitle><AlertDescription>
@@ -392,7 +415,7 @@ function InvoiceAssignSession({ owner, row, opener, onSaved, onClosed }: Invoice
       </AlertDescription></Alert>
       <SourceLinks owner={owner} sources={[{ kind: "invoice", id: pending.invoice.id, label: pending.invoice.number ?? "Rechnungsdetails" }]} documents={[]} />
     </> : <>
-      <Alert><AlertTitle>Diese Aktion schreibt fest</AlertTitle><AlertDescription>Die Zahlungsbuchungen werden sofort festgeschrieben. Korrekturen erfolgen im vorhandenen Rechnungsablauf. Es wird keine zweite Erlösbuchung angelegt.</AlertDescription></Alert>
+      <Alert><AlertTitle>Diese Aktion erzeugt geschützte Journalentwürfe</AlertTitle><AlertDescription>Die Zahlung wird erfasst; ihre Journalentwürfe bleiben bis zur Periodensperre ungebucht und sind nicht frei bearbeitbar. Korrekturen erfolgen im vorhandenen Rechnungsablauf. Es wird keine zweite Erlösbuchung angelegt.</AlertDescription></Alert>
       {!available && <Alert><AlertTitle>Keine neue Zahlung aus dieser Quelle</AlertTitle><AlertDescription>Die Zuordnung benötigt einen positiven, vollständig ungenutzten EUR-Bankeingang mit bestätigtem Bankkonto. Bereits zugeordnete Beträge, vorhandene Buchungen oder ein verbrauchter Rest sperren neue Zahlungen. Ein offener Auftrag bleibt separat prüfbar.</AlertDescription></Alert>}
       <FieldGroup>
         <Field data-disabled={selectionDisabled}>
@@ -418,7 +441,7 @@ function InvoiceAssignSession({ owner, row, opener, onSaved, onClosed }: Invoice
         </AlertDescription></Alert> : selected && <>
           <Alert><AlertTitle>Wirkung prüfen</AlertTitle><AlertDescription>
             <p>Rechnung {selected.number} · Zahlung {formatMoney(row.amount, row.currency)} vom {formatDate(row.booking_date)}.</p>
-            <p>Der gesamte Bankbetrag wird dieser Rechnung zugeordnet und festgeschrieben. Ein verbleibender Rechnungsrest bleibt offen; ein übersteigender Betrag wird als Überzahlung behandelt.</p>
+            <p>Der gesamte Bankbetrag wird dieser Rechnung zugeordnet. Die Journalentwürfe werden erst beim Sperren der Periode festgeschrieben. Ein verbleibender Rechnungsrest bleibt offen; ein übersteigender Betrag wird als Überzahlung behandelt.</p>
           </AlertDescription></Alert>
           <Field orientation="horizontal" data-disabled={selectionDisabled || !available}>
             <Checkbox id={`${id}-confirm`} checked={confirmed} disabled={selectionDisabled || !available} onCheckedChange={setConfirmed} />

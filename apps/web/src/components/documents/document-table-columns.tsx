@@ -1,6 +1,6 @@
 "use client"
 
-import { useRef } from "react"
+import { useId, useRef } from "react"
 import {
   columnFilteringFeature,
   createColumnHelper,
@@ -23,6 +23,7 @@ import {
   LinkIcon,
   MoreHorizontalIcon,
   PencilIcon,
+  Trash2Icon,
 } from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
@@ -32,10 +33,12 @@ import {
   DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import {
   documentDate,
+  documentDeleteBlockReason,
   hasDocumentOriginal,
   type DocumentRecord,
   type DocumentView,
@@ -63,6 +66,7 @@ export type OpenDocument = (
   view: DocumentView,
   opener: HTMLElement,
 ) => void
+export type DeleteDocument = (document: DocumentRecord, opener: HTMLElement) => void
 const columnHelper = createColumnHelper<DocumentTableFeatures, DocumentRecord>()
 const germanCollator = new Intl.Collator("de-DE", {
   numeric: true,
@@ -128,13 +132,18 @@ function DocumentActions({
   onOpen,
   onDownload,
   downloadingId,
+  onDelete,
 }: {
   document: DocumentRecord
   onOpen: OpenDocument
   onDownload: (id: string) => void
   downloadingId: string | null
+  onDelete: DeleteDocument
 }) {
   const trigger = useRef<HTMLButtonElement>(null)
+  const handingOff = useRef(false)
+  const reasonId = useId()
+  const deleteReason = documentDeleteBlockReason(document)
   const label = document.number || document.filename || "Beleg ohne Nummer"
   const hasOriginal = hasDocumentOriginal(document)
   return (
@@ -163,7 +172,7 @@ function DocumentActions({
         <LinkIcon data-icon="inline-start" />
         Verknüpfen
       </Button>}
-      <DropdownMenu>
+      <DropdownMenu onOpenChange={(open) => { if (open) handingOff.current = false }}>
         <DropdownMenuTrigger
           ref={trigger}
           render={
@@ -178,13 +187,15 @@ function DocumentActions({
         >
           <MoreHorizontalIcon />
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-52">
+        <DropdownMenuContent align="end" className="w-64 max-w-[calc(100vw-2rem)]" finalFocus={() => handingOff.current ? false : trigger.current}>
           <DropdownMenuGroup>
             <DropdownMenuItem
               onClick={() => {
                 // The menu item disappears. Restore focus to its durable trigger.
-                if (trigger.current)
+                if (trigger.current) {
+                  handingOff.current = true
                   onOpen(document.id, "data", trigger.current)
+                }
               }}
             >
               <PencilIcon />
@@ -198,6 +209,16 @@ function DocumentActions({
               {downloadingId === document.id ? "Wird heruntergeladen …" : "Herunterladen"}
             </DropdownMenuItem>
           </DropdownMenuGroup>
+          <DropdownMenuSeparator />
+          <DropdownMenuGroup>
+            <DropdownMenuItem variant="destructive" disabled={!!deleteReason} aria-describedby={deleteReason ? reasonId : undefined} onClick={() => {
+              if (trigger.current) {
+                handingOff.current = true
+                onDelete(document, trigger.current)
+              }
+            }}><Trash2Icon />Löschen</DropdownMenuItem>
+          </DropdownMenuGroup>
+          {deleteReason && <p id={reasonId} className="px-2 py-1 text-xs text-muted-foreground whitespace-normal">{deleteReason}</p>}
         </DropdownMenuContent>
       </DropdownMenu>
     </div>
@@ -208,6 +229,7 @@ export function documentTableColumns(
   onOpen: OpenDocument,
   onDownload: (id: string) => void,
   downloadingId: string | null,
+  onDelete: DeleteDocument,
   kind: DocumentRecord["kind"] = "document",
 ) {
   return columnHelper.columns([
@@ -348,6 +370,7 @@ export function documentTableColumns(
           onOpen={onOpen}
           onDownload={onDownload}
           downloadingId={downloadingId}
+          onDelete={onDelete}
         />
       ),
     }),

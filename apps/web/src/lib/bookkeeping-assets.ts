@@ -1,7 +1,7 @@
 import {
   BookkeepingApiError, bookkeepingError, bookkeepingRequest,
   type BookkeepingAccount, type BookkeepingDocumentRef, type BookkeepingOwner,
-  type BookkeepingSource,
+  type BookkeepingSource, type JournalGeneration, protectedJournalDraft, validJournalGeneration,
 } from "@/lib/bookkeeping-api"
 
 export type AssetMethod = "linear" | "declining" | "gwg"
@@ -18,16 +18,17 @@ export type Asset = {
   notes: string; fixed_asset_coa_id: string | null; depreciation_coa_id: string | null;
   declining_rate_pct: number | null; plan_version: number; schedule_status: "frozen" | "review_required";
 }
-export type AssetScheduleRow = {
+export type AssetScheduleRow = JournalGeneration & {
   year: number; amount: number; amount_eur: string; book_value_start: number;
   book_value_start_eur: string; book_value_end: number; book_value_end_eur: string;
-  posted?: boolean; booking_id?: string | null;
+  posted?: boolean; pending?: boolean; booking_id?: string | null;
 }
-export type AssetDisposal = {
+export type AssetDisposal = JournalGeneration & {
+  posted?: boolean; pending?: boolean; planned_book_value_after?: number;
   id: string; asset_id: string; disposed_at: string; kind: "scrapping" | "invoiced-sale";
   reason: string; document_id: string; residual_coa_id: string; sale_invoice_id: string | null;
   sale_revenue_booking_id: string | null; depreciation_amount: number; residual_book_value: number;
-  book_value_after: number; depreciation_booking_id: string | null; residual_booking_id: string | null;
+  book_value_after: number | null; depreciation_booking_id: string | null; residual_booking_id: string | null;
 }
 export type AssetDetail = Asset & {
   schedule: AssetScheduleRow[]; children: { id: string; inventory_number: string; name: string }[];
@@ -35,6 +36,7 @@ export type AssetDetail = Asset & {
   fixed_asset_account: BookkeepingAccount | null; depreciation_account: BookkeepingAccount | null;
 }
 export type AssetRegisterRow = Asset & {
+  acquisition_pending?: boolean; disposal_pending?: boolean; pending_journal_depreciation_years?: number[];
   category_name: string | null; asset_status: keyof typeof assetStatusLabels;
   planned_depreciation: number | null; posted_depreciation: number;
   book_value: number | null; book_value_start: number | null;
@@ -46,7 +48,8 @@ export type AssetRegister = {
   items: AssetRegisterRow[]; total: number; page: number; page_size: number;
   year: number; years: number[]; issues: { code: string; message: string }[];
 }
-export type AssetAcquisition = {
+export type AssetAcquisition = JournalGeneration & {
+  pending?: boolean;
   id: string; booking_date: string; amount: number; amount_eur: string; currency: string;
   document_number: string; notes: string; fixed_asset_account: BookkeepingAccount;
   depreciation_account: BookkeepingAccount; allowed_methods: AssetMethod[]; documents: BookkeepingDocumentRef[];
@@ -62,7 +65,7 @@ export type AssetPreview = { fingerprint: string; schedule: AssetScheduleRow[] }
 export type PendingAssetWrite =
   | { kind: "create"; request: AssetCreateInput & { expected_fingerprint: string }; cost: number; schedule: AssetScheduleRow[]; assetId?: string }
   | { kind: "metadata"; assetId: string; name: string; notes: string }
-  | { kind: "depreciation"; assetId: string; row: AssetScheduleRow; fixedId: string; expenseId: string; bookingId?: string }
+  | { kind: "depreciation"; assetId: string; row: AssetScheduleRow; fixedId: string; expenseId: string; bookingId?: string; journalGroupId?: string; journalDraftVersion?: string | null }
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 export function assetPath(id: string) {
@@ -80,7 +83,7 @@ export class AssetUiError extends Error {}
 const assetErrors: Record<string, string> = {
   asset_preview_changed: "Die Anschaffung oder Prüfgrundlage hat sich geändert. Anschaffung neu auswählen und Vorschau erneut prüfen.",
   asset_acquisition_already_linked: "Diese Anschaffung ist bereits einer Anlage zugeordnet. Den bestehenden Datensatz im Anlagenverzeichnis prüfen.",
-  asset_acquisition_required: "Eine passende festgeschriebene Anschaffungsbuchung ist erforderlich.",
+  asset_acquisition_required: "Eine passende bestätigte Anschaffungsbuchung oder ein geschützter Anschaffungsentwurf ist erforderlich.",
   asset_acquisition_evidence_required: "Zur Anschaffung fehlt ein bestätigtes Original. Bitte den Beleg und seine Herkunft prüfen.",
   asset_acquisition_mismatch: "Die Anschaffung passt nicht mehr zu Datum, Wert oder Anlagenkonto. Bitte neu auswählen.",
   asset_accounts_invalid: "Die Konten passen nicht zur gewählten Abschreibungsmethode.",
@@ -169,17 +172,24 @@ export async function verifyAssetMetadata(owner: BookkeepingOwner, intent: Extra
 export async function verifyAssetDepreciation(owner: BookkeepingOwner, intent: Extract<PendingAssetWrite, { kind: "depreciation" }>, signal: AbortSignal) {
   const asset = await readAsset(owner, intent.assetId, signal)
   const row = asset.schedule.find((item) => item.year === intent.row.year)
-  if (!row?.posted || !row.booking_id || !uuid.test(row.booking_id) ||
-      (intent.bookingId && row.booking_id !== intent.bookingId) || !sameSchedule([intent.row], [row]) ||
+  const pending = row?.pending === true && row.posted === false && row.journal_draft_version === "period-lock-v1" &&
+    typeof row.journal_group_id === "string" && uuid.test(row.journal_group_id)
+  if (!row || !validJournalGeneration(row) || (!pending && row.posted !== true) || (row.posted && row.pending) || !row.booking_id || !uuid.test(row.booking_id) ||
+      (intent.bookingId && row.booking_id !== intent.bookingId) ||
+      (intent.journalGroupId !== undefined && row.journal_group_id !== intent.journalGroupId) ||
+      (intent.journalDraftVersion !== undefined && row.journal_draft_version !== intent.journalDraftVersion) || !sameSchedule([intent.row], [row]) ||
       asset.fixed_asset_coa_id !== intent.fixedId || asset.depreciation_coa_id !== intent.expenseId)
     throw new AssetUiError("Die AfA für dieses Jahr ist noch nicht eindeutig bestätigt. Nur den Stand erneut prüfen, nicht erneut buchen.")
-  const journal = await bookkeepingRequest<{
+  const journal = await bookkeepingRequest<JournalGeneration & {
     id: string; booking_date: string; tax_date: string; amount: number; currency: string; tax_amount: number;
-    lifecycle: string; posting_kind: string; debit_account: BookkeepingAccount | null;
+    lifecycle: string; posted_at: string | null; posting_kind: string; debit_account: BookkeepingAccount | null;
     credit_account: BookkeepingAccount | null; sources: BookkeepingSource[]; reversed_by: string | null;
   }>(owner, `/v1/bookings/journal/${encodeURIComponent(row.booking_id)}`, signal)
   if (journal.id !== row.booking_id || journal.booking_date !== `${row.year}-12-31` || journal.tax_date !== `${row.year}-12-31` ||
-      journal.amount !== row.amount || journal.currency !== "EUR" || journal.tax_amount !== 0 || journal.lifecycle !== "posted" ||
+      journal.amount !== row.amount || journal.currency !== "EUR" || journal.tax_amount !== 0 || !validJournalGeneration(journal) ||
+      (pending ? !protectedJournalDraft(journal) : journal.lifecycle !== "posted" || (journal.journal_draft_version != null && !journal.posted_at)) ||
+      (row.journal_draft_version ?? null) !== (journal.journal_draft_version ?? null) ||
+      (row.journal_group_id ?? null) !== (journal.journal_group_id ?? null) ||
       journal.posting_kind !== "asset-depreciation" || journal.reversed_by || journal.debit_account?.id !== intent.expenseId ||
       journal.credit_account?.id !== intent.fixedId || !Array.isArray(journal.sources) || !journal.sources.some((source) => source.kind === "asset" && source.id === asset.id))
     throw new AssetUiError("Die konkrete Journalzeile bestätigt die AfA nicht vollständig. Die Anlagenabstimmung bleibt offen.")
@@ -201,7 +211,10 @@ export function parseAssetIntent(raw: string | null): PendingAssetWrite | null {
     if (!value.request || !uuid.test(value.request.booking_id) || !validAssetPreview({ fingerprint: value.request.expected_fingerprint, schedule: value.schedule }) || !Number.isSafeInteger(value.cost)) throw new AssetUiError("invalid")
   } else if (!uuid.test(value.assetId)) throw new AssetUiError("invalid")
   else if (value.kind === "metadata" && (typeof value.name !== "string" || typeof value.notes !== "string")) throw new AssetUiError("invalid")
-  else if (value.kind === "depreciation" && (!validSchedule([value.row]) || !uuid.test(value.fixedId) || !uuid.test(value.expenseId))) throw new AssetUiError("invalid")
+  else if (value.kind === "depreciation" && (!validSchedule([value.row]) || !uuid.test(value.fixedId) || !uuid.test(value.expenseId) ||
+    (value.bookingId !== undefined && !uuid.test(value.bookingId)) ||
+    (value.journalGroupId !== undefined && !uuid.test(value.journalGroupId)) ||
+    (value.journalDraftVersion !== undefined && value.journalDraftVersion !== null && value.journalDraftVersion !== "period-lock-v1"))) throw new AssetUiError("invalid")
   return value
 }
 export function storeAssetIntent(key: string, intent: PendingAssetWrite | null) {

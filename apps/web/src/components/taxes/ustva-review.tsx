@@ -13,6 +13,7 @@ import { formatDate, formatMoney } from "@/lib/invoices"
 import { taxIssueLabel, type UstvaReport, type UstvaSource } from "@/lib/ustva"
 import { TaxCatalogState, TaxDetails } from "./tax-details"
 import { useTaxCaseCatalog } from "./use-tax-case-catalog"
+import { TaxRowActions } from "./tax-row-actions"
 
 function SourceClassification({ source, blocked }: { source: UstvaSource; blocked: boolean }) {
   const classification = source.capital_classification
@@ -88,12 +89,13 @@ export function UstvaReview({ report, label, opener, onClosed, userId }: {
             <p className="text-sm text-muted-foreground">Alle Journalquellen des Berechnungsstands, auch ausgeschlossene und ungeklärte Zeilen. Buchungsbeträge sind nicht automatisch Bemessungsgrundlagen. Im steuerlichen Prüfumfang sind {report.booking_count} Buchungen{monthly ? " sowie die separat berechneten Monatsleistungen" : ""}.</p>
             {report.source_rows.length ? <div className="min-w-0 rounded-lg border">
               <Table className="min-w-145" aria-label="Journalquellen der Steuerberechnung">
-                <TableHeader><TableRow><TableHead>Steuerdatum</TableHead><TableHead>Vorgang</TableHead><TableHead className="text-right">Buchungsbetrag</TableHead><TableHead className="text-right">Steuer</TableHead></TableRow></TableHeader>
+                <TableHeader><TableRow><TableHead>Steuerdatum</TableHead><TableHead>Vorgang</TableHead><TableHead className="text-right">Buchungsbetrag</TableHead><TableHead className="text-right">Steuer</TableHead><TableHead className="w-12"><span className="sr-only">Aktionen</span></TableHead></TableRow></TableHeader>
                 <TableBody>{report.source_rows.map((source) => <TableRow key={source.id}>
                   <TableCell>{formatDate(source.tax_date || source.booking_date)}</TableCell>
                   <TableCell className="whitespace-normal"><span className="block text-xs" title={source.id}>{source.id}</span><TaxDetails value={source} catalog={catalog.data} /><SourceClassification source={source} blocked={report.blocking_issues.some((issue) => issue.id === source.id)} /></TableCell>
                   <TableCell className="text-right tabular-nums">{formatMoney(source.amount, source.currency ?? "EUR")}</TableCell>
                   <TableCell className="text-right tabular-nums">{formatMoney(source.tax_amount, source.currency ?? "EUR")}</TableCell>
+                  <TableCell><TaxRowActions label={`Journalquelle ${source.id}`} source /></TableCell>
                 </TableRow>)}</TableBody>
               </Table>
             </div> : <Empty className="border"><EmptyHeader><EmptyMedia variant="icon"><FileSearchIcon /></EmptyMedia><EmptyTitle>Keine Journalquellen im Zeitraum</EmptyTitle><EmptyDescription>Entwürfe und ungebuchte Bankumsätze werden nicht als Steuerbuchungen gerechnet.</EmptyDescription></EmptyHeader></Empty>}

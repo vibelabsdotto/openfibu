@@ -62,10 +62,12 @@ import {
 } from "@/lib/document-api"
 import { type DocumentRecord, type DocumentView } from "@/lib/documents"
 import { DocumentDrawer } from "./document-drawer"
+import { DocumentDelete, type DocumentDeleteGuard } from "./document-delete"
 import {
   documentTableColumns,
   documentTableFeatures,
   type OpenDocument,
+  type DeleteDocument,
 } from "./document-table-columns"
 
 const pageSize = 25
@@ -129,6 +131,7 @@ function DocumentsWorkspace({ userId, sessionOwnerKey, sessionStatus }: {
 
   const [resource, setResource] = useState<DocumentResource | null>(null)
   const [selection, setSelection] = useState<DocumentSelection | null>(null)
+  const [deleteSelection, setDeleteSelection] = useState<{ document: DocumentRecord; opener: HTMLElement; owner: DocumentOwner } | null>(null)
   const [downloadError, setDownloadError] = useState<string | null>(null)
   const [downloadingId, setDownloadingId] = useState<string | null>(null)
   const confirmedOwner = useRef<DocumentOwner | null>(null)
@@ -270,11 +273,20 @@ function DocumentsWorkspace({ userId, sessionOwnerKey, sessionStatus }: {
     void download()
   }, [])
 
+  const openDelete = useCallback<DeleteDocument>((document, opener) => {
+    const owner = confirmedOwner.current
+    if (owner) setDeleteSelection({ document, opener, owner })
+  }, [])
+  const updateDeleteGuard = useCallback((guard: DocumentDeleteGuard) => {
+    if (!guard.uncertain || !confirmedOwner.current) return
+    const deletion = pendingDocumentDelete(confirmedOwner.current)
+    setResource((current) => current ? { ...current, deletion } : current)
+  }, [])
   const columns = useMemo(
     // The column factory stores event handlers; it never invokes them in render.
     // eslint-disable-next-line react-hooks/refs
-    () => documentTableColumns(openDocument, startDownload, downloadingId),
-    [openDocument, startDownload, downloadingId],
+    () => documentTableColumns(openDocument, startDownload, downloadingId, openDelete),
+    [openDocument, startDownload, downloadingId, openDelete],
   )
   const table = useTable({
     features: documentTableFeatures,
@@ -358,6 +370,22 @@ function DocumentsWorkspace({ userId, sessionOwnerKey, sessionStatus }: {
 
   return (
     <div className="mx-auto flex w-full max-w-7xl flex-col gap-6 p-4 md:p-8">
+      {deleteSelection && ownerKey(deleteSelection.owner) === currentOwnerKey && <DocumentDelete
+        key={deleteSelection.document.id}
+        document={deleteSelection.document}
+        owner={deleteSelection.owner}
+        disabled={false}
+        dirty={false}
+        initiallyOpen
+        onGuard={updateDeleteGuard}
+        onClosed={() => setDeleteSelection(null)}
+        finalFocus={() => deleteSelection.opener.isConnected ? deleteSelection.opener : createButton.current}
+        onDeleted={() => {
+          setResource((current) => current ? { ...current, documents: current.documents.filter((document) => document.id !== deleteSelection.document.id), deletion: null } : current)
+          toast.add({ title: "Beleg gelöscht", type: "success", timeout: 5000 })
+          setRevision((value) => value + 1)
+        }}
+      />}
       <header className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div className="flex min-w-0 flex-col gap-2">
           <h1 className="text-2xl font-semibold tracking-tight">Belege</h1>

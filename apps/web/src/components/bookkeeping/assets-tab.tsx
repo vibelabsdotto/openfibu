@@ -2,12 +2,12 @@
 
 import { useCallback, useMemo, useRef, useState } from "react"
 import { createColumnHelper, rowPaginationFeature, tableFeatures, useTable } from "@tanstack/react-table"
-import { MoreHorizontalIcon, PlusIcon, RefreshCwIcon, SearchIcon, XIcon } from "lucide-react"
+import { PlusIcon, RefreshCwIcon, SearchIcon, XIcon } from "lucide-react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { RemovalAction, RemovalRecovery } from "@/components/removal/removal-workflow"
-import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { RemovalRecovery } from "@/components/removal/removal-workflow"
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { type BookkeepingOwner } from "@/lib/bookkeeping-api"
@@ -15,6 +15,7 @@ import { assetIssue, assetOwnerKey, assetStatusLabels, type AssetRegister, type 
 import { formatDate, formatMoney } from "@/lib/invoices"
 import { AssetCreateDrawer } from "./asset-create-drawer"
 import { AssetDrawer } from "./asset-drawer"
+import { BookkeepingRowMenu } from "./bookkeeping-row-menu"
 import { BookkeepingPagination, BookkeepingSelect, ResourceState } from "./bookkeeping-shared"
 import { SourceLinks } from "./bookkeeping-sources"
 import { useBookkeepingResource } from "./use-bookkeeping-resource"
@@ -23,15 +24,9 @@ const features = tableFeatures({ rowPaginationFeature, columnMeta: {} as { class
 const helper = createColumnHelper<typeof features, AssetRegisterRow>()
 type OpenAsset = (id: string, opener: HTMLElement) => void
 function AssetActions({ asset, owner, onOpen, onRemoved }: { asset: AssetRegisterRow; owner: BookkeepingOwner; onOpen: OpenAsset; onRemoved: () => void }) {
-  const trigger = useRef<HTMLButtonElement>(null)
-  return <div className="flex items-center gap-2"><DropdownMenu>
-    <DropdownMenuTrigger ref={trigger} render={<Button variant="ghost" size="icon-sm" aria-label={`Aktionen für ${asset.inventory_number}`} />}><MoreHorizontalIcon /></DropdownMenuTrigger>
-    <DropdownMenuContent align="end"><DropdownMenuGroup><DropdownMenuItem onClick={() => { if (trigger.current) onOpen(asset.id, trigger.current) }}>Anlage ansehen</DropdownMenuItem></DropdownMenuGroup></DropdownMenuContent>
-  </DropdownMenu>
-    {!asset.archived && asset.can_delete === true && <RemovalAction resource="assets" owner={owner} record={asset} label="Anlage"
-      description="Die Anlage wird aus der aktiven Liste entfernt. Originale und Historie bleiben erhalten. Die Entfernung ist kein Anlagenabgang und erzeugt keine Buchung."
-      onRemoved={onRemoved} finalFocus={() => document.getElementById("bookkeeping-title")} />}
-  </div>
+  return <BookkeepingRowMenu label={asset.inventory_number} deletion={{ resource: "assets", owner, record: asset, onDeleted: onRemoved }}>
+    {(opener) => <DropdownMenuItem onClick={() => { const target = opener(); if (target) onOpen(asset.id, target) }}>Anlage ansehen</DropdownMenuItem>}
+  </BookkeepingRowMenu>
 }
 type Props = { owner: BookkeepingOwner; year: number; sourceDocumentId?: string }
 export function AssetsTab(props: Props) {

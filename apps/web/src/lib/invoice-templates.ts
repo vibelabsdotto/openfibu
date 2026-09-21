@@ -16,7 +16,7 @@ export type TemplateItem = {
   quantity: string | number | null
   unit: string
   net_price: number | null
-  net_price_eur: string
+  net_price_eur?: string
   tax_rate: string | number | null
   tax_exemption_reason?: string | null
   service_period?: TemplateServicePeriod

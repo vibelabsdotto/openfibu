@@ -38,6 +38,11 @@ function parsePeriodList(value: unknown): Period[] {
 }
 
 const periodMessages: Record<string, string> = {
+  period_lock_preview_required: "Diese Periode enthält Entwürfe. Öffne die Periodenvorschau und bestätige die vollständige Auswahl.",
+  period_lock_changed: "Die Periodenvorschau hat sich geändert. Lade die vollständige Auswahl neu und prüfe sie erneut.",
+  period_lock_blocked: "Die Periode enthält fachliche Blocker. Prüfe die Hinweise zu jeder betroffenen Buchung.",
+  idempotency_conflict: "Der Auftragsschlüssel gehört zu einem anderen Inhalt. Nur den gespeicherten Auftrag prüfen, keinen neuen Schlüssel erzeugen.",
+  period_lock_version_unsupported: "Diese Version der Periodensperre wird nicht unterstützt. Bitte die Anwendung aktualisieren.",
   bad_period: "Der Zeitraum muss im Format JJJJ-MM angegeben sein, zum Beispiel 2026-01.",
   period_reason_required: "Zum Entsperren ist eine Begründung erforderlich. Sie wird als Audit-Grund gespeichert.",
   period_locked: "Diese Periode ist gesperrt. Buchungen mit Buchungs- oder Steuerdatum in diesem Monat werden serverseitig abgelehnt.",

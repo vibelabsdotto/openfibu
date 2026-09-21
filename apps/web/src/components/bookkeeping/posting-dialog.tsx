@@ -9,7 +9,7 @@ import { Field, FieldLabel } from "@/components/ui/field"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
 import { BookkeepingApiError, BookkeepingUiError, bookkeepingError, bookkeepingIssue, bookkeepingRequest, confirmPosting, currentBookkeepingOwner, pendingPosting, sameIds, storePosting, validJournal, type BookkeepingOwner, type PostingIntent, type PostingPreview, type PostingResult } from "@/lib/bookkeeping-api"
-import { listPeriods, lockPeriod } from "@/lib/periods"
+import { listPeriods } from "@/lib/periods"
 import { formatDate, formatMoney } from "@/lib/invoices"
 import { ResourceState } from "./bookkeeping-shared"
 import { TaxCatalogState, TaxDetails } from "@/components/taxes/tax-details"
@@ -32,7 +32,7 @@ export function PostingDialog({ owner, ids, opener, onClosed, onSaved }: { owner
   const [storageReady, setStorageReady] = useState(false)
   const [busy, setBusy] = useState(false)
   const [reviewed, setReviewed] = useState(false)
-  const [lockPeriods, setLockPeriods] = useState(false)
+
   const [lockedMonths, setLockedMonths] = useState<Set<string> | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [revision, setRevision] = useState(0)
@@ -67,15 +67,12 @@ export function PostingDialog({ owner, ids, opener, onClosed, onSaved }: { owner
     window.addEventListener("beforeunload", prevent)
     return () => window.removeEventListener("beforeunload", prevent)
   }, [busy, pending])
-  function completed(lockFailed: string | null) {
+  function completed() {
     succeeded.current = true
     setPending(null); setOpen(false)
     toast.add({
-      title: lockFailed
-        ? `Festgeschrieben, aber Periode ${lockFailed} nicht gesperrt`
-        : "Buchungen festgeschrieben und zurückgelesen",
-      description: lockFailed ? "Die Buchungen sind gespeichert. Die Sperre im Buchungen-Tab erneut versuchen." : undefined,
-      type: lockFailed ? "warning" : "success",
+      title: "Buchungen festgeschrieben und zurückgelesen",
+      type: "success",
       timeout: 8000,
     })
     onSaved()
@@ -84,15 +81,15 @@ export function PostingDialog({ owner, ids, opener, onClosed, onSaved }: { owner
     if (action.current) return
     const controller = new AbortController(); action.current = controller
     setBusy(true); setError(null)
-    void work(AbortSignal.any([controller.signal, AbortSignal.timeout(60000)])).then((result) => {
-      if (!controller.signal.aborted) completed(typeof result === "string" ? result : null)
+    void work(AbortSignal.any([controller.signal, AbortSignal.timeout(60000)])).then(() => {
+      if (!controller.signal.aborted) completed()
     }).catch((cause) => { if (!controller.signal.aborted) setError(bookkeepingError(cause)) }).finally(() => {
       if (action.current === controller) action.current = null
       if (!controller.signal.aborted) setBusy(false)
     })
   }
   async function commit(intent: PostingIntent, signal: AbortSignal): Promise<string | null> {
-    const wantLock = lockPeriods
+
     await currentBookkeepingOwner(owner.userId, owner, signal)
     storePosting(owner, intent); setPending(intent)
     let response: PostingResult
@@ -105,31 +102,14 @@ export function PostingDialog({ owner, ids, opener, onClosed, onSaved }: { owner
     }
     if (response.posted !== true || !sameIds(response.ids, intent.ids)) throw new BookkeepingUiError("Die Schreibantwort bestätigt den Umfang nicht. Nur den gespeicherten Auftrag prüfen.")
     await confirmPosting(owner, intent, signal)
-    if (!wantLock) return null
-    let failed: string | null = null
-    for (const month of distinctMonths(intent.items)) {
-      if (lockedMonths?.has(month)) continue
-      try {
-        const controller = new AbortController()
-        const timeout = setTimeout(() => controller.abort(), 15000)
-        try {
-          await lockPeriod(month, undefined, controller.signal)
-        } finally {
-          clearTimeout(timeout)
-        }
-      } catch {
-        failed ??= month
-      }
-      if (signal.aborted) return failed
-    }
-    return failed
+    return null
   }
   const items = pending?.items ?? preview?.items ?? []
   const dates = items.map((item) => item.booking_date).sort()
   const months = distinctMonths(items)
   return <Dialog open={open} onOpenChange={(next, details) => { if (!next && busy) details.cancel(); else setOpen(next) }} onOpenChangeComplete={(next) => { if (!next) onClosed() }}>
     <DialogContent showCloseButton={false} className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-2xl" finalFocus={() => succeeded.current ? stableDrawerFocus.current?.isConnected ? stableDrawerFocus.current : document.getElementById("bookkeeping-title") : opener.isConnected ? opener : document.getElementById("bookkeeping-title")}>
-      <DialogHeader><DialogTitle>{pending ? "Festschreibungsauftrag prüfen" : "Ausgewählte Buchungen festschreiben"}</DialogTitle><DialogDescription>Nur diese Buchungen werden atomar festgeschrieben. Danach sind sie nicht mehr frei bearbeitbar. Perioden werden nur gesperrt, wenn du es unten auswählst.</DialogDescription></DialogHeader>
+      <DialogHeader><DialogTitle>{pending ? "Festschreibungsauftrag prüfen" : "Ausgewählte Buchungen festschreiben"}</DialogTitle><DialogDescription>Nur diese Buchungen werden atomar festgeschrieben. Danach sind sie nicht mehr frei bearbeitbar. Perioden werden hier nicht gesperrt. Nutze dafür die geprüfte Periodensperre im Buchungen-Tab.</DialogDescription></DialogHeader>
       {error && <Alert variant="destructive"><AlertTitle>{pending ? "Ergebnis noch ungeklärt" : "Festschreibung nicht bestätigt"}</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>}
       {pending ? <Alert><AlertTitle>Offener Auftrag dieser Sitzung</AlertTitle><AlertDescription>Der erste Auftrag kann bereits gespeichert sein oder noch laufen. Zuerst zurücklesen. „Denselben Auftrag fortsetzen“ verwendet unverändert dieselben IDs, denselben Fingerprint und denselben Wiederholungsschlüssel.</AlertDescription></Alert> : <ResourceState loading={!preview && !error} error={null} empty={false} onRetry={() => { setPreview(null); setReviewed(false); setError(null); setRevision((value) => value + 1) }} emptyTitle="Keine Auswahl" emptyDescription="Wähle Entwürfe aus.">{null}</ResourceState>}
       <TaxCatalogState resource={catalog} />
@@ -137,7 +117,7 @@ export function PostingDialog({ owner, ids, opener, onClosed, onSaved }: { owner
       {months.length > 0 && <div className="flex flex-col gap-2">
         <p className="text-sm font-medium">Betroffene Perioden</p>
         <p className="text-sm text-muted-foreground">{months.map((month) => lockedMonths === null ? month : lockedMonths.has(month) ? `${month} (gesperrt)` : `${month} (offen)`).join(" · ")}</p>
-        {!pending && preview?.can_post && !preview.blocking_issues.length && months.some((month) => lockedMonths && !lockedMonths.has(month)) && <Field orientation="horizontal"><Checkbox id="posting-lock-periods" checked={lockPeriods} disabled={busy || lockedMonths === null} onCheckedChange={setLockPeriods} /><FieldLabel htmlFor="posting-lock-periods">Offene Perioden nach der Festschreibung sperren. Der Server lehnt danach Buchungen in diesen Monaten ab.</FieldLabel></Field>}
+
       </div>}
       {preview && [...preview.blocking_issues, ...preview.warning_issues].map((issue, index) => <Alert key={`${issue.id}:${issue.code}:${index}`} variant={index < preview.blocking_issues.length ? "destructive" : "default"}><AlertTitle>{index < preview.blocking_issues.length ? "Blocker" : "Hinweis"}: {preview.items.find((item) => item.id === issue.id)?.document_number || issue.id}</AlertTitle><AlertDescription>{bookkeepingIssue(issue.code)}<span className="mt-1 block text-xs">Prüfcode: {issue.code}</span></AlertDescription></Alert>)}
       {!pending && preview?.can_post && !preview.blocking_issues.length && <Field orientation="horizontal"><Checkbox id="posting-reviewed" checked={reviewed} disabled={busy} onCheckedChange={setReviewed} /><FieldLabel htmlFor="posting-reviewed">Ich habe die Auswahl geprüft und möchte genau diese Buchungen unveränderbar festschreiben.</FieldLabel></Field>}

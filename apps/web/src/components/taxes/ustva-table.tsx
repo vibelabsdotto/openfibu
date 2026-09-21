@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow, TableFooter } from "@/components/ui/table"
 import { formatMoney } from "@/lib/invoices"
 import { groupAmount, taxGroups, type UstvaReport } from "@/lib/ustva"
+import { TaxRowActions } from "./tax-row-actions"
 
 export function UstvaTable({ report }: { report: UstvaReport }) {
   const [expanded, setExpanded] = useState<string[]>([])
@@ -28,6 +29,7 @@ export function UstvaTable({ report }: { report: UstvaReport }) {
             <TableHead className="text-right">Bemessungsgrundlage</TableHead>
             <TableHead className="text-center">Position</TableHead>
             <TableHead className="pr-4 text-right">Steuerbetrag</TableHead>
+            <TableHead className="w-12"><span className="sr-only">Aktionen</span></TableHead>
           </TableRow>
         </TableHeader>
         {taxGroups.map((group) => {
@@ -51,6 +53,7 @@ export function UstvaTable({ report }: { report: UstvaReport }) {
                   <TableCell />
                   <TableCell className="pr-4 text-right tabular-nums">{tax === null ? "–" : formatMoney(tax)}</TableCell>
                 </> : <TableCell colSpan={4} className="pr-4 text-right"><Badge variant="outline">Nicht unterstützt</Badge></TableCell>}
+                <TableCell><TaxRowActions label={group.label} /></TableCell>
               </TableRow>
               </TableBody>
               <TableBody id={`ustva-${group.id}-details`} hidden={!open}>
@@ -60,8 +63,9 @@ export function UstvaTable({ report }: { report: UstvaReport }) {
                         <TableCell className="w-[19%] text-right tabular-nums">{line.basis ? formatMoney(report[line.basis]) : "–"}</TableCell>
                         <TableCell className="w-[8%] text-center text-muted-foreground">{line.taxCode ?? "–"}</TableCell>
                         <TableCell className="w-[17%] pr-4 text-right tabular-nums">{line.tax ? formatMoney(report[line.tax]) : "–"}</TableCell>
+                        <TableCell><TaxRowActions label={line.label} /></TableCell>
                       </TableRow>)}
-                      {group.unsupported && <TableRow><TableCell colSpan={5} className="whitespace-normal px-6 py-4 text-muted-foreground">{group.unsupported}</TableCell></TableRow>}
+                      {group.unsupported && <TableRow><TableCell colSpan={6} className="whitespace-normal px-6 py-4 text-muted-foreground">{group.unsupported}</TableCell></TableRow>}
               </TableBody>
             </Fragment>
           )
@@ -74,6 +78,7 @@ export function UstvaTable({ report }: { report: UstvaReport }) {
             </TableCell>
             <TableCell className="text-center">83</TableCell>
             <TableCell className="pr-4 text-right tabular-nums">{formatMoney(report.kz83_balance)}</TableCell>
+            <TableCell><TaxRowActions label="Verbleibende Umsatzsteuer" /></TableCell>
           </TableRow>
         </TableFooter>
       </Table>

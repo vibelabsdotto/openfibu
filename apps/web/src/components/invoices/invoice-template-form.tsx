@@ -6,13 +6,13 @@ import { PlusIcon, Trash2Icon } from "lucide-react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
+  Drawer,
+  DrawerContent,
+  DrawerFooter,
+  DrawerHeader,
+  DrawerTitle,
+} from "@/components/ui/drawer"
+import { Separator } from "@/components/ui/separator"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import {
@@ -25,7 +25,7 @@ import {
 } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
 import type { InvoiceOwner } from "@/lib/invoice-api"
-import type { InvoiceContact } from "@/lib/invoices"
+import { minorInput, type InvoiceContact } from "@/lib/invoices"
 import {
   createTemplate,
   templateError,
@@ -75,7 +75,7 @@ function rowsFromTemplate(template: InvoiceTemplate): ItemRow[] {
         ? ""
         : String(item.quantity),
     unit: item.unit ?? "Stk",
-    price: item.net_price_eur ?? "",
+    price: item.net_price_eur ?? minorInput(item.net_price).replace(",", "."),
     taxRate:
       item.tax_rate === null || item.tax_rate === undefined
         ? "19"
@@ -96,16 +96,20 @@ export function InvoiceTemplateForm({
   owner,
   customers,
   initial,
+  finalFocus,
   onSaved,
   onClose,
 }: {
   owner: InvoiceOwner
   customers: InvoiceContact[]
   initial?: InvoiceTemplate | null
+  finalFocus?: () => HTMLElement | null | false
   onSaved: (template: InvoiceTemplate) => void
   onClose: () => void
 }) {
   const editing = initial ?? null
+  const [open, setOpen] = useState(true)
+  const [savedTemplate, setSavedTemplate] = useState<InvoiceTemplate | null>(null)
   const [name, setName] = useState(editing?.name ?? "")
   const [contactId, setContactId] = useState(editing?.contact_id ?? "")
   const [notes, setNotes] = useState(editing?.notes ?? "")
@@ -143,7 +147,7 @@ export function InvoiceTemplateForm({
 
   async function submit(event: React.FormEvent) {
     event.preventDefault()
-    if (busy) return
+    if (busy || !open || savedTemplate) return
     const errors: Record<string, string> = {}
     if (!name.trim()) errors.name = "Bitte einen Vorlagennamen angeben."
     if (!contactId) errors.contact_id = "Bitte einen Kunden wählen."
@@ -223,7 +227,8 @@ export function InvoiceTemplateForm({
             },
             owner,
           )
-      onSaved(saved)
+      setSavedTemplate(saved)
+      setOpen(false)
     } catch (cause) {
       if (cause instanceof TemplateApiError) {
         setServerFields(cause.fields)
@@ -248,15 +253,26 @@ export function InvoiceTemplateForm({
   )
 
   return (
-    <Dialog open onOpenChange={(open) => { if (!open) onClose() }}>
-      <DialogContent className="max-h-[90dvh] min-w-0 overflow-y-auto sm:max-w-2xl" showCloseButton={false}>
-        <DialogHeader>
-          <DialogTitle>{editing ? "Vorlage bearbeiten" : "Vorlage anlegen"}</DialogTitle>
-          <DialogDescription>
-            Benannte, kundenbezogene Arbeitsdaten. Speichern löst keine Nummerierung,
-            Buchung oder Zustellung aus. Bereits erzeugte Entwürfe bleiben unverändert.
-          </DialogDescription>
-        </DialogHeader>
+    <Drawer
+      open={open}
+      swipeDirection="right"
+      onOpenChange={(next, details) => {
+        if (!next && busy) details.cancel()
+        else setOpen(next)
+      }}
+      onOpenChangeComplete={(next) => {
+        if (!next) {
+          if (savedTemplate) onSaved(savedTemplate)
+          else onClose()
+        }
+      }}
+    >
+      <DrawerContent aria-describedby={undefined} finalFocus={finalFocus} className="h-dvh w-full max-w-full sm:w-[min(54rem,calc(100vw-3rem))] motion-reduce:transition-none">
+        <DrawerHeader className="gap-2 p-4 sm:p-6">
+          <DrawerTitle>{editing ? "Vorlage bearbeiten" : "Vorlage anlegen"}</DrawerTitle>
+        </DrawerHeader>
+        <Separator />
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto p-4 sm:p-6">
         {summary && (
           <Alert variant="destructive">
             <AlertTitle>{editing ? "Vorlage nicht gespeichert" : "Vorlage nicht angelegt"}</AlertTitle>
@@ -541,15 +557,17 @@ export function InvoiceTemplateForm({
             </Button>
           </div>
         </form>
-        <DialogFooter>
-          <Button variant="outline" className="h-auto whitespace-normal" onClick={onClose} disabled={busy}>
+        </div>
+        <Separator />
+        <DrawerFooter className="p-4 sm:flex-row sm:justify-end sm:p-6">
+          <Button variant="outline" className="h-auto min-h-8 whitespace-normal" onClick={() => setOpen(false)} disabled={busy}>
             Abbrechen
           </Button>
-          <Button form="invoice-template-form" type="submit" className="h-auto whitespace-normal" disabled={busy}>
+          <Button form="invoice-template-form" type="submit" className="h-auto min-h-8 whitespace-normal" disabled={busy || !open}>
             {busy ? "Wird gespeichert …" : editing ? "Änderungen speichern" : "Vorlage anlegen"}
           </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        </DrawerFooter>
+      </DrawerContent>
+    </Drawer>
   )
 }

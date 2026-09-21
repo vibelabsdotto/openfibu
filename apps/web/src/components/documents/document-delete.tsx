@@ -11,7 +11,7 @@ import { documentDeleteBlockReason, type DocumentRecord } from "@/lib/documents"
 
 export type DocumentDeleteGuard = { busy: boolean; uncertain: boolean }
 
-export function DocumentDelete({ document: doc, owner, disabled, dirty, onGuard, onDeleted, recoveryOnly = false }: {
+export function DocumentDelete({ document: doc, owner, disabled, dirty, onGuard, onDeleted, recoveryOnly = false, initiallyOpen = false, onClosed, finalFocus }: {
   document: DocumentRecord
   owner: DocumentOwner
   disabled: boolean
@@ -19,9 +19,12 @@ export function DocumentDelete({ document: doc, owner, disabled, dirty, onGuard,
   onGuard: (guard: DocumentDeleteGuard) => void
   onDeleted: () => void
   recoveryOnly?: boolean
+  initiallyOpen?: boolean
+  onClosed?: () => void
+  finalFocus?: () => HTMLElement | null | false
 }) {
   const [pending, setPending] = useState(() => pendingDocumentDelete(owner))
-  const [open, setOpen] = useState(pending?.document.id === doc.id)
+  const [open, setOpen] = useState(initiallyOpen || pending?.document.id === doc.id)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [rejected, setRejected] = useState(false)
@@ -77,15 +80,15 @@ export function DocumentDelete({ document: doc, owner, disabled, dirty, onGuard,
 
   if ((recoveryOnly || doc.archived) && !ownPending) return null
   return <section aria-label="Beleg löschen" className="flex flex-col items-start gap-2">
-    <Button ref={trigger} type="button" variant="destructive" disabled={busy || (!ownPending && !!reason)} aria-describedby={reasonId} onClick={() => setOpen(true)}>
+    {!initiallyOpen && <><Button ref={trigger} type="button" variant="destructive" disabled={busy || (!ownPending && !!reason)} aria-describedby={reasonId} onClick={() => setOpen(true)}>
       <Trash2Icon data-icon="inline-start" />{ownPending ? "Löschstatus prüfen" : "Löschen"}
     </Button>
     <p id={reasonId} className="text-xs text-muted-foreground">
       {ownPending ? "Löschung noch nicht bestätigt. Nur den gespeicherten Stand prüfen, nicht erneut löschen."
         : reason ?? "Beleg und Originaldatei werden gelöscht. Der Server prüft geschützte Verwendungen erneut."}
-    </p>
-    <AlertDialog open={open} onOpenChange={(next, details) => { if (busy) details.cancel(); else setOpen(next) }}>
-      <AlertDialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto" initialFocus={cancel} finalFocus={() => completed.current ? false : trigger.current}>
+    </p></>}
+    <AlertDialog open={open} onOpenChange={(next, details) => { if (busy) details.cancel(); else setOpen(next) }} onOpenChangeComplete={(next) => { if (!next) onClosed?.() }}>
+      <AlertDialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto" initialFocus={cancel} finalFocus={() => finalFocus ? finalFocus() : completed.current ? false : trigger.current}>
         <AlertDialogHeader>
           <AlertDialogTitle>{ownPending ? "Löschung noch nicht bestätigt" : "Beleg löschen?"}</AlertDialogTitle>
           <AlertDialogDescription className="[overflow-wrap:anywhere]">

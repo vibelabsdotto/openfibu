@@ -44,9 +44,10 @@ function AssetDrawerContent({ owner, assetId, opener, onClosed, onSaved }: Props
     const pending = write.pending
     if (!pending || pending.kind === "create" || pending.assetId !== assetId) return
     void write.perform(async (signal) => {
-      if (pending.kind === "metadata") await verifyAssetMetadata(owner, pending, signal)
-      else await verifyAssetDepreciation(owner, pending, signal)
-      signal.throwIfAborted(); saved(pending.kind === "metadata" ? "Name und Notiz gespeichert und geprüft" : "AfA und Journalbuchung bestätigt")
+      const verified = pending.kind === "metadata" ? await verifyAssetMetadata(owner, pending, signal)
+        : await verifyAssetDepreciation(owner, pending, signal)
+      signal.throwIfAborted(); saved(pending.kind === "metadata" ? "Name und Notiz gespeichert und geprüft"
+        : verified.schedule.find((row) => row.year === pending.row.year)?.pending ? "AfA-Entwurf und Journalzuordnung bestätigt" : "Festgeschriebene AfA und Journalzuordnung bestätigt")
     })
   }
   const asset = resource.data
@@ -74,7 +75,8 @@ function AssetDetailContent({ owner, asset, write, onDirty, onSaved, onSourceSav
   const locked = !!asset.archived || removalPending || write.busy || !!write.pending || !!write.storageError
   const dirty = name !== asset.name || notes !== asset.notes
   const disposal = asset.disposal
-  const nextDepreciation = asset.schedule.filter((row) => row.amount > 0 && !row.posted).sort((a, b) => a.year - b.year)[0]
+  const firstUnposted = asset.schedule.filter((row) => row.amount > 0 && !row.posted).sort((a, b) => a.year - b.year)[0]
+  const nextDepreciation = firstUnposted && !firstUnposted.pending && !firstUnposted.booking_id && !firstUnposted.journal_draft_version && !firstUnposted.journal_group_id ? firstUnposted : undefined
   const sources: BookkeepingSource[] = [
     ...(asset.booking_id ? [{ kind: "booking" as const, id: asset.booking_id, label: "Anschaffungsbuchung öffnen" }] : []),
     ...(asset.parent_id ? [{ kind: "asset" as const, id: asset.parent_id, label: "Übergeordnete Anlage öffnen" }] : []),
@@ -99,23 +101,23 @@ function AssetDetailContent({ owner, asset, write, onDirty, onSaved, onSourceSav
       // Confirm against the current immutable plan before dispatching a write.
       const fresh = await readAsset(owner, asset.id, signal)
       const row = fresh.schedule.find((item) => item.year === intent.row.year)
-      if (fresh.archived || !row || row.posted || fresh.disposal || fresh.plan_version !== asset.plan_version ||
+      if (fresh.archived || !row || row.posted || row.pending || row.booking_id || row.journal_draft_version || row.journal_group_id || fresh.disposal || fresh.plan_version !== asset.plan_version ||
           fresh.schedule_status !== "frozen" || row.amount !== intent.row.amount ||
           row.book_value_start !== intent.row.book_value_start || row.book_value_end !== intent.row.book_value_end ||
           fresh.fixed_asset_coa_id !== intent.fixedId || fresh.depreciation_coa_id !== intent.expenseId)
         throw new AssetUiError("Der Anlagenstand hat sich geändert. Schließe die Bestätigung und lade die Anlage erneut.")
-      const response = await write.send<{ posted: boolean; reason?: string; booking_id?: string }>(intent, `${assetPath(asset.id)}/depreciations`, "POST", { year: row.year }, signal)
+      const response = await write.send<{ posted: boolean; pending?: boolean; journal_draft_version?: string | null; journal_group_id?: string | null; reason?: string; booking_id?: string }>(intent, `${assetPath(asset.id)}/depreciations`, "POST", { year: row.year }, signal)
       if (!response.posted && response.reason === "no_depreciation") {
         write.confirmed(); setConfirm(null)
         throw new AssetUiError("Für dieses Jahr wurde keine neue AfA gebucht. Bitte den Anlagenstand neu laden.")
       }
-      const target = { ...intent, bookingId: response.booking_id }
+      const target = { ...intent, bookingId: response.booking_id, journalGroupId: response.journal_group_id ?? undefined, journalDraftVersion: response.journal_draft_version }
       write.checkpoint(target)
-      await verifyAssetDepreciation(owner, target, signal)
+      const verified = await verifyAssetDepreciation(owner, target, signal)
       signal.throwIfAborted()
       const stableFocus = confirmOpener.current?.closest('[data-slot="drawer-popup"]')?.querySelector<HTMLElement>('[aria-label="Drawer schließen"]')
       if (stableFocus) confirmOpener.current = stableFocus
-      setConfirm(null); onSaved("AfA gebucht und konkrete Journalzeile geprüft")
+      setConfirm(null); onSaved(verified.schedule.find((item) => item.year === row.year)?.pending ? "AfA-Entwurf erzeugt und konkrete Journalzeile geprüft" : "Festgeschriebene AfA und konkrete Journalzeile geprüft")
     })
   }
   return <div className="flex min-w-0 flex-col gap-6">
@@ -124,12 +126,12 @@ function AssetDetailContent({ owner, asset, write, onDirty, onSaved, onSourceSav
       onRemoved={onRemoved} />
       <Button variant="outline" disabled={write.busy || dirty} onClick={onReload}>Aktualisieren</Button>
       {!asset.archived && <Button disabled={locked || !dirty || !name.trim()} className="h-auto min-h-8 whitespace-normal" onClick={edit}>{write.busy && <Spinner data-icon="inline-start" />}Änderungen speichern</Button>}
-      {!asset.archived && !disposal && asset.schedule_status === "frozen" && nextDepreciation && <Button variant="outline" disabled={locked || dirty || !asset.fixed_asset_account || !asset.depreciation_account} onClick={(event) => { confirmOpener.current = event.currentTarget; setConfirm({ row: nextDepreciation, opener: event.currentTarget }) }}>AfA {nextDepreciation.year} buchen</Button>}
+      {!asset.archived && !disposal && asset.schedule_status === "frozen" && nextDepreciation && <Button variant="outline" disabled={locked || dirty || !asset.fixed_asset_account || !asset.depreciation_account} onClick={(event) => { confirmOpener.current = event.currentTarget; setConfirm({ row: nextDepreciation, opener: event.currentTarget }) }}>AfA {nextDepreciation.year} vorbereiten</Button>}
     </BookkeepingDrawerActions>
     <div className="flex flex-wrap gap-2">
       {asset.archived && <Badge variant="outline">Archiviert</Badge>}
       <Badge variant={asset.schedule_status === "frozen" ? "secondary" : "outline"}>{asset.schedule_status === "frozen" ? "Gesicherter Plan" : "Planbasis prüfen"}</Badge>
-      {disposal && <Badge variant="outline">Abgegangen am {formatDate(disposal.disposed_at)}</Badge>}
+      {disposal && <Badge variant="outline">{disposal.pending ? "Abgang vorgemerkt am" : disposal.posted ? "Abgegangen am" : "Abgang dokumentiert am"} {formatDate(disposal.disposed_at)}</Badge>}
 
     </div>
     {asset.schedule_status !== "frozen" && <Alert><AlertTitle>Ungeklärte Planbasis</AlertTitle><AlertDescription>Historisch gespeicherte Beträge bleiben sichtbar. Daraus wird kein bestätigter neuer Plan abgeleitet; weitere AfA ist gesperrt.</AlertDescription></Alert>}
@@ -159,7 +161,7 @@ function AssetDetailContent({ owner, asset, write, onDirty, onSaved, onSourceSav
     {disposal && <section className="flex min-w-0 flex-col gap-3" aria-label="Vorhandener Anlagenabgang"><Separator /><h3 className="font-medium">Dokumentierter Abgang</h3>
       <p className="text-sm">{formatDate(disposal.disposed_at)} · {disposal.kind === "invoiced-sale" ? "Belegter Verkauf" : "Aussonderung"}</p>
       <p className="whitespace-pre-wrap break-words text-sm">{disposal.reason}</p>
-      <dl className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2"><div><dt className="text-muted-foreground">AfA im Abgangsjahr</dt><dd>{formatMoney(disposal.depreciation_amount)}</dd></div><div><dt className="text-muted-foreground">Ausgebuchter Restbuchwert</dt><dd>{formatMoney(disposal.residual_book_value)}</dd></div></dl>
+      <dl className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2"><div><dt className="text-muted-foreground">AfA im Abgangsjahr</dt><dd>{formatMoney(disposal.depreciation_amount)}</dd></div><div><dt className="text-muted-foreground">{disposal.pending ? "Restbuchwert zur Ausbuchung vorgemerkt" : disposal.posted ? "Ausgebuchter Restbuchwert" : "Dokumentierter Restbuchwert"}</dt><dd>{formatMoney(disposal.residual_book_value)}</dd></div></dl>
       <SourceLinks owner={owner} documents={[]} sources={[
         { kind: "document", id: disposal.document_id, label: "Abgangsnachweis öffnen" },
         ...(disposal.sale_invoice_id ? [{ kind: "invoice" as const, id: disposal.sale_invoice_id, label: "Verkaufsrechnung öffnen" }] : []),
@@ -171,10 +173,10 @@ function AssetDetailContent({ owner, asset, write, onDirty, onSaved, onSourceSav
     </section>}
     <AlertDialog open={!!confirm} onOpenChange={(open) => { if (!open && !write.busy) setConfirm(null) }}>
       <AlertDialogContent finalFocus={confirmOpener}>
-        <AlertDialogHeader><AlertDialogTitle>AfA {confirm?.row.year} buchen und festschreiben?</AlertDialogTitle><AlertDialogDescription>Für {asset.inventory_number} wird die Jahres-AfA am 31.12.{confirm?.row.year} sofort und unveränderbar im Journal festgeschrieben. Es entsteht kein bearbeitbarer Entwurf.</AlertDialogDescription></AlertDialogHeader>
+        <AlertDialogHeader><AlertDialogTitle>AfA {confirm?.row.year} als Journalentwurf erzeugen?</AlertDialogTitle><AlertDialogDescription>Für {asset.inventory_number} wird die Jahres-AfA mit Buchungsdatum 31.12.{confirm?.row.year} als geschützter Journalentwurf erzeugt. Sie ist nicht frei bearbeitbar und wird erst beim Sperren der Periode festgeschrieben. Bis dahin zählt sie nicht zur gebuchten AfA.</AlertDialogDescription></AlertDialogHeader>
         {confirm && <dl className="flex min-w-0 flex-col gap-3 text-sm"><div><dt className="text-muted-foreground">Betrag</dt><dd>{formatMoney(confirm.row.amount)}</dd></div><div><dt className="text-muted-foreground">Soll</dt><dd className="break-words">{accountLabel(asset.depreciation_account)}</dd></div><div><dt className="text-muted-foreground">Haben</dt><dd className="break-words">{accountLabel(asset.fixed_asset_account)}</dd></div></dl>}
         {(write.error || write.pending) && <Alert variant="destructive"><AlertTitle>{write.pending ? "Ergebnis ungeklärt" : "Nicht gebucht"}</AlertTitle><AlertDescription>{write.error ?? "Anlage und Journalbuchung werden geprüft."}{write.pending && <p>Keine erneute Ausführung. Nach Schließen dieser Bestätigung den gespeicherten Stand im Anlagendetail prüfen.</p>}</AlertDescription></Alert>}
-        <AlertDialogFooter><AlertDialogCancel disabled={write.busy}>Zurück</AlertDialogCancel><AlertDialogAction className="h-auto min-h-8 whitespace-normal" disabled={locked || dirty} onClick={depreciate}>{write.busy && <Spinner data-icon="inline-start" />}AfA jetzt buchen und festschreiben</AlertDialogAction></AlertDialogFooter>
+        <AlertDialogFooter><AlertDialogCancel disabled={write.busy}>Zurück</AlertDialogCancel><AlertDialogAction className="h-auto min-h-8 whitespace-normal" disabled={locked || dirty} onClick={depreciate}>{write.busy && <Spinner data-icon="inline-start" />}AfA-Entwurf jetzt erzeugen</AlertDialogAction></AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
   </div>

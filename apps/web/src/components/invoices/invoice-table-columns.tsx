@@ -20,19 +20,16 @@ import {
   ArrowUpIcon,
   DownloadIcon,
   FileTextIcon,
-  MoreHorizontalIcon,
   PencilIcon,
 } from "lucide-react";
 import { cn } from "cn";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
+import { RemovalAction } from "@/components/removal/removal-workflow";
+import { removalBlockReason } from "@/lib/removal-api";
+import type { InvoiceOwner } from "@/lib/invoice-api";
+import { InvoiceRowMenu, InvoiceDeleteMenuItem } from "./invoice-row-menu";
 import {
   buyerName,
   formatDate,
@@ -126,62 +123,41 @@ function SortableHeader<TValue>({
   );
 }
 
-function InvoiceActions({
-  invoice,
-  onOpen,
-}: {
+function InvoiceActions({ invoice, onOpen, owner, onRemoved }: {
   invoice: Invoice;
   onOpen: OpenInvoice;
+  owner: InvoiceOwner;
+  onRemoved: (id: string) => void;
 }) {
-  const trigger = useRef<HTMLButtonElement>(null);
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        ref={trigger}
-        render={
-          <Button
-            id={`invoice-actions-${invoice.id}`}
-            variant="ghost"
-            size="icon-sm"
-            aria-label={`Aktionen für ${invoice.status === "draft" ? "Entwurf" : invoice.number || "Rechnung"}, ${buyerName(invoice)}`}
-          />
-        }
-      >
-        <MoreHorizontalIcon />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        <DropdownMenuGroup>
-          <DropdownMenuItem
-            onClick={() => {
-              // The menu item unmounts on close; return to its durable trigger.
-              if (trigger.current) onOpen(invoice.id, trigger.current);
-            }}
-          >
-            {!invoice.archived && invoice.document_type === "invoice" && invoice.status === "draft" ? <PencilIcon /> : <FileTextIcon />}
-            {!invoice.archived && invoice.document_type === "invoice" && invoice.status === "draft"
-              ? "Entwurf bearbeiten"
-              : invoice.archived ? "Archiv ansehen" : invoice.document_type === "quote" ? "Angebot ansehen" : "Rechnung ansehen"}
-          </DropdownMenuItem>
-          {invoice.pdf_sha256 && (
-            <DropdownMenuItem
-              render={
-                <a
-                  href={`/v1/invoices/${encodeURIComponent(invoice.id)}/pdf`}
-                  download
-                />
-              }
-            >
-              <DownloadIcon />
-              Original-PDF herunterladen
-            </DropdownMenuItem>
-          )}
-        </DropdownMenuGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
+  const trigger = useRef<HTMLButtonElement | null>(null);
+  const reason = invoice.archived || invoice.can_delete === false || invoice.delete_block_reason
+    ? removalBlockReason(invoice)
+    : invoice.status !== "draft" || invoice.pdf_sha256 || invoice.xml_sha256
+      ? `${invoice.document_type === "quote" ? "Dieses Angebot" : "Diese Rechnung"} wurde bereits ausgestellt. Das Original bleibt geschützt; nur Entwürfe ohne Original können gelöscht werden.`
+      : null;
+  return <RemovalAction resource="invoices" owner={owner} record={invoice}
+    label={`${invoice.document_type === "quote" ? "Angebot" : "Rechnung"} ${invoice.status === "draft" ? "Entwurf ohne Nummer" : invoice.number || "ohne Nummer"}`}
+    disabled={!!reason} onRemoved={onRemoved}
+    returnFocus={() => trigger.current?.isConnected ? trigger.current : document.getElementById("invoice-list-focus")}
+    finalFocus={() => document.getElementById("invoice-list-focus")}
+    renderTrigger={({ open: remove, disabled, hint, pending, dialogOpen }) => <InvoiceRowMenu
+      id={`invoice-actions-${invoice.id}`} label={`Aktionen für ${invoice.status === "draft" ? "Entwurf" : invoice.number || "Rechnung"}, ${buyerName(invoice)}`} overlayOpen={dialogOpen}>
+      {(opener) => <>
+        <DropdownMenuItem onClick={() => { const target = opener(); if (target) onOpen(invoice.id, target); }}>
+          {!invoice.archived && invoice.document_type === "invoice" && invoice.status === "draft" ? <PencilIcon /> : <FileTextIcon />}
+          {!invoice.archived && invoice.document_type === "invoice" && invoice.status === "draft" ? "Entwurf bearbeiten" : invoice.archived ? "Archiv ansehen" : invoice.document_type === "quote" ? "Angebot ansehen" : "Rechnung ansehen"}
+        </DropdownMenuItem>
+        {invoice.pdf_sha256 && <DropdownMenuItem render={<a href={`/v1/invoices/${encodeURIComponent(invoice.id)}/pdf`} download />}>
+          <DownloadIcon />Original-PDF herunterladen
+        </DropdownMenuItem>}
+        <InvoiceDeleteMenuItem reason={pending ? hint : disabled ? reason ?? hint : null} onClick={() => { trigger.current = opener(); remove(); }} />
+        {pending && <DropdownMenuItem onClick={() => { trigger.current = opener(); remove(); }}>Löschstatus prüfen</DropdownMenuItem>}
+      </>}
+    </InvoiceRowMenu>}
+  />;
 }
 
-export function invoiceTableColumns(today: string, onOpen: OpenInvoice, documentType: Invoice["document_type"] = "invoice") {
+export function invoiceTableColumns(today: string, onOpen: OpenInvoice, documentType: Invoice["document_type"], owner: InvoiceOwner, onRemoved: (id: string) => void) {
   return columnHelper.columns([
     columnHelper.accessor((invoice) => invoice.number ?? "", {
       id: "number",
@@ -411,7 +387,7 @@ export function invoiceTableColumns(today: string, onOpen: OpenInvoice, document
       header: () => <span className="sr-only">Aktionen</span>,
       meta: { headerClassName: "w-10 sm:w-12" },
       cell: ({ row }) => (
-        <InvoiceActions invoice={row.original} onOpen={onOpen} />
+        <InvoiceActions invoice={row.original} onOpen={onOpen} owner={owner} onRemoved={onRemoved} />
       ),
     }),
   ]);

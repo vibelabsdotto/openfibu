@@ -11,10 +11,10 @@ import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import {
   allocationLabels, journalStatusLabels, suggestionMissingLabels,
-  type BankSuggestion, type BankTransactionEntry,
+  type BankSuggestion,
 } from "@/lib/bank-transactions"
 import { bankingError } from "@/lib/banking-api"
-import { bookkeepingRequest, ownerKey, type BookkeepingOwner } from "@/lib/bookkeeping-api"
+import { bookkeepingRequest, ownerKey, pendingPosting, type BookkeepingOwner } from "@/lib/bookkeeping-api"
 import { formatDate, formatMoney } from "@/lib/invoices"
 import { BookkeepingDrawer, BookkeepingDrawerActions, ResourceState } from "@/components/bookkeeping/bookkeeping-shared"
 import { PostingDialog } from "@/components/bookkeeping/posting-dialog"
@@ -58,7 +58,9 @@ function TransactionDrawerSession({ owner, bankId, opener, onChanged, onClosed }
   const [removed, setRemoved] = useState(false)
   const archived = removed || !!row?.archived
   const removalPending = useRemovalPending("bookings", owner)
-  const [posting, setPosting] = useState<{ entry: BankTransactionEntry; opener: HTMLElement } | null>(null)
+  const [posting, setPosting] = useState<{ ids: string[]; opener: HTMLElement } | null>(null)
+  const hasPendingPosting = () => { try { return !!pendingPosting(owner) } catch { return true } }
+  const [postingPending, setPostingPending] = useState(hasPendingPosting)
   const [document, setDocument] = useState<{ id: string; opener: HTMLElement } | null>(null)
   const [kontierung, setKontierung] = useState<HTMLElement | null>(null)
   const [invoiceAssign, setInvoiceAssign] = useState<HTMLElement | null>(null)
@@ -86,6 +88,7 @@ function TransactionDrawerSession({ owner, bankId, opener, onChanged, onClosed }
 
   function refresh() {
     detail.refresh()
+    setPostingPending(hasPendingPosting())
     onChanged()
   }
 
@@ -96,6 +99,7 @@ function TransactionDrawerSession({ owner, bankId, opener, onChanged, onClosed }
     onClosed={onClosed}
     finalFocus={removed ? () => window.document.getElementById("transactions-title") ?? window.document.getElementById("bookkeeping-title") : undefined}
   >
+    {postingPending && <Alert><AlertTitle>Festschreibung noch zu prüfen</AlertTitle><AlertDescription>Ein Auftrag dieser Sitzung ist noch offen. Den gespeicherten Stand prüfen.<Button variant="outline" className="h-auto min-h-8 w-fit whitespace-normal" onClick={(event) => setPosting({ ids: [], opener: event.currentTarget })}><LockKeyholeIcon data-icon="inline-start" />Offenen Auftrag prüfen</Button></AlertDescription></Alert>}
     <ResourceState
       loading={detail.loading && !row}
       error={detail.error ?? (!detail.loading && !row ? "Die Kontobewegung konnte nicht bestätigt werden." : null)}
@@ -181,7 +185,6 @@ function TransactionDrawerSession({ owner, bankId, opener, onChanged, onClosed }
             <Button className="h-auto min-h-8 whitespace-normal" variant="outline" disabled={(!allocationAvailable(row) || row.amount <= 0 || row.allocated !== 0 || row.entries.length > 0) && !hasPendingInvoiceAssignment(owner, row.id)} onClick={(event) => setInvoiceAssign(event.currentTarget)}>Rechnung zuordnen</Button>
             <Button className="h-auto min-h-8 whitespace-normal" variant="outline" disabled={(!allocationAvailable(row) || row.allocated !== 0 || row.entries.length > 0) && !hasPendingBankCommand("entry-assignment", owner, row.id)} onClick={(event) => setEntryAssign(event.currentTarget)}>Buchung zuordnen</Button>
             <Button className="h-auto min-h-8 whitespace-normal" variant="outline" disabled={!allocationAvailable(row) && !hasPendingBankCommand("kontierung", owner, row.id)} onClick={(event) => setKontierung(event.currentTarget)}><PlusIcon data-icon="inline-start" />Neu kontieren</Button>
-            {row.entries.filter((entry) => !entry.archived && entry.lifecycle === "draft").map((entry, index) => <Button key={entry.id} variant="outline" className="h-auto min-h-8 whitespace-normal" onClick={(event) => setPosting({ entry, opener: event.currentTarget })}><LockKeyholeIcon data-icon="inline-start" />{row.entries.length > 1 ? `Entwurf ${index + 1} festschreiben` : "Festschreiben"}</Button>)}
           </>}
           <Button variant="outline" disabled={!receipts.length} onClick={(event) => { if (receipts[0]) setDocument({ id: receipts[0].id, opener: event.currentTarget }) }}><FileTextIcon data-icon="inline-start" />Beleg ansehen</Button>
           <Button variant="outline" disabled={detail.loading} onClick={refresh}>Aktualisieren</Button>
@@ -191,7 +194,7 @@ function TransactionDrawerSession({ owner, bankId, opener, onChanged, onClosed }
     {!archived && row && kontierung && <KontierungForm owner={owner} row={row} suggestion={currentSuggestion?.value ?? null} opener={kontierung} onSaved={() => { setKontierung(null); refresh() }} onClosed={() => setKontierung(null)} />}
     {!archived && row && entryAssign && <EntryAssignForm owner={owner} row={row} opener={entryAssign} onSaved={() => { setEntryAssign(null); refresh() }} onClosed={() => setEntryAssign(null)} />}
     {!archived && row && invoiceAssign && <InvoiceAssignForm owner={owner} row={row} opener={invoiceAssign} onSaved={() => { setInvoiceAssign(null); refresh() }} onClosed={() => setInvoiceAssign(null)} />}
-    {!archived && posting && <PostingDialog owner={owner} ids={[posting.entry.id]} opener={posting.opener} onSaved={() => { setPosting(null); refresh() }} onClosed={() => setPosting(null)} />}
+    {posting && <PostingDialog owner={owner} ids={posting.ids} opener={posting.opener} onSaved={refresh} onClosed={() => { setPosting(null); setPostingPending(hasPendingPosting()) }} />}
     {document && <BookkeepingDocumentDrawer owner={owner} documentId={document.id} opener={document.opener} onClosed={() => setDocument(null)} onSaved={refresh} />}
     {sourceDocument && <DocumentDrawer userId={owner.userId} documentId={sourceDocument.id} initialView="preview" opener={sourceDocument.opener} onClosed={() => setSourceDocument(null)} onSaved={refresh} />}
     {importOpener && row?.import_source && <ImportPreview userId={owner.userId} owner={owner} importId={row.import_source.run_id} filters={importFilters} opener={importOpener} onFiltersChange={setImportFilters} onClose={() => setImportOpener(null)} onCommitted={refresh} onRestored={refresh} />}

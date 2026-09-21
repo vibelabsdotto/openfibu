@@ -1,13 +1,13 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { createPortal } from "react-dom"
 import {
   FileTextIcon,
   PencilIcon,
   PlusIcon,
   RefreshCwIcon,
   SearchIcon,
-  Trash2Icon,
 } from "lucide-react"
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -22,9 +22,11 @@ import {
 } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
+import { removalBlockReason, type RemovalRecord } from "@/lib/removal-api"
+import { InvoiceRowMenu, InvoiceDeleteMenuItem } from "./invoice-row-menu"
 import {
   Empty,
-  EmptyDescription,
   EmptyHeader,
   EmptyMedia,
   EmptyTitle,
@@ -88,9 +90,11 @@ function formatDate(value: string): string {
 export function TemplatesTab({
   today,
   owner,
+  headerActions,
 }: {
   today: string
   owner: InvoiceOwner
+  headerActions: HTMLDivElement | null
 }) {
   const [revision, setRevision] = useState(0)
   const [templates, setTemplates] = useState<InvoiceTemplate[] | null>(null)
@@ -108,6 +112,18 @@ export function TemplatesTab({
   const [deleteTarget, setDeleteTarget] = useState<InvoiceTemplate | null>(null)
   const [deleteBusy, setDeleteBusy] = useState(false)
   const [deleteError, setDeleteError] = useState<string | null>(null)
+  const opener = useRef<HTMLElement | null>(null)
+  const refreshButton = useRef<HTMLButtonElement | null>(null)
+
+  function finalFocus() {
+    return opener.current?.isConnected ? opener.current : refreshButton.current
+  }
+
+  function openForm(target: HTMLElement, template?: InvoiceTemplate) {
+    if (formState || draftTemplate || deleteTarget) return
+    opener.current = target
+    setFormState(template ? { mode: "edit", template } : { mode: "create" })
+  }
 
   useEffect(() => {
     const controller = new AbortController()
@@ -211,20 +227,28 @@ export function TemplatesTab({
 
   return (
     <div className="flex min-w-0 flex-col gap-4">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <p className="text-sm text-muted-foreground">
-          Wiederverwendbare, kundenbezogene Vorlagen mit Positionen,
-          Zahlungsvereinbarung und Leistungszeiträumen. Jede Verwendung erzeugt
-          einen eigenständigen Entwurf.
-        </p>
+      {headerActions && createPortal(
+        <>
+        <Button
+          ref={refreshButton}
+          variant="outline"
+          size="icon"
+          aria-label="Aktualisieren"
+          disabled={templates === null && !error}
+          onClick={() => setRevision((value) => value + 1)}
+        >
+          <RefreshCwIcon />
+        </Button>
         <Button
           className="w-fit shrink-0"
-          onClick={() => setFormState({ mode: "create" })}
+          onClick={(event) => openForm(event.currentTarget)}
         >
           <PlusIcon data-icon="inline-start" />
           Vorlage anlegen
         </Button>
-      </div>
+        </>,
+        headerActions,
+      )}
 
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
         <InputGroup className="min-w-0 sm:max-w-sm sm:flex-1">
@@ -238,15 +262,7 @@ export function TemplatesTab({
             <SearchIcon />
           </InputGroupAddon>
         </InputGroup>
-        <Button
-          variant="outline"
-          size="icon"
-          aria-label="Vorlagen aktualisieren"
-          disabled={templates === null && !error}
-          onClick={() => setRevision((value) => value + 1)}
-        >
-          <RefreshCwIcon />
-        </Button>
+
       </div>
 
       {error || (templates !== null && !Array.isArray(templates)) ? (
@@ -283,14 +299,9 @@ export function TemplatesTab({
             <EmptyTitle>
               {search.trim() ? "Keine passenden Vorlagen" : "Noch keine Vorlagen"}
             </EmptyTitle>
-            <EmptyDescription>
-              {search.trim()
-                ? "Ändere die Suche."
-                : "Lege eine kundenbezogene Vorlage mit Positionen und Zahlungsvereinbarung an."}
-            </EmptyDescription>
           </EmptyHeader>
           {!search.trim() && (
-            <Button onClick={() => setFormState({ mode: "create" })}>
+            <Button onClick={(event) => openForm(event.currentTarget)}>
               <PlusIcon data-icon="inline-start" />
               Vorlage anlegen
             </Button>
@@ -302,23 +313,45 @@ export function TemplatesTab({
             <TableHeader>
               <TableRow>
                 <TableHead scope="col">Name</TableHead>
-                <TableHead scope="col">Kunde</TableHead>
-                <TableHead scope="col" className="w-24">Positionen</TableHead>
-                <TableHead scope="col" className="w-32">Geändert</TableHead>
-                <TableHead scope="col" className="w-28">Hinweise</TableHead>
-                <TableHead scope="col" className="w-56">
+                <TableHead scope="col" className="hidden md:table-cell">Kunde</TableHead>
+                <TableHead scope="col" className="hidden w-24 lg:table-cell">Positionen</TableHead>
+                <TableHead scope="col" className="hidden w-32 lg:table-cell">Geändert</TableHead>
+                <TableHead scope="col" className="hidden w-28 xl:table-cell">Hinweise</TableHead>
+                <TableHead scope="col" className="w-12">
                   <span className="sr-only">Aktionen</span>
                 </TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {filtered.map((template) => (
-                <TableRow key={template.id}>
-                  <TableCell className="font-medium">{template.name}</TableCell>
-                  <TableCell>{customerName(template, contacts)}</TableCell>
-                  <TableCell className="tabular-nums">{template.items.length}</TableCell>
-                  <TableCell>{formatDate(template.updated_at)}</TableCell>
-                  <TableCell>
+                <TableRow
+                  key={template.id}
+                  className="cursor-pointer"
+                  onClick={(event) => {
+                    const target = event.target
+                    if (!(target instanceof Element) || !event.currentTarget.contains(target)) return
+                    const control = target.closest("button, a, input, select, textarea, [role='button'], [role='checkbox']")
+                    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || (control && event.currentTarget.contains(control)) || window.getSelection()?.toString()) return
+                    const nameButton = event.currentTarget.querySelector<HTMLButtonElement>("[data-template-opener]")
+                    if (nameButton) openForm(nameButton, template)
+                  }}
+                >
+                  <TableCell className="font-medium">
+                    <button
+                      type="button"
+                      data-template-opener
+                      aria-label={`Vorlage ${template.name} öffnen`}
+                      className="rounded-sm text-left whitespace-normal [overflow-wrap:anywhere] underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      onClick={(event) => openForm(event.currentTarget, template)}
+                    >
+                      {template.name}
+                    </button>
+                    <span className="mt-1 block text-xs font-normal whitespace-normal text-muted-foreground [overflow-wrap:anywhere] md:hidden">{customerName(template, contacts)}</span>
+                  </TableCell>
+                  <TableCell className="hidden whitespace-normal [overflow-wrap:anywhere] md:table-cell">{customerName(template, contacts)}</TableCell>
+                  <TableCell className="hidden tabular-nums lg:table-cell">{template.items.length}</TableCell>
+                  <TableCell className="hidden lg:table-cell">{formatDate(template.updated_at)}</TableCell>
+                  <TableCell className="hidden xl:table-cell">
                     {(template.required_field_issues?.length ?? 0) > 0 ? (
                       <Badge variant="secondary">Prüfen</Badge>
                     ) : (
@@ -326,35 +359,27 @@ export function TemplatesTab({
                     )}
                   </TableCell>
                   <TableCell>
-                    <div className="flex flex-wrap gap-2">
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => setDraftTemplate(template)}
-                      >
-                        Entwurf
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        aria-label={`Vorlage ${template.name} bearbeiten`}
-                        onClick={() => setFormState({ mode: "edit", template })}
-                      >
-                        <PencilIcon />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        aria-label={`Vorlage ${template.name} löschen`}
-                        className="text-destructive"
-                        onClick={() => {
-                          setDeleteError(null)
-                          setDeleteTarget(template)
-                        }}
-                      >
-                        <Trash2Icon />
-                      </Button>
-                    </div>
+                    <InvoiceRowMenu label={`Aktionen für Vorlage ${template.name}`} overlayOpen={!!formState || !!draftTemplate || !!deleteTarget}>
+                      {(menuOpener) => <>
+                        <DropdownMenuItem onClick={() => { const target = menuOpener(); if (target) openForm(target, template) }}>
+                          <PencilIcon />Vorlage bearbeiten
+                        </DropdownMenuItem>
+                        <DropdownMenuItem disabled={template.archived} onClick={() => {
+                          if (formState || draftTemplate || deleteTarget) return
+                          opener.current = menuOpener()
+                          setDraftTemplate(template)
+                        }}><FileTextIcon />Rechnungsentwurf erstellen</DropdownMenuItem>
+                        <InvoiceDeleteMenuItem
+                          reason={template.archived || (template as RemovalRecord).can_delete === false || (template as RemovalRecord).delete_block_reason ? removalBlockReason(template as RemovalRecord) : null}
+                          onClick={() => {
+                            if (formState || draftTemplate || deleteTarget) return
+                            opener.current = menuOpener()
+                            setDeleteError(null)
+                            setDeleteTarget(template)
+                          }}
+                        />
+                      </>}
+                    </InvoiceRowMenu>
                   </TableCell>
                 </TableRow>
               ))}
@@ -372,6 +397,7 @@ export function TemplatesTab({
           owner={owner}
           customers={customers}
           initial={formState.mode === "edit" ? formState.template : null}
+          finalFocus={finalFocus}
           onSaved={(template) => saved(template, formState.mode === "create")}
           onClose={() => setFormState(null)}
         />
@@ -383,6 +409,7 @@ export function TemplatesTab({
           template={draftTemplate}
           sellers={sellers}
           today={today}
+          finalFocus={finalFocus}
           onClose={() => setDraftTemplate(null)}
         />
       )}
@@ -395,7 +422,7 @@ export function TemplatesTab({
           }
         }}
       >
-        <AlertDialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
+        <AlertDialogContent finalFocus={finalFocus} className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
           <AlertDialogHeader>
             <AlertDialogTitle className="[overflow-wrap:anywhere]">
               {deleteTarget ? `„${deleteTarget.name}“ löschen?` : "Vorlage löschen?"}

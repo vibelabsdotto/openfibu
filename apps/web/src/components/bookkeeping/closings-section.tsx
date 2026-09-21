@@ -1,12 +1,14 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { AlertCircleIcon, DownloadIcon, FilePlusIcon, InfoIcon, RefreshCwIcon } from "lucide-react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { BookkeepingRowMenu } from "./bookkeeping-row-menu"
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { Empty, EmptyDescription, EmptyTitle } from "@/components/ui/empty"
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
@@ -68,6 +70,7 @@ export function ClosingsSection() {
   const [createError, setCreateError] = useState<string | null>(null)
   const [createBusy, setCreateBusy] = useState(false)
 
+  const detailOpener = useRef<HTMLElement | null>(null)
   const [detailId, setDetailId] = useState<string | null>(null)
   const [detail, setDetail] = useState<ClosingRecord | null>(null)
   const [detailError, setDetailError] = useState<string | null>(null)
@@ -304,7 +307,7 @@ export function ClosingsSection() {
             </Empty>
           ) : (
             <div className="overflow-x-auto">
-              <Table>
+              <Table aria-label="Abschlussvorbereitungen">
                 <TableHeader>
                   <TableRow>
                     <TableHead>Jahr</TableHead>
@@ -335,7 +338,7 @@ export function ClosingsSection() {
                         </TableCell>
                         <TableCell className="text-right">
                           <div className="flex justify-end gap-2">
-                            <Button variant="outline" size="sm" onClick={() => { setDetailRevision((value) => value + 1); setDetailId(closing.id) }}>
+                            <Button variant="outline" size="sm" onClick={(event) => { detailOpener.current = event.currentTarget; setDetailRevision((value) => value + 1); setDetailId(closing.id) }}>
                               Details
                             </Button>
                             <Button
@@ -351,6 +354,9 @@ export function ClosingsSection() {
                             >
                               Neue Version
                             </Button>
+                            <BookkeepingRowMenu label={`Abschluss ${closing.year}, Version ${closing.version}`} blockedReason="Abschlussakten sind bereits ab der Vorbereitung unveränderliche Nachweisstände. Auch abgelehnte oder ersetzte Versionen bleiben erhalten; es gibt keinen Löschweg.">
+                              {(opener) => <DropdownMenuItem onClick={() => { detailOpener.current = opener(); setDetailRevision((value) => value + 1); setDetailId(closing.id) }}>Details ansehen</DropdownMenuItem>}
+                            </BookkeepingRowMenu>
                           </div>
                         </TableCell>
                       </TableRow>
@@ -428,7 +434,7 @@ export function ClosingsSection() {
       </Card>
 
       <Dialog open={detailId !== null} onOpenChange={(open) => { if (!open) { setDetailId(null); setDetail(null); setDetailError(null); setEventError(null); setDownloadError(null) } }}>
-        <DialogContent className="max-h-[90dvh] min-w-0 overflow-y-auto sm:max-w-3xl">
+        <DialogContent className="max-h-[90dvh] min-w-0 overflow-y-auto sm:max-w-3xl" finalFocus={() => detailOpener.current?.isConnected ? detailOpener.current : document.getElementById("bookkeeping-title")}>
           <DialogHeader>
             <DialogTitle>
               {detail ? `Abschluss ${detail.year} · Version ${detail.version}` : "Abschlussdetails"}

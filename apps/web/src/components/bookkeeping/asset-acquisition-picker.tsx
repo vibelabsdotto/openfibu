@@ -6,6 +6,7 @@ import { SearchIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { BookkeepingRowMenu } from "./bookkeeping-row-menu"
 import { BookkeepingPagination, ResourceState } from "./bookkeeping-shared"
 import { useBookkeepingResource } from "./use-bookkeeping-resource"
 import { SourceLinks } from "./bookkeeping-sources"
@@ -32,6 +33,7 @@ export function AssetAcquisitionPicker({ owner, documentId, disabled, onSelect }
     helper.accessor("booking_date", { header: "Datum", cell: ({ row }) => formatDate(row.original.booking_date) }),
     helper.accessor("amount", { header: "Anschaffungswert", cell: ({ row }) => <div className="flex flex-col gap-1"><span className="tabular-nums">{formatMoney(row.original.amount, row.original.currency)}</span><span className="max-w-52 whitespace-normal text-xs text-muted-foreground">{accountLabel(row.original.fixed_asset_account)}</span></div> }),
     helper.display({ id: "choose", header: "Auswahl", cell: ({ row }) => <Button variant="outline" size="sm" disabled={disabled} onClick={() => onSelect(row.original)} aria-label={`${row.original.document_number || formatDate(row.original.booking_date)} als Anschaffung auswählen`}>Auswählen</Button> }),
+    helper.display({ id: "actions", header: () => <span className="sr-only">Aktionen</span>, cell: ({ row }) => <BookkeepingRowMenu label={row.original.document_number || "Anschaffung"} blockedReason="Diese Auswahl enthält bereits festgeschriebene Anschaffungsbuchungen. Sie sind unveränderlich und können hier nicht gelöscht werden. Auswählen verknüpft die Anschaffung mit der neuen Anlage." /> }),
   ]), [owner, disabled, onSelect])
   const table = useTable({ features, columns, data: valid ? data.items : [], getRowId: (row) => row.id,
     manualPagination: true, autoResetPageIndex: false, rowCount: valid ? data.total : 0,

@@ -20,7 +20,7 @@ export function removalBlockReason(record: RemovalRecord): string | null {
     case "posted": case "reversed": case "booking_posted": case "journal_posted": case "journal_reversed": case "posted_booking": case "posted_reference": case "booking_finalized":
       return "Eine festgeschriebene oder stornierte Buchung schützt diesen Vorgang. Nutze den vorgesehenen Korrekturweg."
     case "invoice_issued": case "issued_invoice": case "invoice_finalized": case "issued": case "sent":
-      return "Diese Rechnung wurde bereits ausgestellt oder versendet. Das Original bleibt geschützt."
+      return "Eine bereits ausgestellte oder versendete Rechnung schützt diesen Datensatz. Rechnung und Original bleiben erhalten."
     case "approved": case "submitted": case "closing_approved": case "filing_submitted":
       return "Ein freigegebener Abschluss oder eine abgegebene Meldung bleibt als unveränderliche Akte erhalten."
     case "retained_snapshot": return "Ein unveränderlicher Abschluss-, Abgabe- oder Anlagenstand benötigt diesen Datensatz weiterhin. Auch vorbereitete Akten bleiben erhalten."

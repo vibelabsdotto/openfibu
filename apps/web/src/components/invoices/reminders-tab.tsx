@@ -1,11 +1,11 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { createPortal } from "react-dom"
 import { BellRingIcon, PencilIcon, PlusIcon, RefreshCwIcon, Trash2Icon } from "lucide-react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import {
   AlertDialog,
-  AlertDialogAction,
   AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
@@ -15,21 +15,24 @@ import {
 } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
+import { removalBlockReason } from "@/lib/removal-api"
+import { InvoiceRowMenu, InvoiceDeleteMenuItem } from "./invoice-row-menu"
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
+  Drawer,
+  DrawerContent,
+  DrawerFooter,
+  DrawerHeader,
+  DrawerTitle,
+} from "@/components/ui/drawer"
+import { Separator } from "@/components/ui/separator"
+import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
 import { Field, FieldError, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
   SelectTrigger,
   SelectValue,
@@ -97,8 +100,10 @@ function toDateInput(value: string): string {
 
 export function RemindersTab({
   prefill,
+  headerActions,
 }: {
   prefill: { invoiceId: string; nonce: number } | null
+  headerActions: HTMLDivElement | null
 }) {
   const [revision, setRevision] = useState(0)
   const [loading, setLoading] = useState(true)
@@ -106,12 +111,14 @@ export function RemindersTab({
   const [reminders, setReminders] = useState<Reminder[]>([])
   const [due, setDue] = useState<DuePreviewItem[]>([])
   const [dialog, setDialog] = useState<FormState | null>(null)
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const opener = useRef<HTMLElement | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<Reminder | null>(null)
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [deleteBusy, setDeleteBusy] = useState(false)
   const consumedPrefill = useRef<number | null>(null)
 
-  const reload = useCallback(() => setRevision((value) => value + 1), [])
+  const reload = useCallback(() => { setLoading(true); setRevision((value) => value + 1) }, [])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -141,6 +148,7 @@ export function RemindersTab({
   useEffect(() => {
     if (!prefill || loading || consumedPrefill.current === prefill.nonce) return
     consumedPrefill.current = prefill.nonce
+    setDrawerOpen(true)
     const match = due.find((item) => item.invoice_id === prefill.invoiceId)
     setDialog({
       ...emptyForm,
@@ -157,7 +165,22 @@ export function RemindersTab({
     return map
   }, [due, reminders])
 
+  const rows = useMemo(() => {
+    const grouped = new Map<string, { invoiceId: string; due?: DuePreviewItem; history: Reminder[] }>()
+    for (const item of due) grouped.set(item.invoice_id, { invoiceId: item.invoice_id, due: item, history: [] })
+    for (const reminder of reminders) {
+      const row = grouped.get(reminder.invoice_id) ?? { invoiceId: reminder.invoice_id, history: [] }
+      row.history.push(reminder)
+      grouped.set(reminder.invoice_id, row)
+    }
+    for (const row of grouped.values()) row.history.sort((a, b) => b.sent_at.localeCompare(a.sent_at) || b.level - a.level || a.id.localeCompare(b.id))
+    return [...grouped.values()]
+  }, [due, reminders])
+  const selectedRow = rows.find((row) => row.invoiceId === dialog?.invoiceId)
+  const createBlocked = !!selectedRow?.due && (!selectedRow.due.suggested_level || !!selectedRow.due.reminder_blocked_reason)
+
   function openCreate(prefill?: { invoiceId: string; level: ReminderLevel | null }) {
+    setDrawerOpen(true)
     setDialog({
       ...emptyForm,
       invoiceId: prefill?.invoiceId ?? "",
@@ -166,6 +189,7 @@ export function RemindersTab({
   }
 
   function openEdit(reminder: Reminder) {
+    setDrawerOpen(true)
     setDialog({
       editingId: reminder.id,
       invoiceId: reminder.invoice_id,
@@ -178,7 +202,7 @@ export function RemindersTab({
   }
 
   async function submitDialog() {
-    if (!dialog || dialog.busy) return
+    if (!dialog || !drawerOpen || dialog.busy || (!dialog.editingId && createBlocked) || selectedRow?.history.find((reminder) => reminder.id === dialog.editingId)?.archived) return
     const invoiceId = dialog.invoiceId.trim()
     if (!invoiceId) {
       setDialog({ ...dialog, error: "Bitte den Rechnungsbezug angeben (Rechnungs-ID)." })
@@ -223,7 +247,7 @@ export function RemindersTab({
         setReminders((rows) => [confirmed, ...rows])
         toast.add({ title: "Mahnung angelegt", type: "success", timeout: 5000 })
       }
-      setDialog(null)
+      setDrawerOpen(false)
       reload()
     } catch (cause) {
       setDialog({ ...dialog, busy: false, error: reminderError(cause) })
@@ -260,22 +284,18 @@ export function RemindersTab({
 
   return (
     <div className="flex min-w-0 flex-col gap-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <p className="max-w-2xl text-sm text-muted-foreground">
-          Zahlungserinnerungen und Mahnungen zu überfälligen und bald fälligen Rechnungen. Die
-          Mahnstufe (1–3) und die Fälligkeit sind in beiden Übersichten ersichtlich.
-        </p>
-        <div className="flex gap-2">
-          <Button variant="outline" onClick={reload} disabled={loading}>
-            <RefreshCwIcon data-icon="inline-start" />
-            Aktualisieren
+      {headerActions && createPortal(
+        <>
+          <Button variant="outline" size="icon" aria-label="Aktualisieren" onClick={reload} disabled={loading}>
+            <RefreshCwIcon />
           </Button>
-          <Button onClick={() => openCreate()} disabled={loading}>
+          <Button onClick={(event) => { opener.current = event.currentTarget; openCreate() }} disabled={loading}>
             <PlusIcon data-icon="inline-start" />
             Mahnung anlegen
           </Button>
-        </div>
-      </div>
+        </>,
+        headerActions,
+      )}
 
       {loadError && (
         <Alert variant="destructive">
@@ -293,222 +313,124 @@ export function RemindersTab({
         <div className="flex flex-col gap-3" role="status" aria-label="Mahnungen werden geladen">
           <Skeleton className="h-10 w-1/3" />
           <Skeleton className="h-48 w-full" />
-          <Skeleton className="h-48 w-full" />
         </div>
+      ) : !loadError && (rows.length === 0 ? (
+        <Empty className="min-h-72 rounded-xl border bg-background">
+          <EmptyHeader>
+            <EmptyMedia variant="icon"><BellRingIcon /></EmptyMedia>
+            <EmptyTitle>Keine Mahnungen oder fälligen Rechnungen</EmptyTitle>
+          </EmptyHeader>
+        </Empty>
       ) : (
-        <>
-          <Card>
-            <CardHeader>
-              <CardTitle>Fälligkeitsvorschau</CardTitle>
-              <CardDescription>
-                Überfällige sowie in den nächsten 7 Tagen fällige Rechnungen mit offenem Betrag
-                und vorgeschlagener Mahnstufe.
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              {due.length === 0 ? (
-                <Empty>
-                  <EmptyHeader>
-                    <EmptyMedia variant="icon">
-                      <BellRingIcon />
-                    </EmptyMedia>
-                    <EmptyTitle>Keine fälligen Rechnungen</EmptyTitle>
-                    <EmptyDescription>
-                      Keine überfälligen oder in den nächsten 7 Tagen fälligen Rechnungen mit
-                      offenem Betrag.
-                    </EmptyDescription>
-                  </EmptyHeader>
-                </Empty>
-              ) : (
-                <div className="overflow-x-auto">
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>Rechnung</TableHead>
-                        <TableHead>Fällig am</TableHead>
-                        <TableHead className="hidden sm:table-cell">Status</TableHead>
-                        <TableHead className="text-right">Offen</TableHead>
-                        <TableHead className="hidden md:table-cell">Mahnungen</TableHead>
-                        <TableHead>Stufe</TableHead>
-                        <TableHead>
-                          <span className="sr-only">Aktion</span>
-                        </TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {due.map((item) => (
-                        <TableRow key={item.invoice_id}>
-                          <TableCell className="font-medium">{item.number}</TableCell>
-                          <TableCell>{formatDate(item.due_date)}</TableCell>
-                          <TableCell className="hidden sm:table-cell">
-                            <Badge variant={item.overdue ? "destructive" : "secondary"}>
-                              {item.overdue ? "Überfällig" : "Bald fällig"}
-                            </Badge>
-                          </TableCell>
-                          <TableCell className="text-right tabular-nums">
-                            {formatMoney(item.remaining)}
-                          </TableCell>
-                          <TableCell className="hidden tabular-nums md:table-cell">
-                            {item.reminders_sent}
-                          </TableCell>
-                          <TableCell>
-                            {item.reminder_blocked_reason ? (
-                              <span className="text-sm text-muted-foreground">Gesperrt</span>
-                            ) : item.suggested_level ? (
-                              <Badge variant={item.suggested_level >= 3 ? "destructive" : "secondary"}>
-                                {reminderLevelLabel(item.suggested_level)}
-                              </Badge>
-                            ) : (
-                              <span className="text-sm text-muted-foreground">—</span>
-                            )}
-                            {(item.reminder_blocked_reason || item.delivery_notice) && (
-                              <span className="mt-1 block max-w-64 text-xs text-muted-foreground">
-                                {item.reminder_blocked_reason
-                                  ? "Formal unvollständige Rechnung: Ergänzung und Übermittlung vor dem Mahnverlauf klären."
-                                  : item.delivery_notice}
-                              </span>
-                            )}
-                          </TableCell>
-                          <TableCell>
-                            <Button
-                              variant="outline"
-                              disabled={!item.suggested_level}
-                              title={
-                                item.suggested_level
-                                  ? `Mahnung zu Rechnung ${item.number} anlegen`
-                                  : "Für diese Rechnung ist keine Mahnung freigegeben"
-                              }
-                              onClick={() =>
-                                openCreate({ invoiceId: item.invoice_id, level: item.suggested_level })
-                              }
-                            >
-                              Mahnung anlegen
-                            </Button>
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </div>
-              )}
-            </CardContent>
-          </Card>
+        <div className="min-w-0 overflow-x-auto rounded-xl border bg-background">
+          <Table aria-label="Mahnungen" className="table-fixed">
+            <TableHeader>
+              <TableRow>
+                <TableHead>Rechnung</TableHead>
+                <TableHead className="hidden sm:table-cell">Fällig am</TableHead>
+                <TableHead className="hidden md:table-cell">Status</TableHead>
+                <TableHead className="w-24 text-right sm:w-32">Offen</TableHead>
+                <TableHead className="hidden lg:table-cell">Mahnstand</TableHead>
+                <TableHead className="w-12"><span className="sr-only">Aktion</span></TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {rows.map((row) => {
+                const latest = row.history[0]
+                const candidate = row.due
+                const open = () => latest ? openEdit(latest) : openCreate({ invoiceId: row.invoiceId, level: candidate?.suggested_level ?? null })
+                return (
+                  <TableRow key={row.invoiceId} className="cursor-pointer" onClick={(event) => {
+                    const target = event.target
+                    if (!(target instanceof Element) || !event.currentTarget.contains(target)) return
+                    const control = target.closest('button, a, input, select, textarea, [role], [tabindex]')
+                    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || (control && event.currentTarget.contains(control)) || window.getSelection()?.toString()) return
+                    opener.current = event.currentTarget.querySelector<HTMLButtonElement>('[data-reminder-open]')
+                    open()
+                  }}>
+                    <TableCell className="whitespace-normal">
+                      <Button data-reminder-open variant="link" className="h-auto justify-start p-0 text-left whitespace-normal [overflow-wrap:anywhere]" onClick={(event) => { opener.current = event.currentTarget; open() }}>
+                        {invoiceNumbers.get(row.invoiceId) ?? row.invoiceId}
+                      </Button>
+                      <span className="mt-1 block text-xs text-muted-foreground md:hidden">{candidate ? candidate.overdue ? "Überfällig" : "Bald fällig" : "Nicht in Vorschau"}</span>
+                      <span className="mt-1 block text-xs text-muted-foreground lg:hidden">{latest ? `${reminderLevelLabel(latest.level)} erfasst` : "Noch keine Mahnung"}</span>
+                    </TableCell>
+                    <TableCell className="hidden sm:table-cell">{candidate ? formatDate(candidate.due_date) : "—"}</TableCell>
+                    <TableCell className="hidden md:table-cell">
+                      <Badge variant={candidate?.overdue ? "destructive" : "secondary"}>{candidate ? candidate.overdue ? "Überfällig" : "Bald fällig" : "Nicht in Vorschau"}</Badge>
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums">{candidate ? formatMoney(candidate.remaining) : "—"}</TableCell>
+                    <TableCell className="hidden whitespace-normal lg:table-cell">
+                      {latest ? <><span>{reminderLevelLabel(latest.level)} erfasst</span><span className="block text-xs text-muted-foreground">{row.history.length} erfasst · {formatSentAt(latest.sent_at)}</span></> : "Noch keine Mahnung"}
+                    </TableCell>
+                    <TableCell>
+                      <InvoiceRowMenu label={`Aktionen für Mahnungen zu Rechnung ${invoiceNumbers.get(row.invoiceId) ?? row.invoiceId}`} overlayOpen={drawerOpen || !!deleteTarget}>
+                        {(menuOpener) => <>
+                          {latest && <DropdownMenuItem onClick={() => { opener.current = menuOpener(); openEdit(latest) }}>
+                            <PencilIcon />Mahnverlauf ansehen / bearbeiten
+                          </DropdownMenuItem>}
+                          <DropdownMenuItem disabled={!candidate?.suggested_level || !!candidate.reminder_blocked_reason} onClick={() => {
+                            opener.current = menuOpener()
+                            openCreate({ invoiceId: row.invoiceId, level: candidate?.suggested_level ?? null })
+                          }}><PlusIcon />{latest ? "Nächste Mahnung anlegen" : "Mahnung anlegen"}</DropdownMenuItem>
+                          {!latest && <InvoiceDeleteMenuItem reason="Zu dieser Rechnung ist noch keine Mahnung erfasst. Die Fälligkeitsvorschau ist kein löschbarer Datensatz." onClick={() => {}} />}
+                          {row.history.map((reminder) => <InvoiceDeleteMenuItem key={reminder.id}
+                            label={row.history.length > 1 ? `${reminderLevelLabel(reminder.level)} löschen` : "Löschen"}
+                            reason={reminder.archived || reminder.can_delete === false || reminder.delete_block_reason ? removalBlockReason(reminder) : null}
+                            onClick={() => { opener.current = menuOpener(); setDeleteError(null); setDeleteTarget(reminder) }}
+                          />)}
+                        </>}
+                      </InvoiceRowMenu>
+                    </TableCell>
+                  </TableRow>
+                )
+              })}
+            </TableBody>
+          </Table>
+        </div>
+      ))}
 
-          <Card>
-            <CardHeader>
-              <CardTitle>Angelegte Mahnungen ({reminders.length})</CardTitle>
-              <CardDescription>
-                Versandte Zahlungserinnerungen und Mahnungen mit Mahnstufe, Versanddatum und
-                Rechnungsbezug.
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              {reminders.length === 0 ? (
-                <Empty>
-                  <EmptyHeader>
-                    <EmptyMedia variant="icon">
-                      <BellRingIcon />
-                    </EmptyMedia>
-                    <EmptyTitle>Noch keine Mahnungen</EmptyTitle>
-                    <EmptyDescription>
-                      Lege die erste Mahnung an — bevorzugt aus der Fälligkeitsvorschau oder
-                      direkt von einer überfälligen Rechnung.
-                    </EmptyDescription>
-                  </EmptyHeader>
-                </Empty>
-              ) : (
-                <div className="overflow-x-auto">
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>Rechnung</TableHead>
-                        <TableHead>Mahnstufe</TableHead>
-                        <TableHead className="hidden sm:table-cell">Versandt am</TableHead>
-                        <TableHead className="hidden lg:table-cell">Notizen</TableHead>
-                        <TableHead>
-                          <span className="sr-only">Aktionen</span>
-                        </TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {reminders.map((reminder) => (
-                        <TableRow key={reminder.id}>
-                          <TableCell className="font-medium">
-                            {reminder.invoice_number ?? invoiceNumbers.get(reminder.invoice_id) ?? "—"}
-                            <span className="block text-xs font-normal text-muted-foreground [overflow-wrap:anywhere]">
-                              {reminder.invoice_id}
-                            </span>
-                          </TableCell>
-                          <TableCell>
-                            <Badge
-                              variant={
-                                reminder.level >= 3
-                                  ? "destructive"
-                                  : reminder.level === 2
-                                    ? "default"
-                                    : "secondary"
-                              }
-                            >
-                              {reminderLevelLabel(reminder.level)}
-                            </Badge>
-                          </TableCell>
-                          <TableCell className="hidden sm:table-cell">
-                            {formatSentAt(reminder.sent_at)}
-                          </TableCell>
-                          <TableCell className="hidden max-w-64 truncate lg:table-cell">
-                            {reminder.notes || "—"}
-                          </TableCell>
-                          <TableCell>
-                            <div className="flex gap-2">
-                              <Button
-                                variant="outline"
-                                aria-label={`Mahnung ${reminder.invoice_number ?? reminder.invoice_id} bearbeiten`}
-                                onClick={() => openEdit(reminder)}
-                              >
-                                <PencilIcon data-icon="inline-start" />
-                                Bearbeiten
-                              </Button>
-                              <Button
-                                variant="outline"
-                                aria-label={`Mahnung ${reminder.invoice_number ?? reminder.invoice_id} löschen`}
-                                onClick={() => {
-                                  setDeleteError(null)
-                                  setDeleteTarget(reminder)
-                                }}
-                              >
-                                <Trash2Icon data-icon="inline-start" />
-                                Löschen
-                              </Button>
-                            </div>
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </div>
-              )}
-            </CardContent>
-          </Card>
-        </>
-      )}
-
-      <Dialog
-        open={dialog !== null}
-        onOpenChange={(next) => {
-          if (!next && !dialog?.busy) setDialog(null)
+      <Drawer
+        open={drawerOpen}
+        swipeDirection="right"
+        onOpenChange={(next, details) => {
+          if (!next && dialog?.busy) details.cancel()
+          else if (!next) setDrawerOpen(false)
         }}
+        onOpenChangeComplete={(next) => { if (!next) setDialog(null) }}
       >
-        <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg">
-          <DialogHeader>
-            <DialogTitle>
+        <DrawerContent aria-describedby={undefined} finalFocus={() => opener.current?.isConnected ? opener.current : document.getElementById("invoice-list-focus")} className="h-dvh w-full max-w-full sm:w-[min(54rem,calc(100vw-3rem))] motion-reduce:transition-none">
+          <DrawerHeader className="gap-2 p-4 sm:p-6">
+            <DrawerTitle>
               {dialog?.editingId ? "Mahnung bearbeiten" : "Mahnung anlegen"}
-            </DialogTitle>
-            <DialogDescription>
-              {dialog?.editingId
-                ? "Mahnstufe, Versanddatum und Notizen dieser Mahnung ändern. Der Rechnungsbezug bleibt unverändert."
-                : "Der Rechnungsbezug ist vorbelegt, wenn die Mahnung von einer überfälligen Rechnung oder aus der Fälligkeitsvorschau angelegt wird."}
-            </DialogDescription>
-          </DialogHeader>
+            </DrawerTitle>
+            {dialog?.invoiceId && <span className="text-sm text-muted-foreground [overflow-wrap:anywhere]">Rechnung {invoiceNumbers.get(dialog.invoiceId) ?? dialog.invoiceId}</span>}
+          </DrawerHeader>
+          <Separator />
+          <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-4 sm:p-6">
+          {selectedRow?.due && <dl className="grid grid-cols-2 gap-4 text-sm">
+            <div><dt className="text-muted-foreground">Status</dt><dd>{selectedRow.due.overdue ? "Überfällig" : "Bald fällig"}</dd></div>
+            <div><dt className="text-muted-foreground">Offen</dt><dd>{formatMoney(selectedRow.due.remaining)}</dd></div>
+            <div><dt className="text-muted-foreground">Fällig am</dt><dd>{formatDate(selectedRow.due.due_date)}</dd></div>
+          </dl>}
+          {(selectedRow?.due?.reminder_blocked_reason || selectedRow?.due?.delivery_notice) && <Alert>
+            <AlertTitle>{selectedRow.due.reminder_blocked_reason ? "Mahnung gesperrt" : "Übermittlung"}</AlertTitle>
+            <AlertDescription>{selectedRow.due.reminder_blocked_reason ? "Formal unvollständige Rechnung: Ergänzung und Übermittlung vor dem Mahnverlauf klären." : selectedRow.due.delivery_notice}</AlertDescription>
+          </Alert>}
+          {!!selectedRow?.history.length && <section aria-label="Mahnverlauf" className="flex flex-col gap-3">
+            <h3 className="font-medium">Mahnverlauf</h3>
+            {selectedRow.history.map((reminder) => <div key={reminder.id} className="flex flex-wrap items-start justify-between gap-3 rounded-lg border p-3">
+              <div className="flex min-w-0 flex-col gap-1">
+                <span>{reminderLevelLabel(reminder.level)} erfasst{reminder.archived ? " · Archiviert" : ""}</span>
+                <span className="text-sm text-muted-foreground">Mahndatum: {formatSentAt(reminder.sent_at)}</span>
+                {reminder.notes && <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{reminder.notes}</p>}
+              </div>
+              <div className="flex gap-2">
+                <Button variant="outline" size="icon" aria-label={`${reminderLevelLabel(reminder.level)} bearbeiten`} disabled={dialog?.busy || reminder.archived} onClick={() => openEdit(reminder)}><PencilIcon /></Button>
+                <Button variant="outline" size="icon" aria-label={`${reminderLevelLabel(reminder.level)} löschen`} disabled={dialog?.busy || reminder.archived || reminder.can_delete === false} onClick={() => { setDeleteError(null); setDeleteTarget(reminder); setDrawerOpen(false) }}><Trash2Icon /></Button>
+              </div>
+            </div>)}
+          </section>}
           {dialog?.error && (
             <Alert variant="destructive">
               <AlertTitle>Mahnung nicht gespeichert</AlertTitle>
@@ -523,7 +445,7 @@ export function RemindersTab({
                   id="reminder-invoice-id"
                   value={dialog.invoiceId}
                   disabled={dialog.editingId !== null || dialog.busy}
-                  placeholder="Rechnungs-ID, z. B. aus der Fälligkeitsvorschau"
+                  placeholder="Rechnungs-ID"
                   onChange={(event) => setDialog({ ...dialog, invoiceId: event.target.value })}
                 />
                 {dialog.editingId === null && !dialog.invoiceId.trim() && (
@@ -533,6 +455,7 @@ export function RemindersTab({
               <Field>
                 <FieldLabel htmlFor="reminder-level">Mahnstufe</FieldLabel>
                 <Select
+                  items={reminderLevels.map((entry) => ({ value: String(entry.value), label: entry.label }))}
                   value={String(dialog.level)}
                   disabled={dialog.busy}
                   onValueChange={(value) =>
@@ -543,17 +466,19 @@ export function RemindersTab({
                     <SelectValue placeholder="Mahnstufe wählen" />
                   </SelectTrigger>
                   <SelectContent>
+                    <SelectGroup>
                     {reminderLevels.map((entry) => (
                       <SelectItem key={entry.value} value={String(entry.value)}>
                         {entry.label}
                       </SelectItem>
                     ))}
+                    </SelectGroup>
                   </SelectContent>
                 </Select>
               </Field>
               <Field>
                 <FieldLabel htmlFor="reminder-sent-at">
-                  Versanddatum <span className="text-muted-foreground">(optional)</span>
+                  Mahndatum <span className="text-muted-foreground">(optional)</span>
                 </FieldLabel>
                 <Input
                   id="reminder-sent-at"
@@ -577,32 +502,33 @@ export function RemindersTab({
               </Field>
             </div>
           )}
-          <DialogFooter>
-            <Button variant="outline" disabled={dialog?.busy} onClick={() => setDialog(null)}>
-              Abbrechen
+          </div>
+          <Separator />
+          <DrawerFooter className="flex-row flex-wrap justify-end p-4 sm:p-6">
+            <Button variant="outline" disabled={dialog?.busy} onClick={() => setDrawerOpen(false)}>
+              Schließen
             </Button>
-            <Button disabled={dialog?.busy} onClick={submitDialog}>
+            <Button disabled={!drawerOpen || dialog?.busy || (!dialog?.editingId && createBlocked) || !!selectedRow?.history.find((reminder) => reminder.id === dialog?.editingId)?.archived} onClick={submitDialog}>
               {dialog?.busy && <Spinner data-icon="inline-start" />}
               {dialog?.editingId ? "Änderungen speichern" : "Mahnung anlegen"}
             </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+          </DrawerFooter>
+        </DrawerContent>
+      </Drawer>
 
       <AlertDialog
-        open={deleteTarget !== null}
+        open={deleteTarget !== null && dialog === null}
         onOpenChange={(next) => {
           if (!next && !deleteBusy) setDeleteTarget(null)
         }}
       >
-        <AlertDialogContent>
+        <AlertDialogContent finalFocus={() => opener.current?.isConnected ? opener.current : document.getElementById("invoice-list-focus")}>
           <AlertDialogHeader>
             <AlertDialogTitle>Mahnung endgültig löschen?</AlertDialogTitle>
             <AlertDialogDescription>
               Die {deleteTarget ? reminderLevelLabel(deleteTarget.level) : "Mahnung"} zu Rechnung{" "}
               {deleteTarget?.invoice_number ?? deleteTarget?.invoice_id} wird physisch gelöscht.
-              Die Rechnung selbst bleibt unverändert. Nach unklarer Antwort wird dieselbe Mahnung
-              zurückgelesen, statt erneut zu löschen.
+              Die Rechnung selbst bleibt unverändert.
             </AlertDialogDescription>
           </AlertDialogHeader>
           {deleteError && (
@@ -613,10 +539,10 @@ export function RemindersTab({
           )}
           <AlertDialogFooter>
             <AlertDialogCancel disabled={deleteBusy}>Abbrechen</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" disabled={deleteBusy} onClick={confirmDelete}>
+            <Button variant="destructive" disabled={deleteBusy} onClick={confirmDelete}>
               {deleteBusy && <Spinner data-icon="inline-start" />}
               Endgültig löschen
-            </AlertDialogAction>
+            </Button>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

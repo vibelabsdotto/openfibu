@@ -1,3 +1,4 @@
+import { type JournalGeneration } from "@/lib/bookkeeping-api"
 import { sameTaxFields, validTaxFields, type TaxFields } from "@/lib/tax-model"
 
 /**
@@ -68,7 +69,7 @@ export type BankTransactionRow = {
 
 export type BankAccountDisplay = { id: string; number: string; name: string }
 
-export type BankTransactionEntry = TaxFields & {
+export type BankTransactionEntry = TaxFields & JournalGeneration & {
   id: string
   archived?: boolean
   parent_booking_id: string | null

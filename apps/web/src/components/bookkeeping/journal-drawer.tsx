@@ -1,17 +1,14 @@
 "use client"
 import { RemovalDeleteAction, useRemovalPending } from "@/components/removal/removal-workflow"
 
-import { useMemo, useRef, useState } from "react"
-import { LockKeyholeIcon } from "lucide-react"
+import { useState } from "react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
 import { Separator } from "@/components/ui/separator"
 import { accountText, bookkeepingIssue, lifecycleLabels, originLabels, validJournal, type BookkeepingOwner, type BookkeepingSource, type JournalDetail } from "@/lib/bookkeeping-api"
 import { formatDate, formatMoney } from "@/lib/invoices"
 import { BookkeepingDrawer, ResourceState } from "./bookkeeping-shared"
 import { SourceLinks } from "./bookkeeping-sources"
-import { PostingDialog } from "./posting-dialog"
 import { useBookkeepingResource } from "./use-bookkeeping-resource"
 import { TaxCatalogState, TaxDetails } from "@/components/taxes/tax-details"
 import { useTaxCaseCatalog } from "@/components/taxes/use-tax-case-catalog"
@@ -31,9 +28,6 @@ export function JournalDrawer(props: Props) {
 function JournalDrawerContent({ owner, bookingId, opener, onClosed, onSaved }: Props) {
   const [revision, setRevision] = useState(0)
   const [removed, setRemoved] = useState(false)
-  const [posting, setPosting] = useState<HTMLElement | null>(null)
-  const changed = useRef(false)
-  const ids = useMemo(() => [bookingId], [bookingId])
   const resource = useBookkeepingResource<JournalDetail>(owner, `/v1/bookings/journal/${encodeURIComponent(bookingId)}`, revision)
   const catalog = useTaxCaseCatalog(owner.userId, owner, revision)
   const row = resource.data
@@ -48,8 +42,7 @@ function JournalDrawerContent({ owner, bookingId, opener, onClosed, onSaved }: P
     closed={removed}
     finalFocus={removed ? () => document.getElementById("bookkeeping-title") ?? document.getElementById("transactions-title") : undefined}
     footer={valid && !archived && row.lifecycle === "draft" ? <>
-      {row.can_delete && <div className="mr-auto"><RemovalDeleteAction resource="bookings" owner={owner} record={row} label={row.document_number || "Buchungsentwurf"} disabled={removalPending || !!posting} onDeleted={() => { setRemoved(true); onSaved() }} /></div>}
-      <Button disabled={removalPending} onClick={(event) => setPosting(event.currentTarget)}><LockKeyholeIcon data-icon="inline-start" />Festschreiben</Button>
+      {row.can_delete && <div className="mr-auto"><RemovalDeleteAction resource="bookings" owner={owner} record={row} label={row.document_number || "Buchungsentwurf"} disabled={removalPending} onDeleted={() => { setRemoved(true); onSaved() }} /></div>}
     </> : undefined}>
     <ResourceState loading={resource.loading} error={resource.error ?? (!resource.loading && !valid ? "Die konkrete Journalbuchung konnte nicht bestätigt werden." : null)} empty={false} onRetry={() => setRevision((value) => value + 1)} emptyTitle="Buchung nicht gefunden" emptyDescription="Die Buchung ist in diesem Mandanten nicht verfügbar.">
       {valid && <>
@@ -65,6 +58,5 @@ function JournalDrawerContent({ owner, bookingId, opener, onClosed, onSaved }: P
         <p className="break-all text-xs text-muted-foreground">Buchungsreferenz: {row.id}</p>
       </>}
     </ResourceState>
-    {!archived && posting && <PostingDialog owner={owner} ids={ids} opener={posting} onSaved={() => { changed.current = true; onSaved() }} onClosed={() => { setPosting(null); if (changed.current) { changed.current = false; setRevision((value) => value + 1) } }} />}
   </BookkeepingDrawer>
 }

@@ -18,14 +18,12 @@ import { Button } from "@/components/ui/button"
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
 
 import {
   Empty,
-  EmptyDescription,
   EmptyHeader,
   EmptyMedia,
   EmptyTitle,
@@ -113,6 +111,7 @@ function validInvoiceTab(value: string | null): InvoiceTab | null {
     : null
 }
 function OwnerInvoicesPage({ userId, today, owner }: { userId: string; today: string; owner: InvoiceOwner }) {
+  const [headerActions, setHeaderActions] = useState<HTMLDivElement | null>(null)
   const [revision, setRevision] = useState(0)
   const searchParams = useSearchParams()
   // Einstieg aus dem Rechnungs-Drawer („Mahnung anlegen"): Der Link lädt
@@ -160,9 +159,13 @@ function OwnerInvoicesPage({ userId, today, owner }: { userId: string; today: st
   const openInvoice = useCallback((id: string, opener: HTMLElement) => {
     setSelection({ id, opener })
   }, [setSelection])
+  const removed = useCallback((id: string) => {
+    setRevision((value) => value + 1)
+    setConfirmed((value) => ({ ...value, data: value.data.filter((row) => row.id !== id) }))
+  }, [])
   const columns = useMemo(
-    () => invoiceTableColumns(today, openInvoice, documentType),
-    [today, openInvoice, documentType],
+    () => invoiceTableColumns(today, openInvoice, documentType, owner, removed),
+    [today, openInvoice, documentType, owner, removed],
   )
   const table = useTable({
     features: invoiceTableFeatures,
@@ -229,37 +232,40 @@ function OwnerInvoicesPage({ userId, today, owner }: { userId: string; today: st
     })
     setRevision((value) => value + 1)
   }
-  function removed(id: string) {
-    setRevision((value) => value + 1)
-    setConfirmed((value) => ({ ...value, data: value.data.filter((row) => row.id !== id) }))
-  }
   function finalFocus() { return document.getElementById("invoice-list-focus") }
   return (
     <div className="mx-auto flex w-full max-w-7xl flex-col gap-6 p-4 md:p-8">
       <header className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div className="flex min-w-0 flex-col gap-2">
           <h1 id="invoice-list-focus" tabIndex={-1} className="text-2xl font-semibold tracking-tight">Rechnungen</h1>
-          <p className="text-sm text-muted-foreground">
-            Entwürfe bearbeiten und den Zahlungsstand deiner Rechnungen im Blick
-            behalten.
-          </p>
         </div>
-        {!archived && tab === "invoices" && <Button
-          id="create-invoice"
-          className="w-fit shrink-0"
-          onClick={(event) => setSelection({ opener: event.currentTarget })}
-        >
-          <PlusIcon data-icon="inline-start" />
-          Rechnung erstellen
-        </Button>}
-        {!archived && tab === "quotes" && <Button
-          id="create-quote"
-          className="w-fit shrink-0"
-          onClick={() => setQuoteCreate(true)}
-        >
-          <PlusIcon data-icon="inline-start" />
-          Angebot erstellen
-        </Button>}
+        <div ref={setHeaderActions} className="flex min-w-0 flex-wrap gap-2">
+          {(tab === "invoices" || tab === "quotes") && <Button
+            variant="outline"
+            size="icon"
+            aria-label="Aktualisieren"
+            disabled={resource.loading}
+            onClick={() => setRevision((value) => value + 1)}
+          >
+            <RefreshCwIcon />
+          </Button>}
+          {!archived && tab === "invoices" && <Button
+            id="create-invoice"
+            className="w-fit shrink-0"
+            onClick={(event) => setSelection({ opener: event.currentTarget })}
+          >
+            <PlusIcon data-icon="inline-start" />
+            Rechnung erstellen
+          </Button>}
+          {!archived && tab === "quotes" && <Button
+            id="create-quote"
+            className="w-fit shrink-0"
+            onClick={() => setQuoteCreate(true)}
+          >
+            <PlusIcon data-icon="inline-start" />
+            Angebot erstellen
+          </Button>}
+        </div>
       </header>
       <RemovalRecovery resource="invoices" owner={owner} onRemoved={removed} finalFocus={finalFocus} />
       <Tabs value={tab} onValueChange={(value) => { setTab(value); setRevision((current) => current + 1); resetFilters() }} className="min-w-0 gap-6">
@@ -341,15 +347,7 @@ function OwnerInvoicesPage({ userId, today, owner }: { userId: string; today: st
                   <XIcon />
                 </Button>
               )}
-              <Button
-                variant="outline"
-                size="icon"
-                aria-label={`${noun} aktualisieren`}
-                disabled={resource.loading}
-                onClick={() => setRevision((value) => value + 1)}
-              >
-                <RefreshCwIcon />
-              </Button>
+
             </div>
           </div>
           {resource.error || invalidResponse ? (
@@ -389,13 +387,6 @@ function OwnerInvoicesPage({ userId, today, owner }: { userId: string; today: st
                     ? `Keine passenden ${noun}`
                     : archived ? `Keine ${noun} im Archiv` : `Noch keine ${noun}`}
                 </EmptyTitle>
-                <EmptyDescription>
-                  {hasFilters
-                    ? "Ändere die Suche oder setze die Filter zurück."
-                    : archived ? "Entfernte Datensätze erscheinen hier. Sie bleiben dauerhaft lesbar."
-                    : documentType === "quote" ? "Lege ein Angebot mit Positionen und Gültigkeit an."
-                    : "Erstelle deinen ersten Rechnungsentwurf. Eine Nummer wird erst bei der Finalisierung vergeben."}
-                </EmptyDescription>
               </EmptyHeader>
               {hasFilters ? (
                 <Button variant="outline" onClick={resetFilters}>
@@ -541,13 +532,14 @@ function OwnerInvoicesPage({ userId, today, owner }: { userId: string; today: st
         </TabsContent>}
         {tab === "templates" && <TabsContent value="templates" className="min-w-0">
           <TemplatesTab
+            headerActions={headerActions}
             key={`${owner.userId}:${owner.tenantId}:${owner.sessionId}`}
             today={today}
             owner={owner}
           />
         </TabsContent>}
         {tab === "reminders" && <TabsContent value="reminders" className="min-w-0">
-          <RemindersTab prefill={reminderPrefill} />
+          <RemindersTab prefill={reminderPrefill} headerActions={headerActions} />
         </TabsContent>}
       </Tabs>
       {selection && (
@@ -569,13 +561,9 @@ function OwnerInvoicesPage({ userId, today, owner }: { userId: string; today: st
           if (!next) setQuoteCreate(false)
         }}
       >
-        <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-2xl">
+        <DialogContent aria-describedby={undefined} className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle>Angebot erstellen</DialogTitle>
-            <DialogDescription>
-              Kunde, Positionen und Gültigkeit festlegen. Das Angebot lässt sich
-              später aus der Übersicht in eine Rechnung umwandeln.
-            </DialogDescription>
           </DialogHeader>
           {quoteCreate && (
             <QuoteEditor

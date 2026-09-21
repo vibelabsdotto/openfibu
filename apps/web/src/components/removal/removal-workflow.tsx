@@ -28,7 +28,11 @@ export function useRemovalPending(resource: string, owner: DocumentOwner | null 
   const raw = useSyncExternalStore(subscribe, () => owner ? removalSnapshot(resource, owner) : "", () => "")
   return !!raw
 }
-export function RemovalAction(props: SharedProps & { record: RemovalRecord; label: string; description?: string; disabled?: boolean }) {
+export function RemovalAction(props: SharedProps & {
+  record: RemovalRecord; label: string; description?: string; disabled?: boolean
+  renderTrigger?: (state: { open: () => void; disabled: boolean; hint: string | null; pending: boolean; dialogOpen: boolean }) => ReactNode
+  returnFocus?: () => HTMLElement | null | false
+}) {
   const { command, error } = usePending(props.resource, props.owner)
   const [open, setOpen] = useState(false)
   const trigger = useRef<HTMLButtonElement>(null)
@@ -37,15 +41,18 @@ export function RemovalAction(props: SharedProps & { record: RemovalRecord; labe
   const restoration = props.resource === "banking/bookings"
   const reason = error ?? (command && !own ? "Zuerst den offenen Auftrag in dieser Übersicht prüfen." : removalActionBlockReason(props.resource, props.record))
   const hint = own ? "Der Auftrag ist noch nicht bestätigt. Nur den gespeicherten Status prüfen." : reason ?? (props.disabled ? "Zuerst offene Änderungen oder Aufträge abschließen." : null)
-  if (props.record.archived && !own && !restoration) return <p className="text-sm text-muted-foreground">{reason}</p>
-  return <div className="flex min-w-0 flex-col items-start gap-2">
+  if (props.record.archived && !own && !restoration && !props.renderTrigger) return <p className="text-sm text-muted-foreground">{reason}</p>
+  const disabled = !!error || (!own && (!!reason || !!props.disabled))
+  return <>
+    {props.renderTrigger ? props.renderTrigger({ open: () => setOpen(true), disabled, hint, pending: !!own, dialogOpen: open }) : <div className="flex min-w-0 flex-col items-start gap-2">
     <Button ref={trigger} type="button" variant="outline" className="h-auto min-h-8 max-w-full whitespace-normal" aria-describedby={hint ? reasonId : undefined} title={hint ?? undefined}
-      disabled={!!error || (!own && (!!reason || props.disabled))} onClick={() => setOpen(true)}>
+      disabled={disabled} onClick={() => setOpen(true)}>
       <Trash2Icon data-icon="inline-start" />{own ? "Auftragsstatus prüfen" : restoration ? "Kontobewegung wieder aufnehmen" : props.resource === "banking/imports" ? "Import zurückziehen" : "Löschen"}
     </Button>
     {hint && <p id={reasonId} className={own || error ? "text-xs text-muted-foreground" : "sr-only"}>{hint}</p>}
-    <RemovalDialog {...props} description={props.description ?? deleted} open={open} setOpen={setOpen} command={own ? command : null} blocked={!!reason || !!props.disabled} trigger={() => trigger.current} />
-  </div>
+    </div>}
+    <RemovalDialog {...props} description={props.description ?? deleted} open={open} setOpen={setOpen} command={own ? command : null} blocked={!!reason || !!props.disabled} trigger={() => props.returnFocus?.() ?? trigger.current} />
+  </>
 }
 export function RemovalRecovery(props: SharedProps) {
   const { command: pending, error } = usePending(props.resource, props.owner)
@@ -65,7 +72,7 @@ export function RemovalRecovery(props: SharedProps) {
   </>
 }
 function RemovalDialog({ resource, owner, record, label, description, command, open, setOpen, blocked, trigger, finalFocus, onRemoved, onClosed }: SharedProps & {
-  record: RemovalRecord; label: string; description: string; command: RemovalCommand | null; open: boolean; setOpen: (open: boolean) => void; blocked: boolean; trigger: () => HTMLElement | null; onClosed?: () => void
+  record: RemovalRecord; label: string; description: string; command: RemovalCommand | null; open: boolean; setOpen: (open: boolean) => void; blocked: boolean; trigger: () => HTMLElement | null | false; onClosed?: () => void
 }) {
   const [busy, setBusy] = useState(false)
   const restoration = resource === "banking/bookings"

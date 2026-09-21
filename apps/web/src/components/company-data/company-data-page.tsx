@@ -199,6 +199,9 @@ function OwnerCompanyDataPage({ userId, owner }: { userId: string; owner: Invoic
                   archived={archived}
                   data={rows}
                   loading={resource.loading}
+                  owner={owner}
+                  onRemoved={(id) => removed(area.value, id)}
+                  finalFocus={finalFocus}
                   onRefresh={() => refresh(area.value)}
                   onOpen={
                     area.value === "products"

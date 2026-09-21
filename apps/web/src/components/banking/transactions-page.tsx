@@ -18,7 +18,8 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { toast } from "@/components/ui/toast"
-import { RemovalAction, RemovalRecovery } from "@/components/removal/removal-workflow"
+import { RemovalRecovery } from "@/components/removal/removal-workflow"
+import { BankingRowMenu } from "./banking-row-menu"
 import {
   bankingConfigurationMessage, bankingError, bankingRequest, currentBankingOwner,
   type BankConnection, type BankingOwner, type BankingStatus, type ImportSummary, type PageResult,
@@ -275,7 +276,7 @@ function OwnerTransactions({ userId, owner, status, today, onCommitted, onOpenTr
                 <TableCell>{formatBankDate(run.from)}<span className="block text-muted-foreground">bis {formatBankDate(run.to)}</span></TableCell>
                 <TableCell><Badge variant={run.status === "failed" ? "destructive" : "secondary"}>{run.archived ? "Zurückgezogen / archiviert" : runStatusLabels[run.status]}</Badge></TableCell>
                 <TableCell className="min-w-52 max-w-80 whitespace-normal"><div className="flex flex-wrap gap-1">{Object.entries(importStatusLabels).map(([value, label]) => <Badge key={value} variant="outline">{label}: {run.counts[value as keyof typeof run.counts]}</Badge>)}</div></TableCell>
-                <TableCell className="min-w-64 max-w-80 whitespace-normal"><div className="flex flex-col items-start gap-2"><Button variant="outline" size="sm" onClick={(event) => openPreview(run.id, event.currentTarget)} aria-label={`Import ${run.connection_name} vom ${formatBankDate(run.from)} bis ${formatBankDate(run.to)} öffnen`}>{run.status === "preview" ? "Vorschau prüfen" : "Details ansehen"}</Button>{!run.archived && <RemovalAction resource="banking/imports" owner={owner} record={run} label={`Bankimport ${run.connection_name}`} description="Alle noch aktiven, von diesem Import angelegten Kontobewegungen werden zurückgezogen. Ungebuchte Entwürfe werden davon gelöst, nicht gelöscht. Geschützte Verwendungen sperren den gesamten Auftrag. Originaldateien, Importhistorie und fremde Importläufe bleiben erhalten und im Archiv zugänglich. Es erfolgt kein neuer Bankkontakt." onRemoved={() => { setRevision((value) => value + 1); onCommitted(); toast.add({ title: "Bankimport zurückgezogen", type: "success", timeout: 5000 }) }} finalFocus={() => document.getElementById("import-history-title")} />}</div></TableCell>
+                <TableCell className="w-12"><BankingRowMenu label={`Import ${run.connection_name} vom ${formatBankDate(run.from)} bis ${formatBankDate(run.to)}`} onOpen={(opener) => openPreview(run.id, opener)} openLabel={run.status === "preview" ? "Vorschau prüfen" : "Details ansehen"} removal={{ resource: "banking/imports", owner, record: run, label: `Bankimport ${run.connection_name}`, description: "Alle noch aktiven, von diesem Import angelegten Kontobewegungen werden zurückgezogen, nicht endgültig gelöscht. Der tatsächliche Geldfluss bleibt unverändert. Ungebuchte Entwürfe werden davon gelöst, nicht gelöscht. Geschützte Verwendungen sperren den gesamten Auftrag. Originaldateien, Importhistorie und fremde Importläufe bleiben erhalten und im Archiv zugänglich. Es erfolgt kein neuer Bankkontakt.", disabled: history.loading, onRemoved: () => { setRevision((value) => value + 1); onCommitted() }, finalFocus: () => document.getElementById("import-history-title") }} /></TableCell>
               </TableRow>)}</TableBody>
             </Table>
           </div>

@@ -4,15 +4,17 @@ import { useState } from "react"
 import Link from "next/link"
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
-import { Button } from "@/components/ui/button"
+import { Button, buttonVariants } from "@/components/ui/button"
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
+  Drawer,
+  DrawerContent,
+  DrawerDescription,
+  DrawerFooter,
+  DrawerHeader,
+  DrawerTitle,
+} from "@/components/ui/drawer"
+import { Separator } from "@/components/ui/separator"
+import { cn } from "@/lib/utils"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import {
@@ -58,14 +60,17 @@ export function InvoiceTemplateDraftDialog({
   template,
   sellers,
   today,
+  finalFocus,
   onClose,
 }: {
   owner: InvoiceOwner
   template: InvoiceTemplate
   sellers: InvoiceContact[]
   today: string
+  finalFocus?: () => HTMLElement | null | false
   onClose: () => void
 }) {
+  const [open, setOpen] = useState(true)
   const explicitIndexes = template.items
     .map((item, index) => ({ item, index }))
     .filter(({ item }) => item.service_period?.kind === "explicit")
@@ -96,7 +101,7 @@ export function InvoiceTemplateDraftDialog({
 
   async function submit(event: React.FormEvent) {
     event.preventDefault()
-    if (busy || created) return
+    if (busy || created || !open) return
     const errors: Record<string, string> = {}
     if (!monthPattern.test(month)) errors.month = "Bitte einen Monat im Format JJJJ-MM angeben."
     if (!sellerId) errors.seller_contact_id = "Bitte die eigene Firma (Aussteller) wählen."
@@ -171,15 +176,24 @@ export function InvoiceTemplateDraftDialog({
   }
 
   return (
-    <Dialog open onOpenChange={(open) => { if (!open) onClose() }}>
-      <DialogContent className="max-h-[90dvh] min-w-0 overflow-y-auto sm:max-w-xl" showCloseButton={false}>
-        <DialogHeader>
-          <DialogTitle>Entwurf aus Vorlage</DialogTitle>
-          <DialogDescription>
-            {template.name}: erzeugt einen eigenständigen Rechnungsentwurf für einen
-            bewusst gewählten Monat. Keine Nummerierung, keine Buchung, kein Versand.
-          </DialogDescription>
-        </DialogHeader>
+    <Drawer
+      open={open}
+      swipeDirection="right"
+      onOpenChange={(next, details) => {
+        if (!next && busy) details.cancel()
+        else setOpen(next)
+      }}
+      onOpenChangeComplete={(next) => { if (!next) onClose() }}
+    >
+      <DrawerContent finalFocus={finalFocus} className="h-dvh w-full max-w-full sm:w-[min(54rem,calc(100vw-3rem))] motion-reduce:transition-none">
+        <DrawerHeader className="gap-2 p-4 sm:p-6">
+          <DrawerTitle>Entwurf aus Vorlage</DrawerTitle>
+          <DrawerDescription className="[overflow-wrap:anywhere]">
+            {template.name}
+          </DrawerDescription>
+        </DrawerHeader>
+        <Separator />
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto p-4 sm:p-6">
         {created ? (
           <div className="flex min-w-0 flex-col gap-4">
             <Alert>
@@ -197,20 +211,9 @@ export function InvoiceTemplateDraftDialog({
                   <dt className="text-muted-foreground">Brutto</dt>
                   <dd>{formatMinorEur(created.gross_total)}</dd>
                 </dl>
-                <p className="mt-2">
-                  Der Entwurf verbraucht keine Rechnungsnummer. Du findest ihn in der
-                  Rechnungsübersicht.
-                </p>
               </AlertDescription>
             </Alert>
-            <DialogFooter>
-              <Button variant="outline" className="h-auto whitespace-normal" onClick={onClose}>
-                Schließen
-              </Button>
-              <Button className="h-auto whitespace-normal" render={<Link href="/invoices" />}>
-                Zu den Rechnungen
-              </Button>
-            </DialogFooter>
+
           </div>
         ) : (
           <>
@@ -414,17 +417,26 @@ export function InvoiceTemplateDraftDialog({
                 )}
               </fieldset>
             </form>
-            <DialogFooter>
-              <Button variant="outline" className="h-auto whitespace-normal" onClick={onClose} disabled={busy}>
-                Abbrechen
-              </Button>
-              <Button form="template-draft-form" type="submit" className="h-auto whitespace-normal" disabled={busy}>
-                {busy ? "Entwurf wird angelegt …" : "Entwurf anlegen"}
-              </Button>
-            </DialogFooter>
+
           </>
         )}
-      </DialogContent>
-    </Dialog>
+        </div>
+        <Separator />
+        <DrawerFooter className="p-4 sm:flex-row sm:justify-end sm:p-6">
+          <Button variant="outline" className="h-auto min-h-8 whitespace-normal" onClick={() => setOpen(false)} disabled={busy}>
+            {created ? "Schließen" : "Abbrechen"}
+          </Button>
+          {created ? (
+            <Link className={cn(buttonVariants(), "h-auto min-h-8 whitespace-normal")} href="/invoices">
+              Zu den Rechnungen
+            </Link>
+          ) : (
+            <Button form="template-draft-form" type="submit" className="h-auto min-h-8 whitespace-normal" disabled={busy || !open}>
+              {busy ? "Entwurf wird angelegt …" : "Entwurf anlegen"}
+            </Button>
+          )}
+        </DrawerFooter>
+      </DrawerContent>
+    </Drawer>
   )
 }

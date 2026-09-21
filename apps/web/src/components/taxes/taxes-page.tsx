@@ -2,6 +2,7 @@
 
 import { useState } from "react"
 import { AlertCircleIcon, InfoIcon, RefreshCwIcon, ScanTextIcon } from "lucide-react"
+import { ClosingsSection } from "@/components/bookkeeping/closings-section"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -47,6 +48,7 @@ export function TaxesPage({ userId, initialMonth }: { userId: string; initialMon
         <div className="min-w-0 border-b pb-1">
           <TabsList variant="line" className="max-w-full justify-start px-0" aria-label="Steuerbereiche">
             <TabsTrigger value="ustva" className="h-auto whitespace-normal text-left">Umsatzsteuervoranmeldung</TabsTrigger>
+            <TabsTrigger value="closings" className="h-auto whitespace-normal text-left">Abschluss</TabsTrigger>
           </TabsList>
         </div>
         <TabsContent value="ustva" className="flex min-w-0 flex-col gap-5">
@@ -102,6 +104,9 @@ export function TaxesPage({ userId, initialMonth }: { userId: string; initialMon
               </>}
           </TabsContent>
           </Tabs>
+        </TabsContent>
+        <TabsContent value="closings" className="min-w-0">
+          <ClosingsSection />
         </TabsContent>
       </Tabs>
       {report && review?.key === reviewKey && <UstvaReview key={reviewKey} userId={userId} report={report} label={label} opener={review.opener} onClosed={() => setReview(null)} />}
