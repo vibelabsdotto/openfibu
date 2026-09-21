@@ -451,6 +451,46 @@ function taxMethod(
 function dueVat(rate: number): string {
   return rate === 7 ? '3801' : '3806';
 }
+/** de-DE date for the mail body; ISO date in, dd.mm.yyyy out. */
+function emailDate(value: string): string {
+  return value.replace(/^(\d{4})-(\d{2})-(\d{2})$/, '$3.$2.$1');
+}
+/** de-DE amount for the mail body: EUR decimal comma, two decimals. */
+function emailAmount(value: string | number): string {
+  const plain =
+    typeof value === 'number' ? value.toFixed(2) : Number(value).toFixed(2);
+  const [integer, fraction = ''] = plain.split('.');
+  return `${integer.replace(/\B(?=(\d{3})+(?!\d))/g, '.')},${fraction}`;
+}
+/** Absendername kommt aus den Firmendaten der Rechnung; Env bleibt Adressbasis. */
+function composeEmailFrom(
+  envFrom: string,
+  sellerName: string | undefined,
+): string {
+  const match = envFrom.match(/^(.*)<([^<]+)>$/);
+  const address = (match ? match[2] : envFrom).trim();
+  const name = sellerName?.trim();
+  if (!name) return address;
+  return `${name.replace(/[<>@\r\n]/g, '').trim()} <${address}>`;
+}
+/** Mailtext: Anrede, Anbei-Satz (mit Termin) und Grußformel mit Firmenname. */
+function composeEmailText(
+  kind: 'Angebot' | 'Rechnung',
+  number: string,
+  issueDate: string | null,
+  grossEur: string | number,
+  deadline: { label: string; date: string } | null,
+  sellerName: string | undefined,
+): string {
+  const article = kind === 'Angebot' ? 'das' : 'die';
+  const reference = `${kind} ${number}${
+    issueDate ? ` vom ${emailDate(issueDate)}` : ''
+  } über ${emailAmount(grossEur)} EUR`;
+  const sentence = deadline
+    ? `anbei ${article} ${reference} (${deadline.label} ${emailDate(deadline.date)}).`
+    : `anbei ${article} ${reference}.`;
+  return `Guten Tag,\n\n${sentence}\n\nMit freundlichen Grüßen\n${sellerName ?? ''}`.trimEnd();
+}
 function deferredVat(rate: number): string {
   return rate === 7 ? '3811' : '3816';
 }
@@ -1961,14 +2001,33 @@ export class InvoicesService {
         await tx.execute(sql`select journal_lock_tenant(${tenantId()}::uuid)`);
         const { invoice: header, linkedAttachments: verifiedAttachments } =
           await this.recheckSendTx(tx, id, dto);
-        result = await sendEmail(config, {
-          to,
-          cc: copies.cc,
-          bcc: copies.bcc,
-          subject: `${invoice.document_type === 'quote' ? 'Angebot' : 'Rechnung'} ${invoice.number}`,
-          text: `${invoice.document_type === 'quote' ? 'Angebot' : 'Rechnung'} ${invoice.number}, brutto ${invoice.gross_total_eur} EUR.`,
-          attachments: [...attachments, ...verifiedAttachments],
-        });
+        const sellerName = snapStr(invoice.seller_snapshot, 'name');
+        const isQuote = invoice.document_type === 'quote';
+        const deadline = isQuote
+          ? invoice.valid_until
+            ? { label: 'gültig bis', date: invoice.valid_until }
+            : null
+          : invoice.due_date
+            ? { label: 'fällig am', date: invoice.due_date }
+            : null;
+        result = await sendEmail(
+          { ...config, from: composeEmailFrom(config.from, sellerName) },
+          {
+            to,
+            cc: copies.cc,
+            bcc: copies.bcc,
+            subject: `${isQuote ? 'Angebot' : 'Rechnung'} ${invoice.number} – ${sellerName}`,
+            text: composeEmailText(
+              isQuote ? 'Angebot' : 'Rechnung',
+              invoice.number,
+              invoice.issue_date,
+              invoice.gross_total_eur ?? '',
+              deadline,
+              sellerName,
+            ),
+            attachments: [...attachments, ...verifiedAttachments],
+          },
+        );
         if (result.status !== 'accepted')
           throw new HttpException(
             {
