@@ -132,7 +132,6 @@ export const COMMAND_FLAGS = {
   "booking add": [...GLOBAL_FLAGS, "type", "date", "amount", "tax-date", "tax-rate", "tax-amount", "currency", "coa", "counter-coa", "contact", "category", "doc-number", "document-number", "iban", "notes", "status"],
   "booking update": [...GLOBAL_FLAGS, "id", "type", "date", "amount", "tax-date", "tax-rate", "tax-amount", "currency", "coa", "counter-coa", "contact", "category", "doc-number", "document-number", "iban", "notes", "status"],
   "booking rm": [...GLOBAL_FLAGS, "id"],
-  "booking post": [...GLOBAL_FLAGS, "id"],
   "booking reverse": [...GLOBAL_FLAGS, "id", "reason"],
   "booking link-doc": [...GLOBAL_FLAGS, "id", "document-id"],
   "booking unlink-doc": [...GLOBAL_FLAGS, "id", "document-id"],
@@ -298,7 +297,7 @@ export async function cmdBookings(args, ctx) {
   console.log(`\n${rows.length}/${total} Buchung(en) auf ${url}`);
 }
 
-export const BOOKING_HELP = `vibe-accounting booking — show | add | update | entry add | journal | journal show | tax-cases | rm | post | reverse | link-doc | unlink-doc | suggest
+export const BOOKING_HELP = `vibe-accounting booking — show | add | update | entry add | journal | journal show | tax-cases | rm | reverse | link-doc | unlink-doc | suggest
 
 Usage:
   vibe-accounting booking show --id <id>
@@ -309,11 +308,10 @@ Usage:
                               [--tax-rate <n>] [--coa <id>] [--counter-coa <id>]
                               [--contact <id>] [--category <id>] [--doc-number <v>]
                               [--iban <v>] [--currency EUR] [--notes <v>]
-                              [--status draft|posted]
+                              [--status draft]
                               (standardmäßig draft, auch mit beiden Konten)
   vibe-accounting booking update --id <id> [--amount <eur> ...]
   vibe-accounting booking rm --id <id>   (nur drafts; sonst reverse)
-  vibe-accounting booking post --id <id>   (draft festschreiben)
   vibe-accounting booking reverse --id <id> [--reason <v>]   (Storno per Gegenbuchung)
   vibe-accounting booking link-doc --id <bookingId> --document-id <docId>
   vibe-accounting booking unlink-doc --id <bookingId> --document-id <docId>
@@ -407,14 +405,6 @@ export async function cmdBookingRm(args, ctx) {
   emit(ctx, `✓ Buchung gelöscht ${id}`, data);
 }
 
-export async function cmdBookingPost(args, ctx) {
-  const { url, key } = connect(args.instance);
-  const id = need(args, "id", "vibe-accounting booking post needs --id <id>");
-  const data = await writeBooking(url, { key, method: "POST", path: `/v1/bookings/${encodeURIComponent(id)}/post`, id, expected: { status: "posted" } });
-  const b = data?.booking ?? data;
-  emit(ctx, `✓ Buchung festgeschrieben und zurückgelesen ${b.id}\n${bookingTaxLines(b)}\n${bookingStatusLines(b)}`, data);
-}
-
 export async function cmdBookingReverse(args, ctx) {
   const { url, key } = connect(args.instance);
   const id = need(args, "id", "vibe-accounting booking reverse needs --id <id>");
@@ -424,8 +414,10 @@ export async function cmdBookingReverse(args, ctx) {
   const b = data?.booking ?? data;
   const originalData = await request(url, { path: `/v1/bookings/${encodeURIComponent(id)}`, token: key });
   const original = originalData?.booking ?? originalData;
-  if (!sameBookingId(original?.id, id) || original.lifecycle !== "reversed" || !sameBookingId(original.reversed_by, b.id) || !sameBookingId(b.reversal_of, id)) throw new UsageError(`Stornorücklesung nicht bestätigt. booking show ${id} --json lesen; nicht erneut stornieren.`);
-  emit(ctx, `✓ Buchung storniert ${id} → Gegenbuchung ${b.id}, beide zurückgelesen\n${bookingTaxLines(b)}\n${bookingStatusLines(b)}`, data);
+  const historical = original?.lifecycle === "reversed" && sameBookingId(original.reversed_by, b.id);
+  const pending = b.lifecycle === "draft" && original?.lifecycle === "posted" && (original.reversed_by === null || sameBookingId(original.reversed_by, b.id));
+  if (!sameBookingId(original?.id, id) || !sameBookingId(b.reversal_of, id) || (!historical && !pending)) throw new UsageError(`Stornorücklesung nicht bestätigt. booking show ${id} --json lesen; nicht erneut stornieren.`);
+  emit(ctx, `✓ Gegenbuchung ${b.id} zu ${id}, beide zurückgelesen${b.lifecycle === "draft" ? "; geschützter Entwurf bis zur Periodensperre" : ""}\n${bookingTaxLines(b)}\n${bookingStatusLines(b)}`, data);
 }
 
 export async function cmdBookingLinkDoc(args, ctx, unlink = false) {

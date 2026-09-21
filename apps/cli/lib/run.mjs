@@ -14,7 +14,7 @@ export const HANDLERS = {
   bookings: C.cmdBookings,
   'booking show': C.cmdBookingShow, 'booking add': C.cmdBookingAdd,
   'booking update': C.cmdBookingUpdate, 'booking rm': C.cmdBookingRm,
-  'booking post': C.cmdBookingPost, 'booking reverse': C.cmdBookingReverse,
+  'booking reverse': C.cmdBookingReverse,
   'booking link-doc': C.cmdBookingLinkDoc,
   'booking unlink-doc': (a, c) => C.cmdBookingLinkDoc(a, c, true),
   'booking suggest': C.cmdBookingSuggest,
@@ -149,6 +149,7 @@ async function local(command, args, ctx) {
 export async function run(argv, mainHelp) {
   const { flags, positional } = parseArgs(argv);
   const ctx = { json: flags.json === true };
+  if (positional[0] === 'booking' && (positional[1] === 'post' || (['add', 'update', 'entry'].includes(positional[1]) && flags.status === 'posted'))) throw new ApiError('Festschreibung nur mit period preview und period lock.', 409, { error: 'use_period_lock' });
   if (flags.instance !== undefined && flags.context !== undefined) throw new UsageError('--instance und --context dürfen nicht gemeinsam verwendet werden');
   if (flags.version === true) {
     validateFlags('version', flags, GLOBAL);
@@ -222,14 +223,20 @@ export function reportError(error, json) {
   const result = { error: code, detail: error instanceof Error ? error.message : String(error), ...(status !== undefined ? { status } : {}) };
   for (const name of ['unknown_fields', 'valid_fields']) if (Array.isArray(body[name])) result[name] = body[name];
   for (const name of ['blocking_issues', 'warning_issues']) if (Array.isArray(body[name])) result[name] = body[name].filter((item) => item && typeof item.code === 'string' && typeof item.action === 'string').map((item) => ({ code: item.code, action: item.action, ...(Array.isArray(item.ids) ? { ids: item.ids.filter((id) => typeof id === 'string') } : {}) }));
+  if (['period_lock_blocked', 'period_lock_changed'].includes(body.error)) {
+    for (const name of ['blocking_issues', 'warning_issues']) if (Array.isArray(body[name])) result[name] = body[name].filter((item) => item && typeof item.id === 'string' && typeof item.code === 'string' && typeof item.message === 'string').map(({ id, code, message }) => ({ id, code, message }));
+  }
   if (body.error === 'invoice_required_fields') {
     if (typeof body.stage === 'string') result.stage = body.stage;
     if (Array.isArray(body.fields)) result.fields = body.fields;
   }
+  const issueLines = (title, issues) => ['period_lock_blocked', 'period_lock_changed'].includes(body.error)
+    ? [title, ...issues.map((item) => `  ${item.id}: ${item.code}: ${item.message}`)]
+    : controlIssueLines(title, issues);
   const output = json ? `${JSON.stringify(result, null, 2)}\n` : [
     `✗ ${result.detail}`, ...requiredFieldLines(result.fields),
-    ...(result.blocking_issues ? controlIssueLines('Blocker [blocking_issues]', result.blocking_issues) : []),
-    ...(result.warning_issues ? controlIssueLines('Interne Hinweise [warning_issues, nicht blockierend]', result.warning_issues) : []),
+    ...(result.blocking_issues ? issueLines('Blocker [blocking_issues]', result.blocking_issues) : []),
+    ...(result.warning_issues ? issueLines('Interne Hinweise [warning_issues, nicht blockierend]', result.warning_issues) : []),
   ].join('\n') + '\n';
   process.stderr.write(output.replace(/\bva(?:i)?_[a-zA-Z0-9_]+/g, "[redacted]"));
   process.exitCode = 1;

@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { PERIOD_HELP } from './period-commands.mjs';
 import { BOOKING_STATUS_HELP, COMMAND_FLAGS, CONTACT_DETAILS_HELP } from './commands.mjs';
 import { EXTRA_ROUTES, extraFlags } from './extra-commands.mjs';
 import { BOOLEAN_FLAGS } from './args.mjs';
@@ -43,7 +44,7 @@ const ENUMS = {
   'legal-ground': ['agreed_repayment'],
 };
 const CHOICES = {
-  'booking:type': ['bank', 'entry'], 'booking:status': ['draft', 'posted'],
+  'booking:type': ['bank', 'entry'], 'booking:status': ['draft'],
   'booking:tax-rate-status': TAX_RATE_STATUSES, 'booking:input-tax-deduction': INPUT_TAX_DEDUCTIONS, 'booking:posting-kind': ['manual', 'payment'],
   'booking:lifecycle': BOOKING_LIFECYCLES,
   'booking journal:origin': ['manual', 'invoice', 'payment', 'asset', 'import', 'correction', 'other'],
@@ -104,6 +105,10 @@ const CONDITIONAL = {
   'report account-statement': [{ when: { format: 'csv' }, required: ['out'] }],
 };
 const NOTES = {
+  'period preview': PERIOD_HELP,
+  'period lock': PERIOD_HELP,
+  'period lock-command': PERIOD_HELP,
+  'period unlock': 'Entsperrt nur für Ergänzungen mit ausdrücklichem --reason. Bestehende Journalzeilen bleiben unverändert. Neue Sperre verlangt neue Vorschau und neuen Schlüssel.',
   'contact add': CONTACT_DETAILS_HELP,
   'contact update': CONTACT_DETAILS_HELP,
   'invoice add': INVOICE_REQUIRED_FIELDS_HELP,
@@ -131,11 +136,10 @@ const NOTES = {
   'tokens create': 'Token-Erstellung verlangt eine berechtigte Web-Session unter /settings/tokens. Die Token-CLI kann keine Tokens erzeugen oder eigene Scopes hochstufen. Nur für ausdrücklich gewünschte optionale Erfassungsrichtlinien als Owner read, write und admin wählen. Standard sind 30 Tage; --expires-in-days erlaubt 1 bis 90. --no-expiry sendet ausdrücklich expiresInDays:null, kein automatischer Ablauf bis zum Widerruf. Nicht mit --expires-in-days kombinieren. Bei Verlust sofort widerrufen; bestehende Tokens werden nicht verlängert.',
   'auth login': 'Prüft /health und /v1/stats und speichert den Token privat. Keine Tokenausgabe. Pipe/Datei erlauben genau einen abschließenden LF oder CRLF, keine Leerzeichen.',
   doctor: 'Nur GET /health und GET /v1/stats. 403 beweist keine ungültige Identität. Keine erfundenen Scopes oder Benutzerangaben; kein Schreibtest.',
-  'booking add': `Immer standardmäßig Entwurf, auch mit beiden Konten. --status posted fordert Festschreibung an; API prüft Konten und Belege.\n${BOOKING_TAX_HELP}`,
+  'booking add': `Immer Entwurf bis zur Periodensperre, auch mit beiden Konten.\n${BOOKING_TAX_HELP}`,
   'booking update': `Ändert nur Entwürfe. Ausgelassene Felder bleiben unverändert; die API prüft den vollständigen Entwurf.\n${BOOKING_TAX_HELP}`,
   'booking entry add': `Erstellt standardmäßig eine Entry-Kontierung als Entwurf am angegebenen Bankkopf. Die API prüft denselben Steuerfallvertrag wie bei booking add. Rücklesung prüft die konkrete Kind-ID und parent_booking_id.\n${BOOKING_TAX_HELP}`,
   'booking rm': 'Nur löschbare Entwürfe. Festgeschriebene Buchungen mit booking reverse korrigieren.',
-  'booking post': 'Festschreibung mit serverseitiger Konten-, Perioden- und Belegprüfung.',
   'booking reverse': 'Erzeugt Gegenbuchung, löscht keine Buchungshistorie.',
   'invoice finalize': `${MONTHLY_SERVICE_HELP}\n\n${INVOICE_PDF_HELP}`,
   'invoices': INVOICE_TRACKING_HELP,
@@ -180,6 +184,8 @@ function sample(o, command) {
   if (o.type === 'decimal') return '19.99';
   if (o.type === 'date') return '2026-01-15';
   if (o.type === 'url') return 'http://localhost:3020';
+  if (o.name === 'period') return '2026-01';
+  if (o.name === 'expected-fingerprint') return "'<64-kleine-hexzeichen-aus-preview>'";
   if (o.name === 'payment-terms') return `'{"kind":"relative","anchor":"issue_date","days":14}'`;
   if (command === 'invoice-template add' && o.name === 'items') return `'[{"description":"Beratung [MONAT JAHR]","quantity":"1","unit":"Monat","net_price":199900,"tax_rate":"19","service_period":{"kind":"month","offset":0}}]'`;
   if (command === 'invoice service-event add' && o.name === 'command') return `'{"type":"complete","item_id":"<uuid>","date":"2026-08-31","completed_confirmed":true}'`;
@@ -244,7 +250,7 @@ export function leafHelp(command) {
 
 export function llmsDocs(catalog, full = false) {
   const intro = `# VibeAccounting Agent-CLI\n\nDeutschsprachige Buchhaltung. Plain ESM, Node >=22, keine externen Laufzeitabhängigkeiten.\n\n## Verbindliche Regeln\n\n- Tests ausschließlich lokal auf http://localhost:3020, niemals auf Produktion. Produktion nur für ausdrücklich beauftragte echte beleggestützte Vorgänge.\n- Vor jedem Schreibauftrag Ziel mit context show oder doctor --json prüfen. Keine Testbuchungen oder erfundenen Belege, Beträge, Identitäten, Scopes oder Behördenannahmen.\n- --json liefert rohe API-Daten auf stdout. Fehler als JSON auf stderr, Exit 1. Erfolg nicht aus leerem stdout ableiten.\n- EUR als Dezimalstrings übergeben; API-Minor-Units haben SCALE=4. Keine clientseitige Buchhaltungslogik erfinden.\n- Vollständige IDs unverändert verwenden. Bei paginierten Listen --page und --limit verwenden, maximal 100. invoice tax-supplement list liefert dagegen das vollständige Array ohne Paging-Optionen.\n- Vor Mutation präzise Blatthilfe lesen: vibe-accounting invoice refund add --help. commands --json enthält Typen, Pflichtfelder, Bedingungen, Aliase und Wirkungen.\n- write ändert Daten; download schreibt lokale Dateien; conditional-write kann schreiben. Import ohne --commit ist Vorschau. Keine blinden Wiederholungen nach Transportfehlern.\n- Tokens niemals ausgeben oder in Befehlszeilen/Logs kopieren. auth login --token-stdin oder --token-file verwenden. Tokenformat exakt va_ plus 48 kleine Hexzeichen. Genau ein LF/CRLF am Ende der Pipe/Datei erlaubt.\n- Kontextdateien enthalten ausschließlich URLs, niemals Tokens. context add dev --url http://localhost:3020 --scope local; context use dev --scope local. Änderungen verlangen explizites local/global.\n- Auswahl: --instance > ACCOUNTING_INSTANCE > lokale Auswahl > globale Auswahl. --context ist explizite Auswahl vor Umgebung; gemeinsam mit --instance verboten. Gleiche Namen: lokal vor global, --scope bei context show überschreibt dies. Aktive Kontexte werden nur in ihrem eigenen Scope aufgelöst.\n- context use ersetzt die bisherige Instanz im gleichen Scope. Gleichzeitiges instance/context in einer Datei ist ein Fehler, kein stiller Fallback. Entfernen löscht keine Tokens. Tokenauflösung bleibt hostbasiert, lokal vor global.\n- doctor liest nur /health und /v1/stats. 401 ungültig, 403 fehlende Berechtigung, Netzwerkfehler unbestimmt. Keine erfundenen Token-Scopes oder Benutzeridentitäten. --debug enthält nur sichere Transportdiagnose auf stderr; --timeout-ms setzt eine positive Millisekundenfrist.\n- Rechnungsfinalisierung, Versand, Zahlung, Storno, Korrektur und Rückzahlung sind verschiedene Vorgänge. Abschlussvorbereitung ist kein fertiger HGB-Abschluss und keine Steuerübermittlung.\n\n## Einstieg\n\nvibe-accounting --version\nvibe-accounting commands --json\nvibe-accounting context list --json\nvibe-accounting doctor --json\nvibe-accounting completion bash\nvibe-accounting completion zsh\nvibe-accounting docs llms --full\n`;
-  const bookingNotes = `\n## Bankquelle, Zuordnung und Journal\n\n${BOOKING_STATUS_HELP}\n\n## Optionale historische Erfassungskontrollen\n\n${BOOKING_CONTROLS_HELP}\n\n## Steuerfälle, Vorsteuer und Stammkapital\n\n${BOOKING_TAX_HELP}\n`;
+  const bookingNotes = `\n## Bankquelle, Zuordnung und Journal\n\n${BOOKING_STATUS_HELP}\n\n## Optionale historische Erfassungskontrollen\n\n${BOOKING_CONTROLS_HELP}\n\n## Steuerfälle, Vorsteuer und Stammkapital\n\n${BOOKING_TAX_HELP}\n\n## Periodensperre\n\n${PERIOD_HELP}\n`;
   const invoiceNotes = `\n## Verkäuferstammdaten\n\n${CONTACT_DETAILS_HELP}\n\n${NOTES['invoice add']}\n\n## Rechnungsvorlagen\n\n${INVOICE_TEMPLATE_HELP}\n\n## Monatsleistungen und belegte Ereignisse\n\n${MONTHLY_SERVICE_HELP}\n\n## PDF-Rechnungen und Steuernummer-Ergänzungen\n\n${INVOICE_PDF_HELP}\n\n${TAX_SUPPLEMENT_HELP}\n`;
   return full ? `${intro}${bookingNotes}${invoiceNotes}\n## Vollständiger Befehlskatalog\n\n${catalog.commands.map((c) => `### ${c.name}\n\n${leafHelp(c)}\n`).join('\n')}` : `${intro}${bookingNotes}${invoiceNotes}`;
 }

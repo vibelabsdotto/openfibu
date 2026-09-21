@@ -20,9 +20,9 @@ Create, Update und Split verwenden dieselben getrennten Angaben:
   --tax-context '<JSON-Objekt>' --posting-kind manual|payment
 Nur das Literal null leert nullable Felder. Ausgelassene Update-Felder bleiben unverändert; --tax-context '{}' leert den Kontext, sonst wird das ausdrücklich übergebene Objekt gesendet. Fallabhängige Schlüssel wie legal_basis, supplier_country, customer_country, origin_country, destination_country, tax_country, vat_id und reporting_scheme prüft der Server. Keine frei erfundenen Flags oder Kontometadaten.
 Steuersätze bleiben Prozentwerte, 0.19 ist nicht 19 Prozent. known mit 0 ist ein echter Nullsteuersatz. not-applicable und unknown brauchen tax_rate:null, nicht 0. Ein ungeklärter Fall hat tax_category:null. payment ist eine technische Rolle, exempt-review kein neuer Fall. Aufzuteilen ohne bestätigten Anteil bleibt offen; keine automatische Vorsteuerberechnung oder 0%-Ableitung. Modell- und Regelversion stempelt nur der Server.
-Neue Buchungen und Splits sind standardmäßig draft, auch mit beiden Konten. --status posted ist ein ausdrücklicher Festschreibungsauftrag; Fallkombination, Belege, Konten und Perioden prüft die API.
+Neue Buchungen und Splits bleiben draft, auch mit beiden Konten. Festschreibung nur mit period preview und explizitem period lock. Generierte Quellbuchungen bleiben geschützte Entwürfe bis zur Periodensperre.
 Stammkapital: non-taxable-outside-exchange mit tax_subcase share-capital-contribution, tax_rate_status not-applicable, tax_rate null und input_tax_deduction not-applicable. Kapitalentstehung SKR04 Soll 1298 an Haben 2900 und Einzahlung Soll 1800 an Haben 1298 bleiben getrennt. Für die reine Einzahlung --posting-kind payment, nicht --tax-category payment. Vorhandenen Bankkopf und seine Entry-Kontierung verwenden, keine doppelte Zahlungsbuchung. Konto-IDs unverändert übergeben.
-Nach Create/Update/Split/Festschreibung liest die CLI die genaue Buchungs-ID zurück und vergleicht alle Steuerfelder samt null, Kontext, Rolle und Serverversionen. Erst bestätigte Rücklesung erscheint auf stdout, --json liefert das vollständige gelesene Objekt. Bei unklarem Ausgang zuerst booking show bzw. bookings lesen, nie blind erneut schreiben. Originale und historische Klassifikationsentscheidungen bleiben getrennt.`;
+Nach Create/Update/Split liest die CLI die genaue Buchungs-ID zurück und vergleicht alle Steuerfelder samt null, Kontext, Rolle und Serverversionen. Erst bestätigte Rücklesung erscheint auf stdout, --json liefert das vollständige gelesene Objekt. Bei unklarem Ausgang zuerst booking show bzw. bookings lesen, nie blind erneut schreiben. Originale und historische Klassifikationsentscheidungen bleiben getrennt.`;
 
 function choice(value, name, choices) {
   if (!choices.includes(value)) throw new UsageError(`--${name} erwartet ${choices.join('|')}`);
@@ -78,7 +78,8 @@ export function copyBookingTax(args, body, create = false) {
   if (body.tax_rate_status !== undefined && body.tax_rate !== undefined) {
     if (body.tax_rate_status === 'known' ? body.tax_rate === null : body.tax_rate !== null) throw new UsageError('known benötigt einen Prozentwert; not-applicable und unknown benötigen --tax-rate null. Keine automatische Änderung.');
   }
-  if (body.status !== undefined) choice(body.status, 'status', ['draft', 'posted']);
+  if (body.status === 'posted') throw new ApiError('Festschreibung nur mit period preview und period lock.', 409, { error: 'use_period_lock' });
+  if (body.status !== undefined) choice(body.status, 'status', ['draft']);
   if (create && body.status === undefined) body.status = 'draft';
   return body;
 }

@@ -230,7 +230,7 @@ Nur das Literal `null` leert ein nullable Feld. Ausgelassene Update-Felder bleib
 
 `known` mit `--tax-rate 0` ist ein echter Nullsteuersatz. `not-applicable` und `unknown` benötigen dagegen `tax_rate: null`. Ein fehlender Satz wird nie als 0 angezeigt oder übertragen; 0.19 wird nicht zu 19 Prozent. `to-apportion` bleibt ohne bestätigten Anteil offen. Die CLI berechnet weder Reverse Charge noch Vorsteuer oder steuerliche Sonderfälle. `tax_model_version` und `tax_rule_version` sind ausschließlich Serverangaben, keine Schreiboptionen.
 
-Neue Buchungen und Splits sind immer standardmäßig `draft`, auch mit beiden Konten. `--status posted` bleibt der ausdrücklich gewählte Festschreibungsauftrag. `posting_kind: payment` ersetzt keinen Steuerfall. `payment` und `exempt-review` werden als neue Fall-IDs abgewiesen; ungeklärt ist `tax_category: null`. Konten-, Beleg-, Perioden- und Fachprüfungen liegen bei der API.
+Neue Buchungen und Splits bleiben bis zur Periodensperre `draft`, auch mit beiden Konten. `--status posted` und der alte Einzelauftrag liefern `use_period_lock`, ohne zu schreiben. `posting_kind: payment` ersetzt keinen Steuerfall. `payment` und `exempt-review` werden als neue Fall-IDs abgewiesen; ungeklärt ist `tax_category: null`. Konten-, Beleg-, Perioden- und Fachprüfungen liegen bei der API.
 
 ### Belegte Stammkapitalvorgänge
 
@@ -251,11 +251,11 @@ vibe-accounting booking add --type entry --date '<tatsaechlicher-tag>' --amount 
 vibe-accounting booking show '<buchungs-id>' --json
 ```
 
-Die spätere Einzahlung Soll 1800 an Haben 1298 verwendet denselben fachlichen Unterfall und `--posting-kind payment`. Einen vorhandenen Bankkopf über `booking entry add --id '<bankkopf-id>'` kontieren, nicht einen zweiten Bankeingang oder eine zusätzliche freie Zahlung anlegen. Für beide Vorgänge die tatsächlichen Konto-IDs und Originalnachweise verwenden. Nicht aus Betrag, Konto oder Steuerbetrag 0 auf den Sachverhalt schließen. Festschreibung bleibt ein eigener ausdrücklicher Auftrag mit `booking post`.
+Die spätere Einzahlung Soll 1800 an Haben 1298 verwendet denselben fachlichen Unterfall und `--posting-kind payment`. Einen vorhandenen Bankkopf über `booking entry add --id '<bankkopf-id>'` kontieren, nicht einen zweiten Bankeingang oder eine zusätzliche freie Zahlung anlegen. Für beide Vorgänge die tatsächlichen Konto-IDs und Originalnachweise verwenden. Nicht aus Betrag, Konto oder Steuerbetrag 0 auf den Sachverhalt schließen. Festschreibung erfolgt ausschließlich über `period preview` und den getrennten ausdrücklichen Auftrag `period lock`.
 
 ### Rücklesung und Journal
 
-Nach Create, Update, Split und Festschreibung liest die CLI automatisch die konkrete Buchung über `GET /v1/bookings/:id`. Sie vergleicht die Steuerangaben mit Auftrag und Schreibantwort, einschließlich `null`, Prozentwerten, Kontextobjekt, Rolle und serverseitigen Modell-/Regelversionen. Bei Splits muss die gelesene `parent_booking_id` zum gewählten Kopf passen. Storno liest sowohl Gegenbuchung als auch Ursprung und prüft die gegenseitigen Verweise. Erst bestätigte Rücklesung erzeugt Erfolgsausgabe; `--json` liefert das vollständige zurückgelesene API-Objekt. Bei fehlenden Feldern, abweichendem Zustand oder einem Lesefehler erscheint keine Erfolgsausgabe. Eine fehlgeschlagene Rücklesung nimmt einen bereits erfolgten Schreibvorgang nicht zurück. Vor einer Wiederholung zuerst lesen, niemals blind erneut schreiben.
+Nach Create, Update und Split liest die CLI automatisch die konkrete Buchung über `GET /v1/bookings/:id`. Sie vergleicht die Steuerangaben mit Auftrag und Schreibantwort, einschließlich `null`, Prozentwerten, Kontextobjekt, Rolle und serverseitigen Modell-/Regelversionen. Bei Splits muss die gelesene `parent_booking_id` zum gewählten Kopf passen. Storno liest sowohl Gegenbuchung als auch Ursprung und prüft die gegenseitigen Verweise. Erst bestätigte Rücklesung erzeugt Erfolgsausgabe; `--json` liefert das vollständige zurückgelesene API-Objekt. Bei fehlenden Feldern, abweichendem Zustand oder einem Lesefehler erscheint keine Erfolgsausgabe. Eine fehlgeschlagene Rücklesung nimmt einen bereits erfolgten Schreibvorgang nicht zurück. Vor einer Wiederholung zuerst lesen, niemals blind erneut schreiben.
 
 `booking show` samt Splits, `bookings` und Kontierungsvorschläge zeigen Steuerfall, Unterfall, Satzstatus, Steuersatz, Vorsteuerbehandlung, Anteil, Grundlage, Begründung, Kontext, Rolle und Versionen getrennt. Fehlende Metadaten bleiben sichtbar unbekannt. Historische Klassifikationsentscheidungen werden getrennt von der ursprünglichen Kategorie gelesen, nicht als Neuanlageweg verwendet.
 
@@ -268,6 +268,28 @@ vibe-accounting booking journal show '<entry-id>' --json
 Die Journalabfragen verwenden die bestehenden Endpunkte `/v1/bookings/journal` und `/v1/bookings/journal/:id`. Antworten bleiben unverändert, einschließlich aller Steuerfelder, Konten, Originalverweise, Pagination, Jahre, Historie und Blocker. Nur Journal-Entries, keine Bankköpfe oder zusätzliche berechnete Steuerzeilen. Der aktive Lebenszyklus und Filter enthält ausschließlich `draft`, `posted`, `reversed`. Bankzuordnung, `journal_status` und der kompatible Anzeigestatus `open|linked|ok` bleiben davon getrennt.
 
 Rechnungspositionen behalten ihren bestehenden Prozent- und SCALE=4-Vertrag. `invoice show --json` und Vorlagenrücklesung behalten zusätzliche Servermetadaten. Beim Kopieren in eine neue Vorlage oder einen Rechnungsentwurf werden serverseitige Buchungs-/Steuermetadaten nicht als frei gewählte Steuerwirkung mitgeschrieben. Das bestehende Positionsfeld `tax_rate` und seine Nullwerte bleiben erhalten. Keine neue Steuerfinalisierung durch bloße Metadatenübernahme.
+
+## Periodensperre
+
+```sh
+vibe-accounting period preview --period 2026-01 --instance http://localhost:3020 --json
+# Vorschau prüfen und vollständigen Auftrag samt Schlüssel vor POST aufbewahren.
+vibe-accounting period lock --period 2026-01 \
+  --expected-fingerprint '<exakte-64-kleine-hexzeichen-aus-vorschau>' \
+  --idempotency-key '<aufbewahrte-uuid>' --instance http://localhost:3020 --json
+vibe-accounting period lock-command --period 2026-01 \
+  --idempotency-key '<dieselbe-uuid>' --instance http://localhost:3020 --json
+```
+
+`period preview` ruft ausschließlich `GET /v1/periods/:period/lock-preview` auf. Auswahl sind alle aktiven Entry-Entwürfe, deren Buchungsmonat **oder effektiver Steuermonat** zur Periode gehört. Effektives Steuerdatum ist `tax_date ?? booking_date`. Daher gehören auch Buchungen anderer Monate zur Auswahl. Ausgabe enthält beide Daten, exakte IDs, Fingerprint, Steuerkomponenten, Blocker und Warnungen unverändert.
+
+`period lock` sendet ausschließlich den ausdrücklich bestätigten Auftrag an `POST /v1/periods/:period/lock-commit`: `{version:"period-lock-v1",expected_fingerprint,idempotency_key,note?}`. Fingerprint bleibt exakt erhalten, Schlüssel muss eine UUID sein, Notiz höchstens 500 Zeichen. Keine automatische Vorschau, kein automatisches Commit aus einem Lesebefehl, kein Retry. Owner erforderlich, Tokens brauchen `write` und `admin`; für Vorschau/Rücklesung `read` und `admin`. Für die Rücklesung nach Commit sind daher ebenfalls Leserechte erforderlich.
+
+Nach Commit liest die CLI `GET /v1/periods/:period/lock-commands/:key`, prüft Version, Periode, exakte IDs, `committed`, aktuellen Sperrzustand gegen `GET /v1/periods` sowie jede betroffene Zeile über `GET /v1/bookings/journal/:id` als `posted` oder `reversed`. Erst danach erscheint der gelesene Auftrag auf stdout. Fehler ergeben keine Erfolgsausgabe. Ein Lesefehler rollt keinen bereits gespeicherten Auftrag zurück. Bei unklarem Ausgang genau `period lock-command` mit derselben Periode und demselben Schlüssel lesen. `null` beweist nicht, dass ein laufender Auftrag gescheitert ist. Payload und Schlüssel behalten; niemals automatisch mit neuem Schlüssel wiederholen.
+
+`committed:true` bezeichnet den historischen Auftrag, `locked` den aktuellen Zustand. Nach `period unlock --period YYYY-MM --reason '<belegte-begründung>'` kann deshalb `locked:false` zurückkommen. Replay sperrt nicht erneut und bucht keine späteren Ergänzungen. Dafür sind neue Vorschau und neuer Schlüssel nötig. Entsperren ändert keine bestehenden Journalzeilen.
+
+Alle neuen Journalbuchungen aus Rechnungen, Zahlungen, Korrekturen, Erstattungen, Monatsleistungen, Anlagen und Gegenbuchungen bleiben bis zur Periodensperre Entwürfe. Generierte Quellbuchungen bleiben geschützt, nicht frei editierbar. Historische Antworten und Versionen bleiben unverändert; aus einer erfolgreichen Quelloperation folgt keine Festschreibung. Periodensperre ist kein Jahresabschluss, keine Einreichung oder Bestätigung rechtlicher Vollständigkeit.
 
 ## Abschlussvorbereitung
 
@@ -513,7 +535,7 @@ Bei älteren Servern bleiben fehlende oder unbekannte Felder unbekannt. Die CLI 
 
 ## Buchungsnachweise und optionale Erfassungskontrollen
 
-Der während der Prüfung gelandete Vertrag `apps/api/src/bookings/evidence-contract.md` ergänzt `booking add` und `booking entry add` um `--document-id`. Damit kann die API die Originalverknüpfung und Festschreibung atomar prüfen. Ohne ausreichenden Nachweis wird ausdrücklich ein Entwurf mit `--status draft` angelegt. Die CLI ändert dabei keine Geschäfts- oder Steuerdaten.
+Der während der Prüfung gelandete Vertrag `apps/api/src/bookings/evidence-contract.md` ergänzt `booking add` und `booking entry add` um `--document-id`. Damit kann die API die Originalverknüpfung prüfen. Jede neue Buchung bleibt bis zur Periodensperre ein Entwurf, auch mit ausreichendem Nachweis. Die CLI ändert dabei keine Geschäfts- oder Steuerdaten.
 
 - `booking controls [--from YYYY-MM-DD --to YYYY-MM-DD]` trennt echte Nachweis-, Journal- und offene Zuordnungsprobleme in `blocking_issues` von nicht blockierenden internen Frist- und Historienhinweisen in `warning_issues`. Die lesbare Ausgabe zeigt getrennte Abschnitte; `--json` erhält alle Felder unverändert. `policy`, `items`, `issues`, `capture_reviewed`, Fristen und `history_gap` bleiben als tatsächliche historische Kontrolldaten sichtbar. Einzelne historische Codes oder ein fehlendes `capture_reviewed` sind keine pauschale Sperre. Fehlende Kontrollarrays älterer Server bleiben unbekannt. Es gibt keinen frei gesetzten Prüfzeitpunkt.
 - `booking capture-policy` liest die aktuelle optionale Richtlinie oder `null`. Eine Richtlinie ist keine Voraussetzung für Bankimport, Festschreibung oder UStVA. `booking capture-policy add --general-capture-days 7 --draft-post-days 30 --cash-coa-ids '<JSON-UUID-Array>' --timezone Europe/Berlin --reason <begründung>` bleibt für ausdrücklich gewünschte interne Fristregeln verfügbar. Nur bei diesem optionalen Schreibauftrag sind alle Felder Pflicht; Tage und UUID-Array werden typisiert, nicht als Strings gesendet. Ohne Auftrag werden weder Standardwerte geraten noch Richtlinien automatisch angelegt.

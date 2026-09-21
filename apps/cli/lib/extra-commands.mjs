@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { PERIOD_ROUTES, runPeriod } from './period-commands.mjs';
 import { assertInstance, connect, download, request, UsageError } from './client.mjs';
 import { booleanFlag, integerFlag } from './fields.mjs';
 import { FINANCIAL_ROUTES, bookingControlsText, runCloseCalculators, validateFinancial } from './financial-commands.mjs';
@@ -10,6 +11,7 @@ import { removeWorkflowRecord } from './workflow-removal.mjs';
 // Additional adapters share only transport/field copying, never accounting logic.
 export const EXTRA_ROUTES = {
   ...FINANCIAL_ROUTES,
+  ...PERIOD_ROUTES,
   ...INVOICE_TEMPLATE_ROUTES,
   ...MONTHLY_SERVICE_ROUTES,
   'booking tax-cases': { path: '/v1/bookings/tax-cases' },
@@ -56,8 +58,7 @@ export const EXTRA_ROUTES = {
   'number-ranges rm': { method: 'DELETE', path: '/v1/number-ranges/:id' },
   'number-ranges next': { path: '/v1/number-ranges/next', query: ['kind'], required: ['kind'] },
   periods: { path: '/v1/periods' },
-  'period lock': { method: 'POST', path: '/v1/periods/:period/lock', fields: ['note'] },
-  'period unlock': { method: 'POST', path: '/v1/periods/:period/unlock', fields: ['reason', 'note'] },
+  'period unlock': { method: 'POST', path: '/v1/periods/:period/unlock', fields: ['reason', 'note'], required: ['reason'] },
   'report trial-balance': { path: '/v1/reports/trial-balance', query: ['as-of'], required: ['as-of'] },
   'report ledger': { path: '/v1/reports/ledger', query: ['account', 'from', 'to'], required: ['account', 'from', 'to'] },
   'report balance-sheet': { path: '/v1/reports/balance-sheet', query: ['as-of'], required: ['as-of'] },
@@ -77,6 +78,7 @@ export function extraFlags(spec) {
 }
 
 export async function runExtra(command, args, ctx) {
+  if (Object.hasOwn(PERIOD_ROUTES, command)) return runPeriod(command, args);
   if (Object.hasOwn(INVOICE_TEMPLATE_ROUTES, command)) return runInvoiceTemplate(command, args);
   if (Object.hasOwn(MONTHLY_SERVICE_ROUTES, command)) return runMonthlyService(command, args);
   const spec = EXTRA_ROUTES[command];
