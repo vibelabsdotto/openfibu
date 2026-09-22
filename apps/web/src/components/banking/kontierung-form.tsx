@@ -15,7 +15,7 @@ import { toast } from "@/components/ui/toast"
 import { validBankDetail, validKontierungDraft, validKontierungPreview, type BankSuggestion, type BankTransactionDetail, type KontierungDraft, type KontierungPayload, type KontierungPreview } from "@/lib/bank-transactions"
 import { BookkeepingApiError, BookkeepingUiError, bookkeepingError, bookkeepingId, bookkeepingRequest, currentBookkeepingOwner, type BookkeepingOwner } from "@/lib/bookkeeping-api"
 import { formatMoney, isIsoDate, minorInput, parseMinor } from "@/lib/invoices"
-import { inputTaxDeductionLabels, taxRateStatusLabels, taxRecord, type InputTaxDeduction, type TaxRateStatus } from "@/lib/tax-model"
+import { inputTaxDeductionLabels, isPurchaseWithoutVat, purchaseWithoutVatLabel, sameTaxFields, supportsPurchaseWithoutVat, taxRateStatusLabels, taxRecord, type InputTaxDeduction, type TaxRateStatus } from "@/lib/tax-model"
 import { allocationAvailable, assertCommand, clearCommand, commandStorageKey, confirmKontierung, freeze, readCommand, requestSignal, storeCommand, useBankCommand } from "./transaction-commands"
 
 type FormValues = {
@@ -130,6 +130,9 @@ export function KontierungForm({ owner, row, suggestion, opener, onSaved, onClos
         signal.throwIfAborted()
         if (version !== formVersion.current || controller.signal.aborted) return
         if (!validKontierungPreview(value, row.id)) throw new BookkeepingUiError("Die Kontierungsprüfung konnte nicht vollständig bestätigt werden.")
+        if (value.can_save && isPurchaseWithoutVat({ ...payload, tax_amount: 0 }) && (!value.draft || !isPurchaseWithoutVat(value.draft)
+          || !sameTaxFields({ ...payload, tax_model_version: value.draft.tax_model_version, tax_rule_version: value.draft.tax_rule_version }, value.draft)
+          || value.effect.tax_components_expected)) throw new BookkeepingUiError("Die Prüfung bestätigt die gewählte Erfassung ohne Umsatzsteuer nicht unverändert. Nicht speichern; Steuerangaben erneut prüfen.")
         setChecked(freeze({ serial: currentSerial, payload, preview: value }))
         if (!value.can_save) setError("Die Prüfung meldet Blocker. Bitte die Hinweise beachten.")
       } catch (cause) { if (!controller.signal.aborted && version === formVersion.current) throw cause }
@@ -196,6 +199,10 @@ export function KontierungForm({ owner, row, suggestion, opener, onSaved, onClos
     })
   }
   const selectedCase = catalog.data?.cases.find((item) => item.id === form.taxCategory)
+  const purchaseWithoutVatAvailable = supportsPurchaseWithoutVat(selectedCase) && form.postingKind === "manual" && (!form.taxSubcase || form.taxSubcase === "ordinary")
+  const purchaseWithoutVatSelected = isPurchaseWithoutVat({ tax_category: form.taxCategory, tax_subcase: form.taxSubcase || null,
+    tax_rate_status: form.taxRateStatus, tax_rate: form.taxRateStatus === "known" ? form.taxRate : null,
+    input_tax_deduction: form.deduction, posting_kind: form.postingKind, tax_amount: 0 })
   const requiredFields = [...new Set([...(selectedCase?.required_fields ?? []), ...(selectedCase?.subcases.find((item) => item.id === form.taxSubcase)?.required_fields ?? [])])]
   const disabled = busy || !!pending || !storageReady
   const accountOptions = [{ value: "", label: accounts.loading ? "Konten werden geladen" : "Konto wählen" }, ...(accounts.data ?? []).map((account) => ({ value: account.id, label: `${account.number} ${account.name}` }))]
@@ -221,6 +228,8 @@ export function KontierungForm({ owner, row, suggestion, opener, onSaved, onClos
         <Field><FieldLabel htmlFor="kontierung-tax-date">Steuerdatum</FieldLabel><Input id="kontierung-tax-date" type="date" disabled={disabled} value={form.taxDate} onChange={(event) => change({ taxDate: event.target.value })} /><FieldDescription>Leer bedeutet kein abweichendes Steuerdatum.</FieldDescription></Field>
         <Field><FieldLabel>Steuerfall</FieldLabel><BookkeepingSelect label="Steuerfall" disabled={disabled || !catalog.data} value={form.taxCategory} options={[{ value: "", label: "Kein bestätigter Steuerfall" }, ...(catalog.data?.cases ?? []).map((item) => ({ value: item.id, label: item.label }))]} onChange={(taxCategory) => change({ taxCategory, taxSubcase: "" })} /></Field>
         <Field><FieldLabel>Unterfall</FieldLabel><BookkeepingSelect label="Unterfall" disabled={disabled || !selectedCase} value={form.taxSubcase} options={[{ value: "", label: "Kein Unterfall" }, ...(selectedCase?.subcases ?? []).map((item) => ({ value: item.id, label: item.label }))]} onChange={(taxSubcase) => change({ taxSubcase })} /></Field>
+        {purchaseWithoutVatAvailable && <Field className="sm:col-span-2"><FieldLabel>Einkauf ohne Umsatzsteuer</FieldLabel><Button variant="outline" className="h-auto min-h-8 w-fit max-w-full whitespace-normal" disabled={disabled} aria-pressed={purchaseWithoutVatSelected} onClick={() => change({ taxRateStatus: "not-applicable", taxRate: "", deduction: "not-deductible", deductionPercent: "", deductionBasis: "", deductionReason: "" })}>{purchaseWithoutVatLabel}</Button><FieldDescription>Nur für tatsächlich ohne Umsatzsteuer erfassten Aufwand. Rechnungen mit ausgewiesener Umsatzsteuer über den normalen Weg mit bekanntem Steuersatz erfassen, auch bei nicht abziehbarer Vorsteuer. Dies ist kein Verzicht auf Reverse Charge. Reine Kursdifferenzen sind ein anderer Vorgang.</FieldDescription></Field>}
+        {purchaseWithoutVatSelected && <Alert className="sm:col-span-2"><AlertTitle>{purchaseWithoutVatLabel}</AlertTitle><AlertDescription>Steuersatz nicht anwendbar, Steuerbetrag 0, kein Vorsteuerabzug. Den vollen Aufwand als Buchungsbetrag eingeben. Die Kontenwahl allein bestimmt diese Behandlung nicht. DATEV-Export weiterhin nicht unterstützt.</AlertDescription></Alert>}
         <Field><FieldLabel>Satzstatus</FieldLabel><BookkeepingSelect label="Satzstatus" disabled={disabled} value={form.taxRateStatus} options={Object.entries(taxRateStatusLabels).map(([value, label]) => ({ value, label }))} onChange={(value) => change({ taxRateStatus: value as TaxRateStatus })} /><FieldDescription>0 % ist ein bekannter Steuersatz, nicht „nicht anwendbar“.</FieldDescription></Field>
         <Field><FieldLabel htmlFor="kontierung-rate">Steuersatz (%)</FieldLabel><Input id="kontierung-rate" inputMode="decimal" disabled={disabled || form.taxRateStatus !== "known"} value={form.taxRate} onChange={(event) => change({ taxRate: event.target.value })} /><FieldDescription>{selectedCase ? `Sätze laut Katalog: ${selectedCase.allowed_rates.join(", ") || "Kein bekannter Satz"}` : "Erst den fachlichen Fall auswählen."}</FieldDescription></Field>
         <Field><FieldLabel>Vorsteuerabzug</FieldLabel><BookkeepingSelect label="Vorsteuerabzug" value={form.deduction} disabled={disabled} options={Object.entries(inputTaxDeductionLabels).map(([value, label]) => ({ value, label }))} onChange={(value) => change({ deduction: value as InputTaxDeduction })} /></Field>
@@ -234,7 +243,7 @@ export function KontierungForm({ owner, row, suggestion, opener, onSaved, onClos
       {preview && <><Separator /><div className="flex flex-col gap-2 text-sm"><p className="font-medium">Geprüfte Wirkung</p><p>{formatMoney(preview.effect.amount, preview.effect.currency)} · Steuer {formatMoney(preview.effect.tax_amount, preview.effect.currency)}</p><p>Bankwirkung {formatMoney(preview.effect.bank_effect, preview.effect.currency)}</p><p>Soll {preview.accounts.debit?.number} {preview.accounts.debit?.name} · Haben {preview.accounts.credit?.number} {preview.accounts.credit?.name}</p></div>
         {preview.blocking_issues.map((issue, index) => <Alert key={`block:${index}`} variant="destructive"><AlertTitle>Blocker</AlertTitle><AlertDescription>{issue.message}<span className="block text-xs">Prüfcode: {issue.code}</span></AlertDescription></Alert>)}
         {preview.warning_issues.map((issue, index) => <Alert key={`warning:${index}`}><AlertTitle>Hinweis</AlertTitle><AlertDescription>{issue.message}<span className="block text-xs">Prüfcode: {issue.code}</span></AlertDescription></Alert>)}
-        <TaxDetails value={preview.tax} catalog={catalog.data} />
+        <TaxDetails value={preview.draft ?? preview.tax} catalog={catalog.data} />
       </>}
     </>}
   </BookkeepingDrawer>

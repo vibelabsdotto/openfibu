@@ -3,7 +3,7 @@
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { inputTaxDeductionLabels, taxCategoryText, taxRateStatusLabels, taxRateText, taxSupportLabels, type TaxCaseCatalog, type TaxCaseSupport, type TaxFields } from "@/lib/tax-model"
+import { inputTaxDeductionLabels, isPurchaseWithoutVat, purchaseWithoutVatLabel, taxCategoryText, taxRateStatusLabels, taxRateText, taxSupportLabels, type TaxCaseCatalog, type TaxCaseSupport, type TaxFields } from "@/lib/tax-model"
 import type { TaxCatalogResource } from "./use-tax-case-catalog"
 
 const text = (value: string | null | undefined) => value === undefined ? "Nicht übermittelt" : value === null ? "Nicht angegeben" : value
@@ -15,21 +15,23 @@ export function TaxCatalogState({ resource, onRetry }: { resource: TaxCatalogRes
   if (resource.loading) return <p role="status" className="text-xs text-muted-foreground">Steuerfallkatalog wird geladen. Support noch nicht bestätigt.</p>
   return <Alert><AlertTitle>Steuerfallkatalog nicht bestätigt</AlertTitle><AlertDescription>{resource.error || "Fallbezeichnungen und Unterstützung sind derzeit nicht verfügbar. Gespeicherte IDs bleiben sichtbar."}{onRetry && <Button variant="outline" className="w-fit" onClick={onRetry}>Katalog erneut laden</Button>}</AlertDescription></Alert>
 }
-export function TaxCaseSummary({ value, catalog }: { value: Partial<TaxFields>; catalog: TaxCaseCatalog | null }) {
+export function TaxCaseSummary({ value, catalog }: { value: Partial<TaxFields> & { tax_amount?: number }; catalog: TaxCaseCatalog | null }) {
   const selected = catalog?.cases.find((item) => item.id === value.tax_category)
   return <div className="flex max-w-80 min-w-48 flex-col gap-1 whitespace-normal text-xs">
     <span className="break-words">{taxCategoryText(value.tax_category, catalog)}</span>
+    {isPurchaseWithoutVat(value) && <span className="break-words">{purchaseWithoutVatLabel}</span>}
     <span className="break-words text-muted-foreground">{taxRateText(value.tax_rate, value.tax_rate_status)} · {value.input_tax_deduction ? inputTaxDeductionLabels[value.input_tax_deduction] ?? value.input_tax_deduction : "Vorsteuer nicht übermittelt"}</span>
     {value.tax_subcase && <span className="break-words text-muted-foreground">{selected?.subcases.find((subcase) => subcase.id === value.tax_subcase)?.label ?? value.tax_subcase}</span>}
     {selected && (!selected.support.posting || !selected.support.ustva || !selected.support.datev) && <span className="break-words text-muted-foreground">Nicht unterstützt: {(["posting", "ustva", "datev"] as const).filter((key) => !selected.support[key]).map((key) => taxSupportLabels[key]).join(", ")}</span>}
   </div>
 }
 /** Displays stored facts only. Support flags never authorize an individual write. */
-export function TaxDetails({ value, catalog }: { value: Partial<TaxFields>; catalog: TaxCaseCatalog | null }) {
+export function TaxDetails({ value, catalog }: { value: Partial<TaxFields> & { tax_amount?: number }; catalog: TaxCaseCatalog | null }) {
   const selected = catalog?.cases.find((item) => item.id === value.tax_category)
   const subcase = selected?.subcases.find((item) => item.id === value.tax_subcase)
   return <section aria-label="Gespeicherte Steuerangaben" className="flex w-full min-w-0 flex-col gap-3 text-sm">
     <div className="flex flex-wrap items-center gap-2"><h3 className="font-medium">Steuerangaben</h3>{value.tax_category === null && <Badge variant="outline">Steuerfall ungeklärt</Badge>}{selected && <Badge variant="outline">{selected.kind === "correction" ? "Korrekturereignis" : "Geschäftsfall"}</Badge>}</div>
+    {isPurchaseWithoutVat(value) && <p className="break-words">{purchaseWithoutVatLabel}. Kein Nullsteuersatz. DATEV-Export weiterhin nicht unterstützt.</p>}
     <dl className="grid min-w-0 gap-3 sm:grid-cols-2">
       <div className="min-w-0"><dt className="text-muted-foreground">Steuerfall</dt><dd className="break-words">{taxCategoryText(value.tax_category, catalog)}{value.tax_category && <span className="block break-all text-xs text-muted-foreground">{value.tax_category}</span>}</dd></div>
       <div className="min-w-0"><dt className="text-muted-foreground">Unterfall</dt><dd className="break-words">{subcase?.label ?? text(value.tax_subcase)}{subcase && <span className="block break-all text-xs text-muted-foreground">{subcase.id}</span>}</dd></div>

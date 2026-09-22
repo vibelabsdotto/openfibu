@@ -24,6 +24,7 @@ export type TaxCase = {
   kind: "transaction" | "correction"
   subcases: TaxSubcase[]
   allowed_rates: number[]
+  rate_statuses?: TaxRateStatus[]
   input_tax_deductions: string[]
   required_fields: string[]
   support: TaxCaseSupport
@@ -36,6 +37,21 @@ export const taxSupportLabels: Record<keyof TaxCaseSupport, string> = {
 export const taxRateStatusLabels: Record<TaxRateStatus, string> = { known: "Bekannt", "not-applicable": "Nicht anwendbar", unknown: "Ungeklärt" }
 export const inputTaxDeductionLabels: Record<InputTaxDeduction, string> = {
   deductible: "Abziehbar", "not-deductible": "Nicht abziehbar", "to-apportion": "Aufzuteilen", "not-applicable": "Nicht anwendbar", unknown: "Ungeklärt",
+}
+export const purchaseWithoutVatLabel = "Ohne Umsatzsteuer / Vorsteuerabzug (DATEV 490)"
+/** A shortcut for an existing server-supported combination, not a new case. */
+export function supportsPurchaseWithoutVat(item: TaxCase | undefined): boolean {
+  return item?.id === "domestic-purchase" && item.support.capture
+    && item.rate_statuses?.includes("not-applicable") === true
+    && item.input_tax_deductions.includes("not-deductible")
+}
+/** Never infer this from an account, supplier, zero amount or deduction alone. */
+export function isPurchaseWithoutVat(value: Partial<TaxFields> & { tax_amount?: number }): boolean {
+  return value.tax_category === "domestic-purchase"
+    && (value.tax_subcase === null || value.tax_subcase === "ordinary")
+    && value.tax_rate_status === "not-applicable" && value.tax_rate === null
+    && value.input_tax_deduction === "not-deductible" && value.posting_kind === "manual"
+    && value.tax_amount === 0
 }
 export function taxRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value)
@@ -95,6 +111,7 @@ export function parseTaxCaseCatalog(value: unknown): TaxCaseCatalog | null {
         || (subcase.required_fields !== undefined && !textArray(subcase.required_fields)) || (subcase.support !== undefined && !validSupport(subcase.support)) || (subcase.blocking_reason !== undefined && !nullableText(subcase.blocking_reason)))
       || new Set(item.subcases.map((subcase) => subcase.id)).size !== item.subcases.length
       || !Array.isArray(item.allowed_rates) || item.allowed_rates.some((rate) => typeof rate !== "number" || !Number.isFinite(rate))
+      || (item.rate_statuses !== undefined && (!Array.isArray(item.rate_statuses) || item.rate_statuses.some((status) => typeof status !== "string" || !Object.hasOwn(taxRateStatusLabels, status))))
       || !textArray(item.input_tax_deductions) || !textArray(item.required_fields) || !validSupport(item.support) || !nullableText(item.blocking_reason)) return null
   }
   if (new Set(value.cases.map((item) => item.id)).size !== value.cases.length) return null
