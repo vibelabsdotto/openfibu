@@ -6,7 +6,7 @@ export type PaymentTerms =
   | { kind: "relative"; anchor: "issue_date"; days: number; text?: string }
   | { kind: "fixed"; due_date: string; text?: string }
   | { kind: "custom"; text: string; due_date?: string }
-export type FieldIssue = { path: string; message: string }
+export type FieldIssue = { path: string; message: string; code?: string; requirement?: string }
 export type DraftPaymentTerms = {
   kind?: PaymentTerms["kind"]
   anchor?: "issue_date"
@@ -130,6 +130,22 @@ export type Invoice = ArchiveMetadata & {
   invoice_format?: "pdf" | "xrechnung"
   pdf_business_case?: "domestic-standard" | null
   pdf_recipient_consent?: boolean
+  pending_tax?: {
+    mode?: "owner_force"
+    override_reason_code?: "missing_seller_tax_id"
+    accepted_at: string
+    accepted_by: string
+    completion_due_date: string
+  } | null
+  tax_completion_status?: "not_required" | "needs_supplement" | "needs_transmission" | "transmission_unknown" | "provider_accepted"
+  delivery_status?: "not_sent" | "sending" | "unknown" | "failed" | "provider_accepted"
+  delivery_attempt?: {
+    idempotency_key: string
+    to: string
+    cc: string[]
+    bcc: string[]
+    status: "sending" | "unknown" | "failed" | "provider_accepted"
+  } | null
   send_attempts?: Array<{
     idempotency_key: string | null
     to: string
