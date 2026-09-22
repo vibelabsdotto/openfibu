@@ -144,7 +144,8 @@ export class InvoicesController {
     @Auth() auth: AuthContext,
     @Body() dto: FinalizeInvoiceDto,
   ) {
-    if (dto?.pending_tax !== undefined) assertTaxSupplementWrite(auth);
+    if (dto?.pending_tax !== undefined || dto?.force === true)
+      assertTaxSupplementWrite(auth);
     if (dto?.monthly_services !== undefined) assertTaxSupplementWrite(auth);
     return this.invoices.finalize(id, auth.email, dto ?? {}, auth);
   }
@@ -242,7 +243,7 @@ export class InvoicesController {
     @Body() dto: SendInvoiceDto,
     @Auth() auth: AuthContext,
   ) {
-    if ((await this.invoices.get(id)).pending_tax)
+    if (dto?.force === true || (await this.invoices.get(id)).pending_tax)
       assertTaxSupplementWrite(auth);
     return this.invoices.send(id, dto ?? {}, auth.email, auth);
   }

@@ -474,7 +474,7 @@ export function renderInvoicePdf(
             ),
             9,
           );
-        } else {
+        } else if (p.mode !== 'owner_force') {
           flow(
             t(
               `Tatsächlich abgeschlossener Leistungszeitraum: ${date(p.service_period_start ?? '')} bis ${date(p.service_period_end ?? '')}. Alle Positionen gehören zu diesem Zeitraum.`,
@@ -485,10 +485,15 @@ export function renderInvoicePdf(
         }
         space(6);
         flow(
-          t(
-            'Die Steuernummer wurde beantragt und ist noch nicht erteilt. Eine USt-IdNr. liegt nicht vor. Diese Rechnung ist insoweit formal unvollständig. Dieser Hinweis ersetzt die fehlende Pflichtangabe nicht. Nach Erteilung ergänzen wir die Angabe durch ein eindeutig zugeordnetes Dokument nach § 31 Absatz 5 UStDV. Eine Zusage zum Vorsteuerabzug ist damit nicht verbunden.',
-            'A tax number has been requested but has not yet been issued. No VAT ID is available. This invoice is formally incomplete in this respect. This notice does not replace the missing mandatory information. Once issued, we will supply it in a clearly referenced supplementary document under section 31(5) UStDV. This does not guarantee entitlement to input VAT deduction.',
-          ),
+          p.mode === 'owner_force'
+            ? t(
+                'Die Steuernummer oder USt-IdNr. des Rechnungsausstellers fehlt. Diese Rechnung ist insoweit formal unvollständig. § 31 Absatz 5 UStDV ermöglicht eine eindeutig zugeordnete Berichtigung, befreit aber nicht von der Pflichtangabe. Die fehlende Nummer ist separat zu ergänzen. Eine Zusage zum Vorsteuerabzug ist damit nicht verbunden.',
+                'The issuer’s tax number or VAT ID is missing. This invoice is formally incomplete in this respect. Section 31(5) UStDV allows a clearly referenced correction but does not waive the mandatory information. The missing number must be supplemented separately. This does not guarantee entitlement to input VAT deduction.',
+              )
+            : t(
+                'Die Steuernummer wurde beantragt und ist noch nicht erteilt. Eine USt-IdNr. liegt nicht vor. Diese Rechnung ist insoweit formal unvollständig. Dieser Hinweis ersetzt die fehlende Pflichtangabe nicht. Nach Erteilung ergänzen wir die Angabe durch ein eindeutig zugeordnetes Dokument nach § 31 Absatz 5 UStDV. Eine Zusage zum Vorsteuerabzug ist damit nicht verbunden.',
+                'A tax number has been requested but has not yet been issued. No VAT ID is available. This invoice is formally incomplete in this respect. This notice does not replace the missing mandatory information. Once issued, we will supply it in a clearly referenced supplementary document under section 31(5) UStDV. This does not guarantee entitlement to input VAT deduction.',
+              ),
           9,
         );
         space(16);

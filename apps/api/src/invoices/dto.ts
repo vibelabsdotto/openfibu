@@ -2,6 +2,7 @@ import { Type } from 'class-transformer';
 import {
   Allow,
   IsArray,
+  IsBoolean,
   Equals,
   ArrayMaxSize,
   MaxLength,
@@ -249,6 +250,10 @@ export class PendingTaxDto {
 }
 
 export class FinalizeInvoiceDto {
+  /** Owner assertion for missing seller tax identifiers only. */
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsBoolean()
+  force?: boolean;
   @ValidateIf((_o, value) => value !== undefined)
   @IsObject()
   @ValidateNested()
@@ -267,6 +272,10 @@ export class FinalizeInvoiceDto {
 }
 
 export class SendInvoiceDto {
+  /** Same narrow owner override as finalize, never a format conversion. */
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsBoolean()
+  force?: boolean;
   /** Explicit draft issuance format. Finalized originals are never converted. */
   @IsOptional() @IsIn(['xrechnung', 'pdf']) format?: 'xrechnung' | 'pdf';
   @IsOptional()

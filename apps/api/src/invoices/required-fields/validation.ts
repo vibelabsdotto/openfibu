@@ -895,6 +895,7 @@ export function recheckInvoice(
   if (
     pending &&
     pending.service_scope !== 'monthly_services' &&
+    pending.mode !== 'owner_force' &&
     Array.isArray(source.items)
   ) {
     if (pending.completed_single_period_confirmed !== true)

@@ -32,7 +32,13 @@ import {
 } from './pdf-invoice-policy';
 import type { FinalizeInvoiceDto, PendingTaxDto, SendInvoiceDto } from './dto';
 import { recheckInvoice } from './required-fields/validation';
-import { storedMinor } from './invoice-lifecycle-policy';
+import {
+  assertCompletedOriginal,
+  assertCompletedPdfScope,
+  storedMinor,
+  type ConcretePeriod,
+} from './invoice-lifecycle-policy';
+import { effectivePeriod } from './service-period';
 import {
   assertMonthlyPdfScope,
   assertRegisteredMonthlyOriginal,
@@ -41,7 +47,10 @@ import type { readMonthlyLedger } from './monthly-services/persistence';
 import type { ServiceItemInput } from './monthly-services/domain';
 import type { MonthlyServicesDto } from './dto';
 
-export interface PendingTax extends PendingTaxDto {
+/** Legacy application assertions are retained verbatim; forced rows omit them. */
+export interface PendingTax extends Partial<PendingTaxDto> {
+  mode?: 'owner_force';
+  override_reason_code?: 'missing_seller_tax_id';
   accepted_at: string;
   accepted_by: string;
   completion_due_date: string;
@@ -91,6 +100,7 @@ const fields = [
 ];
 export function pendingTaxFingerprint(dto: FinalizeInvoiceDto): string {
   const canonical = {
+    ...(dto.force === true ? { force: true } : {}),
     format: dto.format,
     business_case: dto.business_case,
     recipient_consent: dto.recipient_consent,
@@ -223,6 +233,40 @@ export function acceptPendingTax(
     completion_due_date: due,
   };
 }
+/** No application, consent or completed-service assertion is inferred here. */
+export function needsSellerTaxOverride(source: PdfInvoiceSource): boolean {
+  const numbers = sellerNumbers(source.seller_snapshot);
+  return (
+    !numbers.tax_number &&
+    !numbers.vat_id &&
+    !(
+      source.invoice_format === 'pdf' &&
+      Number(source.gross_total) <= SMALL_INVOICE_GROSS
+    )
+  );
+}
+export function acceptOwnerTaxOverride(
+  source: PdfInvoiceSource,
+  items: ConcretePeriod[],
+): PendingTax | null {
+  assertPendingOwner();
+  if (!needsSellerTaxOverride(source)) return null;
+  if (source.invoice_format !== 'pdf')
+    throw new BadRequestException({ error: 'force_requires_pdf' });
+  assertCompletedPdfScope(source, items);
+  const due = items
+    .map((item) =>
+      completionDueDate(effectivePeriod(source, item).service_period_end!),
+    )
+    .sort()[0];
+  return {
+    mode: 'owner_force',
+    override_reason_code: 'missing_seller_tax_id',
+    accepted_at: new Date().toISOString(),
+    accepted_by: currentTenant().email,
+    completion_due_date: due,
+  };
+}
 export interface TaxCompletionDeadline {
   item_id: string;
   kind: 'service' | 'advance';
@@ -350,6 +394,7 @@ export async function sendPendingTax(
   database: DatabaseService,
   invoiceId: string,
   dto: SendInvoiceDto,
+  prepareDraft?: (tx: DbExecutor) => Promise<void>,
 ): Promise<{
   ok: true;
   delivery_status: PendingDeliveryStatus;
@@ -360,6 +405,7 @@ export async function sendPendingTax(
     throw new BadRequestException({ error: 'invalid_idempotency_key' });
   const actor = currentTenant().email;
   const reservation = await database.transaction(async (tx) => {
+    await tx.execute(sql`select journal_lock_tenant(${tenantId()}::uuid)`);
     await assertWorkflowRecordActive(tx, 'invoice', invoiceId);
     await tx.execute(
       sql`select pg_advisory_xact_lock(hashtextextended(${`invoice-email:${tenantId()}`},0))`,
@@ -367,6 +413,7 @@ export async function sendPendingTax(
     await tx.execute(
       sql`select pg_advisory_xact_lock(hashtextextended(${`pending-tax-send:${tenantId()}:${invoiceId}`},0))`,
     );
+    await prepareDraft?.(tx);
     const rows = await tx.execute(
       sql`select * from invoices where tenant_id=${tenantId()} and id=${invoiceId} for update`,
     );
@@ -451,8 +498,13 @@ export async function sendPendingTax(
         to,
         authoritative: () => {
           if (!combined) {
-            assertInvoiceOriginal(original);
-            assertPdfScope(original);
+            if (original.pending_tax?.mode === 'owner_force') {
+              assertCompletedOriginal(original, items.rows as ConcretePeriod[]);
+              assertCompletedPdfScope(original, items.rows as ConcretePeriod[]);
+            } else {
+              assertInvoiceOriginal(original);
+              assertPdfScope(original);
+            }
           }
         },
       },
@@ -509,7 +561,7 @@ export async function sendPendingTax(
     cc: reservation.copies.cc,
     bcc: reservation.copies.bcc,
     subject: `Rechnung ${reservation.original.number}`,
-    text: 'Anbei die formal unvollständige Rechnung. Die fehlende Steuernummer wird nach Erteilung separat ergänzt. Keine Zusage zum Vorsteuerabzug.',
+    text: 'Anbei die formal unvollständige Rechnung. Die fehlende Steuernummer oder USt-IdNr. ist separat zu ergänzen. § 31 Absatz 5 UStDV ermöglicht die Berichtigung, befreit aber nicht von der Pflichtangabe. Keine Zusage zum Vorsteuerabzug.',
     attachments: [
       {
         filename: `Rechnung-${invoiceId}.pdf`,

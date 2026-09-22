@@ -84,7 +84,25 @@ Tragende Quellen wurden im bereitgestellten Rechtsbericht geprüft. Es wurde kei
 - §13 UStG: https://www.gesetze-im-internet.de/ustg_1980/__13.html. Rechnungsdatum, Leistungszeitraum und Vereinnahmung nicht gleichsetzen.
 - HGB §252: https://www.gesetze-im-internet.de/hgb/__252.html. Ein geplantes Enddatum ist kein Realisierungsnachweis.
 
-`recheckInvoice` benötigt deshalb die vorhandene echte Formatpolicy. Es erteilt selbst keine Steuerkennungsbefreiung. `pending_tax` muss weiterhin über `acceptPendingTax` samt Eigentümer-/Antrags-/Datums-/Formprüfung akzeptiert werden. Wenn ein akzeptiertes pending_tax am Snapshot hängt, verlangt der neue Recheck zusätzlich für jede Position genau dessen Einzelzeitraum und dessen ausdrückliche Vollendungsbestätigung. Ein Mischbeleg kann diesen bestehenden Ein-Perioden-Weg nicht nutzen. Die laufende Monatslogik muss der Elternagent separat integrieren und belegen.
+`recheckInvoice` benötigt die vorhandene Formatpolicy und erteilt selbst keine Steuerkennungsbefreiung. Der historische `pending_tax`-Antragsweg läuft unverändert über `acceptPendingTax`. Seine Einzelzeitraum- und Vollendungsbestätigung bleiben für diese alten und neu ausdrücklich gewählten Antragsrequests verbindlich. Der getrennte Owner-Override unten erfindet keine solchen Bestätigungen.
+
+### Owner-Force ohne Antragsnachweis
+
+`POST /v1/invoices/:id/finalize` und `POST /v1/invoices/:id/send` akzeptieren `force: true`. Ausschließlich Owner, bei Token zusätzlich `write` und `admin`. `false` oder Weglassen ändern den Normalweg nicht. Die Flag überspringt nur die Anwendungssperre für fehlende Verkäufer-Steuernummer und USt-IdNr. Sie bestätigt weder einen Antrag noch abgeschlossene Leistungen, Empfängerzustimmung oder einen Vorsteueranspruch.
+
+Für eine gewöhnliche unvollständige Rechnung lautet der Request:
+
+```json
+{"force":true,"format":"pdf","business_case":"domestic-standard","recipient_consent":true}
+```
+
+PDF-Zustimmung muss tatsächlich vorliegen. Ohne ausreichende Kennung liefert XRechnung `force_requires_pdf`; keine automatische Formatänderung und kein ungültiges XML. Für `/send` bleibt zusätzlich ein UUID-`idempotency_key` erforderlich; `to`, `cc` und `bcc` behalten ihre Empfängerpolicy. Ein Entwurf wird atomar mit der Versandreservierung ausgestellt. Provideraufruf erst nach Commit, bei Ablehnung bleibt das ausgestellte Original erhalten. Annahme durch den Provider bedeutet keine Zustellung. Die Rechnung bleibt wie im bestehenden Pending-Weg `final`, der Versandstand steht separat in `delivery_status`.
+
+Die Flag erfordert keinen zusätzlichen Antragstag, kein Finanzamt, keine Referenz, keinen Upload, keine Vollendungsbestätigung und keinen Freitextgrund. Bei tatsächlich fehlender Pflichtkennung speichert der Server `pending_tax: {mode:'owner_force',override_reason_code:'missing_seller_tax_id',accepted_at,accepted_by,completion_due_date}` im Original und im bestehenden `invoice.finalize`-Audit. Die Kontrollfrist wird aus den eingegebenen Leistungsdaten abgeleitet, nicht als Leistungsabschluss oder gesetzliche Fristverlängerung bestätigt. Der Owner-Override übernimmt keine Einschränkung auf einen einzigen bereits bestätigten Kalendermonat aus dem alten Antragsweg. Alle normalen Pflichtdaten, Steuerfälle, PDF-Fristen, Periodensperren, Konten-/Betragsprüfungen, Originalprüfsummen und Mandantengrenzen bleiben verbindlich. `force` zusammen mit `pending_tax` oder `monthly_services` wird als `force_combination_unsupported` abgelehnt; registrierte Monatsleistungen behalten ihren eigenen Writer.
+
+Der Finalize-Replay bindet dieselbe Rechnungs-ID an denselben Force-/Formatrequest. Es entstehen keine zweite Nummer oder Buchung. Historische Pending-Fingerprints behalten exakt ihre bisherige Kanonisierung, da das neue Feld nur bei `force: true` eingeht. Existierende Snapshots, Hashes und Originalbytes werden nicht verändert. Bei vorhandener ausreichender Kennung oder Kleinbetrags-PDF wird keine unnötige Pending-Aufgabe angelegt.
+
+Das PDF nennt die formale Unvollständigkeit. § 31 Abs. 5 UStDV erlaubt eine zugeordnete Berichtigung, keine Befreiung von Pflichtangaben und keine Vorsteuerzusage. GET/LIST behalten `needs_supplement`; die bestehende spätere Ergänzung und ihr gesonderter Versand bleiben möglich, auch bei positionsbezogenem Leistungszeitraum ohne globales Leistungsdatum. Ergänzen ändert weder Original noch Journal.
 
 ## Feldfehler
 

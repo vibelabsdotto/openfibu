@@ -62,7 +62,6 @@ import {
   sellerNumbers,
   SMALL_INVOICE_GROSS,
   allowsMissingBuyer,
-  assertInvoiceOriginal,
 } from './pdf-invoice-policy';
 import type { FinalizeInvoiceDto, SendInvoiceDto } from './dto';
 import type { AuthContext } from '../auth/auth.types';
@@ -118,6 +117,8 @@ import {
   acceptPendingTax,
   monthlyTaxDeadlines,
   assertPendingOwner,
+  acceptOwnerTaxOverride,
+  needsSellerTaxOverride,
   pendingTaxFingerprint,
   pendingTaxRead,
   sendPendingTax,
@@ -1107,6 +1108,16 @@ export class InvoicesService {
     dto: FinalizeInvoiceDto = {},
     auth?: AuthContext,
   ): Promise<InvoiceShape> {
+    if (dto.force !== undefined && typeof dto.force !== 'boolean')
+      throw new BadRequestException({ error: 'invalid_force' });
+    if (dto.force === true) {
+      assertPendingOwner();
+      if (auth) assertTaxSupplementWrite(auth);
+      if (dto.pending_tax !== undefined || dto.monthly_services !== undefined)
+        throw new BadRequestException({
+          error: 'force_combination_unsupported',
+        });
+    }
     if (
       ![undefined, 'xrechnung', 'pdf'].includes(dto.format) ||
       (dto.format !== 'pdf' &&
@@ -1156,12 +1167,15 @@ export class InvoicesService {
             );
             return;
           }
-          if (header.pending_tax && dto.pending_tax !== undefined) {
+          if (
+            header.pending_tax &&
+            (dto.pending_tax !== undefined || dto.force === true)
+          ) {
             if (header.pending_tax.service_scope === 'monthly_services')
               throw new ConflictException({ error: 'idempotency_conflict' });
             if (header.pending_tax_fingerprint !== pendingTaxFingerprint(dto))
               throw new ConflictException({ error: 'idempotency_conflict' });
-            assertInvoiceOriginal(header);
+            assertCompletedOriginal(header, await this.loadItems(id, tx));
             return;
           }
           throw new ConflictException({ error: 'invoice_locked' });
@@ -1218,6 +1232,15 @@ export class InvoicesService {
       throw new BadRequestException({
         error: 'unresolved_template_placeholder',
       });
+    if (dto.force === true) {
+      if (header.document_type !== 'invoice')
+        throw new BadRequestException({ error: 'force_invoice_only' });
+      header.pending_tax = acceptOwnerTaxOverride(header, items);
+      if (header.pending_tax) {
+        header.pending_tax_fingerprint = pendingTaxFingerprint(dto);
+        await assertPeriodOpen(tx, str(header.issue_date));
+      }
+    }
     if (dto.pending_tax !== undefined) {
       header.pending_tax = acceptPendingTax(
         header,
@@ -2028,13 +2051,41 @@ export class InvoicesService {
     actor: string,
     auth?: AuthContext,
   ): Promise<{ ok: true; delivery_status?: PendingDeliveryStatus }> {
+    if (dto.force !== undefined && typeof dto.force !== 'boolean')
+      throw new BadRequestException({ error: 'invalid_force' });
+    if (dto.force === true) {
+      assertPendingOwner();
+      if (auth) assertTaxSupplementWrite(auth);
+    }
     if (dto.idempotency_key !== undefined)
       assertIdempotencyKey(dto.idempotency_key);
     const initial = await this.loadHeader(id);
     assertSendFormat(initial, dto);
-    if (initial.pending_tax) {
+    if (
+      initial.pending_tax ||
+      (dto.force === true &&
+        initial.status === 'draft' &&
+        needsSellerTaxOverride({
+          ...initial,
+          invoice_format: dto.format ?? 'xrechnung',
+        }))
+    ) {
       if (auth) assertTaxSupplementWrite(auth);
-      return sendPendingTax(this.databaseService, id, dto);
+      return sendPendingTax(this.databaseService, id, dto, async (tx) => {
+        const header = await this.lockHeader(tx, id);
+        assertSendFormat(header, dto);
+        if (header.status === 'draft') {
+          if (dto.force !== true)
+            throw new BadRequestException({ error: 'invoice_not_sendable' });
+          await this.assertNotMonthly(tx, id);
+          await this.freezeTx(tx, header, actor, 'final', {
+            force: true,
+            format: dto.format,
+            business_case: dto.business_case,
+            recipient_consent: dto.recipient_consent,
+          });
+        }
+      });
     }
     // Commit the reservation before provider IO. The audit also binds retries.
     const reservation = await this.databaseService.transaction(async (tx) => {
@@ -2060,6 +2111,7 @@ export class InvoicesService {
           throw new BadRequestException({ error: 'invoice_not_sendable' });
         await this.assertNotMonthly(tx, id);
         await this.freezeTx(tx, header, actor, 'final', {
+          force: dto.force,
           format: dto.format,
           business_case: dto.business_case,
           recipient_consent: dto.recipient_consent,

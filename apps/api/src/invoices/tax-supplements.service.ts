@@ -13,6 +13,11 @@ import PDFDocument from 'pdfkit';
 import { emailConfig, sendEmail } from '../common/unosend';
 import { textArray } from '../common/sql-arrays';
 import {
+  assertCompletedOriginal,
+  assertCompletedPdfScope,
+  type ConcretePeriod,
+} from './invoice-lifecycle-policy';
+import {
   resolveRecipient,
   resolveCopies,
   allowFreeRecipientsFromEnv,
@@ -44,7 +49,7 @@ import {
   assertRegisteredMonthlyOriginal,
 } from './monthly-lifecycle';
 interface Original extends PdfInvoiceSource {
-  pending_tax?: { service_scope?: unknown } | null;
+  pending_tax?: { service_scope?: unknown; mode?: unknown } | null;
   id: string;
   number: string;
   status: string;
@@ -166,6 +171,12 @@ export class TaxSupplementsService {
       (await isMonthlyInvoice(tx, original.id))
     ) {
       await assertRegisteredMonthlyOriginal(tx, original, undefined, true);
+    } else if (original.pending_tax?.mode === 'owner_force') {
+      const items =
+        await tx.execute(sql`select service_period_start, service_period_end
+        from invoice_items where tenant_id=${tenantId()} and invoice_id=${original.id}`);
+      assertCompletedOriginal(original, items.rows as ConcretePeriod[]);
+      assertCompletedPdfScope(original, items.rows as ConcretePeriod[]);
     } else {
       assertInvoiceOriginal(original);
       assertPdfScope(original);
