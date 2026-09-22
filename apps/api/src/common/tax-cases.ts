@@ -3,7 +3,19 @@ import { multiply, roundMinor, taxFromGross, taxFromNet } from '../money';
 
 export const TAX_MODEL_VERSION = 'datev-v1';
 export const TAX_RULE_VERSION = 'datev-v1-2026.1';
+// Existing writers and historical snapshots retain .1 unchanged.
+export const NO_VAT_PURCHASE_RULE_VERSION = 'datev-v1-2026.2';
 export const DATEV_ADAPTER_VERSION = 'datev-bu-2026.1';
+/** Keep historical report/export versions exact when no new-rule source occurs. */
+export function taxRuleVersionForRows(
+  rows: readonly { [key: string]: unknown; tax_rule_version?: unknown }[],
+): string {
+  return rows.some(
+    (row) => row.tax_rule_version === NO_VAT_PURCHASE_RULE_VERSION,
+  )
+    ? NO_VAT_PURCHASE_RULE_VERSION
+    : TAX_RULE_VERSION;
+}
 
 export interface TaxFields {
   tax_category: string | null;
@@ -153,7 +165,7 @@ export const TAX_CASES: TaxCase[] = [
     subcases: [sub('ordinary', 'Gewöhnliche Eingangsrechnung Inland')],
     allowed_rates: [0, 7, 19],
     selectable_rate: true,
-    rate_statuses: ['known'],
+    rate_statuses: ['known', 'not-applicable'],
     input_tax_deductions: INPUT,
     required_fields: [],
     support: { ...CORE_SUPPORT },
@@ -1186,14 +1198,18 @@ export function normalizeTaxFields(
     const value = input[key] !== undefined ? input[key] : previous[key];
     if (value !== undefined) Object.assign(result, { [key]: value });
   }
+  const rule = isNoVatPurchaseFields(result)
+    ? NO_VAT_PURCHASE_RULE_VERSION
+    : TAX_RULE_VERSION;
   if (
     result.tax_model_version !== TAX_MODEL_VERSION ||
-    result.tax_rule_version !== TAX_RULE_VERSION
+    (input.tax_rule_version !== undefined && input.tax_rule_version !== rule)
   )
     fail(
       'tax_version_not_writable',
       'Modell- und Regelversion werden vom Server festgelegt.',
     );
+  result.tax_rule_version = rule;
   const selected = taxCaseById(result.tax_category);
   if (result.tax_category !== null && (!text(result.tax_category) || !selected))
     fail(
@@ -1271,6 +1287,16 @@ export function normalizeTaxFields(
       'Die Vorsteuerbehandlung passt nicht zum Steuerfall.',
       'input_tax_deduction',
     );
+  if (
+    result.tax_category === 'domestic-purchase' &&
+    result.tax_rate_status === 'not-applicable' &&
+    result.input_tax_deduction !== 'not-deductible'
+  )
+    fail(
+      'tax_category_deduction_mismatch',
+      'Eingangsaufwand ohne Umsatzsteuer erfordert ausdrücklich keinen Vorsteuerabzug.',
+      'input_tax_deduction',
+    );
   const percent = result.input_tax_deduction_percent;
   if (
     percent !== null &&
@@ -1329,6 +1355,28 @@ export interface TaxCaseRow extends TaxFields {
 export interface TaxIssue {
   code: string;
   message: string;
+}
+/** Explicit fact, never inferred from amount, vendor, account or a BU key. */
+export function isNoVatPurchaseFields(fields: Partial<TaxFields>): boolean {
+  return (
+    fields.tax_category === 'domestic-purchase' &&
+    (fields.tax_subcase === null || fields.tax_subcase === 'ordinary') &&
+    fields.tax_rate_status === 'not-applicable' &&
+    fields.tax_rate === null &&
+    fields.input_tax_deduction === 'not-deductible'
+  );
+}
+/** Ordinary expense only, not assets, tax accounts or pure exchange differences. */
+function noVatExpensePair(row: TaxCaseRow): boolean {
+  return (
+    sameFramework(row, '04') &&
+    /^[5-7]\d{3}$/.test(row.coa_number ?? '') &&
+    !['6880', '6881'].includes(row.coa_number ?? '') &&
+    /^(?:[0-3]\d{3}|[1-9]\d{4})$/.test(row.counter_coa_number ?? '') &&
+    !['1401', '1406', '1407', '3801', '3806', '3837'].includes(
+      row.counter_coa_number ?? '',
+    )
+  );
 }
 export type TaxStep = 'posting' | 'ustva' | 'datev';
 const RC = new Set(['rc-incoming-eu-service', 'rc-incoming-foreign-service']);
@@ -1556,7 +1604,7 @@ export function taxCaseIssues(row: TaxCaseRow, step: TaxStep): TaxIssue[] {
   }
   if (
     row.tax_model_version !== TAX_MODEL_VERSION ||
-    row.tax_rule_version !== TAX_RULE_VERSION
+    row.tax_rule_version !== fields.tax_rule_version
   )
     add(
       'tax_rule_version_unsupported',
@@ -1734,6 +1782,34 @@ export function taxCaseIssues(row: TaxCaseRow, step: TaxStep): TaxIssue[] {
     return issues;
   }
   if (purePayment) return issues;
+  if (isNoVatPurchaseFields(fields)) {
+    if (
+      row.type !== 'entry' ||
+      row.posting_kind !== 'manual' ||
+      row.tax_source_booking_id != null ||
+      [
+        'invoice_id',
+        'invoice_payment_id',
+        'invoice_correction_id',
+        'invoice_refund_id',
+        'monthly_service_event_id',
+      ].some((key) => row[key] != null)
+    )
+      add(
+        'tax_component_source_invalid',
+        'Eingangsaufwand ohne Umsatzsteuer benötigt eine eigenständige manuelle Aufwandsbuchung.',
+      );
+    if (!noVatExpensePair(row))
+      add(
+        'tax_case_account_effect_mismatch',
+        'Eingangsaufwand ohne Umsatzsteuer benötigt Soll Aufwand an Haben Bestandskonto im SKR04. Reine Kursdifferenzen sind kein Eingangsaufwand.',
+      );
+    if (row.amount === 0 || (row.amount < 0 && !text(row.reversal_of)))
+      add(
+        'tax_component_reversal_required',
+        'Ein negativer Aufwand benötigt den belegten Stornobezug; der Betrag darf nicht null sein.',
+      );
+  }
   if (
     selected.support.posting &&
     selected.id !== 'domestic-sale' &&

@@ -1,6 +1,10 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { sql, type SQL } from 'drizzle-orm';
 import { toEur } from '../money';
+import {
+  readNoVatPurchasePlans,
+  type NoVatPurchasePlans,
+} from './no-vat-purchase';
 import type { DbExecutor } from '../common/audit';
 import {
   readWorkflowRemoval,
@@ -272,7 +276,7 @@ const isoDay = (value: Date | string): string =>
 /**
  * Eine Zeile je Bankquelle; derselbe Allokationskern wie Vorschau und Writer.
  */
-function rowProjection(): SQL {
+function rowProjection(plans: NoVatPurchasePlans): SQL {
   return sql`select b.id,b.booking_date,b.amount,b.currency,b.bank_account_id,b.coa_id,b.notes,
     b.document_number,b.foreign_iban,b.created_at,b.updated_at,
     alloc.bank_coa_id,
@@ -284,7 +288,7 @@ function rowProjection(): SQL {
       where bd.tenant_id=b.tenant_id and bd.booking_id=b.id),'[]'::jsonb) as documents,
     alloc.allocated,alloc.ledger_allocated,alloc.reserved_tax,alloc.valid as allocation_valid,alloc.entry_effects
   from bookings b
-  cross join lateral (${bankAllocationSql()}) alloc
+  cross join lateral (${bankAllocationSql(plans)}) alloc
   left join bank_accounts ba on ba.tenant_id=b.tenant_id and ba.id=b.bank_account_id
   left join bank_transactions bt on bt.tenant_id=b.tenant_id and bt.booking_id=b.id`;
 }
@@ -415,7 +419,8 @@ export async function bankTransactionList(
     sql`select count(*)::int as total from bookings b where ${where}`,
   );
   const total = Number((count.rows[0] as { total: number }).total);
-  const result = await tx.execute(sql`${rowProjection()} where ${where}
+  const result =
+    await tx.execute(sql`${rowProjection(await readNoVatPurchasePlans(tx, tenant))} where ${where}
     order by ${sort} ${direction},b.id ${direction} limit ${q.limit} offset ${(q.page - 1) * q.limit}`);
   return {
     items: await Promise.all(
@@ -523,7 +528,7 @@ export async function bankTransactionDetail(
   uuid(tenant, 'tenant');
   uuid(id, 'id');
   const result = await tx.execute(
-    sql`${rowProjection()} where b.tenant_id=${tenant} and b.type='bank' and b.id=${id}::uuid`,
+    sql`${rowProjection(await readNoVatPurchasePlans(tx, tenant))} where b.tenant_id=${tenant} and b.type='bank' and b.id=${id}::uuid`,
   );
   const row = (result.rows as RawRow[])[0];
   if (!row) throw new NotFoundException({ error: 'not_found' });

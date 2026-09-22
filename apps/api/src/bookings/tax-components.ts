@@ -9,6 +9,7 @@ import {
   type TaxIssue,
 } from '../common/tax-cases';
 import { tenantId } from '../common/tenant';
+import { inspectNoVatPurchase, taxComponentsValid } from './no-vat-purchase';
 import {
   assertWorkflowRecordActive,
   workflowRecordFilter,
@@ -105,6 +106,8 @@ export async function inspectTaxComponents(
     booking_date: day(row.booking_date),
     tax_date: row.tax_date == null ? null : day(row.tax_date),
   } as unknown as TaxCaseRow; // Raw SQL fields are validated by taxCaseIssues below.
+  const noVat = await inspectNoVatPurchase(tx, tenant, row);
+  if (noVat) return noVat;
   const blocking_issues = taxCaseIssues(fields, 'posting');
   // The SQL calculator is also used by the deferred guard, so account direction,
   // minor-unit rounding and component cardinality cannot diverge between writers.
@@ -153,7 +156,8 @@ async function verifyComponents(
     where tenant_id=${tenant} and id=${sourceId}::uuid`);
   const proof = result.rows[0] as
     { valid: boolean; evidence_status: string } | undefined;
-  if (!proof?.valid || proof.evidence_status === 'missing')
+  const valid = await taxComponentsValid(tx, tenant, sourceId);
+  if (!valid || !proof || proof.evidence_status === 'missing')
     blocked('tax_components_incomplete');
 }
 const orderedIds = (plan: TaxComponent[], rows: StoredComponent[]) =>

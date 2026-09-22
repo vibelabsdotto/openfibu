@@ -25,7 +25,8 @@ import {
   type BankLifecycle,
 } from '../common/booking-evidence';
 import { assertPeriodOpen } from '../common/periods';
-import type { TaxFields } from '../common/tax-cases';
+import { isNoVatPurchaseFields, type TaxFields } from '../common/tax-cases';
+import { taxComponentsValid } from './no-vat-purchase';
 import { readTaxFields } from '../ustva/tax-source';
 import {
   taxInput,
@@ -980,6 +981,8 @@ export class BookingsService {
         tax_amount_eur: dto.tax_amount_eur,
         tax_amount: dto.tax_amount,
       }) ?? calculatedTax(fields, amount);
+    if (isNoVatPurchaseFields(fields) && taxAmount !== 0)
+      throw new BadRequestException({ error: 'unexpected_tax_without_rate' });
     await tx.execute(sql`select journal_lock_tenant(${tenantId()}::uuid)`);
 
     if (dto.parent_booking_id) {
@@ -1101,6 +1104,10 @@ export class BookingsService {
           dto.tax_rate !== undefined
             ? calculatedTax(fields, amount)
             : current.tax_amount);
+        if (isNoVatPurchaseFields(fields) && taxAmount !== 0)
+          throw new BadRequestException({
+            error: 'unexpected_tax_without_rate',
+          });
         const postingKind = dto.posting_kind ?? current.posting_kind;
         if (current.parent_booking_id) {
           await assertWorkflowRecordActive(
@@ -1329,10 +1336,7 @@ export class BookingsService {
                 : newParentId;
               await reverseOne(mapBase(component), componentParent, revId);
             }
-            const proof =
-              await tx.execute(sql`select booking_tax_components_valid(b) as valid
-              from bookings b where tenant_id=${tenantId()} and id=${revId}::uuid`);
-            if (!(proof.rows[0] as { valid: boolean } | undefined)?.valid)
+            if (!(await taxComponentsValid(tx, tenantId(), revId)))
               throw new ConflictException({
                 error: 'tax_components_incomplete',
               });

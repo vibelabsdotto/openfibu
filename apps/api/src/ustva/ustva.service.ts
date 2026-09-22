@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
+import { resolveNoVatComponentValidity } from '../bookings/no-vat-purchase';
 import { DatabaseService } from '../database/database.service';
 import { aggregateUstva, type UstvaInput, type UstvaSums } from '../common/tax';
 import { currentTenant, tenantId } from '../common/tenant';
@@ -80,6 +81,11 @@ export class UstvaService {
           and coalesce(b.tax_date, b.booking_date) >= ${from}::date
           and coalesce(b.tax_date, b.booking_date) < (${from}::date + ${length} * interval '1 month')::date
         order by b.id`,
+    );
+    await resolveNoVatComponentValidity(
+      this.databaseService.db,
+      tid,
+      result.rows,
     );
     const rows: UstvaInput[] = result.rows.map((raw) => {
       const source = Object.fromEntries(

@@ -17,6 +17,7 @@ import {
   type BookingEvidenceInspection,
 } from '../common/booking-evidence';
 import { taxCaseIssues } from '../common/tax-cases';
+import { resolveNoVatComponentValidity } from './no-vat-purchase';
 import { assetSourceColumns, readTaxFields } from '../ustva/tax-source';
 import {
   inspectTaxComponents,
@@ -185,6 +186,7 @@ export async function inspectPosting(
       from bookings b where b.tenant_id=${tenant} and b.id=any(${idArray(ids)}) order by b.id`,
   );
   const rows = selected.rows as StoredBooking[];
+  await resolveNoVatComponentValidity(tx, tenant, rows);
   if (rows.length !== ids.length)
     throw new NotFoundException({ error: 'not_found' });
   // Keep derived validation context out of the historical stored-row fingerprint.

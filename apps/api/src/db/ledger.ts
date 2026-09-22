@@ -310,7 +310,7 @@ export const bookings = pgTable(
     ),
     check(
       'bookings_tax_version_check',
-      sql`${t.taxModelVersion} = 'datev-v1' AND ${t.taxRuleVersion} = 'datev-v1-2026.1'`,
+      sql`${t.taxModelVersion} = 'datev-v1' AND ${t.taxRuleVersion} IN ('datev-v1-2026.1','datev-v1-2026.2')`,
     ),
     index('bookings_tax_source_idx').on(t.tenantId, t.taxSourceBookingId),
     uniqueIndex('bookings_tax_source_pair_unique')
@@ -325,7 +325,6 @@ export const bookings = pgTable(
       'bookings_tax_source_role_check',
       sql`(${t.postingKind} = 'manual-tax') = (${t.taxSourceBookingId} IS NOT NULL) AND (${t.taxSourceBookingId} IS NULL OR (${t.taxSourceBookingId} <> ${t.id} AND ${t.type} = 'entry' AND (${t.status} IN ('posted','reversed') OR (${t.status} = 'draft' AND ${t.journalDraftVersion} IS NOT NULL AND ${t.journalDraftVersion} = 'period-lock-v1' AND ${t.journalGroupId} IS NOT NULL))))`,
     ),
-    check('bookings_tax_capture_check', sql`booking_tax_capture_valid(${t})`),
     foreignKey({
       name: 'bookings_tenant_coa_fk',
       columns: [t.tenantId, t.coaId],

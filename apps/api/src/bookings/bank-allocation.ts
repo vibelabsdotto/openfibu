@@ -6,6 +6,12 @@ import {
   workflowRecordFilter,
 } from '../common/workflow-removal';
 import type { TaxFields } from '../common/tax-cases';
+import { randomUUID } from 'node:crypto';
+import {
+  inspectNoVatPurchase,
+  readNoVatPurchasePlans,
+  type NoVatPurchasePlans,
+} from './no-vat-purchase';
 
 export interface BankAllocationIssue {
   code: string;
@@ -119,17 +125,21 @@ export function signedBankEffectSql(
  * already have real technical rows in the recursive ledger. Even an invalid
  * draft with materialized components must not count those components twice.
  */
-function draftTaxPlanSql(entry: SQL): SQL {
+function draftTaxPlanSql(entry: SQL, plans: NoVatPurchasePlans): SQL {
   return sql`case when ${entry}.status='draft' and ${entry}.reversal_of is null
     and ${entry}.tax_source_booking_id is null
     and ${entry}.posting_kind in ('manual','import')
     and ${entry}.tax_category in ('domestic-sale','domestic-purchase','rc-incoming-eu-service','rc-incoming-foreign-service')
     and not exists(select 1 from bookings tc where tc.tenant_id=${entry}.tenant_id and tc.tax_source_booking_id=${entry}.id and ${workflowRecordFilter('booking', sql`tc.id`)})
-    then booking_tax_component_plan(${entry}) else ${EMPTY_PLAN} end`;
+    then coalesce(${JSON.stringify(plans)}::jsonb->(${entry}.id::text),booking_tax_component_plan(${entry})) else ${EMPTY_PLAN} end`;
 }
 
 /** A SELECT usable as a LATERAL subquery, including for prospective parents. */
-export function projectedBankEffectSql(entry: SQL, bankCoaId: SQL): SQL {
+export function projectedBankEffectSql(
+  entry: SQL,
+  bankCoaId: SQL,
+  plans: NoVatPurchasePlans,
+): SQL {
   return sql`select pair.effect as source_effect, tax.effect as tax_effect,
     pair.effect+tax.effect as effect, plan.value->'components' as components,
     plan.value->'blocking_issues' as blocking_issues,
@@ -140,7 +150,7 @@ export function projectedBankEffectSql(entry: SQL, bankCoaId: SQL): SQL {
       and exists(select 1 from chart_of_accounts a where a.tenant_id=${entry}.tenant_id and a.id=${entry}.counter_coa_id)
       and jsonb_array_length(plan.value->'blocking_issues')=0) is true as valid
     from lateral (select ${signedBankEffectSql(entry, bankCoaId)} as effect) pair
-    cross join lateral (select ${draftTaxPlanSql(entry)} as value) plan
+    cross join lateral (select ${draftTaxPlanSql(entry, plans)} as value) plan
     cross join lateral (select coalesce(sum(${signedBankEffectSql(sql`p`, bankCoaId, sql`1`)}),0) as effect
       from jsonb_to_recordset(plan.value->'components') as p(coa_id uuid,counter_coa_id uuid,amount numeric,parent_booking_id uuid)
       where ${entry}.parent_booking_id is not null and p.parent_booking_id=${entry}.parent_booking_id) tax`;
@@ -163,11 +173,14 @@ export async function projectedBankEffect(
     posting_kind: 'manual',
     tax_amount: 0,
     ...fields,
+    id: intent.id ?? randomUUID(),
     tenant_id: tenant,
   };
+  const noVat = await inspectNoVatPurchase(tx, tenant, record);
+  const plans: NoVatPurchasePlans = noVat ? { [record.id]: noVat } : {};
   const result = await tx.execute(sql`select effect.*
     from jsonb_populate_record(null::bookings,${JSON.stringify(record)}::jsonb) e
-    cross join lateral (${projectedBankEffectSql(sql`e`, sql`${bankCoaId}::uuid`)}) effect`);
+    cross join lateral (${projectedBankEffectSql(sql`e`, sql`${bankCoaId}::uuid`, plans)}) effect`);
   const row = result.rows[0] as ProjectedBankEffect;
   return {
     effect: Number(row.effect),
@@ -188,6 +201,7 @@ export async function projectedBankEffect(
  * Callers performing writes must hold journal_lock_tenant before source locks.
  */
 export function bankAllocationSql(
+  plans: NoVatPurchasePlans,
   bank: SQL = sql`b`,
   excludeEntryId?: string,
 ): SQL {
@@ -229,7 +243,7 @@ export function bankAllocationSql(
            and not r.id=any(f.path) and r.amount::numeric=-e.amount::numeric and r.tax_amount::numeric=-e.tax_amount::numeric
            and row(r.type,r.coa_id,r.counter_coa_id,r.currency) is not distinct from row(e.type,e.coa_id,e.counter_coa_id,e.currency))))) is true as valid,
       e.status in ('posted','reversed') and booking_evidence_status(e)<>'missing' as posted,
-      ${draftTaxPlanSql(sql`e`)} as tax_plan
+      ${draftTaxPlanSql(sql`e`, plans)} as tax_plan
     from family f join bookings e on e.tenant_id=${bank}.tenant_id and e.id=(f.node).id
   ), projected as (
     select e.*,
@@ -285,10 +299,11 @@ export async function readBankAllocation(
   excludeEntryId?: string,
 ): Promise<BankAllocation> {
   await assertWorkflowRecordActive(tx, 'booking', bankId);
+  const plans = await readNoVatPurchasePlans(tx, tenant);
   const result =
     await tx.execute(sql`select b.id,b.booking_date::text as booking_date,b.amount,b.currency,b.status,b.bank_account_id,b.coa_id,
     allocation.*,booking_bank_lifecycle(b) as lifecycle
-    from bookings b cross join lateral (${bankAllocationSql(sql`b`, excludeEntryId)}) allocation
+    from bookings b cross join lateral (${bankAllocationSql(plans, sql`b`, excludeEntryId)}) allocation
     where b.tenant_id=${tenant} and b.type='bank' and b.id=${bankId}::uuid`);
   const row = result.rows[0] as
     | (BankAllocation & {

@@ -240,7 +240,8 @@ export async function addBookingEvidence(
   );
   const inserted =
     await tx.execute(sql`insert into booking_evidence(id,tenant_id,booking_id,kind,document_id,document_sha256,document_bytes,content_base64,booking_snapshot,reason,no_input_vat,reviewed_by)
-    values(${randomUUID()},${tenant},${bookingId},${input.kind},${doc.id},${doc.content_sha256},${bytes.length},${bytes.toString('base64')},'{}'::jsonb,${input.reason ?? ''},${input.no_input_vat ?? false},${actor}) returning *`);
+    select ${randomUUID()},${tenant},${bookingId},${input.kind},${doc.id},${doc.content_sha256},${bytes.length},${bytes.toString('base64')},booking_evidence_snapshot(b),${input.reason ?? ''},${input.no_input_vat ?? false},${actor}
+    from bookings b where b.tenant_id=${tenant} and b.id=${bookingId} returning *`);
   const row = inserted.rows[0] as Record<string, unknown>;
   // Bytes stay in storage/export; HTTP returns the review identity and provenance.
   const { content_base64: _bytes, ...metadata } = row;

@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
+import { resolveNoVatComponentValidity } from '../bookings/no-vat-purchase';
 import { DatabaseService } from '../database/database.service';
 import { tenantId } from '../common/tenant';
 import { classifyAccount, type AccountKind } from '../common/account-class';
@@ -127,6 +128,7 @@ export class BilanzService {
         where ${sql.join(conds, sql` and `)}
         order by b.booking_date asc, b.created_at asc, b.id asc`,
     );
+    await resolveNoVatComponentValidity(this.db, tid, res.rows);
     const rows = res.rows as LegRow[];
     return rows.filter((r) => POSTED.has(str(r.status)));
   }

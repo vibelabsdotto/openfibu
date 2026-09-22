@@ -8,7 +8,7 @@ import { sql } from 'drizzle-orm';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { tenantId } from '../common/tenant';
-import { TAX_MODEL_VERSION, TAX_RULE_VERSION } from '../common/tax-cases';
+import { TAX_MODEL_VERSION, taxRuleVersionForRows } from '../common/tax-cases';
 import {
   assertTaxModelColumns,
   assertTaxModelRows,
@@ -441,7 +441,7 @@ export class ExportService {
     const bundle = {
       format: Z3_SCHEMA,
       tax_model_version: TAX_MODEL_VERSION,
-      tax_rule_version: TAX_RULE_VERSION,
+      tax_rule_version: taxRuleVersionForRows(journal),
       erzeugt_am: new Date().toISOString(),
       tenant_id: tid,
       datenbeschreibung: {

@@ -10,6 +10,12 @@ Der Auftraggeber hat den Umfang auf die kleinstmögliche funktionierende interne
 
 Nicht Teil dieser Fertigstellung sind neue MFA-/Datenschutz-Verwaltungssysteme, zusätzliche Steuer-Sonderfälle, eine eigene ELSTER-Übermittlung, vollständige HGB-/E-Bilanz-/Offenlegungserstellung oder eine DATEV-Anbindung. Nicht unterstützte Funktionen bleiben klar gekennzeichnet oder gesperrt. Vorhandene Abschlussvorbereitung ist kein gesetzlicher Jahresabschluss. Externe Pflichten und fachliche Freigaben werden dadurch weder aufgehoben noch als erfüllt erklärt.
 
+### Eingangsaufwand ohne Umsatzsteuer / DATEV 490
+
+Der zusätzlich beauftragte Buchungsweg ergänzt den bestehenden Fall `domestic-purchase`, statt einen weiteren Gebührenfall einzuführen. Bei ausdrücklicher Auswahl gelten `tax_rate_status: 'not-applicable'`, `tax_rate: null`, Steuerbetrag `0` und `input_tax_deduction: 'not-deductible'`. Der vollständige Aufwandsbetrag wird über die normale Kontierung und Periodensperre gebucht, ohne zusätzliche Steuerkomponenten oder UStVA-Wirkung. API, CLI und Web verwenden denselben Vertrag aus [TAX-MODEL.md](TAX-MODEL.md#eingangsaufwand-ohne-umsatzsteuer-mit-datev-zuordnung-490).
+
+Das ist keine automatische Einstufung aller Bankgebühren und kein Reverse-Charge-Bypass. Bestehende steuerpflichtige Einkäufe mit oder ohne Vorsteuerabzug bleiben unverändert. Reine Kursdifferenzen und bereits erfasste Produktionsvorgänge werden nicht umklassifiziert. Das bekannte DATEV-Mapping 490 wird genutzt, die insgesamt noch nicht abgenommene DATEV-Ausgabe bleibt gesperrt. Belegintegrität, Audit, Mandanten- und Periodenschutz gelten weiter; keine zusätzlichen Nachweisformulare.
+
 ### Bankanbindung über FinTS
 
 Der zusätzlich beauftragte bankunabhängige Lesezugriff folgt [BANKING-FINTS.md](BANKING-FINTS.md). `lib-fints` wird serverseitig integriert; Verbindungen, interaktive TAN-/App-Freigabe und Kontenauswahl werden im neuen Frontend unter Einstellungen verwaltet. Nur bestätigte Vorschauen gebuchter EUR-Umsätze erzeugen offene Bankköpfe mit eigener Kontoidentität und Originalbezug. Keine persistierte PIN/TAN, automatische Festschreibung, Überweisung oder automatische Rechnungszahlung. Produktregistrierung und echte Bankkompatibilität werden separat nachgewiesen. Dieser Zusatz erlaubt gezielte Banking-Regressionen mit den vorhandenen Testwerkzeugen; er hebt weder den bestehenden Test-Cleanup noch lokale Betriebs-/Produktionsgrenzen auf.

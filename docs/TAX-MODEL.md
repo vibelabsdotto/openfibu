@@ -33,6 +33,32 @@ Zur Festschreibung sind derzeit die abgegrenzten Kernfälle `domestic-sale`, `do
 
 EÜR kann RC mit nichtabziehbarem Anteil noch nicht verlässlich der Geldbewegung zuordnen. Solche Fälle blockieren dort ausdrücklich mit `euer_reverse_charge_non_deductible_cash_allocation_unsupported`. Das ist eine Grenze dieses Berichts, kein fehlender Ausweis der physischen Steuerkomponenten im Journal. DATEV-Ausgabe bleibt insgesamt bis zur gesonderten Abnahme gesperrt.
 
+## Eingangsaufwand ohne Umsatzsteuer mit DATEV-Zuordnung 490
+
+Der bestehende Fall `domestic-purchase` erhält einen ausdrücklich gewählten Weg für Eingangsaufwand, auf den laut bestätigtem Sachverhalt keine Umsatzsteuer entfällt. Es entsteht keine zusätzliche Fall-ID `490` und kein eigener Gebührenworkflow. Der vollständige Aufwandsbetrag steht in `amount`; die Steuerangaben lauten:
+
+```json
+{
+  "tax_category": "domestic-purchase",
+  "tax_subcase": "ordinary",
+  "tax_rate_status": "not-applicable",
+  "tax_rate": null,
+  "tax_amount_eur": "0.00",
+  "input_tax_deduction": "not-deductible",
+  "posting_kind": "manual"
+}
+```
+
+Nur diese neue Kombination erhält die serverseitige Regelversion `datev-v1-2026.2`. Bestehende Kombinationen behalten `datev-v1-2026.1`; historische Buchungen, Snapshots und Hashes werden nicht umgeschrieben. Clients übergeben keine eigene Regelversion.
+
+Die Auswahl bestätigt bewusst keinen Vorsteuerabzug. Sie wird weder aus Konto, Anbietername oder Steuerbetrag null abgeleitet noch automatisch auf bestehende Buchungen angewendet. `known` mit `0` bleibt der davon verschiedene echte Nullsteuersatz. Ein nicht anwendbarer Satz mit positivem Steuerbetrag, abziehbarer oder aufzuteilender Vorsteuer ist keine gültige Kombination dieses Wegs.
+
+Die Buchung verwendet die gewöhnliche Aufwandskontierung gegen ein geeignetes Bank-/Bestandskonto, vorhandene Belege und die gemeinsame Periodensperre. Es werden keine Steuerkomponenten erzeugt und keine UStVA-Kennzahlen befüllt. Ein bereits erfasster Aufwand wird durch seinen späteren Zahlungsausgleich nicht erneut erfasst. Originalprüfung, Audit, Mandantentrennung, Versionsprüfung, Wiederholungsschutz und Korrekturbezüge bleiben erhalten; zusätzliche Antrags- oder Owner-Nachweisformulare sind nicht erforderlich.
+
+Ein Einkauf mit tatsächlich berechneter Umsatzsteuer und nicht abziehbarer Vorsteuer bleibt der vorhandene Weg mit bekanntem Steuersatz und tatsächlichem Steuerbetrag. Reverse Charge bleibt ebenfalls ein eigener Fall, auch ohne Vorsteuerabzug. Reine Kursdifferenzen sind keine inländischen Eingangsleistungen und werden durch diese Erweiterung nicht automatisch umklassifiziert.
+
+DATEV-Schlüssel `490` bedeutet laut Originaltabelle ausdrücklich „ohne Vorsteuerabzug (zur Kennzeichnung von Buchungen, für die bewusst kein Vorsteuerabzug erfolgt)“. Er ist eine Adapterzuordnung, keine Konto- oder Fall-ID und kein allgemeiner Steuerbefreiungsgrund. Das vorhandene Mapping wird genutzt; `support.datev` bleibt bis zur gesonderten DATEV-Abnahme `false`.
+
 ## Buchungslebenszyklus
 
 `draft` → `posted` → `reversed`.

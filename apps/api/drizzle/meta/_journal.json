@@ -442,6 +442,13 @@
       "when": 1790007833906,
       "tag": "0062_ordinary_advance_account",
       "breakpoints": true
+    },
+    {
+      "idx": 63,
+      "version": "7",
+      "when": 1790075095231,
+      "tag": "0063_domestic_purchase_no_vat",
+      "breakpoints": true
     }
   ]
 }

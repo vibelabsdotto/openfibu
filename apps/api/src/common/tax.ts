@@ -4,6 +4,7 @@ import {
   TAX_CASES,
   TAX_MODEL_VERSION,
   TAX_RULE_VERSION,
+  taxRuleVersionForRows,
   NON_TAX_TECHNICAL_KINDS,
   deductibleTaxAmount,
   isPairedReverseCharge,
@@ -301,7 +302,7 @@ export function aggregateUstva(
   const s: UstvaSums = {
     schema: '2026',
     mapping_version:
-      USTVA_MAPPING_VERSION +
+      `ust-1a-2026-${taxRuleVersionForRows(rows)}` +
       (rows.some(ordinaryInvoiceService) ? '+ordinary-service-v1' : ''),
     status: 'preview',
     submission_ready: false,

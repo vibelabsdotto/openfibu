@@ -10,6 +10,10 @@ import {
   workflowRecordFilter,
 } from '../common/workflow-removal';
 import { toEur } from '../money';
+import {
+  readNoVatPurchasePlans,
+  type NoVatPurchasePlans,
+} from './no-vat-purchase';
 import { readTaxFields } from '../ustva/tax-source';
 import type { BankTransactionEntry } from './bank-read';
 import {
@@ -60,7 +64,11 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  * Die Bedingungen stehen bewusst in SQL, damit Anzeige und Schreibprüfung
  * nicht auseinanderlaufen können.
  */
-function candidateConditions(bankAlias = 'b', entryAlias = 'e') {
+function candidateConditions(
+  plans: NoVatPurchasePlans,
+  bankAlias = 'b',
+  entryAlias = 'e',
+) {
   const b = sql.raw(bankAlias);
   const e = sql.raw(entryAlias);
   return sql`${e}.tenant_id=${b}.tenant_id
@@ -90,7 +98,7 @@ function candidateConditions(bankAlias = 'b', entryAlias = 'e') {
     and not exists(select 1 from invoice_payments p where p.tenant_id=${b}.tenant_id and (p.booking_id=${b}.id or p.id=${b}.invoice_payment_id))
     and exists(select 1 from jsonb_populate_record(null::bookings,
       to_jsonb(${e})||jsonb_build_object('parent_booking_id',${b}.id)) intent
-      cross join lateral (${projectedBankEffectSql(sql`intent`, sql`bank_coa.id`)}) projected
+      cross join lateral (${projectedBankEffectSql(sql`intent`, sql`bank_coa.id`, plans)}) projected
       where projected.valid and projected.effect=${b}.amount::numeric)`;
 }
 
@@ -141,7 +149,7 @@ export async function bankEntryCandidates(
     (select count(*) from booking_documents bd where bd.tenant_id=e.tenant_id and bd.booking_id=e.id)::int as document_count
     from bookings b
     ${BANK_COA_LATERAL}
-    join bookings e on ${candidateConditions('b', 'e')}
+    join bookings e on ${candidateConditions(await readNoVatPurchasePlans(tx, tenant), 'b', 'e')}
     left join chart_of_accounts a on a.tenant_id=e.tenant_id and a.id=e.coa_id
     left join chart_of_accounts k on k.tenant_id=e.tenant_id and k.id=e.counter_coa_id
     where b.tenant_id=${tenant} and b.type='bank' and b.id=${bankId}::uuid
@@ -251,7 +259,7 @@ export async function assignEntryToBank(
     sql`select 1 from bookings b
     ${BANK_COA_LATERAL}
     join bookings e on e.tenant_id=b.tenant_id and e.id=${entryId}::uuid
-      and ${candidateConditions('b', 'e')}
+      and ${candidateConditions(await readNoVatPurchasePlans(tx, tenant), 'b', 'e')}
     where b.tenant_id=${tenant} and b.type='bank' and b.id=${bankId}::uuid
       for update of e`,
   );

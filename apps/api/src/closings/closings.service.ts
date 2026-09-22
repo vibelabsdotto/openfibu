@@ -24,7 +24,12 @@ import {
   ordinaryAdvanceEvidence,
   validInvoiceOriginal,
 } from '../common/invoice-source-evidence';
-import { TAX_MODEL_VERSION, TAX_RULE_VERSION } from '../common/tax-cases';
+import {
+  TAX_MODEL_VERSION,
+  TAX_RULE_VERSION,
+  NO_VAT_PURCHASE_RULE_VERSION,
+  taxRuleVersionForRows,
+} from '../common/tax-cases';
 import { BilanzService } from '../bilanz/bilanz.service';
 import { readMonthlyTaxReport } from '../invoices/monthly-services/reporting';
 import {
@@ -242,7 +247,9 @@ export class ClosingsService {
           capture?.lifecycle_version !== 'bank-source-v2' ||
           closing.snapshot.calculator_version !== CALCULATOR_VERSION ||
           closing.snapshot.tax_model_version !== TAX_MODEL_VERSION ||
-          closing.snapshot.tax_rule_version !== TAX_RULE_VERSION
+          ![TAX_RULE_VERSION, NO_VAT_PURCHASE_RULE_VERSION].includes(
+            String(closing.snapshot.tax_rule_version),
+          )
         )
           throw new ConflictException({ error: 'closing_stale' });
         if (
@@ -671,7 +678,7 @@ export class ClosingsService {
       year,
       calculator_version: CALCULATOR_VERSION,
       tax_model_version: TAX_MODEL_VERSION,
-      tax_rule_version: TAX_RULE_VERSION,
+      tax_rule_version: taxRuleVersionForRows(sources.bookings),
       opening_trial_balance: opening,
       trial_balance: trial,
       balance_sheet: balance,
@@ -704,7 +711,7 @@ export class ClosingsService {
         year,
         calculator_version: CALCULATOR_VERSION,
         tax_model_version: TAX_MODEL_VERSION,
-        tax_rule_version: TAX_RULE_VERSION,
+        tax_rule_version: taxRuleVersionForRows(sources.bookings),
         mapping,
         sources,
         monthly_services: monthly,

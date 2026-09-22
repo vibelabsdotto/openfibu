@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { readDocumentOriginal } from '../documents/document-storage';
 import { Injectable } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
+import { resolveNoVatComponentValidity } from '../bookings/no-vat-purchase';
 import { toEur } from '../money';
 import { DatabaseService } from '../database/database.service';
 import { currentTenant, tenantId } from '../common/tenant';
@@ -16,7 +17,7 @@ import {
   deductibleTaxAmount,
   isPairedReverseCharge,
   taxCaseIssues,
-  TAX_RULE_VERSION,
+  taxRuleVersionForRows,
 } from '../common/tax-cases';
 import {
   assetSourceColumns,
@@ -151,6 +152,11 @@ export class EuerService {
       sql`SELECT skr_account FROM bank_accounts WHERE tenant_id = ${tenant}`,
     );
     const entries = entriesRes.rows as unknown as EntryRow[];
+    await resolveNoVatComponentValidity(
+      this.database.db,
+      tenant,
+      entriesRes.rows,
+    );
     const sourceRows = entries.map(readTaxSource);
     const taxSources = new Map(sourceRows.map((row) => [row.id, row]));
     const evidence = new Map(
@@ -334,7 +340,7 @@ export class EuerService {
       annual_accounts: false,
       report_scope: 'cash-with-evidenced-disposal-deductions',
       status: 'preview',
-      calculator_version: `cash-tax-components-v1${sourceRows.some(ordinaryInvoiceService) ? '+ordinary-service-v1' : ''}+${TAX_RULE_VERSION}`,
+      calculator_version: `cash-tax-components-v1${sourceRows.some(ordinaryInvoiceService) ? '+ordinary-service-v1' : ''}+${taxRuleVersionForRows(sourceRows)}`,
       skipped_foreign: skipped,
       monthly_services: monthly,
       blocking_issues: blocking,
