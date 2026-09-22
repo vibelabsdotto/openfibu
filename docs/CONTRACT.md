@@ -263,7 +263,7 @@ Guard: globaler `APP_GUARD` + `@Public()` für `/health`. Fehler: `401 { error: 
 
 ## 4. API (NestJS, Prefix `/v1`, Port lokal `3120`)
 
-Alle Responses JSON. Fehler flach `{ error: string }`. Codes: `unauthorized` 401, `not_found` 404, `bad_request` 400, `conflict` 409, `unprocessable` 422 (`{ error, unknown_fields, valid_fields }`), `payload_too_large` 413, `rate_limited` 429, `internal_error` 500.
+Alle Responses JSON. Fehler flach `{ error: string }`. Codes: `unauthorized` 401, `not_found` 404, `bad_request` 400, `conflict` 409, `unprocessable` 422 (`{ error, unknown_fields, valid_fields }`), `payload_too_large` 413, `rate_limited` 429, `internal_error` 500. Versand: Provider-Ablehnung `email_send_failed` 500 und unklarer Versandstatus `email_delivery_state_unknown` 503 passieren unverändert (kein `internal_error`-Schleier), damit der Send-Dialog sie gezielt auflöst.
 Body-Limit 3 MB. ValidationPipe (whitelist + forbidNonWhitelisted). POST→201, PUT/PATCH→200, DELETE→200 `{ ok: true }`.
 List-Query: `?page&limit(≤100)&sort&order&search&filters` (`filters` = JSON `[{field,op,value}]`, ops `contains|is|is_not|is_empty|is_not_empty|gt|lt`, Feldnamen gegen Informations-Schema-Allowlist validiert).
 

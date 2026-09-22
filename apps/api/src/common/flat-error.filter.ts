@@ -14,6 +14,9 @@ import { redactMessage, redactStackTrace } from './log-redaction';
  * (CONTRACT §4): unauthorized 401, not_found 404, bad_request 400,
  * conflict 409, unprocessable 422 (+ unknown_fields/valid_fields),
  * payload_too_large 413, rate_limited 429, internal_error 500.
+ * Versandfehler mit eigenem Vertragstext (`email_send_failed` 500,
+ * `email_delivery_state_unknown` 503) passieren unverändert, damit der
+ * Send-Dialog sie gezielt auflöst.
  * Body-parser failures are mapped to client errors — never raw V8
  * messages, never 500 for client mistakes.
  *
@@ -52,6 +55,22 @@ export class FlatErrorFilter implements ExceptionFilter {
       return;
     }
     if (status >= 500) {
+      // Versandfehler mit Vertragstext (der Send-Dialog löst sie gezielt
+      // auf) passieren unverändert — kein internal_error-Schleier.
+      if (exception instanceof HttpException) {
+        const raw = exception.getResponse();
+        const code =
+          typeof raw === 'object' && raw !== null && 'error' in raw
+            ? (raw as { error?: unknown }).error
+            : undefined;
+        if (
+          code === 'email_send_failed' ||
+          code === 'email_delivery_state_unknown'
+        ) {
+          response.status(status).json({ error: code });
+          return;
+        }
+      }
       // P2-06: 5xx-Log enthält nur METHOD + Pfad (KEINE Query — PII), und
       // der Stacktrace wird auf Secret-/PII-Muster redigiert. Stack bleibt
       // serverseitig vollständig erhalten.
