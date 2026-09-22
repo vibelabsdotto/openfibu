@@ -232,6 +232,50 @@ Nur das Literal `null` leert ein nullable Feld. Ausgelassene Update-Felder bleib
 
 Neue Buchungen und Splits bleiben bis zur Periodensperre `draft`, auch mit beiden Konten. `--status posted` und der alte Einzelauftrag liefern `use_period_lock`, ohne zu schreiben. `posting_kind: payment` ersetzt keinen Steuerfall. `payment` und `exempt-review` werden als neue Fall-IDs abgewiesen; ungeklärt ist `tax_category: null`. Konten-, Beleg-, Perioden- und Fachprüfungen liegen bei der API.
 
+### Inlandskauf ohne Umsatzsteuer, DATEV-Zuordnung 490
+
+Der bestehende Fall `domestic-purchase` erfasst auch den belegten Inlandskauf ohne Umsatzsteuer und ohne Vorsteuerabzug. Die Kombination lautet `tax_rate_status: "not-applicable"`, `tax_rate: null`, `tax_amount: 0`, `input_tax_deduction: "not-deductible"`, `posting_kind: "manual"`. Der gewöhnliche Unterfall bleibt `ordinary` oder `null`. Kein sechster Kernfall, keine Kategorie `490` und kein fingierter Steuersatz `0`.
+
+DATEV 490 bezeichnet ausschließlich die Exportzuordnung für bewusst keinen Vorsteuerabzug. Daraus folgt weder Umsatzsteuerfreiheit noch der Ausschluss von Reverse Charge. Ein bekannter Steuersatz von 7 oder 19 Prozent samt Steuerbetrag bleibt auch bei Nichtabzug erhalten. Tatsächliche RC-Fälle behalten ihren Steuerfall und ihre Steuerschuld. Konto, Anbieter oder Steuerbetrag 0 erlauben keine automatische Einordnung. Eine reine Kursdifferenz ist kein Inlandskauf. DATEV-Ausgaben bleiben insgesamt bis zur gesonderten Abnahme gesperrt.
+
+Die folgenden Alternativen zeigen lokale Syntax, keinen Schreibauftrag. Nur eigene bestehende IDs und belegte Angaben einsetzen. Vorher den Serverkatalog und bei Änderungen denselben Entwurf lesen:
+
+```sh
+vibe-accounting booking tax-cases --instance http://localhost:3020 --json
+vibe-accounting booking show '<entwurfs-id>' --instance http://localhost:3020 --json
+
+# Neuer belegter Inlandskauf ohne Umsatzsteuer, Betrag vollständig auf der Hauptzeile
+vibe-accounting booking add --instance http://localhost:3020 \
+  --type entry --date '<belegter-tag>' --amount '<belegter-eur-betrag>' \
+  --coa '<sollkonto-id>' --counter-coa '<habenkonto-id>' --currency EUR \
+  --document-id '<original-id>' --tax-category domestic-purchase --tax-subcase null \
+  --tax-rate-status not-applicable --tax-rate null --tax-amount 0 \
+  --input-tax-deduction not-deductible --posting-kind manual --json
+
+# Alternativ einen tatsächlich falsch eingeordneten, bearbeitbaren Entwurf ändern
+vibe-accounting booking update '<entwurfs-id>' --instance http://localhost:3020 \
+  --tax-category domestic-purchase --tax-subcase null \
+  --tax-rate-status not-applicable --tax-rate null --tax-amount 0 \
+  --input-tax-deduction not-deductible --input-tax-deduction-percent null \
+  --input-tax-deduction-basis null --input-tax-deduction-reason null \
+  --posting-kind manual --json
+
+# Alternativ einen vorhandenen Bankkopf kontieren, keinen zweiten Zahlungsfluss anlegen
+vibe-accounting booking entry add '<bankkopf-id>' --instance http://localhost:3020 \
+  --amount '<belegter-eur-betrag>' --coa '<sollkonto-id>' --counter-coa '<habenkonto-id>' \
+  --document-id '<original-id>' --currency EUR \
+  --tax-category domestic-purchase --tax-subcase ordinary \
+  --tax-rate-status not-applicable --tax-rate null --tax-amount 0 \
+  --input-tax-deduction not-deductible --posting-kind manual --json
+
+vibe-accounting booking show '<gespeicherte-entry-id>' --instance http://localhost:3020 --json
+vibe-accounting period preview --period '<YYYY-MM>' --instance http://localhost:3020 --json
+```
+
+`--tax-amount 0` sendet wie bisher `tax_amount_eur: "0"`; die API speichert den Steuerbetrag in Minor Units. Die CLI prüft bei der Rücklesung ausdrücklich `tax_amount: 0`, zusätzlich zu echtem JSON-`null`, Fall, Unterfall, Abzug und Rolle. Ausgelassene Update-Felder einschließlich `tax_context` bleiben unverändert. Nur fachlich unzutreffende Altangaben ausdrücklich leeren, nicht pauschal RC oder bekannte Umsatzsteuer entfernen.
+
+Es gibt kein `booking --dry-run`. `booking show` liest nur, `period preview` prüft den vollständigen Periodenumfang ohne Schreiben. Die Vorschau ist kein Payload-Test für einen noch ungespeicherten Entwurf. Add, Update und Split schreiben Entwürfe; sie sperren keine Periode und erzeugen keine DATEV-Freigabe. Festgeschriebenes nur über den vorgesehenen Korrekturweg ändern.
+
 ### Belegte Stammkapitalvorgänge
 
 Kapitalentstehung und tatsächliche Einzahlung sind wirtschaftlich getrennt. Das folgende Beispiel enthält Platzhalter und ist kein Auftrag für Testbuchungen oder Produktion:
