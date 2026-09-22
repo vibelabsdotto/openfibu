@@ -161,6 +161,55 @@ ${INVOICE_TRACKING_HELP}
   Keine Umgehung durch Proforma-Umbenennung oder künstliche Aufteilung. Nach 2026 bleibt
   die offene Aufgabe sichtbar; spätere Formfrage prüfen, keine automatische PDF-Heilung.`;
 
+export const INVOICE_FORCE_HELP = `Ausdrücklicher Owner-Auftrag bei fehlender Verkäufer-Steuerkennung:
+  invoice finalize <invoice-id> --force [bewusst gewählte Formatoptionen]
+  invoice send <entwurfs-id> --force --confirm-send --idempotency-key <eigene-versand-uuid>
+      [bewusst gewählte Formatoptionen und Empfänger]
+  --force oder --force=true sendet ausschließlich das zusätzliche Feld force:true.
+  Ohne Flag oder mit --force=false bleibt der bisherige Weg, ohne force im Payload.
+  Der ausdrückliche Nutzerauftrag genügt für dieses Opt-in. Kein Pflichtnachweis mit
+  Finanzamt, Antragsdatum oder Referenz und keine erfundene Antragsbestätigung.
+  --force ersetzt nur die Sperre wegen fehlender eigener Steuernummer oder USt-IdNr.,
+  keinen Nachweis und keine gesetzliche Ausnahme. Eine formal unvollständige Rechnung
+  wird dadurch nicht ordnungsgemäß. Keine Vorsteuerzusage oder Fristverlängerung.
+  Alle übrigen Pflicht-, Format-, Steuer-, Perioden- und Versandprüfungen bleiben bestehen.
+  Insbesondere kein Ersatz für Leistungsabschluss, PDF-Geschäftsfall oder tatsächliche
+  Empfängerzustimmung. Keine Daten, Belege, Abschluss- oder Zustimmungserklärungen erfinden.
+  Kein automatisches --force nach einem Fehler und kein automatischer Formatwechsel.
+  Ohne Formatwahl bleibt XRechnung der Standard; deren Validierung bleibt verbindlich.
+  Fehlt die Steuerkennung tatsächlich, verlangt die API PDF, sonst force_requires_pdf.
+  PDF nur bewusst wählen, wenn Geschäftsfall und tatsächliche Zustimmung vorliegen:
+  invoice finalize <invoice-id> --force --invoice-format pdf
+      --business-case domestic-standard --recipient-consent true
+  Alternativ einen Entwurf ausdrücklich ausstellen UND senden:
+  invoice send <entwurfs-id> --force --invoice-format pdf
+      --business-case domestic-standard --recipient-consent true
+      --confirm-send --idempotency-key <eigene-versand-uuid>
+  Nur Owner; Token benötigt write und admin, read für Anmeldung und Rücklesung.
+  Akteur, Audit und offene Ergänzung bestimmt die API, keine frei gesetzte Erledigung.
+  Nach dem Auftrag invoice show <invoice-id> --json auf derselben Instanz lesen.
+  tax_completion_status und Originalversand getrennt prüfen. Ergänzung und ihre
+  Übermittlung bleiben eigene Aufträge; Provider-Annahme ist kein Zustellnachweis.
+  Bei unklarem Ausgang zuerst zurücklesen, nicht automatisch erneut schreiben oder senden.
+  Ausgestellte Originale bleiben unverändert. --force beim send ist für die Ausstellung
+  eines Entwurfs, keine nachträgliche Änderung oder Freigabe des Originalversands.
+  Der vorhandene --pending-tax-Weg bleibt für tatsächlich belegte Antragsdaten erhalten.
+  Bei finalize --force nicht mit --pending-tax, dessen Antrags-/Zeitraumflags oder
+  --monthly-services kombinieren. --force erzeugt keine solchen Angaben.
+  Der Versand des unvollständigen Originals verlangt die eigene Idempotenz-UUID.
+  --confirm-send ist die getrennte Versandentscheidung, kein Antrags- oder Leistungsnachweis.`;
+
+export const MISSING_SELLER_TAX_ID_HINT = 'Fehlende Verkäufer-Steuerkennung: eine tatsächlich erteilte eigene Steuernummer oder USt-IdNr. im Entwurf ergänzen. Auf ausdrücklichen Nutzerauftrag kann ein Owner invoice finalize <invoice-id> --force oder invoice send <entwurfs-id> --force wählen. --force liefert keinen Nachweis und keine gesetzliche Ausnahme. Alle übrigen Prüfungen bleiben bestehen, insbesondere XRechnung-Validierung. PDF-Geschäftsfall und tatsächliche Empfängerzustimmung separat und ehrlich wählen. Keine erfundenen Antragsdaten oder Abschlussbestätigungen, kein automatischer Formatwechsel oder erneuter Versuch. Einzelheiten: invoice finalize --help bzw. invoice send --help.';
+
+export function missingSellerTaxId(body) {
+  return body?.error === 'missing_seller_tax_id' || (
+    body?.error === 'invoice_required_fields' && ['finalize', 'send'].includes(body.stage) &&
+    Array.isArray(body.fields) && body.fields.some((field) =>
+      ['seller_snapshot.tax_number', 'seller_snapshot.tax_id'].includes(field?.path) &&
+      field.code === 'required' && field.requirement === 'legal')
+  );
+}
+
 export const INVOICE_PDF_HELP = `Gewöhnliche PDF-Rechnung ohne XRechnung und ohne --pending-tax:
   invoice add [Pflichtfelder, siehe --help]
   invoice update <invoice-id> --expected-version <draft_version> [Entwurfsfelder]
@@ -196,8 +245,9 @@ export const INVOICE_PDF_HELP = `Gewöhnliche PDF-Rechnung ohne XRechnung und oh
   Positive Summe bis einschließlich 250 EUR brutto: beide Nummern dürfen fehlen,
   PDF auch nach 2026 möglich. Käufer, Leistungsdatum und übrige Pflichtdaten bleiben nötig.
   Ab 250,01 EUR fehlt ohne Steuernummer oder USt-IdNr. eine Pflichtangabe:
-  Im Normalweg bleibt missing_seller_tax_id. Nur der unten beschriebene ausdrücklich
-  unvollständige Sonderweg ist zusätzlich möglich, kein Platzhalter oder künstliches Aufteilen.
+  Im Normalweg bleibt missing_seller_tax_id. Der ausdrückliche Owner-Auftrag mit --force
+  oder der belegte --pending-tax-Weg unten sind getrennte Wege für unvollständige Originale.
+  Keine Platzhalter oder künstliches Aufteilen.
   Nichtleere Nummern müssen auch bei Kleinbeträgen das unterstützte Format erfüllen.
   Über 250 EUR: Leistungs- und Rechnungsdatum nur 01.01.2025 bis 31.12.2026,
   tatsächliche Ausstellung/Übermittlung spätestens 31.12.2026. Keine automatische
@@ -206,6 +256,8 @@ export const INVOICE_PDF_HELP = `Gewöhnliche PDF-Rechnung ohne XRechnung und oh
   Ein Download ist kein Übermittlungsnachweis. PDF archiviert kein unvollständiges XML;
   invoice xml liefert invoice_format_not_supported. PDF-Korrektur/Storno nicht unterstützt.
   Nach Finalisierung mit invoice show <invoice-id> --json zurücklesen.
+
+${INVOICE_FORCE_HELP}
 
 ${PENDING_TAX_HELP}`;
 
@@ -388,7 +440,7 @@ export function invoiceTracking(inv) {
   return fields;
 }
 export function invoiceSendBody(args) {
-  const body = invoiceFinalizeBody(Object.fromEntries(['format', 'invoice-format', 'business-case', 'recipient-consent'].filter((name) => args[name] !== undefined).map((name) => [name, args[name]]))) ?? {};
+  const body = invoiceFinalizeBody(Object.fromEntries(['format', 'invoice-format', 'business-case', 'recipient-consent', 'force'].filter((name) => args[name] !== undefined).map((name) => [name, args[name]]))) ?? {};
   const controlled = ['pending-tax', 'idempotency-key', 'confirm-send'].some((name) => args[name] !== undefined);
   if (controlled) {
     if (args['pending-tax'] !== undefined && args['pending-tax'] !== true) throw new UsageError('--pending-tax muss ausdrücklich gewählt werden');
@@ -457,6 +509,9 @@ function pendingTaxBody(args) {
 }
 
 export function invoiceFinalizeBody(args) {
+  if (args.force !== undefined && typeof args.force !== 'boolean') throw new UsageError('--force erwartet ein boolesches Flag, keine Nachweisdaten');
+  if (args.force === true && ['pending-tax', 'monthly-services', ...PENDING_TAX_FLAGS].some((name) => args[name] !== undefined)) throw new UsageError('--force bei finalize nicht mit --pending-tax, dessen Antrags-/Zeitraumflags oder --monthly-services kombinieren');
+  const force = args.force === true ? { force: true } : {};
   if (args.format !== undefined && args['invoice-format'] !== undefined) throw new UsageError('--format und --invoice-format sind Alternativen, nicht gemeinsam zulässig');
   const format = args.format ?? args['invoice-format'];
   if (format !== undefined) choice(format, 'format', ['xrechnung', 'pdf']);
@@ -464,11 +519,11 @@ export function invoiceFinalizeBody(args) {
   if (pending && format !== 'pdf') throw new UsageError('--pending-tax verlangt ausdrücklich --format pdf');
   if (format !== 'pdf') {
     if (args['business-case'] !== undefined || args['recipient-consent'] !== undefined) throw new UsageError('--business-case und --recipient-consent sind nur mit --invoice-format pdf zulässig');
-    return format === undefined ? undefined : { format };
+    return format === undefined ? (args.force === true ? force : undefined) : { format, ...force };
   }
   choice(args['business-case'], 'business-case', ['domestic-standard']);
   if (booleanFlag(args['recipient-consent'], 'recipient-consent') !== true) throw new UsageError('PDF verlangt die ausdrückliche Zustimmung mit --recipient-consent true');
-  return { format, business_case: args['business-case'], recipient_consent: true, ...(pending ? { pending_tax: pending } : {}) };
+  return { format, business_case: args['business-case'], recipient_consent: true, ...force, ...(pending ? { pending_tax: pending } : {}) };
 }
 
 export function validateFinancial(spec, args, body) {

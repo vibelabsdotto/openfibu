@@ -1,6 +1,6 @@
 import * as C from './commands.mjs';
 import { EXTRA_ROUTES, runExtra } from './extra-commands.mjs';
-import { CAPTURE_POLICY_ACCESS, CLOSING_HELP, controlIssueLines, INVOICE_PDF_HELP, TAX_SUPPLEMENT_HELP } from './financial-commands.mjs';
+import { CAPTURE_POLICY_ACCESS, CLOSING_HELP, controlIssueLines, INVOICE_PDF_HELP, TAX_SUPPLEMENT_HELP, missingSellerTaxId, MISSING_SELLER_TAX_ID_HINT } from './financial-commands.mjs';
 import { parseArgs, validateFlags } from './args.mjs';
 import { ApiError, UsageError, assertInstance, health, request, validateInstance, withTransportOptions } from './client.mjs';
 import { changeContext, getContext, listContexts, resolveSelection, tokenProvenance, deleteApiKey, getApiKey, getInstanceEntry, instanceKey, listInstances, loadConfig, redact, saveApiKey, saveConfig } from './config.mjs';
@@ -201,6 +201,12 @@ export async function run(argv, mainHelp) {
     try {
       return await HANDLERS[command](flags, ctx);
     } catch (error) {
+      if (error instanceof ApiError && [400, 422].includes(error.status) && ['invoice finalize', 'invoice send'].includes(command) && flags.force !== true && missingSellerTaxId(error.body)) {
+        error.message += `\n${MISSING_SELLER_TAX_ID_HINT}`;
+      }
+      if (error instanceof ApiError && error.status === 400 && ['invoice finalize', 'invoice send'].includes(command) && flags.force === true && error.body?.error === 'force_requires_pdf') {
+        error.message += '\nBei fehlender Verkäufer-Steuerkennung unterstützt --force nur den ausdrücklich gewählten PDF-Weg. --invoice-format pdf, --business-case domestic-standard und --recipient-consent true nur bei tatsächlich passendem Geschäftsfall und vorhandener Zustimmung wählen. --force ersetzt keinen Nachweis und keine gesetzliche Ausnahme. Kein automatischer Formatwechsel oder erneuter Versuch.';
+      }
       if (error instanceof ApiError && error.status === 403) {
         const code = error.body?.error;
         if (command === 'booking capture-policy add' && ['insufficient_scope', 'owner_only'].includes(code)) {

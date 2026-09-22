@@ -378,9 +378,40 @@ Die beiden Bestätigungen sind nur bei PDF zulässig und dort Pflicht. Der Paylo
 
 Der Standardweg ohne `--monthly-services` unterstützt nur gewöhnliche inländische, abgeschlossene Leistungen in EUR mit 7 % oder 19 % Umsatzsteuer. Der Monatsweg oben erlaubt ausdrücklich vereinbarte laufende Monatsleistungen, aber nur EUR/19%/Soll/SKR04 mit belegten Bestätigungen. Aussteller und Käufer müssen in DE liegen; der Aussteller bestätigt Geschäftsfall und Zustimmung des Empfängers. Eine Anschrift oder ein Steuersatz allein genügt nicht. Ausgeschlossen sind §§ 3c, 6a und 13b UStG, grenzüberschreitende Umsätze, steuerfreie und Kleinunternehmerfälle, allgemeine Anzahlungen außerhalb des Monatswegs, Gutschriften, B2G und sonstige Sonderfälle.
 
-Bei positiver Rechnungssumme bis einschließlich 250 EUR brutto dürfen beide Nummern fehlen. Dieser unterstützte Kleinbetrags-PDF-Weg bleibt auch nach 2026 möglich. Käufer, Leistungsdatum und übrige Rechnungsdaten bleiben Pflicht. Ab 250,01 EUR bleibt der Normalweg ohne Steuernummer oder USt-IdNr. mit `missing_seller_tax_id` gesperrt. Nur der unten beschriebene, ausdrücklich unvollständige Sonderweg ist zusätzlich möglich. Auch bei Kleinbeträgen müssen nichtleere Nummern die unterstützte Syntax erfüllen. Keine Platzhalter, private Steuer-ID oder künstliche Aufteilung. Den §33-Weg ohne `--pending-tax` verwenden.
+Bei positiver Rechnungssumme bis einschließlich 250 EUR brutto dürfen beide Nummern fehlen. Dieser unterstützte Kleinbetrags-PDF-Weg bleibt auch nach 2026 möglich. Käufer, Leistungsdatum und übrige Rechnungsdaten bleiben Pflicht. Ab 250,01 EUR bleibt der Normalweg ohne Steuernummer oder USt-IdNr. mit `missing_seller_tax_id` gesperrt. Der ausdrückliche Owner-Auftrag mit `--force` und der belegte `--pending-tax`-Weg unten sind getrennte Wege für unvollständige Originale. Auch bei Kleinbeträgen müssen nichtleere Nummern die unterstützte Syntax erfüllen. Keine Platzhalter, private Steuer-ID oder künstliche Aufteilung. Den §33-Weg ohne `--pending-tax` verwenden.
 
 Über 250 EUR unterstützt diese Version nur Leistungs- und Rechnungsdaten vom 01.01.2025 bis 31.12.2026 sowie tatsächliche Ausstellung/Übermittlung spätestens 31.12.2026. Die Verlängerung 2027 bei höchstens 800.000 EUR Vorjahresumsatz wird nicht automatisch angenommen. Nach Fristablauf bleiben archivierte Downloads möglich, neuer Versand des Standard-PDF-Wegs nicht. Ein Download ist kein Übermittlungsnachweis. Die API archiviert bei PDF kein unvollständiges XRechnung-XML; `invoice xml` meldet `invoice_format_not_supported`. Nicht implementierte wirtschaftliche PDF-Korrektur/Stornowege bleiben gesperrt.
+
+### Ausdrücklicher Auftrag trotz fehlender Verkäufer-Steuerkennung
+
+`invoice finalize --force` und `invoice send --force` für einen Entwurf übertragen zusätzlich `force:true`. Das ist eine ausdrückliche Owner-Entscheidung ausschließlich zur fehlenden eigenen Steuernummer oder USt-IdNr. Der Nutzerauftrag genügt für dieses Opt-in. Dafür sind weder Finanzamt, Antragsdatum, Referenz noch ein zusätzlicher Nachweis Pflicht. `--force` liefert selbst keinen Nachweis und keine gesetzliche Ausnahme. Es bestätigt weder einen Antrag noch abgeschlossene Leistungen oder Empfängerzustimmung. Keine solchen Angaben erfinden.
+
+`--force` ist boolesch, auch `--force=true` ist möglich. Ohne Flag oder mit `--force=false` sendet die CLI kein `force`-Feld. Die Option gilt nur für diese beiden Befehle, nicht global, nicht bei `invoice add`, `invoice update` oder Quotes. Owner und Token-Scopes `write` und `admin` bleiben serverseitig Pflicht; Anmeldung und Rücklesung benötigen `read`. Der Katalog nennt diese bedingten Rechte, ohne sie für den gespeicherten Token zu behaupten.
+
+Alle übrigen Pflicht-, Format-, Steuer-, Perioden- und Versandprüfungen bleiben aktiv. Ohne Formatwahl bleibt XRechnung der Standard; deren Validierung lässt sich mit `--force` nicht ausschalten. Bei tatsächlich fehlender Steuerkennung unterstützt die API den Override nur für PDF, sonst meldet sie `force_requires_pdf`. PDF-Geschäftsfall und tatsächliche Empfängerzustimmung bleiben getrennte, ehrliche Entscheidungen. Ein fehlgeschlagener Auftrag löst weder einen automatischen Force-Versuch noch einen Formatwechsel aus.
+
+Alternative Syntaxbeispiele, kein Auftrag. Die PDF-Optionen nur wählen, wenn Geschäftsfall und tatsächliche Zustimmung vorliegen:
+
+```sh
+# Nur ausstellen, nicht senden
+vibe-accounting invoice finalize '<invoice-id>' --force --invoice-format pdf \
+  --business-case domestic-standard --recipient-consent true \
+  --instance http://localhost:3020 --json
+vibe-accounting invoice show '<invoice-id>' --instance http://localhost:3020 --json
+
+# Alternativ einen Entwurf ausdrücklich ausstellen UND senden
+vibe-accounting invoice send '<entwurfs-id>' --force --invoice-format pdf \
+  --business-case domestic-standard --recipient-consent true \
+  --confirm-send --idempotency-key '<eigene-versand-uuid>' \
+  --instance http://localhost:3020 --json
+vibe-accounting invoice show '<entwurfs-id>' --instance http://localhost:3020 --json
+```
+
+Der Finalisierungspayload ist `{format:"pdf",business_case:"domestic-standard",recipient_consent:true,force:true}`. Beim Entwurfsversand kommt der ausdrücklich angegebene `idempotency_key` samt optionalen Empfängern hinzu. Die API verlangt diese eigene UUID für den Versand des unvollständigen Originals. Die CLI verlangt bei Angabe des Schlüssels zusätzlich `--confirm-send`, die getrennte Versandentscheidung und kein Antrags- oder Leistungsnachweis. Die CLI erzeugt weder UUIDs noch `pending_tax`-Antragsdaten oder `monthly_services`-Bestätigungen. Bei Finalisierung ist `--force` nicht mit `--pending-tax`, dessen Antrags-/Zeitraumflags oder `--monthly-services` kombinierbar. Der bisherige Pending-Tax-Weg bleibt für tatsächlich belegte Antragsdaten bestehen, mit seinen eigenen Anforderungen.
+
+Die API auditiert die Owner-Entscheidung und verfolgt eine fehlende Pflichtangabe als offene Ergänzung, `pending_tax.mode:"owner_force"` und `override_reason_code:"missing_seller_tax_id"`. Das sind keine Antragsdaten. Original, offene Ergänzung und Versandstatus mit `invoice show --json` getrennt zurücklesen. Eine formal unvollständige Rechnung wird durch `--force` nicht ordnungsgemäß. Keine Vorsteuerzusage, keine Fristverlängerung und kein frei gesetztes Erledigt-Flag. Ergänzung und deren Übermittlung bleiben eigene Aufträge. Provider-Annahme ist kein Zustellnachweis. Ausgestellte Originale werden mit `--force` weder umgeschrieben noch erneut freigegeben.
+
+Nur `missing_seller_tax_id` oder der genaue gesetzliche Pflichtfeldfehler für `seller_snapshot.tax_number` bzw. `seller_snapshot.tax_id` bei Finalisierung/Versand erhalten den Hinweis auf diese Option. Käuferdaten, ungültige Nummern und andere Pflichtfelder erhalten keinen pauschalen Force-Hinweis. Bei unklarem Ausgang zuerst dieselbe ID auf derselben Instanz lesen, Schlüssel und vollständigen Payload behalten. Kein automatischer erneuter Schreib- oder Versandversuch.
 
 ### Sonderweg bei tatsächlich beantragter Steuernummer
 

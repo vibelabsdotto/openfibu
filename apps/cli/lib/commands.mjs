@@ -166,9 +166,9 @@ export const COMMAND_FLAGS = {
   "invoice show": [...GLOBAL_FLAGS, "id"],
   "invoice add": [...GLOBAL_FLAGS, "contact-id", "item", "items", "issue-date", "due-date", "valid-until", "notes"],
   "invoice update": [...GLOBAL_FLAGS, "id", "notes", "due-date", "issue-date"],
-  "invoice finalize": [...GLOBAL_FLAGS, "id", "format", "invoice-format", "business-case", "recipient-consent", "pending-tax", ...PENDING_TAX_FLAGS],
+  "invoice finalize": [...GLOBAL_FLAGS, "id", "format", "invoice-format", "business-case", "recipient-consent", "force", "pending-tax", ...PENDING_TAX_FLAGS],
   "invoice rm": [...GLOBAL_FLAGS, "id"],
-  "invoice send": [...GLOBAL_FLAGS, "id", "to", "cc", "bcc", "pending-tax", "idempotency-key", "confirm-send"],
+  "invoice send": [...GLOBAL_FLAGS, "id", "to", "cc", "bcc", "force", "pending-tax", "idempotency-key", "confirm-send"],
   "invoice payment": GLOBAL_FLAGS,
   "invoice payment add": [...GLOBAL_FLAGS, "id", "amount", "booking-id", "bank-account-id", "paid-at"],
   "invoice pdf": [...GLOBAL_FLAGS, "id", "out"],
@@ -1182,14 +1182,14 @@ export async function cmdInvoiceFinalize(args, ctx) {
   try {
     data = await request(url, { method: "POST", path: `/v1/invoices/${encodeURIComponent(id)}/finalize`, ...(body === undefined ? {} : { body }), token: key });
   } catch (error) {
-    if ((monthly || body?.pending_tax) && error instanceof ApiError && (error.status === 0 || error.status >= 500)) {
+    if ((monthly || body?.pending_tax || body?.force) && error instanceof ApiError && (error.status === 0 || error.status >= 500)) {
       error.message += `\nFinalisierungsausgang unklar. Auf derselben Instanz invoice show ${id} --json${monthly ? ` und invoice service-ledger ${id} --json` : ''} zurücklesen. Alle Schlüssel und den ganzen Payload beibehalten, nicht blind wiederholen.`;
     }
     throw error;
   }
   const inv = data?.invoice ?? data;
   const tracking = Object.entries(invoiceTracking(inv)).map(([label, value]) => `  ${label}: ${value}`);
-  emit(ctx, [`Rechnung finalisiert ${inv.number ?? inv.id ?? id}${body?.pending_tax ? ', formal unvollständig. Keine Vorsteuerzusage.' : ''}`, ...tracking].join('\n'), data);
+  emit(ctx, [`Rechnung finalisiert ${inv.number ?? inv.id ?? id}${body?.pending_tax || inv.pending_tax ? ', formal unvollständig. Keine Vorsteuerzusage.' : ''}`, ...tracking].join('\n'), data);
 }
 
 export async function cmdInvoiceRm(args, ctx, docType = "invoice") {
@@ -1209,10 +1209,10 @@ export async function cmdInvoiceSend(args, ctx) {
   try {
     data = await request(url, { method: "POST", path: `/v1/invoices/${encodeURIComponent(id)}/send`, body, token: key });
   } catch (error) {
-    if (body.idempotency_key && error instanceof ApiError) error.message += '\nVersandausgang ggf. unklar. Schlüssel und Payload beibehalten; auf derselben Instanz mit invoice show <invoice-id> --json zurücklesen. Nicht automatisch wiederholen oder einen neuen Schlüssel wählen.';
+    if ((body.idempotency_key || body.force) && error instanceof ApiError) error.message += '\nVersandausgang ggf. unklar. Schlüssel und Payload beibehalten; auf derselben Instanz mit invoice show <invoice-id> --json zurücklesen. Nicht automatisch wiederholen oder einen neuen Schlüssel wählen.';
     throw error;
   }
-  emit(ctx, data?.delivery_status !== undefined || body.idempotency_key ? `Originalversand ${id}: ${invoiceDeliveryLabel(data?.delivery_status)}` : `✓ Rechnung versendet ${id}`, data);
+  emit(ctx, data?.delivery_status !== undefined || body.idempotency_key || body.force ? `Originalversand ${id}: ${invoiceDeliveryLabel(data?.delivery_status)}` : `✓ Rechnung versendet ${id}`, data);
 }
 
 export async function cmdInvoicePaymentAdd(args, ctx) {

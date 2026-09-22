@@ -77,6 +77,7 @@ const CONDITIONAL = {
     { when: { 'command.type': 'cancel' }, forbidden: ['source-bank-id'] },
   ],
   'invoice finalize': [
+    { when: { force: true }, forbidden: ['pending-tax', ...PENDING_TAX_FLAGS, 'monthly-services'] },
     { when: { 'monthly-services': 'present' }, exactlyOne: ['format', 'invoice-format'], required: ['business-case', 'recipient-consent'], forbidden: PENDING_TAX_PERIOD_FLAGS },
     { when: {}, mutuallyExclusive: ['format', 'invoice-format'] },
     ...['format', 'invoice-format'].flatMap((name) => [
@@ -216,6 +217,7 @@ export function buildCatalog(handlers, aliases) {
     const options = flags.map((flag) => option(flag, canonical, spec, required));
     const conditionalRequirements = [...(CONDITIONAL[canonical] ?? [])];
     const conditionalPermissions = canonical === 'invoice finalize' ? [{ when: { 'pending-tax': true }, role: 'owner', tokenScopes: ['write', 'admin'] }, { when: { 'monthly-services': 'present' }, role: 'owner', tokenScopes: ['write', 'admin'] }] : canonical === 'invoice send' ? [{ when: { 'invoice.pending_tax': 'present' }, role: 'owner', tokenScopes: ['write', 'admin'] }, { when: { 'invoice.monthly_service': true }, role: 'owner', tokenScopes: ['write', 'admin'] }] : canonical === 'invoice payment add' ? [{ when: { 'invoice.monthly_service': true }, role: 'owner', tokenScopes: ['write', 'admin'] }] : [];
+    if (['invoice finalize', 'invoice send'].includes(canonical)) conditionalPermissions.push({ when: { force: true }, role: 'owner', tokenScopes: ['write', 'admin'] });
     if (['contact add', 'contact update'].includes(canonical)) {
       for (const field of ['street', 'zip', 'city', 'country', 'address-kind']) conditionalRequirements.push({ when: {}, mutuallyExclusive: ['addresses', field] });
       conditionalRequirements.push({ when: {}, mutuallyExclusive: ['types', 'type'] }, { when: {}, mutuallyExclusive: ['roles', 'role'] });

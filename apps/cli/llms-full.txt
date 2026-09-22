@@ -315,8 +315,9 @@ Gewöhnliche PDF-Rechnung ohne XRechnung und ohne --pending-tax:
   Positive Summe bis einschließlich 250 EUR brutto: beide Nummern dürfen fehlen,
   PDF auch nach 2026 möglich. Käufer, Leistungsdatum und übrige Pflichtdaten bleiben nötig.
   Ab 250,01 EUR fehlt ohne Steuernummer oder USt-IdNr. eine Pflichtangabe:
-  Im Normalweg bleibt missing_seller_tax_id. Nur der unten beschriebene ausdrücklich
-  unvollständige Sonderweg ist zusätzlich möglich, kein Platzhalter oder künstliches Aufteilen.
+  Im Normalweg bleibt missing_seller_tax_id. Der ausdrückliche Owner-Auftrag mit --force
+  oder der belegte --pending-tax-Weg unten sind getrennte Wege für unvollständige Originale.
+  Keine Platzhalter oder künstliches Aufteilen.
   Nichtleere Nummern müssen auch bei Kleinbeträgen das unterstützte Format erfüllen.
   Über 250 EUR: Leistungs- und Rechnungsdatum nur 01.01.2025 bis 31.12.2026,
   tatsächliche Ausstellung/Übermittlung spätestens 31.12.2026. Keine automatische
@@ -325,6 +326,44 @@ Gewöhnliche PDF-Rechnung ohne XRechnung und ohne --pending-tax:
   Ein Download ist kein Übermittlungsnachweis. PDF archiviert kein unvollständiges XML;
   invoice xml liefert invoice_format_not_supported. PDF-Korrektur/Storno nicht unterstützt.
   Nach Finalisierung mit invoice show <invoice-id> --json zurücklesen.
+
+Ausdrücklicher Owner-Auftrag bei fehlender Verkäufer-Steuerkennung:
+  invoice finalize <invoice-id> --force [bewusst gewählte Formatoptionen]
+  invoice send <entwurfs-id> --force --confirm-send --idempotency-key <eigene-versand-uuid>
+      [bewusst gewählte Formatoptionen und Empfänger]
+  --force oder --force=true sendet ausschließlich das zusätzliche Feld force:true.
+  Ohne Flag oder mit --force=false bleibt der bisherige Weg, ohne force im Payload.
+  Der ausdrückliche Nutzerauftrag genügt für dieses Opt-in. Kein Pflichtnachweis mit
+  Finanzamt, Antragsdatum oder Referenz und keine erfundene Antragsbestätigung.
+  --force ersetzt nur die Sperre wegen fehlender eigener Steuernummer oder USt-IdNr.,
+  keinen Nachweis und keine gesetzliche Ausnahme. Eine formal unvollständige Rechnung
+  wird dadurch nicht ordnungsgemäß. Keine Vorsteuerzusage oder Fristverlängerung.
+  Alle übrigen Pflicht-, Format-, Steuer-, Perioden- und Versandprüfungen bleiben bestehen.
+  Insbesondere kein Ersatz für Leistungsabschluss, PDF-Geschäftsfall oder tatsächliche
+  Empfängerzustimmung. Keine Daten, Belege, Abschluss- oder Zustimmungserklärungen erfinden.
+  Kein automatisches --force nach einem Fehler und kein automatischer Formatwechsel.
+  Ohne Formatwahl bleibt XRechnung der Standard; deren Validierung bleibt verbindlich.
+  Fehlt die Steuerkennung tatsächlich, verlangt die API PDF, sonst force_requires_pdf.
+  PDF nur bewusst wählen, wenn Geschäftsfall und tatsächliche Zustimmung vorliegen:
+  invoice finalize <invoice-id> --force --invoice-format pdf
+      --business-case domestic-standard --recipient-consent true
+  Alternativ einen Entwurf ausdrücklich ausstellen UND senden:
+  invoice send <entwurfs-id> --force --invoice-format pdf
+      --business-case domestic-standard --recipient-consent true
+      --confirm-send --idempotency-key <eigene-versand-uuid>
+  Nur Owner; Token benötigt write und admin, read für Anmeldung und Rücklesung.
+  Akteur, Audit und offene Ergänzung bestimmt die API, keine frei gesetzte Erledigung.
+  Nach dem Auftrag invoice show <invoice-id> --json auf derselben Instanz lesen.
+  tax_completion_status und Originalversand getrennt prüfen. Ergänzung und ihre
+  Übermittlung bleiben eigene Aufträge; Provider-Annahme ist kein Zustellnachweis.
+  Bei unklarem Ausgang zuerst zurücklesen, nicht automatisch erneut schreiben oder senden.
+  Ausgestellte Originale bleiben unverändert. --force beim send ist für die Ausstellung
+  eines Entwurfs, keine nachträgliche Änderung oder Freigabe des Originalversands.
+  Der vorhandene --pending-tax-Weg bleibt für tatsächlich belegte Antragsdaten erhalten.
+  Bei finalize --force nicht mit --pending-tax, dessen Antrags-/Zeitraumflags oder
+  --monthly-services kombinieren. --force erzeugt keine solchen Angaben.
+  Der Versand des unvollständigen Originals verlangt die eigene Idempotenz-UUID.
+  --confirm-send ist die getrennte Versandentscheidung, kein Antrags- oder Leistungsnachweis.
 
 Sonderweg bei tatsächlich beantragter, noch nicht erteilter Steuernummer:
   Eigenständiger Einzelzeitraum ohne --monthly-services:
@@ -3813,8 +3852,9 @@ Gewöhnliche PDF-Rechnung ohne XRechnung und ohne --pending-tax:
   Positive Summe bis einschließlich 250 EUR brutto: beide Nummern dürfen fehlen,
   PDF auch nach 2026 möglich. Käufer, Leistungsdatum und übrige Pflichtdaten bleiben nötig.
   Ab 250,01 EUR fehlt ohne Steuernummer oder USt-IdNr. eine Pflichtangabe:
-  Im Normalweg bleibt missing_seller_tax_id. Nur der unten beschriebene ausdrücklich
-  unvollständige Sonderweg ist zusätzlich möglich, kein Platzhalter oder künstliches Aufteilen.
+  Im Normalweg bleibt missing_seller_tax_id. Der ausdrückliche Owner-Auftrag mit --force
+  oder der belegte --pending-tax-Weg unten sind getrennte Wege für unvollständige Originale.
+  Keine Platzhalter oder künstliches Aufteilen.
   Nichtleere Nummern müssen auch bei Kleinbeträgen das unterstützte Format erfüllen.
   Über 250 EUR: Leistungs- und Rechnungsdatum nur 01.01.2025 bis 31.12.2026,
   tatsächliche Ausstellung/Übermittlung spätestens 31.12.2026. Keine automatische
@@ -3823,6 +3863,44 @@ Gewöhnliche PDF-Rechnung ohne XRechnung und ohne --pending-tax:
   Ein Download ist kein Übermittlungsnachweis. PDF archiviert kein unvollständiges XML;
   invoice xml liefert invoice_format_not_supported. PDF-Korrektur/Storno nicht unterstützt.
   Nach Finalisierung mit invoice show <invoice-id> --json zurücklesen.
+
+Ausdrücklicher Owner-Auftrag bei fehlender Verkäufer-Steuerkennung:
+  invoice finalize <invoice-id> --force [bewusst gewählte Formatoptionen]
+  invoice send <entwurfs-id> --force --confirm-send --idempotency-key <eigene-versand-uuid>
+      [bewusst gewählte Formatoptionen und Empfänger]
+  --force oder --force=true sendet ausschließlich das zusätzliche Feld force:true.
+  Ohne Flag oder mit --force=false bleibt der bisherige Weg, ohne force im Payload.
+  Der ausdrückliche Nutzerauftrag genügt für dieses Opt-in. Kein Pflichtnachweis mit
+  Finanzamt, Antragsdatum oder Referenz und keine erfundene Antragsbestätigung.
+  --force ersetzt nur die Sperre wegen fehlender eigener Steuernummer oder USt-IdNr.,
+  keinen Nachweis und keine gesetzliche Ausnahme. Eine formal unvollständige Rechnung
+  wird dadurch nicht ordnungsgemäß. Keine Vorsteuerzusage oder Fristverlängerung.
+  Alle übrigen Pflicht-, Format-, Steuer-, Perioden- und Versandprüfungen bleiben bestehen.
+  Insbesondere kein Ersatz für Leistungsabschluss, PDF-Geschäftsfall oder tatsächliche
+  Empfängerzustimmung. Keine Daten, Belege, Abschluss- oder Zustimmungserklärungen erfinden.
+  Kein automatisches --force nach einem Fehler und kein automatischer Formatwechsel.
+  Ohne Formatwahl bleibt XRechnung der Standard; deren Validierung bleibt verbindlich.
+  Fehlt die Steuerkennung tatsächlich, verlangt die API PDF, sonst force_requires_pdf.
+  PDF nur bewusst wählen, wenn Geschäftsfall und tatsächliche Zustimmung vorliegen:
+  invoice finalize <invoice-id> --force --invoice-format pdf
+      --business-case domestic-standard --recipient-consent true
+  Alternativ einen Entwurf ausdrücklich ausstellen UND senden:
+  invoice send <entwurfs-id> --force --invoice-format pdf
+      --business-case domestic-standard --recipient-consent true
+      --confirm-send --idempotency-key <eigene-versand-uuid>
+  Nur Owner; Token benötigt write und admin, read für Anmeldung und Rücklesung.
+  Akteur, Audit und offene Ergänzung bestimmt die API, keine frei gesetzte Erledigung.
+  Nach dem Auftrag invoice show <invoice-id> --json auf derselben Instanz lesen.
+  tax_completion_status und Originalversand getrennt prüfen. Ergänzung und ihre
+  Übermittlung bleiben eigene Aufträge; Provider-Annahme ist kein Zustellnachweis.
+  Bei unklarem Ausgang zuerst zurücklesen, nicht automatisch erneut schreiben oder senden.
+  Ausgestellte Originale bleiben unverändert. --force beim send ist für die Ausstellung
+  eines Entwurfs, keine nachträgliche Änderung oder Freigabe des Originalversands.
+  Der vorhandene --pending-tax-Weg bleibt für tatsächlich belegte Antragsdaten erhalten.
+  Bei finalize --force nicht mit --pending-tax, dessen Antrags-/Zeitraumflags oder
+  --monthly-services kombinieren. --force erzeugt keine solchen Angaben.
+  Der Versand des unvollständigen Originals verlangt die eigene Idempotenz-UUID.
+  --confirm-send ist die getrennte Versandentscheidung, kein Antrags- oder Leistungsnachweis.
 
 Sonderweg bei tatsächlich beantragter, noch nicht erteilter Steuernummer:
   Eigenständiger Einzelzeitraum ohne --monthly-services:
@@ -4014,6 +4092,7 @@ Kombination --monthly-services UND --pending-tax:
 Wirkung: write
 Berechtigung bei {"pending-tax":true}: Owner; Token-Scopes write und admin
 Berechtigung bei {"monthly-services":"present"}: Owner; Token-Scopes write und admin
+Berechtigung bei {"force":true}: Owner; Token-Scopes write und admin
 Argumente: id (optional)
 Optionen:
   --instance <url>
@@ -4029,6 +4108,7 @@ Optionen:
   --invoice-format <string>: xrechnung|pdf
   --business-case <string>: domestic-standard
   --recipient-consent <boolean-string>: true
+  --force
   --pending-tax: true
   --application-date <date>
   --tax-office <string>
@@ -4041,6 +4121,7 @@ Optionen:
   --confirm-completed-single-period: true
   --monthly-services <json>
 Bedingungen:
+  {"when":{"force":true},"forbidden":["pending-tax","application-date","tax-office","application-reference","confirm-application","confirm-incomplete","idempotency-key","service-period-start","service-period-end","confirm-completed-single-period","monthly-services"]}
   {"when":{"monthly-services":"present"},"exactlyOne":["format","invoice-format"],"required":["business-case","recipient-consent"],"forbidden":["service-period-start","service-period-end","confirm-completed-single-period"]}
   {"when":{},"mutuallyExclusive":["format","invoice-format"]}
   {"when":{"format":"pdf"},"required":["business-case","recipient-consent"],"values":{"business-case":"domestic-standard","recipient-consent":"true"}}
@@ -4447,8 +4528,9 @@ Gewöhnliche PDF-Rechnung ohne XRechnung und ohne --pending-tax:
   Positive Summe bis einschließlich 250 EUR brutto: beide Nummern dürfen fehlen,
   PDF auch nach 2026 möglich. Käufer, Leistungsdatum und übrige Pflichtdaten bleiben nötig.
   Ab 250,01 EUR fehlt ohne Steuernummer oder USt-IdNr. eine Pflichtangabe:
-  Im Normalweg bleibt missing_seller_tax_id. Nur der unten beschriebene ausdrücklich
-  unvollständige Sonderweg ist zusätzlich möglich, kein Platzhalter oder künstliches Aufteilen.
+  Im Normalweg bleibt missing_seller_tax_id. Der ausdrückliche Owner-Auftrag mit --force
+  oder der belegte --pending-tax-Weg unten sind getrennte Wege für unvollständige Originale.
+  Keine Platzhalter oder künstliches Aufteilen.
   Nichtleere Nummern müssen auch bei Kleinbeträgen das unterstützte Format erfüllen.
   Über 250 EUR: Leistungs- und Rechnungsdatum nur 01.01.2025 bis 31.12.2026,
   tatsächliche Ausstellung/Übermittlung spätestens 31.12.2026. Keine automatische
@@ -4457,6 +4539,44 @@ Gewöhnliche PDF-Rechnung ohne XRechnung und ohne --pending-tax:
   Ein Download ist kein Übermittlungsnachweis. PDF archiviert kein unvollständiges XML;
   invoice xml liefert invoice_format_not_supported. PDF-Korrektur/Storno nicht unterstützt.
   Nach Finalisierung mit invoice show <invoice-id> --json zurücklesen.
+
+Ausdrücklicher Owner-Auftrag bei fehlender Verkäufer-Steuerkennung:
+  invoice finalize <invoice-id> --force [bewusst gewählte Formatoptionen]
+  invoice send <entwurfs-id> --force --confirm-send --idempotency-key <eigene-versand-uuid>
+      [bewusst gewählte Formatoptionen und Empfänger]
+  --force oder --force=true sendet ausschließlich das zusätzliche Feld force:true.
+  Ohne Flag oder mit --force=false bleibt der bisherige Weg, ohne force im Payload.
+  Der ausdrückliche Nutzerauftrag genügt für dieses Opt-in. Kein Pflichtnachweis mit
+  Finanzamt, Antragsdatum oder Referenz und keine erfundene Antragsbestätigung.
+  --force ersetzt nur die Sperre wegen fehlender eigener Steuernummer oder USt-IdNr.,
+  keinen Nachweis und keine gesetzliche Ausnahme. Eine formal unvollständige Rechnung
+  wird dadurch nicht ordnungsgemäß. Keine Vorsteuerzusage oder Fristverlängerung.
+  Alle übrigen Pflicht-, Format-, Steuer-, Perioden- und Versandprüfungen bleiben bestehen.
+  Insbesondere kein Ersatz für Leistungsabschluss, PDF-Geschäftsfall oder tatsächliche
+  Empfängerzustimmung. Keine Daten, Belege, Abschluss- oder Zustimmungserklärungen erfinden.
+  Kein automatisches --force nach einem Fehler und kein automatischer Formatwechsel.
+  Ohne Formatwahl bleibt XRechnung der Standard; deren Validierung bleibt verbindlich.
+  Fehlt die Steuerkennung tatsächlich, verlangt die API PDF, sonst force_requires_pdf.
+  PDF nur bewusst wählen, wenn Geschäftsfall und tatsächliche Zustimmung vorliegen:
+  invoice finalize <invoice-id> --force --invoice-format pdf
+      --business-case domestic-standard --recipient-consent true
+  Alternativ einen Entwurf ausdrücklich ausstellen UND senden:
+  invoice send <entwurfs-id> --force --invoice-format pdf
+      --business-case domestic-standard --recipient-consent true
+      --confirm-send --idempotency-key <eigene-versand-uuid>
+  Nur Owner; Token benötigt write und admin, read für Anmeldung und Rücklesung.
+  Akteur, Audit und offene Ergänzung bestimmt die API, keine frei gesetzte Erledigung.
+  Nach dem Auftrag invoice show <invoice-id> --json auf derselben Instanz lesen.
+  tax_completion_status und Originalversand getrennt prüfen. Ergänzung und ihre
+  Übermittlung bleiben eigene Aufträge; Provider-Annahme ist kein Zustellnachweis.
+  Bei unklarem Ausgang zuerst zurücklesen, nicht automatisch erneut schreiben oder senden.
+  Ausgestellte Originale bleiben unverändert. --force beim send ist für die Ausstellung
+  eines Entwurfs, keine nachträgliche Änderung oder Freigabe des Originalversands.
+  Der vorhandene --pending-tax-Weg bleibt für tatsächlich belegte Antragsdaten erhalten.
+  Bei finalize --force nicht mit --pending-tax, dessen Antrags-/Zeitraumflags oder
+  --monthly-services kombinieren. --force erzeugt keine solchen Angaben.
+  Der Versand des unvollständigen Originals verlangt die eigene Idempotenz-UUID.
+  --confirm-send ist die getrennte Versandentscheidung, kein Antrags- oder Leistungsnachweis.
 
 Sonderweg bei tatsächlich beantragter, noch nicht erteilter Steuernummer:
   Eigenständiger Einzelzeitraum ohne --monthly-services:
@@ -4574,6 +4694,7 @@ invoice show|get <invoice-id> und invoices zeigen den serverseitigen Pflichtstat
 Wirkung: write
 Berechtigung bei {"invoice.pending_tax":"present"}: Owner; Token-Scopes write und admin
 Berechtigung bei {"invoice.monthly_service":true}: Owner; Token-Scopes write und admin
+Berechtigung bei {"force":true}: Owner; Token-Scopes write und admin
 Argumente: id (optional)
 Optionen:
   --instance <url>
@@ -4588,6 +4709,7 @@ Optionen:
   --to <email>
   --cc <email> (wiederholbar)
   --bcc <email> (wiederholbar)
+  --force
   --pending-tax: true
   --idempotency-key <string>
   --confirm-send: true
