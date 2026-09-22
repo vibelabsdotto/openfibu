@@ -143,6 +143,9 @@ export function InvoiceSendDialog({
   const isQuote = invoice.document_type === "quote"
   const label = isQuote ? "Angebot" : "Rechnung"
   const isDraft = invoice.status === "draft" && !isQuote
+  const resend = !isDraft && (invoice.pending_tax
+    ? !!invoice.delivery_attempt
+    : !!invoice.send_attempts?.length)
   const [format, setFormat] = useState<"pdf" | "xrechnung">(invoice.invoice_format ?? "xrechnung")
   const [domesticConfirmed, setDomesticConfirmed] = useState(false)
   const [consent, setConsent] = useState(false)
@@ -263,7 +266,7 @@ export function InvoiceSendDialog({
     <Dialog open={open} onOpenChange={(value) => { if (!busy) onOpenChange(value) }}>
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>{isDraft ? "Rechnung ausstellen und versenden" : `${label} versenden`}</DialogTitle>
+          <DialogTitle>{isDraft ? "Rechnung ausstellen und versenden" : resend ? `${label} erneut versenden` : `${label} versenden`}</DialogTitle>
           <DialogDescription>
             {buyerEmail
               ? `Ohne abweichende Eingabe geht die E-Mail an ${buyerEmail}.`
@@ -378,7 +381,7 @@ export function InvoiceSendDialog({
               {busy ? (
                 <Spinner data-icon="inline-start" />
               ) : null}
-              {busy ? "Wird verarbeitet …" : forceSelected ? "Unvollständig ausstellen und versenden" : isDraft ? "Ausstellen und versenden" : "Versenden"}
+              {busy ? "Wird verarbeitet …" : forceSelected ? "Unvollständig ausstellen und versenden" : isDraft ? "Ausstellen und versenden" : resend ? "Erneut versenden" : "Versenden"}
             </Button>
           </DialogFooter>
         </form>

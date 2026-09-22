@@ -206,6 +206,21 @@ export function InvoiceDrawer({
     ["final", "sent", "partial", "paid", "overdue", "accepted"].includes(
       invoice.status,
     );
+  const lastSendAttempt = invoice?.pending_tax
+    ? (invoice.delivery_attempt ?? null)
+    : (invoice?.send_attempts?.length
+      ? invoice.send_attempts[invoice.send_attempts.length - 1]
+      : null);
+  const alreadySent = !!lastSendAttempt;
+  const sendStatusLabel = !lastSendAttempt
+    ? null
+    : lastSendAttempt.status === "provider_accepted"
+      ? "vom Versanddienst angenommen (kein Zustellnachweis)"
+      : lastSendAttempt.status === "failed"
+        ? "fehlgeschlagen"
+        : lastSendAttempt.status === "sending"
+          ? "läuft noch"
+          : "Status unklar";
   const quoteTransitions: Array<{ status: QuoteStatus; label: string }> =
     !invoice || invoice.archived || !isQuote
       ? []
@@ -374,6 +389,16 @@ export function InvoiceDrawer({
                     <Badge variant="outline">Monatsleistung</Badge>
                   )}
                 </div>
+                {sendStatusLabel && lastSendAttempt && (
+                  <section aria-label="Versandstand" className="flex flex-col gap-1 text-sm">
+                    <h3 className="font-medium">Versand</h3>
+                    <p className="text-muted-foreground">
+                      Zuletzt an {lastSendAttempt.to} – {sendStatusLabel}.
+                      Erneutes Senden erzeugt einen neuen Versand mit neuem Schlüssel;
+                      das archivierte Original bleibt unverändert.
+                    </p>
+                  </section>
+                )}
                 <dl className="grid gap-4 text-sm sm:grid-cols-2">
                   <div>
                     <dt className="text-muted-foreground">Kunde</dt>
@@ -550,7 +575,9 @@ export function InvoiceDrawer({
                 {deleteAction}
                 {sendable && (
                   <Button variant="outline" onClick={() => setSendOpen(true)}>
-                    {isQuote ? "Angebot senden" : "Rechnung senden"}
+                    {alreadySent
+                      ? (isQuote ? "Angebot erneut senden" : "Rechnung erneut senden")
+                      : (isQuote ? "Angebot senden" : "Rechnung senden")}
                   </Button>
                 )}
                 <Button variant="outline" onClick={close}>
