@@ -1,13 +1,16 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { resolveNoVatComponentValidity } from '../bookings/no-vat-purchase';
+import { inspectTaxComponents } from '../bookings/tax-components';
 import { DatabaseService } from '../database/database.service';
 import { tenantId } from '../common/tenant';
+import { workflowRecordFilter } from '../common/workflow-removal';
 import { classifyAccount, type AccountKind } from '../common/account-class';
 import { toEur } from '../money';
 import type { DbExecutor } from '../common/audit';
 import { validatedFrozenPlan } from '../assets/frozen-plan';
 import {
+  assetSourceColumns,
   readTaxFields,
   readTaxSource,
   taxSourceColumns,
@@ -20,8 +23,8 @@ import {
 } from '../common/tax-cases';
 
 /** Journal-based accounting preparation, not an approved HGB or tax filing.
- * Each persisted entry supplies its own debit/credit pair. Tax metadata never
- * creates a virtual account or changes either amount. Imported legacy signs
+ * Official reports use only persisted debit/credit pairs. The opt-in dashboard
+ * preview adds planned draft tax pairs in memory. Imported legacy signs
  * retain the original import direction throughout reversal generations.
  */
 interface LegRow extends Record<string, unknown> {
@@ -46,6 +49,11 @@ type CoaRow = {
   number: unknown;
   name: unknown;
 };
+
+interface DraftIssue {
+  booking_id: string;
+  reason: string;
+}
 
 /** Transitkonten: GuV-neutral, Bilanz nach Vorzeichen (vgl. EÜR). */
 const TRANSIT_NUMBERS = new Set(['10000', '4340', '4345', '4405']);
@@ -99,12 +107,19 @@ export class BilanzService {
 
   // -- Ladestrategie -------------------------------------------------------
 
-  private async legs(from?: string, to?: string): Promise<LegRow[]> {
+  private async legs(
+    from?: string,
+    to?: string,
+    includeDrafts = false,
+  ): Promise<LegRow[]> {
     const tid = tenantId();
     const conds = [
       sql`b.tenant_id = ${tid}`,
       sql`b.type = 'entry'`,
-      sql`b.status in ('posted', 'reversed')`,
+      includeDrafts
+        ? sql`(b.status in ('posted', 'reversed') or
+            (b.status='draft' and ${workflowRecordFilter('booking', sql`b.id`)}))`
+        : sql`b.status in ('posted', 'reversed')`,
     ];
     if (from) conds.push(sql`b.booking_date >= ${from}`);
     if (to) conds.push(sql`b.booking_date <= ${to}`);
@@ -124,13 +139,170 @@ export class BilanzService {
         select b.id, b.booking_date, b.coa_id, b.counter_coa_id, b.amount, b.tax_amount,
           ${taxSourceColumns}, b.posting_kind, b.status, b.currency, b.document_number,
           b.notes, b.reversal_of, coalesce(d.direction, 1) as import_direction
+          ${
+            includeDrafts
+              ? sql`, b.type, b.tax_date, b.parent_booking_id,
+            b.invoice_id, b.invoice_payment_id, b.invoice_correction_id,
+            b.invoice_refund_id, b.monthly_service_event_id, ${assetSourceColumns},
+            debit.number as coa_number, debit.framework as coa_framework,
+            credit.number as counter_coa_number, credit.framework as counter_coa_framework`
+              : sql``
+          }
         from bookings b left join import_directions d on d.id = b.id
+        ${
+          includeDrafts
+            ? sql`left join chart_of_accounts debit on debit.tenant_id=b.tenant_id and debit.id=b.coa_id
+          left join chart_of_accounts credit on credit.tenant_id=b.tenant_id and credit.id=b.counter_coa_id`
+            : sql``
+        }
         where ${sql.join(conds, sql` and `)}
         order by b.booking_date asc, b.created_at asc, b.id asc`,
     );
     await resolveNoVatComponentValidity(this.db, tid, res.rows);
     const rows = res.rows as LegRow[];
-    return rows.filter((r) => POSTED.has(str(r.status)));
+    return rows.filter(
+      (r) =>
+        POSTED.has(str(r.status)) || (includeDrafts && r.status === 'draft'),
+    );
+  }
+
+  /** Preview only. A valid net source plus its exact tax plan is counted once.
+   * Existing draft components are checked against the plan, never added twice.
+   * This does not certify evidence or eligibility to lock a period.
+   */
+  private async withDraftTaxLegs(rows: LegRow[]): Promise<{
+    rows: LegRow[];
+    issues: DraftIssue[];
+  }> {
+    const projected = rows.filter((row) => POSTED.has(str(row.status)));
+    const issues: DraftIssue[] = [];
+    const includedComponents = new Set<string>();
+    const activeIds = new Set(rows.map((row) => str(row.id)));
+    const draftSources = rows.filter(
+      (row) =>
+        row.status === 'draft' &&
+        row.tax_source_booking_id == null &&
+        row.posting_kind !== 'manual-tax',
+    );
+    const storedComponents = draftSources.length
+      ? (
+          await this.db.execute<LegRow>(sql`select c.* from bookings c
+          where c.tenant_id=${tenantId()} and c.tax_source_booking_id in
+          (${sql.join(
+            draftSources.map((row) => sql`${row.id}::uuid`),
+            sql`, `,
+          )})`)
+        ).rows
+      : [];
+    const addIssues = (row: LegRow, reasons: string[]) => {
+      for (const reason of new Set(reasons))
+        issues.push({ booking_id: str(row.id), reason });
+    };
+    for (const row of rows) {
+      if (row.status !== 'draft') continue;
+      if (
+        row.posting_kind === 'manual-tax' ||
+        row.tax_source_booking_id != null
+      )
+        continue;
+      // Keep foreign rows only for the shared exclusion counter, not EUR sums.
+      if (row.currency !== 'EUR') {
+        projected.push(row);
+        addIssues(row, ['foreign_currency_without_eur_basis']);
+        continue;
+      }
+      if (
+        !Number.isSafeInteger(Number(row.amount)) ||
+        !Number.isSafeInteger(Number(row.tax_amount))
+      ) {
+        addIssues(row, ['unsafe_money_amount']);
+        continue;
+      }
+      const reasons = taxCaseIssues(readTaxSource(row), 'posting').map(
+        (issue) => issue.code,
+      );
+      if (
+        !row.coa_number ||
+        !row.counter_coa_number ||
+        row.coa_id === row.counter_coa_id
+      )
+        reasons.push('draft_accounts_required');
+      if (num(row.amount) === 0) reasons.push('draft_amount_required');
+      const plan = ['manual', 'import'].includes(str(row.posting_kind))
+        ? await inspectTaxComponents(this.db, tenantId(), { id: str(row.id) })
+        : { components: [], blocking_issues: [] };
+      reasons.push(...plan.blocking_issues.map((issue) => issue.code));
+      const components = storedComponents.filter(
+        (component) => component.tax_source_booking_id === row.id,
+      );
+      if (
+        components.length &&
+        (components.length !== plan.components.length ||
+          components.some(
+            (component) =>
+              component.status !== 'draft' ||
+              component.type !== 'entry' ||
+              component.posting_kind !== 'manual-tax' ||
+              !activeIds.has(str(component.id)) ||
+              isoDay(component.booking_date) !== isoDay(row.booking_date) ||
+              component.currency !== row.currency ||
+              !Number.isSafeInteger(Number(component.amount)) ||
+              !Number.isSafeInteger(Number(component.tax_amount)) ||
+              taxCaseIssues(
+                { ...readTaxSource(component), tax_components_valid: true },
+                'posting',
+              ).length > 0 ||
+              plan.components.filter(
+                (leg) =>
+                  leg.coa_id === component.coa_id &&
+                  leg.counter_coa_id === component.counter_coa_id &&
+                  leg.amount === Number(component.amount) &&
+                  leg.parent_booking_id === component.parent_booking_id,
+              ).length !== 1,
+          ) ||
+          plan.components.some(
+            (leg) =>
+              components.filter(
+                (component) =>
+                  leg.coa_id === component.coa_id &&
+                  leg.counter_coa_id === component.counter_coa_id,
+              ).length !== 1,
+          ))
+      )
+        reasons.push('draft_tax_components_mismatch');
+      if (reasons.length) {
+        addIssues(row, reasons);
+        continue;
+      }
+      projected.push(row);
+      if (components.length) {
+        projected.push(...components);
+        for (const component of components)
+          includedComponents.add(str(component.id));
+      } else {
+        for (const component of plan.components)
+          projected.push({
+            ...row,
+            ...component,
+            // The virtual leg belongs to this source, not a new transaction.
+            posting_kind: 'manual-tax',
+            tax_source_booking_id: row.id,
+            tax_amount: 0,
+          });
+      }
+    }
+    for (const row of rows) {
+      if (
+        row.status === 'draft' &&
+        (row.posting_kind === 'manual-tax' ||
+          row.tax_source_booking_id != null) &&
+        !includedComponents.has(str(row.id))
+      ) {
+        addIssues(row, ['draft_tax_source_unavailable']);
+        if (row.currency !== 'EUR') projected.push(row);
+      }
+    }
+    return { rows: projected, issues };
   }
 
   private async coa(): Promise<CoaRow[]> {
@@ -406,15 +578,24 @@ export class BilanzService {
   private async sideSumsWithPostings(
     from?: string,
     to?: string,
+    includeDrafts = false,
   ): Promise<{
     sums: Map<string, Posting[]>;
     names: Map<string, string>;
     skippedForeign: number;
+    draftIds: Set<string>;
+    draftIssues: DraftIssue[];
   }> {
-    const [rows, coaRows] = await Promise.all([
-      this.legs(from, to),
+    const [loadedRows, coaRows] = await Promise.all([
+      this.legs(from, to, includeDrafts),
       this.coa(),
     ]);
+    const { rows, issues: draftIssues } = includeDrafts
+      ? await this.withDraftTaxLegs(loadedRows)
+      : { rows: loadedRows, issues: [] };
+    const draftIds = new Set(
+      rows.filter((row) => row.status === 'draft').map((row) => str(row.id)),
+    );
     const idToNumber = new Map<string, string>();
     const names = new Map<string, string>();
     for (const c of coaRows) {
@@ -433,7 +614,10 @@ export class BilanzService {
     };
     for (const r of rows) {
       const currency = str(r.currency, 'EUR').toUpperCase();
-      if (currency !== '' && currency !== 'EUR') {
+      if (
+        (r.status === 'draft' && r.currency !== 'EUR') ||
+        (currency !== '' && currency !== 'EUR')
+      ) {
         skippedForeign++;
         continue;
       }
@@ -474,17 +658,51 @@ export class BilanzService {
     for (const list of sums.values()) {
       list.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
     }
-    return { sums, names, skippedForeign };
+    return { sums, names, skippedForeign, draftIds, draftIssues };
   }
 
   async pnlMovements(
     from: string,
     to: string,
     bankAccountId?: string,
+    includeDrafts = false,
   ): Promise<{
     movements: Array<{ date: string; income: number; expense: number }>;
     skipped_foreign: number;
+    draft_count: number;
+    draft_issues: DraftIssue[];
+    transaction_count: number;
   }> {
+    if (includeDrafts) {
+      // Source rows and their component plans must describe the same state,
+      // even when another request edits or posts a draft during this read.
+      return this.db.transaction(
+        async (tx) => {
+          const adapter = new Proxy(this.databaseService, {
+            get(_target, key) {
+              if (key === 'db') return tx;
+              throw new Error('pnl_preview_requires_transaction_adapter');
+            },
+          });
+          return new BilanzService(adapter).calculatePnlMovements(
+            from,
+            to,
+            bankAccountId,
+            true,
+          );
+        },
+        { isolationLevel: 'repeatable read', accessMode: 'read only' },
+      );
+    }
+    return this.calculatePnlMovements(from, to, bankAccountId, false);
+  }
+
+  private async calculatePnlMovements(
+    from: string,
+    to: string,
+    bankAccountId: string | undefined,
+    includeDrafts: boolean,
+  ) {
     let selectedNumber: string | undefined;
     if (bankAccountId) {
       const result = await this.db.execute<{ skr_account: string }>(
@@ -496,14 +714,20 @@ export class BilanzService {
           error: 'bank_account_not_found_or_unmapped',
         });
     }
-    const { sums, skippedForeign } = await this.sideSumsWithPostings(from, to);
+    const { sums, skippedForeign, draftIds, draftIssues } =
+      await this.sideSumsWithPostings(from, to, includeDrafts);
     const out: Array<{ date: string; income: number; expense: number }> = [];
+    const includedIds = new Set<string>();
     for (const [number, postings] of sums) {
-      if (TRANSIT_NUMBERS.has(number)) continue;
       const kind = classifyAccount(number).kind;
-      if (kind !== 'ertrag' && kind !== 'aufwand') continue;
       for (const p of postings) {
         if (selectedNumber && p.counterparty !== selectedNumber) continue;
+        includedIds.add(p.booking_id);
+        if (
+          TRANSIT_NUMBERS.has(number) ||
+          (kind !== 'ertrag' && kind !== 'aufwand')
+        )
+          continue;
         const value = p.haben - p.soll;
         out.push({
           date: p.date,
@@ -512,7 +736,13 @@ export class BilanzService {
         });
       }
     }
-    return { movements: out, skipped_foreign: skippedForeign };
+    return {
+      movements: out,
+      skipped_foreign: skippedForeign,
+      draft_count: [...includedIds].filter((id) => draftIds.has(id)).length,
+      draft_issues: draftIssues,
+      transaction_count: includedIds.size,
+    };
   }
 
   // -- Gesetzliche Rücklage (§ 5a Abs. 3 GmbHG) ---------------------------------

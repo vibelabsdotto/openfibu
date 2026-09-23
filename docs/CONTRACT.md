@@ -319,7 +319,7 @@ List-Query: `?page&limit(≤100)&sort&order&search&filters` (`filters` = JSON `[
 | GET/POST | `/v1/assets` | `?method=` / `{name!, category_id!, acquired_at!, cost_eur!, method!}` → 201 (INV-Nr. auto) |
 | GET/PUT/DELETE | `/v1/assets/:id` | inkl. `schedule` (AfA-Plan live) |
 | GET | `/v1/asset-categories` | BMF-Seed-Liste |
-| GET | `/v1/dashboard` | Finanz-Statistiken, Monatsverlauf, Jahresübersicht (`?year=&account_id=`) |
+| GET | `/v1/dashboard` | Monatsverlauf und Jahressummen (`?year=&account_id=&basis=journal\|bank&include_drafts=true\|false`). Default bleibt festgeschriebene EUR-GuV (`report_scope='journal-pnl-eur'`). `basis=journal&include_drafts=true` ergänzt aktive Buchungsentwürfe mit schreibfrei geplanten Steuerkomponenten (`journal-pnl-preview-eur`, `includes_drafts`, `draft_count`, `draft_issues`); nicht berechenbare Entwürfe werden mit ID/Grund ausgewiesen und ausgeschlossen. `basis=bank` summiert ausschließlich aktive EUR-Bankquellen nach Bankbuchungsdatum, ohne Journal-Kinder (`bank-cashflow-eur`, `transaction_count`), einschließlich Einlagen und Umbuchungen; kein Gewinn oder Kontostand. Im Bankmodus `income` positiv, `expense` negativ; im Journalmodus saldieren Stornos und Erstattungen die jeweilige Kontenwirkung. Beträge SCALE=4; immer zwölf Monate und separate Fremdwährungswarnung. Offizielle GuV/SuSa bleiben unverändert. |
 | GET | `/v1/euer` | EÜR-Blöcke (`?year=`): Betriebseinnahmen, Betriebsausgaben, Sonstige + virtuelle 3806/1401/1406 |
 | GET | `/v1/export/z3` | GoBD-Z3-JSON-Bundle (Datenbeschreibung, Stammdaten + Historie, Journal, Beziehungen, Originalbelege, Manifest mit SHA-256) |
 | POST/GET/DELETE | `/v1/tokens` | `{name!}→201 { id, token, prefix }` (einmalig) / Liste camelCase ohne Hash / `:id` → `{ ok: true }` |

@@ -56,7 +56,7 @@ import type { InvoiceSummary } from "./invoice-summary"
 import type { DashboardResource } from "./use-dashboard-resource"
 
 const widgets = [
-  { id: "financial", label: "Gewinn und Verlust" },
+  { id: "financial", label: "Zahlungsflüsse / Gewinn und Verlust" },
   { id: "invoices", label: "Ausstehende Rechnungen" },
   { id: "tax", label: "Umsatzsteuer-Voranmeldung" },
   { id: "bank", label: "Bank & Kasse" },

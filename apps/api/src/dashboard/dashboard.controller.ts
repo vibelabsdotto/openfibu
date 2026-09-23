@@ -1,5 +1,5 @@
 import { Controller, Get, Query } from '@nestjs/common';
-import { IsOptional, IsString, Matches } from 'class-validator';
+import { IsIn, IsOptional, IsString, Matches } from 'class-validator';
 import { DashboardService } from './dashboard.service';
 
 export class DashboardQueryDto {
@@ -11,6 +11,14 @@ export class DashboardQueryDto {
   @IsOptional()
   @IsString()
   account_id?: string;
+
+  @IsOptional()
+  @IsIn(['bank', 'journal'])
+  basis?: 'bank' | 'journal';
+
+  @IsOptional()
+  @IsIn(['true', 'false'])
+  include_drafts?: 'true' | 'false';
 }
 
 // Auth comes from the global APP_GUARD (CONTRACT §3) — no controller guard.
@@ -21,6 +29,11 @@ export class DashboardController {
   @Get()
   async get(@Query() query: DashboardQueryDto) {
     const year = query.year ? Number(query.year) : new Date().getFullYear();
-    return this.dashboard.getDashboard(year, query.account_id);
+    return this.dashboard.getDashboard(
+      year,
+      query.account_id,
+      query.basis,
+      query.include_drafts === 'true',
+    );
   }
 }
