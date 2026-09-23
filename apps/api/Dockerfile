@@ -14,6 +14,7 @@ RUN npm ci --workspace apps/api
 FROM deps AS build
 COPY apps/api/nest-cli.json apps/api/tsconfig.json apps/api/tsconfig.build.json apps/api/
 COPY apps/api/src apps/api/src
+COPY apps/api/assets apps/api/assets
 COPY apps/api/scripts apps/api/scripts
 COPY apps/api/drizzle apps/api/drizzle
 COPY apps/api/drizzle-fresh apps/api/drizzle-fresh
@@ -58,6 +59,7 @@ COPY --from=prod-deps --chown=node:node /app/node_modules ./node_modules
 COPY --from=prod-deps --chown=node:node /app/apps/api/node_modules ./apps/api/node_modules
 COPY --from=prod-deps --chown=node:node /app/apps/api/package.json ./apps/api/package.json
 COPY --from=build --chown=node:node /app/apps/api/dist ./apps/api/dist
+COPY --from=build --chown=node:node /app/apps/api/assets ./apps/api/assets
 COPY --from=build --chown=node:node /app/apps/api/drizzle ./apps/api/drizzle
 COPY --from=build --chown=node:node /app/apps/api/drizzle-fresh ./apps/api/drizzle-fresh
 COPY --from=build --chown=node:node /app/apps/api/vendor/lib-fints ./apps/api/vendor/lib-fints

@@ -1,4 +1,6 @@
 import PDFDocument from 'pdfkit';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import type { InvoiceShape } from './invoices.service';
 import { formatPlain, toEur } from '../money';
 import { hasAmounts } from './required-fields/validation';
@@ -54,6 +56,32 @@ const RIGHT = LEFT + WIDTH;
 const INK = '#16232e';
 const MUTED = '#4a5a66';
 const RULE = '#dfe4e7';
+
+const FONT_REGULAR = 'InvoiceSans';
+const FONT_BOLD = 'InvoiceSans-Bold';
+/**
+ * Eingebettete Fonts (Liberation Sans, OFL-1.1, metrikkompatibel zu
+ * Arial/Helvetica): PDF/A-3 verlangt eingebettete Fonts, Base-14-Helvetica
+ * ist nie eingebettet. Das Layout bleibt durch metrikompatible Glyphen stabil.
+ */
+function invoiceFontPaths(): { regular: string; bold: string } {
+  const candidates = [
+    join(__dirname, '..', '..', 'assets', 'fonts'),
+    join(__dirname, '..', '..', '..', 'assets', 'fonts'),
+  ];
+  for (const dir of candidates) {
+    const regular = join(dir, 'LiberationSans-Regular.ttf');
+    const bold = join(dir, 'LiberationSans-Bold.ttf');
+    if (existsSync(regular) && existsSync(bold)) return { regular, bold };
+  }
+  throw new Error('invoice font assets missing (apps/api/assets/fonts)');
+}
+function registerInvoiceFonts(doc: PDFKit.PDFDocument): void {
+  const { regular, bold } = invoiceFontPaths();
+  doc.registerFont(FONT_REGULAR, regular);
+  doc.registerFont(FONT_BOLD, bold);
+  doc.font(FONT_REGULAR);
+}
 
 function value(snapshot: Record<string, unknown>, ...keys: string[]): string {
   for (const key of keys) {
@@ -152,6 +180,7 @@ export function renderInvoicePdf(
         ...(settings.subject ? { Subject: settings.subject } : {}),
       },
     });
+    registerInvoiceFonts(doc);
     const chunks: Buffer[] = [];
     doc.on('data', (chunk: Buffer) => chunks.push(chunk));
     doc.on('end', () => resolve(Buffer.concat(chunks)));
@@ -246,7 +275,7 @@ export function renderInvoicePdf(
       ];
       const footerWidth = 155;
       const footerLine = 10;
-      doc.font('Helvetica').fontSize(7.5);
+      doc.font(FONT_REGULAR).fontSize(7.5);
       const footer = footerColumns.map((column) => {
         const wrapped = column.text ? lines(doc, column.text, footerWidth) : [];
         return { ...column, lines: wrapped, overflow: wrapped.length > 14 };
@@ -285,7 +314,7 @@ export function renderInvoicePdf(
         bold = false,
         align: 'left' | 'right' = 'left',
       ) => {
-        doc.font(bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(size);
+        doc.font(bold ? FONT_BOLD : FONT_REGULAR).fontSize(size);
         for (const line of lines(doc, text, width)) {
           if (doc.y + gap > bodyBottom) newPage();
           const y = doc.y;
@@ -306,7 +335,7 @@ export function renderInvoicePdf(
           align: 'right',
         });
       else {
-        doc.fillColor(INK).font('Helvetica-Bold').fontSize(14);
+        doc.fillColor(INK).font(FONT_BOLD).fontSize(14);
         const wordmark = value(seller, 'display_name') || sellerName;
         const wordmarkLines = lines(doc, wordmark, 230);
         if (wordmarkLines.length <= 2)
@@ -499,7 +528,7 @@ export function renderInvoicePdf(
         space(16);
       }
 
-      doc.font('Helvetica').fontSize(9);
+      doc.font(FONT_REGULAR).fontSize(9);
       const discountLabel = (label: string, discount: InvoiceDiscount) =>
         discount.kind === 'percent'
           ? `${label} ${number(discount.value)} %`
@@ -572,7 +601,7 @@ export function renderInvoicePdf(
         }
         const y = doc.y;
         doc.rect(LEFT, y, WIDTH, 26).fill('#f0f3f4');
-        doc.font('Helvetica-Bold').fontSize(8).fillColor(MUTED);
+        doc.font(FONT_BOLD).fontSize(8).fillColor(MUTED);
         [
           t('Pos', 'No.'),
           t('Beschreibung', 'Description'),
@@ -581,7 +610,7 @@ export function renderInvoicePdf(
           t('USt', 'VAT'),
           `${t('Netto', 'Net')} ${currency}`,
         ].forEach((text, i) => drawCell(text, i, y + 9));
-        doc.font('Helvetica').fontSize(9).fillColor(INK);
+        doc.font(FONT_REGULAR).fontSize(9).fillColor(INK);
         doc.y = y + 34;
         doc.x = LEFT;
       };
@@ -679,7 +708,7 @@ export function renderInvoicePdf(
       const summaryLabelWidth = 195;
       const summaryAmountWidth = 190;
       const amountX = RIGHT - summaryAmountWidth;
-      doc.font('Helvetica').fontSize(9).fillColor(MUTED);
+      doc.font(FONT_REGULAR).fontSize(9).fillColor(MUTED);
       const summaryRows = summary.map(([label, amount]) => {
         const wrapped = lines(doc, label, summaryLabelWidth);
         return {
@@ -708,7 +737,7 @@ export function renderInvoicePdf(
         .lineWidth(0.8)
         .strokeColor(INK)
         .stroke();
-      doc.font('Helvetica-Bold').fontSize(11).fillColor(INK);
+      doc.font(FONT_BOLD).fontSize(11).fillColor(INK);
       const totalLabel = invoice.correction_of
         ? t('Stornobetrag', 'Cancellation amount')
         : invoice.document_type === 'quote'
@@ -835,7 +864,7 @@ export function renderInvoicePdf(
         doc.switchToPage(range.start + i);
         doc.page.margins.bottom = 0;
         if (invoice.status === 'draft') {
-          doc.font('Helvetica-Bold').fontSize(11).fillColor(MUTED);
+          doc.font(FONT_BOLD).fontSize(11).fillColor(MUTED);
           textLine(t('ENTWURF', 'DRAFT / ENTWURF'), LEFT, 29, 200);
         }
         doc
@@ -847,9 +876,9 @@ export function renderInvoicePdf(
         footer.forEach((column, index) => {
           if (!column.text) return;
           const x = LEFT + index * 170;
-          doc.font('Helvetica-Bold').fontSize(7.5).fillColor(INK);
+          doc.font(FONT_BOLD).fontSize(7.5).fillColor(INK);
           textLine(column.heading, x, footerTop + 12, footerWidth);
-          doc.font('Helvetica').fillColor(MUTED);
+          doc.font(FONT_REGULAR).fillColor(MUTED);
           const content = column.overflow
             ? [
                 t(
@@ -867,7 +896,7 @@ export function renderInvoicePdf(
             ),
           );
         });
-        doc.font('Helvetica').fontSize(7).fillColor(MUTED);
+        doc.font(FONT_REGULAR).fontSize(7).fillColor(MUTED);
         textLine(
           t(
             `Seite ${i + 1} von ${range.count}`,

@@ -259,7 +259,7 @@ export class FinalizeInvoiceDto {
   @ValidateNested()
   @Type(() => MonthlyServicesDto)
   monthly_services?: MonthlyServicesDto;
-  @IsOptional() @IsIn(['xrechnung', 'pdf']) format?: 'xrechnung' | 'pdf';
+  @IsOptional() @IsIn(['xrechnung', 'pdf', 'zugferd']) format?: 'xrechnung' | 'pdf' | 'zugferd';
   @IsOptional()
   @IsIn(['domestic-standard'])
   business_case?: 'domestic-standard';
@@ -277,7 +277,7 @@ export class SendInvoiceDto {
   @IsBoolean()
   force?: boolean;
   /** Explicit draft issuance format. Finalized originals are never converted. */
-  @IsOptional() @IsIn(['xrechnung', 'pdf']) format?: 'xrechnung' | 'pdf';
+  @IsOptional() @IsIn(['xrechnung', 'pdf', 'zugferd']) format?: 'xrechnung' | 'pdf' | 'zugferd';
   @IsOptional()
   @IsIn(['domestic-standard'])
   business_case?: 'domestic-standard';

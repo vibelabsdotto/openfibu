@@ -87,6 +87,7 @@ import {
 } from './required-fields/validation';
 import type { FieldIssue } from './required-fields/errors';
 import { effectivePeriod } from './service-period';
+import { buildZugferdHybrid, buildZugferdXml } from './zugferd-format';
 import {
   appendMonthlyEventTx,
   registerMonthlyContractTx,
@@ -439,7 +440,10 @@ function parseEuroInput(value: unknown, field: string): number {
     throw new BadRequestException({ error: `invalid_${field}` });
   }
 }
-function assertDate(value: string | null | undefined, field: string): void {
+export function assertDate(
+  value: string | null | undefined,
+  field: string,
+): void {
   if (
     !value ||
     !/^\d{4}-\d{2}-\d{2}$/.test(value) ||
@@ -678,7 +682,7 @@ function assertFinalizable(
 
 function assertSendFormat(header: InvoiceRow, dto: SendInvoiceDto): void {
   if (
-    ![undefined, 'pdf', 'xrechnung'].includes(dto.format) ||
+    ![undefined, 'pdf', 'xrechnung', 'zugferd'].includes(dto.format) ||
     (dto.format !== 'pdf' &&
       (dto.business_case !== undefined || dto.recipient_consent !== undefined))
   )
@@ -1124,7 +1128,7 @@ export class InvoicesService {
         });
     }
     if (
-      ![undefined, 'xrechnung', 'pdf'].includes(dto.format) ||
+      ![undefined, 'xrechnung', 'pdf', 'zugferd'].includes(dto.format) ||
       (dto.format !== 'pdf' &&
         (dto.business_case !== undefined ||
           dto.recipient_consent !== undefined ||
@@ -1218,7 +1222,10 @@ export class InvoicesService {
       pdf_recipient_consent:
         dto.format === 'pdf' && dto.recipient_consent === true,
     };
-    if (dto.format === 'pdf' && header.document_type !== 'invoice')
+    if (
+      (dto.format === 'pdf' || dto.format === 'zugferd') &&
+      header.document_type !== 'invoice'
+    )
       throw new BadRequestException({ error: 'unsupported_pdf_business_case' });
     const rawItems = await this.loadItems(header.id, tx);
     const items = rawItems.map((item) =>
@@ -1227,7 +1234,11 @@ export class InvoicesService {
         : { ...item, ...effectivePeriod(header, item) },
     );
     if (header.document_type !== 'quote')
-      assertEditorFinalization(header, items, dto.format ?? 'xrechnung');
+      assertEditorFinalization(
+        header,
+        items,
+        dto.format === 'zugferd' ? 'xrechnung' : (dto.format ?? 'xrechnung'),
+      );
     if (
       header.source_template_id &&
       [header.notes ?? '', ...items.map((it) => it.description)].some((text) =>
@@ -1315,13 +1326,18 @@ export class InvoicesService {
       header.document_settings?.service_timing ? rawItems : items,
       header.document_settings?.discount,
     );
+    const plainPdf = await pdfkitBuffer(
+      invoicePeriodView(shape, dto.monthly_services ? completed : undefined),
+    );
+    const zugferdHybrid =
+      dto.format === 'zugferd'
+        ? await buildZugferdHybrid(shape, plainPdf)
+        : null;
     const xml =
       header.document_type === 'quote' || dto.format === 'pdf'
         ? null
-        : buildXrechnungXml(shape);
-    const pdf = await pdfkitBuffer(
-      invoicePeriodView(shape, dto.monthly_services ? completed : undefined),
-    );
+        : (zugferdHybrid?.xml ?? buildXrechnungXml(shape));
+    const pdf = zugferdHybrid?.pdf ?? plainPdf;
     const xmlHash =
       xml === null ? null : createHash('sha256').update(xml).digest('hex');
     const pdfHash = createHash('sha256').update(pdf).digest('hex');
@@ -1967,11 +1983,61 @@ export class InvoicesService {
     return { filename, buffer };
   }
 
+  async getZugferd(
+    id: string,
+    exec: DbExecutor = this.db,
+  ): Promise<{ filename: string; buffer: Buffer }> {
+    const invoice = await this.get(id, exec);
+    if (invoice.document_type === 'quote')
+      throw new BadRequestException({ error: 'zugferd_invoice_only' });
+    const filename = `Rechnung-${invoice.number}.pdf`;
+    if (invoice.status === 'draft') {
+      const plain = await buildPdfBuffer(invoicePeriodView(invoice));
+      return {
+        filename,
+        buffer: (await buildZugferdHybrid(invoice, plain)).pdf,
+      };
+    }
+    if (invoice.invoice_format !== 'zugferd')
+      throw new BadRequestException({ error: 'invoice_format_not_supported' });
+    if (!invoice.finalized_pdf_b64 || !invoice.pdf_sha256)
+      throw new ConflictException({ error: 'invoice_original_missing' });
+    const buffer = Buffer.from(invoice.finalized_pdf_b64, 'base64');
+    if (
+      createHash('sha256').update(buffer).digest('hex') !== invoice.pdf_sha256
+    )
+      throw new ConflictException({ error: 'invoice_original_corrupt' });
+    return { filename, buffer };
+  }
+
+  async getZugferdXml(id: string, exec: DbExecutor = this.db): Promise<string> {
+    const invoice = await this.get(id, exec);
+    if (invoice.document_type === 'quote')
+      throw new BadRequestException({ error: 'zugferd_invoice_only' });
+    if (invoice.status === 'draft') {
+      assertEditorFinalization(invoice, invoice.items, 'xrechnung');
+      return buildZugferdXml(invoice);
+    }
+    if (invoice.invoice_format !== 'zugferd')
+      throw new BadRequestException({ error: 'invoice_format_not_supported' });
+    if (!invoice.finalized_xml || !invoice.xml_sha256)
+      throw new ConflictException({ error: 'invoice_original_missing' });
+    if (
+      createHash('sha256').update(invoice.finalized_xml).digest('hex') !==
+      invoice.xml_sha256
+    )
+      throw new ConflictException({ error: 'invoice_original_corrupt' });
+    return invoice.finalized_xml;
+  }
+
   async getXrechnung(id: string, exec: DbExecutor = this.db): Promise<string> {
     const invoice = await this.get(id, exec);
     if (invoice.document_type === 'quote')
       throw new BadRequestException({ error: 'xrechnung_invoice_only' });
-    if (invoice.invoice_format === 'pdf')
+    if (
+      invoice.invoice_format === 'pdf' ||
+      invoice.invoice_format === 'zugferd'
+    )
       throw new BadRequestException({ error: 'invoice_format_not_supported' });
     if (invoice.status === 'draft') {
       assertEditorFinalization(invoice, invoice.items, 'xrechnung');
@@ -2130,7 +2196,7 @@ export class InvoicesService {
       }> = [{ filename, content: buffer, contentType: 'application/pdf' }];
       if (
         invoice.document_type === 'invoice' &&
-        invoice.invoice_format !== 'pdf'
+        invoice.invoice_format === 'xrechnung'
       )
         attachments.push({
           filename: `Rechnung-${invoice.number}.xml`,
@@ -3241,9 +3307,16 @@ export class InvoicesService {
       ),
     );
     shape.correction_of = { id: header.id, number: header.number };
+    const correctionPlainPdf = await pdfkitBuffer(invoicePeriodView(shape));
+    const correctionHybrid =
+      header.invoice_format === 'zugferd'
+        ? await buildZugferdHybrid(shape, correctionPlainPdf)
+        : null;
     const xml =
-      header.invoice_format === 'pdf' ? null : buildXrechnungXml(shape);
-    const pdf = await pdfkitBuffer(invoicePeriodView(shape));
+      header.invoice_format === 'pdf'
+        ? null
+        : (correctionHybrid?.xml ?? buildXrechnungXml(shape));
+    const pdf = correctionHybrid?.pdf ?? correctionPlainPdf;
     const xmlHash =
       xml === null ? null : createHash('sha256').update(xml).digest('hex');
     const pdfHash = createHash('sha256').update(pdf).digest('hex');
@@ -3660,13 +3733,16 @@ export function mapItem(r: ItemRow): InvoiceItemShape {
   };
 }
 
-function completeAmount(value: number | null): number {
+export function completeAmount(value: number | null): number {
   if (value === null)
     throw new BadRequestException({ error: 'incomplete_invoice_amounts' });
   return value;
 }
 
-function snapStr(snap: Record<string, unknown>, ...keys: string[]): string {
+export function snapStr(
+  snap: Record<string, unknown>,
+  ...keys: string[]
+): string {
   for (const k of keys) {
     const v = snap[k];
     if (typeof v === 'string' && v.trim()) return v;
@@ -3705,7 +3781,7 @@ function withBuyerReference(
 }
 
 /** IBAN prüfen (Format + Mod-97, BT-84). Leere → null, ungültige → throw. */
-function sellerIbanOf(seller: Record<string, unknown>): string {
+export function sellerIbanOf(seller: Record<string, unknown>): string {
   const raw = snapStr(seller, 'iban').replace(/[\s-]/g, '').toUpperCase();
   if (!raw) {
     throw new BadRequestException({ error: 'missing_seller_iban' });
@@ -3726,7 +3802,9 @@ function sellerIbanOf(seller: Record<string, unknown>): string {
 }
 
 /** XRechnung-Leitweg-Kennung des Käufers (BT-10, BR-DE-15: Pflicht). */
-function buyerReferenceOf(buyer: Record<string, unknown>): string | null {
+export function buyerReferenceOf(
+  buyer: Record<string, unknown>,
+): string | null {
   const v = snapStr(
     buyer,
     'buyer_reference',
@@ -3738,7 +3816,10 @@ function buyerReferenceOf(buyer: Record<string, unknown>): string | null {
 }
 
 /** Ländercode normalisieren (BT-55/80): 'Deutschland'→DE, 2-letter direkt. */
-function countryCodeOf(snap: Record<string, unknown>, role: string): string {
+export function countryCodeOf(
+  snap: Record<string, unknown>,
+  role: string,
+): string {
   const raw = snapStr(snap, 'country').trim();
   if (/^[A-Za-z]{2}$/.test(raw)) return raw.toUpperCase();
   const lower = raw.toLowerCase();
@@ -3771,7 +3852,7 @@ function countryCodeOf(snap: Record<string, unknown>, role: string): string {
 }
 
 /** Mengeneinheit → UNECE-REC-21-Code (BT-130). */
-function unitCodeOf(unit: string): string {
+export function unitCodeOf(unit: string): string {
   const u = unit.trim().toLowerCase();
   if (u === '' || u === 'stk' || u === 'stück' || u === 'stueck' || u === 'c62')
     return 'C62';
@@ -3792,7 +3873,7 @@ function unitCodeOf(unit: string): string {
 }
 
 /** Steuersatz → EN-16931-Kategorie (BT-151): S/E. */
-function vatCategoryOf(ratePct: number): 'S' {
+export function vatCategoryOf(ratePct: number): 'S' {
   if (![7, 19].includes(ratePct))
     throw new BadRequestException({ error: 'unsupported_invoice_tax_case' });
   return 'S';
