@@ -134,6 +134,37 @@ export async function inspectTaxComponents(
   };
 }
 
+/** Preview-only: accept a draft source whose lock-time component plan is clean.
+ * Persisted legs materialize at lock; the same `inspectTaxComponents` planner
+ * that gates `inspectPosting` decides. Genuinely broken drafts stay invalid
+ * (blocker, excluded from totals). Never throws: fail closed.
+ */
+export async function resolveDraftComponentValidity(
+  tx: DbExecutor,
+  tenant: string,
+  rows: Array<Record<string, unknown>>,
+): Promise<void> {
+  for (const row of rows) {
+    if (
+      row.status !== 'draft' ||
+      row.posting_kind !== 'manual' ||
+      !CORE.has(String(row.tax_category)) ||
+      row.tax_components_valid === true ||
+      typeof row.id !== 'string'
+    )
+      continue;
+    try {
+      const inspection = await inspectTaxComponents(tx, tenant, {
+        id: row.id,
+      });
+      if (inspection.blocking_issues.length === 0)
+        row.tax_components_valid = true;
+    } catch {
+      /* fail closed: blocker stays, row stays excluded */
+    }
+  }
+}
+
 async function readComponents(
   tx: DbExecutor,
   tenant: string,

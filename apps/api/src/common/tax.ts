@@ -280,6 +280,7 @@ export interface UstvaSums {
   booking_count: number;
   locked_booking_count: number;
   draft_booking_count: number;
+  /** IDs der gezählten Entwürfe (exakt `draft_booking_count` Einträge). */
   draft_ids: string[];
   locked_totals: UstvaMoneyTotals;
   draft_totals: UstvaMoneyTotals;
@@ -432,10 +433,10 @@ export function aggregateUstva(
       continue;
     }
     seen.add(r.id);
-    // Festgeschrieben vs. Entwurf: jede Zeile trägt zu genau einem Anteil bei.
-    // `reversed` zählt zum festgeschriebenen Anteil, nur `draft` zum Entwurf.
+    // Festgeschrieben vs. Entwurf: jede gezählte Zeile trägt zu genau einem
+    // Anteil bei. `reversed` zählt zum festgeschriebenen Anteil, nur `draft`
+    // zum Entwurf. `draft_ids` enthält daher exakt die gezählten Entwürfe.
     const share = r.status === 'draft' ? s.draft_totals : s.locked_totals;
-    if (r.status === 'draft') s.draft_ids.push(r.id);
     const kind = r.posting_kind;
     // Do not allow a role or historical classification to hide malformed facts.
     const issues = taxCaseIssues(r, 'ustva');
@@ -466,9 +467,10 @@ export function aggregateUstva(
         (method === 'soll' && isEarlyInvoicePayment(r)));
     if (inScope) s.booking_count = checked(s.booking_count + 1);
     if (inScope) {
-      if (r.status === 'draft')
+      if (r.status === 'draft') {
         s.draft_booking_count = checked(s.draft_booking_count + 1);
-      else s.locked_booking_count = checked(s.locked_booking_count + 1);
+        s.draft_ids.push(r.id);
+      } else s.locked_booking_count = checked(s.locked_booking_count + 1);
     }
     // Keep the report's unresolved-basis field without inventing an exempt case.
     if (inScope && r.tax_category === null && (r.currency ?? 'EUR') === 'EUR') {

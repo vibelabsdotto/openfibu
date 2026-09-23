@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { sql, type SQLWrapper } from 'drizzle-orm';
 import { resolveNoVatComponentValidity } from '../bookings/no-vat-purchase';
+import { resolveDraftComponentValidity } from '../bookings/tax-components';
 import { DatabaseService } from '../database/database.service';
 import { aggregateUstva, type UstvaInput, type UstvaSums } from '../common/tax';
 import { currentTenant, tenantId } from '../common/tenant';
@@ -108,6 +109,15 @@ export class UstvaService {
       tid,
       result.rows,
     );
+    // Entwurfs-Komponenten materialisieren sich erst beim Lock. Als gültig
+    // gilt ein Entwurf, dessen Sperrzeit-Plan sauber ist — derselbe Planer,
+    // der den Perioden-Lock prüft. Kaputte Entwürfe bleiben Blocker.
+    if (includeDrafts)
+      await resolveDraftComponentValidity(
+        this.databaseService.db,
+        tid,
+        result.rows,
+      );
     const rows: UstvaInput[] = result.rows.map((raw) => {
       const source = Object.fromEntries(
         Object.entries(raw).filter(
