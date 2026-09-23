@@ -111,6 +111,9 @@ import type { ServiceEventDto } from './dto';
 import {
   invoiceSendAttempts,
   invoiceSendReplay,
+  invoiceDeliveryState,
+  invoiceSentStatus,
+  type InvoiceDeliveryStatus,
   type InvoiceSendAttempt,
 } from './invoice-send-state';
 import {
@@ -121,9 +124,7 @@ import {
   needsSellerTaxOverride,
   pendingTaxFingerprint,
   pendingTaxRead,
-  sendPendingTax,
   type PendingTax,
-  type PendingDeliveryStatus,
   type TaxCompletionStatus,
 } from './pending-tax';
 import {
@@ -265,7 +266,8 @@ export interface InvoiceShape extends Partial<
   pending_tax?: PendingTax | null;
   pending_tax_fingerprint?: string | null;
   tax_completion_status?: TaxCompletionStatus;
-  delivery_status?: PendingDeliveryStatus;
+  delivery_status?: InvoiceDeliveryStatus;
+  delivery_attempt?: InvoiceSendAttempt | null;
   finalized_xml: string | null;
   finalized_pdf_b64: string | null;
   xml_sha256: string | null;
@@ -329,7 +331,8 @@ interface InvoiceRow {
   pending_tax?: PendingTax | null;
   pending_tax_fingerprint?: string | null;
   tax_completion_status?: TaxCompletionStatus;
-  delivery_status?: PendingDeliveryStatus;
+  delivery_status?: InvoiceDeliveryStatus;
+  delivery_attempt?: InvoiceSendAttempt | null;
   finalized_xml: string | null;
   finalized_pdf_b64: string | null;
   xml_sha256: string | null;
@@ -483,6 +486,7 @@ function composeEmailText(
   grossEur: string | number,
   deadline: { label: string; date: string } | null,
   sellerName: string | undefined,
+  incomplete = false,
 ): string {
   const article = kind === 'Angebot' ? 'das' : 'die';
   const reference = `${kind} ${number}${
@@ -491,7 +495,10 @@ function composeEmailText(
   const sentence = deadline
     ? `anbei ${article} ${reference} (${deadline.label} ${emailDate(deadline.date)}).`
     : `anbei ${article} ${reference}.`;
-  return `Guten Tag,\n\n${sentence}\n\nMit freundlichen Grüßen\n${sellerName ?? ''}`.trimEnd();
+  const notice = incomplete
+    ? '\n\nDie Rechnung ist formal unvollständig. Die fehlende Steuernummer oder USt-IdNr. ist separat zu ergänzen. § 31 Absatz 5 UStDV ermöglicht die Berichtigung, befreit aber nicht von der Pflichtangabe. Keine Zusage zum Vorsteuerabzug.'
+    : '';
+  return `Guten Tag,\n\n${sentence}${notice}\n\nMit freundlichen Grüßen\n${sellerName ?? ''}`.trimEnd();
 }
 function deferredVat(rate: number): string {
   return rate === 7 ? '3811' : '3816';
@@ -748,7 +755,7 @@ export class InvoicesService {
       ),
     ];
     if (query.status) {
-      conds.push(sql`i.status = ${query.status}`);
+      conds.push(sql`${invoiceSentStatus('i')} = ${query.status}`);
     }
     if (query.overdue === true || query.overdue === 'true') {
       conds.push(
@@ -763,12 +770,7 @@ export class InvoicesService {
         order by i.issue_date desc nulls last, i.number desc`,
     );
     return Promise.all(
-      (result.rows as InvoiceRow[]).map(async (r) => {
-        const shape = await this.get(r.id);
-        if (shape.pending_tax)
-          Object.assign(shape, await pendingTaxRead(this.db, shape.id));
-        return shape;
-      }),
+      (result.rows as InvoiceRow[]).map((r) => this.get(r.id)),
     );
   }
 
@@ -850,7 +852,10 @@ export class InvoicesService {
       });
     }
     if (shape.pending_tax) Object.assign(shape, await pendingTaxRead(exec, id));
-    else shape.send_attempts = await invoiceSendAttempts(exec, id);
+    Object.assign(
+      shape,
+      invoiceDeliveryState(shape.status, await invoiceSendAttempts(exec, id)),
+    );
     return shape;
   }
 
@@ -2013,6 +2018,10 @@ export class InvoicesService {
     });
     if (header.document_type !== 'quote') {
       const monthly = await isMonthlyInvoice(tx, id);
+      const pendingMonthly =
+        header.pending_tax?.service_scope === 'monthly_services';
+      if (pendingMonthly)
+        await assertRegisteredMonthlyOriginal(tx, header, undefined, true);
       recheckInvoice(
         {
           ...header,
@@ -2026,6 +2035,7 @@ export class InvoicesService {
           channel: 'email',
           to,
           authoritative: () => {
+            if (pendingMonthly) return; // Registration and deadline were verified above.
             if (monthly) {
               assertMonthlyOriginal(header, serviceItems(items));
               assertMonthlyPdfScope(header, serviceItems(items));
@@ -2050,7 +2060,11 @@ export class InvoicesService {
     dto: SendInvoiceDto,
     actor: string,
     auth?: AuthContext,
-  ): Promise<{ ok: true; delivery_status?: PendingDeliveryStatus }> {
+  ): Promise<{
+    ok: true;
+    delivery_status?: InvoiceDeliveryStatus;
+    delivery_attempt?: InvoiceSendAttempt;
+  }> {
     if (dto.force !== undefined && typeof dto.force !== 'boolean')
       throw new BadRequestException({ error: 'invalid_force' });
     if (dto.force === true) {
@@ -2059,34 +2073,6 @@ export class InvoicesService {
     }
     if (dto.idempotency_key !== undefined)
       assertIdempotencyKey(dto.idempotency_key);
-    const initial = await this.loadHeader(id);
-    assertSendFormat(initial, dto);
-    if (
-      initial.pending_tax ||
-      (dto.force === true &&
-        initial.status === 'draft' &&
-        needsSellerTaxOverride({
-          ...initial,
-          invoice_format: dto.format ?? 'xrechnung',
-        }))
-    ) {
-      if (auth) assertTaxSupplementWrite(auth);
-      return sendPendingTax(this.databaseService, id, dto, async (tx) => {
-        const header = await this.lockHeader(tx, id);
-        assertSendFormat(header, dto);
-        if (header.status === 'draft') {
-          if (dto.force !== true)
-            throw new BadRequestException({ error: 'invoice_not_sendable' });
-          await this.assertNotMonthly(tx, id);
-          await this.freezeTx(tx, header, actor, 'final', {
-            force: true,
-            format: dto.format,
-            business_case: dto.business_case,
-            recipient_consent: dto.recipient_consent,
-          });
-        }
-      });
-    }
     // Commit the reservation before provider IO. The audit also binds retries.
     const reservation = await this.databaseService.transaction(async (tx) => {
       await tx.execute(sql`select journal_lock_tenant(${tenantId()}::uuid)`);
@@ -2095,11 +2081,26 @@ export class InvoicesService {
       );
       let header = await this.lockHeader(tx, id);
       assertSendFormat(header, dto);
+      if (
+        header.pending_tax ||
+        (dto.force === true &&
+          header.status === 'draft' &&
+          needsSellerTaxOverride({
+            ...header,
+            invoice_format: dto.format ?? 'xrechnung',
+          }))
+      ) {
+        assertPendingOwner();
+        if (auth) assertTaxSupplementWrite(auth);
+        if (!dto.idempotency_key)
+          throw new BadRequestException({ error: 'invalid_idempotency_key' });
+      }
       const known = await invoiceSendReplay(
         tx,
         id,
         dto,
         header.buyer_snapshot.email,
+        !header.pending_tax,
       );
       if (known) return { kind: 'known' as const, known };
       // Ausstehender Versand stellt einen Rechnungsentwurf zuerst aus (draft→
@@ -2177,7 +2178,11 @@ export class InvoicesService {
       };
     });
     if (reservation.kind === 'known')
-      return { ok: true, delivery_status: reservation.known.status };
+      return {
+        ok: true,
+        delivery_status: reservation.known.status,
+        delivery_attempt: reservation.known,
+      };
     const { invoice, to, copies, config, attachments, attempt } = reservation;
     let result: EmailResult | undefined;
     let accepted = false;
@@ -2209,6 +2214,7 @@ export class InvoicesService {
               invoice.gross_total_eur ?? '',
               deadline,
               sellerName,
+              !!invoice.pending_tax,
             ),
             attachments: [...attachments, ...verifiedAttachments],
           },
@@ -2269,9 +2275,15 @@ export class InvoicesService {
         throw new HttpException({ error: 'email_delivery_state_unknown' }, 503);
       throw error;
     }
-    return dto.idempotency_key
-      ? { ok: true, delivery_status: 'provider_accepted' }
-      : { ok: true };
+    if (!dto.idempotency_key) return { ok: true };
+    const deliveryAttempt = (await invoiceSendAttempts(this.db, id)).find(
+      (entry) => entry.attempt === attempt,
+    )!;
+    return {
+      ok: true,
+      delivery_status: deliveryAttempt.status,
+      delivery_attempt: deliveryAttempt,
+    };
   }
 
   // -- Nummernkreis ------------------------------------------------------------
