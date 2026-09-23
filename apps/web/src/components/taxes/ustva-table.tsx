@@ -84,6 +84,7 @@ export function UstvaTable({ report }: { report: UstvaReport }) {
       </Table>
       <p className="border-t px-4 py-3 text-xs leading-relaxed text-muted-foreground">
         Summen enthalten nur die unterstützten Positionen. Beträge sind Rechenwerte in EUR, keine fertig gerundeten ELSTER-Eingaben. Ein Strich bezeichnet eine nicht belegte Spalte, nicht einen berechneten Nullbetrag.
+        {report.draft_booking_count > 0 && <> Aktive Entwürfe sind in den Summen enthalten: festgeschrieben {formatMoney(report.locked_totals.kz83_balance)}, Entwurf {formatMoney(report.draft_totals.kz83_balance)} (Zahllast, Kz 83).</>}
       </p>
     </div>
   )

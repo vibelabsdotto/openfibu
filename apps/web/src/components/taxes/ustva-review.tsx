@@ -64,6 +64,7 @@ export function UstvaReview({ report, label, opener, onClosed, userId }: {
             <Badge variant={report.blocking_issues.length ? "destructive" : "secondary"}>
               {report.blocking_issues.length ? `${report.blocking_issues.length} Prüfhinweise` : "Rechenvorschau"}
             </Badge>
+            {report.draft_booking_count > 0 && <Badge variant="outline">Entwürfe enthalten: {report.draft_booking_count}</Badge>}
           </div>
           <Alert>
             <AlertTitle>Keine Übermittlung an das Finanzamt</AlertTitle>
@@ -92,13 +93,13 @@ export function UstvaReview({ report, label, opener, onClosed, userId }: {
                 <TableHeader><TableRow><TableHead>Steuerdatum</TableHead><TableHead>Vorgang</TableHead><TableHead className="text-right">Buchungsbetrag</TableHead><TableHead className="text-right">Steuer</TableHead><TableHead className="w-12"><span className="sr-only">Aktionen</span></TableHead></TableRow></TableHeader>
                 <TableBody>{report.source_rows.map((source) => <TableRow key={source.id}>
                   <TableCell>{formatDate(source.tax_date || source.booking_date)}</TableCell>
-                  <TableCell className="whitespace-normal"><span className="block text-xs" title={source.id}>{source.id}</span><TaxDetails value={source} catalog={catalog.data} /><SourceClassification source={source} blocked={report.blocking_issues.some((issue) => issue.id === source.id)} /></TableCell>
+                  <TableCell className="whitespace-normal"><span className="block text-xs" title={source.id}>{source.id}</span>{source.status === "draft" && <Badge variant="outline" className="mt-1">Entwurf</Badge>}<TaxDetails value={source} catalog={catalog.data} /><SourceClassification source={source} blocked={report.blocking_issues.some((issue) => issue.id === source.id)} /></TableCell>
                   <TableCell className="text-right tabular-nums">{formatMoney(source.amount, source.currency ?? "EUR")}</TableCell>
                   <TableCell className="text-right tabular-nums">{formatMoney(source.tax_amount, source.currency ?? "EUR")}</TableCell>
                   <TableCell><TaxRowActions label={`Journalquelle ${source.id}`} source /></TableCell>
                 </TableRow>)}</TableBody>
               </Table>
-            </div> : <Empty className="border"><EmptyHeader><EmptyMedia variant="icon"><FileSearchIcon /></EmptyMedia><EmptyTitle>Keine Journalquellen im Zeitraum</EmptyTitle><EmptyDescription>Entwürfe und ungebuchte Bankumsätze werden nicht als Steuerbuchungen gerechnet.</EmptyDescription></EmptyHeader></Empty>}
+            </div> : <Empty className="border"><EmptyHeader><EmptyMedia variant="icon"><FileSearchIcon /></EmptyMedia><EmptyTitle>Keine Journalquellen im Zeitraum</EmptyTitle><EmptyDescription>Ungebuchte Bankumsätze werden nicht als Steuerbuchungen gerechnet. Entwürfe sind in den Summen enthalten und als solche gekennzeichnet.</EmptyDescription></EmptyHeader></Empty>}
           </section>
           {monthly && <section className="flex flex-col gap-3" aria-label="Monatsleistungen">
             <h3 className="font-medium">Monatsleistungen</h3>

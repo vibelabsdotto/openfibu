@@ -12,6 +12,7 @@ export const ustvaMoneyFields = [
   "exempt_review_sum", "kz83_balance",
 ] as const
 export type UstvaMoneyField = typeof ustvaMoneyFields[number]
+export type UstvaMoneyTotals = Record<UstvaMoneyField, number>
 export type TaxMethod = "soll" | "ist"
 export type UstvaSource = TaxFields & {
   id: string
@@ -20,6 +21,8 @@ export type UstvaSource = TaxFields & {
   amount: number
   tax_amount: number
   currency?: string
+  /** Journalstatus der Quelle: `draft` ist Entwurf, sonst festgeschrieben. */
+  status?: string
   capital_classification?: {
     valid: boolean
     decision: {
@@ -42,6 +45,16 @@ export type UstvaReport = Record<UstvaMoneyField, number> & {
   snapshot_hash: string
   booking_count: number
   skipped_foreign: number
+  /** Festgeschriebene Buchungen (`posted`/`reversed`) im Prüfumfang. */
+  locked_booking_count: number
+  /** Entwürfe (`draft`) im Prüfumfang. */
+  draft_booking_count: number
+  /** IDs der enthaltenen Entwürfe, Teilmenge der Quellen. */
+  draft_ids: string[]
+  /** Kennziffern aus festgeschriebenen Buchungen (plus Monatsleistungen). */
+  locked_totals: UstvaMoneyTotals
+  /** Kennziffern aus Entwürfen. */
+  draft_totals: UstvaMoneyTotals
   source_rows: UstvaSource[]
   blocking_issues: { id: string; reason: string; invoice_id?: string; item_id?: string }[]
   warn: string[]
@@ -133,6 +146,10 @@ export function groupAmount(report: UstvaReport, group: TaxGroup, column: "basis
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
+function validMoneyTotals(value: unknown): value is UstvaMoneyTotals {
+  return record(value) && ustvaMoneyFields.every((field) => Number.isSafeInteger(value[field]))
+}
+
 export function parseUstvaReport(value: unknown, period: string, method: TaxMethod): UstvaReport {
   const invalid = () => new Error("Die Umsatzsteuerberechnung enthält unvollständige oder widersprüchliche Daten. Bitte neu laden.")
   if (!record(value) || !/^2026-(0[1-9]|1[0-2]|Q[1-4])$/.test(period)
@@ -142,6 +159,10 @@ export function parseUstvaReport(value: unknown, period: string, method: TaxMeth
     || typeof value.snapshot_hash !== "string" || !/^[a-f0-9]{64}$/.test(value.snapshot_hash)
     || ustvaMoneyFields.some((field) => !Number.isSafeInteger(value[field]))
     || !Number.isSafeInteger(value.booking_count) || Number(value.booking_count) < 0
+    || !Number.isSafeInteger(value.locked_booking_count) || Number(value.locked_booking_count) < 0
+    || !Number.isSafeInteger(value.draft_booking_count) || Number(value.draft_booking_count) < 0
+    || Number(value.booking_count) !== Number(value.locked_booking_count) + Number(value.draft_booking_count)
+    || !Array.isArray(value.draft_ids) || value.draft_ids.some((id) => typeof id !== "string" || !id)
     || !Number.isSafeInteger(value.skipped_foreign) || Number(value.skipped_foreign) < 0
     || !Array.isArray(value.warn) || value.warn.some((warning) => typeof warning !== "string")
     || !Array.isArray(value.blocking_issues) || value.blocking_issues.some((issue) => !record(issue) || typeof issue.id !== "string" || typeof issue.reason !== "string")
@@ -149,9 +170,17 @@ export function parseUstvaReport(value: unknown, period: string, method: TaxMeth
       || typeof row.id !== "string" || !row.id || !validTaxFields(row)
       || !Number.isSafeInteger(row.amount) || !Number.isSafeInteger(row.tax_amount)
       || (row.currency !== undefined && (typeof row.currency !== "string" || !/^[A-Z]{3}$/.test(row.currency)))
+      || (row.status !== undefined && typeof row.status !== "string")
       || (row.booking_date !== undefined && typeof row.booking_date !== "string")
       || (row.tax_date != null && typeof row.tax_date !== "string"))) throw invalid()
   if (new Set(value.source_rows.map((row) => row.id)).size !== value.source_rows.length) throw invalid()
+  const sourceIds = new Set(value.source_rows.map((row) => row.id))
+  if (value.draft_ids.some((id) => !sourceIds.has(id))) throw invalid()
+  // Festgeschrieben plus Entwurf muss exakt die Gesamtwerte ergeben.
+  const lockedTotals: unknown = value.locked_totals
+  const draftTotals: unknown = value.draft_totals
+  if (!validMoneyTotals(lockedTotals) || !validMoneyTotals(draftTotals)) throw invalid()
+  if (ustvaMoneyFields.some((field) => lockedTotals[field] + draftTotals[field] !== value[field])) throw invalid()
   for (const row of value.source_rows) {
     const classification = row.capital_classification
     if (classification === undefined) continue

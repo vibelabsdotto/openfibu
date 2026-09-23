@@ -59,6 +59,7 @@ export function TaxesPage({ userId, initialMonth }: { userId: string; initialMon
                 <span className="text-sm text-muted-foreground">{label} · Zahllast</span>
                 {report ? <span className="text-sm font-medium tabular-nums">{formatMoney(report.kz83_balance)}</span> : <span className="text-sm text-muted-foreground">{resource.loading ? "Wird berechnet …" : "Nicht verfügbar"}</span>}
                 {report && <Badge variant={report.blocking_issues.length ? "destructive" : "secondary"}>{report.blocking_issues.length ? "Prüfung erforderlich" : "Vorschau"}</Badge>}
+                {report && report.draft_booking_count > 0 && <Badge variant="outline">Entwürfe enthalten</Badge>}
               </div>
             </div>
             <div className="flex max-w-full flex-wrap gap-2">
@@ -69,7 +70,7 @@ export function TaxesPage({ userId, initialMonth }: { userId: string; initialMon
           <Alert>
             <InfoIcon />
             <AlertTitle>Umsatzsteuer vorbereiten</AlertTitle>
-            <AlertDescription>Rechenvorschau aus deinen festgeschriebenen Buchungen. Eine Übermittlung an ELSTER ist noch nicht verfügbar.</AlertDescription>
+            <AlertDescription>Rechenvorschau aus deinen festgeschriebenen Buchungen und aktiven Entwürfen. Eine Übermittlung an ELSTER ist noch nicht verfügbar.</AlertDescription>
           </Alert>
           <Tabs value={period} onValueChange={(value) => { const next = periods.find((item) => item.value === value); if (next) { setReview(null); setMonth(next.month) } }} className="min-w-0 gap-5">
           <div className="flex min-w-0 flex-col gap-4 rounded-xl border bg-background p-4">
@@ -99,7 +100,8 @@ export function TaxesPage({ userId, initialMonth }: { userId: string; initialMon
             : !report ? <div role="status" aria-label="Umsatzsteuer wird berechnet" className="flex flex-col gap-3 rounded-xl border p-4"><Skeleton className="h-10 w-full" />{Array.from({ length: 8 }, (_, index) => <Skeleton key={index} className="h-14 w-full" />)}</div>
               : <>
                 {report.blocking_issues.length > 0 && <Alert variant="destructive"><AlertCircleIcon /><AlertTitle>{report.blocking_issues.length} offene Prüfhinweise</AlertTitle><AlertDescription>Die Berechnung ist unvollständig. Unter „Überprüfen“ findest du die betroffenen Vorgänge und fehlenden Angaben.</AlertDescription></Alert>}
-                {report.source_rows.length === 0 && !report.monthly_services?.sources.length && <p role="status" className="text-sm text-muted-foreground">Keine festgeschriebenen Buchungen in diesem Zeitraum. Die unterstützten Positionen stehen auf 0,00 €.</p>}
+                {report.source_rows.length === 0 && !report.monthly_services?.sources.length && <p role="status" className="text-sm text-muted-foreground">Keine Buchungen in diesem Zeitraum, Entwürfe eingeschlossen. Die unterstützten Positionen stehen auf 0,00 €.</p>}
+                {report.draft_booking_count > 0 && <p role="status" className="text-sm text-muted-foreground">Davon {report.draft_booking_count} {report.draft_booking_count === 1 ? "Entwurf" : "Entwürfe"} (Entwurfs-Anteil an der Zahllast: {formatMoney(report.draft_totals.kz83_balance)}; festgeschrieben: {formatMoney(report.locked_totals.kz83_balance)}). Erst der Perioden-Lock schreibt Entwürfe fest.</p>}
                 <UstvaTable report={report} />
               </>}
           </TabsContent>
