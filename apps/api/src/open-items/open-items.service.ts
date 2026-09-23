@@ -5,6 +5,7 @@ import { toEur } from '../money';
 import { tenantId } from '../common/tenant';
 import { OPEN_ITEM_STATUSES } from '../invoices/invoice-math';
 import { supplementAccepted } from '../invoices/tax-completion-query';
+import { invoiceSentStatus } from '../invoices/invoice-send-state';
 
 interface ExecResult {
   rows: unknown[];
@@ -52,7 +53,7 @@ export class OpenItemsService {
   async list(): Promise<OpenItem[]> {
     const db = this.databaseService.db as unknown as SalesDb;
     const result = await db.execute(
-      sql`select i.id, i.number, i.status, i.issue_date, i.due_date, i.gross_total,
+      sql`select i.id, i.number, ${invoiceSentStatus('i')} as status, i.issue_date, i.due_date, i.gross_total,
         i.pending_tax is not null as pending_tax, ${supplementAccepted} as supplement_accepted,
         c.display_name as buyer_name,
         coalesce((select sum(p.amount) from invoice_payments p where p.invoice_id = i.id and p.tenant_id = ${tenantId()}), 0) as paid_sum

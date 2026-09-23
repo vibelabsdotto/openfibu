@@ -16,6 +16,7 @@ import {
 import { toEur } from '../money';
 import type { CreateReminderDto, UpdateReminderDto } from './dto';
 import { supplementAccepted } from '../invoices/tax-completion-query';
+import { invoiceSentStatus } from '../invoices/invoice-send-state';
 
 interface ExecResult {
   rows: unknown[];
@@ -35,12 +36,6 @@ interface ReminderRow {
 
 const num = (v: unknown): number => Number(v ?? 0);
 const todayIso = (): string => new Date().toISOString().slice(0, 10);
-
-const originalAccepted = sql`exists (
-  select 1 from invoice_pending_tax_attempts a
-  join invoice_pending_tax_outcomes o on o.tenant_id=a.tenant_id and o.attempt_id=a.id
-  where a.tenant_id=i.tenant_id and a.invoice_id=i.id and o.status='provider_accepted'
-)`;
 
 export interface ReminderShape {
   id: string;
@@ -99,15 +94,15 @@ export class RemindersService {
       .toISOString()
       .slice(0, 10);
     const res = await this.db.execute(
-      sql`select i.id, i.number, i.due_date, i.status, i.gross_total,
+      sql`select i.id, i.number, i.due_date, ${invoiceSentStatus('i')} as status, i.gross_total,
         i.pending_tax is not null as pending_tax, ${supplementAccepted} as supplement_accepted,
         coalesce((select sum(p.amount) from invoice_payments p where p.invoice_id = i.id and p.tenant_id = ${tenantId()}), 0) as paid_sum,
         (select count(*) from reminders r where r.invoice_id = i.id and r.tenant_id = ${tenantId()} and ${workflowRecordFilter('reminder', sql`r.id`)}) as reminders_sent
         from invoices i
         where (i.document_type = 'invoice' or i.document_type is null) and i.tenant_id = ${tenantId()}
         and ${workflowRecordFilter('invoice', sql`i.id`)}
-        and (i.status in ('sent', 'partial', 'overdue') or
-          (i.status='final' and i.pending_tax is not null and (${originalAccepted} or ${supplementAccepted})))
+        and (${invoiceSentStatus('i')} in ('sent', 'partial', 'overdue') or
+          (i.status='final' and i.pending_tax is not null and ${supplementAccepted}))
         and i.due_date is not null and i.due_date <= ${horizon}
         order by i.due_date asc`,
     );

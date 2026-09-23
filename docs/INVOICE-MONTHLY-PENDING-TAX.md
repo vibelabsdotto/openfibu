@@ -106,7 +106,7 @@ Nach Erteilung unverzüglich ergänzen und gesondert übermitteln. Die Nummerner
 
 Bestehende Endpunkte und Idempotenzregeln gelten unverändert:
 
-1. Original bewusst über `POST /v1/invoices/:id/send` mit UUID-Schlüssel senden.
+1. Original bewusst über `POST /v1/invoices/:id/send` mit UUID-Schlüssel senden. Auch der Monats-Kombinationsfall läuft durch den gemeinsamen Originalversand; Registrierung und PDF-Frist werden davor geprüft. Provider-Annahme setzt `final` auf `sent`, während die Steuerergänzung separat offen bleibt.
 2. Tatsächlich erteilte Steuerkennung desselben Ausstellers über `tax-supplements` bestätigen und archivieren.
 3. Original und Ergänzung bewusst gemeinsam über den bestehenden Ergänzungsversand übermitteln.
 
