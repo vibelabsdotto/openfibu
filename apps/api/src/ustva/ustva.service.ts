@@ -1,9 +1,10 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
-import { sql } from 'drizzle-orm';
+import { sql, type SQLWrapper } from 'drizzle-orm';
 import { resolveNoVatComponentValidity } from '../bookings/no-vat-purchase';
 import { DatabaseService } from '../database/database.service';
 import { aggregateUstva, type UstvaInput, type UstvaSums } from '../common/tax';
 import { currentTenant, tenantId } from '../common/tenant';
+import { workflowRecordFilter } from '../common/workflow-removal';
 import {
   assetSourceColumns,
   databaseText,
@@ -29,7 +30,17 @@ import {
 export class UstvaService {
   constructor(private readonly databaseService: DatabaseService) {}
 
-  async preview(period: string, method: string): Promise<UstvaSums> {
+  /**
+   * Rechenvorschau über das Journal. Mit `includeDrafts` fließen aktive
+   * Entwürfe ein und werden getrennt als Entwurfs-Anteil ausgewiesen;
+   * ohne die Option rechnet nur der festgeschriebene Stand (`posted`,
+   * `reversed`). Filing-Snapshots nutzen bewusst die zweite Variante.
+   */
+  async preview(
+    period: string,
+    method: string,
+    includeDrafts = false,
+  ): Promise<UstvaSums> {
     const match = /^2026-(?:(0[1-9]|1[0-2])|Q([1-4]))$/.exec(period);
     if (!match)
       throw new BadRequestException({
@@ -42,6 +53,16 @@ export class UstvaService {
     const from = `2026-${String(month).padStart(2, '0')}-01`;
     const length = match[1] ? 1 : 3;
     const tid = tenantId();
+    const journalStatuses = includeDrafts
+      ? sql`('posted','reversed','draft')`
+      : sql`('posted','reversed')`;
+    // Entfernte (archivierte) Entwürfe sind keine Journal-Kandidaten und
+    // würden nie per Lock festgeschrieben. Der festgeschriebene Pfad bleibt
+    // ohne die Option Byte-identisch zum bisherigen Verhalten.
+    const draftGuard = (status: SQLWrapper, id: SQLWrapper) =>
+      includeDrafts
+        ? sql`and (${status} in ('posted','reversed') or ${workflowRecordFilter('booking', id)})`
+        : sql``;
     const result = await this.databaseService.db.execute<
       Record<string, unknown>
     >(
@@ -63,7 +84,7 @@ export class UstvaService {
             and b.tax_context->'invoice_service'->>'version'='ordinary-service-v1'
           then coalesce((select jsonb_agg(to_jsonb(p) order by p.id) from bookings p
             where p.tenant_id=b.tenant_id and p.invoice_id=b.invoice_id
-              and p.posting_kind='invoice-payment' and p.status in ('posted','reversed')
+              and p.posting_kind='invoice-payment' and p.status in ${journalStatuses} ${draftGuard(sql`p.status`, sql`p.id`)}
               and p.tax_context->'invoice_service'->>'version'='ordinary-service-v1'
               and p.tax_context->'invoice_service'->>'item_id'=b.tax_context->'invoice_service'->>'item_id'
               and p.booking_date::text < p.tax_context->'invoice_service'->>'service_date'), '[]'::jsonb)
@@ -77,7 +98,7 @@ export class UstvaService {
         left join chart_of_accounts credit on credit.tenant_id=b.tenant_id and credit.id=b.counter_coa_id
         left join invoices i on i.tenant_id = b.tenant_id and i.id = b.invoice_id
           and b.posting_kind like 'invoice-%'
-        where b.tenant_id = ${tid} and b.type = 'entry' and b.status in ('posted', 'reversed')
+        where b.tenant_id = ${tid} and b.type = 'entry' and b.status in ${journalStatuses} ${draftGuard(sql`b.status`, sql`b.id`)}
           and coalesce(b.tax_date, b.booking_date) >= ${from}::date
           and coalesce(b.tax_date, b.booking_date) < (${from}::date + ${length} * interval '1 month')::date
         order by b.id`,
@@ -117,9 +138,15 @@ export class UstvaService {
       this.databaseService.db,
       rows,
       tid,
+      includeDrafts,
     );
     const resultTotals = aggregateUstva(
-      await attachTaxCaseEvidence(this.databaseService.db, adjusted, tid),
+      await attachTaxCaseEvidence(
+        this.databaseService.db,
+        adjusted,
+        tid,
+        includeDrafts,
+      ),
       period,
       method,
       tid,
@@ -156,6 +183,20 @@ export class UstvaService {
     );
     resultTotals.kz83_balance = monthlyMoneySum(
       resultTotals.kz83_balance,
+      monthly.kz81_tax_19,
+    );
+    // Monatsleistungen stammen ausschließlich aus nicht-entwurflichen
+    // Journalgruppen und gehören daher zum festgeschriebenen Anteil.
+    resultTotals.locked_totals.kz81_basis_19 = monthlyMoneySum(
+      resultTotals.locked_totals.kz81_basis_19,
+      monthly.kz81_basis_19,
+    );
+    resultTotals.locked_totals.kz81_tax_19 = monthlyMoneySum(
+      resultTotals.locked_totals.kz81_tax_19,
+      monthly.kz81_tax_19,
+    );
+    resultTotals.locked_totals.kz83_balance = monthlyMoneySum(
+      resultTotals.locked_totals.kz83_balance,
       monthly.kz81_tax_19,
     );
     resultTotals.monthly_services = monthly;

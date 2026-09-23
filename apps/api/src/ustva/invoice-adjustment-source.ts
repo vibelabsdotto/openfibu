@@ -34,11 +34,14 @@ const sum = (rows: RecordRow[], field: string) =>
 
 /** All joins bind immutable producer IDs and tenant, never a document-number guess.
  * The transaction-bound executor passed by filings is retained for every read.
+ * Mit `includeDrafts` gelten aktive Entwürfe als prüfbar: Ihre Werte erscheinen
+ * in der Vorschau, unvollständige Nachweise bleiben als Blocker sichtbar.
  */
 export async function attachInvoiceAdjustmentSources<T extends UstvaInput>(
   db: DatabaseService['db'],
   rows: T[],
   tenant: string,
+  includeDrafts = false,
 ): Promise<T[]> {
   const ids = rows.filter((r) => adjustment(r.posting_kind)).map((r) => r.id);
   if (!ids.length) return rows;
@@ -100,7 +103,7 @@ export async function attachInvoiceAdjustmentSources<T extends UstvaInput>(
       delete doc.path;
     }
     evidence.set(row.id, {
-      valid: validSource(row.source, tenant),
+      valid: validSource(row.source, tenant, includeDrafts),
       source: row.source,
     });
   }
@@ -117,11 +120,19 @@ export async function attachInvoiceAdjustmentSources<T extends UstvaInput>(
   );
 }
 
-function validSource(s: Source, tenant: string): boolean {
+function validSource(
+  s: Source,
+  tenant: string,
+  includeDrafts: boolean,
+): boolean {
   const b = s.booking,
     i = s.invoice,
     c = s.correction,
     f = s.refund;
+  // In der Vorschau zählen aktive Entwürfe wie festgeschriebene Zeilen;
+  // ihre Nachweise müssen trotzdem vollständig sein.
+  const postedLike = (status: unknown) =>
+    status === 'posted' || (includeDrafts && status === 'draft');
   if (!i || !c || !s.originals_valid || !s.debit || !s.credit) return false;
   const objects = [
     b,
@@ -141,7 +152,7 @@ function validSource(s: Source, tenant: string): boolean {
     c.legal_ground !== 'agreed_repayment' ||
     b.invoice_correction_id !== c.id ||
     b.document_number !== i.number ||
-    b.status !== 'posted' ||
+    !postedLike(b.status) ||
     b.reversal_of ||
     b.currency !== 'EUR' ||
     s.debit.framework !== '04' ||
@@ -199,7 +210,7 @@ function validSource(s: Source, tenant: string): boolean {
       (o) =>
         o.reversal_of ||
         o.invoice_id !== i.id ||
-        (o.status !== 'posted' &&
+        (!postedLike(o.status) &&
           !(
             service &&
             b.posting_kind === 'invoice-refund' &&
@@ -265,7 +276,7 @@ function validSource(s: Source, tenant: string): boolean {
         o.id === a.source_booking_id &&
         o.posting_kind === 'invoice-payment' &&
         o.invoice_payment_id === f.source_payment_id &&
-        o.status === 'posted' &&
+        postedLike(o.status) &&
         !o.reversal_of,
     );
     const legs = s.siblings.filter(
@@ -303,11 +314,15 @@ export async function attachTaxCaseEvidence(
   db: DatabaseService['db'],
   rows: UstvaInput[],
   tenant: string,
+  includeDrafts = false,
 ): Promise<UstvaInput[]> {
   const ids = rows
     .filter((r) => isIncomingServiceCase(r.tax_category))
     .map((r) => r.id);
   if (!ids.length) return rows;
+  const journalStatuses = includeDrafts
+    ? `('posted','reversed','draft')`
+    : `('posted','reversed')`;
   const result = await db.execute<{
     booking_id: string;
     document: RecordRow;
@@ -315,7 +330,7 @@ export async function attachTaxCaseEvidence(
     select bd.booking_id, to_jsonb(d) as document from booking_documents bd
     join documents d on d.tenant_id=bd.tenant_id and d.id=bd.document_id
     join bookings b on b.tenant_id=bd.tenant_id and b.id=bd.booking_id
-    where bd.tenant_id=${tenant} and b.status in ('posted','reversed')
+    where bd.tenant_id=${tenant} and b.status in ${sql.raw(journalStatuses)}
       and bd.booking_id in (${sql.join(
         ids.map((id) => sql`${id}::uuid`),
         sql`, `,

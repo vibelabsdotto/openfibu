@@ -24,6 +24,7 @@ export class UstvaController {
 
   @Get('preview')
   preview(@Query('month') month: string, @Query('method') method?: string) {
-    return this.ustva.preview(month, method ?? 'soll');
+    // Die Vorschau bezieht aktive Entwürfe ein und weist sie getrennt aus.
+    return this.ustva.preview(month, method ?? 'soll', true);
   }
 }

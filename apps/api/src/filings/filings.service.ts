@@ -244,13 +244,14 @@ export class FilingsService {
   ): Promise<UstvaSums> {
     // A transaction-only view, not a new pool and never a changed singleton.
     // Fail closed if a future calculator starts reaching outside its executor.
+    // Filing snapshots archive only the posted journal; drafts stay preview.
     const transactionDatabase = new Proxy(this.database, {
       get(_target, key) {
         if (key === 'db') return tx;
         throw new Error('filing_calculator_requires_transaction_adapter');
       },
     });
-    return new UstvaService(transactionDatabase).preview(period, method);
+    return new UstvaService(transactionDatabase).preview(period, method, false);
   }
 
   private async evidence(

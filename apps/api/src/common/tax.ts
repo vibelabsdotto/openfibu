@@ -211,6 +211,39 @@ export function isEarlyInvoicePayment(row: UstvaInput): boolean {
   );
 }
 
+/** Kennziffern je Anteil: festgeschrieben (`posted`/`reversed`) vs. Entwurf (`draft`).
+ * Die Summen beider Anteile ergeben die kombinierten Gesamtwerte. */
+export const USTVA_MONEY_FIELDS = [
+  'kz81_basis_19',
+  'kz81_tax_19',
+  'kz86_basis_7',
+  'kz86_tax_7',
+  'kz35_basis_other',
+  'kz36_tax_other',
+  'kz87_basis_zero',
+  'kz41_eu_supply',
+  'kz43_export',
+  'kz89_acquisition_basis',
+  'kz93_acquisition_basis_7',
+  'kz90_acquisition_basis_zero',
+  'kz95_acquisition_basis_other',
+  'kz98_acquisition_tax_other',
+  'acquisition_tax_19',
+  'acquisition_tax_7',
+  'kz46_eu_service_basis',
+  'kz47_eu_service_tax',
+  'kz84_rc_basis',
+  'kz85_rc_tax',
+  'kz66_input_tax',
+  'kz61_input_eu_acquisition',
+  'kz62_input_eu_import',
+  'kz67_input_rc',
+  'exempt_review_sum',
+  'kz83_balance',
+] as const;
+export type UstvaMoneyField = (typeof USTVA_MONEY_FIELDS)[number];
+export type UstvaMoneyTotals = Record<UstvaMoneyField, number>;
+
 export interface UstvaSums {
   schema: '2026';
   mapping_version: string;
@@ -245,6 +278,11 @@ export interface UstvaSums {
   exempt_review_sum: number;
   kz83_balance: number;
   booking_count: number;
+  locked_booking_count: number;
+  draft_booking_count: number;
+  draft_ids: string[];
+  locked_totals: UstvaMoneyTotals;
+  draft_totals: UstvaMoneyTotals;
   skipped_foreign: number;
   snapshot_hash: string;
   source_rows: UstvaInput[];
@@ -276,6 +314,33 @@ function checked(value: number): number {
   return value;
 }
 const TECHNICAL = new Set<string>(NON_TAX_TECHNICAL_KINDS);
+
+const zeroMoneyTotals = (): UstvaMoneyTotals =>
+  Object.fromEntries(
+    USTVA_MONEY_FIELDS.map((field) => [field, 0]),
+  ) as UstvaMoneyTotals;
+
+/** Kz 83 aus den Steuerbeträgen minus den abziehbaren Vorsteuern. */
+function ustvaBalanceOf(t: UstvaMoneyTotals): number {
+  return checked(
+    Number(
+      [
+        t.kz81_tax_19,
+        t.kz86_tax_7,
+        t.kz36_tax_other,
+        t.acquisition_tax_19,
+        t.acquisition_tax_7,
+        t.kz98_acquisition_tax_other,
+        t.kz47_eu_service_tax,
+        t.kz85_rc_tax,
+        -t.kz66_input_tax,
+        -t.kz61_input_eu_acquisition,
+        -t.kz62_input_eu_import,
+        -t.kz67_input_rc,
+      ].reduce((sum, value) => sum + BigInt(value), 0n),
+    ),
+  );
+}
 
 /**
  * BMF USt 1 A 2026. Incoming RC liability and deductible input VAT share one
@@ -335,6 +400,11 @@ export function aggregateUstva(
     exempt_review_sum: 0,
     kz83_balance: 0,
     booking_count: 0,
+    locked_booking_count: 0,
+    draft_booking_count: 0,
+    draft_ids: [],
+    locked_totals: zeroMoneyTotals(),
+    draft_totals: zeroMoneyTotals(),
     skipped_foreign: 0,
     snapshot_hash: '',
     source_rows: [],
@@ -362,6 +432,10 @@ export function aggregateUstva(
       continue;
     }
     seen.add(r.id);
+    // Festgeschrieben vs. Entwurf: jede Zeile trägt zu genau einem Anteil bei.
+    // `reversed` zählt zum festgeschriebenen Anteil, nur `draft` zum Entwurf.
+    const share = r.status === 'draft' ? s.draft_totals : s.locked_totals;
+    if (r.status === 'draft') s.draft_ids.push(r.id);
     const kind = r.posting_kind;
     // Do not allow a role or historical classification to hide malformed facts.
     const issues = taxCaseIssues(r, 'ustva');
@@ -391,6 +465,11 @@ export function aggregateUstva(
           ['settlement', 'invoice-payment'].includes(kind)) ||
         (method === 'soll' && isEarlyInvoicePayment(r)));
     if (inScope) s.booking_count = checked(s.booking_count + 1);
+    if (inScope) {
+      if (r.status === 'draft')
+        s.draft_booking_count = checked(s.draft_booking_count + 1);
+      else s.locked_booking_count = checked(s.locked_booking_count + 1);
+    }
     // Keep the report's unresolved-basis field without inventing an exempt case.
     if (inScope && r.tax_category === null && (r.currency ?? 'EUR') === 'EUR') {
       const direction = kind === 'import' && r.import_direction === -1 ? -1 : 1;
@@ -404,6 +483,9 @@ export function aggregateUstva(
         : r.amount;
       s.exempt_review_sum = checked(
         s.exempt_review_sum + checked(unresolvedBasis * direction),
+      );
+      share.exempt_review_sum = checked(
+        share.exempt_review_sum + checked(unresolvedBasis * direction),
       );
     }
     if ((r.currency ?? 'EUR') !== 'EUR' && inScope)
@@ -457,7 +539,7 @@ export function aggregateUstva(
           payment.invoice_id !== r.invoice_id ||
           identity?.item_id !== service.item_id ||
           identity.service_date !== service.service_date ||
-          !['posted', 'reversed'].includes(payment.status ?? '') ||
+          !['posted', 'reversed', 'draft'].includes(payment.status ?? '') ||
           payment.tax_rate !== r.tax_rate ||
           payment.tax_category !== r.tax_category ||
           payment.currency !== r.currency ||
@@ -493,14 +575,21 @@ export function aggregateUstva(
         if (r.tax_rate === 19) {
           s.kz81_basis_19 = checked(s.kz81_basis_19 + basis);
           s.kz81_tax_19 = checked(s.kz81_tax_19 + tax);
+          share.kz81_basis_19 = checked(share.kz81_basis_19 + basis);
+          share.kz81_tax_19 = checked(share.kz81_tax_19 + tax);
         } else if (r.tax_rate === 7) {
           s.kz86_basis_7 = checked(s.kz86_basis_7 + basis);
           s.kz86_tax_7 = checked(s.kz86_tax_7 + tax);
+          share.kz86_basis_7 = checked(share.kz86_basis_7 + basis);
+          share.kz86_tax_7 = checked(share.kz86_tax_7 + tax);
         } else block(r, 'tax_rate_combination_unsupported');
         break;
       case 'domestic-purchase':
         s.kz66_input_tax = checked(
           s.kz66_input_tax + deductibleTaxAmount(tax, r),
+        );
+        share.kz66_input_tax = checked(
+          share.kz66_input_tax + deductibleTaxAmount(tax, r),
         );
         break;
       case 'rc-incoming-eu-service':
@@ -513,39 +602,41 @@ export function aggregateUstva(
           s.kz47_eu_service_tax = checked(
             s.kz47_eu_service_tax + paired.tax_liability,
           );
+          share.kz46_eu_service_basis = checked(
+            share.kz46_eu_service_basis + paired.basis,
+          );
+          share.kz47_eu_service_tax = checked(
+            share.kz47_eu_service_tax + paired.tax_liability,
+          );
         } else {
           s.kz84_rc_basis = checked(s.kz84_rc_basis + paired.basis);
           s.kz85_rc_tax = checked(s.kz85_rc_tax + paired.tax_liability);
+          share.kz84_rc_basis = checked(share.kz84_rc_basis + paired.basis);
+          share.kz85_rc_tax = checked(share.kz85_rc_tax + paired.tax_liability);
         }
         s.kz67_input_rc = checked(
           s.kz67_input_rc + paired.deductible_input_tax,
+        );
+        share.kz67_input_rc = checked(
+          share.kz67_input_rc + paired.deductible_input_tax,
         );
         break;
       }
       default:
         // Schema compatibility only: no invented tax-free/zero/payment fallback.
         s.exempt_review_sum = checked(s.exempt_review_sum + basis);
+        share.exempt_review_sum = checked(share.exempt_review_sum + basis);
         block(r, 'ustva_tax_case_unsupported');
     }
   }
-  s.kz83_balance = checked(
-    Number(
-      [
-        s.kz81_tax_19,
-        s.kz86_tax_7,
-        s.kz36_tax_other,
-        s.acquisition_tax_19,
-        s.acquisition_tax_7,
-        s.kz98_acquisition_tax_other,
-        s.kz47_eu_service_tax,
-        s.kz85_rc_tax,
-        -s.kz66_input_tax,
-        -s.kz61_input_eu_acquisition,
-        -s.kz62_input_eu_import,
-        -s.kz67_input_rc,
-      ].reduce((sum, value) => sum + BigInt(value), 0n),
-    ),
-  );
+  s.kz83_balance = ustvaBalanceOf(s);
+  s.locked_totals.kz83_balance = ustvaBalanceOf(s.locked_totals);
+  s.draft_totals.kz83_balance = ustvaBalanceOf(s.draft_totals);
+  s.draft_ids.sort();
+  if (s.draft_ids.length)
+    s.warn.push(
+      'Die Vorschau enthält Entwürfe. Festgeschriebener Anteil und Entwurfs-Anteil sind getrennt ausgewiesen; erst der Perioden-Lock schreibt die Entwürfe fest.',
+    );
   if (s.blocking_issues.length)
     s.warn.push(...new Set(s.blocking_issues.map((i) => i.reason)));
   // Every source, including excluded/blocked/duplicate rows, affects this new
