@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 
 export type DashboardResource<T> = {
   data: T | null
@@ -13,9 +13,10 @@ export function useDashboardResource<T>(
   path: string,
   revision: number,
 ): DashboardResource<T> {
-  const key = `${path}:${revision}`
+  // A → B → A is a new request, not a return to A's previous result.
+  const key = useMemo(() => ({ path, revision }), [path, revision])
   const [result, setResult] = useState<{
-    key: string
+    key: typeof key
     data: T | null
     error: string | null
   } | null>(null)
@@ -44,6 +45,7 @@ export function useDashboardResource<T>(
             "Die Daten konnten nicht geladen werden. Bitte versuche es erneut.",
           )
         const data: T = await response.json()
+        controller.signal.throwIfAborted()
         if (active) setResult({ key, data, error: null })
       } catch (error) {
         if (active)

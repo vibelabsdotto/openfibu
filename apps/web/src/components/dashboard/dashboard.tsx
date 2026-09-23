@@ -8,6 +8,7 @@ import {
   useTransition,
 } from "react"
 import { useRouter } from "next/navigation"
+import Link from "next/link"
 import {
   ArrowRightLeftIcon,
   FilePlus2Icon,
@@ -29,6 +30,9 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Alert, AlertDescription } from "@/components/ui/alert"
+import { toast } from "@/components/ui/toast"
+import { InvoiceDrawer } from "@/components/invoices/invoice-drawer"
+import { DocumentDrawer } from "@/components/documents/document-drawer"
 import {
   Empty,
   EmptyContent,
@@ -79,6 +83,10 @@ export function Dashboard({
   const [revision, setRevision] = useState(0)
   const [refreshing, startTransition] = useTransition()
   const [storageError, setStorageError] = useState(false)
+  const [creation, setCreation] = useState<{
+    kind: "invoice" | "document"
+    opener: HTMLElement
+  } | null>(null)
   const storageKey = `va-dashboard-widgets-v1:${userId}`
   const subscribe = useCallback((notify: () => void) => {
     window.addEventListener("storage", notify)
@@ -124,6 +132,11 @@ export function Dashboard({
   function refresh() {
     setRevision((value) => value + 1)
     startTransition(() => router.refresh())
+  }
+
+  function saved(message: string) {
+    toast.add({ title: message, type: "success", priority: "low", timeout: 5000 })
+    refresh()
   }
 
   const common = { today, revision, retry: refresh }
@@ -205,56 +218,45 @@ export function Dashboard({
           </AlertDescription>
         </Alert>
       )}
-      <section aria-label="Schnellaktionen" className="flex flex-col gap-2">
-        <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-          <Button
-            variant="outline"
-            disabled
-            aria-describedby="unavailable-actions"
-            className="h-auto min-h-16 flex-col items-start gap-2 p-4"
-          >
-            <FilePlus2Icon data-icon="inline-start" />
-            <span className="text-left whitespace-normal">Rechnung schreiben</span>
-          </Button>
-          <Button
-            variant="outline"
-            disabled
-            aria-describedby="unavailable-actions"
-            className="h-auto min-h-16 flex-col items-start gap-2 p-4"
-          >
-            <UploadIcon data-icon="inline-start" />
-            <span className="text-left whitespace-normal">Beleg hochladen</span>
-          </Button>
-          <Button
-            variant="outline"
-            disabled
-            aria-describedby="unavailable-actions"
-            className="h-auto min-h-16 flex-col items-start gap-2 p-4"
-          >
-            <ArrowRightLeftIcon data-icon="inline-start" />
-            <span className="text-left whitespace-normal">Zahlungen zuordnen</span>
-          </Button>
-          <a
-            href="#tax-overview"
-            onClick={(event) => {
-              if (!visible("tax")) {
-                event.preventDefault()
-                setHidden(hidden.filter((id) => id !== "tax"))
-                requestAnimationFrame(() => document.getElementById("tax-overview")?.scrollIntoView({ block: "start" }))
-              }
-            }}
-            className={cn(
-              buttonVariants({ variant: "outline" }),
-              "h-auto min-h-16 flex-col items-start gap-2 p-4",
-            )}
-          >
-            <ReceiptTextIcon data-icon="inline-start" />
-            <span className="text-left whitespace-normal">UStVA ansehen</span>
-          </a>
-        </div>
-        <p id="unavailable-actions" className="text-xs text-muted-foreground">
-          Die drei Eingabeseiten sind im neuen Frontend noch nicht verfügbar.
-        </p>
+      <section aria-label="Schnellaktionen" className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+        <Button
+          id="dashboard-create-invoice"
+          variant="outline"
+          onClick={(event) => setCreation({ kind: "invoice", opener: event.currentTarget })}
+          className="h-auto min-h-16 flex-col items-start gap-2 p-4"
+        >
+          <FilePlus2Icon data-icon="inline-start" />
+          <span className="text-left whitespace-normal">Rechnung schreiben</span>
+        </Button>
+        <Button
+          id="dashboard-create-document"
+          variant="outline"
+          onClick={(event) => setCreation({ kind: "document", opener: event.currentTarget })}
+          className="h-auto min-h-16 flex-col items-start gap-2 p-4"
+        >
+          <UploadIcon data-icon="inline-start" />
+          <span className="text-left whitespace-normal">Beleg hochladen</span>
+        </Button>
+        <Link
+          href="/transactions"
+          className={cn(
+            buttonVariants({ variant: "outline" }),
+            "h-auto min-h-16 flex-col items-start gap-2 p-4",
+          )}
+        >
+          <ArrowRightLeftIcon data-icon="inline-start" />
+          <span className="text-left whitespace-normal">Zahlungen zuordnen</span>
+        </Link>
+        <Link
+          href="/reports"
+          className={cn(
+            buttonVariants({ variant: "outline" }),
+            "h-auto min-h-16 flex-col items-start gap-2 p-4",
+          )}
+        >
+          <ReceiptTextIcon data-icon="inline-start" />
+          <span className="text-left whitespace-normal">UStVA ansehen</span>
+        </Link>
       </section>
       {visible("financial") && (
         <FinancialOverview
@@ -292,6 +294,26 @@ export function Dashboard({
         Daten werden beim Öffnen und über „Aktualisieren“ neu geladen. Die
         Kachelauswahl gilt für diesen Browser.
       </p>
+      {creation?.kind === "invoice" && (
+        <InvoiceDrawer
+          userId={userId}
+          today={today}
+          opener={creation.opener}
+          onClosed={() => setCreation(null)}
+          onSaved={() => saved("Rechnung gespeichert")}
+          onRemoved={refresh}
+          finalFocus={() => document.getElementById("dashboard-create-invoice")}
+        />
+      )}
+      {creation?.kind === "document" && (
+        <DocumentDrawer
+          userId={userId}
+          initialView="data"
+          opener={creation.opener}
+          onClosed={() => setCreation(null)}
+          onSaved={saved}
+        />
+      )}
     </div>
   )
 }
