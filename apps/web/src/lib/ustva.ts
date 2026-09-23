@@ -49,7 +49,7 @@ export type UstvaReport = Record<UstvaMoneyField, number> & {
   locked_booking_count: number
   /** Entwürfe (`draft`) im Prüfumfang. */
   draft_booking_count: number
-  /** IDs der enthaltenen Entwürfe, Teilmenge der Quellen. */
+  /** IDs der gezählten Entwürfe, Teilmenge der Quellen. */
   draft_ids: string[]
   /** Kennziffern aus festgeschriebenen Buchungen (plus Monatsleistungen). */
   locked_totals: UstvaMoneyTotals
@@ -176,6 +176,7 @@ export function parseUstvaReport(value: unknown, period: string, method: TaxMeth
   if (new Set(value.source_rows.map((row) => row.id)).size !== value.source_rows.length) throw invalid()
   const sourceIds = new Set(value.source_rows.map((row) => row.id))
   if (value.draft_ids.some((id) => !sourceIds.has(id))) throw invalid()
+  if (value.draft_ids.length !== value.draft_booking_count) throw invalid()
   // Festgeschrieben plus Entwurf muss exakt die Gesamtwerte ergeben.
   const lockedTotals: unknown = value.locked_totals
   const draftTotals: unknown = value.draft_totals
