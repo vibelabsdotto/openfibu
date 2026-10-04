@@ -221,7 +221,10 @@ export interface UploadAnalysisInput extends UploadFileInfo {
  * Wohlgeformtheit + BT-Grundfelder. Wirft UploadRejectionError bei
  * nicht erlaubtem Inhalt (deutscher Ablehnungsgrund).
  */
-export async function analyzeUpload(file: UploadFileInfo): Promise<{
+export async function analyzeUpload(
+  file: UploadFileInfo,
+  original?: Buffer,
+): Promise<{
   bytes: number;
   mime: string;
   sniffed: MagicSniff['format'];
@@ -232,7 +235,7 @@ export async function analyzeUpload(file: UploadFileInfo): Promise<{
   xml_error: string | null;
   validation: { status: 'not_validated'; validator: null; reason: string };
 }> {
-  const bytes = await readDocumentOriginal(file.path);
+  const bytes = original ?? (await readDocumentOriginal(file.path));
   const sniff = assertUploadAllowed(bytes, file.filename);
   let originalFormat = ORIGINAL_FORMAT_BY_SNIFF[sniff.format] ?? sniff.format;
   let extracted: XrechnungBt | null = null;

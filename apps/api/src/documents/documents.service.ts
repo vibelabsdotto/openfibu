@@ -9,6 +9,7 @@ import {
 } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
+import { isISO8601 } from 'class-validator';
 import {
   deleteDocumentOriginal,
   putDocumentOriginal,
@@ -46,6 +47,7 @@ import type { CreateDocumentDto, UpdateDocumentDto } from './dto';
 import { analyzeUpload } from './invoice-format';
 import { extractPdfInvoiceXml, validateInvoiceXml } from './invoice-validation';
 import { assertQuota, assertUploadAllowed, sha256Hex } from './upload-rules';
+import { formatNumber } from '../number-ranges/number-ranges.service';
 
 /** Minimal structural view on DatabaseService.db (raw SQL via drizzle `sql`). */
 interface ExecResult {
@@ -163,22 +165,13 @@ function mapRow(r: DocumentRow): DocumentShape {
   };
 }
 
-function formatReceiptNumber(
-  range: { prefix: string; letter: string; year: number | null },
-  seq: number,
-  now = new Date(),
-): string {
-  const fullYear = range.year ?? now.getFullYear();
-  const yy = String(fullYear % 100).padStart(2, '0');
-  return `${yy}${range.letter}${range.prefix}${String(seq).padStart(3, '0')}`;
-}
-
 /**
  * Belege-CRUD (CONTRACT §2/`documents`, §4 `/v1/documents`).
  * Uploads landen unter `/data/uploads` (Serve mit Auth via
  * `GET :id/file`). Fehlt `number`, wird sie atomar aus dem
- * Nummernkreis `receipt` vergeben (Transaktion + Row-Lock);
- * manuelle Nummern bleiben uebersteuerbar.
+ * Nummernkreis `receipt` vergeben (Transaktion + Row-Lock).
+ * Ohne passenden Kreis: BELEG-<Belegdatum>-<vollständige Dokument-ID>.
+ * Manuelle Nummern bleiben uebersteuerbar.
  */
 @Injectable()
 export class DocumentsService {
@@ -505,70 +498,152 @@ export class DocumentsService {
 
   async create(
     dto: CreateDocumentDto,
-    file?: { filename: string; path: string; bytes?: number },
+    file?:
+      | { filename: string; path: string; bytes?: number }
+      | { filename: string; buffer: Buffer },
     meta?: {
       original_format?: string | null;
       extracted_json?: unknown;
       content_sha256?: string | null;
     },
   ): Promise<DocumentShape> {
-    // Actual bytes are authoritative, never caller-supplied byte counts/hashes.
-    const bytes = file ? await readDocumentOriginal(file.path) : null;
+    if (typeof dto.date !== 'string' || !isISO8601(dto.date, { strict: true }))
+      throw new BadRequestException({ error: 'bad_request' });
+    // Snapshot request bytes before yielding. Legacy callers retain ownership
+    // of already stored originals; rollback only removes this request's put.
+    const bytes = file
+      ? 'buffer' in file
+        ? Buffer.from(file.buffer)
+        : await readDocumentOriginal(file.path)
+      : null;
     const incomingBytes = bytes?.length ?? 0;
+    if (incomingBytes > 10 * 1024 * 1024)
+      throw new PayloadTooLargeException({ error: 'payload_too_large' });
     const hash = bytes ? sha256Hex(bytes) : null;
     const inspection =
-      file && bytes ? await this.inspectFile(file, bytes) : null;
+      file && bytes
+        ? await this.inspectFile(
+            { filename: file.filename, path: 'path' in file ? file.path : '' },
+            bytes,
+          )
+        : null;
+    const id = randomUUID();
+    let newPath: string | undefined;
+    let commitAttempted = false;
 
     void meta; // Client/caller claims are never validator or hash evidence.
-    return this.databaseService.transaction(async (tx) => {
-      // Serialize quota and manual/automatic receipt identity per tenant.
-      await tx.execute(
-        sql`select id from tenants where id = ${tenantId()} for update`,
-      );
-      if (file) {
-        const used = await tx.execute(
-          sql`select coalesce(sum(bytes), 0) as total from documents where tenant_id = ${tenantId()}`,
+    try {
+      return await this.databaseService.transaction(async (tx) => {
+        // Same lock order as number-range administration and journal writers.
+        await tx.execute(sql`select journal_lock_tenant(${tenantId()}::uuid)`);
+        await tx.execute(
+          sql`select id from tenants where id = ${tenantId()} for update`,
         );
-        assertQuota(
-          Number((used.rows as Array<{ total: unknown }>)[0]?.total ?? 0),
-          incomingBytes,
+        if (file) {
+          const used = await tx.execute(
+            sql`select coalesce(sum(bytes), 0) as total from documents where tenant_id = ${tenantId()}`,
+          );
+          assertQuota(
+            Number((used.rows as Array<{ total: unknown }>)[0]?.total ?? 0),
+            incomingBytes,
+          );
+        }
+        const number =
+          dto.number ?? (await this.allocateReceiptNumber(tx, dto.date, id));
+        const duplicate = await tx.execute(
+          sql`select id from documents where tenant_id = ${tenantId()} and number = ${number}`,
         );
-      }
-      const number =
-        dto.number ??
-        (await this.allocateReceiptNumber(tx, Number(dto.date.slice(0, 4))));
-      const duplicate = await tx.execute(
-        sql`select id from documents where tenant_id = ${tenantId()} and number = ${number}`,
-      );
-      if (duplicate.rows.length)
-        throw new ConflictException({ error: 'document_number_conflict' });
-      const id = randomUUID();
-      const extractedJson = inspection
-        ? JSON.stringify(inspection.extracted)
-        : null;
-      const inserted =
-        await tx.execute(sql`insert into documents (id, tenant_id, number, date, filename, path, info,
-        bytes, original_format, extracted_json, content_sha256)
-        values (${id}, ${tenantId()}, ${number}, ${dto.date}, ${file?.filename ?? ''},
-          ${file?.path ?? ''}, ${dto.info ?? ''}, ${incomingBytes},
-          ${inspection?.format ?? null}, ${extractedJson}::jsonb, ${hash}) returning ${documentColumns}`);
-      const created = mapRow(inserted.rows[0] as DocumentRow);
-      await writeAudit(tx, {
-        actor: currentTenant().email,
-        action: 'create',
-        entity: 'document',
-        entityId: id,
-        after: created,
+        if (duplicate.rows.length)
+          throw new ConflictException({ error: 'document_number_conflict' });
+        // No durable file exists before validation, quota and number checks.
+        if (file && 'buffer' in file && bytes) {
+          newPath = await putDocumentOriginal(bytes).catch(() => {
+            throw new ConflictException({
+              error: 'document_storage_failed',
+              document_id: id,
+              message:
+                'Originalspeicher nicht erreichbar. Speicherzustand vor einem erneuten Upload prüfen.',
+            });
+          });
+          const stored = await readDocumentOriginal(newPath);
+          if (stored.length !== incomingBytes || sha256Hex(stored) !== hash)
+            throw new ConflictException({ error: 'document_integrity_failed' });
+        }
+        const path = newPath ?? (file && 'path' in file ? file.path : '');
+        const extractedJson = inspection
+          ? JSON.stringify(inspection.extracted)
+          : null;
+        const inserted =
+          await tx.execute(sql`insert into documents (id, tenant_id, number, date, filename, path, info,
+          bytes, original_format, extracted_json, content_sha256)
+          values (${id}, ${tenantId()}, ${number}, ${dto.date}, ${file?.filename ?? ''},
+            ${path}, ${dto.info ?? ''}, ${incomingBytes},
+            ${inspection?.format ?? null}, ${extractedJson}::jsonb, ${hash}) returning ${documentColumns}`);
+        const created = mapRow(inserted.rows[0] as DocumentRow);
+        await writeAudit(tx, {
+          actor: currentTenant().email,
+          action: 'create',
+          entity: 'document',
+          entityId: id,
+          after: created,
+        });
+        const [result] = await this.readDocuments(id, undefined, tx);
+        commitAttempted = true;
+        return result;
       });
-      return (await this.readDocuments(id, undefined, tx))[0];
-    });
+    } catch (error) {
+      if (newPath) await this.rollbackUpload(id, newPath, commitAttempted);
+      throw error;
+    }
+  }
+
+  private async rollbackUpload(
+    id: string,
+    path: string,
+    commitAttempted: boolean,
+  ): Promise<void> {
+    const remove = async () => {
+      try {
+        await deleteDocumentOriginal(path);
+      } catch {
+        throw new ConflictException({
+          error: 'document_upload_cleanup_failed',
+          document_id: id,
+          message:
+            'Beleg nicht angelegt; das neue Original konnte nicht entfernt werden. Originalspeicher prüfen, nicht automatisch erneut hochladen.',
+        });
+      }
+    };
+    if (!commitAttempted) return remove();
+    // A lost COMMIT acknowledgement must never delete a recorded original.
+    // The same tenant lock fences the original transaction before readback.
+    const unknown = () =>
+      new ConflictException({
+        error: 'document_upload_outcome_unknown',
+        document_id: id,
+        message:
+          'Speicherergebnis unklar. Beleg über seine ID zurücklesen und Original prüfen, nicht automatisch erneut hochladen.',
+      });
+    await this.databaseService
+      .transaction(async (tx) => {
+        await tx.execute(sql`select journal_lock_tenant(${tenantId()}::uuid)`);
+        const recorded = await tx.execute(
+          sql`select id from documents where tenant_id=${tenantId()} and (id=${id} or path=${path})`,
+        );
+        if (recorded.rows.length) throw unknown();
+        await remove();
+      })
+      .catch((error: unknown) => {
+        if (error instanceof ConflictException) throw error;
+        throw unknown();
+      });
   }
 
   private async inspectFile(
     file: { path: string; filename: string },
     bytes: Buffer,
   ) {
-    const hints = await analyzeUpload(file);
+    const hints = await analyzeUpload(file, bytes);
     if (hints.sha256 !== sha256Hex(bytes))
       throw new ConflictException({ error: 'document_integrity_failed' });
 
@@ -642,21 +717,60 @@ export class DocumentsService {
 
   private async allocateReceiptNumber(
     tx: RawDb,
-    documentYear: number,
+    documentDate: string,
+    documentId: string,
   ): Promise<string> {
+    const documentYear = Number(documentDate.slice(0, 4));
     const locked = await tx.execute(
-      sql`select * from number_ranges where kind = 'receipt' and tenant_id = ${tenantId()} and ${workflowRecordFilter('number_range', sql`number_ranges.id`)} and (year = ${documentYear} or year is null) order by year desc nulls last limit 1 for update`,
+      sql`select * from number_ranges where kind = 'receipt' and tenant_id = ${tenantId()} and ${workflowRecordFilter('number_range', sql`number_ranges.id`)} and (year = ${documentYear} or year is null) order by year desc nulls last, id for update`,
     );
-    const current = (locked.rows as Record<string, unknown>[])[0];
-    if (!current) throw new NotFoundException({ error: 'not_found' });
+    const rows = locked.rows as Record<string, unknown>[];
+    const exact = rows.filter(
+      (row) => row.year !== null && Number(row.year) === documentYear,
+    );
+    const eligible = exact.length ? exact : rows;
+    if (eligible.length > 1)
+      throw this.receiptConfigurationError(
+        'ambiguous_number_range',
+        documentYear,
+        'Mehrere aktive Nummernkreise passen. Unter /v1/number-ranges genau einen passenden receipt-Nummernkreis festlegen.',
+      );
+    const current = eligible[0];
+    // No configured range: date plus the full document identity is traceable
+    // and unique, even after deletion. Do not invent or alter master data.
+    if (!current) return `BELEG-${documentDate.slice(0, 10)}-${documentId}`;
     const seq = Number(current.current ?? 0) + 1;
+    if (!Number.isSafeInteger(seq) || seq < 1 || seq > 2147483647)
+      throw this.receiptConfigurationError(
+        'invalid_number_range',
+        documentYear,
+        'Zähler ungültig oder ausgeschöpft. Unter /v1/number-ranges einen gültigen receipt-Nummernkreis konfigurieren.',
+      );
     await tx.execute(
       sql`update number_ranges set current = ${seq} where id = ${String(current.id)} and tenant_id = ${tenantId()}`,
     );
-    const year = current.year == null ? documentYear : Number(current.year);
-    return formatReceiptNumber(
-      { prefix: str(current.prefix), letter: str(current.letter), year },
+    return formatNumber(
+      {
+        prefix: str(current.prefix),
+        letter: str(current.letter),
+        year: documentYear,
+      },
       seq,
     );
+  }
+
+  private receiptConfigurationError(
+    error: string,
+    year: number,
+    action: string,
+  ): ConflictException {
+    const tenant = tenantId();
+    return new ConflictException({
+      error,
+      kind: 'receipt',
+      tenant_id: tenant,
+      year,
+      message: `Nummernkreis receipt für Mandant ${tenant}, Belegjahr ${year}: ${action}`,
+    });
   }
 }

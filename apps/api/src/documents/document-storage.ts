@@ -6,7 +6,7 @@ import {
 } from '@aws-sdk/client-s3';
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { open, mkdir, writeFile, unlink, realpath } from 'node:fs/promises';
+import { open, mkdir, unlink, realpath } from 'node:fs/promises';
 import { isAbsolute, resolve, relative, sep } from 'node:path';
 import { tenantId } from '../common/tenant';
 
@@ -96,7 +96,8 @@ function checkSize(size: number, max: number) {
   if (size > max) throw new RangeError('document_original_too_large');
 }
 
-/** New uploads have opaque immutable keys. A failed put never triggers deletion. */
+/** New uploads have opaque immutable keys. Never delete after a failed R2 put:
+ * a conditional collision does not establish ownership of that object. */
 export async function putDocumentOriginal(
   bytes: Buffer,
   tenant = tenantId(),
@@ -107,7 +108,19 @@ export async function putDocumentOriginal(
     const dir = process.env.UPLOAD_DIR ?? '/data/uploads';
     await mkdir(dir, { recursive: true });
     const path = resolve(dir, randomUUID());
-    await writeFile(path, bytes, { flag: 'wx', mode: 0o600 });
+    // Exclusive open proves this request owns the file, even if a later write
+    // fails midway. A collision/open failure must never unlink another file.
+    const file = await open(path, 'wx', 0o600);
+    try {
+      try {
+        await file.writeFile(bytes);
+      } finally {
+        await file.close();
+      }
+    } catch (error) {
+      await unlink(path);
+      throw error;
+    }
     return path;
   }
   const { client, bucket } = r2();

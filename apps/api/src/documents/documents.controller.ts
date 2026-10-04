@@ -15,10 +15,6 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import type { Response } from 'express';
 import { memoryStorage } from 'multer';
-import {
-  putDocumentOriginal,
-  deleteDocumentOriginal,
-} from './document-storage';
 import { DocumentsService } from './documents.service';
 import { CreateDocumentDto, UpdateDocumentDto } from './dto';
 
@@ -38,8 +34,9 @@ export class DocumentsController {
    * Upload (multipart, Feld `file`) ODER reines JSON-Meta.
    * P1-16/P1-05: Dateiinhalt wird geprüft (Magic-Byte-Whitelist, 400 bei
    * Ablehnung), Format/sha256/BT-Felder extrahiert und mitgespeichert.
-   * Antwort 201 mit `number` aus dem Nummernkreis `receipt`
-   * (manuell uebersteuerbar via Feld `number`).
+   * Antwort 201 mit `number` aus dem Nummernkreis `receipt`, ohne
+   * passenden Kreis aus Belegdatum und vollständiger Dokument-ID.
+   * Manuell uebersteuerbar via Feld `number`.
    */
   @Post()
   @HttpCode(201)
@@ -53,20 +50,11 @@ export class DocumentsController {
     @Body() dto: CreateDocumentDto,
     @UploadedFile() file?: Express.Multer.File,
   ) {
-    if (!file) return this.documents.create(dto);
-    // ValidationPipe has already accepted the metadata. Rejected multipart
-    // payloads never reach disk; failures below remove only this new UUID file.
-    const path = await putDocumentOriginal(file.buffer);
-    try {
-      return await this.documents.create(dto, {
-        filename: file.originalname,
-        path,
-        bytes: file.buffer.length,
-      });
-    } catch (error) {
-      await deleteDocumentOriginal(path);
-      throw error;
-    }
+    // The existing service owns validation, allocation, storage and rollback.
+    return this.documents.create(
+      dto,
+      file ? { filename: file.originalname, buffer: file.buffer } : undefined,
+    );
   }
 
   @Get(':id')
