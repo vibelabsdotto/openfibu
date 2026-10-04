@@ -1,7 +1,7 @@
 import { connect, request, UsageError } from './client.mjs';
 import { booleanFlag, integerFlag, jsonFlag } from './fields.mjs';
 
-export const CLOSING_HELP = `vibe-accounting closing: Vorbereitung, kein fertiger HGB-Abschluss
+export const CLOSING_HELP = `openfibu closing: Vorbereitung, kein fertiger HGB-Abschluss
   closings | closing list [--year YYYY --page 1 --limit 25 --archived true]
   closing show|get <id>
   closing rm <id>   Vorbereitung aus aktiver Liste entfernen, Akte bleibt im Archiv
@@ -19,7 +19,7 @@ export const CLOSING_HELP = `vibe-accounting closing: Vorbereitung, kein fertige
   closecalc | closing calculate --year YYYY: getrennte Berichtsabfragen,
       nicht atomar, keine Paketfreigabe. Für den eingefrorenen Stand closing add nutzen.`;
 
-export const CAPTURE_POLICY_ACCESS = 'Erfassungsrichtlinien schreiben erfordert die aktuelle Owner-Rolle im Zielmandanten und beide Token-Scopes write und admin. read ist zusätzlich für Anmeldung und Rücklesung nötig. Als Owner mit Web-Session unter /settings/tokens der zugehörigen Web-Instanz ausdrücklich read, write und admin samt Laufzeit wählen. Den neuen Token privat speichern und mit vibe-accounting auth login --token-file <private-datei> --instance <ziel-url> anmelden. Bestehende Tokens werden nicht hochgestuft.';
+export const CAPTURE_POLICY_ACCESS = 'Erfassungsrichtlinien schreiben erfordert die aktuelle Owner-Rolle im Zielmandanten und beide Token-Scopes write und admin. read ist zusätzlich für Anmeldung und Rücklesung nötig. Als Owner mit Web-Session unter /settings/tokens der zugehörigen Web-Instanz ausdrücklich read, write und admin samt Laufzeit wählen. Den neuen Token privat speichern und mit openfibu auth login --token-file <private-datei> --instance <ziel-url> anmelden. Bestehende Tokens werden nicht hochgestuft.';
 export const BOOKING_CONTROLS_HELP = `Die interne Erfassungsrichtlinie ist optional, keine Voraussetzung für Bankimport, Festschreibung oder UStVA. Ohne Richtlinie keine geratenen Fristen oder automatische Anlage.
 booking controls liest blocking_issues für echte Nachweis-, Journal- und offene Zuordnungsprobleme getrennt von warning_issues für nicht blockierende interne Frist- und Historienhinweise. Historische issues und capture_reviewed bleiben sichtbar; sie sind keine pauschale Sperre. Routinevorgänge mit ausreichenden Originalnachweisen brauchen keine zusätzliche Owner-Einzelprüfung. capture_review bleibt eine freiwillige historische Erklärung, keine Pflicht zum Entsperren.
 Token-Scope read erforderlich. Keine Freigabe, Rückdatierung oder Umschreibung bestehender Historie. --json liefert die vollständigen API-Felder. Fehlende Kontrollarrays älterer Server bleiben unbekannt, nicht automatisch leer.`;

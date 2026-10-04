@@ -1,5 +1,5 @@
 /**
- * Minimal HTTP client for the VibeAccounting API (NestJS, prefix /v1).
+ * Minimal HTTP client for the OpenFibu API (NestJS, prefix /v1).
  * Zero dependencies — global fetch + AbortSignal.timeout (Node >= 22).
  */
 import fs from "node:fs";
@@ -78,9 +78,9 @@ export function assertInstance(flag) {
   if (!url) {
     throw new UsageError(
       "No instance configured. Set one with:\n" +
-        "  vibe-accounting config set instance <url>   (persistent)\n" +
-        "  ACCOUNTING_INSTANCE=<url> vibe-accounting <cmd>      (per invocation)\n" +
-        "  vibe-accounting <cmd> --instance <url>       (per invocation)"
+        "  openfibu config set instance <url>   (persistent)\n" +
+        "  ACCOUNTING_INSTANCE=<url> openfibu <cmd>      (per invocation)\n" +
+        "  openfibu <cmd> --instance <url>       (per invocation)"
     );
   }
   return validateInstance(url);
@@ -101,7 +101,7 @@ export function connect(flag) {
   if (!key) {
     throw new UsageError(
       `No API key stored for ${url}. Authenticate first:\n` +
-        `  vibe-accounting auth login --instance ${url} --token <va_…>   (key from web /settings/tokens)`
+        `  openfibu auth login --instance ${url} --token <va_…>   (key from web /settings/tokens)`
     );
   }
   return { url, key };

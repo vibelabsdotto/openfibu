@@ -102,14 +102,14 @@ export function SignUpForm({ className, ...props }: React.ComponentProps<"div">)
           if (isRecord(result) && result.error === "registration_closed") {
             setStatus({ kind: "closed" })
           } else {
-            setError("Die Anfrage wurde aus Sicherheitsgründen abgelehnt. Bitte öffne diese Seite über die reguläre VibeAccounting-Adresse.")
+            setError("Die Anfrage wurde aus Sicherheitsgründen abgelehnt. Bitte öffne diese Seite über die reguläre OpenFibu-Adresse.")
           }
         } else if (response.status === 429) {
           setError("Zu viele Versuche. Bitte warte einen Moment, bevor du erneut sendest.")
         } else if (response.status === 409) {
           setError("Diese E-Mail ist bereits registriert. Bitte melde dich mit deinem bestehenden Konto an.")
         } else if (response.status === 401) {
-          setError("Die Anfrage wurde aus Sicherheitsgründen abgelehnt. Bitte öffne diese Seite über die reguläre VibeAccounting-Adresse.")
+          setError("Die Anfrage wurde aus Sicherheitsgründen abgelehnt. Bitte öffne diese Seite über die reguläre OpenFibu-Adresse.")
         } else if (response.status === 400 || response.status === 422) {
           setError("Die Angaben wurden abgelehnt. Bitte prüfe E-Mail, Namen und die Passwortlänge.")
         } else {
@@ -143,8 +143,8 @@ export function SignUpForm({ className, ...props }: React.ComponentProps<"div">)
         <CardHeader>
           <CardTitle><h1>{email ? "Registrierung abgeschlossen" : "Registrieren"}</h1></CardTitle>
           <CardDescription>
-            {email ? "Dein VibeAccounting-Konto ist eingerichtet."
-              : "Erstelle dein VibeAccounting-Konto."}
+            {email ? "Dein OpenFibu-Konto ist eingerichtet."
+              : "Erstelle dein OpenFibu-Konto."}
           </CardDescription>
         </CardHeader>
         <CardContent>

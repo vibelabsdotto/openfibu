@@ -69,7 +69,7 @@ export function LoginForm({
         <CardHeader>
           <CardTitle><h1>Anmelden</h1></CardTitle>
           <CardDescription>
-            Melde dich mit deinem VibeAccounting-Konto an.
+            Melde dich mit deinem OpenFibu-Konto an.
           </CardDescription>
         </CardHeader>
         <CardContent>

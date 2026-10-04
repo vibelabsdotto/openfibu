@@ -1,10 +1,10 @@
 {
   "bin": {
-    "vibe-accounting": "bin/vibe-accounting.js"
+    "openfibu": "bin/openfibu.js"
   },
-  "description": "VibeAccounting Agent-CLI (plain ESM, zero deps — läuft mit System-Node).",
+  "description": "OpenFibu Agent-CLI (plain ESM, zero deps — läuft mit System-Node).",
   "license": "UNLICENSED",
-  "name": "vibe-accounting",
+  "name": "openfibu",
   "private": true,
   "type": "module",
   "version": "0.1.0",

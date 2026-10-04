@@ -1,5 +1,5 @@
 /**
- * vibe-accounting commands — thin adapters over the REST API (CONTRACT §4).
+ * openfibu commands — thin adapters over the REST API (CONTRACT §4).
  * --json prints the raw data object, otherwise human-readable tables.
  * Amounts are passed as EUR strings (--amount 19.99 → amount_eur) and
  * displayed with 2 decimals + EUR.
@@ -232,8 +232,8 @@ export function checkUnknownFlags(key, flags) {
   for (const name of Object.keys(flags)) {
     if (name === "_positional" || allowed.includes(name)) continue;
     throw new UsageError(
-      `Unknown flag --${name} for "vibe-accounting ${key}". ` +
-        `Allowed: ${allowed.map((f) => `--${f}`).join(" ")} (try: vibe-accounting ${key.split(" ")[0]} --help)`
+      `Unknown flag --${name} for "openfibu ${key}". ` +
+        `Allowed: ${allowed.map((f) => `--${f}`).join(" ")} (try: openfibu ${key.split(" ")[0]} --help)`
     );
   }
 }
@@ -298,26 +298,26 @@ export async function cmdBookings(args, ctx) {
   console.log(`\n${rows.length}/${total} Buchung(en) auf ${url}`);
 }
 
-export const BOOKING_HELP = `vibe-accounting booking — show | add | update | entry add | journal | journal show | tax-cases | rm | reverse | link-doc | unlink-doc | suggest
+export const BOOKING_HELP = `openfibu booking — show | add | update | entry add | journal | journal show | tax-cases | rm | reverse | link-doc | unlink-doc | suggest
 
 Usage:
-  vibe-accounting booking show --id <id>
-  vibe-accounting booking tax-cases [--json]
-  vibe-accounting booking journal [--lifecycle draft|posted|reversed] [--page 1 --limit 25]
-  vibe-accounting booking journal show --id <entry-id>
-  vibe-accounting booking add --type bank|entry --date <iso> --amount <eur>
+  openfibu booking show --id <id>
+  openfibu booking tax-cases [--json]
+  openfibu booking journal [--lifecycle draft|posted|reversed] [--page 1 --limit 25]
+  openfibu booking journal show --id <entry-id>
+  openfibu booking add --type bank|entry --date <iso> --amount <eur>
                               [--tax-rate <n>] [--coa <id>] [--counter-coa <id>]
                               [--contact <id>] [--category <id>] [--doc-number <v>]
                               [--iban <v>] [--currency EUR] [--notes <v>]
                               [--status draft]
                               (standardmäßig draft, auch mit beiden Konten)
-  vibe-accounting booking update --id <id> [--amount <eur> ...]
-  vibe-accounting booking rm --id <id>   (nur drafts; sonst reverse)
-  vibe-accounting booking reverse --id <id> [--reason <v>]   (Storno per Gegenbuchung)
-  vibe-accounting booking link-doc --id <bookingId> --document-id <docId>
-  vibe-accounting booking unlink-doc --id <bookingId> --document-id <docId>
-  vibe-accounting booking suggest --bank-id <id>
-  vibe-accounting booking entry add --id <bankkopf-id> --amount <eur> [--tax-category <kategorie> ...]
+  openfibu booking update --id <id> [--amount <eur> ...]
+  openfibu booking rm --id <id>   (nur drafts; sonst reverse)
+  openfibu booking reverse --id <id> [--reason <v>]   (Storno per Gegenbuchung)
+  openfibu booking link-doc --id <bookingId> --document-id <docId>
+  openfibu booking unlink-doc --id <bookingId> --document-id <docId>
+  openfibu booking suggest --bank-id <id>
+  openfibu booking entry add --id <bankkopf-id> --amount <eur> [--tax-category <kategorie> ...]
 
 ${BOOKING_STATUS_HELP}
 
@@ -343,7 +343,7 @@ const BOOKING_FIELDS = [
 
 export async function cmdBookingShow(args, ctx) {
   const { url, key } = connect(args.instance);
-  const id = positionalId(args, "vibe-accounting booking show needs --id <id>");
+  const id = positionalId(args, "openfibu booking show needs --id <id>");
   const data = await request(url, { path: `/v1/bookings/${encodeURIComponent(id)}`, token: key });
   const b = data?.booking ?? data;
   if (ctx.json) return emit(ctx, "", data);
@@ -374,9 +374,9 @@ export async function cmdBookingShow(args, ctx) {
 export async function cmdBookingAdd(args, ctx) {
   checkUnknownFlags("booking add", args);
   const { url, key } = connect(args.instance);
-  const type = need(args, "type", "vibe-accounting booking add needs --type bank|entry");
-  const date = need(args, "date", "vibe-accounting booking add needs --date <iso>");
-  const amount = need(args, "amount", "vibe-accounting booking add needs --amount <eur> (z. B. 19.99)");
+  const type = need(args, "type", "openfibu booking add needs --type bank|entry");
+  const date = need(args, "date", "openfibu booking add needs --date <iso>");
+  const amount = need(args, "amount", "openfibu booking add needs --amount <eur> (z. B. 19.99)");
   const body = { type, booking_date: date, amount_eur: amount };
   if (args['document-id'] !== undefined) body.document_id = args['document-id'];
   copyOpts(args, body, BOOKING_FIELDS.filter(([o]) => !["type", "date", "amount"].includes(o)));
@@ -388,11 +388,11 @@ export async function cmdBookingAdd(args, ctx) {
 
 export async function cmdBookingUpdate(args, ctx) {
   const { url, key } = connect(args.instance);
-  const id = need(args, "id", "vibe-accounting booking update needs --id <id>");
+  const id = need(args, "id", "openfibu booking update needs --id <id>");
   const body = {};
   copyOpts(args, body, BOOKING_FIELDS);
   copyBookingTax(args, body);
-  if (Object.keys(body).length === 0) throw new UsageError("vibe-accounting booking update needs at least one field to change");
+  if (Object.keys(body).length === 0) throw new UsageError("openfibu booking update needs at least one field to change");
   const data = await writeBooking(url, { key, method: "PUT", path: `/v1/bookings/${encodeURIComponent(id)}`, body, id });
   const b = data?.booking ?? data;
   emit(ctx, `✓ Buchung aktualisiert und zurückgelesen ${b.id}\n${bookingTaxLines(b)}\n${bookingStatusLines(b)}`, data);
@@ -400,7 +400,7 @@ export async function cmdBookingUpdate(args, ctx) {
 
 export async function cmdBookingRm(args, ctx) {
   const { url, key } = connect(args.instance);
-  const id = need(args, "id", "vibe-accounting booking rm needs --id <id>");
+  const id = need(args, "id", "openfibu booking rm needs --id <id>");
 
   const data = await removeWorkflowRecord(url, { path: `/v1/bookings/${encodeURIComponent(id)}`, id, token: key });
   emit(ctx, `✓ Buchung gelöscht ${id}`, data);
@@ -408,7 +408,7 @@ export async function cmdBookingRm(args, ctx) {
 
 export async function cmdBookingReverse(args, ctx) {
   const { url, key } = connect(args.instance);
-  const id = need(args, "id", "vibe-accounting booking reverse needs --id <id>");
+  const id = need(args, "id", "openfibu booking reverse needs --id <id>");
   const body = {};
   if (args.reason) body.reason = args.reason;
   const data = await writeBooking(url, { key, method: "POST", path: `/v1/bookings/${encodeURIComponent(id)}/reverse`, body });
@@ -423,8 +423,8 @@ export async function cmdBookingReverse(args, ctx) {
 
 export async function cmdBookingLinkDoc(args, ctx, unlink = false) {
   const { url, key } = connect(args.instance);
-  const id = need(args, "id", `vibe-accounting booking ${unlink ? "unlink-doc" : "link-doc"} needs --id <bookingId>`);
-  const docId = need(args, "document-id", `vibe-accounting booking ${unlink ? "unlink-doc" : "link-doc"} needs --document-id <docId>`);
+  const id = need(args, "id", `openfibu booking ${unlink ? "unlink-doc" : "link-doc"} needs --id <bookingId>`);
+  const docId = need(args, "document-id", `openfibu booking ${unlink ? "unlink-doc" : "link-doc"} needs --document-id <docId>`);
   const data = unlink
     ? await request(url, {
         method: "DELETE",
@@ -443,7 +443,7 @@ export async function cmdBookingLinkDoc(args, ctx, unlink = false) {
 
 export async function cmdBookingSuggest(args, ctx) {
   const { url, key } = connect(args.instance);
-  const bankId = need(args, "bank-id", "vibe-accounting booking suggest needs --bank-id <id>");
+  const bankId = need(args, "bank-id", "openfibu booking suggest needs --bank-id <id>");
   const data = await request(url, { path: "/v1/bookings/suggest", query: { bank_id: bankId }, token: key });
   if (ctx.json) return emit(ctx, "", data);
   const s = data?.suggestion ?? data ?? {};
@@ -491,20 +491,20 @@ export async function cmdDocuments(args, ctx) {
   console.log(`\n${rows.length}/${total} Beleg(e) auf ${url}`);
 }
 
-export const DOCUMENT_HELP = `vibe-accounting document — show | add | update | rm
+export const DOCUMENT_HELP = `openfibu document — show | add | update | rm
 
 Usage:
-  vibe-accounting document show --id <id>
-  vibe-accounting document add <file> --date <iso> [--info <text>] [--number <v>]
-  vibe-accounting document update --id <id> [--date <iso>] [--info <text>] [--number <v>]
-  vibe-accounting document rm --id <id>
+  openfibu document show --id <id>
+  openfibu document add <file> --date <iso> [--info <text>] [--number <v>]
+  openfibu document update --id <id> [--date <iso>] [--info <text>] [--number <v>]
+  openfibu document rm --id <id>
 
 Ohne --date nutzt die CLI das heutige Datum als Belegdatum (Pflichtfeld der API).
 ${WORKFLOW_REMOVAL_HELP}`;
 
 export async function cmdDocumentShow(args, ctx) {
   const { url, key } = connect(args.instance);
-  const id = positionalId(args, "vibe-accounting document show needs --id <id>");
+  const id = positionalId(args, "openfibu document show needs --id <id>");
   const data = await request(url, { path: `/v1/documents/${encodeURIComponent(id)}`, token: key });
   const d = data?.document ?? data;
   if (ctx.json) return emit(ctx, "", data);
@@ -523,7 +523,7 @@ export async function cmdDocumentAdd(args, ctx) {
   checkUnknownFlags("document add", args);
   const { url, key } = connect(args.instance);
   const file = flag(args, "file") ?? (args._positional ?? [])[0];
-  if (!file) throw new UsageError("vibe-accounting document add needs a file: document add <file> [--date <iso>] [--info <text>]");
+  if (!file) throw new UsageError("openfibu document add needs a file: document add <file> [--date <iso>] [--info <text>]");
   // Belegdatum ist API-Pflicht (CreateDocumentDto.date) — Default: heute (P1-21).
   const date = flag(args, "date") ?? todayIso();
   const data = await upload(url, {
@@ -543,14 +543,14 @@ export async function cmdDocumentAdd(args, ctx) {
 export async function cmdDocumentUpdate(args, ctx) {
   checkUnknownFlags("document update", args);
   const { url, key } = connect(args.instance);
-  const id = need(args, "id", "vibe-accounting document update needs --id <id>");
+  const id = need(args, "id", "openfibu document update needs --id <id>");
   const body = {};
   copyOpts(args, body, [
     ["date", "date"],
     ["info", "info"],
     ["number", "number"]
   ]);
-  if (Object.keys(body).length === 0) throw new UsageError("vibe-accounting document update needs at least one field to change");
+  if (Object.keys(body).length === 0) throw new UsageError("openfibu document update needs at least one field to change");
   const data = await request(url, { method: "PUT", path: `/v1/documents/${encodeURIComponent(id)}`, body, token: key });
   const d = data?.document ?? data;
   emit(ctx, `✓ Beleg aktualisiert ${d.id ?? id}`, data);
@@ -558,7 +558,7 @@ export async function cmdDocumentUpdate(args, ctx) {
 
 export async function cmdDocumentRm(args, ctx) {
   const { url, key } = connect(args.instance);
-  const id = need(args, "id", "vibe-accounting document rm needs --id <id>");
+  const id = need(args, "id", "openfibu document rm needs --id <id>");
 
   const data = await removeWorkflowRecord(url, { path: `/v1/documents/${encodeURIComponent(id)}`, id, token: key });
   emit(ctx, `✓ Beleg gelöscht ${id}`, data);
@@ -587,13 +587,13 @@ export async function cmdAccounts(args, ctx) {
   console.log(`\n${rows.length}/${total} Konto/Konten auf ${url}`);
 }
 
-export const ACCOUNT_HELP = `vibe-accounting account — add | update | rm
+export const ACCOUNT_HELP = `openfibu account — add | update | rm
 
 Usage:
-  vibe-accounting account add --name <v> [--holder <v>] [--iban <v>] [--bic <v>]
+  openfibu account add --name <v> [--holder <v>] [--iban <v>] [--bic <v>]
                               [--bank-name <v>] [--skr-account <n>] [--cash]
-  vibe-accounting account update --id <id> [--name <v> ...]
-  vibe-accounting account rm --id <id>   (Kasse ist nicht löschbar)`;
+  openfibu account update --id <id> [--name <v> ...]
+  openfibu account rm --id <id>   (Kasse ist nicht löschbar)`;
 
 const ACCOUNT_FIELDS = [
   ["name", "name"],
@@ -607,7 +607,7 @@ const ACCOUNT_FIELDS = [
 export async function cmdAccountAdd(args, ctx) {
   checkUnknownFlags("account add", args);
   const { url, key } = connect(args.instance);
-  const name = need(args, "name", "vibe-accounting account add needs --name <v>");
+  const name = need(args, "name", "openfibu account add needs --name <v>");
   const body = { name };
   copyOpts(args, body, ACCOUNT_FIELDS.filter(([o]) => o !== "name"));
   if (args.cash === true) body.is_cash = true;
@@ -618,12 +618,12 @@ export async function cmdAccountAdd(args, ctx) {
 
 export async function cmdAccountUpdate(args, ctx) {
   const { url, key } = connect(args.instance);
-  const id = need(args, "id", "vibe-accounting account update needs --id <id>");
+  const id = need(args, "id", "openfibu account update needs --id <id>");
   const body = {};
   copyOpts(args, body, ACCOUNT_FIELDS);
   if (args.cash === true) body.is_cash = true;
   if (args["no-cash"] === true) body.is_cash = false;
-  if (Object.keys(body).length === 0) throw new UsageError("vibe-accounting account update needs at least one field to change");
+  if (Object.keys(body).length === 0) throw new UsageError("openfibu account update needs at least one field to change");
   const data = await request(url, { method: "PUT", path: `/v1/bank-accounts/${encodeURIComponent(id)}`, body, token: key });
   const a = data?.bank_account ?? data?.account ?? data;
   emit(ctx, `✓ Konto aktualisiert ${a.id ?? id}`, data);
@@ -631,7 +631,7 @@ export async function cmdAccountUpdate(args, ctx) {
 
 export async function cmdAccountRm(args, ctx) {
   const { url, key } = connect(args.instance);
-  const id = need(args, "id", "vibe-accounting account rm needs --id <id>");
+  const id = need(args, "id", "openfibu account rm needs --id <id>");
   const data = await removeWorkflowRecord(url, { path: `/v1/bank-accounts/${encodeURIComponent(id)}`, id, token: key });
   emit(ctx, `✓ Konto gelöscht ${id}`, data);
 }
@@ -669,9 +669,9 @@ export async function cmdSkr(args, ctx) {
 
 export async function cmdSkrAdd(args, ctx) {
   const { url, key } = connect(args.instance);
-  const framework = need(args, "framework", "vibe-accounting skr add needs --framework 04 (nur SKR04 wird angeboten)");
-  const number = need(args, "number", "vibe-accounting skr add needs --number <Kontonummer>");
-  const name = need(args, "name", "vibe-accounting skr add needs --name <v>");
+  const framework = need(args, "framework", "openfibu skr add needs --framework 04 (nur SKR04 wird angeboten)");
+  const number = need(args, "number", "openfibu skr add needs --number <Kontonummer>");
+  const name = need(args, "name", "openfibu skr add needs --name <v>");
   const body = { framework, number, name };
   copyOpts(args, body, [["is-default", "is_default"], ["show-in-menu", "show_in_menu"]]);
   const data = await request(url, { method: "POST", path: "/v1/skr", body, token: key });
@@ -681,14 +681,14 @@ export async function cmdSkrAdd(args, ctx) {
 
 export async function cmdSkrUpdate(args, ctx) {
   const { url, key } = connect(args.instance);
-  const id = need(args, "id", "vibe-accounting skr update needs --id <id>");
+  const id = need(args, "id", "openfibu skr update needs --id <id>");
   const body = {};
   copyOpts(args, body, [
     ["framework", "framework"],
     ["number", "number"],
     ["name", "name"], ["is-default", "is_default"], ["show-in-menu", "show_in_menu"]
   ]);
-  if (Object.keys(body).length === 0) throw new UsageError("vibe-accounting skr update needs at least one field to change");
+  if (Object.keys(body).length === 0) throw new UsageError("openfibu skr update needs at least one field to change");
   const data = await request(url, { method: "PUT", path: `/v1/skr/${encodeURIComponent(id)}`, body, token: key });
   const s = data?.skr ?? data?.account ?? data;
   emit(ctx, `✓ SKR-Konto aktualisiert ${s.id ?? id}`, data);
@@ -696,7 +696,7 @@ export async function cmdSkrUpdate(args, ctx) {
 
 export async function cmdSkrRm(args, ctx) {
   const { url, key } = connect(args.instance);
-  const id = need(args, "id", "vibe-accounting skr rm needs --id <id>");
+  const id = need(args, "id", "openfibu skr rm needs --id <id>");
   const data = await removeWorkflowRecord(url, { path: `/v1/skr/${encodeURIComponent(id)}`, id, token: key });
   emit(ctx, `✓ SKR-Konto gelöscht ${id}`, data);
 }
@@ -736,19 +736,19 @@ export async function cmdContacts(args, ctx) {
 export const CONTACT_DETAILS_HELP = `--registered-office überträgt den bestätigten Satzungssitz unverändert in company_details.registered_office, nicht aus der Postanschrift abgeleitet. --managing-director enthält alle Geschäftsführer, --commercial-register das Registergericht und die tatsächlich erteilte Nummer. Mehrzeilige Werte und Leerzeichen bleiben unverändert; leere Angaben bleiben leer. Firmierung einschließlich i.G. unverändert eingeben, keine Registerdaten erfinden.
 Achtung bei contact update: Mit einem Firmenfeld wird company_details vollständig ersetzt; mit einem Personenfeld wird person_details vollständig ersetzt. Ausgelassene Felder innerhalb des gesendeten Details-Objekts werden gelöscht bzw. auf Standardwerte zurückgesetzt. Alle zu erhaltenden Steuer-, Bank-, Logo- und übrigen Detailwerte ausdrücklich mitsenden. Ohne Details-Flags bleibt das jeweilige Objekt unverändert. Die CLI führt kein automatisches GET/Merge aus. Vorher contact show --json prüfen und nachher erneut rücklesen; parallele Änderungen vermeiden.`;
 
-export const CONTACT_HELP = `vibe-accounting contact — show | add | update | rm
+export const CONTACT_HELP = `openfibu contact — show | add | update | rm
 
 Usage:
-  vibe-accounting contact show --id <id>
-  vibe-accounting contact add --entity-type company|person --display-name <v>
+  openfibu contact show --id <id>
+  openfibu contact add --entity-type company|person --display-name <v>
                               [--email <v>] [--phone <v>] [--website <v>] [--notes <v>]
                               [--type customer|supplier|...]...
                               [--street <v>] [--zip <v>] [--city <v>] [--country DE] [--address-kind billing|shipping|other]
                               Firmen: [--legal-name <v>] [--tax-id <v>] [--tax-number <v>]
                                       [--commercial-register <v>] [--managing-director <v>] [--registered-office <v>] [--iban <v>] [--bic <v>]
                               Personen: [--first-name <v>] [--last-name <v>] [--birth-date <iso>] [--position <v>]
-  vibe-accounting contact update --id <id> [dieselben Flags wie add]
-  vibe-accounting contact rm --id <id>
+  openfibu contact update --id <id> [dieselben Flags wie add]
+  openfibu contact rm --id <id>
 
 Stammdaten werden verschachtelt gesendet: --legal-name/--tax-id/--tax-number/... →
 company_details{...}, --first-name/--last-name/... → person_details{...} (API-Vertrag §2).
@@ -822,7 +822,7 @@ function buildContactBody(args) {
 
 export async function cmdContactShow(args, ctx) {
   const { url, key } = connect(args.instance);
-  const id = positionalId(args, "vibe-accounting contact show needs --id <id>");
+  const id = positionalId(args, "openfibu contact show needs --id <id>");
   const data = await request(url, { path: `/v1/contacts/${encodeURIComponent(id)}`, token: key });
   const c = data?.contact ?? data;
   if (ctx.json) return emit(ctx, "", data);
@@ -840,8 +840,8 @@ export async function cmdContactShow(args, ctx) {
 export async function cmdContactAdd(args, ctx) {
   checkUnknownFlags("contact add", args);
   const { url, key } = connect(args.instance);
-  const entityType = need(args, "entity-type", "vibe-accounting contact add needs --entity-type company|person");
-  const displayName = need(args, "display-name", "vibe-accounting contact add needs --display-name <v>");
+  const entityType = need(args, "entity-type", "openfibu contact add needs --entity-type company|person");
+  const displayName = need(args, "display-name", "openfibu contact add needs --display-name <v>");
   const body = buildContactBody(args);
   body.entity_type = entityType;
   body.display_name = displayName;
@@ -853,9 +853,9 @@ export async function cmdContactAdd(args, ctx) {
 export async function cmdContactUpdate(args, ctx) {
   checkUnknownFlags("contact update", args);
   const { url, key } = connect(args.instance);
-  const id = need(args, "id", "vibe-accounting contact update needs --id <id>");
+  const id = need(args, "id", "openfibu contact update needs --id <id>");
   const body = buildContactBody(args);
-  if (Object.keys(body).length === 0) throw new UsageError("vibe-accounting contact update needs at least one field to change");
+  if (Object.keys(body).length === 0) throw new UsageError("openfibu contact update needs at least one field to change");
   const data = await request(url, { method: "PUT", path: `/v1/contacts/${encodeURIComponent(id)}`, body, token: key });
   const c = data?.contact ?? data;
   emit(ctx, `✓ Kontakt aktualisiert ${c.id ?? id}`, data);
@@ -863,7 +863,7 @@ export async function cmdContactUpdate(args, ctx) {
 
 export async function cmdContactRm(args, ctx) {
   const { url, key } = connect(args.instance);
-  const id = need(args, "id", "vibe-accounting contact rm needs --id <id>");
+  const id = need(args, "id", "openfibu contact rm needs --id <id>");
   const data = await removeWorkflowRecord(url, { path: `/v1/contacts/${encodeURIComponent(id)}`, id, token: key });
   emit(ctx, `✓ Kontakt gelöscht ${id}`, data);
 }
@@ -889,17 +889,17 @@ export async function cmdCategories(args, ctx) {
   console.log(`\n${rows.length}/${total} Kategorie(n) auf ${url}`);
 }
 
-export const CATEGORY_HELP = `vibe-accounting category — list | add | rm
+export const CATEGORY_HELP = `openfibu category — list | add | rm
 
 Usage:
-  vibe-accounting category list          (= categories)
-  vibe-accounting category add --name <v> [--parent-id <id>] [--kind private|business]
-  vibe-accounting category rm --id <id>`;
+  openfibu category list          (= categories)
+  openfibu category add --name <v> [--parent-id <id>] [--kind private|business]
+  openfibu category rm --id <id>`;
 
 export async function cmdCategoryAdd(args, ctx) {
   checkUnknownFlags("category add", args);
   const { url, key } = connect(args.instance);
-  const name = need(args, "name", "vibe-accounting category add needs --name <v>");
+  const name = need(args, "name", "openfibu category add needs --name <v>");
   const body = { name };
   copyOpts(args, body, [
     ["parent-id", "parent_id"],
@@ -913,7 +913,7 @@ export async function cmdCategoryAdd(args, ctx) {
 export async function cmdCategoryRm(args, ctx) {
   checkUnknownFlags("category rm", args);
   const { url, key } = connect(args.instance);
-  const id = need(args, "id", "vibe-accounting category rm needs --id <id>");
+  const id = need(args, "id", "openfibu category rm needs --id <id>");
   const data = await removeWorkflowRecord(url, { path: `/v1/categories/${encodeURIComponent(id)}`, id, token: key });
   emit(ctx, `✓ Kategorie gelöscht ${id}`, data);
 }
@@ -950,12 +950,12 @@ export async function cmdArticles(args, ctx) {
   console.log(`\n${rows.length}/${total} Artikel auf ${url}`);
 }
 
-export const ARTICLE_HELP = `vibe-accounting article — add | update | rm
+export const ARTICLE_HELP = `openfibu article — add | update | rm
 
 Usage:
-  vibe-accounting article add --name <v> --net-price <eur> [--unit <v>] [--tax-rate <n>]
-  vibe-accounting article update --id <id> [--name <v> ...]
-  vibe-accounting article rm --id <id>`;
+  openfibu article add --name <v> --net-price <eur> [--unit <v>] [--tax-rate <n>]
+  openfibu article update --id <id> [--name <v> ...]
+  openfibu article rm --id <id>`;
 
 const ARTICLE_FIELDS = [
   ["name", "name"],
@@ -968,8 +968,8 @@ const ARTICLE_FIELDS = [
 
 export async function cmdArticleAdd(args, ctx) {
   const { url, key } = connect(args.instance);
-  const name = need(args, "name", "vibe-accounting article add needs --name <v>");
-  const netPrice = need(args, "net-price", "vibe-accounting article add needs --net-price <eur> (z. B. 99.00)");
+  const name = need(args, "name", "openfibu article add needs --name <v>");
+  const netPrice = need(args, "net-price", "openfibu article add needs --net-price <eur> (z. B. 99.00)");
   const body = { name, net_price_eur: netPrice };
   copyOpts(args, body, ARTICLE_FIELDS.filter(([o]) => !["name", "net-price"].includes(o)));
   const data = await request(url, { method: "POST", path: "/v1/articles", body, token: key });
@@ -979,10 +979,10 @@ export async function cmdArticleAdd(args, ctx) {
 
 export async function cmdArticleUpdate(args, ctx) {
   const { url, key } = connect(args.instance);
-  const id = need(args, "id", "vibe-accounting article update needs --id <id>");
+  const id = need(args, "id", "openfibu article update needs --id <id>");
   const body = {};
   copyOpts(args, body, ARTICLE_FIELDS);
-  if (Object.keys(body).length === 0) throw new UsageError("vibe-accounting article update needs at least one field to change");
+  if (Object.keys(body).length === 0) throw new UsageError("openfibu article update needs at least one field to change");
   const data = await request(url, { method: "PUT", path: `/v1/articles/${encodeURIComponent(id)}`, body, token: key });
   const a = data?.article ?? data;
   emit(ctx, `✓ Artikel aktualisiert ${a.id ?? id}`, data);
@@ -990,7 +990,7 @@ export async function cmdArticleUpdate(args, ctx) {
 
 export async function cmdArticleRm(args, ctx) {
   const { url, key } = connect(args.instance);
-  const id = need(args, "id", "vibe-accounting article rm needs --id <id>");
+  const id = need(args, "id", "openfibu article rm needs --id <id>");
   const data = await removeWorkflowRecord(url, { path: `/v1/articles/${encodeURIComponent(id)}`, id, token: key });
   emit(ctx, `✓ Artikel gelöscht ${id}`, data);
 }
@@ -1029,24 +1029,24 @@ export async function cmdInvoices(args, ctx, docType) {
   console.log(`\n${rows.length}/${total} ${docType === "quote" ? "Angebot(e)" : "Rechnung(en)"} auf ${url}`);
 }
 
-export const INVOICE_HELP = `vibe-accounting invoice — show | add | update | finalize | rm | send | payment | pdf | xml
+export const INVOICE_HELP = `openfibu invoice — show | add | update | finalize | rm | send | payment | pdf | xml
 
 Usage:
-  vibe-accounting invoice show --id <id>
-  vibe-accounting invoice add --contact-id <id> --item "Text | Menge | Nettopreis | Steuer" ...
+  openfibu invoice show --id <id>
+  openfibu invoice add --contact-id <id> --item "Text | Menge | Nettopreis | Steuer" ...
                               [--issue-date <iso>] [--due-date <iso>] [--notes <v>]
                               [--items '[{"description":...,"quantity":1,"net_price_eur":"10.00","tax_rate":19}]']
-  vibe-accounting invoice update --id <id> [--notes <v>] [--due-date <iso>]
-  vibe-accounting invoice finalize --id <id>   (draft → final, friert Nummer/Snapshots ein)
-  vibe-accounting invoice rm --id <id>
-  vibe-accounting invoice send --id <id> [--to <email>] [--cc <email>]... [--bcc <email>]...
-  vibe-accounting invoice payment add --id <invoiceId> --amount <eur>
+  openfibu invoice update --id <id> [--notes <v>] [--due-date <iso>]
+  openfibu invoice finalize --id <id>   (draft → final, friert Nummer/Snapshots ein)
+  openfibu invoice rm --id <id>
+  openfibu invoice send --id <id> [--to <email>] [--cc <email>]... [--bcc <email>]...
+  openfibu invoice payment add --id <invoiceId> --amount <eur>
       [--booking-id <id>] [--bank-account-id <id>] [--paid-at YYYY-MM-DD]
-  vibe-accounting invoice correction add <id> --issue-date YYYY-MM-DD
+  openfibu invoice correction add <id> --issue-date YYYY-MM-DD
       --legal-ground agreed_repayment --reason <grund> --document-id <uuid>
       --vat-pending-account-id <uuid>
-  vibe-accounting invoice refunds <id>
-  vibe-accounting invoice refund add <id> --source-payment-id <uuid>
+  openfibu invoice refunds <id>
+  openfibu invoice refund add <id> --source-payment-id <uuid>
       --kind consideration|overpayment --amount <eur> --refunded-at YYYY-MM-DD
       --bank-account-id <uuid> --document-id <uuid> --reference <bankreferenz>
       --reason <grund> --idempotency-key <uuid> [--booking-id <uuid>]
@@ -1054,8 +1054,8 @@ Usage:
   Korrektur und Geldrückzahlung sind getrennt, keine automatische Rückzahlung.
   Nur belegte vollständige Rückzahlungsvereinbarung, EUR, deutsches 7%/19%-Geschäft.
   Keine freie Steuerperiode, Teilgutschrift, Aufrechnung oder erfundene Annahme.
-  vibe-accounting invoice pdf <id> --out <file>
-  vibe-accounting invoice xml <id> --out <file>   (XRechnung oder ZUGFeRD-CII laut Originalformat)
+  openfibu invoice pdf <id> --out <file>
+  openfibu invoice xml <id> --out <file>   (XRechnung oder ZUGFeRD-CII laut Originalformat)
 
 ${WORKFLOW_REMOVAL_HELP}
 
@@ -1097,14 +1097,14 @@ function invoiceItems(args, required, update = false) {
     items.push(item);
   }
   if (required && items.length === 0) {
-    throw new UsageError("vibe-accounting invoice add needs at least one --item (or --items JSON)");
+    throw new UsageError("openfibu invoice add needs at least one --item (or --items JSON)");
   }
   return items;
 }
 
 export async function cmdInvoiceShow(args, ctx) {
   const { url, key } = connect(args.instance);
-  const id = positionalId(args, "vibe-accounting invoice show needs --id <id>");
+  const id = positionalId(args, "openfibu invoice show needs --id <id>");
   const data = await request(url, { path: `/v1/invoices/${encodeURIComponent(id)}`, token: key });
   const inv = data?.invoice ?? data;
   if (ctx.json) return emit(ctx, "", data);
@@ -1133,7 +1133,7 @@ export async function cmdInvoiceShow(args, ctx) {
 export async function cmdInvoiceAdd(args, ctx, docType = "invoice") {
   checkUnknownFlags(docType === "quote" ? "quote add" : "invoice add", args);
   const { url, key } = connect(args.instance);
-  const contactId = need(args, "contact-id", `vibe-accounting ${docType === "quote" ? "quote" : "invoice"} add needs --contact-id <id>`);
+  const contactId = need(args, "contact-id", `openfibu ${docType === "quote" ? "quote" : "invoice"} add needs --contact-id <id>`);
   const items = invoiceItems(args, true);
   const body = { contact_id: contactId, items };
   if (docType === "quote") body.document_type = "quote";
@@ -1153,7 +1153,7 @@ export async function cmdInvoiceAdd(args, ctx, docType = "invoice") {
 
 export async function cmdInvoiceUpdate(args, ctx, docType = "invoice") {
   const { url, key } = connect(args.instance);
-  const id = need(args, "id", "vibe-accounting invoice update needs --id <id>");
+  const id = need(args, "id", "openfibu invoice update needs --id <id>");
   const body = {};
   copyOpts(args, body, [
     ["notes", "notes"],
@@ -1165,7 +1165,7 @@ export async function cmdInvoiceUpdate(args, ctx, docType = "invoice") {
   if (args.item !== undefined || args.items !== undefined) body.items = invoiceItems(args, false, docType === "invoice");
   for (const name of ["seller-snapshot", "buyer-snapshot"]) if (args[name] !== undefined) body[name.replaceAll("-", "_")] = jsonFlag(args[name], name, "object");
   if (docType === "invoice") draftFields(args, body);
-  if (Object.keys(body).filter((field) => field !== "expected_version").length === 0) throw new UsageError("vibe-accounting invoice update needs at least one field to change");
+  if (Object.keys(body).filter((field) => field !== "expected_version").length === 0) throw new UsageError("openfibu invoice update needs at least one field to change");
   const data = await request(url, { method: "PUT", path: `/v1/${docType === "quote" ? "quotes" : "invoices"}/${encodeURIComponent(id)}`, body, token: key });
   const inv = data?.invoice ?? data;
   emit(ctx, `✓ Rechnung aktualisiert ${inv.number ?? inv.id ?? id}`, data);
@@ -1174,7 +1174,7 @@ export async function cmdInvoiceUpdate(args, ctx, docType = "invoice") {
 export async function cmdInvoiceFinalize(args, ctx) {
   checkUnknownFlags("invoice finalize", args);
   const { url, key } = connect(args.instance);
-  const id = positionalId(args, "vibe-accounting invoice finalize needs --id <id>");
+  const id = positionalId(args, "openfibu invoice finalize needs --id <id>");
   const monthly = monthlyFinalizeBody(args);
   const base = invoiceFinalizeBody(args);
   const body = monthly ? { ...base, monthly_services: monthly } : base;
@@ -1194,7 +1194,7 @@ export async function cmdInvoiceFinalize(args, ctx) {
 
 export async function cmdInvoiceRm(args, ctx, docType = "invoice") {
   const { url, key } = connect(args.instance);
-  const id = need(args, "id", `vibe-accounting ${docType === "quote" ? "quote" : "invoice"} rm needs --id <id>`);
+  const id = need(args, "id", `openfibu ${docType === "quote" ? "quote" : "invoice"} rm needs --id <id>`);
   const noun = docType === "quote" ? "Angebot" : "Rechnung";
 
   const data = await removeWorkflowRecord(url, { path: `/v1/${docType === "quote" ? "quotes" : "invoices"}/${encodeURIComponent(id)}`, id, token: key });
@@ -1203,7 +1203,7 @@ export async function cmdInvoiceRm(args, ctx, docType = "invoice") {
 
 export async function cmdInvoiceSend(args, ctx) {
   const { url, key } = connect(args.instance);
-  const id = need(args, "id", "vibe-accounting invoice send needs --id <id>");
+  const id = need(args, "id", "openfibu invoice send needs --id <id>");
   const body = invoiceSendBody(args);
   let data;
   try {
@@ -1218,9 +1218,9 @@ export async function cmdInvoiceSend(args, ctx) {
 export async function cmdInvoicePaymentAdd(args, ctx) {
   checkUnknownFlags("invoice payment add", args);
   const { url, key } = connect(args.instance);
-  const id = positionalId(args, "vibe-accounting invoice payment add needs --id <invoiceId>");
+  const id = positionalId(args, "openfibu invoice payment add needs --id <invoiceId>");
   const monthly = monthlyPaymentBody(args);
-  const amount = monthly ? flag(args, "amount") : need(args, "amount", "vibe-accounting invoice payment add needs --amount <eur> (z. B. 19.99)");
+  const amount = monthly ? flag(args, "amount") : need(args, "amount", "openfibu invoice payment add needs --amount <eur> (z. B. 19.99)");
   if (amount !== undefined) positiveEuroFlag(amount, 'amount', 128);
   if (args['paid-at'] !== undefined) dateFlag(args['paid-at'], 'paid-at');
   const body = monthly ?? { amount_eur: amount };
@@ -1241,8 +1241,8 @@ export async function cmdInvoicePaymentAdd(args, ctx) {
 export async function cmdInvoiceFile(args, ctx, kind) {
   checkUnknownFlags(`invoice ${kind}`, args);
   const { url, key } = connect(args.instance);
-  const id = positionalId(args, `vibe-accounting invoice ${kind} needs <id> --out <file>`);
-  const out = need(args, "out", `vibe-accounting invoice ${kind} needs --out <file>`);
+  const id = positionalId(args, `openfibu invoice ${kind} needs <id> --out <file>`);
+  const out = need(args, "out", `openfibu invoice ${kind} needs --out <file>`);
   const invoicePath = `/v1/invoices/${encodeURIComponent(id)}`;
   let endpoint = "pdf";
   let label = "PDF";
@@ -1265,19 +1265,19 @@ export async function cmdInvoiceFile(args, ctx, kind) {
   emit(ctx, `✓ ${label} gespeichert: ${out} (${result.bytes} Bytes)`, { instance: url, ...result });
 }
 
-export const QUOTE_HELP = `vibe-accounting quote — add | convert | rm
+export const QUOTE_HELP = `openfibu quote — add | convert | rm
 
 Usage:
-  vibe-accounting quote add --contact-id <id> --item "Text | Menge | Nettopreis | Steuer" ...
+  openfibu quote add --contact-id <id> --item "Text | Menge | Nettopreis | Steuer" ...
                             [--valid-until <iso>] [--notes <v>]
-  vibe-accounting quote convert --id <id>   (Angebot → Rechnung)
-  vibe-accounting quote rm --id <id>`;
+  openfibu quote convert --id <id>   (Angebot → Rechnung)
+  openfibu quote rm --id <id>`;
 
 // ------------------------------------------------------------------- reminders
 
-export const REMINDERS_HELP = `vibe-accounting reminders — list reminders (Mahnwesen)
+export const REMINDERS_HELP = `openfibu reminders — list reminders (Mahnwesen)
 
-Usage: vibe-accounting reminders [--due-within-days <n>]`;
+Usage: openfibu reminders [--due-within-days <n>]`;
 
 export async function cmdReminders(args, ctx) {
   const { url, key } = connect(args.instance);
@@ -1318,8 +1318,8 @@ export async function cmdReminders(args, ctx) {
 
 export async function cmdReminderAdd(args, ctx) {
   const { url, key } = connect(args.instance);
-  const invoiceId = need(args, "invoice-id", "vibe-accounting reminder add needs --invoice-id <id>");
-  const level = need(args, "level", "vibe-accounting reminder add needs --level 1|2|3");
+  const invoiceId = need(args, "invoice-id", "openfibu reminder add needs --invoice-id <id>");
+  const level = need(args, "level", "openfibu reminder add needs --level 1|2|3");
   const body = { invoice_id: invoiceId, level: Number(level) };
   const notes = flag(args, "notes");
   if (notes !== undefined) body.notes = notes;
@@ -1355,16 +1355,16 @@ export async function cmdAssets(args, ctx) {
   console.log(`\n${rows.length}/${total} Anlage(n) auf ${url}`);
 }
 
-export const ASSET_HELP = `vibe-accounting asset — add | update | rm | schedule
+export const ASSET_HELP = `openfibu asset — add | update | rm | schedule
 
 Usage:
-  vibe-accounting asset add --name <v> --acquired-at <iso> --cost <eur>
+  openfibu asset add --name <v> --acquired-at <iso> --cost <eur>
                             --method linear|declining|gwg --movable-asset true|false
                             --fixed-asset-coa-id <id> --depreciation-coa-id <id>
                             [--category-id <id>] [--useful-life <years>] [--notes <v>]
-  Kategorien: vibe-accounting asset-categories
-  vibe-accounting asset depreciate --id <id> --year <yyyy>
-  vibe-accounting asset dispose <id> --disposed-at YYYY-MM-DD
+  Kategorien: openfibu asset-categories
+  openfibu asset depreciate --id <id> --year <yyyy>
+  openfibu asset dispose <id> --disposed-at YYYY-MM-DD
       --kind scrapping|invoiced-sale --reason <grund> --document-id <uuid>
       --residual-coa-id <uuid>
       [--sale-invoice-id <uuid> --sale-revenue-booking-id <uuid>]
@@ -1372,9 +1372,9 @@ Usage:
   Ein Abgangsjahr genügt nicht. Kein Verkaufserlös, keine Steuer oder Bankbewegung
   wird erneut angelegt. Sonderfälle wie Privatentnahme und freie Barverkäufe
   sind nicht unterstützt und werden als Fehler abgelehnt.
-  vibe-accounting asset update --id <id> [--name <v> ...]
-  vibe-accounting asset rm --id <id>
-  vibe-accounting asset schedule --id <id>   (AfA-Plan live gerechnet)`;
+  openfibu asset update --id <id> [--name <v> ...]
+  openfibu asset rm --id <id>
+  openfibu asset schedule --id <id>   (AfA-Plan live gerechnet)`;
 
 const ASSET_FIELDS = [
   ["name", "name"],
@@ -1392,11 +1392,11 @@ export async function cmdAssetAdd(args, ctx) {
   const { url, key } = connect(args.instance);
   const categoryId = flag(args, "category-id") ?? flag(args, "category");
   const body = {
-    name: need(args, "name", "vibe-accounting asset add needs --name <v>"),
+    name: need(args, "name", "openfibu asset add needs --name <v>"),
     category_id: categoryId,
-    acquired_at: need(args, "acquired-at", "vibe-accounting asset add needs --acquired-at <iso>"),
-    cost_eur: need(args, "cost", "vibe-accounting asset add needs --cost <eur> (z. B. 1299.00)"),
-    method: need(args, "method", "vibe-accounting asset add needs --method linear|declining|gwg")
+    acquired_at: need(args, "acquired-at", "openfibu asset add needs --acquired-at <iso>"),
+    cost_eur: need(args, "cost", "openfibu asset add needs --cost <eur> (z. B. 1299.00)"),
+    method: need(args, "method", "openfibu asset add needs --method linear|declining|gwg")
   };
   copyOpts(args, body, [...ASSET_FIELDS, ["movable-asset", "movable_asset"], ["independently-usable", "independently_usable"], ["fixed-asset-coa-id", "fixed_asset_coa_id"], ["depreciation-coa-id", "depreciation_coa_id"]]);
   const data = await request(url, { method: "POST", path: "/v1/assets", body, token: key });
@@ -1407,10 +1407,10 @@ export async function cmdAssetAdd(args, ctx) {
 export async function cmdAssetUpdate(args, ctx) {
   checkUnknownFlags("asset update", args);
   const { url, key } = connect(args.instance);
-  const id = need(args, "id", "vibe-accounting asset update needs --id <id>");
+  const id = need(args, "id", "openfibu asset update needs --id <id>");
   const body = {};
   copyOpts(args, body, [...ASSET_FIELDS, ["category", "category_id"]]);
-  if (Object.keys(body).length === 0) throw new UsageError("vibe-accounting asset update needs at least one field to change");
+  if (Object.keys(body).length === 0) throw new UsageError("openfibu asset update needs at least one field to change");
   const data = await request(url, { method: "PUT", path: `/v1/assets/${encodeURIComponent(id)}`, body, token: key });
   const a = data?.asset ?? data;
   emit(ctx, `✓ Anlage aktualisiert ${a.id ?? id}`, data);
@@ -1418,14 +1418,14 @@ export async function cmdAssetUpdate(args, ctx) {
 
 export async function cmdAssetRm(args, ctx) {
   const { url, key } = connect(args.instance);
-  const id = need(args, "id", "vibe-accounting asset rm needs --id <id>");
+  const id = need(args, "id", "openfibu asset rm needs --id <id>");
   const data = await removeWorkflowRecord(url, { path: `/v1/assets/${encodeURIComponent(id)}`, id, token: key });
   emit(ctx, `✓ Anlage gelöscht ${id}`, data);
 }
 
 export async function cmdAssetSchedule(args, ctx) {
   const { url, key } = connect(args.instance);
-  const id = positionalId(args, "vibe-accounting asset schedule needs --id <id>");
+  const id = positionalId(args, "openfibu asset schedule needs --id <id>");
   const data = await request(url, { path: `/v1/assets/${encodeURIComponent(id)}/schedule`, token: key });
   const a = data?.asset ?? data;
   const schedule = a.schedule ?? [];
@@ -1549,23 +1549,23 @@ export async function cmdOpenItems(args, ctx) {
 
 // ------------------------------------------------------------------- import / export
 
-export const EXPORT_HELP = `vibe-accounting export — GoBD-Z3-Datenexport (Download)
+export const EXPORT_HELP = `openfibu export — GoBD-Z3-Datenexport (Download)
 
 Usage:
-  vibe-accounting export z3 --out <file>       (vollständiges JSON-Bundle)`;
+  openfibu export z3 --out <file>       (vollständiges JSON-Bundle)`;
 
 // ------------------------------------------------------------------- tokens
 
-export const TOKENS_HELP = `vibe-accounting tokens — API-Token verwalten. Neuanlage erfordert eine Web-Session; die Token-CLI meldet session_required
+export const TOKENS_HELP = `openfibu tokens — API-Token verwalten. Neuanlage erfordert eine Web-Session; die Token-CLI meldet session_required
 
 Usage:
-  vibe-accounting tokens create --name <label>   (prints the va_… secret ONCE)
-  vibe-accounting tokens ls
-  vibe-accounting tokens revoke --id <id>`;
+  openfibu tokens create --name <label>   (prints the va_… secret ONCE)
+  openfibu tokens ls
+  openfibu tokens revoke --id <id>`;
 
 export async function cmdTokensCreate(args, ctx) {
   const { url, key } = connect(args.instance);
-  const name = need(args, "name", "vibe-accounting tokens create needs --name <label>");
+  const name = need(args, "name", "openfibu tokens create needs --name <label>");
   const body = { name };
   if (args.scopes !== undefined) body.scopes = jsonFlag(args.scopes, "scopes");
   if (args["no-expiry"] === true && args["expires-in-days"] !== undefined) throw new UsageError("--no-expiry und --expires-in-days dürfen nicht kombiniert werden");
@@ -1605,18 +1605,18 @@ export async function cmdTokensLs(args, ctx) {
 
 export async function cmdTokensRevoke(args, ctx) {
   const { url, key } = connect(args.instance);
-  const id = need(args, "id", "vibe-accounting tokens revoke needs --id <id>");
+  const id = need(args, "id", "openfibu tokens revoke needs --id <id>");
   const data = await request(url, { method: "DELETE", path: `/v1/tokens/${encodeURIComponent(id)}`, token: key });
   emit(ctx, `✓ Token widerrufen ${id}`, data);
 }
 
 // --------------------------------------------------------------- number-ranges (P1-21)
 
-export const NUMBER_RANGES_HELP = `vibe-accounting number-ranges — Nummernkreise (receipt/invoice/quote)
+export const NUMBER_RANGES_HELP = `openfibu number-ranges — Nummernkreise (receipt/invoice/quote)
 
 Usage:
-  vibe-accounting number-ranges list
-  vibe-accounting number-ranges ensure --kind receipt|invoice|quote [--prefix <v>] [--letter <v>] [--year <yyyy>] [--current <n>]
+  openfibu number-ranges list
+  openfibu number-ranges ensure --kind receipt|invoice|quote [--prefix <v>] [--letter <v>] [--year <yyyy>] [--current <n>]
 
 ensure legt den Nummernkreis an, falls er fehlt; existiert er schon, wird er nur gemeldet.`;
 
@@ -1643,9 +1643,9 @@ export async function cmdNumberRanges(args, ctx, sub) {
 
 // --------------------------------------------------------------- setup (P1-21)
 
-export const SETUP_HELP = `vibe-accounting setup — frische Instanz einrichten (non-interaktiv, idempotent)
+export const SETUP_HELP = `openfibu setup — frische Instanz einrichten (non-interaktiv, idempotent)
 
-Usage: vibe-accounting setup [--instance <url>] [options]
+Usage: openfibu setup [--instance <url>] [options]
 
 Legt an (falls noch nicht vorhanden):
   1. Own-Contact (--display-name <v>; Firmen-/Personen-Flags wie bei contact add)
@@ -1656,10 +1656,10 @@ Legt an (falls noch nicht vorhanden):
      (--receipt-prefix, --invoice-prefix, --quote-prefix sowie jeweils -letter)
 
 Examples:
-  vibe-accounting setup --instance http://localhost:3120 --display-name "Max Mustermann" \\
+  openfibu setup --instance http://localhost:3120 --display-name "Max Mustermann" \\
       --entity-type person --first-name Max --last-name Mustermann \\
       --iban DE02120300000000202051 --receipt-prefix R
-  vibe-accounting setup --display-name "Meine Firma UG" --legal-name "Meine Firma UG" --tax-id DE123...`;
+  openfibu setup --display-name "Meine Firma UG" --legal-name "Meine Firma UG" --tax-id DE123...`;
 
 export function setupCategoryNames() {
   return ["Gründungskosten", "Software & SaaS", "App Stores / Plattformumsätze", "Steuern & Abgaben"];
@@ -1672,7 +1672,7 @@ export async function cmdSetup(args, ctx) {
   const createdNames = [];
 
   // ---- 1. own contact
-  const displayName = need(args, "display-name", "vibe-accounting setup needs --display-name <v> (own contact)");
+  const displayName = need(args, "display-name", "openfibu setup needs --display-name <v> (own contact)");
   const contactsData = await request(url, {
     path: "/v1/contacts",
     query: { type: "own", search: displayName, limit: 50 },

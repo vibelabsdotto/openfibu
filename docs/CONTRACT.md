@@ -1,4 +1,6 @@
-# VibeAccounting — Kontrakt v1 mit Audit-Korrekturen
+# OpenFibu — Kontrakt v1 mit Audit-Korrekturen
+
+Der Produkt-Rebrand ändert Anzeige, Paketnamen und CLI zu OpenFibu beziehungsweise `openfibu` und `@openfibu/*`. Ein vorhandener globaler CLI-Store `~/.config/vibe-accounting/` bleibt aktiv, solange `~/.config/openfibu/` nicht existiert. Bestandskennungen für Datenbanken, Docker-Ressourcen, Cookies, Wiederholungsschlüssel und Exportformate sowie Produktionsadressen bleiben unverändert. Historische Originale, Migrationen und Prüfberichte werden nicht neu geschrieben.
 
 Verbindlich für `apps/api`, `apps/web`, `apps/cli` und das bisherige Frontend unter `apps/legacy`. Abweichungen nur nach Absprache (dann dieses Dokument aktualisieren).
 
@@ -144,7 +146,7 @@ Die tatsächliche Steuerübermittlung ist laut ausdrücklicher Nutzerentscheidun
 - Anlagenabgänge benötigen einen tatsächlichen Abgangstag, Abgangsgrund, Nachweis und nachvollziehbare Restbuchwertausbuchung. Ein bloßes Abgangsjahr ist kein Buchungsauftrag. Verkaufsentgelt und Steuer dürfen bei einer bereits gebuchten Verkaufsrechnung nicht doppelt gebucht werden. Nicht unterstützte Sonderfälle werden begründet gesperrt.
 
 Stack (Next.js + NestJS + **Postgres** + Better Auth + Agent-CLI).
-**Diffs zum Original:** kein Einzelbenutzer-Modus ohne Login (immer Auth, internet-facing) — dafür Better Auth statt scrypt/sessions; **keine SQL-Konsole** (Sicherheitsrisiko, entfällt ersatzlos); **kein lokales Backup nach /backup** (Postgres-Dumps via Coolify statt 7-Zip) — dafür DB-Export als SQL-INSERT-Dump; Rebrand auf VibeAccounting.
+**Diffs zum Original:** kein Einzelbenutzer-Modus ohne Login (immer Auth, internet-facing) — dafür Better Auth statt scrypt/sessions; **keine SQL-Konsole** (Sicherheitsrisiko, entfällt ersatzlos); **kein lokales Backup nach /backup** (Postgres-Dumps via Coolify statt 7-Zip) — dafür DB-Export als SQL-INSERT-Dump; Rebrand auf OpenFibu.
 
 ## 1. Begriffe & Geld
 
@@ -156,7 +158,7 @@ Stack (Next.js + NestJS + **Postgres** + Better Auth + Agent-CLI).
 
 ## 2. Storage — Postgres (drizzle + pg)
 
-`DATABASE_URL` (lokal z. B. `postgres://vibe:vibe@localhost:5432/vibeaccounting`, Prod via Coolify-Postgres). Migrationen via drizzle-kit, committed unter `apps/api/drizzle/`.
+`DATABASE_URL` (lokal `postgres://postgres@localhost:55436/vibeaccounting_dev`, Prod via Coolify-Postgres). Migrationen via drizzle-kit, committed unter `apps/api/drizzle/`.
 
 ### Tabellen `user`, `session`, `account`, `verification` (Better Auth)
 
@@ -351,7 +353,7 @@ Der gemeinsame Fachvertrag ist [im Glossar](GLOSSARY.md#löschung-und-aufbewahru
 
 ## 5. Web (Next.js 16, App Router, Port lokal `3020`)
 
-Die folgenden Fachseiten beschreiben den erhaltenen Referenzbestand in `apps/legacy`. Das neue `apps/web`, Paket `@vibe-accounting/web`, enthält derzeit nur Anmeldung und geschützte Startseite. Die Umbenennung überträgt keine Legacy-Fachseiten und ist kein Deployment.
+Die folgenden Fachseiten beschreiben den erhaltenen Referenzbestand in `apps/legacy`. Das neue `apps/web`, Paket `@openfibu/web`, enthält derzeit nur Anmeldung und geschützte Startseite. Die Umbenennung überträgt keine Legacy-Fachseiten und ist kein Deployment.
 
 - Routes: `/` (Dashboard + EÜR), `/bookings` (Bank+Entry merged, Filter, Suggest-Button 🪄, Split-Editor), `/documents` (Belege), `/invoices` + `/invoices/:id` (Positionen, PDF/XRechnung/Send-Buttons, Zahlungen, Status-Flow), `/quotes` + `/quotes/:id`, `/reminders` (Ampel-Farbcodierung, Fälligkeitsvorschau), `/assets` + `/assets/:id` (AfA-Live-Vorschau, Schedule), `/contacts`, `/masterdata` (SKR, Bankkonten, Artikel, Nummernkreise, Kategorien), `/export` (GoBD-Z3), `/settings/tokens` (API-Keys), `/sign-in`, `/sign-up`.
 - Shell: Sidebar (vibe-crm/vibevision-Pattern) + sticky Header + mobile Bottom-Nav. Sidebar-Badges: offene Bankbuchungen, überfällige Rechnungen.
@@ -361,15 +363,15 @@ Die folgenden Fachseiten beschreiben den erhaltenen Referenzbestand in `apps/leg
 - API-Client: `apiFetch` (Bearer + Cookie-Passthrough serverseitig), `NEXT_PUBLIC_API_URL` (Build-Arg), `NEXT_PUBLIC_WEB_URL`.
 - `export const dynamic = "force-dynamic"` auf allen Seiten mit Session-Zugriff.
 
-## 6. CLI (`apps/cli`, plain ESM, `bin/vibe-accounting.js`)
+## 6. CLI (`apps/cli`, plain ESM, `bin/openfibu.js`)
 
-- Instance-Precedence: `--instance > ACCOUNTING_INSTANCE > ./.accounting/accounting.json > ~/.config/vibe-accounting/config.json`. Alternativ ist `--context <name>` eine explizite Auswahl vor der Umgebung; gemeinsam mit `--instance` wird sie abgelehnt.
+- Instance-Precedence: `--instance > ACCOUNTING_INSTANCE > ./.accounting/accounting.json > ~/.config/openfibu/config.json`. Alternativ ist `--context <name>` eine explizite Auswahl vor der Umgebung; gemeinsam mit `--instance` wird sie abgelehnt.
 - Benannte Kontexte: `context add <name> --url <url> --scope local|global`, `context use|remove <name> --scope local|global`, `context list [--scope local|global]`, `context show [name] [--scope local|global]`. `contexts.json` im jeweiligen Konfigurationsordner enthält ausschließlich `{name:{instance:url}}`, keine Tokens. Namenssuche bevorzugt lokal; persistente `context`-Referenzen werden ausschließlich im eigenen Scope aufgelöst. `context use` ersetzt `instance` im selben Scope. Fehlende Referenzen und gleichzeitige `instance`/`context`-Felder sind Fehler, kein stiller Fallback. Entfernen löscht keine Tokens.
 - Discovery: `commands --json` liefert den strukturierten Katalog, `<befehl> --help` präzise Unterbefehlshilfe, `version`/`--version` die Paketversion, `completion bash|zsh` Shell-Scripts. `docs llms [--full]` gibt generierte Agent-Dokumentation auf stdout aus; `node apps/cli/scripts/docs.mjs` aktualisiert die eingecheckten Referenzen. Bestehende Pluralbefehle bleiben erhalten; ergänzend `noun list`, `get` für `show`, `delete` für `rm`.
 - `doctor --json` ist read-only: Auswahlherkunft, GET `/health`, bei gespeichertem Token GET `/v1/stats`. Ein erzeugter Diagnosebericht hat Exit 0 auch bei negativen Befunden; Konfigurations-/Aufruffehler haben Exit 1. Keine erfundene Identität oder Scope-Auskunft. `config get --json` und `context show --json` zeigen die Herkunft der aufgelösten Auswahl.
 - Sichere Token-Eingabe: `auth login` akzeptiert genau eine Quelle aus `--token`, `--token-stdin`, `--token-file`. Datei privat, eigener Benutzer, regulär, kein Symlink. Pipe/Datei dürfen genau einen abschließenden LF/CRLF enthalten; der Token selbst wird nicht normalisiert. Login prüft weiterhin Health und Token vor Speicherung.
 - `--debug` schreibt ausschließlich sichere Transportmetadaten auf stderr, keine Pfade, Querys, Header oder Payloads. Mit Debug sind zusätzliche JSON-Diagnosezeilen vor dem normalen Fehlerobjekt möglich. `--timeout-ms` akzeptiert ganze Millisekunden von 1 bis 2147483647 und gilt bis zum vollständigen Antwortbody, auch bei Upload/Download/Health. Keine automatischen Wiederholungen und kein globales `--format`.
-- Keys: `./.accounting/instances.json | ~/.config/vibe-accounting/instances.json`, `Record<host, { apiKey, email?, savedAt? }>`, mkdir 0o700 / file 0o600, Anzeige nur redacted.
+- Keys: `./.accounting/instances.json | ~/.config/openfibu/instances.json`, `Record<host, { apiKey, email?, savedAt? }>`, mkdir 0o700 / file 0o600, Anzeige nur redacted.
 - Auth: `auth login --instance <url> --token <va_…>` (Key aus Web `/settings/tokens`; verify via `GET /health` + `GET /v1/stats`) — KEIN Password-Flow. `auth whoami`, `auth logout`, `health` (ohne Key).
 - Befehle: `bookings [--type] [--from] [--to] [--coa] [--contact] [--currency] [--limit]`, `booking show|add|update|rm`, `booking link-doc|--unlink`, `booking suggest --bank-id`, `documents`, `document add|update|rm` (Upload via Datei-Pfad), `accounts`, `account add|update|rm`, `skr [--framework]`, `skr add|update|rm`, `contacts [--type] [--search]`, `contact show|add|update|rm`, `categories`, `category add|rm`, `articles`, `article add|update|rm`, `invoices [--status]`, `invoice show|add|update|finalize|rm|send`, `invoice payment add`, `invoice pdf|xml <id> --out <file>`, `quotes`, `quote add|convert|rm`, `reminders`, `reminder add`, `assets`, `asset add|update|rm|schedule`, `dashboard`, `euer [--year]`, `open-items`, `export z3 --out <file>`, `tokens create|ls|revoke`.
 - `--json` → rohes Objekt, sonst humane Tabelle/Einzeiler. Beträge als EUR-Strings ein-/ausgeben (`--amount 19.99`). Fehler: `✗`-Prefix, exit 1.

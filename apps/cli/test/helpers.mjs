@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const cliRoot = fileURLToPath(new URL('../', import.meta.url));
-const bin = path.join(cliRoot, 'bin/vibe-accounting.js');
+const bin = path.join(cliRoot, 'bin/openfibu.js');
 
 /** Real TCP/HTTP transport, isolated credentials and cwd for every test. Not API E2E. */
 export async function fixture(t, options = {}) {
@@ -30,7 +30,7 @@ export async function fixture(t, options = {}) {
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const url = `http://127.0.0.1:${server.address().port}`;
-  const configDir = path.join(home, '.config/vibe-accounting');
+  const configDir = path.join(home, '.config/openfibu');
   if (options.auth !== false) {
     await mkdir(configDir, { recursive: true, mode: 0o700 });
     await writeFile(path.join(configDir, 'instances.json'), JSON.stringify({ [new URL(url).host]: { apiKey: token } }), { mode: 0o600 });

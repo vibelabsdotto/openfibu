@@ -1,6 +1,6 @@
 # Fachglossar
 
-Dieses Glossar legt die Begriffe für VibeAccounting fest. Es gilt für Produkttexte, API-Dokumentation, Tickets und die Arbeit von Agents. Technische Tabellen- oder Feldnamen ändern diese fachliche Bedeutung nicht. Den konkreten API- und Datenvertrag beschreibt [CONTRACT.md](CONTRACT.md).
+Dieses Glossar legt die Begriffe für OpenFibu fest. Es gilt für Produkttexte, API-Dokumentation, Tickets und die Arbeit von Agents. Technische Tabellen- oder Feldnamen ändern diese fachliche Bedeutung nicht. Den konkreten API- und Datenvertrag beschreibt [CONTRACT.md](CONTRACT.md).
 
 ## Buchung
 

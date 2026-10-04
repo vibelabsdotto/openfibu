@@ -1,6 +1,6 @@
-# VibeAccounting: neues Frontend
+# OpenFibu: neues Frontend
 
-Das npm-Workspace `@vibe-accounting/web` liegt unter `apps/web`, zuvor `apps/web-next`, und verwendet Next.js App Router, React, Tailwind CSS und shadcn/ui. Das bisherige Frontend bleibt als `apps/legacy` bestehen. Keine alten Fachseiten, Styles oder Frontend-Abstraktionen werden importiert.
+Das npm-Workspace `@openfibu/web` liegt unter `apps/web`, zuvor `apps/web-next`, und verwendet Next.js App Router, React, Tailwind CSS und shadcn/ui. Das bisherige Frontend bleibt als `apps/legacy` bestehen. Keine alten Fachseiten, Styles oder Frontend-Abstraktionen werden importiert.
 
 - `/sign-in`: E-Mail und Passwort. Keine Registrierung, Social-Logins oder Passwort-Reset-Links.
 - `/`: serverseitig geschützte Startseite mit dem shadcn-Block `sidebar-07`, neutralem Nova-Design und leeren Inhaltsflächen. Das Benutzermenü zeigt den angemeldeten Benutzer und bietet Abmelden.
@@ -39,10 +39,10 @@ Die DATEV-Umstellung wurde ohne laufende Web/API-Dienste bearbeitet. Typecheck, 
 Aus dem Repository-Root:
 
 ```sh
-npm test --workspace @vibe-accounting/web
-npm run typecheck --workspace @vibe-accounting/web
-npm run lint --workspace @vibe-accounting/web
-npm run build --workspace @vibe-accounting/web
+npm test --workspace @openfibu/web
+npm run typecheck --workspace @openfibu/web
+npm run lint --workspace @openfibu/web
+npm run build --workspace @openfibu/web
 ```
 
 Nur `tests/server-auth.test.ts` bleibt. Vitest führt den echten Session-Helper unter Node aus; HTTP und Next-Headers sind an ihren Grenzen gemockt. Es gibt keinen DOM-Testsetup und keine automatischen UI- oder Page-Guard-Tests mehr. Der verbleibende Test belegt weder Browserlogin und Logout noch, dass die Seiten ihren Session-Guard korrekt aufrufen.
@@ -56,7 +56,7 @@ docker build -f apps/web/Dockerfile \
   --build-arg API_URL=http://api-service:3100 \
   --build-arg NEXT_PUBLIC_API_URL=https://accounting.example.test \
   --build-arg NEXT_PUBLIC_WEB_URL=https://accounting.example.test \
-  -t vibeaccounting-web .
+  -t openfibu-web .
 ```
 
 Die Origins im Beispiel sind Platzhalter, keine produktive Konfiguration. `API_URL` muss ein expliziter HTTP(S)-Ursprung ohne Zugangsdaten, Pfad, Query oder Fragment sein. Er muss im Zielnetz zur API führen, niemals zum Web-Proxy selbst. Keine Secrets als Build-Argumente verwenden. Die bisherigen `NEXT_PUBLIC_*`-Build-Argumente bleiben akzeptiert; Browser-Auth und CLI benötigen keinen direkten öffentlichen API-Zugriff.

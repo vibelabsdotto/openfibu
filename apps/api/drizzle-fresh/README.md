@@ -58,4 +58,4 @@ The bounded local scripts under `.hermes/scripts/` use only the existing
 
 These scripts roll back their own objects and do not migrate, seed or grant
 privileges on the live application schema. A real deployment still requires its
-normal operator role, backup and separate runtime role.
+normal operator role and separate runtime role. Create a backup only when Max explicitly requests that backup; a deployment or migration request is not backup approval.

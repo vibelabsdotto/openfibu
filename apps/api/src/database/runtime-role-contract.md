@@ -18,7 +18,7 @@ Role grants are checked at startup. An administrator can change them later; depl
 
 ## One-time DBA preparation
 
-These are commands for a separately authorized operator, not instructions for an automatic deployment to create roles. Choose the names deliberately and use a dedicated database. The examples use `va_owner`, `va_runtime` and `vibeaccounting`.
+These are commands for a separately authorized operator, not instructions for an automatic deployment to create roles. Choose the names deliberately and use a dedicated database. The examples use `va_owner`, `va_runtime` and `openfibu`.
 
 In an authenticated DBA psql session:
 
@@ -27,7 +27,7 @@ CREATE ROLE va_owner LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE
   NOINHERIT NOREPLICATION NOBYPASSRLS;
 CREATE ROLE va_runtime LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE
   NOINHERIT NOREPLICATION NOBYPASSRLS;
-CREATE DATABASE vibeaccounting OWNER va_owner;
+CREATE DATABASE openfibu OWNER va_owner;
 ```
 
 Set each login's distinct secret through the deployment secret manager or psql's interactive `\password va_owner` and `\password va_runtime`. Never put passwords in SQL files or command arguments. Restrict network access, require certificate-verifying TLS, and ensure the HTTP job can obtain only the runtime secret.

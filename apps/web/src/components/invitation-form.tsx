@@ -70,7 +70,7 @@ export function InvitationForm({ className, ...props }: React.ComponentProps<"di
         } else if (response.status === 400 && isRecord(result) && result.error === "invalid_invitation") {
           setTokenError("Diese Einladung ist ungültig, abgelaufen oder bereits verwendet. Bitte prüfe den Code oder frage die einladende Person nach einer neuen Einladung.")
         } else if (response.status === 401 || response.status === 403) {
-          setError("Die Anfrage wurde aus Sicherheitsgründen abgelehnt. Bitte öffne diese Seite über die reguläre VibeAccounting-Adresse.")
+          setError("Die Anfrage wurde aus Sicherheitsgründen abgelehnt. Bitte öffne diese Seite über die reguläre OpenFibu-Adresse.")
         } else if (response.status === 400 || response.status === 422) {
           setError("Die Angaben wurden abgelehnt. Bitte prüfe den Einladungscode und die Passwortlänge.")
         } else {
@@ -104,8 +104,8 @@ export function InvitationForm({ className, ...props }: React.ComponentProps<"di
         <CardHeader>
           <CardTitle><h1>{email ? "Einladung angenommen" : "Einladung annehmen"}</h1></CardTitle>
           <CardDescription>
-            {email ? "Dein VibeAccounting-Konto ist eingerichtet."
-              : "Gib deinen Einladungscode ein und lege dein Passwort für VibeAccounting fest."}
+            {email ? "Dein OpenFibu-Konto ist eingerichtet."
+              : "Gib deinen Einladungscode ein und lege dein Passwort für OpenFibu fest."}
           </CardDescription>
         </CardHeader>
         <CardContent>

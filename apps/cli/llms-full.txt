@@ -1,4 +1,4 @@
-# VibeAccounting Agent-CLI
+# OpenFibu Agent-CLI
 
 Deutschsprachige Buchhaltung. Plain ESM, Node >=22, keine externen Laufzeitabhängigkeiten.
 
@@ -9,7 +9,7 @@ Deutschsprachige Buchhaltung. Plain ESM, Node >=22, keine externen Laufzeitabhä
 - --json liefert rohe API-Daten auf stdout. Fehler als JSON auf stderr, Exit 1. Erfolg nicht aus leerem stdout ableiten.
 - EUR als Dezimalstrings übergeben; API-Minor-Units haben SCALE=4. Keine clientseitige Buchhaltungslogik erfinden.
 - Vollständige IDs unverändert verwenden. Bei paginierten Listen --page und --limit verwenden, maximal 100. invoice tax-supplement list liefert dagegen das vollständige Array ohne Paging-Optionen.
-- Vor Mutation präzise Blatthilfe lesen: vibe-accounting invoice refund add --help. commands --json enthält Typen, Pflichtfelder, Bedingungen, Aliase und Wirkungen.
+- Vor Mutation präzise Blatthilfe lesen: openfibu invoice refund add --help. commands --json enthält Typen, Pflichtfelder, Bedingungen, Aliase und Wirkungen.
 - write ändert Daten; download schreibt lokale Dateien; conditional-write kann schreiben. Import ohne --commit ist Vorschau. Keine blinden Wiederholungen nach Transportfehlern.
 - Tokens niemals ausgeben oder in Befehlszeilen/Logs kopieren. auth login --token-stdin oder --token-file verwenden. Tokenformat exakt va_ plus 48 kleine Hexzeichen. Genau ein LF/CRLF am Ende der Pipe/Datei erlaubt.
 - Kontextdateien enthalten ausschließlich URLs, niemals Tokens. context add dev --url http://localhost:3020 --scope local; context use dev --scope local. Änderungen verlangen explizites local/global.
@@ -20,13 +20,13 @@ Deutschsprachige Buchhaltung. Plain ESM, Node >=22, keine externen Laufzeitabhä
 
 ## Einstieg
 
-vibe-accounting --version
-vibe-accounting commands --json
-vibe-accounting context list --json
-vibe-accounting doctor --json
-vibe-accounting completion bash
-vibe-accounting completion zsh
-vibe-accounting docs llms --full
+openfibu --version
+openfibu commands --json
+openfibu context list --json
+openfibu doctor --json
+openfibu completion bash
+openfibu completion zsh
+openfibu docs llms --full
 
 ## Bankquelle, Zuordnung und Journal
 
@@ -62,7 +62,7 @@ Steuersätze bleiben Prozentwerte, 0.19 ist nicht 19 Prozent. known mit 0 ist ei
 Inlandskauf ohne Umsatzsteuer und ohne Vorsteuerabzug: --tax-category domestic-purchase --tax-subcase null --tax-rate-status not-applicable --tax-rate null --tax-amount 0 --input-tax-deduction not-deductible --posting-kind manual. Der gewöhnliche Unterfall ordinary ist ebenfalls zulässig; kein neuer Gebührenfall. --tax-amount 0 sendet tax_amount_eur:"0", die Rücklesung muss tax_amount:0 bestätigen.
 DATEV 490 bezeichnet die Exportzuordnung für bewusst keinen Vorsteuerabzug, keinen neuen Steuerfall und keinen Ausschluss von Reverse Charge. Bekannte 7/19 Prozent samt Steuerbetrag und tatsächliche RC-Fälle behalten ihre Angaben; not-deductible allein löscht keine Steuer. Konto, Anbietername oder Steuerbetrag 0 begründen keine Umklassifizierung. Reine Kursdifferenzen sind kein Inlandskauf. DATEV-Ausgaben bleiben insgesamt bis zur gesonderten Abnahme gesperrt.
 Lokales Syntaxbeispiel, nur nach belegtem Auftrag mit eigenen IDs verwenden:
-  vibe-accounting booking add --instance http://localhost:3020 --type entry --date '<belegter-tag>' --amount '<belegter-eur-betrag>' --coa '<sollkonto-id>' --counter-coa '<habenkonto-id>' --document-id '<original-id>' --currency EUR --tax-category domestic-purchase --tax-subcase null --tax-rate-status not-applicable --tax-rate null --tax-amount 0 --input-tax-deduction not-deductible --posting-kind manual --json
+  openfibu booking add --instance http://localhost:3020 --type entry --date '<belegter-tag>' --amount '<belegter-eur-betrag>' --coa '<sollkonto-id>' --counter-coa '<habenkonto-id>' --document-id '<original-id>' --currency EUR --tax-category domestic-purchase --tax-subcase null --tax-rate-status not-applicable --tax-rate null --tax-amount 0 --input-tax-deduction not-deductible --posting-kind manual --json
 Dieselben Steuerflags gelten bei booking update --id '<entwurfs-id>' und booking entry add --id '<bankkopf-id>' --amount '<belegter-eur-betrag>'. Updates löschen keine ausgelassenen Altwerte, Teilabzugsfelder bei einer belegten Änderung ausdrücklich mit null leeren. Es gibt kein booking --dry-run. booking show liest den Entwurf, period preview prüft die ganze Periode schreibfrei; weder Lesen noch Vorschau speichern oder sperren.
 Neue Buchungen und Splits bleiben draft, auch mit beiden Konten. Festschreibung nur mit period preview und explizitem period lock. Generierte Quellbuchungen bleiben geschützte Entwürfe bis zur Periodensperre.
 Stammkapital: non-taxable-outside-exchange mit tax_subcase share-capital-contribution, tax_rate_status not-applicable, tax_rate null und input_tax_deduction not-applicable. Kapitalentstehung SKR04 Soll 1298 an Haben 2900 und Einzahlung Soll 1800 an Haben 1298 bleiben getrennt. Für die reine Einzahlung --posting-kind payment, nicht --tax-category payment. Vorhandenen Bankkopf und seine Entry-Kontierung verwenden, keine doppelte Zahlungsbuchung. Konto-IDs unverändert übergeben.
@@ -558,7 +558,7 @@ Separate Steuernummer-Ergänzung:
 
 ### account add
 
-vibe-accounting account add
+openfibu account add
 account add: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
 Wirkung: write
 Optionen:
@@ -578,11 +578,11 @@ Optionen:
   --skr-account <string>
   --cash
 Beispiel:
-  vibe-accounting account add --name '<text>' --instance http://localhost:3020
+  openfibu account add --name '<text>' --instance http://localhost:3020
 
 ### account delete
 
-vibe-accounting account delete
+openfibu account delete
 Löschen:
   rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
   can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
@@ -604,11 +604,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting account delete --id '<uuid>' --instance http://localhost:3020
+  openfibu account delete --id '<uuid>' --instance http://localhost:3020
 
 ### account get
 
-vibe-accounting account get
+openfibu account get
 account get: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Alias für: account show
@@ -624,11 +624,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting account get --id '<uuid>' --instance http://localhost:3020
+  openfibu account get --id '<uuid>' --instance http://localhost:3020
 
 ### account history
 
-vibe-accounting account history
+openfibu account history
 account history: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Argumente: id (optional)
@@ -645,11 +645,11 @@ Optionen:
   --limit <integer>
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting account history --id '<uuid>' --instance http://localhost:3020
+  openfibu account history --id '<uuid>' --instance http://localhost:3020
 
 ### account list
 
-vibe-accounting account list
+openfibu account list
 account list: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Alias für: accounts
@@ -670,11 +670,11 @@ Optionen:
   --filters <json>
   --archived <boolean-string>: true|false
 Beispiel:
-  vibe-accounting account list --instance http://localhost:3020
+  openfibu account list --instance http://localhost:3020
 
 ### account rm
 
-vibe-accounting account rm
+openfibu account rm
 Löschen:
   rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
   can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
@@ -695,11 +695,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting account rm --id '<uuid>' --instance http://localhost:3020
+  openfibu account rm --id '<uuid>' --instance http://localhost:3020
 
 ### account show
 
-vibe-accounting account show
+openfibu account show
 account show: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Argumente: id (optional)
@@ -714,11 +714,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting account show --id '<uuid>' --instance http://localhost:3020
+  openfibu account show --id '<uuid>' --instance http://localhost:3020
 
 ### account update
 
-vibe-accounting account update
+openfibu account update
 account update: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
 Wirkung: write
 Argumente: id (optional)
@@ -743,11 +743,11 @@ Optionen:
 Bedingungen:
   {"when":{},"atLeastOne":["name","holder","iban","bic","bank-name","skr-account","cash","no-cash"]}
 Beispiel:
-  vibe-accounting account update --id '<uuid>' --name '<text>' --instance http://localhost:3020
+  openfibu account update --id '<uuid>' --name '<text>' --instance http://localhost:3020
 
 ### accounts
 
-vibe-accounting accounts
+openfibu accounts
 accounts: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Optionen:
@@ -767,11 +767,11 @@ Optionen:
   --filters <json>
   --archived <boolean-string>: true|false
 Beispiel:
-  vibe-accounting accounts --instance http://localhost:3020
+  openfibu accounts --instance http://localhost:3020
 
 ### article add
 
-vibe-accounting article add
+openfibu article add
 article add: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
 Wirkung: write
 Optionen:
@@ -790,11 +790,11 @@ Optionen:
   --active <boolean-string>: true|false
   --description <string>
 Beispiel:
-  vibe-accounting article add --name '<text>' --net-price 19.99 --instance http://localhost:3020
+  openfibu article add --name '<text>' --net-price 19.99 --instance http://localhost:3020
 
 ### article delete
 
-vibe-accounting article delete
+openfibu article delete
 Löschen:
   rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
   can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
@@ -816,11 +816,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting article delete --id '<uuid>' --instance http://localhost:3020
+  openfibu article delete --id '<uuid>' --instance http://localhost:3020
 
 ### article get
 
-vibe-accounting article get
+openfibu article get
 article get: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Alias für: article show
@@ -836,11 +836,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting article get --id '<uuid>' --instance http://localhost:3020
+  openfibu article get --id '<uuid>' --instance http://localhost:3020
 
 ### article list
 
-vibe-accounting article list
+openfibu article list
 article list: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Alias für: articles
@@ -862,11 +862,11 @@ Optionen:
   --filters <json>
   --archived <boolean-string>: true|false
 Beispiel:
-  vibe-accounting article list --instance http://localhost:3020
+  openfibu article list --instance http://localhost:3020
 
 ### article rm
 
-vibe-accounting article rm
+openfibu article rm
 Löschen:
   rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
   can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
@@ -887,11 +887,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting article rm --id '<uuid>' --instance http://localhost:3020
+  openfibu article rm --id '<uuid>' --instance http://localhost:3020
 
 ### article show
 
-vibe-accounting article show
+openfibu article show
 article show: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Argumente: id (optional)
@@ -906,11 +906,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting article show --id '<uuid>' --instance http://localhost:3020
+  openfibu article show --id '<uuid>' --instance http://localhost:3020
 
 ### article update
 
-vibe-accounting article update
+openfibu article update
 article update: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
 Wirkung: write
 Argumente: id (optional)
@@ -933,11 +933,11 @@ Optionen:
 Bedingungen:
   {"when":{},"atLeastOne":["name","net-price","unit","tax-rate","active","description"]}
 Beispiel:
-  vibe-accounting article update --id '<uuid>' --name '<text>' --instance http://localhost:3020
+  openfibu article update --id '<uuid>' --name '<text>' --instance http://localhost:3020
 
 ### articles
 
-vibe-accounting articles
+openfibu articles
 articles: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Optionen:
@@ -958,11 +958,11 @@ Optionen:
   --filters <json>
   --archived <boolean-string>: true|false
 Beispiel:
-  vibe-accounting articles --instance http://localhost:3020
+  openfibu articles --instance http://localhost:3020
 
 ### asset add
 
-vibe-accounting asset add
+openfibu asset add
 asset add: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
 Wirkung: write
 Optionen:
@@ -993,11 +993,11 @@ Bedingungen:
   {"when":{},"required":["movable-asset"],"values":{"movable-asset":"true"}}
   {"when":{"method":"gwg"},"required":["independently-usable"],"values":{"independently-usable":"true"},"forbidden":["parent-id"]}
 Beispiel:
-  vibe-accounting asset add --name '<text>' --acquired-at 2026-01-15 --cost 19.99 --method linear --booking-id '<uuid>' --movable-asset true --fixed-asset-coa-id '<uuid>' --depreciation-coa-id '<uuid>' --instance http://localhost:3020
+  openfibu asset add --name '<text>' --acquired-at 2026-01-15 --cost 19.99 --method linear --booking-id '<uuid>' --movable-asset true --fixed-asset-coa-id '<uuid>' --depreciation-coa-id '<uuid>' --instance http://localhost:3020
 
 ### asset delete
 
-vibe-accounting asset delete
+openfibu asset delete
 Löschen:
   rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
   can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
@@ -1019,11 +1019,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting asset delete --id '<uuid>' --instance http://localhost:3020
+  openfibu asset delete --id '<uuid>' --instance http://localhost:3020
 
 ### asset depreciate
 
-vibe-accounting asset depreciate
+openfibu asset depreciate
 asset depreciate: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
 Wirkung: write
 Argumente: id (optional)
@@ -1039,11 +1039,11 @@ Optionen:
   --year <integer> (Pflicht)
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting asset depreciate --year 2026 --id '<uuid>' --instance http://localhost:3020
+  openfibu asset depreciate --year 2026 --id '<uuid>' --instance http://localhost:3020
 
 ### asset dispose
 
-vibe-accounting asset dispose
+openfibu asset dispose
 asset dispose: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
 Wirkung: write
 Argumente: id (optional)
@@ -1068,11 +1068,11 @@ Bedingungen:
   {"when":{"kind":"invoiced-sale"},"required":["sale-invoice-id","sale-revenue-booking-id"]}
   {"when":{"kind":"scrapping"},"forbidden":["sale-invoice-id","sale-revenue-booking-id"]}
 Beispiel:
-  vibe-accounting asset dispose --disposed-at 2026-01-15 --kind scrapping --reason '<text>' --document-id '<uuid>' --residual-coa-id '<uuid>' --id '<uuid>' --instance http://localhost:3020
+  openfibu asset dispose --disposed-at 2026-01-15 --kind scrapping --reason '<text>' --document-id '<uuid>' --residual-coa-id '<uuid>' --id '<uuid>' --instance http://localhost:3020
 
 ### asset get
 
-vibe-accounting asset get
+openfibu asset get
 asset get: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Alias für: asset show
@@ -1088,11 +1088,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting asset get --id '<uuid>' --instance http://localhost:3020
+  openfibu asset get --id '<uuid>' --instance http://localhost:3020
 
 ### asset list
 
-vibe-accounting asset list
+openfibu asset list
 asset list: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Alias für: assets
@@ -1115,11 +1115,11 @@ Optionen:
   --parent-id <string>
   --archived <boolean-string>: true|false
 Beispiel:
-  vibe-accounting asset list --instance http://localhost:3020
+  openfibu asset list --instance http://localhost:3020
 
 ### asset rm
 
-vibe-accounting asset rm
+openfibu asset rm
 Löschen:
   rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
   can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
@@ -1140,11 +1140,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting asset rm --id '<uuid>' --instance http://localhost:3020
+  openfibu asset rm --id '<uuid>' --instance http://localhost:3020
 
 ### asset schedule
 
-vibe-accounting asset schedule
+openfibu asset schedule
 asset schedule: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Argumente: id (optional)
@@ -1159,11 +1159,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting asset schedule --id '<uuid>' --instance http://localhost:3020
+  openfibu asset schedule --id '<uuid>' --instance http://localhost:3020
 
 ### asset show
 
-vibe-accounting asset show
+openfibu asset show
 asset show: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Argumente: id (optional)
@@ -1178,11 +1178,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting asset show --id '<uuid>' --instance http://localhost:3020
+  openfibu asset show --id '<uuid>' --instance http://localhost:3020
 
 ### asset update
 
-vibe-accounting asset update
+openfibu asset update
 asset update: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
 Wirkung: write
 Argumente: id (optional)
@@ -1210,11 +1210,11 @@ Optionen:
 Bedingungen:
   {"when":{},"atLeastOne":["name","category-id","category","acquired-at","cost","method","useful-life","notes","parent-id","booking-id","declining-rate"]}
 Beispiel:
-  vibe-accounting asset update --id '<uuid>' --name '<text>' --instance http://localhost:3020
+  openfibu asset update --id '<uuid>' --name '<text>' --instance http://localhost:3020
 
 ### asset-categories
 
-vibe-accounting asset-categories
+openfibu asset-categories
 asset-categories: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Optionen:
@@ -1227,11 +1227,11 @@ Optionen:
   --timeout-ms <integer>
   --version
 Beispiel:
-  vibe-accounting asset-categories --instance http://localhost:3020
+  openfibu asset-categories --instance http://localhost:3020
 
 ### asset-category get
 
-vibe-accounting asset-category get
+openfibu asset-category get
 asset-category get: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Alias für: asset-category show
@@ -1247,11 +1247,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting asset-category get --id '<uuid>' --instance http://localhost:3020
+  openfibu asset-category get --id '<uuid>' --instance http://localhost:3020
 
 ### asset-category list
 
-vibe-accounting asset-category list
+openfibu asset-category list
 asset-category list: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Alias für: asset-categories
@@ -1265,11 +1265,11 @@ Optionen:
   --timeout-ms <integer>
   --version
 Beispiel:
-  vibe-accounting asset-category list --instance http://localhost:3020
+  openfibu asset-category list --instance http://localhost:3020
 
 ### asset-category show
 
-vibe-accounting asset-category show
+openfibu asset-category show
 asset-category show: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Argumente: id (optional)
@@ -1284,11 +1284,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting asset-category show --id '<uuid>' --instance http://localhost:3020
+  openfibu asset-category show --id '<uuid>' --instance http://localhost:3020
 
 ### assets
 
-vibe-accounting assets
+openfibu assets
 assets: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Optionen:
@@ -1310,11 +1310,11 @@ Optionen:
   --parent-id <string>
   --archived <boolean-string>: true|false
 Beispiel:
-  vibe-accounting assets --instance http://localhost:3020
+  openfibu assets --instance http://localhost:3020
 
 ### auth login
 
-vibe-accounting auth login
+openfibu auth login
 Prüft /health und /v1/stats und speichert den Token privat. Keine Tokenausgabe. Pipe/Datei erlauben genau einen abschließenden LF oder CRLF, keine Leerzeichen.
 Wirkung: local-write
 Optionen:
@@ -1332,11 +1332,11 @@ Optionen:
 Bedingungen:
   {"when":{},"exactlyOne":["token","token-stdin","token-file"]}
 Beispiel:
-  vibe-accounting auth login --token-stdin --instance http://localhost:3020
+  openfibu auth login --token-stdin --instance http://localhost:3020
 
 ### auth logout
 
-vibe-accounting auth logout
+openfibu auth logout
 auth logout: Lokaler CLI-Befehl.
 Wirkung: local-write
 Optionen:
@@ -1349,11 +1349,11 @@ Optionen:
   --timeout-ms <integer>
   --version
 Beispiel:
-  vibe-accounting auth logout --instance http://localhost:3020
+  openfibu auth logout --instance http://localhost:3020
 
 ### auth whoami
 
-vibe-accounting auth whoami
+openfibu auth whoami
 auth whoami: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Optionen:
@@ -1366,11 +1366,11 @@ Optionen:
   --timeout-ms <integer>
   --version
 Beispiel:
-  vibe-accounting auth whoami --instance http://localhost:3020
+  openfibu auth whoami --instance http://localhost:3020
 
 ### booking add
 
-vibe-accounting booking add
+openfibu booking add
 Immer Entwurf bis zur Periodensperre, auch mit beiden Konten.
 Steuerfälle ausschließlich vom Server lesen: booking tax-cases --json.
 Der Katalog liefert Modellversion, stabile IDs, Unterfälle, zulässige Sätze, Vorsteuerbehandlungen, Pflichtfelder und getrennten Support für capture, posting, correction, ustva und datev samt blocking_reason. Ein erfasster Fall ist keine Buchungs- oder Exportfreigabe.
@@ -1386,7 +1386,7 @@ Steuersätze bleiben Prozentwerte, 0.19 ist nicht 19 Prozent. known mit 0 ist ei
 Inlandskauf ohne Umsatzsteuer und ohne Vorsteuerabzug: --tax-category domestic-purchase --tax-subcase null --tax-rate-status not-applicable --tax-rate null --tax-amount 0 --input-tax-deduction not-deductible --posting-kind manual. Der gewöhnliche Unterfall ordinary ist ebenfalls zulässig; kein neuer Gebührenfall. --tax-amount 0 sendet tax_amount_eur:"0", die Rücklesung muss tax_amount:0 bestätigen.
 DATEV 490 bezeichnet die Exportzuordnung für bewusst keinen Vorsteuerabzug, keinen neuen Steuerfall und keinen Ausschluss von Reverse Charge. Bekannte 7/19 Prozent samt Steuerbetrag und tatsächliche RC-Fälle behalten ihre Angaben; not-deductible allein löscht keine Steuer. Konto, Anbietername oder Steuerbetrag 0 begründen keine Umklassifizierung. Reine Kursdifferenzen sind kein Inlandskauf. DATEV-Ausgaben bleiben insgesamt bis zur gesonderten Abnahme gesperrt.
 Lokales Syntaxbeispiel, nur nach belegtem Auftrag mit eigenen IDs verwenden:
-  vibe-accounting booking add --instance http://localhost:3020 --type entry --date '<belegter-tag>' --amount '<belegter-eur-betrag>' --coa '<sollkonto-id>' --counter-coa '<habenkonto-id>' --document-id '<original-id>' --currency EUR --tax-category domestic-purchase --tax-subcase null --tax-rate-status not-applicable --tax-rate null --tax-amount 0 --input-tax-deduction not-deductible --posting-kind manual --json
+  openfibu booking add --instance http://localhost:3020 --type entry --date '<belegter-tag>' --amount '<belegter-eur-betrag>' --coa '<sollkonto-id>' --counter-coa '<habenkonto-id>' --document-id '<original-id>' --currency EUR --tax-category domestic-purchase --tax-subcase null --tax-rate-status not-applicable --tax-rate null --tax-amount 0 --input-tax-deduction not-deductible --posting-kind manual --json
 Dieselben Steuerflags gelten bei booking update --id '<entwurfs-id>' und booking entry add --id '<bankkopf-id>' --amount '<belegter-eur-betrag>'. Updates löschen keine ausgelassenen Altwerte, Teilabzugsfelder bei einer belegten Änderung ausdrücklich mit null leeren. Es gibt kein booking --dry-run. booking show liest den Entwurf, period preview prüft die ganze Periode schreibfrei; weder Lesen noch Vorschau speichern oder sperren.
 Neue Buchungen und Splits bleiben draft, auch mit beiden Konten. Festschreibung nur mit period preview und explizitem period lock. Generierte Quellbuchungen bleiben geschützte Entwürfe bis zur Periodensperre.
 Stammkapital: non-taxable-outside-exchange mit tax_subcase share-capital-contribution, tax_rate_status not-applicable, tax_rate null und input_tax_deduction not-applicable. Kapitalentstehung SKR04 Soll 1298 an Haben 2900 und Einzahlung Soll 1800 an Haben 1298 bleiben getrennt. Für die reine Einzahlung --posting-kind payment, nicht --tax-category payment. Vorhandenen Bankkopf und seine Entry-Kontierung verwenden, keine doppelte Zahlungsbuchung. Konto-IDs unverändert übergeben.
@@ -1428,11 +1428,11 @@ Optionen:
   --posting-kind <string>: manual|payment
   --document-id <string>
 Beispiel:
-  vibe-accounting booking add --type bank --date 2026-01-15 --amount 19.99 --instance http://localhost:3020
+  openfibu booking add --type bank --date 2026-01-15 --amount 19.99 --instance http://localhost:3020
 
 ### booking capital classify
 
-vibe-accounting booking capital classify
+openfibu booking capital classify
 Historischer Altfallweg, nicht der neue Steuerfall- oder Korrekturweg. Keine Reparaturfreigabe. Append-only Entscheidung für den belegten posted-Altfall EUR, SKR04 Soll 1298 an Haben 2900, exempt-review zu non-taxable-capital, Steuer null. Originaljournal bleibt unverändert. Nur Owner, bei Token write und admin erforderlich. --expected-fingerprint aus der aktuellen booking capital preview unverändert übernehmen, --document-id und --reason ausdrücklich setzen. Gesperrte Perioden, ungeeignete Quellen und Wiederholungen werden abgewiesen. Produktiver Lauf nur nach gesonderter Freigabe; danach booking capital show und UStVA rücklesen. Kein Storno und kein Journal-PUT.
 Wirkung: write
 Argumente: id (optional)
@@ -1450,11 +1450,11 @@ Optionen:
   --expected-fingerprint <string> (Pflicht)
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting booking capital classify --document-id '<uuid>' --reason '<text>' --expected-fingerprint '<64-kleine-hexzeichen-aus-preview>' --id '<uuid>' --instance http://localhost:3020
+  openfibu booking capital classify --document-id '<uuid>' --reason '<text>' --expected-fingerprint '<64-kleine-hexzeichen-aus-preview>' --id '<uuid>' --instance http://localhost:3020
 
 ### booking capital get
 
-vibe-accounting booking capital get
+openfibu booking capital get
 Historischer Altfallweg, nicht für neue Stammkapitalbuchungen. Liest die unveränderliche Kapital-Klassifikationsentscheidung oder null. Nach classify genau diesen Eintrag und die UStVA erneut lesen.
 Wirkung: read
 Alias für: booking capital show
@@ -1470,11 +1470,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting booking capital get --id '<uuid>' --instance http://localhost:3020
+  openfibu booking capital get --id '<uuid>' --instance http://localhost:3020
 
 ### booking capital preview
 
-vibe-accounting booking capital preview
+openfibu booking capital preview
 Historischer Altfallweg, nicht für neue Stammkapitalbuchungen. Liest die aktuelle Kapital-Klassifikationsvorschau samt Fingerprint und Originalnachweisen. Keine Änderung und keine Freigabe. Vor classify Quelle und Beleg prüfen.
 Wirkung: read
 Argumente: id (optional)
@@ -1489,11 +1489,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting booking capital preview --id '<uuid>' --instance http://localhost:3020
+  openfibu booking capital preview --id '<uuid>' --instance http://localhost:3020
 
 ### booking capital show
 
-vibe-accounting booking capital show
+openfibu booking capital show
 Historischer Altfallweg, nicht für neue Stammkapitalbuchungen. Liest die unveränderliche Kapital-Klassifikationsentscheidung oder null. Nach classify genau diesen Eintrag und die UStVA erneut lesen.
 Wirkung: read
 Argumente: id (optional)
@@ -1508,11 +1508,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting booking capital show --id '<uuid>' --instance http://localhost:3020
+  openfibu booking capital show --id '<uuid>' --instance http://localhost:3020
 
 ### booking capture-policy
 
-vibe-accounting booking capture-policy
+openfibu booking capture-policy
 Liest die aktuelle optionale interne Erfassungsrichtlinie oder null. Kein Pflicht-Setup für Bankimport, Festschreibung oder UStVA. Token-Scope read erforderlich. Keine Richtlinie wird angelegt.
 Wirkung: read
 Optionen:
@@ -1525,15 +1525,15 @@ Optionen:
   --timeout-ms <integer>
   --version
 Beispiel:
-  vibe-accounting booking capture-policy --instance http://localhost:3020
+  openfibu booking capture-policy --instance http://localhost:3020
 
 ### booking capture-policy add
 
-vibe-accounting booking capture-policy add
+openfibu booking capture-policy add
 Die interne Erfassungsrichtlinie ist optional, keine Voraussetzung für Bankimport, Festschreibung oder UStVA. Ohne Richtlinie keine geratenen Fristen oder automatische Anlage.
 booking controls liest blocking_issues für echte Nachweis-, Journal- und offene Zuordnungsprobleme getrennt von warning_issues für nicht blockierende interne Frist- und Historienhinweise. Historische issues und capture_reviewed bleiben sichtbar; sie sind keine pauschale Sperre. Routinevorgänge mit ausreichenden Originalnachweisen brauchen keine zusätzliche Owner-Einzelprüfung. capture_review bleibt eine freiwillige historische Erklärung, keine Pflicht zum Entsperren.
 Token-Scope read erforderlich. Keine Freigabe, Rückdatierung oder Umschreibung bestehender Historie. --json liefert die vollständigen API-Felder. Fehlende Kontrollarrays älterer Server bleiben unbekannt, nicht automatisch leer.
-Erfassungsrichtlinien schreiben erfordert die aktuelle Owner-Rolle im Zielmandanten und beide Token-Scopes write und admin. read ist zusätzlich für Anmeldung und Rücklesung nötig. Als Owner mit Web-Session unter /settings/tokens der zugehörigen Web-Instanz ausdrücklich read, write und admin samt Laufzeit wählen. Den neuen Token privat speichern und mit vibe-accounting auth login --token-file <private-datei> --instance <ziel-url> anmelden. Bestehende Tokens werden nicht hochgestuft.
+Erfassungsrichtlinien schreiben erfordert die aktuelle Owner-Rolle im Zielmandanten und beide Token-Scopes write und admin. read ist zusätzlich für Anmeldung und Rücklesung nötig. Als Owner mit Web-Session unter /settings/tokens der zugehörigen Web-Instanz ausdrücklich read, write und admin samt Laufzeit wählen. Den neuen Token privat speichern und mit openfibu auth login --token-file <private-datei> --instance <ziel-url> anmelden. Bestehende Tokens werden nicht hochgestuft.
 Nur bei ausdrücklich gewünschter Richtlinie alle Felder angeben. Interne Fristen, keine gesetzlichen Standardfristen. Leere Barkassenliste ausdrücklich mit --cash-coa-ids '[]' angeben. Jede Anlage erzeugt eine neue historische Richtlinie, keine Rückdatierung. Danach mit booking capture-policy --json und booking controls --json auf derselben Instanz zurücklesen. Historische Erfassungslücken und fehlende Originalnachweise bleiben sichtbar. Bei unklarem Transportausgang zuerst lesen, nicht blind erneut anlegen.
 Wirkung: write
 Optionen:
@@ -1551,11 +1551,11 @@ Optionen:
   --timezone <string> (Pflicht)
   --reason <string> (Pflicht)
 Beispiel:
-  vibe-accounting booking capture-policy add --general-capture-days 1 --draft-post-days 1 --cash-coa-ids '[]' --timezone '<text>' --reason '<text>' --instance http://localhost:3020
+  openfibu booking capture-policy add --general-capture-days 1 --draft-post-days 1 --cash-coa-ids '[]' --timezone '<text>' --reason '<text>' --instance http://localhost:3020
 
 ### booking controls
 
-vibe-accounting booking controls
+openfibu booking controls
 Die interne Erfassungsrichtlinie ist optional, keine Voraussetzung für Bankimport, Festschreibung oder UStVA. Ohne Richtlinie keine geratenen Fristen oder automatische Anlage.
 booking controls liest blocking_issues für echte Nachweis-, Journal- und offene Zuordnungsprobleme getrennt von warning_issues für nicht blockierende interne Frist- und Historienhinweise. Historische issues und capture_reviewed bleiben sichtbar; sie sind keine pauschale Sperre. Routinevorgänge mit ausreichenden Originalnachweisen brauchen keine zusätzliche Owner-Einzelprüfung. capture_review bleibt eine freiwillige historische Erklärung, keine Pflicht zum Entsperren.
 Token-Scope read erforderlich. Keine Freigabe, Rückdatierung oder Umschreibung bestehender Historie. --json liefert die vollständigen API-Felder. Fehlende Kontrollarrays älterer Server bleiben unbekannt, nicht automatisch leer.
@@ -1572,11 +1572,11 @@ Optionen:
   --from <date>
   --to <date>
 Beispiel:
-  vibe-accounting booking controls --instance http://localhost:3020
+  openfibu booking controls --instance http://localhost:3020
 
 ### booking delete
 
-vibe-accounting booking delete
+openfibu booking delete
 Löschen:
   rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
   can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
@@ -1598,11 +1598,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting booking delete --id '<uuid>' --instance http://localhost:3020
+  openfibu booking delete --id '<uuid>' --instance http://localhost:3020
 
 ### booking entry add
 
-vibe-accounting booking entry add
+openfibu booking entry add
 Erstellt standardmäßig eine Entry-Kontierung als Entwurf am angegebenen Bankkopf. Die API prüft denselben Steuerfallvertrag wie bei booking add. Rücklesung prüft die konkrete Kind-ID und parent_booking_id.
 Steuerfälle ausschließlich vom Server lesen: booking tax-cases --json.
 Der Katalog liefert Modellversion, stabile IDs, Unterfälle, zulässige Sätze, Vorsteuerbehandlungen, Pflichtfelder und getrennten Support für capture, posting, correction, ustva und datev samt blocking_reason. Ein erfasster Fall ist keine Buchungs- oder Exportfreigabe.
@@ -1618,7 +1618,7 @@ Steuersätze bleiben Prozentwerte, 0.19 ist nicht 19 Prozent. known mit 0 ist ei
 Inlandskauf ohne Umsatzsteuer und ohne Vorsteuerabzug: --tax-category domestic-purchase --tax-subcase null --tax-rate-status not-applicable --tax-rate null --tax-amount 0 --input-tax-deduction not-deductible --posting-kind manual. Der gewöhnliche Unterfall ordinary ist ebenfalls zulässig; kein neuer Gebührenfall. --tax-amount 0 sendet tax_amount_eur:"0", die Rücklesung muss tax_amount:0 bestätigen.
 DATEV 490 bezeichnet die Exportzuordnung für bewusst keinen Vorsteuerabzug, keinen neuen Steuerfall und keinen Ausschluss von Reverse Charge. Bekannte 7/19 Prozent samt Steuerbetrag und tatsächliche RC-Fälle behalten ihre Angaben; not-deductible allein löscht keine Steuer. Konto, Anbietername oder Steuerbetrag 0 begründen keine Umklassifizierung. Reine Kursdifferenzen sind kein Inlandskauf. DATEV-Ausgaben bleiben insgesamt bis zur gesonderten Abnahme gesperrt.
 Lokales Syntaxbeispiel, nur nach belegtem Auftrag mit eigenen IDs verwenden:
-  vibe-accounting booking add --instance http://localhost:3020 --type entry --date '<belegter-tag>' --amount '<belegter-eur-betrag>' --coa '<sollkonto-id>' --counter-coa '<habenkonto-id>' --document-id '<original-id>' --currency EUR --tax-category domestic-purchase --tax-subcase null --tax-rate-status not-applicable --tax-rate null --tax-amount 0 --input-tax-deduction not-deductible --posting-kind manual --json
+  openfibu booking add --instance http://localhost:3020 --type entry --date '<belegter-tag>' --amount '<belegter-eur-betrag>' --coa '<sollkonto-id>' --counter-coa '<habenkonto-id>' --document-id '<original-id>' --currency EUR --tax-category domestic-purchase --tax-subcase null --tax-rate-status not-applicable --tax-rate null --tax-amount 0 --input-tax-deduction not-deductible --posting-kind manual --json
 Dieselben Steuerflags gelten bei booking update --id '<entwurfs-id>' und booking entry add --id '<bankkopf-id>' --amount '<belegter-eur-betrag>'. Updates löschen keine ausgelassenen Altwerte, Teilabzugsfelder bei einer belegten Änderung ausdrücklich mit null leeren. Es gibt kein booking --dry-run. booking show liest den Entwurf, period preview prüft die ganze Periode schreibfrei; weder Lesen noch Vorschau speichern oder sperren.
 Neue Buchungen und Splits bleiben draft, auch mit beiden Konten. Festschreibung nur mit period preview und explizitem period lock. Generierte Quellbuchungen bleiben geschützte Entwürfe bis zur Periodensperre.
 Stammkapital: non-taxable-outside-exchange mit tax_subcase share-capital-contribution, tax_rate_status not-applicable, tax_rate null und input_tax_deduction not-applicable. Kapitalentstehung SKR04 Soll 1298 an Haben 2900 und Einzahlung Soll 1800 an Haben 1298 bleiben getrennt. Für die reine Einzahlung --posting-kind payment, nicht --tax-category payment. Vorhandenen Bankkopf und seine Entry-Kontierung verwenden, keine doppelte Zahlungsbuchung. Konto-IDs unverändert übergeben.
@@ -1660,11 +1660,11 @@ Optionen:
   --document-id <string>
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting booking entry add --amount 19.99 --id '<uuid>' --instance http://localhost:3020
+  openfibu booking entry add --amount 19.99 --id '<uuid>' --instance http://localhost:3020
 
 ### booking evidence add
 
-vibe-accounting booking evidence add
+openfibu booking evidence add
 Verknüpft einen Originalnachweis oder ergänzt eine ausdrücklich gewählte historische Erklärung. capture_review ist freiwillig, keine Pflicht für Routinevorgänge und keine Journalfreigabe. internal_exception bleibt eine begründete Owner-Ausnahme ohne Vorsteuer. Vorhandene Nachweise und Historie bleiben unverändert.
 Wirkung: write
 Argumente: id (optional)
@@ -1686,11 +1686,11 @@ Bedingungen:
   {"when":{"kind":"internal_exception"},"required":["reason","no-input-vat"],"values":{"no-input-vat":"true"}}
   {"when":{"kind":"capture_review"},"required":["reason"]}
 Beispiel:
-  vibe-accounting booking evidence add --kind original --document-id '<uuid>' --id '<uuid>' --instance http://localhost:3020
+  openfibu booking evidence add --kind original --document-id '<uuid>' --id '<uuid>' --instance http://localhost:3020
 
 ### booking evidence list
 
-vibe-accounting booking evidence list
+openfibu booking evidence list
 booking evidence list: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Argumente: id (optional)
@@ -1705,11 +1705,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting booking evidence list --id '<uuid>' --instance http://localhost:3020
+  openfibu booking evidence list --id '<uuid>' --instance http://localhost:3020
 
 ### booking get
 
-vibe-accounting booking get
+openfibu booking get
 Ein Bankkopf ist die importierte Bankquelle, keine Journalbuchung. allocation_status beschreibt die Zuordnung: unassigned|partial|complete. journal_status beschreibt die Festschreibung der verknüpften Entries: unposted|partial|posted. Diese Felder gelten nur für Bankköpfe; Entries liefern null und behalten ihren eigenen lifecycle draft|posted|reversed.
 status open|linked|ok und lifecycle bleiben getrennt erhalten. linked bedeutet keine Festschreibung. Fehlende oder unbekannte Statusfelder älterer Server bleiben unbekannt; keine Ableitung aus linked, Konten oder Bankkopf-lifecycle. --json erhält alle API-Felder unverändert.
 Löschen:
@@ -1733,7 +1733,7 @@ Steuersätze bleiben Prozentwerte, 0.19 ist nicht 19 Prozent. known mit 0 ist ei
 Inlandskauf ohne Umsatzsteuer und ohne Vorsteuerabzug: --tax-category domestic-purchase --tax-subcase null --tax-rate-status not-applicable --tax-rate null --tax-amount 0 --input-tax-deduction not-deductible --posting-kind manual. Der gewöhnliche Unterfall ordinary ist ebenfalls zulässig; kein neuer Gebührenfall. --tax-amount 0 sendet tax_amount_eur:"0", die Rücklesung muss tax_amount:0 bestätigen.
 DATEV 490 bezeichnet die Exportzuordnung für bewusst keinen Vorsteuerabzug, keinen neuen Steuerfall und keinen Ausschluss von Reverse Charge. Bekannte 7/19 Prozent samt Steuerbetrag und tatsächliche RC-Fälle behalten ihre Angaben; not-deductible allein löscht keine Steuer. Konto, Anbietername oder Steuerbetrag 0 begründen keine Umklassifizierung. Reine Kursdifferenzen sind kein Inlandskauf. DATEV-Ausgaben bleiben insgesamt bis zur gesonderten Abnahme gesperrt.
 Lokales Syntaxbeispiel, nur nach belegtem Auftrag mit eigenen IDs verwenden:
-  vibe-accounting booking add --instance http://localhost:3020 --type entry --date '<belegter-tag>' --amount '<belegter-eur-betrag>' --coa '<sollkonto-id>' --counter-coa '<habenkonto-id>' --document-id '<original-id>' --currency EUR --tax-category domestic-purchase --tax-subcase null --tax-rate-status not-applicable --tax-rate null --tax-amount 0 --input-tax-deduction not-deductible --posting-kind manual --json
+  openfibu booking add --instance http://localhost:3020 --type entry --date '<belegter-tag>' --amount '<belegter-eur-betrag>' --coa '<sollkonto-id>' --counter-coa '<habenkonto-id>' --document-id '<original-id>' --currency EUR --tax-category domestic-purchase --tax-subcase null --tax-rate-status not-applicable --tax-rate null --tax-amount 0 --input-tax-deduction not-deductible --posting-kind manual --json
 Dieselben Steuerflags gelten bei booking update --id '<entwurfs-id>' und booking entry add --id '<bankkopf-id>' --amount '<belegter-eur-betrag>'. Updates löschen keine ausgelassenen Altwerte, Teilabzugsfelder bei einer belegten Änderung ausdrücklich mit null leeren. Es gibt kein booking --dry-run. booking show liest den Entwurf, period preview prüft die ganze Periode schreibfrei; weder Lesen noch Vorschau speichern oder sperren.
 Neue Buchungen und Splits bleiben draft, auch mit beiden Konten. Festschreibung nur mit period preview und explizitem period lock. Generierte Quellbuchungen bleiben geschützte Entwürfe bis zur Periodensperre.
 Stammkapital: non-taxable-outside-exchange mit tax_subcase share-capital-contribution, tax_rate_status not-applicable, tax_rate null und input_tax_deduction not-applicable. Kapitalentstehung SKR04 Soll 1298 an Haben 2900 und Einzahlung Soll 1800 an Haben 1298 bleiben getrennt. Für die reine Einzahlung --posting-kind payment, nicht --tax-category payment. Vorhandenen Bankkopf und seine Entry-Kontierung verwenden, keine doppelte Zahlungsbuchung. Konto-IDs unverändert übergeben.
@@ -1752,11 +1752,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting booking get --id '<uuid>' --instance http://localhost:3020
+  openfibu booking get --id '<uuid>' --instance http://localhost:3020
 
 ### booking journal
 
-vibe-accounting booking journal
+openfibu booking journal
 GET /v1/bookings/journal, nur Journal-Entries, keine Bankköpfe und keine zusätzliche Steuerberechnung. Stabile serverseitige Pagination und originale Kontenwirkung, Rohdaten inklusive aller Steuerfelder, Kontext, Rolle, Modell-/Regelversionen und null. lifecycle ausschließlich draft|posted|reversed. --direction statt --order.
 Wirkung: read
 Optionen:
@@ -1781,11 +1781,11 @@ Optionen:
   --direction <string>: asc|desc
   --archived <boolean-string>: true|false
 Beispiel:
-  vibe-accounting booking journal --instance http://localhost:3020
+  openfibu booking journal --instance http://localhost:3020
 
 ### booking journal get
 
-vibe-accounting booking journal get
+openfibu booking journal get
 GET /v1/bookings/journal/:id mit sämtlichen Steuerangaben, Nachweisen, Ursprüngen, Historie und Blockern. JSON unverändert, null ist kein Nullsteuersatz. Keine Mutation.
 Wirkung: read
 Alias für: booking journal show
@@ -1801,11 +1801,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting booking journal get --id '<uuid>' --instance http://localhost:3020
+  openfibu booking journal get --id '<uuid>' --instance http://localhost:3020
 
 ### booking journal show
 
-vibe-accounting booking journal show
+openfibu booking journal show
 GET /v1/bookings/journal/:id mit sämtlichen Steuerangaben, Nachweisen, Ursprüngen, Historie und Blockern. JSON unverändert, null ist kein Nullsteuersatz. Keine Mutation.
 Wirkung: read
 Argumente: id (optional)
@@ -1820,11 +1820,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting booking journal show --id '<uuid>' --instance http://localhost:3020
+  openfibu booking journal show --id '<uuid>' --instance http://localhost:3020
 
 ### booking link-doc
 
-vibe-accounting booking link-doc
+openfibu booking link-doc
 booking link-doc: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
 Wirkung: write
 Argumente: id (optional)
@@ -1840,11 +1840,11 @@ Optionen:
   --id <string> (Pflicht)
   --document-id <string> (Pflicht)
 Beispiel:
-  vibe-accounting booking link-doc --id '<uuid>' --document-id '<uuid>' --instance http://localhost:3020
+  openfibu booking link-doc --id '<uuid>' --document-id '<uuid>' --instance http://localhost:3020
 
 ### booking list
 
-vibe-accounting booking list
+openfibu booking list
 Ein Bankkopf ist die importierte Bankquelle, keine Journalbuchung. allocation_status beschreibt die Zuordnung: unassigned|partial|complete. journal_status beschreibt die Festschreibung der verknüpften Entries: unposted|partial|posted. Diese Felder gelten nur für Bankköpfe; Entries liefern null und behalten ihren eigenen lifecycle draft|posted|reversed.
 status open|linked|ok und lifecycle bleiben getrennt erhalten. linked bedeutet keine Festschreibung. Fehlende oder unbekannte Statusfelder älterer Server bleiben unbekannt; keine Ableitung aus linked, Konten oder Bankkopf-lifecycle. --json erhält alle API-Felder unverändert.
 Löschen:
@@ -1868,7 +1868,7 @@ Steuersätze bleiben Prozentwerte, 0.19 ist nicht 19 Prozent. known mit 0 ist ei
 Inlandskauf ohne Umsatzsteuer und ohne Vorsteuerabzug: --tax-category domestic-purchase --tax-subcase null --tax-rate-status not-applicable --tax-rate null --tax-amount 0 --input-tax-deduction not-deductible --posting-kind manual. Der gewöhnliche Unterfall ordinary ist ebenfalls zulässig; kein neuer Gebührenfall. --tax-amount 0 sendet tax_amount_eur:"0", die Rücklesung muss tax_amount:0 bestätigen.
 DATEV 490 bezeichnet die Exportzuordnung für bewusst keinen Vorsteuerabzug, keinen neuen Steuerfall und keinen Ausschluss von Reverse Charge. Bekannte 7/19 Prozent samt Steuerbetrag und tatsächliche RC-Fälle behalten ihre Angaben; not-deductible allein löscht keine Steuer. Konto, Anbietername oder Steuerbetrag 0 begründen keine Umklassifizierung. Reine Kursdifferenzen sind kein Inlandskauf. DATEV-Ausgaben bleiben insgesamt bis zur gesonderten Abnahme gesperrt.
 Lokales Syntaxbeispiel, nur nach belegtem Auftrag mit eigenen IDs verwenden:
-  vibe-accounting booking add --instance http://localhost:3020 --type entry --date '<belegter-tag>' --amount '<belegter-eur-betrag>' --coa '<sollkonto-id>' --counter-coa '<habenkonto-id>' --document-id '<original-id>' --currency EUR --tax-category domestic-purchase --tax-subcase null --tax-rate-status not-applicable --tax-rate null --tax-amount 0 --input-tax-deduction not-deductible --posting-kind manual --json
+  openfibu booking add --instance http://localhost:3020 --type entry --date '<belegter-tag>' --amount '<belegter-eur-betrag>' --coa '<sollkonto-id>' --counter-coa '<habenkonto-id>' --document-id '<original-id>' --currency EUR --tax-category domestic-purchase --tax-subcase null --tax-rate-status not-applicable --tax-rate null --tax-amount 0 --input-tax-deduction not-deductible --posting-kind manual --json
 Dieselben Steuerflags gelten bei booking update --id '<entwurfs-id>' und booking entry add --id '<bankkopf-id>' --amount '<belegter-eur-betrag>'. Updates löschen keine ausgelassenen Altwerte, Teilabzugsfelder bei einer belegten Änderung ausdrücklich mit null leeren. Es gibt kein booking --dry-run. booking show liest den Entwurf, period preview prüft die ganze Periode schreibfrei; weder Lesen noch Vorschau speichern oder sperren.
 Neue Buchungen und Splits bleiben draft, auch mit beiden Konten. Festschreibung nur mit period preview und explizitem period lock. Generierte Quellbuchungen bleiben geschützte Entwürfe bis zur Periodensperre.
 Stammkapital: non-taxable-outside-exchange mit tax_subcase share-capital-contribution, tax_rate_status not-applicable, tax_rate null und input_tax_deduction not-applicable. Kapitalentstehung SKR04 Soll 1298 an Haben 2900 und Einzahlung Soll 1800 an Haben 1298 bleiben getrennt. Für die reine Einzahlung --posting-kind payment, nicht --tax-category payment. Vorhandenen Bankkopf und seine Entry-Kontierung verwenden, keine doppelte Zahlungsbuchung. Konto-IDs unverändert übergeben.
@@ -1901,11 +1901,11 @@ Optionen:
   --include-counter <boolean-string>: true|false
   --archived <boolean-string>: true|false
 Beispiel:
-  vibe-accounting booking list --instance http://localhost:3020
+  openfibu booking list --instance http://localhost:3020
 
 ### booking reverse
 
-vibe-accounting booking reverse
+openfibu booking reverse
 Erzeugt Gegenbuchung, löscht keine Buchungshistorie.
 Wirkung: write
 Argumente: id (optional)
@@ -1921,11 +1921,11 @@ Optionen:
   --id <string> (Pflicht)
   --reason <string>
 Beispiel:
-  vibe-accounting booking reverse --id '<uuid>' --instance http://localhost:3020
+  openfibu booking reverse --id '<uuid>' --instance http://localhost:3020
 
 ### booking rm
 
-vibe-accounting booking rm
+openfibu booking rm
 Löschen:
   rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
   can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
@@ -1946,11 +1946,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting booking rm --id '<uuid>' --instance http://localhost:3020
+  openfibu booking rm --id '<uuid>' --instance http://localhost:3020
 
 ### booking show
 
-vibe-accounting booking show
+openfibu booking show
 Ein Bankkopf ist die importierte Bankquelle, keine Journalbuchung. allocation_status beschreibt die Zuordnung: unassigned|partial|complete. journal_status beschreibt die Festschreibung der verknüpften Entries: unposted|partial|posted. Diese Felder gelten nur für Bankköpfe; Entries liefern null und behalten ihren eigenen lifecycle draft|posted|reversed.
 status open|linked|ok und lifecycle bleiben getrennt erhalten. linked bedeutet keine Festschreibung. Fehlende oder unbekannte Statusfelder älterer Server bleiben unbekannt; keine Ableitung aus linked, Konten oder Bankkopf-lifecycle. --json erhält alle API-Felder unverändert.
 Löschen:
@@ -1974,7 +1974,7 @@ Steuersätze bleiben Prozentwerte, 0.19 ist nicht 19 Prozent. known mit 0 ist ei
 Inlandskauf ohne Umsatzsteuer und ohne Vorsteuerabzug: --tax-category domestic-purchase --tax-subcase null --tax-rate-status not-applicable --tax-rate null --tax-amount 0 --input-tax-deduction not-deductible --posting-kind manual. Der gewöhnliche Unterfall ordinary ist ebenfalls zulässig; kein neuer Gebührenfall. --tax-amount 0 sendet tax_amount_eur:"0", die Rücklesung muss tax_amount:0 bestätigen.
 DATEV 490 bezeichnet die Exportzuordnung für bewusst keinen Vorsteuerabzug, keinen neuen Steuerfall und keinen Ausschluss von Reverse Charge. Bekannte 7/19 Prozent samt Steuerbetrag und tatsächliche RC-Fälle behalten ihre Angaben; not-deductible allein löscht keine Steuer. Konto, Anbietername oder Steuerbetrag 0 begründen keine Umklassifizierung. Reine Kursdifferenzen sind kein Inlandskauf. DATEV-Ausgaben bleiben insgesamt bis zur gesonderten Abnahme gesperrt.
 Lokales Syntaxbeispiel, nur nach belegtem Auftrag mit eigenen IDs verwenden:
-  vibe-accounting booking add --instance http://localhost:3020 --type entry --date '<belegter-tag>' --amount '<belegter-eur-betrag>' --coa '<sollkonto-id>' --counter-coa '<habenkonto-id>' --document-id '<original-id>' --currency EUR --tax-category domestic-purchase --tax-subcase null --tax-rate-status not-applicable --tax-rate null --tax-amount 0 --input-tax-deduction not-deductible --posting-kind manual --json
+  openfibu booking add --instance http://localhost:3020 --type entry --date '<belegter-tag>' --amount '<belegter-eur-betrag>' --coa '<sollkonto-id>' --counter-coa '<habenkonto-id>' --document-id '<original-id>' --currency EUR --tax-category domestic-purchase --tax-subcase null --tax-rate-status not-applicable --tax-rate null --tax-amount 0 --input-tax-deduction not-deductible --posting-kind manual --json
 Dieselben Steuerflags gelten bei booking update --id '<entwurfs-id>' und booking entry add --id '<bankkopf-id>' --amount '<belegter-eur-betrag>'. Updates löschen keine ausgelassenen Altwerte, Teilabzugsfelder bei einer belegten Änderung ausdrücklich mit null leeren. Es gibt kein booking --dry-run. booking show liest den Entwurf, period preview prüft die ganze Periode schreibfrei; weder Lesen noch Vorschau speichern oder sperren.
 Neue Buchungen und Splits bleiben draft, auch mit beiden Konten. Festschreibung nur mit period preview und explizitem period lock. Generierte Quellbuchungen bleiben geschützte Entwürfe bis zur Periodensperre.
 Stammkapital: non-taxable-outside-exchange mit tax_subcase share-capital-contribution, tax_rate_status not-applicable, tax_rate null und input_tax_deduction not-applicable. Kapitalentstehung SKR04 Soll 1298 an Haben 2900 und Einzahlung Soll 1800 an Haben 1298 bleiben getrennt. Für die reine Einzahlung --posting-kind payment, nicht --tax-category payment. Vorhandenen Bankkopf und seine Entry-Kontierung verwenden, keine doppelte Zahlungsbuchung. Konto-IDs unverändert übergeben.
@@ -1992,11 +1992,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting booking show --id '<uuid>' --instance http://localhost:3020
+  openfibu booking show --id '<uuid>' --instance http://localhost:3020
 
 ### booking suggest
 
-vibe-accounting booking suggest
+openfibu booking suggest
 booking suggest: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Optionen:
@@ -2010,11 +2010,11 @@ Optionen:
   --version
   --bank-id <string> (Pflicht)
 Beispiel:
-  vibe-accounting booking suggest --bank-id '<uuid>' --instance http://localhost:3020
+  openfibu booking suggest --bank-id '<uuid>' --instance http://localhost:3020
 
 ### booking tax-cases
 
-vibe-accounting booking tax-cases
+openfibu booking tax-cases
 GET /v1/bookings/tax-cases, ausschließlich lesend. Fall-IDs, Unterfälle, allowed_rates, input_tax_deductions und required_fields vom Server, kein zweiter Client-Katalog. Support capture/posting/correction/ustva/datev und blocking_reason getrennt anzeigen. --json erhält sämtliche API-Felder unverändert. Ein Katalogeintrag allein gibt keinen Vorgang frei.
 Wirkung: read
 Optionen:
@@ -2027,11 +2027,11 @@ Optionen:
   --timeout-ms <integer>
   --version
 Beispiel:
-  vibe-accounting booking tax-cases --instance http://localhost:3020
+  openfibu booking tax-cases --instance http://localhost:3020
 
 ### booking unlink-doc
 
-vibe-accounting booking unlink-doc
+openfibu booking unlink-doc
 booking unlink-doc: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
 Wirkung: write
 Argumente: id (optional)
@@ -2047,11 +2047,11 @@ Optionen:
   --id <string> (Pflicht)
   --document-id <string> (Pflicht)
 Beispiel:
-  vibe-accounting booking unlink-doc --id '<uuid>' --document-id '<uuid>' --instance http://localhost:3020
+  openfibu booking unlink-doc --id '<uuid>' --document-id '<uuid>' --instance http://localhost:3020
 
 ### booking update
 
-vibe-accounting booking update
+openfibu booking update
 Ändert nur Entwürfe. Ausgelassene Felder bleiben unverändert; die API prüft den vollständigen Entwurf.
 Steuerfälle ausschließlich vom Server lesen: booking tax-cases --json.
 Der Katalog liefert Modellversion, stabile IDs, Unterfälle, zulässige Sätze, Vorsteuerbehandlungen, Pflichtfelder und getrennten Support für capture, posting, correction, ustva und datev samt blocking_reason. Ein erfasster Fall ist keine Buchungs- oder Exportfreigabe.
@@ -2067,7 +2067,7 @@ Steuersätze bleiben Prozentwerte, 0.19 ist nicht 19 Prozent. known mit 0 ist ei
 Inlandskauf ohne Umsatzsteuer und ohne Vorsteuerabzug: --tax-category domestic-purchase --tax-subcase null --tax-rate-status not-applicable --tax-rate null --tax-amount 0 --input-tax-deduction not-deductible --posting-kind manual. Der gewöhnliche Unterfall ordinary ist ebenfalls zulässig; kein neuer Gebührenfall. --tax-amount 0 sendet tax_amount_eur:"0", die Rücklesung muss tax_amount:0 bestätigen.
 DATEV 490 bezeichnet die Exportzuordnung für bewusst keinen Vorsteuerabzug, keinen neuen Steuerfall und keinen Ausschluss von Reverse Charge. Bekannte 7/19 Prozent samt Steuerbetrag und tatsächliche RC-Fälle behalten ihre Angaben; not-deductible allein löscht keine Steuer. Konto, Anbietername oder Steuerbetrag 0 begründen keine Umklassifizierung. Reine Kursdifferenzen sind kein Inlandskauf. DATEV-Ausgaben bleiben insgesamt bis zur gesonderten Abnahme gesperrt.
 Lokales Syntaxbeispiel, nur nach belegtem Auftrag mit eigenen IDs verwenden:
-  vibe-accounting booking add --instance http://localhost:3020 --type entry --date '<belegter-tag>' --amount '<belegter-eur-betrag>' --coa '<sollkonto-id>' --counter-coa '<habenkonto-id>' --document-id '<original-id>' --currency EUR --tax-category domestic-purchase --tax-subcase null --tax-rate-status not-applicable --tax-rate null --tax-amount 0 --input-tax-deduction not-deductible --posting-kind manual --json
+  openfibu booking add --instance http://localhost:3020 --type entry --date '<belegter-tag>' --amount '<belegter-eur-betrag>' --coa '<sollkonto-id>' --counter-coa '<habenkonto-id>' --document-id '<original-id>' --currency EUR --tax-category domestic-purchase --tax-subcase null --tax-rate-status not-applicable --tax-rate null --tax-amount 0 --input-tax-deduction not-deductible --posting-kind manual --json
 Dieselben Steuerflags gelten bei booking update --id '<entwurfs-id>' und booking entry add --id '<bankkopf-id>' --amount '<belegter-eur-betrag>'. Updates löschen keine ausgelassenen Altwerte, Teilabzugsfelder bei einer belegten Änderung ausdrücklich mit null leeren. Es gibt kein booking --dry-run. booking show liest den Entwurf, period preview prüft die ganze Periode schreibfrei; weder Lesen noch Vorschau speichern oder sperren.
 Neue Buchungen und Splits bleiben draft, auch mit beiden Konten. Festschreibung nur mit period preview und explizitem period lock. Generierte Quellbuchungen bleiben geschützte Entwürfe bis zur Periodensperre.
 Stammkapital: non-taxable-outside-exchange mit tax_subcase share-capital-contribution, tax_rate_status not-applicable, tax_rate null und input_tax_deduction not-applicable. Kapitalentstehung SKR04 Soll 1298 an Haben 2900 und Einzahlung Soll 1800 an Haben 1298 bleiben getrennt. Für die reine Einzahlung --posting-kind payment, nicht --tax-category payment. Vorhandenen Bankkopf und seine Entry-Kontierung verwenden, keine doppelte Zahlungsbuchung. Konto-IDs unverändert übergeben.
@@ -2112,11 +2112,11 @@ Optionen:
 Bedingungen:
   {"when":{},"atLeastOne":["type","date","amount","tax-date","tax-rate","tax-amount","currency","coa","counter-coa","contact","category","doc-number","document-number","iban","notes","status","tax-category","tax-subcase","tax-rate-status","input-tax-deduction","input-tax-deduction-percent","input-tax-deduction-basis","input-tax-deduction-reason","tax-context","posting-kind"]}
 Beispiel:
-  vibe-accounting booking update --id '<uuid>' --type bank --instance http://localhost:3020
+  openfibu booking update --id '<uuid>' --type bank --instance http://localhost:3020
 
 ### bookings
 
-vibe-accounting bookings
+openfibu bookings
 Ein Bankkopf ist die importierte Bankquelle, keine Journalbuchung. allocation_status beschreibt die Zuordnung: unassigned|partial|complete. journal_status beschreibt die Festschreibung der verknüpften Entries: unposted|partial|posted. Diese Felder gelten nur für Bankköpfe; Entries liefern null und behalten ihren eigenen lifecycle draft|posted|reversed.
 status open|linked|ok und lifecycle bleiben getrennt erhalten. linked bedeutet keine Festschreibung. Fehlende oder unbekannte Statusfelder älterer Server bleiben unbekannt; keine Ableitung aus linked, Konten oder Bankkopf-lifecycle. --json erhält alle API-Felder unverändert.
 Löschen:
@@ -2140,7 +2140,7 @@ Steuersätze bleiben Prozentwerte, 0.19 ist nicht 19 Prozent. known mit 0 ist ei
 Inlandskauf ohne Umsatzsteuer und ohne Vorsteuerabzug: --tax-category domestic-purchase --tax-subcase null --tax-rate-status not-applicable --tax-rate null --tax-amount 0 --input-tax-deduction not-deductible --posting-kind manual. Der gewöhnliche Unterfall ordinary ist ebenfalls zulässig; kein neuer Gebührenfall. --tax-amount 0 sendet tax_amount_eur:"0", die Rücklesung muss tax_amount:0 bestätigen.
 DATEV 490 bezeichnet die Exportzuordnung für bewusst keinen Vorsteuerabzug, keinen neuen Steuerfall und keinen Ausschluss von Reverse Charge. Bekannte 7/19 Prozent samt Steuerbetrag und tatsächliche RC-Fälle behalten ihre Angaben; not-deductible allein löscht keine Steuer. Konto, Anbietername oder Steuerbetrag 0 begründen keine Umklassifizierung. Reine Kursdifferenzen sind kein Inlandskauf. DATEV-Ausgaben bleiben insgesamt bis zur gesonderten Abnahme gesperrt.
 Lokales Syntaxbeispiel, nur nach belegtem Auftrag mit eigenen IDs verwenden:
-  vibe-accounting booking add --instance http://localhost:3020 --type entry --date '<belegter-tag>' --amount '<belegter-eur-betrag>' --coa '<sollkonto-id>' --counter-coa '<habenkonto-id>' --document-id '<original-id>' --currency EUR --tax-category domestic-purchase --tax-subcase null --tax-rate-status not-applicable --tax-rate null --tax-amount 0 --input-tax-deduction not-deductible --posting-kind manual --json
+  openfibu booking add --instance http://localhost:3020 --type entry --date '<belegter-tag>' --amount '<belegter-eur-betrag>' --coa '<sollkonto-id>' --counter-coa '<habenkonto-id>' --document-id '<original-id>' --currency EUR --tax-category domestic-purchase --tax-subcase null --tax-rate-status not-applicable --tax-rate null --tax-amount 0 --input-tax-deduction not-deductible --posting-kind manual --json
 Dieselben Steuerflags gelten bei booking update --id '<entwurfs-id>' und booking entry add --id '<bankkopf-id>' --amount '<belegter-eur-betrag>'. Updates löschen keine ausgelassenen Altwerte, Teilabzugsfelder bei einer belegten Änderung ausdrücklich mit null leeren. Es gibt kein booking --dry-run. booking show liest den Entwurf, period preview prüft die ganze Periode schreibfrei; weder Lesen noch Vorschau speichern oder sperren.
 Neue Buchungen und Splits bleiben draft, auch mit beiden Konten. Festschreibung nur mit period preview und explizitem period lock. Generierte Quellbuchungen bleiben geschützte Entwürfe bis zur Periodensperre.
 Stammkapital: non-taxable-outside-exchange mit tax_subcase share-capital-contribution, tax_rate_status not-applicable, tax_rate null und input_tax_deduction not-applicable. Kapitalentstehung SKR04 Soll 1298 an Haben 2900 und Einzahlung Soll 1800 an Haben 1298 bleiben getrennt. Für die reine Einzahlung --posting-kind payment, nicht --tax-category payment. Vorhandenen Bankkopf und seine Entry-Kontierung verwenden, keine doppelte Zahlungsbuchung. Konto-IDs unverändert übergeben.
@@ -2172,11 +2172,11 @@ Optionen:
   --include-counter <boolean-string>: true|false
   --archived <boolean-string>: true|false
 Beispiel:
-  vibe-accounting bookings --instance http://localhost:3020
+  openfibu bookings --instance http://localhost:3020
 
 ### categories
 
-vibe-accounting categories
+openfibu categories
 categories: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Optionen:
@@ -2196,11 +2196,11 @@ Optionen:
   --filters <json>
   --archived <boolean-string>: true|false
 Beispiel:
-  vibe-accounting categories --instance http://localhost:3020
+  openfibu categories --instance http://localhost:3020
 
 ### category
 
-vibe-accounting category
+openfibu category
 category: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Optionen:
@@ -2220,11 +2220,11 @@ Optionen:
   --filters <json>
   --archived <boolean-string>: true|false
 Beispiel:
-  vibe-accounting category --instance http://localhost:3020
+  openfibu category --instance http://localhost:3020
 
 ### category add
 
-vibe-accounting category add
+openfibu category add
 category add: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
 Wirkung: write
 Optionen:
@@ -2240,11 +2240,11 @@ Optionen:
   --parent-id <string>
   --kind <string>: private|business
 Beispiel:
-  vibe-accounting category add --name '<text>' --instance http://localhost:3020
+  openfibu category add --name '<text>' --instance http://localhost:3020
 
 ### category delete
 
-vibe-accounting category delete
+openfibu category delete
 Löschen:
   rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
   can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
@@ -2266,11 +2266,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting category delete --id '<uuid>' --instance http://localhost:3020
+  openfibu category delete --id '<uuid>' --instance http://localhost:3020
 
 ### category get
 
-vibe-accounting category get
+openfibu category get
 category get: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Alias für: category show
@@ -2286,11 +2286,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting category get --id '<uuid>' --instance http://localhost:3020
+  openfibu category get --id '<uuid>' --instance http://localhost:3020
 
 ### category history
 
-vibe-accounting category history
+openfibu category history
 category history: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Argumente: id (optional)
@@ -2307,11 +2307,11 @@ Optionen:
   --limit <integer>
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting category history --id '<uuid>' --instance http://localhost:3020
+  openfibu category history --id '<uuid>' --instance http://localhost:3020
 
 ### category list
 
-vibe-accounting category list
+openfibu category list
 category list: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Alias für: categories
@@ -2332,11 +2332,11 @@ Optionen:
   --filters <json>
   --archived <boolean-string>: true|false
 Beispiel:
-  vibe-accounting category list --instance http://localhost:3020
+  openfibu category list --instance http://localhost:3020
 
 ### category rm
 
-vibe-accounting category rm
+openfibu category rm
 Löschen:
   rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
   can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
@@ -2357,11 +2357,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting category rm --id '<uuid>' --instance http://localhost:3020
+  openfibu category rm --id '<uuid>' --instance http://localhost:3020
 
 ### category show
 
-vibe-accounting category show
+openfibu category show
 category show: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Argumente: id (optional)
@@ -2376,11 +2376,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting category show --id '<uuid>' --instance http://localhost:3020
+  openfibu category show --id '<uuid>' --instance http://localhost:3020
 
 ### category update
 
-vibe-accounting category update
+openfibu category update
 category update: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
 Wirkung: write
 Argumente: id (optional)
@@ -2400,11 +2400,11 @@ Optionen:
 Bedingungen:
   {"when":{},"atLeastOne":["name","parent-id","kind"]}
 Beispiel:
-  vibe-accounting category update --id '<uuid>' --name '<text>' --instance http://localhost:3020
+  openfibu category update --id '<uuid>' --name '<text>' --instance http://localhost:3020
 
 ### closecalc
 
-vibe-accounting closecalc
+openfibu closecalc
 Liest mehrere Berichte separat, nicht atomar; keine Paketfreigabe und keine Festschreibung.
 Wirkung: read
 Optionen:
@@ -2418,11 +2418,11 @@ Optionen:
   --version
   --year <integer> (Pflicht)
 Beispiel:
-  vibe-accounting closecalc --year 2026 --instance http://localhost:3020
+  openfibu closecalc --year 2026 --instance http://localhost:3020
 
 ### closing add
 
-vibe-accounting closing add
+openfibu closing add
 Speichert unveränderbaren Abschlussvorbereitungsstand, keinen abgeschlossenen HGB-Abschluss und keine Behördenannahme.
 Wirkung: write
 Optionen:
@@ -2439,11 +2439,11 @@ Optionen:
   --replaces-id <string>
   --decisions <json>
 Beispiel:
-  vibe-accounting closing add --year 2026 --reason '<text>' --instance http://localhost:3020
+  openfibu closing add --year 2026 --reason '<text>' --instance http://localhost:3020
 
 ### closing calculate
 
-vibe-accounting closing calculate
+openfibu closing calculate
 Liest mehrere Berichte separat. Kein atomarer Snapshot und keine Festschreibung.
 Wirkung: read
 Optionen:
@@ -2457,11 +2457,11 @@ Optionen:
   --version
   --year <integer> (Pflicht)
 Beispiel:
-  vibe-accounting closing calculate --year 2026 --instance http://localhost:3020
+  openfibu closing calculate --year 2026 --instance http://localhost:3020
 
 ### closing delete
 
-vibe-accounting closing delete
+openfibu closing delete
 Löschen:
   rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
   can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
@@ -2483,11 +2483,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting closing delete --id '<uuid>' --instance http://localhost:3020
+  openfibu closing delete --id '<uuid>' --instance http://localhost:3020
 
 ### closing event add
 
-vibe-accounting closing event add
+openfibu closing event add
 closing event add: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
 Wirkung: write
 Argumente: id (optional)
@@ -2506,11 +2506,11 @@ Optionen:
   --note <string> (Pflicht)
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting closing event add --type approved_preparation --document-id '<uuid>' --reference '<text>' --note '<text>' --id '<uuid>' --instance http://localhost:3020
+  openfibu closing event add --type approved_preparation --document-id '<uuid>' --reference '<text>' --note '<text>' --id '<uuid>' --instance http://localhost:3020
 
 ### closing get
 
-vibe-accounting closing get
+openfibu closing get
 closing get: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Alias für: closing show
@@ -2526,11 +2526,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting closing get --id '<uuid>' --instance http://localhost:3020
+  openfibu closing get --id '<uuid>' --instance http://localhost:3020
 
 ### closing list
 
-vibe-accounting closing list
+openfibu closing list
 closing list: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Alias für: closings
@@ -2548,11 +2548,11 @@ Optionen:
   --year <integer>
   --archived <boolean-string>: true|false
 Beispiel:
-  vibe-accounting closing list --instance http://localhost:3020
+  openfibu closing list --instance http://localhost:3020
 
 ### closing original
 
-vibe-accounting closing original
+openfibu closing original
 closing original: Liest Original/Export und schreibt --out privat.
 Wirkung: download
 Argumente: id (optional)
@@ -2569,11 +2569,11 @@ Optionen:
   --id <string> (Pflicht)
   --out <path> (Pflicht)
 Beispiel:
-  vibe-accounting closing original --document-id '<uuid>' --id '<uuid>' --out ./export.dat --instance http://localhost:3020
+  openfibu closing original --document-id '<uuid>' --id '<uuid>' --out ./export.dat --instance http://localhost:3020
 
 ### closing package
 
-vibe-accounting closing package
+openfibu closing package
 Speichert unveränderbaren Abschlussvorbereitungsstand, keinen abgeschlossenen HGB-Abschluss und keine Behördenannahme.
 Wirkung: write
 Alias für: closing add
@@ -2591,11 +2591,11 @@ Optionen:
   --replaces-id <string>
   --decisions <json>
 Beispiel:
-  vibe-accounting closing package --year 2026 --reason '<text>' --instance http://localhost:3020
+  openfibu closing package --year 2026 --reason '<text>' --instance http://localhost:3020
 
 ### closing rm
 
-vibe-accounting closing rm
+openfibu closing rm
 Löschen:
   rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
   can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
@@ -2616,11 +2616,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting closing rm --id '<uuid>' --instance http://localhost:3020
+  openfibu closing rm --id '<uuid>' --instance http://localhost:3020
 
 ### closing show
 
-vibe-accounting closing show
+openfibu closing show
 closing show: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Argumente: id (optional)
@@ -2635,11 +2635,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting closing show --id '<uuid>' --instance http://localhost:3020
+  openfibu closing show --id '<uuid>' --instance http://localhost:3020
 
 ### closings
 
-vibe-accounting closings
+openfibu closings
 closings: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Optionen:
@@ -2656,11 +2656,11 @@ Optionen:
   --year <integer>
   --archived <boolean-string>: true|false
 Beispiel:
-  vibe-accounting closings --instance http://localhost:3020
+  openfibu closings --instance http://localhost:3020
 
 ### commands
 
-vibe-accounting commands
+openfibu commands
 commands: Lokaler CLI-Befehl.
 Wirkung: local-read
 Optionen:
@@ -2673,11 +2673,11 @@ Optionen:
   --timeout-ms <integer>
   --version
 Beispiel:
-  vibe-accounting commands
+  openfibu commands
 
 ### completion bash
 
-vibe-accounting completion bash
+openfibu completion bash
 completion bash: Lokaler CLI-Befehl.
 Wirkung: local-read
 Optionen:
@@ -2690,11 +2690,11 @@ Optionen:
   --timeout-ms <integer>
   --version
 Beispiel:
-  vibe-accounting completion bash
+  openfibu completion bash
 
 ### completion zsh
 
-vibe-accounting completion zsh
+openfibu completion zsh
 completion zsh: Lokaler CLI-Befehl.
 Wirkung: local-read
 Optionen:
@@ -2707,11 +2707,11 @@ Optionen:
   --timeout-ms <integer>
   --version
 Beispiel:
-  vibe-accounting completion zsh
+  openfibu completion zsh
 
 ### config
 
-vibe-accounting config
+openfibu config
 config: Lokaler CLI-Befehl.
 Wirkung: local-read
 Optionen:
@@ -2724,11 +2724,11 @@ Optionen:
   --timeout-ms <integer>
   --version
 Beispiel:
-  vibe-accounting config
+  openfibu config
 
 ### config get
 
-vibe-accounting config get
+openfibu config get
 config get: Lokaler CLI-Befehl.
 Wirkung: local-read
 Optionen:
@@ -2741,11 +2741,11 @@ Optionen:
   --timeout-ms <integer>
   --version
 Beispiel:
-  vibe-accounting config get
+  openfibu config get
 
 ### config set
 
-vibe-accounting config set
+openfibu config set
 config set: Lokaler CLI-Befehl.
 Wirkung: local-write
 Argumente: key (Pflicht), url (Pflicht)
@@ -2759,11 +2759,11 @@ Optionen:
   --timeout-ms <integer>
   --version
 Beispiel:
-  vibe-accounting config set instance http://localhost:3020
+  openfibu config set instance http://localhost:3020
 
 ### contact add
 
-vibe-accounting contact add
+openfibu contact add
 --registered-office überträgt den bestätigten Satzungssitz unverändert in company_details.registered_office, nicht aus der Postanschrift abgeleitet. --managing-director enthält alle Geschäftsführer, --commercial-register das Registergericht und die tatsächlich erteilte Nummer. Mehrzeilige Werte und Leerzeichen bleiben unverändert; leere Angaben bleiben leer. Firmierung einschließlich i.G. unverändert eingeben, keine Registerdaten erfinden.
 Achtung bei contact update: Mit einem Firmenfeld wird company_details vollständig ersetzt; mit einem Personenfeld wird person_details vollständig ersetzt. Ausgelassene Felder innerhalb des gesendeten Details-Objekts werden gelöscht bzw. auf Standardwerte zurückgesetzt. Alle zu erhaltenden Steuer-, Bank-, Logo- und übrigen Detailwerte ausdrücklich mitsenden. Ohne Details-Flags bleibt das jeweilige Objekt unverändert. Die CLI führt kein automatisches GET/Merge aus. Vorher contact show --json prüfen und nachher erneut rücklesen; parallele Änderungen vermeiden.
 Wirkung: write
@@ -2815,11 +2815,11 @@ Bedingungen:
   {"when":{},"mutuallyExclusive":["types","type"]}
   {"when":{},"mutuallyExclusive":["roles","role"]}
 Beispiel:
-  vibe-accounting contact add --entity-type company --display-name '<text>' --instance http://localhost:3020
+  openfibu contact add --entity-type company --display-name '<text>' --instance http://localhost:3020
 
 ### contact delete
 
-vibe-accounting contact delete
+openfibu contact delete
 Löschen:
   rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
   can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
@@ -2841,11 +2841,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting contact delete --id '<uuid>' --instance http://localhost:3020
+  openfibu contact delete --id '<uuid>' --instance http://localhost:3020
 
 ### contact get
 
-vibe-accounting contact get
+openfibu contact get
 contact get: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Alias für: contact show
@@ -2861,11 +2861,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting contact get --id '<uuid>' --instance http://localhost:3020
+  openfibu contact get --id '<uuid>' --instance http://localhost:3020
 
 ### contact history
 
-vibe-accounting contact history
+openfibu contact history
 contact history: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Argumente: id (optional)
@@ -2882,11 +2882,11 @@ Optionen:
   --limit <integer>
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting contact history --id '<uuid>' --instance http://localhost:3020
+  openfibu contact history --id '<uuid>' --instance http://localhost:3020
 
 ### contact list
 
-vibe-accounting contact list
+openfibu contact list
 contact list: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Alias für: contacts
@@ -2908,11 +2908,11 @@ Optionen:
   --filters <json>
   --archived <boolean-string>: true|false
 Beispiel:
-  vibe-accounting contact list --instance http://localhost:3020
+  openfibu contact list --instance http://localhost:3020
 
 ### contact rm
 
-vibe-accounting contact rm
+openfibu contact rm
 Löschen:
   rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
   can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
@@ -2933,11 +2933,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting contact rm --id '<uuid>' --instance http://localhost:3020
+  openfibu contact rm --id '<uuid>' --instance http://localhost:3020
 
 ### contact show
 
-vibe-accounting contact show
+openfibu contact show
 contact show: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Argumente: id (optional)
@@ -2952,11 +2952,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting contact show --id '<uuid>' --instance http://localhost:3020
+  openfibu contact show --id '<uuid>' --instance http://localhost:3020
 
 ### contact update
 
-vibe-accounting contact update
+openfibu contact update
 --registered-office überträgt den bestätigten Satzungssitz unverändert in company_details.registered_office, nicht aus der Postanschrift abgeleitet. --managing-director enthält alle Geschäftsführer, --commercial-register das Registergericht und die tatsächlich erteilte Nummer. Mehrzeilige Werte und Leerzeichen bleiben unverändert; leere Angaben bleiben leer. Firmierung einschließlich i.G. unverändert eingeben, keine Registerdaten erfinden.
 Achtung bei contact update: Mit einem Firmenfeld wird company_details vollständig ersetzt; mit einem Personenfeld wird person_details vollständig ersetzt. Ausgelassene Felder innerhalb des gesendeten Details-Objekts werden gelöscht bzw. auf Standardwerte zurückgesetzt. Alle zu erhaltenden Steuer-, Bank-, Logo- und übrigen Detailwerte ausdrücklich mitsenden. Ohne Details-Flags bleibt das jeweilige Objekt unverändert. Die CLI führt kein automatisches GET/Merge aus. Vorher contact show --json prüfen und nachher erneut rücklesen; parallele Änderungen vermeiden.
 Wirkung: write
@@ -3011,11 +3011,11 @@ Bedingungen:
   {"when":{},"mutuallyExclusive":["roles","role"]}
   {"when":{},"atLeastOne":["entity-type","display-name","abbreviation","email","phone","website","notes","type","street","zip","city","country","address-kind","legal-name","tax-id","tax-number","commercial-register","managing-director","registered-office","iban","bic","first-name","last-name","birth-date","position","addresses","types","roles","role","logo-path"]}
 Beispiel:
-  vibe-accounting contact update --id '<uuid>' --entity-type company --instance http://localhost:3020
+  openfibu contact update --id '<uuid>' --entity-type company --instance http://localhost:3020
 
 ### contacts
 
-vibe-accounting contacts
+openfibu contacts
 contacts: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Optionen:
@@ -3036,11 +3036,11 @@ Optionen:
   --filters <json>
   --archived <boolean-string>: true|false
 Beispiel:
-  vibe-accounting contacts --instance http://localhost:3020
+  openfibu contacts --instance http://localhost:3020
 
 ### context add
 
-vibe-accounting context add
+openfibu context add
 Speichert nur URL, niemals Token. Name pro Scope eindeutig. Änderungen verlangen --scope local|global.
 Wirkung: local-write
 Argumente: name (Pflicht)
@@ -3056,11 +3056,11 @@ Optionen:
   --url <url> (Pflicht)
   --scope <string> (Pflicht): local|global
 Beispiel:
-  vibe-accounting context add dev --url http://localhost:3020 --scope local
+  openfibu context add dev --url http://localhost:3020 --scope local
 
 ### context list
 
-vibe-accounting context list
+openfibu context list
 context list: Lokaler CLI-Befehl.
 Wirkung: local-read
 Optionen:
@@ -3074,11 +3074,11 @@ Optionen:
   --version
   --scope <string>: local|global
 Beispiel:
-  vibe-accounting context list
+  openfibu context list
 
 ### context remove
 
-vibe-accounting context remove
+openfibu context remove
 Entfernt nur Kontext und dessen aktive Auswahl im gewählten Scope, niemals Token.
 Wirkung: local-write
 Argumente: name (Pflicht)
@@ -3093,11 +3093,11 @@ Optionen:
   --version
   --scope <string> (Pflicht): local|global
 Beispiel:
-  vibe-accounting context remove dev --scope local
+  openfibu context remove dev --scope local
 
 ### context show
 
-vibe-accounting context show
+openfibu context show
 context show: Lokaler CLI-Befehl.
 Wirkung: local-read
 Argumente: name (optional)
@@ -3112,11 +3112,11 @@ Optionen:
   --version
   --scope <string>: local|global
 Beispiel:
-  vibe-accounting context show
+  openfibu context show
 
 ### context use
 
-vibe-accounting context use
+openfibu context use
 Aktiviert Kontext nur im gewählten Scope und entfernt dort die bisherige instance-Auswahl.
 Wirkung: local-write
 Argumente: name (Pflicht)
@@ -3131,11 +3131,11 @@ Optionen:
   --version
   --scope <string> (Pflicht): local|global
 Beispiel:
-  vibe-accounting context use dev --scope local
+  openfibu context use dev --scope local
 
 ### dashboard
 
-vibe-accounting dashboard
+openfibu dashboard
 dashboard: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Optionen:
@@ -3150,11 +3150,11 @@ Optionen:
   --year <integer>
   --account-id <string>
 Beispiel:
-  vibe-accounting dashboard --instance http://localhost:3020
+  openfibu dashboard --instance http://localhost:3020
 
 ### docs llms
 
-vibe-accounting docs llms
+openfibu docs llms
 docs llms: Lokaler CLI-Befehl.
 Wirkung: local-read
 Optionen:
@@ -3168,11 +3168,11 @@ Optionen:
   --version
   --full
 Beispiel:
-  vibe-accounting docs llms
+  openfibu docs llms
 
 ### doctor
 
-vibe-accounting doctor
+openfibu doctor
 Nur GET /health und GET /v1/stats. 403 beweist keine ungültige Identität. Keine erfundenen Scopes oder Benutzerangaben; kein Schreibtest.
 Wirkung: read
 Optionen:
@@ -3185,11 +3185,11 @@ Optionen:
   --timeout-ms <integer>
   --version
 Beispiel:
-  vibe-accounting doctor --instance http://localhost:3020
+  openfibu doctor --instance http://localhost:3020
 
 ### document add
 
-vibe-accounting document add
+openfibu document add
 document add: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
 Wirkung: write
 Argumente: file (optional)
@@ -3207,11 +3207,11 @@ Optionen:
   --info <string>
   --number <string>
 Beispiel:
-  vibe-accounting document add --file ./eingabe.dat --instance http://localhost:3020
+  openfibu document add --file ./eingabe.dat --instance http://localhost:3020
 
 ### document delete
 
-vibe-accounting document delete
+openfibu document delete
 Löschen:
   rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
   can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
@@ -3233,11 +3233,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting document delete --id '<uuid>' --instance http://localhost:3020
+  openfibu document delete --id '<uuid>' --instance http://localhost:3020
 
 ### document download
 
-vibe-accounting document download
+openfibu document download
 document download: Liest Original/Export und schreibt --out privat.
 Wirkung: download
 Argumente: id (optional)
@@ -3253,11 +3253,11 @@ Optionen:
   --id <string> (Pflicht)
   --out <path> (Pflicht)
 Beispiel:
-  vibe-accounting document download --id '<uuid>' --out ./export.dat --instance http://localhost:3020
+  openfibu document download --id '<uuid>' --out ./export.dat --instance http://localhost:3020
 
 ### document get
 
-vibe-accounting document get
+openfibu document get
 document get: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Alias für: document show
@@ -3273,11 +3273,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting document get --id '<uuid>' --instance http://localhost:3020
+  openfibu document get --id '<uuid>' --instance http://localhost:3020
 
 ### document list
 
-vibe-accounting document list
+openfibu document list
 document list: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Alias für: documents
@@ -3300,11 +3300,11 @@ Optionen:
   --filters <json>
   --archived <boolean-string>: true|false
 Beispiel:
-  vibe-accounting document list --instance http://localhost:3020
+  openfibu document list --instance http://localhost:3020
 
 ### document rm
 
-vibe-accounting document rm
+openfibu document rm
 Löschen:
   rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
   can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
@@ -3325,11 +3325,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting document rm --id '<uuid>' --instance http://localhost:3020
+  openfibu document rm --id '<uuid>' --instance http://localhost:3020
 
 ### document show
 
-vibe-accounting document show
+openfibu document show
 document show: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Argumente: id (optional)
@@ -3344,11 +3344,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting document show --id '<uuid>' --instance http://localhost:3020
+  openfibu document show --id '<uuid>' --instance http://localhost:3020
 
 ### document update
 
-vibe-accounting document update
+openfibu document update
 document update: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
 Wirkung: write
 Argumente: id (optional)
@@ -3368,11 +3368,11 @@ Optionen:
 Bedingungen:
   {"when":{},"atLeastOne":["date","info","number"]}
 Beispiel:
-  vibe-accounting document update --id '<uuid>' --date 2026-01-15 --instance http://localhost:3020
+  openfibu document update --id '<uuid>' --date 2026-01-15 --instance http://localhost:3020
 
 ### documents
 
-vibe-accounting documents
+openfibu documents
 documents: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Optionen:
@@ -3394,11 +3394,11 @@ Optionen:
   --filters <json>
   --archived <boolean-string>: true|false
 Beispiel:
-  vibe-accounting documents --instance http://localhost:3020
+  openfibu documents --instance http://localhost:3020
 
 ### euer
 
-vibe-accounting euer
+openfibu euer
 euer: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Optionen:
@@ -3412,11 +3412,11 @@ Optionen:
   --version
   --year <integer>
 Beispiel:
-  vibe-accounting euer --instance http://localhost:3020
+  openfibu euer --instance http://localhost:3020
 
 ### export z3
 
-vibe-accounting export z3
+openfibu export z3
 export z3: Liest Original/Export und schreibt --out privat.
 Wirkung: download
 Optionen:
@@ -3430,11 +3430,11 @@ Optionen:
   --version
   --out <path> (Pflicht)
 Beispiel:
-  vibe-accounting export z3 --out ./export.dat --instance http://localhost:3020
+  openfibu export z3 --out ./export.dat --instance http://localhost:3020
 
 ### filing add
 
-vibe-accounting filing add
+openfibu filing add
 filing add: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
 Wirkung: write
 Optionen:
@@ -3452,11 +3452,11 @@ Optionen:
   --reason <string> (Pflicht)
   --replaces-id <string>
 Beispiel:
-  vibe-accounting filing add --kind ustva --period 2026-01 --method soll --reason '<text>' --instance http://localhost:3020
+  openfibu filing add --kind ustva --period 2026-01 --method soll --reason '<text>' --instance http://localhost:3020
 
 ### filing delete
 
-vibe-accounting filing delete
+openfibu filing delete
 Löschen:
   rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
   can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
@@ -3478,11 +3478,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting filing delete --id '<uuid>' --instance http://localhost:3020
+  openfibu filing delete --id '<uuid>' --instance http://localhost:3020
 
 ### filing event add
 
-vibe-accounting filing event add
+openfibu filing event add
 filing event add: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
 Wirkung: write
 Argumente: id (optional)
@@ -3501,11 +3501,11 @@ Optionen:
   --note <string> (Pflicht)
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting filing event add --type submitted --document-id '<uuid>' --reference '<text>' --note '<text>' --id '<uuid>' --instance http://localhost:3020
+  openfibu filing event add --type submitted --document-id '<uuid>' --reference '<text>' --note '<text>' --id '<uuid>' --instance http://localhost:3020
 
 ### filing get
 
-vibe-accounting filing get
+openfibu filing get
 filing get: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Alias für: filing show
@@ -3521,11 +3521,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting filing get --id '<uuid>' --instance http://localhost:3020
+  openfibu filing get --id '<uuid>' --instance http://localhost:3020
 
 ### filing list
 
-vibe-accounting filing list
+openfibu filing list
 filing list: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Alias für: filings
@@ -3545,11 +3545,11 @@ Optionen:
   --method <string>: soll|ist
   --archived <boolean-string>: true|false
 Beispiel:
-  vibe-accounting filing list --instance http://localhost:3020
+  openfibu filing list --instance http://localhost:3020
 
 ### filing rm
 
-vibe-accounting filing rm
+openfibu filing rm
 Löschen:
   rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
   can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
@@ -3570,11 +3570,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting filing rm --id '<uuid>' --instance http://localhost:3020
+  openfibu filing rm --id '<uuid>' --instance http://localhost:3020
 
 ### filing show
 
-vibe-accounting filing show
+openfibu filing show
 filing show: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Argumente: id (optional)
@@ -3589,11 +3589,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting filing show --id '<uuid>' --instance http://localhost:3020
+  openfibu filing show --id '<uuid>' --instance http://localhost:3020
 
 ### filings
 
-vibe-accounting filings
+openfibu filings
 filings: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Optionen:
@@ -3612,11 +3612,11 @@ Optionen:
   --method <string>: soll|ist
   --archived <boolean-string>: true|false
 Beispiel:
-  vibe-accounting filings --instance http://localhost:3020
+  openfibu filings --instance http://localhost:3020
 
 ### health
 
-vibe-accounting health
+openfibu health
 health: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Optionen:
@@ -3629,11 +3629,11 @@ Optionen:
   --timeout-ms <integer>
   --version
 Beispiel:
-  vibe-accounting health --instance http://localhost:3020
+  openfibu health --instance http://localhost:3020
 
 ### invoice add
 
-vibe-accounting invoice add
+openfibu invoice add
 Vollständige Rechnungsentwürfe und Vorlagen:
   invoice add --contact-id <uuid> --seller-contact-id <uuid> --issue-date YYYY-MM-DD
       --idempotency-key <uuid> --payment-terms '<JSON-Objekt>' --items '<JSON-Array>'
@@ -3731,11 +3731,11 @@ Optionen:
 Bedingungen:
   {"when":{},"atLeastOne":["item","items"]}
 Beispiel:
-  vibe-accounting invoice add --contact-id '<uuid>' --issue-date 2026-01-15 --payment-terms '{"kind":"relative","anchor":"issue_date","days":14}' --idempotency-key '<uuid>' --item "Beratung | 1 | 19.99 | 19 | Std | 2026-01-01 | 2026-01-15" --instance http://localhost:3020
+  openfibu invoice add --contact-id '<uuid>' --issue-date 2026-01-15 --payment-terms '{"kind":"relative","anchor":"issue_date","days":14}' --idempotency-key '<uuid>' --item "Beratung | 1 | 19.99 | 19 | Std | 2026-01-01 | 2026-01-15" --instance http://localhost:3020
 
 ### invoice convert
 
-vibe-accounting invoice convert
+openfibu invoice convert
 invoice convert: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
 Wirkung: write
 Argumente: id (optional)
@@ -3750,11 +3750,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting invoice convert --id '<uuid>' --instance http://localhost:3020
+  openfibu invoice convert --id '<uuid>' --instance http://localhost:3020
 
 ### invoice correction add
 
-vibe-accounting invoice correction add
+openfibu invoice correction add
 Korrektur und tatsächliche Geldrückzahlung sind getrennte Vorgänge.
 Wirkung: write
 Argumente: id (optional)
@@ -3774,11 +3774,11 @@ Optionen:
   --vat-pending-account-id <string> (Pflicht)
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting invoice correction add --issue-date 2026-01-15 --legal-ground agreed_repayment --reason '<text>' --document-id '<uuid>' --vat-pending-account-id '<uuid>' --id '<uuid>' --instance http://localhost:3020
+  openfibu invoice correction add --issue-date 2026-01-15 --legal-ground agreed_repayment --reason '<text>' --document-id '<uuid>' --vat-pending-account-id '<uuid>' --id '<uuid>' --instance http://localhost:3020
 
 ### invoice correction get
 
-vibe-accounting invoice correction get
+openfibu invoice correction get
 invoice correction get: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Alias für: invoice correction show
@@ -3794,11 +3794,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting invoice correction get --id '<uuid>' --instance http://localhost:3020
+  openfibu invoice correction get --id '<uuid>' --instance http://localhost:3020
 
 ### invoice correction pdf
 
-vibe-accounting invoice correction pdf
+openfibu invoice correction pdf
 invoice correction pdf: Liest Original/Export und schreibt --out privat.
 Wirkung: download
 Argumente: id (optional)
@@ -3814,11 +3814,11 @@ Optionen:
   --id <string> (Pflicht)
   --out <path> (Pflicht)
 Beispiel:
-  vibe-accounting invoice correction pdf --id '<uuid>' --out ./export.dat --instance http://localhost:3020
+  openfibu invoice correction pdf --id '<uuid>' --out ./export.dat --instance http://localhost:3020
 
 ### invoice correction show
 
-vibe-accounting invoice correction show
+openfibu invoice correction show
 invoice correction show: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Argumente: id (optional)
@@ -3833,11 +3833,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting invoice correction show --id '<uuid>' --instance http://localhost:3020
+  openfibu invoice correction show --id '<uuid>' --instance http://localhost:3020
 
 ### invoice correction xml
 
-vibe-accounting invoice correction xml
+openfibu invoice correction xml
 invoice correction xml: Liest Original/Export und schreibt --out privat.
 Wirkung: download
 Argumente: id (optional)
@@ -3853,11 +3853,11 @@ Optionen:
   --id <string> (Pflicht)
   --out <path> (Pflicht)
 Beispiel:
-  vibe-accounting invoice correction xml --id '<uuid>' --out ./export.dat --instance http://localhost:3020
+  openfibu invoice correction xml --id '<uuid>' --out ./export.dat --instance http://localhost:3020
 
 ### invoice delete
 
-vibe-accounting invoice delete
+openfibu invoice delete
 Löschen:
   rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
   can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
@@ -3879,11 +3879,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting invoice delete --id '<uuid>' --instance http://localhost:3020
+  openfibu invoice delete --id '<uuid>' --instance http://localhost:3020
 
 ### invoice finalize
 
-vibe-accounting invoice finalize
+openfibu invoice finalize
 ZUGFeRD im bestehenden Rechnungsweg:
   invoice finalize <invoice-id> --format zugferd
   invoice show <invoice-id> --json
@@ -4225,11 +4225,11 @@ Bedingungen:
   {"when":{"pending-tax":true,"monthly-services":"present"},"required":["application-date","tax-office","application-reference","confirm-application","confirm-incomplete","idempotency-key","business-case","recipient-consent"],"forbidden":["service-period-start","service-period-end","confirm-completed-single-period"],"exactlyOne":["format","invoice-format"],"values":{"confirm-application":true,"confirm-incomplete":true}}
   {"when":{"pending-tax":null},"forbidden":["application-date","tax-office","application-reference","confirm-application","confirm-incomplete","idempotency-key","service-period-start","service-period-end","confirm-completed-single-period"]}
 Beispiel:
-  vibe-accounting invoice finalize --id '<uuid>' --instance http://localhost:3020
+  openfibu invoice finalize --id '<uuid>' --instance http://localhost:3020
 
 ### invoice get
 
-vibe-accounting invoice get
+openfibu invoice get
 Vollständige Rechnungsentwürfe und Vorlagen:
   invoice add --contact-id <uuid> --seller-contact-id <uuid> --issue-date YYYY-MM-DD
       --idempotency-key <uuid> --payment-terms '<JSON-Objekt>' --items '<JSON-Array>'
@@ -4332,11 +4332,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting invoice get --id '<uuid>' --instance http://localhost:3020
+  openfibu invoice get --id '<uuid>' --instance http://localhost:3020
 
 ### invoice list
 
-vibe-accounting invoice list
+openfibu invoice list
 invoice show|get <invoice-id> und invoices zeigen den serverseitigen Pflichtstatus tax_completion_status getrennt vom Zahlungsstatus und vom Originalversand delivery_status.
   pending_tax.completion_due_date bleibt auch nach Fristablauf und Jahreswechsel sichtbar.
   Bei service_scope:monthly_services bleibt es die ursprüngliche Kontrolle. Aktuelle
@@ -4379,11 +4379,11 @@ Optionen:
   --filters <json>
   --archived <boolean-string>: true|false
 Beispiel:
-  vibe-accounting invoice list --instance http://localhost:3020
+  openfibu invoice list --instance http://localhost:3020
 
 ### invoice payment add
 
-vibe-accounting invoice payment add
+openfibu invoice payment add
 Belegte monatliche Leistungen, bewusst gewählter eigener PDF-Weg:
   invoice finalize <uuid> --format pdf --business-case domestic-standard
       --recipient-consent true --monthly-services '<JSON-Objekt>'
@@ -4485,11 +4485,11 @@ Bedingungen:
   {"when":{"evidence":"present"},"required":["idempotency-key","source-bank-id","evidence","allocations","paid-at"],"forbidden":["booking-id","bank-account-id"]}
   {"when":{"allocations":"present"},"required":["idempotency-key","source-bank-id","evidence","allocations","paid-at"],"forbidden":["booking-id","bank-account-id"]}
 Beispiel:
-  vibe-accounting invoice payment add --id '<uuid>' --amount 19.99 --instance http://localhost:3020
+  openfibu invoice payment add --id '<uuid>' --amount 19.99 --instance http://localhost:3020
 
 ### invoice pdf
 
-vibe-accounting invoice pdf
+openfibu invoice pdf
 Lädt das PDF ohne XRechnung-Anforderung. Bei ausgestellten Rechnungen unverändertes archiviertes Original, bei ZUGFeRD das Hybrid-PDF mit eingebettetem CII-XML. Bei Entwürfen nur gewöhnliches Entwurfs-PDF, kein ZUGFeRD-Original. Kein Versandnachweis. --out ist Pflicht, --json liefert Downloadmetadaten.
 Wirkung: download
 Argumente: id (optional)
@@ -4505,11 +4505,11 @@ Optionen:
   --id <string> (Pflicht)
   --out <path> (Pflicht)
 Beispiel:
-  vibe-accounting invoice pdf --id '<uuid>' --out ./export.dat --instance http://localhost:3020
+  openfibu invoice pdf --id '<uuid>' --out ./export.dat --instance http://localhost:3020
 
 ### invoice refund add
 
-vibe-accounting invoice refund add
+openfibu invoice refund add
 Erfasst belegte Geldrückzahlung. Idempotenzschlüssel unverändert wiederverwenden; keine blinden Wiederholungen.
 Wirkung: write
 Argumente: id (optional)
@@ -4538,11 +4538,11 @@ Bedingungen:
   {"when":{"kind":"consideration"},"required":["correction-id"]}
   {"when":{"kind":"overpayment"},"forbidden":["correction-id"]}
 Beispiel:
-  vibe-accounting invoice refund add --source-payment-id '<uuid>' --kind consideration --amount 19.99 --refunded-at 2026-01-15 --bank-account-id '<uuid>' --document-id '<uuid>' --reference '<text>' --reason '<text>' --idempotency-key '<uuid>' --id '<uuid>' --correction-id '<uuid>' --instance http://localhost:3020
+  openfibu invoice refund add --source-payment-id '<uuid>' --kind consideration --amount 19.99 --refunded-at 2026-01-15 --bank-account-id '<uuid>' --document-id '<uuid>' --reference '<text>' --reason '<text>' --idempotency-key '<uuid>' --id '<uuid>' --correction-id '<uuid>' --instance http://localhost:3020
 
 ### invoice refunds
 
-vibe-accounting invoice refunds
+openfibu invoice refunds
 invoice refunds: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Argumente: id (optional)
@@ -4557,11 +4557,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting invoice refunds --id '<uuid>' --instance http://localhost:3020
+  openfibu invoice refunds --id '<uuid>' --instance http://localhost:3020
 
 ### invoice rm
 
-vibe-accounting invoice rm
+openfibu invoice rm
 Löschen:
   rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
   can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
@@ -4582,11 +4582,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting invoice rm --id '<uuid>' --instance http://localhost:3020
+  openfibu invoice rm --id '<uuid>' --instance http://localhost:3020
 
 ### invoice send
 
-vibe-accounting invoice send
+openfibu invoice send
 ZUGFeRD im bestehenden Rechnungsweg:
   invoice finalize <invoice-id> --format zugferd
   invoice show <invoice-id> --json
@@ -4848,11 +4848,11 @@ Bedingungen:
   {"when":{"idempotency-key":null},"forbidden":["pending-tax","confirm-send"]}
   {"when":{"confirm-send":null},"forbidden":["pending-tax","idempotency-key"]}
 Beispiel:
-  vibe-accounting invoice send --id '<uuid>' --instance http://localhost:3020
+  openfibu invoice send --id '<uuid>' --instance http://localhost:3020
 
 ### invoice service-event add
 
-vibe-accounting invoice service-event add
+openfibu invoice service-event add
 Belegte monatliche Leistungen, bewusst gewählter eigener PDF-Weg:
   invoice finalize <uuid> --format pdf --business-case domestic-standard
       --recipient-consent true --monthly-services '<JSON-Objekt>'
@@ -4949,11 +4949,11 @@ Bedingungen:
   {"when":{"command.type":"complete"},"forbidden":["source-bank-id"]}
   {"when":{"command.type":"cancel"},"forbidden":["source-bank-id"]}
 Beispiel:
-  vibe-accounting invoice service-event add --idempotency-key '<uuid>' --command '{"type":"complete","item_id":"<uuid>","date":"2026-08-31","completed_confirmed":true}' --evidence '{"document_id":"<uuid>","reason":"Tatsächlich geprüfter Abschlussbeleg"}' --id '<uuid>' --instance http://localhost:3020
+  openfibu invoice service-event add --idempotency-key '<uuid>' --command '{"type":"complete","item_id":"<uuid>","date":"2026-08-31","completed_confirmed":true}' --evidence '{"document_id":"<uuid>","reason":"Tatsächlich geprüfter Abschlussbeleg"}' --id '<uuid>' --instance http://localhost:3020
 
 ### invoice service-ledger
 
-vibe-accounting invoice service-ledger
+openfibu invoice service-ledger
 Belegte monatliche Leistungen, bewusst gewählter eigener PDF-Weg:
   invoice finalize <uuid> --format pdf --business-case domestic-standard
       --recipient-consent true --monthly-services '<JSON-Objekt>'
@@ -5041,11 +5041,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting invoice service-ledger --id '<uuid>' --instance http://localhost:3020
+  openfibu invoice service-ledger --id '<uuid>' --instance http://localhost:3020
 
 ### invoice show
 
-vibe-accounting invoice show
+openfibu invoice show
 Vollständige Rechnungsentwürfe und Vorlagen:
   invoice add --contact-id <uuid> --seller-contact-id <uuid> --issue-date YYYY-MM-DD
       --idempotency-key <uuid> --payment-terms '<JSON-Objekt>' --items '<JSON-Array>'
@@ -5147,11 +5147,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting invoice show --id '<uuid>' --instance http://localhost:3020
+  openfibu invoice show --id '<uuid>' --instance http://localhost:3020
 
 ### invoice tax-supplement add
 
-vibe-accounting invoice tax-supplement add
+openfibu invoice tax-supplement add
 Separate Steuernummer-Ergänzung:
   invoice tax-supplement list <invoice-id>
   invoice tax-supplement show|get <invoice-id> --supplement-id <uuid>
@@ -5217,11 +5217,11 @@ Optionen:
 Bedingungen:
   {"when":{},"values":{"number-assignment-confirmed":"true"}}
 Beispiel:
-  vibe-accounting invoice tax-supplement add --kind tax_number --value '<tatsaechlich-erteilte-steuernummer>' --reason '<text>' --number-assignment-confirmed true --idempotency-key '<uuid>' --id '<uuid>' --instance http://localhost:3020
+  openfibu invoice tax-supplement add --kind tax_number --value '<tatsaechlich-erteilte-steuernummer>' --reason '<text>' --number-assignment-confirmed true --idempotency-key '<uuid>' --id '<uuid>' --instance http://localhost:3020
 
 ### invoice tax-supplement get
 
-vibe-accounting invoice tax-supplement get
+openfibu invoice tax-supplement get
 Liest die vollständige Ergänzung mit Originalreferenz, Hashes, voluntary, delivery_status und send_attempts. Token-Scope read. Provider-Annahme ist kein Zustellnachweis.
 Wirkung: read
 Alias für: invoice tax-supplement show
@@ -5239,11 +5239,11 @@ Optionen:
   --supplement-id <string> (Pflicht)
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting invoice tax-supplement get --supplement-id '<uuid>' --id '<uuid>' --instance http://localhost:3020
+  openfibu invoice tax-supplement get --supplement-id '<uuid>' --id '<uuid>' --instance http://localhost:3020
 
 ### invoice tax-supplement list
 
-vibe-accounting invoice tax-supplement list
+openfibu invoice tax-supplement list
 Liest das vollständige Array, leer ohne Ergänzung. Token-Scope read. Keine automatische Anlage oder Mail.
 Wirkung: read
 Berechtigung: Token-Scopes read
@@ -5259,11 +5259,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting invoice tax-supplement list --id '<uuid>' --instance http://localhost:3020
+  openfibu invoice tax-supplement list --id '<uuid>' --instance http://localhost:3020
 
 ### invoice tax-supplement pdf
 
-vibe-accounting invoice tax-supplement pdf
+openfibu invoice tax-supplement pdf
 Liest nur das archivierte Ergänzungs-PDF, nicht das Original. Token-Scope read. --supplement-id und --out sind Pflicht. X-Content-SHA256 vor atomarer privater Speicherung prüfen; fehlende/falsche Prüfsumme lässt das bestehende Ziel unverändert. Kein Versand- oder Zustellnachweis.
 Wirkung: download
 Berechtigung: Token-Scopes read
@@ -5281,11 +5281,11 @@ Optionen:
   --id <string> (Pflicht)
   --out <path> (Pflicht)
 Beispiel:
-  vibe-accounting invoice tax-supplement pdf --supplement-id '<uuid>' --id '<uuid>' --out ./export.dat --instance http://localhost:3020
+  openfibu invoice tax-supplement pdf --supplement-id '<uuid>' --id '<uuid>' --out ./export.dat --instance http://localhost:3020
 
 ### invoice tax-supplement send
 
-vibe-accounting invoice tax-supplement send
+openfibu invoice tax-supplement send
 Separate Steuernummer-Ergänzung:
   invoice tax-supplement list <invoice-id>
   invoice tax-supplement show|get <invoice-id> --supplement-id <uuid>
@@ -5349,11 +5349,11 @@ Optionen:
   --supplement-id <string> (Pflicht)
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting invoice tax-supplement send --idempotency-key '<uuid>' --supplement-id '<uuid>' --id '<uuid>' --instance http://localhost:3020
+  openfibu invoice tax-supplement send --idempotency-key '<uuid>' --supplement-id '<uuid>' --id '<uuid>' --instance http://localhost:3020
 
 ### invoice tax-supplement show
 
-vibe-accounting invoice tax-supplement show
+openfibu invoice tax-supplement show
 Liest die vollständige Ergänzung mit Originalreferenz, Hashes, voluntary, delivery_status und send_attempts. Token-Scope read. Provider-Annahme ist kein Zustellnachweis.
 Wirkung: read
 Berechtigung: Token-Scopes read
@@ -5370,11 +5370,11 @@ Optionen:
   --supplement-id <string> (Pflicht)
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting invoice tax-supplement show --supplement-id '<uuid>' --id '<uuid>' --instance http://localhost:3020
+  openfibu invoice tax-supplement show --supplement-id '<uuid>' --id '<uuid>' --instance http://localhost:3020
 
 ### invoice update
 
-vibe-accounting invoice update
+openfibu invoice update
 Vollständige Rechnungsentwürfe und Vorlagen:
   invoice add --contact-id <uuid> --seller-contact-id <uuid> --issue-date YYYY-MM-DD
       --idempotency-key <uuid> --payment-terms '<JSON-Objekt>' --items '<JSON-Array>'
@@ -5476,11 +5476,11 @@ Bedingungen:
   {"when":{"status":null},"required":["expected-version"]}
   {"when":{},"atLeastOne":["notes","due-date","issue-date","contact-id","item","items","delivery-date","buyer-reference","seller-snapshot","buyer-snapshot","valid-until","status","seller-contact-id","payment-terms","document-settings","service-period-start","service-period-end"]}
 Beispiel:
-  vibe-accounting invoice update --id '<uuid>' --expected-version 1 --notes '<text>' --instance http://localhost:3020
+  openfibu invoice update --id '<uuid>' --expected-version 1 --notes '<text>' --instance http://localhost:3020
 
 ### invoice xml
 
-vibe-accounting invoice xml
+openfibu invoice xml
 Liest zuerst invoice_format. ZUGFeRD verwendet /v1/invoices/:id/zugferd-xml, XRechnung und historische Rechnungen ohne Formatfeld /xrechnung. Bei ausgestellten Rechnungen archiviertes XML, bei Entwürfen nur die vorhandene XML-Vorschau. PDF-Originale und unbekannte Formate liefern invoice_format_not_supported; keine Konvertierung und kein Fallback nach Fehlern. Für das PDF oder Hybrid-Original invoice pdf <uuid> --out <datei> verwenden. invoice correction xml bleibt der getrennte historische Korrekturdownload.
 Wirkung: download
 Argumente: id (optional)
@@ -5496,11 +5496,11 @@ Optionen:
   --id <string> (Pflicht)
   --out <path> (Pflicht)
 Beispiel:
-  vibe-accounting invoice xml --id '<uuid>' --out ./export.dat --instance http://localhost:3020
+  openfibu invoice xml --id '<uuid>' --out ./export.dat --instance http://localhost:3020
 
 ### invoice-template add
 
-vibe-accounting invoice-template add
+openfibu invoice-template add
 Rechnungsvorlagen ohne automatische Serie:
   invoice-templates | invoice-template list [--search <text> --contact-id <uuid> --page 1 --limit 25 --archived true]
   invoice-template show|get <uuid>
@@ -5584,11 +5584,11 @@ Bedingungen:
   {"when":{},"mutuallyExclusive":["from-invoice-json","items"]}
   {"when":{"from-invoice-json":null},"required":["contact-id","items","payment-terms"],"forbidden":["template-periods"]}
 Beispiel:
-  vibe-accounting invoice-template add --name '<text>' --idempotency-key '<uuid>' --contact-id '<uuid>' --payment-terms '{"kind":"relative","anchor":"issue_date","days":14}' --items '[{"description":"Beratung [MONAT JAHR]","quantity":"1","unit":"Monat","net_price":199900,"tax_rate":"19","service_period":{"kind":"month","offset":0}}]' --instance http://localhost:3020
+  openfibu invoice-template add --name '<text>' --idempotency-key '<uuid>' --contact-id '<uuid>' --payment-terms '{"kind":"relative","anchor":"issue_date","days":14}' --items '[{"description":"Beratung [MONAT JAHR]","quantity":"1","unit":"Monat","net_price":199900,"tax_rate":"19","service_period":{"kind":"month","offset":0}}]' --instance http://localhost:3020
 
 ### invoice-template create-draft
 
-vibe-accounting invoice-template create-draft
+openfibu invoice-template create-draft
 Rechnungsvorlagen ohne automatische Serie:
   invoice-templates | invoice-template list [--search <text> --contact-id <uuid> --page 1 --limit 25 --archived true]
   invoice-template show|get <uuid>
@@ -5668,11 +5668,11 @@ Optionen:
   --payment-terms <json>
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting invoice-template create-draft --idempotency-key '<uuid>' --expected-version 1 --month '<text>' --seller-contact-id '<uuid>' --issue-date 2026-01-15 --id '<uuid>' --instance http://localhost:3020
+  openfibu invoice-template create-draft --idempotency-key '<uuid>' --expected-version 1 --month '<text>' --seller-contact-id '<uuid>' --issue-date 2026-01-15 --id '<uuid>' --instance http://localhost:3020
 
 ### invoice-template delete
 
-vibe-accounting invoice-template delete
+openfibu invoice-template delete
 Löschen:
   rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
   can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
@@ -5694,11 +5694,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting invoice-template delete --id '<uuid>' --instance http://localhost:3020
+  openfibu invoice-template delete --id '<uuid>' --instance http://localhost:3020
 
 ### invoice-template drafts
 
-vibe-accounting invoice-template drafts
+openfibu invoice-template drafts
 Liest paginierte zugehörige Entwürfe/Rechnungen einschließlich template_month und idempotency_key. Keine automatische Neuanlage.
 Wirkung: read
 Argumente: id (optional)
@@ -5716,11 +5716,11 @@ Optionen:
   --archived <boolean-string>: true|false
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting invoice-template drafts --id '<uuid>' --instance http://localhost:3020
+  openfibu invoice-template drafts --id '<uuid>' --instance http://localhost:3020
 
 ### invoice-template get
 
-vibe-accounting invoice-template get
+openfibu invoice-template get
 Liest die vollständige Vorlage mit Version, Erstellungsschlüssel, Käufersnapshot und exakten SCALE=4-Positionspreisen.
 Wirkung: read
 Alias für: invoice-template show
@@ -5736,11 +5736,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting invoice-template get --id '<uuid>' --instance http://localhost:3020
+  openfibu invoice-template get --id '<uuid>' --instance http://localhost:3020
 
 ### invoice-template list
 
-vibe-accounting invoice-template list
+openfibu invoice-template list
 Liest paginierte Rechnungsvorlagen ohne fachlichen Schreibauftrag. --contact-id filtert den Kundenkontakt.
 Wirkung: read
 Alias für: invoice-templates
@@ -5759,11 +5759,11 @@ Optionen:
   --contact-id <string>
   --archived <boolean-string>: true|false
 Beispiel:
-  vibe-accounting invoice-template list --instance http://localhost:3020
+  openfibu invoice-template list --instance http://localhost:3020
 
 ### invoice-template list-drafts
 
-vibe-accounting invoice-template list-drafts
+openfibu invoice-template list-drafts
 Liest paginierte zugehörige Entwürfe/Rechnungen einschließlich template_month und idempotency_key. Keine automatische Neuanlage.
 Wirkung: read
 Alias für: invoice-template drafts
@@ -5782,11 +5782,11 @@ Optionen:
   --archived <boolean-string>: true|false
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting invoice-template list-drafts --id '<uuid>' --instance http://localhost:3020
+  openfibu invoice-template list-drafts --id '<uuid>' --instance http://localhost:3020
 
 ### invoice-template rm
 
-vibe-accounting invoice-template rm
+openfibu invoice-template rm
 Löschen:
   rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
   can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
@@ -5807,11 +5807,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting invoice-template rm --id '<uuid>' --instance http://localhost:3020
+  openfibu invoice-template rm --id '<uuid>' --instance http://localhost:3020
 
 ### invoice-template show
 
-vibe-accounting invoice-template show
+openfibu invoice-template show
 Liest die vollständige Vorlage mit Version, Erstellungsschlüssel, Käufersnapshot und exakten SCALE=4-Positionspreisen.
 Wirkung: read
 Argumente: id (optional)
@@ -5826,11 +5826,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting invoice-template show --id '<uuid>' --instance http://localhost:3020
+  openfibu invoice-template show --id '<uuid>' --instance http://localhost:3020
 
 ### invoice-template update
 
-vibe-accounting invoice-template update
+openfibu invoice-template update
 Rechnungsvorlagen ohne automatische Serie:
   invoice-templates | invoice-template list [--search <text> --contact-id <uuid> --page 1 --limit 25 --archived true]
   invoice-template show|get <uuid>
@@ -5910,11 +5910,11 @@ Optionen:
 Bedingungen:
   {"when":{},"atLeastOne":["name","contact-id","buyer-snapshot","notes","items","payment-terms"]}
 Beispiel:
-  vibe-accounting invoice-template update --expected-version 1 --id '<uuid>' --name '<text>' --instance http://localhost:3020
+  openfibu invoice-template update --expected-version 1 --id '<uuid>' --name '<text>' --instance http://localhost:3020
 
 ### invoice-templates
 
-vibe-accounting invoice-templates
+openfibu invoice-templates
 Liest paginierte Rechnungsvorlagen ohne fachlichen Schreibauftrag. --contact-id filtert den Kundenkontakt.
 Wirkung: read
 Optionen:
@@ -5932,11 +5932,11 @@ Optionen:
   --contact-id <string>
   --archived <boolean-string>: true|false
 Beispiel:
-  vibe-accounting invoice-templates --instance http://localhost:3020
+  openfibu invoice-templates --instance http://localhost:3020
 
 ### invoices
 
-vibe-accounting invoices
+openfibu invoices
 invoice show|get <invoice-id> und invoices zeigen den serverseitigen Pflichtstatus tax_completion_status getrennt vom Zahlungsstatus und vom Originalversand delivery_status.
   pending_tax.completion_due_date bleibt auch nach Fristablauf und Jahreswechsel sichtbar.
   Bei service_scope:monthly_services bleibt es die ursprüngliche Kontrolle. Aktuelle
@@ -5978,11 +5978,11 @@ Optionen:
   --filters <json>
   --archived <boolean-string>: true|false
 Beispiel:
-  vibe-accounting invoices --instance http://localhost:3020
+  openfibu invoices --instance http://localhost:3020
 
 ### number-range list
 
-vibe-accounting number-range list
+openfibu number-range list
 number-range list: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Alias für: number-ranges
@@ -5997,11 +5997,11 @@ Optionen:
   --version
   --archived <boolean-string>: true|false
 Beispiel:
-  vibe-accounting number-range list --instance http://localhost:3020
+  openfibu number-range list --instance http://localhost:3020
 
 ### number-ranges
 
-vibe-accounting number-ranges
+openfibu number-ranges
 number-ranges: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Optionen:
@@ -6015,11 +6015,11 @@ Optionen:
   --version
   --archived <boolean-string>: true|false
 Beispiel:
-  vibe-accounting number-ranges --instance http://localhost:3020
+  openfibu number-ranges --instance http://localhost:3020
 
 ### number-ranges add
 
-vibe-accounting number-ranges add
+openfibu number-ranges add
 number-ranges add: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
 Wirkung: write
 Optionen:
@@ -6037,11 +6037,11 @@ Optionen:
   --year <integer>
   --current <integer>
 Beispiel:
-  vibe-accounting number-ranges add --kind invoice --instance http://localhost:3020
+  openfibu number-ranges add --kind invoice --instance http://localhost:3020
 
 ### number-ranges delete
 
-vibe-accounting number-ranges delete
+openfibu number-ranges delete
 Löschen:
   rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
   can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
@@ -6063,11 +6063,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting number-ranges delete --id '<uuid>' --instance http://localhost:3020
+  openfibu number-ranges delete --id '<uuid>' --instance http://localhost:3020
 
 ### number-ranges ensure
 
-vibe-accounting number-ranges ensure
+openfibu number-ranges ensure
 number-ranges ensure: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
 Wirkung: write
 Optionen:
@@ -6085,11 +6085,11 @@ Optionen:
   --year <integer>
   --current <integer>
 Beispiel:
-  vibe-accounting number-ranges ensure --kind invoice --instance http://localhost:3020
+  openfibu number-ranges ensure --kind invoice --instance http://localhost:3020
 
 ### number-ranges get
 
-vibe-accounting number-ranges get
+openfibu number-ranges get
 number-ranges get: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Alias für: number-ranges show
@@ -6105,11 +6105,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting number-ranges get --id '<uuid>' --instance http://localhost:3020
+  openfibu number-ranges get --id '<uuid>' --instance http://localhost:3020
 
 ### number-ranges list
 
-vibe-accounting number-ranges list
+openfibu number-ranges list
 number-ranges list: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Alias für: number-ranges
@@ -6124,11 +6124,11 @@ Optionen:
   --version
   --archived <boolean-string>: true|false
 Beispiel:
-  vibe-accounting number-ranges list --instance http://localhost:3020
+  openfibu number-ranges list --instance http://localhost:3020
 
 ### number-ranges next
 
-vibe-accounting number-ranges next
+openfibu number-ranges next
 number-ranges next: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Optionen:
@@ -6142,11 +6142,11 @@ Optionen:
   --version
   --kind <string> (Pflicht): invoice|quote|receipt
 Beispiel:
-  vibe-accounting number-ranges next --kind invoice --instance http://localhost:3020
+  openfibu number-ranges next --kind invoice --instance http://localhost:3020
 
 ### number-ranges rm
 
-vibe-accounting number-ranges rm
+openfibu number-ranges rm
 Löschen:
   rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
   can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
@@ -6167,11 +6167,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting number-ranges rm --id '<uuid>' --instance http://localhost:3020
+  openfibu number-ranges rm --id '<uuid>' --instance http://localhost:3020
 
 ### number-ranges show
 
-vibe-accounting number-ranges show
+openfibu number-ranges show
 number-ranges show: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Argumente: id (optional)
@@ -6186,11 +6186,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting number-ranges show --id '<uuid>' --instance http://localhost:3020
+  openfibu number-ranges show --id '<uuid>' --instance http://localhost:3020
 
 ### number-ranges update
 
-vibe-accounting number-ranges update
+openfibu number-ranges update
 number-ranges update: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
 Wirkung: write
 Argumente: id (optional)
@@ -6211,11 +6211,11 @@ Optionen:
 Bedingungen:
   {"when":{},"atLeastOne":["prefix","letter","year","current"]}
 Beispiel:
-  vibe-accounting number-ranges update --id '<uuid>' --prefix '<text>' --instance http://localhost:3020
+  openfibu number-ranges update --id '<uuid>' --prefix '<text>' --instance http://localhost:3020
 
 ### open-items
 
-vibe-accounting open-items
+openfibu open-items
 open-items: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Optionen:
@@ -6234,11 +6234,11 @@ Optionen:
   --search <string>
   --filters <json>
 Beispiel:
-  vibe-accounting open-items --instance http://localhost:3020
+  openfibu open-items --instance http://localhost:3020
 
 ### period list
 
-vibe-accounting period list
+openfibu period list
 period list: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Alias für: periods
@@ -6252,11 +6252,11 @@ Optionen:
   --timeout-ms <integer>
   --version
 Beispiel:
-  vibe-accounting period list --instance http://localhost:3020
+  openfibu period list --instance http://localhost:3020
 
 ### period lock
 
-vibe-accounting period lock
+openfibu period lock
 period preview --period YYYY-MM liest ausschließlich die Sperrvorschau. Sie enthält alle aktiven Entwürfe mit Buchungsmonat ODER effektivem Steuermonat in der Periode, auch Buchungen anderer Monate, genaue IDs, beide Daten, Blocker und Warnungen.
 period lock verlangt --expected-fingerprint mit exakt dem geprüften Fingerprint und --idempotency-key UUID. Vollständigen Auftrag mit version period-lock-v1, Periode, Fingerprint, Schlüssel und optionaler Notiz vor dem Schreiben aufbewahren. Kein automatisches Preview+Commit, kein automatischer Retry.
 period lock-command --period YYYY-MM --idempotency-key UUID liest genau diesen Auftrag und seine Journalzeilen. null beweist keinen fehlgeschlagenen laufenden Auftrag. Bei unklarem Ausgang nur diesen Befehl auf derselben Instanz lesen, Schlüssel und Payload behalten.
@@ -6278,11 +6278,11 @@ Optionen:
   --note <string>
   --period <string> (Pflicht)
 Beispiel:
-  vibe-accounting period lock --expected-fingerprint '<64-kleine-hexzeichen-aus-preview>' --idempotency-key '<uuid>' --period 2026-01 --instance http://localhost:3020
+  openfibu period lock --expected-fingerprint '<64-kleine-hexzeichen-aus-preview>' --idempotency-key '<uuid>' --period 2026-01 --instance http://localhost:3020
 
 ### period lock-command
 
-vibe-accounting period lock-command
+openfibu period lock-command
 period preview --period YYYY-MM liest ausschließlich die Sperrvorschau. Sie enthält alle aktiven Entwürfe mit Buchungsmonat ODER effektivem Steuermonat in der Periode, auch Buchungen anderer Monate, genaue IDs, beide Daten, Blocker und Warnungen.
 period lock verlangt --expected-fingerprint mit exakt dem geprüften Fingerprint und --idempotency-key UUID. Vollständigen Auftrag mit version period-lock-v1, Periode, Fingerprint, Schlüssel und optionaler Notiz vor dem Schreiben aufbewahren. Kein automatisches Preview+Commit, kein automatischer Retry.
 period lock-command --period YYYY-MM --idempotency-key UUID liest genau diesen Auftrag und seine Journalzeilen. null beweist keinen fehlgeschlagenen laufenden Auftrag. Bei unklarem Ausgang nur diesen Befehl auf derselben Instanz lesen, Schlüssel und Payload behalten.
@@ -6302,11 +6302,11 @@ Optionen:
   --idempotency-key <string> (Pflicht)
   --period <string> (Pflicht)
 Beispiel:
-  vibe-accounting period lock-command --idempotency-key '<uuid>' --period 2026-01 --instance http://localhost:3020
+  openfibu period lock-command --idempotency-key '<uuid>' --period 2026-01 --instance http://localhost:3020
 
 ### period preview
 
-vibe-accounting period preview
+openfibu period preview
 period preview --period YYYY-MM liest ausschließlich die Sperrvorschau. Sie enthält alle aktiven Entwürfe mit Buchungsmonat ODER effektivem Steuermonat in der Periode, auch Buchungen anderer Monate, genaue IDs, beide Daten, Blocker und Warnungen.
 period lock verlangt --expected-fingerprint mit exakt dem geprüften Fingerprint und --idempotency-key UUID. Vollständigen Auftrag mit version period-lock-v1, Periode, Fingerprint, Schlüssel und optionaler Notiz vor dem Schreiben aufbewahren. Kein automatisches Preview+Commit, kein automatischer Retry.
 period lock-command --period YYYY-MM --idempotency-key UUID liest genau diesen Auftrag und seine Journalzeilen. null beweist keinen fehlgeschlagenen laufenden Auftrag. Bei unklarem Ausgang nur diesen Befehl auf derselben Instanz lesen, Schlüssel und Payload behalten.
@@ -6325,11 +6325,11 @@ Optionen:
   --version
   --period <string> (Pflicht)
 Beispiel:
-  vibe-accounting period preview --period 2026-01 --instance http://localhost:3020
+  openfibu period preview --period 2026-01 --instance http://localhost:3020
 
 ### period unlock
 
-vibe-accounting period unlock
+openfibu period unlock
 Entsperrt nur für Ergänzungen mit ausdrücklichem --reason. Bestehende Journalzeilen bleiben unverändert. Neue Sperre verlangt neue Vorschau und neuen Schlüssel.
 Wirkung: write
 Optionen:
@@ -6345,11 +6345,11 @@ Optionen:
   --note <string>
   --period <string> (Pflicht)
 Beispiel:
-  vibe-accounting period unlock --reason '<text>' --period 2026-01 --instance http://localhost:3020
+  openfibu period unlock --reason '<text>' --period 2026-01 --instance http://localhost:3020
 
 ### periods
 
-vibe-accounting periods
+openfibu periods
 periods: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Optionen:
@@ -6362,11 +6362,11 @@ Optionen:
   --timeout-ms <integer>
   --version
 Beispiel:
-  vibe-accounting periods --instance http://localhost:3020
+  openfibu periods --instance http://localhost:3020
 
 ### quote add
 
-vibe-accounting quote add
+openfibu quote add
 quote add: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
 Wirkung: write
 Optionen:
@@ -6392,11 +6392,11 @@ Optionen:
 Bedingungen:
   {"when":{},"atLeastOne":["item","items"]}
 Beispiel:
-  vibe-accounting quote add --contact-id '<uuid>' --item "Beratung | 1 | 19.99 | 19" --instance http://localhost:3020
+  openfibu quote add --contact-id '<uuid>' --item "Beratung | 1 | 19.99 | 19" --instance http://localhost:3020
 
 ### quote convert
 
-vibe-accounting quote convert
+openfibu quote convert
 quote convert: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
 Wirkung: write
 Argumente: id (optional)
@@ -6411,11 +6411,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting quote convert --id '<uuid>' --instance http://localhost:3020
+  openfibu quote convert --id '<uuid>' --instance http://localhost:3020
 
 ### quote delete
 
-vibe-accounting quote delete
+openfibu quote delete
 Löschen:
   rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
   can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
@@ -6437,11 +6437,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting quote delete --id '<uuid>' --instance http://localhost:3020
+  openfibu quote delete --id '<uuid>' --instance http://localhost:3020
 
 ### quote get
 
-vibe-accounting quote get
+openfibu quote get
 quote get: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Alias für: quote show
@@ -6457,11 +6457,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting quote get --id '<uuid>' --instance http://localhost:3020
+  openfibu quote get --id '<uuid>' --instance http://localhost:3020
 
 ### quote list
 
-vibe-accounting quote list
+openfibu quote list
 quote list: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Alias für: quotes
@@ -6483,11 +6483,11 @@ Optionen:
   --filters <json>
   --archived <boolean-string>: true|false
 Beispiel:
-  vibe-accounting quote list --instance http://localhost:3020
+  openfibu quote list --instance http://localhost:3020
 
 ### quote rm
 
-vibe-accounting quote rm
+openfibu quote rm
 Löschen:
   rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
   can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
@@ -6508,11 +6508,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting quote rm --id '<uuid>' --instance http://localhost:3020
+  openfibu quote rm --id '<uuid>' --instance http://localhost:3020
 
 ### quote show
 
-vibe-accounting quote show
+openfibu quote show
 quote show: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Argumente: id (optional)
@@ -6527,11 +6527,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting quote show --id '<uuid>' --instance http://localhost:3020
+  openfibu quote show --id '<uuid>' --instance http://localhost:3020
 
 ### quote update
 
-vibe-accounting quote update
+openfibu quote update
 quote update: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
 Wirkung: write
 Argumente: id (optional)
@@ -6560,11 +6560,11 @@ Optionen:
 Bedingungen:
   {"when":{},"atLeastOne":["notes","due-date","issue-date","contact-id","item","items","delivery-date","buyer-reference","seller-snapshot","buyer-snapshot","valid-until","status"]}
 Beispiel:
-  vibe-accounting quote update --id '<uuid>' --notes '<text>' --instance http://localhost:3020
+  openfibu quote update --id '<uuid>' --notes '<text>' --instance http://localhost:3020
 
 ### quotes
 
-vibe-accounting quotes
+openfibu quotes
 quotes: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Optionen:
@@ -6585,11 +6585,11 @@ Optionen:
   --filters <json>
   --archived <boolean-string>: true|false
 Beispiel:
-  vibe-accounting quotes --instance http://localhost:3020
+  openfibu quotes --instance http://localhost:3020
 
 ### reminder add
 
-vibe-accounting reminder add
+openfibu reminder add
 reminder add: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
 Wirkung: write
 Optionen:
@@ -6605,11 +6605,11 @@ Optionen:
   --level <integer> (Pflicht)
   --notes <string>
 Beispiel:
-  vibe-accounting reminder add --invoice-id '<uuid>' --level 1 --instance http://localhost:3020
+  openfibu reminder add --invoice-id '<uuid>' --level 1 --instance http://localhost:3020
 
 ### reminder delete
 
-vibe-accounting reminder delete
+openfibu reminder delete
 Löschen:
   rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
   can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
@@ -6631,11 +6631,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting reminder delete --id '<uuid>' --instance http://localhost:3020
+  openfibu reminder delete --id '<uuid>' --instance http://localhost:3020
 
 ### reminder get
 
-vibe-accounting reminder get
+openfibu reminder get
 reminder get: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Alias für: reminder show
@@ -6651,11 +6651,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting reminder get --id '<uuid>' --instance http://localhost:3020
+  openfibu reminder get --id '<uuid>' --instance http://localhost:3020
 
 ### reminder list
 
-vibe-accounting reminder list
+openfibu reminder list
 reminder list: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Alias für: reminders
@@ -6677,11 +6677,11 @@ Optionen:
   --filters <json>
   --archived <boolean-string>: true|false
 Beispiel:
-  vibe-accounting reminder list --instance http://localhost:3020
+  openfibu reminder list --instance http://localhost:3020
 
 ### reminder rm
 
-vibe-accounting reminder rm
+openfibu reminder rm
 Löschen:
   rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
   can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
@@ -6702,11 +6702,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting reminder rm --id '<uuid>' --instance http://localhost:3020
+  openfibu reminder rm --id '<uuid>' --instance http://localhost:3020
 
 ### reminder show
 
-vibe-accounting reminder show
+openfibu reminder show
 reminder show: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Argumente: id (optional)
@@ -6721,11 +6721,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting reminder show --id '<uuid>' --instance http://localhost:3020
+  openfibu reminder show --id '<uuid>' --instance http://localhost:3020
 
 ### reminder update
 
-vibe-accounting reminder update
+openfibu reminder update
 reminder update: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
 Wirkung: write
 Argumente: id (optional)
@@ -6745,11 +6745,11 @@ Optionen:
 Bedingungen:
   {"when":{},"atLeastOne":["level","sent-at","notes"]}
 Beispiel:
-  vibe-accounting reminder update --id '<uuid>' --level 1 --instance http://localhost:3020
+  openfibu reminder update --id '<uuid>' --level 1 --instance http://localhost:3020
 
 ### reminders
 
-vibe-accounting reminders
+openfibu reminders
 reminders: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Optionen:
@@ -6770,11 +6770,11 @@ Optionen:
   --filters <json>
   --archived <boolean-string>: true|false
 Beispiel:
-  vibe-accounting reminders --instance http://localhost:3020
+  openfibu reminders --instance http://localhost:3020
 
 ### report account-statement
 
-vibe-accounting report account-statement
+openfibu report account-statement
 report account-statement: Lokaler CLI-Befehl.
 Wirkung: read-or-download
 Optionen:
@@ -6792,11 +6792,11 @@ Optionen:
 Bedingungen:
   {"when":{"format":"csv"},"required":["out"]}
 Beispiel:
-  vibe-accounting report account-statement --as-of 2026-01-15 --instance http://localhost:3020
+  openfibu report account-statement --as-of 2026-01-15 --instance http://localhost:3020
 
 ### report asset-register
 
-vibe-accounting report asset-register
+openfibu report asset-register
 report asset-register: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Optionen:
@@ -6810,11 +6810,11 @@ Optionen:
   --version
   --year <integer> (Pflicht)
 Beispiel:
-  vibe-accounting report asset-register --year 2026 --instance http://localhost:3020
+  openfibu report asset-register --year 2026 --instance http://localhost:3020
 
 ### report balance-sheet
 
-vibe-accounting report balance-sheet
+openfibu report balance-sheet
 report balance-sheet: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Optionen:
@@ -6828,11 +6828,11 @@ Optionen:
   --version
   --as-of <date> (Pflicht)
 Beispiel:
-  vibe-accounting report balance-sheet --as-of 2026-01-15 --instance http://localhost:3020
+  openfibu report balance-sheet --as-of 2026-01-15 --instance http://localhost:3020
 
 ### report income-statement
 
-vibe-accounting report income-statement
+openfibu report income-statement
 report income-statement: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Optionen:
@@ -6847,11 +6847,11 @@ Optionen:
   --from <date> (Pflicht)
   --to <date> (Pflicht)
 Beispiel:
-  vibe-accounting report income-statement --from 2026-01-15 --to 2026-01-15 --instance http://localhost:3020
+  openfibu report income-statement --from 2026-01-15 --to 2026-01-15 --instance http://localhost:3020
 
 ### report ledger
 
-vibe-accounting report ledger
+openfibu report ledger
 report ledger: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Optionen:
@@ -6867,11 +6867,11 @@ Optionen:
   --from <date> (Pflicht)
   --to <date> (Pflicht)
 Beispiel:
-  vibe-accounting report ledger --account '<text>' --from 2026-01-15 --to 2026-01-15 --instance http://localhost:3020
+  openfibu report ledger --account '<text>' --from 2026-01-15 --to 2026-01-15 --instance http://localhost:3020
 
 ### report statutory-reserve
 
-vibe-accounting report statutory-reserve
+openfibu report statutory-reserve
 report statutory-reserve: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Optionen:
@@ -6885,11 +6885,11 @@ Optionen:
   --version
   --year <integer> (Pflicht)
 Beispiel:
-  vibe-accounting report statutory-reserve --year 2026 --instance http://localhost:3020
+  openfibu report statutory-reserve --year 2026 --instance http://localhost:3020
 
 ### report trial-balance
 
-vibe-accounting report trial-balance
+openfibu report trial-balance
 report trial-balance: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Optionen:
@@ -6903,11 +6903,11 @@ Optionen:
   --version
   --as-of <date> (Pflicht)
 Beispiel:
-  vibe-accounting report trial-balance --as-of 2026-01-15 --instance http://localhost:3020
+  openfibu report trial-balance --as-of 2026-01-15 --instance http://localhost:3020
 
 ### setup
 
-vibe-accounting setup
+openfibu setup
 setup: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
 Wirkung: write
 Optionen:
@@ -6950,11 +6950,11 @@ Optionen:
   --quote-letter <string>
   --skr-account <string>
 Beispiel:
-  vibe-accounting setup --display-name '<text>' --instance http://localhost:3020
+  openfibu setup --display-name '<text>' --instance http://localhost:3020
 
 ### skr
 
-vibe-accounting skr
+openfibu skr
 skr: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Optionen:
@@ -6975,11 +6975,11 @@ Optionen:
   --filters <json>
   --archived <boolean-string>: true|false
 Beispiel:
-  vibe-accounting skr --instance http://localhost:3020
+  openfibu skr --instance http://localhost:3020
 
 ### skr add
 
-vibe-accounting skr add
+openfibu skr add
 skr add: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
 Wirkung: write
 Optionen:
@@ -6997,11 +6997,11 @@ Optionen:
   --is-default <boolean-string>: true|false
   --show-in-menu <boolean-string>: true|false
 Beispiel:
-  vibe-accounting skr add --framework 04 --number '<text>' --name '<text>' --instance http://localhost:3020
+  openfibu skr add --framework 04 --number '<text>' --name '<text>' --instance http://localhost:3020
 
 ### skr delete
 
-vibe-accounting skr delete
+openfibu skr delete
 Löschen:
   rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
   can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
@@ -7023,11 +7023,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting skr delete --id '<uuid>' --instance http://localhost:3020
+  openfibu skr delete --id '<uuid>' --instance http://localhost:3020
 
 ### skr get
 
-vibe-accounting skr get
+openfibu skr get
 skr get: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Alias für: skr show
@@ -7043,11 +7043,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting skr get --id '<uuid>' --instance http://localhost:3020
+  openfibu skr get --id '<uuid>' --instance http://localhost:3020
 
 ### skr history
 
-vibe-accounting skr history
+openfibu skr history
 skr history: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Argumente: id (optional)
@@ -7064,11 +7064,11 @@ Optionen:
   --limit <integer>
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting skr history --id '<uuid>' --instance http://localhost:3020
+  openfibu skr history --id '<uuid>' --instance http://localhost:3020
 
 ### skr list
 
-vibe-accounting skr list
+openfibu skr list
 skr list: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Alias für: skr
@@ -7090,11 +7090,11 @@ Optionen:
   --filters <json>
   --archived <boolean-string>: true|false
 Beispiel:
-  vibe-accounting skr list --instance http://localhost:3020
+  openfibu skr list --instance http://localhost:3020
 
 ### skr rm
 
-vibe-accounting skr rm
+openfibu skr rm
 Löschen:
   rm/delete löscht den Datensatz tatsächlich. Es gibt keinen Archivierungsmodus.
   can_delete und delete_block_reason kommen aus derselben Prüfung wie DELETE.
@@ -7115,11 +7115,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting skr rm --id '<uuid>' --instance http://localhost:3020
+  openfibu skr rm --id '<uuid>' --instance http://localhost:3020
 
 ### skr show
 
-vibe-accounting skr show
+openfibu skr show
 skr show: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Argumente: id (optional)
@@ -7134,11 +7134,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting skr show --id '<uuid>' --instance http://localhost:3020
+  openfibu skr show --id '<uuid>' --instance http://localhost:3020
 
 ### skr update
 
-vibe-accounting skr update
+openfibu skr update
 skr update: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
 Wirkung: write
 Argumente: id (optional)
@@ -7160,11 +7160,11 @@ Optionen:
 Bedingungen:
   {"when":{},"atLeastOne":["framework","number","name","is-default","show-in-menu"]}
 Beispiel:
-  vibe-accounting skr update --id '<uuid>' --framework 04 --instance http://localhost:3020
+  openfibu skr update --id '<uuid>' --framework 04 --instance http://localhost:3020
 
 ### stats
 
-vibe-accounting stats
+openfibu stats
 stats: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Optionen:
@@ -7177,11 +7177,11 @@ Optionen:
   --timeout-ms <integer>
   --version
 Beispiel:
-  vibe-accounting stats --instance http://localhost:3020
+  openfibu stats --instance http://localhost:3020
 
 ### token list
 
-vibe-accounting token list
+openfibu token list
 token list: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Alias für: tokens ls
@@ -7196,11 +7196,11 @@ Optionen:
   --version
   --archived <boolean-string>: true|false
 Beispiel:
-  vibe-accounting token list --instance http://localhost:3020
+  openfibu token list --instance http://localhost:3020
 
 ### tokens create
 
-vibe-accounting tokens create
+openfibu tokens create
 Token-Erstellung verlangt eine berechtigte Web-Session unter /settings/tokens. Die Token-CLI kann keine Tokens erzeugen oder eigene Scopes hochstufen. Nur für ausdrücklich gewünschte optionale Erfassungsrichtlinien als Owner read, write und admin wählen. Standard sind 30 Tage; --expires-in-days erlaubt 1 bis 90. --no-expiry sendet ausdrücklich expiresInDays:null, kein automatischer Ablauf bis zum Widerruf. Nicht mit --expires-in-days kombinieren. Bei Verlust sofort widerrufen; bestehende Tokens werden nicht verlängert.
 Wirkung: write
 Optionen:
@@ -7219,11 +7219,11 @@ Optionen:
 Bedingungen:
   {"when":{"no-expiry":true},"forbidden":["expires-in-days"]}
 Beispiel:
-  vibe-accounting tokens create --name '<text>' --instance http://localhost:3020
+  openfibu tokens create --name '<text>' --instance http://localhost:3020
 
 ### tokens ls
 
-vibe-accounting tokens ls
+openfibu tokens ls
 tokens ls: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Optionen:
@@ -7237,11 +7237,11 @@ Optionen:
   --version
   --archived <boolean-string>: true|false
 Beispiel:
-  vibe-accounting tokens ls --instance http://localhost:3020
+  openfibu tokens ls --instance http://localhost:3020
 
 ### tokens revoke
 
-vibe-accounting tokens revoke
+openfibu tokens revoke
 tokens revoke: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
 Wirkung: write
 Argumente: id (optional)
@@ -7256,11 +7256,11 @@ Optionen:
   --version
   --id <string> (Pflicht)
 Beispiel:
-  vibe-accounting tokens revoke --id '<uuid>' --instance http://localhost:3020
+  openfibu tokens revoke --id '<uuid>' --instance http://localhost:3020
 
 ### user accept-invitation
 
-vibe-accounting user accept-invitation
+openfibu user accept-invitation
 user accept-invitation: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
 Wirkung: write
 Optionen:
@@ -7275,11 +7275,11 @@ Optionen:
   --token <string> (Pflicht)
   --password-file <path> (Pflicht)
 Beispiel:
-  vibe-accounting user accept-invitation --token '<vai_TOKEN>' --password-file ./eingabe.dat --instance http://localhost:3020
+  openfibu user accept-invitation --token '<vai_TOKEN>' --password-file ./eingabe.dat --instance http://localhost:3020
 
 ### user invite
 
-vibe-accounting user invite
+openfibu user invite
 user invite: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
 Wirkung: write
 Optionen:
@@ -7294,11 +7294,11 @@ Optionen:
   --email <email> (Pflicht)
   --role <string>
 Beispiel:
-  vibe-accounting user invite --email 'buchhaltung@example.com' --instance http://localhost:3020
+  openfibu user invite --email 'buchhaltung@example.com' --instance http://localhost:3020
 
 ### user list
 
-vibe-accounting user list
+openfibu user list
 user list: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Alias für: users
@@ -7312,11 +7312,11 @@ Optionen:
   --timeout-ms <integer>
   --version
 Beispiel:
-  vibe-accounting user list --instance http://localhost:3020
+  openfibu user list --instance http://localhost:3020
 
 ### user update
 
-vibe-accounting user update
+openfibu user update
 user update: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
 Wirkung: write
 Argumente: id (optional)
@@ -7335,11 +7335,11 @@ Optionen:
 Bedingungen:
   {"when":{},"atLeastOne":["role","disabled"]}
 Beispiel:
-  vibe-accounting user update --id '<uuid>' --role '<text>' --instance http://localhost:3020
+  openfibu user update --id '<uuid>' --role '<text>' --instance http://localhost:3020
 
 ### users
 
-vibe-accounting users
+openfibu users
 users: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Optionen:
@@ -7352,11 +7352,11 @@ Optionen:
   --timeout-ms <integer>
   --version
 Beispiel:
-  vibe-accounting users --instance http://localhost:3020
+  openfibu users --instance http://localhost:3020
 
 ### ustva cases
 
-vibe-accounting ustva cases
+openfibu ustva cases
 ustva cases: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Optionen:
@@ -7369,11 +7369,11 @@ Optionen:
   --timeout-ms <integer>
   --version
 Beispiel:
-  vibe-accounting ustva cases --instance http://localhost:3020
+  openfibu ustva cases --instance http://localhost:3020
 
 ### ustva preview
 
-vibe-accounting ustva preview
+openfibu ustva preview
 ustva preview: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Optionen:
@@ -7388,11 +7388,11 @@ Optionen:
   --month <string> (Pflicht)
   --method <string>: soll|ist
 Beispiel:
-  vibe-accounting ustva preview --month '<text>' --instance http://localhost:3020
+  openfibu ustva preview --month '<text>' --instance http://localhost:3020
 
 ### version
 
-vibe-accounting version
+openfibu version
 version: Lokaler CLI-Befehl.
 Wirkung: local-read
 Optionen:
@@ -7405,4 +7405,4 @@ Optionen:
   --timeout-ms <integer>
   --version
 Beispiel:
-  vibe-accounting version
+  openfibu version

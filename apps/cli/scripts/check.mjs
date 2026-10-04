@@ -25,9 +25,9 @@ if (mode === 'build') {
     const env = { ...process.env, HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: path.join(home, '.config') };
     delete env.ACCOUNTING_INSTANCE;
     delete env.NODE_OPTIONS;
-    const result = spawnSync(process.execPath, [path.join(root, 'bin/vibe-accounting.js'), '--json', '--help'], { cwd: home, env, encoding: 'utf8' });
+    const result = spawnSync(process.execPath, [path.join(root, 'bin/openfibu.js'), '--json', '--help'], { cwd: home, env, encoding: 'utf8' });
     assert.equal(result.status, 0, result.stderr);
-    assert.match(JSON.parse(result.stdout).help, /vibe-accounting/);
+    assert.match(JSON.parse(result.stdout).help, /openfibu/);
     console.log('ESM-Build geprüft: Module geladen und Binär-Einstieg ausgeführt. Source-Distribution, kein Bundle erzeugt.');
   } finally { rmSync(home, { recursive: true, force: true }); }
 }

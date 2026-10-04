@@ -68,7 +68,7 @@ export function AppSidebar({ user, ...props }: React.ComponentProps<typeof Sideb
           <SidebarMenuItem>
             <SidebarMenuButton render={<Link href="/" onNavigate={() => setOpenMobile(false)} />}>
               <GalleryVerticalEndIcon />
-              <span>VibeAccounting</span>
+              <span>OpenFibu</span>
             </SidebarMenuButton>
           </SidebarMenuItem>
         </SidebarMenu>}

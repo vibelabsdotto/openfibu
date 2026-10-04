@@ -1,9 +1,11 @@
-# VibeAccounting CLI
+# OpenFibu CLI
 
-Plain ESM, Node >=22, keine Runtime-Abhängigkeiten. Der Einstieg ist `bin/vibe-accounting.js`. Aus dem Repository:
+Globale Konfiguration wird unter `~/.config/openfibu/` abgelegt. Solange dieser Ordner nicht existiert, bleibt ein vorhandenes `~/.config/vibe-accounting/` der globale Store für Instanzwahl, Kontexte und Tokens. Die CLI kopiert oder verschiebt dabei keine Zugangsdaten. `.accounting/`, `ACCOUNTING_INSTANCE` und das Tokenformat `va_` bleiben kompatibel.
+
+Plain ESM, Node >=22, keine Runtime-Abhängigkeiten. Der Einstieg ist `bin/openfibu.js`. Aus dem Repository:
 
 ```sh
-node apps/cli/bin/vibe-accounting.js --help
+node apps/cli/bin/openfibu.js --help
 ```
 
 ## Instanz und Ausgabe
@@ -13,18 +15,18 @@ node apps/cli/bin/vibe-accounting.js --help
 `invoice-template --help` zeigt den Ablauf; `commands --json`, Completion und beide llms-Dokumente enthalten dieselben Befehle. Vorlagen speichern keine Ausstellerdaten, Termine oder Rechnungsnummern. Es gibt keine automatische Serie, Finalisierung, Buchung oder Mail.
 
 ```sh
-vibe-accounting invoice-templates --page 1 --limit 25 --json
-vibe-accounting invoice-template show '<vorlagen-uuid>' --json
-vibe-accounting invoice-template add --name 'Monatliche Beratung' --idempotency-key '<eigene-uuid>' \
+openfibu invoice-templates --page 1 --limit 25 --json
+openfibu invoice-template show '<vorlagen-uuid>' --json
+openfibu invoice-template add --name 'Monatliche Beratung' --idempotency-key '<eigene-uuid>' \
   --contact-id '<eigener-kundenkontakt-uuid>' \
   --payment-terms '{"kind":"relative","anchor":"issue_date","days":14}' \
   --items '[{"description":"Beratung [MONAT JAHR]","quantity":"1.2345","unit":"Std","net_price":1234567,"tax_rate":"19","service_period":{"kind":"month","offset":0}}]' --json
-vibe-accounting invoice-template update '<vorlagen-uuid>' --expected-version 1 --notes '[MONAT JAHR]' --json
-vibe-accounting contacts --type own --json
-vibe-accounting invoice-template create-draft '<vorlagen-uuid>' --expected-version 2 --idempotency-key '<andere-eigene-uuid>' \
+openfibu invoice-template update '<vorlagen-uuid>' --expected-version 1 --notes '[MONAT JAHR]' --json
+openfibu contacts --type own --json
+openfibu invoice-template create-draft '<vorlagen-uuid>' --expected-version 2 --idempotency-key '<andere-eigene-uuid>' \
   --month 2026-09 --seller-contact-id '<eigener-firmenkontakt-uuid>' \
   --issue-date 2026-09-09 --json
-vibe-accounting invoice-template drafts '<vorlagen-uuid>' --page 1 --limit 25 --json
+openfibu invoice-template drafts '<vorlagen-uuid>' --page 1 --limit 25 --json
 ```
 
 Die Beispiele enthalten lokale synthetische Platzhalter, keine Buchungsfreigabe. Zielinstanz vorher mit `context show` prüfen. `invoice-template list` ist Alias für `invoice-templates`, `get` für `show`, `list-drafts` für `drafts`. Alle IDs vollständig und unverändert angeben. Kundenbezug, vollständige Käuferanschrift, mindestens eine vollständige Position und wiederverwendbare `payment_terms` sind Pflicht. `--notes=` darf Notizen leeren. Kundenreferenz, Käuferpflichtfelder oder Positionen zu leeren wird im vollständigen Zielzustand feldbezogen abgelehnt. Altdaten bleiben mit `required_field_issues` lesbar; keine automatische Reparatur.
@@ -38,14 +40,14 @@ Nach bestätigtem POST/PUT liest die CLI die genaue Vorlage bzw. Rechnung per GE
 ### Vollständige Entwürfe und Pflichtfelder
 
 ```sh
-vibe-accounting invoice add --contact-id '<kunden-uuid>' --seller-contact-id '<eigener-aussteller-uuid>' \
+openfibu invoice add --contact-id '<kunden-uuid>' --seller-contact-id '<eigener-aussteller-uuid>' \
   --issue-date 2026-12-25 --idempotency-key '<eigene-uuid>' \
   --payment-terms '{"kind":"relative","anchor":"issue_date","days":14}' \
   --items '[{"description":"Dezemberleistung","quantity":"1","unit":"Monat","net_price":300000,"tax_rate":"19","service_period_start":"2026-12-01","service_period_end":"2026-12-31"}]' --json
-vibe-accounting invoice show '<rechnungs-uuid>' --json
-vibe-accounting invoice update '<rechnungs-uuid>' --expected-version 1 \
+openfibu invoice show '<rechnungs-uuid>' --json
+openfibu invoice update '<rechnungs-uuid>' --expected-version 1 \
   --payment-terms '{"kind":"custom","text":"Nach dokumentierter Abnahme"}' --json
-vibe-accounting invoice show '<rechnungs-uuid>' --json
+openfibu invoice show '<rechnungs-uuid>' --json
 ```
 
 Das sind synthetische Syntaxbeispiele, kein Auftrag. `draft_version` aus der Rücklesung ist `--expected-version`. Die API prüft den vollständigen gemergten Zielzustand, auch bei einer Teiländerung. Identischer Erstellungsschlüssel und Payload sind idempotent, geänderte Payload oder veraltete Version liefern HTTP 409. Keine automatische UUID, Wiederholung, Finalisierung oder Mail.
@@ -72,16 +74,16 @@ Diese Produktpflichten sind nicht gleichbedeutend mit gesetzlichen Pflichten zu 
 `invoice finalize --monthly-services` ist ein eigener PDF-Weg für gewöhnliche inländische, gesondert vereinbarte Monatsleistungen in EUR, 19 %, Soll, SKR04. Volle vereinbarte Positionspreise bleiben bestehen, auch bei einem Teilmonat. Ein unter §33 zulässiger Kleinbetrag darf ohne Steuerkennung ausgestellt werden. Die Kombination mit `--pending-tax` benötigt den unten beschriebenen zusätzlichen Antrag und die getrennte Freigabe der formalen Unvollständigkeit. Kein allgemeiner Anzahlungs-, Ist-, Mischsteuer- oder Teilpreiskorrekturweg.
 
 ```sh
-vibe-accounting invoice finalize '<rechnungs-uuid>' --format pdf \
+openfibu invoice finalize '<rechnungs-uuid>' --format pdf \
   --business-case domestic-standard --recipient-consent true \
   --monthly-services '{"idempotency_key":"<uuid>","domestic_monthly_service_confirmed":true,"separately_agreed_periods_confirmed":true,"evidence":{"document_id":"<original-uuid>","reason":"Geprüfte Monatsvereinbarung"},"completed_items":[{"item_id":"<august-position-uuid>","idempotency_key":"<andere-uuid>","evidence":{"document_id":"<abschlussbeleg-uuid>","reason":"Tatsächlicher Augustabschluss"}}]}' --json
-vibe-accounting invoice show '<rechnungs-uuid>' --json
-vibe-accounting invoice service-ledger '<rechnungs-uuid>' --json
-vibe-accounting invoice payment add '<rechnungs-uuid>' --paid-at 2026-09-10 \
+openfibu invoice show '<rechnungs-uuid>' --json
+openfibu invoice service-ledger '<rechnungs-uuid>' --json
+openfibu invoice payment add '<rechnungs-uuid>' --paid-at 2026-09-10 \
   --idempotency-key '<uuid>' --source-bank-id '<bankbewegungs-uuid>' \
   --evidence '{"document_id":"<bankbeleg-uuid>","reason":"Geprüfter tatsächlicher Eingang"}' \
   --allocations '[{"item_id":"<positions-uuid>","gross":357000}]' --amount 35.7000 --json
-vibe-accounting invoice service-ledger '<rechnungs-uuid>' --json
+openfibu invoice service-ledger '<rechnungs-uuid>' --json
 ```
 
 `completed_items` ist optional und bestätigt nur tatsächliche, belegte Abschlüsse. Das Datum stammt aus dem gespeicherten Periodenende. Ohne Bestätigung bleibt die laufende Position Zahlungsanforderung, nicht automatisch realisierte GL-Forderung. Dokumentbytes lädt und prüft der Server aus eigener Originalablage. Keine Client-Bytes, Actor-, Tenant- oder Journalfelder. Keine fingierte Erbringung durch Zeitablauf.
@@ -103,19 +105,19 @@ Alle Monatsmutationen einschließlich Finalisierung, Zahlung und Versand verlang
 
 ### Hilfe, Katalog und Agent-Dokumentation
 
-`vibe-accounting invoice refund add --help` zeigt nur diesen Blattbefehl mit Typen, Pflichtfeldern, Bedingungen, Wirkung und Beispiel. `invoice --help` bleibt die Gruppenübersicht. `commands --json` liefert den versionierten, strukturierten Katalog aus derselben Metadatenquelle. `help invoice refund add` funktioniert ebenfalls.
+`openfibu invoice refund add --help` zeigt nur diesen Blattbefehl mit Typen, Pflichtfeldern, Bedingungen, Wirkung und Beispiel. `invoice --help` bleibt die Gruppenübersicht. `commands --json` liefert den versionierten, strukturierten Katalog aus derselben Metadatenquelle. `help invoice refund add` funktioniert ebenfalls.
 
 Die bisherigen Pluralbefehle bleiben erhalten. Neu sind etwa `contact list`, `booking list`, `invoice list`, `document list`, `account list`, `quote list`, `asset list`, `filing list`. Alle vorhandenen `show`-Befehle haben `get`, alle `rm`-Befehle `delete` als Alias. Beide Formen akzeptieren dieselbe ID positional oder mit `--id`, nicht beides.
 
 ```sh
-vibe-accounting --version
-vibe-accounting commands --json
-vibe-accounting docs llms
-vibe-accounting docs llms --full
+openfibu --version
+openfibu commands --json
+openfibu docs llms
+openfibu docs llms --full
 # Bash, für diese Sitzung:
-source <(vibe-accounting completion bash)
+source <(openfibu completion bash)
 # Zsh nach compinit, für diese Sitzung:
-source <(vibe-accounting completion zsh)
+source <(openfibu completion zsh)
 ```
 
 `version` und `--version` lesen die Paketversion. Completion kennt Befehle, blattspezifische Optionen und Enum-Werte, liest aber keine Konfiguration oder Tokens. `docs llms` erzeugt die kurze deutsche Agent-Anleitung, `--full` ergänzt den vollständigen Katalog. Die eingecheckten Dateien [llms.txt](llms.txt) und [llms-full.txt](llms-full.txt) werden mit `node apps/cli/scripts/docs.mjs` aus Metadaten regeneriert.
@@ -123,16 +125,16 @@ source <(vibe-accounting completion zsh)
 ### Benannte Kontexte und Herkunft
 
 ```sh
-vibe-accounting context add dev --url http://localhost:3020 --scope local
-vibe-accounting context use dev --scope local
-vibe-accounting context list --json
-vibe-accounting context show --json
-vibe-accounting context show dev --scope local --json
-vibe-accounting contact list --context dev --json
-vibe-accounting context remove dev --scope local
+openfibu context add dev --url http://localhost:3020 --scope local
+openfibu context use dev --scope local
+openfibu context list --json
+openfibu context show --json
+openfibu context show dev --scope local --json
+openfibu contact list --context dev --json
+openfibu context remove dev --scope local
 ```
 
-Kontexte enthalten nur `{"name":{"instance":"https://…"}}`, niemals Tokens. Lokal liegen sie in `./.accounting/contexts.json`, global in `~/.config/vibe-accounting/contexts.json`. Add, use und remove benötigen ausdrücklich `--scope local|global`. Ohne Scope lesen list und benannte show beide Stores; bei gleichen Namen gewinnt lokal. `--scope` schränkt diese Leseoperationen ein. Doppelte Namen im selben Scope sind ein Fehler, kein stilles Überschreiben.
+Kontexte enthalten nur `{"name":{"instance":"https://…"}}`, niemals Tokens. Lokal liegen sie in `./.accounting/contexts.json`, global in `~/.config/openfibu/contexts.json`. Add, use und remove benötigen ausdrücklich `--scope local|global`. Ohne Scope lesen list und benannte show beide Stores; bei gleichen Namen gewinnt lokal. `--scope` schränkt diese Leseoperationen ein. Doppelte Namen im selben Scope sind ein Fehler, kein stilles Überschreiben.
 
 `context use` speichert `context` in der Konfiguration des gewählten Scopes und entfernt dort eine bisherige `instance`. Ein aktiver Kontext wird ausschließlich im eigenen Scope aufgelöst; ein fehlender Kontext scheitert ohne Fallback. Gleichzeitiges `instance` und `context` in derselben Datei ist ein Konflikt. `context use` oder das bisherige `config set instance <url>` lösen ihn ausdrücklich auf. `context remove` entfernt eine passende aktive Auswahl desselben Scopes, aber keine Tokens. Danach gilt wieder die normale Auswahlsuche.
 
@@ -149,7 +151,7 @@ Bevorzugt `auth login --token-stdin` mit einer Pipe aus einem Secret-Manager ode
 `--debug` ist eine boolesche globale Option. Sichere Transportdiagnose erscheint nur auf stderr als JSON-Zeilen mit Methode, Origin, Dauer, Status und Ergebnis, ohne Pfade, Querys, Header oder Payloads. Bei `--json --debug` können vor dem normalen Fehlerobjekt zusätzliche Diagnosezeilen stehen. `--timeout-ms <positive Ganzzahl>` akzeptiert 1 bis 2147483647 Millisekunden und überschreibt die Zeitgrenze einschließlich Antwortbody, Upload, Download und Health. Kein automatischer Retry und kein globales `--format`; das bestehende `report account-statement --format csv|json` bleibt lokal für diesen Befehl.
 
 
-`--instance` und `--json` dürfen vor, zwischen oder nach Befehlen stehen. Die Reihenfolge der Instanzauflösung ist `--instance`, `ACCOUNTING_INSTANCE`, `./.accounting/accounting.json`, `~/.config/vibe-accounting/config.json`.
+`--instance` und `--json` dürfen vor, zwischen oder nach Befehlen stehen. Die Reihenfolge der Instanzauflösung ist `--instance`, `ACCOUNTING_INSTANCE`, `./.accounting/accounting.json`, `~/.config/openfibu/config.json`.
 
 `auth login --instance <url> --token <token>` prüft `/health` und `/v1/stats`. Erst danach speichert es Token und Instanz. Ein Token hat exakt das Format `va_` plus 48 kleine Hex-Zeichen. HTTPS ist erforderlich, außer für `localhost`, `127.0.0.1` und `::1`.
 
@@ -170,14 +172,14 @@ Unbekannte Flags, unbekannte Befehle, fehlende Optionswerte, unerwartete Positio
 ## Einrichtung und Stammdaten
 
 ```sh
-vibe-accounting setup --display-name "Beispiel UG" --legal-name "Beispiel UG" \
+openfibu setup --display-name "Beispiel UG" --legal-name "Beispiel UG" \
   --street "Beispielstrasse 1" --zip 10115 --city Berlin \
   --bank-name "Geschäftskonto" --skr-account 1800 \
   --receipt-prefix B --invoice-prefix R --quote-prefix A
-vibe-accounting number-ranges list --json
-vibe-accounting number-ranges ensure --kind quote --year 2026 --prefix A
-vibe-accounting number-ranges next --kind receipt --json
-vibe-accounting asset-categories --json
+openfibu number-ranges list --json
+openfibu number-ranges ensure --kind quote --year 2026 --prefix A
+openfibu number-ranges next --kind receipt --json
+openfibu asset-categories --json
 ```
 
 Setup legt fehlende eigene Firma, Kategorien, Bankkonto und getrennte `receipt`-, `invoice`- und `quote`-Nummernkreise an. Es füllt keine fachlich unbekannten Pflichtangaben aus. Bei sequenzieller Wiederholung entstehen keine Duplikate. Es ist keine atomare, konkurrierende Einrichtungstransaktion. `ensure --year` berücksichtigt das Jahr; `next` ist ein GET-Peek und verbraucht selbst keine Nummer.
@@ -241,11 +243,11 @@ DATEV 490 bezeichnet ausschließlich die Exportzuordnung für bewusst keinen Vor
 Die folgenden Alternativen zeigen lokale Syntax, keinen Schreibauftrag. Nur eigene bestehende IDs und belegte Angaben einsetzen. Vorher den Serverkatalog und bei Änderungen denselben Entwurf lesen:
 
 ```sh
-vibe-accounting booking tax-cases --instance http://localhost:3020 --json
-vibe-accounting booking show '<entwurfs-id>' --instance http://localhost:3020 --json
+openfibu booking tax-cases --instance http://localhost:3020 --json
+openfibu booking show '<entwurfs-id>' --instance http://localhost:3020 --json
 
 # Neuer belegter Inlandskauf ohne Umsatzsteuer, Betrag vollständig auf der Hauptzeile
-vibe-accounting booking add --instance http://localhost:3020 \
+openfibu booking add --instance http://localhost:3020 \
   --type entry --date '<belegter-tag>' --amount '<belegter-eur-betrag>' \
   --coa '<sollkonto-id>' --counter-coa '<habenkonto-id>' --currency EUR \
   --document-id '<original-id>' --tax-category domestic-purchase --tax-subcase null \
@@ -253,7 +255,7 @@ vibe-accounting booking add --instance http://localhost:3020 \
   --input-tax-deduction not-deductible --posting-kind manual --json
 
 # Alternativ einen tatsächlich falsch eingeordneten, bearbeitbaren Entwurf ändern
-vibe-accounting booking update '<entwurfs-id>' --instance http://localhost:3020 \
+openfibu booking update '<entwurfs-id>' --instance http://localhost:3020 \
   --tax-category domestic-purchase --tax-subcase null \
   --tax-rate-status not-applicable --tax-rate null --tax-amount 0 \
   --input-tax-deduction not-deductible --input-tax-deduction-percent null \
@@ -261,15 +263,15 @@ vibe-accounting booking update '<entwurfs-id>' --instance http://localhost:3020 
   --posting-kind manual --json
 
 # Alternativ einen vorhandenen Bankkopf kontieren, keinen zweiten Zahlungsfluss anlegen
-vibe-accounting booking entry add '<bankkopf-id>' --instance http://localhost:3020 \
+openfibu booking entry add '<bankkopf-id>' --instance http://localhost:3020 \
   --amount '<belegter-eur-betrag>' --coa '<sollkonto-id>' --counter-coa '<habenkonto-id>' \
   --document-id '<original-id>' --currency EUR \
   --tax-category domestic-purchase --tax-subcase ordinary \
   --tax-rate-status not-applicable --tax-rate null --tax-amount 0 \
   --input-tax-deduction not-deductible --posting-kind manual --json
 
-vibe-accounting booking show '<gespeicherte-entry-id>' --instance http://localhost:3020 --json
-vibe-accounting period preview --period '<YYYY-MM>' --instance http://localhost:3020 --json
+openfibu booking show '<gespeicherte-entry-id>' --instance http://localhost:3020 --json
+openfibu period preview --period '<YYYY-MM>' --instance http://localhost:3020 --json
 ```
 
 `--tax-amount 0` sendet wie bisher `tax_amount_eur: "0"`; die API speichert den Steuerbetrag in Minor Units. Die CLI prüft bei der Rücklesung ausdrücklich `tax_amount: 0`, zusätzlich zu echtem JSON-`null`, Fall, Unterfall, Abzug und Rolle. Ausgelassene Update-Felder einschließlich `tax_context` bleiben unverändert. Nur fachlich unzutreffende Altangaben ausdrücklich leeren, nicht pauschal RC oder bekannte Umsatzsteuer entfernen.
@@ -281,10 +283,10 @@ Es gibt kein `booking --dry-run`. `booking show` liest nur, `period preview` pr�
 Kapitalentstehung und tatsächliche Einzahlung sind wirtschaftlich getrennt. Das folgende Beispiel enthält Platzhalter und ist kein Auftrag für Testbuchungen oder Produktion:
 
 ```sh
-vibe-accounting booking tax-cases --json
-vibe-accounting skr --framework 04 --search 1298 --json
-vibe-accounting skr --framework 04 --search 2900 --json
-vibe-accounting booking add --type entry --date '<tatsaechlicher-tag>' --amount '<belegter-eur-betrag>' \
+openfibu booking tax-cases --json
+openfibu skr --framework 04 --search 1298 --json
+openfibu skr --framework 04 --search 2900 --json
+openfibu booking add --type entry --date '<tatsaechlicher-tag>' --amount '<belegter-eur-betrag>' \
   --coa '<eigene-konto-id-1298>' --counter-coa '<eigene-konto-id-2900>' \
   --tax-category non-taxable-outside-exchange --tax-subcase share-capital-contribution \
   --tax-rate-status not-applicable --tax-rate null --tax-amount 0 \
@@ -292,7 +294,7 @@ vibe-accounting booking add --type entry --date '<tatsaechlicher-tag>' --amount 
   --input-tax-deduction-basis null --input-tax-deduction-reason null \
   --tax-context '{}' --posting-kind manual --currency EUR \
   --status draft --document-id '<original-id>' --json
-vibe-accounting booking show '<buchungs-id>' --json
+openfibu booking show '<buchungs-id>' --json
 ```
 
 Die spätere Einzahlung Soll 1800 an Haben 1298 verwendet denselben fachlichen Unterfall und `--posting-kind payment`. Einen vorhandenen Bankkopf über `booking entry add --id '<bankkopf-id>'` kontieren, nicht einen zweiten Bankeingang oder eine zusätzliche freie Zahlung anlegen. Für beide Vorgänge die tatsächlichen Konto-IDs und Originalnachweise verwenden. Nicht aus Betrag, Konto oder Steuerbetrag 0 auf den Sachverhalt schließen. Festschreibung erfolgt ausschließlich über `period preview` und den getrennten ausdrücklichen Auftrag `period lock`.
@@ -304,9 +306,9 @@ Nach Create, Update und Split liest die CLI automatisch die konkrete Buchung üb
 `booking show` samt Splits, `bookings` und Kontierungsvorschläge zeigen Steuerfall, Unterfall, Satzstatus, Steuersatz, Vorsteuerbehandlung, Anteil, Grundlage, Begründung, Kontext, Rolle und Versionen getrennt. Fehlende Metadaten bleiben sichtbar unbekannt. Historische Klassifikationsentscheidungen werden getrennt von der ursprünglichen Kategorie gelesen, nicht als Neuanlageweg verwendet.
 
 ```sh
-vibe-accounting booking journal --lifecycle draft --from 2026-01-01 --to 2026-12-31 --page 1 --limit 25 --json
-vibe-accounting booking journal --sort booking_date --direction desc --json
-vibe-accounting booking journal show '<entry-id>' --json
+openfibu booking journal --lifecycle draft --from 2026-01-01 --to 2026-12-31 --page 1 --limit 25 --json
+openfibu booking journal --sort booking_date --direction desc --json
+openfibu booking journal show '<entry-id>' --json
 ```
 
 Die Journalabfragen verwenden die bestehenden Endpunkte `/v1/bookings/journal` und `/v1/bookings/journal/:id`. Antworten bleiben unverändert, einschließlich aller Steuerfelder, Konten, Originalverweise, Pagination, Jahre, Historie und Blocker. Nur Journal-Entries, keine Bankköpfe oder zusätzliche berechnete Steuerzeilen. Der aktive Lebenszyklus und Filter enthält ausschließlich `draft`, `posted`, `reversed`. Bankzuordnung, `journal_status` und der kompatible Anzeigestatus `open|linked|ok` bleiben davon getrennt.
@@ -316,12 +318,12 @@ Rechnungspositionen behalten ihren bestehenden Prozent- und SCALE=4-Vertrag. `in
 ## Periodensperre
 
 ```sh
-vibe-accounting period preview --period 2026-01 --instance http://localhost:3020 --json
+openfibu period preview --period 2026-01 --instance http://localhost:3020 --json
 # Vorschau prüfen und vollständigen Auftrag samt Schlüssel vor POST aufbewahren.
-vibe-accounting period lock --period 2026-01 \
+openfibu period lock --period 2026-01 \
   --expected-fingerprint '<exakte-64-kleine-hexzeichen-aus-vorschau>' \
   --idempotency-key '<aufbewahrte-uuid>' --instance http://localhost:3020 --json
-vibe-accounting period lock-command --period 2026-01 \
+openfibu period lock-command --period 2026-01 \
   --idempotency-key '<dieselbe-uuid>' --instance http://localhost:3020 --json
 ```
 
@@ -338,11 +340,11 @@ Alle neuen Journalbuchungen aus Rechnungen, Zahlungen, Korrekturen, Erstattungen
 ## Abschlussvorbereitung
 
 ```sh
-vibe-accounting closecalc --year 2025 --json
-vibe-accounting closings --year 2025 --page 1 --limit 25 --json
-vibe-accounting closing add --year 2025 --reason "Vorbereitung zur Prüfung" --json
-vibe-accounting closing show <paket-uuid> --json
-vibe-accounting closing original <paket-uuid> --document-id <original-uuid> --out original.pdf
+openfibu closecalc --year 2025 --json
+openfibu closings --year 2025 --page 1 --limit 25 --json
+openfibu closing add --year 2025 --reason "Vorbereitung zur Prüfung" --json
+openfibu closing show <paket-uuid> --json
+openfibu closing original <paket-uuid> --document-id <original-uuid> --out original.pdf
 ```
 
 `closecalc`, auch `closing calculate`, liest die tatsächlichen API-Berichte für Eröffnungs-SuSa zum Vorjahresende, End-SuSa, Bilanz, GuV, Rücklage und Anlagenverzeichnis. Es gibt keinen separaten Preview-Endpunkt im Abschlussvertrag. Die CLI sammelt deshalb sechs GET-Antworten unverändert unter `reports`. Das Ergebnis ist ausdrücklich `atomic_snapshot: false`, `completed_hgb: false`, `submission_ready: false`. Es erzeugt kein Paket, keine Buchung und keine Freigabe. Wenn eine Abfrage scheitert, bleibt stdout leer. Für den unveränderlichen, transaktional erfassten Paketstand dient `closing add`.
@@ -360,11 +362,11 @@ Pakete brauchen `--year` als Kalenderjahr 1900 bis 9998 und `--reason`. Eine Fol
 ZUGFeRD enthält die strukturierten Rechnungsdaten als CII-XML im Hybrid-PDF. Die Formatwahl gehört zur Ausstellung, nicht zu `invoice add` oder `invoice update`. Ein bestehender Entwurf verwendet denselben Finalisierungsweg wie XRechnung und PDF:
 
 ```sh
-vibe-accounting invoice show '<rechnungs-uuid>' --json
-vibe-accounting invoice finalize '<rechnungs-uuid>' --format zugferd --json
-vibe-accounting invoice show '<rechnungs-uuid>' --json
-vibe-accounting invoice pdf '<rechnungs-uuid>' --out ./rechnung.pdf --json
-vibe-accounting invoice xml '<rechnungs-uuid>' --out ./factur-x.xml --json
+openfibu invoice show '<rechnungs-uuid>' --json
+openfibu invoice finalize '<rechnungs-uuid>' --format zugferd --json
+openfibu invoice show '<rechnungs-uuid>' --json
+openfibu invoice pdf '<rechnungs-uuid>' --out ./rechnung.pdf --json
+openfibu invoice xml '<rechnungs-uuid>' --out ./factur-x.xml --json
 ```
 
 Das Beispiel beschreibt einen ausdrücklichen Ausstellungsauftrag, keinen Versand. Vorher Zielinstanz mit `context show` prüfen und tatsächliche Rechnungsdaten kontrollieren. Nachher `invoice_format: "zugferd"`, Nummer und Status derselben ID zurücklesen. `--invoice-format zugferd` ist gleichwertig zu `--format zugferd`; beide Optionen gemeinsam sind unzulässig. Ohne Formatwahl bleibt XRechnung der Standard für Entwürfe.
@@ -384,14 +386,14 @@ Der verbindliche Umfang steht in [INVOICE-TAX-SUPPLEMENTS.md](../../docs/INVOICE
 Ein vorhandener Entwurf lässt sich versioniert bearbeiten und als PDF ausstellen. Beispielsyntax, kein Versandauftrag. Platzhalter durch vorhandene IDs und eine eigene Versand-UUID ersetzen:
 
 ```sh
-vibe-accounting invoice update '<invoice-id>' --expected-version '<draft_version>' --notes '<notiz>' --json
-vibe-accounting invoice show '<invoice-id>' --json
-vibe-accounting invoice finalize '<invoice-id>' --invoice-format pdf \
+openfibu invoice update '<invoice-id>' --expected-version '<draft_version>' --notes '<notiz>' --json
+openfibu invoice show '<invoice-id>' --json
+openfibu invoice finalize '<invoice-id>' --invoice-format pdf \
   --business-case domestic-standard --recipient-consent true --json
-vibe-accounting invoice show '<invoice-id>' --json
-vibe-accounting invoice send '<invoice-id>' --confirm-send --idempotency-key '<versand-uuid>' --json
-vibe-accounting invoice show '<invoice-id>' --json
-vibe-accounting invoice pdf '<invoice-id>' --out original.pdf --json
+openfibu invoice show '<invoice-id>' --json
+openfibu invoice send '<invoice-id>' --confirm-send --idempotency-key '<versand-uuid>' --json
+openfibu invoice show '<invoice-id>' --json
+openfibu invoice pdf '<invoice-id>' --out original.pdf --json
 ```
 
 Alternativ einen gewöhnlichen Entwurf direkt mit `invoice send '<invoice-id>' --invoice-format pdf --business-case domestic-standard --recipient-consent true --confirm-send --idempotency-key '<versand-uuid>' --json` ausstellen und senden. Der API-Body enthält `format:"pdf", business_case:"domestic-standard", recipient_consent:true` plus Versanddaten. Kein `--pending-tax` nötig. Ohne Formatwahl bleibt für Entwürfe XRechnung der Standard. Ein Providerfehler lässt die Rechnung ausgestellt, daher zuerst zurücklesen und nicht blind wiederholen. Ausgestellte Originale ohne Formatflags senden; eine abweichende Formatwahl liefert `409 invoice_format_locked`. Format und archivierte Bytes bleiben erhalten. Downloads versenden nichts, ein Entwurfs-PDF ist noch kein ausgestelltes Original.
@@ -404,22 +406,22 @@ Vor einer Änderung `invoice show '<invoice-id>' --json` lesen. Die folgenden Be
 
 ```sh
 # Bestätigter einzelner Leistungstag
-vibe-accounting invoice update '<invoice-id>' --expected-version '<draft_version>' \
+openfibu invoice update '<invoice-id>' --expected-version '<draft_version>' \
   --document-settings '{"service_timing":{"mode":"date"}}' \
   --delivery-date '<YYYY-MM-DD>' --service-period-start null --service-period-end null --json
 
 # Bestätigter Leistungszeitraum
-vibe-accounting invoice update '<invoice-id>' --expected-version '<draft_version>' \
+openfibu invoice update '<invoice-id>' --expected-version '<draft_version>' \
   --document-settings '{"service_timing":{"mode":"range"}}' \
   --delivery-date null --service-period-start '<YYYY-MM-DD>' --service-period-end '<YYYY-MM-DD>' --json
 
 # Bestätigter Leistungsmonat, keine erfundenen exakten Leistungstage
-vibe-accounting invoice update '<invoice-id>' --expected-version '<draft_version>' \
+openfibu invoice update '<invoice-id>' --expected-version '<draft_version>' \
   --document-settings '{"service_timing":{"mode":"month","month":"YYYY-MM"}}' \
   --delivery-date null --service-period-start null --service-period-end null --json
 
 # Nur bei bestätigter Übereinstimmung mit dem bestehenden Rechnungsdatum
-vibe-accounting invoice update '<invoice-id>' --expected-version '<draft_version>' \
+openfibu invoice update '<invoice-id>' --expected-version '<draft_version>' \
   --document-settings '{"service_timing":{"mode":"issue_date"}}' \
   --delivery-date null --service-period-start null --service-period-end null --json
 ```
@@ -431,11 +433,11 @@ Bei `missing_service_timing` oder Leistungsfeldern in `invoice_required_fields` 
 Alternativ kann die Formatwahl erst ausdrücklich bei Finalisierung erfolgen. `--invoice-format xrechnung` sendet nur `{format:"xrechnung"}`. Der ausdrücklich gewählte PDF-Weg lautet:
 
 ```sh
-vibe-accounting invoice finalize '<invoice-id>' --invoice-format pdf \
+openfibu invoice finalize '<invoice-id>' --invoice-format pdf \
   --business-case domestic-standard --recipient-consent true \
   --instance http://localhost:3020 --json
-vibe-accounting invoice show '<invoice-id>' --instance http://localhost:3020 --json
-vibe-accounting invoice pdf '<invoice-id>' --out original.pdf --instance http://localhost:3020
+openfibu invoice show '<invoice-id>' --instance http://localhost:3020 --json
+openfibu invoice pdf '<invoice-id>' --out original.pdf --instance http://localhost:3020
 ```
 
 Die beiden Bestätigungen sind nur bei PDF zulässig und dort Pflicht. Der Payload ist exakt `{format:"pdf",business_case:"domestic-standard",recipient_consent:true}`. `--format` ist für `invoice finalize` eine Alternative zu `--invoice-format`, nie beide gemeinsam. Kein globales `--format`, keine PDF-Finalisierung von Quotes. Die API entscheidet über die Eignung; die CLI erfindet keine Zustimmung und keine steuerliche Freigabe.
@@ -458,17 +460,17 @@ Alternative Syntaxbeispiele, kein Auftrag. Die PDF-Optionen nur wählen, wenn Ge
 
 ```sh
 # Nur ausstellen, nicht senden
-vibe-accounting invoice finalize '<invoice-id>' --force --invoice-format pdf \
+openfibu invoice finalize '<invoice-id>' --force --invoice-format pdf \
   --business-case domestic-standard --recipient-consent true \
   --instance http://localhost:3020 --json
-vibe-accounting invoice show '<invoice-id>' --instance http://localhost:3020 --json
+openfibu invoice show '<invoice-id>' --instance http://localhost:3020 --json
 
 # Alternativ einen Entwurf ausdrücklich ausstellen UND senden
-vibe-accounting invoice send '<entwurfs-id>' --force --invoice-format pdf \
+openfibu invoice send '<entwurfs-id>' --force --invoice-format pdf \
   --business-case domestic-standard --recipient-consent true \
   --confirm-send --idempotency-key '<eigene-versand-uuid>' \
   --instance http://localhost:3020 --json
-vibe-accounting invoice show '<entwurfs-id>' --instance http://localhost:3020 --json
+openfibu invoice show '<entwurfs-id>' --instance http://localhost:3020 --json
 ```
 
 Der Finalisierungspayload ist `{format:"pdf",business_case:"domestic-standard",recipient_consent:true,force:true}`. Beim Entwurfsversand kommt der ausdrücklich angegebene `idempotency_key` samt optionalen Empfängern hinzu. Die API verlangt diese eigene UUID für den Versand des unvollständigen Originals. Die CLI verlangt bei Angabe des Schlüssels zusätzlich `--confirm-send`, die getrennte Versandentscheidung und kein Antrags- oder Leistungsnachweis. Die CLI erzeugt weder UUIDs noch `pending_tax`-Antragsdaten oder `monthly_services`-Bestätigungen. Bei Finalisierung ist `--force` nicht mit `--pending-tax`, dessen Antrags-/Zeitraumflags oder `--monthly-services` kombinierbar. Der bisherige Pending-Tax-Weg bleibt für tatsächlich belegte Antragsdaten bestehen, mit seinen eigenen Anforderungen.
@@ -488,7 +490,7 @@ Im eigenständigen Einzelzeitraumweg gelten gewöhnlicher inländischer B2B-Umsa
 Beispielsyntax, kein Auftrag für vorhandene Entwürfe. Platzhalter vor Verwendung durch geprüfte Tatsachen und eigene, dauerhaft aufbewahrte UUIDs ersetzen:
 
 ```sh
-vibe-accounting invoice finalize '<invoice-id>' --format pdf \
+openfibu invoice finalize '<invoice-id>' --format pdf \
   --business-case domestic-standard --recipient-consent true --pending-tax \
   --application-date '<tatsaechlicher-antragstag-YYYY-MM-DD>' \
   --tax-office '<zustaendiges-finanzamt>' \
@@ -498,7 +500,7 @@ vibe-accounting invoice finalize '<invoice-id>' --format pdf \
   --service-period-end '<tatsaechliches-ende-YYYY-MM-DD>' \
   --confirm-completed-single-period --idempotency-key '<finalisierungsschluessel-uuid>' \
   --instance http://localhost:3020 --json
-vibe-accounting invoice show '<invoice-id>' --instance http://localhost:3020 --json
+openfibu invoice show '<invoice-id>' --instance http://localhost:3020 --json
 ```
 
 - `--confirm-application` bestätigt den tatsächlich eingereichten Antrag. Finanzamt braucht 3 bis 200 Zeichen, Referenz 3 bis 500 Zeichen, jeweils nicht nur Leerraum. Die Referenz ist kein Steuerfeld.
@@ -534,15 +536,15 @@ Eine Rechnung darf abgeschlossene und laufende Monatspositionen enthalten. Der z
 Beispielsyntax ausschließlich für geprüfte lokale Testdaten. Alle Platzhalter durch die eigenen gespeicherten IDs, Nachweise und dauerhaft aufbewahrte UUIDs ersetzen:
 
 ```sh
-vibe-accounting invoice finalize '<rechnungs-uuid>' --format pdf \
+openfibu invoice finalize '<rechnungs-uuid>' --format pdf \
   --business-case domestic-standard --recipient-consent true \
   --monthly-services '{"idempotency_key":"<monats-uuid>","domestic_monthly_service_confirmed":true,"separately_agreed_periods_confirmed":true,"evidence":{"document_id":"<vertragsbeleg-uuid>","reason":"Geprüfte gesonderte Monatsentgelte"},"completed_items":[{"item_id":"<august-position-uuid>","idempotency_key":"<abschluss-uuid>","evidence":{"document_id":"<abschlussbeleg-uuid>","reason":"Tatsächlicher Augustabschluss"}}]}' \
   --pending-tax --application-date '2026-09-01' \
   --tax-office 'Finanzamt Teststadt' --application-reference 'TEST-ANTRAG-MONATSABO' \
   --confirm-application --confirm-incomplete --idempotency-key '<pending-uuid>' \
   --instance http://localhost:3020 --json
-vibe-accounting invoice show '<rechnungs-uuid>' --instance http://localhost:3020
-vibe-accounting invoice service-ledger '<rechnungs-uuid>' --instance http://localhost:3020 --json
+openfibu invoice show '<rechnungs-uuid>' --instance http://localhost:3020
+openfibu invoice service-ledger '<rechnungs-uuid>' --instance http://localhost:3020 --json
 ```
 
 `--monthly-services` überträgt den gesamten vorhandenen Monatsauftrag unverändert. Der separate Pending-Auftrag enthält `service_scope: 'monthly_services'`, `application_date`, `tax_office`, `application_reference`, `application_confirmed: true`, `incomplete_invoice_confirmed: true` und seinen eigenen `idempotency_key`. Die CLI leitet `service_scope` nur aus der ausdrücklich gewählten Kombination ab; kein frei setzbares Scope-Flag. Die API prüft die tatsächliche Monatsregistrierung.
@@ -588,10 +590,10 @@ Originalversand hat ein eigenes `delivery_status` mit `not_sent`, `sending`, `pr
 Nach eigener Prüfung und ausdrücklichem Versandauftrag:
 
 ```sh
-vibe-accounting invoice send '<invoice-id>' --pending-tax --confirm-send \
+openfibu invoice send '<invoice-id>' --pending-tax --confirm-send \
   --idempotency-key '<original-versandschluessel-uuid>' \
   --instance http://localhost:3020 --json
-vibe-accounting invoice show '<invoice-id>' --instance http://localhost:3020 --json
+openfibu invoice show '<invoice-id>' --instance http://localhost:3020 --json
 ```
 
 `--confirm-send` bestätigt den Versand des formal unvollständigen Originals. `--pending-tax` beim Versand erzwingt lokal UUID und Bestätigung, geht aber nicht in den API-Body. Ein angegebener `--idempotency-key` verlangt auch ohne dieses Flag `--confirm-send`. Der Body ist nur `{idempotency_key,to?}`. Ohne neue Flags bleibt der bestehende Normalversand erhalten; die API verlangt bei Pending-Originalen dennoch immer einen Schlüssel. Kein Berechtigungs- oder Idempotenz-Bypass durch Weglassen des Flags.
@@ -605,15 +607,15 @@ Bei drohender/abgelaufener Frist oder ungeklärter Nummernvergabe Finanzamt/Steu
 Genau eine Ergänzung pro Original ergänzt eine fehlende, tatsächlich erteilte Nummer desselben Ausstellers. Bestehende Angaben werden nicht ersetzt. Bei vorhandener Alternativnummer oder Kleinbetrag ist die Ergänzung freiwillig, keine Nachholung einer zuvor fehlenden Pflichtangabe. Originalbytes, Snapshots, Nummernkreis, Journal, Leistung, Entgelt, Steuer und Zahlungen bleiben unverändert. Entwürfe stattdessen bearbeiten. Der Ergänzungsweg unterstützt nur nachgewiesene PDF-Geschäftsfallfreigaben, keine strukturierten, hybriden oder unbekannten Originalformate. Ein einfaches PDF ist keine korrigierte XRechnung.
 
 ```sh
-vibe-accounting invoice tax-supplement list '<invoice-id>' --instance http://localhost:3020 --json
-vibe-accounting invoice tax-supplement add '<invoice-id>' \
+openfibu invoice tax-supplement list '<invoice-id>' --instance http://localhost:3020 --json
+openfibu invoice tax-supplement add '<invoice-id>' \
   --kind tax_number --value '<tatsaechlich-erteilte-steuernummer>' \
   --reason '<gepruefte-begruendung-mit-mindestens-zehn-zeichen>' \
   --number-assignment-confirmed true --idempotency-key '<erstellungsschluessel-uuid>' \
   --instance http://localhost:3020 --json
-vibe-accounting invoice tax-supplement show '<invoice-id>' --supplement-id '<supplement-uuid>' \
+openfibu invoice tax-supplement show '<invoice-id>' --supplement-id '<supplement-uuid>' \
   --instance http://localhost:3020 --json
-vibe-accounting invoice tax-supplement pdf '<invoice-id>' --supplement-id '<supplement-uuid>' \
+openfibu invoice tax-supplement pdf '<invoice-id>' --supplement-id '<supplement-uuid>' \
   --out ergaenzung.pdf --instance http://localhost:3020 --json
 ```
 
@@ -630,9 +632,9 @@ Nach verlorenem Response zuerst `list`/`show` lesen. Derselbe Erstellungsschlüs
 `add` versendet keine automatische Mail. Erst nach Prüfung und ausdrücklichem Versandauftrag:
 
 ```sh
-vibe-accounting invoice tax-supplement send '<invoice-id>' --supplement-id '<supplement-uuid>' \
+openfibu invoice tax-supplement send '<invoice-id>' --supplement-id '<supplement-uuid>' \
   --idempotency-key '<versandschluessel-uuid>' --instance http://localhost:3020 --json
-vibe-accounting invoice tax-supplement show '<invoice-id>' --supplement-id '<supplement-uuid>' \
+openfibu invoice tax-supplement show '<invoice-id>' --supplement-id '<supplement-uuid>' \
   --instance http://localhost:3020 --json
 ```
 
@@ -647,8 +649,8 @@ Die CLI-Verhaltenstests verwenden einen lokalen HTTP-Fixtureserver, keine echte 
 `invoice correction add <rechnungs-uuid> --issue-date YYYY-MM-DD --legal-ground agreed_repayment --reason <grund> --document-id <vereinbarungs-original-uuid> --vat-pending-account-id <konto-uuid>` erstellt eine belegte vollständige Korrektur. Das ausgewählte Konto ist nach Producer-Vertrag SKR04 1300. Die Korrektur zahlt kein Geld aus und löscht keine historische Zahlung. `invoice correction show|pdf|xml` liefert weiterhin die Korrekturoriginale, `invoice pdf|xml` die ursprüngliche Rechnung.
 
 ```sh
-vibe-accounting invoice refunds <rechnungs-uuid> --json
-vibe-accounting invoice refund add <rechnungs-uuid> \
+openfibu invoice refunds <rechnungs-uuid> --json
+openfibu invoice refund add <rechnungs-uuid> \
   --source-payment-id <zahlungs-uuid> --kind consideration --correction-id <korrektur-uuid> \
   --amount 19,9900 --refunded-at 2026-09-02 --bank-account-id <bank-uuid> \
   --document-id <bankbeleg-uuid> --reference "Transaktion 0001" \
@@ -699,14 +701,14 @@ Nur für eine ausdrücklich gewünschte interne Richtlinie. Der Bankimport und g
 4. Auf derselben Instanz anmelden, die vorhandene Richtlinie lesen und erst dann den freigegebenen Schreibauftrag ausführen. Die folgende Befehlsfolge zeigt ausschließlich die lokale Entwicklungsinstanz. Für Produktion ist ein gesondert freigegebener Operator-Lauf nötig; niemals Testtokens oder Testbuchungen dort anlegen.
 
 ```sh
-vibe-accounting auth login --instance http://localhost:3020 --token-file /privater/pfad/owner-token
-vibe-accounting booking capture-policy --instance http://localhost:3020 --json
-vibe-accounting booking capture-policy add --instance http://localhost:3020 \
+openfibu auth login --instance http://localhost:3020 --token-file /privater/pfad/owner-token
+openfibu booking capture-policy --instance http://localhost:3020 --json
+openfibu booking capture-policy add --instance http://localhost:3020 \
   --general-capture-days 7 --draft-post-days 30 --cash-coa-ids '[]' \
   --timezone Europe/Berlin \
   --reason "Wöchentliche Belegsicherung und zeitnaher Abschluss; frühere gesetzliche Steuer-/Abschlussfristen gehen vor." --json
-vibe-accounting booking capture-policy --instance http://localhost:3020 --json
-vibe-accounting booking controls --instance http://localhost:3020 --json
+openfibu booking capture-policy --instance http://localhost:3020 --json
+openfibu booking controls --instance http://localhost:3020 --json
 ```
 
 Die Werte 7/30, `[]` und `Europe/Berlin` sind ausschließlich Beispiele, keine freigegebenen Mandanteneinstellungen oder gesetzlichen Standardfristen. Fristen, Zeitzone und Barkassenliste nur nach tatsächlicher interner Entscheidung ausdrücklich setzen. Im POST-Ergebnis und anschließenden GET müssen ID, Werte und Begründung übereinstimmen. Kontrollen separat prüfen. Fehlende Originalnachweise bleiben unabhängig zu klären. Historische Erfassungslücken und interne Fristüberschreitungen bleiben Hinweise, keine durch die Richtlinie erledigten oder zum Entsperren zwingend einzeln zu bestätigenden Prüfungen. Jede Anlage ergänzt die Historie mit tatsächlichem Zeitpunkt und handelndem Benutzer. Nie rückdatieren. Nach einem Timeout oder unklarem Ergebnis zuerst zurücklesen, nicht blind erneut POST senden.

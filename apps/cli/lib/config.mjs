@@ -1,14 +1,14 @@
 /**
- * VibeAccounting CLI configuration.
+ * OpenFibu CLI configuration.
  *
  * Instance resolution precedence (first set wins):
  *   1. --instance <url>                      (flag, per invocation)
  *   2. ACCOUNTING_INSTANCE=<url>              (environment)
  *   3. ./.accounting/accounting.json          (repo-local, gitignored)
- *   4. ~/.config/vibe-accounting/config.json  (user-global)
+ *   4. ~/.config/openfibu/config.json  (user-global; existing vibe-accounting dir remains compatible)
  *
  * Per-instance API keys (va_… tokens from the web /settings/tokens page) live in:
- *   ./.accounting/instances.json (repo-local, gitignored) or ~/.config/vibe-accounting/instances.json
+ *   ./.accounting/instances.json (repo-local, gitignored) or ~/.config/openfibu/instances.json
  * Never in env, never printed unredacted, never committed.
  */
 import fs from "node:fs";
@@ -28,7 +28,10 @@ function configDir(dir) {
 }
 
 function homeDir() {
-  return configDir(path.join(os.homedir(), ".config", "vibe-accounting"));
+  const current = path.join(os.homedir(), ".config", "openfibu");
+  const legacy = path.join(os.homedir(), ".config", "vibe-accounting");
+  // Keep existing instance selection and credentials in one store. Never copy tokens.
+  return configDir(fs.existsSync(current) || !fs.existsSync(legacy) ? current : legacy);
 }
 
 function localDir() {

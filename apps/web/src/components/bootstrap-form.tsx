@@ -73,7 +73,7 @@ export function BootstrapForm({ className, ...props }: React.ComponentProps<"div
         } else if (response.status === 429) {
           setError("Zu viele Versuche. Bitte warte einen Moment, bevor du es erneut versuchst.")
         } else if (response.status === 401 || response.status === 403) {
-          setError("Die Anfrage wurde aus Sicherheitsgründen abgelehnt. Bitte öffne diese Seite über die reguläre VibeAccounting-Adresse.")
+          setError("Die Anfrage wurde aus Sicherheitsgründen abgelehnt. Bitte öffne diese Seite über die reguläre OpenFibu-Adresse.")
         } else if (response.status === 400 || response.status === 422) {
           setError("Die Angaben wurden abgelehnt. Bitte prüfe E-Mail, Namen und die Passwortlänge.")
         } else {
@@ -107,8 +107,8 @@ export function BootstrapForm({ className, ...props }: React.ComponentProps<"div
         <CardHeader>
           <CardTitle><h1>{email ? "Benutzer erstellt" : "Ersten Benutzer erstellen"}</h1></CardTitle>
           <CardDescription>
-            {email ? "Der erste Benutzer für diese VibeAccounting-Instanz wurde eingerichtet."
-              : "Erstelle den ersten Benutzer für diese VibeAccounting-Instanz."}
+            {email ? "Der erste Benutzer für diese OpenFibu-Instanz wurde eingerichtet."
+              : "Erstelle den ersten Benutzer für diese OpenFibu-Instanz."}
           </CardDescription>
         </CardHeader>
         <CardContent>

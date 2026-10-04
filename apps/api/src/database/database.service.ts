@@ -48,7 +48,7 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
   constructor(readonly databaseUrl = process.env.DATABASE_URL ?? '') {
     if (!databaseUrl) {
       throw new Error(
-        'DATABASE_URL must be set (e.g. postgres://postgres:***@localhost:5433/vibeaccounting) — see apps/api/.env.example',
+        'DATABASE_URL must be set (e.g. postgres://postgres@localhost:55436/vibeaccounting_dev) — see apps/api/.env.example',
       );
     }
     this.pool = new Pool({ connectionString: databaseUrl });

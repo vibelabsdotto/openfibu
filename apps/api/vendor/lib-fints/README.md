@@ -1,6 +1,6 @@
 # lib-fints source and license
 
-VibeAccounting dynamically loads the unmodified npm package `lib-fints@1.5.0` by Robert Weber, licensed LGPL-2.1-or-later. No patch, vendored runtime, lifecycle hook or replacement package is required. The application installs only per-session hooks before a dialog starts. The original package remains replaceable in `node_modules`.
+OpenFibu dynamically loads the unmodified npm package `lib-fints@1.5.0` by Robert Weber, licensed LGPL-2.1-or-later. No patch, vendored runtime, lifecycle hook or replacement package is required. The application installs only per-session hooks before a dialog starts. The original package remains replaceable in `node_modules`.
 
 The adjacent source archive contains the complete TypeScript sources, tests, build/configuration files, README and LGPL license at npm's `gitHead`, `7d345b55983c55c350de483f398ff70499bafaa0`. The upstream third-party specification PDFs, editor settings, GitHub workflow files and gitignore are omitted. Source files are unchanged. This is distribution material, not executed by the application.
 

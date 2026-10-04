@@ -12,6 +12,7 @@ data/
 *.sqlite-journal
 .hermes/
 .agents/
+skills-lock.json
 .DS_Store
 .crm/
 .accounting/

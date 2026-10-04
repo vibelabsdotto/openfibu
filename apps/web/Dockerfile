@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # Build context: repository root. External Dockerfile path stays /apps/web/Dockerfile.
-# docker build -f apps/web/Dockerfile --build-arg API_URL=http://api-service:3100 -t vibeaccounting-web .
+# docker build -f apps/web/Dockerfile --build-arg API_URL=http://api-service:3100 -t openfibu-web .
 
 FROM node:22-alpine AS deps
 WORKDIR /app

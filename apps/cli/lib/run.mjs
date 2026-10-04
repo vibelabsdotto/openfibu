@@ -66,7 +66,7 @@ const GLOBAL = GLOBAL_FLAGS;
 function print(ctx, data, text) { C.emit(ctx, text ?? JSON.stringify(data, null, 2), data); }
 function commandHelp(group, mainHelp) {
   const commands = CATALOG.commands.filter((command) => command.name === group || command.name.startsWith(`${group} `));
-  return [HELP[group] ?? (group === 'auth' || group === 'config' ? mainHelp : `vibe-accounting ${group}`), ...commands.map((command) => `\n${command.name}: ${command.options.map((o) => `--${o.name}`).join(' ')}`)].join('\n');
+  return [HELP[group] ?? (group === 'auth' || group === 'config' ? mainHelp : `openfibu ${group}`), ...commands.map((command) => `\n${command.name}: ${command.options.map((o) => `--${o.name}`).join(' ')}`)].join('\n');
 }
 
 

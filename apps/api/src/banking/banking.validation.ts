@@ -181,7 +181,7 @@ export function productVersion(start = __dirname): string {
         readFileSync(join(directory, 'package.json'), 'utf8'),
       ) as { name?: string; version?: string };
       if (
-        p.name === '@vibe-accounting/api' &&
+        p.name === '@openfibu/api' &&
         typeof p.version === 'string' &&
         /^\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?$/.test(p.version)
       )
