@@ -13,10 +13,11 @@ import { Pagination, PaginationContent, PaginationItem } from "@/components/ui/p
 import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import {
-  allocationLabels, journalStatusLabels, validBankDetail, validBankList,
+  allocationLabels, validBankDetail, validBankList,
   type BankAccountOption, type BankTransactionDetail, type BankTransactionList,
 } from "@/lib/bank-transactions"
 import { bankingError, transactionsRequest } from "@/lib/banking-api"
+import { bankingAllocationLabel, bankingJournalLabels } from "@/lib/banking-display"
 import { formatDate, formatMoney } from "@/lib/invoices"
 import { BookkeepingSelect } from "@/components/bookkeeping/bookkeeping-shared"
 import { bookkeepingError, bookkeepingRequest, type BookkeepingOwner } from "@/lib/bookkeeping-api"
@@ -132,6 +133,17 @@ export function TransactionsTable({ today, owner, onOpenDetail, revision: extern
         <InputGroupAddon><SearchIcon /></InputGroupAddon>
       </InputGroup>
       <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <BookkeepingSelect label="Umsätze sortieren" value={`${sorting.column}:${sorting.direction}`} options={[
+          { value: "booking_date:desc", label: "Datum: neueste zuerst" },
+          { value: "booking_date:asc", label: "Datum: älteste zuerst" },
+          { value: "amount:desc", label: "Betrag: absteigend" },
+          { value: "amount:asc", label: "Betrag: aufsteigend" },
+        ]} onChange={(value) => {
+          const [column, direction] = value.split(":")
+          if ((column === "booking_date" || column === "amount") && (direction === "asc" || direction === "desc")) {
+            setSorting({ column, direction }); setPage(1)
+          }
+        }} />
         <BookkeepingSelect label="Umsatzansicht" value={filters.archive} options={[{ value: "active", label: "Aktive Umsätze" }, { value: "archived", label: "Zurückgezogene Umsätze" }]} onChange={(value) => filter({ archive: value })} />
         <BookkeepingSelect label="Bankkonto" value={filters.bankAccount} disabled={!accounts} options={[{ value: "all", label: accounts ? "Alle Konten" : "Konten werden geladen" }, ...(accounts ?? []).map((account) => ({ value: account.id, label: account.name || account.skr_account || account.id }))]} onChange={(value) => filter({ bankAccount: value })} />
         <Button variant="outline" aria-expanded={expanded} aria-controls="transaction-filters" onClick={() => setExpanded((value) => !value)}><ListFilterIcon data-icon="inline-start" />Filter</Button>
@@ -143,9 +155,9 @@ export function TransactionsTable({ today, owner, onOpenDetail, revision: extern
     {expanded && <FieldGroup id="transaction-filters" className="grid gap-3 rounded-xl border p-4 sm:grid-cols-2 lg:grid-cols-3">
       <Field><FieldLabel htmlFor="transaction-from">Von</FieldLabel><Input id="transaction-from" type="date" value={filters.from} max={today} onChange={(event) => filter({ from: event.target.value })} /></Field>
       <Field><FieldLabel htmlFor="transaction-to">Bis</FieldLabel><Input id="transaction-to" type="date" value={filters.to} max={today} aria-invalid={invalidDates} onChange={(event) => filter({ to: event.target.value })} /></Field>
-      <Field><FieldLabel>Zuordnung</FieldLabel><BookkeepingSelect label="Zuordnungsstatus" value={filters.allocation} options={[{ value: "all", label: "Alle Zuordnungen" }, ...Object.entries(allocationLabels).map(([value, label]) => ({ value, label }))]} onChange={(value) => filter({ allocation: value })} /></Field>
-      <Field><FieldLabel>Journal</FieldLabel><BookkeepingSelect label="Journalstatus" value={filters.journal} options={[{ value: "all", label: "Alle Journalstatus" }, ...Object.entries(journalStatusLabels).map(([value, label]) => ({ value, label }))]} onChange={(value) => filter({ journal: value })} /></Field>
-      <Field><FieldLabel>Beleg</FieldLabel><BookkeepingSelect label="Belegstatus" value={filters.documents} options={[{ value: "all", label: "Beleg egal" }, { value: "present", label: "Beleg vorhanden" }, { value: "missing", label: "Kein Beleg" }]} onChange={(value) => filter({ documents: value })} /></Field>
+      <Field><FieldLabel>Journalzuordnung, ohne Steuerreservierung</FieldLabel><BookkeepingSelect label="Zuordnungsstatus" value={filters.allocation} options={[{ value: "all", label: "Alle Zuordnungen" }, ...Object.entries(allocationLabels).map(([value, label]) => ({ value, label }))]} onChange={(value) => filter({ allocation: value })} /></Field>
+      <Field><FieldLabel>Journal und Nachweise</FieldLabel><BookkeepingSelect label="Journalstatus" value={filters.journal} options={[{ value: "all", label: "Alle Journalstatus" }, ...Object.entries(bankingJournalLabels).map(([value, label]) => ({ value, label }))]} onChange={(value) => filter({ journal: value })} /></Field>
+      <Field><FieldLabel>Beleg am Umsatz, ohne Bankimport-Nachweise</FieldLabel><BookkeepingSelect label="Belegstatus" value={filters.documents} options={[{ value: "all", label: "Beleg egal" }, { value: "present", label: "Beleg vorhanden" }, { value: "missing", label: "Kein Beleg" }]} onChange={(value) => filter({ documents: value })} /></Field>
     </FieldGroup>}
     {current?.error ? (
       <Alert variant="destructive"><AlertTitle>Umsätze nicht bestätigt</AlertTitle><AlertDescription>{current.error}<Button variant="outline" className="w-fit" onClick={() => setRevision((value) => value + 1)}>Erneut laden</Button></AlertDescription></Alert>
@@ -185,15 +197,15 @@ export function TransactionsTable({ today, owner, onOpenDetail, revision: extern
                 <span className="line-clamp-2 max-w-full text-xs text-muted-foreground [overflow-wrap:anywhere]" title={row.purpose || row.notes}>{row.purpose || row.notes || "Ohne Verwendungszweck"}</span>
                 <span className="text-xs text-muted-foreground xl:hidden">{formatDate(row.booking_date)}</span>
                 <span className="max-w-full truncate text-xs text-muted-foreground lg:hidden">{row.bank_account?.name || "Konto nicht zugeordnet"}</span>
-                <div className="flex max-w-full flex-wrap gap-1 xl:hidden"><Badge variant="outline" className="h-auto max-w-full whitespace-normal lg:hidden">{allocationLabels[row.allocation_status]}</Badge><Badge variant="outline" className="h-auto max-w-full whitespace-normal">{journalStatusLabels[row.journal_status]}</Badge></div>
+                <div className="flex max-w-full flex-wrap gap-1 xl:hidden"><Badge variant="outline" className="h-auto max-w-full whitespace-normal lg:hidden">{bankingAllocationLabel(row)}</Badge><Badge variant="outline" className="h-auto max-w-full whitespace-normal">{bankingJournalLabels[row.journal_status]}</Badge></div>
                 </div>
               </TableCell>
               <TableCell className="hidden xl:table-cell">{formatDate(row.booking_date)}</TableCell>
               <TableCell className={`whitespace-normal break-words pr-4 text-right tabular-nums ${amountClass(row.amount) ?? ""}`}>{formatAmount(row)}</TableCell>
               <TableCell className="hidden whitespace-normal break-words lg:table-cell">{row.bank_account?.name || "Nicht zugeordnet"}</TableCell>
               <TableCell className="hidden min-w-0 md:table-cell">{receipts[0] ? <Button variant="link" className="h-auto max-w-full justify-start gap-1 p-0 text-left" aria-label="Verknüpfte Belege anzeigen" onClick={(event) => onOpenDetail(row.id, event.currentTarget)}><span className="truncate">{receipts[0].number || receipts[0].filename}</span>{receipts.length > 1 && <span className="shrink-0" aria-hidden="true">…</span>}</Button> : <span className="text-xs text-muted-foreground">Kein Beleg</span>}</TableCell>
-              <TableCell className="hidden whitespace-normal lg:table-cell"><Badge className="h-auto max-w-full whitespace-normal" variant={row.allocation_status === "complete" ? "secondary" : "outline"}>{allocationLabels[row.allocation_status]}</Badge></TableCell>
-              <TableCell className="hidden whitespace-normal xl:table-cell"><Badge className="h-auto max-w-full whitespace-normal" variant={row.journal_status === "posted" ? "secondary" : "outline"}>{journalStatusLabels[row.journal_status]}</Badge></TableCell>
+              <TableCell className="hidden whitespace-normal lg:table-cell"><Badge className="h-auto max-w-full whitespace-normal" variant={row.allocation_status === "complete" ? "secondary" : "outline"}>{bankingAllocationLabel(row)}</Badge></TableCell>
+              <TableCell className="hidden whitespace-normal xl:table-cell"><Badge className="h-auto max-w-full whitespace-normal" variant={row.journal_status === "posted" ? "secondary" : "outline"}>{bankingJournalLabels[row.journal_status]}</Badge></TableCell>
               <TableCell>{owner ? <BankingRowMenu label={`${row.counterparty_name || "Kontobewegung"}, ${formatDate(row.booking_date)}`} onOpen={(opener) => onOpenDetail(row.id, opener)} removal={{
                 resource: "bookings", owner, record: row, label: "Kontobewegung",
                 description: "Die zulässige Kontobewegung wird aus dem aktiven Bestand entfernt. Der tatsächliche Geldfluss wird dadurch nicht rückgängig gemacht. Originalbelege und Nachweishistorie bleiben erhalten. Untergeordnete Vorgänge und geschützte Verwendungen sperren die Entfernung; Buchungen werden nicht mitgelöscht. Die API prüft die Freigabe erneut.",

@@ -147,7 +147,7 @@ export function KontierungForm({ owner, row, suggestion, opener, onSaved, onClos
     await confirmKontierung(owner, row.id, result.id, intent.draft, intent.source, intent.bank_effect, signal)
     signal.throwIfAborted()
     clearCommand(key, intent); setPending(null)
-    toast.add({ title: "Kontierungsentwurf gespeichert und zurückgelesen", description: "Der Entwurf ist noch nicht festgeschrieben. Die Festschreibung bleibt ein eigener Schritt.", type: "success", timeout: 6000 })
+    toast.add({ title: "Kontierungsentwurf gespeichert und zurückgelesen", description: "Der Entwurf wird erst beim ausdrücklichen Sperren der Periode festgeschrieben.", type: "success", timeout: 6000 })
     onSaved()
     return true
   }

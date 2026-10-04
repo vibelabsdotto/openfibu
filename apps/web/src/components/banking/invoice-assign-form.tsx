@@ -400,7 +400,7 @@ function InvoiceAssignSession({ owner, row, opener, onSaved, onClosed }: Invoice
   }
   const selectionDisabled = busy || !storageReady || !!pending || completed
   return <BookkeepingDrawer title={pending ? "Zahlungsauftrag prüfen" : "Rechnung zuordnen"}
-    description="Der Rechnungs-Zahlungsservice schreibt die Zahlungsbuchungen unmittelbar fest. Das ist kein Entwurf."
+    description="Die Zahlung wird verbindlich erfasst. Ihre geschützten Journalentwürfe werden erst beim Sperren der Periode festgeschrieben."
     opener={opener} onClosed={onClosed} busy={busy} dirty={!!pending || confirmed}
     footer={pending ? <>
       <Button variant="outline" className="h-auto min-h-8 whitespace-normal" disabled={busy || completed} onClick={() => recover(false)}>Gespeicherten Stand prüfen</Button>
@@ -445,7 +445,7 @@ function InvoiceAssignSession({ owner, row, opener, onSaved, onClosed }: Invoice
           </AlertDescription></Alert>
           <Field orientation="horizontal" data-disabled={selectionDisabled || !available}>
             <Checkbox id={`${id}-confirm`} checked={confirmed} disabled={selectionDisabled || !available} onCheckedChange={setConfirmed} />
-            <FieldLabel htmlFor={`${id}-confirm`}>Ich habe Rechnung, Betrag und Datum geprüft und bestätige die unmittelbare Festschreibung der Zahlungsbuchungen.</FieldLabel>
+            <FieldLabel htmlFor={`${id}-confirm`}>Ich habe Rechnung, Betrag und Datum geprüft und bestätige die Zahlung mit geschützten Journalentwürfen. Die Festschreibung erfolgt erst beim Sperren der Periode.</FieldLabel>
           </Field>
         </>}
       </FieldGroup>

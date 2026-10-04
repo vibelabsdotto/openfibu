@@ -10,15 +10,16 @@ import { Button } from "@/components/ui/button"
 import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import {
-  allocationLabels, journalStatusLabels, suggestionMissingLabels,
+  suggestionMissingLabels,
   type BankSuggestion,
 } from "@/lib/bank-transactions"
 import { bankingError } from "@/lib/banking-api"
+import { bankingAllocationDetails, bankingAllocationLabel, bankingJournalLabels } from "@/lib/banking-display"
 import { bookkeepingRequest, ownerKey, pendingPosting, type BookkeepingOwner } from "@/lib/bookkeeping-api"
 import { formatDate, formatMoney } from "@/lib/invoices"
 import { BookkeepingDrawer, BookkeepingDrawerActions, ResourceState } from "@/components/bookkeeping/bookkeeping-shared"
 import { PostingDialog } from "@/components/bookkeeping/posting-dialog"
-import { BookkeepingDocumentDrawer } from "@/components/bookkeeping/bookkeeping-sources"
+import { BookkeepingDocumentDrawer, SourceLinks } from "@/components/bookkeeping/bookkeeping-sources"
 import { RecordRemoval } from "@/components/bookkeeping/record-removal"
 import { KontierungForm } from "./kontierung-form"
 import { EntryAssignForm } from "./entry-assign-form"
@@ -53,6 +54,7 @@ export function TransactionDrawer(props: TransactionDrawerProps) {
 function TransactionDrawerSession({ owner, bankId, opener, onChanged, onClosed }: TransactionDrawerProps) {
   const detail = useTransactionDetail(bankId, owner)
   const row = detail.data
+  const allocation = bankingAllocationDetails(row)
   const receipts = row?.documents.filter((doc) => doc.kind !== "bank_source" && doc.id !== row.import_source?.document_id) ?? []
   const bankSources = row?.documents.filter((doc) => doc.kind === "bank_source" || doc.id === row.import_source?.document_id) ?? []
   const [removed, setRemoved] = useState(false)
@@ -116,8 +118,8 @@ function TransactionDrawerSession({ owner, bankId, opener, onChanged, onClosed }
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex flex-wrap gap-2">
             {archived && <Badge variant="outline">Archiviert</Badge>}
-            <Badge variant="outline">{allocationLabels[row.allocation_status]}</Badge>
-            <Badge variant={row.journal_status === "posted" ? "secondary" : "outline"}>{journalStatusLabels[row.journal_status]}</Badge>
+            <Badge variant="outline" className="h-auto max-w-full whitespace-normal">{bankingAllocationLabel(row)}</Badge>
+            <Badge variant={row.journal_status === "posted" ? "secondary" : "outline"} className="h-auto max-w-full whitespace-normal">{bankingJournalLabels[row.journal_status]}</Badge>
           </div>
           <p className={`text-xl font-semibold tabular-nums ${row.amount < 0 ? "text-destructive" : ""}`}>{formatMoney(row.amount, row.currency)}</p>
         </div>
@@ -127,9 +129,17 @@ function TransactionDrawerSession({ owner, bankId, opener, onChanged, onClosed }
           <div><dt className="text-muted-foreground">Gegenpartei</dt><dd className="break-words">{row.counterparty_name || "Nicht übermittelt"}</dd></div>
           <div><dt className="text-muted-foreground">Gegen-IBAN</dt><dd className="break-all">{row.counterparty_iban || "Nicht übermittelt"}</dd></div>
           <div className="sm:col-span-2"><dt className="text-muted-foreground">Verwendungszweck</dt><dd className="whitespace-pre-wrap break-words">{row.purpose || row.notes || "Nicht übermittelt"}</dd></div>
-          <div><dt className="text-muted-foreground">Bereits zugeordnet</dt><dd>{formatMoney(row.allocated, row.currency)}</dd></div>
-          <div><dt className="text-muted-foreground">Offener Rest</dt><dd className="font-medium">{formatMoney(row.remainder, row.currency)}</dd></div>
+          <div><dt className="text-muted-foreground">Gebunden, einschließlich Steuerreservierung</dt><dd>{formatMoney(row.allocated, row.currency)}</dd></div>
+          <div><dt className="text-muted-foreground">Für neue Kontierung verfügbar</dt><dd className="font-medium">{formatMoney(row.remainder, row.currency)}</dd></div>
+          {allocation && <>
+            <div><dt className="text-muted-foreground">Bankwirkung vorhandener Journalzeilen</dt><dd>{formatMoney(allocation.ledger, row.currency)}</dd></div>
+            <div><dt className="text-muted-foreground">Zusätzlich reservierte Entwurfssteuer</dt><dd>{formatMoney(allocation.reservedTax, row.currency)}</dd></div>
+          </>}
         </dl>
+        {row.allocation_valid === false && <Alert variant="destructive"><AlertTitle>Zuordnungsstand nicht gültig</AlertTitle><AlertDescription>Der angezeigte Rest ist keine Freigabe. Konten und bestehende Zuordnungen prüfen; keine zusätzliche Buchung zur Statuskorrektur anlegen.</AlertDescription></Alert>}
+        {row.remainder === 0 && <Alert><AlertTitle>Kein Betrag für eine neue Zuordnung verfügbar</AlertTitle><AlertDescription>Vorhandene Zuordnungen und gegebenenfalls reservierte Entwurfssteuer binden den Bankbetrag bereits. Festschreibung und Nachweise sind eigene Prüfungen. Eine weitere Buchung behebt keine Nachweislücke.</AlertDescription></Alert>}
+        {allocation?.evidence === "missing" && <Alert><AlertTitle>Originalnachweis der Bankquelle offen</AlertTitle><AlertDescription>Ein verknüpftes Dokument allein bestätigt den Nachweisstatus nicht. Bereits festgeschriebene Zahlungszeilen bleiben festgeschrieben; der Gesamtstatus berücksichtigt zusätzlich den Nachweis dieser Bankquelle.</AlertDescription></Alert>}
+        <p className="text-sm text-muted-foreground">Der Journal-Gesamtstatus enthält auch den Nachweisstatus. Den tatsächlichen Lebenszyklus jeder Buchung zeigt die Liste unten. Neue Entwürfe werden erst mit der Periodensperre festgeschrieben.</p>
         <p className="break-all text-xs text-muted-foreground">Kontobewegung: {row.id}</p>
         {(row.import_source || bankSources.length > 0) && <><Separator /><section className="flex min-w-0 flex-col items-start gap-3" aria-label="Bankimport-Nachweise">
           <h3 className="font-medium">Bankimport-Nachweise</h3>
@@ -159,10 +169,11 @@ function TransactionDrawerSession({ owner, bankId, opener, onChanged, onClosed }
             : suggestionLoading && !currentSuggestion ? <Skeleton className="h-20 w-full" />
               : currentSuggestion?.value?.missing ? <Alert><AlertTitle>Kein belastbarer Vorschlag</AlertTitle><AlertDescription>{suggestionMissingLabels[currentSuggestion.value.missing] ?? currentSuggestion.value.missing}</AlertDescription></Alert>
                 : currentSuggestion?.value ? <div className="flex flex-col gap-2 rounded-lg border p-3 text-sm">
-                  <p className="flex items-center gap-2 font-medium"><LightbulbIcon data-icon="inline-start" />Vorschlag aus bestätigter Historie</p>
+                  <p className="flex items-center gap-2 font-medium"><LightbulbIcon data-icon="inline-start" />Historischer Kontierungshinweis</p>
                   <p className="break-words text-muted-foreground">{currentSuggestion.value.source?.label ?? "Quelle nicht benannt"}</p>
                   <p>Konto: {currentSuggestion.value.coa_id ?? "Nicht vorgeschlagen"} · Steuersatz: {currentSuggestion.value.tax_rate === null ? "Ungeklärt" : `${currentSuggestion.value.tax_rate} %`}</p>
-
+                  <p className="text-muted-foreground">Gleiche IBAN oder gleicher Kontakt ist nur ein Hinweis. Geschäftsvorfall, Richtung, Währung und aktuelle Steuerbehandlung vor jeder Übernahme prüfen. Dieser Vorschlag speichert nichts.</p>
+                  {currentSuggestion.value.source && <SourceLinks owner={owner} sources={[{ kind: "booking", id: currentSuggestion.value.source.id, label: "Historische Quelle prüfen" }]} documents={[]} onSaved={refresh} />}
                 </div> : null}
         </section>}
         <Separator />
@@ -178,6 +189,7 @@ function TransactionDrawerSession({ owner, bankId, opener, onChanged, onClosed }
             </div>
             <p className="break-words">Soll {accountLabel(entry.debit_account)} · Haben {accountLabel(entry.credit_account)}</p>
             <p className="break-words text-xs text-muted-foreground">{entry.notes || "Ohne Buchungstext"} · Belege am Satz: {entry.document_ids.length}</p>
+            <SourceLinks owner={owner} sources={[{ kind: "booking", id: entry.id, label: `${entry.document_number || "Buchung"} · Journal, Historie und Ursprünge` }]} documents={[]} onSaved={refresh} />
           </li>)}</ul> : <p className="text-sm text-muted-foreground">Keine Buchungen zugeordnet.</p>}
         </section>
         <BookkeepingDrawerActions>

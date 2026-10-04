@@ -69,6 +69,8 @@ export interface BankTransactionRow extends RemovalState {
   documents: BankTransactionDocument[];
   allocation_status: AllocationStatus;
   journal_status: JournalStatus;
+  /** Gespeicherter Nachweisstatus der Bankquelle, keine neue Byteprüfung. */
+  source_evidence_status: string;
   /** Signierte Journalwirkung samt noch nicht materialisierter Entwurfssteuer. */
   allocated: number;
   ledger_allocated: number;
@@ -281,6 +283,7 @@ function rowProjection(plans: NoVatPurchasePlans): SQL {
     b.document_number,b.foreign_iban,b.created_at,b.updated_at,
     alloc.bank_coa_id,
     booking_bank_lifecycle(b) as bank_lifecycle,
+    booking_evidence_status(b) as source_evidence_status,
     bt.value_date,bt.counterparty_name,bt.purpose,bt.bank_reference,
     case when ba.id is null then null else jsonb_build_object('id',ba.id,'name',ba.name,'skr_account',ba.skr_account,'coa_id',alloc.bank_coa_id) end as bank_account,
     coalesce((select jsonb_agg(jsonb_build_object('id',d.id,'kind',d.kind,'number',d.number,'date',d.date,'filename',d.filename,'info',d.info) order by d.date desc,d.id)
@@ -302,6 +305,7 @@ interface RawRow {
     allocation_status: AllocationStatus | null;
     journal_status: JournalStatus | null;
   } | null;
+  source_evidence_status: string;
   value_date: Date | string | null;
   counterparty_name: string | null;
   purpose: string | null;
@@ -354,6 +358,7 @@ function mapRow(row: RawRow, removal: RemovalState): BankTransactionRow {
     })),
     allocation_status: row.bank_lifecycle?.allocation_status ?? 'unassigned',
     journal_status: row.bank_lifecycle?.journal_status ?? 'unposted',
+    source_evidence_status: row.source_evidence_status,
     allocated,
     ledger_allocated: minor(row.ledger_allocated),
     reserved_tax: minor(row.reserved_tax),
@@ -385,11 +390,15 @@ function filters(tenant: string, q: BankQueryValues): SQL[] {
     );
   if (q.documents === 'present')
     conditions.push(
-      sql`exists(select 1 from booking_documents bd where bd.tenant_id=b.tenant_id and bd.booking_id=b.id)`,
+      sql`exists(select 1 from booking_documents bd
+        join documents d on d.tenant_id=bd.tenant_id and d.id=bd.document_id
+        where bd.tenant_id=b.tenant_id and bd.booking_id=b.id and d.kind='document')`,
     );
   if (q.documents === 'missing')
     conditions.push(
-      sql`not exists(select 1 from booking_documents bd where bd.tenant_id=b.tenant_id and bd.booking_id=b.id)`,
+      sql`not exists(select 1 from booking_documents bd
+        join documents d on d.tenant_id=bd.tenant_id and d.id=bd.document_id
+        where bd.tenant_id=b.tenant_id and bd.booking_id=b.id and d.kind='document')`,
     );
   if (q.search) {
     // SQL-Platzhalter bleiben Text, damit die Suche keine zweite Sprache wird.
@@ -399,7 +408,20 @@ function filters(tenant: string, q: BankQueryValues): SQL[] {
       or exists(select 1 from bank_transactions bt2 where bt2.tenant_id=b.tenant_id and bt2.booking_id=b.id
         and (bt2.counterparty_name ilike ${needle} or bt2.purpose ilike ${needle} or bt2.bank_reference ilike ${needle}))
       or exists(select 1 from booking_documents bd join documents d on d.tenant_id=bd.tenant_id and d.id=bd.document_id
-        where bd.tenant_id=b.tenant_id and bd.booking_id=b.id and (d.number ilike ${needle} or d.filename ilike ${needle})))`);
+        join bookings linked on linked.tenant_id=bd.tenant_id and linked.id=bd.booking_id
+        where bd.tenant_id=b.tenant_id and (linked.id=b.id or linked.parent_booking_id=b.id)
+          and (d.number ilike ${needle} or d.filename ilike ${needle}))
+      or exists(select 1 from bookings e where e.tenant_id=b.tenant_id and e.parent_booking_id=b.id
+        and e.document_number ilike ${needle})
+      or exists(select 1 from invoices i where i.tenant_id=b.tenant_id and i.number ilike ${needle} and (
+        exists(select 1 from invoice_payments p where p.tenant_id=b.tenant_id and p.invoice_id=i.id and p.booking_id=b.id)
+        or exists(select 1 from invoice_service_events ev where ev.tenant_id=b.tenant_id and ev.invoice_id=i.id and ev.source_bank_id=b.id)
+        or exists(select 1 from bookings e where e.tenant_id=b.tenant_id and e.parent_booking_id=b.id and (
+          e.invoice_id=i.id
+          or exists(select 1 from invoice_payments p where p.tenant_id=e.tenant_id and p.invoice_id=i.id
+            and (p.id=e.invoice_payment_id or p.booking_id=e.id))
+          or exists(select 1 from invoice_service_events ev where ev.tenant_id=e.tenant_id and ev.invoice_id=i.id
+            and ev.id=e.monthly_service_event_id))))))`);
   }
   return conditions;
 }
