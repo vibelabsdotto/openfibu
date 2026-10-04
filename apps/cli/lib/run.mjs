@@ -1,6 +1,6 @@
 import * as C from './commands.mjs';
 import { EXTRA_ROUTES, runExtra } from './extra-commands.mjs';
-import { CAPTURE_POLICY_ACCESS, CLOSING_HELP, controlIssueLines, INVOICE_PDF_HELP, TAX_SUPPLEMENT_HELP, missingSellerTaxId, MISSING_SELLER_TAX_ID_HINT } from './financial-commands.mjs';
+import { CAPTURE_POLICY_ACCESS, CLOSING_HELP, controlIssueLines, INVOICE_PDF_HELP, TAX_SUPPLEMENT_HELP, TAX_SUPPLEMENT_DRAFT_HELP, missingSellerTaxId, MISSING_SELLER_TAX_ID_HINT } from './financial-commands.mjs';
 import { parseArgs, validateFlags } from './args.mjs';
 import { ApiError, UsageError, assertInstance, health, request, validateInstance, withTransportOptions } from './client.mjs';
 import { changeContext, getContext, listContexts, resolveSelection, tokenProvenance, deleteApiKey, getApiKey, getInstanceEntry, instanceKey, listInstances, loadConfig, redact, saveApiKey, saveConfig } from './config.mjs';
@@ -56,6 +56,7 @@ const LOCAL_COMMANDS = Object.keys(LOCAL_FLAGS);
 const HELP = { booking: C.BOOKING_HELP, document: C.DOCUMENT_HELP, account: C.ACCOUNT_HELP, contact: C.CONTACT_HELP, category: C.CATEGORY_HELP, article: C.ARTICLE_HELP, invoice: C.INVOICE_HELP, quote: C.QUOTE_HELP, reminder: C.REMINDERS_HELP, asset: C.ASSET_HELP, export: C.EXPORT_HELP, tokens: C.TOKENS_HELP, 'number-ranges': C.NUMBER_RANGES_HELP, setup: C.SETUP_HELP };
 HELP['booking journal'] = CATALOG.commands.find((command) => command.name === 'booking journal').summary;
 HELP['invoice tax-supplement'] = `${INVOICE_PDF_HELP}\n\n${TAX_SUPPLEMENT_HELP}`;
+HELP['invoice tax-supplement draft'] = TAX_SUPPLEMENT_DRAFT_HELP;
 HELP.closing = CLOSING_HELP;
 HELP['invoice-template'] = INVOICE_TEMPLATE_HELP;
 HELP['invoice service-event'] = MONTHLY_SERVICE_HELP;
@@ -201,6 +202,20 @@ export async function run(argv, mainHelp) {
     try {
       return await HANDLERS[command](flags, ctx);
     } catch (error) {
+      if (error instanceof ApiError && command.startsWith('invoice tax-supplement draft ')) {
+        const code = error.body?.error;
+        const hints = {
+          tax_supplement_version_conflict: 'Aktuellen Entwurf mit draft show zurücklesen. Änderungen vergleichen, check/preview erneut ausführen und nur nach neuer Entscheidung mit aktueller Version und neuer UUID schreiben. Keine automatische Anpassung.',
+          idempotency_conflict: 'Ursprünglichen Auftrag mit draft command --idempotency-key <verwendete-uuid> lesen, dann den aktuellen Entwurf mit draft show. Schlüssel, Payload und erwartete Version nicht automatisch ersetzen.',
+          tax_supplement_draft_finalized: 'Entwurf mit draft show lesen und finalized_supplement_id für den archivierten Beleg verwenden. Keine weitere Bearbeitung und kein Versand mit der Entwurfs-ID.',
+          tax_supplement_draft_exists: 'Vorhandenen Entwurf mit draft list/show lesen, keine zweite Anlage versuchen.',
+          tax_supplement_exists: 'Vorhandene finale Ergänzung mit invoice tax-supplement list/show lesen, keine zweite Ergänzung anlegen.',
+        };
+        if (hints[code]) error.message += `\n${hints[code]}`;
+        if (['POST', 'PUT'].includes(EXTRA_ROUTES[command]?.method) && (error.status === 0 || error.status >= 500 || code === 'invalid_response')) {
+          error.message += '\nSchreibausgang unklar. Zuerst invoice tax-supplement draft command <invoice-id> --idempotency-key <verwendete-uuid> --json auf derselben Instanz lesen, danach draft show und bei Finalisierung finale show. null beweist keinen fehlenden laufenden Auftrag. Keinen neuen Schlüssel und keine neue Version automatisch wählen; allenfalls den unveränderten vollständigen Auftrag bewusst wiederholen.';
+        }
+      }
       if (error instanceof ApiError && [400, 422].includes(error.status) && ['invoice finalize', 'invoice send'].includes(command) && flags.force !== true && missingSellerTaxId(error.body)) {
         error.message += `\n${MISSING_SELLER_TAX_ID_HINT}`;
       }
@@ -232,10 +247,13 @@ export function reportError(error, json) {
   if (['period_lock_blocked', 'period_lock_changed'].includes(body.error)) {
     for (const name of ['blocking_issues', 'warning_issues']) if (Array.isArray(body[name])) result[name] = body[name].filter((item) => item && typeof item.id === 'string' && typeof item.code === 'string' && typeof item.message === 'string').map(({ id, code, message }) => ({ id, code, message }));
   }
-  if (['invoice_required_fields', 'missing_service_timing'].includes(body.error)) {
+  if (['invoice_required_fields', 'missing_service_timing', 'idempotency_conflict'].includes(body.error) || (typeof body.error === 'string' && body.error.startsWith('tax_supplement_'))) {
     // Keep API diagnostics intact for agents, including fields added by the server.
     // The existing token redaction still applies to all stderr output below.
     result.server_response = body;
+    if (typeof body.error === 'string' && body.error.startsWith('tax_supplement_')) {
+      for (const name of ['blocking_issues', 'warning_issues']) if (Array.isArray(body[name])) result[name] = body[name].filter((item) => item && typeof item.code === 'string').map((item) => ({ code: item.code, ...(typeof item.action === 'string' ? { action: item.action } : {}) }));
+    }
     if (typeof body.stage === 'string') result.stage = body.stage;
     if (Array.isArray(body.fields)) result.fields = body.fields;
   }

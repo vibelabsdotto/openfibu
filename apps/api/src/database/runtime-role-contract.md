@@ -114,6 +114,13 @@ PostgreSQL requires UPDATE permission for existing `SELECT ... FOR UPDATE/FOR SH
 
 Audit triggers and application audit writers run with invoker privileges. They require INSERT on `audit_events` and EXECUTE on specifically listed helper functions. Trigger invocation itself does not require a runtime grant on each trigger routine. The grant step does not convert triggers to SECURITY DEFINER and does not introduce privileged functions or cryptographic infrastructure.
 
+Tax-supplement drafts receive SELECT, INSERT and UPDATE for versioned edits and
+finalization. Their retained command table receives only SELECT and INSERT.
+Neither table receives DELETE or TRUNCATE. The existing supplement archive and
+delivery tables retain their SELECT/INSERT capabilities. Both new tables are
+required by the same runtime catalog/ACL readiness check; no boot-time grants
+or second readiness mechanism are introduced.
+
 Retained closing and filing removals also lock their original roots with `SELECT ... FOR UPDATE`. `closing_records` and `filing_records` therefore use SELECT, INSERT and UPDATE, with no DELETE. Their immutable triggers still reject ordinary row UPDATEs. Archive markers do not change the roots, snapshots, hashes or events.
 
 ## Expected negative results

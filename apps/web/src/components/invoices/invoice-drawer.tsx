@@ -43,6 +43,7 @@ import {
 import { InvoicePreview, InvoiceOriginalPreview } from "./invoice-preview";
 import { InvoiceRetainedDetails } from "./invoice-retained-details";
 import { InvoiceSendDialog } from "./invoice-send-dialog";
+import { TaxSupplementPanel } from "./tax-supplement-panel";
 import { QuoteEditor } from "./quote-editor";
 import {
   convertQuote,
@@ -273,6 +274,7 @@ export function InvoiceDrawer({
         <PillTabs
           value={view}
           onValueChange={(value) => {
+            if (guard.locked) return;
             if (value === "data" || value === "preview") setView(value);
           }}
           className="flex-1 gap-0 overflow-hidden"
@@ -377,6 +379,7 @@ export function InvoiceDrawer({
             <>
               <PillTabsContent
                 value="data"
+                keepMounted
                 className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-4 sm:p-6"
               >
                 <div className="flex flex-wrap items-center gap-2">
@@ -428,6 +431,18 @@ export function InvoiceDrawer({
                   </div>
                 </dl>
                 <InvoiceRetainedDetails invoice={invoice} />
+                {invoice.document_type === "invoice" && invoice.status !== "draft" && <>
+                  <Separator />
+                  <TaxSupplementPanel
+                    invoice={invoice}
+                    owner={loaded.owner}
+                    onGuard={setGuard}
+                    onSaved={(saved) => {
+                      setLoaded({ owner: loaded.owner, invoice: saved });
+                      onSaved(saved);
+                    }}
+                  />
+                </>}
                 <Separator />
                 <section
                   aria-label="Rechnungspositionen"
@@ -574,13 +589,13 @@ export function InvoiceDrawer({
               <DrawerFooter className="flex-row flex-wrap justify-end gap-2 p-4 sm:px-6">
                 {deleteAction}
                 {sendable && (
-                  <Button variant="outline" onClick={() => setSendOpen(true)}>
+                  <Button variant="outline" disabled={guard.dirty || guard.locked} onClick={() => setSendOpen(true)}>
                     {alreadySent
                       ? (isQuote ? "Angebot erneut senden" : "Rechnung erneut senden")
                       : (isQuote ? "Angebot senden" : "Rechnung senden")}
                   </Button>
                 )}
-                <Button variant="outline" onClick={close}>
+                <Button variant="outline" disabled={guard.locked} onClick={close}>
                   Schließen
                 </Button>
                 {isQuote && !invoice.archived && invoice.status === "draft" && !editingQuote && (

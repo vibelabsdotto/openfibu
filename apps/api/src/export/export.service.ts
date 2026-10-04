@@ -480,6 +480,22 @@ export class ExportService {
             { table: 'invoice_tax_supplements', key: 'id', snapshot_key: 'id' },
           ],
           [
+            'invoice_tax_supplement_draft',
+            {
+              table: 'invoice_tax_supplement_drafts',
+              key: 'id',
+              snapshot_key: 'id',
+            },
+          ],
+          [
+            'invoice_tax_supplement_draft_command',
+            {
+              table: 'invoice_tax_supplement_draft_commands',
+              key: 'id',
+              snapshot_key: 'id',
+            },
+          ],
+          [
             'invoice_tax_supplement_attempt',
             {
               table: 'invoice_tax_supplement_attempts',

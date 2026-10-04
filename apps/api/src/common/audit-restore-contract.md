@@ -21,6 +21,19 @@ There is no HTTP backup-import endpoint or general SQL-upload executor. Historic
 
 The helper does not disable triggers, permit posted-row UPDATE/DELETE, waive closed periods, or bypass invoice-item guards. Restore accounting periods after bookings. The exporter remains responsible for invoice-item ordering and whole-business-object restoration under the existing immutable-original rules.
 
+Tax-supplement working drafts and their commands are part of the same business
+graph. Restore `invoice_tax_supplements` before
+`invoice_tax_supplement_drafts`, then restore
+`invoice_tax_supplement_draft_commands`. Preserve the exact original number,
+date and PDF hash, draft status/version, finalized supplement ID, command
+request/outcome JSON and actor/timestamps. Do not finalize drafts, regenerate
+PDFs or replay commands as new application actions during restore. Validate
+the tenant/invoice/draft relationships and any finalized supplement link
+against the restored rows through their composite FKs, then compare every
+restored field with its source. The current API has no general restore writer
+or draft-specific replay validator; this remains an operator validation
+requirement, not a completed restore drill.
+
 ## Mandatory proof
 
 - Compare every non-audit business table's restored rows with the source, including values and relationships, not only counts.

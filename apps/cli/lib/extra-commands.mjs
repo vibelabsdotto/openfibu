@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import { PERIOD_ROUTES, runPeriod } from './period-commands.mjs';
-import { assertInstance, connect, download, request, UsageError } from './client.mjs';
+import { ApiError, assertInstance, connect, download, request, UsageError } from './client.mjs';
 import { booleanFlag, integerFlag } from './fields.mjs';
 import { FINANCIAL_ROUTES, bookingControlsText, runCloseCalculators, validateFinancial } from './financial-commands.mjs';
 import { BOOKING_TAX_FLAGS, bookingTaxLines, copyBookingTax, taxCasesText, validateBookingFilters, writeBooking } from './booking-tax.mjs';
@@ -118,6 +118,19 @@ export async function runExtra(command, args, ctx) {
     : spec.method === 'DELETE'
       ? await removeWorkflowRecord(url, { path: target, id: args.id ?? args._positional[0], token: key })
       : await request(url, { method: spec.method ?? 'GET', path: target, query, ...(spec.fields ? { body } : {}), token: key });
+  if (spec.contract?.startsWith('tax-supplement-draft-') && ['POST', 'PUT'].includes(spec.method)) {
+    const finalized = spec.contract === 'tax-supplement-draft-finalize';
+    const uuidShape = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+    const valid = data && typeof data === 'object' && !Array.isArray(data) &&
+      typeof data.id === 'string' && uuidShape.test(data.id) && typeof data.invoice_id === 'string' &&
+      data.invoice_id.toLowerCase() === args.id.toLowerCase() &&
+      (!args['draft-id'] || data.id.toLowerCase() === args['draft-id'].toLowerCase()) &&
+      Number.isSafeInteger(data.version) && data.version > 0 &&
+      data.status === (finalized ? 'finalized' : 'draft') &&
+      (finalized ? typeof data.finalized_supplement_id === 'string' && uuidShape.test(data.finalized_supplement_id) && typeof data.issue_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.issue_date) && /^[a-f0-9]{64}$/.test(data.pdf_sha256) : data.finalized_supplement_id === null && data.issue_date === null && data.pdf_sha256 === null);
+    // Missing/mismatched write results cannot prove success. Do not retry or infer an ID.
+    if (!valid) throw new ApiError('API lieferte kein eindeutiges Ergänzungsentwurf-Ergebnis; Schreibausgang unklar', undefined, { error: 'invalid_response' });
+  }
   if (command === 'booking tax-cases' && !ctx.json) {
     process.stdout.write(`${taxCasesText(data)}\n`);
     return;

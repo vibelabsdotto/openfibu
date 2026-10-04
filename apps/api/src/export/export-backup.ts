@@ -77,6 +77,8 @@ export const BACKUP_TABLE_ORDER: readonly string[] = [
   'invoice_corrections',
   'invoice_refunds',
   'invoice_tax_supplements',
+  'invoice_tax_supplement_drafts',
+  'invoice_tax_supplement_draft_commands',
   'invoice_tax_supplement_attempts',
   'invoice_tax_supplement_outcomes',
   'invoice_pending_tax_attempts',

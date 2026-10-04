@@ -61,6 +61,10 @@ export const runtimeTables: Readonly<Record<string, readonly string[]>> = {
   invoice_corrections: lockableAppend,
   invoice_refunds: append,
   invoice_tax_supplements: append,
+  // Draft versions are editable/finalizable; retained commands are insert-only.
+  // Neither table has a deletion workflow or a DELETE/TRUNCATE capability.
+  invoice_tax_supplement_drafts: lockableAppend,
+  invoice_tax_supplement_draft_commands: append,
   invoice_tax_supplement_attempts: append,
   invoice_tax_supplement_outcomes: append,
   invoice_pending_tax_attempts: append,

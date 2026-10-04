@@ -9,6 +9,7 @@ import {
 import { sql } from 'drizzle-orm';
 import { createHash, randomUUID } from 'node:crypto';
 import { isUUID } from 'class-validator';
+import { isDeepStrictEqual } from 'node:util';
 import PDFDocument from 'pdfkit';
 import { emailConfig, sendEmail } from '../common/unosend';
 import { textArray } from '../common/sql-arrays';
@@ -29,8 +30,6 @@ import { currentTenant, tenantId } from '../common/tenant';
 import { assertWorkflowRecordActive } from '../common/workflow-removal';
 import { writeAudit, type DbExecutor } from '../common/audit';
 import {
-  assertInvoiceOriginal,
-  assertPdfScope,
   berlinDate,
   sellerNumbers,
   SMALL_INVOICE_GROSS,
@@ -41,6 +40,9 @@ import {
 } from './pdf-invoice-policy';
 import type {
   CreateTaxSupplementDto,
+  CreateTaxSupplementDraftDto,
+  UpdateTaxSupplementDraftDto,
+  FinalizeTaxSupplementDraftDto,
   SendTaxSupplementDto,
 } from './tax-supplements.dto';
 
@@ -67,6 +69,40 @@ interface SupplementRow extends CreateTaxSupplementDto {
   finalized_pdf_b64: string;
   voluntary: boolean;
 }
+export interface TaxSupplementDraft {
+  id: string;
+  invoice_id: string;
+  original_number: string;
+  original_issue_date: string;
+  original_pdf_sha256: string;
+  kind: 'tax_number' | 'vat_id';
+  value: string;
+  reason: string;
+  number_assignment_confirmed: boolean;
+  voluntary: boolean;
+  status: 'draft' | 'finalized';
+  version: number;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+  finalized_supplement_id: string | null;
+  issue_date: string | null;
+  pdf_sha256: string | null;
+}
+type DraftOperation = 'create' | 'update' | 'finalize';
+interface DraftCommand {
+  idempotency_key: string;
+  operation: DraftOperation;
+  draft: TaxSupplementDraft;
+  supplement_id: string | null;
+}
+interface DraftCommandRow {
+  invoice_id: string;
+  draft_id: string;
+  operation: DraftOperation;
+  request: Record<string, unknown>;
+  outcome: DraftCommand;
+}
 export type DeliveryStatus =
   'not_sent' | 'sending' | 'smtp_accepted' | 'failed' | 'unknown';
 interface AttemptRow {
@@ -83,7 +119,10 @@ export function assertSupplementOwner(): void {
   if (currentTenant().role !== 'owner')
     throw new ForbiddenException({ error: 'owner_only' });
 }
-function validateInput(dto: CreateTaxSupplementDto): void {
+function validateInput(
+  dto: CreateTaxSupplementDraftDto,
+  requireConfirmation = true,
+): void {
   if (
     !dto ||
     !['tax_number', 'vat_id'].includes(dto.kind) ||
@@ -92,11 +131,35 @@ function validateInput(dto: CreateTaxSupplementDto): void {
     typeof dto.reason !== 'string' ||
     dto.reason.trim().length < 10 ||
     dto.reason.length > 2000 ||
-    dto.number_assignment_confirmed !== true ||
+    typeof dto.number_assignment_confirmed !== 'boolean' ||
+    (requireConfirmation && dto.number_assignment_confirmed !== true) ||
     !isUUID(dto.idempotency_key)
   ) {
     throw new BadRequestException({ error: 'invalid_tax_supplement' });
   }
+}
+function validateVersion(version: number): void {
+  if (!Number.isSafeInteger(version) || version < 1)
+    throw new BadRequestException({ error: 'invalid_tax_supplement' });
+}
+function draftPayload(
+  dto: CreateTaxSupplementDraftDto,
+): Record<string, unknown> {
+  return {
+    kind: dto.kind,
+    value: dto.value,
+    reason: dto.reason,
+    number_assignment_confirmed: dto.number_assignment_confirmed,
+  };
+}
+function domainError(error: unknown): string | undefined {
+  if (!(error instanceof HttpException)) return undefined;
+  const response = error.getResponse();
+  return typeof response === 'object' &&
+    response !== null &&
+    'error' in response
+    ? String(response.error)
+    : undefined;
 }
 /** Render only these known fields. Never serialize either arbitrary snapshot. */
 function partyLines(party: Record<string, unknown>): string[] {
@@ -109,15 +172,17 @@ function partyLines(party: Record<string, unknown>): string[] {
 export function taxSupplementPdfText(
   original: Original,
   supplement: Pick<
-    SupplementRow,
+    TaxSupplementDraft,
     'id' | 'kind' | 'value' | 'issue_date' | 'reason' | 'voluntary'
   >,
+  draft = false,
 ): string[] {
   return [
     'Ergänzung zur Rechnung',
+    ...(draft ? ['ENTWURF – NICHT AUSGESTELLT'] : []),
     `Rechnung ${original.number} vom ${original.issue_date}`,
     `Ergänzungsbeleg ${supplement.id}`,
-    `Ausgestellt am ${supplement.issue_date}`,
+    ...(!draft ? [`Ausgestellt am ${supplement.issue_date}`] : []),
     'Rechnungsaussteller',
     ...partyLines(original.seller_snapshot),
     'Rechnungsempfänger',
@@ -136,7 +201,7 @@ async function renderPdf(lines: string[]): Promise<Buffer> {
     const doc = new PDFDocument({
       size: 'A4',
       margin: 48,
-      info: { Title: 'Ergänzung zur Rechnung', Author: 'VibeAccounting' },
+      info: { Title: 'Ergänzung zur Rechnung', Author: 'OpenFibu' },
     });
     const chunks: Buffer[] = [];
     doc.on('data', (chunk: Buffer) => chunks.push(chunk));
@@ -165,21 +230,31 @@ export class TaxSupplementsService {
     if (!original) throw new NotFoundException({ error: 'not_found' });
     return original;
   }
-  private async assertOriginalScope(tx: DbExecutor, original: Original) {
+  private async assertOriginalScope(
+    tx: DbExecutor,
+    original: Original,
+    checkDeadline = true,
+  ) {
     if (
       original.pending_tax?.service_scope === 'monthly_services' ||
       (await isMonthlyInvoice(tx, original.id))
     ) {
-      await assertRegisteredMonthlyOriginal(tx, original, undefined, true);
-    } else if (original.pending_tax?.mode === 'owner_force') {
+      await assertRegisteredMonthlyOriginal(
+        tx,
+        original,
+        undefined,
+        checkDeadline,
+      );
+    } else {
       const items =
         await tx.execute(sql`select service_period_start, service_period_end
         from invoice_items where tenant_id=${tenantId()} and invoice_id=${original.id}`);
       assertCompletedOriginal(original, items.rows as ConcretePeriod[]);
-      assertCompletedPdfScope(original, items.rows as ConcretePeriod[]);
-    } else {
-      assertInvoiceOriginal(original);
-      assertPdfScope(original);
+      assertCompletedPdfScope(
+        original,
+        items.rows as ConcretePeriod[],
+        checkDeadline,
+      );
     }
   }
   private async archived(
@@ -223,6 +298,7 @@ export class TaxSupplementsService {
       created_at: row.created_at,
       pdf_sha256: row.pdf_sha256,
       voluntary: row.voluntary,
+      status: 'finalized' as const,
       delivery_status: attempts.at(-1)?.status ?? 'not_sent',
       send_attempts: attempts.map((a) => ({
         idempotency_key: a.idempotency_key,
@@ -456,51 +532,66 @@ export class TaxSupplementsService {
     }
     return this.get(invoiceId, id);
   }
-  async create(invoiceId: string, dto: CreateTaxSupplementDto) {
-    assertSupplementOwner();
-    validateInput(dto);
-    const id = await this.database.transaction(async (tx) => {
-      await assertWorkflowRecordActive(tx, 'invoice', invoiceId);
-      await tx.execute(
-        sql`select pg_advisory_xact_lock(hashtextextended(${`tax-supplement-create:${tenantId()}`},0))`,
-      );
-      const original = await this.original(invoiceId, tx, true);
-      if (original.pending_tax?.service_scope === 'monthly_services')
-        await assertRegisteredMonthlyOriginal(tx, original);
-      const existing = await tx.execute(
-        sql`select *,idempotency_key=${dto.idempotency_key}::uuid same_key from invoice_tax_supplements where tenant_id=${tenantId()} and (invoice_id=${invoiceId} or idempotency_key=${dto.idempotency_key}) order by (idempotency_key=${dto.idempotency_key}::uuid) desc`,
-      );
-      const prior = existing.rows[0] as
-        (SupplementRow & { same_key: boolean }) | undefined;
-      if (prior) {
-        if (!prior.same_key)
-          throw new ConflictException({ error: 'tax_supplement_exists' });
-        if (
-          prior.invoice_id !== original.id ||
-          prior.kind !== dto.kind ||
-          prior.value !== dto.value ||
-          prior.reason !== dto.reason ||
-          prior.number_assignment_confirmed !== dto.number_assignment_confirmed
-        )
-          throw new ConflictException({ error: 'idempotency_conflict' });
-        verifiedInvoicePdf(prior);
-        return prior.id;
-      }
-      if (
-        original.invoice_format !== 'pdf' ||
+  /** Legacy creation and every draft mutation share this tenant lock and row lock. */
+  private async lockedOriginal(
+    tx: DbExecutor,
+    invoiceId: string,
+  ): Promise<Original> {
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtextextended(${`tax-supplement-create:${tenantId()}`},0))`,
+    );
+    const original = await this.original(invoiceId, tx, true);
+    await assertWorkflowRecordActive(tx, 'invoice', original.id);
+    return original;
+  }
+
+  private assertBinding(
+    original: Original,
+    bound: Pick<
+      TaxSupplementDraft,
+      | 'invoice_id'
+      | 'original_number'
+      | 'original_issue_date'
+      | 'original_pdf_sha256'
+    >,
+  ): void {
+    if (
+      bound.invoice_id !== original.id ||
+      bound.original_number !== original.number ||
+      bound.original_issue_date !== original.issue_date ||
+      bound.original_pdf_sha256 !== original.pdf_sha256
+    )
+      throw new ConflictException({ error: 'tax_supplement_original_corrupt' });
+  }
+
+  /** One eligibility path for drafts, checks, previews and the final archive writer. */
+  private async eligibility(
+    tx: DbExecutor,
+    original: Original,
+    kind: TaxSupplementDraft['kind'],
+    bound?: TaxSupplementDraft,
+    historicalReplay = false,
+  ): Promise<boolean> {
+    if (bound) this.assertBinding(original, bound);
+    if (
+      original.invoice_format !== 'pdf' ||
+      (!historicalReplay &&
         !['final', 'sent', 'partial', 'paid', 'overdue'].includes(
           original.status,
-        )
-      )
-        throw new BadRequestException({
-          error: 'tax_supplement_unsupported_original',
-        });
-      await this.assertOriginalScope(tx, original);
+        ))
+    )
+      throw new BadRequestException({
+        error: 'tax_supplement_unsupported_original',
+      });
+    try {
+      // The monthly scope reader is not a substitute for checking the actual bytes.
+      verifiedInvoicePdf(original);
+      await this.assertOriginalScope(tx, original, !historicalReplay);
       const numbers = sellerNumbers(original.seller_snapshot);
-      if (numbers[dto.kind])
+      if (numbers[kind])
         throw new ConflictException({ error: 'tax_supplement_target_exists' });
       const items = await tx.execute(
-        sql`select tax_rate from invoice_items where tenant_id=${tenantId()} and invoice_id=${invoiceId}`,
+        sql`select tax_rate from invoice_items where tenant_id=${tenantId()} and invoice_id=${original.id}`,
       );
       if (
         !items.rows.length ||
@@ -511,40 +602,492 @@ export class TaxSupplementsService {
         throw new BadRequestException({
           error: 'tax_supplement_unsupported_original',
         });
-      const voluntary =
+      return (
         Number(original.gross_total) <= SMALL_INVOICE_GROSS ||
-        Boolean(numbers[dto.kind === 'tax_number' ? 'vat_id' : 'tax_number']);
-      const id = randomUUID();
-      const issueDate = berlinDate();
-      const actor = currentTenant().email;
-      const buffer = await renderPdf(
-        taxSupplementPdfText(original, {
-          ...dto,
-          id,
-          issue_date: issueDate,
-          voluntary,
-        }),
+        Boolean(numbers[kind === 'tax_number' ? 'vat_id' : 'tax_number'])
       );
-      const hash = createHash('sha256').update(buffer).digest('hex');
-      await tx.execute(sql`insert into invoice_tax_supplements(id,tenant_id,invoice_id,original_number,original_issue_date,original_pdf_sha256,kind,value,reason,number_assignment_confirmed,idempotency_key,issue_date,created_by,finalized_pdf_b64,pdf_sha256,voluntary)
-        values(${id},${tenantId()},${invoiceId},${original.number},${original.issue_date},${original.pdf_sha256},${dto.kind},${dto.value},${dto.reason},true,${dto.idempotency_key},${issueDate},${actor},${buffer.toString('base64')},${hash},${voluntary})`);
+    } catch (error) {
+      const code = domainError(error);
+      if (code?.startsWith('invoice_original_'))
+        throw new ConflictException({
+          error: 'tax_supplement_original_corrupt',
+        });
+      if (
+        code &&
+        (error instanceof BadRequestException ||
+          error instanceof ConflictException) &&
+        ![
+          'tax_supplement_unsupported_original',
+          'tax_supplement_target_exists',
+          'tax_supplement_original_corrupt',
+        ].includes(code)
+      )
+        throw new BadRequestException({
+          error: 'tax_supplement_unsupported_original',
+        });
+      throw error;
+    }
+  }
+
+  private async assertNoArchive(
+    tx: DbExecutor,
+    invoiceId: string,
+  ): Promise<void> {
+    const existing = await tx.execute(
+      sql`select id from invoice_tax_supplements where tenant_id=${tenantId()} and invoice_id=${invoiceId}`,
+    );
+    if (existing.rows.length)
+      throw new ConflictException({ error: 'tax_supplement_exists' });
+  }
+
+  /** The only final writer. No draft operation outside finalize calls it. */
+  private async createArchive(
+    tx: DbExecutor,
+    original: Original,
+    dto: CreateTaxSupplementDto,
+  ): Promise<string> {
+    validateInput(dto);
+    await this.assertNoArchive(tx, original.id);
+    const voluntary = await this.eligibility(tx, original, dto.kind);
+    const id = randomUUID();
+    const issueDate = berlinDate();
+    const actor = currentTenant().email;
+    const buffer = await renderPdf(
+      taxSupplementPdfText(original, {
+        ...dto,
+        id,
+        issue_date: issueDate,
+        voluntary,
+      }),
+    );
+    const hash = createHash('sha256').update(buffer).digest('hex');
+    await tx.execute(sql`insert into invoice_tax_supplements(id,tenant_id,invoice_id,original_number,original_issue_date,original_pdf_sha256,kind,value,reason,number_assignment_confirmed,idempotency_key,issue_date,created_by,finalized_pdf_b64,pdf_sha256,voluntary)
+      values(${id},${tenantId()},${original.id},${original.number},${original.issue_date},${original.pdf_sha256},${dto.kind},${dto.value},${dto.reason},true,${dto.idempotency_key},${issueDate},${actor},${buffer.toString('base64')},${hash},${voluntary})`);
+    await writeAudit(tx, {
+      actor,
+      action: 'invoice.tax_supplement.create',
+      entity: 'invoice_tax_supplement',
+      entityId: id,
+      reason: dto.reason,
+      after: {
+        invoice_id: original.id,
+        kind: dto.kind,
+        value: dto.value,
+        original_pdf_sha256: original.pdf_sha256,
+        pdf_sha256: hash,
+        issue_date: issueDate,
+        voluntary,
+      },
+    });
+    return id;
+  }
+
+  private async draftRow(
+    tx: DbExecutor,
+    invoiceId: string,
+    id: string,
+    lock = false,
+  ): Promise<TaxSupplementDraft> {
+    if (!isUUID(id)) throw new NotFoundException({ error: 'not_found' });
+    const result = await tx.execute(sql`select d.*,s.issue_date,s.pdf_sha256
+      from invoice_tax_supplement_drafts d left join invoice_tax_supplements s
+      on s.tenant_id=d.tenant_id and s.invoice_id=d.invoice_id and s.id=d.finalized_supplement_id
+      where d.tenant_id=${tenantId()} and d.invoice_id=${invoiceId} and d.id=${id} ${lock ? sql`for update of d` : sql``}`);
+    const row = result.rows[0] as TaxSupplementDraft | undefined;
+    if (!row) throw new NotFoundException({ error: 'not_found' });
+    return this.draftResponse(row);
+  }
+
+  private draftResponse(row: TaxSupplementDraft): TaxSupplementDraft {
+    // JSON canonicalizes pg timestamps both for the immediate response and receipt.
+    return JSON.parse(
+      JSON.stringify({
+        id: row.id,
+        invoice_id: row.invoice_id,
+        original_number: row.original_number,
+        original_issue_date: row.original_issue_date,
+        original_pdf_sha256: row.original_pdf_sha256,
+        kind: row.kind,
+        value: row.value,
+        reason: row.reason,
+        number_assignment_confirmed: row.number_assignment_confirmed,
+        voluntary: row.voluntary,
+        status: row.status,
+        version: row.version,
+        created_by: row.created_by,
+        created_at: row.created_at,
+        updated_at: row.updated_at,
+        finalized_supplement_id: row.finalized_supplement_id,
+        issue_date: row.issue_date ?? null,
+        pdf_sha256: row.pdf_sha256 ?? null,
+      }),
+    ) as TaxSupplementDraft;
+  }
+
+  private async commandRow(
+    tx: DbExecutor,
+    key: string,
+  ): Promise<DraftCommandRow | undefined> {
+    const result = await tx.execute(
+      sql`select invoice_id,draft_id,operation,request,outcome from invoice_tax_supplement_draft_commands where tenant_id=${tenantId()} and idempotency_key=${key}`,
+    );
+    return result.rows[0] as DraftCommandRow | undefined;
+  }
+
+  private async replay(
+    tx: DbExecutor,
+    original: Original,
+    key: string,
+    operation: DraftOperation,
+    payload: Record<string, unknown>,
+    draftId?: string,
+  ): Promise<TaxSupplementDraft | undefined> {
+    const prior = await this.commandRow(tx, key);
+    if (prior) {
+      if (
+        prior.invoice_id !== original.id ||
+        prior.operation !== operation ||
+        (draftId !== undefined && prior.draft_id !== draftId.toLowerCase()) ||
+        !isDeepStrictEqual(prior.request, payload)
+      )
+        throw new ConflictException({ error: 'idempotency_conflict' });
+      await this.eligibility(
+        tx,
+        original,
+        prior.outcome.draft.kind,
+        prior.outcome.draft,
+        true,
+      );
+      if (prior.outcome.supplement_id) {
+        const archive = await this.archived(
+          original.id,
+          prior.outcome.supplement_id,
+          tx,
+        );
+        this.assertBinding(original, archive);
+        verifiedInvoicePdf(archive);
+        if (
+          archive.pdf_sha256 !== prior.outcome.draft.pdf_sha256 ||
+          archive.issue_date !== prior.outcome.draft.issue_date
+        )
+          throw new ConflictException({
+            error: 'tax_supplement_original_corrupt',
+          });
+      }
+      return prior.outcome.draft;
+    }
+    const legacy = await tx.execute(
+      sql`select id from invoice_tax_supplements where tenant_id=${tenantId()} and idempotency_key=${key}`,
+    );
+    if (legacy.rows.length)
+      throw new ConflictException({ error: 'idempotency_conflict' });
+    return undefined;
+  }
+
+  private async recordCommand(
+    tx: DbExecutor,
+    draft: TaxSupplementDraft,
+    key: string,
+    operation: DraftOperation,
+    payload: Record<string, unknown>,
+  ): Promise<void> {
+    const outcome: DraftCommand = {
+      idempotency_key: key.toLowerCase(),
+      operation,
+      draft,
+      supplement_id: draft.finalized_supplement_id,
+    };
+    await tx.execute(sql`insert into invoice_tax_supplement_draft_commands(id,tenant_id,invoice_id,draft_id,idempotency_key,operation,request,outcome,created_by)
+      values(${randomUUID()},${tenantId()},${draft.invoice_id},${draft.id},${key},${operation},${JSON.stringify(payload)}::jsonb,${JSON.stringify(outcome)}::jsonb,${currentTenant().email})`);
+  }
+
+  private assertEditable(draft: TaxSupplementDraft, version: number): void {
+    if (draft.status !== 'draft' || draft.finalized_supplement_id !== null)
+      throw new ConflictException({ error: 'tax_supplement_draft_finalized' });
+    if (draft.version !== version)
+      throw new ConflictException({ error: 'tax_supplement_version_conflict' });
+  }
+
+  async listDrafts(invoiceId: string): Promise<TaxSupplementDraft[]> {
+    return this.database.transaction(async (tx) => {
+      await tx.execute(
+        sql`set transaction isolation level repeatable read read only`,
+      );
+      const original = await this.original(invoiceId, tx);
+      const result =
+        await tx.execute(sql`select d.*,s.issue_date,s.pdf_sha256 from invoice_tax_supplement_drafts d
+        left join invoice_tax_supplements s on s.tenant_id=d.tenant_id and s.invoice_id=d.invoice_id and s.id=d.finalized_supplement_id
+        where d.tenant_id=${tenantId()} and d.invoice_id=${original.id} order by d.created_at,d.id`);
+      return (result.rows as TaxSupplementDraft[]).map((row) =>
+        this.draftResponse(row),
+      );
+    });
+  }
+
+  async getDraft(invoiceId: string, id: string): Promise<TaxSupplementDraft> {
+    return this.database.transaction(async (tx) => {
+      await tx.execute(
+        sql`set transaction isolation level repeatable read read only`,
+      );
+      const original = await this.original(invoiceId, tx);
+      return this.draftRow(tx, original.id, id);
+    });
+  }
+
+  async getDraftCommand(
+    invoiceId: string,
+    key: string,
+  ): Promise<DraftCommand | null> {
+    if (!isUUID(key))
+      throw new BadRequestException({ error: 'invalid_idempotency_key' });
+    return this.database.transaction(async (tx) => {
+      await tx.execute(
+        sql`set transaction isolation level repeatable read read only`,
+      );
+      const original = await this.original(invoiceId, tx);
+      const command = await this.commandRow(tx, key);
+      return command?.invoice_id === original.id ? command.outcome : null;
+    });
+  }
+
+  async createDraft(
+    invoiceId: string,
+    dto: CreateTaxSupplementDraftDto,
+  ): Promise<TaxSupplementDraft> {
+    assertSupplementOwner();
+    validateInput(dto, false);
+    return this.database.transaction(async (tx) => {
+      const original = await this.lockedOriginal(tx, invoiceId);
+      const payload = draftPayload(dto);
+      const replay = await this.replay(
+        tx,
+        original,
+        dto.idempotency_key,
+        'create',
+        payload,
+      );
+      if (replay) return replay;
+      await this.assertNoArchive(tx, original.id);
+      const exists = await tx.execute(
+        sql`select id from invoice_tax_supplement_drafts where tenant_id=${tenantId()} and invoice_id=${original.id}`,
+      );
+      if (exists.rows.length)
+        throw new ConflictException({ error: 'tax_supplement_draft_exists' });
+      const voluntary = await this.eligibility(tx, original, dto.kind);
+      const id = randomUUID();
+      await tx.execute(sql`insert into invoice_tax_supplement_drafts(id,tenant_id,invoice_id,original_number,original_issue_date,original_pdf_sha256,kind,value,reason,number_assignment_confirmed,voluntary,status,version,created_by)
+        values(${id},${tenantId()},${original.id},${original.number},${original.issue_date},${original.pdf_sha256},${dto.kind},${dto.value},${dto.reason},${dto.number_assignment_confirmed},${voluntary},'draft',1,${currentTenant().email})`);
+      const draft = await this.draftRow(tx, original.id, id);
+      await this.recordCommand(
+        tx,
+        draft,
+        dto.idempotency_key,
+        'create',
+        payload,
+      );
       await writeAudit(tx, {
-        actor,
-        action: 'invoice.tax_supplement.create',
-        entity: 'invoice_tax_supplement',
+        actor: currentTenant().email,
+        action: 'invoice.tax_supplement.draft.create',
+        entity: 'invoice_tax_supplement_draft',
         entityId: id,
         reason: dto.reason,
-        after: {
-          invoice_id: invoiceId,
-          kind: dto.kind,
-          value: dto.value,
-          original_pdf_sha256: original.pdf_sha256,
-          pdf_sha256: hash,
-          issue_date: issueDate,
-          voluntary,
-        },
+        after: draft,
       });
-      return id;
+      return draft;
+    });
+  }
+
+  async updateDraft(
+    invoiceId: string,
+    id: string,
+    dto: UpdateTaxSupplementDraftDto,
+  ): Promise<TaxSupplementDraft> {
+    assertSupplementOwner();
+    validateInput(dto, false);
+    validateVersion(dto.expected_version);
+    return this.database.transaction(async (tx) => {
+      const original = await this.lockedOriginal(tx, invoiceId);
+      const draft = await this.draftRow(tx, original.id, id, true);
+      const payload = {
+        ...draftPayload(dto),
+        expected_version: dto.expected_version,
+      };
+      const replay = await this.replay(
+        tx,
+        original,
+        dto.idempotency_key,
+        'update',
+        payload,
+        draft.id,
+      );
+      if (replay) return replay;
+      this.assertEditable(draft, dto.expected_version);
+      await this.assertNoArchive(tx, original.id);
+      const voluntary = await this.eligibility(tx, original, dto.kind, draft);
+      await tx.execute(sql`update invoice_tax_supplement_drafts set kind=${dto.kind},value=${dto.value},reason=${dto.reason},number_assignment_confirmed=${dto.number_assignment_confirmed},voluntary=${voluntary},version=version+1,updated_at=clock_timestamp()
+        where tenant_id=${tenantId()} and invoice_id=${original.id} and id=${draft.id}`);
+      const updated = await this.draftRow(tx, original.id, draft.id);
+      await this.recordCommand(
+        tx,
+        updated,
+        dto.idempotency_key,
+        'update',
+        payload,
+      );
+      await writeAudit(tx, {
+        actor: currentTenant().email,
+        action: 'invoice.tax_supplement.draft.update',
+        entity: 'invoice_tax_supplement_draft',
+        entityId: draft.id,
+        reason: dto.reason,
+        before: draft,
+        after: updated,
+      });
+      return updated;
+    });
+  }
+
+  async checkDraft(invoiceId: string, id: string) {
+    return this.database.transaction(async (tx) => {
+      await tx.execute(
+        sql`set transaction isolation level repeatable read read only`,
+      );
+      const original = await this.original(invoiceId, tx);
+      const draft = await this.draftRow(tx, original.id, id);
+      const issues: Array<{ code: string }> = [];
+      if (draft.status === 'finalized')
+        issues.push({ code: 'tax_supplement_draft_finalized' });
+      if (!draft.number_assignment_confirmed)
+        issues.push({ code: 'tax_supplement_number_unconfirmed' });
+      let voluntary = draft.voluntary;
+      try {
+        validateInput({ ...draft, idempotency_key: draft.id }, false);
+        voluntary = await this.eligibility(tx, original, draft.kind, draft);
+        if (draft.status === 'draft')
+          await this.assertNoArchive(tx, original.id);
+      } catch (error) {
+        const code = domainError(error);
+        if (!code) throw error;
+        issues.push({ code });
+      }
+      return {
+        draft_id: draft.id,
+        version: draft.version,
+        can_finalize: issues.length === 0,
+        blocking_issues: issues,
+        voluntary,
+      };
+    });
+  }
+
+  async previewDraft(invoiceId: string, id: string): Promise<Buffer> {
+    return this.database.transaction(async (tx) => {
+      await tx.execute(
+        sql`set transaction isolation level repeatable read read only`,
+      );
+      const original = await this.original(invoiceId, tx);
+      const draft = await this.draftRow(tx, original.id, id);
+      this.assertEditable(draft, draft.version);
+      validateInput({ ...draft, idempotency_key: draft.id }, false);
+      const voluntary = await this.eligibility(tx, original, draft.kind, draft);
+      await this.assertNoArchive(tx, original.id);
+      return renderPdf(
+        taxSupplementPdfText(original, { ...draft, voluntary }, true),
+      );
+    });
+  }
+
+  async finalizeDraft(
+    invoiceId: string,
+    id: string,
+    dto: FinalizeTaxSupplementDraftDto,
+  ): Promise<TaxSupplementDraft> {
+    assertSupplementOwner();
+    if (
+      !dto ||
+      !isUUID(dto.idempotency_key) ||
+      dto.finalization_confirmed !== true
+    )
+      throw new BadRequestException({ error: 'invalid_tax_supplement' });
+    validateVersion(dto.expected_version);
+    return this.database.transaction(async (tx) => {
+      const original = await this.lockedOriginal(tx, invoiceId);
+      const draft = await this.draftRow(tx, original.id, id, true);
+      const payload = {
+        expected_version: dto.expected_version,
+        finalization_confirmed: dto.finalization_confirmed,
+      };
+      const replay = await this.replay(
+        tx,
+        original,
+        dto.idempotency_key,
+        'finalize',
+        payload,
+        draft.id,
+      );
+      if (replay) return replay;
+      this.assertEditable(draft, dto.expected_version);
+      const voluntary = await this.eligibility(tx, original, draft.kind, draft);
+      if (!draft.number_assignment_confirmed)
+        throw new ConflictException({
+          error: 'tax_supplement_number_unconfirmed',
+        });
+      const supplementId = await this.createArchive(tx, original, {
+        ...draft,
+        number_assignment_confirmed: true,
+        idempotency_key: dto.idempotency_key,
+      });
+      await tx.execute(sql`update invoice_tax_supplement_drafts set status='finalized',finalized_supplement_id=${supplementId},voluntary=${voluntary},version=version+1,updated_at=clock_timestamp()
+        where tenant_id=${tenantId()} and invoice_id=${original.id} and id=${draft.id}`);
+      const finalized = await this.draftRow(tx, original.id, draft.id);
+      await this.recordCommand(
+        tx,
+        finalized,
+        dto.idempotency_key,
+        'finalize',
+        payload,
+      );
+      await writeAudit(tx, {
+        actor: currentTenant().email,
+        action: 'invoice.tax_supplement.draft.finalize',
+        entity: 'invoice_tax_supplement_draft',
+        entityId: draft.id,
+        reason: draft.reason,
+        before: draft,
+        after: finalized,
+      });
+      return finalized;
+    });
+  }
+
+  async create(invoiceId: string, dto: CreateTaxSupplementDto) {
+    assertSupplementOwner();
+    validateInput(dto);
+    const id = await this.database.transaction(async (tx) => {
+      const original = await this.lockedOriginal(tx, invoiceId);
+      // A draft/finalize command key cannot be reinterpreted as a legacy create.
+      if (await this.commandRow(tx, dto.idempotency_key))
+        throw new ConflictException({ error: 'idempotency_conflict' });
+      const existing = await tx.execute(
+        sql`select * from invoice_tax_supplements where tenant_id=${tenantId()} and idempotency_key=${dto.idempotency_key}`,
+      );
+      const prior = existing.rows[0] as SupplementRow | undefined;
+      if (prior) {
+        if (
+          prior.invoice_id !== original.id ||
+          !isDeepStrictEqual(draftPayload(prior), draftPayload(dto))
+        )
+          throw new ConflictException({ error: 'idempotency_conflict' });
+        verifiedInvoicePdf(prior);
+        return prior.id;
+      }
+      await this.assertNoArchive(tx, original.id);
+      const draft = await tx.execute(
+        sql`select id from invoice_tax_supplement_drafts where tenant_id=${tenantId()} and invoice_id=${original.id}`,
+      );
+      if (draft.rows.length)
+        throw new ConflictException({ error: 'tax_supplement_draft_exists' });
+      return this.createArchive(tx, original, dto);
     });
     return this.get(invoiceId, id);
   }

@@ -149,8 +149,9 @@ Kontrollierter Originalversand als eigener ausdrücklicher Auftrag:
 
 ${INVOICE_TRACKING_HELP}
 
-  Nach tatsächlicher Nummernerteilung invoice tax-supplement add mit den bestehenden
-  Pflichtflags nutzen, danach ausdrücklich invoice tax-supplement send. Erst Ergänzung UND
+  Nach tatsächlicher Nummernerteilung invoice tax-supplement draft add, update, check,
+  preview und ausdrücklich finalize nutzen; danach gesondert invoice tax-supplement send.
+  Legacy invoice tax-supplement add archiviert sofort unveränderlich. Erst Ergänzung UND
   Provider-Annahme ihrer Übermittlung schließen die Aufgabe technisch, nicht als Zustellgarantie.
   Originalbytes, Snapshots, Journal, Leistung, Entgelt, Steuer, Zahlungen und Perioden bleiben
   durch Ergänzung unverändert. Keine automatische UStVA-Korrektur, kein Rückdatieren.
@@ -286,7 +287,70 @@ ${INVOICE_FORCE_HELP}
 
 ${PENDING_TAX_HELP}`;
 
+export const TAX_SUPPLEMENT_DRAFT_HELP = `Bearbeitbarer Steuernummer-Ergänzungsentwurf, keine automatische Finalisierung oder Mail:
+  invoice tax-supplement draft list <invoice-id>
+  invoice tax-supplement draft add <invoice-id> --kind tax_number|vat_id --value <nummer>
+      --reason <grund> --number-assignment-confirmed true|false --idempotency-key <uuid>
+  invoice tax-supplement draft show|get <invoice-id> --draft-id <uuid>
+  invoice tax-supplement draft update <invoice-id> --draft-id <uuid>
+      --kind tax_number|vat_id --value <nummer> --reason <grund>
+      --number-assignment-confirmed true|false --expected-version <version>
+      --idempotency-key <uuid>
+  invoice tax-supplement draft check <invoice-id> --draft-id <uuid>
+  invoice tax-supplement draft preview <invoice-id> --draft-id <uuid> --out <datei>
+  invoice tax-supplement draft finalize <invoice-id> --draft-id <uuid>
+      --expected-version <version> --idempotency-key <uuid> --finalization-confirmed true
+  invoice tax-supplement draft command <invoice-id> --idempotency-key <uuid>
+  Danach separat invoice tax-supplement show|pdf|send mit --supplement-id
+      aus finalized_supplement_id, niemals mit der Entwurfs-ID.
+  list liefert das vollständige Array einschließlich finalisierter Entwürfe, leer als [].
+  show liefert den aktuellen Entwurf samt Originalreferenz, Originalhash, voluntary,
+      status:draft|finalized, version, updated_at und finalized_supplement_id.
+  Vor Finalisierung sind issue_date, pdf_sha256 und finalized_supplement_id null.
+  Nur kind, value, reason und number_assignment_confirmed sind bearbeitbar.
+  update überträgt diese vier Felder vollständig, kein Teil-Update oder Original-PUT.
+  --value bleibt unverändert: tax_number mit 2–3/3/4–5 Ziffern oder 13 Ziffern;
+      vat_id mit DE plus neun Ziffern. Keine private Steuer-ID oder Platzhalter.
+  --reason braucht 10..2000 Zeichen, nicht nur Leerraum. Keine amtliche Nummernprüfung.
+  false bei --number-assignment-confirmed speichert einen unbestätigten Entwurf,
+      erlaubt aber keine Finalisierung. true nur bei tatsächlicher Erteilung an denselben Aussteller.
+  check ist schreibfrei: draft_id, version, can_finalize, blocking_issues:[{code}], voluntary.
+      Fehlende oder unbekannte Prüffelder sind keine Freigabe. can_finalize:true ist eine
+      momentane Prüfung, keine Reservierung und keine automatische Finalisierung.
+  preview lädt das aktuelle, als Entwurf markierte PDF privat mit 0600. Kein archivierter
+      Beleg, kein Versandnachweis und kein X-Content-SHA256-Archivhash erforderlich.
+      Änderungen können eine frühere Vorschau überholen. Vor finalize aktuelle version lesen.
+  --expected-version muss eine positive sichere Ganzzahl aus show/check sein.
+      Bei tax_supplement_version_conflict aktuellen Entwurf mit show lesen, Änderungen
+      vergleichen, erneut check/preview ausführen und erst nach neuer ausdrücklicher
+      Entscheidung mit aktueller Version und neuem Schlüssel schreiben. Keine automatische Anpassung.
+  finalize verlangt --finalization-confirmed true und prüft Version und Original-Eignung
+      erneut. Es archiviert die Ergänzung unveränderlich, stellt issue_date erst am tatsächlichen
+      Finalisierungstag fest und liefert status:finalized samt finalized_supplement_id und pdf_sha256.
+      Keine weitere Bearbeitung, keine Rückdatierung, kein automatischer Versand.
+  tax_supplement_draft_finalized: Entwurf zurücklesen, vorhandenen finalen Beleg nutzen.
+      tax_supplement_draft_exists: draft list/show lesen, keine zweite Anlage.
+      tax_supplement_exists: finale list/show lesen, keinen zweiten Beleg erzeugen.
+  Jede Schreibentscheidung braucht eine ausdrücklich gewählte UUID. Identischer Payload
+      mit demselben Schlüssel ist replay-sicher. Abweichungen: idempotency_conflict.
+      Keine automatisch erzeugten/ersetzten Schlüssel, keine automatischen Retries.
+  Bei verlorenem Response, Timeout oder invalid_response zuerst draft command mit dem
+      verwendeten Schlüssel lesen. Antwort ist null oder {idempotency_key,operation:create|update|finalize,
+      draft,supplement_id}. draft ist das unveränderliche damalige Ergebnis, nicht zwingend
+      der aktuelle Entwurf. Danach draft show und bei finalize finale show exakt zurücklesen.
+      null bedeutet nur: noch kein gespeichertes Ergebnis. Es beweist nicht, dass kein Auftrag
+      läuft. Allenfalls denselben vollständigen Payload samt Version und Schlüssel bewusst
+      wiederholen, niemals blind einen neuen Schlüssel oder eine neue Version verwenden.
+  Schreiben nur Owner mit write und admin, Lesen mit read. CLI gibt vollständige API-Daten
+      aus, führt Rücklesung/Prüfung aber nicht automatisch aus. Entwürfe erfüllen keine offene
+      Ergänzungspflicht. tax_completion_status beruht nur auf finalen Belegen und deren Versand.
+  Originalbytes, Snapshots, Nummernkreis, Journal, Leistung, Entgelt, Steuer, Zahlungen und
+      Perioden bleiben unverändert. Bestehende PDF-Eignungsgrenzen und freiwillige Ergänzung
+      bei Alternativnummer/Kleinbetrag gelten weiter. Keine Vorsteuerzusage oder UStVA-Korrektur.`;
+
 export const TAX_SUPPLEMENT_HELP = `Separate Steuernummer-Ergänzung:
+  Legacy add finalisiert und archiviert sofort unveränderlich, kein bearbeitbarer Entwurf.
+  Für den getrennten Entwurf-Prüfung-Finalisierung-Ablauf draft verwenden.
   invoice tax-supplement list <invoice-id>
   invoice tax-supplement show|get <invoice-id> --supplement-id <uuid>
   invoice tax-supplement add <invoice-id> --kind tax_number|vat_id --value <nummer>
@@ -329,7 +393,9 @@ export const TAX_SUPPLEMENT_HELP = `Separate Steuernummer-Ergänzung:
   Bei Pending-Originalen zusätzlich invoice show <invoice-id> --json lesen: Erstellung allein
   erfüllt die offene Aufgabe nicht. tax_completion_status und completion_due_date bleiben
   sichtbar bis kontrollierter Übermittlung; provider_accepted ist kein Zustellnachweis.
-  Der historische Ergänzungswert smtp_accepted bleibt unverändert, kein Umbenennen im JSON.`;
+  Der historische Ergänzungswert smtp_accepted bleibt unverändert, kein Umbenennen im JSON.
+
+${TAX_SUPPLEMENT_DRAFT_HELP}`;
 
 // Frozen producers: closings/contract.md, invoices/refund-contract.md,
 // assets/disposal-contract.md. No client accounting or authority inference.
@@ -337,7 +403,19 @@ const createClosing = { method: 'POST', path: '/v1/closings', fields: ['year', '
 const listClosings = { path: '/v1/closings', query: ['page', 'limit', 'year', 'archived'], contract: 'closing-list' };
 const getClosing = { path: '/v1/closings/:id', contract: 'closing-read' };
 const calculateClosing = { path: '', query: ['year'], required: ['year'], contract: 'closing-calculate' };
+const taxSupplementFields = ['kind', 'value', 'reason', 'number-assignment-confirmed', 'idempotency-key'];
+const taxSupplementRead = { tokenScopes: ['read'] };
+const taxSupplementWrite = { role: 'owner', tokenScopes: ['write', 'admin'] };
+const taxSupplementDraftParams = { draftId: 'draft-id' };
 export const FINANCIAL_ROUTES = {
+  'invoice tax-supplement draft list': { path: '/v1/invoices/:id/tax-supplements/drafts', contract: 'tax-supplement-draft-read', permissions: taxSupplementRead },
+  'invoice tax-supplement draft add': { method: 'POST', path: '/v1/invoices/:id/tax-supplements/drafts', fields: taxSupplementFields, required: taxSupplementFields, booleans: ['number-assignment-confirmed'], contract: 'tax-supplement-draft-create', permissions: taxSupplementWrite },
+  'invoice tax-supplement draft show': { path: '/v1/invoices/:id/tax-supplements/drafts/:draftId', params: taxSupplementDraftParams, contract: 'tax-supplement-draft-read', permissions: taxSupplementRead },
+  'invoice tax-supplement draft update': { method: 'PUT', path: '/v1/invoices/:id/tax-supplements/drafts/:draftId', params: taxSupplementDraftParams, fields: [...taxSupplementFields, 'expected-version'], required: [...taxSupplementFields, 'expected-version'], booleans: ['number-assignment-confirmed'], integers: ['expected-version'], contract: 'tax-supplement-draft-update', permissions: taxSupplementWrite },
+  'invoice tax-supplement draft check': { path: '/v1/invoices/:id/tax-supplements/drafts/:draftId/check', params: taxSupplementDraftParams, contract: 'tax-supplement-draft-read', permissions: taxSupplementRead },
+  'invoice tax-supplement draft preview': { path: '/v1/invoices/:id/tax-supplements/drafts/:draftId/preview', params: taxSupplementDraftParams, download: true, verifySha256: false, contract: 'tax-supplement-draft-read', permissions: taxSupplementRead },
+  'invoice tax-supplement draft finalize': { method: 'POST', path: '/v1/invoices/:id/tax-supplements/drafts/:draftId/finalize', params: taxSupplementDraftParams, fields: ['expected-version', 'idempotency-key', 'finalization-confirmed'], required: ['expected-version', 'idempotency-key', 'finalization-confirmed'], booleans: ['finalization-confirmed'], integers: ['expected-version'], contract: 'tax-supplement-draft-finalize', permissions: taxSupplementWrite },
+  'invoice tax-supplement draft command': { path: '/v1/invoices/:id/tax-supplements/draft-commands/:key', params: { key: 'idempotency-key' }, contract: 'tax-supplement-draft-read', permissions: taxSupplementRead },
   'invoice tax-supplement list': { path: '/v1/invoices/:id/tax-supplements', contract: 'tax-supplement-read', permissions: { tokenScopes: ['read'] } },
   'invoice tax-supplement show': { path: '/v1/invoices/:id/tax-supplements/:supplementId', params: { supplementId: 'supplement-id' }, contract: 'tax-supplement-read', permissions: { tokenScopes: ['read'] } },
   'invoice tax-supplement add': { method: 'POST', path: '/v1/invoices/:id/tax-supplements', fields: ['kind', 'value', 'reason', 'number-assignment-confirmed', 'idempotency-key'], required: ['kind', 'value', 'reason', 'number-assignment-confirmed', 'idempotency-key'], booleans: ['number-assignment-confirmed'], contract: 'tax-supplement-create', permissions: { role: 'owner', tokenScopes: ['write', 'admin'] } },
@@ -370,7 +448,7 @@ function text(value, name, max = 2000) {
   return value; // validation is not permission to trim or normalize evidence
 }
 function uuid(value, name) {
-  if (typeof value !== 'string' || value.trim() !== value || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)) throw new UsageError(`--${name} erwartet eine vollständige UUID, unverändert mit Bindestrichen`);
+  if (typeof value !== 'string' || value.trim() !== value || !/^(?:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/i.test(value)) throw new UsageError(`--${name} erwartet eine vollständige UUID, unverändert mit Bindestrichen`);
   return value;
 }
 function choice(value, name, choices) {
@@ -561,14 +639,17 @@ export function validateFinancial(spec, args, body) {
   for (const name of ['reason', 'note']) if (args[name] !== undefined) text(args[name], name, ['capture-policy', 'booking-evidence'].includes(spec.contract) ? 4000 : 2000);
   if (spec.contract.startsWith('tax-supplement-')) {
     if (spec.params?.supplementId) uuid(args['supplement-id'], 'supplement-id');
-    if (spec.contract === 'tax-supplement-create') {
+    if (spec.params?.draftId) uuid(args['draft-id'], 'draft-id');
+    if (['tax-supplement-create', 'tax-supplement-draft-create', 'tax-supplement-draft-update'].includes(spec.contract)) {
       choice(args.kind, 'kind', ['tax_number', 'vat_id']);
       const value = args.value;
       const syntax = args.kind === 'tax_number' ? /^(?:[0-9]{2,3}\/[0-9]{3}\/[0-9]{4,5}|[0-9]{13})$/ : /^DE[0-9]{9}$/;
       if (typeof value !== 'string' || value.trim() !== value || !syntax.test(value)) throw new UsageError('--value erwartet eine unveränderte Steuernummer mit 2–3/3/4–5 Ziffern oder 13 Ziffern, bei vat_id DE plus neun Ziffern. Keine private Steuer-ID oder Platzhalter; keine amtliche Gültigkeits- oder Zuordnungsprüfung.');
       if (args.reason.length < 10) throw new UsageError('--reason erwartet mindestens 10 und höchstens 2000 Zeichen, nicht nur Leerraum');
-      if (body.number_assignment_confirmed !== true) throw new UsageError('--number-assignment-confirmed true muss die tatsächliche Erteilung an denselben Rechnungsaussteller bestätigen');
+      if (spec.contract === 'tax-supplement-create' && body.number_assignment_confirmed !== true) throw new UsageError('--number-assignment-confirmed true muss die tatsächliche Erteilung an denselben Rechnungsaussteller bestätigen');
     }
+    if (['tax-supplement-draft-update', 'tax-supplement-draft-finalize'].includes(spec.contract) && (!Number.isSafeInteger(body.expected_version) || body.expected_version < 1)) throw new UsageError('--expected-version erwartet eine positive sichere Ganzzahl aus dem aktuellen Entwurf');
+    if (spec.contract === 'tax-supplement-draft-finalize' && body.finalization_confirmed !== true) throw new UsageError('--finalization-confirmed true muss die unveränderliche Finalisierung ausdrücklich bestätigen');
     if (spec.contract === 'tax-supplement-send' && args.to !== undefined && (typeof args.to !== 'string' || args.to.trim() !== args.to || args.to.length > 254 || !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(args.to))) throw new UsageError('--to erwartet genau eine unveränderte E-Mail-Adresse ohne Leerraum');
     if (spec.contract === 'tax-supplement-send') {
       for (const name of ['cc', 'bcc']) {

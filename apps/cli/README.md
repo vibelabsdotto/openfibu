@@ -184,11 +184,26 @@ openfibu asset-categories --json
 
 Setup legt fehlende eigene Firma, Kategorien, Bankkonto und getrennte `receipt`-, `invoice`- und `quote`-Nummernkreise an. Es füllt keine fachlich unbekannten Pflichtangaben aus. Bei sequenzieller Wiederholung entstehen keine Duplikate. Es ist keine atomare, konkurrierende Einrichtungstransaktion. `ensure --year` berücksichtigt das Jahr; `next` ist ein GET-Peek und verbraucht selbst keine Nummer.
 
-Firma und Person werden bei `contact add` und `contact update` verschachtelt gesendet. `--legal-name`, `--tax-id`, `--tax-number`, `--commercial-register`, `--managing-director`, `--registered-office`, `--iban`, `--bic` und `--logo-path` gehören zu `company_details`. `--first-name`, `--last-name`, `--birth-date` und `--position` gehören zu `person_details`.
+Firma und Person werden bei `contact add` und `contact update` verschachtelt gesendet. `--legal-name`, `--tax-id`, `--tax-number`, `--commercial-register`, `--managing-director`, `--registered-office`, `--iban` und `--bic` gehören zu `company_details`. `--logo-path` ist dagegen ein separater Dateiupload, kein JSON-Detailfeld. `--first-name`, `--last-name`, `--birth-date` und `--position` gehören zu `person_details`.
 
 `--registered-office` überträgt den bestätigten Satzungssitz unverändert in `company_details.registered_office`, nicht aus der Postanschrift abgeleitet. `--managing-director` enthält die vollständigen Namen aller Geschäftsführer. `--commercial-register` bleibt das kombinierte Textfeld für Registergericht und tatsächlich erteilte Nummer. Leerzeichen und mehrzeilige Werte bleiben unverändert; `--registered-office=` sendet ausdrücklich einen leeren Wert. Fehlende Angaben werden nicht erfunden. Die CLI ergänzt oder entfernt weder `i.G.` noch andere Teile der Firmierung.
 
-Achtung bei `contact update`: Mit einem Firmenfeld wird `company_details` vollständig ersetzt; mit einem Personenfeld wird `person_details` vollständig ersetzt. Ausgelassene Felder innerhalb des gesendeten Details-Objekts werden gelöscht bzw. auf Standardwerte zurückgesetzt. Alle zu erhaltenden Steuer-, Bank-, Logo- und übrigen Detailwerte ausdrücklich mitsenden. Ohne Details-Flags bleibt das jeweilige Objekt unverändert. Vorher `contact show '<kontakt-id>' --json` prüfen und nachher erneut rücklesen; parallele Änderungen vermeiden. Die CLI führt kein automatisches GET/Merge/PUT aus.
+Achtung bei anderen `contact update`-Aufträgen: Mit einem Firmenfeld wird `company_details` vollständig ersetzt; mit einem Personenfeld wird `person_details` vollständig ersetzt. Ausgelassene Detailwerte werden gelöscht bzw. auf Standardwerte zurückgesetzt. Alle zu erhaltenden Steuer-, Bank- und übrigen Detailwerte ausdrücklich mitsenden. Ein bereits gespeichertes Logo erhält die API bei Firmenupdates ohne `logo_path`. Ohne Details-Flags bleibt das jeweilige Objekt unverändert. Vorher `contact show '<kontakt-id>' --json` prüfen und nachher erneut rücklesen; parallele Änderungen vermeiden. Die CLI führt kein automatisches GET/Merge/PUT aus.
+
+### Firmenlogo hochladen
+
+```sh
+openfibu contact update --id '<eigener-firmenkontakt-id>' --logo-path ./logo.png --instance http://localhost:3020 --json
+openfibu contact show --id '<eigener-firmenkontakt-id>' --instance http://localhost:3020 --json
+```
+
+`--logo-path` lädt die tatsächlichen PNG- oder JPEG-Bytes mit passendem MIME-Typ über `POST /v1/contacts/:id/logo` hoch. Der Kontakt muss `entity_type: company` und Typ `own` haben. Höchstens 2 MB sind erlaubt, also 2097152 Bytes. Die API prüft zusätzlich die Bildstruktur, höchstens 2048 Pixel je Seite und 4000000 Pixel insgesamt. PNG muss 8 Bit haben, ohne Interlacing oder Animation. Fehlende, unlesbare, zu große und fremde Dateiformate liefern eine verständliche Fehlermeldung. Beschädigte Bilder lehnt die API ab.
+
+Den Logoauftrag nicht mit anderen Kontaktänderungen kombinieren. Die CLI lehnt solche Kombinationen vor dem Schreiben ab, statt Stammdaten zu leeren oder zwei teilweise erfolgreiche Änderungen auszuführen. Bei `contact add` erst ohne Logo anlegen, danach separat hochladen. Ein gespeicherter `invoice-logo:…`-Wert ist kein Dateipfad und wird nicht als Upload akzeptiert.
+
+Ein reiner Logoauftrag sendet kein JSON-PUT. Register, Geschäftsführer, Satzungssitz, Steuer- und Bankfelder bleiben unverändert. Die CLI liest den Kontakt und `GET /v1/contacts/:id/logo` zurück, vergleicht die Firmendetails und prüft Dateilänge und SHA-256. Erst danach erscheint Erfolg mit Exit-Code 0; `--json` liefert den zurückgelesenen Kontakt mit `company_details.logo_path`. Dieselbe Datei kann erneut hochgeladen werden. Nach Timeout oder fehlgeschlagener Rücklesung nicht blind wiederholen, sondern zuerst denselben Kontakt und seine Logo-Bytes prüfen.
+
+Neue Rechnungsentwürfe mit diesem Verkäufer übernehmen das Logo für ihre PDF-Vorschau. Bereits gespeicherte Rechnungssnapshots und archivierte Originale werden durch den Upload nicht verändert.
 
 `invoice add` übernimmt automatisch genau einen geprüften eigenen Firmenkontakt, wenn `--seller-contact-id` fehlt. Mehrere eigene Firmen verlangen die bewusste Auswahl per `--seller-contact-id`. Ein manuelles Verkäufer-JSON ersetzt den geprüften Bezug nicht. Vor Ausstellung die übernommenen Daten prüfen. Änderungen am Kontakt verändern keine vorhandenen Rechnungssnapshots oder archivierten Originale.
 
@@ -602,7 +617,83 @@ Der eigene Versand-Schlüssel bleibt bei Wiederholung derselbe. Der Server sende
 
 Bei drohender/abgelaufener Frist oder ungeklärter Nummernvergabe Finanzamt/Steuerberatung einschalten. Alternativen sind beschleunigte Nummernerteilung, Verwendung einer bereits erteilten eigenen Alternativnummer, vereinbartes Warten bis zur tatsächlichen Vollendung oder fachlich korrekte Vorausabrechnung außerhalb dieses Produktwegs samt korrekter Verbuchung. Kein bloßes Umbenennen in Proforma und keine künstliche Aufteilung größerer Leistungen. Nach 2026 bleibt die Aufgabe offen; die spätere Formfrage braucht Prüfung statt automatischer PDF-Heilung.
 
-### Separaten Ergänzungsbeleg anlegen und prüfen
+### Bearbeitbaren Ergänzungsentwurf prüfen und finalisieren
+
+Ein Ergänzungsentwurf ist vom ausgestellten Rechnungsoriginal getrennt. Er erfüllt noch keine offene Ergänzungspflicht und hat keine archivierten Ergänzungsbytes. Nur `kind`, `value`, `reason` und `number_assignment_confirmed` sind bearbeitbar. `add` und `update` erzeugen weder einen finalen Beleg noch eine Mail. Das Original, seine Snapshots und Hashes, Nummernkreis, Journal, Leistung, Entgelt, Steuer, Zahlungen und Perioden bleiben unverändert.
+
+```sh
+openfibu invoice tax-supplement draft list '<invoice-id>' --instance http://localhost:3020 --json
+openfibu invoice tax-supplement draft add '<invoice-id>' \
+  --kind tax_number --value '<tatsaechlich-erteilte-steuernummer>' \
+  --reason '<gepruefte-begruendung-mit-mindestens-zehn-zeichen>' \
+  --number-assignment-confirmed false --idempotency-key '<entwurfsanlage-uuid>' \
+  --instance http://localhost:3020 --json
+openfibu invoice tax-supplement draft show '<invoice-id>' --draft-id '<draft-uuid>' \
+  --instance http://localhost:3020 --json
+# Nach Prüfung der tatsächlichen Nummernerteilung alle vier Felder übertragen.
+# Version unverändert aus dem aktuellen show übernehmen, keine Bestätigung erfinden.
+openfibu invoice tax-supplement draft update '<invoice-id>' --draft-id '<draft-uuid>' \
+  --kind tax_number --value '<tatsaechlich-erteilte-steuernummer>' \
+  --reason '<gepruefte-begruendung-mit-mindestens-zehn-zeichen>' \
+  --number-assignment-confirmed true --expected-version '<aktuelle-version>' \
+  --idempotency-key '<entwurfsaenderung-uuid>' --instance http://localhost:3020 --json
+openfibu invoice tax-supplement draft show '<invoice-id>' --draft-id '<draft-uuid>' \
+  --instance http://localhost:3020 --json
+openfibu invoice tax-supplement draft check '<invoice-id>' --draft-id '<draft-uuid>' \
+  --instance http://localhost:3020 --json
+openfibu invoice tax-supplement draft preview '<invoice-id>' --draft-id '<draft-uuid>' \
+  --out ergaenzung-entwurf.pdf --instance http://localhost:3020 --json
+# Nur mit ausdrücklichem Finalisierungsauftrag und aktueller geprüfter Version.
+openfibu invoice tax-supplement draft finalize '<invoice-id>' --draft-id '<draft-uuid>' \
+  --expected-version '<gepruefte-aktuelle-version>' --idempotency-key '<finalisierungs-uuid>' \
+  --finalization-confirmed true --instance http://localhost:3020 --json
+openfibu invoice tax-supplement draft show '<invoice-id>' --draft-id '<draft-uuid>' \
+  --instance http://localhost:3020 --json
+openfibu invoice tax-supplement show '<invoice-id>' \
+  --supplement-id '<finalized_supplement_id-aus-entwurf>' --instance http://localhost:3020 --json
+```
+
+`draft list` liefert das vollständige Array einschließlich finalisierter Entwürfe, ohne Paging, leer als `[]`. `draft show` und Alias `get` liefern den aktuellen Entwurf mit `id`, `invoice_id`, `original_number`, `original_issue_date`, `original_pdf_sha256`, den vier bearbeitbaren Feldern, `voluntary`, `status:'draft'|'finalized'`, positiver `version`, `created_by`, `created_at`, `updated_at`, `finalized_supplement_id`, `issue_date` und `pdf_sha256`. Vor Finalisierung sind die letzten drei Felder `null`. Die CLI erhält zusätzliche Antwortfelder unverändert.
+
+`--number-assignment-confirmed false` ist bei Entwurfsanlage und Änderung erlaubt. Es bestätigt keine Erteilung und blockiert die Finalisierung. `true` darf nur die tatsächlich erteilte Nummer desselben Ausstellers bestätigen. Für beide Wege gelten die unten dokumentierte unveränderte Nummernsyntax und `--reason` mit 10 bis 2000 Zeichen, nicht nur Leerraum. `update` ist ein vollständiges `PUT` mit allen vier bearbeitbaren Feldern, kein Teil-Update. Originalfelder, `issue_date`, `voluntary`, Status, Akteur und Hashes sind keine Schreiboptionen.
+
+`check` ist ausschließlich lesend. Es liefert `{draft_id,version,can_finalize,blocking_issues:[{code}],voluntary}`. Fehlende oder unbekannte Felder gelten nicht als Freigabe. `can_finalize:true` ist eine Prüfung des aktuellen Stands, keine Reservierung. `preview` lädt ein aktuelles, ausdrücklich als Entwurf markiertes PDF mit privatem Modus `0600`. Es ist kein archivierter Ergänzungsbeleg und kein Übermittlungsnachweis. Der Preview-Endpunkt liefert keinen Archivhash `X-Content-SHA256`; die CLI verlangt ihn nicht. Bei `invoice tax-supplement pdf` bleibt die Prüfung des finalen Archivhashes zwingend.
+
+`--expected-version` muss eine positive sichere Ganzzahl aus dem aktuellen `show` oder `check` sein. Zwischen Vorschau und Finalisierung können Änderungen erfolgen. Bei `tax_supplement_version_conflict` zuerst `draft show` lesen, Änderungen vergleichen und `check`/`preview` erneut ausführen. Erst nach neuer ausdrücklicher Entscheidung die aktuelle Version und eine neue UUID verwenden. Die CLI passt keine Version automatisch an.
+
+`finalize` verlangt `--finalization-confirmed true`. Die API prüft Version und Eignung des Originals erneut, archiviert die Ergänzung unveränderlich und setzt `issue_date` auf den tatsächlichen Finalisierungstag. Die Antwort liefert `status:'finalized'`, `finalized_supplement_id` und `pdf_sha256`. Den aktuellen Entwurf und genau diesen finalen Beleg auf derselben Instanz zurücklesen. Eine erfolgreiche Schreibantwort ersetzt diese GET-Prüfung nicht; die CLI führt sie nicht automatisch aus. Unvollständige oder widersprüchliche Schreibantworten liefern `invalid_response`, keinen behaupteten Erfolg.
+
+`tax_supplement_draft_finalized` bedeutet, den Entwurf zurückzulesen und den vorhandenen finalen Beleg zu nutzen. Bei `tax_supplement_draft_exists` zuerst `draft list`/`show`, bei `tax_supplement_exists` die finale `list`/`show` lesen. Keine zweite Anlage versuchen. Ein finalisierter Entwurf ist nicht weiter bearbeitbar. Die bestehenden PDF-Eignungsgrenzen und freiwillige Ergänzung bei Alternativnummer oder Kleinbetrag gelten unverändert. Entwürfe beeinflussen `tax_completion_status` nicht. Finalisierung allein ist weiterhin keine Übermittlung.
+
+#### Wiederholungsschlüssel und unklarer Schreibausgang
+
+Jede Anlage, Änderung und Finalisierung braucht eine ausdrücklich gewählte UUID. Derselbe Schlüssel mit identischem vollständigem Payload liefert das damalige Ergebnis. Ein anderer Payload mit demselben Schlüssel liefert `idempotency_conflict`. Keine automatisch erzeugten oder ersetzten Schlüssel und keine automatischen Retries. Bei verlorenem Response, Timeout, Serverfehler oder `invalid_response` zuerst den verwendeten Auftrag lesen:
+
+```sh
+openfibu invoice tax-supplement draft command '<invoice-id>' \
+  --idempotency-key '<verwendete-auftrags-uuid>' --instance http://localhost:3020 --json
+```
+
+Die Antwort ist `null` oder `{idempotency_key,operation:'create'|'update'|'finalize',draft,supplement_id}`. `draft` ist das unveränderliche historische Ergebnis dieses Auftrags, nicht zwingend der aktuelle Entwurf. Danach den aktuellen Entwurf mit `draft show` und bei Finalisierung den finalen Beleg mit `show --supplement-id` lesen. `null` bedeutet nur, dass noch kein gespeichertes Ergebnis gefunden wurde. Es beweist nicht, dass kein Auftrag läuft. Allenfalls denselben vollständigen Payload samt erwarteter Version und Schlüssel bewusst wiederholen, niemals blind einen neuen Schlüssel wählen oder die Version ändern.
+
+Alle neuen Schreibbefehle benötigen Owner und Token-Scopes `write` und `admin`. Lesen einschließlich `check`, `preview` und `command` braucht `read`. `commands --json`, Blatthilfe, Bash/Zsh-Completion und beide generierten llms-Dokumente enthalten die Befehle, Pflichtflags, Booleschen Werte und Berechtigungen. Strukturierte Konfliktantworten bleiben unter `server_response` im JSON-Fehler erhalten. Ein Agent darf aus `check`, einem Download oder einer offenen Pflicht keinen Finalisierungs- oder Versandauftrag ableiten.
+
+| CLI-Befehl | API-Methode und Pfad |
+| --- | --- |
+| `draft list` | `GET /v1/invoices/:id/tax-supplements/drafts` |
+| `draft add` | `POST /v1/invoices/:id/tax-supplements/drafts` |
+| `draft show|get` | `GET /v1/invoices/:id/tax-supplements/drafts/:draftId` |
+| `draft update` | `PUT /v1/invoices/:id/tax-supplements/drafts/:draftId` |
+| `draft check` | `GET /v1/invoices/:id/tax-supplements/drafts/:draftId/check` |
+| `draft preview` | `GET /v1/invoices/:id/tax-supplements/drafts/:draftId/preview` |
+| `draft finalize` | `POST /v1/invoices/:id/tax-supplements/drafts/:draftId/finalize` |
+| `draft command` | `GET /v1/invoices/:id/tax-supplements/draft-commands/:key` |
+
+`draft add` sendet `{kind,value,reason,number_assignment_confirmed:boolean,idempotency_key}`. `draft update` sendet dieselben Felder plus `expected_version`. `draft finalize` sendet ausschließlich `{expected_version,idempotency_key,finalization_confirmed:true}`. Anschließend bleibt `invoice tax-supplement send` ein eigener ausdrücklicher Auftrag mit der finalen `finalized_supplement_id` als `--supplement-id`, nicht der Entwurfs-ID. Es gibt keinen Entwurfsversand.
+
+### Legacy-Ergänzungsbeleg unmittelbar finalisieren
+
+`invoice tax-supplement add` behält seinen bestehenden Vertrag. Es finalisiert und archiviert die Ergänzung sofort unveränderlich, ohne einen bearbeitbaren Entwurf anzulegen. Kein automatischer Versand. Für Bearbeitung vor der Archivierung den obigen `draft`-Ablauf verwenden. Legacy-`add` ist keine Abkürzung zum Entwurf und keine automatische Alternative nach einem Entwurfsfehler.
 
 Genau eine Ergänzung pro Original ergänzt eine fehlende, tatsächlich erteilte Nummer desselben Ausstellers. Bestehende Angaben werden nicht ersetzt. Bei vorhandener Alternativnummer oder Kleinbetrag ist die Ergänzung freiwillig, keine Nachholung einer zuvor fehlenden Pflichtangabe. Originalbytes, Snapshots, Nummernkreis, Journal, Leistung, Entgelt, Steuer und Zahlungen bleiben unverändert. Entwürfe stattdessen bearbeiten. Der Ergänzungsweg unterstützt nur nachgewiesene PDF-Geschäftsfallfreigaben, keine strukturierten, hybriden oder unbekannten Originalformate. Ein einfaches PDF ist keine korrigierte XRechnung.
 
