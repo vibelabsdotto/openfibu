@@ -36,9 +36,9 @@ export async function writeAudit(
     after = null,
   } = input;
   await exec.execute(
-    sql`insert into audit_events (id, tenant_id, actor, action, entity, entity_id, reason, before, after)
+    sql`insert into audit_events (id, tenant_id, actor, action, entity, entity_id, reason, before, after, occurred_at)
       values (${randomUUID()}, ${tenantId()}, ${actor}, ${action}, ${entity}, ${entityId},
         ${reason}, ${before === null ? null : JSON.stringify(before)}::jsonb,
-        ${after === null ? null : JSON.stringify(after)}::jsonb)`,
+        ${after === null ? null : JSON.stringify(after)}::jsonb, clock_timestamp())`,
   );
 }

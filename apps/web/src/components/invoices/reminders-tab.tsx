@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom"
-import { BellRingIcon, PencilIcon, PlusIcon, RefreshCwIcon, Trash2Icon } from "lucide-react"
+import { BellRingIcon, MailIcon, PencilIcon, PlusIcon, RefreshCwIcon, Trash2Icon } from "lucide-react"
+import { ReminderSendDialog } from "./reminder-send-dialog"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import {
   AlertDialog,
@@ -113,6 +114,7 @@ export function RemindersTab({
   const [dialog, setDialog] = useState<FormState | null>(null)
   const [drawerOpen, setDrawerOpen] = useState(false)
   const opener = useRef<HTMLElement | null>(null)
+  const [sendTarget, setSendTarget] = useState<Reminder | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<Reminder | null>(null)
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [deleteBusy, setDeleteBusy] = useState(false)
@@ -364,8 +366,9 @@ export function RemindersTab({
                       {latest ? <><span>{reminderLevelLabel(latest.level)} erfasst</span><span className="block text-xs text-muted-foreground">{row.history.length} erfasst · {formatSentAt(latest.sent_at)}</span></> : "Noch keine Mahnung"}
                     </TableCell>
                     <TableCell>
-                      <InvoiceRowMenu label={`Aktionen für Mahnungen zu Rechnung ${invoiceNumbers.get(row.invoiceId) ?? row.invoiceId}`} overlayOpen={drawerOpen || !!deleteTarget}>
+                      <InvoiceRowMenu label={`Aktionen für Mahnungen zu Rechnung ${invoiceNumbers.get(row.invoiceId) ?? row.invoiceId}`} overlayOpen={drawerOpen || !!deleteTarget || !!sendTarget}>
                         {(menuOpener) => <>
+                          {latest && <DropdownMenuItem onClick={() => { opener.current = menuOpener(); setSendTarget(latest) }}><MailIcon />E-Mail versenden / Versandstand</DropdownMenuItem>}
                           {latest && <DropdownMenuItem onClick={() => { opener.current = menuOpener(); openEdit(latest) }}>
                             <PencilIcon />Mahnverlauf ansehen / bearbeiten
                           </DropdownMenuItem>}
@@ -425,8 +428,9 @@ export function RemindersTab({
                 <span className="text-sm text-muted-foreground">Mahndatum: {formatSentAt(reminder.sent_at)}</span>
                 {reminder.notes && <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{reminder.notes}</p>}
               </div>
-              <div className="flex gap-2">
-                <Button variant="outline" size="icon" aria-label={`${reminderLevelLabel(reminder.level)} bearbeiten`} disabled={dialog?.busy || reminder.archived} onClick={() => openEdit(reminder)}><PencilIcon /></Button>
+              <div className="flex flex-wrap gap-2">
+                <Button variant="outline" aria-label={`${reminderLevelLabel(reminder.level)} per E-Mail versenden oder Versandstand prüfen`} disabled={dialog?.busy} onClick={() => { setSendTarget(reminder); setDrawerOpen(false) }}><MailIcon data-icon="inline-start" />E-Mail</Button>
+                <Button variant="outline" size="icon" aria-label={`${reminderLevelLabel(reminder.level)} bearbeiten`} disabled={dialog?.busy || reminder.archived || reminder.delete_block_reason === "reminder_send_history"} onClick={() => openEdit(reminder)}><PencilIcon /></Button>
                 <Button variant="outline" size="icon" aria-label={`${reminderLevelLabel(reminder.level)} löschen`} disabled={dialog?.busy || reminder.archived || reminder.can_delete === false} onClick={() => { setDeleteError(null); setDeleteTarget(reminder); setDrawerOpen(false) }}><Trash2Icon /></Button>
               </div>
             </div>)}
@@ -515,6 +519,8 @@ export function RemindersTab({
           </DrawerFooter>
         </DrawerContent>
       </Drawer>
+
+      {sendTarget && dialog === null && <ReminderSendDialog reminder={sendTarget} onClose={() => setSendTarget(null)} onSent={reload} finalFocus={() => opener.current?.isConnected ? opener.current : document.getElementById("invoice-list-focus")} />}
 
       <AlertDialog
         open={deleteTarget !== null && dialog === null}

@@ -326,6 +326,8 @@ List-Query: `?page&limit(≤100)&sort&order&search&filters` (`filters` = JSON `[
 | POST | `/v1/invoices/:id/convert` | Quote → Invoice (setzt `source_quote_id`) |
 | GET | `/v1/open-items` | Offene Posten mit Restbetrag; jeder Eintrag enthält `reminder_blocked_reason: 'pending_tax_completion_required' \| null`, unabhängig von Fälligkeitsdatum und Vorschauzeitraum |
 | GET/POST | `/v1/reminders` | `?due_within_days=7` Fälligkeitsvorschau / `{invoice_id!, level!, ...}` → 201 |
+| GET/PUT/DELETE | `/v1/reminders/:id` | Detail mit `send_attempts`, `delivery_attempt` und `delivery_status` / Mahndaten ändern oder löschen. Eine vorhandene Versandhistorie sperrt Änderung und Löschung. `sent_at` ist das historische Mahndatum, kein Zustellnachweis. |
+| POST | `/v1/reminders/:id/send` | `{idempotency_key!:UUID, to?, cc?:string[], bcc?:string[]}`. Ausdrücklicher Mahnversand, nicht Mahnanlage. Ohne `to` gilt der eingefrorene Rechnungskontakt; Empfängerpolicy und gemeinsame Tagesquote wie beim Rechnungsversand. Identischer Auftrag liest den bestehenden Ausgang zurück, anderer Inhalt meldet `409 idempotency_conflict`. Angenommene oder ungeklärte Versuche sperren neue Schlüssel. Aktivität, Überfälligkeit, positiver Restbetrag und Pending-Tax-Sperre werden vor Provider-IO erneut geprüft; veränderter Inhalt meldet `409 reminder_send_changed`. Keine Mahngebühren oder Finanzbuchungen. |
 | GET/POST | `/v1/assets` | `?method=` / `{name!, category_id!, acquired_at!, cost_eur!, method!}` → 201 (INV-Nr. auto) |
 | GET/PUT/DELETE | `/v1/assets/:id` | inkl. `schedule` (AfA-Plan live) |
 | GET | `/v1/asset-categories` | BMF-Seed-Liste |

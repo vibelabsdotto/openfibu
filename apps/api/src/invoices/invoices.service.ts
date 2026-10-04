@@ -1,7 +1,6 @@
 import {
   BadRequestException,
   ConflictException,
-  HttpException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -9,7 +8,12 @@ import { sql } from 'drizzle-orm';
 import { createHash, randomUUID } from 'node:crypto';
 import { readDocumentOriginal } from '../documents/document-storage';
 import { DocumentsService } from '../documents/documents.service';
-import { emailConfig, sendEmail, EmailResult } from '../common/unosend';
+import { emailConfig } from '../common/unosend';
+import {
+  deliverAuditedEmail,
+  lockEmailQuota,
+  reserveEmailAttempt,
+} from '../emails/audited-email';
 import { renderInvoicePdf } from './invoice-pdf';
 import { loadInvoiceLogo } from './invoice-logo';
 import {
@@ -37,7 +41,6 @@ import {
   resolveRecipient,
   resolveCopies,
   allowFreeRecipientsFromEnv,
-  emailDailyLimitFromEnv,
   INVOICE_COPY_LIMIT,
   EMAIL_RE,
 } from '../emails/email-policy';
@@ -2141,10 +2144,7 @@ export class InvoicesService {
       assertIdempotencyKey(dto.idempotency_key);
     // Commit the reservation before provider IO. The audit also binds retries.
     const reservation = await this.databaseService.transaction(async (tx) => {
-      await tx.execute(sql`select journal_lock_tenant(${tenantId()}::uuid)`);
-      await tx.execute(
-        sql`select pg_advisory_xact_lock(hashtextextended(${`invoice-email:${tenantId()}`}, 0))`,
-      );
+      await lockEmailQuota(tx);
       let header = await this.lockHeader(tx, id);
       assertSendFormat(header, dto);
       if (
@@ -2203,36 +2203,23 @@ export class InvoicesService {
           content: await this.getXrechnung(id, tx),
           contentType: 'application/xml',
         });
-      const attempt = randomUUID();
-      const used = await tx.execute(
-        sql`select count(*) as count from audit_events where tenant_id = ${tenantId()} and action = 'invoice.send_attempt' and occurred_at >= (date_trunc('day', now() at time zone 'UTC') at time zone 'UTC')`,
-      );
-      if (
-        num((used.rows[0] as { count: unknown }).count) >=
-        emailDailyLimitFromEnv(process.env)
-      )
-        throw new HttpException({ error: 'email_daily_limit' }, 429);
-      await writeAudit(tx, {
-        actor,
-        action: 'invoice.send_attempt',
-        entity: 'invoice',
-        entityId: id,
-        after: {
-          provider: 'unosend',
-          attempt,
-          ...(dto.idempotency_key
-            ? { idempotency_key: dto.idempotency_key.toLowerCase() }
-            : {}),
+      const attempt = await reserveEmailAttempt(
+        tx,
+        { entity: 'invoice', id, actor },
+        {
           to,
-          ...(copies.cc.length ? { cc: copies.cc } : {}),
-          ...(copies.bcc.length ? { bcc: copies.bcc } : {}),
-          pdf_sha256: invoice.pdf_sha256,
-          xml_sha256: invoice.xml_sha256,
-          attachments: linkedAttachments.map(
-            (attachment) => attachment.metadata,
-          ),
+          cc: copies.cc,
+          bcc: copies.bcc,
+          idempotencyKey: dto.idempotency_key,
+          evidence: {
+            pdf_sha256: invoice.pdf_sha256,
+            xml_sha256: invoice.xml_sha256,
+            attachments: linkedAttachments.map(
+              (attachment) => attachment.metadata,
+            ),
+          },
         },
-      });
+      );
       return {
         kind: 'reserved' as const,
         invoice,
@@ -2250,11 +2237,12 @@ export class InvoicesService {
         delivery_attempt: reservation.known,
       };
     const { invoice, to, copies, config, attachments, attempt } = reservation;
-    let result: EmailResult | undefined;
-    let accepted = false;
-    try {
-      await this.databaseService.transaction(async (tx) => {
-        await tx.execute(sql`select journal_lock_tenant(${tenantId()}::uuid)`);
+    await deliverAuditedEmail(
+      this.databaseService,
+      { entity: 'invoice', id, actor },
+      attempt,
+      config,
+      async (tx) => {
         const { invoice: header, linkedAttachments: verifiedAttachments } =
           await this.recheckSendTx(tx, id, dto);
         const sellerName = snapStr(invoice.seller_snapshot, 'name');
@@ -2266,9 +2254,9 @@ export class InvoicesService {
           : invoice.due_date
             ? { label: 'fällig am', date: invoice.due_date }
             : null;
-        result = await sendEmail(
-          { ...config, from: composeEmailFrom(config.from, sellerName) },
-          {
+        return {
+          from: composeEmailFrom(config.from, sellerName),
+          message: {
             to,
             cc: copies.cc,
             bcc: copies.bcc,
@@ -2284,67 +2272,29 @@ export class InvoicesService {
             ),
             attachments: [...attachments, ...verifiedAttachments],
           },
-        );
-        if (result.status !== 'accepted')
-          throw new HttpException(
-            {
-              error:
-                result.status === 'unknown'
-                  ? 'email_delivery_state_unknown'
-                  : 'email_send_failed',
-            },
-            result.status === 'unknown' ? 503 : 500,
-          );
-        accepted = true;
-        // The lock prevents sending from overwriting a concurrent payment.
-        if (header.status === 'final')
-          await tx.execute(
-            sql`update invoices set status = 'sent', updated_at = now() where id = ${id} and tenant_id = ${tenantId()}`,
-          );
-        await writeAudit(tx, {
-          actor,
-          action: 'invoice.send',
-          entity: 'invoice',
-          entityId: id,
-          after: {
-            provider: 'unosend',
-            provider_message_id: result.messageId,
-            provider_status: 'queued',
-            attempt,
-            to,
-            ...(copies.cc.length ? { cc: copies.cc } : {}),
-            ...(copies.bcc.length ? { bcc: copies.bcc } : {}),
+          evidence: {
             pdf_sha256: invoice.pdf_sha256,
             xml_sha256: invoice.xml_sha256,
             attachments: verifiedAttachments.map(
               (attachment) => attachment.metadata,
             ),
           },
-        });
-      });
-    } catch (error) {
-      await writeAudit(this.db, {
-        actor,
-        action: 'invoice.send_failed',
-        entity: 'invoice',
-        entityId: id,
-        after: {
-          attempt,
-          provider: 'unosend',
-          provider_message_id:
-            result?.status === 'accepted' ? result.messageId : null,
-          outcome: result?.status ?? 'not_submitted',
-          possibly_delivered: accepted || result?.status === 'unknown',
-        },
-      });
-      if (accepted)
-        throw new HttpException({ error: 'email_delivery_state_unknown' }, 503);
-      throw error;
-    }
+          onAccepted: async () => {
+            // The lock prevents sending from overwriting a concurrent payment.
+            if (header.status === 'final')
+              await tx.execute(
+                sql`update invoices set status = 'sent', updated_at = now() where id = ${id} and tenant_id = ${tenantId()}`,
+              );
+          },
+        };
+      },
+    );
     if (!dto.idempotency_key) return { ok: true };
     const deliveryAttempt = (await invoiceSendAttempts(this.db, id)).find(
       (entry) => entry.attempt === attempt,
-    )!;
+    );
+    if (!deliveryAttempt || deliveryAttempt.status !== 'provider_accepted')
+      throw new ConflictException({ error: 'email_delivery_state_unknown' });
     return {
       ok: true,
       delivery_status: deliveryAttempt.status,

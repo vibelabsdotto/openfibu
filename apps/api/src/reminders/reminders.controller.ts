@@ -8,7 +8,7 @@ import {
   Put,
   Query,
 } from '@nestjs/common';
-import { CreateReminderDto, UpdateReminderDto } from './dto';
+import { CreateReminderDto, UpdateReminderDto, SendReminderDto } from './dto';
 import { RemindersService } from './reminders.service';
 
 @Controller('v1/reminders')
@@ -34,6 +34,11 @@ export class RemindersController {
   @Get(':id')
   get(@Param('id') id: string) {
     return this.reminders.get(id);
+  }
+
+  @Post(':id/send')
+  send(@Param('id') id: string, @Body() dto: SendReminderDto) {
+    return this.reminders.send(id, dto);
   }
 
   @Put(':id')
