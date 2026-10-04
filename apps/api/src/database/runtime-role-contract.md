@@ -82,7 +82,7 @@ DB_RUNTIME_ROLE=va_runtime npm run db:grant-runtime --workspace apps/api
 
 ## Upgrade and restore
 
-1. Take and verify the approved backup; stop the HTTP writers. Upgrade the operator and runtime artifacts together.
+1. Create and verify a backup only if Max explicitly requested that backup; a deployment or migration request alone is not backup approval. Stop the HTTP writers within the approved upgrade window. Upgrade the operator and runtime artifacts together.
 2. Run `db-upgrade.js` with `MIGRATION_DATABASE_URL` and explicit `DB_RUNTIME_ROLE`. Already applied filenames remain unchanged. A migration failure rolls back that file and stops; do not mark it applied manually or retry a nontransient DDL failure without fixing its cause.
 3. Review and update the explicit capability list when a new business feature needs access. New tables/functions receive no blanket runtime grants.
 4. Only after the job succeeds, start the separate runtime job and verify health and business writes. Restarting HTTP is not a migration strategy.
