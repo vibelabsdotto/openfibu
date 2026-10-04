@@ -5,7 +5,7 @@
 FROM node:22-alpine AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
-# npm ci resolves all four workspaces, including the preserved legacy frontend.
+# Install the four application workspaces; the separate website is not an image input.
 COPY apps/api/package.json apps/api/package.json
 COPY apps/cli/package.json apps/cli/package.json
 COPY apps/legacy/package.json apps/legacy/package.json
