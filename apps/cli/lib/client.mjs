@@ -252,7 +252,11 @@ export async function download(instance, { path = "/", query, token, out, timeou
 /** Instance health without any auth (public endpoint). */
 export async function health(url) {
   try {
-    const data = await request(url, { path: "/health", timeoutMs: 10_000 });
+    let data = await request(url, { path: "/health", timeoutMs: 10_000 });
+    // New web instances expose dependency-free liveness here. Probe actual
+    // API/database readiness separately; never accept liveness as API health.
+    if (data?.status === 'ok' && data?.ok === undefined && data?.db === undefined)
+      data = await request(url, { path: "/v1/health", timeoutMs: 10_000 });
     if (data?.ok !== true || data?.db !== true) return { ok: false, status: 200, body: { error: "unhealthy" } };
     return { ok: true, status: 200, body: data };
   } catch (err) {
