@@ -15,6 +15,8 @@ import type { TaxMethod } from "@/lib/ustva"
 import { useUstva } from "./use-ustva"
 import { UstvaReview } from "./ustva-review"
 import { UstvaTable } from "./ustva-table"
+import { EuerSection } from "./euer-section"
+import { Z3ExportSection } from "./z3-export-section"
 
 const frequencies = [{ value: "quarter", label: "Vierteljährlich" }, { value: "month", label: "Monatlich" }]
 const methods = [{ value: "soll", label: "Sollversteuerung" }, { value: "ist", label: "Istversteuerung" }]
@@ -22,7 +24,7 @@ const months = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "A
 const quarters = ["Jan – Mär", "Apr – Jun", "Jul – Sept", "Okt – Dez"]
 const years = [{ value: "2026", label: "2026" }]
 
-export function TaxesPage({ userId, initialMonth }: { userId: string; initialMonth: number }) {
+export function TaxesPage({ userId, initialMonth, initialYear }: { userId: string; initialMonth: number; initialYear: number }) {
   const [frequency, setFrequency] = useState("quarter")
   const [month, setMonth] = useState(initialMonth)
   const [method, setMethod] = useState<TaxMethod>("soll")
@@ -42,13 +44,15 @@ export function TaxesPage({ userId, initialMonth }: { userId: string; initialMon
     <div className="mx-auto flex w-full max-w-7xl flex-col gap-6 p-4 md:p-8">
       <header className="flex flex-col gap-2">
         <h1 className="text-2xl font-semibold tracking-tight">Steuern</h1>
-        <p className="text-sm text-muted-foreground">Umsatzsteuer berechnen und die zugrunde liegenden Buchungen prüfen.</p>
+        <p className="text-sm text-muted-foreground">Steuerberechnungen prüfen, Abschluss vorbereiten und Fachdaten exportieren.</p>
       </header>
       <Tabs defaultValue="ustva" className="min-w-0 gap-6">
         <div className="min-w-0 border-b pb-1">
-          <TabsList variant="line" className="max-w-full justify-start px-0" aria-label="Steuerbereiche">
-            <TabsTrigger value="ustva" className="h-auto whitespace-normal text-left">Umsatzsteuervoranmeldung</TabsTrigger>
-            <TabsTrigger value="closings" className="h-auto whitespace-normal text-left">Abschluss</TabsTrigger>
+          <TabsList variant="line" className="h-auto! max-w-full flex-wrap justify-start px-0" aria-label="Steuerbereiche">
+            <TabsTrigger value="ustva" className="h-auto flex-none whitespace-normal text-left">Umsatzsteuervoranmeldung</TabsTrigger>
+            <TabsTrigger value="euer" className="h-auto flex-none whitespace-normal text-left">EÜR</TabsTrigger>
+            <TabsTrigger value="closings" className="h-auto flex-none whitespace-normal text-left">Abschluss</TabsTrigger>
+            <TabsTrigger value="z3" className="h-auto flex-none whitespace-normal text-left">Z3-Export</TabsTrigger>
           </TabsList>
         </div>
         <TabsContent value="ustva" className="flex min-w-0 flex-col gap-5">
@@ -107,8 +111,14 @@ export function TaxesPage({ userId, initialMonth }: { userId: string; initialMon
           </TabsContent>
           </Tabs>
         </TabsContent>
+        <TabsContent value="euer" className="min-w-0">
+          <EuerSection userId={userId} initialYear={initialYear} />
+        </TabsContent>
         <TabsContent value="closings" className="min-w-0">
           <ClosingsSection />
+        </TabsContent>
+        <TabsContent value="z3" className="min-w-0">
+          <Z3ExportSection userId={userId} />
         </TabsContent>
       </Tabs>
       {report && review?.key === reviewKey && <UstvaReview key={reviewKey} userId={userId} report={report} label={label} opener={review.opener} onClosed={() => setReview(null)} />}
