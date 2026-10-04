@@ -112,9 +112,10 @@ function validInvoiceTab(value: string | null): InvoiceTab | null {
 }
 function OwnerInvoicesPage({ userId, today, owner }: { userId: string; today: string; owner: InvoiceOwner }) {
   const [headerActions, setHeaderActions] = useState<HTMLDivElement | null>(null)
+  const [listFocus, setListFocus] = useState<HTMLHeadingElement | null>(null)
   const [revision, setRevision] = useState(0)
   const searchParams = useSearchParams()
-  // Einstieg aus dem Rechnungs-Drawer („Mahnung anlegen"): Der Link lädt
+  // Native Links aus Dashboard und Rechnungs-Drawer laden
   // /invoices neu, daher werden Tab und Vorbelegung einmalig initialisiert.
   const [tab, setTab] = useState<InvoiceTab>(() => validInvoiceTab(searchParams.get("tab")) ?? "invoices")
   const [quoteCreate, setQuoteCreate] = useState(false)
@@ -136,8 +137,12 @@ function OwnerInvoicesPage({ userId, today, owner }: { userId: string; today: st
   ] : statusOptions
   const [selection, setSelection] = useState<{
     id?: string
-    opener: HTMLElement
-  } | null>(null)
+    opener?: HTMLElement
+  } | null>(() => {
+    const invoiceId = searchParams.get("invoice_id")
+    const initialTab = validInvoiceTab(searchParams.get("tab")) ?? "invoices"
+    return initialTab === "invoices" && invoiceId ? { id: invoiceId } : null
+  })
   // This endpoint always returns the full array. Keep confirmed rows mounted
   // during same-user refreshes so the Drawer's opener survives a save/reorder.
   const [confirmed, setConfirmed] = useState<{
@@ -237,7 +242,7 @@ function OwnerInvoicesPage({ userId, today, owner }: { userId: string; today: st
     <div className="mx-auto flex w-full max-w-7xl flex-col gap-6 p-4 md:p-8">
       <header className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div className="flex min-w-0 flex-col gap-2">
-          <h1 id="invoice-list-focus" tabIndex={-1} className="text-2xl font-semibold tracking-tight">Rechnungen</h1>
+          <h1 ref={setListFocus} id="invoice-list-focus" tabIndex={-1} className="text-2xl font-semibold tracking-tight">Rechnungen</h1>
         </div>
         <div ref={setHeaderActions} className="flex min-w-0 flex-wrap gap-2">
           {(tab === "invoices" || tab === "quotes") && <Button
@@ -542,13 +547,13 @@ function OwnerInvoicesPage({ userId, today, owner }: { userId: string; today: st
           <RemindersTab prefill={reminderPrefill} headerActions={headerActions} />
         </TabsContent>}
       </Tabs>
-      {selection && (
+      {selection && listFocus && (
         <InvoiceDrawer
           key={`${owner.userId}:${owner.tenantId}:${owner.sessionId}:${selection.id ?? "new"}`}
           invoiceId={selection.id}
           userId={userId}
           today={today}
-          opener={selection.opener}
+          opener={selection.opener ?? listFocus}
           onClosed={() => setSelection(null)}
           onSaved={saved}
           onRemoved={removed}

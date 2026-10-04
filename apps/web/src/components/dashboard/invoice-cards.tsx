@@ -145,7 +145,13 @@ export function OutstandingInvoices({
                             className="flex flex-wrap items-start justify-between gap-2"
                           >
                             <div className="min-w-0">
-                              <p className="font-medium">{invoice.number}</p>
+                              <a
+                                href={`/invoices?tab=invoices&invoice_id=${encodeURIComponent(invoice.id)}`}
+                                className="font-medium text-primary underline-offset-4 hover:underline focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                                aria-label={`Rechnung ${invoice.number} ansehen`}
+                              >
+                                {invoice.number}
+                              </a>
                               <p className="max-w-64 truncate text-xs text-muted-foreground">
                                 {invoice.buyer_name || "Ohne Kontakt"}
                               </p>
