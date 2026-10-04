@@ -623,7 +623,7 @@ export function InvoiceDrawer({
                     <DownloadIcon data-icon="inline-start" />Original-PDF
                   </a>
                 )}
-                {invoice.invoice_format !== "pdf" && invoice.xml_sha256 && <a className={buttonVariants({ variant: "outline" })} href={`/v1/invoices/${encodeURIComponent(invoice.id)}/xrechnung`} download><DownloadIcon data-icon="inline-start" />Original-XML</a>}
+                {invoice.invoice_format !== "pdf" && invoice.xml_sha256 && <a className={buttonVariants({ variant: "outline" })} href={`/v1/invoices/${encodeURIComponent(invoice.id)}/${invoice.invoice_format === "zugferd" ? "zugferd-xml" : "xrechnung"}`} download><DownloadIcon data-icon="inline-start" />Original-XML</a>}
               </DrawerFooter>
             </>
           )}

@@ -210,7 +210,32 @@ export function missingSellerTaxId(body) {
   );
 }
 
-export const INVOICE_PDF_HELP = `Gewöhnliche PDF-Rechnung ohne XRechnung und ohne --pending-tax:
+export const INVOICE_ZUGFERD_HELP = `ZUGFeRD im bestehenden Rechnungsweg:
+  invoice finalize <invoice-id> --format zugferd
+  invoice show <invoice-id> --json
+  invoice pdf <invoice-id> --out ./rechnung.pdf
+  invoice xml <invoice-id> --out ./factur-x.xml
+  Alternativ stellt invoice send <entwurfs-id> --invoice-format zugferd den Entwurf
+  vor dem ausdrücklich beauftragten Versand aus. Kein automatischer Versand bei finalize.
+  --format und --invoice-format sind Alternativen. Ohne Formatwahl bleibt XRechnung
+  der Standard für Entwürfe. Bereits ausgestellte Originale ohne Formatflags senden.
+  ZUGFeRD EN 16931 enthält CII-XML im Hybrid-PDF. invoice pdf lädt nach Ausstellung
+  dieses archivierte Hybrid, invoice xml liest invoice_format und lädt das archivierte
+  XML über /zugferd-xml statt /xrechnung. Keine Konvertierung bestehender Originale.
+  Ein Entwurfs-PDF über invoice pdf ist nur eine gewöhnliche PDF-Vorschau, kein ZUGFeRD-Original.
+  Unterstützt: gewöhnliche Inlandsrechnungen DE/EUR mit 7 % oder 19 % und vollständigen
+  Pflichtangaben einschließlich Verkäufer-Steuerkennung. Keine Leitweg-ID-Pflicht.
+  Nicht unterstützt: Angebote, --monthly-services, --pending-tax, Fremdwährungen,
+  Rabatte und andere Steuerregeln. --business-case und --recipient-consent gehören
+  ausschließlich zum reinen PDF-Weg, nicht zu ZUGFeRD. --force ersetzt keine XML-Pflichtangaben.
+  Andere Formatwahl bei ausgestellten Originalen: invoice_format_locked.
+  Historischer Korrektur-XML-Befehl bleibt invoice correction xml mit /correction/xrechnung.
+  Nach unklarem Finalisierungs- oder Versandausgang dieselbe Rechnung zurücklesen,
+  nicht blind wiederholen. Ein Download oder eine Provider-Annahme beweist keine Zustellung.`;
+
+export const INVOICE_PDF_HELP = `${INVOICE_ZUGFERD_HELP}
+
+Gewöhnliche PDF-Rechnung ohne XRechnung und ohne --pending-tax:
   invoice add [Pflichtfelder, siehe --help]
   invoice update <invoice-id> --expected-version <draft_version> [Entwurfsfelder]
   invoice show <invoice-id> --json
@@ -441,6 +466,7 @@ export function invoiceTracking(inv) {
 }
 export function invoiceSendBody(args) {
   const body = invoiceFinalizeBody(Object.fromEntries(['format', 'invoice-format', 'business-case', 'recipient-consent', 'force'].filter((name) => args[name] !== undefined).map((name) => [name, args[name]]))) ?? {};
+  if (body.format === 'zugferd' && args['pending-tax'] !== undefined) throw new UsageError('ZUGFeRD unterstützt --pending-tax nicht; bestehende Originale ohne Formatwechsel senden');
   const controlled = ['pending-tax', 'idempotency-key', 'confirm-send'].some((name) => args[name] !== undefined);
   if (controlled) {
     if (args['pending-tax'] !== undefined && args['pending-tax'] !== true) throw new UsageError('--pending-tax muss ausdrücklich gewählt werden');
@@ -514,7 +540,8 @@ export function invoiceFinalizeBody(args) {
   const force = args.force === true ? { force: true } : {};
   if (args.format !== undefined && args['invoice-format'] !== undefined) throw new UsageError('--format und --invoice-format sind Alternativen, nicht gemeinsam zulässig');
   const format = args.format ?? args['invoice-format'];
-  if (format !== undefined) choice(format, 'format', ['xrechnung', 'pdf']);
+  if (format !== undefined) choice(format, 'format', ['xrechnung', 'pdf', 'zugferd']);
+  if (format === 'zugferd' && ['pending-tax', 'monthly-services', ...PENDING_TAX_FLAGS].some((name) => args[name] !== undefined)) throw new UsageError('ZUGFeRD unterstützt weder --pending-tax und dessen Antrags-/Zeitraumflags noch --monthly-services');
   const pending = pendingTaxBody(args);
   if (pending && format !== 'pdf') throw new UsageError('--pending-tax verlangt ausdrücklich --format pdf');
   if (format !== 'pdf') {

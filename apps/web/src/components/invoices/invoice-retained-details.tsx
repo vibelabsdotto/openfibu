@@ -36,7 +36,7 @@ export function InvoiceRetainedDetails({ invoice }: { invoice: Invoice }) {
     {invoice.recipient && <Snapshot title="Abweichende Empfängerangaben" value={invoice.recipient} />}
     <Separator />
     <dl className="flex flex-col gap-4 text-sm">
-      {invoice.document_type === "invoice" && <TextValue label="Rechnungsformat" value={invoice.invoice_format === "pdf" ? "PDF-Rechnung, ohne XRechnung" : invoice.invoice_format === "xrechnung" ? "XRechnung mit PDF und XML" : "Nicht ausgewiesen"} />}
+      {invoice.document_type === "invoice" && <TextValue label="Rechnungsformat" value={invoice.invoice_format === "pdf" ? "PDF-Rechnung, ohne XRechnung" : invoice.invoice_format === "xrechnung" ? "XRechnung mit PDF und XML" : invoice.invoice_format === "zugferd" ? "ZUGFeRD, PDF mit eingebettetem XML" : "Nicht ausgewiesen"} />}
       <TextValue label="Betreff" value={settings?.subject} />
       <TextValue label="Einleitung" value={settings?.header_text} />
       <TextValue label="Schlusstext" value={settings?.footer_text} />

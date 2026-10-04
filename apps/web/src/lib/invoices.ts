@@ -2,6 +2,7 @@ import type { TaxFields } from "@/lib/tax-model"
 
 export type InvoiceStatus =
   "draft" | "final" | "sent" | "paid" | "partial" | "overdue" | "cancelled" | "accepted" | "declined" | "expired"
+export type InvoiceFormat = "pdf" | "xrechnung" | "zugferd"
 export type PaymentTerms =
   | { kind: "relative"; anchor: "issue_date"; days: number; text?: string }
   | { kind: "fixed"; due_date: string; text?: string }
@@ -127,7 +128,7 @@ export type Invoice = ArchiveMetadata & {
   monthly_service?: boolean
   payment_request_remaining?: number
   recognized_receivable_remaining?: number
-  invoice_format?: "pdf" | "xrechnung"
+  invoice_format?: InvoiceFormat
   pdf_business_case?: "domestic-standard" | null
   pdf_recipient_consent?: boolean
   pending_tax?: {

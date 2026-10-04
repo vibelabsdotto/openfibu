@@ -26,7 +26,7 @@ import {
   currentInvoiceOwner,
   type InvoiceOwner,
 } from "@/lib/invoice-api"
-import type { Invoice } from "@/lib/invoices"
+import type { Invoice, InvoiceFormat } from "@/lib/invoices"
 import { authClient } from "@/lib/auth-client"
 
 /** Gleiche Adresse wie die Server-Policy (apps/api/src/emails/email-policy.ts). */
@@ -61,6 +61,24 @@ function firstDuplicate(values: string[]): string | null {
 
 const MISSING_TAX_HINT = "Steuernummer oder USt-IdNr. des Ausstellers fehlt. Ergänzen oder als Owner bei PDF ausdrücklich die unvollständige Ausstellung erzwingen. Andere Pflichtangaben bleiben erforderlich."
 
+// Auswahlhilfe für den bestehenden API-Umfang, keine Ausstellungsfreigabe.
+function zugferdUnavailable(invoice: Invoice): string | null {
+  if (invoice.document_type !== "invoice" || invoice.monthly_service || invoice.pending_tax)
+    return "ZUGFeRD ist für Angebote, registrierte Monatsleistungen und Rechnungen mit offener Steuerergänzung nicht verfügbar."
+  const settings = invoice.document_settings
+  if ((settings?.currency ?? "EUR") !== "EUR" || (settings?.tax_regime ?? "domestic") !== "domestic" ||
+    [invoice.seller_snapshot?.country, invoice.buyer_snapshot?.country].some((country) =>
+      typeof country !== "string" || !["de", "deutschland", "germany"].includes(country.trim().toLowerCase())) ||
+    !invoice.items.length || invoice.items.some((item) => ![7, 19].includes(Number(item.tax_rate))))
+    return "ZUGFeRD ist nur für gewöhnliche Inlandsrechnungen in EUR mit Aussteller und Empfänger in Deutschland sowie 7 % oder 19 % Umsatzsteuer verfügbar."
+  if (settings?.discount || settings?.cash_discount || settings?.subject || settings?.header_text ||
+    settings?.footer_text || settings?.contact_person || settings?.cost_center ||
+    (settings?.payment_method ?? "bank_transfer") !== "bank_transfer" || settings?.language === "en" ||
+    invoice.recipient?.address_extra || invoice.items.some((item) => item.discount || item.name))
+    return "ZUGFeRD unterstützt derzeit keine Rabatte, Skonto, zusätzlichen Dokumenttexte, Positionstitel oder Adresszusätze. Sprache muss Deutsch und Zahlungsart Überweisung sein."
+  return null
+}
+
 function sendErrorMessage(error: unknown): string {
   if (error instanceof InvoiceApiError) {
     switch (error.code) {
@@ -94,6 +112,7 @@ function sendErrorMessage(error: unknown): string {
       case "owner_only":
         return "Nur der Owner darf eine Rechnung ohne Verkäufer-Steuerkennung ausstellen oder ihr Original versenden."
       case "invoice_format_not_supported":
+        return "Das gewählte Rechnungsformat ist für diesen Vorgang nicht verfügbar. Bitte den gespeicherten Stand und die Formatangaben prüfen."
       case "invoice_locked":
       case "invoice_format_locked":
         return "Das ausgestellte Original kann nicht in ein anderes Format geändert werden. Bitte den gespeicherten Stand neu öffnen."
@@ -146,7 +165,8 @@ export function InvoiceSendDialog({
   const resend = !isDraft && (invoice.pending_tax
     ? !!invoice.delivery_attempt
     : !!invoice.send_attempts?.length)
-  const [format, setFormat] = useState<"pdf" | "xrechnung">(invoice.invoice_format ?? "xrechnung")
+  const [format, setFormat] = useState<InvoiceFormat>(invoice.invoice_format ?? "xrechnung")
+  const zugferdIssue = zugferdUnavailable(invoice)
   const [domesticConfirmed, setDomesticConfirmed] = useState(false)
   const [consent, setConsent] = useState(false)
   const [force, setForce] = useState(false)
@@ -194,7 +214,7 @@ export function InvoiceSendDialog({
 
   const formatIssue = isDraft && format === "pdf" && (!domesticConfirmed || !consent)
     ? "Für PDF bitte den zutreffenden Inlandsfall und die tatsächlich vorliegende Empfängerzustimmung bestätigen."
-    : null
+    : isDraft && format === "zugferd" ? zugferdIssue : null
 
   async function send(finalizeOnly = false) {
     if (lock.current || uncertain || formatIssue || (!finalizeOnly && issue)) return
@@ -234,7 +254,7 @@ export function InvoiceSendDialog({
       if (saved.id !== invoice.id || !saved.pdf_sha256 || saved.status === "draft" ||
         (!isDraft && (saved.pdf_sha256 !== invoice.pdf_sha256 || (saved.xml_sha256 ?? null) !== (invoice.xml_sha256 ?? null))) ||
         (expectedFormat && saved.invoice_format !== expectedFormat) ||
-        (!isQuote && expectedFormat === "xrechnung" && !saved.xml_sha256) ||
+        (!isQuote && (expectedFormat === "xrechnung" || expectedFormat === "zugferd") && !saved.xml_sha256) ||
         (expectedFormat === "pdf" && (saved.xml_sha256 || saved.pdf_business_case !== "domestic-standard" || saved.pdf_recipient_consent !== true)) ||
         (forceExpected && (saved.pending_tax?.mode !== "owner_force" || saved.pending_tax.override_reason_code !== "missing_seller_tax_id" ||
           !saved.pending_tax.accepted_at || !saved.pending_tax.accepted_by || !saved.pending_tax.completion_due_date || saved.tax_completion_status !== "needs_supplement")) ||
@@ -284,10 +304,12 @@ export function InvoiceSendDialog({
             <FieldSet disabled={busy || uncertain} className="gap-3">
               <FieldLegend>Rechnungsformat</FieldLegend>
               <InvoiceSelect id="invoice-send-format" label="Format beim Ausstellen" value={format}
-                onValue={(value) => { if (value === "pdf" || value === "xrechnung") { setFormat(value); setForce(false) } }}
+                onValue={(value) => { if (value === "pdf" || value === "xrechnung" || (value === "zugferd" && !zugferdIssue)) { setFormat(value); setForce(false) } }}
                 issues={[]} disabled={busy || uncertain}
-                options={[{ value: "pdf", label: "PDF-Rechnung, ohne XRechnung" }, { value: "xrechnung", label: "XRechnung mit PDF und XML" }]} />
+                options={[{ value: "pdf", label: "PDF-Rechnung, ohne XRechnung" }, { value: "xrechnung", label: "XRechnung mit PDF und XML" }, { value: "zugferd", label: "ZUGFeRD, PDF mit eingebettetem XML", disabled: !!zugferdIssue }]} />
               <FieldDescription>Das Format wird beim Ausstellen festgelegt. Ein ausgestelltes Original bleibt unverändert.</FieldDescription>
+              {zugferdIssue && <FieldDescription>{zugferdIssue}</FieldDescription>}
+              {format === "zugferd" && <FieldDescription>ZUGFeRD EN 16931 enthält die Rechnungsdaten als XML im PDF. Versandt wird eine einzige Rechnungsdatei, kein separates Rechnungs-XML. Pflichtangaben und Leistungsdaten werden beim Ausstellen geprüft.</FieldDescription>}
               {format === "pdf" && <FieldGroup className="gap-3">
                 <Field orientation="horizontal">
                   <Checkbox id="invoice-pdf-domestic" checked={domesticConfirmed} onCheckedChange={setDomesticConfirmed} disabled={busy || uncertain} />
@@ -308,7 +330,7 @@ export function InvoiceSendDialog({
                 </FieldContent>
               </Field>}
             </FieldSet>
-          ) : <p className="text-sm text-muted-foreground">{isQuote || invoice.invoice_format === "pdf" ? "Versand des unveränderten Original-PDFs, ohne XRechnung." : "Versand der unveränderten PDF- und XRechnung-Originale."}</p>}
+          ) : <p className="text-sm text-muted-foreground">{isQuote || invoice.invoice_format === "pdf" ? "Versand des unveränderten Original-PDFs, ohne XRechnung." : invoice.invoice_format === "zugferd" ? "Versand des unveränderten ZUGFeRD-Originals als PDF mit eingebettetem XML. Kein separates Rechnungs-XML als E-Mail-Anhang." : "Versand der unveränderten PDF- und XRechnung-Originale."}</p>}
           {!isDraft && invoice.pending_tax && invoice.tax_completion_status !== "provider_accepted" &&
             <p className="text-sm text-muted-foreground">Die Steuerergänzung ist noch offen. Das archivierte Original bleibt unverändert.</p>}
           <div className="flex flex-col gap-2">

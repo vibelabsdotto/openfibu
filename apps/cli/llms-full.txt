@@ -91,6 +91,8 @@ Vollständige Rechnungsentwürfe und Vorlagen:
   send stellt gewöhnliche Entwürfe vor Versand aus; bei Providerfehler bleibt das Original.
   Für kontrollierten Versand --confirm-send --idempotency-key <eigene-versand-uuid> ergänzen.
   Format und Zustimmung sind Ausstellungsoptionen, keine add/update-Felder.
+  ZUGFeRD beim finalize/send ausdrücklich mit --invoice-format zugferd wählen,
+  ohne PDF-Geschäftsfall-/Zustimmungsflags. Grenzen: invoice finalize --help.
   invoice pdf <uuid> --out ./rechnung.pdf lädt das PDF. PDF ist keine XRechnung;
   invoice xml kann für PDF-Originale kein XML liefern. Nach jedem Schreiben invoice show --json.
   --document-settings '<JSON-Objekt>' wird unverändert als document_settings gesendet.
@@ -284,6 +286,29 @@ Kombination --monthly-services UND --pending-tax:
   Bei unklarem Schreibausgang zuerst lesen, Schlüssel/Payload behalten. Versand separat per send.
 
 ## PDF-Rechnungen und Steuernummer-Ergänzungen
+
+ZUGFeRD im bestehenden Rechnungsweg:
+  invoice finalize <invoice-id> --format zugferd
+  invoice show <invoice-id> --json
+  invoice pdf <invoice-id> --out ./rechnung.pdf
+  invoice xml <invoice-id> --out ./factur-x.xml
+  Alternativ stellt invoice send <entwurfs-id> --invoice-format zugferd den Entwurf
+  vor dem ausdrücklich beauftragten Versand aus. Kein automatischer Versand bei finalize.
+  --format und --invoice-format sind Alternativen. Ohne Formatwahl bleibt XRechnung
+  der Standard für Entwürfe. Bereits ausgestellte Originale ohne Formatflags senden.
+  ZUGFeRD EN 16931 enthält CII-XML im Hybrid-PDF. invoice pdf lädt nach Ausstellung
+  dieses archivierte Hybrid, invoice xml liest invoice_format und lädt das archivierte
+  XML über /zugferd-xml statt /xrechnung. Keine Konvertierung bestehender Originale.
+  Ein Entwurfs-PDF über invoice pdf ist nur eine gewöhnliche PDF-Vorschau, kein ZUGFeRD-Original.
+  Unterstützt: gewöhnliche Inlandsrechnungen DE/EUR mit 7 % oder 19 % und vollständigen
+  Pflichtangaben einschließlich Verkäufer-Steuerkennung. Keine Leitweg-ID-Pflicht.
+  Nicht unterstützt: Angebote, --monthly-services, --pending-tax, Fremdwährungen,
+  Rabatte und andere Steuerregeln. --business-case und --recipient-consent gehören
+  ausschließlich zum reinen PDF-Weg, nicht zu ZUGFeRD. --force ersetzt keine XML-Pflichtangaben.
+  Andere Formatwahl bei ausgestellten Originalen: invoice_format_locked.
+  Historischer Korrektur-XML-Befehl bleibt invoice correction xml mit /correction/xrechnung.
+  Nach unklarem Finalisierungs- oder Versandausgang dieselbe Rechnung zurücklesen,
+  nicht blind wiederholen. Ein Download oder eine Provider-Annahme beweist keine Zustellung.
 
 Gewöhnliche PDF-Rechnung ohne XRechnung und ohne --pending-tax:
   invoice add [Pflichtfelder, siehe --help]
@@ -3619,6 +3644,8 @@ Vollständige Rechnungsentwürfe und Vorlagen:
   send stellt gewöhnliche Entwürfe vor Versand aus; bei Providerfehler bleibt das Original.
   Für kontrollierten Versand --confirm-send --idempotency-key <eigene-versand-uuid> ergänzen.
   Format und Zustimmung sind Ausstellungsoptionen, keine add/update-Felder.
+  ZUGFeRD beim finalize/send ausdrücklich mit --invoice-format zugferd wählen,
+  ohne PDF-Geschäftsfall-/Zustimmungsflags. Grenzen: invoice finalize --help.
   invoice pdf <uuid> --out ./rechnung.pdf lädt das PDF. PDF ist keine XRechnung;
   invoice xml kann für PDF-Originale kein XML liefern. Nach jedem Schreiben invoice show --json.
   --document-settings '<JSON-Objekt>' wird unverändert als document_settings gesendet.
@@ -3857,6 +3884,29 @@ Beispiel:
 ### invoice finalize
 
 vibe-accounting invoice finalize
+ZUGFeRD im bestehenden Rechnungsweg:
+  invoice finalize <invoice-id> --format zugferd
+  invoice show <invoice-id> --json
+  invoice pdf <invoice-id> --out ./rechnung.pdf
+  invoice xml <invoice-id> --out ./factur-x.xml
+  Alternativ stellt invoice send <entwurfs-id> --invoice-format zugferd den Entwurf
+  vor dem ausdrücklich beauftragten Versand aus. Kein automatischer Versand bei finalize.
+  --format und --invoice-format sind Alternativen. Ohne Formatwahl bleibt XRechnung
+  der Standard für Entwürfe. Bereits ausgestellte Originale ohne Formatflags senden.
+  ZUGFeRD EN 16931 enthält CII-XML im Hybrid-PDF. invoice pdf lädt nach Ausstellung
+  dieses archivierte Hybrid, invoice xml liest invoice_format und lädt das archivierte
+  XML über /zugferd-xml statt /xrechnung. Keine Konvertierung bestehender Originale.
+  Ein Entwurfs-PDF über invoice pdf ist nur eine gewöhnliche PDF-Vorschau, kein ZUGFeRD-Original.
+  Unterstützt: gewöhnliche Inlandsrechnungen DE/EUR mit 7 % oder 19 % und vollständigen
+  Pflichtangaben einschließlich Verkäufer-Steuerkennung. Keine Leitweg-ID-Pflicht.
+  Nicht unterstützt: Angebote, --monthly-services, --pending-tax, Fremdwährungen,
+  Rabatte und andere Steuerregeln. --business-case und --recipient-consent gehören
+  ausschließlich zum reinen PDF-Weg, nicht zu ZUGFeRD. --force ersetzt keine XML-Pflichtangaben.
+  Andere Formatwahl bei ausgestellten Originalen: invoice_format_locked.
+  Historischer Korrektur-XML-Befehl bleibt invoice correction xml mit /correction/xrechnung.
+  Nach unklarem Finalisierungs- oder Versandausgang dieselbe Rechnung zurücklesen,
+  nicht blind wiederholen. Ein Download oder eine Provider-Annahme beweist keine Zustellung.
+
 Gewöhnliche PDF-Rechnung ohne XRechnung und ohne --pending-tax:
   invoice add [Pflichtfelder, siehe --help]
   invoice update <invoice-id> --expected-version <draft_version> [Entwurfsfelder]
@@ -4144,8 +4194,8 @@ Optionen:
   --timeout-ms <integer>
   --version
   --id <string> (Pflicht)
-  --format <string>: xrechnung|pdf
-  --invoice-format <string>: xrechnung|pdf
+  --format <string>: xrechnung|pdf|zugferd
+  --invoice-format <string>: xrechnung|pdf|zugferd
   --business-case <string>: domestic-standard
   --recipient-consent <boolean-string>: true
   --force
@@ -4166,8 +4216,10 @@ Bedingungen:
   {"when":{},"mutuallyExclusive":["format","invoice-format"]}
   {"when":{"format":"pdf"},"required":["business-case","recipient-consent"],"values":{"business-case":"domestic-standard","recipient-consent":"true"}}
   {"when":{"format":"xrechnung"},"forbidden":["business-case","recipient-consent","monthly-services","pending-tax","application-date","tax-office","application-reference","confirm-application","confirm-incomplete","idempotency-key","service-period-start","service-period-end","confirm-completed-single-period"]}
+  {"when":{"format":"zugferd"},"forbidden":["business-case","recipient-consent","monthly-services","pending-tax","application-date","tax-office","application-reference","confirm-application","confirm-incomplete","idempotency-key","service-period-start","service-period-end","confirm-completed-single-period"]}
   {"when":{"invoice-format":"pdf"},"required":["business-case","recipient-consent"],"values":{"business-case":"domestic-standard","recipient-consent":"true"}}
   {"when":{"invoice-format":"xrechnung"},"forbidden":["business-case","recipient-consent","monthly-services","pending-tax","application-date","tax-office","application-reference","confirm-application","confirm-incomplete","idempotency-key","service-period-start","service-period-end","confirm-completed-single-period"]}
+  {"when":{"invoice-format":"zugferd"},"forbidden":["business-case","recipient-consent","monthly-services","pending-tax","application-date","tax-office","application-reference","confirm-application","confirm-incomplete","idempotency-key","service-period-start","service-period-end","confirm-completed-single-period"]}
   {"when":{"format":null,"invoice-format":null},"forbidden":["business-case","recipient-consent","monthly-services","pending-tax","application-date","tax-office","application-reference","confirm-application","confirm-incomplete","idempotency-key","service-period-start","service-period-end","confirm-completed-single-period"]}
   {"when":{"pending-tax":true,"monthly-services":null},"required":["application-date","tax-office","application-reference","confirm-application","confirm-incomplete","idempotency-key","service-period-start","service-period-end","confirm-completed-single-period","business-case","recipient-consent"],"exactlyOne":["format","invoice-format"],"values":{"confirm-application":true,"confirm-incomplete":true,"confirm-completed-single-period":true}}
   {"when":{"pending-tax":true,"monthly-services":"present"},"required":["application-date","tax-office","application-reference","confirm-application","confirm-incomplete","idempotency-key","business-case","recipient-consent"],"forbidden":["service-period-start","service-period-end","confirm-completed-single-period"],"exactlyOne":["format","invoice-format"],"values":{"confirm-application":true,"confirm-incomplete":true}}
@@ -4188,6 +4240,8 @@ Vollständige Rechnungsentwürfe und Vorlagen:
   send stellt gewöhnliche Entwürfe vor Versand aus; bei Providerfehler bleibt das Original.
   Für kontrollierten Versand --confirm-send --idempotency-key <eigene-versand-uuid> ergänzen.
   Format und Zustimmung sind Ausstellungsoptionen, keine add/update-Felder.
+  ZUGFeRD beim finalize/send ausdrücklich mit --invoice-format zugferd wählen,
+  ohne PDF-Geschäftsfall-/Zustimmungsflags. Grenzen: invoice finalize --help.
   invoice pdf <uuid> --out ./rechnung.pdf lädt das PDF. PDF ist keine XRechnung;
   invoice xml kann für PDF-Originale kein XML liefern. Nach jedem Schreiben invoice show --json.
   --document-settings '<JSON-Objekt>' wird unverändert als document_settings gesendet.
@@ -4436,7 +4490,7 @@ Beispiel:
 ### invoice pdf
 
 vibe-accounting invoice pdf
-Lädt das PDF ohne XRechnung-Anforderung. Bei ausgestellten Rechnungen unverändertes archiviertes Original, bei Entwürfen nur Entwurfs-PDF. Kein Versandnachweis. --out ist Pflicht, --json liefert Downloadmetadaten.
+Lädt das PDF ohne XRechnung-Anforderung. Bei ausgestellten Rechnungen unverändertes archiviertes Original, bei ZUGFeRD das Hybrid-PDF mit eingebettetem CII-XML. Bei Entwürfen nur gewöhnliches Entwurfs-PDF, kein ZUGFeRD-Original. Kein Versandnachweis. --out ist Pflicht, --json liefert Downloadmetadaten.
 Wirkung: download
 Argumente: id (optional)
 Optionen:
@@ -4533,6 +4587,29 @@ Beispiel:
 ### invoice send
 
 vibe-accounting invoice send
+ZUGFeRD im bestehenden Rechnungsweg:
+  invoice finalize <invoice-id> --format zugferd
+  invoice show <invoice-id> --json
+  invoice pdf <invoice-id> --out ./rechnung.pdf
+  invoice xml <invoice-id> --out ./factur-x.xml
+  Alternativ stellt invoice send <entwurfs-id> --invoice-format zugferd den Entwurf
+  vor dem ausdrücklich beauftragten Versand aus. Kein automatischer Versand bei finalize.
+  --format und --invoice-format sind Alternativen. Ohne Formatwahl bleibt XRechnung
+  der Standard für Entwürfe. Bereits ausgestellte Originale ohne Formatflags senden.
+  ZUGFeRD EN 16931 enthält CII-XML im Hybrid-PDF. invoice pdf lädt nach Ausstellung
+  dieses archivierte Hybrid, invoice xml liest invoice_format und lädt das archivierte
+  XML über /zugferd-xml statt /xrechnung. Keine Konvertierung bestehender Originale.
+  Ein Entwurfs-PDF über invoice pdf ist nur eine gewöhnliche PDF-Vorschau, kein ZUGFeRD-Original.
+  Unterstützt: gewöhnliche Inlandsrechnungen DE/EUR mit 7 % oder 19 % und vollständigen
+  Pflichtangaben einschließlich Verkäufer-Steuerkennung. Keine Leitweg-ID-Pflicht.
+  Nicht unterstützt: Angebote, --monthly-services, --pending-tax, Fremdwährungen,
+  Rabatte und andere Steuerregeln. --business-case und --recipient-consent gehören
+  ausschließlich zum reinen PDF-Weg, nicht zu ZUGFeRD. --force ersetzt keine XML-Pflichtangaben.
+  Andere Formatwahl bei ausgestellten Originalen: invoice_format_locked.
+  Historischer Korrektur-XML-Befehl bleibt invoice correction xml mit /correction/xrechnung.
+  Nach unklarem Finalisierungs- oder Versandausgang dieselbe Rechnung zurücklesen,
+  nicht blind wiederholen. Ein Download oder eine Provider-Annahme beweist keine Zustellung.
+
 Gewöhnliche PDF-Rechnung ohne XRechnung und ohne --pending-tax:
   invoice add [Pflichtfelder, siehe --help]
   invoice update <invoice-id> --expected-version <draft_version> [Entwurfsfelder]
@@ -4753,16 +4830,18 @@ Optionen:
   --pending-tax: true
   --idempotency-key <string>
   --confirm-send: true
-  --format <string>: xrechnung|pdf
-  --invoice-format <string>: xrechnung|pdf
+  --format <string>: xrechnung|pdf|zugferd
+  --invoice-format <string>: xrechnung|pdf|zugferd
   --business-case <string>: domestic-standard
   --recipient-consent <boolean-string>: true
 Bedingungen:
   {"when":{},"mutuallyExclusive":["format","invoice-format"]}
   {"when":{"format":"pdf"},"required":["business-case","recipient-consent"],"values":{"business-case":"domestic-standard","recipient-consent":"true"}}
   {"when":{"format":"xrechnung"},"forbidden":["business-case","recipient-consent"]}
+  {"when":{"format":"zugferd"},"forbidden":["business-case","recipient-consent","pending-tax"]}
   {"when":{"invoice-format":"pdf"},"required":["business-case","recipient-consent"],"values":{"business-case":"domestic-standard","recipient-consent":"true"}}
   {"when":{"invoice-format":"xrechnung"},"forbidden":["business-case","recipient-consent"]}
+  {"when":{"invoice-format":"zugferd"},"forbidden":["business-case","recipient-consent","pending-tax"]}
   {"when":{"format":null,"invoice-format":null},"forbidden":["business-case","recipient-consent"]}
   {"when":{"pending-tax":true},"required":["idempotency-key","confirm-send"],"values":{"confirm-send":true}}
   {"when":{"confirm-send":true},"required":["idempotency-key"]}
@@ -4977,6 +5056,8 @@ Vollständige Rechnungsentwürfe und Vorlagen:
   send stellt gewöhnliche Entwürfe vor Versand aus; bei Providerfehler bleibt das Original.
   Für kontrollierten Versand --confirm-send --idempotency-key <eigene-versand-uuid> ergänzen.
   Format und Zustimmung sind Ausstellungsoptionen, keine add/update-Felder.
+  ZUGFeRD beim finalize/send ausdrücklich mit --invoice-format zugferd wählen,
+  ohne PDF-Geschäftsfall-/Zustimmungsflags. Grenzen: invoice finalize --help.
   invoice pdf <uuid> --out ./rechnung.pdf lädt das PDF. PDF ist keine XRechnung;
   invoice xml kann für PDF-Originale kein XML liefern. Nach jedem Schreiben invoice show --json.
   --document-settings '<JSON-Objekt>' wird unverändert als document_settings gesendet.
@@ -5304,6 +5385,8 @@ Vollständige Rechnungsentwürfe und Vorlagen:
   send stellt gewöhnliche Entwürfe vor Versand aus; bei Providerfehler bleibt das Original.
   Für kontrollierten Versand --confirm-send --idempotency-key <eigene-versand-uuid> ergänzen.
   Format und Zustimmung sind Ausstellungsoptionen, keine add/update-Felder.
+  ZUGFeRD beim finalize/send ausdrücklich mit --invoice-format zugferd wählen,
+  ohne PDF-Geschäftsfall-/Zustimmungsflags. Grenzen: invoice finalize --help.
   invoice pdf <uuid> --out ./rechnung.pdf lädt das PDF. PDF ist keine XRechnung;
   invoice xml kann für PDF-Originale kein XML liefern. Nach jedem Schreiben invoice show --json.
   --document-settings '<JSON-Objekt>' wird unverändert als document_settings gesendet.
@@ -5398,7 +5481,7 @@ Beispiel:
 ### invoice xml
 
 vibe-accounting invoice xml
-Nur für ausgestellte XRechnungen. PDF-Originale bleiben PDF und liefern invoice_format_not_supported; kein XML erzeugen oder das Original umwandeln. Für PDF invoice pdf <uuid> --out <datei> verwenden.
+Liest zuerst invoice_format. ZUGFeRD verwendet /v1/invoices/:id/zugferd-xml, XRechnung und historische Rechnungen ohne Formatfeld /xrechnung. Bei ausgestellten Rechnungen archiviertes XML, bei Entwürfen nur die vorhandene XML-Vorschau. PDF-Originale und unbekannte Formate liefern invoice_format_not_supported; keine Konvertierung und kein Fallback nach Fehlern. Für das PDF oder Hybrid-Original invoice pdf <uuid> --out <datei> verwenden. invoice correction xml bleibt der getrennte historische Korrekturdownload.
 Wirkung: download
 Argumente: id (optional)
 Optionen:

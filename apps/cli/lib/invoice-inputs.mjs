@@ -12,6 +12,8 @@ export const INVOICE_REQUIRED_FIELDS_HELP = `Vollständige Rechnungsentwürfe un
   send stellt gewöhnliche Entwürfe vor Versand aus; bei Providerfehler bleibt das Original.
   Für kontrollierten Versand --confirm-send --idempotency-key <eigene-versand-uuid> ergänzen.
   Format und Zustimmung sind Ausstellungsoptionen, keine add/update-Felder.
+  ZUGFeRD beim finalize/send ausdrücklich mit --invoice-format zugferd wählen,
+  ohne PDF-Geschäftsfall-/Zustimmungsflags. Grenzen: invoice finalize --help.
   invoice pdf <uuid> --out ./rechnung.pdf lädt das PDF. PDF ist keine XRechnung;
   invoice xml kann für PDF-Originale kein XML liefern. Nach jedem Schreiben invoice show --json.
   --document-settings '<JSON-Objekt>' wird unverändert als document_settings gesendet.
@@ -108,7 +110,7 @@ export function requiredFieldLines(issues) {
 }
 export function draftDetails(invoice) {
   return [
-    ...(invoice.invoice_format !== undefined ? [`  Rechnungsformat: ${invoice.invoice_format === 'pdf' ? 'PDF, keine XRechnung' : invoice.invoice_format}`] : []),
+    ...(invoice.invoice_format !== undefined ? [`  Rechnungsformat: ${invoice.invoice_format === 'pdf' ? 'PDF, keine XRechnung' : invoice.invoice_format === 'zugferd' ? 'ZUGFeRD, Hybrid-PDF mit CII-XML' : invoice.invoice_format}`] : []),
     ...(invoice.invoice_format === 'pdf' ? [`  PDF-Geschäftsfall: ${invoice.pdf_business_case ?? 'Nicht bestätigt'}`, `  PDF-Empfängerzustimmung: ${invoice.pdf_recipient_consent === true ? 'Bestätigt' : invoice.pdf_recipient_consent === false ? 'Nicht bestätigt' : 'Unbekannt'}`] : []),
     ...(invoice.draft_version !== undefined ? [`  Version: ${invoice.draft_version}`] : []),
     ...(invoice.payment_terms !== undefined ? [`  Zahlungsvereinbarung: ${JSON.stringify(invoice.payment_terms)}`] : []),

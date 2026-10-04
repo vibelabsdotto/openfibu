@@ -1055,7 +1055,7 @@ Usage:
   Nur belegte vollständige Rückzahlungsvereinbarung, EUR, deutsches 7%/19%-Geschäft.
   Keine freie Steuerperiode, Teilgutschrift, Aufrechnung oder erfundene Annahme.
   vibe-accounting invoice pdf <id> --out <file>
-  vibe-accounting invoice xml <id> --out <file>   (XRechnung EN 16931)
+  vibe-accounting invoice xml <id> --out <file>   (XRechnung oder ZUGFeRD-CII laut Originalformat)
 
 ${WORKFLOW_REMOVAL_HELP}
 
@@ -1182,7 +1182,7 @@ export async function cmdInvoiceFinalize(args, ctx) {
   try {
     data = await request(url, { method: "POST", path: `/v1/invoices/${encodeURIComponent(id)}/finalize`, ...(body === undefined ? {} : { body }), token: key });
   } catch (error) {
-    if ((monthly || body?.pending_tax || body?.force) && error instanceof ApiError && (error.status === 0 || error.status >= 500)) {
+    if ((monthly || body?.pending_tax || body?.force || body?.format === 'zugferd') && error instanceof ApiError && (error.status === 0 || error.status >= 500)) {
       error.message += `\nFinalisierungsausgang unklar. Auf derselben Instanz invoice show ${id} --json${monthly ? ` und invoice service-ledger ${id} --json` : ''} zurücklesen. Alle Schlüssel und den ganzen Payload beibehalten, nicht blind wiederholen.`;
     }
     throw error;
@@ -1209,7 +1209,7 @@ export async function cmdInvoiceSend(args, ctx) {
   try {
     data = await request(url, { method: "POST", path: `/v1/invoices/${encodeURIComponent(id)}/send`, body, token: key });
   } catch (error) {
-    if ((body.idempotency_key || body.force) && error instanceof ApiError) error.message += '\nVersandausgang ggf. unklar. Schlüssel und Payload beibehalten; auf derselben Instanz mit invoice show <invoice-id> --json zurücklesen. Nicht automatisch wiederholen oder einen neuen Schlüssel wählen.';
+    if ((body.idempotency_key || body.force || body.format === 'zugferd') && error instanceof ApiError) error.message += '\nVersandausgang ggf. unklar. Schlüssel und Payload beibehalten; auf derselben Instanz mit invoice show <invoice-id> --json zurücklesen. Nicht automatisch wiederholen oder einen neuen Schlüssel wählen.';
     throw error;
   }
   emit(ctx, data?.delivery_status !== undefined || body.idempotency_key || body.force ? `Originalversand ${id}: ${invoiceDeliveryLabel(data?.delivery_status)}` : `✓ Rechnung versendet ${id}`, data);
@@ -1243,12 +1243,26 @@ export async function cmdInvoiceFile(args, ctx, kind) {
   const { url, key } = connect(args.instance);
   const id = positionalId(args, `vibe-accounting invoice ${kind} needs <id> --out <file>`);
   const out = need(args, "out", `vibe-accounting invoice ${kind} needs --out <file>`);
+  const invoicePath = `/v1/invoices/${encodeURIComponent(id)}`;
+  let endpoint = "pdf";
+  let label = "PDF";
+  if (kind === "xml") {
+    const data = await request(url, { path: invoicePath, token: key });
+    const invoice = data?.invoice ?? data;
+    // Legacy invoices without an explicit format retain their XRechnung path.
+    // Never ask the API to convert an issued PDF or an unknown original format.
+    if (!invoice || ![undefined, "xrechnung", "zugferd"].includes(invoice.invoice_format)) {
+      throw new ApiError("invoice_format_not_supported", 400, { error: "invoice_format_not_supported" });
+    }
+    endpoint = invoice.invoice_format === "zugferd" ? "zugferd-xml" : "xrechnung";
+    label = invoice.invoice_format === "zugferd" ? "ZUGFeRD-XML" : "XRechnung";
+  }
   const result = await download(url, {
-    path: `/v1/invoices/${encodeURIComponent(id)}/${kind === "xml" ? "xrechnung" : "pdf"}`,
+    path: `${invoicePath}/${endpoint}`,
     token: key,
     out
   });
-  emit(ctx, `✓ ${kind === "xml" ? "XRechnung" : "PDF"} gespeichert: ${out} (${result.bytes} Bytes)`, { instance: url, ...result });
+  emit(ctx, `✓ ${label} gespeichert: ${out} (${result.bytes} Bytes)`, { instance: url, ...result });
 }
 
 export const QUOTE_HELP = `vibe-accounting quote — add | convert | rm

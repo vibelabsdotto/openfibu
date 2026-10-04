@@ -183,6 +183,20 @@ export class InvoicesController {
     res.send(buffer);
   }
 
+  @Get(':id/zugferd')
+  async zugferd(@Param('id') id: string, @Res() res: Response): Promise<void> {
+    const { filename, buffer } = await this.invoices.getZugferd(id);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.send(buffer);
+  }
+
+  @Get(':id/zugferd-xml')
+  @Header('Content-Type', 'application/xml')
+  zugferdXml(@Param('id') id: string) {
+    return this.invoices.getZugferdXml(id);
+  }
+
   @Get(':id/xrechnung')
   @Header('Content-Type', 'application/xml')
   xrechnung(@Param('id') id: string) {

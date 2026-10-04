@@ -536,7 +536,7 @@ export function InvoiceEditor({
       <Separator />
       <DrawerFooter className="gap-3 p-4 sm:px-6">
         <p className="text-sm text-muted-foreground">
-          {onSendRequested ? "Beim Ausstellen wählst du PDF ohne XRechnung oder XRechnung mit XML." : "Zuerst den Entwurf speichern. Beim anschließenden Ausstellen wählst du PDF ohne XRechnung oder XRechnung mit XML."}
+          {onSendRequested ? "Beim Ausstellen wählst du PDF, XRechnung oder für unterstützte Inlandsfälle ZUGFeRD mit eingebettetem XML." : "Zuerst den Entwurf speichern. Beim anschließenden Ausstellen wählst du PDF, XRechnung oder für unterstützte Inlandsfälle ZUGFeRD mit eingebettetem XML."}
         </p>
         <div className="flex flex-wrap justify-end gap-2">
           {footerActions}

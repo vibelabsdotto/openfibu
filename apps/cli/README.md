@@ -355,6 +355,26 @@ Pakete brauchen `--year` als Kalenderjahr 1900 bis 9998 und `--reason`. Eine Fol
 
 `closing original` verlangt die Paket-ID, `--document-id` und `--out`. Es speichert die eingefrorenen Bytes erst nach Abgleich mit `X-Content-SHA256`. Fehlender/falscher Hash oder HTTP-Fehler lassen eine bestehende Zieldatei unverändert. Die CLI erzeugt das Original nicht neu. Lesen erfordert `read`; Paket- und Ereignisschreiben erfordern Eigentümerrolle und bei Tokens beide Scopes `write` und `admin`. Die CLI ergänzt keine Scopes und wechselt keine Identität.
 
+## ZUGFeRD ausstellen und Originale herunterladen
+
+ZUGFeRD enthält die strukturierten Rechnungsdaten als CII-XML im Hybrid-PDF. Die Formatwahl gehört zur Ausstellung, nicht zu `invoice add` oder `invoice update`. Ein bestehender Entwurf verwendet denselben Finalisierungsweg wie XRechnung und PDF:
+
+```sh
+vibe-accounting invoice show '<rechnungs-uuid>' --json
+vibe-accounting invoice finalize '<rechnungs-uuid>' --format zugferd --json
+vibe-accounting invoice show '<rechnungs-uuid>' --json
+vibe-accounting invoice pdf '<rechnungs-uuid>' --out ./rechnung.pdf --json
+vibe-accounting invoice xml '<rechnungs-uuid>' --out ./factur-x.xml --json
+```
+
+Das Beispiel beschreibt einen ausdrücklichen Ausstellungsauftrag, keinen Versand. Vorher Zielinstanz mit `context show` prüfen und tatsächliche Rechnungsdaten kontrollieren. Nachher `invoice_format: "zugferd"`, Nummer und Status derselben ID zurücklesen. `--invoice-format zugferd` ist gleichwertig zu `--format zugferd`; beide Optionen gemeinsam sind unzulässig. Ohne Formatwahl bleibt XRechnung der Standard für Entwürfe.
+
+Alternativ kann `invoice send '<entwurfs-uuid>' --invoice-format zugferd --confirm-send --idempotency-key '<versand-uuid>'` den Entwurf ausstellen und den Versand ausdrücklich beauftragen. Bereits ausgestellte Originale ohne Formatflags senden. Eine andere Formatwahl liefert `invoice_format_locked`. Ein Providerfehler kann die Rechnung bereits ausgestellt hinterlassen. Bei unklarem Ausgang zuerst dieselbe Rechnung zurücklesen, Schlüssel und Payload behalten und nicht automatisch wiederholen. Provider-Annahme ist kein Zustellnachweis.
+
+Der unterstützte ZUGFeRD-Umfang ist EN 16931 für gewöhnliche inländische Rechnungen mit Verkäufer und Käufer in DE, EUR und 7 % oder 19 % Umsatzsteuer. Vollständige Pflichtangaben einschließlich Verkäufer-Steuerkennung bleiben nötig; eine Leitweg-ID ist nicht erforderlich. Angebote, der besondere Monatsleistungsweg mit `--monthly-services`, `--pending-tax`, Fremdwährungen, Rabatte und andere Steuerregeln sind nicht unterstützt. `--business-case` und `--recipient-consent` gehören ausschließlich zum reinen PDF-Weg. `--force` ersetzt keine XML-Pflichtangaben und schaltet keine Formatprüfung aus.
+
+`invoice pdf` lädt bei einer ausgestellten ZUGFeRD-Rechnung das unveränderte archivierte Hybrid-PDF über `/pdf`. `invoice xml` liest zuerst das Rechnungsformat und lädt ZUGFeRD-XML über `/zugferd-xml`, nicht über `/xrechnung`. XRechnungen behalten den bisherigen XML-Endpunkt. Reine PDF-Originale und unbekannte Formate liefern `invoice_format_not_supported`, ohne bestehende Dateien umzuwandeln oder nach Fehlern einen anderen Downloadweg zu versuchen. Bei Entwürfen bleibt `invoice pdf` eine gewöhnliche PDF-Vorschau und `invoice xml` die vorhandene XML-Vorschau, keine Ausstellung. Der historische Befehl `invoice correction xml` verwendet weiterhin `/correction/xrechnung` für das Korrektur-XML, auch bei einem ZUGFeRD-Storno.
+
 ## Gewöhnliche PDF-Rechnung ohne XRechnung
 
 Der verbindliche Umfang steht in [INVOICE-TAX-SUPPLEMENTS.md](../../docs/INVOICE-TAX-SUPPLEMENTS.md). PDF ist ein eigener Normalweg, nicht nur der Sonderweg bei beantragter Steuernummer. Es werden weder XRechnung-XML noch Leitweg-ID oder KoSIT-Prüfung benötigt. Steuerkennung, Rechnungsdaten, Zustimmung und die unten beschriebenen fachlichen Grenzen bleiben geprüft.
