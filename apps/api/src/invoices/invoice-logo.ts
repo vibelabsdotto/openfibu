@@ -352,12 +352,12 @@ export async function storeInvoiceLogo(
   }
 }
 
-/** Renderer contract. Legacy path/URL strings are inert, never fetched.
- * A configured v1 logo must be present and valid; otherwise abort the original
- * generation with 422 rather than silently omit the seller's logo. */
-export async function loadInvoiceLogo(
+/** Shared original reader for downloads and rendering. Legacy paths/URLs are
+ * inert. A configured v1 logo must pass tenant, signature, image and hash checks;
+ * return its exact stored bytes, never a decoder-specific representation. */
+export async function loadInvoiceLogoOriginal(
   snapshot: Record<string, unknown>,
-): Promise<Buffer | undefined> {
+): Promise<{ bytes: Buffer; mime: ImageMime } | undefined> {
   const path = snapshot.logo_path;
   if (path === undefined || path === null || path === '') return undefined;
   if (typeof path !== 'string') throw invalidReference();
@@ -372,7 +372,25 @@ export async function loadInvoiceLogo(
     );
     const mime = validateInvoiceLogo(bytes);
     if (hash(bytes) !== ref.sha256) throw invalidReference();
-    return mime === 'image/png' ? pngForRendering(bytes) : bytes;
+    return { bytes, mime };
+  } catch {
+    throw new UnprocessableEntityException({
+      error: 'invoice_logo_unavailable',
+    });
+  }
+}
+
+/** Decoder transformations belong only to rendering, never original downloads.
+ * Invalid configured logos abort generation rather than silently disappearing. */
+export async function loadInvoiceLogo(
+  snapshot: Record<string, unknown>,
+): Promise<Buffer | undefined> {
+  const original = await loadInvoiceLogoOriginal(snapshot);
+  if (!original) return undefined;
+  try {
+    return original.mime === 'image/png'
+      ? pngForRendering(original.bytes)
+      : original.bytes;
   } catch {
     throw new UnprocessableEntityException({
       error: 'invoice_logo_unavailable',

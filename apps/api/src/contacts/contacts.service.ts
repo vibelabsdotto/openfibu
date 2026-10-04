@@ -14,9 +14,8 @@ import {
   workflowRecordFilter,
 } from '../common/workflow-removal';
 import {
-  loadInvoiceLogo,
+  loadInvoiceLogoOriginal,
   storeInvoiceLogo,
-  validateInvoiceLogo,
 } from '../invoices/invoice-logo';
 import type { DbExecutor } from '../common/audit';
 import {
@@ -331,9 +330,11 @@ export class ContactsService {
 
   async logo(id: string) {
     const contact = await this.get(id);
-    const bytes = await loadInvoiceLogo(contact.company_details ?? {});
-    if (!bytes) throw new NotFoundException({ error: 'logo_not_found' });
-    return { bytes, mime: validateInvoiceLogo(bytes) };
+    const original = await loadInvoiceLogoOriginal(
+      contact.company_details ?? {},
+    );
+    if (!original) throw new NotFoundException({ error: 'logo_not_found' });
+    return original;
   }
 
   // -- internals ----------------------------------------------------------

@@ -11,6 +11,7 @@ import { BOOKING_TAX_HELP, BOOKING_TAX_FLAGS, bookingLifecycleLabel, bookingTaxF
 import { draftDetails, draftFields, draftItemInput, INVOICE_REQUIRED_FIELDS_HELP } from "./invoice-inputs.mjs";
 import { monthlyFinalizeBody, monthlyPaymentBody, MONTHLY_PAYMENT_FLAGS, MONTHLY_SERVICE_HELP } from "./invoice-monthly-commands.mjs";
 import { removeWorkflowRecord, WORKFLOW_REMOVAL_HELP } from "./workflow-removal.mjs";
+import { uploadContactLogo } from "./contact-logo.mjs";
 
 /** Parsed flag bag — `instance` and `json` are reserved, everything else is a command flag. */
 export function flag(args, ...names) {
@@ -734,7 +735,8 @@ export async function cmdContacts(args, ctx) {
 }
 
 export const CONTACT_DETAILS_HELP = `--registered-office überträgt den bestätigten Satzungssitz unverändert in company_details.registered_office, nicht aus der Postanschrift abgeleitet. --managing-director enthält alle Geschäftsführer, --commercial-register das Registergericht und die tatsächlich erteilte Nummer. Mehrzeilige Werte und Leerzeichen bleiben unverändert; leere Angaben bleiben leer. Firmierung einschließlich i.G. unverändert eingeben, keine Registerdaten erfinden.
-Achtung bei contact update: Mit einem Firmenfeld wird company_details vollständig ersetzt; mit einem Personenfeld wird person_details vollständig ersetzt. Ausgelassene Felder innerhalb des gesendeten Details-Objekts werden gelöscht bzw. auf Standardwerte zurückgesetzt. Alle zu erhaltenden Steuer-, Bank-, Logo- und übrigen Detailwerte ausdrücklich mitsenden. Ohne Details-Flags bleibt das jeweilige Objekt unverändert. Die CLI führt kein automatisches GET/Merge aus. Vorher contact show --json prüfen und nachher erneut rücklesen; parallele Änderungen vermeiden.`;
+contact update --id <id> --logo-path <datei> lädt ein PNG/JPEG bis 2 MB über den Multipart-Logoendpunkt hoch, nur für Firmenkontakte mit Typ own. Keine weiteren Änderungsflags kombinieren: Der Logoauftrag sendet kein JSON-PUT und erhält die übrigen Firmendetails. Die CLI liest Kontakt und Logo-Bytes zurück und prüft SHA-256 vor der Erfolgsmeldung. --logo-path ist ein lokaler Dateipfad, kein gespeicherter invoice-logo:-Wert. Bei contact add zuerst ohne Logo anlegen, danach separat hochladen. Keine automatische Wiederholung bei unklarem Ausgang.
+Achtung bei anderen contact update-Aufträgen: Mit einem Firmenfeld wird company_details vollständig ersetzt; mit einem Personenfeld wird person_details vollständig ersetzt. Ausgelassene Detailwerte werden gelöscht bzw. auf Standardwerte zurückgesetzt. Alle zu erhaltenden Steuer-, Bank- und übrigen Detailwerte ausdrücklich mitsenden. Ein bereits gespeichertes Logo erhält die API bei Firmenupdates ohne logo_path. Ohne Details-Flags bleibt das jeweilige Objekt unverändert. Die CLI führt kein automatisches GET/Merge aus. Vorher contact show --json prüfen und nachher erneut rücklesen; parallele Änderungen vermeiden.`;
 
 export const CONTACT_HELP = `openfibu contact — show | add | update | rm
 
@@ -748,6 +750,7 @@ Usage:
                                       [--commercial-register <v>] [--managing-director <v>] [--registered-office <v>] [--iban <v>] [--bic <v>]
                               Personen: [--first-name <v>] [--last-name <v>] [--birth-date <iso>] [--position <v>]
   openfibu contact update --id <id> [dieselben Flags wie add]
+  openfibu contact update --id <id> --logo-path <datei.png|datei.jpg>
   openfibu contact rm --id <id>
 
 Stammdaten werden verschachtelt gesendet: --legal-name/--tax-id/--tax-number/... →
@@ -778,7 +781,6 @@ function buildContactBody(args) {
     ["commercial-register", "commercial_register"],
     ["managing-director", "managing_director"],
     ["registered-office", "registered_office"],
-    ["logo-path", "logo_path"],
     ["iban", "iban"],
     ["bic", "bic"]
   ]);
@@ -839,6 +841,7 @@ export async function cmdContactShow(args, ctx) {
 
 export async function cmdContactAdd(args, ctx) {
   checkUnknownFlags("contact add", args);
+  if (args["logo-path"] !== undefined) throw new UsageError('Das Logo separat nach dem Anlegen mit contact update --id <id> --logo-path <datei> hochladen. Der Kontakt wurde nicht angelegt.');
   const { url, key } = connect(args.instance);
   const entityType = need(args, "entity-type", "openfibu contact add needs --entity-type company|person");
   const displayName = need(args, "display-name", "openfibu contact add needs --display-name <v>");
@@ -852,9 +855,14 @@ export async function cmdContactAdd(args, ctx) {
 
 export async function cmdContactUpdate(args, ctx) {
   checkUnknownFlags("contact update", args);
-  const { url, key } = connect(args.instance);
   const id = need(args, "id", "openfibu contact update needs --id <id>");
   const body = buildContactBody(args);
+  if (args["logo-path"] !== undefined) {
+    if (Object.keys(body).length) throw new UsageError('--logo-path nicht mit weiteren Kontaktänderungen kombinieren. Logo und Stammdaten separat aktualisieren; es wurde nichts geschrieben.');
+    const data = await uploadContactLogo(args, id);
+    return emit(ctx, `✓ Firmenlogo hochgeladen und bytegenau zurückgelesen ${id}. Übrige Firmendetails unverändert.`, data);
+  }
+  const { url, key } = connect(args.instance);
   if (Object.keys(body).length === 0) throw new UsageError("openfibu contact update needs at least one field to change");
   const data = await request(url, { method: "PUT", path: `/v1/contacts/${encodeURIComponent(id)}`, body, token: key });
   const c = data?.contact ?? data;

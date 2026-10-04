@@ -155,7 +155,7 @@ export async function request(instance, { method = "GET", path = "/", query, bod
  * @returns parsed JSON response
  * @throws ApiError
  */
-export async function upload(instance, { path = "/", query, token, fields = {}, fileField = "file", filePath, timeoutMs = 60_000 } = {}) {
+export async function upload(instance, { path = "/", query, token, fields = {}, fileField = "file", filePath, fileBytes, mimeType = "application/octet-stream", timeoutMs = 60_000 } = {}) {
   const base = instance.replace(/\/+$/, "");
   let target = `${base}${path}`;
   if (query) {
@@ -169,7 +169,7 @@ export async function upload(instance, { path = "/", query, token, fields = {}, 
   }
   let bytes;
   try {
-    bytes = fs.readFileSync(filePath);
+    bytes = fileBytes ?? fs.readFileSync(filePath);
   } catch {
     throw new UsageError(`File not found: ${filePath}`);
   }
@@ -179,7 +179,7 @@ export async function upload(instance, { path = "/", query, token, fields = {}, 
     form.set(k, String(v));
   }
   const name = filePath.split("/").pop() || "upload";
-  form.set(fileField, new Blob([bytes], { type: "application/octet-stream" }), name);
+  form.set(fileField, new Blob([bytes], { type: mimeType }), name);
   const { res, content: text } = await fetchBody(target, base, {
     method: "POST",
     headers: {
@@ -210,6 +210,13 @@ export async function upload(instance, { path = "/", query, token, fields = {}, 
  */
 export async function download(instance, { path = "/", query, token, out, timeoutMs = 60_000, verifySha256 = false } = {}) {
   if (!out) throw new UsageError("Download needs --out <file>");
+  const buf = await requestBytes(instance, { path, query, token, timeoutMs, verifySha256 });
+  writePrivate(out, buf);
+  return { ok: true, out, bytes: buf.length };
+}
+
+/** Read binary bytes through the same authenticated, bounded transport. */
+export async function requestBytes(instance, { path = "/", query, token, timeoutMs = 60_000, verifySha256 = false } = {}) {
   const base = instance.replace(/\/+$/, "");
   let target = `${base}${path}`;
   if (query) {
@@ -245,8 +252,7 @@ export async function download(instance, { path = "/", query, token, out, timeou
     const expected = res.headers.get('x-content-sha256');
     if (!expected || !/^[a-f0-9]{64}$/.test(expected) || createHash('sha256').update(buf).digest('hex') !== expected) throw new ApiError('Original-Prüfsumme fehlt oder stimmt nicht mit den empfangenen Bytes überein', res.status, { error: 'original_integrity_error' });
   }
-  writePrivate(out, buf);
-  return { ok: true, out, bytes: buf.length };
+  return buf;
 }
 
 /** Instance health without any auth (public endpoint). */

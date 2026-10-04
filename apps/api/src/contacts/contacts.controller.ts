@@ -45,7 +45,9 @@ export class ContactsController {
   @UseInterceptors(
     FileInterceptor('file', {
       storage: memoryStorage(),
-      limits: { fileSize: INVOICE_LOGO_MAX_BYTES, files: 1 },
+      // Busboy emits its size-limit error at equality. Allow the inclusive
+      // business maximum; validateInvoiceLogo still rejects bytes.length > MAX.
+      limits: { fileSize: INVOICE_LOGO_MAX_BYTES + 1, files: 1 },
     }),
   )
   uploadLogo(
