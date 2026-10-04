@@ -5,25 +5,45 @@ import { cn } from "cn"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field"
+import { Checkbox } from "@/components/ui/checkbox"
+import { Field, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
+import { authClient } from "@/lib/auth-client"
 
 type TokenMeta = {
   id: string
   name: string
   prefix: string
-  scopes: string[]
+  scopes: string[] | null
   createdAt: string
-  expiresAt: string | null
+  expiresAt: string | null | undefined
   ownerId: string | null
 }
 
 const SCOPES = ["read", "write", "admin"] as const
-const DEFAULT_SCOPES: readonly string[] = ["read", "write"]
+const DEFAULT_SCOPES: readonly string[] = ["read"]
+const SCOPE_LABELS = { read: "Lesen", write: "Schreiben", admin: "Admin, nur für Eigentümer" }
+
+type TokenSession = { userId: string; tenantId: string; sessionId: string; role: "owner" | "member" }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null
+}
+
+function parseTokenSession(value: unknown): TokenSession | null {
+  if (!isRecord(value) || !isRecord(value.user) || !isRecord(value.session)) return null
+  const { user, session } = value
+  if (typeof user.id !== "string" || !user.id || typeof user.tenantId !== "string" || !user.tenantId ||
+    typeof session.id !== "string" || !session.id || user.disabled === true ||
+    (user.role !== "owner" && user.role !== "member")) return null
+  return { userId: user.id, tenantId: user.tenantId, sessionId: session.id, role: user.role }
+}
+
+function expiryLabel(expiresAt: TokenMeta["expiresAt"]): string {
+  if (expiresAt === null) return "Unbegrenzt, kein automatischer Ablauf"
+  if (expiresAt === undefined) return "Ablauf unbekannt"
+  return `Läuft ab: ${new Date(expiresAt).toLocaleDateString("de-DE")}`
 }
 
 function parseTokens(result: unknown): TokenMeta[] {
@@ -36,9 +56,12 @@ function parseTokens(result: unknown): TokenMeta[] {
       id: entry.id,
       name: entry.name,
       prefix: typeof entry.prefix === "string" ? entry.prefix : "",
-      scopes: Array.isArray(entry.scopes) ? entry.scopes.filter((s): s is string => typeof s === "string") : [],
+      scopes: Array.isArray(entry.scopes) && entry.scopes.length > 0 &&
+        entry.scopes.every((s): s is string => typeof s === "string" && SCOPES.some((scope) => scope === s))
+        ? entry.scopes : null,
       createdAt: typeof entry.createdAt === "string" ? entry.createdAt : "",
-      expiresAt: typeof entry.expiresAt === "string" ? entry.expiresAt : null,
+      expiresAt: entry.expiresAt === null ? null :
+        typeof entry.expiresAt === "string" && Number.isFinite(Date.parse(entry.expiresAt)) ? entry.expiresAt : undefined,
       ownerId: typeof entry.ownerId === "string" ? entry.ownerId : null,
     })
   }
@@ -53,6 +76,18 @@ function parseNewToken(result: unknown): { id: string; token: string } | null {
 }
 
 export function TokenSettings({ className, ...props }: React.ComponentProps<"div">) {
+  const session = authClient.useSession()
+  const identity = session.error ? null : parseTokenSession(session.data)
+  if (!identity) return (
+    <div className={className} {...props}>
+      {session.isPending ? <p role="status">Token-Berechtigungen werden geprüft…</p> :
+        <Alert variant="destructive"><AlertDescription>Die Anmeldung für API-Tokens konnte nicht bestätigt werden. Bitte die Seite erneut öffnen.</AlertDescription></Alert>}
+    </div>
+  )
+  return <TokenSettingsForm key={`${identity.userId}:${identity.tenantId}:${identity.sessionId}:${identity.role}`} identity={identity} className={className} {...props} />
+}
+
+function TokenSettingsForm({ identity, className, ...props }: React.ComponentProps<"div"> & { identity: TokenSession }) {
   const [tokens, setTokens] = useState<TokenMeta[] | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [revision, setRevision] = useState(0)
@@ -61,6 +96,8 @@ export function TokenSettings({ className, ...props }: React.ComponentProps<"div
   const [newToken, setNewToken] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
+  const [scopes, setScopes] = useState<string[]>([...DEFAULT_SCOPES])
+  const [unlimited, setUnlimited] = useState(false)
 
   async function loadTokens(signal: AbortSignal): Promise<TokenMeta[] | null> {
     const timeout = AbortSignal.any([signal, AbortSignal.timeout(10_000)])
@@ -103,24 +140,42 @@ export function TokenSettings({ className, ...props }: React.ComponentProps<"div
     const data = new FormData(form)
     const name = String(data.get("name") ?? "").trim()
     if (!name) return
-    const scopes = SCOPES.filter((scope) => data.get(`scope-${scope}`) === "on")
-    const useScopes = scopes.length > 0 ? scopes : [...DEFAULT_SCOPES]
+    if (scopes.length === 0) {
+      setError("Bitte mindestens einen Scope ausdrücklich auswählen.")
+      return
+    }
+    if (scopes.includes("admin") && identity.role !== "owner") {
+      setError("Admin-Rechte erfordern eine aktive Eigentümer-Web-Session.")
+      return
+    }
+    const expiresInDays = unlimited ? null : Number(data.get("expiresInDays"))
+    if (expiresInDays !== null && (!Number.isInteger(expiresInDays) || expiresInDays < 1 || expiresInDays > 90)) {
+      setError("Die Laufzeit muss eine ganze Zahl von 1 bis 90 Tagen sein.")
+      return
+    }
     setBusy(true)
     setError(null)
     setNewToken(null)
     setCopied(false)
     try {
+      const current = await authClient.getSession({ query: { disableCookieCache: true }, fetchOptions: { cache: "no-store" } })
+      const checked = current.error ? null : parseTokenSession(current.data)
+      if (!checked || checked.userId !== identity.userId || checked.tenantId !== identity.tenantId ||
+        checked.sessionId !== identity.sessionId || (scopes.includes("admin") && checked.role !== "owner")) {
+        setError("Anmeldung oder Berechtigung geändert. Bitte die Seite erneut öffnen und die Scopes neu wählen.")
+        return
+      }
       const response = await fetch("/v1/tokens", {
         method: "POST",
         credentials: "same-origin",
         cache: "no-store",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, scopes: useScopes }),
+        body: JSON.stringify({ name, scopes, expiresInDays }),
       })
       const result: unknown = await response.json().catch(() => null)
       if (!response.ok) {
         setError(response.status === 401 || response.status === 403
-          ? "Nur angemeldete Benutzer können Tokens erstellen."
+          ? "Tokens erfordern eine aktive Web-Session. Admin-Rechte können nur Eigentümer vergeben."
           : "Der Token konnte nicht erstellt werden.")
         return
       }
@@ -131,6 +186,8 @@ export function TokenSettings({ className, ...props }: React.ComponentProps<"div
       }
       setNewToken(created.token)
       form.reset()
+      setScopes([...DEFAULT_SCOPES])
+      setUnlimited(false)
       setRevision((v) => v + 1)
     } catch {
       setError("Der Token konnte nicht erstellt werden.")
@@ -201,24 +258,34 @@ export function TokenSettings({ className, ...props }: React.ComponentProps<"div
                 <Input id="token-name" name="name" type="text" maxLength={100} placeholder="z. B. AI-Agent" disabled={busy} required />
                 <FieldDescription>Zur Wiedererkennung in der Liste.</FieldDescription>
               </Field>
-              <Field>
-                <FieldLabel>Scopes</FieldLabel>
+              <FieldSet disabled={busy} aria-describedby="token-scopes-help">
+                <FieldLegend variant="label">Scopes</FieldLegend>
                 <div className="flex flex-wrap gap-4">
                   {SCOPES.map((scope) => (
-                    <label key={scope} className="flex items-center gap-2 text-sm">
-                      <input
-                        type="checkbox"
+                    <FieldLabel key={scope} htmlFor={`token-scope-${scope}`}>
+                      <Checkbox
+                        id={`token-scope-${scope}`}
                         name={`scope-${scope}`}
-                        defaultChecked={scope !== "admin"}
-                        disabled={busy}
-                        className="size-4 rounded border-input"
+                        checked={scopes.includes(scope)}
+                        onCheckedChange={(checked) => setScopes((current) => checked ? [...current, scope] : current.filter((value) => value !== scope))}
+                        disabled={busy || (scope === "admin" && identity.role !== "owner")}
                       />
-                      {scope}
-                    </label>
+                      {SCOPE_LABELS[scope]} <span className="font-mono text-xs">{scope}</span>
+                    </FieldLabel>
                   ))}
                 </div>
-                <FieldDescription>Mindestens einen Scope wählen; ohne Auswahl erhält der Token Lese- und Schreibzugriff.</FieldDescription>
+                <FieldDescription id="token-scopes-help">Standard ist nur Lesen. Schreiben und Admin müssen ausdrücklich gewählt werden. Für Erfassungsrichtlinien benötigt ein Eigentümer write und admin, zum Anmelden und Rücklesen zusätzlich read. Die API prüft Rolle und Scopes bei jedem Zugriff.</FieldDescription>
+              </FieldSet>
+              <Field data-disabled={busy || unlimited}>
+                <FieldLabel htmlFor="token-days">Laufzeit in Tagen</FieldLabel>
+                <Input id="token-days" name="expiresInDays" type="number" min={1} max={90} step={1} defaultValue={30} required={!unlimited} disabled={busy || unlimited} aria-describedby="token-lifetime-help" />
+                <FieldDescription id="token-lifetime-help">1 bis 90 Tage, standardmäßig 30 Tage. Bestehende Tokens werden nicht verlängert.</FieldDescription>
               </Field>
+              <Field orientation="horizontal">
+                <Checkbox id="token-unlimited" name="unlimited" checked={unlimited} onCheckedChange={setUnlimited} disabled={busy} aria-describedby="token-unlimited-help" />
+                <FieldLabel htmlFor="token-unlimited">Unbegrenzt, kein automatischer Ablauf</FieldLabel>
+              </Field>
+              <FieldDescription id="token-unlimited-help">Bei Verlust sofort widerrufen. Unbegrenzt ändert weder Rolle noch Scopes; Kontosperrung und Widerruf gelten weiterhin.</FieldDescription>
               <Field>
                 <Button type="submit" disabled={busy}>
                   {busy && <Spinner data-icon="inline-start" aria-label="Token wird erstellt" />}
@@ -237,8 +304,8 @@ export function TokenSettings({ className, ...props }: React.ComponentProps<"div
                 <li key={token.id} className="flex items-center justify-between gap-4 rounded-lg border px-4 py-3">
                   <div className="flex min-w-0 flex-col gap-1">
                     <span className="truncate text-sm font-medium">{token.name}</span>
-                    <span className="font-mono text-xs text-muted-foreground">{token.prefix}… · {token.scopes.join(", ") || "read, write"}</span>
-                    {token.expiresAt && <span className="text-xs text-muted-foreground">läuft ab: {new Date(token.expiresAt).toLocaleDateString("de-DE")}</span>}
+                    <span className="break-words font-mono text-xs text-muted-foreground">{token.prefix}… · {token.scopes?.join(", ") ?? "Unbekannte Rechte"}</span>
+                    <span className="text-xs text-muted-foreground">{expiryLabel(token.expiresAt)}</span>
                   </div>
                   <Button type="button" variant="outline" size="sm" onClick={() => handleRevoke(token.id)} disabled={revoking !== null}>
                     {revoking === token.id ? "Wird widerrufen…" : "Widerrufen"}
