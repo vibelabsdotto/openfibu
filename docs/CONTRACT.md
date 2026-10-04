@@ -63,6 +63,8 @@ Damit entfallen auch nützliche Nachweise: automatische Web-Login-/Logout-/Inter
 
 Fachregeln, öffentliche Endpunkte, Originalintegrität, Mandantentrennung und produktive Transaktions-/Journalguards ändern sich durch die Testreduktion nicht. Tests gegen die lokale Dev-Datenbank und Dev-Daten sind dauerhaft freigegeben, einschließlich erforderlicher Testschreibvorgänge. Vorhandene Daten und Volumes nicht pauschal zurücksetzen; Setup und Cleanup müssen ausschließlich eigene Testdaten betreffen. Der separate native PostgreSQL-Testcluster bleibt entfernt. Den vorhandenen Docker-Postgres gemäß AGENTS.md verwenden, keine neue Testinfrastruktur aufbauen. Übersprungene Tests sind nicht bestanden.
 
+Prüfstand 2026-10-04: Die oben beschriebene Kürzung ist kein aktuelles Testinventar. Tatsächlich entdeckt und ausgeführt wurden 14 API-Specs mit 415 Fällen, vier CLI-Testdateien mit 16 Fällen und sechs Web-Testdateien mit 130 Fällen. Nur `database/remove-antivirus-dependency.pg.spec.ts` verwendet dabei echtes PostgreSQL. Die oben verlangte Kapital-Altfallsuite ist im aktuellen Checkout nicht vorhanden; ihre Abdeckung bleibt unbestätigt. Dieser Befund hebt die Erhaltungsvorgabe nicht auf und erteilt keine Freigabe für neue oder geänderte Tests. Die separate Website hat Typecheck, Lint und Build, aber kein Testskript.
+
 ### Verbindliche fachliche Korrekturen
 
 Die vom Auftraggeber zur Umsetzung beauftragten Reports `audit-vibeaccounting-2026-09-04.md` und `report-rechtlicher-soll-pruefkatalog-2026-09-04.md` korrigieren die folgenden historischen v1-Regeln. Dieser Abschnitt hat Vorrang vor widersprechenden Passagen weiter unten. Er beschreibt Sollverhalten, keinen Nachweis der vollständigen Implementierung.

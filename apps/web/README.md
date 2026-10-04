@@ -45,11 +45,11 @@ npm run lint --workspace @openfibu/web
 npm run build --workspace @openfibu/web
 ```
 
-Nur `tests/server-auth.test.ts` bleibt. Vitest führt den echten Session-Helper unter Node aus; HTTP und Next-Headers sind an ihren Grenzen gemockt. Es gibt keinen DOM-Testsetup und keine automatischen UI- oder Page-Guard-Tests mehr. Der verbleibende Test belegt weder Browserlogin und Logout noch, dass die Seiten ihren Session-Guard korrekt aufrufen.
+Vitest führt sechs Testdateien aus: Sessionabrufe, Banking-API, Bankimport, Banking-Navigation, Banking-Wizard und Rechnungseditor. Dazu gehören gemountete UI-Prüfungen. Der Sessiontest verwendet den echten Helper; HTTP und Next-Headers sind an ihren Grenzen gemockt. Diese Prüfungen ersetzen weder Browserlogin und Logout gegen die echte API noch eine vollständige Abnahme der Fachabläufe.
 
 ## Docker und bestehender Deployment-Vertrag
 
-Der externe Dockerfile-Pfad bleibt `/apps/web/Dockerfile`, der Build-Kontext bleibt der Repository-Root. Die Umbenennung ist lokal; es wurden keine externen Deployment-Einstellungen geändert und kein Deployment ausgeführt.
+Der externe Dockerfile-Pfad bleibt `/apps/web/Dockerfile`, der Build-Kontext bleibt der Repository-Root. Die bestehende Coolify-Ressource `openfibu-web` verwendet das umbenannte GitHub-Repository `vibelabsdotto/openfibu`. Produktionsadressen und interner API-Alias bleiben unverändert.
 
 ```sh
 docker build -f apps/web/Dockerfile \
@@ -65,4 +65,4 @@ Das Dockerfile löst die vier Anwendungs-Workspaces API, CLI, Legacy und Web mit
 
 Next legt beide Proxy-Ziele zur Build-Zeit fest. Das Image übernimmt denselben `API_URL` als Runtime-Standard für den serverseitigen Session-Check. Eine bereits extern gesetzte Runtime-Variable muss dazu passen. Bei einem API-Zielwechsel das Image neu bauen und Build- und Runtime-Origin gemeinsam ändern; ein Runtime-Override allein ändert die Rewrites nicht. Die API benötigt weiterhin den öffentlichen Web-Ursprung für Better Auth und die erlaubten Origins. Das Web selbst enthält keine Auth-Secrets.
 
-Ein Build oder ein isolierter Container-Smoke-Test belegt keine Anmeldung gegen die echte API. Login, Logout und erlaubte Origins müssen vor einer späteren Freigabe im vorgesehenen Zielnetz geprüft werden. Die neue Oberfläche enthält weiterhin nur Anmeldung und Startseite, keine Legacy-Fachseiten.
+Ein Build oder ein isolierter Container-Smoke-Test belegt keine Anmeldung gegen die echte API. Login, Logout und erlaubte Origins benötigen eine eigene Prüfung im vorgesehenen Zielnetz. Die neue Oberfläche unter `apps/web` enthält die Fachseiten; `apps/legacy` bleibt getrennte Referenz und ist nicht das produktive Web-Image.
