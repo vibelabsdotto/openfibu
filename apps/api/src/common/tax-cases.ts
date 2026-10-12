@@ -1002,7 +1002,13 @@ export const TAX_CASES: TaxCase[] = [
     'non-taxable-outside-exchange',
     'Nicht umsatzsteuerbarer Vorgang außerhalb eines Leistungsaustauschs',
     {
-      subcases: [sub('share-capital-contribution', 'Stammkapitaleinzahlung')],
+      subcases: [
+        sub('share-capital-contribution', 'Stammkapitaleinzahlung'),
+        sub(
+          'realized-exchange-difference',
+          'Realisierte Kursdifferenz bei Ausgleich in Fremdwährung',
+        ),
+      ],
       required_fields: ['tax_subcase'],
       support: { ...CORE_SUPPORT },
       blocking_reason: null,
@@ -1512,6 +1518,25 @@ function paymentPair(row: TaxCaseRow): boolean {
     (bank(row.counter_coa_number, framework) && counterpart(row.coa_number))
   );
 }
+/** SKR04 accounts reserved for exchange differences (Währungsumrechnung). */
+const EXCHANGE_DIFFERENCE_ACCOUNTS = ['4840', '6880'];
+/** Realised exchange difference: loss Soll 6880 or gain Haben 4840 against the
+ * bank, transit/clearing or personal/payables account whose foreign-currency
+ * item was settled. Same counterpart set as a payment, without capital 1298.
+ */
+function exchangeDifferencePair(row: TaxCaseRow): boolean {
+  if (!sameFramework(row, '04') || row.coa_number === row.counter_coa_number)
+    return false;
+  const counterpart = (number: string | null | undefined) =>
+    typeof number === 'string' &&
+    (/^[1-9]\d{4}$/.test(number) ||
+      bank(number, '04') ||
+      ['1360', '1460', '3300'].includes(number));
+  return (
+    (row.coa_number === '6880' && counterpart(row.counter_coa_number)) ||
+    (row.counter_coa_number === '4840' && counterpart(row.coa_number))
+  );
+}
 function deductionIssues(fields: TaxFields): TaxIssue[] {
   const issues: TaxIssue[] = [];
   const mode = fields.input_tax_deduction,
@@ -1754,6 +1779,33 @@ export function taxCaseIssues(row: TaxCaseRow, step: TaxStep): TaxIssue[] {
       `${step}_tax_case_unsupported`,
       `${selected.label}: ${step} ist nicht freigegeben. Entwurf ergänzen oder fachlich unterstützten Bearbeitungsweg wählen.`,
     );
+  if (
+    fields.tax_category === 'non-taxable-outside-exchange' &&
+    fields.tax_subcase === 'realized-exchange-difference'
+  ) {
+    // Not a supply, not a payment and never a UStVA amount: the settled
+    // foreign-currency item is booked separately. Balance-date valuation
+    // (§ 256a HGB) is a different, unsupported case.
+    if (
+      row.type !== 'entry' ||
+      row.posting_kind !== 'manual' ||
+      row.currency !== 'EUR' ||
+      fields.tax_rate_status !== 'not-applicable' ||
+      fields.input_tax_deduction !== 'not-applicable' ||
+      row.tax_amount !== 0 ||
+      !exchangeDifferencePair(row)
+    )
+      add(
+        'invalid_exchange_difference',
+        'Eine realisierte Kursdifferenz erfordert eine manuelle EUR-Buchung im SKR04: Verlust Soll 6880 oder Gewinn Haben 4840 gegen Bank, Geldtransit/Verrechnung oder Personen-/Verbindlichkeitskonto, ohne Umsatzsteuer.',
+      );
+    if (row.amount === 0 || (row.amount < 0 && !text(row.reversal_of)))
+      add(
+        'exchange_difference_reversal_reference_required',
+        'Eine negative Kursdifferenz benötigt den belegten Stornobezug; ein Nullbetrag ist keine Kursdifferenz.',
+      );
+    return issues;
+  }
   if (fields.tax_category === 'non-taxable-outside-exchange') {
     const emergence =
       row.posting_kind === 'manual' &&
@@ -1781,6 +1833,15 @@ export function taxCaseIssues(row: TaxCaseRow, step: TaxStep): TaxIssue[] {
       );
     return issues;
   }
+  if (
+    sameFramework(row, '04') &&
+    (EXCHANGE_DIFFERENCE_ACCOUNTS.includes(row.coa_number ?? '') ||
+      EXCHANGE_DIFFERENCE_ACCOUNTS.includes(row.counter_coa_number ?? ''))
+  )
+    add(
+      'exchange_difference_account_reserved',
+      'Die Konten 4840/6880 sind realisierten Kursdifferenzen vorbehalten. Steuerfall non-taxable-outside-exchange mit Unterfall realized-exchange-difference wählen.',
+    );
   if (purePayment) return issues;
   if (isNoVatPurchaseFields(fields)) {
     if (

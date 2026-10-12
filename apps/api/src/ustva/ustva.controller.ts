@@ -1,6 +1,7 @@
 import { Controller, Get, Query } from '@nestjs/common';
 import { UstvaService } from './ustva.service';
 import { INCOMING_SERVICE_CASES, USTVA_MAPPING_VERSION } from '../common/tax';
+import { ustvaOfficialForm2026 } from './official-form-2026';
 
 @Controller('v1/ustva')
 export class UstvaController {
@@ -23,8 +24,13 @@ export class UstvaController {
   }
 
   @Get('preview')
-  preview(@Query('month') month: string, @Query('method') method?: string) {
+  async preview(
+    @Query('month') month: string,
+    @Query('method') method?: string,
+  ) {
     // Die Vorschau bezieht aktive Entwürfe ein und weist sie getrennt aus.
-    return this.ustva.preview(month, method ?? 'soll', true);
+    // official_form ist eine abgeleitete Sicht und nicht Teil des Fingerprints.
+    const sums = await this.ustva.preview(month, method ?? 'soll', true);
+    return { ...sums, official_form: ustvaOfficialForm2026(sums) };
   }
 }

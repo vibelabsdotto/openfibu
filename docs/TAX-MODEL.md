@@ -29,7 +29,7 @@ Konten, organisatorische Kategorien und ertragsteuerlicher Betriebsausgabenabzug
 
 Bei manuellen steuerpflichtigen Inlandsverkaufs-, Inlandskaufs- und RC-Quellen ist `amount` der Nettobetrag der Hauptbuchungszeile. `tax_amount` ist die dazugehörige gesamte Steuer, vor Begrenzung des Vorsteuerabzugs. Die Festschreibung erzeugt die erforderlichen echten Steuerkomponenten als eigene `manual-tax`-Zeilen mit `tax_source_booking_id`. Der Bankursprung bleibt dagegen die tatsächliche Geldbewegung. Einen Bruttobetrag nicht unverändert als Nettoquelle eingeben.
 
-Zur Festschreibung sind derzeit die abgegrenzten Kernfälle `domestic-sale`, `domestic-purchase`, `rc-incoming-eu-service`, `rc-incoming-foreign-service` und `non-taxable-outside-exchange` implementiert. Die konkrete Unterfall-, Satz-, EUR-/Konten-/Nachweis- und Kontextprüfung bleibt verbindlich. Die gegenwärtige Regelversion ist `datev-v1-2026.1`; kein beliebiges Jahr ist damit freigegeben. Weitere Katalogfälle sind als Entwurf erfassbar, nicht automatisch buchbar.
+Zur Festschreibung sind derzeit die abgegrenzten Kernfälle `domestic-sale`, `domestic-purchase`, `rc-incoming-eu-service`, `rc-incoming-foreign-service` und `non-taxable-outside-exchange` (Stammkapital und realisierte Kursdifferenz) implementiert. Die konkrete Unterfall-, Satz-, EUR-/Konten-/Nachweis- und Kontextprüfung bleibt verbindlich. Die gegenwärtige Regelversion ist `datev-v1-2026.1`; kein beliebiges Jahr ist damit freigegeben. Weitere Katalogfälle sind als Entwurf erfassbar, nicht automatisch buchbar.
 
 EÜR kann RC mit nichtabziehbarem Anteil noch nicht verlässlich der Geldbewegung zuordnen. Solche Fälle blockieren dort ausdrücklich mit `euer_reverse_charge_non_deductible_cash_allocation_unsupported`. Das ist eine Grenze dieses Berichts, kein fehlender Ausweis der physischen Steuerkomponenten im Journal. DATEV-Ausgabe bleibt insgesamt bis zur gesonderten Abnahme gesperrt.
 
@@ -113,6 +113,20 @@ Die Kapitalentstehung wird ausdrücklich als `non-taxable-outside-exchange` mit 
 Der abgegrenzte Fall bleibt die vollständig eingeforderte EUR-Bareinlage im SKR04, Soll 1298 an Haben 2900. Die spätere Einzahlung, Soll 1800 an Haben 1298, hat die Rolle `payment`. Der Bankkopf und seine Kontierungszeile dürfen nicht zu zwei Zahlungen werden. Der Ablauf erzeugt weder Umsatz noch Aufwand. Andere Kapital- oder Bilanzfälle brauchen eine eigene ausdrücklich unterstützte Einordnung.
 
 Neue Fälle benötigen keine einmalige Altfall-Klassifikationsentscheidung. Der bekannte produktive Altfall und sein Nachweisfehler werden durch diesen lokalen Modellumbau nicht repariert. Sein Original bleibt bis zu einem gesonderten Vorgang unverändert.
+
+## Realisierte Kursdifferenzen
+
+Wird eine Forderung oder Verbindlichkeit in Fremdwährung in EUR ausgeglichen, weicht der tatsächliche EUR-Betrag vom gebuchten EUR-Betrag des Postens ab. Diese Differenz ist kein Entgelt für eine Leistung, keine Bankgebühr und kein Einkauf. Sie wird als `non-taxable-outside-exchange` mit `tax_subcase: 'realized-exchange-difference'` erfasst. Satzstatus und Vorsteuerabzug sind `not-applicable`, der Satz ist `null`, Steuer null.
+
+- Rolle `manual`, Typ `entry`, EUR, SKR04. Verlust Soll 6880 an Haben Gegenkonto, Gewinn Soll Gegenkonto an Haben 4840. Gegenkonto ist Bank (18xx), Geldtransit 1360, Verrechnung 1460, Verbindlichkeiten 3300 oder ein Personenkonto, also derselbe Kreis wie bei einer reinen Zahlung ohne Kapitalkonto 1298.
+- Bei einer Bankbewegung bleibt die Zahlung des ausgeglichenen Postens ein eigener Bank-Split. Die Kursdifferenz ist ein weiterer Split derselben Bankbewegung. Die Bankzuordnung prüft Richtung und verfügbaren Rest wie bei jedem anderen Split. Ein Gewinn bei einer ausgehenden Zahlung oder ein Verlust bei einem Zahlungseingang läuft gegen die Bankrichtung und wird daher als eigene Buchung gegen das Personen- oder Verbindlichkeitskonto erfasst (z. B. Soll 3300 an Haben 4840), nicht als Bank-Split.
+- Negative Beträge brauchen den belegten Stornobezug (`exchange_difference_reversal_reference_required`). Verstöße liefern `invalid_exchange_difference`.
+- 4840 und 6880 sind diesem Fall vorbehalten. Jeder andere Steuerfall auf diesen Konten scheitert mit `exchange_difference_account_reserved`. Damit kann eine Kursdifferenz nicht als `domestic-purchase`, Bankgebühr oder Inlandsumsatz erscheinen, und `payment` bleibt auf Bestandskontenpaare begrenzt.
+- Die Kursdifferenz erscheint nicht in der UStVA und erzeugt keine Steuerkomponenten. Bilanz und GuV werten die Konten wie jede andere Ertrags-/Aufwandsbuchung.
+- Korrektur per Storno (`POST /v1/bookings/:id/reverse`): Die Gegenbuchung trägt den negierten Betrag und `reversal_of` und erfüllt damit die Vorzeichenregel.
+- Nicht unterstützt sind die Stichtagsbewertung nach § 256a HGB, Fremdwährungsbankkonten (die Bankzuordnung verlangt dieselbe Währung), SKR03 und der DATEV-Export (wie beim Stammkapital ist `datev` für `non-taxable-outside-exchange` nicht freigegeben).
+
+Die Regeln liegen ausschließlich in der API (`taxCaseIssues` in `apps/api/src/common/tax-cases.ts`): Festschreibung, Kontierungsvorschau, UStVA und EÜR prüfen sie. Die Datenbank hält nach dem Dumb-DB-Modell nur einfache CHECKs. Die frühere Prüfung `bookings_tax_capture_check` ist seit `0063_domestic_purchase_no_vat` entfernt, daher braucht der Unterfall keine Migration.
 
 ## DATEV als versionierter Adapter
 

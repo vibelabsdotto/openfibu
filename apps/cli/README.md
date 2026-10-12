@@ -314,6 +314,23 @@ openfibu booking show '<buchungs-id>' --json
 
 Die spätere Einzahlung Soll 1800 an Haben 1298 verwendet denselben fachlichen Unterfall und `--posting-kind payment`. Einen vorhandenen Bankkopf über `booking entry add --id '<bankkopf-id>'` kontieren, nicht einen zweiten Bankeingang oder eine zusätzliche freie Zahlung anlegen. Für beide Vorgänge die tatsächlichen Konto-IDs und Originalnachweise verwenden. Nicht aus Betrag, Konto oder Steuerbetrag 0 auf den Sachverhalt schließen. Festschreibung erfolgt ausschließlich über `period preview` und den getrennten ausdrücklichen Auftrag `period lock`.
 
+### Realisierte Kursdifferenzen
+
+Wird eine Fremdwährungsrechnung in EUR beglichen, weicht der Bankbetrag vom gebuchten EUR-Betrag des Postens ab. Die Differenz ist kein Leistungsaustausch, keine Bankgebühr und kein Einkauf. Sie wird als eigener Bank-Split neben der Zahlung erfasst. Platzhalter, kein Auftrag für Testbuchungen oder Produktion:
+
+```sh
+openfibu skr --framework 04 --search 6880 --json
+openfibu booking entry add --id '<bankkopf-id>' --amount '<belegte-differenz-eur>' \
+  --coa '<eigene-konto-id-6880>' --counter-coa '<eigene-bankkonto-id>' \
+  --tax-category non-taxable-outside-exchange --tax-subcase realized-exchange-difference \
+  --tax-rate-status not-applicable --tax-rate null --tax-amount 0 \
+  --input-tax-deduction not-applicable --input-tax-deduction-percent null \
+  --input-tax-deduction-basis null --input-tax-deduction-reason null \
+  --tax-context '{}' --posting-kind manual --document-id '<original-id>' --json
+```
+
+Ein Kursgewinn bucht Soll Bank an Haben 4840. Ein Bank-Split muss dieselbe Richtung wie die Kontobewegung haben (`bank_direction_mismatch`). Ein Gewinn bei einer ausgehenden Zahlung oder ein Verlust bei einem Zahlungseingang wird deshalb ohne Bankkopf gegen das Personen- oder Verbindlichkeitskonto gebucht, zum Beispiel Soll 3300 an Haben 4840. Gegenkonto darf Bank (18xx), Geldtransit 1360, Verrechnung 1460, Verbindlichkeiten 3300 oder ein Personenkonto sein. Die Kursdifferenz erscheint nicht in der UStVA. Andere Steuerfälle auf 4840/6880 werden mit `exchange_difference_account_reserved` abgelehnt.
+
 ### Rücklesung und Journal
 
 Nach Create, Update und Split liest die CLI automatisch die konkrete Buchung über `GET /v1/bookings/:id`. Sie vergleicht die Steuerangaben mit Auftrag und Schreibantwort, einschließlich `null`, Prozentwerten, Kontextobjekt, Rolle und serverseitigen Modell-/Regelversionen. Bei Splits muss die gelesene `parent_booking_id` zum gewählten Kopf passen. Storno liest sowohl Gegenbuchung als auch Ursprung und prüft die gegenseitigen Verweise. Erst bestätigte Rücklesung erzeugt Erfolgsausgabe; `--json` liefert das vollständige zurückgelesene API-Objekt. Bei fehlenden Feldern, abweichendem Zustand oder einem Lesefehler erscheint keine Erfolgsausgabe. Eine fehlgeschlagene Rücklesung nimmt einen bereits erfolgten Schreibvorgang nicht zurück. Vor einer Wiederholung zuerst lesen, niemals blind erneut schreiben.

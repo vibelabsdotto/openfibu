@@ -1336,7 +1336,22 @@ export class BookingsService {
                 : newParentId;
               await reverseOne(mapBase(component), componentParent, revId);
             }
-            if (!(await taxComponentsValid(tx, tenantId(), revId)))
+            // Only manual core tax cases carry tax legs. Payments, capital and
+            // exchange differences have none; their component plan is empty by
+            // design and must not block the reversal.
+            const carriesComponents =
+              components.rows.length > 0 ||
+              (source.posting_kind === 'manual' &&
+                [
+                  'domestic-sale',
+                  'domestic-purchase',
+                  'rc-incoming-eu-service',
+                  'rc-incoming-foreign-service',
+                ].includes(source.tax_category ?? ''));
+            if (
+              carriesComponents &&
+              !(await taxComponentsValid(tx, tenantId(), revId))
+            )
               throw new ConflictException({
                 error: 'tax_components_incomplete',
               });

@@ -26,6 +26,7 @@ import type {
   ListFilingsDto,
 } from './dto';
 import type { FilingEvent, FilingRecord } from './filings.types';
+import { ustvaOfficialForm2026 } from '../ustva/official-form-2026';
 
 const MAX_EVIDENCE_BYTES = 25 * 1024 * 1024;
 type FilingView = FilingRecord &
@@ -67,6 +68,7 @@ function record(row: StoredRecord): FilingRecord {
     created_at: iso(row.created_at),
     snapshot: row.snapshot,
     snapshot_hash: row.snapshot_hash,
+    official_form: ustvaOfficialForm2026(row.snapshot),
     source_booking_ids: row.source_booking_ids,
     events,
     status: events.at(-1)?.type ?? 'prepared',

@@ -1,4 +1,5 @@
 import type { UstvaSums } from '../common/tax';
+import type { UstvaOfficialForm } from '../ustva/official-form-2026';
 
 export interface FilingEvent {
   id: string;
@@ -26,6 +27,8 @@ export interface FilingRecord {
   created_at: string;
   snapshot: UstvaSums;
   snapshot_hash: string;
+  /** Derived on read from the stored snapshot; never stored or hashed. */
+  official_form: UstvaOfficialForm | null;
   source_booking_ids: string[];
   status: 'prepared' | FilingEvent['type'];
   external_acceptance_verified: false;

@@ -243,7 +243,9 @@ export function reportError(error, json) {
   const code = error instanceof UsageError ? 'usage_error' : status === 0 ? 'connection_error' : typeof body.error === 'string' ? body.error : status ? `api_error_${status}` : 'error';
   const result = { error: code, detail: error instanceof Error ? error.message : String(error), ...(status !== undefined ? { status } : {}) };
   for (const name of ['unknown_fields', 'valid_fields']) if (Array.isArray(body[name])) result[name] = body[name];
-  for (const name of ['blocking_issues', 'warning_issues']) if (Array.isArray(body[name])) result[name] = body[name].filter((item) => item && typeof item.code === 'string' && typeof item.action === 'string').map((item) => ({ code: item.code, action: item.action, ...(Array.isArray(item.ids) ? { ids: item.ids.filter((id) => typeof id === 'string') } : {}) }));
+  // Keep only known diagnostic fields. Control issues carry `action`; bank/tax
+  // admission issues carry the server's fixed `message` (e.g. bank_allocation_blocked).
+  for (const name of ['blocking_issues', 'warning_issues']) if (Array.isArray(body[name])) result[name] = body[name].filter((item) => item && typeof item.code === 'string' && (typeof item.action === 'string' || typeof item.message === 'string')).map((item) => ({ code: item.code, ...(typeof item.action === 'string' ? { action: item.action } : { message: item.message }), ...(Array.isArray(item.ids) ? { ids: item.ids.filter((id) => typeof id === 'string') } : {}) }));
   if (['period_lock_blocked', 'period_lock_changed'].includes(body.error)) {
     for (const name of ['blocking_issues', 'warning_issues']) if (Array.isArray(body[name])) result[name] = body[name].filter((item) => item && typeof item.id === 'string' && typeof item.code === 'string' && typeof item.message === 'string').map(({ id, code, message }) => ({ id, code, message }));
   }

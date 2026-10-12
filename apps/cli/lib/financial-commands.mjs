@@ -27,7 +27,7 @@ export const CAPTURE_POLICY_HELP = `${BOOKING_CONTROLS_HELP}\n${CAPTURE_POLICY_A
 
 export function controlIssueLines(title, issues) {
   if (!Array.isArray(issues)) return [title, 'Nicht vom Server geliefert.'];
-  return [title, ...(issues.length ? issues.map(issue => `- ${issue?.code ?? 'Unbekannter Code'}: ${issue?.action ?? 'Keine Aktion angegeben'}${Array.isArray(issue?.ids) ? ` [${issue.ids.join(', ')}]` : ''}`) : ['Keine.'])];
+  return [title, ...(issues.length ? issues.map(issue => `- ${issue?.code ?? 'Unbekannter Code'}: ${issue?.action ?? issue?.message ?? 'Keine Aktion angegeben'}${Array.isArray(issue?.ids) ? ` [${issue.ids.join(', ')}]` : ''}`) : ['Keine.'])];
 }
 
 export function bookingControlsText(data) {

@@ -25,6 +25,7 @@ interface FilingRecord {
   created_at: string;               // UTC ISO-8601
   snapshot: UstvaSums;              // unverändert aus common/tax.ts
   snapshot_hash: string;            // SHA-256 des Berechner-Fingerprints
+  official_form: UstvaOfficialForm | null; // beim Lesen aus snapshot abgeleitet, nie gespeichert
   source_booking_ids: string[];     // stabile Sortierung nach UUID
   status: 'prepared' | 'submitted' | 'accepted' | 'rejected'; // aus Ereignissen
   external_acceptance_verified: false;
@@ -46,6 +47,8 @@ interface FilingEvent {
 ```
 
 `UstvaSums` bleibt die echte Struktur aus `apps/api/src/common/tax.ts`, einschließlich `mapping_version`, `source_rows`, Kennziffern, `blocking_issues`, `warn`, `status:'preview'` und `submission_ready:false`. Diese letzten beiden Felder kennzeichnen den Berechner und werden nicht zu einer amtlichen Versandfreigabe umgedeutet. Der äußere Aktenstatus dokumentiert ausschließlich die Benutzererklärung.
+
+`official_form` ist die abgeleitete Formularsicht USt 1 A 2026 (volle Euro für Bemessungsgrundlagen, Cent für Steuer). Sie wird bei jedem Lesen aus dem gespeicherten Snapshot berechnet, verändert weder Snapshot noch Hash und ist für Snapshots ohne Schema 2026 `null`. Regeln: [../ustva/report-contract.md](../ustva/report-contract.md#amtliche-formularwerte-ust-1-a-2026).
 
 ## Zustände und Fehler
 

@@ -35,6 +35,33 @@ export type UstvaSource = TaxFields & {
     }
   }
 }
+/** Abgeleitete amtliche Formularsicht USt 1 A 2026 (API `official_form`). */
+export type UstvaOfficialFormField = {
+  line: number
+  kz: string | null
+  label: string
+  kind: "basis" | "tax" | "computed-tax" | "total"
+  value: string
+  minor: number
+  journal_minor: number | null
+  rule: string
+}
+export type UstvaOfficialForm = {
+  form: "USt 1 A 2026"
+  version: string
+  source: string
+  status: "preview"
+  submission_ready: false
+  contains_drafts: boolean
+  blocked: boolean
+  blocking_reasons: string[]
+  fields: UstvaOfficialFormField[]
+  computed: UstvaOfficialFormField[]
+  journal_kz83_balance: { minor: number; value: string }
+  kz83_difference_to_journal: { minor: number; value: string }
+  not_modelled: string[]
+  notes: string[]
+}
 export type UstvaReport = Record<UstvaMoneyField, number> & {
   schema: "2026"
   status: "preview"
@@ -58,6 +85,8 @@ export type UstvaReport = Record<UstvaMoneyField, number> & {
   source_rows: UstvaSource[]
   blocking_issues: { id: string; reason: string; invoice_id?: string; item_id?: string }[]
   warn: string[]
+  /** Nur in der Vorschau-Antwort, nicht Teil des Fingerprints. */
+  official_form?: UstvaOfficialForm | null
   monthly_services?: {
     kz81_basis_19: number
     kz81_tax_19: number
@@ -205,6 +234,8 @@ const issueLabels: Record<string, string> = {
   "exempt-review": "Die steuerliche Einordnung ist noch ungeklärt.",
   invalid_capital_classification: "Die Kapital-Klassifikation ist nicht ausreichend belegt.",
   invalid_non_taxable_capital: "Die Angaben zur nicht umsatzsteuerbaren Kapitalentstehung sind widersprüchlich.",
+  invalid_exchange_difference: "Die Angaben zur realisierten Kursdifferenz sind widersprüchlich.",
+  exchange_difference_account_reserved: "Auf 4840/6880 ist nur die realisierte Kursdifferenz zulässig.",
   foreign_currency_without_eur_basis: "Für die Fremdwährungsbuchung fehlt eine bestätigte EUR-Basis.",
   invoice_tax_method_mismatch: "Die Besteuerungsart der Rechnung passt nicht zur gewählten Berechnung.",
   monthly_tax_method_mismatch: "Monatsleistungen werden derzeit nur mit Sollversteuerung berechnet.",

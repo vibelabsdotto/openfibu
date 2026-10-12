@@ -10,7 +10,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/
 import { Separator } from "@/components/ui/separator"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { formatDate, formatMoney } from "@/lib/invoices"
-import { taxIssueLabel, type UstvaReport, type UstvaSource } from "@/lib/ustva"
+import { taxIssueLabel, type UstvaOfficialForm, type UstvaReport, type UstvaSource } from "@/lib/ustva"
 import { TaxCatalogState, TaxDetails } from "./tax-details"
 import { useTaxCaseCatalog } from "./use-tax-case-catalog"
 import { TaxRowActions } from "./tax-row-actions"
@@ -29,6 +29,32 @@ function SourceClassification({ source, blocked }: { source: UstvaSource; blocke
         <span className="whitespace-pre-wrap break-words">Begründung: {classification.decision.reason}</span>
       </> : null}
     </div>
+  )
+}
+
+function OfficialForm({ form }: { form: UstvaOfficialForm }) {
+  const rows = [...form.fields, ...form.computed].sort((a, b) => a.line - b.line || (a.kz ? 0 : 1) - (b.kz ? 0 : 1))
+  return (
+    <section className="flex min-w-0 flex-col gap-3" aria-label="Amtliche Formularwerte">
+      <div className="flex flex-wrap items-center gap-2">
+        <h3 className="font-medium">Formularwerte {form.form}</h3>
+        <Badge variant={form.blocked ? "destructive" : "outline"}>{form.blocked ? "Nicht verwendbar" : "Vorschau"}</Badge>
+        {form.contains_drafts && <Badge variant="outline">Mit Entwürfen</Badge>}
+      </div>
+      <p className="text-sm text-muted-foreground">Bemessungsgrundlagen in vollen Euro ohne Cent, Steuer und Vorsteuer mit Cent. Die Steuer zu Kz 81, 86, 89 und 93 rechnet das Formular aus der vollen-Euro-Grundlage, §13b-Steuer und Vorsteuer stammen centgenau aus dem Journal. Abweichung von Kz 83 zur Rechenvorschau: {form.kz83_difference_to_journal.value} EUR.</p>
+      <div className="min-w-0 rounded-lg border">
+        <Table aria-label="Formularwerte der Umsatzsteuervoranmeldung">
+          <TableHeader><TableRow><TableHead>Zeile</TableHead><TableHead>Kz</TableHead><TableHead>Angabe</TableHead><TableHead className="text-right">Formularwert</TableHead></TableRow></TableHeader>
+          <TableBody>{rows.map((row) => <TableRow key={`${row.line}:${row.kz ?? row.kind}`}>
+            <TableCell className="tabular-nums">{row.line}</TableCell>
+            <TableCell className="tabular-nums">{row.kz ?? "–"}</TableCell>
+            <TableCell className="whitespace-normal">{row.label}{row.kz === null && <span className="block text-xs text-muted-foreground">Vom Formular berechnet, keine eigene Eingabe</span>}</TableCell>
+            <TableCell className="text-right font-mono tabular-nums">{row.value}</TableCell>
+          </TableRow>)}</TableBody>
+        </Table>
+      </div>
+      <ul className="flex list-disc flex-col gap-1 pl-5 text-xs text-muted-foreground">{form.notes.map((note, index) => <li key={index}>{note}</li>)}</ul>
+    </section>
   )
 }
 
@@ -80,6 +106,7 @@ export function UstvaReview({ report, label, opener, onClosed, userId }: {
               </AlertDescription>
             </Alert>)}
           </section>}
+          {report.official_form && <OfficialForm form={report.official_form} />}
           {warnings.length > 0 && <section className="flex flex-col gap-2" aria-label="Berechnungshinweise">
             <h3 className="font-medium">Hinweise zur Berechnung</h3>
             <ul className="flex list-disc flex-col gap-2 pl-5 text-sm text-muted-foreground">{warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul>

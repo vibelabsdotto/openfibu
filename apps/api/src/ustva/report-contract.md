@@ -104,3 +104,17 @@ Gate paths are relative to `.hermes/reports/evidence/closure-2026-09-05/`. HTTP 
 - UStG §13b, recipient liability and distinct EU/other foreign-service tax points: https://www.gesetze-im-internet.de/ustg_1980/__13b.html
 - UStG §15, separate entitlement and exclusions: https://www.gesetze-im-internet.de/ustg_1980/__15.html
 - Agreed-repayment timing reference and exact frozen producer restriction: `../invoices/refund-contract.md`, which cites UStAE 17.1(2).
+
+## Amtliche Formularwerte USt 1 A 2026
+
+`GET /v1/ustva/preview` liefert neben den centgenauen Summen `official_form` (Version `ust-1a-2026-form-v1`). Abgabeakten liefern dasselbe Feld, abgeleitet aus ihrem gespeicherten Snapshot. Implementierung: `official-form-2026.ts`.
+
+Grundlage ist das BMF-Schreiben vom 29.12.2025 mit Vordruck USt 1 A 2026 und Anleitung USt 1 E 2026: Bemessungsgrundlagen „nur Beträge in vollen Euro“ ohne Centbeträge, Umsatzsteuer- und Vorsteuerbeträge stets mit Cent.
+
+- Bemessungsgrundlagen (Kz 81, 86, 87, 35, 41, 43, 89, 93, 90, 95, 46, 84): Centbeträge entfallen, Abschneiden Richtung null. Gilt auch für negative Werte.
+- Steuer ohne eigene Kennzahl (Zeilen 13, 14, 25, 26): Satz auf die volle-Euro-Grundlage. Das Ergebnis ist bei 19 % und 7 % exakt in Cent. Die centgenaue Journalsteuer bleibt in den Summen erhalten.
+- Steuer mit eigener Kennzahl (36, 47, 85, 98) und Vorsteuer (66, 61, 62, 67): centgenauer Journalwert, kaufmännisch auf Cent gerundet. §13b-Steuer wird nicht aus der abgerundeten Grundlage neu berechnet.
+- Zeile 37 summiert die Formularsteuer, Zeile 45 zieht die Vorsteuer ab, Zeile 48 und Kz 83 folgen. `kz83_difference_to_journal` weist die Abweichung zur centgenauen Rechenvorschau aus.
+- `fields` enthält alle Kennzahlen ungleich null und stets Kz 83, `computed` die berechneten Zeilen ohne Kennzahl und die Summenzeilen.
+- Nicht modelliert und nie befüllt sind alle Kennzahlen ohne Quelle in der Berechnung (`not_modelled`), u. a. Sondervorauszahlung Kz 39, nicht steuerbare Umsätze Kz 21/45 und steuerfreie Umsätze ohne Vorsteuerabzug Kz 48. Diese Angaben sind vor einer Abgabe gesondert zu prüfen. Ein von null abweichender `exempt_review_sum` setzt `blocked` mit `exempt_review_unresolved`.
+- Blocker der Berechnung erscheinen als `blocked`/`blocking_reasons`, Entwürfe als `contains_drafts`. Die Werte bleiben eine Vorschau ohne Übermittlung, ohne festgesetzte Zahllast und ohne ELSTER-Annahme.
