@@ -1,7 +1,8 @@
 import { sql, type SQL } from 'drizzle-orm';
 
 /**
- * Set-based form of `va_workflow_delete_reason` for documents and invoices.
+ * Set-based form of `va_workflow_delete_reason` for documents, invoices and
+ * bookings.
  *
  * Lists need the advisory delete reason of every row. Calling the database
  * function per row scans the tenant's audit history (and, for invoices, builds
@@ -14,13 +15,15 @@ import { sql, type SQL } from 'drizzle-orm';
  * (`null` = deletable, `not_found` = no such record).
  */
 export function workflowDeleteReasonsSql(
-  kind: 'document' | 'invoice',
+  kind: 'document' | 'invoice' | 'booking',
   tenant: string,
   ids: SQL,
 ): SQL {
   return kind === 'document'
     ? documentDeleteReasons(sql`${tenant}::uuid`, ids)
-    : invoiceDeleteReasons(sql`${tenant}::uuid`, ids);
+    : kind === 'invoice'
+      ? invoiceDeleteReasons(sql`${tenant}::uuid`, ids)
+      : bookingDeleteReasons(sql`${tenant}::uuid`, ids);
 }
 
 function removed(t: SQL, kind: string, id: SQL): SQL {
@@ -162,4 +165,35 @@ function invoiceDeleteReasons(t: SQL, ids: SQL): SQL {
       and ${removed(t, 'reminder', sql`r.id`)}) then 'has_children'
     end as reason
   from req left join recs x on x.id=req.id`;
+}
+
+/** The function's booking branch: plain column and existence checks. */
+function bookingDeleteReasons(t: SQL, ids: SQL): SQL {
+  return sql`with req as (select distinct s.id from (${ids}) s(id))
+  select req.id, case
+    when x.id is null then 'not_found'
+    when ${removed(t, 'booking', sql`x.id`)} then 'archived'
+    when x.journal_draft_version is not null or exists(select 1 from bookings c
+      where c.tenant_id=${t} and c.journal_draft_version='period-lock-v1'
+        and (c.tax_source_booking_id=x.id or c.parent_booking_id=x.id)) then 'generated_draft'
+    when x.status is distinct from 'draft' or x.posted_at is not null then 'posted_booking'
+    when x.reversal_of is not null or x.reversed_by is not null
+      or x.tax_source_booking_id is not null then 'posted_booking'
+    when exists(select 1 from bookings c where c.tenant_id=${t} and c.parent_booking_id=x.id)
+      then 'has_children'
+    when exists(select 1 from bank_transactions r where r.tenant_id=${t} and r.booking_id=x.id)
+      or x.invoice_id is not null or x.invoice_payment_id is not null
+      or x.invoice_correction_id is not null or x.monthly_service_event_id is not null
+      or exists(select 1 from invoice_payments r where r.tenant_id=${t} and r.booking_id=x.id)
+      or exists(select 1 from booking_capital_classifications r where r.tenant_id=${t} and r.booking_id=x.id)
+      or exists(select 1 from invoice_service_events r where r.tenant_id=${t} and r.source_bank_id=x.id)
+      or exists(select 1 from asset_disposals r where r.tenant_id=${t}
+        and (r.sale_revenue_booking_id=x.id or r.depreciation_booking_id=x.id or r.residual_booking_id=x.id))
+      or exists(select 1 from assets r where r.tenant_id=${t} and r.booking_id=x.id)
+      or exists(select 1 from booking_documents bd join invoice_service_events se
+        on se.tenant_id=bd.tenant_id and se.document_id=bd.document_id
+        where bd.tenant_id=${t} and bd.booking_id=x.id)
+      then 'final_use'
+    end as reason
+  from req left join bookings x on x.tenant_id=${t} and x.id=req.id`;
 }

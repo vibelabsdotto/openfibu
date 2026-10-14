@@ -125,7 +125,7 @@ export function signedBankEffectSql(
  * already have real technical rows in the recursive ledger. Even an invalid
  * draft with materialized components must not count those components twice.
  */
-function draftTaxPlanSql(entry: SQL, plans: NoVatPurchasePlans): SQL {
+export function draftTaxPlanSql(entry: SQL, plans: NoVatPurchasePlans): SQL {
   return sql`case when ${entry}.status='draft' and ${entry}.reversal_of is null
     and ${entry}.tax_source_booking_id is null
     and ${entry}.posting_kind in ('manual','import')
@@ -194,7 +194,8 @@ export async function projectedBankEffect(
 
 /**
  * Shared current-state ledger SELECT. The family/evaluated/roots calculation
- * mirrors installed drizzle/0049, with no cutoff for current writes. Statuses
+ * mirrors installed drizzle/0049 (list rows: `bankRowsSql` in bank-read.ts),
+ * with no cutoff for current writes. Statuses
  * still come from booking_bank_lifecycle, not the projected reservation.
  * Exclusion removes the edited source and its tax rows, never other roots.
  * Lifecycle statuses describe the full persisted state even with exclusion.

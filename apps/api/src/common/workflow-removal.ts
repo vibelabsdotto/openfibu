@@ -60,8 +60,8 @@ function assertId(id: string): void {
  * archive/protection reason and calls the delete reason twice. Here the
  * delete reason (the exact check DELETE uses) runs once per record; it
  * reports `not_found` exactly when the record row is missing, so `exists`
- * keeps its meaning. One statement serves any number of records; documents
- * and invoices use the set-based form, which reads the audit history once.
+ * keeps its meaning. One statement serves any number of records; documents,
+ * invoices and bookings use the set-based form (one pass for all rows).
  */
 export async function readWorkflowRemovals(
   tx: DbExecutor,
@@ -94,7 +94,7 @@ export async function readWorkflowRemovals(
             unique.map((id) => sql`${master.get(id.toLowerCase()) ?? null}`),
             sql`, `,
           )}]::text[]) d(id, reason) on d.id=x.id`
-        : kind === 'document' || kind === 'invoice'
+        : kind === 'document' || kind === 'invoice' || kind === 'booking'
           ? sql`left join (${workflowDeleteReasonsSql(kind, tenant, sql`select unnest(${textArray(unique)}::uuid[])`)}) d on d.id=x.id`
           : sql`cross join lateral (
       select va_workflow_delete_reason(${tenant}::uuid,${kind},x.id) as reason

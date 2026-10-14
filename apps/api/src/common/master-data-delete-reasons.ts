@@ -12,7 +12,12 @@ import { textArray } from './sql-arrays';
  * walk in the same order, but fetches each level for all rows in one query
  * and answers the containment checks from one pass over issued invoices,
  * their items and the snapshots per request. Archived PDF/XML originals are
- * never loaded. Results the walk cannot decide exactly fall back to the
+ * never loaded. Walked rows carry only the columns the walk reads (primary
+ * key, foreign-key columns and the checked status fields); a table without a
+ * primary key keeps its full row, so the walk's row identity is unchanged.
+ * The catalog is read once per process and table: it changes only with a
+ * deployment (migrations run before the API starts). Results the walk
+ * cannot decide exactly fall back to the
  * function for that row: a different row order of one foreign key could
  * change the reason, an unsupported node type, or the size limits.
  * DELETE itself still decides with the function under its write locks.
@@ -99,6 +104,18 @@ const ORIGINAL_COLUMNS = new Set(['finalized_xml', 'finalized_pdf_b64']);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const UUID_PATH =
   '$.** ? (@ like_regex "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")';
+/** Columns `protectedReason` reads besides primary and foreign keys. */
+const WALK_COLUMNS = [
+  'id',
+  'tenant_id',
+  'journal_draft_version',
+  'status',
+  'reversal_of',
+  'reversed_by',
+  'sent_at',
+  'invoice_id',
+  'booking_id',
+];
 const MAX_ROUNDS = 40;
 const MAX_VISITS = 200_000;
 
@@ -113,8 +130,11 @@ interface ForeignKey {
 }
 interface Catalog {
   fks: ForeignKey[];
-  columns: Record<string, { name: string; cols: string[] }>;
+  columns: Record<string, { name: string; cols: string[]; pk: string[] }>;
   rels: Record<string, string>;
+  /** Projected walk columns per relation; absent: full row. */
+  walk: Map<string, string[]>;
+  fksByParent: Map<string, ForeignKey[]>;
 }
 interface Node {
   rel: string;
@@ -140,6 +160,10 @@ function rowJson(
   const table = catalog.columns[rel];
   if (!table) return sql.raw(`to_jsonb(${alias})`);
   const cols = table.cols
+    .filter(
+      (col) =>
+        keepUuidOriginals || (catalog.walk.get(rel)?.includes(col) ?? true),
+    )
     .map((col) =>
       ORIGINAL_COLUMNS.has(col)
         ? keepUuidOriginals
@@ -151,41 +175,21 @@ function rowJson(
   return sql.raw(`(select to_jsonb(z) from (select ${cols}) z)`);
 }
 
-export async function masterDataDeleteReasons(
-  tx: DbExecutor,
-  kind: MasterDataKind,
-  tenantValue: string,
-  ids: readonly string[],
-): Promise<Map<string, string | null>> {
-  const tenant = tenantValue.toLowerCase();
-  const reasons = new Map<string, string | null>();
-  if (ids.length === 0) return reasons;
-  const table = TABLE[kind];
+const catalogs = new Map<string, Promise<Catalog>>();
 
-  // Roots: the function's own checks before its foreign-key walk.
-  const roots = (
-    await tx.execute(sql`select x.id::text as id, r.v::text as raw,
-      case when r.v is null then 'not_found'
-        when exists(select 1 from workflow_removals wr where wr.tenant_id=${tenant}::uuid
-          and wr.entity_kind=${kind} and wr.entity_id=x.id and wr.restored_at is null) then 'archived'
-        when ${kind}='skr' and r.v->>'is_default'='true' then 'system_record'
-        when ${kind}='bank_account' and r.v->>'is_cash'='true' then 'system_record'
-        when ${kind}='contact' and exists(select 1 from contact_type_links l where l.tenant_id=${tenant}::uuid
-          and l.contact_id=x.id and l.type='own') then 'system_record'
-        when ${kind}='number_range' and (r.v->>'current')::bigint>0 then 'issued_number_range'
-      end as pre
-    from unnest(${textArray(ids)}::uuid[]) x(id)
-    left join lateral (select to_jsonb(r) as v from ${sql.raw(table)} r
-      where r.tenant_id=${tenant}::uuid and r.id=x.id) r on true`)
-  ).rows as Array<{ id: string; raw: string | null; pre: string | null }>;
+/** Foreign keys and column lists, once per process and root table. */
+function readCatalog(tx: DbExecutor, table: string): Promise<Catalog> {
+  let loading = catalogs.get(table);
+  if (!loading) {
+    loading = loadCatalog(tx, table);
+    catalogs.set(table, loading);
+    loading.catch(() => catalogs.delete(table));
+  }
+  return loading;
+}
 
-  const open = roots.filter((row) => row.pre === null && row.raw !== null);
-  for (const row of roots)
-    if (row.pre !== null || row.raw === null) reasons.set(row.id, row.pre);
-  if (open.length === 0) return reasons;
-
-  // Only a foreign-key walk needs the catalog.
-  const catalogRow = (
+async function loadCatalog(tx: DbExecutor, table: string): Promise<Catalog> {
+  const row = (
     await tx.execute(sql`select
       (select coalesce(jsonb_agg(f order by f.oid), '[]'::jsonb) from (
         select c.oid::bigint as oid, c.confrelid::regclass::text as parent, c.conrelid::regclass::text as child,
@@ -199,61 +203,129 @@ export async function masterDataDeleteReasons(
         join pg_attribute a on a.attrelid=c.conrelid and a.attnum=key.source
         join pg_attribute b on b.attrelid=c.confrelid and b.attnum=key.target
         where c.contype='f' group by c.oid, r.oid, p.relnamespace) f) as fks,
-      (select coalesce(jsonb_object_agg(t.rel, jsonb_build_object('name', t.name, 'cols', t.cols)), '{}'::jsonb) from (
-        select c.oid::regclass::text as rel, c.relname::text as name, jsonb_agg(a.attname order by a.attnum) as cols
+      (select coalesce(jsonb_object_agg(t.rel, jsonb_build_object('name', t.name, 'cols', t.cols, 'pk', t.pk)), '{}'::jsonb) from (
+        select c.oid::regclass::text as rel, c.relname::text as name, jsonb_agg(a.attname order by a.attnum) as cols,
+          coalesce((select jsonb_agg(k.attname order by k.attnum) from pg_index i
+            join pg_attribute k on k.attrelid=i.indrelid and k.attnum=any(i.indkey)
+            where i.indrelid=c.oid and i.indisprimary), '[]'::jsonb) as pk
         from pg_class c join pg_attribute a on a.attrelid=c.oid and a.attnum>0 and not a.attisdropped
-        where c.relkind in ('r','p') and exists(select 1 from pg_attribute o where o.attrelid=c.oid
-          and o.attnum>0 and not o.attisdropped and o.attname in ('finalized_xml','finalized_pdf_b64'))
+        where c.relkind in ('r','p') and c.relnamespace not in ('pg_catalog'::regnamespace, 'information_schema'::regnamespace)
         group by c.oid) t) as columns,
       jsonb_build_object('root', ${table}::regclass::text, 'invoices', 'invoices'::regclass::text,
         'bookings', 'bookings'::regclass::text) as rels`)
-  ).rows[0] as Catalog;
-  const catalog = catalogRow;
+  ).rows[0] as Omit<Catalog, 'walk' | 'fksByParent'>;
   const fksByParent = new Map<string, ForeignKey[]>();
-  for (const fk of catalog.fks) {
+  const keys = new Map<string, Set<string>>();
+  const key = (rel: string, col: string) =>
+    keys.set(rel, (keys.get(rel) ?? new Set()).add(col));
+  for (const fk of row.fks) {
     fk.oid = Number(fk.oid);
     fksByParent.set(fk.parent, [...(fksByParent.get(fk.parent) ?? []), fk]);
+    for (const [col, parentCol] of fk.cols) {
+      key(fk.child, col);
+      key(fk.parent, parentCol);
+    }
   }
-  const rootRel = catalog.rels.root;
+  // Tables without a primary key keep their full row (exact row identity).
+  const walk = new Map<string, string[]>();
+  for (const [rel, t] of Object.entries(row.columns)) {
+    if (t.pk.length === 0) continue;
+    const wanted = new Set([
+      ...t.pk,
+      ...WALK_COLUMNS,
+      ...(keys.get(rel) ?? []),
+    ]);
+    walk.set(
+      rel,
+      t.cols.filter((col) => wanted.has(col)),
+    );
+  }
+  return { ...row, walk, fksByParent };
+}
 
-  // One pass each: issued invoices (+ items) and archived snapshots.
+export async function masterDataDeleteReasons(
+  tx: DbExecutor,
+  kind: MasterDataKind,
+  tenantValue: string,
+  ids: readonly string[],
+): Promise<Map<string, string | null>> {
+  const tenant = tenantValue.toLowerCase();
+  const reasons = new Map<string, string | null>();
+  if (ids.length === 0) return reasons;
+  const table = TABLE[kind];
+
+  // Roots (the function's own checks before its foreign-key walk), issued
+  // invoices (+ items) and archived snapshots: one statement.
+  const catalog = await readCatalog(tx, table);
+  const fksByParent = catalog.fksByParent;
+  const rootRel = catalog.rels.root;
   const contained = (
-    await tx.execute(sql`with inv as materialized (
+    await tx.execute(sql`with issued_audit as materialized (
+        select distinct a.entity_id::text as id from audit_events a where a.tenant_id=${tenant}::uuid
+          and a.entity in ('invoice','quote') and (
+            a.action in ('invoice.finalize','invoice.send','quote.send')
+            or a.before->>'status' in ('final','sent','paid','partial','overdue','accepted','declined','expired')
+            or a.after->>'status' in ('final','sent','paid','partial','overdue','accepted','declined','expired'))),
+      inv as materialized (
         select r.id, (coalesce(r.status::text,'') not in ('draft','cancelled')
           or r.finalized_xml is not null or r.finalized_pdf_b64 is not null
           or r.xml_sha256 is not null or r.pdf_sha256 is not null
-          or exists(select 1 from audit_events a where a.tenant_id=${tenant}::uuid and a.entity_id::text=r.id::text
-            and a.entity in ('invoice','quote') and (
-              a.action in ('invoice.finalize','invoice.send','quote.send')
-              or a.before->>'status' in ('final','sent','paid','partial','overdue','accepted','declined','expired')
-              or a.after->>'status' in ('final','sent','paid','partial','overdue','accepted','declined','expired')))) as issued
+          or exists(select 1 from issued_audit a where a.id=r.id::text)) as issued
         from invoices r where r.tenant_id=${tenant}::uuid)
-      select 'issued' as src, inv.id::text as rid, null::text as str from inv where inv.issued
+      select 'root' as src, x.id::text as rid, r.raw as str,
+        case when r.v is null then 'not_found'
+          when exists(select 1 from workflow_removals wr where wr.tenant_id=${tenant}::uuid
+            and wr.entity_kind=${kind} and wr.entity_id=x.id and wr.restored_at is null) then 'archived'
+          when ${kind}='skr' and r.v->>'is_default'='true' then 'system_record'
+          when ${kind}='bank_account' and r.v->>'is_cash'='true' then 'system_record'
+          when ${kind}='contact' and exists(select 1 from contact_type_links l where l.tenant_id=${tenant}::uuid
+            and l.contact_id=x.id and l.type='own') then 'system_record'
+          when ${kind}='number_range' and (r.v->>'current')::bigint>0 then 'issued_number_range'
+        end as pre
+      from unnest(${textArray(ids)}::uuid[]) x(id)
+      left join lateral (select to_jsonb(r) as v, ${rowJson(catalog, rootRel, 'r')}::text as raw
+        from ${sql.raw(table)} r where r.tenant_id=${tenant}::uuid and r.id=x.id) r on true
       union all
-      select 'invoice', r.id::text, s #>> '{}' from invoices r join inv on inv.id=r.id and inv.issued
+      select 'issued', inv.id::text, null::text, null::text from inv where inv.issued
+      union all
+      select 'invoice', r.id::text, s #>> '{}', null::text from invoices r join inv on inv.id=r.id and inv.issued
         cross join lateral jsonb_path_query(${rowJson(catalog, catalog.rels.invoices, 'r', true)}, ${UUID_PATH}) s
         where r.tenant_id=${tenant}::uuid
       union all
-      select 'item', it.invoice_id::text, s #>> '{}' from invoice_items it
+      select 'item', it.invoice_id::text, s #>> '{}', null::text from invoice_items it
         join invoices r on r.tenant_id=it.tenant_id and r.id=it.invoice_id
         join inv on inv.id=r.id and inv.issued
         cross join lateral jsonb_path_query(to_jsonb(it), ${UUID_PATH}) s
         where r.tenant_id=${tenant}::uuid
       union all
-      select 'closing_records', r.id::text, s #>> '{}' from closing_records r
+      select 'closing_records', r.id::text, s #>> '{}', null::text from closing_records r
         cross join lateral jsonb_path_query(r.snapshot, ${UUID_PATH}) s where r.tenant_id=${tenant}::uuid
       union all
-      select 'filing_records', r.id::text, s #>> '{}' from filing_records r
+      select 'filing_records', r.id::text, s #>> '{}', null::text from filing_records r
         cross join lateral jsonb_path_query(r.snapshot, ${UUID_PATH}) s where r.tenant_id=${tenant}::uuid
       union all
-      select 'asset_disposals', r.id::text, s #>> '{}' from asset_disposals r
+      select 'asset_disposals', r.id::text, s #>> '{}', null::text from asset_disposals r
         cross join lateral jsonb_path_query(r.snapshot, ${UUID_PATH}) s where r.tenant_id=${tenant}::uuid`)
-  ).rows as Array<{ src: string; rid: string; str: string | null }>;
+  ).rows as Array<{
+    src: string;
+    rid: string;
+    str: string | null;
+    pre?: string | null;
+  }>;
+  const roots = contained
+    .filter((row) => row.src === 'root')
+    .map((row) => ({ id: row.rid, raw: row.str, pre: row.pre ?? null }));
+  const open = roots.filter((row) => row.pre === null && row.raw !== null);
+  for (const row of roots)
+    if (row.pre !== null || row.raw === null) reasons.set(row.id, row.pre);
+  if (open.length === 0) return reasons;
+
   const issued = new Set<string>();
   const inIssuedInvoice = new Map<string, Set<string>>();
   const inIssuedItem = new Set<string>();
   const inSnapshot = new Map<string, Array<[string, string]>>();
   for (const { src, rid, str } of contained) {
+    if (src === 'root') continue;
     if (src === 'issued') issued.add(rid);
     else if (src === 'invoice')
       inIssuedInvoice.set(
@@ -436,23 +508,49 @@ export async function masterDataDeleteReasons(
       fallback.push(...pending);
       break;
     }
-    // Parent rows travel as their exact jsonb text; keys match like the function's.
+    // Parent rows travel as their exact jsonb text, once per relation; each
+    // foreign key picks its parents by index. Keys match like the function's.
+    const parents = new Map<
+      string,
+      { cte: string; index: Map<string, number> }
+    >();
+    const byFk = new Map<ForeignKey, number[]>();
+    const childKey = new Map<string, string>();
+    for (const [key, { fk, node: parent }] of wantChildren) {
+      let set = parents.get(fk.parent);
+      if (!set) {
+        set = { cte: `p${parents.size}`, index: new Map() };
+        parents.set(fk.parent, set);
+      }
+      let n = set.index.get(parent.raw);
+      if (n === undefined) {
+        n = set.index.size;
+        set.index.set(parent.raw, n);
+      }
+      byFk.set(fk, [...(byFk.get(fk) ?? []), n]);
+      childKey.set(`${fk.oid}|${n}`, key);
+      children.set(key, []);
+    }
+    const ctes = [...parents.values()].map(
+      ({ cte, index }) =>
+        sql`${sql.raw(cte)} as materialized (select * from jsonb_to_recordset(${`[${[
+          ...index,
+        ]
+          .map(([raw, n]) => `{"n":${n},"v":${raw}}`)
+          .join(',')}]`}::jsonb) p(n int, v jsonb))`,
+    );
     const parts: SQL[] = [];
-    const byFk = new Map<ForeignKey, string[]>();
-    for (const [key, { fk }] of wantChildren)
-      byFk.set(fk, [...(byFk.get(fk) ?? []), key]);
-    for (const [fk, keys] of byFk) {
+    for (const [fk, ns] of byFk) {
       const predicate = fk.cols
         .map(
           ([col, parentCol]) =>
             `r.${ident(col)}::text=(p.v->>${literal(parentCol)})`,
         )
         .join(' and ');
-      const parents = `[${keys.map((key) => `{"key":${JSON.stringify(key)},"v":${wantChildren.get(key)!.node.raw}}`).join(',')}]`;
-      parts.push(sql`select 'c' as kind, p.key, ${fk.child}::text as rel, ${fk.child_name}::text as name,
+      parts.push(sql`select 'c' as kind, ${`${fk.oid}|`}::text||p.n as key, ${fk.child}::text as rel, ${fk.child_name}::text as name,
         ${rowJson(catalog, fk.child, 'r')}::text as raw
-        from jsonb_to_recordset(${parents}::jsonb) p(key text, v jsonb) join ${sql.raw(fk.child)} r on ${sql.raw(predicate)}`);
-      for (const key of keys) children.set(key, []);
+        from ${sql.raw(parents.get(fk.parent)!.cte)} p join ${sql.raw(fk.child)} r on ${sql.raw(predicate)}
+        where p.n=any(${sql.raw(`array[${ns.join(',')}]::int[]`)})`);
     }
     const byRel = new Map<string, Array<{ key: string; id: string }>>();
     for (const [key, { rel, id }] of wantLinks)
@@ -468,8 +566,12 @@ export async function masterDataDeleteReasons(
       fallback.push(...pending);
       break;
     }
-    const fetched = (await tx.execute(sql.join(parts, sql` union all `)))
-      .rows as Array<{
+    const query = sql.join(parts, sql` union all `);
+    const fetched = (
+      await tx.execute(
+        ctes.length ? sql`with ${sql.join(ctes, sql`, `)} ${query}` : query,
+      )
+    ).rows as Array<{
       kind: 'c' | 'l';
       key: string;
       rel: string;
@@ -479,7 +581,7 @@ export async function masterDataDeleteReasons(
     for (const row of fetched) {
       const child = node(row.rel, row.name, row.raw);
       if (row.kind === 'l') links.set(row.key, child);
-      else children.get(row.key)!.push(child);
+      else children.get(childKey.get(row.key)!)!.push(child);
     }
   }
 

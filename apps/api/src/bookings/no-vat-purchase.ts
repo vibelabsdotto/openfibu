@@ -8,6 +8,7 @@ import {
   type TaxIssue,
 } from '../common/tax-cases';
 import { readTaxFields } from '../ustva/tax-source';
+import { textArray } from '../common/sql-arrays';
 
 export interface NoVatPurchasePlan {
   components: never[];
@@ -16,6 +17,19 @@ export interface NoVatPurchasePlan {
 export type NoVatPurchasePlans = Record<string, NoVatPurchasePlan>;
 const day = (v: unknown) =>
   v instanceof Date ? v.toISOString().slice(0, 10) : String(v).slice(0, 10);
+
+interface NoVatLookups {
+  /** Accounts of the tenant by id (only the ids asked for need to exist). */
+  accounts: Map<string, { id: string; number: string; framework: string }>;
+  /** Source ids that already own technical tax rows (retained rows too). */
+  componentSources: Set<string>;
+  /** Referenced reversal rows, exactly as `select * from bookings`. */
+  bookings: Map<string, Record<string, unknown>>;
+}
+
+const eligible = (row: Record<string, unknown>) =>
+  isNoVatPurchaseFields(readTaxFields(row)) ||
+  row.tax_rule_version === NO_VAT_PURCHASE_RULE_VERSION;
 
 /** The new rule has no SQL calculator. Resolve accounts in the same tenant and
  * run the shared semantic gate before recognizing an empty component plan.
@@ -26,21 +40,81 @@ export async function inspectNoVatPurchase(
   tenant: string,
   row: Record<string, unknown>,
 ): Promise<NoVatPurchasePlan | null> {
-  if (
-    !isNoVatPurchaseFields(readTaxFields(row)) &&
-    row.tax_rule_version !== NO_VAT_PURCHASE_RULE_VERSION
-  )
-    return null;
-  const accounts =
-    await tx.execute(sql`select id,number,framework from chart_of_accounts
-    where tenant_id=${tenant} and id in (${row.coa_id ?? null}::uuid,${row.counter_coa_id ?? null}::uuid)`);
-  const list = accounts.rows as Array<{
+  if (!eligible(row)) return null;
+  return noVatPurchasePlan(
+    tenant,
+    row,
+    await readNoVatLookups(tx, tenant, [row]),
+  );
+}
+
+/** One round for accounts and component sources, one for reversal rows. */
+async function readNoVatLookups(
+  tx: DbExecutor,
+  tenant: string,
+  rows: ReadonlyArray<Record<string, unknown>>,
+): Promise<NoVatLookups> {
+  const lookups: NoVatLookups = {
+    accounts: new Map(),
+    componentSources: new Set(),
+    bookings: new Map(),
+  };
+  const accountIds = rows.flatMap((row) => [
+    row.coa_id ?? null,
+    row.counter_coa_id ?? null,
+  ]);
+  const sourceIds = rows.flatMap((row) =>
+    typeof row.id === 'string' ? [row.id] : [],
+  );
+  const found =
+    await tx.execute(sql`select 'a' as kind,id::text as id,number,framework
+    from chart_of_accounts where tenant_id=${tenant}
+      and id=any(array[${sql.join(
+        accountIds.map((id) => sql`${id}::uuid`),
+        sql`,`,
+      )}]::uuid[])
+    union all
+    select distinct 'c',tax_source_booking_id::text,null,null from bookings
+    where tenant_id=${tenant} and tax_source_booking_id=any(${textArray(sourceIds)}::uuid[])`);
+  for (const r of found.rows as Array<{
+    kind: 'a' | 'c';
     id: string;
     number: string;
     framework: string;
-  }>;
-  const debit = list.find((a) => a.id === row.coa_id);
-  const credit = list.find((a) => a.id === row.counter_coa_id);
+  }>) {
+    if (r.kind === 'a')
+      lookups.accounts.set(r.id, {
+        id: r.id,
+        number: r.number,
+        framework: r.framework,
+      });
+    else lookups.componentSources.add(r.id);
+  }
+  const references = rows.flatMap((row) =>
+    [row.reversal_of, row.reversed_by].filter((id) => id != null),
+  );
+  if (references.length) {
+    const other = await tx.execute(
+      sql`select * from bookings where tenant_id=${tenant} and id=any(array[${sql.join(
+        references.map((id) => sql`${id}::uuid`),
+        sql`,`,
+      )}]::uuid[])`,
+    );
+    for (const r of other.rows as Array<Record<string, unknown>>)
+      lookups.bookings.set(String(r.id), r);
+  }
+  return lookups;
+}
+
+function noVatPurchasePlan(
+  tenant: string,
+  row: Record<string, unknown>,
+  lookups: NoVatLookups,
+): NoVatPurchasePlan {
+  const account = (id: unknown) =>
+    typeof id === 'string' ? lookups.accounts.get(id) : undefined;
+  const debit = account(row.coa_id);
+  const credit = account(row.counter_coa_id);
   const fields = readTaxFields(row);
   const issues = taxCaseIssues(
     {
@@ -64,26 +138,22 @@ export async function inspectNoVatPurchase(
       'tax_component_tenant_mismatch',
       'Der Buchungsursprung gehört nicht zum Mandanten.',
     );
-  if (typeof row.id === 'string') {
-    // Include retained rows too. An archived technical row is not permission to
-    // hide an inconsistent source's tax effect.
-    const components = await tx.execute(sql`select id from bookings
-      where tenant_id=${tenant} and tax_source_booking_id=${row.id}::uuid`);
-    if (components.rows.length)
-      add(
-        'tax_components_incomplete',
-        'Aufwand ohne Umsatzsteuer darf keine Steuerkomponenten besitzen.',
-      );
-  }
+  // Include retained rows too. An archived technical row is not permission to
+  // hide an inconsistent source's tax effect.
+  if (typeof row.id === 'string' && lookups.componentSources.has(row.id))
+    add(
+      'tax_components_incomplete',
+      'Aufwand ohne Umsatzsteuer darf keine Steuerkomponenten besitzen.',
+    );
   for (const [reference, reversing] of [
     [row.reversal_of, true],
     [row.reversed_by, false],
   ] as const) {
     if (reference == null) continue;
-    const found = await tx.execute(
-      sql`select * from bookings where tenant_id=${tenant} and id=${reference}::uuid`,
-    );
-    const other = found.rows[0] as Record<string, unknown> | undefined;
+    const other =
+      typeof reference === 'string'
+        ? lookups.bookings.get(reference)
+        : undefined;
     const same =
       other &&
       [
@@ -128,6 +198,7 @@ export async function inspectNoVatPurchase(
 
 /** Server-evaluated plans for query consumers. SQL only selects a supplied plan
  * by persisted identity; no business rule, SQL function or global bypass added.
+ * All rows share one lookup round instead of two to four queries per row.
  */
 export async function readNoVatPurchasePlans(
   tx: DbExecutor,
@@ -136,13 +207,14 @@ export async function readNoVatPurchasePlans(
   const found =
     await tx.execute(sql`select * from bookings where tenant_id=${tenant}
     and tax_rule_version=${NO_VAT_PURCHASE_RULE_VERSION}`);
+  const rows = (
+    found.rows as Array<Record<string, unknown> & { id: string }>
+  ).filter(eligible);
   const plans: NoVatPurchasePlans = {};
-  for (const row of found.rows as Array<
-    Record<string, unknown> & { id: string }
-  >) {
-    const plan = await inspectNoVatPurchase(tx, tenant, row);
-    if (plan) plans[row.id] = plan;
-  }
+  if (rows.length === 0) return plans;
+  const lookups = await readNoVatLookups(tx, tenant, rows);
+  for (const row of rows)
+    plans[row.id] = noVatPurchasePlan(tenant, row, lookups);
   return plans;
 }
 

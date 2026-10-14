@@ -16,7 +16,7 @@ import { readTaxFields } from '../ustva/tax-source';
 import type { TaxFields } from '../common/tax-cases';
 import {
   bankAccountSql,
-  bankAllocationSql,
+  draftTaxPlanSql,
   type BankAllocationEntryEffect,
 } from './bank-allocation';
 
@@ -278,24 +278,158 @@ const isoDay = (value: Date | string): string =>
     : String(value).slice(0, 10);
 
 /**
- * Eine Zeile je Bankquelle; derselbe Allokationskern wie Vorschau und Writer.
+ * Rows for a page of bank sources, set-based: one statement for all rows,
+ * no per-row `booking_bank_lifecycle` / `booking_evidence_status` call.
+ *
+ * - Allocation: the same family/evaluated/roots/state rules as
+ *   `bankAllocationSql` without exclusion; the write-only snapshot and
+ *   fingerprint are not built.
+ * - Lifecycle: `booking_bank_lifecycle(b)` without cutoff. Its family follows
+ *   reversal chains through archived rows; the allocation family stops there.
+ *   One recursion carries both, `retained` marks the allocation subset.
+ * - Evidence: `booking_evidence_status`, evaluated once per needed booking
+ *   (bank rows and posted/reversed family rows). The stored original is
+ *   decoded and hashed only for candidates that pass every other check.
+ *
+ * `page` yields `(id, ord)` of bookings of this tenant; output is in `ord`.
  */
-function rowProjection(plans: NoVatPurchasePlans): SQL {
-  return sql`select b.id,b.booking_date,b.amount,b.currency,b.bank_account_id,b.coa_id,b.notes,
+function bankRowsSql(
+  plans: NoVatPurchasePlans,
+  tenant: string,
+  page: SQL,
+): SQL {
+  const active = (id: SQL) => workflowRecordFilter('booking', id);
+  const onBank = (bank: SQL, coa: SQL) =>
+    sql`${coa} in (select ba.id from bank_account ba where ba.bank_id=${bank})`;
+  return sql`with recursive page as materialized (${page}),
+  bank as materialized (
+    select p.ord,b.* from page p join bookings b on b.tenant_id=${tenant} and b.id=p.id
+  ), bank_account as materialized (
+    select b.id as bank_id,a.id from bank b join chart_of_accounts a on a.tenant_id=b.tenant_id and
+      (a.id=b.coa_id or (b.coa_id is null and exists(
+        select 1 from bank_accounts ba where ba.tenant_id=b.tenant_id and ba.id=b.bank_account_id and ba.skr_account=a.number)))
+  ), family as (
+    select b.id as bank_id,e.id as root_id,e.id as node_id,e.reversed_by as next_id,array[e.id] as path,
+      case when e.posting_kind='import' and e.amount<0 then -1 else 1 end as direction,
+      e.posting_kind='import' as import_chain,true as retained
+    from bank b join bookings e on e.tenant_id=b.tenant_id and e.parent_booking_id=b.id
+    where e.reversal_of is null and ${active(sql`e.id`)}
+    union all
+    select f.bank_id,f.root_id,r.id,r.reversed_by,f.path||r.id,
+      case when f.import_chain and r.posting_kind='import' then f.direction else 1 end,
+      f.import_chain and r.posting_kind='import',
+      f.retained and ${active(sql`r.id`)}
+    from family f join bookings r on r.tenant_id=${tenant} and r.id=f.next_id
+    where not r.id=any(f.path)
+  ), evaluated as materialized (
+    select f.bank_id,f.root_id,f.retained,e.id,
+      case when ${onBank(sql`f.bank_id`, sql`e.coa_id`)} then f.direction*e.amount::numeric
+        when ${onBank(sql`f.bank_id`, sql`e.counter_coa_id`)} then -f.direction*e.amount::numeric else 0 end as effect,
+      (e.type='entry' and e.currency=b.currency and e.amount<>0 and e.coa_id<>e.counter_coa_id
+       and exists(select 1 from chart_of_accounts a where a.tenant_id=e.tenant_id and a.id=e.coa_id)
+       and exists(select 1 from chart_of_accounts a where a.tenant_id=e.tenant_id and a.id=e.counter_coa_id)
+       and not exists(select 1 from bookings c where c.tenant_id=e.tenant_id and c.parent_booking_id=e.id and ${active(sql`c.id`)})
+       and (e.reversal_of is null or exists(select 1 from bookings s where s.tenant_id=e.tenant_id and s.id=e.reversal_of
+         and s.status='reversed' and s.reversed_by=e.id and e.booking_date>=s.booking_date
+         and e.amount::numeric=-s.amount::numeric and e.tax_amount::numeric=-s.tax_amount::numeric
+         and row(e.type,e.coa_id,e.counter_coa_id,e.currency) is not distinct from row(s.type,s.coa_id,s.counter_coa_id,s.currency)))
+       and ((e.status in ('draft','posted') and e.reversed_by is null and (e.status<>'draft' or e.reversal_of is null))
+         or (e.status='reversed' and exists(select 1 from bookings r where r.tenant_id=e.tenant_id and r.id=e.reversed_by
+           and r.reversal_of=e.id and r.status in ('posted','reversed') and r.booking_date>=e.booking_date
+           and not r.id=any(f.path) and r.amount::numeric=-e.amount::numeric and r.tax_amount::numeric=-e.tax_amount::numeric
+           and row(r.type,r.coa_id,r.counter_coa_id,r.currency) is not distinct from row(e.type,e.coa_id,e.counter_coa_id,e.currency))))) is true as valid,
+      e.status in ('posted','reversed') as posted_status,
+      case when f.retained then ${draftTaxPlanSql(sql`e`, plans)} end as tax_plan
+    from family f join bank b on b.id=f.bank_id join bookings e on e.tenant_id=b.tenant_id and e.id=f.node_id
+  ), projected as materialized (
+    select v.bank_id,v.root_id,v.id,v.effect,v.valid,v.tax_plan,
+      coalesce((select sum(case when ${onBank(sql`v.bank_id`, sql`p.coa_id`)} then p.amount
+        when ${onBank(sql`v.bank_id`, sql`p.counter_coa_id`)} then -p.amount else 0 end)
+        from jsonb_to_recordset(v.tax_plan->'components') as p(coa_id uuid,counter_coa_id uuid,amount numeric,parent_booking_id uuid)
+        where p.parent_booking_id=v.bank_id),0) as tax_effect
+    from evaluated v where v.retained
+  ), alloc_roots as (
+    select bank_id,root_id,coalesce(sum(effect),0) as effect,coalesce(bool_and(valid),true) as valid,
+      coalesce(sum(tax_effect),0) as tax_effect,
+      bool_and(jsonb_array_length(tax_plan->'blocking_issues')=0) as tax_valid
+    from projected group by bank_id,root_id
+  ), evidence_target as materialized (
+    select x.id,x.type='entry' and booking_evidence_generated(x) as generated,x
+    from bookings x where x.tenant_id=${tenant}
+      and x.id in (select id from bank union select id from evaluated where posted_status)
+  ), evidence as materialized (
+    select c.booking_id,c.kind,c.reviewed_at from (
+      select e.booking_id,e.kind,e.reviewed_at,e.document_bytes,e.document_sha256,
+        decode(e.content_base64,'base64') as content
+      from evidence_target t join booking_evidence e on e.tenant_id=(t.x).tenant_id and e.booking_id=t.id
+      where not t.generated and e.kind in ('original','internal_exception')
+        and e.booking_snapshot=booking_evidence_snapshot(t.x)
+        and exists(select 1 from documents d join booking_documents l on l.tenant_id=d.tenant_id and l.document_id=d.id
+          where d.tenant_id=e.tenant_id and d.id=e.document_id and l.booking_id=e.booking_id
+            and d.content_sha256=e.document_sha256 and d.bytes=e.document_bytes and d.path<>'')
+      offset 0) c
+    where octet_length(c.content)=c.document_bytes and encode(sha256(c.content),'hex')=c.document_sha256
+  ), evidence_status as materialized (
+    select t.id,case when t.generated then 'generated_source' else coalesce((
+      select case v.kind when 'original' then 'verified_original' else 'internal_exception' end
+      from evidence v where v.booking_id=t.id
+      order by case v.kind when 'internal_exception' then 0 else 1 end,v.reviewed_at desc limit 1),'missing') end as status
+    from evidence_target t
+  ), life_roots as (
+    select v.bank_id,v.root_id,coalesce(sum(v.effect),0) as effect,
+      coalesce(sum(v.effect) filter(where v.valid and v.posted),0) as posted_effect,
+      coalesce(bool_and(v.valid),true) as valid,coalesce(bool_and(v.valid and v.posted),true) as posted
+    from (select v.bank_id,v.root_id,v.effect,v.valid,v.posted_status and s.status<>'missing' as posted
+      from evaluated v left join evidence_status s on s.id=v.id) v
+    group by v.bank_id,v.root_id
+  ), state as (
+    select b.id as bank_id,alloc.*,life.*,
+      (select id from bank_account ba where ba.bank_id=b.id order by id limit 1) as bank_coa_id,
+      (select coalesce(jsonb_agg(jsonb_build_object('id',v.id,'root_id',v.root_id,'source_effect',v.effect,'tax_effect',v.tax_effect,
+        'effect',v.effect+v.tax_effect,'valid',v.valid) order by v.root_id,v.id),'[]'::jsonb) from projected v where v.bank_id=b.id) as entry_effects
+    from bank b
+    cross join lateral (
+      select coalesce(sum(r.effect),0) as ledger_allocated,coalesce(sum(r.tax_effect),0) as reserved_tax,
+        (${active(sql`b.id`)}
+         and b.amount<>0 and b.parent_booking_id is null and b.reversal_of is null and b.reversed_by is null
+         and b.status<>'reversed' and (select count(*) from bank_account ba where ba.bank_id=b.id)=1
+         and not exists(select 1 from bookings e where e.tenant_id=b.tenant_id and e.parent_booking_id=b.id
+           and ${active(sql`e.id`)} and not exists(select 1 from projected v where v.bank_id=b.id and v.id=e.id))
+         and coalesce(bool_and(r.valid and r.tax_valid and (r.effect+r.tax_effect=0 or sign(r.effect+r.tax_effect)=sign(b.amount::numeric))),true)) is true as valid
+      from alloc_roots r where r.bank_id=b.id) alloc
+    cross join lateral (
+      select (select count(*) from bookings e where e.tenant_id=b.tenant_id and e.parent_booking_id=b.id and ${active(sql`e.id`)}) as total,
+        count(*) filter(where r.posted_effect<>0) as posted,
+        (count(*)>0 and b.amount<>0 and b.parent_booking_id is null and b.reversal_of is null and b.reversed_by is null
+         and b.status<>'reversed' and (select count(*) from bank_account ba where ba.bank_id=b.id)=1
+         and not exists(select 1 from bookings e where e.tenant_id=b.tenant_id and e.parent_booking_id=b.id
+           and ${active(sql`e.id`)} and not exists(select 1 from evaluated v where v.bank_id=b.id and v.id=e.id))
+         and bool_and(r.valid and (r.effect=0 or sign(r.effect)=sign(b.amount::numeric)))
+         and sum(r.effect)=b.amount::numeric) is true as complete,
+        bool_and(r.posted) is true as journal_complete
+      from life_roots r where r.bank_id=b.id) life
+  )
+  select b.id,b.booking_date,b.amount,b.currency,b.bank_account_id,b.coa_id,b.notes,
     b.document_number,b.foreign_iban,b.created_at,b.updated_at,
-    alloc.bank_coa_id,
-    booking_bank_lifecycle(b) as bank_lifecycle,
-    booking_evidence_status(b) as source_evidence_status,
+    st.bank_coa_id,
+    case when b.type<>'bank' then jsonb_build_object('allocation_status',null,'journal_status',null)
+      else jsonb_build_object(
+        'allocation_status',case when st.complete then 'complete' when st.total=0 then 'unassigned' else 'partial' end,
+        'journal_status',case when st.complete and st.journal_complete and es.status<>'missing' then 'posted'
+          when st.posted>0 then 'partial' else 'unposted' end) end as bank_lifecycle,
+    es.status as source_evidence_status,
     bt.value_date,bt.counterparty_name,bt.purpose,bt.bank_reference,
-    case when ba.id is null then null else jsonb_build_object('id',ba.id,'name',ba.name,'skr_account',ba.skr_account,'coa_id',alloc.bank_coa_id) end as bank_account,
+    case when ba.id is null then null else jsonb_build_object('id',ba.id,'name',ba.name,'skr_account',ba.skr_account,'coa_id',st.bank_coa_id) end as bank_account,
     coalesce((select jsonb_agg(jsonb_build_object('id',d.id,'kind',d.kind,'number',d.number,'date',d.date,'filename',d.filename,'info',d.info) order by d.date desc,d.id)
       from booking_documents bd join documents d on d.tenant_id=bd.tenant_id and d.id=bd.document_id
       where bd.tenant_id=b.tenant_id and bd.booking_id=b.id),'[]'::jsonb) as documents,
-    alloc.allocated,alloc.ledger_allocated,alloc.reserved_tax,alloc.valid as allocation_valid,alloc.entry_effects
-  from bookings b
-  cross join lateral (${bankAllocationSql(plans)}) alloc
+    st.ledger_allocated+st.reserved_tax as allocated,st.ledger_allocated,st.reserved_tax,st.valid as allocation_valid,st.entry_effects
+  from bank b
+  join state st on st.bank_id=b.id
+  left join evidence_status es on es.id=b.id
   left join bank_accounts ba on ba.tenant_id=b.tenant_id and ba.id=b.bank_account_id
-  left join bank_transactions bt on bt.tenant_id=b.tenant_id and bt.booking_id=b.id`;
+  left join bank_transactions bt on bt.tenant_id=b.tenant_id and bt.booking_id=b.id
+  order by b.ord`;
 }
 
 interface RawRow {
@@ -443,9 +577,16 @@ export async function bankTransactionList(
     sql`select count(*)::int as total from bookings b where ${where}`,
   );
   const total = Number((count.rows[0] as { total: number }).total);
-  const result =
-    await tx.execute(sql`${rowProjection(await readNoVatPurchasePlans(tx, tenant))} where ${where}
-    order by ${sort} ${direction},b.id ${direction} limit ${q.limit} offset ${(q.page - 1) * q.limit}`);
+  const plans = await readNoVatPurchasePlans(tx, tenant);
+  const result = await tx.execute(
+    bankRowsSql(
+      plans,
+      tenant,
+      sql`select b.id,row_number() over (order by ${sort} ${direction},b.id ${direction}) as ord
+      from bookings b where ${where}
+      order by ${sort} ${direction},b.id ${direction} limit ${q.limit} offset ${(q.page - 1) * q.limit}`,
+    ),
+  );
   const rows = result.rows as RawRow[];
   const removals = await readWorkflowRemovals(
     tx,
@@ -493,8 +634,7 @@ async function entryRows(
   const result = await tx.execute(sql`select e.*,
     case when a.id is null then null else jsonb_build_object('id',a.id,'number',a.number,'name',a.name) end as debit_account,
     case when k.id is null then null else jsonb_build_object('id',k.id,'number',k.number,'name',k.name) end as credit_account,
-    coalesce((select jsonb_agg(bd.document_id) from booking_documents bd where bd.tenant_id=e.tenant_id and bd.booking_id=e.id),'[]'::jsonb) as document_ids,
-    booking_bank_lifecycle(e) as child_lifecycle
+    coalesce((select jsonb_agg(bd.document_id) from booking_documents bd where bd.tenant_id=e.tenant_id and bd.booking_id=e.id),'[]'::jsonb) as document_ids
     from bookings e
     left join chart_of_accounts a on a.tenant_id=e.tenant_id and a.id=e.coa_id
     left join chart_of_accounts k on k.tenant_id=e.tenant_id and k.id=e.counter_coa_id
@@ -554,7 +694,11 @@ export async function bankTransactionDetail(
   uuid(tenant, 'tenant');
   uuid(id, 'id');
   const result = await tx.execute(
-    sql`${rowProjection(await readNoVatPurchasePlans(tx, tenant))} where b.tenant_id=${tenant} and b.type='bank' and b.id=${id}::uuid`,
+    bankRowsSql(
+      await readNoVatPurchasePlans(tx, tenant),
+      tenant,
+      sql`select b.id,1 as ord from bookings b where b.tenant_id=${tenant} and b.type='bank' and b.id=${id}::uuid`,
+    ),
   );
   const row = (result.rows as RawRow[])[0];
   if (!row) throw new NotFoundException({ error: 'not_found' });
