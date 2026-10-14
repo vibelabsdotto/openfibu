@@ -8,6 +8,7 @@ import {
 import { sql } from 'drizzle-orm';
 import { createHash } from 'node:crypto';
 import type { DbExecutor } from '../common/audit';
+import { textArray } from '../common/sql-arrays';
 import { currentTenant, tenantId } from '../common/tenant';
 import type { AuthContext } from '../auth/auth.types';
 import { readDocumentOriginal } from '../documents/document-storage';
@@ -87,6 +88,19 @@ export async function monthlyBoundary<T>(fn: () => Promise<T>): Promise<T> {
     }
     throw error;
   }
+}
+/** `isMonthlyInvoice` for several invoices in one query (lowercase ids). */
+export async function monthlyInvoiceIds(
+  tx: DbExecutor,
+  ids: readonly string[],
+): Promise<Set<string>> {
+  if (ids.length === 0) return new Set();
+  const result = await tx.execute(
+    sql`select invoice_id::text as invoice_id from invoice_service_contracts where tenant_id=${tenantId()} and invoice_id = any(${textArray(ids)}::uuid[])`,
+  );
+  return new Set(
+    (result.rows as Array<{ invoice_id: string }>).map((r) => r.invoice_id),
+  );
 }
 export async function isMonthlyInvoice(
   tx: DbExecutor,

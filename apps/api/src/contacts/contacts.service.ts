@@ -10,6 +10,8 @@ import { currentTenant, tenantId } from '../common/tenant';
 import {
   assertWorkflowRecordActive,
   readWorkflowRemoval,
+  readWorkflowRemovals,
+  workflowRemovalOf,
   removeWorkflowRecord,
   workflowRecordFilter,
 } from '../common/workflow-removal';
@@ -345,74 +347,74 @@ export class ContactsService {
   ): Promise<ContactShape[]> {
     if (rows.length === 0) return [];
     const ids = rows.map((r) => r.id);
-    const [addrRes, compRes, persRes, linkRes, roleRes] = await Promise.all([
-      exec.execute(
-        sql`select * from contact_addresses where contact_id IN (${sql.join(
-          ids.map((v) => sql`${v}::uuid`),
-          sql`, `,
-        )}) and tenant_id = ${tenantId()}`,
-      ),
-      exec.execute(
-        sql`select * from company_details where contact_id IN (${sql.join(
-          ids.map((v) => sql`${v}::uuid`),
-          sql`, `,
-        )}) and tenant_id = ${tenantId()}`,
-      ),
-      exec.execute(
-        sql`select * from person_details where contact_id IN (${sql.join(
-          ids.map((v) => sql`${v}::uuid`),
-          sql`, `,
-        )}) and tenant_id = ${tenantId()}`,
-      ),
-      exec.execute(
-        sql`select contact_id, type from contact_type_links where contact_id IN (${sql.join(
-          ids.map((v) => sql`${v}::uuid`),
-          sql`, `,
-        )}) and tenant_id = ${tenantId()}`,
-      ),
-      exec.execute(
-        sql`select contact_id, role from person_roles where contact_id IN (${sql.join(
-          ids.map((v) => sql`${v}::uuid`),
-          sql`, `,
-        )}) and tenant_id = ${tenantId()}`,
-      ),
-    ]);
+    const [removals, addrRes, compRes, persRes, linkRes, roleRes] =
+      await Promise.all([
+        readWorkflowRemovals(exec, 'contact', ids),
+        exec.execute(
+          sql`select * from contact_addresses where contact_id IN (${sql.join(
+            ids.map((v) => sql`${v}::uuid`),
+            sql`, `,
+          )}) and tenant_id = ${tenantId()}`,
+        ),
+        exec.execute(
+          sql`select * from company_details where contact_id IN (${sql.join(
+            ids.map((v) => sql`${v}::uuid`),
+            sql`, `,
+          )}) and tenant_id = ${tenantId()}`,
+        ),
+        exec.execute(
+          sql`select * from person_details where contact_id IN (${sql.join(
+            ids.map((v) => sql`${v}::uuid`),
+            sql`, `,
+          )}) and tenant_id = ${tenantId()}`,
+        ),
+        exec.execute(
+          sql`select contact_id, type from contact_type_links where contact_id IN (${sql.join(
+            ids.map((v) => sql`${v}::uuid`),
+            sql`, `,
+          )}) and tenant_id = ${tenantId()}`,
+        ),
+        exec.execute(
+          sql`select contact_id, role from person_roles where contact_id IN (${sql.join(
+            ids.map((v) => sql`${v}::uuid`),
+            sql`, `,
+          )}) and tenant_id = ${tenantId()}`,
+        ),
+      ]);
     const addrs = addrRes.rows as AddressRow[];
     const comps = compRes.rows as Record<string, unknown>[];
     const perss = persRes.rows as Record<string, unknown>[];
     const links = linkRes.rows as { contact_id: string; type: string }[];
     const roles = roleRes.rows as { contact_id: string; role: string }[];
-    return Promise.all(
-      rows.map(async (r) => ({
-        ...(await readWorkflowRemoval(exec, 'contact', r.id)),
-        id: r.id,
-        entity_type: r.entity_type,
-        display_name: r.display_name,
-        abbreviation: str(r.abbreviation),
-        email: str(r.email),
-        phone: str(r.phone),
-        website: str(r.website),
-        notes: str(r.notes),
-        created_at: iso(r.created_at),
-        updated_at: iso(r.updated_at),
-        addresses: addrs
-          .filter((a) => a.contact_id === r.id)
-          .map((a) => ({
-            id: a.id,
-            kind: str(a.kind, 'other'),
-            street: str(a.street),
-            zip: str(a.zip),
-            city: str(a.city),
-            country: str(a.country, 'DE'),
-          })),
-        company_details:
-          comps.find((c) => String(c['contact_id']) === r.id) ?? null,
-        person_details:
-          perss.find((p) => String(p['contact_id']) === r.id) ?? null,
-        types: links.filter((l) => l.contact_id === r.id).map((l) => l.type),
-        roles: roles.filter((x) => x.contact_id === r.id).map((x) => x.role),
-      })),
-    );
+    return rows.map((r) => ({
+      ...workflowRemovalOf(removals, r.id),
+      id: r.id,
+      entity_type: r.entity_type,
+      display_name: r.display_name,
+      abbreviation: str(r.abbreviation),
+      email: str(r.email),
+      phone: str(r.phone),
+      website: str(r.website),
+      notes: str(r.notes),
+      created_at: iso(r.created_at),
+      updated_at: iso(r.updated_at),
+      addresses: addrs
+        .filter((a) => a.contact_id === r.id)
+        .map((a) => ({
+          id: a.id,
+          kind: str(a.kind, 'other'),
+          street: str(a.street),
+          zip: str(a.zip),
+          city: str(a.city),
+          country: str(a.country, 'DE'),
+        })),
+      company_details:
+        comps.find((c) => String(c['contact_id']) === r.id) ?? null,
+      person_details:
+        perss.find((p) => String(p['contact_id']) === r.id) ?? null,
+      types: links.filter((l) => l.contact_id === r.id).map((l) => l.type),
+      roles: roles.filter((x) => x.contact_id === r.id).map((x) => x.role),
+    }));
   }
 
   private async replaceAddresses(

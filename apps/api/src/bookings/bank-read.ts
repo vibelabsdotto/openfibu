@@ -8,6 +8,8 @@ import {
 import type { DbExecutor } from '../common/audit';
 import {
   readWorkflowRemoval,
+  readWorkflowRemovals,
+  workflowRemovalOf,
   workflowRecordFilter,
 } from '../common/workflow-removal';
 import { readTaxFields } from '../ustva/tax-source';
@@ -444,12 +446,14 @@ export async function bankTransactionList(
   const result =
     await tx.execute(sql`${rowProjection(await readNoVatPurchasePlans(tx, tenant))} where ${where}
     order by ${sort} ${direction},b.id ${direction} limit ${q.limit} offset ${(q.page - 1) * q.limit}`);
+  const rows = result.rows as RawRow[];
+  const removals = await readWorkflowRemovals(
+    tx,
+    'booking',
+    rows.map((row) => row.id),
+  );
   return {
-    items: await Promise.all(
-      (result.rows as RawRow[]).map(async (row) =>
-        mapRow(row, await readWorkflowRemoval(tx, 'booking', row.id)),
-      ),
-    ),
+    items: rows.map((row) => mapRow(row, workflowRemovalOf(removals, row.id))),
     total,
     page: q.page,
     page_size: q.limit,

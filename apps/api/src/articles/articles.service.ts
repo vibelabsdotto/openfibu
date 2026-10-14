@@ -10,6 +10,8 @@ import { currentTenant, tenantId } from '../common/tenant';
 import {
   assertWorkflowRecordActive,
   readWorkflowRemoval,
+  readWorkflowRemovals,
+  workflowRemovalOf,
   removeWorkflowRecord,
   workflowRecordFilter,
 } from '../common/workflow-removal';
@@ -123,12 +125,16 @@ export class ArticlesService {
               and ${workflowRecordFilter('article', sql`articles.id`, query.archived === 'true')}
               order by name asc, id asc`,
           );
-    return Promise.all(
-      (result.rows as ArticleRow[]).map(async (row) => ({
-        ...mapRow(row),
-        ...(await readWorkflowRemoval(this.db, 'article', row.id)),
-      })),
+    const rows = result.rows as ArticleRow[];
+    const removals = await readWorkflowRemovals(
+      this.db,
+      'article',
+      rows.map((row) => row.id),
     );
+    return rows.map((row) => ({
+      ...mapRow(row),
+      ...workflowRemovalOf(removals, row.id),
+    }));
   }
 
   async get(id: string, exec: DbExecutor = this.db): Promise<ArticleShape> {

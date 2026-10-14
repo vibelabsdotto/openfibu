@@ -6,6 +6,8 @@ import { currentTenant, tenantId } from '../common/tenant';
 import {
   assertWorkflowRecordActive,
   readWorkflowRemoval,
+  readWorkflowRemovals,
+  workflowRemovalOf,
   removeWorkflowRecord,
   workflowRecordFilter,
 } from '../common/workflow-removal';
@@ -90,12 +92,16 @@ export class BankAccountsService {
         and ${workflowRecordFilter('bank_account', sql`bank_accounts.id`, query.archived === 'true')}
         order by name asc, id asc`,
     );
-    return Promise.all(
-      (result.rows as BankAccountRow[]).map(async (row) => ({
-        ...mapRow(row),
-        ...(await readWorkflowRemoval(this.db, 'bank_account', row.id)),
-      })),
+    const rows = result.rows as BankAccountRow[];
+    const removals = await readWorkflowRemovals(
+      this.db,
+      'bank_account',
+      rows.map((row) => row.id),
     );
+    return rows.map((row) => ({
+      ...mapRow(row),
+      ...workflowRemovalOf(removals, row.id),
+    }));
   }
 
   async get(id: string, exec: DbExecutor = this.db): Promise<BankAccountShape> {

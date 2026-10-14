@@ -10,6 +10,8 @@ import { currentTenant, tenantId } from '../common/tenant';
 import {
   assertWorkflowRecordActive,
   readWorkflowRemoval,
+  readWorkflowRemovals,
+  workflowRemovalOf,
   removeWorkflowRecord,
   workflowRecordFilter,
 } from '../common/workflow-removal';
@@ -110,12 +112,16 @@ export class NumberRangesService {
         and ${workflowRecordFilter('number_range', sql`number_ranges.id`, query.archived === 'true')}
         order by kind asc, id asc`,
     );
-    return Promise.all(
-      (result.rows as NumberRangeRow[]).map(async (row) => ({
-        ...mapRow(row),
-        ...(await readWorkflowRemoval(this.db, 'number_range', row.id)),
-      })),
+    const rows = result.rows as NumberRangeRow[];
+    const removals = await readWorkflowRemovals(
+      this.db,
+      'number_range',
+      rows.map((row) => row.id),
     );
+    return rows.map((row) => ({
+      ...mapRow(row),
+      ...workflowRemovalOf(removals, row.id),
+    }));
   }
 
   async get(

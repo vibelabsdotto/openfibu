@@ -4,6 +4,7 @@ import { sql } from 'drizzle-orm';
 import { createHash, randomUUID } from 'node:crypto';
 import type { DatabaseService } from '../../database/database.service';
 import { writeAudit, type DbExecutor } from '../../common/audit';
+import { textArray } from '../../common/sql-arrays';
 import { tenantId } from '../../common/tenant';
 import {
   assertWorkflowRecordActive,
@@ -228,8 +229,19 @@ export class RequiredFieldsStore {
   }
   // The request owns identity; its creation audit preserves UUID spelling.
   async draftRequestKey(id: string, tx: DbExecutor): Promise<string | null> {
+    return (
+      (await this.draftRequestKeys([id], tx)).get(id.toLowerCase()) ?? null
+    );
+  }
+  /** `draftRequestKey` for several invoices in one query, keyed by invoice id. */
+  async draftRequestKeys(
+    ids: readonly string[],
+    tx: DbExecutor,
+  ): Promise<Map<string, string>> {
+    const keys = new Map<string, string>();
+    if (ids.length === 0) return keys;
     const result = await tx.execute(sql`
-      SELECT coalesce((
+      SELECT DISTINCT ON (r.invoice_id) r.invoice_id::text AS invoice_id, coalesce((
         SELECT a.after->>'idempotency_key' FROM audit_events a
         WHERE a.tenant_id=r.tenant_id AND a.entity='invoice' AND a.entity_id=r.invoice_id
           AND a.action='invoice.required_fields.create'
@@ -237,12 +249,15 @@ export class RequiredFieldsStore {
         ORDER BY a.occurred_at,a.id LIMIT 1
       ),r.idempotency_key::text) AS idempotency_key
       FROM invoice_required_field_requests r
-      WHERE r.tenant_id=${tenantId()} AND r.invoice_id=${id}
-      ORDER BY r.created_at,r.id LIMIT 1`);
-    return (
-      (result.rows[0] as { idempotency_key: string } | undefined)
-        ?.idempotency_key ?? null
-    );
+      WHERE r.tenant_id=${tenantId()} AND r.invoice_id = any(${textArray(ids)}::uuid[])
+      ORDER BY r.invoice_id,r.created_at,r.id`);
+    for (const row of result.rows as Array<{
+      invoice_id: string;
+      idempotency_key: string | null;
+    }>)
+      if (row.idempotency_key !== null)
+        keys.set(row.invoice_id, row.idempotency_key);
+    return keys;
   }
   async getDraft(
     id: string,

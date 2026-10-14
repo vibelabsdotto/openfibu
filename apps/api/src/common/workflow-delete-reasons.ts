@@ -1,0 +1,165 @@
+import { sql, type SQL } from 'drizzle-orm';
+
+/**
+ * Set-based form of `va_workflow_delete_reason` for documents and invoices.
+ *
+ * Lists need the advisory delete reason of every row. Calling the database
+ * function per row scans the tenant's audit history (and, for invoices, builds
+ * a JSON image of each header including its archived originals) once per
+ * row. These statements evaluate the same conditions, in the same order, for
+ * a whole ID set and read each audit and snapshot row once. DELETE itself
+ * still decides with `va_workflow_delete_reason` under its write locks.
+ *
+ * `ids` must yield one uuid column. Result rows: `id uuid, reason text`
+ * (`null` = deletable, `not_found` = no such record).
+ */
+export function workflowDeleteReasonsSql(
+  kind: 'document' | 'invoice',
+  tenant: string,
+  ids: SQL,
+): SQL {
+  return kind === 'document'
+    ? documentDeleteReasons(sql`${tenant}::uuid`, ids)
+    : invoiceDeleteReasons(sql`${tenant}::uuid`, ids);
+}
+
+function removed(t: SQL, kind: string, id: SQL): SQL {
+  return sql`exists(select 1 from workflow_removals wr where wr.tenant_id=${t}
+    and wr.entity_kind=${kind} and wr.entity_id=${id} and wr.restored_at is null)`;
+}
+
+function documentDeleteReasons(t: SQL, ids: SQL): SQL {
+  return sql`with req as (select distinct s.id from (${ids}) s(id)),
+  recs as (
+    select d.id, d.kind, d.path from documents d join req on req.id=d.id
+    where d.tenant_id=${t}
+  ),
+  vars as (
+    select jsonb_build_object(
+      'ids', coalesce((select jsonb_agg(id::text) from recs), '[]'::jsonb),
+      'paths', coalesce((select jsonb_agg(path) from recs where path is not null), '[]'::jsonb)
+    ) as v
+  ),
+  -- Foreign audit rows naming a document; one pass over the audit history.
+  -- Each row's matching values are collected once (same jsonpath predicate
+  -- as the function, against all requested ids) and then joined.
+  audit_found as materialized (
+    select r.entity, r.entity_id, r.action,
+      coalesce(r.before,r.after)->'booking_snapshot'->>'id' as snapshot_booking,
+      coalesce(r.before->>'booking_id',r.after->>'booking_id') as booking_key,
+      coalesce(jsonb_path_query_array(r.before, '$.** ? (@ == $ids[*])', (select v from vars)), '[]'::jsonb)
+        || coalesce(jsonb_path_query_array(r.after, '$.** ? (@ == $ids[*])', (select v from vars)), '[]'::jsonb) as found
+    from audit_events r where r.tenant_id=${t}
+  ),
+  live_bookings as materialized (
+    select b.id::text as id from bookings b where b.tenant_id=${t}
+  ),
+  purged_drafts as materialized (
+    select d.entity_id::text as id from audit_events d where d.tenant_id=${t} and d.entity='booking'
+      and d.action in ('booking.purge','booking.delete')
+      and d.before->>'status'='draft' and d.before->>'posted_at' is null
+      and (d.after->>'purged'='true' or d.after->>'deleted'='true')
+  ),
+  posted_history as materialized (
+    select h.entity_id::text as id from audit_events h where h.tenant_id=${t} and h.entity='booking'
+      and (h.before->>'status' in ('posted','reversed')
+        or h.after->>'status' in ('posted','reversed')
+        or h.before->>'posted_at' is not null or h.after->>'posted_at' is not null)
+  ),
+  audit_hits as materialized (
+    select distinct x.id
+    from audit_found r
+    join recs x on r.entity_id=x.id or r.found @> to_jsonb(x.id::text)
+    where not (r.entity='document' and r.entity_id=x.id and r.action in ('create','update'))
+      -- Link rows of a purged, never-posted draft booking are not a use.
+      and not (
+        ((r.entity='booking_document' and r.action in ('booking_document.db.insert','booking_document.db.delete'))
+          or (r.entity='booking_evidence' and r.action in ('booking_evidence.db.insert','booking_evidence.db.delete')
+            and r.snapshot_booking=r.booking_key))
+        and not exists(select 1 from live_bookings b where b.id=r.booking_key)
+        and exists(select 1 from purged_drafts d where d.id=r.booking_key)
+        and not exists(select 1 from posted_history h where h.id=r.booking_key))
+  ),
+  -- Archived closing/filing snapshots and asset plans naming id or path.
+  snapshot_hits as materialized (
+    select x.id from (
+      select jsonb_path_query_array(r.snapshot, '$.** ? (@ == $ids[*] || @ == $paths[*])', (select v from vars)) as found
+        from closing_records r where r.tenant_id=${t}
+      union all
+      select jsonb_path_query_array(r.snapshot, '$.** ? (@ == $ids[*] || @ == $paths[*])', (select v from vars))
+        from filing_records r where r.tenant_id=${t}
+      offset 0
+    ) s join recs x on s.found @> to_jsonb(x.id::text)
+      or (x.path is not null and s.found @> to_jsonb(x.path))
+    union
+    select x.id from (
+      select jsonb_path_query_array(r.plan_snapshot, '$.** ? (@ == $ids[*])', (select v from vars)) as found
+        from assets r where r.tenant_id=${t}
+      offset 0
+    ) s join recs x on s.found @> to_jsonb(x.id::text)
+  )
+  select req.id, case
+    when x.id is null then 'not_found'
+    when ${removed(t, 'document', sql`x.id`)} then 'archived'
+    when x.kind is distinct from 'document' then 'document_bank_source'
+    when exists(select 1 from bank_sources r where r.tenant_id=${t} and r.document_id=x.id)
+      or exists(select 1 from booking_documents r where r.tenant_id=${t} and r.document_id=x.id)
+      or exists(select 1 from booking_evidence r where r.tenant_id=${t} and r.document_id=x.id)
+      or exists(select 1 from booking_capital_classifications r where r.tenant_id=${t} and r.document_id=x.id)
+      or exists(select 1 from invoice_attachments r where r.tenant_id=${t} and r.document_id=x.id)
+      or exists(select 1 from invoice_corrections r where r.tenant_id=${t} and r.document_id=x.id)
+      or exists(select 1 from invoice_refunds r where r.tenant_id=${t} and r.document_id=x.id)
+      or exists(select 1 from invoice_service_contracts r where r.tenant_id=${t} and r.document_id=x.id)
+      or exists(select 1 from invoice_service_events r where r.tenant_id=${t} and r.document_id=x.id)
+      or exists(select 1 from asset_disposals r where r.tenant_id=${t} and r.document_id=x.id)
+      then 'retained_evidence'
+    when exists(select 1 from audit_hits h where h.id=x.id) then 'retained_evidence'
+    when exists(select 1 from snapshot_hits h where h.id=x.id) then 'retained_snapshot'
+    end as reason
+  from req left join recs x on x.id=req.id`;
+}
+
+function invoiceDeleteReasons(t: SQL, ids: SQL): SQL {
+  return sql`with req as (select distinct s.id from (${ids}) s(id)),
+  recs as (
+    -- Presence flags only: the archived originals are never read here.
+    select i.id, i.status, i.finalized_xml is not null as has_xml,
+      i.finalized_pdf_b64 is not null as has_pdf, i.xml_sha256, i.pdf_sha256,
+      i.pending_tax is not null and jsonb_typeof(i.pending_tax)<>'null' as has_pending_tax
+    from invoices i join req on req.id=i.id where i.tenant_id=${t}
+  ),
+  issued_audit as materialized (
+    select distinct a.entity_id as id from audit_events a
+    where a.tenant_id=${t} and a.entity in ('invoice','quote')
+      and a.entity_id in (select id from recs) and (
+        a.action in ('invoice.finalize','invoice.send','quote.send')
+        or a.before->>'status' in ('final','sent','paid','partial','overdue','accepted','declined','expired')
+        or a.after->>'status' in ('final','sent','paid','partial','overdue','accepted','declined','expired'))
+  )
+  select req.id, case
+    when x.id is null then 'not_found'
+    when ${removed(t, 'invoice', sql`x.id`)} then 'archived'
+    when coalesce(x.status,'') not in ('draft','cancelled')
+      or x.has_xml or x.has_pdf or x.xml_sha256 is not null or x.pdf_sha256 is not null
+      or exists(select 1 from issued_audit a where a.id=x.id) then 'issued_invoice'
+    when x.has_pending_tax then 'final_use'
+    when exists(select 1 from invoices r where r.tenant_id=${t} and r.source_quote_id=x.id) then 'quote_in_use'
+    when exists(select 1 from bookings r where r.tenant_id=${t} and r.invoice_id=x.id)
+      or exists(select 1 from invoice_payments r where r.tenant_id=${t} and r.invoice_id=x.id)
+      or exists(select 1 from invoice_attachments r where r.tenant_id=${t} and r.invoice_id=x.id)
+      or exists(select 1 from invoice_corrections r where r.tenant_id=${t} and r.original_invoice_id=x.id)
+      or exists(select 1 from invoice_refunds r where r.tenant_id=${t} and r.invoice_id=x.id)
+      or exists(select 1 from invoice_service_contracts r where r.tenant_id=${t} and r.invoice_id=x.id)
+      or exists(select 1 from invoice_service_events r where r.tenant_id=${t} and r.invoice_id=x.id)
+      or exists(select 1 from invoice_tax_supplements r where r.tenant_id=${t} and r.invoice_id=x.id)
+      or exists(select 1 from invoice_tax_supplement_attempts r where r.tenant_id=${t} and r.invoice_id=x.id)
+      or exists(select 1 from invoice_pending_tax_attempts r where r.tenant_id=${t} and r.invoice_id=x.id)
+      or exists(select 1 from asset_disposals r where r.tenant_id=${t} and r.sale_invoice_id=x.id)
+      then 'final_use'
+    when exists(select 1 from reminders r where r.tenant_id=${t} and r.invoice_id=x.id and r.sent_at is not null)
+      then 'sent_record'
+    when exists(select 1 from reminders r where r.tenant_id=${t} and r.invoice_id=x.id
+      and ${removed(t, 'reminder', sql`r.id`)}) then 'has_children'
+    end as reason
+  from req left join recs x on x.id=req.id`;
+}

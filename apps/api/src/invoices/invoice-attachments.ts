@@ -2,6 +2,7 @@ import { ConflictException, NotFoundException } from '@nestjs/common';
 import { isUUID } from 'class-validator';
 import { sql } from 'drizzle-orm';
 import type { DbExecutor } from '../common/audit';
+import { textArray } from '../common/sql-arrays';
 import { tenantId } from '../common/tenant';
 import { workflowRecordFilter } from '../common/workflow-removal';
 import { readDocumentOriginal } from '../documents/document-storage';
@@ -193,16 +194,78 @@ export async function readInvoiceAttachments(
   tx: DbExecutor,
   invoiceId: string,
 ): Promise<InvoiceAttachment[]> {
-  const links = await loadInvoiceAttachmentLinks(tx, invoiceId);
-  const result: InvoiceAttachment[] = [];
-  for (const link of links) {
-    const checked = await inspectOriginal(
-      await documentOriginal(tx, link.document_id, false),
-      link,
-    );
-    result.push(shape(invoiceId, link, checked.integrity));
-  }
-  return result;
+  return (await readInvoiceAttachmentsFor(tx, [invoiceId])).get(invoiceId)!;
+}
+
+/**
+ * `readInvoiceAttachments` for several invoices: links and document rows in
+ * one query, originals checked concurrently. Keyed by the given invoice ids.
+ * `verifyContent: false` (list) never touches storage: the verdict then
+ * comes from the stored document row and link metadata only. Detail,
+ * download, finalization and send keep reading and hashing the originals.
+ */
+export async function readInvoiceAttachmentsFor(
+  tx: DbExecutor,
+  invoiceIds: readonly string[],
+  verifyContent = true,
+): Promise<Map<string, InvoiceAttachment[]>> {
+  const rows =
+    invoiceIds.length === 0
+      ? []
+      : ((
+          await tx.execute(sql`
+    SELECT a.invoice_id::text AS invoice_id,a.document_id,a.position,a.filename,a.document_path,a.document_bytes,a.document_sha256,a.media_type,
+      d.id AS doc_id,d.filename AS doc_filename,d.path AS doc_path,d.bytes AS doc_bytes,d.content_sha256 AS doc_content_sha256
+    FROM invoice_attachments a
+    LEFT JOIN documents d ON d.tenant_id=a.tenant_id AND d.id=a.document_id
+    WHERE a.tenant_id=${tenantId()} AND a.invoice_id = any(${textArray(invoiceIds)}::uuid[])
+    ORDER BY a.position`)
+        ).rows as Array<
+          AttachmentLink & {
+            invoice_id: string;
+            doc_id: string | null;
+            doc_filename: string;
+            doc_path: string;
+            doc_bytes: number | string;
+            doc_content_sha256: string | null;
+          }
+        >);
+  const checked = await Promise.all(
+    rows.map(async (row) => {
+      const link: AttachmentLink = {
+        document_id: row.document_id,
+        position: row.position,
+        filename: row.filename,
+        document_path: row.document_path,
+        document_bytes: row.document_bytes,
+        document_sha256: row.document_sha256,
+        media_type: row.media_type,
+      };
+      const doc: DocumentOriginal | undefined =
+        row.doc_id === null
+          ? undefined
+          : {
+              id: row.doc_id,
+              filename: row.doc_filename,
+              path: row.doc_path,
+              bytes: Number(row.doc_bytes),
+              content_sha256: row.doc_content_sha256,
+            };
+      // Keep only the verdict; the checked bytes are not held for the list.
+      const { integrity } = verifyContent
+        ? await inspectOriginal(doc, link)
+        : { integrity: metadataIntegrity(doc, link) };
+      return { invoice: row.invoice_id, link, integrity };
+    }),
+  );
+  return new Map(
+    invoiceIds.map((id) => [
+      id,
+      checked
+        .filter((entry) => entry.invoice === id.toLowerCase())
+        .map((entry) => shape(id, entry.link, entry.integrity)),
+    ]),
+  );
 }
 
 /** Finalization/download/send all verify the bound hash, length and MIME. */

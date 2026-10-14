@@ -1,6 +1,7 @@
 import { ConflictException } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import type { DbExecutor } from '../common/audit';
+import { textArray } from '../common/sql-arrays';
 import { tenantId } from '../common/tenant';
 import {
   INVOICE_COPY_LIMIT,
@@ -41,9 +42,22 @@ export async function invoiceSendAttempts(
   tx: DbExecutor,
   id: string,
 ): Promise<InvoiceSendAttempt[]> {
+  return (await invoiceSendAttemptsFor(tx, [id])).get(id.toLowerCase()) ?? [];
+}
+
+/** `invoiceSendAttempts` for several invoices in one query, keyed by invoice id. */
+export async function invoiceSendAttemptsFor(
+  tx: DbExecutor,
+  ids: readonly string[],
+): Promise<Map<string, InvoiceSendAttempt[]>> {
+  const byInvoice = new Map<string, InvoiceSendAttempt[]>(
+    ids.map((id) => [id.toLowerCase(), []]),
+  );
+  if (ids.length === 0) return byInvoice;
+  const invoiceIds = sql`${textArray(ids)}::uuid[]`;
   const result = await tx.execute(sql`
     select * from (
-      select a.after->>'attempt' as attempt,
+      select a.entity_id::text as invoice_id, a.after->>'attempt' as attempt,
         a.after->>'idempotency_key' as idempotency_key,
         a.after->>'to' as "to",
         coalesce(a.after->'cc','[]'::jsonb) as cc,
@@ -62,7 +76,7 @@ export async function invoiceSendAttempts(
           and r.after->>'attempt'=a.after->>'attempt'
         order by r.occurred_at desc,r.id desc limit 1
       ) o on true
-      where a.tenant_id=${tenantId()} and a.entity='invoice' and a.entity_id=${id}::uuid
+      where a.tenant_id=${tenantId()} and a.entity='invoice' and a.entity_id = any(${invoiceIds})
         and a.action='invoice.send_attempt' and a.after->>'attempt' is not null
         and not exists (
           select 1 from invoice_pending_tax_attempts p
@@ -70,7 +84,7 @@ export async function invoiceSendAttempts(
             and p.id::text=a.after->>'attempt'
         )
       union all
-      select a.id::text as attempt, a.idempotency_key::text,
+      select a.invoice_id::text as invoice_id, a.id::text as attempt, a.idempotency_key::text,
         a.recipient as "to", to_jsonb(coalesce(a.cc,'{}'::text[])),
         to_jsonb(coalesce(a.bcc,'{}'::text[])), a.started_at,
         coalesce(o.status,case when a.started_at < clock_timestamp()-interval '60 seconds'
@@ -78,22 +92,23 @@ export async function invoiceSendAttempts(
       from invoice_pending_tax_attempts a
       left join invoice_pending_tax_outcomes o
         on o.tenant_id=a.tenant_id and o.invoice_id=a.invoice_id and o.attempt_id=a.id
-      where a.tenant_id=${tenantId()} and a.invoice_id=${id}::uuid
+      where a.tenant_id=${tenantId()} and a.invoice_id = any(${invoiceIds})
     ) attempts order by started_at,attempt
   `);
-  return (
-    result.rows as Array<
-      Omit<InvoiceSendAttempt, 'started_at'> & {
-        started_at: Date | string;
-      }
-    >
-  ).map((attempt) => ({
-    ...attempt,
-    started_at:
-      attempt.started_at instanceof Date
-        ? attempt.started_at.toISOString()
-        : attempt.started_at,
-  }));
+  for (const { invoice_id, ...attempt } of result.rows as Array<
+    Omit<InvoiceSendAttempt, 'started_at'> & {
+      invoice_id: string;
+      started_at: Date | string;
+    }
+  >)
+    byInvoice.get(invoice_id)?.push({
+      ...attempt,
+      started_at:
+        attempt.started_at instanceof Date
+          ? attempt.started_at.toISOString()
+          : attempt.started_at,
+    });
+  return byInvoice;
 }
 
 /** Historical accepted originals read as sent without rewriting stored originals. */

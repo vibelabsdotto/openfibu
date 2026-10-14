@@ -11,6 +11,8 @@ import { currentTenant, tenantId } from '../common/tenant';
 import {
   assertWorkflowRecordActive,
   readWorkflowRemoval,
+  readWorkflowRemovals,
+  workflowRemovalOf,
   removeWorkflowRecord,
   workflowRecordFilter,
 } from '../common/workflow-removal';
@@ -115,12 +117,16 @@ export class SkrService {
               and ${workflowRecordFilter('skr', sql`chart_of_accounts.id`, query.archived === 'true')}
               order by number asc`,
           );
-    return Promise.all(
-      (result.rows as SkrRow[]).map(async (row) => ({
-        ...mapRow(row),
-        ...(await readWorkflowRemoval(this.db, 'skr', row.id)),
-      })),
+    const rows = result.rows as SkrRow[];
+    const removals = await readWorkflowRemovals(
+      this.db,
+      'skr',
+      rows.map((row) => row.id),
     );
+    return rows.map((row) => ({
+      ...mapRow(row),
+      ...workflowRemovalOf(removals, row.id),
+    }));
   }
 
   async get(id: string, exec: DbExecutor = this.db): Promise<SkrShape> {

@@ -4,7 +4,8 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { sql } from 'drizzle-orm';
+import { getTableColumns, sql } from 'drizzle-orm';
+import { textArray } from '../common/sql-arrays';
 import { createHash, randomUUID } from 'node:crypto';
 import { readDocumentOriginal } from '../documents/document-storage';
 import { DocumentsService } from '../documents/documents.service';
@@ -28,12 +29,18 @@ import { writeAudit, type DbExecutor } from '../common/audit';
 import { assertPeriodOpen } from '../common/periods';
 import { taxCaseIssues, type TaxFields } from '../common/tax-cases';
 import { invoicePostingTaxFields } from './posting-tax-fields';
-import { invoiceJournalState, readInvoiceJournal } from './journal-state';
+import {
+  invoiceJournalState,
+  readInvoiceJournal,
+  readInvoiceJournals,
+} from './journal-state';
 import { currentTenant, tenantId } from '../common/tenant';
 import {
   assertWorkflowRecordActive,
   deleteWorkflowRecord,
   readWorkflowRemoval,
+  readWorkflowRemovals,
+  workflowRemovalOf,
   workflowRecordFilter,
   type WorkflowDeleteResult,
 } from '../common/workflow-removal';
@@ -45,6 +52,7 @@ import {
   EMAIL_RE,
 } from '../emails/email-policy';
 import type { bookings } from '../db/ledger';
+import { invoices as invoicesTable } from '../db/sales';
 import {
   formatPlain,
   rateToPct,
@@ -72,7 +80,7 @@ import { assertTaxSupplementWrite } from './invoice-write-policy';
 import { RequiredFieldsStore } from './required-fields/store';
 import {
   invoiceAttachmentFile,
-  readInvoiceAttachments,
+  readInvoiceAttachmentsFor,
   verifiedInvoiceAttachments,
   type InvoiceAttachment,
 } from './invoice-attachments';
@@ -105,6 +113,7 @@ import {
   invoicePeriodView,
   invoiceTaxMethod,
   isMonthlyInvoice,
+  monthlyInvoiceIds,
   loadServiceEvidence,
   monthlyBalances,
   monthlyBoundary,
@@ -114,6 +123,7 @@ import {
 import type { ServiceEventDto } from './dto';
 import {
   invoiceSendAttempts,
+  invoiceSendAttemptsFor,
   invoiceSendReplay,
   invoiceDeliveryState,
   invoiceSentStatus,
@@ -127,7 +137,7 @@ import {
   acceptOwnerTaxOverride,
   needsSellerTaxOverride,
   pendingTaxFingerprint,
-  pendingTaxRead,
+  pendingTaxReads,
   type PendingTax,
   type TaxCompletionStatus,
 } from './pending-tax';
@@ -718,6 +728,15 @@ function escXml(s: string): string {
     .replace(/"/g, '&quot;');
 }
 
+/** Header columns except the archived PDF/XML originals (multi-MB base64). */
+const INVOICE_COLUMNS_WITHOUT_ORIGINALS = sql.join(
+  Object.values(getTableColumns(invoicesTable))
+    .map((column) => column.name)
+    .filter((name) => name !== 'finalized_xml' && name !== 'finalized_pdf_b64')
+    .map((name) => sql`i.${sql.identifier(name)}`),
+  sql`, `,
+);
+
 /**
  * Rechnungen + Angebote (document_type) über src/db/sales.ts.
  * Nummern aus dem invoice-Nummernkreis (atomares UPDATE…RETURNING),
@@ -769,101 +788,172 @@ export class InvoicesService {
         sql`i.due_date is not null and i.due_date < ${todayIso()} and i.status in ('final','sent','partial','overdue')`,
       );
     }
+    // Only IDs here; the entries share the detail read model, without originals.
     const result = await this.db.execute(
-      sql`select i.*, c.display_name as buyer_name,
-        coalesce((select sum(p.amount) from invoice_payments p where p.invoice_id = i.id and p.tenant_id = ${tenantId()}), 0) as paid_sum
-        from invoices i left join contacts c on c.id = i.contact_id and c.tenant_id = ${tenantId()}
+      sql`select i.id from invoices i
         where ${conds.reduce((a, b) => sql`${a} and ${b}`)}
         order by i.issue_date desc nulls last, i.number desc`,
     );
-    return Promise.all(
-      (result.rows as InvoiceRow[]).map((r) => this.get(r.id)),
+    const shapes = await this.readShapes(
+      (result.rows as Array<{ id: string }>).map((r) => r.id),
+      this.db,
+      false,
+      false,
     );
+    // List entries never carry archived PDF/XML originals; the detail and
+    // the dedicated download routes still serve them hash-checked.
+    return shapes.map((shape) => {
+      const entry: Partial<InvoiceShape> = { ...shape };
+      delete entry.finalized_xml;
+      delete entry.finalized_pdf_b64;
+      return entry as InvoiceShape;
+    });
   }
 
-  async get(id: string, exec: DbExecutor = this.db): Promise<InvoiceShape> {
-    const header = await this.loadHeader(id, exec);
-    const itemsRes = await exec.execute(
-      sql`select * from invoice_items where invoice_id = ${id} and tenant_id = ${tenantId()} order by position asc`,
-    );
-    const payRes = await exec.execute(
-      sql`select * from invoice_payments where invoice_id = ${id} and tenant_id = ${tenantId()} order by paid_at asc nulls last, id asc`,
-    );
-    const remRes = await exec.execute(
-      sql`select * from reminders where invoice_id = ${id} and tenant_id = ${tenantId()} order by level asc`,
-    );
-    const shape = this.mapHeader(header);
-    const journal = await readInvoiceJournal(
+  async get(
+    id: string,
+    exec: DbExecutor = this.db,
+    options: { originals?: boolean } = {},
+  ): Promise<InvoiceShape> {
+    const [shape] = await this.readShapes(
+      [id],
       exec,
-      tenantId(),
-      sql`invoice_id=${id}`,
-    );
-    Object.assign(shape, journal);
-    Object.assign(shape, await readWorkflowRemoval(exec, 'invoice', id));
-    shape.attachments = await readInvoiceAttachments(exec, id);
-    shape.document_ids = shape.attachments.map(
-      (attachment) => attachment.document_id,
-    );
-    if (header.document_type !== 'quote')
-      shape.idempotency_key =
-        (await this.requiredFields.draftRequestKey(id, exec)) ??
-        shape.idempotency_key;
-    shape.items = mapItems(
-      itemsRes.rows as ItemRow[],
-      header.document_settings?.discount,
-    );
-    shape.payments = (payRes.rows as PaymentRow[]).map((p) => ({
-      id: p.id,
-      booking_id: p.booking_id,
-      amount: num(p.amount),
-      amount_eur: toEur(num(p.amount)),
-      paid_at: p.paid_at,
-      ...invoiceJournalState(
-        journal.journal.filter(
-          (r) => r.invoice_payment_id === p.id && !r.invoice_refund_id,
-        ),
-      ),
-    }));
-    shape.reminders = remRes.rows as Record<string, unknown>[];
-    shape.required_field_issues =
-      header.document_type === 'quote'
-        ? []
-        : inspectRequiredFields(
-            {
-              ...header,
-              items: (itemsRes.rows as ItemRow[]).map((i) => ({
-                ...i,
-                net_price: i.net_price === null ? null : num(i.net_price),
-              })),
-            },
-            'draft',
-          );
-    shape.monthly_service = await isMonthlyInvoice(exec, id);
-    if (shape.monthly_service) {
-      const ledger = await monthlyBoundary(() =>
-        readMonthlyLedger(
-          exec,
-          { tenant_id: tenantId(), actor: currentTenant().email },
-          id,
-        ),
-      );
-      const balance = monthlyBalances(ledger.state);
-      if (shape.pending_tax?.service_scope === 'monthly_services')
-        Object.assign(shape, monthlyTaxDeadlines(ledger));
-      Object.assign(shape, {
-        remaining: balance.remaining,
-        remaining_eur: toEur(balance.remaining),
-        payment_request_remaining: balance.requested,
-        recognized_receivable_remaining: balance.recognized,
-        refund_due: balance.refund_due,
-      });
-    }
-    if (shape.pending_tax) Object.assign(shape, await pendingTaxRead(exec, id));
-    Object.assign(
-      shape,
-      invoiceDeliveryState(shape.status, await invoiceSendAttempts(exec, id)),
+      options.originals ?? true,
     );
     return shape;
+  }
+
+  /**
+   * One read model for detail and list. Every part is loaded for all ids in
+   * one query each, so a list costs the same number of queries as a detail.
+   * Only monthly-service invoices replay their ledger individually.
+   */
+  private async readShapes(
+    ids: string[],
+    exec: DbExecutor,
+    originals: boolean,
+    // List: attachment verdicts from stored metadata, no storage reads.
+    verifyAttachments = true,
+  ): Promise<InvoiceShape[]> {
+    if (ids.length === 0) return [];
+    const tenant = tenantId();
+    const invoiceIds = sql`${textArray(ids)}::uuid[]`;
+    const [
+      headers,
+      itemsRes,
+      payRes,
+      remRes,
+      journals,
+      removals,
+      attachments,
+      requestKeys,
+      monthly,
+      pendingTax,
+      sendAttempts,
+    ] = await Promise.all([
+      this.loadHeaders(ids, exec, originals),
+      // Per-invoice subqueries keep each detail query's plan and tie order.
+      exec.execute(
+        sql`select r.* from unnest(${invoiceIds}) x(id) cross join lateral (select * from invoice_items where invoice_id = x.id and tenant_id = ${tenant} order by position asc) r`,
+      ),
+      exec.execute(
+        sql`select r.* from unnest(${invoiceIds}) x(id) cross join lateral (select * from invoice_payments where invoice_id = x.id and tenant_id = ${tenant} order by paid_at asc nulls last, id asc) r`,
+      ),
+      exec.execute(
+        sql`select r.* from unnest(${invoiceIds}) x(id) cross join lateral (select * from reminders where invoice_id = x.id and tenant_id = ${tenant} order by level asc) r`,
+      ),
+      readInvoiceJournals(exec, tenant, ids),
+      readWorkflowRemovals(exec, 'invoice', ids),
+      readInvoiceAttachmentsFor(exec, ids, verifyAttachments),
+      this.requiredFields.draftRequestKeys(ids, exec),
+      monthlyInvoiceIds(exec, ids),
+      pendingTaxReads(exec, ids),
+      invoiceSendAttemptsFor(exec, ids),
+    ]);
+    const byInvoice = <T extends { invoice_id: unknown }>(rows: T[]) => {
+      const groups = new Map<string, T[]>();
+      for (const row of rows) {
+        const key = String(row.invoice_id).toLowerCase();
+        groups.set(key, [...(groups.get(key) ?? []), row]);
+      }
+      return groups;
+    };
+    const items = byInvoice(itemsRes.rows as ItemRow[]);
+    const payments = byInvoice(payRes.rows as PaymentRow[]);
+    const reminders = byInvoice(
+      remRes.rows as Array<Record<string, unknown> & { invoice_id: unknown }>,
+    );
+    return Promise.all(
+      ids.map(async (id) => {
+        const key = id.toLowerCase();
+        const header = headers.get(key);
+        if (!header) throw new NotFoundException({ error: 'not_found' });
+        const itemRows = items.get(key) ?? [];
+        const shape = this.mapHeader(header);
+        const journal = journals.get(key)!;
+        Object.assign(shape, journal);
+        Object.assign(shape, workflowRemovalOf(removals, id));
+        shape.attachments = attachments.get(id)!;
+        shape.document_ids = shape.attachments.map(
+          (attachment) => attachment.document_id,
+        );
+        if (header.document_type !== 'quote')
+          shape.idempotency_key = requestKeys.get(key) ?? shape.idempotency_key;
+        shape.items = mapItems(itemRows, header.document_settings?.discount);
+        shape.payments = (payments.get(key) ?? []).map((p) => ({
+          id: p.id,
+          booking_id: p.booking_id,
+          amount: num(p.amount),
+          amount_eur: toEur(num(p.amount)),
+          paid_at: p.paid_at,
+          ...invoiceJournalState(
+            journal.journal.filter(
+              (r) => r.invoice_payment_id === p.id && !r.invoice_refund_id,
+            ),
+          ),
+        }));
+        shape.reminders = reminders.get(key) ?? [];
+        shape.required_field_issues =
+          header.document_type === 'quote'
+            ? []
+            : inspectRequiredFields(
+                {
+                  ...header,
+                  items: itemRows.map((i) => ({
+                    ...i,
+                    net_price: i.net_price === null ? null : num(i.net_price),
+                  })),
+                },
+                'draft',
+              );
+        shape.monthly_service = monthly.has(key);
+        if (shape.monthly_service) {
+          const ledger = await monthlyBoundary(() =>
+            readMonthlyLedger(
+              exec,
+              { tenant_id: tenant, actor: currentTenant().email },
+              id,
+            ),
+          );
+          const balance = monthlyBalances(ledger.state);
+          if (shape.pending_tax?.service_scope === 'monthly_services')
+            Object.assign(shape, monthlyTaxDeadlines(ledger));
+          Object.assign(shape, {
+            remaining: balance.remaining,
+            remaining_eur: toEur(balance.remaining),
+            payment_request_remaining: balance.requested,
+            recognized_receivable_remaining: balance.recognized,
+            refund_due: balance.refund_due,
+          });
+        }
+        if (shape.pending_tax) Object.assign(shape, pendingTax.get(key));
+        Object.assign(
+          shape,
+          invoiceDeliveryState(shape.status, sendAttempts.get(key) ?? []),
+        );
+        return shape;
+      }),
+    );
   }
 
   // -- schreiben -------------------------------------------------------------
@@ -3396,15 +3486,28 @@ export class InvoicesService {
   // -- Loader / Mapper -----------------------------------------------------------
 
   private async loadHeader(id: string, exec?: DbExecutor): Promise<InvoiceRow> {
-    const result = await (exec ?? this.db).execute(
-      sql`select i.*, c.display_name as buyer_name,
-        coalesce((select sum(p.amount) from invoice_payments p where p.invoice_id = i.id and p.tenant_id = ${tenantId()}), 0) as paid_sum
-        from invoices i left join contacts c on c.id = i.contact_id and c.tenant_id = ${tenantId()}
-        where i.id = ${id} and i.tenant_id = ${tenantId()}`,
+    const row = (await this.loadHeaders([id], exec ?? this.db, true)).get(
+      id.toLowerCase(),
     );
-    const row = result.rows[0] as InvoiceRow | undefined;
     if (!row) throw new NotFoundException({ error: 'not_found' });
     return row;
+  }
+
+  /** Header rows keyed by lowercase id; originals only when requested. */
+  private async loadHeaders(
+    ids: readonly string[],
+    exec: DbExecutor,
+    originals: boolean,
+  ): Promise<Map<string, InvoiceRow>> {
+    const result = await exec.execute(
+      sql`select ${originals ? sql`i.*` : INVOICE_COLUMNS_WITHOUT_ORIGINALS}, c.display_name as buyer_name,
+        coalesce((select sum(p.amount) from invoice_payments p where p.invoice_id = i.id and p.tenant_id = ${tenantId()}), 0) as paid_sum
+        from invoices i left join contacts c on c.id = i.contact_id and c.tenant_id = ${tenantId()}
+        where i.id = any(${textArray(ids)}::uuid[]) and i.tenant_id = ${tenantId()}`,
+    );
+    return new Map(
+      (result.rows as InvoiceRow[]).map((row) => [String(row.id), row]),
+    );
   }
 
   private mapHeader(r: InvoiceRow): InvoiceShape {

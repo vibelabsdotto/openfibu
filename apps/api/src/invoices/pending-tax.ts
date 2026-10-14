@@ -3,6 +3,7 @@ import { isUUID } from 'class-validator';
 import { createHash } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import type { DbExecutor } from '../common/audit';
+import { textArray } from '../common/sql-arrays';
 import { currentTenant, tenantId } from '../common/tenant';
 import {
   assertPdfScope,
@@ -300,13 +301,41 @@ export async function pendingTaxRead(
 ): Promise<{
   tax_completion_status: TaxCompletionStatus;
 }> {
-  const supplements = await tx.execute(sql`select s.id,
+  return (await pendingTaxReads(tx, [id])).get(id.toLowerCase())!;
+}
+
+/** `pendingTaxRead` for several invoices in one query, keyed by invoice id. */
+export async function pendingTaxReads(
+  tx: DbExecutor,
+  ids: readonly string[],
+): Promise<Map<string, { tax_completion_status: TaxCompletionStatus }>> {
+  const found = new Map<string, { id: string; status: string | null }>();
+  if (ids.length > 0) {
+    // At most one supplement per invoice (unique tenant_id, invoice_id).
+    const supplements =
+      await tx.execute(sql`select s.invoice_id::text as invoice_id, s.id,
     (select coalesce(o.status,case when a.started_at < clock_timestamp()-interval '60 seconds' then 'unknown' else 'sending' end)
       from invoice_tax_supplement_attempts a left join invoice_tax_supplement_outcomes o on o.tenant_id=a.tenant_id and o.attempt_id=a.id
       where a.tenant_id=s.tenant_id and a.supplement_id=s.id order by a.started_at desc,a.id desc limit 1) status
-    from invoice_tax_supplements s where s.tenant_id=${tenantId()} and s.invoice_id=${id}`);
-  const supplement = supplements.rows[0] as
-    { id: string; status: string | null } | undefined;
+    from invoice_tax_supplements s where s.tenant_id=${tenantId()} and s.invoice_id = any(${textArray(ids)}::uuid[])`);
+    for (const row of supplements.rows as Array<{
+      invoice_id: string;
+      id: string;
+      status: string | null;
+    }>)
+      if (!found.has(row.invoice_id)) found.set(row.invoice_id, row);
+  }
+  return new Map(
+    ids.map((id) => [
+      id.toLowerCase(),
+      pendingTaxStatus(found.get(id.toLowerCase())),
+    ]),
+  );
+}
+
+function pendingTaxStatus(
+  supplement: { id: string; status: string | null } | undefined,
+): { tax_completion_status: TaxCompletionStatus } {
   return {
     tax_completion_status: !supplement
       ? 'needs_supplement'

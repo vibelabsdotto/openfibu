@@ -1,5 +1,6 @@
 import { sql, type SQL } from 'drizzle-orm';
 import type { DbExecutor } from '../common/audit';
+import { textArray } from '../common/sql-arrays';
 
 export interface InvoiceJournalRow {
   id: string;
@@ -74,14 +75,37 @@ export function invoiceJournalState(rows: InvoiceJournalRow[]) {
   };
 }
 
+const INVOICE_JOURNAL_COLUMNS = sql`id,status,journal_draft_version,journal_group_id,
+    invoice_id,invoice_payment_id,invoice_refund_id,invoice_correction_id,monthly_service_event_id,posting_kind,tax_context`;
+
 export async function readInvoiceJournal(
   exec: DbExecutor,
   tenant: string,
   where: SQL,
 ) {
   const result =
-    await exec.execute(sql`select id,status,journal_draft_version,journal_group_id,
-    invoice_id,invoice_payment_id,invoice_refund_id,invoice_correction_id,monthly_service_event_id,posting_kind,tax_context from bookings
+    await exec.execute(sql`select ${INVOICE_JOURNAL_COLUMNS} from bookings
     where tenant_id=${tenant} and type='entry' and ${where} order by id`);
   return invoiceJournalState(result.rows as unknown as InvoiceJournalRow[]);
+}
+
+/** `readInvoiceJournal` for several invoices in one query, keyed by invoice id. */
+export async function readInvoiceJournals(
+  exec: DbExecutor,
+  tenant: string,
+  invoiceIds: readonly string[],
+) {
+  const groups = new Map<string, InvoiceJournalRow[]>(
+    invoiceIds.map((id) => [id.toLowerCase(), []]),
+  );
+  if (invoiceIds.length > 0) {
+    const result =
+      await exec.execute(sql`select ${INVOICE_JOURNAL_COLUMNS} from bookings
+    where tenant_id=${tenant} and type='entry' and invoice_id = any(${textArray(invoiceIds)}::uuid[]) order by id`);
+    for (const row of result.rows as unknown as InvoiceJournalRow[])
+      groups.get(String(row.invoice_id).toLowerCase())?.push(row);
+  }
+  return new Map(
+    [...groups].map(([id, rows]) => [id, invoiceJournalState(rows)]),
+  );
 }

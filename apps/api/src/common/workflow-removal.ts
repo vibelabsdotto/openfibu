@@ -5,6 +5,12 @@ import {
 } from '@nestjs/common';
 import { sql, type SQL, type SQLWrapper } from 'drizzle-orm';
 import type { DbExecutor } from './audit';
+import { textArray } from './sql-arrays';
+import { workflowDeleteReasonsSql } from './workflow-delete-reasons';
+import {
+  isMasterDataKind,
+  masterDataDeleteReasons,
+} from './master-data-delete-reasons';
 import { tenantId } from './tenant';
 
 export type WorkflowEntityKind =
@@ -48,28 +54,86 @@ function assertId(id: string): void {
     throw new BadRequestException({ error: 'bad_request' });
 }
 
+/**
+ * Same result as `va_workflow_removal_state`, without its two avoidable
+ * evaluations: that function derives `exists` from the expensive
+ * archive/protection reason and calls the delete reason twice. Here the
+ * delete reason (the exact check DELETE uses) runs once per record; it
+ * reports `not_found` exactly when the record row is missing, so `exists`
+ * keeps its meaning. One statement serves any number of records; documents
+ * and invoices use the set-based form, which reads the audit history once.
+ */
+export async function readWorkflowRemovals(
+  tx: DbExecutor,
+  kind: WorkflowEntityKind,
+  ids: readonly string[],
+): Promise<Map<string, WorkflowRemoval>> {
+  const unique = [...new Set(ids)];
+  unique.forEach(assertId);
+  const states = new Map<string, WorkflowRemoval>();
+  if (unique.length === 0) return states;
+  const tenant = tenantId();
+  // Master data: the function's foreign-key walk, evaluated level-wise.
+  const master = isMasterDataKind(kind)
+    ? await masterDataDeleteReasons(tx, kind, tenant, unique)
+    : null;
+  const result = await tx.execute(sql`select x.id::text as id,
+      jsonb_build_object(
+        'exists', (wr.entity_id is not null and wr.restored_at is null)
+          or d.reason is distinct from 'not_found',
+        'archived', wr.entity_id is not null and wr.restored_at is null,
+        'archived_at', case when wr.restored_at is null then wr.archived_at end,
+        'can_delete', d.reason is null,
+        'delete_block_reason', d.reason) as state
+    from unnest(${textArray(unique)}::uuid[]) as x(id)
+    left join workflow_removals wr on wr.tenant_id=${tenant}::uuid
+      and wr.entity_kind=${kind} and wr.entity_id=x.id
+    ${
+      master
+        ? sql`left join unnest(${textArray(unique)}::uuid[], ARRAY[${sql.join(
+            unique.map((id) => sql`${master.get(id.toLowerCase()) ?? null}`),
+            sql`, `,
+          )}]::text[]) d(id, reason) on d.id=x.id`
+        : kind === 'document' || kind === 'invoice'
+          ? sql`left join (${workflowDeleteReasonsSql(kind, tenant, sql`select unnest(${textArray(unique)}::uuid[])`)}) d on d.id=x.id`
+          : sql`cross join lateral (
+      select va_workflow_delete_reason(${tenant}::uuid,${kind},x.id) as reason
+      offset 0
+    ) d`
+    }`);
+  for (const row of result.rows as Array<{
+    id: string;
+    state: WorkflowRemoval & { exists?: boolean };
+  }>) {
+    const state = row.state;
+    if (!state || state.exists === false) continue;
+    states.set(row.id, {
+      archived: state.archived,
+      archived_at: state.archived_at,
+
+      can_delete: state.can_delete,
+      delete_block_reason: state.delete_block_reason,
+    });
+  }
+  return states;
+}
+
+/** Throws 404 for a record that neither exists nor is retained as removed. */
+export function workflowRemovalOf(
+  states: Map<string, WorkflowRemoval>,
+  id: string,
+): WorkflowRemoval {
+  const state = states.get(id.toLowerCase()) ?? states.get(id);
+  if (!state) throw new NotFoundException({ error: 'not_found' });
+  return state;
+}
+
 export async function readWorkflowRemoval(
   tx: DbExecutor,
   kind: WorkflowEntityKind,
   id: string,
 ): Promise<WorkflowRemoval> {
-  assertId(id);
-  const result = await tx.execute(
-    sql`select va_workflow_removal_state(${tenantId()}::uuid,${kind},${id}::uuid) as state`,
-  );
-  const state = (
-    result.rows[0] as
-      { state: WorkflowRemoval & { exists?: boolean } } | undefined
-  )?.state;
-  if (!state || state.exists === false)
-    throw new NotFoundException({ error: 'not_found' });
-  return {
-    archived: state.archived,
-    archived_at: state.archived_at,
-
-    can_delete: state.can_delete,
-    delete_block_reason: state.delete_block_reason,
-  };
+  return workflowRemovalOf(await readWorkflowRemovals(tx, kind, [id]), id);
 }
 
 /** Pure assertion also usable in read-only snapshots. Writers acquire the

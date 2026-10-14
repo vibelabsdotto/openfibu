@@ -17,7 +17,7 @@ import {
 } from './document-storage';
 import { addBookingEvidence } from '../common/booking-evidence';
 import {
-  documentDeleteBlockSql,
+  documentDeleteReasonsSql,
   type DocumentDeleteBlockReason,
 } from './document-deletion';
 import {
@@ -342,8 +342,6 @@ export class DocumentsService {
   ): Promise<DocumentShape[]> {
     // Resolve request identity before any catalog or tenant-data access.
     const tenant = tenantId();
-    // Advisory metadata only. DELETE repeats the same checks under write locks.
-    const deleteBlock = await documentDeleteBlockSql(exec);
     // Batch direct relationships in one snapshot, without parent/hash inference.
     const result = await exec.execute(sql`
       with selected_documents as (
@@ -372,11 +370,16 @@ export class DocumentsService {
           'type', type, 'id', id, 'number', number, 'date', date, 'label', label
         ) || case when type='booking' then jsonb_build_object('booking_type',booking_type) else '{}'::jsonb end order by date desc, type, id) as links
         from linked_targets group by document_id
+      ), delete_reasons as (
+        -- Advisory metadata only, one set-based evaluation for all rows.
+        -- DELETE repeats the same checks under write locks.
+        ${documentDeleteReasonsSql(tenant, sql`select id from selected_documents`)}
       )
-      select d.*, coalesce(l.links, '[]'::jsonb) as links, ${deleteBlock} as delete_block_reason,
+      select d.*, coalesce(l.links, '[]'::jsonb) as links, dr.reason as delete_block_reason,
         va_workflow_is_removed(d.tenant_id,'document',d.id) as archived,
         (select wr.archived_at from workflow_removals wr where wr.tenant_id=d.tenant_id and wr.entity_kind='document' and wr.entity_id=d.id and wr.restored_at is null) as archived_at
       from selected_documents d left join document_links l on l.document_id = d.id
+        left join delete_reasons dr on dr.id = d.id
       order by d.date desc, d.created_at desc`);
     return (result.rows as DocumentRow[]).map(mapRow);
   }

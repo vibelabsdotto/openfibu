@@ -40,6 +40,8 @@ import {
   assertWorkflowRecordActive,
   deleteWorkflowRecord,
   readWorkflowRemoval,
+  readWorkflowRemovals,
+  workflowRemovalOf,
   workflowRecordFilter,
   type WorkflowDeleteResult,
 } from '../common/workflow-removal';
@@ -821,13 +823,11 @@ export class BookingsService {
       group.push(c);
       byParent.set(key, group);
     }
-    return Promise.all(
+    return this.removalDetailsBatch(
       rows.map((r) =>
-        this.removalDetails(
-          withChildren(mapBase(r), byParent.get(String(r.id)) ?? []),
-          tx,
-        ),
+        withChildren(mapBase(r), byParent.get(String(r.id)) ?? []),
       ),
+      tx,
     );
   }
 
@@ -1558,13 +1558,28 @@ export class BookingsService {
     record: BookingShape,
     tx: DbExecutor,
   ): Promise<RetainedBookingShape> {
-    return {
-      ...record,
-      ...(await readWorkflowRemoval(tx, 'booking', record.id)),
-      entries: await Promise.all(
-        record.entries.map((entry) => this.removalDetails(entry, tx)),
-      ),
+    const [retained] = await this.removalDetailsBatch([record], tx);
+    return retained;
+  }
+
+  /** One removal-state statement for all heads and their nested entries. */
+  private async removalDetailsBatch(
+    records: BookingShape[],
+    tx: DbExecutor,
+  ): Promise<RetainedBookingShape[]> {
+    const ids: string[] = [];
+    const collect = (record: BookingShape): void => {
+      ids.push(record.id);
+      record.entries.forEach(collect);
     };
+    records.forEach(collect);
+    const removals = await readWorkflowRemovals(tx, 'booking', ids);
+    const retain = (record: BookingShape): RetainedBookingShape => ({
+      ...record,
+      ...workflowRemovalOf(removals, record.id),
+      entries: record.entries.map(retain),
+    });
+    return records.map(retain);
   }
 
   // -- internals ----------------------------------------------------------
