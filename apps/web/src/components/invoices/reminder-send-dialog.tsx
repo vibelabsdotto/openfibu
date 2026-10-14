@@ -1,16 +1,21 @@
 "use client"
 
 import { useEffect, useMemo, useRef, useState } from "react"
+import { PlusIcon } from "lucide-react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
+import { Drawer, DrawerContent, DrawerDescription, DrawerFooter, DrawerHeader, DrawerTitle } from "@/components/ui/drawer"
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
+import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/components/ui/item"
+import { Separator } from "@/components/ui/separator"
+import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
 import { authClient } from "@/lib/auth-client"
 import { currentInvoiceOwner, invoiceRequest, type InvoiceOwner } from "@/lib/invoice-api"
-import { assertReminder, reminderRequest, ReminderApiError, type Reminder } from "@/lib/reminders"
+import { assertReminder, reminderLevelLabel, reminderRequest, ReminderApiError, type Reminder } from "@/lib/reminders"
 
 type Attempt = {
   attempt: string; idempotency_key: string; to: string; cc: string[]; bcc: string[];
@@ -39,6 +44,14 @@ const knownAdmissionErrors = new Set(["missing_recipient", "invalid_recipient", 
 const split = (raw: string) => raw.split(/[,;\s]+/).map((value) => value.trim()).filter(Boolean)
 const errorText = (cause: unknown) => cause instanceof ReminderApiError
   ? messages[cause.code] ?? cause.message : cause instanceof Error ? cause.message : "Der Auftrag ist nicht bestätigt. Bitte den Versandstand prüfen."
+const formatStarted = (value: string) => {
+  const time = Date.parse(value)
+  return Number.isFinite(time) ? new Intl.DateTimeFormat("de-DE", { dateStyle: "medium", timeStyle: "short" }).format(new Date(time)) : value
+}
+const formatEur = (value: string) => {
+  const amount = Number(value)
+  return Number.isFinite(amount) ? new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR" }).format(amount) : `${value} EUR`
+}
 
 function checked(value: unknown, target: Reminder): SavedReminder {
   const saved = assertReminder(value) as SavedReminder
@@ -69,6 +82,8 @@ function ReminderSendForm({ reminder, owner, onClose, onSent, finalFocus }: { re
   const [to, setTo] = useState(""), [cc, setCc] = useState(""), [bcc, setBcc] = useState("")
   const [busy, setBusy] = useState(false), [loaded, setLoaded] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [open, setOpen] = useState(true)
+  const [copiesOpen, setCopiesOpen] = useState(false)
   const lock = useRef(false)
   const life = useRef({ active: true })
 
@@ -144,7 +159,7 @@ function ReminderSendForm({ reminder, owner, onClose, onSent, finalFocus }: { re
         if (match.status === "provider_accepted") {
           clearConfirmed(cmd)
           toast.add({ title: "Mahnung vom Versanddienst angenommen", description: "Die Annahme ist kein Zustellnachweis.", type: "success", timeout: 5000 })
-          onSent(); onClose()
+          onSent(); setOpen(false)
         } else if (match.status === "failed") {
           clearConfirmed(cmd)
           setError("Dieser Versuch wurde nachweislich nicht versandt. Ein neuer Auftrag ist nach Prüfung der Empfänger möglich.")
@@ -160,25 +175,79 @@ function ReminderSendForm({ reminder, owner, onClose, onSent, finalFocus }: { re
     }
   }
 
-  return <Dialog open onOpenChange={(open) => { if (!open && !busy) onClose() }}>
-    <DialogContent finalFocus={finalFocus} className="max-h-[90dvh] overflow-y-auto sm:max-w-xl">
-      <DialogHeader><DialogTitle>Mahnung per E-Mail versenden</DialogTitle><DialogDescription>Rechnung {reminder.invoice_number ?? reminder.invoice_id}. Stufe {saved?.level ?? reminder.level}. Interne Notizen werden nicht mitgesandt.</DialogDescription></DialogHeader>
-      <FieldGroup>
-        <Field><FieldLabel htmlFor="reminder-send-to">Empfänger</FieldLabel><Input id="reminder-send-to" type="email" value={to} disabled={!loaded || busy || !!command || blocked} onChange={(event) => setTo(event.target.value)} /></Field>
-        <Field><FieldLabel htmlFor="reminder-send-cc">Kopie, CC</FieldLabel><Input id="reminder-send-cc" value={cc} disabled={!loaded || busy || !!command || blocked} onChange={(event) => setCc(event.target.value)} /></Field>
-        <Field><FieldLabel htmlFor="reminder-send-bcc">Verdeckte Kopie, BCC</FieldLabel><Input id="reminder-send-bcc" value={bcc} disabled={!loaded || busy || !!command || blocked} onChange={(event) => setBcc(event.target.value)} /><FieldDescription>Adressen durch Komma trennen. Zusammen höchstens zehn Kopien. Freie Empfänger benötigen die serverseitige Freigabe.</FieldDescription></Field>
-      </FieldGroup>
-      {saved?.send_attempts.map((attempt) => <section key={attempt.attempt} className="flex flex-col gap-2 rounded-lg border p-3 text-sm [overflow-wrap:anywhere]" aria-label="E-Mail-Versandversuch">
-        <strong>{labels[attempt.status]}</strong><span>{attempt.started_at}</span><span>An: {attempt.to}</span>
-        {!!attempt.cc.length && <span>CC: {attempt.cc.join(", ")}</span>}{!!attempt.bcc.length && <span>BCC: {attempt.bcc.join(", ")}</span>}
-        <span>Offen beim Auftrag: {attempt.evidence.remaining_eur} EUR</span><span>Auftrag: {attempt.idempotency_key}</span>
-      </section>)}
-      {error && <Alert variant="destructive"><AlertTitle>Versandstand prüfen</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>}
-      <DialogFooter className="flex-wrap">
-        <Button variant="outline" disabled={busy} onClick={onClose}>Schließen</Button>
-        <Button variant="outline" disabled={!loaded || busy} onClick={() => void run("read")}>Status prüfen</Button>
-        <Button disabled={!loaded || busy || !!currentAttempt || !command && (blocked || !to.trim())} onClick={() => void run("send")} className="h-auto min-h-8 whitespace-normal">{busy && <Spinner data-icon="inline-start" />}{command ? "Gespeicherten Auftrag fortsetzen" : "Mahnung versenden"}</Button>
-      </DialogFooter>
-    </DialogContent>
-  </Dialog>
+  return <Drawer open={open} swipeDirection="right"
+    onOpenChange={(next, details) => {
+      if (next) return
+      if (busy) details.cancel()
+      else setOpen(false)
+    }}
+    onOpenChangeComplete={(next) => { if (!next) onClose() }}
+  >
+    <DrawerContent finalFocus={finalFocus} className="h-dvh w-full max-w-full sm:w-[min(32rem,calc(100vw-3rem))] motion-reduce:transition-none">
+      <DrawerHeader className="gap-1 p-4 sm:p-6">
+        <DrawerTitle>{reminderLevelLabel(saved?.level ?? reminder.level)} senden</DrawerTitle>
+        <DrawerDescription>Rechnung {reminder.invoice_number ?? reminder.invoice_id}. Interne Notizen gehen nicht mit.</DrawerDescription>
+      </DrawerHeader>
+      <Separator />
+      <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-4 sm:p-6">
+        {error && <Alert variant="destructive"><AlertTitle>Versandstand prüfen</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>}
+        {!loaded && !error ? (
+          <div role="status" aria-label="Versandstand wird geladen" className="flex flex-col gap-3">
+            <Skeleton className="h-4 w-24" />
+            <Skeleton className="h-8 w-full" />
+          </div>
+        ) : (
+          <FieldGroup className="gap-4">
+            {!command && blocked && loaded && (
+              <Alert role="note">
+                <AlertTitle>Bereits beauftragt</AlertTitle>
+                <AlertDescription>Für diese Mahnung gibt es schon einen Versand. Den Stand siehst du unten.</AlertDescription>
+              </Alert>
+            )}
+            <Field>
+              <FieldLabel htmlFor="reminder-send-to">Empfänger</FieldLabel>
+              <Input id="reminder-send-to" type="email" value={to} disabled={!loaded || busy || !!command || blocked} onChange={(event) => setTo(event.target.value)} />
+            </Field>
+            <Collapsible open={copiesOpen || !!cc || !!bcc} onOpenChange={setCopiesOpen}>
+              {!(copiesOpen || cc || bcc) && (
+                <CollapsibleTrigger render={<Button variant="ghost" size="sm" className="w-fit" disabled={!loaded || busy || !!command || blocked} />}>
+                  <PlusIcon data-icon="inline-start" />
+                  CC oder BCC hinzufügen
+                </CollapsibleTrigger>
+              )}
+              <CollapsibleContent>
+                <FieldGroup className="gap-4">
+                  <Field><FieldLabel htmlFor="reminder-send-cc">CC</FieldLabel><Input id="reminder-send-cc" value={cc} disabled={!loaded || busy || !!command || blocked} onChange={(event) => setCc(event.target.value)} /></Field>
+                  <Field><FieldLabel htmlFor="reminder-send-bcc">BCC</FieldLabel><Input id="reminder-send-bcc" value={bcc} disabled={!loaded || busy || !!command || blocked} onChange={(event) => setBcc(event.target.value)} /><FieldDescription>Mehrere Adressen mit Komma trennen. Höchstens zehn Kopien.</FieldDescription></Field>
+                </FieldGroup>
+              </CollapsibleContent>
+            </Collapsible>
+          </FieldGroup>
+        )}
+        {!!saved?.send_attempts.length && <section aria-labelledby="reminder-send-history" className="flex flex-col gap-3">
+          <h3 id="reminder-send-history" className="text-sm font-medium">Versandverlauf</h3>
+          <ItemGroup className="gap-2">
+            {saved.send_attempts.map((attempt) => <Item key={attempt.attempt} role="listitem" variant="outline" size="sm" aria-label="E-Mail-Versandversuch">
+              <ItemContent className="min-w-0">
+                <ItemTitle className="flex-wrap">{labels[attempt.status]}</ItemTitle>
+                <ItemDescription className="line-clamp-none [overflow-wrap:anywhere]">
+                  {formatStarted(attempt.started_at)} an {attempt.to}
+                  {!!attempt.cc.length && <><br />CC: {attempt.cc.join(", ")}</>}
+                  {!!attempt.bcc.length && <><br />BCC: {attempt.bcc.join(", ")}</>}
+                  <br />Offen beim Auftrag: {formatEur(attempt.evidence.remaining_eur)}
+                </ItemDescription>
+                <ItemDescription className="text-xs [overflow-wrap:anywhere]">Auftrag {attempt.idempotency_key}</ItemDescription>
+              </ItemContent>
+            </Item>)}
+          </ItemGroup>
+        </section>}
+      </div>
+      <Separator />
+      <DrawerFooter className="flex-row flex-wrap justify-end gap-2 p-4 sm:p-6">
+        <Button variant="outline" disabled={busy} onClick={() => setOpen(false)}>Schließen</Button>
+        {(!!command || !!saved?.send_attempts.length) && <Button variant="outline" disabled={!loaded || busy} onClick={() => void run("read")}>Status prüfen</Button>}
+        {!(loaded && !command && blocked) && <Button disabled={!loaded || busy || !!currentAttempt || !command && (blocked || !to.trim())} onClick={() => void run("send")} className="h-auto min-h-8 whitespace-normal">{busy && <Spinner data-icon="inline-start" aria-hidden />}{command ? "Gespeicherten Auftrag fortsetzen" : "Senden"}</Button>}
+      </DrawerFooter>
+    </DrawerContent>
+  </Drawer>
 }

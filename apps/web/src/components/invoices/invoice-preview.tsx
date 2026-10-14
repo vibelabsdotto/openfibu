@@ -141,7 +141,7 @@ function RequestedPreview({
         if (active)
           setResult({
             status: "error",
-            message: "Die Vorschau dauert zu lange. Bitte erneut versuchen.",
+            message: "Die Vorschau hat zu lange gedauert. Versuch es erneut.",
           });
       }, 30000);
       const current = () => active && !controller.signal.aborted;
@@ -259,8 +259,8 @@ function RequestedPreview({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-xs text-muted-foreground" role="status">
           {originalId
-            ? "Archiviertes Original • unverändert"
-            : "Vorschau • ungespeicherte Angaben"}
+            ? "Archiviertes Original"
+            : "Vorschau mit deinen aktuellen Eingaben, nicht gespeichert"}
         </p>
         <Button
           variant="outline"
@@ -271,7 +271,7 @@ function RequestedPreview({
           }
         >
           <ExternalLinkIcon data-icon="inline-start" />
-          Vorschau öffnen
+          In neuem Tab öffnen
         </Button>
       </div>
       <iframe
@@ -284,13 +284,6 @@ function RequestedPreview({
         referrerPolicy="no-referrer"
         className="min-h-80 w-full flex-1 rounded-lg border bg-muted"
       />
-      <p className="text-xs text-muted-foreground">
-        Falls dein Browser das PDF hier nicht anzeigt, öffne die Vorschau in
-        einem neuen Tab.{" "}
-        {originalId
-          ? "Die Originaldatei wird nicht neu erzeugt oder verändert."
-          : "Es wird keine Rechnung gespeichert oder finalisiert."}
-      </p>
     </section>
   );
 }
@@ -341,10 +334,6 @@ function PreviewLoading() {
           <Spinner aria-hidden="true" className="motion-reduce:animate-none" />
         </EmptyMedia>
         <EmptyTitle>Vorschau wird erstellt</EmptyTitle>
-        <EmptyDescription>
-          Das PDF wird mit deinen aktuellen Angaben berechnet. Es wird nichts
-          gespeichert.
-        </EmptyDescription>
       </EmptyHeader>
     </Empty>
   );
@@ -360,14 +349,13 @@ function IncompletePreview({ fields }: { fields: FieldIssue[] }) {
           </EmptyMedia>
           <EmptyTitle>Für die Vorschau fehlen noch Angaben</EmptyTitle>
           <EmptyDescription>
-            Ergänze oder korrigiere die Angaben unter Daten. Die Vorschau
-            verwendet nur deine Eingaben, keine Beispieldaten.
+            Ergänze sie unter Daten, dann erscheint hier das PDF.
           </EmptyDescription>
         </EmptyHeader>
       </Empty>
       {fields.length > 0 && (
         <Alert role="status">
-          <AlertTitle>Bitte prüfen</AlertTitle>
+          <AlertTitle>Es fehlt</AlertTitle>
           <AlertDescription>
             <ul className="flex list-disc flex-col gap-1 pl-4">
               {fields.slice(0, 5).map((field, index) => {
@@ -382,7 +370,7 @@ function IncompletePreview({ fields }: { fields: FieldIssue[] }) {
             </ul>
             {fields.length > 5 && (
               <p className="mt-2">
-                Weitere Hinweise findest du bei den jeweiligen Eingabefeldern.
+                Weitere Hinweise stehen an den Feldern.
               </p>
             )}
           </AlertDescription>

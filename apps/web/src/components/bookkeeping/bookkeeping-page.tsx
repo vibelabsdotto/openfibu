@@ -28,13 +28,20 @@ export function BookkeepingPage({ userId, year }: { userId: string; year: number
   const current = result?.token === token ? result : null
   const owner = current?.owner
   const matched = owner && user?.id === owner.userId && user.tenantId === owner.tenantId && sessionId === owner.sessionId
-  if (!matched) return <div className="mx-auto flex w-full max-w-7xl flex-col gap-5 p-4 md:p-8"><h1 className="text-2xl font-semibold tracking-tight">Buchhaltung</h1>{current?.error || (!session.isPending && !user) ? <Alert variant="destructive"><AlertTitle>Sitzung nicht bestätigt</AlertTitle><AlertDescription>{current?.error ?? "Bitte erneut anmelden. Auswahl, Details und Vorschau sind ausgeblendet."}<Button variant="outline" className="w-fit" onClick={() => setRevision((value) => value + 1)}>Sitzung erneut prüfen</Button></AlertDescription></Alert> : <div role="status" aria-label="Sitzung wird geprüft" className="flex flex-col gap-3"><Skeleton className="h-10 w-48" /><Skeleton className="h-48 w-full" /></div>}</div>
+  if (!matched) return <div className="mx-auto flex w-full max-w-7xl flex-col gap-5 p-4 md:p-8"><h1 className="text-2xl font-semibold tracking-tight">Buchhaltung</h1>{current?.error || (!session.isPending && !user) ? <Alert variant="destructive"><AlertTitle>Sitzung nicht bestätigt</AlertTitle><AlertDescription>{current?.error ?? "Bitte melde dich erneut an. Bis dahin bleiben Buchungen ausgeblendet."}<Button variant="outline" className="w-fit" onClick={() => setRevision((value) => value + 1)}>Sitzung erneut prüfen</Button></AlertDescription></Alert> : <div role="status" aria-label="Sitzung wird geprüft" className="flex flex-col gap-3"><Skeleton className="h-10 w-48" /><Skeleton className="h-48 w-full" /></div>}</div>
   return <BookkeepingContent key={ownerKey(owner)} owner={owner} year={year} />
+}
+/** `?booking=<id>` opens that journal entry directly, e.g. from a UStVA source row. */
+function linkedBooking() {
+  const id = new URLSearchParams(window.location.search).get("booking")
+  return id && id.length <= 100 ? id : null
 }
 function BookkeepingContent({ owner, year }: { owner: BookkeepingOwner; year: number }) {
   const [tab, setTab] = useState("journal")
+  // Rendered only after the client-side owner check, so reading the URL cannot cause a hydration mismatch.
+  const [initialBooking] = useState(linkedBooking)
   return <div className="mx-auto flex w-full max-w-7xl flex-col gap-6 p-4 md:p-8">
-    <header className="flex min-w-0 flex-col gap-2"><h1 id="bookkeeping-title" tabIndex={-1} className="text-2xl font-semibold tracking-tight">Buchhaltung</h1><p className="text-sm text-muted-foreground">Buchungen nachvollziehen, Perioden sperren und Anlagen verwalten.</p></header>
-    <Tabs value={tab} onValueChange={setTab} className="min-w-0 gap-6"><div className="min-w-0 overflow-x-auto border-b pb-1"><TabsList variant="line" className="w-max justify-start gap-4 px-0" aria-label="Buchhaltungsbereiche"><TabsTrigger value="journal">Buchungen</TabsTrigger><TabsTrigger value="assets">Anlagen</TabsTrigger></TabsList></div><TabsContent value="journal" className="min-w-0"><JournalTab owner={owner} /></TabsContent><TabsContent value="assets" className="min-w-0"><AssetsTab owner={owner} year={year} /></TabsContent></Tabs>
+    <h1 id="bookkeeping-title" tabIndex={-1} className="text-2xl font-semibold tracking-tight outline-none">Buchhaltung</h1>
+    <Tabs value={tab} onValueChange={setTab} className="min-w-0 gap-6"><div className="min-w-0 overflow-x-auto border-b pb-1"><TabsList variant="line" className="w-max justify-start gap-4 px-0" aria-label="Buchhaltungsbereiche"><TabsTrigger value="journal">Buchungen</TabsTrigger><TabsTrigger value="assets">Anlagen</TabsTrigger></TabsList></div><TabsContent value="journal" className="min-w-0"><JournalTab owner={owner} initialBooking={initialBooking} /></TabsContent><TabsContent value="assets" className="min-w-0"><AssetsTab owner={owner} year={year} /></TabsContent></Tabs>
   </div>
 }

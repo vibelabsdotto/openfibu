@@ -4,15 +4,18 @@ import { useEffect, useRef, useState } from "react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Badge } from "@/components/ui/badge"
+import { Drawer, DrawerContent, DrawerDescription, DrawerFooter, DrawerHeader, DrawerTitle } from "@/components/ui/drawer"
+import { Separator } from "@/components/ui/separator"
+import { Skeleton } from "@/components/ui/skeleton"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
-import { BookkeepingApiError, BookkeepingUiError, bookkeepingError, bookkeepingIssue, bookkeepingRequest, confirmPosting, currentBookkeepingOwner, pendingPosting, sameIds, storePosting, validJournal, type BookkeepingOwner, type PostingIntent, type PostingPreview, type PostingResult } from "@/lib/bookkeeping-api"
+import { BookkeepingApiError, BookkeepingUiError, bookkeepingError, bookkeepingRequest, confirmPosting, currentBookkeepingOwner, pendingPosting, sameIds, storePosting, validJournal, type BookkeepingOwner, type PostingIntent, type PostingPreview, type PostingResult } from "@/lib/bookkeeping-api"
 import { listPeriods } from "@/lib/periods"
-import { formatDate, formatMoney } from "@/lib/invoices"
-import { ResourceState } from "./bookkeeping-shared"
-import { TaxCatalogState, TaxDetails } from "@/components/taxes/tax-details"
+import { BookingIssues, BookingItemsTable } from "./booking-items"
+import { periodLabel } from "./period-lock-dialog"
+import { TaxCatalogState } from "@/components/taxes/tax-details"
 import { useTaxCaseCatalog } from "@/components/taxes/use-tax-case-catalog"
 
 /** Betroffene Perioden (JJJJ-MM) der Auswahl, aufsteigend, ohne Duplikate. */
@@ -105,26 +108,32 @@ export function PostingDialog({ owner, ids, opener, onClosed, onSaved }: { owner
     return null
   }
   const items = pending?.items ?? preview?.items ?? []
-  const dates = items.map((item) => item.booking_date).sort()
   const months = distinctMonths(items)
-  return <Dialog open={open} onOpenChange={(next, details) => { if (!next && busy) details.cancel(); else setOpen(next) }} onOpenChangeComplete={(next) => { if (!next) onClosed() }}>
-    <DialogContent showCloseButton={false} className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-2xl" finalFocus={() => succeeded.current ? stableDrawerFocus.current?.isConnected ? stableDrawerFocus.current : document.getElementById("bookkeeping-title") : opener.isConnected ? opener : document.getElementById("bookkeeping-title")}>
-      <DialogHeader><DialogTitle>{pending ? "Festschreibungsauftrag prüfen" : "Ausgewählte Buchungen festschreiben"}</DialogTitle><DialogDescription>Nur diese Buchungen werden atomar festgeschrieben. Danach sind sie nicht mehr frei bearbeitbar. Perioden werden hier nicht gesperrt. Nutze dafür die geprüfte Periodensperre im Buchungen-Tab.</DialogDescription></DialogHeader>
-      {error && <Alert variant="destructive"><AlertTitle>{pending ? "Ergebnis noch ungeklärt" : "Festschreibung nicht bestätigt"}</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>}
-      {pending ? <Alert><AlertTitle>Offener Auftrag dieser Sitzung</AlertTitle><AlertDescription>Der erste Auftrag kann bereits gespeichert sein oder noch laufen. Zuerst zurücklesen. „Denselben Auftrag fortsetzen“ verwendet unverändert dieselben IDs, denselben Fingerprint und denselben Wiederholungsschlüssel.</AlertDescription></Alert> : <ResourceState loading={!preview && !error} error={null} empty={false} onRetry={() => { setPreview(null); setReviewed(false); setError(null); setRevision((value) => value + 1) }} emptyTitle="Keine Auswahl" emptyDescription="Wähle Entwürfe aus.">{null}</ResourceState>}
-      <TaxCatalogState resource={catalog} />
-      {!!items.length && <><p className="text-sm font-medium">{items.length} {items.length === 1 ? "Buchung" : "Buchungen"} · {formatDate(dates[0])} bis {formatDate(dates.at(-1))}</p><ul className="flex max-h-60 flex-col gap-2 overflow-y-auto rounded-lg border p-3">{items.map((item) => <li key={item.id} className="flex flex-wrap justify-between gap-2 text-sm"><span className="min-w-0 break-words">{item.document_number || "Ohne Belegnummer"} · {formatDate(item.booking_date)}<span className="block text-xs text-muted-foreground">{item.notes || "Ohne Buchungstext"}</span></span><span className="tabular-nums">{formatMoney(item.amount, item.currency)}</span><TaxDetails value={item} catalog={catalog.data} /></li>)}</ul></>}
-      {months.length > 0 && <div className="flex flex-col gap-2">
-        <p className="text-sm font-medium">Betroffene Perioden</p>
-        <p className="text-sm text-muted-foreground">{months.map((month) => lockedMonths === null ? month : lockedMonths.has(month) ? `${month} (gesperrt)` : `${month} (offen)`).join(" · ")}</p>
-
-      </div>}
-      {preview && [...preview.blocking_issues, ...preview.warning_issues].map((issue, index) => <Alert key={`${issue.id}:${issue.code}:${index}`} variant={index < preview.blocking_issues.length ? "destructive" : "default"}><AlertTitle>{index < preview.blocking_issues.length ? "Blocker" : "Hinweis"}: {preview.items.find((item) => item.id === issue.id)?.document_number || issue.id}</AlertTitle><AlertDescription>{bookkeepingIssue(issue.code)}<span className="mt-1 block text-xs">Prüfcode: {issue.code}</span></AlertDescription></Alert>)}
-      {!pending && preview?.can_post && !preview.blocking_issues.length && <Field orientation="horizontal"><Checkbox id="posting-reviewed" checked={reviewed} disabled={busy} onCheckedChange={setReviewed} /><FieldLabel htmlFor="posting-reviewed">Ich habe die Auswahl geprüft und möchte genau diese Buchungen unveränderbar festschreiben.</FieldLabel></Field>}
-      <DialogFooter className="flex-wrap">
-        <Button variant="outline" disabled={busy} onClick={() => setOpen(false)}>{pending ? "Schließen, Auftrag bleibt offen" : "Abbrechen"}</Button>
-        {pending ? <><Button variant="outline" className="h-auto min-h-8 whitespace-normal" disabled={busy} onClick={() => run((signal) => confirmPosting(owner, pending, signal))}>Gespeicherten Stand prüfen</Button><Button className="h-auto min-h-8 whitespace-normal" disabled={busy} onClick={() => run((signal) => commit(pending, signal))}>{busy && <Spinner data-icon="inline-start" />}Denselben Auftrag fortsetzen</Button></> : preview?.can_post && !preview.blocking_issues.length ? <Button disabled={busy || !reviewed || !storageReady} onClick={() => { if (preview && reviewed) run((signal) => commit({ ids: [...preview.ids], expected_fingerprint: preview.fingerprint, idempotency_key: crypto.randomUUID(), items: preview.items }, signal)) }}>{busy && <Spinner data-icon="inline-start" />}Jetzt festschreiben</Button> : error || preview ? <Button variant="outline" disabled={busy || !storageReady} onClick={() => { setPreview(null); setReviewed(false); setError(null); setRevision((value) => value + 1) }}>Auswahl erneut prüfen</Button> : null}
-      </DialogFooter>
-    </DialogContent>
-  </Dialog>
+  return <Drawer open={open} swipeDirection="right" onOpenChange={(next, details) => { if (!next && busy) details.cancel(); else setOpen(next) }} onOpenChangeComplete={(next) => { if (!next) onClosed() }}>
+    <DrawerContent className="h-dvh w-full max-w-full sm:w-[min(48rem,calc(100vw-3rem))] motion-reduce:transition-none" finalFocus={() => succeeded.current ? stableDrawerFocus.current?.isConnected ? stableDrawerFocus.current : document.getElementById("bookkeeping-title") : opener.isConnected ? opener : document.getElementById("bookkeeping-title")}>
+      <DrawerHeader className="p-4 sm:p-6"><DrawerTitle>{pending ? "Offene Festschreibung prüfen" : items.length === 1 ? "Buchung festschreiben" : "Buchungen festschreiben"}</DrawerTitle><DrawerDescription>{pending ? "Ein früherer Auftrag dieser Sitzung ist noch nicht bestätigt." : "Festgeschriebene Buchungen lassen sich danach nur noch per Korrektur ändern. Der Monat wird dabei nicht gesperrt."}</DrawerDescription></DrawerHeader>
+      <Separator />
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-5 overflow-y-auto p-4 *:shrink-0 sm:p-6">
+        {error && <Alert variant="destructive"><AlertTitle>{pending ? "Ergebnis noch ungeklärt" : "Festschreibung nicht bestätigt"}</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>}
+        {pending ? <Alert><AlertTitle>Erst den Stand prüfen</AlertTitle><AlertDescription>Der Auftrag kann schon gespeichert sein oder noch laufen. „Gespeicherten Stand prüfen“ liest ihn zurück. „Denselben Auftrag fortsetzen“ sendet ihn unverändert mit demselben Wiederholungsschlüssel.</AlertDescription></Alert>
+          : !preview && !error && <div role="status" aria-label="Vorschau wird geladen" className="flex flex-col gap-3"><Skeleton className="h-10 w-1/2" /><Skeleton className="h-32 w-full" /></div>}
+        <TaxCatalogState resource={catalog} />
+        {!!items.length && <>
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-lg font-medium tabular-nums">{items.length === 1 ? "1 Buchung" : `${items.length} Buchungen`}</p>
+            {months.map((month) => <Badge key={month} variant={lockedMonths?.has(month) ? "destructive" : "outline"}>{periodLabel(month)}{lockedMonths === null ? "" : lockedMonths.has(month) ? ", gesperrt" : ", offen"}</Badge>)}
+            {preview && (preview.blocking_issues.length ? <Badge variant="destructive">{preview.blocking_issues.length} Blocker</Badge> : <Badge variant="secondary">Bereit</Badge>)}
+          </div>
+          {preview && <BookingIssues blocking={preview.blocking_issues} warnings={preview.warning_issues} items={preview.items} fallback="Buchung" />}
+          <BookingItemsTable label="Festzuschreibende Buchungen" items={items} issues={preview ? [...preview.blocking_issues, ...preview.warning_issues] : []} catalog={catalog.data} />
+        </>}
+        {!pending && preview?.can_post && !preview.blocking_issues.length && <Field orientation="horizontal"><Checkbox id="posting-reviewed" checked={reviewed} disabled={busy} onCheckedChange={setReviewed} /><FieldLabel htmlFor="posting-reviewed">{items.length === 1 ? "Ich habe die Buchung geprüft. Sie wird unveränderbar festgeschrieben." : `Ich habe alle ${items.length} Buchungen geprüft. Sie werden unveränderbar festgeschrieben.`}</FieldLabel></Field>}
+      </div>
+      <Separator />
+      <DrawerFooter className="flex-row flex-wrap justify-end gap-2 p-4 sm:px-6">
+        <Button variant="outline" className="mr-auto" disabled={busy} onClick={() => setOpen(false)}>{pending ? "Schließen, Auftrag bleibt offen" : "Abbrechen"}</Button>
+        {pending ? <><Button variant="outline" className="h-auto min-h-8 whitespace-normal" disabled={busy} onClick={() => run((signal) => confirmPosting(owner, pending, signal))}>Gespeicherten Stand prüfen</Button><Button className="h-auto min-h-8 whitespace-normal" disabled={busy} onClick={() => run((signal) => commit(pending, signal))}>{busy && <Spinner data-icon="inline-start" />}Denselben Auftrag fortsetzen</Button></> : preview?.can_post && !preview.blocking_issues.length ? <Button disabled={busy || !reviewed || !storageReady} onClick={() => { if (preview && reviewed) run((signal) => commit({ ids: [...preview.ids], expected_fingerprint: preview.fingerprint, idempotency_key: crypto.randomUUID(), items: preview.items }, signal)) }}>{busy && <Spinner data-icon="inline-start" />}Festschreiben</Button> : error || preview ? <Button variant="outline" disabled={busy || !storageReady} onClick={() => { setPreview(null); setReviewed(false); setError(null); setRevision((value) => value + 1) }}>Auswahl erneut prüfen</Button> : null}
+      </DrawerFooter>
+    </DrawerContent>
+  </Drawer>
 }

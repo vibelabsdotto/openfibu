@@ -166,10 +166,10 @@ describe("Bankbewegungen erfassen mit echten UI-Controls und Offline-Antworten",
   }
   async function confirmCapture() {
     fireEvent.click(await screen.findByRole("checkbox", { name: "Umsatz auswählen: Kunde" }))
-    fireEvent.click(screen.getByRole("button", { name: "1 Bankbewegungen erfassen" }))
+    fireEvent.click(screen.getByRole("button", { name: "1 Umsatz übernehmen" }))
     const dialog = await screen.findByRole("alertdialog")
     expect(dialog.textContent).toContain("keine Zuordnung, keine Journalbuchung")
-    fireEvent.click(screen.getByRole("button", { name: "Bankbewegungen erfassen" }))
+    fireEvent.click(screen.getByRole("button", { name: "Umsätze übernehmen" }))
   }
   it("captures selected bank movements without a policy request, and confirms capture only after exact readback", async () => {
     let commitSent = false
@@ -206,7 +206,7 @@ describe("Bankbewegungen erfassen mit echten UI-Controls und Offline-Antworten",
     expect(alert.textContent).not.toMatch(/anderer Vorgang|parallel|neu laden|anmeld|laufender Schreibvorgang/i)
     expect(screen.queryByRole("button", { name: "Vorschau neu laden" })).toBeNull()
     expect(screen.queryByRole("button", { name: "Gespeicherten Stand prüfen" })).toBeNull()
-    expect(screen.getByRole("button", { name: "0 Bankbewegungen erfassen" }).hasAttribute("disabled")).toBe(true)
+    expect(screen.getByRole("button", { name: "0 Umsätze übernehmen" }).hasAttribute("disabled")).toBe(true)
     expect(bankingRequest).toHaveBeenCalledTimes(2)
     expect(onCommitted).not.toHaveBeenCalled()
   })
@@ -222,7 +222,7 @@ describe("Bankbewegungen erfassen mit echten UI-Controls und Offline-Antworten",
     fireEvent.click(screen.getByRole("button", { name: "Vorschau neu laden" }))
     await waitFor(() => expect(screen.getByRole("checkbox", { name: "Umsatz auswählen: Kunde" }).hasAttribute("disabled")).toBe(false))
     expect(screen.getByRole("checkbox", { name: "Umsatz auswählen: Kunde" }).getAttribute("aria-checked")).toBe("false")
-    expect(screen.getByRole("button", { name: "0 Bankbewegungen erfassen" }).hasAttribute("disabled")).toBe(true)
+    expect(screen.getByRole("button", { name: "0 Umsätze übernehmen" }).hasAttribute("disabled")).toBe(true)
     expect(vi.mocked(bankingRequest).mock.calls.filter(([, options]) => options?.method === "POST")).toHaveLength(1)
   })
 })

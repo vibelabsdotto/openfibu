@@ -3,6 +3,7 @@
 import { useCallback, useMemo, useState } from "react";
 import { PlusIcon } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -19,31 +20,35 @@ const areas: {
   value: CompanyArea;
   label: string;
   create: string;
+  created: string;
   saved: string;
 }[] = [
   {
     value: "contacts",
     label: "Kontakte",
     create: "Kontakt anlegen",
+    created: "Kontakt angelegt",
     saved: "Kontakt gespeichert",
   },
   {
     value: "own",
     label: "Mein Unternehmen",
-    create: "Unternehmen hinzufügen",
+    create: "Unternehmen anlegen",
+    created: "Unternehmen angelegt",
     saved: "Unternehmensdaten gespeichert",
   },
   {
     value: "products",
     label: "Produkte",
     create: "Produkt anlegen",
+    created: "Produkt angelegt",
     saved: "Produkt gespeichert",
   },
 ];
 export function CompanyDataPage({ userId }: { userId: string }) {
   const { owner, loading } = useInvoiceOwner(userId);
-  if (!owner) return <div className="p-4 md:p-8">{loading ? <p role="status">Sitzung wird geprüft …</p>
-    : <Alert variant="destructive"><AlertTitle>Sitzung nicht bestätigt</AlertTitle><AlertDescription>Bitte im gewünschten Konto erneut anmelden oder die Seite neu öffnen.</AlertDescription></Alert>}</div>;
+  if (!owner) return <div className="p-4 md:p-8">{loading ? <p role="status" className="text-sm text-muted-foreground">Sitzung wird geprüft …</p>
+    : <Alert variant="destructive"><AlertTitle>Sitzung nicht bestätigt</AlertTitle><AlertDescription>Lade die Seite neu oder melde dich erneut an.</AlertDescription></Alert>}</div>;
   return <OwnerCompanyDataPage key={`${owner.userId}:${owner.tenantId}:${owner.sessionId}`} userId={userId} owner={owner} />;
 }
 function OwnerCompanyDataPage({ userId, owner }: { userId: string; owner: InvoiceOwner }) {
@@ -87,8 +92,9 @@ function OwnerCompanyDataPage({ userId, owner }: { userId: string; owner: Invoic
   }
   function saved() {
     if (!selection) return;
+    const area = areas.find((item) => item.value === selection.area)!;
     toast.add({
-      title: areas.find((area) => area.value === selection.area)!.saved,
+      title: selection.id ? area.saved : area.created,
       type: "success",
       priority: "low",
       timeout: 5000,
@@ -103,15 +109,10 @@ function OwnerCompanyDataPage({ userId, owner }: { userId: string; owner: Invoic
   const currentArea = areas.find((area) => area.value === tab)!;
   return (
     <div className="mx-auto flex w-full max-w-7xl flex-col gap-6 p-4 md:p-8">
-      <header className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-        <div className="flex min-w-0 flex-col gap-2">
-          <h1 id="company-data-list-focus" tabIndex={-1} className="text-2xl font-semibold tracking-tight">
-            Unternehmensdaten
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            Kontakte, eigene Firmendaten und Produkte an einem Ort pflegen.
-          </p>
-        </div>
+      <header className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <h1 id="company-data-list-focus" tabIndex={-1} className="min-w-0 text-2xl font-semibold tracking-tight">
+          Unternehmensdaten
+        </h1>
         {!archived && <Button
           id="create-company-data"
           className="w-fit max-w-full shrink-0 whitespace-normal"
@@ -137,14 +138,19 @@ function OwnerCompanyDataPage({ userId, owner }: { userId: string; owner: Invoic
         <div className="min-w-0 overflow-x-auto border-b pb-1">
           <TabsList
             variant="line"
-            className="w-max justify-start gap-4 px-0"
+            className="w-max justify-start gap-2 px-0 sm:gap-4"
             aria-label="Unternehmensbereiche"
           >
-            {areas.map((area) => (
-              <TabsTrigger key={area.value} value={area.value}>
-                {area.label}
-              </TabsTrigger>
-            ))}
+            {areas.map((area) => {
+              const resource = area.value === "products" ? products : contacts;
+              const count = area.value === "products" ? products.rows.length : area.value === "own" ? ownRows.length : contactRows.length;
+              return (
+                <TabsTrigger key={area.value} value={area.value}>
+                  {area.label}
+                  {!resource.error && (resource.rows.length > 0 || !resource.loading) && <Badge variant="secondary" className="hidden tabular-nums sm:inline-flex">{count}</Badge>}
+                </TabsTrigger>
+              );
+            })}
           </TabsList>
         </div>
         {areas.map((area) => {
@@ -164,17 +170,16 @@ function OwnerCompanyDataPage({ userId, owner }: { userId: string; owner: Invoic
             >
               {area.value === "own" && (
                 <p className="text-sm text-muted-foreground">
-                  {archived ? "Archivierte Unternehmensangaben bleiben als historischer Stand lesbar. Sie stehen nicht für neue Entwürfe zur Auswahl." : "Diese Angaben werden für neue Rechnungsentwürfe übernommen. Bereits gespeicherte Rechnungssnapshots bleiben unverändert."}
+                  {archived ? "Archivierte Unternehmensangaben bleiben als historischer Stand lesbar. Sie stehen nicht für neue Entwürfe zur Auswahl." : "Neue Rechnungsentwürfe übernehmen diese Angaben als Absender. Bereits erstellte Rechnungen ändern sich nicht."}
                 </p>
               )}
               {resource.error ? (
                 <Alert variant="destructive">
                   <AlertTitle>{area.label} nicht geladen</AlertTitle>
-                  <AlertDescription>
-                    {resource.error}
+                  <AlertDescription className="flex flex-col items-start gap-3">
+                    <p>{resource.error}</p>
                     <Button
                       variant="outline"
-                      className="w-fit"
                       onClick={() => refresh(area.value)}
                     >
                       Erneut versuchen

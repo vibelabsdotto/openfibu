@@ -2,6 +2,7 @@
 
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react"
 import { createPortal } from "react-dom"
+import { cn } from "cn"
 import { Badge } from "@/components/ui/badge"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
@@ -27,8 +28,8 @@ export function EditorFooterAction({ children }: { children: ReactNode }) {
 }
 
 export type EditorActions = { onGuard: (guard: EditorGuard) => void; onClose: () => void; onSaved: () => void; onRemoved: (id: string) => void; finalFocus: () => HTMLElement | null | false }
-export function EditorDrawer({ title, hasTabs = false, opener, onClosed, onSaved, onRemoved, finalFocus, children }: {
-  title: string; hasTabs?: boolean; opener: HTMLElement; onClosed: () => void; onSaved: () => void
+export function EditorDrawer({ title, narrow = false, opener, onClosed, onSaved, onRemoved, finalFocus, children }: {
+  title: string; narrow?: boolean; opener: HTMLElement; onClosed: () => void; onSaved: () => void
   onRemoved: (id: string) => void; finalFocus: () => HTMLElement | null | false
   children: (actions: EditorActions) => ReactNode
 }) {
@@ -53,19 +54,19 @@ export function EditorDrawer({ title, hasTabs = false, opener, onClosed, onSaved
     <Drawer open={open} swipeDirection="right" onOpenChange={(next, details) => {
       if (!next) { details.cancel(); close() }
     }} onOpenChangeComplete={(next) => { if (!next) onClosed() }}>
-      <DrawerContent className="h-dvh w-full max-w-full sm:w-[min(54rem,calc(100vw-3rem))] motion-reduce:transition-none"
+      <DrawerContent className={cn("h-dvh w-full max-w-full motion-reduce:transition-none", narrow ? "sm:w-[min(40rem,calc(100vw-3rem))]" : "sm:w-[min(48rem,calc(100vw-3rem))]")}
         finalFocus={() => removed ? finalFocus() : opener.isConnected ? opener : finalFocus()}>
-        <DrawerHeader className={hasTabs ? "gap-2 p-4 pb-2 sm:p-6 sm:pb-2" : "gap-2 p-4 sm:p-6"}>
+        <DrawerHeader className="gap-2 p-4 sm:px-6">
           <DrawerTitle>{title}</DrawerTitle>
         </DrawerHeader>
-        {!hasTabs && <Separator />}
+        <Separator />
         {children({ onGuard: setGuard, onClose: close, onSaved: () => { setOpen(false); onSaved() }, onRemoved: (id) => { setRemoved(true); setOpen(false); onRemoved(id) }, finalFocus })}
         <AlertDialog open={discard} onOpenChange={setDiscard}>
           <AlertDialogContent>
             <AlertDialogHeader>
-              <AlertDialogTitle>{guard.uncertain ? "Ungeklärten Auftrag schließen?" : "Änderungen verwerfen?"}</AlertDialogTitle>
+              <AlertDialogTitle>{guard.uncertain ? "Schließen, ohne den Stand zu prüfen?" : "Änderungen verwerfen?"}</AlertDialogTitle>
               <AlertDialogDescription>{guard.uncertain
-                ? "Die Daten können bereits gespeichert sein. Der offene Auftrag bleibt in diesem Browser gesperrt, bis der gespeicherte Stand bestätigt wurde. Schließen macht keine Speicherung rückgängig."
+                ? "Die Daten sind vielleicht schon gespeichert. Speichern bleibt in diesem Browser gesperrt, bis du den gespeicherten Stand geprüft hast. Schließen macht nichts rückgängig."
                 : "Deine ungespeicherten Eingaben gehen verloren. Bereits gespeicherte Daten bleiben unverändert."}</AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
@@ -93,16 +94,16 @@ export function EditorFeedback({ error, attempt, busy, onConfirm }: {
 }) {
   const [candidate, setCandidate] = useState("")
   if (!error && !attempt) return null
-  return <Alert variant={error || attempt ? "destructive" : "default"}>
-    <AlertTitle>{attempt ? "Speicherung noch nicht bestätigt" : "Bitte Angaben prüfen"}</AlertTitle>
+  return <Alert variant="destructive">
+    <AlertTitle>{attempt ? "Speicherung noch nicht bestätigt" : "Speichern fehlgeschlagen"}</AlertTitle>
     <AlertDescription className="min-w-0">
       {error && <p className="break-words">{error}</p>}
       {attempt && <>
-        <p>Die Daten können bereits gespeichert sein. Speichern bleibt gesperrt, damit kein doppelter Auftrag entsteht. Das Rücklesen sendet keine Änderungen.</p>
+        <p>Die Daten sind vielleicht schon gespeichert. Damit nichts doppelt angelegt wird, bleibt Speichern gesperrt, bis du den gespeicherten Stand prüfst. Die Prüfung sendet keine Änderungen.</p>
         {attempt.id ? <p className="break-all">Datensatz-ID: {attempt.id}</p> : <Field data-disabled={busy}>
           <FieldLabel htmlFor="company-data-recovery-id">ID des vorhandenen Datensatzes</FieldLabel>
           <Input id="company-data-recovery-id" value={candidate} disabled={busy} onChange={(event) => setCandidate(event.target.value)} placeholder="UUID aus der Kontakt- oder Produktliste" />
-          <FieldDescription>Die Anlageantwort fehlt. Erst die Liste prüfen. Nur eine exakte Übereinstimmung aller gesendeten Angaben bestätigt den gewählten Datensatz.</FieldDescription>
+          <FieldDescription>Suche den Eintrag in der Liste und kopiere seine ID über das Aktionsmenü. Bestätigt wird er nur, wenn alle gesendeten Angaben exakt übereinstimmen.</FieldDescription>
         </Field>}
         <EditorFooterAction><Button type="button" variant="outline" disabled={busy || (!attempt.id && !isCompanyDataId(candidate))} className="h-auto min-h-8 whitespace-normal" onClick={() => onConfirm(attempt.id ?? candidate)}>
           {busy && <Spinner data-icon="inline-start" />}Gespeicherten Stand prüfen
@@ -114,10 +115,10 @@ export function EditorFeedback({ error, attempt, busy, onConfirm }: {
 export function EditorFooter({ busy, disabled, onClose, label = "Speichern", readOnly = false, removal }: { busy: boolean; disabled: boolean; onClose: () => void; label?: string; readOnly?: boolean; removal?: ReactNode }) {
   const footer = useContext(FooterContext)
   return <><Separator /><DrawerFooter className="flex-row flex-wrap justify-end gap-2 p-4 sm:px-6">
-    {removal}
+    {removal && <div className="mr-auto empty:hidden">{removal}</div>}
     <div ref={footer?.setTarget} className="flex flex-wrap gap-2 empty:hidden" />
     <Button type="button" variant="outline" disabled={busy} onClick={onClose}>{readOnly ? "Schließen" : "Abbrechen"}</Button>
-    {!readOnly && <Button type="submit" disabled={disabled}>{busy && <Spinner data-icon="inline-start" />}{busy ? "Wird geprüft …" : label}</Button>}
+    {!readOnly && <Button type="submit" disabled={disabled}>{busy && <Spinner data-icon="inline-start" aria-hidden />}{busy ? "Wird gespeichert …" : label}</Button>}
   </DrawerFooter></>
 }
 
@@ -133,6 +134,6 @@ export function CompanyRemoval({ kind, record, owner, disabled, onRemoved, final
   return <RemovalAction key={`${owner.userId}:${owner.tenantId}:${owner.sessionId}:${record.id}`}
     resource={kind} record={record} owner={owner} disabled={disabled}
     label={"display_name" in record ? record.display_name : record.name}
-    description="Der Datensatz wird gelöscht. Bestehende Verwendungen können die Löschung sperren. Historie und Rechnungsoriginale bleiben unverändert. Die Löschung lässt sich nicht rückgängig machen."
+    description="Wird der Eintrag schon verwendet, kann Löschen gesperrt sein. Bestehende Rechnungen und die Historie bleiben unverändert. Das Löschen lässt sich nicht rückgängig machen."
     onRemoved={onRemoved} finalFocus={finalFocus} />
 }

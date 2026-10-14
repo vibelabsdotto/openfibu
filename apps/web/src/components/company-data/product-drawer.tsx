@@ -1,9 +1,10 @@
 "use client"
 
 import { useEffect, useState } from "react"
+import { flushSync } from "react-dom"
 import { useRemovalPending } from "@/components/removal/removal-workflow"
-import { Checkbox } from "@/components/ui/checkbox"
-import { Field, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field"
+import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel, FieldSeparator } from "@/components/ui/field"
+import { Switch } from "@/components/ui/switch"
 import { productForm, productIssues, productPayload, sameCompanyData, type Product, type ProductForm } from "@/lib/company-data"
 import { EditorInput } from "./editor-fields"
 import { useEditorSession } from "./editor-session"
@@ -13,7 +14,7 @@ export function ProductDrawer({ productId, userId, opener, onClosed, onSaved, on
   productId?: string; userId: string; opener: HTMLElement; onClosed: () => void; onSaved: () => void
   onRemoved: (id: string) => void; finalFocus: () => HTMLElement | null | false
 }) {
-  return <EditorDrawer title={productId ? "Produkt" : "Produkt erstellen"}
+  return <EditorDrawer narrow title={productId ? "Produkt bearbeiten" : "Neues Produkt"}
     opener={opener} onClosed={onClosed} onSaved={onSaved} onRemoved={onRemoved} finalFocus={finalFocus}>
     {(actions) => <ProductEditor key={`${userId}:${productId ?? "new"}`} productId={productId} userId={userId} {...actions} />}
   </EditorDrawer>
@@ -37,40 +38,41 @@ function ProductFields({ session, onGuard, onClose, onSaved, onRemoved, finalFoc
   function update<K extends keyof ProductForm>(field: K, value: ProductForm[K]) { setForm((current) => ({ ...current, [field]: value })) }
   return <form className="flex min-h-0 flex-1 flex-col overflow-hidden" noValidate onSubmit={async (event) => {
     event.preventDefault()
+    const element = event.currentTarget
     if (locked) return
-    setSubmitted(true)
-    if (Object.keys(issues).length) return
+    // Render the field errors synchronously so focus can move to the first one.
+    flushSync(() => setSubmitted(true))
+    if (Object.keys(issues).length) {
+      element.querySelector<HTMLElement>("[aria-invalid=true]")?.focus()
+      return
+    }
     if (await session.save(productPayload(form), form)) onSaved()
   }}>
     <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-4 sm:p-6">
       <ArchiveNotice record={product} />
       <EditorFeedback error={session.error} attempt={session.pending} busy={session.busy} onConfirm={async (id) => { if (await session.confirm(id)) onSaved() }} />
-      <FieldSet disabled={locked}>
-        <FieldLegend>Produkt</FieldLegend>
+      <fieldset disabled={locked} className="contents">
         <FieldGroup>
-          <EditorInput label="Produktname" value={form.name} onChange={(value) => update("name", value)} required disabled={locked} issue={submitted ? issues.name : undefined} autoComplete="off" />
+          <EditorInput label="Name" value={form.name} onChange={(value) => update("name", value)} required disabled={locked} issue={submitted ? issues.name : undefined} autoComplete="off" />
           <EditorInput label="Beschreibung" value={form.description} onChange={(value) => update("description", value)} multiline disabled={locked} />
-          <EditorInput label="Einheit" value={form.unit} onChange={(value) => update("unit", value)} required disabled={locked} issue={submitted ? issues.unit : undefined} description="Zum Beispiel Stk, Std oder Monat." />
-        </FieldGroup>
-      </FieldSet>
-      <FieldSet disabled={locked}>
-        <FieldLegend>Preis und Umsatzsteuer</FieldLegend>
-        <FieldGroup className="grid gap-5 sm:grid-cols-2">
-          <EditorInput label="Nettopreis in EUR" value={form.price} onChange={(value) => update("price", value)} required inputMode="decimal" disabled={locked} issue={submitted ? issues.price : undefined} description="Bis zu vier Nachkommastellen, ohne Tausendertrennzeichen." />
-          <EditorInput label="Umsatzsteuer in %" value={form.tax_rate} onChange={(value) => update("tax_rate", value)} required inputMode="decimal" disabled={locked} issue={submitted ? issues.tax_rate : undefined} description="Zum Beispiel 19, 7 oder 0." />
-        </FieldGroup>
-      </FieldSet>
-      <FieldSet disabled={locked}>
-        <FieldLegend>Verfügbarkeit</FieldLegend>
-        <FieldGroup>
+          <FieldSeparator />
+          <div className="grid gap-5 sm:grid-cols-3">
+            <EditorInput label="Nettopreis" addon="€" value={form.price} onChange={(value) => update("price", value)} required inputMode="decimal" disabled={locked} issue={submitted ? issues.price : undefined} description="Ohne Tausenderpunkt, bis 4 Nachkommastellen." />
+            <EditorInput label="Einheit" value={form.unit} onChange={(value) => update("unit", value)} required disabled={locked} issue={submitted ? issues.unit : undefined} description="Zum Beispiel Stk oder Std." />
+            <EditorInput label="Umsatzsteuer" addon="%" value={form.tax_rate} onChange={(value) => update("tax_rate", value)} required inputMode="decimal" disabled={locked} issue={submitted ? issues.tax_rate : undefined} description="Zum Beispiel 19, 7 oder 0." />
+          </div>
+          <FieldSeparator />
           <Field orientation="horizontal" data-disabled={locked}>
-            <Checkbox id="product-active" checked={form.active} disabled={locked} onCheckedChange={(checked) => update("active", checked)} />
-            <FieldLabel htmlFor="product-active">Produkt aktiv</FieldLabel>
+            <FieldContent>
+              <FieldLabel htmlFor="product-active">Aktiv</FieldLabel>
+              <FieldDescription>Nur aktive Produkte stehen beim Erstellen von Rechnungen zur Auswahl.</FieldDescription>
+            </FieldContent>
+            <Switch id="product-active" checked={form.active} disabled={locked} onCheckedChange={(checked) => update("active", checked)} />
           </Field>
         </FieldGroup>
-      </FieldSet>
+      </fieldset>
     </div>
-    <EditorFooter busy={session.busy} disabled={locked} onClose={onClose} readOnly={archived}
+    <EditorFooter busy={session.busy} disabled={locked} onClose={onClose} readOnly={archived} label={product ? "Änderungen speichern" : "Produkt anlegen"}
       removal={<CompanyRemoval kind="articles" record={product} owner={session.loaded?.owner} disabled={locked || dirty} onRemoved={onRemoved} finalFocus={finalFocus} />} />
   </form>
 }

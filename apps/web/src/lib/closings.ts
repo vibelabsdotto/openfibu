@@ -151,7 +151,7 @@ export class ClosingApiError extends Error {
               : status === 409
                 ? "Der Vorgang wurde abgelehnt, weil sich der Stand geändert hat. Lade neu und prüfe die aktuelle Version."
                 : status === 400 || status === 422
-                  ? "Die Angaben wurden abgelehnt. Prüfe Jahr, Begründung und Dokument-IDs."
+                  ? "Die Angaben wurden abgelehnt. Prüfe Jahr, Begründung und Nachweis-ID."
                   : `Die Anfrage ist fehlgeschlagen (${status}).`
     )
   }

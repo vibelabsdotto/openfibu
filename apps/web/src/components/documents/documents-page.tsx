@@ -6,9 +6,9 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
   FileTextIcon,
-  PlusIcon,
   RefreshCwIcon,
   SearchIcon,
+  UploadIcon,
   XIcon,
 } from "lucide-react"
 
@@ -41,6 +41,7 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 
 import {
   Table,
@@ -73,9 +74,9 @@ import {
 const pageSize = 25
 const emptyDocuments: DocumentRecord[] = []
 const linkOptions = [
-  { value: "all", label: "Alle Verknüpfungen" },
-  { value: "linked", label: "Verknüpft" },
+  { value: "all", label: "Alle" },
   { value: "unlinked", label: "Nicht verknüpft" },
+  { value: "linked", label: "Verknüpft" },
 ]
 
 type DocumentSelection = {
@@ -390,7 +391,7 @@ function DocumentsWorkspace({ userId, sessionOwnerKey, sessionStatus }: {
         <div className="flex min-w-0 flex-col gap-2">
           <h1 className="text-2xl font-semibold tracking-tight">Belege</h1>
           <p className="text-sm text-muted-foreground">
-            Originalbelege sammeln, Angaben bearbeiten und mit vorhandenen Vorgängen verbinden.
+            Lade Rechnungen und Quittungen hoch und verknüpfe sie mit Umsätzen oder Buchungen.
           </p>
         </div>
         <Button
@@ -398,20 +399,20 @@ function DocumentsWorkspace({ userId, sessionOwnerKey, sessionStatus }: {
           id="create-document"
           className="w-fit shrink-0"
           disabled={!resource?.owner || !!resource.deletion}
-          title={resource?.deletion ? "Zuerst den offenen Löschauftrag prüfen" : undefined}
+          title={resource?.deletion ? "Prüfe zuerst den offenen Löschauftrag" : undefined}
           onClick={(event) => createDocument(event.currentTarget)}
         >
-          <PlusIcon data-icon="inline-start" />
-          Beleg erstellen
+          <UploadIcon data-icon="inline-start" />
+          Beleg hochladen
         </Button>
       </header>
-      {resource?.deletion && <Alert variant="destructive"><AlertTitle>Löschung noch nicht bestätigt</AlertTitle><AlertDescription><p className="break-all">{resource.deletion.document.number} · {resource.deletion.document.filename}</p><p>Der Auftrag kann bereits ausgeführt worden sein. Nur den Löschstatus prüfen, nicht erneut löschen.</p><Button variant="outline" className="h-auto min-h-8 w-fit whitespace-normal" onClick={(event) => openDocument(resource.deletion!.document.id, "data", event.currentTarget)}>Löschauftrag öffnen</Button></AlertDescription></Alert>}
+      {resource?.deletion && <Alert variant="destructive"><AlertTitle>Löschung noch nicht bestätigt</AlertTitle><AlertDescription><p className="break-all">Beleg {resource.deletion.document.number}, {resource.deletion.document.filename}</p><p>Die Löschung kann schon ausgeführt sein. Prüfe den Status, statt erneut zu löschen.</p><Button variant="outline" className="h-auto min-h-8 w-fit whitespace-normal" onClick={(event) => openDocument(resource.deletion!.document.id, "data", event.currentTarget)}>Löschstatus prüfen</Button></AlertDescription></Alert>}
       <section aria-label="Belegübersicht" className="flex min-w-0 flex-col gap-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
           <InputGroup className="min-w-0 sm:max-w-sm sm:flex-1">
             <InputGroupInput
               aria-label="Belege durchsuchen"
-              placeholder="Nummer, Dateiname oder Beschreibung suchen …"
+              placeholder="Nummer, Datei oder Beschreibung"
               value={query}
               onChange={(event) => {
                 table.getColumn("number")?.setFilterValue(event.target.value)
@@ -423,24 +424,20 @@ function DocumentsWorkspace({ userId, sessionOwnerKey, sessionStatus }: {
             </InputGroupAddon>
           </InputGroup>
           <div className="flex flex-wrap items-center gap-2">
-            <Select
-              items={linkOptions}
-              value={links}
-              onValueChange={(value) => filter("links", value ?? "all")}
+            <ToggleGroup
+              aria-label="Verknüpfungsstatus"
+              variant="outline"
+              spacing={0}
+              data-horizontal=""
+              value={[links]}
+              onValueChange={(value: string[]) => { if (value[0]) filter("links", value[0]) }}
             >
-              <SelectTrigger aria-label="Verknüpfungsstatus">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent alignItemWithTrigger={false}>
-                <SelectGroup>
-                  {linkOptions.map((option) => (
-                    <SelectItem key={option.value} value={option.value}>
-                      {option.label}
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-              </SelectContent>
-            </Select>
+              {linkOptions.map((option) => (
+                <ToggleGroupItem key={option.value} value={option.value} className="text-muted-foreground aria-pressed:text-foreground">
+                  {option.label}
+                </ToggleGroupItem>
+              ))}
+            </ToggleGroup>
             <Select
               items={years}
               value={year}
@@ -513,7 +510,7 @@ function DocumentsWorkspace({ userId, sessionOwnerKey, sessionStatus }: {
               <EmptyDescription>
                 {hasFilters
                   ? "Ändere die Suche oder setze die Filter zurück."
-                  : "Lade deinen ersten Originalbeleg hoch. Ein Beleg allein erzeugt noch keine Buchung."}
+                  : "Lade deine erste Rechnung oder Quittung hoch, als PDF oder Foto."}
               </EmptyDescription>
             </EmptyHeader>
             <EmptyContent>
@@ -524,8 +521,8 @@ function DocumentsWorkspace({ userId, sessionOwnerKey, sessionStatus }: {
                   disabled={!resource?.owner || !!resource.deletion}
                   onClick={(event) => createDocument(createButton.current ?? event.currentTarget)}
                 >
-                  <PlusIcon data-icon="inline-start" />
-                  Beleg erstellen
+                  <UploadIcon data-icon="inline-start" />
+                  Beleg hochladen
                 </Button>
               )}
             </EmptyContent>
@@ -592,7 +589,7 @@ function DocumentsWorkspace({ userId, sessionOwnerKey, sessionStatus }: {
             </div>
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <p role="status" className="text-sm text-muted-foreground">
-                {loading ? "Dokumente werden aktualisiert. " : ""}
+                {loading ? "Wird aktualisiert. " : ""}
                 {pageIndex * pageSize + 1}–{Math.min(currentPage * pageSize, filteredCount)} von {filteredCount} Belegen
               </p>
               <Pagination aria-label="Belegseiten" className="mx-0 w-auto justify-start">

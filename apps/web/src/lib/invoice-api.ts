@@ -1,5 +1,6 @@
 import { useMemo } from "react"
 import { authClient } from "@/lib/auth-client"
+import { readAuthSession } from "@/lib/auth-session"
 import {
   documentSettingsForm,
   isInvoiceDocumentId,
@@ -113,10 +114,7 @@ export async function currentInvoiceOwner(
   expectedUserId: string,
   expectedOwner?: InvoiceOwner,
 ): Promise<InvoiceOwner> {
-  const { data, error } = await authClient.getSession({
-    query: { disableCookieCache: true },
-    fetchOptions: { cache: "no-store" },
-  })
+  const { data, error } = await readAuthSession()
   const user = data?.user as
     { id?: string; tenantId?: string; disabled?: boolean } | undefined
   if (error || !user?.id || !user.tenantId || user.disabled)

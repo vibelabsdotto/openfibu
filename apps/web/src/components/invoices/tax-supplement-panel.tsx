@@ -28,16 +28,17 @@ import { Textarea } from "@/components/ui/textarea"
 import { toast } from "@/components/ui/toast"
 import { InvoiceSelect } from "./invoice-fields"
 import type { EditorGuard } from "./invoice-editor"
+import { InvoiceOptionalSection } from "./invoice-document-fields"
 
 const deliveryLabels = {
-  not_sent: "Finalisiert, noch nicht versandt",
+  not_sent: "Ausgestellt, noch nicht gesendet",
   sending: "Versand läuft",
   smtp_accepted: "Vom Versanddienst angenommen",
   failed: "Versand fehlgeschlagen",
   unknown: "Versandstatus unklar",
 }
 const completionLabels = {
-  not_required: "Keine fehlende Pflichtangabe",
+  not_required: "Nicht nötig",
   needs_supplement: "Steuerkennung muss noch ergänzt werden",
   needs_transmission: "Ergänzung finalisiert, Übermittlung noch offen",
   transmission_unknown: "Übermittlung der Ergänzung nicht bestätigt",
@@ -99,26 +100,28 @@ export function TaxSupplementPanel({ invoice, owner, onGuard, onSaved }: {
   const supported = invoice.invoice_format === "pdf" && !!invoice.pdf_sha256 && !invoice.xml_sha256 &&
     invoice.pdf_business_case === "domestic-standard" && invoice.pdf_recipient_consent === true
   const completion = invoice.tax_completion_status ?? (invoice.pending_tax ? "needs_supplement" : "not_required")
-  return <section aria-label="Steuerergänzung" className="flex min-w-0 flex-col gap-4">
+  return <InvoiceOptionalSection title="Steuerergänzung" summary={completionLabels[completion]}
+    forceOpen={completion !== "not_required"}>
+  <section aria-label="Steuerergänzung" className="flex min-w-0 flex-col gap-4">
     <div className="flex flex-wrap items-center gap-2">
-      <h3 className="text-base font-medium">Steuerergänzung</h3>
-      <Badge variant="outline">{completionLabels[completion]}</Badge>
+      <Badge variant={completion === "not_required" || completion === "provider_accepted" ? "outline" : "secondary"}>{completionLabels[completion]}</Badge>
     </div>
-    <p className="text-sm text-muted-foreground">Ein separater Beleg ergänzt eine fehlende Steuernummer oder deutsche USt-IdNr. Original, Beträge, Forderung, Zahlungen und Buchungen bleiben unverändert.</p>
+    <p className="text-sm text-muted-foreground">Ein eigener Beleg ergänzt eine fehlende Steuernummer oder USt-IdNr. Das Original und alle Beträge bleiben unverändert.</p>
     {invoice.pending_tax && completion !== "provider_accepted" && <Alert>
-      <AlertTitle>Vervollständigung noch offen</AlertTitle>
-      <AlertDescription>Die Rechnung wurde ohne vollständige Verkäufer-Steuerkennung ausgestellt. Nach tatsächlicher Erteilung ergänzen und ausdrücklich übermitteln. Kontrolle bis {formatDate(invoice.pending_tax.completion_due_date)}. Ein gespeicherter Entwurf oder ein Download erledigt diese Aufgabe nicht.</AlertDescription>
+      <AlertTitle>Steuerkennung bis {formatDate(invoice.pending_tax.completion_due_date)} ergänzen</AlertTitle>
+      <AlertDescription>Die Rechnung ging ohne vollständige Steuerkennung raus. Sobald du die Nummer hast: hier ergänzen und die Ergänzung senden. Speichern oder Herunterladen allein reicht nicht.</AlertDescription>
     </Alert>}
-    {!supported ? <Alert>
-      <AlertTitle>Dieses Original wird nicht unterstützt</AlertTitle>
-      <AlertDescription>Der Ergänzungsweg unterstützt ausschließlich freigegebene PDF-Originale ohne XML. XRechnung, hybride oder unbekannte Formate werden hier nicht korrigiert. Das archivierte Original bleibt über seinen bisherigen Download verfügbar.</AlertDescription>
+    {!supported ? <Alert role="note">
+      <AlertTitle>Für dieses Format nicht verfügbar</AlertTitle>
+      <AlertDescription>Ergänzungen gibt es nur für PDF-Rechnungen ohne XML. XRechnung und ZUGFeRD werden hier nicht korrigiert.</AlertDescription>
     </Alert> : !sameSession || !boundOwner ? <Alert variant="destructive">
       <AlertTitle>Sitzung nicht bestätigt</AlertTitle>
-      <AlertDescription>Die Ergänzung ist an Konto, Mandant und Sitzung gebunden. Bitte die Rechnung im ursprünglichen Konto neu öffnen.</AlertDescription>
+      <AlertDescription>Öffne die Rechnung im Konto, mit dem du angemeldet bist, erneut.</AlertDescription>
     </Alert> : <TaxSupplementWorkspace key={JSON.stringify([boundOwner, invoice.id, invoice.number, invoice.issue_date, invoice.pdf_sha256])}
       invoice={invoice} owner={boundOwner} canWrite={user?.role === "owner" && !invoice.archived && ["final", "sent", "partial", "paid", "overdue"].includes(invoice.status)}
       onGuard={onGuard} onSaved={onSaved} />}
   </section>
+  </InvoiceOptionalSection>
 }
 
 function TaxSupplementWorkspace({ invoice, owner, canWrite, onGuard, onSaved }: {

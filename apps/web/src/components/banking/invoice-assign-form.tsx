@@ -1,16 +1,20 @@
 "use client"
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { RefreshCwIcon } from "lucide-react"
 import { BookkeepingDrawer } from "@/components/bookkeeping/bookkeeping-shared"
 import { SourceLinks } from "@/components/bookkeeping/bookkeeping-sources"
 import { useBookkeepingResource } from "@/components/bookkeeping/use-bookkeeping-resource"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Combobox, ComboboxContent, ComboboxEmpty, ComboboxInput, ComboboxItem, ComboboxList } from "@/components/ui/combobox"
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Skeleton } from "@/components/ui/skeleton"
 import { toast } from "@/components/ui/toast"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { validBankDetail, type BankTransactionDetail } from "@/lib/bank-transactions"
 import {
   BookkeepingApiError, BookkeepingUiError, bookkeepingError, bookkeepingId,
@@ -53,9 +57,9 @@ type InvoiceAssignProps = {
 }
 
 const payableStatuses = ["final", "sent", "partial", "overdue", "paid"]
-const storageProblem = "Der offene Zahlungsauftrag ist nicht sicher lesbar oder speicherbar. Keine neue Zahlung senden. Diesen Auftrag in der ursprünglichen Sitzung klären."
-const unconfirmed = "Der ursprüngliche Zahlungsauftrag ist noch nicht vollständig bestätigt. Er kann bereits gespeichert sein oder noch laufen. Nur den Stand prüfen oder denselben Auftrag unverändert fortsetzen."
-const mismatch = "Zahlungsauftrag, Rechnung, Bankquelle und Journal stimmen nicht vollständig überein. Keine neue Zahlung senden; den ursprünglichen Auftrag fachlich klären."
+const storageProblem = "Der offene Zahlungsauftrag lässt sich nicht sicher lesen oder speichern. Sende keine neue Zahlung, sondern kläre ihn in der ursprünglichen Sitzung."
+const unconfirmed = "Der Zahlungsauftrag ist noch nicht bestätigt und kann schon gespeichert sein. Prüfe den gespeicherten Stand oder setze denselben Auftrag unverändert fort."
+const mismatch = "Zahlungsauftrag, Rechnung, Kontobewegung und Journal passen nicht zusammen. Sende keine neue Zahlung und kläre den ursprünglichen Auftrag fachlich."
 const storageKey = (owner: BookkeepingOwner, bankId: string) => `va:bookkeeping:invoice-assignment:${ownerKey(owner)}:${bankId}`
 const integer = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value)
 
@@ -301,7 +305,7 @@ function InvoiceAssignSession({ owner, row, opener, onSaved, onClosed }: Invoice
   const invoices = useBookkeepingResource<unknown>(owner, storageReady && !pending && !completed ? "/v1/invoices?type=invoice" : null, revision)
   const listValid = invoices.data === null || (Array.isArray(invoices.data) && invoices.data.every((item) => taxRecord(item) && bookkeepingId(item.id) && typeof item.status === "string" && typeof item.document_type === "string"))
   const candidates = Array.isArray(invoices.data) ? invoices.data.filter((item) => item.document_type === "invoice" && payableStatuses.includes(item.status)) : []
-  const listError = invoices.error ?? (!listValid || !candidates.every(validInvoice) ? "Die Rechnungsdaten konnten nicht vollständig bestätigt werden." : null)
+  const listError = invoices.error ?? (!listValid || !candidates.every(validInvoice) ? "Die Rechnungsdaten sind unvollständig. Lade die Rechnungen neu." : null)
   const payable = listError ? [] : candidates as PaymentInvoice[]
   const available = sourceAvailable(row)
   const canPay = storageReady && available && !pending && !busy && !completed && !!selected && selected.monthly_service === false && confirmed && !listError && !invoices.loading
@@ -322,7 +326,7 @@ function InvoiceAssignSession({ owner, row, opener, onSaved, onClosed }: Invoice
       // Clear only the exact intent whose readbacks just succeeded.
       clearConfirmed(success)
       setCompleted(true); setPending(null); setConfirmed(false)
-      toast.add({ title: "Zahlung erfasst und zurückgelesen", description: "Zahlung, Rechnungsstand und konkrete Journalzuordnung wurden bestätigt. Entwürfe werden erst mit der Periodensperre festgeschrieben.", type: "success", timeout: 6000 })
+      toast.add({ title: "Zahlung erfasst", description: "Rechnungsstand und Journalentwürfe sind bestätigt. Festgeschrieben wird mit der Periodensperre.", type: "success", timeout: 6000 })
       onSaved()
     }).catch((cause) => {
       if (!signal.aborted) setError(bookkeepingError(cause))
@@ -370,7 +374,7 @@ function InvoiceAssignSession({ owner, row, opener, onSaved, onClosed }: Invoice
       if (!validInvoice(invoice) || invoice.monthly_service !== false || !sameJson(invoiceSnapshot(invoice), chosen) ||
         !validBankDetail(bank, row.id) || !sourceAvailable(bank) || !sameBankSource(bank, row)) {
         setConfirmed(false)
-        throw new BookkeepingUiError("Rechnung oder Bankquelle haben sich geändert. Den Stand neu laden, die Rechnung erneut auswählen und bestätigen. Es wurde keine Zahlung gesendet.")
+        throw new BookkeepingUiError("Rechnung oder Kontobewegung haben sich geändert, es wurde keine Zahlung gesendet. Lade die Rechnungen neu, wähle die Rechnung erneut und bestätige.")
       }
       const intent: PendingAssignment = freeze(structuredClone({
         version: 1 as const, owner, bank, invoice: chosen,
@@ -399,8 +403,16 @@ function InvoiceAssignSession({ owner, row, opener, onSaved, onClosed }: Invoice
     setSelected(null); setConfirmed(false); setError(null); setRevision((value) => value + 1)
   }
   const selectionDisabled = busy || !storageReady || !!pending || completed
+  // Display only: mirrors the overpayment split checked in confirmAssignment.
+  const remainingAfter = selected && !selected.monthly_service ? Math.max(selected.remaining ?? 0, 0) - row.amount : 0
+  const reloadButton = storageReady && <Tooltip>
+    <TooltipTrigger render={<Button variant="ghost" size="icon" aria-label="Rechnungen neu laden und Auswahl zurücksetzen" disabled={selectionDisabled || invoices.loading} onClick={reloadInvoices} />}>
+      <RefreshCwIcon />
+    </TooltipTrigger>
+    <TooltipContent>Neu laden und Auswahl zurücksetzen</TooltipContent>
+  </Tooltip>
   return <BookkeepingDrawer title={pending ? "Zahlungsauftrag prüfen" : "Rechnung zuordnen"}
-    description="Die Zahlung wird verbindlich erfasst. Ihre geschützten Journalentwürfe werden erst beim Sperren der Periode festgeschrieben."
+    description="Erfasst die Zahlung zur Rechnung. Ihre Journalentwürfe werden erst mit der Periodensperre festgeschrieben."
     opener={opener} onClosed={onClosed} busy={busy} dirty={!!pending || confirmed}
     footer={pending ? <>
       <Button variant="outline" className="h-auto min-h-8 whitespace-normal" disabled={busy || completed} onClick={() => recover(false)}>Gespeicherten Stand prüfen</Button>
@@ -408,48 +420,72 @@ function InvoiceAssignSession({ owner, row, opener, onSaved, onClosed }: Invoice
     </> : <Button className="h-auto min-h-8 whitespace-normal" disabled={!canPay} onClick={assign}>{busy ? "Prüft und erfasst …" : "Zahlung erfassen"}</Button>}>
     {error && <Alert variant="destructive"><AlertTitle>{pending ? "Zahlungsauftrag noch ungeklärt" : "Zuordnung nicht bestätigt"}</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>}
     {pending ? <>
-      <Alert><AlertTitle>Ursprünglicher Auftrag dieser Sitzung</AlertTitle><AlertDescription>
-        <p>Rechnung {pending.invoice.number} · {formatMoney(pending.bank.amount, pending.bank.currency)} vom {formatDate(pending.payload.paid_at)}.</p>
-        <p>Rechnung, Bankquelle, Betrag, Datum und Wiederholungsschlüssel bleiben unverändert. Zuerst den gespeicherten Stand prüfen. Schließen verwirft diesen Auftrag nicht.</p>
+      <Alert role="status"><AlertTitle>Offener Zahlungsauftrag aus dieser Sitzung</AlertTitle><AlertDescription>
+        <p>Prüfe zuerst den gespeicherten Stand. Fortsetzen sendet denselben Auftrag unverändert, Schließen verwirft ihn nicht.</p>
         <p className="break-all text-xs">Auftrag: {pending.payload.idempotency_key}</p>
       </AlertDescription></Alert>
+      <dl className="grid min-w-0 grid-cols-2 gap-3 text-sm sm:grid-cols-3">
+        <div className="min-w-0"><dt className="text-muted-foreground">Rechnung</dt><dd className="break-words">{pending.invoice.number}</dd></div>
+        <div><dt className="text-muted-foreground">Zahlung</dt><dd className="tabular-nums">{formatMoney(pending.bank.amount, pending.bank.currency)}</dd></div>
+        <div><dt className="text-muted-foreground">Zahlungsdatum</dt><dd>{formatDate(pending.payload.paid_at)}</dd></div>
+      </dl>
       <SourceLinks owner={owner} sources={[{ kind: "invoice", id: pending.invoice.id, label: pending.invoice.number ?? "Rechnungsdetails" }]} documents={[]} />
     </> : <>
-      <Alert><AlertTitle>Diese Aktion erzeugt geschützte Journalentwürfe</AlertTitle><AlertDescription>Die Zahlung wird erfasst; ihre Journalentwürfe bleiben bis zur Periodensperre ungebucht und sind nicht frei bearbeitbar. Korrekturen erfolgen im vorhandenen Rechnungsablauf. Es wird keine zweite Erlösbuchung angelegt.</AlertDescription></Alert>
-      {!available && <Alert><AlertTitle>Keine neue Zahlung aus dieser Quelle</AlertTitle><AlertDescription>Die Zuordnung benötigt einen positiven, vollständig ungenutzten EUR-Bankeingang mit bestätigtem Bankkonto. Bereits zugeordnete Beträge, vorhandene Buchungen oder ein verbrauchter Rest sperren neue Zahlungen. Ein offener Auftrag bleibt separat prüfbar.</AlertDescription></Alert>}
+      <Alert role="status"><AlertTitle>Erzeugt geschützte Journalentwürfe</AlertTitle><AlertDescription>Festgeschrieben werden sie erst mit der Periodensperre. Korrekturen laufen über die Rechnung, eine zweite Erlösbuchung entsteht nicht.</AlertDescription></Alert>
+      {!available && <Alert role="status"><AlertTitle>Keine neue Zahlung aus dieser Kontobewegung</AlertTitle><AlertDescription>Das geht nur bei einem unbenutzten EUR-Zahlungseingang ohne Buchungen. Offene Aufträge kannst du weiter prüfen.</AlertDescription></Alert>}
       <FieldGroup>
         <Field data-disabled={selectionDisabled}>
           <FieldLabel htmlFor={`${id}-invoice`}>Finalisierte Rechnung</FieldLabel>
-          <FieldDescription>Nach Nummer oder Kunde suchen. Monatsleistungsrechnungen führen nur zu ihren Details, nicht zu einer normalen Zahlung.</FieldDescription>
-          {!storageReady && !error ? <Skeleton className="h-10 w-full" /> : invoices.loading ? <Skeleton className="h-10 w-full" /> : listError ?
+          <FieldDescription>Nach Nummer oder Kunde suchen.</FieldDescription>
+          {!storageReady && !error ? <Skeleton className="h-10 w-full" /> : !invoices.loading && listError ?
             <Alert variant="destructive"><AlertTitle>Rechnungen nicht geladen</AlertTitle><AlertDescription>{listError}<Button variant="outline" className="w-fit" disabled={selectionDisabled} onClick={reloadInvoices}>Erneut laden</Button></AlertDescription></Alert> :
-            !payable.length ? <p className="text-sm text-muted-foreground">Keine passende finalisierte Rechnung verfügbar.</p> :
-              <Combobox items={payable} value={selected} disabled={selectionDisabled} onValueChange={(invoice) => { setSelected(invoice); setConfirmed(false); setError(null) }}
-                itemToStringLabel={(invoice) => `${invoice.number ?? "Ohne Nummer"} · ${invoice.buyer_name ?? ""}`}
-                isItemEqualToValue={(a, b) => a.id === b.id}
-                filter={(invoice, query) => `${invoice.number ?? ""} ${invoice.buyer_name ?? ""}`.toLocaleLowerCase("de-DE").includes(query.toLocaleLowerCase("de-DE"))}>
-                <ComboboxInput id={`${id}-invoice`} disabled={selectionDisabled} placeholder="Rechnung suchen …" showClear />
-                <ComboboxContent><ComboboxEmpty>Keine passende Rechnung gefunden.</ComboboxEmpty><ComboboxList>{(invoice: PaymentInvoice) => <ComboboxItem key={invoice.id} value={invoice}>
-                  <div className="flex min-w-0 flex-col gap-1 py-1"><span className="break-words">{invoice.number}{invoice.monthly_service ? " · Monatsleistung" : ""}</span>
-                    <span className="break-words text-xs text-muted-foreground">{formatDate(invoice.issue_date)} · {formatMoney(invoice.gross_total)} · offen {formatMoney(invoice.remaining)} · {invoice.buyer_name || "Ohne Kunde"}</span></div>
-                </ComboboxItem>}</ComboboxList></ComboboxContent>
-              </Combobox>}
+            <div className="flex min-w-0 items-center gap-2">
+              {invoices.loading ? <Skeleton className="h-8 min-w-0 flex-1" /> :
+                !payable.length ? <p className="min-w-0 flex-1 text-sm text-muted-foreground">Keine passende ausgestellte Rechnung vorhanden.</p> :
+                  <Combobox items={payable} value={selected} disabled={selectionDisabled} onValueChange={(invoice) => { setSelected(invoice); setConfirmed(false); setError(null) }}
+                    itemToStringLabel={(invoice) => [invoice.number ?? "Ohne Nummer", invoice.buyer_name].filter(Boolean).join(", ")}
+                    isItemEqualToValue={(a, b) => a.id === b.id}
+                    filter={(invoice, query) => `${invoice.number ?? ""} ${invoice.buyer_name ?? ""}`.toLocaleLowerCase("de-DE").includes(query.toLocaleLowerCase("de-DE"))}>
+                    <ComboboxInput id={`${id}-invoice`} className="min-w-0 flex-1" disabled={selectionDisabled} placeholder="Rechnung suchen …" showClear />
+                    <ComboboxContent><ComboboxEmpty>Keine passende Rechnung gefunden.</ComboboxEmpty><ComboboxList>{(invoice: PaymentInvoice) => <ComboboxItem key={invoice.id} value={invoice}>
+                      <div className="flex min-w-0 flex-1 items-start justify-between gap-3 py-1">
+                        <div className="flex min-w-0 flex-col gap-0.5">
+                          <span className="flex flex-wrap items-center gap-2 break-words font-medium">{invoice.buyer_name || "Ohne Kunde"}{invoice.monthly_service && <Badge variant="outline">Monatsleistung</Badge>}</span>
+                          <span className="break-words text-xs text-muted-foreground">{invoice.number} vom {formatDate(invoice.issue_date)}</span>
+                        </div>
+                        <div className="flex shrink-0 flex-col items-end gap-0.5 text-right">
+                          <span className="tabular-nums">{formatMoney(invoice.gross_total)}</span>
+                          <span className="text-xs text-muted-foreground tabular-nums">offen {formatMoney(invoice.remaining)}</span>
+                        </div>
+                      </div>
+                    </ComboboxItem>}</ComboboxList></ComboboxContent>
+                  </Combobox>}
+              {reloadButton}
+            </div>}
         </Field>
-        {selected?.monthly_service ? <Alert><AlertTitle>Gesonderter Monatsleistungsablauf</AlertTitle><AlertDescription>
-          <p>Diese Rechnung benötigt den Zahlungsablauf mit Positionsallokationen und Nachweisen. Hier wird dafür keine Zahlung gesendet. Die Rechnungsdetails bleiben erreichbar.</p>
+        {selected?.monthly_service ? <Alert role="status"><AlertTitle>Monatsleistung: eigener Zahlungsablauf</AlertTitle><AlertDescription>
+          <p>Diese Rechnung braucht Positionsallokationen und Nachweise, deshalb wird hier keine Zahlung erfasst.</p>
           <SourceLinks owner={owner} sources={[{ kind: "invoice", id: selected.id, label: selected.number ?? "Rechnungsdetails" }]} documents={[]} />
         </AlertDescription></Alert> : selected && <>
-          <Alert><AlertTitle>Wirkung prüfen</AlertTitle><AlertDescription>
-            <p>Rechnung {selected.number} · Zahlung {formatMoney(row.amount, row.currency)} vom {formatDate(row.booking_date)}.</p>
-            <p>Der gesamte Bankbetrag wird dieser Rechnung zugeordnet. Die Journalentwürfe werden erst beim Sperren der Periode festgeschrieben. Ein verbleibender Rechnungsrest bleibt offen; ein übersteigender Betrag wird als Überzahlung behandelt.</p>
-          </AlertDescription></Alert>
+          <Card size="sm" className="shrink-0">
+            <CardHeader><CardTitle>Wirkung</CardTitle><CardDescription>Der gesamte Bankbetrag wird dieser Rechnung zugeordnet.</CardDescription></CardHeader>
+            <CardContent>
+              <dl className="grid min-w-0 grid-cols-2 gap-3 sm:grid-cols-4">
+                <div className="min-w-0"><dt className="text-muted-foreground">Rechnung</dt><dd className="break-words">{selected.number}</dd></div>
+                <div><dt className="text-muted-foreground">Zahlung</dt><dd className="tabular-nums">{formatMoney(row.amount, row.currency)}</dd></div>
+                <div><dt className="text-muted-foreground">Zahlungsdatum</dt><dd>{formatDate(row.booking_date)}</dd></div>
+                {remainingAfter < 0
+                  ? <div><dt className="text-muted-foreground">Überzahlung</dt><dd className="tabular-nums">{formatMoney(-remainingAfter, row.currency)}</dd></div>
+                  : <div><dt className="text-muted-foreground">Danach offen</dt><dd className="tabular-nums">{formatMoney(remainingAfter, row.currency)}</dd></div>}
+              </dl>
+            </CardContent>
+          </Card>
           <Field orientation="horizontal" data-disabled={selectionDisabled || !available}>
             <Checkbox id={`${id}-confirm`} checked={confirmed} disabled={selectionDisabled || !available} onCheckedChange={setConfirmed} />
-            <FieldLabel htmlFor={`${id}-confirm`}>Ich habe Rechnung, Betrag und Datum geprüft und bestätige die Zahlung mit geschützten Journalentwürfen. Die Festschreibung erfolgt erst beim Sperren der Periode.</FieldLabel>
+            <FieldLabel htmlFor={`${id}-confirm`}>Ich habe Rechnung, Betrag und Datum geprüft und erfasse die Zahlung.</FieldLabel>
           </Field>
         </>}
       </FieldGroup>
-      {storageReady && <Button variant="outline" className="w-fit" disabled={selectionDisabled || invoices.loading} onClick={reloadInvoices}>Rechnungen neu laden und Auswahl zurücksetzen</Button>}
     </>}
   </BookkeepingDrawer>
 }

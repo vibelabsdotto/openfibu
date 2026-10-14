@@ -16,14 +16,19 @@ import {
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
+  Drawer,
+  DrawerContent,
+  DrawerDescription,
+  DrawerHeader,
+  DrawerTitle,
+} from "@/components/ui/drawer"
+import { Separator } from "@/components/ui/separator"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 
 import {
   Empty,
+  EmptyContent,
+  EmptyDescription,
   EmptyHeader,
   EmptyMedia,
   EmptyTitle,
@@ -78,7 +83,7 @@ const statusOptions = [
   { value: "overdue", label: "Überfällig" },
   { value: "partial", label: "Teilbezahlt" },
   { value: "paid", label: "Bezahlt" },
-  { value: "final", label: "Finalisiert" },
+  { value: "final", label: "Ausgestellt" },
   { value: "sent", label: "Versandt" },
   { value: "cancelled", label: "Storniert" },
 ]
@@ -98,8 +103,8 @@ export function InvoicesPage({
 }) {
   const { owner, loading } = useInvoiceOwner(userId)
   if (!owner) return <div className="p-4 md:p-8">{loading
-    ? <p role="status">Sitzung wird geprüft …</p>
-    : <Alert variant="destructive"><AlertTitle>Sitzung nicht bestätigt</AlertTitle><AlertDescription>Bitte im gewünschten Konto erneut anmelden oder die Seite neu öffnen.</AlertDescription></Alert>}</div>
+    ? <div role="status" aria-label="Wird geladen" className="mx-auto flex max-w-7xl flex-col gap-6"><Skeleton className="h-8 w-48" /><Skeleton className="h-9 w-80" /><Skeleton className="h-96 w-full" /></div>
+    : <Alert variant="destructive"><AlertTitle>Sitzung nicht bestätigt</AlertTitle><AlertDescription>Lade die Seite neu. Hilft das nicht, melde dich erneut an.</AlertDescription></Alert>}</div>
   return <OwnerInvoicesPage key={`${owner.userId}:${owner.tenantId}:${owner.sessionId}`} userId={userId} today={today} owner={owner} />
 }
 function validInvoiceTab(value: string | null): InvoiceTab | null {
@@ -228,9 +233,9 @@ function OwnerInvoicesPage({ userId, today, owner }: { userId: string; today: st
     table.resetColumnFilters()
     table.setPageIndex(0)
   }
-  function saved() {
+  function saved(invoice?: Invoice) {
     toast.add({
-      title: "Gespeichert",
+      title: invoice?.status === "draft" && invoice.document_type === "invoice" ? "Entwurf gespeichert" : "Gespeichert",
       type: "success",
       priority: "low",
       timeout: 5000,
@@ -245,15 +250,18 @@ function OwnerInvoicesPage({ userId, today, owner }: { userId: string; today: st
           <h1 ref={setListFocus} id="invoice-list-focus" tabIndex={-1} className="text-2xl font-semibold tracking-tight">Rechnungen</h1>
         </div>
         <div ref={setHeaderActions} className="flex min-w-0 flex-wrap gap-2">
-          {(tab === "invoices" || tab === "quotes") && <Button
-            variant="outline"
-            size="icon"
-            aria-label="Aktualisieren"
-            disabled={resource.loading}
-            onClick={() => setRevision((value) => value + 1)}
-          >
-            <RefreshCwIcon />
-          </Button>}
+          {(tab === "invoices" || tab === "quotes") && <Tooltip>
+            <TooltipTrigger render={<Button
+              variant="outline"
+              size="icon"
+              aria-label="Neu laden"
+              disabled={resource.loading}
+              onClick={() => setRevision((value) => value + 1)}
+            />}>
+              <RefreshCwIcon />
+            </TooltipTrigger>
+            <TooltipContent>Neu laden</TooltipContent>
+          </Tooltip>}
           {!archived && tab === "invoices" && <Button
             id="create-invoice"
             className="w-fit shrink-0"
@@ -293,7 +301,7 @@ function OwnerInvoicesPage({ userId, today, owner }: { userId: string; today: st
             <InputGroup className="min-w-0 sm:max-w-sm sm:flex-1">
               <InputGroupInput
                 aria-label={`${noun} durchsuchen`}
-                placeholder="Dokumentnummer oder Kunde suchen …"
+                placeholder="Nummer oder Kunde suchen"
                 value={query}
                 onChange={(event) => {
                   table.getColumn("number")?.setFilterValue(event.target.value)
@@ -360,7 +368,7 @@ function OwnerInvoicesPage({ userId, today, owner }: { userId: string; today: st
               <AlertTitle>{noun} nicht geladen</AlertTitle>
               <AlertDescription>
                 {resource.error ??
-                  "Die Antwort enthält keine bestätigte Dokumentliste."}
+                  "Die Liste kam unvollständig an. Lade sie neu."}
                 <Button
                   variant="outline"
                   className="w-fit"
@@ -392,7 +400,15 @@ function OwnerInvoicesPage({ userId, today, owner }: { userId: string; today: st
                     ? `Keine passenden ${noun}`
                     : archived ? `Keine ${noun} im Archiv` : `Noch keine ${noun}`}
                 </EmptyTitle>
+                <EmptyDescription>
+                  {hasFilters
+                    ? "Ändere die Suche oder setz die Filter zurück."
+                    : documentType === "quote"
+                      ? "Schreib dein erstes Angebot. Angenommene Angebote wandelst du mit einem Klick in eine Rechnung um."
+                      : "Erstell deine erste Rechnung. Speichern kannst du jederzeit, ausstellen, wenn alles stimmt."}
+                </EmptyDescription>
               </EmptyHeader>
+              <EmptyContent>
               {hasFilters ? (
                 <Button variant="outline" onClick={resetFilters}>
                   Filter zurücksetzen
@@ -406,7 +422,13 @@ function OwnerInvoicesPage({ userId, today, owner }: { userId: string; today: st
                   <PlusIcon data-icon="inline-start" />
                   Rechnung erstellen
                 </Button>
+              ) : !archived ? (
+                <Button onClick={() => setQuoteCreate(true)}>
+                  <PlusIcon data-icon="inline-start" />
+                  Angebot erstellen
+                </Button>
               ) : null}
+              </EmptyContent>
             </Empty>
           ) : (
             <>
@@ -491,13 +513,13 @@ function OwnerInvoicesPage({ userId, today, owner }: { userId: string; today: st
                 </Table>
               </div>
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <p role="status" className="text-sm text-muted-foreground">
-                  {resource.loading ? `${noun} werden aktualisiert. ` : ""}
-                  {pageIndex * pageSize + 1}–
-                  {Math.min(currentPage * pageSize, filteredCount)} von{" "}
-                  {filteredCount} {noun}
+                <p role="status" className="text-sm text-muted-foreground tabular-nums">
+                  {resource.loading ? "Wird aktualisiert. " : ""}
+                  {pageCount > 1
+                    ? `${pageIndex * pageSize + 1} bis ${Math.min(currentPage * pageSize, filteredCount)} von ${filteredCount} ${noun}`
+                    : `${filteredCount} ${filteredCount === 1 ? (documentType === "quote" ? "Angebot" : "Rechnung") : noun}`}
                 </p>
-                <Pagination
+                {pageCount > 1 && <Pagination
                   aria-label={`${noun}: Seiten`}
                   className="mx-0 w-auto justify-start"
                 >
@@ -530,7 +552,7 @@ function OwnerInvoicesPage({ userId, today, owner }: { userId: string; today: st
                       </Button>
                     </PaginationItem>
                   </PaginationContent>
-                </Pagination>
+                </Pagination>}
               </div>
             </>
           )}
@@ -560,28 +582,35 @@ function OwnerInvoicesPage({ userId, today, owner }: { userId: string; today: st
           finalFocus={finalFocus}
         />
       )}
-      <Dialog
+      <Drawer
         open={quoteCreate}
+        swipeDirection="right"
         onOpenChange={(next) => {
           if (!next) setQuoteCreate(false)
         }}
       >
-        <DialogContent aria-describedby={undefined} className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-2xl">
-          <DialogHeader>
-            <DialogTitle>Angebot erstellen</DialogTitle>
-          </DialogHeader>
-          {quoteCreate && (
+        <DrawerContent
+          className="h-dvh w-full max-w-full sm:w-[min(40rem,calc(100vw-3rem))] motion-reduce:transition-none"
+          finalFocus={() => document.getElementById("create-quote") ?? document.getElementById("invoice-list-focus")}
+        >
+          <DrawerHeader className="p-4 sm:p-6">
+            <DrawerTitle className="text-lg">Angebot erstellen</DrawerTitle>
+            <DrawerDescription className="sr-only">Kunde, Positionen und Gültigkeit erfassen</DrawerDescription>
+          </DrawerHeader>
+          <Separator />
+          {(
             <QuoteEditor
               today={today}
               onSaved={() => {
                 setQuoteCreate(false)
-                saved()
+                toast.add({ title: "Angebot gespeichert", type: "success", priority: "low", timeout: 5000 })
+                setRevision((value) => value + 1)
               }}
               onCancel={() => setQuoteCreate(false)}
             />
           )}
-        </DialogContent>
-      </Dialog>
+        </DrawerContent>
+      </Drawer>
     </div>
   )
 }

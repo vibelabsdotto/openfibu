@@ -27,6 +27,7 @@ import {
 } from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
@@ -76,21 +77,21 @@ const germanCollator = new Intl.Collator("de-DE", {
 function DocumentLinks({ document, onOpen }: { document: DocumentRecord; onOpen: OpenDocument }) {
   const link = document.links[0]
   if (!link)
-    return <span className="text-xs text-muted-foreground">Nicht verknüpft</span>
+    return <Badge variant="outline" className="text-muted-foreground">Nicht verknüpft</Badge>
+  const kind = link.type === "booking" ? link.booking_type === "bank" ? "Umsatz" : "Buchung" : "Rechnung"
   return (
-    <Button
-      variant="link"
-      className="h-auto max-w-full justify-start gap-1 p-0 text-left text-xs"
-      aria-label={`Verknüpfungen für ${document.number || document.filename || "Beleg"} anzeigen`}
-      title={[link.label, documentDate(link.date)].filter(Boolean).join(" · ")}
-      onClick={(event) => onOpen(document.id, "data", event.currentTarget)}
-    >
-      <span className="truncate">
-        {link.type === "booking" ? link.booking_type === "bank" ? "Banktransaktion" : "Buchung" : "Rechnung"}{" "}
-        {link.number || link.label || "ohne Nummer"}
-      </span>
-      {document.links.length > 1 && <span className="shrink-0" aria-hidden="true">…</span>}
-    </Button>
+    <div className="flex min-w-0 max-w-full items-center gap-1.5 overflow-hidden">
+      <Button
+        variant="link"
+        className="h-auto min-w-0 max-w-full shrink justify-start p-0 text-left text-xs"
+        aria-label={`Verknüpfungen für ${document.number || document.filename || "Beleg"} anzeigen`}
+        title={link.label}
+        onClick={(event) => onOpen(document.id, "data", event.currentTarget)}
+      >
+        <span className="truncate">{kind} {link.number || link.label || "ohne Nummer"}</span>
+      </Button>
+      {document.links.length > 1 && <Badge variant="secondary" className="shrink-0">+{document.links.length - 1}</Badge>}
+    </div>
   )
 }
 
@@ -147,31 +148,41 @@ function DocumentActions({
   const label = document.number || document.filename || "Beleg ohne Nummer"
   const hasOriginal = hasDocumentOriginal(document)
   return (
-    <div className="flex min-w-0 flex-col items-stretch gap-1.5 xl:flex-row xl:items-center xl:justify-end">
-      <Button
-        variant="outline"
-        size="sm"
-        className="h-auto min-h-7 min-w-0 shrink whitespace-normal py-1"
-        aria-label={`Vorschau für ${label}`}
-        disabled={!hasOriginal}
-        title={hasOriginal ? undefined : "Kein Original vorhanden"}
-        onClick={(event) => onOpen(document.id, "preview", event.currentTarget)}
-      >
-        <EyeIcon data-icon="inline-start" />
-        Vorschau
-      </Button>
-      {!document.archived && document.kind !== "bank_source" && <Button
-        variant="outline"
-        size="sm"
-        className="h-auto min-h-7 min-w-0 shrink whitespace-normal py-1"
-        aria-label={`${label} verknüpfen`}
-        disabled={!hasOriginal}
-        title={hasOriginal ? undefined : "Zum Verknüpfen wird ein Original benötigt"}
-        onClick={(event) => onOpen(document.id, "link", event.currentTarget)}
-      >
-        <LinkIcon data-icon="inline-start" />
-        Verknüpfen
-      </Button>}
+    <div className="flex min-w-0 items-center justify-end gap-0.5">
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="hidden sm:inline-flex"
+              aria-label={`Vorschau für ${label}`}
+              disabled={!hasOriginal}
+              onClick={(event) => onOpen(document.id, "preview", event.currentTarget)}
+            />
+          }
+        >
+          <EyeIcon />
+        </TooltipTrigger>
+        <TooltipContent>{hasOriginal ? "Vorschau" : "Kein Original vorhanden"}</TooltipContent>
+      </Tooltip>
+      {!document.archived && document.kind !== "bank_source" && <Tooltip>
+        <TooltipTrigger
+          render={
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="hidden sm:inline-flex"
+              aria-label={`${label} verknüpfen`}
+              disabled={!hasOriginal}
+              onClick={(event) => onOpen(document.id, "link", event.currentTarget)}
+            />
+          }
+        >
+          <LinkIcon />
+        </TooltipTrigger>
+        <TooltipContent>{hasOriginal ? "Mit Umsatz oder Buchung verknüpfen" : "Zum Verknüpfen fehlt das Original"}</TooltipContent>
+      </Tooltip>}
       <DropdownMenu onOpenChange={(open) => { if (open) handingOff.current = false }}>
         <DropdownMenuTrigger
           ref={trigger}
@@ -180,7 +191,6 @@ function DocumentActions({
               id={`document-actions-${document.id}`}
               variant="ghost"
               size="icon-sm"
-              className="self-end xl:self-auto"
               aria-label={`Aktionen für ${label}`}
             />
           }
@@ -199,14 +209,40 @@ function DocumentActions({
               }}
             >
               <PencilIcon />
-              {document.archived ? "Archivierte Angaben ansehen" : "Angaben bearbeiten"}
+              {document.archived ? "Ansehen" : "Öffnen"}
             </DropdownMenuItem>
+            <DropdownMenuItem
+              className="sm:hidden"
+              disabled={!hasOriginal}
+              onClick={() => {
+                if (trigger.current) {
+                  handingOff.current = true
+                  onOpen(document.id, "preview", trigger.current)
+                }
+              }}
+            >
+              <EyeIcon />
+              Vorschau
+            </DropdownMenuItem>
+            {!document.archived && document.kind !== "bank_source" && <DropdownMenuItem
+              className="sm:hidden"
+              disabled={!hasOriginal}
+              onClick={() => {
+                if (trigger.current) {
+                  handingOff.current = true
+                  onOpen(document.id, "link", trigger.current)
+                }
+              }}
+            >
+              <LinkIcon />
+              Verknüpfen
+            </DropdownMenuItem>}
             <DropdownMenuItem
               disabled={!hasOriginal || downloadingId !== null}
               onClick={() => onDownload(document.id)}
             >
               <DownloadIcon />
-              {downloadingId === document.id ? "Wird heruntergeladen …" : "Herunterladen"}
+              {downloadingId === document.id ? "Wird heruntergeladen …" : "Original herunterladen"}
             </DropdownMenuItem>
           </DropdownMenuGroup>
           <DropdownMenuSeparator />
@@ -361,7 +397,7 @@ export function documentTableColumns(
       id: "actions",
       header: () => <span className="sr-only">Aktionen</span>,
       meta: {
-        headerClassName: "w-32 xl:w-64",
+        headerClassName: "w-14 sm:w-32",
         cellClassName: "min-w-0 whitespace-normal",
       },
       cell: ({ row }) => (

@@ -43,9 +43,9 @@ export type ReminderUpdate = {
 }
 
 export const reminderLevels: { value: ReminderLevel; label: string; short: string }[] = [
-  { value: 1, label: "Stufe 1 · Zahlungserinnerung", short: "Stufe 1" },
-  { value: 2, label: "Stufe 2 · Mahnung", short: "Stufe 2" },
-  { value: 3, label: "Stufe 3 · Letzte Mahnung", short: "Stufe 3" },
+  { value: 1, label: "Zahlungserinnerung", short: "Stufe 1" },
+  { value: 2, label: "Mahnung", short: "Stufe 2" },
+  { value: 3, label: "Letzte Mahnung", short: "Stufe 3" },
 ]
 
 export function reminderLevelLabel(level: number): string {
@@ -71,11 +71,13 @@ export class ReminderApiError extends Error {
                 : code === "pending_tax_completion_required"
                   ? "Für diese Rechnung ist erst die Steuernummer-Ergänzung abzuschließen, bevor eine Mahnung angelegt werden kann."
                   : code === "invoice_not_found"
-                    ? "Die zugehörige Rechnung wurde nicht gefunden. Bitte die Rechnungsnummer prüfen."
-                    : status === 409
+                    ? "Die zugehörige Rechnung wurde nicht gefunden. Bitte eine andere Rechnung wählen."
+                    : code === "reminder_send_history"
+                      ? "Diese Mahnung wurde bereits per E-Mail versendet. Sie lässt sich nicht mehr ändern oder löschen."
+                      : status === 409
                       ? "Der Stand hat sich geändert oder der Vorgang ist geschützt. Bitte die aktuelle Übersicht laden, statt alte Angaben zu überschreiben."
                       : status === 400 || status === 422
-                        ? "Die Angaben wurden abgelehnt. Bitte Rechnungsbezug, Mahnstufe und Datum prüfen."
+                        ? "Die Angaben wurden abgelehnt. Bitte Rechnung, Mahnstufe und Mahndatum prüfen."
                         : status >= 500
                           ? "Die Anfrage ist wegen eines Serverfehlers nicht bestätigt. Bitte den gespeicherten Stand prüfen, bevor du es erneut versuchst."
                           : `Die Anfrage wurde abgelehnt (${status}, ${code}).`,

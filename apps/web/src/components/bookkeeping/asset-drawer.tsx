@@ -80,7 +80,7 @@ function AssetDetailContent({ owner, asset, write, onDirty, onSaved, onSourceSav
   const sources: BookkeepingSource[] = [
     ...(asset.booking_id ? [{ kind: "booking" as const, id: asset.booking_id, label: "Anschaffungsbuchung öffnen" }] : []),
     ...(asset.parent_id ? [{ kind: "asset" as const, id: asset.parent_id, label: "Übergeordnete Anlage öffnen" }] : []),
-    ...asset.children.map((child) => ({ kind: "asset" as const, id: child.id, label: `${child.inventory_number} · ${child.name}` })),
+    ...asset.children.map((child) => ({ kind: "asset" as const, id: child.id, label: `${child.inventory_number} ${child.name}` })),
   ]
   function edit() {
     if (locked || !dirty || !name.trim() || name.trim().length > 255) return
@@ -124,42 +124,42 @@ function AssetDetailContent({ owner, asset, write, onDirty, onSaved, onSourceSav
     <BookkeepingDrawerActions><RecordRemoval resource="assets" owner={owner} record={asset} label="Anlage" disabled={locked || dirty || !!confirm}
       description="Vor dem Entfernen wird die Verwendung dieser Anlage geprüft. Eine festgeschriebene Anschaffung, gebuchte AfA oder ein dokumentierter Abgang können die Entfernung sperren. Entfernen ersetzt keinen Anlagenabgang; Originale und Historie bleiben erhalten."
       onRemoved={onRemoved} />
-      <Button variant="outline" disabled={write.busy || dirty} onClick={onReload}>Aktualisieren</Button>
-      {!asset.archived && <Button disabled={locked || !dirty || !name.trim()} className="h-auto min-h-8 whitespace-normal" onClick={edit}>{write.busy && <Spinner data-icon="inline-start" />}Änderungen speichern</Button>}
-      {!asset.archived && !disposal && asset.schedule_status === "frozen" && nextDepreciation && <Button variant="outline" disabled={locked || dirty || !asset.fixed_asset_account || !asset.depreciation_account} onClick={(event) => { confirmOpener.current = event.currentTarget; setConfirm({ row: nextDepreciation, opener: event.currentTarget }) }}>AfA {nextDepreciation.year} vorbereiten</Button>}
+      <Button variant="outline" disabled={write.busy || dirty} onClick={onReload}>Neu laden</Button>
+      {!asset.archived && dirty && <Button disabled={locked || !dirty || !name.trim()} className="h-auto min-h-8 whitespace-normal" onClick={edit}>{write.busy && <Spinner data-icon="inline-start" />}Name und Notiz speichern</Button>}
+      {!asset.archived && !disposal && asset.schedule_status === "frozen" && nextDepreciation && <Button variant={dirty ? "outline" : "default"} disabled={locked || dirty || !asset.fixed_asset_account || !asset.depreciation_account} onClick={(event) => { confirmOpener.current = event.currentTarget; setConfirm({ row: nextDepreciation, opener: event.currentTarget }) }}>AfA {nextDepreciation.year} vorbereiten</Button>}
     </BookkeepingDrawerActions>
     <div className="flex flex-wrap gap-2">
       {asset.archived && <Badge variant="outline">Archiviert</Badge>}
-      <Badge variant={asset.schedule_status === "frozen" ? "secondary" : "outline"}>{asset.schedule_status === "frozen" ? "Gesicherter Plan" : "Planbasis prüfen"}</Badge>
+      <Badge variant={asset.schedule_status === "frozen" ? "secondary" : "outline"}>{asset.schedule_status === "frozen" ? "Plan festgelegt" : "Planbasis prüfen"}</Badge>
       {disposal && <Badge variant="outline">{disposal.pending ? "Abgang vorgemerkt am" : disposal.posted ? "Abgegangen am" : "Abgang dokumentiert am"} {formatDate(disposal.disposed_at)}</Badge>}
 
     </div>
-    {asset.schedule_status !== "frozen" && <Alert><AlertTitle>Ungeklärte Planbasis</AlertTitle><AlertDescription>Historisch gespeicherte Beträge bleiben sichtbar. Daraus wird kein bestätigter neuer Plan abgeleitet; weitere AfA ist gesperrt.</AlertDescription></Alert>}
+    {asset.schedule_status !== "frozen" && <Alert><AlertTitle>Ungeklärte Planbasis</AlertTitle><AlertDescription>Die früher gespeicherten Beträge bleiben sichtbar. Daraus entsteht kein neuer Plan, deshalb ist weitere AfA gesperrt.</AlertDescription></Alert>}
     <dl className="grid min-w-0 grid-cols-1 gap-4 text-sm sm:grid-cols-2">
       <div><dt className="text-muted-foreground">Inventarnummer</dt><dd>{asset.inventory_number}</dd></div>
       <div><dt className="text-muted-foreground">Kategorie</dt><dd>{category.data?.id === asset.category_id ? category.data.name : category.loading ? "Wird geladen …" : asset.category_id ? "Kategorie nicht bestätigt" : "Nicht hinterlegt"}</dd></div>
       <div><dt className="text-muted-foreground">Anschaffung</dt><dd>{formatDate(asset.acquired_at)}</dd></div>
       <div><dt className="text-muted-foreground">Anschaffungswert</dt><dd className="tabular-nums">{formatMoney(asset.cost)}</dd></div>
-      <div><dt className="text-muted-foreground">Abschreibungsmethode</dt><dd>{assetMethodLabels[asset.method] ?? "Methode nicht bestätigt"}{asset.method === "declining" && asset.declining_rate_pct != null ? ` · ${asset.declining_rate_pct.toLocaleString("de-DE")} %` : ""}</dd></div>
+      <div><dt className="text-muted-foreground">Abschreibungsmethode</dt><dd>{assetMethodLabels[asset.method] ?? "Methode nicht bestätigt"}{asset.method === "declining" && asset.declining_rate_pct != null ? `, ${asset.declining_rate_pct.toLocaleString("de-DE")} %` : ""}</dd></div>
       <div><dt className="text-muted-foreground">Nutzungsdauer</dt><dd>{asset.useful_life_years == null ? "Nicht bestätigt" : `${asset.useful_life_years.toLocaleString("de-DE")} Jahre`}</dd></div>
       <div><dt className="text-muted-foreground">Anlagenkonto</dt><dd className="break-words">{accountLabel(asset.fixed_asset_account)}</dd></div>
       <div><dt className="text-muted-foreground">AfA-Konto</dt><dd className="break-words">{accountLabel(asset.depreciation_account)}</dd></div>
     </dl>
-    <section className="flex min-w-0 flex-col gap-3" aria-label="Anlagenursprung und Originale"><h3 className="font-medium">Ursprung und Originalbelege</h3><SourceLinks owner={owner} sources={sources} documents={asset.documents} onSaved={onSourceSaved} /></section>
+    {(sources.length > 0 || asset.documents.length > 0) && <section className="flex min-w-0 flex-col gap-3" aria-label="Anlagenursprung und Originale"><h3 className="font-medium">Ursprung und Belege</h3><SourceLinks owner={owner} sources={sources} documents={asset.documents} onSaved={onSourceSaved} /></section>}
+    <Separator />
+    <section className="flex min-w-0 flex-col gap-3" aria-label="Abschreibungsverlauf"><h3 className="font-medium">Abschreibungsverlauf</h3>
+
+      {dirty && <p className="text-sm text-muted-foreground">Speichere zuerst Name und Notiz, bevor du AfA vorbereitest.</p>}
+      <AssetSchedule owner={owner} schedule={asset.schedule} reviewed={asset.schedule_status === "frozen"} />
+    </section>
     <Separator />
     {asset.archived ? <section className="flex flex-col gap-3"><h3 className="font-medium">Name und Notiz</h3><p className="break-words text-sm">{asset.name}</p><p className="whitespace-pre-wrap break-words text-sm">{asset.notes || "Keine Notiz hinterlegt."}</p></section> : <FieldSet disabled={locked}><FieldLegend>Name und Notiz</FieldLegend><FieldGroup>
       <Field data-invalid={!name.trim()}><FieldLabel htmlFor={`${fieldId}-name`}>Name der Anlage</FieldLabel><Input id={`${fieldId}-name`} maxLength={255} value={name} aria-invalid={!name.trim()} onChange={(event) => { setName(event.target.value); onDirty(event.target.value !== asset.name || notes !== asset.notes) }} /></Field>
       <Field><FieldLabel htmlFor={`${fieldId}-notes`}>Notiz</FieldLabel><Textarea id={`${fieldId}-notes`} value={notes} onChange={(event) => { setNotes(event.target.value); onDirty(name !== asset.name || event.target.value !== asset.notes) }} /></Field>
 
     </FieldGroup></FieldSet>}
-    <Separator />
-    <section className="flex min-w-0 flex-col gap-3" aria-label="Abschreibungsverlauf"><h3 className="font-medium">Abschreibungsverlauf</h3>
-
-      {dirty && <p className="text-sm text-muted-foreground">Vor einer AfA-Buchung zuerst Name und Notiz speichern oder die Änderungen zurücknehmen.</p>}
-      <AssetSchedule owner={owner} schedule={asset.schedule} reviewed={asset.schedule_status === "frozen"} />
-    </section>
     {disposal && <section className="flex min-w-0 flex-col gap-3" aria-label="Vorhandener Anlagenabgang"><Separator /><h3 className="font-medium">Dokumentierter Abgang</h3>
-      <p className="text-sm">{formatDate(disposal.disposed_at)} · {disposal.kind === "invoiced-sale" ? "Belegter Verkauf" : "Aussonderung"}</p>
+      <p className="text-sm">{disposal.kind === "invoiced-sale" ? "Belegter Verkauf" : "Aussonderung"} am {formatDate(disposal.disposed_at)}</p>
       <p className="whitespace-pre-wrap break-words text-sm">{disposal.reason}</p>
       <dl className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2"><div><dt className="text-muted-foreground">AfA im Abgangsjahr</dt><dd>{formatMoney(disposal.depreciation_amount)}</dd></div><div><dt className="text-muted-foreground">{disposal.pending ? "Restbuchwert zur Ausbuchung vorgemerkt" : disposal.posted ? "Ausgebuchter Restbuchwert" : "Dokumentierter Restbuchwert"}</dt><dd>{formatMoney(disposal.residual_book_value)}</dd></div></dl>
       <SourceLinks owner={owner} documents={[]} sources={[
@@ -173,9 +173,9 @@ function AssetDetailContent({ owner, asset, write, onDirty, onSaved, onSourceSav
     </section>}
     <AlertDialog open={!!confirm} onOpenChange={(open) => { if (!open && !write.busy) setConfirm(null) }}>
       <AlertDialogContent finalFocus={confirmOpener}>
-        <AlertDialogHeader><AlertDialogTitle>AfA {confirm?.row.year} als Journalentwurf erzeugen?</AlertDialogTitle><AlertDialogDescription>Für {asset.inventory_number} wird die Jahres-AfA mit Buchungsdatum 31.12.{confirm?.row.year} als geschützter Journalentwurf erzeugt. Sie ist nicht frei bearbeitbar und wird erst beim Sperren der Periode festgeschrieben. Bis dahin zählt sie nicht zur gebuchten AfA.</AlertDialogDescription></AlertDialogHeader>
+        <AlertDialogHeader><AlertDialogTitle>AfA {confirm?.row.year} als Journalentwurf erzeugen?</AlertDialogTitle><AlertDialogDescription>Die Jahres-AfA für {asset.inventory_number} entsteht als geschützter Entwurf zum 31.12.{confirm?.row.year}. Festgeschrieben wird sie beim Sperren der Periode, erst dann zählt sie als gebucht.</AlertDialogDescription></AlertDialogHeader>
         {confirm && <dl className="flex min-w-0 flex-col gap-3 text-sm"><div><dt className="text-muted-foreground">Betrag</dt><dd>{formatMoney(confirm.row.amount)}</dd></div><div><dt className="text-muted-foreground">Soll</dt><dd className="break-words">{accountLabel(asset.depreciation_account)}</dd></div><div><dt className="text-muted-foreground">Haben</dt><dd className="break-words">{accountLabel(asset.fixed_asset_account)}</dd></div></dl>}
-        {(write.error || write.pending) && <Alert variant="destructive"><AlertTitle>{write.pending ? "Ergebnis ungeklärt" : "Nicht gebucht"}</AlertTitle><AlertDescription>{write.error ?? "Anlage und Journalbuchung werden geprüft."}{write.pending && <p>Keine erneute Ausführung. Nach Schließen dieser Bestätigung den gespeicherten Stand im Anlagendetail prüfen.</p>}</AlertDescription></Alert>}
+        {(write.error || write.pending) && <Alert variant="destructive"><AlertTitle>{write.pending ? "Ergebnis ungeklärt" : "Nicht gebucht"}</AlertTitle><AlertDescription>{write.error ?? "Anlage und Journalbuchung werden geprüft."}{write.pending && <p>Nicht erneut ausführen. Schließe die Bestätigung und prüfe den gespeicherten Stand in der Anlage.</p>}</AlertDescription></Alert>}
         <AlertDialogFooter><AlertDialogCancel disabled={write.busy}>Zurück</AlertDialogCancel><AlertDialogAction className="h-auto min-h-8 whitespace-normal" disabled={locked || dirty} onClick={depreciate}>{write.busy && <Spinner data-icon="inline-start" />}AfA-Entwurf jetzt erzeugen</AlertDialogAction></AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

@@ -17,10 +17,8 @@ import {
 } from "@/components/ui/chart"
 import {
   Card,
-  CardAction,
   CardContent,
   CardDescription,
-  CardFooter,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
@@ -33,6 +31,7 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Alert, AlertDescription } from "@/components/ui/alert"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { useDashboardResource } from "./use-dashboard-resource"
 import { ResourceContent } from "./dashboard-parts"
 import { money } from "./dashboard-format"
@@ -56,9 +55,9 @@ type FinancialReport = {
 }
 
 const views = [
-  { label: "Ein- und Auszahlungen", value: "bank" },
+  { label: "Zahlungen", value: "bank" },
   { label: "Gewinn und Verlust", value: "journal" },
-]
+] as const
 
 export function FinancialOverview({
   currentYear,
@@ -72,7 +71,6 @@ export function FinancialOverview({
   const [year, setYear] = useState(String(currentYear))
   const [basis, setBasis] = useState<"bank" | "journal">("bank")
   const bank = basis === "bank"
-  const title = bank ? "Ein- und Auszahlungen" : "Gewinn und Verlust"
   const incomeLabel = bank ? "Einzahlungen" : "Erträge"
   const expenseLabel = bank ? "Auszahlungen" : "Aufwendungen"
   const chartConfig = {
@@ -90,38 +88,37 @@ export function FinancialOverview({
 
   return (
     <Card className="min-w-0 [--card-spacing:--spacing(6)]">
-      <CardHeader className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-          <CardTitle>
-            <h2>{title}</h2>
-          </CardTitle>
-          <CardDescription>
-            {bank
-              ? "Erfasste Zahlungsflüsse nach Bankbuchungsdatum, brutto"
-              : "Vorläufige Erträge und Aufwendungen inkl. aktiver Buchungsentwürfe, netto"}
-          </CardDescription>
-        </div>
-        <CardAction className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
-          <Select
-            items={views}
-            value={basis}
+      <CardHeader>
+        <CardTitle>
+          <h2>Finanzverlauf</h2>
+        </CardTitle>
+        <CardDescription>
+          {bank
+            ? "Bankbewegungen in EUR, brutto nach Buchungsdatum. Einlagen und Umbuchungen zählen mit, das ist also kein Gewinn."
+            : "Erträge und Aufwendungen aus dem Journal, netto und inklusive aktiver Buchungsentwürfe. Kein Jahresabschluss."}
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-6">
+        <div className="flex flex-wrap items-center gap-2">
+          <ToggleGroup
+            aria-label="Finanzansicht"
+            variant="outline"
+            value={[basis]}
             onValueChange={(value) => {
-              if (value === "bank" || value === "journal") setBasis(value)
+              const next = value[0]
+              if (next === "bank" || next === "journal") setBasis(next)
             }}
           >
-            <SelectTrigger aria-label="Finanzansicht" className="max-w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent alignItemWithTrigger={false}>
-              <SelectGroup>
-                {views.map((item) => (
-                  <SelectItem key={item.value} value={item.value}>
-                    {item.label}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
+            {views.map((item) => (
+              <ToggleGroupItem
+                key={item.value}
+                value={item.value}
+                className="text-muted-foreground aria-pressed:text-foreground"
+              >
+                {item.label}
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
           <Select
             items={years}
             value={year}
@@ -129,7 +126,7 @@ export function FinancialOverview({
               if (value) setYear(value)
             }}
           >
-            <SelectTrigger aria-label="Jahr für Finanzübersicht">
+            <SelectTrigger aria-label="Jahr für Finanzverlauf">
               <SelectValue />
             </SelectTrigger>
             <SelectContent alignItemWithTrigger={false}>
@@ -142,9 +139,7 @@ export function FinancialOverview({
               </SelectGroup>
             </SelectContent>
           </Select>
-        </CardAction>
-      </CardHeader>
-      <CardContent>
+        </div>
         <ResourceContent resource={resource} retry={retry}>
           {(data) => {
             // Never mislabel a response from an older API as another basis.
@@ -156,8 +151,8 @@ export function FinancialOverview({
               return (
                 <Alert variant="destructive">
                   <AlertDescription>
-                    Diese Finanzansicht ist auf dem Server noch nicht verfügbar.
-                    Bitte lade die Seite nach dem Update erneut.
+                    Der Server kennt diese Ansicht noch nicht. Lade die Seite
+                    nach dem nächsten Update neu.
                   </AlertDescription>
                 </Alert>
               )
@@ -182,6 +177,11 @@ export function FinancialOverview({
                     <dd className="mt-1 text-3xl font-semibold tracking-tight tabular-nums">
                       {money(data.totals.balance)}
                     </dd>
+                    {!bank && (
+                      <dd className="mt-1 text-xs text-muted-foreground">
+                        Enthält {data.draft_count === 1 ? "1 nicht festgeschriebenen Buchungsentwurf" : `${data.draft_count} nicht festgeschriebene Buchungsentwürfe`}
+                      </dd>
+                    )}
                   </div>
                   <div>
                     <dt className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -278,13 +278,6 @@ export function FinancialOverview({
                       : `Für ${year} ergeben die berücksichtigten EUR-Buchungen keine Erträge oder Aufwendungen.`}
                   </p>
                 )}
-                {!bank && (
-                  <p className="text-sm text-muted-foreground">
-                    {data.draft_count} aktive Buchungsentwürfe berücksichtigt.
-                    Noch nicht festgeschrieben; Änderungen wirken sich auf das
-                    Ergebnis aus.
-                  </p>
-                )}
                 {(data.skipped_foreign > 0 ||
                   data.blocking_issues.length > 0 ||
                   excludedDraftCount > 0) && (
@@ -293,9 +286,9 @@ export function FinancialOverview({
                       {data.skipped_foreign > 0 &&
                         `${data.skipped_foreign} ${bank ? "Bankbewegungen in Fremdwährung" : "Fremdwährungsbuchungen"} sind nicht enthalten. `}
                       {excludedDraftCount > 0 &&
-                        `${excludedDraftCount} Buchungsentwürfe konnten nicht vollständig berechnet werden und sind nicht enthalten. Bitte prüfe sie im Journal. `}
+                        `${excludedDraftCount} Buchungsentwürfe ließen sich nicht vollständig berechnen und fehlen. Prüfe sie im Journal. `}
                       {data.blocking_issues.length > 0 &&
-                        `${data.blocking_issues.length} offene Prüfhinweise zu Monatsleistungen. Das Ergebnis ist noch nicht abschließend prüfbar.`}
+                        `${data.blocking_issues.length} offene Prüfhinweise zu Monatsleistungen, das Ergebnis ist deshalb noch nicht abschließend.`}
                     </AlertDescription>
                   </Alert>
                 )}
@@ -304,13 +297,6 @@ export function FinancialOverview({
           }}
         </ResourceContent>
       </CardContent>
-      <CardFooter>
-        <p className="text-xs text-muted-foreground">
-          {bank
-            ? "Erfasste EUR-Bankbewegungen · Inkl. Einlagen und Umbuchungen · Kein Kontostand oder Gewinn"
-            : "Journalbasiert inkl. Entwürfen · EUR · Kein Kontostand oder freigegebener Jahresabschluss"}
-        </p>
-      </CardFooter>
     </Card>
   )
 }

@@ -6,18 +6,20 @@ import { toast } from "@/components/ui/toast"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
-import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field"
-import { InvoiceSelect } from "./invoice-fields"
+import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet, FieldTitle } from "@/components/ui/field"
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
+  Drawer,
+  DrawerContent,
+  DrawerDescription,
+  DrawerFooter,
+  DrawerHeader,
+  DrawerTitle,
+} from "@/components/ui/drawer"
 import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
+import { Separator } from "@/components/ui/separator"
+import { PlusIcon, SendIcon } from "lucide-react"
 import { Spinner } from "@/components/ui/spinner"
 import {
   InvoiceApiError,
@@ -209,11 +211,11 @@ export function InvoiceSendDialog({
       ? `Höchstens ${COPY_LIMIT} Kopie-Adressen (CC und BCC zusammen).`
       : null) ??
     (!toList.length && !buyerEmail
-      ? "Weder Kontakt-E-Mail noch Empfänger angegeben."
+      ? "Gib eine Empfängeradresse ein."
       : null)
 
   const formatIssue = isDraft && format === "pdf" && (!domesticConfirmed || !consent)
-    ? "Für PDF bitte den zutreffenden Inlandsfall und die tatsächlich vorliegende Empfängerzustimmung bestätigen."
+    ? "Für PDF bestätige beide Punkte unter dem Format."
     : isDraft && format === "zugferd" ? zugferdIssue : null
 
   async function send(finalizeOnly = false) {
@@ -262,10 +264,10 @@ export function InvoiceSendDialog({
           (saved.pending_tax && saved.delivery_status !== "provider_accepted"))))
         throw new Error("Der gelesene Stand bestätigt diesen Auftrag noch nicht. Bitte den gespeicherten Stand prüfen, nicht erneut senden.")
       toast.add({
-        title: finalizeOnly ? "Rechnung finalisiert" : "Vom Versanddienst angenommen",
+        title: finalizeOnly ? "Ausgestellt" : isDraft ? "Ausgestellt und gesendet" : "Gesendet",
         description: saved.pending_tax && saved.tax_completion_status !== "provider_accepted"
-          ? `${saved.tax_completion_status === "needs_supplement" ? "Steuerkennung muss nachträglich ergänzt werden." : "Steuerergänzung noch offen."} ${finalizeOnly ? "Keine E-Mail versandt." : "Annahme ist kein Zustellnachweis."}`
-          : finalizeOnly ? "Original gespeichert. Es wurde keine E-Mail versandt." : "Die Annahme bestätigt noch keine Zustellung.",
+          ? `${saved.tax_completion_status === "needs_supplement" ? "Steuerkennung später ergänzen." : "Steuerergänzung noch offen."} ${finalizeOnly ? "Keine E-Mail gesendet." : "Der Versanddienst hat die E-Mail angenommen."}`
+          : finalizeOnly ? "Keine E-Mail gesendet." : "Der Versanddienst hat die E-Mail angenommen.",
         type: "success",
         timeout: 5000,
       })
@@ -282,132 +284,173 @@ export function InvoiceSendDialog({
     }
   }
 
+  const formatOptions = [
+    { value: "xrechnung", title: "XRechnung", description: "PDF und XML, Standard für E-Rechnungen." },
+    { value: "zugferd", title: "ZUGFeRD", description: zugferdIssue ?? "Ein PDF mit eingebettetem XML.", disabled: !!zugferdIssue },
+    { value: "pdf", title: "Nur PDF", description: "Nur mit Zustimmung des Empfängers, ohne XML." },
+  ] as const
+  const locked = busy || uncertain
   return (
-    <Dialog open={open} onOpenChange={(value) => { if (!busy) onOpenChange(value) }}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
-        <DialogHeader>
-          <DialogTitle>{isDraft ? "Rechnung ausstellen und versenden" : resend ? `${label} erneut versenden` : `${label} versenden`}</DialogTitle>
-          <DialogDescription>
-            {buyerEmail
-              ? `Ohne abweichende Eingabe geht die E-Mail an ${buyerEmail}.`
-              : "Es ist keine Kontakt-E-Mail hinterlegt. Bitte einen Empfänger angeben."}
-          </DialogDescription>
-        </DialogHeader>
+    <Drawer
+      open={open}
+      swipeDirection="right"
+      onOpenChange={(next, details) => {
+        if (!next && busy) details.cancel()
+        else onOpenChange(next)
+      }}
+    >
+      <DrawerContent className="h-dvh w-full max-w-full sm:w-[min(54rem,calc(100vw-3rem))] motion-reduce:transition-none">
         <form
-          className="flex flex-col gap-4"
+          className="flex min-h-0 flex-1 flex-col"
           onSubmit={(event) => {
             event.preventDefault()
             void send()
           }}
         >
-          {isDraft ? (
-            <FieldSet disabled={busy || uncertain} className="gap-3">
-              <FieldLegend>Rechnungsformat</FieldLegend>
-              <InvoiceSelect id="invoice-send-format" label="Format beim Ausstellen" value={format}
-                onValue={(value) => { if (value === "pdf" || value === "xrechnung" || (value === "zugferd" && !zugferdIssue)) { setFormat(value); setForce(false) } }}
-                issues={[]} disabled={busy || uncertain}
-                options={[{ value: "pdf", label: "PDF-Rechnung, ohne XRechnung" }, { value: "xrechnung", label: "XRechnung mit PDF und XML" }, { value: "zugferd", label: "ZUGFeRD, PDF mit eingebettetem XML", disabled: !!zugferdIssue }]} />
-              <FieldDescription>Das Format wird beim Ausstellen festgelegt. Ein ausgestelltes Original bleibt unverändert.</FieldDescription>
-              {zugferdIssue && <FieldDescription>{zugferdIssue}</FieldDescription>}
-              {format === "zugferd" && <FieldDescription>ZUGFeRD EN 16931 enthält die Rechnungsdaten als XML im PDF. Versandt wird eine einzige Rechnungsdatei, kein separates Rechnungs-XML. Pflichtangaben und Leistungsdaten werden beim Ausstellen geprüft.</FieldDescription>}
-              {format === "pdf" && <FieldGroup className="gap-3">
-                <Field orientation="horizontal">
-                  <Checkbox id="invoice-pdf-domestic" checked={domesticConfirmed} onCheckedChange={setDomesticConfirmed} disabled={busy || uncertain} />
-                  <FieldLabel htmlFor="invoice-pdf-domestic">Gewöhnlicher Inlandsfall in EUR mit Aussteller und Empfänger in Deutschland.</FieldLabel>
-                </Field>
-                <Field orientation="horizontal">
-                  <Checkbox id="invoice-pdf-consent" checked={consent} onCheckedChange={setConsent} disabled={busy || uncertain} />
-                  <FieldLabel htmlFor="invoice-pdf-consent">Der Empfänger hat der elektronischen PDF-Rechnung zugestimmt.</FieldLabel>
-                </Field>
-                <FieldDescription>Nur bestätigen, wenn dies tatsächlich zutrifft. Steuerangaben, Pflichtfelder und die zulässige PDF-Frist werden weiter geprüft. Es wird keine XRechnung erzeugt oder versandt.</FieldDescription>
-              </FieldGroup>}
-              {forceAvailable && <Field orientation="horizontal" data-disabled={!canForce || busy || uncertain}>
-                <Checkbox id="invoice-force-tax" checked={forceSelected} onCheckedChange={setForce}
-                  disabled={!canForce || busy || uncertain} aria-describedby="invoice-force-tax-description" />
-                <FieldContent>
-                  <FieldLabel htmlFor="invoice-force-tax">Unvollständige Rechnung ausstellen erzwingen</FieldLabel>
-                  <FieldDescription id="invoice-force-tax-description">Steuernummer oder USt-IdNr. fehlt. Ich möchte trotzdem ausstellen. Die Steuerkennung muss später ergänzt werden; dies bestätigt keine gesetzliche Ausnahme. Nur für Owner.</FieldDescription>
-                </FieldContent>
-              </Field>}
-            </FieldSet>
-          ) : <p className="text-sm text-muted-foreground">{isQuote || invoice.invoice_format === "pdf" ? "Versand des unveränderten Original-PDFs, ohne XRechnung." : invoice.invoice_format === "zugferd" ? "Versand des unveränderten ZUGFeRD-Originals als PDF mit eingebettetem XML. Kein separates Rechnungs-XML als E-Mail-Anhang." : "Versand der unveränderten PDF- und XRechnung-Originale."}</p>}
-          {!isDraft && invoice.pending_tax && invoice.tax_completion_status !== "provider_accepted" &&
-            <p className="text-sm text-muted-foreground">Die Steuerergänzung ist noch offen. Das archivierte Original bleibt unverändert.</p>}
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="invoice-send-to">Empfänger</Label>
-            <Input
-              id="invoice-send-to"
-              type="email"
-              autoComplete="email"
-              spellCheck={false}
-              placeholder={buyerEmail || "name@example.de"}
-              value={to}
-              disabled={busy || uncertain}
-              onChange={(event) => setTo(event.target.value)}
-            />
+          <DrawerHeader className="gap-1 p-4 sm:p-6">
+            <DrawerTitle className="text-lg">{isDraft ? "Rechnung ausstellen" : resend ? `${label} erneut senden` : `${label} senden`}</DrawerTitle>
+            <DrawerDescription>
+              {buyerEmail
+                ? `Geht an ${buyerEmail}, wenn du keine andere Adresse einträgst.`
+                : "Beim Kunden ist keine E-Mail hinterlegt. Trag eine Adresse ein."}
+            </DrawerDescription>
+          </DrawerHeader>
+          <Separator />
+          <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-4 sm:p-6 *:w-full *:max-w-xl">
+            {isDraft ? (
+              <FieldSet disabled={locked} className="gap-3">
+                <FieldLegend variant="label">Format</FieldLegend>
+                <RadioGroup
+                  value={format}
+                  disabled={locked}
+                  onValueChange={(value) => {
+                    if (value === "pdf" || value === "xrechnung" || (value === "zugferd" && !zugferdIssue)) {
+                      setFormat(value)
+                      setForce(false)
+                    }
+                  }}
+                >
+                  {formatOptions.map((option) => (
+                    <FieldLabel key={option.value} htmlFor={`invoice-send-format-${option.value}`}>
+                      <Field orientation="horizontal" data-disabled={"disabled" in option && option.disabled ? true : undefined}>
+                        <FieldContent>
+                          <FieldTitle>{option.title}</FieldTitle>
+                          <FieldDescription>{option.description}</FieldDescription>
+                        </FieldContent>
+                        <RadioGroupItem
+                          id={`invoice-send-format-${option.value}`}
+                          value={option.value}
+                          disabled={locked || ("disabled" in option && option.disabled)}
+                        />
+                      </Field>
+                    </FieldLabel>
+                  ))}
+                </RadioGroup>
+                {format === "pdf" && <FieldGroup className="gap-3">
+                  <Field orientation="horizontal">
+                    <Checkbox id="invoice-pdf-domestic" checked={domesticConfirmed} onCheckedChange={setDomesticConfirmed} disabled={locked} />
+                    <FieldLabel htmlFor="invoice-pdf-domestic" className="font-normal">Inlandsfall in EUR, Aussteller und Empfänger in Deutschland</FieldLabel>
+                  </Field>
+                  <Field orientation="horizontal">
+                    <Checkbox id="invoice-pdf-consent" checked={consent} onCheckedChange={setConsent} disabled={locked} />
+                    <FieldLabel htmlFor="invoice-pdf-consent" className="font-normal">Der Empfänger hat einer PDF-Rechnung zugestimmt</FieldLabel>
+                  </Field>
+                </FieldGroup>}
+                {forceAvailable && <Field orientation="horizontal" data-disabled={!canForce || locked}>
+                  <Checkbox id="invoice-force-tax" checked={forceSelected} onCheckedChange={setForce}
+                    disabled={!canForce || locked} aria-describedby="invoice-force-tax-description" />
+                  <FieldContent>
+                    <FieldLabel htmlFor="invoice-force-tax">Ohne Steuerkennung ausstellen</FieldLabel>
+                    <FieldDescription id="invoice-force-tax-description">Steuernummer oder USt-IdNr. fehlt. Du musst sie später über eine Steuerergänzung nachreichen. Nur für Owner.</FieldDescription>
+                  </FieldContent>
+                </Field>}
+                <FieldDescription>Das Format lässt sich nach dem Ausstellen nicht mehr ändern.</FieldDescription>
+              </FieldSet>
+            ) : <p className="text-sm text-muted-foreground">{isQuote || invoice.invoice_format === "pdf" ? "Anhang: das Original-PDF." : invoice.invoice_format === "zugferd" ? "Anhang: das ZUGFeRD-PDF mit eingebettetem XML." : "Anhang: Original-PDF und XRechnung-XML."}</p>}
+            {!isDraft && invoice.pending_tax && invoice.tax_completion_status !== "provider_accepted" &&
+              <p className="text-sm text-muted-foreground">Die Steuerergänzung ist noch offen.</p>}
+            <FieldGroup className="gap-4">
+              <Field data-disabled={locked || undefined}>
+                <FieldLabel htmlFor="invoice-send-to">An</FieldLabel>
+                <Input
+                  id="invoice-send-to"
+                  type="email"
+                  autoComplete="email"
+                  spellCheck={false}
+                  placeholder={buyerEmail || "name@firma.de"}
+                  value={to}
+                  disabled={locked}
+                  onChange={(event) => setTo(event.target.value)}
+                />
+              </Field>
+              <Collapsible defaultOpen={!!(cc || bcc)}>
+                <CollapsibleTrigger render={<Button type="button" variant="ghost" size="sm" className="-ml-2 w-fit" />}>
+                  <PlusIcon data-icon="inline-start" />Kopie (CC, BCC)
+                </CollapsibleTrigger>
+                <CollapsibleContent className="flex flex-col gap-4 pt-3">
+                  <Field data-disabled={locked || undefined}>
+                    <FieldLabel htmlFor="invoice-send-cc">CC</FieldLabel>
+                    <Input
+                      id="invoice-send-cc"
+                      type="text"
+                      spellCheck={false}
+                      placeholder="Mehrere mit Komma trennen"
+                      value={cc}
+                      disabled={locked}
+                      onChange={(event) => setCc(event.target.value)}
+                    />
+                  </Field>
+                  <Field data-disabled={locked || undefined}>
+                    <FieldLabel htmlFor="invoice-send-bcc">BCC</FieldLabel>
+                    <Input
+                      id="invoice-send-bcc"
+                      type="text"
+                      spellCheck={false}
+                      placeholder="Für andere Empfänger unsichtbar"
+                      value={bcc}
+                      disabled={locked}
+                      onChange={(event) => setBcc(event.target.value)}
+                    />
+                    <FieldDescription>CC und BCC zusammen höchstens {COPY_LIMIT} Adressen.</FieldDescription>
+                  </Field>
+                </CollapsibleContent>
+              </Collapsible>
+            </FieldGroup>
+            {(issue || formatIssue) && (to || cc || bcc || formatIssue) && (
+              <Alert role="note">
+                <AlertTitle>Noch nicht bereit</AlertTitle>
+                <AlertDescription>{formatIssue || issue}</AlertDescription>
+              </Alert>
+            )}
+            {error && (
+              <Alert variant="destructive">
+                <AlertTitle>{uncertain ? "Ergebnis unklar" : "Nicht ausgeführt"}</AlertTitle>
+                <AlertDescription>
+                  {error}
+                  {fields.length > 0 && <ul className="list-disc pl-4">{fields.map((field, index) => <li key={`${field.path}:${index}`}>{field.message}</li>)}</ul>}
+                  {uncertain && <p>Die Rechnung ist eventuell schon ausgestellt. Schließ dieses Fenster und öffne die Rechnung neu, bevor du es nochmal versuchst.</p>}
+                </AlertDescription>
+              </Alert>
+            )}
           </div>
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="invoice-send-cc">Kopie (CC)</Label>
-            <Input
-              id="invoice-send-cc"
-              type="text"
-              spellCheck={false}
-              placeholder="Komma-getrennt, sichtbar im E-Mail-Kopf"
-              value={cc}
-              disabled={busy || uncertain}
-              onChange={(event) => setCc(event.target.value)}
-            />
-          </div>
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="invoice-send-bcc">Verdeckte Kopie (BCC)</Label>
-            <Input
-              id="invoice-send-bcc"
-              type="text"
-              spellCheck={false}
-              placeholder="Komma-getrennt, nicht sichtbar"
-              value={bcc}
-              disabled={busy || uncertain}
-              onChange={(event) => setBcc(event.target.value)}
-            />
-            <p className="text-sm text-muted-foreground">
-              CC und BCC zusammen höchstens {COPY_LIMIT} Adressen.
-            </p>
-          </div>
-          {(issue || formatIssue) && (
-            <Alert variant="destructive">
-              <AlertTitle>Eingabe unvollständig</AlertTitle>
-              <AlertDescription>{formatIssue || issue}</AlertDescription>
-            </Alert>
-          )}
-          {error && (
-            <Alert variant="destructive">
-              <AlertTitle>Auftrag nicht bestätigt</AlertTitle>
-              <AlertDescription>
-                {error}
-                {fields.length > 0 && <ul className="list-disc pl-4">{fields.map((field, index) => <li key={`${field.path}:${index}`}>{field.message}</li>)}</ul>}
-                {uncertain && <p>Die Rechnung kann bereits finalisiert sein. Dialog schließen und den aktuellen Rechnungsstand erneut öffnen, bevor ein neuer Auftrag erteilt wird.</p>}
-              </AlertDescription>
-            </Alert>
-          )}
-          <DialogFooter className="flex-wrap">
+          <Separator />
+          <DrawerFooter className="flex-row flex-wrap justify-end gap-2 p-4 sm:px-6">
             <Button
               type="button"
               variant="outline"
               disabled={busy}
               onClick={() => onOpenChange(false)}
             >
-              Abbrechen
+              {uncertain ? "Schließen" : "Abbrechen"}
             </Button>
-            {isDraft && <Button type="button" variant="outline" className="h-auto min-h-8 whitespace-normal" disabled={busy || uncertain || !!formatIssue} onClick={() => void send(true)}>{forceSelected ? "Unvollständig ausstellen" : "Nur finalisieren"}</Button>}
-            <Button type="submit" className="h-auto min-h-8 whitespace-normal" disabled={busy || uncertain || !!issue || !!formatIssue}>
-              {busy ? (
-                <Spinner data-icon="inline-start" />
-              ) : null}
-              {busy ? "Wird verarbeitet …" : forceSelected ? "Unvollständig ausstellen und versenden" : isDraft ? "Ausstellen und versenden" : resend ? "Erneut versenden" : "Versenden"}
+            {isDraft && <Button type="button" variant="outline" className="h-auto min-h-8 whitespace-normal" disabled={locked || !!formatIssue} onClick={() => void send(true)}>{forceSelected ? "Ohne Steuerkennung ausstellen" : "Nur ausstellen"}</Button>}
+            <Button type="submit" className="h-auto min-h-8 whitespace-normal" disabled={locked || !!issue || !!formatIssue}>
+              {busy ? <Spinner data-icon="inline-start" /> : <SendIcon data-icon="inline-start" />}
+              {isDraft ? "Ausstellen und senden" : resend ? "Erneut senden" : "Senden"}
             </Button>
-          </DialogFooter>
+          </DrawerFooter>
         </form>
-      </DialogContent>
-    </Dialog>
+      </DrawerContent>
+    </Drawer>
   )
 }

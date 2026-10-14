@@ -8,17 +8,15 @@ import {
   useTransition,
 } from "react"
 import { useRouter } from "next/navigation"
-import Link from "next/link"
 import {
-  ArrowRightLeftIcon,
+  EyeOffIcon,
   FilePlus2Icon,
-  ReceiptTextIcon,
   RefreshCwIcon,
   SlidersHorizontalIcon,
   UploadIcon,
 } from "lucide-react"
 import { cn } from "cn"
-import { Button, buttonVariants } from "@/components/ui/button"
+import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -31,6 +29,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { toast } from "@/components/ui/toast"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { InvoiceDrawer } from "@/components/invoices/invoice-drawer"
 import { DocumentDrawer } from "@/components/documents/document-drawer"
 import {
@@ -38,6 +37,7 @@ import {
   EmptyContent,
   EmptyDescription,
   EmptyHeader,
+  EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty"
 import { FinancialOverview } from "./financial-overview"
@@ -56,14 +56,14 @@ import type { InvoiceSummary } from "./invoice-summary"
 import type { DashboardResource } from "./use-dashboard-resource"
 
 const widgets = [
-  { id: "financial", label: "Zahlungsflüsse / Gewinn und Verlust" },
+  { id: "financial", label: "Finanzverlauf" },
   { id: "invoices", label: "Ausstehende Rechnungen" },
   { id: "tax", label: "Umsatzsteuer-Voranmeldung" },
-  { id: "bank", label: "Bank & Kasse" },
-  { id: "bookkeeping", label: "Buchhaltung im Blick" },
+  { id: "bank", label: "Bank und Kasse" },
+  { id: "bookkeeping", label: "Offene Bankbewegungen" },
   { id: "customers", label: "Top 5 Kunden" },
   { id: "expenses", label: "Top 5 Aufwandskonten" },
-  { id: "products", label: "Produkte & Dienstleistungen" },
+  { id: "products", label: "Top 5 Artikel" },
   { id: "activity", label: "Letzte Bankbewegungen" },
 ]
 const serverSnapshot = () => "[]"
@@ -151,7 +151,7 @@ export function Dashboard({
 
   return (
     <div className="mx-auto flex w-full max-w-7xl flex-col gap-6 p-4 md:px-8 md:py-8">
-      <header className="flex flex-wrap items-start justify-between gap-4">
+      <header className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-4 lg:grid-cols-[minmax(0,1fr)_auto_auto]">
         <div className="min-w-0">
           <h1 className="text-2xl font-semibold tracking-tight">Übersicht</h1>
           <p className="mt-1 text-sm break-words text-muted-foreground">
@@ -159,26 +159,32 @@ export function Dashboard({
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label="Dashboard aktualisieren"
-            title="Aktualisieren"
-            disabled={refreshing}
-            onClick={refresh}
-          >
-            <RefreshCwIcon
-              className={cn(refreshing && "motion-safe:animate-spin")}
-            />
-          </Button>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Übersicht neu laden"
+                  disabled={refreshing}
+                  onClick={refresh}
+                />
+              }
+            >
+              <RefreshCwIcon
+                className={cn(refreshing && "motion-safe:animate-spin")}
+              />
+            </TooltipTrigger>
+            <TooltipContent>Neu laden</TooltipContent>
+          </Tooltip>
           <DropdownMenu>
             <DropdownMenuTrigger render={<Button variant="outline" />}>
               <SlidersHorizontalIcon data-icon="inline-start" />
               Anpassen
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-72">
+            <DropdownMenuContent align="end" className="w-64">
               <DropdownMenuGroup>
-                <DropdownMenuLabel>Übersicht anpassen</DropdownMenuLabel>
+                <DropdownMenuLabel>Kacheln in diesem Browser</DropdownMenuLabel>
                 {widgets.map((widget) => (
                   <DropdownMenuCheckboxItem
                     key={widget.id}
@@ -210,54 +216,36 @@ export function Dashboard({
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
+        <div
+          aria-label="Schnellaktionen"
+          role="group"
+          className="col-span-2 grid grid-cols-2 gap-2 sm:flex sm:justify-end lg:col-span-1"
+        >
+          <Button
+            id="dashboard-create-document"
+            variant="outline"
+            onClick={(event) => setCreation({ kind: "document", opener: event.currentTarget })}
+          >
+            <UploadIcon data-icon="inline-start" />
+            Beleg hochladen
+          </Button>
+          <Button
+            id="dashboard-create-invoice"
+            onClick={(event) => setCreation({ kind: "invoice", opener: event.currentTarget })}
+          >
+            <FilePlus2Icon data-icon="inline-start" />
+            Rechnung schreiben
+          </Button>
+        </div>
       </header>
       {storageError && (
         <Alert variant="destructive">
           <AlertDescription>
-            Der Browser erlaubt das Speichern der Kachelauswahl nicht.
+            Dein Browser lässt das Speichern der Kachelauswahl nicht zu. Prüfe,
+            ob Cookies und Websitedaten für OpenFibu erlaubt sind.
           </AlertDescription>
         </Alert>
       )}
-      <section aria-label="Schnellaktionen" className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-        <Button
-          id="dashboard-create-invoice"
-          variant="outline"
-          onClick={(event) => setCreation({ kind: "invoice", opener: event.currentTarget })}
-          className="h-auto min-h-16 flex-col items-start gap-2 p-4"
-        >
-          <FilePlus2Icon data-icon="inline-start" />
-          <span className="text-left whitespace-normal">Rechnung schreiben</span>
-        </Button>
-        <Button
-          id="dashboard-create-document"
-          variant="outline"
-          onClick={(event) => setCreation({ kind: "document", opener: event.currentTarget })}
-          className="h-auto min-h-16 flex-col items-start gap-2 p-4"
-        >
-          <UploadIcon data-icon="inline-start" />
-          <span className="text-left whitespace-normal">Beleg hochladen</span>
-        </Button>
-        <Link
-          href="/transactions"
-          className={cn(
-            buttonVariants({ variant: "outline" }),
-            "h-auto min-h-16 flex-col items-start gap-2 p-4",
-          )}
-        >
-          <ArrowRightLeftIcon data-icon="inline-start" />
-          <span className="text-left whitespace-normal">Zahlungen zuordnen</span>
-        </Link>
-        <Link
-          href="/reports"
-          className={cn(
-            buttonVariants({ variant: "outline" }),
-            "h-auto min-h-16 flex-col items-start gap-2 p-4",
-          )}
-        >
-          <ReceiptTextIcon data-icon="inline-start" />
-          <span className="text-left whitespace-normal">UStVA ansehen</span>
-        </Link>
-      </section>
       {visible("financial") && (
         <FinancialOverview
           currentYear={Number(today.slice(0, 4))}
@@ -276,11 +264,14 @@ export function Dashboard({
         {visible("activity") && <RecentMovements {...common} />}
       </div>
       {widgets.every((widget) => !visible(widget.id)) && (
-        <Empty>
+        <Empty className="border border-dashed">
           <EmptyHeader>
-            <EmptyTitle>Deine Übersicht ist ausgeblendet</EmptyTitle>
+            <EmptyMedia variant="icon">
+              <EyeOffIcon />
+            </EmptyMedia>
+            <EmptyTitle>Alle Kacheln sind ausgeblendet</EmptyTitle>
             <EmptyDescription>
-              Wähle unter „Anpassen“ die Kacheln aus, die du sehen möchtest.
+              Blende alle wieder ein oder wähle unter „Anpassen“ einzelne aus.
             </EmptyDescription>
           </EmptyHeader>
           <EmptyContent>
@@ -290,10 +281,6 @@ export function Dashboard({
           </EmptyContent>
         </Empty>
       )}
-      <p className="pb-2 text-xs text-muted-foreground">
-        Daten werden beim Öffnen und über „Aktualisieren“ neu geladen. Die
-        Kachelauswahl gilt für diesen Browser.
-      </p>
       {creation?.kind === "invoice" && (
         <InvoiceDrawer
           userId={userId}

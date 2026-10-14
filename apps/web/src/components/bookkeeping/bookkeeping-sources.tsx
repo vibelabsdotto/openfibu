@@ -25,7 +25,7 @@ export function SourceLinks({ owner, sources, documents, onSaved = () => {} }: {
   for (const source of sources) refs.set(`${source.kind}:${source.id}`, source)
   for (const doc of documents) refs.set(`document:${doc.id}`, { kind: "document", id: doc.id, label: doc.number || doc.filename || "Originalbeleg" })
   return <div className="flex min-w-0 flex-col items-start gap-1.5">
-    {[...refs.values()].map((source) => <Button key={`${source.kind}:${source.id}`} variant="link" className="h-auto max-w-full justify-start whitespace-normal p-0 text-left" onClick={(event) => setSelection({ source, opener: event.currentTarget })}>{source.kind === "document" ? <FileTextIcon data-icon="inline-start" /> : <LinkIcon data-icon="inline-start" />}<span className="min-w-0 break-words">{sourceLabels[source.kind]}: {source.label}</span></Button>)}
+    {[...refs.values()].map((source) => <Button key={`${source.kind}:${source.id}`} variant="link" className="h-auto max-w-full justify-start whitespace-normal p-0 text-left" onClick={(event) => setSelection({ source, opener: event.currentTarget })}>{source.kind === "document" ? <FileTextIcon data-icon="inline-start" /> : <LinkIcon data-icon="inline-start" />}<span className="min-w-0 break-words">{source.label && source.label !== sourceLabels[source.kind] ? `${sourceLabels[source.kind]}: ${source.label}` : `${sourceLabels[source.kind]} öffnen`}</span></Button>)}
     {selection && <SourceDrawer owner={owner} source={selection.source} documents={documents} opener={selection.opener} onClosed={() => setSelection(null)} onSaved={onSaved} />}
   </div>
 }

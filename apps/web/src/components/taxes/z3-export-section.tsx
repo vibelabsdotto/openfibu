@@ -1,10 +1,11 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
-import { AlertCircleIcon, DownloadIcon, InfoIcon } from "lucide-react"
+import { AlertCircleIcon, CalendarRangeIcon, DownloadIcon, FileJsonIcon, ShieldAlertIcon } from "lucide-react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
+import { Item, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle } from "@/components/ui/item"
 import { Spinner } from "@/components/ui/spinner"
 import { currentBookkeepingOwner, type BookkeepingOwner } from "@/lib/bookkeeping-api"
 import { readZ3Export, taxReportError } from "@/lib/tax-reports"
@@ -13,6 +14,12 @@ import { ReportSession } from "./report-session"
 export function Z3ExportSection({ userId }: { userId: string }) {
   return <ReportSession userId={userId}>{(owner) => <Z3ExportView owner={owner} />}</ReportSession>
 }
+
+const facts = [
+  { icon: CalendarRangeIcon, title: "Alle Jahre, ganzer Mandant", text: "Der Export enthält immer den aktuellen Gesamtbestand. Eine Auswahl nach Zeitraum oder Stichtag gibt es nicht, auch die Jahreswahl der EÜR gilt hier nicht." },
+  { icon: FileJsonIcon, title: "Inhalt", text: "Daten- und Feldbeschreibungen, Stammdaten mit Historie, Journal, Audit-Ereignisse, Beziehungen, Originalbelege und ein Manifest mit SHA-256-Prüfsummen." },
+  { icon: ShieldAlertIcon, title: "Vertraulich", text: "Bewahre die Datei geschützt auf und gib sie nur an berechtigte Empfänger weiter. Sie ist kein Systembackup und keine Übermittlung an eine Behörde." },
+]
 
 function Z3ExportView({ owner }: { owner: BookkeepingOwner }) {
   const [busy, setBusy] = useState(false)
@@ -57,19 +64,25 @@ function Z3ExportView({ owner }: { owner: BookkeepingOwner }) {
   }
 
   return <section className="flex min-w-0 flex-col gap-5" aria-labelledby="z3-title">
-    <header className="flex flex-col gap-2"><h2 id="z3-title" className="text-lg font-semibold">Z3-Export</h2><p className="text-sm text-muted-foreground">Fachdaten und Originalnachweise zur Prüfung herunterladen.</p></header>
-    <Alert><InfoIcon /><AlertTitle>Gesamter Mandantenbestand</AlertTitle><AlertDescription>Die API exportiert den aktuellen Datenstand des angemeldeten Mandanten über alle Jahre. Eine Zeitraum- oder Stichtagsauswahl wird nicht unterstützt. Die Jahreswahl der EÜR begrenzt diesen Export nicht.</AlertDescription></Alert>
     <Card className="min-w-0">
-      <CardHeader><CardTitle>GoBD-Z3-Bundle als JSON</CardTitle><CardDescription>Enthält Daten- und Feldbeschreibungen, Stammdaten samt Historie, Journal, Audit-Ereignisse, Beziehungen, Originalbelege und ein Manifest mit SHA-256-Prüfsummen.</CardDescription></CardHeader>
-      <CardContent className="flex flex-col gap-4">
-        <p className="text-sm text-muted-foreground">Der Export enthält vertrauliche Geschäftsdaten. Bewahre die Datei geschützt auf und gib sie nur an berechtigte Empfänger weiter. Dies ist ein Fachprüfungsexport, kein Systembackup und keine Übermittlung an eine Behörde.</p>
-        <Button className="h-auto min-h-9 w-fit max-w-full whitespace-normal" disabled={busy} onClick={() => void exportBundle()}>
-          {busy ? <Spinner data-icon="inline-start" /> : <DownloadIcon data-icon="inline-start" />}{busy ? "Z3 wird erstellt und geprüft …" : "Z3 exportieren"}
-        </Button>
-        {busy && <p role="status" className="text-sm text-muted-foreground">Der Server stellt das Bundle einschließlich Originaldateien zusammen. Große Bestände können länger dauern. Bitte diese Ansicht geöffnet lassen.</p>}
-        {download && <p role="status" className="break-all text-sm">Download gestartet: {download}</p>}
+      <CardHeader>
+        <CardTitle><h2 id="z3-title">Datenexport für die Betriebsprüfung</h2></CardTitle>
+        <CardDescription>Fordert das Finanzamt bei einer Außenprüfung deine Daten an (Datenträgerüberlassung nach GoBD, Z3), lädst du hier alle Buchhaltungsdaten samt Originalbelegen als eine JSON-Datei herunter.</CardDescription>
+      </CardHeader>
+      <CardContent>
+        <ItemGroup className="gap-2">{facts.map((fact) => <Item key={fact.title} variant="muted" size="sm" className="items-start">
+          <ItemMedia variant="icon"><fact.icon /></ItemMedia>
+          <ItemContent className="min-w-0"><ItemTitle>{fact.title}</ItemTitle><ItemDescription className="line-clamp-none">{fact.text}</ItemDescription></ItemContent>
+        </Item>)}</ItemGroup>
       </CardContent>
+      <CardFooter className="flex-col items-start gap-2">
+        <Button className="h-auto min-h-9 w-fit max-w-full whitespace-normal" disabled={busy} onClick={() => void exportBundle()}>
+          {busy ? <Spinner data-icon="inline-start" aria-hidden /> : <DownloadIcon data-icon="inline-start" />}{busy ? "Export wird erstellt und geprüft …" : "Z3-Export herunterladen"}
+        </Button>
+        {busy && <p role="status" className="text-sm text-muted-foreground">Mit vielen Belegen kann das einige Minuten dauern. Lass diese Seite so lange geöffnet.</p>}
+        {download && <p role="status" className="break-all text-sm">Download gestartet: {download}</p>}
+      </CardFooter>
     </Card>
-    {error && <Alert variant="destructive"><AlertCircleIcon /><AlertTitle>Z3-Export fehlgeschlagen</AlertTitle><AlertDescription>{error} Es wurde kein Download gestartet. Du kannst den Export ausdrücklich erneut anfordern.</AlertDescription></Alert>}
+    {error && <Alert variant="destructive"><AlertCircleIcon /><AlertTitle>Z3-Export fehlgeschlagen</AlertTitle><AlertDescription>{error} Es wurde nichts heruntergeladen.<Button variant="outline" className="mt-2 w-fit" disabled={busy} onClick={() => void exportBundle()}>Erneut versuchen</Button></AlertDescription></Alert>}
   </section>
 }

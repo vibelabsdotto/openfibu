@@ -1,19 +1,26 @@
 "use client";
 
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { DownloadIcon, PaperclipIcon, UploadIcon, XIcon } from "lucide-react";
+import { DownloadIcon, FileIcon, PaperclipIcon, UploadIcon, XIcon } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Field,
   FieldDescription,
-  FieldGroup,
   FieldLabel,
   FieldLegend,
   FieldSet,
 } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
+import {
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemDescription,
+  ItemGroup,
+  ItemMedia,
+  ItemTitle,
+} from "@/components/ui/item";
 import {
   Select,
   SelectContent,
@@ -36,7 +43,7 @@ import {
   type InvoiceAttachment,
   type InvoiceOwner,
 } from "@/lib/invoice-api";
-import { MAX_INVOICE_ATTACHMENTS } from "@/lib/invoices";
+import { formatDate, isIsoDate, MAX_INVOICE_ATTACHMENTS } from "@/lib/invoices";
 
 export type InvoiceAttachmentsProps = {
   value: string[];
@@ -53,7 +60,7 @@ export function InvoiceAttachments(props: InvoiceAttachmentsProps) {
   if (!owner || owner.userId !== userId)
     return (
       <FieldDescription>
-        Anhänge sind erst nach Prüfung von Konto und Mandant verfügbar.
+        Anhänge sind verfügbar, sobald dein Konto geprüft ist.
       </FieldDescription>
     );
   return (
@@ -76,7 +83,6 @@ function OwnedAttachments({
   onBusyChange,
 }: InvoiceAttachmentsProps & { owner: InvoiceOwner }) {
   const id = useId();
-  const [file, setFile] = useState<File | null>(null);
 
   const [rows, setRows] = useState<Record<string, AttachmentRow>>({});
   const [available, setAvailable] = useState<InvoiceAttachment[] | null>(null);
@@ -168,7 +174,6 @@ function OwnedAttachments({
         setUploadUncertain(
           `${failure.message}${failure.documentId ? ` Dokument-ID: ${failure.documentId}` : ""}`,
         );
-        setFile(null);
         if (fileInput.current) fileInput.current.value = "";
       } else setError(invoiceError(failure));
     } finally {
@@ -194,15 +199,12 @@ function OwnedAttachments({
         document.id,
       ]);
     }
-    setNotice(
-      "Datei ausgewählt. Die Verknüpfung wird erst mit dem Entwurf gespeichert.",
-    );
+    setNotice("Ausgewählt. Mit dem Entwurf speichern, um sie anzuhängen.");
   }
 
-  async function upload() {
-    if (!file || uploadUncertain) return;
-    const selectedFile = file;
-    await run("Datei wird hochgeladen und geprüft", async (signal, current) => {
+  async function upload(selectedFile: File | null) {
+    if (!selectedFile || uploadUncertain) return;
+    await run("Datei wird hochgeladen", async (signal, current) => {
       const document = await uploadInvoiceAttachment(
         selectedFile,
         userId,
@@ -216,23 +218,20 @@ function OwnedAttachments({
           ? [...docs.filter((doc) => doc.id !== document.id), document]
           : docs,
       );
-      setFile(null);
       if (fileInput.current) fileInput.current.value = "";
-      setNotice(
-        "Datei hochgeladen und ausgewählt. Noch nicht mit der Rechnung verknüpft. Dafür den Entwurf speichern.",
-      );
+      setNotice("Hochgeladen. Mit dem Entwurf speichern, um sie anzuhängen.");
     });
   }
 
   function loadExisting() {
-    void run("Dokumentliste wird geladen", async (signal, current) => {
+    void run("Belege werden geladen", async (signal, current) => {
       const documents = await listInvoiceAttachments(userId, owner, signal);
       if (current()) setAvailable(documents);
     });
   }
 
   function addExisting(documentId: string) {
-    void run("Dokument wird geprüft", async (signal, current) => {
+    void run("Beleg wird geprüft", async (signal, current) => {
       const document = await readInvoiceAttachment(
         documentId,
         userId,
@@ -244,21 +243,19 @@ function OwnedAttachments({
   }
 
   function remove(documentId: string) {
-    void run("Auswahl wird geprüft", async (signal, current) => {
+    void run("Wird entfernt", async (signal, current) => {
       await currentInvoiceOwner(userId, owner);
       signal.throwIfAborted();
       if (!current()) return;
       latest.current.onChange(
         latest.current.value.filter((id) => id !== documentId),
       );
-      setNotice(
-        "Aus der Auswahl entfernt. Die Datei bleibt gespeichert. Bestehende Verknüpfungen ändern sich erst beim Speichern des Entwurfs.",
-      );
+      setNotice("Entfernt. Die Datei selbst bleibt unter Belege erhalten.");
     });
   }
 
   function download(documentId: string) {
-    void run("Originaldatei wird geladen", async (signal, current) => {
+    void run("Datei wird geladen", async (signal, current) => {
       const { blob, filename } = await downloadInvoiceAttachment(
         documentId,
         userId,
@@ -285,209 +282,179 @@ function OwnedAttachments({
   const options = available?.filter((doc) => !value.includes(doc.id)) ?? [];
 
   return (
-    <FieldSet className="block min-w-0" aria-busy={!!busy}>
-      <FieldLegend>Anhänge</FieldLegend>
-      <FieldGroup>
-        <FieldDescription>
-          PDF, PNG oder JPEG, höchstens 5 MB je Datei und 20 Anhänge je
-          Rechnung. Uploads speichern die Originaldatei dauerhaft. Die Auswahl
-          wird erst beim Speichern mit dem Entwurf verknüpft. Entfernen oder
-          Abbrechen löscht keine Datei.
-        </FieldDescription>
-        <FieldGroup>
-          <Field data-disabled={locked || !!uploadUncertain}>
-            <FieldLabel htmlFor={`${id}-file`}>Neue Datei</FieldLabel>
-            <Input
-              id={`${id}-file`}
-              ref={fileInput}
-              type="file"
-              accept={INVOICE_ATTACHMENT_ACCEPT}
-              disabled={locked || !!uploadUncertain}
-              aria-describedby={`${id}-upload-note`}
-              onChange={(event) => setFile(event.target.files?.[0] ?? null)}
-            />
-            <FieldDescription id={`${id}-upload-note`}>
-              Erst „Hochladen und auswählen“ speichert die ausgewählte Datei.
-            </FieldDescription>
-            <Button
-              className="h-auto min-h-8 w-fit max-w-full whitespace-normal"
-              type="button"
-              variant="outline"
-              disabled={
-                locked ||
-                !!uploadUncertain ||
-                !file ||
-
-                value.length >= MAX_INVOICE_ATTACHMENTS
-              }
-              onClick={() => void upload()}
-            >
-              <UploadIcon data-icon="inline-start" />
-              Hochladen und auswählen
-            </Button>
-          </Field>
+    <FieldSet className="min-w-0 gap-3" aria-busy={!!busy}>
+      <FieldLegend className="mb-0">Anhänge</FieldLegend>
+      <FieldDescription>
+        PDF, PNG oder JPEG bis 5 MB, höchstens {MAX_INVOICE_ATTACHMENTS}{" "}
+        Dateien. Hochgeladene Dateien landen auch unter Belege.
+      </FieldDescription>
+      <input
+        id={`${id}-file`}
+        ref={fileInput}
+        type="file"
+        className="sr-only"
+        tabIndex={-1}
+        aria-hidden
+        accept={INVOICE_ATTACHMENT_ACCEPT}
+        disabled={locked || !!uploadUncertain}
+        onChange={(event) => void upload(event.target.files?.[0] ?? null)}
+      />
+      <div className="flex flex-wrap gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={
+            locked ||
+            !!uploadUncertain ||
+            value.length >= MAX_INVOICE_ATTACHMENTS
+          }
+          onClick={() => fileInput.current?.click()}
+        >
+          <UploadIcon data-icon="inline-start" />
+          Datei hochladen
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={locked}
+          onClick={loadExisting}
+        >
+          <PaperclipIcon data-icon="inline-start" />
+          {available === null ? "Aus Belegen wählen" : "Belege neu laden"}
+        </Button>
+      </div>
+      {available !== null &&
+        (options.length ? (
           <Field data-disabled={locked}>
-            <Button
-              className="h-auto min-h-8 w-fit max-w-full whitespace-normal"
-              type="button"
-              variant="outline"
+            <FieldLabel htmlFor={`${id}-existing`}>Beleg anhängen</FieldLabel>
+            <Select
+              value={null}
               disabled={locked}
-              onClick={loadExisting}
+              items={options.map((doc) => ({
+                value: doc.id,
+                label: [doc.filename, doc.number, docDate(doc.date)].filter(Boolean).join(", "),
+              }))}
+              onValueChange={(value) => {
+                if (typeof value === "string") addExisting(value);
+              }}
             >
-              <PaperclipIcon data-icon="inline-start" />
-              {available === null
-                ? "Vorhandene Datei auswählen"
-                : "Dokumentliste aktualisieren"}
-            </Button>
-            {available !== null &&
-              (options.length ? (
-                <>
-                  <FieldLabel htmlFor={`${id}-existing`}>
-                    Vorhandenes Dokument hinzufügen
-                  </FieldLabel>
-                  <Select
-                    value={null}
-                    disabled={locked}
-                    items={options.map((doc) => ({
-                      value: doc.id,
-                      label: [doc.filename, doc.number, doc.date].filter(Boolean).join(" · "),
-                    }))}
-                    onValueChange={(value) => {
-                      if (typeof value === "string") addExisting(value);
-                    }}
-                  >
-                    <SelectTrigger
-                      id={`${id}-existing`}
-                      className="w-full min-w-0"
-                    >
-                      <SelectValue placeholder="Datei wählen" />
-                    </SelectTrigger>
-                    <SelectContent alignItemWithTrigger={false}>
-                      <SelectGroup>
-                        {options.map((doc) => (
-                          <SelectItem key={doc.id} value={doc.id}>
-                            <span className="min-w-0 truncate">
-                              {[doc.filename, doc.number, doc.date].filter(Boolean).join(" · ")}
-                            </span>
-                          </SelectItem>
-                        ))}
-                      </SelectGroup>
-                    </SelectContent>
-                  </Select>
-                </>
-              ) : (
-                <FieldDescription>
-                  Keine weiteren passenden PDF-, PNG- oder JPEG-Dateien bis
-                  5 MB vorhanden.
-                </FieldDescription>
-              ))}
+              <SelectTrigger id={`${id}-existing`} className="w-full min-w-0">
+                <SelectValue placeholder="Beleg wählen" />
+              </SelectTrigger>
+              <SelectContent alignItemWithTrigger={false}>
+                <SelectGroup>
+                  {options.map((doc) => (
+                    <SelectItem key={doc.id} value={doc.id}>
+                      <span className="flex min-w-0 flex-col">
+                        <span className="truncate">{doc.filename}</span>
+                        <span className="text-xs text-muted-foreground">
+                          {[doc.number, docDate(doc.date)].filter(Boolean).join(", ")}
+                        </span>
+                      </span>
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
           </Field>
-        </FieldGroup>
-        {busy && (
-          <FieldDescription role="status">
-            <Spinner className="inline motion-reduce:animate-none" /> {busy}
-          </FieldDescription>
-        )}
-        {uploadUncertain && (
-          <Alert variant="destructive">
-            <AlertTitle>Upload ungeklärt</AlertTitle>
-            <AlertDescription className="break-words">
-              {uploadUncertain}
-            </AlertDescription>
-          </Alert>
-        )}
-        {error && (
-          <Alert variant="destructive">
-            <AlertTitle>Anhang nicht bestätigt</AlertTitle>
-            <AlertDescription>{error}</AlertDescription>
-          </Alert>
-        )}
-        {notice && <FieldDescription role="status">{notice}</FieldDescription>}
-        {value.length === 0 ? (
-          <FieldDescription>Keine Anhänge ausgewählt.</FieldDescription>
         ) : (
-          <ul
-            aria-label="Ausgewählte Anhänge"
-            className="flex min-w-0 flex-col gap-3"
-          >
-            {value.map((documentId) => {
-              const row = rows[documentId];
-              const issue =
-                row?.error ??
-                (row?.document ? invoiceAttachmentIssue(row.document) : null);
-              return (
-                <li
-                  key={documentId}
-                  className="flex min-w-0 flex-col gap-2 rounded-lg border p-3"
-                >
-                  <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
-                    <p className="min-w-0 flex-1 break-words text-sm">
-                      {row?.document?.filename || documentId}
-                    </p>
+          <FieldDescription>Keine weiteren passenden Belege vorhanden.</FieldDescription>
+        ))}
+      {busy && (
+        <FieldDescription role="status" className="flex items-center gap-2">
+          <Spinner className="motion-reduce:animate-none" /> {busy}
+        </FieldDescription>
+      )}
+      {uploadUncertain && (
+        <Alert variant="destructive">
+          <AlertTitle>Upload nicht bestätigt</AlertTitle>
+          <AlertDescription className="break-words">
+            {uploadUncertain} Prüf unter Belege, ob die Datei angekommen ist, und lade die Seite neu.
+          </AlertDescription>
+        </Alert>
+      )}
+      {error && (
+        <Alert variant="destructive">
+          <AlertTitle>Anhang nicht übernommen</AlertTitle>
+          <AlertDescription>{error}</AlertDescription>
+        </Alert>
+      )}
+      {notice && !busy && <FieldDescription role="status">{notice}</FieldDescription>}
+      {value.length > 0 && (
+        <ItemGroup aria-label="Ausgewählte Anhänge" className="gap-2">
+          {value.map((documentId) => {
+            const row = rows[documentId];
+            const issue =
+              row?.error ??
+              (row?.document ? invoiceAttachmentIssue(row.document) : null);
+            const name = row?.document?.filename || documentId;
+            return (
+              <Item key={documentId} variant="outline" size="sm" className="flex-wrap">
+                <ItemMedia variant="icon">
+                  <FileIcon />
+                </ItemMedia>
+                <ItemContent className="min-w-0">
+                  <ItemTitle className="max-w-full break-all">
+                    {name}
                     {added.includes(documentId) && (
-                      <Badge variant="secondary">Noch zu speichern</Badge>
+                      <Badge variant="secondary">Noch nicht gespeichert</Badge>
                     )}
-                  </div>
-                  {row?.document && (
-                    <p className="break-words text-xs text-muted-foreground">
-                      {[
-                        row.document.number,
-                        row.document.date,
-                        `${new Intl.NumberFormat("de-DE").format(row.document.bytes)} Bytes`,
-                      ].filter(Boolean).join(" · ")}
-                    </p>
-                  )}
-                  {!row && (
-                    <FieldDescription role="status">
-                      Dokument wird geladen.
-                    </FieldDescription>
-                  )}
+                  </ItemTitle>
+                  <ItemDescription>
+                    {!row
+                      ? "Wird geladen …"
+                      : row.document
+                        ? [row.document.number, formatBytes(row.document.bytes)].filter(Boolean).join(", ")
+                        : null}
+                  </ItemDescription>
+                  {issue && <p className="text-sm text-destructive">{issue}</p>}
+                </ItemContent>
+                <ItemActions>
                   {issue && (
-                    <Alert variant="destructive">
-                      <AlertDescription>{issue}</AlertDescription>
-                    </Alert>
+                    <Button type="button" variant="outline" size="sm" disabled={locked}
+                      onClick={() => setRefresh((value) => value + 1)}>
+                      Erneut prüfen
+                    </Button>
                   )}
-                  <div className="flex flex-wrap gap-2">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      disabled={locked || !row?.document || !!issue}
-                      aria-label={`${row?.document?.filename || documentId} herunterladen`}
-                      onClick={() => download(documentId)}
-                    >
-                      <DownloadIcon data-icon="inline-start" />
-                      Herunterladen
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      disabled={locked}
-                      aria-label={`${row?.document?.filename || documentId} aus Auswahl entfernen`}
-                      onClick={() => remove(documentId)}
-                    >
-                      <XIcon data-icon="inline-start" />
-                      Entfernen
-                    </Button>
-                    {issue && (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={locked}
-                        onClick={() => setRefresh((value) => value + 1)}
-                      >
-                        Erneut prüfen
-                      </Button>
-                    )}
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </FieldGroup>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    disabled={locked || !row?.document || !!issue}
+                    aria-label={`${name} herunterladen`}
+                    onClick={() => download(documentId)}
+                  >
+                    <DownloadIcon />
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    disabled={locked}
+                    aria-label={`${name} entfernen`}
+                    onClick={() => remove(documentId)}
+                  >
+                    <XIcon />
+                  </Button>
+                </ItemActions>
+              </Item>
+            );
+          })}
+        </ItemGroup>
+      )}
     </FieldSet>
   );
+}
+
+function docDate(value: string | null | undefined) {
+  return value ? (isIsoDate(value) ? formatDate(value) : value) : null;
+}
+
+function formatBytes(bytes: number) {
+  if (!Number.isFinite(bytes)) return null;
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${new Intl.NumberFormat("de-DE", { maximumFractionDigits: 1 }).format(bytes / 1024 / 1024)} MB`;
 }

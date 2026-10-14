@@ -1,4 +1,5 @@
-import { authClient } from "@/lib/auth-client"
+import { readAuthSession } from "@/lib/auth-session"
+import { confirmedRead } from "@/lib/session-check"
 import { sameTaxFields, taxModelIssueLabels, validTaxFields, type TaxFields } from "@/lib/tax-model"
 
 export type JournalGeneration = { journal_draft_version?: string | null; journal_group_id?: string | null }
@@ -76,7 +77,7 @@ export function bookkeepingError(error: unknown) {
 }
 export async function currentBookkeepingOwner(userId: string, expected?: BookkeepingOwner, signal?: AbortSignal): Promise<BookkeepingOwner> {
   signal?.throwIfAborted()
-  const { data, error } = await authClient.getSession({ query: { disableCookieCache: true }, fetchOptions: { cache: "no-store", signal } })
+  const { data, error } = await readAuthSession(signal)
   signal?.throwIfAborted()
   const user = data?.user as { id?: string; tenantId?: string; disabled?: boolean } | undefined
   const sessionId = data?.session?.id
@@ -88,6 +89,20 @@ export async function currentBookkeepingOwner(userId: string, expected?: Bookkee
 }
 export async function bookkeepingRequest<T>(owner: BookkeepingOwner, path: string, signal: AbortSignal, method = "GET", body?: object): Promise<T> {
   if (!path.startsWith("/v1/")) throw new BookkeepingUiError("Ungültiger Anfragepfad.")
+  if (method === "GET") {
+    // Read: dispatch first, confirm the owner right after it in parallel. The
+    // check is never older than the read; a changed owner still rejects it.
+    const read = fetch(path, { method, signal, credentials: "same-origin", mode: "same-origin", redirect: "error", cache: "no-store" }).then(async (response) => {
+      if (!response.ok) {
+        const data = await response.json().catch(() => null)
+        throw new BookkeepingApiError(response.status, typeof data?.error === "string" ? data.error : "request_failed")
+      }
+      return await response.json() as T
+    })
+    const result = await confirmedRead(read, currentBookkeepingOwner(owner.userId, owner, signal))
+    signal.throwIfAborted()
+    return result
+  }
   await currentBookkeepingOwner(owner.userId, owner, signal)
   const response = await fetch(path, { method, signal, credentials: "same-origin", mode: "same-origin", redirect: "error", cache: "no-store", ...(body ? { body: JSON.stringify(body), headers: { "Content-Type": "application/json" } } : {}) })
   if (!response.ok) {
@@ -119,7 +134,7 @@ export type PostingIntent = { ids: string[]; expected_fingerprint: string; idemp
 export type PostingResult = { ids: string[]; posted: true; replayed: boolean }
 export const lifecycleLabels = { draft: "Entwurf", posted: "Festgeschrieben", reversed: "Storniert" }
 export const originLabels: Record<string, string> = { manual: "Manuell", invoice: "Rechnung", payment: "Zahlung", asset: "Anlage", import: "Import", correction: "Korrektur", other: "Sonstige" }
-export const accountText = (account: BookkeepingAccount | null) => account ? `${account.number} · ${account.name}` : "Nicht angegeben"
+export const accountText = (account: BookkeepingAccount | null) => account ? `${account.number} ${account.name}` : "Nicht angegeben"
 export const sameIds = (a: string[], b: string[]) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && new Set(a).size === a.length && [...a].sort().every((id, index) => id === [...b].sort()[index])
 export function validJournal(row: JournalRow | null): row is JournalRow {
   return !!row && validJournalGeneration(row) && validTaxFields(row) && bookkeepingId(row.id) && Number.isSafeInteger(row.amount) && Number.isSafeInteger(row.tax_amount) && Object.hasOwn(lifecycleLabels, row.lifecycle) && Array.isArray(row.sources) && Array.isArray(row.documents)

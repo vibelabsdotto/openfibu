@@ -60,11 +60,11 @@ export function InvoiceRecipientFields({
     onChange({ ...form, recipient: { ...recipient, [key]: value } });
   }
   return (
-    <FieldSet disabled={disabled} className="min-w-0">
+    <FieldSet disabled={disabled} className="@container/recipient min-w-0">
       <FieldLegend>Empfänger</FieldLegend>
       <ContactPicker
         path="contact_id"
-        label="Kontakt übernehmen, optional"
+        label="Kunde"
         contacts={contacts}
         value={form.contact_id}
         onValue={(contact_id) =>
@@ -75,18 +75,17 @@ export function InvoiceRecipientFields({
       />
       <FieldDescription>
         {smallInvoice
-          ? "Bei dieser Kleinbetragsrechnung ist der Empfänger optional."
-          : "Empfänger direkt erfassen oder einen Kontakt übernehmen. Ein unvollständiger Entwurf lässt sich jederzeit speichern."}
+          ? "Kleinbetragsrechnung bis 250 €: Der Empfänger ist optional."
+          : "Kunde wählen oder Anschrift direkt eintragen."}
       </FieldDescription>
       <FieldGroup className="gap-3">
         <InvoiceInput
           path="recipient.name"
-          label="Anschrift"
+          label="Name oder Firma"
           value={recipient.name}
           onValue={(value) => update("name", value)}
           issues={issues}
           disabled={addressDisabled}
-          placeholder="Firma oder Name"
           maxLength={300}
         />
         <InvoiceInput
@@ -118,7 +117,7 @@ export function InvoiceRecipientFields({
             maxLength={200}
           />
         </FieldGroup>
-        <FieldGroup className="grid gap-3 sm:grid-cols-2">
+        <FieldGroup className="grid gap-3 @md/recipient:grid-cols-2">
           <InvoiceCountryField
             value={recipient.country}
             onValue={(value) => update("country", value)}
@@ -136,26 +135,22 @@ export function InvoiceRecipientFields({
           />
         </FieldGroup>
       </FieldGroup>
-      {form.recipient ? (
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <FieldDescription>
-            Diese Anschrift gilt nur für diese Rechnung.
-          </FieldDescription>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <FieldDescription>
+          Änderungen gelten nur für diese Rechnung, nicht für den Kontakt.
+        </FieldDescription>
+        {form.recipient && selected && (
           <Button
             type="button"
             variant="ghost"
             size="sm"
-            disabled={disabled || !selected}
+            disabled={disabled}
             onClick={() => onChange({ ...form, recipient: null })}
           >
-            Kontaktanschrift übernehmen
+            Anschrift vom Kontakt laden
           </Button>
-        </div>
-      ) : (
-        <FieldDescription>
-          Änderungen an der Anschrift gelten nur für diese Rechnung.
-        </FieldDescription>
-      )}
+        )}
+      </div>
     </FieldSet>
   );
 }

@@ -1,25 +1,36 @@
-import { Separator } from "@/components/ui/separator"
 import { formatDate, type Invoice } from "@/lib/invoices"
 
-const snapshotLabels: Record<string, string> = {
-  name: "Name", display_name: "Anzeigename", legal_name: "Firmierung", company: "Unternehmen",
-  street: "Straße", zip: "Postleitzahl", postal_code: "Postleitzahl", city: "Ort", country: "Land",
-  address_extra: "Adresszusatz", email: "E-Mail", phone: "Telefon", tax_id: "USt-IdNr.",
-  tax_number: "Steuernummer", commercial_register: "Handelsregister", registered_office: "Satzungssitz",
+const detailLabels: Record<string, string> = {
+  email: "E-Mail", phone: "Telefon", tax_id: "USt-IdNr.", tax_number: "Steuernummer",
+  commercial_register: "Handelsregister", registered_office: "Satzungssitz",
   managing_director: "Geschäftsführung", iban: "IBAN", bic: "BIC", buyer_reference: "Käuferreferenz",
 }
+function text(value: unknown) {
+  return typeof value === "string" && value.trim() ? value : null
+}
 function TextValue({ label, value }: { label: string; value: unknown }) {
-  if (typeof value !== "string" || !value.trim()) return null
-  return <div className="flex min-w-0 flex-col gap-1">
+  const shown = text(value)
+  if (!shown) return null
+  return <div className="flex min-w-0 flex-col gap-0.5">
     <dt className="text-muted-foreground">{label}</dt>
-    <dd className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{value}</dd>
+    <dd className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{shown}</dd>
   </div>
 }
 function Snapshot({ title, value }: { title: string; value: Record<string, unknown> }) {
-  return <section className="flex min-w-0 flex-col gap-3">
-    <h3 className="text-sm font-medium">{title}</h3>
-    <dl className="flex min-w-0 flex-col gap-3 text-sm">
-      {Object.entries(snapshotLabels).map(([key, label]) => <TextValue key={key} label={label} value={value[key]} />)}
+  const name = text(value.name) ?? text(value.legal_name) ?? text(value.display_name) ?? text(value.company)
+  const lines = [
+    name,
+    ...[value.legal_name, value.company, value.display_name].map(text).filter((line) => line && line !== name),
+    text(value.street),
+    text(value.address_extra),
+    [text(value.zip) ?? text(value.postal_code), text(value.city)].filter(Boolean).join(" ") || null,
+    text(value.country),
+  ].filter((line, index, all): line is string => !!line && all.indexOf(line) === index)
+  return <section className="flex min-w-0 flex-col gap-3 text-sm">
+    <h3 className="font-medium">{title}</h3>
+    {lines.length > 0 && <address className="whitespace-pre-line not-italic [overflow-wrap:anywhere]">{lines.join("\n")}</address>}
+    <dl className="flex min-w-0 flex-col gap-2">
+      {Object.entries(detailLabels).map(([key, label]) => <TextValue key={key} label={label} value={value[key]} />)}
     </dl>
   </section>
 }
@@ -30,31 +41,30 @@ export function InvoiceRetainedDetails({ invoice }: { invoice: Invoice }) {
   const timing = settings?.service_timing
   return <div className="flex flex-col gap-6">
     <div className="grid gap-6 sm:grid-cols-2">
-      <Snapshot title="Gespeicherter Empfänger" value={invoice.buyer_snapshot} />
-      <Snapshot title="Gespeicherter Aussteller" value={invoice.seller_snapshot} />
+      <Snapshot title="Empfänger" value={invoice.buyer_snapshot} />
+      <Snapshot title="Aussteller" value={invoice.seller_snapshot} />
     </div>
-    {invoice.recipient && <Snapshot title="Abweichende Empfängerangaben" value={invoice.recipient} />}
-    <Separator />
-    <dl className="flex flex-col gap-4 text-sm">
-      {invoice.document_type === "invoice" && <TextValue label="Rechnungsformat" value={invoice.invoice_format === "pdf" ? "PDF-Rechnung, ohne XRechnung" : invoice.invoice_format === "xrechnung" ? "XRechnung mit PDF und XML" : invoice.invoice_format === "zugferd" ? "ZUGFeRD, PDF mit eingebettetem XML" : "Nicht ausgewiesen"} />}
-      <TextValue label="Betreff" value={settings?.subject} />
-      <TextValue label="Einleitung" value={settings?.header_text} />
-      <TextValue label="Schlusstext" value={settings?.footer_text} />
-      <TextValue label="Ansprechperson" value={settings?.contact_person} />
-      <TextValue label="Kostenstelle" value={settings?.cost_center} />
-      <TextValue label="Steuerhinweis" value={settings?.tax_exemption_reason} />
-      <TextValue label="Zahlungsvereinbarung" value={terms?.text} />
-      {terms?.kind === "relative" && terms.days != null && <div><dt className="text-muted-foreground">Zahlungsziel</dt><dd>{terms.days} Tage ab Dokumentdatum</dd></div>}
-      {terms?.kind === "fixed" && <div><dt className="text-muted-foreground">Zahlungsziel</dt><dd>{formatDate(terms.due_date)}</dd></div>}
-      <div><dt className="text-muted-foreground">Leistungsangabe</dt><dd>
-        {timing?.mode === "month" ? `Leistungsmonat: ${timing.month || "Nicht festgelegt"}`
-          : timing?.mode === "issue_date" ? `Leistungsdatum entspricht Rechnungsdatum: ${formatDate(invoice.issue_date)}`
+    {invoice.recipient && <Snapshot title="Abweichende Anschrift" value={invoice.recipient} />}
+    <dl className="grid gap-4 text-sm sm:grid-cols-2">
+      {invoice.document_type === "invoice" && <TextValue label="Format" value={invoice.invoice_format === "pdf" ? "PDF" : invoice.invoice_format === "xrechnung" ? "XRechnung mit PDF" : invoice.invoice_format === "zugferd" ? "ZUGFeRD (PDF mit XML)" : "Nicht ausgewiesen"} />}
+      <div className="flex flex-col gap-0.5"><dt className="text-muted-foreground">Leistung</dt><dd>
+        {timing?.mode === "month" ? `Im Monat ${timing.month || "nicht angegeben"}`
+          : timing?.mode === "issue_date" ? `Am Rechnungsdatum, ${formatDate(invoice.issue_date)}`
           : timing?.mode === "range" || (!timing && (invoice.service_period_start || invoice.service_period_end))
             ? `${formatDate(invoice.service_period_start)} bis ${formatDate(invoice.service_period_end)}`
             : formatDate(invoice.delivery_date)}
       </dd></div>
-      {settings?.discount && <div><dt className="text-muted-foreground">Gesamtrabatt</dt><dd>{settings.discount.value} {settings.discount.kind === "percent" ? "%" : settings.currency ?? "EUR"}</dd></div>}
-      {settings?.cash_discount && <div><dt className="text-muted-foreground">Skonto</dt><dd>{settings.cash_discount.percent} % innerhalb von {settings.cash_discount.days} Tagen</dd></div>}
+      {terms?.kind === "relative" && terms.days != null && <div className="flex flex-col gap-0.5"><dt className="text-muted-foreground">Zahlungsziel</dt><dd>{terms.days} Tage ab Rechnungsdatum</dd></div>}
+      {terms?.kind === "fixed" && <div className="flex flex-col gap-0.5"><dt className="text-muted-foreground">Zahlungsziel</dt><dd>{formatDate(terms.due_date)}</dd></div>}
+      <TextValue label="Zahlungshinweis" value={terms?.text} />
+      {settings?.discount && <div className="flex flex-col gap-0.5"><dt className="text-muted-foreground">Gesamtrabatt</dt><dd>{settings.discount.value} {settings.discount.kind === "percent" ? "%" : settings.currency ?? "EUR"}</dd></div>}
+      {settings?.cash_discount && <div className="flex flex-col gap-0.5"><dt className="text-muted-foreground">Skonto</dt><dd>{settings.cash_discount.percent} % innerhalb von {settings.cash_discount.days} Tagen</dd></div>}
+      <TextValue label="Ansprechperson" value={settings?.contact_person} />
+      <TextValue label="Kostenstelle" value={settings?.cost_center} />
+      <TextValue label="Betreff" value={settings?.subject} />
+      <TextValue label="Einleitung" value={settings?.header_text} />
+      <TextValue label="Schlusstext" value={settings?.footer_text} />
+      <TextValue label="Steuerhinweis" value={settings?.tax_exemption_reason} />
     </dl>
   </div>
 }

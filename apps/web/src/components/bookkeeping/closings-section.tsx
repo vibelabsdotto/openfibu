@@ -1,22 +1,26 @@
 "use client"
 
 import { useCallback, useEffect, useRef, useState } from "react"
-import { AlertCircleIcon, DownloadIcon, FilePlusIcon, InfoIcon, RefreshCwIcon } from "lucide-react"
+import { AlertCircleIcon, ChevronRightIcon, DownloadIcon, FileArchiveIcon, FilePlusIcon, InfoIcon, RefreshCwIcon, XIcon } from "lucide-react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
+import { Drawer, DrawerContent, DrawerDescription, DrawerFooter, DrawerHeader, DrawerTitle } from "@/components/ui/drawer"
 import { BookkeepingRowMenu } from "./bookkeeping-row-menu"
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
-import { Empty, EmptyDescription, EmptyTitle } from "@/components/ui/empty"
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/components/ui/item"
+import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Textarea } from "@/components/ui/textarea"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import {
   addClosingEvent,
   closingError,
@@ -42,8 +46,8 @@ const eventTypeLabels: Record<ClosingEventType, string> = {
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1).replace(".", ",")} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1).replace(".", ",")} MB`
 }
 
 function formatDateTime(value: string): string {
@@ -67,6 +71,7 @@ export function ClosingsSection() {
   const [year, setYear] = useState(String(currentYear() - 1))
   const [reason, setReason] = useState("")
   const [replacesId, setReplacesId] = useState("")
+  const [showReplaces, setShowReplaces] = useState(false)
   const [createError, setCreateError] = useState<string | null>(null)
   const [createBusy, setCreateBusy] = useState(false)
 
@@ -162,7 +167,7 @@ export function ClosingsSection() {
       return
     }
     if (!reason.trim()) {
-      setCreateError("Eine Begründung ist erforderlich. Sie beschreibt, was dieser Abschlussstand festhält.")
+      setCreateError("Gib eine Begründung ein, zum Beispiel was dieser Stand festhält.")
       return
     }
     if (replacesId.trim() && !isClosingId(replacesId)) {
@@ -176,6 +181,7 @@ export function ClosingsSection() {
       const record = await createClosing({ year: parsedYear, reason, replaces_id: replacesId.trim() || undefined }, controller.signal)
       setReason("")
       setReplacesId("")
+      setShowReplaces(false)
       setDetailId(record.id)
       reload()
     } catch (createFailure) {
@@ -190,11 +196,11 @@ export function ClosingsSection() {
     if (!detail || eventBusy) return
     setEventError(null)
     if (!isClosingId(eventDocumentId)) {
-      setEventError("Die Dokument-ID muss eine gültige UUID eines archivierten Originals sein.")
+      setEventError("Die Nachweis-ID muss die UUID eines archivierten Originals sein.")
       return
     }
     if (!eventReference.trim() || !eventNote.trim()) {
-      setEventError("Referenz und Notiz sind erforderlich und dokumentieren die verantwortliche Entscheidung.")
+      setEventError("Referenz und Notiz sind Pflicht. Sie dokumentieren deine Entscheidung.")
       return
     }
     setEventBusy(true)
@@ -243,6 +249,26 @@ export function ClosingsSection() {
     }
   }
 
+  function openDetail(opener: HTMLElement | null, id: string) {
+    detailOpener.current = opener
+    setDetailRevision((value) => value + 1)
+    setDetailId(id)
+  }
+
+  function startFollowUp(closing: ClosingRecord) {
+    setReplacesId(closing.id)
+    setShowReplaces(true)
+    setYear(String(closing.year))
+    // The menu restores focus to its trigger on close; move it to the form afterwards.
+    requestAnimationFrame(() => requestAnimationFrame(focusCreate))
+  }
+
+  function focusCreate() {
+    const field = document.getElementById("closing-year")
+    field?.scrollIntoView({ behavior: "smooth", block: "center" })
+    field?.focus({ preventScroll: true })
+  }
+
   const loading = closings === null
   const status = detail ? statusLabels[detail.status] : null
 
@@ -250,22 +276,19 @@ export function ClosingsSection() {
     <div className="flex min-w-0 flex-col gap-6">
       <Card>
         <CardHeader>
-          <CardTitle>Abschlüsse</CardTitle>
+          <CardTitle id="closings-title" tabIndex={-1} className="outline-none"><h2>Abschlüsse</h2></CardTitle>
           <CardDescription>
-            Jahresabschluss-Vorbereitung anlegen, Ereignisse einsehen und Abschlussdokumente herunterladen. Das ist eine
-            Vorbereitung, kein fertiger HGB- oder Steuerabschluss und keine Behördenübermittlung.
+            Halte den Stand deines Journals für ein Geschäftsjahr fest und erfasse die Freigabe. Das ist eine Vorbereitung,
+            kein fertiger HGB- oder Steuerabschluss und keine Übermittlung an Behörden.
           </CardDescription>
+          <CardAction>
+            <Tooltip>
+              <TooltipTrigger render={<Button variant="outline" size="icon" aria-label="Liste neu laden" onClick={reload} />}><RefreshCwIcon /></TooltipTrigger>
+              <TooltipContent>Liste neu laden</TooltipContent>
+            </Tooltip>
+          </CardAction>
         </CardHeader>
         <CardContent className="flex min-w-0 flex-col gap-4">
-          <Alert>
-            <InfoIcon />
-            <AlertTitle>Freigabe ist eine verantwortliche Erklärung</AlertTitle>
-            <AlertDescription>
-              Die Freigabe bestätigt die Prüfung genau dieses Standes. Sie sperrt keine Perioden und bucht keine
-              Eröffnungs-, Abschluss- oder Rücklagenwerte. Offene Prüfpunkte und fehlende Pflichtunterlagen sperren die
-              Freigabe serverseitig.
-            </AlertDescription>
-          </Alert>
           {error && (
             <Alert variant="destructive">
               <AlertCircleIcon />
@@ -278,9 +301,9 @@ export function ClosingsSection() {
               </AlertDescription>
             </Alert>
           )}
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-            <Field className="sm:max-w-40">
-              <FieldLabel htmlFor="closing-filter-year">Jahr filtern</FieldLabel>
+          {(filterYear || total > 0) && <div className="flex flex-wrap items-end gap-3">
+            <Field className="w-32">
+              <FieldLabel htmlFor="closing-filter-year">Jahr</FieldLabel>
               <Input
                 id="closing-filter-year"
                 inputMode="numeric"
@@ -289,11 +312,8 @@ export function ClosingsSection() {
                 onChange={(event) => setFilterYear(event.target.value.replace(/[^0-9]/g, "").slice(0, 4))}
               />
             </Field>
-            <Button variant="outline" size="icon" aria-label="Abschlussliste aktualisieren" title="Aktualisieren" onClick={reload}>
-              <RefreshCwIcon />
-            </Button>
-            {!loading && <p className="text-sm text-muted-foreground">{total} {total === 1 ? "Abschluss" : "Abschlüsse"}</p>}
-          </div>
+            {!loading && <p className="pb-1.5 text-sm text-muted-foreground">{total} {total === 1 ? "Abschluss" : "Abschlüsse"}</p>}
+          </div>}
           {loading ? (
             <div role="status" aria-label="Abschlüsse werden geladen" className="flex flex-col gap-2">
               {Array.from({ length: 4 }, (_, index) => (
@@ -301,21 +321,26 @@ export function ClosingsSection() {
               ))}
             </div>
           ) : closings.length === 0 && !error ? (
-            <Empty>
-              <EmptyTitle>Noch keine Abschlüsse</EmptyTitle>
-              <EmptyDescription>Lege unten die erste Abschlussvorbereitung für ein Geschäftsjahr an.</EmptyDescription>
+            <Empty className="border">
+              <EmptyHeader>
+                <EmptyMedia variant="icon"><FileArchiveIcon /></EmptyMedia>
+                <EmptyTitle>{filterYear ? `Kein Abschluss für ${filterYear}` : "Noch keine Abschlüsse"}</EmptyTitle>
+                <EmptyDescription>Lege die erste Abschlussvorbereitung für ein Geschäftsjahr an.</EmptyDescription>
+              </EmptyHeader>
+              <EmptyContent>
+                <Button variant="outline" onClick={focusCreate}><FilePlusIcon data-icon="inline-start" />Abschluss anlegen</Button>
+              </EmptyContent>
             </Empty>
           ) : (
-            <div className="overflow-x-auto">
+            <div className="overflow-x-auto rounded-lg border">
               <Table aria-label="Abschlussvorbereitungen">
                 <TableHeader>
                   <TableRow>
-                    <TableHead>Jahr</TableHead>
-                    <TableHead>Version</TableHead>
+                    <TableHead className="pl-3">Jahr</TableHead>
                     <TableHead>Status</TableHead>
                     <TableHead className="hidden md:table-cell">Erstellt</TableHead>
                     <TableHead className="hidden lg:table-cell">Prüfpunkte</TableHead>
-                    <TableHead className="text-right">Aktion</TableHead>
+                    <TableHead className="pr-3 text-right"><span className="sr-only">Aktionen</span></TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -323,8 +348,7 @@ export function ClosingsSection() {
                     const badge = statusLabels[closing.status]
                     return (
                       <TableRow key={closing.id}>
-                        <TableCell className="font-medium tabular-nums">{closing.year}</TableCell>
-                        <TableCell className="tabular-nums">v{closing.version}</TableCell>
+                        <TableCell className="pl-3 font-medium tabular-nums">{closing.year}<span className="ml-2 text-xs font-normal text-muted-foreground">Version {closing.version}</span></TableCell>
                         <TableCell>
                           <Badge variant={badge.variant}>{badge.label}</Badge>
                         </TableCell>
@@ -333,29 +357,19 @@ export function ClosingsSection() {
                           {closing.blocking_issues.length ? (
                             <Badge variant="destructive">{closing.blocking_issues.length} offen</Badge>
                           ) : (
-                            <Badge variant="secondary">Keine</Badge>
+                            <span className="text-muted-foreground">Keine</span>
                           )}
                         </TableCell>
-                        <TableCell className="text-right">
-                          <div className="flex justify-end gap-2">
-                            <Button variant="outline" size="sm" onClick={(event) => { detailOpener.current = event.currentTarget; setDetailRevision((value) => value + 1); setDetailId(closing.id) }}>
+                        <TableCell className="pr-3 text-right">
+                          <div className="flex justify-end gap-1">
+                            <Button variant="outline" size="sm" onClick={(event) => openDetail(event.currentTarget, closing.id)}>
                               Details
                             </Button>
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              title="Folgeversion dieser Version anlegen"
-                              onClick={() => {
-                                setReplacesId(closing.id)
-                                setYear(String(closing.year))
-                                document.getElementById("closing-year")?.scrollIntoView({ behavior: "smooth", block: "center" })
-                                document.getElementById("closing-year")?.focus({ preventScroll: true })
-                              }}
-                            >
-                              Neue Version
-                            </Button>
-                            <BookkeepingRowMenu label={`Abschluss ${closing.year}, Version ${closing.version}`} blockedReason="Abschlussakten sind bereits ab der Vorbereitung unveränderliche Nachweisstände. Auch abgelehnte oder ersetzte Versionen bleiben erhalten; es gibt keinen Löschweg.">
-                              {(opener) => <DropdownMenuItem onClick={() => { detailOpener.current = opener(); setDetailRevision((value) => value + 1); setDetailId(closing.id) }}>Details ansehen</DropdownMenuItem>}
+                            <BookkeepingRowMenu label={`Abschluss ${closing.year}, Version ${closing.version}`} blockedReason="Abschlussakten sind ab der Vorbereitung unveränderliche Nachweisstände. Auch abgelehnte oder ersetzte Versionen bleiben erhalten, es gibt keinen Löschweg.">
+                              {(opener) => <>
+                                <DropdownMenuItem onClick={() => openDetail(opener(), closing.id)}>Details ansehen</DropdownMenuItem>
+                                <DropdownMenuItem onClick={() => startFollowUp(closing)}>Folgeversion anlegen</DropdownMenuItem>
+                              </>}
                             </BookkeepingRowMenu>
                           </div>
                         </TableCell>
@@ -371,10 +385,8 @@ export function ClosingsSection() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Abschluss anlegen</CardTitle>
-          <CardDescription>
-            Der Server erzeugt den Snapshot selbst aus dem aktuellen Journal. Nur Kalenderjahre werden unterstützt.
-          </CardDescription>
+          <CardTitle><h2>Abschluss anlegen</h2></CardTitle>
+          <CardDescription>OpenFibu hält den aktuellen Stand deines Journals für das Kalenderjahr fest. Andere Geschäftsjahre werden nicht unterstützt.</CardDescription>
         </CardHeader>
         <CardContent>
           <form onSubmit={(event) => void submitCreate(event)} className="flex min-w-0 flex-col gap-4">
@@ -385,117 +397,116 @@ export function ClosingsSection() {
                 <AlertDescription>{createError}</AlertDescription>
               </Alert>
             )}
-            <FieldGroup className="grid grid-cols-1 gap-4 sm:grid-cols-[10rem_1fr]">
-              <Field>
+            <FieldGroup className="gap-4">
+              <Field className="w-32">
                 <FieldLabel htmlFor="closing-year">Jahr</FieldLabel>
                 <Input id="closing-year" inputMode="numeric" value={year} disabled={createBusy} onChange={(event) => setYear(event.target.value.replace(/[^0-9]/g, "").slice(0, 4))} />
               </Field>
               <Field>
-                <FieldLabel htmlFor="closing-replaces">Vorgänger-ID (nur für Folgeversion)</FieldLabel>
-                <Input
-                  id="closing-replaces"
-                  value={replacesId}
+                <FieldLabel htmlFor="closing-reason">Begründung</FieldLabel>
+                <Textarea
+                  id="closing-reason"
+                  value={reason}
+                  maxLength={2000}
+                  rows={3}
                   disabled={createBusy}
-                  placeholder="UUID der unmittelbar vorherigen Version"
-                  onChange={(event) => setReplacesId(event.target.value)}
+                  placeholder="Was hält dieser Abschlussstand fest?"
+                  onChange={(event) => setReason(event.target.value)}
                 />
-                <FieldDescription>Leer lassen für die erste Version eines Jahres. Eine Korrektur verweist immer auf die direkte Vorgängerversion.</FieldDescription>
               </Field>
+              <Collapsible open={showReplaces || !!replacesId.trim()} onOpenChange={setShowReplaces} className="flex flex-col gap-3">
+                <CollapsibleTrigger render={<Button type="button" variant="ghost" size="sm" className="group -ml-2 w-fit" />}>
+                  <ChevronRightIcon data-icon="inline-start" className="transition-transform group-data-panel-open:rotate-90" />Als Folgeversion anlegen
+                </CollapsibleTrigger>
+                <CollapsibleContent>
+                  <Field>
+                    <FieldLabel htmlFor="closing-replaces">Vorgänger-ID</FieldLabel>
+                    <Input
+                      id="closing-replaces"
+                      value={replacesId}
+                      disabled={createBusy}
+                      placeholder="UUID der direkten Vorgängerversion"
+                      onChange={(event) => setReplacesId(event.target.value)}
+                    />
+                    <FieldDescription>Nur für eine Korrektur. Sie verweist immer auf die direkte Vorgängerversion. Am einfachsten über „Folgeversion anlegen“ im Menü einer Zeile.</FieldDescription>
+                  </Field>
+                </CollapsibleContent>
+              </Collapsible>
             </FieldGroup>
-            <Field>
-              <FieldLabel htmlFor="closing-reason">Begründung</FieldLabel>
-              <Textarea
-                id="closing-reason"
-                value={reason}
-                maxLength={2000}
-                rows={3}
-                disabled={createBusy}
-                placeholder="Was hält dieser Abschlussstand fest?"
-                onChange={(event) => setReason(event.target.value)}
-              />
-            </Field>
-            <div>
-              <Button type="submit" disabled={createBusy}>
-                {createBusy ? (
-                  <>
-                    <Spinner data-icon="inline-start" />
-                    Abschluss wird berechnet …
-                  </>
-                ) : (
-                  <>
-                    <FilePlusIcon data-icon="inline-start" />
-                    Abschluss erzeugen
-                  </>
-                )}
-              </Button>
-            </div>
+            <Button type="submit" className="w-fit" disabled={createBusy}>
+              {createBusy ? <Spinner data-icon="inline-start" aria-hidden /> : <FilePlusIcon data-icon="inline-start" />}
+              {createBusy ? "Abschluss wird angelegt …" : "Abschluss anlegen"}
+            </Button>
           </form>
         </CardContent>
       </Card>
 
-      <Dialog open={detailId !== null} onOpenChange={(open) => { if (!open) { setDetailId(null); setDetail(null); setDetailError(null); setEventError(null); setDownloadError(null) } }}>
-        <DialogContent className="max-h-[90dvh] min-w-0 overflow-y-auto sm:max-w-3xl" finalFocus={() => detailOpener.current?.isConnected ? detailOpener.current : document.getElementById("bookkeeping-title")}>
-          <DialogHeader>
-            <DialogTitle>
-              {detail ? `Abschluss ${detail.year} · Version ${detail.version}` : "Abschlussdetails"}
-            </DialogTitle>
-            <DialogDescription>
-              {detail ? (
-                <>Erstellt {formatDateTime(detail.created_at)} von {detail.created_by || "–"}. {detail.reason}</>
-              ) : (
-                "Der Abschlussstand wird geladen."
-              )}
-            </DialogDescription>
-          </DialogHeader>
-
-          {detailError && (
-            <Alert variant="destructive">
-              <AlertCircleIcon />
-              <AlertTitle>Abschluss nicht verfügbar</AlertTitle>
-              <AlertDescription>
-                {detailError}
-                <Button variant="outline" className="mt-2 w-fit" onClick={() => setDetailRevision((value) => value + 1)}>
-                  Erneut versuchen
-                </Button>
-              </AlertDescription>
-            </Alert>
-          )}
-
-          {!detail && !detailError && (
-            <div role="status" aria-label="Abschluss wird geladen" className="flex flex-col gap-2">
-              {Array.from({ length: 6 }, (_, index) => (
-                <Skeleton key={index} className="h-10 w-full" />
-              ))}
+      <Drawer open={detailId !== null} swipeDirection="right"
+        onOpenChange={(open, details) => { if (!open) { if (eventBusy) { details.cancel(); return } setDetailId(null) } }}
+        onOpenChangeComplete={(open) => { if (!open) { setDetail(null); setDetailError(null); setEventError(null); setDownloadError(null) } }}>
+        <DrawerContent className="h-dvh w-full max-w-full sm:w-[min(40rem,calc(100vw-3rem))] motion-reduce:transition-none"
+          finalFocus={() => detailOpener.current?.isConnected ? detailOpener.current : document.getElementById("closings-title")}>
+          <DrawerHeader className="flex-row items-start justify-between gap-4 p-4 sm:px-6">
+            <div className="flex min-w-0 flex-col gap-1">
+              <DrawerTitle>{detail ? `Abschluss ${detail.year}, Version ${detail.version}` : "Abschlussdetails"}</DrawerTitle>
+              <DrawerDescription>{detail ? `Erstellt am ${formatDateTime(detail.created_at)} von ${detail.created_by || "unbekannt"}` : "Wird geladen …"}</DrawerDescription>
             </div>
-          )}
+            <Button variant="ghost" size="icon" aria-label="Schließen" disabled={eventBusy} onClick={() => setDetailId(null)}><XIcon /></Button>
+          </DrawerHeader>
+          <Separator />
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-6 overflow-y-auto p-4 sm:p-6">
+            {detailError && (
+              <Alert variant="destructive">
+                <AlertCircleIcon />
+                <AlertTitle>Abschluss nicht verfügbar</AlertTitle>
+                <AlertDescription>
+                  {detailError}
+                  <Button variant="outline" className="mt-2 w-fit" onClick={() => setDetailRevision((value) => value + 1)}>
+                    Erneut versuchen
+                  </Button>
+                </AlertDescription>
+              </Alert>
+            )}
 
-          {detail && status && (
-            <div className="flex min-w-0 flex-col gap-5">
-              <div className="flex flex-wrap items-center gap-2">
-                <Badge variant={status.variant}>{status.label}</Badge>
-                {detail.blocking_issues.length > 0 && <Badge variant="destructive">{detail.blocking_issues.length} offene Prüfpunkte</Badge>}
-                <span className="font-mono text-xs break-all text-muted-foreground">Snapshot {detail.snapshot_hash.slice(0, 16)}…</span>
+            {!detail && !detailError && (
+              <div role="status" aria-label="Abschluss wird geladen" className="flex flex-col gap-2">
+                {Array.from({ length: 6 }, (_, index) => (
+                  <Skeleton key={index} className="h-10 w-full" />
+                ))}
+              </div>
+            )}
+
+            {detail && status && <>
+              <div className="flex flex-col gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge variant={status.variant}>{status.label}</Badge>
+                  {detail.blocking_issues.length > 0 && <Badge variant="destructive">{detail.blocking_issues.length} {detail.blocking_issues.length === 1 ? "offener Prüfpunkt" : "offene Prüfpunkte"}</Badge>}
+                </div>
+                {detail.reason && <p className="text-sm whitespace-pre-wrap break-words">{detail.reason}</p>}
+                <p className="font-mono text-xs break-all text-muted-foreground" title={detail.snapshot_hash}>Snapshot {detail.snapshot_hash.slice(0, 16)}…</p>
               </div>
 
               {detail.blocking_issues.length > 0 && (
-                <section aria-label="Offene Prüfpunkte" className="flex flex-col gap-2">
-                  <h3 className="text-sm font-medium">Offene Prüfpunkte</h3>
-                  <ul className="flex flex-col gap-2">
+                <section aria-labelledby="closing-issues-title" className="flex flex-col gap-2">
+                  <h3 id="closing-issues-title" className="text-sm font-medium">Offene Prüfpunkte</h3>
+                  <ItemGroup className="gap-2">
                     {detail.blocking_issues.map((issue, index) => (
-                      <li key={`${issue.code}-${index}`} className="rounded-lg border p-3 text-sm">
-                        <p className="font-mono text-xs">{issue.code}</p>
-                        <p className="mt-1 leading-relaxed">{issue.action}</p>
-                        {issue.ids && issue.ids.length > 0 && (
-                          <p className="mt-1 font-mono text-xs break-all text-muted-foreground">{issue.ids.join(", ")}</p>
-                        )}
-                      </li>
+                      <Item key={`${issue.code}-${index}`} variant="outline" size="sm">
+                        <ItemContent className="min-w-0">
+                          <ItemTitle className="line-clamp-none">{issue.action}</ItemTitle>
+                          <ItemDescription className="line-clamp-none font-mono text-xs break-all">
+                            {issue.code}
+                            {issue.ids && issue.ids.length > 0 && <span className="block">{issue.ids.join(", ")}</span>}
+                          </ItemDescription>
+                        </ItemContent>
+                      </Item>
                     ))}
-                  </ul>
+                  </ItemGroup>
                 </section>
               )}
 
-              <section aria-label="Abschlussdokumente" className="flex flex-col gap-2">
-                <h3 className="text-sm font-medium">Abschlussdokumente ({detail.documents.length})</h3>
+              <section aria-labelledby="closing-documents-title" className="flex flex-col gap-2">
+                <h3 id="closing-documents-title" className="text-sm font-medium">Abschlussdokumente <span className="text-muted-foreground tabular-nums">{detail.documents.length}</span></h3>
                 {downloadError && (
                   <Alert variant="destructive">
                     <AlertCircleIcon />
@@ -506,61 +517,61 @@ export function ClosingsSection() {
                 {detail.documents.length === 0 ? (
                   <p className="text-sm text-muted-foreground">Dieser Stand enthält keine archivierten Dokumente.</p>
                 ) : (
-                  <ul className="flex flex-col gap-2">
+                  <ItemGroup className="gap-2">
                     {detail.documents.map((document) => (
-                      <li key={document.document_id} className="flex flex-col gap-2 rounded-lg border p-3 sm:flex-row sm:items-center sm:justify-between">
-                        <div className="min-w-0">
-                          <p className="truncate text-sm font-medium" title={document.filename ?? document.document_id}>
-                            {document.filename ?? "Abschlussdokument"}
-                          </p>
-                          <p className="font-mono text-xs break-all text-muted-foreground">
-                            {document.document_id} · {formatBytes(document.bytes)}
-                          </p>
-                        </div>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          className="w-fit shrink-0"
-                          disabled={downloadBusy !== null}
-                          onClick={() => void downloadDocument(document.document_id, document.filename)}
-                        >
-                          {downloadBusy === document.document_id ? <Spinner data-icon="inline-start" /> : <DownloadIcon data-icon="inline-start" />}
-                          Herunterladen
-                        </Button>
-                      </li>
+                      <Item key={document.document_id} variant="outline" size="sm">
+                        <ItemContent className="min-w-0">
+                          <ItemTitle className="max-w-full truncate" title={document.filename ?? document.document_id}>{document.filename ?? "Abschlussdokument"}</ItemTitle>
+                          <ItemDescription className="text-xs">{formatBytes(document.bytes)}<span className="block font-mono break-all">{document.document_id}</span></ItemDescription>
+                        </ItemContent>
+                        <ItemActions>
+                          <Button variant="outline" size="sm" disabled={downloadBusy !== null} onClick={() => void downloadDocument(document.document_id, document.filename)}>
+                            {downloadBusy === document.document_id ? <Spinner data-icon="inline-start" aria-hidden /> : <DownloadIcon data-icon="inline-start" />}
+                            Herunterladen
+                          </Button>
+                        </ItemActions>
+                      </Item>
                     ))}
-                  </ul>
+                  </ItemGroup>
                 )}
               </section>
 
-              <section aria-label="Abschlussereignisse" className="flex flex-col gap-2">
-                <h3 className="text-sm font-medium">Abschlussereignisse ({detail.events.length})</h3>
+              <section aria-labelledby="closing-events-title" className="flex flex-col gap-2">
+                <h3 id="closing-events-title" className="text-sm font-medium">Entscheidung</h3>
                 {detail.events.length === 0 ? (
                   <p className="text-sm text-muted-foreground">Noch keine Entscheidung erfasst. Pro Version ist genau eine Entscheidung möglich.</p>
                 ) : (
-                  <ul className="flex flex-col gap-2">
+                  <ItemGroup className="gap-2">
                     {detail.events.map((event) => (
-                      <li key={event.id} className="rounded-lg border p-3 text-sm">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <Badge variant={event.type === "approved_preparation" ? "default" : "destructive"}>
-                            {event.type === "approved_preparation" ? "Freigegeben" : "Abgelehnt"}
-                          </Badge>
-                          <span className="text-xs text-muted-foreground">
-                            {formatDateTime(event.created_at)} · {event.created_by}
-                          </span>
-                        </div>
-                        <p className="mt-2"><span className="font-medium">Referenz:</span> {event.reference}</p>
-                        <p className="mt-1 leading-relaxed">{event.note}</p>
-                        <p className="mt-1 font-mono text-xs break-all text-muted-foreground">Beleg {event.document_id}</p>
-                      </li>
+                      <Item key={event.id} variant="outline" size="sm" className="items-start">
+                        <ItemContent className="min-w-0 gap-1.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Badge variant={event.type === "approved_preparation" ? "default" : "destructive"}>
+                              {event.type === "approved_preparation" ? "Freigegeben" : "Abgelehnt"}
+                            </Badge>
+                            <span className="text-xs text-muted-foreground">{formatDateTime(event.created_at)}, {event.created_by}</span>
+                          </div>
+                          <p>Referenz: {event.reference}</p>
+                          <p className="leading-relaxed whitespace-pre-wrap text-muted-foreground">{event.note}</p>
+                          <p className="font-mono text-xs break-all text-muted-foreground">Nachweis {event.document_id}</p>
+                        </ItemContent>
+                      </Item>
                     ))}
-                  </ul>
+                  </ItemGroup>
                 )}
               </section>
 
               {detail.events.length === 0 && (
-                <section aria-label="Abschlussentscheidung erfassen" className="flex flex-col gap-3 rounded-xl border p-4">
-                  <h3 className="text-sm font-medium">Entscheidung erfassen</h3>
+                <section aria-labelledby="closing-event-form-title" className="flex flex-col gap-4 rounded-xl border p-4">
+                  <h3 id="closing-event-form-title" className="text-sm font-medium">Entscheidung erfassen</h3>
+                  <Alert role="note">
+                    <InfoIcon />
+                    <AlertTitle>Die Freigabe ist eine verantwortliche Erklärung</AlertTitle>
+                    <AlertDescription>
+                      Sie bestätigt die Prüfung genau dieses Stands. Sie sperrt keine Perioden und bucht keine Eröffnungs-,
+                      Abschluss- oder Rücklagenwerte. Offene Prüfpunkte und fehlende Pflichtunterlagen sperren die Freigabe.
+                    </AlertDescription>
+                  </Alert>
                   {eventError && (
                     <Alert variant="destructive">
                       <AlertCircleIcon />
@@ -568,18 +579,12 @@ export function ClosingsSection() {
                       <AlertDescription>{eventError}</AlertDescription>
                     </Alert>
                   )}
-                  <FieldGroup className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <FieldGroup className="gap-4">
                     <Field>
-                      <FieldLabel htmlFor="closing-event-type">Entscheidung</FieldLabel>
-                      <Select items={[{ value: "approved_preparation", label: eventTypeLabels.approved_preparation }, { value: "rejected", label: eventTypeLabels.rejected }]} value={eventType} onValueChange={(value) => { if (value === "approved_preparation" || value === "rejected") setEventType(value) }}>
-                        <SelectTrigger id="closing-event-type"><SelectValue /></SelectTrigger>
-                        <SelectContent>
-                          <SelectGroup>
-                            <SelectItem value="approved_preparation">{eventTypeLabels.approved_preparation}</SelectItem>
-                            <SelectItem value="rejected">{eventTypeLabels.rejected}</SelectItem>
-                          </SelectGroup>
-                        </SelectContent>
-                      </Select>
+                      <FieldLabel id="closing-event-type-label">Entscheidung</FieldLabel>
+                      <ToggleGroup aria-labelledby="closing-event-type-label" variant="outline" className="flex-wrap" disabled={eventBusy} value={[eventType]} onValueChange={(value) => { const next = value[0]; if (next === "approved_preparation" || next === "rejected") setEventType(next) }}>
+                        {(Object.keys(eventTypeLabels) as ClosingEventType[]).map((type) => <ToggleGroupItem key={type} value={type} className="px-3 text-muted-foreground aria-pressed:text-foreground">{eventTypeLabels[type]}</ToggleGroupItem>)}
+                      </ToggleGroup>
                     </Field>
                     <Field>
                       <FieldLabel htmlFor="closing-event-reference">Referenz</FieldLabel>
@@ -592,69 +597,62 @@ export function ClosingsSection() {
                         onChange={(event) => setEventReference(event.target.value)}
                       />
                     </Field>
+                    <Field>
+                      <FieldLabel htmlFor="closing-event-document">Nachweis-ID</FieldLabel>
+                      <Input
+                        id="closing-event-document"
+                        value={eventDocumentId}
+                        disabled={eventBusy}
+                        placeholder="UUID des archivierten Originals"
+                        onChange={(event) => setEventDocumentId(event.target.value)}
+                      />
+                      <FieldDescription>Verweist auf ein archiviertes Original dieses Mandanten, etwa das unterschriebene Protokoll.</FieldDescription>
+                    </Field>
+                    <Field>
+                      <FieldLabel htmlFor="closing-event-note">Notiz</FieldLabel>
+                      <Textarea
+                        id="closing-event-note"
+                        value={eventNote}
+                        maxLength={2000}
+                        rows={3}
+                        disabled={eventBusy}
+                        placeholder="Begründung der Entscheidung"
+                        onChange={(event) => setEventNote(event.target.value)}
+                      />
+                    </Field>
                   </FieldGroup>
-                  <Field>
-                    <FieldLabel htmlFor="closing-event-document">Dokument-ID (archiviertes Original)</FieldLabel>
-                    <Input
-                      id="closing-event-document"
-                      value={eventDocumentId}
-                      disabled={eventBusy}
-                      placeholder="UUID des Nachweisdokuments"
-                      onChange={(event) => setEventDocumentId(event.target.value)}
-                    />
-                    <FieldDescription>Das Ereignis referenziert ein tatsächlich archiviertes Original desselben Mandanten.</FieldDescription>
-                  </Field>
-                  <Field>
-                    <FieldLabel htmlFor="closing-event-note">Notiz</FieldLabel>
-                    <Textarea
-                      id="closing-event-note"
-                      value={eventNote}
-                      maxLength={2000}
-                      rows={3}
-                      disabled={eventBusy}
-                      placeholder="Begründung der Entscheidung"
-                      onChange={(event) => setEventNote(event.target.value)}
-                    />
-                  </Field>
-                  <div>
-                    <Button disabled={eventBusy} onClick={() => void submitEvent()}>
-                      {eventBusy ? (
-                        <>
-                          <Spinner data-icon="inline-start" />
-                          Wird gespeichert …
-                        </>
-                      ) : (
-                        "Entscheidung speichern"
-                      )}
-                    </Button>
-                  </div>
+                  <Button className="w-fit" disabled={eventBusy} onClick={() => void submitEvent()}>
+                    {eventBusy && <Spinner data-icon="inline-start" aria-hidden />}
+                    {eventBusy ? "Wird gespeichert …" : "Entscheidung speichern"}
+                  </Button>
                 </section>
               )}
 
               {detail.decisions.length > 0 && (
-                <section aria-label="Abschlussentscheidungen im Snapshot" className="flex flex-col gap-2">
-                  <h3 className="text-sm font-medium">Entscheidungen im Snapshot ({detail.decisions.length})</h3>
-                  <ul className="flex flex-col gap-2">
+                <section aria-labelledby="closing-decisions-title" className="flex flex-col gap-2">
+                  <h3 id="closing-decisions-title" className="text-sm font-medium">Entscheidungen im Snapshot <span className="text-muted-foreground tabular-nums">{detail.decisions.length}</span></h3>
+                  <ItemGroup className="gap-2">
                     {detail.decisions.map((decision) => (
-                      <li key={decision.kind} className="rounded-lg border p-3 text-sm">
-                        <p className="font-mono text-xs">{decision.kind}</p>
-                        <p className="mt-1 leading-relaxed">{decision.note}</p>
-                        <p className="mt-1 font-mono text-xs break-all text-muted-foreground">Beleg {decision.document_id}</p>
-                      </li>
+                      <Item key={decision.kind} variant="outline" size="sm">
+                        <ItemContent className="min-w-0">
+                          <ItemTitle className="line-clamp-none font-mono text-xs">{decision.kind}</ItemTitle>
+                          <ItemDescription className="line-clamp-none">{decision.note}<span className="block font-mono text-xs break-all">Nachweis {decision.document_id}</span></ItemDescription>
+                        </ItemContent>
+                      </Item>
                     ))}
-                  </ul>
+                  </ItemGroup>
                 </section>
               )}
-            </div>
-          )}
-
-          <DialogFooter>
-            <Button variant="outline" onClick={() => { setDetailId(null); setDetail(null); setDetailError(null); setEventError(null); setDownloadError(null) }}>
+            </>}
+          </div>
+          <Separator />
+          <DrawerFooter className="p-4 sm:flex-row sm:justify-end sm:px-6">
+            <Button variant="outline" disabled={eventBusy} onClick={() => setDetailId(null)}>
               Schließen
             </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+          </DrawerFooter>
+        </DrawerContent>
+      </Drawer>
     </div>
   )
 }

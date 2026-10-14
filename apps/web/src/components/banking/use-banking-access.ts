@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react"
 import { BankingApiError, bankingError, bankingInvalidationEvent, bankingRequest, currentBankingOwner, invalidateBanking, type BankingOwner, type BankingStatus } from "@/lib/banking-api"
+import { confirmedRead } from "@/lib/session-check"
 
 export function useBankingAccess(userId: string) {
   const [state, setState] = useState<{ status: BankingStatus | null; owner: BankingOwner | null; loading: boolean; error: string | null; invalidated: boolean }>({ status: null, owner: null, loading: true, error: null, invalidated: false })
@@ -24,8 +25,11 @@ export function useBankingAccess(userId: string) {
       if (checking || invalidated || controller.signal.aborted) return
       checking = true
       try {
-        const owner = await currentBankingOwner(userId, expected.current ?? undefined, controller.signal)
-        const status = await bankingRequest<BankingStatus>("/v1/banking/status", { signal: controller.signal })
+        // Read only: dispatch the status first and confirm the owner right after it.
+        const read = bankingRequest<BankingStatus>("/v1/banking/status", { signal: controller.signal })
+        const check = currentBankingOwner(userId, expected.current ?? undefined, controller.signal)
+        const status = await confirmedRead(read, check)
+        const owner = await check
         controller.signal.throwIfAborted()
         if (typeof status.configured !== "boolean" || typeof status.can_manage !== "boolean") throw new Error("Die Bankberechtigung konnte nicht bestätigt werden.")
         expected.current = owner

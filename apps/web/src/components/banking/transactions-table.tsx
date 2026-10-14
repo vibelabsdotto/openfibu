@@ -1,7 +1,8 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useState } from "react"
-import { ArrowDownIcon, ArrowUpIcon, ArrowUpDownIcon, ChevronLeftIcon, ChevronRightIcon, ListFilterIcon, RefreshCwIcon, SearchIcon, XIcon } from "lucide-react"
+import { cn } from "cn"
+import { ArrowDownIcon, ArrowUpIcon, ArrowUpDownIcon, ChevronLeftIcon, ChevronRightIcon, FileCheckIcon, FileUpIcon, ListFilterIcon, PaperclipIcon, RefreshCwIcon, SearchIcon, XIcon } from "lucide-react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -12,6 +13,7 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/in
 import { Pagination, PaginationContent, PaginationItem } from "@/components/ui/pagination"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import {
   allocationLabels, validBankDetail, validBankList,
   type BankAccountOption, type BankTransactionDetail, type BankTransactionList,
@@ -44,7 +46,7 @@ function amountClass(amount: number) {
 export function TransactionsTable({ today, owner, onOpenDetail, revision: externalRevision = 0 }: {
   today: string
   owner?: BookkeepingOwner
-  onOpenDetail: (id: string, opener: HTMLElement) => void
+  onOpenDetail: (id: string, opener: HTMLElement, intent?: "document") => void
   revision?: number
 }) {
   const [filters, setFilters] = useState(initialFilters)
@@ -126,62 +128,80 @@ export function TransactionsTable({ today, owner, onOpenDetail, revision: extern
     }}>{label}{!active ? <ArrowUpDownIcon data-icon="inline-end" /> : sorting.direction === "asc" ? <ArrowUpIcon data-icon="inline-end" /> : <ArrowDownIcon data-icon="inline-end" />}</Button>
   }
 
+  const quick = filters.documents === "missing" && filters.allocation === "all" ? "missing"
+    : filters.allocation === "unassigned" && filters.documents === "all" ? "unassigned"
+      : filters.documents === "all" && filters.allocation === "all" ? "all" : ""
+  const panelFilters = [filters.bankAccount !== "all", !!filters.from, !!filters.to, filters.journal !== "all", filters.archive !== "active",
+    quick === "" && filters.documents !== "all", quick === "" && filters.allocation !== "all"].filter(Boolean).length
+
   return <div className="flex min-w-0 flex-col gap-4">
-    <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
-      <InputGroup className="min-w-0 sm:max-w-sm sm:flex-1">
-        <InputGroupInput aria-label="Umsätze durchsuchen" placeholder="Gegenpartei, Zweck, Beleg …" value={filters.search} onChange={(event) => filter({ search: event.target.value })} />
+    <div className="flex flex-col gap-3 lg:flex-row lg:flex-wrap lg:items-center">
+      <InputGroup className="min-w-0 lg:max-w-sm lg:flex-1">
+        <InputGroupInput aria-label="Umsätze durchsuchen" placeholder="Gegenpartei, Zweck, Beleg" value={filters.search} onChange={(event) => filter({ search: event.target.value })} />
         <InputGroupAddon><SearchIcon /></InputGroupAddon>
       </InputGroup>
       <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <BookkeepingSelect label="Umsätze sortieren" value={`${sorting.column}:${sorting.direction}`} options={[
-          { value: "booking_date:desc", label: "Datum: neueste zuerst" },
-          { value: "booking_date:asc", label: "Datum: älteste zuerst" },
-          { value: "amount:desc", label: "Betrag: absteigend" },
-          { value: "amount:asc", label: "Betrag: aufsteigend" },
-        ]} onChange={(value) => {
-          const [column, direction] = value.split(":")
-          if ((column === "booking_date" || column === "amount") && (direction === "asc" || direction === "desc")) {
-            setSorting({ column, direction }); setPage(1)
-          }
-        }} />
-        <BookkeepingSelect label="Umsatzansicht" value={filters.archive} options={[{ value: "active", label: "Aktive Umsätze" }, { value: "archived", label: "Zurückgezogene Umsätze" }]} onChange={(value) => filter({ archive: value })} />
-        <BookkeepingSelect label="Bankkonto" value={filters.bankAccount} disabled={!accounts} options={[{ value: "all", label: accounts ? "Alle Konten" : "Konten werden geladen" }, ...(accounts ?? []).map((account) => ({ value: account.id, label: account.name || account.skr_account || account.id }))]} onChange={(value) => filter({ bankAccount: value })} />
-        <Button variant="outline" aria-expanded={expanded} aria-controls="transaction-filters" onClick={() => setExpanded((value) => !value)}><ListFilterIcon data-icon="inline-start" />Filter</Button>
+        <ToggleGroup aria-label="Schnellfilter" variant="outline" spacing={0} data-horizontal="" value={quick ? [quick] : []} onValueChange={(value: string[]) => {
+          const next = value[0]
+          if (next === "missing") filter({ documents: "missing", allocation: "all" })
+          else if (next === "unassigned") filter({ allocation: "unassigned", documents: "all" })
+          else if (next === "all") filter({ documents: "all", allocation: "all" })
+        }}>
+          <ToggleGroupItem value="all" className="text-muted-foreground aria-pressed:text-foreground">Alle</ToggleGroupItem>
+          <ToggleGroupItem value="missing" className="text-muted-foreground aria-pressed:text-foreground">Ohne Beleg</ToggleGroupItem>
+          <ToggleGroupItem value="unassigned" className="text-muted-foreground aria-pressed:text-foreground">Nicht zugeordnet</ToggleGroupItem>
+        </ToggleGroup>
+        <Button variant="outline" aria-expanded={expanded} aria-controls="transaction-filters" onClick={() => setExpanded((value) => !value)}><ListFilterIcon data-icon="inline-start" />Filter{panelFilters > 0 && <Badge variant="secondary">{panelFilters}</Badge>}</Button>
         <Button variant="outline" size="icon" aria-label="Umsätze aktualisieren" disabled={loading} onClick={() => setRevision((value) => value + 1)}><RefreshCwIcon /></Button>
-        {hasFilters && <Button variant="ghost" size="icon" aria-label="Umsatzfilter zurücksetzen" onClick={reset}><XIcon /></Button>}
+        {hasFilters && <Button variant="ghost" onClick={reset}><XIcon data-icon="inline-start" />Zurücksetzen</Button>}
       </div>
     </div>
-    {filters.archive === "archived" && <Alert><AlertTitle>Zurückgezogene Kontobewegungen</AlertTitle><AlertDescription>Nur lesbar. Bankimport-Nachweise bleiben erhalten. Beim Zurückziehen getrennte Buchungsentwürfe wurden nicht gelöscht und sind im Buchungsjournal erreichbar.</AlertDescription></Alert>}
-    {expanded && <FieldGroup id="transaction-filters" className="grid gap-3 rounded-xl border p-4 sm:grid-cols-2 lg:grid-cols-3">
+    {expanded && <FieldGroup id="transaction-filters" className="grid gap-3 rounded-xl border bg-background p-4 sm:grid-cols-2 lg:grid-cols-4">
       <Field><FieldLabel htmlFor="transaction-from">Von</FieldLabel><Input id="transaction-from" type="date" value={filters.from} max={today} onChange={(event) => filter({ from: event.target.value })} /></Field>
-      <Field><FieldLabel htmlFor="transaction-to">Bis</FieldLabel><Input id="transaction-to" type="date" value={filters.to} max={today} aria-invalid={invalidDates} onChange={(event) => filter({ to: event.target.value })} /></Field>
-      <Field><FieldLabel>Journalzuordnung, ohne Steuerreservierung</FieldLabel><BookkeepingSelect label="Zuordnungsstatus" value={filters.allocation} options={[{ value: "all", label: "Alle Zuordnungen" }, ...Object.entries(allocationLabels).map(([value, label]) => ({ value, label }))]} onChange={(value) => filter({ allocation: value })} /></Field>
-      <Field><FieldLabel>Journal und Nachweise</FieldLabel><BookkeepingSelect label="Journalstatus" value={filters.journal} options={[{ value: "all", label: "Alle Journalstatus" }, ...Object.entries(bankingJournalLabels).map(([value, label]) => ({ value, label }))]} onChange={(value) => filter({ journal: value })} /></Field>
-      <Field><FieldLabel>Beleg am Umsatz, ohne Bankimport-Nachweise</FieldLabel><BookkeepingSelect label="Belegstatus" value={filters.documents} options={[{ value: "all", label: "Beleg egal" }, { value: "present", label: "Beleg vorhanden" }, { value: "missing", label: "Kein Beleg" }]} onChange={(value) => filter({ documents: value })} /></Field>
+      <Field data-invalid={invalidDates}><FieldLabel htmlFor="transaction-to">Bis</FieldLabel><Input id="transaction-to" type="date" value={filters.to} max={today} aria-invalid={invalidDates} onChange={(event) => filter({ to: event.target.value })} /></Field>
+      <Field><FieldLabel>Bankkonto</FieldLabel><BookkeepingSelect label="Bankkonto" value={filters.bankAccount} disabled={!accounts} options={[{ value: "all", label: accounts ? "Alle Konten" : "Konten werden geladen" }, ...(accounts ?? []).map((account) => ({ value: account.id, label: account.name || account.skr_account || account.id }))]} onChange={(value) => filter({ bankAccount: value })} /></Field>
+      <Field><FieldLabel>Sortierung</FieldLabel><BookkeepingSelect label="Umsätze sortieren" value={`${sorting.column}:${sorting.direction}`} options={[
+        { value: "booking_date:desc", label: "Neueste zuerst" },
+        { value: "booking_date:asc", label: "Älteste zuerst" },
+        { value: "amount:desc", label: "Betrag absteigend" },
+        { value: "amount:asc", label: "Betrag aufsteigend" },
+      ]} onChange={(value) => {
+        const [column, direction] = value.split(":")
+        if ((column === "booking_date" || column === "amount") && (direction === "asc" || direction === "desc")) {
+          setSorting({ column, direction }); setPage(1)
+        }
+      }} /></Field>
+      <Field><FieldLabel>Beleg</FieldLabel><BookkeepingSelect label="Belegstatus" value={filters.documents} options={[{ value: "all", label: "Alle" }, { value: "present", label: "Mit Beleg" }, { value: "missing", label: "Ohne Beleg" }]} onChange={(value) => filter({ documents: value })} /></Field>
+      <Field><FieldLabel>Zuordnung</FieldLabel><BookkeepingSelect label="Zuordnungsstatus" value={filters.allocation} options={[{ value: "all", label: "Alle" }, ...Object.entries(allocationLabels).map(([value, label]) => ({ value, label }))]} onChange={(value) => filter({ allocation: value })} /></Field>
+      <Field><FieldLabel>Journal</FieldLabel><BookkeepingSelect label="Journalstatus" value={filters.journal} options={[{ value: "all", label: "Alle" }, ...Object.entries(bankingJournalLabels).map(([value, label]) => ({ value, label }))]} onChange={(value) => filter({ journal: value })} /></Field>
+      <Field><FieldLabel>Bestand</FieldLabel><BookkeepingSelect label="Umsatzansicht" value={filters.archive} options={[{ value: "active", label: "Aktive Umsätze" }, { value: "archived", label: "Zurückgezogene Umsätze" }]} onChange={(value) => filter({ archive: value })} /></Field>
     </FieldGroup>}
+    {filters.archive === "archived" && <Alert role="status"><AlertTitle>Zurückgezogene Umsätze</AlertTitle><AlertDescription>Nur lesbar. Bankimport-Nachweise bleiben erhalten. Gelöste Buchungsentwürfe findest du im Journal.</AlertDescription></Alert>}
     {current?.error ? (
-      <Alert variant="destructive"><AlertTitle>Umsätze nicht bestätigt</AlertTitle><AlertDescription>{current.error}<Button variant="outline" className="w-fit" onClick={() => setRevision((value) => value + 1)}>Erneut laden</Button></AlertDescription></Alert>
+      <Alert variant="destructive"><AlertTitle>Umsätze nicht geladen</AlertTitle><AlertDescription>{current.error}<Button variant="outline" className="w-fit" onClick={() => setRevision((value) => value + 1)}>Erneut laden</Button></AlertDescription></Alert>
     ) : invalidDates ? (
       <Alert variant="destructive"><AlertTitle>Zeitraum ungültig</AlertTitle><AlertDescription>Das Enddatum muss am oder nach dem Startdatum liegen.</AlertDescription></Alert>
     ) : loading && !data ? (
-      <div role="status" aria-label="Umsätze werden geladen" className="flex flex-col gap-3 rounded-xl border p-4"><Skeleton className="h-8 w-2/3" /><Skeleton className="h-16 w-full" /><Skeleton className="h-16 w-full" /></div>
+      <div role="status" aria-label="Umsätze werden geladen" className="flex flex-col gap-3 rounded-xl border bg-background p-4"><Skeleton className="h-8 w-2/3" /><Skeleton className="h-16 w-full" /><Skeleton className="h-16 w-full" /></div>
     ) : !rows.length ? (
-      <Empty className="min-h-64 rounded-xl border bg-background"><EmptyHeader><EmptyMedia variant="icon"><SearchIcon /></EmptyMedia><EmptyTitle>{page > 1 ? "Keine Umsätze auf dieser Seite" : hasFilters ? "Keine Umsätze in dieser Auswahl" : "Noch keine Umsätze erfasst"}</EmptyTitle><EmptyDescription>{page > 1 ? "Die Liste hat sich geändert. Gehe zur ersten Seite zurück." : hasFilters ? "Suche oder Filter anpassen." : "Rufe Umsätze über die Importhistorie von deiner Bank ab. Vorschauen erzeugen noch keine erfassten Kontobewegungen."}</EmptyDescription></EmptyHeader>{page > 1 && <Button variant="outline" onClick={() => setPage(1)}>Erste Seite</Button>}</Empty>
+      <Empty className="min-h-64 rounded-xl border bg-background"><EmptyHeader><EmptyMedia variant="icon">{quick === "missing" ? <FileCheckIcon /> : <SearchIcon />}</EmptyMedia><EmptyTitle>{page > 1 ? "Keine Umsätze auf dieser Seite" : quick === "missing" && !filters.search ? "Alle Umsätze haben einen Beleg" : hasFilters ? "Keine Umsätze in dieser Auswahl" : "Noch keine Umsätze"}</EmptyTitle><EmptyDescription>{page > 1 ? "Die Liste hat sich geändert. Gehe zur ersten Seite zurück." : quick === "missing" && !filters.search ? "Hier ist gerade nichts zu tun." : hasFilters ? "Passe Suche oder Filter an." : "Rufe deine Umsätze unter Bankabruf von der Bank ab."}</EmptyDescription></EmptyHeader>{page > 1 ? <Button variant="outline" onClick={() => setPage(1)}>Erste Seite</Button> : hasFilters && <Button variant="outline" onClick={reset}>Filter zurücksetzen</Button>}</Empty>
     ) : (
-      <div className="min-w-0 rounded-xl border bg-background">
-          <Table className="table-fixed lg:min-w-[880px] xl:min-w-[1120px]" aria-label="Erfasste Umsätze" aria-busy={loading}>
+      <div className="min-w-0 overflow-hidden rounded-xl border bg-background">
+          <Table className="table-fixed" aria-label="Erfasste Umsätze" aria-busy={loading}>
             <TableHeader><TableRow>
               <TableHead className="pl-4">Umsatz</TableHead>
-              <TableHead className="hidden w-28 xl:table-cell" aria-sort={sorting.column === "booking_date" ? sorting.direction === "asc" ? "ascending" : "descending" : undefined}>{sortHeader("booking_date", "Datum")}</TableHead>
-              <TableHead className="w-32 pr-3 text-right" aria-sort={sorting.column === "amount" ? sorting.direction === "asc" ? "ascending" : "descending" : undefined}>{sortHeader("amount", "Betrag")}</TableHead>
-              <TableHead className="hidden w-36 lg:table-cell">Konto</TableHead>
-              <TableHead className="hidden w-40 md:table-cell">Belege</TableHead>
-              <TableHead className="hidden w-36 lg:table-cell">Zuordnung</TableHead>
-              <TableHead className="hidden w-36 xl:table-cell">Journal</TableHead>
+              <TableHead className="hidden w-28 lg:table-cell" aria-sort={sorting.column === "booking_date" ? sorting.direction === "asc" ? "ascending" : "descending" : undefined}>{sortHeader("booking_date", "Datum")}</TableHead>
+              <TableHead className="w-28 pr-3 text-right sm:w-32" aria-sort={sorting.column === "amount" ? sorting.direction === "asc" ? "ascending" : "descending" : undefined}>{sortHeader("amount", "Betrag")}</TableHead>
+              <TableHead className="hidden w-44 md:table-cell">Beleg</TableHead>
+              <TableHead className="hidden w-52 xl:table-cell">Status</TableHead>
               <TableHead className="w-12"><span className="sr-only">Aktionen</span></TableHead>
             </TableRow></TableHeader>
             <TableBody>{rows.map((row) => {
               const receipts = row.documents.filter((doc) => doc.kind !== "bank_source")
+              const status = <div className="flex min-w-0 flex-col gap-1 text-xs">
+                <StatusLine done={row.allocation_status === "complete"} label={bankingAllocationLabel(row)} />
+                <StatusLine done={row.journal_status === "posted"} label={bankingJournalLabels[row.journal_status]} />
+              </div>
               return <TableRow key={row.id} data-transaction-id={row.id} className="cursor-pointer" onClick={(event) => {
               const target = event.target
               if (!(target instanceof Element)) return
@@ -190,29 +210,34 @@ export function TransactionsTable({ today, owner, onOpenDetail, revision: extern
               const opener = event.currentTarget.querySelector<HTMLButtonElement>("[data-transaction-open]")
               if (opener) onOpenDetail(row.id, opener)
             }}>
-              <TableCell className="min-w-0 whitespace-normal py-4 pl-4">
-                <div className="flex min-w-0 flex-col items-start gap-1.5">
-                <Button variant="link" id={`transaction-open-${row.id}`} data-transaction-open className="h-auto max-w-full justify-start whitespace-normal p-0 text-left [overflow-wrap:anywhere]" aria-label={`${row.counterparty_name || "Kontobewegung"}, ${formatDate(row.booking_date)}, Details anzeigen`} onClick={(event) => onOpenDetail(row.id, event.currentTarget)}>{row.counterparty_name || "Ohne Gegenpartei"}</Button>
-                {row.archived && <Badge variant="outline">Archiviert</Badge>}
+              <TableCell className="min-w-0 whitespace-normal py-3 pl-4">
+                <div className="flex min-w-0 flex-col items-start gap-1">
+                <Button variant="link" id={`transaction-open-${row.id}`} data-transaction-open className="h-auto max-w-full justify-start whitespace-normal p-0 text-left font-medium [overflow-wrap:anywhere]" aria-label={`${row.counterparty_name || "Umsatz"}, ${formatDate(row.booking_date)}, Details anzeigen`} onClick={(event) => onOpenDetail(row.id, event.currentTarget)}>{row.counterparty_name || "Ohne Gegenpartei"}</Button>
                 <span className="line-clamp-2 max-w-full text-xs text-muted-foreground [overflow-wrap:anywhere]" title={row.purpose || row.notes}>{row.purpose || row.notes || "Ohne Verwendungszweck"}</span>
-                <span className="text-xs text-muted-foreground xl:hidden">{formatDate(row.booking_date)}</span>
-                <span className="max-w-full truncate text-xs text-muted-foreground lg:hidden">{row.bank_account?.name || "Konto nicht zugeordnet"}</span>
-                <div className="flex max-w-full flex-wrap gap-1 xl:hidden"><Badge variant="outline" className="h-auto max-w-full whitespace-normal lg:hidden">{bankingAllocationLabel(row)}</Badge><Badge variant="outline" className="h-auto max-w-full whitespace-normal">{bankingJournalLabels[row.journal_status]}</Badge></div>
+                <span className="flex max-w-full flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                  <span className="tabular-nums lg:hidden">{formatDate(row.booking_date)}</span>
+                  <span className="min-w-0 truncate">{row.bank_account?.name || "Konto nicht zugeordnet"}</span>
+                  {row.archived && <Badge variant="outline">Zurückgezogen</Badge>}
+                </span>
+                <div className="flex max-w-full flex-col gap-1 pt-1 md:hidden">
+                  {receipts[0] ? <span className="flex items-center gap-1 text-xs"><PaperclipIcon className="size-3.5 text-muted-foreground" />Beleg {receipts[0].number || receipts[0].filename}</span> : !row.archived && <Button variant="outline" size="xs" className="w-fit" onClick={(event) => onOpenDetail(row.id, event.currentTarget, "document")}><FileUpIcon data-icon="inline-start" />Beleg zuordnen</Button>}
+                </div>
+                <div className="pt-1 xl:hidden">{status}</div>
                 </div>
               </TableCell>
-              <TableCell className="hidden xl:table-cell">{formatDate(row.booking_date)}</TableCell>
-              <TableCell className={`whitespace-normal break-words pr-4 text-right tabular-nums ${amountClass(row.amount) ?? ""}`}>{formatAmount(row)}</TableCell>
-              <TableCell className="hidden whitespace-normal break-words lg:table-cell">{row.bank_account?.name || "Nicht zugeordnet"}</TableCell>
-              <TableCell className="hidden min-w-0 md:table-cell">{receipts[0] ? <Button variant="link" className="h-auto max-w-full justify-start gap-1 p-0 text-left" aria-label="Verknüpfte Belege anzeigen" onClick={(event) => onOpenDetail(row.id, event.currentTarget)}><span className="truncate">{receipts[0].number || receipts[0].filename}</span>{receipts.length > 1 && <span className="shrink-0" aria-hidden="true">…</span>}</Button> : <span className="text-xs text-muted-foreground">Kein Beleg</span>}</TableCell>
-              <TableCell className="hidden whitespace-normal lg:table-cell"><Badge className="h-auto max-w-full whitespace-normal" variant={row.allocation_status === "complete" ? "secondary" : "outline"}>{bankingAllocationLabel(row)}</Badge></TableCell>
-              <TableCell className="hidden whitespace-normal xl:table-cell"><Badge className="h-auto max-w-full whitespace-normal" variant={row.journal_status === "posted" ? "secondary" : "outline"}>{bankingJournalLabels[row.journal_status]}</Badge></TableCell>
-              <TableCell>{owner ? <BankingRowMenu label={`${row.counterparty_name || "Kontobewegung"}, ${formatDate(row.booking_date)}`} onOpen={(opener) => onOpenDetail(row.id, opener)} removal={{
-                resource: "bookings", owner, record: row, label: "Kontobewegung",
-                description: "Die zulässige Kontobewegung wird aus dem aktiven Bestand entfernt. Der tatsächliche Geldfluss wird dadurch nicht rückgängig gemacht. Originalbelege und Nachweishistorie bleiben erhalten. Untergeordnete Vorgänge und geschützte Verwendungen sperren die Entfernung; Buchungen werden nicht mitgelöscht. Die API prüft die Freigabe erneut.",
+              <TableCell className="hidden tabular-nums lg:table-cell">{formatDate(row.booking_date)}</TableCell>
+              <TableCell className={cn("whitespace-normal break-words pr-4 text-right font-medium tabular-nums", amountClass(row.amount))}>{formatAmount(row)}</TableCell>
+              <TableCell className="hidden min-w-0 md:table-cell">{receipts[0] ? <Button variant="link" className="h-auto max-w-full justify-start gap-1 p-0 text-left text-xs" aria-label="Verknüpfte Belege anzeigen" onClick={(event) => onOpenDetail(row.id, event.currentTarget)}><PaperclipIcon data-icon="inline-start" /><span className="truncate">{receipts[0].number || receipts[0].filename}</span>{receipts.length > 1 && <Badge variant="secondary">+{receipts.length - 1}</Badge>}</Button>
+                : row.archived ? <span className="text-xs text-muted-foreground">Kein Beleg</span>
+                  : <Button variant="outline" size="xs" onClick={(event) => onOpenDetail(row.id, event.currentTarget, "document")}><FileUpIcon data-icon="inline-start" />Beleg zuordnen</Button>}</TableCell>
+              <TableCell className="hidden whitespace-normal xl:table-cell">{status}</TableCell>
+              <TableCell>{owner ? <BankingRowMenu label={`${row.counterparty_name || "Umsatz"}, ${formatDate(row.booking_date)}`} onOpen={(opener) => onOpenDetail(row.id, opener)} removal={{
+                resource: "bookings", owner, record: row, label: "Umsatz", wording: { action: "Umsatz zurückziehen", done: "Umsatz zurückgezogen" },
+                description: "Der Umsatz verschwindet aus dem aktiven Bestand und bleibt unter Zurückgezogene Umsätze lesbar. Der tatsächliche Geldfluss bleibt unverändert. Originalbelege und Historie bleiben erhalten, Buchungen werden nicht mitgelöscht. Geschützte Verwendungen sperren das Entfernen.",
                 disabled: hasPendingInvoiceAssignment(owner, row.id) || hasPendingBankCommand("entry-assignment", owner, row.id) || hasPendingBankCommand("kontierung", owner, row.id),
                 onRemoved: () => setRevision((value) => value + 1),
                 finalFocus: () => document.getElementById("transactions-title") ?? document.getElementById("bookkeeping-title"),
-              }} /> : <BankingRowMenu label="Kontobewegung" onOpen={(opener) => onOpenDetail(row.id, opener)} blockedReason="Die aktive Sitzung und der Mandant müssen vor einer Entfernung bestätigt werden." />}</TableCell>
+              }} /> : <BankingRowMenu label="Umsatz" onOpen={(opener) => onOpenDetail(row.id, opener)} blockedReason="Sitzung und Mandant müssen vor dem Entfernen bestätigt sein." />}</TableCell>
             </TableRow>})}</TableBody>
           </Table>
       </div>
@@ -226,6 +251,13 @@ export function TransactionsTable({ today, owner, onOpenDetail, revision: extern
       </PaginationContent></Pagination>
     </div>}
   </div>
+}
+
+function StatusLine({ done, label }: { done: boolean; label: string }) {
+  return <span className="flex items-start gap-1.5">
+    <span aria-hidden="true" className={cn("mt-1 size-1.5 shrink-0 rounded-full", done ? "bg-foreground" : "border border-muted-foreground")} />
+    <span className={done ? undefined : "text-muted-foreground"}>{label}</span>
+  </span>
 }
 
 /** Wird vom Drawer genutzt, um nach dem Speichern die Liste zu aktualisieren. */

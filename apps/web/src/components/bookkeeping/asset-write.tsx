@@ -71,11 +71,11 @@ export function AssetWriteNotice({ pending, error, storageError, busy, onVerify 
   if (!pending && !error && !storageError) return null
   return (
     <Alert variant="destructive">
-      <AlertTitle>{pending ? "Schreibergebnis noch nicht bestätigt" : "Aktion nicht bestätigt"}</AlertTitle>
+      <AlertTitle>{pending ? "Speichern noch nicht bestätigt" : "Aktion fehlgeschlagen"}</AlertTitle>
       <AlertDescription>
         {storageError ?? error ?? "Der Auftrag wurde gesendet, aber noch nicht vollständig zurückgelesen."}
         {pending && <>
-          <p>Keine erneute Ausführung. Auch nach Schließen oder Neuladen bleibt dieser Auftrag in derselben Sitzung zur Prüfung erhalten.</p>
+          <p>Nicht erneut ausführen. Der Auftrag bleibt in dieser Sitzung zur Prüfung erhalten, auch nach dem Schließen.</p>
           <Button variant="outline" className="h-auto min-h-8 w-fit whitespace-normal" disabled={busy} onClick={onVerify}>
             {busy && <Spinner data-icon="inline-start" />}Gespeicherten Stand prüfen
           </Button>

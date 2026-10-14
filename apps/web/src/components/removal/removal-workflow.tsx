@@ -10,8 +10,10 @@ import { toast } from "@/components/ui/toast"
 import { type DocumentOwner } from "@/lib/document-api"
 import { confirmRemoval, parseRemoval, deleteRecord, removalActionBlockReason, removalChangeEvent, removalError, removalSnapshot, removeRecord, type RemovalCommand, type RemovalRecord } from "@/lib/removal-api"
 
-type SharedProps = { resource: string; owner: DocumentOwner; onRemoved?: (id: string) => void; finalFocus?: () => HTMLElement | null | false }
-const deleted = "Der Datensatz wird gelöscht, sofern keine geschützte Verwendung entgegensteht. Bei Buchungsentwürfen bleiben verknüpfte Originalbelege erhalten. Beim Löschen eines unbenutzten Belegs wird auch seine Originaldatei gelöscht. Historie, verbrauchte Nummern und andere Vorgänge bleiben erhalten. Die Löschung lässt sich nicht rückgängig machen."
+/** Optionale Beschriftung, wenn die Aktion fachlich kein Löschen ist (etwa Zurückziehen). */
+export type RemovalWording = { action: string; done: string }
+type SharedProps = { resource: string; owner: DocumentOwner; onRemoved?: (id: string) => void; finalFocus?: () => HTMLElement | null | false; wording?: RemovalWording }
+const deleted = "Der Datensatz wird endgültig gelöscht, wenn keine geschützte Verwendung entgegensteht. Verknüpfte Originalbelege eines Buchungsentwurfs bleiben erhalten. Historie, verbrauchte Nummern und andere Vorgänge bleiben unverändert."
 function subscribe(listener: () => void) {
   window.addEventListener(removalChangeEvent, listener)
   window.addEventListener("storage", listener)
@@ -40,14 +42,14 @@ export function RemovalAction(props: SharedProps & {
   const own = command?.record.id === props.record.id
   const restoration = props.resource === "banking/bookings"
   const reason = error ?? (command && !own ? "Zuerst den offenen Auftrag in dieser Übersicht prüfen." : removalActionBlockReason(props.resource, props.record))
-  const hint = own ? "Der Auftrag ist noch nicht bestätigt. Nur den gespeicherten Status prüfen." : reason ?? (props.disabled ? "Zuerst offene Änderungen oder Aufträge abschließen." : null)
+  const hint = own ? "Der Auftrag ist noch nicht bestätigt. Prüfe den gespeicherten Status." : reason ?? (props.disabled ? "Schließe zuerst offene Änderungen oder Aufträge ab." : null)
   if (props.record.archived && !own && !restoration && !props.renderTrigger) return <p className="text-sm text-muted-foreground">{reason}</p>
   const disabled = !!error || (!own && (!!reason || !!props.disabled))
   return <>
     {props.renderTrigger ? props.renderTrigger({ open: () => setOpen(true), disabled, hint, pending: !!own, dialogOpen: open }) : <div className="flex min-w-0 flex-col items-start gap-2">
     <Button ref={trigger} type="button" variant="outline" className="h-auto min-h-8 max-w-full whitespace-normal" aria-describedby={hint ? reasonId : undefined} title={hint ?? undefined}
       disabled={disabled} onClick={() => setOpen(true)}>
-      <Trash2Icon data-icon="inline-start" />{own ? "Auftragsstatus prüfen" : restoration ? "Kontobewegung wieder aufnehmen" : props.resource === "banking/imports" ? "Import zurückziehen" : "Löschen"}
+      <Trash2Icon data-icon="inline-start" />{own ? "Auftragsstatus prüfen" : props.wording?.action ?? (restoration ? "Umsatz wieder aufnehmen" : props.resource === "banking/imports" ? "Import zurückziehen" : "Löschen")}
     </Button>
     {hint && <p id={reasonId} className={own || error ? "text-xs text-muted-foreground" : "sr-only"}>{hint}</p>}
     </div>}
@@ -60,18 +62,18 @@ export function RemovalRecovery(props: SharedProps) {
   const command = pending ?? selected
   const [open, setOpen] = useState(false)
   const trigger = useRef<HTMLButtonElement>(null)
-  if (error) return <Alert variant="destructive"><AlertTitle>Offener Entfernungsauftrag nicht lesbar</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>
+  if (error) return <Alert variant="destructive"><AlertTitle>Offener Auftrag nicht lesbar</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>
   if (!command) return null
   return <>
-    <Alert variant="destructive"><AlertTitle>{props.resource === "banking/bookings" ? "Wiederaufnahme noch nicht bestätigt" : "Entfernung noch nicht bestätigt"}</AlertTitle><AlertDescription>
-      <p className="break-all">{command.label} · {command.record.id}</p>
-      <p>Der Datensatz kann bereits geändert sein. Der Auftrag bleibt unabhängig von der Listenzeile gespeichert. Die Prüfung sendet keinen neuen Schreibauftrag.</p>
-      <Button ref={trigger} type="button" variant="outline" className="h-auto min-h-8 w-fit whitespace-normal" onClick={() => { setSelected(command); setOpen(true) }}>{props.resource === "banking/bookings" ? "Wiederaufnahme prüfen" : "Entfernungsstatus prüfen"}</Button>
+    <Alert variant="destructive"><AlertTitle>{props.resource === "banking/bookings" ? "Wiederaufnahme noch nicht bestätigt" : "Auftrag noch nicht bestätigt"}</AlertTitle><AlertDescription>
+      <p className="break-all">{command.label}<span className="block font-mono text-xs">{command.record.id}</span></p>
+      <p>Der Auftrag ist vielleicht schon ausgeführt. Prüfe den Status, statt ihn zu wiederholen. Dabei wird nichts gesendet.</p>
+      <Button ref={trigger} type="button" variant="outline" className="h-auto min-h-8 w-fit whitespace-normal" onClick={() => { setSelected(command); setOpen(true) }}>{props.resource === "banking/bookings" ? "Wiederaufnahme prüfen" : "Status prüfen"}</Button>
     </AlertDescription></Alert>
     <RemovalDialog {...props} label={command.label} description={command.description} record={command.record} command={command} open={open} setOpen={setOpen} onClosed={() => setSelected(null)} trigger={() => trigger.current} blocked />
   </>
 }
-function RemovalDialog({ resource, owner, record, label, description, command, open, setOpen, blocked, trigger, finalFocus, onRemoved, onClosed }: SharedProps & {
+function RemovalDialog({ resource, owner, record, label, description, command, open, setOpen, blocked, trigger, finalFocus, onRemoved, onClosed, wording }: SharedProps & {
   record: RemovalRecord; label: string; description: string; command: RemovalCommand | null; open: boolean; setOpen: (open: boolean) => void; blocked: boolean; trigger: () => HTMLElement | null | false; onClosed?: () => void
 }) {
   const [busy, setBusy] = useState(false)
@@ -106,18 +108,18 @@ function RemovalDialog({ resource, owner, record, label, description, command, o
       if (!controller.signal.aborted && request.current === controller) { request.current = null; setBusy(false) }
     }
   }
-  return <AlertDialog open={open} onOpenChange={(next, details) => { if (busy) details.cancel(); else setOpen(next) }} onOpenChangeComplete={(next) => { if (!next) { if (completedId.current) { const id = completedId.current; completedId.current = null; toast.add({ title: restoration ? "Kontobewegung wieder aufgenommen" : resource === "banking/imports" ? "Import zurückgezogen" : "Gelöscht", description: label, type: "success", timeout: 5000 }); callback.current?.(id) } onClosed?.() } }}>
+  return <AlertDialog open={open} onOpenChange={(next, details) => { if (busy) details.cancel(); else setOpen(next) }} onOpenChangeComplete={(next) => { if (!next) { if (completedId.current) { const id = completedId.current; completedId.current = null; toast.add({ title: wording?.done ?? (restoration ? "Umsatz wieder aufgenommen" : resource === "banking/imports" ? "Import zurückgezogen" : "Gelöscht"), description: label, type: "success", timeout: 5000 }); callback.current?.(id) } onClosed?.() } }}>
     <AlertDialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto" initialFocus={cancel} finalFocus={() => completed.current ? finalFocus?.() ?? false : trigger()}>
-      <AlertDialogHeader><AlertDialogTitle className="[overflow-wrap:anywhere]">{command ? "Auftrag noch nicht bestätigt" : restoration ? "Kontobewegung wieder aufnehmen?" : resource === "banking/imports" ? "Import zurückziehen?" : `${label} löschen?`}</AlertDialogTitle>
-        <AlertDialogDescription className="[overflow-wrap:anywhere]">{command ? "Dieser Auftrag kann bereits ausgeführt sein. Die Statusprüfung liest genau diesen Datensatz im selben Konto und Mandanten zurück. Sie sendet keinen weiteren Schreibauftrag." : description}</AlertDialogDescription>
+      <AlertDialogHeader><AlertDialogTitle className="[overflow-wrap:anywhere]">{command ? "Auftrag noch nicht bestätigt" : wording ? `${wording.action}?` : restoration ? "Umsatz wieder aufnehmen?" : resource === "banking/imports" ? "Import zurückziehen?" : `${label} löschen?`}</AlertDialogTitle>
+        <AlertDialogDescription className="[overflow-wrap:anywhere]">{command ? "Der Auftrag ist vielleicht schon ausgeführt. Die Prüfung liest genau diesen Datensatz zurück und sendet nichts erneut." : description}</AlertDialogDescription>
       </AlertDialogHeader>
-      <p className="break-all text-sm text-muted-foreground">{label} · {record.id}</p>
+      <p className="break-all text-sm text-muted-foreground">{label}<span className="block font-mono text-xs">{record.id}</span></p>
       {error && <Alert variant="destructive"><AlertTitle>{command ? "Status ungeklärt" : restoration ? "Nicht wieder aufgenommen" : "Nicht entfernt"}</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>}
-      {rejected && !command && <p className="text-sm text-muted-foreground">Schließe die Details und öffne den aktuellen Stand erneut, bevor du einen neuen Auftrag bestätigst.</p>}
+      {rejected && !command && <p className="text-sm text-muted-foreground">Schließe die Details und öffne den aktuellen Stand neu, bevor du es erneut versuchst.</p>}
       <AlertDialogFooter>
         <AlertDialogCancel ref={cancel} disabled={busy}>{command ? "Später prüfen" : "Abbrechen"}</AlertDialogCancel>
         <Button type="button" variant={command || restoration ? "outline" : "destructive"} className="h-auto min-h-8 whitespace-normal" disabled={busy || (!command && (blocked || rejected))} onClick={() => void run()}>
-          {busy && <Spinner data-icon="inline-start" />}{busy ? "Wird geprüft …" : command ? restoration ? "Wiederaufnahmestatus prüfen" : "Auftragsstatus prüfen" : restoration ? "Kontobewegung wieder aufnehmen" : resource === "banking/imports" ? "Import zurückziehen" : "Wirklich löschen"}
+          {busy && <Spinner data-icon="inline-start" />}{busy ? "Wird geprüft …" : command ? restoration ? "Wiederaufnahme prüfen" : "Status prüfen" : wording?.action ?? (restoration ? "Umsatz wieder aufnehmen" : resource === "banking/imports" ? "Import zurückziehen" : `${label} löschen`)}
         </Button>
       </AlertDialogFooter>
     </AlertDialogContent>
@@ -164,13 +166,12 @@ export function RemovalDeleteAction({ resource, owner, record, label, disabled, 
       <AlertDialogHeader><AlertDialogTitle className="[overflow-wrap:anywhere]">{label} {actionLabel.toLowerCase()}?</AlertDialogTitle>
         <AlertDialogDescription className="[overflow-wrap:anywhere]">{deleted}</AlertDialogDescription>
       </AlertDialogHeader>
-      <p className="break-all text-sm text-muted-foreground">{label} · {record.id}</p>
-
+      <p className="break-all text-sm text-muted-foreground">{label}<span className="block font-mono text-xs">{record.id}</span></p>
       {error && <Alert variant="destructive"><AlertTitle>Nicht gelöscht</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>}
       <AlertDialogFooter>
         <AlertDialogCancel ref={cancel} disabled={busy}>Abbrechen</AlertDialogCancel>
         <Button type="button" variant="destructive" className="h-auto min-h-8 whitespace-normal" disabled={busy || disabled} onClick={() => void run()}>
-          {busy && <Spinner data-icon="inline-start" />}{busy ? "Wird geprüft …" : "Wirklich löschen"}
+          {busy && <Spinner data-icon="inline-start" />}{busy ? "Wird gelöscht …" : `${label} ${actionLabel.toLowerCase()}`}
         </Button>
       </AlertDialogFooter>
     </AlertDialogContent>

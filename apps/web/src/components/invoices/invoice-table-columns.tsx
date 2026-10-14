@@ -203,10 +203,9 @@ export function invoiceTableColumns(today: string, onOpen: OpenInvoice, document
               <InvoiceStatus invoice={invoice} today={today} />
             </span>
             {invoice.archived && <Badge variant="outline">Archiviert</Badge>}
-            {invoice.source_template_id && <span className="text-xs text-muted-foreground">Aus Vorlage</span>}
-            {invoice.monthly_service && (
+            {(invoice.source_template_id || invoice.monthly_service) && (
               <span className="text-xs text-muted-foreground">
-                Monatsleistung
+                {invoice.monthly_service ? "Monatsleistung" : "Aus Vorlage"}
               </span>
             )}
           </div>
@@ -276,7 +275,9 @@ export function invoiceTableColumns(today: string, onOpen: OpenInvoice, document
         <span
           className={cn(isOverdue(row.original, today) && "text-destructive")}
         >
-          {formatDate(documentType === "quote" ? row.original.valid_until : row.original.due_date)}
+          {(documentType === "quote" ? row.original.valid_until : row.original.due_date)
+            ? formatDate(documentType === "quote" ? row.original.valid_until : row.original.due_date)
+            : "–"}
         </span>
       ),
     }),
@@ -295,7 +296,7 @@ export function invoiceTableColumns(today: string, onOpen: OpenInvoice, document
           />
         ),
         meta: {
-          headerClassName: "w-24 text-right sm:w-32",
+          headerClassName: "w-24 text-right sm:w-32 [&>button]:ml-auto",
           cellClassName: "text-right tabular-nums",
         },
         sortFn: (a, b) =>
@@ -329,8 +330,11 @@ export function invoiceTableColumns(today: string, onOpen: OpenInvoice, document
             onSort={() => table.setPageIndex(0)}
           />
         ),
-        meta: {
-          headerClassName: "hidden w-32 text-right lg:table-cell",
+        meta: documentType === "quote" ? {
+          headerClassName: "hidden",
+          cellClassName: "hidden",
+        } : {
+          headerClassName: "hidden w-32 text-right lg:table-cell [&>button]:ml-auto",
           cellClassName: "hidden text-right tabular-nums lg:table-cell",
         },
         sortFn: (a, b) =>
@@ -341,7 +345,7 @@ export function invoiceTableColumns(today: string, onOpen: OpenInvoice, document
         sortUndefined: "last",
         cell: ({ row }) =>
           row.original.document_type === "quote" || row.original.status === "draft" || row.original.status === "cancelled"
-            ? "—"
+            ? "–"
             : formatMoney(
                 openAmount(row.original),
                 row.original.document_settings?.currency ?? "EUR",

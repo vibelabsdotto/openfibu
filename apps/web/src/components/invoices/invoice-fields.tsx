@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, type ComponentProps } from "react";
-import { PlusIcon, Trash2Icon } from "lucide-react";
+import { PackageIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -17,7 +17,8 @@ import {
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Separator } from "@/components/ui/separator";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import {
   Select,
   SelectContent,
@@ -86,7 +87,7 @@ export function InvoiceInput({
     >
       <FieldLabel
         htmlFor={`invoice-${path}`}
-        className={cn(compactLabel && "md:sr-only")}
+        className={cn(compactLabel && "@2xl/items:sr-only")}
       >
         {label}
       </FieldLabel>
@@ -176,7 +177,7 @@ export function InvoiceSelect({
     >
       <FieldLabel
         htmlFor={`invoice-${id}`}
-        className={cn(compactLabel && "md:sr-only")}
+        className={cn(compactLabel && "@2xl/items:sr-only")}
       >
         {label}
       </FieldLabel>
@@ -265,7 +266,7 @@ export function ContactPicker({
       >
         <ComboboxInput
           id={`invoice-${path}`}
-          placeholder="Kontakt suchen …"
+          placeholder="Kontakt suchen"
           className="w-full min-w-0"
           showClear
           aria-invalid={!!errors.length}
@@ -273,7 +274,7 @@ export function ContactPicker({
           disabled={disabled}
         />
         <ComboboxContent>
-          <ComboboxEmpty>Kein passender Kontakt.</ComboboxEmpty>
+          <ComboboxEmpty>Kein Kontakt gefunden.</ComboboxEmpty>
           <ComboboxList>
             {(item) => (
               <ComboboxItem key={item.value} value={item}>
@@ -306,68 +307,57 @@ export function PaymentFields({
           Date.parse(`${form.issue_date}T00:00:00Z`)) /
         86400000
       : null;
+  const kindErrors = fieldErrors(issues, "payment_terms").filter(
+    (issue) => issue.path === "payment_terms",
+  );
   return (
-    <FieldGroup className="gap-3">
-      <FieldGroup className="grid gap-4 sm:grid-cols-2">
-        <InvoiceInput
-          path="payment_terms.due_date"
-          label="Zahlungsziel"
-          type="date"
-          value={due ?? ""}
-          onValue={(terms_due) =>
-            onChange({
-              ...form,
-              terms_due,
-              terms_kind: form.terms_kind === "custom" ? "custom" : "fixed",
-            })
-          }
-          issues={issues}
-          disabled={disabled}
-        />
-        <InvoiceInput
-          path="payment_terms.days"
-          label="In Tagen"
-          inputMode="numeric"
-          value={
-            form.terms_kind === "relative"
-              ? form.terms_days
-              : difference === null
-                ? ""
-                : String(difference)
-          }
-          onValue={(terms_days) =>
-            onChange({ ...form, terms_days, terms_kind: "relative" })
-          }
-          issues={issues}
-          disabled={disabled}
-        />
-      </FieldGroup>
-      <FieldGroup className="grid gap-4 sm:grid-cols-2">
-        <InvoiceSelect
-          id="payment_terms"
-          label="Zahlungsvereinbarung"
-          value={form.terms_kind}
-          onValue={(terms_kind) =>
-            onChange({
-              ...form,
-              terms_kind: terms_kind as DraftForm["terms_kind"],
-            })
-          }
-          issues={issues.filter((issue) => issue.path === "payment_terms")}
-          disabled={disabled}
-          options={[
-            { value: "relative", label: "Tage ab Rechnungsdatum" },
-            { value: "fixed", label: "Fester Zahlungstag" },
-            { value: "custom", label: "Individuelle Vereinbarung" },
-          ]}
-        />
+    <FieldSet disabled={disabled} className="@container/terms min-w-0 gap-3">
+      <FieldLegend variant="label">Zahlungsziel</FieldLegend>
+      <ToggleGroup
+        aria-label="Art des Zahlungsziels"
+        variant="outline"
+        size="sm"
+        value={form.terms_kind ? [form.terms_kind] : []}
+        onValueChange={(value) =>
+          onChange({
+            ...form,
+            terms_kind: (value[0] ?? "") as DraftForm["terms_kind"],
+          })
+        }
+        disabled={disabled}
+        className="flex-wrap"
+      >
+        <ToggleGroupItem className="text-muted-foreground aria-pressed:text-foreground aria-pressed:border-foreground/30" value="relative">In Tagen</ToggleGroupItem>
+        <ToggleGroupItem className="text-muted-foreground aria-pressed:text-foreground aria-pressed:border-foreground/30" value="fixed">Festes Datum</ToggleGroupItem>
+        <ToggleGroupItem className="text-muted-foreground aria-pressed:text-foreground aria-pressed:border-foreground/30" value="custom">Individuell</ToggleGroupItem>
+      </ToggleGroup>
+      {kindErrors.length > 0 && <FieldError errors={kindErrors} />}
+      <FieldGroup className="grid gap-4 @lg/terms:grid-cols-2">
+        {form.terms_kind === "relative" && (
+          <InvoiceInput
+            path="payment_terms.days"
+            label="Tage ab Rechnungsdatum"
+            inputMode="numeric"
+            value={form.terms_days}
+            onValue={(terms_days) => onChange({ ...form, terms_days })}
+            issues={issues}
+            disabled={disabled}
+          />
+        )}
+        {(form.terms_kind === "fixed" || form.terms_kind === "custom") && (
+          <InvoiceInput
+            path="payment_terms.due_date"
+            label={form.terms_kind === "custom" ? "Fällig am, optional" : "Fällig am"}
+            type="date"
+            value={form.terms_due}
+            onValue={(terms_due) => onChange({ ...form, terms_due })}
+            issues={issues}
+            disabled={disabled}
+          />
+        )}
         <InvoiceInput
           path="payment_terms.text"
-          label={
-            form.terms_kind === "custom"
-              ? "Vereinbarung"
-              : "Zahlungsbedingungen, optional"
-          }
+          label={form.terms_kind === "custom" ? "Vereinbarung" : "Zahlungshinweis, optional"}
           value={form.terms_text}
           onValue={(terms_text) => onChange({ ...form, terms_text })}
           issues={issues}
@@ -375,15 +365,15 @@ export function PaymentFields({
           maxLength={2000}
         />
       </FieldGroup>
-      {form.terms_kind && (
+      {form.terms_kind && due && (
         <FieldDescription>
           Fällig am {formatDate(due)}
           {difference !== null && difference >= 0
-            ? `, in ${difference} Tagen ab Rechnungsdatum.`
-            : "."}
+            ? `, ${difference} Tage nach Rechnungsdatum`
+            : ""}
         </FieldDescription>
       )}
-    </FieldGroup>
+    </FieldSet>
   );
 }
 
@@ -536,7 +526,8 @@ function ArticlePicker({
         render={<Button type="button" variant="outline" size="sm" />}
         disabled={disabled}
       >
-        Produkt wählen
+        <PackageIcon data-icon="inline-start" />
+        Aus Produkten
       </ComboboxTrigger>
       <ComboboxContent className="w-80 max-w-(--available-width)">
         <ComboboxInput
@@ -611,7 +602,6 @@ function InvoiceItemFields({
   settings,
   issues,
   disabled,
-  showDiscounts,
   gross,
 }: {
   item: ItemForm;
@@ -622,7 +612,6 @@ function InvoiceItemFields({
   settings: DocumentSettings;
   issues: FieldIssue[];
   disabled: boolean;
-  showDiscounts: boolean;
   gross: boolean;
 }) {
   const path = `items.${index}`;
@@ -660,7 +649,7 @@ function InvoiceItemFields({
       minor > BigInt(Number.MAX_SAFE_INTEGER)
     ) {
       setGrossEdit({ text, invalid: true, rate: item.tax_rate });
-      onChange({ ...item, price: "", price_error: "Nicht exakt mit vier Netto-Nachkommastellen darstellbar. Bitte den Nettopreis eingeben." });
+      onChange({ ...item, price: "", price_error: "Dieser Bruttopreis ergibt keinen exakten Nettopreis. Bitte netto eingeben." });
       return;
     }
     setGrossEdit({ text, invalid: false, rate: item.tax_rate });
@@ -673,28 +662,38 @@ function InvoiceItemFields({
           {
             path: `${path}.net_price`,
             message:
-              "Nicht exakt mit vier Netto-Nachkommastellen darstellbar. Bitte den Nettopreis eingeben.",
+              "Dieser Bruttopreis ergibt keinen exakten Nettopreis. Bitte netto eingeben.",
           },
         ]
       : issues;
+  const showDescription =
+    descriptionOpen ||
+    !!item.description ||
+    fieldErrors(issues, `${path}.description`).length > 0;
+  const showPeriod =
+    periodOpen || !!item.service_period_start || !!item.service_period_end;
+  const showExemption =
+    (item.tax_rate === "0" && !isZeroTaxRegime(settings)) ||
+    (!!item.tax_exemption_reason &&
+      item.tax_exemption_reason !== settings.tax_exemption_reason);
   return (
-    <FieldSet disabled={disabled} className="min-w-0 gap-3 py-3">
+    <FieldSet disabled={disabled} className="min-w-0 gap-3 py-4">
       <FieldLegend className="sr-only">Position {index + 1}</FieldLegend>
-      <FieldGroup className="grid grid-cols-2 items-start gap-3 md:grid-cols-[minmax(0,1fr)_6.5rem_8.5rem_4.75rem_6.5rem_2rem]">
-        <FieldGroup className="col-span-2 min-w-0 md:col-span-1">
+      <div className={itemGrid}>
+        <div className="col-span-6 min-w-0 @2xl/items:col-span-1">
           <InvoiceInput
             path={`${path}.name`}
-            label="Produkt oder Service"
+            label="Produkt oder Leistung"
             value={item.name ?? ""}
             onValue={(value) => update("name", value)}
             issues={issues}
             disabled={disabled}
             compactLabel
             maxLength={500}
-            placeholder="Produkt oder Service"
+            placeholder="Produkt oder Leistung"
           />
-        </FieldGroup>
-        <FieldGroup className="col-span-2 min-w-0 sm:col-span-1">
+        </div>
+        <div className="col-span-3 min-w-0 @2xl/items:col-span-1">
           <InvoiceInput
             path={`${path}.net_price`}
             label={gross ? "Preis brutto" : "Preis netto"}
@@ -712,9 +711,30 @@ function InvoiceItemFields({
             }
             compactLabel
             inputMode="decimal"
+            placeholder="0,00"
           />
-        </FieldGroup>
-        <FieldGroup className="col-span-2 grid min-w-0 grid-cols-2 gap-2 sm:col-span-1">
+        </div>
+        <div className="col-span-3 min-w-0 @2xl/items:col-span-1">
+          <InvoiceSelect
+            id={`${path}.tax_rate`}
+            label="USt."
+            value={item.tax_rate}
+            onValue={(value) => {
+              setGrossEdit(null);
+              onChange({ ...item, tax_rate: value });
+            }}
+            issues={issues}
+            disabled={disabled || isZeroTaxRegime(settings)}
+            compactLabel
+            placeholder="Satz"
+            options={[
+              { value: "19", label: "19 %" },
+              { value: "7", label: "7 %" },
+              { value: "0", label: "0 %" },
+            ]}
+          />
+        </div>
+        <div className="col-span-2 min-w-0 @2xl/items:col-span-1">
           <InvoiceInput
             path={`${path}.quantity`}
             label="Menge"
@@ -725,6 +745,8 @@ function InvoiceItemFields({
             compactLabel
             inputMode="decimal"
           />
+        </div>
+        <div className="col-span-2 min-w-0 @2xl/items:col-span-1">
           <InvoiceInput
             path={`${path}.unit`}
             label="Einheit"
@@ -734,51 +756,41 @@ function InvoiceItemFields({
             disabled={disabled}
             compactLabel
             maxLength={32}
-            placeholder="Einheit"
+            placeholder="Stk."
           />
-        </FieldGroup>
-        <InvoiceSelect
-          id={`${path}.tax_rate`}
-          label="USt."
-          value={item.tax_rate}
-          onValue={(value) => {
-            setGrossEdit(null);
-            onChange({ ...item, tax_rate: value });
-          }}
-          issues={issues}
-          disabled={disabled || isZeroTaxRegime(settings)}
-          compactLabel
-          options={[
-            { value: "19", label: "19 %" },
-            { value: "7", label: "7 %" },
-            { value: "0", label: "0 %" },
-          ]}
-        />
-        <Field className="min-w-0">
-          <FieldLabel htmlFor={`invoice-${path}.amount`} className="md:sr-only">
+        </div>
+        <Field className="col-span-2 min-w-0 @2xl/items:col-span-1">
+          <FieldLabel htmlFor={`invoice-${path}.amount`} className="@2xl/items:sr-only">
             Betrag netto
           </FieldLabel>
           <output
             id={`invoice-${path}.amount`}
-            className="flex min-h-8 items-center justify-end text-right text-sm tabular-nums"
+            className="flex min-h-8 items-center text-sm font-medium tabular-nums @2xl/items:justify-end"
           >
-            {totals ? formatMoney(totals.net, currency) : "…"}
+            {totals ? formatMoney(totals.net, currency) : "–"}
           </output>
         </Field>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          disabled={disabled || !removable}
-          aria-label={`Position ${index + 1} entfernen`}
-          onClick={onRemove}
-        >
-          <Trash2Icon />
-        </Button>
-      </FieldGroup>
-      {descriptionOpen ||
-      !!item.description ||
-      fieldErrors(issues, `${path}.description`).length > 0 ? (
+        <div className="col-span-6 flex justify-end @2xl/items:col-span-1 @2xl/items:justify-center">
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  disabled={disabled || !removable}
+                  aria-label={`Position ${index + 1} entfernen`}
+                  onClick={onRemove}
+                />
+              }
+            >
+              <Trash2Icon />
+            </TooltipTrigger>
+            <TooltipContent>Position entfernen</TooltipContent>
+          </Tooltip>
+        </div>
+      </div>
+      {showDescription && (
         <InvoiceTextarea
           path={`${path}.description`}
           label="Beschreibung"
@@ -789,57 +801,38 @@ function InvoiceItemFields({
           maxLength={2000}
           rows={2}
         />
-      ) : (
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="w-fit"
-          disabled={disabled}
-          onClick={() => setDescriptionOpen(true)}
-        >
-          Beschreibung hinzufügen
-        </Button>
       )}
-      {periodOpen || item.service_period_start || item.service_period_end ? (
-      <FieldGroup className="gap-2">
-      <FieldGroup className="grid gap-3 sm:grid-cols-2">
-        <InvoiceInput
-          path={`${path}.service_period_start`}
-          label="Leistung von"
-          type="date"
-          value={item.service_period_start}
-          onValue={(value) => update("service_period_start", value)}
-          issues={issues}
-          disabled={disabled}
-        />
-        <InvoiceInput
-          path={`${path}.service_period_end`}
-          label="Leistung bis"
-          type="date"
-          value={item.service_period_end}
-          onValue={(value) => update("service_period_end", value)}
-          issues={issues}
-          disabled={disabled}
-          min={item.service_period_start || undefined}
-        />
-      </FieldGroup>
-      <Button type="button" variant="ghost" size="sm" className="w-fit"
-        disabled={disabled} onClick={() => {
-          setPeriodOpen(false);
-          onChange({ ...item, service_period_start: "", service_period_end: "" });
-        }}>
-        Gemeinsame Leistungsangabe verwenden
-      </Button>
-      </FieldGroup>
-      ) : (
-        <Button type="button" variant="ghost" size="sm" className="h-auto w-fit whitespace-normal"
-          disabled={disabled} onClick={() => setPeriodOpen(true)}>
-          Abweichender Leistungszeitraum
-        </Button>
+      {showPeriod && (
+        <FieldGroup className="grid items-end gap-3 @lg/items:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
+          <InvoiceInput
+            path={`${path}.service_period_start`}
+            label="Leistung von"
+            type="date"
+            value={item.service_period_start}
+            onValue={(value) => update("service_period_start", value)}
+            issues={issues}
+            disabled={disabled}
+          />
+          <InvoiceInput
+            path={`${path}.service_period_end`}
+            label="Leistung bis"
+            type="date"
+            value={item.service_period_end}
+            onValue={(value) => update("service_period_end", value)}
+            issues={issues}
+            disabled={disabled}
+            min={item.service_period_start || undefined}
+          />
+          <Button type="button" variant="ghost" size="sm" className="w-fit"
+            disabled={disabled} onClick={() => {
+              setPeriodOpen(false);
+              onChange({ ...item, service_period_start: "", service_period_end: "" });
+            }}>
+            Zeitraum entfernen
+          </Button>
+        </FieldGroup>
       )}
-      {((item.tax_rate === "0" && !isZeroTaxRegime(settings)) ||
-        (item.tax_exemption_reason && item.tax_exemption_reason !== settings.tax_exemption_reason)) && (
+      {showExemption && (
         <InvoiceInput
           path={`${path}.tax_exemption_reason`}
           label="Grund der Steuerbefreiung"
@@ -850,7 +843,7 @@ function InvoiceItemFields({
           maxLength={2000}
         />
       )}
-      {(showDiscounts || !!item.discount) && (
+      {!!item.discount && (
         <InvoiceDiscountFields
           path={`${path}.discount`}
           label="Positionsrabatt"
@@ -861,9 +854,34 @@ function InvoiceItemFields({
           issues={issues}
         />
       )}
+      {(!showDescription || !showPeriod || !item.discount) && (
+        <div className="flex flex-wrap gap-1">
+          {!showDescription && (
+            <Button type="button" variant="ghost" size="xs" disabled={disabled}
+              onClick={() => setDescriptionOpen(true)}>
+              <PlusIcon data-icon="inline-start" />Beschreibung
+            </Button>
+          )}
+          {!showPeriod && (
+            <Button type="button" variant="ghost" size="xs" disabled={disabled}
+              onClick={() => setPeriodOpen(true)}>
+              <PlusIcon data-icon="inline-start" />Eigener Leistungszeitraum
+            </Button>
+          )}
+          {!item.discount && (
+            <Button type="button" variant="ghost" size="xs" disabled={disabled}
+              onClick={() => update("discount", { kind: "percent", value: "" })}>
+              <PlusIcon data-icon="inline-start" />Rabatt
+            </Button>
+          )}
+        </div>
+      )}
     </FieldSet>
   );
 }
+
+const itemGrid =
+  "grid grid-cols-6 items-start gap-3 @2xl/items:grid-cols-[minmax(0,1fr)_7rem_5.5rem_4.5rem_4.5rem_6.5rem_2rem]";
 
 export function InvoiceItemsFields({
   items,
@@ -882,150 +900,128 @@ export function InvoiceItemsFields({
   discount?: Discount | null;
   onDiscountChange?: (discount: Discount | null) => void;
 }) {
-  const [showDiscounts, setShowDiscounts] = useState(
-    items.some((item) => !!item.discount),
-  );
   const [gross, setGross] = useState(false);
   const currency = settings.currency ?? "EUR";
   return (
-    <FieldSet disabled={disabled} className="min-w-0 gap-3">
-      <FieldLegend>Positionen</FieldLegend>
-      <Tabs
-        value={gross ? "gross" : "net"}
-        onValueChange={(value) => setGross(value === "gross")}
-        className="min-w-0 gap-3"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <FieldDescription>
-            Preise in {currency}. Die gemeinsame Leistungsangabe gilt für Positionen ohne eigenen Zeitraum.
-          </FieldDescription>
-          <TabsList aria-label="Preiseingabe">
-            <TabsTrigger value="net" disabled={disabled}>
-              Netto
-            </TabsTrigger>
-            <TabsTrigger value="gross" disabled={disabled}>
-              Brutto
-            </TabsTrigger>
-          </TabsList>
-        </div>
-        <TabsContent
-          value={gross ? "gross" : "net"}
-          className="flex min-w-0 flex-col gap-3"
+    <FieldSet disabled={disabled} className="@container/items min-w-0 gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <FieldLegend className="mb-0">Positionen</FieldLegend>
+        <ToggleGroup
+          aria-label="Preise eingeben als"
+          variant="outline"
+          size="sm"
+          value={[gross ? "gross" : "net"]}
+          onValueChange={(value) => {
+            if (value[0]) setGross(value[0] === "gross");
+          }}
+          disabled={disabled}
         >
-          {gross && (
-            <FieldDescription>
-              Brutto wird ohne Rundung aus Netto berechnet. Nur exakt
-              darstellbare Bruttopreise lassen sich übernehmen.
-            </FieldDescription>
-          )}
-          <div
-            aria-hidden
-            className="hidden gap-3 text-xs text-muted-foreground md:grid md:grid-cols-[minmax(0,1fr)_6.5rem_8.5rem_4.75rem_6.5rem_2rem]"
-          >
-            <span>PRODUKT ODER SERVICE</span>
-            <span>{gross ? "PREIS BRUTTO" : "PREIS NETTO"}</span>
-            <span>MENGE / EINHEIT</span>
-            <span>UST.</span>
-            <span className="text-right">BETRAG NETTO</span>
-            <span />
-          </div>
-          <FieldGroup className="gap-0">
-            {items.map((item, index) => (
-              <div key={item.key} className="min-w-0">
-                <Separator />
-                <InvoiceItemFields
-                  item={item}
-                  index={index}
-                  onChange={(changed) =>
-                    onChange(
-                      items.map((entry, i) => (i === index ? changed : entry)),
-                    )
-                  }
-                  onRemove={() => onChange(items.filter((_, i) => i !== index))}
-                  removable={items.length > 1}
-                  settings={settings}
-                  issues={issues}
-                  disabled={disabled}
-                  showDiscounts={showDiscounts}
-                  gross={gross}
-                />
-              </div>
-            ))}
-            <Separator />
-            <FieldError
-              errors={issues.filter((issue) => issue.path === "items")}
-            />
-          </FieldGroup>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={disabled || items.length >= 200}
-              onClick={() => onChange([...items, { ...blankItem(), tax_rate: isZeroTaxRegime(settings) ? "0" : "" }])}
-            >
-              <PlusIcon data-icon="inline-start" />
-              Position
-            </Button>
-            <ArticlePicker
-              disabled={disabled || items.length >= 200 || currency !== "EUR"}
-              currency="EUR"
-              onChoose={(article) =>
-                onChange([
-                  ...items,
-                  {
-                    ...blankItem(),
-                    article_id: article.id,
-                    name: article.name,
-                    description: article.description,
-                    unit: article.unit,
-                    price: minorInput(article.net_price),
-                    tax_rate: isZeroTaxRegime(settings) ? "0" : String(Number(article.tax_rate)),
-                    non_exempt_tax_rate: String(Number(article.tax_rate)),
-                  },
-                ])
+          <ToggleGroupItem className="text-muted-foreground aria-pressed:text-foreground aria-pressed:border-foreground/30" value="net">Netto</ToggleGroupItem>
+          <ToggleGroupItem className="text-muted-foreground aria-pressed:text-foreground aria-pressed:border-foreground/30" value="gross">Brutto</ToggleGroupItem>
+        </ToggleGroup>
+      </div>
+      {gross && (
+        <FieldDescription>
+          Netto wird exakt aus dem Bruttopreis berechnet, ohne Rundung.
+        </FieldDescription>
+      )}
+      <div
+        aria-hidden
+        className={cn(itemGrid, "hidden border-b pb-2 text-xs font-medium text-muted-foreground @2xl/items:grid")}
+      >
+        <span>Produkt oder Leistung</span>
+        <span>{gross ? "Preis brutto" : "Preis netto"}</span>
+        <span>USt.</span>
+        <span>Menge</span>
+        <span>Einheit</span>
+        <span className="text-right">Betrag netto</span>
+        <span />
+      </div>
+      <FieldGroup className="gap-0">
+        {items.map((item, index) => (
+          <div key={item.key} className="min-w-0">
+            {index > 0 && <Separator />}
+            <InvoiceItemFields
+              item={item}
+              index={index}
+              onChange={(changed) =>
+                onChange(
+                  items.map((entry, i) => (i === index ? changed : entry)),
+                )
               }
-            />
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              disabled={disabled}
-              onClick={() => setShowDiscounts(!showDiscounts)}
-            >
-              {showDiscounts ? "Rabattfelder ausblenden" : "Positionsrabatt"}
-            </Button>
-            {onDiscountChange && !discount && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                disabled={disabled}
-                onClick={() => onDiscountChange({ kind: "percent", value: "" })}
-              >
-                Gesamtrabatt
-              </Button>
-            )}
-          </div>
-          {currency !== "EUR" && (
-            <FieldDescription>
-              Der Produktkatalog enthält EUR-Preise. Positionen in {currency}{" "}
-              bitte direkt erfassen.
-            </FieldDescription>
-          )}
-          {discount && onDiscountChange && (
-            <InvoiceDiscountFields
-              path="document_settings.discount"
-              label="Gesamtrabatt"
-              value={discount}
-              onChange={onDiscountChange}
-              currency={currency}
-              disabled={disabled}
+              onRemove={() => onChange(items.filter((_, i) => i !== index))}
+              removable={items.length > 1}
+              settings={settings}
               issues={issues}
+              disabled={disabled}
+              gross={gross}
             />
-          )}
-        </TabsContent>
-      </Tabs>
+          </div>
+        ))}
+        <Separator />
+        <FieldError
+          errors={issues.filter((issue) => issue.path === "items")}
+        />
+      </FieldGroup>
+      <div className="flex flex-wrap gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={disabled || items.length >= 200}
+          onClick={() => onChange([...items, { ...blankItem(), tax_rate: isZeroTaxRegime(settings) ? "0" : "" }])}
+        >
+          <PlusIcon data-icon="inline-start" />
+          Position hinzufügen
+        </Button>
+        <ArticlePicker
+          disabled={disabled || items.length >= 200 || currency !== "EUR"}
+          currency="EUR"
+          onChoose={(article) =>
+            onChange([
+              ...items,
+              {
+                ...blankItem(),
+                article_id: article.id,
+                name: article.name,
+                description: article.description,
+                unit: article.unit,
+                price: minorInput(article.net_price),
+                tax_rate: isZeroTaxRegime(settings) ? "0" : String(Number(article.tax_rate)),
+                non_exempt_tax_rate: String(Number(article.tax_rate)),
+              },
+            ])
+          }
+        />
+        {onDiscountChange && !discount && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={disabled}
+            onClick={() => onDiscountChange({ kind: "percent", value: "" })}
+          >
+            <PlusIcon data-icon="inline-start" />
+            Gesamtrabatt
+          </Button>
+        )}
+      </div>
+      {currency !== "EUR" && (
+        <FieldDescription>
+          Produkte haben EUR-Preise. Positionen in {currency} bitte direkt erfassen.
+        </FieldDescription>
+      )}
+      {discount && onDiscountChange && (
+        <InvoiceDiscountFields
+          path="document_settings.discount"
+          label="Gesamtrabatt"
+          value={discount}
+          onChange={onDiscountChange}
+          currency={currency}
+          disabled={disabled}
+          issues={issues}
+        />
+      )}
     </FieldSet>
   );
 }

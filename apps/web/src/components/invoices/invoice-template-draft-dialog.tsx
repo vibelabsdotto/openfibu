@@ -1,7 +1,7 @@
 "use client"
 
 import { useState } from "react"
-import Link from "next/link"
+import { CheckCircle2Icon } from "lucide-react"
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button, buttonVariants } from "@/components/ui/button"
@@ -13,10 +13,24 @@ import {
   DrawerHeader,
   DrawerTitle,
 } from "@/components/ui/drawer"
-import { Separator } from "@/components/ui/separator"
-import { cn } from "@/lib/utils"
+import {
+  Field,
+  FieldContent,
+  FieldDescription,
+  FieldError,
+  FieldGroup,
+  FieldLabel,
+  FieldLegend,
+  FieldSet,
+} from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
+import {
+  Item,
+  ItemContent,
+  ItemDescription,
+  ItemMedia,
+  ItemTitle,
+} from "@/components/ui/item"
 import {
   Select,
   SelectContent,
@@ -25,8 +39,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+import { Separator } from "@/components/ui/separator"
+import { Spinner } from "@/components/ui/spinner"
+import { Switch } from "@/components/ui/switch"
 import type { InvoiceOwner } from "@/lib/invoice-api"
-import type { Invoice, InvoiceContact } from "@/lib/invoices"
+import { formatDate, type Invoice, type InvoiceContact } from "@/lib/invoices"
 import {
   createTemplateDraft,
   formatMinorEur,
@@ -36,6 +53,8 @@ import {
   type InvoiceTemplate,
   type TemplatePaymentPayload,
 } from "@/lib/invoice-templates"
+import { cn } from "@/lib/utils"
+import { PaymentTermsFields } from "./invoice-template-form"
 
 function resolveMonthPeriod(month: string, offset: number): {
   service_period_start: string
@@ -52,7 +71,28 @@ function resolveMonthPeriod(month: string, offset: number): {
   }
 }
 
+function templateTerms(template: InvoiceTemplate): string {
+  const terms = template.payment_terms
+  if (!terms) return "In der Vorlage ist kein Zahlungsziel hinterlegt."
+  if (terms.kind === "relative") return `Aus der Vorlage: ${terms.days} Tage ab Rechnungsdatum.`
+  return `Aus der Vorlage: ${terms.text}`
+}
+
 const monthPattern = /^\d{4}-(0[1-9]|1[0-2])$/
+
+/** Abrechnungsmonate von zwei Jahren zurück bis ein Jahr voraus, neueste zuerst. */
+function monthOptions(today: string, selected: string): { value: string; label: string }[] {
+  const [year, mon] = today.slice(0, 7).split("-").map(Number)
+  const values = new Set<string>()
+  for (let offset = 12; offset >= -24; offset--) {
+    const date = new Date(Date.UTC(year, mon - 1 + offset, 1))
+    values.add(date.toISOString().slice(0, 7))
+  }
+  if (monthPattern.test(selected)) values.add(selected)
+  return [...values]
+    .sort((a, b) => b.localeCompare(a))
+    .map((value) => ({ value, label: formatTemplateMonth(value) }))
+}
 const datePattern = /^\d{4}-\d{2}-\d{2}$/
 
 export function InvoiceTemplateDraftDialog({
@@ -99,25 +139,39 @@ export function InvoiceTemplateDraftDialog({
     )
   }
 
+  function clearErrors(...paths: string[]) {
+    setClientErrors((current) => {
+      if (!paths.some((path) => path in current)) return current
+      const next = { ...current }
+      for (const path of paths) delete next[path]
+      return next
+    })
+    setDetails((current) =>
+      current.some((field) => paths.includes(field.path))
+        ? current.filter((field) => !paths.includes(field.path))
+        : current,
+    )
+  }
+
   async function submit(event: React.FormEvent) {
     event.preventDefault()
     if (busy || created || !open) return
     const errors: Record<string, string> = {}
-    if (!monthPattern.test(month)) errors.month = "Bitte einen Monat im Format JJJJ-MM angeben."
-    if (!sellerId) errors.seller_contact_id = "Bitte die eigene Firma (Aussteller) wählen."
-    if (!datePattern.test(issueDate)) errors.issue_date = "Bitte ein Rechnungsdatum im Format JJJJ-MM-TT angeben."
+    if (!monthPattern.test(month)) errors.month = "Wähle den Abrechnungsmonat."
+    if (!sellerId) errors.seller_contact_id = "Wähle die ausstellende Firma."
+    if (!datePattern.test(issueDate)) errors.issue_date = "Gib ein Rechnungsdatum an."
     if (deliveryDate && !datePattern.test(deliveryDate))
-      errors.delivery_date = "Bitte ein Lieferdatum im Format JJJJ-MM-TT angeben oder leer lassen."
+      errors.delivery_date = "Gib ein gültiges Lieferdatum an oder lass das Feld leer."
     let payment: TemplatePaymentPayload | undefined
     if (overridePay) {
       if (payKind === "relative") {
         const parsed = Number(days)
         if (days.trim() === "" || !Number.isInteger(parsed) || parsed < 0 || parsed > 3650)
-          errors["payment_terms.days"] = "Bitte ganze Tage zwischen 0 und 3650 angeben."
+          errors["payment_terms.days"] = "Gib ganze Tage zwischen 0 und 3650 an."
         else payment = { kind: "relative", anchor: "issue_date", days: parsed }
       } else {
         if (!payText.trim())
-          errors["payment_terms.text"] = "Bitte die Zahlungsvereinbarung als Text angeben."
+          errors["payment_terms.text"] = "Beschreibe die Zahlungsvereinbarung."
         else payment = { kind: "custom", text: payText.trim() }
       }
     }
@@ -127,11 +181,9 @@ export function InvoiceTemplateDraftDialog({
             if (item.service_period?.kind === "explicit") {
               const period = periods[index] ?? { start: "", end: "" }
               if (!datePattern.test(period.start) || !datePattern.test(period.end))
-                errors[`service_periods.${index}`] =
-                  `Bitte für Position ${index + 1} einen vollständigen Zeitraum (von/bis) angeben.`
+                errors[`service_periods.${index}`] = "Gib Beginn und Ende an."
               else if (period.start > period.end)
-                errors[`service_periods.${index}`] =
-                  `Der Zeitraum der Position ${index + 1} endet vor seinem Beginn.`
+                errors[`service_periods.${index}`] = "Das Ende liegt vor dem Beginn."
               return { service_period_start: period.start, service_period_end: period.end }
             }
             if (item.service_period?.kind === "month")
@@ -175,6 +227,9 @@ export function InvoiceTemplateDraftDialog({
     }
   }
 
+  const sellerItems = sellers.map((contact) => ({ value: contact.id, label: contact.display_name }))
+  const monthItems = monthOptions(today, month)
+
   return (
     <Drawer
       open={open}
@@ -185,45 +240,38 @@ export function InvoiceTemplateDraftDialog({
       }}
       onOpenChangeComplete={(next) => { if (!next) onClose() }}
     >
-      <DrawerContent finalFocus={finalFocus} className="h-dvh w-full max-w-full sm:w-[min(54rem,calc(100vw-3rem))] motion-reduce:transition-none">
-        <DrawerHeader className="gap-2 p-4 sm:p-6">
-          <DrawerTitle>Entwurf aus Vorlage</DrawerTitle>
+      <DrawerContent finalFocus={finalFocus} className="h-dvh w-full max-w-full sm:w-[min(40rem,calc(100vw-3rem))] motion-reduce:transition-none">
+        <DrawerHeader className="gap-1 p-4 sm:p-6">
+          <DrawerTitle>{created ? "Rechnungsentwurf erstellt" : "Rechnungsentwurf erstellen"}</DrawerTitle>
           <DrawerDescription className="[overflow-wrap:anywhere]">
-            {template.name}
+            Aus Vorlage „{template.name}“
           </DrawerDescription>
         </DrawerHeader>
         <Separator />
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto p-4 sm:p-6">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-6 overflow-y-auto p-4 sm:p-6">
         {created ? (
-          <div className="flex min-w-0 flex-col gap-4">
-            <Alert>
-              <AlertTitle>Entwurf angelegt</AlertTitle>
-              <AlertDescription>
-                <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
-                  <dt className="text-muted-foreground">Monat</dt>
-                  <dd>{formatTemplateMonth(month)}</dd>
-                  <dt className="text-muted-foreground">Rechnungsdatum</dt>
-                  <dd>{created.issue_date ?? issueDate}</dd>
-                  <dt className="text-muted-foreground">Positionen</dt>
-                  <dd>{created.items.length}</dd>
-                  <dt className="text-muted-foreground">Netto</dt>
-                  <dd>{formatMinorEur(created.net_total)}</dd>
-                  <dt className="text-muted-foreground">Brutto</dt>
-                  <dd>{formatMinorEur(created.gross_total)}</dd>
-                </dl>
-              </AlertDescription>
-            </Alert>
-
-          </div>
+          <Item variant="outline">
+            <ItemMedia variant="icon">
+              <CheckCircle2Icon />
+            </ItemMedia>
+            <ItemContent>
+              <ItemTitle>Entwurf für {formatTemplateMonth(month)}</ItemTitle>
+              <ItemDescription className="line-clamp-none">
+                Rechnungsdatum {formatDate(created.issue_date ?? issueDate)}, {created.items.length}{" "}
+                {created.items.length === 1 ? "Position" : "Positionen"}, {formatMinorEur(created.net_total)} netto,{" "}
+                {formatMinorEur(created.gross_total)} brutto.
+              </ItemDescription>
+            </ItemContent>
+          </Item>
         ) : (
           <>
             {summary && (
               <Alert variant="destructive">
-                <AlertTitle>Entwurf nicht angelegt</AlertTitle>
+                <AlertTitle>Entwurf nicht erstellt</AlertTitle>
                 <AlertDescription>
                   <p>{summary}</p>
                   {details.length > 0 && (
-                    <ul className="mt-2 list-disc space-y-1 pl-5">
+                    <ul className="mt-2 flex list-disc flex-col gap-1 pl-5">
                       {details.map((field) => (
                         <li key={`${field.path}:${field.message}`}>
                           {field.path}: {field.message}
@@ -234,205 +282,188 @@ export function InvoiceTemplateDraftDialog({
                 </AlertDescription>
               </Alert>
             )}
-            <form id="template-draft-form" onSubmit={submit} className="flex min-w-0 flex-col gap-4">
-              <div className="grid min-w-0 gap-4 sm:grid-cols-2">
-                <div className="grid gap-2">
-                  <Label htmlFor="draft-month">Abzurechnender Monat</Label>
-                  <Input
-                    id="draft-month"
-                    value={month}
-                    maxLength={7}
-                    onChange={(event) => setMonth(event.target.value)}
-                    placeholder="JJJJ-MM"
-                    aria-invalid={!!fieldMessage("month")}
-                  />
-                  {fieldMessage("month") ? (
-                    <p className="text-sm text-destructive">{fieldMessage("month")}</p>
-                  ) : (
-                    <p className="text-sm text-muted-foreground">
-                      Monatspositionen werden aus diesem Monat aufgelöst.
-                    </p>
-                  )}
+            <form id="template-draft-form" onSubmit={submit} className="flex min-w-0 flex-col gap-8">
+              <FieldGroup className="gap-5">
+                <div className="grid min-w-0 gap-5 sm:grid-cols-2">
+                  <Field data-invalid={!!fieldMessage("month")} className="min-w-0">
+                    <FieldLabel htmlFor="draft-month">Abrechnungsmonat</FieldLabel>
+                    <Select
+                      items={monthItems}
+                      value={month || null}
+                      disabled={busy}
+                      onValueChange={(value) => { setMonth(value ?? ""); clearErrors("month") }}
+                    >
+                      <SelectTrigger id="draft-month" className="w-full min-w-0" aria-invalid={!!fieldMessage("month")}>
+                        <SelectValue placeholder="Monat wählen" />
+                      </SelectTrigger>
+                      <SelectContent alignItemWithTrigger={false}>
+                        <SelectGroup>
+                          {monthItems.map((item) => (
+                            <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>
+                          ))}
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
+                    <FieldDescription>Bestimmt den Leistungszeitraum und ersetzt [MONAT JAHR].</FieldDescription>
+                    <FieldError>{fieldMessage("month")}</FieldError>
+                  </Field>
+                  <Field data-invalid={!!fieldMessage("issue_date")} className="min-w-0">
+                    <FieldLabel htmlFor="draft-issue-date">Rechnungsdatum</FieldLabel>
+                    <Input
+                      id="draft-issue-date"
+                      type="date"
+                      value={issueDate}
+                      disabled={busy}
+                      onChange={(event) => { setIssueDate(event.target.value); clearErrors("issue_date") }}
+                      aria-invalid={!!fieldMessage("issue_date")}
+                    />
+                    <FieldError>{fieldMessage("issue_date")}</FieldError>
+                  </Field>
                 </div>
-                <div className="grid gap-2">
-                  <Label htmlFor="draft-issue-date">Rechnungsdatum</Label>
-                  <Input
-                    id="draft-issue-date"
-                    type="date"
-                    value={issueDate}
-                    onChange={(event) => setIssueDate(event.target.value)}
-                    aria-invalid={!!fieldMessage("issue_date")}
-                  />
-                  {fieldMessage("issue_date") && <p className="text-sm text-destructive">{fieldMessage("issue_date")}</p>}
+                <div className="grid min-w-0 gap-5 sm:grid-cols-2">
+                  <Field data-invalid={!!fieldMessage("seller_contact_id")} className="min-w-0">
+                    <FieldLabel htmlFor="draft-seller">Aussteller</FieldLabel>
+                    <Select
+                      items={sellerItems}
+                      value={sellerId || null}
+                      disabled={busy}
+                      onValueChange={(value) => { setSellerId(value ?? ""); clearErrors("seller_contact_id") }}
+                    >
+                      <SelectTrigger id="draft-seller" className="w-full min-w-0" aria-invalid={!!fieldMessage("seller_contact_id")}>
+                        <SelectValue placeholder="Eigene Firma wählen" />
+                      </SelectTrigger>
+                      <SelectContent alignItemWithTrigger={false}>
+                        <SelectGroup>
+                          {sellerItems.map((item) => (
+                            <SelectItem key={item.value} value={item.value}>
+                              <span className="whitespace-normal break-words">{item.label}</span>
+                            </SelectItem>
+                          ))}
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
+                    <FieldError>{fieldMessage("seller_contact_id")}</FieldError>
+                  </Field>
+                  <Field data-invalid={!!fieldMessage("delivery_date")} className="min-w-0">
+                    <FieldLabel htmlFor="draft-delivery">Lieferdatum</FieldLabel>
+                    <Input
+                      id="draft-delivery"
+                      type="date"
+                      value={deliveryDate}
+                      disabled={busy}
+                      onChange={(event) => { setDeliveryDate(event.target.value); clearErrors("delivery_date") }}
+                      aria-invalid={!!fieldMessage("delivery_date")}
+                    />
+                    <FieldError>{fieldMessage("delivery_date")}</FieldError>
+                  </Field>
                 </div>
-              </div>
-              <div className="grid min-w-0 gap-4 sm:grid-cols-2">
-                <div className="grid gap-2">
-                  <Label htmlFor="draft-seller">Eigene Firma (Aussteller)</Label>
-                  <Select
-                    items={sellers.map((contact) => ({ value: contact.id, label: contact.display_name }))}
-                    value={sellerId || undefined}
-                    onValueChange={(value) => setSellerId(value ?? "")}
-                  >
-                    <SelectTrigger id="draft-seller" aria-invalid={!!fieldMessage("seller_contact_id")}>
-                      <SelectValue placeholder="Aussteller wählen …" />
-                    </SelectTrigger>
-                    <SelectContent alignItemWithTrigger={false}>
-                      <SelectGroup>
-                        {sellers.map((contact) => (
-                          <SelectItem key={contact.id} value={contact.id}>
-                            {contact.display_name}
-                          </SelectItem>
-                        ))}
-                      </SelectGroup>
-                    </SelectContent>
-                  </Select>
-                  {fieldMessage("seller_contact_id") && <p className="text-sm text-destructive">{fieldMessage("seller_contact_id")}</p>}
-                </div>
-                <div className="grid gap-2">
-                  <Label htmlFor="draft-delivery">Lieferdatum (optional)</Label>
-                  <Input
-                    id="draft-delivery"
-                    type="date"
-                    value={deliveryDate}
-                    onChange={(event) => setDeliveryDate(event.target.value)}
-                    aria-invalid={!!fieldMessage("delivery_date")}
-                  />
-                  {fieldMessage("delivery_date") && <p className="text-sm text-destructive">{fieldMessage("delivery_date")}</p>}
-                </div>
-              </div>
+              </FieldGroup>
               {explicitIndexes.length > 0 && (
-                <fieldset className="grid min-w-0 gap-3 rounded-xl border p-4">
-                  <legend className="px-1 text-sm font-medium">Leistungszeiträume je Position</legend>
+                <FieldSet className="min-w-0 gap-5">
+                  <FieldLegend>Leistungszeitraum je Position</FieldLegend>
                   {explicitIndexes.map((index) => {
                     const item = template.items[index]
                     const period = periods[index] ?? { start: "", end: "" }
+                    const error = fieldMessage(`service_periods.${index}`)
                     return (
-                      <div key={index} className="grid min-w-0 gap-3 sm:grid-cols-2">
-                        <p className="text-sm text-muted-foreground sm:col-span-2">
+                      <FieldSet key={index} className="min-w-0 gap-3">
+                        <FieldLegend variant="label" className="mb-3 [overflow-wrap:anywhere]">
                           Position {index + 1}: {(item?.description || item?.name || "–").slice(0, 80)}
-                        </p>
-                        <div className="grid gap-2">
-                          <Label htmlFor={`period-start-${index}`}>Von</Label>
-                          <Input
-                            id={`period-start-${index}`}
-                            type="date"
-                            value={period.start}
-                            onChange={(event) =>
-                              setPeriods((current) => ({
-                                ...current,
-                                [index]: { start: event.target.value, end: current[index]?.end ?? "" },
-                              }))
-                            }
-                            aria-invalid={!!fieldMessage(`service_periods.${index}`)}
-                          />
+                        </FieldLegend>
+                        <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+                          <Field data-invalid={!!error} className="min-w-0">
+                            <FieldLabel htmlFor={`period-start-${index}`}>Von</FieldLabel>
+                            <Input
+                              id={`period-start-${index}`}
+                              type="date"
+                              value={period.start}
+                              disabled={busy}
+                              onChange={(event) => {
+                                const start = event.target.value
+                                setPeriods((current) => ({
+                                  ...current,
+                                  [index]: { start, end: current[index]?.end ?? "" },
+                                }))
+                                clearErrors(`service_periods.${index}`)
+                              }}
+                              aria-invalid={!!error}
+                            />
+                          </Field>
+                          <Field data-invalid={!!error} className="min-w-0">
+                            <FieldLabel htmlFor={`period-end-${index}`}>Bis</FieldLabel>
+                            <Input
+                              id={`period-end-${index}`}
+                              type="date"
+                              value={period.end}
+                              min={period.start || undefined}
+                              disabled={busy}
+                              onChange={(event) => {
+                                const end = event.target.value
+                                setPeriods((current) => ({
+                                  ...current,
+                                  [index]: { start: current[index]?.start ?? "", end },
+                                }))
+                                clearErrors(`service_periods.${index}`)
+                              }}
+                              aria-invalid={!!error}
+                            />
+                          </Field>
                         </div>
-                        <div className="grid gap-2">
-                          <Label htmlFor={`period-end-${index}`}>Bis</Label>
-                          <Input
-                            id={`period-end-${index}`}
-                            type="date"
-                            value={period.end}
-                            onChange={(event) =>
-                              setPeriods((current) => ({
-                                ...current,
-                                [index]: { start: current[index]?.start ?? "", end: event.target.value },
-                              }))
-                            }
-                            aria-invalid={!!fieldMessage(`service_periods.${index}`)}
-                          />
-                        </div>
-                        {fieldMessage(`service_periods.${index}`) && (
-                          <p className="text-sm text-destructive sm:col-span-2">{fieldMessage(`service_periods.${index}`)}</p>
-                        )}
-                      </div>
+                        <FieldError>{error}</FieldError>
+                      </FieldSet>
                     )
                   })}
-                </fieldset>
+                </FieldSet>
               )}
-              <fieldset className="grid min-w-0 gap-3 rounded-xl border p-4">
-                <legend className="px-1 text-sm font-medium">Zahlungsvereinbarung</legend>
-                <label className="flex items-center gap-2 text-sm">
-                  <input
-                    type="checkbox"
+              <FieldSet className="min-w-0 gap-4">
+                <FieldLegend className="sr-only">Zahlungsziel</FieldLegend>
+                <Field orientation="horizontal">
+                  <FieldContent>
+                    <FieldLabel htmlFor="draft-override-pay">Abweichendes Zahlungsziel</FieldLabel>
+                    <FieldDescription className="[overflow-wrap:anywhere]">{templateTerms(template)}</FieldDescription>
+                  </FieldContent>
+                  <Switch
+                    id="draft-override-pay"
                     checked={overridePay}
-                    onChange={(event) => setOverridePay(event.target.checked)}
+                    disabled={busy}
+                    onCheckedChange={(checked) => setOverridePay(checked)}
                   />
-                  Für diesen Entwurf von der Vorlage abweichen
-                </label>
-                {overridePay ? (
-                  <>
-                    <div className="grid gap-2">
-                      <Label htmlFor="draft-paykind">Art</Label>
-                      <Select
-                        items={[
-                          { value: "relative", label: "Relativ zum Rechnungsdatum (Tage)" },
-                          { value: "custom", label: "Freier Text" },
-                        ]}
-                        value={payKind}
-                        onValueChange={(value) => setPayKind(value === "custom" ? "custom" : "relative")}
-                      >
-                        <SelectTrigger id="draft-paykind">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent alignItemWithTrigger={false}>
-                          <SelectGroup>
-                            <SelectItem value="relative">Relativ zum Rechnungsdatum (Tage)</SelectItem>
-                            <SelectItem value="custom">Freier Text</SelectItem>
-                          </SelectGroup>
-                        </SelectContent>
-                      </Select>
-                    </div>
-                    {payKind === "relative" ? (
-                      <div className="grid gap-2">
-                        <Label htmlFor="draft-days">Zahlungsziel in Tagen</Label>
-                        <Input
-                          id="draft-days"
-                          inputMode="numeric"
-                          value={days}
-                          onChange={(event) => setDays(event.target.value)}
-                          placeholder="z. B. 14"
-                          aria-invalid={!!fieldMessage("payment_terms.days")}
-                        />
-                        {fieldMessage("payment_terms.days") && <p className="text-sm text-destructive">{fieldMessage("payment_terms.days")}</p>}
-                      </div>
-                    ) : (
-                      <div className="grid gap-2">
-                        <Label htmlFor="draft-paytext">Vereinbarungstext</Label>
-                        <Input
-                          id="draft-paytext"
-                          value={payText}
-                          maxLength={2000}
-                          onChange={(event) => setPayText(event.target.value)}
-                          aria-invalid={!!fieldMessage("payment_terms.text")}
-                        />
-                        {fieldMessage("payment_terms.text") && <p className="text-sm text-destructive">{fieldMessage("payment_terms.text")}</p>}
-                      </div>
-                    )}
-                  </>
-                ) : (
-                  <p className="text-sm text-muted-foreground">
-                    Die Zahlungsvereinbarung der Vorlage wird übernommen.
-                  </p>
+                </Field>
+                {overridePay && (
+                  <PaymentTermsFields
+                    idPrefix="draft-pay"
+                    kind={payKind}
+                    days={days}
+                    text={payText}
+                    onKind={(kind) => { setPayKind(kind); clearErrors("payment_terms.days", "payment_terms.text") }}
+                    onDays={(value) => { setDays(value); clearErrors("payment_terms.days") }}
+                    onText={(value) => { setPayText(value); clearErrors("payment_terms.text") }}
+                    daysError={fieldMessage("payment_terms.days")}
+                    textError={fieldMessage("payment_terms.text")}
+                    disabled={busy}
+                  />
                 )}
-              </fieldset>
+              </FieldSet>
             </form>
-
           </>
         )}
         </div>
         <Separator />
-        <DrawerFooter className="p-4 sm:flex-row sm:justify-end sm:p-6">
-          <Button variant="outline" className="h-auto min-h-8 whitespace-normal" onClick={() => setOpen(false)} disabled={busy}>
+        <DrawerFooter className="flex-row flex-wrap justify-end gap-2 p-4 sm:p-6">
+          <Button variant="outline" onClick={() => setOpen(false)} disabled={busy}>
             {created ? "Schließen" : "Abbrechen"}
           </Button>
           {created ? (
-            <Link className={cn(buttonVariants(), "h-auto min-h-8 whitespace-normal")} href="/invoices">
-              Zu den Rechnungen
-            </Link>
+            <a
+              className={cn(buttonVariants())}
+              href={`/invoices?invoice_id=${encodeURIComponent(created.id)}`}
+            >
+              Entwurf öffnen
+            </a>
           ) : (
-            <Button form="template-draft-form" type="submit" className="h-auto min-h-8 whitespace-normal" disabled={busy || !open}>
-              {busy ? "Entwurf wird angelegt …" : "Entwurf anlegen"}
+            <Button form="template-draft-form" type="submit" disabled={busy || !open}>
+              {busy && <Spinner data-icon="inline-start" aria-hidden />}
+              Entwurf erstellen
             </Button>
           )}
         </DrawerFooter>

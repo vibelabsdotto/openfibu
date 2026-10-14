@@ -73,7 +73,7 @@ function AssetCreateContent({ owner, opener, documentId, onClosed, onSaved }: Pr
   }
   function success(asset: AssetDetail) {
     write.confirmed(); setCreated(asset); setPreview(null); setReviewed(false)
-    toast.add({ title: "Anlage angelegt und zurückgelesen", type: "success", timeout: 5000 })
+    toast.add({ title: "Anlage angelegt", type: "success", timeout: 5000 })
     onSaved()
   }
   function verify() {
@@ -111,16 +111,16 @@ function AssetCreateContent({ owner, opener, documentId, onClosed, onSaved }: Pr
     <div className="flex min-w-0 flex-col gap-6">
       <AssetWriteNotice {...write} onVerify={verify} />
       {created ? <>
-        <div className="flex flex-col gap-2"><Badge variant="secondary" className="w-fit">Gespeichert und geprüft</Badge><h3 className="text-lg font-medium">{created.name}</h3><p className="text-sm text-muted-foreground">{created.inventory_number} · {formatMoney(created.cost)}</p></div>
+        <div className="flex flex-col gap-2"><Badge variant="secondary" className="w-fit">Angelegt</Badge><h3 className="text-lg font-medium">{created.name}</h3><p className="text-sm text-muted-foreground tabular-nums">Inventarnummer {created.inventory_number}, Anschaffungswert {formatMoney(created.cost)}</p></div>
 
-        <SourceLinks owner={owner} sources={[{ kind: "asset", id: created.id, label: "Gespeicherte Anlage öffnen" }]} documents={created.documents} onSaved={onSaved} />
+        <SourceLinks owner={owner} sources={[{ kind: "asset", id: created.id, label: "Neue Anlage öffnen" }]} documents={created.documents} onSaved={onSaved} />
         <AssetSchedule owner={owner} schedule={created.schedule} />
-      </> : write.pending ? <p className="text-sm text-muted-foreground">Der vorherige Erfassungsauftrag wird anhand der exakten Anschaffungsbuchung und des geprüften Plans geklärt. Die Auswahl einer anderen Anschaffung bleibt bis dahin gesperrt.</p> : <>
+      </> : write.pending ? <p className="text-sm text-muted-foreground">Ein früherer Auftrag ist noch nicht bestätigt. Prüfe ihn oben, danach kannst du eine andere Anschaffung wählen.</p> : <>
         <section className="flex min-w-0 flex-col gap-4" aria-label="Anschaffung auswählen">
-          <h3 className="font-medium">1. Gebuchte Anschaffung auswählen</h3>
+          <h3 className="font-medium">1. Anschaffung wählen</h3>
           {!acquisition ? <AssetAcquisitionPicker owner={owner} documentId={documentId} disabled={locked} onSelect={chooseAcquisition} /> : <>
             <dl className="grid min-w-0 grid-cols-1 gap-3 text-sm sm:grid-cols-2">
-              <div><dt className="text-muted-foreground">Anschaffung</dt><dd>{formatDate(acquisition.booking_date)} · {acquisition.document_number || "Ohne Belegnummer"}</dd></div>
+              <div><dt className="text-muted-foreground">Anschaffung</dt><dd>{acquisition.document_number || "Ohne Belegnummer"} vom {formatDate(acquisition.booking_date)}</dd></div>
               <div><dt className="text-muted-foreground">Anschaffungswert</dt><dd className="tabular-nums">{formatMoney(acquisition.amount)}</dd></div>
               <div><dt className="text-muted-foreground">Anlagenkonto</dt><dd className="break-words">{accountLabel(acquisition.fixed_asset_account)}</dd></div>
               <div><dt className="text-muted-foreground">AfA-Konto</dt><dd className="break-words">{accountLabel(acquisition.depreciation_account)}</dd></div>
@@ -139,13 +139,13 @@ function AssetCreateContent({ owner, opener, documentId, onClosed, onSaved }: Pr
                 <Input id={`${fieldId}-name`} value={name} maxLength={255} required aria-invalid={name.length > 0 && !name.trim()} onChange={(event) => { setName(event.target.value); changed() }} />
               </Field>
               <Field>
-                <FieldLabel>Kategorie, optional</FieldLabel>
-                <BookkeepingSelect label="Anlagenkategorie" value={category} options={[{ value: "", label: needsLife ? "Ohne Kategorie, Dauer selbst festlegen" : "Ohne Kategorie" }, ...categoryItems.map((item) => ({ value: item.id, label: item.name }))]} disabled={locked || categories.loading} onChange={(value) => { setCategory(value); if (value) setLife(String(categoryItems.find((item) => item.id === value)?.useful_life_years ?? "")); changed() }} />
-                <FieldDescription>{needsLife ? "Die Kategoriedauer ist ein Vorschlag. Ohne Kategorie die fachlich passende Nutzungsdauer selbst angeben. Beides vor der Bestätigung prüfen." : "Bei GWG ist keine Nutzungsdauer erforderlich. Die Kategorie bleibt optional."}</FieldDescription>
+                <FieldLabel>Kategorie (optional)</FieldLabel>
+                <BookkeepingSelect label="Anlagenkategorie" value={category} options={[{ value: "", label: "Ohne Kategorie" }, ...categoryItems.map((item) => ({ value: item.id, label: item.name }))]} disabled={locked || categories.loading} onChange={(value) => { setCategory(value); if (value) setLife(String(categoryItems.find((item) => item.id === value)?.useful_life_years ?? "")); changed() }} />
+                <FieldDescription>{needsLife ? "Die Kategorie schlägt eine Nutzungsdauer vor. Ohne Kategorie trägst du sie selbst ein." : "Für GWG brauchst du keine Nutzungsdauer."}</FieldDescription>
                 {selectedCategory?.notes && <FieldDescription>{selectedCategory.notes}</FieldDescription>}
                 {(categories.error || (!categories.loading && !Array.isArray(categories.data?.categories))) && <Alert variant="destructive"><AlertTitle>Kategorien nicht geladen</AlertTitle><AlertDescription>{categories.error ?? "Keine bestätigte Kategorieauswahl."}<Button variant="outline" disabled={locked} onClick={() => setRevision((value) => value + 1)}>Kategorien neu laden</Button></AlertDescription></Alert>}
               </Field>
-              <Field><BookkeepingSelect label="Abschreibungsmethode" value={method} options={[{ value: "", label: "Methode auswählen" }, ...acquisition.allowed_methods.map((value) => ({ value, label: assetMethodLabels[value] }))]} disabled={locked} onChange={(value) => { setMethod(value as AssetMethod | ""); setRate(""); setIndependent(false); changed() }} /></Field>
+              <Field><FieldLabel>Abschreibungsmethode</FieldLabel><BookkeepingSelect label="Abschreibungsmethode" value={method} options={[{ value: "", label: "Methode auswählen" }, ...acquisition.allowed_methods.map((value) => ({ value, label: assetMethodLabels[value] }))]} disabled={locked} onChange={(value) => { setMethod(value as AssetMethod | ""); setRate(""); setIndependent(false); changed() }} /></Field>
               {needsLife && <Field data-invalid={!!life && !lifeValid}>
                 <FieldLabel htmlFor={`${fieldId}-life`}>Nutzungsdauer in Jahren</FieldLabel>
                 <Input id={`${fieldId}-life`} inputMode="decimal" value={life} aria-invalid={!!life && !lifeValid} onChange={(event) => { setLife(event.target.value.replace(",", ".")); changed() }} />
@@ -154,10 +154,10 @@ function AssetCreateContent({ owner, opener, documentId, onClosed, onSaved }: Pr
               {method === "declining" && <Field data-invalid={!!rate && !rateValid}>
                 <FieldLabel htmlFor={`${fieldId}-rate`}>Degressiver Satz in Prozent</FieldLabel>
                 <Input id={`${fieldId}-rate`} inputMode="decimal" value={rate} aria-invalid={!!rate && !rateValid} onChange={(event) => { setRate(event.target.value.replace(",", ".")); changed() }} />
-                <FieldDescription>Den fachlich zulässigen Satz ausdrücklich angeben. Der Server prüft Höchstgrenze, Nutzungsdauer und Anschaffungszeitraum.</FieldDescription>
+                <FieldDescription>Gib den zulässigen Satz an. Höchstgrenze, Nutzungsdauer und Anschaffungszeitraum werden beim Prüfen kontrolliert.</FieldDescription>
               </Field>}
               <Field><FieldLabel htmlFor={`${fieldId}-notes`}>Notiz</FieldLabel><Textarea id={`${fieldId}-notes`} value={notes} onChange={(event) => { setNotes(event.target.value); changed() }} /></Field>
-              <FieldSet><FieldLegend variant="label">Fachliche Voraussetzungen</FieldLegend><FieldGroup>
+              <FieldSet><FieldLegend variant="label">Voraussetzungen</FieldLegend><FieldGroup>
                 <Field orientation="horizontal"><Checkbox id={`${fieldId}-movable`} checked={movable} onCheckedChange={(value) => { setMovable(value); changed() }} /><FieldLabel htmlFor={`${fieldId}-movable`}>Es handelt sich um ein bewegliches Wirtschaftsgut des Anlagevermögens.</FieldLabel></Field>
                 {method === "gwg" && <Field orientation="horizontal"><Checkbox id={`${fieldId}-independent`} checked={independent} onCheckedChange={(value) => { setIndependent(value); changed() }} /><FieldLabel htmlFor={`${fieldId}-independent`}>Das Wirtschaftsgut ist selbstständig nutzbar und erfüllt die GWG-Voraussetzungen.</FieldLabel></Field>}
               </FieldGroup></FieldSet>
@@ -165,7 +165,7 @@ function AssetCreateContent({ owner, opener, documentId, onClosed, onSaved }: Pr
           </FieldSet>
           <Separator />
           <section className="flex min-w-0 flex-col gap-4" aria-label="Abschreibungsvorschau prüfen">
-            <h3 className="font-medium">3. Verlauf prüfen</h3>
+            <h3 className="font-medium">3. Abschreibungsplan prüfen</h3>
             <BookkeepingDrawerActions><Button variant="outline" className="h-auto min-h-8 whitespace-normal" disabled={!valid || locked} onClick={() => {
               const request = input(); if (!request) return
               setPreview(null); setReviewed(false)
@@ -174,11 +174,11 @@ function AssetCreateContent({ owner, opener, documentId, onClosed, onSaved }: Pr
                 if (!validAssetPreview(data)) throw new AssetUiError("Die Servervorschau konnte nicht bestätigt werden.")
                 signal.throwIfAborted(); setPreview({ data, request })
               })
-            }}>{write.busy && <Spinner data-icon="inline-start" />}Vorschau prüfen</Button></BookkeepingDrawerActions>
-            {!valid && <p className="text-sm text-muted-foreground">{needsLife ? "Name, Methode, Nutzungsdauer und fachliche Bestätigungen vervollständigen." : "Name, Methode und fachliche Bestätigungen vervollständigen."}</p>}
+            }}>{write.busy && <Spinner data-icon="inline-start" />}Plan berechnen</Button></BookkeepingDrawerActions>
+            {!valid && <p className="text-sm text-muted-foreground">{needsLife ? "Fülle Name, Methode und Nutzungsdauer aus und bestätige die Voraussetzungen." : "Fülle Name und Methode aus und bestätige die Voraussetzungen."}</p>}
             {preview && <>
               <AssetSchedule owner={owner} schedule={preview.data.schedule} preview />
-              <Field orientation="horizontal" data-disabled={locked}><Checkbox id={`${fieldId}-reviewed`} checked={reviewed} disabled={locked} onCheckedChange={setReviewed} /><FieldLabel htmlFor={`${fieldId}-reviewed`}>{needsLife ? "Ich habe Kategorie, Nutzungsdauer, Methode und Abschreibungsplan für diese Anschaffung geprüft." : "Ich habe Methode, GWG-Voraussetzungen und Abschreibungsplan für diese Anschaffung geprüft."}</FieldLabel></Field>
+              <Field orientation="horizontal" data-disabled={locked}><Checkbox id={`${fieldId}-reviewed`} checked={reviewed} disabled={locked} onCheckedChange={setReviewed} /><FieldLabel htmlFor={`${fieldId}-reviewed`}>{needsLife ? "Kategorie, Nutzungsdauer, Methode und Plan sind geprüft." : "Methode, GWG-Voraussetzungen und Plan sind geprüft."}</FieldLabel></Field>
 
             </>}
           </section>

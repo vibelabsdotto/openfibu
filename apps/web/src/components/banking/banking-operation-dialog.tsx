@@ -4,10 +4,11 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field"
+import { Drawer, DrawerContent, DrawerDescription, DrawerFooter, DrawerHeader, DrawerTitle } from "@/components/ui/drawer"
+import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Separator } from "@/components/ui/separator"
 import { Spinner } from "@/components/ui/spinner"
 import { activeBankOperation, BankingApiError, bankingCodeMessage, bankingError, bankingInvalidationEvent, bankingRequest, currentBankingOwner, decoupledDelay, endpointHost, loadBankConnections, type AccountMapping, type BankConnection, type BankOperation, type BankingOwner, type ImportDetail } from "@/lib/banking-api"
 import { BankAccountMapping } from "./bank-account-mapping"
@@ -23,6 +24,7 @@ const operationLabels: Record<BankOperation["state"], string> = {
   tan_required: "TAN eingeben", approval_pending: "In der Banking-App freigeben", accounts_available: "Eigene Konten zuordnen",
   preview_ready: "Importvorschau bereit", completed: "Bankvorgang abgeschlossen", failed: "Bankvorgang abgelehnt", expired: "Bankvorgang abgelaufen", cancelled: "Bankvorgang abgebrochen",
 }
+function isoDate(value: string) { return /^\d{4}-\d{2}-\d{2}$/.test(value) ? new Date(`${value}T00:00:00Z`).toLocaleDateString("de-DE", { timeZone: "UTC" }) : value }
 export function BankingOperationDialog({ userId, owner, connection, action, sync, onClose, onSuccess }: BankingOperationDialogProps) {
   const [pin, setPin] = useState("")
   const [tan, setTan] = useState("")
@@ -160,7 +162,7 @@ export function BankingOperationDialog({ userId, owner, connection, action, sync
       cancel(); controller.current?.abort()
       setPin(""); setTan(""); setBlocked(true)
       receive({ ...operation, state: "expired", challenge: undefined })
-      setError("Das Zeitlimit wurde erreicht. Temporäre Eingaben wurden verworfen. Schließe diesen Vorgang vor einer erneuten Anmeldung.")
+      setError("Das Zeitlimit ist abgelaufen. PIN und TAN sind verworfen. Schließe das Fenster, bevor du dich neu anmeldest.")
       return
     }
     if (busy || blocked) return
@@ -219,35 +221,46 @@ export function BankingOperationDialog({ userId, owner, connection, action, sync
   }
   const terminal = operation && !activeBankOperation(operation)
   const invalidChallenge = operation?.state === "approval_pending" && decoupledDelay(operation) === null
-  const methodOptions = operation?.tan_methods?.map((item) => ({ value: String(item.id), label: `${item.name}${item.decoupled ? " · App-Freigabe" : ""}` })) ?? []
-  const mediaOptions = operation?.tan_media?.map((item) => ({ value: item, label: item || "Ohne Medienbezeichnung" })) ?? []
-  return <Dialog open onOpenChange={(open) => { if (!open) close() }}>
-    <DialogContent className="max-h-[90dvh] min-w-0 overflow-y-auto sm:max-w-2xl" showCloseButton={false}>
-      <DialogHeader><DialogTitle>{action === "connect" ? "Bankverbindung einrichten" : "Bankumsätze abrufen"}</DialogTitle><DialogDescription>{connection.name} · BLZ {connection.bank_id}. PIN und TAN bleiben nur für diesen Vorgang im Arbeitsspeicher. Es erfolgt keine automatische Wiederholung einer Anmeldung.</DialogDescription></DialogHeader>
-      <Alert><AlertTitle>Bestätigtes Bankziel</AlertTitle><AlertDescription><strong className="break-all">{host ?? "Ungültiger Bankendpunkt"}</strong><span className="break-all">{connection.bank_url}</span><span>Vergleiche diese Domain und den FinTS-Endpunkt mit der offiziellen Auskunft deiner Bank. Keine PIN eingeben, wenn das Ziel unbekannt ist.</span></AlertDescription></Alert>
-      {connection.status === "disconnected" && <Alert variant="destructive"><AlertTitle>Neue Verbindung erforderlich</AlertTitle><AlertDescription>Die Login-Kennung wurde beim Trennen oder Wiederherstellen entfernt. Lege eine neue Verbindung mit echten Bankangaben an und ordne die erhaltenen Fachkonten erneut zu. Eine PIN allein reicht nicht.</AlertDescription></Alert>}
-      {error && <Alert variant="destructive"><AlertTitle>Bankvorgang nicht bestätigt</AlertTitle><AlertDescription><p>{error}</p>{!operation && hasStarted && <p>Die Vorgangs-ID ist nicht bekannt. Prüfe die Verbindung nach dem Schließen. Ein nicht bestätigter Dialog verfällt spätestens nach zehn Minuten; bis dahin nicht erneut anmelden.</p>}{operation && !terminal && <Button variant="outline" className="h-auto w-fit whitespace-normal" disabled={busy} onClick={() => void run(null, true)}>Gespeicherten Vorgangsstatus lesen, ohne Bankabruf</Button>}</AlertDescription></Alert>}
-      {!operation && !hasStarted && connection.status !== "disconnected" && <form onSubmit={start} autoComplete="off"><FieldGroup>
-        <Field orientation="horizontal"><Checkbox id="bank-endpoint-confirm" checked={confirmed} disabled={busy || !host} onCheckedChange={(checked) => { setConfirmed(checked); setPin("") }} /><FieldLabel htmlFor="bank-endpoint-confirm" className="break-words">Ich habe den offiziellen HTTPS-Endpunkt bei {host ?? "meiner Bank"} geprüft.</FieldLabel></Field>
-        {confirmed && <Field><FieldLabel htmlFor="bank-pin">Onlinebanking-PIN</FieldLabel><Input id="bank-pin" type="password" autoComplete="off" spellCheck={false} autoCapitalize="none" value={pin} disabled={busy} maxLength={128} onChange={(event) => setPin(event.target.value)} /><FieldDescription>Neu für diesen Abruf eingeben. Die PIN wird unmittelbar nach dem Absenden aus dem Formular entfernt.</FieldDescription></Field>}
-        {action === "sync" && sync && <p className="text-sm text-muted-foreground">{sync.account_ids.length} ausgewählte Konten · {sync.from} bis {sync.to}. Übernommen wird erst nach deiner Prüfung der Vorschau.</p>}
-        <Button type="submit" className="h-auto whitespace-normal" disabled={busy || !pin || !confirmed || !host}>Mit der Bank verbinden</Button>
-      </FieldGroup></form>}
-      {busy && <p role="status" className="flex items-center gap-2"><Spinner />Bankanfrage läuft. Bitte nicht erneut absenden.</p>}
-      {operation && <section aria-live="polite" className="flex min-w-0 flex-col gap-4">
-        <h2 className="font-medium">{operationLabels[operation.state]}</h2>
-        {!terminal && <p className="text-sm text-muted-foreground">Dieser Dialog ist nur bis {new Date(operation.expires_at).toLocaleTimeString("de-DE")} gültig.</p>}
-        {operation.error && <Alert variant="destructive"><AlertTitle>Bankvorgang nicht abgeschlossen</AlertTitle><AlertDescription>{bankingCodeMessage(operation.error.code) ?? "Der Bankvorgang wurde abgebrochen. Es wurden keine unvollständigen Umsätze übernommen. Bitte den gespeicherten Stand und die Instanzkonfiguration prüfen. Es erfolgt keine automatische Wiederholung."}</AlertDescription></Alert>}
-        {operation.challenge && <Alert><AlertTitle>Freigabehinweis der Bank</AlertTitle><AlertDescription><p className="whitespace-pre-wrap break-words">{operation.challenge.text}</p><p>Nur Text wird angezeigt. Optische TAN-Verfahren, externe Bilder und QR-Codes werden hier nicht dargestellt. Falls ein solches Verfahren benötigt wird, abbrechen und ein unterstütztes Verfahren wählen.</p></AlertDescription></Alert>}
-        {operation.state === "select_tan_method" && !blocked && <FieldGroup><Field><FieldLabel htmlFor="bank-tan-method">TAN-Verfahren</FieldLabel><Select items={methodOptions} value={method} onValueChange={setMethod} disabled={busy}><SelectTrigger id="bank-tan-method" className="w-full min-w-0"><SelectValue placeholder="Verfahren ausdrücklich auswählen" /></SelectTrigger><SelectContent><SelectGroup>{methodOptions.map((item) => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}</SelectGroup></SelectContent></Select><FieldDescription>Die Bank kann nach der Auswahl eine weitere Synchronisierung und Freigabe verlangen.</FieldDescription></Field>{!methodOptions.length && <p>Die Bank hat kein unterstütztes TAN-Verfahren geliefert. Bitte abbrechen.</p>}<Button className="h-auto whitespace-normal" disabled={busy || method === null} onClick={() => void run({ tan_method_id: Number(method) })}>Gewähltes TAN-Verfahren verwenden</Button></FieldGroup>}
-        {operation.state === "select_tan_media" && !blocked && <FieldGroup><Field><FieldLabel htmlFor="bank-tan-media">TAN-Medium</FieldLabel><Select items={mediaOptions} value={media} onValueChange={setMedia} disabled={busy}><SelectTrigger id="bank-tan-media" className="w-full min-w-0"><SelectValue placeholder="TAN-Medium ausdrücklich auswählen" /></SelectTrigger><SelectContent><SelectGroup>{mediaOptions.map((item) => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}</SelectGroup></SelectContent></Select></Field>{!mediaOptions.length && <p>Die Bank hat kein TAN-Medium geliefert. Bitte abbrechen und bei der Bank prüfen.</p>}<Button className="h-auto whitespace-normal" disabled={busy || media === null} onClick={() => void run({ tan_media_name: media! })}>Gewähltes TAN-Medium verwenden</Button></FieldGroup>}
-        {operation.state === "tan_required" && !blocked && <form autoComplete="off" onSubmit={(event) => { event.preventDefault(); if (tan && !busy) void run({ tan }) }}><FieldGroup><Field><FieldLabel htmlFor="bank-tan">TAN für diesen Vorgang</FieldLabel><Input id="bank-tan" type="password" autoComplete="off" autoCapitalize="none" spellCheck={false} value={tan} maxLength={128} disabled={busy} onChange={(event) => setTan(event.target.value)} /><FieldDescription>Die TAN wird unmittelbar nach dem Absenden aus dem Formular entfernt.</FieldDescription></Field><Button type="submit" className="h-auto whitespace-normal" disabled={busy || !tan}>TAN einmalig senden</Button></FieldGroup></form>}
-        {operation.state === "approval_pending" && <Alert><AlertTitle>{invalidChallenge ? "Freigabeformat nicht unterstützt" : "Freigabe in deiner Banking-App erforderlich"}</AlertTitle><AlertDescription>{invalidChallenge ? "Die Bank hat keine gültige Wartezeit für die App-Freigabe geliefert. Brich den Vorgang ab; es erfolgen keine automatischen Bankanfragen." : pollCount >= 60 ? "Das Limit für Freigabeprüfungen wurde erreicht. Bitte abbrechen und den Bankstatus prüfen." : blocked ? "Die automatische Prüfung ist nach einem Fehler angehalten. Lies zunächst den Vorgangsstatus." : "Bestätige nur den erwarteten Lesezugriff. Der Status wird mit der von der Bank vorgegebenen Wartezeit nacheinander geprüft. Du kannst jederzeit abbrechen."}</AlertDescription></Alert>}
-        {operation.state === "accounts_available" && !blocked && <BankAccountMapping operation={operation} connection={connection} owner={owner} userId={userId} busy={busy} onSave={(accounts) => void saveMappings(accounts)} />}
-        {operation.state === "expired" && <p>Der Dialog ist abgelaufen. PIN und TAN wurden verworfen. Schließe ihn vor einer neuen Anmeldung.</p>}
-        {operation.state === "cancelled" && <p>Der Bankdialog wurde abgebrochen. Es wurden keine Umsätze übernommen.</p>}
-      </section>}
-      <DialogFooter><Button variant="outline" className="h-auto whitespace-normal" onClick={close}>{terminal ? "Schließen" : "Abbrechen und Bankdialog schließen"}</Button></DialogFooter>
-    </DialogContent>
-  </Dialog>
+  const methodOptions = operation?.tan_methods?.map((item) => ({ value: String(item.id), label: item.decoupled ? `${item.name}, App-Freigabe` : item.name })) ?? []
+  const mediaOptions = operation?.tan_media?.map((item) => ({ value: item, label: item || "Ohne Bezeichnung" })) ?? []
+  const target: { label: string; value: string; strong?: boolean }[] = [
+    { label: "Bankserver", value: host ?? "Ungültiger Bankendpunkt", strong: true },
+    { label: "FinTS-Endpunkt", value: connection.bank_url },
+    { label: "Bankleitzahl", value: connection.bank_id },
+    ...(action === "sync" && sync ? [{ label: "Konten", value: String(sync.account_ids.length) }, { label: "Zeitraum", value: `${isoDate(sync.from)} bis ${isoDate(sync.to)}` }] : []),
+  ]
+  return <Drawer open swipeDirection="right" onOpenChange={(open, details) => { if (!open) { details.cancel(); close() } }}>
+    <DrawerContent className="h-dvh w-full max-w-full sm:w-[min(40rem,calc(100vw-3rem))] motion-reduce:transition-none">
+      <DrawerHeader className="gap-1 p-4 sm:p-6"><DrawerTitle>{action === "sync" ? "Bankumsätze abrufen" : connection.status === "connected" ? "Bankverbindung prüfen" : "Bankverbindung einrichten"}</DrawerTitle><DrawerDescription className="[overflow-wrap:anywhere]">{connection.name}</DrawerDescription></DrawerHeader>
+      <Separator />
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-5 overflow-y-auto p-4 sm:p-6">
+        <dl className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 rounded-lg border p-3 text-sm">
+          {target.map((item) => <div key={item.label} className="contents"><dt className="text-muted-foreground">{item.label}</dt><dd className={item.strong ? "font-medium [overflow-wrap:anywhere]" : "[overflow-wrap:anywhere]"}>{item.value}</dd></div>)}
+        </dl>
+        {connection.status === "disconnected" && <Alert variant="destructive"><AlertTitle>Neue Verbindung erforderlich</AlertTitle><AlertDescription>Nach dem Trennen ist keine Login-Kennung mehr gespeichert. Leg eine neue Bankverbindung an und ordne die Konten dort wieder zu.</AlertDescription></Alert>}
+        {error && <Alert variant="destructive"><AlertTitle>Bankvorgang nicht bestätigt</AlertTitle><AlertDescription><p>{error}</p>{!operation && hasStarted && <p>Die Vorgangs-ID ist nicht bekannt. Prüfe nach dem Schließen die Verbindung und melde dich frühestens nach zehn Minuten erneut an, wenn der Bankdialog verfallen ist.</p>}{operation && !terminal && <Button variant="outline" className="h-auto min-h-8 w-fit whitespace-normal" disabled={busy} onClick={() => void run(null, true)}>Vorgangsstatus lesen, ohne Bankabruf</Button>}</AlertDescription></Alert>}
+        {!operation && !hasStarted && connection.status !== "disconnected" && <form onSubmit={start} autoComplete="off"><FieldGroup>
+          <Field orientation="horizontal"><Checkbox id="bank-endpoint-confirm" checked={confirmed} disabled={busy || !host} onCheckedChange={(checked) => { setConfirmed(checked); setPin("") }} /><FieldContent><FieldLabel htmlFor="bank-endpoint-confirm" className="[overflow-wrap:anywhere]">Ich habe den offiziellen HTTPS-Endpunkt bei {host ?? "meiner Bank"} geprüft.</FieldLabel><FieldDescription>Gib deine PIN nur ein, wenn diese Adresse aus einer offiziellen Quelle deiner Bank stammt.</FieldDescription></FieldContent></Field>
+          {confirmed && <Field><FieldLabel htmlFor="bank-pin">Onlinebanking-PIN</FieldLabel><Input id="bank-pin" type="password" autoComplete="off" spellCheck={false} autoCapitalize="none" value={pin} disabled={busy} maxLength={128} onChange={(event) => setPin(event.target.value)} /><FieldDescription>Gilt nur für diesen Vorgang. Nach dem Absenden ist das Feld wieder leer.</FieldDescription></Field>}
+          {action === "sync" && sync && <p className="text-sm text-muted-foreground">Du prüfst die Umsätze in einer Vorschau, bevor etwas übernommen wird.</p>}
+          <Button type="submit" className="h-auto min-h-8 w-fit whitespace-normal" disabled={busy || !pin || !confirmed || !host}>Mit der Bank verbinden</Button>
+        </FieldGroup></form>}
+        {busy && <p role="status" className="flex items-center gap-2 text-sm"><Spinner aria-hidden />Warte auf die Bank. Bitte nicht erneut absenden.</p>}
+        {operation && <section aria-live="polite" className="flex min-w-0 flex-col gap-4">
+          <div className="flex flex-col gap-0.5"><h2 className="font-medium">{operationLabels[operation.state]}</h2>{!terminal && <p className="text-sm text-muted-foreground">Gültig bis {new Date(operation.expires_at).toLocaleTimeString("de-DE")} Uhr</p>}</div>
+          {operation.error && <Alert variant="destructive"><AlertTitle>Bankvorgang nicht abgeschlossen</AlertTitle><AlertDescription>{bankingCodeMessage(operation.error.code) ?? "Es wurden keine Umsätze übernommen. Prüfe die Verbindung und starte den Vorgang bei Bedarf neu."}</AlertDescription></Alert>}
+          {operation.challenge && <Alert role="status"><AlertTitle>Hinweis deiner Bank</AlertTitle><AlertDescription><p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{operation.challenge.text}</p><p>OpenFibu zeigt nur Text. Braucht dein Verfahren einen QR-Code oder eine Grafik, brich ab und wähle ein anderes TAN-Verfahren.</p></AlertDescription></Alert>}
+          {operation.state === "select_tan_method" && !blocked && <FieldGroup><Field><FieldLabel htmlFor="bank-tan-method">TAN-Verfahren</FieldLabel><Select items={methodOptions} value={method} onValueChange={setMethod} disabled={busy}><SelectTrigger id="bank-tan-method" className="w-full min-w-0"><SelectValue placeholder="Verfahren wählen" /></SelectTrigger><SelectContent><SelectGroup>{methodOptions.map((item) => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}</SelectGroup></SelectContent></Select><FieldDescription>Die Bank kann danach eine weitere Freigabe verlangen.</FieldDescription></Field>{!methodOptions.length && <p className="text-sm">Die Bank bietet kein unterstütztes TAN-Verfahren an. Brich den Vorgang ab.</p>}<Button className="h-auto min-h-8 w-fit whitespace-normal" disabled={busy || method === null} onClick={() => void run({ tan_method_id: Number(method) })}>Gewähltes TAN-Verfahren verwenden</Button></FieldGroup>}
+          {operation.state === "select_tan_media" && !blocked && <FieldGroup><Field><FieldLabel htmlFor="bank-tan-media">TAN-Medium</FieldLabel><Select items={mediaOptions} value={media} onValueChange={setMedia} disabled={busy}><SelectTrigger id="bank-tan-media" className="w-full min-w-0"><SelectValue placeholder="TAN-Medium wählen" /></SelectTrigger><SelectContent><SelectGroup>{mediaOptions.map((item) => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}</SelectGroup></SelectContent></Select></Field>{!mediaOptions.length && <p className="text-sm">Die Bank hat kein TAN-Medium gemeldet. Brich ab und prüfe deine TAN-Geräte im Onlinebanking.</p>}<Button className="h-auto min-h-8 w-fit whitespace-normal" disabled={busy || media === null} onClick={() => void run({ tan_media_name: media! })}>Gewähltes TAN-Medium verwenden</Button></FieldGroup>}
+          {operation.state === "tan_required" && !blocked && <form autoComplete="off" onSubmit={(event) => { event.preventDefault(); if (tan && !busy) void run({ tan }) }}><FieldGroup><Field><FieldLabel htmlFor="bank-tan">TAN für diesen Vorgang</FieldLabel><Input id="bank-tan" type="password" autoComplete="off" autoCapitalize="none" spellCheck={false} value={tan} maxLength={128} disabled={busy} onChange={(event) => setTan(event.target.value)} /><FieldDescription>Nach dem Absenden ist das Feld wieder leer.</FieldDescription></Field><Button type="submit" className="h-auto min-h-8 w-fit whitespace-normal" disabled={busy || !tan}>TAN einmalig senden</Button></FieldGroup></form>}
+          {operation.state === "approval_pending" && <Alert role="status"><AlertTitle>{invalidChallenge ? "Freigabeformat nicht unterstützt" : "Freigabe in deiner Banking-App"}</AlertTitle><AlertDescription>{invalidChallenge ? "Die Bank hat keine gültige Wartezeit gemeldet. Brich den Vorgang ab." : pollCount >= 60 ? "Zu viele Freigabeprüfungen. Brich ab und prüfe den Status in deiner Banking-App." : blocked ? "Die automatische Prüfung ist nach einem Fehler angehalten. Lies zuerst den Vorgangsstatus." : "Bestätige in der App nur den Lesezugriff. OpenFibu prüft die Freigabe im Takt, den die Bank vorgibt."}</AlertDescription></Alert>}
+          {operation.state === "accounts_available" && !blocked && <BankAccountMapping operation={operation} connection={connection} owner={owner} userId={userId} busy={busy} onSave={(accounts) => void saveMappings(accounts)} />}
+          {operation.state === "expired" && <p className="text-sm">PIN und TAN sind verworfen. Schließe das Fenster, bevor du dich neu anmeldest.</p>}
+          {operation.state === "cancelled" && <p className="text-sm">Es wurden keine Umsätze übernommen.</p>}
+        </section>}
+      </div>
+      <Separator />
+      <DrawerFooter className="flex-row flex-wrap justify-end gap-2 p-4 sm:px-6"><Button variant="outline" className="h-auto min-h-8 whitespace-normal" onClick={close}>{terminal ? "Schließen" : "Abbrechen und Bankdialog schließen"}</Button></DrawerFooter>
+    </DrawerContent>
+  </Drawer>
 }

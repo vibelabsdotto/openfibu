@@ -1,11 +1,25 @@
 "use client"
 
 import { useEffect, useMemo, useState } from "react"
-import { PlusIcon, Trash2Icon } from "lucide-react"
+import { PlusIcon, SaveIcon, Trash2Icon } from "lucide-react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
+import { DrawerFooter } from "@/components/ui/drawer"
+import {
+  Field,
+  FieldError,
+  FieldGroup,
+  FieldLabel,
+  FieldLegend,
+  FieldSet,
+} from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+} from "@/components/ui/input-group"
+import { Spinner } from "@/components/ui/spinner"
 import {
   Select,
   SelectContent,
@@ -18,8 +32,8 @@ import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Textarea } from "@/components/ui/textarea"
 import { loadContacts } from "@/lib/invoice-api"
+import { ContactPicker } from "./invoice-fields"
 import {
-  buyerName,
   formatMoney,
   isIsoDate,
   type InvoiceContact,
@@ -124,7 +138,7 @@ export function QuoteEditor({
           quantity: displayQuantity(item.quantity),
           unit: item.unit || "Stk",
           net_price_eur: displayPrice(item.net_price),
-          tax_rate: String(item.tax_rate ?? "19"),
+          tax_rate: Number.isFinite(Number(item.tax_rate ?? 19)) ? String(Number(item.tax_rate ?? 19)) : String(item.tax_rate),
         }))
       : [newRow()],
   )
@@ -201,7 +215,7 @@ export function QuoteEditor({
       errors.valid_until = "Gültigkeitsdatum als gültiges Datum angeben."
     setRowErrors(errors)
     if (Object.keys(errors).length > 0) {
-      setFormError("Bitte prüfe die markierten Angaben.")
+      setFormError("Korrigiere die markierten Felder und speichere erneut.")
       return
     }
     const input: QuoteInput = {
@@ -231,265 +245,232 @@ export function QuoteEditor({
     }
   }
 
+  function errorFor(key: string) {
+    const message = rowErrors[key]
+    return message ? <FieldError>{message}</FieldError> : null
+  }
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto p-4 sm:p-6">
-      {initial && (
-        <p className="text-sm text-muted-foreground">
-          {buyerName(initial)} · Status: {initial.status}
-        </p>
-      )}
-      {contactsError ? (
-        <Alert variant="destructive">
-          <AlertTitle>Kunden nicht geladen</AlertTitle>
-          <AlertDescription>{contactsError}</AlertDescription>
-        </Alert>
-      ) : contacts == null ? (
-        <div role="status" aria-label="Kunden werden geladen">
-          <Skeleton className="h-11 w-full" />
-        </div>
-      ) : (
-        <div className="flex flex-col gap-2">
-          <Label htmlFor="quote-contact">Kunde</Label>
-          <Select
-            items={[
-              { value: "none", label: "Kein Kunde (freier Verkauf)" },
-              ...contacts.map((contact) => ({
-                value: contact.id,
-                label: contact.display_name,
-              })),
-            ]}
-            value={contactId ?? "none"}
-            onValueChange={(value) =>
-              setContactId(value == null || value === "none" ? null : value)
-            }
-          >
-            <SelectTrigger id="quote-contact" aria-label="Kunde">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent alignItemWithTrigger={false}>
-              <SelectGroup>
-                <SelectItem value="none">
-                  Kein Kunde (freier Verkauf)
-                </SelectItem>
-                {contacts.map((contact) => (
-                  <SelectItem key={contact.id} value={contact.id}>
-                    {contact.display_name}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-        </div>
-      )}
-      <div className="grid gap-4 sm:grid-cols-2">
-        <div className="flex flex-col gap-2">
-          <Label htmlFor="quote-issue-date">Angebotsdatum</Label>
-          <Input
-            id="quote-issue-date"
-            type="date"
-            value={issueDate}
-            max="9999-12-31"
-            onChange={(event) => setIssueDate(event.target.value)}
-            aria-invalid={!!rowErrors.issue_date}
-          />
-          {rowErrors.issue_date && (
-            <p className="text-sm text-destructive">{rowErrors.issue_date}</p>
-          )}
-        </div>
-        <div className="flex flex-col gap-2">
-          <Label htmlFor="quote-valid-until">Gültig bis (optional)</Label>
-          <Input
-            id="quote-valid-until"
-            type="date"
-            value={validUntil}
-            max="9999-12-31"
-            onChange={(event) => setValidUntil(event.target.value)}
-            aria-invalid={!!rowErrors.valid_until}
-          />
-          {rowErrors.valid_until && (
-            <p className="text-sm text-destructive">{rowErrors.valid_until}</p>
-          )}
-        </div>
-      </div>
-      <section aria-label="Positionen" className="flex flex-col gap-4">
-        <h3 className="text-sm font-medium">Positionen</h3>
-        {rows.map((row, index) => (
-          <div
-            key={row.key}
-            className="flex flex-col gap-3 rounded-xl border p-3"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-sm font-medium">Position {index + 1}</span>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label={`Position ${index + 1} entfernen`}
-                disabled={rows.length <= 1 || saving}
-                onClick={() =>
-                  setRows((current) =>
-                    current.filter((item) => item.key !== row.key),
-                  )
-                }
-              >
-                <Trash2Icon />
-              </Button>
+    <form
+      className="flex min-h-0 flex-1 flex-col"
+      noValidate
+      onSubmit={(event) => {
+        event.preventDefault()
+        void save()
+      }}
+    >
+      <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-4 sm:p-6">
+        <FieldGroup className="@container/quote">
+          {contactsError ? (
+            <Alert variant="destructive">
+              <AlertTitle>Kontakte nicht geladen</AlertTitle>
+              <AlertDescription>{contactsError} Schließ das Fenster und öffne es erneut.</AlertDescription>
+            </Alert>
+          ) : contacts == null ? (
+            <div role="status" aria-label="Kontakte werden geladen">
+              <Skeleton className="h-14 w-full" />
             </div>
-            <div className="flex flex-col gap-2">
-              <Label htmlFor={`quote-item-desc-${row.key}`}>Beschreibung</Label>
+          ) : (
+            <ContactPicker
+              path="contact_id"
+              label="Kunde, optional"
+              contacts={contacts}
+              value={contactId ?? ""}
+              onValue={(value) => setContactId(value || null)}
+              issues={[]}
+              disabled={saving}
+            />
+          )}
+          <div className="grid gap-4 @md/quote:grid-cols-2">
+            <Field data-invalid={!!rowErrors.issue_date || undefined}>
+              <FieldLabel htmlFor="quote-issue-date">Angebotsdatum</FieldLabel>
               <Input
-                id={`quote-item-desc-${row.key}`}
-                value={row.description}
-                maxLength={2000}
-                placeholder="Erbrachte Leistung beschreiben …"
+                id="quote-issue-date"
+                type="date"
+                value={issueDate}
+                max="9999-12-31"
                 disabled={saving}
-                onChange={(event) =>
-                  patchRow(row.key, { description: event.target.value })
-                }
-                aria-invalid={!!rowErrors[`${row.key}:description`]}
+                onChange={(event) => setIssueDate(event.target.value)}
+                aria-invalid={!!rowErrors.issue_date}
               />
-              {rowErrors[`${row.key}:description`] && (
-                <p className="text-sm text-destructive">
-                  {rowErrors[`${row.key}:description`]}
-                </p>
-              )}
-            </div>
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <div className="flex flex-col gap-2">
-                <Label htmlFor={`quote-item-qty-${row.key}`}>Menge</Label>
-                <Input
-                  id={`quote-item-qty-${row.key}`}
-                  inputMode="decimal"
-                  value={row.quantity}
-                  disabled={saving}
-                  onChange={(event) =>
-                    patchRow(row.key, { quantity: event.target.value })
-                  }
-                  aria-invalid={!!rowErrors[`${row.key}:quantity`]}
-                />
-                {rowErrors[`${row.key}:quantity`] && (
-                  <p className="text-sm text-destructive">
-                    {rowErrors[`${row.key}:quantity`]}
-                  </p>
-                )}
-              </div>
-              <div className="flex flex-col gap-2">
-                <Label htmlFor={`quote-item-unit-${row.key}`}>Einheit</Label>
-                <Input
-                  id={`quote-item-unit-${row.key}`}
-                  value={row.unit}
-                  maxLength={32}
-                  disabled={saving}
-                  onChange={(event) =>
-                    patchRow(row.key, { unit: event.target.value })
-                  }
-                  aria-invalid={!!rowErrors[`${row.key}:unit`]}
-                />
-                {rowErrors[`${row.key}:unit`] && (
-                  <p className="text-sm text-destructive">
-                    {rowErrors[`${row.key}:unit`]}
-                  </p>
-                )}
-              </div>
-              <div className="flex flex-col gap-2">
-                <Label htmlFor={`quote-item-price-${row.key}`}>
-                  Netto je Einheit (€)
-                </Label>
-                <Input
-                  id={`quote-item-price-${row.key}`}
-                  inputMode="decimal"
-                  value={row.net_price_eur}
-                  placeholder="19,99"
-                  disabled={saving}
-                  onChange={(event) =>
-                    patchRow(row.key, { net_price_eur: event.target.value })
-                  }
-                  aria-invalid={!!rowErrors[`${row.key}:net_price_eur`]}
-                />
-                {rowErrors[`${row.key}:net_price_eur`] && (
-                  <p className="text-sm text-destructive">
-                    {rowErrors[`${row.key}:net_price_eur`]}
-                  </p>
-                )}
-              </div>
-              <div className="flex flex-col gap-2">
-                <Label htmlFor={`quote-item-tax-${row.key}`}>USt-Satz</Label>
-                <Select
-                  items={taxRateOptions}
-                  value={row.tax_rate}
-                  onValueChange={(value) =>
-                    value != null && patchRow(row.key, { tax_rate: value })
-                  }
-                >
-                  <SelectTrigger id={`quote-item-tax-${row.key}`}>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent alignItemWithTrigger={false}>
-                    <SelectGroup>
-                      {taxRateOptions.map((option) => (
-                        <SelectItem key={option.value} value={option.value}>
-                          {option.label}
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
+              {errorFor("issue_date")}
+            </Field>
+            <Field data-invalid={!!rowErrors.valid_until || undefined}>
+              <FieldLabel htmlFor="quote-valid-until">Gültig bis, optional</FieldLabel>
+              <Input
+                id="quote-valid-until"
+                type="date"
+                value={validUntil}
+                max="9999-12-31"
+                disabled={saving}
+                onChange={(event) => setValidUntil(event.target.value)}
+                aria-invalid={!!rowErrors.valid_until}
+              />
+              {errorFor("valid_until")}
+            </Field>
           </div>
-        ))}
-        <Button
-          variant="outline"
-          className="w-fit"
-          disabled={saving || rows.length >= 200}
-          onClick={() => setRows((current) => [...current, newRow()])}
-        >
-          <PlusIcon data-icon="inline-start" />
-          Position hinzufügen
-        </Button>
-      </section>
-      <dl className="ml-auto grid w-full max-w-xs grid-cols-2 gap-2 text-sm tabular-nums">
-        <dt>Netto</dt>
-        <dd className="text-right">{formatMoney(totals.net)}</dd>
-        <dt>Umsatzsteuer</dt>
-        <dd className="text-right">{formatMoney(totals.tax)}</dd>
-        <dt className="font-medium">Gesamtbetrag</dt>
-        <dd className="text-right font-semibold">
-          {formatMoney(totals.gross)}
-        </dd>
-      </dl>
-      {!totals.valid && (
-        <p className="text-sm text-muted-foreground">
-          Die Vorschau ist unvollständig, bis alle Positionen gültige Mengen
-          und Preise enthalten.
-        </p>
-      )}
-      <div className="flex flex-col gap-2">
-        <Label htmlFor="quote-notes">Notizen (optional)</Label>
-        <Textarea
-          id="quote-notes"
-          value={notes}
-          rows={3}
-          maxLength={4000}
-          placeholder="Interne oder Kundennotizen …"
-          disabled={saving}
-          onChange={(event) => setNotes(event.target.value)}
-        />
+        </FieldGroup>
+        <FieldSet className="@container/quote-items min-w-0 gap-3">
+          <FieldLegend>Positionen</FieldLegend>
+          <FieldGroup className="gap-0">
+            {rows.map((row, index) => (
+              <div key={row.key} className="flex min-w-0 flex-col gap-3 border-t py-4">
+                <div className="flex items-start gap-2">
+                  <Field className="min-w-0 flex-1" data-invalid={!!rowErrors[`${row.key}:description`] || undefined}>
+                    <FieldLabel htmlFor={`quote-item-desc-${row.key}`}>Leistung {index + 1}</FieldLabel>
+                    <Input
+                      id={`quote-item-desc-${row.key}`}
+                      value={row.description}
+                      maxLength={2000}
+                      placeholder="Was bietest du an?"
+                      disabled={saving}
+                      onChange={(event) =>
+                        patchRow(row.key, { description: event.target.value })
+                      }
+                      aria-invalid={!!rowErrors[`${row.key}:description`]}
+                    />
+                    {errorFor(`${row.key}:description`)}
+                  </Field>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    className="mt-7"
+                    aria-label={`Position ${index + 1} entfernen`}
+                    disabled={rows.length <= 1 || saving}
+                    onClick={() =>
+                      setRows((current) =>
+                        current.filter((item) => item.key !== row.key),
+                      )
+                    }
+                  >
+                    <Trash2Icon />
+                  </Button>
+                </div>
+                <div className="grid grid-cols-2 gap-3 @lg/quote-items:grid-cols-4">
+                  <Field data-invalid={!!rowErrors[`${row.key}:quantity`] || undefined}>
+                    <FieldLabel htmlFor={`quote-item-qty-${row.key}`}>Menge</FieldLabel>
+                    <Input
+                      id={`quote-item-qty-${row.key}`}
+                      inputMode="decimal"
+                      value={row.quantity}
+                      disabled={saving}
+                      onChange={(event) =>
+                        patchRow(row.key, { quantity: event.target.value })
+                      }
+                      aria-invalid={!!rowErrors[`${row.key}:quantity`]}
+                    />
+                    {errorFor(`${row.key}:quantity`)}
+                  </Field>
+                  <Field data-invalid={!!rowErrors[`${row.key}:unit`] || undefined}>
+                    <FieldLabel htmlFor={`quote-item-unit-${row.key}`}>Einheit</FieldLabel>
+                    <Input
+                      id={`quote-item-unit-${row.key}`}
+                      value={row.unit}
+                      maxLength={32}
+                      disabled={saving}
+                      onChange={(event) =>
+                        patchRow(row.key, { unit: event.target.value })
+                      }
+                      aria-invalid={!!rowErrors[`${row.key}:unit`]}
+                    />
+                    {errorFor(`${row.key}:unit`)}
+                  </Field>
+                  <Field data-invalid={!!rowErrors[`${row.key}:net_price_eur`] || undefined}>
+                    <FieldLabel htmlFor={`quote-item-price-${row.key}`}>Preis netto</FieldLabel>
+                    <InputGroup>
+                      <InputGroupInput
+                        id={`quote-item-price-${row.key}`}
+                        inputMode="decimal"
+                        value={row.net_price_eur}
+                        placeholder="0,00"
+                        disabled={saving}
+                        onChange={(event) =>
+                          patchRow(row.key, { net_price_eur: event.target.value })
+                        }
+                        aria-invalid={!!rowErrors[`${row.key}:net_price_eur`]}
+                      />
+                      <InputGroupAddon align="inline-end">€</InputGroupAddon>
+                    </InputGroup>
+                    {errorFor(`${row.key}:net_price_eur`)}
+                  </Field>
+                  <Field>
+                    <FieldLabel htmlFor={`quote-item-tax-${row.key}`}>USt.</FieldLabel>
+                    <Select
+                      items={taxRateOptions}
+                      value={row.tax_rate}
+                      disabled={saving}
+                      onValueChange={(value) =>
+                        value != null && patchRow(row.key, { tax_rate: value })
+                      }
+                    >
+                      <SelectTrigger id={`quote-item-tax-${row.key}`} className="w-full">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent alignItemWithTrigger={false}>
+                        <SelectGroup>
+                          {taxRateOptions.map((option) => (
+                            <SelectItem key={option.value} value={option.value}>
+                              {option.label}
+                            </SelectItem>
+                          ))}
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
+                  </Field>
+                </div>
+              </div>
+            ))}
+          </FieldGroup>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="w-fit"
+            disabled={saving || rows.length >= 200}
+            onClick={() => setRows((current) => [...current, newRow()])}
+          >
+            <PlusIcon data-icon="inline-start" />
+            Position hinzufügen
+          </Button>
+        </FieldSet>
+        <dl className="ml-auto grid w-full max-w-xs grid-cols-2 gap-2 text-sm tabular-nums">
+          <dt className="text-muted-foreground">Netto</dt>
+          <dd className="text-right">{totals.valid ? formatMoney(totals.net) : "–"}</dd>
+          <dt className="text-muted-foreground">Umsatzsteuer</dt>
+          <dd className="text-right">{totals.valid ? formatMoney(totals.tax) : "–"}</dd>
+          <dt className="font-medium">Gesamtbetrag</dt>
+          <dd className="text-right font-semibold">
+            {totals.valid ? formatMoney(totals.gross) : "–"}
+          </dd>
+        </dl>
+        <Field>
+          <FieldLabel htmlFor="quote-notes">Notiz, optional</FieldLabel>
+          <Textarea
+            id="quote-notes"
+            value={notes}
+            rows={3}
+            maxLength={4000}
+            disabled={saving}
+            onChange={(event) => setNotes(event.target.value)}
+          />
+        </Field>
+        {formError && (
+          <Alert variant="destructive">
+            <AlertTitle>Angebot nicht gespeichert</AlertTitle>
+            <AlertDescription>{formError}</AlertDescription>
+          </Alert>
+        )}
       </div>
-      {formError && (
-        <Alert variant="destructive">
-          <AlertTitle>Angebot nicht gespeichert</AlertTitle>
-          <AlertDescription>{formError}</AlertDescription>
-        </Alert>
-      )}
       <Separator />
-      <div className="flex flex-wrap justify-end gap-2">
-        <Button variant="outline" disabled={saving} onClick={onCancel}>
+      <DrawerFooter className="flex-row flex-wrap justify-end gap-2 p-4 sm:px-6">
+        <Button type="button" variant="outline" disabled={saving} onClick={onCancel}>
           Abbrechen
         </Button>
-        <Button disabled={saving} onClick={save}>
-          {saving ? "Wird gespeichert …" : "Angebot speichern"}
+        <Button type="submit" disabled={saving}>
+          {saving ? <Spinner data-icon="inline-start" /> : <SaveIcon data-icon="inline-start" />}
+          Angebot speichern
         </Button>
-      </div>
-    </div>
+      </DrawerFooter>
+    </form>
   )
 }

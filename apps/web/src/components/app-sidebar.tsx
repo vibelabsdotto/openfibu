@@ -3,9 +3,20 @@
 import * as React from "react"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
-import { cn } from "cn"
+import {
+  ArrowRightLeftIcon,
+  BookOpenIcon,
+  Building2Icon,
+  ChartNoAxesCombinedIcon,
+  FileTextIcon,
+  LayoutDashboardIcon,
+  ReceiptTextIcon,
+  SettingsIcon,
+} from "lucide-react"
 import { NavUser } from "@/components/nav-user"
+import { OpenFibuLogo } from "@/components/openfibu-logo"
 import type { SessionUser } from "@/lib/server-auth"
+import { Kbd } from "@/components/ui/kbd"
 import {
   Sidebar,
   SidebarContent,
@@ -20,17 +31,7 @@ import {
   SidebarTrigger,
   useSidebar,
 } from "@/components/ui/sidebar"
-import {
-  ArrowRightLeftIcon,
-  BookOpenIcon,
-  Building2Icon,
-  ChartNoAxesCombinedIcon,
-  FileTextIcon,
-  GalleryVerticalEndIcon,
-  LayoutDashboardIcon,
-  ReceiptTextIcon,
-  SettingsIcon,
-} from "lucide-react"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 
 const navigation = [
   { href: "/", label: "Übersicht", icon: LayoutDashboardIcon },
@@ -42,12 +43,24 @@ const navigation = [
   { href: "/reports", label: "Steuern", icon: ChartNoAxesCombinedIcon },
 ]
 
+const noSubscription = () => () => {}
+
+function useIsApplePlatform() {
+  return React.useSyncExternalStore(
+    noSubscription,
+    () => /Mac|iPhone|iPad/.test(navigator.platform),
+    () => false,
+  )
+}
+
 export function AppSidebar({ user, ...props }: React.ComponentProps<typeof Sidebar> & { user: SessionUser }) {
   const pathname = usePathname()
   const { state, isMobile, openMobile, setOpenMobile } = useSidebar()
+  const apple = useIsApplePlatform()
   const collapsed = !isMobile && state === "collapsed"
-  const expanded = isMobile ? openMobile : !collapsed
-  const toggleLabel = expanded ? "Seitenleiste einklappen" : "Seitenleiste aufklappen"
+  const toggleLabel = isMobile
+    ? "Navigation schließen"
+    : collapsed ? "Seitenleiste aufklappen" : "Seitenleiste einklappen"
 
   function isActive(href: string) {
     return pathname === href || (href !== "/" && pathname.startsWith(`${href}/`))
@@ -55,74 +68,90 @@ export function AppSidebar({ user, ...props }: React.ComponentProps<typeof Sideb
 
   return (
     <>
-    {isMobile && (
-      <Sidebar collapsible="none" className="sticky top-0 h-svh w-(--sidebar-width-icon) shrink-0 border-r">
-        <SidebarHeader className="h-16 items-center justify-center">
-          <SidebarTrigger aria-label="Seitenleiste aufklappen" title="Seitenleiste aufklappen" aria-expanded={openMobile} />
-        </SidebarHeader>
-      </Sidebar>
-    )}
-    <Sidebar collapsible="icon" {...props}>
-      <SidebarHeader className={cn("h-16 flex-row items-center", collapsed && "justify-center")}>
-        {!collapsed && <SidebarMenu className="flex-1">
-          <SidebarMenuItem>
-            <SidebarMenuButton render={<Link href="/" onNavigate={() => setOpenMobile(false)} />}>
-              <GalleryVerticalEndIcon />
-              <span>OpenFibu</span>
-            </SidebarMenuButton>
-          </SidebarMenuItem>
-        </SidebarMenu>}
-        <SidebarTrigger aria-label={toggleLabel} title={toggleLabel} aria-expanded={expanded} />
-      </SidebarHeader>
-      <SidebarContent>
-        <SidebarGroup>
-          <SidebarGroupContent>
-            <SidebarMenu>
-              {navigation.map((item) => (
-                <SidebarMenuItem key={item.href}>
-                  <SidebarMenuButton
-                    isActive={isActive(item.href)}
-                    tooltip={item.label}
-                    render={
-                      <Link
-                        href={item.href}
-                        aria-current={isActive(item.href) ? "page" : undefined}
-                        onNavigate={() => setOpenMobile(false)}
-                      />
-                    }
-                  >
-                    <item.icon />
-                    <span>{item.label}</span>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-              ))}
-            </SidebarMenu>
-          </SidebarGroupContent>
-        </SidebarGroup>
-      </SidebarContent>
-      <SidebarFooter>
-        <SidebarMenu>
-          <SidebarMenuItem>
-            <SidebarMenuButton
-              isActive={isActive("/settings")}
-              tooltip="Einstellungen"
-              render={
-                <Link
-                  href="/settings"
-                  aria-current={isActive("/settings") ? "page" : undefined}
-                  onNavigate={() => setOpenMobile(false)}
+      {/* Mobile top bar. globals.css stacks it above the page content. */}
+      <header
+        data-slot="mobile-topbar"
+        className="sticky top-0 z-30 flex h-14 shrink-0 items-center gap-2 border-b bg-background px-3 md:hidden"
+      >
+        <SidebarTrigger aria-label="Navigation öffnen" aria-expanded={openMobile} />
+        <Link href="/" className="flex items-center gap-2 rounded-md text-sm font-semibold outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
+          <OpenFibuLogo className="size-7" />
+          OpenFibu
+        </Link>
+      </header>
+      <Sidebar collapsible="icon" {...props}>
+        <SidebarHeader>
+          <SidebarMenu>
+            <SidebarMenuItem className="flex items-center gap-1 group-data-[collapsible=icon]:flex-col">
+              <SidebarMenuButton
+                size="lg"
+                className="flex-1"
+                render={<Link href="/" aria-label="OpenFibu, zur Übersicht" onNavigate={() => setOpenMobile(false)} />}
+              >
+                <OpenFibuLogo className="size-8!" />
+                <span className="font-semibold">OpenFibu</span>
+              </SidebarMenuButton>
+              <Tooltip>
+                <TooltipTrigger
+                  render={<SidebarTrigger aria-label={toggleLabel} aria-expanded={isMobile ? openMobile : !collapsed} />}
                 />
-              }
-            >
-              <SettingsIcon />
-              <span>Einstellungen</span>
-            </SidebarMenuButton>
-          </SidebarMenuItem>
-        </SidebarMenu>
-        <NavUser user={user} />
-      </SidebarFooter>
-      <SidebarRail />
-    </Sidebar>
+                <TooltipContent side={collapsed ? "right" : "bottom"}>
+                  {toggleLabel}
+                  {!isMobile && <Kbd>{apple ? "⌘B" : "Strg+B"}</Kbd>}
+                </TooltipContent>
+              </Tooltip>
+            </SidebarMenuItem>
+          </SidebarMenu>
+        </SidebarHeader>
+        <SidebarContent>
+          <SidebarGroup>
+            <SidebarGroupContent>
+              <SidebarMenu>
+                {navigation.map((item) => (
+                  <SidebarMenuItem key={item.href}>
+                    <SidebarMenuButton
+                      isActive={isActive(item.href)}
+                      tooltip={item.label}
+                      render={
+                        <Link
+                          href={item.href}
+                          aria-current={isActive(item.href) ? "page" : undefined}
+                          onNavigate={() => setOpenMobile(false)}
+                        />
+                      }
+                    >
+                      <item.icon />
+                      <span>{item.label}</span>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                ))}
+              </SidebarMenu>
+            </SidebarGroupContent>
+          </SidebarGroup>
+        </SidebarContent>
+        <SidebarFooter>
+          <SidebarMenu>
+            <SidebarMenuItem>
+              <SidebarMenuButton
+                isActive={isActive("/settings")}
+                tooltip="Einstellungen"
+                render={
+                  <Link
+                    href="/settings"
+                    aria-current={isActive("/settings") ? "page" : undefined}
+                    onNavigate={() => setOpenMobile(false)}
+                  />
+                }
+              >
+                <SettingsIcon />
+                <span>Einstellungen</span>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          </SidebarMenu>
+          <NavUser user={user} />
+        </SidebarFooter>
+        <SidebarRail />
+      </Sidebar>
     </>
   )
 }

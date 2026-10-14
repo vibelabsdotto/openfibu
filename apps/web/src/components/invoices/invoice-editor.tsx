@@ -316,7 +316,7 @@ export function InvoiceEditor({
           <div ref={feedback} tabIndex={-1} className="outline-none">
             {error && (
               <Alert variant="destructive">
-                <AlertTitle>Entwurf noch nicht bestätigt</AlertTitle>
+                <AlertTitle>Entwurf nicht gespeichert</AlertTitle>
                 <AlertDescription>
                   {error}
                   {issues.length > 0 && (
@@ -337,12 +337,12 @@ export function InvoiceEditor({
           </div>
           {uncertain && (
             <Alert>
-              <AlertTitle>Offenen Speicherauftrag prüfen</AlertTitle>
+              <AlertTitle>Speichern nicht bestätigt</AlertTitle>
               <AlertDescription>
                 <p>
-                  Eingaben bleiben bis zur Bestätigung gesperrt. Der
-                  unveränderte Auftrag ist in diesem Browser-Tab gesichert. Es
-                  wird kein neuer Entwurf angelegt.
+                  Prüf den gespeicherten Stand, bevor du weiterarbeitest. Deine
+                  Eingaben bleiben so lange gesperrt. Es entsteht kein zweiter
+                  Entwurf.
                 </p>
                 {attempt && (
                   <Button
@@ -354,8 +354,8 @@ export function InvoiceEditor({
                   >
                     <CheckIcon data-icon="inline-start" />
                     {attempt.id
-                      ? "Gespeicherten Entwurf erneut lesen"
-                      : "Anlage mit demselben Schlüssel prüfen"}
+                      ? "Gespeicherten Stand prüfen"
+                      : "Anlage prüfen"}
                   </Button>
                 )}
                 {attempt?.method === "PUT" && (
@@ -366,7 +366,7 @@ export function InvoiceEditor({
                     disabled={busy}
                     onClick={() => void save(true, true)}
                   >
-                    Unveränderten Speicherauftrag erneut senden
+                    Gleichen Stand erneut speichern
                   </Button>
                 )}
               </AlertDescription>
@@ -389,10 +389,14 @@ export function InvoiceEditor({
           )}
           {contacts && !sellers.length && (
             <Alert>
-              <AlertTitle>Eigene Firma noch nicht eingerichtet</AlertTitle>
+              <AlertTitle>Unternehmensdaten fehlen</AlertTitle>
               <AlertDescription>
-                Du kannst den Entwurf speichern. Vor dem Ausstellen muss die
-                eigene Firma vollständig eingerichtet sein.
+                Den Entwurf kannst du schon speichern. Zum Ausstellen brauchst
+                du vollständige{" "}
+                <a href="/contacts" className="underline underline-offset-4">
+                  Unternehmensdaten
+                </a>
+                .
               </AlertDescription>
             </Alert>
           )}
@@ -420,13 +424,6 @@ export function InvoiceEditor({
                 }
               />
               <Separator />
-              <InvoiceHeaderFields
-                form={form}
-                onChange={setForm}
-                issues={issues}
-                disabled={disabled}
-              />
-              <Separator />
               <InvoiceItemsFields
                 items={form.items}
                 onChange={(items) => setForm({ ...form, items })}
@@ -449,7 +446,7 @@ export function InvoiceEditor({
                 <dd className="text-right">
                   {totals
                     ? formatMoney(totals.subtotal, currency)
-                    : "Noch unvollständig"}
+                    : "–"}
                 </dd>
                 {totals && totals.discount > BigInt(0) && (
                   <>
@@ -463,7 +460,7 @@ export function InvoiceEditor({
                 <dd className="text-right">
                   {totals
                     ? formatMoney(totals.net, currency)
-                    : "Noch unvollständig"}
+                    : "–"}
                 </dd>
                 {totals ? (
                   taxGroups.map((group) => (
@@ -479,16 +476,23 @@ export function InvoiceEditor({
                 ) : (
                   <>
                     <dt className="text-muted-foreground">Umsatzsteuer</dt>
-                    <dd className="text-right">Noch unvollständig</dd>
+                    <dd className="text-right">–</dd>
                   </>
                 )}
                 <dt className="font-medium">Gesamtbetrag</dt>
                 <dd className="text-right font-semibold">
                   {totals
                     ? formatMoney(totals.gross, currency)
-                    : "Noch unvollständig"}
+                    : "–"}
                 </dd>
               </dl>
+              <Separator />
+              <InvoiceHeaderFields
+                form={form}
+                onChange={setForm}
+                issues={issues}
+                disabled={disabled}
+              />
               <Separator />
               <InvoiceFooterFields
                 form={form}
@@ -534,45 +538,42 @@ export function InvoiceEditor({
         </FieldGroup>
       </div>
       <Separator />
-      <DrawerFooter className="gap-3 p-4 sm:px-6">
-        <p className="text-sm text-muted-foreground">
-          {onSendRequested ? "Beim Ausstellen wählst du PDF, XRechnung oder für unterstützte Inlandsfälle ZUGFeRD mit eingebettetem XML." : "Zuerst den Entwurf speichern. Beim anschließenden Ausstellen wählst du PDF, XRechnung oder für unterstützte Inlandsfälle ZUGFeRD mit eingebettetem XML."}
-        </p>
-        <div className="flex flex-wrap justify-end gap-2">
-          {footerActions}
+      <DrawerFooter className="flex-row flex-wrap justify-end gap-2 p-4 sm:px-6">
+        {footerActions}
+        <Button
+          type="button"
+          variant="outline"
+          disabled={disabled || attachmentsBusy}
+          onClick={onClose}
+        >
+          Abbrechen
+        </Button>
+        {onSendRequested && (
           <Button
             type="button"
             variant="outline"
-            disabled={disabled || attachmentsBusy}
-            onClick={onClose}
+            disabled={disabled || attachmentsBusy || busy}
+            onClick={() => {
+              sendAfterSave.current = true;
+              void save();
+            }}
           >
-            Abbrechen
+            {busy ? <Spinner data-icon="inline-start" /> : <SendIcon data-icon="inline-start" />}
+            <span className="sm:hidden">Ausstellen</span>
+            <span className="hidden sm:inline">Speichern und ausstellen</span>
           </Button>
-          {onSendRequested && (
-            <Button
-              type="button"
-              disabled={disabled || attachmentsBusy || busy}
-              onClick={() => {
-                sendAfterSave.current = true;
-                void save();
-              }}
-            >
-              {busy ? <Spinner data-icon="inline-start" /> : <SendIcon data-icon="inline-start" />}
-              Ausstellen / senden
-            </Button>
+        )}
+        <Button
+          type="submit"
+          disabled={disabled || attachmentsBusy}
+        >
+          {busy ? (
+            <Spinner data-icon="inline-start" />
+          ) : (
+            <SaveIcon data-icon="inline-start" />
           )}
-          <Button
-            type="submit"
-            disabled={disabled || attachmentsBusy}
-          >
-            {busy ? (
-              <Spinner data-icon="inline-start" />
-            ) : (
-              <SaveIcon data-icon="inline-start" />
-            )}
-            Entwurf speichern
-          </Button>
-        </div>
+          Entwurf speichern
+        </Button>
       </DrawerFooter>
     </form>
   );

@@ -73,7 +73,7 @@ export function assetPath(id: string) {
   return `/v1/assets/${encodeURIComponent(id)}`
 }
 export function accountLabel(account: BookkeepingAccount | null) {
-  return account ? `${account.number} · ${account.name}` : "Konto nicht bestätigt"
+  return account ? `${account.number} ${account.name}` : "Konto nicht bestätigt"
 }
 export function assetOwnerKey(owner: BookkeepingOwner) {
   return JSON.stringify([owner.userId, owner.tenantId, owner.sessionId])

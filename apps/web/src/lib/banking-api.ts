@@ -1,3 +1,5 @@
+import { readAuthSession } from "@/lib/auth-session"
+import { confirmedRead } from "@/lib/session-check"
 export type PageResult<T> = { items: T[]; total: number }
 export type BankingStatus = { configured: boolean; can_manage: boolean; reason: string | null; product_version: string; pin_storage: "memory_only" }
 export type LinkedAccount = { id: string; bank_account_id: string; account_key: string; name: string; iban: string; currency: string; can_sync: boolean; last_sync_at: string | null; balance_eur?: string | null; balance_as_of?: string | null }
@@ -108,16 +110,18 @@ export async function bankingRequest<T>(path: string, options: { method?: "GET" 
   }
   return response.json() as Promise<T>
 }
+// Fresh session read, shared with every other owner check in the same tick.
 export async function currentBankingOwner(expectedUserId: string, expectedOwner?: BankingOwner, signal?: AbortSignal): Promise<BankingOwner> {
-  const response = await fetch("/api/auth/get-session?disableCookieCache=true", { credentials: "same-origin", cache: "no-store", redirect: "error", signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10_000)]) : AbortSignal.timeout(10_000) })
-  if (!response.ok) {
-    if (response.status === 401 || response.status === 403) invalidateBanking()
-    throw new BankingApiError(response.status, "session_unavailable")
+  const timeout = AbortSignal.timeout(10_000)
+  const { data, error } = await readAuthSession(signal ? AbortSignal.any([signal, timeout]) : timeout)
+  if (error) {
+    if (error.status === 401 || error.status === 403) invalidateBanking()
+    throw new BankingApiError(error.status, "session_unavailable")
   }
-  const data = await response.json()
-  const user = data?.user
-  const session = data?.session
-  if (!user?.id || !user.tenantId || user.disabled || !session?.id || (session.expiresAt && Date.parse(session.expiresAt) <= Date.now()) || user.id !== expectedUserId || (expectedOwner && (expectedOwner.userId !== user.id || expectedOwner.tenantId !== user.tenantId || expectedOwner.sessionId !== session.id))) {
+  const user = data?.user as { id?: string; tenantId?: string; disabled?: boolean } | undefined
+  const session = data?.session as { id?: string; expiresAt?: string | Date } | undefined
+  // The auth client revives ISO dates; accept both forms with identical meaning.
+  if (!user?.id || !user.tenantId || user.disabled || !session?.id || (session.expiresAt && new Date(session.expiresAt).getTime() <= Date.now()) || user.id !== expectedUserId || (expectedOwner && (expectedOwner.userId !== user.id || expectedOwner.tenantId !== user.tenantId || expectedOwner.sessionId !== session.id))) {
     invalidateBanking()
     throw new Error("Sitzung, Konto oder Mandant geändert. Bankdaten wurden verworfen. Bitte die Seite neu öffnen.")
   }
@@ -128,10 +132,12 @@ export function bankingConfigurationMessage(reason: string | null) {
     : reason === "fints_single_process_required" ? "FinTS benötigt genau einen API-Prozess. Der Betreiber muss FINTS_API_REPLICAS auf 1 setzen; mehrere Prozesse können laufende Bankdialoge nicht gemeinsam fortsetzen."
     : "Die FinTS-Konfiguration ist derzeit nicht verfügbar. Bitte den Betreiber kontaktieren."
 }
-export async function loadBankConnections(signal?: AbortSignal): Promise<BankConnection[]> {
+/** `confirm` runs right after each page is dispatched and settles with it. */
+export async function loadBankConnections(signal?: AbortSignal, confirm?: () => Promise<unknown>): Promise<BankConnection[]> {
   const all = new Map<string, BankConnection>()
   for (let page = 1; page <= 100; page++) {
-    const data = await bankingRequest<PageResult<BankConnection>>(`/v1/banking/connections?page=${page}&limit=100`, { signal })
+    const read = bankingRequest<PageResult<BankConnection>>(`/v1/banking/connections?page=${page}&limit=100`, { signal })
+    const data = confirm ? await confirmedRead(read, confirm()) : await read
     if (!Array.isArray(data.items) || !Number.isInteger(data.total) || data.total < data.items.length) throw new Error("Die Bankverbindungsliste ist unvollständig.")
     data.items.forEach((item) => all.set(item.id, item))
     if (all.size === data.total) return [...all.values()]

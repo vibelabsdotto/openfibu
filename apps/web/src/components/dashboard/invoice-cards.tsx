@@ -1,9 +1,10 @@
 "use client"
 
-import { useState } from "react"
-import { ArrowDownIcon, ChevronDownIcon, ChevronUpIcon } from "lucide-react"
+import Link from "next/link"
+import { ChevronDownIcon } from "lucide-react"
+import { cn } from "cn"
 import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
+import { Button, buttonVariants } from "@/components/ui/button"
 import {
   Card,
   CardContent,
@@ -12,7 +13,19 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
-import { Separator } from "@/components/ui/separator"
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible"
+import {
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemDescription,
+  ItemGroup,
+  ItemTitle,
+} from "@/components/ui/item"
 import {
   ChartContainer,
   ChartTooltip,
@@ -39,16 +52,23 @@ export function OutstandingInvoices({
   retry,
   today,
 }: InvoiceCardProps) {
-  const [expanded, setExpanded] = useState(false)
+  const hasOpen = !!resource.data?.some(
+    (invoice) => openStatuses.has(invoice.status) && invoice.remaining > 0,
+  )
   return (
-    <Card id="outstanding" className="min-w-0 [--card-spacing:--spacing(6)]">
+    <Collapsible
+      render={
+        <Card
+          id="outstanding"
+          className="min-w-0 [--card-spacing:--spacing(6)]"
+        />
+      }
+    >
       <CardHeader>
         <CardTitle>
           <h2>Ausstehende Rechnungen</h2>
         </CardTitle>
-        <CardDescription>
-          Aktueller Stand, unabhängig vom Rechnungsjahr
-        </CardDescription>
+        <CardDescription>Offene Beträge über alle Rechnungsjahre</CardDescription>
       </CardHeader>
       <CardContent className="flex-1">
         <ResourceContent resource={resource} retry={retry}>
@@ -121,87 +141,77 @@ export function OutstandingInvoices({
                 {requests > 0 && (
                   <p className="text-xs text-muted-foreground">
                     Davon {money(requests)} Zahlungsanforderungen für noch nicht
-                    erbrachte Monatsleistungen, keine realisierten Forderungen.
+                    erbrachte Monatsleistungen, also noch keine Forderungen.
                   </p>
                 )}
                 {open.length === 0 && (
                   <p className="text-sm text-muted-foreground">
-                    Es stehen keine Rechnungszahlungen aus.
+                    Keine offenen Rechnungen.
                   </p>
                 )}
-                {expanded && (
-                  <>
-                    <Separator />
-                    <ul className="flex flex-col gap-4">
-                      {[...open]
-                        .sort((a, b) =>
-                          (a.due_date || "9999").localeCompare(
-                            b.due_date || "9999",
-                          ),
-                        )
-                        .map((invoice) => (
-                          <li
-                            key={invoice.id}
-                            className="flex flex-wrap items-start justify-between gap-2"
-                          >
-                            <div className="min-w-0">
-                              <a
-                                href={`/invoices?tab=invoices&invoice_id=${encodeURIComponent(invoice.id)}`}
-                                className="font-medium text-primary underline-offset-4 hover:underline focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-                                aria-label={`Rechnung ${invoice.number} ansehen`}
-                              >
-                                {invoice.number}
-                              </a>
-                              <p className="max-w-64 truncate text-xs text-muted-foreground">
-                                {invoice.buyer_name || "Ohne Kontakt"}
-                              </p>
-                              <p className="text-xs text-muted-foreground">
-                                {invoice.due_date
-                                  ? `Fällig am ${shortDate(invoice.due_date)}`
-                                  : "Ohne Fälligkeitsdatum"}
-                              </p>
-                            </div>
-                            <p className="tabular-nums">
-                              {money(invoice.remaining)}
-                            </p>
-                          </li>
-                        ))}
-                    </ul>
-                  </>
-                )}
+                <CollapsibleContent>
+                  <ItemGroup className="border-t pt-4">
+                    {[...open]
+                      .sort((a, b) =>
+                        (a.due_date || "9999").localeCompare(
+                          b.due_date || "9999",
+                        ),
+                      )
+                      .map((invoice) => (
+                        <Item
+                          key={invoice.id}
+                          size="xs"
+                          className="-mx-2.5 w-auto"
+                          render={
+                            <Link
+                              href={`/invoices?tab=invoices&invoice_id=${encodeURIComponent(invoice.id)}`}
+                              aria-label={`Rechnung ${invoice.number} öffnen`}
+                            />
+                          }
+                        >
+                          <ItemContent className="min-w-0">
+                            <ItemTitle>{invoice.number}</ItemTitle>
+                            <ItemDescription className="truncate">
+                              {invoice.buyer_name || "Ohne Kontakt"},{" "}
+                              {!invoice.due_date
+                                ? "ohne Fälligkeit"
+                                : overdue(invoice)
+                                  ? `überfällig seit ${shortDate(invoice.due_date)}`
+                                  : `fällig am ${shortDate(invoice.due_date)}`}
+                            </ItemDescription>
+                          </ItemContent>
+                          <ItemActions className="tabular-nums">
+                            {money(invoice.remaining)}
+                          </ItemActions>
+                        </Item>
+                      ))}
+                  </ItemGroup>
+                </CollapsibleContent>
               </div>
             )
           }}
         </ResourceContent>
       </CardContent>
-      <CardFooter className="flex-wrap gap-2">
-        <Button
-          variant="ghost"
-          size="sm"
-          disabled={
-            !resource.data?.some(
-              (invoice) =>
-                openStatuses.has(invoice.status) && invoice.remaining > 0,
-            )
-          }
-          onClick={() => setExpanded(!expanded)}
-          aria-expanded={expanded}
+      <CardFooter className="flex-wrap justify-between gap-2">
+        <CollapsibleTrigger
+          disabled={!hasOpen}
+          render={<Button variant="ghost" size="sm" className="group/trigger" />}
         >
-          {expanded ? "Rechnungen ausblenden" : "Rechnungen anzeigen"}
-          {expanded ? (
-            <ChevronUpIcon data-icon="inline-end" />
-          ) : (
-            <ChevronDownIcon data-icon="inline-end" />
-          )}
-        </Button>
-        <a
+          <span className="group-data-[panel-open]/trigger:hidden">Offene Rechnungen anzeigen</span>
+          <span className="hidden group-data-[panel-open]/trigger:inline">Liste ausblenden</span>
+          <ChevronDownIcon
+            data-icon="inline-end"
+            className="transition-transform group-data-[panel-open]/trigger:rotate-180"
+          />
+        </CollapsibleTrigger>
+        <Link
           href="/invoices"
-          className="ml-auto text-sm font-medium text-primary underline-offset-4 hover:underline"
+          className={cn(buttonVariants({ variant: "link", size: "sm" }))}
         >
-          Zu den Rechnungen
-        </a>
+          Alle Rechnungen
+        </Link>
       </CardFooter>
-    </Card>
+    </Collapsible>
   )
 }
 
@@ -293,7 +303,10 @@ export function CustomerRanking({ resource, retry, today }: InvoiceCardProps) {
         <CardTitle>
           <h2>Top 5 Kunden</h2>
         </CardTitle>
-        <CardDescription>Fakturierte Nettowerte · {year}</CardDescription>
+        <CardDescription>
+          Netto nach Rechnungsdatum {year}, ohne Entwürfe, Stornos und
+          Monatsleistungen
+        </CardDescription>
       </CardHeader>
       <CardContent className="flex-1">
         <ResourceContent resource={resource} retry={retry}>
@@ -318,19 +331,14 @@ export function CustomerRanking({ resource, retry, today }: InvoiceCardProps) {
             return rows.length ? (
               <Ranking rows={rows} />
             ) : (
-              <NoData title="Noch keine Kundenstatistik">
-                Finalisierte Rechnungen mit Kontakt erscheinen hier.
+              <NoData title="Noch keine Kunden abgerechnet">
+                Sobald du {year} Rechnungen an Kontakte finalisierst, stehen
+                hier die fünf größten.
               </NoData>
             )
           }}
         </ResourceContent>
       </CardContent>
-      <CardFooter>
-        <p className="text-xs text-muted-foreground">
-          Nach Rechnungsdatum, ohne Entwürfe, Stornos und Monatsleistungen. Kein
-          Zahlungseingang.
-        </p>
-      </CardFooter>
     </Card>
   )
 }
@@ -341,10 +349,11 @@ export function ProductRanking({ resource, retry, today }: InvoiceCardProps) {
     <Card className="min-w-0 [--card-spacing:--spacing(6)]">
       <CardHeader>
         <CardTitle>
-          <h2>Produkte & Dienstleistungen</h2>
+          <h2>Top 5 Artikel</h2>
         </CardTitle>
         <CardDescription>
-          Höchste fakturierte Nettowerte · {year}
+          Netto nach Rechnungsdatum {year}, nur Positionen mit Artikel, ohne
+          Monatsleistungen
         </CardDescription>
       </CardHeader>
       <CardContent className="flex-1">
@@ -386,20 +395,14 @@ export function ProductRanking({ resource, retry, today }: InvoiceCardProps) {
                 ))}
               </ol>
             ) : (
-              <NoData title="Noch keine Produktstatistik">
-                Finalisierte Rechnungspositionen mit Artikelzuordnung erscheinen
-                hier.
+              <NoData title="Noch keine Artikel abgerechnet">
+                Verwende Artikel in deinen Rechnungspositionen, dann stehen
+                hier die fünf mit dem höchsten Nettowert.
               </NoData>
             )
           }}
         </ResourceContent>
       </CardContent>
-      <CardFooter>
-        <p className="flex items-start gap-2 text-xs text-muted-foreground">
-          <ArrowDownIcon className="size-3.5 shrink-0" />
-          Ohne freie Positionen und Monatsleistungen. Kein realisierter Umsatz.
-        </p>
-      </CardFooter>
     </Card>
   )
 }

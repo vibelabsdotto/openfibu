@@ -1,13 +1,13 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
-import { ArrowLeftIcon, DownloadIcon, FileTextIcon, LinkIcon, UploadIcon, XIcon } from "lucide-react"
+import { ArrowLeftIcon, DownloadIcon, LinkIcon } from "lucide-react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Drawer, DrawerContent, DrawerDescription, DrawerFooter, DrawerHeader, DrawerTitle } from "@/components/ui/drawer"
-import { Field, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field"
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { PillTabs, PillTabsContent, PillTabsList, PillTabsTrigger } from "@/components/ui/pill-tabs"
 import { Separator } from "@/components/ui/separator"
@@ -16,8 +16,9 @@ import { Spinner } from "@/components/ui/spinner"
 import { Textarea } from "@/components/ui/textarea"
 import { authClient } from "@/lib/auth-client"
 import { confirmDocumentWrite, createDocument, currentDocumentOwner, documentError, downloadDocument, linkDocument, pendingDocumentDelete, pendingDocumentWrite, readDocument, updateDocument, type DocumentOwner, type DocumentWrite } from "@/lib/document-api"
-import { DOCUMENT_ACCEPT, documentFileIssue, documentSize, hasDocumentOriginal, isDocumentDate, type DocumentBooking, type DocumentRecord, type DocumentView } from "@/lib/documents"
+import { documentDate, documentFileIssue, documentSize, hasDocumentOriginal, isDocumentDate, type DocumentBooking, type DocumentRecord, type DocumentView } from "@/lib/documents"
 import { DocumentLinking, DocumentLinks } from "./document-linking"
+import { DocumentFileField } from "./document-file-field"
 import { DocumentPreview } from "./document-preview"
 
 import { DocumentDelete, type DocumentDeleteGuard } from "./document-delete"
@@ -66,13 +67,13 @@ export function DocumentDrawer({ documentId, userId, initialView, opener, onClos
   return <Drawer open={open} swipeDirection="right" onOpenChange={(next, details) => { if (!next) { details.cancel(); close() } }} onOpenChangeComplete={(next) => { if (!next) onClosed() }}>
     <DrawerContent className="h-dvh w-full max-w-full sm:w-[min(54rem,calc(100vw-3rem))] motion-reduce:transition-none" finalFocus={() => !deleted.current && opener.isConnected ? opener : document.getElementById("create-document")}>
       <DrawerHeader className="gap-2 p-4 pb-2 sm:p-6 sm:pb-2">
-        <DrawerTitle>{loaded?.document?.kind === "bank_source" ? "Bankimport-Nachweis" : documentId ? "Belegdetails" : "Beleg erstellen"}</DrawerTitle>
+        <DrawerTitle className="break-words">{loaded?.document?.kind === "bank_source" ? "Bankimport-Nachweis" : documentId ? loaded?.document?.number ? `Beleg ${loaded.document.number}` : "Beleg" : "Beleg hochladen"}</DrawerTitle>
         <DrawerDescription className="sr-only">{loaded?.document?.filename || "Beleg"}</DrawerDescription>
       </DrawerHeader>
-      {identityChanged ? <div className="flex flex-1 flex-col gap-4 p-4 sm:p-6"><Alert variant="destructive"><AlertTitle>Konto gewechselt</AlertTitle><AlertDescription>Der Beleg wurde ausgeblendet. Öffne die Seite im ursprünglichen Konto erneut.</AlertDescription></Alert><Button type="button" variant="outline" onClick={close}>Schließen</Button></div>
+      {identityChanged ? <div className="flex flex-1 flex-col gap-4 p-4 sm:p-6"><Alert variant="destructive"><AlertTitle>Konto gewechselt</AlertTitle><AlertDescription>Der Beleg ist ausgeblendet. Öffne die Seite im ursprünglichen Konto erneut.</AlertDescription></Alert><Button type="button" variant="outline" onClick={close}>Schließen</Button></div>
         : loaded ? <DocumentEditor key={`${loaded.owner.tenantId}:${loaded.owner.userId}:${loaded.owner.sessionId}:${documentId ?? "new"}:${revision}`} initial={loaded.document} owner={loaded.owner} initialView={initialView} onGuard={setGuard} onClose={close} onSaved={(message) => { setOpen(false); onSaved(message) }} onDeleted={(message) => { deleted.current = true; setOpen(false); onSaved(message, documentId) }} />
           : <><div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-4 sm:p-6">{error ? <Alert variant="destructive"><AlertTitle>Beleg nicht geladen</AlertTitle><AlertDescription>{error}<Button type="button" variant="outline" onClick={() => { setError(null); setRevision((value) => value + 1) }}>Erneut laden</Button></AlertDescription></Alert> : <div role="status" aria-label="Beleg wird geladen" className="flex flex-col gap-6"><Skeleton className="h-10 w-2/3" /><Skeleton className="h-40 w-full" /><Skeleton className="h-28 w-full" /></div>}</div><Separator /><DrawerFooter className="flex-row justify-end p-4 sm:px-6"><Button variant="outline" onClick={close}>Schließen</Button></DrawerFooter></>}
-      <AlertDialog open={discard} onOpenChange={setDiscard}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>{guard.uncertain ? "Ungeklärten Auftrag schließen?" : "Änderungen verwerfen?"}</AlertDialogTitle><AlertDialogDescription>{guard.uncertain ? "Der Vorgang kann bereits gespeichert sein. Der offene Auftrag bleibt in diesem Browser gesperrt, bis der gespeicherte Stand bestätigt wurde. Schließen macht keine Speicherung rückgängig." : "Deine ungespeicherten Eingaben gehen verloren. Gespeicherte Belege und Originaldateien bleiben unverändert."}</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Weiter bearbeiten</AlertDialogCancel><AlertDialogAction variant="destructive" onClick={() => { setDiscard(false); setOpen(false) }}>{guard.uncertain ? "Trotzdem schließen" : "Verwerfen"}</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
+      <AlertDialog open={discard} onOpenChange={setDiscard}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>{guard.uncertain ? "Ungeklärten Auftrag schließen?" : "Änderungen verwerfen?"}</AlertDialogTitle><AlertDialogDescription>{guard.uncertain ? "Der Auftrag ist vielleicht schon gespeichert. Er bleibt in diesem Browser gesperrt, bis du den gespeicherten Stand geprüft hast." : "Deine Eingaben gehen verloren. Gespeicherte Belege bleiben unverändert."}</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Weiter bearbeiten</AlertDialogCancel><AlertDialogAction variant="destructive" onClick={() => { setDiscard(false); setOpen(false) }}>{guard.uncertain ? "Trotzdem schließen" : "Verwerfen"}</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
     </DrawerContent>
   </Drawer>
 }
@@ -137,15 +138,15 @@ function DocumentEditor({ initial, owner, initialView, onGuard, onClose, onSaved
     setFileVersion((value) => value + 1)
     setError(null)
   }
-  async function run(work: (signal: AbortSignal) => Promise<DocumentRecord>, message: string) {
+  async function run(work: (signal: AbortSignal) => Promise<DocumentRecord>, message: string | ((document: DocumentRecord) => string)) {
     if (action.current) return
     const controller = new AbortController()
     action.current = controller
     setBusy(true)
     setError(null)
     try {
-      await work(AbortSignal.any([controller.signal, AbortSignal.timeout(60000)]))
-      if (!controller.signal.aborted) { setPending(null); onSaved(message) }
+      const saved = await work(AbortSignal.any([controller.signal, AbortSignal.timeout(60000)]))
+      if (!controller.signal.aborted) { setPending(null); onSaved(typeof message === "function" ? message(saved) : message) }
     } catch (error) {
       if (!controller.signal.aborted) {
         setError(documentError(error))
@@ -163,55 +164,63 @@ function DocumentEditor({ initial, owner, initialView, onGuard, onClose, onSaved
       return
     }
     if (initial) {
-      if (dirty) void run((signal) => updateDocument(initial, info, owner, signal), "Beleg gespeichert")
+      if (dirty) void run((signal) => updateDocument(initial, info, owner, signal), "Beschreibung gespeichert")
     } else {
       const next = { file: !file ? "Bitte eine Originaldatei auswählen." : documentFileIssue(file) ?? undefined, date: !isDocumentDate(date) ? "Bitte das tatsächliche Belegdatum angeben." : undefined }
       setIssues(next)
       if (next.file || next.date || !file) { setView("data"); return }
-      void run((signal) => createDocument(file, date, info, owner, signal), "Beleg gespeichert")
+      void run((signal) => createDocument(file, date, info, owner, signal), (saved) => saved.number ? `Beleg ${saved.number} hochgeladen` : "Beleg hochgeladen")
     }
   }
-  const feedback = (error || pending || deletion.uncertain) && <Alert variant="destructive"><AlertTitle>{pending ? "Speicherung noch nicht bestätigt" : deletion.uncertain ? "Löschung noch nicht bestätigt" : "Bitte Angaben prüfen"}</AlertTitle><AlertDescription>
+  function clearFile() {
+    setFile(null)
+    setFileVersion((value) => value + 1)
+    setIssues((current) => ({ ...current, file: undefined }))
+    if (input.current) input.current.value = ""
+  }
+  const feedback = (error || pending || deletion.uncertain) && <Alert variant="destructive"><AlertTitle>{pending ? "Speicherung noch nicht bestätigt" : deletion.uncertain ? "Löschung noch nicht bestätigt" : "Nicht gespeichert"}</AlertTitle><AlertDescription>
     {error && <p className="break-words">{error}</p>}
-    {deletion.uncertain && <p>Ein Löschauftrag ist noch ungeklärt. Die angezeigten Angaben können vom Stand vor dem Löschen stammen. Prüfe den Löschstatus unten oder öffne den Auftrag über die Belegübersicht. Weitere Änderungen bleiben gesperrt.</p>}
-    {pending && <><p>Dieser Vorgang kann bereits gespeichert sein. Nicht erneut hochladen oder verknüpfen. „Gespeicherten Stand prüfen“ liest nur zurück und sendet keinen neuen Auftrag.</p><p className="break-all">{pending.filename || "Beleg ohne Originaldatei"}{pending.documentId ? ` · ${pending.documentId}` : ""}</p><Button type="button" variant="outline" className="h-auto min-h-8 whitespace-normal" disabled={busy} onClick={() => void run((signal) => confirmDocumentWrite(owner, signal), pending.type === "link" ? "Verknüpfung bestätigt" : "Gespeicherten Beleg bestätigt")}>{busy && <Spinner data-icon="inline-start" />}Gespeicherten Stand prüfen</Button></>}
+    {deletion.uncertain && <p>Ein Löschauftrag ist noch offen. Prüfe den Löschstatus, bevor du weiter änderst.</p>}
+    {pending && <><p>Der Vorgang ist vielleicht schon gespeichert. Lade nicht erneut hoch, sondern prüfe den gespeicherten Stand. Dabei wird nichts gesendet.</p><p className="break-all text-xs">{pending.filename || "Beleg ohne Originaldatei"}{pending.documentId && <span className="block">{pending.documentId}</span>}</p><Button type="button" variant="outline" className="h-auto min-h-8 whitespace-normal" disabled={busy} onClick={() => void run((signal) => confirmDocumentWrite(owner, signal), pending.type === "link" ? "Verknüpfung bestätigt" : "Gespeicherten Beleg bestätigt")}>{busy && <Spinner data-icon="inline-start" />}Gespeicherten Stand prüfen</Button></>}
   </AlertDescription></Alert>
-  const dataFields = <div className="flex flex-col gap-6">
-    {archived && <Badge variant="outline" className="self-start">Archiviert</Badge>}
-    <FieldSet disabled={locked}><FieldLegend>Originaldatei</FieldLegend>
-      {initial ? <div className="flex min-w-0 flex-col gap-3"><div className="flex items-start gap-3"><FileTextIcon className="mt-0.5 size-5 shrink-0 text-muted-foreground" /><div className="flex min-w-0 flex-col gap-1"><p className="break-all">{initial.filename || "Ohne Originaldatei"}</p>{initial.bytes > 0 && <p className="text-xs text-muted-foreground">{documentSize(initial.bytes)}</p>}</div></div>{bankSource && <Badge variant="outline" className="self-start">Bankimport-Nachweis</Badge>}</div>
-        : <Field data-invalid={!!issues.file} data-disabled={locked}><div className="flex flex-col gap-3 rounded-lg border border-dashed p-5 sm:p-6" onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = locked ? "none" : "copy" }} onDrop={(event) => { event.preventDefault(); if (!locked) choose(event.dataTransfer.files) }}>
-          <UploadIcon className="size-6 text-muted-foreground" /><FieldLabel htmlFor="document-file">Datei auswählen oder hier hineinziehen</FieldLabel>
-          <Input ref={input} id="document-file" type="file" accept={DOCUMENT_ACCEPT} aria-invalid={!!issues.file} aria-describedby="document-file-help" disabled={locked} onChange={(event) => { if (event.target.files?.length) choose(event.target.files) }} />
-          <FieldDescription id="document-file-help">PDF, PNG, JPEG, XML, Text oder ZIP. Höchstens 10 MB. Die Datei wird erst beim Speichern hochgeladen.</FieldDescription>
-          {file && <div className="flex min-w-0 items-start justify-between gap-3"><p className="min-w-0 break-all text-sm">{file.name} · {documentSize(file.size)}</p><Button type="button" variant="ghost" size="icon-sm" aria-label="Ausgewählte Datei entfernen" disabled={locked} onClick={() => { setFile(null); setFileVersion((value) => value + 1); if (input.current) input.current.value = "" }}><XIcon /></Button></div>}
-        </div>{issues.file && <FieldDescription role="alert">{issues.file}</FieldDescription>}</Field>}
-    </FieldSet>
-    <FieldSet disabled={locked}><FieldLegend>{bankSource ? "Import-Nachweis" : "Belegangaben"}</FieldLegend><FieldGroup className="grid gap-5 sm:grid-cols-2">
-      <Field><FieldLabel htmlFor="document-number">{bankSource ? "Import-Nachweis-ID" : "Belegnummer"}</FieldLabel><Input id="document-number" value={initial?.number ?? "Wird beim Speichern vergeben"} readOnly /><FieldDescription>{bankSource ? "Technische Kennung des Nachweises. Keine Rechnungsnummer und nicht aus dem Belegnummernkreis." : "Automatisch aus dem Belegnummernkreis."}</FieldDescription></Field>
-      <Field data-invalid={!!issues.date}><FieldLabel htmlFor="document-date">{bankSource ? "Nachweisdatum" : "Belegdatum"}{!initial && " *"}</FieldLabel><Input id="document-date" type="date" required={!initial} readOnly={!!initial} disabled={locked} value={date} aria-invalid={!!issues.date} aria-describedby={issues.date ? "document-date-error" : undefined} onChange={(event) => { setDate(event.target.value); setIssues((current) => ({ ...current, date: undefined })) }} />{bankSource && <FieldDescription>Datum des Bankimport-Nachweises, kein Rechnungsdatum.</FieldDescription>}{issues.date && <FieldDescription id="document-date-error" role="alert">{issues.date}</FieldDescription>}</Field>
-    </FieldGroup><Field><FieldLabel htmlFor="document-info">Beschreibung</FieldLabel><Textarea id="document-info" value={info} disabled={locked} onChange={(event) => setInfo(event.target.value)} rows={4} placeholder={bankSource ? "Beschreibung des Bankimport-Nachweises" : "Worum geht es bei diesem Beleg?"} /></Field></FieldSet>
-    {initial && <><Separator /><DocumentLinks document={initial} />{!bankSource && !archived && dirty && <p className="text-xs text-muted-foreground">Speichere die geänderte Beschreibung, bevor du einen Vorgang verknüpfst.</p>}{!bankSource && !archived && !hasDocumentOriginal(initial) && <p className="text-xs text-muted-foreground">Für eine neue Verknüpfung wird eine prüfbare Originaldatei benötigt.</p>}</>}
+  const infoField = <Field><FieldLabel htmlFor="document-info">Beschreibung</FieldLabel><Textarea id="document-info" value={info} disabled={locked} onChange={(event) => setInfo(event.target.value)} rows={3} placeholder={bankSource ? "Notiz zum Nachweis" : "Zum Beispiel: Hosting März, Laptop, Bahnticket"} /></Field>
+  const createFields = <FieldGroup>
+    <DocumentFileField id="document-file" file={file} issue={issues.file} disabled={locked} inputRef={input} onChoose={choose} onClear={clearFile} />
+    <Field data-invalid={!!issues.date}><FieldLabel htmlFor="document-date">Belegdatum</FieldLabel><Input id="document-date" type="date" className="sm:max-w-xs" required disabled={locked} value={date} aria-invalid={!!issues.date} aria-describedby={issues.date ? "document-date-error" : "document-date-help"} onChange={(event) => { setDate(event.target.value); setIssues((current) => ({ ...current, date: undefined })) }} />{issues.date ? <FieldError id="document-date-error">{issues.date}</FieldError> : <FieldDescription id="document-date-help">Datum auf dem Beleg. Die Belegnummer vergibt OpenFibu beim Speichern.</FieldDescription>}</Field>
+    {infoField}
+    {file && <div className="flex min-h-96 flex-col overflow-hidden rounded-lg border"><DocumentPreview key={fileVersion} file={file} owner={owner} /></div>}
+  </FieldGroup>
+  const dataFields = initial && <div className="flex flex-col gap-6">
+    <dl className="grid gap-4 text-sm sm:grid-cols-3">
+      <div className="flex flex-col gap-1"><dt className="text-muted-foreground">{bankSource ? "Nachweis-ID" : "Belegnummer"}</dt><dd className="break-all font-medium">{initial.number || "Ohne Nummer"}</dd></div>
+      <div className="flex flex-col gap-1"><dt className="text-muted-foreground">{bankSource ? "Nachweisdatum" : "Belegdatum"}</dt><dd>{documentDate(initial.date)}</dd></div>
+      <div className="flex min-w-0 flex-col gap-1"><dt className="text-muted-foreground">Originaldatei</dt><dd className="break-all">{initial.filename || "Keine Datei"}{initial.bytes > 0 && <span className="block text-xs text-muted-foreground">{documentSize(initial.bytes)}</span>}</dd></div>
+    </dl>
+    {(archived || bankSource) && <div className="flex flex-wrap gap-2">{archived && <Badge variant="outline">Archiviert</Badge>}{bankSource && <Badge variant="outline">Bankimport-Nachweis, keine Rechnung</Badge>}</div>}
+    <FieldGroup>{infoField}</FieldGroup>
+    <Separator />
+    <DocumentLinks document={initial} onLink={!bankSource && !archived && hasDocumentOriginal(initial) && !locked && !dirty ? () => setView("link") : undefined} />
+    {!bankSource && !archived && !hasDocumentOriginal(initial) && <p className="text-xs text-muted-foreground">Ohne Originaldatei ist keine neue Verknüpfung möglich.</p>}
+    {!bankSource && !archived && dirty && <p className="text-xs text-muted-foreground">Speichere zuerst die Beschreibung, dann kannst du verknüpfen.</p>}
   </div>
   return <form className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" noValidate onSubmit={(event) => { event.preventDefault(); save() }}>
-    {view === "link" && initial && !bankSource && !archived ? <>
-
-      <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-4 sm:p-6">{feedback}<DocumentLinking document={initial} owner={owner} selected={selected} onSelect={setSelected} disabled={locked} /></div>
-    </> : <PillTabs value={view} onValueChange={(value) => { if (!actionBusy && (value === "data" || value === "preview")) setView(value) }} className="min-h-0 flex-1 gap-0 overflow-hidden">
-      <div className="flex shrink-0 px-4 pb-4 sm:px-6 sm:pb-6"><PillTabsList aria-label={bankSource ? "Nachweisansicht" : "Belegansicht"}><PillTabsTrigger value="data" disabled={actionBusy}>Daten</PillTabsTrigger><PillTabsTrigger value="preview" disabled={actionBusy}>Vorschau</PillTabsTrigger></PillTabsList></div>
-      <Separator />
-      <PillTabsContent value="data" keepMounted className="overflow-y-auto p-4 sm:p-6"><div className="flex flex-col gap-6">{feedback}{dataFields}</div></PillTabsContent>
-      <PillTabsContent value="preview" className="flex min-h-0 flex-1 flex-col overflow-y-auto">{feedback && <div className="p-4 pb-0 sm:px-6">{feedback}</div>}<DocumentPreview key={fileVersion} documentId={initial?.id} file={file} owner={owner} /></PillTabsContent>
-    </PillTabs>}
-    <Separator /><DrawerFooter className="flex-row flex-wrap justify-end gap-2 p-4 sm:px-6">
-      {initial && <div className="mr-auto flex flex-wrap gap-2">
+    {!initial ? <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-4 sm:p-6">{feedback}{createFields}</div>
+      : view === "link" && !bankSource && !archived ? <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-4 sm:p-6">{feedback}<DocumentLinking document={initial} owner={owner} selected={selected} onSelect={setSelected} disabled={locked} /></div>
+        : <PillTabs value={view} onValueChange={(value) => { if (!actionBusy && (value === "data" || value === "preview")) setView(value) }} className="min-h-0 flex-1 gap-0 overflow-hidden">
+          <div className="flex shrink-0 px-4 pb-4 sm:px-6"><PillTabsList aria-label={bankSource ? "Nachweisansicht" : "Belegansicht"}><PillTabsTrigger value="data" disabled={actionBusy}>Angaben</PillTabsTrigger><PillTabsTrigger value="preview" disabled={actionBusy}>Vorschau</PillTabsTrigger></PillTabsList></div>
+          <Separator />
+          <PillTabsContent value="data" keepMounted className="overflow-y-auto p-4 sm:p-6"><div className="flex flex-col gap-6">{feedback}{dataFields}</div></PillTabsContent>
+          <PillTabsContent value="preview" className="flex min-h-0 flex-1 flex-col overflow-y-auto">{feedback && <div className="p-4 pb-0 sm:px-6">{feedback}</div>}<DocumentPreview key={fileVersion} documentId={initial.id} file={null} owner={owner} /></PillTabsContent>
+        </PillTabs>}
+    <Separator /><DrawerFooter className="flex-row flex-wrap items-center justify-end gap-2 p-4 sm:px-6">
+      {initial && view !== "link" && <div className="mr-auto flex flex-wrap gap-2">
         <DocumentDelete document={initial} owner={owner} disabled={busy || !!pending || archived} dirty={dirty} onGuard={setDeletion} onDeleted={() => onDeleted("Beleg gelöscht")} />
       </div>}
-      {view === "link" && <Button type="button" variant="outline" disabled={actionBusy} onClick={() => setView("data")}><ArrowLeftIcon data-icon="inline-start" />Zurück</Button>}
-      {initial && !bankSource && !archived && view !== "link" && <Button type="button" variant="outline" disabled={locked || dirty || !hasDocumentOriginal(initial)} onClick={() => setView("link")}><LinkIcon data-icon="inline-start" />Verknüpfen</Button>}
-      {initial && hasDocumentOriginal(initial) && <Button type="button" variant="outline" disabled={actionBusy || deletion.uncertain} onClick={() => void download()}><DownloadIcon data-icon="inline-start" />Original</Button>}
+      {view === "link" && <Button type="button" variant="outline" className="mr-auto" disabled={actionBusy} onClick={() => { setSelected(null); setView("data") }}><ArrowLeftIcon data-icon="inline-start" />Zurück</Button>}
+      {initial && hasDocumentOriginal(initial) && view !== "link" && <Button type="button" variant="outline" disabled={actionBusy || deletion.uncertain} onClick={() => void download()}><DownloadIcon data-icon="inline-start" />Herunterladen</Button>}
+      {initial && !bankSource && !archived && view === "preview" && <Button type="button" variant="outline" disabled={locked || dirty || !hasDocumentOriginal(initial)} onClick={() => setView("link")}><LinkIcon data-icon="inline-start" />Verknüpfen</Button>}
       <Button type="button" variant="outline" disabled={actionBusy} onClick={onClose}>{dirty ? "Abbrechen" : "Schließen"}</Button>
-      {!archived && (view !== "preview" || !initial || dirty) && <Button type="submit" disabled={locked || (view === "link" ? !selected || !initial || !hasDocumentOriginal(initial) : !!initial && !dirty)}>{busy ? <Spinner data-icon="inline-start" /> : view === "link" ? <LinkIcon data-icon="inline-start" /> : null}{busy ? "Wird geprüft …" : view === "link" ? "Verknüpfen" : initial ? "Änderungen speichern" : "Beleg speichern"}</Button>}
+      {!archived && (!initial || dirty || busy || view === "link") && <Button type="submit" disabled={locked || (view === "link" ? !selected || !initial || !hasDocumentOriginal(initial) : !!initial && !dirty)}>{busy ? <Spinner data-icon="inline-start" /> : view === "link" ? <LinkIcon data-icon="inline-start" /> : null}{busy ? "Wird gespeichert …" : view === "link" ? "Verknüpfen" : initial ? "Beschreibung speichern" : "Beleg hochladen"}</Button>}
     </DrawerFooter>
   </form>
 }

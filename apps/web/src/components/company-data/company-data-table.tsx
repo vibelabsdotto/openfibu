@@ -25,12 +25,15 @@ import {
   Building2Icon,
   ChevronLeftIcon,
   ChevronRightIcon,
+  CopyIcon,
   MoreHorizontalIcon,
   PackageIcon,
   PencilIcon,
+  PlusIcon,
   RefreshCwIcon,
   SearchIcon,
   Trash2Icon,
+  UserIcon,
   UsersIcon,
   XIcon,
 } from "lucide-react";
@@ -69,6 +72,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import {
   Table,
   TableBody,
@@ -87,6 +91,8 @@ export type CompanyDataRow = {
   delete_block_reason?: string | null;
   id: string;
   name: string;
+  /** Contacts only: person instead of company. */
+  person: boolean;
   detail: string;
   search: string;
   email: string;
@@ -217,7 +223,7 @@ function RowActions({
             } catch {
               toast.add({ title: "ID konnte nicht kopiert werden", description: row.id, type: "error" });
             }
-          }}>ID kopieren</DropdownMenuItem>
+          }}><CopyIcon />ID kopieren</DropdownMenuItem>
           <DropdownMenuItem
             variant="destructive"
             disabled={disabled || pending}
@@ -228,7 +234,7 @@ function RowActions({
           </DropdownMenuItem>
           {pending && <DropdownMenuItem onClick={openDelete}>Löschstatus prüfen</DropdownMenuItem>}
         </DropdownMenuGroup>
-        {hint && <p id={reasonId} className="px-2 py-1.5 text-xs text-muted-foreground [overflow-wrap:anywhere]">{removal.loading && hint === "Zuerst offene Änderungen oder Aufträge abschließen." ? "Die Liste wird aktualisiert. Bitte den aktuellen Stand abwarten." : hint}</p>}
+        {hint && <p id={reasonId} className="px-2 py-1.5 text-xs text-muted-foreground [overflow-wrap:anywhere]">{removal.loading && hint === "Zuerst offene Änderungen oder Aufträge abschließen." ? "Die Liste wird gerade aktualisiert." : hint}</p>}
       </DropdownMenuContent>
     </DropdownMenu>
     )}
@@ -244,7 +250,7 @@ function TypeBadges({ types }: { types: string[] }) {
           </Badge>
         ))
       ) : (
-        <span className="text-muted-foreground">Nicht zugeordnet</span>
+        <span className="text-muted-foreground">Keine</span>
       )}
     </div>
   );
@@ -266,43 +272,50 @@ function columnsFor(area: CompanyArea, onOpen: OpenCompanyData) {
     };
   const columns = helper.columns([
     helper.accessor("name", {
-      header: header(
-        product ? "Produkt" : area === "own" ? "Unternehmen" : "Kontakt",
-      ),
-      meta: { headerClassName: "pl-3", cellClassName: "min-w-0 py-4 pl-4" },
+      header: header("Name"),
+      meta: { headerClassName: "pl-3 md:w-[34%]", cellClassName: "min-w-0 py-3 pl-4" },
       sortFn: (a, b) => collator.compare(a.original.name, b.original.name),
       filterFn: (row, _id, value: string) =>
         row.original.search
           .toLocaleLowerCase("de-DE")
           .includes(value.trim().toLocaleLowerCase("de-DE")),
       cell: ({ row: { original: row } }) => (
-        <div className="flex min-w-0 flex-col items-start gap-1.5">
-          <Button
-            data-company-open
-            variant="link"
-            className="h-auto max-w-full justify-start whitespace-normal p-0 text-left [overflow-wrap:anywhere]"
-            aria-label={`${row.name} ${row.archived ? "ansehen" : "bearbeiten"}`}
-            onClick={(event) => onOpen(row.id, event.currentTarget)}
-          >
-            {row.name}
-          </Button>
-          {row.archived && <Badge variant="outline">Archiviert</Badge>}
-          {row.detail && (
-            <span
-              className="max-w-full truncate text-xs text-muted-foreground"
-              title={row.detail}
+        <div className="flex min-w-0 items-start gap-2">
+          {!product && (row.person ? <UserIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" role="img" aria-label="Person" />
+            : <Building2Icon className="mt-0.5 size-4 shrink-0 text-muted-foreground" role="img" aria-label="Unternehmen" />)}
+          <div className="flex min-w-0 flex-1 flex-col items-start gap-1">
+            <Button
+              data-company-open
+              variant="link"
+              className="h-auto max-w-full justify-start whitespace-normal p-0 text-left [overflow-wrap:anywhere]"
+              aria-label={`${row.name} ${row.archived ? "ansehen" : "bearbeiten"}`}
+              onClick={(event) => onOpen(row.id, event.currentTarget)}
             >
-              {row.detail}
-            </span>
-          )}
-          <div className="md:hidden">
-            {product ? (
-              <Badge variant={row.active ? "secondary" : "outline"}>
-                {row.active ? "Aktiv" : "Inaktiv"}
-              </Badge>
-            ) : (
-              <TypeBadges types={row.types} />
+              {row.name}
+            </Button>
+            {row.archived && <Badge variant="outline">Archiviert</Badge>}
+            {row.detail && (
+              <span
+                className="max-w-full truncate text-xs text-muted-foreground"
+                title={row.detail}
+              >
+                {row.detail}
+              </span>
             )}
+            {!product && (row.email || row.place) && (
+              <span className="max-w-full truncate text-xs text-muted-foreground md:hidden">
+                {row.email || row.place}
+              </span>
+            )}
+            <div className="md:hidden">
+              {product ? (
+                <Badge variant={row.active ? "secondary" : "outline"}>
+                  {row.active ? "Aktiv" : "Inaktiv"}
+                </Badge>
+              ) : area !== "own" && row.types.length > 0 && (
+                <TypeBadges types={row.types} />
+              )}
+            </div>
           </div>
         </div>
       ),
@@ -348,7 +361,7 @@ function columnsFor(area: CompanyArea, onOpen: OpenCompanyData) {
       ),
     }),
     helper.accessor("email", {
-      header: header("Kontaktangaben"),
+      header: header("E-Mail und Telefon"),
       sortFn: "text",
       meta: {
         headerClassName: "hidden md:table-cell",
@@ -356,15 +369,16 @@ function columnsFor(area: CompanyArea, onOpen: OpenCompanyData) {
       },
       cell: ({ row }) => (
         <div className="flex min-w-0 flex-col gap-1">
-          <span className="truncate" title={row.original.email}>
-            {row.original.email || "Keine E-Mail"}
-          </span>
-          <span
+          {row.original.email && <span className="truncate" title={row.original.email}>
+            {row.original.email}
+          </span>}
+          {row.original.phone && <span
             className="truncate text-xs text-muted-foreground"
             title={row.original.phone}
           >
-            {row.original.phone || "Keine Telefonnummer"}
-          </span>
+            {row.original.phone}
+          </span>}
+          {!row.original.email && !row.original.phone && <span className="text-muted-foreground">Keine Angaben</span>}
         </div>
       ),
     }),
@@ -377,29 +391,29 @@ function columnsFor(area: CompanyArea, onOpen: OpenCompanyData) {
       },
       cell: ({ getValue }) => (
         <span className="block truncate" title={getValue()}>
-          {getValue() || "Nicht angegeben"}
+          {getValue()}
         </span>
       ),
     }),
     helper.accessor("registration", {
-      header: header("Steuerkennung"),
+      header: header("Steuerangaben"),
       sortFn: "text",
       meta: {
         headerClassName: "hidden xl:table-cell",
         cellClassName: "hidden xl:table-cell",
       },
-      cell: ({ getValue }) => (
+      cell: ({ getValue }) => getValue() ? (
         <span className="block truncate" title={getValue()}>
-          {getValue() || "Noch nicht hinterlegt"}
+          {getValue()}
         </span>
-      ),
+      ) : <span className="text-muted-foreground">Fehlt</span>,
     }),
     helper.accessor("types", {
       header: () => "Zuordnung",
       enableSorting: false,
       filterFn: (row, _id, value: string) => row.original.types.includes(value),
       meta: {
-        headerClassName: "hidden md:table-cell",
+        headerClassName: "hidden w-40 md:table-cell",
         cellClassName: "hidden md:table-cell",
       },
       cell: ({ getValue }) => <TypeBadges types={getValue()} />,
@@ -442,6 +456,11 @@ const nouns = {
   contacts: "Kontakte",
   own: "Unternehmen",
   products: "Produkte",
+};
+const singular = {
+  contacts: "Kontakt",
+  own: "Unternehmen",
+  products: "Produkt",
 };
 
 export function CompanyDataTable({
@@ -508,12 +527,12 @@ export function CompanyDataTable({
     area === "products"
       ? "Produkt anlegen"
       : area === "own"
-        ? "Unternehmen hinzufügen"
+        ? "Unternehmen anlegen"
         : "Kontakt anlegen";
   return (
     <RemovalContext.Provider value={{ resource: area === "products" ? "articles" : "contacts", owner, loading, onRemoved, finalFocus }}>
     <div className="flex min-w-0 flex-col gap-4">
-      <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
+      {(data.length > 0 || hasFilters) && <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
         <InputGroup className="min-w-0 sm:max-w-sm sm:flex-1">
           <InputGroupInput
             aria-label={`${nouns[area]} durchsuchen`}
@@ -563,26 +582,29 @@ export function CompanyDataTable({
             </Select>
           )}
           {hasFilters && (
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label="Filter zurücksetzen"
-              onClick={reset}
-            >
-              <XIcon />
+            <Button variant="ghost" onClick={reset}>
+              <XIcon data-icon="inline-start" />
+              Zurücksetzen
             </Button>
           )}
-          <Button
-            variant="outline"
-            size="icon"
-            aria-label={`${nouns[area]} aktualisieren`}
-            disabled={loading}
-            onClick={onRefresh}
-          >
-            <RefreshCwIcon />
-          </Button>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label={`${nouns[area]} neu laden`}
+                  disabled={loading}
+                  onClick={onRefresh}
+                />
+              }
+            >
+              <RefreshCwIcon />
+            </TooltipTrigger>
+            <TooltipContent>Neu laden</TooltipContent>
+          </Tooltip>
         </div>
-      </div>
+      </div>}
       {!count ? (
         <Empty className="min-h-72 rounded-xl border bg-background">
           <EmptyHeader>
@@ -591,7 +613,7 @@ export function CompanyDataTable({
             </EmptyMedia>
             <EmptyTitle>
               {hasFilters
-                ? `Keine passenden ${nouns[area]}`
+                ? "Keine Treffer"
                 : archived ? `Keine ${nouns[area]} im Archiv` : area === "own"
                   ? "Dein Unternehmen hinterlegen"
                   : `Noch keine ${nouns[area]}`}
@@ -600,10 +622,10 @@ export function CompanyDataTable({
               {hasFilters
                 ? "Ändere die Suche oder setze die Filter zurück."
                 : archived ? "Entfernte Datensätze erscheinen hier. Die gespeicherten Angaben bleiben erhalten." : area === "products"
-                  ? "Hinterlege Produkte und Dienstleistungen mit Einheit, Nettopreis und Umsatzsteuer für deine Rechnungen."
+                  ? "Lege Produkte und Leistungen mit Preis und Umsatzsteuer an. In Rechnungen wählst du sie dann einfach aus."
                   : area === "own"
-                    ? "Pflege die Firmierung, Rechnungsanschrift und Steuerangaben deines Unternehmens."
-                    : "Lege Kunden, Lieferanten und weitere Geschäftspartner an. Ein Kontakt kann mehrere Zuordnungen haben."}
+                    ? "Name, Anschrift und Steuernummer erscheinen als Absender auf deinen Rechnungen."
+                    : "Lege Kunden und Lieferanten an. Ein Kontakt kann beides sein."}
             </EmptyDescription>
           </EmptyHeader>
           {(!archived || hasFilters) && <Button
@@ -612,6 +634,7 @@ export function CompanyDataTable({
               hasFilters ? reset() : onCreate(event.currentTarget)
             }
           >
+            {!hasFilters && <PlusIcon data-icon="inline-start" />}
             {hasFilters ? "Filter zurücksetzen" : createLabel}
           </Button>}
         </Empty>
@@ -694,10 +717,9 @@ export function CompanyDataTable({
           </div>
           <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
             <p className="text-xs text-muted-foreground" aria-live="polite">
-              {pageIndex * 25 + 1}–{Math.min((pageIndex + 1) * 25, count)} von{" "}
-              {count} {nouns[area]}
+              {pageCount > 1 ? `${pageIndex * 25 + 1}–${Math.min((pageIndex + 1) * 25, count)} von ${count} ${nouns[area]}` : `${count} ${count === 1 ? singular[area] : nouns[area]}`}
             </p>
-            <Pagination
+            {pageCount > 1 && <Pagination
               className="mx-0 w-auto"
               aria-label={`${nouns[area]}seiten`}
             >
@@ -730,7 +752,7 @@ export function CompanyDataTable({
                   </Button>
                 </PaginationItem>
               </PaginationContent>
-            </Pagination>
+            </Pagination>}
           </div>
         </>
       )}

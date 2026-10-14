@@ -1,4 +1,5 @@
 import { currentInvoiceOwner, type InvoiceOwner } from "@/lib/invoice-api"
+import { confirmedRead } from "@/lib/session-check"
 import {
   companyDataSnapshot, isCompanyDataId, matchesContact, matchesProduct, sameCompanyData, validateCompanyData,
   type CompanyDataKind, type CompanyDataPayload, type CompanyDataRecord, type Contact, type ContactForm,
@@ -69,10 +70,9 @@ export async function readCompanyData(kind: "articles", id: string, owner: Compa
 export async function readCompanyData(kind: CompanyDataKind, id: string, owner: CompanyDataOwner, signal: AbortSignal): Promise<CompanyDataRecord>
 export async function readCompanyData(kind: CompanyDataKind, id: string, owner: CompanyDataOwner, signal: AbortSignal): Promise<CompanyDataRecord> {
   if (!isCompanyDataId(id)) throw new Error("Die Datensatz-ID ist ungültig.")
-  await ownerCheck(owner, signal)
-  const row = validateCompanyData(kind, await request(`/v1/${kind}/${encodeURIComponent(id)}`, signal), id)
-  await ownerCheck(owner, signal)
-  return row
+  // Read only: dispatch first and confirm the owner right after it, in parallel.
+  const read = request(`/v1/${kind}/${encodeURIComponent(id)}`, signal)
+  return validateCompanyData(kind, await confirmedRead(read, ownerCheck(owner, signal)), id)
 }
 export async function confirmCompanyData(attempt: CompanyDataAttempt, signal: AbortSignal, candidateId = attempt.id) {
   if (!candidateId) throw new Error("Die Anlageantwort enthielt keine bestätigte ID. Zuerst die Liste prüfen und den vorhandenen Datensatz auswählen; nicht erneut anlegen.")

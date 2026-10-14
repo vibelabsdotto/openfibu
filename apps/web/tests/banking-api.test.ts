@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { accountMappingError, BankingApiError, bankingConfigurationMessage, bankingError, bankingRequest, bankingRequestTimeout, currentBankingOwner, decoupledDelay, endpointHost, loadBankConnections, validateBankConnection, type BankAccount, type BankConnection, type BankOperation, type DiscoveredAccount } from "@/lib/banking-api"
+import { authClient } from "@/lib/auth-client"
+
+// Owner checks read the session through the shared Better Auth reader.
+vi.mock("@/lib/auth-client", () => ({ authClient: { getSession: vi.fn() } }))
+const getSession = vi.mocked(authClient.getSession) as unknown as ReturnType<typeof vi.fn>
 
 const owner = { userId: "user-1", tenantId: "tenant-1", sessionId: "session-1" }
 const connection: BankConnection = { id: "connection-1", name: "Testbank", bank_id: "12345678", bank_url: "https://bank.example/fints", user_id_hint: "••1", status: "draft", selected_tan_method_id: null, selected_tan_media_name: null, last_sync_at: null, accounts: [] }
@@ -63,18 +68,17 @@ describe("Banking request privacy and owner binding", () => {
     expect(message).not.toMatch(/anderer Vorgang|parallel|geändert|aktuell|lade|anmeld|private-fixture-pin/i)
   })
   it("binds continuation to the exact user, tenant and auth session", async () => {
-    const fetch = vi.fn().mockResolvedValue(response({ user: { id: owner.userId, tenantId: owner.tenantId }, session: { id: owner.sessionId } })); vi.stubGlobal("fetch", fetch)
+    getSession.mockResolvedValue({ data: { user: { id: owner.userId, tenantId: owner.tenantId }, session: { id: owner.sessionId } }, error: null })
     expect(await currentBankingOwner(owner.userId, owner)).toEqual(owner)
-    expect(fetch.mock.calls[0][0]).toBe("/api/auth/get-session?disableCookieCache=true")
+    expect(getSession).toHaveBeenCalledWith({ query: { disableCookieCache: true }, fetchOptions: { cache: "no-store" } })
     for (const changed of [{ ...owner, userId: "other" }, { ...owner, tenantId: "other" }, { ...owner, sessionId: "other" }]) {
-      fetch.mockResolvedValueOnce(response({ user: { id: changed.userId, tenantId: changed.tenantId }, session: { id: changed.sessionId } }))
+      getSession.mockResolvedValueOnce({ data: { user: { id: changed.userId, tenantId: changed.tenantId }, session: { id: changed.sessionId } }, error: null })
       await expect(currentBankingOwner(owner.userId, owner)).rejects.toThrow("geändert")
     }
   })
   it("rejects expired or disabled sessions", async () => {
-    const fetch = vi.fn(); vi.stubGlobal("fetch", fetch)
     for (const payload of [null, { user: { id: owner.userId, tenantId: owner.tenantId, disabled: true }, session: { id: owner.sessionId } }, { user: { id: owner.userId, tenantId: owner.tenantId }, session: { id: owner.sessionId, expiresAt: "2000-01-01T00:00:00Z" } }]) {
-      fetch.mockResolvedValueOnce(response(payload))
+      getSession.mockResolvedValueOnce({ data: payload, error: null })
       await expect(currentBankingOwner(owner.userId, owner)).rejects.toThrow()
     }
   })

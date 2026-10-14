@@ -1,4 +1,5 @@
-import { authClient } from "@/lib/auth-client"
+import { readAuthSession } from "@/lib/auth-session"
+import { confirmedRead } from "@/lib/session-check"
 import { validTaxFields } from "@/lib/tax-model"
 import { documentDeleteBlockReason, documentDeletionReason, documentFileIssue, isDocumentDate, isDocumentId, type DocumentBooking, type DocumentRecord } from "@/lib/documents"
 
@@ -50,7 +51,7 @@ async function request<T>(path: string, signal: AbortSignal, method = "GET", bod
 }
 export async function currentDocumentOwner(userId: string, expected?: DocumentOwner, signal?: AbortSignal): Promise<DocumentOwner> {
   signal?.throwIfAborted()
-  const { data, error } = await authClient.getSession({ query: { disableCookieCache: true }, fetchOptions: { cache: "no-store", signal } })
+  const { data, error } = await readAuthSession(signal)
   signal?.throwIfAborted()
   const user = data?.user as { id?: string; tenantId?: string; disabled?: boolean } | undefined
   if (error || !user?.id || !user.tenantId || user.disabled) throw new Error("Die Anmeldung konnte nicht geprüft werden. Bitte erneut anmelden.")
@@ -78,25 +79,25 @@ function record(value: unknown, id?: string): DocumentRecord {
   return { ...doc, can_delete: deletionMetadata && doc.can_delete,
     delete_block_reason: deletionMetadata ? doc.delete_block_reason : "delete_permission_unknown" }
 }
-async function ownedDocuments(owner: DocumentOwner, signal: AbortSignal, archived = false): Promise<DocumentRecord[]> {
-  await currentDocumentOwner(owner.userId, owner, signal)
-  const value = await request<unknown>(`/v1/documents${archived ? "?archived=true" : ""}`, signal)
+// Reads dispatch the request first and confirm the owner right after it, in
+// parallel. The check is never older than the read, so a changed account or
+// tenant is still detected without a separate session round trip before it.
+async function ownedDocuments(userId: string, expected: DocumentOwner | undefined, signal: AbortSignal, archived = false) {
+  const read = request<unknown>(`/v1/documents${archived ? "?archived=true" : ""}`, signal)
+  const check = currentDocumentOwner(userId, expected, signal)
+  const value = await confirmedRead(read, check)
   if (!Array.isArray(value)) throw new Error("Die Belegliste konnte nicht bestätigt werden.")
   const docs = value.map((doc) => record(doc))
   if (new Set(docs.map((doc) => doc.id)).size !== docs.length) throw new Error("Die Belegliste enthält doppelte IDs.")
-  await currentDocumentOwner(owner.userId, owner, signal)
-  return docs
+  return { owner: await check, documents: docs }
 }
 export async function listDocuments(userId: string, signal: AbortSignal, archived = false) {
-  const owner = await currentDocumentOwner(userId, undefined, signal)
-  return { owner, documents: await ownedDocuments(owner, signal, archived) }
+  return ownedDocuments(userId, undefined, signal, archived)
 }
 export async function readDocument(id: string, owner: DocumentOwner, signal: AbortSignal): Promise<DocumentRecord> {
   if (!isDocumentId(id)) throw new Error("Die Beleg-ID ist ungültig.")
-  await currentDocumentOwner(owner.userId, owner, signal)
-  const doc = record(await request<unknown>(`/v1/documents/${encodeURIComponent(id)}`, signal), id)
-  await currentDocumentOwner(owner.userId, owner, signal)
-  return doc
+  const read = request<unknown>(`/v1/documents/${encodeURIComponent(id)}`, signal)
+  return record(await confirmedRead(read, currentDocumentOwner(owner.userId, owner, signal)), id)
 }
 export type DocumentDeletion = { operation?: "delete"; token: string; owner: DocumentOwner; document: DocumentRecord }
 function deleteKey(owner: DocumentOwner) { return `va-document-delete:${owner.tenantId}:${owner.userId}` }
@@ -253,7 +254,7 @@ export async function confirmDocumentWrite(owner: DocumentOwner, signal: AbortSi
   if (!attempt) throw new Error("Es ist kein offener Belegauftrag vorhanden.")
   let id = attempt.documentId
   if (!id) {
-    const candidates = (await ownedDocuments(owner, signal)).filter((doc) => !attempt.previousIds.includes(doc.id) && matches(attempt, doc))
+    const candidates = (await ownedDocuments(owner.userId, owner, signal)).documents.filter((doc) => !attempt.previousIds.includes(doc.id) && matches(attempt, doc))
     if (candidates.length !== 1) throw new Error("Der Upload konnte noch nicht eindeutig gefunden werden. Nicht erneut hochladen. Bitte die Belegliste prüfen.")
     id = candidates[0].id
     attempt.documentId = id
@@ -283,7 +284,7 @@ export async function createDocument(file: File, date: string, info: string, own
   if (!Array.isArray(ranges) || !ranges.some((range) => range && range.kind === "receipt" && (range.year === null || range.year === Number(date.slice(0, 4)))))
     throw new Error(`Für das Belegjahr ${date.slice(0, 4)} fehlt ein Belegnummernkreis. Es wurde keine Datei hochgeladen.`)
   const attempt: DocumentWrite = { type: "create", owner, date, info, filename: file.name, bytes: file.size, hash, previousIds: [] }
-  attempt.previousIds = (await ownedDocuments(owner, signal)).filter((doc) => matches(attempt, doc)).map((doc) => doc.id)
+  attempt.previousIds = (await ownedDocuments(owner.userId, owner, signal)).documents.filter((doc) => matches(attempt, doc)).map((doc) => doc.id)
   const body = new FormData()
   body.append("file", file, file.name)
   body.append("date", date)
@@ -310,13 +311,11 @@ function bookingRecord(value: unknown, id?: string): DocumentBooking {
 }
 async function readDocumentBooking(id: string, owner: DocumentOwner, signal: AbortSignal): Promise<DocumentBooking> {
   if (!isDocumentId(id)) throw new Error("Die Buchungs-ID ist ungültig.")
-  await currentDocumentOwner(owner.userId, owner, signal)
-  const booking = bookingRecord(await request(`/v1/bookings/${encodeURIComponent(id)}`, signal), id)
-  await currentDocumentOwner(owner.userId, owner, signal)
-  return booking
+  const read = request(`/v1/bookings/${encodeURIComponent(id)}`, signal)
+  return bookingRecord(await confirmedRead(read, currentDocumentOwner(owner.userId, owner, signal)), id)
 }
 export async function listDocumentBookings(owner: DocumentOwner, signal: AbortSignal): Promise<DocumentBooking[]> {
-  await currentDocumentOwner(owner.userId, owner, signal)
+  // Read only: the check after the last page covers every page dispatched before it.
   const result = new Map<string, DocumentBooking>()
   for (let page = 1; ; page++) {
     const rows = await request<unknown>(`/v1/bookings?include_counter=true&limit=100&page=${page}`, signal)

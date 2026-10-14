@@ -12,7 +12,7 @@ import { documentFileIssue } from "@/lib/documents"
 type Preview = { status: "ready"; url: string; type: "pdf" | "image" | null; filename: string } | { status: "loading" } | { status: "error"; message: string }
 type PreviewProps = { documentId?: string; file: File | null; owner: DocumentOwner; renderDownload?: (action: ReactNode) => ReactNode }
 export function DocumentPreview({ documentId, file, owner, renderDownload }: PreviewProps) {
-  if (!documentId && !file) return <Empty className="min-h-72"><EmptyHeader><EmptyMedia variant="icon"><FileTextIcon /></EmptyMedia><EmptyTitle>Noch keine Datei ausgewählt</EmptyTitle><EmptyDescription>Wähle unter Daten eine Datei aus. Die Vorschau speichert keinen Beleg.</EmptyDescription></EmptyHeader></Empty>
+  if (!documentId && !file) return <Empty className="min-h-72"><EmptyHeader><EmptyMedia variant="icon"><FileTextIcon /></EmptyMedia><EmptyTitle>Noch keine Datei ausgewählt</EmptyTitle><EmptyDescription>Wähle zuerst eine Datei aus.</EmptyDescription></EmptyHeader></Empty>
   return <LoadedPreview key={`${owner.tenantId}:${owner.userId}:${documentId ?? "local"}`} documentId={documentId} file={file} owner={owner} renderDownload={renderDownload} />
 }
 function LoadedPreview({ documentId, file, owner, renderDownload }: PreviewProps) {
@@ -46,20 +46,18 @@ function LoadedPreview({ documentId, file, owner, renderDownload }: PreviewProps
     void load()
     return () => { controller.abort(); if (url) URL.revokeObjectURL(url) }
   }, [documentId, file, userId, tenantId, revision])
-  if (result.status === "loading") return <div role="status" className="flex min-h-72 items-center justify-center gap-2"><Spinner />Original wird geladen …</div>
+  if (result.status === "loading") return <div role="status" className="flex min-h-72 items-center justify-center gap-2"><Spinner />Vorschau wird geladen …</div>
   if (result.status === "error") return <div className="flex flex-col gap-4 p-4 sm:p-6"><Alert variant="destructive"><AlertTitle>Vorschau nicht verfügbar</AlertTitle><AlertDescription>{result.message}</AlertDescription></Alert><Button type="button" variant="outline" className="self-start" onClick={() => { setResult({ status: "loading" }); setRevision((value) => value + 1) }}><RefreshCwIcon data-icon="inline-start" />Erneut laden</Button></div>
   return <section aria-label="Belegvorschau" className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 p-4 sm:p-6">
     {renderDownload?.(<a href={result.url} download={result.filename} className={buttonVariants({ variant: "outline" })}><DownloadIcon data-icon="inline-start" />Original</a>)}
-    <div className="flex flex-wrap items-center justify-between gap-3">
-      <p className="min-w-0 break-all text-xs text-muted-foreground">{result.filename}</p>
-    </div>
+    <p className="min-w-0 break-all text-xs text-muted-foreground">{result.filename}</p>
     {result.type === "pdf" ? <iframe src={`${result.url}#toolbar=0&navpanes=0&view=FitH`} title={`Originalbeleg ${result.filename}`} referrerPolicy="no-referrer" className="min-h-72 w-full flex-1 rounded-lg border bg-muted" />
       : result.type === "image" ? <div className="min-h-0 flex-1 overflow-auto rounded-lg border bg-muted/25 p-2">
         {/* Original blob stays private and must not go through the image optimizer. */}
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src={result.url} alt={`Originalbeleg ${result.filename}`} className="mx-auto h-auto max-w-full object-contain" />
       </div>
-      : <Empty className="min-h-72"><EmptyHeader><EmptyMedia variant="icon"><FileTextIcon /></EmptyMedia><EmptyTitle>Keine Vorschau für dieses Dateiformat</EmptyTitle><EmptyDescription>Du kannst das Original herunterladen. XML-, Text- und ZIP-Dateien werden nicht als Webseite ausgeführt.</EmptyDescription></EmptyHeader></Empty>}
+      : <Empty className="min-h-72"><EmptyHeader><EmptyMedia variant="icon"><FileTextIcon /></EmptyMedia><EmptyTitle>Keine Vorschau für dieses Format</EmptyTitle><EmptyDescription>XML-, Text- und ZIP-Dateien zeigt OpenFibu nicht an. Lade das Original herunter, um es zu öffnen.</EmptyDescription></EmptyHeader></Empty>}
 
   </section>
 }

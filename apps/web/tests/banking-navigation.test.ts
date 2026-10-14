@@ -26,7 +26,7 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 describe("Bank navigation preserves real link semantics", () => {
   it.each([
-    { page: "transactions", name: "Bankverbindungen verwalten", href: "/settings" },
+    { page: "transactions", name: "Bankverbindungen", href: "/settings" },
     { page: "settings", name: "Umsätze auswählen und importieren", href: "/transactions" },
   ])("renders the $page navigation as a focusable link without Base UI errors", async ({ page, name, href }) => {
     render(page === "transactions"
@@ -45,16 +45,16 @@ describe("Bank navigation preserves real link semantics", () => {
 describe("Bank movement status from offline Booking DTO fixtures", () => {
   it("shows amount allocation and journal posting independently, preferring additive statuses", async () => {
     const statuses = [
-      { allocation_status: "unassigned", journal_status: "unposted", expected: "Betrag nicht zugeordnet · Nicht im Journal gebucht" },
-      { allocation_status: "partial", journal_status: "partial", expected: "Betrag teilweise zugeordnet · Teilweise im Journal gebucht" },
-      { allocation_status: "complete", journal_status: "unposted", expected: "Betrag vollständig zugeordnet · Nicht im Journal gebucht" },
-      { allocation_status: "complete", journal_status: "posted", expected: "Betrag vollständig zugeordnet · Im Journal gebucht" },
+      { allocation_status: "unassigned", journal_status: "unposted", expected: "Betrag nicht zugeordnet, nicht im Journal gebucht" },
+      { allocation_status: "partial", journal_status: "partial", expected: "Betrag teilweise zugeordnet, teilweise im Journal gebucht" },
+      { allocation_status: "complete", journal_status: "unposted", expected: "Betrag vollständig zugeordnet, nicht im Journal gebucht" },
+      { allocation_status: "complete", journal_status: "posted", expected: "Betrag vollständig zugeordnet, im Journal gebucht" },
     ]
     const rows = statuses.map(({ allocation_status, journal_status }, index) => ({ id: `fixture-${index}`, notes: `Offline Bewegung ${index}`, document_number: "", booking_date: "2026-09-13", amount: 10000, currency: "EUR", status: "linked", allocation_status, journal_status }))
     const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify(rows), { status: 200 }))
     vi.stubGlobal("fetch", fetch)
     render(createElement(RecentMovements, { today: "2026-09-13", revision: 0, retry: vi.fn() }))
-    for (const row of statuses) expect(await screen.findByText(`13.09.2026 · ${row.expected}`)).toBeTruthy()
+    for (const row of statuses) expect(await screen.findByText(`13.09.2026, ${row.expected}`)).toBeTruthy()
     expect(fetch).toHaveBeenCalledTimes(1)
     expect(fetch.mock.calls[0][0]).toBe("/v1/bookings?type=bank")
     expect(console.error).not.toHaveBeenCalled()
@@ -67,8 +67,8 @@ describe("Bank movement status from offline Booking DTO fixtures", () => {
     ].map((row) => ({ ...row, notes: row.id, document_number: "", booking_date: "2026-09-13", amount: 10000, currency: "EUR" }))
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify(rows), { status: 200 })))
     render(createElement(RecentMovements, { today: "2026-09-13", revision: 0, retry: vi.fn() }))
-    expect(await screen.findByText("13.09.2026 · Betrag zugeordnet · Journalstatus unbekannt")).toBeTruthy()
-    expect(screen.getAllByText("13.09.2026 · Zuordnung offen · Journalstatus unbekannt")).toHaveLength(2)
+    expect(await screen.findByText("13.09.2026, Betrag zugeordnet, Journalstatus unbekannt")).toBeTruthy()
+    expect(screen.getAllByText("13.09.2026, Zuordnung offen, Journalstatus unbekannt")).toHaveLength(2)
     expect(screen.queryByText(/im Journal gebucht/i)).toBeNull()
     expect(console.error).not.toHaveBeenCalled()
   })
@@ -93,9 +93,10 @@ describe("Local connection management without FinTS product configuration", () =
       return saved
     })
     render(createElement(BankingSettings, { userId: owner.userId }))
-    const button = await screen.findByRole("button", { name: label })
-    expect(button.hasAttribute("disabled")).toBe(false)
-    expect(screen.getByRole("button", { name: "Verbindung und Konten mit neuer PIN prüfen" }).hasAttribute("disabled")).toBe(true)
+    fireEvent.click(await screen.findByRole("button", { name: `Aktionen für ${connection.name}` }))
+    const button = await screen.findByRole("menuitem", { name: label })
+    expect(button.getAttribute("aria-disabled")).not.toBe("true")
+    expect(screen.getByRole("menuitem", { name: "Verbindung und Konten mit neuer PIN prüfen" }).getAttribute("aria-disabled")).toBe("true")
     expect(screen.getByRole("button", { name: "Bank hinzufügen" }).hasAttribute("disabled")).toBe(true)
     fireEvent.click(button)
     await screen.findByRole("alertdialog")
@@ -113,7 +114,8 @@ describe("Local connection management without FinTS product configuration", () =
     vi.mocked(bankingRequest).mockResolvedValue({ ...status, can_manage: false })
     render(createElement(BankingSettings, { userId: owner.userId }))
     await screen.findByText("Bankverbindungen verwalten nur Eigentümer")
-    for (const name of ["TAN-Auswahl zurücksetzen", "Verbindung trennen", "Umbenennen"]) expect(screen.queryByRole("button", { name })).toBeNull()
+    for (const name of ["TAN-Auswahl zurücksetzen", "Verbindung trennen", "Umbenennen"]) expect(screen.queryByRole("menuitem", { name })).toBeNull()
+    expect(screen.queryByRole("button", { name: /^Aktionen für/ })).toBeNull()
     expect(loadBankConnections).not.toHaveBeenCalled()
   })
 
@@ -123,6 +125,7 @@ describe("Local connection management without FinTS product configuration", () =
     vi.mocked(loadBankConnections).mockRejectedValue(new Error("Offline fixture read failure"))
     fireEvent.click(screen.getByRole("button", { name: "Gespeicherten Stand laden" }))
     await screen.findByText("Verbindungen nicht vollständig gelesen")
-    for (const name of ["TAN-Auswahl zurücksetzen", "Verbindung trennen", "Umbenennen"]) expect(screen.getByRole("button", { name }).hasAttribute("disabled")).toBe(true)
+    fireEvent.click(screen.getByRole("button", { name: `Aktionen für ${connection.name}` }))
+    for (const name of ["TAN-Auswahl zurücksetzen", "Verbindung trennen", "Umbenennen"]) expect((await screen.findByRole("menuitem", { name })).getAttribute("aria-disabled")).toBe("true")
   })
 })

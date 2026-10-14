@@ -17,6 +17,7 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { toast } from "@/components/ui/toast"
 import { RemovalRecovery } from "@/components/removal/removal-workflow"
 import { BankingRowMenu } from "./banking-row-menu"
@@ -33,7 +34,7 @@ import { useBankingAccess } from "./use-banking-access"
 const historyPageSize = 25
 const emptyFilters: ImportFilters = { query: "", status: "all", accountId: "all" }
 const runStatusLabels: Record<ImportSummary["status"], string> = {
-  preview: "Vorschau", committed: "Erfasst", failed: "Fehlgeschlagen",
+  preview: "Vorschau offen", committed: "Übernommen", failed: "Fehlgeschlagen",
 }
 
 export function bankSyncValidation(connection: BankConnection | undefined, accountIds: string[], from: string, to: string, today: string) {
@@ -93,37 +94,37 @@ export function TransactionsPage({ userId, today }: { userId: string; today: str
     ? { userId: ownerUserId, tenantId, sessionId }
     : null, [ownerUserId, tenantId, sessionId])
   const [tab, setTab] = useState("transactions")
-  const [selection, setSelection] = useState<{ id: string; opener: HTMLElement; ownerKey: string } | null>(null)
+  const [selection, setSelection] = useState<{ id: string; opener: HTMLElement; ownerKey: string; intent?: "document" } | null>(null)
   const ownerKey = owner ? JSON.stringify([owner.userId, owner.tenantId, owner.sessionId]) : ""
   const [revision, setRevision] = useState(0)
   return (
     <div className="mx-auto flex w-full max-w-7xl flex-col gap-6 p-4 md:p-8">
       <header className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div className="flex min-w-0 flex-col gap-2">
-          <h1 id="transactions-title" tabIndex={-1} className="text-2xl font-semibold tracking-tight">Umsätze</h1>
-          <p className="text-sm text-muted-foreground">Kontobewegungen prüfen, Belege zuordnen und verbuchen.</p>
+          <h1 id="transactions-title" tabIndex={-1} className="text-2xl font-semibold tracking-tight outline-none">Umsätze</h1>
+          <p className="text-sm text-muted-foreground">Ordne jedem Umsatz einen Beleg zu und verbuche ihn.</p>
         </div>
         <div className="flex w-fit shrink-0 flex-wrap gap-2">
-          <Button className="h-auto min-h-8 whitespace-normal" onClick={() => setTab("import")} disabled={!access.status?.can_manage}>
+          {tab !== "import" && <Button className="h-auto min-h-8 whitespace-normal" onClick={() => setTab("import")} disabled={!access.status?.can_manage}>
             <DownloadIcon data-icon="inline-start" />Umsätze abrufen
-          </Button>
-          <Link href="/settings" className={cn(buttonVariants({ variant: "outline" }), "h-auto min-h-8 w-fit shrink-0 whitespace-normal")}>Bankverbindungen verwalten</Link>
+          </Button>}
+          <Link href="/settings" className={cn(buttonVariants({ variant: "outline" }), "h-auto min-h-8 w-fit shrink-0 whitespace-normal")}><LandmarkIcon data-icon="inline-start" />Bankverbindungen</Link>
         </div>
       </header>
       {owner && !access.invalidated && <RemovalRecovery key={ownerKey} resource="bookings" owner={owner} onRemoved={() => { setSelection(null); setRevision((value) => value + 1) }} finalFocus={() => document.getElementById("transactions-title")} />}
       {owner && !access.invalidated && <RemovalRecovery key={`restore:${ownerKey}`} resource="banking/bookings" owner={owner} onRemoved={() => setRevision((value) => value + 1)} finalFocus={() => document.getElementById("transactions-title")} />}
       {access.invalidated ? (
-        <Alert variant="destructive"><AlertTitle>Sitzung oder Mandant geändert</AlertTitle><AlertDescription>Bankdaten und laufende Auswahl wurden verworfen. Melde dich bei Bedarf erneut an und lade die Seite neu.</AlertDescription></Alert>
+        <Alert variant="destructive"><AlertTitle>Sitzung oder Mandant geändert</AlertTitle><AlertDescription>Bankdaten und Auswahl sind verworfen. Lade die Seite neu und melde dich bei Bedarf erneut an.</AlertDescription></Alert>
       ) : (
         <Tabs value={tab} onValueChange={setTab} className="min-w-0 gap-6">
           <div className="min-w-0 overflow-x-auto border-b pb-1">
             <TabsList variant="line" className="w-max justify-start gap-4 px-0" aria-label="Umsatzbereiche">
-              <TabsTrigger value="transactions">Kontobewegungen</TabsTrigger>
-              <TabsTrigger value="import">Importhistorie</TabsTrigger>
+              <TabsTrigger value="transactions">Umsätze</TabsTrigger>
+              <TabsTrigger value="import">Bankabruf</TabsTrigger>
             </TabsList>
           </div>
           <TabsContent value="transactions" className="min-w-0">
-            {owner ? <TransactionsTable key={ownerKey} owner={owner} today={today} revision={revision} onOpenDetail={(id, opener) => setSelection({ id, opener, ownerKey })} /> : access.error ? <Alert variant="destructive"><AlertTitle>Sitzung nicht bestätigt</AlertTitle><AlertDescription>{access.error}<Button variant="outline" className="w-fit" onClick={access.refresh}>Erneut prüfen</Button></AlertDescription></Alert> : <BankingLoading label="Sitzung wird geprüft" />}
+            {owner ? <TransactionsTable key={ownerKey} owner={owner} today={today} revision={revision} onOpenDetail={(id, opener, intent) => setSelection({ id, opener, ownerKey, intent })} /> : access.error ? <Alert variant="destructive"><AlertTitle>Sitzung nicht bestätigt</AlertTitle><AlertDescription>{access.error}<Button variant="outline" className="w-fit" onClick={access.refresh}>Erneut prüfen</Button></AlertDescription></Alert> : <BankingLoading label="Sitzung wird geprüft" />}
           </TabsContent>
           <TabsContent value="import" className="min-w-0">
             {access.error ? (
@@ -131,16 +132,16 @@ export function TransactionsPage({ userId, today }: { userId: string; today: str
             ) : !access.status ? (
               <BankingLoading label="Bankberechtigung wird geprüft" />
             ) : !access.status.can_manage ? (
-              <Alert><AlertTitle>Bankimport nur für Eigentümer</AlertTitle><AlertDescription>Als Mitglied kannst du vorhandene Kontobewegungen im Rahmen deiner Mandantenrechte lesen. Bankverbindungen, Abrufe und die Importhistorie sind ausschließlich Eigentümern mit aktiver Web-Sitzung zugänglich. Bitte wende dich für einen Import an einen Eigentümer.</AlertDescription></Alert>
+              <Alert role="status"><AlertTitle>Bankabruf nur für Eigentümer</AlertTitle><AlertDescription>Du kannst die vorhandenen Umsätze lesen. Für einen neuen Abruf wende dich an einen Eigentümer.</AlertDescription></Alert>
             ) : owner?.userId === userId ? (
               <OwnerTransactions key={`${owner.userId}:${owner.tenantId}:${owner.sessionId}`} userId={userId} owner={owner} status={access.status} today={today} onCommitted={() => setRevision((value) => value + 1)} onOpenTransaction={(id, opener) => setSelection({ id, opener, ownerKey })} />
             ) : (
-              <Alert variant="destructive"><AlertTitle>Keine aktive Eigentümer-Sitzung</AlertTitle><AlertDescription>Bitte melde dich erneut an, bevor du Bankdaten abrufst.</AlertDescription></Alert>
+              <Alert variant="destructive"><AlertTitle>Keine aktive Eigentümer-Sitzung</AlertTitle><AlertDescription>Melde dich erneut an, bevor du Bankdaten abrufst.</AlertDescription></Alert>
             )}
           </TabsContent>
         </Tabs>
       )}
-      {selection && selection.ownerKey === ownerKey && !access.invalidated && owner?.userId === userId && <TransactionDrawer key={`${ownerKey}:${selection.id}`} owner={owner} bankId={selection.id} opener={selection.opener} onChanged={() => setRevision((value) => value + 1)} onClosed={() => setSelection(null)} />}
+      {selection && selection.ownerKey === ownerKey && !access.invalidated && owner?.userId === userId && <TransactionDrawer key={`${ownerKey}:${selection.id}`} owner={owner} bankId={selection.id} opener={selection.opener} intent={selection.intent} onChanged={() => setRevision((value) => value + 1)} onClosed={() => setSelection(null)} />}
     </div>
   )
 }
@@ -196,32 +197,31 @@ function OwnerTransactions({ userId, owner, status, today, onCommitted, onOpenTr
   }
 
   return (
-    <>
+    <div className="flex min-w-0 flex-col gap-8">
       {!status.configured && (
-        <Alert><AlertTitle>Bankabruf noch nicht freigeschaltet</AlertTitle><AlertDescription>{bankingConfigurationMessage(status.reason)} Neue Bankabrufe sind gesperrt. Gespeicherte Importläufe können weiterhin gelesen und offene Vorschauen geprüft werden. Die Konfiguration ist kein Nachweis einer erfolgreichen Live-Bankverbindung.</AlertDescription></Alert>
+        <Alert role="status"><AlertTitle>Bankabruf noch nicht freigeschaltet</AlertTitle><AlertDescription>{bankingConfigurationMessage(status.reason)} Gespeicherte Importe und offene Vorschauen kannst du weiter öffnen.</AlertDescription></Alert>
       )}
       <Card className="min-w-0">
-        <CardHeader><CardTitle>Umsätze von der Bank abrufen</CardTitle><CardDescription>Wähle Verbindung, eigene Konten und Zeitraum. PIN und Freigabe werden erst im nächsten Dialog abgefragt und nicht im Browser gespeichert.</CardDescription></CardHeader>
+        <CardHeader><CardTitle>Umsätze von der Bank abrufen</CardTitle><CardDescription>Die PIN fragt OpenFibu erst im nächsten Schritt ab und speichert sie nicht.</CardDescription></CardHeader>
         <CardContent>
           {connections.error ? (
             <Alert variant="destructive"><AlertTitle>Verbindungen nicht verfügbar</AlertTitle><AlertDescription><p>{connections.error}</p><Button variant="outline" className="w-fit" onClick={() => setRevision((value) => value + 1)}>Erneut laden</Button></AlertDescription></Alert>
           ) : connections.loading && !connections.data ? <BankingLoading label="Bankverbindungen werden geladen" /> : !connections.data?.items.length ? (
-            <Empty><EmptyHeader><EmptyMedia variant="icon"><LandmarkIcon /></EmptyMedia><EmptyTitle>Keine Bankverbindung vorhanden</EmptyTitle><EmptyDescription>Richte unter Einstellungen eine Bankverbindung ein und ordne die Bankkonten zu. Vorhandene Importläufe bleiben unten erreichbar.</EmptyDescription></EmptyHeader></Empty>
+            <Empty><EmptyHeader><EmptyMedia variant="icon"><LandmarkIcon /></EmptyMedia><EmptyTitle>Noch keine Bankverbindung</EmptyTitle><EmptyDescription>Verbinde deine Bank, um Umsätze direkt abzurufen.</EmptyDescription></EmptyHeader><Link href="/settings" className={buttonVariants({ variant: "outline" })}>Bank verbinden</Link></Empty>
           ) : (
             <form id="bank-sync-form" onSubmit={startSync} noValidate>
               <FieldGroup>
                 <Field data-invalid={submitted && !connection}>
                   <FieldLabel htmlFor="sync-connection">Bankverbindung</FieldLabel>
                   <Select items={options} value={connectionId} disabled={connections.loading || !!operation} onValueChange={(value) => { setConnectionId(value); setAccountIds([]); setSubmitted(false) }}>
-                    <SelectTrigger id="sync-connection" className="w-full min-w-0 sm:max-w-md" aria-invalid={submitted && !connection}><SelectValue placeholder="Verbindung ausdrücklich auswählen" /></SelectTrigger>
+                    <SelectTrigger id="sync-connection" className="w-full min-w-0 sm:max-w-md" aria-invalid={submitted && !connection}><SelectValue placeholder="Verbindung auswählen" /></SelectTrigger>
                     <SelectContent><SelectGroup>{connections.data.items.map((item) => <SelectItem key={item.id} value={item.id} disabled={item.status !== "connected"}>{options.find((option) => option.value === item.id)?.label}</SelectItem>)}</SelectGroup></SelectContent>
                   </Select>
-                  <FieldDescription>Es wird keine Verbindung und kein Konto automatisch ausgewählt.</FieldDescription>
                 </Field>
                 {connection && (
                   <FieldSet>
-                    <FieldLegend>Eigene Konten für diesen Abruf</FieldLegend>
-                    <FieldDescription>Nur zugeordnete, abrufbare EUR-Konten. Nicht unterstützte Konten bleiben sichtbar.</FieldDescription>
+                    <FieldLegend variant="label">Konten</FieldLegend>
+                    <FieldDescription>Abrufbar sind EUR-Konten dieser Verbindung.</FieldDescription>
                     <FieldGroup>
                       {connection.accounts.length ? connection.accounts.map((account) => {
                         const eligible = account.can_sync && account.currency === "EUR"
@@ -229,10 +229,10 @@ function OwnerTransactions({ userId, owner, status, today, onCommitted, onOpenTr
                           <Checkbox id={`sync-${account.id}`} checked={accountIds.includes(account.id)} disabled={!eligible || !!operation || connections.loading} onCheckedChange={(checked) => { setAccountIds((ids) => checked ? [...ids.filter((id) => id !== account.id), account.id] : ids.filter((id) => id !== account.id)) }} />
                           <FieldContent className="min-w-0">
                             <FieldLabel htmlFor={`sync-${account.id}`} className="wrap-anywhere">{account.name}</FieldLabel>
-                            <FieldDescription className="wrap-anywhere">{account.iban || "IBAN nicht angegeben"} · {account.currency}{!eligible && " · Nicht abrufbar"}</FieldDescription>
+                            <FieldDescription className="flex flex-wrap items-center gap-2 wrap-anywhere"><span>{account.iban || "IBAN nicht angegeben"}</span><Badge variant="outline">{account.currency}</Badge>{!eligible && <Badge variant="outline">Nicht abrufbar</Badge>}</FieldDescription>
                           </FieldContent>
                         </Field>
-                      }) : <FieldDescription>Keine Konten zugeordnet. Bitte die Verbindung unter Einstellungen erneut verbinden.</FieldDescription>}
+                      }) : <FieldDescription>Noch keine Konten zugeordnet. Prüfe die Verbindung in den Einstellungen mit neuer PIN.</FieldDescription>}
                     </FieldGroup>
                   </FieldSet>
                 )}
@@ -252,40 +252,45 @@ function OwnerTransactions({ userId, owner, status, today, onCommitted, onOpenTr
           )}
         </CardContent>
         <CardFooter className="flex flex-col items-stretch gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <p className="text-sm text-muted-foreground">Nur manueller Lesezugriff. Erst die bestätigte Auswahl in der Vorschau erfasst Bankbewegungen, noch ohne Journalbuchung.</p>
-          <Button ref={fetchButton} type="submit" form="bank-sync-form" className="h-auto w-fit shrink-0 whitespace-normal" disabled={!status.configured || connections.loading || !!connections.error || !connections.data?.items.length || !!operation}>
+          <p className="text-sm text-muted-foreground">Du siehst zuerst eine Vorschau und wählst dort aus, was übernommen wird.</p>
+          <Button ref={fetchButton} type="submit" form="bank-sync-form" className="h-auto min-h-8 w-fit shrink-0 whitespace-normal" disabled={!status.configured || connections.loading || !!connections.error || !connections.data?.items.length || !!operation}>
             <DownloadIcon data-icon="inline-start" />Umsätze abrufen
           </Button>
         </CardFooter>
       </Card>
-      {connectionPages > 1 && <div className="flex flex-wrap items-center justify-end gap-2"><span className="text-sm text-muted-foreground">Verbindungen · Seite {connectionPage} von {connectionPages}</span><Button variant="outline" disabled={connections.loading || connectionPage <= 1} onClick={() => { setConnectionId(null); setAccountIds([]); setConnectionPage((value) => value - 1) }}>Zurück</Button><Button variant="outline" disabled={connections.loading || connectionPage >= connectionPages} onClick={() => { setConnectionId(null); setAccountIds([]); setConnectionPage((value) => value + 1) }}>Weiter</Button></div>}
+      {connectionPages > 1 && <div className="flex flex-wrap items-center justify-end gap-2"><span className="text-sm text-muted-foreground">Verbindungen, Seite {connectionPage} von {connectionPages}</span><Button variant="outline" disabled={connections.loading || connectionPage <= 1} onClick={() => { setConnectionId(null); setAccountIds([]); setConnectionPage((value) => value - 1) }}>Zurück</Button><Button variant="outline" disabled={connections.loading || connectionPage >= connectionPages} onClick={() => { setConnectionId(null); setAccountIds([]); setConnectionPage((value) => value + 1) }}>Weiter</Button></div>}
       <section aria-labelledby="import-history-title" className="flex min-w-0 flex-col gap-4">
         <RemovalRecovery resource="banking/imports" owner={owner} onRemoved={() => { setRevision((value) => value + 1); onCommitted() }} finalFocus={() => document.getElementById("import-history-title")} />
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-col gap-1"><h2 id="import-history-title" tabIndex={-1} className="text-lg font-semibold">Importhistorie</h2><p className="text-sm text-muted-foreground">Gespeicherte Vorschauen und abgeschlossene Läufe. Das Öffnen löst keinen Bankkontakt aus.</p></div>
-          <Select value={historyArchived ? "archive" : "active"} items={[{ value: "active", label: "Aktive Importläufe" }, { value: "archive", label: "Archiv / zurückgezogen" }]} onValueChange={(value) => { setHistoryArchived(value === "archive"); setHistoryPage(1); setRevision((current) => current + 1) }}><SelectTrigger aria-label="Importarchiv"><SelectValue /></SelectTrigger><SelectContent><SelectGroup><SelectItem value="active">Aktive Importläufe</SelectItem><SelectItem value="archive">Archiv / zurückgezogen</SelectItem></SelectGroup></SelectContent></Select>
-          <Button variant="outline" disabled={history.loading} onClick={() => setRevision((value) => value + 1)}><RefreshCwIcon data-icon="inline-start" />Aktualisieren</Button>
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div className="flex flex-col gap-1"><h2 id="import-history-title" tabIndex={-1} className="text-lg font-semibold">Importe</h2><p className="text-sm text-muted-foreground">Öffnen ruft nichts bei der Bank ab.</p></div>
+          <div className="flex flex-wrap items-center gap-2">
+            <ToggleGroup aria-label="Importbestand" variant="outline" spacing={0} data-horizontal="" value={[historyArchived ? "archive" : "active"]} onValueChange={(value: string[]) => { if (!value[0]) return; setHistoryArchived(value[0] === "archive"); setHistoryPage(1); setRevision((current) => current + 1) }}>
+              <ToggleGroupItem value="active" className="text-muted-foreground aria-pressed:text-foreground">Aktiv</ToggleGroupItem>
+              <ToggleGroupItem value="archive" className="text-muted-foreground aria-pressed:text-foreground">Zurückgezogen</ToggleGroupItem>
+            </ToggleGroup>
+            <Button variant="outline" size="icon" aria-label="Importe aktualisieren" disabled={history.loading} onClick={() => setRevision((value) => value + 1)}><RefreshCwIcon /></Button>
+          </div>
         </div>
         {history.error ? (
-          <Alert variant="destructive"><AlertTitle>Importhistorie nicht verfügbar</AlertTitle><AlertDescription><p>{history.error}</p><Button variant="outline" className="w-fit" onClick={() => setRevision((value) => value + 1)}>Erneut laden</Button></AlertDescription></Alert>
-        ) : history.loading && !history.data ? <BankingLoading label="Importhistorie wird geladen" /> : history.data?.items.length ? (
+          <Alert variant="destructive"><AlertTitle>Importe nicht geladen</AlertTitle><AlertDescription><p>{history.error}</p><Button variant="outline" className="w-fit" onClick={() => setRevision((value) => value + 1)}>Erneut laden</Button></AlertDescription></Alert>
+        ) : history.loading && !history.data ? <BankingLoading label="Importe werden geladen" /> : history.data?.items.length ? (
           <div className="min-w-0 rounded-xl border bg-card" aria-busy={history.loading}>
-            <Table><TableHeader><TableRow><TableHead>Verbindung / Abruf</TableHead><TableHead>Zeitraum</TableHead><TableHead>Importstatus</TableHead><TableHead>Umsätze</TableHead><TableHead><span className="sr-only">Aktion</span></TableHead></TableRow></TableHeader>
+            <Table><TableHeader><TableRow><TableHead>Abruf</TableHead><TableHead>Zeitraum</TableHead><TableHead>Status</TableHead><TableHead>Umsätze</TableHead><TableHead><span className="sr-only">Aktion</span></TableHead></TableRow></TableHeader>
               <TableBody>{history.data.items.map((run) => <TableRow key={run.id}>
                 <TableCell className="max-w-64 whitespace-normal wrap-anywhere"><span className="block font-medium">{run.connection_name}</span><span className="text-xs text-muted-foreground">{new Intl.DateTimeFormat("de-DE", { dateStyle: "medium", timeStyle: "short", timeZone: "Europe/Berlin" }).format(new Date(run.created_at))}</span></TableCell>
                 <TableCell>{formatBankDate(run.from)}<span className="block text-muted-foreground">bis {formatBankDate(run.to)}</span></TableCell>
-                <TableCell><Badge variant={run.status === "failed" ? "destructive" : "secondary"}>{run.archived ? "Zurückgezogen / archiviert" : runStatusLabels[run.status]}</Badge></TableCell>
-                <TableCell className="min-w-52 max-w-80 whitespace-normal"><div className="flex flex-wrap gap-1">{Object.entries(importStatusLabels).map(([value, label]) => <Badge key={value} variant="outline">{label}: {run.counts[value as keyof typeof run.counts]}</Badge>)}</div></TableCell>
-                <TableCell className="w-12"><BankingRowMenu label={`Import ${run.connection_name} vom ${formatBankDate(run.from)} bis ${formatBankDate(run.to)}`} onOpen={(opener) => openPreview(run.id, opener)} openLabel={run.status === "preview" ? "Vorschau prüfen" : "Details ansehen"} removal={{ resource: "banking/imports", owner, record: run, label: `Bankimport ${run.connection_name}`, description: "Alle noch aktiven, von diesem Import angelegten Kontobewegungen werden zurückgezogen, nicht endgültig gelöscht. Der tatsächliche Geldfluss bleibt unverändert. Ungebuchte Entwürfe werden davon gelöst, nicht gelöscht. Geschützte Verwendungen sperren den gesamten Auftrag. Originaldateien, Importhistorie und fremde Importläufe bleiben erhalten und im Archiv zugänglich. Es erfolgt kein neuer Bankkontakt.", disabled: history.loading, onRemoved: () => { setRevision((value) => value + 1); onCommitted() }, finalFocus: () => document.getElementById("import-history-title") }} /></TableCell>
+                <TableCell><Badge variant={run.status === "failed" ? "destructive" : run.status === "preview" && !run.archived ? "default" : "secondary"}>{run.archived ? "Zurückgezogen" : runStatusLabels[run.status]}</Badge></TableCell>
+                <TableCell className="min-w-44 max-w-80 whitespace-normal"><div className="flex flex-wrap gap-1">{Object.entries(importStatusLabels).filter(([value]) => (run.counts[value as keyof typeof run.counts] ?? 0) > 0).map(([value, label]) => <Badge key={value} variant="outline">{label} {run.counts[value as keyof typeof run.counts]}</Badge>)}</div></TableCell>
+                <TableCell className="w-12"><BankingRowMenu label={`Import ${run.connection_name} vom ${formatBankDate(run.from)} bis ${formatBankDate(run.to)}`} onOpen={(opener) => openPreview(run.id, opener)} openLabel={run.status === "preview" ? "Vorschau prüfen" : "Details ansehen"} removal={{ resource: "banking/imports", owner, record: run, label: `Bankimport ${run.connection_name}`, description: "Alle noch aktiven Umsätze aus diesem Import werden zurückgezogen, nicht gelöscht. Der tatsächliche Geldfluss bleibt unverändert. Ungebuchte Entwürfe werden gelöst, nicht gelöscht. Geschützte Verwendungen sperren den ganzen Vorgang. Originaldateien, Importhistorie und andere Importe bleiben erhalten. Die Bank wird nicht kontaktiert.", disabled: history.loading, onRemoved: () => { setRevision((value) => value + 1); onCommitted() }, finalFocus: () => document.getElementById("import-history-title") }} /></TableCell>
               </TableRow>)}</TableBody>
             </Table>
           </div>
         ) : (
-          <Empty className="border"><EmptyHeader><EmptyTitle>{historyPage > 1 ? "Keine Importläufe auf dieser Seite" : "Noch keine Importläufe"}</EmptyTitle><EmptyDescription>{historyPage > 1 ? "Die Historie hat sich geändert. Gehe zur ersten Seite zurück." : "Rufe gebuchte Umsätze von einer verbundenen Bank ab. Anschließend entscheidest du in der Vorschau, welche Zeilen übernommen werden."}</EmptyDescription></EmptyHeader>{historyPage > 1 && <Button variant="outline" onClick={() => setHistoryPage(1)}>Erste Seite</Button>}</Empty>
+          <Empty className="border bg-background"><EmptyHeader><EmptyTitle>{historyPage > 1 ? "Keine Importe auf dieser Seite" : historyArchived ? "Keine zurückgezogenen Importe" : "Noch keine Importe"}</EmptyTitle><EmptyDescription>{historyPage > 1 ? "Die Liste hat sich geändert. Gehe zur ersten Seite zurück." : historyArchived ? "Zurückgezogene Importe erscheinen hier." : "Nach dem ersten Abruf siehst du hier die Vorschau und wählst aus, was übernommen wird."}</EmptyDescription></EmptyHeader>{historyPage > 1 && <Button variant="outline" onClick={() => setHistoryPage(1)}>Erste Seite</Button>}</Empty>
         )}
         {history.data && (
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <p className="text-sm text-muted-foreground" aria-live="polite">{history.data.total} Importläufe insgesamt · Seite {historyPage} von {historyPages}</p>
+            <p className="text-sm text-muted-foreground" aria-live="polite">{history.data.total === 1 ? "1 Import" : `${history.data.total} Importe`}, Seite {historyPage} von {historyPages}</p>
             <Pagination className="mx-0 w-auto" aria-label="Seiten der Importhistorie"><PaginationContent>
               <PaginationItem><Button variant="outline" size="icon" aria-label="Vorherige Seite" disabled={history.loading || historyPage <= 1} onClick={() => setHistoryPage((value) => value - 1)}><ChevronLeftIcon /></Button></PaginationItem>
               <PaginationItem><Button variant="outline" size="icon" aria-label="Nächste Seite" disabled={history.loading || historyPage >= historyPages} onClick={() => setHistoryPage((value) => value + 1)}><ChevronRightIcon /></Button></PaginationItem>
@@ -296,14 +301,14 @@ function OwnerTransactions({ userId, owner, status, today, onCommitted, onOpenTr
       {operation && status.configured && <BankingOperationDialog key={`sync:${operation.connection.id}`} userId={userId} owner={owner} connection={operation.connection} action="sync" sync={operation.sync} onClose={() => { setOperation(null); fetchButton.current?.focus() }} onSuccess={(result) => {
         setOperation(null)
         setRevision((value) => value + 1)
-        if (result.empty) toast.add({ title: "Keine Umsätze im gewählten Zeitraum", description: "Der Abruf war erfolgreich. Es wurde kein Importlauf angelegt.", type: "info", timeout: 5000 })
+        if (result.empty) toast.add({ title: "Keine Umsätze im gewählten Zeitraum", description: "Der Abruf hat geklappt, es gibt nichts zu übernehmen.", type: "info", timeout: 5000 })
         if (result.importDetail && fetchButton.current) openPreview(result.importDetail.id, fetchButton.current)
       }} />}
       {preview?.open && <ImportPreview key={preview.id} userId={userId} owner={owner} importId={preview.id} filters={preview.filters} opener={preview.opener} onOpenTransaction={(id) => { onOpenTransaction(id, preview.opener); setPreview((current) => current ? { ...current, open: false } : null) }} onFiltersChange={(filters) => setPreview((current) => current ? { ...current, filters } : null)} onClose={() => setPreview((current) => current ? { ...current, open: false } : null)} onRestored={() => { setRevision((value) => value + 1); onCommitted() }} onCommitted={(_detail, count) => {
-   toast.add({ title: `${count} Kontobewegungen erfasst`, description: "Gespeicherten Import geprüft. Der Import hat keine Beträge zugeordnet, nichts ins Journal gebucht und keine Rechnung als bezahlt markiert.", type: "success", timeout: 5000 })
+   toast.add({ title: count === 1 ? "1 Umsatz übernommen" : `${count} Umsätze übernommen`, description: "Ordne jetzt Belege zu und verbuche die Umsätze.", type: "success", timeout: 5000 })
    setRevision((value) => value + 1)
    onCommitted()
  }} />}
-    </>
+    </div>
   )
 }

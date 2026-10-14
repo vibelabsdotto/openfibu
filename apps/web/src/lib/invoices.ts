@@ -183,7 +183,7 @@ export type InvoiceContact = {
 }
 export const statusLabels: Record<InvoiceStatus, string> = {
   draft: "Entwurf",
-  final: "Finalisiert",
+  final: "Ausgestellt",
   sent: "Versandt",
   paid: "Bezahlt",
   partial: "Teilbezahlt",

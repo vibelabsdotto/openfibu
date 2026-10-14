@@ -7,8 +7,9 @@ import { TaxDetails } from "@/components/taxes/tax-details"
 import { useTaxCaseCatalog } from "@/components/taxes/use-tax-case-catalog"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Combobox, ComboboxContent, ComboboxEmpty, ComboboxInput, ComboboxItem, ComboboxList } from "@/components/ui/combobox"
-import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
+import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Skeleton } from "@/components/ui/skeleton"
 import { toast } from "@/components/ui/toast"
 import { validBankDetail, type BankTransactionDetail, type EntryCandidate } from "@/lib/bank-transactions"
@@ -18,7 +19,7 @@ import { taxRecord } from "@/lib/tax-model"
 import { allocationAvailable, assertCommand, clearCommand, commandStorageKey, entryMatchesJournal, freeze, readBank, readCommand, requestSignal, sameBankSource, sameJournalFinancial, storeCommand, useBankCommand } from "./transaction-commands"
 
 type Pending = { bank: BankTransactionDetail; entry: JournalRow; payload: { entry_id: string } }
-const unresolved = "Die ursprüngliche Zuordnung ist noch ungeklärt. Nur den Stand dieser Buchung prüfen. Ein weiterer Schreibversuch oder eine andere Auswahl ist gesperrt."
+const unresolved = "Die Zuordnung ist noch ungeklärt. Prüfe den Stand dieser Buchung. Eine andere Auswahl oder ein neuer Versuch ist gesperrt."
 function validPending(value: unknown, bankId: string): value is Pending {
   return taxRecord(value) && validBankDetail(value.bank, bankId) && taxRecord(value.payload) &&
     bookkeepingId(value.payload.entry_id) && validJournal(value.entry as JournalRow) &&
@@ -68,11 +69,11 @@ export function EntryAssignForm({ owner, row, opener, onSaved, onClosed }: {
       !sameIds(journal.documents.map((doc) => doc.id), documents) ||
       !sameIds(journal.sources.filter((source) => source.kind === "bank").map((source) => source.id), [row.id]) ||
       journal.sources.some((source) => source.kind === "invoice") || bank.entries.length !== 1 || bank.remainder !== 0 || bank.allocated !== bank.amount)
-      throw new BookkeepingUiError("Die Buchung oder ihre Bankzuordnung stimmt nicht vollständig mit der bestätigten Auswahl überein. Nicht erneut zuordnen; den ursprünglichen Vorgang fachlich klären.")
+      throw new BookkeepingUiError("Buchung oder Bankzuordnung passen nicht zur bestätigten Auswahl. Ordne nicht erneut zu, sondern kläre den ursprünglichen Vorgang fachlich.")
     await currentBookkeepingOwner(owner.userId, owner, requestSignal(signal))
     signal.throwIfAborted()
     clearCommand(key, intent); setPending(null)
-    toast.add({ title: "Buchung zugeordnet und zurückgelesen", description: "Betrag, Konten, Steuerangaben und Belege blieben unverändert. Es entstand keine neue Buchung oder Zahlung.", type: "success", timeout: 6000 })
+    toast.add({ title: "Buchung zugeordnet", description: "Betrag, Konten, Steuer und Belege bleiben unverändert. Es entstand keine neue Buchung oder Zahlung.", type: "success", timeout: 6000 })
     onSaved()
   }
   function assign() {
@@ -87,7 +88,7 @@ export function EntryAssignForm({ owner, row, opener, onSaved, onClosed }: {
       if (!sameBankSource(bank, row) || !allocationAvailable(bank) || bank.allocated !== 0 || bank.entries.length !== 0 ||
         !candidateMatches(choice.selected, journal) || !sameJournalFinancial(journal, choice.journal) ||
         !sameIds(journal.documents.map((doc) => doc.id), choice.journal.documents.map((doc) => doc.id)))
-        throw new BookkeepingUiError("Die Auswahl hat sich geändert. Bankquelle und Buchung erneut laden und prüfen. Es wurde keine Zuordnung gesendet.")
+        throw new BookkeepingUiError("Die Auswahl hat sich geändert, es wurde nichts zugeordnet. Lade die Entwürfe neu und wähle erneut.")
       const intent = freeze(structuredClone({ bank, entry: journal, payload: { entry_id: choice.selected.id } }))
       setPending(intent)
       storeCommand(key, intent)
@@ -102,21 +103,53 @@ export function EntryAssignForm({ owner, row, opener, onSaved, onClosed }: {
     })
   }
   const candidateItems = candidates.data?.bank_id === row.id && Array.isArray(candidates.data.items) ? candidates.data.items : []
-  return <BookkeepingDrawer title={pending ? "Zuordnungsauftrag prüfen" : "Bestehende Buchung zuordnen"} description="Eine vorhandene, vollständig passende Buchung an diese Kontobewegung binden. Keine neue Buchung, keine neue Zahlung und keine Änderung am Betrag." opener={opener} onClosed={onClosed} busy={busy} dirty={!!pending}
+  const accountText = (account: { number: string; name: string } | null | undefined) => account ? `${account.number} ${account.name}` : "Nicht angegeben"
+  return <BookkeepingDrawer title={pending ? "Zuordnungsauftrag prüfen" : "Bestehende Buchung zuordnen"} description="Bindet einen passenden Buchungsentwurf an diese Kontobewegung. Es entsteht keine neue Buchung oder Zahlung, der Betrag bleibt gleich." opener={opener} onClosed={onClosed} busy={busy} dirty={!!pending}
     footer={pending ? <Button variant="outline" disabled={busy} onClick={() => run((signal) => confirm(pending, signal))}>Gespeicherten Stand prüfen</Button> : <Button disabled={busy || !storageReady || !available || !currentDetail || selectedDetail.loading} onClick={assign}>Buchung zuordnen</Button>}>
     {error && <Alert variant="destructive"><AlertTitle>Zuordnung nicht bestätigt</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>}
-    {pending ? <Alert><AlertTitle>Ursprüngliche Buchung bleibt ausgewählt</AlertTitle><AlertDescription>{pending.entry.notes || pending.entry.document_number || "Entwurf"} · {formatMoney(pending.entry.amount, pending.entry.currency)}. {unresolved}<span className="block break-all text-xs">Buchung: {pending.payload.entry_id}</span></AlertDescription></Alert> : <>
-      <Alert><AlertTitle>Nur vollständig passende Entwürfe</AlertTitle><AlertDescription>Betrag, Währung, Bankseite und Verwendung müssen passen. Bereits verbrauchte Quellen und festgeschriebene Buchungen werden nicht angeboten.</AlertDescription></Alert>
-      {!available && <Alert><AlertTitle>Quelle nicht verfügbar</AlertTitle><AlertDescription>Für eine neue Zuordnung muss die Bankquelle unbenutzt sein. Offene Aufträge bleiben prüfbar.</AlertDescription></Alert>}
-      <Field><FieldLabel htmlFor="entry-assign-select">Passender Entwurf</FieldLabel><FieldDescription>Suche nach Buchungstext, Belegnummer oder Datum.</FieldDescription>
-        {candidates.loading ? <Skeleton className="h-10 w-full" /> : candidates.error ? <Alert variant="destructive"><AlertTitle>Kandidaten nicht geladen</AlertTitle><AlertDescription>{candidates.error}<Button variant="outline" onClick={() => { setSelected(null); setRevision((value) => value + 1) }}>Erneut laden</Button></AlertDescription></Alert>
-          : !candidateItems.length ? <p className="text-sm text-muted-foreground">Kein vollständig passender Entwurf vorhanden.</p>
-            : <Combobox items={candidateItems} value={selected} disabled={busy || !available || !storageReady} onValueChange={(value) => { setSelected(value); setError(null) }} itemToStringLabel={(entry) => entry.notes || entry.document_number || "Entwurf"} isItemEqualToValue={(a, b) => a.id === b.id} filter={(entry, query) => `${entry.notes} ${entry.document_number} ${entry.booking_date}`.toLocaleLowerCase("de-DE").includes(query.toLocaleLowerCase("de-DE"))}>
-              <ComboboxInput id="entry-assign-select" placeholder="Entwurf suchen …" showClear /><ComboboxContent><ComboboxEmpty>Kein passender Entwurf gefunden.</ComboboxEmpty><ComboboxList>{(entry: EntryCandidate) => <ComboboxItem key={entry.id} value={entry}><div className="flex min-w-0 flex-col gap-1 py-1"><span className="break-words">{entry.notes || entry.document_number || "Entwurf ohne Text"}</span><span className="text-xs text-muted-foreground">{formatDate(entry.booking_date)} · {formatMoney(entry.amount, entry.currency)} · Belege: {entry.document_count}</span></div></ComboboxItem>}</ComboboxList></ComboboxContent>
-            </Combobox>}
-      </Field>
+    {pending ? <>
+      <Alert role="status"><AlertTitle>Offene Zuordnung aus dieser Sitzung</AlertTitle><AlertDescription><p>{unresolved}</p><p className="break-all text-xs">Buchung: {pending.payload.entry_id}</p></AlertDescription></Alert>
+      <dl className="grid min-w-0 grid-cols-2 gap-3 text-sm">
+        <div className="min-w-0"><dt className="text-muted-foreground">Buchung</dt><dd className="break-words">{pending.entry.notes || pending.entry.document_number || "Entwurf"}</dd></div>
+        <div><dt className="text-muted-foreground">Betrag</dt><dd className="tabular-nums">{formatMoney(pending.entry.amount, pending.entry.currency)}</dd></div>
+      </dl>
+    </> : <>
+      {!available && <Alert role="status"><AlertTitle>Kontobewegung bereits verwendet</AlertTitle><AlertDescription>Zuordnen geht nur bei einer unbenutzten Kontobewegung. Offene Aufträge kannst du weiter prüfen.</AlertDescription></Alert>}
+      <FieldGroup>
+        <Field><FieldLabel htmlFor="entry-assign-select">Passender Entwurf</FieldLabel><FieldDescription>Nur ungebuchte Entwürfe mit gleichem Betrag, gleicher Währung und Bankseite. Suche nach Text, Belegnummer oder Datum.</FieldDescription>
+          {candidates.loading ? <Skeleton className="h-8 w-full" /> : candidates.error ? <Alert variant="destructive"><AlertTitle>Entwürfe nicht geladen</AlertTitle><AlertDescription>{candidates.error}<Button variant="outline" className="w-fit" onClick={() => { setSelected(null); setRevision((value) => value + 1) }}>Erneut laden</Button></AlertDescription></Alert>
+            : !candidateItems.length ? <p className="text-sm text-muted-foreground">Kein passender Entwurf vorhanden.</p>
+              : <Combobox items={candidateItems} value={selected} disabled={busy || !available || !storageReady} onValueChange={(value) => { setSelected(value); setError(null) }} itemToStringLabel={(entry) => entry.notes || entry.document_number || "Entwurf"} isItemEqualToValue={(a, b) => a.id === b.id} filter={(entry, query) => `${entry.notes} ${entry.document_number} ${entry.booking_date}`.toLocaleLowerCase("de-DE").includes(query.toLocaleLowerCase("de-DE"))}>
+                <ComboboxInput id="entry-assign-select" placeholder="Entwurf suchen …" showClear /><ComboboxContent><ComboboxEmpty>Kein passender Entwurf gefunden.</ComboboxEmpty><ComboboxList>{(entry: EntryCandidate) => <ComboboxItem key={entry.id} value={entry}>
+                  <div className="flex min-w-0 flex-1 items-start justify-between gap-3 py-1">
+                    <div className="flex min-w-0 flex-col gap-0.5">
+                      <span className="break-words font-medium">{entry.notes || entry.document_number || "Entwurf ohne Text"}</span>
+                      <span className="break-words text-xs text-muted-foreground">{entry.notes && entry.document_number ? `${entry.document_number} vom ` : "Vom "}{formatDate(entry.booking_date)}</span>
+                    </div>
+                    <div className="flex shrink-0 flex-col items-end gap-0.5 text-right">
+                      <span className="tabular-nums">{formatMoney(entry.amount, entry.currency)}</span>
+                      <span className="text-xs text-muted-foreground">{entry.document_count === 1 ? "1 Beleg" : `${entry.document_count} Belege`}</span>
+                    </div>
+                  </div>
+                </ComboboxItem>}</ComboboxList></ComboboxContent>
+              </Combobox>}
+        </Field>
+      </FieldGroup>
       {selectedDetail.error && <Alert variant="destructive"><AlertTitle>Buchung nicht bestätigt</AlertTitle><AlertDescription>{selectedDetail.error}</AlertDescription></Alert>}
-      {currentDetail && <><p className="text-sm">{currentDetail.notes} · {formatMoney(currentDetail.amount, currentDetail.currency)} · {formatDate(currentDetail.booking_date)}</p><p className="text-sm">Soll {currentDetail.debit_account?.number} {currentDetail.debit_account?.name} · Haben {currentDetail.credit_account?.number} {currentDetail.credit_account?.name}</p><TaxDetails value={currentDetail} catalog={catalog.data} /></>}
+      {currentDetail && <>
+        <Card size="sm" className="shrink-0">
+          <CardHeader><CardTitle className="break-words">{currentDetail.notes || currentDetail.document_number || "Entwurf ohne Text"}</CardTitle></CardHeader>
+          <CardContent>
+            <dl className="grid min-w-0 grid-cols-2 gap-3">
+              <div className="min-w-0"><dt className="text-muted-foreground">Soll</dt><dd className="break-words">{accountText(currentDetail.debit_account)}</dd></div>
+              <div className="min-w-0"><dt className="text-muted-foreground">Haben</dt><dd className="break-words">{accountText(currentDetail.credit_account)}</dd></div>
+              <div><dt className="text-muted-foreground">Betrag</dt><dd className="tabular-nums">{formatMoney(currentDetail.amount, currentDetail.currency)}</dd></div>
+              <div><dt className="text-muted-foreground">Buchungsdatum</dt><dd>{formatDate(currentDetail.booking_date)}</dd></div>
+            </dl>
+          </CardContent>
+        </Card>
+        <TaxDetails value={currentDetail} catalog={catalog.data} />
+      </>}
     </>}
   </BookkeepingDrawer>
 }

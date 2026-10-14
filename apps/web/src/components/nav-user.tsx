@@ -5,7 +5,6 @@ import { useRouter } from "next/navigation"
 import { authClient } from "@/lib/auth-client"
 import { invalidateBanking } from "@/lib/banking-api"
 import type { SessionUser } from "@/lib/server-auth"
-import { Alert, AlertDescription } from "@/components/ui/alert"
 import {
   Avatar,
   AvatarFallback,
@@ -25,6 +24,7 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from "@/components/ui/sidebar"
+import { toast } from "@/components/ui/toast"
 import { ChevronsUpDownIcon, LogOutIcon } from "lucide-react"
 
 export function NavUser({
@@ -36,14 +36,12 @@ export function NavUser({
   const router = useRouter()
   const submitting = useRef(false)
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState(false)
   const initials = user.name.trim().split(/\s+/).map(part => part[0]).slice(0, 2).join("").toUpperCase()
 
   async function signOut() {
     if (submitting.current) return
     submitting.current = true
     setBusy(true)
-    setError(false)
     try {
       invalidateBanking()
       if (typeof BroadcastChannel !== "undefined") {
@@ -56,7 +54,11 @@ export function NavUser({
       router.replace("/sign-in")
       router.refresh()
     } catch {
-      setError(true)
+      toast.add({
+        title: "Abmelden fehlgeschlagen",
+        description: "Prüfe deine Verbindung und versuche es noch einmal.",
+        type: "error",
+      })
     } finally {
       submitting.current = false
       setBusy(false)
@@ -84,8 +86,8 @@ export function NavUser({
             <ChevronsUpDownIcon className="ml-auto" />
           </DropdownMenuTrigger>
           <DropdownMenuContent
-            className="w-fit"
-            side={isMobile ? "bottom" : "right"}
+            className="min-w-56"
+            side={isMobile ? "top" : "right"}
             align="end"
             sideOffset={4}
           >
@@ -111,11 +113,6 @@ export function NavUser({
             </DropdownMenuGroup>
           </DropdownMenuContent>
         </DropdownMenu>
-        {error && (
-          <Alert variant="destructive">
-            <AlertDescription>Abmelden ist gerade nicht möglich. Bitte versuche es erneut.</AlertDescription>
-          </Alert>
-        )}
       </SidebarMenuItem>
     </SidebarMenu>
   )

@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
+import { cn } from "cn"
 import { RefreshCwIcon } from "lucide-react"
 import { BankingRowMenu } from "./banking-row-menu"
 import { RemovalAction, RemovalRecovery, useRemovalPending } from "@/components/removal/removal-workflow"
@@ -13,15 +14,15 @@ import {
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
-import {
-  Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
-} from "@/components/ui/dialog"
+import { Drawer, DrawerContent, DrawerDescription, DrawerFooter, DrawerHeader, DrawerTitle } from "@/components/ui/drawer"
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
+import { Item, ItemActions, ItemContent, ItemDescription, ItemTitle } from "@/components/ui/item"
 import {
   Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select"
+import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
@@ -331,20 +332,25 @@ export function ImportPreview({
   const canCommit = selectable && selected.length > 0 && !missingReview
   const hiddenSelected = selected.filter((id) => !rows.some((row) => row.id === id)).length
 
+  const committedOrClosed = !!detail && (detail.archived || detail.status !== "preview")
+  const countLabel = (count: number) => count === 1 ? "1 Umsatz" : `${count} Umsätze`
+  const visibleCounts = detail ? Object.entries(importStatusLabels).filter(([status]) => (detail.counts[status as ImportItem["status"]] ?? 0) > 0) : []
+
   return (
-    <Dialog open onOpenChange={(open) => { if (!open) close() }}>
-      <DialogContent className="flex max-h-[90dvh] w-[calc(100%-2rem)] flex-col sm:max-w-6xl" showCloseButton={false} finalFocus={() => opener?.isConnected ? opener : true}>
-        <DialogHeader>
-          <DialogTitle id="bank-import-detail-title" tabIndex={-1}>{detail?.archived ? "Archivierter Bankimport" : "Importvorschau"}{detail ? ` · ${detail.connection_name}` : ""}</DialogTitle>
-          <DialogDescription>
+    <Drawer open swipeDirection="right" onOpenChange={(open) => { if (!open) close() }}>
+      <DrawerContent className="h-dvh w-full max-w-full sm:w-[min(60rem,calc(100vw-3rem))] motion-reduce:transition-none" finalFocus={() => opener?.isConnected ? opener : true}>
+        <DrawerHeader className="gap-1 p-4 sm:p-6">
+          <DrawerTitle id="bank-import-detail-title" tabIndex={-1} className="break-words outline-none">{detail?.archived ? "Zurückgezogener Import" : committedOrClosed ? "Bankimport" : "Importvorschau"}{detail ? `: ${detail.connection_name}` : ""}</DrawerTitle>
+          <DrawerDescription>
             {detail && `${formatBankDate(detail.from)} bis ${formatBankDate(detail.to)}. `}
-            Nur ausdrücklich ausgewählte Bankbewegungen werden erfasst. Der Import ordnet keine Beträge zu, bucht nichts ins Journal und markiert keine Rechnung als bezahlt.
-          </DialogDescription>
-        </DialogHeader>
-        <div className="flex min-h-0 min-w-0 flex-col gap-4 overflow-y-auto" aria-busy={busy}>
-          {detail?.archived && <Alert><AlertTitle>Zurückgezogen · Originalhistorie erhalten</AlertTitle><AlertDescription>Die ursprünglichen Importzeilen bleiben schreibgeschützt gespeichert. Die API kann für einzelne Kontobewegungen eine ausdrückliche Wiederaufnahme derselben Identität anbieten. Gelöste Entwürfe werden dabei nicht erneut zugeordnet.</AlertDescription></Alert>}
+            Übernommen werden nur ausgewählte Umsätze. Der Import ordnet keine Beträge zu, bucht nichts ins Journal und markiert keine Rechnung als bezahlt.
+          </DrawerDescription>
+        </DrawerHeader>
+        <Separator />
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto p-4 sm:p-6" aria-busy={busy}>
+          {detail?.archived && <Alert role="status"><AlertTitle>Zurückgezogen, Original erhalten</AlertTitle><AlertDescription>Die Importzeilen bleiben schreibgeschützt gespeichert. Einzelne Umsätze kannst du unten wieder aufnehmen, wenn die API das anbietet. Gelöste Entwürfe werden dabei nicht erneut zugeordnet.</AlertDescription></Alert>}
           <RemovalRecovery resource="banking/bookings" owner={owner} onRemoved={() => { reload(); onRestored?.() }} finalFocus={() => document.getElementById("bank-import-detail-title")} />
-          {detail?.items.filter((item) => item.status === "removed" && item.recovery).map((item) => <div key={item.id} className="flex min-w-0 flex-col gap-2 rounded-lg border p-3"><p className="break-words text-sm">{item.counterparty_name} · {formatBankDate(item.booking_date)} · {formatImportAmount(item.amount_eur, item.currency)}</p><RemovalAction resource="banking/bookings" owner={owner} record={{ id: item.recovery!.booking_id, recovery: item.recovery }} label="Zurückgezogene Kontobewegung" description="Die ursprüngliche Banktransaktion wird mit derselben ID wieder in die aktive Liste aufgenommen. Originalnachweis und Importidentität bleiben erhalten. Es wird kein Duplikat angelegt, kein gelöster Entwurf erneut zugeordnet und nichts festgeschrieben. Die API prüft Originalnachweis und Schutzregeln erneut." disabled={busy || !!uncertain || !!selected.length} onRemoved={() => { reload(); onRestored?.() }} finalFocus={() => document.getElementById("bank-import-detail-title")} /></div>)}
+          {detail?.items.filter((item) => item.status === "removed" && item.recovery).map((item) => <Item key={item.id} variant="outline" size="sm"><ItemContent className="min-w-0"><ItemTitle className="break-words">{item.counterparty_name || "Ohne Gegenpartei"}</ItemTitle><ItemDescription className="tabular-nums">{formatBankDate(item.booking_date)}, {formatImportAmount(item.amount_eur, item.currency)}</ItemDescription></ItemContent><ItemActions><RemovalAction resource="banking/bookings" owner={owner} record={{ id: item.recovery!.booking_id, recovery: item.recovery }} label="Zurückgezogener Umsatz" description="Der ursprüngliche Umsatz kommt mit derselben ID zurück in die aktive Liste. Originalnachweis und Importidentität bleiben erhalten. Es entsteht kein Duplikat, kein gelöster Entwurf wird erneut zugeordnet und nichts festgeschrieben." disabled={busy || !!uncertain || !!selected.length} onRemoved={() => { reload(); onRestored?.() }} finalFocus={() => document.getElementById("bank-import-detail-title")} /></ItemActions></Item>)}
           {error && (
             <Alert variant="destructive">
               <AlertTitle>{uncertain ? "Übernahme nicht bestätigt" : "Import konnte nicht verarbeitet werden"}</AlertTitle>
@@ -358,38 +364,38 @@ export function ImportPreview({
             </Alert>
           )}
           {uncertain && !error && (
-            <Alert>
+            <Alert role="status">
               <AlertTitle>Übernahme wird gespeichert und geprüft</AlertTitle>
-              <AlertDescription>Schließen beendet nur die Anzeige und die laufende Anfrage im Browser. Eine bereits gesendete Übernahme kann trotzdem abschließen. Prüfe ihren Stand später in der Importhistorie.</AlertDescription>
+              <AlertDescription>Schließen beendet nur die Anzeige. Eine gesendete Übernahme kann trotzdem abschließen. Prüfe ihren Stand später unter Importe.</AlertDescription>
             </Alert>
           )}
           {!detail && busy && <div role="status" className="flex flex-col gap-3"><span className="sr-only">Importvorschau wird geladen</span><Skeleton className="h-10 w-full" /><Skeleton className="h-48 w-full" /></div>}
           {detail && (
             <>
-              <div className="flex flex-wrap gap-2" aria-label="Umsatzstatus im Import">
-                {Object.entries(importStatusLabels).map(([status, label]) => (
+              {visibleCounts.length > 0 && <div className="flex flex-wrap gap-1.5" aria-label="Umsatzstatus im Import">
+                {visibleCounts.map(([status, label]) => (
                   <Badge key={status} variant={status === "review" ? "outline" : "secondary"}>
-                    {label}: {detail.counts[status as ImportItem["status"]]}
+                    {label} {detail.counts[status as ImportItem["status"]]}
                   </Badge>
                 ))}
-              </div>
+              </div>}
               {detail.status !== "preview" && (
-                <Alert>
-                  <AlertTitle>{detail.status === "committed" ? "Abgeschlossener Import" : "Fehlgeschlagener Import"}</AlertTitle>
+                <Alert role="status">
+                  <AlertTitle>{detail.status === "committed" ? "Import abgeschlossen" : "Import fehlgeschlagen"}</AlertTitle>
                   <AlertDescription>
                     {detail.status === "committed"
-                      ? "Die ausgewählten Bankbewegungen wurden erfasst. Das bestätigt keine Journalbuchung. Nicht ausgewählte Zeilen bleiben unverändert; aus diesem Lauf ist keine weitere Übernahme möglich."
-                      : "Dieser Lauf kann nicht übernommen werden. Starte bei Bedarf einen neuen Bankabruf."}
+                      ? "Die ausgewählten Umsätze sind übernommen. Das bestätigt keine Journalbuchung. Aus diesem Import ist keine weitere Übernahme möglich."
+                      : "Dieser Import kann nicht übernommen werden. Starte bei Bedarf einen neuen Bankabruf."}
                   </AlertDescription>
                 </Alert>
               )}
               <FieldGroup className="grid gap-3 sm:grid-cols-3">
                 <Field>
-                  <FieldLabel htmlFor="import-search">Umsätze suchen</FieldLabel>
+                  <FieldLabel htmlFor="import-search">Suchen</FieldLabel>
                   <Input id="import-search" value={filters.query} placeholder="Name, IBAN, Verwendungszweck" onChange={(event) => onFiltersChange({ ...filters, query: event.target.value })} />
                 </Field>
                 <Field>
-                  <FieldLabel htmlFor="import-account">Eigenes Konto</FieldLabel>
+                  <FieldLabel htmlFor="import-account">Konto</FieldLabel>
                   <Select items={accountOptions} value={filters.accountId} onValueChange={(value) => { if (value) onFiltersChange({ ...filters, accountId: value }) }}>
                     <SelectTrigger id="import-account" className="w-full min-w-0"><SelectValue /></SelectTrigger>
                     <SelectContent><SelectGroup>{accountOptions.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}</SelectGroup></SelectContent>
@@ -404,88 +410,89 @@ export function ImportPreview({
                 </Field>
               </FieldGroup>
               <p className="text-sm text-muted-foreground" aria-live="polite">
-                {rows.length} von {detail.items.length} Umsätzen angezeigt. {selected.length} ausgewählt.
-                {hiddenSelected > 0 && ` Davon ${hiddenSelected} durch Filter ausgeblendet.`}
+                {rows.length} von {detail.items.length} angezeigt{!committedOrClosed && `, ${selected.length} ausgewählt`}.
+                {hiddenSelected > 0 && ` ${hiddenSelected} ausgewählte sind durch Filter ausgeblendet.`}
               </p>
               {rows.length ? (
-                <Table>
-                  <TableCaption>Beträge aus der gespeicherten Bankantwort, ohne Rundung im Browser. Prüffälle benötigen Auswahl und eine eigene Prüfbestätigung.</TableCaption>
+                <div className="min-w-0 overflow-x-auto rounded-lg border">
+                <Table className="min-w-[40rem]">
+                  <TableCaption className="mb-3">Beträge exakt aus der Bankantwort. Prüffälle brauchen Auswahl und eine eigene Bestätigung.</TableCaption>
                   <TableHeader><TableRow>
-                    <TableHead>Auswahl</TableHead><TableHead>Eigenes Konto</TableHead>
-                    <TableHead>Bankbuchung / Wertstellung</TableHead><TableHead>Betrag</TableHead>
-                    <TableHead>Gegenpartei / Verwendungszweck</TableHead><TableHead>Importstatus / Prüfung</TableHead>
-                    <TableHead><span className="sr-only">Aktionen</span></TableHead>
+                    {!committedOrClosed && <TableHead className="w-10"><span className="sr-only">Auswahl</span></TableHead>}
+                    <TableHead className="w-28">Datum</TableHead>
+                    <TableHead>Gegenpartei und Zweck</TableHead>
+                    <TableHead className="w-32 text-right">Betrag</TableHead>
+                    <TableHead className="w-48">Status</TableHead>
+                    <TableHead className="w-12"><span className="sr-only">Aktionen</span></TableHead>
                   </TableRow></TableHeader>
                   <TableBody>{rows.map((row) => {
                     const eligible = ["new", "review"].includes(row.status) && row.currency === "EUR" && !row.booking_id
                     const checked = selected.includes(row.id)
                     return (
                       <TableRow key={row.id} data-state={checked ? "selected" : undefined}>
-                        <TableCell>
+                        {!committedOrClosed && <TableCell className="align-top">
                           <Checkbox aria-label={`Umsatz auswählen: ${row.counterparty_name || row.purpose || row.id}`} checked={checked} disabled={!selectable || !eligible} onCheckedChange={(value) => toggleItem(row.id, value)} />
-                        </TableCell>
-                        <TableCell className="max-w-48 whitespace-normal wrap-anywhere">
-                          {row.account_name}<span className="block text-xs text-muted-foreground">Konto-ID: {row.bank_account_id}</span>
-                        </TableCell>
-                        <TableCell>{formatBankDate(row.booking_date)}<span className="block text-muted-foreground">{formatBankDate(row.value_date)}</span></TableCell>
-                        <TableCell className="tabular-nums">{formatImportAmount(row.amount_eur, row.currency)}</TableCell>
-                        <TableCell className="min-w-48 max-w-96 whitespace-normal wrap-anywhere">
+                        </TableCell>}
+                        <TableCell className="align-top tabular-nums">{formatBankDate(row.booking_date)}{row.value_date && row.value_date !== row.booking_date && <span className="block text-xs text-muted-foreground">Wert {formatBankDate(row.value_date)}</span>}</TableCell>
+                        <TableCell className="min-w-0 whitespace-normal align-top wrap-anywhere">
                           <span className="block font-medium">{row.counterparty_name || "Gegenpartei nicht angegeben"}</span>
-                          {row.counterparty_iban && <span className="block text-xs text-muted-foreground">{row.counterparty_iban}</span>}
-                          <p className="mt-1 whitespace-pre-wrap">{row.purpose || "Kein Verwendungszweck"}</p>
+                          <p className="line-clamp-3 whitespace-pre-wrap text-xs text-muted-foreground">{row.purpose || "Kein Verwendungszweck"}</p>
+                          <span className="mt-1 block text-xs text-muted-foreground">{row.account_name}{row.counterparty_iban && <span className="block">{row.counterparty_iban}</span>}</span>
                         </TableCell>
-                        <TableCell className="min-w-44 max-w-72 whitespace-normal wrap-anywhere">
+                        <TableCell className={cn("text-right align-top font-medium tabular-nums", row.amount_eur.startsWith("-") && "text-destructive")}>{formatImportAmount(row.amount_eur, row.currency)}</TableCell>
+                        <TableCell className="whitespace-normal align-top wrap-anywhere">
                           <div className="flex flex-col items-start gap-2">
                             <Badge variant={row.status === "unsupported" ? "outline" : "secondary"}>{importStatusLabels[row.status]}</Badge>
                             {row.review_reason && <p className="text-xs text-muted-foreground">{formatReviewReason(row.review_reason)}</p>}
-                            {row.status === "duplicate" && <p className="text-xs text-muted-foreground">Wird nicht erneut importiert.</p>}
-                            {row.status === "unsupported" && <p className="text-xs text-muted-foreground">Nur von der Bank gebuchte EUR-Umsätze sind importierbar.</p>}
+                            {row.status === "duplicate" && <p className="text-xs text-muted-foreground">Schon vorhanden, wird nicht erneut übernommen.</p>}
+                            {row.status === "unsupported" && <p className="text-xs text-muted-foreground">Nur gebuchte EUR-Umsätze sind übernehmbar.</p>}
                             {row.status === "review" && (
                               <Field orientation="horizontal" data-disabled={!selectable || !checked}>
                                 <Checkbox id={`review-${row.id}`} checked={reviewed.includes(row.id)} disabled={!selectable || !checked} onCheckedChange={(value) => setReviewed((ids) => value ? [...ids.filter((id) => id !== row.id), row.id] : ids.filter((id) => id !== row.id))} />
                                 <FieldLabel htmlFor={`review-${row.id}`}>Geprüft, trotzdem übernehmen</FieldLabel>
                               </Field>
                             )}
-                            {row.booking_id && (onOpenTransaction ? <Button variant="link" className="h-auto max-w-full whitespace-normal p-0 text-left" disabled={busy} onClick={() => onOpenTransaction(row.booking_id!)}>Zugehörigen Umsatz ansehen</Button> : <p className="text-xs text-muted-foreground">Bankbewegung-ID: {row.booking_id}</p>)}
+                            {row.booking_id && (onOpenTransaction ? <Button variant="link" className="h-auto max-w-full whitespace-normal p-0 text-left text-xs" disabled={busy} onClick={() => onOpenTransaction(row.booking_id!)}>Umsatz öffnen</Button> : <p className="break-all text-xs text-muted-foreground">Umsatz-ID {row.booking_id}</p>)}
                           </div>
                         </TableCell>
-                        <TableCell><BankingRowMenu label={`Importzeile ${row.counterparty_name || row.purpose || row.id}`} onOpen={row.booking_id && onOpenTransaction ? () => onOpenTransaction(row.booking_id!) : undefined} openLabel="Zugehörigen Umsatz ansehen" openDisabled={busy} blockedReason={row.booking_id ? "Diese Zeile dokumentiert den Bankimport und bleibt als Herkunftsnachweis erhalten. Prüfe eine zulässige Entfernung an der zugehörigen Kontobewegung oder am gesamten Importlauf." : "Vorschau- und Nachweiszeilen sind keine eigenständig löschbaren Kontobewegungen. Wähle diese Zeile nicht zur Übernahme aus; die Originalquelle bleibt erhalten."} /></TableCell>
+                        <TableCell className="align-top"><BankingRowMenu label={`Importzeile ${row.counterparty_name || row.purpose || row.id}`} onOpen={row.booking_id && onOpenTransaction ? () => onOpenTransaction(row.booking_id!) : undefined} openLabel="Umsatz öffnen" openDisabled={busy} blockedReason={row.booking_id ? "Diese Zeile belegt die Herkunft und bleibt erhalten. Entfernen kannst du den Umsatz selbst oder den ganzen Import." : "Vorschauzeilen sind keine eigenen Umsätze. Wähle die Zeile einfach nicht zur Übernahme aus."} /></TableCell>
                       </TableRow>
                     )
                   })}</TableBody>
                 </Table>
+                </div>
               ) : (
-                <Empty><EmptyHeader><EmptyTitle>{detail.items.length ? "Keine Treffer" : "Keine Umsätze in diesem Lauf"}</EmptyTitle><EmptyDescription>{detail.items.length ? "Passe die Suche oder Filter an. Deine Auswahl bleibt erhalten." : "Für diesen Abruf liegen keine importierbaren Kontobewegungen vor."}</EmptyDescription></EmptyHeader></Empty>
+                <Empty className="border"><EmptyHeader><EmptyTitle>{detail.items.length ? "Keine Treffer" : "Keine Umsätze in diesem Abruf"}</EmptyTitle><EmptyDescription>{detail.items.length ? "Passe Suche oder Filter an. Deine Auswahl bleibt erhalten." : "Für diesen Zeitraum hat die Bank keine übernehmbaren Umsätze geliefert."}</EmptyDescription></EmptyHeader></Empty>
               )}
             </>
           )}
         </div>
-        <DialogFooter className="flex-wrap">
-          {busy && <span role="status" className="flex items-center gap-2 text-sm"><Spinner />{uncertain ? "Übernahme wird geprüft" : "Bitte warten"}</span>}
-          {!busy && missingReview && <p className="text-sm text-muted-foreground">Prüfbestätigung für ausgewählte Prüffälle fehlt.</p>}
+        <Separator />
+        <DrawerFooter className="flex-row flex-wrap items-center justify-end gap-2 p-4 sm:px-6">
+          {busy && <span role="status" className="mr-auto flex items-center gap-2 text-sm"><Spinner />{uncertain ? "Übernahme wird geprüft" : "Bitte warten"}</span>}
+          {!busy && missingReview && <p className="mr-auto text-sm text-muted-foreground">Bestätige die ausgewählten Prüffälle.</p>}
           <Button variant="outline" onClick={close}>Schließen</Button>
-          <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
-            <AlertDialogTrigger render={<Button disabled={!canCommit} className="h-auto whitespace-normal" />}>
-              {selected.length} Bankbewegungen erfassen
+          {!committedOrClosed && <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
+            <AlertDialogTrigger render={<Button disabled={!canCommit} className="h-auto min-h-8 whitespace-normal" />}>
+              {countLabel(selected.length)} übernehmen
             </AlertDialogTrigger>
             <AlertDialogContent>
               <AlertDialogHeader>
-                <AlertDialogTitle>{selected.length} Bankbewegungen erfassen?</AlertDialogTitle>
+                <AlertDialogTitle>{countLabel(selected.length)} übernehmen?</AlertDialogTitle>
                 <AlertDialogDescription>
-                  Du erfasst {selected.length} Bankbewegungen, davon {selectedReviewCount} ausdrücklich geprüfte Prüffälle.
-                  {hiddenSelected > 0 && ` ${hiddenSelected} ausgewählte Umsätze sind gerade ausgeblendet.`}
-                  {" "}Beträge zuordnen und ins Journal buchen sind separate Schritte. Jetzt erfolgt keine Zuordnung, keine Journalbuchung und keine Rechnung wird als bezahlt markiert.
-                  Nicht ausgewählte Umsätze bleiben unverändert. Dieser Importlauf wird abgeschlossen.
+                  {selectedReviewCount > 0 && `Davon ${selectedReviewCount} geprüfte Prüffälle. `}
+                  {hiddenSelected > 0 && `${hiddenSelected} ausgewählte Umsätze sind gerade ausgeblendet. `}
+                  Es erfolgt keine Zuordnung, keine Journalbuchung und keine Rechnung wird als bezahlt markiert. Nicht ausgewählte Umsätze bleiben unverändert, der Import wird abgeschlossen.
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>
                 <AlertDialogCancel>Abbrechen</AlertDialogCancel>
-                <AlertDialogAction disabled={!canCommit} className="h-auto whitespace-normal" onClick={commit}>Bankbewegungen erfassen</AlertDialogAction>
+                <AlertDialogAction disabled={!canCommit} className="h-auto whitespace-normal" onClick={commit}>Umsätze übernehmen</AlertDialogAction>
               </AlertDialogFooter>
             </AlertDialogContent>
-          </AlertDialog>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+          </AlertDialog>}
+        </DrawerFooter>
+      </DrawerContent>
+    </Drawer>
   )
 }

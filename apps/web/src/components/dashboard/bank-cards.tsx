@@ -1,6 +1,8 @@
 "use client"
 
 import { useState } from "react"
+import Link from "next/link"
+import { cn } from "cn"
 import {
   ArrowDownLeftIcon,
   ArrowUpRightIcon,
@@ -9,7 +11,6 @@ import {
 } from "lucide-react"
 import {
   Card,
-  CardAction,
   CardContent,
   CardDescription,
   CardFooter,
@@ -17,14 +18,17 @@ import {
   CardTitle,
 } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
+import { buttonVariants } from "@/components/ui/button"
 import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemDescription,
+  ItemGroup,
+  ItemMedia,
+  ItemTitle,
+} from "@/components/ui/item"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { NoData, ResourceContent } from "./dashboard-parts"
 import { money, shortDate, sumMoney } from "./dashboard-format"
 import { useDashboardResource } from "./use-dashboard-resource"
@@ -62,11 +66,11 @@ function bankMovementStatus(booking: Booking) {
     : booking.allocation_status === "unassigned" ? "Betrag nicht zugeordnet"
     : booking.status === "linked" ? "Betrag zugeordnet" : "Zuordnung offen"
   // Legacy linked only describes allocation, never journal posting.
-  const journal = booking.journal_status === "posted" ? "Im Journal gebucht"
-    : booking.journal_status === "partial" ? "Teilweise im Journal gebucht"
-    : booking.journal_status === "unposted" ? "Nicht im Journal gebucht"
+  const journal = booking.journal_status === "posted" ? "im Journal gebucht"
+    : booking.journal_status === "partial" ? "teilweise im Journal gebucht"
+    : booking.journal_status === "unposted" ? "nicht im Journal gebucht"
     : "Journalstatus unbekannt"
-  return `${allocation} · ${journal}`
+  return `${allocation}, ${journal}`
 }
 
 export function BankOverview({ today, revision, retry }: Props) {
@@ -82,9 +86,12 @@ export function BankOverview({ today, revision, retry }: Props) {
     <Card className="min-w-0 [--card-spacing:--spacing(6)]">
       <CardHeader>
         <CardTitle>
-          <h2>Bank & Kasse</h2>
+          <h2>Bank und Kasse</h2>
         </CardTitle>
-        <CardDescription>Buchsalden zum {shortDate(today)}</CardDescription>
+        <CardDescription>
+          Buchsalden aus dem Journal zum {shortDate(today)}, keine
+          abgerufenen Kontostände
+        </CardDescription>
       </CardHeader>
       <CardContent className="flex-1">
         <ResourceContent resource={accounts} retry={retry}>
@@ -92,7 +99,8 @@ export function BankOverview({ today, revision, retry }: Props) {
             if (!data.length)
               return (
                 <NoData title="Noch keine Konten">
-                  Hinterlegte Bank- und Kassenkonten erscheinen hier.
+                  Verbinde unter Einstellungen eine Bank, dann stehen hier
+                  deine Konten mit Buchsaldo.
                 </NoData>
               )
             return (
@@ -113,10 +121,10 @@ export function BankOverview({ today, revision, retry }: Props) {
                     ...new Set(data.map((account) => account.skr_account)),
                   ]
                   return (
-                    <div className="flex flex-col gap-6">
+                    <div className="flex flex-col gap-5">
                       <div>
                         <p className="text-sm text-muted-foreground">
-                          Gesamter Buchsaldo · EUR
+                          Buchsaldo gesamt
                         </p>
                         {complete ? (
                           <p className="mt-1 text-3xl font-semibold tracking-tight tabular-nums">
@@ -129,47 +137,59 @@ export function BankOverview({ today, revision, retry }: Props) {
                             )}
                           </p>
                         ) : (
-                          <p className="mt-1 text-xl font-medium">
-                            Nicht ermittelbar
-                          </p>
+                          <>
+                            <p className="mt-1 text-xl font-medium">
+                              Nicht ermittelbar
+                            </p>
+                            <p className="mt-1 text-xs text-muted-foreground">
+                              Mindestens einem Konto fehlt ein Buchungskonto
+                              mit Saldo.
+                            </p>
+                          </>
                         )}
                       </div>
-                      <ul className="flex flex-col gap-5">
+                      <ItemGroup>
                         {data.map((account) => {
                           const Icon = account.is_cash
                             ? WalletIcon
                             : LandmarkIcon
                           const balance = balanceMap.get(account.skr_account)
                           return (
-                            <li
+                            <Item
                               key={account.id}
-                              className="flex items-center gap-3"
+                              size="xs"
+                              className="-mx-2.5 w-auto"
+                              role="listitem"
                             >
-                              <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted">
-                                <Icon className="size-4" />
-                              </div>
-                              <div className="min-w-0 flex-1">
-                                <p className="truncate font-medium">
-                                  {account.name}
-                                </p>
-                                <p className="truncate text-xs text-muted-foreground">
+                              <ItemMedia variant="icon">
+                                <Icon />
+                              </ItemMedia>
+                              <ItemContent className="min-w-0">
+                                <ItemTitle className="w-full">
+                                  <span className="truncate">{account.name}</span>
+                                </ItemTitle>
+                                <ItemDescription className="truncate text-xs">
                                   {account.skr_account
                                     ? `Konto ${account.skr_account}`
                                     : "Kein Buchungskonto zugeordnet"}
                                   {account.iban
-                                    ? ` · •••• ${account.iban.slice(-4)}`
+                                    ? `, IBAN endet auf ${account.iban.slice(-4)}`
                                     : ""}
-                                </p>
-                              </div>
-                              <span className="text-sm tabular-nums">
-                                {balance === undefined
-                                  ? "Unbekannt"
-                                  : money(balance)}
-                              </span>
-                            </li>
+                                </ItemDescription>
+                              </ItemContent>
+                              <ItemActions className="tabular-nums">
+                                {balance === undefined ? (
+                                  <span className="text-muted-foreground">
+                                    Unbekannt
+                                  </span>
+                                ) : (
+                                  money(balance)
+                                )}
+                              </ItemActions>
+                            </Item>
                           )
                         })}
-                      </ul>
+                      </ItemGroup>
                       {report.skipped_foreign > 0 && (
                         <p className="text-xs text-muted-foreground">
                           {report.skipped_foreign} Fremdwährungsbuchungen sind
@@ -184,11 +204,6 @@ export function BankOverview({ today, revision, retry }: Props) {
           }}
         </ResourceContent>
       </CardContent>
-      <CardFooter>
-        <p className="text-xs text-muted-foreground">
-          Journalwerte, keine live abgerufenen Bankkontostände.
-        </p>
-      </CardFooter>
     </Card>
   )
 }
@@ -199,49 +214,46 @@ export function BookkeepingOverview({ revision, retry }: Props) {
     <Card className="min-w-0 [--card-spacing:--spacing(6)]">
       <CardHeader>
         <CardTitle>
-          <h2>Buchhaltung im Blick</h2>
+          <h2>Offene Bankbewegungen</h2>
         </CardTitle>
-        <CardDescription>Bankbewegungen und Journalstand</CardDescription>
+        <CardDescription>
+          Bankbewegungen ohne festgeschriebene Buchung. Teilweise gebuchte
+          zählen nicht mit.
+        </CardDescription>
       </CardHeader>
       <CardContent className="flex-1">
         <ResourceContent resource={resource} retry={retry}>
           {(data) => (
             <div className="flex flex-col gap-6">
-              <div>
-                <p className="text-4xl font-semibold tracking-tight tabular-nums">
-                  {data.openBookings}
-                </p>
-                <p className="mt-2 text-sm text-muted-foreground">
-                  Bankbewegungen ohne festgeschriebene Buchung
-                </p>
-              </div>
+              <p className="text-4xl font-semibold tracking-tight tabular-nums">
+                {data.openBookings}
+              </p>
               <dl className="flex items-center justify-between gap-4">
                 <dt className="text-sm text-muted-foreground">
-                  Erfasste Buchungszeilen
+                  Buchungszeilen insgesamt, inklusive Splits und Gegenbuchungen
                 </dt>
                 <dd>
                   <Badge variant="secondary">{data.bookings}</Badge>
                 </dd>
               </dl>
-              <p className="text-sm text-muted-foreground">
-                Bereits teilweise im Journal gebuchte Bankbewegungen zählen hier nicht als offen.
-                Buchungszeilen umfassen auch Splits und Gegenbuchungen.
-              </p>
             </div>
           )}
         </ResourceContent>
       </CardContent>
-      <CardFooter>
-        <p className="text-xs text-muted-foreground">
-          Kein Buchhaltungs-Score oder Vollständigkeitsnachweis.
-        </p>
+      <CardFooter className="justify-end">
+        <Link
+          href="/transactions"
+          className={cn(buttonVariants({ variant: "link", size: "sm" }))}
+        >
+          Zahlungen zuordnen
+        </Link>
       </CardFooter>
     </Card>
   )
 }
 
 const directions = [
-  { value: "all", label: "Alle Bewegungen" },
+  { value: "all", label: "Alle" },
   { value: "in", label: "Eingänge" },
   { value: "out", label: "Ausgänge" },
 ]
@@ -260,81 +272,90 @@ export function RecentMovements({ revision, retry }: Props) {
   )
   return (
     <Card className="min-w-0 [--card-spacing:--spacing(6)]">
-      <CardHeader className="max-sm:flex max-sm:flex-col max-sm:gap-2">
+      <CardHeader>
         <CardTitle>
           <h2>Letzte Bankbewegungen</h2>
         </CardTitle>
-        <CardDescription>Nach Buchungsdatum, neueste zuerst</CardDescription>
-        <CardAction>
-          <Select
-            items={directions}
-            value={direction}
-            onValueChange={(value) => {
-              if (value) setDirection(value)
-            }}
-          >
-            <SelectTrigger size="sm" aria-label="Bankbewegungen filtern">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent alignItemWithTrigger={false}>
-              <SelectGroup>
-                {directions.map((item) => (
-                  <SelectItem key={item.value} value={item.value}>
-                    {item.label}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-        </CardAction>
+        <CardDescription>Die fünf neuesten nach Buchungsdatum</CardDescription>
       </CardHeader>
-      <CardContent className="flex-1">
+      <CardContent className="flex flex-1 flex-col gap-4">
+        <ToggleGroup
+          aria-label="Bankbewegungen filtern"
+          variant="outline"
+          size="sm"
+          value={[direction]}
+          onValueChange={(value) => {
+            if (value[0]) setDirection(value[0])
+          }}
+        >
+          {directions.map((item) => (
+            <ToggleGroupItem
+              key={item.value}
+              value={item.value}
+              className="text-muted-foreground aria-pressed:text-foreground"
+            >
+              {item.label}
+            </ToggleGroupItem>
+          ))}
+        </ToggleGroup>
         <ResourceContent resource={resource} retry={retry}>
           {(data) =>
             data.length ? (
-              <ul className="flex flex-col gap-5">
+              <ItemGroup>
                 {data.slice(0, 5).map((booking) => {
                   const Icon =
                     booking.amount < 0 ? ArrowUpRightIcon : ArrowDownLeftIcon
                   return (
-                    <li key={booking.id} className="flex items-start gap-3">
-                      <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted">
-                        <Icon className="size-4" />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm" title={booking.notes}>
-                          {booking.notes ||
-                            booking.document_number ||
-                            "Bankbewegung"}
-                        </p>
-                        <p className="mt-1 text-xs text-muted-foreground">
-                          {shortDate(booking.booking_date)} ·{" "}
+                    <Item
+                      key={booking.id}
+                      size="xs"
+                      className="-mx-2.5 w-auto flex-nowrap items-start"
+                      role="listitem"
+                    >
+                      <ItemMedia variant="icon">
+                        <Icon aria-label={booking.amount < 0 ? "Ausgang" : "Eingang"} />
+                      </ItemMedia>
+                      <ItemContent className="min-w-0">
+                        <ItemTitle className="w-full font-normal">
+                          <span className="truncate" title={booking.notes}>
+                            {booking.notes ||
+                              booking.document_number ||
+                              "Bankbewegung"}
+                          </span>
+                        </ItemTitle>
+                        <ItemDescription className="text-xs">
+                          {shortDate(booking.booking_date)},{" "}
                           {bankMovementStatus(booking)}
-                        </p>
-                      </div>
-                      <p className="shrink-0 text-sm font-medium tabular-nums">
+                        </ItemDescription>
+                      </ItemContent>
+                      <ItemActions className="shrink-0 font-medium tabular-nums">
                         {booking.currency === "EUR"
                           ? money(booking.amount)
                           : `${(booking.amount / 10000).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${booking.currency}`}
-                      </p>
-                    </li>
+                      </ItemActions>
+                    </Item>
                   )
                 })}
-              </ul>
-            ) : (
+              </ItemGroup>
+            ) : direction === "all" ? (
               <NoData title="Noch keine Bankbewegungen">
-                {direction === "all"
-                  ? "Erfasste Bankbewegungen erscheinen hier."
-                  : "Für diesen Filter liegen keine Bankbewegungen vor."}
+                Importiere Umsätze deiner Bank, dann stehen hier die neuesten.
+              </NoData>
+            ) : (
+              <NoData title="Keine passenden Bewegungen">
+                Für diesen Filter gibt es noch keine Bankbewegungen.
               </NoData>
             )
           }
         </ResourceContent>
       </CardContent>
-      <CardFooter>
-        <p className="text-xs text-muted-foreground">
-          Die fünf neuesten passenden Bewegungen, kein Änderungsprotokoll.
-        </p>
+      <CardFooter className="justify-end">
+        <Link
+          href="/transactions"
+          className={cn(buttonVariants({ variant: "link", size: "sm" }))}
+        >
+          Alle Umsätze
+        </Link>
       </CardFooter>
     </Card>
   )
