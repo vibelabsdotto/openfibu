@@ -13,6 +13,7 @@ import {
   ReceiptTextIcon,
   SettingsIcon,
 } from "lucide-react"
+import { LegalLinks } from "@/components/legal-links"
 import { NavUser } from "@/components/nav-user"
 import { OpenFibuLogo } from "@/components/openfibu-logo"
 import type { SessionUser } from "@/lib/server-auth"
@@ -149,6 +150,7 @@ export function AppSidebar({ user, ...props }: React.ComponentProps<typeof Sideb
             </SidebarMenuItem>
           </SidebarMenu>
           <NavUser user={user} />
+          <LegalLinks newTab className="justify-start px-2 pb-1 group-data-[collapsible=icon]:hidden" />
         </SidebarFooter>
         <SidebarRail />
       </Sidebar>
