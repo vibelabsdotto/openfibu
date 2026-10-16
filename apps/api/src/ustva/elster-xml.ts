@@ -105,9 +105,11 @@ export function buildUstvaElsterXml(input: {
   const { form, company } = input;
   const { year, zeitraum } = elsterPeriod(form.period);
   const street = splitStreet(company.street);
-  // Nur Kennzahlen mit Wert; Kz 83 immer. Kz 09 wird nicht geführt.
+  // Nur Kennzahlen mit Wert. Kz 83 rechnet ELSTER selbst aus den Kennzahlen,
+  // damit ein Rechenfehler in OpenFiBu im Formular auffällt statt übernommen
+  // zu werden. Kz 09 wird nicht geführt.
   const kz = form.fields
-    .filter((f) => f.kz !== null && (f.kz === '83' || f.minor !== 0))
+    .filter((f) => f.kz !== null && f.kz !== '83' && f.minor !== 0)
     .map((f) => ({ kz: f.kz ?? '', value: f.value }));
   if (input.corrected) kz.push({ kz: '10', value: '1' });
   kz.sort((a, b) => Number(a.kz) - Number(b.kz));

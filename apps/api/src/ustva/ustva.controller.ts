@@ -117,6 +117,11 @@ export class UstvaController {
         form.contains_drafts ? 'true' : 'false',
       );
       res.setHeader('X-OpenFibu-Source-Snapshot', form.source_snapshot_hash);
+      // Kz 83 steht nicht in der Datei; zum Abgleich mit ELSTERs eigener Rechnung.
+      res.setHeader(
+        'X-OpenFibu-Kz83',
+        form.fields.find((f) => f.kz === '83')?.value ?? '',
+      );
       res.send(body);
     } catch (error) {
       if (error instanceof ElsterExportError)
