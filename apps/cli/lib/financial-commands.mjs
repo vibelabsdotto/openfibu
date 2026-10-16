@@ -21,7 +21,7 @@ export const CLOSING_HELP = `openfibu closing: Vorbereitung, kein fertiger HGB-A
 
 export const CAPTURE_POLICY_ACCESS = 'Erfassungsrichtlinien schreiben erfordert die aktuelle Owner-Rolle im Zielmandanten und beide Token-Scopes write und admin. read ist zusätzlich für Anmeldung und Rücklesung nötig. Als Owner mit Web-Session unter /settings/tokens der zugehörigen Web-Instanz ausdrücklich read, write und admin samt Laufzeit wählen. Den neuen Token privat speichern und mit openfibu auth login --token-file <private-datei> --instance <ziel-url> anmelden. Bestehende Tokens werden nicht hochgestuft.';
 export const BOOKING_CONTROLS_HELP = `Die interne Erfassungsrichtlinie ist optional, keine Voraussetzung für Bankimport, Festschreibung oder UStVA. Ohne Richtlinie keine geratenen Fristen oder automatische Anlage.
-booking controls liest blocking_issues für echte Nachweis-, Journal- und offene Zuordnungsprobleme getrennt von warning_issues für nicht blockierende interne Frist- und Historienhinweise. Historische issues und capture_reviewed bleiben sichtbar; sie sind keine pauschale Sperre. Routinevorgänge mit ausreichenden Originalnachweisen brauchen keine zusätzliche Owner-Einzelprüfung. capture_review bleibt eine freiwillige historische Erklärung, keine Pflicht zum Entsperren.
+booking controls liest blocking_issues für echte Nachweis-, Journal- und offene Zuordnungsprobleme getrennt von warning_issues für nicht blockierende, handlungsfähige Frist- und Historienhinweise und info_issues für rein rückblickende Hinweise (capture_late, capture_policy_missing_at_capture). evidence_status original_linked heißt: gültiges Original verknüpft, die Prüfung entsteht beim Festschreiben bzw. bei der Periodensperre; das ist kein Blocker. Historische issues und capture_reviewed bleiben sichtbar; sie sind keine pauschale Sperre. Routinevorgänge mit ausreichenden Originalnachweisen brauchen keine zusätzliche Owner-Einzelprüfung. capture_review bleibt eine freiwillige historische Erklärung, keine Pflicht zum Entsperren.
 Token-Scope read erforderlich. Keine Freigabe, Rückdatierung oder Umschreibung bestehender Historie. --json liefert die vollständigen API-Felder. Fehlende Kontrollarrays älterer Server bleiben unbekannt, nicht automatisch leer.`;
 export const CAPTURE_POLICY_HELP = `${BOOKING_CONTROLS_HELP}\n${CAPTURE_POLICY_ACCESS}\nNur bei ausdrücklich gewünschter Richtlinie alle Felder angeben. Interne Fristen, keine gesetzlichen Standardfristen. Leere Barkassenliste ausdrücklich mit --cash-coa-ids '[]' angeben. Jede Anlage erzeugt eine neue historische Richtlinie, keine Rückdatierung. Danach mit booking capture-policy --json und booking controls --json auf derselben Instanz zurücklesen. Historische Erfassungslücken und fehlende Originalnachweise bleiben sichtbar. Bei unklarem Transportausgang zuerst lesen, nicht blind erneut anlegen.`;
 
@@ -32,12 +32,13 @@ export function controlIssueLines(title, issues) {
 
 export function bookingControlsText(data) {
   if (!data || typeof data !== 'object' || Array.isArray(data)) return JSON.stringify(data, null, 2);
-  const { blocking_issues, warning_issues, ...history } = data;
+  const { blocking_issues, warning_issues, info_issues, ...history } = data;
   const policy = data.policy === null ? 'Nicht hinterlegt, optional' : data.policy && typeof data.policy === 'object' ? 'Historische interne Richtlinie vorhanden' : 'Unbekannt';
   return [
     `Erfassungsrichtlinie: ${policy}`,
     ...controlIssueLines('Blocker [blocking_issues]', blocking_issues),
     ...controlIssueLines('Interne Hinweise [warning_issues, nicht blockierend]', warning_issues),
+    ...(info_issues === undefined ? [] : controlIssueLines('Rückblick [info_issues, nicht handlungsfähig]', info_issues)),
     'Kontrolldaten und Historie, issues und capture_reviewed sind keine pauschale Sperre:',
     JSON.stringify(history, null, 2),
   ].join('\n');

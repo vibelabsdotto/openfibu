@@ -4,6 +4,10 @@ import { createHash } from 'node:crypto';
 import { type DbExecutor, writeAudit } from '../common/audit';
 import { workflowRecordFilter } from '../common/workflow-removal';
 import {
+  addBookingEvidence,
+  evidenceReadyAtPosting,
+} from '../common/booking-evidence';
+import {
   finishPostingTaxComponents,
   inspectPosting,
   lockPosting,
@@ -102,6 +106,26 @@ export async function inspectPeriodLock(
       message:
         'Zuerst die Zahlungsperiode der zugehörigen Vorauszahlung prüfen und festschreiben.',
     });
+  // Bank heads are sources and never posted. Their original review is written
+  // by this lock when a valid bank original is linked; otherwise the head
+  // blocks the lock exactly as booking controls report it.
+  const banks =
+    await tx.execute(sql`select b.id from bookings b where b.tenant_id=${tenant}
+    and b.type='bank' and ${workflowRecordFilter('booking', sql`b.id`)}
+    and to_char(b.booking_date,'YYYY-MM')=${period}
+    and booking_evidence_status(b)='missing' order by b.id`);
+  const bankIds = (banks.rows as { id: string }[]).map((row) => row.id);
+  const ready = await evidenceReadyAtPosting(tx, tenant, bankIds);
+  const bank_evidence = bankIds
+    .filter((id) => ready.has(id))
+    .map((id) => ({ booking_id: id, document_id: ready.get(id)! }));
+  for (const id of bankIds.filter((id) => !ready.has(id)))
+    blocking_issues.push({
+      id,
+      code: 'booking_evidence_required',
+      message:
+        'Der Bankumsatz hat kein gültiges verknüpftes Bankoriginal (Datei fehlt, Hash/Größe weicht ab oder mehrdeutig).',
+    });
   if (state.locked)
     blocking_issues.unshift({
       id: period,
@@ -117,6 +141,7 @@ export async function inspectPeriodLock(
         state,
         ids,
         postings: inspections.map((i) => i.preview.fingerprint),
+        bank_evidence,
       }),
     )
     .digest('hex');
@@ -133,6 +158,8 @@ export async function inspectPeriodLock(
       warning_issues: inspections.flatMap((i) => i.preview.warning_issues),
       items: inspections.flatMap((i) => i.preview.items),
       tax_components: inspections.flatMap((i) => i.preview.tax_components),
+      /** Bank originals whose review this lock writes. */
+      bank_evidence,
       unlock_mode: 'additions_only' as const,
     },
   };
@@ -234,6 +261,14 @@ export async function commitPeriodLock(
   // Existing tax legs may be in a later batch than their source.
   for (const batch of inspection.inspections)
     await finishPostingTaxComponents(tx, tenant, batch, actor);
+  for (const item of inspection.preview.bank_evidence)
+    await addBookingEvidence(
+      tx,
+      item.booking_id,
+      tenant,
+      { kind: 'original', document_id: item.document_id },
+      actor,
+    );
   await tx.execute(sql`insert into accounting_periods(tenant_id,period,locked,locked_at,locked_by,note)
     values(${tenant},${period},true,now(),${actor},${input.note ?? ''})
     on conflict(tenant_id,period) do update set locked=true,locked_at=now(),locked_by=${actor},note=${input.note ?? ''}`);

@@ -10,6 +10,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { readDocumentOriginal } from '../documents/document-storage';
 import { currentTenant } from './tenant';
 import { ordinaryAdvanceEvidence } from './invoice-source-evidence';
+import { journalRows } from '../bookings/journal-read';
 
 export interface BookingEvidenceDb {
   execute(query: unknown): Promise<{ rows: unknown[] }>;
@@ -269,6 +270,39 @@ export async function assertBookingEvidence(
     );
 }
 
+/**
+ * Same evidence decision the posting writer uses (`inspectPosting`): linked and
+ * origin documents of the journal row, read and hash-/size-checked. Returns
+ * the ids whose only gap is the review row that posting/period lock writes.
+ */
+export async function evidenceReadyAtPosting(
+  tx: BookingEvidenceDb,
+  tenant: string,
+  ids: string[],
+): Promise<Map<string, string>> {
+  const ready = new Map<string, string>();
+  if (!ids.length) return ready;
+  // Journal rows exist for entries only; bank heads carry their bank original
+  // as directly linked document.
+  const origins = new Map(
+    (await journalRows(tx, tenant, ids)).map((row) => [
+      row.id,
+      row.documents.map((d) => d.id),
+    ]),
+  );
+  for (const id of ids) {
+    const check = await inspectBookingEvidence(
+      tx,
+      id,
+      tenant,
+      origins.get(id) ?? [],
+    );
+    if (check.status === 'original_available' && check.record_document_id)
+      ready.set(id, check.record_document_id);
+  }
+  return ready;
+}
+
 export async function bookingCapturePolicy(
   tx: BookingEvidenceDb,
   tenant: string,
@@ -344,6 +378,8 @@ export interface BookingControls {
   total: number;
   blocking_issues: Array<{ code: string; action: string; ids: string[] }>;
   warning_issues: Array<{ code: string; action: string; ids: string[] }>;
+  /** Retrospective, not actionable history; also kept in `items[].issues`. */
+  info_issues: Array<{ code: string; action: string; ids: string[] }>;
 }
 interface ControlRow {
   id: string;
@@ -388,12 +424,38 @@ export async function bookingControls(
       and not va_workflow_is_removed(b.tenant_id,'booking',b.id)
     order by b.booking_date,b.id`);
   const advanceEvidence = await ordinaryAdvanceEvidence(tx, tenant);
+  const lockedResult = await tx.execute(
+    sql`select period from accounting_periods where tenant_id=${tenant} and locked`,
+  );
+  const locked = new Set(
+    (lockedResult.rows as Array<{ period: string }>).map((r) => r.period),
+  );
+  // A draft entry or a bank head in an open period whose valid original is
+  // linked is not missing evidence: posting resp. period lock writes the
+  // review. Posted rows and heads of locked periods still need a review.
+  const pendingReview = await evidenceReadyAtPosting(
+    tx,
+    tenant,
+    (result.rows as ControlRow[])
+      .filter(
+        (row) =>
+          row.evidence_status === 'missing' &&
+          !advanceEvidence.has(row.id) &&
+          ((row.type === 'entry' && row.status === 'draft') ||
+            (row.type === 'bank' &&
+              !locked.has(day(row.booking_date).slice(0, 7)))),
+      )
+      .map((row) => row.id),
+  );
   const items: BookingControlItem[] = [];
   const blockers = new Map<string, string[]>();
   const warnings = new Map<string, string[]>();
+  const infos = new Map<string, string[]>();
   for (const row of result.rows as ControlRow[]) {
     if (row.evidence_status === 'missing' && advanceEvidence.has(row.id))
       row.evidence_status = 'generated_source';
+    if (row.evidence_status === 'missing' && pendingReview.has(row.id))
+      row.evidence_status = 'original_linked';
     const p = row.policy ?? row.retrospective_policy;
     const businessDate = row.source_date ?? day(row.booking_date);
     const captured = row.captured_at ? iso(row.captured_at) : null;
@@ -467,13 +529,14 @@ export async function bookingControls(
     for (const code of issues) {
       const target = [
         'capture_late',
-        'posting_late',
-        'capture_history_gap',
         'capture_policy_missing_at_capture',
-        'draft_overdue',
       ].includes(code)
-        ? warnings
-        : blockers;
+        ? infos
+        : ['posting_late', 'capture_history_gap', 'draft_overdue'].includes(
+              code,
+            )
+          ? warnings
+          : blockers;
       target.set(code, [...(target.get(code) ?? []), row.id]);
     }
   }
@@ -508,6 +571,11 @@ export async function bookingControls(
       ids,
     })),
     warning_issues: [...warnings].map(([code, ids]) => ({
+      code,
+      action: actions[code],
+      ids,
+    })),
+    info_issues: [...infos].map(([code, ids]) => ({
       code,
       action: actions[code],
       ids,
