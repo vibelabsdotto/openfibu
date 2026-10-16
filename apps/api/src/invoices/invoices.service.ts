@@ -78,6 +78,7 @@ import type { FinalizeInvoiceDto, SendInvoiceDto } from './dto';
 import type { AuthContext } from '../auth/auth.types';
 import { assertTaxSupplementWrite } from './invoice-write-policy';
 import { RequiredFieldsStore } from './required-fields/store';
+import { findPaymentMatches, type PaymentMatch } from './payment-matching';
 import {
   invoiceAttachmentFile,
   readInvoiceAttachmentsFor,
@@ -438,6 +439,8 @@ const str = (v: unknown, fallback = ''): string => {
 const iso = (v: Date | string): string =>
   v instanceof Date ? v.toISOString() : String(v);
 const todayIso = (): string => new Date().toISOString().slice(0, 10);
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function parseMinorInput(value: unknown, field: string): number {
   if (typeof value !== 'number' || !Number.isSafeInteger(value))
@@ -1559,6 +1562,143 @@ export class InvoicesService {
         return this.appendServiceTx(tx, id, dto, auth);
       }),
     );
+  }
+
+  // -- Zahlungszuordnung aus Bankumsätzen --------------------------------
+
+  /** Schreibfreie Prüfung, welche Bankeingänge zu welchen offenen Rechnungen passen. */
+  async paymentMatches(bankId?: string): Promise<{
+    matches: PaymentMatch[];
+    summary: { auto: number; proposal: number; none: number };
+  }> {
+    if (bankId !== undefined && !UUID_RE.test(bankId))
+      throw new BadRequestException({ error: 'invalid_bank_id' });
+    const matches = await this.databaseService.transaction((tx) =>
+      findPaymentMatches(tx, bankId === undefined ? null : [bankId]),
+    );
+    if (bankId !== undefined && !matches.length)
+      throw new NotFoundException({ error: 'not_found' });
+    const count = (d: PaymentMatch['decision']) =>
+      matches.filter((m) => m.decision === d).length;
+    return {
+      matches,
+      summary: {
+        auto: count('auto'),
+        proposal: count('proposal'),
+        none: count('none'),
+      },
+    };
+  }
+
+  /**
+   * Bucht genau einen eindeutigen Treffer über den bestehenden Zahlungsvertrag.
+   * Bereits zugeordnete Bankköpfe liefern ihre vorhandene Zahlung zurück, ohne
+   * erneut zu schreiben; Vorschläge werden abgewiesen.
+   */
+  async applyPaymentMatch(
+    bankId: string,
+    actor: string,
+    auth?: AuthContext,
+  ): Promise<Record<string, unknown>> {
+    if (!UUID_RE.test(bankId))
+      throw new BadRequestException({ error: 'invalid_bank_id' });
+    const existing = await this.db.execute(
+      sql`select id, invoice_id, booking_id, amount::text as amount, paid_at::text as paid_at from invoice_payments where tenant_id = ${tenantId()} and booking_id = ${bankId}`,
+    );
+    if (existing.rows.length)
+      return { status: 'already_allocated', payments: existing.rows };
+    const [match] = await this.databaseService.transaction((tx) =>
+      findPaymentMatches(tx, [bankId]),
+    );
+    if (!match) throw new NotFoundException({ error: 'not_found' });
+    if (match.decision !== 'auto' || !match.payment)
+      throw new ConflictException({
+        error: 'payment_match_not_unique',
+        decision: match.decision,
+        reasons: match.reasons,
+        candidates: match.candidates,
+      });
+    const dto: PaymentDto = {
+      booking_id: bankId,
+      amount: match.payment.amount,
+      paid_at: match.payment.paid_at,
+      // Der Bankkopf ist der natürliche Wiederholungsschlüssel: ein zweiter
+      // Apply-Aufruf ist ein Replay derselben Zahlung, nie eine zweite.
+      idempotency_key: bankId,
+    };
+    const result = await this.addPayment(
+      match.payment.invoice_id,
+      dto,
+      actor,
+      auth,
+    );
+    return { status: 'applied', match, ...result };
+  }
+
+  /**
+   * Nach einem Bankimport: eindeutige Treffer der neu importierten Bankköpfe
+   * zuordnen. Fehler einzelner Zuordnungen brechen den Import nicht ab.
+   */
+  async applyImportedPaymentMatches(
+    bankIds: string[],
+    actor: string,
+    auth?: AuthContext,
+  ): Promise<
+    Array<{
+      bank_id: string;
+      status: 'applied' | 'proposal' | 'error';
+      invoice_id?: string;
+      reasons?: string[];
+      error?: string;
+    }>
+  > {
+    if (!bankIds.length) return [];
+    const matches = await this.databaseService.transaction((tx) =>
+      findPaymentMatches(tx, bankIds),
+    );
+    const out: Array<{
+      bank_id: string;
+      status: 'applied' | 'proposal' | 'error';
+      invoice_id?: string;
+      reasons?: string[];
+      error?: string;
+    }> = [];
+    for (const m of matches) {
+      if (m.decision === 'none' || m.reasons.includes('bank_already_allocated'))
+        continue;
+      if (m.decision === 'proposal' || !m.payment) {
+        out.push({
+          bank_id: m.bank_id,
+          status: 'proposal',
+          reasons: m.reasons,
+        });
+        continue;
+      }
+      try {
+        await this.applyPaymentMatch(m.bank_id, actor, auth);
+        out.push({
+          bank_id: m.bank_id,
+          status: 'applied',
+          invoice_id: m.payment.invoice_id,
+        });
+      } catch (error) {
+        const body =
+          error instanceof Error && 'getResponse' in error
+            ? (error as { getResponse(): unknown }).getResponse()
+            : null;
+        const code =
+          body && typeof body === 'object' && 'error' in body
+            ? String(body.error)
+            : 'payment_failed';
+        out.push({
+          bank_id: m.bank_id,
+          status: 'error',
+          invoice_id: m.payment.invoice_id,
+          error: code,
+        });
+      }
+    }
+    return out;
   }
 
   async addPayment(

@@ -4565,6 +4565,42 @@ Bedingungen:
 Beispiel:
   openfibu invoice payment add --id '<uuid>' --amount 19.99 --instance http://localhost:3020
 
+### invoice payment apply-match
+
+openfibu invoice payment apply-match
+Bucht genau einen auto-Treffer über den bestehenden Zahlungsvertrag (Bankkopf allozieren, Bank an Forderung). Vorschläge werden mit 409 payment_match_not_unique abgewiesen. Ein bereits zugeordneter Bankkopf liefert status already_allocated ohne neue Buchung. Vorher invoice payment matches --bank-id lesen, danach invoice show zurücklesen. Token-Scope write.
+Wirkung: write
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --bank-id <string> (Pflicht)
+Beispiel:
+  openfibu invoice payment apply-match --bank-id '<uuid>' --instance http://localhost:3020
+
+### invoice payment matches
+
+openfibu invoice payment matches
+Schreibfreie Prüfung eingehender Bankumsätze gegen offene Ausgangsrechnungen. decision auto heißt: genau eine offene Rechnung mit ihrer Nummer als eigenem Token im Verwendungszweck, Betrag gleich offener Rest, keine bestehende Zuordnung, kein Monatsleistungs- oder offener Steuerergänzungsfall. proposal (mehrdeutig, Teil-/Überzahlung, nur Betrag oder Name, Sonderfall) wird nie automatisch gebucht. Ohne --bank-id alle unzugeordneten Eingänge mit Treffer. Token-Scope read.
+Wirkung: read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --bank-id <string>
+Beispiel:
+  openfibu invoice payment matches --instance http://localhost:3020
+
 ### invoice pdf
 
 openfibu invoice pdf

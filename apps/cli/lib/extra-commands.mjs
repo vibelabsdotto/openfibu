@@ -50,6 +50,8 @@ export const EXTRA_ROUTES = {
   'document download': { path: '/v1/documents/:id/file', download: true },
   'booking entry add': { method: 'POST', path: '/v1/bookings/:id/entries', fields: ['amount', 'date', 'tax-date', 'coa', 'counter-coa', 'tax-amount', ...BOOKING_TAX_FLAGS, 'status', 'currency', 'contact', 'category', 'doc-number', 'iban', 'notes', 'document-id'], required: ['amount'], map: { amount: 'amount_eur', date: 'booking_date', coa: 'coa_id', 'counter-coa': 'counter_coa_id', 'tax-amount': 'tax_amount_eur', contact: 'contact_id', category: 'category_id', 'doc-number': 'document_number', iban: 'foreign_iban' } },
   'invoice convert': { method: 'POST', path: '/v1/invoices/:id/convert' },
+  'invoice payment matches': { path: '/v1/invoices/payment-matches', query: ['bank-id'] },
+  'invoice payment apply-match': { method: 'POST', path: '/v1/invoices/payment-matches/apply', fields: ['bank-id'], required: ['bank-id'] },
   'quote show': { path: '/v1/quotes/:id' },
   'quote convert': { method: 'POST', path: '/v1/quotes/:id/convert' },
   'number-ranges show': { path: '/v1/number-ranges/:id' },

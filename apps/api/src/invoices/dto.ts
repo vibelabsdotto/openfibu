@@ -196,6 +196,10 @@ export class PaymentDto {
   paid_at?: string;
 }
 
+export class PaymentMatchApplyDto {
+  @IsUUID() bank_id!: string;
+}
+
 export class CorrectionDto {
   @IsString() issue_date!: string;
   @IsIn(['agreed_repayment']) legal_ground!: 'agreed_repayment';

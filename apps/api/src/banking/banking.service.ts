@@ -8,6 +8,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'node:crypto';
 import type { AuthContext } from '../auth/auth.types';
+import { InvoicesService } from '../invoices/invoices.service';
 import type { FintsAccount, FintsSession, FintsStep } from './fints/types';
 import { BankingStore } from './banking.store';
 import { bankingErrorCode } from './banking.diagnostics';
@@ -86,6 +87,7 @@ export class BankingService implements OnModuleDestroy {
     private readonly store: BankingStore,
     private readonly config: ConfigService,
     @Inject(FINTS_ADAPTER) private readonly adapter: BankingAdapter,
+    private readonly invoices: InvoicesService,
   ) {}
 
   private diagnostic(
@@ -744,7 +746,25 @@ export class BankingService implements OnModuleDestroy {
     await this.store.authorize(auth);
     uuid(id);
     commitInput(input);
-    return this.store.commit(auth, id, input);
+    const detail = await this.store.commit(auth, id, input);
+    // Eindeutige Rechnungszahlungen nach dem Import über den bestehenden
+    // Zahlungsvertrag zuordnen; Vorschläge und Fehler nur zurückmelden.
+    // Der Import ist bereits festgeschrieben; ein Zuordnungsfehler darf ihn
+    // nicht als fehlgeschlagen erscheinen lassen.
+    try {
+      const payment_matches = await this.invoices.applyImportedPaymentMatches(
+        await this.store.importedBookingIds(auth, id),
+        auth.email,
+        auth,
+      );
+      return { ...detail, payment_matches };
+    } catch {
+      return {
+        ...detail,
+        payment_matches: [],
+        payment_matches_error: 'payment_matching_failed',
+      };
+    }
   }
   onModuleDestroy() {
     for (const d of this.operations.values()) {

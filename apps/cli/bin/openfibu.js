@@ -51,6 +51,8 @@ Buchungen und Originale:
   Ausgestellte Rechnungen und festgeschriebene Verwendungen bleiben geschützt.
   Ohne --date verwendet document add das lokale heutige Datum und zeigt es an.
   invoice add | show | update | finalize | payment add | send | pdf | xml
+  invoice payment matches [--bank-id <id>]   Bankeingänge gegen offene Rechnungen, schreibfrei
+  invoice payment apply-match --bank-id <id>  bucht nur einen eindeutigen Treffer
   period lock --period YYYY-MM | period unlock --period YYYY-MM --reason <v>
   asset depreciate --id <id> --year YYYY
   asset dispose <id> --disposed-at YYYY-MM-DD --kind scrapping|invoiced-sale

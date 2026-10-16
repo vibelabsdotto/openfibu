@@ -23,6 +23,7 @@ import {
   sanitizedError,
   type FintsDiagnosticReason,
 } from './fints/errors';
+import type { InvoicesService } from '../invoices/invoices.service';
 
 const sensitive = 'SYNTHETIC-SECRET-NOT-A-REAL-CREDENTIAL';
 
@@ -86,6 +87,7 @@ describe('Banking diagnostic logging boundaries', () => {
       store,
       new ConfigService({ FINTS_PRODUCT_ID: 'SYNTHETICOFFLINEONLY' }),
       adapter,
+      {} as unknown as InvoicesService,
     );
   });
   afterEach(() => {

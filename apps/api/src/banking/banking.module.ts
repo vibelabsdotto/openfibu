@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { DocumentsModule } from '../documents/documents.module';
 import { DatabaseModule } from '../database/database.module';
+import { InvoicesModule } from '../invoices/invoices.module';
 import { BankingController } from './banking.controller';
 import { BankingService } from './banking.service';
 import { BankingStore } from './banking.store';
@@ -14,7 +15,7 @@ const adapter: BankingAdapter = {
     (await import('./fints/index.js')).validateBankEndpoint(url),
 };
 @Module({
-  imports: [DatabaseModule, DocumentsModule],
+  imports: [DatabaseModule, DocumentsModule, InvoicesModule],
   controllers: [BankingController],
   providers: [
     BankingService,

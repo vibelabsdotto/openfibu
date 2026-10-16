@@ -26,6 +26,7 @@ import {
   CorrectionDto,
   RefundDto,
   PaymentDto,
+  PaymentMatchApplyDto,
   SendInvoiceDto,
   ServiceEventDto,
   UpdateInvoiceDto,
@@ -45,6 +46,25 @@ export class InvoicesController {
     @Query('archived') archived?: string,
   ) {
     return this.invoices.list({ status, type, overdue, archived });
+  }
+
+  /** Schreibfreie Prüfung: Bankeingänge gegen offene Rechnungen. */
+  @Get('payment-matches')
+  paymentMatches(
+    @Query('bank_id') bankId?: string,
+    @Query('bank-id') bankIdCli?: string,
+  ) {
+    return this.invoices.paymentMatches(bankId ?? bankIdCli);
+  }
+
+  /** Bucht genau einen eindeutigen Treffer über den Zahlungsvertrag. */
+  @Post('payment-matches/apply')
+  @HttpCode(200)
+  applyPaymentMatch(
+    @Body() dto: PaymentMatchApplyDto,
+    @Auth() auth: AuthContext,
+  ) {
+    return this.invoices.applyPaymentMatch(dto.bank_id, auth.email, auth);
   }
 
   @Post()

@@ -751,6 +751,16 @@ export class BankingStore {
     return { knowledgeByAccount, decisions };
   }
 
+  /** Bankköpfe, die dieser Importlauf tatsächlich angelegt hat. */
+  async importedBookingIds(auth: AuthContext, id: string): Promise<string[]> {
+    const res = await this.database.db.execute(
+      sql`SELECT booking_id FROM bank_transactions WHERE tenant_id=${auth.tenantId} AND run_id=${id} AND status='imported' AND booking_id IS NOT NULL`,
+    );
+    return (res.rows as { booking_id: string }[]).map((r) =>
+      String(r.booking_id),
+    );
+  }
+
   async importDetail(
     auth: AuthContext,
     id: string,
