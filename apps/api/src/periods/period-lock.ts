@@ -126,6 +126,34 @@ export async function inspectPeriodLock(
       message:
         'Der Bankumsatz hat kein gültiges verknüpftes Bankoriginal (Datei fehlt, Hash/Größe weicht ab oder mehrdeutig).',
     });
+  // Same allocation state booking controls report as bank_allocation_incomplete:
+  // an unassigned or partial bank head could not be booked after the lock.
+  const unallocated =
+    await tx.execute(sql`select b.id from bookings b where b.tenant_id=${tenant}
+    and b.type='bank' and ${workflowRecordFilter('booking', sql`b.id`)}
+    and to_char(b.booking_date,'YYYY-MM')=${period}
+    and booking_bank_lifecycle(b)->>'allocation_status' is distinct from 'complete' order by b.id`);
+  for (const row of unallocated.rows as { id: string }[])
+    blocking_issues.push({
+      id: row.id,
+      code: 'bank_allocation_incomplete',
+      message:
+        'Der Bankumsatz ist nicht vollständig zugeordnet und könnte nach der Sperre nicht mehr gebucht werden.',
+    });
+  // A running month can still receive bank transactions and documents.
+  const today = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Europe/Berlin',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+  if (period >= today.slice(0, 7))
+    blocking_issues.push({
+      id: period,
+      code: 'period_not_ended',
+      message:
+        'Die Periode ist noch nicht abgelaufen und kann erst nach Monatsende gesperrt werden.',
+    });
   if (state.locked)
     blocking_issues.unshift({
       id: period,
