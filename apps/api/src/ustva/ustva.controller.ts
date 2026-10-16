@@ -1,7 +1,25 @@
-import { Controller, Get, Query } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Controller,
+  Get,
+  Query,
+  Res,
+} from '@nestjs/common';
+import type { Response } from 'express';
 import { UstvaService } from './ustva.service';
 import { INCOMING_SERVICE_CASES, USTVA_MAPPING_VERSION } from '../common/tax';
 import { ustvaOfficialForm2026 } from './official-form-2026';
+import {
+  buildUstvaElsterXml,
+  elsterDate,
+  elsterTaxNumber,
+  encodeLatin9,
+  ElsterExportError,
+} from './elster-xml';
+
+const flag = (...values: Array<string | undefined>) =>
+  values.some((v) => v === 'true' || v === '1');
 
 @Controller('v1/ustva')
 export class UstvaController {
@@ -32,5 +50,78 @@ export class UstvaController {
     // official_form ist eine abgeleitete Sicht und nicht Teil des Fingerprints.
     const sums = await this.ustva.preview(month, method ?? 'soll', true);
     return { ...sums, official_form: ustvaOfficialForm2026(sums) };
+  }
+
+  /**
+   * ELSTER-XML zum Import in Mein ELSTER (Datenübernahme → XML-Import), rein
+   * lesend aus `official_form`. Keine Übermittlung. Gesperrte Vorschau wird nie
+   * exportiert; Entwürfe nur mit `allow_drafts=true`, Berichtigung (Kz 10) nur
+   * mit `corrected=true`. `tax_state` bestimmt das Steuernummernschema.
+   */
+  @Get('export')
+  async export(
+    @Res() res: Response,
+    @Query('month') month: string,
+    @Query('method') method?: string,
+    @Query('format') format?: string,
+    @Query('tax_state') taxState?: string,
+    @Query('tax-state') taxStateCli?: string,
+    @Query('allow_drafts') allowDrafts?: string,
+    @Query('allow-drafts') allowDraftsCli?: string,
+    @Query('corrected') corrected?: string,
+    @Query('company_id') companyId?: string,
+    @Query('company-id') companyIdCli?: string,
+  ): Promise<void> {
+    if ((format ?? 'elster-xml') !== 'elster-xml')
+      throw new BadRequestException({ error: 'unsupported_format' });
+    const sums = await this.ustva.preview(month, method ?? 'soll', true);
+    const form = ustvaOfficialForm2026(sums);
+    if (!form)
+      throw new ConflictException({ error: 'official_form_unavailable' });
+    if (form.blocked)
+      throw new ConflictException({
+        error: 'ustva_blocked',
+        blocking_reasons: form.blocking_reasons,
+      });
+    if (form.contains_drafts && !flag(allowDrafts, allowDraftsCli))
+      throw new ConflictException({ error: 'contains_drafts' });
+    const contactId = companyId ?? companyIdCli;
+    if (
+      contactId !== undefined &&
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+        contactId,
+      )
+    )
+      throw new BadRequestException({ error: 'invalid_company_id' });
+    const company = await this.ustva.ownCompany(contactId);
+    try {
+      const xml = buildUstvaElsterXml({
+        form,
+        company,
+        taxNumber13: elsterTaxNumber(
+          company.tax_number,
+          (taxState ?? taxStateCli ?? '').toUpperCase(),
+        ),
+        created: elsterDate(new Date()),
+        corrected: flag(corrected),
+      });
+      const body = encodeLatin9(xml);
+      res.setHeader('Content-Type', 'application/xml; charset=ISO-8859-15');
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="ustva-${form.period}-elster.xml"`,
+      );
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader(
+        'X-OpenFibu-Contains-Drafts',
+        form.contains_drafts ? 'true' : 'false',
+      );
+      res.setHeader('X-OpenFibu-Source-Snapshot', form.source_snapshot_hash);
+      res.send(body);
+    } catch (error) {
+      if (error instanceof ElsterExportError)
+        throw new BadRequestException({ error: error.code, ...error.detail });
+      throw error;
+    }
   }
 }

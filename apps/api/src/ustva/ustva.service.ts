@@ -32,6 +32,54 @@ export class UstvaService {
   constructor(private readonly databaseService: DatabaseService) {}
 
   /**
+   * Eigene Firma für den ELSTER-Export: genau ein aktiver Kontakt vom Typ
+   * `own` mit Firmendaten. Mehrdeutig oder fehlend wird abgelehnt.
+   */
+  async ownCompany(contactId?: string): Promise<{
+    name: string;
+    street: string;
+    zip: string;
+    city: string;
+    phone: string;
+    email: string;
+    tax_number: string;
+  }> {
+    const res = await this.databaseService.db.execute(sql`
+      select c.id, c.display_name, c.email, c.phone, co.legal_name, co.tax_number,
+        a.street, a.zip, a.city
+      from contacts c
+      join contact_type_links l on l.tenant_id=c.tenant_id and l.contact_id=c.id and l.type='own'
+      left join lateral (select * from contact_addresses a where a.tenant_id=c.tenant_id and a.contact_id=c.id
+        order by case when a.kind='billing' then 0 else 1 end, a.id limit 1) a on true
+      left join company_details co on co.tenant_id=c.tenant_id and co.contact_id=c.id
+      where c.tenant_id=${tenantId()} and c.entity_type='company'
+        and ${contactId ? sql`c.id=${contactId}` : sql`true`}
+        and ${workflowRecordFilter('contact', sql`c.id`)}
+      order by c.display_name`);
+    const rows = res.rows;
+    if (rows.length !== 1)
+      throw new BadRequestException({
+        error: rows.length ? 'own_company_ambiguous' : 'own_company_missing',
+        // Bei mehreren eigenen Firmen wählt der Aufrufer ausdrücklich, nie der Server.
+        candidates: rows.map((r) => ({
+          id: r.id,
+          name: r.legal_name ?? r.display_name,
+        })),
+      });
+    const r = rows[0] ?? {};
+    const text = (v: unknown) => (typeof v === 'string' ? v : '');
+    return {
+      name: text(r.legal_name) || text(r.display_name),
+      street: text(r.street),
+      zip: text(r.zip),
+      city: text(r.city),
+      phone: text(r.phone),
+      email: text(r.email),
+      tax_number: text(r.tax_number),
+    };
+  }
+
+  /**
    * Rechenvorschau über das Journal. Mit `includeDrafts` fließen aktive
    * Entwürfe ein und werden getrennt als Entwurfs-Anteil ausgewiesen;
    * ohne die Option rechnet nur der festgeschriebene Stand (`posted`,

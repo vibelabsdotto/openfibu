@@ -8348,6 +8348,31 @@ Optionen:
 Beispiel:
   openfibu ustva cases --instance http://localhost:3020
 
+### ustva export
+
+openfibu ustva export
+GET /v1/ustva/export, ausschließlich lesend. Schreibt die Werte aus official_form der UStVA-Vorschau als ELSTER-XML (Anmeldungssteuern, ISO-8859-15) für Mein ELSTER → Datenübernahme → XML-Import. Keine Übermittlung, kein ERiC, keine eigene Berechnung. --month 2026-MM oder 2026-Q1..Q4, Zeitraum 01–12 bzw. 41–44. --tax-state bestimmt das Steuernummernschema, derzeit nur SN (Sachsen, 2FF/BBB/UUUUP → 32FF0BBBUUUUP); andere Länder werden abgelehnt. Steuernummer, Name, Anschrift, Telefon und E-Mail stammen aus dem eigenen Firmenkontakt; gibt es mehrere eigene Firmen, ist --company-id Pflicht (Fehler own_company_ambiguous nennt die Kandidaten). Gesperrte Vorschau (blocked) wird nie exportiert. Enthält die Vorschau Entwürfe, nur mit --allow-drafts. Berichtigte Anmeldung (Kz 10) nur mit --corrected. Nicht modellierte Kennzahlen (not_modelled) sind nie enthalten und vor dem Import gesondert zu prüfen. Datei vor dem Absenden im ELSTER-Formular mit official_form abgleichen.
+Wirkung: download
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --month <string> (Pflicht)
+  --method <string>: soll|ist
+  --format <string>: elster-xml
+  --tax-state <string> (Pflicht): SN
+  --company-id <string>
+  --allow-drafts
+  --corrected
+  --out <path> (Pflicht)
+Beispiel:
+  openfibu ustva export --month '<text>' --tax-state SN --out ./export.dat --instance http://localhost:3020
+
 ### ustva preview
 
 openfibu ustva preview
