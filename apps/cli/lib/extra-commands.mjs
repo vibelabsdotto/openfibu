@@ -69,7 +69,7 @@ export const EXTRA_ROUTES = {
   'report account-statement': { path: '/v1/reports/account-statement', query: ['as-of', 'format'], required: ['as-of'], optionalDownload: true },
   'report asset-register': { path: '/v1/reports/asset-register', query: ['year'], required: ['year'] },
   'ustva preview': { path: '/v1/ustva/preview', query: ['month', 'method'], required: ['month'] },
-  'ustva export': { path: '/v1/ustva/export', query: ['month', 'method', 'format', 'tax-state', 'company-id', 'allow-drafts', 'corrected'], required: ['month', 'tax-state'], download: true },
+  'ustva export': { path: '/v1/ustva/export', query: ['month', 'method', 'format', 'tax-state', 'company-id', 'allow-drafts', 'corrected', 'include-kz83'], required: ['month', 'tax-state'], download: true },
   'export z3': { path: '/v1/export/z3', download: true },
   users: { path: '/v1/users' },
   'user invite': { method: 'POST', path: '/v1/users/invite', fields: ['email', 'role'], required: ['email'] },

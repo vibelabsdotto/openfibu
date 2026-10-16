@@ -69,6 +69,8 @@ export class UstvaController {
     @Query('allow_drafts') allowDrafts?: string,
     @Query('allow-drafts') allowDraftsCli?: string,
     @Query('corrected') corrected?: string,
+    @Query('include_kz83') includeKz83?: string,
+    @Query('include-kz83') includeKz83Cli?: string,
     @Query('company_id') companyId?: string,
     @Query('company-id') companyIdCli?: string,
   ): Promise<void> {
@@ -104,6 +106,7 @@ export class UstvaController {
         ),
         created: elsterDate(new Date()),
         corrected: flag(corrected),
+        includeKz83: flag(includeKz83, includeKz83Cli),
       });
       const body = encodeLatin9(xml);
       res.setHeader('Content-Type', 'application/xml; charset=ISO-8859-15');

@@ -1,6 +1,6 @@
 import { UsageError } from './client.mjs';
 
-export const BOOLEAN_FLAGS = new Set(['json', 'help', 'h', 'cash', 'no-cash', 'commit', 'skip-categories', 'skip-bank', 'skip-range', 'unlink', 'debug', 'version', 'full', 'token-stdin', 'no-expiry', 'force', 'pending-tax', 'confirm-application', 'confirm-incomplete', 'confirm-completed-single-period', 'confirm-send', 'allow-drafts', 'corrected']);
+export const BOOLEAN_FLAGS = new Set(['json', 'help', 'h', 'cash', 'no-cash', 'commit', 'skip-categories', 'skip-bank', 'skip-range', 'unlink', 'debug', 'version', 'full', 'token-stdin', 'no-expiry', 'force', 'pending-tax', 'confirm-application', 'confirm-incomplete', 'confirm-completed-single-period', 'confirm-send', 'allow-drafts', 'corrected', 'include-kz83']);
 
 /** Parse flags independently of command position; booleans never eat operands. */
 export function parseArgs(argv) {
