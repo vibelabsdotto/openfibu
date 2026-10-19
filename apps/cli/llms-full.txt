@@ -17,6 +17,8 @@ Deutschsprachige Buchhaltung. Plain ESM, Node >=22, keine externen Laufzeitabhä
 - context use ersetzt die bisherige Instanz im gleichen Scope. Gleichzeitiges instance/context in einer Datei ist ein Fehler, kein stiller Fallback. Entfernen löscht keine Tokens. Tokenauflösung bleibt hostbasiert, lokal vor global.
 - doctor liest nur /health und /v1/stats. 401 ungültig, 403 fehlende Berechtigung, Netzwerkfehler unbestimmt. Keine erfundenen Token-Scopes oder Benutzeridentitäten. --debug enthält nur sichere Transportdiagnose auf stderr; --timeout-ms setzt eine positive Millisekundenfrist.
 - Rechnungsfinalisierung, Versand, Zahlung, Storno, Korrektur und Rückzahlung sind verschiedene Vorgänge. Abschlussvorbereitung ist kein fertiger HGB-Abschluss und keine Steuerübermittlung.
+- Token-Scopes: GET braucht read, jeder POST, PUT, PATCH und DELETE braucht write, auch schreibfreie Vorschauen per POST. Monatssperre, Monatsübersicht und Z3-Export verlangen Inhaber und zusätzlich admin. Benutzer, Einladungen und Token-Anlage gehen per CLI mit dem Token eines Inhabers mit admin, dazu read zum Lesen und write für Änderungen. Ein neuer Token bekommt höchstens die Scopes und die Laufzeit des aufrufenden Tokens. Einladungstoken und neuer API-Token erscheinen genau einmal auf stdout. Passwörter, Sessions und Bankzugänge bleiben in der Inhaber-Web-Session. Die Blatthilfe nennt die Berechtigung je Befehl.
+- Neue Rechnungsentwürfe haben das Format ZUGFeRD; PDF und XRechnung sind beim finalize/send wählbar. Positions- und Gesamtrabatte sind unterstützt.
 
 ## Einstieg
 
@@ -64,10 +66,20 @@ DATEV 490 bezeichnet die Exportzuordnung für bewusst keinen Vorsteuerabzug, kei
 Lokales Syntaxbeispiel, nur nach belegtem Auftrag mit eigenen IDs verwenden:
   openfibu booking add --instance http://localhost:3020 --type entry --date '<belegter-tag>' --amount '<belegter-eur-betrag>' --coa '<sollkonto-id>' --counter-coa '<habenkonto-id>' --document-id '<original-id>' --currency EUR --tax-category domestic-purchase --tax-subcase null --tax-rate-status not-applicable --tax-rate null --tax-amount 0 --input-tax-deduction not-deductible --posting-kind manual --json
 Dieselben Steuerflags gelten bei booking update --id '<entwurfs-id>' und booking entry add --id '<bankkopf-id>' --amount '<belegter-eur-betrag>'. Updates löschen keine ausgelassenen Altwerte, Teilabzugsfelder bei einer belegten Änderung ausdrücklich mit null leeren. Es gibt kein booking --dry-run. booking show liest den Entwurf, period preview prüft die ganze Periode schreibfrei; weder Lesen noch Vorschau speichern oder sperren.
+Buchungstext (--notes) kurz und lesbar halten: höchstens etwa 60 Zeichen mit normalen Leerzeichen, etwa Anbieter, Leistung und Monat. Herleitung wie Kursrechnung, Rechtsgrundlage oder Begründung gehört in --rationale (bis 4000 Zeichen). Sie steht getrennt im Buchungs-Drawer, ist kein Teil des Kontierungs-Fingerprints und ändert keine Steuerwirkung. Festgeschriebene Buchungen bleiben unveränderlich, auch die Herleitung.
 Neue Buchungen und Splits bleiben draft, auch mit beiden Konten. Festschreibung nur mit period preview und explizitem period lock. Generierte Quellbuchungen bleiben geschützte Entwürfe bis zur Periodensperre.
 Stammkapital: non-taxable-outside-exchange mit tax_subcase share-capital-contribution, tax_rate_status not-applicable, tax_rate null und input_tax_deduction not-applicable. Kapitalentstehung SKR04 Soll 1298 an Haben 2900 und Einzahlung Soll 1800 an Haben 1298 bleiben getrennt. Für die reine Einzahlung --posting-kind payment, nicht --tax-category payment. Vorhandenen Bankkopf und seine Entry-Kontierung verwenden, keine doppelte Zahlungsbuchung. Konto-IDs unverändert übergeben.
 Realisierte Kursdifferenz beim Ausgleich einer Fremdwährungsforderung oder -verbindlichkeit: non-taxable-outside-exchange mit tax_subcase realized-exchange-difference, tax_rate_status not-applicable, tax_rate null, input_tax_deduction not-applicable, Steuerbetrag 0, --posting-kind manual, EUR, SKR04. Verlust Soll 6880 an Haben Bank/Geldtransit/Verrechnung/Personenkonto/3300, Gewinn Soll Bank/Geldtransit/Verrechnung/Personenkonto/3300 an Haben 4840. Als Bank-Split getrennt neben der Zahlung des ausgeglichenen Postens erfassen (booking entry add je Teilbetrag). Keine UStVA-Wirkung, kein domestic-purchase, keine Bankgebühr und keine payment-Rolle. 4840/6880 lehnen jeden anderen Steuerfall ab. Stichtagsbewertung nach § 256a HGB und Fremdwährungsbankkonten sind nicht unterstützt.
 Nach Create/Update/Split liest die CLI die genaue Buchungs-ID zurück und vergleicht alle Steuerfelder samt null, Kontext, Rolle und Serverversionen. Erst bestätigte Rücklesung erscheint auf stdout, --json liefert das vollständige gelesene Objekt. Bei unklarem Ausgang zuerst booking show bzw. bookings lesen, nie blind erneut schreiben. Originale und historische Klassifikationsentscheidungen bleiben getrennt.
+
+## Offene Verbindlichkeit ausgleichen
+
+Offene Verbindlichkeit ausgleichen (Zahlungsausgang an Eingangsrechnung).
+booking settle list --id <umsatz-id> liest die offenen Verbindlichkeiten je Beleg (Haben 3300 bzw. Kreditorenkonto minus bereits ausgleichende Buchungen mit demselben Beleg), höchstens bis zum offenen Rest des Umsatzes. matches_remainder=true heißt: Betrag passt genau. Schreibfrei.
+booking settle preview --id <umsatz-id> --document-id <beleg-id> prüft schreibfrei die Zahlungsbuchung Verbindlichkeit an Bank (posting_kind payment, kein Steuerfall, Steuer 0, derselbe Beleg). Liefert fingerprint, can_save, blocking_issues und settlement.
+booking settle apply --id <umsatz-id> --document-id <beleg-id> --expected-fingerprint <hex> --idempotency-key <uuid> schreibt genau eine Zahlungsbuchung als Entwurf, verknüpft mit dem Umsatz und dem Beleg. Optional --rationale <herleitung> (bei preview und apply identisch übergeben) speichert die Herleitung am Entwurf. Danach liest die CLI Auftrag und Umsatz zurück. Festgeschrieben wird erst mit der Periodensperre.
+booking settle status --idempotency-key <uuid> liest genau diesen Auftrag (null = nicht gespeichert oder noch unbekannt). Bei unklarem Ausgang nur diesen Befehl lesen, Schlüssel und Payload behalten, nicht mit neuem Schlüssel wiederholen.
+Keine Steuerwirkung: Aufwand und Vorsteuer stehen bereits in der Buchung zum Beleg. Bereits früher ohne denselben Beleg erfasste Zahlungen erkennt der Server nicht; vor apply prüfen.
 
 ## Periodensperre
 
@@ -80,7 +92,8 @@ Alle neuen Journalbuchungen bleiben bis zur Periodensperre draft. Generierte Que
 ## Verkäuferstammdaten
 
 --registered-office überträgt den bestätigten Satzungssitz unverändert in company_details.registered_office, nicht aus der Postanschrift abgeleitet. --managing-director enthält alle Geschäftsführer, --commercial-register das Registergericht und die tatsächlich erteilte Nummer. Mehrzeilige Werte und Leerzeichen bleiben unverändert; leere Angaben bleiben leer. Firmierung einschließlich i.G. unverändert eingeben, keine Registerdaten erfinden.
-contact update --id <id> --logo-path <datei> lädt ein PNG/JPEG bis 2 MB über den Multipart-Logoendpunkt hoch, nur für Firmenkontakte mit Typ own. Keine weiteren Änderungsflags kombinieren: Der Logoauftrag sendet kein JSON-PUT und erhält die übrigen Firmendetails. Die CLI liest Kontakt und Logo-Bytes zurück und prüft SHA-256 vor der Erfolgsmeldung. --logo-path ist ein lokaler Dateipfad, kein gespeicherter invoice-logo:-Wert. Bei contact add zuerst ohne Logo anlegen, danach separat hochladen. Keine automatische Wiederholung bei unklarem Ausgang.
+contact update --id <id> --logo-path <datei> lädt ein PNG (bis 10 MB, größer als 2048 Pixel oder 2 MB wird serverseitig verkleinert, dann meldet die Antwort logo_resized und nur die Referenz wird geprüft) oder JPEG (bis 2 MB und 2048 Pixel) über den Multipart-Logoendpunkt hoch, nur für Firmenkontakte mit Typ own. Keine weiteren Änderungsflags kombinieren: Der Logoauftrag sendet kein JSON-PUT und erhält die übrigen Firmendetails. Die CLI liest Kontakt und Logo-Bytes zurück und prüft SHA-256 vor der Erfolgsmeldung. --logo-path ist ein lokaler Dateipfad, kein gespeicherter invoice-logo:-Wert. Bei contact add zuerst ohne Logo anlegen, danach separat hochladen. Keine automatische Wiederholung bei unklarem Ausgang.
+contact add und article add senden immer einen Wiederholungsschlüssel (--idempotency-key <uuid>, sonst zufällig). Bei unklarem Ausgang denselben Befehl mit demselben Schlüssel wiederholen: Der zuerst angelegte Eintrag kommt zurück (replayed:true), abweichende Angaben → 409 idempotency_conflict. Wurde der zu diesem Schlüssel angelegte Eintrag inzwischen gelöscht oder archiviert, antwortet die API 409 idempotency_key_used mit id und message. Dann nicht mit demselben Schlüssel wiederholen. Erst den Eintrag mit show --id <id> prüfen und nur bei weiterhin gewünschter Neuanlage einen neuen Schlüssel verwenden.
 Achtung bei anderen contact update-Aufträgen: Mit einem Firmenfeld wird company_details vollständig ersetzt; mit einem Personenfeld wird person_details vollständig ersetzt. Ausgelassene Detailwerte werden gelöscht bzw. auf Standardwerte zurückgesetzt. Alle zu erhaltenden Steuer-, Bank- und übrigen Detailwerte ausdrücklich mitsenden. Ein bereits gespeichertes Logo erhält die API bei Firmenupdates ohne logo_path. Ohne Details-Flags bleibt das jeweilige Objekt unverändert. Die CLI führt kein automatisches GET/Merge aus. Vorher contact show --json prüfen und nachher erneut rücklesen; parallele Änderungen vermeiden.
 
 Vollständige Rechnungsentwürfe und Vorlagen:
@@ -93,8 +106,18 @@ Vollständige Rechnungsentwürfe und Vorlagen:
   send stellt gewöhnliche Entwürfe vor Versand aus; bei Providerfehler bleibt das Original.
   Für kontrollierten Versand --confirm-send --idempotency-key <eigene-versand-uuid> ergänzen.
   Format und Zustimmung sind Ausstellungsoptionen, keine add/update-Felder.
-  ZUGFeRD beim finalize/send ausdrücklich mit --invoice-format zugferd wählen,
-  ohne PDF-Geschäftsfall-/Zustimmungsflags. Grenzen: invoice finalize --help.
+  Neue Entwürfe speichern das Format ZUGFeRD. finalize/send ohne Formatwahl stellt im
+  gespeicherten Format aus (ältere Entwürfe XRechnung). PDF oder XRechnung beim
+  finalize/send ausdrücklich wählen. Grenzen: invoice finalize --help.
+  Rabatte: items[].discount je Position und document_settings.discount für die ganze
+  Rechnung, jeweils {"kind":"percent"|"amount","value":"10"} (Prozent bzw. EUR-Betrag als
+  Dezimalstring). PDF, ZUGFeRD, XRechnung, Buchung und UStVA rechnen identisch.
+  items[].name ist der Positionstitel, description die Beschreibung darunter.
+  Weitere document_settings: subject, header_text, footer_text (Betreff, Einleitung,
+  Schlusstext), cash_discount (Skonto {"days":7,"percent":"2"}), contact_person,
+  cost_center, payment_method (bank_transfer, cash, direct_debit nur ZUGFeRD).
+  Referenz oder Leitweg-ID ist --buyer-reference. Unbekannte Schlüssel lehnt die API ab.
+  invoice preview erzeugt das Entwurfs-PDF, ohne zu speichern.
   invoice pdf <uuid> --out ./rechnung.pdf lädt das PDF. PDF ist keine XRechnung;
   invoice xml kann für PDF-Originale kein XML liefern. Nach jedem Schreiben invoice show --json.
   --document-settings '<JSON-Objekt>' wird unverändert als document_settings gesendet.
@@ -296,17 +319,24 @@ ZUGFeRD im bestehenden Rechnungsweg:
   invoice xml <invoice-id> --out ./factur-x.xml
   Alternativ stellt invoice send <entwurfs-id> --invoice-format zugferd den Entwurf
   vor dem ausdrücklich beauftragten Versand aus. Kein automatischer Versand bei finalize.
-  --format und --invoice-format sind Alternativen. Ohne Formatwahl bleibt XRechnung
-  der Standard für Entwürfe. Bereits ausgestellte Originale ohne Formatflags senden.
+  --format und --invoice-format sind Alternativen. Ohne Formatwahl gilt das gespeicherte
+  Format des Entwurfs: neue Entwürfe ZUGFeRD, ältere XRechnung. PDF und XRechnung bleiben
+  wählbar. Bereits ausgestellte Originale ohne Formatflags senden.
   ZUGFeRD EN 16931 enthält CII-XML im Hybrid-PDF. invoice pdf lädt nach Ausstellung
   dieses archivierte Hybrid, invoice xml liest invoice_format und lädt das archivierte
   XML über /zugferd-xml statt /xrechnung. Keine Konvertierung bestehender Originale.
   Ein Entwurfs-PDF über invoice pdf ist nur eine gewöhnliche PDF-Vorschau, kein ZUGFeRD-Original.
   Unterstützt: gewöhnliche Inlandsrechnungen DE/EUR mit 7 % oder 19 % und vollständigen
   Pflichtangaben einschließlich Verkäufer-Steuerkennung. Keine Leitweg-ID-Pflicht.
-  Nicht unterstützt: Angebote, --monthly-services, --pending-tax, Fremdwährungen,
-  Rabatte und andere Steuerregeln. --business-case und --recipient-consent gehören
-  ausschließlich zum reinen PDF-Weg, nicht zu ZUGFeRD. --force ersetzt keine XML-Pflichtangaben.
+  ZUGFeRD und XRechnung bilden ab: Positionstitel und -beschreibung, Positions- und
+  Gesamtrabatt, Betreff/Einleitung/Schlusstext, Skonto, Ansprechperson, Kostenstelle,
+  Referenz/Leitweg-ID, Adresszusatz und Zahlungsart (Überweisung, Barzahlung,
+  Lastschrift nur ZUGFeRD).
+  Gesperrt (422 invoice_required_fields, requirement format): Fremdwährungen, andere
+  Steuerregeln, 0 %, Kreditkarte, Online-Zahlung, Verrechnung, Scheck, Lastschrift bei
+  XRechnung. Ebenfalls nicht im ZUGFeRD-Weg: Angebote, --monthly-services, --pending-tax.
+  --business-case und --recipient-consent gehören ausschließlich zum reinen PDF-Weg,
+  nicht zu ZUGFeRD. --force ersetzt keine XML-Pflichtangaben.
   Andere Formatwahl bei ausgestellten Originalen: invoice_format_locked.
   Historischer Korrektur-XML-Befehl bleibt invoice correction xml mit /correction/xrechnung.
   Nach unklarem Finalisierungs- oder Versandausgang dieselbe Rechnung zurücklesen,
@@ -320,7 +350,8 @@ Gewöhnliche PDF-Rechnung ohne XRechnung und ohne --pending-tax:
       --recipient-consent true --confirm-send --idempotency-key <eigene-versand-uuid>
   invoice pdf <invoice-id> --out ./rechnung.pdf
   add/update erfassen nur den Entwurf, keine automatische Ausstellung oder Mail.
-  Beim finalize/send eines Entwurfs PDF ausdrücklich wählen. Ohne Formatwahl XRechnung.
+  Beim finalize/send eines Entwurfs PDF ausdrücklich wählen. Ohne Formatwahl gilt das
+  gespeicherte Format des Entwurfs (neue Entwürfe ZUGFeRD, ältere XRechnung).
   Zustimmung wird nie aus Adresse oder E-Mail abgeleitet. send stellt gewöhnliche Entwürfe
   atomar vor Versand aus und verschickt nur die archivierten Originalbytes. Ein Providerfehler
   lässt das Original ausgestellt. Danach zuerst invoice show --json, nicht blind erneut senden.
@@ -374,7 +405,7 @@ Ausdrücklicher Owner-Auftrag bei fehlender Verkäufer-Steuerkennung:
   Insbesondere kein Ersatz für Leistungsabschluss, PDF-Geschäftsfall oder tatsächliche
   Empfängerzustimmung. Keine Daten, Belege, Abschluss- oder Zustimmungserklärungen erfinden.
   Kein automatisches --force nach einem Fehler und kein automatischer Formatwechsel.
-  Ohne Formatwahl bleibt XRechnung der Standard; deren Validierung bleibt verbindlich.
+  Ohne Formatwahl gilt das gespeicherte Format des Entwurfs (neue Entwürfe ZUGFeRD, ältere XRechnung); die Validierung bleibt verbindlich.
   Fehlt die Steuerkennung tatsächlich, verlangt die API PDF, sonst force_requires_pdf.
   PDF nur bewusst wählen, wenn Geschäftsfall und tatsächliche Zustimmung vorliegen:
   invoice finalize <invoice-id> --force --invoice-format pdf
@@ -620,6 +651,37 @@ Bearbeitbarer Steuernummer-Ergänzungsentwurf, keine automatische Finalisierung 
       Perioden bleiben unverändert. Bestehende PDF-Eignungsgrenzen und freiwillige Ergänzung
       bei Alternativnummer/Kleinbetrag gelten weiter. Keine Vorsteuerzusage oder UStVA-Korrektur.
 
+## Mahnen
+
+Überfällige Rechnungen erinnern oder mahnen (Stufe 1 Zahlungserinnerung, 2 Mahnung, 3 letzte Mahnung).
+reminder overdue liest schreibfrei die überfälligen Rechnungen mit offenem Betrag, vorgeschlagener Stufe (suggested_level), Empfänger (buyer_email) und letzter Mahnung. suggested_level null heißt gesperrt (reminder_blocked_reason).
+reminder preview --invoice-id <id> --level 1|2|3 [--to <adresse>] [--cc <a,b>] [--bcc <a,b>] zeigt schreibfrei Empfänger, Betreff und Text der E-Mail mit denselben Prüfungen wie der Versand.
+reminder send --invoice-id <id> --level 1|2|3 --idempotency-key <uuid> [--to] [--cc] [--bcc] [--resend] legt die Mahnung an und sendet sie in einem Vorgang. Ohne --to geht die E-Mail an die Adresse aus der Rechnung. Bei unklarem Ausgang denselben Befehl mit demselben Schlüssel und denselben Angaben wiederholen: das liest nur den Stand und sendet nicht erneut. Eine Mahnung derselben Stufe, deren Versand fehlgeschlagen ist, wird wiederverwendet. Ist die Stufe schon versendet oder markiert, lehnt die API mit 409 reminder_level_already_sent ab; --resend sendet sie ausdrücklich erneut.
+reminder mark --invoice-id <id> --level 1|2|3 --date <YYYY-MM-DD> [--notes <text>] markiert ohne E-Mail als gemahnt (z. B. per Post) mit eigenem Datum (bis heute). Bewusste Nebenaktion, nicht für den normalen Versand.
+Nur versendete, überfällige Rechnungen mit offenem Betrag; nie versendete stehen in reminder overdue mit sent false und reminder_blocked_reason invoice_not_sent (erst invoice send). Rechnungen mit offener Steuerergänzung sind gesperrt (pending_tax_completion_required).
+Token-Scopes: overdue read; preview, send und mark write (auch die schreibfreie Vorschau ist ein POST). reminder add ist ein Alias für reminder mark.
+
+## Steuerergänzung als Sammelaktion
+
+Steuerergänzung für mehrere Rechnungen (§ 31 Abs. 5 UStDV), ein Beleg je Rechnung.
+invoice tax-supplement open liest schreibfrei alle ausgestellten Rechnungen ohne Steuernummer, deren Ergänzung fehlt oder noch nicht versendet ist (state needs_supplement, draft_open, needs_transmission, transmission_unknown), dazu profile.tax_number und profile.vat_id aus dem Firmenprofil.
+invoice tax-supplement batch finalize --invoice-ids <id,id> --kind tax_number|vat_id --value <nummer> --reason <grund> --number-assignment-confirmed true --idempotency-key <uuid> erstellt je Rechnung Entwurf, prüft und stellt aus. Die Bestätigung gilt für alle genannten Rechnungen. Vorhandene Ergänzungen bleiben unverändert (already_done); ein offener Entwurf wird nur mit genau denselben Angaben fortgesetzt.
+invoice tax-supplement batch send --invoice-ids <id,id> --idempotency-key <uuid> sendet je Rechnung Rechnung und Ergänzung an die E-Mail-Adresse aus der Rechnung. Laufende oder unklare Versuche werden nur gelesen (unclear), nie erneut gesendet.
+Ergebnis je Rechnung: outcome ok, already_done, error oder unclear mit Fehlercode. Bei unclear oder Abbruch denselben Befehl mit demselben Schlüssel und denselben Angaben wiederholen: es entsteht kein zweiter Beleg. Höchstens 50 Rechnungen je Aufruf.
+batch finalize und batch send: nur Inhaber, Token-Scopes write und admin. open: Token-Scope read.
+
+## Vorschauen und Übersichten
+
+invoice preview und quote preview erzeugen das Entwurfs-PDF, ohne etwas zu speichern (POST /v1/invoices/preview bzw. /v1/quotes/preview). --out ist Pflicht.
+Mit --draft-id <uuid> gelten die gespeicherten Werte dieses eigenen Entwurfs für alle nicht angegebenen Felder, wie beim Update. Ohne --draft-id --contact-id und Positionen angeben.
+Positionen wie bei add: --item 'Text | Menge | Nettopreis | Steuer' oder --items JSON (items[].name als Positionstitel, items[].discount {"kind":"percent"|"amount","value":"10"}). Gesamtrabatt, Betreff, Einleitung und Schlusstext über --document-settings (discount, subject, header_text, footer_text). Angebote nehmen aus document_settings nur diese vier Schlüssel an.
+Die Vorschau ist kein ZUGFeRD- oder XRechnung-Original und keine Ausstellung. Fehlende Pflichtangaben meldet die API als 422 invoice_required_fields.
+Schreibfrei, aber POST: Token-Scope write nötig (API-Guard).
+
+period overview liest die Monatsübersicht (GET /v1/periods/overview): je Monat offen oder gesperrt, Anzahl Entwürfe und festgeschriebener Buchungen, Buchungsvolumen, Sperrnotiz und Sperr-/Entsperrverlauf. Gruppiert nach Buchungsdatum; den genauen Sperrumfang (auch Steuerdatum) liefert period preview. Nur Inhaber, Token-Scopes read und admin.
+dashboard worklist liest den Arbeitsvorrat der Übersicht (GET /v1/dashboard/worklist): offene und teilweise zugeordnete Umsätze, abgelaufene offene Monate mit Entwürfen, fällige UStVA-Zeiträume ohne erfasste Übermittlung, Einrichtungsschritte. Token-Scope read.
+Beide Befehle schreiben nichts.
+
 ## Vollständiger Befehlskatalog
 
 ### account add
@@ -838,7 +900,7 @@ Beispiel:
 ### article add
 
 openfibu article add
-article add: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+article add sendet immer einen Wiederholungsschlüssel (--idempotency-key <uuid>, sonst zufällig). Bei unklarem Ausgang denselben Befehl mit demselben Schlüssel wiederholen: Der zuerst angelegte Artikel kommt zurück (replayed:true), abweichende Angaben → 409 idempotency_conflict. Wurde der Artikel zu diesem Schlüssel inzwischen gelöscht oder archiviert, antwortet die API 409 idempotency_key_used mit id und message. Dann nicht mit demselben Schlüssel wiederholen. Erst mit article show --id <id> prüfen und nur bei weiterhin gewünschter Neuanlage einen neuen Schlüssel verwenden.
 Wirkung: write
 Optionen:
   --instance <url>
@@ -855,6 +917,7 @@ Optionen:
   --tax-rate <decimal>
   --active <boolean-string>: true|false
   --description <string>
+  --idempotency-key <string>
 Beispiel:
   openfibu article add --name '<text>' --net-price 19.99 --instance http://localhost:3020
 
@@ -996,6 +1059,7 @@ Optionen:
   --tax-rate <decimal>
   --active <boolean-string>: true|false
   --description <string>
+  --expected-version <string>
 Bedingungen:
   {"when":{},"atLeastOne":["name","net-price","unit","tax-rate","active","description"]}
 Beispiel:
@@ -1454,6 +1518,7 @@ DATEV 490 bezeichnet die Exportzuordnung für bewusst keinen Vorsteuerabzug, kei
 Lokales Syntaxbeispiel, nur nach belegtem Auftrag mit eigenen IDs verwenden:
   openfibu booking add --instance http://localhost:3020 --type entry --date '<belegter-tag>' --amount '<belegter-eur-betrag>' --coa '<sollkonto-id>' --counter-coa '<habenkonto-id>' --document-id '<original-id>' --currency EUR --tax-category domestic-purchase --tax-subcase null --tax-rate-status not-applicable --tax-rate null --tax-amount 0 --input-tax-deduction not-deductible --posting-kind manual --json
 Dieselben Steuerflags gelten bei booking update --id '<entwurfs-id>' und booking entry add --id '<bankkopf-id>' --amount '<belegter-eur-betrag>'. Updates löschen keine ausgelassenen Altwerte, Teilabzugsfelder bei einer belegten Änderung ausdrücklich mit null leeren. Es gibt kein booking --dry-run. booking show liest den Entwurf, period preview prüft die ganze Periode schreibfrei; weder Lesen noch Vorschau speichern oder sperren.
+Buchungstext (--notes) kurz und lesbar halten: höchstens etwa 60 Zeichen mit normalen Leerzeichen, etwa Anbieter, Leistung und Monat. Herleitung wie Kursrechnung, Rechtsgrundlage oder Begründung gehört in --rationale (bis 4000 Zeichen). Sie steht getrennt im Buchungs-Drawer, ist kein Teil des Kontierungs-Fingerprints und ändert keine Steuerwirkung. Festgeschriebene Buchungen bleiben unveränderlich, auch die Herleitung.
 Neue Buchungen und Splits bleiben draft, auch mit beiden Konten. Festschreibung nur mit period preview und explizitem period lock. Generierte Quellbuchungen bleiben geschützte Entwürfe bis zur Periodensperre.
 Stammkapital: non-taxable-outside-exchange mit tax_subcase share-capital-contribution, tax_rate_status not-applicable, tax_rate null und input_tax_deduction not-applicable. Kapitalentstehung SKR04 Soll 1298 an Haben 2900 und Einzahlung Soll 1800 an Haben 1298 bleiben getrennt. Für die reine Einzahlung --posting-kind payment, nicht --tax-category payment. Vorhandenen Bankkopf und seine Entry-Kontierung verwenden, keine doppelte Zahlungsbuchung. Konto-IDs unverändert übergeben.
 Realisierte Kursdifferenz beim Ausgleich einer Fremdwährungsforderung oder -verbindlichkeit: non-taxable-outside-exchange mit tax_subcase realized-exchange-difference, tax_rate_status not-applicable, tax_rate null, input_tax_deduction not-applicable, Steuerbetrag 0, --posting-kind manual, EUR, SKR04. Verlust Soll 6880 an Haben Bank/Geldtransit/Verrechnung/Personenkonto/3300, Gewinn Soll Bank/Geldtransit/Verrechnung/Personenkonto/3300 an Haben 4840. Als Bank-Split getrennt neben der Zahlung des ausgeglichenen Postens erfassen (booking entry add je Teilbetrag). Keine UStVA-Wirkung, kein domestic-purchase, keine Bankgebühr und keine payment-Rolle. 4840/6880 lehnen jeden anderen Steuerfall ab. Stichtagsbewertung nach § 256a HGB und Fremdwährungsbankkonten sind nicht unterstützt.
@@ -1483,6 +1548,7 @@ Optionen:
   --document-number <string>
   --iban <string>
   --notes <string>
+  --rationale <string>
   --status <string>: draft
   --tax-category <string> (Literal null erlaubt), Werte: booking tax-cases --json
   --tax-subcase <string> (Literal null erlaubt), Werte: booking tax-cases --json
@@ -1600,7 +1666,7 @@ openfibu booking capture-policy add
 Die interne Erfassungsrichtlinie ist optional, keine Voraussetzung für Bankimport, Festschreibung oder UStVA. Ohne Richtlinie keine geratenen Fristen oder automatische Anlage.
 booking controls liest blocking_issues für echte Nachweis-, Journal- und offene Zuordnungsprobleme getrennt von warning_issues für nicht blockierende, handlungsfähige Frist- und Historienhinweise und info_issues für rein rückblickende Hinweise (capture_late, capture_policy_missing_at_capture). evidence_status original_linked heißt: gültiges Original verknüpft, die Prüfung entsteht beim Festschreiben bzw. bei der Periodensperre; das ist kein Blocker. Historische issues und capture_reviewed bleiben sichtbar; sie sind keine pauschale Sperre. Routinevorgänge mit ausreichenden Originalnachweisen brauchen keine zusätzliche Owner-Einzelprüfung. capture_review bleibt eine freiwillige historische Erklärung, keine Pflicht zum Entsperren.
 Token-Scope read erforderlich. Keine Freigabe, Rückdatierung oder Umschreibung bestehender Historie. --json liefert die vollständigen API-Felder. Fehlende Kontrollarrays älterer Server bleiben unbekannt, nicht automatisch leer.
-Erfassungsrichtlinien schreiben erfordert die aktuelle Owner-Rolle im Zielmandanten und beide Token-Scopes write und admin. read ist zusätzlich für Anmeldung und Rücklesung nötig. Als Owner mit Web-Session unter /settings/tokens der zugehörigen Web-Instanz ausdrücklich read, write und admin samt Laufzeit wählen. Den neuen Token privat speichern und mit openfibu auth login --token-file <private-datei> --instance <ziel-url> anmelden. Bestehende Tokens werden nicht hochgestuft.
+Erfassungsrichtlinien schreiben erfordert die aktuelle Owner-Rolle im Zielmandanten und beide Token-Scopes write und admin. read ist zusätzlich für Anmeldung und Rücklesung nötig. Einen solchen Token legt der Owner in der Web-Session unter /settings/tokens der zugehörigen Web-Instanz an (read, write und admin samt Laufzeit ausdrücklich wählen) oder per CLI mit token create über einen vorhandenen Owner-Token mit write und admin, dann nur innerhalb von dessen Scopes und Laufzeit. Den neuen Token privat speichern und mit openfibu auth login --token-file <private-datei> --instance <ziel-url> anmelden. Bestehende Tokens werden nicht hochgestuft.
 Nur bei ausdrücklich gewünschter Richtlinie alle Felder angeben. Interne Fristen, keine gesetzlichen Standardfristen. Leere Barkassenliste ausdrücklich mit --cash-coa-ids '[]' angeben. Jede Anlage erzeugt eine neue historische Richtlinie, keine Rückdatierung. Danach mit booking capture-policy --json und booking controls --json auf derselben Instanz zurücklesen. Historische Erfassungslücken und fehlende Originalnachweise bleiben sichtbar. Bei unklarem Transportausgang zuerst lesen, nicht blind erneut anlegen.
 Wirkung: write
 Optionen:
@@ -1687,6 +1753,7 @@ DATEV 490 bezeichnet die Exportzuordnung für bewusst keinen Vorsteuerabzug, kei
 Lokales Syntaxbeispiel, nur nach belegtem Auftrag mit eigenen IDs verwenden:
   openfibu booking add --instance http://localhost:3020 --type entry --date '<belegter-tag>' --amount '<belegter-eur-betrag>' --coa '<sollkonto-id>' --counter-coa '<habenkonto-id>' --document-id '<original-id>' --currency EUR --tax-category domestic-purchase --tax-subcase null --tax-rate-status not-applicable --tax-rate null --tax-amount 0 --input-tax-deduction not-deductible --posting-kind manual --json
 Dieselben Steuerflags gelten bei booking update --id '<entwurfs-id>' und booking entry add --id '<bankkopf-id>' --amount '<belegter-eur-betrag>'. Updates löschen keine ausgelassenen Altwerte, Teilabzugsfelder bei einer belegten Änderung ausdrücklich mit null leeren. Es gibt kein booking --dry-run. booking show liest den Entwurf, period preview prüft die ganze Periode schreibfrei; weder Lesen noch Vorschau speichern oder sperren.
+Buchungstext (--notes) kurz und lesbar halten: höchstens etwa 60 Zeichen mit normalen Leerzeichen, etwa Anbieter, Leistung und Monat. Herleitung wie Kursrechnung, Rechtsgrundlage oder Begründung gehört in --rationale (bis 4000 Zeichen). Sie steht getrennt im Buchungs-Drawer, ist kein Teil des Kontierungs-Fingerprints und ändert keine Steuerwirkung. Festgeschriebene Buchungen bleiben unveränderlich, auch die Herleitung.
 Neue Buchungen und Splits bleiben draft, auch mit beiden Konten. Festschreibung nur mit period preview und explizitem period lock. Generierte Quellbuchungen bleiben geschützte Entwürfe bis zur Periodensperre.
 Stammkapital: non-taxable-outside-exchange mit tax_subcase share-capital-contribution, tax_rate_status not-applicable, tax_rate null und input_tax_deduction not-applicable. Kapitalentstehung SKR04 Soll 1298 an Haben 2900 und Einzahlung Soll 1800 an Haben 1298 bleiben getrennt. Für die reine Einzahlung --posting-kind payment, nicht --tax-category payment. Vorhandenen Bankkopf und seine Entry-Kontierung verwenden, keine doppelte Zahlungsbuchung. Konto-IDs unverändert übergeben.
 Realisierte Kursdifferenz beim Ausgleich einer Fremdwährungsforderung oder -verbindlichkeit: non-taxable-outside-exchange mit tax_subcase realized-exchange-difference, tax_rate_status not-applicable, tax_rate null, input_tax_deduction not-applicable, Steuerbetrag 0, --posting-kind manual, EUR, SKR04. Verlust Soll 6880 an Haben Bank/Geldtransit/Verrechnung/Personenkonto/3300, Gewinn Soll Bank/Geldtransit/Verrechnung/Personenkonto/3300 an Haben 4840. Als Bank-Split getrennt neben der Zahlung des ausgeglichenen Postens erfassen (booking entry add je Teilbetrag). Keine UStVA-Wirkung, kein domestic-purchase, keine Bankgebühr und keine payment-Rolle. 4840/6880 lehnen jeden anderen Steuerfall ab. Stichtagsbewertung nach § 256a HGB und Fremdwährungsbankkonten sind nicht unterstützt.
@@ -1725,6 +1792,7 @@ Optionen:
   --doc-number <string>
   --iban <string>
   --notes <string>
+  --rationale <string>
   --document-id <string>
   --id <string> (Pflicht)
 Beispiel:
@@ -1803,6 +1871,7 @@ DATEV 490 bezeichnet die Exportzuordnung für bewusst keinen Vorsteuerabzug, kei
 Lokales Syntaxbeispiel, nur nach belegtem Auftrag mit eigenen IDs verwenden:
   openfibu booking add --instance http://localhost:3020 --type entry --date '<belegter-tag>' --amount '<belegter-eur-betrag>' --coa '<sollkonto-id>' --counter-coa '<habenkonto-id>' --document-id '<original-id>' --currency EUR --tax-category domestic-purchase --tax-subcase null --tax-rate-status not-applicable --tax-rate null --tax-amount 0 --input-tax-deduction not-deductible --posting-kind manual --json
 Dieselben Steuerflags gelten bei booking update --id '<entwurfs-id>' und booking entry add --id '<bankkopf-id>' --amount '<belegter-eur-betrag>'. Updates löschen keine ausgelassenen Altwerte, Teilabzugsfelder bei einer belegten Änderung ausdrücklich mit null leeren. Es gibt kein booking --dry-run. booking show liest den Entwurf, period preview prüft die ganze Periode schreibfrei; weder Lesen noch Vorschau speichern oder sperren.
+Buchungstext (--notes) kurz und lesbar halten: höchstens etwa 60 Zeichen mit normalen Leerzeichen, etwa Anbieter, Leistung und Monat. Herleitung wie Kursrechnung, Rechtsgrundlage oder Begründung gehört in --rationale (bis 4000 Zeichen). Sie steht getrennt im Buchungs-Drawer, ist kein Teil des Kontierungs-Fingerprints und ändert keine Steuerwirkung. Festgeschriebene Buchungen bleiben unveränderlich, auch die Herleitung.
 Neue Buchungen und Splits bleiben draft, auch mit beiden Konten. Festschreibung nur mit period preview und explizitem period lock. Generierte Quellbuchungen bleiben geschützte Entwürfe bis zur Periodensperre.
 Stammkapital: non-taxable-outside-exchange mit tax_subcase share-capital-contribution, tax_rate_status not-applicable, tax_rate null und input_tax_deduction not-applicable. Kapitalentstehung SKR04 Soll 1298 an Haben 2900 und Einzahlung Soll 1800 an Haben 1298 bleiben getrennt. Für die reine Einzahlung --posting-kind payment, nicht --tax-category payment. Vorhandenen Bankkopf und seine Entry-Kontierung verwenden, keine doppelte Zahlungsbuchung. Konto-IDs unverändert übergeben.
 Realisierte Kursdifferenz beim Ausgleich einer Fremdwährungsforderung oder -verbindlichkeit: non-taxable-outside-exchange mit tax_subcase realized-exchange-difference, tax_rate_status not-applicable, tax_rate null, input_tax_deduction not-applicable, Steuerbetrag 0, --posting-kind manual, EUR, SKR04. Verlust Soll 6880 an Haben Bank/Geldtransit/Verrechnung/Personenkonto/3300, Gewinn Soll Bank/Geldtransit/Verrechnung/Personenkonto/3300 an Haben 4840. Als Bank-Split getrennt neben der Zahlung des ausgeglichenen Postens erfassen (booking entry add je Teilbetrag). Keine UStVA-Wirkung, kein domestic-purchase, keine Bankgebühr und keine payment-Rolle. 4840/6880 lehnen jeden anderen Steuerfall ab. Stichtagsbewertung nach § 256a HGB und Fremdwährungsbankkonten sind nicht unterstützt.
@@ -1939,6 +2008,7 @@ DATEV 490 bezeichnet die Exportzuordnung für bewusst keinen Vorsteuerabzug, kei
 Lokales Syntaxbeispiel, nur nach belegtem Auftrag mit eigenen IDs verwenden:
   openfibu booking add --instance http://localhost:3020 --type entry --date '<belegter-tag>' --amount '<belegter-eur-betrag>' --coa '<sollkonto-id>' --counter-coa '<habenkonto-id>' --document-id '<original-id>' --currency EUR --tax-category domestic-purchase --tax-subcase null --tax-rate-status not-applicable --tax-rate null --tax-amount 0 --input-tax-deduction not-deductible --posting-kind manual --json
 Dieselben Steuerflags gelten bei booking update --id '<entwurfs-id>' und booking entry add --id '<bankkopf-id>' --amount '<belegter-eur-betrag>'. Updates löschen keine ausgelassenen Altwerte, Teilabzugsfelder bei einer belegten Änderung ausdrücklich mit null leeren. Es gibt kein booking --dry-run. booking show liest den Entwurf, period preview prüft die ganze Periode schreibfrei; weder Lesen noch Vorschau speichern oder sperren.
+Buchungstext (--notes) kurz und lesbar halten: höchstens etwa 60 Zeichen mit normalen Leerzeichen, etwa Anbieter, Leistung und Monat. Herleitung wie Kursrechnung, Rechtsgrundlage oder Begründung gehört in --rationale (bis 4000 Zeichen). Sie steht getrennt im Buchungs-Drawer, ist kein Teil des Kontierungs-Fingerprints und ändert keine Steuerwirkung. Festgeschriebene Buchungen bleiben unveränderlich, auch die Herleitung.
 Neue Buchungen und Splits bleiben draft, auch mit beiden Konten. Festschreibung nur mit period preview und explizitem period lock. Generierte Quellbuchungen bleiben geschützte Entwürfe bis zur Periodensperre.
 Stammkapital: non-taxable-outside-exchange mit tax_subcase share-capital-contribution, tax_rate_status not-applicable, tax_rate null und input_tax_deduction not-applicable. Kapitalentstehung SKR04 Soll 1298 an Haben 2900 und Einzahlung Soll 1800 an Haben 1298 bleiben getrennt. Für die reine Einzahlung --posting-kind payment, nicht --tax-category payment. Vorhandenen Bankkopf und seine Entry-Kontierung verwenden, keine doppelte Zahlungsbuchung. Konto-IDs unverändert übergeben.
 Realisierte Kursdifferenz beim Ausgleich einer Fremdwährungsforderung oder -verbindlichkeit: non-taxable-outside-exchange mit tax_subcase realized-exchange-difference, tax_rate_status not-applicable, tax_rate null, input_tax_deduction not-applicable, Steuerbetrag 0, --posting-kind manual, EUR, SKR04. Verlust Soll 6880 an Haben Bank/Geldtransit/Verrechnung/Personenkonto/3300, Gewinn Soll Bank/Geldtransit/Verrechnung/Personenkonto/3300 an Haben 4840. Als Bank-Split getrennt neben der Zahlung des ausgeglichenen Postens erfassen (booking entry add je Teilbetrag). Keine UStVA-Wirkung, kein domestic-purchase, keine Bankgebühr und keine payment-Rolle. 4840/6880 lehnen jeden anderen Steuerfall ab. Stichtagsbewertung nach § 256a HGB und Fremdwährungsbankkonten sind nicht unterstützt.
@@ -2018,6 +2088,108 @@ Optionen:
 Beispiel:
   openfibu booking rm --id '<uuid>' --instance http://localhost:3020
 
+### booking settle apply
+
+openfibu booking settle apply
+Offene Verbindlichkeit ausgleichen (Zahlungsausgang an Eingangsrechnung).
+booking settle list --id <umsatz-id> liest die offenen Verbindlichkeiten je Beleg (Haben 3300 bzw. Kreditorenkonto minus bereits ausgleichende Buchungen mit demselben Beleg), höchstens bis zum offenen Rest des Umsatzes. matches_remainder=true heißt: Betrag passt genau. Schreibfrei.
+booking settle preview --id <umsatz-id> --document-id <beleg-id> prüft schreibfrei die Zahlungsbuchung Verbindlichkeit an Bank (posting_kind payment, kein Steuerfall, Steuer 0, derselbe Beleg). Liefert fingerprint, can_save, blocking_issues und settlement.
+booking settle apply --id <umsatz-id> --document-id <beleg-id> --expected-fingerprint <hex> --idempotency-key <uuid> schreibt genau eine Zahlungsbuchung als Entwurf, verknüpft mit dem Umsatz und dem Beleg. Optional --rationale <herleitung> (bei preview und apply identisch übergeben) speichert die Herleitung am Entwurf. Danach liest die CLI Auftrag und Umsatz zurück. Festgeschrieben wird erst mit der Periodensperre.
+booking settle status --idempotency-key <uuid> liest genau diesen Auftrag (null = nicht gespeichert oder noch unbekannt). Bei unklarem Ausgang nur diesen Befehl lesen, Schlüssel und Payload behalten, nicht mit neuem Schlüssel wiederholen.
+Keine Steuerwirkung: Aufwand und Vorsteuer stehen bereits in der Buchung zum Beleg. Bereits früher ohne denselben Beleg erfasste Zahlungen erkennt der Server nicht; vor apply prüfen.
+Wirkung: write
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --document-id <string> (Pflicht)
+  --rationale <string>
+  --expected-fingerprint <string> (Pflicht)
+  --idempotency-key <string> (Pflicht)
+  --id <string> (Pflicht)
+Beispiel:
+  openfibu booking settle apply --document-id '<uuid>' --expected-fingerprint '<64-kleine-hexzeichen-aus-preview>' --idempotency-key '<uuid>' --id '<uuid>' --instance http://localhost:3020
+
+### booking settle list
+
+openfibu booking settle list
+Offene Verbindlichkeit ausgleichen (Zahlungsausgang an Eingangsrechnung).
+booking settle list --id <umsatz-id> liest die offenen Verbindlichkeiten je Beleg (Haben 3300 bzw. Kreditorenkonto minus bereits ausgleichende Buchungen mit demselben Beleg), höchstens bis zum offenen Rest des Umsatzes. matches_remainder=true heißt: Betrag passt genau. Schreibfrei.
+booking settle preview --id <umsatz-id> --document-id <beleg-id> prüft schreibfrei die Zahlungsbuchung Verbindlichkeit an Bank (posting_kind payment, kein Steuerfall, Steuer 0, derselbe Beleg). Liefert fingerprint, can_save, blocking_issues und settlement.
+booking settle apply --id <umsatz-id> --document-id <beleg-id> --expected-fingerprint <hex> --idempotency-key <uuid> schreibt genau eine Zahlungsbuchung als Entwurf, verknüpft mit dem Umsatz und dem Beleg. Optional --rationale <herleitung> (bei preview und apply identisch übergeben) speichert die Herleitung am Entwurf. Danach liest die CLI Auftrag und Umsatz zurück. Festgeschrieben wird erst mit der Periodensperre.
+booking settle status --idempotency-key <uuid> liest genau diesen Auftrag (null = nicht gespeichert oder noch unbekannt). Bei unklarem Ausgang nur diesen Befehl lesen, Schlüssel und Payload behalten, nicht mit neuem Schlüssel wiederholen.
+Keine Steuerwirkung: Aufwand und Vorsteuer stehen bereits in der Buchung zum Beleg. Bereits früher ohne denselben Beleg erfasste Zahlungen erkennt der Server nicht; vor apply prüfen.
+Wirkung: read
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  openfibu booking settle list --id '<uuid>' --instance http://localhost:3020
+
+### booking settle preview
+
+openfibu booking settle preview
+Offene Verbindlichkeit ausgleichen (Zahlungsausgang an Eingangsrechnung).
+booking settle list --id <umsatz-id> liest die offenen Verbindlichkeiten je Beleg (Haben 3300 bzw. Kreditorenkonto minus bereits ausgleichende Buchungen mit demselben Beleg), höchstens bis zum offenen Rest des Umsatzes. matches_remainder=true heißt: Betrag passt genau. Schreibfrei.
+booking settle preview --id <umsatz-id> --document-id <beleg-id> prüft schreibfrei die Zahlungsbuchung Verbindlichkeit an Bank (posting_kind payment, kein Steuerfall, Steuer 0, derselbe Beleg). Liefert fingerprint, can_save, blocking_issues und settlement.
+booking settle apply --id <umsatz-id> --document-id <beleg-id> --expected-fingerprint <hex> --idempotency-key <uuid> schreibt genau eine Zahlungsbuchung als Entwurf, verknüpft mit dem Umsatz und dem Beleg. Optional --rationale <herleitung> (bei preview und apply identisch übergeben) speichert die Herleitung am Entwurf. Danach liest die CLI Auftrag und Umsatz zurück. Festgeschrieben wird erst mit der Periodensperre.
+booking settle status --idempotency-key <uuid> liest genau diesen Auftrag (null = nicht gespeichert oder noch unbekannt). Bei unklarem Ausgang nur diesen Befehl lesen, Schlüssel und Payload behalten, nicht mit neuem Schlüssel wiederholen.
+Keine Steuerwirkung: Aufwand und Vorsteuer stehen bereits in der Buchung zum Beleg. Bereits früher ohne denselben Beleg erfasste Zahlungen erkennt der Server nicht; vor apply prüfen.
+Wirkung: read
+Berechtigung: Token-Scopes write (schreibfreie Vorschau; der API-Guard verlangt für jeden POST Token-Scope write)
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --document-id <string> (Pflicht)
+  --rationale <string>
+  --id <string> (Pflicht)
+Beispiel:
+  openfibu booking settle preview --document-id '<uuid>' --id '<uuid>' --instance http://localhost:3020
+
+### booking settle status
+
+openfibu booking settle status
+Offene Verbindlichkeit ausgleichen (Zahlungsausgang an Eingangsrechnung).
+booking settle list --id <umsatz-id> liest die offenen Verbindlichkeiten je Beleg (Haben 3300 bzw. Kreditorenkonto minus bereits ausgleichende Buchungen mit demselben Beleg), höchstens bis zum offenen Rest des Umsatzes. matches_remainder=true heißt: Betrag passt genau. Schreibfrei.
+booking settle preview --id <umsatz-id> --document-id <beleg-id> prüft schreibfrei die Zahlungsbuchung Verbindlichkeit an Bank (posting_kind payment, kein Steuerfall, Steuer 0, derselbe Beleg). Liefert fingerprint, can_save, blocking_issues und settlement.
+booking settle apply --id <umsatz-id> --document-id <beleg-id> --expected-fingerprint <hex> --idempotency-key <uuid> schreibt genau eine Zahlungsbuchung als Entwurf, verknüpft mit dem Umsatz und dem Beleg. Optional --rationale <herleitung> (bei preview und apply identisch übergeben) speichert die Herleitung am Entwurf. Danach liest die CLI Auftrag und Umsatz zurück. Festgeschrieben wird erst mit der Periodensperre.
+booking settle status --idempotency-key <uuid> liest genau diesen Auftrag (null = nicht gespeichert oder noch unbekannt). Bei unklarem Ausgang nur diesen Befehl lesen, Schlüssel und Payload behalten, nicht mit neuem Schlüssel wiederholen.
+Keine Steuerwirkung: Aufwand und Vorsteuer stehen bereits in der Buchung zum Beleg. Bereits früher ohne denselben Beleg erfasste Zahlungen erkennt der Server nicht; vor apply prüfen.
+Wirkung: read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --idempotency-key <string> (Pflicht)
+Beispiel:
+  openfibu booking settle status --idempotency-key '<uuid>' --instance http://localhost:3020
+
 ### booking show
 
 openfibu booking show
@@ -2046,6 +2218,7 @@ DATEV 490 bezeichnet die Exportzuordnung für bewusst keinen Vorsteuerabzug, kei
 Lokales Syntaxbeispiel, nur nach belegtem Auftrag mit eigenen IDs verwenden:
   openfibu booking add --instance http://localhost:3020 --type entry --date '<belegter-tag>' --amount '<belegter-eur-betrag>' --coa '<sollkonto-id>' --counter-coa '<habenkonto-id>' --document-id '<original-id>' --currency EUR --tax-category domestic-purchase --tax-subcase null --tax-rate-status not-applicable --tax-rate null --tax-amount 0 --input-tax-deduction not-deductible --posting-kind manual --json
 Dieselben Steuerflags gelten bei booking update --id '<entwurfs-id>' und booking entry add --id '<bankkopf-id>' --amount '<belegter-eur-betrag>'. Updates löschen keine ausgelassenen Altwerte, Teilabzugsfelder bei einer belegten Änderung ausdrücklich mit null leeren. Es gibt kein booking --dry-run. booking show liest den Entwurf, period preview prüft die ganze Periode schreibfrei; weder Lesen noch Vorschau speichern oder sperren.
+Buchungstext (--notes) kurz und lesbar halten: höchstens etwa 60 Zeichen mit normalen Leerzeichen, etwa Anbieter, Leistung und Monat. Herleitung wie Kursrechnung, Rechtsgrundlage oder Begründung gehört in --rationale (bis 4000 Zeichen). Sie steht getrennt im Buchungs-Drawer, ist kein Teil des Kontierungs-Fingerprints und ändert keine Steuerwirkung. Festgeschriebene Buchungen bleiben unveränderlich, auch die Herleitung.
 Neue Buchungen und Splits bleiben draft, auch mit beiden Konten. Festschreibung nur mit period preview und explizitem period lock. Generierte Quellbuchungen bleiben geschützte Entwürfe bis zur Periodensperre.
 Stammkapital: non-taxable-outside-exchange mit tax_subcase share-capital-contribution, tax_rate_status not-applicable, tax_rate null und input_tax_deduction not-applicable. Kapitalentstehung SKR04 Soll 1298 an Haben 2900 und Einzahlung Soll 1800 an Haben 1298 bleiben getrennt. Für die reine Einzahlung --posting-kind payment, nicht --tax-category payment. Vorhandenen Bankkopf und seine Entry-Kontierung verwenden, keine doppelte Zahlungsbuchung. Konto-IDs unverändert übergeben.
 Realisierte Kursdifferenz beim Ausgleich einer Fremdwährungsforderung oder -verbindlichkeit: non-taxable-outside-exchange mit tax_subcase realized-exchange-difference, tax_rate_status not-applicable, tax_rate null, input_tax_deduction not-applicable, Steuerbetrag 0, --posting-kind manual, EUR, SKR04. Verlust Soll 6880 an Haben Bank/Geldtransit/Verrechnung/Personenkonto/3300, Gewinn Soll Bank/Geldtransit/Verrechnung/Personenkonto/3300 an Haben 4840. Als Bank-Split getrennt neben der Zahlung des ausgeglichenen Postens erfassen (booking entry add je Teilbetrag). Keine UStVA-Wirkung, kein domestic-purchase, keine Bankgebühr und keine payment-Rolle. 4840/6880 lehnen jeden anderen Steuerfall ab. Stichtagsbewertung nach § 256a HGB und Fremdwährungsbankkonten sind nicht unterstützt.
@@ -2140,6 +2313,7 @@ DATEV 490 bezeichnet die Exportzuordnung für bewusst keinen Vorsteuerabzug, kei
 Lokales Syntaxbeispiel, nur nach belegtem Auftrag mit eigenen IDs verwenden:
   openfibu booking add --instance http://localhost:3020 --type entry --date '<belegter-tag>' --amount '<belegter-eur-betrag>' --coa '<sollkonto-id>' --counter-coa '<habenkonto-id>' --document-id '<original-id>' --currency EUR --tax-category domestic-purchase --tax-subcase null --tax-rate-status not-applicable --tax-rate null --tax-amount 0 --input-tax-deduction not-deductible --posting-kind manual --json
 Dieselben Steuerflags gelten bei booking update --id '<entwurfs-id>' und booking entry add --id '<bankkopf-id>' --amount '<belegter-eur-betrag>'. Updates löschen keine ausgelassenen Altwerte, Teilabzugsfelder bei einer belegten Änderung ausdrücklich mit null leeren. Es gibt kein booking --dry-run. booking show liest den Entwurf, period preview prüft die ganze Periode schreibfrei; weder Lesen noch Vorschau speichern oder sperren.
+Buchungstext (--notes) kurz und lesbar halten: höchstens etwa 60 Zeichen mit normalen Leerzeichen, etwa Anbieter, Leistung und Monat. Herleitung wie Kursrechnung, Rechtsgrundlage oder Begründung gehört in --rationale (bis 4000 Zeichen). Sie steht getrennt im Buchungs-Drawer, ist kein Teil des Kontierungs-Fingerprints und ändert keine Steuerwirkung. Festgeschriebene Buchungen bleiben unveränderlich, auch die Herleitung.
 Neue Buchungen und Splits bleiben draft, auch mit beiden Konten. Festschreibung nur mit period preview und explizitem period lock. Generierte Quellbuchungen bleiben geschützte Entwürfe bis zur Periodensperre.
 Stammkapital: non-taxable-outside-exchange mit tax_subcase share-capital-contribution, tax_rate_status not-applicable, tax_rate null und input_tax_deduction not-applicable. Kapitalentstehung SKR04 Soll 1298 an Haben 2900 und Einzahlung Soll 1800 an Haben 1298 bleiben getrennt. Für die reine Einzahlung --posting-kind payment, nicht --tax-category payment. Vorhandenen Bankkopf und seine Entry-Kontierung verwenden, keine doppelte Zahlungsbuchung. Konto-IDs unverändert übergeben.
 Realisierte Kursdifferenz beim Ausgleich einer Fremdwährungsforderung oder -verbindlichkeit: non-taxable-outside-exchange mit tax_subcase realized-exchange-difference, tax_rate_status not-applicable, tax_rate null, input_tax_deduction not-applicable, Steuerbetrag 0, --posting-kind manual, EUR, SKR04. Verlust Soll 6880 an Haben Bank/Geldtransit/Verrechnung/Personenkonto/3300, Gewinn Soll Bank/Geldtransit/Verrechnung/Personenkonto/3300 an Haben 4840. Als Bank-Split getrennt neben der Zahlung des ausgeglichenen Postens erfassen (booking entry add je Teilbetrag). Keine UStVA-Wirkung, kein domestic-purchase, keine Bankgebühr und keine payment-Rolle. 4840/6880 lehnen jeden anderen Steuerfall ab. Stichtagsbewertung nach § 256a HGB und Fremdwährungsbankkonten sind nicht unterstützt.
@@ -2171,6 +2345,7 @@ Optionen:
   --document-number <string>
   --iban <string>
   --notes <string>
+  --rationale <string>
   --status <string>: draft
   --tax-category <string> (Literal null erlaubt), Werte: booking tax-cases --json
   --tax-subcase <string> (Literal null erlaubt), Werte: booking tax-cases --json
@@ -2182,7 +2357,7 @@ Optionen:
   --tax-context <json>
   --posting-kind <string>: manual|payment
 Bedingungen:
-  {"when":{},"atLeastOne":["type","date","amount","tax-date","tax-rate","tax-amount","currency","coa","counter-coa","contact","category","doc-number","document-number","iban","notes","status","tax-category","tax-subcase","tax-rate-status","input-tax-deduction","input-tax-deduction-percent","input-tax-deduction-basis","input-tax-deduction-reason","tax-context","posting-kind"]}
+  {"when":{},"atLeastOne":["type","date","amount","tax-date","tax-rate","tax-amount","currency","coa","counter-coa","contact","category","doc-number","document-number","iban","notes","rationale","status","tax-category","tax-subcase","tax-rate-status","input-tax-deduction","input-tax-deduction-percent","input-tax-deduction-basis","input-tax-deduction-reason","tax-context","posting-kind"]}
 Beispiel:
   openfibu booking update --id '<uuid>' --type bank --instance http://localhost:3020
 
@@ -2214,6 +2389,7 @@ DATEV 490 bezeichnet die Exportzuordnung für bewusst keinen Vorsteuerabzug, kei
 Lokales Syntaxbeispiel, nur nach belegtem Auftrag mit eigenen IDs verwenden:
   openfibu booking add --instance http://localhost:3020 --type entry --date '<belegter-tag>' --amount '<belegter-eur-betrag>' --coa '<sollkonto-id>' --counter-coa '<habenkonto-id>' --document-id '<original-id>' --currency EUR --tax-category domestic-purchase --tax-subcase null --tax-rate-status not-applicable --tax-rate null --tax-amount 0 --input-tax-deduction not-deductible --posting-kind manual --json
 Dieselben Steuerflags gelten bei booking update --id '<entwurfs-id>' und booking entry add --id '<bankkopf-id>' --amount '<belegter-eur-betrag>'. Updates löschen keine ausgelassenen Altwerte, Teilabzugsfelder bei einer belegten Änderung ausdrücklich mit null leeren. Es gibt kein booking --dry-run. booking show liest den Entwurf, period preview prüft die ganze Periode schreibfrei; weder Lesen noch Vorschau speichern oder sperren.
+Buchungstext (--notes) kurz und lesbar halten: höchstens etwa 60 Zeichen mit normalen Leerzeichen, etwa Anbieter, Leistung und Monat. Herleitung wie Kursrechnung, Rechtsgrundlage oder Begründung gehört in --rationale (bis 4000 Zeichen). Sie steht getrennt im Buchungs-Drawer, ist kein Teil des Kontierungs-Fingerprints und ändert keine Steuerwirkung. Festgeschriebene Buchungen bleiben unveränderlich, auch die Herleitung.
 Neue Buchungen und Splits bleiben draft, auch mit beiden Konten. Festschreibung nur mit period preview und explizitem period lock. Generierte Quellbuchungen bleiben geschützte Entwürfe bis zur Periodensperre.
 Stammkapital: non-taxable-outside-exchange mit tax_subcase share-capital-contribution, tax_rate_status not-applicable, tax_rate null und input_tax_deduction not-applicable. Kapitalentstehung SKR04 Soll 1298 an Haben 2900 und Einzahlung Soll 1800 an Haben 1298 bleiben getrennt. Für die reine Einzahlung --posting-kind payment, nicht --tax-category payment. Vorhandenen Bankkopf und seine Entry-Kontierung verwenden, keine doppelte Zahlungsbuchung. Konto-IDs unverändert übergeben.
 Realisierte Kursdifferenz beim Ausgleich einer Fremdwährungsforderung oder -verbindlichkeit: non-taxable-outside-exchange mit tax_subcase realized-exchange-difference, tax_rate_status not-applicable, tax_rate null, input_tax_deduction not-applicable, Steuerbetrag 0, --posting-kind manual, EUR, SKR04. Verlust Soll 6880 an Haben Bank/Geldtransit/Verrechnung/Personenkonto/3300, Gewinn Soll Bank/Geldtransit/Verrechnung/Personenkonto/3300 an Haben 4840. Als Bank-Split getrennt neben der Zahlung des ausgeglichenen Postens erfassen (booking entry add je Teilbetrag). Keine UStVA-Wirkung, kein domestic-purchase, keine Bankgebühr und keine payment-Rolle. 4840/6880 lehnen jeden anderen Steuerfall ab. Stichtagsbewertung nach § 256a HGB und Fremdwährungsbankkonten sind nicht unterstützt.
@@ -2498,6 +2674,7 @@ Beispiel:
 openfibu closing add
 Speichert unveränderbaren Abschlussvorbereitungsstand, keinen abgeschlossenen HGB-Abschluss und keine Behördenannahme.
 Wirkung: write
+Berechtigung: Owner; Token-Scopes write und admin
 Optionen:
   --instance <url>
   --context <string>
@@ -2544,6 +2721,7 @@ Löschen:
   Bei Antwortverlust nur den angegebenen GET prüfen, nicht blind erneut löschen.
 Wirkung: write
 Alias für: closing rm
+Berechtigung: Owner; Token-Scopes write und admin
 Argumente: id (optional)
 Optionen:
   --instance <url>
@@ -2563,6 +2741,7 @@ Beispiel:
 openfibu closing event add
 closing event add: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
 Wirkung: write
+Berechtigung: Owner; Token-Scopes write und admin
 Argumente: id (optional)
 Optionen:
   --instance <url>
@@ -2650,6 +2829,7 @@ openfibu closing package
 Speichert unveränderbaren Abschlussvorbereitungsstand, keinen abgeschlossenen HGB-Abschluss und keine Behördenannahme.
 Wirkung: write
 Alias für: closing add
+Berechtigung: Owner; Token-Scopes write und admin
 Optionen:
   --instance <url>
   --context <string>
@@ -2677,6 +2857,7 @@ Löschen:
   Genau ein DELETE, anschließend GET auf dieselbe ID. Erst 404 bestätigt die Löschung.
   Bei Antwortverlust nur den angegebenen GET prüfen, nicht blind erneut löschen.
 Wirkung: write
+Berechtigung: Owner; Token-Scopes write und admin
 Argumente: id (optional)
 Optionen:
   --instance <url>
@@ -2838,7 +3019,8 @@ Beispiel:
 
 openfibu contact add
 --registered-office überträgt den bestätigten Satzungssitz unverändert in company_details.registered_office, nicht aus der Postanschrift abgeleitet. --managing-director enthält alle Geschäftsführer, --commercial-register das Registergericht und die tatsächlich erteilte Nummer. Mehrzeilige Werte und Leerzeichen bleiben unverändert; leere Angaben bleiben leer. Firmierung einschließlich i.G. unverändert eingeben, keine Registerdaten erfinden.
-contact update --id <id> --logo-path <datei> lädt ein PNG/JPEG bis 2 MB über den Multipart-Logoendpunkt hoch, nur für Firmenkontakte mit Typ own. Keine weiteren Änderungsflags kombinieren: Der Logoauftrag sendet kein JSON-PUT und erhält die übrigen Firmendetails. Die CLI liest Kontakt und Logo-Bytes zurück und prüft SHA-256 vor der Erfolgsmeldung. --logo-path ist ein lokaler Dateipfad, kein gespeicherter invoice-logo:-Wert. Bei contact add zuerst ohne Logo anlegen, danach separat hochladen. Keine automatische Wiederholung bei unklarem Ausgang.
+contact update --id <id> --logo-path <datei> lädt ein PNG (bis 10 MB, größer als 2048 Pixel oder 2 MB wird serverseitig verkleinert, dann meldet die Antwort logo_resized und nur die Referenz wird geprüft) oder JPEG (bis 2 MB und 2048 Pixel) über den Multipart-Logoendpunkt hoch, nur für Firmenkontakte mit Typ own. Keine weiteren Änderungsflags kombinieren: Der Logoauftrag sendet kein JSON-PUT und erhält die übrigen Firmendetails. Die CLI liest Kontakt und Logo-Bytes zurück und prüft SHA-256 vor der Erfolgsmeldung. --logo-path ist ein lokaler Dateipfad, kein gespeicherter invoice-logo:-Wert. Bei contact add zuerst ohne Logo anlegen, danach separat hochladen. Keine automatische Wiederholung bei unklarem Ausgang.
+contact add und article add senden immer einen Wiederholungsschlüssel (--idempotency-key <uuid>, sonst zufällig). Bei unklarem Ausgang denselben Befehl mit demselben Schlüssel wiederholen: Der zuerst angelegte Eintrag kommt zurück (replayed:true), abweichende Angaben → 409 idempotency_conflict. Wurde der zu diesem Schlüssel angelegte Eintrag inzwischen gelöscht oder archiviert, antwortet die API 409 idempotency_key_used mit id und message. Dann nicht mit demselben Schlüssel wiederholen. Erst den Eintrag mit show --id <id> prüfen und nur bei weiterhin gewünschter Neuanlage einen neuen Schlüssel verwenden.
 Achtung bei anderen contact update-Aufträgen: Mit einem Firmenfeld wird company_details vollständig ersetzt; mit einem Personenfeld wird person_details vollständig ersetzt. Ausgelassene Detailwerte werden gelöscht bzw. auf Standardwerte zurückgesetzt. Alle zu erhaltenden Steuer-, Bank- und übrigen Detailwerte ausdrücklich mitsenden. Ein bereits gespeichertes Logo erhält die API bei Firmenupdates ohne logo_path. Ohne Details-Flags bleibt das jeweilige Objekt unverändert. Die CLI führt kein automatisches GET/Merge aus. Vorher contact show --json prüfen und nachher erneut rücklesen; parallele Änderungen vermeiden.
 Wirkung: write
 Optionen:
@@ -2880,6 +3062,7 @@ Optionen:
   --roles <json>
   --role <string> (wiederholbar)
   --logo-path <path>
+  --idempotency-key <string>
 Bedingungen:
   {"when":{},"mutuallyExclusive":["addresses","street"]}
   {"when":{},"mutuallyExclusive":["addresses","zip"]}
@@ -3033,7 +3216,8 @@ Beispiel:
 
 openfibu contact update
 --registered-office überträgt den bestätigten Satzungssitz unverändert in company_details.registered_office, nicht aus der Postanschrift abgeleitet. --managing-director enthält alle Geschäftsführer, --commercial-register das Registergericht und die tatsächlich erteilte Nummer. Mehrzeilige Werte und Leerzeichen bleiben unverändert; leere Angaben bleiben leer. Firmierung einschließlich i.G. unverändert eingeben, keine Registerdaten erfinden.
-contact update --id <id> --logo-path <datei> lädt ein PNG/JPEG bis 2 MB über den Multipart-Logoendpunkt hoch, nur für Firmenkontakte mit Typ own. Keine weiteren Änderungsflags kombinieren: Der Logoauftrag sendet kein JSON-PUT und erhält die übrigen Firmendetails. Die CLI liest Kontakt und Logo-Bytes zurück und prüft SHA-256 vor der Erfolgsmeldung. --logo-path ist ein lokaler Dateipfad, kein gespeicherter invoice-logo:-Wert. Bei contact add zuerst ohne Logo anlegen, danach separat hochladen. Keine automatische Wiederholung bei unklarem Ausgang.
+contact update --id <id> --logo-path <datei> lädt ein PNG (bis 10 MB, größer als 2048 Pixel oder 2 MB wird serverseitig verkleinert, dann meldet die Antwort logo_resized und nur die Referenz wird geprüft) oder JPEG (bis 2 MB und 2048 Pixel) über den Multipart-Logoendpunkt hoch, nur für Firmenkontakte mit Typ own. Keine weiteren Änderungsflags kombinieren: Der Logoauftrag sendet kein JSON-PUT und erhält die übrigen Firmendetails. Die CLI liest Kontakt und Logo-Bytes zurück und prüft SHA-256 vor der Erfolgsmeldung. --logo-path ist ein lokaler Dateipfad, kein gespeicherter invoice-logo:-Wert. Bei contact add zuerst ohne Logo anlegen, danach separat hochladen. Keine automatische Wiederholung bei unklarem Ausgang.
+contact add und article add senden immer einen Wiederholungsschlüssel (--idempotency-key <uuid>, sonst zufällig). Bei unklarem Ausgang denselben Befehl mit demselben Schlüssel wiederholen: Der zuerst angelegte Eintrag kommt zurück (replayed:true), abweichende Angaben → 409 idempotency_conflict. Wurde der zu diesem Schlüssel angelegte Eintrag inzwischen gelöscht oder archiviert, antwortet die API 409 idempotency_key_used mit id und message. Dann nicht mit demselben Schlüssel wiederholen. Erst den Eintrag mit show --id <id> prüfen und nur bei weiterhin gewünschter Neuanlage einen neuen Schlüssel verwenden.
 Achtung bei anderen contact update-Aufträgen: Mit einem Firmenfeld wird company_details vollständig ersetzt; mit einem Personenfeld wird person_details vollständig ersetzt. Ausgelassene Detailwerte werden gelöscht bzw. auf Standardwerte zurückgesetzt. Alle zu erhaltenden Steuer-, Bank- und übrigen Detailwerte ausdrücklich mitsenden. Ein bereits gespeichertes Logo erhält die API bei Firmenupdates ohne logo_path. Ohne Details-Flags bleibt das jeweilige Objekt unverändert. Die CLI führt kein automatisches GET/Merge aus. Vorher contact show --json prüfen und nachher erneut rücklesen; parallele Änderungen vermeiden.
 Wirkung: write
 Argumente: id (optional)
@@ -3077,6 +3261,7 @@ Optionen:
   --roles <json>
   --role <string> (wiederholbar)
   --logo-path <path>
+  --expected-updated-at <datetime>
 Bedingungen:
   {"when":{},"mutuallyExclusive":["addresses","street"]}
   {"when":{},"mutuallyExclusive":["addresses","zip"]}
@@ -3085,7 +3270,7 @@ Bedingungen:
   {"when":{},"mutuallyExclusive":["addresses","address-kind"]}
   {"when":{},"mutuallyExclusive":["types","type"]}
   {"when":{},"mutuallyExclusive":["roles","role"]}
-  {"when":{"logo-path":"present"},"forbidden":["entity-type","display-name","abbreviation","email","phone","website","notes","type","street","zip","city","country","address-kind","legal-name","tax-id","tax-number","commercial-register","managing-director","registered-office","iban","bic","first-name","last-name","birth-date","position","addresses","types","roles","role"]}
+  {"when":{"logo-path":"present"},"forbidden":["entity-type","display-name","abbreviation","email","phone","website","notes","type","street","zip","city","country","address-kind","legal-name","tax-id","tax-number","commercial-register","managing-director","registered-office","iban","bic","first-name","last-name","birth-date","position","addresses","types","roles","role","expected-updated-at"]}
   {"when":{},"atLeastOne":["entity-type","display-name","abbreviation","email","phone","website","notes","type","street","zip","city","country","address-kind","legal-name","tax-id","tax-number","commercial-register","managing-director","registered-office","iban","bic","first-name","last-name","birth-date","position","addresses","types","roles","role","logo-path"]}
 Beispiel:
   openfibu contact update --id '<uuid>' --entity-type company --instance http://localhost:3020
@@ -3213,7 +3398,7 @@ Beispiel:
 ### dashboard
 
 openfibu dashboard
-dashboard: Liest Daten ohne fachlichen Schreibauftrag.
+GET /v1/dashboard, lesend. --basis journal (Standard, festgeschriebene EUR-GuV) oder bank (Bankzufluss nach Bankdatum, kein Gewinn). --include-drafts ergänzt bei basis journal aktive Entwürfe als Vorschau (draft_count, draft_issues). Token-Scope read.
 Wirkung: read
 Optionen:
   --instance <url>
@@ -3226,8 +3411,30 @@ Optionen:
   --version
   --year <integer>
   --account-id <string>
+  --basis <string>: journal|bank
+  --include-drafts
 Beispiel:
   openfibu dashboard --instance http://localhost:3020
+
+### dashboard worklist
+
+openfibu dashboard worklist
+period overview liest die Monatsübersicht (GET /v1/periods/overview): je Monat offen oder gesperrt, Anzahl Entwürfe und festgeschriebener Buchungen, Buchungsvolumen, Sperrnotiz und Sperr-/Entsperrverlauf. Gruppiert nach Buchungsdatum; den genauen Sperrumfang (auch Steuerdatum) liefert period preview. Nur Inhaber, Token-Scopes read und admin.
+dashboard worklist liest den Arbeitsvorrat der Übersicht (GET /v1/dashboard/worklist): offene und teilweise zugeordnete Umsätze, abgelaufene offene Monate mit Entwürfen, fällige UStVA-Zeiträume ohne erfasste Übermittlung, Einrichtungsschritte. Token-Scope read.
+Beide Befehle schreiben nichts.
+Wirkung: read
+Berechtigung: Token-Scopes read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+Beispiel:
+  openfibu dashboard worklist --instance http://localhost:3020
 
 ### docs llms
 
@@ -3283,6 +3490,9 @@ Optionen:
   --date <date>
   --info <string>
   --number <string>
+  --counterparty <string>
+  --amount <decimal>
+  --currency <string>: EUR|USD|GBP|CHF
 Beispiel:
   openfibu document add --file ./eingabe.dat --instance http://localhost:3020
 
@@ -3426,7 +3636,7 @@ Beispiel:
 ### document update
 
 openfibu document update
-document update: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Ändert nur --info, --counterparty, --amount und --currency. Belegnummer und Belegdatum sind nach dem Upload gesperrt (API 409 document_locked); die CLI lehnt --number und --date vorab ab. Bankquellen-Belege nehmen keine strukturierten Felder an (409 document_bank_source).
 Wirkung: write
 Argumente: id (optional)
 Optionen:
@@ -3439,13 +3649,14 @@ Optionen:
   --timeout-ms <integer>
   --version
   --id <string> (Pflicht)
-  --date <date>
   --info <string>
-  --number <string>
+  --counterparty <string>
+  --amount <decimal>
+  --currency <string>: EUR|USD|GBP|CHF
 Bedingungen:
-  {"when":{},"atLeastOne":["date","info","number"]}
+  {"when":{},"atLeastOne":["info","counterparty","amount","currency"]}
 Beispiel:
-  openfibu document update --id '<uuid>' --date 2026-01-15 --instance http://localhost:3020
+  openfibu document update --id '<uuid>' --info '<text>' --instance http://localhost:3020
 
 ### documents
 
@@ -3496,6 +3707,7 @@ Beispiel:
 openfibu export z3
 export z3: Liest Original/Export und schreibt --out privat.
 Wirkung: download
+Berechtigung: Owner; Token-Scopes read und admin
 Optionen:
   --instance <url>
   --context <string>
@@ -3512,8 +3724,9 @@ Beispiel:
 ### filing add
 
 openfibu filing add
-filing add: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+POST /v1/filings legt die Abgabeakte aus dem aktuellen UStVA-Stand an (Status prepared, snapshot_hash). Keine Übermittlung. Danach die Übermittlung in Mein ELSTER selbst vornehmen und mit filing event add --type submitted samt Beleg, Referenz und Notiz erfassen. Weicht der Journalstand zwischen Akte und Ereignis ab, antwortet die API 409 filing_stale; dann neue Akte anlegen statt das Ereignis an die alte zu hängen. Optional --expected-snapshot-hash mit snapshot_hash aus der geprüften ustva preview --json (64 kleine Hexzeichen): Weicht der aktuelle Stand davon ab, legt die API keine Akte an und antwortet 409 filing_stale. Dann Vorschau neu lesen und prüfen. Nur Inhaber, Token-Scopes write und admin.
 Wirkung: write
+Berechtigung: Owner; Token-Scopes write und admin
 Optionen:
   --instance <url>
   --context <string>
@@ -3528,6 +3741,7 @@ Optionen:
   --method <string> (Pflicht): soll|ist
   --reason <string> (Pflicht)
   --replaces-id <string>
+  --expected-snapshot-hash <string>
 Beispiel:
   openfibu filing add --kind ustva --period 2026-01 --method soll --reason '<text>' --instance http://localhost:3020
 
@@ -3543,6 +3757,7 @@ Löschen:
   Bei Antwortverlust nur den angegebenen GET prüfen, nicht blind erneut löschen.
 Wirkung: write
 Alias für: filing rm
+Berechtigung: Owner; Token-Scopes write und admin
 Argumente: id (optional)
 Optionen:
   --instance <url>
@@ -3560,8 +3775,9 @@ Beispiel:
 ### filing event add
 
 openfibu filing event add
-filing event add: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+POST /v1/filings/:id/events erfasst submitted, accepted oder rejected mit Pflichtangaben --document-id (Nachweis), --reference und --note. Keine Übermittlung durch OpenFibu. 409 filing_stale heißt: Zahlen der Akte passen nicht mehr zum Journal, Ereignis nicht erfassen, neue Akte anlegen. Optional --expected-snapshot-hash mit dem snapshot_hash des tatsächlich gemeldeten Stands (64 kleine Hexzeichen, siehe filing show): Weicht er vom snapshot_hash der Akte ab, antwortet die API 409 filing_stale und erfasst nichts. Nur Inhaber, Token-Scopes write und admin.
 Wirkung: write
+Berechtigung: Owner; Token-Scopes write und admin
 Argumente: id (optional)
 Optionen:
   --instance <url>
@@ -3576,6 +3792,7 @@ Optionen:
   --document-id <string> (Pflicht)
   --reference <string> (Pflicht)
   --note <string> (Pflicht)
+  --expected-snapshot-hash <string>
   --id <string> (Pflicht)
 Beispiel:
   openfibu filing event add --type submitted --document-id '<uuid>' --reference '<text>' --note '<text>' --id '<uuid>' --instance http://localhost:3020
@@ -3635,6 +3852,7 @@ Löschen:
   Genau ein DELETE, anschließend GET auf dieselbe ID. Erst 404 bestätigt die Löschung.
   Bei Antwortverlust nur den angegebenen GET prüfen, nicht blind erneut löschen.
 Wirkung: write
+Berechtigung: Owner; Token-Scopes write und admin
 Argumente: id (optional)
 Optionen:
   --instance <url>
@@ -3708,6 +3926,108 @@ Optionen:
 Beispiel:
   openfibu health --instance http://localhost:3020
 
+### invitation list
+
+openfibu invitation list
+GET /v1/users/invitations, lesend: offene Einladungen mit id, email, role, expires_at, created_at. Ohne Einladungstoken.
+openfibu users | user invite|update | invitations | invitation revoke
+
+Benutzer und Einladungen verwalten, wie unter /settings/users im Web. Per CLI braucht der Token einen Inhaber und den Scope admin, zum Lesen dazu read, für Änderungen write. Passwörter setzt jede Person selbst, Sessions gibt es nur im Web.
+
+Usage:
+  openfibu users
+  openfibu user invite --email <adresse> [--role member|owner]
+  openfibu user update --id <id> [--role member|owner] [--disabled true|false]
+  openfibu invitations
+  openfibu invitation revoke --id <id>
+  openfibu user accept-invitation --token <vai_…> --password-file <datei>   (öffentlich, ohne Token)
+
+Per Token nur --role member: Inhaber einladen oder befördern geht nur in der Web-App (owner_grant_session_required).
+user invite gibt das Einladungstoken (vai_ plus 64 Hexzeichen) genau einmal auf stdout aus, im Klartext als Einladungslink, mit --json im Feld invite_token. Später ist es nicht mehr abrufbar. Geht der Link verloren, die Einladung mit invitation revoke widerrufen und neu einladen.
+user update kann die eigene Inhaberrolle nicht ändern (400 cannot_change_self) und den letzten aktiven Inhaber weder herabstufen noch sperren (400 last_owner).
+Wirkung: read
+Alias für: invitations
+Berechtigung: Owner; Token-Scopes read und admin
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+Beispiel:
+  openfibu invitation list --instance http://localhost:3020
+
+### invitation revoke
+
+openfibu invitation revoke
+DELETE /v1/users/invitations/:id widerruft eine offene Einladung, Antwort {id, revoked:true}. 404 not_found, wenn es keine offene Einladung mit dieser ID gibt.
+openfibu users | user invite|update | invitations | invitation revoke
+
+Benutzer und Einladungen verwalten, wie unter /settings/users im Web. Per CLI braucht der Token einen Inhaber und den Scope admin, zum Lesen dazu read, für Änderungen write. Passwörter setzt jede Person selbst, Sessions gibt es nur im Web.
+
+Usage:
+  openfibu users
+  openfibu user invite --email <adresse> [--role member|owner]
+  openfibu user update --id <id> [--role member|owner] [--disabled true|false]
+  openfibu invitations
+  openfibu invitation revoke --id <id>
+  openfibu user accept-invitation --token <vai_…> --password-file <datei>   (öffentlich, ohne Token)
+
+Per Token nur --role member: Inhaber einladen oder befördern geht nur in der Web-App (owner_grant_session_required).
+user invite gibt das Einladungstoken (vai_ plus 64 Hexzeichen) genau einmal auf stdout aus, im Klartext als Einladungslink, mit --json im Feld invite_token. Später ist es nicht mehr abrufbar. Geht der Link verloren, die Einladung mit invitation revoke widerrufen und neu einladen.
+user update kann die eigene Inhaberrolle nicht ändern (400 cannot_change_self) und den letzten aktiven Inhaber weder herabstufen noch sperren (400 last_owner).
+Wirkung: write
+Berechtigung: Owner; Token-Scopes write und admin
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  openfibu invitation revoke --id '<uuid>' --instance http://localhost:3020
+
+### invitations
+
+openfibu invitations
+GET /v1/users/invitations, lesend: offene Einladungen mit id, email, role, expires_at, created_at. Ohne Einladungstoken.
+openfibu users | user invite|update | invitations | invitation revoke
+
+Benutzer und Einladungen verwalten, wie unter /settings/users im Web. Per CLI braucht der Token einen Inhaber und den Scope admin, zum Lesen dazu read, für Änderungen write. Passwörter setzt jede Person selbst, Sessions gibt es nur im Web.
+
+Usage:
+  openfibu users
+  openfibu user invite --email <adresse> [--role member|owner]
+  openfibu user update --id <id> [--role member|owner] [--disabled true|false]
+  openfibu invitations
+  openfibu invitation revoke --id <id>
+  openfibu user accept-invitation --token <vai_…> --password-file <datei>   (öffentlich, ohne Token)
+
+Per Token nur --role member: Inhaber einladen oder befördern geht nur in der Web-App (owner_grant_session_required).
+user invite gibt das Einladungstoken (vai_ plus 64 Hexzeichen) genau einmal auf stdout aus, im Klartext als Einladungslink, mit --json im Feld invite_token. Später ist es nicht mehr abrufbar. Geht der Link verloren, die Einladung mit invitation revoke widerrufen und neu einladen.
+user update kann die eigene Inhaberrolle nicht ändern (400 cannot_change_self) und den letzten aktiven Inhaber weder herabstufen noch sperren (400 last_owner).
+Wirkung: read
+Berechtigung: Owner; Token-Scopes read und admin
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+Beispiel:
+  openfibu invitations --instance http://localhost:3020
+
 ### invoice add
 
 openfibu invoice add
@@ -3721,8 +4041,18 @@ Vollständige Rechnungsentwürfe und Vorlagen:
   send stellt gewöhnliche Entwürfe vor Versand aus; bei Providerfehler bleibt das Original.
   Für kontrollierten Versand --confirm-send --idempotency-key <eigene-versand-uuid> ergänzen.
   Format und Zustimmung sind Ausstellungsoptionen, keine add/update-Felder.
-  ZUGFeRD beim finalize/send ausdrücklich mit --invoice-format zugferd wählen,
-  ohne PDF-Geschäftsfall-/Zustimmungsflags. Grenzen: invoice finalize --help.
+  Neue Entwürfe speichern das Format ZUGFeRD. finalize/send ohne Formatwahl stellt im
+  gespeicherten Format aus (ältere Entwürfe XRechnung). PDF oder XRechnung beim
+  finalize/send ausdrücklich wählen. Grenzen: invoice finalize --help.
+  Rabatte: items[].discount je Position und document_settings.discount für die ganze
+  Rechnung, jeweils {"kind":"percent"|"amount","value":"10"} (Prozent bzw. EUR-Betrag als
+  Dezimalstring). PDF, ZUGFeRD, XRechnung, Buchung und UStVA rechnen identisch.
+  items[].name ist der Positionstitel, description die Beschreibung darunter.
+  Weitere document_settings: subject, header_text, footer_text (Betreff, Einleitung,
+  Schlusstext), cash_discount (Skonto {"days":7,"percent":"2"}), contact_person,
+  cost_center, payment_method (bank_transfer, cash, direct_debit nur ZUGFeRD).
+  Referenz oder Leitweg-ID ist --buyer-reference. Unbekannte Schlüssel lehnt die API ab.
+  invoice preview erzeugt das Entwurfs-PDF, ohne zu speichern.
   invoice pdf <uuid> --out ./rechnung.pdf lädt das PDF. PDF ist keine XRechnung;
   invoice xml kann für PDF-Originale kein XML liefern. Nach jedem Schreiben invoice show --json.
   --document-settings '<JSON-Objekt>' wird unverändert als document_settings gesendet.
@@ -3849,6 +4179,7 @@ Optionen:
   --reason <string> (Pflicht)
   --document-id <string> (Pflicht)
   --vat-pending-account-id <string> (Pflicht)
+  --idempotency-key <string>
   --id <string> (Pflicht)
 Beispiel:
   openfibu invoice correction add --issue-date 2026-01-15 --legal-ground agreed_repayment --reason '<text>' --document-id '<uuid>' --vat-pending-account-id '<uuid>' --id '<uuid>' --instance http://localhost:3020
@@ -3968,17 +4299,24 @@ ZUGFeRD im bestehenden Rechnungsweg:
   invoice xml <invoice-id> --out ./factur-x.xml
   Alternativ stellt invoice send <entwurfs-id> --invoice-format zugferd den Entwurf
   vor dem ausdrücklich beauftragten Versand aus. Kein automatischer Versand bei finalize.
-  --format und --invoice-format sind Alternativen. Ohne Formatwahl bleibt XRechnung
-  der Standard für Entwürfe. Bereits ausgestellte Originale ohne Formatflags senden.
+  --format und --invoice-format sind Alternativen. Ohne Formatwahl gilt das gespeicherte
+  Format des Entwurfs: neue Entwürfe ZUGFeRD, ältere XRechnung. PDF und XRechnung bleiben
+  wählbar. Bereits ausgestellte Originale ohne Formatflags senden.
   ZUGFeRD EN 16931 enthält CII-XML im Hybrid-PDF. invoice pdf lädt nach Ausstellung
   dieses archivierte Hybrid, invoice xml liest invoice_format und lädt das archivierte
   XML über /zugferd-xml statt /xrechnung. Keine Konvertierung bestehender Originale.
   Ein Entwurfs-PDF über invoice pdf ist nur eine gewöhnliche PDF-Vorschau, kein ZUGFeRD-Original.
   Unterstützt: gewöhnliche Inlandsrechnungen DE/EUR mit 7 % oder 19 % und vollständigen
   Pflichtangaben einschließlich Verkäufer-Steuerkennung. Keine Leitweg-ID-Pflicht.
-  Nicht unterstützt: Angebote, --monthly-services, --pending-tax, Fremdwährungen,
-  Rabatte und andere Steuerregeln. --business-case und --recipient-consent gehören
-  ausschließlich zum reinen PDF-Weg, nicht zu ZUGFeRD. --force ersetzt keine XML-Pflichtangaben.
+  ZUGFeRD und XRechnung bilden ab: Positionstitel und -beschreibung, Positions- und
+  Gesamtrabatt, Betreff/Einleitung/Schlusstext, Skonto, Ansprechperson, Kostenstelle,
+  Referenz/Leitweg-ID, Adresszusatz und Zahlungsart (Überweisung, Barzahlung,
+  Lastschrift nur ZUGFeRD).
+  Gesperrt (422 invoice_required_fields, requirement format): Fremdwährungen, andere
+  Steuerregeln, 0 %, Kreditkarte, Online-Zahlung, Verrechnung, Scheck, Lastschrift bei
+  XRechnung. Ebenfalls nicht im ZUGFeRD-Weg: Angebote, --monthly-services, --pending-tax.
+  --business-case und --recipient-consent gehören ausschließlich zum reinen PDF-Weg,
+  nicht zu ZUGFeRD. --force ersetzt keine XML-Pflichtangaben.
   Andere Formatwahl bei ausgestellten Originalen: invoice_format_locked.
   Historischer Korrektur-XML-Befehl bleibt invoice correction xml mit /correction/xrechnung.
   Nach unklarem Finalisierungs- oder Versandausgang dieselbe Rechnung zurücklesen,
@@ -3992,7 +4330,8 @@ Gewöhnliche PDF-Rechnung ohne XRechnung und ohne --pending-tax:
       --recipient-consent true --confirm-send --idempotency-key <eigene-versand-uuid>
   invoice pdf <invoice-id> --out ./rechnung.pdf
   add/update erfassen nur den Entwurf, keine automatische Ausstellung oder Mail.
-  Beim finalize/send eines Entwurfs PDF ausdrücklich wählen. Ohne Formatwahl XRechnung.
+  Beim finalize/send eines Entwurfs PDF ausdrücklich wählen. Ohne Formatwahl gilt das
+  gespeicherte Format des Entwurfs (neue Entwürfe ZUGFeRD, ältere XRechnung).
   Zustimmung wird nie aus Adresse oder E-Mail abgeleitet. send stellt gewöhnliche Entwürfe
   atomar vor Versand aus und verschickt nur die archivierten Originalbytes. Ein Providerfehler
   lässt das Original ausgestellt. Danach zuerst invoice show --json, nicht blind erneut senden.
@@ -4046,7 +4385,7 @@ Ausdrücklicher Owner-Auftrag bei fehlender Verkäufer-Steuerkennung:
   Insbesondere kein Ersatz für Leistungsabschluss, PDF-Geschäftsfall oder tatsächliche
   Empfängerzustimmung. Keine Daten, Belege, Abschluss- oder Zustimmungserklärungen erfinden.
   Kein automatisches --force nach einem Fehler und kein automatischer Formatwechsel.
-  Ohne Formatwahl bleibt XRechnung der Standard; deren Validierung bleibt verbindlich.
+  Ohne Formatwahl gilt das gespeicherte Format des Entwurfs (neue Entwürfe ZUGFeRD, ältere XRechnung); die Validierung bleibt verbindlich.
   Fehlt die Steuerkennung tatsächlich, verlangt die API PDF, sonst force_requires_pdf.
   PDF nur bewusst wählen, wenn Geschäftsfall und tatsächliche Zustimmung vorliegen:
   invoice finalize <invoice-id> --force --invoice-format pdf
@@ -4318,8 +4657,18 @@ Vollständige Rechnungsentwürfe und Vorlagen:
   send stellt gewöhnliche Entwürfe vor Versand aus; bei Providerfehler bleibt das Original.
   Für kontrollierten Versand --confirm-send --idempotency-key <eigene-versand-uuid> ergänzen.
   Format und Zustimmung sind Ausstellungsoptionen, keine add/update-Felder.
-  ZUGFeRD beim finalize/send ausdrücklich mit --invoice-format zugferd wählen,
-  ohne PDF-Geschäftsfall-/Zustimmungsflags. Grenzen: invoice finalize --help.
+  Neue Entwürfe speichern das Format ZUGFeRD. finalize/send ohne Formatwahl stellt im
+  gespeicherten Format aus (ältere Entwürfe XRechnung). PDF oder XRechnung beim
+  finalize/send ausdrücklich wählen. Grenzen: invoice finalize --help.
+  Rabatte: items[].discount je Position und document_settings.discount für die ganze
+  Rechnung, jeweils {"kind":"percent"|"amount","value":"10"} (Prozent bzw. EUR-Betrag als
+  Dezimalstring). PDF, ZUGFeRD, XRechnung, Buchung und UStVA rechnen identisch.
+  items[].name ist der Positionstitel, description die Beschreibung darunter.
+  Weitere document_settings: subject, header_text, footer_text (Betreff, Einleitung,
+  Schlusstext), cash_discount (Skonto {"days":7,"percent":"2"}), contact_person,
+  cost_center, payment_method (bank_transfer, cash, direct_debit nur ZUGFeRD).
+  Referenz oder Leitweg-ID ist --buyer-reference. Unbekannte Schlüssel lehnt die API ab.
+  invoice preview erzeugt das Entwurfs-PDF, ohne zu speichern.
   invoice pdf <uuid> --out ./rechnung.pdf lädt das PDF. PDF ist keine XRechnung;
   invoice xml kann für PDF-Originale kein XML liefern. Nach jedem Schreiben invoice show --json.
   --document-settings '<JSON-Objekt>' wird unverändert als document_settings gesendet.
@@ -4621,6 +4970,46 @@ Optionen:
 Beispiel:
   openfibu invoice pdf --id '<uuid>' --out ./export.dat --instance http://localhost:3020
 
+### invoice preview
+
+openfibu invoice preview
+invoice preview und quote preview erzeugen das Entwurfs-PDF, ohne etwas zu speichern (POST /v1/invoices/preview bzw. /v1/quotes/preview). --out ist Pflicht.
+Mit --draft-id <uuid> gelten die gespeicherten Werte dieses eigenen Entwurfs für alle nicht angegebenen Felder, wie beim Update. Ohne --draft-id --contact-id und Positionen angeben.
+Positionen wie bei add: --item 'Text | Menge | Nettopreis | Steuer' oder --items JSON (items[].name als Positionstitel, items[].discount {"kind":"percent"|"amount","value":"10"}). Gesamtrabatt, Betreff, Einleitung und Schlusstext über --document-settings (discount, subject, header_text, footer_text). Angebote nehmen aus document_settings nur diese vier Schlüssel an.
+Die Vorschau ist kein ZUGFeRD- oder XRechnung-Original und keine Ausstellung. Fehlende Pflichtangaben meldet die API als 422 invoice_required_fields.
+Schreibfrei, aber POST: Token-Scope write nötig (API-Guard).
+Wirkung: download
+Berechtigung: Token-Scopes write (schreibfreie Vorschau; der API-Guard verlangt für jeden POST Token-Scope write)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --draft-id <string>
+  --contact-id <string>
+  --seller-contact-id <string>
+  --item <string> (wiederholbar)
+  --items <json>
+  --issue-date <date>
+  --due-date <date>
+  --delivery-date <date>
+  --service-period-start <date>
+  --service-period-end <date>
+  --buyer-reference <string>
+  --notes <string>
+  --payment-terms <json>
+  --document-settings <json>
+  --out <path> (Pflicht)
+Bedingungen:
+  {"when":{},"atLeastOne":["draft-id","contact-id"]}
+  {"when":{"draft-id":null},"atLeastOne":["item","items"]}
+Beispiel:
+  openfibu invoice preview --draft-id '<uuid>' --out ./vorschau.pdf --instance http://localhost:3020
+
 ### invoice refund add
 
 openfibu invoice refund add
@@ -4708,17 +5097,24 @@ ZUGFeRD im bestehenden Rechnungsweg:
   invoice xml <invoice-id> --out ./factur-x.xml
   Alternativ stellt invoice send <entwurfs-id> --invoice-format zugferd den Entwurf
   vor dem ausdrücklich beauftragten Versand aus. Kein automatischer Versand bei finalize.
-  --format und --invoice-format sind Alternativen. Ohne Formatwahl bleibt XRechnung
-  der Standard für Entwürfe. Bereits ausgestellte Originale ohne Formatflags senden.
+  --format und --invoice-format sind Alternativen. Ohne Formatwahl gilt das gespeicherte
+  Format des Entwurfs: neue Entwürfe ZUGFeRD, ältere XRechnung. PDF und XRechnung bleiben
+  wählbar. Bereits ausgestellte Originale ohne Formatflags senden.
   ZUGFeRD EN 16931 enthält CII-XML im Hybrid-PDF. invoice pdf lädt nach Ausstellung
   dieses archivierte Hybrid, invoice xml liest invoice_format und lädt das archivierte
   XML über /zugferd-xml statt /xrechnung. Keine Konvertierung bestehender Originale.
   Ein Entwurfs-PDF über invoice pdf ist nur eine gewöhnliche PDF-Vorschau, kein ZUGFeRD-Original.
   Unterstützt: gewöhnliche Inlandsrechnungen DE/EUR mit 7 % oder 19 % und vollständigen
   Pflichtangaben einschließlich Verkäufer-Steuerkennung. Keine Leitweg-ID-Pflicht.
-  Nicht unterstützt: Angebote, --monthly-services, --pending-tax, Fremdwährungen,
-  Rabatte und andere Steuerregeln. --business-case und --recipient-consent gehören
-  ausschließlich zum reinen PDF-Weg, nicht zu ZUGFeRD. --force ersetzt keine XML-Pflichtangaben.
+  ZUGFeRD und XRechnung bilden ab: Positionstitel und -beschreibung, Positions- und
+  Gesamtrabatt, Betreff/Einleitung/Schlusstext, Skonto, Ansprechperson, Kostenstelle,
+  Referenz/Leitweg-ID, Adresszusatz und Zahlungsart (Überweisung, Barzahlung,
+  Lastschrift nur ZUGFeRD).
+  Gesperrt (422 invoice_required_fields, requirement format): Fremdwährungen, andere
+  Steuerregeln, 0 %, Kreditkarte, Online-Zahlung, Verrechnung, Scheck, Lastschrift bei
+  XRechnung. Ebenfalls nicht im ZUGFeRD-Weg: Angebote, --monthly-services, --pending-tax.
+  --business-case und --recipient-consent gehören ausschließlich zum reinen PDF-Weg,
+  nicht zu ZUGFeRD. --force ersetzt keine XML-Pflichtangaben.
   Andere Formatwahl bei ausgestellten Originalen: invoice_format_locked.
   Historischer Korrektur-XML-Befehl bleibt invoice correction xml mit /correction/xrechnung.
   Nach unklarem Finalisierungs- oder Versandausgang dieselbe Rechnung zurücklesen,
@@ -4732,7 +5128,8 @@ Gewöhnliche PDF-Rechnung ohne XRechnung und ohne --pending-tax:
       --recipient-consent true --confirm-send --idempotency-key <eigene-versand-uuid>
   invoice pdf <invoice-id> --out ./rechnung.pdf
   add/update erfassen nur den Entwurf, keine automatische Ausstellung oder Mail.
-  Beim finalize/send eines Entwurfs PDF ausdrücklich wählen. Ohne Formatwahl XRechnung.
+  Beim finalize/send eines Entwurfs PDF ausdrücklich wählen. Ohne Formatwahl gilt das
+  gespeicherte Format des Entwurfs (neue Entwürfe ZUGFeRD, ältere XRechnung).
   Zustimmung wird nie aus Adresse oder E-Mail abgeleitet. send stellt gewöhnliche Entwürfe
   atomar vor Versand aus und verschickt nur die archivierten Originalbytes. Ein Providerfehler
   lässt das Original ausgestellt. Danach zuerst invoice show --json, nicht blind erneut senden.
@@ -4786,7 +5183,7 @@ Ausdrücklicher Owner-Auftrag bei fehlender Verkäufer-Steuerkennung:
   Insbesondere kein Ersatz für Leistungsabschluss, PDF-Geschäftsfall oder tatsächliche
   Empfängerzustimmung. Keine Daten, Belege, Abschluss- oder Zustimmungserklärungen erfinden.
   Kein automatisches --force nach einem Fehler und kein automatischer Formatwechsel.
-  Ohne Formatwahl bleibt XRechnung der Standard; deren Validierung bleibt verbindlich.
+  Ohne Formatwahl gilt das gespeicherte Format des Entwurfs (neue Entwürfe ZUGFeRD, ältere XRechnung); die Validierung bleibt verbindlich.
   Fehlt die Steuerkennung tatsächlich, verlangt die API PDF, sonst force_requires_pdf.
   PDF nur bewusst wählen, wenn Geschäftsfall und tatsächliche Zustimmung vorliegen:
   invoice finalize <invoice-id> --force --invoice-format pdf
@@ -5171,8 +5568,18 @@ Vollständige Rechnungsentwürfe und Vorlagen:
   send stellt gewöhnliche Entwürfe vor Versand aus; bei Providerfehler bleibt das Original.
   Für kontrollierten Versand --confirm-send --idempotency-key <eigene-versand-uuid> ergänzen.
   Format und Zustimmung sind Ausstellungsoptionen, keine add/update-Felder.
-  ZUGFeRD beim finalize/send ausdrücklich mit --invoice-format zugferd wählen,
-  ohne PDF-Geschäftsfall-/Zustimmungsflags. Grenzen: invoice finalize --help.
+  Neue Entwürfe speichern das Format ZUGFeRD. finalize/send ohne Formatwahl stellt im
+  gespeicherten Format aus (ältere Entwürfe XRechnung). PDF oder XRechnung beim
+  finalize/send ausdrücklich wählen. Grenzen: invoice finalize --help.
+  Rabatte: items[].discount je Position und document_settings.discount für die ganze
+  Rechnung, jeweils {"kind":"percent"|"amount","value":"10"} (Prozent bzw. EUR-Betrag als
+  Dezimalstring). PDF, ZUGFeRD, XRechnung, Buchung und UStVA rechnen identisch.
+  items[].name ist der Positionstitel, description die Beschreibung darunter.
+  Weitere document_settings: subject, header_text, footer_text (Betreff, Einleitung,
+  Schlusstext), cash_discount (Skonto {"days":7,"percent":"2"}), contact_person,
+  cost_center, payment_method (bank_transfer, cash, direct_debit nur ZUGFeRD).
+  Referenz oder Leitweg-ID ist --buyer-reference. Unbekannte Schlüssel lehnt die API ab.
+  invoice preview erzeugt das Entwurfs-PDF, ohne zu speichern.
   invoice pdf <uuid> --out ./rechnung.pdf lädt das PDF. PDF ist keine XRechnung;
   invoice xml kann für PDF-Originale kein XML liefern. Nach jedem Schreiben invoice show --json.
   --document-settings '<JSON-Objekt>' wird unverändert als document_settings gesendet.
@@ -5396,6 +5803,62 @@ Bedingungen:
   {"when":{},"values":{"number-assignment-confirmed":"true"}}
 Beispiel:
   openfibu invoice tax-supplement add --kind tax_number --value '<tatsaechlich-erteilte-steuernummer>' --reason '<gepruefte-begruendung-mit-mindestens-zehn-zeichen>' --number-assignment-confirmed true --idempotency-key '<uuid>' --id '<uuid>' --instance http://localhost:3020
+
+### invoice tax-supplement batch finalize
+
+openfibu invoice tax-supplement batch finalize
+Steuerergänzung für mehrere Rechnungen (§ 31 Abs. 5 UStDV), ein Beleg je Rechnung.
+invoice tax-supplement open liest schreibfrei alle ausgestellten Rechnungen ohne Steuernummer, deren Ergänzung fehlt oder noch nicht versendet ist (state needs_supplement, draft_open, needs_transmission, transmission_unknown), dazu profile.tax_number und profile.vat_id aus dem Firmenprofil.
+invoice tax-supplement batch finalize --invoice-ids <id,id> --kind tax_number|vat_id --value <nummer> --reason <grund> --number-assignment-confirmed true --idempotency-key <uuid> erstellt je Rechnung Entwurf, prüft und stellt aus. Die Bestätigung gilt für alle genannten Rechnungen. Vorhandene Ergänzungen bleiben unverändert (already_done); ein offener Entwurf wird nur mit genau denselben Angaben fortgesetzt.
+invoice tax-supplement batch send --invoice-ids <id,id> --idempotency-key <uuid> sendet je Rechnung Rechnung und Ergänzung an die E-Mail-Adresse aus der Rechnung. Laufende oder unklare Versuche werden nur gelesen (unclear), nie erneut gesendet.
+Ergebnis je Rechnung: outcome ok, already_done, error oder unclear mit Fehlercode. Bei unclear oder Abbruch denselben Befehl mit demselben Schlüssel und denselben Angaben wiederholen: es entsteht kein zweiter Beleg. Höchstens 50 Rechnungen je Aufruf.
+batch finalize und batch send: nur Inhaber, Token-Scopes write und admin. open: Token-Scope read.
+Wirkung: write
+Berechtigung: Owner; Token-Scopes write und admin
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --invoice-ids <string> (Pflicht)
+  --kind <string> (Pflicht): tax_number|vat_id
+  --value <string> (Pflicht)
+  --reason <string> (Pflicht)
+  --number-assignment-confirmed <boolean-string> (Pflicht): true
+  --idempotency-key <string> (Pflicht)
+Bedingungen:
+  {"when":{},"values":{"number-assignment-confirmed":"true"}}
+Beispiel:
+  openfibu invoice tax-supplement batch finalize --invoice-ids '<text>' --kind tax_number --value '<tatsaechlich-erteilte-steuernummer>' --reason '<gepruefte-begruendung-mit-mindestens-zehn-zeichen>' --number-assignment-confirmed true --idempotency-key '<uuid>' --instance http://localhost:3020
+
+### invoice tax-supplement batch send
+
+openfibu invoice tax-supplement batch send
+Steuerergänzung für mehrere Rechnungen (§ 31 Abs. 5 UStDV), ein Beleg je Rechnung.
+invoice tax-supplement open liest schreibfrei alle ausgestellten Rechnungen ohne Steuernummer, deren Ergänzung fehlt oder noch nicht versendet ist (state needs_supplement, draft_open, needs_transmission, transmission_unknown), dazu profile.tax_number und profile.vat_id aus dem Firmenprofil.
+invoice tax-supplement batch finalize --invoice-ids <id,id> --kind tax_number|vat_id --value <nummer> --reason <grund> --number-assignment-confirmed true --idempotency-key <uuid> erstellt je Rechnung Entwurf, prüft und stellt aus. Die Bestätigung gilt für alle genannten Rechnungen. Vorhandene Ergänzungen bleiben unverändert (already_done); ein offener Entwurf wird nur mit genau denselben Angaben fortgesetzt.
+invoice tax-supplement batch send --invoice-ids <id,id> --idempotency-key <uuid> sendet je Rechnung Rechnung und Ergänzung an die E-Mail-Adresse aus der Rechnung. Laufende oder unklare Versuche werden nur gelesen (unclear), nie erneut gesendet.
+Ergebnis je Rechnung: outcome ok, already_done, error oder unclear mit Fehlercode. Bei unclear oder Abbruch denselben Befehl mit demselben Schlüssel und denselben Angaben wiederholen: es entsteht kein zweiter Beleg. Höchstens 50 Rechnungen je Aufruf.
+batch finalize und batch send: nur Inhaber, Token-Scopes write und admin. open: Token-Scope read.
+Wirkung: write
+Berechtigung: Owner; Token-Scopes write und admin
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --invoice-ids <string> (Pflicht)
+  --idempotency-key <string> (Pflicht)
+Beispiel:
+  openfibu invoice tax-supplement batch send --invoice-ids '<text>' --idempotency-key '<uuid>' --instance http://localhost:3020
 
 ### invoice tax-supplement draft add
 
@@ -5965,7 +6428,7 @@ Optionen:
   --id <string> (Pflicht)
   --out <path> (Pflicht)
 Beispiel:
-  openfibu invoice tax-supplement draft preview --draft-id '<uuid>' --id '<uuid>' --out ./export.dat --instance http://localhost:3020
+  openfibu invoice tax-supplement draft preview --draft-id '<uuid>' --id '<uuid>' --out ./vorschau.pdf --instance http://localhost:3020
 
 ### invoice tax-supplement draft show
 
@@ -6175,6 +6638,29 @@ Optionen:
 Beispiel:
   openfibu invoice tax-supplement list --id '<uuid>' --instance http://localhost:3020
 
+### invoice tax-supplement open
+
+openfibu invoice tax-supplement open
+Steuerergänzung für mehrere Rechnungen (§ 31 Abs. 5 UStDV), ein Beleg je Rechnung.
+invoice tax-supplement open liest schreibfrei alle ausgestellten Rechnungen ohne Steuernummer, deren Ergänzung fehlt oder noch nicht versendet ist (state needs_supplement, draft_open, needs_transmission, transmission_unknown), dazu profile.tax_number und profile.vat_id aus dem Firmenprofil.
+invoice tax-supplement batch finalize --invoice-ids <id,id> --kind tax_number|vat_id --value <nummer> --reason <grund> --number-assignment-confirmed true --idempotency-key <uuid> erstellt je Rechnung Entwurf, prüft und stellt aus. Die Bestätigung gilt für alle genannten Rechnungen. Vorhandene Ergänzungen bleiben unverändert (already_done); ein offener Entwurf wird nur mit genau denselben Angaben fortgesetzt.
+invoice tax-supplement batch send --invoice-ids <id,id> --idempotency-key <uuid> sendet je Rechnung Rechnung und Ergänzung an die E-Mail-Adresse aus der Rechnung. Laufende oder unklare Versuche werden nur gelesen (unclear), nie erneut gesendet.
+Ergebnis je Rechnung: outcome ok, already_done, error oder unclear mit Fehlercode. Bei unclear oder Abbruch denselben Befehl mit demselben Schlüssel und denselben Angaben wiederholen: es entsteht kein zweiter Beleg. Höchstens 50 Rechnungen je Aufruf.
+batch finalize und batch send: nur Inhaber, Token-Scopes write und admin. open: Token-Scope read.
+Wirkung: read
+Berechtigung: Token-Scopes read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+Beispiel:
+  openfibu invoice tax-supplement open --instance http://localhost:3020
+
 ### invoice tax-supplement pdf
 
 openfibu invoice tax-supplement pdf
@@ -6362,8 +6848,18 @@ Vollständige Rechnungsentwürfe und Vorlagen:
   send stellt gewöhnliche Entwürfe vor Versand aus; bei Providerfehler bleibt das Original.
   Für kontrollierten Versand --confirm-send --idempotency-key <eigene-versand-uuid> ergänzen.
   Format und Zustimmung sind Ausstellungsoptionen, keine add/update-Felder.
-  ZUGFeRD beim finalize/send ausdrücklich mit --invoice-format zugferd wählen,
-  ohne PDF-Geschäftsfall-/Zustimmungsflags. Grenzen: invoice finalize --help.
+  Neue Entwürfe speichern das Format ZUGFeRD. finalize/send ohne Formatwahl stellt im
+  gespeicherten Format aus (ältere Entwürfe XRechnung). PDF oder XRechnung beim
+  finalize/send ausdrücklich wählen. Grenzen: invoice finalize --help.
+  Rabatte: items[].discount je Position und document_settings.discount für die ganze
+  Rechnung, jeweils {"kind":"percent"|"amount","value":"10"} (Prozent bzw. EUR-Betrag als
+  Dezimalstring). PDF, ZUGFeRD, XRechnung, Buchung und UStVA rechnen identisch.
+  items[].name ist der Positionstitel, description die Beschreibung darunter.
+  Weitere document_settings: subject, header_text, footer_text (Betreff, Einleitung,
+  Schlusstext), cash_discount (Skonto {"days":7,"percent":"2"}), contact_person,
+  cost_center, payment_method (bank_transfer, cash, direct_debit nur ZUGFeRD).
+  Referenz oder Leitweg-ID ist --buyer-reference. Unbekannte Schlüssel lehnt die API ab.
+  invoice preview erzeugt das Entwurfs-PDF, ohne zu speichern.
   invoice pdf <uuid> --out ./rechnung.pdf lädt das PDF. PDF ist keine XRechnung;
   invoice xml kann für PDF-Originale kein XML liefern. Nach jedem Schreiben invoice show --json.
   --document-settings '<JSON-Objekt>' wird unverändert als document_settings gesendet.
@@ -6449,8 +6945,10 @@ Optionen:
   --service-period-start <date> (Literal null erlaubt)
   --service-period-end <date> (Literal null erlaubt)
   --expected-version <integer>
+  --cancel-reason <string>
 Bedingungen:
   {"when":{"status":null},"required":["expected-version"]}
+  {"when":{"cancel-reason":"present"},"required":["status"],"values":{"status":"cancelled"}}
   {"when":{},"atLeastOne":["notes","due-date","issue-date","contact-id","item","items","delivery-date","buyer-reference","seller-snapshot","buyer-snapshot","valid-until","status","seller-contact-id","payment-terms","document-settings","service-period-start","service-period-end"]}
 Beispiel:
   openfibu invoice update --id '<uuid>' --expected-version 1 --notes '<text>' --instance http://localhost:3020
@@ -7219,6 +7717,7 @@ openfibu period list
 period list: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
 Alias für: periods
+Berechtigung: Owner; Token-Scopes read und admin
 Optionen:
   --instance <url>
   --context <string>
@@ -7281,6 +7780,26 @@ Optionen:
 Beispiel:
   openfibu period lock-command --idempotency-key '<uuid>' --period 2026-01 --instance http://localhost:3020
 
+### period overview
+
+openfibu period overview
+period overview liest die Monatsübersicht (GET /v1/periods/overview): je Monat offen oder gesperrt, Anzahl Entwürfe und festgeschriebener Buchungen, Buchungsvolumen, Sperrnotiz und Sperr-/Entsperrverlauf. Gruppiert nach Buchungsdatum; den genauen Sperrumfang (auch Steuerdatum) liefert period preview. Nur Inhaber, Token-Scopes read und admin.
+dashboard worklist liest den Arbeitsvorrat der Übersicht (GET /v1/dashboard/worklist): offene und teilweise zugeordnete Umsätze, abgelaufene offene Monate mit Entwürfen, fällige UStVA-Zeiträume ohne erfasste Übermittlung, Einrichtungsschritte. Token-Scope read.
+Beide Befehle schreiben nichts.
+Wirkung: read
+Berechtigung: Owner; Token-Scopes read und admin
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+Beispiel:
+  openfibu period overview --instance http://localhost:3020
+
 ### period preview
 
 openfibu period preview
@@ -7309,6 +7828,7 @@ Beispiel:
 openfibu period unlock
 Entsperrt nur für Ergänzungen mit ausdrücklichem --reason. Bestehende Journalzeilen bleiben unverändert. Neue Sperre verlangt neue Vorschau und neuen Schlüssel.
 Wirkung: write
+Berechtigung: Owner; Token-Scopes write und admin
 Optionen:
   --instance <url>
   --context <string>
@@ -7329,6 +7849,7 @@ Beispiel:
 openfibu periods
 periods: Liest Daten ohne fachlichen Schreibauftrag.
 Wirkung: read
+Berechtigung: Owner; Token-Scopes read und admin
 Optionen:
   --instance <url>
   --context <string>
@@ -7344,7 +7865,7 @@ Beispiel:
 ### quote add
 
 openfibu quote add
-quote add: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Angebotsentwurf. Positionen per --item oder --items JSON (items[].name als Positionstitel, items[].discount {"kind":"percent"|"amount","value":"10"}). --document-settings nimmt bei Angeboten nur subject, header_text, footer_text und discount an, andere Schlüssel lehnt die API mit 422 invoice_required_fields (code unsupported) ab. Summen rechnen mit Rabatten wie Rechnungen. quote preview zeigt das PDF, quote convert erzeugt einen Rechnungsentwurf im Format ZUGFeRD.
 Wirkung: write
 Optionen:
   --instance <url>
@@ -7360,12 +7881,14 @@ Optionen:
   --items <json>
   --valid-until <date>
   --notes <string>
+  --document-settings <json>
   --delivery-date <date>
   --buyer-reference <string>
   --seller-snapshot <json>
   --buyer-snapshot <json>
   --issue-date <date>
   --due-date <date>
+  --idempotency-key <string>
 Bedingungen:
   {"when":{},"atLeastOne":["item","items"]}
 Beispiel:
@@ -7462,6 +7985,39 @@ Optionen:
 Beispiel:
   openfibu quote list --instance http://localhost:3020
 
+### quote preview
+
+openfibu quote preview
+invoice preview und quote preview erzeugen das Entwurfs-PDF, ohne etwas zu speichern (POST /v1/invoices/preview bzw. /v1/quotes/preview). --out ist Pflicht.
+Mit --draft-id <uuid> gelten die gespeicherten Werte dieses eigenen Entwurfs für alle nicht angegebenen Felder, wie beim Update. Ohne --draft-id --contact-id und Positionen angeben.
+Positionen wie bei add: --item 'Text | Menge | Nettopreis | Steuer' oder --items JSON (items[].name als Positionstitel, items[].discount {"kind":"percent"|"amount","value":"10"}). Gesamtrabatt, Betreff, Einleitung und Schlusstext über --document-settings (discount, subject, header_text, footer_text). Angebote nehmen aus document_settings nur diese vier Schlüssel an.
+Die Vorschau ist kein ZUGFeRD- oder XRechnung-Original und keine Ausstellung. Fehlende Pflichtangaben meldet die API als 422 invoice_required_fields.
+Schreibfrei, aber POST: Token-Scope write nötig (API-Guard).
+Wirkung: download
+Berechtigung: Token-Scopes write (schreibfreie Vorschau; der API-Guard verlangt für jeden POST Token-Scope write)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --draft-id <string>
+  --contact-id <string>
+  --item <string> (wiederholbar)
+  --items <json>
+  --valid-until <date>
+  --notes <string>
+  --document-settings <json>
+  --out <path> (Pflicht)
+Bedingungen:
+  {"when":{},"atLeastOne":["draft-id","contact-id"]}
+  {"when":{"draft-id":null},"atLeastOne":["item","items"]}
+Beispiel:
+  openfibu quote preview --draft-id '<uuid>' --out ./vorschau.pdf --instance http://localhost:3020
+
 ### quote rm
 
 openfibu quote rm
@@ -7509,7 +8065,7 @@ Beispiel:
 ### quote update
 
 openfibu quote update
-quote update: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Angebotsentwurf. Positionen per --item oder --items JSON (items[].name als Positionstitel, items[].discount {"kind":"percent"|"amount","value":"10"}). --document-settings nimmt bei Angeboten nur subject, header_text, footer_text und discount an, andere Schlüssel lehnt die API mit 422 invoice_required_fields (code unsupported) ab. Summen rechnen mit Rabatten wie Rechnungen. quote preview zeigt das PDF, quote convert erzeugt einen Rechnungsentwurf im Format ZUGFeRD.
 Wirkung: write
 Argumente: id (optional)
 Optionen:
@@ -7534,10 +8090,13 @@ Optionen:
   --buyer-snapshot <json>
   --valid-until <date>
   --status <string>: draft|sent|accepted|declined|expired
+  --document-settings <json>
+  --expected-version <integer>
 Bedingungen:
-  {"when":{},"atLeastOne":["notes","due-date","issue-date","contact-id","item","items","delivery-date","buyer-reference","seller-snapshot","buyer-snapshot","valid-until","status"]}
+  {"when":{"status":null},"required":["expected-version"]}
+  {"when":{},"atLeastOne":["notes","due-date","issue-date","contact-id","item","items","delivery-date","buyer-reference","seller-snapshot","buyer-snapshot","valid-until","status","document-settings"]}
 Beispiel:
-  openfibu quote update --id '<uuid>' --notes '<text>' --instance http://localhost:3020
+  openfibu quote update --id '<uuid>' --expected-version 1 --notes '<text>' --instance http://localhost:3020
 
 ### quotes
 
@@ -7567,8 +8126,16 @@ Beispiel:
 ### reminder add
 
 openfibu reminder add
-reminder add: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+Überfällige Rechnungen erinnern oder mahnen (Stufe 1 Zahlungserinnerung, 2 Mahnung, 3 letzte Mahnung).
+reminder overdue liest schreibfrei die überfälligen Rechnungen mit offenem Betrag, vorgeschlagener Stufe (suggested_level), Empfänger (buyer_email) und letzter Mahnung. suggested_level null heißt gesperrt (reminder_blocked_reason).
+reminder preview --invoice-id <id> --level 1|2|3 [--to <adresse>] [--cc <a,b>] [--bcc <a,b>] zeigt schreibfrei Empfänger, Betreff und Text der E-Mail mit denselben Prüfungen wie der Versand.
+reminder send --invoice-id <id> --level 1|2|3 --idempotency-key <uuid> [--to] [--cc] [--bcc] [--resend] legt die Mahnung an und sendet sie in einem Vorgang. Ohne --to geht die E-Mail an die Adresse aus der Rechnung. Bei unklarem Ausgang denselben Befehl mit demselben Schlüssel und denselben Angaben wiederholen: das liest nur den Stand und sendet nicht erneut. Eine Mahnung derselben Stufe, deren Versand fehlgeschlagen ist, wird wiederverwendet. Ist die Stufe schon versendet oder markiert, lehnt die API mit 409 reminder_level_already_sent ab; --resend sendet sie ausdrücklich erneut.
+reminder mark --invoice-id <id> --level 1|2|3 --date <YYYY-MM-DD> [--notes <text>] markiert ohne E-Mail als gemahnt (z. B. per Post) mit eigenem Datum (bis heute). Bewusste Nebenaktion, nicht für den normalen Versand.
+Nur versendete, überfällige Rechnungen mit offenem Betrag; nie versendete stehen in reminder overdue mit sent false und reminder_blocked_reason invoice_not_sent (erst invoice send). Rechnungen mit offener Steuerergänzung sind gesperrt (pending_tax_completion_required).
+Token-Scopes: overdue read; preview, send und mark write (auch die schreibfreie Vorschau ist ein POST). reminder add ist ein Alias für reminder mark.
 Wirkung: write
+Alias für: reminder mark
+Berechtigung: Token-Scopes write
 Optionen:
   --instance <url>
   --context <string>
@@ -7579,10 +8146,11 @@ Optionen:
   --timeout-ms <integer>
   --version
   --invoice-id <string> (Pflicht)
-  --level <integer> (Pflicht)
+  --level <integer> (Pflicht): 1|2|3
+  --date <date> (Pflicht)
   --notes <string>
 Beispiel:
-  openfibu reminder add --invoice-id '<uuid>' --level 1 --instance http://localhost:3020
+  openfibu reminder add --invoice-id '<uuid>' --level 1 --date 2026-01-15 --instance http://localhost:3020
 
 ### reminder delete
 
@@ -7656,6 +8224,87 @@ Optionen:
 Beispiel:
   openfibu reminder list --instance http://localhost:3020
 
+### reminder mark
+
+openfibu reminder mark
+Überfällige Rechnungen erinnern oder mahnen (Stufe 1 Zahlungserinnerung, 2 Mahnung, 3 letzte Mahnung).
+reminder overdue liest schreibfrei die überfälligen Rechnungen mit offenem Betrag, vorgeschlagener Stufe (suggested_level), Empfänger (buyer_email) und letzter Mahnung. suggested_level null heißt gesperrt (reminder_blocked_reason).
+reminder preview --invoice-id <id> --level 1|2|3 [--to <adresse>] [--cc <a,b>] [--bcc <a,b>] zeigt schreibfrei Empfänger, Betreff und Text der E-Mail mit denselben Prüfungen wie der Versand.
+reminder send --invoice-id <id> --level 1|2|3 --idempotency-key <uuid> [--to] [--cc] [--bcc] [--resend] legt die Mahnung an und sendet sie in einem Vorgang. Ohne --to geht die E-Mail an die Adresse aus der Rechnung. Bei unklarem Ausgang denselben Befehl mit demselben Schlüssel und denselben Angaben wiederholen: das liest nur den Stand und sendet nicht erneut. Eine Mahnung derselben Stufe, deren Versand fehlgeschlagen ist, wird wiederverwendet. Ist die Stufe schon versendet oder markiert, lehnt die API mit 409 reminder_level_already_sent ab; --resend sendet sie ausdrücklich erneut.
+reminder mark --invoice-id <id> --level 1|2|3 --date <YYYY-MM-DD> [--notes <text>] markiert ohne E-Mail als gemahnt (z. B. per Post) mit eigenem Datum (bis heute). Bewusste Nebenaktion, nicht für den normalen Versand.
+Nur versendete, überfällige Rechnungen mit offenem Betrag; nie versendete stehen in reminder overdue mit sent false und reminder_blocked_reason invoice_not_sent (erst invoice send). Rechnungen mit offener Steuerergänzung sind gesperrt (pending_tax_completion_required).
+Token-Scopes: overdue read; preview, send und mark write (auch die schreibfreie Vorschau ist ein POST). reminder add ist ein Alias für reminder mark.
+Wirkung: write
+Berechtigung: Token-Scopes write
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --invoice-id <string> (Pflicht)
+  --level <integer> (Pflicht): 1|2|3
+  --date <date> (Pflicht)
+  --notes <string>
+Beispiel:
+  openfibu reminder mark --invoice-id '<uuid>' --level 1 --date 2026-01-15 --instance http://localhost:3020
+
+### reminder overdue
+
+openfibu reminder overdue
+Überfällige Rechnungen erinnern oder mahnen (Stufe 1 Zahlungserinnerung, 2 Mahnung, 3 letzte Mahnung).
+reminder overdue liest schreibfrei die überfälligen Rechnungen mit offenem Betrag, vorgeschlagener Stufe (suggested_level), Empfänger (buyer_email) und letzter Mahnung. suggested_level null heißt gesperrt (reminder_blocked_reason).
+reminder preview --invoice-id <id> --level 1|2|3 [--to <adresse>] [--cc <a,b>] [--bcc <a,b>] zeigt schreibfrei Empfänger, Betreff und Text der E-Mail mit denselben Prüfungen wie der Versand.
+reminder send --invoice-id <id> --level 1|2|3 --idempotency-key <uuid> [--to] [--cc] [--bcc] [--resend] legt die Mahnung an und sendet sie in einem Vorgang. Ohne --to geht die E-Mail an die Adresse aus der Rechnung. Bei unklarem Ausgang denselben Befehl mit demselben Schlüssel und denselben Angaben wiederholen: das liest nur den Stand und sendet nicht erneut. Eine Mahnung derselben Stufe, deren Versand fehlgeschlagen ist, wird wiederverwendet. Ist die Stufe schon versendet oder markiert, lehnt die API mit 409 reminder_level_already_sent ab; --resend sendet sie ausdrücklich erneut.
+reminder mark --invoice-id <id> --level 1|2|3 --date <YYYY-MM-DD> [--notes <text>] markiert ohne E-Mail als gemahnt (z. B. per Post) mit eigenem Datum (bis heute). Bewusste Nebenaktion, nicht für den normalen Versand.
+Nur versendete, überfällige Rechnungen mit offenem Betrag; nie versendete stehen in reminder overdue mit sent false und reminder_blocked_reason invoice_not_sent (erst invoice send). Rechnungen mit offener Steuerergänzung sind gesperrt (pending_tax_completion_required).
+Token-Scopes: overdue read; preview, send und mark write (auch die schreibfreie Vorschau ist ein POST). reminder add ist ein Alias für reminder mark.
+Wirkung: read
+Berechtigung: Token-Scopes read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+Beispiel:
+  openfibu reminder overdue --instance http://localhost:3020
+
+### reminder preview
+
+openfibu reminder preview
+Überfällige Rechnungen erinnern oder mahnen (Stufe 1 Zahlungserinnerung, 2 Mahnung, 3 letzte Mahnung).
+reminder overdue liest schreibfrei die überfälligen Rechnungen mit offenem Betrag, vorgeschlagener Stufe (suggested_level), Empfänger (buyer_email) und letzter Mahnung. suggested_level null heißt gesperrt (reminder_blocked_reason).
+reminder preview --invoice-id <id> --level 1|2|3 [--to <adresse>] [--cc <a,b>] [--bcc <a,b>] zeigt schreibfrei Empfänger, Betreff und Text der E-Mail mit denselben Prüfungen wie der Versand.
+reminder send --invoice-id <id> --level 1|2|3 --idempotency-key <uuid> [--to] [--cc] [--bcc] [--resend] legt die Mahnung an und sendet sie in einem Vorgang. Ohne --to geht die E-Mail an die Adresse aus der Rechnung. Bei unklarem Ausgang denselben Befehl mit demselben Schlüssel und denselben Angaben wiederholen: das liest nur den Stand und sendet nicht erneut. Eine Mahnung derselben Stufe, deren Versand fehlgeschlagen ist, wird wiederverwendet. Ist die Stufe schon versendet oder markiert, lehnt die API mit 409 reminder_level_already_sent ab; --resend sendet sie ausdrücklich erneut.
+reminder mark --invoice-id <id> --level 1|2|3 --date <YYYY-MM-DD> [--notes <text>] markiert ohne E-Mail als gemahnt (z. B. per Post) mit eigenem Datum (bis heute). Bewusste Nebenaktion, nicht für den normalen Versand.
+Nur versendete, überfällige Rechnungen mit offenem Betrag; nie versendete stehen in reminder overdue mit sent false und reminder_blocked_reason invoice_not_sent (erst invoice send). Rechnungen mit offener Steuerergänzung sind gesperrt (pending_tax_completion_required).
+Token-Scopes: overdue read; preview, send und mark write (auch die schreibfreie Vorschau ist ein POST). reminder add ist ein Alias für reminder mark.
+Wirkung: read
+Berechtigung: Token-Scopes write (schreibfreie Vorschau; der API-Guard verlangt für jeden POST Token-Scope write)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --invoice-id <string> (Pflicht)
+  --level <integer> (Pflicht): 1|2|3
+  --to <email>
+  --cc <string>
+  --bcc <string>
+Beispiel:
+  openfibu reminder preview --invoice-id '<uuid>' --level 1 --instance http://localhost:3020
+
 ### reminder rm
 
 openfibu reminder rm
@@ -7680,6 +8329,36 @@ Optionen:
   --id <string> (Pflicht)
 Beispiel:
   openfibu reminder rm --id '<uuid>' --instance http://localhost:3020
+
+### reminder send
+
+openfibu reminder send
+Überfällige Rechnungen erinnern oder mahnen (Stufe 1 Zahlungserinnerung, 2 Mahnung, 3 letzte Mahnung).
+reminder overdue liest schreibfrei die überfälligen Rechnungen mit offenem Betrag, vorgeschlagener Stufe (suggested_level), Empfänger (buyer_email) und letzter Mahnung. suggested_level null heißt gesperrt (reminder_blocked_reason).
+reminder preview --invoice-id <id> --level 1|2|3 [--to <adresse>] [--cc <a,b>] [--bcc <a,b>] zeigt schreibfrei Empfänger, Betreff und Text der E-Mail mit denselben Prüfungen wie der Versand.
+reminder send --invoice-id <id> --level 1|2|3 --idempotency-key <uuid> [--to] [--cc] [--bcc] [--resend] legt die Mahnung an und sendet sie in einem Vorgang. Ohne --to geht die E-Mail an die Adresse aus der Rechnung. Bei unklarem Ausgang denselben Befehl mit demselben Schlüssel und denselben Angaben wiederholen: das liest nur den Stand und sendet nicht erneut. Eine Mahnung derselben Stufe, deren Versand fehlgeschlagen ist, wird wiederverwendet. Ist die Stufe schon versendet oder markiert, lehnt die API mit 409 reminder_level_already_sent ab; --resend sendet sie ausdrücklich erneut.
+reminder mark --invoice-id <id> --level 1|2|3 --date <YYYY-MM-DD> [--notes <text>] markiert ohne E-Mail als gemahnt (z. B. per Post) mit eigenem Datum (bis heute). Bewusste Nebenaktion, nicht für den normalen Versand.
+Nur versendete, überfällige Rechnungen mit offenem Betrag; nie versendete stehen in reminder overdue mit sent false und reminder_blocked_reason invoice_not_sent (erst invoice send). Rechnungen mit offener Steuerergänzung sind gesperrt (pending_tax_completion_required).
+Token-Scopes: overdue read; preview, send und mark write (auch die schreibfreie Vorschau ist ein POST). reminder add ist ein Alias für reminder mark.
+Wirkung: write
+Berechtigung: Token-Scopes write
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --invoice-id <string> (Pflicht)
+  --level <integer> (Pflicht): 1|2|3
+  --idempotency-key <string> (Pflicht)
+  --to <email>
+  --cc <string>
+  --bcc <string>
+Beispiel:
+  openfibu reminder send --invoice-id '<uuid>' --level 1 --idempotency-key '<uuid>' --instance http://localhost:3020
 
 ### reminder show
 
@@ -7715,7 +8394,7 @@ Optionen:
   --debug
   --timeout-ms <integer>
   --version
-  --level <integer>
+  --level <integer>: 1|2|3
   --sent-at <date>
   --notes <string>
   --id <string> (Pflicht)
@@ -7867,7 +8546,7 @@ Beispiel:
 ### report trial-balance
 
 openfibu report trial-balance
-report trial-balance: Liest Daten ohne fachlichen Schreibauftrag.
+GET /v1/reports/trial-balance, lesend. Standard: nur festgeschriebene EUR-Journalzeilen. --include-drafts nimmt aktive Entwürfe als Vorschau auf (includes_drafts, draft_count, draft_issues); das ist kein offizieller Bericht.
 Wirkung: read
 Optionen:
   --instance <url>
@@ -7879,6 +8558,7 @@ Optionen:
   --timeout-ms <integer>
   --version
   --as-of <date> (Pflicht)
+  --include-drafts
 Beispiel:
   openfibu report trial-balance --as-of 2026-01-15 --instance http://localhost:3020
 
@@ -8156,30 +8836,12 @@ Optionen:
 Beispiel:
   openfibu stats --instance http://localhost:3020
 
-### token list
+### token create
 
-openfibu token list
-token list: Liest Daten ohne fachlichen Schreibauftrag.
-Wirkung: read
-Alias für: tokens ls
-Optionen:
-  --instance <url>
-  --context <string>
-  --json
-  --help
-  --h
-  --debug
-  --timeout-ms <integer>
-  --version
-  --archived <boolean-string>: true|false
-Beispiel:
-  openfibu token list --instance http://localhost:3020
-
-### tokens create
-
-openfibu tokens create
-Token-Erstellung verlangt eine berechtigte Web-Session unter /settings/tokens. Die Token-CLI kann keine Tokens erzeugen oder eigene Scopes hochstufen. Nur für ausdrücklich gewünschte optionale Erfassungsrichtlinien als Owner read, write und admin wählen. Standard sind 30 Tage; --expires-in-days erlaubt 1 bis 90. --no-expiry sendet ausdrücklich expiresInDays:null, kein automatischer Ablauf bis zum Widerruf. Nicht mit --expires-in-days kombinieren. Bei Verlust sofort widerrufen; bestehende Tokens werden nicht verlängert.
+openfibu token create
+POST /v1/tokens legt einen API-Token an. Geht in der Web-Session unter /settings/tokens oder per CLI mit dem Token eines Inhabers, der write und admin hat. Der neue Token (va_ plus 48 kleine Hexzeichen) erscheint genau einmal auf stdout, mit --json im Feld token der Rohantwort, nie auf stderr oder in --debug. Direkt in eine private Datei (0600) umleiten und mit auth login --token-file anmelden; nicht in Tickets, Logs oder die Shell-Historie kopieren. --scopes ist ein JSON-Array aus read, write und admin, Standard ["read"]. Zwei Schutzregeln der API: Erstens darf --scopes nur Scopes enthalten, die der aufrufende Token selbst hat, sonst 403 token_scope_exceeded. Zweitens darf der neue Token nicht später ablaufen als der aufrufende, und ein befristeter Token kann keinen unbefristeten anlegen (--no-expiry), sonst 403 token_expiry_exceeded. Ohne --expires-in-days gelten 30 Tage; läuft der eigene Token früher ab, --expires-in-days innerhalb seiner Restlaufzeit angeben (expiresAt in tokens). Die API zählt ganze Tage: Passt die Zahl in die aufgerundete Restlaufzeit des aufrufenden Tokens, endet der neue Token spätestens mit ihm (expiresAt in der Antwort prüfen); mehr Tage lehnt sie ab und nennt die erlaubte Zahl. --expires-in-days erlaubt 1 bis 90. --no-expiry sendet expiresInDays:null, kein automatischer Ablauf bis zum Widerruf, nicht mit --expires-in-days kombinierbar. Die API-Meldung (message) gibt die CLI aus. Bei Verlust sofort mit token revoke widerrufen; bestehende Tokens werden weder verlängert noch hochgestuft.
 Wirkung: write
+Berechtigung: Owner; Token-Scopes write und admin (neue Scopes nur aus den eigenen, Ablauf nicht später als der eigene)
 Optionen:
   --instance <url>
   --context <string>
@@ -8190,7 +8852,89 @@ Optionen:
   --timeout-ms <integer>
   --version
   --name <string> (Pflicht)
-  --scopes <string>
+  --scopes <json>
+  --expires-in-days <integer>
+  --no-expiry
+Bedingungen:
+  {"when":{"no-expiry":true},"forbidden":["expires-in-days"]}
+Beispiel:
+  openfibu token create --name '<text>' --instance http://localhost:3020
+
+### token list
+
+openfibu token list
+GET /v1/tokens, lesend. Metadaten ohne Klartext: id, name, prefix, ownerEmail, scopes, createdAt, lastUsedAt, expiresAt (null heißt unbefristet), revokedAt. Ein Inhaber-Token mit admin sieht alle Tokens des Mandanten, sonst nur eigene.
+Wirkung: read
+Alias für: tokens
+Berechtigung: Token-Scopes read (Inhaber mit admin sehen alle Tokens des Mandanten, sonst nur eigene)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+Beispiel:
+  openfibu token list --instance http://localhost:3020
+
+### token revoke
+
+openfibu token revoke
+DELETE /v1/tokens/:id widerruft einen Token sofort, Antwort {ok:true}. Ein Inhaber-Token mit admin kann jeden Token des Mandanten widerrufen, sonst nur eigene. Der Widerruf des gerade benutzten Tokens beendet auch dessen CLI-Zugang.
+Wirkung: write
+Berechtigung: Token-Scopes write (Inhaber mit admin widerrufen jeden Token des Mandanten, sonst nur eigene)
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  openfibu token revoke --id '<uuid>' --instance http://localhost:3020
+
+### tokens
+
+openfibu tokens
+GET /v1/tokens, lesend. Metadaten ohne Klartext: id, name, prefix, ownerEmail, scopes, createdAt, lastUsedAt, expiresAt (null heißt unbefristet), revokedAt. Ein Inhaber-Token mit admin sieht alle Tokens des Mandanten, sonst nur eigene.
+Wirkung: read
+Berechtigung: Token-Scopes read (Inhaber mit admin sehen alle Tokens des Mandanten, sonst nur eigene)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+Beispiel:
+  openfibu tokens --instance http://localhost:3020
+
+### tokens create
+
+openfibu tokens create
+POST /v1/tokens legt einen API-Token an. Geht in der Web-Session unter /settings/tokens oder per CLI mit dem Token eines Inhabers, der write und admin hat. Der neue Token (va_ plus 48 kleine Hexzeichen) erscheint genau einmal auf stdout, mit --json im Feld token der Rohantwort, nie auf stderr oder in --debug. Direkt in eine private Datei (0600) umleiten und mit auth login --token-file anmelden; nicht in Tickets, Logs oder die Shell-Historie kopieren. --scopes ist ein JSON-Array aus read, write und admin, Standard ["read"]. Zwei Schutzregeln der API: Erstens darf --scopes nur Scopes enthalten, die der aufrufende Token selbst hat, sonst 403 token_scope_exceeded. Zweitens darf der neue Token nicht später ablaufen als der aufrufende, und ein befristeter Token kann keinen unbefristeten anlegen (--no-expiry), sonst 403 token_expiry_exceeded. Ohne --expires-in-days gelten 30 Tage; läuft der eigene Token früher ab, --expires-in-days innerhalb seiner Restlaufzeit angeben (expiresAt in tokens). Die API zählt ganze Tage: Passt die Zahl in die aufgerundete Restlaufzeit des aufrufenden Tokens, endet der neue Token spätestens mit ihm (expiresAt in der Antwort prüfen); mehr Tage lehnt sie ab und nennt die erlaubte Zahl. --expires-in-days erlaubt 1 bis 90. --no-expiry sendet expiresInDays:null, kein automatischer Ablauf bis zum Widerruf, nicht mit --expires-in-days kombinierbar. Die API-Meldung (message) gibt die CLI aus. Bei Verlust sofort mit token revoke widerrufen; bestehende Tokens werden weder verlängert noch hochgestuft.
+Wirkung: write
+Alias für: token create
+Berechtigung: Owner; Token-Scopes write und admin (neue Scopes nur aus den eigenen, Ablauf nicht später als der eigene)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --name <string> (Pflicht)
+  --scopes <json>
   --expires-in-days <integer>
   --no-expiry
 Bedingungen:
@@ -8201,8 +8945,10 @@ Beispiel:
 ### tokens ls
 
 openfibu tokens ls
-tokens ls: Liest Daten ohne fachlichen Schreibauftrag.
+GET /v1/tokens, lesend. Metadaten ohne Klartext: id, name, prefix, ownerEmail, scopes, createdAt, lastUsedAt, expiresAt (null heißt unbefristet), revokedAt. Ein Inhaber-Token mit admin sieht alle Tokens des Mandanten, sonst nur eigene.
 Wirkung: read
+Alias für: tokens
+Berechtigung: Token-Scopes read (Inhaber mit admin sehen alle Tokens des Mandanten, sonst nur eigene)
 Optionen:
   --instance <url>
   --context <string>
@@ -8212,15 +8958,16 @@ Optionen:
   --debug
   --timeout-ms <integer>
   --version
-  --archived <boolean-string>: true|false
 Beispiel:
   openfibu tokens ls --instance http://localhost:3020
 
 ### tokens revoke
 
 openfibu tokens revoke
-tokens revoke: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+DELETE /v1/tokens/:id widerruft einen Token sofort, Antwort {ok:true}. Ein Inhaber-Token mit admin kann jeden Token des Mandanten widerrufen, sonst nur eigene. Der Widerruf des gerade benutzten Tokens beendet auch dessen CLI-Zugang.
 Wirkung: write
+Alias für: token revoke
+Berechtigung: Token-Scopes write (Inhaber mit admin widerrufen jeden Token des Mandanten, sonst nur eigene)
 Argumente: id (optional)
 Optionen:
   --instance <url>
@@ -8257,8 +9004,24 @@ Beispiel:
 ### user invite
 
 openfibu user invite
-user invite: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+POST /v1/users/invite {email, role}. Rolle member (Standard der API) oder owner. 409 user_exists, wenn es die E-Mail schon gibt; 400 bad_email bei ungültiger Adresse.
+openfibu users | user invite|update | invitations | invitation revoke
+
+Benutzer und Einladungen verwalten, wie unter /settings/users im Web. Per CLI braucht der Token einen Inhaber und den Scope admin, zum Lesen dazu read, für Änderungen write. Passwörter setzt jede Person selbst, Sessions gibt es nur im Web.
+
+Usage:
+  openfibu users
+  openfibu user invite --email <adresse> [--role member|owner]
+  openfibu user update --id <id> [--role member|owner] [--disabled true|false]
+  openfibu invitations
+  openfibu invitation revoke --id <id>
+  openfibu user accept-invitation --token <vai_…> --password-file <datei>   (öffentlich, ohne Token)
+
+Per Token nur --role member: Inhaber einladen oder befördern geht nur in der Web-App (owner_grant_session_required).
+user invite gibt das Einladungstoken (vai_ plus 64 Hexzeichen) genau einmal auf stdout aus, im Klartext als Einladungslink, mit --json im Feld invite_token. Später ist es nicht mehr abrufbar. Geht der Link verloren, die Einladung mit invitation revoke widerrufen und neu einladen.
+user update kann die eigene Inhaberrolle nicht ändern (400 cannot_change_self) und den letzten aktiven Inhaber weder herabstufen noch sperren (400 last_owner).
 Wirkung: write
+Berechtigung: Owner; Token-Scopes write und admin
 Optionen:
   --instance <url>
   --context <string>
@@ -8269,16 +9032,32 @@ Optionen:
   --timeout-ms <integer>
   --version
   --email <email> (Pflicht)
-  --role <string>
+  --role <string>: member|owner
 Beispiel:
   openfibu user invite --email 'buchhaltung@example.com' --instance http://localhost:3020
 
 ### user list
 
 openfibu user list
-user list: Liest Daten ohne fachlichen Schreibauftrag.
+GET /v1/users, lesend: id, email, name, role, disabled, created_at.
+openfibu users | user invite|update | invitations | invitation revoke
+
+Benutzer und Einladungen verwalten, wie unter /settings/users im Web. Per CLI braucht der Token einen Inhaber und den Scope admin, zum Lesen dazu read, für Änderungen write. Passwörter setzt jede Person selbst, Sessions gibt es nur im Web.
+
+Usage:
+  openfibu users
+  openfibu user invite --email <adresse> [--role member|owner]
+  openfibu user update --id <id> [--role member|owner] [--disabled true|false]
+  openfibu invitations
+  openfibu invitation revoke --id <id>
+  openfibu user accept-invitation --token <vai_…> --password-file <datei>   (öffentlich, ohne Token)
+
+Per Token nur --role member: Inhaber einladen oder befördern geht nur in der Web-App (owner_grant_session_required).
+user invite gibt das Einladungstoken (vai_ plus 64 Hexzeichen) genau einmal auf stdout aus, im Klartext als Einladungslink, mit --json im Feld invite_token. Später ist es nicht mehr abrufbar. Geht der Link verloren, die Einladung mit invitation revoke widerrufen und neu einladen.
+user update kann die eigene Inhaberrolle nicht ändern (400 cannot_change_self) und den letzten aktiven Inhaber weder herabstufen noch sperren (400 last_owner).
 Wirkung: read
 Alias für: users
+Berechtigung: Owner; Token-Scopes read und admin
 Optionen:
   --instance <url>
   --context <string>
@@ -8294,8 +9073,24 @@ Beispiel:
 ### user update
 
 openfibu user update
-user update: Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.
+PATCH /v1/users/:id mit --role und/oder --disabled true|false. 400 cannot_change_self, 400 last_owner, 404 not_found.
+openfibu users | user invite|update | invitations | invitation revoke
+
+Benutzer und Einladungen verwalten, wie unter /settings/users im Web. Per CLI braucht der Token einen Inhaber und den Scope admin, zum Lesen dazu read, für Änderungen write. Passwörter setzt jede Person selbst, Sessions gibt es nur im Web.
+
+Usage:
+  openfibu users
+  openfibu user invite --email <adresse> [--role member|owner]
+  openfibu user update --id <id> [--role member|owner] [--disabled true|false]
+  openfibu invitations
+  openfibu invitation revoke --id <id>
+  openfibu user accept-invitation --token <vai_…> --password-file <datei>   (öffentlich, ohne Token)
+
+Per Token nur --role member: Inhaber einladen oder befördern geht nur in der Web-App (owner_grant_session_required).
+user invite gibt das Einladungstoken (vai_ plus 64 Hexzeichen) genau einmal auf stdout aus, im Klartext als Einladungslink, mit --json im Feld invite_token. Später ist es nicht mehr abrufbar. Geht der Link verloren, die Einladung mit invitation revoke widerrufen und neu einladen.
+user update kann die eigene Inhaberrolle nicht ändern (400 cannot_change_self) und den letzten aktiven Inhaber weder herabstufen noch sperren (400 last_owner).
 Wirkung: write
+Berechtigung: Owner; Token-Scopes write und admin
 Argumente: id (optional)
 Optionen:
   --instance <url>
@@ -8306,19 +9101,35 @@ Optionen:
   --debug
   --timeout-ms <integer>
   --version
-  --role <string>
+  --role <string>: member|owner
   --disabled <boolean-string>: true|false
   --id <string> (Pflicht)
 Bedingungen:
   {"when":{},"atLeastOne":["role","disabled"]}
 Beispiel:
-  openfibu user update --id '<uuid>' --role '<text>' --instance http://localhost:3020
+  openfibu user update --id '<uuid>' --role member --instance http://localhost:3020
 
 ### users
 
 openfibu users
-users: Liest Daten ohne fachlichen Schreibauftrag.
+GET /v1/users, lesend: id, email, name, role, disabled, created_at.
+openfibu users | user invite|update | invitations | invitation revoke
+
+Benutzer und Einladungen verwalten, wie unter /settings/users im Web. Per CLI braucht der Token einen Inhaber und den Scope admin, zum Lesen dazu read, für Änderungen write. Passwörter setzt jede Person selbst, Sessions gibt es nur im Web.
+
+Usage:
+  openfibu users
+  openfibu user invite --email <adresse> [--role member|owner]
+  openfibu user update --id <id> [--role member|owner] [--disabled true|false]
+  openfibu invitations
+  openfibu invitation revoke --id <id>
+  openfibu user accept-invitation --token <vai_…> --password-file <datei>   (öffentlich, ohne Token)
+
+Per Token nur --role member: Inhaber einladen oder befördern geht nur in der Web-App (owner_grant_session_required).
+user invite gibt das Einladungstoken (vai_ plus 64 Hexzeichen) genau einmal auf stdout aus, im Klartext als Einladungslink, mit --json im Feld invite_token. Später ist es nicht mehr abrufbar. Geht der Link verloren, die Einladung mit invitation revoke widerrufen und neu einladen.
+user update kann die eigene Inhaberrolle nicht ändern (400 cannot_change_self) und den letzten aktiven Inhaber weder herabstufen noch sperren (400 last_owner).
 Wirkung: read
+Berechtigung: Owner; Token-Scopes read und admin
 Optionen:
   --instance <url>
   --context <string>
@@ -8334,7 +9145,7 @@ Beispiel:
 ### ustva cases
 
 openfibu ustva cases
-ustva cases: Liest Daten ohne fachlichen Schreibauftrag.
+GET /v1/ustva/cases, ausschließlich lesend. mapping_version, supported_years (Jahre mit amtlichem Vordruck USt 1 A, derzeit 2026) und die Fallkataloge. Zeiträume für ustva preview, ustva export und filing add aus supported_years wählen; spätere Jahre lehnt die API mit 409 official_form_unavailable samt message ab.
 Wirkung: read
 Optionen:
   --instance <url>
@@ -8351,7 +9162,7 @@ Beispiel:
 ### ustva export
 
 openfibu ustva export
-GET /v1/ustva/export, ausschließlich lesend. Schreibt die Werte aus official_form der UStVA-Vorschau als ELSTER-XML (Anmeldungssteuern, ISO-8859-15) für Mein ELSTER → Datenübernahme → XML-Import. Keine Übermittlung, kein ERiC, keine eigene Berechnung. Kz 83 steht standardmäßig nicht in der Datei, ELSTER rechnet sie; vor dem Absenden mit official_form Kz 83 abgleichen. --include-kz83 schreibt sie ausdrücklich mit; ELSTER übernimmt sie dann ins manuelle Feld und überschreibt die eigene Berechnung. --month 2026-MM oder 2026-Q1..Q4, Zeitraum 01–12 bzw. 41–44. --tax-state bestimmt das Steuernummernschema, derzeit nur SN (Sachsen, 2FF/BBB/UUUUP → 32FF0BBBUUUUP); andere Länder werden abgelehnt. Steuernummer, Name, Anschrift, Telefon und E-Mail stammen aus dem eigenen Firmenkontakt; gibt es mehrere eigene Firmen, ist --company-id Pflicht (Fehler own_company_ambiguous nennt die Kandidaten). Gesperrte Vorschau (blocked) wird nie exportiert. Enthält die Vorschau Entwürfe, nur mit --allow-drafts. Berichtigte Anmeldung (Kz 10) nur mit --corrected. Nicht modellierte Kennzahlen (not_modelled) sind nie enthalten und vor dem Import gesondert zu prüfen. Datei vor dem Absenden im ELSTER-Formular mit official_form abgleichen.
+GET /v1/ustva/export, ausschließlich lesend. Schreibt die Werte aus official_form der UStVA-Vorschau als ELSTER-XML (Anmeldungssteuern, ISO-8859-15) für Mein ELSTER → Datenübernahme → XML-Import. Keine Übermittlung, kein ERiC, keine eigene Berechnung. Kz 83 steht standardmäßig nicht in der Datei, ELSTER rechnet sie; vor dem Absenden mit official_form Kz 83 abgleichen. --include-kz83 schreibt sie ausdrücklich mit; ELSTER übernimmt sie dann ins manuelle Feld und überschreibt die eigene Berechnung. --month YYYY-MM oder YYYY-Q1..Q4 eines Jahres aus supported_years (ustva cases), Zeitraum 01–12 bzw. 41–44. --tax-state ist optional: ohne Angabe leitet die API das Steuernummernschema aus Steuernummer und PLZ des eigenen Firmenkontakts ab; unterstützt ist derzeit nur SN (Sachsen, 2FF/BBB/UUUUP → 32FF0BBBUUUUP), sonst tax_state_unsupported. Steuernummer, Name, Anschrift, Telefon und E-Mail stammen aus dem eigenen Firmenkontakt; gibt es mehrere eigene Firmen, ist --company-id Pflicht (Fehler own_company_ambiguous nennt die Kandidaten). Spätere Jahre ohne amtlichen Vordruck: 409 official_form_unavailable, die CLI zeigt message und supported_years der API. Gesperrte Vorschau (blocked) wird nie exportiert. Enthält die Vorschau Entwürfe, nur mit --allow-drafts. Berichtigte Anmeldung (Kz 10) nur mit --corrected. Nicht modellierte Kennzahlen (not_modelled) sind nie enthalten und vor dem Import gesondert zu prüfen. Datei vor dem Absenden im ELSTER-Formular mit official_form abgleichen.
 Wirkung: download
 Optionen:
   --instance <url>
@@ -8365,19 +9176,19 @@ Optionen:
   --month <string> (Pflicht)
   --method <string>: soll|ist
   --format <string>: elster-xml
-  --tax-state <string> (Pflicht): SN
+  --tax-state <string>: SN
   --company-id <string>
   --allow-drafts
   --corrected
   --include-kz83
   --out <path> (Pflicht)
 Beispiel:
-  openfibu ustva export --month '<text>' --tax-state SN --out ./export.dat --instance http://localhost:3020
+  openfibu ustva export --month 2026-Q3 --out ./ustva-elster.xml --instance http://localhost:3020
 
 ### ustva preview
 
 openfibu ustva preview
-GET /v1/ustva/preview, ausschließlich lesend. Centgenaue Rechenvorschau samt Entwürfen und zusätzlich official_form: abgeleitete Werte des Vordrucks USt 1 A 2026. Bemessungsgrundlagen in vollen Euro ohne Cent (abgeschnitten), Steuer und Vorsteuer mit Cent. Die Steuer zu Kz 81/86/89/93 rechnet das Formular aus der vollen-Euro-Grundlage, Kz 36/47/85/98/66/61/62/67 stammen centgenau aus dem Journal. kz83_difference_to_journal zeigt die Abweichung zur Rechenvorschau. Nicht modellierte Kennzahlen stehen in not_modelled (u. a. Kz 39, 21, 45, 48). Bleibt Vorschau ohne Übermittlung, Zahllastfestsetzung oder ELSTER-Annahme; maßgeblich ist ein Stand ohne Entwürfe und ohne blocked.
+GET /v1/ustva/preview, ausschließlich lesend. Centgenaue Rechenvorschau samt Entwürfen und zusätzlich official_form: abgeleitete Werte des Vordrucks USt 1 A 2026. Bemessungsgrundlagen in vollen Euro ohne Cent (abgeschnitten), Steuer und Vorsteuer mit Cent. Die Steuer zu Kz 81/86/89/93 rechnet das Formular aus der vollen-Euro-Grundlage, Kz 36/47/85/98/66/61/62/67 stammen centgenau aus dem Journal. kz83_difference_to_journal zeigt die Abweichung zur Rechenvorschau. Nicht modellierte Kennzahlen stehen in not_modelled (u. a. Kz 39, 21, 45, 48). Bleibt Vorschau ohne Übermittlung, Zahllastfestsetzung oder ELSTER-Annahme; maßgeblich ist ein Stand ohne Entwürfe und ohne blocked. --month YYYY-MM oder YYYY-Q1..Q4 eines Jahres aus supported_years (ustva cases). Für spätere Jahre antwortet die API 409 official_form_unavailable mit reason, year, supported_years und message; die CLI gibt message und supported_years aus.
 Wirkung: read
 Optionen:
   --instance <url>
@@ -8391,7 +9202,7 @@ Optionen:
   --month <string> (Pflicht)
   --method <string>: soll|ist
 Beispiel:
-  openfibu ustva preview --month '<text>' --instance http://localhost:3020
+  openfibu ustva preview --month 2026-Q3 --instance http://localhost:3020
 
 ### version
 

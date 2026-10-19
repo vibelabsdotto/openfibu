@@ -7,6 +7,11 @@ import { BOOKING_TAX_FLAGS, bookingTaxLines, copyBookingTax, taxCasesText, valid
 import { INVOICE_TEMPLATE_ROUTES, runInvoiceTemplate } from './invoice-template-commands.mjs';
 import { MONTHLY_SERVICE_ROUTES, runMonthlyService } from './invoice-monthly-commands.mjs';
 import { removeWorkflowRecord } from './workflow-removal.mjs';
+import { SETTLE_ROUTES, runSettle } from './settle-commands.mjs';
+import { TAX_SUPPLEMENT_BATCH_ROUTES, runTaxSupplementBatch } from './tax-supplement-commands.mjs';
+import { REMINDER_ROUTES, runReminder } from './reminder-commands.mjs';
+import { OVERVIEW_ROUTES, runOverview } from './overview-commands.mjs';
+import { ADMIN_ROUTES, runAdmin } from './admin-commands.mjs';
 
 // Additional adapters share only transport/field copying, never accounting logic.
 export const EXTRA_ROUTES = {
@@ -14,6 +19,11 @@ export const EXTRA_ROUTES = {
   ...PERIOD_ROUTES,
   ...INVOICE_TEMPLATE_ROUTES,
   ...MONTHLY_SERVICE_ROUTES,
+  ...SETTLE_ROUTES,
+  ...TAX_SUPPLEMENT_BATCH_ROUTES,
+  ...REMINDER_ROUTES,
+  ...OVERVIEW_ROUTES,
+  ...ADMIN_ROUTES,
   'booking tax-cases': { path: '/v1/bookings/tax-cases' },
   'booking journal': { path: '/v1/bookings/journal', query: ['search', 'lifecycle', 'from', 'to', 'coa', 'origin', 'currency', 'page', 'limit', 'sort', 'direction', 'archived'] },
   'booking journal show': { path: '/v1/bookings/journal/:id' },
@@ -28,8 +38,8 @@ export const EXTRA_ROUTES = {
   filings: { path: '/v1/filings', query: ['page', 'limit', 'kind', 'period', 'method', 'archived'] },
   'filing show': { path: '/v1/filings/:id' },
   'filing rm': { method: 'DELETE', path: '/v1/filings/:id' },
-  'filing add': { method: 'POST', path: '/v1/filings', fields: ['kind', 'period', 'method', 'reason', 'replaces-id'], required: ['kind', 'period', 'method', 'reason'] },
-  'filing event add': { method: 'POST', path: '/v1/filings/:id/events', fields: ['type', 'document-id', 'reference', 'note'], required: ['type', 'document-id', 'reference', 'note'] },
+  'filing add': { method: 'POST', path: '/v1/filings', fields: ['kind', 'period', 'method', 'reason', 'replaces-id', 'expected-snapshot-hash'], required: ['kind', 'period', 'method', 'reason'] },
+  'filing event add': { method: 'POST', path: '/v1/filings/:id/events', fields: ['type', 'document-id', 'reference', 'note', 'expected-snapshot-hash'], required: ['type', 'document-id', 'reference', 'note'] },
   'invoice correction show': { path: '/v1/invoices/:id/correction' },
   'invoice correction pdf': { path: '/v1/invoices/:id/correction/pdf', download: true },
   'invoice correction xml': { path: '/v1/invoices/:id/correction/xrechnung', download: true },
@@ -48,7 +58,7 @@ export const EXTRA_ROUTES = {
   'reminder update': { method: 'PUT', path: '/v1/reminders/:id', fields: ['level', 'sent-at', 'notes'], integers: ['level'] },
   'reminder rm': { method: 'DELETE', path: '/v1/reminders/:id' },
   'document download': { path: '/v1/documents/:id/file', download: true },
-  'booking entry add': { method: 'POST', path: '/v1/bookings/:id/entries', fields: ['amount', 'date', 'tax-date', 'coa', 'counter-coa', 'tax-amount', ...BOOKING_TAX_FLAGS, 'status', 'currency', 'contact', 'category', 'doc-number', 'iban', 'notes', 'document-id'], required: ['amount'], map: { amount: 'amount_eur', date: 'booking_date', coa: 'coa_id', 'counter-coa': 'counter_coa_id', 'tax-amount': 'tax_amount_eur', contact: 'contact_id', category: 'category_id', 'doc-number': 'document_number', iban: 'foreign_iban' } },
+  'booking entry add': { method: 'POST', path: '/v1/bookings/:id/entries', fields: ['amount', 'date', 'tax-date', 'coa', 'counter-coa', 'tax-amount', ...BOOKING_TAX_FLAGS, 'status', 'currency', 'contact', 'category', 'doc-number', 'iban', 'notes', 'rationale', 'document-id'], required: ['amount'], map: { amount: 'amount_eur', date: 'booking_date', coa: 'coa_id', 'counter-coa': 'counter_coa_id', 'tax-amount': 'tax_amount_eur', contact: 'contact_id', category: 'category_id', 'doc-number': 'document_number', iban: 'foreign_iban' } },
   'invoice convert': { method: 'POST', path: '/v1/invoices/:id/convert' },
   'invoice payment matches': { path: '/v1/invoices/payment-matches', query: ['bank-id'] },
   'invoice payment apply-match': { method: 'POST', path: '/v1/invoices/payment-matches/apply', fields: ['bank-id'], required: ['bank-id'] },
@@ -61,7 +71,7 @@ export const EXTRA_ROUTES = {
   'number-ranges next': { path: '/v1/number-ranges/next', query: ['kind'], required: ['kind'] },
   periods: { path: '/v1/periods' },
   'period unlock': { method: 'POST', path: '/v1/periods/:period/unlock', fields: ['reason', 'note'], required: ['reason'] },
-  'report trial-balance': { path: '/v1/reports/trial-balance', query: ['as-of'], required: ['as-of'] },
+  'report trial-balance': { path: '/v1/reports/trial-balance', query: ['as-of', 'include-drafts'], queryMap: { 'include-drafts': 'include_drafts' }, required: ['as-of'] },
   'report ledger': { path: '/v1/reports/ledger', query: ['account', 'from', 'to'], required: ['account', 'from', 'to'] },
   'report balance-sheet': { path: '/v1/reports/balance-sheet', query: ['as-of'], required: ['as-of'] },
   'report income-statement': { path: '/v1/reports/income-statement', query: ['from', 'to'], required: ['from', 'to'] },
@@ -69,21 +79,23 @@ export const EXTRA_ROUTES = {
   'report account-statement': { path: '/v1/reports/account-statement', query: ['as-of', 'format'], required: ['as-of'], optionalDownload: true },
   'report asset-register': { path: '/v1/reports/asset-register', query: ['year'], required: ['year'] },
   'ustva preview': { path: '/v1/ustva/preview', query: ['month', 'method'], required: ['month'] },
-  'ustva export': { path: '/v1/ustva/export', query: ['month', 'method', 'format', 'tax-state', 'company-id', 'allow-drafts', 'corrected', 'include-kz83'], required: ['month', 'tax-state'], download: true },
+  'ustva export': { path: '/v1/ustva/export', query: ['month', 'method', 'format', 'tax-state', 'company-id', 'allow-drafts', 'corrected', 'include-kz83'], required: ['month'], download: true },
   'export z3': { path: '/v1/export/z3', download: true },
-  users: { path: '/v1/users' },
-  'user invite': { method: 'POST', path: '/v1/users/invite', fields: ['email', 'role'], required: ['email'] },
-  'user update': { method: 'PATCH', path: '/v1/users/:id', fields: ['role', 'disabled'], booleans: ['disabled'] },
 };
 
 export function extraFlags(spec) {
-  return ['instance', 'context', 'json', 'help', 'h', 'debug', 'timeout-ms', 'version', ...(spec.fields ?? []), ...(spec.query ?? []), ...Object.values(spec.params ?? {}), ...(spec.path.includes(':id') ? ['id'] : []), ...(spec.path.includes(':period') ? ['period'] : []), ...(spec.download || spec.optionalDownload ? ['out'] : [])];
+  return ['instance', 'context', 'json', 'help', 'h', 'debug', 'timeout-ms', 'version', ...(spec.fields ?? []), ...(spec.query ?? []), ...Object.values(spec.params ?? {}), ...(spec.path.includes(':id') ? ['id'] : []), ...(spec.extraFlags ?? []), ...(spec.path.includes(':period') ? ['period'] : []), ...(spec.download || spec.optionalDownload ? ['out'] : [])];
 }
 
 export async function runExtra(command, args, ctx) {
   if (Object.hasOwn(PERIOD_ROUTES, command)) return runPeriod(command, args);
   if (Object.hasOwn(INVOICE_TEMPLATE_ROUTES, command)) return runInvoiceTemplate(command, args);
   if (Object.hasOwn(MONTHLY_SERVICE_ROUTES, command)) return runMonthlyService(command, args);
+  if (Object.hasOwn(SETTLE_ROUTES, command)) return runSettle(command, args);
+  if (Object.hasOwn(TAX_SUPPLEMENT_BATCH_ROUTES, command)) return runTaxSupplementBatch(command, args);
+  if (Object.hasOwn(REMINDER_ROUTES, command)) return runReminder(command, args);
+  if (Object.hasOwn(OVERVIEW_ROUTES, command)) return runOverview(command, args, ctx);
+  if (Object.hasOwn(ADMIN_ROUTES, command)) return runAdmin(command, args, ctx);
   const spec = EXTRA_ROUTES[command];
   const need = (name) => { const v = args[name]; if (typeof v !== 'string' || !v) throw new UsageError(`${command} benötigt --${name}`); return v; };
   for (const name of spec.required ?? []) need(name);
@@ -93,6 +105,7 @@ export async function runExtra(command, args, ctx) {
     body[spec.map?.[name] ?? name.replaceAll('-', '_')] = spec.booleans?.includes(name) ? booleanFlag(args[name], name) : spec.integers?.includes(name) ? integerFlag(args[name], name) : args[name];
   }
   if (['PUT', 'PATCH'].includes(spec.method) && !Object.keys(body).length) throw new UsageError(`${command} benötigt mindestens ein Feld`);
+  if (body.expected_snapshot_hash !== undefined && !/^[0-9a-f]{64}$/.test(body.expected_snapshot_hash)) throw new UsageError('--expected-snapshot-hash erwartet snapshot_hash unverändert (64 kleine Hexzeichen)');
   validateFinancial(spec, args, body);
   if (command === 'booking entry add') copyBookingTax(args, body, true);
   if (command === 'booking journal') validateBookingFilters(args);
@@ -106,7 +119,7 @@ export async function runExtra(command, args, ctx) {
     delete body.password_file;
     if (body.password.length < 12 || body.password.length > 128) throw new UsageError('Passwort muss 12 bis 128 Zeichen enthalten');
   }
-  const query = Object.fromEntries((spec.query ?? []).filter((name) => args[name] !== undefined).map((name) => [name, name === 'archived' ? booleanFlag(args[name] === true ? 'true' : args[name], name) : args[name]]));
+  const query = Object.fromEntries((spec.query ?? []).filter((name) => args[name] !== undefined).map((name) => [spec.queryMap?.[name] ?? name, name === 'archived' ? booleanFlag(args[name] === true ? 'true' : args[name], name) : args[name]]));
   if (spec.optionalDownload && args.format !== undefined && !['json', 'csv'].includes(args.format)) throw new UsageError('--format erwartet json oder csv');
   if (spec.optionalDownload && args.format === 'csv') need('out');
   if (spec.download) need('out');

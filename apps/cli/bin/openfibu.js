@@ -29,8 +29,12 @@ Anmeldung:
   auth login --instance <url> --token <va_ + 48 Hex-Zeichen>
   auth whoami | auth logout | config get | config set instance <url> | health
 Login prüft Health und Token, speichert Token UND Instanz. Dateien 0600, Ordner 0700.
-Token-Neuanlage und Benutzerverwaltung erfordern eine Web-Session. Die CLI nutzt
-API-Tokens und meldet die API-Ablehnung session_required, ohne Passwort-Login.
+Benutzer und Tokens mit einem Inhaber-Token mit admin (read zum Lesen, write für Änderungen):
+  users | user invite --email <v> [--role member|owner] | user update --id <id>
+  invitations | invitation revoke --id <id>
+  tokens | token create --name <v> [--scopes <json>] [--expires-in-days <n>] | token revoke --id <id>
+  Einladungstoken und neuer API-Token erscheinen genau einmal auf stdout.
+  Passwörter und Sessions bleiben im Web; die CLI hat keinen Passwort-Login.
 Öffentliche Einladung: user accept-invitation --instance <url> --token <vai_...>
                       --password-file <private-Datei-0600>
 

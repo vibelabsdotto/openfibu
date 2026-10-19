@@ -19,7 +19,7 @@ export const CLOSING_HELP = `openfibu closing: Vorbereitung, kein fertiger HGB-A
   closecalc | closing calculate --year YYYY: getrennte Berichtsabfragen,
       nicht atomar, keine Paketfreigabe. Für den eingefrorenen Stand closing add nutzen.`;
 
-export const CAPTURE_POLICY_ACCESS = 'Erfassungsrichtlinien schreiben erfordert die aktuelle Owner-Rolle im Zielmandanten und beide Token-Scopes write und admin. read ist zusätzlich für Anmeldung und Rücklesung nötig. Als Owner mit Web-Session unter /settings/tokens der zugehörigen Web-Instanz ausdrücklich read, write und admin samt Laufzeit wählen. Den neuen Token privat speichern und mit openfibu auth login --token-file <private-datei> --instance <ziel-url> anmelden. Bestehende Tokens werden nicht hochgestuft.';
+export const CAPTURE_POLICY_ACCESS = 'Erfassungsrichtlinien schreiben erfordert die aktuelle Owner-Rolle im Zielmandanten und beide Token-Scopes write und admin. read ist zusätzlich für Anmeldung und Rücklesung nötig. Einen solchen Token legt der Owner in der Web-Session unter /settings/tokens der zugehörigen Web-Instanz an (read, write und admin samt Laufzeit ausdrücklich wählen) oder per CLI mit token create über einen vorhandenen Owner-Token mit write und admin, dann nur innerhalb von dessen Scopes und Laufzeit. Den neuen Token privat speichern und mit openfibu auth login --token-file <private-datei> --instance <ziel-url> anmelden. Bestehende Tokens werden nicht hochgestuft.';
 export const BOOKING_CONTROLS_HELP = `Die interne Erfassungsrichtlinie ist optional, keine Voraussetzung für Bankimport, Festschreibung oder UStVA. Ohne Richtlinie keine geratenen Fristen oder automatische Anlage.
 booking controls liest blocking_issues für echte Nachweis-, Journal- und offene Zuordnungsprobleme getrennt von warning_issues für nicht blockierende, handlungsfähige Frist- und Historienhinweise und info_issues für rein rückblickende Hinweise (capture_late, capture_policy_missing_at_capture). evidence_status original_linked heißt: gültiges Original verknüpft, die Prüfung entsteht beim Festschreiben bzw. bei der Periodensperre; das ist kein Blocker. Historische issues und capture_reviewed bleiben sichtbar; sie sind keine pauschale Sperre. Routinevorgänge mit ausreichenden Originalnachweisen brauchen keine zusätzliche Owner-Einzelprüfung. capture_review bleibt eine freiwillige historische Erklärung, keine Pflicht zum Entsperren.
 Token-Scope read erforderlich. Keine Freigabe, Rückdatierung oder Umschreibung bestehender Historie. --json liefert die vollständigen API-Felder. Fehlende Kontrollarrays älterer Server bleiben unbekannt, nicht automatisch leer.`;
@@ -178,7 +178,7 @@ export const INVOICE_FORCE_HELP = `Ausdrücklicher Owner-Auftrag bei fehlender V
   Insbesondere kein Ersatz für Leistungsabschluss, PDF-Geschäftsfall oder tatsächliche
   Empfängerzustimmung. Keine Daten, Belege, Abschluss- oder Zustimmungserklärungen erfinden.
   Kein automatisches --force nach einem Fehler und kein automatischer Formatwechsel.
-  Ohne Formatwahl bleibt XRechnung der Standard; deren Validierung bleibt verbindlich.
+  Ohne Formatwahl gilt das gespeicherte Format des Entwurfs (neue Entwürfe ZUGFeRD, ältere XRechnung); die Validierung bleibt verbindlich.
   Fehlt die Steuerkennung tatsächlich, verlangt die API PDF, sonst force_requires_pdf.
   PDF nur bewusst wählen, wenn Geschäftsfall und tatsächliche Zustimmung vorliegen:
   invoice finalize <invoice-id> --force --invoice-format pdf
@@ -201,7 +201,7 @@ export const INVOICE_FORCE_HELP = `Ausdrücklicher Owner-Auftrag bei fehlender V
   Der Versand des unvollständigen Originals verlangt die eigene Idempotenz-UUID.
   --confirm-send ist die getrennte Versandentscheidung, kein Antrags- oder Leistungsnachweis.`;
 
-export const MISSING_SELLER_TAX_ID_HINT = 'Fehlende Verkäufer-Steuerkennung: eine tatsächlich erteilte eigene Steuernummer oder USt-IdNr. im Entwurf ergänzen. Auf ausdrücklichen Nutzerauftrag kann ein Owner invoice finalize <invoice-id> --force oder invoice send <entwurfs-id> --force wählen. --force liefert keinen Nachweis und keine gesetzliche Ausnahme. Alle übrigen Prüfungen bleiben bestehen, insbesondere XRechnung-Validierung. PDF-Geschäftsfall und tatsächliche Empfängerzustimmung separat und ehrlich wählen. Keine erfundenen Antragsdaten oder Abschlussbestätigungen, kein automatischer Formatwechsel oder erneuter Versuch. Einzelheiten: invoice finalize --help bzw. invoice send --help.';
+export const MISSING_SELLER_TAX_ID_HINT = 'Fehlende Verkäufer-Steuerkennung: eine tatsächlich erteilte eigene Steuernummer oder USt-IdNr. im Entwurf ergänzen. Auf ausdrücklichen Nutzerauftrag kann ein Owner invoice finalize <invoice-id> --force oder invoice send <entwurfs-id> --force wählen. --force liefert keinen Nachweis und keine gesetzliche Ausnahme. Alle übrigen Prüfungen bleiben bestehen, insbesondere die XML-Validierung bei ZUGFeRD und XRechnung. PDF-Geschäftsfall und tatsächliche Empfängerzustimmung separat und ehrlich wählen. Keine erfundenen Antragsdaten oder Abschlussbestätigungen, kein automatischer Formatwechsel oder erneuter Versuch. Einzelheiten: invoice finalize --help bzw. invoice send --help.';
 
 export function missingSellerTaxId(body) {
   return body?.error === 'missing_seller_tax_id' || (
@@ -219,17 +219,24 @@ export const INVOICE_ZUGFERD_HELP = `ZUGFeRD im bestehenden Rechnungsweg:
   invoice xml <invoice-id> --out ./factur-x.xml
   Alternativ stellt invoice send <entwurfs-id> --invoice-format zugferd den Entwurf
   vor dem ausdrücklich beauftragten Versand aus. Kein automatischer Versand bei finalize.
-  --format und --invoice-format sind Alternativen. Ohne Formatwahl bleibt XRechnung
-  der Standard für Entwürfe. Bereits ausgestellte Originale ohne Formatflags senden.
+  --format und --invoice-format sind Alternativen. Ohne Formatwahl gilt das gespeicherte
+  Format des Entwurfs: neue Entwürfe ZUGFeRD, ältere XRechnung. PDF und XRechnung bleiben
+  wählbar. Bereits ausgestellte Originale ohne Formatflags senden.
   ZUGFeRD EN 16931 enthält CII-XML im Hybrid-PDF. invoice pdf lädt nach Ausstellung
   dieses archivierte Hybrid, invoice xml liest invoice_format und lädt das archivierte
   XML über /zugferd-xml statt /xrechnung. Keine Konvertierung bestehender Originale.
   Ein Entwurfs-PDF über invoice pdf ist nur eine gewöhnliche PDF-Vorschau, kein ZUGFeRD-Original.
   Unterstützt: gewöhnliche Inlandsrechnungen DE/EUR mit 7 % oder 19 % und vollständigen
   Pflichtangaben einschließlich Verkäufer-Steuerkennung. Keine Leitweg-ID-Pflicht.
-  Nicht unterstützt: Angebote, --monthly-services, --pending-tax, Fremdwährungen,
-  Rabatte und andere Steuerregeln. --business-case und --recipient-consent gehören
-  ausschließlich zum reinen PDF-Weg, nicht zu ZUGFeRD. --force ersetzt keine XML-Pflichtangaben.
+  ZUGFeRD und XRechnung bilden ab: Positionstitel und -beschreibung, Positions- und
+  Gesamtrabatt, Betreff/Einleitung/Schlusstext, Skonto, Ansprechperson, Kostenstelle,
+  Referenz/Leitweg-ID, Adresszusatz und Zahlungsart (Überweisung, Barzahlung,
+  Lastschrift nur ZUGFeRD).
+  Gesperrt (422 invoice_required_fields, requirement format): Fremdwährungen, andere
+  Steuerregeln, 0 %, Kreditkarte, Online-Zahlung, Verrechnung, Scheck, Lastschrift bei
+  XRechnung. Ebenfalls nicht im ZUGFeRD-Weg: Angebote, --monthly-services, --pending-tax.
+  --business-case und --recipient-consent gehören ausschließlich zum reinen PDF-Weg,
+  nicht zu ZUGFeRD. --force ersetzt keine XML-Pflichtangaben.
   Andere Formatwahl bei ausgestellten Originalen: invoice_format_locked.
   Historischer Korrektur-XML-Befehl bleibt invoice correction xml mit /correction/xrechnung.
   Nach unklarem Finalisierungs- oder Versandausgang dieselbe Rechnung zurücklesen,
@@ -245,7 +252,8 @@ Gewöhnliche PDF-Rechnung ohne XRechnung und ohne --pending-tax:
       --recipient-consent true --confirm-send --idempotency-key <eigene-versand-uuid>
   invoice pdf <invoice-id> --out ./rechnung.pdf
   add/update erfassen nur den Entwurf, keine automatische Ausstellung oder Mail.
-  Beim finalize/send eines Entwurfs PDF ausdrücklich wählen. Ohne Formatwahl XRechnung.
+  Beim finalize/send eines Entwurfs PDF ausdrücklich wählen. Ohne Formatwahl gilt das
+  gespeicherte Format des Entwurfs (neue Entwürfe ZUGFeRD, ältere XRechnung).
   Zustimmung wird nie aus Adresse oder E-Mail abgeleitet. send stellt gewöhnliche Entwürfe
   atomar vor Versand aus und verschickt nur die archivierten Originalbytes. Ein Providerfehler
   lässt das Original ausgestellt. Danach zuerst invoice show --json, nicht blind erneut senden.
@@ -438,7 +446,7 @@ export const FINANCIAL_ROUTES = {
   'closing original': { path: '/v1/closings/:id/documents/:documentId', params: { documentId: 'document-id' }, download: true, verifySha256: true, contract: 'closing-original' },
   closecalc: calculateClosing,
   'closing calculate': calculateClosing,
-  'invoice correction add': { method: 'POST', path: '/v1/invoices/:id/correction', fields: ['issue-date', 'legal-ground', 'reason', 'document-id', 'vat-pending-account-id'], required: ['issue-date', 'legal-ground', 'reason', 'document-id', 'vat-pending-account-id'], contract: 'correction' },
+  'invoice correction add': { method: 'POST', path: '/v1/invoices/:id/correction', fields: ['issue-date', 'legal-ground', 'reason', 'document-id', 'vat-pending-account-id', 'idempotency-key'], required: ['issue-date', 'legal-ground', 'reason', 'document-id', 'vat-pending-account-id'], contract: 'correction' },
   'invoice refunds': { path: '/v1/invoices/:id/refunds', contract: 'refund-read' },
   'invoice refund add': { method: 'POST', path: '/v1/invoices/:id/refunds', fields: ['source-payment-id', 'kind', 'correction-id', 'amount', 'refunded-at', 'bank-account-id', 'document-id', 'reference', 'reason', 'idempotency-key', 'booking-id'], required: ['source-payment-id', 'kind', 'amount', 'refunded-at', 'bank-account-id', 'document-id', 'reference', 'reason', 'idempotency-key'], map: { amount: 'amount_eur' }, contract: 'refund' },
   'asset dispose': { method: 'POST', path: '/v1/assets/:id/disposal', fields: ['disposed-at', 'kind', 'reason', 'document-id', 'residual-coa-id', 'sale-invoice-id', 'sale-revenue-booking-id'], required: ['disposed-at', 'kind', 'reason', 'document-id', 'residual-coa-id'], contract: 'disposal' },

@@ -401,11 +401,11 @@ openfibu invoice pdf '<rechnungs-uuid>' --out ./rechnung.pdf --json
 openfibu invoice xml '<rechnungs-uuid>' --out ./factur-x.xml --json
 ```
 
-Das Beispiel beschreibt einen ausdrücklichen Ausstellungsauftrag, keinen Versand. Vorher Zielinstanz mit `context show` prüfen und tatsächliche Rechnungsdaten kontrollieren. Nachher `invoice_format: "zugferd"`, Nummer und Status derselben ID zurücklesen. `--invoice-format zugferd` ist gleichwertig zu `--format zugferd`; beide Optionen gemeinsam sind unzulässig. Ohne Formatwahl bleibt XRechnung der Standard für Entwürfe.
+Das Beispiel beschreibt einen ausdrücklichen Ausstellungsauftrag, keinen Versand. Vorher Zielinstanz mit `context show` prüfen und tatsächliche Rechnungsdaten kontrollieren. Nachher `invoice_format: "zugferd"`, Nummer und Status derselben ID zurücklesen. `--invoice-format zugferd` ist gleichwertig zu `--format zugferd`; beide Optionen gemeinsam sind unzulässig. Ohne Formatwahl gilt das gespeicherte Format des Entwurfs: neue Entwürfe tragen ZUGFeRD, ältere XRechnung. PDF und XRechnung bleiben wählbar.
 
 Alternativ kann `invoice send '<entwurfs-uuid>' --invoice-format zugferd --confirm-send --idempotency-key '<versand-uuid>'` den Entwurf ausstellen und den Versand ausdrücklich beauftragen. Bereits ausgestellte Originale ohne Formatflags senden. Eine andere Formatwahl liefert `invoice_format_locked`. Ein Providerfehler kann die Rechnung bereits ausgestellt hinterlassen. Bei unklarem Ausgang zuerst dieselbe Rechnung zurücklesen, Schlüssel und Payload behalten und nicht automatisch wiederholen. Provider-Annahme ist kein Zustellnachweis.
 
-Der unterstützte ZUGFeRD-Umfang ist EN 16931 für gewöhnliche inländische Rechnungen mit Verkäufer und Käufer in DE, EUR und 7 % oder 19 % Umsatzsteuer. Vollständige Pflichtangaben einschließlich Verkäufer-Steuerkennung bleiben nötig; eine Leitweg-ID ist nicht erforderlich. Angebote, der besondere Monatsleistungsweg mit `--monthly-services`, `--pending-tax`, Fremdwährungen, Rabatte und andere Steuerregeln sind nicht unterstützt. `--business-case` und `--recipient-consent` gehören ausschließlich zum reinen PDF-Weg. `--force` ersetzt keine XML-Pflichtangaben und schaltet keine Formatprüfung aus.
+Der unterstützte ZUGFeRD-Umfang ist EN 16931 für gewöhnliche inländische Rechnungen mit Verkäufer und Käufer in DE, EUR und 7 % oder 19 % Umsatzsteuer. Vollständige Pflichtangaben einschließlich Verkäufer-Steuerkennung bleiben nötig; eine Leitweg-ID ist nicht erforderlich. ZUGFeRD und XRechnung bilden Positionstitel und -beschreibung, Positions- und Gesamtrabatt, Betreff, Einleitung, Schlusstext, Skonto, Ansprechperson, Kostenstelle, Referenz oder Leitweg-ID, Adresszusatz und Zahlungsart ab. Gesperrt bleiben Fremdwährungen, andere Steuerregeln, 0 %, Kreditkarte, Online-Zahlung, Verrechnung, Scheck und Lastschrift bei XRechnung (`422 invoice_required_fields`, `requirement: format`). Angebote, der besondere Monatsleistungsweg mit `--monthly-services` und `--pending-tax` laufen nicht über ZUGFeRD. `--business-case` und `--recipient-consent` gehören ausschließlich zum reinen PDF-Weg. `--force` ersetzt keine XML-Pflichtangaben und schaltet keine Formatprüfung aus.
 
 `invoice pdf` lädt bei einer ausgestellten ZUGFeRD-Rechnung das unveränderte archivierte Hybrid-PDF über `/pdf`. `invoice xml` liest zuerst das Rechnungsformat und lädt ZUGFeRD-XML über `/zugferd-xml`, nicht über `/xrechnung`. XRechnungen behalten den bisherigen XML-Endpunkt. Reine PDF-Originale und unbekannte Formate liefern `invoice_format_not_supported`, ohne bestehende Dateien umzuwandeln oder nach Fehlern einen anderen Downloadweg zu versuchen. Bei Entwürfen bleibt `invoice pdf` eine gewöhnliche PDF-Vorschau und `invoice xml` die vorhandene XML-Vorschau, keine Ausstellung. Der historische Befehl `invoice correction xml` verwendet weiterhin `/correction/xrechnung` für das Korrektur-XML, auch bei einem ZUGFeRD-Storno.
 
@@ -486,7 +486,7 @@ Bei positiver Rechnungssumme bis einschließlich 250 EUR brutto dürfen beide Nu
 
 `--force` ist boolesch, auch `--force=true` ist möglich. Ohne Flag oder mit `--force=false` sendet die CLI kein `force`-Feld. Die Option gilt nur für diese beiden Befehle, nicht global, nicht bei `invoice add`, `invoice update` oder Quotes. Owner und Token-Scopes `write` und `admin` bleiben serverseitig Pflicht; Anmeldung und Rücklesung benötigen `read`. Der Katalog nennt diese bedingten Rechte, ohne sie für den gespeicherten Token zu behaupten.
 
-Alle übrigen Pflicht-, Format-, Steuer-, Perioden- und Versandprüfungen bleiben aktiv. Ohne Formatwahl bleibt XRechnung der Standard; deren Validierung lässt sich mit `--force` nicht ausschalten. Bei tatsächlich fehlender Steuerkennung unterstützt die API den Override nur für PDF, sonst meldet sie `force_requires_pdf`. PDF-Geschäftsfall und tatsächliche Empfängerzustimmung bleiben getrennte, ehrliche Entscheidungen. Ein fehlgeschlagener Auftrag löst weder einen automatischen Force-Versuch noch einen Formatwechsel aus.
+Alle übrigen Pflicht-, Format-, Steuer-, Perioden- und Versandprüfungen bleiben aktiv. Ohne Formatwahl gilt das gespeicherte Format des Entwurfs (neue Entwürfe ZUGFeRD, ältere XRechnung); die XML-Validierung lässt sich mit `--force` nicht ausschalten. Bei tatsächlich fehlender Steuerkennung unterstützt die API den Override nur für PDF, sonst meldet sie `force_requires_pdf`. PDF-Geschäftsfall und tatsächliche Empfängerzustimmung bleiben getrennte, ehrliche Entscheidungen. Ein fehlgeschlagener Auftrag löst weder einen automatischen Force-Versuch noch einen Formatwechsel aus.
 
 Alternative Syntaxbeispiele, kein Auftrag. Die PDF-Optionen nur wählen, wenn Geschäftsfall und tatsächliche Zustimmung vorliegen:
 
@@ -731,7 +731,7 @@ openfibu invoice tax-supplement pdf '<invoice-id>' --supplement-id '<supplement-
 
 `list` liefert das vollständige Array, auch `[]`; es ist in diesem Vertrag nicht paginiert. `show` und Alias `get` liefern den vollständigen Eintrag. `add` sendet ausschließlich `{kind,value,reason,number_assignment_confirmed:true,idempotency_key}` und gibt die vollständige API-Antwort aus. Nach Schreiben denselben Eintrag mit `show` auf derselben Instanz zurücklesen. Diese GET-Rücklesung ist ein ausdrücklicher Folgeschritt, kein automatischer CLI-Request. `pdf` prüft `X-Content-SHA256` vor atomarer Speicherung mit `0600`; fehlender oder falscher Hash lässt eine bestehende Datei unverändert. `invoice pdf` bleibt der Download des unveränderten Originals.
 
-Erstellung und Versand benötigen Owner und bei Tokens beide Scopes `write` und `admin`; Anmeldung und Rücklesung benötigen `read`. `commands --json` enthält diese Anforderungen als `permissions.role` und `permissions.tokenScopes`, ohne eine Berechtigung des angemeldeten Tokens zu behaupten. Tokens werden weiterhin über die berechtigte Web-Session unter `/settings/tokens` ausgestellt.
+Erstellung und Versand benötigen Owner und bei Tokens beide Scopes `write` und `admin`; Anmeldung und Rücklesung benötigen `read`. `commands --json` enthält diese Anforderungen als `permissions.role` und `permissions.tokenScopes`, ohne eine Berechtigung des angemeldeten Tokens zu behaupten. Tokens stellt der Owner in der Web-Session unter `/settings/tokens` aus oder per `token create` mit einem Owner-Token, der `write` und `admin` hat.
 
 Nach verlorenem Response zuerst `list`/`show` lesen. Derselbe Erstellungsschlüssel mit identischem Payload liefert den bereits archivierten Beleg. Abweichender Payload mit demselben Schlüssel liefert `idempotency_conflict`, ein zweiter Erstellungsschlüssel nach vorhandener Ergänzung `tax_supplement_exists`. Keine automatisch neuen Schlüssel, kein blindes Wiederholen.
 
@@ -754,7 +754,7 @@ Die CLI-Verhaltenstests verwenden einen lokalen HTTP-Fixtureserver, keine echte 
 
 ## Korrektur und tatsächliche Rückzahlung
 
-`invoice correction add <rechnungs-uuid> --issue-date YYYY-MM-DD --legal-ground agreed_repayment --reason <grund> --document-id <vereinbarungs-original-uuid> --vat-pending-account-id <konto-uuid>` erstellt eine belegte vollständige Korrektur. Das ausgewählte Konto ist nach Producer-Vertrag SKR04 1300. Die Korrektur zahlt kein Geld aus und löscht keine historische Zahlung. `invoice correction show|pdf|xml` liefert weiterhin die Korrekturoriginale, `invoice pdf|xml` die ursprüngliche Rechnung.
+`invoice correction add <rechnungs-uuid> --issue-date YYYY-MM-DD --legal-ground agreed_repayment --reason <grund> --document-id <vereinbarungs-original-uuid> --vat-pending-account-id <konto-uuid>` erstellt eine belegte vollständige Korrektur. Mit `--idempotency-key <uuid>` liefert ein Neuversuch nach unklarem Ausgang dieselbe Korrektur statt einer zweiten. Das ausgewählte Konto ist nach Producer-Vertrag SKR04 1300. Die Korrektur zahlt kein Geld aus und löscht keine historische Zahlung. `invoice correction show|pdf|xml` liefert weiterhin die Korrekturoriginale, `invoice pdf|xml` die ursprüngliche Rechnung.
 
 ```sh
 openfibu invoice refunds <rechnungs-uuid> --json
@@ -803,7 +803,7 @@ Der während der Prüfung gelandete Vertrag `apps/api/src/bookings/evidence-cont
 
 Nur für eine ausdrücklich gewünschte interne Richtlinie. Der Bankimport und gewöhnliche beleggestützte Buchungen benötigen diesen Einrichtungsweg nicht.
 
-1. In der zugehörigen Web-Instanz mit dem Owner-Konto des Zielmandanten anmelden und **Einstellungen → API-Tokens** unter `/settings/tokens` öffnen. Ein vorhandener Token ersetzt diese Web-Session nicht.
+1. Den Token als Owner des Zielmandanten anlegen: in der zugehörigen Web-Instanz unter **Einstellungen → API-Tokens** (`/settings/tokens`) oder per `openfibu token create` mit einem vorhandenen Owner-Token, der selbst `read`, `write` und `admin` hat. Per CLI bekommt der neue Token höchstens die Scopes und die Laufzeit des aufrufenden Tokens (siehe `token create --help`).
 2. Einen neuen, erkennbar benannten Token anlegen. Die Owner-Option mit den expliziten Scopes `read`, `write`, `admin` wählen und die Laufzeit wählen: standardmäßig 30 Tage, befristet 1 bis 90 Tage oder ausdrücklich **Unbegrenzt, kein automatischer Ablauf**. Unbegrenzte Tokens bleiben bis zum Widerruf gültig, sofern Konto, Rolle und Scopes den Zugriff weiter erlauben. Bei Verlust sofort widerrufen; bestehende Tokens werden nicht verlängert. Standard bleibt nur Lesen. `admin` gewährt weitere Owner-Aktionen, nicht nur die Richtlinie; es ersetzt weder `write` noch `read` und macht einen Nicht-Owner nicht zum Owner.
 3. Den einmalig angezeigten Token über den sicheren Credential-Weg in einer eigenen privaten Datei mit Modus `0600` speichern. Keine Secrets in Shell-Historie, Tickets oder Logs. Die Metadatenliste zeigt die gewählten Scopes und das Ablaufdatum oder **Unbegrenzt** (`expiresAt: null`).
 4. Auf derselben Instanz anmelden, die vorhandene Richtlinie lesen und erst dann den freigegebenen Schreibauftrag ausführen. Die folgende Befehlsfolge zeigt ausschließlich die lokale Entwicklungsinstanz. Für Produktion ist ein gesondert freigegebener Operator-Lauf nötig; niemals Testtokens oder Testbuchungen dort anlegen.
@@ -821,11 +821,37 @@ openfibu booking controls --instance http://localhost:3020 --json
 
 Die Werte 7/30, `[]` und `Europe/Berlin` sind ausschließlich Beispiele, keine freigegebenen Mandanteneinstellungen oder gesetzlichen Standardfristen. Fristen, Zeitzone und Barkassenliste nur nach tatsächlicher interner Entscheidung ausdrücklich setzen. Im POST-Ergebnis und anschließenden GET müssen ID, Werte und Begründung übereinstimmen. Kontrollen separat prüfen. Fehlende Originalnachweise bleiben unabhängig zu klären. Historische Erfassungslücken und interne Fristüberschreitungen bleiben Hinweise, keine durch die Richtlinie erledigten oder zum Entsperren zwingend einzeln zu bestätigenden Prüfungen. Jede Anlage ergänzt die Historie mit tatsächlichem Zeitpunkt und handelndem Benutzer. Nie rückdatieren. Nach einem Timeout oder unklarem Ergebnis zuerst zurücklesen, nicht blind erneut POST senden.
 
-Schreiben benötigt Owner plus `write` und `admin`. Anmeldung, Richtlinien-GET und Kontrollen benötigen `read`. Bei `insufficient_scope` oder `owner_only` gibt die CLI konkrete Hilfe auf stderr und Exit 1 zurück. Sie erzeugt weder Ersatzberechtigungen noch Wiederholungsrequests. `tokens create` kann auch mit einem Admin-Token keine neuen Tokens erzeugen; die API verlangt dafür weiterhin eine Web-Session. Bestehende Tokens werden nicht automatisch erweitert. Nach bestätigtem Wechsel nicht mehr benötigte Tokens über den vorgesehenen Weg widerrufen.
+Schreiben benötigt Owner plus `write` und `admin`. Anmeldung, Richtlinien-GET und Kontrollen benötigen `read`. Bei `insufficient_scope` oder `owner_only` gibt die CLI konkrete Hilfe auf stderr und Exit 1 zurück. Sie erzeugt weder Ersatzberechtigungen noch Wiederholungsrequests. `token create` mit einem Owner-Token vergibt höchstens dessen eigene Scopes und Laufzeit. Bestehende Tokens werden nicht automatisch erweitert. Nach bestätigtem Wechsel nicht mehr benötigte Tokens über den vorgesehenen Weg widerrufen.
+
+## Mahnen, Vorschauen und Übersichten
+
+```sh
+openfibu reminder overdue --json
+openfibu reminder preview --invoice-id '<uuid>' --level 1 --json
+openfibu reminder send --invoice-id '<uuid>' --level 1 --idempotency-key '<uuid>' --json
+openfibu reminder mark --invoice-id '<uuid>' --level 2 --date 2026-10-15 --json
+openfibu invoice tax-supplement open --json
+openfibu quote preview --draft-id '<uuid>' --out ./angebot.pdf
+openfibu invoice preview --draft-id '<uuid>' --out ./rechnung-vorschau.pdf
+openfibu period overview --json
+openfibu dashboard worklist --json
+openfibu dashboard --basis journal --include-drafts --json
+openfibu report trial-balance --as-of 2026-09-30 --include-drafts --json
+```
+
+`reminder send` legt die Mahnung an und versendet sie in einem Schritt. `reminder mark` markiert ohne E-Mail mit eigenem Datum; `reminder add` ist ein Alias dafür und verlangt ebenfalls `--date`. Die Vorschauen schreiben nichts, sind aber POST-Anfragen: Der Token braucht dafür `write`. `period overview` verlangt wie die Monatssperre Inhaber und `read` plus `admin`. `invoice tax-supplement batch finalize|send` verlangt Inhaber, `write` und `admin`.
+
+`invoice update <id> --status cancelled --cancel-reason <grund>` storniert eine ausgestellte Rechnung mit eigenem Grund. `contact update --expected-updated-at <updated_at>` und `article update --expected-version <version>` übernehmen den zuletzt gelesenen Stand; weicht er ab, kommt `409 stale_record` mit dem aktuellen Wert. Bei Produkten ist `version` ein 32-stelliger Hexwert, kein Zähler.
+
+`document update` ändert nur Info, Gegenpartei, Betrag und Währung. `--date` und `--number` lehnt die CLI ab, ohne etwas zu senden, weil die API Belegnummer und Belegdatum nach dem Upload sperrt.
+
+`ustva export` braucht kein `--tax-state` mehr; ohne Angabe leitet die API das Steuernummernschema aus Steuernummer und PLZ des eigenen Firmenkontakts ab (derzeit nur Sachsen). `ustva cases --json` nennt in `supported_years` die Jahre mit amtlichem Vordruck. Für spätere Jahre antwortet die API mit `409 official_form_unavailable`; die CLI zeigt deren `message` und `supported_years`.
 
 ## Abgabeakte
 
-`filings [--page --limit --kind --period --method]`, `filing show --id`, `filing add --kind ustva --period 2026-09 --method soll --reason <grund> [--replaces-id <id>]` und `filing event add --id <id> --type submitted|accepted|rejected --document-id <original-id> --reference <referenz> --note <notiz>` folgen dem Producer-Vertrag `apps/api/src/filings/contract.md`.
+`filings [--page --limit --kind --period --method]`, `filing show --id`, `filing add --kind ustva --period 2026-09 --method soll --reason <grund> [--replaces-id <id>] [--expected-snapshot-hash <hash>]` und `filing event add --id <id> --type submitted|accepted|rejected --document-id <original-id> --reference <referenz> --note <notiz> [--expected-snapshot-hash <hash>]` folgen dem Producer-Vertrag `apps/api/src/filings/contract.md`.
+
+`--expected-snapshot-hash` (64 kleine Hexzeichen) bindet den Auftrag an den geprüften Stand: bei `filing add` der `snapshot_hash` aus `ustva preview --json`, bei `filing event add` der `snapshot_hash` der Akte aus `filing show`. Weicht der Stand ab, antwortet die API `409 filing_stale` und speichert nichts.
 
 Diese Befehle dokumentieren externe Übermittlung und Rückmeldung. Sie versenden nichts an ELSTER und bestätigen keine behördliche Annahme. `external_acceptance_verified: false` und `submission_ready: false` bleiben unverändert. Das Original muss vorher archiviert sein. Die API prüft Mandant, Rolle, Scopes, Periode, Korrekturfolge und Ereignisreihenfolge. Der Producer-Vertrag unterstützt aktuell Monate und Quartale 2026. Jahresperioden und andere Jahre sind kein unterstützter Live-Pfad.
 
@@ -833,7 +859,34 @@ Der reduzierte CLI-Testkern enthält keine vollständige Filings-/Closings-Adapt
 
 ## Berechtigungen
 
-Die CLI verwendet gespeicherte API-Tokens, keine Session-Cookies. Token-Neuanlage und Benutzerverwaltung verlangen aktuell eine Web-Session. Die zugehörigen Adapter bleiben adressierbar, reichen `session_required` aber als Fehler durch. Sie umgehen den Guard nicht. Bei `tokens create` werden optionale `--scopes '<JSON-Array>'` und `--expires-in-days` typisiert weitergereicht; damit wird die Sessionpflicht nicht aufgehoben.
+Die CLI verwendet gespeicherte API-Tokens, keine Session-Cookies. GET braucht den Scope `read`, jeder POST, PUT, PATCH und DELETE `write`, auch schreibfreie Vorschauen. Die Blatthilfe (`<befehl> --help`) und `commands --json` (`permissions`) nennen die Berechtigung je Befehl. Bankzugänge, Passwörter und Sessions bleiben in der Inhaber-Web-Session; für Bankaktionen gibt es keine CLI-Befehle.
+
+## Benutzer, Einladungen und Tokens
+
+Benutzer, Einladungen und Tokens lassen sich mit dem Token eines Owners verwalten, der den Scope `admin` hat. Zum Lesen braucht er zusätzlich `read`, für Änderungen `write`.
+
+```sh
+openfibu users --json
+openfibu user invite --email kollegin@example.com --role member
+openfibu user update --id '<user-id>' --role owner
+openfibu user update --id '<user-id>' --disabled true
+openfibu invitations --json
+openfibu invitation revoke --id '<invitation-id>'
+openfibu tokens --json
+openfibu token create --name 'Agent Buchhaltung' --scopes '["read","write"]' --expires-in-days 14 --json > /privater/pfad/agent-token.json
+openfibu token revoke --id '<token-id>'
+```
+
+Die alten Namen `tokens ls`, `tokens create` und `tokens revoke` bleiben als Aliase gültig, ebenso `user list`, `invitation list` und `token list`.
+
+`user invite` gibt das Einladungstoken (`vai_` plus 64 Hexzeichen) genau einmal auf stdout aus. Im Klartext erscheint es als Einladungslink `<instanz>/accept-invitation?code=…`, mit `--json` im Feld `invite_token` der Rohantwort. Später ist es nicht mehr abrufbar; bei Verlust die Einladung widerrufen und neu einladen. `user update` ändert `role` und `disabled`. Die API lehnt die Änderung der eigenen Inhaberrolle ab (`400 cannot_change_self`) und schützt den letzten aktiven Owner (`400 last_owner`). Eine vorhandene E-Mail liefert `409 user_exists`.
+
+`tokens` zeigt eigene Tokens, ein Owner-Token mit `admin` alle Tokens des Mandanten. `token create` gibt den neuen Token (`va_` plus 48 Hexzeichen) genau einmal auf stdout aus, mit `--json` im Feld `token`. Er steht nie auf stderr oder in der `--debug`-Ausgabe; Fehlertexte redigieren `va_…` und `vai_…`. Zwei Schutzregeln der API gelten für die Anlage per Token:
+
+- `--scopes` darf nur Scopes enthalten, die der aufrufende Token selbst hat. Sonst `403 token_scope_exceeded`.
+- Der neue Token darf nicht später ablaufen als der aufrufende, und ein befristeter Token kann keinen unbefristeten anlegen (`--no-expiry`). Sonst `403 token_expiry_exceeded`. Ohne `--expires-in-days` gelten 30 Tage; läuft der eigene Token früher ab, `--expires-in-days` innerhalb seiner Restlaufzeit angeben.
+
+Die deutsche `message` der API gibt die CLI bei Fehlern aus, im JSON-Fehler als Feld `message`. Bei `insufficient_scope`, `owner_only`, `cannot_change_self`, `last_owner` und den beiden Token-Regeln folgt ein kurzer Hinweis. Nach einem unklaren Ausgang von `user invite` oder `token create` zuerst `invitations` bzw. `tokens` lesen; das Geheimnis lässt sich nicht erneut abrufen, also gegebenenfalls widerrufen und neu anlegen.
 
 `user accept-invitation --instance <url> --token <vai_...> --password-file <datei>` ist öffentlich. Es sendet keinen Authorization-Header. Die Passwortdatei muss eine reguläre Datei ohne Gruppen-/Weltrechte sein. Ihre Bytes werden als UTF-8 exakt gelesen, einschließlich Leerzeichen und Zeilenumbrüchen. Das Einladungstoken verlangt `vai_` plus 64 kleine Hex-Zeichen. Das Passwort erscheint nicht als Prozessargument.
 

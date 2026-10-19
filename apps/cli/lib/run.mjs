@@ -4,11 +4,15 @@ import { CAPTURE_POLICY_ACCESS, CLOSING_HELP, controlIssueLines, INVOICE_PDF_HEL
 import { parseArgs, validateFlags } from './args.mjs';
 import { ApiError, UsageError, assertInstance, health, request, validateInstance, withTransportOptions } from './client.mjs';
 import { changeContext, getContext, listContexts, resolveSelection, tokenProvenance, deleteApiKey, getApiKey, getInstanceEntry, instanceKey, listInstances, loadConfig, redact, saveApiKey, saveConfig } from './config.mjs';
-import { aliasesFor, buildCatalog, completionScript, GLOBAL_FLAGS, leafHelp, llmsDocs, LOCAL_FLAGS, VERSION } from './catalog.mjs';
+import { aliasesFor, buildCatalog, completionScript, GLOBAL_FLAGS, leafHelp, llmsDocs, LOCAL_FLAGS, permissionText, VERSION } from './catalog.mjs';
 import { readLoginToken } from './token-input.mjs';
 import { INVOICE_TEMPLATE_HELP } from './invoice-template-commands.mjs';
 import { requiredFieldLines } from './invoice-inputs.mjs';
 import { MONTHLY_SERVICE_HELP } from './invoice-monthly-commands.mjs';
+import { REMINDER_HELP } from './reminder-commands.mjs';
+import { PERIOD_HELP } from './period-commands.mjs';
+import { OVERVIEW_HELP } from './overview-commands.mjs';
+import { ADMIN_HELP } from './admin-commands.mjs';
 
 export const HANDLERS = {
   bookings: C.cmdBookings,
@@ -38,11 +42,11 @@ export const HANDLERS = {
   quotes: (a, c) => C.cmdInvoices(a, c, 'quote'),
   'quote add': (a, c) => C.cmdInvoiceAdd(a, c, 'quote'),
   'quote rm': (a, c) => C.cmdInvoiceRm(a, c, 'quote'),
-  reminders: C.cmdReminders, 'reminder add': C.cmdReminderAdd,
+  reminders: C.cmdReminders,
   assets: C.cmdAssets, 'asset add': C.cmdAssetAdd,
   'asset update': C.cmdAssetUpdate, 'asset rm': C.cmdAssetRm, 'asset schedule': C.cmdAssetSchedule,
   dashboard: C.cmdDashboard, euer: C.cmdEuer, 'open-items': C.cmdOpenItems,
-  'tokens create': C.cmdTokensCreate, 'tokens ls': C.cmdTokensLs, 'tokens revoke': C.cmdTokensRevoke,
+  'token create': C.cmdTokensCreate, tokens: C.cmdTokensLs, 'token revoke': C.cmdTokensRevoke,
   'number-ranges': C.cmdNumberRanges,
   'number-ranges list': (a, c) => C.cmdNumberRanges(a, c, 'list'),
   'number-ranges ensure': (a, c) => C.cmdNumberRanges(a, c, 'ensure'), setup: C.cmdSetup,
@@ -53,7 +57,7 @@ export const HANDLERS = {
 export const ALIASES = aliasesFor(HANDLERS);
 export const CATALOG = buildCatalog(HANDLERS, ALIASES);
 const LOCAL_COMMANDS = Object.keys(LOCAL_FLAGS);
-const HELP = { booking: C.BOOKING_HELP, document: C.DOCUMENT_HELP, account: C.ACCOUNT_HELP, contact: C.CONTACT_HELP, category: C.CATEGORY_HELP, article: C.ARTICLE_HELP, invoice: C.INVOICE_HELP, quote: C.QUOTE_HELP, reminder: C.REMINDERS_HELP, asset: C.ASSET_HELP, export: C.EXPORT_HELP, tokens: C.TOKENS_HELP, 'number-ranges': C.NUMBER_RANGES_HELP, setup: C.SETUP_HELP };
+const HELP = { booking: C.BOOKING_HELP, document: C.DOCUMENT_HELP, account: C.ACCOUNT_HELP, contact: C.CONTACT_HELP, category: C.CATEGORY_HELP, article: C.ARTICLE_HELP, invoice: C.INVOICE_HELP, quote: C.QUOTE_HELP, reminder: C.REMINDERS_HELP, asset: C.ASSET_HELP, export: C.EXPORT_HELP, tokens: C.TOKENS_HELP, token: C.TOKENS_HELP, user: ADMIN_HELP, invitation: ADMIN_HELP, 'number-ranges': C.NUMBER_RANGES_HELP, setup: C.SETUP_HELP };
 HELP['booking journal'] = CATALOG.commands.find((command) => command.name === 'booking journal').summary;
 HELP['invoice tax-supplement'] = `${INVOICE_PDF_HELP}\n\n${TAX_SUPPLEMENT_HELP}`;
 HELP['invoice tax-supplement draft'] = TAX_SUPPLEMENT_DRAFT_HELP;
@@ -62,7 +66,24 @@ HELP['invoice-template'] = INVOICE_TEMPLATE_HELP;
 HELP['invoice service-event'] = MONTHLY_SERVICE_HELP;
 HELP.closings = CLOSING_HELP;
 HELP.closecalc = CLOSING_HELP;
+HELP.reminder = `${C.REMINDERS_HELP}\n\n${REMINDER_HELP}`;
+HELP.period = `${PERIOD_HELP}\n${OVERVIEW_HELP}`;
+HELP.dashboard = `${CATALOG.commands.find((command) => command.name === 'dashboard').summary}\n${OVERVIEW_HELP}`;
+// Options the API rejects for this command; refuse before sending anything.
+const LOCKED_OPTIONS = {
+  'document update': { date: 'document_locked', number: 'document_locked' },
+};
 const GLOBAL = GLOBAL_FLAGS;
+const ADMIN_COMMANDS = ['users', 'user invite', 'user update', 'invitations', 'invitation revoke', 'tokens', 'token create', 'token revoke'];
+// Hints for user/invitation/token administration; the server message comes first.
+const ADMIN_HINTS = {
+  token_scope_exceeded: 'Der neue Token darf nur Scopes haben, die der aufrufende Token selbst hat. --scopes verkleinern oder den Token in der Web-Session unter /settings/tokens anlegen.',
+  token_expiry_exceeded: 'Der neue Token darf nicht später ablaufen als der aufrufende. Ohne Angabe gelten 30 Tage: --expires-in-days höchstens mit der in der Meldung genannten Zahl Tage wählen. Einen unbefristeten Token (--no-expiry) kann nur ein unbefristeter Token oder die Web-Session anlegen.',
+  owner_only: 'Nur Inhaber verwalten Benutzer, Einladungen und fremde Tokens. Den Token eines Inhabers verwenden.',
+  cannot_change_self: 'Die eigene Inhaberrolle lässt sich mit dem eigenen Token oder der eigenen Session weder ändern noch sperren. Das muss ein anderer Inhaber tun.',
+  last_owner: 'Der letzte aktive Inhaber kann weder herabgestuft noch gesperrt werden. Zuerst einen weiteren Inhaber einladen oder befördern.',
+  user_exists: 'Für diese E-Mail gibt es schon einen Benutzer. Mit users prüfen; Rolle oder Sperre mit user update ändern.',
+};
 
 function print(ctx, data, text) { C.emit(ctx, text ?? JSON.stringify(data, null, 2), data); }
 function commandHelp(group, mainHelp) {
@@ -175,6 +196,8 @@ export async function run(argv, mainHelp) {
   if (!invoked) throw new UsageError(`Unbekannter Befehl: ${positional.join(' ')}. --help verwenden.`);
   const command = ALIASES[invoked] ?? invoked;
   const metadata = CATALOG.commands.find((c) => c.name === invoked);
+  const locked = Object.keys(LOCKED_OPTIONS[command] ?? {}).filter((name) => flags[name] !== undefined);
+  if (locked.length) throw new UsageError(`${locked.map((name) => `--${name}`).join(' und ')}: Belegnummer und Belegdatum sind nach dem Upload gesperrt (API 409 document_locked). Nichts gesendet. Einen falsch erfassten Beleg, soweit zulässig, mit document rm entfernen und neu hochladen.`);
   const allowed = metadata.options.map((o) => o.name);
   validateFlags(command, flags, allowed);
   flags._positional = positional.slice(invoked.split(' ').length);
@@ -222,14 +245,22 @@ export async function run(argv, mainHelp) {
       if (error instanceof ApiError && error.status === 400 && ['invoice finalize', 'invoice send'].includes(command) && flags.force === true && error.body?.error === 'force_requires_pdf') {
         error.message += '\nBei fehlender Verkäufer-Steuerkennung unterstützt --force nur den ausdrücklich gewählten PDF-Weg. --invoice-format pdf, --business-case domestic-standard und --recipient-consent true nur bei tatsächlich passendem Geschäftsfall und vorhandener Zustimmung wählen. --force ersetzt keinen Nachweis und keine gesetzliche Ausnahme. Kein automatischer Formatwechsel oder erneuter Versuch.';
       }
+      if (error instanceof ApiError && error.status === 409 && error.body?.error === 'stale_record' && ['contact update', 'article update'].includes(command)) {
+        error.message += `\nDer Datensatz wurde seit dem Lesen geändert. ${command === 'contact update' ? 'contact show' : 'article show'} --id <id> --json neu lesen, Änderung prüfen und mit dem aktuellen ${command === 'contact update' ? 'updated_at' : 'version'} erneut senden.`;
+      }
+      if (error instanceof ApiError && ADMIN_COMMANDS.includes(command)) {
+        const code = error.body?.error;
+        const hint = code === 'insufficient_scope' && metadata.permissions ? `Dieser Befehl braucht ${permissionText(metadata.permissions)}. Bestehende Tokens werden nicht hochgestuft; einen passenden Token in der Web-Session unter /settings/tokens oder mit token create eines Inhaber-Tokens anlegen.` : code === 'not_found' && command === 'invitation revoke' ? 'Keine offene Einladung mit dieser ID. Mit invitations prüfen.' : ADMIN_HINTS[code];
+        if (hint) error.message += `${typeof error.body.message === 'string' && error.body.message ? `\n${error.body.message}` : ''}\n${hint}`;
+      }
       if (error instanceof ApiError && error.status === 403) {
         const code = error.body?.error;
         if (command === 'booking capture-policy add' && ['insufficient_scope', 'owner_only'].includes(code)) {
           error.message += `\n${CAPTURE_POLICY_ACCESS}`;
         } else if (['booking capture-policy', 'booking controls'].includes(command) && code === 'insufficient_scope') {
-          error.message += '\nLesen benötigt den Token-Scope read. Einen neuen Token mit read über die berechtigte Web-Session unter /settings/tokens der zugehörigen Web-Instanz erzeugen und mit auth login --token-file <private-datei> --instance <ziel-url> anmelden.';
-        } else if (command === 'tokens create' && ['session_required', 'insufficient_scope'].includes(code)) {
-          error.message += '\nToken-Erstellung benötigt eine berechtigte Web-Session unter /settings/tokens, keine Token-Selbstprivilegierung. Dort als Owner die benötigten Scopes und die Laufzeit explizit auswählen; bestehende Tokens werden nicht hochgestuft.';
+          error.message += '\nLesen benötigt den Token-Scope read. Einen neuen Token mit read in der Web-Session unter /settings/tokens der zugehörigen Web-Instanz oder mit token create eines Inhaber-Tokens anlegen und mit auth login --token-file <private-datei> --instance <ziel-url> anmelden.';
+        } else if (code === 'insufficient_scope' && ['reminder preview', 'booking settle preview', 'invoice preview', 'quote preview'].includes(command)) {
+          error.message += '\nDie Vorschau schreibt nichts, ist aber ein POST: Der Token braucht den Scope write.';
         }
       }
       throw error;
@@ -249,6 +280,12 @@ export function reportError(error, json) {
   if (['period_lock_blocked', 'period_lock_changed'].includes(body.error)) {
     for (const name of ['blocking_issues', 'warning_issues']) if (Array.isArray(body[name])) result[name] = body[name].filter((item) => item && typeof item.id === 'string' && typeof item.code === 'string' && typeof item.message === 'string').map(({ id, code, message }) => ({ id, code, message }));
   }
+  // UStVA/ELSTER: keep the API's user-facing message and the supported years (form-years.ts).
+  const ustvaCodes = ['official_form_unavailable', 'elster_schema_unavailable', 'tax_state_unsupported', 'bad_period', 'own_company_ambiguous', 'ustva_blocked', 'contains_drafts'];
+  if (ustvaCodes.includes(body.error)) {
+    for (const name of ['message', 'reason', 'year', 'supported_years', 'supported_schema', 'supported', 'checked_at', 'blocking_reasons', 'candidates']) if (body[name] !== undefined) result[name] = body[name];
+  }
+  if (body.error === 'stale_record') result.server_response = body;
   if (['invoice_required_fields', 'missing_service_timing', 'idempotency_conflict'].includes(body.error) || (typeof body.error === 'string' && body.error.startsWith('tax_supplement_'))) {
     // Keep API diagnostics intact for agents, including fields added by the server.
     // The existing token redaction still applies to all stderr output below.
@@ -268,11 +305,20 @@ export function reportError(error, json) {
     'Zuerst invoice show <uuid> --json lesen. --document-settings enthält {"service_timing":{"mode":"…"}} samt übrigen gewünschten Dokumenteinstellungen. Bei Moduswechsel nur inaktive Wurzelfelder ausdrücklich auf null setzen; Positionszeiträume getrennt prüfen.',
     'Korrektur mit invoice update <uuid> --expected-version <draft_version>. Fehlende tatsächliche Angaben erfragen, keine Daten erfinden. Eine zukünftige Abrechnung bestätigt keine Erbringung. Beispiele: invoice update --help.',
   ] : [];
+  // Other API errors may carry a German message. Show it once, also in JSON.
+  if (typeof body.message === 'string' && body.message && result.message === undefined) result.message = body.message;
+  const serverMessage = typeof body.message === 'string' && body.message && !ustvaCodes.includes(body.error) && !timingError && !result.detail.includes(body.message) ? body.message : undefined;
+  if (body.error === 'idempotency_key_used' && typeof body.id === 'string') result.id = body.id;
   const issueLines = (title, issues) => ['period_lock_blocked', 'period_lock_changed'].includes(body.error)
     ? [title, ...issues.map((item) => `  ${item.id}: ${item.code}: ${item.message}`)]
     : controlIssueLines(title, issues);
+  const ustvaLines = ustvaCodes.includes(body.error) ? [
+    ...(typeof body.message === 'string' ? [body.message] : []),
+    ...(Array.isArray(body.supported_years) ? [`Unterstützte Jahre: ${body.supported_years.join(', ')} (ustva cases --json)`] : []),
+    ...(Array.isArray(body.supported) ? [`Unterstützt: ${body.supported.join(', ')}`] : []),
+  ] : [];
   const output = json ? `${JSON.stringify(result, null, 2)}\n` : [
-    `✗ ${result.detail}`, ...requiredFieldLines(result.fields), ...timingLines,
+    `✗ ${result.detail}`, ...(serverMessage ? [serverMessage] : []), ...ustvaLines, ...requiredFieldLines(result.fields), ...timingLines,
     ...(result.blocking_issues ? issueLines('Blocker [blocking_issues]', result.blocking_issues) : []),
     ...(result.warning_issues ? issueLines('Interne Hinweise [warning_issues, nicht blockierend]', result.warning_issues) : []),
   ].join('\n') + '\n';

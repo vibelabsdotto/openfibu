@@ -208,15 +208,15 @@ export async function upload(instance, { path = "/", query, token, fields = {}, 
  * straight to a file.
  * @throws ApiError / UsageError
  */
-export async function download(instance, { path = "/", query, token, out, timeoutMs = 60_000, verifySha256 = false } = {}) {
+export async function download(instance, { method = "GET", path = "/", query, body, token, out, timeoutMs = 60_000, verifySha256 = false } = {}) {
   if (!out) throw new UsageError("Download needs --out <file>");
-  const buf = await requestBytes(instance, { path, query, token, timeoutMs, verifySha256 });
+  const buf = await requestBytes(instance, { method, path, query, body, token, timeoutMs, verifySha256 });
   writePrivate(out, buf);
   return { ok: true, out, bytes: buf.length };
 }
 
-/** Read binary bytes through the same authenticated, bounded transport. */
-export async function requestBytes(instance, { path = "/", query, token, timeoutMs = 60_000, verifySha256 = false } = {}) {
+/** Read binary bytes through the same authenticated, bounded transport. POST only for write-free previews. */
+export async function requestBytes(instance, { method = "GET", path = "/", query, body, token, timeoutMs = 60_000, verifySha256 = false } = {}) {
   const base = instance.replace(/\/+$/, "");
   let target = `${base}${path}`;
   if (query) {
@@ -229,10 +229,12 @@ export async function requestBytes(instance, { path = "/", query, token, timeout
     if (s) target += `?${s}`;
   }
   const { res, content } = await fetchBody(target, base, {
-    method: "GET",
+    method,
     headers: {
+      ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
       ...(token ? { Authorization: `Bearer ${token}` } : {})
-    }
+    },
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {})
   }, timeoutMs, true);
   if (!res.ok) {
     const text = content;

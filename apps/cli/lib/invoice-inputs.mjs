@@ -12,8 +12,18 @@ export const INVOICE_REQUIRED_FIELDS_HELP = `Vollständige Rechnungsentwürfe un
   send stellt gewöhnliche Entwürfe vor Versand aus; bei Providerfehler bleibt das Original.
   Für kontrollierten Versand --confirm-send --idempotency-key <eigene-versand-uuid> ergänzen.
   Format und Zustimmung sind Ausstellungsoptionen, keine add/update-Felder.
-  ZUGFeRD beim finalize/send ausdrücklich mit --invoice-format zugferd wählen,
-  ohne PDF-Geschäftsfall-/Zustimmungsflags. Grenzen: invoice finalize --help.
+  Neue Entwürfe speichern das Format ZUGFeRD. finalize/send ohne Formatwahl stellt im
+  gespeicherten Format aus (ältere Entwürfe XRechnung). PDF oder XRechnung beim
+  finalize/send ausdrücklich wählen. Grenzen: invoice finalize --help.
+  Rabatte: items[].discount je Position und document_settings.discount für die ganze
+  Rechnung, jeweils {"kind":"percent"|"amount","value":"10"} (Prozent bzw. EUR-Betrag als
+  Dezimalstring). PDF, ZUGFeRD, XRechnung, Buchung und UStVA rechnen identisch.
+  items[].name ist der Positionstitel, description die Beschreibung darunter.
+  Weitere document_settings: subject, header_text, footer_text (Betreff, Einleitung,
+  Schlusstext), cash_discount (Skonto {"days":7,"percent":"2"}), contact_person,
+  cost_center, payment_method (bank_transfer, cash, direct_debit nur ZUGFeRD).
+  Referenz oder Leitweg-ID ist --buyer-reference. Unbekannte Schlüssel lehnt die API ab.
+  invoice preview erzeugt das Entwurfs-PDF, ohne zu speichern.
   invoice pdf <uuid> --out ./rechnung.pdf lädt das PDF. PDF ist keine XRechnung;
   invoice xml kann für PDF-Originale kein XML liefern. Nach jedem Schreiben invoice show --json.
   --document-settings '<JSON-Objekt>' wird unverändert als document_settings gesendet.
@@ -96,7 +106,7 @@ export function draftFields(args, body, create = false) {
     if (args[name] !== undefined) body[name.replaceAll('-', '_')] = args[name] === 'null' ? null : args[name];
   }
   if (create) body.idempotency_key = invoiceUuid(args['idempotency-key'], 'idempotency-key');
-  else if (args['expected-version'] !== undefined || Object.keys(body).some((k) => k !== 'status')) body.expected_version = invoiceVersion(args['expected-version']);
+  else if (args['expected-version'] !== undefined || Object.keys(body).some((k) => k !== 'status' && k !== 'cancel_reason')) body.expected_version = invoiceVersion(args['expected-version']);
   return body;
 }
 

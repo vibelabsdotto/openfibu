@@ -74,8 +74,10 @@ export async function uploadContactLogo(args, id) {
     if (error instanceof ApiError) {
       if (error.body?.error === 'logo_own_company_required') error.message = ownCompanyMessage;
       else if (error.body?.error === 'logo_invalid_image') error.message = 'Die Datei ist kein unterstütztes PNG-/JPEG-Bild oder beschädigt. Bildgrenzen: höchstens 2048 Pixel je Seite und 4000000 Pixel insgesamt; PNG mit 8 Bit, ohne Interlacing oder Animation.';
+      else if (['logo_jpeg_too_large', 'logo_dimensions_too_large', 'logo_resize_busy', 'logo_resize_failed'].includes(error.body?.error) && error.body?.message) error.message = error.body.message;
       else if (error.status === 413 || error.body?.error === 'logo_too_large') error.message = 'Das Firmenlogo darf höchstens 2 MB haben, also 2097152 Bytes.';
-      if (error.status === 0 || error.status >= 500 || error.body?.error === 'invalid_response') error.message += ` Logo-Upload-Ausgang unklar. contact show --id ${id} --json und die Logo-Bytes zurücklesen; nicht blind erneut hochladen.`;
+      // 503 logo_resize_failed stored nothing; the outcome is known.
+      if ((error.status === 0 || error.status >= 500 || error.body?.error === 'invalid_response') && error.body?.error !== 'logo_resize_failed') error.message += ` Logo-Upload-Ausgang unklar. contact show --id ${id} --json und die Logo-Bytes zurücklesen; nicht blind erneut hochladen.`;
     }
     throw error;
   }
@@ -87,6 +89,8 @@ export async function uploadContactLogo(args, id) {
     if (!isOwnCompany(after) || typeof after.company_details?.logo_path !== 'string' || !after.company_details.logo_path || after.company_details.logo_path !== saved.company_details?.logo_path) throw new UsageError('Das gespeicherte Firmenlogo wurde nicht unverändert zurückgelesen.');
     if (!sameDetails(before.company_details, after.company_details)) throw new UsageError('Die übrigen Firmendetails haben sich während des Logoauftrags geändert. Keine automatische Wiederherstellung.');
     const bytes = await requestBytes(url, { path: `${path}/logo`, token: key });
+    // An oversized PNG is stored as a scaled-down copy; then only the reference is compared.
+    if (uploaded?.logo_resized === true) return { ...data, logo_resized: true };
     if (bytes.length !== file.fileBytes.length || digest(bytes) !== digest(file.fileBytes)) throw new UsageError('Die zurückgelesenen Logo-Bytes stimmen nicht mit der Datei überein, SHA-256-Prüfung fehlgeschlagen.');
     return data;
   } catch (error) {

@@ -8,10 +8,11 @@ import { ApiError, UsageError, connect, download, request, upload } from "./clie
 import { booleanFlag, integerFlag, jsonFlag, LIST_FLAGS, listQuery } from "./fields.mjs";
 import { dateFlag, invoiceFinalizeBody, invoiceSendBody, invoiceTracking, invoiceDeliveryLabel, INVOICE_PDF_HELP, TAX_SUPPLEMENT_HELP, PENDING_TAX_FLAGS, positiveEuroFlag } from "./financial-commands.mjs";
 import { BOOKING_TAX_HELP, BOOKING_TAX_FLAGS, bookingLifecycleLabel, bookingTaxFields, bookingTaxLines, copyBookingTax, sameBookingId, validateBookingFilters, writeBooking } from "./booking-tax.mjs";
-import { draftDetails, draftFields, draftItemInput, INVOICE_REQUIRED_FIELDS_HELP } from "./invoice-inputs.mjs";
+import { draftDetails, draftFields, draftItemInput, invoiceVersion, INVOICE_REQUIRED_FIELDS_HELP } from "./invoice-inputs.mjs";
 import { monthlyFinalizeBody, monthlyPaymentBody, MONTHLY_PAYMENT_FLAGS, MONTHLY_SERVICE_HELP } from "./invoice-monthly-commands.mjs";
 import { removeWorkflowRecord, WORKFLOW_REMOVAL_HELP } from "./workflow-removal.mjs";
 import { uploadContactLogo } from "./contact-logo.mjs";
+import { randomUUID } from "node:crypto";
 
 /** Parsed flag bag — `instance` and `json` are reserved, everything else is a command flag. */
 export function flag(args, ...names) {
@@ -130,8 +131,8 @@ export const COMMAND_FLAGS = {
   health: GLOBAL_FLAGS,
   bookings: [...GLOBAL_FLAGS, "type", "from", "to", "coa", "contact", "currency", "min", "max", "limit", "page"],
   "booking show": [...GLOBAL_FLAGS, "id"],
-  "booking add": [...GLOBAL_FLAGS, "type", "date", "amount", "tax-date", "tax-rate", "tax-amount", "currency", "coa", "counter-coa", "contact", "category", "doc-number", "document-number", "iban", "notes", "status"],
-  "booking update": [...GLOBAL_FLAGS, "id", "type", "date", "amount", "tax-date", "tax-rate", "tax-amount", "currency", "coa", "counter-coa", "contact", "category", "doc-number", "document-number", "iban", "notes", "status"],
+  "booking add": [...GLOBAL_FLAGS, "type", "date", "amount", "tax-date", "tax-rate", "tax-amount", "currency", "coa", "counter-coa", "contact", "category", "doc-number", "document-number", "iban", "notes", "rationale", "status"],
+  "booking update": [...GLOBAL_FLAGS, "id", "type", "date", "amount", "tax-date", "tax-rate", "tax-amount", "currency", "coa", "counter-coa", "contact", "category", "doc-number", "document-number", "iban", "notes", "rationale", "status"],
   "booking rm": [...GLOBAL_FLAGS, "id"],
   "booking reverse": [...GLOBAL_FLAGS, "id", "reason"],
   "booking link-doc": [...GLOBAL_FLAGS, "id", "document-id"],
@@ -139,8 +140,8 @@ export const COMMAND_FLAGS = {
   "booking suggest": [...GLOBAL_FLAGS, "bank-id"],
   documents: [...GLOBAL_FLAGS, "search", "from", "to", "limit", "page"],
   "document show": [...GLOBAL_FLAGS, "id"],
-  "document add": [...GLOBAL_FLAGS, "file", "date", "info", "number"],
-  "document update": [...GLOBAL_FLAGS, "id", "date", "info", "number"],
+  "document add": [...GLOBAL_FLAGS, "file", "date", "info", "number", "counterparty", "amount", "currency"],
+  "document update": [...GLOBAL_FLAGS, "id", "info", "counterparty", "amount", "currency"],
   "document rm": [...GLOBAL_FLAGS, "id"],
   accounts: GLOBAL_FLAGS,
   "account add": [...GLOBAL_FLAGS, "name", "holder", "iban", "bic", "bank-name", "skr-account", "cash"],
@@ -175,22 +176,21 @@ export const COMMAND_FLAGS = {
   "invoice pdf": [...GLOBAL_FLAGS, "id", "out"],
   "invoice xml": [...GLOBAL_FLAGS, "id", "out"],
   quotes: [...GLOBAL_FLAGS, "status", "limit", "page"],
-  "quote add": [...GLOBAL_FLAGS, "contact-id", "item", "items", "valid-until", "notes"],
+  "quote add": [...GLOBAL_FLAGS, "contact-id", "item", "items", "valid-until", "notes", "document-settings"],
   "quote convert": [...GLOBAL_FLAGS, "id"],
   "quote rm": [...GLOBAL_FLAGS, "id"],
   reminders: [...GLOBAL_FLAGS, "due-within-days"],
-  "reminder add": [...GLOBAL_FLAGS, "invoice-id", "level", "notes"],
   assets: [...GLOBAL_FLAGS, "method", "limit", "page"],
   "asset add": [...GLOBAL_FLAGS, "name", "category-id", "category", "acquired-at", "cost", "method", "useful-life", "notes"],
   "asset update": [...GLOBAL_FLAGS, "id", "name", "category-id", "category", "acquired-at", "cost", "method", "useful-life", "notes"],
   "asset rm": [...GLOBAL_FLAGS, "id"],
   "asset schedule": [...GLOBAL_FLAGS, "id"],
-  dashboard: [...GLOBAL_FLAGS, "year", "account-id"],
+  dashboard: [...GLOBAL_FLAGS, "year", "account-id", "basis", "include-drafts"],
   euer: [...GLOBAL_FLAGS, "year"],
   "open-items": GLOBAL_FLAGS,
-  "tokens create": [...GLOBAL_FLAGS, "name", "scopes", "expires-in-days", "no-expiry"],
-  "tokens ls": GLOBAL_FLAGS,
-  "tokens revoke": [...GLOBAL_FLAGS, "id"],
+  "token create": [...GLOBAL_FLAGS, "name", "scopes", "expires-in-days", "no-expiry"],
+  tokens: [...GLOBAL_FLAGS],
+  "token revoke": [...GLOBAL_FLAGS, "id"],
   "number-ranges": GLOBAL_FLAGS,
   "number-ranges list": GLOBAL_FLAGS,
   "number-ranges ensure": [...GLOBAL_FLAGS, "kind", "prefix", "letter", "year", "current"],
@@ -203,13 +203,18 @@ for (const key of ["bookings", "documents", "accounts", "skr", "contacts", "arti
 for (const key of ["contact add", "contact update"]) COMMAND_FLAGS[key].push("addresses", "types", "roles", "role", "logo-path");
 for (const key of ["skr add", "skr update"]) COMMAND_FLAGS[key].push("is-default", "show-in-menu");
 for (const key of ["article add", "article update"]) COMMAND_FLAGS[key].push("description");
+for (const key of ["contact add", "article add"]) COMMAND_FLAGS[key].push("idempotency-key");
 for (const key of ["invoice add", "invoice update", "quote add"]) COMMAND_FLAGS[key].push("contact-id", "item", "items", "delivery-date", "buyer-reference", "seller-snapshot", "buyer-snapshot", "valid-until", "issue-date", "due-date");
 COMMAND_FLAGS["invoice update"].push("status");
-COMMAND_FLAGS["quote update"] = [...COMMAND_FLAGS["invoice update"]];
+COMMAND_FLAGS["quote update"] = [...COMMAND_FLAGS["invoice update"], "document-settings"];
 for (const key of ["invoice add", "invoice update"]) COMMAND_FLAGS[key].push("seller-contact-id", "payment-terms", "document-settings", "service-period-start", "service-period-end");
 COMMAND_FLAGS["invoice send"].push("format", "invoice-format", "business-case", "recipient-consent");
 COMMAND_FLAGS["invoice add"].push("idempotency-key");
-COMMAND_FLAGS["invoice update"].push("expected-version");
+COMMAND_FLAGS["quote add"].push("idempotency-key");
+COMMAND_FLAGS["quote update"].push("expected-version");
+COMMAND_FLAGS["invoice update"].push("expected-version", "cancel-reason");
+COMMAND_FLAGS["contact update"].push("expected-updated-at");
+COMMAND_FLAGS["article update"].push("expected-version");
 COMMAND_FLAGS["invoice finalize"].push("monthly-services");
 COMMAND_FLAGS["invoice payment add"].push(...MONTHLY_PAYMENT_FLAGS);
 for (const key of ["booking add", "booking update"]) COMMAND_FLAGS[key] = [...new Set([...COMMAND_FLAGS[key], ...BOOKING_TAX_FLAGS])];
@@ -309,9 +314,11 @@ Usage:
   openfibu booking add --type bank|entry --date <iso> --amount <eur>
                               [--tax-rate <n>] [--coa <id>] [--counter-coa <id>]
                               [--contact <id>] [--category <id>] [--doc-number <v>]
-                              [--iban <v>] [--currency EUR] [--notes <v>]
-                              [--status draft]
+                              [--iban <v>] [--currency EUR] [--notes <buchungstext>]
+                              [--rationale <herleitung>] [--status draft]
                               (standardmäßig draft, auch mit beiden Konten)
+  --notes ist der Buchungstext: kurz und lesbar, höchstens etwa 60 Zeichen mit
+  Leerzeichen. Kursrechnung, Rechtsgrundlage und Begründung gehören in --rationale.
   openfibu booking update --id <id> [--amount <eur> ...]
   openfibu booking rm --id <id>   (nur drafts; sonst reverse)
   openfibu booking reverse --id <id> [--reason <v>]   (Storno per Gegenbuchung)
@@ -339,6 +346,7 @@ const BOOKING_FIELDS = [
   ["document-number", "document_number"],
   ["iban", "foreign_iban"],
   ["notes", "notes"],
+  ["rationale", "rationale"],
   ["status", "status"]
 ];
 
@@ -359,7 +367,8 @@ export async function cmdBookingShow(args, ctx) {
     bookingStatusLines(b),
     `  Belegnr.: ${b.document_number ?? "—"}`,
     `  IBAN:     ${b.foreign_iban ?? "—"}`,
-    `  Notizen:  ${b.notes ?? "—"}`
+    `  Buchungstext: ${b.notes ?? "—"}`,
+    ...(b.rationale ? [`  Herleitung: ${b.rationale}`] : [])
   ];
   if (Array.isArray(b.entries) && b.entries.length) {
     lines.push(`  Splits (${b.entries.length}):`);
@@ -483,10 +492,12 @@ export async function cmdDocuments(args, ctx) {
         id: short(d.id),
         number: d.number ?? "",
         date: d.date ?? "",
+        counterparty: (d.counterparty ?? "").slice(0, 30),
+        amount: d.total_amount_eur == null ? "" : `${d.total_amount_eur} ${d.currency ?? ""}`.trim(),
         file: d.filename ?? "",
         info: (d.info ?? "").slice(0, 40)
       })),
-      ["id", "number", "date", "file", "info"]
+      ["id", "number", "date", "counterparty", "amount", "file", "info"]
     )
   );
   console.log(`\n${rows.length}/${total} Beleg(e) auf ${url}`);
@@ -497,10 +508,18 @@ export const DOCUMENT_HELP = `openfibu document — show | add | update | rm
 Usage:
   openfibu document show --id <id>
   openfibu document add <file> --date <iso> [--info <text>] [--number <v>]
-  openfibu document update --id <id> [--date <iso>] [--info <text>] [--number <v>]
+                        [--counterparty <name>] [--amount <brutto>] [--currency <ISO>]
+  openfibu document update --id <id> [--info <text>]
+                        [--counterparty <name>] [--amount <brutto>] [--currency <ISO>]
+  Belegnummer und Belegdatum sind nach dem Upload gesperrt; document update lehnt
+  --number und --date ab (API: 409 document_locked).
   openfibu document rm --id <id>
 
 Ohne --date nutzt die CLI das heutige Datum als Belegdatum (Pflichtfeld der API).
+--counterparty, --amount und --currency sind optional und stehen so auf dem Beleg:
+Gegenpartei (Lieferant oder Kunde), Bruttobetrag als Dezimalzahl (1234.56 oder 1.234,56,
+Gutschrift negativ) und ISO-Währung (EUR, USD). Ein Betrag braucht eine Währung.
+Leerer Wert (--amount "") leert das Feld. Nichts aus --info ableiten, nur Angaben vom Beleg.
 ${WORKFLOW_REMOVAL_HELP}`;
 
 export async function cmdDocumentShow(args, ctx) {
@@ -515,6 +534,8 @@ export async function cmdDocumentShow(args, ctx) {
       `  Nummer: ${d.number ?? "—"}`,
       `  Datum:  ${d.date ?? "—"}`,
       `  Datei:  ${d.filename ?? "—"}`,
+      `  Gegenpartei: ${d.counterparty || "—"}`,
+      `  Betrag: ${d.total_amount_eur == null ? "—" : `${d.total_amount_eur} ${d.currency ?? ""}`.trim()}`,
       `  Info:   ${d.info ?? "—"}`
     ].join("\n")
   );
@@ -534,7 +555,10 @@ export async function cmdDocumentAdd(args, ctx) {
     fields: {
       date,
       info: flag(args, "info"),
-      number: flag(args, "number")
+      number: flag(args, "number"),
+      counterparty: flag(args, "counterparty"),
+      total_amount_eur: flag(args, "amount"),
+      currency: flag(args, "currency")
     }
   });
   const d = data?.document ?? data;
@@ -547,10 +571,13 @@ export async function cmdDocumentUpdate(args, ctx) {
   const id = need(args, "id", "openfibu document update needs --id <id>");
   const body = {};
   copyOpts(args, body, [
-    ["date", "date"],
     ["info", "info"],
-    ["number", "number"]
+    ["counterparty", "counterparty"],
+    ["amount", "total_amount_eur"],
+    ["currency", "currency"]
   ]);
+  if (body.total_amount_eur === "") body.total_amount_eur = null;
+  if (body.currency === "") body.currency = null;
   if (Object.keys(body).length === 0) throw new UsageError("openfibu document update needs at least one field to change");
   const data = await request(url, { method: "PUT", path: `/v1/documents/${encodeURIComponent(id)}`, body, token: key });
   const d = data?.document ?? data;
@@ -735,7 +762,8 @@ export async function cmdContacts(args, ctx) {
 }
 
 export const CONTACT_DETAILS_HELP = `--registered-office überträgt den bestätigten Satzungssitz unverändert in company_details.registered_office, nicht aus der Postanschrift abgeleitet. --managing-director enthält alle Geschäftsführer, --commercial-register das Registergericht und die tatsächlich erteilte Nummer. Mehrzeilige Werte und Leerzeichen bleiben unverändert; leere Angaben bleiben leer. Firmierung einschließlich i.G. unverändert eingeben, keine Registerdaten erfinden.
-contact update --id <id> --logo-path <datei> lädt ein PNG/JPEG bis 2 MB über den Multipart-Logoendpunkt hoch, nur für Firmenkontakte mit Typ own. Keine weiteren Änderungsflags kombinieren: Der Logoauftrag sendet kein JSON-PUT und erhält die übrigen Firmendetails. Die CLI liest Kontakt und Logo-Bytes zurück und prüft SHA-256 vor der Erfolgsmeldung. --logo-path ist ein lokaler Dateipfad, kein gespeicherter invoice-logo:-Wert. Bei contact add zuerst ohne Logo anlegen, danach separat hochladen. Keine automatische Wiederholung bei unklarem Ausgang.
+contact update --id <id> --logo-path <datei> lädt ein PNG (bis 10 MB, größer als 2048 Pixel oder 2 MB wird serverseitig verkleinert, dann meldet die Antwort logo_resized und nur die Referenz wird geprüft) oder JPEG (bis 2 MB und 2048 Pixel) über den Multipart-Logoendpunkt hoch, nur für Firmenkontakte mit Typ own. Keine weiteren Änderungsflags kombinieren: Der Logoauftrag sendet kein JSON-PUT und erhält die übrigen Firmendetails. Die CLI liest Kontakt und Logo-Bytes zurück und prüft SHA-256 vor der Erfolgsmeldung. --logo-path ist ein lokaler Dateipfad, kein gespeicherter invoice-logo:-Wert. Bei contact add zuerst ohne Logo anlegen, danach separat hochladen. Keine automatische Wiederholung bei unklarem Ausgang.
+contact add und article add senden immer einen Wiederholungsschlüssel (--idempotency-key <uuid>, sonst zufällig). Bei unklarem Ausgang denselben Befehl mit demselben Schlüssel wiederholen: Der zuerst angelegte Eintrag kommt zurück (replayed:true), abweichende Angaben → 409 idempotency_conflict. Wurde der zu diesem Schlüssel angelegte Eintrag inzwischen gelöscht oder archiviert, antwortet die API 409 idempotency_key_used mit id und message. Dann nicht mit demselben Schlüssel wiederholen. Erst den Eintrag mit show --id <id> prüfen und nur bei weiterhin gewünschter Neuanlage einen neuen Schlüssel verwenden.
 Achtung bei anderen contact update-Aufträgen: Mit einem Firmenfeld wird company_details vollständig ersetzt; mit einem Personenfeld wird person_details vollständig ersetzt. Ausgelassene Detailwerte werden gelöscht bzw. auf Standardwerte zurückgesetzt. Alle zu erhaltenden Steuer-, Bank- und übrigen Detailwerte ausdrücklich mitsenden. Ein bereits gespeichertes Logo erhält die API bei Firmenupdates ohne logo_path. Ohne Details-Flags bleibt das jeweilige Objekt unverändert. Die CLI führt kein automatisches GET/Merge aus. Vorher contact show --json prüfen und nachher erneut rücklesen; parallele Änderungen vermeiden.`;
 
 export const CONTACT_HELP = `openfibu contact — show | add | update | rm
@@ -749,8 +777,10 @@ Usage:
                               Firmen: [--legal-name <v>] [--tax-id <v>] [--tax-number <v>]
                                       [--commercial-register <v>] [--managing-director <v>] [--registered-office <v>] [--iban <v>] [--bic <v>]
                               Personen: [--first-name <v>] [--last-name <v>] [--birth-date <iso>] [--position <v>]
-  openfibu contact update --id <id> [dieselben Flags wie add]
+  openfibu contact update --id <id> [dieselben Flags wie add] [--expected-updated-at <updated_at>]
   openfibu contact update --id <id> --logo-path <datei.png|datei.jpg>
+  --expected-updated-at übernimmt updated_at aus contact show unverändert. Hat ein anderer
+  Vorgang den Kontakt inzwischen geändert, antwortet die API 409 stale_record mit dem aktuellen Wert.
   openfibu contact rm --id <id>
 
 Stammdaten werden verschachtelt gesendet: --legal-name/--tax-id/--tax-number/... →
@@ -839,6 +869,24 @@ export async function cmdContactShow(args, ctx) {
   );
 }
 
+/** Contacts and products: every create carries a retry key. On an unclear
+ * outcome the same command with --idempotency-key <key> returns the entry
+ * created first instead of a duplicate. */
+function retryKey(args) {
+  const given = flag(args, "idempotency-key");
+  if (given !== undefined && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(given)) throw new UsageError("--idempotency-key braucht eine UUID.");
+  return given ?? randomUUID();
+}
+async function retryableCreate(url, path, body, key) {
+  try {
+    return await request(url, { method: "POST", path, body, token: key });
+  } catch (error) {
+    if (error instanceof ApiError && (error.status === 0 || error.status >= 500)) error.message += `\nAusgang unklar. Denselben Befehl mit --idempotency-key ${body.idempotency_key} wiederholen; ein schon angelegter Eintrag wird dann zurückgegeben, nicht doppelt angelegt.`;
+    if (error instanceof ApiError && error.status === 409 && error.body?.error === "idempotency_key_used") error.message += `${typeof error.body.message === "string" ? `\n${error.body.message}` : ""}${typeof error.body.id === "string" ? `\nBetroffene ID: ${error.body.id}` : ""}\nNicht mit demselben Schlüssel wiederholen. Erst prüfen, ob die Neuanlage noch gewünscht ist, dann einen neuen --idempotency-key verwenden.`;
+    throw error;
+  }
+}
+
 export async function cmdContactAdd(args, ctx) {
   checkUnknownFlags("contact add", args);
   if (args["logo-path"] !== undefined) throw new UsageError('Das Logo separat nach dem Anlegen mit contact update --id <id> --logo-path <datei> hochladen. Der Kontakt wurde nicht angelegt.');
@@ -848,7 +896,8 @@ export async function cmdContactAdd(args, ctx) {
   const body = buildContactBody(args);
   body.entity_type = entityType;
   body.display_name = displayName;
-  const data = await request(url, { method: "POST", path: "/v1/contacts", body, token: key });
+  body.idempotency_key = retryKey(args);
+  const data = await retryableCreate(url, "/v1/contacts", body, key);
   const c = data?.contact ?? data;
   emit(ctx, `Kontakt angelegt „${c.display_name ?? displayName}" ${c.id ?? ""}`, data);
 }
@@ -860,10 +909,15 @@ export async function cmdContactUpdate(args, ctx) {
   if (args["logo-path"] !== undefined) {
     if (Object.keys(body).length) throw new UsageError('--logo-path nicht mit weiteren Kontaktänderungen kombinieren. Logo und Stammdaten separat aktualisieren; es wurde nichts geschrieben.');
     const data = await uploadContactLogo(args, id);
-    return emit(ctx, `✓ Firmenlogo hochgeladen und bytegenau zurückgelesen ${id}. Übrige Firmendetails unverändert.`, data);
+    return emit(ctx, data?.logo_resized ? `✓ Firmenlogo auf höchstens 2048 Pixel verkleinert gespeichert ${id}. Übrige Firmendetails unverändert.` : `✓ Firmenlogo hochgeladen und bytegenau zurückgelesen ${id}. Übrige Firmendetails unverändert.`, data);
   }
   const { url, key } = connect(args.instance);
   if (Object.keys(body).length === 0) throw new UsageError("openfibu contact update needs at least one field to change");
+  if (args["expected-updated-at"] !== undefined) {
+    const expected = args["expected-updated-at"];
+    if (typeof expected !== "string" || Number.isNaN(Date.parse(expected)) || !/^\d{4}-\d{2}-\d{2}T/.test(expected)) throw new UsageError("--expected-updated-at erwartet den ISO-Zeitstempel updated_at aus contact show");
+    body.expected_updated_at = expected;
+  }
   const data = await request(url, { method: "PUT", path: `/v1/contacts/${encodeURIComponent(id)}`, body, token: key });
   const c = data?.contact ?? data;
   emit(ctx, `✓ Kontakt aktualisiert ${c.id ?? id}`, data);
@@ -958,12 +1012,19 @@ export async function cmdArticles(args, ctx) {
   console.log(`\n${rows.length}/${total} Artikel auf ${url}`);
 }
 
+export const ARTICLE_ADD_HELP = `article add sendet immer einen Wiederholungsschlüssel (--idempotency-key <uuid>, sonst zufällig). Bei unklarem Ausgang denselben Befehl mit demselben Schlüssel wiederholen: Der zuerst angelegte Artikel kommt zurück (replayed:true), abweichende Angaben → 409 idempotency_conflict. Wurde der Artikel zu diesem Schlüssel inzwischen gelöscht oder archiviert, antwortet die API 409 idempotency_key_used mit id und message. Dann nicht mit demselben Schlüssel wiederholen. Erst mit article show --id <id> prüfen und nur bei weiterhin gewünschter Neuanlage einen neuen Schlüssel verwenden.`;
+
 export const ARTICLE_HELP = `openfibu article — add | update | rm
 
 Usage:
   openfibu article add --name <v> --net-price <eur> [--unit <v>] [--tax-rate <n>]
-  openfibu article update --id <id> [--name <v> ...]
-  openfibu article rm --id <id>`;
+  openfibu article update --id <id> [--name <v> ...] [--expected-version <version>]
+  openfibu article rm --id <id>
+
+--expected-version übernimmt version aus article show unverändert (32 Hexzeichen, kein Zähler).
+Weicht der gespeicherte Stand ab, antwortet die API 409 stale_record mit der aktuellen Version.
+
+${ARTICLE_ADD_HELP}`;
 
 const ARTICLE_FIELDS = [
   ["name", "name"],
@@ -980,7 +1041,8 @@ export async function cmdArticleAdd(args, ctx) {
   const netPrice = need(args, "net-price", "openfibu article add needs --net-price <eur> (z. B. 99.00)");
   const body = { name, net_price_eur: netPrice };
   copyOpts(args, body, ARTICLE_FIELDS.filter(([o]) => !["name", "net-price"].includes(o)));
-  const data = await request(url, { method: "POST", path: "/v1/articles", body, token: key });
+  body.idempotency_key = retryKey(args);
+  const data = await retryableCreate(url, "/v1/articles", body, key);
   const a = data?.article ?? data;
   emit(ctx, `Artikel angelegt „${a.name ?? name}" ${a.id ?? ""}`, data);
 }
@@ -991,6 +1053,10 @@ export async function cmdArticleUpdate(args, ctx) {
   const body = {};
   copyOpts(args, body, ARTICLE_FIELDS);
   if (Object.keys(body).length === 0) throw new UsageError("openfibu article update needs at least one field to change");
+  if (args["expected-version"] !== undefined) {
+    if (typeof args["expected-version"] !== "string" || !/^[0-9a-f]{32}$/.test(args["expected-version"])) throw new UsageError("--expected-version erwartet version aus article show (32 kleine Hexzeichen)");
+    body.expected_version = args["expected-version"];
+  }
   const data = await request(url, { method: "PUT", path: `/v1/articles/${encodeURIComponent(id)}`, body, token: key });
   const a = data?.article ?? data;
   emit(ctx, `✓ Artikel aktualisiert ${a.id ?? id}`, data);
@@ -1045,6 +1111,10 @@ Usage:
                               [--issue-date <iso>] [--due-date <iso>] [--notes <v>]
                               [--items '[{"description":...,"quantity":1,"net_price_eur":"10.00","tax_rate":19}]']
   openfibu invoice update --id <id> [--notes <v>] [--due-date <iso>]
+  openfibu invoice update --id <id> --status cancelled [--cancel-reason <grund>]
+      storniert eine ausgestellte Rechnung; der Grund steht im Storno, sonst Standardtext
+  openfibu invoice preview --contact-id <id> --item ... --out ./vorschau.pdf
+  openfibu invoice preview --draft-id <id> --out ./vorschau.pdf   (Entwurfs-PDF, schreibt nichts)
   openfibu invoice finalize --id <id>   (draft → final, friert Nummer/Snapshots ein)
   openfibu invoice rm --id <id>
   openfibu invoice send --id <id> [--to <email>] [--cc <email>]... [--bcc <email>]...
@@ -1052,7 +1122,7 @@ Usage:
       [--booking-id <id>] [--bank-account-id <id>] [--paid-at YYYY-MM-DD]
   openfibu invoice correction add <id> --issue-date YYYY-MM-DD
       --legal-ground agreed_repayment --reason <grund> --document-id <uuid>
-      --vat-pending-account-id <uuid>
+      --vat-pending-account-id <uuid> [--idempotency-key <uuid>]
   openfibu invoice refunds <id>
   openfibu invoice refund add <id> --source-payment-id <uuid>
       --kind consideration|overpayment --amount <eur> --refunded-at YYYY-MM-DD
@@ -1076,7 +1146,7 @@ ${INVOICE_PDF_HELP}
 ${TAX_SUPPLEMENT_HELP}`;
 
 /** --item "Text | Menge | Nettopreis | Steuer" (repeatable) + --items JSON → invoice items. */
-function invoiceItems(args, required, update = false) {
+export function invoiceItems(args, required, update = false) {
   const items = [];
   const rawJson = flag(args, "items");
   if (rawJson !== undefined) {
@@ -1153,8 +1223,13 @@ export async function cmdInvoiceAdd(args, ctx, docType = "invoice") {
     ["notes", "notes"]
   ]);
   for (const name of ["seller-snapshot", "buyer-snapshot"]) if (args[name] !== undefined) body[name.replaceAll("-", "_")] = jsonFlag(args[name], name, "object");
+  if (docType === "quote" && args["document-settings"] !== undefined) body.document_settings = jsonFlag(args["document-settings"], "document-settings", "object");
   if (docType === "invoice") draftFields(args, body, true);
-  const data = await request(url, { method: "POST", path: docType === "quote" ? "/v1/quotes" : "/v1/invoices", body, token: key });
+  // Quotes share the draft retry identity: given or random key, same key on an unclear outcome.
+  if (docType === "quote") body.idempotency_key = retryKey(args);
+  const data = docType === "quote"
+    ? await retryableCreate(url, "/v1/quotes", body, key)
+    : await request(url, { method: "POST", path: "/v1/invoices", body, token: key });
   const inv = data?.invoice ?? data;
   emit(ctx, `${docType === "quote" ? "Angebot" : "Rechnung"} angelegt ${inv.number ?? inv.id ?? ""}`, data);
 }
@@ -1168,12 +1243,16 @@ export async function cmdInvoiceUpdate(args, ctx, docType = "invoice") {
     ["due-date", "due_date"],
     ["issue-date", "issue_date"], ["valid-until", "valid_until"],
     ["contact-id", "contact_id"], ["delivery-date", "delivery_date"],
-    ["buyer-reference", "buyer_reference"], ["status", "status"]
+    ["buyer-reference", "buyer_reference"], ["status", "status"], ["cancel-reason", "cancel_reason"]
   ]);
+  if (body.cancel_reason !== undefined && body.status !== "cancelled") throw new UsageError("--cancel-reason nur zusammen mit --status cancelled bei einer ausgestellten Rechnung");
   if (args.item !== undefined || args.items !== undefined) body.items = invoiceItems(args, false, docType === "invoice");
   for (const name of ["seller-snapshot", "buyer-snapshot"]) if (args[name] !== undefined) body[name.replaceAll("-", "_")] = jsonFlag(args[name], name, "object");
+  if (docType === "quote" && args["document-settings"] !== undefined) body.document_settings = jsonFlag(args["document-settings"], "document-settings", "object");
   if (docType === "invoice") draftFields(args, body);
-  if (Object.keys(body).filter((field) => field !== "expected_version").length === 0) throw new UsageError("openfibu invoice update needs at least one field to change");
+  // Like invoice drafts: every content edit of a quote draft names its draft_version.
+  if (docType === "quote" && (args["expected-version"] !== undefined || Object.keys(body).some((k) => k !== "status" && k !== "cancel_reason"))) body.expected_version = invoiceVersion(args["expected-version"]);
+  if (Object.keys(body).filter((field) => !["expected_version", "cancel_reason"].includes(field)).length === 0) throw new UsageError("openfibu invoice update needs at least one field to change");
   const data = await request(url, { method: "PUT", path: `/v1/${docType === "quote" ? "quotes" : "invoices"}/${encodeURIComponent(id)}`, body, token: key });
   const inv = data?.invoice ?? data;
   emit(ctx, `✓ Rechnung aktualisiert ${inv.number ?? inv.id ?? id}`, data);
@@ -1273,19 +1352,30 @@ export async function cmdInvoiceFile(args, ctx, kind) {
   emit(ctx, `✓ ${label} gespeichert: ${out} (${result.bytes} Bytes)`, { instance: url, ...result });
 }
 
-export const QUOTE_HELP = `openfibu quote — add | convert | rm
+export const QUOTE_HELP = `openfibu quote — add | update | preview | convert | rm
 
 Usage:
   openfibu quote add --contact-id <id> --item "Text | Menge | Nettopreis | Steuer" ...
                             [--valid-until <iso>] [--notes <v>]
-  openfibu quote convert --id <id>   (Angebot → Rechnung)
-  openfibu quote rm --id <id>`;
+                            [--document-settings '{"subject":"…","discount":{"kind":"percent","value":"5"}}']
+                            [--idempotency-key <uuid>]
+  openfibu quote update --id <id> --expected-version <draft_version> [dieselben Felder]
+  openfibu quote preview --draft-id <id> --out ./angebot.pdf   (Angebots-PDF, schreibt nichts)
+  openfibu quote convert --id <id>   (Angebot → Rechnungsentwurf im Format ZUGFeRD)
+  openfibu quote rm --id <id>
+
+Positionstitel und Positionsrabatt über --items JSON (items[].name, items[].discount).
+document_settings nimmt bei Angeboten nur subject, header_text, footer_text und discount an.
+quote add sendet immer einen Wiederholungsschlüssel (--idempotency-key, sonst zufällig). Bei unklarem Ausgang denselben Befehl mit demselben Schlüssel wiederholen: derselbe Entwurf kommt zurück; anderer Inhalt → 409 idempotency_conflict.
+quote update mit Inhalt braucht --expected-version (draft_version aus invoice show --id <id>). Abweichung → 409 draft_version_conflict. Statuswechsel (--status) ohne Version.`;
 
 // ------------------------------------------------------------------- reminders
 
-export const REMINDERS_HELP = `openfibu reminders — list reminders (Mahnwesen)
+export const REMINDERS_HELP = `openfibu reminders — Mahnwesen
 
-Usage: openfibu reminders [--due-within-days <n>]`;
+Usage: openfibu reminders [--due-within-days <n>]
+  ?due_within_days liefert die Fälligkeitsvorschau, ohne Option die Mahnungen.
+  reminder add ist ein Alias für reminder mark und verlangt wie dieses --date.`;
 
 export async function cmdReminders(args, ctx) {
   const { url, key } = connect(args.instance);
@@ -1322,18 +1412,6 @@ export async function cmdReminders(args, ctx) {
     )
   );
   console.log(`\n${rows.length}/${total} Mahnung(en) auf ${url}`);
-}
-
-export async function cmdReminderAdd(args, ctx) {
-  const { url, key } = connect(args.instance);
-  const invoiceId = need(args, "invoice-id", "openfibu reminder add needs --invoice-id <id>");
-  const level = need(args, "level", "openfibu reminder add needs --level 1|2|3");
-  const body = { invoice_id: invoiceId, level: Number(level) };
-  const notes = flag(args, "notes");
-  if (notes !== undefined) body.notes = notes;
-  const data = await request(url, { method: "POST", path: "/v1/reminders", body, token: key });
-  const r = data?.reminder ?? data;
-  emit(ctx, `Mahnung (Stufe ${level}) angelegt ${r.id ?? ""}`, data);
 }
 
 // ------------------------------------------------------------------- assets
@@ -1459,7 +1537,7 @@ export async function cmdDashboard(args, ctx) {
   const { url, key } = connect(args.instance);
   const data = await request(url, {
     path: "/v1/dashboard",
-    query: { year: flag(args, "year"), account_id: flag(args, "account-id", "accountId") },
+    query: { year: flag(args, "year"), account_id: flag(args, "account-id", "accountId"), basis: flag(args, "basis"), ...(args["include-drafts"] === undefined ? {} : { include_drafts: args["include-drafts"] === true ? "true" : "false" }) },
     token: key
   });
   if (ctx.json) return emit(ctx, "", data);
@@ -1534,6 +1612,19 @@ export async function cmdEuer(args, ctx) {
   }
 }
 
+// Reason first, then the next step the API names in next_action.
+function openItemHint(o) {
+  const reason =
+    o.reminder_blocked_reason === "invoice_not_sent" ? "nie versendet"
+    : o.reminder_blocked_reason === "pending_tax_completion_required" ? "Steuerergänzung offen"
+    : "";
+  const action =
+    o.next_action === "send_invoice" ? "Rechnung senden (invoice send)"
+    : o.next_action === "remind" ? "mahnen (reminder send)"
+    : "";
+  return [reason, action].filter(Boolean).join(" → ");
+}
+
 export async function cmdOpenItems(args, ctx) {
   const { url, key } = connect(args.instance);
   const data = await request(url, { path: "/v1/open-items", query: listQuery(args), token: key });
@@ -1547,9 +1638,10 @@ export async function cmdOpenItems(args, ctx) {
         number: o.number ?? o.invoice_number ?? "",
         buyer: o.buyer_name ?? "",
         due: o.due_date ?? "",
-        rest: eurCell(o, "remaining_eur", "remaining")
+        rest: eurCell(o, "remaining_eur", "remaining"),
+        hint: openItemHint(o)
       })),
-      ["id", "number", "buyer", "due", "rest"]
+      ["id", "number", "buyer", "due", "rest", "hint"]
     )
   );
   console.log(`\n${rows.length}/${total} offene Posten auf ${url}`);
@@ -1564,29 +1656,50 @@ Usage:
 
 // ------------------------------------------------------------------- tokens
 
-export const TOKENS_HELP = `openfibu tokens — API-Token verwalten. Neuanlage erfordert eine Web-Session; die Token-CLI meldet session_required
+export const TOKENS_HELP = `openfibu tokens | token create | token revoke (alte Namen tokens ls|create|revoke bleiben gültig)
 
 Usage:
-  openfibu tokens create --name <label>   (prints the va_… secret ONCE)
-  openfibu tokens ls
-  openfibu tokens revoke --id <id>`;
+  openfibu tokens
+  openfibu token create --name <label> [--scopes '["read","write"]'] [--expires-in-days <1-90> | --no-expiry]
+  openfibu token revoke --id <id>
+
+tokens zeigt eigene Tokens, ein Inhaber-Token mit admin alle Tokens des Mandanten.
+token create geht in der Web-Session unter /settings/tokens oder per CLI mit dem Token eines Inhabers, der write und admin hat.
+Der neue Token (va_ plus 48 Hexzeichen) erscheint genau einmal auf stdout, mit --json im Feld token. Direkt in eine private Datei (0600) umleiten.
+Schutzregeln der API: --scopes nur aus den Scopes des aufrufenden Tokens (sonst 403 token_scope_exceeded).
+Der neue Token läuft nicht später ab als der aufrufende, und ein befristeter Token legt keinen unbefristeten an (sonst 403 token_expiry_exceeded).
+Ohne --expires-in-days gelten 30 Tage. Läuft der eigene Token früher ab, --expires-in-days innerhalb der Restlaufzeit angeben; der neue Token endet dann spätestens mit dem aufrufenden (Ablauf steht in der Ausgabe).`;
+
+const TOKEN_SCOPES = ["read", "write", "admin"];
 
 export async function cmdTokensCreate(args, ctx) {
-  const { url, key } = connect(args.instance);
-  const name = need(args, "name", "openfibu tokens create needs --name <label>");
+  const name = need(args, "name", "token create benötigt --name <label>");
   const body = { name };
-  if (args.scopes !== undefined) body.scopes = jsonFlag(args.scopes, "scopes");
+  if (args.scopes !== undefined) {
+    body.scopes = jsonFlag(args.scopes, "scopes");
+    if (!body.scopes.length || body.scopes.some((s) => !TOKEN_SCOPES.includes(s)) || new Set(body.scopes).size !== body.scopes.length) throw new UsageError('--scopes erwartet ein JSON-Array ohne Doppelungen aus read, write und admin, z. B. \'["read","write"]\'');
+  }
   if (args["no-expiry"] === true && args["expires-in-days"] !== undefined) throw new UsageError("--no-expiry und --expires-in-days dürfen nicht kombiniert werden");
   if (args["no-expiry"] === true) body.expiresInDays = null;
   else if (args["expires-in-days"] !== undefined) {
     body.expiresInDays = integerFlag(args["expires-in-days"], "expires-in-days");
     if (body.expiresInDays < 1 || body.expiresInDays > 90) throw new UsageError("--expires-in-days erwartet 1 bis 90 Tage; unbegrenzt ausdrücklich mit --no-expiry wählen");
   }
-  const data = await request(url, { method: "POST", path: "/v1/tokens", body, token: key });
-  const token = data?.token ?? data?.secret ?? data?.apiKey;
+  const { url, key } = connect(args.instance);
+  let data;
+  try {
+    data = await request(url, { method: "POST", path: "/v1/tokens", body, token: key });
+  } catch (error) {
+    if (error instanceof ApiError && (error.status === 0 || error.status >= 500 || error.body?.error === "invalid_response")) error.message += `\nAusgang unklar. Mit openfibu tokens prüfen, ob ein Token „${name}" angelegt wurde. Der Klartext lässt sich nicht erneut abrufen: einen angelegten Token mit token revoke --id <id> widerrufen und neu anlegen.`;
+    throw error;
+  }
   if (ctx.json) return emit(ctx, "", data);
-  console.log(`✓ Token „${name}" angelegt (Prefix ${data?.prefix ?? ""}).`);
-  if (token) console.log(`\n  ${token}\n\nDiesen Key SOFORT speichern — er wird nicht erneut angezeigt.`);
+  const token = typeof data?.token === "string" ? data.token : "";
+  const scopes = Array.isArray(data?.scopes) ? data.scopes.join(", ") : "?";
+  const expiry = data?.expiresAt === null ? "unbefristet" : data?.expiresAt ? `gültig bis ${data.expiresAt}` : "Ablauf unbekannt";
+  console.log(`✓ Token „${name}" angelegt (ID ${data?.id ?? "?"}, Präfix ${data?.prefix ?? "?"}, Scopes ${scopes}, ${expiry}).`);
+  if (token) console.log(`\nToken, wird nur dieses eine Mal angezeigt:\n\n  ${token}\n\nJetzt in einer privaten Datei (0600) oder einem Passwortmanager speichern. Nicht in Tickets, Logs oder die Shell-Historie kopieren.`);
+  else console.log("Die API hat keinen Token-Klartext geliefert. Mit tokens prüfen und einen angelegten Token gegebenenfalls widerrufen.");
 }
 
 export async function cmdTokensLs(args, ctx) {
@@ -1598,22 +1711,24 @@ export async function cmdTokensLs(args, ctx) {
   console.log(
     table(
       rows.map((t) => ({
-        id: short(t.id),
+        id: t.id ?? "",
         name: t.name ?? "",
         prefix: t.prefix ?? "",
         owner: t.ownerEmail ?? t.owner_email ?? "",
+        scopes: Array.isArray(t.scopes) ? t.scopes.join(",") : "",
         last: t.lastUsedAt ?? t.last_used_at ?? "",
-        expiry: t.expiresAt === null ? "Unbegrenzt" : t.expiresAt ?? "Unbekannt"
+        expiry: t.expiresAt === null ? "Unbegrenzt" : t.expiresAt ?? "Unbekannt",
+        revoked: t.revokedAt ?? ""
       })),
-      ["id", "name", "prefix", "owner", "last", "expiry"]
+      ["id", "name", "prefix", "owner", "scopes", "last", "expiry", "revoked"]
     )
   );
   console.log(`\n${rows.length}/${total} Token(s) auf ${url}`);
 }
 
 export async function cmdTokensRevoke(args, ctx) {
+  const id = positionalId(args, "token revoke benötigt --id <id>");
   const { url, key } = connect(args.instance);
-  const id = need(args, "id", "openfibu tokens revoke needs --id <id>");
   const data = await request(url, { method: "DELETE", path: `/v1/tokens/${encodeURIComponent(id)}`, token: key });
   emit(ctx, `✓ Token widerrufen ${id}`, data);
 }

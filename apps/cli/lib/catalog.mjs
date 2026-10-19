@@ -1,6 +1,10 @@
 import fs from 'node:fs';
 import { PERIOD_HELP } from './period-commands.mjs';
-import { BOOKING_STATUS_HELP, COMMAND_FLAGS, CONTACT_DETAILS_HELP } from './commands.mjs';
+import { SETTLE_HELP } from './settle-commands.mjs';
+import { TAX_SUPPLEMENT_BATCH_HELP } from './tax-supplement-commands.mjs';
+import { REMINDER_HELP } from './reminder-commands.mjs';
+import { OVERVIEW_HELP, PREVIEW_HELP } from './overview-commands.mjs';
+import { ARTICLE_ADD_HELP, BOOKING_STATUS_HELP, COMMAND_FLAGS, CONTACT_DETAILS_HELP } from './commands.mjs';
 import { EXTRA_ROUTES, extraFlags } from './extra-commands.mjs';
 import { BOOLEAN_FLAGS } from './args.mjs';
 import { BOOKING_TAX_HELP, BOOKING_LIFECYCLES, TAX_RATE_STATUSES, INPUT_TAX_DEDUCTIONS } from './booking-tax.mjs';
@@ -9,6 +13,7 @@ import { INVOICE_TEMPLATE_HELP } from './invoice-template-commands.mjs';
 import { INVOICE_REQUIRED_FIELDS_HELP } from './invoice-inputs.mjs';
 import { MONTHLY_SERVICE_HELP, MONTHLY_PAYMENT_FLAGS } from './invoice-monthly-commands.mjs';
 import { WORKFLOW_REMOVAL_HELP } from './workflow-removal.mjs';
+import { ADMIN_HELP } from './admin-commands.mjs';
 
 export const VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 export const GLOBAL_FLAGS = ['instance', 'context', 'json', 'help', 'h', 'debug', 'timeout-ms', 'version'];
@@ -18,9 +23,9 @@ export const LOCAL_FLAGS = {
   commands: [], version: [], 'completion bash': [], 'completion zsh': [], 'docs llms': ['full'], doctor: [],
   'context add': ['url', 'scope'], 'context list': ['scope'], 'context use': ['scope'], 'context show': ['scope'], 'context remove': ['scope'],
 };
-const LIST_ALIASES = { booking: 'bookings', document: 'documents', account: 'accounts', contact: 'contacts', category: 'categories', article: 'articles', invoice: 'invoices', quote: 'quotes', reminder: 'reminders', asset: 'assets', skr: 'skr', filing: 'filings', closing: 'closings', 'asset-category': 'asset-categories', period: 'periods', user: 'users', token: 'tokens ls', 'number-range': 'number-ranges' };
+const LIST_ALIASES = { booking: 'bookings', document: 'documents', account: 'accounts', contact: 'contacts', category: 'categories', article: 'articles', invoice: 'invoices', quote: 'quotes', reminder: 'reminders', asset: 'assets', skr: 'skr', filing: 'filings', closing: 'closings', 'asset-category': 'asset-categories', period: 'periods', user: 'users', invitation: 'invitations', token: 'tokens', 'number-range': 'number-ranges' };
 export function aliasesFor(handlers) {
-  const aliases = { 'invoice-template list': 'invoice-templates', 'invoice-template list-drafts': 'invoice-template drafts' };
+  const aliases = { 'invoice-template list': 'invoice-templates', 'invoice-template list-drafts': 'invoice-template drafts', 'reminder add': 'reminder mark', 'tokens ls': 'tokens', 'tokens create': 'token create', 'tokens revoke': 'token revoke' };
   for (const [noun, target] of Object.entries(LIST_ALIASES)) aliases[`${noun} list`] = target;
   for (const name of Object.keys(handlers)) {
     if (name.endsWith(' show')) aliases[name.replace(/ show$/, ' get')] = name;
@@ -34,8 +39,8 @@ const REQUIRED = {
   'document add': ['file'], 'account add': ['name'], 'skr add': ['framework', 'number', 'name'],
   'contact add': ['entity-type', 'display-name'], 'category add': ['name'], 'article add': ['name', 'net-price'],
   'invoice add': ['contact-id', 'issue-date', 'idempotency-key', 'payment-terms'], 'quote add': ['contact-id'],
-  'reminder add': ['invoice-id', 'level'], 'asset add': ['name', 'acquired-at', 'cost', 'method', 'movable-asset', 'fixed-asset-coa-id', 'depreciation-coa-id', 'booking-id'],
-  'tokens create': ['name'], 'number-ranges ensure': ['kind'], setup: ['display-name'],
+  'asset add': ['name', 'acquired-at', 'cost', 'method', 'movable-asset', 'fixed-asset-coa-id', 'depreciation-coa-id', 'booking-id'],
+  'token create': ['name'], 'number-ranges ensure': ['kind'], setup: ['display-name'],
   'context add': ['url', 'scope'], 'context use': ['scope'], 'context remove': ['scope'],
 };
 const ENUMS = {
@@ -66,9 +71,15 @@ const CHOICES = {
   'closing event add:type': ['approved_preparation', 'rejected'], 'invoice refund add:kind': ['consideration', 'overpayment'],
   'asset dispose:kind': ['scrapping', 'invoiced-sale'], 'booking evidence add:kind': ['original', 'internal_exception', 'capture_review'],
   'report account-statement:format': ['json', 'csv'], 'ustva:method': ['soll', 'ist'], 'ustva export:format': ['elster-xml'], 'ustva export:tax-state': ['SN'],
+  'reminder:level': ['1', '2', '3'], 'dashboard:basis': ['journal', 'bank'], 'user:role': ['member', 'owner'],
+  'invoice tax-supplement batch finalize:kind': ['tax_number', 'vat_id'], 'invoice tax-supplement batch finalize:number-assignment-confirmed': ['true'],
 };
 const CONDITIONAL = {
-  'invoice update': [{ when: { status: null }, required: ['expected-version'] }],
+  'invoice update': [{ when: { status: null }, required: ['expected-version'] }, { when: { 'cancel-reason': 'present' }, required: ['status'], values: { status: 'cancelled' } }],
+  'quote update': [{ when: { status: null }, required: ['expected-version'] }],
+  'invoice tax-supplement batch finalize': [{ when: {}, values: { 'number-assignment-confirmed': 'true' } }],
+  'invoice preview': [{ when: {}, atLeastOne: ['draft-id', 'contact-id'] }, { when: { 'draft-id': null }, atLeastOne: ['item', 'items'] }],
+  'quote preview': [{ when: {}, atLeastOne: ['draft-id', 'contact-id'] }, { when: { 'draft-id': null }, atLeastOne: ['item', 'items'] }],
   'invoice payment add': [
     { when: { allocations: null, evidence: null, 'source-bank-id': null, 'idempotency-key': null }, required: ['amount'] },
     ...MONTHLY_PAYMENT_FLAGS.map((field) => ({ when: { [field]: 'present' }, required: [...MONTHLY_PAYMENT_FLAGS, 'paid-at'], forbidden: ['booking-id', 'bank-account-id'] })),
@@ -108,7 +119,7 @@ const CONDITIONAL = {
   ],
   'invoice tax-supplement add': [{ when: {}, values: { 'number-assignment-confirmed': 'true' } }],
   'invoice tax-supplement draft finalize': [{ when: {}, values: { 'finalization-confirmed': 'true' } }],
-  'tokens create': [{ when: { 'no-expiry': true }, forbidden: ['expires-in-days'] }],
+  'token create': [{ when: { 'no-expiry': true }, forbidden: ['expires-in-days'] }],
   'asset add': [{ when: {}, required: ['movable-asset'], values: { 'movable-asset': 'true' } }, { when: { method: 'gwg' }, required: ['independently-usable'], values: { 'independently-usable': 'true' }, forbidden: ['parent-id'] }],
   'auth login': [{ when: {}, exactlyOne: ['token', 'token-stdin', 'token-file'] }],
   'invoice add': [{ when: {}, atLeastOne: ['item', 'items'] }],
@@ -118,10 +129,34 @@ const CONDITIONAL = {
   'booking evidence add': [{ when: { kind: 'internal_exception' }, required: ['reason', 'no-input-vat'], values: { 'no-input-vat': 'true' } }, { when: { kind: 'capture_review' }, required: ['reason'] }],
   'report account-statement': [{ when: { format: 'csv' }, required: ['out'] }],
 };
+const QUOTE_NOTE = 'Angebotsentwurf. Positionen per --item oder --items JSON (items[].name als Positionstitel, items[].discount {"kind":"percent"|"amount","value":"10"}). --document-settings nimmt bei Angeboten nur subject, header_text, footer_text und discount an, andere Schlüssel lehnt die API mit 422 invoice_required_fields (code unsupported) ab. Summen rechnen mit Rabatten wie Rechnungen. quote preview zeigt das PDF, quote convert erzeugt einen Rechnungsentwurf im Format ZUGFeRD.';
 const NOTES = {
   'period preview': PERIOD_HELP,
   'period lock': PERIOD_HELP,
   'period lock-command': PERIOD_HELP,
+  'booking settle list': SETTLE_HELP,
+  'booking settle preview': SETTLE_HELP,
+  'booking settle apply': SETTLE_HELP,
+  'booking settle status': SETTLE_HELP,
+  'invoice tax-supplement open': TAX_SUPPLEMENT_BATCH_HELP,
+  'invoice tax-supplement batch finalize': TAX_SUPPLEMENT_BATCH_HELP,
+  'invoice tax-supplement batch send': TAX_SUPPLEMENT_BATCH_HELP,
+  'reminder overdue': REMINDER_HELP,
+  'reminder preview': REMINDER_HELP,
+  'reminder send': REMINDER_HELP,
+  'reminder mark': REMINDER_HELP,
+  'period overview': OVERVIEW_HELP,
+  'dashboard worklist': OVERVIEW_HELP,
+  'invoice preview': PREVIEW_HELP,
+  'quote preview': PREVIEW_HELP,
+  'quote add': QUOTE_NOTE,
+  'quote update': QUOTE_NOTE,
+  'ustva cases': 'GET /v1/ustva/cases, ausschließlich lesend. mapping_version, supported_years (Jahre mit amtlichem Vordruck USt 1 A, derzeit 2026) und die Fallkataloge. Zeiträume für ustva preview, ustva export und filing add aus supported_years wählen; spätere Jahre lehnt die API mit 409 official_form_unavailable samt message ab.',
+  'filing add': 'POST /v1/filings legt die Abgabeakte aus dem aktuellen UStVA-Stand an (Status prepared, snapshot_hash). Keine Übermittlung. Danach die Übermittlung in Mein ELSTER selbst vornehmen und mit filing event add --type submitted samt Beleg, Referenz und Notiz erfassen. Weicht der Journalstand zwischen Akte und Ereignis ab, antwortet die API 409 filing_stale; dann neue Akte anlegen statt das Ereignis an die alte zu hängen. Optional --expected-snapshot-hash mit snapshot_hash aus der geprüften ustva preview --json (64 kleine Hexzeichen): Weicht der aktuelle Stand davon ab, legt die API keine Akte an und antwortet 409 filing_stale. Dann Vorschau neu lesen und prüfen. Nur Inhaber, Token-Scopes write und admin.',
+  'filing event add': 'POST /v1/filings/:id/events erfasst submitted, accepted oder rejected mit Pflichtangaben --document-id (Nachweis), --reference und --note. Keine Übermittlung durch OpenFibu. 409 filing_stale heißt: Zahlen der Akte passen nicht mehr zum Journal, Ereignis nicht erfassen, neue Akte anlegen. Optional --expected-snapshot-hash mit dem snapshot_hash des tatsächlich gemeldeten Stands (64 kleine Hexzeichen, siehe filing show): Weicht er vom snapshot_hash der Akte ab, antwortet die API 409 filing_stale und erfasst nichts. Nur Inhaber, Token-Scopes write und admin.',
+  dashboard: 'GET /v1/dashboard, lesend. --basis journal (Standard, festgeschriebene EUR-GuV) oder bank (Bankzufluss nach Bankdatum, kein Gewinn). --include-drafts ergänzt bei basis journal aktive Entwürfe als Vorschau (draft_count, draft_issues). Token-Scope read.',
+  'report trial-balance': 'GET /v1/reports/trial-balance, lesend. Standard: nur festgeschriebene EUR-Journalzeilen. --include-drafts nimmt aktive Entwürfe als Vorschau auf (includes_drafts, draft_count, draft_issues); das ist kein offizieller Bericht.',
+  'document update': 'Ändert nur --info, --counterparty, --amount und --currency. Belegnummer und Belegdatum sind nach dem Upload gesperrt (API 409 document_locked); die CLI lehnt --number und --date vorab ab. Bankquellen-Belege nehmen keine strukturierten Felder an (409 document_bank_source).',
   'period unlock': 'Entsperrt nur für Ergänzungen mit ausdrücklichem --reason. Bestehende Journalzeilen bleiben unverändert. Neue Sperre verlangt neue Vorschau und neuen Schlüssel.',
   'contact add': CONTACT_DETAILS_HELP,
   'contact update': CONTACT_DETAILS_HELP,
@@ -140,8 +175,8 @@ const NOTES = {
   'booking capital classify': 'Historischer Altfallweg, nicht der neue Steuerfall- oder Korrekturweg. Keine Reparaturfreigabe. Append-only Entscheidung für den belegten posted-Altfall EUR, SKR04 Soll 1298 an Haben 2900, exempt-review zu non-taxable-capital, Steuer null. Originaljournal bleibt unverändert. Nur Owner, bei Token write und admin erforderlich. --expected-fingerprint aus der aktuellen booking capital preview unverändert übernehmen, --document-id und --reason ausdrücklich setzen. Gesperrte Perioden, ungeeignete Quellen und Wiederholungen werden abgewiesen. Produktiver Lauf nur nach gesonderter Freigabe; danach booking capital show und UStVA rücklesen. Kein Storno und kein Journal-PUT.',
   'booking capture-policy add': CAPTURE_POLICY_HELP,
   'booking capture-policy': 'Liest die aktuelle optionale interne Erfassungsrichtlinie oder null. Kein Pflicht-Setup für Bankimport, Festschreibung oder UStVA. Token-Scope read erforderlich. Keine Richtlinie wird angelegt.',
-  'ustva export': 'GET /v1/ustva/export, ausschließlich lesend. Schreibt die Werte aus official_form der UStVA-Vorschau als ELSTER-XML (Anmeldungssteuern, ISO-8859-15) für Mein ELSTER → Datenübernahme → XML-Import. Keine Übermittlung, kein ERiC, keine eigene Berechnung. Kz 83 steht standardmäßig nicht in der Datei, ELSTER rechnet sie; vor dem Absenden mit official_form Kz 83 abgleichen. --include-kz83 schreibt sie ausdrücklich mit; ELSTER übernimmt sie dann ins manuelle Feld und überschreibt die eigene Berechnung. --month 2026-MM oder 2026-Q1..Q4, Zeitraum 01–12 bzw. 41–44. --tax-state bestimmt das Steuernummernschema, derzeit nur SN (Sachsen, 2FF/BBB/UUUUP → 32FF0BBBUUUUP); andere Länder werden abgelehnt. Steuernummer, Name, Anschrift, Telefon und E-Mail stammen aus dem eigenen Firmenkontakt; gibt es mehrere eigene Firmen, ist --company-id Pflicht (Fehler own_company_ambiguous nennt die Kandidaten). Gesperrte Vorschau (blocked) wird nie exportiert. Enthält die Vorschau Entwürfe, nur mit --allow-drafts. Berichtigte Anmeldung (Kz 10) nur mit --corrected. Nicht modellierte Kennzahlen (not_modelled) sind nie enthalten und vor dem Import gesondert zu prüfen. Datei vor dem Absenden im ELSTER-Formular mit official_form abgleichen.',
-  'ustva preview': 'GET /v1/ustva/preview, ausschließlich lesend. Centgenaue Rechenvorschau samt Entwürfen und zusätzlich official_form: abgeleitete Werte des Vordrucks USt 1 A 2026. Bemessungsgrundlagen in vollen Euro ohne Cent (abgeschnitten), Steuer und Vorsteuer mit Cent. Die Steuer zu Kz 81/86/89/93 rechnet das Formular aus der vollen-Euro-Grundlage, Kz 36/47/85/98/66/61/62/67 stammen centgenau aus dem Journal. kz83_difference_to_journal zeigt die Abweichung zur Rechenvorschau. Nicht modellierte Kennzahlen stehen in not_modelled (u. a. Kz 39, 21, 45, 48). Bleibt Vorschau ohne Übermittlung, Zahllastfestsetzung oder ELSTER-Annahme; maßgeblich ist ein Stand ohne Entwürfe und ohne blocked.',
+  'ustva export': 'GET /v1/ustva/export, ausschließlich lesend. Schreibt die Werte aus official_form der UStVA-Vorschau als ELSTER-XML (Anmeldungssteuern, ISO-8859-15) für Mein ELSTER → Datenübernahme → XML-Import. Keine Übermittlung, kein ERiC, keine eigene Berechnung. Kz 83 steht standardmäßig nicht in der Datei, ELSTER rechnet sie; vor dem Absenden mit official_form Kz 83 abgleichen. --include-kz83 schreibt sie ausdrücklich mit; ELSTER übernimmt sie dann ins manuelle Feld und überschreibt die eigene Berechnung. --month YYYY-MM oder YYYY-Q1..Q4 eines Jahres aus supported_years (ustva cases), Zeitraum 01–12 bzw. 41–44. --tax-state ist optional: ohne Angabe leitet die API das Steuernummernschema aus Steuernummer und PLZ des eigenen Firmenkontakts ab; unterstützt ist derzeit nur SN (Sachsen, 2FF/BBB/UUUUP → 32FF0BBBUUUUP), sonst tax_state_unsupported. Steuernummer, Name, Anschrift, Telefon und E-Mail stammen aus dem eigenen Firmenkontakt; gibt es mehrere eigene Firmen, ist --company-id Pflicht (Fehler own_company_ambiguous nennt die Kandidaten). Spätere Jahre ohne amtlichen Vordruck: 409 official_form_unavailable, die CLI zeigt message und supported_years der API. Gesperrte Vorschau (blocked) wird nie exportiert. Enthält die Vorschau Entwürfe, nur mit --allow-drafts. Berichtigte Anmeldung (Kz 10) nur mit --corrected. Nicht modellierte Kennzahlen (not_modelled) sind nie enthalten und vor dem Import gesondert zu prüfen. Datei vor dem Absenden im ELSTER-Formular mit official_form abgleichen.',
+  'ustva preview': 'GET /v1/ustva/preview, ausschließlich lesend. Centgenaue Rechenvorschau samt Entwürfen und zusätzlich official_form: abgeleitete Werte des Vordrucks USt 1 A 2026. Bemessungsgrundlagen in vollen Euro ohne Cent (abgeschnitten), Steuer und Vorsteuer mit Cent. Die Steuer zu Kz 81/86/89/93 rechnet das Formular aus der vollen-Euro-Grundlage, Kz 36/47/85/98/66/61/62/67 stammen centgenau aus dem Journal. kz83_difference_to_journal zeigt die Abweichung zur Rechenvorschau. Nicht modellierte Kennzahlen stehen in not_modelled (u. a. Kz 39, 21, 45, 48). Bleibt Vorschau ohne Übermittlung, Zahllastfestsetzung oder ELSTER-Annahme; maßgeblich ist ein Stand ohne Entwürfe und ohne blocked. --month YYYY-MM oder YYYY-Q1..Q4 eines Jahres aus supported_years (ustva cases). Für spätere Jahre antwortet die API 409 official_form_unavailable mit reason, year, supported_years und message; die CLI gibt message und supported_years aus.',
   'filing show': 'GET /v1/filings/:id, ausschließlich lesend. Gespeicherter Snapshot unverändert, official_form wird beim Lesen aus dem Snapshot abgeleitet und ist für Snapshots ohne Schema 2026 null.',
   'booking controls': BOOKING_CONTROLS_HELP,
   'booking evidence add': 'Verknüpft einen Originalnachweis oder ergänzt eine ausdrücklich gewählte historische Erklärung. capture_review ist freiwillig, keine Pflicht für Routinevorgänge und keine Journalfreigabe. internal_exception bleibt eine begründete Owner-Ausnahme ohne Vorsteuer. Vorhandene Nachweise und Historie bleiben unverändert.',
@@ -150,7 +185,15 @@ const NOTES = {
   'booking tax-cases': `GET /v1/bookings/tax-cases, ausschließlich lesend. Fall-IDs, Unterfälle, allowed_rates, input_tax_deductions und required_fields vom Server, kein zweiter Client-Katalog. Support capture/posting/correction/ustva/datev und blocking_reason getrennt anzeigen. --json erhält sämtliche API-Felder unverändert. Ein Katalogeintrag allein gibt keinen Vorgang frei.`,
   'booking journal': `GET /v1/bookings/journal, nur Journal-Entries, keine Bankköpfe und keine zusätzliche Steuerberechnung. Stabile serverseitige Pagination und originale Kontenwirkung, Rohdaten inklusive aller Steuerfelder, Kontext, Rolle, Modell-/Regelversionen und null. lifecycle ausschließlich draft|posted|reversed. --direction statt --order.`,
   'booking journal show': `GET /v1/bookings/journal/:id mit sämtlichen Steuerangaben, Nachweisen, Ursprüngen, Historie und Blockern. JSON unverändert, null ist kein Nullsteuersatz. Keine Mutation.`,
-  'tokens create': 'Token-Erstellung verlangt eine berechtigte Web-Session unter /settings/tokens. Die Token-CLI kann keine Tokens erzeugen oder eigene Scopes hochstufen. Nur für ausdrücklich gewünschte optionale Erfassungsrichtlinien als Owner read, write und admin wählen. Standard sind 30 Tage; --expires-in-days erlaubt 1 bis 90. --no-expiry sendet ausdrücklich expiresInDays:null, kein automatischer Ablauf bis zum Widerruf. Nicht mit --expires-in-days kombinieren. Bei Verlust sofort widerrufen; bestehende Tokens werden nicht verlängert.',
+  'token create': 'POST /v1/tokens legt einen API-Token an. Geht in der Web-Session unter /settings/tokens oder per CLI mit dem Token eines Inhabers, der write und admin hat. Der neue Token (va_ plus 48 kleine Hexzeichen) erscheint genau einmal auf stdout, mit --json im Feld token der Rohantwort, nie auf stderr oder in --debug. Direkt in eine private Datei (0600) umleiten und mit auth login --token-file anmelden; nicht in Tickets, Logs oder die Shell-Historie kopieren. --scopes ist ein JSON-Array aus read, write und admin, Standard ["read"]. Zwei Schutzregeln der API: Erstens darf --scopes nur Scopes enthalten, die der aufrufende Token selbst hat, sonst 403 token_scope_exceeded. Zweitens darf der neue Token nicht später ablaufen als der aufrufende, und ein befristeter Token kann keinen unbefristeten anlegen (--no-expiry), sonst 403 token_expiry_exceeded. Ohne --expires-in-days gelten 30 Tage; läuft der eigene Token früher ab, --expires-in-days innerhalb seiner Restlaufzeit angeben (expiresAt in tokens). Die API zählt ganze Tage: Passt die Zahl in die aufgerundete Restlaufzeit des aufrufenden Tokens, endet der neue Token spätestens mit ihm (expiresAt in der Antwort prüfen); mehr Tage lehnt sie ab und nennt die erlaubte Zahl. --expires-in-days erlaubt 1 bis 90. --no-expiry sendet expiresInDays:null, kein automatischer Ablauf bis zum Widerruf, nicht mit --expires-in-days kombinierbar. Die API-Meldung (message) gibt die CLI aus. Bei Verlust sofort mit token revoke widerrufen; bestehende Tokens werden weder verlängert noch hochgestuft.',
+  tokens: 'GET /v1/tokens, lesend. Metadaten ohne Klartext: id, name, prefix, ownerEmail, scopes, createdAt, lastUsedAt, expiresAt (null heißt unbefristet), revokedAt. Ein Inhaber-Token mit admin sieht alle Tokens des Mandanten, sonst nur eigene.',
+  'token revoke': 'DELETE /v1/tokens/:id widerruft einen Token sofort, Antwort {ok:true}. Ein Inhaber-Token mit admin kann jeden Token des Mandanten widerrufen, sonst nur eigene. Der Widerruf des gerade benutzten Tokens beendet auch dessen CLI-Zugang.',
+  users: `GET /v1/users, lesend: id, email, name, role, disabled, created_at.\n${ADMIN_HELP}`,
+  'user invite': `POST /v1/users/invite {email, role}. Rolle member (Standard der API) oder owner. 409 user_exists, wenn es die E-Mail schon gibt; 400 bad_email bei ungültiger Adresse.\n${ADMIN_HELP}`,
+  'user update': `PATCH /v1/users/:id mit --role und/oder --disabled true|false. 400 cannot_change_self, 400 last_owner, 404 not_found.\n${ADMIN_HELP}`,
+  invitations: `GET /v1/users/invitations, lesend: offene Einladungen mit id, email, role, expires_at, created_at. Ohne Einladungstoken.\n${ADMIN_HELP}`,
+  'invitation revoke': `DELETE /v1/users/invitations/:id widerruft eine offene Einladung, Antwort {id, revoked:true}. 404 not_found, wenn es keine offene Einladung mit dieser ID gibt.\n${ADMIN_HELP}`,
+  'article add': ARTICLE_ADD_HELP,
   'auth login': 'Prüft /health und /v1/stats und speichert den Token privat. Keine Tokenausgabe. Pipe/Datei erlauben genau einen abschließenden LF oder CRLF, keine Leerzeichen.',
   doctor: 'Nur GET /health und GET /v1/stats. 403 beweist keine ungültige Identität. Keine erfundenen Scopes oder Benutzerangaben; kein Schreibtest.',
   'booking add': `Immer Entwurf bis zur Periodensperre, auch mit beiden Konten.\n${BOOKING_TAX_HELP}`,
@@ -194,19 +237,42 @@ for (const command of [...Object.keys(COMMAND_FLAGS), ...Object.keys(EXTRA_ROUTE
 }
 const INTEGERS = new Set(['page', 'limit', 'timeout-ms', 'year', 'current', 'level', 'expires-in-days', 'due-within-days', 'general-capture-days', 'draft-post-days', 'expected-version']);
 const DECIMALS = new Set(['amount', 'cost', 'net-price', 'tax-rate', 'tax-amount', 'min', 'max', 'useful-life', 'declining-rate', 'input-tax-deduction-percent']);
-const JSON_FLAGS = new Set(['document-settings', 'items', 'addresses', 'types', 'roles', 'filters', 'seller-snapshot', 'buyer-snapshot', 'decisions', 'cash-coa-ids', 'from-invoice-json', 'payment-terms', 'template-periods', 'service-periods', 'monthly-services', 'command', 'evidence', 'allocations', 'tax-context']);
+const JSON_FLAGS = new Set(['scopes', 'document-settings', 'items', 'addresses', 'types', 'roles', 'filters', 'seller-snapshot', 'buyer-snapshot', 'decisions', 'cash-coa-ids', 'from-invoice-json', 'payment-terms', 'template-periods', 'service-periods', 'monthly-services', 'command', 'evidence', 'allocations', 'tax-context']);
 const BOOLEAN_VALUES = new Set(['recipient-consent', 'number-assignment-confirmed', 'finalization-confirmed', 'active', 'archived', 'is-default', 'show-in-menu', 'movable-asset', 'independently-usable', 'disabled', 'no-input-vat', 'include-counter', 'overdue']);
+const WRITE_FREE_POST = 'schreibfreie Vorschau; der API-Guard verlangt für jeden POST Token-Scope write';
+const STATIC_PERMISSIONS = {
+  tokens: { tokenScopes: ['read'], note: 'Inhaber mit admin sehen alle Tokens des Mandanten, sonst nur eigene' },
+  'token create': { role: 'owner', tokenScopes: ['write', 'admin'], note: 'neue Scopes nur aus den eigenen, Ablauf nicht später als der eigene' },
+  'token revoke': { tokenScopes: ['write'], note: 'Inhaber mit admin widerrufen jeden Token des Mandanten, sonst nur eigene' },
+};
+/** Guard-derived defaults for routes without explicit metadata (auth.guard.ts, filings/closings access guards). */
+function routePermissions(canonical, spec) {
+  if (spec.permissions) return spec.permissions;
+  if (STATIC_PERMISSIONS[canonical]) return STATIC_PERMISSIONS[canonical];
+  const path = spec.path ?? '';
+  const writing = Boolean(spec.method) && spec.method !== 'GET';
+  if (spec.public || !path) return undefined;
+  if (/^\/v1\/(?:periods|export)(?:\/|$)/.test(path)) return { role: 'owner', tokenScopes: [writing ? 'write' : 'read', 'admin'] };
+  if (writing && /^\/v1\/(?:filings|closings)(?:\/|$)/.test(path)) return { role: 'owner', tokenScopes: ['write', 'admin'] };
+  if (writing && spec.readOnly) return { tokenScopes: ['write'], note: WRITE_FREE_POST };
+  return undefined;
+}
+export function permissionText(p) {
+  return `${p.role ? 'Owner; ' : ''}Token-Scopes ${p.tokenScopes.join(' und ')}${p.note ? ` (${p.note})` : ''}`;
+}
+const EMAIL_TO_COMMANDS = ['invoice send', 'invoice tax-supplement send', 'reminder preview', 'reminder send'];
 function option(name, command, spec, required) {
   const group = command.split(' ')[0];
   const noun = Object.entries(LIST_ALIASES).find(([, plural]) => plural === group)?.[0] ?? group;
   const choices = CHOICES[`${command}:${name}`] ?? CHOICES[`${noun}:${name}`] ?? ENUMS[name] ?? (BOOLEAN_VALUES.has(name) ? ['true', 'false'] : undefined);
-  const type = BOOLEAN_FLAGS.has(name) ? 'boolean' : name === 'email' || (['invoice send', 'invoice tax-supplement send'].includes(command) && name === 'to') ? 'email' : ['cc', 'bcc'].includes(name) && ['invoice send', 'invoice tax-supplement send'].includes(command) ? 'email' : INTEGERS.has(name) || spec.integers?.includes(name) ? 'integer' : DECIMALS.has(name) ? 'decimal' : JSON_FLAGS.has(name) ? 'json' : BOOLEAN_VALUES.has(name) || spec.booleans?.includes(name) ? 'boolean-string' : ['url', 'instance'].includes(name) ? 'url' : ['file', 'out', 'token-file', 'password-file', 'logo-path'].includes(name) ? 'path' : /^(?:date|from|to|as-of|service-period-start|service-period-end)$|(?:-at|-date|-until)$/.test(name) ? 'date' : 'string';
+  const versionHash = command === 'article update' && name === 'expected-version';
+  const type = BOOLEAN_FLAGS.has(name) ? 'boolean' : name === 'email' || (EMAIL_TO_COMMANDS.includes(command) && name === 'to') ? 'email' : ['cc', 'bcc'].includes(name) && ['invoice send', 'invoice tax-supplement send'].includes(command) ? 'email' : name === 'expected-updated-at' ? 'datetime' : versionHash ? 'string' : INTEGERS.has(name) || spec.integers?.includes(name) ? 'integer' : DECIMALS.has(name) ? 'decimal' : JSON_FLAGS.has(name) ? 'json' : BOOLEAN_VALUES.has(name) || spec.booleans?.includes(name) ? 'boolean-string' : ['url', 'instance'].includes(name) ? 'url' : ['file', 'out', 'token-file', 'password-file', 'logo-path'].includes(name) ? 'path' : /^(?:date|from|to|as-of|service-period-start|service-period-end)$|(?:-at|-date|-until)$/.test(name) ? 'date' : 'string';
   const nullable = (noun === 'booking' && ['tax-category', 'tax-subcase', 'tax-rate', 'input-tax-deduction-percent', 'input-tax-deduction-basis', 'input-tax-deduction-reason'].includes(name)) || (['invoice add', 'invoice update'].includes(command) && ['delivery-date', 'service-period-start', 'service-period-end'].includes(name));
   const taxSupplementConstraints = !command.startsWith('invoice tax-supplement ') ? {} :
     ['id', 'draft-id', 'supplement-id', 'idempotency-key'].includes(name) ? { format: 'uuid' } :
     name === 'reason' ? { minLength: 10, maxLength: 2000 } :
     name === 'expected-version' ? { minimum: 1, maximum: Number.MAX_SAFE_INTEGER } : {};
-  return { name, type, ...taxSupplementConstraints, ...(nullable ? { nullable: true, nullLiteral: 'null' } : {}), ...(['tax-category', 'tax-subcase'].includes(name) ? { valuesFrom: 'booking tax-cases --json' } : {}), ...(name === 'input-tax-deduction-percent' ? { minimum: 0, maximum: 100 } : {}), required: required.includes(name), repeatable: name === 'item' || (['cc', 'bcc'].includes(name) && ['invoice send', 'invoice tax-supplement send'].includes(command)) || (command.startsWith('contact ') && ['type', 'role'].includes(name)), ...(choices ? { enum: choices } : {}), ...(name === 'timeout-ms' || name === 'page' || name === 'limit' ? { minimum: 1, ...(name === 'limit' ? { maximum: 100 } : {}) } : {}), ...(['token', 'token-file', 'token-stdin', 'password-file'].includes(name) ? { sensitive: true } : {}) };
+  return { name, type, ...taxSupplementConstraints, ...(versionHash ? { pattern: '^[0-9a-f]{32}$' } : {}), ...(name === 'expected-snapshot-hash' ? { pattern: '^[0-9a-f]{64}$' } : {}), ...(name === 'cancel-reason' ? { maxLength: 2000 } : {}), ...(nullable ? { nullable: true, nullLiteral: 'null' } : {}), ...(['tax-category', 'tax-subcase'].includes(name) ? { valuesFrom: 'booking tax-cases --json' } : {}), ...(name === 'input-tax-deduction-percent' ? { minimum: 0, maximum: 100 } : {}), required: required.includes(name), repeatable: name === 'item' || (['cc', 'bcc'].includes(name) && ['invoice send', 'invoice tax-supplement send'].includes(command)) || (command.startsWith('contact ') && ['type', 'role'].includes(name)), ...(choices ? { enum: choices } : {}), ...(name === 'timeout-ms' || name === 'page' || name === 'limit' ? { minimum: 1, ...(name === 'limit' ? { maximum: 100 } : {}) } : {}), ...(['token', 'token-file', 'token-stdin', 'password-file'].includes(name) ? { sensitive: true } : {}) };
 }
 function sample(o, command) {
   if (o.enum) return o.enum[0];
@@ -217,6 +283,11 @@ function sample(o, command) {
   if (o.type === 'integer') return o.name === 'year' ? '2026' : '1';
   if (o.type === 'decimal') return '19.99';
   if (o.type === 'date') return '2026-01-15';
+  if (o.type === 'datetime') return "'<updated_at-aus-show>'";
+  if (o.pattern === '^[0-9a-f]{32}$') return "'<version-aus-show>'";
+  if (o.name === 'out' && command.endsWith(' preview')) return './vorschau.pdf';
+  if (o.name === 'out' && command === 'ustva export') return './ustva-elster.xml';
+  if (o.name === 'month' && command.startsWith('ustva ')) return '2026-Q3';
   if (o.type === 'url') return 'http://localhost:3020';
   if (o.name === 'period') return '2026-01';
   if (o.name === 'expected-fingerprint') return "'<64-kleine-hexzeichen-aus-preview>'";
@@ -252,17 +323,18 @@ export function buildCatalog(handlers, aliases) {
       for (const field of ['contact-id', 'buyer-snapshot', 'notes', 'items']) conditionalRequirements.push({ when: {}, mutuallyExclusive: ['from-invoice-json', field] });
       conditionalRequirements.push({ when: { 'from-invoice-json': null }, required: ['contact-id', 'items', 'payment-terms'], forbidden: ['template-periods'] });
     }
-    if (canonical.endsWith(' update') && spec.contract !== 'tax-supplement-draft-update') conditionalRequirements.push({ when: {}, atLeastOne: flags.filter((f) => !GLOBAL_FLAGS.includes(f) && f !== 'id' && f !== 'expected-version') });
+    if (canonical.endsWith(' update') && spec.contract !== 'tax-supplement-draft-update') conditionalRequirements.push({ when: {}, atLeastOne: flags.filter((f) => !GLOBAL_FLAGS.includes(f) && !['id', 'expected-version', 'expected-updated-at', 'cancel-reason'].includes(f)) });
     const action = canonical.split(' ').at(-1);
-    let effect = ['add', 'update', 'rm', 'post', 'reverse', 'link-doc', 'unlink-doc', 'finalize', 'send', 'convert', 'create', 'revoke', 'ensure', 'lock', 'unlock', 'invite', 'accept-invitation', 'depreciate', 'dispose', 'package'].includes(action) || ['POST', 'PUT', 'PATCH', 'DELETE'].includes(spec.method) || canonical === 'setup' ? 'write' : 'read';
+    let effect = ['add', 'update', 'rm', 'post', 'reverse', 'link-doc', 'unlink-doc', 'finalize', 'send', 'convert', 'create', 'revoke', 'ensure', 'lock', 'unlock', 'invite', 'accept-invitation', 'depreciate', 'dispose', 'package'].includes(action) || (['POST', 'PUT', 'PATCH', 'DELETE'].includes(spec.method) && !spec.readOnly) || canonical === 'setup' ? 'write' : 'read';
     if (spec.download || ['invoice pdf', 'invoice xml'].includes(canonical)) effect = 'download';
     if (spec.optionalDownload) effect = 'read-or-download';
     if (Object.hasOwn(LOCAL_FLAGS, canonical)) effect = ['config set', 'auth login', 'auth logout', 'context add', 'context use', 'context remove'].includes(canonical) ? 'local-write' : ['health', 'auth whoami', 'doctor'].includes(canonical) ? 'read' : 'local-read';
     const positionals = canonical === 'config set' ? [{ name: 'key', required: true, enum: ['instance'] }, { name: 'url', required: true }] : canonical.startsWith('context ') && canonical !== 'context list' ? [{ name: 'name', required: canonical !== 'context show' }] : flags.includes('id') ? [{ name: 'id', required: false, alternativeTo: 'id' }] : flags.includes('file') ? [{ name: 'file', required: false, alternativeTo: 'file' }] : [];
     const exampleOptions = options.filter((o) => o.required);
     if (canonical === 'invoice-template add') for (const field of ['contact-id', 'payment-terms', 'items']) exampleOptions.push(options.find((o) => o.name === field));
-    if (canonical === 'invoice update') exampleOptions.push(options.find((o) => o.name === 'expected-version'));
+    if (['invoice update', 'quote update'].includes(canonical)) exampleOptions.push(options.find((o) => o.name === 'expected-version'));
     if (canonical === 'invoice payment add') exampleOptions.push(options.find((o) => o.name === 'amount'));
+    if (['invoice preview', 'quote preview'].includes(canonical)) exampleOptions.unshift(options.find((o) => o.name === 'draft-id'));
     if (canonical.endsWith(' update') && spec.contract !== 'tax-supplement-draft-update') exampleOptions.push(options.find((o) => conditionalRequirements.find((r) => r.atLeastOne)?.atLeastOne.includes(o.name)));
     let example = `openfibu ${name}${positionals.filter((p) => p.required).map((p) => p.name === 'name' ? ' dev' : p.name === 'key' ? ' instance' : ' http://localhost:3020').join('')}${exampleOptions.map((o) => ` --${o.name}${o.type === 'boolean' ? '' : ` ${sample(o, canonical)}`}`).join('')}`;
     if (canonical === 'invoice add') example += ' --item "Beratung | 1 | 19.99 | 19 | Std | 2026-01-01 | 2026-01-15"';
@@ -270,14 +342,15 @@ export function buildCatalog(handlers, aliases) {
     if (canonical === 'auth login') example += ' --token-stdin';
     if (canonical === 'invoice refund add') example += " --correction-id '<uuid>'";
     if (!effect.startsWith('local-') || canonical.startsWith('auth ')) example += ' --instance http://localhost:3020';
-    return { name, ...(aliases[name] ? { aliasOf: canonical } : {}), summary: NOTES[canonical] ?? `${name}: ${effect === 'write' ? 'Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.' : effect === 'download' ? 'Liest Original/Export und schreibt --out privat.' : effect === 'read' ? 'Liest Daten ohne fachlichen Schreibauftrag.' : 'Lokaler CLI-Befehl.'}`, effect, ...(spec.permissions ? { permissions: spec.permissions } : {}), ...(conditionalPermissions.length ? { conditionalPermissions } : {}), options, positionals, conditionalRequirements, examples: [example] };
+    const permissions = routePermissions(canonical, spec);
+    return { name, ...(aliases[name] ? { aliasOf: canonical } : {}), summary: NOTES[canonical] ?? `${name}: ${effect === 'write' ? 'Ändert serverseitige Daten; fachliche Prüfung erfolgt in der API.' : effect === 'download' ? 'Liest Original/Export und schreibt --out privat.' : effect === 'read' ? 'Liest Daten ohne fachlichen Schreibauftrag.' : 'Lokaler CLI-Befehl.'}`, effect, ...(permissions ? { permissions } : {}), ...(conditionalPermissions.length ? { conditionalPermissions } : {}), options, positionals, conditionalRequirements, examples: [example] };
   });
   return { schemaVersion: 1, version: VERSION, commands };
 }
 
 export function leafHelp(command) {
   return [`openfibu ${command.name}`, command.summary, `Wirkung: ${command.effect}`, command.aliasOf ? `Alias für: ${command.aliasOf}` : '',
-    command.permissions ? `Berechtigung: ${command.permissions.role ? `Owner; ` : ''}Token-Scopes ${command.permissions.tokenScopes.join(' und ')}` : '',
+    command.permissions ? `Berechtigung: ${permissionText(command.permissions)}` : '',
     ...(command.conditionalPermissions ?? []).map((p) => `Berechtigung bei ${JSON.stringify(p.when)}: Owner; Token-Scopes ${p.tokenScopes.join(' und ')}`),
     command.positionals.length ? `Argumente: ${command.positionals.map((p) => `${p.name}${p.required ? ' (Pflicht)' : ' (optional)'}`).join(', ')}` : '',
     'Optionen:', ...command.options.map((o) => `  --${o.name}${o.type === 'boolean' ? '' : ` <${o.type}>`}${o.required ? ' (Pflicht)' : ''}${o.repeatable ? ' (wiederholbar)' : ''}${o.nullable ? ' (Literal null erlaubt)' : ''}${o.valuesFrom ? `, Werte: ${o.valuesFrom}` : ''}${o.enum ? `: ${o.enum.join('|')}` : ''}`),
@@ -286,10 +359,11 @@ export function leafHelp(command) {
 }
 
 export function llmsDocs(catalog, full = false) {
-  const intro = `# OpenFibu Agent-CLI\n\nDeutschsprachige Buchhaltung. Plain ESM, Node >=22, keine externen Laufzeitabhängigkeiten.\n\n## Verbindliche Regeln\n\n- Tests ausschließlich lokal auf http://localhost:3020, niemals auf Produktion. Produktion nur für ausdrücklich beauftragte echte beleggestützte Vorgänge.\n- Vor jedem Schreibauftrag Ziel mit context show oder doctor --json prüfen. Keine Testbuchungen oder erfundenen Belege, Beträge, Identitäten, Scopes oder Behördenannahmen.\n- --json liefert rohe API-Daten auf stdout. Fehler als JSON auf stderr, Exit 1. Erfolg nicht aus leerem stdout ableiten.\n- EUR als Dezimalstrings übergeben; API-Minor-Units haben SCALE=4. Keine clientseitige Buchhaltungslogik erfinden.\n- Vollständige IDs unverändert verwenden. Bei paginierten Listen --page und --limit verwenden, maximal 100. invoice tax-supplement list liefert dagegen das vollständige Array ohne Paging-Optionen.\n- Vor Mutation präzise Blatthilfe lesen: openfibu invoice refund add --help. commands --json enthält Typen, Pflichtfelder, Bedingungen, Aliase und Wirkungen.\n- write ändert Daten; download schreibt lokale Dateien; conditional-write kann schreiben. Import ohne --commit ist Vorschau. Keine blinden Wiederholungen nach Transportfehlern.\n- Tokens niemals ausgeben oder in Befehlszeilen/Logs kopieren. auth login --token-stdin oder --token-file verwenden. Tokenformat exakt va_ plus 48 kleine Hexzeichen. Genau ein LF/CRLF am Ende der Pipe/Datei erlaubt.\n- Kontextdateien enthalten ausschließlich URLs, niemals Tokens. context add dev --url http://localhost:3020 --scope local; context use dev --scope local. Änderungen verlangen explizites local/global.\n- Auswahl: --instance > ACCOUNTING_INSTANCE > lokale Auswahl > globale Auswahl. --context ist explizite Auswahl vor Umgebung; gemeinsam mit --instance verboten. Gleiche Namen: lokal vor global, --scope bei context show überschreibt dies. Aktive Kontexte werden nur in ihrem eigenen Scope aufgelöst.\n- context use ersetzt die bisherige Instanz im gleichen Scope. Gleichzeitiges instance/context in einer Datei ist ein Fehler, kein stiller Fallback. Entfernen löscht keine Tokens. Tokenauflösung bleibt hostbasiert, lokal vor global.\n- doctor liest nur /health und /v1/stats. 401 ungültig, 403 fehlende Berechtigung, Netzwerkfehler unbestimmt. Keine erfundenen Token-Scopes oder Benutzeridentitäten. --debug enthält nur sichere Transportdiagnose auf stderr; --timeout-ms setzt eine positive Millisekundenfrist.\n- Rechnungsfinalisierung, Versand, Zahlung, Storno, Korrektur und Rückzahlung sind verschiedene Vorgänge. Abschlussvorbereitung ist kein fertiger HGB-Abschluss und keine Steuerübermittlung.\n\n## Einstieg\n\nopenfibu --version\nopenfibu commands --json\nopenfibu context list --json\nopenfibu doctor --json\nopenfibu completion bash\nopenfibu completion zsh\nopenfibu docs llms --full\n`;
-  const bookingNotes = `\n## Bankquelle, Zuordnung und Journal\n\n${BOOKING_STATUS_HELP}\n\n## Optionale historische Erfassungskontrollen\n\n${BOOKING_CONTROLS_HELP}\n\n## Steuerfälle, Vorsteuer und Stammkapital\n\n${BOOKING_TAX_HELP}\n\n## Periodensperre\n\n${PERIOD_HELP}\n`;
+  const intro = `# OpenFibu Agent-CLI\n\nDeutschsprachige Buchhaltung. Plain ESM, Node >=22, keine externen Laufzeitabhängigkeiten.\n\n## Verbindliche Regeln\n\n- Tests ausschließlich lokal auf http://localhost:3020, niemals auf Produktion. Produktion nur für ausdrücklich beauftragte echte beleggestützte Vorgänge.\n- Vor jedem Schreibauftrag Ziel mit context show oder doctor --json prüfen. Keine Testbuchungen oder erfundenen Belege, Beträge, Identitäten, Scopes oder Behördenannahmen.\n- --json liefert rohe API-Daten auf stdout. Fehler als JSON auf stderr, Exit 1. Erfolg nicht aus leerem stdout ableiten.\n- EUR als Dezimalstrings übergeben; API-Minor-Units haben SCALE=4. Keine clientseitige Buchhaltungslogik erfinden.\n- Vollständige IDs unverändert verwenden. Bei paginierten Listen --page und --limit verwenden, maximal 100. invoice tax-supplement list liefert dagegen das vollständige Array ohne Paging-Optionen.\n- Vor Mutation präzise Blatthilfe lesen: openfibu invoice refund add --help. commands --json enthält Typen, Pflichtfelder, Bedingungen, Aliase und Wirkungen.\n- write ändert Daten; download schreibt lokale Dateien; conditional-write kann schreiben. Import ohne --commit ist Vorschau. Keine blinden Wiederholungen nach Transportfehlern.\n- Tokens niemals ausgeben oder in Befehlszeilen/Logs kopieren. auth login --token-stdin oder --token-file verwenden. Tokenformat exakt va_ plus 48 kleine Hexzeichen. Genau ein LF/CRLF am Ende der Pipe/Datei erlaubt.\n- Kontextdateien enthalten ausschließlich URLs, niemals Tokens. context add dev --url http://localhost:3020 --scope local; context use dev --scope local. Änderungen verlangen explizites local/global.\n- Auswahl: --instance > ACCOUNTING_INSTANCE > lokale Auswahl > globale Auswahl. --context ist explizite Auswahl vor Umgebung; gemeinsam mit --instance verboten. Gleiche Namen: lokal vor global, --scope bei context show überschreibt dies. Aktive Kontexte werden nur in ihrem eigenen Scope aufgelöst.\n- context use ersetzt die bisherige Instanz im gleichen Scope. Gleichzeitiges instance/context in einer Datei ist ein Fehler, kein stiller Fallback. Entfernen löscht keine Tokens. Tokenauflösung bleibt hostbasiert, lokal vor global.\n- doctor liest nur /health und /v1/stats. 401 ungültig, 403 fehlende Berechtigung, Netzwerkfehler unbestimmt. Keine erfundenen Token-Scopes oder Benutzeridentitäten. --debug enthält nur sichere Transportdiagnose auf stderr; --timeout-ms setzt eine positive Millisekundenfrist.\n- Rechnungsfinalisierung, Versand, Zahlung, Storno, Korrektur und Rückzahlung sind verschiedene Vorgänge. Abschlussvorbereitung ist kein fertiger HGB-Abschluss und keine Steuerübermittlung.\n- Token-Scopes: GET braucht read, jeder POST, PUT, PATCH und DELETE braucht write, auch schreibfreie Vorschauen per POST. Monatssperre, Monatsübersicht und Z3-Export verlangen Inhaber und zusätzlich admin. Benutzer, Einladungen und Token-Anlage gehen per CLI mit dem Token eines Inhabers mit admin, dazu read zum Lesen und write für Änderungen. Ein neuer Token bekommt höchstens die Scopes und die Laufzeit des aufrufenden Tokens. Einladungstoken und neuer API-Token erscheinen genau einmal auf stdout. Passwörter, Sessions und Bankzugänge bleiben in der Inhaber-Web-Session. Die Blatthilfe nennt die Berechtigung je Befehl.\n- Neue Rechnungsentwürfe haben das Format ZUGFeRD; PDF und XRechnung sind beim finalize/send wählbar. Positions- und Gesamtrabatte sind unterstützt.\n\n## Einstieg\n\nopenfibu --version\nopenfibu commands --json\nopenfibu context list --json\nopenfibu doctor --json\nopenfibu completion bash\nopenfibu completion zsh\nopenfibu docs llms --full\n`;
+  const bookingNotes = `\n## Bankquelle, Zuordnung und Journal\n\n${BOOKING_STATUS_HELP}\n\n## Optionale historische Erfassungskontrollen\n\n${BOOKING_CONTROLS_HELP}\n\n## Steuerfälle, Vorsteuer und Stammkapital\n\n${BOOKING_TAX_HELP}\n\n## Offene Verbindlichkeit ausgleichen\n\n${SETTLE_HELP}\n\n## Periodensperre\n\n${PERIOD_HELP}\n`;
   const invoiceNotes = `\n## Verkäuferstammdaten\n\n${CONTACT_DETAILS_HELP}\n\n${NOTES['invoice add']}\n\n## Rechnungsvorlagen\n\n${INVOICE_TEMPLATE_HELP}\n\n## Monatsleistungen und belegte Ereignisse\n\n${MONTHLY_SERVICE_HELP}\n\n## PDF-Rechnungen und Steuernummer-Ergänzungen\n\n${INVOICE_PDF_HELP}\n\n${TAX_SUPPLEMENT_HELP}\n`;
-  return full ? `${intro}${bookingNotes}${invoiceNotes}\n## Vollständiger Befehlskatalog\n\n${catalog.commands.map((c) => `### ${c.name}\n\n${leafHelp(c)}\n`).join('\n')}` : `${intro}${bookingNotes}${invoiceNotes}`;
+  const workflowNotes = `\n## Mahnen\n\n${REMINDER_HELP}\n\n## Steuerergänzung als Sammelaktion\n\n${TAX_SUPPLEMENT_BATCH_HELP}\n\n## Vorschauen und Übersichten\n\n${PREVIEW_HELP}\n\n${OVERVIEW_HELP}\n`;
+  return full ? `${intro}${bookingNotes}${invoiceNotes}${workflowNotes}\n## Vollständiger Befehlskatalog\n\n${catalog.commands.map((c) => `### ${c.name}\n\n${leafHelp(c)}\n`).join('\n')}` : `${intro}${bookingNotes}${invoiceNotes}${workflowNotes}`;
 }
 
 /** Emit shell literals only from static metadata. Never inspect config or tokens. */
