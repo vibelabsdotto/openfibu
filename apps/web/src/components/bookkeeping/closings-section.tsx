@@ -1,24 +1,22 @@
 "use client"
 
-import { useCallback, useEffect, useRef, useState } from "react"
-import { AlertCircleIcon, ChevronRightIcon, DownloadIcon, FileArchiveIcon, FilePlusIcon, InfoIcon, RefreshCwIcon, XIcon } from "lucide-react"
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react"
+import Link from "next/link"
+import { ChevronRightIcon, DownloadIcon, FilePlusIcon, RefreshCwIcon } from "lucide-react"
+import { BookkeepingDrawer, ResourceState } from "@/components/bookkeeping/bookkeeping-shared"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
-import { Drawer, DrawerContent, DrawerDescription, DrawerFooter, DrawerHeader, DrawerTitle } from "@/components/ui/drawer"
-import { BookkeepingRowMenu } from "./bookkeeping-row-menu"
-import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
-import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
+import { Combobox, ComboboxContent, ComboboxEmpty, ComboboxInput, ComboboxItem, ComboboxList } from "@/components/ui/combobox"
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/components/ui/item"
-import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Textarea } from "@/components/ui/textarea"
+import { toast } from "@/components/ui/toast"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import {
@@ -26,633 +24,564 @@ import {
   closingError,
   createClosing,
   downloadClosingDocument,
-  isClosingId,
+  latestBookingYear,
   listClosings,
+  listEvidenceDocuments,
   readClosing,
   type ClosingEventType,
   type ClosingRecord,
+  type ClosingStatus,
+  type EvidenceDocument,
 } from "@/lib/closings"
+import { documentSize } from "@/lib/documents"
+import { formatDate, formatDateTime, formatMinor } from "@/lib/format"
 
-const statusLabels: Record<ClosingRecord["status"], { label: string; variant: "secondary" | "default" | "destructive" }> = {
-  prepared: { label: "Vorbereitet", variant: "secondary" },
-  approved_preparation: { label: "Freigegeben (Vorbereitung)", variant: "default" },
+const LIST_LIMIT = 100
+
+const statusLabels: Record<ClosingStatus, { label: string; variant: "secondary" | "default" | "destructive" }> = {
+  prepared: { label: "Zur Freigabe", variant: "secondary" },
+  approved_preparation: { label: "Freigegeben", variant: "default" },
   rejected: { label: "Abgelehnt", variant: "destructive" },
 }
 
-const eventTypeLabels: Record<ClosingEventType, string> = {
-  approved_preparation: "Vorbereitung freigeben",
-  rejected: "Vorbereitung ablehnen",
-}
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1).replace(".", ",")} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1).replace(".", ",")} MB`
-}
-
-function formatDateTime(value: string): string {
-  if (!value) return "–"
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return value
-  return new Intl.DateTimeFormat("de-DE", { dateStyle: "medium", timeStyle: "short", timeZone: "Europe/Berlin" }).format(date)
+const decisionLabels: Record<string, string> = {
+  fiscal_basis: "Grundlage des Geschäftsjahres",
+  opening: "Eröffnungsbilanz",
+  carryforward: "Vortrag ins Folgejahr",
+  result: "Ergebnisverwendung",
+  reserve: "Rücklage",
+  notes: "Anhang",
+  tax_reconciliation: "Überleitung zur Steuerbilanz",
+  reconciliations: "Abstimmungen",
 }
 
 function currentYear(): number {
   return Number(new Intl.DateTimeFormat("de-DE", { timeZone: "Europe/Berlin", year: "numeric" }).format(new Date()))
 }
 
+function validYear(value: string): boolean {
+  const year = Number(value)
+  return /^\d{4}$/.test(value) && year >= 1900 && year <= 9998
+}
+
+function versionLabel(closing: ClosingRecord): string {
+  return `Abschluss ${closing.year}, Version ${closing.version}`
+}
+
+function StatusBadge({ status }: { status: ClosingStatus }) {
+  const badge = statusLabels[status]
+  return <Badge variant={badge.variant}>{badge.label}</Badge>
+}
+
+function MonthsHint() {
+  return <p className="text-sm text-muted-foreground">
+    Sperre die Monate des Jahres vorher unter <Link href="/bookkeeping?tab=months" className="font-medium text-foreground underline underline-offset-4">Monate</Link>. Nur gesperrte Monate sind festgeschrieben.
+  </p>
+}
+
+function Section({ title, children }: { title: ReactNode; children: ReactNode }) {
+  const id = useId()
+  return <section aria-labelledby={id} className="flex min-w-0 flex-col gap-2">
+    <h3 id={id} className="text-sm font-medium">{title}</h3>
+    {children}
+  </section>
+}
+
+function Disclosure({ label, children }: { label: string; children: ReactNode }) {
+  return <Collapsible className="flex min-w-0 flex-col gap-2">
+    <CollapsibleTrigger render={<Button variant="ghost" size="sm" className="group -ml-2 w-fit" />}>
+      <ChevronRightIcon data-icon="inline-start" className="transition-transform group-data-panel-open:rotate-90" />{label}
+    </CollapsibleTrigger>
+    <CollapsibleContent className="min-w-0">{children}</CollapsibleContent>
+  </Collapsible>
+}
+
+function Facts({ rows }: { rows: [string, ReactNode][] }) {
+  return <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-sm">
+    {rows.map(([label, value]) => <div key={label} className="contents">
+      <dt className="text-muted-foreground">{label}</dt>
+      <dd className="min-w-0 break-words">{value}</dd>
+    </div>)}
+  </dl>
+}
+
 export function ClosingsSection() {
-  const [closings, setClosings] = useState<ClosingRecord[] | null>(null)
-  const [total, setTotal] = useState(0)
+  const [list, setList] = useState<{ items: ClosingRecord[]; total: number } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [revision, setRevision] = useState(0)
-  const [filterYear, setFilterYear] = useState("")
+  const [suggestedYear, setSuggestedYear] = useState<number | null>(null)
+  const [create, setCreate] = useState<{ opener: HTMLElement; predecessor: ClosingRecord | null } | null>(null)
+  const [detail, setDetail] = useState<{ id: string; opener: HTMLElement } | null>(null)
 
-  const [year, setYear] = useState(String(currentYear() - 1))
-  const [reason, setReason] = useState("")
-  const [replacesId, setReplacesId] = useState("")
-  const [showReplaces, setShowReplaces] = useState(false)
-  const [createError, setCreateError] = useState<string | null>(null)
-  const [createBusy, setCreateBusy] = useState(false)
+  useEffect(() => {
+    const controller = new AbortController()
+    void listClosings(AbortSignal.any([controller.signal, AbortSignal.timeout(20000)]), { limit: LIST_LIMIT })
+      .then((result) => {
+        if (controller.signal.aborted) return
+        setList({ items: result.data, total: result.total })
+        setError(null)
+      })
+      .catch((cause) => {
+        if (controller.signal.aborted) return
+        setError(closingError(cause))
+      })
+    return () => controller.abort()
+  }, [revision])
 
-  const detailOpener = useRef<HTMLElement | null>(null)
-  const [detailId, setDetailId] = useState<string | null>(null)
-  const [detail, setDetail] = useState<ClosingRecord | null>(null)
-  const [detailError, setDetailError] = useState<string | null>(null)
-  const [detailRevision, setDetailRevision] = useState(0)
+  useEffect(() => {
+    const controller = new AbortController()
+    // Only a suggestion. Without it the form falls back to the current year.
+    void latestBookingYear(AbortSignal.any([controller.signal, AbortSignal.timeout(20000)]))
+      .then((year) => { if (!controller.signal.aborted) setSuggestedYear(year) })
+      .catch(() => undefined)
+    return () => controller.abort()
+  }, [])
 
-  const [eventType, setEventType] = useState<ClosingEventType>("approved_preparation")
-  const [eventDocumentId, setEventDocumentId] = useState("")
-  const [eventReference, setEventReference] = useState("")
-  const [eventNote, setEventNote] = useState("")
-  const [eventError, setEventError] = useState<string | null>(null)
+  const items = list?.items ?? []
+  const latestByYear = new Map<number, ClosingRecord>()
+  for (const closing of items) {
+    const current = latestByYear.get(closing.year)
+    if (!current || closing.version > current.version) latestByYear.set(closing.year, closing)
+  }
+  const replaced = new Set(items.flatMap((closing) => closing.replaces_id ? [closing.replaces_id] : []))
+  const reload = () => setRevision((value) => value + 1)
+  const openCreate = (opener: HTMLElement) => setCreate({ opener, predecessor: null })
+
+  return <div className="flex min-w-0 flex-col gap-4">
+    <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+      <p className="max-w-prose text-sm text-muted-foreground">Ein Abschluss friert den Journalstand eines Kalenderjahres ein und dokumentiert deine Freigabe.</p>
+      <div className="flex shrink-0 items-center gap-2">
+        <Tooltip>
+          <TooltipTrigger render={<Button variant="ghost" size="icon" aria-label="Abschlüsse neu laden" onClick={reload} />}><RefreshCwIcon /></TooltipTrigger>
+          <TooltipContent>Neu laden</TooltipContent>
+        </Tooltip>
+        {items.length > 0 && <Button onClick={(event) => openCreate(event.currentTarget)}><FilePlusIcon data-icon="inline-start" />Abschluss anlegen</Button>}
+      </div>
+    </div>
+
+    <ResourceState loading={list === null && !error} error={list === null ? error : null} empty={items.length === 0} onRetry={reload}
+      emptyTitle="Noch kein Abschluss" emptyDescription="Lege einen Abschluss an, sobald alle Monate des Jahres gesperrt sind."
+      emptyAction={<Button onClick={(event) => openCreate(event.currentTarget)}><FilePlusIcon data-icon="inline-start" />Abschluss anlegen</Button>}>
+      {error && <Alert variant="destructive"><AlertTitle>Liste nicht aktualisiert</AlertTitle><AlertDescription>{error}<Button variant="outline" className="w-fit" onClick={reload}>Erneut laden</Button></AlertDescription></Alert>}
+      <div className="min-w-0 overflow-x-auto rounded-xl border bg-background">
+        <Table aria-label="Abschlüsse">
+          <TableHeader>
+            <TableRow>
+              <TableHead scope="col" className="pl-3">Jahr</TableHead>
+              <TableHead scope="col">Status</TableHead>
+              <TableHead scope="col" className="hidden sm:table-cell">Angelegt</TableHead>
+              <TableHead scope="col" className="hidden md:table-cell">Prüfpunkte</TableHead>
+              <TableHead scope="col" className="pr-3 text-right"><span className="sr-only">Aktionen</span></TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {items.map((closing) => <TableRow key={closing.id}>
+              <TableCell className="pl-3">
+                <span className="block font-medium tabular-nums">{closing.year}</span>
+                <span className="block text-xs text-muted-foreground">Version {closing.version}</span>
+              </TableCell>
+              <TableCell>
+                <div className="flex flex-wrap gap-1">
+                  <StatusBadge status={closing.status} />
+                  {replaced.has(closing.id) && <Badge variant="outline">Ersetzt</Badge>}
+                </div>
+              </TableCell>
+              <TableCell className="hidden whitespace-nowrap tabular-nums sm:table-cell">{formatDate(closing.created_at)}</TableCell>
+              <TableCell className="hidden md:table-cell">
+                {closing.blocking_issues.length
+                  ? <Badge variant="destructive">{closing.blocking_issues.length} offen</Badge>
+                  : <span className="text-muted-foreground">Keine offen</span>}
+              </TableCell>
+              <TableCell className="pr-3 text-right">
+                <Button variant="outline" size="sm" aria-label={`Details: ${versionLabel(closing)}`} onClick={(event) => setDetail({ id: closing.id, opener: event.currentTarget })}>Details</Button>
+              </TableCell>
+            </TableRow>)}
+          </TableBody>
+        </Table>
+      </div>
+      {list && list.total > items.length && <p className="text-sm text-muted-foreground">Gezeigt werden die neuesten {items.length} von {list.total} Abschlüssen.</p>}
+    </ResourceState>
+
+    {create && <CreateClosingDrawer
+      key={create.predecessor?.id ?? "new"}
+      opener={create.opener}
+      initialPredecessor={create.predecessor}
+      suggestedYear={suggestedYear}
+      latestByYear={latestByYear}
+      onSettled={reload}
+      onClosed={(created) => {
+        const opener = create.opener
+        setCreate(null)
+        if (created) setDetail({ id: created.id, opener })
+      }}
+    />}
+
+    {detail && <ClosingDetailDrawer
+      key={detail.id}
+      id={detail.id}
+      opener={detail.opener}
+      items={items}
+      onChanged={reload}
+      onClosed={(followUp) => {
+        const opener = detail.opener
+        setDetail(null)
+        if (followUp) setCreate({ opener, predecessor: followUp })
+      }}
+    />}
+  </div>
+}
+
+function CreateClosingDrawer({ opener, initialPredecessor, suggestedYear, latestByYear, onSettled, onClosed }: {
+  opener: HTMLElement
+  initialPredecessor: ClosingRecord | null
+  suggestedYear: number | null
+  latestByYear: Map<number, ClosingRecord>
+  onSettled: () => void
+  onClosed: (created: ClosingRecord | null) => void
+}) {
+  const formId = useId()
+  const [initialYear] = useState(() => String(initialPredecessor?.year ?? suggestedYear ?? currentYear()))
+  const [year, setYear] = useState(initialYear)
+  const [predecessor, setPredecessor] = useState(initialPredecessor)
+  const [reasonDraft, setReasonDraft] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [created, setCreated] = useState<ClosingRecord | null>(null)
+  const action = useRef<AbortController | null>(null)
+  useEffect(() => () => action.current?.abort(), [])
+
+  const shownYear = predecessor ? String(predecessor.year) : year
+  const reason = reasonDraft ?? (predecessor ? `Korrektur Jahresabschluss ${shownYear}` : `Jahresabschluss ${shownYear}`)
+  const existing = !predecessor && validYear(year) ? latestByYear.get(Number(year)) : undefined
+  const dirty = !created && (reasonDraft !== null || year !== initialYear || predecessor !== initialPredecessor)
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (busy || created) return
+    if (!validYear(shownYear)) { setError("Gib ein Jahr zwischen 1900 und 9998 ein."); return }
+    if (!reason.trim()) { setError("Gib einen Anlass ein."); return }
+    const controller = new AbortController()
+    action.current = controller
+    setBusy(true)
+    setError(null)
+    void createClosing({ year: Number(shownYear), reason, replaces_id: predecessor?.id }, AbortSignal.any([controller.signal, AbortSignal.timeout(60000)]))
+      .then((record) => {
+        if (controller.signal.aborted) return
+        setCreated(record)
+        toast.add({ title: `${versionLabel(record)} angelegt`, type: "success" })
+        onSettled()
+      })
+      .catch((cause) => {
+        if (controller.signal.aborted) return
+        setError(closingError(cause))
+        // An interrupted request may still have been stored. Show the server state.
+        onSettled()
+      })
+      .finally(() => {
+        if (action.current === controller) action.current = null
+        if (!controller.signal.aborted) setBusy(false)
+      })
+  }
+
+  return <BookkeepingDrawer size="sm" title={predecessor ? `Folgeversion für ${predecessor.year}` : "Neuer Abschluss"}
+    description="Journalstand eines Kalenderjahres festhalten." opener={opener} onClosed={() => onClosed(created)}
+    busy={busy} dirty={dirty} closed={!!created}
+    footer={<Button type="submit" form={formId} disabled={busy || !!created}>
+      {busy ? <Spinner data-icon="inline-start" aria-hidden /> : <FilePlusIcon data-icon="inline-start" />}
+      {busy ? "Wird angelegt …" : predecessor ? "Folgeversion anlegen" : "Anlegen"}
+    </Button>}>
+    <form id={formId} onSubmit={submit} className="flex min-w-0 flex-col gap-5">
+      {error && <Alert variant="destructive"><AlertTitle>Nicht angelegt</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>}
+      {predecessor && <Item variant="outline" size="sm">
+        <ItemContent className="min-w-0">
+          <ItemTitle>Ersetzt Version {predecessor.version} von {predecessor.year}</ItemTitle>
+          <ItemDescription className="line-clamp-none">{statusLabels[predecessor.status].label}, angelegt am {formatDate(predecessor.created_at)}</ItemDescription>
+        </ItemContent>
+      </Item>}
+      <FieldGroup className="gap-4">
+        {!predecessor && <Field className="w-32">
+          <FieldLabel htmlFor={`${formId}-year`}>Jahr</FieldLabel>
+          <Input id={`${formId}-year`} inputMode="numeric" autoComplete="off" value={year} disabled={busy || !!created}
+            onChange={(event) => { setYear(event.target.value.replace(/[^0-9]/g, "").slice(0, 4)); setError(null) }} />
+        </Field>}
+        {!predecessor && suggestedYear !== null && year === String(suggestedYear) && !existing && <p className="-mt-2 text-sm text-muted-foreground">Letztes Jahr mit Buchungen.</p>}
+        {existing && <Alert>
+          <AlertTitle>Für {existing.year} gibt es schon Version {existing.version}</AlertTitle>
+          <AlertDescription>
+            Ein neuer Stand für dieses Jahr ist eine Folgeversion.
+            <Button type="button" variant="outline" className="w-fit" disabled={busy} onClick={() => { setPredecessor(existing); setError(null) }}>Als Folgeversion von Version {existing.version}</Button>
+          </AlertDescription>
+        </Alert>}
+        <Field>
+          <FieldLabel htmlFor={`${formId}-reason`}>Anlass</FieldLabel>
+          <Input id={`${formId}-reason`} value={reason} maxLength={2000} disabled={busy || !!created}
+            onChange={(event) => { setReasonDraft(event.target.value); setError(null) }} />
+          <FieldDescription>Bleibt mit dem Stand gespeichert.</FieldDescription>
+        </Field>
+      </FieldGroup>
+      <MonthsHint />
+    </form>
+  </BookkeepingDrawer>
+}
+
+function ClosingDetailDrawer({ id, opener, items, onChanged, onClosed }: {
+  id: string
+  opener: HTMLElement
+  items: ClosingRecord[]
+  onChanged: () => void
+  onClosed: (followUp: ClosingRecord | null) => void
+}) {
+  const formId = useId()
+  const [closing, setClosing] = useState<ClosingRecord | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [revision, setRevision] = useState(0)
+  const [followUp, setFollowUp] = useState<ClosingRecord | null>(null)
+
+  const [type, setType] = useState<ClosingEventType>("approved_preparation")
+  const [evidence, setEvidence] = useState<EvidenceDocument | null>(null)
+  const [reference, setReference] = useState("")
+  const [note, setNote] = useState("")
   const [eventBusy, setEventBusy] = useState(false)
+  const [eventError, setEventError] = useState<string | null>(null)
+  const [docs, setDocs] = useState<{ list?: EvidenceDocument[]; error?: string }>({})
+  const [docsRevision, setDocsRevision] = useState(0)
   const [downloadBusy, setDownloadBusy] = useState<string | null>(null)
   const [downloadError, setDownloadError] = useState<string | null>(null)
-
-  const reload = useCallback(() => setRevision((value) => value + 1), [])
-
-  useEffect(() => {
-    const controller = new AbortController()
-    const timeout = setTimeout(() => controller.abort(), 20000)
-    let active = true
-    async function load() {
-      try {
-        const parsedYear = filterYear.trim() ? Number(filterYear.trim()) : undefined
-        const list = await listClosings(controller.signal, {
-          ...(parsedYear !== undefined && Number.isInteger(parsedYear) ? { year: parsedYear } : {}),
-          limit: 25,
-        })
-        if (active) {
-          setClosings(list.data)
-          setTotal(list.total)
-          setError(null)
-        }
-      } catch (loadError) {
-        if (active) {
-          setError(closingError(loadError))
-          setClosings([])
-          setTotal(0)
-        }
-      } finally {
-        clearTimeout(timeout)
-      }
-    }
-    void load()
-    return () => {
-      active = false
-      clearTimeout(timeout)
-      controller.abort()
-    }
-  }, [revision, filterYear])
+  const action = useRef<AbortController | null>(null)
+  useEffect(() => () => action.current?.abort(), [])
 
   useEffect(() => {
-    if (!detailId) return
-    const id = detailId
     const controller = new AbortController()
-    const timeout = setTimeout(() => controller.abort(), 20000)
-    let active = true
-    async function load() {
-      try {
-        const record = await readClosing(id, controller.signal)
-        if (active) {
-          setDetail(record)
-          setDetailError(null)
-          setEventDocumentId("")
-        }
-      } catch (loadError) {
-        if (active) {
-          setDetail(null)
-          setDetailError(closingError(loadError))
-        }
-      } finally {
-        clearTimeout(timeout)
-      }
-    }
-    void load()
-    return () => {
-      active = false
-      clearTimeout(timeout)
-      controller.abort()
-    }
-  }, [detailId, detailRevision])
+    void readClosing(id, AbortSignal.any([controller.signal, AbortSignal.timeout(20000)]))
+      .then((record) => {
+        if (controller.signal.aborted) return
+        setClosing(record)
+        setLoadError(null)
+      })
+      .catch((cause) => { if (!controller.signal.aborted) setLoadError(closingError(cause)) })
+    return () => controller.abort()
+  }, [id, revision])
 
-  async function submitCreate(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (createBusy) return
-    setCreateError(null)
-    const parsedYear = Number(year)
-    if (!Number.isInteger(parsedYear) || parsedYear < 1900 || parsedYear > 9998) {
-      setCreateError("Das Jahr muss zwischen 1900 und 9998 liegen.")
-      return
-    }
-    if (!reason.trim()) {
-      setCreateError("Gib eine Begründung ein, zum Beispiel was dieser Stand festhält.")
-      return
-    }
-    if (replacesId.trim() && !isClosingId(replacesId)) {
-      setCreateError("Die Vorgänger-ID ist keine gültige Abschluss-ID.")
-      return
-    }
-    setCreateBusy(true)
+  const needsEvidence = !!closing && closing.events.length === 0
+  useEffect(() => {
+    if (!needsEvidence) return
     const controller = new AbortController()
-    const timeout = setTimeout(() => controller.abort(), 60000)
-    try {
-      const record = await createClosing({ year: parsedYear, reason, replaces_id: replacesId.trim() || undefined }, controller.signal)
-      setReason("")
-      setReplacesId("")
-      setShowReplaces(false)
-      setDetailId(record.id)
-      reload()
-    } catch (createFailure) {
-      setCreateError(closingError(createFailure))
-    } finally {
-      clearTimeout(timeout)
-      setCreateBusy(false)
-    }
-  }
+    void listEvidenceDocuments(AbortSignal.any([controller.signal, AbortSignal.timeout(20000)]))
+      .then((list) => { if (!controller.signal.aborted) setDocs({ list }) })
+      .catch((cause) => { if (!controller.signal.aborted) setDocs({ error: closingError(cause) }) })
+    return () => controller.abort()
+  }, [needsEvidence, docsRevision])
 
-  async function submitEvent() {
-    if (!detail || eventBusy) return
-    setEventError(null)
-    if (!isClosingId(eventDocumentId)) {
-      setEventError("Die Nachweis-ID muss die UUID eines archivierten Originals sein.")
-      return
-    }
-    if (!eventReference.trim() || !eventNote.trim()) {
-      setEventError("Referenz und Notiz sind Pflicht. Sie dokumentieren deine Entscheidung.")
-      return
-    }
+  const predecessor = closing?.replaces_id ? items.find((item) => item.id === closing.replaces_id) ?? null : null
+  const successor = closing ? items.find((item) => item.replaces_id === closing.id) ?? null : null
+  const approveBlocked = !closing ? null
+    : successor ? "Freigeben kannst du nur die neueste Version."
+      : closing.blocking_issues.length ? "Freigeben geht erst, wenn alle Prüfpunkte erledigt sind."
+        : null
+  const formDirty = !!evidence || !!reference.trim() || !!note.trim()
+  const documentName = (documentId: string) => closing?.documents.find((doc) => doc.document_id === documentId)?.filename ?? "Beleg"
+
+  function submitEvent() {
+    if (!closing || eventBusy) return
+    if (type === "approved_preparation" && approveBlocked) { setEventError(approveBlocked); return }
+    if (!evidence) { setEventError("Wähle den Beleg, der deine Entscheidung nachweist."); return }
+    if (!reference.trim()) { setEventError("Gib ein Aktenzeichen oder eine Protokollnummer an."); return }
+    if (!note.trim()) { setEventError("Begründe deine Entscheidung kurz."); return }
+    const controller = new AbortController()
+    action.current = controller
     setEventBusy(true)
-    const controller = new AbortController()
-    const timeout = setTimeout(() => controller.abort(), 60000)
-    try {
-      const record = await addClosingEvent(
-        detail.id,
-        { type: eventType, document_id: eventDocumentId, reference: eventReference, note: eventNote },
-        controller.signal
-      )
-      setDetail(record)
-      setEventReference("")
-      setEventNote("")
-      setEventDocumentId("")
-      reload()
-    } catch (eventFailure) {
-      setEventError(closingError(eventFailure))
-    } finally {
-      clearTimeout(timeout)
-      setEventBusy(false)
-    }
+    setEventError(null)
+    const decided = type
+    void addClosingEvent(closing.id, { type: decided, document_id: evidence.id, reference, note }, AbortSignal.any([controller.signal, AbortSignal.timeout(60000)]))
+      .then((record) => {
+        if (controller.signal.aborted) return
+        setClosing(record)
+        setEvidence(null)
+        setReference("")
+        setNote("")
+        toast.add({ title: decided === "approved_preparation" ? `${versionLabel(record)} freigegeben` : `${versionLabel(record)} abgelehnt`, type: "success" })
+        onChanged()
+      })
+      .catch((cause) => { if (!controller.signal.aborted) setEventError(closingError(cause)) })
+      .finally(() => {
+        if (action.current === controller) action.current = null
+        if (!controller.signal.aborted) setEventBusy(false)
+      })
   }
 
-  async function downloadDocument(documentId: string, fallbackName: string | null) {
-    if (!detail || downloadBusy) return
+  function download(documentId: string, filename: string | null) {
+    if (!closing || downloadBusy) return
     setDownloadBusy(documentId)
     setDownloadError(null)
-    const controller = new AbortController()
-    const timeout = setTimeout(() => controller.abort(), 60000)
-    try {
-      const { blob, filename } = await downloadClosingDocument(detail.id, documentId, controller.signal)
-      const url = URL.createObjectURL(blob)
-      const anchor = document.createElement("a")
-      anchor.href = url
-      anchor.download = fallbackName ?? filename
-      document.body.appendChild(anchor)
-      anchor.click()
-      anchor.remove()
-      setTimeout(() => URL.revokeObjectURL(url), 5000)
-    } catch (downloadFailure) {
-      setDownloadError(closingError(downloadFailure))
-    } finally {
-      clearTimeout(timeout)
-      setDownloadBusy(null)
-    }
+    void downloadClosingDocument(closing.id, documentId, AbortSignal.timeout(60000))
+      .then(({ blob, filename: served }) => {
+        const url = URL.createObjectURL(blob)
+        const anchor = document.createElement("a")
+        anchor.href = url
+        anchor.download = filename ?? served
+        document.body.appendChild(anchor)
+        anchor.click()
+        anchor.remove()
+        setTimeout(() => URL.revokeObjectURL(url), 5000)
+      })
+      .catch((cause) => setDownloadError(closingError(cause)))
+      .finally(() => setDownloadBusy(null))
   }
 
-  function openDetail(opener: HTMLElement | null, id: string) {
-    detailOpener.current = opener
-    setDetailRevision((value) => value + 1)
-    setDetailId(id)
-  }
+  const downloadButton = (documentId: string, filename: string | null, label: string) =>
+    <Button variant="outline" size="sm" aria-label={`${label} herunterladen`} disabled={downloadBusy !== null} onClick={() => download(documentId, filename)}>
+      {downloadBusy === documentId ? <Spinner data-icon="inline-start" aria-hidden /> : <DownloadIcon data-icon="inline-start" />}
+      Herunterladen
+    </Button>
 
-  function startFollowUp(closing: ClosingRecord) {
-    setReplacesId(closing.id)
-    setShowReplaces(true)
-    setYear(String(closing.year))
-    // The menu restores focus to its trigger on close; move it to the form afterwards.
-    requestAnimationFrame(() => requestAnimationFrame(focusCreate))
-  }
+  const eventTypeOptions: { value: ClosingEventType; label: string }[] = [
+    { value: "approved_preparation", label: "Freigeben" },
+    { value: "rejected", label: "Ablehnen" },
+  ]
 
-  function focusCreate() {
-    const field = document.getElementById("closing-year")
-    field?.scrollIntoView({ behavior: "smooth", block: "center" })
-    field?.focus({ preventScroll: true })
-  }
+  return <BookkeepingDrawer title={closing ? versionLabel(closing) : "Abschluss"} description="Stand, Prüfpunkte und Freigabe des Abschlusses."
+    opener={opener} onClosed={() => onClosed(followUp)} busy={eventBusy} dirty={formDirty && !followUp} closed={!!followUp}
+    footer={closing && !successor ? <Button variant="outline" disabled={eventBusy} onClick={() => setFollowUp(closing)}><FilePlusIcon data-icon="inline-start" />Folgeversion anlegen</Button> : undefined}>
+    {loadError && <Alert variant="destructive">
+      <AlertTitle>Abschluss nicht geladen</AlertTitle>
+      <AlertDescription>{loadError}<Button variant="outline" className="w-fit" onClick={() => setRevision((value) => value + 1)}>Erneut laden</Button></AlertDescription>
+    </Alert>}
 
-  const loading = closings === null
-  const status = detail ? statusLabels[detail.status] : null
+    {!closing && !loadError && <div role="status" aria-label="Abschluss wird geladen" className="flex flex-col gap-2">
+      {Array.from({ length: 5 }, (_, index) => <Skeleton key={index} className="h-10 w-full" />)}
+    </div>}
 
-  return (
-    <div className="flex min-w-0 flex-col gap-6">
-      <Card>
-        <CardHeader>
-          <CardTitle id="closings-title" tabIndex={-1} className="outline-none"><h2>Abschlüsse</h2></CardTitle>
-          <CardDescription>
-            Halte den Stand deines Journals für ein Geschäftsjahr fest und erfasse die Freigabe. Das ist eine Vorbereitung,
-            kein fertiger HGB- oder Steuerabschluss und keine Übermittlung an Behörden.
-          </CardDescription>
-          <CardAction>
-            <Tooltip>
-              <TooltipTrigger render={<Button variant="outline" size="icon" aria-label="Liste neu laden" onClick={reload} />}><RefreshCwIcon /></TooltipTrigger>
-              <TooltipContent>Liste neu laden</TooltipContent>
-            </Tooltip>
-          </CardAction>
-        </CardHeader>
-        <CardContent className="flex min-w-0 flex-col gap-4">
-          {error && (
-            <Alert variant="destructive">
-              <AlertCircleIcon />
-              <AlertTitle>Abschlüsse konnten nicht geladen werden</AlertTitle>
-              <AlertDescription>
-                {error}
-                <Button variant="outline" className="mt-2 w-fit" onClick={reload}>
-                  Erneut versuchen
-                </Button>
-              </AlertDescription>
-            </Alert>
-          )}
-          {(filterYear || total > 0) && <div className="flex flex-wrap items-end gap-3">
-            <Field className="w-32">
-              <FieldLabel htmlFor="closing-filter-year">Jahr</FieldLabel>
-              <Input
-                id="closing-filter-year"
-                inputMode="numeric"
-                placeholder="Alle"
-                value={filterYear}
-                onChange={(event) => setFilterYear(event.target.value.replace(/[^0-9]/g, "").slice(0, 4))}
-              />
+    {closing && <>
+      <div className="flex min-w-0 flex-col gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <StatusBadge status={closing.status} />
+          {successor && <Badge variant="outline">Ersetzt</Badge>}
+          {closing.blocking_issues.length > 0 && <Badge variant="destructive">{closing.blocking_issues.length} {closing.blocking_issues.length === 1 ? "Prüfpunkt offen" : "Prüfpunkte offen"}</Badge>}
+        </div>
+        <Facts rows={[
+          ["Anlass", closing.reason || "Ohne Angabe"],
+          ["Angelegt", `${formatDateTime(closing.created_at)}${closing.created_by ? ` von ${closing.created_by}` : ""}`],
+          ["Buchungen", String(closing.source_booking_ids.length)],
+          ...(closing.replaces_id ? [["Ersetzt", predecessor ? `Version ${predecessor.version} vom ${formatDate(predecessor.created_at)}` : `Version ${closing.version - 1}`] as [string, ReactNode]] : []),
+          ...(successor ? [["Ersetzt durch", `Version ${successor.version} vom ${formatDate(successor.created_at)}`] as [string, ReactNode]] : []),
+        ]} />
+      </div>
+
+      {closing.blocking_issues.length > 0 && <Section title="Offene Prüfpunkte">
+        <ItemGroup className="gap-2">
+          {closing.blocking_issues.map((issue, index) => <Item key={`${issue.code}-${index}`} variant="outline" size="sm">
+            <ItemContent className="min-w-0">
+              <ItemTitle className="line-clamp-none">{issue.action}</ItemTitle>
+              {issue.ids && issue.ids.length > 0 && <ItemDescription>{issue.ids.length === 1 ? "1 Datensatz betroffen" : `${issue.ids.length} Datensätze betroffen`}</ItemDescription>}
+            </ItemContent>
+          </Item>)}
+        </ItemGroup>
+      </Section>}
+
+      <Section title="Entscheidung">
+        {closing.events.length > 0 ? <ItemGroup className="gap-2">
+          {closing.events.map((event) => <Item key={event.id} variant="outline" size="sm" className="items-start">
+            <ItemContent className="min-w-0 gap-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge variant={event.type === "approved_preparation" ? "default" : "destructive"}>{event.type === "approved_preparation" ? "Freigegeben" : "Abgelehnt"}</Badge>
+                <span className="text-xs text-muted-foreground">{formatDateTime(event.created_at)}{event.created_by ? ` von ${event.created_by}` : ""}</span>
+              </div>
+              <p className="break-words">Aktenzeichen: {event.reference}</p>
+              <p className="leading-relaxed break-words whitespace-pre-wrap text-muted-foreground">{event.note}</p>
+              <p className="break-all text-muted-foreground">Nachweis: {documentName(event.document_id)}</p>
+            </ItemContent>
+            <ItemActions>{downloadButton(event.document_id, closing.documents.find((doc) => doc.document_id === event.document_id)?.filename ?? null, `Nachweis ${documentName(event.document_id)}`)}</ItemActions>
+          </Item>)}
+        </ItemGroup> : <form id={formId} className="flex min-w-0 flex-col gap-4 rounded-xl border p-4" onSubmit={(event) => { event.preventDefault(); submitEvent() }}>
+          <p className="text-sm text-muted-foreground">Die Freigabe bestätigt genau diesen Stand. Sie sperrt keine Monate und bucht nichts. Pro Version gibt es eine Entscheidung.</p>
+          {eventError && <Alert variant="destructive"><AlertTitle>Entscheidung nicht gespeichert</AlertTitle><AlertDescription>{eventError}</AlertDescription></Alert>}
+          <FieldGroup className="gap-4">
+            <Field>
+              <FieldLabel id={`${formId}-type`}>Entscheidung</FieldLabel>
+              <ToggleGroup aria-labelledby={`${formId}-type`} variant="outline" className="flex-wrap" disabled={eventBusy} value={[type]}
+                onValueChange={(value) => { const next = value[0]; if (next === "approved_preparation" || next === "rejected") { setType(next); setEventError(null) } }}>
+                {eventTypeOptions.map((option) => <ToggleGroupItem key={option.value} value={option.value} className="px-3 text-muted-foreground aria-pressed:text-foreground">{option.label}</ToggleGroupItem>)}
+              </ToggleGroup>
+              {type === "approved_preparation" && approveBlocked && <FieldDescription>{approveBlocked}</FieldDescription>}
             </Field>
-            {!loading && <p className="pb-1.5 text-sm text-muted-foreground">{total} {total === 1 ? "Abschluss" : "Abschlüsse"}</p>}
-          </div>}
-          {loading ? (
-            <div role="status" aria-label="Abschlüsse werden geladen" className="flex flex-col gap-2">
-              {Array.from({ length: 4 }, (_, index) => (
-                <Skeleton key={index} className="h-12 w-full" />
-              ))}
-            </div>
-          ) : closings.length === 0 && !error ? (
-            <Empty className="border">
-              <EmptyHeader>
-                <EmptyMedia variant="icon"><FileArchiveIcon /></EmptyMedia>
-                <EmptyTitle>{filterYear ? `Kein Abschluss für ${filterYear}` : "Noch keine Abschlüsse"}</EmptyTitle>
-                <EmptyDescription>Lege die erste Abschlussvorbereitung für ein Geschäftsjahr an.</EmptyDescription>
-              </EmptyHeader>
-              <EmptyContent>
-                <Button variant="outline" onClick={focusCreate}><FilePlusIcon data-icon="inline-start" />Abschluss anlegen</Button>
-              </EmptyContent>
-            </Empty>
-          ) : (
-            <div className="overflow-x-auto rounded-lg border">
-              <Table aria-label="Abschlussvorbereitungen">
-                <TableHeader>
-                  <TableRow>
-                    <TableHead className="pl-3">Jahr</TableHead>
-                    <TableHead>Status</TableHead>
-                    <TableHead className="hidden md:table-cell">Erstellt</TableHead>
-                    <TableHead className="hidden lg:table-cell">Prüfpunkte</TableHead>
-                    <TableHead className="pr-3 text-right"><span className="sr-only">Aktionen</span></TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {closings.map((closing) => {
-                    const badge = statusLabels[closing.status]
-                    return (
-                      <TableRow key={closing.id}>
-                        <TableCell className="pl-3 font-medium tabular-nums">{closing.year}<span className="ml-2 text-xs font-normal text-muted-foreground">Version {closing.version}</span></TableCell>
-                        <TableCell>
-                          <Badge variant={badge.variant}>{badge.label}</Badge>
-                        </TableCell>
-                        <TableCell className="hidden whitespace-nowrap md:table-cell">{formatDateTime(closing.created_at)}</TableCell>
-                        <TableCell className="hidden lg:table-cell">
-                          {closing.blocking_issues.length ? (
-                            <Badge variant="destructive">{closing.blocking_issues.length} offen</Badge>
-                          ) : (
-                            <span className="text-muted-foreground">Keine</span>
-                          )}
-                        </TableCell>
-                        <TableCell className="pr-3 text-right">
-                          <div className="flex justify-end gap-1">
-                            <Button variant="outline" size="sm" onClick={(event) => openDetail(event.currentTarget, closing.id)}>
-                              Details
-                            </Button>
-                            <BookkeepingRowMenu label={`Abschluss ${closing.year}, Version ${closing.version}`} blockedReason="Abschlussakten sind ab der Vorbereitung unveränderliche Nachweisstände. Auch abgelehnte oder ersetzte Versionen bleiben erhalten, es gibt keinen Löschweg.">
-                              {(opener) => <>
-                                <DropdownMenuItem onClick={() => openDetail(opener(), closing.id)}>Details ansehen</DropdownMenuItem>
-                                <DropdownMenuItem onClick={() => startFollowUp(closing)}>Folgeversion anlegen</DropdownMenuItem>
-                              </>}
-                            </BookkeepingRowMenu>
+            <Field>
+              <FieldLabel htmlFor={`${formId}-evidence`}>Nachweisbeleg</FieldLabel>
+              {!docs.list && !docs.error ? <Skeleton className="h-9 w-full" />
+                : docs.error ? <Alert variant="destructive"><AlertTitle>Belege nicht geladen</AlertTitle><AlertDescription>{docs.error}<Button type="button" variant="outline" className="w-fit" onClick={() => { setDocs({}); setDocsRevision((value) => value + 1) }}>Erneut laden</Button></AlertDescription></Alert>
+                  : !docs.list?.length ? <p className="text-sm text-muted-foreground">Noch keine Belege vorhanden.</p>
+                    : <Combobox items={docs.list} value={evidence} disabled={eventBusy} onValueChange={(value) => { setEvidence(value); setEventError(null) }}
+                      itemToStringValue={(doc) => doc.id} itemToStringLabel={(doc) => `${doc.number} ${doc.filename}`} isItemEqualToValue={(a, b) => a.id === b.id}
+                      filter={(doc, query) => `${doc.number} ${doc.filename} ${doc.info} ${formatDate(doc.date)}`.toLocaleLowerCase("de-DE").includes(query.toLocaleLowerCase("de-DE"))}>
+                      <ComboboxInput id={`${formId}-evidence`} placeholder="Belegnummer oder Dateiname" showClear />
+                      <ComboboxContent>
+                        <ComboboxEmpty>Kein Beleg gefunden.</ComboboxEmpty>
+                        <ComboboxList>{(doc: EvidenceDocument) => <ComboboxItem key={doc.id} value={doc}>
+                          <div className="flex w-full min-w-0 items-start justify-between gap-3 py-1">
+                            <div className="flex min-w-0 flex-col gap-0.5">
+                              <span className="break-words">Beleg {doc.number}</span>
+                              <span className="break-all text-xs text-muted-foreground">{doc.filename}</span>
+                            </div>
+                            <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{formatDate(doc.date)}</span>
                           </div>
-                        </TableCell>
-                      </TableRow>
-                    )
-                  })}
-                </TableBody>
-              </Table>
-            </div>
-          )}
-        </CardContent>
-      </Card>
+                        </ComboboxItem>}</ComboboxList>
+                      </ComboboxContent>
+                    </Combobox>}
+              <FieldDescription>Zum Beispiel das unterschriebene Protokoll. Neue Belege lädst du unter <Link href="/documents" className="underline underline-offset-4">Belege</Link> hoch.</FieldDescription>
+            </Field>
+            <Field>
+              <FieldLabel htmlFor={`${formId}-reference`}>Aktenzeichen oder Protokollnummer</FieldLabel>
+              <Input id={`${formId}-reference`} value={reference} maxLength={200} disabled={eventBusy} onChange={(event) => { setReference(event.target.value); setEventError(null) }} />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor={`${formId}-note`}>Begründung</FieldLabel>
+              <Textarea id={`${formId}-note`} value={note} maxLength={2000} rows={3} disabled={eventBusy} onChange={(event) => { setNote(event.target.value); setEventError(null) }} />
+            </Field>
+          </FieldGroup>
+          <Button type="submit" className="w-fit" disabled={eventBusy || (type === "approved_preparation" && !!approveBlocked)}>
+            {eventBusy && <Spinner data-icon="inline-start" aria-hidden />}
+            {eventBusy ? "Wird gespeichert …" : type === "approved_preparation" ? "Freigabe speichern" : "Ablehnung speichern"}
+          </Button>
+        </form>}
+      </Section>
 
-      <Card>
-        <CardHeader>
-          <CardTitle><h2>Abschluss anlegen</h2></CardTitle>
-          <CardDescription>OpenFibu hält den aktuellen Stand deines Journals für das Kalenderjahr fest. Andere Geschäftsjahre werden nicht unterstützt.</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <form onSubmit={(event) => void submitCreate(event)} className="flex min-w-0 flex-col gap-4">
-            {createError && (
-              <Alert variant="destructive">
-                <AlertCircleIcon />
-                <AlertTitle>Abschluss nicht angelegt</AlertTitle>
-                <AlertDescription>{createError}</AlertDescription>
-              </Alert>
-            )}
-            <FieldGroup className="gap-4">
-              <Field className="w-32">
-                <FieldLabel htmlFor="closing-year">Jahr</FieldLabel>
-                <Input id="closing-year" inputMode="numeric" value={year} disabled={createBusy} onChange={(event) => setYear(event.target.value.replace(/[^0-9]/g, "").slice(0, 4))} />
-              </Field>
-              <Field>
-                <FieldLabel htmlFor="closing-reason">Begründung</FieldLabel>
-                <Textarea
-                  id="closing-reason"
-                  value={reason}
-                  maxLength={2000}
-                  rows={3}
-                  disabled={createBusy}
-                  placeholder="Was hält dieser Abschlussstand fest?"
-                  onChange={(event) => setReason(event.target.value)}
-                />
-              </Field>
-              <Collapsible open={showReplaces || !!replacesId.trim()} onOpenChange={setShowReplaces} className="flex flex-col gap-3">
-                <CollapsibleTrigger render={<Button type="button" variant="ghost" size="sm" className="group -ml-2 w-fit" />}>
-                  <ChevronRightIcon data-icon="inline-start" className="transition-transform group-data-panel-open:rotate-90" />Als Folgeversion anlegen
-                </CollapsibleTrigger>
-                <CollapsibleContent>
-                  <Field>
-                    <FieldLabel htmlFor="closing-replaces">Vorgänger-ID</FieldLabel>
-                    <Input
-                      id="closing-replaces"
-                      value={replacesId}
-                      disabled={createBusy}
-                      placeholder="UUID der direkten Vorgängerversion"
-                      onChange={(event) => setReplacesId(event.target.value)}
-                    />
-                    <FieldDescription>Nur für eine Korrektur. Sie verweist immer auf die direkte Vorgängerversion. Am einfachsten über „Folgeversion anlegen“ im Menü einer Zeile.</FieldDescription>
-                  </Field>
-                </CollapsibleContent>
-              </Collapsible>
-            </FieldGroup>
-            <Button type="submit" className="w-fit" disabled={createBusy}>
-              {createBusy ? <Spinner data-icon="inline-start" aria-hidden /> : <FilePlusIcon data-icon="inline-start" />}
-              {createBusy ? "Abschluss wird angelegt …" : "Abschluss anlegen"}
-            </Button>
-          </form>
-        </CardContent>
-      </Card>
+      {closing.decisions.length > 0 && <Section title="Abschlussangaben">
+        <ItemGroup className="gap-2">
+          {closing.decisions.map((decision) => <Item key={decision.kind} variant="outline" size="sm">
+            <ItemContent className="min-w-0">
+              <ItemTitle className="line-clamp-none">{decisionLabels[decision.kind] ?? "Weitere Angabe"}{decision.amount !== undefined && <span className="ml-2 font-normal tabular-nums text-muted-foreground">{formatMinor(decision.amount)}</span>}</ItemTitle>
+              <ItemDescription className="line-clamp-none break-words">{decision.note}</ItemDescription>
+            </ItemContent>
+          </Item>)}
+        </ItemGroup>
+      </Section>}
 
-      <Drawer open={detailId !== null} swipeDirection="right"
-        onOpenChange={(open, details) => { if (!open) { if (eventBusy) { details.cancel(); return } setDetailId(null) } }}
-        onOpenChangeComplete={(open) => { if (!open) { setDetail(null); setDetailError(null); setEventError(null); setDownloadError(null) } }}>
-        <DrawerContent className="h-dvh w-full max-w-full sm:w-[min(40rem,calc(100vw-3rem))] motion-reduce:transition-none"
-          finalFocus={() => detailOpener.current?.isConnected ? detailOpener.current : document.getElementById("closings-title")}>
-          <DrawerHeader className="flex-row items-start justify-between gap-4 p-4 sm:px-6">
-            <div className="flex min-w-0 flex-col gap-1">
-              <DrawerTitle>{detail ? `Abschluss ${detail.year}, Version ${detail.version}` : "Abschlussdetails"}</DrawerTitle>
-              <DrawerDescription>{detail ? `Erstellt am ${formatDateTime(detail.created_at)} von ${detail.created_by || "unbekannt"}` : "Wird geladen …"}</DrawerDescription>
-            </div>
-            <Button variant="ghost" size="icon" aria-label="Schließen" disabled={eventBusy} onClick={() => setDetailId(null)}><XIcon /></Button>
-          </DrawerHeader>
-          <Separator />
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-6 overflow-y-auto p-4 sm:p-6">
-            {detailError && (
-              <Alert variant="destructive">
-                <AlertCircleIcon />
-                <AlertTitle>Abschluss nicht verfügbar</AlertTitle>
-                <AlertDescription>
-                  {detailError}
-                  <Button variant="outline" className="mt-2 w-fit" onClick={() => setDetailRevision((value) => value + 1)}>
-                    Erneut versuchen
-                  </Button>
-                </AlertDescription>
-              </Alert>
-            )}
+      {downloadError && <Alert variant="destructive"><AlertTitle>Nicht heruntergeladen</AlertTitle><AlertDescription>{downloadError}</AlertDescription></Alert>}
 
-            {!detail && !detailError && (
-              <div role="status" aria-label="Abschluss wird geladen" className="flex flex-col gap-2">
-                {Array.from({ length: 6 }, (_, index) => (
-                  <Skeleton key={index} className="h-10 w-full" />
-                ))}
-              </div>
-            )}
+      {closing.documents.length > 0 && <Disclosure label={`Belege im Abschluss (${closing.documents.length})`}>
+        <ItemGroup className="gap-2">
+          {closing.documents.map((doc) => <Item key={doc.document_id} variant="outline" size="sm">
+            <ItemContent className="min-w-0">
+              <ItemTitle className="max-w-full truncate" title={doc.filename ?? undefined}>{doc.filename ?? "Beleg"}</ItemTitle>
+              <ItemDescription>{documentSize(doc.bytes)}</ItemDescription>
+            </ItemContent>
+            <ItemActions>{downloadButton(doc.document_id, doc.filename, doc.filename ?? "Beleg")}</ItemActions>
+          </Item>)}
+        </ItemGroup>
+      </Disclosure>}
 
-            {detail && status && <>
-              <div className="flex flex-col gap-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <Badge variant={status.variant}>{status.label}</Badge>
-                  {detail.blocking_issues.length > 0 && <Badge variant="destructive">{detail.blocking_issues.length} {detail.blocking_issues.length === 1 ? "offener Prüfpunkt" : "offene Prüfpunkte"}</Badge>}
-                </div>
-                {detail.reason && <p className="text-sm whitespace-pre-wrap break-words">{detail.reason}</p>}
-                <p className="font-mono text-xs break-all text-muted-foreground" title={detail.snapshot_hash}>Snapshot {detail.snapshot_hash.slice(0, 16)}…</p>
-              </div>
-
-              {detail.blocking_issues.length > 0 && (
-                <section aria-labelledby="closing-issues-title" className="flex flex-col gap-2">
-                  <h3 id="closing-issues-title" className="text-sm font-medium">Offene Prüfpunkte</h3>
-                  <ItemGroup className="gap-2">
-                    {detail.blocking_issues.map((issue, index) => (
-                      <Item key={`${issue.code}-${index}`} variant="outline" size="sm">
-                        <ItemContent className="min-w-0">
-                          <ItemTitle className="line-clamp-none">{issue.action}</ItemTitle>
-                          <ItemDescription className="line-clamp-none font-mono text-xs break-all">
-                            {issue.code}
-                            {issue.ids && issue.ids.length > 0 && <span className="block">{issue.ids.join(", ")}</span>}
-                          </ItemDescription>
-                        </ItemContent>
-                      </Item>
-                    ))}
-                  </ItemGroup>
-                </section>
-              )}
-
-              <section aria-labelledby="closing-documents-title" className="flex flex-col gap-2">
-                <h3 id="closing-documents-title" className="text-sm font-medium">Abschlussdokumente <span className="text-muted-foreground tabular-nums">{detail.documents.length}</span></h3>
-                {downloadError && (
-                  <Alert variant="destructive">
-                    <AlertCircleIcon />
-                    <AlertTitle>Dokument nicht heruntergeladen</AlertTitle>
-                    <AlertDescription>{downloadError}</AlertDescription>
-                  </Alert>
-                )}
-                {detail.documents.length === 0 ? (
-                  <p className="text-sm text-muted-foreground">Dieser Stand enthält keine archivierten Dokumente.</p>
-                ) : (
-                  <ItemGroup className="gap-2">
-                    {detail.documents.map((document) => (
-                      <Item key={document.document_id} variant="outline" size="sm">
-                        <ItemContent className="min-w-0">
-                          <ItemTitle className="max-w-full truncate" title={document.filename ?? document.document_id}>{document.filename ?? "Abschlussdokument"}</ItemTitle>
-                          <ItemDescription className="text-xs">{formatBytes(document.bytes)}<span className="block font-mono break-all">{document.document_id}</span></ItemDescription>
-                        </ItemContent>
-                        <ItemActions>
-                          <Button variant="outline" size="sm" disabled={downloadBusy !== null} onClick={() => void downloadDocument(document.document_id, document.filename)}>
-                            {downloadBusy === document.document_id ? <Spinner data-icon="inline-start" aria-hidden /> : <DownloadIcon data-icon="inline-start" />}
-                            Herunterladen
-                          </Button>
-                        </ItemActions>
-                      </Item>
-                    ))}
-                  </ItemGroup>
-                )}
-              </section>
-
-              <section aria-labelledby="closing-events-title" className="flex flex-col gap-2">
-                <h3 id="closing-events-title" className="text-sm font-medium">Entscheidung</h3>
-                {detail.events.length === 0 ? (
-                  <p className="text-sm text-muted-foreground">Noch keine Entscheidung erfasst. Pro Version ist genau eine Entscheidung möglich.</p>
-                ) : (
-                  <ItemGroup className="gap-2">
-                    {detail.events.map((event) => (
-                      <Item key={event.id} variant="outline" size="sm" className="items-start">
-                        <ItemContent className="min-w-0 gap-1.5">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <Badge variant={event.type === "approved_preparation" ? "default" : "destructive"}>
-                              {event.type === "approved_preparation" ? "Freigegeben" : "Abgelehnt"}
-                            </Badge>
-                            <span className="text-xs text-muted-foreground">{formatDateTime(event.created_at)}, {event.created_by}</span>
-                          </div>
-                          <p>Referenz: {event.reference}</p>
-                          <p className="leading-relaxed whitespace-pre-wrap text-muted-foreground">{event.note}</p>
-                          <p className="font-mono text-xs break-all text-muted-foreground">Nachweis {event.document_id}</p>
-                        </ItemContent>
-                      </Item>
-                    ))}
-                  </ItemGroup>
-                )}
-              </section>
-
-              {detail.events.length === 0 && (
-                <section aria-labelledby="closing-event-form-title" className="flex flex-col gap-4 rounded-xl border p-4">
-                  <h3 id="closing-event-form-title" className="text-sm font-medium">Entscheidung erfassen</h3>
-                  <Alert role="note">
-                    <InfoIcon />
-                    <AlertTitle>Die Freigabe ist eine verantwortliche Erklärung</AlertTitle>
-                    <AlertDescription>
-                      Sie bestätigt die Prüfung genau dieses Stands. Sie sperrt keine Perioden und bucht keine Eröffnungs-,
-                      Abschluss- oder Rücklagenwerte. Offene Prüfpunkte und fehlende Pflichtunterlagen sperren die Freigabe.
-                    </AlertDescription>
-                  </Alert>
-                  {eventError && (
-                    <Alert variant="destructive">
-                      <AlertCircleIcon />
-                      <AlertTitle>Entscheidung nicht gespeichert</AlertTitle>
-                      <AlertDescription>{eventError}</AlertDescription>
-                    </Alert>
-                  )}
-                  <FieldGroup className="gap-4">
-                    <Field>
-                      <FieldLabel id="closing-event-type-label">Entscheidung</FieldLabel>
-                      <ToggleGroup aria-labelledby="closing-event-type-label" variant="outline" className="flex-wrap" disabled={eventBusy} value={[eventType]} onValueChange={(value) => { const next = value[0]; if (next === "approved_preparation" || next === "rejected") setEventType(next) }}>
-                        {(Object.keys(eventTypeLabels) as ClosingEventType[]).map((type) => <ToggleGroupItem key={type} value={type} className="px-3 text-muted-foreground aria-pressed:text-foreground">{eventTypeLabels[type]}</ToggleGroupItem>)}
-                      </ToggleGroup>
-                    </Field>
-                    <Field>
-                      <FieldLabel htmlFor="closing-event-reference">Referenz</FieldLabel>
-                      <Input
-                        id="closing-event-reference"
-                        value={eventReference}
-                        maxLength={200}
-                        disabled={eventBusy}
-                        placeholder="Protokoll- oder Aktenzeichen"
-                        onChange={(event) => setEventReference(event.target.value)}
-                      />
-                    </Field>
-                    <Field>
-                      <FieldLabel htmlFor="closing-event-document">Nachweis-ID</FieldLabel>
-                      <Input
-                        id="closing-event-document"
-                        value={eventDocumentId}
-                        disabled={eventBusy}
-                        placeholder="UUID des archivierten Originals"
-                        onChange={(event) => setEventDocumentId(event.target.value)}
-                      />
-                      <FieldDescription>Verweist auf ein archiviertes Original dieses Mandanten, etwa das unterschriebene Protokoll.</FieldDescription>
-                    </Field>
-                    <Field>
-                      <FieldLabel htmlFor="closing-event-note">Notiz</FieldLabel>
-                      <Textarea
-                        id="closing-event-note"
-                        value={eventNote}
-                        maxLength={2000}
-                        rows={3}
-                        disabled={eventBusy}
-                        placeholder="Begründung der Entscheidung"
-                        onChange={(event) => setEventNote(event.target.value)}
-                      />
-                    </Field>
-                  </FieldGroup>
-                  <Button className="w-fit" disabled={eventBusy} onClick={() => void submitEvent()}>
-                    {eventBusy && <Spinner data-icon="inline-start" aria-hidden />}
-                    {eventBusy ? "Wird gespeichert …" : "Entscheidung speichern"}
-                  </Button>
-                </section>
-              )}
-
-              {detail.decisions.length > 0 && (
-                <section aria-labelledby="closing-decisions-title" className="flex flex-col gap-2">
-                  <h3 id="closing-decisions-title" className="text-sm font-medium">Entscheidungen im Snapshot <span className="text-muted-foreground tabular-nums">{detail.decisions.length}</span></h3>
-                  <ItemGroup className="gap-2">
-                    {detail.decisions.map((decision) => (
-                      <Item key={decision.kind} variant="outline" size="sm">
-                        <ItemContent className="min-w-0">
-                          <ItemTitle className="line-clamp-none font-mono text-xs">{decision.kind}</ItemTitle>
-                          <ItemDescription className="line-clamp-none">{decision.note}<span className="block font-mono text-xs break-all">Nachweis {decision.document_id}</span></ItemDescription>
-                        </ItemContent>
-                      </Item>
-                    ))}
-                  </ItemGroup>
-                </section>
-              )}
-            </>}
-          </div>
-          <Separator />
-          <DrawerFooter className="p-4 sm:flex-row sm:justify-end sm:px-6">
-            <Button variant="outline" disabled={eventBusy} onClick={() => setDetailId(null)}>
-              Schließen
-            </Button>
-          </DrawerFooter>
-        </DrawerContent>
-      </Drawer>
-    </div>
-  )
+      <Disclosure label="Technische Angaben">
+        <div className="flex min-w-0 flex-col gap-3 rounded-lg bg-muted/50 p-3 font-mono text-xs break-all">
+          <Facts rows={[
+            ["Abschluss-ID", closing.id],
+            ...(closing.replaces_id ? [["Vorgänger-ID", closing.replaces_id] as [string, ReactNode]] : []),
+            ["Prüfsumme Stand", closing.snapshot_hash],
+            ["Prüfsumme Quellen", closing.source_hash],
+          ]} />
+          {closing.blocking_issues.length > 0 && <ul className="flex flex-col gap-1">
+            {closing.blocking_issues.map((issue, index) => <li key={`${issue.code}-${index}`}>{issue.code}{issue.ids?.length ? `: ${issue.ids.join(", ")}` : ""}</li>)}
+          </ul>}
+        </div>
+      </Disclosure>
+    </>}
+  </BookkeepingDrawer>
 }

@@ -608,3 +608,112 @@ export async function downloadTaxSupplementPdf(invoice: Invoice, owner: InvoiceO
   if (!sameFinal(before, after)) throw badRead()
   return { blob, filename: `Rechnung-Ergaenzung-${expected.id}.pdf` }
 }
+
+// Sammelergänzung: dieselben Service-Schritte je Rechnung, serverseitig über
+// /v1/tax-supplements/batch/*. Ein Batch-Schlüssel leitet je Rechnung und
+// Schritt feste Schlüssel ab; Wiederholen mit demselben Schlüssel erzeugt
+// keinen zweiten Beleg und keinen zweiten Versand.
+export type OpenTaxSupplementState = "needs_supplement" | "draft_open" | "needs_transmission" | "transmission_unknown"
+export type OpenTaxSupplement = {
+  invoice_id: string
+  number: string
+  issue_date: string
+  customer: string | null
+  gross_total: number | null
+  recipient: string | null
+  completion_due_date: string | null
+  state: OpenTaxSupplementState
+  draft_id: string | null
+  supplement_id: string | null
+  delivery_status: TaxSupplementDeliveryStatus
+}
+export type OpenTaxSupplements = { items: OpenTaxSupplement[]; profile: { tax_number: string | null; vat_id: string | null } }
+export type TaxSupplementBatchOutcome = "ok" | "already_done" | "error" | "unclear"
+export type TaxSupplementBatchResult = {
+  invoice_id: string
+  number: string | null
+  outcome: TaxSupplementBatchOutcome
+  error: string | null
+  supplement_id: string | null
+  delivery_status: TaxSupplementDeliveryStatus | null
+  to: string | null
+}
+const OPEN_STATES = ["needs_supplement", "draft_open", "needs_transmission", "transmission_unknown"]
+const DELIVERY = ["not_sent", "sending", "smtp_accepted", "failed", "unknown"]
+const nullableText = (value: unknown): value is string | null => value === null || typeof value === "string"
+const badBatch = () => new Error("Die Antwort war nicht lesbar. Versuch es noch einmal, es entsteht kein zweiter Beleg.")
+
+export async function loadOpenTaxSupplements(signal?: AbortSignal): Promise<OpenTaxSupplements> {
+  const value = await invoiceRequest<unknown>("/v1/tax-supplements/open", { signal })
+  if (!record(value) || !Array.isArray(value.items) || !record(value.profile) ||
+    !nullableText(value.profile.tax_number) || !nullableText(value.profile.vat_id)) throw badRead()
+  const items = value.items.map((item): OpenTaxSupplement => {
+    if (!record(item) || !isInvoiceDocumentId(item.invoice_id) || !text(item.number) || !date(item.issue_date) ||
+      !nullableText(item.customer) || !nullableText(item.recipient) || !nullableText(item.completion_due_date) ||
+      !(item.gross_total === null || (typeof item.gross_total === "number" && Number.isSafeInteger(item.gross_total))) ||
+      !OPEN_STATES.includes(String(item.state)) || !DELIVERY.includes(String(item.delivery_status)) ||
+      !(item.draft_id === null || isInvoiceDocumentId(item.draft_id)) || !(item.supplement_id === null || isInvoiceDocumentId(item.supplement_id))) throw badRead()
+    return item as OpenTaxSupplement
+  })
+  return { items, profile: { tax_number: value.profile.tax_number, vat_id: value.profile.vat_id } }
+}
+
+function batchResults(value: unknown, key: string, ids: string[]): TaxSupplementBatchResult[] {
+  if (!record(value) || value.idempotency_key !== key.toLowerCase() || !Array.isArray(value.results) || value.results.length !== ids.length) throw badBatch()
+  return value.results.map((entry, index): TaxSupplementBatchResult => {
+    if (!record(entry) || entry.invoice_id !== ids[index].toLowerCase() || !nullableText(entry.number) ||
+      !["ok", "already_done", "error", "unclear"].includes(String(entry.outcome)) || !nullableText(entry.error) ||
+      ((entry.outcome === "error" || entry.outcome === "unclear") !== (typeof entry.error === "string")) ||
+      !(entry.supplement_id === null || isInvoiceDocumentId(entry.supplement_id)) ||
+      !(entry.delivery_status === null || DELIVERY.includes(String(entry.delivery_status))) || !nullableText(entry.to)) throw badBatch()
+    return entry as TaxSupplementBatchResult
+  })
+}
+
+/** Entwurf, Prüfung und Ausstellen je Rechnung; die Bestätigung gilt für alle übergebenen Rechnungen. */
+export async function batchFinalizeTaxSupplements(key: string, invoiceIds: string[], fields: TaxSupplementFields & { number_assignment_confirmed: true }, signal?: AbortSignal) {
+  const issues = taxSupplementFieldIssues(fields)
+  if (issues.length) throw new InvoiceFieldError(issues)
+  const value = await invoiceRequest<unknown>("/v1/tax-supplements/batch/finalize", {
+    method: "POST", signal: signal ?? AbortSignal.timeout(60000),
+    body: { idempotency_key: key, invoice_ids: invoiceIds, kind: fields.kind, value: fields.value, reason: fields.reason, number_assignment_confirmed: true },
+  })
+  return batchResults(value, key, invoiceIds)
+}
+
+/** Versand je Ergänzung über den bestehenden Versandweg, an die E-Mail-Adresse aus der Rechnung. */
+export async function batchSendTaxSupplements(key: string, invoiceIds: string[], signal?: AbortSignal) {
+  const value = await invoiceRequest<unknown>("/v1/tax-supplements/batch/send", {
+    method: "POST", signal: signal ?? AbortSignal.timeout(60000), body: { idempotency_key: key, invoice_ids: invoiceIds },
+  })
+  return batchResults(value, key, invoiceIds)
+}
+
+const batchMessages: Record<string, string> = {
+  tax_supplement_draft_differs: "Hier gibt es schon einen Entwurf mit anderen Angaben. Schließe ihn in der Rechnung ab.",
+  tax_supplement_draft_exists: "Hier gibt es schon einen Entwurf. Schließe ihn in der Rechnung ab.",
+  tax_supplement_target_exists: "Diese Nummer steht schon auf der Rechnung.",
+  tax_supplement_unsupported_original: "Diese Rechnung lässt sich nicht ergänzen. Das geht nur bei PDF-Rechnungen mit 7 oder 19 % Umsatzsteuer.",
+  tax_supplement_original_corrupt: "Das gespeicherte Original ist beschädigt. Eine Ergänzung ist nicht möglich.",
+  tax_supplement_number_unconfirmed: "Die Bestätigung, dass die Nummer erteilt ist, fehlt.",
+  tax_supplement_version_conflict: "Der Entwurf wurde inzwischen geändert. Versuch es noch einmal.",
+  tax_supplement_missing: "Zu dieser Rechnung ist noch keine Ergänzung ausgestellt.",
+  tax_supplement_send_blocked: "Die Ergänzung wird gerade versendet oder ist schon versendet.",
+  pdf_transition_expired: "PDF-Rechnungen dieser Art dürfen nicht mehr neu versendet werden.",
+  idempotency_conflict: "Dieser Schritt lief schon mit anderen Angaben. Lade die Seite neu.",
+  invalid_tax_supplement: "Bitte Nummer und Begründung prüfen.",
+  owner_only: "Nur der Inhaber darf Ergänzungen ausstellen und versenden.",
+  insufficient_scope: "Dieser Zugang darf keine Ergänzungen ausstellen.",
+  not_found: "Diese Rechnung gibt es nicht mehr.",
+  missing_recipient: "Beim Kunden ist keine E-Mail hinterlegt. Sende die Ergänzung aus der Rechnung an eine andere Adresse.",
+  invalid_recipient: "Die E-Mail-Adresse beim Kunden ist ungültig.",
+  recipient_not_allowed: "Diese Empfängeradresse ist nicht freigegeben.",
+  email_not_configured: "Der E-Mail-Versand ist nicht eingerichtet. Es wurde nichts versendet.",
+  email_daily_limit: "Das Tageslimit für E-Mails ist erreicht. Sende morgen weiter.",
+  email_send_failed: "Der Versand ist fehlgeschlagen. Du kannst es erneut versuchen.",
+  email_delivery_state_unknown: "Ob die E-Mail rausging, ist unklar. Prüfe den Versandstand in der Rechnung.",
+  state_unknown: "Nicht bestätigt. Versuch es noch einmal, es entsteht kein zweiter Beleg.",
+}
+export function taxSupplementBatchMessage(code: string | null): string {
+  return (code && batchMessages[code]) ?? "Das ging bei dieser Rechnung nicht. Öffne sie und prüfe die Steuerergänzung."
+}

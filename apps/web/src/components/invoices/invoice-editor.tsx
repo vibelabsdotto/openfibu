@@ -1,5 +1,6 @@
 "use client";
 
+import { EMPTY, formatDate, formatMinor } from "@/lib/format";
 import {
   Fragment,
   useCallback,
@@ -8,7 +9,8 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { CheckIcon, SaveIcon, SendIcon } from "lucide-react";
+import Link from "next/link";
+import { ArrowRightIcon, CheckIcon, CopyIcon, SaveIcon } from "lucide-react";
 import { useRemovalPending } from "@/components/removal/removal-workflow";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -29,10 +31,11 @@ import {
 import {
   draftForm,
   draftPayload,
-  formatMoney,
   InvoiceFieldError,
+  minorInput,
   previewTotals,
   type DraftForm,
+  type ItemForm,
   type FieldIssue,
   type Invoice,
   type InvoiceContact,
@@ -44,6 +47,7 @@ import {
   invoiceError,
   invoiceRequest,
   loadContacts,
+  loadIssuedInvoices,
   readAttempt,
   readConfirmedDraft,
   type DraftAttempt,
@@ -84,6 +88,7 @@ export function InvoiceEditor({
   // „Abschicken“ speichert zuerst; der Drawer behält danach dieselbe
   // Rechnung offen und öffnet den Versand-Dialog.
   const sendAfterSave = useRef(false);
+  const [sendIntent, setSendIntent] = useState(false);
   const [recovery] = useState(() => {
     try {
       return { attempt: readAttempt(key), error: null };
@@ -107,6 +112,8 @@ export function InvoiceEditor({
   const [contacts, setContacts] = useState<InvoiceContact[] | null>(null);
   const [contactsError, setContactsError] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
+  // Newest issued invoice of the chosen customer, for "Positionen übernehmen".
+  const [previous, setPrevious] = useState<{ contactId: string; invoice: Invoice | null } | null>(null);
   const lock = useRef(false);
   const feedback = useRef<HTMLDivElement>(null);
   const dirty = JSON.stringify(form) !== JSON.stringify(original);
@@ -141,6 +148,12 @@ export function InvoiceEditor({
   const effectiveForm = !form.seller_contact_id && sellers.length === 1
     ? { ...form, seller_contact_id: sellers[0].id }
     : form;
+  const seller = sellers.find((contact) => contact.id === effectiveForm.seller_contact_id);
+  const profileGaps = sellerProfileGaps(seller, sellers.length);
+  const lastInvoice =
+    form.contact_id && previous?.contactId === form.contact_id ? previous.invoice : null;
+  const showLastInvoice =
+    !!lastInvoice && !disabled && form.items.every(isUntouchedItem);
 
   useEffect(() => {
     onGuard({ dirty, locked: busy || uncertain || attachmentsBusy });
@@ -178,6 +191,18 @@ export function InvoiceEditor({
   useEffect(() => {
     if (error) feedback.current?.focus();
   }, [error]);
+  useEffect(() => {
+    const contactId = form.contact_id;
+    if (!contactId || initial?.status && initial.status !== "draft") return;
+    const controller = new AbortController();
+    loadIssuedInvoices(contactId, controller.signal)
+      .then((rows) => setPrevious({ contactId, invoice: rows[0] ?? null }))
+      .catch(() => {
+        // Only a suggestion; without it the editor works as before.
+        if (!controller.signal.aborted) setPrevious({ contactId, invoice: null });
+      });
+    return () => controller.abort();
+  }, [form.contact_id, initial?.status]);
 
   function remember(value: DraftAttempt | null) {
     if (value) sessionStorage.setItem(key, JSON.stringify(value));
@@ -268,7 +293,7 @@ export function InvoiceEditor({
       responded = true;
       if (typeof result.id !== "string" || !result.id)
         throw new Error(
-          "Die Antwort enthält keine Rechnungs-ID. Bitte denselben Auftrag prüfen.",
+          "Ob der Entwurf gespeichert wurde, ist unklar. Bitte den gespeicherten Stand prüfen.",
         );
       value = { ...value, id: initial?.id ?? result.id };
       remember(value);
@@ -307,6 +332,7 @@ export function InvoiceEditor({
       className="flex min-h-0 flex-1 flex-col"
       onSubmit={(event) => {
         event.preventDefault();
+        setSendIntent(false);
         void save();
       }}
       noValidate
@@ -337,12 +363,12 @@ export function InvoiceEditor({
           </div>
           {uncertain && (
             <Alert>
-              <AlertTitle>Speichern nicht bestätigt</AlertTitle>
+              <AlertTitle>Unklar, ob gespeichert wurde</AlertTitle>
               <AlertDescription>
                 <p>
-                  Prüf den gespeicherten Stand, bevor du weiterarbeitest. Deine
-                  Eingaben bleiben so lange gesperrt. Es entsteht kein zweiter
-                  Entwurf.
+                  Prüf den gespeicherten Stand, bevor du weiterarbeitest. Bis
+                  dahin bleiben die Eingaben gesperrt, ein zweiter Entwurf
+                  entsteht nicht.
                 </p>
                 {attempt && (
                   <Button
@@ -353,9 +379,7 @@ export function InvoiceEditor({
                     onClick={() => void save(true)}
                   >
                     <CheckIcon data-icon="inline-start" />
-                    {attempt.id
-                      ? "Gespeicherten Stand prüfen"
-                      : "Anlage prüfen"}
+                    Gespeicherten Stand prüfen
                   </Button>
                 )}
                 {attempt?.method === "PUT" && (
@@ -366,7 +390,7 @@ export function InvoiceEditor({
                     disabled={busy}
                     onClick={() => void save(true, true)}
                   >
-                    Gleichen Stand erneut speichern
+                    Noch einmal speichern
                   </Button>
                 )}
               </AlertDescription>
@@ -375,11 +399,12 @@ export function InvoiceEditor({
           {contactsError && (
             <Alert variant="destructive">
               <AlertTitle>Kontakte nicht geladen</AlertTitle>
-              <AlertDescription>
-                {contactsError}
+              <AlertDescription className="flex flex-col items-start gap-2">
+                <p>{contactsError}</p>
                 <Button
                   type="button"
                   variant="outline"
+                  size="sm"
                   onClick={() => setRevision((value) => value + 1)}
                 >
                   Erneut laden
@@ -387,16 +412,19 @@ export function InvoiceEditor({
               </AlertDescription>
             </Alert>
           )}
-          {contacts && !sellers.length && (
-            <Alert>
-              <AlertTitle>Unternehmensdaten fehlen</AlertTitle>
+          {contacts && profileGaps.length > 0 && (
+            <Alert role="note">
+              <AlertTitle>
+                {sellers.length ? "Firmenprofil unvollständig" : "Firmenprofil fehlt"}
+              </AlertTitle>
               <AlertDescription>
-                Den Entwurf kannst du schon speichern. Zum Ausstellen brauchst
-                du vollständige{" "}
-                <a href="/contacts" className="underline underline-offset-4">
-                  Unternehmensdaten
-                </a>
-                .
+                <p>
+                  Speichern geht schon. Zum Ausstellen fehlen:{" "}
+                  {profileGaps.join(", ")}.
+                </p>
+                <Link href="/settings/company" className="underline underline-offset-4">
+                  Firmenprofil ergänzen
+                </Link>
               </AlertDescription>
             </Alert>
           )}
@@ -413,6 +441,44 @@ export function InvoiceEditor({
                 disabled={disabled}
                 loading={!contacts}
               />
+              {showLastInvoice && lastInvoice && (
+                <Alert role="note">
+                  <CopyIcon />
+                  <AlertTitle>
+                    Letzte Rechnung {lastInvoice.number} vom {formatDate(lastInvoice.issue_date)}
+                  </AlertTitle>
+                  <AlertDescription className="flex flex-col items-start gap-2">
+                    <p>
+                      {lastInvoice.items.length === 1
+                        ? "1 Position"
+                        : `${lastInvoice.items.length} Positionen`}
+                      {lastInvoice.net_total != null
+                        ? `, ${formatMinor(lastInvoice.net_total, lastInvoice.document_settings?.currency ?? "EUR")} netto`
+                        : ""}
+                      {lastInvoice.document_settings?.discount || lastInvoice.items.some((item) => item.discount)
+                        ? ", Rabatte werden mit übernommen"
+                        : ""}
+                    </p>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() =>
+                        setForm((current) => ({
+                          ...current,
+                          items: lastInvoice.items.map(copyItem),
+                          // Same totals as the last invoice: its total discount comes along.
+                          document_settings: lastInvoice.document_settings?.discount
+                            ? { ...current.document_settings, discount: structuredClone(lastInvoice.document_settings.discount) }
+                            : current.document_settings,
+                        }))
+                      }
+                    >
+                      Positionen übernehmen
+                    </Button>
+                  </AlertDescription>
+                </Alert>
+              )}
               <Separator />
               <InvoiceInformationFields
                 form={form}
@@ -445,22 +511,22 @@ export function InvoiceEditor({
                 <dt className="text-muted-foreground">Zwischensumme netto</dt>
                 <dd className="text-right">
                   {totals
-                    ? formatMoney(totals.subtotal, currency)
-                    : "–"}
+                    ? formatMinor(totals.subtotal, currency)
+                    : EMPTY}
                 </dd>
                 {totals && totals.discount > BigInt(0) && (
                   <>
                     <dt className="text-muted-foreground">Gesamtrabatt</dt>
                     <dd className="text-right">
-                      −{formatMoney(totals.discount, currency)}
+                      −{formatMinor(totals.discount, currency)}
                     </dd>
                   </>
                 )}
                 <dt className="text-muted-foreground">Nettobetrag</dt>
                 <dd className="text-right">
                   {totals
-                    ? formatMoney(totals.net, currency)
-                    : "–"}
+                    ? formatMinor(totals.net, currency)
+                    : EMPTY}
                 </dd>
                 {totals ? (
                   taxGroups.map((group) => (
@@ -469,7 +535,7 @@ export function InvoiceEditor({
                         Umsatzsteuer {group.rate} %
                       </dt>
                       <dd className="text-right">
-                        {formatMoney(group.tax, currency)}
+                        {formatMinor(group.tax, currency)}
                       </dd>
                     </Fragment>
                   ))
@@ -482,8 +548,8 @@ export function InvoiceEditor({
                 <dt className="font-medium">Gesamtbetrag</dt>
                 <dd className="text-right font-semibold">
                   {totals
-                    ? formatMoney(totals.gross, currency)
-                    : "–"}
+                    ? formatMinor(totals.gross, currency)
+                    : EMPTY}
                 </dd>
               </dl>
               <Separator />
@@ -548,33 +614,79 @@ export function InvoiceEditor({
         >
           Abbrechen
         </Button>
-        {onSendRequested && (
-          <Button
-            type="button"
-            variant="outline"
-            disabled={disabled || attachmentsBusy || busy}
-            onClick={() => {
-              sendAfterSave.current = true;
-              void save();
-            }}
-          >
-            {busy ? <Spinner data-icon="inline-start" /> : <SendIcon data-icon="inline-start" />}
-            <span className="sm:hidden">Ausstellen</span>
-            <span className="hidden sm:inline">Speichern und ausstellen</span>
-          </Button>
-        )}
         <Button
           type="submit"
+          variant={onSendRequested ? "outline" : "default"}
           disabled={disabled || attachmentsBusy}
         >
-          {busy ? (
+          {busy && !sendIntent ? (
             <Spinner data-icon="inline-start" />
           ) : (
             <SaveIcon data-icon="inline-start" />
           )}
           Entwurf speichern
         </Button>
+        {onSendRequested && (
+          <Button
+            type="button"
+            disabled={disabled || attachmentsBusy || busy}
+            onClick={() => {
+              sendAfterSave.current = true;
+              setSendIntent(true);
+              void save();
+            }}
+          >
+            Weiter zum Ausstellen
+            {busy && sendIntent ? (
+              <Spinner data-icon="inline-end" />
+            ) : (
+              <ArrowRightIcon data-icon="inline-end" />
+            )}
+          </Button>
+        )}
       </DrawerFooter>
     </form>
   );
+}
+
+/** A new, untouched item: no text and no price yet (suggested quantity/rate may be set). */
+function isUntouchedItem(item: ItemForm) {
+  return !item.name?.trim() && !item.description.trim() && !item.price.trim() &&
+    !item.article_id && !item.discount;
+}
+
+/** Copy the item content of an issued invoice, including its discount; periods stay behind. */
+function copyItem(item: Invoice["items"][number]): ItemForm {
+  return {
+    key: crypto.randomUUID(),
+    article_id: item.article_id,
+    name: item.name ?? "",
+    discount: item.discount == null ? null : structuredClone(item.discount),
+    description: item.description ?? "",
+    quantity: item.quantity == null ? "1" : String(item.quantity),
+    unit: item.unit ?? "",
+    price: minorInput(item.net_price),
+    tax_rate: item.tax_rate == null ? "19" : String(Number(item.tax_rate)),
+    service_period_start: "",
+    service_period_end: "",
+    tax_exemption_reason: "",
+  };
+}
+
+/** Required seller fields (same list the API checks on issuing). */
+function sellerProfileGaps(seller: InvoiceContact | undefined, count: number) {
+  if (!count) return ["Firmenprofil mit Name, Anschrift und Steuernummer"];
+  if (!seller) return [];
+  const details = seller.company_details ?? {};
+  const address =
+    seller.addresses?.find((entry) => entry.kind === "billing") ?? seller.addresses?.[0];
+  const text = (value: unknown) => typeof value === "string" && value.trim() !== "";
+  return [
+    !text(details.legal_name) && !text(seller.display_name) ? "Name" : null,
+    !text(address?.street) ? "Straße" : null,
+    !text(address?.zip) ? "PLZ" : null,
+    !text(address?.city) ? "Ort" : null,
+    !text(address?.country) ? "Land" : null,
+    !text(details.tax_number) && !text(details.tax_id) ? "Steuernummer oder USt-IdNr." : null,
+  ].filter((gap): gap is string => !!gap);
 }

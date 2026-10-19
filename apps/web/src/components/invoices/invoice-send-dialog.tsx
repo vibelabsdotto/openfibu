@@ -28,7 +28,7 @@ import {
   currentInvoiceOwner,
   type InvoiceOwner,
 } from "@/lib/invoice-api"
-import type { Invoice, InvoiceFormat } from "@/lib/invoices"
+import { todayIso, type Invoice, type InvoiceFormat } from "@/lib/invoices"
 import { authClient } from "@/lib/auth-client"
 
 /** Gleiche Adresse wie die Server-Policy (apps/api/src/emails/email-policy.ts). */
@@ -61,24 +61,74 @@ function firstDuplicate(values: string[]): string | null {
   return null
 }
 
-const MISSING_TAX_HINT = "Steuernummer oder USt-IdNr. des Ausstellers fehlt. Ergänzen oder als Owner bei PDF ausdrücklich die unvollständige Ausstellung erzwingen. Andere Pflichtangaben bleiben erforderlich."
+const MISSING_TAX_HINT = "Im Firmenprofil fehlt die Steuernummer oder USt-IdNr. Ergänze sie oder stelle die Rechnung als PDF ohne Steuernummer aus (nur Inhaber)."
 
-// Auswahlhilfe für den bestehenden API-Umfang, keine Ausstellungsfreigabe.
-function zugferdUnavailable(invoice: Invoice): string | null {
-  if (invoice.document_type !== "invoice" || invoice.monthly_service || invoice.pending_tax)
-    return "ZUGFeRD ist für Angebote, registrierte Monatsleistungen und Rechnungen mit offener Steuerergänzung nicht verfügbar."
+const PDF_LIMIT_DATE = "2026-12-31"
+const SMALL_INVOICE_GROSS = 2500000 // 250 € in SCALE=4 minor units
+
+const isGermany = (country: unknown) =>
+  typeof country === "string" && ["de", "deutschland", "germany"].includes(country.trim().toLowerCase())
+
+/**
+ * Inlandsfall aus den Daten: Aussteller und Empfänger in Deutschland, EUR,
+ * Umsatzsteuer im Inland. "unknown" heißt, ein Land fehlt noch.
+ */
+function domesticCase(invoice: Invoice): { state: "yes" | "no" | "unknown"; reason?: string } {
   const settings = invoice.document_settings
-  if ((settings?.currency ?? "EUR") !== "EUR" || (settings?.tax_regime ?? "domestic") !== "domestic" ||
-    [invoice.seller_snapshot?.country, invoice.buyer_snapshot?.country].some((country) =>
-      typeof country !== "string" || !["de", "deutschland", "germany"].includes(country.trim().toLowerCase())) ||
-    !invoice.items.length || invoice.items.some((item) => ![7, 19].includes(Number(item.tax_rate))))
-    return "ZUGFeRD ist nur für gewöhnliche Inlandsrechnungen in EUR mit Aussteller und Empfänger in Deutschland sowie 7 % oder 19 % Umsatzsteuer verfügbar."
-  if (settings?.discount || settings?.cash_discount || settings?.subject || settings?.header_text ||
-    settings?.footer_text || settings?.contact_person || settings?.cost_center ||
-    (settings?.payment_method ?? "bank_transfer") !== "bank_transfer" || settings?.language === "en" ||
-    invoice.recipient?.address_extra || invoice.items.some((item) => item.discount || item.name))
-    return "ZUGFeRD unterstützt derzeit keine Rabatte, Skonto, zusätzlichen Dokumenttexte, Positionstitel oder Adresszusätze. Sprache muss Deutsch und Zahlungsart Überweisung sein."
-  return null
+  if ((settings?.currency ?? "EUR") !== "EUR") return { state: "no", reason: "Die Rechnung ist nicht in EUR." }
+  if ((settings?.tax_regime ?? "domestic") !== "domestic") return { state: "no", reason: "Die Rechnung weist keine deutsche Umsatzsteuer aus." }
+  const countries = [invoice.seller_snapshot?.country, invoice.buyer_snapshot?.country]
+  if (countries.some((country) => typeof country === "string" && country.trim() && !isGermany(country)))
+    return { state: "no", reason: "Aussteller oder Empfänger sitzt nicht in Deutschland." }
+  if (!countries.every(isGermany)) return { state: "unknown", reason: "Beim Aussteller oder Empfänger fehlt das Land." }
+  return { state: "yes" }
+}
+
+const paymentLimitLabels: Partial<Record<string, string>> = {
+  credit_card: "Kreditkarte",
+  paypal: "Online-Zahlung",
+  netting: "Verrechnung",
+  cheque: "Scheck",
+}
+
+const buyerText = (invoice: Invoice, ...keys: string[]) => {
+  for (const key of keys) {
+    const value = invoice.buyer_snapshot?.[key]
+    if (typeof value === "string" && value.trim()) return value.trim()
+  }
+  return ""
+}
+
+/**
+ * Echte Grenzen von ZUGFeRD und XRechnung (gleiche Regeln wie die API).
+ * Titel, Rabatte, Texte, Skonto, Ansprechperson, Kostenstelle des Kunden, Referenz,
+ * Englisch und Adresszusatz bilden beide Formate ab.
+ */
+function xmlIssue(invoice: Invoice, format: "zugferd" | "xrechnung"): string | null {
+  if (format === "zugferd" && (invoice.document_type !== "invoice" || invoice.monthly_service || invoice.pending_tax))
+    return "Nicht für Angebote, registrierte Monatsleistungen und Rechnungen mit offener Steuerergänzung."
+  const settings = invoice.document_settings
+  const payment = settings?.payment_method ?? "bank_transfer"
+  const countries = [invoice.seller_snapshot?.country, invoice.buyer_snapshot?.country]
+  const limits = [
+    (settings?.currency ?? "EUR") !== "EUR" ? "Fremdwährung" : null,
+    (settings?.tax_regime ?? "domestic") !== "domestic" ? "Steuerregelung ohne deutsche Umsatzsteuer" : null,
+    invoice.items.some((item) => item.tax_rate != null && item.tax_rate !== "" && Number(item.tax_rate) === 0) ? "Steuersatz 0 %" : null,
+    paymentLimitLabels[payment] ?? null,
+    payment === "direct_debit" ? "Lastschrift (ohne Mandatsreferenz und Gläubiger-ID nur als PDF)" : null,
+    format === "zugferd" && countries.some((country) => typeof country === "string" && country.trim() && !isGermany(country))
+      ? "Aussteller oder Empfänger außerhalb Deutschlands" : null,
+  ].filter((entry): entry is string => !!entry)
+  const missing = (format === "xrechnung" ? [
+    buyerText(invoice, "buyer_reference", "leitweg_id", "leitwegid", "reference") ? null : "Referenz oder Leitweg-ID",
+    buyerText(invoice, "email") ? null : "E-Mail-Adresse des Kunden",
+  ] : [
+    countries.some((country) => typeof country !== "string" || !country.trim()) ? "Land bei Aussteller oder Empfänger" : null,
+  ]).filter((entry): entry is string => !!entry)
+  return [
+    limits.length ? `Nicht möglich mit: ${limits.join(", ")}.` : null,
+    missing.length ? `Es fehlt: ${missing.join(", ")}.` : null,
+  ].filter(Boolean).join(" ") || null
 }
 
 function sendErrorMessage(error: unknown): string {
@@ -95,24 +145,26 @@ function sendErrorMessage(error: unknown): string {
       case "duplicate_recipient":
         return "Eine Adresse kommt doppelt vor."
       case "unsupported_pdf_business_case":
-        return "PDF ist für diese Angaben nicht freigegeben. Unterstützt wird der gewöhnliche Inlandsfall in EUR. Bitte Leistungs-, Länder- und Steuerangaben prüfen."
+        return "PDF ist für diese Angaben nicht freigegeben. Unterstützt wird der gewöhnliche Inlandsfall in EUR. Bitte Leistungszeit, Länder und Steuersätze prüfen."
       case "invalid_invoice_format_options":
-        return "Bitte Rechnungsformat, Inlandsfall und tatsächliche Zustimmung des Empfängers prüfen."
+        return "Bitte Format und Zustimmung des Empfängers prüfen."
       case "pdf_transition_expired":
-        return "Die zulässige Übergangsfrist für diese PDF-Rechnung ist nicht erfüllt. Bitte Rechnungs- und Leistungsdatum prüfen oder XRechnung wählen."
+        return "Seit 1.1.2027 gehen Rechnungen über 250 € brutto nicht mehr als reines PDF. Bitte XRechnung oder ZUGFeRD wählen."
       case "seller_tax_id_required":
       case "missing_seller_tax_id":
         return MISSING_TAX_HINT
       case "invalid_seller_tax_id":
-        return "Steuernummer oder USt-IdNr. des Ausstellers ist ungültig. Bitte korrigieren; Force umgeht keine ungültigen Angaben."
+        return "Steuernummer oder USt-IdNr. im Firmenprofil ist ungültig. Bitte im Firmenprofil korrigieren."
+      case "invalid_force":
+        return "Die Auswahl „Ohne Steuernummer ausstellen“ war ungültig. Bitte den Dialog neu öffnen."
       case "force_requires_pdf":
-        return "Force bei fehlender Steuerkennung ist nur für PDF verfügbar. Format, zutreffenden Inlandsfall und tatsächliche Empfängerzustimmung getrennt wählen."
+        return "Ohne Steuernummer geht das Ausstellen nur als PDF."
       case "force_combination_unsupported":
-        return "Force kann nicht mit dem Antrag auf Steuernummer oder dem Monatsleistungsauftrag kombiniert werden."
+        return "Ohne Steuernummer ausstellen geht nicht zusammen mit einer Monatsleistung."
       case "force_invoice_only":
-        return "Force ist nur beim Ausstellen einer Rechnung verfügbar, nicht für Angebote."
+        return "Ohne Steuernummer ausstellen geht nur bei Rechnungen, nicht bei Angeboten."
       case "owner_only":
-        return "Nur der Owner darf eine Rechnung ohne Verkäufer-Steuerkennung ausstellen oder ihr Original versenden."
+        return "Nur der Inhaber darf ohne Steuernummer ausstellen oder dieses Original versenden."
       case "invoice_format_not_supported":
         return "Das gewählte Rechnungsformat ist für diesen Vorgang nicht verfügbar. Bitte den gespeicherten Stand und die Formatangaben prüfen."
       case "invoice_locked":
@@ -123,25 +175,41 @@ function sendErrorMessage(error: unknown): string {
         return "Das archivierte Original fehlt oder seine Integrität konnte nicht bestätigt werden. Kein Versand möglich."
       case "future_service_requires_monthly_workflow":
         return "Zukünftige Leistungen benötigen den vorgesehenen Monatsleistungsablauf. Bitte die Leistungsangabe prüfen."
+      case "unsupported_cross_border_tax_case":
+        return "ZUGFeRD geht nur, wenn Aussteller und Empfänger in Deutschland sitzen. Bitte die Länder prüfen oder ein anderes Format wählen."
+      case "zugferd_invoice_only":
+        return "ZUGFeRD gibt es nur für Rechnungen."
+      case "missing_buyer_reference":
+        return "Für XRechnung fehlt die Referenz oder Leitweg-ID. Trag sie im Entwurf unter „Weitere Optionen“ ein."
+      case "missing_seller_email":
+      case "missing_seller_phone":
+      case "missing_seller_address":
+        return "Im Firmenprofil fehlen Adresse, E-Mail oder Telefonnummer. Ergänze sie im Firmenprofil."
+      case "missing_buyer_address":
+        return "Beim Kunden fehlt die Anschrift. Bitte im Entwurf ergänzen."
+      case "invalid_invoice_email":
+        return "Eine E-Mail-Adresse im Firmenprofil oder beim Kunden ist ungültig."
+      case "invoice_logo_invalid_reference":
+        return "Das Logo im Firmenprofil fehlt oder ist beschädigt. Lade es im Firmenprofil neu hoch oder entferne es."
       case "invoice_not_sendable":
-        return "Dieses Dokument kann nicht versandt werden."
+        return "Dieses Dokument kann nicht versendet werden."
       case "invoice_send_blocked":
-        return "Ein früherer Versand ist noch nicht abgeschlossen. Bitte später erneut prüfen."
+        return "Ein früherer Versand läuft noch. Bitte später erneut prüfen."
       case "idempotency_conflict":
-        return "Dieser Auftrag wurde bereits mit anderen Angaben verwendet. Bitte den Dialog neu öffnen."
+        return "Dieser Versand wurde schon mit anderen Angaben gestartet. Bitte den Dialog neu öffnen."
       case "email_daily_limit":
         return "Tageslimit für E-Mails erreicht. Bitte morgen erneut versuchen."
       case "email_send_failed":
         return "Der Versanddienst hat die E-Mail abgelehnt."
       case "email_delivery_state_unknown":
-        return "Der Versanddienst hat nicht rechtzeitig geantwortet. Bitte den Versand später erneut prüfen, bevor du ihn wiederholst."
+        return "Ob die E-Mail rausging, ist unklar. Prüf den Versandstatus der Rechnung, bevor du erneut sendest."
       default:
         if (error.code === "invoice_required_fields" && error.fields.some((field) =>
           (field.path === "seller_snapshot.tax_number" || field.path === "seller_snapshot.tax_id") &&
           field.code === "required" && field.requirement === "legal")) return MISSING_TAX_HINT
         if (error.status === 422)
           return "Die Rechnung ist unvollständig. Bitte Pflichtangaben im Entwurf prüfen."
-        if (error.status === 409) return "Der Vorgang ist für diesen Rechnungsstand gesperrt. Bitte den gespeicherten Stand und die Format- und Steuerangaben prüfen."
+        if (error.status === 409) return "Der Vorgang ist für diesen Rechnungsstand gesperrt. Bitte den gespeicherten Stand, das Format und die Steuersätze prüfen."
         return error.message
     }
   }
@@ -167,8 +235,23 @@ export function InvoiceSendDialog({
   const resend = !isDraft && (invoice.pending_tax
     ? !!invoice.delivery_attempt
     : !!invoice.send_attempts?.length)
-  const [format, setFormat] = useState<InvoiceFormat>(invoice.invoice_format ?? "xrechnung")
-  const zugferdIssue = zugferdUnavailable(invoice)
+  const domestic = domesticCase(invoice)
+  // PDF über 250 € brutto nur mit Rechnungsdatum bis 31.12.2026 (API-Regel).
+  const pdfExpired = (invoice.issue_date ?? todayIso()) > PDF_LIMIT_DATE &&
+    (invoice.gross_total ?? 0) > SMALL_INVOICE_GROSS
+  const formatIssues: Record<InvoiceFormat, string | null> = {
+    zugferd: xmlIssue(invoice, "zugferd"),
+    xrechnung: xmlIssue(invoice, "xrechnung"),
+    pdf: pdfExpired ? "Über 250 € brutto ab 2027 nicht mehr als reines PDF."
+      : domestic.state === "no" ? `Nur bei Inlandsrechnungen. ${domestic.reason}` : null,
+  }
+  // ZUGFeRD ist immer der Vorschlag, auch wenn ein Entwurf ein anderes Format
+  // gespeichert hat (der Dialog sendet das Format ausdrücklich). Nur eine echte
+  // Grenze lässt auf die nächste mögliche Option ausweichen.
+  const suggested: InvoiceFormat =
+    (["zugferd", "xrechnung", "pdf"] as const).find((option) => !formatIssues[option]) ?? "zugferd"
+  const [chosenFormat, setFormat] = useState<InvoiceFormat | null>(null)
+  const format: InvoiceFormat = isDraft ? (chosenFormat ?? suggested) : (invoice.invoice_format ?? "xrechnung")
   const [domesticConfirmed, setDomesticConfirmed] = useState(false)
   const [consent, setConsent] = useState(false)
   const [force, setForce] = useState(false)
@@ -214,9 +297,10 @@ export function InvoiceSendDialog({
       ? "Gib eine Empfängeradresse ein."
       : null)
 
-  const formatIssue = isDraft && format === "pdf" && (!domesticConfirmed || !consent)
-    ? "Für PDF bestätige beide Punkte unter dem Format."
-    : isDraft && format === "zugferd" ? zugferdIssue : null
+  const formatIssue = !isDraft ? null
+    : formatIssues[format]
+      ?? (format === "pdf" && domestic.state === "unknown" && !domesticConfirmed ? "Bestätige den Inlandsfall unter dem Format." : null)
+      ?? (format === "pdf" && !consent ? "Bestätige die Zustimmung des Empfängers zur PDF-Rechnung." : null)
 
   async function send(finalizeOnly = false) {
     if (lock.current || uncertain || formatIssue || (!finalizeOnly && issue)) return
@@ -225,6 +309,7 @@ export function InvoiceSendDialog({
     setError(null)
     setFields([])
     let submitted = false
+    let posted = false
     try {
       await currentInvoiceOwner(owner.userId, owner)
       const body: Record<string, unknown> = finalizeOnly ? {} : { idempotency_key: idempotencyKey }
@@ -246,6 +331,7 @@ export function InvoiceSendDialog({
         `/v1/invoices/${encodeURIComponent(invoice.id)}/${finalizeOnly ? "finalize" : "send"}`,
         { method: "POST", body },
       )
+      posted = true
       const saved = await invoiceRequest<Invoice>(`/v1/invoices/${encodeURIComponent(invoice.id)}`)
       await currentInvoiceOwner(owner.userId, owner)
       const expectedFormat = isDraft ? format : invoice.invoice_format
@@ -262,12 +348,12 @@ export function InvoiceSendDialog({
           !saved.pending_tax.accepted_at || !saved.pending_tax.accepted_by || !saved.pending_tax.completion_due_date || saved.tax_completion_status !== "needs_supplement")) ||
         (!finalizeOnly && (sendAttempt?.idempotency_key !== idempotencyKey || sendAttempt.status !== "provider_accepted" ||
           (saved.pending_tax && saved.delivery_status !== "provider_accepted"))))
-        throw new Error("Der gelesene Stand bestätigt diesen Auftrag noch nicht. Bitte den gespeicherten Stand prüfen, nicht erneut senden.")
+        throw new Error("Ob die Rechnung ausgestellt und gesendet wurde, ist noch unklar. Öffne sie neu und prüf den Stand, bevor du erneut sendest.")
       toast.add({
         title: finalizeOnly ? "Ausgestellt" : isDraft ? "Ausgestellt und gesendet" : "Gesendet",
         description: saved.pending_tax && saved.tax_completion_status !== "provider_accepted"
-          ? `${saved.tax_completion_status === "needs_supplement" ? "Steuerkennung später ergänzen." : "Steuerergänzung noch offen."} ${finalizeOnly ? "Keine E-Mail gesendet." : "Der Versanddienst hat die E-Mail angenommen."}`
-          : finalizeOnly ? "Keine E-Mail gesendet." : "Der Versanddienst hat die E-Mail angenommen.",
+          ? `${saved.tax_completion_status === "needs_supplement" ? "Steuernummer später ergänzen." : "Steuerergänzung noch offen."} ${finalizeOnly ? "Keine E-Mail gesendet." : "E-Mail wurde versendet."}`
+          : finalizeOnly ? "Keine E-Mail gesendet." : "E-Mail wurde versendet.",
         type: "success",
         timeout: 5000,
       })
@@ -277,7 +363,9 @@ export function InvoiceSendDialog({
       setError(sendErrorMessage(cause))
       if (cause instanceof InvoiceApiError) setFields(cause.fields)
       // Never repeat an uncertain write, including finalization before a failed send.
-      if (submitted) setUncertain(true)
+      // A definite rejection (same status list as the editor) executed nothing.
+      const rejected = !posted && cause instanceof InvoiceApiError && [400, 401, 403, 404, 409, 422].includes(cause.status)
+      if (submitted && !rejected) setUncertain(true)
     } finally {
       lock.current = false
       setBusy(false)
@@ -285,9 +373,9 @@ export function InvoiceSendDialog({
   }
 
   const formatOptions = [
-    { value: "xrechnung", title: "XRechnung", description: "PDF und XML, Standard für E-Rechnungen." },
-    { value: "zugferd", title: "ZUGFeRD", description: zugferdIssue ?? "Ein PDF mit eingebettetem XML.", disabled: !!zugferdIssue },
-    { value: "pdf", title: "Nur PDF", description: "Nur mit Zustimmung des Empfängers, ohne XML." },
+    { value: "zugferd", title: "ZUGFeRD", description: formatIssues.zugferd ?? "PDF mit eingebetteten Rechnungsdaten. Standard.", disabled: !!formatIssues.zugferd },
+    { value: "xrechnung", title: "XRechnung", description: formatIssues.xrechnung ?? "Rechnungsdaten als XML, für Behörden mit Leitweg-ID. Dazu ein PDF zur Ansicht.", disabled: !!formatIssues.xrechnung },
+    { value: "pdf", title: "Nur PDF", description: formatIssues.pdf ?? "Ohne eingebettete Rechnungsdaten, nur mit Zustimmung des Empfängers. Über 250 € brutto nur bis 31.12.2026.", disabled: !!formatIssues.pdf },
   ] as const
   const locked = busy || uncertain
   return (
@@ -324,8 +412,9 @@ export function InvoiceSendDialog({
                   value={format}
                   disabled={locked}
                   onValueChange={(value) => {
-                    if (value === "pdf" || value === "xrechnung" || (value === "zugferd" && !zugferdIssue)) {
-                      setFormat(value)
+                    const next = value as InvoiceFormat
+                    if ((next === "pdf" || next === "xrechnung" || next === "zugferd") && !formatIssues[next]) {
+                      setFormat(next)
                       setForce(false)
                     }
                   }}
@@ -347,10 +436,15 @@ export function InvoiceSendDialog({
                   ))}
                 </RadioGroup>
                 {format === "pdf" && <FieldGroup className="gap-3">
-                  <Field orientation="horizontal">
-                    <Checkbox id="invoice-pdf-domestic" checked={domesticConfirmed} onCheckedChange={setDomesticConfirmed} disabled={locked} />
-                    <FieldLabel htmlFor="invoice-pdf-domestic" className="font-normal">Inlandsfall in EUR, Aussteller und Empfänger in Deutschland</FieldLabel>
-                  </Field>
+                  {domestic.state === "unknown" && (
+                    <Field orientation="horizontal">
+                      <Checkbox id="invoice-pdf-domestic" checked={domesticConfirmed} onCheckedChange={setDomesticConfirmed} disabled={locked} />
+                      <FieldContent>
+                        <FieldLabel htmlFor="invoice-pdf-domestic" className="font-normal">Inlandsrechnung in EUR, Aussteller und Empfänger in Deutschland</FieldLabel>
+                        <FieldDescription>{domestic.reason}</FieldDescription>
+                      </FieldContent>
+                    </Field>
+                  )}
                   <Field orientation="horizontal">
                     <Checkbox id="invoice-pdf-consent" checked={consent} onCheckedChange={setConsent} disabled={locked} />
                     <FieldLabel htmlFor="invoice-pdf-consent" className="font-normal">Der Empfänger hat einer PDF-Rechnung zugestimmt</FieldLabel>
@@ -360,8 +454,8 @@ export function InvoiceSendDialog({
                   <Checkbox id="invoice-force-tax" checked={forceSelected} onCheckedChange={setForce}
                     disabled={!canForce || locked} aria-describedby="invoice-force-tax-description" />
                   <FieldContent>
-                    <FieldLabel htmlFor="invoice-force-tax">Ohne Steuerkennung ausstellen</FieldLabel>
-                    <FieldDescription id="invoice-force-tax-description">Steuernummer oder USt-IdNr. fehlt. Du musst sie später über eine Steuerergänzung nachreichen. Nur für Owner.</FieldDescription>
+                    <FieldLabel htmlFor="invoice-force-tax">Ohne Steuernummer ausstellen</FieldLabel>
+                    <FieldDescription id="invoice-force-tax-description">Du reichst die Nummer später mit einer Steuerergänzung nach. Nur für Inhaber.</FieldDescription>
                   </FieldContent>
                 </Field>}
                 <FieldDescription>Das Format lässt sich nach dem Ausstellen nicht mehr ändern.</FieldDescription>
@@ -443,7 +537,7 @@ export function InvoiceSendDialog({
             >
               {uncertain ? "Schließen" : "Abbrechen"}
             </Button>
-            {isDraft && <Button type="button" variant="outline" className="h-auto min-h-8 whitespace-normal" disabled={locked || !!formatIssue} onClick={() => void send(true)}>{forceSelected ? "Ohne Steuerkennung ausstellen" : "Nur ausstellen"}</Button>}
+            {isDraft && <Button type="button" variant="outline" className="h-auto min-h-8 whitespace-normal" disabled={locked || !!formatIssue} onClick={() => void send(true)}>{forceSelected ? "Ohne Steuernummer ausstellen" : "Nur ausstellen"}</Button>}
             <Button type="submit" className="h-auto min-h-8 whitespace-normal" disabled={locked || !!issue || !!formatIssue}>
               {busy ? <Spinner data-icon="inline-start" /> : <SendIcon data-icon="inline-start" />}
               {isDraft ? "Ausstellen und senden" : resend ? "Erneut senden" : "Senden"}

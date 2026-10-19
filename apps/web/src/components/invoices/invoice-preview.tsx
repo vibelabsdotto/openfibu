@@ -20,6 +20,7 @@ import {
 import {
   draftPayload,
   InvoiceFieldError,
+  missingDraftFields,
   type DraftForm,
   type FieldIssue,
 } from "@/lib/invoices";
@@ -79,6 +80,7 @@ export function InvoicePreview({
     }
   }, [form, invoiceId, userId, owner]);
 
+  const missing = missingDraftFields(form);
   if (request.error) return <IncompletePreview fields={request.error} />;
   if (!visible) return <PreviewLoading />;
 
@@ -86,21 +88,29 @@ export function InvoicePreview({
     <RequestedPreview
       key={request.identity}
       body={request.body}
+      missing={missing}
       userId={userId}
       owner={owner}
     />
   );
 }
 
-/** Archived bytes only. Never render current contact/form data as an original. */
+/**
+ * Stored PDF of one document. For an issued invoice or a sent quote these are
+ * the archived bytes; for a draft (`draft`) the server renders the saved state.
+ */
 export function InvoiceOriginalPreview({
   invoiceId,
   userId,
   owner,
+  draft = false,
+  documentType = "invoice",
 }: {
   invoiceId: string;
   userId: string;
   owner: InvoiceOwner;
+  draft?: boolean;
+  documentType?: "invoice" | "quote";
 }) {
   return (
     <RequestedPreview
@@ -108,20 +118,88 @@ export function InvoiceOriginalPreview({
       originalId={invoiceId}
       userId={userId}
       owner={owner}
+      label={storedLabels(draft, documentType)}
     />
   );
 }
 
-function RequestedPreview({
+/** Live PDF of an unsaved quote form (POST /v1/quotes/preview). Never saves. */
+export function QuotePreview({
   body,
-  originalId,
+  fields,
   userId,
   owner,
 }: {
-  body?: string;
-  originalId?: string;
+  /** JSON request body, or null while the form has errors. */
+  body: string | null;
+  fields: FieldIssue[];
   userId?: string;
   owner?: InvoiceOwner;
+}) {
+  const visible = useSyncExternalStore(
+    subscribeVisibility,
+    isDocumentVisible,
+    serverVisibility,
+  );
+  if (body === null) return <IncompletePreview fields={fields} />;
+  if (!visible) return <PreviewLoading />;
+  return (
+    <RequestedPreview
+      key={JSON.stringify([body, userId, owner])}
+      body={body}
+      endpoint="/v1/quotes/preview"
+      userId={userId}
+      owner={owner}
+      label={{
+        status: "Vorschau mit deinen aktuellen Eingaben, nicht gespeichert",
+        region: "PDF-Vorschau des Angebotsentwurfs",
+        frame: "Angebotsentwurf als PDF mit allen Seiten",
+      }}
+    />
+  );
+}
+
+type PreviewLabel = { status: string; region: string; frame: string };
+
+function storedLabels(draft: boolean, documentType: "invoice" | "quote"): PreviewLabel {
+  const quote = documentType === "quote";
+  if (draft)
+    return {
+      status: "Gespeicherter Entwurf",
+      region: quote ? "PDF des gespeicherten Angebotsentwurfs" : "PDF des gespeicherten Rechnungsentwurfs",
+      frame: quote ? "Angebotsentwurf als PDF mit allen Seiten" : "Rechnungsentwurf als PDF mit allen Seiten",
+    };
+  return {
+    status: "Archiviertes Original",
+    region: "Archiviertes Original-PDF",
+    frame: quote ? "Archiviertes Angebot als PDF mit allen Seiten" : "Archivierte Rechnung als PDF mit allen Seiten",
+  };
+}
+
+const livePreviewLabel: PreviewLabel = {
+  status: "Vorschau mit deinen aktuellen Eingaben, nicht gespeichert",
+  region: "PDF-Vorschau des Entwurfs",
+  frame: "Rechnungsentwurf als PDF mit allen Seiten",
+};
+
+function RequestedPreview({
+  body,
+  missing = [],
+  originalId,
+  endpoint = "/v1/invoices/preview",
+  userId,
+  owner,
+  label = livePreviewLabel,
+}: {
+  body?: string;
+  /** Local list shown when the server names no fields. */
+  missing?: FieldIssue[];
+  originalId?: string;
+  /** POST target for live previews. */
+  endpoint?: string;
+  userId?: string;
+  owner?: InvoiceOwner;
+  label?: PreviewLabel;
 }) {
   const [result, setResult] = useState<PreviewResult>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
@@ -159,7 +237,7 @@ function RequestedPreview({
         const response = await fetch(
           originalId
             ? `/v1/invoices/${encodeURIComponent(originalId)}/pdf`
-            : "/v1/invoices/preview",
+            : endpoint,
           {
             method: originalId ? "GET" : "POST",
             mode: "same-origin",
@@ -188,7 +266,11 @@ function RequestedPreview({
                     typeof field.message === "string",
                 )
               : [];
-          throw new InvoiceApiError(response.status, "preview_failed", fields);
+          const code =
+            details && "error" in details && typeof details.error === "string"
+              ? details.error
+              : "preview_failed";
+          throw new InvoiceApiError(response.status, code, fields);
         }
         const pdf = await readPreviewPdf(response);
         if (!current()) return;
@@ -199,7 +281,12 @@ function RequestedPreview({
         setResult({ status: "ready", url: objectUrl });
       } catch (error) {
         if (!current() || timedOut) return;
-        if (error instanceof InvoiceApiError && error.status === 422) {
+        if (error instanceof InvoiceApiError && error.code === "invoice_logo_invalid_reference") {
+          setResult({
+            status: "error",
+            message: "Das Logo im Firmenprofil fehlt oder ist beschädigt. Lade es im Firmenprofil neu hoch oder entferne es.",
+          });
+        } else if (error instanceof InvoiceApiError && error.status === 422) {
           setResult({ status: "incomplete", fields: error.fields });
         } else {
           setResult({
@@ -222,11 +309,11 @@ function RequestedPreview({
       controller.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [body, originalId, userId, ownerUserId, ownerTenantId, attempt]);
+  }, [body, originalId, endpoint, userId, ownerUserId, ownerTenantId, attempt]);
 
   if (result.status === "loading") return <PreviewLoading />;
   if (result.status === "incomplete")
-    return <IncompletePreview fields={result.fields} />;
+    return <IncompletePreview fields={result.fields.length ? result.fields : missing} />;
   if (result.status === "error")
     return (
       <div className="flex min-h-80 flex-col gap-4 p-4 sm:p-6">
@@ -251,16 +338,12 @@ function RequestedPreview({
 
   return (
     <section
-      aria-label={
-        originalId ? "Archiviertes Original-PDF" : "PDF-Vorschau des Entwurfs"
-      }
+      aria-label={label.region}
       className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 p-4 sm:p-6"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-xs text-muted-foreground" role="status">
-          {originalId
-            ? "Archiviertes Original"
-            : "Vorschau mit deinen aktuellen Eingaben, nicht gespeichert"}
+          {label.status}
         </p>
         <Button
           variant="outline"
@@ -276,11 +359,7 @@ function RequestedPreview({
       </div>
       <iframe
         src={`${result.url}#toolbar=0&navpanes=0&view=FitH`}
-        title={
-          originalId
-            ? "Archivierte Rechnung als PDF mit allen Seiten"
-            : "Rechnungsentwurf als PDF mit allen Seiten"
-        }
+        title={label.frame}
         referrerPolicy="no-referrer"
         className="min-h-80 w-full flex-1 rounded-lg border bg-muted"
       />
@@ -350,6 +429,7 @@ function IncompletePreview({ fields }: { fields: FieldIssue[] }) {
           <EmptyTitle>Für die Vorschau fehlen noch Angaben</EmptyTitle>
           <EmptyDescription>
             Ergänze sie unter Daten, dann erscheint hier das PDF.
+            {fields.length === 0 && " Prüf vor allem Kunde, Rechnungsdatum und die Positionen."}
           </EmptyDescription>
         </EmptyHeader>
       </Empty>
@@ -358,7 +438,7 @@ function IncompletePreview({ fields }: { fields: FieldIssue[] }) {
           <AlertTitle>Es fehlt</AlertTitle>
           <AlertDescription>
             <ul className="flex list-disc flex-col gap-1 pl-4">
-              {fields.slice(0, 5).map((field, index) => {
+              {fields.slice(0, 8).map((field, index) => {
                 const item = /^items\.(\d+)\./.exec(field.path);
                 return (
                   <li key={`${field.path}:${index}`} className="break-words">
@@ -368,7 +448,7 @@ function IncompletePreview({ fields }: { fields: FieldIssue[] }) {
                 );
               })}
             </ul>
-            {fields.length > 5 && (
+            {fields.length > 8 && (
               <p className="mt-2">
                 Weitere Hinweise stehen an den Feldern.
               </p>

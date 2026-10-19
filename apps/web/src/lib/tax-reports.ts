@@ -102,3 +102,34 @@ export async function readZ3Export(owner: BookkeepingOwner, signal: AbortSignal)
   // Download only the API bundle. Never append auth/session or client metadata.
   return { filename: response.filename, blob: new Blob([JSON.stringify(bundle, null, 2)], { type: "application/json;charset=utf-8" }) }
 }
+
+// Bilanz und GuV (apps/api/src/bilanz). Beide rechnen nur mit festgeschriebenen Buchungen.
+export type BalanceGroup = { key: string; label: string; accounts: { number: string; amount: number }[]; total: number }
+export type BalanceSheet = { as_of: string; aktiva: { groups: BalanceGroup[]; total: number }; passiva: { groups: BalanceGroup[]; total: number }; skipped_foreign: number }
+export type IncomeLine = { account: string; name: string; amount: number }
+export type IncomeStatement = { from: string; to: string; erloese: { lines: IncomeLine[]; total: number }; aufwendungen: { lines: IncomeLine[]; total: number }; ergebnis: number; skipped_foreign: number }
+
+const safe = (value: unknown) => Number.isSafeInteger(value)
+function validSide(side: unknown): side is { groups: BalanceGroup[]; total: number } {
+  const value = side as { groups?: unknown; total?: unknown } | null
+  return !!value && safe(value.total) && Array.isArray(value.groups) && value.groups.every((group: BalanceGroup) =>
+    group && typeof group.key === "string" && typeof group.label === "string" && safe(group.total) && Array.isArray(group.accounts))
+}
+function validLines(part: unknown): part is { lines: IncomeLine[]; total: number } {
+  const value = part as { lines?: unknown; total?: unknown } | null
+  return !!value && safe(value.total) && Array.isArray(value.lines) && value.lines.every((line: IncomeLine) =>
+    line && typeof line.account === "string" && typeof line.name === "string" && safe(line.amount))
+}
+
+export async function readBalanceReports(owner: BookkeepingOwner, year: number, asOf: string, signal: AbortSignal) {
+  const from = `${year}-01-01`
+  const [sheet, income, drafts] = await Promise.all([
+    bookkeepingRequest<BalanceSheet>(owner, `/v1/reports/balance-sheet?${new URLSearchParams({ "as-of": asOf })}`, signal),
+    bookkeepingRequest<IncomeStatement>(owner, `/v1/reports/income-statement?${new URLSearchParams({ from, to: asOf })}`, signal),
+    bookkeepingRequest<{ total?: unknown }>(owner, `/v1/bookings/journal?${new URLSearchParams({ page: "1", limit: "1", lifecycle: "draft", archived: "false", from, to: asOf })}`, signal),
+  ])
+  if (!sheet || sheet.as_of !== asOf || !validSide(sheet.aktiva) || !validSide(sheet.passiva) || !safe(sheet.skipped_foreign)
+    || !income || income.from !== from || income.to !== asOf || !validLines(income.erloese) || !validLines(income.aufwendungen) || !safe(income.ergebnis))
+    throw new BookkeepingUiError("Bilanz oder GuV passen nicht zum gewählten Stichtag. Bitte neu laden.")
+  return { sheet, income, drafts: safe(drafts?.total) ? Number(drafts.total) : null }
+}

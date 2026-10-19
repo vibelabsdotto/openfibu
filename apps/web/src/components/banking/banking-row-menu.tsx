@@ -1,8 +1,10 @@
 "use client"
 
 import { useId, useRef, type ComponentProps } from "react"
-import { EllipsisIcon, EyeIcon, Trash2Icon, Undo2Icon } from "lucide-react"
+import Link from "next/link"
+import { ArrowRightIcon, EllipsisIcon, EyeIcon, Trash2Icon, Undo2Icon } from "lucide-react"
 import { RemovalAction } from "@/components/removal/removal-workflow"
+import { type RemovalBlockLink } from "@/lib/removal-api"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 
@@ -19,9 +21,9 @@ export function BankingRowMenu({ label, onOpen, openLabel = "Details ansehen", o
   const handoff = useRef(false)
   const hintId = useId()
   const resource = removal?.resource
-  const removeLabel = resource === "banking/imports" ? "Import zurückziehen" : resource === "banking/bookings" ? "Wieder aufnehmen" : "Löschen"
+  const removeLabel = resource === "banking/imports" ? "Import zurücknehmen" : resource === "banking/bookings" ? "Wieder aufnehmen" : "Löschen"
   const checkLabel = resource === "banking/bookings" ? "Wiederaufnahme prüfen" : "Auftragsstatus prüfen"
-  function menu(state: { open: () => void; disabled: boolean; hint: string | null; pending: boolean; dialogOpen: boolean }) {
+  function menu(state: { open: () => void; disabled: boolean; hint: string | null; hintLink?: RemovalBlockLink | null; pending: boolean; dialogOpen: boolean }) {
     return <DropdownMenu onOpenChange={(open) => { if (open) handoff.current = false }}>
       <DropdownMenuTrigger render={<Button ref={trigger} variant="ghost" size="icon-sm" aria-label={`Aktionen für ${label}`} />}><EllipsisIcon /></DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-72 max-w-[calc(100vw-2rem)]" finalFocus={() => state.dialogOpen || handoff.current ? false : trigger.current}>
@@ -31,6 +33,7 @@ export function BankingRowMenu({ label, onOpen, openLabel = "Details ansehen", o
           {state.pending && <DropdownMenuItem onClick={() => { handoff.current = true; state.open() }}>{checkLabel}</DropdownMenuItem>}
         </DropdownMenuGroup>
         {state.hint && <p id={hintId} className="px-2 py-1.5 text-xs text-muted-foreground [overflow-wrap:anywhere]">{state.hint}</p>}
+        {state.hintLink && <DropdownMenuGroup><DropdownMenuItem render={<Link href={state.hintLink.href} />} onClick={() => { handoff.current = true }}>{state.hintLink.label}<ArrowRightIcon className="ml-auto" /></DropdownMenuItem></DropdownMenuGroup>}
       </DropdownMenuContent>
     </DropdownMenu>
   }

@@ -18,7 +18,7 @@ Adresse: `http://localhost:3020`.
 
 **Das neue und das alte Frontend verwenden absichtlich denselben Port.** Sie liegen im Code nebeneinander, laufen lokal aber alternativ. So passen weiterhin die bestehende Better-Auth-Origin und die lokalen Cookies. Vor dem Start muss der bisherige Frontend-Prozess auf 3020 ausdrücklich gestoppt werden. Kein Script beendet oder startet andere Dienste automatisch.
 
-Backend und PostgreSQL separat nach `AGENTS.md` starten, nur auf ausdrücklichen Auftrag. Das Frontend startet keine Datenbank und keinen Backend-Prozess. Für einen anderen Frontend-Port müssen auch `BETTER_AUTH_URL` bzw. die erlaubten Origins des Backends passend konfiguriert werden. Nicht einfach den Origin-Header im Proxy umschreiben.
+Backend und PostgreSQL separat nach `AGENTS.md` starten. Das Frontend startet keine Datenbank und keinen Backend-Prozess. Für einen anderen Frontend-Port müssen auch `BETTER_AUTH_URL` bzw. die erlaubten Origins des Backends passend konfiguriert werden. Nicht einfach den Origin-Header im Proxy umschreiben.
 
 `API_URL` ist die serverseitige Backend-Adresse und hat lokal den Standard `http://localhost:3120`. Next leitet `/api/auth/*` und `/v1/*` unverändert an das Backend weiter. Login und Abmelden bleiben im Browser same-origin. Die CLI kann weiterhin den Web-Ursprung als Instanz verwenden. Der serverseitige Session-Check verwendet dieselbe Backend-Adresse, `cache: no-store` und ein Timeout. Backend-Ausfälle werden als Fehler mit Wiederholen-Aktion angezeigt, nicht als erfolgreiche Abmeldung.
 

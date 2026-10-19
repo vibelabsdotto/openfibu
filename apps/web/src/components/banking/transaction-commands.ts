@@ -5,9 +5,10 @@ import { validBankDetail, type BankTransactionDetail, type BankTransactionEntry,
 import { BookkeepingUiError, bookkeepingError, bookkeepingRequest, currentBookkeepingOwner, ownerKey, readJournal, sameIds, type BookkeepingOwner, type JournalRow } from "@/lib/bookkeeping-api"
 import { sameTaxFields } from "@/lib/tax-model"
 
-export const commandStorageKey = (kind: "kontierung" | "entry-assignment", owner: BookkeepingOwner, bankId: string) => `va:bookkeeping:${kind}:${ownerKey(owner)}:${bankId}`
+export type BankCommandKind = "kontierung" | "entry-assignment" | "settlement"
+export const commandStorageKey = (kind: BankCommandKind, owner: BookkeepingOwner, bankId: string) => `va:bookkeeping:${kind}:${ownerKey(owner)}:${bankId}`
 const storageError = () => new BookkeepingUiError("Der offene Auftrag ist nicht sicher lesbar oder speicherbar. Keinen neuen Schreibauftrag senden; den ursprünglichen Auftrag in dieser Sitzung klären.")
-export function hasPendingBankCommand(kind: "kontierung" | "entry-assignment", owner: BookkeepingOwner, bankId: string) {
+export function hasPendingBankCommand(kind: BankCommandKind, owner: BookkeepingOwner, bankId: string) {
   try { return sessionStorage.getItem(commandStorageKey(kind, owner, bankId)) !== null } catch { return true }
 }
 export function readCommand<T>(key: string, valid: (value: unknown) => value is T): T | null {
@@ -85,7 +86,7 @@ export function sameBankSource(a: BankTransactionDetail, b: BankTransactionDetai
 }
 export async function readBank(owner: BookkeepingOwner, id: string, signal: AbortSignal) {
   const bank = await bookkeepingRequest<unknown>(owner, `/v1/bookings/bank-transactions/${encodeURIComponent(id)}`, requestSignal(signal))
-  if (!validBankDetail(bank, id)) throw new BookkeepingUiError("Die konkrete Kontobewegung konnte nicht bestätigt werden.")
+  if (!validBankDetail(bank, id)) throw new BookkeepingUiError("Der Umsatz konnte nicht bestätigt werden.")
   return bank
 }
 export function sameJournalFinancial(a: JournalRow, b: JournalRow) {
@@ -101,7 +102,8 @@ export function entryMatchesJournal(entry: BankTransactionEntry, journal: Journa
     entry.document_number === journal.document_number && entry.coa_id === (journal.debit_account?.id ?? null) &&
     entry.counter_coa_id === (journal.credit_account?.id ?? null) && sameTaxFields(entry, journal)
 }
-export async function confirmKontierung(owner: BookkeepingOwner, bankId: string, id: string, draft: KontierungDraft, source: BankTransactionDetail, bankEffect: number, signal: AbortSignal) {
+/** Prüft den gespeicherten Entwurf gegen den Auftrag. `rationale` ist die gesendete Herleitung ("" ohne Feld) und muss in Umsatz- und Journal-Rücklesung exakt so stehen. */
+export async function confirmKontierung(owner: BookkeepingOwner, bankId: string, id: string, draft: KontierungDraft, source: BankTransactionDetail, bankEffect: number, rationale: string, signal: AbortSignal) {
   const [journal, bank] = await Promise.all([readJournal(owner, id, requestSignal(signal)), readBank(owner, bankId, signal)])
   const entry = bank.entries.find((item) => item.id === id)
   const documents = draft.document_id === null ? [] : [draft.document_id]
@@ -110,6 +112,7 @@ export async function confirmKontierung(owner: BookkeepingOwner, bankId: string,
     journal.posted_at !== null || journal.reversal_of !== null || journal.reversed_by !== null ||
     journal.amount !== draft.amount || journal.tax_amount !== draft.tax_amount || journal.currency !== draft.currency ||
     journal.booking_date !== draft.booking_date || journal.tax_date !== draft.tax_date || journal.notes !== draft.notes ||
+    journal.rationale !== rationale || entry.rationale !== rationale ||
     (journal.debit_account?.id ?? null) !== draft.coa_id || (journal.credit_account?.id ?? null) !== draft.counter_coa_id ||
     !sameTaxFields(journal, draft) || !entryMatchesJournal(entry, journal) || !sameIds(entry.document_ids, documents) ||
     !sameIds(journal.sources.filter((ref) => ref.kind === "bank").map((ref) => ref.id), [bankId]) ||

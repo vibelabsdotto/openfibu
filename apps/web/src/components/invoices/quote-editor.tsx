@@ -1,116 +1,72 @@
 "use client"
 
 import { useEffect, useMemo, useState } from "react"
-import { PlusIcon, SaveIcon, Trash2Icon } from "lucide-react"
+import { SaveIcon } from "lucide-react"
+import { formatMinor, EMPTY } from "@/lib/format"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { DrawerFooter } from "@/components/ui/drawer"
 import {
-  Field,
-  FieldError,
+  FieldDescription,
   FieldGroup,
-  FieldLabel,
   FieldLegend,
   FieldSet,
 } from "@/components/ui/field"
-import { Input } from "@/components/ui/input"
-import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupInput,
-} from "@/components/ui/input-group"
-import { Spinner } from "@/components/ui/spinner"
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
+import { PillTabsContent } from "@/components/ui/pill-tabs"
 import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
-import { Textarea } from "@/components/ui/textarea"
-import { loadContacts } from "@/lib/invoice-api"
-import { ContactPicker } from "./invoice-fields"
+import { Spinner } from "@/components/ui/spinner"
+import { authClient } from "@/lib/auth-client"
+import { clearlyRejected, loadContacts, useInvoiceOwner } from "@/lib/invoice-api"
 import {
-  formatMoney,
-  isIsoDate,
+  previewTotals,
+  type DraftForm,
+  type FieldIssue,
   type InvoiceContact,
 } from "@/lib/invoices"
 import {
+  confirmQuoteUpdate,
   createQuote,
+  loadQuote,
+  QuoteApiError,
   quoteError,
+  quoteForm,
+  quoteInputFromForm,
+  quotePayload,
+  quoteReadbackIssues,
   updateQuote,
   type Quote,
+  type QuoteForm,
   type QuoteInput,
-  type QuoteItemInput,
 } from "@/lib/quotes"
+import {
+  ContactPicker,
+  InvoiceInput,
+  InvoiceItemsFields,
+  InvoiceTextarea,
+  PaymentFields,
+} from "./invoice-fields"
+import { InvoiceFooterFields, InvoiceHeaderFields } from "./invoice-document-fields"
+import { QuotePreview } from "./invoice-preview"
 
-type ItemRow = QuoteItemInput & { key: string }
-
-const taxRateOptions = [
-  { value: "19", label: "19 %" },
-  { value: "7", label: "7 %" },
-  { value: "0", label: "0 %" },
-]
-
-function newRow(): ItemRow {
-  return {
-    key: crypto.randomUUID(),
-    description: "",
-    quantity: "1",
-    unit: "Stk",
-    net_price_eur: "",
-    tax_rate: "19",
-  }
+function formSnapshot(form: QuoteForm) {
+  return JSON.stringify(form, (key, value) => (key === "key" ? undefined : value))
 }
 
-function displayQuantity(value: string | number | null): string {
-  const raw = String(value ?? "1")
-  if (!raw.includes(".")) return raw
-  return raw.replace(/0+$/, "").replace(/\.$/, "") || "0"
-}
-
-function displayPrice(minor: number | null): string {
-  if (minor == null || !Number.isSafeInteger(minor) || minor < 0) return ""
-  const whole = BigInt(minor) / BigInt(10000)
-  const fraction = String(BigInt(minor) % BigInt(10000)).padStart(4, "0")
-  return `${whole},${fraction.replace(/0+$/, "") || "0"}`
-}
-
-/** EUR-Eingabe („19,99“, „19.99“, „1.234,56“) → Minor Units, sonst null. */
-function parseEurToMinor(raw: string): number | null {
-  const text = raw.trim()
-  if (!text) return null
-  let normalized = text
-  if (normalized.includes(",")) {
-    if (!/^\+?(\d{1,3}(\.\d{3})*|\d+)(,\d{1,4})?$/.test(normalized)) return null
-    normalized = normalized.replace(/\./g, "").replace(",", ".")
-  } else if (!/^\+?\d+(\.\d{1,4})?$/.test(normalized)) {
-    return null
-  }
-  const value = Number(normalized)
-  if (!Number.isFinite(value) || value < 0 || value > 99999999) return null
-  return Math.round(value * 10000)
-}
-
-/** Mengeneingabe („1“, „2,5“) → Zehntausendstel, sonst null. */
-function parseQuantity(raw: string): number | null {
-  const text = raw.trim().replace(",", ".")
-  if (!/^\+?(\d+(\.\d{1,4})?|\.\d{1,4})$/.test(text)) return null
-  const value = Number(text)
-  if (!Number.isFinite(value) || value <= 0 || value > 99999999) return null
-  return Math.round(value * 10000)
-}
-
-/** Eingabe („19,99“, „1.234,56“, „19.99“) in API-Form („19.99“) bringen. */
-function toApiPrice(raw: string): string {
-  const text = raw.trim()
-  if (text.includes(",")) return text.replace(/\./g, "").replace(",", ".")
-  return text
-}
-
+/**
+ * Quote editor on the shared invoice fields. With `initial` it renders inside
+ * the invoice drawer's PillTabs root and fills its "data" and "preview" panels;
+ * without `initial` (new quote) it renders the form only.
+ */
 export function QuoteEditor({
   initial,
   today,
@@ -124,37 +80,42 @@ export function QuoteEditor({
 }) {
   const [contacts, setContacts] = useState<InvoiceContact[] | null>(null)
   const [contactsError, setContactsError] = useState<string | null>(null)
-  const [contactId, setContactId] = useState<string | null>(
-    initial?.contact_id ?? null,
-  )
-  const [issueDate, setIssueDate] = useState(initial?.issue_date ?? today)
-  const [validUntil, setValidUntil] = useState(initial?.valid_until ?? "")
-  const [notes, setNotes] = useState(initial?.notes ?? "")
-  const [rows, setRows] = useState<ItemRow[]>(() =>
-    initial && initial.items.length
-      ? initial.items.map((item) => ({
-          key: crypto.randomUUID(),
-          description: item.description,
-          quantity: displayQuantity(item.quantity),
-          unit: item.unit || "Stk",
-          net_price_eur: displayPrice(item.net_price),
-          tax_rate: Number.isFinite(Number(item.tax_rate ?? 19)) ? String(Number(item.tax_rate ?? 19)) : String(item.tax_rate),
-        }))
-      : [newRow()],
-  )
-  const [rowErrors, setRowErrors] = useState<Record<string, string>>({})
+  const [contactsRevision, setContactsRevision] = useState(0)
+  const [start, setStart] = useState(() => quoteForm(initial, today))
+  const [form, setForm] = useState<QuoteForm>(start)
+  const [issues, setIssues] = useState<FieldIssue[]>([])
   const [formError, setFormError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+  // After a first create, further saves update the same quote instead of creating another.
+  const [savedId, setSavedId] = useState<string | null>(initial?.id ?? null)
+  // Content edits name the draft_version they were based on.
+  const [version, setVersion] = useState<number | null>(initial?.draft_version ?? null)
+  // One retry key per opening; renewed only after a confirmed or clearly rejected create.
+  const [requestKey, setRequestKey] = useState(() => crypto.randomUUID())
+  // Unclear outcome: the sent request stays frozen, so a retry cannot create a second quote.
+  const [pending, setPending] = useState<{ input: QuoteInput; version: number | null } | null>(null)
+  const [conflict, setConflict] = useState(false)
+  const [reloading, setReloading] = useState(false)
+  const locked = saving || reloading || pending !== null
+  const [confirmDiscard, setConfirmDiscard] = useState(false)
+  const dirty = useMemo(() => formSnapshot(form) !== formSnapshot(start), [form, start])
+
+  const session = authClient.useSession()
+  const sessionUserId = (session.data?.user as { id?: string } | undefined)?.id ?? ""
+  const { owner } = useInvoiceOwner(sessionUserId)
 
   useEffect(() => {
+    let active = true
     const controller = new AbortController()
     const timeout = setTimeout(() => controller.abort(), 15000)
     loadContacts(controller.signal)
       .then((loaded) => {
+        if (!active) return
         setContacts(loaded)
         setContactsError(null)
       })
       .catch((error: unknown) => {
+        if (!active) return
         setContactsError(
           error instanceof Error
             ? error.message
@@ -163,107 +124,150 @@ export function QuoteEditor({
       })
       .finally(() => clearTimeout(timeout))
     return () => {
+      active = false
       controller.abort()
       clearTimeout(timeout)
     }
-  }, [])
+  }, [contactsRevision])
 
-  const totals = useMemo(() => {
-    let net = 0
-    let tax = 0
-    let valid = true
-    for (const row of rows) {
-      const price = parseEurToMinor(row.net_price_eur)
-      const quantity = parseQuantity(row.quantity)
-      const rate = Number(row.tax_rate)
-      if (price == null || quantity == null || ![0, 7, 19].includes(rate)) {
-        valid = false
-        continue
-      }
-      const lineNet = Math.floor((price * quantity + 5000) / 10000)
-      net += lineNet
-      tax += Math.floor((lineNet * rate + 50) / 100)
+  useEffect(() => {
+    if (!dirty && !saving) return
+    const guard = (event: BeforeUnloadEvent) => event.preventDefault()
+    window.addEventListener("beforeunload", guard)
+    return () => window.removeEventListener("beforeunload", guard)
+  }, [dirty, saving])
+
+  const settings = form.document_settings
+  const totals = useMemo(
+    () => previewTotals(form.items, form.document_settings),
+    [form.items, form.document_settings],
+  )
+  // Live preview body; null while the form has errors (they are listed instead).
+  const preview = useMemo(() => {
+    const { input, issues: found } = quoteInputFromForm(form)
+    return {
+      body: input
+        ? JSON.stringify({ ...quotePayload(input), ...(savedId ? { invoice_id: savedId } : {}) })
+        : null,
+      fields: found,
     }
-    return { net, tax, gross: net + tax, valid }
-  }, [rows])
+  }, [form, savedId])
 
-  function patchRow(key: string, patch: Partial<ItemRow>) {
-    setRows((current) =>
-      current.map((row) => (row.key === key ? { ...row, ...patch } : row)),
-    )
+  function update(next: QuoteForm) {
+    setForm(next)
+    // After a failed save, errors clear live as soon as a field is valid.
+    if (issues.length) setIssues(quoteInputFromForm(next).issues)
+  }
+  // The shared document fields return a DraftForm; keep the quote-only date.
+  const updateDraft = (next: DraftForm) => update({ ...next, valid_until: form.valid_until })
+
+  function requestCancel() {
+    if (saving) return
+    if (dirty) setConfirmDiscard(true)
+    else onCancel()
   }
 
   async function save() {
-    if (saving) return
-    const errors: Record<string, string> = {}
-    rows.forEach((row, index) => {
-      if (!row.description.trim())
-        errors[`${row.key}:description`] = `Position ${index + 1} braucht eine Beschreibung.`
-      const quantity = parseQuantity(row.quantity)
-      if (quantity == null)
-        errors[`${row.key}:quantity`] =
-          "Menge als positive Zahl mit höchstens vier Nachkommastellen angeben."
-      if (parseEurToMinor(row.net_price_eur) == null)
-        errors[`${row.key}:net_price_eur`] =
-          "Nettopreis als Eurobetrag angeben, z. B. 19,99."
-      if (!row.unit.trim() || row.unit.trim().length > 32)
-        errors[`${row.key}:unit`] = "Einheit mit höchstens 32 Zeichen angeben."
-    })
-    if (issueDate && !isIsoDate(issueDate))
-      errors.issue_date = "Angebotsdatum als gültiges Datum angeben."
-    if (validUntil && !isIsoDate(validUntil))
-      errors.valid_until = "Gültigkeitsdatum als gültiges Datum angeben."
-    setRowErrors(errors)
-    if (Object.keys(errors).length > 0) {
-      setFormError("Korrigiere die markierten Felder und speichere erneut.")
-      return
+    if (saving || reloading) return
+    let input: QuoteInput
+    if (pending) input = pending.input
+    else {
+      const checked = quoteInputFromForm(form)
+      setIssues(checked.issues)
+      if (!checked.input) {
+        setFormError("Korrigiere die markierten Felder und speichere erneut.")
+        return
+      }
+      input = checked.input
     }
-    const input: QuoteInput = {
-      contact_id: contactId,
-      issue_date: issueDate || null,
-      valid_until: validUntil || null,
-      notes,
-      items: rows.map((row) => ({
-        description: row.description.trim(),
-        quantity: row.quantity.trim(),
-        unit: row.unit.trim() || "Stk",
-        net_price_eur: toApiPrice(row.net_price_eur),
-        tax_rate: row.tax_rate,
-      })),
+    const id = savedId
+    const base = pending ? pending.version : version
+    if (id && base == null) {
+      setFormError("Die Version des Angebots fehlt. Schließe den Editor und öffne das Angebot neu.")
+      return
     }
     setSaving(true)
     setFormError(null)
+    setConflict(false)
     try {
-      const saved = initial
-        ? await updateQuote(initial.id, input)
-        : await createQuote(input)
+      const saved = !id
+        ? await createQuote(input, requestKey)
+        : pending
+          ? await confirmQuoteUpdate(id, input, base!)
+          : await updateQuote(id, input, base!)
+      setPending(null)
+      setSavedId(saved.id)
+      setVersion(saved.draft_version ?? null)
+      setRequestKey(crypto.randomUUID())
+      const differs = quoteReadbackIssues(saved, input)
+      if (differs.length) {
+        setFormError(
+          `Gespeichert, aber diese Angaben weichen vom Gesendeten ab: ${differs.join(", ")}. Prüf sie und speichere erneut.`,
+        )
+        return
+      }
       onSaved(saved)
     } catch (error) {
-      setFormError(quoteError(error))
+      if (clearlyRejected(error)) {
+        // The server wrote nothing; the inputs stay for a corrected save.
+        const code = error instanceof QuoteApiError ? error.code : ""
+        setPending(null)
+        if (!id && code !== "idempotency_conflict") setRequestKey(crypto.randomUUID())
+        setConflict(code === "draft_version_conflict")
+        setFormError(quoteError(error))
+      } else {
+        // Lost answer, timeout or 5xx: keep key and body, settle by retry or re-read.
+        setPending({ input, version: base })
+      }
     } finally {
       setSaving(false)
     }
   }
 
-  function errorFor(key: string) {
-    const message = rowErrors[key]
-    return message ? <FieldError>{message}</FieldError> : null
+  function reload() {
+    if (!savedId || saving || reloading) return
+    setReloading(true)
+    loadQuote(savedId)
+      .then((fresh) => {
+        if (fresh.status !== "draft") {
+          setFormError("Das Angebot ist kein Entwurf mehr und kann hier nicht bearbeitet werden.")
+          return
+        }
+        const next = quoteForm(fresh, today)
+        setStart(next)
+        setForm(next)
+        setVersion(fresh.draft_version ?? null)
+        setIssues([])
+        setConflict(false)
+        setFormError(null)
+      })
+      .catch((error: unknown) => setFormError(quoteError(error)))
+      .finally(() => setReloading(false))
   }
-  return (
-    <form
-      className="flex min-h-0 flex-1 flex-col"
-      noValidate
-      onSubmit={(event) => {
-        event.preventDefault()
-        void save()
-      }}
-    >
-      <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-4 sm:p-6">
-        <FieldGroup className="@container/quote">
+
+  const fields = (
+    <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-4 sm:p-6">
+      <FieldSet disabled={locked} className="@container/quote min-w-0">
+        <FieldLegend>Angebotsdaten</FieldLegend>
+        <FieldGroup>
           {contactsError ? (
             <Alert variant="destructive">
               <AlertTitle>Kontakte nicht geladen</AlertTitle>
-              <AlertDescription>{contactsError} Schließ das Fenster und öffne es erneut.</AlertDescription>
+              <AlertDescription>
+                {contactsError}
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setContactsError(null)
+                    setContacts(null)
+                    setContactsRevision((value) => value + 1)
+                  }}
+                >
+                  Erneut laden
+                </Button>
+              </AlertDescription>
             </Alert>
           ) : contacts == null ? (
             <div role="status" aria-label="Kontakte werden geladen">
@@ -274,203 +278,215 @@ export function QuoteEditor({
               path="contact_id"
               label="Kunde, optional"
               contacts={contacts}
-              value={contactId ?? ""}
-              onValue={(value) => setContactId(value || null)}
-              issues={[]}
-              disabled={saving}
+              value={form.contact_id}
+              onValue={(contact_id) => update({ ...form, contact_id })}
+              issues={issues}
+              disabled={locked}
             />
           )}
-          <div className="grid gap-4 @md/quote:grid-cols-2">
-            <Field data-invalid={!!rowErrors.issue_date || undefined}>
-              <FieldLabel htmlFor="quote-issue-date">Angebotsdatum</FieldLabel>
-              <Input
-                id="quote-issue-date"
-                type="date"
-                value={issueDate}
-                max="9999-12-31"
-                disabled={saving}
-                onChange={(event) => setIssueDate(event.target.value)}
-                aria-invalid={!!rowErrors.issue_date}
-              />
-              {errorFor("issue_date")}
-            </Field>
-            <Field data-invalid={!!rowErrors.valid_until || undefined}>
-              <FieldLabel htmlFor="quote-valid-until">Gültig bis, optional</FieldLabel>
-              <Input
-                id="quote-valid-until"
-                type="date"
-                value={validUntil}
-                max="9999-12-31"
-                disabled={saving}
-                onChange={(event) => setValidUntil(event.target.value)}
-                aria-invalid={!!rowErrors.valid_until}
-              />
-              {errorFor("valid_until")}
-            </Field>
+          <div className="grid items-start gap-4 @lg/quote:grid-cols-2">
+            <InvoiceInput
+              path="issue_date"
+              label="Angebotsdatum"
+              type="date"
+              max="9999-12-31"
+              value={form.issue_date}
+              onValue={(issue_date) => update({ ...form, issue_date })}
+              issues={issues}
+              disabled={locked}
+            />
+            <InvoiceInput
+              path="valid_until"
+              label="Gültig bis, optional"
+              type="date"
+              max="9999-12-31"
+              min={form.issue_date || undefined}
+              value={form.valid_until}
+              onValue={(valid_until) => update({ ...form, valid_until })}
+              issues={issues}
+              disabled={locked}
+            />
           </div>
-        </FieldGroup>
-        <FieldSet className="@container/quote-items min-w-0 gap-3">
-          <FieldLegend>Positionen</FieldLegend>
-          <FieldGroup className="gap-0">
-            {rows.map((row, index) => (
-              <div key={row.key} className="flex min-w-0 flex-col gap-3 border-t py-4">
-                <div className="flex items-start gap-2">
-                  <Field className="min-w-0 flex-1" data-invalid={!!rowErrors[`${row.key}:description`] || undefined}>
-                    <FieldLabel htmlFor={`quote-item-desc-${row.key}`}>Leistung {index + 1}</FieldLabel>
-                    <Input
-                      id={`quote-item-desc-${row.key}`}
-                      value={row.description}
-                      maxLength={2000}
-                      placeholder="Was bietest du an?"
-                      disabled={saving}
-                      onChange={(event) =>
-                        patchRow(row.key, { description: event.target.value })
-                      }
-                      aria-invalid={!!rowErrors[`${row.key}:description`]}
-                    />
-                    {errorFor(`${row.key}:description`)}
-                  </Field>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    className="mt-7"
-                    aria-label={`Position ${index + 1} entfernen`}
-                    disabled={rows.length <= 1 || saving}
-                    onClick={() =>
-                      setRows((current) =>
-                        current.filter((item) => item.key !== row.key),
-                      )
-                    }
-                  >
-                    <Trash2Icon />
-                  </Button>
-                </div>
-                <div className="grid grid-cols-2 gap-3 @lg/quote-items:grid-cols-4">
-                  <Field data-invalid={!!rowErrors[`${row.key}:quantity`] || undefined}>
-                    <FieldLabel htmlFor={`quote-item-qty-${row.key}`}>Menge</FieldLabel>
-                    <Input
-                      id={`quote-item-qty-${row.key}`}
-                      inputMode="decimal"
-                      value={row.quantity}
-                      disabled={saving}
-                      onChange={(event) =>
-                        patchRow(row.key, { quantity: event.target.value })
-                      }
-                      aria-invalid={!!rowErrors[`${row.key}:quantity`]}
-                    />
-                    {errorFor(`${row.key}:quantity`)}
-                  </Field>
-                  <Field data-invalid={!!rowErrors[`${row.key}:unit`] || undefined}>
-                    <FieldLabel htmlFor={`quote-item-unit-${row.key}`}>Einheit</FieldLabel>
-                    <Input
-                      id={`quote-item-unit-${row.key}`}
-                      value={row.unit}
-                      maxLength={32}
-                      disabled={saving}
-                      onChange={(event) =>
-                        patchRow(row.key, { unit: event.target.value })
-                      }
-                      aria-invalid={!!rowErrors[`${row.key}:unit`]}
-                    />
-                    {errorFor(`${row.key}:unit`)}
-                  </Field>
-                  <Field data-invalid={!!rowErrors[`${row.key}:net_price_eur`] || undefined}>
-                    <FieldLabel htmlFor={`quote-item-price-${row.key}`}>Preis netto</FieldLabel>
-                    <InputGroup>
-                      <InputGroupInput
-                        id={`quote-item-price-${row.key}`}
-                        inputMode="decimal"
-                        value={row.net_price_eur}
-                        placeholder="0,00"
-                        disabled={saving}
-                        onChange={(event) =>
-                          patchRow(row.key, { net_price_eur: event.target.value })
-                        }
-                        aria-invalid={!!rowErrors[`${row.key}:net_price_eur`]}
-                      />
-                      <InputGroupAddon align="inline-end">€</InputGroupAddon>
-                    </InputGroup>
-                    {errorFor(`${row.key}:net_price_eur`)}
-                  </Field>
-                  <Field>
-                    <FieldLabel htmlFor={`quote-item-tax-${row.key}`}>USt.</FieldLabel>
-                    <Select
-                      items={taxRateOptions}
-                      value={row.tax_rate}
-                      disabled={saving}
-                      onValueChange={(value) =>
-                        value != null && patchRow(row.key, { tax_rate: value })
-                      }
-                    >
-                      <SelectTrigger id={`quote-item-tax-${row.key}`} className="w-full">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent alignItemWithTrigger={false}>
-                        <SelectGroup>
-                          {taxRateOptions.map((option) => (
-                            <SelectItem key={option.value} value={option.value}>
-                              {option.label}
-                            </SelectItem>
-                          ))}
-                        </SelectGroup>
-                      </SelectContent>
-                    </Select>
-                  </Field>
-                </div>
-              </div>
-            ))}
-          </FieldGroup>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="w-fit"
-            disabled={saving || rows.length >= 200}
-            onClick={() => setRows((current) => [...current, newRow()])}
-          >
-            <PlusIcon data-icon="inline-start" />
-            Position hinzufügen
-          </Button>
-        </FieldSet>
-        <dl className="ml-auto grid w-full max-w-xs grid-cols-2 gap-2 text-sm tabular-nums">
-          <dt className="text-muted-foreground">Netto</dt>
-          <dd className="text-right">{totals.valid ? formatMoney(totals.net) : "–"}</dd>
-          <dt className="text-muted-foreground">Umsatzsteuer</dt>
-          <dd className="text-right">{totals.valid ? formatMoney(totals.tax) : "–"}</dd>
-          <dt className="font-medium">Gesamtbetrag</dt>
-          <dd className="text-right font-semibold">
-            {totals.valid ? formatMoney(totals.gross) : "–"}
-          </dd>
-        </dl>
-        <Field>
-          <FieldLabel htmlFor="quote-notes">Notiz, optional</FieldLabel>
-          <Textarea
-            id="quote-notes"
-            value={notes}
-            rows={3}
-            maxLength={4000}
-            disabled={saving}
-            onChange={(event) => setNotes(event.target.value)}
+          <div className="flex min-w-0 flex-col gap-2">
+            <InvoiceInput
+              path="delivery_date"
+              label="Leistungsdatum, optional"
+              type="date"
+              max="9999-12-31"
+              value={form.delivery_date}
+              onValue={(delivery_date) => update({ ...form, delivery_date })}
+              issues={issues}
+              disabled={locked}
+            />
+            <FieldDescription>
+              Gilt für alle Positionen ohne eigenen Leistungszeitraum.
+            </FieldDescription>
+          </div>
+          {/* The due date follows from the later invoice date, so no preview here. */}
+          <PaymentFields
+            form={form}
+            showDuePreview={false}
+            onChange={(next) =>
+              update({
+                ...form,
+                terms_kind: next.terms_kind,
+                terms_days: next.terms_days,
+                terms_due: next.terms_due,
+                terms_text: next.terms_text,
+              })
+            }
+            issues={issues}
+            disabled={locked}
           />
-        </Field>
-        {formError && (
-          <Alert variant="destructive">
-            <AlertTitle>Angebot nicht gespeichert</AlertTitle>
-            <AlertDescription>{formError}</AlertDescription>
-          </Alert>
+        </FieldGroup>
+      </FieldSet>
+      <InvoiceHeaderFields form={form} onChange={updateDraft} issues={issues} disabled={locked} />
+      <InvoiceItemsFields
+        items={form.items}
+        onChange={(items) => update({ ...form, items })}
+        issues={issues}
+        disabled={locked}
+        discount={settings.discount}
+        onDiscountChange={(discount) =>
+          update({ ...form, document_settings: { ...settings, discount } })
+        }
+      />
+      <dl
+        aria-label="Summenvorschau"
+        className="ml-auto grid w-full max-w-sm grid-cols-[minmax(0,1fr)_auto] gap-x-6 gap-y-2 text-sm tabular-nums"
+      >
+        {totals && totals.discount > BigInt(0) && (
+          <>
+            <dt className="text-muted-foreground">Zwischensumme netto</dt>
+            <dd className="text-right">{formatMinor(totals.subtotal)}</dd>
+            <dt className="text-muted-foreground">Gesamtrabatt</dt>
+            <dd className="text-right">−{formatMinor(totals.discount)}</dd>
+          </>
         )}
-      </div>
+        <dt className="text-muted-foreground">Nettobetrag</dt>
+        <dd className="text-right">{totals ? formatMinor(totals.net) : EMPTY}</dd>
+        <dt className="text-muted-foreground">Umsatzsteuer</dt>
+        <dd className="text-right">{totals ? formatMinor(totals.tax) : EMPTY}</dd>
+        <dt className="font-medium">Gesamtbetrag</dt>
+        <dd className="text-right font-semibold">
+          {totals ? formatMinor(totals.gross) : EMPTY}
+        </dd>
+      </dl>
+      <FieldGroup className="gap-2">
+        <InvoiceTextarea
+          path="notes"
+          label="Zusatztext, optional"
+          rows={3}
+          maxLength={4000}
+          value={form.notes}
+          onValue={(notes) => update({ ...form, notes })}
+          issues={issues}
+          disabled={locked}
+        />
+        <FieldDescription>Erscheint im PDF unter den Positionen.</FieldDescription>
+      </FieldGroup>
+      <InvoiceFooterFields form={form} onChange={updateDraft} issues={issues} disabled={locked} />
+      {pending && (
+        <Alert>
+          <AlertTitle>Ergebnis unklar</AlertTitle>
+          <AlertDescription>
+            Die Antwort ist nicht angekommen. Ob das Angebot gespeichert wurde, ist nicht bestätigt.
+            „Erneut prüfen“ sendet denselben Stand noch einmal und legt kein zweites Angebot an.
+          </AlertDescription>
+        </Alert>
+      )}
+      {formError && (
+        <Alert variant="destructive">
+          <AlertTitle>Angebot nicht gespeichert</AlertTitle>
+          <AlertDescription className="flex flex-col items-start gap-2 [&_p:not(:last-child)]:mb-0">
+            <p>{formError}</p>
+            {conflict && savedId && (
+              <>
+                <p>Neu laden ersetzt deine Eingaben durch die gespeicherte Fassung.</p>
+                <Button type="button" variant="outline" size="sm" disabled={reloading} onClick={reload}>
+                  {reloading && <Spinner data-icon="inline-start" />}
+                  Neu laden
+                </Button>
+              </>
+            )}
+          </AlertDescription>
+        </Alert>
+      )}
+    </div>
+  )
+
+  return (
+    <form
+      className="flex min-h-0 flex-1 flex-col"
+      noValidate
+      onSubmit={(event) => {
+        event.preventDefault()
+        void save()
+      }}
+    >
+      {initial ? (
+        <>
+          <PillTabsContent value="data" keepMounted className="flex flex-col">
+            {fields}
+          </PillTabsContent>
+          <PillTabsContent value="preview" className="flex flex-col overflow-y-auto">
+            {owner ? (
+              <QuotePreview
+                body={preview.body}
+                fields={preview.fields}
+                userId={owner.userId}
+                owner={owner}
+              />
+            ) : (
+              <div role="status" aria-label="Vorschau wird geladen" className="p-4 sm:p-6">
+                <Skeleton className="h-96 w-full" />
+              </div>
+            )}
+          </PillTabsContent>
+        </>
+      ) : (
+        fields
+      )}
       <Separator />
       <DrawerFooter className="flex-row flex-wrap justify-end gap-2 p-4 sm:px-6">
-        <Button type="button" variant="outline" disabled={saving} onClick={onCancel}>
+        <Button type="button" variant="outline" disabled={saving} onClick={requestCancel}>
           Abbrechen
         </Button>
-        <Button type="submit" disabled={saving}>
+        <Button type="submit" disabled={saving || reloading}>
           {saving ? <Spinner data-icon="inline-start" /> : <SaveIcon data-icon="inline-start" />}
-          Angebot speichern
+          {pending ? "Erneut prüfen" : "Angebot speichern"}
         </Button>
       </DrawerFooter>
+      <AlertDialog
+        open={confirmDiscard}
+        onOpenChange={(next) => {
+          if (!next) setConfirmDiscard(false)
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Änderungen verwerfen?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {initial
+                ? "Deine Änderungen am Angebot gehen verloren."
+                : "Das neue Angebot wird nicht angelegt."}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Weiter bearbeiten</AlertDialogCancel>
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={() => {
+                setConfirmDiscard(false)
+                onCancel()
+              }}
+            >
+              Verwerfen
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </form>
   )
 }

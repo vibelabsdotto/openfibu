@@ -28,9 +28,14 @@ COPY apps/web ./apps/web
 ARG API_URL
 ARG NEXT_PUBLIC_API_URL
 ARG NEXT_PUBLIC_WEB_URL
+# Optional: own legal pages for self-hosted instances; empty keeps the defaults.
+ARG NEXT_PUBLIC_IMPRINT_URL
+ARG NEXT_PUBLIC_PRIVACY_URL
 ENV API_URL=$API_URL \
     NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL \
-    NEXT_PUBLIC_WEB_URL=$NEXT_PUBLIC_WEB_URL
+    NEXT_PUBLIC_WEB_URL=$NEXT_PUBLIC_WEB_URL \
+    NEXT_PUBLIC_IMPRINT_URL=$NEXT_PUBLIC_IMPRINT_URL \
+    NEXT_PUBLIC_PRIVACY_URL=$NEXT_PUBLIC_PRIVACY_URL
 RUN test -n "$API_URL" && node -e 'const u = new URL(process.env.API_URL); if (!["http:","https:"].includes(u.protocol) || u.username || u.password || u.pathname !== "/" || u.search || u.hash) throw new Error("API_URL must be an HTTP(S) origin without credentials, path, query or fragment");'
 RUN npm run build --workspace apps/web
 # public is optional in the new app. Keep the runtime COPY valid with or without it.

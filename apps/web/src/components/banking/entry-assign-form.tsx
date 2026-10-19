@@ -104,7 +104,7 @@ export function EntryAssignForm({ owner, row, opener, onSaved, onClosed }: {
   }
   const candidateItems = candidates.data?.bank_id === row.id && Array.isArray(candidates.data.items) ? candidates.data.items : []
   const accountText = (account: { number: string; name: string } | null | undefined) => account ? `${account.number} ${account.name}` : "Nicht angegeben"
-  return <BookkeepingDrawer title={pending ? "Zuordnungsauftrag prüfen" : "Bestehende Buchung zuordnen"} description="Bindet einen passenden Buchungsentwurf an diese Kontobewegung. Es entsteht keine neue Buchung oder Zahlung, der Betrag bleibt gleich." opener={opener} onClosed={onClosed} busy={busy} dirty={!!pending}
+  return <BookkeepingDrawer title={pending ? "Zuordnungsauftrag prüfen" : "Bestehende Buchung zuordnen"} description="Bindet einen passenden Buchungsentwurf an diesen Umsatz. Es entsteht keine neue Buchung oder Zahlung, der Betrag bleibt gleich." opener={opener} onClosed={onClosed} busy={busy} dirty={!!pending}
     footer={pending ? <Button variant="outline" disabled={busy} onClick={() => run((signal) => confirm(pending, signal))}>Gespeicherten Stand prüfen</Button> : <Button disabled={busy || !storageReady || !available || !currentDetail || selectedDetail.loading} onClick={assign}>Buchung zuordnen</Button>}>
     {error && <Alert variant="destructive"><AlertTitle>Zuordnung nicht bestätigt</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>}
     {pending ? <>
@@ -114,9 +114,9 @@ export function EntryAssignForm({ owner, row, opener, onSaved, onClosed }: {
         <div><dt className="text-muted-foreground">Betrag</dt><dd className="tabular-nums">{formatMoney(pending.entry.amount, pending.entry.currency)}</dd></div>
       </dl>
     </> : <>
-      {!available && <Alert role="status"><AlertTitle>Kontobewegung bereits verwendet</AlertTitle><AlertDescription>Zuordnen geht nur bei einer unbenutzten Kontobewegung. Offene Aufträge kannst du weiter prüfen.</AlertDescription></Alert>}
+      {!available && <Alert role="status"><AlertTitle>Umsatz bereits verwendet</AlertTitle><AlertDescription>Zuordnen geht nur bei einem noch nicht verwendeten Umsatz. Offene Aufträge kannst du weiter prüfen.</AlertDescription></Alert>}
       <FieldGroup>
-        <Field><FieldLabel htmlFor="entry-assign-select">Passender Entwurf</FieldLabel><FieldDescription>Nur ungebuchte Entwürfe mit gleichem Betrag, gleicher Währung und Bankseite. Suche nach Text, Belegnummer oder Datum.</FieldDescription>
+        <Field><FieldLabel htmlFor="entry-assign-select">Passender Entwurf</FieldLabel><FieldDescription>Nur Entwürfe mit gleichem Betrag, gleicher Währung und Bankseite. Suche nach Text, Belegnummer oder Datum.</FieldDescription>
           {candidates.loading ? <Skeleton className="h-8 w-full" /> : candidates.error ? <Alert variant="destructive"><AlertTitle>Entwürfe nicht geladen</AlertTitle><AlertDescription>{candidates.error}<Button variant="outline" className="w-fit" onClick={() => { setSelected(null); setRevision((value) => value + 1) }}>Erneut laden</Button></AlertDescription></Alert>
             : !candidateItems.length ? <p className="text-sm text-muted-foreground">Kein passender Entwurf vorhanden.</p>
               : <Combobox items={candidateItems} value={selected} disabled={busy || !available || !storageReady} onValueChange={(value) => { setSelected(value); setError(null) }} itemToStringLabel={(entry) => entry.notes || entry.document_number || "Entwurf"} isItemEqualToValue={(a, b) => a.id === b.id} filter={(entry, query) => `${entry.notes} ${entry.document_number} ${entry.booking_date}`.toLocaleLowerCase("de-DE").includes(query.toLocaleLowerCase("de-DE"))}>

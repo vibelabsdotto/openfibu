@@ -8,7 +8,6 @@ import {
   ChevronRightIcon,
   FileTextIcon,
   PlusIcon,
-  RefreshCwIcon,
   SearchIcon,
   XIcon,
 } from "lucide-react"
@@ -23,7 +22,6 @@ import {
   DrawerTitle,
 } from "@/components/ui/drawer"
 import { Separator } from "@/components/ui/separator"
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 
 import {
   Empty,
@@ -63,35 +61,43 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { toast } from "@/components/ui/toast"
 import { useInvoiceList } from "./use-invoice-list"
-import { useInvoiceOwner, type InvoiceOwner } from "@/lib/invoice-api"
+import { invoiceError, invoiceRequest, useInvoiceOwner, type InvoiceOwner } from "@/lib/invoice-api"
 import { RemovalRecovery } from "@/components/removal/removal-workflow"
 import { InvoiceDrawer } from "./invoice-drawer"
 import { QuoteEditor } from "./quote-editor"
 import { TemplatesTab } from "./templates-tab"
 import { RemindersTab } from "./reminders-tab"
+import { TaxSupplementBulk } from "./tax-supplement-bulk"
 import {
+  invoiceStatusFilters,
   invoiceTableColumns,
   invoiceTableFeatures,
+  type CopyInvoice,
 } from "./invoice-table-columns"
 import { type Invoice } from "@/lib/invoices"
+import { copyFailure, copyOnce, type PendingCopies } from "@/lib/invoice-duplicate"
 
 const pageSize = 25
-const statusOptions = [
-  { value: "all", label: "Alle Status" },
-  { value: "open", label: "Offen" },
-  { value: "draft", label: "Entwürfe" },
-  { value: "overdue", label: "Überfällig" },
-  { value: "partial", label: "Teilbezahlt" },
-  { value: "paid", label: "Bezahlt" },
-  { value: "final", label: "Ausgestellt" },
-  { value: "sent", label: "Versandt" },
-  { value: "cancelled", label: "Storniert" },
+const quoteStatusFilters = [
+  { value: "all", label: "Alle" }, { value: "draft", label: "Entwürfe" },
+  { value: "sent", label: "Versendet" }, { value: "accepted", label: "Angenommen" },
+  { value: "declined", label: "Abgelehnt" }, { value: "expired", label: "Abgelaufen" },
 ]
+/** ?status= deep links (route contract: /invoices?status=overdue|draft|open|paid|cancelled). */
+function urlStatus(value: string | null) {
+  return invoiceStatusFilters.some((option) => option.value === value && value !== "all") ? value : null
+}
+function writeStatusParam(value: string | null) {
+  const url = new URL(window.location.href)
+  if (value) url.searchParams.set("status", value)
+  else url.searchParams.delete("status")
+  window.history.replaceState(window.history.state, "", url)
+}
 const invoiceTabs = [
   { value: "invoices", label: "Rechnungen" },
   { value: "quotes", label: "Angebote" },
   { value: "templates", label: "Vorlagen" },
-  { value: "reminders", label: "Mahnungen" },
+  { value: "reminders", label: "Überfällig" },
 ] as const
 type InvoiceTab = (typeof invoiceTabs)[number]["value"]
 export function InvoicesPage({
@@ -130,16 +136,12 @@ function OwnerInvoicesPage({ userId, today, owner }: { userId: string; today: st
     if (searchParams.get("tab") !== "reminders" || !invoiceId) return null
     return { invoiceId, nonce: Number.isSafeInteger(nonce) ? nonce : 0 }
   })
-  const archived = false
   const documentType = tab === "quotes" ? "quote" : "invoice"
   const noun = documentType === "quote" ? "Angebote" : "Rechnungen"
-  const listKey = `${documentType}:${archived}`
-  const resource = useInvoiceList(`/v1/invoices?type=${documentType}${archived ? "&archived=true" : ""}`, revision, owner)
-  const statuses = documentType === "quote" ? [
-    { value: "all", label: "Alle Status" }, { value: "draft", label: "Entwürfe" },
-    { value: "sent", label: "Versandt" }, { value: "accepted", label: "Angenommen" },
-    { value: "declined", label: "Abgelehnt" }, { value: "expired", label: "Abgelaufen" },
-  ] : statusOptions
+  const listKey = documentType
+  const resource = useInvoiceList(`/v1/invoices?type=${documentType}`, revision, owner)
+  const statuses = documentType === "quote" ? quoteStatusFilters : [...invoiceStatusFilters]
+  const [initialStatus] = useState(() => tab === "invoices" ? urlStatus(searchParams.get("status")) : null)
   const [selection, setSelection] = useState<{
     id?: string
     opener?: HTMLElement
@@ -173,9 +175,30 @@ function OwnerInvoicesPage({ userId, today, owner }: { userId: string; today: st
     setRevision((value) => value + 1)
     setConfirmed((value) => ({ ...value, data: value.data.filter((row) => row.id !== id) }))
   }, [])
+  // One key and body per copy action until its outcome is clear; one copy at a time.
+  // Plain mutable holder (not a ref): the column factory receives the callback during render.
+  const [copies] = useState(() => ({ pending: new Map() as PendingCopies, running: new Set<string>() }))
+  const copyInvoice = useCallback<CopyInvoice>((source, mode, opener) => {
+    if (copies.running.size) return
+    copies.running.add(source.id)
+    let sent = false
+    // List rows may be summaries; copy from the full, current invoice.
+    invoiceRequest<Invoice>(`/v1/invoices/${encodeURIComponent(source.id)}`)
+      .then((full) => { sent = true; return copyOnce(copies.pending, full, today, mode, owner) })
+      .then((draft) => {
+        toast.add({ title: mode === "next" ? "Nächste Rechnung angelegt" : "Entwurf angelegt", description: "Prüfe die Angaben und stelle sie dann aus.", type: "success", timeout: 5000 })
+        setRevision((value) => value + 1)
+        setSelection({ id: draft.id, opener })
+      })
+      .catch((cause) => toast.add({
+        ...(sent ? copyFailure(cause, "draft") : { title: "Kein Entwurf angelegt", description: invoiceError(cause) }),
+        type: "error", timeout: 10000,
+      }))
+      .finally(() => { copies.running.clear() })
+  }, [today, owner, setSelection, setRevision, copies])
   const columns = useMemo(
-    () => invoiceTableColumns(today, openInvoice, documentType, owner, removed),
-    [today, openInvoice, documentType, owner, removed],
+    () => invoiceTableColumns(today, openInvoice, documentType, owner, removed, copyInvoice),
+    [today, openInvoice, documentType, owner, removed, copyInvoice],
   )
   const table = useTable({
     features: invoiceTableFeatures,
@@ -183,6 +206,7 @@ function OwnerInvoicesPage({ userId, today, owner }: { userId: string; today: st
     columns,
     getRowId: (invoice) => invoice.id,
     initialState: {
+      columnFilters: initialStatus ? [{ id: "status", value: initialStatus }] : [],
       sorting: [{ id: "issue_date", desc: true }],
       pagination: { pageIndex: 0, pageSize },
     },
@@ -228,18 +252,20 @@ function OwnerInvoicesPage({ userId, today, owner }: { userId: string; today: st
       .getColumn(columnId)
       ?.setFilterValue(value === "all" ? undefined : value)
     table.setPageIndex(0)
+    if (columnId === "status" && documentType === "invoice") writeStatusParam(value === "all" ? null : value)
   }
   function resetFilters() {
-    table.resetColumnFilters()
+    table.setColumnFilters([])
     table.setPageIndex(0)
+    writeStatusParam(null)
   }
   function saved(invoice?: Invoice) {
-    toast.add({
-      title: invoice?.status === "draft" && invoice.document_type === "invoice" ? "Entwurf gespeichert" : "Gespeichert",
-      type: "success",
-      priority: "low",
-      timeout: 5000,
-    })
+    // Follow-up actions (Stornieren, Kopieren, Status, Steuerergänzung) show
+    // their own toast; only plain edits get the generic confirmation here.
+    if (invoice?.status === "draft" && invoice.document_type === "invoice" && (!selection?.id || invoice.id === selection.id))
+      toast.add({ title: "Entwurf gespeichert", type: "success", priority: "low", timeout: 5000 })
+    else if (invoice?.document_type === "quote" && invoice.status === "draft")
+      toast.add({ title: "Gespeichert", type: "success", priority: "low", timeout: 5000 })
     setRevision((value) => value + 1)
   }
   function finalFocus() { return document.getElementById("invoice-list-focus") }
@@ -250,19 +276,7 @@ function OwnerInvoicesPage({ userId, today, owner }: { userId: string; today: st
           <h1 ref={setListFocus} id="invoice-list-focus" tabIndex={-1} className="text-2xl font-semibold tracking-tight">Rechnungen</h1>
         </div>
         <div ref={setHeaderActions} className="flex min-w-0 flex-wrap gap-2">
-          {(tab === "invoices" || tab === "quotes") && <Tooltip>
-            <TooltipTrigger render={<Button
-              variant="outline"
-              size="icon"
-              aria-label="Neu laden"
-              disabled={resource.loading}
-              onClick={() => setRevision((value) => value + 1)}
-            />}>
-              <RefreshCwIcon />
-            </TooltipTrigger>
-            <TooltipContent>Neu laden</TooltipContent>
-          </Tooltip>}
-          {!archived && tab === "invoices" && <Button
+          {tab === "invoices" && <Button
             id="create-invoice"
             className="w-fit shrink-0"
             onClick={(event) => setSelection({ opener: event.currentTarget })}
@@ -270,7 +284,7 @@ function OwnerInvoicesPage({ userId, today, owner }: { userId: string; today: st
             <PlusIcon data-icon="inline-start" />
             Rechnung erstellen
           </Button>}
-          {!archived && tab === "quotes" && <Button
+          {tab === "quotes" && <Button
             id="create-quote"
             className="w-fit shrink-0"
             onClick={() => setQuoteCreate(true)}
@@ -281,6 +295,7 @@ function OwnerInvoicesPage({ userId, today, owner }: { userId: string; today: st
         </div>
       </header>
       <RemovalRecovery resource="invoices" owner={owner} onRemoved={removed} finalFocus={finalFocus} />
+      <TaxSupplementBulk onChanged={() => setRevision((current) => current + 1)} />
       <Tabs value={tab} onValueChange={(value) => { setTab(value); setRevision((current) => current + 1); resetFilters() }} className="min-w-0 gap-6">
         <div className="min-w-0 overflow-x-auto border-b pb-1">
           <TabsList
@@ -296,7 +311,6 @@ function OwnerInvoicesPage({ userId, today, owner }: { userId: string; today: st
           </TabsList>
         </div>
         {(tab === "invoices" || tab === "quotes") && <TabsContent value={tab} className="flex min-w-0 flex-col gap-4">
-          {archived && <Alert><AlertTitle>Archiv</AlertTitle><AlertDescription>Entfernte {noun} bleiben schreibgeschützt zugänglich. Vorhandene Originale und Anhänge bleiben erhalten.</AlertDescription></Alert>}
           <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
             <InputGroup className="min-w-0 sm:max-w-sm sm:flex-1">
               <InputGroupInput
@@ -398,7 +412,7 @@ function OwnerInvoicesPage({ userId, today, owner }: { userId: string; today: st
                 <EmptyTitle>
                   {hasFilters
                     ? `Keine passenden ${noun}`
-                    : archived ? `Keine ${noun} im Archiv` : `Noch keine ${noun}`}
+                    : `Noch keine ${noun}`}
                 </EmptyTitle>
                 <EmptyDescription>
                   {hasFilters
@@ -413,7 +427,7 @@ function OwnerInvoicesPage({ userId, today, owner }: { userId: string; today: st
                 <Button variant="outline" onClick={resetFilters}>
                   Filter zurücksetzen
                 </Button>
-              ) : !archived && documentType === "invoice" ? (
+              ) : documentType === "invoice" ? (
                 <Button
                   onClick={(event) =>
                     setSelection({ opener: event.currentTarget })
@@ -422,19 +436,19 @@ function OwnerInvoicesPage({ userId, today, owner }: { userId: string; today: st
                   <PlusIcon data-icon="inline-start" />
                   Rechnung erstellen
                 </Button>
-              ) : !archived ? (
+              ) : (
                 <Button onClick={() => setQuoteCreate(true)}>
                   <PlusIcon data-icon="inline-start" />
                   Angebot erstellen
                 </Button>
-              ) : null}
+              )}
               </EmptyContent>
             </Empty>
           ) : (
             <>
               <div className="min-w-0 overflow-hidden rounded-xl border bg-background">
                 <Table
-                  aria-label={`${archived ? "Archivierte " : ""}${noun}`}
+                  aria-label={noun}
                   aria-busy={resource.loading}
                   className="table-fixed"
                 >
@@ -566,7 +580,7 @@ function OwnerInvoicesPage({ userId, today, owner }: { userId: string; today: st
           />
         </TabsContent>}
         {tab === "reminders" && <TabsContent value="reminders" className="min-w-0">
-          <RemindersTab prefill={reminderPrefill} headerActions={headerActions} />
+          <RemindersTab prefill={reminderPrefill} />
         </TabsContent>}
       </Tabs>
       {selection && listFocus && (
@@ -590,7 +604,7 @@ function OwnerInvoicesPage({ userId, today, owner }: { userId: string; today: st
         }}
       >
         <DrawerContent
-          className="h-dvh w-full max-w-full sm:w-[min(40rem,calc(100vw-3rem))] motion-reduce:transition-none"
+          className="h-dvh w-full max-w-full sm:w-[min(54rem,calc(100vw-3rem))] motion-reduce:transition-none"
           finalFocus={() => document.getElementById("create-quote") ?? document.getElementById("invoice-list-focus")}
         >
           <DrawerHeader className="p-4 sm:p-6">

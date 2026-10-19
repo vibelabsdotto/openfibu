@@ -1,6 +1,7 @@
 "use client"
 
 import { useRef, useState, type FormEvent } from "react"
+import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { cn } from "cn"
 import { authClient } from "@/lib/auth-client"
@@ -24,8 +25,9 @@ import { Input } from "@/components/ui/input"
 
 export function LoginForm({
   className,
+  passwordReset = false,
   ...props
-}: React.ComponentProps<"div">) {
+}: React.ComponentProps<"div"> & { passwordReset?: boolean }) {
   const router = useRouter()
   const submitting = useRef(false)
   const [busy, setBusy] = useState(false)
@@ -93,7 +95,14 @@ export function LoginForm({
                 />
               </Field>
               <Field data-disabled={busy || undefined} data-invalid={invalid || undefined}>
-                <FieldLabel htmlFor="password">Passwort</FieldLabel>
+                <div className="flex items-center gap-2">
+                  <FieldLabel htmlFor="password">Passwort</FieldLabel>
+                  {passwordReset && (
+                    <Link href="/reset-password" className="ml-auto rounded-sm text-sm underline-offset-4 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50">
+                      Passwort vergessen?
+                    </Link>
+                  )}
+                </div>
                 <Input id="password" name="password" type="password" autoComplete="current-password"
                   maxLength={128} disabled={busy} aria-invalid={invalid || undefined}
                   aria-describedby={error ? "login-error" : undefined} onChange={() => setError(null)} required />

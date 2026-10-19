@@ -42,7 +42,7 @@ export function NewBankConnection({ userId, owner, onClose, onCreated }: { userI
       const result = await bankingRequest<BankConnection>("/v1/banking/connections", { method: "POST", body: { ...form, name: form.name.trim() }, signal })
       setForm((old) => ({ ...old, user_id: "" }))
       const saved = (await loadBankConnections(signal)).find((item) => item.id === result.id)
-      if (!saved || saved.name !== form.name.trim() || saved.bank_id !== form.bank_id || saved.bank_url !== new URL(form.bank_url).toString() && saved.bank_url !== form.bank_url || saved.status !== "draft") throw new Error("Der gespeicherte Stand bestätigt die neue Verbindung nicht.")
+      if (!saved || saved.name !== form.name.trim() || saved.bank_id !== form.bank_id || saved.bank_url !== new URL(form.bank_url).toString() && saved.bank_url !== form.bank_url || saved.status !== "draft") throw new Error("Der gespeicherte Stand bestätigt den neuen Bankzugang nicht.")
       await currentBankingOwner(userId, owner, signal)
       signal.throwIfAborted()
       onCreated(saved)
@@ -57,12 +57,12 @@ export function NewBankConnection({ userId, owner, onClose, onCreated }: { userI
   }
   return <Drawer open swipeDirection="right" onOpenChange={(open, details) => { if (!open) { details.cancel(); close() } }}>
     <DrawerContent className="h-dvh w-full max-w-full sm:w-[min(32rem,calc(100vw-3rem))] motion-reduce:transition-none">
-      <DrawerHeader className="gap-1 p-4 sm:p-6"><DrawerTitle>Bankverbindung hinzufügen</DrawerTitle><DrawerDescription>Die Angaben stehen in der FinTS-Auskunft deiner Bank. Beim Speichern wird die Bank noch nicht kontaktiert.</DrawerDescription></DrawerHeader>
+      <DrawerHeader className="gap-1 p-4 sm:p-6"><DrawerTitle>Bankzugang hinzufügen</DrawerTitle><DrawerDescription>Die Angaben stehen in der FinTS-Auskunft deiner Bank. Beim Speichern wird die Bank noch nicht kontaktiert.</DrawerDescription></DrawerHeader>
       <Separator />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-5 overflow-y-auto p-4 sm:p-6">
-        {error && <Alert variant="destructive"><AlertTitle>Verbindung nicht bestätigt</AlertTitle><AlertDescription><p>{error}</p>{uncertain && <p>Schließe das Fenster und lade den gespeicherten Stand neu. Leg die Verbindung nur an, wenn sie dort fehlt.</p>}</AlertDescription></Alert>}
+        {error && <Alert variant="destructive"><AlertTitle>Bankzugang nicht bestätigt</AlertTitle><AlertDescription><p>{error}</p>{uncertain && <p>Schließe das Fenster und lade neu. Leg den Bankzugang nur an, wenn er dort fehlt.</p>}</AlertDescription></Alert>}
         <form id="new-bank-connection" onSubmit={submit} noValidate autoComplete="off"><FieldGroup>
-          <Field data-invalid={submitted && !!issues.name}><FieldLabel htmlFor="connection-name">Name der Verbindung</FieldLabel><Input id="connection-name" value={form.name} maxLength={200} aria-invalid={submitted && !!issues.name} disabled={busy || uncertain} onChange={(event) => update("name", event.target.value)} />{submitted && issues.name && <FieldError>{issues.name}</FieldError>}</Field>
+          <Field data-invalid={submitted && !!issues.name}><FieldLabel htmlFor="connection-name">Name des Bankzugangs</FieldLabel><Input id="connection-name" value={form.name} maxLength={200} aria-invalid={submitted && !!issues.name} disabled={busy || uncertain} onChange={(event) => update("name", event.target.value)} />{submitted && issues.name && <FieldError>{issues.name}</FieldError>}</Field>
           <Field data-invalid={submitted && !!issues.bank_id}><FieldLabel htmlFor="connection-blz">Bankleitzahl</FieldLabel><Input id="connection-blz" inputMode="numeric" value={form.bank_id} maxLength={8} aria-invalid={submitted && !!issues.bank_id} disabled={busy || uncertain} onChange={(event) => update("bank_id", event.target.value)} />{submitted && issues.bank_id && <FieldError>{issues.bank_id}</FieldError>}</Field>
           <Field data-invalid={submitted && !!issues.bank_url}><FieldLabel htmlFor="connection-url">FinTS-Endpunkt</FieldLabel><Input id="connection-url" type="url" placeholder="https://" value={form.bank_url} maxLength={2048} autoCapitalize="none" spellCheck={false} aria-invalid={submitted && !!issues.bank_url} disabled={busy || uncertain} onChange={(event) => update("bank_url", event.target.value)} /><FieldDescription>Die HTTPS-Adresse aus der FinTS-Auskunft deiner Bank, nicht die Login-Seite des Onlinebankings.</FieldDescription>{submitted && issues.bank_url && <FieldError>{issues.bank_url}</FieldError>}</Field>
           <Field data-invalid={submitted && !!issues.user_id}><FieldLabel htmlFor="connection-user">Onlinebanking-Benutzerkennung</FieldLabel><Input id="connection-user" value={form.user_id} maxLength={128} autoComplete="off" autoCapitalize="none" spellCheck={false} aria-invalid={submitted && !!issues.user_id} disabled={busy || uncertain} onChange={(event) => update("user_id", event.target.value)} /><FieldDescription>Nur die Kennung. Die PIN gibst du im nächsten Schritt ein.</FieldDescription>{submitted && issues.user_id && <FieldError>{issues.user_id}</FieldError>}</Field>
@@ -71,7 +71,7 @@ export function NewBankConnection({ userId, owner, onClose, onCreated }: { userI
         </FieldGroup></form>
       </div>
       <Separator />
-      <DrawerFooter className="flex-row flex-wrap justify-end gap-2 p-4 sm:px-6"><Button variant="outline" className="h-auto min-h-8 whitespace-normal" onClick={close}>{uncertain ? "Schließen" : "Abbrechen"}</Button><Button form="new-bank-connection" type="submit" className="h-auto min-h-8 whitespace-normal" disabled={busy || uncertain || !confirmed}>{busy ? "Verbindung wird gespeichert …" : "Speichern und PIN eingeben"}</Button></DrawerFooter>
+      <DrawerFooter className="flex-row flex-wrap justify-end gap-2 p-4 sm:px-6"><Button variant="outline" className="h-auto min-h-8 whitespace-normal" onClick={close}>{uncertain ? "Schließen" : "Abbrechen"}</Button><Button form="new-bank-connection" type="submit" className="h-auto min-h-8 whitespace-normal" disabled={busy || uncertain || !confirmed}>{busy ? "Bankzugang wird gespeichert …" : "Speichern und PIN eingeben"}</Button></DrawerFooter>
     </DrawerContent>
   </Drawer>
 }

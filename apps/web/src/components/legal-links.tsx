@@ -1,9 +1,15 @@
 import { cn } from "cn"
 
-// Rechtstexte liegen zentral bei der VibeLabs UG auf vibelabs.to.
+// Rechtstexte: eigene Adressen per NEXT_PUBLIC_IMPRINT_URL/NEXT_PUBLIC_PRIVACY_URL
+// (beim Build gesetzt), sonst die zentralen Texte der VibeLabs UG.
+function legalUrl(value: string | undefined, fallback: string): string {
+  const trimmed = value?.trim()
+  return trimmed && /^https?:\/\//i.test(trimmed) ? trimmed : fallback
+}
+
 const links = [
-  { href: "https://vibelabs.to/de/imprint", label: "Impressum" },
-  { href: "https://vibelabs.to/de/privacy#openfibu", label: "Datenschutz" },
+  { href: legalUrl(process.env.NEXT_PUBLIC_IMPRINT_URL, "https://vibelabs.to/de/imprint"), label: "Impressum" },
+  { href: legalUrl(process.env.NEXT_PUBLIC_PRIVACY_URL, "https://vibelabs.to/de/privacy#openfibu"), label: "Datenschutz" },
 ]
 
 export function LegalLinks({

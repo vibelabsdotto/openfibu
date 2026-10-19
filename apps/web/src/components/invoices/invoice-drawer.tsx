@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { BellRingIcon, ChevronDownIcon, DownloadIcon, FileIcon, PencilIcon, SendIcon, Trash2Icon } from "lucide-react";
+import { BanIcon, BellRingIcon, BookmarkPlusIcon, CalendarPlusIcon, ChevronDownIcon, CopyIcon, DownloadIcon, FileIcon, LandmarkIcon, MoreHorizontalIcon, PencilIcon, SendIcon, Trash2Icon } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
@@ -30,8 +30,28 @@ import {
   DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { InvoiceSelect } from "./invoice-fields";
+import { invoiceStatusLabel, notSent } from "./invoice-table-columns";
+import { formatDate } from "@/lib/format";
+import {
+  cancelError,
+  cancelInvoice,
+  copyFailure,
+  copyOnce,
+  correctPaidInvoice,
+  hasMonthlyPeriod,
+  loadCorrectionEvidence,
+  templateOnce,
+  type CopyMode,
+  type CorrectionEvidence,
+  type PendingCopies,
+} from "@/lib/invoice-duplicate";
 import {
   Item,
   ItemActions,
@@ -72,6 +92,8 @@ import { InvoicePreview, InvoiceOriginalPreview } from "./invoice-preview";
 import { InvoiceRetainedDetails } from "./invoice-retained-details";
 import { InvoiceSendDialog } from "./invoice-send-dialog";
 import { TaxSupplementPanel } from "./tax-supplement-panel";
+import { InvoiceReminderHistory, ReminderDrawer } from "./reminder-send-dialog";
+import { remindActionLabel } from "@/lib/reminders";
 import { QuoteEditor } from "./quote-editor";
 import {
   convertQuote,
@@ -82,19 +104,36 @@ import {
 } from "@/lib/quotes";
 import {
   buyerName,
-  formatDate,
   formatMoney,
   isOverdue,
   openAmount,
-  statusLabels,
+  type Discount,
   type Invoice,
 } from "@/lib/invoices";
 import {
+  clearlyRejected,
   currentInvoiceOwner,
   invoiceError,
   invoiceRequest,
   type InvoiceOwner,
 } from "@/lib/invoice-api";
+
+/** "Positionsrabatt 10 %" for percent discounts, the plain label for amounts, as in the PDF. */
+function discountLabel(label: string, discount: Discount) {
+  if (discount.kind !== "percent") return label;
+  const value = discount.value.trim().replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "").replace(".", ",");
+  return `${label} ${value} %`;
+}
+
+/** Sum of a minor-unit line amount, or null when any line lacks it. */
+function sumMinor(values: (number | null | undefined)[]): number | null {
+  let sum = 0;
+  for (const value of values) {
+    if (value == null || !Number.isSafeInteger(value)) return null;
+    sum += value;
+  }
+  return sum;
+}
 
 export function InvoiceDrawer({
   invoiceId,
@@ -133,9 +172,11 @@ export function InvoiceDrawer({
     number: string;
     gross: string;
   } | null>(null);
-  // Einmalige Nonce pro Drawer-Öffnung, damit „Mahnung anlegen" auch bei
-  // wiederholtem Klick auf dieselbe Rechnung neu vorbelegt.
-  const [reminderNonce] = useState(() => Date.now());
+  // Erinnern/Mahnen öffnet den Mahn-Drawer über diesem Drawer.
+  const [remindOpen, setRemindOpen] = useState(false);
+  const [reminderRevision, setReminderRevision] = useState(0);
+  const [remindersSent, setRemindersSent] = useState(0);
+  const remindButton = useRef<HTMLButtonElement | null>(null);
   const [sendOpen, setSendOpen] = useState(false);
   const [statusBusy, setStatusBusy] = useState<QuoteStatus | null>(null);
   const [quoteActionError, setQuoteActionError] = useState<string | null>(null);
@@ -147,7 +188,25 @@ export function InvoiceDrawer({
   // „Speichern und ausstellen“ bei einer neuen Rechnung: Der Drawer bleibt
   // offen und lädt den gerade gespeicherten Entwurf.
   const [savedId, setSavedId] = useState<string | undefined>(undefined);
-  const currentId = invoiceId ?? savedId;
+  // Duplizieren/Nächste Rechnung open the new draft in this same Drawer.
+  const [switchedId, setSwitchedId] = useState<string | undefined>(undefined);
+  const currentId = switchedId ?? invoiceId ?? savedId;
+  const [actionBusy, setActionBusy] = useState<string | null>(null);
+  const [cancelOpen, setCancelOpen] = useState(false);
+  const [cancelBusy, setCancelBusy] = useState(false);
+  const [cancelReason, setCancelReason] = useState("");
+  const [cancelDate, setCancelDate] = useState(today);
+  const [cancelEvidence, setCancelEvidence] = useState("");
+  const [evidence, setEvidence] = useState<CorrectionEvidence[] | null>(null);
+  const [cancelIssue, setCancelIssue] = useState<string | null>(null);
+  // Lost answer to a cancellation: the reloaded invoice decides, not the error.
+  const [cancelUnclear, setCancelUnclear] = useState(false);
+  // One replay key per opening of the cancel dialog (paid invoices, POST correction).
+  const correctionKey = useRef<string>("");
+  // One key and body per copy/template action while this Drawer is open.
+  const pendingCopies = useRef<PendingCopies>(new Map());
+  const actionLock = useRef(false);
+  const [cancelledNow, setCancelledNow] = useState(false);
   const catalog = useTaxCaseCatalog(userId, loaded?.owner, revision);
   useEffect(() => {
     const controller = new AbortController();
@@ -213,6 +272,98 @@ export function InvoiceDrawer({
       setConvertBusy(false);
     }
   }
+  async function copyInvoice(mode: CopyMode) {
+    if (!invoice || !loaded || actionBusy || actionLock.current) return;
+    actionLock.current = true;
+    setActionBusy(mode);
+    try {
+      const draft = await copyOnce(pendingCopies.current, invoice, today, mode, loaded.owner);
+      toast.add({ title: mode === "next" ? "Nächste Rechnung angelegt" : "Entwurf angelegt", description: "Prüfe die Angaben und stelle sie dann aus.", type: "success", timeout: 5000 });
+      onSaved(draft);
+      setLoaded(null);
+      setCancelledNow(false);
+      setConverted(null);
+      setView("data");
+      setSwitchedId(draft.id);
+    } catch (cause) {
+      toast.add({ ...copyFailure(cause, "draft"), type: "error", timeout: 10000 });
+    } finally {
+      actionLock.current = false;
+      setActionBusy(null);
+    }
+  }
+  async function saveTemplate() {
+    if (!invoice || !loaded || actionBusy || actionLock.current) return;
+    actionLock.current = true;
+    setActionBusy("template");
+    try {
+      const template = await templateOnce(pendingCopies.current, invoice, loaded.owner);
+      toast.add({ title: "Vorlage gespeichert", description: `${template.name}. Du findest sie unter Vorlagen.`, type: "success", timeout: 6000 });
+    } catch (cause) {
+      toast.add({ ...copyFailure(cause, "template"), type: "error", timeout: 10000 });
+    } finally {
+      actionLock.current = false;
+      setActionBusy(null);
+    }
+  }
+  function openCancel() {
+    if (!invoice) return;
+    setCancelReason("");
+    setCancelDate(today);
+    setCancelEvidence("");
+    setCancelIssue(null);
+    setCancelUnclear(false);
+    correctionKey.current = crypto.randomUUID();
+    setCancelOpen(true);
+    if (invoice.paid_sum > 0 && !evidence) {
+      loadCorrectionEvidence(AbortSignal.timeout(15000))
+        .then(setEvidence)
+        .catch((cause) => setCancelIssue(invoiceError(cause)));
+    }
+  }
+  async function confirmCancel() {
+    if (!invoice || !loaded || cancelBusy) return;
+    const paid = invoice.paid_sum > 0;
+    if (cancelReason.trim().length < 5) { setCancelIssue("Bitte eine Begründung mit mindestens fünf Zeichen angeben."); return; }
+    if (paid && !cancelEvidence) { setCancelIssue("Bitte den Beleg zur vereinbarten Rückzahlung auswählen."); return; }
+    setCancelBusy(true);
+    setCancelIssue(null);
+    setCancelUnclear(false);
+    const done = () => {
+      setCancelOpen(false);
+      setCancelledNow(true);
+      toast.add({ title: `Rechnung ${invoice.number ?? ""} storniert`.replace("  ", " "), description: "Die Stornorechnung liegt unter Herunterladen.", type: "success", timeout: 6000 });
+      setRevision((value) => value + 1);
+      onSaved({ ...invoice, status: "cancelled" });
+    };
+    try {
+      if (paid) await correctPaidInvoice(invoice, { issue_date: cancelDate, reason: cancelReason, document_id: cancelEvidence }, loaded.owner, correctionKey.current);
+      else await cancelInvoice(invoice, cancelReason, loaded.owner);
+      done();
+    } catch (cause) {
+      if (clearlyRejected(cause)) {
+        setCancelIssue(cancelError(cause));
+        return;
+      }
+      // Lost or unclear answer: read the invoice again and take its status.
+      setCancelUnclear(true);
+      try {
+        const current = await invoiceRequest<Invoice>(`/v1/invoices/${encodeURIComponent(invoice.id)}`);
+        await currentInvoiceOwner(userId, loaded.owner);
+        if (current?.id === invoice.id && current.status === "cancelled") {
+          setCancelUnclear(false);
+          done();
+          return;
+        }
+        setCancelIssue("Die Antwort kam nicht an. Die neu geladene Rechnung ist nicht storniert. Erneut versuchen sendet dieselben Angaben noch einmal und storniert höchstens einmal.");
+      } catch {
+        setCancelIssue("Die Antwort kam nicht an, und die Rechnung ließ sich nicht neu laden. Schließe den Dialog und lade die Rechnung neu, bevor du es erneut versuchst.");
+      }
+      setRevision((value) => value + 1);
+    } finally {
+      setCancelBusy(false);
+    }
+  }
   async function changeQuoteStatus(status: QuoteStatus) {
     if (!invoice || statusBusy) return;
     setStatusBusy(status);
@@ -221,6 +372,7 @@ export function InvoiceDrawer({
       const saved = await setQuoteStatus(invoice.id, status);
       setRevision((value) => value + 1);
       onSaved(saved);
+      toast.add({ title: "Status geändert", type: "success", priority: "low", timeout: 4000 });
     } catch (cause) {
       setQuoteActionError(quoteError(cause));
     } finally {
@@ -250,18 +402,21 @@ export function InvoiceDrawer({
   const sendStatusLabel = !lastSendAttempt
     ? null
     : lastSendAttempt.status === "provider_accepted"
-      ? "vom Versanddienst angenommen"
+      ? `Versendet an ${lastSendAttempt.to}`
       : lastSendAttempt.status === "failed"
-        ? "fehlgeschlagen"
+        ? `Versand an ${lastSendAttempt.to} fehlgeschlagen`
         : lastSendAttempt.status === "sending"
-          ? "läuft noch"
-          : "Status unklar";
+          ? `Versand an ${lastSendAttempt.to} läuft`
+          : `Ob die E-Mail an ${lastSendAttempt.to} rausging, ist unklar`;
+  // A quote sent from the app is already "sent"; only offer the manual mark
+  // when nothing went out through the app.
+  const sentViaApp = !!invoice?.send_attempts?.length;
   const quoteTransitions: Array<{ status: QuoteStatus; label: string }> =
     !invoice || invoice.archived || !isQuote
       ? []
       : invoice.status === "draft"
         ? [
-            { status: "sent", label: "Als versandt markieren" },
+            ...(sentViaApp ? [] : [{ status: "sent" as const, label: "Als versendet markieren" }]),
             { status: "declined", label: "Als abgelehnt markieren" },
             { status: "expired", label: "Als abgelaufen markieren" },
           ]
@@ -273,11 +428,15 @@ export function InvoiceDrawer({
             ]
           : [];
   const currency = invoice?.document_settings?.currency ?? "EUR";
+  const documentDiscount = invoice?.document_settings?.discount ?? null;
+  const documentDiscountTotal = documentDiscount && invoice
+    ? sumMinor(invoice.items.map((item) => item.document_discount_amount))
+    : null;
   const deleteAction = invoice && loaded && !error && !invoice.archived && invoice.status === "draft" && !invoice.pdf_sha256 && !invoice.xml_sha256 ? (
     <div className="mr-auto">
       <RemovalDeleteAction
         resource="invoices" record={invoice} owner={loaded.owner}
-        label={`${label} ${invoice.number || "Entwurf ohne Nummer"}`}
+        label={invoice.status === "draft" ? `${isQuote ? "Angebotsentwurf" : "Rechnungsentwurf"} für ${buyerName(invoice)}` : `${label} ${invoice.number}`}
         disabled={guard.dirty || guard.locked}
         onDeleted={(id: string) => { removed.current = true; setOpen(false); onRemoved(id); }}
         renderTrigger={(openDelete, deleteDisabled) => (
@@ -291,23 +450,37 @@ export function InvoiceDrawer({
       />
     </div>
   ) : null;
-  const statusLabel = invoice
-    ? isOverdue(invoice, today)
-      ? "Überfällig"
-      : (statusLabels[invoice.status] ?? invoice.status)
-    : null;
+  const statusLabel = invoice ? invoiceStatusLabel(invoice, today) : null;
+  const isInvoice = !!invoice && invoice.document_type === "invoice" && !invoice.archived;
+  const overdue = !!invoice && isOverdue(invoice, today);
+  // Same rule as the overdue list: only invoices that went out can be reminded.
+  // An issued but unsent invoice offers "Senden" instead.
+  const remindable =
+    overdue &&
+    (["sent", "partial", "overdue"].includes(invoice.status) ||
+      invoice.delivery_status === "provider_accepted" ||
+      (!!invoice.pending_tax && invoice.tax_completion_status === "provider_accepted"));
+  const openInvoice = isInvoice && ["final", "sent", "partial", "overdue"].includes(invoice.status) && (openAmount(invoice) ?? 0) > 0;
+  const monthly = !!invoice && isInvoice && hasMonthlyPeriod(invoice);
+  const cancellable = isInvoice && !invoice.monthly_service && ["final", "sent", "partial", "paid", "overdue"].includes(invoice.status);
+  const copyable = isInvoice;
+  const paidCancel = !!invoice && invoice.paid_sum > 0;
+  // Primary action per status: issue → send; open → assign payment;
+  // paid → next invoice; cancelled → new invoice from this one.
+  const primary: "send" | "payment" | "next" | "duplicate" | null = !isInvoice
+    ? (sendable ? "send" : null)
+    : invoice.status === "final" && sendable ? "send"
+      : openInvoice ? "payment"
+        : invoice.status === "paid" ? (monthly ? "next" : null)
+          : invoice.status === "cancelled" ? "duplicate" : null;
   const downloads = invoice ? [
-    ...(invoice.pdf_sha256 ? [{ href: `/v1/invoices/${encodeURIComponent(invoice.id)}/pdf`, label: "Original-PDF" }] : []),
+    ...(invoice.pdf_sha256 ? [{ href: `/v1/invoices/${encodeURIComponent(invoice.id)}/pdf`, label: invoice.status === "cancelled" ? "Rechnung (PDF)" : "PDF" }] : []),
+    ...(invoice.document_type === "invoice" && invoice.status === "cancelled" ? [{ href: `/v1/invoices/${encodeURIComponent(invoice.id)}/correction/pdf`, label: "Stornorechnung (PDF)" }] : []),
     ...(invoice.invoice_format !== "pdf" && invoice.xml_sha256 ? [{
       href: `/v1/invoices/${encodeURIComponent(invoice.id)}/${invoice.invoice_format === "zugferd" ? "zugferd-xml" : "xrechnung"}`,
       label: invoice.invoice_format === "zugferd" ? "ZUGFeRD-XML" : "XRechnung-XML",
     }] : []),
   ] : [];
-  const sellerName = invoice ? String(
-    invoice.seller_snapshot.display_name ||
-      invoice.seller_snapshot.legal_name || invoice.seller_snapshot.name || invoice.seller_snapshot.company ||
-      "Nicht angegeben",
-  ) : "";
   return (
     <Drawer
       open={open}
@@ -350,10 +523,11 @@ export function InvoiceDrawer({
                   : "Rechnung erstellen"}
               </DrawerTitle>
               {invoice && !editable && statusLabel && (
-                <Badge variant={statusLabel === "Überfällig" ? "destructive" : invoice.status === "draft" || invoice.status === "cancelled" ? "outline" : "secondary"}>
+                <Badge variant={overdue ? "destructive" : invoice.status === "draft" || invoice.status === "cancelled" ? "outline" : "secondary"}>
                   {statusLabel}
                 </Badge>
               )}
+              {invoice && !editable && notSent(invoice) && <Badge variant="outline">Nicht versendet</Badge>}
               {invoice?.archived && <Badge variant="outline">Archiviert</Badge>}
             </div>
             <DrawerDescription className={invoice && !editable ? "-mt-2" : "sr-only"}>
@@ -365,7 +539,7 @@ export function InvoiceDrawer({
             >
               <PillTabsTrigger value="data">Daten</PillTabsTrigger>
               <PillTabsTrigger value="preview" disabled={!loaded || !!error}>
-                {editable ? "Vorschau" : "Original"}
+                {editable || (isQuote && invoice?.status === "draft") ? "Vorschau" : "Original"}
               </PillTabsTrigger>
             </PillTabsList>
           </DrawerHeader>
@@ -444,13 +618,9 @@ export function InvoiceDrawer({
                 className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-4 sm:p-6"
               >
                 <dl className="grid grid-cols-2 gap-4 text-sm @container sm:grid-cols-4">
-                  <div className="col-span-2 flex min-w-0 flex-col gap-1 sm:col-span-1">
+                  <div className="col-span-2 flex min-w-0 flex-col gap-1">
                     <dt className="text-muted-foreground">Kunde</dt>
                     <dd className="break-words font-medium">{buyerName(invoice)}</dd>
-                  </div>
-                  <div className="col-span-2 flex min-w-0 flex-col gap-1 sm:col-span-1">
-                    <dt className="text-muted-foreground">Aussteller</dt>
-                    <dd className="break-words">{sellerName}</dd>
                   </div>
                   <div className="flex flex-col gap-1">
                     <dt className="text-muted-foreground">{isQuote ? "Angebotsdatum" : "Rechnungsdatum"}</dt>
@@ -468,7 +638,7 @@ export function InvoiceDrawer({
                     {sendStatusLabel && lastSendAttempt && (
                       <span className="flex min-w-0 items-center gap-1.5 [overflow-wrap:anywhere]">
                         <SendIcon className="size-3.5 shrink-0" aria-hidden />
-                        Zuletzt an {lastSendAttempt.to} gesendet, {sendStatusLabel}.
+                        {sendStatusLabel}
                       </span>
                     )}
                   </div>
@@ -481,7 +651,8 @@ export function InvoiceDrawer({
                         <TableHead className="pl-0">Leistung</TableHead>
                         <TableHead className="text-right max-sm:pr-0">Menge</TableHead>
                         <TableHead className="hidden text-right sm:table-cell">Preis netto</TableHead>
-                        <TableHead className="hidden pr-0 text-right sm:table-cell">USt.</TableHead>
+                        <TableHead className="hidden text-right sm:table-cell">USt.</TableHead>
+                        <TableHead className="hidden pr-0 text-right sm:table-cell">Betrag netto</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -502,10 +673,21 @@ export function InvoiceDrawer({
                                   Leistung {formatDate(item.service_period_start)} bis {formatDate(item.service_period_end)}
                                 </span>
                               )}
+                              {item.tax_exemption_reason && <span className="whitespace-pre-wrap break-words text-muted-foreground">{item.tax_exemption_reason}</span>}
+                              {item.discount && item.discount_amount != null && (
+                                <span className="text-muted-foreground tabular-nums">
+                                  {discountLabel("Positionsrabatt", item.discount)}: −{formatMoney(item.discount_amount, currency)}
+                                </span>
+                              )}
+                              {documentDiscount && item.document_discount_amount != null && (
+                                <span className="text-muted-foreground tabular-nums">
+                                  Rechnungsrabatt anteilig: −{formatMoney(item.document_discount_amount, currency)}
+                                </span>
+                              )}
                               <span className="text-muted-foreground sm:hidden">
                                 {formatMoney(item.net_price, currency)} netto, USt. {taxRateText(item.tax_rate, item.tax_rate_status)}
+                                {item.line_net != null && <>, Betrag netto {formatMoney(item.line_net, currency)}</>}
                               </span>
-                              {item.tax_exemption_reason && <span className="whitespace-pre-wrap break-words text-muted-foreground">{item.tax_exemption_reason}</span>}
                               {hasTaxMetadata(item) && <TaxDetails value={item} catalog={catalog.data} />}
                             </div>
                           </TableCell>
@@ -515,16 +697,31 @@ export function InvoiceDrawer({
                           <TableCell className="hidden text-right tabular-nums sm:table-cell">
                             {formatMoney(item.net_price, currency)}
                           </TableCell>
-                          <TableCell className="hidden pr-0 text-right tabular-nums sm:table-cell">
+                          <TableCell className="hidden text-right tabular-nums sm:table-cell">
                             {taxRateText(item.tax_rate, item.tax_rate_status)}
+                          </TableCell>
+                          <TableCell className="hidden pr-0 text-right tabular-nums sm:table-cell">
+                            {formatMoney(item.line_net, currency)}
                           </TableCell>
                         </TableRow>
                       ))}
                     </TableBody>
                   </Table>
                 </section>
-                <dl className="ml-auto grid w-full max-w-xs grid-cols-2 gap-2 text-sm tabular-nums">
-                  <dt className="text-muted-foreground">Netto</dt>
+                <dl className="ml-auto grid w-full max-w-xs grid-cols-[minmax(0,1fr)_auto] gap-x-6 gap-y-2 text-sm tabular-nums">
+                  {documentDiscount && documentDiscountTotal != null && invoice.net_total != null && (
+                    <>
+                      <dt className="text-muted-foreground">Zwischensumme nach Positionsrabatten</dt>
+                      <dd className="text-right">
+                        {formatMoney(invoice.net_total + documentDiscountTotal, currency)}
+                      </dd>
+                      <dt className="text-muted-foreground">{discountLabel("Rechnungsrabatt", documentDiscount)}</dt>
+                      <dd className="text-right">
+                        −{formatMoney(documentDiscountTotal, currency)}
+                      </dd>
+                    </>
+                  )}
+                  <dt className="text-muted-foreground">Nettobetrag</dt>
                   <dd className="text-right">
                     {formatMoney(invoice.net_total, currency)}
                   </dd>
@@ -565,7 +762,7 @@ export function InvoiceDrawer({
                 )}
                 {invoice.notes && (
                   <section className="flex flex-col gap-2 text-sm">
-                    <h3 className="font-medium">{isQuote ? "Notiz" : "Zusatztext"}</h3>
+                    <h3 className="font-medium">Zusatztext</h3>
                     <p className="whitespace-pre-wrap break-words text-muted-foreground">
                       {invoice.notes}
                     </p>
@@ -594,8 +791,10 @@ export function InvoiceDrawer({
                 <InvoiceOptionalSection title="Gespeicherte Angaben" summary="Anschriften, Steuernummern, Zahlungsziel und Texte wie im Original" forceOpen={false}>
                   <InvoiceRetainedDetails invoice={invoice} />
                 </InvoiceOptionalSection>
+                {invoice.document_type === "invoice" && invoice.status !== "draft" && (
+                  <InvoiceReminderHistory invoiceId={invoice.id} revision={reminderRevision} onSentCount={setRemindersSent} />
+                )}
                 {invoice.document_type === "invoice" && invoice.status !== "draft" && <>
-                  <Separator />
                   <TaxSupplementPanel
                     invoice={invoice}
                     owner={loaded.owner}
@@ -612,12 +811,12 @@ export function InvoiceDrawer({
                 className="flex min-h-0 flex-1 flex-col overflow-y-auto"
               >
                 {view === "preview" &&
-                  (!invoice.pdf_sha256 ? (
+                  (!invoice.pdf_sha256 && !(isQuote && invoice.status === "draft") ? (
                     <div className="p-4 sm:p-6">
                       <Alert role="note">
                         <AlertTitle>Noch kein Original</AlertTitle>
                         <AlertDescription>
-                          {isQuote ? "Ein PDF entsteht, sobald das Angebot versandt wird." : "Das PDF entsteht beim Ausstellen."}
+                          {isQuote ? "Ein PDF entsteht, sobald das Angebot versendet wird." : "Das PDF entsteht beim Ausstellen."}
                         </AlertDescription>
                       </Alert>
                     </div>
@@ -626,6 +825,8 @@ export function InvoiceDrawer({
                       invoiceId={invoice.id}
                       userId={userId}
                       owner={loaded.owner}
+                      draft={invoice.status === "draft"}
+                      documentType={invoice.document_type}
                     />
                   ))}
               </PillTabsContent>
@@ -635,6 +836,24 @@ export function InvoiceDrawer({
                   <Alert variant="destructive">
                     <AlertTitle>Status nicht geändert</AlertTitle>
                     <AlertDescription>{quoteActionError}</AlertDescription>
+                  </Alert>
+                </div>
+              )}
+              {cancelledNow && invoice.status === "cancelled" && (
+                <div className="px-4 pt-4 sm:px-6">
+                  <Alert role="status">
+                    <AlertTitle>Storniert</AlertTitle>
+                    <AlertDescription>
+                      <p>Die Stornorechnung ist angelegt. Die Rechnung bleibt als Original erhalten.</p>
+                      <div className="flex flex-wrap gap-2">
+                        <a className={buttonVariants({ variant: "outline", size: "sm" })} href={`/v1/invoices/${encodeURIComponent(invoice.id)}/correction/pdf`} download>
+                          <DownloadIcon data-icon="inline-start" />Stornorechnung
+                        </a>
+                        <Button size="sm" disabled={!!actionBusy} onClick={() => void copyInvoice("duplicate")}>
+                          {actionBusy === "duplicate" ? <Spinner data-icon="inline-start" /> : <CopyIcon data-icon="inline-start" />}Neue Rechnung aus dieser
+                        </Button>
+                      </div>
+                    </AlertDescription>
                   </Alert>
                 </div>
               )}
@@ -678,15 +897,37 @@ export function InvoiceDrawer({
                     </DropdownMenuContent>
                   </DropdownMenu>
                 )}
-                {invoice.document_type === "invoice" && !invoice.archived &&
-                  ["sent", "partial", "overdue"].includes(invoice.status) && (
-                    <a
-                      className={buttonVariants({ variant: "outline" })}
-                      href={`/invoices?tab=reminders&invoice_id=${encodeURIComponent(invoice.id)}&nonce=${reminderNonce}`}
-                    >
-                      <BellRingIcon data-icon="inline-start" />Mahnung anlegen
-                    </a>
+                {isInvoice && remindable && (
+                    <Button ref={remindButton} variant="outline" disabled={guard.locked} onClick={() => setRemindOpen(true)}>
+                      <BellRingIcon data-icon="inline-start" />{remindActionLabel(Math.min(3, remindersSent + 1))}
+                    </Button>
                   )}
+                {isInvoice && (copyable || cancellable) && (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger render={<Button variant="outline" disabled={!!actionBusy || guard.locked} />}>
+                      {actionBusy ? <Spinner data-icon="inline-start" /> : <MoreHorizontalIcon data-icon="inline-start" />}
+                      Weitere Aktionen
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="w-60">
+                      <DropdownMenuGroup>
+                        {monthly && primary !== "next" && invoice.status !== "draft" && (
+                          <DropdownMenuItem onClick={() => void copyInvoice("next")}><CalendarPlusIcon />Nächste Rechnung</DropdownMenuItem>
+                        )}
+                        {primary !== "duplicate" && <DropdownMenuItem onClick={() => void copyInvoice("duplicate")}><CopyIcon />Duplizieren</DropdownMenuItem>}
+                        <DropdownMenuItem onClick={() => void saveTemplate()}><BookmarkPlusIcon />Als Vorlage speichern</DropdownMenuItem>
+                        {sendable && primary !== "send" && (
+                          <DropdownMenuItem disabled={guard.dirty || guard.locked} onClick={() => setSendOpen(true)}><SendIcon />{alreadySent ? "Erneut senden" : "Senden"}</DropdownMenuItem>
+                        )}
+                      </DropdownMenuGroup>
+                      {cancellable && <>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuGroup>
+                          <DropdownMenuItem variant="destructive" onClick={openCancel}><BanIcon />Stornieren</DropdownMenuItem>
+                        </DropdownMenuGroup>
+                      </>}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                )}
                 {isQuote && !invoice.archived && invoice.status === "draft" && !editingQuote && (
                   <Button variant="outline" onClick={() => setEditingQuote(true)}>
                     <PencilIcon data-icon="inline-start" />Bearbeiten
@@ -715,10 +956,25 @@ export function InvoiceDrawer({
                     In Rechnung umwandeln
                   </Button>
                 )}
-                {sendable && (
+                {primary === "send" && (
                   <Button disabled={guard.dirty || guard.locked} onClick={() => setSendOpen(true)}>
                     <SendIcon data-icon="inline-start" />
                     {alreadySent ? "Erneut senden" : "Senden"}
+                  </Button>
+                )}
+                {primary === "payment" && (
+                  <a className={buttonVariants()} href="/transactions?filter=open">
+                    <LandmarkIcon data-icon="inline-start" />Zahlung zuordnen
+                  </a>
+                )}
+                {primary === "next" && (
+                  <Button disabled={!!actionBusy} onClick={() => void copyInvoice("next")}>
+                    {actionBusy === "next" ? <Spinner data-icon="inline-start" /> : <CalendarPlusIcon data-icon="inline-start" />}Nächste Rechnung
+                  </Button>
+                )}
+                {primary === "duplicate" && !cancelledNow && (
+                  <Button disabled={!!actionBusy} onClick={() => void copyInvoice("duplicate")}>
+                    {actionBusy === "duplicate" ? <Spinner data-icon="inline-start" /> : <CopyIcon data-icon="inline-start" />}Neue Rechnung aus dieser
                   </Button>
                 )}
               </DrawerFooter>
@@ -728,6 +984,14 @@ export function InvoiceDrawer({
             <Button variant="outline" onClick={close}>Schließen</Button>
           </DrawerFooter>}
         </PillTabs>
+        {invoice && loaded && remindOpen && (
+          <ReminderDrawer
+            invoiceId={invoice.id}
+            finalFocus={() => remindButton.current?.isConnected ? remindButton.current : null}
+            onClose={() => setRemindOpen(false)}
+            onDone={() => setReminderRevision((value) => value + 1)}
+          />
+        )}
         {invoice && loaded && sendOpen && (
           <InvoiceSendDialog
             invoice={invoice}
@@ -767,6 +1031,74 @@ export function InvoiceDrawer({
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>
+        {invoice && cancellable && (
+          <AlertDialog
+            open={cancelOpen}
+            onOpenChange={(next, details) => {
+              if (!next && cancelBusy) details.cancel();
+              else if (!next) setCancelOpen(false);
+            }}
+          >
+            <AlertDialogContent className="max-h-[90dvh] overflow-y-auto">
+              <AlertDialogHeader>
+                <AlertDialogTitle>Rechnung {invoice.number} stornieren?</AlertDialogTitle>
+                <AlertDialogDescription>
+                  Die Rechnung bleibt als Original erhalten. Es entsteht eine Stornorechnung mit neuer Nummer.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <dl className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-2 text-sm">
+                <dt className="text-muted-foreground">Stornorechnung vom</dt>
+                <dd className="text-right tabular-nums">{formatDate(paidCancel ? cancelDate : today)}</dd>
+                <dt className="text-muted-foreground">Betrag</dt>
+                <dd className="text-right tabular-nums">−{formatMoney(invoice.gross_total, currency)}</dd>
+                <dt className="text-muted-foreground">Offen danach</dt>
+                <dd className="text-right tabular-nums">{formatMoney(0, currency)}</dd>
+              </dl>
+              <p className="text-sm text-muted-foreground">
+                {paidCancel
+                  ? `Der Umsatz wird gemindert. Die erhaltenen ${formatMoney(invoice.paid_sum, currency)} stehen danach als Guthaben des Kunden in der Buchhaltung. Die Rückzahlung erfasst du separat, sobald sie auf dem Konto ist.`
+                  : "Umsatz und Umsatzsteuer werden in gleicher Höhe gegengebucht, mit dem heutigen Datum."}
+              </p>
+              <FieldGroup>
+                {paidCancel && <>
+                  <InvoiceSelect
+                    id="cancel-evidence"
+                    label="Vereinbarung über die Rückzahlung"
+                    value={cancelEvidence}
+                    disabled={cancelBusy || cancelUnclear || !evidence}
+                    onValue={(value) => setCancelEvidence(value)}
+                    options={(evidence ?? []).map((doc) => ({ value: doc.id, label: doc.label }))}
+                  />
+                  <FieldDescription className="-mt-4">
+                    Lade die Vereinbarung zuerst unter <a className="underline underline-offset-4" href="/documents">Belege</a> hoch.
+                  </FieldDescription>
+                  <Field>
+                    <FieldLabel htmlFor="cancel-date">Datum der Vereinbarung</FieldLabel>
+                    <Input id="cancel-date" type="date" value={cancelDate} min={invoice.issue_date ?? undefined} max={today} disabled={cancelBusy || cancelUnclear} onChange={(event) => setCancelDate(event.target.value)} />
+                  </Field>
+                </>}
+                <Field data-invalid={!!cancelIssue && cancelReason.trim().length < 5}>
+                  <FieldLabel htmlFor="cancel-reason">Begründung</FieldLabel>
+                  <Textarea id="cancel-reason" rows={3} maxLength={2000} value={cancelReason} disabled={cancelBusy || cancelUnclear} onChange={(event) => setCancelReason(event.target.value)} />
+                  <FieldDescription>Steht auf der Stornorechnung.</FieldDescription>
+                </Field>
+              </FieldGroup>
+              {cancelIssue && (
+                <Alert variant="destructive">
+                  <AlertTitle>{cancelUnclear ? "Ergebnis unklar" : "Nicht storniert"}</AlertTitle>
+                  <AlertDescription>{cancelIssue}</AlertDescription>
+                </Alert>
+              )}
+              <AlertDialogFooter>
+                <AlertDialogCancel disabled={cancelBusy}>Abbrechen</AlertDialogCancel>
+                <Button variant="destructive" disabled={cancelBusy} onClick={() => void confirmCancel()}>
+                  {cancelBusy && <Spinner data-icon="inline-start" />}
+                  Stornieren
+                </Button>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+        )}
         <AlertDialog open={discard} onOpenChange={setDiscard}>
           <AlertDialogContent>
             <AlertDialogHeader>

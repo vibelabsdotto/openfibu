@@ -48,7 +48,7 @@ export function BankAccountMapping({ operation, connection, owner, userId, busy,
   return <FieldGroup>
     <FieldSet disabled={busy}>
       <FieldLegend>Welche Konten soll OpenFibu abrufen?</FieldLegend>
-      <FieldDescription>Abrufbar sind gebuchte EUR-Umsätze. Kassenkonten und Fachkonten, die schon zu einer anderen aktiven Bankverbindung gehören, stehen nicht zur Wahl. Fachkonten aus getrennten Verbindungen kannst du wieder zuordnen.</FieldDescription>
+      <FieldDescription>Abrufbar sind gebuchte EUR-Umsätze. Kassenkonten und Fachkonten, die schon zu einem anderen aktiven Bankzugang gehören, stehen nicht zur Wahl. Fachkonten aus getrennten Bankzugängen kannst du wieder zuordnen.</FieldDescription>
       {!accounts.length && <Alert><AlertTitle>Keine Konten gemeldet</AlertTitle><AlertDescription>Die Bank hat keine Konten geliefert. Schließe den Vorgang und prüfe im Onlinebanking, ob deine Kennung Kontozugriff hat.</AlertDescription></Alert>}
       <FieldGroup>
         {accounts.map((account, index) => {

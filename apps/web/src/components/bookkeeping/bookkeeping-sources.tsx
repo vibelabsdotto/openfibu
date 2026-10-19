@@ -18,12 +18,14 @@ import { BookkeepingDrawer, BookkeepingDrawerActions, ResourceState } from "./bo
 import { JournalDrawer } from "./journal-drawer"
 import { useBookkeepingResource } from "./use-bookkeeping-resource"
 
-const sourceLabels = { invoice: "Rechnung", booking: "Buchung", bank: "Bankbewegung", asset: "Anlage", document: "Beleg", import: "Importnachweis" }
+const sourceLabels = { invoice: "Rechnung", booking: "Buchung", bank: "Umsatz", asset: "Anlage", document: "Beleg", import: "Importnachweis" }
+/** Bank import evidence carries a technical number; name it by kind and date. */
+const documentLabel = (doc: BookkeepingDocumentRef) => doc.number?.startsWith("BANK-") ? `Bankimport-Nachweis${doc.date ? ` vom ${formatDate(doc.date)}` : ""}` : doc.number || doc.filename || "Originalbeleg"
 export function SourceLinks({ owner, sources, documents, onSaved = () => {} }: { owner: BookkeepingOwner; sources: BookkeepingSource[]; documents: BookkeepingDocumentRef[]; onSaved?: () => void }) {
   const [selection, setSelection] = useState<{ source: BookkeepingSource; opener: HTMLElement } | null>(null)
   const refs = new Map<string, BookkeepingSource>()
   for (const source of sources) refs.set(`${source.kind}:${source.id}`, source)
-  for (const doc of documents) refs.set(`document:${doc.id}`, { kind: "document", id: doc.id, label: doc.number || doc.filename || "Originalbeleg" })
+  for (const doc of documents) refs.set(`document:${doc.id}`, { kind: "document", id: doc.id, label: documentLabel(doc) })
   return <div className="flex min-w-0 flex-col items-start gap-1.5">
     {[...refs.values()].map((source) => <Button key={`${source.kind}:${source.id}`} variant="link" className="h-auto max-w-full justify-start whitespace-normal p-0 text-left" onClick={(event) => setSelection({ source, opener: event.currentTarget })}>{source.kind === "document" ? <FileTextIcon data-icon="inline-start" /> : <LinkIcon data-icon="inline-start" />}<span className="min-w-0 break-words">{source.label && source.label !== sourceLabels[source.kind] ? `${sourceLabels[source.kind]}: ${source.label}` : `${sourceLabels[source.kind]} öffnen`}</span></Button>)}
     {selection && <SourceDrawer owner={owner} source={selection.source} documents={documents} opener={selection.opener} onClosed={() => setSelection(null)} onSaved={onSaved} />}
@@ -34,7 +36,7 @@ function SourceDrawer({ owner, source, documents, opener, onClosed, onSaved }: {
   if (source.kind === "asset") return <AssetDrawer owner={owner} assetId={source.id} opener={opener} onClosed={onClosed} onSaved={onSaved} />
   if (source.kind === "invoice") return <InvoiceDrawer invoiceId={source.id} userId={owner.userId} today={new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Berlin", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date())} opener={opener} onClosed={onClosed} onSaved={onSaved} onRemoved={onSaved} finalFocus={() => opener.isConnected ? opener : document.getElementById("bookkeeping-title") ?? document.getElementById("transactions-title")} />
   if (source.kind === "document") return <BookkeepingDocumentDrawer owner={owner} documentId={source.id} opener={opener} onClosed={onClosed} onSaved={onSaved} />
-  if (source.kind === "import") return <BookkeepingDrawer title="Importnachweis" description="Gespeicherte Ursprungsreferenz dieser Journalbuchung." opener={opener} onClosed={onClosed}><p className="break-words">{source.label}</p><p className="break-all text-xs text-muted-foreground">Importreferenz: {source.id}</p><SourceLinks owner={owner} sources={[]} documents={documents} onSaved={onSaved} /></BookkeepingDrawer>
+  if (source.kind === "import") return <BookkeepingDrawer title="Importnachweis" description="Gespeicherte Ursprungsreferenz dieser Journalbuchung." opener={opener} onClosed={onClosed}><p className="break-words">{source.label}</p><SourceLinks owner={owner} sources={[]} documents={documents} onSaved={onSaved} /></BookkeepingDrawer>
   return <BookingSourceDrawer owner={owner} bookingId={source.id} opener={opener} onClosed={onClosed} onSaved={onSaved} />
 }
 type BookingSource = { id: string; type: string }

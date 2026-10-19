@@ -53,8 +53,43 @@ export type TemplateItemPayload = {
   service_period: TemplateServicePeriod
 }
 export type TemplatePaymentPayload =
-  | { kind: "relative"; anchor: "issue_date"; days: number }
+  | { kind: "relative"; anchor: "issue_date"; days: number; text?: string }
   | { kind: "custom"; text: string }
+
+/**
+ * Templates use the shared payment editor (PaymentFields) through this mapping.
+ * Stored data keeps its meaning: "relative" stays days plus an optional note
+ * (kept on save, also when it was set elsewhere), "custom" stays the agreed
+ * text. Templates never get a fixed date or a due date; no stored row changes
+ * until someone saves it.
+ */
+export type TemplateTermsForm = {
+  terms_kind: "relative" | "custom"
+  terms_days: string
+  terms_due: string
+  terms_text: string
+}
+export function templateTermsForm(terms: TemplatePaymentTerms | null | undefined): TemplateTermsForm {
+  if (terms?.kind === "custom") return { terms_kind: "custom", terms_days: "", terms_due: "", terms_text: terms.text ?? "" }
+  return {
+    terms_kind: "relative",
+    terms_days: terms?.kind === "relative" ? String(terms.days) : "",
+    terms_due: "",
+    terms_text: terms?.kind === "relative" ? (terms.text ?? "") : "",
+  }
+}
+/** Same checks as before: whole days 0-3650, or a non-empty agreement text. */
+export function templateTermsPayload(form: TemplateTermsForm): { payment: TemplatePaymentPayload | null; errors: Record<string, string> } {
+  const text = form.terms_text.trim()
+  if (form.terms_kind === "custom")
+    return text
+      ? { payment: { kind: "custom", text }, errors: {} }
+      : { payment: null, errors: { "payment_terms.text": "Beschreibe die Zahlungsvereinbarung." } }
+  const days = Number(form.terms_days)
+  if (form.terms_days.trim() === "" || !/^\d+$/.test(form.terms_days.trim()) || !Number.isInteger(days) || days < 0 || days > 3650)
+    return { payment: null, errors: { "payment_terms.days": "Gib ganze Tage zwischen 0 und 3650 an." } }
+  return { payment: { kind: "relative", anchor: "issue_date", days, ...(text ? { text } : {}) }, errors: {} }
+}
 
 function messageFor(status: number, code: string, detail: string | null): string {
   if (status === 401)
@@ -69,7 +104,7 @@ function messageFor(status: number, code: string, detail: string | null): string
     )
       return "Der Stand hat sich geändert. Bitte die aktuelle Version laden, statt alte Angaben zu überschreiben."
     if (code === "idempotency_conflict")
-      return "Derselbe Auftragsschlüssel wurde bereits mit anderen Angaben verwendet. Bitte keinen neuen Auftrag mit wiederverwendetem Schlüssel senden."
+      return "Diese Anfrage wurde schon mit anderen Angaben gesendet. Lade den aktuellen Stand und versuche es erneut."
     if (
       code === "workflow_delete_blocked" ||
       code === "command_result_deleted" ||
@@ -86,7 +121,7 @@ function messageFor(status: number, code: string, detail: string | null): string
     return "Der Stand hat sich geändert. Bitte die aktuelle Version laden, statt alte Angaben zu überschreiben."
   }
   if (status === 422) return "Bitte prüfe die markierten Pflichtangaben."
-  return `Die Anfrage wurde abgelehnt (${status}, ${code}).`
+  return `Die Anfrage wurde abgelehnt (Fehler ${status}).`
 }
 
 export class TemplateApiError extends Error {
@@ -263,7 +298,7 @@ export async function deleteTemplate(
     throw error
   }
   throw new Error(
-    "Die Vorlage ist nach dem Löschauftrag weiterhin lesbar. Bitte den aktuellen Stand prüfen; keinen weiteren Löschauftrag senden.",
+    "Die Vorlage ist nach dem Löschen noch vorhanden. Lade die Übersicht neu, bevor du es erneut versuchst.",
   )
 }
 
@@ -290,21 +325,3 @@ export async function createTemplateDraft(
   return draft
 }
 
-export function formatMinorEur(value: number | null): string {
-  if (value === null || !Number.isSafeInteger(value)) return "–"
-  return new Intl.NumberFormat("de-DE", {
-    style: "currency",
-    currency: "EUR",
-  }).format(value / 10000)
-}
-
-const monthNames = [
-  "Januar", "Februar", "März", "April", "Mai", "Juni",
-  "Juli", "August", "September", "Oktober", "November", "Dezember",
-]
-
-export function formatTemplateMonth(month: string): string {
-  const match = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(month)
-  if (!match) return month
-  return `${monthNames[Number(match[2]) - 1]} ${match[1]}`
-}

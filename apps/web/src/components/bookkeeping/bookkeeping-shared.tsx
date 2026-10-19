@@ -15,9 +15,10 @@ import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 
 export function BookkeepingSelect({ label, value, options, onChange, disabled }: { label: string; value: string; options: { value: string; label: string }[]; onChange: (value: string) => void; disabled?: boolean }) {
+  // Long labels (accounts, tax cases) truncate in the trigger and wrap in the list instead of widening a narrow drawer.
   return <Select items={options} value={value} disabled={disabled} onValueChange={(next) => { if (next !== null) onChange(next) }}>
-    <SelectTrigger aria-label={label} className="max-w-full"><SelectValue /></SelectTrigger>
-    <SelectContent alignItemWithTrigger={false}><SelectGroup>{options.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}</SelectGroup></SelectContent>
+    <SelectTrigger aria-label={label} className="min-w-0 max-w-full"><SelectValue className="min-w-0">{(current: string) => <span className="truncate">{options.find((option) => option.value === current)?.label ?? ""}</span>}</SelectValue></SelectTrigger>
+    <SelectContent alignItemWithTrigger={false} className="max-w-[calc(100vw-2rem)]"><SelectGroup>{options.map((option) => <SelectItem key={option.value} value={option.value}><span className="min-w-0 whitespace-normal break-words">{option.label}</span></SelectItem>)}</SelectGroup></SelectContent>
   </Select>
 }
 export function ResourceState({ loading, error, empty, onRetry, emptyTitle, emptyDescription, emptyAction, children }: { loading: boolean; error: string | null; empty: boolean; onRetry: () => void; emptyTitle: string; emptyDescription: string; emptyAction?: ReactNode; children: ReactNode }) {

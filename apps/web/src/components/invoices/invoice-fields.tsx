@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState, type ComponentProps } from "react";
+import { formatDate, formatMinor, EMPTY } from "@/lib/format";
+import { useEffect, useState, type ComponentProps, type ReactNode } from "react";
 import { PackageIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -41,8 +42,6 @@ import { invoiceError, invoiceRequest } from "@/lib/invoice-api";
 import {
   blankItem,
   duePreview,
-  formatDate,
-  formatMoney,
   isIsoDate,
   isZeroTaxRegime,
   minorInput,
@@ -289,20 +288,47 @@ export function ContactPicker({
   );
 }
 
-export function PaymentFields({
+/** The payment-term part of a form; drafts, quotes and templates share it. */
+export type PaymentTermsForm = Pick<
+  DraftForm,
+  "terms_kind" | "terms_days" | "terms_due" | "terms_text"
+> & { issue_date?: string };
+type PaymentKind = Exclude<DraftForm["terms_kind"], "">;
+const PAYMENT_KINDS: PaymentKind[] = ["relative", "fixed", "custom"];
+const PAYMENT_KIND_LABELS: Record<PaymentKind, string> = {
+  relative: "In Tagen",
+  fixed: "Festes Datum",
+  custom: "Individuell",
+};
+
+export function PaymentFields<F extends PaymentTermsForm>({
   form,
   onChange,
   issues,
   disabled,
+  showDuePreview = true,
+  kinds = PAYMENT_KINDS,
+  customDueDate = true,
+  allowNone = true,
 }: {
-  form: DraftForm;
-  onChange: (form: DraftForm) => void;
+  form: F;
+  onChange: (form: F) => void;
   issues: FieldIssue[];
   disabled: boolean;
+  /** Off where the due date follows from a later invoice date (quotes, templates). */
+  showDuePreview?: boolean;
+  /** Templates store no fixed date: they offer only "In Tagen" and "Individuell". */
+  kinds?: PaymentKind[];
+  /** Templates store no due date with an individual agreement. */
+  customDueDate?: boolean;
+  /** False where a payment term is required (templates). */
+  allowNone?: boolean;
 }) {
-  const due = duePreview(form);
+  const due = showDuePreview
+    ? duePreview({ ...form, issue_date: form.issue_date ?? "" })
+    : null;
   const difference =
-    due && isIsoDate(form.issue_date)
+    due && isIsoDate(form.issue_date ?? "")
       ? (Date.parse(`${due}T00:00:00Z`) -
           Date.parse(`${form.issue_date}T00:00:00Z`)) /
         86400000
@@ -318,18 +344,22 @@ export function PaymentFields({
         variant="outline"
         size="sm"
         value={form.terms_kind ? [form.terms_kind] : []}
-        onValueChange={(value) =>
+        onValueChange={(value) => {
+          // Templates always carry a payment term: a second click keeps the kind.
+          if (!value[0] && !allowNone) return;
           onChange({
             ...form,
             terms_kind: (value[0] ?? "") as DraftForm["terms_kind"],
-          })
-        }
+          });
+        }}
         disabled={disabled}
         className="flex-wrap"
       >
-        <ToggleGroupItem className="text-muted-foreground aria-pressed:text-foreground aria-pressed:border-foreground/30" value="relative">In Tagen</ToggleGroupItem>
-        <ToggleGroupItem className="text-muted-foreground aria-pressed:text-foreground aria-pressed:border-foreground/30" value="fixed">Festes Datum</ToggleGroupItem>
-        <ToggleGroupItem className="text-muted-foreground aria-pressed:text-foreground aria-pressed:border-foreground/30" value="custom">Individuell</ToggleGroupItem>
+        {kinds.map((kind) => (
+          <ToggleGroupItem key={kind} className="text-muted-foreground aria-pressed:text-foreground aria-pressed:border-foreground/30" value={kind}>
+            {PAYMENT_KIND_LABELS[kind]}
+          </ToggleGroupItem>
+        ))}
       </ToggleGroup>
       {kindErrors.length > 0 && <FieldError errors={kindErrors} />}
       <FieldGroup className="grid gap-4 @lg/terms:grid-cols-2">
@@ -344,7 +374,7 @@ export function PaymentFields({
             disabled={disabled}
           />
         )}
-        {(form.terms_kind === "fixed" || form.terms_kind === "custom") && (
+        {(form.terms_kind === "fixed" || (form.terms_kind === "custom" && customDueDate)) && (
           <InvoiceInput
             path="payment_terms.due_date"
             label={form.terms_kind === "custom" ? "Fällig am, optional" : "Fällig am"}
@@ -365,7 +395,7 @@ export function PaymentFields({
           maxLength={2000}
         />
       </FieldGroup>
-      {form.terms_kind && due && (
+      {showDuePreview && form.terms_kind && due && (
         <FieldDescription>
           Fällig am {formatDate(due)}
           {difference !== null && difference >= 0
@@ -563,7 +593,7 @@ function ArticlePicker({
                   <span className="flex min-w-0 flex-col gap-1">
                     <span className="break-words">{article.name}</span>
                     <span className="text-xs text-muted-foreground">
-                      {formatMoney(article.net_price, currency)} netto /{" "}
+                      {formatMinor(article.net_price, currency)} netto /{" "}
                       {article.unit}
                     </span>
                   </span>
@@ -603,6 +633,8 @@ function InvoiceItemFields({
   issues,
   disabled,
   gross,
+  hidden,
+  extras,
 }: {
   item: ItemForm;
   index: number;
@@ -613,6 +645,8 @@ function InvoiceItemFields({
   issues: FieldIssue[];
   disabled: boolean;
   gross: boolean;
+  hidden: readonly ItemFieldName[];
+  extras?: ReactNode;
 }) {
   const path = `items.${index}`;
   const [descriptionOpen, setDescriptionOpen] = useState(!!item.description);
@@ -670,6 +704,9 @@ function InvoiceItemFields({
     descriptionOpen ||
     !!item.description ||
     fieldErrors(issues, `${path}.description`).length > 0;
+  // Hidden fields only lose their add button; saved values stay visible and editable.
+  const canAddPeriod = !hidden.includes("service_period");
+  const canAddDiscount = !hidden.includes("discount");
   const showPeriod =
     periodOpen || !!item.service_period_start || !!item.service_period_end;
   const showExemption =
@@ -683,14 +720,13 @@ function InvoiceItemFields({
         <div className="col-span-6 min-w-0 @2xl/items:col-span-1">
           <InvoiceInput
             path={`${path}.name`}
-            label="Produkt oder Leistung"
+            label="Leistung"
             value={item.name ?? ""}
             onValue={(value) => update("name", value)}
             issues={issues}
             disabled={disabled}
             compactLabel
             maxLength={500}
-            placeholder="Produkt oder Leistung"
           />
         </div>
         <div className="col-span-3 min-w-0 @2xl/items:col-span-1">
@@ -717,7 +753,7 @@ function InvoiceItemFields({
         <div className="col-span-3 min-w-0 @2xl/items:col-span-1">
           <InvoiceSelect
             id={`${path}.tax_rate`}
-            label="USt."
+            label="Steuersatz"
             value={item.tax_rate}
             onValue={(value) => {
               setGrossEdit(null);
@@ -730,7 +766,10 @@ function InvoiceItemFields({
             options={[
               { value: "19", label: "19 %" },
               { value: "7", label: "7 %" },
-              { value: "0", label: "0 %" },
+              // 0 % is not issuable yet; keep it only for saved values.
+              ...(item.tax_rate === "0" || isZeroTaxRegime(settings)
+                ? [{ value: "0", label: "0 %" }]
+                : []),
             ]}
           />
         </div>
@@ -767,7 +806,7 @@ function InvoiceItemFields({
             id={`invoice-${path}.amount`}
             className="flex min-h-8 items-center text-sm font-medium tabular-nums @2xl/items:justify-end"
           >
-            {totals ? formatMoney(totals.net, currency) : "–"}
+            {totals ? formatMinor(totals.net, currency) : EMPTY}
           </output>
         </Field>
         <div className="col-span-6 flex justify-end @2xl/items:col-span-1 @2xl/items:justify-center">
@@ -854,7 +893,8 @@ function InvoiceItemFields({
           issues={issues}
         />
       )}
-      {(!showDescription || !showPeriod || !item.discount) && (
+      {extras}
+      {(!showDescription || (!showPeriod && canAddPeriod) || (!item.discount && canAddDiscount)) && (
         <div className="flex flex-wrap gap-1">
           {!showDescription && (
             <Button type="button" variant="ghost" size="xs" disabled={disabled}
@@ -862,13 +902,13 @@ function InvoiceItemFields({
               <PlusIcon data-icon="inline-start" />Beschreibung
             </Button>
           )}
-          {!showPeriod && (
+          {!showPeriod && canAddPeriod && (
             <Button type="button" variant="ghost" size="xs" disabled={disabled}
               onClick={() => setPeriodOpen(true)}>
               <PlusIcon data-icon="inline-start" />Eigener Leistungszeitraum
             </Button>
           )}
-          {!item.discount && (
+          {!item.discount && canAddDiscount && (
             <Button type="button" variant="ghost" size="xs" disabled={disabled}
               onClick={() => update("discount", { kind: "percent", value: "" })}>
               <PlusIcon data-icon="inline-start" />Rabatt
@@ -879,6 +919,9 @@ function InvoiceItemFields({
     </FieldSet>
   );
 }
+
+/** Optional item fields an editor can hide when its document type has no place for them. */
+export type ItemFieldName = "discount" | "service_period";
 
 const itemGrid =
   "grid grid-cols-6 items-start gap-3 @2xl/items:grid-cols-[minmax(0,1fr)_7rem_5.5rem_4.5rem_4.5rem_6.5rem_2rem]";
@@ -891,6 +934,8 @@ export function InvoiceItemsFields({
   settings = {},
   discount,
   onDiscountChange,
+  hidden = [],
+  renderItemExtras,
 }: {
   items: ItemForm[];
   onChange: (items: ItemForm[]) => void;
@@ -899,6 +944,10 @@ export function InvoiceItemsFields({
   settings?: DocumentSettings;
   discount?: Discount | null;
   onDiscountChange?: (discount: Discount | null) => void;
+  /** Hides the add buttons for these optional item fields. */
+  hidden?: readonly ItemFieldName[];
+  /** Extra controls inside each position, below its own fields. */
+  renderItemExtras?: (item: ItemForm, index: number) => ReactNode;
 }) {
   const [gross, setGross] = useState(false);
   const currency = settings.currency ?? "EUR";
@@ -929,9 +978,9 @@ export function InvoiceItemsFields({
         aria-hidden
         className={cn(itemGrid, "hidden border-b pb-2 text-xs font-medium text-muted-foreground @2xl/items:grid")}
       >
-        <span>Produkt oder Leistung</span>
+        <span>Leistung</span>
         <span>{gross ? "Preis brutto" : "Preis netto"}</span>
-        <span>USt.</span>
+        <span>Steuersatz</span>
         <span>Menge</span>
         <span>Einheit</span>
         <span className="text-right">Betrag netto</span>
@@ -955,6 +1004,8 @@ export function InvoiceItemsFields({
               issues={issues}
               disabled={disabled}
               gross={gross}
+              hidden={hidden}
+              extras={renderItemExtras?.(item, index)}
             />
           </div>
         ))}
@@ -969,7 +1020,7 @@ export function InvoiceItemsFields({
           variant="outline"
           size="sm"
           disabled={disabled || items.length >= 200}
-          onClick={() => onChange([...items, { ...blankItem(), tax_rate: isZeroTaxRegime(settings) ? "0" : "" }])}
+          onClick={() => onChange([...items, { ...blankItem(), ...(isZeroTaxRegime(settings) ? { tax_rate: "0" } : {}) }])}
         >
           <PlusIcon data-icon="inline-start" />
           Position hinzufügen

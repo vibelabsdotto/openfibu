@@ -1,6 +1,7 @@
 "use client"
 
 import { useRef, useState } from "react"
+import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { authClient } from "@/lib/auth-client"
 import { invalidateBanking } from "@/lib/banking-api"
@@ -25,14 +26,14 @@ import {
   useSidebar,
 } from "@/components/ui/sidebar"
 import { toast } from "@/components/ui/toast"
-import { ChevronsUpDownIcon, LogOutIcon } from "lucide-react"
+import { ChevronsUpDownIcon, LogOutIcon, SettingsIcon, UserRoundIcon } from "lucide-react"
 
 export function NavUser({
   user,
 }: {
   user: SessionUser
 }) {
-  const { isMobile } = useSidebar()
+  const { isMobile, setOpenMobile } = useSidebar()
   const router = useRouter()
   const submitting = useRef(false)
   const [busy, setBusy] = useState(false)
@@ -103,6 +104,17 @@ export function NavUser({
                   </div>
                 </div>
               </DropdownMenuLabel>
+            </DropdownMenuGroup>
+            <DropdownMenuSeparator />
+            <DropdownMenuGroup>
+              <DropdownMenuItem render={<Link href="/settings/profile" />} onClick={() => setOpenMobile(false)}>
+                <UserRoundIcon />
+                Profil
+              </DropdownMenuItem>
+              <DropdownMenuItem render={<Link href="/settings/company" />} onClick={() => setOpenMobile(false)}>
+                <SettingsIcon />
+                Einstellungen
+              </DropdownMenuItem>
             </DropdownMenuGroup>
             <DropdownMenuSeparator />
             <DropdownMenuGroup>

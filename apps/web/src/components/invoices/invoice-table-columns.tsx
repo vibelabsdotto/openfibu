@@ -18,6 +18,8 @@ import {
   ArrowDownIcon,
   ArrowUpDownIcon,
   ArrowUpIcon,
+  CalendarPlusIcon,
+  CopyIcon,
   DownloadIcon,
   FileTextIcon,
   PencilIcon,
@@ -30,16 +32,42 @@ import { RemovalAction } from "@/components/removal/removal-workflow";
 import { removalBlockReason } from "@/lib/removal-api";
 import type { InvoiceOwner } from "@/lib/invoice-api";
 import { InvoiceRowMenu, InvoiceDeleteMenuItem } from "./invoice-row-menu";
+import { formatDate } from "@/lib/format";
+import { hasMonthlyPeriod, type CopyMode } from "@/lib/invoice-duplicate";
 import {
   buyerName,
-  formatDate,
   formatMoney,
   isOverdue,
   openAmount,
   openStatuses,
-  statusLabels,
   type Invoice,
 } from "@/lib/invoices";
+
+const quoteStatusLabels: Record<string, string> = {
+  draft: "Entwurf", sent: "Versendet", accepted: "Angenommen", declined: "Abgelehnt", expired: "Abgelaufen",
+};
+const invoiceStatusLabels: Record<string, string> = {
+  draft: "Entwurf", final: "Offen", sent: "Offen", partial: "Teilbezahlt", overdue: "Überfällig", paid: "Bezahlt", cancelled: "Storniert",
+};
+/** One status word per invoice: lifecycle and payment, sending is a separate badge. */
+export function invoiceStatusLabel(invoice: Invoice, today: string): string {
+  if (invoice.document_type === "quote") return quoteStatusLabels[invoice.status] ?? invoice.status;
+  if (isOverdue(invoice, today)) return "Überfällig";
+  return invoiceStatusLabels[invoice.status] ?? invoice.status;
+}
+/** Issued, but never sent from the app. */
+export function notSent(invoice: Invoice) {
+  return invoice.document_type === "invoice" && !invoice.archived && invoice.status === "final";
+}
+export const invoiceStatusFilters = [
+  { value: "all", label: "Alle" },
+  { value: "draft", label: "Entwürfe" },
+  { value: "open", label: "Offen" },
+  { value: "overdue", label: "Überfällig" },
+  { value: "paid", label: "Bezahlt" },
+  { value: "cancelled", label: "Storniert" },
+] as const;
+export type CopyInvoice = (invoice: Invoice, mode: CopyMode, opener: HTMLElement) => void;
 
 type InvoiceColumnMeta = {
   headerClassName?: string;
@@ -74,19 +102,20 @@ function InvoiceStatus({
 }) {
   const overdue = !invoice.archived && invoice.document_type === "invoice" && isOverdue(invoice, today);
   return (
-    <Badge
-      variant={
-        overdue
-          ? "destructive"
-          : invoice.status === "draft" || invoice.status === "cancelled"
-            ? "outline"
-            : "secondary"
-      }
-    >
-      {overdue
-        ? "Überfällig"
-        : (statusLabels[invoice.status] ?? invoice.status)}
-    </Badge>
+    <span className="flex flex-wrap gap-1">
+      <Badge
+        variant={
+          overdue
+            ? "destructive"
+            : invoice.status === "draft" || invoice.status === "cancelled"
+              ? "outline"
+              : "secondary"
+        }
+      >
+        {invoiceStatusLabel(invoice, today)}
+      </Badge>
+      {notSent(invoice) && <Badge variant="outline">Nicht versendet</Badge>}
+    </span>
   );
 }
 
@@ -123,20 +152,23 @@ function SortableHeader<TValue>({
   );
 }
 
-function InvoiceActions({ invoice, onOpen, owner, onRemoved }: {
+function InvoiceActions({ invoice, onOpen, onCopy, owner, onRemoved }: {
   invoice: Invoice;
   onOpen: OpenInvoice;
+  onCopy: CopyInvoice;
   owner: InvoiceOwner;
   onRemoved: (id: string) => void;
 }) {
   const trigger = useRef<HTMLButtonElement | null>(null);
+  // Issued documents are never deletable; the menu leaves the option out
+  // instead of explaining a blocked action.
+  const issued = invoice.status !== "draft" || !!invoice.pdf_sha256 || !!invoice.xml_sha256;
   const reason = invoice.archived || invoice.can_delete === false || invoice.delete_block_reason
     ? removalBlockReason(invoice)
-    : invoice.status !== "draft" || invoice.pdf_sha256 || invoice.xml_sha256
-      ? `${invoice.document_type === "quote" ? "Dieses Angebot" : "Diese Rechnung"} wurde bereits ausgestellt. Das Original bleibt geschützt; nur Entwürfe ohne Original können gelöscht werden.`
-      : null;
+    : null;
+  const copyable = !invoice.archived && invoice.document_type === "invoice";
   return <RemovalAction resource="invoices" owner={owner} record={invoice}
-    label={`${invoice.document_type === "quote" ? "Angebot" : "Rechnung"} ${invoice.status === "draft" ? "Entwurf ohne Nummer" : invoice.number || "ohne Nummer"}`}
+    label={invoice.status === "draft" ? `${invoice.document_type === "quote" ? "Angebotsentwurf" : "Rechnungsentwurf"} für ${buyerName(invoice)}` : `${invoice.document_type === "quote" ? "Angebot" : "Rechnung"} ${invoice.number || "ohne Nummer"}`}
     disabled={!!reason} onRemoved={onRemoved}
     returnFocus={() => trigger.current?.isConnected ? trigger.current : document.getElementById("invoice-list-focus")}
     finalFocus={() => document.getElementById("invoice-list-focus")}
@@ -148,16 +180,22 @@ function InvoiceActions({ invoice, onOpen, owner, onRemoved }: {
           {!invoice.archived && invoice.document_type === "invoice" && invoice.status === "draft" ? "Entwurf bearbeiten" : invoice.archived ? "Archiv ansehen" : invoice.document_type === "quote" ? "Angebot ansehen" : "Rechnung ansehen"}
         </DropdownMenuItem>
         {invoice.pdf_sha256 && <DropdownMenuItem render={<a href={`/v1/invoices/${encodeURIComponent(invoice.id)}/pdf`} download />}>
-          <DownloadIcon />Original-PDF herunterladen
+          <DownloadIcon />PDF herunterladen
         </DropdownMenuItem>}
-        <InvoiceDeleteMenuItem reason={pending ? hint : disabled ? reason ?? hint : null} onClick={() => { trigger.current = opener(); remove(); }} />
+        {copyable && issued && hasMonthlyPeriod(invoice) && <DropdownMenuItem onClick={() => { const target = opener(); if (target) onCopy(invoice, "next", target); }}>
+          <CalendarPlusIcon />Nächste Rechnung
+        </DropdownMenuItem>}
+        {copyable && <DropdownMenuItem onClick={() => { const target = opener(); if (target) onCopy(invoice, "duplicate", target); }}>
+          <CopyIcon />Duplizieren
+        </DropdownMenuItem>}
+        {(!issued || pending) && <InvoiceDeleteMenuItem reason={pending ? hint : disabled ? reason ?? hint : null} onClick={() => { trigger.current = opener(); remove(); }} />}
         {pending && <DropdownMenuItem onClick={() => { trigger.current = opener(); remove(); }}>Löschstatus prüfen</DropdownMenuItem>}
       </>}
     </InvoiceRowMenu>}
   />;
 }
 
-export function invoiceTableColumns(today: string, onOpen: OpenInvoice, documentType: Invoice["document_type"], owner: InvoiceOwner, onRemoved: (id: string) => void) {
+export function invoiceTableColumns(today: string, onOpen: OpenInvoice, documentType: Invoice["document_type"], owner: InvoiceOwner, onRemoved: (id: string) => void, onCopy: CopyInvoice) {
   return columnHelper.columns([
     columnHelper.accessor((invoice) => invoice.number ?? "", {
       id: "number",
@@ -177,10 +215,11 @@ export function invoiceTableColumns(today: string, onOpen: OpenInvoice, document
           .includes(value.trim().toLocaleLowerCase("de-DE")),
       cell: ({ row }) => {
         const invoice = row.original;
+        // Drafts have no number yet; the customer stands in its own column (mobile: below).
         const label =
           invoice.status === "draft"
-            ? "Entwurf ohne Nummer"
-            : invoice.number || "Rechnung";
+            ? "Entwurf"
+            : invoice.number || (invoice.document_type === "quote" ? "Angebot" : "Rechnung");
         return (
           <div className="flex min-w-0 flex-col items-start gap-1.5">
             <Button
@@ -199,9 +238,12 @@ export function invoiceTableColumns(today: string, onOpen: OpenInvoice, document
             >
               {buyerName(invoice)}
             </span>
-            <span className="md:hidden">
-              <InvoiceStatus invoice={invoice} today={today} />
-            </span>
+            {/* The label already says "Entwurf"; the status column shows it on wide screens. */}
+            {invoice.status !== "draft" && (
+              <span className="md:hidden">
+                <InvoiceStatus invoice={invoice} today={today} />
+              </span>
+            )}
             {invoice.archived && <Badge variant="outline">Archiviert</Badge>}
             {(invoice.source_template_id || invoice.monthly_service) && (
               <span className="text-xs text-muted-foreground">
@@ -251,6 +293,8 @@ export function invoiceTableColumns(today: string, onOpen: OpenInvoice, document
         a
           .getValue<string>("issue_date")
           .localeCompare(b.getValue<string>("issue_date")) ||
+        // Same day: higher number counts as later, so 26R007 sorts above 26R006.
+        germanCollator.compare(a.original.number ?? "", b.original.number ?? "") ||
         a.id.localeCompare(b.id),
       filterFn: (row, _columnId, value: string) =>
         !!row.original.issue_date?.startsWith(value),
@@ -353,10 +397,7 @@ export function invoiceTableColumns(today: string, onOpen: OpenInvoice, document
       },
     ),
     columnHelper.accessor(
-      (invoice) =>
-        isOverdue(invoice, today)
-          ? "Überfällig"
-          : (statusLabels[invoice.status] ?? invoice.status),
+      (invoice) => invoiceStatusLabel(invoice, today),
       {
         id: "status",
         header: ({ column, table }) => (
@@ -379,6 +420,7 @@ export function invoiceTableColumns(today: string, onOpen: OpenInvoice, document
               openStatuses.includes(invoice.status) && (openAmount(invoice) ?? 0) > 0
             );
           if (value === "overdue") return isOverdue(invoice, today);
+          if (value === "paid") return invoice.status === "paid";
           return invoice.status === value;
         },
         cell: ({ row }) => (
@@ -391,7 +433,7 @@ export function invoiceTableColumns(today: string, onOpen: OpenInvoice, document
       header: () => <span className="sr-only">Aktionen</span>,
       meta: { headerClassName: "w-10 sm:w-12" },
       cell: ({ row }) => (
-        <InvoiceActions invoice={row.original} onOpen={onOpen} owner={owner} onRemoved={onRemoved} />
+        <InvoiceActions invoice={row.original} onOpen={onOpen} onCopy={onCopy} owner={owner} onRemoved={onRemoved} />
       ),
     }),
   ]);

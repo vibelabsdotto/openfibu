@@ -1,8 +1,9 @@
 "use client"
 
-import { useEffect, useRef, useState } from "react"
-import { CheckIcon, ChevronDownIcon, CopyIcon, KeyRoundIcon, PlusIcon } from "lucide-react"
+import { useEffect, useRef, useState, useSyncExternalStore } from "react"
+import { ChevronDownIcon, KeyRoundIcon, PlusIcon } from "lucide-react"
 import { cn } from "cn"
+import { CopyField } from "@/components/settings/copy-field"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import {
   AlertDialog,
@@ -16,27 +17,22 @@ import {
 } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Checkbox } from "@/components/ui/checkbox"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
-import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
-import { Field, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field"
+import { Drawer, DrawerContent, DrawerDescription, DrawerFooter, DrawerHeader, DrawerTitle } from "@/components/ui/drawer"
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
+import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet, FieldTitle } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput, InputGroupText } from "@/components/ui/input-group"
+import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@/components/ui/input-group"
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/components/ui/item"
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
+import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 import { toast } from "@/components/ui/toast"
 import { authClient } from "@/lib/auth-client"
 import { readAuthSession } from "@/lib/auth-session"
+import { formatDate, formatDateTime } from "@/lib/format"
 
 type TokenMeta = {
   id: string
@@ -55,13 +51,29 @@ function validDate(value: unknown): string | null {
   return typeof value === "string" && Number.isFinite(Date.parse(value)) ? value : null
 }
 
-function shortDate(value: string) {
-  return new Date(value).toLocaleDateString("de-DE")
-}
+const shortDate = formatDate
 
 const SCOPES = ["read", "write", "admin"] as const
-const DEFAULT_SCOPES: readonly string[] = ["read"]
-const SCOPE_LABELS = { read: "Lesen", write: "Schreiben", admin: "Admin" }
+const SCOPE_LABELS = { read: "Lesen", write: "Schreiben", admin: "Verwalten" }
+
+// The API keeps its scope arrays. The form offers three fixed levels that map onto them.
+const LEVELS = [
+  { value: "read", title: "Nur lesen", description: "Daten abrufen und auswerten, nichts ändern.", scopes: ["read"] },
+  { value: "write", title: "Lesen und buchen", description: "Für Agents: Belege, Rechnungen, Umsätze und Buchungen bearbeiten.", scopes: ["read", "write"] },
+  { value: "admin", title: "Voller Zugriff", description: "Zusätzlich Monate sperren, exportieren sowie Benutzer, Einladungen und Tokens verwalten. Nur für Inhaber.", scopes: ["read", "write", "admin"] },
+] as const
+type Level = (typeof LEVELS)[number]["value"]
+const DEFAULT_LEVEL: Level = "write"
+
+function levelOf(scopes: string[]): (typeof LEVELS)[number] | null {
+  return LEVELS.find((level) => level.scopes.length === scopes.length && level.scopes.every((scope) => scopes.includes(scope))) ?? null
+}
+
+const noSubscription = () => () => {}
+
+function useIsMac() {
+  return useSyncExternalStore(noSubscription, () => /Mac/.test(navigator.platform), () => false)
+}
 
 type TokenSession = { userId: string; tenantId: string; sessionId: string; role: "owner" | "member" }
 
@@ -166,10 +178,11 @@ function TokenSettingsForm({ identity, className, ...props }: React.ComponentPro
   const [revokeError, setRevokeError] = useState<string | null>(null)
   const [newToken, setNewToken] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [copied, setCopied] = useState(false)
-  const [scopes, setScopes] = useState<string[]>([...DEFAULT_SCOPES])
+  const [level, setLevel] = useState<Level>(DEFAULT_LEVEL)
   const [unlimited, setUnlimited] = useState(false)
   const createButton = useRef<HTMLButtonElement>(null)
+  const isMac = useIsMac()
+  const scopes: string[] = [...(LEVELS.find((entry) => entry.value === level)?.scopes ?? ["read"])]
   const active = tokens?.filter((token) => !token.revokedAt && !token.expired) ?? []
   const inactive = tokens?.filter((token) => token.revokedAt || token.expired) ?? []
 
@@ -210,8 +223,7 @@ function TokenSettingsForm({ identity, className, ...props }: React.ComponentPro
   function openCreate() {
     setError(null)
     setNewToken(null)
-    setCopied(false)
-    setScopes([...DEFAULT_SCOPES])
+    setLevel(DEFAULT_LEVEL)
     setUnlimited(false)
     setCreating(true)
   }
@@ -224,12 +236,8 @@ function TokenSettingsForm({ identity, className, ...props }: React.ComponentPro
     const data = new FormData(form)
     const name = String(data.get("name") ?? "").trim()
     if (!name) return
-    if (scopes.length === 0) {
-      setError("Wähle mindestens eine Berechtigung aus.")
-      return
-    }
     if (scopes.includes("admin") && identity.role !== "owner") {
-      setError("Admin-Rechte kann nur ein Eigentümer vergeben.")
+      setError("Voller Zugriff geht nur für Inhaber.")
       return
     }
     const expiresInDays = unlimited ? null : Number(data.get("expiresInDays"))
@@ -240,7 +248,6 @@ function TokenSettingsForm({ identity, className, ...props }: React.ComponentPro
     setBusy(true)
     setError(null)
     setNewToken(null)
-    setCopied(false)
     try {
       const current = await readAuthSession()
       const checked = current.error ? null : parseTokenSession(current.data)
@@ -259,7 +266,7 @@ function TokenSettingsForm({ identity, className, ...props }: React.ComponentPro
       const result: unknown = await response.json().catch(() => null)
       if (!response.ok) {
         setError(response.status === 401 || response.status === 403
-          ? "Tokens lassen sich nur in einer aktiven Web-Sitzung erstellen, Admin-Rechte nur als Eigentümer. Melde dich neu an und versuche es noch einmal."
+          ? "Tokens lassen sich nur in einer aktiven Web-Sitzung erstellen, voller Zugriff nur als Inhaber. Melde dich neu an und versuche es noch einmal."
           : "Der Token ließ sich nicht erstellen. Versuche es noch einmal.")
         return
       }
@@ -301,16 +308,8 @@ function TokenSettingsForm({ identity, className, ...props }: React.ComponentPro
     }
   }
 
-  async function copyToken() {
-    if (!newToken) return
-    try {
-      await navigator.clipboard.writeText(newToken)
-      setCopied(true)
-    } catch {
-      setCopied(false)
-      toast.add({ title: "Kopieren nicht möglich", description: "Markiere den Token und kopiere ihn von Hand.", type: "error" })
-    }
-  }
+  const origin = typeof window === "undefined" ? "" : window.location.origin
+  const loginCommand = `${isMac ? "pbpaste | " : ""}openfibu auth login --instance ${origin} --token-stdin`
 
   return (
     <TokenSection
@@ -345,9 +344,6 @@ function TokenSettingsForm({ identity, className, ...props }: React.ComponentPro
               <EmptyTitle>Noch keine Tokens</EmptyTitle>
               <EmptyDescription>Erstelle einen Token, damit sich dein Agent mit <code className="font-mono">openfibu auth login</code> anmelden kann.</EmptyDescription>
             </EmptyHeader>
-            <EmptyContent>
-              <Button onClick={openCreate}><PlusIcon data-icon="inline-start" />Token erstellen</Button>
-            </EmptyContent>
           </Empty>
         )
       ) : (
@@ -377,94 +373,104 @@ function TokenSettingsForm({ identity, className, ...props }: React.ComponentPro
         </>
       )}
 
-      <Dialog
+      <Drawer
         open={creating}
+        swipeDirection="right"
         onOpenChange={(open, details) => {
           if (!open && busy) { details.cancel(); return }
           setCreating(open)
         }}
       >
-        <DialogContent className="sm:max-w-md" finalFocus={createButton}>
+        <DrawerContent
+          className="h-dvh w-full max-w-full sm:w-[min(32rem,calc(100vw-3rem))] motion-reduce:transition-none"
+          finalFocus={() => createButton.current?.isConnected ? createButton.current : document.getElementById("settings-title")}
+        >
           {newToken ? (
             <>
-              <DialogHeader>
-                <DialogTitle>Token erstellt</DialogTitle>
-                <DialogDescription>Kopiere ihn jetzt. Nach dem Schließen zeigt OpenFibu ihn nicht mehr an.</DialogDescription>
-              </DialogHeader>
-              <InputGroup>
-                <InputGroupInput readOnly value={newToken} aria-label="Neuer Token" className="font-mono text-xs" onFocus={(event) => event.currentTarget.select()} />
-                <InputGroupAddon align="inline-end">
-                  <InputGroupButton size="icon-xs" aria-label={copied ? "Kopiert" : "Token kopieren"} onClick={copyToken}>
-                    {copied ? <CheckIcon /> : <CopyIcon />}
-                  </InputGroupButton>
-                </InputGroupAddon>
-              </InputGroup>
-              <p className="text-sm text-muted-foreground">
-                Anmelden mit <code className="font-mono text-xs">openfibu auth login --token-stdin</code>
-              </p>
-              <DialogFooter>
+              <DrawerHeader className="p-4 sm:p-6">
+                <DrawerTitle>Token erstellt</DrawerTitle>
+                <DrawerDescription>Kopiere ihn jetzt. Nach dem Schließen zeigt OpenFibu ihn nicht mehr an.</DrawerDescription>
+              </DrawerHeader>
+              <Separator />
+              <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-4 sm:p-6">
+                <Field>
+                  <FieldLabel htmlFor="login-command">1. Befehl kopieren und im Terminal einfügen</FieldLabel>
+                  <CopyField id="login-command" value={loginCommand} label="Befehl" multiline />
+                  {!isMac && <FieldDescription>Der Befehl liest den Token von der Standardeingabe. Leite ihn per Pipe hinein.</FieldDescription>}
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="new-token">2. Token kopieren</FieldLabel>
+                  <CopyField id="new-token" value={newToken} label="Token" />
+                  <FieldDescription>{isMac ? "Danach den Befehl mit Enter ausführen. Er liest den Token aus der Zwischenablage." : "Danach den Befehl ausführen."}</FieldDescription>
+                </Field>
+              </div>
+              <Separator />
+              <DrawerFooter className="flex-row flex-wrap justify-end gap-2 p-4 sm:px-6">
                 <Button onClick={() => setCreating(false)}>Fertig</Button>
-              </DialogFooter>
+              </DrawerFooter>
             </>
           ) : (
-            <form onSubmit={handleCreate} aria-busy={busy} className="flex flex-col gap-4">
-              <DialogHeader>
-                <DialogTitle>Token erstellen</DialogTitle>
-                <DialogDescription>Gib dem Token nur die Rechte, die dein Agent braucht.</DialogDescription>
-              </DialogHeader>
-              <FieldGroup>
-                <Field data-disabled={busy || undefined}>
-                  <FieldLabel htmlFor="token-name">Name</FieldLabel>
-                  <Input id="token-name" name="name" type="text" maxLength={100} placeholder="z. B. Buchhaltungs-Agent" disabled={busy} required autoFocus />
-                </Field>
-                <FieldSet disabled={busy} aria-describedby="token-scopes-help">
-                  <FieldLegend variant="label">Berechtigungen</FieldLegend>
-                  <div className="flex flex-wrap gap-x-5 gap-y-3">
-                    {SCOPES.map((scope) => (
-                      <Field key={scope} orientation="horizontal" className="w-auto" data-disabled={busy || (scope === "admin" && identity.role !== "owner") || undefined}>
-                        <Checkbox
-                          id={`token-scope-${scope}`}
-                          name={`scope-${scope}`}
-                          checked={scopes.includes(scope)}
-                          onCheckedChange={(checked) => setScopes((current) => checked ? [...current, scope] : current.filter((value) => value !== scope))}
-                          disabled={busy || (scope === "admin" && identity.role !== "owner")}
-                        />
-                        <FieldLabel htmlFor={`token-scope-${scope}`} className="font-normal">{SCOPE_LABELS[scope]}</FieldLabel>
-                      </Field>
-                    ))}
-                  </div>
-                  <FieldDescription id="token-scopes-help">
-                    Erfassungsrichtlinien brauchen Schreiben und Admin, zum Anmelden zusätzlich Lesen. Admin vergeben nur Eigentümer.
-                  </FieldDescription>
-                </FieldSet>
-                <Field data-disabled={busy || unlimited || undefined}>
-                  <FieldLabel htmlFor="token-days">Laufzeit</FieldLabel>
-                  <InputGroup className="w-40">
-                    <InputGroupInput id="token-days" name="expiresInDays" type="number" min={1} max={90} step={1} defaultValue={30} required={!unlimited} disabled={busy || unlimited} aria-describedby="token-lifetime-help" />
-                    <InputGroupAddon align="inline-end"><InputGroupText>Tage</InputGroupText></InputGroupAddon>
-                  </InputGroup>
-                  <FieldDescription id="token-lifetime-help">1 bis 90 Tage.</FieldDescription>
-                </Field>
-                <Field orientation="horizontal" data-disabled={busy || undefined}>
-                  <Switch id="token-unlimited" name="unlimited" checked={unlimited} onCheckedChange={setUnlimited} disabled={busy} aria-describedby="token-unlimited-help" />
-                  <div className="flex flex-col gap-1">
-                    <FieldLabel htmlFor="token-unlimited">Läuft nie ab</FieldLabel>
-                    <FieldDescription id="token-unlimited-help">Gilt, bis du ihn widerrufst oder das Konto gesperrt wird.</FieldDescription>
-                  </div>
-                </Field>
-                {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
-              </FieldGroup>
-              <DialogFooter>
+            <form onSubmit={handleCreate} aria-busy={busy} className="flex min-h-0 flex-1 flex-col">
+              <DrawerHeader className="p-4 sm:p-6">
+                <DrawerTitle>Token erstellen</DrawerTitle>
+                <DrawerDescription>Damit meldet sich die CLI oder dein Agent an.</DrawerDescription>
+              </DrawerHeader>
+              <Separator />
+              <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto p-4 sm:p-6">
+                <FieldGroup>
+                  <Field data-disabled={busy || undefined}>
+                    <FieldLabel htmlFor="token-name">Name</FieldLabel>
+                    <Input id="token-name" name="name" type="text" maxLength={100} placeholder="z. B. Buchhaltungs-Agent" disabled={busy} required autoFocus />
+                  </Field>
+                  <FieldSet disabled={busy}>
+                    <FieldLegend variant="label">Zugriff</FieldLegend>
+                    <RadioGroup value={level} onValueChange={(value) => { if (LEVELS.some((entry) => entry.value === value)) setLevel(value as Level) }}>
+                      {LEVELS.map((option) => {
+                        const locked = option.value === "admin" && identity.role !== "owner"
+                        return (
+                          <FieldLabel key={option.value} htmlFor={`token-level-${option.value}`}>
+                            <Field orientation="horizontal" data-disabled={locked || undefined}>
+                              <FieldContent>
+                                <FieldTitle>{option.title}</FieldTitle>
+                                <FieldDescription>{option.description}</FieldDescription>
+                              </FieldContent>
+                              <RadioGroupItem id={`token-level-${option.value}`} value={option.value} disabled={busy || locked} />
+                            </Field>
+                          </FieldLabel>
+                        )
+                      })}
+                    </RadioGroup>
+                  </FieldSet>
+                  <Field data-disabled={busy || unlimited || undefined}>
+                    <FieldLabel htmlFor="token-days">Laufzeit</FieldLabel>
+                    <InputGroup className="w-40">
+                      <InputGroupInput id="token-days" name="expiresInDays" type="number" min={1} max={90} step={1} defaultValue={30} required={!unlimited} disabled={busy || unlimited} aria-describedby="token-lifetime-help" />
+                      <InputGroupAddon align="inline-end"><InputGroupText>Tage</InputGroupText></InputGroupAddon>
+                    </InputGroup>
+                    <FieldDescription id="token-lifetime-help">1 bis 90 Tage.</FieldDescription>
+                  </Field>
+                  <Field orientation="horizontal" data-disabled={busy || undefined}>
+                    <Switch id="token-unlimited" name="unlimited" checked={unlimited} onCheckedChange={setUnlimited} disabled={busy} aria-describedby="token-unlimited-help" />
+                    <div className="flex flex-col gap-1">
+                      <FieldLabel htmlFor="token-unlimited">Läuft nie ab</FieldLabel>
+                      <FieldDescription id="token-unlimited-help">Gilt, bis du ihn widerrufst oder das Konto deaktiviert wird.</FieldDescription>
+                    </div>
+                  </Field>
+                  {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
+                </FieldGroup>
+              </div>
+              <Separator />
+              <DrawerFooter className="flex-row flex-wrap justify-end gap-2 p-4 sm:px-6">
                 <Button type="button" variant="outline" disabled={busy} onClick={() => setCreating(false)}>Abbrechen</Button>
                 <Button type="submit" disabled={busy}>
                   {busy && <Spinner data-icon="inline-start" aria-hidden />}
                   {busy ? "Wird erstellt…" : "Token erstellen"}
                 </Button>
-              </DialogFooter>
+              </DrawerFooter>
             </form>
           )}
-        </DialogContent>
-      </Dialog>
+        </DrawerContent>
+      </Drawer>
 
       <AlertDialog
         open={confirm !== null}
@@ -506,15 +512,16 @@ function TokenList({ tokens, onRevoke }: { tokens: TokenMeta[]; onRevoke: (token
                 <span className="truncate">{token.name}</span>
               </ItemTitle>
               <ItemDescription className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                <code className="font-mono text-xs">{token.prefix}…</code>
                 <span className="flex flex-wrap gap-1">
-                  {token.scopes
-                    ? token.scopes.map((scope) => <Badge key={scope} variant="secondary">{SCOPE_LABELS[scope as keyof typeof SCOPE_LABELS] ?? scope}</Badge>)
-                    : <Badge variant="outline">Rechte unbekannt</Badge>}
+                  {token.scopes ? (
+                    levelOf(token.scopes)
+                      ? <Badge variant="secondary">{levelOf(token.scopes)?.title}</Badge>
+                      : token.scopes.map((scope) => <Badge key={scope} variant="secondary">{SCOPE_LABELS[scope as keyof typeof SCOPE_LABELS] ?? scope}</Badge>)
+                  ) : <Badge variant="outline">Rechte unbekannt</Badge>}
                 </span>
                 {inactive
                   ? <Badge variant="outline">{expiryLabel(token)}</Badge>
-                  : <span className="text-xs">{expiryLabel(token)}{token.lastUsedAt ? `, zuletzt benutzt am ${shortDate(token.lastUsedAt)}` : ", noch nie benutzt"}</span>}
+                  : <span className="text-xs">{token.lastUsedAt ? `Zuletzt benutzt ${formatDateTime(token.lastUsedAt)}` : "Noch nie benutzt"}, {expiryLabel(token)}</span>}
               </ItemDescription>
             </ItemContent>
             {!token.revokedAt && (

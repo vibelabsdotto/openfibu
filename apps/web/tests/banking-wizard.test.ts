@@ -149,7 +149,7 @@ describe("Bank wizard with actual Base UI controls", () => {
   })
   it("requires a new connection after disconnect, never just a PIN", async () => {
     mount({ connection: { ...connection, status: "disconnected", user_id_hint: "" } })
-    await screen.findByText("Neue Verbindung erforderlich")
+    await screen.findByText("Neuer Bankzugang nötig")
     expect(screen.queryByLabelText("Onlinebanking-PIN")).toBeNull()
     expect(screen.queryByRole("button", { name: "Mit der Bank verbinden" })).toBeNull()
     expect(bankingRequest).not.toHaveBeenCalled()
@@ -228,7 +228,7 @@ describe("Bank wizard with actual Base UI controls", () => {
   it("identifies unavailable bank-source format validation as an instance problem, without exposing raw error text", async () => {
     vi.mocked(bankingRequest).mockResolvedValue(step("failed", { error: { code: "bank_source_validator_unavailable", message: "private-fixture-payload-never-render" } }))
     mount(); await start()
-    await screen.findByText(/Dokumentenvalidierung/)
+    await screen.findByText(/Bankoriginale lassen sich/)
     expect(screen.queryByText(/private-fixture-payload-never-render/)).toBeNull()
     expect(screen.queryByText("Die Bank hat den Vorgang abgelehnt")).toBeNull()
     expect(bankingRequest).toHaveBeenCalledTimes(1)

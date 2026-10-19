@@ -6,6 +6,10 @@ import { SearchIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import Link from "next/link"
+import { cn } from "cn"
+import { buttonVariants } from "@/components/ui/button"
+import { monthsPath } from "@/lib/periods"
 import { BookkeepingPagination, ResourceState } from "./bookkeeping-shared"
 import { useBookkeepingResource } from "./use-bookkeeping-resource"
 import { SourceLinks } from "./bookkeeping-sources"
@@ -42,7 +46,7 @@ export function AssetAcquisitionPicker({ owner, documentId, disabled, onSelect }
       <InputGroupInput aria-label="Anschaffungen durchsuchen" placeholder="Beleg, Text, Datum oder Betrag" disabled={disabled} value={search} onChange={(event) => { setSearch(event.target.value); setPagination((value) => ({ ...value, pageIndex: 0 })) }} />
       <InputGroupAddon><SearchIcon /></InputGroupAddon>
     </InputGroup>
-    <ResourceState loading={resource.loading} error={resource.error ?? (!resource.loading && !valid ? "Die Anschaffungsliste konnte nicht bestätigt werden." : null)} empty={valid ? !data.items.length : false} onRetry={() => setRevision((value) => value + 1)} emptyTitle={documentId && !search ? "Anschaffung noch nicht gebucht oder bereits zugeordnet" : "Keine passende Anschaffung"} emptyDescription={search ? "Ändere die Suche. Sie durchsucht alle passenden Anschaffungen." : "Passend ist eine festgeschriebene Anschaffung in Euro mit Originalbeleg auf einem Anlagenkonto. Buche und schreibe die Anschaffung zuerst fest, dann erscheint sie hier."}>
+    <ResourceState loading={resource.loading} error={resource.error ?? (!resource.loading && !valid ? "Die Anschaffungsliste konnte nicht bestätigt werden." : null)} empty={valid ? !data.items.length : false} onRetry={() => setRevision((value) => value + 1)} emptyTitle={documentId && !search ? "Anschaffung noch nicht gebucht oder bereits zugeordnet" : "Keine passende Anschaffung"} emptyDescription={search ? "Ändere die Suche. Sie durchsucht alle passenden Anschaffungen." : "Passend ist eine festgeschriebene Anschaffung in Euro mit Originalbeleg auf einem Anlagenkonto. Sie erscheint hier, sobald ihr Monat gesperrt ist."} emptyAction={search ? undefined : <Link href={monthsPath()} className={cn(buttonVariants({ variant: "outline" }))}>Zu den Monaten</Link>}>
       <div className="min-w-0 overflow-hidden rounded-xl border"><Table aria-label="Geeignete Anschaffungen" className="min-w-[640px]">
         <TableHeader>{table.getHeaderGroups().map((group) => <TableRow key={group.id}>{group.headers.map((header) => <TableHead key={header.id} scope="col"><table.FlexRender header={header} /></TableHead>)}</TableRow>)}</TableHeader>
         <TableBody>{table.getRowModel().rows.map((row) => <TableRow key={row.id}>{row.getAllCells().map((cell) => <TableCell key={cell.id}><table.FlexRender cell={cell} /></TableCell>)}</TableRow>)}</TableBody>

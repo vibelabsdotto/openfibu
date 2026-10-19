@@ -35,7 +35,7 @@ export type UstvaSource = TaxFields & {
     }
   }
 }
-/** Abgeleitete amtliche Formularsicht USt 1 A 2026 (API `official_form`). */
+/** Abgeleitete amtliche Formularsicht USt 1 A des Meldejahres (API `official_form`). */
 export type UstvaOfficialFormField = {
   line: number
   kz: string | null
@@ -47,7 +47,7 @@ export type UstvaOfficialFormField = {
   rule: string
 }
 export type UstvaOfficialForm = {
-  form: "USt 1 A 2026"
+  form: `USt 1 A ${string}`
   version: string
   source: string
   status: "preview"
@@ -63,7 +63,8 @@ export type UstvaOfficialForm = {
   notes: string[]
 }
 export type UstvaReport = Record<UstvaMoneyField, number> & {
-  schema: "2026"
+  /** Formularjahr, gleich dem Jahr des Zeitraums (eines aus `supported_years`). */
+  schema: string
   status: "preview"
   submission_ready: false
   period: string
@@ -87,12 +88,15 @@ export type UstvaReport = Record<UstvaMoneyField, number> & {
   warn: string[]
   /** Nur in der Vorschau-Antwort, nicht Teil des Fingerprints. */
   official_form?: UstvaOfficialForm | null
+  /** Anzeigeangaben je Quellbuchung (Belegnummer, Text, Konten), nicht Teil des Fingerprints. */
+  source_labels?: Record<string, UstvaSourceLabel>
   monthly_services?: {
     kz81_basis_19: number
     kz81_tax_19: number
     sources: { invoice: { id: string; number: string } }[]
   }
 }
+export type UstvaSourceLabel = { document_number: string | null; notes: string | null; account: string | null; counter_account: string | null }
 export type TaxLine = {
   label: string
   basis?: UstvaMoneyField
@@ -179,10 +183,16 @@ function validMoneyTotals(value: unknown): value is UstvaMoneyTotals {
   return record(value) && ustvaMoneyFields.every((field) => Number.isSafeInteger(value[field]))
 }
 
-export function parseUstvaReport(value: unknown, period: string, method: TaxMethod): UstvaReport {
+/**
+ * Prüft die Vorschau. Das Formularjahr steht nicht fest im Code: Es muss das
+ * Jahr des Zeitraums sein und, wenn bekannt, in `supportedYears` stehen
+ * (`supported_years` der API, dort `USTVA_FORM_YEARS`).
+ */
+export function parseUstvaReport(value: unknown, period: string, method: TaxMethod, supportedYears?: readonly string[]): UstvaReport {
   const invalid = () => new Error("Die Umsatzsteuerberechnung enthält unvollständige oder widersprüchliche Daten. Bitte neu laden.")
-  if (!record(value) || !/^2026-(0[1-9]|1[0-2]|Q[1-4])$/.test(period)
-    || value.schema !== "2026" || value.status !== "preview" || value.submission_ready !== false
+  const year = /^(\d{4})-(0[1-9]|1[0-2]|Q[1-4])$/.exec(period)?.[1]
+  if (!record(value) || !year || (supportedYears && !supportedYears.includes(year))
+    || value.schema !== year || value.status !== "preview" || value.submission_ready !== false
     || value.period !== period || value.method !== method
     || typeof value.mapping_version !== "string" || !value.mapping_version
     || typeof value.snapshot_hash !== "string" || !/^[a-f0-9]{64}$/.test(value.snapshot_hash)
@@ -249,7 +259,168 @@ const issueLabels: Record<string, string> = {
   unexpected_tax_on_exempt_supply: "Für einen steuerfreien Umsatz ist ein Steuerbetrag erfasst.",
   invoice_correction_refund_evidence_invalid: "Die Nachweise zur Rechnungskorrektur oder Rückzahlung sind unvollständig.",
   paid_cancellation_requires_refund_evidence: "Das Storno einer bezahlten Rechnung benötigt einen belegten Rückzahlungsvorgang.",
+  tax_component_provenance_invalid: "Die gespeicherten Steuerzeilen einer Buchung passen nicht zu ihrem Steuerfall. Prüfe die Buchung in der Buchhaltung und kontiere sie bei Bedarf neu.",
 }
 export function taxIssueLabel(reason: string): string {
   return issueLabels[reason] ?? (reason.includes(" ") ? reason : "Dieser Vorgang muss vor einer steuerlichen Verwendung geprüft werden.")
+}
+
+/** Kz 83 so, wie sie im Formular steht, und der ungerundete Journalwert daneben. */
+export function kz83(report: UstvaReport): { value: number; journal: number; rounded: boolean } {
+  const field = report.official_form?.fields.find((item) => item.kz === "83")
+  if (!field || !Number.isSafeInteger(field.minor)) return { value: report.kz83_balance, journal: report.kz83_balance, rounded: false }
+  return { value: field.minor, journal: report.kz83_balance, rounded: field.minor !== report.kz83_balance }
+}
+
+// Serverhinweise, die die Seite schon selbst sagt (Vorschau, Entwürfe, Rundung), fallen weg.
+// Die nicht berechneten Kennzahlen bekommen einen Satz ohne Fachcode.
+const REDUNDANT_NOTE = [/^Nur (Rechen)?[Vv]orschau/, /^Die (Vorschau|Berechnung) enthält Entwürfe/, /^Bemessungsgrundlagen in vollen Euro/, /^Die Steuer zu Kz 81/]
+export function ustvaNotes(report: UstvaReport): string[] {
+  const notes = [...(report.official_form?.notes ?? []), ...report.warn.filter((warning) => !report.blocking_issues.some((issue) => issue.reason === warning))]
+  return [...new Set(notes.flatMap((note) => {
+    if (REDUNDANT_NOTE.some((pattern) => pattern.test(note))) return []
+    if (note.includes("not_modelled")) return ["Nicht berechnet: Sondervorauszahlung (Kz 39), nicht steuerbare Umsätze (Kz 21, 45) und steuerfreie Umsätze ohne Vorsteuerabzug (Kz 48). Trag sie bei Bedarf selbst in ELSTER ein."]
+    return [note.replace(/Perioden-Lock/g, "Monatssperre").replace(/Meldeakte/g, "Abgabeakte")]
+  }))]
+}
+
+/** Monate eines Meldezeitraums: `2026-Q3` → 2026-07, 2026-08, 2026-09. */
+export function periodMonths(period: string): string[] {
+  const quarter = /^(\d{4})-Q([1-4])$/.exec(period)
+  if (!quarter) return /^\d{4}-\d{2}$/.test(period) ? [period] : []
+  const first = (Number(quarter[2]) - 1) * 3 + 1
+  return [0, 1, 2].map((offset) => `${quarter[1]}-${String(first + offset).padStart(2, "0")}`)
+}
+
+// Abgabeakte (apps/api/src/filings/contract.md). Nur die Felder, die das Web liest.
+export type FilingEvent = { id: string; type: "submitted" | "accepted" | "rejected"; document_id: string; reference: string; note: string; created_by: string; created_at: string }
+export type Filing = {
+  id: string
+  kind: "ustva"
+  period: string
+  method: TaxMethod
+  version: number
+  replaces_id: string | null
+  reason: string
+  created_by: string
+  created_at: string
+  snapshot_hash: string
+  status: "prepared" | "submitted" | "accepted" | "rejected"
+  events: FilingEvent[]
+  snapshot: { kz83_balance?: number; draft_booking_count?: number }
+  official_form?: { fields?: UstvaOfficialFormField[] } | null
+}
+const filingStatuses = new Set(["prepared", "submitted", "accepted", "rejected"])
+export function parseFiling(value: unknown): Filing {
+  const invalid = () => new Error("Die Abgabeakte konnte nicht gelesen werden. Bitte neu laden.")
+  if (!record(value) || typeof value.id !== "string" || value.kind !== "ustva" || typeof value.period !== "string"
+    || (value.method !== "soll" && value.method !== "ist") || !Number.isSafeInteger(value.version)
+    || typeof value.snapshot_hash !== "string" || typeof value.created_at !== "string"
+    || typeof value.status !== "string" || !filingStatuses.has(value.status) || !Array.isArray(value.events)
+    || value.events.some((event) => !record(event) || typeof event.type !== "string" || typeof event.created_at !== "string")) throw invalid()
+  return value as Filing
+}
+export function filingSubmittedAt(filing: Filing | null | undefined): string | null {
+  return filing?.events.find((event) => event.type === "submitted")?.created_at ?? null
+}
+/** Neueste Version je Zeitraum (eine Meldekette pro Zeitraum, Methode steht auf jeder Version). */
+export function latestFilings(filings: Filing[]): Map<string, Filing> {
+  const latest = new Map<string, Filing>()
+  for (const filing of filings) {
+    const current = latest.get(filing.period)
+    if (!current || filing.version > current.version) latest.set(filing.period, filing)
+  }
+  return latest
+}
+/** Letzte Version mit Übermittlung: Sie bestimmt „Gemeldet am“, auch wenn danach ein Entwurf angelegt wurde. */
+export function lastSubmitted(filings: Filing[], period: string): Filing | null {
+  return filings.filter((filing) => filing.period === period && filingSubmittedAt(filing))
+    .sort((a, b) => b.version - a.version)[0] ?? null
+}
+
+const filingErrors: Record<string, string> = {
+  filing_stale: "Seit der Berechnung hat sich der Datenstand geändert. Bitte neu berechnen und die Zahlen erneut prüfen.",
+  filing_blocked: "Offene Prüfhinweise blockieren die Erfassung. Kläre sie zuerst.",
+  filing_version_conflict: "Für diesen Zeitraum gibt es inzwischen eine neuere Abgabeakte. Bitte neu laden.",
+  filing_event_conflict: "Diese Abgabe ist bereits als übermittelt erfasst.",
+  filing_evidence_invalid: "Der Nachweis ist nicht lesbar. Bitte die Datei erneut hochladen.",
+  payload_too_large: "Der Nachweis ist größer als 25 MB.",
+  not_found: "Der Nachweis oder die Abgabeakte wurde nicht gefunden.",
+  bad_period: "Für diesen Zeitraum kann OpenFibu keine Abgabeakte anlegen.",
+  forbidden: "Nur der Inhaber kann eine Abgabe erfassen.",
+}
+export function filingError(code: string, status?: number): string {
+  if (status === 403) return filingErrors.forbidden
+  return filingErrors[code] ?? "Die Abgabe konnte nicht erfasst werden. Bitte erneut versuchen."
+}
+
+const exportErrors: Record<string, string> = {
+  contains_drafts: "Der Zeitraum enthält Entwürfe. Bestätige den Export mit Entwürfen ausdrücklich.",
+  ustva_blocked: "Offene Prüfhinweise blockieren den Export. Kläre sie zuerst.",
+  official_form_unavailable: "Für diesen Zeitraum gibt es keine Formularwerte.",
+  own_company_missing: "Im Firmenprofil fehlt dein Unternehmen. Leg es unter Einstellungen > Unternehmen an.",
+  own_company_ambiguous: "Es gibt mehr als ein Firmenprofil. Wähle das Unternehmen für die Meldung.",
+  tax_state_unsupported: "ELSTER-XML gibt es derzeit nur für Unternehmen mit sächsischer Steuernummer.",
+  tax_number_format_unsupported: "Die Steuernummer im Firmenprofil hat kein bekanntes Format (z. B. 201/123/45678).",
+}
+export class ElsterExportFailure extends Error {
+  constructor(public code: string, public candidates: { id: string; name: string }[] = [], message?: string) { super(message ?? exportErrors[code] ?? "Das ELSTER-XML konnte nicht erstellt werden. Bitte erneut versuchen.") }
+}
+
+/** Text der API, wenn für das Jahr kein amtliches Formular freigegeben ist (409 `official_form_unavailable`). */
+export function ustvaUnavailableMessage(body: unknown): string | null {
+  if (!record(body) || body.error !== "official_form_unavailable") return null
+  return typeof body.message === "string" && body.message.trim() ? body.message : exportErrors.official_form_unavailable
+}
+
+/** Jahre mit amtlichem Formular laut API (`GET /v1/ustva/cases`, Feld `supported_years`). */
+export async function fetchUstvaYears(signal: AbortSignal): Promise<string[]> {
+  const response = await fetch("/v1/ustva/cases", { method: "GET", credentials: "same-origin", mode: "same-origin", cache: "no-store", redirect: "error", signal })
+  if (!response.ok) throw new Error("ustva_cases_unavailable")
+  const data = await response.json() as { supported_years?: unknown }
+  return Array.isArray(data.supported_years) ? data.supported_years.filter((year): year is string => typeof year === "string" && /^\d{4}$/.test(year)) : []
+}
+
+export async function downloadElsterXml(params: { period: string; method: TaxMethod; allowDrafts: boolean; corrected: boolean; companyId?: string }, signal: AbortSignal) {
+  // Das Bundesland leitet die API aus Steuernummer und Postleitzahl im Firmenprofil ab.
+  const query = new URLSearchParams({ month: params.period, method: params.method })
+  if (params.allowDrafts) query.set("allow_drafts", "true")
+  if (params.corrected) query.set("corrected", "true")
+  if (params.companyId) query.set("company_id", params.companyId)
+  const response = await fetch(`/v1/ustva/export?${query}`, { method: "GET", credentials: "same-origin", mode: "same-origin", redirect: "error", cache: "no-store", signal })
+  if (!response.ok) {
+    const data = await response.json().catch(() => null) as { error?: unknown; candidates?: unknown } | null
+    const candidates = Array.isArray(data?.candidates) ? data.candidates.filter((item): item is { id: string; name: string } => record(item) && typeof item.id === "string" && typeof item.name === "string") : []
+    throw new ElsterExportFailure(response.status === 401 ? "unauthorized" : typeof data?.error === "string" ? data.error : "request_failed", candidates, ustvaUnavailableMessage(data) ?? undefined)
+  }
+  const disposition = response.headers.get("Content-Disposition") ?? ""
+  const filename = /filename="([^"]+)"/.exec(disposition)?.[1] ?? `ustva-${params.period}-elster.xml`
+  return { blob: await response.blob(), filename }
+}
+
+export type FilingState =
+  | { kind: "none" }
+  | { kind: "submitted"; at: string; filing: Filing; correction: boolean }
+
+const formValues = (fields: UstvaOfficialFormField[] | undefined) =>
+  new Map((fields ?? []).filter((field) => field.kz).map((field) => [field.kz as string, field.minor]))
+
+/**
+ * „Gemeldet am“ aus dem Ereignis `submitted` der letzten übermittelten Version.
+ * „Berichtigung nötig“ nur, wenn sich die Formularwerte seitdem geändert haben.
+ * Ein reiner Statuswechsel (Entwurf → festgeschrieben beim Sperren) ändert den
+ * Fingerabdruck, aber keine gemeldete Zahl, und braucht keine Berichtigung.
+ */
+export function filingState(filings: Filing[] | null, report: UstvaReport): FilingState {
+  const filing = filings ? lastSubmitted(filings, report.period) : null
+  const at = filingSubmittedAt(filing)
+  if (!filing || !at) return { kind: "none" }
+  // Eine Vergleichsrechnung mit anderer Besteuerungsart ist kein Berichtigungsgrund.
+  if (filing.snapshot_hash === report.snapshot_hash || filing.method !== report.method) return { kind: "submitted", at, filing, correction: false }
+  const before = formValues(filing.official_form?.fields)
+  const now = formValues(report.official_form?.fields)
+  const correction = before.size && now.size
+    ? [...new Set([...before.keys(), ...now.keys()])].some((kz) => (before.get(kz) ?? 0) !== (now.get(kz) ?? 0))
+    : filing.snapshot.kz83_balance !== report.kz83_balance
+  return { kind: "submitted", at, filing, correction }
 }

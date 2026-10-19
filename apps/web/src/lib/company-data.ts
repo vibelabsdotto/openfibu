@@ -1,4 +1,5 @@
-import { isIsoDate, minorInput, parseMinor, type ArchiveMetadata } from "@/lib/invoices"
+import { formatMinor } from "@/lib/format"
+import { parseMinor, type ArchiveMetadata } from "@/lib/invoices"
 
 export type ContactType = "customer" | "supplier" | "own" | "insurance" | "other"
 export type ContactAddress = {
@@ -57,15 +58,20 @@ export type Product = ArchiveMetadata & {
   net_price_eur: string
   tax_rate: number
   active: boolean
+  /** Opaque version for the update check (articles have no updated_at). */
+  version: string
 }
 export const contactTypeLabels: Record<ContactType, string> = {
-  customer: "Kunde", supplier: "Lieferant", own: "Eigenes Unternehmen",
+  customer: "Kunde", supplier: "Lieferant", own: "Firmenprofil",
   insurance: "Versicherung", other: "Sonstiges",
 }
+/** Kontaktarten, die das UI anbietet. Versicherung und Sonstiges haben keinen
+ * Leser; gespeicherte Werte bleiben im Payload erhalten. */
+export const editableContactTypes = ["customer", "supplier"] as const satisfies readonly ContactType[]
 export const addressKindLabels = { billing: "Rechnungsadresse", shipping: "Lieferadresse", other: "Weitere Adresse" }
 export const companyDetailLabels = {
-  legal_name: "Vollständiger Firmenname", managing_director: "Geschäftsführung",
-  registered_office: "Satzungssitz", commercial_register: "Handelsregister",
+  legal_name: "Firmierung auf Rechnungen", managing_director: "Geschäftsführung",
+  registered_office: "Sitz der Gesellschaft", commercial_register: "Handelsregister",
   tax_id: "USt-IdNr.", tax_number: "Steuernummer", iban: "IBAN", bic: "BIC",
 } as const
 export type CompanyDetailField = keyof typeof companyDetailLabels
@@ -107,15 +113,27 @@ export function contactForm(contact?: Contact, own = false): ContactForm {
     roles: [...(contact?.roles ?? [])],
     company_details: Object.fromEntries(Object.keys(companyDetailLabels).map((key) => [key, contact?.company_details?.[key as CompanyDetailField] ?? ""])) as Record<CompanyDetailField, string>,
     person_details: {
-      first_name: contact?.person_details?.first_name ?? "", last_name: contact?.person_details?.last_name ?? "",
+      ...personName(contact),
       birth_date: contact?.person_details?.birth_date ?? "", position: contact?.person_details?.position ?? "",
     },
   }
+}
+/** Persons are named by first and last name only. Older entries with just a
+ * display name get it split on the last space, so nothing is lost on save. */
+function personName(contact?: Contact) {
+  const first = contact?.person_details?.first_name ?? "", last = contact?.person_details?.last_name ?? ""
+  if (first || last || contact?.entity_type !== "person") return { first_name: first, last_name: last }
+  const name = contact.display_name.trim(), split = name.lastIndexOf(" ")
+  return split < 0 ? { first_name: "", last_name: name } : { first_name: name.slice(0, split), last_name: name.slice(split + 1) }
+}
+export function personDisplayName(form: ContactForm) {
+  return `${form.person_details.first_name.trim()} ${form.person_details.last_name.trim()}`.trim()
 }
 export function contactPayload(form: ContactForm, own = false, initial?: Contact): ContactPayload {
   const { company_details, person_details, ...common } = structuredClone(form)
   return {
     ...common,
+    ...(form.entity_type === "person" ? { display_name: personDisplayName(form) } : {}),
     types: [...new Set([...common.types, ...((own || initial?.types.includes("own")) ? ["own" as const] : [])])],
     ...(form.entity_type === "company"
       ? { company_details }
@@ -124,38 +142,61 @@ export function contactPayload(form: ContactForm, own = false, initial?: Contact
 }
 export function contactIssues(form: ContactForm): EditorIssues {
   const issues: EditorIssues = {}
-  if (!form.display_name.trim()) issues.display_name = "Bitte einen Namen angeben."
+  if (form.entity_type === "person" ? !personDisplayName(form) : !form.display_name.trim())
+    issues[form.entity_type === "person" ? "last_name" : "display_name"] = "Bitte einen Namen angeben."
   if (form.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email)) issues.email = "Bitte eine gültige E-Mail-Adresse angeben."
-  if (form.entity_type === "person" && form.person_details.birth_date && !isIsoDate(form.person_details.birth_date)) issues.birth_date = "Bitte ein gültiges Geburtsdatum angeben."
   form.addresses.forEach((address, index) => {
-    if (!address.country.trim()) issues[`address.${index}.country`] = "Bitte das Land angeben."
+    if (!address.country.trim()) issues[`address.${index}.country`] = "Bitte das Land auswählen."
   })
   return issues
+}
+/** Unit price for lists: cents as usual, up to four decimals when the stored
+ * price has them (0,0125 € stays 0,0125 €, not 0,01 €). */
+export function formatUnitPrice(minor: number): string {
+  if (!Number.isSafeInteger(minor) || minor % 100 === 0) return formatMinor(minor)
+  const value = BigInt(Math.abs(minor))
+  const decimals = String(value % BigInt(10000)).padStart(4, "0").replace(/0$/, "")
+  // formatMinor supplies grouping, currency sign and minus; only the decimals differ.
+  return formatMinor(Number((minor < 0 ? -value : value) / BigInt(100) * BigInt(100))).replace(/,\d{2}(?=\D*$)/, `,${decimals}`)
+}
+export const productTaxRates = [19, 7, 0] as const
+/** Price input: two decimals, more only when the stored price has them. */
+function priceInput(minor: number) {
+  const value = BigInt(Math.abs(minor))
+  const fraction = String(value % BigInt(10000)).padStart(4, "0").replace(/0{1,2}$/, "")
+  const whole = (value / BigInt(10000)).toLocaleString("de-DE")
+  return `${minor < 0 ? "-" : ""}${whole},${fraction.padEnd(2, "0")}`
 }
 export function productForm(product?: Product): ProductForm {
   return {
     name: product?.name ?? "", description: product?.description ?? "", unit: product?.unit ?? "Stk",
-    price: product ? (product.net_price < 0 ? `-${minorInput(-product.net_price)}` : minorInput(product.net_price)) : "0,0000",
-    tax_rate: String(product?.tax_rate ?? 19).replace(".", ","), active: product?.active ?? true,
+    price: product ? priceInput(product.net_price) : "",
+    tax_rate: String(product?.tax_rate ?? 19), active: product?.active ?? true,
   }
 }
 function productMinor(value: string) {
-  const text = value.trim()
-  return Number(text.startsWith("-") ? -parseMinor(text.slice(1)) : parseMinor(text))
+  let text = value.trim().replace(/\s|€/g, "")
+  const negative = text.startsWith("-")
+  if (negative) text = text.slice(1)
+  // Accept German thousands separators ("1.200,00"); the decimal comma stays.
+  if (/^\d{1,3}(?:\.\d{3})+(?:,\d*)?$/.test(text)) text = text.replace(/\./g, "")
+  if (!text) throw new Error("Bitte einen Nettopreis angeben.")
+  let minor: bigint
+  try { minor = parseMinor(text) } catch { throw new Error("Bitte einen Preis wie 1.200,00 angeben.") }
+  return Number(negative ? -minor : minor)
 }
 export function productIssues(form: ProductForm): EditorIssues {
   const issues: EditorIssues = {}
   if (!form.name.trim()) issues.name = "Bitte einen Produktnamen angeben."
   if (!form.unit.trim()) issues.unit = "Bitte eine Einheit angeben."
   try { productMinor(form.price) } catch (error) { issues.price = error instanceof Error ? error.message : "Bitte den Nettopreis prüfen." }
-  const rate = form.tax_rate.trim().replace(",", ".")
-  if (!/^\d+(?:\.\d{1,2})?$/.test(rate) || Number(rate) > 100) issues.tax_rate = "Steuersatz zwischen 0 und 100 mit höchstens zwei Nachkommastellen angeben."
+  if (!Number.isFinite(Number(form.tax_rate))) issues.tax_rate = "Bitte einen Steuersatz auswählen."
   return issues
 }
 export function productPayload(form: ProductForm): ProductPayload {
   return {
     name: form.name, description: form.description, unit: form.unit,
-    net_price: productMinor(form.price), tax_rate: Number(form.tax_rate.trim().replace(",", ".")), active: form.active,
+    net_price: productMinor(form.price), tax_rate: Number(form.tax_rate), active: form.active,
   }
 }
 function canonical(value: unknown): unknown {
@@ -164,39 +205,16 @@ function canonical(value: unknown): unknown {
   return value
 }
 export function sameCompanyData(a: unknown, b: unknown) { return JSON.stringify(canonical(a)) === JSON.stringify(canonical(b)) }
-function normalizedContact(payload: ContactPayload) {
-  return {
-    ...payload,
-    addresses: [...payload.addresses].sort((a, b) => a.id.localeCompare(b.id)),
-    types: [...new Set(payload.types)].sort(), roles: [...new Set(payload.roles)].sort(),
-  }
-}
-export function matchesContact(saved: Contact, payload: ContactPayload): boolean {
-  return sameCompanyData(normalizedContact(contactPayload(contactForm(saved))), normalizedContact(payload))
-}
-export function matchesProduct(saved: Product, payload: ProductPayload): boolean {
-  const { name, description, unit, net_price, tax_rate, active } = saved
-  return sameCompanyData({ name, description, unit, net_price, tax_rate, active }, payload)
-}
-/** Ignore DB array ordering, but keep all values and the protected logo reference. */
-export function companyDataSnapshot(record: CompanyDataRecord): unknown {
-  if (!("entity_type" in record)) return record
-  return {
-    ...normalizedContact(contactPayload(contactForm(record))),
-    id: record.id, updated_at: record.updated_at,
-    logo_path: record.company_details?.logo_path ?? "",
-  }
-}
 export function validateCompanyData(kind: "contacts", value: unknown, id?: string): Contact
 export function validateCompanyData(kind: "articles", value: unknown, id?: string): Product
 export function validateCompanyData(kind: CompanyDataKind, value: unknown, id?: string): CompanyDataRecord
 export function validateCompanyData(kind: CompanyDataKind, value: unknown, id?: string): CompanyDataRecord {
   const row = value as CompanyDataRecord | null
-  const fail = () => { throw new Error("Die gespeicherten Unternehmensdaten konnten nicht bestätigt werden.") }
+  const fail = () => { throw new Error("Die gespeicherten Angaben konnten nicht bestätigt werden.") }
   if (!row || !isCompanyDataId(row.id) || (id !== undefined && row.id !== id)) return fail()
   if (kind === "articles") {
     const product = row as Product
-    if (![product.name, product.description, product.unit, product.net_price_eur].every((item) => typeof item === "string") ||
+    if (![product.name, product.description, product.unit, product.net_price_eur, product.version].every((item) => typeof item === "string") ||
       !Number.isSafeInteger(product.net_price) || !Number.isFinite(product.tax_rate) || typeof product.active !== "boolean") return fail()
     return product
   }

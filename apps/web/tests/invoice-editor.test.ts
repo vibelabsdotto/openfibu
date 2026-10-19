@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { createHash } from "node:crypto"
-import { changeTaxRegime, draftForm, draftPayload, InvoiceFieldError, matchesDraft, previewTotals, type DraftPayload, type Invoice } from "@/lib/invoices"
+import { changeTaxRegime, draftForm, draftPayload, duePreview, InvoiceFieldError, matchesDraft, previewTotals, type DraftPayload, type Invoice } from "@/lib/invoices"
 import { invoiceCountries } from "@/lib/invoice-countries"
 import { downloadInvoiceAttachment, invoiceAttachmentIssue, InvoiceAttachmentUploadError, listInvoiceAttachments, MAX_INVOICE_ATTACHMENT_BYTES, readAttempt, readConfirmedDraft, readInvoiceAttachment, uploadInvoiceAttachment, type InvoiceAttachment } from "@/lib/invoice-api"
 
@@ -81,9 +81,9 @@ describe("Invoice editor wire and exact readback regressions", () => {
     form.items[0].name = ""
     expect(draftPayload(form).items[0]).toMatchObject({ name: "", description: "" })
     const blank = draftPayload(draftForm())
-    expect(blank).toMatchObject({ contact_id: null, seller_contact_id: null, issue_date: null, payment_terms: null })
-    expect(blank.items[0]).toMatchObject({ net_price: null, quantity: null, tax_rate: null, service_period_start: null, service_period_end: null })
-    expect(matchesDraft({ ...saved(blank), due_date: null }, blank)).toBe(true)
+    expect(blank).toMatchObject({ contact_id: null, seller_contact_id: null, issue_date: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), payment_terms: { kind: "relative", days: 14 } })
+    expect(blank.items[0]).toMatchObject({ net_price: null, quantity: "1", tax_rate: "19", service_period_start: null, service_period_end: null })
+    expect(matchesDraft({ ...saved(blank), due_date: duePreview(draftForm(saved(blank))) }, blank)).toBe(true)
     form.items[0].description = "Legacy description"
     expect(draftPayload(form).items[0].description).toBe("Legacy description")
   })

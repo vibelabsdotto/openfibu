@@ -6,7 +6,7 @@ export type LockIssue = { id: string; code: string; message: string }
 export type LockPreview = { version: "period-lock-v1"; period: string; period_state: Period; fingerprint: string; ids: string[]; can_lock: boolean; items: JournalRow[]; blocking_issues: LockIssue[]; warning_issues: LockIssue[]; unlock_mode: "additions_only" }
 export type LockIntent = { owner: BookkeepingOwner; period: string; payload: { version: "period-lock-v1"; expected_fingerprint: string; idempotency_key: string; note: string }; ids: string[]; items: JournalRow[] }
 export type LockResult = { version: "period-lock-v1"; period: string; ids: string[]; committed: true; replayed: boolean; locked: boolean; period_state: Period; unlock_mode: "additions_only" }
-const invalid = () => new BookkeepingUiError("Der Periodenauftrag konnte nicht vollständig bestätigt werden. Nicht mit einem neuen Schlüssel wiederholen.")
+const invalid = () => new BookkeepingUiError("Die Monatssperre konnte nicht vollständig bestätigt werden. Nicht mit einem neuen Schlüssel wiederholen.")
 export const lockStorageKey = (owner: BookkeepingOwner) => `va:period-lock:${ownerKey(owner)}`
 function validItems(ids: string[], items: JournalRow[]) {
   // The server expands the month to complete economic groups and reversal

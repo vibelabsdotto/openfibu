@@ -36,7 +36,7 @@ export function DocumentDelete({ document: doc, owner, disabled, dirty, onGuard,
   const ownPending = pending?.document.id === doc.id
   const reason = documentDeleteBlockReason(doc)
     ?? (pending && !ownPending ? "Prüfe zuerst den offenen Löschauftrag in der Belegübersicht."
-      : dirty ? "Speichere oder verwirf zuerst die Beschreibung."
+      : dirty ? "Speichere oder verwirf zuerst deine Änderungen."
         : disabled ? "Schließe zuerst den offenen Speicherauftrag ab."
           : rejected ? "Löschen wurde abgelehnt. Schließe den Beleg und öffne ihn neu, um den aktuellen Stand zu sehen." : null)
 
@@ -80,22 +80,21 @@ export function DocumentDelete({ document: doc, owner, disabled, dirty, onGuard,
 
   if ((recoveryOnly || doc.archived) && !ownPending) return null
   return <section aria-label="Beleg löschen" className="flex max-w-xs flex-col items-start gap-1">
-    {!initiallyOpen && <><Button ref={trigger} type="button" variant="destructive" disabled={busy || (!ownPending && !!reason)} aria-describedby={reasonId} onClick={() => setOpen(true)}>
+    {!initiallyOpen && <><Button ref={trigger} type="button" variant="destructive" disabled={busy || (!ownPending && !!reason)} aria-describedby={ownPending || reason ? reasonId : undefined} onClick={() => setOpen(true)}>
       <Trash2Icon data-icon="inline-start" />{ownPending ? "Löschstatus prüfen" : "Löschen"}
     </Button>
-    <p id={reasonId} className={ownPending || reason ? "text-xs text-muted-foreground" : "sr-only"}>
-      {ownPending ? "Löschung noch nicht bestätigt. Prüfe den Status, statt erneut zu löschen."
-        : reason ?? "Löscht Beleg und Originaldatei."}
-    </p></>}
+    {(ownPending || reason) && <p id={reasonId} className="text-xs text-muted-foreground">
+      {ownPending ? "Löschung noch nicht bestätigt. Prüfe den Status, statt erneut zu löschen." : reason}
+    </p>}</>}
     <AlertDialog open={open} onOpenChange={(next, details) => { if (busy) details.cancel(); else setOpen(next) }} onOpenChangeComplete={(next) => { if (!next) onClosed?.() }}>
       <AlertDialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto" initialFocus={cancel} finalFocus={() => finalFocus ? finalFocus() : completed.current ? false : trigger.current}>
         <AlertDialogHeader>
           <AlertDialogTitle>{ownPending ? "Löschung noch nicht bestätigt" : "Beleg löschen?"}</AlertDialogTitle>
           <AlertDialogDescription className="[overflow-wrap:anywhere]">
             {ownPending ? "Die Löschung von Beleg " : "Beleg "}
-            <strong>{doc.number || doc.id}</strong>{doc.filename ? ` (${doc.filename})` : ""}
+            <strong>{doc.number || "ohne Nummer"}</strong>{doc.filename ? ` (${doc.filename})` : ""}
             {ownPending ? " ist vielleicht schon ausgeführt. Die Prüfung liest nur diesen Beleg zurück und löscht nichts erneut."
-              : " und seine Originaldatei werden endgültig gelöscht. Historie und andere Vorgänge bleiben erhalten."}
+              : " und seine Originaldatei werden endgültig gelöscht. Die Belegnummer wird nicht neu vergeben."}
           </AlertDialogDescription>
         </AlertDialogHeader>
         {error && <Alert variant="destructive"><AlertTitle>{ownPending ? "Löschstatus ungeklärt" : "Beleg nicht gelöscht"}</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>}

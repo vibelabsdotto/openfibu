@@ -59,7 +59,7 @@ type InvoiceAssignProps = {
 const payableStatuses = ["final", "sent", "partial", "overdue", "paid"]
 const storageProblem = "Der offene Zahlungsauftrag lässt sich nicht sicher lesen oder speichern. Sende keine neue Zahlung, sondern kläre ihn in der ursprünglichen Sitzung."
 const unconfirmed = "Der Zahlungsauftrag ist noch nicht bestätigt und kann schon gespeichert sein. Prüfe den gespeicherten Stand oder setze denselben Auftrag unverändert fort."
-const mismatch = "Zahlungsauftrag, Rechnung, Kontobewegung und Journal passen nicht zusammen. Sende keine neue Zahlung und kläre den ursprünglichen Auftrag fachlich."
+const mismatch = "Zahlungsauftrag, Rechnung, Umsatz und Journal passen nicht zusammen. Sende keine neue Zahlung und kläre den ursprünglichen Auftrag fachlich."
 const storageKey = (owner: BookkeepingOwner, bankId: string) => `va:bookkeeping:invoice-assignment:${ownerKey(owner)}:${bankId}`
 const integer = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value)
 
@@ -326,7 +326,7 @@ function InvoiceAssignSession({ owner, row, opener, onSaved, onClosed }: Invoice
       // Clear only the exact intent whose readbacks just succeeded.
       clearConfirmed(success)
       setCompleted(true); setPending(null); setConfirmed(false)
-      toast.add({ title: "Zahlung erfasst", description: "Rechnungsstand und Journalentwürfe sind bestätigt. Festgeschrieben wird mit der Periodensperre.", type: "success", timeout: 6000 })
+      toast.add({ title: "Zahlung erfasst", description: "Rechnungsstand und Journalentwürfe sind bestätigt. Festgeschrieben wird mit der Monatssperre.", type: "success", timeout: 6000 })
       onSaved()
     }).catch((cause) => {
       if (!signal.aborted) setError(bookkeepingError(cause))
@@ -374,7 +374,7 @@ function InvoiceAssignSession({ owner, row, opener, onSaved, onClosed }: Invoice
       if (!validInvoice(invoice) || invoice.monthly_service !== false || !sameJson(invoiceSnapshot(invoice), chosen) ||
         !validBankDetail(bank, row.id) || !sourceAvailable(bank) || !sameBankSource(bank, row)) {
         setConfirmed(false)
-        throw new BookkeepingUiError("Rechnung oder Kontobewegung haben sich geändert, es wurde keine Zahlung gesendet. Lade die Rechnungen neu, wähle die Rechnung erneut und bestätige.")
+        throw new BookkeepingUiError("Rechnung oder Umsatz haben sich geändert, es wurde keine Zahlung gesendet. Lade die Rechnungen neu, wähle die Rechnung erneut und bestätige.")
       }
       const intent: PendingAssignment = freeze(structuredClone({
         version: 1 as const, owner, bank, invoice: chosen,
@@ -412,7 +412,7 @@ function InvoiceAssignSession({ owner, row, opener, onSaved, onClosed }: Invoice
     <TooltipContent>Neu laden und Auswahl zurücksetzen</TooltipContent>
   </Tooltip>
   return <BookkeepingDrawer title={pending ? "Zahlungsauftrag prüfen" : "Rechnung zuordnen"}
-    description="Erfasst die Zahlung zur Rechnung. Ihre Journalentwürfe werden erst mit der Periodensperre festgeschrieben."
+    description="Erfasst die Zahlung zur Rechnung. Ihre Journalentwürfe werden erst mit der Monatssperre festgeschrieben."
     opener={opener} onClosed={onClosed} busy={busy} dirty={!!pending || confirmed}
     footer={pending ? <>
       <Button variant="outline" className="h-auto min-h-8 whitespace-normal" disabled={busy || completed} onClick={() => recover(false)}>Gespeicherten Stand prüfen</Button>
@@ -431,8 +431,8 @@ function InvoiceAssignSession({ owner, row, opener, onSaved, onClosed }: Invoice
       </dl>
       <SourceLinks owner={owner} sources={[{ kind: "invoice", id: pending.invoice.id, label: pending.invoice.number ?? "Rechnungsdetails" }]} documents={[]} />
     </> : <>
-      <Alert role="status"><AlertTitle>Erzeugt geschützte Journalentwürfe</AlertTitle><AlertDescription>Festgeschrieben werden sie erst mit der Periodensperre. Korrekturen laufen über die Rechnung, eine zweite Erlösbuchung entsteht nicht.</AlertDescription></Alert>
-      {!available && <Alert role="status"><AlertTitle>Keine neue Zahlung aus dieser Kontobewegung</AlertTitle><AlertDescription>Das geht nur bei einem unbenutzten EUR-Zahlungseingang ohne Buchungen. Offene Aufträge kannst du weiter prüfen.</AlertDescription></Alert>}
+      <Alert role="status"><AlertTitle>Erzeugt geschützte Journalentwürfe</AlertTitle><AlertDescription>Festgeschrieben werden sie erst mit der Monatssperre. Korrekturen laufen über die Rechnung, eine zweite Erlösbuchung entsteht nicht.</AlertDescription></Alert>
+      {!available && <Alert role="status"><AlertTitle>Keine neue Zahlung aus diesem Umsatz</AlertTitle><AlertDescription>Das geht nur bei einem unbenutzten EUR-Zahlungseingang ohne Buchungen. Offene Aufträge kannst du weiter prüfen.</AlertDescription></Alert>}
       <FieldGroup>
         <Field data-disabled={selectionDisabled}>
           <FieldLabel htmlFor={`${id}-invoice`}>Finalisierte Rechnung</FieldLabel>

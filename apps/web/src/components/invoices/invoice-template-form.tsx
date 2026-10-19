@@ -1,7 +1,7 @@
 "use client"
 
-import { useEffect, useMemo, useState } from "react"
-import { PlusIcon, Trash2Icon } from "lucide-react"
+import { useEffect, useMemo, useRef, useState } from "react"
+import { CalendarPlusIcon } from "lucide-react"
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import {
@@ -27,16 +27,8 @@ import {
   FieldError,
   FieldGroup,
   FieldLabel,
-  FieldLegend,
-  FieldSet,
 } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupInput,
-  InputGroupText,
-} from "@/components/ui/input-group"
 import {
   Select,
   SelectContent,
@@ -47,51 +39,60 @@ import {
 } from "@/components/ui/select"
 import { Separator } from "@/components/ui/separator"
 import { Spinner } from "@/components/ui/spinner"
-import { Textarea } from "@/components/ui/textarea"
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
-import type { InvoiceOwner } from "@/lib/invoice-api"
-import { minorInput, type InvoiceContact } from "@/lib/invoices"
+import { clearlyRejected, type InvoiceOwner } from "@/lib/invoice-api"
+import {
+  blankItem,
+  minorInput,
+  parseMinor,
+  type FieldIssue,
+  type InvoiceContact,
+  type ItemForm,
+} from "@/lib/invoices"
 import {
   createTemplate,
   templateError,
   TemplateApiError,
   updateTemplate,
   type InvoiceTemplate,
+  type TemplateItem,
   type TemplateItemPayload,
-  type TemplatePaymentPayload,
+  templateTermsForm,
+  templateTermsPayload,
+  type TemplateTermsForm,
 } from "@/lib/invoice-templates"
-import { ContactPicker } from "./invoice-fields"
+import {
+  ContactPicker,
+  fieldErrors,
+  InvoiceInput,
+  InvoiceItemsFields,
+  InvoiceTextarea,
+  PaymentFields,
+} from "./invoice-fields"
 
 type PeriodChoice = "0" | "-1" | "1" | "custom" | "explicit"
 
-type ItemRow = {
-  key: string
-  description: string
-  name: string
-  quantity: string
-  unit: string
-  price: string
-  taxRate: string
-  exemption: string
+/** Template-only billing period per item; the shared item fields know dates only. */
+type PeriodMeta = {
   periodKind: "month" | "explicit"
   offset: string
   customOffset: boolean
 }
 
-function blankRow(): ItemRow {
+/** Shared invoice item model plus the template period. New rows from the shared fields lack it. */
+type TemplateRow = ItemForm & Partial<PeriodMeta>
+
+const defaultPeriod: PeriodMeta = { periodKind: "month", offset: "0", customOffset: false }
+
+function periodOf(row: TemplateRow): PeriodMeta {
   return {
-    key: crypto.randomUUID(),
-    description: "",
-    name: "",
-    quantity: "1",
-    unit: "Stk",
-    price: "",
-    taxRate: "19",
-    exemption: "",
-    periodKind: "month",
-    offset: "0",
-    customOffset: false,
+    periodKind: row.periodKind ?? defaultPeriod.periodKind,
+    offset: row.offset ?? defaultPeriod.offset,
+    customOffset: row.customOffset ?? defaultPeriod.customOffset,
   }
+}
+
+function blankRow(): TemplateRow {
+  return { ...blankItem(), ...defaultPeriod }
 }
 
 /** "100.0000" → "100", "12.5000" → "12.5": gleicher Wert, lesbarer im Feld. */
@@ -99,27 +100,41 @@ function trimDecimal(value: string): string {
   return /^-?\d+\.\d+$/.test(value) ? value.replace(/\.?0+$/, "") : value
 }
 
-function rowsFromTemplate(template: InvoiceTemplate): ItemRow[] {
+/** Stored net price as editor text, e.g. 1000000 → "100,00". */
+function priceText(item: TemplateItem): string {
+  if (item.net_price != null && Number.isSafeInteger(item.net_price))
+    return minorInput(item.net_price).replace(/(,\d{2}\d*?)0+$/, "$1")
+  return (item.net_price_eur ?? "").replace(".", ",")
+}
+
+/** Minor units (SCALE=4) as API euro text, e.g. 199900 → "19.99". */
+function euroText(minor: bigint): string {
+  const scale = BigInt(10000)
+  const fraction = String(minor % scale).padStart(4, "0").replace(/0+$/, "")
+  return fraction ? `${minor / scale}.${fraction}` : String(minor / scale)
+}
+
+function rowsFromTemplate(template: InvoiceTemplate): TemplateRow[] {
   return template.items.map((item) => {
     const offset =
       item.service_period?.kind === "month"
         ? String(item.service_period.offset)
         : "0"
     return {
-      key: crypto.randomUUID(),
-      description: item.description ?? "",
+      ...blankItem(),
       name: item.name ?? "",
+      description: item.description ?? "",
       quantity:
         item.quantity === null || item.quantity === undefined
           ? ""
-          : String(item.quantity),
+          : trimDecimal(String(item.quantity)),
       unit: item.unit ?? "Stk",
-      price: trimDecimal(item.net_price_eur ?? minorInput(item.net_price).replace(",", ".")),
-      taxRate:
+      price: priceText(item),
+      tax_rate:
         item.tax_rate === null || item.tax_rate === undefined
           ? "19"
-          : String(item.tax_rate),
-      exemption: item.tax_exemption_reason ?? "",
+          : String(Number(item.tax_rate)),
+      tax_exemption_reason: item.tax_exemption_reason ?? "",
       periodKind:
         item.service_period?.kind === "explicit" ? "explicit" : "month",
       offset,
@@ -128,10 +143,10 @@ function rowsFromTemplate(template: InvoiceTemplate): ItemRow[] {
   })
 }
 
-function periodChoice(row: ItemRow): PeriodChoice {
-  if (row.periodKind === "explicit") return "explicit"
-  if (row.customOffset) return "custom"
-  return row.offset === "-1" || row.offset === "1" ? row.offset : "0"
+function periodChoice(period: PeriodMeta): PeriodChoice {
+  if (period.periodKind === "explicit") return "explicit"
+  if (period.customOffset) return "custom"
+  return period.offset === "-1" || period.offset === "1" ? period.offset : "0"
 }
 
 const periodOptions: { value: PeriodChoice; label: string }[] = [
@@ -142,95 +157,28 @@ const periodOptions: { value: PeriodChoice; label: string }[] = [
   { value: "explicit", label: "Beim Entwurf angeben" },
 ]
 
-const taxOptions = [
-  { value: "19", label: "19 %" },
-  { value: "7", label: "7 %" },
-  { value: "0", label: "0 %, steuerfrei" },
-]
+/** Which error paths an edit of an item field resolves. */
+const itemErrorPaths: Partial<Record<keyof TemplateRow, string[]>> = {
+  name: ["name", "description"],
+  description: ["description", "name"],
+  quantity: ["quantity"],
+  unit: ["unit"],
+  price: ["net_price"],
+  price_error: ["net_price"],
+  tax_rate: ["tax_rate", "tax_exemption_reason"],
+  tax_exemption_reason: ["tax_exemption_reason"],
+  service_period_start: ["service_period_start", "service_period"],
+  service_period_end: ["service_period_start", "service_period"],
+  discount: ["discount"],
+  periodKind: ["service_period"],
+  offset: ["service_period"],
+  customOffset: ["service_period"],
+}
+
+const mappedItemPath =
+  /^items\.\d+\.(name|description|quantity|unit|net_price|tax_rate|tax_exemption_reason|service_period|service_period_start|discount)$/
 
 type ServerField = { path: string; message: string }
-
-/** Zahlungsziel als Tage ab Rechnungsdatum oder als eigener Text. */
-export function PaymentTermsFields({
-  idPrefix,
-  kind,
-  days,
-  text,
-  onKind,
-  onDays,
-  onText,
-  daysError,
-  textError,
-  disabled,
-}: {
-  idPrefix: string
-  kind: "relative" | "custom"
-  days: string
-  text: string
-  onKind: (kind: "relative" | "custom") => void
-  onDays: (days: string) => void
-  onText: (text: string) => void
-  daysError?: string
-  textError?: string
-  disabled?: boolean
-}) {
-  return (
-    <FieldGroup className="gap-3">
-      <ToggleGroup
-        aria-label="Art des Zahlungsziels"
-        variant="outline"
-        size="sm"
-        value={[kind]}
-        disabled={disabled}
-        onValueChange={(value) => {
-          const next = value[0]
-          if (next === "relative" || next === "custom") onKind(next)
-        }}
-      >
-        <ToggleGroupItem value="relative" className="text-muted-foreground aria-pressed:text-foreground">Tage ab Rechnungsdatum</ToggleGroupItem>
-        <ToggleGroupItem value="custom" className="text-muted-foreground aria-pressed:text-foreground">Eigener Text</ToggleGroupItem>
-      </ToggleGroup>
-      {kind === "relative" ? (
-        <Field data-invalid={!!daysError}>
-          <FieldLabel htmlFor={`${idPrefix}-days`} className="sr-only">
-            Zahlungsziel in Tagen
-          </FieldLabel>
-          <InputGroup className="max-w-48">
-            <InputGroupInput
-              id={`${idPrefix}-days`}
-              inputMode="numeric"
-              value={days}
-              disabled={disabled}
-              placeholder="14"
-              aria-invalid={!!daysError}
-              onChange={(event) => onDays(event.target.value)}
-            />
-            <InputGroupAddon align="inline-end">
-              <InputGroupText>Tage</InputGroupText>
-            </InputGroupAddon>
-          </InputGroup>
-          <FieldError>{daysError}</FieldError>
-        </Field>
-      ) : (
-        <Field data-invalid={!!textError}>
-          <FieldLabel htmlFor={`${idPrefix}-text`} className="sr-only">
-            Zahlungsvereinbarung
-          </FieldLabel>
-          <Input
-            id={`${idPrefix}-text`}
-            value={text}
-            maxLength={2000}
-            disabled={disabled}
-            placeholder="z. B. Zahlbar innerhalb von 14 Tagen ohne Abzug"
-            aria-invalid={!!textError}
-            onChange={(event) => onText(event.target.value)}
-          />
-          <FieldError>{textError}</FieldError>
-        </Field>
-      )}
-    </FieldGroup>
-  )
-}
 
 export function InvoiceTemplateForm({
   owner,
@@ -254,29 +202,25 @@ export function InvoiceTemplateForm({
   const [name, setName] = useState(editing?.name ?? "")
   const [contactId, setContactId] = useState(editing?.contact_id ?? "")
   const [notes, setNotes] = useState(editing?.notes ?? "")
-  const [payKind, setPayKind] = useState<"relative" | "custom">(
-    editing?.payment_terms?.kind === "custom" ? "custom" : "relative",
-  )
-  const [days, setDays] = useState(
-    editing?.payment_terms?.kind === "relative"
-      ? String(editing.payment_terms.days)
-      : "",
-  )
-  const [payText, setPayText] = useState(
-    editing?.payment_terms?.kind === "custom"
-      ? (editing.payment_terms.text ?? "")
-      : "",
-  )
-  const [items, setItems] = useState<ItemRow[]>(() =>
+  // Shared payment editor; the mapping keeps stored template terms unchanged.
+  const [terms, setTerms] = useState<TemplateTermsForm>(() => templateTermsForm(editing?.payment_terms))
+  const [items, setItems] = useState<TemplateRow[]>(() =>
     editing && editing.items.length ? rowsFromTemplate(editing) : [blankRow()],
   )
   const [busy, setBusy] = useState(false)
+  // One key per opened form. Renewed only after a clear rejection.
+  const [createKey, setCreateKey] = useState(() => crypto.randomUUID())
+  // Body of a create whose answer got lost. Inputs stay locked and the retry
+  // resends exactly this body, so the API returns the same template.
+  const [pending, setPending] = useState<Parameters<typeof createTemplate>[0] | null>(null)
+  const locked = busy || !!pending
+  const sending = useRef(false)
   const [summary, setSummary] = useState<string | null>(null)
   const [serverFields, setServerFields] = useState<ServerField[]>([])
   const [clientErrors, setClientErrors] = useState<Record<string, string>>({})
 
   const snapshot = JSON.stringify(
-    [name, contactId, notes, payKind, days, payText, items],
+    [name, contactId, notes, terms, items],
     (key, value) => (key === "key" ? undefined : value),
   )
   const [initialSnapshot] = useState(snapshot)
@@ -295,17 +239,14 @@ export function InvoiceTemplateForm({
     else setOpen(false)
   }
 
-  function fieldMessage(path: string): string | undefined {
-    return (
-      clientErrors[path] ??
-      serverFields.find((field) => field.path === path)?.message
-    )
-  }
-
-  const contactIssues = useMemo(() => {
-    const message = clientErrors.contact_id ?? serverFields.find((field) => field.path === "contact_id")?.message
-    return message ? [{ path: "contact_id", message }] : []
-  }, [clientErrors, serverFields])
+  /** Client and server errors in the shape the shared invoice fields read. */
+  const issues = useMemo<FieldIssue[]>(
+    () => [
+      ...Object.entries(clientErrors).map(([path, message]) => ({ path, message })),
+      ...serverFields.filter((field) => !(field.path in clientErrors)),
+    ],
+    [clientErrors, serverFields],
+  )
 
   function clearErrors(...paths: string[]) {
     setClientErrors((current) => {
@@ -321,83 +262,93 @@ export function InvoiceTemplateForm({
     )
   }
 
-  const itemErrorPath: Partial<Record<keyof ItemRow, string>> = {
-    description: "description",
-    name: "description",
-    quantity: "quantity",
-    unit: "unit",
-    price: "net_price",
-    taxRate: "tax_exemption_reason",
-    exemption: "tax_exemption_reason",
-    periodKind: "service_period",
-    offset: "service_period",
-    customOffset: "service_period",
+  function clearItemErrors() {
+    // Positionsfehler hängen am Index und passen nach Hinzufügen oder Entfernen nicht mehr.
+    const stale = (path: string) => path === "items" || path.startsWith("items.")
+    setClientErrors((current) => Object.fromEntries(Object.entries(current).filter(([path]) => !stale(path))))
+    setServerFields((current) => current.filter((field) => !stale(field.path)))
   }
 
-  function patchItem(key: string, patch: Partial<ItemRow>) {
-    const index = items.findIndex((row) => row.key === key)
-    const paths = (Object.keys(patch) as (keyof ItemRow)[])
-      .map((field) => itemErrorPath[field])
-      .filter((path): path is string => !!path)
-      .map((path) => `items.${index}.${path}`)
-    if (paths.length) clearErrors(...paths)
-    setItems((rows) => rows.map((row) => (row.key === key ? { ...row, ...patch } : row)))
+  function changeItems(next: TemplateRow[]) {
+    const sameRows =
+      next.length === items.length && next.every((row, index) => row.key === items[index].key)
+    if (!sameRows) clearItemErrors()
+    else {
+      const paths: string[] = []
+      next.forEach((row, index) => {
+        const before = items[index]
+        for (const key of Object.keys({ ...before, ...row }) as (keyof TemplateRow)[])
+          if (row[key] !== before[key])
+            for (const path of itemErrorPaths[key] ?? []) paths.push(`items.${index}.${path}`)
+      })
+      if (paths.length) clearErrors(...paths)
+    }
+    setItems(next)
   }
 
-  function removeItem(key: string) {
-    setItems((rows) => rows.filter((item) => item.key !== key))
-    // Positionsfehler hängen am Index und passen nach dem Entfernen nicht mehr.
-    setClientErrors((current) => Object.fromEntries(Object.entries(current).filter(([path]) => !path.startsWith("items."))))
-    setServerFields((current) => current.filter((field) => !field.path.startsWith("items.")))
+  function patchItem(key: string, patch: Partial<TemplateRow>) {
+    changeItems(items.map((row) => (row.key === key ? { ...row, ...patch } : row)))
   }
 
   async function submit(event: React.FormEvent) {
     event.preventDefault()
     if (busy || !open || savedTemplate) return
+    if (pending) {
+      await send(pending)
+      return
+    }
     const errors: Record<string, string> = {}
     if (!name.trim()) errors.name = "Gib der Vorlage einen Namen."
     if (!contactId) errors.contact_id = "Wähle einen Kunden."
     if (items.length === 0) errors.items = "Erfasse mindestens eine Position."
-    let payment: TemplatePaymentPayload | null = null
-    if (payKind === "relative") {
-      const parsed = Number(days)
-      if (days.trim() === "" || !Number.isInteger(parsed) || parsed < 0 || parsed > 3650)
-        errors["payment_terms.days"] = "Gib ganze Tage zwischen 0 und 3650 an."
-      else payment = { kind: "relative", anchor: "issue_date", days: parsed }
-    } else {
-      if (!payText.trim())
-        errors["payment_terms.text"] = "Beschreibe die Zahlungsvereinbarung."
-      else payment = { kind: "custom", text: payText.trim() }
-    }
+    const { payment, errors: paymentErrors } = templateTermsPayload(terms)
+    Object.assign(errors, paymentErrors)
     const payloadItems: TemplateItemPayload[] = []
     items.forEach((row, index) => {
       const base = `items.${index}`
-      if (!row.description.trim() && !row.name.trim())
-        errors[`${base}.description`] = "Beschreibe die Leistung."
+      const title = (row.name ?? "").trim()
+      const exemption = row.tax_exemption_reason.trim()
+      if (!row.description.trim() && !title)
+        errors[`${base}.name`] = "Leistung angeben."
       if (!row.quantity.trim()) errors[`${base}.quantity`] = "Menge fehlt."
-      if (!row.unit.trim()) errors[`${base}.unit`] = "Einheit fehlt."
-      if (!row.price.trim()) errors[`${base}.net_price`] = "Nettopreis fehlt."
-      if (row.taxRate === "0" && !row.exemption.trim())
+      let price = ""
+      if (row.price_error) errors[`${base}.net_price`] = row.price_error
+      else if (!row.price.trim()) errors[`${base}.net_price`] = "Preis netto fehlt."
+      else {
+        try {
+          price = euroText(parseMinor(row.price))
+        } catch {
+          errors[`${base}.net_price`] = "Preis netto als Eurobetrag angeben, z. B. 19,99."
+        }
+      }
+      if (!["19", "7", "0"].includes(row.tax_rate))
+        errors[`${base}.tax_rate`] = "Steuersatz wählen."
+      else if (row.tax_rate === "0" && !exemption)
         errors[`${base}.tax_exemption_reason`] = "Bei 0 % ist ein Befreiungsgrund nötig."
+      // The template DTO has no item discount; never drop one silently.
+      if (row.discount)
+        errors[`${base}.discount`] = "Rabatte gehen in Vorlagen noch nicht. Entferne den Rabatt."
+      if (row.service_period_start || row.service_period_end)
+        errors[`${base}.service_period_start`] =
+          "Feste Daten gehen in Vorlagen nicht. Entferne den Zeitraum und wähl ihn im Feld „Leistungszeitraum“ der Position."
+      const period = periodOf(row)
       let offset = 0
-      if (row.periodKind === "month") {
-        offset = Number(row.offset)
-        if (row.offset.trim() === "" || !Number.isInteger(offset) || Math.abs(offset) > 120)
+      if (period.periodKind === "month") {
+        offset = Number(period.offset)
+        if (period.offset.trim() === "" || !Number.isInteger(offset) || Math.abs(offset) > 120)
           errors[`${base}.service_period`] = "Gib einen Versatz zwischen -120 und 120 Monaten an."
       }
       if (Object.keys(errors).some((key) => key === base || key.startsWith(`${base}.`))) return
       payloadItems.push({
         description: row.description.trim(),
-        ...(row.name.trim() ? { name: row.name.trim() } : {}),
+        ...(title ? { name: title } : {}),
         quantity: row.quantity.trim(),
-        unit: row.unit.trim(),
-        net_price_eur: row.price.trim(),
-        tax_rate: row.taxRate,
-        ...(row.taxRate === "0" && row.exemption.trim()
-          ? { tax_exemption_reason: row.exemption.trim() }
-          : {}),
+        unit: row.unit.trim() || "Stk",
+        net_price_eur: price,
+        tax_rate: row.tax_rate,
+        ...(row.tax_rate === "0" && exemption ? { tax_exemption_reason: exemption } : {}),
         service_period:
-          row.periodKind === "month" ? { kind: "month", offset } : { kind: "explicit" },
+          period.periodKind === "month" ? { kind: "month", offset } : { kind: "explicit" },
       })
     })
     setClientErrors(errors)
@@ -405,34 +356,33 @@ export function InvoiceTemplateForm({
       setSummary("Bitte prüfe die markierten Angaben.")
       return
     }
+    if (!editing) {
+      await send({
+        idempotency_key: createKey,
+        name: name.trim(),
+        contact_id: contactId,
+        notes,
+        items: payloadItems,
+        payment_terms: payment,
+      })
+      return
+    }
     setBusy(true)
     setSummary(null)
     setServerFields([])
     try {
-      const saved = editing
-        ? await updateTemplate(
-            editing.id,
-            {
-              expected_version: editing.version,
-              name: name.trim(),
-              contact_id: contactId,
-              notes,
-              items: payloadItems,
-              payment_terms: payment,
-            },
-            owner,
-          )
-        : await createTemplate(
-            {
-              idempotency_key: crypto.randomUUID(),
-              name: name.trim(),
-              contact_id: contactId,
-              notes,
-              items: payloadItems,
-              payment_terms: payment,
-            },
-            owner,
-          )
+      const saved = await updateTemplate(
+        editing.id,
+        {
+          expected_version: editing.version,
+          name: name.trim(),
+          contact_id: contactId,
+          notes,
+          items: payloadItems,
+          payment_terms: payment,
+        },
+        owner,
+      )
       setSavedTemplate(saved)
       setOpen(false)
     } catch (cause) {
@@ -447,14 +397,43 @@ export function InvoiceTemplateForm({
     }
   }
 
+  async function send(body: Parameters<typeof createTemplate>[0]) {
+    if (sending.current) return
+    sending.current = true
+    setBusy(true)
+    setSummary(null)
+    setServerFields([])
+    try {
+      const saved = await createTemplate(body, owner)
+      setPending(null)
+      setSavedTemplate(saved)
+      setOpen(false)
+    } catch (cause) {
+      if (clearlyRejected(cause)) {
+        // Nothing was written: the next attempt gets a new key for its content.
+        setPending(null)
+        setCreateKey(crypto.randomUUID())
+        if (cause instanceof TemplateApiError) setServerFields(cause.fields)
+        setSummary(templateError(cause))
+      } else {
+        setPending(body)
+        setSummary("Erneut versuchen legt keine zweite Vorlage an.")
+      }
+    } finally {
+      sending.current = false
+      setBusy(false)
+    }
+  }
+
   const unmapped = serverFields.filter(
     (field) =>
       !(
         field.path === "name" ||
         field.path === "contact_id" ||
         field.path === "notes" ||
+        field.path === "items" ||
         field.path.startsWith("payment_terms") ||
-        /^items\.\d+\.(description|quantity|unit|net_price|tax_exemption_reason|service_period)$/.test(field.path)
+        mappedItemPath.test(field.path)
       ),
   )
 
@@ -481,16 +460,14 @@ export function InvoiceTemplateForm({
         <Separator />
         <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-6 overflow-y-auto p-4 sm:p-6">
           {summary && (
-            <Alert variant="destructive">
-              <AlertTitle>{editing ? "Änderungen nicht gespeichert" : "Vorlage nicht angelegt"}</AlertTitle>
+            <Alert variant={pending ? "default" : "destructive"}>
+              <AlertTitle>{pending ? "Ergebnis unklar" : editing ? "Änderungen nicht gespeichert" : "Vorlage nicht angelegt"}</AlertTitle>
               <AlertDescription>
                 <p>{summary}</p>
                 {unmapped.length > 0 && (
                   <ul className="mt-2 flex list-disc flex-col gap-1 pl-5">
                     {unmapped.map((field) => (
-                      <li key={`${field.path}:${field.message}`}>
-                        {field.path}: {field.message}
-                      </li>
+                      <li key={`${field.path}:${field.message}`}>{field.message}</li>
                     ))}
                   </ul>
                 )}
@@ -498,197 +475,62 @@ export function InvoiceTemplateForm({
             </Alert>
           )}
           <form id="invoice-template-form" onSubmit={submit} className="flex min-w-0 flex-col gap-8">
-            <FieldGroup className="gap-5">
-              <div className="grid min-w-0 gap-5 sm:grid-cols-2">
-                <Field data-invalid={!!fieldMessage("name")} className="min-w-0">
-                  <FieldLabel htmlFor="template-name">Name der Vorlage</FieldLabel>
-                  <Input
-                    id="template-name"
-                    value={name}
-                    maxLength={200}
-                    disabled={busy}
-                    onChange={(event) => { setName(event.target.value); clearErrors("name") }}
-                    placeholder="z. B. Monatsbetreuung Basis"
-                    aria-invalid={!!fieldMessage("name")}
-                  />
-                  <FieldError>{fieldMessage("name")}</FieldError>
-                </Field>
+            <FieldGroup className="@container/template gap-5">
+              <div className="grid min-w-0 items-start gap-5 @lg/template:grid-cols-2">
+                <InvoiceInput
+                  path="name"
+                  label="Name der Vorlage"
+                  value={name}
+                  maxLength={200}
+                  disabled={locked}
+                  onValue={(value) => { setName(value); clearErrors("name") }}
+                  placeholder="z. B. Monatsbetreuung Basis"
+                  issues={issues}
+                />
                 <ContactPicker
                   path="contact_id"
                   label="Kunde"
                   contacts={customers}
                   value={contactId}
                   onValue={(value) => { setContactId(value); clearErrors("contact_id") }}
-                  issues={contactIssues}
-                  disabled={busy}
+                  issues={issues}
+                  disabled={locked}
                 />
               </div>
-              <Field data-invalid={!!fieldMessage("notes")}>
-                <FieldLabel htmlFor="template-notes">Notiz</FieldLabel>
-                <Textarea
-                  id="template-notes"
-                  value={notes}
-                  maxLength={10000}
-                  disabled={busy}
-                  rows={2}
-                  onChange={(event) => { setNotes(event.target.value); clearErrors("notes") }}
-                  aria-invalid={!!fieldMessage("notes")}
-                />
-                <FieldDescription>
-                  [MONAT JAHR] wird im Entwurf durch den Abrechnungsmonat ersetzt.
-                </FieldDescription>
-                <FieldError>{fieldMessage("notes")}</FieldError>
-              </Field>
             </FieldGroup>
 
-            <FieldSet className="min-w-0 gap-3">
-              <FieldLegend>Zahlungsziel</FieldLegend>
-              <PaymentTermsFields
-                idPrefix="template-pay"
-                kind={payKind}
-                days={days}
-                text={payText}
-                onKind={(kind) => { setPayKind(kind); clearErrors("payment_terms.days", "payment_terms.text") }}
-                onDays={(value) => { setDays(value); clearErrors("payment_terms.days") }}
-                onText={(value) => { setPayText(value); clearErrors("payment_terms.text") }}
-                daysError={fieldMessage("payment_terms.days")}
-                textError={fieldMessage("payment_terms.text")}
-                disabled={busy}
-              />
-            </FieldSet>
+            <PaymentFields
+              form={terms}
+              onChange={(next) => { setTerms(next); clearErrors("payment_terms", "payment_terms.days", "payment_terms.text") }}
+              issues={issues}
+              disabled={locked}
+              showDuePreview={false}
+              kinds={["relative", "custom"]}
+              customDueDate={false}
+              allowNone={false}
+            />
 
-            <FieldSet className="min-w-0 gap-4">
-              <FieldLegend>Positionen</FieldLegend>
-              <FieldError>{fieldMessage("items")}</FieldError>
-              {items.map((row, index) => {
-                const base = `items.${index}`
-                const choice = periodChoice(row)
+            <InvoiceItemsFields
+              items={items}
+              onChange={(next) => changeItems(next as TemplateRow[])}
+              issues={issues}
+              disabled={locked}
+              hidden={["discount", "service_period"]}
+              renderItemExtras={(item, index) => {
+                // The shared fields hand back our own rows; look up by key so the period meta is current.
+                const row: TemplateRow = items.find((entry) => entry.key === item.key) ?? item
+                const period = periodOf(row)
+                const choice = periodChoice(period)
+                const periodErrors = fieldErrors(issues, `items.${index}.service_period`)
                 return (
-                  <FieldSet key={row.key} className="min-w-0 gap-4 rounded-xl border p-4">
-                    <div className="flex items-center justify-between gap-2">
-                      <FieldLegend variant="label" className="mb-0">Position {index + 1}</FieldLegend>
-                      {items.length > 1 && (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-sm"
-                          disabled={busy}
-                          aria-label={`Position ${index + 1} entfernen`}
-                          onClick={() => removeItem(row.key)}
-                        >
-                          <Trash2Icon />
-                        </Button>
-                      )}
-                    </div>
-                    <Field data-invalid={!!fieldMessage(`${base}.description`)}>
-                      <FieldLabel htmlFor={`item-desc-${row.key}`}>Leistung</FieldLabel>
-                      <Input
-                        id={`item-desc-${row.key}`}
-                        value={row.description}
-                        maxLength={2000}
-                        disabled={busy}
-                        onChange={(event) => patchItem(row.key, { description: event.target.value })}
-                        placeholder="z. B. Monatsbetreuung [MONAT JAHR]"
-                        aria-invalid={!!fieldMessage(`${base}.description`)}
-                      />
-                      <FieldError>{fieldMessage(`${base}.description`)}</FieldError>
-                    </Field>
-                    <Field>
-                      <FieldLabel htmlFor={`item-name-${row.key}`}>Kurzname</FieldLabel>
-                      <Input
-                        id={`item-name-${row.key}`}
-                        value={row.name}
-                        maxLength={300}
-                        disabled={busy}
-                        onChange={(event) => patchItem(row.key, { name: event.target.value })}
-                      />
-                    </Field>
-                    <div className="grid min-w-0 grid-cols-2 gap-4 sm:grid-cols-4">
-                      <Field data-invalid={!!fieldMessage(`${base}.quantity`)} className="min-w-0">
-                        <FieldLabel htmlFor={`item-qty-${row.key}`}>Menge</FieldLabel>
-                        <Input
-                          id={`item-qty-${row.key}`}
-                          inputMode="decimal"
-                          value={row.quantity}
-                          disabled={busy}
-                          onChange={(event) => patchItem(row.key, { quantity: event.target.value })}
-                          aria-invalid={!!fieldMessage(`${base}.quantity`)}
-                        />
-                        <FieldError>{fieldMessage(`${base}.quantity`)}</FieldError>
-                      </Field>
-                      <Field data-invalid={!!fieldMessage(`${base}.unit`)} className="min-w-0">
-                        <FieldLabel htmlFor={`item-unit-${row.key}`}>Einheit</FieldLabel>
-                        <Input
-                          id={`item-unit-${row.key}`}
-                          value={row.unit}
-                          maxLength={32}
-                          disabled={busy}
-                          onChange={(event) => patchItem(row.key, { unit: event.target.value })}
-                          aria-invalid={!!fieldMessage(`${base}.unit`)}
-                        />
-                        <FieldError>{fieldMessage(`${base}.unit`)}</FieldError>
-                      </Field>
-                      <Field data-invalid={!!fieldMessage(`${base}.net_price`)} className="min-w-0">
-                        <FieldLabel htmlFor={`item-price-${row.key}`}>Nettopreis</FieldLabel>
-                        <InputGroup>
-                          <InputGroupInput
-                            id={`item-price-${row.key}`}
-                            inputMode="decimal"
-                            value={row.price}
-                            disabled={busy}
-                            onChange={(event) => patchItem(row.key, { price: event.target.value })}
-                            placeholder="0,00"
-                            aria-invalid={!!fieldMessage(`${base}.net_price`)}
-                          />
-                          <InputGroupAddon align="inline-end">
-                            <InputGroupText>€</InputGroupText>
-                          </InputGroupAddon>
-                        </InputGroup>
-                        <FieldError>{fieldMessage(`${base}.net_price`)}</FieldError>
-                      </Field>
-                      <Field className="min-w-0">
-                        <FieldLabel htmlFor={`item-tax-${row.key}`}>USt.</FieldLabel>
-                        <Select
-                          items={taxOptions}
-                          value={row.taxRate}
-                          disabled={busy}
-                          onValueChange={(value) => patchItem(row.key, { taxRate: value ?? "19" })}
-                        >
-                          <SelectTrigger id={`item-tax-${row.key}`} className="w-full min-w-0">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent alignItemWithTrigger={false}>
-                            <SelectGroup>
-                              {taxOptions.map((option) => (
-                                <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>
-                              ))}
-                            </SelectGroup>
-                          </SelectContent>
-                        </Select>
-                      </Field>
-                    </div>
-                    {row.taxRate === "0" && (
-                      <Field data-invalid={!!fieldMessage(`${base}.tax_exemption_reason`)}>
-                        <FieldLabel htmlFor={`item-exempt-${row.key}`}>Grund der Steuerbefreiung</FieldLabel>
-                        <Input
-                          id={`item-exempt-${row.key}`}
-                          value={row.exemption}
-                          maxLength={2000}
-                          disabled={busy}
-                          onChange={(event) => patchItem(row.key, { exemption: event.target.value })}
-                          placeholder="z. B. Kleinunternehmer nach § 19 UStG"
-                          aria-invalid={!!fieldMessage(`${base}.tax_exemption_reason`)}
-                        />
-                        <FieldError>{fieldMessage(`${base}.tax_exemption_reason`)}</FieldError>
-                      </Field>
-                    )}
-                    <div className="grid min-w-0 gap-4 sm:grid-cols-2">
-                      <Field data-invalid={!!fieldMessage(`${base}.service_period`)} className="min-w-0">
+                  <div className="flex min-w-0 flex-col items-start gap-2">
+                    <div className="grid w-full min-w-0 items-start gap-3 @lg/items:grid-cols-[minmax(0,13rem)_minmax(0,10rem)]">
+                      <Field data-invalid={periodErrors.length > 0 && choice !== "custom"} className="min-w-0">
                         <FieldLabel htmlFor={`item-period-${row.key}`}>Leistungszeitraum</FieldLabel>
                         <Select
                           items={periodOptions}
                           value={choice}
-                          disabled={busy}
+                          disabled={locked}
                           onValueChange={(value) => {
                             if (value === "explicit") patchItem(row.key, { periodKind: "explicit", customOffset: false })
                             else if (value === "custom") patchItem(row.key, { periodKind: "month", customOffset: true })
@@ -709,38 +551,54 @@ export function InvoiceTemplateForm({
                         {choice === "explicit" && (
                           <FieldDescription>Von und bis fragt der Entwurf ab.</FieldDescription>
                         )}
-                        {choice !== "custom" && <FieldError>{fieldMessage(`${base}.service_period`)}</FieldError>}
+                        {choice !== "custom" && <FieldError errors={periodErrors} />}
                       </Field>
                       {choice === "custom" && (
-                        <Field data-invalid={!!fieldMessage(`${base}.service_period`)} className="min-w-0">
+                        <Field data-invalid={periodErrors.length > 0} className="min-w-0">
                           <FieldLabel htmlFor={`item-offset-${row.key}`}>Monate ab Abrechnungsmonat</FieldLabel>
                           <Input
                             id={`item-offset-${row.key}`}
                             inputMode="numeric"
-                            value={row.offset}
-                            disabled={busy}
+                            value={period.offset}
+                            disabled={locked}
                             onChange={(event) => patchItem(row.key, { offset: event.target.value })}
-                            aria-invalid={!!fieldMessage(`${base}.service_period`)}
+                            aria-invalid={periodErrors.length > 0}
                           />
                           <FieldDescription>-2 ist der vorletzte Monat, 2 der übernächste.</FieldDescription>
-                          <FieldError>{fieldMessage(`${base}.service_period`)}</FieldError>
+                          <FieldError errors={periodErrors} />
                         </Field>
                       )}
                     </div>
-                  </FieldSet>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      className="-ml-2 w-fit"
+                      disabled={locked}
+                      aria-label={`Abrechnungsmonat in Leistung ${index + 1} einfügen`}
+                      onClick={() => patchItem(row.key, { name: withMonthToken(row.name ?? "") })}
+                    >
+                      <CalendarPlusIcon data-icon="inline-start" />
+                      Monat einfügen
+                    </Button>
+                  </div>
                 )
-              })}
-              <Button
-                type="button"
-                variant="outline"
-                className="w-fit"
-                disabled={busy}
-                onClick={() => { setItems((rows) => [...rows, blankRow()]); clearErrors("items") }}
-              >
-                <PlusIcon data-icon="inline-start" />
-                Position hinzufügen
-              </Button>
-            </FieldSet>
+              }}
+            />
+
+            <div className="flex min-w-0 flex-col gap-2">
+              <InvoiceTextarea
+                path="notes"
+                label="Zusatztext"
+                value={notes}
+                maxLength={10000}
+                disabled={locked}
+                rows={2}
+                onValue={(value) => { setNotes(value); clearErrors("notes") }}
+                issues={issues}
+              />
+              <MonthTokenButton disabled={locked} onInsert={() => { setNotes((value) => withMonthToken(value)); clearErrors("notes") }} />
+            </div>
           </form>
         </div>
         <Separator />
@@ -750,7 +608,7 @@ export function InvoiceTemplateForm({
           </Button>
           <Button form="invoice-template-form" type="submit" disabled={busy || !open}>
             {busy && <Spinner data-icon="inline-start" aria-hidden />}
-            {editing ? "Änderungen speichern" : "Vorlage anlegen"}
+            {pending ? "Erneut versuchen" : editing ? "Änderungen speichern" : "Vorlage anlegen"}
           </Button>
         </DrawerFooter>
         <AlertDialog open={confirmDiscard} onOpenChange={(next) => { if (!next) setConfirmDiscard(false) }}>
@@ -758,7 +616,7 @@ export function InvoiceTemplateForm({
             <AlertDialogHeader>
               <AlertDialogTitle>Änderungen verwerfen?</AlertDialogTitle>
               <AlertDialogDescription>
-                {editing ? "Deine Änderungen an der Vorlage gehen verloren." : "Die neue Vorlage wird nicht angelegt."}
+                {editing ? "Deine Änderungen an der Vorlage gehen verloren." : pending ? "Ob die Vorlage angelegt wurde, ist unklar. Prüfe danach die Vorlagenliste." : "Die neue Vorlage wird nicht angelegt."}
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
@@ -777,5 +635,24 @@ export function InvoiceTemplateForm({
         </AlertDialog>
       </DrawerContent>
     </Drawer>
+  )
+}
+
+const MONTH_TOKEN = "[MONAT JAHR]"
+
+function withMonthToken(value: string) {
+  return value.includes(MONTH_TOKEN) ? value : `${value.trimEnd()}${value.trim() ? " " : ""}${MONTH_TOKEN}`
+}
+
+/** Inserts the billing-month token into the note; the draft shows e.g. "Oktober 2026" instead. */
+function MonthTokenButton({ disabled, onInsert }: { disabled: boolean; onInsert: () => void }) {
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Button type="button" variant="ghost" size="xs" className="-ml-2 w-fit" disabled={disabled} onClick={onInsert}>
+        <CalendarPlusIcon data-icon="inline-start" />
+        Monat einfügen
+      </Button>
+      <FieldDescription>Im Entwurf steht dort der Abrechnungsmonat, z. B. Oktober 2026.</FieldDescription>
+    </div>
   )
 }

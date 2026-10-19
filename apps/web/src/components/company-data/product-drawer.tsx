@@ -5,10 +5,10 @@ import { flushSync } from "react-dom"
 import { useRemovalPending } from "@/components/removal/removal-workflow"
 import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel, FieldSeparator } from "@/components/ui/field"
 import { Switch } from "@/components/ui/switch"
-import { productForm, productIssues, productPayload, sameCompanyData, type Product, type ProductForm } from "@/lib/company-data"
-import { EditorInput } from "./editor-fields"
-import { useEditorSession } from "./editor-session"
-import { ArchiveNotice, CompanyRemoval, EditorDrawer, EditorFeedback, EditorFooter, EditorLoading, type EditorActions } from "./editor-shell"
+import { productForm, productIssues, productPayload, productTaxRates, sameCompanyData, type Product, type ProductForm } from "@/lib/company-data"
+import { EditorInput, EditorSelect } from "./editor-fields"
+import { useEditorSession, type EditorSession } from "./editor-session"
+import { CompanyRemoval, EditorDrawer, EditorFeedback, EditorFooter, EditorLoading, type EditorActions } from "./editor-shell"
 
 export function ProductDrawer({ productId, userId, opener, onClosed, onSaved, onRemoved, finalFocus }: {
   productId?: string; userId: string; opener: HTMLElement; onClosed: () => void; onSaved: () => void
@@ -22,44 +22,46 @@ export function ProductDrawer({ productId, userId, opener, onClosed, onSaved, on
 function ProductEditor({ productId, userId, ...actions }: { productId?: string; userId: string } & EditorActions) {
   const session = useEditorSession("articles", userId, productId)
   if (!session.loaded) return <EditorLoading error={session.loadError} retry={session.reload} close={actions.onClose} />
-  return <ProductFields key={String(session.loaded.record?.archived ?? false)} session={session} {...actions} />
+  return <ProductFields key={session.loaded.revision} session={session} {...actions} />
 }
-function ProductFields({ session, onGuard, onClose, onSaved, onRemoved, finalFocus }: { session: ReturnType<typeof useEditorSession> } & EditorActions) {
+function ProductFields({ session, onGuard, onClose, onSaved, onRemoved, finalFocus }: { session: EditorSession } & EditorActions) {
   const product = session.loaded?.record as Product | undefined
-  const archived = !!product?.archived
   const removalPending = useRemovalPending("articles", session.loaded?.owner)
   const [initial] = useState(() => productForm(product))
-  const [form, setForm] = useState<ProductForm>(() => archived ? initial : session.loaded?.attempt?.form as ProductForm | undefined ?? initial)
+  const [form, setForm] = useState<ProductForm>(initial)
   const [submitted, setSubmitted] = useState(false)
   const dirty = !sameCompanyData(form, initial)
-  const locked = archived || removalPending || session.busy || !!session.pending
+  const locked = removalPending || session.busy || session.uncertain || session.stale
   const issues = productIssues(form)
-  useEffect(() => { onGuard({ dirty, locked: session.busy, uncertain: !!session.pending }) }, [dirty, session.busy, session.pending, onGuard])
+  useEffect(() => { onGuard({ dirty, locked: session.busy, uncertain: session.uncertain }) }, [dirty, session.busy, session.uncertain, onGuard])
+  // A stored rate outside 19/7/0 stays selectable so it is shown, not rewritten.
+  const rates = [...new Set([...productTaxRates.map(String), initial.tax_rate])]
+    .map((value) => ({ value, label: `${Number(value).toLocaleString("de-DE")} %` }))
   function update<K extends keyof ProductForm>(field: K, value: ProductForm[K]) { setForm((current) => ({ ...current, [field]: value })) }
   return <form className="flex min-h-0 flex-1 flex-col overflow-hidden" noValidate onSubmit={async (event) => {
     event.preventDefault()
     const element = event.currentTarget
-    if (locked) return
+    if (locked && !session.uncertain) return
     // Render the field errors synchronously so focus can move to the first one.
     flushSync(() => setSubmitted(true))
     if (Object.keys(issues).length) {
       element.querySelector<HTMLElement>("[aria-invalid=true]")?.focus()
       return
     }
-    if (await session.save(productPayload(form), form)) onSaved()
+    if (await session.save(productPayload(form))) onSaved()
   }}>
     <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-4 sm:p-6">
-      <ArchiveNotice record={product} />
-      <EditorFeedback error={session.error} attempt={session.pending} busy={session.busy} onConfirm={async (id) => { if (await session.confirm(id)) onSaved() }} />
+      <EditorFeedback session={session} />
       <fieldset disabled={locked} className="contents">
         <FieldGroup>
           <EditorInput label="Name" value={form.name} onChange={(value) => update("name", value)} required disabled={locked} issue={submitted ? issues.name : undefined} autoComplete="off" />
           <EditorInput label="Beschreibung" value={form.description} onChange={(value) => update("description", value)} multiline disabled={locked} />
           <FieldSeparator />
           <div className="grid gap-5 sm:grid-cols-3">
-            <EditorInput label="Nettopreis" addon="€" value={form.price} onChange={(value) => update("price", value)} required inputMode="decimal" disabled={locked} issue={submitted ? issues.price : undefined} description="Ohne Tausenderpunkt, bis 4 Nachkommastellen." />
+            <EditorInput label="Nettopreis" addon="€" value={form.price} onChange={(value) => update("price", value)} required inputMode="decimal" placeholder="0,00" disabled={locked} issue={submitted ? issues.price : undefined} />
             <EditorInput label="Einheit" value={form.unit} onChange={(value) => update("unit", value)} required disabled={locked} issue={submitted ? issues.unit : undefined} description="Zum Beispiel Stk oder Std." />
-            <EditorInput label="Umsatzsteuer" addon="%" value={form.tax_rate} onChange={(value) => update("tax_rate", value)} required inputMode="decimal" disabled={locked} issue={submitted ? issues.tax_rate : undefined} description="Zum Beispiel 19, 7 oder 0." />
+            <EditorSelect label="Umsatzsteuer" value={form.tax_rate} items={rates} onChange={(value) => update("tax_rate", value)} disabled={locked}
+              description={Number(form.tax_rate) === 0 ? "Rechnungen mit 0 % brauchen eine passende Steuerregel." : undefined} />
           </div>
           <FieldSeparator />
           <Field orientation="horizontal" data-disabled={locked}>
@@ -72,7 +74,8 @@ function ProductFields({ session, onGuard, onClose, onSaved, onRemoved, finalFoc
         </FieldGroup>
       </fieldset>
     </div>
-    <EditorFooter busy={session.busy} disabled={locked} onClose={onClose} readOnly={archived} label={product ? "Änderungen speichern" : "Produkt anlegen"}
+    <EditorFooter busy={session.busy} disabled={session.busy || removalPending || session.stale} onClose={onClose}
+      label={session.uncertain ? "Erneut senden" : product ? "Änderungen speichern" : "Produkt anlegen"}
       removal={<CompanyRemoval kind="articles" record={product} owner={session.loaded?.owner} disabled={locked || dirty} onRemoved={onRemoved} finalFocus={finalFocus} />} />
   </form>
 }

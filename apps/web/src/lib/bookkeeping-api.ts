@@ -33,7 +33,18 @@ const messages: Record<string, string> = {
   posting_blocked: "Die Auswahl enthält gesperrte Buchungen. Es wird keine Teilmenge festgeschrieben. Bitte die Prüfhinweise beachten.",
   idempotency_conflict: "Dieser Auftragsschlüssel gehört zu einem anderen Inhalt. Gespeicherten Auftrag prüfen; keinen neuen Auftrag senden.",
   entry_required: "Nur tatsächliche Journalbuchungen dürfen festgeschrieben werden, keine Bankquellen.",
-  use_period_lock: "Journalentwürfe werden erst beim Sperren der Periode festgeschrieben.",
+  use_period_lock: "Buchungen werden festgeschrieben, wenn du ihren Monat sperrst.",
+  not_posted: "Nur festgeschriebene Buchungen lassen sich stornieren. Einen Entwurf kannst du löschen oder im Ursprung ändern.",
+  use_entry_reversal: "Diese Buchung lässt sich hier nicht stornieren. Korrigiere sie im zugehörigen Umsatz.",
+  use_tax_source_reversal: "Das ist eine Steuerzeile. Storniere die zugehörige Hauptbuchung, die Steuerzeile wird mitstorniert.",
+  reversal_exists: "Zu dieser Buchung gibt es schon einen Storno.",
+  liability_settled: "Diese Verbindlichkeit ist mit einer Zahlung ausgeglichen. Lösche zuerst die Ausgleichsbuchung im Umsatz oder storniere die Buchung.",
+  tax_component_reversal_source_invalid: "Eine Steuerzeile dieser Buchung ist nicht festgeschrieben oder schon storniert. Prüfe die Steuerzeilen im Journal, bevor du die Hauptbuchung stornierst.",
+  tax_components_incomplete: "Die Steuerzeilen dieser Buchung sind unvollständig oder passen nicht zum Betrag. Prüfe sie im Journal und im Ursprung der Buchung.",
+  capital_classification_reverse_unsupported: "Buchungen mit gesonderter Kapital-Klassifikation lassen sich hier nicht stornieren.",
+  use_invoice_correction: "Diese Buchung gehört zu einer Rechnung. Storniere die Rechnung im Rechnungs-Drawer.",
+  child_not_posted: "Eine zugehörige Teilbuchung ist noch nicht festgeschrieben. Sperre zuerst ihren Monat.",
+  reversal_reason_required: "Die Begründung braucht mindestens 10 Zeichen.",
   generated_draft_immutable: "Dieser erzeugte Journalentwurf ist geschützt. Korrekturen erfolgen im Ursprungsablauf.",
   period_locked: "Die Buchungsperiode ist gesperrt.",
   tax_period_locked: "Die Steuerperiode ist gesperrt.",
@@ -70,7 +81,7 @@ export function bookkeepingError(error: unknown) {
   if (error instanceof BookkeepingUiError) return error.message
   if (error instanceof BookkeepingApiError) return messages[error.code] ?? (error.status === 401 ? "Die Sitzung ist abgelaufen. Bitte erneut anmelden."
     : error.status === 403 ? "Dir fehlt die Berechtigung für diesen Vorgang."
-    : error.status === 404 ? "Der Vorgang ist in diesem Mandanten nicht verfügbar."
+    : error.status === 404 ? "Der Vorgang ist in diesem Unternehmen nicht verfügbar."
     : [400, 422].includes(error.status) ? "Die Angaben wurden abgelehnt. Bitte Auswahl, Datum und Voraussetzungen prüfen."
     : "Die Anfrage konnte nicht bestätigt werden. Den aktuellen Stand prüfen.")
   return "Die Verbindung oder Antwort konnte nicht bestätigt werden. Bei einem Schreibauftrag zuerst den gespeicherten Stand prüfen."
@@ -84,7 +95,7 @@ export async function currentBookkeepingOwner(userId: string, expected?: Bookkee
   if (error || !user?.id || !user.tenantId || !sessionId || user.disabled || user.id !== userId)
     throw new BookkeepingUiError("Die Anmeldung hat sich geändert oder konnte nicht geprüft werden. Bitte die Seite neu öffnen.")
   const owner = { userId: user.id, tenantId: user.tenantId, sessionId }
-  if (expected && ownerKey(expected) !== ownerKey(owner)) throw new BookkeepingUiError("Konto, Mandant oder Sitzung gewechselt. Auswahl und Prüfbestätigung wurden verworfen.")
+  if (expected && ownerKey(expected) !== ownerKey(owner)) throw new BookkeepingUiError("Konto, Unternehmen oder Sitzung gewechselt. Auswahl und Prüfbestätigung wurden verworfen.")
   return owner
 }
 export async function bookkeepingRequest<T>(owner: BookkeepingOwner, path: string, signal: AbortSignal, method = "GET", body?: object): Promise<T> {
@@ -119,7 +130,7 @@ export async function bookkeepingRequest<T>(owner: BookkeepingOwner, path: strin
 
 export type JournalRow = TaxFields & JournalGeneration & {
   archived?: boolean; archived_at?: string | null; can_delete?: boolean; delete_block_reason?: string | null;
-  id: string; booking_date: string; tax_date: string | null; document_number: string; notes: string; currency: string;
+  id: string; booking_date: string; tax_date: string | null; document_number: string; notes: string; rationale?: string; currency: string;
   amount: number; amount_eur: string; tax_amount: number; tax_amount_eur: string;
   lifecycle: "draft" | "posted" | "reversed"; origin: string;
   created_at: string; updated_at: string; posted_at: string | null; reversal_of: string | null; reversed_by: string | null;
@@ -127,7 +138,7 @@ export type JournalRow = TaxFields & JournalGeneration & {
   debit_account: BookkeepingAccount | null; credit_account: BookkeepingAccount | null; contact: { id: string; name: string } | null;
   sources: BookkeepingSource[]; documents: BookkeepingDocumentRef[];
 }
-export type JournalDetail = JournalRow & { history: { id: string; action: string; actor: string; created_at: string; reason: string }[]; issues: { code: string; message: string }[] }
+export type JournalDetail = JournalRow & { history: { id: string; action: string; actor: string; created_at: string; reason: string }[]; issues: { code: string; message: string }[]; reversal_draft_id?: string | null }
 export type JournalList = { items: JournalRow[]; total: number; page: number; page_size: number; years: number[] }
 export type PostingPreview = { ids: string[]; fingerprint: string; can_post: boolean; items: JournalRow[]; blocking_issues: { id: string; code: string; message: string }[]; warning_issues: { id: string; code: string; message: string }[] }
 export type PostingIntent = { ids: string[]; expected_fingerprint: string; idempotency_key: string; items: JournalRow[] }

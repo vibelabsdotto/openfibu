@@ -30,6 +30,9 @@ import {
   BankingApiError, bankingError, bankingRequest, currentBankingOwner,
   type BankingOwner, type ImportDetail, type RetainedImportItem as ImportItem,
 } from "@/lib/banking-api"
+import { maskCardNumbers } from "@/lib/banking-display"
+import { formatDate } from "@/lib/format"
+import { toast } from "@/components/ui/toast"
 
 export const importStatusLabels: Record<ImportItem["status"], string> = {
   new: "Neu",
@@ -37,7 +40,7 @@ export const importStatusLabels: Record<ImportItem["status"], string> = {
   review: "Prüfen",
   unsupported: "Nicht unterstützt",
   imported: "Erfasst",
-  removed: "Zurückgezogen",
+  removed: "Zurückgenommen",
 }
 
 export type ImportFilters = {
@@ -52,27 +55,34 @@ export type ImportCommit = {
   reviewed_ids: string[]
 }
 
-/** Keep the decimal source intact, including all four fractional places. */
+/**
+ * Keep the decimal source intact, beyond JS safe integers and with up to four
+ * fractional places, but in the app's money style: "-1500.00" → "−1.500,00 €".
+ */
 export function formatImportAmount(amountEur: string, currency: string) {
-  return `${amountEur.replace(".", ",")} ${currency}`
+  const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(amountEur.trim())
+  const unit = currency === "EUR" ? "€" : currency
+  if (!match) return `${amountEur} ${unit}`
+  const [, sign, whole, fraction = ""] = match
+  const digits = whole.replace(/^0+(?=\d)/, "").replace(/\B(?=(\d{3})+(?!\d))/g, ".")
+  const cents = fraction.replace(/0+$/, "").padEnd(2, "0")
+  const zero = /^0+$/.test(whole) && /^0*$/.test(fraction)
+  return `${sign && !zero ? "−" : ""}${digits},${cents} ${unit}`
 }
 export function formatReviewReason(reason: string) {
   const labels: Record<string, string> = {
     bank_reference_reused: "Die Bankreferenz wurde mehrfach verwendet. Prüfe, ob dies ein zusätzlicher Umsatz ist.",
     bank_reference_changed: "Die Bankreferenz unterscheidet sich vom ähnlichen vorhandenen Umsatz.",
-    existing_booking_overlap: "Eine vorhandene Bankbewegung hat dasselbe Datum und denselben Betrag. Prüfe den Altbestand und das Konto.",
+    existing_booking_overlap: "Ein vorhandener Umsatz hat dasselbe Datum und denselben Betrag. Prüfe, ob es derselbe ist.",
     not_booked: "Die Bank hat den Umsatz noch nicht gebucht.",
     currency_not_supported: "Die Währung wird nicht unterstützt. Nur EUR ist importierbar.",
-    bank_transaction_removed: "Diese Kontobewegung wurde zurückgezogen. Die ursprüngliche Identität bleibt erhalten; ein erneuter Import erzeugt kein Duplikat.",
+    bank_transaction_removed: "Dieser Umsatz wurde zurückgenommen. Ein erneuter Import erzeugt kein Duplikat.",
   }
-  return labels[reason] ?? reason
+  return labels[reason] ?? "Prüfe, ob dieser Umsatz schon erfasst ist."
 }
 
 export function formatBankDate(value: string | null) {
-  if (!value) return "Nicht angegeben"
-  return /^\d{4}-\d{2}-\d{2}$/.test(value)
-    ? `${value.slice(8, 10)}.${value.slice(5, 7)}.${value.slice(0, 4)}`
-    : value
+  return formatDate(value)
 }
 
 /** Do not silently drop stale, foreign or ineligible IDs from a commit. */
@@ -150,8 +160,25 @@ export async function commitBankingImport(
   // A successful POST is not proof. Read the exact saved run with the same owner.
   const saved = await readBankingImport(detail.id, userId, owner, signal)
   if (!verifyImportedSelection(saved, detail.id, body.transaction_ids)) {
-    throw new Error("Der gespeicherte Import bestätigt die ausgewählten Bankbewegungen noch nicht.")
+    throw new Error("Der gespeicherte Import bestätigt die ausgewählten Umsätze noch nicht.")
   }
+  return saved
+}
+
+/**
+ * Offene Vorschau verwerfen: Fachaktion, kein Löschen. Erfolg gilt erst, wenn
+ * die Rücklesung desselben Laufs `discarded` zeigt. Wiederholung ist serverseitig
+ * idempotent.
+ */
+export async function discardBankingImport(detail: ImportDetail, userId: string, owner: BankingOwner, signal: AbortSignal) {
+  if (detail.archived || detail.status !== "preview") throw new Error("Nur offene Vorschauen lassen sich verwerfen.")
+  signal.throwIfAborted()
+  await currentBankingOwner(userId, owner, signal)
+  signal.throwIfAborted()
+  await bankingRequest<unknown>(`/v1/banking/imports/${encodeURIComponent(detail.id)}/discard`, { method: "POST", body: { version: detail.version }, signal })
+  signal.throwIfAborted()
+  const saved = await readBankingImport(detail.id, userId, owner, signal)
+  if (saved.status !== "discarded") throw new Error("Der gespeicherte Stand bestätigt das Verwerfen noch nicht.")
   return saved
 }
 
@@ -166,26 +193,33 @@ export function filterImportItems(items: ImportItem[], filters: ImportFilters) {
 }
 
 export function ImportPreview({
-  userId, owner, importId, filters, opener, onFiltersChange, onClose, onCommitted, onRestored, onOpenTransaction,
+  userId, owner, importId, filters, opener, onFiltersChange, onClose, onCommitted, onRestored, onDiscarded, onOpenTransaction,
 }: {
   userId: string
   owner: BankingOwner
   importId: string
   filters: ImportFilters
-  opener?: HTMLElement
+  /** Fokusziel beim Schließen; als Funktion erst beim Schließen aufgelöst (Deep-Link ohne Klick). */
+  opener?: HTMLElement | (() => HTMLElement | null)
   onFiltersChange: (filters: ImportFilters) => void
   onClose: () => void
   onCommitted: (detail: ImportDetail, count: number) => void
   onRestored?: () => void
+  onDiscarded?: () => void
   onOpenTransaction?: (id: string) => void
 }) {
   const [detail, setDetail] = useState<ImportDetail | null>(null)
   const restoring = useRemovalPending("banking/bookings", owner)
   const [busy, setBusy] = useState(true)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setErrorText] = useState<string | null>(null)
+  // Titel der Fehlermeldung folgt der Aktion, die sie ausgelöst hat.
+  const [errorSource, setErrorSource] = useState<"discard-rejected" | "discard-unknown" | null>(null)
+  const setError = (value: string | null, source: typeof errorSource = null) => { setErrorText(value); setErrorSource(source) }
   const [selected, setSelected] = useState<string[]>([])
   const [reviewed, setReviewed] = useState<string[]>([])
   const [confirmOpen, setConfirmOpen] = useState(false)
+  const [discardOpen, setDiscardOpen] = useState(false)
+  const [discarding, setDiscarding] = useState(false)
   const [uncertain, setUncertain] = useState<string[] | null>(null)
   const [commitRecovery, setCommitRecovery] = useState<"reload" | "stop" | null>(null)
   const [revision, setRevision] = useState(0)
@@ -200,7 +234,7 @@ export function ImportPreview({
         if (!controller.signal.aborted) setDetail(result)
       })
       .catch((cause: unknown) => {
-        if (!controller.signal.aborted) setError(bankingError(cause))
+        if (!controller.signal.aborted) { setErrorText(bankingError(cause)); setErrorSource(null) }
       })
       .finally(() => {
         if (!controller.signal.aborted) setBusy(false)
@@ -292,6 +326,34 @@ export function ImportPreview({
     }
   }
 
+  async function discard() {
+    if (!detail || busy || uncertain || invalidated) return
+    const controller = new AbortController()
+    active.current?.abort()
+    active.current = controller
+    setBusy(true)
+    setDiscarding(true)
+    setError(null)
+    try {
+      const result = await discardBankingImport(detail, userId, owner, controller.signal)
+      if (controller.signal.aborted) return
+      setDetail(result)
+      setSelected([])
+      setReviewed([])
+      setDiscardOpen(false)
+      toast.add({ title: "Vorschau verworfen", type: "success", timeout: 4000 })
+      onDiscarded?.()
+    } catch (cause) {
+      if (controller.signal.aborted) return
+      const known = cause instanceof BankingApiError && [404, 409, 422].includes(cause.status)
+      if (known) setError(bankingError(cause), "discard-rejected")
+      else setError(`${bankingError(cause)} Ob die Vorschau verworfen ist, ist nicht bestätigt. Lade die Vorschau neu, um den gespeicherten Stand zu sehen.`, "discard-unknown")
+      setDiscardOpen(false)
+    } finally {
+      if (!controller.signal.aborted) { setBusy(false); setDiscarding(false) }
+    }
+  }
+
   async function checkSaved() {
     if (!uncertain || busy || invalidated) return
     const ids = [...uncertain]
@@ -333,14 +395,17 @@ export function ImportPreview({
   const hiddenSelected = selected.filter((id) => !rows.some((row) => row.id === id)).length
 
   const committedOrClosed = !!detail && (detail.archived || detail.status !== "preview")
+  const canDiscard = !!detail && !committedOrClosed && !busy && !uncertain && !commitRecovery && !restoring && selected.length === 0
+  // An open preview without a single importable row has nothing to commit.
+  const nothingNew = !!detail && !committedOrClosed && !detail.items.some((row) => ["new", "review"].includes(row.status) && row.currency === "EUR" && !row.booking_id)
   const countLabel = (count: number) => count === 1 ? "1 Umsatz" : `${count} Umsätze`
   const visibleCounts = detail ? Object.entries(importStatusLabels).filter(([status]) => (detail.counts[status as ImportItem["status"]] ?? 0) > 0) : []
 
   return (
     <Drawer open swipeDirection="right" onOpenChange={(open) => { if (!open) close() }}>
-      <DrawerContent className="h-dvh w-full max-w-full sm:w-[min(60rem,calc(100vw-3rem))] motion-reduce:transition-none" finalFocus={() => opener?.isConnected ? opener : true}>
+      <DrawerContent className="h-dvh w-full max-w-full sm:w-[min(60rem,calc(100vw-3rem))] motion-reduce:transition-none" finalFocus={() => { const target = typeof opener === "function" ? opener() : opener; return target?.isConnected ? target : true }}>
         <DrawerHeader className="gap-1 p-4 sm:p-6">
-          <DrawerTitle id="bank-import-detail-title" tabIndex={-1} className="break-words outline-none">{detail?.archived ? "Zurückgezogener Import" : committedOrClosed ? "Bankimport" : "Importvorschau"}{detail ? `: ${detail.connection_name}` : ""}</DrawerTitle>
+          <DrawerTitle id="bank-import-detail-title" tabIndex={-1} className="break-words outline-none">{detail?.archived ? "Zurückgenommener Import" : detail?.status === "discarded" ? "Verworfene Vorschau" : committedOrClosed ? "Bankimport" : "Importvorschau"}{detail ? `: ${detail.connection_name}` : ""}</DrawerTitle>
           <DrawerDescription>
             {detail && `${formatBankDate(detail.from)} bis ${formatBankDate(detail.to)}. `}
             Übernommen werden nur ausgewählte Umsätze. Der Import ordnet keine Beträge zu, bucht nichts ins Journal und markiert keine Rechnung als bezahlt.
@@ -348,12 +413,12 @@ export function ImportPreview({
         </DrawerHeader>
         <Separator />
         <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto p-4 sm:p-6" aria-busy={busy}>
-          {detail?.archived && <Alert role="status"><AlertTitle>Zurückgezogen, Original erhalten</AlertTitle><AlertDescription>Die Importzeilen bleiben schreibgeschützt gespeichert. Einzelne Umsätze kannst du unten wieder aufnehmen, wenn die API das anbietet. Gelöste Entwürfe werden dabei nicht erneut zugeordnet.</AlertDescription></Alert>}
+          {detail?.archived && <Alert role="status"><AlertTitle>Zurückgenommen, Original erhalten</AlertTitle><AlertDescription>Die Importzeilen bleiben schreibgeschützt gespeichert. Einzelne Umsätze kannst du unten wieder aufnehmen, wenn die API das anbietet. Gelöste Entwürfe werden dabei nicht erneut zugeordnet.</AlertDescription></Alert>}
           <RemovalRecovery resource="banking/bookings" owner={owner} onRemoved={() => { reload(); onRestored?.() }} finalFocus={() => document.getElementById("bank-import-detail-title")} />
-          {detail?.items.filter((item) => item.status === "removed" && item.recovery).map((item) => <Item key={item.id} variant="outline" size="sm"><ItemContent className="min-w-0"><ItemTitle className="break-words">{item.counterparty_name || "Ohne Gegenpartei"}</ItemTitle><ItemDescription className="tabular-nums">{formatBankDate(item.booking_date)}, {formatImportAmount(item.amount_eur, item.currency)}</ItemDescription></ItemContent><ItemActions><RemovalAction resource="banking/bookings" owner={owner} record={{ id: item.recovery!.booking_id, recovery: item.recovery }} label="Zurückgezogener Umsatz" description="Der ursprüngliche Umsatz kommt mit derselben ID zurück in die aktive Liste. Originalnachweis und Importidentität bleiben erhalten. Es entsteht kein Duplikat, kein gelöster Entwurf wird erneut zugeordnet und nichts festgeschrieben." disabled={busy || !!uncertain || !!selected.length} onRemoved={() => { reload(); onRestored?.() }} finalFocus={() => document.getElementById("bank-import-detail-title")} /></ItemActions></Item>)}
+          {detail?.items.filter((item) => item.status === "removed" && item.recovery).map((item) => <Item key={item.id} variant="outline" size="sm"><ItemContent className="min-w-0"><ItemTitle className="break-words">{item.counterparty_name || "Ohne Gegenpartei"}</ItemTitle><ItemDescription className="tabular-nums">{formatBankDate(item.booking_date)}, {formatImportAmount(item.amount_eur, item.currency)}</ItemDescription></ItemContent><ItemActions><RemovalAction resource="banking/bookings" owner={owner} record={{ id: item.recovery!.booking_id, recovery: item.recovery }} label="Zurückgenommener Umsatz" description="Der ursprüngliche Umsatz kommt mit derselben ID zurück in die aktive Liste. Originalnachweis und Importidentität bleiben erhalten. Es entsteht kein Duplikat, kein gelöster Entwurf wird erneut zugeordnet und nichts festgeschrieben." disabled={busy || !!uncertain || !!selected.length} onRemoved={() => { reload(); onRestored?.() }} finalFocus={() => document.getElementById("bank-import-detail-title")} /></ItemActions></Item>)}
           {error && (
             <Alert variant="destructive">
-              <AlertTitle>{uncertain ? "Übernahme nicht bestätigt" : "Import konnte nicht verarbeitet werden"}</AlertTitle>
+              <AlertTitle>{uncertain ? "Übernahme nicht bestätigt" : errorSource === "discard-unknown" ? "Verwerfen nicht bestätigt" : errorSource === "discard-rejected" ? "Vorschau nicht verworfen" : "Import konnte nicht verarbeitet werden"}</AlertTitle>
               <AlertDescription>
                 <p>{error}</p>
                 {commitRecovery !== "stop" && <Button variant="outline" className="h-auto w-fit whitespace-normal" disabled={busy} onClick={uncertain ? checkSaved : reload}>
@@ -379,13 +444,21 @@ export function ImportPreview({
                   </Badge>
                 ))}
               </div>}
+              {nothingNew && (
+                <Alert role="status">
+                  <AlertTitle>Nichts Neues</AlertTitle>
+                  <AlertDescription>Alle Umsätze aus diesem Abruf sind schon vorhanden oder nicht übernehmbar. Verwirf die Vorschau, dann steht sie nicht mehr offen.</AlertDescription>
+                </Alert>
+              )}
               {detail.status !== "preview" && (
                 <Alert role="status">
-                  <AlertTitle>{detail.status === "committed" ? "Import abgeschlossen" : "Import fehlgeschlagen"}</AlertTitle>
+                  <AlertTitle>{detail.status === "committed" ? "Import abgeschlossen" : detail.status === "discarded" ? "Vorschau verworfen" : "Import fehlgeschlagen"}</AlertTitle>
                   <AlertDescription>
                     {detail.status === "committed"
                       ? "Die ausgewählten Umsätze sind übernommen. Das bestätigt keine Journalbuchung. Aus diesem Import ist keine weitere Übernahme möglich."
-                      : "Dieser Import kann nicht übernommen werden. Starte bei Bedarf einen neuen Bankabruf."}
+                      : detail.status === "discarded"
+                        ? "Aus diesem Abruf wird nichts übernommen. Bankoriginal und Zeilen bleiben gespeichert. Für neue Umsätze startest du einen neuen Abruf."
+                        : "Dieser Import kann nicht übernommen werden. Starte bei Bedarf einen neuen Bankabruf."}
                   </AlertDescription>
                 </Alert>
               )}
@@ -410,7 +483,7 @@ export function ImportPreview({
                 </Field>
               </FieldGroup>
               <p className="text-sm text-muted-foreground" aria-live="polite">
-                {rows.length} von {detail.items.length} angezeigt{!committedOrClosed && `, ${selected.length} ausgewählt`}.
+                {rows.length} von {detail.items.length} angezeigt{!committedOrClosed && !nothingNew && `, ${selected.length} ausgewählt`}.
                 {hiddenSelected > 0 && ` ${hiddenSelected} ausgewählte sind durch Filter ausgeblendet.`}
               </p>
               {rows.length ? (
@@ -418,7 +491,7 @@ export function ImportPreview({
                 <Table className="min-w-[40rem]">
                   <TableCaption className="mb-3">Beträge exakt aus der Bankantwort. Prüffälle brauchen Auswahl und eine eigene Bestätigung.</TableCaption>
                   <TableHeader><TableRow>
-                    {!committedOrClosed && <TableHead className="w-10"><span className="sr-only">Auswahl</span></TableHead>}
+                    {!committedOrClosed && !nothingNew && <TableHead className="w-10"><span className="sr-only">Auswahl</span></TableHead>}
                     <TableHead className="w-28">Datum</TableHead>
                     <TableHead>Gegenpartei und Zweck</TableHead>
                     <TableHead className="w-32 text-right">Betrag</TableHead>
@@ -430,13 +503,13 @@ export function ImportPreview({
                     const checked = selected.includes(row.id)
                     return (
                       <TableRow key={row.id} data-state={checked ? "selected" : undefined}>
-                        {!committedOrClosed && <TableCell className="align-top">
+                        {!committedOrClosed && !nothingNew && <TableCell className="align-top">
                           <Checkbox aria-label={`Umsatz auswählen: ${row.counterparty_name || row.purpose || row.id}`} checked={checked} disabled={!selectable || !eligible} onCheckedChange={(value) => toggleItem(row.id, value)} />
                         </TableCell>}
                         <TableCell className="align-top tabular-nums">{formatBankDate(row.booking_date)}{row.value_date && row.value_date !== row.booking_date && <span className="block text-xs text-muted-foreground">Wert {formatBankDate(row.value_date)}</span>}</TableCell>
                         <TableCell className="min-w-0 whitespace-normal align-top wrap-anywhere">
                           <span className="block font-medium">{row.counterparty_name || "Gegenpartei nicht angegeben"}</span>
-                          <p className="line-clamp-3 whitespace-pre-wrap text-xs text-muted-foreground">{row.purpose || "Kein Verwendungszweck"}</p>
+                          <p className="line-clamp-3 whitespace-pre-wrap text-xs text-muted-foreground">{maskCardNumbers(row.purpose) || "Kein Verwendungszweck"}</p>
                           <span className="mt-1 block text-xs text-muted-foreground">{row.account_name}{row.counterparty_iban && <span className="block">{row.counterparty_iban}</span>}</span>
                         </TableCell>
                         <TableCell className={cn("text-right align-top font-medium tabular-nums", row.amount_eur.startsWith("-") && "text-destructive")}>{formatImportAmount(row.amount_eur, row.currency)}</TableCell>
@@ -452,7 +525,7 @@ export function ImportPreview({
                                 <FieldLabel htmlFor={`review-${row.id}`}>Geprüft, trotzdem übernehmen</FieldLabel>
                               </Field>
                             )}
-                            {row.booking_id && (onOpenTransaction ? <Button variant="link" className="h-auto max-w-full whitespace-normal p-0 text-left text-xs" disabled={busy} onClick={() => onOpenTransaction(row.booking_id!)}>Umsatz öffnen</Button> : <p className="break-all text-xs text-muted-foreground">Umsatz-ID {row.booking_id}</p>)}
+                            {row.booking_id && (onOpenTransaction ? <Button variant="link" className="h-auto max-w-full whitespace-normal p-0 text-left text-xs" disabled={busy} onClick={() => onOpenTransaction(row.booking_id!)}>Umsatz öffnen</Button> : <p className="text-xs text-muted-foreground">Als Umsatz erfasst</p>)}
                           </div>
                         </TableCell>
                         <TableCell className="align-top"><BankingRowMenu label={`Importzeile ${row.counterparty_name || row.purpose || row.id}`} onOpen={row.booking_id && onOpenTransaction ? () => onOpenTransaction(row.booking_id!) : undefined} openLabel="Umsatz öffnen" openDisabled={busy} blockedReason={row.booking_id ? "Diese Zeile belegt die Herkunft und bleibt erhalten. Entfernen kannst du den Umsatz selbst oder den ganzen Import." : "Vorschauzeilen sind keine eigenen Umsätze. Wähle die Zeile einfach nicht zur Übernahme aus."} /></TableCell>
@@ -469,10 +542,28 @@ export function ImportPreview({
         </div>
         <Separator />
         <DrawerFooter className="flex-row flex-wrap items-center justify-end gap-2 p-4 sm:px-6">
-          {busy && <span role="status" className="mr-auto flex items-center gap-2 text-sm"><Spinner />{uncertain ? "Übernahme wird geprüft" : "Bitte warten"}</span>}
+          {busy && <span role="status" className="mr-auto flex items-center gap-2 text-sm"><Spinner />{uncertain ? "Übernahme wird geprüft" : discarding ? "Vorschau wird verworfen" : "Bitte warten"}</span>}
           {!busy && missingReview && <p className="mr-auto text-sm text-muted-foreground">Bestätige die ausgewählten Prüffälle.</p>}
           <Button variant="outline" onClick={close}>Schließen</Button>
-          {!committedOrClosed && <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
+          {detail && !committedOrClosed && <AlertDialog open={discardOpen} onOpenChange={(open, eventDetails) => { if (!open && discarding) { eventDetails.cancel(); return } setDiscardOpen(open) }}>
+            <AlertDialogTrigger render={<Button variant={nothingNew ? "default" : "outline"} disabled={!canDiscard} className="h-auto min-h-8 whitespace-normal" />}>
+              Vorschau verwerfen
+            </AlertDialogTrigger>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>Vorschau verwerfen?</AlertDialogTitle>
+                <AlertDialogDescription>
+                  {nothingNew ? "Die Vorschau enthält nichts Neues. " : "Aus dieser Vorschau wird dann nichts übernommen. "}
+                  Bankoriginal und Vorschauzeilen bleiben gespeichert, gelöscht wird nichts. Für neue Umsätze startest du später einen neuen Abruf.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel disabled={discarding}>Abbrechen</AlertDialogCancel>
+                <AlertDialogAction disabled={!canDiscard} className="h-auto whitespace-normal" onClick={discard}>{discarding ? <Spinner aria-hidden /> : null}Vorschau verwerfen</AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>}
+          {!committedOrClosed && !nothingNew && <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
             <AlertDialogTrigger render={<Button disabled={!canCommit} className="h-auto min-h-8 whitespace-normal" />}>
               {countLabel(selected.length)} übernehmen
             </AlertDialogTrigger>

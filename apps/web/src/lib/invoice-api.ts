@@ -30,7 +30,7 @@ export class InvoiceApiError extends Error {
               ? "Bitte prüfe die markierten Pflichtangaben."
               : status === 404
                 ? "Diese Rechnung ist nicht mehr verfügbar."
-                : `Die Anfrage wurde abgelehnt (${status}, ${code}).`,
+                : `Die Anfrage wurde abgelehnt (Fehler ${status}).`,
     )
   }
 }
@@ -77,6 +77,16 @@ export function invoiceError(error: unknown) {
     ? error.message
     : "Die Verbindung wurde unterbrochen. Bitte den gespeicherten Stand prüfen."
 }
+/**
+ * A 4xx answer (except 408) is a clear rejection: the server wrote nothing.
+ * Network errors, timeouts, 5xx and unconfirmed bodies leave the outcome open;
+ * a retry must then reuse the same idempotency key and body.
+ */
+export function clearlyRejected(cause: unknown): boolean {
+  const status = (cause as { status?: unknown } | null)?.status
+  return cause instanceof Error && typeof status === "number" &&
+    status >= 400 && status < 500 && status !== 408
+}
 export async function loadContacts(
   signal: AbortSignal,
 ): Promise<InvoiceContact[]> {
@@ -96,6 +106,22 @@ export async function loadContacts(
     if (rows.length < 100) return [...result.values()]
   }
 }
+/**
+ * Issued invoices of one customer, newest first (server order: issue date,
+ * then number). Read-only; used for format and item suggestions.
+ */
+export async function loadIssuedInvoices(
+  contactId: string,
+  signal: AbortSignal,
+): Promise<Invoice[]> {
+  const rows = await invoiceRequest<Invoice[]>("/v1/invoices?type=invoice", { signal })
+  if (!Array.isArray(rows))
+    throw new Error("Die Rechnungsliste konnte nicht bestätigt werden.")
+  return rows.filter((row) =>
+    row.contact_id === contactId && row.document_type === "invoice" &&
+    row.status !== "draft" && !row.archived)
+}
+
 export type InvoiceOwner = { userId: string; tenantId: string; sessionId?: string }
 
 /** Stable identity for page state and removal commands; same-session refetches keep it mounted. */
@@ -129,7 +155,7 @@ export async function currentInvoiceOwner(
         (expectedOwner.sessionId !== undefined && data?.session?.id !== expectedOwner.sessionId)))
   )
     throw new Error(
-      "Konto oder Mandant gewechselt. Bitte die Seite im ursprünglichen Konto neu öffnen.",
+      "Konto oder Unternehmen gewechselt. Bitte die Seite im ursprünglichen Konto neu öffnen.",
     )
   return { userId: user.id, tenantId: user.tenantId, ...(data?.session?.id ? { sessionId: data.session.id } : {}) }
 }

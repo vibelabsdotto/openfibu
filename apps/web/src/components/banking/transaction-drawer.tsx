@@ -1,23 +1,29 @@
 "use client"
 import { RemovalAction, useRemovalPending } from "@/components/removal/removal-workflow"
 
+import Link from "next/link"
 import { useEffect, useMemo, useState } from "react"
 import { cn } from "cn"
-import { ChevronDownIcon, FileTextIcon, FileUpIcon, LightbulbIcon, LockKeyholeIcon, PlusIcon, RefreshCwIcon } from "lucide-react"
+import { CalendarCheckIcon, ChevronDownIcon, FileTextIcon, FileUpIcon, LightbulbIcon, LockKeyholeIcon, PlusIcon, RefreshCwIcon } from "lucide-react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
+import { Button, buttonVariants } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle } from "@/components/ui/item"
 import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { type BankSuggestion } from "@/lib/bank-transactions"
+import { bankRemovalDescription, transactionReceipts, validLiability, type BankCandidates, type BankSuggestion } from "@/lib/bank-transactions"
 import { bankingError } from "@/lib/banking-api"
-import { bankingAllocationDetails, bankingAllocationLabel, bankingJournalLabels } from "@/lib/banking-display"
+import { bankingAllocationDetails, bankingStatus, counterpartyLabel, maskCardNumbers, monthCloseHref } from "@/lib/banking-display"
 import { bookkeepingRequest, ownerKey, pendingPosting, type BookkeepingOwner } from "@/lib/bookkeeping-api"
-import { formatDate, formatMoney } from "@/lib/invoices"
+import { bookingText } from "@/lib/booking-labels"
+import { formatDate } from "@/lib/format"
+import { formatMoney } from "@/lib/invoices"
+import { useBookkeepingResource } from "@/components/bookkeeping/use-bookkeeping-resource"
+import { LiabilitySettleForm, liabilityLabel } from "./liability-settle-form"
+import { PaymentDocumentForm, paymentsWithoutReceipt } from "./payment-document-form"
 import { BookkeepingDrawer, BookkeepingDrawerActions, ResourceState } from "@/components/bookkeeping/bookkeeping-shared"
 import { PostingDialog } from "@/components/bookkeeping/posting-dialog"
 import { BookkeepingDocumentDrawer, SourceLinks } from "@/components/bookkeeping/bookkeeping-sources"
@@ -32,12 +38,17 @@ import { DocumentDrawer } from "@/components/documents/document-drawer"
 
 const lifecycleLabels: Record<string, string> = { draft: "Entwurf", posted: "Festgeschrieben", reversed: "Storniert" }
 
+function bankSourceLabel(doc: { filename: string; date: string }) {
+  const format = /\.xml$/i.test(doc.filename) ? "CAMT" : /\.(sta|mt940|txt)$/i.test(doc.filename) ? "MT940" : null
+  return [`Bankoriginal${format ? ` (${format}` : ""}`, doc.date ? `${format ? ", " : " ("}Abruf ${formatDate(doc.date)})` : format ? ")" : ""].join("")
+}
+
 function accountLabel(account: { number: string; name: string } | null) {
   return account ? `${account.number} ${account.name}` : "Nicht bestimmt"
 }
 
 /**
- * Detail-Drawer einer Kontobewegung: Bankdaten schreibgeschützt, Belege,
+ * Detail-Drawer eines Umsatzes: Bankdaten schreibgeschützt, Belege,
  * Zuordnungs- und Journalstand, Vorschlag sowie Neu-Kontierung als Entwurf.
  */
 type TransactionDrawerProps = {
@@ -58,7 +69,8 @@ function TransactionDrawerSession({ owner, bankId, opener, onChanged, onClosed, 
   const detail = useTransactionDetail(bankId, owner)
   const row = detail.data
   const allocation = bankingAllocationDetails(row)
-  const receipts = row?.documents.filter((doc) => doc.kind !== "bank_source" && doc.id !== row.import_source?.document_id) ?? []
+  // Belegstatus wie der Server: direkte Belege plus Belege der zugeordneten Buchungen.
+  const receipts = row ? transactionReceipts(row, row.import_source ? [row.import_source.document_id] : []) : []
   const bankSources = row?.documents.filter((doc) => doc.kind === "bank_source" || doc.id === row.import_source?.document_id) ?? []
   const [removed, setRemoved] = useState(false)
   const archived = removed || !!row?.archived
@@ -70,6 +82,11 @@ function TransactionDrawerSession({ owner, bankId, opener, onChanged, onClosed, 
   const [kontierung, setKontierung] = useState<HTMLElement | null>(null)
   const [invoiceAssign, setInvoiceAssign] = useState<HTMLElement | null>(null)
   const [entryAssign, setEntryAssign] = useState<HTMLElement | null>(null)
+  const [settle, setSettle] = useState<HTMLElement | null>(null)
+  const [paymentDocument, setPaymentDocument] = useState<HTMLElement | null>(null)
+  // Nach einem Teilausgleich den Rest direkt kontieren, sobald der neue Stand geladen ist.
+  const [restAfterSettle, setRestAfterSettle] = useState<{ entries: number; opener: HTMLElement } | null>(null)
+  const [candidateRevision, setCandidateRevision] = useState(0)
   const [documentLink, setDocumentLink] = useState<HTMLElement | null>(null)
   const [autoDocumentLink, setAutoDocumentLink] = useState(intent === "document")
   const [importOpener, setImportOpener] = useState<HTMLElement | null>(null)
@@ -94,9 +111,20 @@ function TransactionDrawerSession({ owner, bankId, opener, onChanged, onClosed, 
   const suggestionLoading = !!row && !currentSuggestion
   const editable = !!row && !archived && !removalPending
   const linkOpener = documentLink ?? (autoDocumentLink && editable && receipts.length === 0 ? opener : null)
+  const open = !!row && allocationAvailable(row)
+  const outgoing = !!row && row.amount < 0
+  const liabilityResource = useBookkeepingResource<BankCandidates>(owner, editable && open && outgoing ? `/v1/bookings/bank-transactions/${encodeURIComponent(bankId)}/candidates` : null, candidateRevision)
+  const liabilities = liabilityResource.data?.bank_id === bankId && Array.isArray(liabilityResource.data.liabilities) ? liabilityResource.data.liabilities.filter(validLiability) : []
+  const exactLiability = liabilities.find((item) => item.matches_remainder) ?? null
+  const paymentsMissingReceipt = row && !archived ? paymentsWithoutReceipt(row) : []
+  const kontierungOpener = kontierung ?? (restAfterSettle && row && row.entries.length > restAfterSettle.entries && allocationAvailable(row) ? restAfterSettle.opener : null)
+  const status = row ? bankingStatus({ ...row, has_documents: row.has_documents ?? receipts.length > 0 }) : null
+  const entryById = new Map((row?.entries ?? []).map((entry) => [entry.id, entry]))
+  const pendingCommand = !!row && (hasPendingInvoiceAssignment(owner, row.id) || hasPendingBankCommand("entry-assignment", owner, row.id) || hasPendingBankCommand("kontierung", owner, row.id) || hasPendingBankCommand("settlement", owner, row.id))
 
   function refresh() {
     detail.refresh()
+    setCandidateRevision((value) => value + 1)
     setPostingPending(hasPendingPosting())
     onChanged()
   }
@@ -105,8 +133,8 @@ function TransactionDrawerSession({ owner, bankId, opener, onChanged, onClosed, 
   }
 
   return <BookkeepingDrawer
-    title={row ? (row.counterparty_name || "Umsatz ohne Gegenpartei") : "Umsatz"}
-    description="Umsatz mit Belegen, Zuordnung und Buchungen."
+    title={row ? (counterpartyLabel(row) || "Umsatz ohne Gegenpartei") : "Umsatz"}
+    description={row ? [formatDate(row.booking_date), row.bank_account?.name].filter(Boolean).join(", ") : ""}
     opener={opener}
     onClosed={onClosed}
     finalFocus={removed ? () => window.document.getElementById("transactions-title") ?? window.document.getElementById("bookkeeping-title") : undefined}
@@ -118,13 +146,13 @@ function TransactionDrawerSession({ owner, bankId, opener, onChanged, onClosed, 
       empty={false}
       onRetry={detail.refresh}
       emptyTitle="Umsatz nicht gefunden"
-      emptyDescription="Dieser Umsatz ist im aktuellen Mandanten nicht verfügbar."
+      emptyDescription="Dieser Umsatz ist in diesem Unternehmen nicht verfügbar."
     >
       {row && <>
-        <BookkeepingDrawerActions>{!archived && <div className="mr-auto flex min-w-0 flex-col gap-3"><RemovalAction resource="bookings" owner={owner} record={{ ...row, archived }} label="Umsatz" wording={{ action: "Umsatz zurückziehen", done: "Umsatz zurückgezogen" }}
-          description="Der Umsatz verschwindet aus der aktiven Liste und bleibt unter Zurückgezogene Umsätze lesbar. Der tatsächliche Geldfluss bleibt unverändert. Zugeordnete Buchungsentwürfe werden gelöst, nicht gelöscht. Festgeschriebene oder stornierte Buchungen bleiben geschützt. Originale und Historie bleiben erhalten."
+        <BookkeepingDrawerActions>{!archived && <div className="mr-auto flex min-w-0 flex-col gap-3"><RemovalAction resource="bookings" owner={owner} record={{ ...row, archived }} label="Umsatz" wording={{ action: "Umsatz zurücknehmen", done: "Umsatz zurückgenommen" }}
+          description={bankRemovalDescription}
           finalFocus={() => window.document.getElementById("transaction-detail-amount")}
-          disabled={!!posting || !!kontierung || !!invoiceAssign || !!entryAssign || !!linkOpener || hasPendingInvoiceAssignment(owner, row.id) || hasPendingBankCommand("entry-assignment", owner, row.id) || hasPendingBankCommand("kontierung", owner, row.id)}
+          disabled={!!posting || !!kontierungOpener || !!invoiceAssign || !!entryAssign || !!settle || !!paymentDocument || !!linkOpener || pendingCommand}
           onRemoved={() => { setRemoved(true); refresh() }} /></div>}</BookkeepingDrawerActions>
         <BookkeepingDrawerActions>
           <Tooltip>
@@ -137,20 +165,29 @@ function TransactionDrawerSession({ owner, bankId, opener, onChanged, onClosed, 
           <div className="flex flex-wrap items-start justify-between gap-3">
             <p id="transaction-detail-amount" tabIndex={-1} className={cn("text-2xl font-semibold tabular-nums outline-none", row.amount < 0 && "text-destructive")}>{formatMoney(row.amount, row.currency)}</p>
             <div className="flex flex-wrap gap-1.5">
-              {archived && <Badge variant="outline">Zurückgezogen</Badge>}
-              <Badge variant={row.allocation_status === "complete" ? "secondary" : "outline"} className="h-auto max-w-full whitespace-normal">{bankingAllocationLabel(row)}</Badge>
-              <Badge variant={row.journal_status === "posted" ? "secondary" : "outline"} className="h-auto max-w-full whitespace-normal">{bankingJournalLabels[row.journal_status]}</Badge>
+              {archived ? <Badge variant="outline">Zurückgenommen</Badge>
+                : status && <Badge variant={status.done ? "secondary" : "outline"} className="h-auto max-w-full whitespace-normal">{status.label}</Badge>}
             </div>
           </div>
           <dl className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm sm:grid-cols-3">
             <div className="flex flex-col gap-0.5"><dt className="text-muted-foreground">Buchungsdatum</dt><dd className="tabular-nums">{formatDate(row.booking_date)}</dd></div>
             <div className="order-last col-span-2 flex min-w-0 flex-col gap-0.5 sm:order-none sm:col-span-1"><dt className="text-muted-foreground">Bankkonto</dt><dd className="break-words">{row.bank_account?.name || "Nicht zugeordnet"}</dd></div>
             <div className="flex flex-col gap-0.5"><dt className="text-muted-foreground">Noch zuzuordnen</dt><dd className="font-medium tabular-nums">{formatMoney(row.remainder, row.currency)}</dd></div>
-            <div className="col-span-2 flex min-w-0 flex-col gap-0.5 sm:col-span-3"><dt className="text-muted-foreground">Verwendungszweck</dt><dd className="whitespace-pre-wrap break-words">{row.purpose || row.notes || "Nicht übermittelt"}</dd></div>
+            <div className="col-span-2 flex min-w-0 flex-col gap-0.5 sm:col-span-3"><dt className="text-muted-foreground">Verwendungszweck</dt><dd className="whitespace-pre-wrap [overflow-wrap:anywhere]">{maskCardNumbers(row.purpose || row.notes) || "Nicht übermittelt"}</dd></div>
           </dl>
         </section>
         {row.allocation_valid === false && <Alert variant="destructive"><AlertTitle>Zuordnungsstand ungültig</AlertTitle><AlertDescription>Prüfe Konten und bestehende Zuordnungen. Lege keine zusätzliche Buchung an, um den Status zu korrigieren.</AlertDescription></Alert>}
-        {allocation?.evidence === "missing" && <Alert role="status"><AlertTitle>Originalnachweis der Bankquelle offen</AlertTitle><AlertDescription>Ein verknüpfter Beleg schließt diese Lücke nicht. Festgeschriebene Zahlungszeilen bleiben festgeschrieben.</AlertDescription></Alert>}
+        {allocation?.evidence === "missing" && <Alert role="status"><AlertTitle>Bankoriginal fehlt</AlertTitle><AlertDescription>Der Abruf dieses Umsatzes ist nicht als Original gespeichert. Ein Beleg ersetzt das nicht.</AlertDescription></Alert>}
+        {!archived && status && (status.kind === "until_close" || status.kind === "missing_document") && <Item variant="muted" size="sm" className="flex-wrap">
+          <ItemMedia variant="icon"><CalendarCheckIcon /></ItemMedia>
+          <ItemContent className="min-w-0">
+            <ItemTitle>{status.kind === "until_close" ? "Zugeordnet und belegt" : "Zugeordnet, Beleg fehlt"}</ItemTitle>
+            <ItemDescription className="line-clamp-none">{status.kind === "until_close" ? "Festgeschrieben wird mit dem Monatsabschluss." : paymentsMissingReceipt.length ? "Hänge die Rechnung an die Zahlung, dann ist der Umsatz bereit für den Monatsabschluss." : "Ordne einen Beleg zu, dann ist der Umsatz bereit für den Monatsabschluss."}</ItemDescription>
+          </ItemContent>
+          <ItemActions>{status.kind === "missing_document" && editable && paymentsMissingReceipt.length > 0
+            ? <Button size="sm" className="h-auto min-h-7 whitespace-normal" disabled={pendingCommand} onClick={(event) => setPaymentDocument(event.currentTarget)}><FileTextIcon data-icon="inline-start" />Rechnungsbeleg an Zahlung hängen</Button>
+            : <Link href={monthCloseHref(row.booking_date)} className={buttonVariants({ variant: "outline", size: "sm" })}>Monat abschließen</Link>}</ItemActions>
+        </Item>}
 
         <Separator />
         <section aria-labelledby="transaction-documents-title" className="flex min-w-0 flex-col gap-3">
@@ -162,13 +199,20 @@ function TransactionDrawerSession({ owner, bankId, opener, onChanged, onClosed, 
             <ItemMedia variant="icon"><FileTextIcon /></ItemMedia>
             <ItemContent className="min-w-0">
               <ItemTitle>Beleg {doc.number || "ohne Nummer"}</ItemTitle>
-              <ItemDescription className="break-all">{doc.filename}</ItemDescription>
+              <ItemDescription className="line-clamp-2 [overflow-wrap:anywhere]">{doc.via_booking_id ? `über Buchung ${bookingText(entryById.get(doc.via_booking_id)?.notes) || "ohne Buchungstext"}` : doc.filename}</ItemDescription>
             </ItemContent>
             <ItemActions>
               <span className="text-xs text-muted-foreground tabular-nums">{formatDate(doc.date)}</span>
               <Button variant="outline" size="sm" onClick={(event) => setDocument({ id: doc.id, opener: event.currentTarget })}>Öffnen</Button>
             </ItemActions>
           </Item>)}</ItemGroup>
+            : row.has_documents ? <Item variant="outline" size="sm">
+              <ItemMedia variant="icon"><FileTextIcon /></ItemMedia>
+              <ItemContent className="min-w-0">
+                <ItemTitle>Belegt durch die Rechnung</ItemTitle>
+                <ItemDescription className="truncate">{row.entries.map((entry) => bookingText(entry.notes)).filter(Boolean).join(", ") || "Rechnungszahlung"}</ItemDescription>
+              </ItemContent>
+            </Item>
             : <Empty className="border p-5">
               <EmptyHeader>
                 <EmptyMedia variant="icon"><FileUpIcon /></EmptyMedia>
@@ -179,28 +223,32 @@ function TransactionDrawerSession({ owner, bankId, opener, onChanged, onClosed, 
             </Empty>}
         </section>
 
-        {editable && <>
+        {editable && (open || pendingCommand) && <>
           <Separator />
           <section aria-labelledby="transaction-assign-title" className="flex min-w-0 flex-col gap-3">
-            <div className="flex flex-col gap-1">
-              <h3 id="transaction-assign-title" className="font-medium">Verbuchen</h3>
-              {row.remainder === 0 && <p className="text-sm text-muted-foreground">Der Betrag ist vollständig zugeordnet. Festschreibung und Nachweise prüfst du in der Buchhaltung.</p>}
-            </div>
+            <h3 id="transaction-assign-title" className="font-medium">Verbuchen</h3>
             <ItemGroup className="gap-2">
-              <Item variant="outline" size="sm">
-                <ItemContent><ItemTitle>Rechnung zuordnen</ItemTitle><ItemDescription>Zahlungseingang zu einer gestellten Rechnung.</ItemDescription></ItemContent>
-                <ItemActions><Button variant="outline" size="sm" disabled={(!allocationAvailable(row) || row.amount <= 0 || row.allocated !== 0 || row.entries.length > 0) && !hasPendingInvoiceAssignment(owner, row.id)} aria-label="Rechnung zuordnen" onClick={(event) => setInvoiceAssign(event.currentTarget)}>Auswählen</Button></ItemActions>
+              {outgoing ? <Item variant={exactLiability ? "outline" : "outline"} size="sm" className={cn(exactLiability && "border-foreground/30")}>
+                <ItemContent className="min-w-0">
+                  <ItemTitle>Verbindlichkeit ausgleichen</ItemTitle>
+                  <ItemDescription className="break-words">{exactLiability ? `${liabilityLabel(exactLiability)} über ${formatMoney(exactLiability.open_amount, exactLiability.currency)} ist offen.` : liabilities.length ? `${liabilities.length === 1 ? "1 offene Verbindlichkeit" : `${liabilities.length} offene Verbindlichkeiten`}, keine mit genau diesem Betrag.` : "Zahlung zu einer erfassten Eingangsrechnung."}</ItemDescription>
+                </ItemContent>
+                <ItemActions><Button variant={exactLiability ? "default" : "outline"} size="sm" disabled={(!open || (!liabilities.length && !liabilityResource.loading)) && !hasPendingBankCommand("settlement", owner, row.id)} aria-label="Verbindlichkeit ausgleichen" onClick={(event) => setSettle(event.currentTarget)}>Ausgleichen</Button></ItemActions>
               </Item>
+                : <Item variant="outline" size="sm">
+                  <ItemContent><ItemTitle>Rechnung zuordnen</ItemTitle><ItemDescription>Zahlungseingang zu einer gestellten Rechnung.</ItemDescription></ItemContent>
+                  <ItemActions><Button variant="outline" size="sm" disabled={(!open || row.allocated !== 0 || row.entries.length > 0) && !hasPendingInvoiceAssignment(owner, row.id)} aria-label="Rechnung zuordnen" onClick={(event) => setInvoiceAssign(event.currentTarget)}>Auswählen</Button></ItemActions>
+                </Item>}
               <Item variant="outline" size="sm">
                 <ItemContent><ItemTitle>Buchung zuordnen</ItemTitle><ItemDescription>Vorhandenen Buchungsentwurf mit gleichem Betrag verbinden.</ItemDescription></ItemContent>
-                <ItemActions><Button variant="outline" size="sm" disabled={(!allocationAvailable(row) || row.allocated !== 0 || row.entries.length > 0) && !hasPendingBankCommand("entry-assignment", owner, row.id)} aria-label="Buchung zuordnen" onClick={(event) => setEntryAssign(event.currentTarget)}>Auswählen</Button></ItemActions>
+                <ItemActions><Button variant="outline" size="sm" disabled={(!open || row.allocated !== 0 || row.entries.length > 0) && !hasPendingBankCommand("entry-assignment", owner, row.id)} aria-label="Buchung zuordnen" onClick={(event) => setEntryAssign(event.currentTarget)}>Auswählen</Button></ItemActions>
               </Item>
               <Item variant="outline" size="sm">
                 <ItemContent>
                   <ItemTitle>Neu kontieren</ItemTitle>
                   <ItemDescription>Konto und Steuer selbst festlegen, als Entwurf.</ItemDescription>
                 </ItemContent>
-                <ItemActions><Button variant="outline" size="sm" disabled={!allocationAvailable(row) && !hasPendingBankCommand("kontierung", owner, row.id)} aria-label="Neu kontieren" onClick={(event) => setKontierung(event.currentTarget)}>Kontieren</Button></ItemActions>
+                <ItemActions><Button variant="outline" size="sm" disabled={!open && !hasPendingBankCommand("kontierung", owner, row.id)} aria-label="Neu kontieren" onClick={(event) => setKontierung(event.currentTarget)}>Kontieren</Button></ItemActions>
               </Item>
             </ItemGroup>
             {suggestionLoading ? <Skeleton className="h-12 w-full" />
@@ -209,7 +257,7 @@ function TransactionDrawerSession({ owner, bankId, opener, onChanged, onClosed, 
                   <ItemMedia variant="icon"><LightbulbIcon /></ItemMedia>
                   <ItemContent className="min-w-0">
                     <ItemTitle>Vorschlag aus früherer Buchung</ItemTitle>
-                    <ItemDescription className="break-words">Konto {currentSuggestion.value.coa_id ?? "offen"}, Steuersatz {currentSuggestion.value.tax_rate === null ? "ungeklärt" : `${currentSuggestion.value.tax_rate} %`}. Nur ein Hinweis, prüfe den Geschäftsvorfall. Übernehmen kannst du ihn beim Kontieren.</ItemDescription>
+                    <ItemDescription className="break-words">{currentSuggestion.value.tax_rate === null ? "Steuersatz offen." : `Steuersatz ${currentSuggestion.value.tax_rate} %.`} Übernehmen kannst du ihn beim Kontieren.</ItemDescription>
                     {currentSuggestion.value.source && <SourceLinks owner={owner} sources={[{ kind: "booking", id: currentSuggestion.value.source.id, label: currentSuggestion.value.source.label ?? "Frühere Buchung" }]} documents={[]} onSaved={refresh} />}
                   </ItemContent>
                 </Item> : null}
@@ -221,9 +269,9 @@ function TransactionDrawerSession({ owner, bankId, opener, onChanged, onClosed, 
           <h3 id="transaction-entries-title" className="font-medium">Buchungen</h3>
           {row.entries.length ? <ItemGroup className="gap-2">{row.entries.map((entry) => <Item key={entry.id} variant="outline" size="sm" className="items-start">
             <ItemContent className="min-w-0 gap-1">
-              <ItemTitle className="break-words">{entry.notes || "Ohne Buchungstext"}</ItemTitle>
-              <ItemDescription className="break-words">Soll {accountLabel(entry.debit_account)}, Haben {accountLabel(entry.credit_account)}</ItemDescription>
-              <SourceLinks owner={owner} sources={[{ kind: "booking", id: entry.id, label: entry.document_number || "ohne Nummer" }]} documents={[]} onSaved={refresh} />
+              <ItemTitle className="w-full min-w-0 [overflow-wrap:anywhere]">{bookingText(entry.notes) || "Ohne Buchungstext"}</ItemTitle>
+              <ItemDescription className="[overflow-wrap:anywhere]">Soll {accountLabel(entry.debit_account)}, Haben {accountLabel(entry.credit_account)}</ItemDescription>
+              <SourceLinks owner={owner} sources={[{ kind: "booking", id: entry.id, label: entry.document_number || "im Journal" }]} documents={[]} onSaved={refresh} />
             </ItemContent>
             <ItemActions className="flex-col items-end gap-1">
               <span className="font-medium tabular-nums">{formatMoney(entry.amount, entry.currency)}</span>
@@ -241,19 +289,13 @@ function TransactionDrawerSession({ owner, bankId, opener, onChanged, onClosed, 
           <CollapsibleContent className="flex min-w-0 flex-col gap-4">
             <dl className="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-2">
               <div className="flex min-w-0 flex-col gap-0.5"><dt className="text-muted-foreground">Gegenpartei</dt><dd className="break-words">{row.counterparty_name || "Nicht übermittelt"}</dd></div>
-              <div className="flex min-w-0 flex-col gap-0.5"><dt className="text-muted-foreground">Gegen-IBAN</dt><dd className="break-all">{row.counterparty_iban || "Nicht übermittelt"}</dd></div>
-              <div className="flex flex-col gap-0.5"><dt className="text-muted-foreground">Gebunden, inkl. Steuerreservierung</dt><dd className="tabular-nums">{formatMoney(row.allocated, row.currency)}</dd></div>
-              <div className="flex flex-col gap-0.5"><dt className="text-muted-foreground">Für neue Kontierung verfügbar</dt><dd className="tabular-nums">{formatMoney(row.remainder, row.currency)}</dd></div>
-              {allocation && <>
-                <div className="flex flex-col gap-0.5"><dt className="text-muted-foreground">Bankwirkung vorhandener Journalzeilen</dt><dd className="tabular-nums">{formatMoney(allocation.ledger, row.currency)}</dd></div>
-                <div className="flex flex-col gap-0.5"><dt className="text-muted-foreground">Reservierte Entwurfssteuer</dt><dd className="tabular-nums">{formatMoney(allocation.reservedTax, row.currency)}</dd></div>
-              </>}
-              <div className="flex min-w-0 flex-col gap-0.5 sm:col-span-2"><dt className="text-muted-foreground">Umsatz-ID</dt><dd className="break-all font-mono text-xs">{row.id}</dd></div>
+              <div className="flex min-w-0 flex-col gap-0.5"><dt className="text-muted-foreground">IBAN</dt><dd className="break-all">{row.counterparty_iban || "Nicht übermittelt"}</dd></div>
+              {counterpartyLabel(row) !== row.counterparty_name && <div className="flex min-w-0 flex-col gap-0.5"><dt className="text-muted-foreground">Bezeichnung der Bank</dt><dd className="break-words">{row.counterparty_name}</dd></div>}
             </dl>
-            <p className="text-xs text-muted-foreground">Der Journalstatus umfasst auch den Nachweis der Bankquelle. Neue Entwürfe werden erst mit der Periodensperre festgeschrieben.</p>
+            {allocation && allocation.reservedTax !== 0 && <p className="text-sm text-muted-foreground">{formatMoney(Math.abs(allocation.reservedTax), row.currency)} sind für Steuer aus Entwürfen reserviert.</p>}
             {(row.import_source || bankSources.length > 0) && <section className="flex min-w-0 flex-col items-start gap-2" aria-label="Bankimport-Nachweise">
-              <h4 className="text-sm font-medium">Bankimport-Nachweise</h4>
-              {bankSources.map((doc) => <Button key={doc.id} variant="link" className="h-auto max-w-full justify-start whitespace-normal p-0 text-left [overflow-wrap:anywhere]" onClick={(event) => setSourceDocument({ id: doc.id, opener: event.currentTarget })}><FileTextIcon data-icon="inline-start" />{doc.filename || doc.number || "Original ansehen"}</Button>)}
+              <h4 className="text-sm font-medium">Bankoriginal</h4>
+              {bankSources.map((doc) => <Button key={doc.id} variant="link" className="h-auto max-w-full justify-start whitespace-normal p-0 text-left [overflow-wrap:anywhere]" onClick={(event) => setSourceDocument({ id: doc.id, opener: event.currentTarget })}><FileTextIcon data-icon="inline-start" />{bankSourceLabel(doc)}</Button>)}
               {row.import_source && <div className="flex flex-wrap gap-2">
                 {!bankSources.some((doc) => doc.id === row.import_source!.document_id) && <Button variant="outline" size="sm" onClick={(event) => setSourceDocument({ id: row.import_source!.document_id, opener: event.currentTarget })}><FileTextIcon data-icon="inline-start" />Original ansehen</Button>}
                 <Button variant="outline" size="sm" onClick={(event) => setImportOpener(event.currentTarget)}>Import ansehen</Button>
@@ -264,7 +306,9 @@ function TransactionDrawerSession({ owner, bankId, opener, onChanged, onClosed, 
       </>}
     </ResourceState>
     {row && editable && linkOpener && <TransactionDocumentLink owner={owner} row={row} opener={linkOpener} finalFocus={documentActionFocus} onSaved={() => { setDocumentLink(null); setAutoDocumentLink(false); refresh() }} onClosed={() => { setDocumentLink(null); setAutoDocumentLink(false) }} />}
-    {!archived && row && kontierung && <KontierungForm owner={owner} row={row} suggestion={currentSuggestion?.value ?? null} opener={kontierung} onSaved={() => { setKontierung(null); refresh() }} onClosed={() => setKontierung(null)} />}
+    {!archived && row && kontierungOpener && <KontierungForm key={`${row.id}:${row.remainder}`} owner={owner} row={row} suggestion={currentSuggestion?.value ?? null} opener={kontierungOpener} onSaved={() => { setKontierung(null); setRestAfterSettle(null); refresh() }} onClosed={() => { setKontierung(null); setRestAfterSettle(null) }} />}
+    {!archived && row && settle && <LiabilitySettleForm owner={owner} row={row} suggestion={currentSuggestion?.value ?? null} opener={settle} onSaved={(rest) => { const opener = settle; setSettle(null); if (rest) setRestAfterSettle({ entries: row.entries.length, opener }); refresh() }} onClosed={() => setSettle(null)} />}
+    {!archived && row && paymentDocument && <PaymentDocumentForm owner={owner} row={row} opener={paymentDocument} onSaved={() => { setPaymentDocument(null); refresh() }} onClosed={() => setPaymentDocument(null)} />}
     {!archived && row && entryAssign && <EntryAssignForm owner={owner} row={row} opener={entryAssign} onSaved={() => { setEntryAssign(null); refresh() }} onClosed={() => setEntryAssign(null)} />}
     {!archived && row && invoiceAssign && <InvoiceAssignForm owner={owner} row={row} opener={invoiceAssign} onSaved={() => { setInvoiceAssign(null); refresh() }} onClosed={() => setInvoiceAssign(null)} />}
     {posting && <PostingDialog owner={owner} ids={posting.ids} opener={posting.opener} onSaved={refresh} onClosed={() => { setPosting(null); setPostingPending(hasPendingPosting()) }} />}

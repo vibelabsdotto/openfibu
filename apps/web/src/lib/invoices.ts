@@ -79,6 +79,11 @@ export type InvoiceItem = Partial<TaxFields> & {
   service_period_start?: string | null
   service_period_end?: string | null
   tax_exemption_reason?: string | null
+  /** Server-calculated line amounts in minor units; absent for incomplete drafts. */
+  base_net?: number | null
+  discount_amount?: number | null
+  document_discount_amount?: number | null
+  line_net?: number | null
 }
 export type InvoiceAttachmentSnapshot = {
   document_id: string
@@ -184,7 +189,7 @@ export type InvoiceContact = {
 export const statusLabels: Record<InvoiceStatus, string> = {
   draft: "Entwurf",
   final: "Ausgestellt",
-  sent: "Versandt",
+  sent: "Versendet",
   paid: "Bezahlt",
   partial: "Teilbezahlt",
   overdue: "Überfällig",
@@ -339,16 +344,41 @@ export function blankItem(): ItemForm {
     name: "",
     discount: null,
     description: "",
-    quantity: "",
+    // Visible suggestions only; the user sees and may change them before saving.
+    quantity: "1",
     unit: "",
     price: "",
-    tax_rate: "",
+    tax_rate: "19",
     service_period_start: "",
     service_period_end: "",
     tax_exemption_reason: "",
   }
 }
+/** Today's calendar date in Germany, as YYYY-MM-DD. */
+export function todayIso() {
+  return new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Berlin" }).format(new Date())
+}
+/** Default payment term shown for a new invoice. */
+export const DEFAULT_TERM_DAYS = "14"
+/**
+ * A new invoice starts with visible suggestions (today, service on the invoice
+ * date, 14 days, one item with quantity 1 and 19 %). The server still stores
+ * only what the user saves; existing drafts are read back unchanged.
+ */
 export function draftForm(invoice?: Invoice): DraftForm {
+  if (!invoice) {
+    const form = loadedDraftForm()
+    return {
+      ...form,
+      issue_date: todayIso(),
+      terms_kind: "relative",
+      terms_days: DEFAULT_TERM_DAYS,
+      document_settings: { ...form.document_settings, service_timing: { mode: "issue_date" } },
+    }
+  }
+  return loadedDraftForm(invoice)
+}
+function loadedDraftForm(invoice?: Invoice): DraftForm {
   const terms = invoice?.payment_terms
   return {
     contact_id: invoice?.contact_id ?? "",
@@ -403,7 +433,7 @@ function unknownFields(value: Record<string, unknown>, allowed: string[], path: 
   }
 }
 
-function discountPayload(value: unknown, path: string, fields: FieldIssue[]): Discount | null {
+export function discountPayload(value: unknown, path: string, fields: FieldIssue[]): Discount | null {
   if (value == null) return null
   if (!isRecord(value)) {
     fields.push({ path, message: "Bitte einen gültigen Rabatt angeben." })
@@ -883,4 +913,29 @@ export function matchesDraft(invoice: Invoice, body: DraftPayload) {
   } catch {
     return false
   }
+}
+
+/** Option values the API can actually finalize today (direct_debit only as PDF). Saved other values stay visible. */
+export const ISSUABLE_PAYMENT_METHODS = ["bank_transfer", "direct_debit", "cash"] as const
+
+/** Local completeness list for the preview, when the server names no fields. */
+export function missingDraftFields(form: DraftForm): FieldIssue[] {
+  const missing: FieldIssue[] = []
+  const add = (path: string, message: string) => missing.push({ path, message })
+  if (!form.contact_id && !form.recipient?.name?.trim()) add("contact_id", "Kunde oder Empfänger")
+  if (!form.issue_date) add("issue_date", "Rechnungsdatum")
+  const timing = form.document_settings.service_timing
+  if (timing?.mode === "month" && !timing.month) add("document_settings.service_timing.month", "Leistungsmonat")
+  if (timing?.mode === "date" && !form.delivery_date) add("delivery_date", "Leistungsdatum")
+  if (timing?.mode === "range" && (!form.service_period_start || !form.service_period_end))
+    add("service_period_start", "Leistungszeitraum")
+  if (!form.items.length) add("items", "Mindestens eine Position")
+  form.items.forEach((item, index) => {
+    const path = `items.${index}`
+    if (!item.name?.trim() && !item.description.trim()) add(`${path}.name`, "Leistung")
+    if (!item.price.trim()) add(`${path}.net_price`, "Preis netto")
+    if (!item.quantity.trim()) add(`${path}.quantity`, "Menge")
+    if (!item.tax_rate) add(`${path}.tax_rate`, "Steuersatz")
+  })
+  return missing
 }

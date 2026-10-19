@@ -33,7 +33,8 @@ import {
 } from "@/components/ui/chart"
 import { Pie, PieChart } from "recharts"
 import { NoData, ResourceContent } from "./dashboard-parts"
-import { money, shortDate, sumMoney } from "./dashboard-format"
+import { formatDate, formatMinor } from "@/lib/format"
+import { sumMoney } from "./dashboard-format"
 import {
   issuedStatuses,
   openStatuses,
@@ -55,6 +56,13 @@ export function OutstandingInvoices({
   const hasOpen = !!resource.data?.some(
     (invoice) => openStatuses.has(invoice.status) && invoice.remaining > 0,
   )
+  const overdueCount = (resource.data ?? []).filter(
+    (invoice) =>
+      openStatuses.has(invoice.status) &&
+      invoice.remaining > 0 &&
+      !!invoice.due_date &&
+      invoice.due_date < today,
+  ).length
   return (
     <Collapsible
       render={
@@ -68,7 +76,7 @@ export function OutstandingInvoices({
         <CardTitle>
           <h2>Ausstehende Rechnungen</h2>
         </CardTitle>
-        <CardDescription>Offene Beträge über alle Rechnungsjahre</CardDescription>
+        <CardDescription>Offene Beträge aller Jahre</CardDescription>
       </CardHeader>
       <CardContent className="flex-1">
         <ResourceContent resource={resource} retry={retry}>
@@ -112,7 +120,7 @@ export function OutstandingInvoices({
                     Ausstehender Betrag
                   </p>
                   <p className="mt-1 text-3xl font-semibold tracking-tight tabular-nums">
-                    {money(sumMoney(open.map((invoice) => invoice.remaining)))}
+                    {formatMinor(sumMoney(open.map((invoice) => invoice.remaining)))}
                   </p>
                 </div>
                 <dl className="flex flex-col gap-4">
@@ -129,7 +137,7 @@ export function OutstandingInvoices({
                       </Badge>
                       <dt className="text-sm">{group.label}</dt>
                       <dd className="ml-auto font-medium tabular-nums">
-                        {money(
+                        {formatMinor(
                           sumMoney(
                             group.invoices.map((invoice) => invoice.remaining),
                           ),
@@ -140,8 +148,8 @@ export function OutstandingInvoices({
                 </dl>
                 {requests > 0 && (
                   <p className="text-xs text-muted-foreground">
-                    Davon {money(requests)} Zahlungsanforderungen für noch nicht
-                    erbrachte Monatsleistungen, also noch keine Forderungen.
+                    Davon {formatMinor(requests)} für noch nicht erbrachte
+                    Monatsleistungen.
                   </p>
                 )}
                 {open.length === 0 && (
@@ -176,12 +184,12 @@ export function OutstandingInvoices({
                               {!invoice.due_date
                                 ? "ohne Fälligkeit"
                                 : overdue(invoice)
-                                  ? `überfällig seit ${shortDate(invoice.due_date)}`
-                                  : `fällig am ${shortDate(invoice.due_date)}`}
+                                  ? `überfällig seit ${formatDate(invoice.due_date)}`
+                                  : `fällig am ${formatDate(invoice.due_date)}`}
                             </ItemDescription>
                           </ItemContent>
                           <ItemActions className="tabular-nums">
-                            {money(invoice.remaining)}
+                            {formatMinor(invoice.remaining)}
                           </ItemActions>
                         </Item>
                       ))}
@@ -205,10 +213,10 @@ export function OutstandingInvoices({
           />
         </CollapsibleTrigger>
         <Link
-          href="/invoices"
+          href={overdueCount ? "/invoices?status=overdue" : "/invoices"}
           className={cn(buttonVariants({ variant: "link", size: "sm" }))}
         >
-          Alle Rechnungen
+          {overdueCount ? "Überfällige ansehen" : "Alle Rechnungen"}
         </Link>
       </CardFooter>
     </Collapsible>
@@ -244,7 +252,7 @@ export function Ranking({ rows }: { rows: RankedValue[] }) {
                       {String(item.payload.name)}
                     </span>
                     <span className="font-medium tabular-nums">
-                      {money(Number(value))}
+                      {formatMinor(Number(value))}
                     </span>
                   </div>
                 )}
@@ -276,7 +284,7 @@ export function Ranking({ rows }: { rows: RankedValue[] }) {
                 {row.name}
               </p>
               <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">
-                {money(row.amount)}
+                {formatMinor(row.amount)}
               </p>
             </div>
           </li>
@@ -304,8 +312,7 @@ export function CustomerRanking({ resource, retry, today }: InvoiceCardProps) {
           <h2>Top 5 Kunden</h2>
         </CardTitle>
         <CardDescription>
-          Netto nach Rechnungsdatum {year}, ohne Entwürfe, Stornos und
-          Monatsleistungen
+          Netto nach Rechnungsdatum {year}
         </CardDescription>
       </CardHeader>
       <CardContent className="flex-1">
@@ -332,72 +339,8 @@ export function CustomerRanking({ resource, retry, today }: InvoiceCardProps) {
               <Ranking rows={rows} />
             ) : (
               <NoData title="Noch keine Kunden abgerechnet">
-                Sobald du {year} Rechnungen an Kontakte finalisierst, stehen
-                hier die fünf größten.
-              </NoData>
-            )
-          }}
-        </ResourceContent>
-      </CardContent>
-    </Card>
-  )
-}
-
-export function ProductRanking({ resource, retry, today }: InvoiceCardProps) {
-  const year = today.slice(0, 4)
-  return (
-    <Card className="min-w-0 [--card-spacing:--spacing(6)]">
-      <CardHeader>
-        <CardTitle>
-          <h2>Top 5 Artikel</h2>
-        </CardTitle>
-        <CardDescription>
-          Netto nach Rechnungsdatum {year}, nur Positionen mit Artikel, ohne
-          Monatsleistungen
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="flex-1">
-        <ResourceContent resource={resource} retry={retry}>
-          {(invoices) => {
-            const groups = new Map<string, RankedValue>()
-            for (const invoice of rankedInvoices(invoices, year)) {
-              for (const item of invoice.items) {
-                if (!item.article_id) continue
-                const entry = groups.get(item.article_id) || {
-                  id: item.article_id,
-                  name: item.description,
-                  amount: 0,
-                }
-                entry.amount = sumMoney([entry.amount, item.line_net])
-                groups.set(entry.id, entry)
-              }
-            }
-            const rows = [...groups.values()]
-              .filter((row) => row.amount > 0)
-              .sort(
-                (a, b) => b.amount - a.amount || a.name.localeCompare(b.name),
-              )
-              .slice(0, 5)
-            return rows.length ? (
-              <ol className="flex flex-col gap-5">
-                {rows.map((row, index) => (
-                  <li key={row.id} className="flex items-center gap-3">
-                    <span className="text-xs text-muted-foreground tabular-nums">
-                      {index + 1}
-                    </span>
-                    <span className="min-w-0 flex-1 truncate" title={row.name}>
-                      {row.name}
-                    </span>
-                    <span className="font-medium tabular-nums">
-                      {money(row.amount)}
-                    </span>
-                  </li>
-                ))}
-              </ol>
-            ) : (
-              <NoData title="Noch keine Artikel abgerechnet">
-                Verwende Artikel in deinen Rechnungspositionen, dann stehen
-                hier die fünf mit dem höchsten Nettowert.
+                Sobald du {year} Rechnungen an Kontakte stellst, stehen hier
+                die fünf größten.
               </NoData>
             )
           }}

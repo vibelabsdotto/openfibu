@@ -1,7 +1,9 @@
 "use client"
 
 import { useId, type ComponentProps } from "react"
+import { Combobox, ComboboxContent, ComboboxEmpty, ComboboxInput, ComboboxItem, ComboboxList } from "@/components/ui/combobox"
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field"
+import { invoiceCountries } from "@/lib/invoice-countries"
 import { Input } from "@/components/ui/input"
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@/components/ui/input-group"
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -43,5 +45,27 @@ export function EditorSelect({ label, value, items, onChange, disabled, descript
       <SelectContent><SelectGroup>{items.map((item) => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}</SelectGroup></SelectContent>
     </Select>
     {description && <FieldDescription id={`${id}-description`}>{description}</FieldDescription>}
+  </Field>
+}
+/** Country by name; stores the ISO code. Unknown stored codes stay visible. */
+export function EditorCountry({ value, onChange, disabled, issue }: { value: string; onChange: (value: string) => void; disabled?: boolean; issue?: string }) {
+  const id = useId()
+  const selected = invoiceCountries.find((country) => country.value === value)
+    ?? (value ? { value, label: value } : null)
+  return <Field className="min-w-0" data-invalid={!!issue} data-disabled={!!disabled}>
+    <FieldLabel htmlFor={id}>Land *</FieldLabel>
+    <Combobox items={invoiceCountries} value={selected} disabled={disabled}
+      onValueChange={(country) => onChange(country?.value ?? "")}
+      itemToStringLabel={(country) => country.label} itemToStringValue={(country) => country.value}
+      isItemEqualToValue={(a, b) => a.value === b.value}
+      filter={(country, query) => `${country.label} ${country.value}`.toLocaleLowerCase("de").includes(query.toLocaleLowerCase("de"))}>
+      <ComboboxInput id={id} placeholder="Land suchen …" className="w-full min-w-0" disabled={disabled}
+        aria-invalid={!!issue} aria-describedby={issue ? `${id}-error` : undefined} />
+      <ComboboxContent>
+        <ComboboxEmpty>Kein passendes Land.</ComboboxEmpty>
+        <ComboboxList>{(country) => <ComboboxItem key={country.value} value={country}><span className="min-w-0 break-words">{country.label}</span></ComboboxItem>}</ComboboxList>
+      </ComboboxContent>
+    </Combobox>
+    {issue && <FieldError id={`${id}-error`}>{issue}</FieldError>}
   </Field>
 }

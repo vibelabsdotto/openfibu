@@ -7,7 +7,6 @@ import {
   FileTextIcon,
   PencilIcon,
   PlusIcon,
-  RefreshCwIcon,
   SearchIcon,
 } from "lucide-react"
 
@@ -48,6 +47,7 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { toast } from "@/components/ui/toast"
+import { EMPTY, formatDate } from "@/lib/format"
 import {
   currentInvoiceOwner,
   loadContacts,
@@ -73,18 +73,7 @@ function customerName(
   const contact = template.contact_id
     ? contacts.get(template.contact_id)
     : undefined
-  return contact?.display_name || template.buyer_snapshot?.name || "–"
-}
-
-function formatDate(value: string): string {
-  const date = new Date(value)
-  return Number.isNaN(date.getTime())
-    ? value
-    : date.toLocaleDateString("de-DE", {
-        day: "2-digit",
-        month: "2-digit",
-        year: "numeric",
-      })
+  return contact?.display_name || template.buyer_snapshot?.name || EMPTY
 }
 
 export function TemplatesTab({
@@ -113,11 +102,10 @@ export function TemplatesTab({
   const [deleteBusy, setDeleteBusy] = useState(false)
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const opener = useRef<HTMLElement | null>(null)
-  const refreshButton = useRef<HTMLButtonElement | null>(null)
   const overlayOpen = !!formState || !!draftTemplate || !!deleteTarget
 
   function finalFocus() {
-    return opener.current?.isConnected ? opener.current : refreshButton.current
+    return opener.current?.isConnected ? opener.current : document.getElementById("invoice-list-focus")
   }
 
   function openForm(target: HTMLElement | null, template?: InvoiceTemplate) {
@@ -228,23 +216,12 @@ export function TemplatesTab({
     }
   }
 
-  const loading = templates === null && !error
   const hasTemplates = (templates?.length ?? 0) > 0
 
   return (
     <div className="flex min-w-0 flex-col gap-4">
       {headerActions && createPortal(
         <>
-          <Button
-            ref={refreshButton}
-            variant="outline"
-            size="icon"
-            aria-label="Aktualisieren"
-            disabled={loading}
-            onClick={() => setRevision((value) => value + 1)}
-          >
-            <RefreshCwIcon />
-          </Button>
           <Button
             className="w-fit shrink-0"
             onClick={(event) => openForm(event.currentTarget)}
@@ -280,7 +257,7 @@ export function TemplatesTab({
               variant="outline"
               onClick={() => setRevision((value) => value + 1)}
             >
-              Erneut laden
+              Erneut versuchen
             </Button>
           </AlertDescription>
         </Alert>
@@ -324,7 +301,7 @@ export function TemplatesTab({
           </EmptyContent>
         </Empty>
       ) : (
-        <div className="min-w-0 overflow-x-auto rounded-xl border bg-background">
+        <div className="min-w-0 overflow-hidden rounded-xl border bg-background">
           <Table aria-label="Rechnungsvorlagen" className="table-fixed">
             <TableHeader>
               <TableRow>
@@ -419,7 +396,11 @@ export function TemplatesTab({
           initial={formState.mode === "edit" ? formState.template : null}
           finalFocus={finalFocus}
           onSaved={(template) => saved(template, formState.mode === "create")}
-          onClose={() => setFormState(null)}
+          onClose={() => {
+            setFormState(null)
+            // A create with a lost answer may exist; show the current list.
+            setRevision((value) => value + 1)
+          }}
         />
       )}
       {draftTemplate && (

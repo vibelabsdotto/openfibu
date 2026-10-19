@@ -18,8 +18,8 @@ export function isPeriodValue(value: string): boolean {
 
 export function parsePeriod(value: unknown): Period {
   if (!isRecord(value) || typeof value.period !== "string" || !PERIOD_RE.test(value.period))
-    throw new Error("Die Periodenliste enthält einen ungültigen Zeitraum.")
-  if (typeof value.locked !== "boolean") throw new Error("Die Periodenliste enthält einen ungültigen Sperrstatus.")
+    throw new Error("Die Monatsliste enthält einen ungültigen Zeitraum.")
+  if (typeof value.locked !== "boolean") throw new Error("Die Monatsliste enthält einen ungültigen Sperrstatus.")
   return {
     period: value.period,
     locked: value.locked,
@@ -29,25 +29,66 @@ export function parsePeriod(value: unknown): Period {
   }
 }
 
+export type PeriodEvent = { action: "lock" | "unlock"; actor: string; at: string | null; reason: string }
+export type PeriodOverview = Period & {
+  draft_count: number
+  posted_count: number
+  reversed_count: number
+  foreign_count: number
+  /** EUR minor units (SCALE=4), grouped by booking date. */
+  draft_amount: number
+  total_amount: number
+  history: PeriodEvent[]
+}
+
+/** Read-only month overview from `GET /v1/periods/overview`, newest month first. */
+export function parsePeriodOverview(value: unknown): PeriodOverview[] {
+  if (!Array.isArray(value)) throw new Error("Die Monatsübersicht konnte nicht bestätigt werden.")
+  const rows = value.map((item): PeriodOverview => {
+    const base = parsePeriod(item)
+    const record = item as Record<string, unknown>
+    const integer = (key: string, min = -Infinity) => {
+      const number = record[key]
+      if (typeof number !== "number" || !Number.isSafeInteger(number) || number < min) throw new Error("Die Monatsübersicht enthält ungültige Zahlen.")
+      return number
+    }
+    const history = Array.isArray(record.history) ? record.history.flatMap((event): PeriodEvent[] => {
+      if (!isRecord(event) || (event.action !== "lock" && event.action !== "unlock")) return []
+      return [{ action: event.action, actor: typeof event.actor === "string" ? event.actor : "", at: typeof event.at === "string" ? event.at : null, reason: typeof event.reason === "string" ? event.reason : "" }]
+    }) : []
+    return { ...base, draft_count: integer("draft_count", 0), posted_count: integer("posted_count", 0), reversed_count: integer("reversed_count", 0), foreign_count: integer("foreign_count", 0), draft_amount: integer("draft_amount"), total_amount: integer("total_amount"), history }
+  })
+  if (new Set(rows.map((row) => row.period)).size !== rows.length) throw new Error("Die Monatsübersicht enthält doppelte Monate.")
+  return rows
+}
+
+/** Today in Berlin as YYYY-MM-DD. */
+export function berlinToday() {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Berlin", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date())
+}
+export const berlinMonth = () => berlinToday().slice(0, 7)
+/** Route contract: month overview, optionally with one month opened. */
+export const monthsPath = (period?: string | null) => `/bookkeeping?tab=months${period && PERIOD_RE.test(period) ? `&month=${period}` : ""}`
+
 function parsePeriodList(value: unknown): Period[] {
-  if (!Array.isArray(value)) throw new Error("Die Periodenliste konnte nicht bestätigt werden.")
+  if (!Array.isArray(value)) throw new Error("Die Monatsliste konnte nicht bestätigt werden.")
   const periods = value.map(parsePeriod)
   if (new Set(periods.map((period) => period.period)).size !== periods.length)
-    throw new Error("Die Periodenliste enthält doppelte Zeiträume.")
+    throw new Error("Die Monatsliste enthält doppelte Zeiträume.")
   return periods
 }
 
 const periodMessages: Record<string, string> = {
-  period_lock_preview_required: "Diese Periode enthält Entwürfe. Öffne die Periodenvorschau und bestätige die vollständige Auswahl.",
-  period_lock_changed: "Die Periodenvorschau hat sich geändert. Lade die vollständige Auswahl neu und prüfe sie erneut.",
-  period_lock_blocked: "Die Periode enthält fachliche Blocker. Prüfe die Hinweise zu jeder betroffenen Buchung.",
+  period_lock_preview_required: "Dieser Monat enthält Entwürfe. Öffne die Sperrvorschau und bestätige die vollständige Auswahl.",
+  period_lock_changed: "Die Sperrvorschau hat sich geändert. Lade die vollständige Auswahl neu und prüfe sie erneut.",
+  period_lock_blocked: "Der Monat enthält fachliche Blocker. Prüfe die Hinweise zu jeder betroffenen Buchung.",
   idempotency_conflict: "Der Auftragsschlüssel gehört zu einem anderen Inhalt. Nur den gespeicherten Auftrag prüfen, keinen neuen Schlüssel erzeugen.",
-  period_lock_version_unsupported: "Diese Version der Periodensperre wird nicht unterstützt. Bitte die Anwendung aktualisieren.",
+  period_lock_version_unsupported: "Diese Version der Monatssperre wird nicht unterstützt. Bitte die Anwendung aktualisieren.",
   bad_period: "Der Zeitraum muss im Format JJJJ-MM angegeben sein, zum Beispiel 2026-01.",
   period_reason_required: "Zum Entsperren ist eine Begründung erforderlich. Sie wird als Audit-Grund gespeichert.",
-  period_locked: "Diese Periode ist gesperrt. Buchungen mit Buchungs- oder Steuerdatum in diesem Monat werden serverseitig abgelehnt.",
+  period_locked: "Dieser Monat ist gesperrt. Buchungen mit Buchungs- oder Steuerdatum in diesem Monat lehnt OpenFibu ab.",
   not_found: "Dieser Zeitraum wurde nicht gefunden. Lade die Liste neu.",
-  owner_only: "Nur die Eigentümerrolle kann Perioden sperren oder entsperren.",
+  owner_only: "Nur der Inhaber kann Monate sperren oder entsperren.",
 }
 
 export class PeriodApiError extends Error {

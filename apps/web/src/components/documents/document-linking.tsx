@@ -1,7 +1,8 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import { LinkIcon, RefreshCwIcon } from "lucide-react"
+import Link from "next/link"
+import { ArrowUpRightIcon, LinkIcon, RefreshCwIcon } from "lucide-react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -11,13 +12,9 @@ import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/components/ui/item"
 import { Skeleton } from "@/components/ui/skeleton"
 import { documentError, listDocumentBookings, type DocumentOwner } from "@/lib/document-api"
-import { bookingAmount, bookingLabel, documentDate, type DocumentBooking, type DocumentRecord } from "@/lib/documents"
+import { bookingAmount, bookingLabel, documentDate, documentLinkHref, documentLinkKind, documentLinkTitle, type DocumentBooking, type DocumentRecord } from "@/lib/documents"
 import { TaxCatalogState, TaxDetails } from "@/components/taxes/tax-details"
 import { useTaxCaseCatalog } from "@/components/taxes/use-tax-case-catalog"
-
-function linkKind(link: DocumentRecord["links"][number]) {
-  return link.type === "invoice" ? "Rechnungsanhang" : link.booking_type === "bank" ? "Umsatz" : "Buchung"
-}
 
 export function DocumentLinks({ document, onLink }: { document: DocumentRecord; onLink?: () => void }) {
   return <section aria-label="Bestehende Verknüpfungen" className="flex min-w-0 flex-col gap-3">
@@ -25,14 +22,17 @@ export function DocumentLinks({ document, onLink }: { document: DocumentRecord; 
       <h3 className="text-sm font-medium">Verknüpfungen</h3>
       {onLink && document.links.length > 0 && <Button type="button" variant="ghost" size="sm" onClick={onLink}><LinkIcon data-icon="inline-start" />Weitere verknüpfen</Button>}
     </div>
-    {document.links.length ? <ItemGroup className="gap-2">{document.links.map((link) => <Item key={`${link.type}:${link.id}`} variant="outline" size="sm">
+    {document.links.length ? <ItemGroup className="gap-2">{document.links.map((link) => <Item key={`${link.type}:${link.id}`} variant="outline" size="sm" render={<Link href={documentLinkHref(link)} />}>
       <ItemContent className="min-w-0">
-        <ItemTitle className="break-all">{link.number || "Ohne Nummer"}</ItemTitle>
-        {link.label && <ItemDescription className="break-words">{link.label}</ItemDescription>}
+        <ItemTitle className="w-full truncate">{documentLinkTitle(link)}</ItemTitle>
+        <ItemDescription className="flex flex-wrap items-center gap-x-2 tabular-nums">
+          <span>{documentDate(link.date)}</span>
+          {link.number && <span>{link.type === "invoice" ? link.number : `Beleg ${link.number}`}</span>}
+        </ItemDescription>
       </ItemContent>
-      <ItemActions className="flex-col items-end gap-1">
-        <Badge variant="outline">{linkKind(link)}</Badge>
-        <span className="text-xs text-muted-foreground tabular-nums">{documentDate(link.date)}</span>
+      <ItemActions>
+        <Badge variant="outline">{documentLinkKind(link)}</Badge>
+        <ArrowUpRightIcon aria-hidden className="size-4 text-muted-foreground" />
       </ItemActions>
     </Item>)}</ItemGroup>
       : <Empty className="border p-4">
@@ -48,7 +48,7 @@ export function DocumentLinks({ document, onLink }: { document: DocumentRecord; 
 function BookingOption({ booking }: { booking: DocumentBooking }) {
   return <div className="flex w-full min-w-0 items-start justify-between gap-3 py-1">
     <div className="flex min-w-0 flex-col gap-1">
-      <span className="break-words">{bookingLabel(booking)}</span>
+      <span className="truncate" title={bookingLabel(booking)}>{bookingLabel(booking)}</span>
       <span className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
         <Badge variant="outline">{booking.type === "bank" ? "Umsatz" : "Buchung"}</Badge>
         <span className="tabular-nums">{documentDate(booking.booking_date)}</span>

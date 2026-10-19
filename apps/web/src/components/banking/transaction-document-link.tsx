@@ -17,16 +17,31 @@ import { Textarea } from "@/components/ui/textarea"
 import { toast } from "@/components/ui/toast"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { confirmDocumentWrite, createDocument, documentError, linkDocument, listDocuments, pendingDocumentWrite, type DocumentWrite } from "@/lib/document-api"
-import { documentDate, documentFileIssue, hasDocumentOriginal, isDocumentDate, type DocumentRecord } from "@/lib/documents"
-import { type BankTransactionDetail } from "@/lib/bank-transactions"
+import { documentAmountLabel, documentDate, documentFileIssue, firstLine, hasDocumentOriginal, isDocumentDate, type DocumentRecord } from "@/lib/documents"
+import { rankReceiptCandidates, receiptFacts, type BankTransactionDetail, type ReceiptFit } from "@/lib/bank-transactions"
+import { counterpartyLabel } from "@/lib/banking-display"
 import { type BookkeepingOwner } from "@/lib/bookkeeping-api"
-import { formatDate, formatMoney } from "@/lib/invoices"
+import { formatDate, formatMinor } from "@/lib/format"
 
 type Mode = "upload" | "existing"
+type Fit = ReceiptFit<DocumentRecord>
+
+const closeDays = 7
 
 function readPending(owner: BookkeepingOwner): { value: DocumentWrite | null; error: string | null } {
   try { return { value: pendingDocumentWrite(owner), error: null } }
   catch (error) { return { value: null, error: documentError(error) } }
+}
+
+/** Markierungen der Belegauswahl: Betrag passt/nah (gleiche Währung), andere Währung, Datum nah. */
+export function ReceiptBadges({ fit, total }: { fit: Fit | undefined; total: string | null }) {
+  if (!fit) return null
+  return <>
+    {fit.amountMatch ? <Badge className="tabular-nums">{total ? `passt: ${total}` : "Betrag passt"}</Badge>
+      : fit.amountNear && total ? <Badge variant="outline" className="tabular-nums">nah: {total}</Badge>
+      : fit.foreign && <Badge variant="outline">andere Währung</Badge>}
+    {fit.days <= closeDays && <Badge variant="outline">Datum nah</Badge>}
+  </>
 }
 
 /**
@@ -62,16 +77,20 @@ export function TransactionDocumentLink({ owner, row, opener, finalFocus, onSave
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30000)])
     void listDocuments(userId, signal).then((result) => {
       if (controller.signal.aborted) return
-      if (result.owner.userId !== userId || result.owner.tenantId !== tenantId) throw new Error("Konto oder Mandant gewechselt. Bitte die Seite neu laden.")
+      if (result.owner.userId !== userId || result.owner.tenantId !== tenantId) throw new Error("Konto oder Unternehmen gewechselt. Bitte die Seite neu laden.")
       setDocs({ list: result.documents })
     }).catch((cause) => { if (!controller.signal.aborted) setDocs({ error: documentError(cause) }) })
     return () => controller.abort()
   }, [userId, tenantId, revision])
   useEffect(() => () => action.current?.abort(), [])
 
-  const candidates = (docs.list ?? [])
-    .filter((doc) => doc.kind === "document" && !doc.archived && hasDocumentOriginal(doc) && !doc.links.some((link) => link.type === "booking" && link.id === row.id))
-    .sort((a, b) => Number(a.links.length > 0) - Number(b.links.length > 0) || b.date.localeCompare(a.date))
+  // Passende zuerst: gleicher Betrag, dann nahe Beträge (nur gleiche Währung), sonst Gegenpartei und Datum.
+  const ranked = rankReceiptCandidates((docs.list ?? [])
+    .filter((doc) => doc.kind === "document" && !doc.archived && hasDocumentOriginal(doc) && !doc.links.some((link) => link.type === "booking" && link.id === row.id)),
+  { amount: row.amount, date: row.booking_date, counterparty: counterpartyLabel(row), currency: row.currency })
+  const fits = new Map<string, Fit>(ranked.map((entry) => [entry.doc.id, entry]))
+  const candidates = ranked.map((entry) => entry.doc)
+  const fit = (doc: DocumentRecord) => fits.get(doc.id)
   const blocked = !!pending.value || !!pending.error
   const dirty = mode === "upload" ? !!file || !!date || !!info : !!selected
 
@@ -168,7 +187,7 @@ export function TransactionDocumentLink({ owner, row, opener, finalFocus, onSave
     footer={<Button disabled={busy || blocked || (mode === "existing" ? !selected : false)} onClick={submit}>{busy ? <Spinner data-icon="inline-start" /> : mode === "upload" ? <FileUpIcon data-icon="inline-start" /> : <LinkIcon data-icon="inline-start" />}{busy ? "Wird gespeichert …" : submitLabel}</Button>}>
     <div className="flex flex-wrap items-baseline justify-between gap-2 rounded-lg bg-muted/50 px-3 py-2 text-sm">
       <span className="min-w-0 break-words font-medium">{row.counterparty_name || "Umsatz ohne Gegenpartei"}</span>
-      <span className="flex items-baseline gap-3"><span className="text-muted-foreground tabular-nums">{formatDate(row.booking_date)}</span><span className="font-medium tabular-nums">{formatMoney(row.amount, row.currency)}</span></span>
+      <span className="flex items-baseline gap-3"><span className="text-muted-foreground tabular-nums">{formatDate(row.booking_date)}</span><span className="font-medium tabular-nums">{formatMinor(row.amount, row.currency)}</span></span>
     </div>
     {pending.error && <Alert variant="destructive"><AlertTitle>Offener Belegauftrag nicht lesbar</AlertTitle><AlertDescription>{pending.error}</AlertDescription></Alert>}
     {pending.value && <Alert variant="destructive"><AlertTitle>Ein Belegauftrag ist noch nicht bestätigt</AlertTitle><AlertDescription>
@@ -196,19 +215,33 @@ export function TransactionDocumentLink({ owner, row, opener, finalFocus, onSave
     </FieldGroup> : <FieldGroup>
       <Field>
         <FieldLabel htmlFor="transaction-document-select">Beleg</FieldLabel>
-        <FieldDescription>Nicht verknüpfte Belege stehen oben.</FieldDescription>
+        <FieldDescription>Belege mit gleichem oder nahem Betrag stehen oben. Belege in anderer Währung ordnet die Liste nach Datum.</FieldDescription>
         {!docs.list && !docs.error ? <Skeleton className="h-10 w-full" /> : docs.error ? <Alert variant="destructive"><AlertTitle>Belege nicht geladen</AlertTitle><AlertDescription>{docs.error}<Button variant="outline" className="w-fit" onClick={() => { setDocs({}); setRevision((value) => value + 1) }}>Erneut laden</Button></AlertDescription></Alert>
           : !candidates.length ? <p className="text-sm text-muted-foreground">Keine passenden Belege vorhanden. Lade den Beleg neu hoch.</p>
             : <Combobox items={candidates} value={selected} disabled={busy || blocked} onValueChange={(value) => { setSelected(value); setError(null) }}
-              itemToStringValue={(doc) => doc.id} itemToStringLabel={(doc) => `${doc.number} ${doc.info || doc.filename}`} isItemEqualToValue={(a, b) => a.id === b.id}
-              filter={(doc, query) => `${doc.number} ${doc.filename} ${doc.info} ${doc.date} ${documentDate(doc.date)}`.toLocaleLowerCase("de-DE").includes(query.toLocaleLowerCase("de-DE"))}>
+              itemToStringValue={(doc) => doc.id} itemToStringLabel={(doc) => `${doc.number} ${receiptFacts(doc).counterparty || firstLine(doc.info) || doc.filename}`} isItemEqualToValue={(a, b) => a.id === b.id}
+              filter={(doc, query) => `${doc.number} ${doc.filename} ${doc.info} ${receiptFacts(doc).counterparty ?? ""} ${doc.date} ${documentDate(doc.date)}`.toLocaleLowerCase("de-DE").includes(query.toLocaleLowerCase("de-DE"))}>
               <ComboboxInput id="transaction-document-select" placeholder="Nummer, Datei oder Beschreibung" showClear />
-              <ComboboxContent><ComboboxEmpty>Kein Beleg gefunden.</ComboboxEmpty><ComboboxList>{(doc: DocumentRecord) => <ComboboxItem key={doc.id} value={doc}>
-                <div className="flex w-full min-w-0 items-start justify-between gap-3 py-1">
-                  <div className="flex min-w-0 flex-col gap-0.5"><span className="break-words">{doc.info || doc.filename}</span><span className="break-all text-xs text-muted-foreground">Beleg {doc.number}, {doc.filename}</span></div>
-                  <div className="flex shrink-0 flex-col items-end gap-1"><span className="text-xs tabular-nums text-muted-foreground">{documentDate(doc.date)}</span>{doc.links.length > 0 && <Badge variant="secondary">verknüpft</Badge>}</div>
-                </div>
-              </ComboboxItem>}</ComboboxList></ComboboxContent>
+              <ComboboxContent><ComboboxEmpty>Kein Beleg gefunden.</ComboboxEmpty><ComboboxList>{(doc: DocumentRecord) => {
+                const facts = receiptFacts(doc)
+                const match = fit(doc)
+                const total = facts.amount !== null ? documentAmountLabel(doc) : null
+                return <ComboboxItem key={doc.id} value={doc}>
+                  <div className="flex w-full min-w-0 items-start justify-between gap-3 py-1">
+                    <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                      <span className="truncate">{facts.counterparty || firstLine(doc.info) || doc.filename}</span>
+                      <span className="truncate text-xs text-muted-foreground">Beleg {doc.number}, {documentDate(doc.date)}</span>
+                    </div>
+                    <div className="flex shrink-0 flex-col items-end gap-1">
+                      {total && !match?.amountMatch && !match?.amountNear && <span className="text-xs tabular-nums text-muted-foreground">{total}</span>}
+                      <div className="flex flex-wrap justify-end gap-1">
+                        <ReceiptBadges fit={match} total={total} />
+                        {doc.links.length > 0 && <Badge variant="secondary">verknüpft</Badge>}
+                      </div>
+                    </div>
+                  </div>
+                </ComboboxItem>
+              }}</ComboboxList></ComboboxContent>
             </Combobox>}
       </Field>
       {selected && <div className="flex min-h-96 flex-col overflow-hidden rounded-lg border"><DocumentPreview key={selected.id} documentId={selected.id} file={null} owner={owner} /></div>}

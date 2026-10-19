@@ -1,7 +1,7 @@
 import { readAuthSession } from "@/lib/auth-session"
 import { confirmedRead } from "@/lib/session-check"
 import { validTaxFields } from "@/lib/tax-model"
-import { documentDeleteBlockReason, documentDeletionReason, documentFileIssue, isDocumentDate, isDocumentId, type DocumentBooking, type DocumentRecord } from "@/lib/documents"
+import { documentAmountCents, documentAmountWire, documentDeleteBlockReason, documentDeletionReason, documentFileIssue, isDocumentCurrency, isDocumentDate, isDocumentId, MAX_COUNTERPARTY_LENGTH, parseDocumentAmount, type DocumentBooking, type DocumentFields, type DocumentRecord } from "@/lib/documents"
 
 export type DocumentOwner = { userId: string; tenantId: string; sessionId?: string }
 export type DocumentWrite = {
@@ -15,24 +15,39 @@ export type DocumentWrite = {
   bytes: number
   hash: string | null
   previousIds: string[]
+  /** Gesendete strukturierte Angaben. Nur gesetzte Schlüssel werden bestätigt; Betrag in Cent. */
+  fields?: { counterparty?: string; amount_cents?: number | null; currency?: string | null }
 }
 const MAX_ORIGINAL_BYTES = 25 * 1024 * 1024
 class DocumentApiError extends Error {
-  constructor(public status: number, public code: string, deletionReason?: string) {
+  constructor(public status: number, public code: string, deletionReason?: string, serverMessage?: string) {
     super(status === 401 ? "Deine Sitzung ist abgelaufen. Bitte erneut anmelden."
       : status === 403 ? "Dir fehlt die Berechtigung für diesen Vorgang."
       : status === 404 ? "Der Beleg oder der gewählte Vorgang ist nicht mehr verfügbar."
       : status === 413 ? "Die Datei oder das Speicherplatz-Kontingent ist zu groß. Bitte die Dateigröße und den verfügbaren Speicher prüfen."
-      : code === "document_in_use" ? "Dieser Beleg wird inzwischen von einer Buchung, Banktransaktion oder Rechnung verwendet und kann nicht gelöscht werden."
-      : code === "document_bank_source" ? "Bankimport-Nachweise bleiben als Originalnachweis erhalten und können nicht gelöscht werden."
-      : code === "document_protected" ? "Dieser Beleg ist geschützt und kann nicht gelöscht werden."
+      : code === "document_in_use" ? "Eine Buchung, ein Umsatz oder eine Rechnung verwendet diesen Beleg inzwischen. Er lässt sich nicht löschen."
+      : code === "document_bank_source" ? "Das ist der Nachweis eines Bankimports und bleibt erhalten."
+      : code === "document_protected" ? "Ein anderer Vorgang verwendet diesen Beleg noch. Er bleibt erhalten."
       : deletionReason ? documentDeletionReason(deletionReason)
+      : (code === "ambiguous_number_range" || code === "invalid_number_range") && serverMessage ? serverMessage
+      : code === "document_number_conflict" ? "Diese Belegnummer ist schon vergeben. Bitte den Stand neu laden und erneut hochladen."
       : code === "document_locked" ? "Belegnummer, Belegdatum und Originaldatei bleiben nach dem Speichern unverändert."
+      : code === "document_amount_invalid" ? "Der Betrag wurde abgelehnt. Bitte so eingeben: 1.234,56."
+      : code === "document_currency_invalid" ? "Die Währung wurde abgelehnt. Bitte eine Währung aus der Liste wählen."
+      : code === "document_currency_required" ? "Zum Betrag fehlt die Währung."
+      : code === "document_counterparty_invalid" ? `Die Gegenpartei darf höchstens ${MAX_COUNTERPARTY_LENGTH} Zeichen lang sein.`
       : code === "document_integrity_failed" || code === "document_original_missing" ? "Die Originaldatei fehlt oder stimmt nicht mit dem gespeicherten Beleg überein."
       : status === 409 ? "Der Vorgang wurde nicht übernommen. Bitte den aktuellen Stand prüfen."
       : status === 400 || status === 422 ? "Die Angaben oder der Dateiinhalt wurden abgelehnt. Bitte Datum und Dateiformat prüfen."
-      : `Die Anfrage ist fehlgeschlagen (${status}).`)
+      : "Die Anfrage ist fehlgeschlagen. Bitte erneut versuchen.")
   }
+}
+/** Feld, das eine abgelehnte Eingabe betrifft, damit der Fehler am Feld stehen kann. */
+export function documentErrorField(error: unknown): "counterparty" | "amount" | "currency" | null {
+  if (!(error instanceof DocumentApiError)) return null
+  return error.code === "document_counterparty_invalid" ? "counterparty"
+    : error.code === "document_amount_invalid" ? "amount"
+    : error.code === "document_currency_invalid" || error.code === "document_currency_required" ? "currency" : null
 }
 export function documentError(error: unknown): string {
   return error instanceof Error && error.name === "Error" ? error.message : "Die Verbindung wurde unterbrochen. Bitte den gespeicherten Stand prüfen."
@@ -45,7 +60,8 @@ async function request<T>(path: string, signal: AbortSignal, method = "GET", bod
   if (!response.ok) {
     const details = await response.json().catch(() => ({}))
     throw new DocumentApiError(response.status, typeof details?.error === "string" ? details.error : "request_failed",
-      method === "DELETE" ? typeof details?.delete_block_reason === "string" ? details.delete_block_reason : "document_referenced" : undefined)
+      method === "DELETE" ? typeof details?.delete_block_reason === "string" ? details.delete_block_reason : "document_referenced" : undefined,
+      typeof details?.message === "string" ? details.message : undefined)
   }
   return response.json() as Promise<T>
 }
@@ -56,11 +72,19 @@ export async function currentDocumentOwner(userId: string, expected?: DocumentOw
   const user = data?.user as { id?: string; tenantId?: string; disabled?: boolean } | undefined
   if (error || !user?.id || !user.tenantId || user.disabled) throw new Error("Die Anmeldung konnte nicht geprüft werden. Bitte erneut anmelden.")
   if (user.id !== userId || (expected && (user.id !== expected.userId || user.tenantId !== expected.tenantId || (expected.sessionId && data?.session.id !== expected.sessionId))))
-    throw new Error("Konto oder Mandant gewechselt. Bitte die Seite im ursprünglichen Konto neu öffnen.")
+    throw new Error("Du bist inzwischen mit einem anderen Konto angemeldet. Öffne die Seite im ursprünglichen Konto neu.")
   return { userId: user.id, tenantId: user.tenantId, sessionId: data?.session.id }
 }
 function record(value: unknown, id?: string): DocumentRecord {
-  const doc = value as DocumentRecord | null
+  const raw = value as (Omit<DocumentRecord, "counterparty" | "total_amount" | "total_amount_eur" | "currency"> & Partial<Record<"counterparty" | "total_amount" | "total_amount_eur" | "currency", unknown>>) | null
+  // Ältere API-Stände liefern die strukturierten Angaben nicht: fehlend heißt leer, falscher Typ wird abgelehnt.
+  if (raw && typeof raw === "object" && ((raw.counterparty !== undefined && typeof raw.counterparty !== "string")
+    || (raw.total_amount != null && !Number.isSafeInteger(raw.total_amount))
+    || (raw.total_amount_eur != null && (typeof raw.total_amount_eur !== "string" || !/^-?\d+(\.\d{1,4})?$/.test(raw.total_amount_eur)))
+    || (raw.currency != null && !isDocumentCurrency(raw.currency))))
+    throw new Error("Die Belegangaben zu Gegenpartei, Betrag oder Währung konnten nicht bestätigt werden.")
+  const doc = (raw && typeof raw === "object" ? { ...raw, counterparty: raw.counterparty ?? "", total_amount: raw.total_amount ?? null,
+    total_amount_eur: raw.total_amount_eur ?? null, currency: raw.currency ?? null } : null) as DocumentRecord | null
   if (!doc || !isDocumentId(doc.id) || (id && doc.id !== id) || !["document", "bank_source"].includes(doc.kind)
     || typeof doc.number !== "string" || typeof doc.date !== "string" || !isDocumentDate(doc.date)
     || typeof doc.info !== "string" || typeof doc.filename !== "string" || !Number.isSafeInteger(doc.bytes) || doc.bytes < 0
@@ -95,7 +119,7 @@ export async function listDocuments(userId: string, signal: AbortSignal, archive
   return ownedDocuments(userId, undefined, signal, archived)
 }
 export async function readDocument(id: string, owner: DocumentOwner, signal: AbortSignal): Promise<DocumentRecord> {
-  if (!isDocumentId(id)) throw new Error("Die Beleg-ID ist ungültig.")
+  if (!isDocumentId(id)) throw new Error("Dieser Beleg wurde nicht gefunden.")
   const read = request<unknown>(`/v1/documents/${encodeURIComponent(id)}`, signal)
   return record(await confirmedRead(read, currentDocumentOwner(owner.userId, owner, signal)), id)
 }
@@ -120,7 +144,7 @@ function clearDocumentDelete(attempt: DocumentDeletion) {
   sessionStorage.removeItem(deleteKey(attempt.owner))
 }
 export async function confirmDocumentDelete(id: string, owner: DocumentOwner, signal: AbortSignal): Promise<string> {
-  if (!isDocumentId(id) || !owner.sessionId) throw new Error("Beleg-ID oder Sitzung konnte nicht bestätigt werden.")
+  if (!isDocumentId(id) || !owner.sessionId) throw new Error("Beleg oder Anmeldung konnte nicht bestätigt werden.")
   const attempt = pendingDocumentDelete(owner)
   if (!attempt || attempt.document.id !== id) throw new Error("Für diesen Beleg ist kein offener Löschauftrag vorhanden.")
   if (attempt.owner.sessionId !== owner.sessionId) throw new Error("Der Auftrag gehört zu einer anderen Sitzung. Es wird kein neuer Löschauftrag gesendet.")
@@ -223,7 +247,11 @@ export function pendingDocumentWrite(owner: DocumentOwner): DocumentWrite | null
     || !Number.isSafeInteger(value.bytes) || value.bytes < 0
     || !(value.hash === null || (typeof value.hash === "string" && /^[a-f0-9]{64}$/.test(value.hash)))
     || (value.documentId !== undefined && !isDocumentId(value.documentId))
-    || (value.type !== "create" && !isDocumentId(value.documentId)) || (value.type === "link" && !isDocumentId(value.bookingId)))
+    || (value.type !== "create" && !isDocumentId(value.documentId)) || (value.type === "link" && !isDocumentId(value.bookingId))
+    || (value.fields !== undefined && (!value.fields || typeof value.fields !== "object"
+      || (value.fields.counterparty !== undefined && typeof value.fields.counterparty !== "string")
+      || (value.fields.amount_cents !== undefined && value.fields.amount_cents !== null && !Number.isSafeInteger(value.fields.amount_cents))
+      || (value.fields.currency !== undefined && value.fields.currency !== null && !isDocumentCurrency(value.fields.currency)))))
     throw new Error("Der offene Belegauftrag ist nicht lesbar. Bitte diesen Auftrag klären, statt erneut zu speichern.")
   return value
 }
@@ -231,9 +259,39 @@ function storeWrite(attempt: DocumentWrite) { sessionStorage.setItem(writeKey(at
 function snapshot(doc: DocumentRecord, owner: DocumentOwner, type: DocumentWrite["type"]): DocumentWrite {
   return { type, owner, documentId: doc.id, date: doc.date, info: doc.info, filename: doc.filename, bytes: doc.bytes, hash: doc.content_sha256, previousIds: [] }
 }
+function fieldsMatch(fields: DocumentWrite["fields"], doc: DocumentRecord): boolean {
+  if (!fields) return true
+  return (fields.counterparty === undefined || doc.counterparty === fields.counterparty)
+    && (fields.amount_cents === undefined || documentAmountCents(doc) === fields.amount_cents)
+    && (fields.currency === undefined || doc.currency === fields.currency)
+}
 function matches(attempt: DocumentWrite, doc: DocumentRecord): boolean {
   return doc.date === attempt.date && doc.filename === attempt.filename && doc.bytes === attempt.bytes && doc.content_sha256 === attempt.hash
-    && (attempt.type === "link" || doc.info === attempt.info)
+    && (attempt.type === "link" || (doc.info === attempt.info && fieldsMatch(attempt.fields, doc)))
+}
+/** Prüft und normalisiert die strukturierten Angaben vor dem Senden. Gibt Body-Felder und Erwartung zurück. */
+function documentFieldsBody(fields: Partial<DocumentFields>): { body: Record<string, string | null>; expected: NonNullable<DocumentWrite["fields"]> } {
+  const body: Record<string, string | null> = {}
+  const expected: NonNullable<DocumentWrite["fields"]> = {}
+  if (fields.counterparty !== undefined) {
+    const counterparty = fields.counterparty.trim()
+    if (counterparty.length > MAX_COUNTERPARTY_LENGTH) throw new Error(`Die Gegenpartei darf höchstens ${MAX_COUNTERPARTY_LENGTH} Zeichen lang sein.`)
+    body.counterparty = counterparty
+    expected.counterparty = counterparty
+  }
+  if (fields.total_amount_eur !== undefined) {
+    const cents = fields.total_amount_eur === null ? null : parseDocumentAmount(fields.total_amount_eur)
+    if (cents === undefined) throw new Error("Bitte den Betrag so eingeben: 1.234,56.")
+    body.total_amount_eur = documentAmountWire(cents)
+    expected.amount_cents = cents
+  }
+  if (fields.currency !== undefined) {
+    if (fields.currency !== null && !isDocumentCurrency(fields.currency)) throw new Error("Bitte eine Währung aus der Liste wählen.")
+    body.currency = fields.currency
+    expected.currency = fields.currency
+  }
+  if (expected.amount_cents != null && expected.currency == null) throw new Error("Zum Betrag fehlt die Währung.")
+  return { body, expected }
 }
 async function write(attempt: DocumentWrite, path: string, method: string, body: FormData | object, signal: AbortSignal): Promise<unknown> {
   if (pendingDocumentDelete(attempt.owner)) throw new Error("Zuerst den offenen Löschauftrag prüfen. Es wird kein weiterer Auftrag gesendet.")
@@ -272,33 +330,43 @@ export async function confirmDocumentWrite(owner: DocumentOwner, signal: AbortSi
   sessionStorage.removeItem(writeKey(owner))
   return doc
 }
-export async function createDocument(file: File, date: string, info: string, owner: DocumentOwner, signal: AbortSignal): Promise<DocumentRecord> {
+export async function createDocument(file: File, date: string, info: string, owner: DocumentOwner, signal: AbortSignal, fields: Partial<DocumentFields> = {}): Promise<DocumentRecord> {
   const issue = documentFileIssue(file)
   if (issue) throw new Error(issue)
   if (!isDocumentDate(date)) throw new Error("Bitte das tatsächliche Belegdatum angeben.")
+  // Leere Angaben werden beim Hochladen nicht gesendet; eine Währung nur zusammen mit einem Betrag.
+  const structured = documentFieldsBody({
+    ...(fields.counterparty?.trim() ? { counterparty: fields.counterparty } : {}),
+    ...(fields.total_amount_eur ? { total_amount_eur: fields.total_amount_eur, currency: fields.currency ?? null } : {}),
+  })
   const bytes = await file.arrayBuffer()
   if (bytes.byteLength !== file.size) throw new Error("Die ausgewählte Datei konnte nicht vollständig gelesen werden.")
   const hash = await hashBytes(bytes)
   await currentDocumentOwner(owner.userId, owner, signal)
-  const ranges = await request<unknown>("/v1/number-ranges", signal)
-  if (!Array.isArray(ranges) || !ranges.some((range) => range && range.kind === "receipt" && (range.year === null || range.year === Number(date.slice(0, 4)))))
-    throw new Error(`Für das Belegjahr ${date.slice(0, 4)} fehlt ein Belegnummernkreis. Es wurde keine Datei hochgeladen.`)
-  const attempt: DocumentWrite = { type: "create", owner, date, info, filename: file.name, bytes: file.size, hash, previousIds: [] }
+  const attempt: DocumentWrite = { type: "create", owner, date, info, filename: file.name, bytes: file.size, hash, previousIds: [],
+    ...(Object.keys(structured.expected).length ? { fields: structured.expected } : {}) }
   attempt.previousIds = (await ownedDocuments(owner.userId, owner, signal)).documents.filter((doc) => matches(attempt, doc)).map((doc) => doc.id)
   const body = new FormData()
   body.append("file", file, file.name)
   body.append("date", date)
   body.append("info", info)
+  for (const [key, value] of Object.entries(structured.body)) if (value !== null) body.append(key, value)
   const result = await write(attempt, "/v1/documents", "POST", body, signal) as { id?: unknown } | null
   if (result && isDocumentId(result.id)) { attempt.documentId = result.id; storeWrite(attempt) }
   return confirmDocumentWrite(owner, signal)
 }
-export async function updateDocument(doc: DocumentRecord, info: string, owner: DocumentOwner, signal: AbortSignal): Promise<DocumentRecord> {
+/** Speichert Beschreibung und, falls angegeben, geänderte Gegenpartei, Betrag und Währung. */
+export async function updateDocument(doc: DocumentRecord, edit: string | ({ info: string } & Partial<DocumentFields>), owner: DocumentOwner, signal: AbortSignal): Promise<DocumentRecord> {
+  const { info, ...fields } = typeof edit === "string" ? { info: edit } : edit
+  const structured = documentFieldsBody(fields)
   const current = await readDocument(doc.id, owner, signal)
   if (current.archived) throw new Error("Archivierte Belege sind schreibgeschützt.")
-  if (current.info !== doc.info || current.updated_at !== doc.updated_at) throw new Error("Die Beschreibung wurde zwischenzeitlich geändert. Bitte den Beleg neu öffnen.")
-  const attempt = { ...snapshot(current, owner, "update"), info }
-  await write(attempt, `/v1/documents/${encodeURIComponent(doc.id)}`, "PUT", { info }, signal)
+  if (current.info !== doc.info || current.updated_at !== doc.updated_at || current.counterparty !== doc.counterparty
+    || documentAmountCents(current) !== documentAmountCents(doc) || current.currency !== doc.currency)
+    throw new Error("Die Angaben wurden zwischenzeitlich geändert. Bitte den Beleg neu öffnen.")
+  const attempt: DocumentWrite = { ...snapshot(current, owner, "update"), info,
+    ...(Object.keys(structured.expected).length ? { fields: structured.expected } : {}) }
+  await write(attempt, `/v1/documents/${encodeURIComponent(doc.id)}`, "PUT", { info, ...structured.body }, signal)
   return confirmDocumentWrite(owner, signal)
 }
 function bookingRecord(value: unknown, id?: string): DocumentBooking {
@@ -310,7 +378,7 @@ function bookingRecord(value: unknown, id?: string): DocumentBooking {
   return booking
 }
 async function readDocumentBooking(id: string, owner: DocumentOwner, signal: AbortSignal): Promise<DocumentBooking> {
-  if (!isDocumentId(id)) throw new Error("Die Buchungs-ID ist ungültig.")
+  if (!isDocumentId(id)) throw new Error("Diese Buchung wurde nicht gefunden.")
   const read = request(`/v1/bookings/${encodeURIComponent(id)}`, signal)
   return bookingRecord(await confirmedRead(read, currentDocumentOwner(owner.userId, owner, signal)), id)
 }

@@ -10,8 +10,7 @@ import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/c
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 
-const TOKEN_PATTERN = "vai_[0-9a-f]{64}"
-const TOKEN_ERROR = "Bitte den vollständigen Einladungscode eingeben: vai_ gefolgt von genau 64 Zeichen aus 0–9 und a–f."
+const TOKEN_ERROR = "Code unvollständig. Kopiere den ganzen Link oder Code aus deiner Einladung."
 const PASSWORD_ERROR = "Das Passwort muss 12 bis 128 Zeichen lang sein."
 const UNCONFIRMED_ERROR = "Die Annahme konnte nicht bestätigt werden. Bitte prüfe zuerst die Anmeldung mit deiner eingeladenen E-Mail und dem gewählten Passwort. Falls das nicht klappt, kläre den Kontostand mit der einladenden Person, bevor du erneut sendest."
 
@@ -19,7 +18,19 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null
 }
 
-export function InvitationForm({ className, ...props }: React.ComponentProps<"div">) {
+/** Accepts the bare code or the full invitation link. */
+function invitationCode(value: string): string {
+  const trimmed = value.trim()
+  const match = /[?&]code=([^&#\s]+)/.exec(trimmed)
+  if (!match) return trimmed
+  try {
+    return decodeURIComponent(match[1])
+  } catch {
+    return match[1]
+  }
+}
+
+export function InvitationForm({ code, className, ...props }: React.ComponentProps<"div"> & { code?: string }) {
   const submitting = useRef(false)
   const [busy, setBusy] = useState(false)
   const [unconfirmed, setUnconfirmed] = useState(false)
@@ -35,9 +46,10 @@ export function InvitationForm({ className, ...props }: React.ComponentProps<"di
     const form = event.currentTarget
     // Read the native fields at submission, including vault autofill without change events.
     const data = new FormData(form)
-    const token = data.get("token")
+    const rawToken = data.get("token")
+    const token = typeof rawToken === "string" ? invitationCode(rawToken) : ""
     const password = data.get("password")
-    const validToken = typeof token === "string" && token.length === 68 && /^vai_[0-9a-f]{64}$/.test(token)
+    const validToken = token.length === 68 && /^vai_[0-9a-f]{64}$/.test(token)
     const validPassword = typeof password === "string" && password.length >= 12 && password.length <= 128
     setTokenError(validToken ? null : TOKEN_ERROR)
     setPasswordError(validPassword ? null : PASSWORD_ERROR)
@@ -68,7 +80,7 @@ export function InvitationForm({ className, ...props }: React.ComponentProps<"di
         } else if (response.status === 429) {
           setError("Zu viele Versuche. Bitte warte einen Moment, bevor du die Einladung erneut annimmst.")
         } else if (response.status === 400 && isRecord(result) && result.error === "invalid_invitation") {
-          setTokenError("Diese Einladung ist ungültig, abgelaufen oder bereits verwendet. Bitte prüfe den Code oder frage die einladende Person nach einer neuen Einladung.")
+          setTokenError("Diese Einladung ist ungültig, abgelaufen oder schon verwendet. Frag die einladende Person nach einer neuen.")
         } else if (response.status === 401 || response.status === 403) {
           setError("Die Anfrage wurde aus Sicherheitsgründen abgelehnt. Bitte öffne diese Seite über die reguläre OpenFibu-Adresse.")
         } else if (response.status === 400 || response.status === 422) {
@@ -105,7 +117,7 @@ export function InvitationForm({ className, ...props }: React.ComponentProps<"di
           <CardTitle><h1>{email ? "Einladung angenommen" : "Einladung annehmen"}</h1></CardTitle>
           <CardDescription>
             {email ? "Dein OpenFibu-Konto ist eingerichtet."
-              : "Gib deinen Einladungscode ein und lege dein Passwort für OpenFibu fest."}
+              : code ? "Lege dein Passwort für OpenFibu fest." : "Füge deinen Einladungscode ein und lege dein Passwort fest."}
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -122,13 +134,13 @@ export function InvitationForm({ className, ...props }: React.ComponentProps<"di
                   <FieldLabel htmlFor="token">Einladungscode</FieldLabel>
                   <Input
                     id="token" name="token" type="text" autoComplete="off" autoCapitalize="none" spellCheck={false}
-                    pattern={TOKEN_PATTERN} minLength={68} required disabled={disabled}
+                    defaultValue={code} required disabled={disabled}
                     aria-invalid={!!tokenError || undefined}
                     aria-describedby={tokenError ? "invitation-token-hint invitation-token-error" : "invitation-token-hint"}
                     onChange={() => { setTokenError(null); setError(null) }}
                   />
                   <FieldDescription id="invitation-token-hint">
-                    Nur den Code eingeben, keinen Link. Er beginnt mit vai_ und enthält danach 64 Zeichen aus 0–9 und a–f.
+                    {code ? "Aus deinem Einladungslink übernommen." : "Code oder Link aus deiner Einladung einfügen."}
                   </FieldDescription>
                   {tokenError && <FieldError id="invitation-token-error">{tokenError}</FieldError>}
                 </Field>

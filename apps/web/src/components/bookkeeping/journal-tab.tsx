@@ -1,8 +1,9 @@
 "use client"
 
-import { useCallback, useMemo, useRef, useState } from "react"
+import { Fragment, useCallback, useMemo, useRef, useState } from "react"
+import Link from "next/link"
 import { useTable } from "@tanstack/react-table"
-import { ListFilterIcon, LockKeyholeIcon, RefreshCwIcon, SearchIcon, XIcon } from "lucide-react"
+import { ListFilterIcon, LockIcon, LockKeyholeIcon, LockOpenIcon, RefreshCwIcon, SearchIcon, XIcon } from "lucide-react"
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -16,15 +17,25 @@ import { accountText, lifecycleLabels, originLabels, pendingPosting, validJourna
 import { BookkeepingPagination, BookkeepingSelect, ResourceState } from "./bookkeeping-shared"
 import { JournalTaxCatalogContext, JournalTableContext, journalColumns, journalFeatures, type JournalSort } from "./journal-columns"
 import { JournalDrawer } from "./journal-drawer"
-import { PeriodLockControl } from "./period-lock-control"
 import { PostingDialog } from "./posting-dialog"
+import { formatMonth } from "@/lib/format"
+import { monthsPath, parsePeriodOverview, type PeriodOverview } from "@/lib/periods"
 
 import { useBookkeepingResource } from "./use-bookkeeping-resource"
 import { useTaxCaseCatalog } from "@/components/taxes/use-tax-case-catalog"
 import { TaxCatalogState } from "@/components/taxes/tax-details"
 
-const initialFilters = { search: "", lifecycle: "all", year: "all", origin: "all", currency: "all", coa: "all", from: "", to: "", archive: "active" }
-const extraFilters = ["from", "to", "origin", "currency", "coa"] as const
+const initialFilters = { search: "", lifecycle: "all", year: "all", origin: "all", coa: "all", from: "", to: "" }
+const extraFilters = ["from", "to", "origin", "coa"] as const
+
+function MonthHeader({ period, info, colSpan }: { period: string; info: PeriodOverview | undefined; colSpan: number }) {
+  return <TableRow className="bg-muted/40 hover:bg-muted/40"><TableCell colSpan={colSpan} className="py-2"><div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+    <span className="font-medium">{formatMonth(period)}</span>
+    {info && <Badge variant={info.locked ? "secondary" : "outline"}>{info.locked ? <LockIcon data-icon="inline-start" /> : <LockOpenIcon data-icon="inline-start" />}{info.locked ? "Gesperrt" : "Offen"}</Badge>}
+    {info && !info.locked && info.draft_count > 0 && <span className="text-sm text-muted-foreground tabular-nums">{info.draft_count === 1 ? "1 Entwurf" : `${info.draft_count} Entwürfe`}</span>}
+    <Link href={monthsPath(period)} className="text-sm font-medium underline underline-offset-4">{info?.locked ? "Monat ansehen" : "Monat prüfen und sperren"}</Link>
+  </div></TableCell></TableRow>
+}
 export function JournalTab({ owner, initialBooking = null }: { owner: BookkeepingOwner; initialBooking?: string | null }) {
   const [filters, setFilters] = useState(initialFilters)
   const [expanded, setExpanded] = useState(false)
@@ -39,9 +50,8 @@ export function JournalTab({ owner, initialBooking = null }: { owner: Bookkeepin
   const [pending, setPending] = useState(hasPending)
   const changed = useRef(false)
   const query = new URLSearchParams({ page: String(pagination.pageIndex + 1), limit: String(pagination.pageSize), sort, direction })
-  const archived = filters.archive === "archived"
-  query.set("archived", String(archived))
-  for (const field of ["search", "lifecycle", "origin", "currency", "coa"] as const) if (filters[field] && filters[field] !== "all") query.set(field, filters[field])
+  query.set("archived", "false")
+  for (const field of ["search", "lifecycle", "origin", "coa"] as const) if (filters[field] && filters[field] !== "all") query.set(field, filters[field])
   if (filters.year !== "all") { query.set("from", `${filters.year}-01-01`); query.set("to", `${filters.year}-12-31`) }
   if (filters.from) query.set("from", filters.from)
   if (filters.to) query.set("to", filters.to)
@@ -49,9 +59,11 @@ export function JournalTab({ owner, initialBooking = null }: { owner: Bookkeepin
   const resource = useBookkeepingResource<JournalList>(owner, invalidDates ? null : `/v1/bookings/journal?${query}`, revision)
   const accounts = useBookkeepingResource<BookkeepingAccount[]>(owner, expanded ? "/v1/skr?framework=04" : null)
   const catalog = useTaxCaseCatalog(owner.userId, owner, revision)
+  const overview = useBookkeepingResource<unknown>(owner, "/v1/periods/overview", revision)
+  const months = useMemo(() => { try { return overview.data ? new Map(parsePeriodOverview(overview.data).map((row) => [row.period, row])) : null } catch { return null } }, [overview.data])
   const data = resource.data
   const valid = !!data && Array.isArray(data.items) && data.items.every(validJournal) && Number.isSafeInteger(data.total) && data.total >= data.items.length && data.page === pagination.pageIndex + 1 && data.page_size === pagination.pageSize && Array.isArray(data.years) && new Set(data.items.map((row) => row.id)).size === data.items.length
-  const archiveMatches = valid && data.items.every((row) => !!row.archived === archived)
+  const archiveMatches = valid && data.items.every((row) => !row.archived)
   const rows = archiveMatches ? data.items : []
   const open = useCallback((id: string, opener: HTMLElement) => setSelection({ id, opener }), [])
   const refresh = useCallback(() => { setRevision((value) => value + 1) }, [])
@@ -78,7 +90,7 @@ export function JournalTab({ owner, initialBooking = null }: { owner: Bookkeepin
   const years = [{ value: "all", label: "Alle Jahre" }, ...[...new Set([...(valid ? data.years : []), ...(filters.year === "all" ? [] : [Number(filters.year)])])].sort((a, b) => b - a).map((year) => ({ value: String(year), label: String(year) }))]
   return <div className="flex min-w-0 flex-col gap-4">
     <RemovalRecovery resource="bookings" owner={owner} onRemoved={refresh} finalFocus={() => document.getElementById("bookkeeping-title")} />
-    {pending && <Alert><LockKeyholeIcon /><AlertTitle>Festschreibung noch offen</AlertTitle><AlertDescription>Ein Festschreibungsauftrag dieser Sitzung ist noch nicht bestätigt. Prüfe ihn, bevor du die Periode sperrst.</AlertDescription><AlertAction><Button size="sm" onClick={(event) => setPosting({ ids: [], opener: event.currentTarget })}>Auftrag prüfen</Button></AlertAction></Alert>}
+    {pending && <Alert><LockKeyholeIcon /><AlertTitle>Alter Festschreibungsauftrag offen</AlertTitle><AlertDescription>Ein Festschreibungsauftrag dieser Sitzung ist noch nicht bestätigt. Prüfe ihn, bevor du einen Monat sperrst.</AlertDescription><AlertAction><Button size="sm" onClick={(event) => setPosting({ ids: [], opener: event.currentTarget })}>Auftrag prüfen</Button></AlertAction></Alert>}
     <div className="flex min-w-0 flex-wrap items-center gap-2">
       <InputGroup className="w-full min-w-0 sm:w-56"><InputGroupInput aria-label="Buchungen durchsuchen" placeholder="Beleg, Text, Kontakt, Konto" value={filters.search} onChange={(event) => filter("search", event.target.value)} /><InputGroupAddon><SearchIcon /></InputGroupAddon></InputGroup>
       <BookkeepingSelect label="Buchungsstatus" value={filters.lifecycle} options={[{ value: "all", label: "Alle Status" }, ...Object.entries(lifecycleLabels).map(([value, label]) => ({ value, label }))]} onChange={(value) => filter("lifecycle", value)} />
@@ -86,29 +98,26 @@ export function JournalTab({ owner, initialBooking = null }: { owner: Bookkeepin
       <Button variant="outline" aria-expanded={expanded} aria-controls="journal-filters" onClick={() => setExpanded((value) => !value)}><ListFilterIcon data-icon="inline-start" />Filter{extraCount > 0 && <Badge variant="secondary" className="tabular-nums">{extraCount}</Badge>}</Button>
       {filtered && <Button variant="ghost" onClick={reset}><XIcon data-icon="inline-start" />Zurücksetzen</Button>}
       <Tooltip><TooltipTrigger render={<Button variant="ghost" size="icon" aria-label="Buchungen neu laden" disabled={resource.loading} onClick={refresh} />}><RefreshCwIcon /></TooltipTrigger><TooltipContent>Neu laden</TooltipContent></Tooltip>
-      <div className="ml-auto min-w-0"><PeriodLockControl owner={owner} onSaved={refresh} /></div>
     </div>
-    {expanded && <FieldGroup id="journal-filters" className="grid gap-3 rounded-xl border bg-background p-4 sm:grid-cols-2 lg:grid-cols-5">
+    {expanded && <FieldGroup id="journal-filters" className="grid gap-3 rounded-xl border bg-background p-4 sm:grid-cols-2 lg:grid-cols-4">
       <Field data-invalid={invalidDates || undefined}><FieldLabel htmlFor="journal-from">Von</FieldLabel><Input id="journal-from" type="date" value={filters.from} onChange={(event) => filter("from", event.target.value)} /></Field>
       <Field data-invalid={invalidDates || undefined}><FieldLabel htmlFor="journal-to">Bis</FieldLabel><Input id="journal-to" type="date" value={filters.to} aria-invalid={invalidDates} onChange={(event) => filter("to", event.target.value)} />{invalidDates && <FieldError>Liegt vor dem Startdatum.</FieldError>}</Field>
       <Field><FieldLabel>Herkunft</FieldLabel><BookkeepingSelect label="Herkunft" value={filters.origin} options={[{ value: "all", label: "Alle" }, ...Object.entries(originLabels).map(([value, label]) => ({ value, label }))]} onChange={(value) => filter("origin", value)} /></Field>
       <Field><FieldLabel>Konto (Soll oder Haben)</FieldLabel><BookkeepingSelect label="Konto" value={filters.coa} disabled={accounts.loading || !!accounts.error} options={[{ value: "all", label: accounts.loading ? "Konten werden geladen …" : "Alle Konten" }, ...(Array.isArray(accounts.data) ? accounts.data.map((account) => ({ value: account.id, label: accountText(account) })) : [])]} onChange={(value) => filter("coa", value)} />{accounts.error && <FieldError>{accounts.error}</FieldError>}</Field>
-      <Field><FieldLabel>Währung</FieldLabel><BookkeepingSelect label="Buchungswährung" value={filters.currency} options={[{ value: "all", label: "Alle" }, ...["EUR", "USD", "GBP", "CHF"].map((value) => ({ value, label: value }))]} onChange={(value) => filter("currency", value)} /></Field>
     </FieldGroup>}
     <TaxCatalogState resource={catalog} onRetry={refresh} />
-    {archived && <Alert><AlertTitle>Archivierte Buchungsentwürfe</AlertTitle><AlertDescription>Nur lesbar. Originalbelege und Historie bleiben erhalten. Festgeschriebene und stornierte Buchungen lassen sich nicht archivieren.</AlertDescription></Alert>}
     <ResourceState loading={resource.loading} error={invalidDates ? "Das Enddatum liegt vor dem Startdatum. Passe den Zeitraum an." : resource.error ?? (!resource.loading && !archiveMatches ? "Die Buchungsliste ist unvollständig angekommen. Lade sie neu." : null)} empty={valid && !rows.length} onRetry={refresh}
       emptyTitle={filtered ? "Keine Buchungen für diese Filter" : "Noch keine Buchungen"}
-      emptyDescription={filtered ? "Ändere Suche oder Filter. Bankumsätze erscheinen hier erst, wenn sie gebucht sind." : "Buchungen entstehen, wenn du Rechnungen stellst oder Bankumsätze und Belege buchst."}
+      emptyDescription={filtered ? "Ändere Suche oder Filter. Umsätze erscheinen hier erst, wenn sie kontiert sind, auch als Entwurf." : "Buchungen entstehen, wenn du Rechnungen stellst oder Umsätze und Belege buchst."}
       emptyAction={filtered ? <Button variant="outline" onClick={reset}>Filter zurücksetzen</Button> : undefined}>
-      <JournalTaxCatalogContext.Provider value={catalog.data}><JournalTableContext.Provider value={controls}><div className="min-w-0 overflow-hidden rounded-xl border bg-background"><Table className="md:min-w-[1080px]" aria-label="Buchungsjournal"><TableHeader>{table.getHeaderGroups().map((group) => <TableRow key={group.id}>{group.headers.map((header) => <TableHead key={header.id} scope="col" className={header.column.columnDef.meta?.className} aria-sort={header.column.id === sort ? direction === "asc" ? "ascending" : "descending" : undefined}><table.FlexRender header={header} /></TableHead>)}</TableRow>)}</TableHeader><TableBody>{table.getRowModel().rows.map((row) => <TableRow key={row.id} data-booking-id={row.id} className="cursor-pointer [&>td]:align-top" onClick={(event) => {
+      <JournalTaxCatalogContext.Provider value={catalog.data}><JournalTableContext.Provider value={controls}><div className="min-w-0 overflow-x-auto rounded-xl border bg-background"><Table aria-label="Buchungsjournal"><TableHeader>{table.getHeaderGroups().map((group) => <TableRow key={group.id}>{group.headers.map((header) => <TableHead key={header.id} scope="col" className={header.column.columnDef.meta?.className} aria-sort={header.column.id === sort ? direction === "asc" ? "ascending" : "descending" : undefined}><table.FlexRender header={header} /></TableHead>)}</TableRow>)}</TableHeader><TableBody>{table.getRowModel().rows.map((row, index, all) => { const period = row.original.booking_date.slice(0, 7); const head = sort === "booking_date" && (index === 0 || all[index - 1].original.booking_date.slice(0, 7) !== period); return <Fragment key={row.id}>{head && <MonthHeader period={period} info={months?.get(period)} colSpan={columns.length} />}<TableRow data-booking-id={row.id} className="cursor-pointer [&>td]:align-top" onClick={(event) => {
         const target = event.target
         if (!(target instanceof Element)) return
         const control = target.closest('button, a, input, select, textarea, label, summary, [role], [tabindex], [contenteditable]:not([contenteditable="false"])')
         if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || !event.currentTarget.contains(target) || (control && event.currentTarget.contains(control)) || window.getSelection()?.toString()) return
         const opener = event.currentTarget.querySelector<HTMLButtonElement>("[data-journal-open]")
         if (opener) open(row.id, opener)
-      }}>{row.getAllCells().map((cell) => <TableCell key={cell.id} className={cell.column.columnDef.meta?.className}><table.FlexRender cell={cell} /></TableCell>)}</TableRow>)}</TableBody></Table></div></JournalTableContext.Provider></JournalTaxCatalogContext.Provider>
+      }}>{row.getAllCells().map((cell) => <TableCell key={cell.id} className={cell.column.columnDef.meta?.className}><table.FlexRender cell={cell} /></TableCell>)}</TableRow></Fragment> })}</TableBody></Table></div></JournalTableContext.Provider></JournalTaxCatalogContext.Provider>
     </ResourceState>
     {valid && <BookkeepingPagination page={data.page} total={data.total} pageSize={data.page_size} label="Buchungen" disabled={resource.loading} onPage={(page) => { table.setPageIndex(page - 1) }} />}
 

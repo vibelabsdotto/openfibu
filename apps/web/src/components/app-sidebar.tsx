@@ -6,8 +6,8 @@ import { usePathname } from "next/navigation"
 import {
   ArrowRightLeftIcon,
   BookOpenIcon,
-  Building2Icon,
   ChartNoAxesCombinedIcon,
+  ContactRoundIcon,
   FileTextIcon,
   LayoutDashboardIcon,
   ReceiptTextIcon,
@@ -39,9 +39,9 @@ const navigation = [
   { href: "/invoices", label: "Rechnungen", icon: FileTextIcon },
   { href: "/documents", label: "Belege", icon: ReceiptTextIcon },
   { href: "/transactions", label: "Umsätze", icon: ArrowRightLeftIcon },
-  { href: "/contacts", label: "Unternehmensdaten", icon: Building2Icon },
   { href: "/bookkeeping", label: "Buchhaltung", icon: BookOpenIcon },
   { href: "/reports", label: "Steuern", icon: ChartNoAxesCombinedIcon },
+  { href: "/contacts", label: "Kontakte", icon: ContactRoundIcon },
 ]
 
 const noSubscription = () => () => {}
@@ -138,7 +138,7 @@ export function AppSidebar({ user, ...props }: React.ComponentProps<typeof Sideb
                 tooltip="Einstellungen"
                 render={
                   <Link
-                    href="/settings"
+                    href="/settings/company"
                     aria-current={isActive("/settings") ? "page" : undefined}
                     onNavigate={() => setOpenMobile(false)}
                   />

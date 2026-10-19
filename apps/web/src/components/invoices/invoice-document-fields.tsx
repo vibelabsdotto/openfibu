@@ -1,5 +1,6 @@
 "use client";
 
+import { formatDate } from "@/lib/format";
 import { useState, type ReactNode } from "react";
 import { ChevronDownIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -26,7 +27,7 @@ import {
   changeTaxRegime,
   changeServiceTiming,
   serviceTimingMode,
-  formatDate,
+  ISSUABLE_PAYMENT_METHODS,
   type ServiceTiming,
   type DocumentSettings,
   type DraftForm,
@@ -104,30 +105,31 @@ export function InvoiceInformationFields({
             issues={issues} disabled={disabled} />
           <FieldDescription>Die Nummer wird beim Ausstellen vergeben.</FieldDescription>
         </div>
-        <InvoiceInput path="buyer_reference" label="Referenz oder Leitweg-ID, optional"
-          value={form.buyer_reference} onValue={(buyer_reference) => onChange({ ...form, buyer_reference })}
-          issues={issues} disabled={disabled} maxLength={200} />
+        <div className="flex min-w-0 flex-col gap-2">
+          <InvoiceSelect id="document_settings.service_timing.mode" label="Leistungsdatum" value={mode}
+            onValue={(value) => {
+              if (["date", "range", "month", "issue_date"].includes(value))
+                onChange(changeServiceTiming(form, value as ServiceTiming["mode"]));
+            }} issues={issues} disabled={disabled}
+            options={[
+              { value: "issue_date", label: "Am Rechnungsdatum" },
+              { value: "date", label: "An einem Datum" },
+              { value: "range", label: "Im Zeitraum" },
+              { value: "month", label: "Im Monat" },
+            ]} />
+          <FieldDescription>
+            {mode === "issue_date" && form.issue_date ? `${formatDate(form.issue_date)}. ` : ""}
+            Gilt für alle Positionen ohne eigenen Zeitraum.
+          </FieldDescription>
+        </div>
       </FieldGroup>
-      <FieldGroup className="grid items-start gap-4 @lg/info:grid-cols-2">
-        <InvoiceSelect id="document_settings.service_timing.mode" label="Leistung" value={mode}
-          onValue={(value) => {
-            if (["date", "range", "month", "issue_date"].includes(value))
-              onChange(changeServiceTiming(form, value as ServiceTiming["mode"]));
-          }} issues={issues} disabled={disabled}
-          options={[
-            { value: "issue_date", label: "Am Rechnungsdatum" },
-            { value: "date", label: "An einem Datum" },
-            { value: "range", label: "Im Zeitraum" },
-            { value: "month", label: "Im Monat" },
-          ]} />
-        {mode === "date" && <InvoiceInput path="delivery_date" label="Leistungsdatum" type="date"
-          value={form.delivery_date} onValue={(delivery_date) => onChange({ ...form, delivery_date })}
-          issues={issues} disabled={disabled} />}
-        {mode === "month" && <InvoiceInput path="document_settings.service_timing.month" label="Leistungsmonat" type="month"
-          value={timing?.month ?? ""}
-          onValue={(month) => onChange({ ...form, document_settings: { ...form.document_settings, service_timing: { mode: "month", month: month || null } } })}
-          issues={issues} disabled={disabled} />}
-      </FieldGroup>
+      {mode === "date" && <InvoiceInput path="delivery_date" label="Datum der Leistung" type="date"
+        value={form.delivery_date} onValue={(delivery_date) => onChange({ ...form, delivery_date })}
+        issues={issues} disabled={disabled} />}
+      {mode === "month" && <InvoiceInput path="document_settings.service_timing.month" label="Leistungsmonat" type="month"
+        value={timing?.month ?? ""}
+        onValue={(month) => onChange({ ...form, document_settings: { ...form.document_settings, service_timing: { mode: "month", month: month || null } } })}
+        issues={issues} disabled={disabled} />}
       {mode === "range" && <FieldGroup className="grid gap-4 @lg/info:grid-cols-2">
         <InvoiceInput path="service_period_start" label="Leistung von" type="date"
           value={form.service_period_start ?? ""} onValue={(service_period_start) => onChange({ ...form, service_period_start })}
@@ -136,10 +138,6 @@ export function InvoiceInformationFields({
           value={form.service_period_end ?? ""} onValue={(service_period_end) => onChange({ ...form, service_period_end })}
           issues={issues} disabled={disabled} min={form.service_period_start || undefined} />
       </FieldGroup>}
-      <FieldDescription className="-mt-2">
-        {mode === "issue_date" ? `Leistungsdatum ${formatDate(form.issue_date)}. ` : ""}
-        Gilt für alle Positionen ohne eigenen Zeitraum.
-      </FieldDescription>
       <PaymentFields form={form} onChange={onChange} issues={issues} disabled={disabled} />
     </FieldSet>
   );
@@ -170,7 +168,7 @@ export function InvoiceHeaderFields({
           }
           issues={issues}
           disabled={disabled}
-          maxLength={500}
+          maxLength={300}
         />
         <InvoiceTextarea
           path="document_settings.header_text"
@@ -267,6 +265,16 @@ const taxOptions = [
   },
 ];
 
+const paymentLabels: Record<NonNullable<DocumentSettings["payment_method"]>, string> = {
+  bank_transfer: "Überweisung",
+  direct_debit: "Lastschrift",
+  cash: "Barzahlung",
+  paypal: "Online-Zahlung",
+  netting: "Verrechnung",
+  cheque: "Scheck",
+  credit_card: "Kreditkarte",
+};
+
 export function InvoiceDocumentOptions({
   form,
   onChange,
@@ -289,18 +297,29 @@ export function InvoiceDocumentOptions({
   ) {
     onChange({ ...form, document_settings: { ...settings, [key]: value } });
   }
-  const regimeLabel = taxOptions.find((option) => option.value === (settings.tax_regime ?? "domestic"))?.label
+  // Only values the API can issue are offered. A saved other value stays
+  // visible and selectable until the user changes it; nothing is rewritten.
+  const foreignCurrency = !!settings.currency && settings.currency !== "EUR";
+  const specialRegime = !!settings.tax_regime && settings.tax_regime !== "domestic";
+  const payment = settings.payment_method;
+  const paymentOptions = [
+    ...ISSUABLE_PAYMENT_METHODS.map((value) => ({ value, label: paymentLabels[value] })),
+    ...(payment && !(ISSUABLE_PAYMENT_METHODS as readonly string[]).includes(payment)
+      ? [{ value: payment, label: `${paymentLabels[payment] ?? payment}, gespeichert` }]
+      : []),
+  ];
   const summary = [
-    settings.currency ?? "EUR",
     settings.language === "en" ? "Englisch" : "Deutsch",
-    regimeLabel,
+    paymentLabels[payment ?? "bank_transfer"],
+    form.buyer_reference ? `Referenz ${form.buyer_reference}` : null,
+    foreignCurrency ? settings.currency : null,
     !singleSeller && sellers.length > 1 ? "Aussteller wählen" : null,
   ].filter(Boolean).join(", ")
   const customized = !!(
-    (settings.currency && settings.currency !== "EUR") || settings.language === "en" ||
-    (settings.payment_method && settings.payment_method !== "bank_transfer") ||
+    foreignCurrency || settings.language === "en" ||
+    (payment && payment !== "bank_transfer") || form.buyer_reference ||
     settings.contact_person || settings.cost_center || settings.cash_discount ||
-    (settings.tax_regime && settings.tax_regime !== "domestic") || settings.tax_exemption_reason ||
+    specialRegime || settings.tax_exemption_reason ||
     showExistingNotes || (!loading && !singleSeller && !form.seller_contact_id)
   )
   return (
@@ -311,34 +330,12 @@ export function InvoiceDocumentOptions({
       forceOpen={hasIssue(issues, ["document_settings.currency", "document_settings.language",
         "document_settings.payment_method", "document_settings.contact_person", "document_settings.cost_center",
         "document_settings.cash_discount", "document_settings.tax_regime", "document_settings.tax_exemption_reason",
-        "seller_contact_id", "notes"])}
+        "seller_contact_id", "notes", "buyer_reference"])}
     >
     <FieldSet disabled={disabled} className="@container/options min-w-0">
       <FieldLegend className="sr-only">Weitere Optionen</FieldLegend>
       <FieldGroup className="grid items-start gap-4 @lg/options:grid-cols-2">
         <FieldGroup className="min-w-0 gap-4">
-          <InvoiceSelect
-            id="document_settings.currency"
-            label="Währung"
-            value={settings.currency ?? ""}
-            onValue={(value) =>
-              update("currency", value as DocumentSettings["currency"])
-            }
-            issues={issues}
-            disabled={disabled}
-            placeholder="EUR, Standard"
-            options={[
-              { value: "EUR", label: "EUR, Euro" },
-              { value: "USD", label: "USD, US-Dollar" },
-              { value: "GBP", label: "GBP, Britisches Pfund" },
-              { value: "CHF", label: "CHF, Schweizer Franken" },
-            ]}
-          />
-          {settings.currency && settings.currency !== "EUR" && (
-            <FieldDescription>
-              Preise werden nicht umgerechnet.
-            </FieldDescription>
-          )}
           <InvoiceSelect
             id="document_settings.language"
             label="Sprache"
@@ -357,7 +354,7 @@ export function InvoiceDocumentOptions({
           <InvoiceSelect
             id="document_settings.payment_method"
             label="Zahlungsmethode"
-            value={settings.payment_method ?? ""}
+            value={payment ?? ""}
             onValue={(value) =>
               update(
                 "payment_method",
@@ -368,24 +365,43 @@ export function InvoiceDocumentOptions({
             }
             issues={issues}
             disabled={disabled}
-            options={[
-              { value: "bank_transfer", label: "Überweisung" },
-              { value: "cash", label: "Barzahlung" },
-              { value: "direct_debit", label: "Lastschrift" },
-              { value: "netting", label: "Verrechnung" },
-              { value: "cheque", label: "Scheck" },
-              { value: "paypal", label: "Online-Zahlung" },
-              ...(settings.payment_method === "credit_card"
-                ? [
-                    {
-                      value: "credit_card",
-                      label: "Kreditkarte, gespeichert",
-                      disabled: true,
-                    },
-                  ]
-                : []),
-            ]}
+            options={paymentOptions}
           />
+          {payment && !(ISSUABLE_PAYMENT_METHODS as readonly string[]).includes(payment) && (
+            <FieldDescription>Diese Zahlungsmethode wird nicht mehr angeboten. Bitte eine andere wählen.</FieldDescription>
+          )}
+          {payment === "direct_debit" && (
+            <FieldDescription>Nur als PDF möglich. Für ZUGFeRD und XRechnung fehlen Mandatsreferenz und Gläubiger-ID.</FieldDescription>
+          )}
+          {foreignCurrency && (
+            <>
+              <InvoiceSelect
+                id="document_settings.currency"
+                label="Währung"
+                value={settings.currency ?? ""}
+                onValue={(value) =>
+                  update("currency", value as DocumentSettings["currency"])
+                }
+                issues={issues}
+                disabled={disabled}
+                options={[
+                  { value: "EUR", label: "EUR, Euro" },
+                  { value: settings.currency ?? "", label: `${settings.currency}, gespeichert` },
+                ]}
+              />
+              <FieldDescription>Fremdwährungen lassen sich noch nicht ausstellen. Vor dem Ausstellen auf EUR stellen.</FieldDescription>
+            </>
+          )}
+          <InvoiceInput
+            path="buyer_reference"
+            label="Referenz oder Leitweg-ID"
+            value={form.buyer_reference}
+            onValue={(buyer_reference) => onChange({ ...form, buyer_reference })}
+            issues={issues}
+            disabled={disabled}
+            maxLength={200}
+          />
+          <FieldDescription className="-mt-2">Leitweg-ID nur für Rechnungen an Behörden.</FieldDescription>
         </FieldGroup>
         <FieldGroup className="min-w-0 gap-4">
           <InvoiceInput
@@ -399,13 +415,14 @@ export function InvoiceDocumentOptions({
           />
           <InvoiceInput
             path="document_settings.cost_center"
-            label="Kostenstelle"
+            label="Kostenstelle des Kunden"
             value={settings.cost_center ?? ""}
             onValue={(value) => update("cost_center", value)}
             issues={issues}
             disabled={disabled}
             maxLength={200}
           />
+          <FieldDescription className="-mt-2">Vom Kunden vorgegeben, steht auf der Rechnung und in der E-Rechnung.</FieldDescription>
           <FieldSet className="min-w-0 gap-3">
             <FieldLegend variant="label">Skonto</FieldLegend>
             {cash ? (
@@ -465,20 +482,26 @@ export function InvoiceDocumentOptions({
           </FieldSet>
         </FieldGroup>
       </FieldGroup>
-      <InvoiceSelect
-        id="document_settings.tax_regime"
-        label="Umsatzsteuerregelung"
-        value={settings.tax_regime ?? ""}
-        onValue={(value) =>
-          onChange(changeTaxRegime(form, value as NonNullable<DocumentSettings["tax_regime"]>))
-        }
-        issues={issues}
-        disabled={disabled}
-        placeholder="Inland, Standard"
-        options={taxOptions}
-      />
-      {((settings.tax_regime && settings.tax_regime !== "domestic") ||
-        settings.tax_exemption_reason) && (
+      {specialRegime && (
+        <>
+          <InvoiceSelect
+            id="document_settings.tax_regime"
+            label="Umsatzsteuerregelung"
+            value={settings.tax_regime ?? ""}
+            onValue={(value) =>
+              onChange(changeTaxRegime(form, value as NonNullable<DocumentSettings["tax_regime"]>))
+            }
+            issues={issues}
+            disabled={disabled}
+            options={taxOptions.filter((option) =>
+              option.value === "domestic" || option.value === settings.tax_regime)}
+          />
+          <FieldDescription>
+            Ausstellen geht derzeit nur mit Umsatzsteuer im Inland. Alle Positionen stehen auf 0 %.
+          </FieldDescription>
+        </>
+      )}
+      {(specialRegime || settings.tax_exemption_reason) && (
         <InvoiceTextarea
           path="document_settings.tax_exemption_reason"
           label="Hinweis zur Steuerbefreiung"
@@ -490,14 +513,7 @@ export function InvoiceDocumentOptions({
           disabled={disabled}
         />
       )}
-      {settings.tax_regime && settings.tax_regime !== "domestic" && (
-        <FieldDescription>
-          Alle Positionen werden mit 0 % berechnet. Der Hinweis erscheint auf der Rechnung.
-        </FieldDescription>
-      )}
-      {singleSeller ? (
-        <FieldDescription>Rechnungsaussteller: {sellers[0].display_name}</FieldDescription>
-      ) : (
+      {!singleSeller && (
         <ContactPicker
           path="seller_contact_id"
           label="Rechnungsaussteller"

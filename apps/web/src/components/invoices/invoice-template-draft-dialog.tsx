@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { CheckCircle2Icon } from "lucide-react"
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -42,19 +42,21 @@ import {
 import { Separator } from "@/components/ui/separator"
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
-import type { InvoiceOwner } from "@/lib/invoice-api"
-import { formatDate, type Invoice, type InvoiceContact } from "@/lib/invoices"
+import { formatDate, formatMinor, formatMonth } from "@/lib/format"
+import { clearlyRejected, type InvoiceOwner } from "@/lib/invoice-api"
+import type { Invoice, InvoiceContact } from "@/lib/invoices"
 import {
   createTemplateDraft,
-  formatMinorEur,
-  formatTemplateMonth,
   templateError,
   TemplateApiError,
+  templateTermsForm,
+  templateTermsPayload,
   type InvoiceTemplate,
   type TemplatePaymentPayload,
+  type TemplateTermsForm,
 } from "@/lib/invoice-templates"
 import { cn } from "@/lib/utils"
-import { PaymentTermsFields } from "./invoice-template-form"
+import { PaymentFields } from "./invoice-fields"
 
 function resolveMonthPeriod(month: string, offset: number): {
   service_period_start: string
@@ -74,7 +76,8 @@ function resolveMonthPeriod(month: string, offset: number): {
 function templateTerms(template: InvoiceTemplate): string {
   const terms = template.payment_terms
   if (!terms) return "In der Vorlage ist kein Zahlungsziel hinterlegt."
-  if (terms.kind === "relative") return `Aus der Vorlage: ${terms.days} Tage ab Rechnungsdatum.`
+  if (terms.kind === "relative")
+    return `Aus der Vorlage: ${terms.days} Tage ab Rechnungsdatum.${terms.text ? ` ${terms.text}` : ""}`
   return `Aus der Vorlage: ${terms.text}`
 }
 
@@ -91,7 +94,7 @@ function monthOptions(today: string, selected: string): { value: string; label: 
   if (monthPattern.test(selected)) values.add(selected)
   return [...values]
     .sort((a, b) => b.localeCompare(a))
-    .map((value) => ({ value, label: formatTemplateMonth(value) }))
+    .map((value) => ({ value, label: formatMonth(value) }))
 }
 const datePattern = /^\d{4}-\d{2}-\d{2}$/
 
@@ -122,11 +125,17 @@ export function InvoiceTemplateDraftDialog({
   const [issueDate, setIssueDate] = useState(today)
   const [deliveryDate, setDeliveryDate] = useState("")
   const [overridePay, setOverridePay] = useState(false)
-  const [payKind, setPayKind] = useState<"relative" | "custom">("relative")
-  const [days, setDays] = useState("")
-  const [payText, setPayText] = useState("")
+  // Override starts from the template's own terms; sent only while the switch is on.
+  const [terms, setTerms] = useState<TemplateTermsForm>(() => templateTermsForm(template.payment_terms))
   const [periods, setPeriods] = useState<Record<number, { start: string; end: string }>>({})
   const [busy, setBusy] = useState(false)
+  // One key per opened dialog. Renewed only after a clear rejection.
+  const [createKey, setCreateKey] = useState(() => crypto.randomUUID())
+  // Body of a create whose answer got lost. Inputs stay locked and the retry
+  // resends exactly this body, so the API returns the same draft.
+  const [pending, setPending] = useState<Parameters<typeof createTemplateDraft>[1] | null>(null)
+  const locked = busy || !!pending
+  const sending = useRef(false)
   const [summary, setSummary] = useState<string | null>(null)
   const [details, setDetails] = useState<{ path: string; message: string }[]>([])
   const [created, setCreated] = useState<Invoice | null>(null)
@@ -138,6 +147,12 @@ export function InvoiceTemplateDraftDialog({
       details.find((field) => field.path === path)?.message
     )
   }
+
+  // Payment-term messages for the shared editor (client checks first, then API fields).
+  const payIssues = [
+    ...Object.entries(clientErrors).filter(([path]) => path.startsWith("payment_terms")).map(([path, message]) => ({ path, message })),
+    ...details.filter((field) => field.path.startsWith("payment_terms") && !(field.path in clientErrors)),
+  ]
 
   function clearErrors(...paths: string[]) {
     setClientErrors((current) => {
@@ -156,6 +171,10 @@ export function InvoiceTemplateDraftDialog({
   async function submit(event: React.FormEvent) {
     event.preventDefault()
     if (busy || created || !open) return
+    if (pending) {
+      await send(pending)
+      return
+    }
     const errors: Record<string, string> = {}
     if (!monthPattern.test(month)) errors.month = "Wähle den Abrechnungsmonat."
     if (!sellerId) errors.seller_contact_id = "Wähle die ausstellende Firma."
@@ -164,16 +183,9 @@ export function InvoiceTemplateDraftDialog({
       errors.delivery_date = "Gib ein gültiges Lieferdatum an oder lass das Feld leer."
     let payment: TemplatePaymentPayload | undefined
     if (overridePay) {
-      if (payKind === "relative") {
-        const parsed = Number(days)
-        if (days.trim() === "" || !Number.isInteger(parsed) || parsed < 0 || parsed > 3650)
-          errors["payment_terms.days"] = "Gib ganze Tage zwischen 0 und 3650 an."
-        else payment = { kind: "relative", anchor: "issue_date", days: parsed }
-      } else {
-        if (!payText.trim())
-          errors["payment_terms.text"] = "Beschreibe die Zahlungsvereinbarung."
-        else payment = { kind: "custom", text: payText.trim() }
-      }
+      const checked = templateTermsPayload(terms)
+      Object.assign(errors, checked.errors)
+      payment = checked.payment ?? undefined
     }
     const servicePeriods: { service_period_start: string; service_period_end: string }[] | undefined =
       explicitIndexes.length > 0
@@ -196,33 +208,41 @@ export function InvoiceTemplateDraftDialog({
       setSummary("Bitte prüfe die markierten Angaben.")
       return
     }
+    await send({
+      idempotency_key: createKey,
+      expected_version: template.version,
+      month,
+      seller_contact_id: sellerId,
+      issue_date: issueDate,
+      ...(deliveryDate ? { delivery_date: deliveryDate } : {}),
+      ...(payment ? { payment_terms: payment } : {}),
+      ...(servicePeriods ? { service_periods: servicePeriods } : {}),
+    })
+  }
+
+  async function send(body: Parameters<typeof createTemplateDraft>[1]) {
+    if (sending.current) return
+    sending.current = true
     setBusy(true)
     setSummary(null)
     setDetails([])
     try {
-      const draft = await createTemplateDraft(
-        template.id,
-        {
-          idempotency_key: crypto.randomUUID(),
-          expected_version: template.version,
-          month,
-          seller_contact_id: sellerId,
-          issue_date: issueDate,
-          ...(deliveryDate ? { delivery_date: deliveryDate } : {}),
-          ...(payment ? { payment_terms: payment } : {}),
-          ...(servicePeriods ? { service_periods: servicePeriods } : {}),
-        },
-        owner,
-      )
+      const draft = await createTemplateDraft(template.id, body, owner)
+      setPending(null)
       setCreated(draft)
     } catch (cause) {
-      if (cause instanceof TemplateApiError) {
-        setDetails(cause.fields)
-        setSummary(cause.message)
-      } else {
+      if (clearlyRejected(cause)) {
+        // Nothing was written: the next attempt gets a new key for its content.
+        setPending(null)
+        setCreateKey(crypto.randomUUID())
+        if (cause instanceof TemplateApiError) setDetails(cause.fields)
         setSummary(templateError(cause))
+      } else {
+        setPending(body)
+        setSummary("Erneut versuchen legt keinen zweiten Entwurf an.")
       }
     } finally {
+      sending.current = false
       setBusy(false)
     }
   }
@@ -255,19 +275,19 @@ export function InvoiceTemplateDraftDialog({
               <CheckCircle2Icon />
             </ItemMedia>
             <ItemContent>
-              <ItemTitle>Entwurf für {formatTemplateMonth(month)}</ItemTitle>
+              <ItemTitle>Entwurf für {formatMonth(month)}</ItemTitle>
               <ItemDescription className="line-clamp-none">
                 Rechnungsdatum {formatDate(created.issue_date ?? issueDate)}, {created.items.length}{" "}
-                {created.items.length === 1 ? "Position" : "Positionen"}, {formatMinorEur(created.net_total)} netto,{" "}
-                {formatMinorEur(created.gross_total)} brutto.
+                {created.items.length === 1 ? "Position" : "Positionen"}, {formatMinor(created.net_total)} netto,{" "}
+                {formatMinor(created.gross_total)} brutto.
               </ItemDescription>
             </ItemContent>
           </Item>
         ) : (
           <>
             {summary && (
-              <Alert variant="destructive">
-                <AlertTitle>Entwurf nicht erstellt</AlertTitle>
+              <Alert variant={pending ? "default" : "destructive"}>
+                <AlertTitle>{pending ? "Ergebnis unklar" : "Entwurf nicht erstellt"}</AlertTitle>
                 <AlertDescription>
                   <p>{summary}</p>
                   {details.length > 0 && (
@@ -290,7 +310,7 @@ export function InvoiceTemplateDraftDialog({
                     <Select
                       items={monthItems}
                       value={month || null}
-                      disabled={busy}
+                      disabled={locked}
                       onValueChange={(value) => { setMonth(value ?? ""); clearErrors("month") }}
                     >
                       <SelectTrigger id="draft-month" className="w-full min-w-0" aria-invalid={!!fieldMessage("month")}>
@@ -313,7 +333,7 @@ export function InvoiceTemplateDraftDialog({
                       id="draft-issue-date"
                       type="date"
                       value={issueDate}
-                      disabled={busy}
+                      disabled={locked}
                       onChange={(event) => { setIssueDate(event.target.value); clearErrors("issue_date") }}
                       aria-invalid={!!fieldMessage("issue_date")}
                     />
@@ -326,7 +346,7 @@ export function InvoiceTemplateDraftDialog({
                     <Select
                       items={sellerItems}
                       value={sellerId || null}
-                      disabled={busy}
+                      disabled={locked}
                       onValueChange={(value) => { setSellerId(value ?? ""); clearErrors("seller_contact_id") }}
                     >
                       <SelectTrigger id="draft-seller" className="w-full min-w-0" aria-invalid={!!fieldMessage("seller_contact_id")}>
@@ -350,7 +370,7 @@ export function InvoiceTemplateDraftDialog({
                       id="draft-delivery"
                       type="date"
                       value={deliveryDate}
-                      disabled={busy}
+                      disabled={locked}
                       onChange={(event) => { setDeliveryDate(event.target.value); clearErrors("delivery_date") }}
                       aria-invalid={!!fieldMessage("delivery_date")}
                     />
@@ -377,7 +397,7 @@ export function InvoiceTemplateDraftDialog({
                               id={`period-start-${index}`}
                               type="date"
                               value={period.start}
-                              disabled={busy}
+                              disabled={locked}
                               onChange={(event) => {
                                 const start = event.target.value
                                 setPeriods((current) => ({
@@ -396,7 +416,7 @@ export function InvoiceTemplateDraftDialog({
                               type="date"
                               value={period.end}
                               min={period.start || undefined}
-                              disabled={busy}
+                              disabled={locked}
                               onChange={(event) => {
                                 const end = event.target.value
                                 setPeriods((current) => ({
@@ -425,22 +445,19 @@ export function InvoiceTemplateDraftDialog({
                   <Switch
                     id="draft-override-pay"
                     checked={overridePay}
-                    disabled={busy}
+                    disabled={locked}
                     onCheckedChange={(checked) => setOverridePay(checked)}
                   />
                 </Field>
                 {overridePay && (
-                  <PaymentTermsFields
-                    idPrefix="draft-pay"
-                    kind={payKind}
-                    days={days}
-                    text={payText}
-                    onKind={(kind) => { setPayKind(kind); clearErrors("payment_terms.days", "payment_terms.text") }}
-                    onDays={(value) => { setDays(value); clearErrors("payment_terms.days") }}
-                    onText={(value) => { setPayText(value); clearErrors("payment_terms.text") }}
-                    daysError={fieldMessage("payment_terms.days")}
-                    textError={fieldMessage("payment_terms.text")}
-                    disabled={busy}
+                  <PaymentFields
+                    form={{ ...terms, issue_date: issueDate }}
+                    onChange={(next) => { setTerms({ terms_kind: next.terms_kind, terms_days: next.terms_days, terms_due: next.terms_due, terms_text: next.terms_text }); clearErrors("payment_terms", "payment_terms.days", "payment_terms.text") }}
+                    issues={payIssues}
+                    disabled={locked}
+                    kinds={["relative", "custom"]}
+                    customDueDate={false}
+                    allowNone={false}
                   />
                 )}
               </FieldSet>
@@ -463,7 +480,7 @@ export function InvoiceTemplateDraftDialog({
           ) : (
             <Button form="template-draft-form" type="submit" disabled={busy || !open}>
               {busy && <Spinner data-icon="inline-start" aria-hidden />}
-              Entwurf erstellen
+              {pending ? "Erneut versuchen" : "Entwurf erstellen"}
             </Button>
           )}
         </DrawerFooter>

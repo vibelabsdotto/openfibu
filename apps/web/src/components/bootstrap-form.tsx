@@ -24,12 +24,12 @@ function returnedEmail(result: unknown): string | null {
   return email
 }
 
-export function BootstrapForm({ className, ...props }: React.ComponentProps<"div">) {
+export function BootstrapForm({ alreadySetUp = false, className, ...props }: React.ComponentProps<"div"> & { alreadySetUp?: boolean }) {
   const submitting = useRef(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [unconfirmed, setUnconfirmed] = useState(false)
-  const [exists, setExists] = useState(false)
+  const [exists, setExists] = useState(alreadySetUp)
   const [email, setEmail] = useState<string | null>(null)
   const disabled = busy || unconfirmed
 
@@ -105,10 +105,11 @@ export function BootstrapForm({ className, ...props }: React.ComponentProps<"div
     <div className={cn("flex flex-col gap-6", className)} {...props}>
       <Card>
         <CardHeader>
-          <CardTitle><h1>{email ? "Benutzer erstellt" : "Ersten Benutzer erstellen"}</h1></CardTitle>
+          <CardTitle><h1>{email ? "Benutzer erstellt" : exists ? "OpenFibu ist eingerichtet" : "Ersten Benutzer erstellen"}</h1></CardTitle>
           <CardDescription>
-            {email ? "Der erste Benutzer für diese OpenFibu-Instanz wurde eingerichtet."
-              : "Erstelle den ersten Benutzer für diese OpenFibu-Instanz."}
+            {email ? "Dein Konto ist eingerichtet. Du bist Inhaber."
+              : exists ? "Es gibt schon einen Benutzer."
+              : "Lege das erste Konto an. Es wird Inhaber und kann weitere Benutzer einladen."}
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -121,7 +122,7 @@ export function BootstrapForm({ className, ...props }: React.ComponentProps<"div
           ) : exists ? (
             <Alert>
               <AlertDescription>
-                Es existiert bereits ein Benutzer. Bitte melde dich mit deinem bestehenden Konto an.
+                Melde dich mit deinem Konto an. Neue Benutzer lädt ein Inhaber unter Einstellungen, Benutzer und Zugriff ein.
               </AlertDescription>
             </Alert>
           ) : (

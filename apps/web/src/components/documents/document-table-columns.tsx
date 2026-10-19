@@ -38,8 +38,13 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import {
+  documentAmountLabel,
+  documentAmountMinor,
   documentDate,
   documentDeleteBlockReason,
+  documentLinkKind,
+  documentLinkTitle,
+  firstLine,
   hasDocumentOriginal,
   type DocumentRecord,
   type DocumentView,
@@ -74,24 +79,38 @@ const germanCollator = new Intl.Collator("de-DE", {
   sensitivity: "base",
 })
 
+function linkSummary(document: DocumentRecord): string {
+  const counts = new Map<string, number>()
+  for (const link of document.links) counts.set(documentLinkKind(link), (counts.get(documentLinkKind(link)) ?? 0) + 1)
+  const plural: Record<string, string> = { Umsatz: "Umsätze", Buchung: "Buchungen", Rechnung: "Rechnungen" }
+  return [...counts].map(([kind, count]) => `${count} ${count === 1 ? kind : plural[kind] ?? kind}`).join(", ")
+}
+
 function DocumentLinks({ document, onOpen }: { document: DocumentRecord; onOpen: OpenDocument }) {
-  const link = document.links[0]
-  if (!link)
+  if (!document.links.length)
     return <Badge variant="outline" className="text-muted-foreground">Nicht verknüpft</Badge>
-  const kind = link.type === "booking" ? link.booking_type === "bank" ? "Umsatz" : "Buchung" : "Rechnung"
   return (
-    <div className="flex min-w-0 max-w-full items-center gap-1.5 overflow-hidden">
-      <Button
-        variant="link"
-        className="h-auto min-w-0 max-w-full shrink justify-start p-0 text-left text-xs"
-        aria-label={`Verknüpfungen für ${document.number || document.filename || "Beleg"} anzeigen`}
-        title={link.label}
-        onClick={(event) => onOpen(document.id, "data", event.currentTarget)}
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-auto max-w-full justify-start p-0 hover:bg-transparent"
+            aria-label={`Verknüpfungen für ${document.number || "Beleg"} anzeigen: ${linkSummary(document)}`}
+            onClick={(event) => onOpen(document.id, "data", event.currentTarget)}
+          />
+        }
       >
-        <span className="truncate">{kind} {link.number || link.label || "ohne Nummer"}</span>
-      </Button>
-      {document.links.length > 1 && <Badge variant="secondary" className="shrink-0">+{document.links.length - 1}</Badge>}
-    </div>
+        <Badge variant="secondary" className="h-auto max-w-full whitespace-normal text-left">{linkSummary(document)}</Badge>
+      </TooltipTrigger>
+      <TooltipContent className="max-w-72">
+        <ul className="flex flex-col gap-1">
+          {document.links.slice(0, 5).map((link) => <li key={`${link.type}:${link.id}`} className="truncate">{documentLinkKind(link)}: {documentLinkTitle(link)}</li>)}
+          {document.links.length > 5 && <li>und {document.links.length - 5} weitere</li>}
+        </ul>
+      </TooltipContent>
+    </Tooltip>
   )
 }
 
@@ -273,25 +292,27 @@ export function documentTableColumns(
       header: ({ column, table }) => (
         <SortableHeader
           column={column}
-          title={kind === "bank_source" ? "Import-Nachweis-ID" : "Beleg"}
+          title={kind === "bank_source" ? "Nachweis" : "Beleg"}
           onSort={() => table.setPageIndex(0)}
         />
       ),
       meta: {
-        headerClassName: "pl-3",
+        headerClassName: "pl-3 md:w-48 xl:w-56",
         cellClassName: "min-w-0 py-4 pl-4 whitespace-normal",
       },
       sortFn: (a, b) =>
         germanCollator.compare(a.getValue("number"), b.getValue("number")) ||
         a.id.localeCompare(b.id),
       filterFn: (row, _columnId, value: string) =>
-        [row.original.number, row.original.filename, row.original.info]
+        [row.original.number, row.original.counterparty, row.original.filename, row.original.info]
           .join(" ")
           .toLocaleLowerCase("de-DE")
           .includes(value.trim().toLocaleLowerCase("de-DE")),
       cell: ({ row }) => {
         const document = row.original
-        const label = document.number || (document.kind === "bank_source" ? "Bankimport-Nachweis" : "Beleg ohne Nummer")
+        const label = document.kind === "bank_source" ? `Bankimport vom ${documentDate(document.date)}` : document.number || "Beleg ohne Nummer"
+        // Mobil steht die Gegenpartei als Titel vorn, die Belegnummer rückt darunter.
+        const party = document.kind === "bank_source" ? "" : document.counterparty
         return (
           <div className="flex min-w-0 flex-col items-start gap-1.5">
             <Button
@@ -299,30 +320,28 @@ export function documentTableColumns(
               data-document-open
               variant="link"
               className="h-auto max-w-full justify-start whitespace-normal p-0 text-left [overflow-wrap:anywhere]"
-              aria-label={`${label}, ${document.filename || "ohne Original"}, ${document.archived ? "Archivierte Angaben ansehen" : "Angaben bearbeiten"}`}
+              aria-label={`${label}${party ? `, ${party}` : ""}, ${document.filename || "ohne Original"}, ${document.archived ? "Archivierte Angaben ansehen" : "Angaben bearbeiten"}`}
               onClick={(event) => onOpen(document.id, "data", event.currentTarget)}
             >
-              {label}
+              {party ? <><span className="md:hidden">{party}</span><span className="hidden md:inline">{label}</span></> : label}
             </Button>
-            <span
-              className="max-w-full truncate text-xs text-muted-foreground"
+            {party && <span className="text-xs text-muted-foreground md:hidden">{label}</span>}
+            {document.kind !== "bank_source" && <span
+              className={party ? "hidden max-w-full truncate text-xs text-muted-foreground md:block" : "max-w-full truncate text-xs text-muted-foreground"}
               title={document.filename || "Kein Original vorhanden"}
             >
               {document.filename || "Kein Original vorhanden"}
-            </span>
+            </span>}
             {document.archived && <Badge variant="secondary">Archiviert</Badge>}
             {document.kind === "bank_source" && (
-              <Badge variant="outline" className="h-auto max-w-full whitespace-normal">Bankimport-Nachweis</Badge>
+              <Badge variant="outline" className="h-auto max-w-full whitespace-normal">Kontoauszug</Badge>
             )}
-            <span className="text-xs text-muted-foreground xl:hidden">
+            <span className="text-xs text-muted-foreground lg:hidden">
               {documentDate(document.date)}
             </span>
-            {document.info && (
-              <span
-                className="line-clamp-2 max-w-full whitespace-pre-wrap text-xs text-muted-foreground [overflow-wrap:anywhere] lg:hidden"
-                title={document.info}
-              >
-                {document.info}
+            {!party && firstLine(document.info) && (
+              <span className="max-w-full truncate text-xs text-muted-foreground md:hidden">
+                {firstLine(document.info)}
               </span>
             )}
             <div className="max-w-full md:hidden">
@@ -341,8 +360,8 @@ export function documentTableColumns(
         />
       ),
       meta: {
-        headerClassName: kind === "bank_source" ? "hidden w-36 xl:table-cell" : "hidden w-28 xl:table-cell",
-        cellClassName: "hidden xl:table-cell",
+        headerClassName: kind === "bank_source" ? "hidden w-36 lg:table-cell" : "hidden w-28 lg:table-cell",
+        cellClassName: "hidden lg:table-cell",
       },
       sortDescFirst: true,
       sortFn: (a, b) =>
@@ -352,29 +371,61 @@ export function documentTableColumns(
       filterFn: (row, _columnId, value: string) => row.original.date.startsWith(value),
       cell: ({ getValue }) => documentDate(getValue()),
     }),
-    columnHelper.accessor("info", {
+    columnHelper.accessor((document) => document.counterparty || firstLine(document.info), {
+      id: "counterparty",
       header: ({ column, table }) => (
         <SortableHeader
           column={column}
-          title="Beschreibung"
+          title={kind === "bank_source" ? "Beschreibung" : "Gegenpartei"}
           onSort={() => table.setPageIndex(0)}
         />
       ),
       meta: {
-        headerClassName: "hidden lg:table-cell",
-        cellClassName: "hidden min-w-0 whitespace-normal lg:table-cell",
+        headerClassName: "hidden md:table-cell",
+        cellClassName: "hidden min-w-0 md:table-cell",
       },
       sortFn: (a, b) =>
-        germanCollator.compare(a.getValue("info"), b.getValue("info")),
-      cell: ({ getValue }) => (
-        <span
-          className="line-clamp-3 whitespace-pre-wrap [overflow-wrap:anywhere]"
-          title={getValue()}
-        >
-          {getValue() || "Keine Beschreibung"}
-        </span>
-      ),
+        germanCollator.compare(a.original.counterparty, b.original.counterparty) ||
+        germanCollator.compare(firstLine(a.original.info), firstLine(b.original.info)),
+      cell: ({ row }) => {
+        const { counterparty, info } = row.original
+        const note = firstLine(info)
+        if (!counterparty) return note
+          ? <span className="block truncate text-muted-foreground" title={note}>{note}</span>
+          : <span className="text-muted-foreground">–</span>
+        return (
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <span className="truncate font-medium" title={counterparty}>{counterparty}</span>
+            {note && <span className="truncate text-xs text-muted-foreground" title={note}>{note}</span>}
+          </div>
+        )
+      },
     }),
+    ...(kind === "bank_source" ? [] : [columnHelper.accessor((document) => documentAmountMinor(document) ?? undefined, {
+      id: "amount",
+      header: ({ column, table }) => (
+        <div className="flex justify-end">
+          <SortableHeader
+            column={column}
+            title="Betrag"
+            onSort={() => table.setPageIndex(0)}
+          />
+        </div>
+      ),
+      meta: {
+        headerClassName: "w-28 pr-2 text-right sm:w-32",
+        cellClassName: "py-4 pr-3 text-right align-top tabular-nums whitespace-nowrap md:align-middle",
+      },
+      sortUndefined: "last",
+      sortFn: (a, b) =>
+        (a.getValue<number | undefined>("amount") ?? 0) - (b.getValue<number | undefined>("amount") ?? 0),
+      cell: ({ row }) => {
+        const label = documentAmountLabel(row.original)
+        return row.original.total_amount === null && row.original.total_amount_eur === null
+          ? <span className="text-muted-foreground">{label}</span>
+          : <span className="font-medium">{label}</span>
+      },
+    })]),
     columnHelper.accessor((document) => document.links.length, {
       id: "links",
       header: ({ column, table }) => (
@@ -398,7 +449,7 @@ export function documentTableColumns(
       header: () => <span className="sr-only">Aktionen</span>,
       meta: {
         headerClassName: "w-14 sm:w-32",
-        cellClassName: "min-w-0 whitespace-normal",
+        cellClassName: "min-w-0 whitespace-normal align-top pt-3 md:pt-2 md:align-middle",
       },
       cell: ({ row }) => (
         <DocumentActions

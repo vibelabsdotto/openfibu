@@ -1,6 +1,7 @@
 "use client"
 
 import { useState } from "react"
+import Link from "next/link"
 import {
   Area,
   AreaChart,
@@ -17,6 +18,7 @@ import {
 } from "@/components/ui/chart"
 import {
   Card,
+  CardAction,
   CardContent,
   CardDescription,
   CardHeader,
@@ -31,10 +33,10 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Alert, AlertDescription } from "@/components/ui/alert"
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import { formatMinor } from "@/lib/format"
 import { useDashboardResource } from "./use-dashboard-resource"
 import { ResourceContent } from "./dashboard-parts"
-import { money } from "./dashboard-format"
+import { draftsLabel, MONTHS_HREF, niceAxis } from "./dashboard-format"
 
 type FinancialReport = {
   year: number
@@ -42,7 +44,6 @@ type FinancialReport = {
   includes_drafts: boolean
   draft_count: number
   draft_issues: { booking_id: string; reason: string }[]
-  transaction_count?: number
   skipped_foreign: number
   blocking_issues: { reason?: string }[]
   monthly: {
@@ -54,10 +55,16 @@ type FinancialReport = {
   totals: { income: number; expense: number; balance: number }
 }
 
-const views = [
-  { label: "Zahlungen", value: "bank" },
-  { label: "Gewinn und Verlust", value: "journal" },
-] as const
+const chartConfig = {
+  income: { label: "Erträge", color: "var(--chart-4)" },
+  expense: { label: "Aufwendungen", color: "var(--chart-1)" },
+} satisfies ChartConfig
+
+const axisFormat = new Intl.NumberFormat("de-DE", {
+  style: "currency",
+  currency: "EUR",
+  maximumFractionDigits: 0,
+})
 
 export function FinancialOverview({
   currentYear,
@@ -69,20 +76,12 @@ export function FinancialOverview({
   retry: () => void
 }) {
   const [year, setYear] = useState(String(currentYear))
-  const [basis, setBasis] = useState<"bank" | "journal">("bank")
-  const bank = basis === "bank"
-  const incomeLabel = bank ? "Einzahlungen" : "Erträge"
-  const expenseLabel = bank ? "Auszahlungen" : "Aufwendungen"
-  const chartConfig = {
-    income: { label: incomeLabel, color: "var(--chart-4)" },
-    expense: { label: expenseLabel, color: "var(--chart-1)" },
-  } satisfies ChartConfig
   const years = Array.from({ length: 6 }, (_, index) => ({
     label: String(currentYear - index),
     value: String(currentYear - index),
   }))
   const resource = useDashboardResource<FinancialReport>(
-    `/v1/dashboard?year=${year}&basis=${basis}&include_drafts=${!bank}`,
+    `/v1/dashboard?year=${year}&basis=journal&include_drafts=true`,
     revision,
   )
 
@@ -92,33 +91,8 @@ export function FinancialOverview({
         <CardTitle>
           <h2>Finanzverlauf</h2>
         </CardTitle>
-        <CardDescription>
-          {bank
-            ? "Bankbewegungen in EUR, brutto nach Buchungsdatum. Einlagen und Umbuchungen zählen mit, das ist also kein Gewinn."
-            : "Erträge und Aufwendungen aus dem Journal, netto und inklusive aktiver Buchungsentwürfe. Kein Jahresabschluss."}
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-6">
-        <div className="flex flex-wrap items-center gap-2">
-          <ToggleGroup
-            aria-label="Finanzansicht"
-            variant="outline"
-            value={[basis]}
-            onValueChange={(value) => {
-              const next = value[0]
-              if (next === "bank" || next === "journal") setBasis(next)
-            }}
-          >
-            {views.map((item) => (
-              <ToggleGroupItem
-                key={item.value}
-                value={item.value}
-                className="text-muted-foreground aria-pressed:text-foreground"
-              >
-                {item.label}
-              </ToggleGroupItem>
-            ))}
-          </ToggleGroup>
+        <CardDescription>Erträge und Aufwendungen aus dem Journal, netto</CardDescription>
+        <CardAction>
           <Select
             items={years}
             value={year}
@@ -139,15 +113,13 @@ export function FinancialOverview({
               </SelectGroup>
             </SelectContent>
           </Select>
-        </div>
+        </CardAction>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-6">
         <ResourceContent resource={resource} retry={retry}>
           {(data) => {
-            // Never mislabel a response from an older API as another basis.
-            if (
-              data.report_scope !==
-                (bank ? "bank-cashflow-eur" : "journal-pnl-preview-eur") ||
-              (!bank && !data.includes_drafts)
-            )
+            // Never mislabel a response from an older API as the draft basis.
+            if (data.report_scope !== "journal-pnl-preview-eur" || !data.includes_drafts)
               return (
                 <Alert variant="destructive">
                   <AlertDescription>
@@ -164,6 +136,12 @@ export function FinancialOverview({
             const empty = data.monthly.every(
               (month) => month.income === 0 && month.expense === 0,
             )
+            // Explicit round ticks; Recharts' auto domain ends on values like 1.350 €.
+            const axis = niceAxis(
+              empty
+                ? [1000]
+                : chartData.flatMap((month) => [month.income, month.expense]),
+            )
             const excludedDraftCount = new Set(
               data.draft_issues.map((issue) => issue.booking_id),
             ).size
@@ -171,41 +149,41 @@ export function FinancialOverview({
               <div className="flex flex-col gap-6">
                 <dl className="grid grid-cols-1 gap-x-6 gap-y-5 min-[380px]:grid-cols-2 sm:grid-cols-[1fr_auto_auto]">
                   <div className="min-[380px]:col-span-2 sm:col-span-1">
-                    <dt className="text-sm text-muted-foreground">
-                      {bank ? "Zahlungssaldo im Zeitraum" : "Vorläufiges Ergebnis"}
-                    </dt>
+                    <dt className="text-sm text-muted-foreground">Vorläufiges Ergebnis {year}</dt>
                     <dd className="mt-1 text-3xl font-semibold tracking-tight tabular-nums">
-                      {money(data.totals.balance)}
+                      {formatMinor(data.totals.balance)}
                     </dd>
-                    {!bank && (
-                      <dd className="mt-1 text-xs text-muted-foreground">
-                        Enthält {data.draft_count === 1 ? "1 nicht festgeschriebenen Buchungsentwurf" : `${data.draft_count} nicht festgeschriebene Buchungsentwürfe`}
+                    {data.draft_count > 0 && (
+                      <dd className="mt-1 text-xs">
+                        <Link href={MONTHS_HREF} className="text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">
+                          inkl. {draftsLabel(data.draft_count)}
+                        </Link>
                       </dd>
                     )}
                   </div>
                   <div>
                     <dt className="flex items-center gap-2 text-sm text-muted-foreground">
                       <span className="size-2 rounded-full bg-chart-4" />
-                      {incomeLabel}
+                      Erträge
                     </dt>
                     <dd className="mt-1 text-xl font-medium tabular-nums">
-                      {money(data.totals.income)}
+                      {formatMinor(data.totals.income)}
                     </dd>
                   </div>
                   <div>
                     <dt className="flex items-center gap-2 text-sm text-muted-foreground">
                       <span className="size-2 rounded-full bg-chart-1" />
-                      {expenseLabel}
+                      Aufwendungen
                     </dt>
                     <dd className="mt-1 text-xl font-medium tabular-nums">
-                      {money(-data.totals.expense)}
+                      {formatMinor(-data.totals.expense)}
                     </dd>
                   </div>
                 </dl>
                 <ChartContainer
                   config={chartConfig}
                   className="h-64 w-full"
-                  aria-label={`Monatsverlauf ${year}, ${incomeLabel} und ${expenseLabel} in Euro`}
+                  aria-label={`Monatsverlauf ${year}, Erträge und Aufwendungen in Euro`}
                 >
                   <AreaChart
                     accessibilityLayer
@@ -223,16 +201,11 @@ export function FinancialOverview({
                     <YAxis
                       tickLine={false}
                       axisLine={false}
-                      width={62}
-                      tickFormatter={(value) =>
-                        new Intl.NumberFormat("de-DE", {
-                          notation: "compact",
-                          style: "currency",
-                          currency: "EUR",
-                          maximumFractionDigits: 0,
-                        }).format(value)
-                      }
-                      domain={empty ? [0, 1000] : ["auto", "auto"]}
+                      width={72}
+                      tickFormatter={(value) => axisFormat.format(value)}
+                      domain={axis.domain}
+                      ticks={axis.ticks}
+                      interval={0}
                     />
                     <ReferenceLine y={0} stroke="var(--border)" />
                     <ChartTooltip
@@ -241,10 +214,10 @@ export function FinancialOverview({
                           formatter={(value, name) => (
                             <div className="flex min-w-44 items-center justify-between gap-4">
                               <span className="text-muted-foreground">
-                                {name === "income" ? incomeLabel : expenseLabel}
+                                {name === "income" ? "Erträge" : "Aufwendungen"}
                               </span>
                               <span className="font-medium tabular-nums">
-                                {money(Math.round(Number(value) * 10000))}
+                                {formatMinor(Math.round(Number(value) * 10000))}
                               </span>
                             </div>
                           )}
@@ -273,9 +246,7 @@ export function FinancialOverview({
                 </ChartContainer>
                 {empty && (
                   <p className="text-sm text-muted-foreground">
-                    {bank
-                      ? `Für ${year} liegen keine EUR-Bankbewegungen mit Zahlungsbetrag vor.`
-                      : `Für ${year} ergeben die berücksichtigten EUR-Buchungen keine Erträge oder Aufwendungen.`}
+                    Für {year} gibt es noch keine Erträge oder Aufwendungen.
                   </p>
                 )}
                 {(data.skipped_foreign > 0 ||
@@ -284,11 +255,11 @@ export function FinancialOverview({
                   <Alert>
                     <AlertDescription>
                       {data.skipped_foreign > 0 &&
-                        `${data.skipped_foreign} ${bank ? "Bankbewegungen in Fremdwährung" : "Fremdwährungsbuchungen"} sind nicht enthalten. `}
+                        `${data.skipped_foreign} Buchungen in Fremdwährung sind nicht enthalten. `}
                       {excludedDraftCount > 0 &&
-                        `${excludedDraftCount} Buchungsentwürfe ließen sich nicht vollständig berechnen und fehlen. Prüfe sie im Journal. `}
+                        `${draftsLabel(excludedDraftCount)} ließen sich nicht berechnen und fehlen. Prüfe sie im Journal. `}
                       {data.blocking_issues.length > 0 &&
-                        `${data.blocking_issues.length} offene Prüfhinweise zu Monatsleistungen, das Ergebnis ist deshalb noch nicht abschließend.`}
+                        `${data.blocking_issues.length} offene Prüfhinweise zu Monatsleistungen.`}
                     </AlertDescription>
                   </Alert>
                 )}

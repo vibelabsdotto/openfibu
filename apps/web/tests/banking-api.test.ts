@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { accountMappingError, BankingApiError, bankingConfigurationMessage, bankingError, bankingRequest, bankingRequestTimeout, currentBankingOwner, decoupledDelay, endpointHost, loadBankConnections, validateBankConnection, type BankAccount, type BankConnection, type BankOperation, type DiscoveredAccount } from "@/lib/banking-api"
+import { accountMappingError, BankingApiError, bankingConfigurationDetail, bankingError, bankingRequest, bankingRequestTimeout, currentBankingOwner, decoupledDelay, endpointHost, loadBankConnections, validateBankConnection, type BankAccount, type BankConnection, type BankOperation, type DiscoveredAccount } from "@/lib/banking-api"
 import { authClient } from "@/lib/auth-client"
 
 // Owner checks read the session through the shared Better Auth reader.
@@ -54,8 +54,6 @@ describe("Banking request privacy and owner binding", () => {
     expect(new BankingApiError(409, "operation_active").message).toContain("läuft bereits ein Vorgang")
     expect(new BankingApiError(409, "operation_busy").message).toContain("verarbeitet noch eine Anfrage")
     expect(new BankingApiError(409, "connection_busy").message).toContain("wird gerade geändert")
-    expect(new BankingApiError(409, "capture_policy_missing").message).toContain("Betreiber um Aktualisierung")
-    expect(new BankingApiError(409, "capture_policy_missing").message).not.toMatch(/läuft|neu laden|erneut anmelden|festlegen/)
     expect(new BankingApiError(409, "period_locked").message).toContain("Zeitraum ist gesperrt")
   })
   it.each(["unknown_constraint", "banking_conflict", "capture_policy_missing", "__proto__", "constructor", "private-fixture-pin"])("does not turn HTTP 409 %s into a stale/login retry or expose server text", async (code) => {
@@ -64,7 +62,7 @@ describe("Banking request privacy and owner binding", () => {
     let message = ""
     try { await bankingRequest("/v1/banking/imports/fixture-run/commit", { method: "POST", body: { version: 1, transaction_ids: ["fixture-row"], reviewed_ids: [] } }) } catch (error) { message = bankingError(error) }
     expect(fetch).toHaveBeenCalledTimes(1)
-    expect(message).toContain("Betreiber")
+    expect(message).toContain("nicht unverändert")
     expect(message).not.toMatch(/anderer Vorgang|parallel|geändert|aktuell|lade|anmeld|private-fixture-pin/i)
   })
   it("binds continuation to the exact user, tenant and auth session", async () => {
@@ -101,9 +99,9 @@ describe("Explicit bank destination and selection validation", () => {
     expect(validateBankConnection({ ...form, bank_id: "1234 678" }).bank_id).toBeTruthy()
   })
   it("distinguishes missing product ID and unsupported multi-process deployment", () => {
-    expect(bankingConfigurationMessage("fints_product_id_missing")).toContain("Produkt-ID")
-    expect(bankingConfigurationMessage("fints_single_process_required")).toContain("genau einen API-Prozess")
-    expect(bankingConfigurationMessage("fints_single_process_required")).not.toContain("Produkt-ID fehlt")
+    expect(bankingConfigurationDetail("fints_product_id_missing")).toContain("Produkt-ID")
+    expect(bankingConfigurationDetail("fints_single_process_required")).toContain("genau einen API-Prozess")
+    expect(bankingConfigurationDetail("fints_single_process_required")).not.toContain("Produkt-ID fehlt")
   })
   it("never derives a polling request from a malformed or TAN challenge", () => {
     expect(decoupledDelay(operation)).toBe(5000)

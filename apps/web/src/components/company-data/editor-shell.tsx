@@ -3,29 +3,21 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react"
 import { createPortal } from "react-dom"
 import { cn } from "cn"
-import { Badge } from "@/components/ui/badge"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { Drawer, DrawerContent, DrawerFooter, DrawerHeader, DrawerTitle } from "@/components/ui/drawer"
-import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
-import { Input } from "@/components/ui/input"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { MoreHorizontalIcon, Trash2Icon } from "lucide-react"
 import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
-import type { CompanyDataAttempt } from "@/lib/company-data-api"
-import { isCompanyDataId } from "@/lib/company-data"
-import type { EditorGuard } from "./editor-session"
+import type { EditorGuard, EditorSession } from "./editor-session"
 import { RemovalAction } from "@/components/removal/removal-workflow"
 import type { CompanyDataKind, CompanyDataRecord } from "@/lib/company-data"
 import type { CompanyDataOwner } from "@/lib/company-data-api"
 
-const FooterContext = createContext<{ target: HTMLDivElement | null; setTarget: (target: HTMLDivElement | null) => void } | null>(null)
-
-export function EditorFooterAction({ children }: { children: ReactNode }) {
-  const footer = useContext(FooterContext)
-  return footer?.target ? createPortal(children, footer.target) : null
-}
+const HeaderContext = createContext<HTMLDivElement | null>(null)
 
 export type EditorActions = { onGuard: (guard: EditorGuard) => void; onClose: () => void; onSaved: () => void; onRemoved: (id: string) => void; finalFocus: () => HTMLElement | null | false }
 export function EditorDrawer({ title, narrow = false, opener, onClosed, onSaved, onRemoved, finalFocus, children }: {
@@ -33,7 +25,7 @@ export function EditorDrawer({ title, narrow = false, opener, onClosed, onSaved,
   onRemoved: (id: string) => void; finalFocus: () => HTMLElement | null | false
   children: (actions: EditorActions) => ReactNode
 }) {
-  const [footerTarget, setFooterTarget] = useState<HTMLDivElement | null>(null)
+  const [headerTarget, setHeaderTarget] = useState<HTMLDivElement | null>(null)
   const [open, setOpen] = useState(true)
   const [removed, setRemoved] = useState(false)
   const [guard, setGuard] = useState<EditorGuard>({ dirty: false, locked: false, uncertain: false })
@@ -50,23 +42,24 @@ export function EditorDrawer({ title, narrow = false, opener, onClosed, onSaved,
     else setOpen(false)
   }
   return (
-    <FooterContext.Provider value={{ target: footerTarget, setTarget: setFooterTarget }}>
+    <HeaderContext.Provider value={headerTarget}>
     <Drawer open={open} swipeDirection="right" onOpenChange={(next, details) => {
       if (!next) { details.cancel(); close() }
     }} onOpenChangeComplete={(next) => { if (!next) onClosed() }}>
       <DrawerContent className={cn("h-dvh w-full max-w-full motion-reduce:transition-none", narrow ? "sm:w-[min(40rem,calc(100vw-3rem))]" : "sm:w-[min(48rem,calc(100vw-3rem))]")}
         finalFocus={() => removed ? finalFocus() : opener.isConnected ? opener : finalFocus()}>
-        <DrawerHeader className="gap-2 p-4 sm:px-6">
-          <DrawerTitle>{title}</DrawerTitle>
+        <DrawerHeader className="flex-row items-center justify-between gap-2 p-4 sm:px-6">
+          <DrawerTitle className="min-w-0">{title}</DrawerTitle>
+          <div ref={setHeaderTarget} className="shrink-0 empty:hidden" />
         </DrawerHeader>
         <Separator />
         {children({ onGuard: setGuard, onClose: close, onSaved: () => { setOpen(false); onSaved() }, onRemoved: (id) => { setRemoved(true); setOpen(false); onRemoved(id) }, finalFocus })}
         <AlertDialog open={discard} onOpenChange={setDiscard}>
           <AlertDialogContent>
             <AlertDialogHeader>
-              <AlertDialogTitle>{guard.uncertain ? "Schließen, ohne den Stand zu prüfen?" : "Änderungen verwerfen?"}</AlertDialogTitle>
+              <AlertDialogTitle>{guard.uncertain ? "Schließen, ohne erneut zu senden?" : "Änderungen verwerfen?"}</AlertDialogTitle>
               <AlertDialogDescription>{guard.uncertain
-                ? "Die Daten sind vielleicht schon gespeichert. Speichern bleibt in diesem Browser gesperrt, bis du den gespeicherten Stand geprüft hast. Schließen macht nichts rückgängig."
+                ? "Vielleicht ist der Eintrag schon gespeichert. Sieh nach dem Schließen in der Liste nach, bevor du ihn noch einmal anlegst."
                 : "Deine ungespeicherten Eingaben gehen verloren. Bereits gespeicherte Daten bleiben unverändert."}</AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
@@ -77,7 +70,7 @@ export function EditorDrawer({ title, narrow = false, opener, onClosed, onSaved,
         </AlertDialog>
       </DrawerContent>
     </Drawer>
-    </FooterContext.Provider>
+    </HeaderContext.Provider>
   )
 }
 export function EditorLoading({ error, retry, close }: { error: string | null; retry: () => void; close: () => void }) {
@@ -89,42 +82,26 @@ export function EditorLoading({ error, retry, close }: { error: string | null; r
     <Separator /><DrawerFooter className="flex-row flex-wrap justify-end gap-2 p-4 sm:px-6">{error && <Button type="button" variant="outline" onClick={retry}>Erneut laden</Button>}<Button type="button" variant="outline" onClick={close}>Schließen</Button></DrawerFooter>
   </>
 }
-export function EditorFeedback({ error, attempt, busy, onConfirm }: {
-  error: string | null; attempt: CompanyDataAttempt | null; busy: boolean; onConfirm: (id?: string) => void
-}) {
-  const [candidate, setCandidate] = useState("")
-  if (!error && !attempt) return null
+/** Unclear outcome: fields stay locked and the submit button resends the same
+ * request. Foreign change: reload discards the inputs and shows the stored state. */
+export function EditorFeedback({ session }: { session: Pick<EditorSession, "error" | "uncertain" | "stale" | "busy" | "reload"> }) {
+  const { error, uncertain, stale, busy, reload } = session
+  if (!error) return null
   return <Alert variant="destructive">
-    <AlertTitle>{attempt ? "Speicherung noch nicht bestätigt" : "Speichern fehlgeschlagen"}</AlertTitle>
-    <AlertDescription className="min-w-0">
-      {error && <p className="break-words">{error}</p>}
-      {attempt && <>
-        <p>Die Daten sind vielleicht schon gespeichert. Damit nichts doppelt angelegt wird, bleibt Speichern gesperrt, bis du den gespeicherten Stand prüfst. Die Prüfung sendet keine Änderungen.</p>
-        {attempt.id ? <p className="break-all">Datensatz-ID: {attempt.id}</p> : <Field data-disabled={busy}>
-          <FieldLabel htmlFor="company-data-recovery-id">ID des vorhandenen Datensatzes</FieldLabel>
-          <Input id="company-data-recovery-id" value={candidate} disabled={busy} onChange={(event) => setCandidate(event.target.value)} placeholder="UUID aus der Kontakt- oder Produktliste" />
-          <FieldDescription>Suche den Eintrag in der Liste und kopiere seine ID über das Aktionsmenü. Bestätigt wird er nur, wenn alle gesendeten Angaben exakt übereinstimmen.</FieldDescription>
-        </Field>}
-        <EditorFooterAction><Button type="button" variant="outline" disabled={busy || (!attempt.id && !isCompanyDataId(candidate))} className="h-auto min-h-8 whitespace-normal" onClick={() => onConfirm(attempt.id ?? candidate)}>
-          {busy && <Spinner data-icon="inline-start" />}Gespeicherten Stand prüfen
-        </Button></EditorFooterAction>
-      </>}
+    <AlertTitle>{uncertain ? "Speichern nicht bestätigt" : stale ? "Inzwischen geändert" : "Nicht gespeichert"}</AlertTitle>
+    <AlertDescription className="flex min-w-0 flex-col items-start gap-3">
+      <p className="break-words">{error}{uncertain && " Erneut senden schickt dieselben Angaben noch einmal. Doppelt angelegt wird dabei nichts."}</p>
+      {stale && <Button type="button" variant="outline" disabled={busy} onClick={reload}>Neu laden</Button>}
     </AlertDescription>
   </Alert>
 }
-export function EditorFooter({ busy, disabled, onClose, label = "Speichern", readOnly = false, removal }: { busy: boolean; disabled: boolean; onClose: () => void; label?: string; readOnly?: boolean; removal?: ReactNode }) {
-  const footer = useContext(FooterContext)
+export function EditorFooter({ busy, disabled, onClose, label = "Speichern", removal }: { busy: boolean; disabled: boolean; onClose: () => void; label?: string; removal?: ReactNode }) {
+  const header = useContext(HeaderContext)
   return <><Separator /><DrawerFooter className="flex-row flex-wrap justify-end gap-2 p-4 sm:px-6">
-    {removal && <div className="mr-auto empty:hidden">{removal}</div>}
-    <div ref={footer?.setTarget} className="flex flex-wrap gap-2 empty:hidden" />
-    <Button type="button" variant="outline" disabled={busy} onClick={onClose}>{readOnly ? "Schließen" : "Abbrechen"}</Button>
-    {!readOnly && <Button type="submit" disabled={disabled}>{busy && <Spinner data-icon="inline-start" aria-hidden />}{busy ? "Wird gespeichert …" : label}</Button>}
+    {removal && header && createPortal(removal, header)}
+    <Button type="button" variant="outline" disabled={busy} onClick={onClose}>Abbrechen</Button>
+    <Button type="submit" disabled={disabled}>{busy && <Spinner data-icon="inline-start" aria-hidden />}{busy ? "Wird gespeichert …" : label}</Button>
   </DrawerFooter></>
-}
-
-export function ArchiveNotice({ record }: { record?: CompanyDataRecord }) {
-  if (!record?.archived) return null
-  return <Badge variant="secondary" className="w-fit">Archiviert</Badge>
 }
 export function CompanyRemoval({ kind, record, owner, disabled, onRemoved, finalFocus }: {
   kind: CompanyDataKind; record?: CompanyDataRecord; owner?: CompanyDataOwner; disabled: boolean;
@@ -134,6 +111,16 @@ export function CompanyRemoval({ kind, record, owner, disabled, onRemoved, final
   return <RemovalAction key={`${owner.userId}:${owner.tenantId}:${owner.sessionId}:${record.id}`}
     resource={kind} record={record} owner={owner} disabled={disabled}
     label={"display_name" in record ? record.display_name : record.name}
-    description="Wird der Eintrag schon verwendet, kann Löschen gesperrt sein. Bestehende Rechnungen und die Historie bleiben unverändert. Das Löschen lässt sich nicht rückgängig machen."
-    onRemoved={onRemoved} finalFocus={finalFocus} />
+    description="Löschen lässt sich nicht rückgängig machen."
+    onRemoved={onRemoved} finalFocus={finalFocus}
+    renderTrigger={({ open, disabled: blocked, hint, pending, dialogOpen }) => <DropdownMenu>
+      <DropdownMenuTrigger render={<Button type="button" variant="ghost" size="icon-sm" aria-label="Weitere Aktionen" />}><MoreHorizontalIcon /></DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-64 max-w-[calc(100vw-2rem)]" finalFocus={dialogOpen ? false : undefined}>
+        <DropdownMenuGroup>
+          <DropdownMenuItem variant="destructive" disabled={blocked || pending} onClick={open}><Trash2Icon />Löschen</DropdownMenuItem>
+          {pending && <DropdownMenuItem onClick={open}>Löschstatus prüfen</DropdownMenuItem>}
+        </DropdownMenuGroup>
+        {hint && <p className="px-2 py-1.5 text-xs text-muted-foreground [overflow-wrap:anywhere]">{hint}</p>}
+      </DropdownMenuContent>
+    </DropdownMenu>} />
 }

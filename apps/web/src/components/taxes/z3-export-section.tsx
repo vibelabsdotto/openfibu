@@ -1,11 +1,11 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
-import { AlertCircleIcon, CalendarRangeIcon, DownloadIcon, FileJsonIcon, ShieldAlertIcon } from "lucide-react"
+import { AlertCircleIcon, ChevronRightIcon, DownloadIcon } from "lucide-react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
-import { Item, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle } from "@/components/ui/item"
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Spinner } from "@/components/ui/spinner"
 import { currentBookkeepingOwner, type BookkeepingOwner } from "@/lib/bookkeeping-api"
 import { readZ3Export, taxReportError } from "@/lib/tax-reports"
@@ -15,10 +15,13 @@ export function Z3ExportSection({ userId }: { userId: string }) {
   return <ReportSession userId={userId}>{(owner) => <Z3ExportView owner={owner} />}</ReportSession>
 }
 
-const facts = [
-  { icon: CalendarRangeIcon, title: "Alle Jahre, ganzer Mandant", text: "Der Export enthält immer den aktuellen Gesamtbestand. Eine Auswahl nach Zeitraum oder Stichtag gibt es nicht, auch die Jahreswahl der EÜR gilt hier nicht." },
-  { icon: FileJsonIcon, title: "Inhalt", text: "Daten- und Feldbeschreibungen, Stammdaten mit Historie, Journal, Audit-Ereignisse, Beziehungen, Originalbelege und ein Manifest mit SHA-256-Prüfsummen." },
-  { icon: ShieldAlertIcon, title: "Vertraulich", text: "Bewahre die Datei geschützt auf und gib sie nur an berechtigte Empfänger weiter. Sie ist kein Systembackup und keine Übermittlung an eine Behörde." },
+const contents = [
+  "Daten- und Feldbeschreibungen",
+  "Stammdaten mit Historie",
+  "Journal mit allen Buchungen",
+  "Änderungsverlauf",
+  "Originalbelege",
+  "Manifest mit Prüfsummen",
 ]
 
 function Z3ExportView({ owner }: { owner: BookkeepingOwner }) {
@@ -67,13 +70,13 @@ function Z3ExportView({ owner }: { owner: BookkeepingOwner }) {
     <Card className="min-w-0">
       <CardHeader>
         <CardTitle><h2 id="z3-title">Datenexport für die Betriebsprüfung</h2></CardTitle>
-        <CardDescription>Fordert das Finanzamt bei einer Außenprüfung deine Daten an (Datenträgerüberlassung nach GoBD, Z3), lädst du hier alle Buchhaltungsdaten samt Originalbelegen als eine JSON-Datei herunter.</CardDescription>
+        <CardDescription>Fordert das Finanzamt bei einer Außenprüfung deine Daten an (Datenträgerüberlassung nach GoBD, Z3), lädst du hier alle Jahre samt Originalbelegen als eine JSON-Datei herunter. Gib sie nur an berechtigte Empfänger weiter.</CardDescription>
       </CardHeader>
       <CardContent>
-        <ItemGroup className="gap-2">{facts.map((fact) => <Item key={fact.title} variant="muted" size="sm" className="items-start">
-          <ItemMedia variant="icon"><fact.icon /></ItemMedia>
-          <ItemContent className="min-w-0"><ItemTitle>{fact.title}</ItemTitle><ItemDescription className="line-clamp-none">{fact.text}</ItemDescription></ItemContent>
-        </Item>)}</ItemGroup>
+        <Collapsible>
+          <CollapsibleTrigger render={<Button variant="ghost" size="sm" className="group -ml-2 w-fit" />}><ChevronRightIcon data-icon="inline-start" className="transition-transform group-data-panel-open:rotate-90" />Was enthält der Export?</CollapsibleTrigger>
+          <CollapsibleContent><ul className="mt-2 flex list-disc flex-col gap-1 pl-5 text-sm text-muted-foreground">{contents.map((item) => <li key={item}>{item}</li>)}</ul></CollapsibleContent>
+        </Collapsible>
       </CardContent>
       <CardFooter className="flex-col items-start gap-2">
         <Button className="h-auto min-h-9 w-fit max-w-full whitespace-normal" disabled={busy} onClick={() => void exportBundle()}>

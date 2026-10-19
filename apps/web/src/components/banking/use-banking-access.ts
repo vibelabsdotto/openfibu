@@ -39,7 +39,7 @@ export function useBankingAccess(userId: string) {
           // A previously opened bank form must not retain secrets when session
           // verification stops working, even during a network outage.
           if (expected.current) invalidateBanking()
-          else setState({ status: null, owner: null, loading: false, error: cause instanceof BankingApiError && cause.status === 404 ? "Die Banking-API ist auf dieser Instanz noch nicht verfügbar. Bitte den Betreiber kontaktieren." : bankingError(cause), invalidated: false })
+          else setState({ status: null, owner: null, loading: false, error: cause instanceof BankingApiError && cause.status === 404 ? "Bankabruf ist auf diesem Server nicht eingerichtet." : bankingError(cause), invalidated: false })
         }
       } finally { checking = false }
     }

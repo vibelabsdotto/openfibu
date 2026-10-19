@@ -124,15 +124,15 @@ function parseClosingList(value: unknown): ClosingList {
 }
 
 const closingMessages: Record<string, string> = {
-  closing_version_conflict: "Es gibt bereits eine neuere Abschlussversion für dieses Jahr. Lade die Liste neu und lege eine Folgeversion der aktuellen Version an.",
-  closing_stale: "Der Abschlussstand ist nicht mehr aktuell: Der Buchungsstand hat sich geändert oder der Rechnerstand wurde aktualisiert. Lege eine neue Abschlussversion an.",
-  closing_blocked: "Der Abschluss ist durch offene Prüfpunkte blockiert. Kläre zuerst die aufgeführten Sperrgründe in den Buchungen und Originalen.",
-  closing_event_conflict: "Für diese Abschlussversion wurde bereits eine Entscheidung erfasst. Eine Korrektur braucht eine neue Version.",
-  closing_capture_unverifiable: "Der zugrunde liegende Buchungsstand kann derzeit nicht verlässlich geprüft werden. Versuche es später erneut.",
-  closing_evidence_invalid: "Das gespeicherte Abschlussdokument stimmt nicht mit seinem Prüfsummennachweis überein und wurde nicht ausgeliefert.",
-  closing_busy: "Der Abschluss wird gerade verarbeitet. Prüfe gleich den gespeicherten Stand, ohne den Auftrag erneut zu senden.",
-  owner_only: "Nur die Eigentümerrolle kann Abschlüsse erzeugen oder Abschlussentscheidungen erfassen.",
-  period_locked: "Eine beteiligte Periode ist gesperrt. Buchungen in gesperrten Monaten werden serverseitig abgelehnt.",
+  closing_version_conflict: "Für dieses Jahr gibt es schon eine neuere Version. Lade die Liste neu und lege eine Folgeversion der neuesten Version an.",
+  closing_stale: "Seit diesem Stand haben sich Buchungen oder Belege geändert. Lege eine Folgeversion an und gib dann diese frei.",
+  closing_blocked: "Es sind noch Prüfpunkte offen. Kläre sie zuerst in den Buchungen und Belegen.",
+  closing_event_conflict: "Für diese Version ist schon eine Entscheidung gespeichert. Für eine Korrektur legst du eine Folgeversion an.",
+  closing_capture_unverifiable: "Der Buchungsstand lässt sich gerade nicht verlässlich prüfen. Versuche es später erneut.",
+  closing_evidence_invalid: "Das gespeicherte Dokument stimmt nicht mit seiner Prüfsumme überein und wurde nicht ausgeliefert.",
+  closing_busy: "Der Abschluss wird gerade verarbeitet. Lade die Liste gleich neu, bevor du es erneut versuchst.",
+  owner_only: "Nur der Inhaber kann Abschlüsse anlegen und Entscheidungen erfassen.",
+  period_locked: "Ein beteiligter Monat ist gesperrt. Buchungen in gesperrten Monaten lehnt OpenFibu ab.",
   not_found: "Dieser Abschluss wurde nicht gefunden. Lade die Liste neu.",
   bad_period: "Der Zeitraum muss im Format JJJJ-MM angegeben sein.",
 }
@@ -149,9 +149,9 @@ export class ClosingApiError extends Error {
             : status === 404
               ? "Dieser Abschluss wurde nicht gefunden. Lade die Liste neu."
               : status === 409
-                ? "Der Vorgang wurde abgelehnt, weil sich der Stand geändert hat. Lade neu und prüfe die aktuelle Version."
+                ? "Der Vorgang wurde abgelehnt, weil sich der Stand geändert hat. Lade neu und prüfe die neueste Version."
                 : status === 400 || status === 422
-                  ? "Die Angaben wurden abgelehnt. Prüfe Jahr, Begründung und Nachweis-ID."
+                  ? "Die Angaben wurden abgelehnt. Prüfe Jahr, Anlass und Nachweisbeleg."
                   : `Die Anfrage ist fehlgeschlagen (${status}).`
     )
   }
@@ -244,4 +244,34 @@ export async function downloadClosingDocument(closingId: string, documentId: str
   const disposition = response.headers.get("Content-Disposition") ?? ""
   const match = /filename="([^"]+)"/.exec(disposition)
   return { blob, filename: match?.[1] && match[1].includes(".") ? match[1] : `abschlussdokument-${documentId.trim()}.bin` }
+}
+
+
+/** Year of the newest booking in the journal, or null if there are none. */
+export async function latestBookingYear(signal: AbortSignal): Promise<number | null> {
+  const value = await request<unknown>("/v1/bookings/journal?page=1&limit=1", signal)
+  if (!isRecord(value) || !Array.isArray(value.years)) throw new Error("Die Buchungsjahre konnten nicht gelesen werden.")
+  const years = value.years.filter((year): year is number => typeof year === "number" && Number.isInteger(year) && year >= 1900 && year <= 9998)
+  return years.length ? Math.max(...years) : null
+}
+
+/** A stored original that can serve as evidence for a closing decision. */
+export type EvidenceDocument = { id: string; number: string; date: string; filename: string; info: string }
+
+export async function listEvidenceDocuments(signal: AbortSignal): Promise<EvidenceDocument[]> {
+  const value = await request<unknown>("/v1/documents", signal)
+  if (!Array.isArray(value)) throw new Error("Die Belegliste konnte nicht gelesen werden.")
+  return value
+    .filter((doc): doc is Record<string, unknown> => isRecord(doc))
+    .filter((doc) => doc.kind === "document" && doc.archived !== true && typeof doc.id === "string" && isClosingId(doc.id)
+      && typeof doc.filename === "string" && !!doc.filename && typeof doc.bytes === "number" && doc.bytes > 0
+      && typeof doc.content_sha256 === "string" && !!doc.content_sha256)
+    .map((doc) => ({
+      id: doc.id as string,
+      number: typeof doc.number === "string" ? doc.number : "",
+      date: typeof doc.date === "string" ? doc.date : "",
+      filename: doc.filename as string,
+      info: typeof doc.info === "string" ? doc.info : "",
+    }))
+    .sort((a, b) => b.date.localeCompare(a.date) || b.number.localeCompare(a.number))
 }

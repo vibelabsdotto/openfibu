@@ -3,12 +3,13 @@
 import Link from "next/link"
 import { cn } from "cn"
 import { useEffect, useMemo, useRef, useState } from "react"
-import { EllipsisIcon, KeyRoundIcon, LandmarkIcon, PencilIcon, PlusIcon, RefreshCwIcon, RotateCcwIcon, UnplugIcon } from "lucide-react"
+import { ChevronDownIcon, EllipsisIcon, KeyRoundIcon, LandmarkIcon, PencilIcon, PlusIcon, RefreshCwIcon, RotateCcwIcon, UnplugIcon } from "lucide-react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Card, CardAction, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
@@ -16,31 +17,46 @@ import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { toast } from "@/components/ui/toast"
-import { bankingConfigurationMessage, bankingError, bankingInvalidationEvent, bankingRequest, currentBankingOwner, endpointHost, loadBankConnections, type BankConnection, type BankingOwner, type BankingStatus } from "@/lib/banking-api"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { authClient } from "@/lib/auth-client"
+import { bankingConfigurationDetail, bankingConfigurationMessage, bankingError, bankingInvalidationEvent, bankingRequest, currentBankingOwner, endpointHost, loadBankConnections, type BankConnection, type BankingOwner, type BankingStatus } from "@/lib/banking-api"
+import { EMPTY, formatAmount, formatDateTime } from "@/lib/format"
 import { BankingOperationDialog } from "./banking-operation-dialog"
 import { NewBankConnection } from "./new-bank-connection"
 import { useBankingAccess } from "./use-banking-access"
 
 type ManageAction = "rename" | "reset" | "disconnect"
 const statusLabels: Record<BankConnection["status"], string> = { draft: "Einrichtung offen", connected: "Verbunden", disconnected: "Getrennt", error: "Prüfung nötig" }
-function date(value: string | null | undefined) { return value ? new Date(value).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" }) : null }
-function balance(value: string, currency: string) {
-  const amount = Number(value)
-  if (!/^-?\d+(\.\d+)?$/.test(value) || !Number.isFinite(amount)) return `${value} ${currency}`
-  try { return new Intl.NumberFormat("de-DE", { style: "currency", currency }).format(amount) } catch { return `${value} ${currency}` }
-}
+function date(value: string | null | undefined) { const text = formatDateTime(value); return text === EMPTY ? null : text }
 function accounts(count: number) { return count === 1 ? "1 Konto" : `${count} Konten` }
 
-export function BankingSettings({ userId }: { userId: string }) {
+/**
+ * Bankzugänge (FinTS) als Tab unter Umsätze. Ohne `userId` liest die
+ * Komponente den angemeldeten Benutzer selbst; jede Aktion prüft die Sitzung
+ * danach weiterhin frisch gegen den Server.
+ */
+export function BankingSettings({ userId }: { userId?: string }) {
+  return userId ? <BankingSettingsContent key={userId} userId={userId} /> : <SessionBankingSettings />
+}
+
+function SessionBankingSettings() {
+  const session = authClient.useSession()
+  const userId = (session.data?.user as { id?: string } | undefined)?.id
+  if (userId) return <BankingSettingsContent key={userId} userId={userId} />
+  return !session.isPending
+    ? <Alert variant="destructive"><AlertTitle>Sitzung nicht bestätigt</AlertTitle><AlertDescription>Melde dich erneut an, um Bankzugänge zu sehen.</AlertDescription></Alert>
+    : <div role="status" className="flex flex-col gap-3"><span className="sr-only">Sitzung wird geprüft</span><Skeleton className="h-12 w-full" /><Skeleton className="h-48 w-full" /></div>
+}
+
+function BankingSettingsContent({ userId }: { userId: string }) {
   const access = useBankingAccess(userId)
   const { userId: ownerId, tenantId, sessionId } = access.owner ?? {}
   const owner = useMemo(() => ownerId && tenantId && sessionId ? { userId: ownerId, tenantId, sessionId } : null, [ownerId, tenantId, sessionId])
-  return <div className="mx-auto flex w-full max-w-7xl flex-col gap-6 p-4 md:p-8 **:data-[slot=button]:min-h-8">
-    <h1 id="settings-title" tabIndex={-1} className="text-2xl font-semibold tracking-tight outline-none">Einstellungen</h1>
-    {access.invalidated ? <Alert variant="destructive"><AlertTitle>Sitzung oder Mandant geändert</AlertTitle><AlertDescription>Offene Bankeingaben wurden verworfen. Lade die Seite neu oder melde dich erneut an.</AlertDescription></Alert>
+  return <div className="flex min-w-0 flex-col gap-6 **:data-[slot=button]:min-h-8">
+    {access.invalidated ? <Alert variant="destructive"><AlertTitle>Sitzung gewechselt</AlertTitle><AlertDescription>Offene Bankeingaben wurden verworfen. Lade die Seite neu oder melde dich erneut an.</AlertDescription></Alert>
       : access.error ? <Alert variant="destructive"><AlertTitle>Bankzugriff nicht verfügbar</AlertTitle><AlertDescription><p>{access.error}</p><Button variant="outline" className="w-fit" onClick={access.refresh}>Berechtigung erneut prüfen</Button></AlertDescription></Alert>
       : !access.status ? <div role="status" className="flex flex-col gap-3"><span className="sr-only">Bankberechtigung wird geprüft</span><Skeleton className="h-12 w-full" /><Skeleton className="h-48 w-full" /></div>
-      : !access.status.can_manage ? <Alert role="status"><AlertTitle>Bankverbindungen verwalten nur Eigentümer</AlertTitle><AlertDescription>Bitte einen Eigentümer, die Bank anzubinden. Importierte Umsätze siehst du weiterhin im Rahmen deiner Rechte.</AlertDescription></Alert>
+      : !access.status.can_manage ? <Alert role="status"><AlertTitle>Bankzugänge verwaltet nur der Inhaber</AlertTitle><AlertDescription>Bitte den Inhaber, die Bank anzubinden. Importierte Umsätze siehst du weiterhin.</AlertDescription></Alert>
       : owner && <OwnerBankSettings key={`${owner.userId}:${owner.tenantId}:${owner.sessionId}`} userId={userId} owner={owner} status={access.status} />}
   </div>
 }
@@ -72,40 +88,43 @@ function OwnerBankSettings({ userId, owner, status }: { userId: string; owner: B
         if (!controller.signal.aborted) {
           setLoading(false)
           // The opener can be disabled while the list reloads; return focus once it is usable again.
-          if (refocus.current) { refocus.current = false; requestAnimationFrame(() => { if (document.activeElement === document.body || document.activeElement?.id === "settings-title") focusOpener() }) }
+          if (refocus.current) { refocus.current = false; requestAnimationFrame(() => { if (document.activeElement === document.body || document.activeElement?.id === "bank-connections") focusOpener() }) }
         }
       }
     }
     void load()
     return () => { controller.abort(); window.removeEventListener(bankingInvalidationEvent, invalidate) }
   }, [userId, owner, revision])
-  function focusOpener() { const current = opener.current; const target = current?.isConnected && !current.matches(":disabled") ? current : document.getElementById("settings-title"); target?.focus() }
+  function focusOpener() { const current = opener.current; const target = current?.isConnected && !current.matches(":disabled") ? current : document.getElementById("bank-connections"); target?.focus() }
   function close() { setCreate(false); setOperation(null); setManage(null); setRevision((value) => value + 1); refocus.current = true; requestAnimationFrame(focusOpener) }
   if (invalidated) return null
   const locked = loading || !!error
   return <>
-    {!status.configured && <Alert role="status"><AlertTitle>Bankabrufe sind gesperrt</AlertTitle><AlertDescription>{bankingConfigurationMessage(status.reason)} Bestehende Verbindungen kannst du weiter umbenennen, zurücksetzen oder trennen.</AlertDescription></Alert>}
+    {!status.configured && <NotConfigured reason={status.reason} />}
     <section aria-labelledby="bank-connections" className="flex min-w-0 flex-col gap-4">
       <header className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="flex min-w-0 flex-col gap-1">
-          <h2 id="bank-connections" className="text-lg font-semibold">Bankverbindungen</h2>
+          <h2 id="bank-connections" tabIndex={-1} className="text-lg font-semibold outline-none">Bankzugänge</h2>
           <p className="text-sm text-muted-foreground">Nur Lesezugriff per FinTS. Deine PIN gibst du bei jedem Abruf neu ein, gespeichert wird sie nie.</p>
         </div>
         <div className="flex shrink-0 flex-wrap gap-2">
-          <Button variant="outline" disabled={loading} className="h-auto whitespace-normal" onClick={() => setRevision((value) => value + 1)}><RefreshCwIcon data-icon="inline-start" />Gespeicherten Stand laden</Button>
+          <Tooltip>
+            <TooltipTrigger render={<Button variant="outline" size="icon" aria-label="Neu laden" disabled={loading} onClick={() => setRevision((value) => value + 1)} />}><RefreshCwIcon /></TooltipTrigger>
+            <TooltipContent>Neu laden</TooltipContent>
+          </Tooltip>
           <Button className="h-auto whitespace-normal" disabled={!status.configured || loading} onClick={(event) => { opener.current = event.currentTarget; setCreate(true) }}><PlusIcon data-icon="inline-start" />Bank hinzufügen</Button>
         </div>
       </header>
-      {error && <Alert variant="destructive"><AlertTitle>Verbindungen nicht vollständig gelesen</AlertTitle><AlertDescription>{error} Lade den gespeicherten Stand neu, bevor du eine Verbindung änderst.</AlertDescription></Alert>}
-      {loading && !connections ? <div role="status"><span className="sr-only">Bankverbindungen werden geladen</span><Skeleton className="h-48 w-full" /></div>
+      {error && <Alert variant="destructive"><AlertTitle>Bankzugänge nicht vollständig geladen</AlertTitle><AlertDescription>{error} Lade neu, bevor du einen Bankzugang änderst.</AlertDescription></Alert>}
+      {loading && !connections ? <div role="status"><span className="sr-only">Bankzugänge werden geladen</span><Skeleton className="h-48 w-full" /></div>
         : !connections?.length && !error ? <Empty className="border"><EmptyHeader><EmptyMedia variant="icon"><LandmarkIcon /></EmptyMedia><EmptyTitle>Noch keine Bank verbunden</EmptyTitle><EmptyDescription>Verbinde dein Geschäftskonto, um Umsätze direkt von der Bank abzurufen. Du brauchst Bankleitzahl, FinTS-Adresse und deine Onlinebanking-Kennung.</EmptyDescription></EmptyHeader></Empty>
         : connections?.map((connection) => <BankConnectionCard key={connection.id} connection={connection} configured={status.configured} locked={locked}
           onCheck={(trigger) => { opener.current = trigger; setOperation(connection) }}
           onManage={(trigger, action) => { opener.current = trigger; setManage({ connection, action }) }} />)}
     </section>
     {create && status.configured && <NewBankConnection userId={userId} owner={owner} onClose={close} onCreated={(saved) => { setCreate(false); setOperation(saved); setRevision((value) => value + 1) }} />}
-    {operation && status.configured && <BankingOperationDialog key={operation.id} userId={userId} owner={owner} connection={operation} action="connect" onClose={close} onSuccess={({ connection }) => { if (!connection) return; close(); toast.add({ title: "Bankverbindung eingerichtet", description: `${accounts(connection.accounts.length)} zugeordnet.`, type: "success", timeout: 5000 }) }} />}
-    {manage && <ManageBankConnection userId={userId} owner={owner} target={manage} onClose={close} onSaved={() => { close(); toast.add({ title: manage.action === "disconnect" ? "Bankverbindung getrennt" : manage.action === "reset" ? "TAN-Auswahl zurückgesetzt" : "Bankverbindung umbenannt", type: "success", timeout: 5000 }) }} />}
+    {operation && status.configured && <BankingOperationDialog key={operation.id} userId={userId} owner={owner} connection={operation} action="connect" onClose={close} onSuccess={({ connection }) => { if (!connection) return; close(); toast.add({ title: "Bankzugang eingerichtet", description: `${accounts(connection.accounts.length)} zugeordnet.`, type: "success", timeout: 5000 }) }} />}
+    {manage && <ManageBankConnection userId={userId} owner={owner} target={manage} onClose={close} onSaved={() => { close(); toast.add({ title: manage.action === "disconnect" ? "Bankzugang getrennt" : manage.action === "reset" ? "TAN-Auswahl zurückgesetzt" : "Bankzugang umbenannt", type: "success", timeout: 5000 }) }} />}
   </>
 }
 
@@ -120,7 +139,8 @@ function BankConnectionCard({ connection, configured, locked, onCheck, onManage 
     { label: "FinTS-Server", value: host ?? "Nicht mehr hinterlegt" },
     ...(connection.user_id_hint ? [{ label: "Kennung", value: connection.user_id_hint }] : []),
     { label: "Letzter Abruf", value: date(connection.last_sync_at) ?? "Noch keiner" },
-    ...(active ? [{ label: "TAN-Verfahren", value: connection.selected_tan_method_id === null ? "Noch nicht gewählt" : `Verfahren ${connection.selected_tan_method_id}` }] : []),
+    // Gespeichert ist nur die Verfahrens-ID, kein Name. Eine nackte Nummer hilft niemandem.
+    ...(active && connection.selected_tan_method_id === null ? [{ label: "TAN-Verfahren", value: "Noch nicht gewählt" }] : []),
     ...(connection.selected_tan_media_name ? [{ label: "TAN-Medium", value: connection.selected_tan_media_name }] : []),
   ]
   return <Card className="min-w-0">
@@ -147,9 +167,9 @@ function BankConnectionCard({ connection, configured, locked, onCheck, onManage 
       <dl className="grid min-w-0 grid-cols-[repeat(auto-fill,minmax(min(100%,8.5rem),1fr))] gap-x-6 gap-y-3 text-sm">
         {details.map((item) => <div key={item.label} className="flex min-w-0 flex-col gap-0.5"><dt className="text-muted-foreground">{item.label}</dt><dd className="[overflow-wrap:anywhere]">{item.value}</dd></div>)}
       </dl>
-      {connection.status === "disconnected" && <Alert role="status"><AlertTitle>Zugang getrennt, Daten erhalten</AlertTitle><AlertDescription>Konten und importierte Umsätze bleiben. Für neue Abrufe legst du eine neue Bankverbindung an und ordnest die Konten dort wieder zu.</AlertDescription></Alert>}
+      {connection.status === "disconnected" && <Alert role="status"><AlertTitle>Zugang getrennt, Daten erhalten</AlertTitle><AlertDescription>Konten und importierte Umsätze bleiben. Für neue Abrufe legst du einen neuen Bankzugang an und ordnest die Konten dort wieder zu.</AlertDescription></Alert>}
       {connection.accounts.length > 0 ? <Table>
-        <TableHeader><TableRow><TableHead>Fachkonto</TableHead><TableHead className="hidden md:table-cell">IBAN</TableHead><TableHead className="hidden md:table-cell">Abruf</TableHead><TableHead className="text-right">Saldo laut Bank</TableHead></TableRow></TableHeader>
+        <TableHeader><TableRow><TableHead>Konto</TableHead><TableHead className="hidden md:table-cell">IBAN</TableHead><TableHead className="hidden md:table-cell">Abruf</TableHead><TableHead className="text-right">Saldo laut Bank</TableHead></TableRow></TableHeader>
         <TableBody>{connection.accounts.map((account) => {
           const eligible = account.can_sync && account.currency === "EUR"
           const asOf = date(account.balance_as_of)
@@ -159,13 +179,13 @@ function BankConnectionCard({ connection, configured, locked, onCheck, onManage 
             <TableCell className="max-w-64 min-w-36 whitespace-normal"><div className="flex min-w-0 flex-col items-start gap-1"><span className="[overflow-wrap:anywhere]">{account.name}</span><span className="flex min-w-0 flex-col items-start gap-1 md:hidden"><span className="[overflow-wrap:anywhere]">{iban}</span>{sync}</span></div></TableCell>
             <TableCell className="hidden md:table-cell">{iban}</TableCell>
             <TableCell className="hidden md:table-cell">{sync}</TableCell>
-            <TableCell className="text-right tabular-nums">{account.balance_eur != null ? <div className="flex flex-col items-end gap-0.5"><span>{balance(account.balance_eur, account.currency)}</span>{asOf && <span className="text-xs text-muted-foreground">Stand {asOf}</span>}</div> : <span className="text-muted-foreground">Nicht abgerufen</span>}</TableCell>
+            <TableCell className="text-right tabular-nums">{account.balance_eur != null ? <div className="flex flex-col items-end gap-0.5"><span>{formatAmount(account.balance_eur, account.currency)}</span>{asOf && <span className="text-xs text-muted-foreground">Stand {asOf}</span>}</div> : <span className="text-muted-foreground">Nicht abgerufen</span>}</TableCell>
           </TableRow>
         })}</TableBody>
       </Table> : active && <p className="text-sm text-muted-foreground">Noch keine Konten zugeordnet. Schließe die Einrichtung ab, um Konten auszuwählen.</p>}
     </CardContent>
     {connection.status === "connected" ? <CardFooter className="flex flex-wrap gap-2">
-      <Link href="/transactions" className={cn(buttonVariants(), "h-auto min-h-8 whitespace-normal")}>Umsätze auswählen und importieren</Link>
+      <Link href="/transactions?tab=import" className={cn(buttonVariants(), "h-auto min-h-8 whitespace-normal")}>Umsätze abrufen</Link>
     </CardFooter> : active && <CardFooter className="flex flex-wrap gap-2">
       <Button className="h-auto whitespace-normal" disabled={!configured || locked} onClick={(event) => onCheck(event.currentTarget)}><KeyRoundIcon data-icon="inline-start" />Einrichtung mit neuer PIN fortsetzen</Button>
     </CardFooter>}
@@ -197,14 +217,31 @@ function ManageBankConnection({ userId, owner, target, onClose, onSaved }: { use
     finally { lock.current = false; if (!signal.aborted) setBusy(false) }
   }
   const copy = target.action === "disconnect"
-    ? { title: "Bankverbindung trennen?", description: "Login-Kennung und TAN-Auswahl werden gelöscht. Konten, importierte Umsätze und Originale bleiben erhalten. Für neue Abrufe legst du danach eine neue Verbindung an.", confirm: "Verbindung endgültig trennen" }
+    ? { title: "Bankzugang trennen?", description: "Login-Kennung und TAN-Auswahl werden gelöscht. Konten, importierte Umsätze und Originale bleiben erhalten. Für neue Abrufe legst du danach einen neuen Bankzugang an.", confirm: "Verbindung endgültig trennen" }
     : target.action === "reset"
       ? { title: "TAN-Auswahl zurücksetzen?", description: "Beim nächsten Abruf wählst du TAN-Verfahren und TAN-Medium neu. Während eines laufenden Bankvorgangs ist das nicht möglich.", confirm: "TAN-Auswahl jetzt zurücksetzen" }
-      : { title: "Bankverbindung umbenennen", description: "Bankadresse und Login-Kennung bleiben unverändert.", confirm: "Namen speichern" }
+      : { title: "Bankzugang umbenennen", description: "Bankadresse und Login-Kennung bleiben unverändert.", confirm: "Namen speichern" }
   return <AlertDialog open onOpenChange={(open) => { if (!open) close() }}><AlertDialogContent className="max-h-[90dvh] max-w-[calc(100%-2rem)] overflow-y-auto sm:max-w-lg">
     <AlertDialogHeader><AlertDialogTitle>{copy.title}</AlertDialogTitle><AlertDialogDescription><span className="font-medium text-foreground [overflow-wrap:anywhere]">{target.connection.name}</span>. {copy.description}</AlertDialogDescription></AlertDialogHeader>
-    {error && <Alert variant="destructive"><AlertTitle>Änderung nicht bestätigt</AlertTitle><AlertDescription>{error} Schließe das Fenster und lade den gespeicherten Stand neu.</AlertDescription></Alert>}
+    {error && <Alert variant="destructive"><AlertTitle>Änderung nicht bestätigt</AlertTitle><AlertDescription>{error} Schließe das Fenster und lade neu.</AlertDescription></Alert>}
     {target.action === "rename" && <FieldGroup><Field><FieldLabel htmlFor="rename-bank">Name</FieldLabel><Input id="rename-bank" value={name} maxLength={200} disabled={busy || attempted} onChange={(event) => setName(event.target.value)} /></Field></FieldGroup>}
     <AlertDialogFooter><Button variant="outline" className="h-auto whitespace-normal" onClick={close}>{attempted ? "Schließen" : "Abbrechen"}</Button><Button variant={target.action === "disconnect" ? "destructive" : "default"} className="h-auto whitespace-normal" disabled={busy || attempted || !name.trim()} onClick={() => void save()}>{busy ? "Änderung wird geprüft …" : copy.confirm}</Button></AlertDialogFooter>
   </AlertDialogContent></AlertDialog>
+}
+
+function NotConfigured({ reason }: { reason: string | null }) {
+  const detail = bankingConfigurationDetail(reason)
+  return <Alert role="status">
+    <AlertTitle>{bankingConfigurationMessage(reason)}</AlertTitle>
+    <AlertDescription>
+      <p>Bestehende Bankzugänge kannst du weiter umbenennen, zurücksetzen oder trennen.</p>
+      {detail && <Collapsible>
+        <CollapsibleTrigger render={<Button variant="ghost" size="sm" className="group/trigger -ml-2.5" />}>
+          Technische Angaben
+          <ChevronDownIcon data-icon="inline-end" className="transition-transform group-data-[panel-open]/trigger:rotate-180" />
+        </CollapsibleTrigger>
+        <CollapsibleContent className="pt-1"><code className="text-xs [overflow-wrap:anywhere]">{detail}</code></CollapsibleContent>
+      </Collapsible>}
+    </AlertDescription>
+  </Alert>
 }

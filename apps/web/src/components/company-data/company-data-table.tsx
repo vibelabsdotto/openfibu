@@ -3,6 +3,8 @@
 import { createContext, useContext, useEffect, useId, useMemo, useRef } from "react";
 import { RemovalAction } from "@/components/removal/removal-workflow";
 import type { InvoiceOwner } from "@/lib/invoice-api";
+import { contactTypeLabels, editableContactTypes } from "@/lib/company-data";
+import { EMPTY } from "@/lib/format";
 import {
   columnFilteringFeature,
   createColumnHelper,
@@ -25,7 +27,6 @@ import {
   Building2Icon,
   ChevronLeftIcon,
   ChevronRightIcon,
-  CopyIcon,
   MoreHorizontalIcon,
   PackageIcon,
   PencilIcon,
@@ -38,7 +39,6 @@ import {
   XIcon,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-import { toast } from "@/components/ui/toast";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -82,7 +82,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 
-export type CompanyArea = "contacts" | "own" | "products";
+export type CompanyArea = "contacts" | "products";
 /** Display rows only. Editors always load the complete object by its stable ID. */
 export type CompanyDataRow = {
   archived?: boolean;
@@ -99,7 +99,6 @@ export type CompanyDataRow = {
   phone: string;
   place: string;
   types: string[];
-  registration: string;
   netPrice: number;
   priceLabel: string;
   taxRate: number;
@@ -107,13 +106,7 @@ export type CompanyDataRow = {
   active: boolean;
 };
 export type OpenCompanyData = (id: string, opener: HTMLElement) => void;
-export const contactTypeLabels: Record<string, string> = {
-  customer: "Kunde",
-  supplier: "Lieferant",
-  own: "Eigenes Unternehmen",
-  insurance: "Versicherung",
-  other: "Sonstiges",
-};
+const shownTypes: readonly string[] = editableContactTypes;
 const features = tableFeatures({
   columnFilteringFeature,
   rowPaginationFeature,
@@ -214,16 +207,8 @@ function RowActions({
             }}
           >
             <PencilIcon />
-            {row.archived ? "Archiv ansehen" : "Bearbeiten"}
+            Bearbeiten
           </DropdownMenuItem>
-          <DropdownMenuItem onClick={async () => {
-            try {
-              await navigator.clipboard.writeText(row.id);
-              toast.add({ title: "Datensatz-ID kopiert", type: "success", timeout: 3000 });
-            } catch {
-              toast.add({ title: "ID konnte nicht kopiert werden", description: row.id, type: "error" });
-            }
-          }}><CopyIcon />ID kopieren</DropdownMenuItem>
           <DropdownMenuItem
             variant="destructive"
             disabled={disabled || pending}
@@ -234,23 +219,26 @@ function RowActions({
           </DropdownMenuItem>
           {pending && <DropdownMenuItem onClick={openDelete}>Löschstatus prüfen</DropdownMenuItem>}
         </DropdownMenuGroup>
-        {hint && <p id={reasonId} className="px-2 py-1.5 text-xs text-muted-foreground [overflow-wrap:anywhere]">{removal.loading && hint === "Zuerst offene Änderungen oder Aufträge abschließen." ? "Die Liste wird gerade aktualisiert." : hint}</p>}
+        {removal.loading
+          ? <p id={reasonId} className="px-2 py-1.5 text-xs text-muted-foreground">Die Liste wird gerade aktualisiert.</p>
+          : hint && <p id={reasonId} className="px-2 py-1.5 text-xs text-muted-foreground [overflow-wrap:anywhere]">{hint}</p>}
       </DropdownMenuContent>
     </DropdownMenu>
     )}
   />;
 }
 function TypeBadges({ types }: { types: string[] }) {
+  const shown = types.filter((type) => shownTypes.includes(type));
   return (
     <div className="flex flex-wrap gap-1">
-      {types.length ? (
-        types.map((type) => (
+      {shown.length ? (
+        shown.map((type) => (
           <Badge key={type} variant="outline">
-            {contactTypeLabels[type] ?? type}
+            {contactTypeLabels[type as keyof typeof contactTypeLabels]}
           </Badge>
         ))
       ) : (
-        <span className="text-muted-foreground">Keine</span>
+        <span className="text-muted-foreground">{EMPTY}</span>
       )}
     </div>
   );
@@ -288,12 +276,11 @@ function columnsFor(area: CompanyArea, onOpen: OpenCompanyData) {
               data-company-open
               variant="link"
               className="h-auto max-w-full justify-start whitespace-normal p-0 text-left [overflow-wrap:anywhere]"
-              aria-label={`${row.name} ${row.archived ? "ansehen" : "bearbeiten"}`}
+              aria-label={`${row.name} bearbeiten`}
               onClick={(event) => onOpen(row.id, event.currentTarget)}
             >
               {row.name}
             </Button>
-            {row.archived && <Badge variant="outline">Archiviert</Badge>}
             {row.detail && (
               <span
                 className="max-w-full truncate text-xs text-muted-foreground"
@@ -312,7 +299,7 @@ function columnsFor(area: CompanyArea, onOpen: OpenCompanyData) {
                 <Badge variant={row.active ? "secondary" : "outline"}>
                   {row.active ? "Aktiv" : "Inaktiv"}
                 </Badge>
-              ) : area !== "own" && row.types.length > 0 && (
+              ) : row.types.some((type) => shownTypes.includes(type)) && (
                 <TypeBadges types={row.types} />
               )}
             </div>
@@ -378,7 +365,7 @@ function columnsFor(area: CompanyArea, onOpen: OpenCompanyData) {
           >
             {row.original.phone}
           </span>}
-          {!row.original.email && !row.original.phone && <span className="text-muted-foreground">Keine Angaben</span>}
+          {!row.original.email && !row.original.phone && <span className="text-muted-foreground">{EMPTY}</span>}
         </div>
       ),
     }),
@@ -395,21 +382,8 @@ function columnsFor(area: CompanyArea, onOpen: OpenCompanyData) {
         </span>
       ),
     }),
-    helper.accessor("registration", {
-      header: header("Steuerangaben"),
-      sortFn: "text",
-      meta: {
-        headerClassName: "hidden xl:table-cell",
-        cellClassName: "hidden xl:table-cell",
-      },
-      cell: ({ getValue }) => getValue() ? (
-        <span className="block truncate" title={getValue()}>
-          {getValue()}
-        </span>
-      ) : <span className="text-muted-foreground">Fehlt</span>,
-    }),
     helper.accessor("types", {
-      header: () => "Zuordnung",
+      header: () => "Kontaktart",
       enableSorting: false,
       filterFn: (row, _id, value: string) => row.original.types.includes(value),
       meta: {
@@ -427,13 +401,7 @@ function columnsFor(area: CompanyArea, onOpen: OpenCompanyData) {
   ]);
   const included = product
     ? ["name", "netPrice", "taxRate", "active", "actions"]
-    : [
-        "name",
-        "email",
-        "place",
-        area === "own" ? "registration" : "types",
-        "actions",
-      ];
+    : ["name", "email", "place", "types", "actions"];
   return columns.filter((column) =>
     included.includes(
       String("accessorKey" in column ? column.accessorKey : column.id),
@@ -441,8 +409,8 @@ function columnsFor(area: CompanyArea, onOpen: OpenCompanyData) {
   );
 }
 const contactFilters = [
-  { value: "all", label: "Alle Zuordnungen" },
-  ...["customer", "supplier", "insurance", "other"].map((value) => ({
+  { value: "all", label: "Alle Kontaktarten" },
+  ...editableContactTypes.map((value) => ({
     value,
     label: contactTypeLabels[value],
   })),
@@ -452,16 +420,8 @@ const productFilters = [
   { value: "active", label: "Aktiv" },
   { value: "inactive", label: "Inaktiv" },
 ];
-const nouns = {
-  contacts: "Kontakte",
-  own: "Unternehmen",
-  products: "Produkte",
-};
-const singular = {
-  contacts: "Kontakt",
-  own: "Unternehmen",
-  products: "Produkt",
-};
+const nouns = { contacts: "Kontakte", products: "Produkte" };
+const singular = { contacts: "Kontakt", products: "Produkt" };
 
 export function CompanyDataTable({
   area,
@@ -473,10 +433,8 @@ export function CompanyDataTable({
   owner,
   onRemoved,
   finalFocus,
-  archived = false,
 }: {
   area: CompanyArea;
-  archived?: boolean;
   data: CompanyDataRow[];
   loading: boolean;
   onRefresh: () => void;
@@ -517,18 +475,8 @@ export function CompanyDataTable({
     table.resetColumnFilters();
     table.setPageIndex(0);
   }
-  const EmptyIcon =
-    area === "products"
-      ? PackageIcon
-      : area === "own"
-        ? Building2Icon
-        : UsersIcon;
-  const createLabel =
-    area === "products"
-      ? "Produkt anlegen"
-      : area === "own"
-        ? "Unternehmen anlegen"
-        : "Kontakt anlegen";
+  const EmptyIcon = area === "products" ? PackageIcon : UsersIcon;
+  const createLabel = area === "products" ? "Produkt anlegen" : "Kontakt anlegen";
   return (
     <RemovalContext.Provider value={{ resource: area === "products" ? "articles" : "contacts", owner, loading, onRemoved, finalFocus }}>
     <div className="flex min-w-0 flex-col gap-4">
@@ -552,8 +500,7 @@ export function CompanyDataTable({
           </InputGroupAddon>
         </InputGroup>
         <div className="flex flex-wrap items-center gap-2">
-          {area !== "own" && (
-            <Select
+          <Select
               items={options}
               value={filterValue}
               onValueChange={(value) => {
@@ -565,7 +512,7 @@ export function CompanyDataTable({
             >
               <SelectTrigger
                 aria-label={
-                  area === "products" ? "Produktstatus" : "Kontaktzuordnung"
+                  area === "products" ? "Produktstatus" : "Kontaktart"
                 }
               >
                 <SelectValue />
@@ -580,7 +527,6 @@ export function CompanyDataTable({
                 </SelectGroup>
               </SelectContent>
             </Select>
-          )}
           {hasFilters && (
             <Button variant="ghost" onClick={reset}>
               <XIcon data-icon="inline-start" />
@@ -612,23 +558,17 @@ export function CompanyDataTable({
               <EmptyIcon />
             </EmptyMedia>
             <EmptyTitle>
-              {hasFilters
-                ? "Keine Treffer"
-                : archived ? `Keine ${nouns[area]} im Archiv` : area === "own"
-                  ? "Dein Unternehmen hinterlegen"
-                  : `Noch keine ${nouns[area]}`}
+              {hasFilters ? "Keine Treffer" : `Noch keine ${nouns[area]}`}
             </EmptyTitle>
             <EmptyDescription>
               {hasFilters
                 ? "Ändere die Suche oder setze die Filter zurück."
-                : archived ? "Entfernte Datensätze erscheinen hier. Die gespeicherten Angaben bleiben erhalten." : area === "products"
-                  ? "Lege Produkte und Leistungen mit Preis und Umsatzsteuer an. In Rechnungen wählst du sie dann einfach aus."
-                  : area === "own"
-                    ? "Name, Anschrift und Steuernummer erscheinen als Absender auf deinen Rechnungen."
-                    : "Lege Kunden und Lieferanten an. Ein Kontakt kann beides sein."}
+                : area === "products"
+                  ? "Lege Produkte und Leistungen mit Preis und Umsatzsteuer an. In Rechnungen wählst du sie dann aus."
+                  : "Lege Kunden und Lieferanten an. Ein Kontakt kann beides sein."}
             </EmptyDescription>
           </EmptyHeader>
-          {(!archived || hasFilters) && <Button
+          <Button
             variant={hasFilters ? "outline" : "default"}
             onClick={(event) =>
               hasFilters ? reset() : onCreate(event.currentTarget)
@@ -636,14 +576,14 @@ export function CompanyDataTable({
           >
             {!hasFilters && <PlusIcon data-icon="inline-start" />}
             {hasFilters ? "Filter zurücksetzen" : createLabel}
-          </Button>}
+          </Button>
         </Empty>
       ) : (
         <>
           <div className="min-w-0 overflow-hidden rounded-xl border bg-background">
             <Table
               className="table-fixed"
-              aria-label={`${archived ? "Archivierte " : ""}${nouns[area]}liste`}
+              aria-label={`${nouns[area]}liste`}
               aria-busy={loading}
             >
               <TableHeader>

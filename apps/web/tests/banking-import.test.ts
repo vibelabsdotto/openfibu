@@ -82,8 +82,8 @@ describe("Importauswahl und Prüfbestätigung", () => {
     expect(() => buildImportCommit({ ...preview(), version: 0 }, ["new"], [])).toThrow()
   })
   it("preserves exact decimal source, even beyond JS safe integers", () => {
-    expect(formatImportAmount("-9007199254740993.0001", "EUR")).toBe("-9007199254740993,0001 EUR")
-    expect(formatImportAmount("0.0100", "EUR")).toBe("0,0100 EUR")
+    expect(formatImportAmount("-9007199254740993.0001", "EUR")).toBe("−9.007.199.254.740.993,0001 €")
+    expect(formatImportAmount("0.0100", "EUR")).toBe("0,01 €")
     expect(Object.keys(buildImportCommit(preview(), ["new"], []))).toEqual(["version", "transaction_ids", "reviewed_ids"])
   })
   it("filters own accounts, states and plain counterparty/purpose text without changing selection", () => {
@@ -202,7 +202,7 @@ describe("Bankbewegungen erfassen mit echten UI-Controls und Offline-Antworten",
     await confirmCapture()
     await screen.findByText("Import konnte nicht verarbeitet werden")
     const alert = screen.getByRole("alert")
-    expect(alert.textContent).toContain("Betreiber")
+    expect(alert.textContent).toContain("nicht unverändert")
     expect(alert.textContent).not.toMatch(/anderer Vorgang|parallel|neu laden|anmeld|laufender Schreibvorgang/i)
     expect(screen.queryByRole("button", { name: "Vorschau neu laden" })).toBeNull()
     expect(screen.queryByRole("button", { name: "Gespeicherten Stand prüfen" })).toBeNull()
@@ -229,7 +229,7 @@ describe("Bankbewegungen erfassen mit echten UI-Controls und Offline-Antworten",
 
 describe("Expliziter Konto- und Zeitraumabruf", () => {
   it("requires a connection and explicit eligible linked account IDs, never domain bank IDs", () => {
-    expect(bankSyncValidation(undefined, [], "2026-09-01", "2026-09-13", "2026-09-13")).toContain("Bankverbindung")
+    expect(bankSyncValidation(undefined, [], "2026-09-01", "2026-09-13", "2026-09-13")).toContain("Bankzugang")
     expect(bankSyncValidation(connection, [], "2026-09-01", "2026-09-13", "2026-09-13")).toContain("ausdrücklich")
     for (const id of ["bank-a", "link-usd", "link-no-sync", "foreign"]) {
       expect(bankSyncValidation(connection, [id], "2026-09-01", "2026-09-13", "2026-09-13")).toContain("Kontenauswahl")

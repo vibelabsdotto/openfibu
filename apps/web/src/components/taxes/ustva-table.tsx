@@ -4,10 +4,10 @@ import { Fragment, useState } from "react"
 import { ChevronDownIcon, ChevronRightIcon, ListCollapseIcon, ListTreeIcon } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow, TableFooter } from "@/components/ui/table"
-import { formatMoney } from "@/lib/invoices"
-import { groupAmount, taxGroups, type UstvaReport } from "@/lib/ustva"
+import { formatMinor } from "@/lib/format"
+import { groupAmount, kz83, taxGroups, type UstvaReport } from "@/lib/ustva"
 
 function Amount({ value, code }: { value: string; code?: string }) {
   return <span className="flex flex-col items-end gap-0.5">
@@ -23,7 +23,7 @@ export function UstvaTable({ report, label }: { report: UstvaReport; label: stri
     <Card className="min-w-0 gap-0 pb-0">
       <CardHeader className="border-b">
         <CardTitle className="min-w-0 hyphens-auto">Umsatzsteuervoranmeldung {label}</CardTitle>
-        <CardDescription>Aufklappen zeigt die einzelnen Kennzahlen (Kz).</CardDescription>
+        <CardDescription>Ungerundete Werte aus dem Journal. Aufklappen zeigt die Kennzahlen.</CardDescription>
         <CardAction>
           <Button variant="ghost" size="sm" aria-label={allOpen ? "Alle zuklappen" : "Alle aufklappen"} className="max-sm:[&>span]:sr-only" onClick={() => setExpanded(allOpen ? [] : taxGroups.map((group) => group.id))}>
             {allOpen ? <ListCollapseIcon data-icon="inline-start" /> : <ListTreeIcon data-icon="inline-start" />}
@@ -56,16 +56,16 @@ export function UstvaTable({ report, label }: { report: UstvaReport; label: stri
                       </Button>
                     </TableCell>
                     {group.lines.length ? <>
-                      <TableCell className="text-right tabular-nums">{basis === null ? "–" : formatMoney(basis)}</TableCell>
-                      <TableCell className="pr-4 text-right max-sm:pr-3 tabular-nums">{tax === null ? "–" : formatMoney(tax)}</TableCell>
+                      <TableCell className="text-right tabular-nums">{basis === null ? "–" : formatMinor(basis)}</TableCell>
+                      <TableCell className="pr-4 text-right max-sm:pr-3 tabular-nums">{tax === null ? "–" : formatMinor(tax)}</TableCell>
                     </> : <TableCell colSpan={2} className="pr-4 text-right max-sm:pr-3"><Badge variant="outline">Nicht unterstützt</Badge></TableCell>}
                   </TableRow>
                 </TableBody>
                 <TableBody id={`ustva-${group.id}-details`} hidden={!open} className="bg-muted/30">
                   {group.lines.map((line) => <TableRow key={line.label}>
                     <TableCell className="whitespace-normal py-3 pr-4 pl-11 text-muted-foreground hyphens-auto">{line.label}</TableCell>
-                    <TableCell className="text-right">{line.basis ? <Amount value={formatMoney(report[line.basis])} code={line.basisCode} /> : "–"}</TableCell>
-                    <TableCell className="pr-4 text-right max-sm:pr-3">{line.tax ? <Amount value={formatMoney(report[line.tax])} code={line.taxCode} /> : "–"}</TableCell>
+                    <TableCell className="text-right">{line.basis ? <Amount value={formatMinor(report[line.basis])} code={line.basisCode} /> : "–"}</TableCell>
+                    <TableCell className="pr-4 text-right max-sm:pr-3">{line.tax ? <Amount value={formatMinor(report[line.tax])} code={line.taxCode} /> : "–"}</TableCell>
                   </TableRow>)}
                   {group.unsupported && <TableRow><TableCell colSpan={3} className="whitespace-normal py-3 pr-4 pl-11 text-xs text-muted-foreground">{group.unsupported}</TableCell></TableRow>}
                 </TableBody>
@@ -75,18 +75,15 @@ export function UstvaTable({ report, label }: { report: UstvaReport; label: stri
           <TableFooter>
             <TableRow>
               <TableCell colSpan={2} className="py-4 pl-4 whitespace-normal">
-                {report.kz83_balance < 0 ? "Verbleibender Überschuss" : "Verbleibende Umsatzsteuer-Vorauszahlung"}
+                {kz83(report).value < 0 ? "Verbleibender Überschuss" : "Verbleibende Umsatzsteuer-Vorauszahlung"}
+                {kz83(report).rounded && <span className="mt-1 block text-xs font-normal text-muted-foreground">Laut Formular, gerundet</span>}
                 {report.blocking_issues.length > 0 && <span className="mt-1 block text-xs font-normal text-destructive">Unvollständig, Prüfhinweise klären</span>}
               </TableCell>
-              <TableCell className="pr-4 text-right max-sm:pr-3"><Amount value={formatMoney(report.kz83_balance)} code="83" /></TableCell>
+              <TableCell className="pr-4 text-right max-sm:pr-3"><Amount value={formatMinor(kz83(report).value)} code="83" /></TableCell>
             </TableRow>
           </TableFooter>
         </Table>
       </CardContent>
-      <CardFooter className="flex-col items-start gap-1 text-xs text-muted-foreground">
-        <p>Summen enthalten nur unterstützte Positionen. Die Beträge sind Rechenwerte in EUR, noch nicht auf die ELSTER-Formularwerte gerundet. Ein Strich heißt: keine Angabe in dieser Spalte, nicht 0,00 €.</p>
-        <p>Die Positionen sind berechnet und lassen sich nicht einzeln ändern oder löschen. Korrigiere dafür die Ursprungsbuchung in der Buchhaltung.</p>
-      </CardFooter>
     </Card>
   )
 }

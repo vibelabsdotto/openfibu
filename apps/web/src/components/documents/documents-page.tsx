@@ -157,7 +157,7 @@ function DocumentsWorkspace({ userId, sessionOwnerKey, sessionStatus }: {
         const result = await listDocuments(userId, controller.signal)
         if (!active || controller.signal.aborted) return
         if (ownerKey(result.owner) !== sessionOwnerKey)
-          throw new Error("Konto oder Mandant gewechselt. Bitte lade die Seite neu.")
+          throw new Error("Du bist inzwischen mit einem anderen Konto angemeldet. Bitte lade die Seite neu.")
         if (ownerKey(confirmedOwner.current) !== ownerKey(result.owner)) {
           setSelection(null)
           setDownloadError(null)
@@ -412,7 +412,7 @@ function DocumentsWorkspace({ userId, sessionOwnerKey, sessionStatus }: {
           <InputGroup className="min-w-0 sm:max-w-sm sm:flex-1">
             <InputGroupInput
               aria-label="Belege durchsuchen"
-              placeholder="Nummer, Datei oder Beschreibung"
+              placeholder="Nummer, Gegenpartei oder Datei"
               value={query}
               onChange={(event) => {
                 table.getColumn("number")?.setFilterValue(event.target.value)
