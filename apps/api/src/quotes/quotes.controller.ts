@@ -8,10 +8,16 @@ import {
   Post,
   Put,
   Query,
+  Res,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { Auth } from '../auth/auth.decorator';
 import type { AuthContext } from '../auth/auth.types';
-import { CreateInvoiceDto, UpdateInvoiceDto } from '../invoices/dto';
+import {
+  CreateInvoiceDto,
+  PreviewInvoiceDto,
+  UpdateInvoiceDto,
+} from '../invoices/dto';
 import { InvoicesService } from '../invoices/invoices.service';
 
 /**
@@ -30,6 +36,26 @@ export class QuotesController {
   @Post()
   create(@Body() dto: CreateInvoiceDto, @Auth() auth: AuthContext) {
     return this.invoices.create(dto, auth.email, 'quote');
+  }
+
+  /** Live PDF of an unsaved quote (optionally merged onto a saved draft). Writes nothing. */
+  @Post('preview')
+  @HttpCode(200)
+  async preview(
+    @Body() dto: PreviewInvoiceDto,
+    @Res() res: Response,
+  ): Promise<void> {
+    const buffer = await this.invoices.preview({
+      ...dto,
+      document_type: 'quote',
+    });
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader(
+      'Content-Disposition',
+      'inline; filename="Angebotsentwurf.pdf"',
+    );
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(buffer);
   }
 
   @Get(':id')

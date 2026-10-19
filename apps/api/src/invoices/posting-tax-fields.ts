@@ -1,12 +1,13 @@
 import { BadRequestException } from '@nestjs/common';
 import {
   TAX_MODEL_VERSION,
-  TAX_RULE_VERSION,
+  taxRuleVersionFor,
   type TaxFields,
 } from '../common/tax-cases';
 
-/** Internal components are not independent tax cases or zero-rate sales. */
-export function componentTaxFields(): TaxFields {
+/** Internal components are not independent tax cases or zero-rate sales.
+ * The rule version follows the posting's tax date. */
+export function componentTaxFields(taxDate: string | null): TaxFields {
   return {
     tax_category: null,
     tax_subcase: null,
@@ -18,7 +19,7 @@ export function componentTaxFields(): TaxFields {
     input_tax_deduction_reason: null,
     tax_context: {},
     tax_model_version: TAX_MODEL_VERSION,
-    tax_rule_version: TAX_RULE_VERSION,
+    tax_rule_version: taxRuleVersionFor({}, taxDate),
   };
 }
 
@@ -27,8 +28,9 @@ export function invoicePostingTaxFields(
   rate: number | undefined,
   seller: Record<string, unknown>,
   buyer: Record<string, unknown>,
+  taxDate: string | null,
 ): TaxFields {
-  if (rate === undefined) return componentTaxFields();
+  if (rate === undefined) return componentTaxFields(taxDate);
   if (
     ![7, 19].includes(rate) ||
     seller.country !== 'DE' ||
@@ -36,7 +38,7 @@ export function invoicePostingTaxFields(
   )
     throw new BadRequestException({ error: 'unsupported_invoice_tax_case' });
   return {
-    ...componentTaxFields(),
+    ...componentTaxFields(taxDate),
     tax_category: 'domestic-sale',
     tax_rate_status: 'known',
     tax_rate: rate,

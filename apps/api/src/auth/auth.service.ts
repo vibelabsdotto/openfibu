@@ -11,7 +11,7 @@ import { eq, sql } from 'drizzle-orm';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { Request } from 'express';
 import { runWithTenant } from '../common/tenant';
-import { writeAudit } from '../common/audit';
+import { writeAudit, type DbExecutor } from '../common/audit';
 import { DatabaseService } from '../database/database.service';
 import { apiTokens, user } from '../database/schema';
 import { AuthProviderToken } from './auth.constants';
@@ -173,8 +173,17 @@ export class AuthService {
     scopes: TokenScope[] = ['read'],
     expiresInDays: number | null = 30,
   ): Promise<CreatedToken> {
-    if (auth.via !== 'session' || !auth.userId)
-      throw new ForbiddenException({ error: 'session_required' });
+    if (!auth.userId) throw new UnauthorizedException('unauthorized');
+    // API tokens may mint tokens only as an owner with admin, and only
+    // within their own scopes and lifetime (checked again under lock below).
+    const viaToken = auth.via === 'token';
+    if (viaToken) {
+      if (!auth.tokenId) throw new UnauthorizedException('unauthorized');
+      if (auth.role !== 'owner')
+        throw new ForbiddenException({ error: 'owner_only' });
+      if (!auth.scopes?.includes('admin'))
+        throw new ForbiddenException({ error: 'insufficient_scope' });
+    }
     if (
       typeof name !== 'string' ||
       !name.trim() ||
@@ -194,7 +203,7 @@ export class AuthService {
     const token = `va_${randomBytes(24).toString('hex')}`;
     const id = randomUUID();
     const prefix = token.slice(0, 12);
-    const expiresAt =
+    let expiresAt =
       expiresInDays === null
         ? null
         : new Date(Date.now() + expiresInDays * 86_400_000).toISOString();
@@ -209,6 +218,17 @@ export class AuthService {
           throw new UnauthorizedException('unauthorized');
         if (scopes.includes('admin') && bound.role !== 'owner')
           throw new ForbiddenException({ error: 'owner_only' });
+        if (viaToken) {
+          if (bound.role !== 'owner')
+            throw new ForbiddenException({ error: 'owner_only' });
+          expiresAt = await tokenMintExpiry(
+            tx,
+            auth,
+            bound.id,
+            scopes,
+            expiresInDays,
+          );
+        }
         await tx.execute(sql`insert into api_tokens (id, tenant_id, owner_user_id, owner_email, name, token_hash, prefix, scopes, expires_at, revoked_at)
         values (${id}, ${current.tenantId}, ${bound.id}, ${bound.email}, ${name.trim()}, ${hashToken(token)}, ${prefix}, ARRAY(SELECT jsonb_array_elements_text(${JSON.stringify(scopes)}::jsonb)), ${expiresAt}, null)`);
         await writeAudit(tx, {
@@ -216,7 +236,7 @@ export class AuthService {
           action: 'token.create',
           entity: 'api_token',
           entityId: id,
-          after: { name: name.trim(), scopes, expiresAt },
+          after: { name: name.trim(), scopes, expiresAt, ...viaMeta(auth) },
         });
       }),
     );
@@ -248,6 +268,7 @@ export class AuthService {
           action: 'token.revoke',
           entity: 'api_token',
           entityId: id,
+          ...(auth.via === 'token' ? { after: viaMeta(auth) } : {}),
         });
         return true;
       }),
@@ -262,6 +283,65 @@ export class AuthService {
 }
 export function hashToken(token: string): string {
   return createHash('sha256').update(token).digest('hex');
+}
+
+/** Audit fields naming the API token behind a change; empty for sessions. */
+export function viaMeta(auth: AuthContext): Record<string, string> {
+  return auth.via === 'token' && auth.tokenId
+    ? { via: 'token', token_id: auth.tokenId }
+    : {};
+}
+
+/**
+ * A token may only mint a token that it could have been itself: scopes
+ * within its own, expiry no later than its own, and never unlimited from a
+ * limited token. `expiresInDays` counts whole days: a request that fits the
+ * caller's remaining days (rounded up) is capped to the caller's expiry, a
+ * longer one is rejected. Returns the expiry to store. Locks the calling
+ * token row so a concurrent revoke wins.
+ */
+async function tokenMintExpiry(
+  tx: DbExecutor,
+  auth: AuthContext,
+  ownerId: string,
+  scopes: TokenScope[],
+  expiresInDays: number | null,
+): Promise<string | null> {
+  const rows = await tx.execute(
+    sql`select scopes, expires_at as "expiresAt", clock_timestamp() as "now" from api_tokens
+      where id = ${auth.tokenId} and tenant_id = ${auth.tenantId} and owner_user_id = ${ownerId}
+        and revoked_at is null and (expires_at is null or expires_at > clock_timestamp())
+      for update`,
+  );
+  const own = rows.rows[0] as
+    | { scopes: unknown; expiresAt: Date | string | null; now: Date | string }
+    | undefined;
+  if (!own || !validScopes(own.scopes))
+    throw new UnauthorizedException('unauthorized');
+  const allowed = own.scopes;
+  if (scopes.some((scope) => !allowed.includes(scope)))
+    throw new ForbiddenException({
+      error: 'token_scope_exceeded',
+      message: `Dieser Token kann nur Tokens mit seinen eigenen Scopes anlegen: ${allowed.join(', ')}.`,
+      allowed_scopes: allowed,
+    });
+  const now = new Date(own.now).getTime();
+  if (own.expiresAt === null)
+    return expiresInDays === null
+      ? null
+      : new Date(now + expiresInDays * 86_400_000).toISOString();
+  const limit = new Date(own.expiresAt);
+  const remainingDays = Math.ceil((limit.getTime() - now) / 86_400_000);
+  if (expiresInDays === null || expiresInDays > remainingDays)
+    throw new ForbiddenException({
+      error: 'token_expiry_exceeded',
+      message: `Dieser Token läuft am ${limit.toISOString()} ab. Ein neuer Token darf nicht später ablaufen und nicht unbefristet sein. Wähle höchstens ${remainingDays} Tag(e) oder lege den Token in der Web-Session an.`,
+      max_expires_at: limit.toISOString(),
+      max_expires_in_days: remainingDays,
+    });
+  return new Date(
+    Math.min(now + expiresInDays * 86_400_000, limit.getTime()),
+  ).toISOString();
 }
 /** Cookie parsing is not authentication. Only Better Auth verifies sessions. */
 export function parseCookieHeader(header?: string): Record<string, string> {

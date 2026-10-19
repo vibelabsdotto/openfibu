@@ -8,6 +8,15 @@ import { databaseSchema } from '../database/schema';
 import { eq } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { assertAuthSecret } from '../common/security/auth-config';
+import { devLogin, devLoginEnabled } from './dev-login';
+import {
+  passwordResetConfig,
+  passwordResetLink,
+  passwordResetMessage,
+  resetMailAllowed,
+  sendPasswordResetMail,
+} from '../users/password-reset-mail';
+import { atomicPasswordReset } from './password-reset';
 
 /** Mounted on the original /api/auth/* path before Nest's body parser. */
 export function createAuth(
@@ -20,6 +29,14 @@ export function createAuth(
   const googleClientSecret = config.get<string>('GOOGLE_CLIENT_SECRET');
   const baseURL = config.get<string>('BETTER_AUTH_URL');
   const logger = new Logger('BetterAuth');
+  const nodeEnv = config.get<string>('NODE_ENV') ?? process.env.NODE_ENV;
+  const trustedOrigins = (config.get<string>('CORS_ORIGIN') ?? '')
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean);
+  // Password reset only exists with a configured mail sender and a web origin
+  // for the link. GET /v1/users/status uses the same function.
+  const reset = passwordResetConfig(baseURL);
   return betterAuth({
     secret,
     ...(baseURL ? { baseURL } : {}),
@@ -47,6 +64,9 @@ export function createAuth(
       database: { generateId: () => randomUUID() },
       ipAddress: { ipAddressHeaders: ['x-va-client-ip'] },
     },
+    // POST /reset-password runs our own single-transaction handler
+    // (password, sessions, API tokens, audit). See password-reset.ts.
+    hooks: { before: atomicPasswordReset(db, logger) },
     databaseHooks: {
       session: {
         create: {
@@ -110,6 +130,26 @@ export function createAuth(
         else if (level === 'warn') logger.warn('auth_library_warning');
       },
     },
+    // Reset tokens are stored as SHA-256 like invitations. Rows written
+    // before this setting stay readable: Better Auth falls back to the plain
+    // identifier for one hour until they expire.
+    verification: {
+      storeIdentifier: {
+        default: 'plain',
+        overrides: { 'reset-password:': 'hashed' },
+      },
+    },
+    // Reset requests are limited in every environment (3 per 15 min per IP).
+    // Outside production all other auth paths keep their previous behaviour:
+    // Better Auth's limiter stays off there, the process-local limiter in
+    // http-security.ts still applies.
+    rateLimit: {
+      enabled: true,
+      customRules: {
+        '/request-password-reset': { window: 900, max: 3 },
+        ...(nodeEnv === 'production' ? {} : { '/**': false as const }),
+      },
+    },
     database: drizzleAdapter(db, {
       provider: 'pg',
       schema: {
@@ -124,6 +164,49 @@ export function createAuth(
       disableSignUp: true,
       minPasswordLength: 12,
       maxPasswordLength: 128,
+      ...(reset
+        ? {
+            resetPasswordTokenExpiresIn: 3600,
+            revokeSessionsOnPasswordReset: true,
+            // Better Auth answers identically for unknown addresses. Disabled
+            // or tenantless accounts get no mail either, same answer.
+            sendResetPassword: async ({
+              user,
+              token,
+            }: {
+              user: { email: string; name?: string | null } & Record<
+                string,
+                unknown
+              >;
+              token: string;
+            }) => {
+              if (
+                user.disabled === true ||
+                typeof user.tenantId !== 'string' ||
+                !user.tenantId ||
+                !['owner', 'member'].includes(String(user.role))
+              )
+                return;
+              // Same answer when throttled; only the mail is skipped. The
+              // budget lives in the database, shared by every process.
+              if (
+                typeof user.id !== 'string' ||
+                !(await resetMailAllowed(db, user.id))
+              ) {
+                logger.warn('password_reset_mail_throttled');
+                return;
+              }
+              sendPasswordResetMail(
+                reset.mail,
+                passwordResetMessage({
+                  to: user.email,
+                  name: user.name,
+                  link: passwordResetLink(reset.baseURL, token),
+                }),
+              );
+            },
+          }
+        : {}),
     },
     ...(googleClientId && googleClientSecret
       ? {
@@ -139,10 +222,35 @@ export function createAuth(
       : {}),
     // Prevent OAuth from silently linking by mutable email identity.
     account: { accountLinking: { enabled: false } },
-    trustedOrigins: (config.get<string>('CORS_ORIGIN') ?? '')
-      .split(',')
-      .map((o) => o.trim())
-      .filter(Boolean),
+    plugins: devLoginEnabled({
+      nodeEnv,
+      host: config.get<string>('HOST'),
+      baseURL,
+      databaseUrl: config.get<string>('DATABASE_URL'),
+    })
+      ? [
+          devLogin(db, {
+            ports: devLoginPorts(baseURL, config.get<string>('PORT')),
+            trustedOrigins,
+          }),
+        ]
+      : [],
+    trustedOrigins,
   });
 }
 export type Auth = ReturnType<typeof createAuth>;
+
+/** Ports a loopback Host header may carry for dev-login: the API's own port
+ * (direct calls, Next proxy with changeOrigin) and the web port from
+ * BETTER_AUTH_URL (X-Forwarded-Host from the Next proxy). */
+function devLoginPorts(
+  baseURL: string | undefined,
+  apiPort?: string,
+): string[] {
+  const ports = new Set([String(apiPort ?? '3120')]);
+  if (baseURL) {
+    const url = new URL(baseURL);
+    ports.add(url.port || (url.protocol === 'https:' ? '443' : '80'));
+  }
+  return [...ports];
+}

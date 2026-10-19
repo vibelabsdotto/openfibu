@@ -19,11 +19,19 @@ import { renderInvoicePdf } from './invoice-pdf';
 import { loadInvoiceLogo } from './invoice-logo';
 import {
   assertEditorFinalization,
+  discountField,
+  monthlyServiceDiscountIssues,
+  optionalText,
   type DocumentSettings,
   type Recipient,
   type Discount,
 } from './document-settings';
-import { fail } from './required-fields/errors';
+import {
+  fail,
+  issue,
+  record,
+  RequiredFieldsError,
+} from './required-fields/errors';
 import { DatabaseService } from '../database/database.service';
 import { writeAudit, type DbExecutor } from '../common/audit';
 import { assertPeriodOpen } from '../common/periods';
@@ -70,6 +78,7 @@ import type {
   UpdateInvoiceDto,
 } from './dto';
 import {
+  berlinDate,
   sellerNumbers,
   SMALL_INVOICE_GROSS,
   allowsMissingBuyer,
@@ -77,7 +86,7 @@ import {
 import type { FinalizeInvoiceDto, SendInvoiceDto } from './dto';
 import type { AuthContext } from '../auth/auth.types';
 import { assertTaxSupplementWrite } from './invoice-write-policy';
-import { RequiredFieldsStore } from './required-fields/store';
+import { expectedVersion, RequiredFieldsStore } from './required-fields/store';
 import { findPaymentMatches, type PaymentMatch } from './payment-matching';
 import {
   invoiceAttachmentFile,
@@ -100,6 +109,11 @@ import {
 import type { FieldIssue } from './required-fields/errors';
 import { effectivePeriod } from './service-period';
 import { buildZugferdHybrid, buildZugferdXml } from './zugferd-format';
+import {
+  accountingReferenceXml,
+  lineAllowanceXml,
+  xmlInvoiceContent,
+} from './e-invoice-content';
 import {
   appendMonthlyEventTx,
   registerMonthlyContractTx,
@@ -257,6 +271,8 @@ export interface InvoiceShape extends Partial<
   payment_terms?: unknown;
   draft_version?: number;
   required_field_issues?: FieldIssue[];
+  /** Write-free: what a finalize with `monthly_services` would reject (discounts). */
+  monthly_service_issues?: FieldIssue[];
   monthly_service?: boolean;
   tax_completion_deadlines?: ReturnType<
     typeof monthlyTaxDeadlines
@@ -322,6 +338,8 @@ interface InvoiceRow {
   payment_terms?: unknown;
   draft_version?: number;
   required_field_issues?: FieldIssue[];
+  /** Write-free: what a finalize with `monthly_services` would reject (discounts). */
+  monthly_service_issues?: FieldIssue[];
   monthly_service?: boolean;
   tax_completion_deadlines?: ReturnType<
     typeof monthlyTaxDeadlines
@@ -379,28 +397,6 @@ interface ItemRow {
   tax_exemption_reason?: string | null;
 }
 
-interface ContactSnapshotRow {
-  display_name: string;
-  email: string;
-  phone: string;
-  website: string;
-  street: string | null;
-  zip: string | null;
-  city: string | null;
-  country: string | null;
-  legal_name: string | null;
-  tax_id: string | null;
-  tax_number: string | null;
-  commercial_register: string | null;
-  managing_director: string | null;
-  registered_office: string | null;
-  logo_path: string | null;
-  iban: string | null;
-  bic: string | null;
-  first_name: string | null;
-  last_name: string | null;
-}
-
 interface RefundAllocation {
   source_booking_id: string;
   rate: number;
@@ -438,7 +434,8 @@ const str = (v: unknown, fallback = ''): string => {
 };
 const iso = (v: Date | string): string =>
   v instanceof Date ? v.toISOString() : String(v);
-const todayIso = (): string => new Date().toISOString().slice(0, 10);
+/** Calendar day in Europe/Berlin, like period locks, reversals and reminders. */
+const todayIso = (): string => berlinDate();
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -577,8 +574,10 @@ interface RateGroup {
 /** Preserve source items; never split an arbitrary interval into invented monthly services. */
 function serviceGroups(header: InvoiceRow, items: ItemRow[]): RateGroup[] {
   const cumulative = new Map<number, { net: number; tax: number }>();
-  return items.map((item) => {
-    const group = rateGroups([item])[0];
+  // Line nets after line and allocated document discounts, as in PDF/XML.
+  const nets = discountedLineNets(items, header.document_settings?.discount);
+  return items.map((item, index) => {
+    const group = { ...rateGroups([item])[0], net: nets[index] };
     const prior = cumulative.get(group.rateKey) ?? { net: 0, tax: 0 };
     const totalTax = roundMinor(
       taxFromNet(prior.net + group.net, group.ratePct),
@@ -602,26 +601,48 @@ function serviceGroups(header: InvoiceRow, items: ItemRow[]): RateGroup[] {
   });
 }
 
-/**
- * Positionen je Steuersatz gruppieren — exakt dieselbe Zeilenmathematik wie
- * `computeTotals` (netto je Zeile, Steuer HALF_UP). Wirft bei unbekanntem
- * Satz statt still falsch zu buchen.
- */
-function rateGroups(
-  items: Array<{
-    quantity: string | number | null;
-    net_price: string | number | null;
-    tax_rate: string | number | null;
-  }>,
-): RateGroup[] {
-  const map = new Map<number, { ratePct: number; net: number; tax: number }>();
-  for (const it of items) {
+type GroupItem = {
+  quantity: string | number | null;
+  net_price: string | number | null;
+  tax_rate: string | number | null;
+  discount?: Discount | null;
+};
+
+/** Line nets after line discounts and the allocated document discount. */
+function discountedLineNets(
+  items: GroupItem[],
+  documentDiscount?: Discount | null,
+): number[] {
+  for (const it of items)
     if (it.quantity === null || it.net_price === null || it.tax_rate === null)
       throw new BadRequestException({ error: 'incomplete_invoice_items' });
+  return computeInvoiceAmounts(
+    items.map((it) => ({
+      quantity: str(it.quantity, '1'),
+      net_price: num(it.net_price),
+      tax_rate: str(it.tax_rate),
+      discount: it.discount ?? null,
+    })),
+    documentDiscount ?? null,
+  ).lines.map((line) => line.line_net);
+}
+
+/**
+ * Positionen je Steuersatz gruppieren — exakt dieselbe Zeilenmathematik wie
+ * `computeInvoiceAmounts` (Positions- und anteiliger Gesamtrabatt, netto je
+ * Zeile, Steuer HALF_UP). Wirft bei unbekanntem Satz statt still falsch zu buchen.
+ */
+function rateGroups(
+  items: GroupItem[],
+  documentDiscount?: Discount | null,
+): RateGroup[] {
+  const map = new Map<number, { ratePct: number; net: number; tax: number }>();
+  const nets = discountedLineNets(items, documentDiscount);
+  for (const [index, it] of items.entries()) {
     const key = rateKey(it.tax_rate);
     if (key === null) throw new BadRequestException({ error: 'bad_tax_rate' });
     const pct = rateToPct(it.tax_rate);
-    const lineNet = invoiceLineNet(num(it.net_price), str(it.quantity, '1'));
+    const lineNet = nets[index];
     const group = map.get(key) ?? { ratePct: pct, net: 0, tax: 0 };
     group.net += lineNet;
     group.tax = roundMinor(taxFromNet(group.net, pct), 2);
@@ -900,8 +921,7 @@ export class InvoicesService {
         shape.document_ids = shape.attachments.map(
           (attachment) => attachment.document_id,
         );
-        if (header.document_type !== 'quote')
-          shape.idempotency_key = requestKeys.get(key) ?? shape.idempotency_key;
+        shape.idempotency_key = requestKeys.get(key) ?? shape.idempotency_key;
         shape.items = mapItems(itemRows, header.document_settings?.discount);
         shape.payments = (payments.get(key) ?? []).map((p) => ({
           id: p.id,
@@ -929,6 +949,12 @@ export class InvoicesService {
                 },
                 'draft',
               );
+        // Write-free pre-check of the monthly route: the same rule finalize
+        // and the contract registration apply, readable before issuing.
+        shape.monthly_service_issues =
+          header.document_type === 'quote' || header.status !== 'draft'
+            ? []
+            : monthlyServiceDiscountIssues(header.document_settings, itemRows);
         shape.monthly_service = monthly.has(key);
         if (shape.monthly_service) {
           const ledger = await monthlyBoundary(() =>
@@ -974,35 +1000,37 @@ export class InvoicesService {
       const saved = await this.requiredFields.createDraft({ ...dto }, actor);
       return this.get(String(saved.id));
     }
-    this.assertLegacyQuoteFields(dto);
-    const sellerSnapshot =
-      dto.seller_snapshot ?? (await this.ownCompanySnapshot());
-    const buyerSnapshot = withBuyerReference(
-      dto.buyer_snapshot ??
-        (await this.contactSnapshot(dto.contact_id ?? null)),
-      dto.buyer_reference,
-    );
-    assertSnapshots(sellerSnapshot, buyerSnapshot);
-    const items = this.normalizeItems(dto.items ?? []);
-    const totals = computeTotals(items);
+    // Quote drafts share the invoice draft command identity: same key and
+    // same content replays the draft; the hash includes document_type, so an
+    // invoice POST with a quote's key (or vice versa) is a conflict.
+    this.quoteSettings(dto);
     const id = randomUUID();
     const number = `DRAFT-${id}`;
-    await this.databaseService.transaction(async (tx) => {
+    const saved = await this.databaseService.transaction(async (tx) => {
       await tx.execute(sql`select journal_lock_tenant(${tenantId()}::uuid)`);
+      const request = await this.requiredFields.commandRequest(
+        tx,
+        { ...dto, document_type: documentType },
+        'draft.create',
+      );
+      if (request.existing) return request.existing;
+      const quote = await this.quoteContent(tx, dto);
+      const { items, totals } = quote;
       if (dto.contact_id)
         await assertWorkflowRecordActive(tx, 'contact', dto.contact_id);
       if (dto.seller_contact_id)
         await assertWorkflowRecordActive(tx, 'contact', dto.seller_contact_id);
       await tx.execute(
         sql`insert into invoices (id, tenant_id, document_type, number, status, seller_snapshot, buyer_snapshot,
-            contact_id, seller_contact_id, payment_terms, source_quote_id, issue_date, due_date, valid_until, delivery_date, notes, net_total, tax_total, gross_total)
+            contact_id, seller_contact_id, payment_terms, source_quote_id, issue_date, due_date, valid_until, delivery_date, notes, document_settings, net_total, tax_total, gross_total)
           values (${id}, ${tenantId()}, ${documentType}, ${number}, 'draft',
-            ${JSON.stringify(sellerSnapshot)}, ${JSON.stringify(buyerSnapshot)},
-            ${dto.contact_id ?? null}, ${dto.seller_contact_id ?? null}, ${dto.payment_terms === undefined ? null : JSON.stringify(dto.payment_terms)}, ${null}, ${dto.issue_date ?? null},
-            ${dto.due_date ?? null}, ${dto.valid_until ?? null}, ${dto.delivery_date ?? null}, ${dto.notes ?? ''},
+            ${JSON.stringify(quote.seller)}, ${JSON.stringify(quote.buyer)},
+            ${quote.contact_id}, ${quote.seller_contact_id}, ${quote.payment_terms == null ? null : JSON.stringify(quote.payment_terms)}, ${null}, ${quote.issue_date},
+            ${quote.due_date}, ${quote.valid_until}, ${quote.delivery_date}, ${quote.notes}, ${quote.settings ? JSON.stringify(quote.settings) : null},
             ${totals.net_total}, ${totals.tax_total}, ${totals.gross_total})`,
       );
       await this.insertItems(id, items, tx);
+      await this.requiredFields.recordCommand(tx, request, 'draft.create', id);
       await writeAudit(tx, {
         actor,
         action: 'invoice.create',
@@ -1012,74 +1040,28 @@ export class InvoicesService {
           number,
           document_type: documentType,
           gross: totals.gross_total,
+          idempotency_key: request.key,
         },
       });
+      return id;
     });
-    return this.get(id);
+    return this.get(saved);
   }
 
-  /** Snapshot aus einem Kontakt (Firma/Person + erste Adresse + Details). */
-  async contactSnapshot(
-    contactId: string | null,
-    exec: DbExecutor = this.db,
+  /** Quote seller: explicit own company or the single own company. */
+  private async quoteSellerSnapshot(
+    dto: CreateInvoiceDto,
   ): Promise<Record<string, unknown>> {
-    if (!contactId) return {};
-    const cRes = await exec.execute(
-      sql`select c.*, a.street, a.zip, a.city, a.country,
-          co.legal_name, co.tax_id, co.tax_number, co.commercial_register,
-          co.managing_director, co.registered_office, co.logo_path,
-          co.iban, co.bic,
-          p.first_name, p.last_name
-        from contacts c
-        left join lateral (select * from contact_addresses where contact_id = c.id and tenant_id = ${tenantId()} order by id limit 1) a on true
-        left join company_details co on co.contact_id = c.id and co.tenant_id = ${tenantId()}
-        left join person_details p on p.contact_id = c.id and p.tenant_id = ${tenantId()}
-        where c.id = ${contactId} and c.tenant_id = ${tenantId()} and ${workflowRecordFilter('contact', sql`c.id`)} limit 1`,
+    const context = await this.requiredFields.currentContext(
+      this.db,
+      null,
+      dto.seller_contact_id ?? undefined,
+      'draft',
+      false,
     );
-    const row = (cRes.rows as ContactSnapshotRow[])[0];
-    if (!row) throw new NotFoundException({ error: 'not_found' });
-    const first =
-      typeof row['first_name'] === 'string' ? String(row['first_name']) : '';
-    const last =
-      typeof row['last_name'] === 'string' ? String(row['last_name']) : '';
-    const personName = `${first} ${last}`.trim();
-    return {
-      name:
-        (typeof row['legal_name'] === 'string' && row['legal_name']) ||
-        personName ||
-        String(row['display_name'] ?? ''),
-      display_name: String(row['display_name'] ?? ''),
-      email: String(row['email'] ?? ''),
-      phone: String(row['phone'] ?? ''),
-      website: String(row['website'] ?? ''),
-      street: String(row['street'] ?? ''),
-      zip: String(row['zip'] ?? ''),
-      city: String(row['city'] ?? ''),
-      country: String(row['country'] ?? ''),
-      tax_id: String(row['tax_id'] ?? ''),
-      tax_number: String(row['tax_number'] ?? ''),
-      commercial_register: String(row['commercial_register'] ?? ''),
-      managing_director: String(row['managing_director'] ?? ''),
-      registered_office: String(row['registered_office'] ?? ''),
-      logo_path: String(row['logo_path'] ?? ''),
-      iban: String(row['iban'] ?? ''),
-      bic: String(row['bic'] ?? ''),
-    };
-  }
-
-  /** Verkaeufer-Snapshot aus dem ersten Kontakt mit Typ 'own'. */
-  private async ownCompanySnapshot(): Promise<Record<string, unknown>> {
-    const res = await this.db.execute(
-      sql`select c.id from contacts c
-        join contact_type_links l on l.contact_id = c.id and l.type = 'own' and l.tenant_id = ${tenantId()}
-        where c.tenant_id = ${tenantId()} and ${workflowRecordFilter('contact', sql`c.id`)}
-        order by c.created_at asc limit 1`,
-    );
-    const row = (res.rows as Array<{ id: string }>)[0];
-    if (!row) {
+    if (!context.seller)
       throw new BadRequestException({ error: 'missing_seller' });
-    }
-    return this.contactSnapshot(row.id);
+    return context.seller;
   }
 
   async update(
@@ -1088,9 +1070,16 @@ export class InvoicesService {
     actor: string,
   ): Promise<InvoiceShape> {
     const current = await this.loadHeader(id);
-    if (current.document_type === 'quote') this.assertLegacyQuoteFields(dto);
+    // Reject unsupported quote fields before any lock or status branch.
+    if (current.document_type === 'quote') this.quoteSettings(dto);
+    if (
+      dto.cancel_reason !== undefined &&
+      (dto.status !== 'cancelled' || current.status === 'draft')
+    )
+      throw new BadRequestException({ error: 'cancel_reason_requires_cancel' });
     const content = Object.entries(dto).some(
-      ([key, value]) => key !== 'status' && value !== undefined,
+      ([key, value]) =>
+        key !== 'status' && key !== 'cancel_reason' && value !== undefined,
     );
     if (
       (current.document_type ?? 'invoice') === 'invoice' &&
@@ -1110,7 +1099,7 @@ export class InvoicesService {
         await assertWorkflowRecordActive(tx, 'contact', dto.contact_id);
       if (dto.seller_contact_id)
         await assertWorkflowRecordActive(tx, 'contact', dto.seller_contact_id);
-      const { status, ...rest } = dto;
+      const { status, cancel_reason: cancelReason, ...rest } = dto;
       if (status !== undefined && status !== header.status) {
         await this.assertNotMonthly(tx, id);
         if (Object.values(rest).some((v) => v !== undefined)) {
@@ -1126,7 +1115,12 @@ export class InvoicesService {
         }
         assertInvoiceTransition(header.status, status, docType);
         if (status === 'cancelled' && header.status !== 'draft')
-          await this.cancelTx(tx, header, actor);
+          await this.cancelTx(
+            tx,
+            header,
+            actor,
+            cancelReason?.trim() || undefined,
+          );
         if (
           docType === 'quote' &&
           header.status === 'draft' &&
@@ -1156,37 +1150,28 @@ export class InvoicesService {
           return;
         throw new BadRequestException({ error: 'invoice_locked' });
       }
-      const seller = dto.seller_snapshot ?? header.seller_snapshot;
-      const buyer = withBuyerReference(
-        dto.buyer_snapshot ?? header.buyer_snapshot,
-        dto.buyer_reference,
-      );
-      assertSnapshots(seller, buyer);
-      const items =
-        dto.items === undefined
-          ? await this.loadItems(id, tx)
-          : this.normalizeItems(dto.items);
-      const totals = computeTotals(
-        items.map((it) => ({
-          quantity: it.quantity,
-          net_price: num(it.net_price),
-          tax_rate: str(it.tax_rate),
-        })),
-      );
+      // Content edits on this legacy path are quote drafts only; invoice
+      // drafts went through RequiredFieldsStore.updateDraft above. Like
+      // invoice drafts, every content edit names the version it was based on.
+      expectedVersion(header.draft_version, dto.expected_version, 'draft');
+      const quote = await this.quoteContent(tx, dto, header);
+      const { totals } = quote;
       if (dto.items !== undefined) {
         await tx.execute(
           sql`delete from invoice_items where invoice_id = ${id} and tenant_id = ${tenantId()}`,
         );
-        await this.insertItems(id, this.normalizeItems(dto.items), tx);
+        await this.insertItems(id, quote.items, tx);
       }
       await tx.execute(sql`update invoices set
-        contact_id = ${dto.contact_id !== undefined ? dto.contact_id : header.contact_id},
-        seller_snapshot = ${JSON.stringify(seller)}, buyer_snapshot = ${JSON.stringify(buyer)},
-        seller_contact_id = ${dto.seller_contact_id ?? header.seller_contact_id ?? null},
-        payment_terms = ${dto.payment_terms === undefined ? (header.payment_terms == null ? null : JSON.stringify(header.payment_terms)) : JSON.stringify(dto.payment_terms)},
-        issue_date = ${dto.issue_date ?? header.issue_date}, due_date = ${dto.due_date ?? header.due_date},
-        valid_until = ${dto.valid_until ?? header.valid_until}, delivery_date = ${dto.delivery_date ?? header.delivery_date},
-        notes = ${dto.notes ?? str(header.notes)}, net_total = ${totals.net_total}, tax_total = ${totals.tax_total}, gross_total = ${totals.gross_total},
+        contact_id = ${quote.contact_id},
+        seller_snapshot = ${JSON.stringify(quote.seller)}, buyer_snapshot = ${JSON.stringify(quote.buyer)},
+        seller_contact_id = ${quote.seller_contact_id},
+        payment_terms = ${quote.payment_terms == null ? null : JSON.stringify(quote.payment_terms)},
+        issue_date = ${quote.issue_date}, due_date = ${quote.due_date},
+        valid_until = ${quote.valid_until}, delivery_date = ${quote.delivery_date},
+        notes = ${quote.notes}, document_settings = ${quote.settings ? JSON.stringify(quote.settings) : null},
+        net_total = ${totals.net_total}, tax_total = ${totals.tax_total}, gross_total = ${totals.gross_total},
+        draft_version = draft_version + 1,
         updated_at = now() where id = ${id} and tenant_id = ${tenantId()}`);
       await writeAudit(tx, {
         actor,
@@ -1311,15 +1296,19 @@ export class InvoicesService {
     status: string,
     dto: FinalizeInvoiceDto = {},
   ): Promise<void> {
+    // Without an explicit choice the draft keeps its stored format: new drafts
+    // are created as ZUGFeRD, older drafts keep their stored XRechnung default.
+    const format: 'pdf' | 'xrechnung' | 'zugferd' =
+      dto.format ??
+      (header.invoice_format === 'zugferd' ? 'zugferd' : 'xrechnung');
     header = {
       ...header,
-      invoice_format: dto.format ?? 'xrechnung',
-      pdf_business_case: dto.format === 'pdf' ? dto.business_case : null,
-      pdf_recipient_consent:
-        dto.format === 'pdf' && dto.recipient_consent === true,
+      invoice_format: format,
+      pdf_business_case: format === 'pdf' ? dto.business_case : null,
+      pdf_recipient_consent: format === 'pdf' && dto.recipient_consent === true,
     };
     if (
-      (dto.format === 'pdf' || dto.format === 'zugferd') &&
+      (format === 'pdf' || dto.format === 'zugferd') &&
       header.document_type !== 'invoice'
     )
       throw new BadRequestException({ error: 'unsupported_pdf_business_case' });
@@ -1329,11 +1318,14 @@ export class InvoicesService {
         ? item
         : { ...item, ...effectivePeriod(header, item) },
     );
+    // With monthly_services the discount rule runs here, before pending-tax
+    // acceptance, numbering and PDF; the contract registration repeats it.
     if (header.document_type !== 'quote')
       assertEditorFinalization(
         header,
         items,
-        dto.format === 'zugferd' ? 'xrechnung' : (dto.format ?? 'xrechnung'),
+        format,
+        dto.monthly_services !== undefined,
       );
     if (
       header.source_template_id &&
@@ -1384,7 +1376,7 @@ export class InvoicesService {
                   true,
                   header.pending_tax?.service_scope === 'monthly_services',
                 )
-              : assertFinalizable(header, items, dto.format === 'pdf'),
+              : assertFinalizable(header, items, format === 'pdf'),
         },
       );
     }
@@ -1426,11 +1418,11 @@ export class InvoicesService {
       invoicePeriodView(shape, dto.monthly_services ? completed : undefined),
     );
     const zugferdHybrid =
-      dto.format === 'zugferd'
+      format === 'zugferd' && header.document_type === 'invoice'
         ? await buildZugferdHybrid(shape, plainPdf)
         : null;
     const xml =
-      header.document_type === 'quote' || dto.format === 'pdf'
+      header.document_type === 'quote' || format === 'pdf'
         ? null
         : (zugferdHybrid?.xml ?? buildXrechnungXml(shape));
     const pdf = zugferdHybrid?.pdf ?? plainPdf;
@@ -1856,7 +1848,9 @@ export class InvoicesService {
       );
       const groups = marked.rows.length
         ? serviceGroups(header, items)
-        : rateGroups(items).sort((a, b) => a.rateKey - b.rateKey);
+        : rateGroups(items, header.document_settings?.discount).sort(
+            (a, b) => a.rateKey - b.rateKey,
+          );
       await this.assertInvoiceSourcesTx(tx, header);
       const paidRes = await tx.execute(
         sql`select coalesce(sum(amount), 0) as paid from invoice_payments where invoice_id = ${id} and tenant_id = ${tenantId()}`,
@@ -2093,6 +2087,10 @@ export class InvoicesService {
           payment_terms: header.payment_terms,
           ...(header.due_date ? { due_date: header.due_date } : {}),
           notes: header.notes ?? '',
+          // Quote texts and the document discount carry over to the invoice.
+          ...(header.document_settings
+            ? { document_settings: header.document_settings }
+            : {}),
           buyer_reference: header.buyer_snapshot.buyer_reference,
           items: items.map((it) => ({
             ...it,
@@ -2108,8 +2106,9 @@ export class InvoicesService {
         await this.freezeTx(tx, header, actor, 'sent');
       const newId = randomUUID();
       const number = `DRAFT-${newId}`;
-      await tx.execute(sql`insert into invoices (id, tenant_id, document_type, number, status, seller_snapshot, buyer_snapshot, contact_id, seller_contact_id, payment_terms, source_quote_id, issue_date, due_date, delivery_date, notes, net_total, tax_total, gross_total)
-        values (${newId}, ${tenantId()}, 'invoice', ${number}, 'draft', ${JSON.stringify(target.seller_snapshot)}, ${JSON.stringify(target.buyer_snapshot)}, ${target.contact_id}, ${target.seller_contact_id}, ${JSON.stringify(target.payment_terms)}, ${id}, ${target.issue_date}, ${target.due_date}, ${target.delivery_date ?? null}, ${target.notes}, ${target.net_total}, ${target.tax_total}, ${target.gross_total})`);
+      // New invoices default to ZUGFeRD, like POST and template copies.
+      await tx.execute(sql`insert into invoices (id, tenant_id, document_type, number, status, invoice_format, seller_snapshot, buyer_snapshot, contact_id, seller_contact_id, payment_terms, source_quote_id, issue_date, due_date, delivery_date, notes, document_settings, net_total, tax_total, gross_total)
+        values (${newId}, ${tenantId()}, 'invoice', ${number}, 'draft', 'zugferd', ${JSON.stringify(target.seller_snapshot)}, ${JSON.stringify(target.buyer_snapshot)}, ${target.contact_id}, ${target.seller_contact_id}, ${JSON.stringify(target.payment_terms)}, ${id}, ${target.issue_date}, ${target.due_date}, ${target.delivery_date ?? null}, ${target.notes}, ${target.document_settings ? JSON.stringify(target.document_settings) : null}, ${target.net_total}, ${target.tax_total}, ${target.gross_total})`);
       await this.insertItems(newId, target.items, tx);
       await tx.execute(
         sql`update invoices set status = 'accepted', updated_at = now() where id = ${id} and tenant_id = ${tenantId()}`,
@@ -2128,26 +2127,192 @@ export class InvoicesService {
 
   // -- PDF / XRechnung / Versand ----------------------------------------------
 
-  private assertLegacyQuoteFields(
+  /**
+   * Quotes are PDF offers, not e-invoices: they take the text and discount
+   * part of document_settings (subject, header_text, footer_text, discount)
+   * and nothing that belongs to issuing an invoice. undefined keeps the
+   * stored settings, null clears them, an object replaces them.
+   */
+  private quoteSettings(
     dto: CreateInvoiceDto | UpdateInvoiceDto,
-  ): void {
-    for (const key of [
-      'document_settings',
-      'recipient',
-      'document_ids',
-    ] as const)
+  ): DocumentSettings | null | undefined {
+    for (const key of ['recipient', 'document_ids'] as const)
       if (dto[key] !== undefined && dto[key] !== null)
         fail('draft', key, 'unsupported');
-    if (Array.isArray(dto.items))
-      dto.items.forEach((item, index) => {
-        if (!item || typeof item !== 'object') return;
-        if (item.name) fail('draft', `items.${index}.name`, 'unsupported');
-        if (item.discount)
-          fail('draft', `items.${index}.discount`, 'unsupported');
-      });
+    const raw = dto.document_settings as unknown;
+    if (raw === undefined || raw === null) return raw;
+    const object = record(raw);
+    if (!object) fail('draft', 'document_settings', 'invalid');
+    const issues: FieldIssue[] = [];
+    for (const key of Object.keys(object))
+      if (
+        !QUOTE_SETTING_KEYS.includes(key as (typeof QUOTE_SETTING_KEYS)[number])
+      )
+        issues.push(issue(`document_settings.${key}`, 'unsupported'));
+    const settings: DocumentSettings = {};
+    for (const [key, max] of [
+      ['subject', 300],
+      ['header_text', 10000],
+      ['footer_text', 10000],
+    ] as const) {
+      const text = optionalText(
+        object[key],
+        `document_settings.${key}`,
+        max,
+        issues,
+      );
+      if (text) settings[key] = text;
+    }
+    const discount = discountField(
+      object.discount,
+      'document_settings.discount',
+      issues,
+    );
+    if (discount) settings.discount = discount;
+    if (issues.length) throw new RequiredFieldsError('draft', issues);
+    return Object.keys(settings).length ? settings : null;
+  }
+
+  /**
+   * One merge rule for quote create, update and preview: undefined keeps the
+   * stored value, null clears it. A sent contact_id refreshes the buyer
+   * address with the same reader as invoice drafts (billing address first).
+   */
+  private async quoteContent(
+    exec: DbExecutor,
+    dto: CreateInvoiceDto | UpdateInvoiceDto,
+    header?: InvoiceRow,
+  ) {
+    const settingsInput = this.quoteSettings(dto);
+    const settings =
+      settingsInput === undefined
+        ? (header?.document_settings ?? null)
+        : settingsInput;
+    const seller =
+      dto.seller_snapshot ??
+      header?.seller_snapshot ??
+      (await this.quoteSellerSnapshot(dto));
+    const contactId =
+      dto.contact_id !== undefined
+        ? dto.contact_id
+        : (header?.contact_id ?? null);
+    let buyerBase = dto.buyer_snapshot;
+    if (!buyerBase && header && dto.contact_id === undefined)
+      buyerBase = header.buyer_snapshot;
+    else if (!buyerBase && contactId) {
+      buyerBase = await this.requiredFields.party(
+        exec,
+        contactId,
+        'customer',
+        false,
+      );
+      if (!buyerBase) throw new NotFoundException({ error: 'not_found' });
+    }
+    const storedReference = header?.buyer_snapshot?.buyer_reference;
+    const buyer = withBuyerReference(
+      buyerBase ?? {},
+      dto.buyer_reference ??
+        (typeof storedReference === 'string' &&
+        buyerBase !== header?.buyer_snapshot
+          ? storedReference
+          : undefined),
+    );
+    assertSnapshots(seller, buyer);
+    const items =
+      dto.items !== undefined || !header
+        ? this.normalizeItems(dto.items ?? [])
+        : (await this.loadItems(header.id, exec)).map((it) => ({
+            article_id: it.article_id,
+            name: it.name ?? null,
+            discount: it.discount ?? null,
+            description: it.description,
+            quantity: str(it.quantity),
+            unit: str(it.unit, 'Stk'),
+            net_price: num(it.net_price),
+            tax_rate: str(it.tax_rate),
+            service_period_start: it.service_period_start ?? null,
+            service_period_end: it.service_period_end ?? null,
+            tax_exemption_reason: it.tax_exemption_reason ?? null,
+          }));
+    const totals = computeTotals(items, settings?.discount);
+    const keep = <T>(value: T | undefined, current: T): T =>
+      value !== undefined ? value : current;
+    return {
+      settings,
+      seller,
+      buyer,
+      items,
+      totals,
+      contact_id: contactId,
+      seller_contact_id:
+        dto.seller_contact_id ?? header?.seller_contact_id ?? null,
+      issue_date: keep(dto.issue_date, header?.issue_date ?? null),
+      due_date: keep(dto.due_date, header?.due_date ?? null),
+      valid_until: keep(dto.valid_until, header?.valid_until ?? null),
+      delivery_date: keep(dto.delivery_date, header?.delivery_date ?? null),
+      payment_terms: keep(
+        dto.payment_terms as unknown,
+        header?.payment_terms ?? null,
+      ),
+      notes:
+        dto.notes !== undefined ? (dto.notes ?? '') : str(header?.notes ?? ''),
+    };
+  }
+
+  /** Live PDF of an unsaved quote; writes nothing. */
+  async previewQuote(dto: PreviewInvoiceDto): Promise<Buffer> {
+    for (const key of ['idempotency_key', 'expected_version'])
+      if ((dto as Record<string, unknown>)[key] !== undefined)
+        fail('draft', key, 'forbidden');
+    let header: InvoiceRow | undefined;
+    if (dto.invoice_id !== undefined) {
+      header = await this.loadHeader(String(dto.invoice_id));
+      if (header.document_type !== 'quote' || header.status !== 'draft')
+        throw new ConflictException({ error: 'invoice_locked' });
+    }
+    const quote = await this.quoteContent(this.db, dto, header);
+    const invoice = this.mapHeader({
+      ...(header ?? {}),
+      id: header?.id ?? '',
+      document_type: 'quote',
+      number: '',
+      status: 'draft',
+      source_quote_id: null,
+      seller_snapshot: quote.seller,
+      buyer_snapshot: quote.buyer,
+      contact_id: quote.contact_id,
+      seller_contact_id: quote.seller_contact_id,
+      payment_terms: quote.payment_terms,
+      issue_date: quote.issue_date,
+      due_date: quote.due_date,
+      valid_until: quote.valid_until,
+      delivery_date: quote.delivery_date,
+      notes: quote.notes,
+      document_settings: quote.settings,
+      net_total: quote.totals.net_total,
+      tax_total: quote.totals.tax_total,
+      gross_total: quote.totals.gross_total,
+      finalized_xml: null,
+      finalized_pdf_b64: null,
+      xml_sha256: null,
+      pdf_sha256: null,
+      created_at: '',
+      updated_at: '',
+    });
+    invoice.items = mapItems(
+      quote.items.map((item, index) => ({
+        ...item,
+        id: '',
+        invoice_id: '',
+        position: index + 1,
+      })),
+      quote.settings?.discount,
+    );
+    return buildPdfBuffer(invoicePeriodView(invoice));
   }
 
   async preview(dto: PreviewInvoiceDto): Promise<Buffer> {
+    if (dto.document_type === 'quote') return this.previewQuote(dto);
     const fields = await this.requiredFields.previewDraft({ ...dto });
     const invoice = this.mapHeader({
       ...fields,
@@ -2248,7 +2413,7 @@ export class InvoicesService {
     if (invoice.document_type === 'quote')
       throw new BadRequestException({ error: 'zugferd_invoice_only' });
     if (invoice.status === 'draft') {
-      assertEditorFinalization(invoice, invoice.items, 'xrechnung');
+      assertEditorFinalization(invoice, invoice.items, 'zugferd');
       return buildZugferdXml(invoice);
     }
     if (invoice.invoice_format !== 'zugferd')
@@ -2267,15 +2432,16 @@ export class InvoicesService {
     const invoice = await this.get(id, exec);
     if (invoice.document_type === 'quote')
       throw new BadRequestException({ error: 'xrechnung_invoice_only' });
+    // A draft's stored format is only its default; both previews stay available.
+    if (invoice.status === 'draft') {
+      assertEditorFinalization(invoice, invoice.items, 'xrechnung');
+      return buildXrechnungXml(invoice);
+    }
     if (
       invoice.invoice_format === 'pdf' ||
       invoice.invoice_format === 'zugferd'
     )
       throw new BadRequestException({ error: 'invoice_format_not_supported' });
-    if (invoice.status === 'draft') {
-      assertEditorFinalization(invoice, invoice.items, 'xrechnung');
-      return buildXrechnungXml(invoice);
-    }
     if (!invoice.finalized_xml || !invoice.xml_sha256)
       throw new ConflictException({ error: 'invoice_original_missing' });
     if (
@@ -2383,7 +2549,9 @@ export class InvoicesService {
           header.status === 'draft' &&
           needsSellerTaxOverride({
             ...header,
-            invoice_format: dto.format ?? 'xrechnung',
+            invoice_format:
+              dto.format ??
+              (header.invoice_format === 'zugferd' ? 'zugferd' : 'xrechnung'),
           }))
       ) {
         assertPendingOwner();
@@ -2540,7 +2708,8 @@ export class InvoicesService {
    * Kreis (`quote`) und verbrauchen den Rechnungskreis nicht mehr.
    */
   private async nextNumberTx(exec: DbExecutor, kind: string): Promise<string> {
-    const year = new Date().getFullYear();
+    // Calendar year in Berlin: the number range turns over at midnight there.
+    const year = Number(todayIso().slice(0, 4));
     await exec.execute(sql`select journal_lock_tenant(${tenantId()}::uuid)`);
     await exec.execute(
       sql`select pg_advisory_xact_lock(hashtextextended(${`number-range:${tenantId()}:${kind}`}, 0))`,
@@ -2676,6 +2845,7 @@ export class InvoicesService {
       v.rate,
       header.seller_snapshot,
       header.buyer_snapshot,
+      v.date,
     );
     if (v.reversalOf) {
       // General reversals preserve the source's exact tax facts and versions.
@@ -2709,6 +2879,7 @@ export class InvoicesService {
         invoice_payment_id: v.paymentId ?? null,
         invoice_correction_id: v.correctionId ?? null,
         invoice_refund_id: v.refundId ?? null,
+        reversal_of: v.reversalOf ?? null,
       },
       'posting',
     );
@@ -2892,7 +3063,9 @@ export class InvoicesService {
     );
     const groups = marked.rows.length
       ? serviceGroups(header, items)
-      : rateGroups(items).sort((a, b) => a.ratePct - b.ratePct);
+      : rateGroups(items, header.document_settings?.discount).sort(
+          (a, b) => a.ratePct - b.ratePct,
+        );
     if (!groups.length || groups.some((g) => ![7, 19].includes(g.ratePct)))
       throw new ConflictException({ error: 'unsupported_refund_tax_scope' });
     await this.assertInvoiceSourcesTx(exec, header);
@@ -2942,7 +3115,10 @@ export class InvoicesService {
           r.debit_framework !== '04' ||
           r.credit_framework !== '04',
       ) ||
-      rateGroups(await this.loadItems(header.id, exec)).some(
+      rateGroups(
+        await this.loadItems(header.id, exec),
+        header.document_settings?.discount,
+      ).some(
         (g) =>
           rows
             .filter(
@@ -2974,10 +3150,45 @@ export class InvoicesService {
     assertDate(dto.issue_date, 'issue_date');
     if (dto.legal_ground !== 'agreed_repayment' || !dto.reason?.trim())
       throw new BadRequestException({ error: 'unsupported_correction_ground' });
+    // Same command replay as payments: the same key with the same content
+    // returns the confirmed correction, other content is rejected. A lost
+    // answer therefore never leads to a second correction attempt.
+    if (dto.idempotency_key !== undefined)
+      assertIdempotencyKey(dto.idempotency_key);
+    const commandHash = createHash('sha256')
+      .update(
+        JSON.stringify([
+          id,
+          dto.issue_date,
+          dto.legal_ground,
+          dto.reason,
+          dto.document_id,
+          dto.vat_pending_account_id,
+        ]),
+      )
+      .digest('hex');
     await this.databaseService.transaction(async (tx) => {
+      // Tenant lock first, as for payments, so the replay check and the
+      // correction run under the same lock.
+      await tx.execute(sql`select journal_lock_tenant(${tenantId()})`);
+      if (dto.idempotency_key !== undefined) {
+        const prior = await tx.execute(
+          sql`select after from audit_events where tenant_id=${tenantId()}
+          and entity='invoice_correction_command' and action='invoice.correction.committed'
+          and entity_id=${dto.idempotency_key}::uuid order by occurred_at,id limit 1`,
+        );
+        const known = (
+          prior.rows[0] as
+            { after: { invoice_id?: string; hash?: string } | null } | undefined
+        )?.after;
+        if (known) {
+          if (known.invoice_id !== id || known.hash !== commandHash)
+            throw new ConflictException({ error: 'idempotency_conflict' });
+          return;
+        }
+      }
       const header = await this.lockHeader(tx, id);
       await this.assertNotMonthly(tx, id);
-      await tx.execute(sql`select journal_lock_tenant(${tenantId()})`);
       if (
         !['final', 'sent', 'partial', 'paid', 'overdue'].includes(header.status)
       )
@@ -3157,6 +3368,18 @@ export class InvoicesService {
           cash_refunded: 0,
         },
       });
+      if (dto.idempotency_key !== undefined)
+        await writeAudit(tx, {
+          actor,
+          action: 'invoice.correction.committed',
+          entity: 'invoice_correction_command',
+          entityId: dto.idempotency_key,
+          after: {
+            invoice_id: id,
+            correction_id: correctionId,
+            hash: commandHash,
+          },
+        });
     });
     return this.getCorrection(id);
   }
@@ -3392,6 +3615,7 @@ export class InvoicesService {
     exec: DbExecutor,
     header: InvoiceRow,
     actor: string,
+    userReason?: string,
   ): Promise<void> {
     await this.assertNotMonthly(exec, header.id);
     const payments = await exec.execute(
@@ -3413,6 +3637,8 @@ export class InvoicesService {
       header,
       actor,
       date,
+      undefined,
+      userReason,
     );
     for (const row of result.rows as Array<{
       id: string;
@@ -3450,6 +3676,7 @@ export class InvoicesService {
     actor: string,
     date: string,
     evidence?: CorrectionDto & { document_sha256: string },
+    userReason?: string,
   ): Promise<string> {
     if (
       (header.invoice_format !== 'pdf' && !header.finalized_xml) ||
@@ -3458,33 +3685,54 @@ export class InvoicesService {
       throw new ConflictException({ error: 'invoice_original_missing' });
     const id = randomUUID();
     const number = await this.nextNumberTx(exec, 'invoice');
+    const fullCancellation = `Vollständige Stornierung der Rechnung ${header.number} vom ${header.issue_date}.`;
     const reason =
       evidence?.reason ??
-      `Vollständige Stornierung der Rechnung ${header.number} vom ${header.issue_date}.`;
+      (userReason
+        ? `${fullCancellation} Grund: ${userReason}`
+        : fullCancellation);
+    // The cancellation keeps texts, discounts and the language, but never the
+    // cash discount or the direct-debit announcement of the original. A debit
+    // is refunded by credit transfer (BT-81 58), which needs a valid IBAN;
+    // without one the PDF names no payment method.
+    const original = header.document_settings ?? null;
+    let sellerIban = true;
+    if (original?.payment_method === 'direct_debit')
+      try {
+        sellerIbanOf(header.seller_snapshot);
+      } catch {
+        sellerIban = false;
+      }
+    const settings: DocumentSettings | null = original && {
+      ...original,
+      cash_discount: null,
+      ...(original.payment_method === 'direct_debit'
+        ? { payment_method: sellerIban ? 'bank_transfer' : undefined }
+        : {}),
+      ...(original.service_timing?.mode === 'issue_date'
+        ? { service_timing: { mode: 'date' as const } }
+        : {}),
+    };
     const shape = this.mapHeader({
       ...header,
       id,
       number,
       issue_date: date,
-      ...(header.document_settings?.service_timing?.mode === 'issue_date'
-        ? {
-            delivery_date: header.issue_date,
-            document_settings: {
-              ...header.document_settings,
-              service_timing: { mode: 'date' as const },
-            },
-          }
+      document_settings: settings,
+      ...(original?.service_timing?.mode === 'issue_date'
+        ? { delivery_date: header.issue_date }
         : {}),
       due_date: date,
       notes: reason,
       paid_sum: 0,
     });
-    shape.items = (await this.loadItems(header.id, exec)).map((item) =>
-      mapItem(
+    shape.items = mapItems(
+      (await this.loadItems(header.id, exec)).map((item) =>
         header.document_settings?.service_timing?.mode === 'issue_date'
           ? { ...item, ...effectivePeriod(header, item) }
           : item,
       ),
+      header.document_settings?.discount,
     );
     shape.correction_of = { id: header.id, number: header.number };
     const correctionPlainPdf = await pdfkitBuffer(invoicePeriodView(shape));
@@ -3740,6 +3988,8 @@ export class InvoicesService {
   normalizeItems(
     raw: {
       article_id?: string | null;
+      name?: string | null;
+      discount?: Discount | null;
       description?: string;
       quantity?: string | number | null;
       unit?: string;
@@ -3752,6 +4002,8 @@ export class InvoicesService {
     }[],
   ): {
     article_id: string | null;
+    name: string | null;
+    discount: Discount | null;
     description: string;
     quantity: string;
     unit: string;
@@ -3763,8 +4015,20 @@ export class InvoicesService {
   }[] {
     if (!Array.isArray(raw) || raw.length > 200)
       throw new BadRequestException({ error: 'too_many_invoice_items' });
-    return raw.map((it) => {
-      if (!it.description || !String(it.description).trim()) {
+    const issues: FieldIssue[] = [];
+    const items = raw.map((it, index) => {
+      // Title and line discount follow the invoice item rules.
+      const name =
+        optionalText(it.name, `items.${index}.name`, 300, issues)?.trim() ||
+        null;
+      const discount = discountField(
+        it.discount,
+        `items.${index}.discount`,
+        issues,
+      );
+      const description =
+        typeof it.description === 'string' ? it.description : '';
+      if (!name && !description.trim()) {
         throw new BadRequestException({ error: 'invalid_item_description' });
       }
       const quantity = str(it.quantity ?? '1', '1') || '1';
@@ -3785,13 +4049,15 @@ export class InvoicesService {
         Number(quantity.replace(',', '.')) > 99999999 ||
         !Number.isSafeInteger(netPrice) ||
         netPrice < 0 ||
-        it.description.length > 2000 ||
+        description.length > 2000 ||
         (it.unit?.length ?? 0) > 32
       )
         throw new BadRequestException({ error: 'invalid_invoice_item' });
       return {
         article_id: it.article_id ?? null,
-        description: String(it.description),
+        name,
+        discount,
+        description,
         // Canonicalize only after the legacy quote grammar and bounds pass.
         quantity: (() => {
           const [whole, fraction = ''] = quantity
@@ -3809,12 +4075,16 @@ export class InvoicesService {
         tax_exemption_reason: it.tax_exemption_reason,
       };
     });
+    if (issues.length) throw new RequiredFieldsError('draft', issues);
+    return items;
   }
 
   async insertItems(
     invoiceId: string,
     items: {
       article_id: string | null;
+      name?: string | null;
+      discount?: Discount | null;
       description: string;
       quantity: string | null;
       unit: string;
@@ -3834,13 +4104,21 @@ export class InvoicesService {
         await assertWorkflowRecordActive(db, 'article', it.article_id);
       pos += 1;
       await db.execute(
-        sql`insert into invoice_items (id, tenant_id, invoice_id, position, article_id, description, quantity, unit, net_price, tax_rate, service_period_start, service_period_end, tax_exemption_reason)
-          values (${randomUUID()}, ${tenantId()}, ${invoiceId}, ${pos}, ${it.article_id}, ${it.description},
+        sql`insert into invoice_items (id, tenant_id, invoice_id, position, article_id, name, discount, description, quantity, unit, net_price, tax_rate, service_period_start, service_period_end, tax_exemption_reason)
+          values (${randomUUID()}, ${tenantId()}, ${invoiceId}, ${pos}, ${it.article_id}, ${it.name ?? null}, ${it.discount ? JSON.stringify(it.discount) : null}, ${it.description},
             ${it.quantity}, ${it.unit}, ${it.net_price}, ${it.tax_rate}, ${it.service_period_start ?? null}, ${it.service_period_end ?? null}, ${it.tax_exemption_reason ?? null})`,
       );
     }
   }
 }
+
+/** document_settings keys a quote accepts (see quoteSettings). */
+const QUOTE_SETTING_KEYS = [
+  'subject',
+  'header_text',
+  'footer_text',
+  'discount',
+] as const;
 
 export function assertSnapshots(seller: unknown, buyer: unknown): void {
   for (const snap of [seller, buyer]) {
@@ -4124,8 +4402,21 @@ export function buildXrechnungXml(invoice: InvoiceShape): string {
   if (!sellerVatId && !sellerTaxNo) {
     throw new BadRequestException({ error: 'missing_seller_tax_id' });
   }
-  const sellerIban = sellerIbanOf(seller);
-  const sellerBic = snapStr(seller, 'bic').replace(/\s/g, '').toUpperCase();
+  if (invoice.items.length === 0) {
+    throw new BadRequestException({ error: 'empty_items' });
+  }
+  const content = xmlInvoiceContent(
+    invoice,
+    'xrechnung',
+    'xrechnung_amounts_inconsistent',
+  );
+  // BT-84 is mandatory only for credit transfers (BR-61, BR-DE-23).
+  const sellerIban =
+    content.paymentMeansCode === '58' ? sellerIbanOf(seller) : '';
+  const sellerBic = sellerIban
+    ? snapStr(seller, 'bic').replace(/\s/g, '').toUpperCase()
+    : '';
+  const buyerExtra = snapStr(buyer, 'address_extra');
   const buyerRef = buyerReferenceOf(buyer);
   if (!buyerRef) {
     throw new BadRequestException({ error: 'missing_buyer_reference' });
@@ -4144,6 +4435,7 @@ export function buildXrechnungXml(invoice: InvoiceShape): string {
   let billingPeriod = '';
   let timingNote = '';
   let delivery = '';
+  const english = invoice.document_settings?.language === 'en';
   if (timingMode === 'month') {
     const month = invoice.document_settings?.service_timing?.month;
     if (!month || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month))
@@ -4152,12 +4444,14 @@ export function buildXrechnungXml(invoice: InvoiceShape): string {
     const last = new Date(`${start}T00:00:00Z`);
     last.setUTCMonth(last.getUTCMonth() + 1, 0);
     billingPeriod = periodXml(start, last.toISOString().slice(0, 10));
-    const label = new Intl.DateTimeFormat('de-DE', {
+    const label = new Intl.DateTimeFormat(english ? 'en-GB' : 'de-DE', {
       month: 'long',
       year: 'numeric',
       timeZone: 'UTC',
     }).format(new Date(`${start}T00:00:00Z`));
-    timingNote = `Leistungsmonat: ${label}. Die Grenzen des Abrechnungszeitraums bilden ausschließlich den Kalendermonat maschinell ab, keine taggenauen tatsächlichen Leistungsdaten. Die Monatsangabe bestätigt keinen Leistungsabschluss. Abweichende Leistungszeiträume sind je Position angegeben.`;
+    timingNote = english
+      ? `Service month: ${label}. The billing period limits only represent the calendar month in machine-readable form, not exact actual service dates. The month does not confirm completion of the service. Deviating service periods are stated per line.`
+      : `Leistungsmonat: ${label}. Die Grenzen des Abrechnungszeitraums bilden ausschließlich den Kalendermonat maschinell ab, keine taggenauen tatsächlichen Leistungsdaten. Die Monatsangabe bestätigt keinen Leistungsabschluss. Abweichende Leistungszeiträume sind je Position angegeben.`;
   } else if (
     timingMode === 'range' ||
     (!timingMode &&
@@ -4184,8 +4478,9 @@ export function buildXrechnungXml(invoice: InvoiceShape): string {
       delivery = '';
     }
     if (timingMode === 'issue_date')
-      timingNote =
-        'Leistungsdatum entspricht Rechnungsdatum. Diese Datumsangabe bestätigt keinen Leistungsabschluss.';
+      timingNote = english
+        ? 'Date of supply equals invoice date. This date does not confirm completion of the service.'
+        : 'Leistungsdatum entspricht Rechnungsdatum. Diese Datumsangabe bestätigt keinen Leistungsabschluss.';
   }
   const issue = (invoice.issue_date ?? '').replaceAll('-', '');
   if (!/^\d{8}$/.test(issue)) {
@@ -4205,20 +4500,12 @@ export function buildXrechnungXml(invoice: InvoiceShape): string {
       );
     }
   }
-  const byRate = new Map<number, { net: number; tax: number }>();
-  for (const it of invoice.items) {
-    const rate = Number(it.tax_rate);
-    if (!Number.isFinite(rate)) {
+  for (const it of invoice.items)
+    if (!Number.isFinite(Number(it.tax_rate)))
       throw new BadRequestException({ error: 'bad_tax_rate' });
-    }
-    const agg = byRate.get(rate) ?? { net: 0, tax: 0 };
-    agg.net += completeAmount(it.line_net);
-    agg.tax = roundMinor(taxFromNet(agg.net, rate), 2);
-    byRate.set(rate, agg);
-  }
-  const taxBlocks = [...byRate.entries()]
-    .sort((a, b) => a[0] - b[0])
-    .map(([rate, v]) => {
+  const taxBlocks = [...content.groups]
+    .sort((a, b) => a.rate - b.rate)
+    .map(({ rate, ...v }) => {
       const cat = vatCategoryOf(rate);
       const reason = '';
       return `    <ram:ApplicableTradeTax>
@@ -4231,7 +4518,8 @@ export function buildXrechnungXml(invoice: InvoiceShape): string {
     })
     .join('\n');
   const lines = invoice.items
-    .map((it) => {
+    .map((it, index) => {
+      const line = content.lines[index];
       const rate = Number(it.tax_rate);
       const cat = vatCategoryOf(rate);
       const qty = String(it.quantity).trim();
@@ -4244,34 +4532,48 @@ export function buildXrechnungXml(invoice: InvoiceShape): string {
           : '';
       return `    <ram:IncludedSupplyChainTradeLineItem>
       <ram:AssociatedDocumentLineDocument><ram:LineID>${it.position}</ram:LineID></ram:AssociatedDocumentLineDocument>
-      <ram:SpecifiedTradeProduct><ram:Name>${escXml(it.description)}</ram:Name></ram:SpecifiedTradeProduct>
+      <ram:SpecifiedTradeProduct><ram:Name>${escXml(line.name)}</ram:Name>${line.description ? `<ram:Description>${escXml(line.description)}</ram:Description>` : ''}</ram:SpecifiedTradeProduct>
       <ram:SpecifiedLineTradeAgreement><ram:NetPriceProductTradePrice><ram:ChargeAmount>${formatPlain(completeAmount(it.net_price), 4)}</ram:ChargeAmount></ram:NetPriceProductTradePrice></ram:SpecifiedLineTradeAgreement>
       <ram:SpecifiedLineTradeDelivery><ram:BilledQuantity unitCode="${unitCodeOf(it.unit)}">${escXml(qty)}</ram:BilledQuantity></ram:SpecifiedLineTradeDelivery>
       <ram:SpecifiedLineTradeSettlement>
-        <ram:ApplicableTradeTax><ram:TypeCode>VAT</ram:TypeCode><ram:CategoryCode>${cat}</ram:CategoryCode><ram:RateApplicablePercent>${String(rate)}</ram:RateApplicablePercent></ram:ApplicableTradeTax>${linePeriod}
-        <ram:SpecifiedTradeSettlementLineMonetarySummation><ram:LineTotalAmount>${formatPlain(completeAmount(it.line_net))}</ram:LineTotalAmount></ram:SpecifiedTradeSettlementLineMonetarySummation>
+        <ram:ApplicableTradeTax><ram:TypeCode>VAT</ram:TypeCode><ram:CategoryCode>${cat}</ram:CategoryCode><ram:RateApplicablePercent>${String(rate)}</ram:RateApplicablePercent></ram:ApplicableTradeTax>${linePeriod}${lineAllowanceXml(line.allowance)}
+        <ram:SpecifiedTradeSettlementLineMonetarySummation><ram:LineTotalAmount>${formatPlain(line.lineNet)}</ram:LineTotalAmount></ram:SpecifiedTradeSettlementLineMonetarySummation>
       </ram:SpecifiedLineTradeSettlement>
     </ram:IncludedSupplyChainTradeLineItem>`;
     })
     .join('\n');
   const paid = Math.max(0, Math.round(Number(invoice.paid_sum ?? 0)));
-  const gross = Math.round(Number(invoice.gross_total ?? 0));
+  const gross = content.grandTotal;
   const prepaid =
     paid > 0
       ? `\n        <ram:TotalPrepaidAmount>${formatPlain(paid)}</ram:TotalPrepaidAmount>`
       : '';
   const dueDate = (invoice.due_date ?? '').replaceAll('-', '');
+  // One BG-? terms element (CII-SR-452): BT-20 text and BT-9 together.
+  const termsDue = /^\d{8}$/.test(dueDate) && !paid;
   const paymentTerms =
-    /^\d{8}$/.test(dueDate) && !paid
-      ? `\n      <ram:SpecifiedTradePaymentTerms><ram:DueDateDateTime><udt:DateTimeString format="102">${dueDate}</udt:DateTimeString></ram:DueDateDateTime></ram:SpecifiedTradePaymentTerms>`
+    termsDue || content.termsText
+      ? `\n      <ram:SpecifiedTradePaymentTerms>${content.termsText ? `<ram:Description>${escXml(content.termsText)}</ram:Description>` : ''}${termsDue ? `<ram:DueDateDateTime><udt:DateTimeString format="102">${dueDate}</udt:DateTimeString></ram:DueDateDateTime>` : ''}</ram:SpecifiedTradePaymentTerms>`
       : '';
+  const documentAllowances = content.documentAllowances
+    .map(
+      (allowance) =>
+        `\n      <ram:SpecifiedTradeAllowanceCharge><ram:ChargeIndicator><udt:Indicator>false</udt:Indicator></ram:ChargeIndicator><ram:ActualAmount>${formatPlain(allowance.amount)}</ram:ActualAmount><ram:ReasonCode>95</ram:ReasonCode><ram:Reason>${escXml(allowance.reason)}</ram:Reason><ram:CategoryTradeTax><ram:TypeCode>VAT</ram:TypeCode><ram:CategoryCode>${vatCategoryOf(allowance.rate)}</ram:CategoryCode><ram:RateApplicablePercent>${String(allowance.rate)}</ram:RateApplicablePercent></ram:CategoryTradeTax></ram:SpecifiedTradeAllowanceCharge>`,
+    )
+    .join('');
+  const notes = [...content.notes, ...(timingNote ? [timingNote] : [])]
+    .map(
+      (note) =>
+        `\n    <ram:IncludedNote><ram:Content>${escXml(note)}</ram:Content></ram:IncludedNote>`,
+    )
+    .join('');
   return `<?xml version="1.0" encoding="UTF-8"?>
 <rsm:CrossIndustryInvoice xmlns:rsm="urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100" xmlns:ram="urn:un:unece:uncefact:data:standard:ReusableAggregateBusinessInformationEntity:100" xmlns:udt="urn:un:unece:uncefact:data:standard:UnqualifiedDataType:100">
   <rsm:ExchangedDocumentContext><ram:BusinessProcessSpecifiedDocumentContextParameter><ram:ID>urn:factur-x.eu:1p0:basic</ram:ID></ram:BusinessProcessSpecifiedDocumentContextParameter><ram:GuidelineSpecifiedDocumentContextParameter><ram:ID>urn:cen.eu:en16931:2017#compliant#urn:xeinkauf.de:kosit:xrechnung_3.0</ram:ID></ram:GuidelineSpecifiedDocumentContextParameter></rsm:ExchangedDocumentContext>
   <rsm:ExchangedDocument>
     <ram:ID>${escXml(invoice.number)}</ram:ID>
     <ram:TypeCode>${invoice.correction_of ? '381' : '380'}</ram:TypeCode>
-    <ram:IssueDateTime><udt:DateTimeString format="102">${issue}</udt:DateTimeString></ram:IssueDateTime>${timingNote ? `\n    <ram:IncludedNote><ram:Content>${escXml(timingNote)}</ram:Content></ram:IncludedNote>` : ''}
+    <ram:IssueDateTime><udt:DateTimeString format="102">${issue}</udt:DateTimeString></ram:IssueDateTime>${notes}
   </rsm:ExchangedDocument>
   <rsm:SupplyChainTradeTransaction>
 ${lines}
@@ -4280,14 +4582,14 @@ ${lines}
       <ram:SellerTradeParty>
         <ram:ID>${escXml(sellerVatId || sellerTaxNo)}</ram:ID>
         <ram:Name>${escXml(sellerName)}</ram:Name>
-        <ram:DefinedTradeContact><ram:PersonName>${escXml(sellerName)}</ram:PersonName><ram:TelephoneUniversalCommunication><ram:CompleteNumber>${escXml(sellerPhone)}</ram:CompleteNumber></ram:TelephoneUniversalCommunication><ram:EmailURIUniversalCommunication><ram:URIID schemeID="EM">${escXml(sellerEmail)}</ram:URIID></ram:EmailURIUniversalCommunication></ram:DefinedTradeContact>
+        <ram:DefinedTradeContact><ram:PersonName>${escXml(content.contactPerson ?? sellerName)}</ram:PersonName><ram:TelephoneUniversalCommunication><ram:CompleteNumber>${escXml(sellerPhone)}</ram:CompleteNumber></ram:TelephoneUniversalCommunication><ram:EmailURIUniversalCommunication><ram:URIID schemeID="EM">${escXml(sellerEmail)}</ram:URIID></ram:EmailURIUniversalCommunication></ram:DefinedTradeContact>
         <ram:PostalTradeAddress><ram:PostcodeCode>${escXml(sellerZip)}</ram:PostcodeCode><ram:LineOne>${escXml(sellerStreet)}</ram:LineOne><ram:CityName>${escXml(sellerCity)}</ram:CityName><ram:CountryID>${sellerCountry}</ram:CountryID></ram:PostalTradeAddress>
         <ram:URIUniversalCommunication><ram:URIID schemeID="EM">${escXml(sellerEmail)}</ram:URIID></ram:URIUniversalCommunication>
 ${sellerRegs.join('\n')}
       </ram:SellerTradeParty>
       <ram:BuyerTradeParty>
         <ram:Name>${escXml(buyerName)}</ram:Name>
-        <ram:PostalTradeAddress><ram:PostcodeCode>${escXml(buyerZip)}</ram:PostcodeCode><ram:LineOne>${escXml(buyerStreet)}</ram:LineOne><ram:CityName>${escXml(buyerCity)}</ram:CityName><ram:CountryID>${buyerCountry}</ram:CountryID></ram:PostalTradeAddress>
+        <ram:PostalTradeAddress><ram:PostcodeCode>${escXml(buyerZip)}</ram:PostcodeCode><ram:LineOne>${escXml(buyerStreet)}</ram:LineOne>${buyerExtra ? `<ram:LineTwo>${escXml(buyerExtra)}</ram:LineTwo>` : ''}<ram:CityName>${escXml(buyerCity)}</ram:CityName><ram:CountryID>${buyerCountry}</ram:CountryID></ram:PostalTradeAddress>
 ${buyerEmail ? `        <ram:URIUniversalCommunication><ram:URIID schemeID="EM">${escXml(buyerEmail)}</ram:URIID></ram:URIUniversalCommunication>\n` : ''}      </ram:BuyerTradeParty>
     </ram:ApplicableHeaderTradeAgreement>
     <ram:ApplicableHeaderTradeDelivery>
@@ -4296,22 +4598,21 @@ ${buyerEmail ? `        <ram:URIUniversalCommunication><ram:URIID schemeID="EM">
     <ram:ApplicableHeaderTradeSettlement>
       <ram:InvoiceCurrencyCode>EUR</ram:InvoiceCurrencyCode>
       <ram:SpecifiedTradeSettlementPaymentMeans>
-        <ram:TypeCode>58</ram:TypeCode>
-        <ram:PayeePartyCreditorFinancialAccount><ram:IBANID>${sellerIban}</ram:IBANID></ram:PayeePartyCreditorFinancialAccount>${sellerBic ? `\n        <ram:PayeeSpecifiedCreditorFinancialInstitution><ram:BICID>${escXml(sellerBic)}</ram:BICID></ram:PayeeSpecifiedCreditorFinancialInstitution>` : ''}
+        <ram:TypeCode>${content.paymentMeansCode}</ram:TypeCode>${sellerIban ? `\n        <ram:PayeePartyCreditorFinancialAccount><ram:IBANID>${sellerIban}</ram:IBANID></ram:PayeePartyCreditorFinancialAccount>` : ''}${sellerBic ? `\n        <ram:PayeeSpecifiedCreditorFinancialInstitution><ram:BICID>${escXml(sellerBic)}</ram:BICID></ram:PayeeSpecifiedCreditorFinancialInstitution>` : ''}
       </ram:SpecifiedTradeSettlementPaymentMeans>
-${taxBlocks}${billingPeriod ? `\n      ${billingPeriod}` : ''}${paymentTerms}
+${taxBlocks}${billingPeriod ? `\n      ${billingPeriod}` : ''}${documentAllowances}${paymentTerms}
       <ram:SpecifiedTradeSettlementHeaderMonetarySummation>
-        <ram:LineTotalAmount>${formatPlain(completeAmount(invoice.net_total))}</ram:LineTotalAmount>
-        <ram:TaxBasisTotalAmount>${formatPlain(completeAmount(invoice.net_total))}</ram:TaxBasisTotalAmount>
-        <ram:TaxTotalAmount currencyID="EUR">${formatPlain(completeAmount(invoice.tax_total))}</ram:TaxTotalAmount>
-        <ram:GrandTotalAmount>${formatPlain(completeAmount(invoice.gross_total))}</ram:GrandTotalAmount>${prepaid}
+        <ram:LineTotalAmount>${formatPlain(content.lineTotal)}</ram:LineTotalAmount>${content.allowanceTotal ? `\n        <ram:AllowanceTotalAmount>${formatPlain(content.allowanceTotal)}</ram:AllowanceTotalAmount>` : ''}
+        <ram:TaxBasisTotalAmount>${formatPlain(content.taxBasisTotal)}</ram:TaxBasisTotalAmount>
+        <ram:TaxTotalAmount currencyID="EUR">${formatPlain(content.taxTotal)}</ram:TaxTotalAmount>
+        <ram:GrandTotalAmount>${formatPlain(content.grandTotal)}</ram:GrandTotalAmount>${prepaid}
         <ram:DuePayableAmount>${formatPlain(Math.max(0, gross - paid))}</ram:DuePayableAmount>
       </ram:SpecifiedTradeSettlementHeaderMonetarySummation>${
         invoice.correction_of
           ? `
       <ram:InvoiceReferencedDocument><ram:IssuerAssignedID>${escXml(invoice.correction_of.number)}</ram:IssuerAssignedID></ram:InvoiceReferencedDocument>`
           : ''
-      }
+      }${content.accountingReference ? `\n      ${accountingReferenceXml(content.accountingReference)}` : ''}
     </ram:ApplicableHeaderTradeSettlement>
   </rsm:SupplyChainTradeTransaction>
 </rsm:CrossIndustryInvoice>`;

@@ -556,8 +556,8 @@ export async function masterDataDeleteReasons(
     for (const [key, { rel, id }] of wantLinks)
       byRel.set(rel, [...(byRel.get(rel) ?? []), { key, id }]);
     for (const [rel, wanted] of byRel) {
-      parts.push(sql`select 'l', p.key, ${rel}::text, ${rel === catalog.rels.invoices ? 'invoices' : 'bookings'}::text,
-        ${rowJson(catalog, rel, 'r')}::text
+      parts.push(sql`select 'l' as kind, p.key as key, ${rel}::text as rel, ${rel === catalog.rels.invoices ? 'invoices' : 'bookings'}::text as name,
+        ${rowJson(catalog, rel, 'r')}::text as raw
         from jsonb_to_recordset(${JSON.stringify(wanted)}::jsonb) p(key text, id text)
         join ${sql.raw(rel)} r on r.tenant_id=${tenant}::uuid and r.id::text=p.id`);
       for (const { key } of wanted) links.set(key, null);

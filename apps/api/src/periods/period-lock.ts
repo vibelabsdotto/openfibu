@@ -13,6 +13,10 @@ import {
   lockPosting,
   writePosting,
 } from '../bookings/posting';
+import {
+  liabilityBalances,
+  liabilitySettlementFindings,
+} from '../bookings/kontierung-preview';
 
 export const PERIOD_LOCK_VERSION = 'period-lock-v1';
 export interface PeriodLockInput {
@@ -106,6 +110,13 @@ export async function inspectPeriodLock(
       message:
         'Zuerst die Zahlungsperiode der zugehörigen Vorauszahlung prüfen und festschreiben.',
     });
+  // Verbindlichkeitsausgleich: Belege der ausgewählten Entwürfe dürfen nicht
+  // doppelt oder ohne offenen Posten ausgeglichen sein (3300 bliebe im Soll).
+  blocking_issues.push(
+    ...liabilitySettlementFindings(
+      await liabilityBalances(tx, tenant, { bookingIds: ids }),
+    ),
+  );
   // Bank heads are sources and never posted. Their original review is written
   // by this lock when a valid bank original is linked; otherwise the head
   // blocks the lock exactly as booking controls report it.
@@ -152,13 +163,13 @@ export async function inspectPeriodLock(
       id: period,
       code: 'period_not_ended',
       message:
-        'Die Periode ist noch nicht abgelaufen und kann erst nach Monatsende gesperrt werden.',
+        'Der Monat ist noch nicht abgelaufen und kann erst nach Monatsende gesperrt werden.',
     });
   if (state.locked)
     blocking_issues.unshift({
       id: period,
       code: 'period_locked',
-      message: 'Die Periode ist bereits gesperrt.',
+      message: 'Der Monat ist bereits gesperrt.',
     });
   const fingerprint = createHash('sha256')
     .update(

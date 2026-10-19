@@ -3,7 +3,9 @@ import type { DbExecutor } from '../common/audit';
 import { inspectBookingEvidence } from '../common/booking-evidence';
 import {
   isNoVatPurchaseFields,
+  isNoVatPurchaseRuleRow,
   NO_VAT_PURCHASE_RULE_VERSION,
+  TAX_RULE_VERSION_2027,
   taxCaseIssues,
   type TaxIssue,
 } from '../common/tax-cases';
@@ -30,6 +32,9 @@ interface NoVatLookups {
 const eligible = (row: Record<string, unknown>) =>
   isNoVatPurchaseFields(readTaxFields(row)) ||
   row.tax_rule_version === NO_VAT_PURCHASE_RULE_VERSION;
+/** 2026.2 rows, and 2027.1 rows with the no-VAT purchase facts. */
+const noVatRuleRow = (row: Record<string, unknown>) =>
+  isNoVatPurchaseRuleRow(row.tax_rule_version, readTaxFields(row));
 
 /** The new rule has no SQL calculator. Resolve accounts in the same tenant and
  * run the shared semantic gate before recognizing an empty component plan.
@@ -206,10 +211,10 @@ export async function readNoVatPurchasePlans(
 ): Promise<NoVatPurchasePlans> {
   const found =
     await tx.execute(sql`select * from bookings where tenant_id=${tenant}
-    and tax_rule_version=${NO_VAT_PURCHASE_RULE_VERSION}`);
+    and tax_rule_version in (${NO_VAT_PURCHASE_RULE_VERSION},${TAX_RULE_VERSION_2027})`);
   const rows = (
     found.rows as Array<Record<string, unknown> & { id: string }>
-  ).filter(eligible);
+  ).filter((row) => noVatRuleRow(row) && eligible(row));
   const plans: NoVatPurchasePlans = {};
   if (rows.length === 0) return plans;
   const lookups = await readNoVatLookups(tx, tenant, rows);
@@ -247,10 +252,7 @@ export async function resolveNoVatComponentValidity(
   rows: Record<string, unknown>[],
 ): Promise<void> {
   for (const row of rows) {
-    if (
-      row.tax_rule_version === NO_VAT_PURCHASE_RULE_VERSION &&
-      typeof row.id === 'string'
-    ) {
+    if (noVatRuleRow(row) && typeof row.id === 'string') {
       row.tax_components_valid = await taxComponentsValid(tx, tenant, row.id);
       if (['posted', 'reversed'].includes(String(row.status))) {
         const evidence = await inspectBookingEvidence(tx, row.id, tenant);

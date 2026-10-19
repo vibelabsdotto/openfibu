@@ -6,6 +6,12 @@ import { tenantId } from '../common/tenant';
 import { OPEN_ITEM_STATUSES } from '../invoices/invoice-math';
 import { supplementAccepted } from '../invoices/tax-completion-query';
 import { invoiceSentStatus } from '../invoices/invoice-send-state';
+import {
+  berlinToday,
+  reminderBlockedReason,
+  reminderDelivered,
+  type ReminderBlockedReason,
+} from '../reminders/reminder-email';
 
 interface ExecResult {
   rows: unknown[];
@@ -42,7 +48,18 @@ export interface OpenItem {
   paid_sum_eur: string;
   remaining: number;
   remaining_eur: string;
-  reminder_blocked_reason: 'pending_tax_completion_required' | null;
+  /** False: issued but never sent. Offer "send invoice", not a reminder. */
+  sent: boolean;
+  /** Due date before today in Berlin. */
+  overdue: boolean;
+  /** Same rule as GET /v1/reminders/due: never sent first, then tax supplement. */
+  reminder_blocked_reason: ReminderBlockedReason;
+  /**
+   * Next step for an overdue item: `send_invoice` when it was issued but never
+   * sent (reason `invoice_not_sent`), `remind` when a reminder is possible,
+   * otherwise null (not overdue yet, or blocked by an open tax supplement).
+   */
+  next_action: 'send_invoice' | 'remind' | null;
 }
 
 /** Offene Posten: sent|partial|overdue-Rechnungen mit Restbetrag (CONTRACT §4/§8). */
@@ -65,10 +82,20 @@ export class OpenItemsService {
         )})
         order by i.due_date asc nulls last`,
     );
+    const today = berlinToday();
     return (result.rows as OpenItemRow[])
       .map((r) => {
         const gross = num(r['gross_total']);
         const paid = num(r['paid_sum']);
+        const state = {
+          status: String(r['status']),
+          pending_tax: r.pending_tax === true,
+          supplement_accepted: r.supplement_accepted === true,
+        };
+        const due =
+          r['due_date'] === null || r['due_date'] === undefined
+            ? null
+            : String(r['due_date']);
         return {
           invoice_id: String(r['id']),
           number: String(r['number']),
@@ -77,10 +104,7 @@ export class OpenItemsService {
             r['issue_date'] === null || r['issue_date'] === undefined
               ? null
               : String(r['issue_date']),
-          due_date:
-            r['due_date'] === null || r['due_date'] === undefined
-              ? null
-              : String(r['due_date']),
+          due_date: due,
           buyer_name:
             r['buyer_name'] === null || r['buyer_name'] === undefined
               ? null
@@ -91,11 +115,20 @@ export class OpenItemsService {
           paid_sum_eur: toEur(paid),
           remaining: gross - paid,
           remaining_eur: toEur(gross - paid),
-          reminder_blocked_reason:
-            r.pending_tax === true && r.supplement_accepted !== true
-              ? ('pending_tax_completion_required' as const)
-              : null,
+          sent: reminderDelivered(state),
+          overdue: due !== null && due < today,
+          reminder_blocked_reason: reminderBlockedReason(state),
         };
+      })
+      .map((item) => {
+        const action: OpenItem['next_action'] = !item.overdue
+          ? null
+          : item.reminder_blocked_reason === 'invoice_not_sent'
+            ? 'send_invoice'
+            : item.reminder_blocked_reason === null
+              ? 'remind'
+              : null;
+        return { ...item, next_action: action };
       })
       .filter((item) => item.remaining > 0);
   }

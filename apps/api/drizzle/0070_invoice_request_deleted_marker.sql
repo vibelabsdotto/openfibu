@@ -1,0 +1,4 @@
+ALTER TABLE "invoice_required_field_requests" ALTER COLUMN "invoice_id" DROP NOT NULL;--> statement-breakpoint
+ALTER TABLE "invoice_required_field_requests" ADD COLUMN "deleted_invoice_id" uuid;--> statement-breakpoint
+ALTER TABLE "invoice_required_field_requests" ADD COLUMN "deleted_at" timestamp with time zone;--> statement-breakpoint
+ALTER TABLE "invoice_required_field_requests" ADD CONSTRAINT "invoice_required_field_requests_result_check" CHECK (("invoice_required_field_requests"."invoice_id" IS NULL) <> ("invoice_required_field_requests"."deleted_invoice_id" IS NULL) AND ("invoice_required_field_requests"."deleted_invoice_id" IS NULL) = ("invoice_required_field_requests"."deleted_at" IS NULL));

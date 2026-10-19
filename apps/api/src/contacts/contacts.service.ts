@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -20,6 +21,9 @@ import {
   storeInvoiceLogo,
 } from '../invoices/invoice-logo';
 import type { DbExecutor } from '../common/audit';
+import { contactMatches } from './contact-state';
+import { assertKeyNotDeleted, idempotencyKeyUsed } from './idempotency-key';
+import { fitInvoiceLogo } from './logo-fit';
 import {
   masterdataWrite,
   masterdataHistory,
@@ -108,6 +112,14 @@ const str = (v: string | null | undefined, fallback = ''): string =>
   v === null || v === undefined ? fallback : String(v);
 const iso = (v: Date | string): string =>
   v instanceof Date ? v.toISOString() : String(v);
+
+/** updated_at comes back as the Postgres text (microseconds); a client may
+ * also send it as a JS ISO string. Both name the same instant. */
+function sameInstant(a: string, b: string): boolean {
+  if (a === b) return true;
+  const x = Date.parse(a);
+  return Number.isFinite(x) && x === Date.parse(b);
+}
 
 function assertTypes(types: string[] | undefined): void {
   if (!types) return;
@@ -198,18 +210,46 @@ export class ContactsService {
     return first;
   }
 
-  async create(dto: CreateContactDto): Promise<ContactShape> {
+  async create(
+    dto: CreateContactDto,
+  ): Promise<ContactShape & { replayed: boolean }> {
     this.assertLogoAssignment(dto.company_details?.logo_path);
     return masterdataWrite(this.databaseService, async (exec) => {
+      // Checked under the tenant lock, before any other rule: a retry of a
+      // landed create returns that contact instead of creating or rejecting.
+      if (dto.idempotency_key) {
+        const prior = await exec.execute(
+          sql`select id from contacts where tenant_id = ${tenantId()} and idempotency_key = ${dto.idempotency_key}`,
+        );
+        const priorId = (prior.rows as { id: string }[])[0]?.id;
+        // A permanently deleted contact keeps its key only in the audit trail.
+        if (!priorId)
+          await assertKeyNotDeleted(exec, 'contact', dto.idempotency_key);
+        if (priorId) {
+          const saved = await this.get(priorId, exec);
+          // The contact of this key was removed since: never hand it back as
+          // created, and never create a second one under the same key.
+          if (saved.archived) throw idempotencyKeyUsed('contact', priorId);
+          if (!contactMatches(dto, saved))
+            throw new ConflictException({
+              error: 'idempotency_conflict',
+              id: priorId,
+              message:
+                'Mit diesem Schlüssel wurde schon ein Kontakt mit anderen Angaben angelegt.',
+            });
+          return { ...saved, replayed: true };
+        }
+      }
       const entityType = dto.entity_type ?? 'company';
       if (!['company', 'person'].includes(entityType)) {
         throw new BadRequestException({ error: 'bad_request' });
       }
       assertTypes(dto.types);
+      if (dto.types?.includes('own')) await this.assertNoOtherOwn(exec);
       const id = randomUUID();
       await exec.execute(
-        sql`insert into contacts (id, tenant_id, entity_type, display_name, abbreviation, email, phone, website, notes)
-        values (${id}, ${tenantId()}, ${entityType}, ${dto.display_name}, ${dto.abbreviation ?? ''}, ${dto.email ?? ''}, ${dto.phone ?? ''}, ${dto.website ?? ''}, ${dto.notes ?? ''})`,
+        sql`insert into contacts (id, tenant_id, entity_type, display_name, abbreviation, email, phone, website, notes, idempotency_key)
+        values (${id}, ${tenantId()}, ${entityType}, ${dto.display_name}, ${dto.abbreviation ?? ''}, ${dto.email ?? ''}, ${dto.phone ?? ''}, ${dto.website ?? ''}, ${dto.notes ?? ''}, ${dto.idempotency_key ?? null})`,
       );
       await this.replaceAddresses(id, dto.addresses, exec);
       await this.upsertDetails(
@@ -221,14 +261,31 @@ export class ContactsService {
       );
       await this.replaceLinks(id, dto.types ?? [], exec);
       await this.replaceRoles(id, dto.roles ?? [], exec);
-      return this.get(id, exec);
+      return { ...(await this.get(id, exec)), replayed: false };
     });
   }
 
-  async update(id: string, dto: UpdateContactDto): Promise<ContactShape> {
+  async update(
+    id: string,
+    dto: UpdateContactDto,
+  ): Promise<ContactShape & { replayed: boolean }> {
     return masterdataWrite(this.databaseService, async (exec) => {
       await assertWorkflowRecordActive(exec, 'contact', id);
       const current = await this.get(id, exec);
+      if (
+        dto.expected_updated_at !== undefined &&
+        !sameInstant(dto.expected_updated_at, current.updated_at)
+      ) {
+        // The stored state already is the requested one: a retry of this write.
+        if (contactMatches(dto, current, current))
+          return { ...current, replayed: true };
+        throw new ConflictException({
+          error: 'stale_record',
+          updated_at: current.updated_at,
+          message:
+            'Der Kontakt wurde inzwischen geändert. Lade ihn neu und speichere dann erneut.',
+        });
+      }
       this.assertLogoAssignment(
         dto.company_details?.logo_path,
         current.company_details?.logo_path,
@@ -238,6 +295,8 @@ export class ContactsService {
         throw new BadRequestException({ error: 'bad_request' });
       }
       assertTypes(dto.types);
+      if (dto.types?.includes('own') && !current.types.includes('own'))
+        await this.assertNoOtherOwn(exec, id);
       await exec.execute(
         sql`update contacts set entity_type = ${entityType},
         display_name = ${dto.display_name ?? current.display_name},
@@ -281,7 +340,7 @@ export class ContactsService {
       }
       if (dto.types !== undefined) await this.replaceLinks(id, dto.types, exec);
       if (dto.roles !== undefined) await this.replaceRoles(id, dto.roles, exec);
-      return this.get(id, exec);
+      return { ...(await this.get(id, exec)), replayed: false };
     });
   }
 
@@ -289,6 +348,25 @@ export class ContactsService {
     return masterdataWrite(this.databaseService, (exec) =>
       removeWorkflowRecord(exec, 'contact', id, currentTenant().email),
     );
+  }
+
+  /** One company profile per tenant. Legacy duplicates stay readable and
+   * editable; only a new or newly marked own company is rejected. Runs inside
+   * masterdataWrite, which holds the tenant lock. */
+  private async assertNoOtherOwn(exec: DbExecutor, exceptId?: string) {
+    const res = await exec.execute(
+      sql`select c.id from contacts c
+        join contact_type_links l on l.contact_id = c.id and l.type = 'own' and l.tenant_id = ${tenantId()}
+        where c.tenant_id = ${tenantId()} and ${workflowRecordFilter('contact', sql`c.id`)}
+        ${exceptId ? sql`and c.id <> ${exceptId}` : sql``} limit 1`,
+    );
+    if (res.rows.length > 0) {
+      throw new ConflictException({
+        error: 'own_company_exists',
+        message:
+          'Es gibt schon ein Firmenprofil. Ein Unternehmen hat genau eins; bearbeite das vorhandene unter Einstellungen > Unternehmen.',
+      });
+    }
   }
 
   /** Stored references are assigned only by the checked upload route. Legacy
@@ -303,10 +381,11 @@ export class ContactsService {
     }
   }
 
+  /** logo_resized: the stored PNG is a scaled-down copy of the upload. */
   async uploadLogo(
     id: string,
     file?: Express.Multer.File,
-  ): Promise<ContactShape> {
+  ): Promise<ContactShape & { logo_resized: boolean }> {
     await assertWorkflowRecordActive(this.db, 'contact', id);
     const current = await this.get(id);
     if (current.entity_type !== 'company' || !current.types.includes('own'))
@@ -314,7 +393,10 @@ export class ContactsService {
     if (!file) throw new BadRequestException({ error: 'logo_file_required' });
     // Authorize before writing; storage verifies the newly written bytes. No
     // business-number allocation and no deletion of historical image versions.
-    const ref = await storeInvoiceLogo(file.buffer, file.mimetype);
+    // Oversized PNGs are scaled down to the invoice logo limits first.
+    // Scaling runs off the event loop, one upload at a time (logo-fit.ts).
+    const fitted = await fitInvoiceLogo(file.buffer, file.mimetype);
+    const ref = await storeInvoiceLogo(fitted.bytes, fitted.mime);
     return masterdataWrite(this.databaseService, async (exec) => {
       await assertWorkflowRecordActive(exec, 'contact', id);
       const fresh = await this.get(id, exec);
@@ -326,7 +408,10 @@ export class ContactsService {
       await exec.execute(
         sql`update contacts set updated_at=now() where id=${id} and tenant_id=${tenantId()}`,
       );
-      return this.get(id, exec);
+      return {
+        ...(await this.get(id, exec)),
+        logo_resized: fitted.bytes !== file.buffer,
+      };
     });
   }
 

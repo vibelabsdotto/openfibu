@@ -401,12 +401,34 @@ export class BilanzService {
 
   // -- SuSa -----------------------------------------------------------------
 
-  async trialBalance(asOf: string): Promise<{
+  async trialBalance(
+    asOf: string,
+    includeDrafts = false,
+  ): Promise<{
     as_of: string;
     accounts: SusaAccount[];
     totals: { soll: number; haben: number };
     skipped_foreign: number;
+    includes_drafts?: true;
+    draft_count?: number;
+    draft_issues?: DraftIssue[];
   }> {
+    if (includeDrafts) {
+      // Same opt-in preview as the dashboard: one consistent read of drafts
+      // and their planned tax legs. The official default below is unchanged.
+      return this.db.transaction(
+        async (tx) => {
+          const adapter = new Proxy(this.databaseService, {
+            get(_target, key) {
+              if (key === 'db') return tx;
+              throw new Error('susa_preview_requires_transaction_adapter');
+            },
+          });
+          return new BilanzService(adapter).trialBalancePreview(asOf);
+        },
+        { isolationLevel: 'repeatable read', accessMode: 'read only' },
+      );
+    }
     const { accounts, skippedForeign } = await this.susaWithMeta(
       undefined,
       asOf,
@@ -419,6 +441,51 @@ export class BilanzService {
       { soll: 0, haben: 0 },
     );
     return { as_of: asOf, accounts, totals, skipped_foreign: skippedForeign };
+  }
+
+  /** SuSa including active drafts (preview, not an official report). */
+  private async trialBalancePreview(asOf: string) {
+    const { sums, names, skippedForeign, draftIds, draftIssues } =
+      await this.sideSumsWithPostings(undefined, asOf, true);
+    const draftSources = new Set<string>();
+    const accounts: SusaAccount[] = [...names.keys()]
+      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+      .map((number) => {
+        const cls = classifyAccount(number);
+        let soll = 0;
+        let haben = 0;
+        for (const p of sums.get(number) ?? []) {
+          soll = num(soll + p.soll);
+          haben = num(haben + p.haben);
+          if (draftIds.has(p.booking_id))
+            draftSources.add(p.tax_source_booking_id ?? p.booking_id);
+        }
+        return {
+          number,
+          name: names.get(number) ?? `Konto ${number}`,
+          kind: cls.kind,
+          gruppe: cls.gruppe,
+          saldo_soll: soll,
+          saldo_haben: haben,
+          balance: num(soll - haben),
+        };
+      });
+    const totals = accounts.reduce(
+      (t, a) => ({
+        soll: num(t.soll + a.saldo_soll),
+        haben: num(t.haben + a.saldo_haben),
+      }),
+      { soll: 0, haben: 0 },
+    );
+    return {
+      as_of: asOf,
+      accounts,
+      totals,
+      skipped_foreign: skippedForeign,
+      includes_drafts: true as const,
+      draft_count: draftSources.size,
+      draft_issues: draftIssues,
+    };
   }
 
   // -- Bilanz ---------------------------------------------------------------

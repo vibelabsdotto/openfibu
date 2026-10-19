@@ -112,7 +112,7 @@ export interface RunRow {
   id: string;
   connection_id: string;
   connection_name: string;
-  status: 'preview' | 'committed' | 'failed';
+  status: 'preview' | 'committed' | 'failed' | 'discarded';
   version: number;
   from_date: Date | string;
   to_date: Date | string;

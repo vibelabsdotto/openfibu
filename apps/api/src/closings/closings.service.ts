@@ -26,12 +26,12 @@ import {
 } from '../common/invoice-source-evidence';
 import {
   TAX_MODEL_VERSION,
-  TAX_RULE_VERSION,
-  NO_VAT_PURCHASE_RULE_VERSION,
   taxRuleVersionForRows,
+  taxRuleVersionSetSupported,
 } from '../common/tax-cases';
 import { BilanzService } from '../bilanz/bilanz.service';
 import { readMonthlyTaxReport } from '../invoices/monthly-services/reporting';
+import { shapeRow, shapeRows } from '../ustva/row-shape';
 import {
   DECISION_KINDS,
   type ClosingDecisionDto,
@@ -247,9 +247,7 @@ export class ClosingsService {
           capture?.lifecycle_version !== 'bank-source-v2' ||
           closing.snapshot.calculator_version !== CALCULATOR_VERSION ||
           closing.snapshot.tax_model_version !== TAX_MODEL_VERSION ||
-          ![TAX_RULE_VERSION, NO_VAT_PURCHASE_RULE_VERSION].includes(
-            String(closing.snapshot.tax_rule_version),
-          )
+          !taxRuleVersionSetSupported(closing.snapshot.tax_rule_version)
         )
           throw new ConflictException({ error: 'closing_stale' });
         if (
@@ -337,9 +335,16 @@ export class ClosingsService {
     const sourcesResult = await tx.execute(
       sql`select closing_live_sources(${tenantId()}::uuid,${year}) as sources, current_date::text as today`,
     );
-    const { sources, today } = sourcesResult.rows[0] as {
+    const { sources: liveSources, today } = sourcesResult.rows[0] as {
       sources: Sources;
       today: string;
+    };
+    // Later optional columns count only with a set value (see ustva/row-shape).
+    const sources: Sources = {
+      ...liveSources,
+      bookings: shapeRows('bookings', liveSources.bookings),
+      drafts: shapeRows('bookings', liveSources.drafts),
+      documents: shapeRows('documents', liveSources.documents),
     };
     const monthly = await readMonthlyTaxReport(
       tx,
@@ -376,11 +381,18 @@ export class ClosingsService {
     const { capture: persistent } = captureSources.rows[0] as {
       capture: {
         bookings: SourceRow[];
+        allocation_inputs?: SourceRow[];
         policies: SourceRow[];
         reviews: Array<SourceRow & { document_id: string; booking_id: string }>;
         approval_blocking_ids: string[];
       };
     };
+    persistent.bookings = shapeRows('bookings', persistent.bookings);
+    if (Array.isArray(persistent.allocation_inputs))
+      persistent.allocation_inputs = shapeRows(
+        'bookings',
+        persistent.allocation_inputs,
+      );
     const advanceEvidence = await ordinaryAdvanceEvidence(tx, tenantId());
     // The retained SQL reader predates ordinary advances. Replace only its
     // missing-evidence verdict for proven, already posted technical legs.
@@ -756,7 +768,7 @@ export class ClosingsService {
       content_base64: content.toString('base64'),
       content_sha256: digest,
       bytes: content.length,
-      metadata: d,
+      metadata: shapeRow('documents', d),
     };
   }
   private async storeOriginal(tx: DbExecutor, id: string, o: Original) {

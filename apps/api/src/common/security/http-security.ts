@@ -8,6 +8,11 @@ import {
   authRateLimitIpKey,
   requestIp,
 } from './auth-rate-limit';
+import {
+  DEV_LOGIN_LOOPBACK_HEADER,
+  DEV_LOGIN_PATH,
+  isLoopbackSocket,
+} from '../../auth/dev-login';
 
 /** Shared production/test middleware order. No body parser runs before the
  * Better Auth handler. Auth requests require a bounded, declared body size. */
@@ -34,6 +39,15 @@ export function configureHttpSecurity(
     }
     // Replace, never append or trust the client-supplied internal IP header.
     req.headers['x-va-client-ip'] = requestIp(req);
+    // Same for the loopback marker: only the TCP peer counts, never a header
+    // or the proxy-derived req.ip.
+    delete req.headers[DEV_LOGIN_LOOPBACK_HEADER];
+    if (isLoopbackSocket(req.socket?.remoteAddress))
+      req.headers[DEV_LOGIN_LOOPBACK_HEADER] = '1';
+    else if (isAuth && DEV_LOGIN_PATH.test(req.path)) {
+      res.status(404).json({ error: 'not_found' });
+      return;
+    }
     const ipKey = authRateLimitIpKey(req);
     let complete: (success: boolean) => void;
     try {

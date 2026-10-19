@@ -92,6 +92,8 @@ export class UpdateInvoiceDto {
   @Allow() buyer_reference?: string;
   @Allow() notes?: string;
   @IsOptional() @IsString() status?: string;
+  /** Optional user reason, only together with status 'cancelled' on an issued invoice. */
+  @IsOptional() @IsString() @MaxLength(2000) cancel_reason?: string;
   @Allow()
   @ValidateIf(
     (_o, value) =>
@@ -206,6 +208,8 @@ export class CorrectionDto {
   @IsString() @IsNotEmpty() @MaxLength(2000) reason!: string;
   @IsUUID() document_id!: string;
   @IsUUID() vat_pending_account_id!: string;
+  /** Replay protection: same key and content returns the same correction. */
+  @IsOptional() @IsUUID() idempotency_key?: string;
 }
 
 export class RefundDto {

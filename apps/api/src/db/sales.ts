@@ -56,11 +56,16 @@ export const contacts = pgTable(
     phone: text('phone').notNull().default(''),
     website: text('website').notNull().default(''),
     notes: text('notes').notNull().default(''),
+    /** Optional client key for retry-safe creation (unique per tenant). */
+    idempotencyKey: uuid('idempotency_key'),
     ...timestamps,
   },
   (t) => [
     index('contacts_display_name_idx').on(t.displayName),
     unique('contacts_tenant_id_unique').on(t.tenantId, t.id),
+    uniqueIndex('contacts_tenant_idempotency_key_unique')
+      .on(t.tenantId, t.idempotencyKey)
+      .where(sql`${t.idempotencyKey} IS NOT NULL`),
   ],
 );
 

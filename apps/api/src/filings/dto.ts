@@ -12,6 +12,7 @@ import {
 } from 'class-validator';
 
 const PERIOD = /^\d{4}(?:-(?:0[1-9]|1[0-2]|Q[1-4]))?$/;
+const SNAPSHOT_HASH = /^[a-f0-9]{64}$/;
 export class CreateFilingDto {
   @IsIn(['ustva']) kind!: 'ustva';
   @IsString() @Matches(PERIOD) period!: string;
@@ -20,6 +21,11 @@ export class CreateFilingDto {
   @ValidateIf((_object, value: unknown) => value !== undefined)
   @IsUUID()
   replaces_id?: string;
+  /** Optional: Fingerabdruck des geprüften Stands. Weicht der neue Snapshot ab, 409 `filing_stale` ohne Akte. */
+  @ValidateIf((_object, value: unknown) => value !== undefined)
+  @IsString()
+  @Matches(SNAPSHOT_HASH)
+  expected_snapshot_hash?: string;
 }
 export class CreateFilingEventDto {
   @IsIn(['submitted', 'accepted', 'rejected']) type!:
@@ -27,6 +33,11 @@ export class CreateFilingEventDto {
   @IsUUID() document_id!: string;
   @IsString() @Matches(/\S/) @MaxLength(200) reference!: string;
   @IsString() @Matches(/\S/) @MaxLength(2000) note!: string;
+  /** Optional: Fingerabdruck des geprüften und gemeldeten Stands. Muss dem der Akte entsprechen, sonst 409 `filing_stale`. */
+  @ValidateIf((_object, value: unknown) => value !== undefined)
+  @IsString()
+  @Matches(SNAPSHOT_HASH)
+  expected_snapshot_hash?: string;
 }
 export class FilingIdDto {
   @IsUUID() id!: string;

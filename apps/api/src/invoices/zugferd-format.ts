@@ -15,7 +15,11 @@ import { formatPlain } from '../money';
 import { EMAIL_RE } from '../emails/email-policy';
 import { sellerNumbers } from './pdf-invoice-policy';
 import { assertEditorFinalization } from './document-settings';
-import { computeInvoiceAmounts } from './invoice-math';
+import {
+  accountingReferenceXml,
+  lineAllowanceXml,
+  xmlInvoiceContent,
+} from './e-invoice-content';
 // Laufzeit-Import aus dem Service: ausschließlich aufgeschobene Nutzung
 // (Funktionsaufrufe zur Laufzeit, keine Modul-Top-Level-Auswertung), daher
 // auch bei zirkulärem require service↔zugferd-format sicher.
@@ -54,9 +58,9 @@ function iccProfileBytes(): Buffer {
 export function mapInvoiceToFacturX(
   invoice: InvoiceShape,
 ): FacturXInvoiceInput {
-  // Gleiche Editor-Hülle wie XML-Finalisierung (keine Discounts,
-  // keine Fremdwährung, kein fremdes Steuerregime).
-  assertEditorFinalization(invoice, invoice.items, 'xrechnung');
+  // Gleiche Editor-Hülle wie die Finalisierung als ZUGFeRD (echte Grenzen:
+  // Fremdwährung, fremdes Steuerregime, 0 %, nicht abbildbare Zahlungsart).
+  assertEditorFinalization(invoice, invoice.items, 'zugferd');
   if ((invoice.document_type ?? 'invoice') !== 'invoice') {
     throw new BadRequestException({ error: 'zugferd_invoice_only' });
   }
@@ -108,22 +112,36 @@ export function mapInvoiceToFacturX(
   if (!sellerVatId && !sellerTaxNo) {
     throw new BadRequestException({ error: 'missing_seller_tax_id' });
   }
-  const sellerIban = sellerIbanOf(seller);
-  const sellerBic = snapStr(seller, 'bic').replace(/[\s]/g, '').toUpperCase();
   const issue = invoice.issue_date ?? '';
   assertDate(issue, 'issue_date');
   if (invoice.items.length === 0) {
     throw new BadRequestException({ error: 'empty_items' });
   }
+  const content = xmlInvoiceContent(
+    invoice,
+    'zugferd',
+    'zugferd_amounts_inconsistent',
+  );
+  // BT-84 is mandatory only for credit transfers (BR-61).
+  const sellerIban =
+    content.paymentMeansCode === '58' ? sellerIbanOf(seller) : '';
+  const sellerBic = sellerIban
+    ? snapStr(seller, 'bic').replace(/[\s]/g, '').toUpperCase()
+    : '';
 
   // Leistungszeitraum: gleiche Fallunterscheidung wie buildXrechnungXml.
   const timingMode = invoice.document_settings?.service_timing?.mode;
   let billingPeriod: FacturXInvoiceInput['billingPeriod'];
   let delivery: FacturXInvoiceInput['delivery'];
   const notes: { content: string }[] = [];
+  const english = invoice.document_settings?.language === 'en';
   if (invoice.status === 'draft')
-    notes.push({ content: 'ENTWURF. Keine ausgestellte Rechnung.' });
-  if (invoice.notes) notes.push({ content: invoice.notes });
+    notes.push({
+      content: english
+        ? 'DRAFT. Not an issued invoice.'
+        : 'ENTWURF. Keine ausgestellte Rechnung.',
+    });
+  for (const note of content.notes) notes.push({ content: note });
   if (timingMode === 'month') {
     const month = invoice.document_settings?.service_timing?.month;
     if (!month || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
@@ -136,13 +154,15 @@ export function mapInvoiceToFacturX(
       startDate: start,
       endDate: last.toISOString().slice(0, 10),
     };
-    const label = new Intl.DateTimeFormat('de-DE', {
+    const label = new Intl.DateTimeFormat(english ? 'en-GB' : 'de-DE', {
       month: 'long',
       year: 'numeric',
       timeZone: 'UTC',
     }).format(new Date(`${start}T00:00:00Z`));
     notes.push({
-      content: `Leistungsmonat: ${label}. Die Grenzen des Abrechnungszeitraums bilden ausschließlich den Kalendermonat maschinell ab, keine taggenauen tatsächlichen Leistungsdaten.`,
+      content: english
+        ? `Service month: ${label}. The billing period limits only represent the calendar month in machine-readable form, not exact actual service dates.`
+        : `Leistungsmonat: ${label}. Die Grenzen des Abrechnungszeitraums bilden ausschließlich den Kalendermonat maschinell ab, keine taggenauen tatsächlichen Leistungsdaten.`,
     });
   } else if (
     timingMode === 'range' ||
@@ -179,27 +199,16 @@ export function mapInvoiceToFacturX(
     }
     if (timingMode === 'issue_date') {
       notes.push({
-        content:
-          'Leistungsdatum entspricht Rechnungsdatum. Diese Datumsangabe bestätigt keinen Leistungsabschluss.',
+        content: english
+          ? 'Date of supply equals invoice date. This date does not confirm completion of the service.'
+          : 'Leistungsdatum entspricht Rechnungsdatum. Diese Datumsangabe bestätigt keinen Leistungsabschluss.',
       });
     }
   }
 
-  // Prüfen statt stale Entwurfssummen als gültiges Original zu serialisieren.
-  const amounts = computeInvoiceAmounts(invoice.items);
-  if (
-    amounts.net_total !== invoice.net_total ||
-    amounts.tax_total !== invoice.tax_total ||
-    amounts.gross_total !== invoice.gross_total ||
-    amounts.lines.some(
-      (line, index) => line.line_net !== invoice.items[index].line_net,
-    )
-  )
-    throw new BadRequestException({ error: 'zugferd_amounts_inconsistent' });
-
-  const lines: FacturXInvoiceInput['lines'] = invoice.items.map((it) => {
-    // Die Bibliothek hat keine Positionszeiträume im Input-Modell. Diese
-    // werden unten unverändert und XSD-geprüft ins CII aufgenommen.
+  const lines: FacturXInvoiceInput['lines'] = invoice.items.map((it, index) => {
+    // Die Bibliothek hat keine Positionszeiträume und keine Positionsrabatte
+    // (BG-27) im Input-Modell. Beide werden unten XSD-geprüft ins CII ergänzt.
     linePeriodXml(it);
     const rate = Number(it.tax_rate);
     if (!Number.isFinite(rate)) {
@@ -210,50 +219,38 @@ export function mapInvoiceToFacturX(
     if (!qty || !Number.isFinite(Number(qty))) {
       throw new BadRequestException({ error: 'bad_quantity' });
     }
+    const line = content.lines[index];
     return {
       id: String(it.position),
-      name: it.description,
-      description: it.description,
+      name: line.name,
+      ...(line.description ? { description: line.description } : {}),
       quantity: Number(qty),
       unitCode: unitCodeOf(it.unit),
       unitPrice: Number(formatPlain(completeAmount(it.net_price), 4)),
-      lineTotal: Number(formatPlain(completeAmount(it.line_net))),
+      lineTotal: Number(formatPlain(line.lineNet)),
       vatCategoryCode: 'S' as const,
       vatRatePercent: rate,
     };
   });
 
-  const vatBreakdown = amounts.groups.map((group) => ({
+  const vatBreakdown = content.groups.map((group) => ({
     categoryCode: 'S' as const,
     ratePercent: group.rate,
     taxableAmount: Number(formatPlain(group.net)),
     taxAmount: Number(formatPlain(group.tax)),
   }));
 
-  const net = Number(formatPlain(completeAmount(invoice.net_total)));
-  const tax = Number(formatPlain(completeAmount(invoice.tax_total)));
-  const gross = Number(formatPlain(completeAmount(invoice.gross_total)));
   const paid = Number(invoice.paid_sum ?? 0);
-  if (
-    !Number.isSafeInteger(paid) ||
-    paid < 0 ||
-    paid > completeAmount(invoice.gross_total)
-  )
+  if (!Number.isSafeInteger(paid) || paid < 0 || paid > content.grandTotal)
     throw new BadRequestException({ error: 'zugferd_prepayment_invalid' });
   const paidEur = Number(formatPlain(paid));
-  const due = Number(formatPlain(completeAmount(invoice.gross_total) - paid));
+  const due = Number(formatPlain(content.grandTotal - paid));
   const buyerRef = buyerReferenceOf(buyer);
   if (invoice.due_date) assertDate(invoice.due_date, 'due_date');
-  const terms = invoice.payment_terms;
-  const termsDescription =
-    terms &&
-    typeof terms === 'object' &&
-    'text' in terms &&
-    typeof terms.text === 'string'
-      ? terms.text.trim()
-      : '';
+  const termsDescription = content.termsText;
   if (due > 0 && !invoice.due_date && !termsDescription)
     throw new BadRequestException({ error: 'missing_payment_terms' });
+  const buyerExtra = snapStr(buyer, 'address_extra');
 
   const input: FacturXInvoiceInput = {
     document: {
@@ -279,13 +276,19 @@ export function mapInvoiceToFacturX(
         ...(sellerVatId ? [{ id: sellerVatId, schemeId: 'VA' as const }] : []),
         ...(sellerTaxNo ? [{ id: sellerTaxNo, schemeId: 'FC' as const }] : []),
       ],
-      contact: { name: sellerName, email: sellerEmail, phone: sellerPhone },
+      // BG-6: Ansprechperson der Rechnung, sonst der Verkäufer selbst.
+      contact: {
+        name: content.contactPerson ?? sellerName,
+        email: sellerEmail,
+        phone: sellerPhone,
+      },
       electronicAddress: { value: sellerEmail, schemeID: 'EM' },
     },
     buyer: {
       name: buyerName,
       address: {
         line1: buyerStreet,
+        ...(buyerExtra ? { line2: buyerExtra } : {}),
         city: buyerCity,
         postalCode: buyerZip,
         country: buyerCountry,
@@ -298,19 +301,34 @@ export function mapInvoiceToFacturX(
         : {}),
     },
     lines,
+    ...(content.documentAllowances.length
+      ? {
+          allowancesCharges: content.documentAllowances.map((allowance) => ({
+            isCharge: false,
+            amount: Number(formatPlain(allowance.amount)),
+            reasonCode: '95',
+            reason: allowance.reason,
+            vatCategoryCode: 'S' as const,
+            vatRatePercent: allowance.rate,
+          })),
+        }
+      : {}),
     totals: {
-      lineTotal: net,
-      taxBasisTotal: net,
-      taxTotal: tax,
-      grandTotal: gross,
+      lineTotal: Number(formatPlain(content.lineTotal)),
+      ...(content.allowanceTotal
+        ? { allowanceTotal: Number(formatPlain(content.allowanceTotal)) }
+        : {}),
+      taxBasisTotal: Number(formatPlain(content.taxBasisTotal)),
+      taxTotal: Number(formatPlain(content.taxTotal)),
+      grandTotal: Number(formatPlain(content.grandTotal)),
       ...(paid > 0 ? { prepaidAmount: paidEur } : {}),
       duePayableAmount: due,
       currency: 'EUR',
     },
     vatBreakdown,
     payment: {
-      meansCode: '58',
-      iban: sellerIban,
+      meansCode: content.paymentMeansCode,
+      ...(sellerIban ? { iban: sellerIban } : {}),
       ...(sellerBic ? { bic: sellerBic } : {}),
       ...(invoice.due_date ? { dueDate: invoice.due_date } : {}),
       ...(termsDescription ? { termsDescription } : {}),
@@ -350,6 +368,11 @@ function buildCiiXml(
   input: FacturXInvoiceInput,
 ): string {
   const linePeriods = invoice.items.map(linePeriodXml);
+  const content = xmlInvoiceContent(
+    invoice,
+    'zugferd',
+    'zugferd_amounts_inconsistent',
+  );
   const validation = validateInput(input, ZUGFERD_PROFILE, Flavor.ZUGFERD);
   const errors = validation.errors.filter(
     (error) =>
@@ -377,6 +400,7 @@ function buildCiiXml(
         !line.includes('<ram:NetPriceProductTradePrice><ram:ChargeAmount>')
       )
         throw new Error('Unexpected Factur-X line serialization');
+      const allowance = lineAllowanceXml(content.lines[index].allowance);
       const period = linePeriods[index++];
       return line
         .replace(
@@ -386,12 +410,21 @@ function buildCiiXml(
         )
         .replace(
           '<ram:SpecifiedTradeSettlementLineMonetarySummation>',
-          `${period}<ram:SpecifiedTradeSettlementLineMonetarySummation>`,
+          `${period}${allowance}<ram:SpecifiedTradeSettlementLineMonetarySummation>`,
         );
     },
   );
   if (index !== invoice.items.length)
     throw new Error('Unexpected Factur-X line count');
+  const accounting = accountingReferenceXml(content.accountingReference);
+  if (accounting) {
+    if (xml.split('</ram:ApplicableHeaderTradeSettlement>').length !== 2)
+      throw new Error('Unexpected Factur-X settlement serialization');
+    xml = xml.replace(
+      '</ram:ApplicableHeaderTradeSettlement>',
+      `${accounting}</ram:ApplicableHeaderTradeSettlement>`,
+    );
+  }
   if (!input.delivery?.date)
     xml = xml.replace(
       /<ram:ActualDeliverySupplyChainEvent>[\s\S]*?<\/ram:ActualDeliverySupplyChainEvent>/,

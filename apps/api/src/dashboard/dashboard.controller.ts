@@ -26,6 +26,12 @@ export class DashboardQueryDto {
 export class DashboardController {
   constructor(private readonly dashboard: DashboardService) {}
 
+  /** Counters for "Zu erledigen" and the setup checklist. Read-only. */
+  @Get('worklist')
+  worklist() {
+    return this.dashboard.worklist();
+  }
+
   @Get()
   async get(@Query() query: DashboardQueryDto) {
     const year = query.year ? Number(query.year) : new Date().getFullYear();

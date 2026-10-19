@@ -98,6 +98,26 @@ export const BACKUP_TABLE_ORDER: readonly string[] = [
 ];
 
 /**
+ * Fachliche Bedeutung einzelner Felder für die Z3-Feldbeschreibung. Alle
+ * anderen Felder beschreibt der Datentyp. Die Felder werden unverändert
+ * exportiert; eine Wiederherstellung übernimmt sie Wert für Wert.
+ */
+export const FIELD_MEANINGS: Readonly<Record<string, string>> = {
+  'documents.counterparty':
+    'Gegenpartei laut Beleg (Lieferant oder Kunde), vom Nutzer oder Agenten erfasst; leer, wenn nicht erfasst. Nicht aus info abgeleitet.',
+  'documents.total_amount':
+    'Bruttobetrag laut Beleg, Maßstab 10000 je Währungseinheit, in documents.currency. Anzeige- und Abgleichsangabe, keine Buchung.',
+  'documents.currency':
+    'Währung von documents.total_amount (ISO 4217); null, wenn kein Betrag erfasst.',
+  'bookings.rationale':
+    'Herleitung der Buchung (z. B. Begründung des Agenten, Kursrechnung), getrennt vom Buchungstext notes. Ältere Buchungen: leer, ihre notes bleiben unverändert.',
+  'contacts.idempotency_key':
+    'Technischer Wiederholungsschutz der Anlage (UUID oder null), kein Fachfeld. Bleibt bei Wiederherstellung erhalten, damit eine wiederholte Anfrage keinen zweiten Kontakt anlegt.',
+  'articles.idempotency_key':
+    'Technischer Wiederholungsschutz der Anlage (UUID oder null), kein Fachfeld. Bleibt bei Wiederherstellung erhalten, damit eine wiederholte Anfrage kein zweites Produkt anlegt.',
+};
+
+/**
  * FK-topologische Sortierung (Kahn). Inter-table cycles fail closed;
  * self-FKs are handled by one multi-row INSERT per table.
  */

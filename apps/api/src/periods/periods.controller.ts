@@ -13,6 +13,12 @@ export class PeriodsController {
     return this.periods.list();
   }
 
+  /** Monatsübersicht: Zustand, Buchungszahlen, Summen und Sperrverlauf je Monat. */
+  @Get('overview')
+  overview() {
+    return this.periods.overview();
+  }
+
   @Post(':period/lock')
   lock(
     @Param('period') period: string,

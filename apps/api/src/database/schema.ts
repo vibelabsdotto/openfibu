@@ -268,7 +268,9 @@ export const bankSyncRuns = pgTable(
     id: uuid('id').primaryKey(),
     tenantId: uuid('tenant_id').notNull(),
     connectionId: uuid('connection_id').notNull(),
-    status: text('status', { enum: ['preview', 'committed', 'failed'] })
+    status: text('status', {
+      enum: ['preview', 'committed', 'failed', 'discarded'],
+    })
       .notNull()
       .default('preview'),
     version: integer('version').notNull().default(1),
@@ -300,7 +302,7 @@ export const bankSyncRuns = pgTable(
     index('bank_sync_runs_connection_idx').on(t.tenantId, t.connectionId),
     check(
       'bank_sync_runs_status_check',
-      sql`${t.status} IN ('preview','committed','failed')`,
+      sql`${t.status} IN ('preview','committed','failed','discarded')`,
     ),
     check('bank_sync_runs_version_check', sql`${t.version}>0`),
     check(

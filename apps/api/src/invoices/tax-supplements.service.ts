@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   HttpException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
@@ -39,12 +40,16 @@ import {
   type PdfInvoiceSource,
 } from './pdf-invoice-policy';
 import type {
+  BatchFinalizeTaxSupplementsDto,
+  BatchSendTaxSupplementsDto,
   CreateTaxSupplementDto,
   CreateTaxSupplementDraftDto,
   UpdateTaxSupplementDraftDto,
   FinalizeTaxSupplementDraftDto,
   SendTaxSupplementDto,
 } from './tax-supplements.dto';
+import { supplementAccepted } from './tax-completion-query';
+import { workflowRecordFilter } from '../common/workflow-removal';
 
 import {
   isMonthlyInvoice,
@@ -105,6 +110,54 @@ interface DraftCommandRow {
 }
 export type DeliveryStatus =
   'not_sent' | 'sending' | 'smtp_accepted' | 'failed' | 'unknown';
+/** Why an invoice is listed as open. Read model only; no write depends on it. */
+export type OpenTaxSupplementState =
+  | 'needs_supplement'
+  | 'draft_open'
+  | 'needs_transmission'
+  | 'transmission_unknown';
+export interface OpenTaxSupplement {
+  invoice_id: string;
+  number: string;
+  issue_date: string;
+  customer: string | null;
+  gross_total: number | null;
+  recipient: string | null;
+  completion_due_date: string | null;
+  state: OpenTaxSupplementState;
+  draft_id: string | null;
+  supplement_id: string | null;
+  delivery_status: DeliveryStatus;
+}
+export interface TaxSupplementBatchResult {
+  invoice_id: string;
+  number: string | null;
+  /** ok: written now; already_done: nothing to write; unclear: state unknown, read again. */
+  outcome: 'ok' | 'already_done' | 'error' | 'unclear';
+  error: string | null;
+  supplement_id: string | null;
+  delivery_status: DeliveryStatus | null;
+  to: string | null;
+}
+/** Per-invoice step keys derived from one batch key, so a repeated batch replays every step. */
+export function taxSupplementBatchKey(
+  key: string,
+  invoiceId: string,
+  step: string,
+): string {
+  const hex = createHash('sha256')
+    .update(
+      `tax-supplement-batch:${key.toLowerCase()}:${invoiceId.toLowerCase()}:${step}`,
+    )
+    .digest('hex');
+  const variant = ((parseInt(hex[16], 16) & 0x3) | 0x8).toString(16);
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+function batchIds(ids: string[]): string[] {
+  if (!Array.isArray(ids) || ids.some((id) => !isUUID(id)))
+    throw new BadRequestException({ error: 'invalid_tax_supplement' });
+  return [...new Set(ids.map((id) => id.toLowerCase()))];
+}
 interface AttemptRow {
   id: string;
   idempotency_key: string;
@@ -216,6 +269,7 @@ async function renderPdf(lines: string[]): Promise<Buffer> {
 }
 @Injectable()
 export class TaxSupplementsService {
+  private readonly logger = new Logger(TaxSupplementsService.name);
   constructor(private readonly database: DatabaseService) {}
   private async original(
     id: string,
@@ -284,6 +338,8 @@ export class TaxSupplementsService {
   }
   private async response(row: SupplementRow) {
     const attempts = await this.attempts(row.invoice_id, row.id);
+    const deliveryStatus: DeliveryStatus =
+      attempts.at(-1)?.status ?? 'not_sent';
     return {
       id: row.id,
       invoice_id: row.invoice_id,
@@ -299,7 +355,7 @@ export class TaxSupplementsService {
       pdf_sha256: row.pdf_sha256,
       voluntary: row.voluntary,
       status: 'finalized' as const,
-      delivery_status: attempts.at(-1)?.status ?? 'not_sent',
+      delivery_status: deliveryStatus,
       send_attempts: attempts.map((a) => ({
         idempotency_key: a.idempotency_key,
         to: a.recipient,
@@ -1090,5 +1146,275 @@ export class TaxSupplementsService {
       return this.createArchive(tx, original, dto);
     });
     return this.get(invoiceId, id);
+  }
+
+  /** Schreibfrei: issued invoices without tax number whose supplement is not yet sent. */
+  async listOpen(): Promise<{
+    items: OpenTaxSupplement[];
+    profile: { tax_number: string | null; vat_id: string | null };
+  }> {
+    return this.database.transaction(async (tx) => {
+      await tx.execute(
+        sql`set transaction isolation level repeatable read read only`,
+      );
+      const rows =
+        await tx.execute(sql`select i.id::text as invoice_id, i.number, i.issue_date, i.gross_total,
+        nullif(trim(i.buyer_snapshot->>'name'),'') as customer, nullif(trim(i.buyer_snapshot->>'email'),'') as recipient,
+        i.pending_tax->>'completion_due_date' as completion_due_date,
+        s.id::text as supplement_id, d.id::text as draft_id,
+        (select coalesce(o.status,case when a.started_at < clock_timestamp()-interval '60 seconds' then 'unknown' else 'sending' end)
+          from invoice_tax_supplement_attempts a left join invoice_tax_supplement_outcomes o on o.tenant_id=a.tenant_id and o.attempt_id=a.id
+          where a.tenant_id=s.tenant_id and a.supplement_id=s.id order by a.started_at desc,a.id desc limit 1) as delivery_status
+        from invoices i
+        left join invoice_tax_supplements s on s.tenant_id=i.tenant_id and s.invoice_id=i.id
+        left join lateral (select d.id from invoice_tax_supplement_drafts d where d.tenant_id=i.tenant_id and d.invoice_id=i.id and d.status='draft' order by d.created_at,d.id limit 1) d on true
+        where i.tenant_id=${tenantId()} and i.pending_tax is not null and coalesce(i.document_type,'invoice')='invoice'
+          and i.status in ('final','sent','partial','paid','overdue') and not ${supplementAccepted}
+          and ${workflowRecordFilter('invoice', sql`i.id`)}
+        order by i.issue_date,i.number`);
+      const profile =
+        await tx.execute(sql`select nullif(trim(co.tax_number),'') as tax_number, nullif(trim(co.tax_id),'') as vat_id
+        from contacts c join contact_type_links l on l.contact_id=c.id and l.type='own' and l.tenant_id=${tenantId()}
+        left join company_details co on co.contact_id=c.id and co.tenant_id=${tenantId()}
+        where c.tenant_id=${tenantId()} and ${workflowRecordFilter('contact', sql`c.id`)} order by c.id limit 1`);
+      const own = profile.rows[0] as
+        { tax_number: string | null; vat_id: string | null } | undefined;
+      const items = (
+        rows.rows as Array<{
+          invoice_id: string;
+          number: string;
+          issue_date: string;
+          gross_total: string | null;
+          customer: string | null;
+          recipient: string | null;
+          completion_due_date: string | null;
+          supplement_id: string | null;
+          draft_id: string | null;
+          delivery_status: Exclude<DeliveryStatus, 'not_sent'> | null;
+        }>
+      ).map((row): OpenTaxSupplement => ({
+        invoice_id: row.invoice_id,
+        number: row.number,
+        issue_date: row.issue_date,
+        customer: row.customer,
+        gross_total: row.gross_total === null ? null : Number(row.gross_total),
+        recipient: row.recipient,
+        completion_due_date: row.completion_due_date,
+        state: row.supplement_id
+          ? row.delivery_status === 'unknown' ||
+            row.delivery_status === 'sending'
+            ? 'transmission_unknown'
+            : 'needs_transmission'
+          : row.draft_id
+            ? 'draft_open'
+            : 'needs_supplement',
+        draft_id: row.supplement_id ? null : row.draft_id,
+        supplement_id: row.supplement_id,
+        delivery_status: row.delivery_status ?? 'not_sent',
+      }));
+      return {
+        items,
+        profile: {
+          tax_number: own?.tax_number ?? null,
+          vat_id: own?.vat_id ?? null,
+        },
+      };
+    });
+  }
+
+  /**
+   * One confirmation, then per invoice the ordinary draft → check → finalize
+   * methods. Existing archives are reported, never rewritten; an open draft is
+   * only continued when it carries exactly the confirmed values.
+   */
+  async batchFinalize(dto: BatchFinalizeTaxSupplementsDto) {
+    assertSupplementOwner();
+    const fields = {
+      kind: dto?.kind,
+      value: dto?.value,
+      reason: dto?.reason,
+      number_assignment_confirmed: dto?.number_assignment_confirmed,
+    };
+    validateInput({ ...fields, idempotency_key: dto?.idempotency_key });
+    const results: TaxSupplementBatchResult[] = [];
+    for (const invoiceId of batchIds(dto.invoice_ids))
+      results.push(await this.batchFinalizeOne(invoiceId, dto));
+    return { idempotency_key: dto.idempotency_key.toLowerCase(), results };
+  }
+
+  private async batchFinalizeOne(
+    invoiceId: string,
+    dto: BatchFinalizeTaxSupplementsDto,
+  ): Promise<TaxSupplementBatchResult> {
+    const result: TaxSupplementBatchResult = {
+      invoice_id: invoiceId,
+      number: null,
+      outcome: 'error',
+      error: null,
+      supplement_id: null,
+      delivery_status: null,
+      to: null,
+    };
+    try {
+      const original = await this.original(invoiceId);
+      result.number = original.number;
+      const finals = await this.list(invoiceId);
+      if (finals.length) {
+        const final = finals[finals.length - 1];
+        return {
+          ...result,
+          outcome: 'already_done',
+          supplement_id: final.id,
+          delivery_status: final.delivery_status,
+        };
+      }
+      const drafts = await this.listDrafts(invoiceId);
+      let draft = drafts.find((entry) => entry.status === 'draft');
+      if (draft) {
+        if (
+          draft.kind !== dto.kind ||
+          draft.value !== dto.value ||
+          draft.reason !== dto.reason ||
+          !draft.number_assignment_confirmed
+        )
+          return { ...result, error: 'tax_supplement_draft_differs' };
+      } else {
+        draft = await this.createDraft(invoiceId, {
+          kind: dto.kind,
+          value: dto.value,
+          reason: dto.reason,
+          number_assignment_confirmed: true,
+          idempotency_key: taxSupplementBatchKey(
+            dto.idempotency_key,
+            invoiceId,
+            'create',
+          ),
+        });
+      }
+      if (draft.status === 'draft') {
+        const check = await this.checkDraft(invoiceId, draft.id);
+        if (!check.can_finalize)
+          return {
+            ...result,
+            error:
+              check.blocking_issues[0]?.code ?? 'tax_supplement_check_failed',
+          };
+        draft = await this.finalizeDraft(invoiceId, draft.id, {
+          expected_version: draft.version,
+          idempotency_key: taxSupplementBatchKey(
+            dto.idempotency_key,
+            invoiceId,
+            `finalize:${draft.id}:${draft.version}`,
+          ),
+          finalization_confirmed: true,
+        });
+      }
+      if (!draft.finalized_supplement_id)
+        return { ...result, outcome: 'unclear', error: 'state_unknown' };
+      const final = await this.get(invoiceId, draft.finalized_supplement_id);
+      return {
+        ...result,
+        outcome: 'ok',
+        supplement_id: final.id,
+        delivery_status: final.delivery_status,
+      };
+    } catch (error) {
+      const code = domainError(error);
+      if (!code) this.logger.error(error);
+      return code
+        ? { ...result, error: code }
+        : { ...result, outcome: 'unclear', error: 'state_unknown' };
+    }
+  }
+
+  /** Each archived supplement goes through `send` unchanged, to the buyer address of its invoice. */
+  async batchSend(dto: BatchSendTaxSupplementsDto) {
+    assertSupplementOwner();
+    if (!dto || !isUUID(dto.idempotency_key))
+      throw new BadRequestException({ error: 'invalid_idempotency_key' });
+    const results: TaxSupplementBatchResult[] = [];
+    for (const invoiceId of batchIds(dto.invoice_ids))
+      results.push(await this.batchSendOne(invoiceId, dto.idempotency_key));
+    return { idempotency_key: dto.idempotency_key.toLowerCase(), results };
+  }
+
+  private async batchSendOne(
+    invoiceId: string,
+    key: string,
+  ): Promise<TaxSupplementBatchResult> {
+    const result: TaxSupplementBatchResult = {
+      invoice_id: invoiceId,
+      number: null,
+      outcome: 'error',
+      error: null,
+      supplement_id: null,
+      delivery_status: null,
+      to: null,
+    };
+    try {
+      const original = await this.original(invoiceId);
+      result.number = original.number;
+      result.to =
+        typeof original.buyer_snapshot.email === 'string' &&
+        original.buyer_snapshot.email.trim()
+          ? original.buyer_snapshot.email.trim()
+          : null;
+      const finals = await this.list(invoiceId);
+      const final = finals[finals.length - 1];
+      if (!final) return { ...result, error: 'tax_supplement_missing' };
+      const current = {
+        ...result,
+        supplement_id: final.id,
+        delivery_status: final.delivery_status,
+        to: final.send_attempts.at(-1)?.to ?? result.to,
+      };
+      if (final.delivery_status === 'smtp_accepted')
+        return { ...current, outcome: 'already_done' };
+      // A pending or unclear attempt is only read, never submitted again.
+      if (
+        final.delivery_status === 'sending' ||
+        final.delivery_status === 'unknown'
+      )
+        return {
+          ...current,
+          outcome: 'unclear',
+          error: 'email_delivery_state_unknown',
+        };
+      const sent = await this.send(invoiceId, final.id, {
+        idempotency_key: taxSupplementBatchKey(
+          key,
+          invoiceId,
+          `send:${final.id}:${final.send_attempts.length}`,
+        ),
+      });
+      const status = sent.delivery_status;
+      return {
+        ...current,
+        delivery_status: status,
+        to: sent.send_attempts.at(-1)?.to ?? current.to,
+        outcome:
+          status === 'smtp_accepted'
+            ? 'ok'
+            : status === 'failed'
+              ? 'error'
+              : 'unclear',
+        error:
+          status === 'smtp_accepted'
+            ? null
+            : status === 'failed'
+              ? 'email_send_failed'
+              : 'email_delivery_state_unknown',
+      };
+    } catch (error) {
+      const code = domainError(error);
+      if (!code) this.logger.error(error);
+      return !code || code === 'email_delivery_state_unknown'
+        ? {
+            ...result,
+            outcome: 'unclear',
+            error: code ?? 'email_delivery_state_unknown',
+          }
+        : { ...result, error: code };
+    }
   }
 }

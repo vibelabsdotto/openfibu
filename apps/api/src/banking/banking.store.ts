@@ -13,7 +13,7 @@ import {
   withdrawImportedBooking,
   workflowRecordFilter,
 } from '../common/workflow-removal';
-import { TAX_MODEL_VERSION, TAX_RULE_VERSION } from '../common/tax-cases';
+import { TAX_MODEL_VERSION, taxRuleVersionFor } from '../common/tax-cases';
 import { toEur, toMinor } from '../money';
 import type { FintsAccount, FintsStep } from './fints/types';
 import { bankingInformation } from './banking.types';
@@ -162,11 +162,7 @@ export class BankingStore {
       );
     if (currentTenant().tenantId !== auth.tenantId) fail('not_found', 404);
     if (owner && auth.role !== 'owner')
-      fail(
-        'owner_only',
-        403,
-        'Nur Eigentümer dürfen Bankverbindungen verwalten.',
-      );
+      fail('owner_only', 403, 'Nur Inhaber dürfen Bankzugänge verwalten.');
     const result =
       await tx.execute(sql`SELECT u.role FROM "user" u JOIN session s ON s.user_id=u.id
       WHERE u.id=${auth.userId} AND u.tenant_id=${auth.tenantId} AND s.id=${auth.sessionId} AND NOT u.disabled
@@ -934,7 +930,7 @@ export class BankingStore {
           {
             error: 'bank_import_removal_blocked',
             message:
-              'Mindestens eine Banktransaktion wird bereits verwendet. Der Import wurde nicht entfernt.',
+              'Mindestens ein Umsatz wird bereits verwendet. Der Import wurde nicht zurückgenommen.',
             delete_block_reason:
               before.items.find((t) => t.booking_id === blocked[0].id)
                 ?.delete_block_reason ?? 'booking_protected',
@@ -967,6 +963,66 @@ export class BankingStore {
         removed_count: removedIds.length,
         removed_booking_ids: removedIds,
         replayed: active.length === 0,
+        import: detail,
+      };
+    });
+  }
+
+  /**
+   * Verwirft eine offene Importvorschau (Fachaktion, kein DELETE). Vorschau-
+   * zeilen, Bankoriginale und Historie bleiben erhalten; der Lauf wechselt nur
+   * auf `discarded` und ist danach nicht mehr übernehmbar. Wiederholung liefert
+   * denselben Stand mit `replayed:true`.
+   */
+  async discardImport(auth: AuthContext, id: string, version?: number) {
+    return this.atomic(auth, async (tx) => {
+      // atomic() acquires the tenant journal lock before any row lock.
+      const run = (
+        await tx.execute(sql`SELECT status,version FROM bank_sync_runs
+        WHERE tenant_id=${auth.tenantId} AND id=${id} FOR UPDATE`)
+      ).rows[0] as { status: RunRow['status']; version: number } | undefined;
+      if (!run) fail('not_found', 404);
+      if (run.status === 'discarded')
+        return {
+          ok: true as const,
+          id,
+          discarded: true as const,
+          replayed: true,
+          import: await this.importDetail(auth, id, tx),
+        };
+      if (run.status !== 'preview')
+        fail(
+          'import_not_preview',
+          409,
+          'Nur offene Vorschauen lassen sich verwerfen.',
+        );
+      if (version !== undefined && run.version !== version)
+        fail('preview_stale', 409);
+      const before = await this.importDetail(auth, id, tx);
+      await tx.execute(
+        sql`UPDATE bank_sync_runs SET status='discarded',version=version+1 WHERE tenant_id=${auth.tenantId} AND id=${id} AND status='preview'`,
+      );
+      await writeAudit(tx, {
+        actor: auth.email,
+        action: 'banking.import.discard',
+        entity: 'bank_sync_run',
+        entityId: id,
+        before: { status: 'preview', version: run.version },
+        after: {
+          status: 'discarded',
+          new: before.counts.new,
+          review: before.counts.review,
+          duplicate: before.counts.duplicate,
+        },
+      });
+      const detail = await this.importDetail(auth, id, tx);
+      if (detail.status !== 'discarded')
+        fail('bank_import_discard_unconfirmed', 409);
+      return {
+        ok: true as const,
+        id,
+        discarded: true as const,
+        replayed: false,
         import: detail,
       };
     });
@@ -1040,6 +1096,12 @@ export class BankingStore {
         if (run.commit_hash !== hash) fail('commit_conflict', 409);
         return this.importDetail(auth, id, tx);
       }
+      if (run.status === 'discarded')
+        fail(
+          'import_discarded',
+          409,
+          'Diese Vorschau wurde verworfen. Starte einen neuen Abruf.',
+        );
       if (run.status !== 'preview' || run.version !== input.version)
         fail('preview_stale', 409);
       const rows = (
@@ -1069,7 +1131,7 @@ export class BankingStore {
             {
               error: 'bank_transaction_removed',
               message:
-                'Diese Banktransaktion wurde entfernt. Bitte den erhaltenen Vorgang ausdrücklich wiederherstellen.',
+                'Dieser Umsatz wurde zurückgenommen. Nimm den erhaltenen Umsatz ausdrücklich wieder auf.',
               recovery: recovery(decision.removed.booking_id),
             },
             409,
@@ -1119,7 +1181,7 @@ export class BankingStore {
           tax_rate,tax_amount,tax_category,tax_subcase,tax_rate_status,input_tax_deduction,input_tax_deduction_percent,
           input_tax_deduction_basis,input_tax_deduction_reason,tax_context,tax_model_version,tax_rule_version,tax_source_booking_id,posting_kind)
           VALUES(${booking},${auth.tenantId},'bank','draft',${day(t.booking_date)},${day(t.booking_date)},${t.amount},'EUR',${t.bank_account_id},${t.counterparty_iban},${[t.counterparty_name, t.purpose].filter(Boolean).join(' · ')},
-          NULL,0,NULL,NULL,'not-applicable','not-applicable',NULL,NULL,NULL,'{}'::jsonb,${TAX_MODEL_VERSION},${TAX_RULE_VERSION},NULL,'payment')`);
+          NULL,0,NULL,NULL,'not-applicable','not-applicable',NULL,NULL,NULL,'{}'::jsonb,${TAX_MODEL_VERSION},${taxRuleVersionFor({}, day(t.booking_date))},NULL,'payment')`);
         await tx.execute(
           sql`UPDATE bank_transactions SET status='imported',booking_id=${booking} WHERE tenant_id=${auth.tenantId} AND id=${t.id}`,
         );

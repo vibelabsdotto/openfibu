@@ -64,6 +64,10 @@ import {
   bankAllocationIssues,
   kontierungDigest,
   KONTIERUNG_UUID,
+  assertLiabilityBalancesKept,
+  liabilityBalances,
+  liabilitySettled,
+  liabilitySettledConflict,
   type KontierungPreviewInput,
 } from './kontierung-preview';
 import { assignEntryToBank, bankEntryCandidates } from './entry-assignment';
@@ -106,6 +110,8 @@ export interface BookingShape extends BankLifecycle, TaxFields {
   document_number: string;
   foreign_iban: string;
   notes: string;
+  /** Herleitung, getrennt vom kurzen Buchungstext. */
+  rationale: string;
   created_at: string;
   updated_at: string;
   /** Phase 1a: draft|posted|reversed (Festschreibestatus). */
@@ -291,8 +297,14 @@ function calculatedTax(fields: TaxFields, amount: number): number {
     : 0;
 }
 
+/** Kalendertag in Europe/Berlin, wie Monatssperre und Web (`berlinToday`). */
 function todayIso(): string {
-  return new Date().toISOString().slice(0, 10);
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Europe/Berlin',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
 }
 
 /**
@@ -365,6 +377,7 @@ function mapBase(
     document_number: str(r.document_number),
     foreign_iban: str(r.foreign_iban),
     notes: str(r.notes),
+    rationale: typeof r.rationale === 'string' ? r.rationale : '',
     created_at: iso(r.created_at),
     updated_at: iso(r.updated_at),
     lifecycle: str(r.status),
@@ -575,9 +588,13 @@ export class BookingsService {
         await tx.execute(
           sql`select id from bookings where tenant_id=${tenantId()} and id=${input.bank_id}::uuid for update`,
         );
-        if (original.document_id)
+        for (const documentId of new Set(
+          [original.document_id, original.settles_document_id].filter(
+            (value): value is string => typeof value === 'string',
+          ),
+        ))
           await tx.execute(
-            sql`select id from documents where tenant_id=${tenantId()} and id=${original.document_id}::uuid for share`,
+            sql`select id from documents where tenant_id=${tenantId()} and id=${documentId}::uuid for share`,
           );
         // Replay checks the committed IDs before inspecting a new intent.
         // Its own committed draft may already have consumed the bank remainder.
@@ -619,6 +636,7 @@ export class BookingsService {
             status: 'draft',
             amount_eur: formatPlain(draft.amount, 4),
             document_id: document_id ?? undefined,
+            rationale: original.rationale,
           },
           actor,
         );
@@ -642,6 +660,12 @@ export class BookingsService {
             fingerprint: expected_fingerprint,
             request_digest: requestDigest,
             draft: preview.draft,
+            ...(preview.settlement
+              ? {
+                  settles_document_id: preview.settlement.document_id,
+                  settled_open_amount: preview.settlement.open_amount,
+                }
+              : {}),
           },
         });
         return {
@@ -973,6 +997,8 @@ export class BookingsService {
             ...dto,
           }
         : dto,
+      undefined,
+      dto.tax_date ?? dto.booking_date ?? null,
     );
     const postingKind =
       dto.posting_kind ?? (dto.type === 'bank' ? 'payment' : 'manual');
@@ -1012,7 +1038,7 @@ export class BookingsService {
       sql`insert into bookings (id, tenant_id, type, parent_booking_id, booking_date, tax_date,
             coa_id, counter_coa_id, tax_amount, amount, currency,
             ${taxInsertColumns}, posting_kind,
-            contact_id, category_id, document_number, foreign_iban, notes, status, posted_at)
+            contact_id, category_id, document_number, foreign_iban, notes, rationale, status, posted_at)
           values (${id}, ${tenantId()}, ${dto.type}, ${dto.parent_booking_id ?? null}, ${dto.booking_date},
             ${dto.tax_date ?? null}, ${coaId}, ${counterCoaId},
             ${taxAmount},
@@ -1020,7 +1046,7 @@ export class BookingsService {
             ${taxInsertValues(fields)}, ${postingKind},
             ${dto.contact_id ?? null},
             ${dto.category_id ?? null}, ${dto.document_number ?? ''},
-            ${dto.foreign_iban ?? ''}, ${dto.notes ?? ''},
+            ${dto.foreign_iban ?? ''}, ${dto.notes ?? ''}, ${dto.rationale ?? ''},
             'draft', null)`,
     );
     if (dto.document_id) {
@@ -1030,8 +1056,19 @@ export class BookingsService {
       );
       if (!original.rows.length)
         throw new NotFoundException({ error: 'not_found' });
+      const liabilityBefore = await liabilityBalances(tx, tenantId(), {
+        documentIds: [dto.document_id],
+      });
       await tx.execute(
         sql`insert into booking_documents(tenant_id,booking_id,document_id) values(${tenantId()},${id},${dto.document_id})`,
+      );
+      assertLiabilityBalancesKept(
+        liabilityBefore,
+        await liabilityBalances(tx, tenantId(), {
+          documentIds: [dto.document_id],
+        }),
+        'link',
+        id,
       );
     }
     await writeAudit(tx, {
@@ -1072,6 +1109,10 @@ export class BookingsService {
         if (header.status !== 'draft') {
           throw new ConflictException({ error: 'not_draft' });
         }
+        // Ausgeglichene Verbindlichkeit: Summen beider Seiten bleiben fest.
+        const liabilityBefore = await liabilityBalances(tx, tenantId(), {
+          bookingIds: [id],
+        });
         const current = mapBase(header);
         if (dto.type !== undefined) assertType(dto.type);
         if (
@@ -1093,7 +1134,15 @@ export class BookingsService {
             : dto.counter_coa_id;
 
         const bookingDate = dto.booking_date ?? current.booking_date;
-        const fields = taxInput(dto, readTaxFields(header));
+        const fields = taxInput(
+          dto,
+          readTaxFields(header),
+          (dto.tax_date === undefined
+            ? header.tax_date === null
+              ? null
+              : isoDate(header.tax_date)
+            : dto.tax_date) ?? isoDate(bookingDate),
+        );
         const taxAmount =
           parseOptionalAmount({
             tax_amount_eur: dto.tax_amount_eur,
@@ -1170,8 +1219,15 @@ export class BookingsService {
           document_number = ${dto.document_number ?? current.document_number},
           foreign_iban = ${dto.foreign_iban ?? current.foreign_iban},
           notes = ${dto.notes ?? current.notes},
+          rationale = ${dto.rationale ?? current.rationale},
           status = 'draft', posted_at = null,
           updated_at = now() where id = ${id} and tenant_id = ${tenantId()} returning *`,
+        );
+        assertLiabilityBalancesKept(
+          liabilityBefore,
+          await liabilityBalances(tx, tenantId(), { bookingIds: [id] }),
+          'update',
+          id,
         );
         await writeAudit(tx, {
           actor,
@@ -1201,6 +1257,18 @@ export class BookingsService {
         const header = await this.fetchHeader(id, tx, true);
         if (!header) throw new NotFoundException({ error: 'not_found' });
         await this.assertOrdinaryDraft(tx, header);
+        // Die Verbindlichkeit bleibt, solange ihr Ausgleich besteht. Den
+        // Ausgleich selbst zu löschen öffnet sie wieder (Rückweg).
+        const bookingId = id.toLowerCase();
+        for (const balance of await liabilityBalances(tx, tenantId(), {
+          bookingIds: [id],
+        }))
+          if (
+            liabilitySettled(balance) &&
+            balance.credit_ids.includes(bookingId) &&
+            !balance.payment_ids.includes(bookingId)
+          )
+            throw liabilitySettledConflict(balance, 'delete', id);
         return deleteWorkflowRecord(tx, 'booking', id, actor);
       },
       { actor },
@@ -1454,7 +1522,7 @@ export class BookingsService {
     const fallback: SuggestShape = {
       bank_id: bankId,
       coa_id: null,
-      ...taxInput({}),
+      ...taxInput({}, undefined, isoDate(bank.booking_date)),
       tax_rate: null,
       document_number: '',
       amount,
@@ -1526,8 +1594,17 @@ export class BookingsService {
       if (dup.rows.length > 0) {
         throw new ConflictException({ error: 'conflict' });
       }
+      const liabilityBefore = await liabilityBalances(tx, tenantId(), {
+        documentIds: [documentId],
+      });
       await tx.execute(
         sql`insert into booking_documents (booking_id, document_id, tenant_id) values (${bookingId}, ${documentId}, ${tenantId()})`,
+      );
+      assertLiabilityBalancesKept(
+        liabilityBefore,
+        await liabilityBalances(tx, tenantId(), { documentIds: [documentId] }),
+        'link',
+        bookingId,
       );
       return { ok: true as const };
     });
@@ -1547,6 +1624,18 @@ export class BookingsService {
       if (existing.rows.length === 0) {
         throw new NotFoundException({ error: 'not_found' });
       }
+      // Beleg verbindet Verbindlichkeit und Ausgleich. Entknüpfen einer Seite
+      // öffnete die Verbindlichkeit erneut, während 3300 im Soll bleibt.
+      const id = bookingId.toLowerCase();
+      for (const balance of await liabilityBalances(tx, tenantId(), {
+        documentIds: [documentId],
+      }))
+        if (
+          liabilitySettled(balance) &&
+          balance.credit > 0 &&
+          (balance.credit_ids.includes(id) || balance.payment_ids.includes(id))
+        )
+          throw liabilitySettledConflict(balance, 'unlink', id);
       await tx.execute(
         sql`delete from booking_documents where booking_id = ${bookingId} and document_id = ${documentId} and tenant_id = ${tenantId()}`,
       );

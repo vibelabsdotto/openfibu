@@ -2,7 +2,7 @@ import { ConflictException } from '@nestjs/common';
 import {
   TAX_MODEL_VERSION,
   TAX_RULE_VERSION,
-  NO_VAT_PURCHASE_RULE_VERSION,
+  TAX_RULE_VERSIONS,
   normalizeTaxFields,
 } from '../common/tax-cases';
 import { readTaxFields } from '../ustva/tax-source';
@@ -45,9 +45,7 @@ export function assertTaxModelRows(rows: Record<string, unknown>[]): void {
     if (
       missing.length ||
       row.tax_model_version !== TAX_MODEL_VERSION ||
-      ![TAX_RULE_VERSION, NO_VAT_PURCHASE_RULE_VERSION].includes(
-        String(row.tax_rule_version),
-      ) ||
+      !TAX_RULE_VERSIONS.includes(String(row.tax_rule_version)) ||
       !['draft', 'posted', 'reversed'].includes(String(row.status))
     )
       incompatible({ booking_id: row.id, missing_columns: missing });

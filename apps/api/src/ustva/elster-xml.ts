@@ -33,6 +33,13 @@ export const ELSTER_TAX_STATES = ['SN'] as const;
 export type ElsterTaxState = (typeof ELSTER_TAX_STATES)[number];
 
 /**
+ * Jahre, deren UStVA-Nutzdatenschema (Namespace `…/ustva/v{Jahr}`) belegt ist.
+ * Ein neues Jahr erst mit veröffentlichtem ERiC-/Schema-Stand der Steuerverwaltung
+ * ergänzen, nie den Namespace eines unbelegten Jahres erzeugen.
+ */
+export const ELSTER_USTVA_SCHEMA_YEARS = ['2026'] as const;
+
+/**
  * Landesschema → 13-stelliges ELSTER-Bundesschema.
  * Sachsen: 2FF/BBB/UUUUP → 3 2FF 0 BBB UUUUP (Länderkennung 3, Prüfziffer bleibt).
  * Eine bereits 13-stellige sächsische Nummer (32FF0…) wird unverändert übernommen.
@@ -48,6 +55,22 @@ export function elsterTaxNumber(raw: string, state: string): string {
   const local = /^(2\d{2})\/(\d{3})\/(\d{5})$/.exec(value);
   if (!local) throw new ElsterExportError('tax_number_format_unsupported');
   return `3${local[1]}0${local[2]}${local[3]}`;
+}
+
+/**
+ * Bundesland aus den Firmendaten, wenn der Aufrufer keins nennt: sächsische
+ * Steuernummer (2FF/BBB/UUUUP oder 32FF0…) und sächsische Postleitzahl
+ * (01, 02, 04, 08, 09) ergeben `SN`. Sonst `null`, der Export lehnt dann ab.
+ */
+export function deriveElsterTaxState(
+  taxNumber: string,
+  zip: string,
+): ElsterTaxState | null {
+  const number = taxNumber.trim();
+  const saxonNumber =
+    /^2\d{2}\/\d{3}\/\d{5}$/.test(number) ||
+    /^32\d{2}0\d{8}$/.test(number.replace(/\s/g, ''));
+  return saxonNumber && /^0[12489]\d{3}$/.test(zip.trim()) ? 'SN' : null;
 }
 
 /** Monat 01–12, Quartal 41–44 (Kalendervierteljahre). */
@@ -106,6 +129,11 @@ export function buildUstvaElsterXml(input: {
 }): string {
   const { form, company } = input;
   const { year, zeitraum } = elsterPeriod(form.period);
+  if (!(ELSTER_USTVA_SCHEMA_YEARS as readonly string[]).includes(year))
+    throw new ElsterExportError('elster_schema_unavailable', {
+      year,
+      supported_years: [...ELSTER_USTVA_SCHEMA_YEARS],
+    });
   const street = splitStreet(company.street);
   // Nur Kennzahlen mit Wert. Kz 83 rechnet ELSTER selbst aus den Kennzahlen,
   // damit ein Rechenfehler in OpenFiBu im Formular auffällt statt übernommen

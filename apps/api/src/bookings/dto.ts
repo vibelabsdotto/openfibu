@@ -182,6 +182,12 @@ export class CreateBookingDto extends BookingTaxDto {
   @IsOptional()
   @IsString()
   notes?: string;
+
+  /** Herleitung (Agent-Begründung, Kursrechnung), getrennt vom kurzen Buchungstext. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(4000)
+  rationale?: string;
 }
 
 /** Split-Kind: erbt Datum vom Bank-Kopf, wenn keins mitkommt. */
@@ -250,6 +256,12 @@ export class CreateBookingEntryDto extends BookingTaxDto {
   @IsOptional()
   @IsString()
   notes?: string;
+
+  /** Herleitung (Agent-Begründung, Kursrechnung), getrennt vom kurzen Buchungstext. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(4000)
+  rationale?: string;
 }
 
 export class UpdateBookingDto extends BookingTaxDto {
@@ -313,6 +325,12 @@ export class UpdateBookingDto extends BookingTaxDto {
   @IsOptional()
   @IsString()
   notes?: string;
+
+  /** Herleitung (Agent-Begründung, Kursrechnung), getrennt vom kurzen Buchungstext. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(4000)
+  rationale?: string;
 }
 
 export class LinkDocumentDto {
@@ -413,6 +431,12 @@ export class KontierungPreviewDto extends BookingTaxDto {
   @MaxLength(4000)
   notes?: string;
 
+  /** Herleitung; gespeichert am Entwurf, nicht Teil des Fingerprints. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(4000)
+  rationale?: string;
+
   @IsUUID()
   bank_id!: string;
 
@@ -445,6 +469,11 @@ export class KontierungPreviewDto extends BookingTaxDto {
   @ValidateNested({ each: true })
   @Type(() => KontierungPositionDto)
   positions?: KontierungPositionDto[];
+
+  /** Ausgleich einer offenen Verbindlichkeit aus diesem Beleg (Konten, Betrag, Steuer leitet der Server ab). */
+  @IsOptional()
+  @IsUUID()
+  settles_document_id?: string | null;
 }
 
 export class KontierungDto extends KontierungPreviewDto {

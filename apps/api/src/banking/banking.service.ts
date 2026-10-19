@@ -737,6 +737,23 @@ export class BankingService implements OnModuleDestroy {
     uuid(id);
     return this.store.removeImport(auth, id);
   }
+  async discardImport(auth: AuthContext, id: string, input: unknown) {
+    await this.store.authorize(auth);
+    uuid(id);
+    const body = (input ?? {}) as Record<string, unknown>;
+    if (typeof body !== 'object' || Array.isArray(body))
+      fail('invalid_fields', 422);
+    const extra = Object.keys(body).filter((key) => key !== 'version');
+    if (extra.length) fail('invalid_fields', 422);
+    if (
+      body.version !== undefined &&
+      (typeof body.version !== 'number' ||
+        !Number.isSafeInteger(body.version) ||
+        body.version < 1)
+    )
+      fail('invalid_version', 422);
+    return this.store.discardImport(auth, id, body.version);
+  }
   async restoreBooking(auth: AuthContext, id: string) {
     await this.store.authorize(auth);
     uuid(id);

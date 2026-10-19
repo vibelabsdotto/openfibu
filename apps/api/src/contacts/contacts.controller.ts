@@ -16,8 +16,8 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
 import type { Response } from 'express';
-import { INVOICE_LOGO_MAX_BYTES } from '../invoices/invoice-logo';
 import { ContactsService } from './contacts.service';
+import { LOGO_UPLOAD_MAX_BYTES } from './logo-fit';
 import { CreateContactDto, UpdateContactDto } from './dto';
 
 @Controller('v1/contacts')
@@ -35,9 +35,15 @@ export class ContactsController {
     return this.contacts.list({ type, search, page, limit, archived });
   }
 
+  /** 201 for a new contact, 200 for a replay of the same idempotency_key. */
   @Post()
-  create(@Body() dto: CreateContactDto) {
-    return this.contacts.create(dto);
+  async create(
+    @Body() dto: CreateContactDto,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const contact = await this.contacts.create(dto);
+    res.status(contact.replayed ? 200 : 201);
+    return contact;
   }
 
   @Post(':id/logo')
@@ -45,9 +51,9 @@ export class ContactsController {
   @UseInterceptors(
     FileInterceptor('file', {
       storage: memoryStorage(),
-      // Busboy emits its size-limit error at equality. Allow the inclusive
-      // business maximum; validateInvoiceLogo still rejects bytes.length > MAX.
-      limits: { fileSize: INVOICE_LOGO_MAX_BYTES + 1, files: 1 },
+      // Busboy emits its size-limit error at equality. Larger PNGs are scaled
+      // down (logo-fit.ts); validateInvoiceLogo still rejects stored bytes > 2 MB.
+      limits: { fileSize: LOGO_UPLOAD_MAX_BYTES + 1, files: 1 },
     }),
   )
   uploadLogo(

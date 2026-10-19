@@ -16,6 +16,7 @@ import {
   resolveRecipient,
 } from '../emails/email-policy';
 import { invoiceSentStatus } from '../invoices/invoice-send-state';
+import { berlinDate } from '../invoices/pdf-invoice-policy';
 import {
   isMonthlyInvoice,
   monthlyBalances,
@@ -76,6 +77,28 @@ export async function reminderInvoice(tx: DbExecutor, id: string) {
   return row;
 }
 
+export type ReminderInvoiceRow = Awaited<ReturnType<typeof reminderInvoice>>;
+
+/** Same row shape for an invoice before a reminder exists (preview, one-step send). */
+export async function reminderInvoiceForInvoice(
+  tx: DbExecutor,
+  invoiceId: string,
+  level: 1 | 2 | 3,
+): Promise<ReminderInvoiceRow> {
+  const found =
+    await tx.execute(sql`select null::uuid as id, i.id as invoice_id, ${level}::int as level, i.number, i.due_date,
+    i.buyer_snapshot,i.seller_snapshot,i.payment_terms,i.gross_total,
+    ${invoiceSentStatus('i')} as status, i.document_type,
+    i.pending_tax is not null as pending_tax, ${supplementAccepted} as supplement_accepted,
+    coalesce((select sum(p.amount) from invoice_payments p where p.tenant_id=i.tenant_id and p.invoice_id=i.id),0) as paid_sum
+    from invoices i where i.tenant_id=${tenantId()} and i.id=${invoiceId}::uuid`);
+  const row = found.rows[0] as ReminderInvoiceRow | undefined;
+  if (!row) throw new NotFoundException({ error: 'invoice_not_found' });
+  return row;
+}
+
+export const reminderLabel = (level: 1 | 2 | 3): string => labels[level];
+
 export function reminderRecipients(
   dto: SendReminderDto,
   buyerEmail: unknown,
@@ -107,7 +130,59 @@ export async function prepareReminderEmail(
   dto: SendReminderDto,
 ) {
   await assertWorkflowRecordActive(tx, 'reminder', id);
-  const invoice = await reminderInvoice(tx, id);
+  return composeReminderEmail(tx, await reminderInvoice(tx, id), dto);
+}
+
+/** Calendar day in Berlin; due dates and marked reminder dates are Berlin days. */
+export function berlinToday(): string {
+  return berlinDate();
+}
+
+/**
+ * Delivered invoices may be reminded: sent (accepted send audit), partial,
+ * overdue, or final with an accepted tax supplement. An issued invoice that
+ * never went out is "not sent"; the overdue list offers sending it instead.
+ */
+export function reminderDelivered(invoice: {
+  status: string;
+  pending_tax?: boolean | null;
+  supplement_accepted?: boolean | null;
+}): boolean {
+  return (
+    ['sent', 'partial', 'overdue'].includes(invoice.status) ||
+    (invoice.status === 'final' &&
+      invoice.pending_tax === true &&
+      invoice.supplement_accepted === true)
+  );
+}
+
+export type ReminderBlockedReason =
+  'pending_tax_completion_required' | 'invoice_not_sent' | null;
+
+/**
+ * Why an open invoice cannot be reminded, shared by the overdue list and
+ * GET /v1/open-items: never sent first (offer "send invoice"), then an open
+ * tax supplement.
+ */
+export function reminderBlockedReason(invoice: {
+  status: string;
+  pending_tax?: boolean | null;
+  supplement_accepted?: boolean | null;
+}): ReminderBlockedReason {
+  if (!reminderDelivered(invoice)) return 'invoice_not_sent';
+  if (invoice.pending_tax === true && invoice.supplement_accepted !== true)
+    return 'pending_tax_completion_required';
+  return null;
+}
+
+/**
+ * One sendability rule for preview, send and "mark as reminded": active,
+ * delivered, overdue (due date before today in Berlin), balance open.
+ */
+export async function assertReminderSendable(
+  tx: DbExecutor,
+  invoice: ReminderInvoiceRow,
+) {
   await assertWorkflowRecordActive(tx, 'invoice', invoice.invoice_id);
   if (invoice.pending_tax && !invoice.supplement_accepted)
     throw new BadRequestException({ error: 'pending_tax_completion_required' });
@@ -127,17 +202,24 @@ export async function prepareReminderEmail(
     invoice.gross_total === null ||
     !Number.isSafeInteger(remaining) ||
     remaining <= 0 ||
-    (!['sent', 'partial', 'overdue'].includes(invoice.status) &&
-      !(
-        invoice.status === 'final' &&
-        invoice.pending_tax &&
-        invoice.supplement_accepted
-      )) ||
+    !reminderDelivered(invoice) ||
     (invoice.document_type !== 'invoice' && invoice.document_type !== null) ||
     !invoice.due_date ||
-    invoice.due_date >= new Date().toISOString().slice(0, 10) ||
+    invoice.due_date >= berlinToday() ||
     ![1, 2, 3].includes(invoice.level)
   )
+    throw new BadRequestException({ error: 'reminder_not_sendable' });
+  return { monthly, remaining };
+}
+
+/** Sendability checks and content; shared by preview, one-step send and resend. */
+export async function composeReminderEmail(
+  tx: DbExecutor,
+  invoice: ReminderInvoiceRow,
+  dto: SendReminderDto,
+) {
+  const { monthly, remaining } = await assertReminderSendable(tx, invoice);
+  if (!invoice.due_date)
     throw new BadRequestException({ error: 'reminder_not_sendable' });
   const recipients = reminderRecipients(dto, invoice.buyer_snapshot?.email);
   const seller = snap(invoice.seller_snapshot, 'name');
@@ -155,8 +237,8 @@ export async function prepareReminderEmail(
     texts[invoice.level],
     '',
     `Rechnung: ${invoice.number}`,
-    `Fällig am: ${invoice.due_date}`,
-    `Offener Betrag: ${toEur(remaining)} EUR`,
+    `Fällig am: ${invoice.due_date.split('-').reverse().join('.')}`,
+    `Offener Betrag: ${toEur(remaining).replace('.', ',')} EUR`,
     '',
     ...(iban
       ? [

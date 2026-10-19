@@ -438,6 +438,11 @@ export function renderInvoicePdf(
           settings.contact_person ?? '',
         ),
         labelled(t('Referenz', 'Reference'), value(buyer, 'buyer_reference')),
+        // BT-19: cost centre given by the customer, not an internal one.
+        labelled(
+          t('Kostenstelle des Kunden', 'Customer cost centre'),
+          settings.cost_center ?? '',
+        ),
       ].filter(Boolean);
       if (meta.length) {
         // Very long recipients may span pages. Metadata follows them in that case.
@@ -764,7 +769,13 @@ export function renderInvoicePdf(
         cheque: t('Scheck', 'Cheque'),
         credit_card: t('Kreditkarte', 'Credit card'),
       };
-      if (settings.payment_method) {
+      // A cancellation never repeats the debit announcement or the cash
+      // discount of the original (createCorrectionTx already strips both).
+      const correction = Boolean(invoice.correction_of);
+      if (
+        settings.payment_method &&
+        !(correction && settings.payment_method === 'direct_debit')
+      ) {
         flow(
           `${t('Zahlungsart', 'Payment method')}: ${methods[settings.payment_method]}`,
           9,
@@ -782,7 +793,7 @@ export function renderInvoicePdf(
         flow(paymentTerms.text, 9, WIDTH, LEFT, 12.5);
         space(8);
       }
-      if (settings.cash_discount) {
+      if (settings.cash_discount && !correction) {
         const { days, percent } = settings.cash_discount;
         flow(
           t(

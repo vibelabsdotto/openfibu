@@ -14,6 +14,7 @@ import {
   Res,
 } from '@nestjs/common';
 import type { Response } from 'express';
+import { isUUID } from 'class-validator';
 import { Auth } from '../auth/auth.decorator';
 import type { AuthContext } from '../auth/auth.types';
 import { BookingsService } from './bookings.service';
@@ -298,15 +299,45 @@ export class BookingsController {
     return this.bookings.linkDocument(id, dto.document_id);
   }
 
+  /**
+   * Verknüpfung lösen. Die Beleg-ID kommt genau einmal: im Body
+   * `{document_id}` oder als `?document_id=…`. Der Body ist bewusst
+   * `unknown`, sonst prüft die globale ValidationPipe einen leeren Body
+   * als `LinkDocumentDto` und die Query-Form scheitert vorher mit 400.
+   */
   @Delete(':id/documents')
   @HttpCode(200)
   unlinkDocument(
     @Param('id') id: string,
-    @Body() body?: LinkDocumentDto,
-    @Query('document_id') queryDocumentId?: string,
+    @Body() body: unknown,
+    @Query('document_id') queryDocumentId?: unknown,
   ) {
-    const documentId = body?.document_id ?? queryDocumentId;
-    if (!documentId) throw new BadRequestException({ error: 'bad_request' });
-    return this.bookings.unlinkDocument(id, documentId);
+    return this.bookings.unlinkDocument(
+      id,
+      unlinkDocumentId(body, queryDocumentId),
+    );
   }
+}
+
+/** Genau eine UUID aus Body oder Query, sonst `400 bad_request` mit Text. */
+function unlinkDocumentId(body: unknown, query: unknown): string {
+  const bad = (message: string) =>
+    new BadRequestException({ error: 'bad_request', message });
+  let fromBody: unknown;
+  if (body !== undefined && body !== null) {
+    if (typeof body !== 'object' || Array.isArray(body))
+      throw bad('Der Body muss ein Objekt {document_id} sein.');
+    if (Object.keys(body).some((key) => key !== 'document_id'))
+      throw bad('Der Body kennt nur das Feld document_id.');
+    fromBody = (body as { document_id?: unknown }).document_id;
+  }
+  const given = [fromBody, query].filter((value) => value !== undefined);
+  if (given.length !== 1)
+    throw bad(
+      'Gib die Beleg-ID genau einmal an: im Body {document_id} oder als ?document_id=…',
+    );
+  const value = given[0];
+  if (typeof value !== 'string' || !isUUID(value))
+    throw bad('document_id muss eine UUID sein.');
+  return value;
 }

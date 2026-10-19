@@ -16,10 +16,12 @@ export const TAX_FIELD_NAMES = [
   'tax_rule_version',
 ] as const;
 
-/** Only these public facts are accepted. Versions are exclusively server stamps. */
+/** Only these public facts are accepted. Versions are exclusively server stamps;
+ * the rule version follows the effective tax date (tax_date, else booking_date). */
 export function taxInput(
   dto: object,
-  previous?: Partial<TaxFields>,
+  previous: Partial<TaxFields> | undefined,
+  taxDate: string | null,
 ): TaxFields {
   const input: Record<string, unknown> = {};
   const body = dto as Record<string, unknown>;
@@ -39,7 +41,7 @@ export function taxInput(
       throw new BadRequestException({ error: 'invalid_tax_rate' });
     input.tax_rate = Number(input.tax_rate.replace(',', '.'));
   }
-  return normalizeTaxFields(input, previous);
+  return normalizeTaxFields(input, previous, taxDate);
 }
 
 export function taxAssignments(fields: TaxFields) {

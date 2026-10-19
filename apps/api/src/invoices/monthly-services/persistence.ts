@@ -4,6 +4,9 @@ import type { DbExecutor } from '../../common/audit';
 import { componentTaxFields } from '../posting-tax-fields';
 import { readInvoiceJournal } from '../journal-state';
 import { taxCaseIssues } from '../../common/tax-cases';
+import { monthlyServiceDiscountIssues } from '../document-settings';
+import { berlinDate } from '../pdf-invoice-policy';
+import { RequiredFieldsError } from '../required-fields/errors';
 import {
   createContract,
   day,
@@ -126,10 +129,12 @@ async function verifyEvidence(
 }
 async function period(exec: DbExecutor, ctx: MonthlyContext, date: string) {
   day(date, 'date');
-  const r =
-    await exec.execute(sql`select ((clock_timestamp() at time zone 'Europe/Berlin')::date)::text today,
-    exists(select 1 from accounting_periods where tenant_id=${ctx.tenant_id} and locked and period=${date.slice(0, 7)}) locked`);
-  const row = r.rows[0] as { today: string; locked: boolean };
+  // Same Berlin calendar day as every other "today" rule (berlinDate).
+  const today = berlinDate();
+  const r = await exec.execute(
+    sql`select exists(select 1 from accounting_periods where tenant_id=${ctx.tenant_id} and locked and period=${date.slice(0, 7)}) locked`,
+  );
+  const row = { ...(r.rows[0] as { locked: boolean }), today };
   if (date > row.today) fail('future_event');
   if (row.locked) fail('period_locked');
   return row.today;
@@ -181,6 +186,7 @@ export async function registerMonthlyContractTx(
         gross_total: string;
         pdf_sha256: string;
         pending_tax: { service_scope?: unknown } | null;
+        document_settings: { discount?: unknown } | null;
       }
     | undefined;
   if (
@@ -190,6 +196,19 @@ export async function registerMonthlyContractTx(
     !header.pdf_sha256
   )
     fail('finalized_invoice_required');
+  // No discounts in the monthly route (shared rule, see document-settings).
+  // finalize() checks it before numbering; this guard stays atomic before any
+  // contract, event or posting exists (the caller's transaction rolls back).
+  const discounted = await exec.execute(
+    sql`select (i.discount is not null and i.discount <> 'null'::jsonb) discounted from invoice_items i where i.tenant_id=${ctx.tenant_id} and i.invoice_id=${input.invoice_id} order by i.position,i.id`,
+  );
+  const fields = monthlyServiceDiscountIssues(
+    header.document_settings,
+    (discounted.rows as { discounted: boolean }[]).map((row) => ({
+      discount: row.discounted,
+    })),
+  );
+  if (fields.length) throw new RequiredFieldsError('finalization', fields);
   if (
     header.pending_tax &&
     header.pending_tax.service_scope !== 'monthly_services'
@@ -420,7 +439,7 @@ export async function appendMonthlyEventTx(
     values(${command.event_id},${ctx.tenant_id},${input.invoice_id},${ledger.events.length + 1},${ledger.events.at(-1)?.id ?? null},${input.idempotency_key},${requestHash},${JSON.stringify(command)}::jsonb,${JSON.stringify(result.state)}::jsonb,${JSON.stringify(result.pairs)}::jsonb,${JSON.stringify(result.tax_facts)}::jsonb,${JSON.stringify(postings)}::jsonb,${input.source_bank_id ?? null},${paymentId},${input.evidence.document_id},${e.sha256},${input.evidence.content_base64},${input.evidence.reason},${ctx.actor}) returning *`);
   for (const p of postings) {
     const isCash = p.debit === 'bank' || p.credit === 'bank';
-    const fields = componentTaxFields();
+    const fields = componentTaxFields(p.date);
     const taxIssues = taxCaseIssues(
       {
         ...fields,

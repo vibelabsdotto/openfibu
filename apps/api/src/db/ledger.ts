@@ -102,18 +102,28 @@ export const categories = pgTable(
 );
 
 /** articles. net_price BIGINT Minor Units (SCALE=4). */
-export const articles = pgTable('articles', {
-  id: uuidPk(),
-  tenantId: uuid('tenant_id').notNull(),
-  name: text('name').notNull(),
-  unit: text('unit').notNull().default('Stk'),
-  netPrice: bigint('net_price', { mode: 'number' }).notNull().default(0),
-  taxRate: numeric('tax_rate', { precision: 5, scale: 2 })
-    .notNull()
-    .default('19'),
-  description: text('description').notNull().default(''),
-  active: boolean('active').notNull().default(true),
-});
+export const articles = pgTable(
+  'articles',
+  {
+    id: uuidPk(),
+    tenantId: uuid('tenant_id').notNull(),
+    name: text('name').notNull(),
+    unit: text('unit').notNull().default('Stk'),
+    netPrice: bigint('net_price', { mode: 'number' }).notNull().default(0),
+    taxRate: numeric('tax_rate', { precision: 5, scale: 2 })
+      .notNull()
+      .default('19'),
+    description: text('description').notNull().default(''),
+    active: boolean('active').notNull().default(true),
+    /** Optional client key for retry-safe creation (unique per tenant). */
+    idempotencyKey: uuid('idempotency_key'),
+  },
+  (t) => [
+    uniqueIndex('articles_tenant_idempotency_key_unique')
+      .on(t.tenantId, t.idempotencyKey)
+      .where(sql`${t.idempotencyKey} IS NOT NULL`),
+  ],
+);
 
 /** number_ranges. kind invoice|receipt. Format YY[Buchstabe][Praefix]### (z. B. 26R001). */
 export const numberRanges = pgTable(
@@ -154,10 +164,19 @@ export const documents = pgTable(
     filename: text('filename').notNull().default(''),
     path: text('path').notNull().default(''),
     info: text('info').notNull().default(''),
+    /** Structured receipt facts (optional): issuer/recipient name, gross total
+     * in minor units (SCALE=4) and ISO currency. Display and matching only. */
+    counterparty: text('counterparty').notNull().default(''),
+    totalAmount: bigint('total_amount', { mode: 'number' }),
+    currency: text('currency'),
     ...timestamps(),
   },
   (t) => [
     unique('documents_tenant_id_unique').on(t.tenantId, t.id),
+    check(
+      'documents_currency_check',
+      sql`${t.currency} IS NULL OR ${t.currency} ~ '^[A-Z]{3}$'`,
+    ),
     check(
       'documents_kind_check',
       sql`${t.kind} IN ('document','bank_source','invoice_attachment')`,
@@ -242,6 +261,8 @@ export const bookings = pgTable(
     documentNumber: text('document_number').notNull().default(''),
     foreignIban: text('foreign_iban').notNull().default(''),
     notes: text('notes').notNull().default(''),
+    /** Derivation/rationale (e.g. agent reasoning, FX calculation), kept apart from the short booking text. */
+    rationale: text('rationale').notNull().default(''),
     status: text('status').notNull().default('draft'),
     /** Immutable generated draft identity; NULL on ordinary and historical rows. */
     journalDraftVersion: text('journal_draft_version', {
@@ -310,7 +331,9 @@ export const bookings = pgTable(
     ),
     check(
       'bookings_tax_version_check',
-      sql`${t.taxModelVersion} = 'datev-v1' AND ${t.taxRuleVersion} IN ('datev-v1-2026.1','datev-v1-2026.2')`,
+      // Form only. The API (common/tax-cases.ts) decides which rule versions
+      // are valid for which tax date; no version list lives in SQL.
+      sql`${t.taxModelVersion} = 'datev-v1' AND ${t.taxRuleVersion} ~ '^datev-v1-[0-9]{4}[.][0-9]+$'`,
     ),
     index('bookings_tax_source_idx').on(t.tenantId, t.taxSourceBookingId),
     uniqueIndex('bookings_tax_source_pair_unique')

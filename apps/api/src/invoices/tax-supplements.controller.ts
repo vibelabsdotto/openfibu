@@ -8,16 +8,37 @@ import {
   UpdateTaxSupplementDraftDto,
   FinalizeTaxSupplementDraftDto,
   SendTaxSupplementDto,
+  BatchFinalizeTaxSupplementsDto,
+  BatchSendTaxSupplementsDto,
 } from './tax-supplements.dto';
 import { TaxSupplementsService } from './tax-supplements.service';
 import { assertTaxSupplementWrite } from './invoice-write-policy';
-@Controller('v1/invoices/:id/tax-supplements')
+// Prefix v1: the per-invoice paths stay unchanged, the batch paths have no invoice ID.
+@Controller('v1')
 export class TaxSupplementsController {
   constructor(private readonly supplements: TaxSupplementsService) {}
-  @Get() list(@Param('id') id: string) {
+  /** Schreibfrei: invoices whose supplement is missing or not yet sent. */
+  @Get('tax-supplements/open') open() {
+    return this.supplements.listOpen();
+  }
+  @Post('tax-supplements/batch/finalize') batchFinalize(
+    @Body() dto: BatchFinalizeTaxSupplementsDto,
+    @Auth() auth: AuthContext,
+  ) {
+    assertTaxSupplementWrite(auth);
+    return this.supplements.batchFinalize(dto);
+  }
+  @Post('tax-supplements/batch/send') batchSend(
+    @Body() dto: BatchSendTaxSupplementsDto,
+    @Auth() auth: AuthContext,
+  ) {
+    assertTaxSupplementWrite(auth);
+    return this.supplements.batchSend(dto);
+  }
+  @Get('invoices/:id/tax-supplements') list(@Param('id') id: string) {
     return this.supplements.list(id);
   }
-  @Post() create(
+  @Post('invoices/:id/tax-supplements') create(
     @Param('id') id: string,
     @Body() dto: CreateTaxSupplementDto,
     @Auth() auth: AuthContext,
@@ -26,10 +47,10 @@ export class TaxSupplementsController {
     return this.supplements.create(id, dto);
   }
   // Static draft routes precede the archived supplement-ID route.
-  @Get('drafts') drafts(@Param('id') id: string) {
+  @Get('invoices/:id/tax-supplements/drafts') drafts(@Param('id') id: string) {
     return this.supplements.listDrafts(id);
   }
-  @Post('drafts') createDraft(
+  @Post('invoices/:id/tax-supplements/drafts') createDraft(
     @Param('id') id: string,
     @Body() dto: CreateTaxSupplementDraftDto,
     @Auth() auth: AuthContext,
@@ -37,20 +58,20 @@ export class TaxSupplementsController {
     assertTaxSupplementWrite(auth);
     return this.supplements.createDraft(id, dto);
   }
-  @Get('draft-commands/:key') async draftCommand(
+  @Get('invoices/:id/tax-supplements/draft-commands/:key') async draftCommand(
     @Param('id') id: string,
     @Param('key') key: string,
     @Res() res: Response,
   ): Promise<void> {
     res.json(await this.supplements.getDraftCommand(id, key));
   }
-  @Get('drafts/:draftId') draft(
+  @Get('invoices/:id/tax-supplements/drafts/:draftId') draft(
     @Param('id') id: string,
     @Param('draftId') draftId: string,
   ) {
     return this.supplements.getDraft(id, draftId);
   }
-  @Put('drafts/:draftId') updateDraft(
+  @Put('invoices/:id/tax-supplements/drafts/:draftId') updateDraft(
     @Param('id') id: string,
     @Param('draftId') draftId: string,
     @Body() dto: UpdateTaxSupplementDraftDto,
@@ -59,13 +80,14 @@ export class TaxSupplementsController {
     assertTaxSupplementWrite(auth);
     return this.supplements.updateDraft(id, draftId, dto);
   }
-  @Get('drafts/:draftId/check') checkDraft(
+  @Get('invoices/:id/tax-supplements/drafts/:draftId/check') checkDraft(
     @Param('id') id: string,
     @Param('draftId') draftId: string,
   ) {
     return this.supplements.checkDraft(id, draftId);
   }
-  @Get('drafts/:draftId/preview') async previewDraft(
+  @Get('invoices/:id/tax-supplements/drafts/:draftId/preview')
+  async previewDraft(
     @Param('id') id: string,
     @Param('draftId') draftId: string,
     @Res() res: Response,
@@ -80,7 +102,7 @@ export class TaxSupplementsController {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.send(buffer);
   }
-  @Post('drafts/:draftId/finalize') finalizeDraft(
+  @Post('invoices/:id/tax-supplements/drafts/:draftId/finalize') finalizeDraft(
     @Param('id') id: string,
     @Param('draftId') draftId: string,
     @Body() dto: FinalizeTaxSupplementDraftDto,
@@ -89,13 +111,13 @@ export class TaxSupplementsController {
     assertTaxSupplementWrite(auth);
     return this.supplements.finalizeDraft(id, draftId, dto);
   }
-  @Get(':supplementId') get(
+  @Get('invoices/:id/tax-supplements/:supplementId') get(
     @Param('id') id: string,
     @Param('supplementId') supplementId: string,
   ) {
     return this.supplements.get(id, supplementId);
   }
-  @Get(':supplementId/pdf') async pdf(
+  @Get('invoices/:id/tax-supplements/:supplementId/pdf') async pdf(
     @Param('id') id: string,
     @Param('supplementId') supplementId: string,
     @Res() res: Response,
@@ -109,7 +131,7 @@ export class TaxSupplementsController {
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
     res.send(buffer);
   }
-  @Post(':supplementId/send') send(
+  @Post('invoices/:id/tax-supplements/:supplementId/send') send(
     @Param('id') id: string,
     @Param('supplementId') supplementId: string,
     @Body() dto: SendTaxSupplementDto,

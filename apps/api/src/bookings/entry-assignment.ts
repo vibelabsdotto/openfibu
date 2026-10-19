@@ -17,6 +17,10 @@ import {
 import { readTaxFields } from '../ustva/tax-source';
 import type { BankTransactionEntry } from './bank-read';
 import {
+  liabilitySettlements,
+  type LiabilitySettlement,
+} from './kontierung-preview';
+import {
   bankAccountSql,
   projectedBankEffectSql,
   readBankAllocation,
@@ -133,14 +137,37 @@ export async function bankEntryCandidates(
   tx: DbExecutor,
   tenant: string,
   bankId: string,
-): Promise<{ bank_id: string; items: EntryCandidate[] }> {
+): Promise<{
+  bank_id: string;
+  items: EntryCandidate[];
+  liabilities: LiabilitySettlement[];
+}> {
   if (!UUID.test(tenant))
     throw new BadRequestException({ error: 'bad_request' });
   if (!UUID.test(bankId))
     throw new BadRequestException({ error: 'bad_request', field: 'id' });
   const bank = await readBankAllocation(tx, tenant, bankId);
+  const plans = await readNoVatPurchasePlans(tx, tenant);
+  // Offene Verbindlichkeiten: nur Zahlungsausgang mit offenem Rest, Betrag höchstens der Rest.
+  // Genau passende zuerst; der Schreibweg ist die Kontierung mit settles_document_id.
+  const liabilities =
+    bank.status === 'draft' &&
+    bank.valid &&
+    bank.amount < 0 &&
+    bank.remainder < 0 &&
+    !bank.consumed_invoice_payment
+      ? (await liabilitySettlements(tx, tenant, bank, undefined, plans))
+          .filter(
+            (item) =>
+              item.currency === bank.currency &&
+              item.open_amount <= Math.abs(bank.remainder),
+          )
+          .sort(
+            (a, b) => Number(b.matches_remainder) - Number(a.matches_remainder),
+          )
+      : [];
   if (bank.status !== 'draft' || !bank.valid || !bank.unused)
-    return { bank_id: bank.id, items: [] };
+    return { bank_id: bank.id, items: [], liabilities };
   const result =
     await tx.execute(sql`select e.id,e.booking_date,e.amount,e.currency,e.document_number,e.notes,
     e.status,e.posting_kind,e.coa_id,e.counter_coa_id,
@@ -149,7 +176,7 @@ export async function bankEntryCandidates(
     (select count(*) from booking_documents bd where bd.tenant_id=e.tenant_id and bd.booking_id=e.id)::int as document_count
     from bookings b
     ${BANK_COA_LATERAL}
-    join bookings e on ${candidateConditions(await readNoVatPurchasePlans(tx, tenant), 'b', 'e')}
+    join bookings e on ${candidateConditions(plans, 'b', 'e')}
     left join chart_of_accounts a on a.tenant_id=e.tenant_id and a.id=e.coa_id
     left join chart_of_accounts k on k.tenant_id=e.tenant_id and k.id=e.counter_coa_id
     where b.tenant_id=${tenant} and b.type='bank' and b.id=${bankId}::uuid
@@ -177,7 +204,7 @@ export async function bankEntryCandidates(
       document_count: Number(row.document_count ?? 0),
     };
   });
-  return { bank_id: bank.id, items };
+  return { bank_id: bank.id, items, liabilities };
 }
 
 export interface EntryAssignmentResult {
@@ -270,7 +297,7 @@ export async function assignEntryToBank(
         {
           code: 'entry_not_eligible',
           message:
-            'Der Entwurf passt nicht vollständig zur Kontobewegung: Betrag, Währung, Bankseite, Konten, Belege oder Verwendung müssen übereinstimmen. Bitte die Auswahl erneut prüfen.',
+            'Der Entwurf passt nicht vollständig zum Umsatz: Betrag, Währung, Bankseite, Konten, Belege oder Verwendung müssen übereinstimmen. Bitte die Auswahl erneut prüfen.',
         },
       ],
     });
@@ -364,6 +391,7 @@ async function entryById(
     currency: row.currency ?? 'EUR',
     document_number: row.document_number ?? '',
     notes: row.notes ?? '',
+    rationale: typeof row.rationale === 'string' ? row.rationale : '',
     coa_id: row.coa_id === null ? null : String(row.coa_id),
     counter_coa_id:
       row.counter_coa_id === null ? null : String(row.counter_coa_id),

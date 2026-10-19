@@ -6,17 +6,25 @@ import {
 import { sql } from 'drizzle-orm';
 import { createHash } from 'node:crypto';
 import type { DbExecutor } from '../common/audit';
-import { assertWorkflowRecordActive } from '../common/workflow-removal';
+import {
+  assertWorkflowRecordActive,
+  workflowRecordFilter,
+} from '../common/workflow-removal';
 import { readBookingOriginal } from '../common/booking-evidence';
 import { taxCaseIssues, type TaxFields } from '../common/tax-cases';
-import { taxFromNet, toEur, toMinor } from '../money';
+import { formatDe, taxFromNet, toEur, toMinor } from '../money';
 import { taxInput } from './tax-input';
 import {
+  draftTaxPlanSql,
   projectedBankEffect,
   readBankAllocation,
   type BankAllocation,
   type ProjectedBankEffect,
 } from './bank-allocation';
+import {
+  readNoVatPurchasePlans,
+  type NoVatPurchasePlans,
+} from './no-vat-purchase';
 
 export interface KontierungAccount {
   id: string;
@@ -46,8 +54,42 @@ export interface KontierungDraft extends TaxFields {
   posting_kind: 'manual' | 'payment';
   document_id: string | null;
 }
+/**
+ * Offene Verbindlichkeit aus genau einem Beleg auf genau einem
+ * Verbindlichkeitskonto. Kein eigener Status: der Rest ergibt sich aus den
+ * aktiven Buchungen, die mit diesem Beleg verknüpft sind (Haben minus Soll
+ * auf dem Konto, einschließlich geplanter bzw. materialisierter
+ * Steuerkomponenten). Eine Ausgleichsbuchung mit demselben Beleg senkt den
+ * Rest; ein Storno hebt sie wieder auf.
+ */
+export interface LiabilitySettlement {
+  document_id: string;
+  document_number: string;
+  document_date: string;
+  document_info: string;
+  account: KontierungAccount;
+  currency: string;
+  /** Offener Betrag in Minor Units, positiv. */
+  open_amount: number;
+  open_amount_eur: string;
+  /** Offener Betrag entspricht genau dem noch offenen Rest des Umsatzes. */
+  matches_remainder: boolean;
+  entries: Array<{
+    id: string;
+    booking_date: string;
+    lifecycle: string;
+    posting_kind: string;
+    amount: number;
+    amount_eur: string;
+    notes: string;
+    debit_account_number: string | null;
+    credit_account_number: string | null;
+  }>;
+}
 export interface KontierungPreview {
   bank_id: string;
+  /** Nur beim Ausgleich einer offenen Verbindlichkeit gesetzt. */
+  settlement: LiabilitySettlement | null;
   fingerprint: string;
   draft: KontierungDraft;
   effect: {
@@ -98,6 +140,8 @@ export interface KontierungPreviewInput extends Omit<
   document_id?: string | null;
   posting_kind?: 'manual' | 'payment';
   positions?: KontierungPositionInput[];
+  /** Beleg der auszugleichenden Verbindlichkeit; Konten, Betrag und Steuer leitet der Server ab. */
+  settles_document_id?: string | null;
 }
 export const KONTIERUNG_UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -188,7 +232,7 @@ export function bankAllocationIssues(
     issues.push({
       code: 'bank_direction_mismatch',
       message:
-        'Die signierte Bankwirkung passt nicht zur Richtung der Kontobewegung.',
+        'Die signierte Bankwirkung passt nicht zur Richtung des Umsatzes.',
     });
   if (
     ![bank.amount, bank.allocated, bank.remainder, effect.effect].every(
@@ -205,6 +249,386 @@ export function bankAllocationIssues(
     });
   return issues;
 }
+
+/** Verbindlichkeitskonten laut Zahlungsregel (tax-cases `paymentPair`): SKR04 3300 und Kreditoren-Personenkonten. */
+const PAYABLE_ACCOUNT = sql`a.framework='04' and (a.number='3300' or a.number ~ '^[7-9][0-9]{4}$')`;
+
+/** Derselbe Satz Systemtexte wie in den gespeicherten Ausgleichsbuchungen. */
+export function settlementNotes(documentNumber: string): string {
+  return documentNumber
+    ? `Ausgleich Verbindlichkeit ${documentNumber}`
+    : 'Ausgleich Verbindlichkeit';
+}
+
+interface RawSettlementRow {
+  [key: string]: unknown;
+  document_id: string;
+  number: string | null;
+  date: Date | string | null;
+  info: string | null;
+  account_id: string;
+  account_number: string;
+  account_name: string;
+  framework: string;
+  currency: string;
+  currencies: number | string;
+  open: number | string;
+  entries: Array<{
+    id: string;
+    booking_date: string;
+    lifecycle: string;
+    posting_kind: string | null;
+    amount: number | string;
+    notes: string | null;
+    debit: string | null;
+    credit: string | null;
+  }> | null;
+}
+
+/**
+ * Schreibfreie Liste offener Verbindlichkeiten je Beleg und Konto. Mit
+ * `documentId` genau dieser Beleg, sonst alle Belege des Mandanten. Die
+ * Bankrichtung, Währung und Restprüfung bleibt beim Aufrufer bzw. in
+ * `bankAllocationIssues`.
+ */
+export async function liabilitySettlements(
+  tx: DbExecutor,
+  tenant: string,
+  bank: Pick<BankAllocation, 'remainder' | 'currency'>,
+  documentId?: string,
+  plans?: NoVatPurchasePlans,
+): Promise<LiabilitySettlement[]> {
+  const taxPlans = plans ?? (await readNoVatPurchasePlans(tx, tenant));
+  const liveEntry = (e: string) =>
+    sql`${sql.raw(e)}.type='entry' and ${sql.raw(e)}.status in ('draft','posted')
+      and ${sql.raw(e)}.reversed_by is null and ${sql.raw(e)}.reversal_of is null
+      and ${workflowRecordFilter('booking', sql`${sql.raw(e)}.id`)}`;
+  const result = await tx.execute(sql`with linked as materialized (
+    select bd.document_id,e.id from booking_documents bd
+    join bookings e on e.tenant_id=bd.tenant_id and e.id=bd.booking_id
+    where bd.tenant_id=${tenant} and ${liveEntry('e')} and e.tax_source_booking_id is null
+      ${documentId ? sql`and bd.document_id=${documentId}::uuid` : sql``}
+  ), legs as (
+    select l.document_id,e.coa_id as debit,e.counter_coa_id as credit,e.amount::numeric as amount,e.currency
+      from linked l join bookings e on e.tenant_id=${tenant} and e.id=l.id
+    union all
+    select l.document_id,p.coa_id,p.counter_coa_id,p.amount,e.currency
+      from linked l join bookings e on e.tenant_id=${tenant} and e.id=l.id
+      cross join lateral jsonb_to_recordset((${draftTaxPlanSql(sql`e`, taxPlans)})->'components')
+        as p(coa_id uuid,counter_coa_id uuid,amount numeric)
+    union all
+    select l.document_id,t.coa_id,t.counter_coa_id,t.amount::numeric,t.currency
+      from linked l join bookings t on t.tenant_id=${tenant} and t.tax_source_booking_id=l.id and ${liveEntry('t')}
+  ), payable as (
+    select a.id,a.number,a.name,a.framework from chart_of_accounts a where a.tenant_id=${tenant} and ${PAYABLE_ACCOUNT}
+  ), balances as (
+    select g.document_id,a.id as account_id,min(g.currency) as currency,count(distinct g.currency) as currencies,
+      coalesce(sum(g.amount) filter(where g.credit=a.id),0)-coalesce(sum(g.amount) filter(where g.debit=a.id),0) as open,
+      bool_or(g.credit=a.id) as has_credit
+    from legs g join payable a on a.id=g.debit or a.id=g.credit
+    group by g.document_id,a.id
+  )
+  select s.document_id,d.number,d.date,d.info,s.account_id,a.number as account_number,a.name as account_name,a.framework,
+    s.currency,s.currencies,s.open,
+    (select jsonb_agg(jsonb_build_object('id',e.id,'booking_date',e.booking_date::text,'lifecycle',e.status,'posting_kind',e.posting_kind,
+      'amount',e.amount,'notes',e.notes,'debit',da.number,'credit',ca.number) order by e.booking_date,e.created_at,e.id)
+      from linked l join bookings e on e.tenant_id=${tenant} and e.id=l.id
+      left join chart_of_accounts da on da.tenant_id=e.tenant_id and da.id=e.coa_id
+      left join chart_of_accounts ca on ca.tenant_id=e.tenant_id and ca.id=e.counter_coa_id
+      where l.document_id=s.document_id) as entries
+  from balances s
+  join payable a on a.id=s.account_id
+  join documents d on d.tenant_id=${tenant} and d.id=s.document_id and d.kind='document'
+    and ${workflowRecordFilter('document', sql`d.id`)}
+  where s.has_credit and s.open>0
+  order by d.date desc nulls last,d.number,d.id,a.number`);
+  const remainder = Math.abs(bank.remainder);
+  return (result.rows as RawSettlementRow[])
+    .filter((row) => Number(row.currencies) === 1)
+    .map((row) => {
+      const open = Math.trunc(Number(row.open));
+      return {
+        document_id: String(row.document_id),
+        document_number: row.number ?? '',
+        document_date:
+          row.date === null
+            ? ''
+            : row.date instanceof Date
+              ? row.date.toISOString().slice(0, 10)
+              : String(row.date).slice(0, 10),
+        document_info: (row.info ?? '').split('\n')[0].slice(0, 200),
+        account: {
+          id: String(row.account_id),
+          number: row.account_number,
+          name: row.account_name,
+          framework: row.framework,
+        },
+        currency: row.currency,
+        open_amount: open,
+        open_amount_eur: toEur(open),
+        matches_remainder: open === remainder && row.currency === bank.currency,
+        entries: (row.entries ?? []).map((e) => {
+          const value = Math.trunc(Number(e.amount));
+          return {
+            id: String(e.id),
+            booking_date: String(e.booking_date).slice(0, 10),
+            lifecycle: e.lifecycle,
+            posting_kind: e.posting_kind ?? 'manual',
+            amount: value,
+            amount_eur: toEur(value),
+            notes: e.notes ?? '',
+            debit_account_number: e.debit,
+            credit_account_number: e.credit,
+          };
+        }),
+      };
+    });
+}
+
+/**
+ * Stand je Beleg und Verbindlichkeitskonto über alle aktiven Buchungen mit
+ * diesem Beleg (dieselbe Zählung wie `liabilitySettlements`). `payment_*`
+ * zählt nur Soll-Zeilen mit Buchungsrolle `payment`, also Ausgleichsbuchungen.
+ */
+export interface LiabilityBalance {
+  document_id: string;
+  document_number: string;
+  account_id: string;
+  account_number: string;
+  currency: string;
+  /** Haben auf dem Konto, Minor Units. */
+  credit: number;
+  /** Soll auf dem Konto, Minor Units. */
+  debit: number;
+  /** Davon Soll aus Ausgleichsbuchungen (`posting_kind=payment`). */
+  payment_debit: number;
+  /** Buchungen mit Haben auf dem Konto (die Verbindlichkeit). */
+  credit_ids: string[];
+  /** Ausgleichsbuchungen mit Soll auf dem Konto. */
+  payment_ids: string[];
+}
+
+export type LiabilityScope =
+  { documentIds: string[] } | { bookingIds: string[] };
+
+/** Schreibfreier Stand für die Belege eines Scopes; nur gewöhnliche Belege. */
+export async function liabilityBalances(
+  tx: DbExecutor,
+  tenant: string,
+  scope: LiabilityScope,
+  plans?: NoVatPurchasePlans,
+): Promise<LiabilityBalance[]> {
+  const ids =
+    'documentIds' in scope
+      ? scope.documentIds.filter((id) => KONTIERUNG_UUID.test(id))
+      : scope.bookingIds.filter((id) => KONTIERUNG_UUID.test(id));
+  if (!ids.length) return [];
+  const list = sql`ARRAY[${sql.join(
+    ids.map((id) => sql`${id}::uuid`),
+    sql`, `,
+  )}]::uuid[]`;
+  const filter =
+    'documentIds' in scope
+      ? sql`and bd.document_id=any(${list})`
+      : sql`and bd.document_id in (select x.document_id from booking_documents x where x.tenant_id=${tenant} and x.booking_id=any(${list}))`;
+  const taxPlans = plans ?? (await readNoVatPurchasePlans(tx, tenant));
+  const liveEntry = (e: string) =>
+    sql`${sql.raw(e)}.type='entry' and ${sql.raw(e)}.status in ('draft','posted')
+      and ${sql.raw(e)}.reversed_by is null and ${sql.raw(e)}.reversal_of is null
+      and ${workflowRecordFilter('booking', sql`${sql.raw(e)}.id`)}`;
+  const result = await tx.execute(sql`with linked as materialized (
+    select bd.document_id,e.id,e.posting_kind from booking_documents bd
+    join bookings e on e.tenant_id=bd.tenant_id and e.id=bd.booking_id
+    where bd.tenant_id=${tenant} and ${liveEntry('e')} and e.tax_source_booking_id is null ${filter}
+  ), legs as (
+    select l.document_id,l.id as booking_id,l.posting_kind,e.coa_id as debit,e.counter_coa_id as credit,e.amount::numeric as amount,e.currency
+      from linked l join bookings e on e.tenant_id=${tenant} and e.id=l.id
+    union all
+    select l.document_id,l.id,l.posting_kind,p.coa_id,p.counter_coa_id,p.amount,e.currency
+      from linked l join bookings e on e.tenant_id=${tenant} and e.id=l.id
+      cross join lateral jsonb_to_recordset((${draftTaxPlanSql(sql`e`, taxPlans)})->'components')
+        as p(coa_id uuid,counter_coa_id uuid,amount numeric)
+    union all
+    select l.document_id,l.id,l.posting_kind,t.coa_id,t.counter_coa_id,t.amount::numeric,t.currency
+      from linked l join bookings t on t.tenant_id=${tenant} and t.tax_source_booking_id=l.id and ${liveEntry('t')}
+  ), payable as (
+    select a.id,a.number from chart_of_accounts a where a.tenant_id=${tenant} and ${PAYABLE_ACCOUNT}
+  )
+  select g.document_id,coalesce(d.number,'') as document_number,a.id as account_id,a.number as account_number,
+    min(g.currency) as currency,
+    coalesce(sum(g.amount) filter(where g.credit=a.id),0) as credit,
+    coalesce(sum(g.amount) filter(where g.debit=a.id),0) as debit,
+    coalesce(sum(g.amount) filter(where g.debit=a.id and g.posting_kind='payment'),0) as payment_debit,
+    coalesce(array_agg(distinct g.booking_id::text) filter(where g.credit=a.id),'{}') as credit_ids,
+    coalesce(array_agg(distinct g.booking_id::text) filter(where g.debit=a.id and g.posting_kind='payment'),'{}') as payment_ids
+  from legs g join payable a on a.id=g.debit or a.id=g.credit
+  join documents d on d.tenant_id=${tenant} and d.id=g.document_id and d.kind='document'
+  group by g.document_id,d.number,a.id,a.number
+  order by d.number,g.document_id,a.number`);
+  type Row = {
+    document_id: string;
+    document_number: string | null;
+    account_id: string;
+    account_number: string;
+    currency: string | null;
+    credit: number | string;
+    debit: number | string;
+    payment_debit: number | string;
+    credit_ids: string[] | null;
+    payment_ids: string[] | null;
+  };
+  return (result.rows as Row[]).map((row) => ({
+    document_id: String(row.document_id),
+    document_number: row.document_number ?? '',
+    account_id: String(row.account_id),
+    account_number: String(row.account_number),
+    currency: row.currency ?? '',
+    credit: Math.trunc(Number(row.credit)),
+    debit: Math.trunc(Number(row.debit)),
+    payment_debit: Math.trunc(Number(row.payment_debit)),
+    credit_ids: row.credit_ids ?? [],
+    payment_ids: row.payment_ids ?? [],
+  }));
+}
+
+/** Ausgleichsbuchung vorhanden: Soll aus `payment` auf dem Verbindlichkeitskonto. */
+export function liabilitySettled(balance: LiabilityBalance): boolean {
+  return balance.payment_debit > 0;
+}
+
+function money(minor: number, currency: string): string {
+  return `${formatDe(minor)} ${currency === 'EUR' ? '€' : currency}`;
+}
+
+function belegLabel(balance: LiabilityBalance): string {
+  return balance.document_number
+    ? `Beleg ${balance.document_number}`
+    : 'Der Beleg';
+}
+
+/**
+ * 409 `liability_settled`: Die Verbindlichkeit dieses Belegs ist durch eine
+ * Zahlungsbuchung ausgeglichen. Ändern, Löschen oder Entknüpfen einer Seite
+ * würde sie wieder öffnen (zweiter Ausgleich möglich) oder 3300 im Soll lassen.
+ */
+export type LiabilityWrite = 'update' | 'delete' | 'unlink' | 'link';
+
+export function liabilitySettledConflict(
+  balance: LiabilityBalance,
+  write: LiabilityWrite,
+  bookingId?: string,
+): ConflictException {
+  const beleg = belegLabel(balance);
+  const den = balance.document_number
+    ? `Beleg ${balance.document_number}`
+    : 'den Beleg';
+  const payment =
+    bookingId != null && balance.payment_ids.includes(bookingId.toLowerCase());
+  const message =
+    write === 'link'
+      ? `${beleg} ist bereits ausgeglichen (Konto ${balance.account_number}). Eine weitere Zahlung mit diesem Beleg würde die Verbindlichkeit zweimal ausgleichen.`
+      : payment && write === 'unlink'
+        ? `Diese Zahlungsbuchung gleicht ${den} aus (Konto ${balance.account_number}). Ohne den Beleg wäre die Verbindlichkeit wieder offen und könnte ein zweites Mal ausgeglichen werden. Lösche stattdessen die Ausgleichsbuchung.`
+        : payment
+          ? `Diese Zahlungsbuchung gleicht ${den} aus (Konto ${balance.account_number}). Konten, Betrag und Steuer leitet der Ausgleich ab, sie lassen sich hier nicht ändern. Lösche die Ausgleichsbuchung und gleiche die Verbindlichkeit neu aus.`
+          : `${beleg} ist mit einer Zahlung ausgeglichen (Konto ${balance.account_number}). Lösche zuerst die Ausgleichsbuchung, dann lässt sich die Verbindlichkeit ändern, löschen oder vom Beleg lösen. Danach kannst du sie neu ausgleichen.`;
+  return new ConflictException({
+    error: 'liability_settled',
+    delete_block_reason: 'liability_settled',
+    message,
+    document_id: balance.document_id,
+    document_number: balance.document_number,
+    account_number: balance.account_number,
+    settlement_ids: balance.payment_ids,
+  });
+}
+
+const balanceKey = (b: LiabilityBalance) => `${b.document_id}|${b.account_id}`;
+
+/**
+ * Vergleicht den Stand vor und nach einer Schreibaktion in derselben
+ * Transaktion. Ein bereits ausgeglichener Beleg darf seine Summen nicht
+ * ändern; kein Beleg darf durch die Aktion stärker ausgeglichen werden als
+ * er offen war. Wirft 409 `liability_settled`, die Transaktion rollt zurück.
+ */
+export function assertLiabilityBalancesKept(
+  before: LiabilityBalance[],
+  after: LiabilityBalance[],
+  write: LiabilityWrite,
+  bookingId?: string,
+): void {
+  const previous = new Map(before.map((b) => [balanceKey(b), b]));
+  const next = new Map(after.map((b) => [balanceKey(b), b]));
+  // Eine weitere Verbindlichkeit mit demselben Beleg darf den Rest wieder
+  // öffnen; nur der doppelte Ausgleich ist gesperrt (zweite Schleife).
+  for (const old of write === 'link' ? [] : before) {
+    if (!liabilitySettled(old)) continue;
+    const now = next.get(balanceKey(old));
+    if (
+      !now ||
+      now.credit !== old.credit ||
+      now.debit !== old.debit ||
+      now.payment_debit !== old.payment_debit
+    )
+      throw liabilitySettledConflict(old, write, bookingId);
+  }
+  for (const now of after) {
+    const old = previous.get(balanceKey(now));
+    const open = now.credit - now.debit;
+    if (
+      liabilitySettled(now) &&
+      open < 0 &&
+      open < (old ? old.credit - old.debit : 0)
+    )
+      throw liabilitySettledConflict(now, 'link', bookingId);
+  }
+}
+
+/**
+ * Prüfbefunde für die Monatssperre: ein Verbindlichkeitsbeleg ist mehr als
+ * einmal ausgeglichen (Soll übersteigt Haben), oder ein Ausgleich bucht ohne
+ * offenen Posten mit demselben Beleg. Beides ließe 3300 im Soll.
+ */
+export function liabilitySettlementFindings(
+  balances: LiabilityBalance[],
+): Array<{ id: string; code: string; message: string }> {
+  const findings: Array<{ id: string; code: string; message: string }> = [];
+  for (const b of balances) {
+    if (!liabilitySettled(b)) continue;
+    const id = [...b.payment_ids].sort()[0] ?? b.document_id;
+    if (b.credit <= 0)
+      findings.push({
+        id,
+        code: 'liability_settlement_without_open_item',
+        message: `${belegLabel(b)}: Der Ausgleich bucht ${money(b.payment_debit, b.currency)} ins Soll von ${b.account_number}, mit diesem Beleg ist dort aber keine Verbindlichkeit gebucht. Prüfe die Verbindlichkeitsbuchung oder lösche den Ausgleich, bevor du den Monat sperrst.`,
+      });
+    else if (b.debit > b.credit)
+      findings.push({
+        id,
+        code: 'liability_settled_twice',
+        message: `${belegLabel(b)}: Die Verbindlichkeit auf ${b.account_number} ist mehr als einmal ausgeglichen (offen waren ${money(b.credit, b.currency)}, ausgeglichen sind ${money(b.debit, b.currency)}). Lösche den doppelten Ausgleich, bevor du den Monat sperrst.`,
+      });
+  }
+  return findings;
+}
+
+/** Felder, die beim Ausgleich nur der Server bestimmt. */
+const SETTLEMENT_DERIVED = [
+  'coa_id',
+  'counter_coa_id',
+  'amount_eur',
+  'amount',
+  'positions',
+  'tax_category',
+  'tax_subcase',
+  'tax_rate_status',
+  'tax_rate',
+  'input_tax_deduction',
+  'input_tax_deduction_percent',
+  'input_tax_deduction_basis',
+  'input_tax_deduction_reason',
+  'tax_context',
+] as const;
 
 /** Read-only intent normalization and current-source inspection. No draft is inserted. */
 export async function kontierungPreview(
@@ -243,6 +667,107 @@ export async function kontierungPreview(
   const bank = await readBankAllocation(tx, tenant, input.bank_id);
   const blocking_issues: KontierungIssue[] = [];
   const warning_issues: KontierungIssue[] = [];
+  let settlement: LiabilitySettlement | null = null;
+  if (input.settles_document_id != null) {
+    const documentId = input.settles_document_id;
+    if (typeof documentId !== 'string' || !KONTIERUNG_UUID.test(documentId))
+      throw new BadRequestException({
+        error: 'bad_request',
+        field: 'settles_document_id',
+      });
+    for (const field of SETTLEMENT_DERIVED)
+      if (input[field] !== undefined)
+        throw new BadRequestException({
+          error: 'settlement_field_derived',
+          field,
+        });
+    if (input.posting_kind != null && input.posting_kind !== 'payment')
+      throw new BadRequestException({
+        error: 'settlement_field_derived',
+        field: 'posting_kind',
+      });
+    if (
+      input.document_id != null &&
+      input.document_id.toLowerCase() !== documentId.toLowerCase()
+    )
+      throw new BadRequestException({
+        error: 'settlement_field_derived',
+        field: 'document_id',
+      });
+    // Zahlungsdatum ist das Buchungsdatum des Umsatzes; eine reine Zahlung
+    // hat kein eigenes Steuerdatum.
+    if (
+      input.booking_date !== undefined &&
+      input.booking_date !== bank.booking_date
+    )
+      throw new BadRequestException({
+        error: 'settlement_field_derived',
+        field: 'booking_date',
+      });
+    if (input.tax_date != null)
+      throw new BadRequestException({
+        error: 'settlement_field_derived',
+        field: 'tax_date',
+      });
+    const bankAccount = bank.bank_coa_id
+      ? ((
+          await tx.execute(
+            sql`select framework from chart_of_accounts where tenant_id=${tenant} and id=${bank.bank_coa_id}::uuid`,
+          )
+        ).rows[0] as { framework: string } | undefined)
+      : undefined;
+    const frameworkSupported = !bankAccount || bankAccount.framework === '04';
+    if (!frameworkSupported)
+      blocking_issues.push({
+        code: 'liability_framework_unsupported',
+        message:
+          'Der Verbindlichkeitsausgleich ist bisher nur im Kontenrahmen SKR04 freigegeben (3300 oder Kreditor 70000–99999). Buche die Zahlung über „Neu kontieren“.',
+      });
+    const open = frameworkSupported
+      ? await liabilitySettlements(tx, tenant, bank, documentId)
+      : [];
+    if (open.length === 1) settlement = open[0];
+    if (!open.length && frameworkSupported)
+      blocking_issues.push({
+        code: 'liability_not_open',
+        message:
+          'Zu diesem Beleg gibt es keine offene Verbindlichkeit mehr. Bitte die Auswahl neu laden.',
+      });
+    if (open.length > 1)
+      blocking_issues.push({
+        code: 'liability_account_ambiguous',
+        message:
+          'Der Beleg hat offene Beträge auf mehreren Verbindlichkeitskonten. Bitte einzeln kontieren.',
+      });
+    if (bank.amount > 0)
+      blocking_issues.push({
+        code: 'liability_requires_outgoing',
+        message: 'Eine Verbindlichkeit gleicht nur ein Zahlungsausgang aus.',
+      });
+    if (settlement && settlement.currency !== bank.currency)
+      blocking_issues.push({
+        code: 'bank_currency_mismatch',
+        message: 'Buchung und Bankquelle müssen dieselbe Währung verwenden.',
+      });
+    // Reine Zahlung zwischen Bestandskonten: Verbindlichkeit an Bank.
+    input = {
+      bank_id: input.bank_id,
+      booking_date: bank.booking_date,
+      tax_date: null,
+      coa_id: settlement?.account.id ?? null,
+      counter_coa_id: bank.bank_coa_id,
+      amount: settlement?.open_amount ?? 0,
+      posting_kind: 'payment',
+      tax_category: null,
+      tax_subcase: null,
+      tax_rate_status: 'not-applicable',
+      tax_rate: null,
+      input_tax_deduction: 'not-applicable',
+      document_id: documentId,
+      notes: input.notes ?? settlementNotes(settlement?.document_number ?? ''),
+      settles_document_id: documentId,
+    };
+  }
   if (input.positions?.length)
     blocking_issues.push({
       code: 'split_writer_unsupported',
@@ -250,11 +775,12 @@ export async function kontierungPreview(
         'Mehrpositionskontierung hat noch keinen atomaren Schreibweg. Bitte einen einzelnen Vorgang prüfen.',
     });
   let fields: TaxFields;
+  const taxDate = input.tax_date ?? input.booking_date ?? bank.booking_date;
   try {
-    fields = taxInput(input);
+    fields = taxInput(input, undefined, taxDate);
   } catch (error) {
     if (!(error instanceof BadRequestException)) throw error;
-    fields = taxInput({});
+    fields = taxInput({}, undefined, taxDate);
     const response = error.getResponse() as Record<string, unknown>;
     blocking_issues.push({
       code:
@@ -411,7 +937,9 @@ export async function kontierungPreview(
       accounts: [...accounts.values()],
       effect,
       original,
+      ...(settlement ? { settlement } : {}),
     }),
+    settlement,
     draft,
     effect: {
       amount: net,

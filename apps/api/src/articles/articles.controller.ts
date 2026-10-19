@@ -8,7 +8,9 @@ import {
   Post,
   Put,
   Query,
+  Res,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { ArticlesService } from './articles.service';
 import { CreateArticleDto, UpdateArticleDto } from './dto';
 
@@ -21,10 +23,16 @@ export class ArticlesController {
     return this.articles.list({ active, archived });
   }
 
+  /** 201 for a new product, 200 for a replay of the same idempotency_key. */
   @Post()
   @HttpCode(201)
-  create(@Body() dto: CreateArticleDto) {
-    return this.articles.create(dto);
+  async create(
+    @Body() dto: CreateArticleDto,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const article = await this.articles.create(dto);
+    if (article.replayed) res.status(200);
+    return article;
   }
 
   @Get(':id')

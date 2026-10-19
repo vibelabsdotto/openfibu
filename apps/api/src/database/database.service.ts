@@ -9,7 +9,7 @@ import {
 import { sql } from 'drizzle-orm';
 import { existsSync, readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { Pool, PoolClient } from 'pg';
 import { currentTenant } from '../common/tenant';
 import {
@@ -66,7 +66,21 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     if (this.localDevelopmentDatabase()) {
       try {
         await this.withSetupLock((client) => this.migrateAndSeed(client));
-      } catch {
+      } catch (error) {
+        // Name the cause without driver text (may carry rows/credentials):
+        // own snake_case codes (e.g. database_migration_lineage_unrecognized)
+        // and the SQLSTATE only.
+        const { message, code } = (error ?? {}) as {
+          message?: unknown;
+          code?: unknown;
+        };
+        this.logger.error(
+          `database_local_initialization_failed cause=${
+            typeof message === 'string' && /^[a-z_]+$/.test(message)
+              ? message
+              : 'unlabelled'
+          } sqlstate=${typeof code === 'string' && /^[0-9A-Z]{5}$/.test(code) ? code : '-'}`,
+        );
         throw new Error('database_local_initialization_failed');
       }
     } else {
@@ -281,15 +295,31 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
   // public.__drizzle_migrations. Nothing here tracks, orders, or applies
   // migration files by hand.
 
-  /** Resolves `apps/api/drizzle/` across tsx/jest/dist/docker layouts. */
+  /**
+   * Resolves the source folder `apps/api/drizzle/` across tsx/jest/dist/docker
+   * layouts. Never a copy under `dist/`: `nest --watch` copies assets only for
+   * files that existed at its start, so a dist copy misses new migrations.
+   * The package root is the nearest ancestor with `package.json` and a
+   * journal (`dist/` has no `package.json`); the image ships the folder.
+   */
   resolveMigrationDirectory(): string {
+    const journal = (dir: string) =>
+      existsSync(join(dir, 'meta', '_journal.json'));
+    let root: string | undefined;
+    for (let dir = __dirname; !root; dir = dirname(dir)) {
+      if (
+        existsSync(join(dir, 'package.json')) &&
+        journal(join(dir, 'drizzle'))
+      )
+        root = dir;
+      else if (dirname(dir) === dir) break;
+    }
     const candidates = [
-      join(__dirname, '..', '..', 'drizzle'), // tsx: src/database → apps/api/drizzle
-      join(__dirname, '..', '..', '..', 'drizzle'), // dist: dist/src/database → apps/api/drizzle
+      ...(root ? [join(root, 'drizzle')] : []), // src/ or dist/src/database → apps/api/drizzle
       join(process.cwd(), 'drizzle'), // cwd = apps/api (jest/tsx/node dist)
       join(process.cwd(), 'apps/api/drizzle'), // cwd = repo root (docker WORKDIR /app)
     ];
-    const found = candidates.find((dir) => existsSync(dir));
+    const found = candidates.find(journal);
     if (!found) {
       throw new Error(
         `drizzle migration directory not found (tried: ${candidates.join(', ')})`,

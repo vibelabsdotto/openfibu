@@ -1,4 +1,12 @@
-import { Body, Controller, Get, Param, Patch, Post } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  Patch,
+  Post,
+} from '@nestjs/common';
 import { Auth, Public } from '../auth/auth.decorator';
 import type { AuthContext } from '../auth/auth.types';
 import {
@@ -49,6 +57,16 @@ export class UsersController {
   @Post('invite')
   invite(@Body() dto: InviteUserDto, @Auth() auth: AuthContext) {
     return this.users.invite(auth, dto.email, dto.role);
+  }
+
+  @Get('invitations')
+  invitations(@Auth() auth: AuthContext) {
+    return this.users.listInvitations(auth);
+  }
+
+  @Delete('invitations/:id')
+  revokeInvitation(@Param('id') id: string, @Auth() auth: AuthContext) {
+    return this.users.revokeInvitation(auth, id);
   }
 
   @Public()

@@ -28,8 +28,8 @@ import { writeAudit, type DbExecutor } from '../common/audit';
 import { assertPeriodOpen } from '../common/periods';
 import {
   TAX_MODEL_VERSION,
-  TAX_RULE_VERSION,
   taxCaseIssues,
+  taxRuleVersionFor,
 } from '../common/tax-cases';
 import { BilanzService } from '../bilanz/bilanz.service';
 import { validatedFrozenPlan } from './frozen-plan';
@@ -81,7 +81,7 @@ function assertAssetTaxComponent(
       input_tax_deduction_reason: null,
       tax_context: {},
       tax_model_version: TAX_MODEL_VERSION,
-      tax_rule_version: TAX_RULE_VERSION,
+      tax_rule_version: taxRuleVersionFor({}, day),
       type: 'entry',
       posting_kind: kind,
       currency: 'EUR',
@@ -1144,7 +1144,7 @@ export class AssetsService {
       await tx.execute(sql`insert into bookings(id,tenant_id,type,booking_date,tax_date,coa_id,counter_coa_id,amount,tax_rate,tax_amount,currency,document_number,notes,tax_category,posting_kind,status,posted_at,journal_draft_version,journal_group_id,
         tax_subcase,tax_rate_status,input_tax_deduction,input_tax_deduction_percent,input_tax_deduction_basis,input_tax_deduction_reason,tax_context,tax_model_version,tax_rule_version)
         values(${bookingId},${tenantId()},'entry',${date},${date},${row.depreciationCoaId},${row.fixedAssetCoaId},${target.amount},null,0,'EUR',${row.inventoryNumber},${`AfA ${year} ${row.inventoryNumber}`},null,'asset-depreciation','draft',null,'period-lock-v1',${journalGroupId},
-        null,'not-applicable','not-applicable',null,null,null,'{}'::jsonb,${TAX_MODEL_VERSION},${TAX_RULE_VERSION})`);
+        null,'not-applicable','not-applicable',null,null,null,'{}'::jsonb,${TAX_MODEL_VERSION},${taxRuleVersionFor({}, date)})`);
       // Never upsert a historical amount. Row locking serializes retry runs;
       // the primary key rejects anything outside this writer's discipline.
       await tx.execute(sql`insert into asset_depreciations(asset_id,tenant_id,year,amount,book_value_start,book_value_end,booking_id)
@@ -1292,7 +1292,7 @@ export class AssetsService {
             await tx.execute(sql`insert into bookings(id,tenant_id,type,booking_date,tax_date,coa_id,counter_coa_id,amount,tax_rate,tax_amount,currency,document_number,notes,tax_category,posting_kind,status,posted_at,journal_draft_version,journal_group_id,
             tax_subcase,tax_rate_status,input_tax_deduction,input_tax_deduction_percent,input_tax_deduction_basis,input_tax_deduction_reason,tax_context,tax_model_version,tax_rule_version)
             values(${leg.id},${tid},'entry',${day},${day},${leg.coa},${row.fixedAssetCoaId},${leg.amount},null,0,'EUR',${row.inventoryNumber},${reason},null,${leg.kind},'draft',null,'period-lock-v1',${journalGroupId},
-            null,'not-applicable','not-applicable',null,null,null,'{}'::jsonb,${TAX_MODEL_VERSION},${TAX_RULE_VERSION})`);
+            null,'not-applicable','not-applicable',null,null,null,'{}'::jsonb,${TAX_MODEL_VERSION},${taxRuleVersionFor({}, day)})`);
             await tx.execute(
               sql`insert into booking_documents(tenant_id,booking_id,document_id) values(${tid},${leg.id},${document})`,
             );

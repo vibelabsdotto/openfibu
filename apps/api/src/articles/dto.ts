@@ -5,6 +5,8 @@ import {
   IsNumber,
   IsOptional,
   IsString,
+  IsUUID,
+  Matches,
 } from 'class-validator';
 
 /**
@@ -39,6 +41,11 @@ export class CreateArticleDto {
   @IsOptional()
   @IsBoolean()
   active?: boolean;
+
+  /** Optional retry key (UUID), same contract as POST /v1/contacts. */
+  @IsOptional()
+  @IsUUID()
+  idempotency_key?: string;
 }
 
 export class UpdateArticleDto {
@@ -70,4 +77,10 @@ export class UpdateArticleDto {
   @IsOptional()
   @IsBoolean()
   active?: boolean;
+
+  /** Optional version check: the `version` the client last read. Articles
+   * have no updated_at column; the version is a hash of the stored values. */
+  @IsOptional()
+  @Matches(/^[0-9a-f]{32}$/)
+  expected_version?: string;
 }

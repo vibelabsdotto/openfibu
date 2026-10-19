@@ -5,6 +5,7 @@ import { DatabaseService } from '../database/database.service';
 import { BilanzService } from '../bilanz/bilanz.service';
 import { currentTenant, tenantId } from '../common/tenant';
 import { workflowRecordFilter } from '../common/workflow-removal';
+import { readDashboardWorklist, type DashboardWorklist } from './worklist';
 import {
   readMonthlyTaxReport,
   type MonthlyReport,
@@ -65,6 +66,10 @@ const num = (v: string | number | null | undefined): number => {
 @Injectable()
 export class DashboardService {
   constructor(private readonly database: DatabaseService) {}
+
+  worklist(): Promise<DashboardWorklist> {
+    return readDashboardWorklist(this.database);
+  }
 
   async getDashboard(
     year: number,

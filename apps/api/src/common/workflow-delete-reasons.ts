@@ -167,7 +167,15 @@ function invoiceDeleteReasons(t: SQL, ids: SQL): SQL {
   from req left join recs x on x.id=req.id`;
 }
 
-/** The function's booking branch: plain column and existence checks. */
+/**
+ * The function's booking branch: plain column and existence checks.
+ *
+ * One deliberate difference: a bank head with a `bank_transactions` row came
+ * from a bank import (`run_id` is NOT NULL there). The function reports it as
+ * `has_children` or `final_use`; this read reports `bank_import`, because the
+ * only way to remove it is withdrawing the whole import. Both block the same
+ * rows, DELETE still decides with the function.
+ */
 function bookingDeleteReasons(t: SQL, ids: SQL): SQL {
   return sql`with req as (select distinct s.id from (${ids}) s(id))
   select req.id, case
@@ -179,10 +187,11 @@ function bookingDeleteReasons(t: SQL, ids: SQL): SQL {
     when x.status is distinct from 'draft' or x.posted_at is not null then 'posted_booking'
     when x.reversal_of is not null or x.reversed_by is not null
       or x.tax_source_booking_id is not null then 'posted_booking'
+    when exists(select 1 from bank_transactions r where r.tenant_id=${t} and r.booking_id=x.id)
+      then 'bank_import'
     when exists(select 1 from bookings c where c.tenant_id=${t} and c.parent_booking_id=x.id)
       then 'has_children'
-    when exists(select 1 from bank_transactions r where r.tenant_id=${t} and r.booking_id=x.id)
-      or x.invoice_id is not null or x.invoice_payment_id is not null
+    when x.invoice_id is not null or x.invoice_payment_id is not null
       or x.invoice_correction_id is not null or x.monthly_service_event_id is not null
       or exists(select 1 from invoice_payments r where r.tenant_id=${t} and r.booking_id=x.id)
       or exists(select 1 from booking_capital_classifications r where r.tenant_id=${t} and r.booking_id=x.id)

@@ -52,6 +52,18 @@ rows fail with `incompatible_tax_model`. See
 `../common/audit-restore-contract.md` for the operator boundary: there is
 no SQL-upload/backup-import HTTP endpoint.
 
+Columns added by migration 0067 are exported unchanged like every other
+column: `documents.counterparty`, `documents.total_amount` (scale 10000,
+in `documents.currency`), `documents.currency`, `bookings.rationale`,
+`contacts.idempotency_key` and `articles.idempotency_key`. `FIELD_MEANINGS`
+in `export-backup.ts` adds their business meaning to the Z3 field
+description. Idempotency keys are deliberately kept, not excluded: a
+restore replays them value for value, so a repeated create request after a
+restore still returns the same contact or product and the partial unique
+indexes stay consistent. Older bundles without these columns remain
+readable; the format ID stays `vibeaccounting-gobd-z3/2` because the change
+is additive and no existing field changes meaning.
+
 Original documents remain byte-identical base64 parts with lengths and
 SHA-256. Auth accounts/sessions/tokens are excluded.
 

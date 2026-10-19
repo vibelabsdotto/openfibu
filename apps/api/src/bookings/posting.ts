@@ -25,6 +25,7 @@ import {
   type TaxComponent,
 } from './tax-components';
 import { journalRows, type JournalRow } from './journal-read';
+import { shapeRow, shapeRows } from '../ustva/row-shape';
 
 export interface PostingIssue {
   id: string;
@@ -347,14 +348,15 @@ export async function inspectPosting(
           'Für diese Währung entsteht keine automatische EUR-Umrechnung.',
       });
   }
+  // Later optional columns count only with a set value (see ustva/row-shape).
   const fingerprint = digest({
     version: 'journal-posting-datev-v1',
     tenant,
     ids,
-    rows,
+    rows: shapeRows('bookings', rows),
     accounts,
     periods: periods.rows,
-    items,
+    items: items.map((item) => shapeRow('bookings', item)),
     originals,
     evidence: [...evidence.entries()],
     blocking_issues,

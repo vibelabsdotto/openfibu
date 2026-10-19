@@ -64,8 +64,16 @@ Das JSON darf keine weiteren Felder und kein `mode` enthalten. Ein vorhandener a
 
 Beide Modi begrenzen stdin auf 16 KiB. Bei Fehler gibt der Befehl Exitcode 1 und `owner_provisioning_failed` auf stderr aus, niemals SQL- oder Adapterdetails. Er ist kein Wiederherstellungs- oder Passwort-Reset-Befehl. Bei gesperrten Konten gelten die gesonderten administrativen Freigabe- und Wiederherstellungsverfahren.
 
-Zusätzliche Konten erhalten eine zeitlich begrenzte Einladung aus einer aktiven Owner-Session. Diese normalen Einladungen bleiben 24 Stunden gültig und benötigen bei Einlösung weiterhin einen aktiven Besitzer als Einladenden. Einladungen sind Geheimnisse und müssen über einen geschützten Kanal zugestellt werden.
+Zusätzliche Konten erhalten eine zeitlich begrenzte Einladung aus einer aktiven Owner-Session oder per CLI (`openfibu user invite`) mit dem API-Token eines Owners, der `write` und `admin` hat. Die CLI gibt das Einladungstoken genau einmal auf stdout aus; `openfibu invitations` listet offene Einladungen, `openfibu invitation revoke --id <id>` widerruft eine. Diese normalen Einladungen bleiben 24 Stunden gültig und benötigen bei Einlösung weiterhin einen aktiven Besitzer als Einladenden. Einladungen sind Geheimnisse und müssen über einen geschützten Kanal zugestellt werden.
 
 ## HTTPS-Sessions nach dem Upgrade
 
 Bei einer HTTPS-Auth-URL heißen Session-Cookies `__Host-vibe-accounting.session_token`. Sie tragen `Secure`, `HttpOnly` und `Path=/`, aber kein `Domain`-Attribut. Das verhindert Kollisionen mit gleichnamigen alten Cookies für `.vibelabs.to`. Web und Auth müssen weiterhin dieselbe öffentliche Origin verwenden. Nach dem Upgrade ist eine neue Anmeldung nötig. Alte domainweite Cookies werden weder übernommen noch gelöscht. Lokale HTTP-Entwicklung behält den bisherigen Cookie-Namen.
+
+## API-Tokens per CLI
+
+Ein Owner-Token mit `write` und `admin` kann mit `openfibu token create` weitere Tokens anlegen, aber nur mit Scopes, die er selbst hat, und nicht länger gültig als er selbst. Ein befristeter Token legt keinen unbefristeten an (`403 token_scope_exceeded` bzw. `token_expiry_exceeded`). Unbefristete Tokens und Tokens mit mehr Rechten entstehen nur in der Web-Session unter `/settings/tokens`. Das Audit (`token.create`, `token.revoke`, `user.*`) nennt bei Token-Aufrufen die `token_id`. Passwörter und Sitzungen lassen sich per CLI nicht ändern.
+
+## Passwort-Reset
+
+Der Reset per Mail-Link setzt das Passwort, löscht alle Sitzungen und widerruft alle API-Tokens des Kontos in einer Transaktion. Scheitert sie, bleibt das alte Passwort gültig und der Link verwendbar. Pro Konto gehen höchstens 3 Reset-Mails je Stunde raus; gezählt wird in der Datenbank, das Limit gilt also auch bei mehreren API-Prozessen.

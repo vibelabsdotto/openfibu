@@ -67,6 +67,8 @@ export interface JournalRow extends TaxFields, RemovalState {
   tax_date: string | null;
   document_number: string;
   notes: string;
+  /** Derivation kept apart from the short booking text. */
+  rationale: string;
   currency: string;
   /** Signed ledger effect, including the inherited import direction. */
   amount: number;
@@ -117,6 +119,20 @@ export interface JournalIssue {
 export interface JournalDetail extends JournalRow {
   history: JournalHistoryEvent[];
   issues: JournalIssue[];
+  /** Draft reversal waiting for its month lock; `reversed_by` is set only once it is posted. */
+  reversal_draft_id?: string | null;
+}
+
+async function reversalDraft(
+  tx: DbExecutor,
+  tenant: string,
+  id: string,
+): Promise<string | null> {
+  const result = await tx.execute(sql`select id from bookings
+    where tenant_id=${tenant} and reversal_of=${id}::uuid and status='draft'
+    order by created_at limit 1`);
+  const found = result.rows[0] as { id?: unknown } | undefined;
+  return typeof found?.id === 'string' ? found.id : null;
 }
 
 type Timestamp = Date | string;
@@ -129,6 +145,7 @@ interface StoredRow {
   tax_date: Timestamp | null;
   document_number: string;
   notes: string;
+  rationale: string;
   currency: string;
   amount: number | string;
   tax_amount: number | string;
@@ -480,7 +497,7 @@ async function storedRows(
 ): Promise<StoredRow[]> {
   const result = await tx.execute(sql`with recursive ${importDirections(tenant)}
     select bookings.id,bookings.booking_date,bookings.tax_date,bookings.document_number,bookings.notes,
-      bookings.currency,bookings.amount::numeric*coalesce(d.direction,1) as amount,
+      bookings.rationale,bookings.currency,bookings.amount::numeric*coalesce(d.direction,1) as amount,
       bookings.tax_amount,bookings.tax_rate,bookings.status,bookings.posting_kind,${originProjection} as origin,
       bookings.journal_draft_version,bookings.journal_group_id,
       bookings.created_at,bookings.updated_at,bookings.posted_at,bookings.reversal_of,bookings.reversed_by,
@@ -517,6 +534,7 @@ function publicRow(
     tax_date: row.tax_date === null ? null : day(row.tax_date),
     document_number: row.document_number,
     notes: row.notes,
+    rationale: row.rationale ?? '',
     currency: row.currency,
     amount,
     amount_eur: toEur(amount),
@@ -648,16 +666,18 @@ async function history(
   tenant: string,
   id: string,
 ): Promise<JournalHistoryEvent[]> {
-  const result = await tx.execute(sql`with recursive ${sourceCtes(tenant, [id])}
-    select a.id,a.action,a.actor,a.occurred_at as created_at,a.reason from audit_events a
+  // Only events of this booking itself. Origin events (invoice, bank source)
+  // stay on the origin record and are reached through its link.
+  const result =
+    await tx.execute(sql`select a.id,a.action,a.actor,a.occurred_at as created_at,a.reason from audit_events a
     where a.tenant_id=${tenant} and (
-      exists(select 1 from source_nodes n where a.entity_id=n.id and (
-        a.entity=n.kind or (n.kind='booking' and a.entity='booking_document')
-        or (n.kind='asset' and a.entity='asset_depreciation')))
-      or (a.entity in ('booking_document','booking_evidence','capital_classification') and exists(
-        select 1 from source_nodes n where n.kind='booking'
-          and (a.before->>'booking_id'=n.id::text or a.after->>'booking_id'=n.id::text)))
+      (a.entity in ('booking','booking_document') and a.entity_id=${id}::uuid)
+      or (a.entity in ('booking_document','capital_classification')
+        and (a.before->>'booking_id'=${id} or a.after->>'booking_id'=${id}))
+      or (a.entity='period_lock' and a.action='period.lock.committed'
+        and jsonb_typeof(a.after->'ids')='array' and jsonb_exists(a.after->'ids', ${id}))
       or (a.entity='booking' and exists(select 1 from bookings b where b.tenant_id=${tenant} and b.id=${id}::uuid and b.reversed_by=a.entity_id))
+      or (a.entity='booking' and a.action='booking.reversal.draft' and a.after->>'reversal_of'=${id})
     ) order by a.occurred_at,a.id`);
   // Deliberate allowlist. Audit before/after can contain originals and secrets.
   return (
@@ -769,5 +789,10 @@ export async function journalDetail(
       'booking_evidence_review_required',
       'Belege sind verknüpft. Die erforderliche Nachweisprüfung ist damit noch nicht bestätigt.',
     );
-  return { ...row, history: await history(tx, tenant, id), issues };
+  return {
+    ...row,
+    history: await history(tx, tenant, id),
+    issues,
+    reversal_draft_id: await reversalDraft(tx, tenant, id),
+  };
 }

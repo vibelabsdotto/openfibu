@@ -149,6 +149,13 @@ export class FilingsService {
         throw new ConflictException({ error: 'filing_version_conflict' });
       }
       const snapshot = await this.preview(tx, dto.period, dto.method);
+      // The caller reviewed (and exported) a specific state. A different state
+      // must not become a new version that a later `submitted` could reuse.
+      if (
+        dto.expected_snapshot_hash !== undefined &&
+        snapshot.snapshot_hash !== dto.expected_snapshot_hash
+      )
+        throw new ConflictException({ error: 'filing_stale' });
       const id = randomUUID();
       await tx.execute(sql`insert into filing_records
         (id,tenant_id,kind,period,method,version,replaces_id,reason,created_by,snapshot,snapshot_hash)
@@ -174,6 +181,12 @@ export class FilingsService {
       await assertWorkflowRecordActive(tx, 'filing', id);
       // Reload history after waiting for a concurrent append to commit.
       const filing = await this.getFrom(tx, id);
+      // The declared state must be exactly the archived one, for every event type.
+      if (
+        dto.expected_snapshot_hash !== undefined &&
+        dto.expected_snapshot_hash !== filing.snapshot_hash
+      )
+        throw new ConflictException({ error: 'filing_stale' });
       if (dto.type === 'submitted') {
         if (filing.status !== 'prepared')
           throw new ConflictException({ error: 'filing_event_conflict' });

@@ -244,6 +244,27 @@ export function recipientField(
   return { ...object };
 }
 /** Settings objects replace as a whole; omitted top-level values survive PUT. */
+/**
+ * Monthly services post per service and month from undiscounted item nets.
+ * How a line or invoice discount spreads over months and advances is an open
+ * business question, so the monthly route rejects any discount. One rule for
+ * the finalization pre-check, the contract registration and the write-free
+ * draft diagnosis (`monthly_service_issues`).
+ */
+export function monthlyServiceDiscountIssues(
+  settings: { discount?: unknown } | null | undefined,
+  items: { discount?: unknown }[],
+): FieldIssue[] {
+  const fields: FieldIssue[] = [];
+  if (settings?.discount)
+    fields.push(issue('document_settings.discount', 'unsupported', 'product'));
+  items.forEach((item, index) => {
+    if (item.discount)
+      fields.push(issue(`items.${index}.discount`, 'unsupported', 'product'));
+  });
+  return fields;
+}
+
 export function assertEditorFinalization(
   header: {
     document_settings?: DocumentSettings | null;
@@ -254,20 +275,21 @@ export function assertEditorFinalization(
     name?: string | null;
     tax_rate?: unknown;
   }[],
-  format: 'pdf' | 'xrechnung',
+  format: 'pdf' | 'xrechnung' | 'zugferd',
+  /** Finalization with `monthly_services`: the monthly route has no discounts. */
+  monthlyServices = false,
 ): void {
-  const fields: FieldIssue[] = [];
+  const fields: FieldIssue[] = monthlyServices
+    ? monthlyServiceDiscountIssues(header.document_settings, items)
+    : [];
   const settings = documentSettingsField(header.document_settings, fields);
   recipientField(header.recipient, fields);
+  // Real limits: no FX ledger, no non-domestic tax case, no zero-rate line.
   if (settings?.currency && settings.currency !== 'EUR')
     fields.push(issue('document_settings.currency', 'unsupported', 'format'));
   if (settings?.tax_regime && settings.tax_regime !== 'domestic')
     fields.push(issue('document_settings.tax_regime', 'unsupported', 'format'));
-  if (settings?.discount)
-    fields.push(issue('document_settings.discount', 'unsupported', 'format'));
   items.forEach((item, index) => {
-    if (item.discount)
-      fields.push(issue(`items.${index}.discount`, 'unsupported', 'format'));
     if (
       item.tax_rate != null &&
       item.tax_rate !== '' &&
@@ -275,30 +297,32 @@ export function assertEditorFinalization(
     )
       fields.push(issue(`items.${index}.tax_rate`, 'unsupported', 'format'));
   });
-  // XML has no implementation for these explicit presentation/payment choices yet.
-  if (format === 'xrechnung') {
-    for (const key of [
-      'subject',
-      'header_text',
-      'footer_text',
-      'contact_person',
-      'cost_center',
-      'cash_discount',
-    ] as const)
-      if (settings?.[key])
-        fields.push(issue(`document_settings.${key}`, 'unsupported', 'format'));
-    if (settings?.payment_method && settings.payment_method !== 'bank_transfer')
+  // Line and document discounts, titles, texts, contact person, cost centre,
+  // cash discount, address extra and language are mapped into ZUGFeRD and
+  // XRechnung (e-invoice-content.ts). Payment means without the data the XML
+  // needs stay blocked: cards (BG-18) everywhere, direct debit in ZUGFeRD and
+  // XRechnung. The model has no mandate reference (BT-89) and no creditor ID
+  // (BT-90), so the XML could not announce the debit (BR-DE-30/31, SEPA
+  // pre-notification). Direct debit therefore stays PDF-only.
+  if (format !== 'pdf') {
+    const method = settings?.payment_method ?? 'bank_transfer';
+    if (!['bank_transfer', 'cash'].includes(method))
       fields.push(
         issue('document_settings.payment_method', 'unsupported', 'format'),
       );
-    if (settings?.language === 'en')
-      fields.push(issue('document_settings.language', 'unsupported', 'format'));
-    if (header.recipient?.address_extra)
-      fields.push(issue('recipient.address_extra', 'unsupported', 'format'));
-    items.forEach((item, index) => {
-      if (item.name)
-        fields.push(issue(`items.${index}.name`, 'unsupported', 'format'));
-    });
+    const percent = settings?.cash_discount?.percent;
+    if (
+      format === 'xrechnung' &&
+      typeof percent === 'string' &&
+      (percent.split('.')[1] ?? '').replace(/0+$/, '').length > 2
+    )
+      fields.push(
+        issue(
+          'document_settings.cash_discount.percent',
+          'unsupported',
+          'format',
+        ),
+      );
   }
   if (fields.length) throw new RequiredFieldsError('finalization', fields);
 }

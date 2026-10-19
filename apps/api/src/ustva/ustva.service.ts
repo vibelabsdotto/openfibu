@@ -25,11 +25,60 @@ import {
   attachInvoiceAdjustmentSources,
   attachTaxCaseEvidence,
 } from './invoice-adjustment-source';
+import { assertUstvaFormYear } from './form-years';
+import { rowJson } from './row-shape';
 
 /** Read-only 2026 calculation. A fingerprint is not an archived submission. */
 @Injectable()
 export class UstvaService {
   constructor(private readonly databaseService: DatabaseService) {}
+
+  /**
+   * Anzeigeangaben zu Quellbuchungen (Belegnummer, Buchungstext, Konten).
+   * Reine Lesesicht neben dem Snapshot, nie Teil des Fingerprints.
+   */
+  async sourceLabels(ids: string[]): Promise<
+    Record<
+      string,
+      {
+        document_number: string | null;
+        notes: string | null;
+        account: string | null;
+        counter_account: string | null;
+      }
+    >
+  > {
+    const unique = [...new Set(ids)].filter((id) =>
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+        id,
+      ),
+    );
+    if (!unique.length) return {};
+    const res = await this.databaseService.db.execute(sql`
+      select b.id, b.document_number, b.notes,
+        nullif(concat_ws(' ', debit.number, debit.name), '') as account,
+        nullif(concat_ws(' ', credit.number, credit.name), '') as counter_account
+      from bookings b
+      left join chart_of_accounts debit on debit.tenant_id=b.tenant_id and debit.id=b.coa_id
+      left join chart_of_accounts credit on credit.tenant_id=b.tenant_id and credit.id=b.counter_coa_id
+      where b.tenant_id=${tenantId()} and b.id in (${sql.join(
+        unique.map((id) => sql`${id}::uuid`),
+        sql`, `,
+      )})`);
+    const text = (value: unknown) =>
+      typeof value === 'string' && value.trim() ? value : null;
+    return Object.fromEntries(
+      res.rows.map((row) => [
+        String(row.id),
+        {
+          document_number: text(row.document_number),
+          notes: text(row.notes),
+          account: text(row.account),
+          counter_account: text(row.counter_account),
+        },
+      ]),
+    );
+  }
 
   /**
    * Eigene Firma für den ELSTER-Export: genau ein aktiver Kontakt vom Typ
@@ -90,6 +139,8 @@ export class UstvaService {
     method: string,
     includeDrafts = false,
   ): Promise<UstvaSums> {
+    // Späteres Jahr ohne amtliches Muster: ausdrücklich gesperrt (409), keine Werte.
+    assertUstvaFormYear(period);
     const match = /^2026-(?:(0[1-9]|1[0-2])|Q([1-4]))$/.exec(period);
     if (!match)
       throw new BadRequestException({
@@ -131,7 +182,7 @@ export class UstvaService {
           to_jsonb(cc)::text as classification_json, capital_classification_valid(cc)::text as classification_valid, cd.path as classification_path, ce.document_sha256 as classification_sha256, ce.document_bytes as classification_bytes,
           case when b.posting_kind='invoice-revenue'
             and b.tax_context->'invoice_service'->>'version'='ordinary-service-v1'
-          then coalesce((select jsonb_agg(to_jsonb(p) order by p.id) from bookings p
+          then coalesce((select jsonb_agg(${rowJson('bookings', 'p')} order by p.id) from bookings p
             where p.tenant_id=b.tenant_id and p.invoice_id=b.invoice_id
               and p.posting_kind='invoice-payment' and p.status in ${journalStatuses} ${draftGuard(sql`p.status`, sql`p.id`)}
               and p.tax_context->'invoice_service'->>'version'='ordinary-service-v1'

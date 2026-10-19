@@ -28,10 +28,26 @@ function needDate(v: string | undefined, name: string): string {
 export class BilanzController {
   constructor(private readonly bilanz: BilanzService) {}
 
-  /** Summen-/Saldenliste zum Stichtag (`?as-of=YYYY-MM-DD`). */
+  /**
+   * Summen-/Saldenliste zum Stichtag (`?as-of=YYYY-MM-DD`). Optional
+   * `include_drafts=true`: Vorschau inklusive aktiver Entwürfe wie
+   * `/v1/dashboard`; Default bleibt nur festgeschrieben.
+   */
   @Get('trial-balance')
-  trialBalance(@Query('as-of') asOf?: string) {
-    return this.bilanz.trialBalance(needDate(asOf, 'as_of'));
+  trialBalance(
+    @Query('as-of') asOf?: string,
+    @Query('include_drafts') includeDrafts?: string,
+  ) {
+    if (
+      includeDrafts !== undefined &&
+      includeDrafts !== 'true' &&
+      includeDrafts !== 'false'
+    )
+      throw new BadRequestException({ error: 'bad_include_drafts' });
+    return this.bilanz.trialBalance(
+      needDate(asOf, 'as_of'),
+      includeDrafts === 'true',
+    );
   }
 
   /** Kontenblatt (`?account=1800&from=&to=`). */

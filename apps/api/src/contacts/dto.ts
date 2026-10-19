@@ -2,10 +2,12 @@ import { Type } from 'class-transformer';
 import {
   IsArray,
   IsIn,
+  IsISO8601,
   IsNotEmpty,
   IsObject,
   IsOptional,
   IsString,
+  IsUUID,
   ValidateNested,
 } from 'class-validator';
 
@@ -149,10 +151,24 @@ export class CreateContactDto {
   @IsArray()
   @IsString({ each: true })
   roles?: string[];
+
+  /** Optional retry key (UUID). The same key with the same content returns the
+   * contact created first (200, replayed); different content → 409
+   * idempotency_conflict. Ignored on PUT. */
+  @IsOptional()
+  @IsUUID()
+  idempotency_key?: string;
 }
 
 export class UpdateContactDto extends CreateContactDto {
   @IsOptional()
   @IsString()
   declare display_name: string;
+
+  /** Optional version check: the updated_at the client last read. A different
+   * stored value → 409 stale_record, unless the stored state already equals
+   * the requested one (a retry of this same write; 200, replayed). */
+  @IsOptional()
+  @IsISO8601({ strict: true })
+  expected_updated_at?: string;
 }

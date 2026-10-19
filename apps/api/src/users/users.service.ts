@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  UnauthorizedException,
 } from '@nestjs/common';
 import { hashPassword } from '@better-auth/utils/password';
 import { createLocalAccountIssuer } from '@better-auth/core/db';
@@ -18,7 +19,9 @@ import {
 } from '../common/tenant';
 import { DatabaseService } from '../database/database.service';
 import type { AuthContext } from '../auth/auth.types';
+import { viaMeta } from '../auth/auth.service';
 import type { FirstOwnerInvitation } from '../auth/provision-owner';
+import { passwordResetConfig } from './password-reset-mail';
 
 export interface UserShape {
   id: string;
@@ -112,6 +115,30 @@ function parseInvitation(raw: unknown): Invitation {
   };
 }
 
+export interface InvitationShape {
+  id: string;
+  email: string;
+  role: TenantRole;
+  expires_at: string;
+  created_at: string;
+}
+
+/** Ordinary invitation of exactly this tenant, or null. Operator first-owner
+ * invitations and unreadable rows are never listed or revoked here. */
+function tenantInvitation(
+  raw: unknown,
+  tenantId: string,
+): SessionInvitation | null {
+  try {
+    const invite = parseInvitation(raw);
+    if (invite.kind === 'first-owner' || invite.tenantId !== tenantId)
+      return null;
+    return invite;
+  } catch {
+    return null;
+  }
+}
+
 async function requireLiveInvitation(
   tx: DbExecutor,
   expiresAt: unknown,
@@ -130,13 +157,34 @@ async function requireLiveInvitation(
     throw new BadRequestException({ error: 'invalid_invitation' });
 }
 
+/** Owner session only (registration policy). */
 function assertOwner(auth: AuthContext): void {
   assertTenantContext(auth);
   if (auth.role !== 'owner' || !auth.userId)
     throw new ForbiddenException({ error: 'owner_only' });
-  // A scoped automation credential must not mint permanent human credentials.
   if (auth.via !== 'session')
     throw new ForbiddenException({ error: 'session_required' });
+}
+/** Owner session or an owner's API token with scope admin. The guard has
+ * already required read (GET) or write (other methods) for the token.
+ * Passwords and sessions stay web-only; nothing here touches them. */
+function assertOwnerAdmin(auth: AuthContext): void {
+  assertTenantContext(auth);
+  if (auth.role !== 'owner' || !auth.userId)
+    throw new ForbiddenException({ error: 'owner_only' });
+  if (auth.via === 'session') return;
+  if (!auth.tokenId || !auth.scopes?.includes('admin'))
+    throw new ForbiddenException({ error: 'insufficient_scope' });
+}
+/** A bounded API token must not mint an unbounded owner account: owner
+ * invitations and promotions stay with an owner's web session. */
+function assertOwnerGrantBySession(auth: AuthContext, role: TenantRole): void {
+  if (role === 'owner' && auth.via !== 'session')
+    throw new ForbiddenException({
+      error: 'owner_grant_session_required',
+      message:
+        'Inhaber einladen oder zum Inhaber machen geht nur in der Web-App. Per Token kannst du Mitglieder einladen und verwalten.',
+    });
 }
 function roleOf(role: string | undefined): TenantRole {
   if (role !== undefined && role !== 'member' && role !== 'owner')
@@ -184,7 +232,8 @@ function publicAccountInput(raw: PublicAccountBody): {
   return { email, name, password: raw.password };
 }
 
-/** Only a provisioned owner session can issue a 24-hour single-use invitation.
+/** An owner session, or an owner's API token with scope admin, can issue a
+ * 24-hour single-use invitation.
  * The user chooses their own password on redemption; no reusable password is
  * generated or returned to the inviting owner. Delivery is manual, not SMTP.
  */
@@ -193,7 +242,7 @@ export class UsersService {
   constructor(private readonly databaseService: DatabaseService) {}
 
   async list(auth: AuthContext): Promise<{ users: UserShape[] }> {
-    assertOwner(auth);
+    assertOwnerAdmin(auth);
     const rows = await this.databaseService.db.execute(
       sql`select id, email, name, role, disabled, created_at from "user" where tenant_id = ${auth.tenantId} order by created_at asc`,
     );
@@ -215,8 +264,9 @@ export class UsersService {
     invite_token: string;
     expires_at: string;
   }> {
-    assertOwner(auth);
+    assertOwnerAdmin(auth);
     const tenantRole = roleOf(role);
+    assertOwnerGrantBySession(auth, tenantRole);
     const clean = typeof email === 'string' ? email.trim().toLowerCase() : '';
     if (!EMAIL_RE.test(clean) || clean.length > 320)
       throw new BadRequestException({ error: 'bad_email' });
@@ -244,11 +294,89 @@ export class UsersService {
           action: 'user.invite',
           entity: 'invitation',
           entityId: id,
-          after: { email: clean, role: tenantRole, expiresAt },
+          after: {
+            email: clean,
+            role: tenantRole,
+            expiresAt,
+            ...viaMeta(auth),
+          },
         });
       }),
     );
     return { id, email: clean, invite_token: token, expires_at: expiresAt };
+  }
+
+  /** Open invitations of the caller's tenant. Reads the stored invitation
+   * rows; never returns the token, its digest or the raw identifier. */
+  async listInvitations(
+    auth: AuthContext,
+  ): Promise<{ invitations: InvitationShape[] }> {
+    assertOwnerAdmin(auth);
+    const rows = await this.databaseService.db.execute(
+      sql`select id, value,
+        to_char(expires_at, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as expires_at,
+        to_char(created_at, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as created_at
+        from verification
+        where identifier like 'invite:%'
+          and (expires_at at time zone 'UTC') > clock_timestamp()
+        order by created_at asc`,
+    );
+    const invitations: InvitationShape[] = [];
+    for (const row of rows.rows) {
+      const invite = tenantInvitation(row.value, auth.tenantId);
+      if (!invite || typeof row.id !== 'string') continue;
+      invitations.push({
+        id: row.id,
+        email: invite.email,
+        role: invite.role,
+        expires_at: String(row.expires_at),
+        created_at: String(row.created_at),
+      });
+    }
+    return { invitations };
+  }
+
+  /** Revoke an open invitation: the stored row is deleted so the link can no
+   * longer be redeemed. Owner session or owner token with admin, audited
+   * like the invitation. */
+  async revokeInvitation(
+    auth: AuthContext,
+    id: string,
+  ): Promise<{ id: string; revoked: true }> {
+    assertOwnerAdmin(auth);
+    if (typeof id !== 'string' || !isUUID(id))
+      throw new NotFoundException({ error: 'not_found' });
+    return runWithTenant(auth, () =>
+      this.databaseService.transaction(async (tx) => {
+        // Lock order as in acceptInvitation: verification row first, then
+        // the user row. The reverse order deadlocked against a redemption.
+        const found = await tx.execute(
+          sql`select id, value, to_char(expires_at, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as expires_at
+            from verification where id = ${id} and identifier like 'invite:%' for update`,
+        );
+        await this.requireActiveOwner(tx, auth);
+        const row = found.rows[0] as Record<string, unknown> | undefined;
+        const invite = row ? tenantInvitation(row.value, auth.tenantId) : null;
+        if (!row || !invite)
+          throw new NotFoundException({ error: 'not_found' });
+        await tx.execute(
+          sql`delete from verification where id = ${id} and identifier like 'invite:%'`,
+        );
+        await writeAudit(tx, {
+          actor: auth.email,
+          action: 'user.invitation_revoked',
+          entity: 'invitation',
+          entityId: id,
+          before: {
+            email: invite.email,
+            role: invite.role,
+            expiresAt: String(row.expires_at),
+          },
+          ...(auth.via === 'token' ? { after: viaMeta(auth) } : {}),
+        });
+        return { id, revoked: true };
+      }),
+    );
   }
 
   async acceptInvitation(
@@ -348,8 +476,9 @@ export class UsersService {
     id: string,
     dto: { role?: string; disabled?: boolean },
   ): Promise<UserShape> {
-    assertOwner(auth);
-    if (dto.role !== undefined) roleOf(dto.role);
+    assertOwnerAdmin(auth);
+    if (dto.role !== undefined)
+      assertOwnerGrantBySession(auth, roleOf(dto.role));
     if (dto.disabled !== undefined && typeof dto.disabled !== 'boolean')
       throw new BadRequestException({ error: 'bad_disabled' });
     return runWithTenant(auth, () =>
@@ -393,7 +522,12 @@ export class UsersService {
           // Keep their exact identity in the snapshot instead of coercing it.
           entityId: isUUID(id) ? id : null,
           before: { user_id: id, role: target.role, disabled: target.disabled },
-          after: { user_id: id, role: nextRole, disabled: nextDisabled },
+          after: {
+            user_id: id,
+            role: nextRole,
+            disabled: nextDisabled,
+            ...viaMeta(auth),
+          },
         });
         return {
           ...target,
@@ -413,6 +547,13 @@ export class UsersService {
       sql`select id from "user" where id = ${auth.userId} and tenant_id = ${auth.tenantId} and role = 'owner' and disabled = false for update`,
     );
     if (!actor.rows[0]) throw new ForbiddenException({ error: 'owner_only' });
+    // A token revoked or expired since the guard ran must not finish the change.
+    if (auth.via === 'token') {
+      const token = await tx.execute(
+        sql`select id from api_tokens where id = ${auth.tokenId ?? null} and tenant_id = ${auth.tenantId} and owner_user_id = ${auth.userId} and revoked_at is null and (expires_at is null or expires_at > clock_timestamp()) and 'admin' = any(scopes) for share`,
+      );
+      if (!token.rows[0]) throw new UnauthorizedException('unauthorized');
+    }
   }
 
   // -- public bootstrap/registration ----------------------------------------
@@ -441,16 +582,25 @@ export class UsersService {
     return tenant.id;
   }
 
-  /** GET /v1/users/status — public. Exposes only two booleans: whether the
-   * first owner can still be bootstrapped and whether the owner opened
-   * public registration. Never user lists, emails or counts. */
+  /** GET /v1/users/status — public. Exposes only booleans: whether the
+   * first owner can still be bootstrapped, whether the owner opened
+   * public registration and whether password reset by mail is available.
+   * Never user lists, emails or counts. */
   async publicStatus(): Promise<{
     firstUserAvailable: boolean;
     registrationOpen: boolean;
+    passwordReset: boolean;
   }> {
+    // Same condition as the Better Auth reset handler (auth.ts).
+    const passwordReset =
+      passwordResetConfig(process.env.BETTER_AUTH_URL) !== null;
     const tenantId = await this.seededTenantId(this.databaseService.db);
     if (!tenantId)
-      return { firstUserAvailable: false, registrationOpen: false };
+      return {
+        firstUserAvailable: false,
+        registrationOpen: false,
+        passwordReset,
+      };
     const users = await this.databaseService.db.execute(
       sql`select 1 from "user" where tenant_id = ${tenantId} limit 1`,
     );
@@ -461,6 +611,7 @@ export class UsersService {
     return {
       firstUserAvailable: users.rows.length === 0,
       registrationOpen: row?.registration_open === true,
+      passwordReset,
     };
   }
 

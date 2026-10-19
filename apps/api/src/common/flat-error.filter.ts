@@ -9,14 +9,23 @@ import {
 import { Request, Response } from 'express';
 import { redactMessage, redactStackTrace } from './log-redaction';
 
+/** Defined 5xx contract codes that reach the client unchanged. */
+const PASSTHROUGH_5XX = new Set([
+  'email_send_failed',
+  'email_delivery_state_unknown',
+  'email_not_configured',
+]);
+const SAFE_CODE = /^[a-z][a-z0-9_]{0,63}$/;
+
 /**
  * Maps every error to the flat contract shape `{ error: string }`
  * (CONTRACT §4): unauthorized 401, not_found 404, bad_request 400,
  * conflict 409, unprocessable 422 (+ unknown_fields/valid_fields),
  * payload_too_large 413, rate_limited 429, internal_error 500.
  * Versandfehler mit eigenem Vertragstext (`email_send_failed` 500,
- * `email_delivery_state_unknown` 503) passieren unverändert, damit der
- * Send-Dialog sie gezielt auflöst.
+ * `email_delivery_state_unknown` 503, `email_not_configured` 501) und jeder
+ * andere ausdrücklich definierte 501-Code passieren unverändert, damit die
+ * Dialoge sie gezielt auflösen.
  * Body-parser failures are mapped to client errors — never raw V8
  * messages, never 500 for client mistakes.
  *
@@ -64,8 +73,9 @@ export class FlatErrorFilter implements ExceptionFilter {
             ? (raw as { error?: unknown }).error
             : undefined;
         if (
-          code === 'email_send_failed' ||
-          code === 'email_delivery_state_unknown'
+          typeof code === 'string' &&
+          (PASSTHROUGH_5XX.has(code) ||
+            (status === 501 && SAFE_CODE.test(code)))
         ) {
           response.status(status).json({ error: code });
           return;

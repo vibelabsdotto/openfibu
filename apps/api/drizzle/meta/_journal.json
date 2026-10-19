@@ -470,6 +470,41 @@
       "when": 1790967534613,
       "tag": "0066_invoice_tax_supplement_drafts_convergent",
       "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "7",
+      "when": 1792347807319,
+      "tag": "0067_nebulous_shen",
+      "breakpoints": true
+    },
+    {
+      "idx": 68,
+      "version": "7",
+      "when": 1792351710669,
+      "tag": "0068_tax_version_form_check",
+      "breakpoints": true
+    },
+    {
+      "idx": 69,
+      "version": "7",
+      "when": 1792351742197,
+      "tag": "0069_tax_components_rule_version_form",
+      "breakpoints": true
+    },
+    {
+      "idx": 70,
+      "version": "7",
+      "when": 1792421314890,
+      "tag": "0070_invoice_request_deleted_marker",
+      "breakpoints": true
+    },
+    {
+      "idx": 71,
+      "version": "7",
+      "when": 1792422622583,
+      "tag": "0071_invoice_request_marker_delete",
+      "breakpoints": true
     }
   ]
 }

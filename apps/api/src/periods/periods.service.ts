@@ -40,6 +40,24 @@ export interface PeriodShape {
   note: string;
 }
 
+export interface PeriodEventShape {
+  action: 'lock' | 'unlock';
+  actor: string;
+  at: string | null;
+  reason: string;
+}
+
+export interface PeriodOverviewShape extends PeriodShape {
+  draft_count: number;
+  posted_count: number;
+  reversed_count: number;
+  foreign_count: number;
+  /** EUR minor units (SCALE=4), booking-date month. */
+  draft_amount: number;
+  total_amount: number;
+  history: PeriodEventShape[];
+}
+
 function mapPeriod(r: PeriodRow): PeriodShape {
   return {
     period: String(r.period),
@@ -70,6 +88,80 @@ export class PeriodsService {
         from accounting_periods where tenant_id = ${tenantId()} order by period desc`,
     );
     return (result.rows as PeriodRow[]).map((r) => mapPeriod(r));
+  }
+
+  /**
+   * Read-only month overview from the first booking month to the current
+   * month. Months are grouped by booking date; the lock preview stays the
+   * authority for the exact lock scope (it also includes tax dates).
+   */
+  async overview(): Promise<PeriodOverviewShape[]> {
+    const tenant = tenantId();
+    const result = await this.db.execute(sql`with b as (
+        select to_char(bk.booking_date,'YYYY-MM') as period, bk.status, bk.currency, bk.amount
+        from bookings bk where bk.tenant_id=${tenant} and bk.type='entry'
+          and ${workflowRecordFilter('booking', sql`bk.id`)}
+      ), bounds as (
+        select min(m) as first, greatest(max(m), to_char(now() at time zone 'Europe/Berlin','YYYY-MM')) as last
+        from (select period as m from b union all
+          select period from accounting_periods where tenant_id=${tenant}) x
+      ), months as (
+        select to_char(g,'YYYY-MM') as period from bounds,
+          generate_series(to_date(bounds.first,'YYYY-MM'), to_date(bounds.last,'YYYY-MM'), interval '1 month') g
+        where bounds.first is not null
+      )
+      select m.period, coalesce(p.locked,false) as locked, p.locked_at, p.locked_by, coalesce(p.note,'') as note,
+        count(b.period) filter (where b.status='draft')::int as draft_count,
+        count(b.period) filter (where b.status='posted')::int as posted_count,
+        count(b.period) filter (where b.status='reversed')::int as reversed_count,
+        count(b.period) filter (where b.currency<>'EUR')::int as foreign_count,
+        coalesce(sum(b.amount) filter (where b.status='draft' and b.currency='EUR'),0)::text as draft_amount,
+        coalesce(sum(b.amount) filter (where b.currency='EUR'),0)::text as total_amount
+      from months m
+      left join accounting_periods p on p.tenant_id=${tenant} and p.period=m.period
+      left join b on b.period=m.period
+      group by m.period,p.locked,p.locked_at,p.locked_by,p.note
+      order by m.period desc`);
+    const events = await this.db
+      .execute(sql`select a.after->>'period' as period, a.action, a.actor,
+        a.occurred_at, a.reason from audit_events a
+      where a.tenant_id=${tenant} and a.entity='period' and a.action in ('period.lock','period.unlock')
+      order by a.occurred_at desc, a.id desc`);
+    const text = (value: unknown): string =>
+      typeof value === 'string'
+        ? value
+        : typeof value === 'number' || typeof value === 'boolean'
+          ? String(value)
+          : '';
+    const iso = (value: unknown): string | null =>
+      value instanceof Date ? value.toISOString() : text(value) || null;
+    const history = new Map<string, PeriodEventShape[]>();
+    for (const event of events.rows as Array<Record<string, unknown>>) {
+      const period = text(event.period);
+      if (!PERIOD_RE.test(period)) continue;
+      const list = history.get(period) ?? [];
+      list.push({
+        action: event.action === 'period.unlock' ? 'unlock' : 'lock',
+        actor: text(event.actor),
+        at: iso(event.occurred_at),
+        reason: text(event.reason),
+      });
+      history.set(period, list);
+    }
+    return (result.rows as Array<Record<string, unknown>>).map((row) => ({
+      period: text(row.period),
+      locked: row.locked === true,
+      locked_at: iso(row.locked_at),
+      locked_by: text(row.locked_by) || null,
+      note: text(row.note),
+      draft_count: Number(row.draft_count),
+      posted_count: Number(row.posted_count),
+      reversed_count: Number(row.reversed_count),
+      foreign_count: Number(row.foreign_count),
+      draft_amount: Number(row.draft_amount),
+      total_amount: Number(row.total_amount),
+      history: history.get(text(row.period)) ?? [],
+    }));
   }
 
   async lock(

@@ -48,6 +48,7 @@ import { analyzeUpload } from './invoice-format';
 import { extractPdfInvoiceXml, validateInvoiceXml } from './invoice-validation';
 import { assertQuota, assertUploadAllowed, sha256Hex } from './upload-rules';
 import { formatNumber } from '../number-ranges/number-ranges.service';
+import { toEur, toMinor } from '../money';
 
 /** Minimal structural view on DatabaseService.db (raw SQL via drizzle `sql`). */
 interface ExecResult {
@@ -74,6 +75,14 @@ export interface DocumentShape {
   filename: string;
   path: string;
   info: string;
+  /** Gegenpartei laut Beleg (Lieferant oder Kunde), '' wenn nicht erfasst. */
+  counterparty: string;
+  /** Bruttobetrag laut Beleg in Minor-Units (SCALE=4), in `currency`. */
+  total_amount: number | null;
+  /** Derselbe Betrag als Dezimalstring mit 2 Stellen (Konvention `amount_eur`). */
+  total_amount_eur: string | null;
+  /** ISO 4217, z. B. EUR. */
+  currency: string | null;
   /** Dateigröße in Bytes (Migration 0012, Quota-Basis). */
   bytes: number;
   /** Erkanntes Format (Migration 0012, P1-05) oder null. */
@@ -99,6 +108,9 @@ interface DocumentRow {
   filename: string | null;
   path: string | null;
   info: string | null;
+  counterparty?: string | null;
+  total_amount?: string | number | bigint | null;
+  currency?: string | null;
   bytes: string | number | bigint | null;
   original_format: string | null;
   extracted_json: unknown;
@@ -128,8 +140,86 @@ const isoDate = (v: Date | string): string =>
 const iso = (v: Date | string): string =>
   v instanceof Date ? v.toISOString() : String(v);
 
-const documentColumns = sql`id, kind, number, date, filename, path, info, bytes,
+const documentColumns = sql`id, kind, number, date, filename, path, info,
+  counterparty, total_amount, currency, bytes,
   original_format, extracted_json, content_sha256, created_at, updated_at`;
+
+export const MAX_COUNTERPARTY_LENGTH = 200;
+
+interface StructuredFields {
+  counterparty: string;
+  total_amount: number | null;
+  currency: string | null;
+}
+
+/**
+ * Optional structured receipt fields (Migration 0067). Omitted fields keep
+ * the current value; '' or null clears. Only explicit input counts: nothing
+ * is derived from `info`, the filename or the original.
+ */
+export function structuredDocumentFields(
+  dto: {
+    counterparty?: unknown;
+    total_amount_eur?: unknown;
+    currency?: unknown;
+  },
+  current: StructuredFields = {
+    counterparty: '',
+    total_amount: null,
+    currency: null,
+  },
+): StructuredFields {
+  let counterparty = current.counterparty;
+  if (dto.counterparty !== undefined) {
+    if (typeof dto.counterparty !== 'string')
+      throw new BadRequestException({ error: 'document_counterparty_invalid' });
+    counterparty = dto.counterparty.replace(/\s+/g, ' ').trim();
+    if (
+      counterparty.length > MAX_COUNTERPARTY_LENGTH ||
+      [...counterparty].some((c) => c.charCodeAt(0) < 32)
+    )
+      throw new BadRequestException({
+        error: 'document_counterparty_invalid',
+        message: `Gegenpartei: höchstens ${MAX_COUNTERPARTY_LENGTH} Zeichen.`,
+      });
+  }
+  let total = current.total_amount;
+  const amount = dto.total_amount_eur;
+  if (amount !== undefined) {
+    if (amount === null || (typeof amount === 'string' && !amount.trim()))
+      total = null;
+    else if (typeof amount !== 'string' && typeof amount !== 'number')
+      throw new BadRequestException({ error: 'document_amount_invalid' });
+    else
+      try {
+        total = toMinor(amount);
+      } catch {
+        throw new BadRequestException({
+          error: 'document_amount_invalid',
+          message: 'Betrag bitte als Dezimalzahl angeben, z. B. 1.234,56.',
+        });
+      }
+  }
+  let currency = current.currency;
+  if (dto.currency !== undefined) {
+    if (dto.currency === null || dto.currency === '') currency = null;
+    else if (
+      typeof dto.currency !== 'string' ||
+      !/^[A-Z]{3}$/.test(dto.currency.trim().toUpperCase())
+    )
+      throw new BadRequestException({
+        error: 'document_currency_invalid',
+        message: 'Währung bitte als ISO-Code angeben, z. B. EUR.',
+      });
+    else currency = dto.currency.trim().toUpperCase();
+  }
+  if (total !== null && currency === null)
+    throw new BadRequestException({
+      error: 'document_currency_required',
+      message: 'Zum Betrag fehlt die Währung.',
+    });
+  return { counterparty, total_amount: total, currency };
+}
 
 function mapRow(r: DocumentRow): DocumentShape {
   // Retain historical evidence in storage, but omit retired scan metadata from the API.
@@ -148,6 +238,16 @@ function mapRow(r: DocumentRow): DocumentShape {
     filename: str(r.filename),
     path: str(r.path),
     info: str(r.info),
+    counterparty: str(r.counterparty),
+    total_amount:
+      r.total_amount === null || r.total_amount === undefined
+        ? null
+        : Number(r.total_amount),
+    total_amount_eur:
+      r.total_amount === null || r.total_amount === undefined
+        ? null
+        : toEur(BigInt(r.total_amount)),
+    currency: r.currency ?? null,
     bytes: r.bytes === null || r.bytes === undefined ? 0 : Number(r.bytes),
     original_format: r.original_format ?? null,
     content_sha256: r.content_sha256 ?? null,
@@ -165,12 +265,22 @@ function mapRow(r: DocumentRow): DocumentShape {
   };
 }
 
+function changesStructuredFields(dto: UpdateDocumentDto): boolean {
+  return (
+    dto.counterparty !== undefined ||
+    dto.total_amount_eur !== undefined ||
+    dto.currency !== undefined
+  );
+}
+
 /**
  * Belege-CRUD (CONTRACT §2/`documents`, §4 `/v1/documents`).
  * Uploads landen unter `/data/uploads` (Serve mit Auth via
  * `GET :id/file`). Fehlt `number`, wird sie atomar aus dem
  * Nummernkreis `receipt` vergeben (Transaktion + Row-Lock).
- * Ohne passenden Kreis: BELEG-<Belegdatum>-<vollständige Dokument-ID>.
+ * Fehlt der Kreis für das Belegjahr, wird der jüngste Jahreskreis mit
+ * gleichem Präfix fortgeführt. Gibt es gar keinen receipt-Kreis:
+ * BELEG-<Belegdatum>-<vollständige Dokument-ID>.
  * Manuelle Nummern bleiben uebersteuerbar.
  */
 @Injectable()
@@ -351,7 +461,7 @@ export class DocumentsService {
         select d.id as document_id, 'booking' as type, b.type as booking_type, b.id,
           coalesce(b.document_number, '') as number, to_char(b.booking_date, 'YYYY-MM-DD') as date,
           left(coalesce(nullif(btrim(b.notes), ''),
-            case when b.type = 'bank' then 'Banktransaktion' else 'Buchung' end), 120) as label
+            case when b.type = 'bank' then 'Umsatz' else 'Buchung' end), 120) as label
         from selected_documents d
         join booking_documents bd on bd.document_id = d.id and bd.tenant_id = d.tenant_id
         join bookings b on b.id = bd.booking_id and b.tenant_id = bd.tenant_id
@@ -512,6 +622,7 @@ export class DocumentsService {
   ): Promise<DocumentShape> {
     if (typeof dto.date !== 'string' || !isISO8601(dto.date, { strict: true }))
       throw new BadRequestException({ error: 'bad_request' });
+    const fields = structuredDocumentFields(dto);
     // Snapshot request bytes before yielding. Legacy callers retain ownership
     // of already stored originals; rollback only removes this request's put.
     const bytes = file
@@ -578,9 +689,11 @@ export class DocumentsService {
           : null;
         const inserted =
           await tx.execute(sql`insert into documents (id, tenant_id, number, date, filename, path, info,
+          counterparty, total_amount, currency,
           bytes, original_format, extracted_json, content_sha256)
           values (${id}, ${tenantId()}, ${number}, ${dto.date}, ${file?.filename ?? ''},
-            ${path}, ${dto.info ?? ''}, ${incomingBytes},
+            ${path}, ${dto.info ?? ''}, ${fields.counterparty}, ${fields.total_amount}, ${fields.currency},
+            ${incomingBytes},
             ${inspection?.format ?? null}, ${extractedJson}::jsonb, ${hash}) returning ${documentColumns}`);
         const created = mapRow(inserted.rows[0] as DocumentRow);
         await writeAudit(tx, {
@@ -689,8 +802,13 @@ export class DocumentsService {
       ) {
         throw new ConflictException({ error: 'document_locked' });
       }
+      if (current.kind === 'bank_source' && changesStructuredFields(dto))
+        throw new ConflictException({ error: 'document_bank_source' });
+      const fields = structuredDocumentFields(dto, current);
       const result =
-        await tx.execute(sql`update documents set info = ${dto.info ?? current.info}, updated_at = now()
+        await tx.execute(sql`update documents set info = ${dto.info ?? current.info},
+          counterparty = ${fields.counterparty}, total_amount = ${fields.total_amount},
+          currency = ${fields.currency}, updated_at = now()
         where id = ${id} and tenant_id = ${tenantId()} returning ${documentColumns}`);
       const updated = mapRow(result.rows[0] as DocumentRow);
       await writeAudit(tx, {
@@ -736,18 +854,21 @@ export class DocumentsService {
       throw this.receiptConfigurationError(
         'ambiguous_number_range',
         documentYear,
-        'Mehrere aktive Nummernkreise passen. Unter /v1/number-ranges genau einen passenden receipt-Nummernkreis festlegen.',
+        'Mehrere Belegnummernkreise passen. Bitte nur einen Kreis für dieses Jahr behalten.',
       );
-    const current = eligible[0];
-    // No configured range: date plus the full document identity is traceable
-    // and unique, even after deletion. Do not invent or alter master data.
+    // No range for this year: continue the latest year-bound range with the
+    // same prefix and letter, like invoices do at the turn of the year.
+    const current =
+      eligible[0] ?? (await this.continueReceiptRange(tx, documentYear));
+    // No receipt range at all: date plus the full document identity stays
+    // traceable and unique, even after deletion. Existing fallbacks stay.
     if (!current) return `BELEG-${documentDate.slice(0, 10)}-${documentId}`;
     const seq = Number(current.current ?? 0) + 1;
     if (!Number.isSafeInteger(seq) || seq < 1 || seq > 2147483647)
       throw this.receiptConfigurationError(
         'invalid_number_range',
         documentYear,
-        'Zähler ungültig oder ausgeschöpft. Unter /v1/number-ranges einen gültigen receipt-Nummernkreis konfigurieren.',
+        'Der Belegnummernkreis ist ausgeschöpft oder ungültig. Bitte die nächste Nummer prüfen.',
       );
     await tx.execute(
       sql`update number_ranges set current = ${seq} where id = ${String(current.id)} and tenant_id = ${tenantId()}`,
@@ -762,18 +883,66 @@ export class DocumentsService {
     );
   }
 
+  /**
+   * Legt den Belegnummernkreis für ein neues Belegjahr an, wenn es schon
+   * einen jahresgebundenen Kreis gibt. Präfix und Buchstabe kommen aus dem
+   * jüngsten Kreis; der Zähler beginnt bei 0. Vergebene Nummern und
+   * Ersatznummern bleiben unverändert. Ohne Vorlage: null.
+   */
+  private async continueReceiptRange(
+    tx: RawDb,
+    documentYear: number,
+  ): Promise<Record<string, unknown> | null> {
+    const latest = await tx.execute(
+      sql`select * from number_ranges where kind = 'receipt' and tenant_id = ${tenantId()} and ${workflowRecordFilter('number_range', sql`number_ranges.id`)} and year is not null order by year desc, id for update`,
+    );
+    const templates = latest.rows as Record<string, unknown>[];
+    if (!templates.length) return null;
+    const newestYear = Number(templates[0].year);
+    if (templates.filter((row) => Number(row.year) === newestYear).length > 1)
+      throw this.receiptConfigurationError(
+        'ambiguous_number_range',
+        documentYear,
+        `Für ${newestYear} gibt es mehrere Belegnummernkreise, deshalb ist unklar, welcher fortgeführt wird. Bitte nur einen Kreis behalten.`,
+      );
+    const prefix = str(templates[0].prefix),
+      letter = str(templates[0].letter);
+    // The unique key (tenant, kind, year, letter, prefix) also covers archived
+    // ranges. A conflict is either a concurrent upload's new range (reuse it)
+    // or an archived range of that year (409, never a raw 500).
+    const created = await tx.execute(
+      sql`insert into number_ranges (id, tenant_id, kind, prefix, letter, year, current)
+        values (${randomUUID()}, ${tenantId()}, 'receipt', ${prefix}, ${letter}, ${documentYear}, 0)
+        on conflict do nothing
+        returning *`,
+    );
+    const row = created.rows[0] as Record<string, unknown> | undefined;
+    if (row) return row;
+    const existing = await tx.execute(
+      sql`select * from number_ranges where tenant_id = ${tenantId()} and kind = 'receipt' and year = ${documentYear}
+        and letter is not distinct from ${letter} and prefix is not distinct from ${prefix}
+        and ${workflowRecordFilter('number_range', sql`number_ranges.id`)} for update`,
+    );
+    const active = existing.rows[0] as Record<string, unknown> | undefined;
+    if (active) return active;
+    throw this.receiptConfigurationError(
+      'number_range_conflict',
+      documentYear,
+      `Es gibt einen archivierten Belegnummernkreis für ${documentYear} mit demselben Buchstaben und Präfix. Lege unter Einstellungen einen Belegnummernkreis für ${documentYear} mit anderem Präfix an.`,
+    );
+  }
+
   private receiptConfigurationError(
     error: string,
     year: number,
     action: string,
   ): ConflictException {
-    const tenant = tenantId();
     return new ConflictException({
       error,
       kind: 'receipt',
-      tenant_id: tenant,
+      tenant_id: tenantId(),
       year,
-      message: `Nummernkreis receipt für Mandant ${tenant}, Belegjahr ${year}: ${action}`,
+      message: `Belegnummer für ${year}: ${action}`,
     });
   }
 }

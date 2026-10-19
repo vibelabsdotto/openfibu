@@ -3,6 +3,7 @@ import { sql } from 'drizzle-orm';
 import type { DbExecutor } from '../../common/audit';
 import { day, MonthlyServiceError } from './domain';
 import { readMonthlyLedger, type MonthlyContext } from './persistence';
+import { rowJson } from '../../ustva/row-shape';
 
 export interface MonthlyReportIssue {
   invoice_id: string;
@@ -91,13 +92,13 @@ async function relatedSources(
     ) select jsonb_build_object(
       'invoice_items', coalesce((select jsonb_agg(to_jsonb(i)||jsonb_build_object('net_price',i.net_price::text) order by i.position,i.id)
         from invoice_items i where i.tenant_id=${ctx.tenant_id} and i.invoice_id=${invoice}), '[]'::jsonb),
-      'source_banks', coalesce((select jsonb_agg(to_jsonb(b)||jsonb_build_object('amount',b.amount::text,'tax_amount',b.tax_amount::text) order by b.id) from banks b), '[]'::jsonb),
+      'source_banks', coalesce((select jsonb_agg(${rowJson('bookings', 'b')}||jsonb_build_object('amount',b.amount::text,'tax_amount',b.tax_amount::text) order by b.id) from banks b), '[]'::jsonb),
       'invoice_payments', coalesce((select jsonb_agg(to_jsonb(p)||jsonb_build_object('amount',p.amount::text) order by p.id)
         from invoice_payments p where p.tenant_id=${ctx.tenant_id} and p.id in (select invoice_payment_id from events)), '[]'::jsonb),
-      'journal', coalesce((select jsonb_agg(to_jsonb(b)||jsonb_build_object('amount',b.amount::text,'tax_amount',b.tax_amount::text) order by b.id) from journal b), '[]'::jsonb),
+      'journal', coalesce((select jsonb_agg(${rowJson('bookings', 'b')}||jsonb_build_object('amount',b.amount::text,'tax_amount',b.tax_amount::text) order by b.id) from journal b), '[]'::jsonb),
       'booking_evidence', coalesce((select jsonb_agg(to_jsonb(e) order by e.id) from reviews e), '[]'::jsonb),
       'document_links', coalesce((select jsonb_agg(to_jsonb(d) order by d.booking_id,d.document_id) from links d), '[]'::jsonb),
-      'documents', coalesce((select jsonb_agg(to_jsonb(d)-'path' order by d.id) from documents d
+      'documents', coalesce((select jsonb_agg(${rowJson('documents', 'd')}-'path' order by d.id) from documents d
         where d.tenant_id=${ctx.tenant_id} and d.id in (
           select document_id from invoice_service_contracts where tenant_id=${ctx.tenant_id} and invoice_id=${invoice}
           union select document_id from events union select document_id from links union select document_id from reviews)), '[]'::jsonb),

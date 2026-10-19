@@ -7,6 +7,7 @@ import {
   ordinaryInvoiceService,
   type UstvaInput,
 } from '../common/tax';
+import { rowJson } from './row-shape';
 
 type RecordRow = Record<string, unknown>;
 type Source = {
@@ -47,7 +48,7 @@ export async function attachInvoiceAdjustmentSources<T extends UstvaInput>(
   if (!ids.length) return rows;
   const result = await db.execute<{ id: string; source: Source }>(sql`
     select b.id, jsonb_build_object(
-      'booking', to_jsonb(b),
+      'booking', ${rowJson('bookings', 'b')},
       'invoice', to_jsonb(i)-array['finalized_pdf_b64','finalized_xml','status','updated_at'],
       'correction', to_jsonb(c)-array['finalized_pdf_b64','finalized_xml'],
       'refund', to_jsonb(f), 'debit', to_jsonb(ca), 'credit', to_jsonb(cc),
@@ -56,11 +57,11 @@ export async function attachInvoiceAdjustmentSources<T extends UstvaInput>(
         (case when i.invoice_format='pdf' then i.finalized_xml is null and i.xml_sha256 is null else i.xml_sha256=encode(sha256(convert_to(i.finalized_xml,'UTF8')),'hex') end) and
         c.pdf_sha256=encode(sha256(decode(c.finalized_pdf_b64,'base64')),'hex') and
         (case when i.invoice_format='pdf' then c.finalized_xml is null and c.xml_sha256 is null else c.xml_sha256=encode(sha256(convert_to(c.finalized_xml,'UTF8')),'hex') end), false),
-      'documents', coalesce((select jsonb_agg(to_jsonb(d) order by d.id) from documents d
+      'documents', coalesce((select jsonb_agg(${rowJson('documents', 'd')} order by d.id) from documents d
         where d.tenant_id=b.tenant_id and d.id in (c.document_id,f.document_id)), '[]'::jsonb),
       'linked_documents', coalesce((select jsonb_agg(bd.document_id order by bd.document_id) from booking_documents bd
         where bd.tenant_id=b.tenant_id and bd.booking_id=b.id), '[]'::jsonb),
-      'origins', coalesce((select jsonb_agg(to_jsonb(o) || case when o.tax_context->'invoice_service' is not null then jsonb_build_object('service_reversal_valid',exists(
+      'origins', coalesce((select jsonb_agg(${rowJson('bookings', 'o')} || case when o.tax_context->'invoice_service' is not null then jsonb_build_object('service_reversal_valid',exists(
           select 1 from bookings reverse where reverse.tenant_id=o.tenant_id and reverse.id=o.reversed_by
           and reverse.reversal_of=o.id and reverse.invoice_id=o.invoice_id and reverse.invoice_correction_id=b.invoice_correction_id
           and reverse.status in ('posted','reversed') and reverse.tax_context=o.tax_context
@@ -69,7 +70,7 @@ export async function attachInvoiceAdjustmentSources<T extends UstvaInput>(
         )) else '{}'::jsonb end order by o.id) from bookings o
         where o.tenant_id=b.tenant_id and o.invoice_id=b.invoice_id
           and o.posting_kind in ('invoice-revenue','invoice-payment') and o.reversal_of is null), '[]'::jsonb),
-      'siblings', coalesce((select jsonb_agg(to_jsonb(s) order by s.id) from bookings s
+      'siblings', coalesce((select jsonb_agg(${rowJson('bookings', 's')} order by s.id) from bookings s
         where s.tenant_id=b.tenant_id and s.posting_kind=b.posting_kind and
         ((b.invoice_refund_id is not null and s.invoice_refund_id=b.invoice_refund_id) or
          (b.invoice_refund_id is null and s.invoice_correction_id=b.invoice_correction_id))), '[]'::jsonb)
@@ -327,7 +328,7 @@ export async function attachTaxCaseEvidence(
     booking_id: string;
     document: RecordRow;
   }>(sql`
-    select bd.booking_id, to_jsonb(d) as document from booking_documents bd
+    select bd.booking_id, ${rowJson('documents', 'd')} as document from booking_documents bd
     join documents d on d.tenant_id=bd.tenant_id and d.id=bd.document_id
     join bookings b on b.tenant_id=bd.tenant_id and b.id=bd.booking_id
     where bd.tenant_id=${tenant} and b.status in ${sql.raw(journalStatuses)}

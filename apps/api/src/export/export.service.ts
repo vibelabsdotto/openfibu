@@ -25,6 +25,7 @@ import { DatabaseService } from '../database/database.service';
 import {
   BACKUP_TABLE_ORDER,
   EXCLUDED_TABLES,
+  FIELD_MEANINGS,
   GLOBAL_CATALOG_TABLES,
   type BackupFilePart,
   readMigrationFiles,
@@ -429,7 +430,7 @@ export class ExportService {
             }
           : {}),
         nullable: String(c.is_nullable) === 'YES',
-        bedeutung: `${String(c.data_type)}${String(c.is_nullable) === 'YES' ? ', optional' : ', Pflichtfeld'}`,
+        bedeutung: `${String(c.data_type)}${String(c.is_nullable) === 'YES' ? ', optional' : ', Pflichtfeld'}${FIELD_MEANINGS[`${String(c.table_name)}.${String(c.column_name)}`] ? `. ${FIELD_MEANINGS[`${String(c.table_name)}.${String(c.column_name)}`]}` : ''}`,
       }));
 
     const belege = await this.originalDocuments(daten.documents ?? []);
@@ -457,7 +458,7 @@ export class ExportService {
       stammdaten: stammdatenTabellen,
       journal: {
         beschreibung:
-          'Buchungssätze: coa_id = Sollkonto, counter_coa_id = Habenkonto. amount hat Maßstab 10000 je EUR. Für posting_kind=import wird der Betrag mit dem Vorzeichen der ursprünglichen Importbuchung multipliziert; reversal_of bis zur Wurzel verfolgen. Andere Buchungen verwenden amount direkt. Storno ist über reversal_of/reversed_by verknüpft. Die Auswertung berücksichtigt posted und reversed; draft und Bankbewegungen werden separat aufbewahrt. Währungen getrennt auswerten, keine impliziten Steuerbuchungen aus tax_amount erzeugen. audit_events enthält die verfügbare Historie.',
+          'Buchungssätze: coa_id = Sollkonto, counter_coa_id = Habenkonto. amount hat Maßstab 10000 je EUR. Für posting_kind=import wird der Betrag mit dem Vorzeichen der ursprünglichen Importbuchung multipliziert; reversal_of bis zur Wurzel verfolgen. Andere Buchungen verwenden amount direkt. Storno ist über reversal_of/reversed_by verknüpft. rationale ist die Herleitung, nicht Teil des Buchungstexts notes. Die Auswertung berücksichtigt posted und reversed; draft und Bankbewegungen werden separat aufbewahrt. Währungen getrennt auswerten, keine impliziten Steuerbuchungen aus tax_amount erzeugen. audit_events enthält die verfügbare Historie.',
         included_statuses: ['posted', 'reversed'],
         tax_components:
           'manual: amount ist Netto, tax_amount ist die Gesamtsteuer des Quellfalls. manual-tax: echtes Kontenpaar mit tax_source_booking_id, ohne eigene Steuerberechnung. RC-Steuerschuld und abziehbare Vorsteuer werden aus derselben Quelle ermittelt; keine synthetischen Journalzeilen.',

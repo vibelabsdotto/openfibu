@@ -53,6 +53,33 @@ export interface BankTransactionDocument {
   info: string;
 }
 
+/** Beleg an einer zugeordneten Buchung des Umsatzes (Herkunft „über Buchung“). */
+export interface BankTransactionEntryDocument extends BankTransactionDocument {
+  booking_id: string;
+}
+
+/**
+ * Belegstatus eines Umsatzes: direkte Belege am Bankkopf plus Belege aller
+ * aktiven zugeordneten Buchungen, jeweils nur gewöhnliche Belege
+ * (`kind='document'`). Bankimport-Nachweise und Rechnungsanhänge zählen
+ * nicht; ein Rechnungsanhang ist kein Buchungsoriginal. Eine
+ * zugeordnete Rechnungszahlung ist durch die Rechnung selbst belegt. Spalte
+ * (`has_documents`) und Filter (`documents=present|missing`) verwenden genau
+ * diesen Ausdruck.
+ */
+export function bankHasDocumentsSql(bank: SQL = sql`b`): SQL {
+  return sql`(exists(select 1 from booking_documents bd
+    join documents d on d.tenant_id=bd.tenant_id and d.id=bd.document_id
+    where bd.tenant_id=${bank}.tenant_id and d.kind='document'
+      and (bd.booking_id=${bank}.id or exists(select 1 from bookings e
+        where e.tenant_id=${bank}.tenant_id and e.id=bd.booking_id and e.type='entry'
+          and e.parent_booking_id=${bank}.id and ${workflowRecordFilter('booking', sql`e.id`)})))
+    or exists(select 1 from invoice_payments p where p.tenant_id=${bank}.tenant_id and p.booking_id=${bank}.id)
+    or exists(select 1 from bookings e where e.tenant_id=${bank}.tenant_id and e.type='entry'
+      and e.parent_booking_id=${bank}.id and (e.invoice_id is not null or e.invoice_payment_id is not null)
+      and ${workflowRecordFilter('booking', sql`e.id`)}))`;
+}
+
 export interface BankTransactionRow extends RemovalState {
   id: string;
   booking_date: string;
@@ -65,10 +92,16 @@ export interface BankTransactionRow extends RemovalState {
   counterparty_iban: string;
   purpose: string;
   bank_reference: string | null;
+  /** Importlauf, aus dem der Umsatz stammt (`bank_transactions.run_id`); null ohne Bankabruf. */
+  import_run_id: string | null;
   bank_account: BankAccountRef | null;
   /** Effektive Bankseite nach derselben Auflösung wie `booking_bank_lifecycle`. */
   bank_coa_id: string | null;
   documents: BankTransactionDocument[];
+  /** Belege an zugeordneten Buchungen, ohne Bankimport-Nachweis. */
+  entry_documents: BankTransactionEntryDocument[];
+  /** Direkter Beleg oder Beleg an einer zugeordneten Buchung vorhanden. */
+  has_documents: boolean;
   allocation_status: AllocationStatus;
   journal_status: JournalStatus;
   /** Gespeicherter Nachweisstatus der Bankquelle, keine neue Byteprüfung. */
@@ -99,6 +132,8 @@ export interface BankTransactionEntry extends TaxFields {
   currency: string;
   document_number: string;
   notes: string;
+  /** Herleitung, getrennt vom Buchungstext (`bookings.rationale`). */
+  rationale: string;
   coa_id: string | null;
   counter_coa_id: string | null;
   debit_account: { id: string; number: string; name: string } | null;
@@ -225,7 +260,8 @@ export interface BankQueryValues {
   from?: string;
   to?: string;
   bankAccount?: string;
-  allocation?: AllocationStatus;
+  /** `open` = noch nicht vollständig zugeordnet (unassigned oder partial). */
+  allocation?: AllocationStatus | 'open';
   journal?: JournalStatus;
   documents?: 'present' | 'missing';
   sort: 'booking_date' | 'amount';
@@ -252,7 +288,10 @@ export function bankQueryValues(query: BankTransactionQuery): BankQueryValues {
       query.bank_account === undefined
         ? undefined
         : uuid(query.bank_account, 'bank_account'),
-    allocation: choice(query.allocation, 'allocation', ALLOCATION),
+    allocation: choice(query.allocation, 'allocation', [
+      ...ALLOCATION,
+      'open',
+    ] as const),
     journal: choice(query.journal, 'journal', JOURNAL),
     documents: choice(query.documents, 'documents', [
       'present',
@@ -418,11 +457,17 @@ function bankRowsSql(
         'journal_status',case when st.complete and st.journal_complete and es.status<>'missing' then 'posted'
           when st.posted>0 then 'partial' else 'unposted' end) end as bank_lifecycle,
     es.status as source_evidence_status,
-    bt.value_date,bt.counterparty_name,bt.purpose,bt.bank_reference,
+    bt.value_date,bt.counterparty_name,bt.purpose,bt.bank_reference,bt.run_id as import_run_id,
     case when ba.id is null then null else jsonb_build_object('id',ba.id,'name',ba.name,'skr_account',ba.skr_account,'coa_id',st.bank_coa_id) end as bank_account,
     coalesce((select jsonb_agg(jsonb_build_object('id',d.id,'kind',d.kind,'number',d.number,'date',d.date,'filename',d.filename,'info',d.info) order by d.date desc,d.id)
       from booking_documents bd join documents d on d.tenant_id=bd.tenant_id and d.id=bd.document_id
       where bd.tenant_id=b.tenant_id and bd.booking_id=b.id),'[]'::jsonb) as documents,
+    coalesce((select jsonb_agg(jsonb_build_object('id',d.id,'kind',d.kind,'number',d.number,'date',d.date,'filename',d.filename,'info',d.info,'booking_id',e.id) order by d.date desc,d.id,e.id)
+      from bookings e join booking_documents bd on bd.tenant_id=e.tenant_id and bd.booking_id=e.id
+      join documents d on d.tenant_id=bd.tenant_id and d.id=bd.document_id
+      where e.tenant_id=b.tenant_id and e.type='entry' and e.parent_booking_id=b.id and ${active(sql`e.id`)}
+        and d.kind='document'),'[]'::jsonb) as entry_documents,
+    ${bankHasDocumentsSql(sql`b`)} as has_documents,
     st.ledger_allocated+st.reserved_tax as allocated,st.ledger_allocated,st.reserved_tax,st.valid as allocation_valid,st.entry_effects
   from bank b
   join state st on st.bank_id=b.id
@@ -446,9 +491,12 @@ interface RawRow {
   counterparty_name: string | null;
   purpose: string | null;
   bank_reference: string | null;
+  import_run_id: string | null;
   bank_account: BankAccountRef | null;
   bank_coa_id: string | null;
   documents: BankTransactionDocument[] | null;
+  entry_documents: BankTransactionEntryDocument[] | null;
+  has_documents: boolean | null;
   allocated: number | string;
   ledger_allocated: number | string;
   reserved_tax: number | string;
@@ -465,8 +513,17 @@ function mapRow(row: RawRow, removal: RemovalState): BankTransactionRow {
   const amount = minor(row.amount);
   const allocated = minor(row.allocated);
   const remainder = amount - allocated;
+  const importRunId =
+    row.import_run_id === null || row.import_run_id === undefined
+      ? null
+      : String(row.import_run_id);
   return {
     ...removal,
+    // `bank_import` (workflow-delete-reasons): der Rückweg ist der ganze Lauf.
+    delete_block_source:
+      removal.delete_block_reason === 'bank_import' && importRunId
+        ? { type: 'bank_import', id: importRunId }
+        : (removal.delete_block_source ?? null),
     id: String(row.id),
     booking_date: isoDay(row.booking_date),
     amount,
@@ -479,6 +536,7 @@ function mapRow(row: RawRow, removal: RemovalState): BankTransactionRow {
     purpose: String(row.purpose ?? ''),
     bank_reference:
       row.bank_reference === null ? null : String(row.bank_reference),
+    import_run_id: importRunId,
     bank_account: row.bank_account ?? null,
     bank_coa_id:
       row.bank_coa_id === null || row.bank_coa_id === undefined
@@ -492,6 +550,16 @@ function mapRow(row: RawRow, removal: RemovalState): BankTransactionRow {
       filename: String(d.filename ?? ''),
       info: String(d.info ?? ''),
     })),
+    entry_documents: (row.entry_documents ?? []).map((d) => ({
+      id: String(d.id),
+      kind: d.kind,
+      number: String(d.number ?? ''),
+      date: d.date === null ? '' : isoDay(d.date),
+      filename: String(d.filename ?? ''),
+      info: String(d.info ?? ''),
+      booking_id: String(d.booking_id),
+    })),
+    has_documents: row.has_documents === true,
     allocation_status: row.bank_lifecycle?.allocation_status ?? 'unassigned',
     journal_status: row.bank_lifecycle?.journal_status ?? 'unposted',
     source_evidence_status: row.source_evidence_status,
@@ -516,7 +584,11 @@ function filters(tenant: string, q: BankQueryValues): SQL[] {
   if (q.to) conditions.push(sql`b.booking_date<=${q.to}`);
   if (q.bankAccount)
     conditions.push(sql`b.bank_account_id=${q.bankAccount}::uuid`);
-  if (q.allocation)
+  if (q.allocation === 'open')
+    conditions.push(
+      sql`booking_bank_lifecycle(b)->>'allocation_status'<>'complete'`,
+    );
+  else if (q.allocation)
     conditions.push(
       sql`booking_bank_lifecycle(b)->>'allocation_status'=${q.allocation}`,
     );
@@ -524,18 +596,9 @@ function filters(tenant: string, q: BankQueryValues): SQL[] {
     conditions.push(
       sql`booking_bank_lifecycle(b)->>'journal_status'=${q.journal}`,
     );
-  if (q.documents === 'present')
-    conditions.push(
-      sql`exists(select 1 from booking_documents bd
-        join documents d on d.tenant_id=bd.tenant_id and d.id=bd.document_id
-        where bd.tenant_id=b.tenant_id and bd.booking_id=b.id and d.kind='document')`,
-    );
+  if (q.documents === 'present') conditions.push(bankHasDocumentsSql(sql`b`));
   if (q.documents === 'missing')
-    conditions.push(
-      sql`not exists(select 1 from booking_documents bd
-        join documents d on d.tenant_id=bd.tenant_id and d.id=bd.document_id
-        where bd.tenant_id=b.tenant_id and bd.booking_id=b.id and d.kind='document')`,
-    );
+    conditions.push(sql`not ${bankHasDocumentsSql(sql`b`)}`);
   if (q.search) {
     // SQL-Platzhalter bleiben Text, damit die Suche keine zweite Sprache wird.
     const needle = `%${q.search.replace(/[\\%_]/g, '\\$&')}%`;
@@ -669,6 +732,7 @@ async function entryRows(
       currency: row.currency ?? 'EUR',
       document_number: row.document_number ?? '',
       notes: row.notes ?? '',
+      rationale: typeof row.rationale === 'string' ? row.rationale : '',
       coa_id: coaId,
       counter_coa_id: counterCoaId,
       debit_account: row.debit_account ?? null,

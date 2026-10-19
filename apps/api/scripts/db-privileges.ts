@@ -53,7 +53,8 @@ export const runtimeTables: Readonly<Record<string, readonly string[]>> = {
   invoice_attachments: mutable,
   invoice_payments: lockableAppend,
   invoices: mutable,
-  invoice_templates: lockableAppend,
+  // Unused templates are deleted by the API (template_in_use keeps the rest).
+  invoice_templates: mutable,
   person_details: mutable,
   person_roles: mutable,
   reminders: mutable,
@@ -72,7 +73,8 @@ export const runtimeTables: Readonly<Record<string, readonly string[]>> = {
   // Annual/filing SHARE locks need UPDATE; immutable triggers reject changes.
   invoice_service_contracts: lockableAppend,
   invoice_service_events: lockableAppend,
-  invoice_required_field_requests: append,
+  // A deleted draft's request row is marked (deleted_invoice_id), never deleted.
+  invoice_required_field_requests: lockableAppend,
   // Retained removal locks these roots; immutable row triggers still reject
   // ordinary UPDATEs. DELETE remains ungranted because removal is a sidecar.
   filing_records: lockableAppend,

@@ -101,6 +101,13 @@ export class BankingController {
   ) {
     return this.banking.removeImport(r.auth!, id);
   }
+  @Post('imports/:id/discard') @HttpCode(200) discardImport(
+    @Req() r: AuthenticatedRequest,
+    @Param('id') id: string,
+    @Body() input: unknown,
+  ) {
+    return this.banking.discardImport(r.auth!, id, input);
+  }
   @Post('bookings/:id/restore') @HttpCode(200) restoreBooking(
     @Req() r: AuthenticatedRequest,
     @Param('id') id: string,

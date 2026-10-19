@@ -76,9 +76,8 @@ export class AuthGuard implements CanActivate {
       ) {
         throw new ForbiddenException({ error: 'insufficient_scope' });
       }
-      if (route === 'v1/tokens' && request.method === 'POST') {
-        throw new ForbiddenException({ error: 'session_required' });
-      }
+      // POST v1/tokens: the service lets an owner token with admin mint a
+      // token within its own scopes and lifetime (AuthService.createToken).
     }
     request.auth = auth;
     return true;

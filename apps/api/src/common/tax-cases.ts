@@ -5,16 +5,79 @@ export const TAX_MODEL_VERSION = 'datev-v1';
 export const TAX_RULE_VERSION = 'datev-v1-2026.1';
 // Existing writers and historical snapshots retain .1 unchanged.
 export const NO_VAT_PURCHASE_RULE_VERSION = 'datev-v1-2026.2';
+/** Tax dates in 2027. Same rules as 2026.1 plus 2026.2 for every supported
+ * case: § 12 and § 13b UStG are unchanged at 1.1.2027 and the DATEV
+ * Steuerschlüssel-Tabelle 2027 (16.10.2026) lists no change. Recheck before
+ * 31.12.2026 (JStG 2026, DATEV 15.2, SKR04 2026/2027), see docs/CONTRACT.md.
+ */
+export const TAX_RULE_VERSION_2027 = 'datev-v1-2027.1';
+/** Tax years with a released rule version. Other years stay blocked with
+ * tax_rule_period_unsupported and keep the 2026 stamp as before. */
+export const TAX_RULE_YEARS: readonly string[] = ['2026', '2027'];
+/** Every version the server stamps. The database only checks the form
+ * (bookings_tax_version_check, migrations 0068/0069). */
+export const TAX_RULE_VERSIONS: readonly string[] = [
+  TAX_RULE_VERSION,
+  NO_VAT_PURCHASE_RULE_VERSION,
+  TAX_RULE_VERSION_2027,
+];
 export const DATEV_ADAPTER_VERSION = 'datev-bu-2026.1';
-/** Keep historical report/export versions exact when no new-rule source occurs. */
+export const DATEV_ADAPTER_VERSION_2027 = 'datev-bu-2027.1';
+
+const ruleYear = (date: unknown): string | null =>
+  typeof date === 'string' && /^\d{4}-/.test(date) ? date.slice(0, 4) : null;
+
+/** Server stamp. The rule version follows the tax date (tax_date, else
+ * booking_date). 2026 and every unreleased year keep the 2026 stamps. */
+export function taxRuleVersionFor(
+  fields: Partial<TaxFields>,
+  taxDate: string | null | undefined,
+): string {
+  if (ruleYear(taxDate) === '2027') return TAX_RULE_VERSION_2027;
+  return isNoVatPurchaseFields(fields)
+    ? NO_VAT_PURCHASE_RULE_VERSION
+    : TAX_RULE_VERSION;
+}
+
+/** No-VAT purchase rows of any released year (no SQL calculator exists). */
+export function isNoVatPurchaseRuleRow(
+  version: unknown,
+  fields: Partial<TaxFields>,
+): boolean {
+  return (
+    version === NO_VAT_PURCHASE_RULE_VERSION ||
+    (version === TAX_RULE_VERSION_2027 && isNoVatPurchaseFields(fields))
+  );
+}
+
+/** Keep historical report/export versions exact when no new-rule source occurs.
+ * 2027 sources append their own version; pure 2026 sets are unchanged. */
 export function taxRuleVersionForRows(
   rows: readonly { [key: string]: unknown; tax_rule_version?: unknown }[],
 ): string {
-  return rows.some(
+  const legacy = rows.some(
     (row) => row.tax_rule_version === NO_VAT_PURCHASE_RULE_VERSION,
   )
     ? NO_VAT_PURCHASE_RULE_VERSION
     : TAX_RULE_VERSION;
+  if (!rows.some((row) => row.tax_rule_version === TAX_RULE_VERSION_2027))
+    return legacy;
+  return rows.some((row) => row.tax_rule_version !== TAX_RULE_VERSION_2027)
+    ? `${legacy}+${TAX_RULE_VERSION_2027}`
+    : TAX_RULE_VERSION_2027;
+}
+
+/** Accepts what taxRuleVersionForRows can produce, nothing else. */
+export function taxRuleVersionSetSupported(value: unknown): boolean {
+  if (typeof value !== 'string' || value === '') return false;
+  const parts = value.split('+');
+  return (
+    parts.length <= 2 &&
+    parts.every((part) => TAX_RULE_VERSIONS.includes(part)) &&
+    (parts.length === 1 ||
+      (parts[0] !== TAX_RULE_VERSION_2027 &&
+        parts[1] === TAX_RULE_VERSION_2027))
+  );
 }
 
 export interface TaxFields {
@@ -1179,10 +1242,14 @@ function validateContext(value: unknown): Record<string, unknown> {
 /** Capture validation only. Missing facts remain unknown. Context replaces the
  * previous object atomically; stale country/profile facts are never deep-merged.
  * Writer stamps are fixed, not a client-selectable historical rule version.
+ * Writers pass the effective tax date; the rule version follows it. Without a
+ * date (re-reading a stored row) the stored version must still be a stamp the
+ * server issues for these facts.
  */
 export function normalizeTaxFields(
   input: Partial<TaxFields>,
   previous: Partial<TaxFields> = {},
+  taxDate?: string | null,
 ): TaxFields {
   if (!plainObject(input) || !plainObject(previous))
     fail('invalid_tax_fields', 'Steuerangaben müssen ein Objekt sein.');
@@ -1204,9 +1271,11 @@ export function normalizeTaxFields(
     const value = input[key] !== undefined ? input[key] : previous[key];
     if (value !== undefined) Object.assign(result, { [key]: value });
   }
-  const rule = isNoVatPurchaseFields(result)
-    ? NO_VAT_PURCHASE_RULE_VERSION
-    : TAX_RULE_VERSION;
+  const expected = taxRuleVersionFor(result, taxDate);
+  const rule =
+    taxDate === undefined && input.tax_rule_version === TAX_RULE_VERSION_2027
+      ? TAX_RULE_VERSION_2027
+      : expected;
   if (
     result.tax_model_version !== TAX_MODEL_VERSION ||
     (input.tax_rule_version !== undefined && input.tax_rule_version !== rule)
@@ -1607,8 +1676,14 @@ export function taxCaseIssues(row: TaxCaseRow, step: TaxStep): TaxIssue[] {
   const issues: TaxIssue[] = [];
   const add = (code: string, message: string) => issues.push({ code, message });
   let fields: TaxFields;
+  const effectiveDate = row.tax_date ?? row.booking_date;
   try {
-    fields = normalizeTaxFields(row);
+    // The stored version is compared below against the stamp for its date.
+    fields = normalizeTaxFields(
+      { ...row, tax_rule_version: undefined },
+      {},
+      effectiveDate ?? null,
+    );
   } catch (error) {
     if (!(error instanceof BadRequestException)) throw error;
     const response = error.getResponse();
@@ -1627,9 +1702,14 @@ export function taxCaseIssues(row: TaxCaseRow, step: TaxStep): TaxIssue[] {
       },
     ];
   }
+  // A reversal copies its original's facts and rule stamp (2026 original,
+  // 2027 reversal date); the stamp then stays the 2026 one for these facts.
+  const reversalKeepsStamp =
+    row.reversal_of != null &&
+    row.tax_rule_version === taxRuleVersionFor(fields, null);
   if (
     row.tax_model_version !== TAX_MODEL_VERSION ||
-    row.tax_rule_version !== fields.tax_rule_version
+    (row.tax_rule_version !== fields.tax_rule_version && !reversalKeepsStamp)
   )
     add(
       'tax_rule_version_unsupported',
@@ -1648,26 +1728,26 @@ export function taxCaseIssues(row: TaxCaseRow, step: TaxStep): TaxIssue[] {
   if (!ALL_KINDS.has(row.posting_kind))
     add('invalid_posting_kind', 'Unbekannte buchungstechnische Rolle.');
   issues.push(...provenanceIssues(row));
-  const effectiveDate = row.tax_date ?? row.booking_date;
   if (!dateValid(effectiveDate))
     add(
       'tax_date_required',
       'Ein gültiges Steuer- oder Buchungsdatum ist erforderlich.',
     );
-  else if (!effectiveDate.startsWith('2026-'))
+  else if (!TAX_RULE_YEARS.includes(effectiveDate.slice(0, 4)))
     add(
       'tax_rule_period_unsupported',
-      'Die aktive Steuerregel ist nur für 2026 freigegeben.',
+      'Die Steuerregeln sind nur für 2026 und 2027 freigegeben.',
     );
   if (row.booking_date !== undefined && !dateValid(row.booking_date))
     add('invalid_booking_date', 'Ungültiges Buchungsdatum.');
   if (
     step === 'datev' &&
-    (!dateValid(row.booking_date) || !row.booking_date.startsWith('2026-'))
+    (!dateValid(row.booking_date) ||
+      !TAX_RULE_YEARS.includes(row.booking_date.slice(0, 4)))
   )
     add(
       'datev_period_unsupported',
-      'Der DATEV-Adapter gilt ausschließlich für Buchungsdaten in 2026.',
+      'Der DATEV-Adapter gilt ausschließlich für Buchungsdaten in 2026 und 2027.',
     );
   if ((row.currency ?? 'EUR') !== 'EUR')
     add(
@@ -2254,7 +2334,11 @@ export function datevTaxMapping(
   if (!reason && path === 'key' && key === null)
     reason = 'datev_key_mapping_unverified';
   return {
-    version: DATEV_ADAPTER_VERSION,
+    version:
+      typeof row.booking_date === 'string' &&
+      row.booking_date.startsWith('2027-')
+        ? DATEV_ADAPTER_VERSION_2027
+        : DATEV_ADAPTER_VERSION,
     key,
     rate: row.tax_rate_status === 'known' ? row.tax_rate : null,
     path,

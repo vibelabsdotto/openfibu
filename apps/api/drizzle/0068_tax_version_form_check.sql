@@ -1,0 +1,2 @@
+ALTER TABLE "bookings" DROP CONSTRAINT IF EXISTS "bookings_tax_version_check";--> statement-breakpoint
+ALTER TABLE "bookings" ADD CONSTRAINT "bookings_tax_version_check" CHECK ("bookings"."tax_model_version" = 'datev-v1' AND "bookings"."tax_rule_version" ~ '^datev-v1-[0-9]{4}[.][0-9]+$');

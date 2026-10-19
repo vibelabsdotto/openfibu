@@ -288,6 +288,9 @@ export async function writeTaxComponents(
     input_tax_deduction_basis: null,
     input_tax_deduction_reason: null,
     tax_context: {},
+    // Components carry their source's rule version (2026.1, 2027.1, or the
+    // original's stamp on a reversal).
+    tax_rule_version: String(source.tax_rule_version),
   });
   for (const leg of inspection.components) {
     const id = randomUUID();

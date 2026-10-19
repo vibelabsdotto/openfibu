@@ -3,12 +3,19 @@ import {
   Controller,
   Delete,
   Get,
+  HttpCode,
   Param,
   Post,
   Put,
   Query,
 } from '@nestjs/common';
-import { CreateReminderDto, UpdateReminderDto, SendReminderDto } from './dto';
+import {
+  CreateReminderDto,
+  PreviewReminderDto,
+  RemindInvoiceDto,
+  UpdateReminderDto,
+  SendReminderDto,
+} from './dto';
 import { RemindersService } from './reminders.service';
 
 @Controller('v1/reminders')
@@ -19,13 +26,29 @@ export class RemindersController {
   list(
     @Query('due_within_days') dueWithinDays?: string,
     @Query('archived') archived?: string,
+    @Query('invoice_id') invoiceId?: string,
   ) {
     if (dueWithinDays !== undefined) {
       return this.reminders.duePreview(Number(dueWithinDays));
     }
-    return this.reminders.list(archived === 'true');
+    return this.reminders.list(archived === 'true', invoiceId);
   }
 
+  /** Read-only e-mail preview for an invoice and level. */
+  @Post('preview')
+  @HttpCode(200)
+  preview(@Body() dto: PreviewReminderDto) {
+    return this.reminders.preview(dto);
+  }
+
+  /** One step: create and send. Idempotent per idempotency_key. */
+  @Post('send')
+  @HttpCode(200)
+  remind(@Body() dto: RemindInvoiceDto) {
+    return this.reminders.remind(dto);
+  }
+
+  /** Mark as reminded without e-mail (e.g. by post), with its own date. */
   @Post()
   create(@Body() dto: CreateReminderDto) {
     return this.reminders.create(dto);

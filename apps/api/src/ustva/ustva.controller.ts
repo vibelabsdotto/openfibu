@@ -10,8 +10,10 @@ import type { Response } from 'express';
 import { UstvaService } from './ustva.service';
 import { INCOMING_SERVICE_CASES, USTVA_MAPPING_VERSION } from '../common/tax';
 import { ustvaOfficialForm2026 } from './official-form-2026';
+import { USTVA_FORM_YEARS } from './form-years';
 import {
   buildUstvaElsterXml,
+  deriveElsterTaxState,
   elsterDate,
   elsterTaxNumber,
   encodeLatin9,
@@ -34,6 +36,8 @@ export class UstvaController {
   cases() {
     return {
       mapping_version: USTVA_MAPPING_VERSION,
+      // Jahre mit amtlichem Vordruck; spätere Jahre → 409 official_form_unavailable.
+      supported_years: [...USTVA_FORM_YEARS],
       incoming_services: INCOMING_SERVICE_CASES,
       evidence_required: true,
       actual_contract_classification: 'user-declared-not-verified',
@@ -49,14 +53,23 @@ export class UstvaController {
     // Die Vorschau bezieht aktive Entwürfe ein und weist sie getrennt aus.
     // official_form ist eine abgeleitete Sicht und nicht Teil des Fingerprints.
     const sums = await this.ustva.preview(month, method ?? 'soll', true);
-    return { ...sums, official_form: ustvaOfficialForm2026(sums) };
+    // source_labels: Anzeigeangaben je Quelle, ebenfalls außerhalb des Fingerprints.
+    const source_labels = await this.ustva.sourceLabels(
+      sums.source_rows.map((row) => row.id),
+    );
+    return {
+      ...sums,
+      official_form: ustvaOfficialForm2026(sums),
+      source_labels,
+    };
   }
 
   /**
    * ELSTER-XML zum Import in Mein ELSTER (Datenübernahme → XML-Import), rein
    * lesend aus `official_form`. Keine Übermittlung. Gesperrte Vorschau wird nie
    * exportiert; Entwürfe nur mit `allow_drafts=true`, Berichtigung (Kz 10) nur
-   * mit `corrected=true`. `tax_state` bestimmt das Steuernummernschema.
+   * mit `corrected=true`. `tax_state` bestimmt das Steuernummernschema; ohne
+   * Angabe leitet die API es aus Steuernummer und PLZ des Firmenprofils ab.
    */
   @Get('export')
   async export(
@@ -102,7 +115,12 @@ export class UstvaController {
         company,
         taxNumber13: elsterTaxNumber(
           company.tax_number,
-          (taxState ?? taxStateCli ?? '').toUpperCase(),
+          (
+            taxState ??
+            taxStateCli ??
+            deriveElsterTaxState(company.tax_number, company.zip) ??
+            ''
+          ).toUpperCase(),
         ),
         created: elsterDate(new Date()),
         corrected: flag(corrected),

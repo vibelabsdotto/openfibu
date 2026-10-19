@@ -188,7 +188,11 @@ export const invoiceRequiredFieldRequests = pgTable(
     idempotencyKey: uuid('idempotency_key').notNull(),
     operation: text('operation').notNull(),
     requestHash: text('request_hash').notNull(),
-    invoiceId: uuid('invoice_id').notNull(),
+    /** Live result; null once the draft was deleted (deleted_invoice_id). */
+    invoiceId: uuid('invoice_id'),
+    /** Result of a deleted draft. The key stays used: replay → 409. */
+    deletedInvoiceId: uuid('deleted_invoice_id'),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -206,6 +210,10 @@ export const invoiceRequiredFieldRequests = pgTable(
     check(
       'invoice_required_field_requests_request_hash_check',
       sql`${t.requestHash} ~ '^[a-f0-9]{64}$'`,
+    ),
+    check(
+      'invoice_required_field_requests_result_check',
+      sql`(${t.invoiceId} IS NULL) <> (${t.deletedInvoiceId} IS NULL) AND (${t.deletedInvoiceId} IS NULL) = (${t.deletedAt} IS NULL)`,
     ),
   ],
 );

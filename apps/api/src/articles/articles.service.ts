@@ -1,10 +1,11 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseService } from '../database/database.service';
 import { currentTenant, tenantId } from '../common/tenant';
 import {
@@ -18,6 +19,10 @@ import {
 import { toEur, toMinor } from '../money';
 import type { DbExecutor } from '../common/audit';
 import { masterdataWrite } from '../common/masterdata-history';
+import {
+  assertKeyNotDeleted,
+  idempotencyKeyUsed,
+} from '../contacts/idempotency-key';
 import type { CreateArticleDto, UpdateArticleDto } from './dto';
 
 type WorkflowRemoval = Awaited<ReturnType<typeof readWorkflowRemoval>>;
@@ -39,6 +44,8 @@ export interface ArticleShape extends WorkflowRemoval {
   tax_rate: number;
   description: string;
   active: boolean;
+  /** Hash of the stored values; PUT takes it back as expected_version. */
+  version: string;
 }
 
 interface ArticleRow {
@@ -80,18 +87,54 @@ function resolveNetPrice(dto: {
   return undefined;
 }
 
+type ArticleValues = Pick<
+  ArticleShape,
+  'name' | 'unit' | 'net_price' | 'tax_rate' | 'description' | 'active'
+>;
+const valuesKey = (v: ArticleValues) =>
+  JSON.stringify([
+    v.name,
+    v.unit,
+    v.net_price,
+    Math.round(Number(v.tax_rate) * 100),
+    v.description,
+    v.active,
+  ]);
+
 function mapRow(r: ArticleRow): Omit<ArticleShape, keyof WorkflowRemoval> {
   const minor =
     typeof r.net_price === 'string' ? Number(r.net_price) : (r.net_price ?? 0);
-  return {
-    id: String(r.id),
+  const values: ArticleValues = {
     name: str(r.name),
     unit: str(r.unit, 'Stk'),
     net_price: Math.trunc(Number(minor)),
-    net_price_eur: toEur(Math.trunc(Number(minor))),
     tax_rate: num(r.tax_rate, 19),
     description: str(r.description),
     active: r.active !== false,
+  };
+  return {
+    id: String(r.id),
+    ...values,
+    net_price_eur: toEur(values.net_price),
+    version: createHash('sha256')
+      .update(valuesKey(values))
+      .digest('hex')
+      .slice(0, 32),
+  };
+}
+
+/** The values a create (no current) or update would store. */
+function targetValues(
+  dto: CreateArticleDto | UpdateArticleDto,
+  current?: ArticleValues,
+): ArticleValues {
+  return {
+    name: dto.name ?? current?.name ?? '',
+    unit: dto.unit ?? current?.unit ?? 'Stk',
+    net_price: resolveNetPrice(dto) ?? current?.net_price ?? 0,
+    tax_rate: Number(dto.tax_rate ?? current?.tax_rate ?? 19),
+    description: dto.description ?? current?.description ?? '',
+    active: dto.active ?? current?.active ?? true,
   };
 }
 
@@ -149,24 +192,66 @@ export class ArticlesService {
     };
   }
 
-  async create(dto: CreateArticleDto): Promise<ArticleShape> {
+  async create(
+    dto: CreateArticleDto,
+  ): Promise<ArticleShape & { replayed: boolean }> {
     const netPrice = resolveNetPrice(dto) ?? 0;
     const id = randomUUID();
     return masterdataWrite(this.databaseService, async (exec) => {
+      // Same contract as contacts: checked under the tenant lock.
+      if (dto.idempotency_key) {
+        const prior = await exec.execute(
+          sql`select id from articles where tenant_id = ${tenantId()} and idempotency_key = ${dto.idempotency_key}`,
+        );
+        const priorId = (prior.rows as { id: string }[])[0]?.id;
+        // A permanently deleted article keeps its key only in the audit trail.
+        if (!priorId)
+          await assertKeyNotDeleted(exec, 'article', dto.idempotency_key);
+        if (priorId) {
+          const saved = await this.get(priorId, exec);
+          // Removed since: same rule as contacts.
+          if (saved.archived) throw idempotencyKeyUsed('article', priorId);
+          if (valuesKey(targetValues(dto)) !== valuesKey(saved))
+            throw new ConflictException({
+              error: 'idempotency_conflict',
+              id: priorId,
+              message:
+                'Mit diesem Schlüssel wurde schon ein Produkt mit anderen Angaben angelegt.',
+            });
+          return { ...saved, replayed: true };
+        }
+      }
       await exec.execute(
-        sql`insert into articles (id, tenant_id, name, unit, net_price, tax_rate, description, active)
+        sql`insert into articles (id, tenant_id, name, unit, net_price, tax_rate, description, active, idempotency_key)
         values (${id}, ${tenantId()}, ${dto.name}, ${dto.unit ?? 'Stk'}, ${netPrice},
           ${dto.tax_rate === undefined ? '19' : String(dto.tax_rate)},
-          ${dto.description ?? ''}, ${dto.active ?? true})`,
+          ${dto.description ?? ''}, ${dto.active ?? true}, ${dto.idempotency_key ?? null})`,
       );
-      return this.get(id, exec);
+      return { ...(await this.get(id, exec)), replayed: false };
     });
   }
 
-  async update(id: string, dto: UpdateArticleDto): Promise<ArticleShape> {
+  async update(
+    id: string,
+    dto: UpdateArticleDto,
+  ): Promise<ArticleShape & { replayed: boolean }> {
     return masterdataWrite(this.databaseService, async (exec) => {
       await assertWorkflowRecordActive(exec, 'article', id);
       const current = await this.get(id, exec);
+      if (
+        dto.expected_version !== undefined &&
+        dto.expected_version !== current.version
+      ) {
+        // The stored values already are the requested ones: a retry.
+        if (valuesKey(targetValues(dto, current)) === valuesKey(current))
+          return { ...current, replayed: true };
+        throw new ConflictException({
+          error: 'stale_record',
+          version: current.version,
+          message:
+            'Das Produkt wurde inzwischen geändert. Lade es neu und speichere dann erneut.',
+        });
+      }
       const netPrice = resolveNetPrice(dto) ?? current.net_price;
       await exec.execute(
         sql`update articles set name = ${dto.name ?? current.name},
@@ -176,7 +261,7 @@ export class ArticlesService {
         active = ${dto.active ?? current.active}
         where id = ${id} and tenant_id = ${tenantId()}`,
       );
-      return this.get(id, exec);
+      return { ...(await this.get(id, exec)), replayed: false };
     });
   }
 

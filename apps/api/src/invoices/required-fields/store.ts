@@ -56,7 +56,18 @@ function canonical(value: unknown): string {
 function fingerprint(value: unknown): string {
   return createHash('sha256').update(canonical(value)).digest('hex');
 }
-function expectedVersion(
+/** 409 for a retry whose result was deleted since; the key stays used. */
+export function commandResultDeleted(id: string, subject: string) {
+  return new ConflictException({
+    error: 'command_result_deleted',
+    id,
+    archived: false,
+    deleted: true,
+    message: `${subject} zu diesem Schlüssel wurde gelöscht. Für eine neue Anlage einen neuen Schlüssel verwenden.`,
+  });
+}
+/** Optimistic version check shared by invoice drafts, quotes and templates. */
+export function expectedVersion(
   actual: unknown,
   requested: unknown,
   stage: InvoiceStage,
@@ -85,6 +96,9 @@ function templateFields(row: Record<string, unknown>): Record<string, unknown> {
   };
 }
 
+/** Operations allowed by the invoice_required_field_requests CHECK. */
+export type DraftCommand = 'draft.create' | 'template.copy';
+
 /** Complete transactional write adapter. Register centrally only after DTO/renderer/accounting integration. */
 export class RequiredFieldsStore {
   constructor(
@@ -106,7 +120,8 @@ export class RequiredFieldsStore {
     await assertWorkflowRecordActive(tx, kind, id);
   }
 
-  private async party(
+  /** The only contact snapshot reader: billing address first, then address ID. */
+  async party(
     tx: DbExecutor,
     id: string,
     kind: 'customer' | 'own',
@@ -308,6 +323,13 @@ export class RequiredFieldsStore {
         await this.activeCommandResult(tx, 'invoice_template', String(row.id));
         return this.getTemplate(String(row.id), tx);
       }
+      // A deleted template keeps its key only in the delete audit's
+      // before-image; a retry must not create a second template.
+      const deleted = await tx.execute(
+        sql`SELECT entity_id::text AS id FROM audit_events WHERE tenant_id=${tenantId()} AND action='invoice_template.delete' AND lower(before->>'idempotency_key')=lower(${key}) LIMIT 1`,
+      );
+      const deletedId = (deleted.rows[0] as { id: string } | undefined)?.id;
+      if (deletedId) throw commandResultDeleted(deletedId, 'Die Vorlage');
       const context = await this.currentContext(
         tx,
         input.contact_id,
@@ -370,10 +392,15 @@ export class RequiredFieldsStore {
       return after;
     });
   }
-  private async request(
+  /**
+   * Replay check for a draft-creating command (invoice draft, quote draft,
+   * template copy). The hash covers the complete input, so the same key with
+   * other content or another document type is an idempotency_conflict.
+   */
+  async commandRequest(
     tx: DbExecutor,
     input: Record<string, unknown>,
-    operation: 'draft.create' | 'template.copy',
+    operation: DraftCommand,
   ) {
     const key = uuid(input.idempotency_key, 'idempotency_key', 'draft'),
       hash = fingerprint(input);
@@ -381,19 +408,39 @@ export class RequiredFieldsStore {
       sql`SELECT pg_advisory_xact_lock(hashtextextended(${tenantId() + ':required-fields-draft:' + key},0))`,
     );
     const prior = await tx.execute(
-      sql`SELECT invoice_id,request_hash,operation FROM invoice_required_field_requests WHERE tenant_id=${tenantId()} AND idempotency_key=${key}`,
+      sql`SELECT invoice_id,deleted_invoice_id,request_hash,operation FROM invoice_required_field_requests WHERE tenant_id=${tenantId()} AND idempotency_key=${key}`,
     );
     const found = prior.rows[0] as
-      | { invoice_id: string; request_hash: string; operation: string }
+      | {
+          invoice_id: string | null;
+          deleted_invoice_id: string | null;
+          request_hash: string;
+          operation: string;
+        }
       | undefined;
     if (found && (found.request_hash !== hash || found.operation !== operation))
       throw new ConflictException({ error: 'idempotency_conflict' });
-    if (found) await this.activeCommandResult(tx, 'invoice', found.invoice_id);
+    // The draft of this key was deleted; the key stays used (no second draft).
+    if (found?.deleted_invoice_id)
+      throw commandResultDeleted(found.deleted_invoice_id, 'Der Entwurf');
+    if (found?.invoice_id)
+      await this.activeCommandResult(tx, 'invoice', found.invoice_id);
     return {
       key: input.idempotency_key as string,
       hash,
       existing: found?.invoice_id,
     };
+  }
+  /** Records the request identity of a newly created draft in the same transaction. */
+  async recordCommand(
+    tx: DbExecutor,
+    request: { key: string; hash: string },
+    operation: DraftCommand,
+    invoiceId: string,
+  ) {
+    await tx.execute(
+      sql`INSERT INTO invoice_required_field_requests(id,tenant_id,idempotency_key,operation,request_hash,invoice_id) VALUES(${randomUUID()},${tenantId()},${request.key},${operation},${request.hash},${invoiceId})`,
+    );
   }
   private async saveItems(tx: DbExecutor, id: string, items: DraftItem[]) {
     for (const [position, item] of items.entries())
@@ -416,13 +463,18 @@ export class RequiredFieldsStore {
       };
     await this.articles(tx, fields.items, 'draft');
     const id = randomUUID();
+    // New invoices default to ZUGFeRD; the DB default ('xrechnung') only
+    // remains for rows written before this explicit value.
     await tx.execute(
-      sql`INSERT INTO invoices(id,tenant_id,document_type,number,status,seller_snapshot,buyer_snapshot,contact_id,seller_contact_id,issue_date,due_date,delivery_date,service_period_start,service_period_end,valid_until,notes,payment_terms,document_settings,recipient,net_total,tax_total,gross_total,source_template_id,template_month,idempotency_key,template_request_hash) VALUES(${id},${tenantId()},'invoice',${'DRAFT-' + id},'draft',${JSON.stringify(fields.seller_snapshot)},${JSON.stringify(fields.buyer_snapshot)},${fields.contact_id},${fields.seller_contact_id},${fields.issue_date},${fields.due_date},${fields.delivery_date ?? null},${fields.service_period_start ?? null},${fields.service_period_end ?? null},${fields.valid_until},${fields.notes},${fields.payment_terms ? JSON.stringify(fields.payment_terms) : null},${fields.document_settings ? JSON.stringify(fields.document_settings) : null},${fields.recipient ? JSON.stringify(fields.recipient) : null},${fields.net_total},${fields.tax_total},${fields.gross_total},${source?.id ?? null},${source?.month ?? null},${source ? request.key : null},${source ? request.hash : null})`,
+      sql`INSERT INTO invoices(id,tenant_id,document_type,number,status,invoice_format,seller_snapshot,buyer_snapshot,contact_id,seller_contact_id,issue_date,due_date,delivery_date,service_period_start,service_period_end,valid_until,notes,payment_terms,document_settings,recipient,net_total,tax_total,gross_total,source_template_id,template_month,idempotency_key,template_request_hash) VALUES(${id},${tenantId()},'invoice',${'DRAFT-' + id},'draft','zugferd',${JSON.stringify(fields.seller_snapshot)},${JSON.stringify(fields.buyer_snapshot)},${fields.contact_id},${fields.seller_contact_id},${fields.issue_date},${fields.due_date},${fields.delivery_date ?? null},${fields.service_period_start ?? null},${fields.service_period_end ?? null},${fields.valid_until},${fields.notes},${fields.payment_terms ? JSON.stringify(fields.payment_terms) : null},${fields.document_settings ? JSON.stringify(fields.document_settings) : null},${fields.recipient ? JSON.stringify(fields.recipient) : null},${fields.net_total},${fields.tax_total},${fields.gross_total},${source?.id ?? null},${source?.month ?? null},${source ? request.key : null},${source ? request.hash : null})`,
     );
     await this.saveItems(tx, id, fields.items);
     await replaceInvoiceAttachments(tx, id, attachments);
-    await tx.execute(
-      sql`INSERT INTO invoice_required_field_requests(id,tenant_id,idempotency_key,operation,request_hash,invoice_id) VALUES(${randomUUID()},${tenantId()},${request.key},${source ? 'template.copy' : 'draft.create'},${request.hash},${id})`,
+    await this.recordCommand(
+      tx,
+      request,
+      source ? 'template.copy' : 'draft.create',
+      id,
     );
     const result = await this.getDraft(id, tx);
     // UUID columns canonicalize case; retain the original key in the atomic audit.
@@ -448,7 +500,7 @@ export class RequiredFieldsStore {
     if (!ids.length) delete input.document_ids;
     return this.database.transaction(async (tx) => {
       await tx.execute(sql`select journal_lock_tenant(${tenantId()}::uuid)`);
-      const request = await this.request(tx, input, 'draft.create');
+      const request = await this.commandRequest(tx, input, 'draft.create');
       if (request.existing) return this.getDraft(request.existing, tx);
       const context = await this.currentContext(
         tx,
@@ -515,7 +567,7 @@ export class RequiredFieldsStore {
     id = uuid(id, 'id', 'template');
     return this.database.transaction(async (tx) => {
       await tx.execute(sql`select journal_lock_tenant(${tenantId()}::uuid)`);
-      const request = await this.request(
+      const request = await this.commandRequest(
         tx,
         { ...input, source_template_id: id },
         'template.copy',
