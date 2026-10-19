@@ -49,7 +49,7 @@ Der bestehende Fall `domestic-purchase` erhält einen ausdrücklich gewählten W
 }
 ```
 
-Nur diese neue Kombination erhält die serverseitige Regelversion `datev-v1-2026.2`. Bestehende Kombinationen behalten `datev-v1-2026.1`; historische Buchungen, Snapshots und Hashes werden nicht umgeschrieben. Clients übergeben keine eigene Regelversion.
+Nur diese neue Kombination erhält die serverseitige Regelversion `datev-v1-2026.2`. Bestehende Kombinationen behalten `datev-v1-2026.1`; historische Buchungen, Snapshots und Hashes werden nicht umgeschrieben. Clients übergeben keine eigene Regelversion. Mit Steuerdatum 2027 stempelt der Server für alle Fälle, auch diesen, `datev-v1-2027.1` mit unverändertem Inhalt (siehe CONTRACT.md, Steuerfallmodell).
 
 Die Auswahl bestätigt bewusst keinen Vorsteuerabzug. Sie wird weder aus Konto, Anbietername oder Steuerbetrag null abgeleitet noch automatisch auf bestehende Buchungen angewendet. `known` mit `0` bleibt der davon verschiedene echte Nullsteuersatz. Ein nicht anwendbarer Satz mit positivem Steuerbetrag, abziehbarer oder aufzuteilender Vorsteuer ist keine gültige Kombination dieses Wegs.
 

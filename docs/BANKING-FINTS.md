@@ -91,7 +91,8 @@ Der Browser behandelt Bank-Challenge-Text als Text. Unbekannte optische Verfahre
 
 - `GET /v1/banking/imports` → Liste von ImportSummary, mandantengebunden, neueste zuerst.
 - `GET /v1/banking/imports/:id` → ImportDetail.
-- `POST /v1/banking/imports/:id/commit` mit `{version:number,transaction_ids:string[],reviewed_ids?:string[]}` → ImportDetail. Ausschließlich gespeicherte Datensätze dieser Vorschau übernehmen, nie Beträge aus dem Commit-Request. Review-Fälle verlangen eigene ausdrückliche Auswahl/Bestätigung. Bereits importierte Identitäten dürfen auch mit Review nicht erneut angelegt werden. Wiederholter identischer Commit liefert das bestehende Ergebnis; widersprüchliche Wiederholung 409.
+- `POST /v1/banking/imports/:id/commit` mit `{version:number,transaction_ids:string[],reviewed_ids?:string[]}` → ImportDetail. Ausschließlich gespeicherte Datensätze dieser Vorschau übernehmen, nie Beträge aus dem Commit-Request. Review-Fälle verlangen eigene ausdrückliche Auswahl/Bestätigung. Bereits importierte Identitäten dürfen auch mit Review nicht erneut angelegt werden. Wiederholter identischer Commit liefert das bestehende Ergebnis; widersprüchliche Wiederholung 409. Commit auf eine verworfene Vorschau → `409 import_discarded`.
+- `POST /v1/banking/imports/:id/discard` mit `{version?:number}` → `{ok:true,id,discarded:true,replayed:boolean,import:ImportDetail}`. Fachaktion für offene Vorschauen (`status:'preview'` → `'discarded'`), kein Löschen: Vorschauzeilen, Bankoriginale und Historie bleiben erhalten. Unter Mandanten-Journalsperre, Audit `banking.import.discard`. Wiederholung auf eine verworfene Vorschau liefert denselben Stand mit `replayed:true`. Abweichende `version` → `409 preview_stale`; übernommene oder fehlgeschlagene Läufe → `409 import_not_preview`. Owner-Web-Session wie alle Bankaktionen, kein API-Token.
 
 Der Commit benötigt keine Erfassungsrichtlinie und keine allgemeine Owner-Erfassungsbegründung. Die ausdrückliche Bestätigung konkreter Dubletten-/Identitätsprüffälle über `reviewed_ids` bleibt davon unabhängig erforderlich. Bankoriginale und Vorschau liegen bereits vor der Übernahme vor; die Übernahme legt ausschließlich Bankquellen mit `type:'bank'` an, keine Journalzeilen und keine Rechnungszahlungen. Historische Quellen sind auch bei gesperrter Journalperiode erfassbar, ohne Buchungs-/Valutadaten zu verschieben oder die Periodensperre für spätere Journalbuchungen aufzuheben.
 
@@ -101,7 +102,7 @@ Die Rücklesung über `/v1/bookings` trennt `allocation_status:'unassigned'|'par
 // ImportSummary
 {
  id:string; connection_id:string; connection_name:string;
- status:'preview'|'committed'|'failed'; version:number;
+ status:'preview'|'committed'|'failed'|'discarded'; version:number;
  from:string; to:string; created_at:string;
  counts:{new:number,duplicate:number,review:number,unsupported:number,imported:number};
 }
@@ -143,4 +144,4 @@ Eigener abgesicherter Transport muss bei jedem Verbindungsaufbau HTTPS/TLS und t
 
 Vorhandene npm-/Jest-/Vitest-Werkzeuge verwenden, kein neuer Testrunner. Gezielte Regressionen für Adapter-, Mandanten-/Session-, Import- und Restorefehler ergänzen. Laufzeitnachweise klar von Offline-Fixtures und Live-Bankzugriff trennen. Kein Testlogin mit erfundener Produkt-ID und keine Bank-Credentials im Chat.
 
-PostgreSQL-Prüfungen ausschließlich am vorhandenen Docker-Postgres mit exakt `VA_ISO_DB=postgres://postgres@127.0.0.1:55436/vibeaccounting_dev`; zufälliges eigenes Schema und ausschließlich eigene Testdaten. Setup/Cleanup vor Ausführung lesen. Keine Dev-Dienste starten/stoppen/neustarten, keine Produktionstests, keine Commits/Pushes/Deployments ohne gesonderten Auftrag.
+PostgreSQL-Prüfungen ausschließlich am vorhandenen Docker-Postgres mit exakt `VA_ISO_DB=postgres://postgres@127.0.0.1:55436/vibeaccounting_dev`; zufälliges eigenes Schema und ausschließlich eigene Testdaten. Setup/Cleanup vor Ausführung lesen. Keine Produktionstests, keine Commits/Pushes/Deployments ohne gesonderten Auftrag.

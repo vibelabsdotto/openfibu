@@ -17,7 +17,7 @@ Die Übernahme eines fremden Formulars hebt keine Buchhaltungs-, Mandanten-, Ori
 3. **Kopftext:** Betreff und einleitender Text.
 4. **Positionen:** Produkt/Leistung, Einzelpreis, Menge/Einheit, Umsatzsteuer und Zeilenbetrag sowie ergänzende Beschreibung. Abweichende Einzel-Leistungszeiträume sind nur bei Bedarf sichtbar; bereits gespeicherte Abweichungen bleiben erkennbar. Auswahl vorhandener Artikel ist eine ausdrückliche Übernahme. Preisansichten dürfen kanonische Nettoeinzelpreise nicht beim bloßen Umschalten runden oder verändern.
 5. **Rabatte und Summen:** Positionsrabatte und Gesamtrabatt, Netto nach Rabatt, Steuergruppen, Gesamtbetrag. Keine Summierung verschiedener Währungen als EUR.
-6. **Fußtext und weitere Optionen:** Zahlungs-/Schlusstext, Währung, Sprache, Zahlungsmethode, interne Kontaktperson, Kostenstelle, Skontotage und -prozentsatz, ausdrücklich gewählte Umsatzsteuerregelung.
+6. **Fußtext und weitere Optionen:** Zahlungs-/Schlusstext, Währung, Sprache, Zahlungsmethode, interne Kontaktperson, Kostenstelle des Kunden, Skontotage und -prozentsatz, ausdrücklich gewählte Umsatzsteuerregelung.
 
 Ein ausdrücklich gewähltes globales Liefer-/Leistungsdatum oder ein globaler Zeitraum gilt automatisch für Positionen ohne eigene Abweichung, auch für später hinzugefügte Zeilen. Ein zusätzlicher Übernahmeknopf ist nicht erforderlich. Unterschiedliche vorhandene Einzelzeiträume bleiben erhalten, bis der Nutzer sie bewusst ersetzt. Daten werden nicht aus Freitext erfunden. Bei einer eindeutigen eigenen Firma entfällt der Auswahlschritt. Ein zusätzliches Notizfeld wird für neue Rechnungen nicht angeboten; vorhandene zusätzliche PDF-Texte bleiben als solche sichtbar und erhalten.
 
@@ -33,7 +33,8 @@ Ein optionales strukturiertes Objekt auf der Rechnung enthält:
 - `currency`: Dokumentwährung. Der bestehende Domänenumfang umfasst `EUR`, `USD`, `GBP`, `CHF`. Weitere Codes benötigen eine konsistente Betrags-, Rundungs- und Ausgabeunterstützung; die gesamte sevdesk-Währungsliste ist damit noch nicht automatisch implementiert.
 - `language`: `de` oder `en`. Nicht übersetzte Sprachvarianten dürfen nicht vorgetäuscht werden.
 - `payment_method`: `bank_transfer`, `direct_debit`, `cash`, `netting`, `cheque`, `paypal` sowie gegebenenfalls kompatibel beibehaltenes `credit_card`. Die Auswahl initiiert keine Überweisung oder Lastschrift.
-- `contact_person`, `cost_center`: Rechnungsmetadaten, keine automatische Kontierung oder Änderung von Mitarbeiterdaten.
+- `contact_person`: Rechnungsmetadatum, keine Änderung von Mitarbeiterdaten.
+- `cost_center`: Kostenstelle des Kunden (vom Kunden vorgegeben, BT-19). Sie steht im PDF und im XML und ist keine eigene Kostenstelle; die Anwendung kontiert damit nichts.
 - `cash_discount`: null oder `{ days: number, percent: string }`. Tage und Prozentsatz werden validiert. Der Rechnungsbruttobetrag bleibt ungekürzt.
 - `discount`: null oder `{ kind: 'percent' | 'amount', value: string }`. `amount` ist ein Betrag in Haupteinheiten der Dokumentwährung, kein SCALE4-Integer. Kein Rabatt über dem zugrunde liegenden Betrag.
 - `tax_regime`: `domestic`, `domestic_exempt`, `reverse_charge`, `reverse_charge_eu`, `intra_community`, `export`, `non_taxable_abroad`, `small_business` und nur bei vorhandener vollständiger Fachunterstützung `oss`.
@@ -69,6 +70,15 @@ Die neuen Felder sind Bestandteil des Idempotenzvergleichs und des bestätigende
 - Die Oberfläche sendet Änderungen verzögert, bricht veraltete Anforderungen ab und zeigt bei neuem ungültigem Stand kein altes PDF als aktuelle Vorschau.
 - Object-URLs werden beim Ersetzen und Verlassen freigegeben. PDF-Daten werden weder an externe Renderer noch an andere Konten übertragen.
 - Bei finalisierten Rechnungen bleibt `GET /v1/invoices/:id/pdf` das unveränderte, gehashte Original. Keine Neuerzeugung als angebliches Original.
+- Angebote nutzen `POST /v1/quotes/preview` mit demselben Renderer. Der Angebotseditor zeigt im Tab „Vorschau“ die Live-Vorschau seiner aktuellen Eingaben. Der Drawer beschriftet das PDF eines gespeicherten Entwurfs als „Gespeicherter Entwurf“ und nur ausgestellte Rechnungen und versendete Angebote als „Archiviertes Original“.
+
+## Ein Positionseditor
+
+`InvoiceItemsFields` dient Rechnung, Angebot und Vorlage. Optionale Positionsfelder blendet ein Editor über `hidden` aus (`"discount"`, `"service_period"`); dann fehlt nur der Hinzufügen-Knopf, gespeicherte Werte bleiben sichtbar. `renderItemExtras(item, index)` setzt eigene Felder in jede Position, die Vorlage nutzt das für „Leistungszeitraum“ und „Monat einfügen“. Neue Positionen schlagen 19 % vor. `PaymentFields` blendet mit `showDuePreview={false}` die Fälligkeitsvorschau aus (Angebote, Vorlagen). Vorlage und „Rechnungsentwurf erstellen“ nutzen denselben Editor mit `kinds={["relative","custom"]}`, `customDueDate={false}` und `allowNone={false}`, weil eine Vorlage weder festes Datum noch Fälligkeit bei „Individuell“ speichert. Die Abbildung steht in `lib/invoice-templates.ts` (`templateTermsForm`, `templateTermsPayload`) und deutet gespeicherte Vorlagen nicht um: „In Tagen“ bleibt Tage plus optionaler Zahlungshinweis (der Hinweis bleibt beim Speichern erhalten, früher fiel er weg), „Individuell“ bleibt der vereinbarte Text. Keine Migration; eine Vorlage ändert sich erst, wenn jemand sie speichert. Der Entwurfsdialog startet die Abweichung mit dem Zahlungsziel der Vorlage und zeigt die Fälligkeit ab dem gewählten Rechnungsdatum.
+
+Angebote haben Positionstitel, Positions- und Gesamtrabatt, Betreff, Einleitung und Schlusstext wie Rechnungen. Ältere Angebotspositionen ohne Titel zeigt der Editor mit der ersten nichtleeren Beschreibungszeile als „Leistung“; Leerzeilen davor entfallen, der Rest der Beschreibung bleibt samt Leerzeilen erhalten. Beim nächsten Speichern stehen Titel und Beschreibung getrennt.
+
+Der Angebotseditor hält pro Öffnung einen Wiederholungsschlüssel und sendet beim Ändern die geladene `draft_version` mit. Bei `409 draft_version_conflict` bleiben die Eingaben stehen, „Neu laden“ holt die aktuelle Fassung. Kommt keine Antwort an, zeigt er „Ergebnis unklar“ und sperrt das Formular; „Erneut prüfen“ sendet beim Anlegen denselben Stand mit demselben Schlüssel und liest beim Ändern zuerst zurück, sodass kein zweites Angebot und keine doppelte Änderung entsteht.
 
 ## Verifikation und verbleibende Grenzen
 
