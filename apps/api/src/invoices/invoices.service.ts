@@ -9,7 +9,7 @@ import { textArray } from '../common/sql-arrays';
 import { createHash, randomUUID } from 'node:crypto';
 import { readDocumentOriginal } from '../documents/document-storage';
 import { DocumentsService } from '../documents/documents.service';
-import { emailConfig } from '../common/unosend';
+import { emailConfig } from '../common/ses';
 import {
   deliverAuditedEmail,
   lockEmailQuota,

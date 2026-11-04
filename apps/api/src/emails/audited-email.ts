@@ -3,7 +3,7 @@ import { sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { writeAudit, type DbExecutor } from '../common/audit';
 import { tenantId } from '../common/tenant';
-import { emailConfig, sendEmail, type EmailResult } from '../common/unosend';
+import { emailConfig, sendEmail, type EmailResult } from '../common/ses';
 import { emailDailyLimitFromEnv } from './email-policy';
 
 type EmailTarget = {
@@ -67,7 +67,7 @@ export async function reserveEmailAttempt(
     entityId: target.id,
     after: {
       ...input.evidence,
-      provider: 'unosend',
+      provider: 'ses',
       attempt,
       ...(input.idempotencyKey
         ? { idempotency_key: input.idempotencyKey.toLowerCase() }
@@ -176,7 +176,7 @@ export async function deliverAuditedEmail(
         after: {
           ...prepared.evidence,
           attempt,
-          provider: 'unosend',
+          provider: 'ses',
           provider_message_id: result.messageId,
           provider_status: 'queued',
           to: prepared.message.to,
@@ -201,7 +201,7 @@ export async function deliverAuditedEmail(
         entityId: target.id,
         after: {
           attempt,
-          provider: 'unosend',
+          provider: 'ses',
           provider_message_id:
             result?.status === 'accepted' ? result.messageId : null,
           outcome: result?.status ?? (submitted ? 'unknown' : 'not_submitted'),

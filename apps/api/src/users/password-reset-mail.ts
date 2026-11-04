@@ -1,11 +1,11 @@
 import { Logger } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import type { DbExecutor } from '../common/audit';
-import { emailConfig, sendEmail } from '../common/unosend';
+import { emailConfig, sendEmail } from '../common/ses';
 
 export type MailConfig = ReturnType<typeof emailConfig>;
 
-/** The configured Unosend sender, or null when mail is off. */
+/** The configured SES sender, or null when mail is off. */
 export function passwordResetMailConfig(
   env: NodeJS.ProcessEnv = process.env,
 ): MailConfig | null {

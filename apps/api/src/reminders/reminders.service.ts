@@ -24,7 +24,7 @@ import type {
 } from './dto';
 import { isUUID } from 'class-validator';
 import { isDeepStrictEqual } from 'node:util';
-import { emailConfig } from '../common/unosend';
+import { emailConfig } from '../common/ses';
 import {
   auditedEmailAttempts,
   deliverAuditedEmail,

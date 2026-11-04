@@ -12,7 +12,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { isUUID } from 'class-validator';
 import { isDeepStrictEqual } from 'node:util';
 import PDFDocument from 'pdfkit';
-import { emailConfig, sendEmail } from '../common/unosend';
+import { emailConfig, sendEmail } from '../common/ses';
 import { textArray } from '../common/sql-arrays';
 import {
   assertCompletedOriginal,
@@ -513,7 +513,7 @@ export class TaxSupplementsService {
         entity: 'invoice_tax_supplement',
         entityId: id,
         after: {
-          provider: 'unosend',
+          provider: 'ses',
           attempt,
           to,
           ...(copies.cc.length ? { cc: copies.cc } : {}),
@@ -575,7 +575,7 @@ export class TaxSupplementsService {
           after: {
             attempt: reservation.attempt,
             status,
-            provider: 'unosend',
+            provider: 'ses',
             provider_message_id:
               result.status === 'accepted' ? result.messageId : null,
             provider_status: result.status === 'accepted' ? 'queued' : null,
