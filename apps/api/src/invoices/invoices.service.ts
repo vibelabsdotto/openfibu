@@ -7,10 +7,12 @@ import {
 import { getTableColumns, sql } from 'drizzle-orm';
 import { textArray } from '../common/sql-arrays';
 import { createHash, randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { readDocumentOriginal } from '../documents/document-storage';
 import { DocumentsService } from '../documents/documents.service';
 import { emailConfig } from '../common/ses';
 import {
+  auditedEmailAttempts,
   deliverAuditedEmail,
   lockEmailQuota,
   reserveEmailAttempt,
@@ -83,7 +85,11 @@ import {
   SMALL_INVOICE_GROSS,
   allowsMissingBuyer,
 } from './pdf-invoice-policy';
-import type { FinalizeInvoiceDto, SendInvoiceDto } from './dto';
+import type {
+  FinalizeInvoiceDto,
+  SendCorrectionDto,
+  SendInvoiceDto,
+} from './dto';
 import type { AuthContext } from '../auth/auth.types';
 import { assertTaxSupplementWrite } from './invoice-write-policy';
 import { expectedVersion, RequiredFieldsStore } from './required-fields/store';
@@ -324,6 +330,21 @@ export interface InvoiceShape extends Partial<
   correction_of?: { id: string; number: string };
 }
 
+interface CorrectionRow {
+  id: string;
+  original_invoice_id: string;
+  number: string;
+  issue_date: string;
+  reason: string;
+  net_total: string;
+  tax_total: string;
+  gross_total: string;
+  finalized_xml: string | null;
+  finalized_pdf_b64: string;
+  xml_sha256: string | null;
+  pdf_sha256: string;
+}
+
 interface InvoiceRow {
   document_settings?: DocumentSettings | null;
   recipient?: Recipient | null;
@@ -516,6 +537,23 @@ function composeEmailText(
     ? '\n\nDie Rechnung ist formal unvollständig. Die fehlende Steuernummer oder USt-IdNr. ist separat zu ergänzen. § 31 Absatz 5 UStDV ermöglicht die Berichtigung, befreit aber nicht von der Pflichtangabe. Keine Zusage zum Vorsteuerabzug.'
     : '';
   return `Guten Tag,\n\n${sentence}${notice}\n\nMit freundlichen Grüßen\n${sellerName ?? ''}`.trimEnd();
+}
+/** Mailtext des Stornobelegs mit Bezug auf die ursprüngliche Rechnung. */
+function composeCorrectionEmailText(
+  number: string,
+  issueDate: string,
+  originalNumber: string,
+  originalIssueDate: string | null,
+  cancelled: boolean,
+  sellerName: string | undefined,
+): string {
+  const original = `Rechnung ${originalNumber}${
+    originalIssueDate ? ` vom ${emailDate(originalIssueDate)}` : ''
+  }`;
+  const notice = cancelled
+    ? ` Die Rechnung ${originalNumber} ist damit vollständig storniert.`
+    : '';
+  return `Guten Tag,\n\nanbei die Stornorechnung ${number} vom ${emailDate(issueDate)} zur ${original}.${notice}\n\nMit freundlichen Grüßen\n${sellerName ?? ''}`.trimEnd();
 }
 function deferredVat(rate: number): string {
   return rate === 7 ? '3811' : '3816';
@@ -3766,26 +3804,12 @@ export class InvoicesService {
     return id;
   }
 
-  async getCorrection(id: string) {
-    const result = await this.db.execute(
+  /** Archived correction of an invoice with verified original bytes. */
+  private async readCorrection(exec: DbExecutor, id: string) {
+    const result = await exec.execute(
       sql`select * from invoice_corrections where original_invoice_id=${id} and tenant_id=${tenantId()}`,
     );
-    const row = result.rows[0] as
-      | {
-          id: string;
-          original_invoice_id: string;
-          number: string;
-          issue_date: string;
-          reason: string;
-          net_total: string;
-          tax_total: string;
-          gross_total: string;
-          finalized_xml: string | null;
-          finalized_pdf_b64: string;
-          xml_sha256: string | null;
-          pdf_sha256: string;
-        }
-      | undefined;
+    const row = result.rows[0] as CorrectionRow | undefined;
     if (!row) throw new NotFoundException({ error: 'correction_not_found' });
     if (
       (row.finalized_xml === null
@@ -3797,6 +3821,16 @@ export class InvoicesService {
         .digest('hex') !== row.pdf_sha256
     )
       throw new ConflictException({ error: 'invoice_original_corrupt' });
+    return row;
+  }
+
+  async getCorrection(id: string) {
+    const row = await this.readCorrection(this.db, id);
+    const attempts = await auditedEmailAttempts(
+      this.db,
+      'invoice_correction',
+      row.id,
+    );
     return {
       ...row,
       ...(await readInvoiceJournal(
@@ -3810,6 +3844,191 @@ export class InvoicesService {
       net_total_eur: toEur(num(row.net_total)),
       tax_total_eur: toEur(num(row.tax_total)),
       gross_total_eur: toEur(num(row.gross_total)),
+      send_attempts: attempts,
+      delivery_status: attempts.at(-1)?.status ?? 'not_sent',
+      delivery_attempt: attempts.at(-1) ?? null,
+    };
+  }
+
+  /** The correction mail as it would be sent now: archived bytes, recipients
+   * and text. `allowFree` is true only for reading back a known attempt. */
+  private async prepareCorrectionEmailTx(
+    tx: DbExecutor,
+    id: string,
+    dto: SendCorrectionDto,
+    allowFree: boolean,
+  ) {
+    const header = await this.lockHeader(tx, id);
+    const correction = await this.readCorrection(tx, id);
+    const to = resolveRecipient({
+      requestedTo: dto.to,
+      buyerEmail: header.buyer_snapshot.email,
+      allowFree,
+    });
+    const copies = resolveCopies({
+      cc: dto.cc,
+      bcc: dto.bcc,
+      buyerEmail: header.buyer_snapshot.email,
+      to,
+      allowFree,
+      limit: INVOICE_COPY_LIMIT,
+    });
+    const attachments: Array<{
+      filename: string;
+      content: Buffer | string;
+      contentType: string;
+    }> = [
+      {
+        filename: `Stornorechnung-${correction.number}.pdf`,
+        content: Buffer.from(correction.finalized_pdf_b64, 'base64'),
+        contentType: 'application/pdf',
+      },
+    ];
+    // ZUGFeRD embeds the CII in the hybrid PDF; XRechnung sends it beside.
+    if (header.invoice_format === 'xrechnung' && correction.finalized_xml)
+      attachments.push({
+        filename: `Stornorechnung-${correction.number}.xml`,
+        content: correction.finalized_xml,
+        contentType: 'application/xml',
+      });
+    const sellerName = snapStr(header.seller_snapshot, 'name');
+    const evidence = {
+      document: 'invoice_correction',
+      invoice_id: header.id,
+      invoice_number: header.number,
+      correction_id: correction.id,
+      correction_number: correction.number,
+      invoice_format: header.invoice_format,
+      pdf_sha256: correction.pdf_sha256,
+      xml_sha256: attachments.length > 1 ? correction.xml_sha256 : null,
+    };
+    return {
+      correctionId: correction.id,
+      from: sellerName,
+      message: {
+        to,
+        cc: copies.cc,
+        bcc: copies.bcc,
+        subject: `Stornorechnung ${correction.number} zur Rechnung ${header.number} – ${sellerName}`,
+        text: composeCorrectionEmailText(
+          correction.number,
+          correction.issue_date,
+          header.number,
+          header.issue_date,
+          header.status === 'cancelled',
+          sellerName,
+        ),
+        attachments,
+      },
+      evidence,
+    };
+  }
+
+  /** Explicit send of the archived Stornobeleg over the shared audited SES
+   * path: recipient policy, copies, quota, one attempt per key, no retry. */
+  async sendCorrection(id: string, dto: SendCorrectionDto, actor: string) {
+    assertIdempotencyKey(dto.idempotency_key);
+    const key = dto.idempotency_key.toLowerCase();
+    const reservation = await this.databaseService.transaction(async (tx) => {
+      await lockEmailQuota(tx);
+      const correction = await this.readCorrection(tx, id);
+      const attempts = await auditedEmailAttempts(
+        tx,
+        'invoice_correction',
+        correction.id,
+      );
+      const known = attempts.find((a) => a.idempotency_key === key);
+      if (known) {
+        // Reading a past outcome does not grant permission for another submission.
+        const { message } = await this.prepareCorrectionEmailTx(
+          tx,
+          id,
+          dto,
+          true,
+        );
+        if (
+          message.to !== known.to ||
+          !isDeepStrictEqual(message.cc, known.cc) ||
+          !isDeepStrictEqual(message.bcc, known.bcc)
+        )
+          throw new ConflictException({ error: 'idempotency_conflict' });
+        return { kind: 'known' as const, attempt: known };
+      }
+      const used = await tx.execute(sql`select 1 from audit_events
+        where tenant_id=${tenantId()} and action='invoice.send_attempt'
+          and lower(after->>'idempotency_key')=${key}
+          and not (entity='invoice_correction' and entity_id=${correction.id}::uuid)
+        limit 1`);
+      if (used.rows.length)
+        throw new ConflictException({ error: 'idempotency_conflict' });
+      if (
+        attempts.some((a) => a.status === 'sending' || a.status === 'unknown')
+      )
+        throw new ConflictException({ error: 'correction_send_blocked' });
+      const prepared = await this.prepareCorrectionEmailTx(
+        tx,
+        id,
+        dto,
+        currentTenant().role === 'owner' &&
+          allowFreeRecipientsFromEnv(process.env),
+      );
+      const config = emailConfig();
+      const attempt = await reserveEmailAttempt(
+        tx,
+        { entity: 'invoice_correction', id: prepared.correctionId, actor },
+        {
+          to: prepared.message.to,
+          cc: prepared.message.cc,
+          bcc: prepared.message.bcc,
+          idempotencyKey: dto.idempotency_key,
+          evidence: prepared.evidence,
+        },
+      );
+      return { kind: 'reserved' as const, prepared, config, attempt };
+    });
+    if (reservation.kind === 'known')
+      return {
+        ok: true as const,
+        delivery_status: reservation.attempt.status,
+        delivery_attempt: reservation.attempt,
+      };
+    const { prepared, config, attempt } = reservation;
+    const target = {
+      entity: 'invoice_correction' as const,
+      id: prepared.correctionId,
+      actor,
+    };
+    await deliverAuditedEmail(
+      this.databaseService,
+      target,
+      attempt,
+      config,
+      async (tx) => {
+        const current = await this.prepareCorrectionEmailTx(
+          tx,
+          id,
+          dto,
+          currentTenant().role === 'owner' &&
+            allowFreeRecipientsFromEnv(process.env),
+        );
+        if (!isDeepStrictEqual(current, prepared))
+          throw new ConflictException({ error: 'correction_send_changed' });
+        return {
+          from: composeEmailFrom(config.from, current.from),
+          message: current.message,
+          evidence: current.evidence,
+        };
+      },
+    );
+    const confirmed = (
+      await auditedEmailAttempts(this.db, 'invoice_correction', target.id)
+    ).find((entry) => entry.attempt === attempt);
+    if (!confirmed || confirmed.status !== 'provider_accepted')
+      throw new ConflictException({ error: 'email_delivery_state_unknown' });
+    return {
+      ok: true as const,
+      delivery_status: confirmed.status,
+      delivery_attempt: confirmed,
     };
   }
 

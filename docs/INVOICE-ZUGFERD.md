@@ -52,6 +52,8 @@ ZUGFeRD verwendet den bestehenden ausdrücklichen Versandauftrag mit dessen Empf
 
 Der vorhandene zulässige Stornoweg erzeugt bei einem ZUGFeRD-Original ebenfalls Hybrid-PDF und CII, mit Dokumenttyp `381`, Ursprungsnummer und Stornogrund. Der Stornobeleg übernimmt Texte, Rabatte und Sprache, aber kein Skonto (kein BT-20-Skontotext, kein `#SKONTO#`) und keine Lastschrift-Ankündigung. War das Original eine Lastschrift, nennt der Storno Überweisung (BT-81 58) mit der IBAN des Ausstellers; ohne gültige IBAN nennt das PDF keine Zahlungsart. Das ursprüngliche PDF/XML bleibt erhalten, ältere Stornobelege werden nicht neu erzeugt. Wirtschaftliche Zulässigkeit und Buchungswirkung bestimmt weiterhin der bestehende Korrekturvertrag.
 
+Der Stornobeleg wird ausdrücklich mit `POST /v1/invoices/:id/correction/send` (CLI `invoice correction send <invoice-id> --confirm-send --idempotency-key <uuid>`) versandt, über denselben Versandvertrag samt Empfängerpolicy, CC/BCC, Wiederholungsschutz, Tagesquote und Audit. Angehängt wird das archivierte Hybrid-PDF, bei XRechnung zusätzlich das Storno-XML; der Mailtext nennt Storno- und Originalnummer. Rechnung und Storno werden getrennt verfolgt, Original und Ersatzrechnung nicht im selben Versand gebündelt.
+
 Stornodownloads bleiben kompatibel unter `GET /v1/invoices/:id/correction/pdf` und `GET /v1/invoices/:id/correction/xrechnung`. Der historische Name des zweiten Pfads bezeichnet bei ZUGFeRD das archivierte Storno-CII, nicht eine Umwandlung in XRechnung.
 
 ## Technische Prüfung

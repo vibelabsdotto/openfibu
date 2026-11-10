@@ -104,6 +104,9 @@ const CONDITIONAL = {
     { when: { 'pending-tax': true, 'monthly-services': 'present' }, required: [...PENDING_TAX_APPLICATION_FLAGS, 'business-case', 'recipient-consent'], forbidden: PENDING_TAX_PERIOD_FLAGS, exactlyOne: ['format', 'invoice-format'], values: { 'confirm-application': true, 'confirm-incomplete': true } },
     { when: { 'pending-tax': null }, forbidden: PENDING_TAX_FLAGS },
   ],
+  'invoice correction send': [
+    { when: {}, required: ['idempotency-key', 'confirm-send'], values: { 'confirm-send': true } },
+  ],
   'invoice send': [
     { when: {}, mutuallyExclusive: ['format', 'invoice-format'] },
     ...['format', 'invoice-format'].flatMap((name) => [
@@ -224,6 +227,7 @@ const NOTES = {
   'invoice payment matches': 'Schreibfreie Prüfung eingehender Bankumsätze gegen offene Ausgangsrechnungen. decision auto heißt: genau eine offene Rechnung mit ihrer Nummer als eigenem Token im Verwendungszweck, Betrag gleich offener Rest, keine bestehende Zuordnung, kein Monatsleistungs- oder offener Steuerergänzungsfall. proposal (mehrdeutig, Teil-/Überzahlung, nur Betrag oder Name, Sonderfall) wird nie automatisch gebucht. Ohne --bank-id alle unzugeordneten Eingänge mit Treffer. Token-Scope read.',
   'invoice payment apply-match': 'Bucht genau einen auto-Treffer über den bestehenden Zahlungsvertrag (Bankkopf allozieren, Bank an Forderung). Vorschläge werden mit 409 payment_match_not_unique abgewiesen. Ein bereits zugeordneter Bankkopf liefert status already_allocated ohne neue Buchung. Vorher invoice payment matches --bank-id lesen, danach invoice show zurücklesen. Token-Scope write.',
   'invoice correction add': 'Korrektur und tatsächliche Geldrückzahlung sind getrennte Vorgänge.',
+  'invoice correction send': 'Versendet den archivierten Stornobeleg über Amazon SES: PDF (bei ZUGFeRD das Hybrid-PDF mit Storno-CII), bei XRechnung zusätzlich das Storno-XML. Eigener ausdrücklicher Auftrag mit --confirm-send und eigener UUID. Ohne --to geht er an die Käuferadresse der Rechnung; freie Empfänger nur Owner mit EMAIL_ALLOW_FREE_RECIPIENTS. Derselbe Schlüssel sendet nie erneut; sending und unknown sperren neue Schlüssel. Danach invoice correction show <invoice-id> --json lesen (send_attempts, delivery_status). Provider-Annahme ist kein Zustellnachweis. Die Ersatzrechnung wird getrennt mit invoice send versendet.',
   'invoice refund add': 'Erfasst belegte Geldrückzahlung. Idempotenzschlüssel unverändert wiederverwenden; keine blinden Wiederholungen.',
   'closing add': 'Speichert unveränderbaren Abschlussvorbereitungsstand, keinen abgeschlossenen HGB-Abschluss und keine Behördenannahme.',
   'closing calculate': 'Liest mehrere Berichte separat. Kein atomarer Snapshot und keine Festschreibung.',
@@ -260,19 +264,19 @@ function routePermissions(canonical, spec) {
 export function permissionText(p) {
   return `${p.role ? 'Owner; ' : ''}Token-Scopes ${p.tokenScopes.join(' und ')}${p.note ? ` (${p.note})` : ''}`;
 }
-const EMAIL_TO_COMMANDS = ['invoice send', 'invoice tax-supplement send', 'reminder preview', 'reminder send'];
+const EMAIL_TO_COMMANDS = ['invoice send', 'invoice correction send', 'invoice tax-supplement send', 'reminder preview', 'reminder send'];
 function option(name, command, spec, required) {
   const group = command.split(' ')[0];
   const noun = Object.entries(LIST_ALIASES).find(([, plural]) => plural === group)?.[0] ?? group;
   const choices = CHOICES[`${command}:${name}`] ?? CHOICES[`${noun}:${name}`] ?? ENUMS[name] ?? (BOOLEAN_VALUES.has(name) ? ['true', 'false'] : undefined);
   const versionHash = command === 'article update' && name === 'expected-version';
-  const type = BOOLEAN_FLAGS.has(name) ? 'boolean' : name === 'email' || (EMAIL_TO_COMMANDS.includes(command) && name === 'to') ? 'email' : ['cc', 'bcc'].includes(name) && ['invoice send', 'invoice tax-supplement send'].includes(command) ? 'email' : name === 'expected-updated-at' ? 'datetime' : versionHash ? 'string' : INTEGERS.has(name) || spec.integers?.includes(name) ? 'integer' : DECIMALS.has(name) ? 'decimal' : JSON_FLAGS.has(name) ? 'json' : BOOLEAN_VALUES.has(name) || spec.booleans?.includes(name) ? 'boolean-string' : ['url', 'instance'].includes(name) ? 'url' : ['file', 'out', 'token-file', 'password-file', 'logo-path'].includes(name) ? 'path' : /^(?:date|from|to|as-of|service-period-start|service-period-end)$|(?:-at|-date|-until)$/.test(name) ? 'date' : 'string';
+  const type = BOOLEAN_FLAGS.has(name) ? 'boolean' : name === 'email' || (EMAIL_TO_COMMANDS.includes(command) && name === 'to') ? 'email' : ['cc', 'bcc'].includes(name) && ['invoice send', 'invoice correction send', 'invoice tax-supplement send'].includes(command) ? 'email' : name === 'expected-updated-at' ? 'datetime' : versionHash ? 'string' : INTEGERS.has(name) || spec.integers?.includes(name) ? 'integer' : DECIMALS.has(name) ? 'decimal' : JSON_FLAGS.has(name) ? 'json' : BOOLEAN_VALUES.has(name) || spec.booleans?.includes(name) ? 'boolean-string' : ['url', 'instance'].includes(name) ? 'url' : ['file', 'out', 'token-file', 'password-file', 'logo-path'].includes(name) ? 'path' : /^(?:date|from|to|as-of|service-period-start|service-period-end)$|(?:-at|-date|-until)$/.test(name) ? 'date' : 'string';
   const nullable = (noun === 'booking' && ['tax-category', 'tax-subcase', 'tax-rate', 'input-tax-deduction-percent', 'input-tax-deduction-basis', 'input-tax-deduction-reason'].includes(name)) || (['invoice add', 'invoice update'].includes(command) && ['delivery-date', 'service-period-start', 'service-period-end'].includes(name));
   const taxSupplementConstraints = !command.startsWith('invoice tax-supplement ') ? {} :
     ['id', 'draft-id', 'supplement-id', 'idempotency-key'].includes(name) ? { format: 'uuid' } :
     name === 'reason' ? { minLength: 10, maxLength: 2000 } :
     name === 'expected-version' ? { minimum: 1, maximum: Number.MAX_SAFE_INTEGER } : {};
-  return { name, type, ...taxSupplementConstraints, ...(versionHash ? { pattern: '^[0-9a-f]{32}$' } : {}), ...(name === 'expected-snapshot-hash' ? { pattern: '^[0-9a-f]{64}$' } : {}), ...(name === 'cancel-reason' ? { maxLength: 2000 } : {}), ...(nullable ? { nullable: true, nullLiteral: 'null' } : {}), ...(['tax-category', 'tax-subcase'].includes(name) ? { valuesFrom: 'booking tax-cases --json' } : {}), ...(name === 'input-tax-deduction-percent' ? { minimum: 0, maximum: 100 } : {}), required: required.includes(name), repeatable: name === 'item' || (['cc', 'bcc'].includes(name) && ['invoice send', 'invoice tax-supplement send'].includes(command)) || (command.startsWith('contact ') && ['type', 'role'].includes(name)), ...(choices ? { enum: choices } : {}), ...(name === 'timeout-ms' || name === 'page' || name === 'limit' ? { minimum: 1, ...(name === 'limit' ? { maximum: 100 } : {}) } : {}), ...(['token', 'token-file', 'token-stdin', 'password-file'].includes(name) ? { sensitive: true } : {}) };
+  return { name, type, ...taxSupplementConstraints, ...(versionHash ? { pattern: '^[0-9a-f]{32}$' } : {}), ...(name === 'expected-snapshot-hash' ? { pattern: '^[0-9a-f]{64}$' } : {}), ...(name === 'cancel-reason' ? { maxLength: 2000 } : {}), ...(nullable ? { nullable: true, nullLiteral: 'null' } : {}), ...(['tax-category', 'tax-subcase'].includes(name) ? { valuesFrom: 'booking tax-cases --json' } : {}), ...(name === 'input-tax-deduction-percent' ? { minimum: 0, maximum: 100 } : {}), required: required.includes(name), repeatable: name === 'item' || (['cc', 'bcc'].includes(name) && ['invoice send', 'invoice correction send', 'invoice tax-supplement send'].includes(command)) || (command.startsWith('contact ') && ['type', 'role'].includes(name)), ...(choices ? { enum: choices } : {}), ...(name === 'timeout-ms' || name === 'page' || name === 'limit' ? { minimum: 1, ...(name === 'limit' ? { maximum: 100 } : {}) } : {}), ...(['token', 'token-file', 'token-stdin', 'password-file'].includes(name) ? { sensitive: true } : {}) };
 }
 function sample(o, command) {
   if (o.enum) return o.enum[0];

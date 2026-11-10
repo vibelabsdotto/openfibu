@@ -314,3 +314,25 @@ export class SendInvoiceDto {
   @MaxLength(254, { each: true })
   bcc?: string[];
 }
+
+/** Explicit send of the archived cancellation document (Stornobeleg). */
+export class SendCorrectionDto {
+  @IsUUID()
+  idempotency_key!: string;
+  @IsOptional()
+  @IsString()
+  @MaxLength(254)
+  to?: string;
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(INVOICE_COPY_LIMIT)
+  @IsString({ each: true })
+  @MaxLength(254, { each: true })
+  cc?: string[];
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(INVOICE_COPY_LIMIT)
+  @IsString({ each: true })
+  @MaxLength(254, { each: true })
+  bcc?: string[];
+}

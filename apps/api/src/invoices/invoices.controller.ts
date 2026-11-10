@@ -27,6 +27,7 @@ import {
   RefundDto,
   PaymentDto,
   PaymentMatchApplyDto,
+  SendCorrectionDto,
   SendInvoiceDto,
   ServiceEventDto,
   UpdateInvoiceDto,
@@ -269,6 +270,16 @@ export class InvoicesController {
   @Header('Content-Type', 'application/xml')
   async correctionXml(@Param('id') id: string) {
     return (await this.invoices.getCorrection(id)).finalized_xml;
+  }
+
+  @Post(':id/correction/send')
+  @HttpCode(200)
+  sendCorrection(
+    @Param('id') id: string,
+    @Body() dto: SendCorrectionDto,
+    @Auth() auth: AuthContext,
+  ) {
+    return this.invoices.sendCorrection(id, dto, auth.email);
   }
 
   @Post(':id/send')

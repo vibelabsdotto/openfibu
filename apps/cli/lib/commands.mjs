@@ -6,7 +6,7 @@
  */
 import { ApiError, UsageError, connect, download, request, upload } from "./client.mjs";
 import { booleanFlag, integerFlag, jsonFlag, LIST_FLAGS, listQuery } from "./fields.mjs";
-import { dateFlag, invoiceFinalizeBody, invoiceSendBody, invoiceTracking, invoiceDeliveryLabel, INVOICE_PDF_HELP, TAX_SUPPLEMENT_HELP, PENDING_TAX_FLAGS, positiveEuroFlag } from "./financial-commands.mjs";
+import { dateFlag, invoiceCorrectionSendBody, invoiceFinalizeBody, invoiceSendBody, invoiceTracking, invoiceDeliveryLabel, INVOICE_PDF_HELP, TAX_SUPPLEMENT_HELP, PENDING_TAX_FLAGS, positiveEuroFlag } from "./financial-commands.mjs";
 import { BOOKING_TAX_HELP, BOOKING_TAX_FLAGS, bookingLifecycleLabel, bookingTaxFields, bookingTaxLines, copyBookingTax, sameBookingId, validateBookingFilters, writeBooking } from "./booking-tax.mjs";
 import { draftDetails, draftFields, draftItemInput, invoiceVersion, INVOICE_REQUIRED_FIELDS_HELP } from "./invoice-inputs.mjs";
 import { monthlyFinalizeBody, monthlyPaymentBody, MONTHLY_PAYMENT_FLAGS, MONTHLY_SERVICE_HELP } from "./invoice-monthly-commands.mjs";
@@ -171,6 +171,7 @@ export const COMMAND_FLAGS = {
   "invoice finalize": [...GLOBAL_FLAGS, "id", "format", "invoice-format", "business-case", "recipient-consent", "force", "pending-tax", ...PENDING_TAX_FLAGS],
   "invoice rm": [...GLOBAL_FLAGS, "id"],
   "invoice send": [...GLOBAL_FLAGS, "id", "to", "cc", "bcc", "force", "pending-tax", "idempotency-key", "confirm-send"],
+  "invoice correction send": [...GLOBAL_FLAGS, "id", "to", "cc", "bcc", "idempotency-key", "confirm-send"],
   "invoice payment": GLOBAL_FLAGS,
   "invoice payment add": [...GLOBAL_FLAGS, "id", "amount", "booking-id", "bank-account-id", "paid-at"],
   "invoice pdf": [...GLOBAL_FLAGS, "id", "out"],
@@ -1123,6 +1124,10 @@ Usage:
   openfibu invoice correction add <id> --issue-date YYYY-MM-DD
       --legal-ground agreed_repayment --reason <grund> --document-id <uuid>
       --vat-pending-account-id <uuid> [--idempotency-key <uuid>]
+  openfibu invoice correction show <id>   (Storno mit send_attempts und delivery_status)
+  openfibu invoice correction send <id> --confirm-send --idempotency-key <uuid>
+      [--to <email>] [--cc <email>]... [--bcc <email>]...
+      versendet den archivierten Stornobeleg (PDF, bei XRechnung zusätzlich XML)
   openfibu invoice refunds <id>
   openfibu invoice refund add <id> --source-payment-id <uuid>
       --kind consideration|overpayment --amount <eur> --refunded-at YYYY-MM-DD
@@ -1300,6 +1305,21 @@ export async function cmdInvoiceSend(args, ctx) {
     throw error;
   }
   emit(ctx, data?.delivery_status !== undefined || body.idempotency_key || body.force ? `Originalversand ${id}: ${invoiceDeliveryLabel(data?.delivery_status)}` : `✓ Rechnung versendet ${id}`, data);
+}
+
+export async function cmdInvoiceCorrectionSend(args, ctx) {
+  checkUnknownFlags("invoice correction send", args);
+  const id = positionalId(args, "openfibu invoice correction send needs <invoice-id>");
+  const body = invoiceCorrectionSendBody({ ...args, id });
+  const { url, key } = connect(args.instance);
+  let data;
+  try {
+    data = await request(url, { method: "POST", path: `/v1/invoices/${encodeURIComponent(id)}/correction/send`, body, token: key });
+  } catch (error) {
+    if (error instanceof ApiError) error.message += '\nVersandausgang ggf. unklar. Schlüssel und Payload beibehalten; mit invoice correction show <invoice-id> --json zurücklesen. Nicht automatisch wiederholen oder einen neuen Schlüssel wählen.';
+    throw error;
+  }
+  emit(ctx, `Stornoversand ${id}: ${invoiceDeliveryLabel(data?.delivery_status)}`, data);
 }
 
 export async function cmdInvoicePaymentAdd(args, ctx) {

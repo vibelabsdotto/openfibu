@@ -7,7 +7,7 @@ import { emailConfig, sendEmail, type EmailResult } from '../common/ses';
 import { emailDailyLimitFromEnv } from './email-policy';
 
 type EmailTarget = {
-  entity: 'invoice' | 'reminder';
+  entity: 'invoice' | 'reminder' | 'invoice_correction';
   id: string;
   actor: string;
 };

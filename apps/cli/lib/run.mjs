@@ -38,6 +38,7 @@ export const HANDLERS = {
   'invoice add': C.cmdInvoiceAdd, 'invoice update': C.cmdInvoiceUpdate,
   'invoice finalize': C.cmdInvoiceFinalize, 'invoice rm': C.cmdInvoiceRm,
   'invoice send': C.cmdInvoiceSend, 'invoice payment add': C.cmdInvoicePaymentAdd,
+  'invoice correction send': C.cmdInvoiceCorrectionSend,
   'invoice pdf': (a, c) => C.cmdInvoiceFile(a, c, 'pdf'), 'invoice xml': (a, c) => C.cmdInvoiceFile(a, c, 'xml'),
   quotes: (a, c) => C.cmdInvoices(a, c, 'quote'),
   'quote add': (a, c) => C.cmdInvoiceAdd(a, c, 'quote'),

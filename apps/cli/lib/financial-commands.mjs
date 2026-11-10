@@ -572,6 +572,23 @@ export function invoiceSendBody(args) {
   return body;
 }
 
+/** Stornoversand: immer eigener ausdrücklicher Auftrag mit eigener UUID. */
+export function invoiceCorrectionSendBody(args) {
+  if (args['confirm-send'] !== true) throw new UsageError('Stornoversand verlangt --confirm-send');
+  uuid(args.id ?? args._positional?.[0], 'id');
+  const body = { idempotency_key: uuid(args['idempotency-key'], 'idempotency-key') };
+  if (args.to !== undefined) {
+    if (typeof args.to !== 'string' || args.to.trim() !== args.to || args.to.length > 254 || !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(args.to)) throw new UsageError('--to erwartet genau eine unveränderte E-Mail-Adresse ohne Leerraum');
+    body.to = args.to;
+  }
+  for (const name of ['cc', 'bcc']) {
+    if (args[name] === undefined) continue;
+    body[name] = copyList(args[name], name);
+  }
+  assertCopyLimit(body);
+  return body;
+}
+
 function assertCopyLimit(body) {
   if ((body.cc?.length ?? 0) + (body.bcc?.length ?? 0) > 10)
     throw new UsageError('--cc und --bcc erlauben zusammen höchstens 10 Adressen');
