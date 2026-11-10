@@ -203,8 +203,9 @@ const incoming = (legalBasis: string): Partial<TaxCase> => ({
   sources: [SOURCE, legalBasis],
 });
 
-/** The 52 ticket labels are preserved verbatim. Support is combination-specific;
- * a reference key never grants permission to post, report or export a special case.
+/** The 52 ticket labels are preserved verbatim; later cases are appended at the
+ * end. Support is combination-specific; a reference key never grants permission
+ * to post, report or export a special case.
  */
 export const TAX_CASES: TaxCase[] = [
   entry('domestic-sale', 'Steuerpflichtiger Inlandsumsatz', {
@@ -1071,10 +1072,37 @@ export const TAX_CASES: TaxCase[] = [
           'realized-exchange-difference',
           'Realisierte Kursdifferenz bei Ausgleich in Fremdwährung',
         ),
+        sub(
+          'shareholder-clearing',
+          'Verrechnung von Forderung und Verbindlichkeit gegenüber dem Gesellschafter',
+        ),
       ],
       required_fields: ['tax_subcase'],
       support: { ...CORE_SUPPORT },
       blocking_reason: null,
+      datev: { path: 'account', reference_keys: [] },
+    },
+  ),
+  // The employee's work is not a taxable supply (§ 1, § 2 UStG): salary is
+  // personnel expense, never input VAT. Contribution liability and payroll
+  // tax are not derived here; the payslip supplies every amount.
+  entry(
+    'non-taxable-payroll',
+    'Nicht umsatzsteuerbarer Lohn- und Gehaltsaufwand',
+    {
+      subcases: [
+        sub(
+          'payroll-accrual',
+          'Lohn- und Gehaltsabrechnung (Aufwand an Verbindlichkeit)',
+        ),
+      ],
+      required_fields: ['tax_subcase'],
+      support: { ...CORE_SUPPORT },
+      blocking_reason: null,
+      sources: [
+        SOURCE,
+        'DATEV-Kontenrahmen SKR 04, Art.-Nr. 11175, gültig für 2025: 6020, 6024, 6027, 6110, 3720, 3730, 3740',
+      ],
       datev: { path: 'account', reference_keys: [] },
     },
   ),
@@ -1563,6 +1591,22 @@ function bank(number: string | null | undefined, framework: string): boolean {
       : framework === '03' && /^12\d{2}$/.test(number))
   );
 }
+/** SKR04 balance accounts settled by a pure bank payment, besides transit,
+ * clearing, capital and payables: receivable from and liability to the GmbH
+ * shareholder (1307, 3510), payroll liabilities (3720 net pay, 3730 wage and
+ * church tax incl. solidarity surcharge, 3740 social security) and VAT
+ * prepayments (3820). DATEV-Kontenrahmen SKR 04, Art.-Nr. 11175. The tax
+ * effect lies in the booking that created the item, never in its settlement.
+ */
+export const SETTLEMENT_ACCOUNTS_SKR04 = [
+  '1307',
+  '3510',
+  '3720',
+  '3730',
+  '3740',
+  '3820',
+] as const;
+const SETTLEMENT_SKR04 = new Set<string>(SETTLEMENT_ACCOUNTS_SKR04);
 /** Only a bank/clearing or bank/personal-account balance pair is a payment.
  * Account numbers/frameworks are supplied by same-tenant DB joins, not a DTO.
  */
@@ -1580,7 +1624,8 @@ function paymentPair(row: TaxCaseRow): boolean {
     (/^[1-9]\d{4}$/.test(number) ||
       bank(number, framework) ||
       (framework === '04'
-        ? ['1298', '1360', '1460', '3300'].includes(number)
+        ? ['1298', '1360', '1460', '3300'].includes(number) ||
+          SETTLEMENT_SKR04.has(number)
         : ['1360'].includes(number)));
   return (
     (bank(row.coa_number, framework) && counterpart(row.counter_coa_number)) ||
@@ -1589,9 +1634,18 @@ function paymentPair(row: TaxCaseRow): boolean {
 }
 /** SKR04 accounts reserved for exchange differences (Währungsumrechnung). */
 const EXCHANGE_DIFFERENCE_ACCOUNTS = ['4840', '6880'];
+/** Payroll accrual, DATEV SKR04 (Art.-Nr. 11175): Gehälter, Geschäftsführer-
+ * gehälter der GmbH-Gesellschafter, Geschäftsführergehälter; employer social
+ * security 6110 only against 3740. Whether a contribution is owed at all
+ * (e.g. a controlling shareholder-director) is a fact of the payslip.
+ */
+const PAYROLL_EXPENSE_SKR04 = ['6020', '6024', '6027'];
+const PAYROLL_SOCIAL_EXPENSE_SKR04 = '6110';
+const PAYROLL_LIABILITY_SKR04 = ['3720', '3730', '3740'];
 /** Realised exchange difference: loss Soll 6880 or gain Haben 4840 against the
  * bank, transit/clearing or personal/payables account whose foreign-currency
- * item was settled. Same counterpart set as a payment, without capital 1298.
+ * item was settled: the original payment counterparts, without capital 1298
+ * and without the later settlement accounts (SETTLEMENT_SKR04).
  */
 function exchangeDifferencePair(row: TaxCaseRow): boolean {
   if (!sameFramework(row, '04') || row.coa_number === row.counter_coa_number)
@@ -1887,6 +1941,32 @@ export function taxCaseIssues(row: TaxCaseRow, step: TaxStep): TaxIssue[] {
     return issues;
   }
   if (fields.tax_category === 'non-taxable-outside-exchange') {
+    const nonTaxable =
+      row.type === 'entry' &&
+      row.currency === 'EUR' &&
+      fields.tax_rate_status === 'not-applicable' &&
+      fields.input_tax_deduction === 'not-applicable' &&
+      row.tax_amount === 0;
+    if (fields.tax_subcase === 'shareholder-clearing') {
+      // Offsetting the shareholder's debt against the company's debt to him.
+      // Bank settlements of 1307/3510 stay pure payments (SETTLEMENT_SKR04).
+      if (
+        !nonTaxable ||
+        row.posting_kind !== 'manual' ||
+        !sameFramework(row, '04') ||
+        !(pair(row, '3510', '1307') || pair(row, '1307', '3510'))
+      )
+        add(
+          'invalid_shareholder_clearing',
+          'Die Gesellschafter-Verrechnung erfordert eine manuelle EUR-Buchung im SKR04 zwischen 3510 (Verbindlichkeiten gegenüber Gesellschaftern) und 1307 (Forderungen gegen GmbH-Gesellschafter), ohne Umsatzsteuer. Zahlungen über die Bank sind die Rolle payment ohne Steuerfall.',
+        );
+      if (row.amount === 0 || (row.amount < 0 && !text(row.reversal_of)))
+        add(
+          'shareholder_clearing_reversal_reference_required',
+          'Eine negative Verrechnung benötigt den belegten Stornobezug; ein Nullbetrag ist keine Verrechnung.',
+        );
+      return issues;
+    }
     const emergence =
       row.posting_kind === 'manual' &&
       sameFramework(row, '04') &&
@@ -1894,12 +1974,8 @@ export function taxCaseIssues(row: TaxCaseRow, step: TaxStep): TaxIssue[] {
     const contribution =
       purePayment && sameFramework(row, '04') && pair(row, '1800', '1298');
     if (
-      row.type !== 'entry' ||
-      row.currency !== 'EUR' ||
+      !nonTaxable ||
       fields.tax_subcase !== 'share-capital-contribution' ||
-      fields.tax_rate_status !== 'not-applicable' ||
-      fields.input_tax_deduction !== 'not-applicable' ||
-      row.tax_amount !== 0 ||
       (!emergence && !contribution)
     )
       add(
@@ -1910,6 +1986,37 @@ export function taxCaseIssues(row: TaxCaseRow, step: TaxStep): TaxIssue[] {
       add(
         'capital_reversal_reference_required',
         'Kapitalminderung benötigt den belegten Stornobezug; ein Nullbetrag ist kein Kapitalvorgang.',
+      );
+    return issues;
+  }
+  if (fields.tax_category === 'non-taxable-payroll') {
+    // Accrual from the payslip only. Paying net pay, wage tax or social
+    // security is a pure payment (SETTLEMENT_SKR04), without a tax case.
+    const debit = row.coa_number ?? '',
+      credit = row.counter_coa_number ?? '';
+    const accrual =
+      (PAYROLL_EXPENSE_SKR04.includes(debit) &&
+        PAYROLL_LIABILITY_SKR04.includes(credit)) ||
+      (debit === PAYROLL_SOCIAL_EXPENSE_SKR04 && credit === '3740');
+    if (
+      row.type !== 'entry' ||
+      row.posting_kind !== 'manual' ||
+      row.currency !== 'EUR' ||
+      fields.tax_subcase !== 'payroll-accrual' ||
+      fields.tax_rate_status !== 'not-applicable' ||
+      fields.input_tax_deduction !== 'not-applicable' ||
+      row.tax_amount !== 0 ||
+      !sameFramework(row, '04') ||
+      !accrual
+    )
+      add(
+        'invalid_payroll_accrual',
+        'Lohn- und Gehaltsaufwand erfordert eine manuelle EUR-Buchung im SKR04: Soll 6020, 6024 oder 6027 an Haben 3720, 3730 oder 3740, beziehungsweise Soll 6110 an Haben 3740, ohne Umsatzsteuer. Auszahlung und Abführung sind die Rolle payment ohne Steuerfall.',
+      );
+    if (row.amount === 0 || (row.amount < 0 && !text(row.reversal_of)))
+      add(
+        'payroll_reversal_reference_required',
+        'Ein negativer Lohnaufwand benötigt den belegten Stornobezug; ein Nullbetrag ist keine Lohnbuchung.',
       );
     return issues;
   }

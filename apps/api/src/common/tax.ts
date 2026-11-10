@@ -454,6 +454,7 @@ export function aggregateUstva(
       !TECHNICAL.has(kind) &&
       kind !== 'payment' &&
       r.tax_category !== 'non-taxable-outside-exchange' &&
+      r.tax_category !== 'non-taxable-payroll' &&
       (kind === 'manual' ||
         kind === 'import' ||
         kind === 'invoice-refund' ||

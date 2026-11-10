@@ -245,6 +245,8 @@ const issueLabels: Record<string, string> = {
   invalid_capital_classification: "Die Kapital-Klassifikation ist nicht ausreichend belegt.",
   invalid_non_taxable_capital: "Die Angaben zur nicht umsatzsteuerbaren Kapitalentstehung sind widersprüchlich.",
   invalid_exchange_difference: "Die Angaben zur realisierten Kursdifferenz sind widersprüchlich.",
+  invalid_shareholder_clearing: "Die Angaben zur Gesellschafter-Verrechnung sind widersprüchlich.",
+  invalid_payroll_accrual: "Die Angaben zum Lohn- und Gehaltsaufwand sind widersprüchlich.",
   exchange_difference_account_reserved: "Auf 4840/6880 ist nur die realisierte Kursdifferenz zulässig.",
   foreign_currency_without_eur_basis: "Für die Fremdwährungsbuchung fehlt eine bestätigte EUR-Basis.",
   invoice_tax_method_mismatch: "Die Besteuerungsart der Rechnung passt nicht zur gewählten Berechnung.",

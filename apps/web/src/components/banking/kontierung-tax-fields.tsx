@@ -79,11 +79,13 @@ function decimal(value: string, label: string, max?: number): { value?: number; 
   return { value: result }
 }
 
-/** Only an SKR04 bank account against bank, transit, capital, payables or a
- * five-digit personal account is a pure payment (server rule paymentPair). */
+/** Only an SKR04 bank account against bank, transit, capital, payables, a
+ * five-digit personal account or a settlement account (shareholder 1307/3510,
+ * payroll 3720/3730/3740, VAT prepayment 3820) is a pure payment (server rule
+ * paymentPair). */
 export function isPaymentPair(debit: string, credit: string): boolean {
   const bank = (number: string) => /^18\d{2}$/.test(number)
-  const counterpart = (number: string) => /^[1-9]\d{4}$/.test(number) || bank(number) || ["1298", "1360", "1460", "3300"].includes(number)
+  const counterpart = (number: string) => /^[1-9]\d{4}$/.test(number) || bank(number) || ["1298", "1360", "1460", "3300", "1307", "3510", "3720", "3730", "3740", "3820"].includes(number)
   return debit !== credit && ((bank(debit) && counterpart(credit)) || (bank(credit) && counterpart(debit)))
 }
 
