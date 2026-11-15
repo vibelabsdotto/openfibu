@@ -1,0 +1,128 @@
+# Feature-Map OpenFibu
+
+Gemeinsames Vokabular für Runtime-Verifikation. Ein Feature gilt als fertig, wenn sein Abnahmekriterium gegen die laufende lokale App (Web 3020, API 3120, Dev-DB 55436) nachgewiesen ist (Screenshot, CLI-Ausgabe oder HTTP-Status). Start siehe `AGENTS.md`, Abschnitt Lokaler Start. Fachbegriffe stehen in `docs/GLOSSARY.md`.
+
+Zugang: **Login** heißt Session im Web, lokal über den Button im Block "Dev-Zugang" auf `/sign-in`. **Token** heißt CLI-Zugriff mit `va_`-Token und Scope (`read`, `write`, `admin`), nur gegen die lokale Instanz. Alle Web-Routen unten außer Abschnitt "Auth" und `/health` leiten ohne Session auf `/sign-in`.
+
+Stand: abgeleitet aus `apps/web/src/app`, `apps/web/src/components`, `apps/api/src` (Controller) und `apps/cli/lib`. Bei neuen Routen, Tabs oder Controllern diese Datei im selben Zug ändern.
+
+## Web-App (`apps/web`, Paket `@openfibu/web`)
+
+Seitenleiste: Übersicht, Rechnungen, Belege, Umsätze, Buchhaltung, Steuern, Kontakte; unten Einstellungen (`/settings/company`) und Benutzermenü.
+
+### Übersicht
+
+| Feature | Ort | Zugang | Abnahmekriterium |
+| --- | --- | --- | --- |
+| Dashboard mit Finanzübersicht, Steuerübersicht, Bankkarten, Rechnungskarten, Arbeitsliste | `/`, `app/page.tsx`, `components/dashboard/` | Login | `/` zeigt Überschrift "Übersicht"; jede Karte lädt Daten oder eine Fehlermeldung, kein Dauer-Spinner; Werte stimmen mit `openfibu --json dashboard` überein |
+
+### Rechnungen
+
+| Feature | Ort | Zugang | Abnahmekriterium |
+| --- | --- | --- | --- |
+| Rechnungsliste mit Status-Filter, Jahresfilter, Suche | `/invoices`, Tab Rechnungen, `components/invoices/invoices-page.tsx` | Login | Liste zeigt die Rechnungen des Mandanten; Filter ändert die Zeilenzahl; Zeilenzahl passt zu `openfibu --json invoices` |
+| Rechnung anlegen und bearbeiten (Editor, Vorschau, Anhänge, Länder-, Empfänger- und Steuerfelder) | `/invoices`, Drawer, `invoice-editor.tsx`, `invoice-drawer.tsx` | Login, Schreibrecht | Neue Rechnung speichern, Seite neu laden, Rechnung erscheint mit gleichen Beträgen; Vorschau rendert PDF/Ansicht ohne Fehler |
+| Rechnung versenden | Zeilenmenü, `invoice-send-dialog.tsx` | Login, Schreibrecht, E-Mail-Versand nur mit leerem `SES_ACCESS_KEY_ID` lokal prüfen | Dialog öffnet, Pflichtfelder werden validiert; lokal kein echter Versand (Dev-DB enthält echte Kundenadressen) |
+| Steuerergänzungen je Rechnung und gesammelt | `tax-supplement-panel.tsx`, `tax-supplement-bulk.tsx` | Login, Schreibrecht | Panel zeigt unterstützte Fälle und fehlende Voraussetzungen; Sammelaktion meldet Ergebnis je Rechnung |
+| Angebote (Tab Angebote) | `/invoices`, `quote-editor.tsx` | Login | Angebot anlegen und in der Liste wiederfinden |
+| Mahnungen (Tab Überfällig) | `/invoices`, `reminders-tab.tsx`, `reminder-send-dialog.tsx` | Login | Offene Posten erscheinen; Versanddialog öffnet ohne Fehler |
+| Rechnungsvorlagen (Tab Vorlagen) | `/invoices`, `templates-tab.tsx`, `invoice-template-form.tsx` | Login | Vorlage speichern und im Editor auswählbar |
+| Löschen mit Wiederherstellung | Zeilenmenü, `RemovalRecovery` | Login, Schreibrecht | Entfernte Rechnung ist über die Wiederherstellung zurückholbar |
+
+### Belege
+
+| Feature | Ort | Zugang | Abnahmekriterium |
+| --- | --- | --- | --- |
+| Belegliste mit Filter Alle, Nicht verknüpft, Verknüpft und Jahresfilter | `/documents`, `components/documents/documents-page.tsx` | Login | Filter ändert Liste; Zählung passt zu `openfibu --json documents` |
+| Beleg hochladen, Vorschau, Details | Drawer, `document-drawer.tsx`, `document-file-field.tsx`, `document-preview.tsx` | Login, Schreibrecht | Upload erscheint in der Liste, Vorschau zeigt die Datei; Download liefert identische Bytes |
+| Beleg mit Umsatz, Buchung oder Rechnung verknüpfen | `document-linking.tsx` | Login, Schreibrecht | Beleg wechselt nach Verknüpfung in "Verknüpft" und ist am Ziel sichtbar |
+| Beleg löschen | `document-delete.tsx` | Login, Schreibrecht | Beleg verschwindet aus der Liste; Verknüpfungen werden abgelehnt oder aufgelöst mit Meldung |
+
+### Umsätze (Banking)
+
+| Feature | Ort | Zugang | Abnahmekriterium |
+| --- | --- | --- | --- |
+| Umsatzliste (Tab Umsätze) mit Zeilenmenü und Detail-Drawer | `/transactions`, `components/banking/transactions-page.tsx`, `transaction-drawer.tsx` | Login | Banktransaktionen mit Betrag, Datum, Status; Drawer öffnet Details |
+| Kontierung (Buchung aus Umsatz, Steuerfelder) | `kontierung-form.tsx`, `kontierung-tax-fields.tsx` | Login, Schreibrecht | Gebuchter Umsatz erscheint als Buchung unter `/bookkeeping` |
+| Umsatz einer Rechnung, einem Eintrag, einer Verbindlichkeit oder einem Zahlungsbeleg zuordnen | `invoice-assign-form.tsx`, `entry-assign-form.tsx`, `liability-settle-form.tsx`, `payment-document-form.tsx` | Login, Schreibrecht | Zuordnung ändert Status der Rechnung bzw. offenen Posten nachvollziehbar |
+| Bankabruf und Importvorschau (Tab Bankabruf) | `import-preview.tsx` | Login, Schreibrecht, FinTS-Zugang | Vorschau listet neue Umsätze vor dem Schreiben; ohne Zugang erscheint ein klarer Hinweis |
+| Bankzugänge und Kontenzuordnung (Tab Bankzugänge) | `new-bank-connection.tsx`, `bank-account-mapping.tsx`, `banking-settings.tsx` | Login, Admin | Verbindungen mit Status "verbunden" bzw. "nicht verbunden" sichtbar |
+
+### Buchhaltung
+
+| Feature | Ort | Zugang | Abnahmekriterium |
+| --- | --- | --- | --- |
+| Journal (Tab Buchungen, URL ohne `tab`) | `/bookkeeping`, `components/bookkeeping/journal-tab.tsx`, `journal-drawer.tsx` | Login | Buchungen mit Betrag, Konto, Status; Drawer zeigt Positionen und Belege |
+| Buchung anlegen, stornieren, entfernen | `posting-dialog.tsx`, `booking-reverse-drawer.tsx`, `record-removal.tsx` | Login, Schreibrecht | Neue Buchung erscheint im Journal; Storno erzeugt Gegenbuchung statt Änderung |
+| Monatsübersicht (`?tab=months`) mit Periodensperre | `months-tab.tsx`, `period-lock-dialog.tsx`, `period-unlock-drawer.tsx` | Login, Admin für Sperren | Gesperrter Monat lehnt Schreiben ab; Entsperren verlangt Grund |
+| Anlagen und Abschreibung (`?tab=assets`) | `assets-tab.tsx`, `asset-create-drawer.tsx`, `asset-schedule.tsx` | Login, Schreibrecht | Anlage mit Abschreibungsplan sichtbar; Plan stimmt mit `openfibu --json assets` überein |
+| Jahresabschluss (`?tab=closing`) | `closings-section.tsx` | Login | Abschlussstände je Jahr sichtbar, archivierte Stände bleiben unverändert |
+
+### Steuern
+
+| Feature | Ort | Zugang | Abnahmekriterium |
+| --- | --- | --- | --- |
+| Umsatzsteuervoranmeldung (Tab Umsatzsteuer, Standard) mit Monats- oder Quartalswahl, Prüfung, Abgabe | `/reports`, `components/taxes/ustva-table.tsx`, `ustva-review.tsx`, `ustva-filing.tsx` | Login | Zeitraum wählbar; Tabelle zeigt Kennzahlen; Prüfung nennt fehlende Voraussetzungen; Abgabeakte wird nicht still ersetzt |
+| Bilanz und GuV (`?tab=balance`) | `balance-section.tsx` | Login | Werte stimmen mit `openfibu --json reports` überein |
+| EÜR (`?tab=euer`) | `euer-section.tsx` | Login | Summen stimmen mit `openfibu --json` EÜR-Ausgabe überein |
+| Z3-Export (`?tab=z3`) | `z3-export-section.tsx` | Login | Export startet und liefert Datei oder maschinenlesbaren Ablehnungsgrund |
+
+### Kontakte und Produkte
+
+| Feature | Ort | Zugang | Abnahmekriterium |
+| --- | --- | --- | --- |
+| Kontakte (Standard) | `/contacts`, `components/company-data/company-data-page.tsx`, `contact-drawer.tsx` | Login | Kontakt anlegen, speichern, in der Liste finden; stimmt mit `openfibu --json contacts` überein |
+| Produkte (`?tab=products`) | `product-drawer.tsx` | Login | Produkt anlegen und im Rechnungseditor wählbar |
+
+### Einstellungen
+
+| Feature | Ort | Zugang | Abnahmekriterium |
+| --- | --- | --- | --- |
+| Unternehmen: Stammdaten, Logo, Profil | `/settings/company`, `components/company-data/company-profile-settings.tsx`, `editor-logo.tsx` | Login, Admin | Änderung speichern, neu laden, Wert bleibt |
+| Benutzer und Zugriff: Benutzer, Einladungen | `/settings/users`, `components/settings/users-settings.tsx`, `invitations-list.tsx` | Login, Inhaber | Einladung erscheint als offen; Rolle owner oder member sichtbar |
+| API-Tokens | `/settings/tokens`, `components/token-settings.tsx` | Login | Token mit Scope und Ablauf anlegen; Klartext nur einmal sichtbar; Widerruf setzt `revokedAt` |
+| Profil | `/settings/profile`, `components/settings/profile-settings.tsx` | Login | Name und Passwort ändern, Meldung erscheint |
+
+### Auth und Betrieb
+
+| Feature | Ort | Zugang | Abnahmekriterium |
+| --- | --- | --- | --- |
+| Anmelden, lokal mit Dev-Zugang | `/sign-in`, `components/dev-login.tsx` | offen | Mit Session leitet `/sign-in` auf `/` um; Dev-Zugang-Block nur im Next-Dev-Modus |
+| Erstbesitzer anlegen | `/bootstrap`, `bootstrap-form.tsx` | offen, nur solange kein Inhaber existiert | Nach Anlage ist die Seite nicht mehr nutzbar |
+| Registrierung, Einladung annehmen, Passwort zurücksetzen | `/sign-up`, `/accept-invitation`, `/reset-password` | offen mit Token | Ungültiger Token zeigt klare Fehlermeldung statt leerer Seite |
+| Gesundheitsprüfung | `/health` (Web), `GET :3120/health` (API) | offen | Web 200; API `ok:true, db:true` |
+| Fehlerseite | `app/error.tsx` | automatisch | Erzwungener Fehler zeigt Fehlerseite mit Wiederholen |
+
+## API (`apps/api`, Basis `/v1`)
+
+Gleicher Fachvertrag wie Web und CLI, definiert in `docs/CONTRACT.md`. Abnahme: Endpunkt antwortet mit dem dokumentierten Status und Schema; Schreibaktionen lesen exakt zurück.
+
+| Bereich | Ressourcen (Controller) | Zugang |
+| --- | --- | --- |
+| Stammdaten | `contacts`, `articles`, `categories`, `number-ranges`, `skr`, `asset-categories` | Token read bzw. write |
+| Belege und Rechnungen | `documents`, `invoices`, `quotes`, `invoice-templates`, `reminders`, `open-items` | Token read bzw. write |
+| Bank | `bank-accounts`, `banking` | Token, Admin für Zugänge |
+| Buchhaltung | `bookings`, `assets`, `periods`, `closings` | Token write, Sperren Admin |
+| Steuern und Berichte | `ustva`, `euer`, `reports`, `filings`, `export`, `dashboard`, `stats` | Token read |
+| Zugriff | `users`, `tokens`, Auth (Better Auth), `GET /health`, `GET /v1` | Session bzw. Token |
+
+## CLI (`apps/cli`, Befehl `openfibu`)
+
+| Feature | Ort | Abnahmekriterium |
+| --- | --- | --- |
+| Lesen und Schreiben aller API-Ressourcen mit `--json` | `bin/openfibu.js`, `lib/*-commands.mjs` | `node apps/cli/bin/openfibu.js --instance http://localhost:3020 --json contacts` liefert JSON; Exit-Code 0 |
+| Befehlskatalog und Diagnose | `commands`, `doctor`, `docs llms`, `config`, `context` | `commands` listet alle Befehle; `doctor` prüft nur `/health` und `/v1/stats` |
+| Konfiguration | `~/.config/openfibu/`, `./.accounting/accounting.json`, `ACCOUNTING_INSTANCE` | Lokale Instanz explizit setzen; Prod nie |
+
+## Website (`apps/website`, Paket `@openfibu/website`)
+
+Eigenständig, nicht Teil der Root-Gates. Build: `npm run build --workspace apps/website`.
+
+| Feature | Ort | Zugang | Abnahmekriterium |
+| --- | --- | --- | --- |
+| Landingpage | `/`, `src/app/page.tsx` | offen | Seite lädt; Anker `#monat` und Link auf `/blog` funktionieren |
+| Blog-Liste, Beitrag, RSS | `/blog`, `/blog/[slug]`, `/blog/rss.xml`, `content/blog/` | offen | Liste zeigt Beiträge; Beitrag rendert; RSS liefert gültiges XML |
+
+## Legacy
+
+`apps/legacy` (Paket `@openfibu/legacy`) ist Referenz, kein Pflichtgate und nicht in dieser Karte.

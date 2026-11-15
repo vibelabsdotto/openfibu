@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 
-/** Same-directory exclusive temporary file, private mode before any byte, atomic rename. */
+/** Same-directory exclusive scratch file, private mode before any byte, atomic rename. */
 export function writePrivate(file, contents) {
   let existing;
   try { existing = fs.lstatSync(file); } catch (error) { if (error.code !== 'ENOENT') throw error; }

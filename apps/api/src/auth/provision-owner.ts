@@ -29,7 +29,7 @@ export interface FirstOwnerInvitation extends FirstOwnerInvitationInput {
   role: 'owner';
 }
 
-/** Operator-only issuance. No password, temporary user or public signup path. */
+/** Operator-only issuance. No password, throwaway user or public signup path. */
 export async function issueFirstOwnerInvitation(
   database: DatabaseService,
   input: FirstOwnerInvitationInput,
