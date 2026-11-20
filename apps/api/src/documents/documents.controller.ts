@@ -68,7 +68,7 @@ export class DocumentsController {
     const { filename, bytes, media_type } = await this.documents.filePath(id);
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.attachment(filename);
-    if (media_type) res.type(media_type);
+    res.type(media_type);
     res.send(bytes);
   }
 

@@ -46,7 +46,12 @@ import { writeAudit } from '../common/audit';
 import type { CreateDocumentDto, UpdateDocumentDto } from './dto';
 import { analyzeUpload } from './invoice-format';
 import { extractPdfInvoiceXml, validateInvoiceXml } from './invoice-validation';
-import { assertQuota, assertUploadAllowed, sha256Hex } from './upload-rules';
+import {
+  assertInvoiceAttachmentAllowed,
+  assertQuota,
+  downloadMediaType,
+  sha256Hex,
+} from './upload-rules';
 import { formatNumber } from '../number-ranges/number-ranges.service';
 import { toEur, toMinor } from '../money';
 
@@ -512,7 +517,7 @@ export class DocumentsService {
     path: string;
     filename: string;
     bytes: Buffer;
-    media_type?: BankSourceDocument['media_type'];
+    media_type: string;
   }> {
     const doc = await this.get(id);
     if (doc.path === '') throw new NotFoundException({ error: 'not_found' });
@@ -548,6 +553,7 @@ export class DocumentsService {
       path: doc.path,
       filename: doc.filename || doc.number || doc.id,
       bytes,
+      media_type: downloadMediaType(bytes),
     };
   }
 
@@ -570,7 +576,7 @@ export class DocumentsService {
     )
       throw new BadRequestException({ error: 'invalid_filename' });
     const bytes = Buffer.from(file.buffer);
-    const media = assertUploadAllowed(bytes, file.originalname);
+    const media = assertInvoiceAttachmentAllowed(bytes, file.originalname);
     const hash = sha256Hex(bytes);
     const id = randomUUID();
     await this.databaseService.transaction(async (tx) => {

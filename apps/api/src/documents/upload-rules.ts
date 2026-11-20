@@ -138,6 +138,38 @@ export function assertUploadAllowed(
   return sniff;
 }
 
+/** Rechnungsanhänge gehen per Mail an Kunden: keine Archive oder Rohtexte. */
+export const INVOICE_ATTACHMENT_FORMATS: ReadonlySet<UploadFormat> = new Set([
+  'pdf',
+  'xml',
+  'png',
+  'jpeg',
+]);
+
+/** Belegprüfung plus engere Formatliste für versandfähige Rechnungsanhänge. */
+export function assertInvoiceAttachmentAllowed(
+  bytes: Buffer,
+  filename: string,
+): MagicSniff {
+  const sniff = assertUploadAllowed(bytes, filename);
+  if (!INVOICE_ATTACHMENT_FORMATS.has(sniff.format)) {
+    throw new UploadRejectionError(
+      `Datei "${filename}" wurde abgelehnt: Rechnungsanhänge müssen PDF, ` +
+        'XML, PNG oder JPEG sein.',
+      'invoice_attachment_format_rejected',
+    );
+  }
+  return sniff;
+}
+
+/**
+ * Content-Type beim Download aus den geprüften Originalbytes, nie aus dem
+ * vom Uploader gewählten Dateinamen.
+ */
+export function downloadMediaType(bytes: Buffer): string {
+  return sniffMagic(bytes)?.mime ?? 'application/octet-stream';
+}
+
 /** Tenant-Quota in Bytes (Env UPLOAD_QUOTA_MB, Default 200 MB). */
 export function uploadQuotaBytes(
   env: Record<string, string | undefined> = process.env,
