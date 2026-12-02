@@ -34,6 +34,7 @@ services:
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:-}
       BETTER_AUTH_URL: ${BETTER_AUTH_URL:-}
       CORS_ORIGIN: ${CORS_ORIGIN:-}
+      TRUSTED_PROXY_CIDRS: ${TRUSTED_PROXY_CIDRS:-}
       WEB_BASE_URL: ${WEB_BASE_URL:-}
       DOCUMENT_STORAGE: ${DOCUMENT_STORAGE:-r2}
       UPLOAD_DIR: /data/uploads
@@ -49,6 +50,7 @@ services:
       SES_FROM: ${SES_FROM:-}
       EMAIL_ALLOW_FREE_RECIPIENTS: ${EMAIL_ALLOW_FREE_RECIPIENTS:-false}
       FINTS_PRODUCT_ID: ${FINTS_PRODUCT_ID:-}
+      FINTS_CREDENTIALS_KEY: ${FINTS_CREDENTIALS_KEY:-}
       SOURCE_COMMIT: ${SOURCE_COMMIT:-unknown}
     restart: unless-stopped
     stop_grace_period: 30s
