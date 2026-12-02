@@ -14,8 +14,15 @@ import { BankingStore } from './banking.store';
 import { bankingErrorCode } from './banking.diagnostics';
 import { fintsDiagnostic } from './fints/errors';
 import {
+  CredentialsUnavailable,
+  credentialKey,
+  openCredentials,
+  sealCredentials,
+} from './banking.credentials';
+import {
   FINTS_ADAPTER,
   bankingInformation,
+  type BankingAccess,
   type BankingAdapter,
   type LinkRow,
   type Operation,
@@ -24,6 +31,7 @@ import {
 import {
   commitInput,
   connectionInput,
+  credentialsInput,
   fail,
   fields,
   mappingInput,
@@ -59,7 +67,9 @@ interface Dialog {
   stage: DiagnosticStage;
   tenant: string;
   user: string;
-  session: string;
+  /** `session:<id>` or `token:<id>`; only the starting principal may continue. */
+  principal: string;
+  access: BankingAccess;
   client?: FintsSession;
   abort: AbortController;
   timer?: NodeJS.Timeout;
@@ -131,23 +141,42 @@ export class BankingService implements OnModuleDestroy {
     if (this.version === 'unknown') return 'fints_product_version_missing';
     return null;
   }
+  private credentialKey() {
+    return credentialKey(this.config.get<string>('FINTS_CREDENTIALS_KEY'));
+  }
+  private principal(auth: AuthContext) {
+    return auth.via === 'token'
+      ? 'token:' + auth.tokenId
+      : 'session:' + auth.sessionId;
+  }
   private configured() {
     const reason = this.reason();
     if (reason)
       fail(reason, 503, 'Banking ist auf dieser Instanz nicht eingerichtet.');
   }
   async status(auth: AuthContext) {
-    const canManage = await this.store.authorize(auth, false);
+    const canManage = await this.store.authorize(
+      auth,
+      false,
+      undefined,
+      'agent',
+    );
+    const key = this.credentialKey();
     return {
       configured: !this.reason(),
       can_manage: canManage,
       reason: this.reason(),
       product_version: this.version,
+      // An interactively typed PIN stays in dialog memory only.
       pin_storage: 'memory_only' as const,
+      credential_storage: {
+        available: key.ok,
+        reason: key.ok ? null : key.reason,
+      },
     };
   }
   async connections(auth: AuthContext, query: Record<string, unknown>) {
-    await this.store.authorize(auth);
+    await this.store.authorize(auth, true, undefined, 'agent');
     const p = pagination(query);
     return this.store.listConnections(auth, p.limit, p.offset);
   }
@@ -221,6 +250,56 @@ export class BankingService implements OnModuleDestroy {
         else this.active.delete(this.key(auth, id));
       }),
     );
+  }
+  /** Write-only: Web session of the owner, never an API token. */
+  async putCredentials(auth: AuthContext, id: string, input: unknown) {
+    await this.store.authorize(auth);
+    uuid(id);
+    credentialsInput(input);
+    const key = this.credentialKey();
+    if (!key.ok)
+      fail(
+        key.reason,
+        503,
+        'Auf diesem Server ist kein Schlüssel für Bankzugangsdaten eingerichtet.',
+      );
+    const value = { user_id: input.user_id, pin: input.pin };
+    return this.mutation(auth, id, () =>
+      this.store.storeCredentials(
+        auth,
+        id,
+        () => sealCredentials(key, auth.tenantId, id, value),
+        () => this.idle(auth, id),
+      ),
+    );
+  }
+  async deleteCredentials(auth: AuthContext, id: string) {
+    await this.store.authorize(auth);
+    uuid(id);
+    return this.mutation(auth, id, () =>
+      this.store.deleteCredentials(auth, id, () => this.idle(auth, id)),
+    );
+  }
+  /** Decrypts inside the API process only; the values go to the bank dialog. */
+  private async storedCredentials(auth: AuthContext, id: string) {
+    const stored = await this.store.sealedCredentials(auth, id);
+    if (!stored) return undefined;
+    try {
+      return openCredentials(this.credentialKey(), auth.tenantId, id, stored);
+    } catch (error) {
+      if (!(error instanceof CredentialsUnavailable)) throw error;
+      if (error.code === 'fints_credentials_key_missing')
+        fail(
+          error.code,
+          503,
+          'Auf diesem Server ist kein Schlüssel für Bankzugangsdaten eingerichtet.',
+        );
+      fail(
+        error.code,
+        409,
+        'Die hinterlegten Bankzugangsdaten lassen sich nicht mehr lesen. Bitte in den Einstellungen unter Bankzugänge neu eintragen.',
+      );
+    }
   }
   private assertActive(d: Dialog) {
     if (
@@ -308,8 +387,12 @@ export class BankingService implements OnModuleDestroy {
     });
     return accepted;
   }
-  private async owned(auth: AuthContext, id: string) {
-    await this.store.authorize(auth);
+  private async owned(
+    auth: AuthContext,
+    id: string,
+    access: BankingAccess = 'agent',
+  ) {
+    await this.store.authorize(auth, true, undefined, access);
     uuid(id);
     const d = this.operations.get(id);
     if (!d)
@@ -321,7 +404,7 @@ export class BankingService implements OnModuleDestroy {
     if (
       d.tenant !== auth.tenantId ||
       d.user !== auth.userId ||
-      d.session !== auth.sessionId
+      d.principal !== this.principal(auth)
     )
       fail('not_found', 404);
     return d;
@@ -344,10 +427,24 @@ export class BankingService implements OnModuleDestroy {
     return this.dto(d);
   }
   async start(auth: AuthContext, id: string, input: unknown) {
-    await this.store.authorize(auth);
+    await this.store.authorize(auth, true, undefined, 'agent');
     this.configured();
     uuid(id);
     startInput(input);
+    if (auth.via === 'token') {
+      if (input.action !== 'sync')
+        fail(
+          'session_required',
+          403,
+          'Einrichtung und Kontenzuordnung laufen nur in der Web-App. API-Tokens dürfen Umsätze abrufen.',
+        );
+      if (input.pin !== undefined)
+        fail(
+          'pin_not_accepted',
+          422,
+          'API-Tokens senden keine PIN. Der Abruf verwendet die hinterlegten Zugangsdaten.',
+        );
+    }
     if (this.operations.size >= 1000) fail('banking_capacity_reached', 409);
     const key = this.key(auth, id);
     if (this.mutating.has(key)) fail('connection_busy', 409);
@@ -357,11 +454,29 @@ export class BankingService implements OnModuleDestroy {
     this.active.set(key, operationId);
     try {
       const c = await this.store.connection(auth, id);
-      if (!c.user_id || c.status === 'disconnected')
+      if (c.status === 'disconnected')
         fail(
           'connection_reauthentication_required',
           409,
           'Bitte eine neue Verbindung anlegen und das erhaltene Fachkonto zuordnen.',
+        );
+      // Decrypt only when the request lacks a PIN or the login moved into the
+      // encrypted record; an interactive PIN with a known login needs neither.
+      const stored =
+        input.pin === undefined || !c.user_id
+          ? await this.storedCredentials(auth, id)
+          : undefined;
+      const login = c.user_id ?? stored?.user_id;
+      const pin = input.pin ?? stored?.pin;
+      if (!login || !pin)
+        fail(
+          input.pin === undefined
+            ? 'credentials_missing'
+            : 'connection_reauthentication_required',
+          409,
+          input.pin === undefined
+            ? 'Für diesen Bankzugang sind keine FinTS-Zugangsdaten hinterlegt. Der Inhaber trägt sie in der Web-App unter Einstellungen, Bankzugänge ein.'
+            : 'Bitte eine neue Verbindung anlegen und das erhaltene Fachkonto zuordnen.',
         );
       const links = await this.store.links(auth, id);
       const selected =
@@ -389,7 +504,8 @@ export class BankingService implements OnModuleDestroy {
         },
         tenant: auth.tenantId,
         user: auth.userId!,
-        session: auth.sessionId!,
+        principal: this.principal(auth),
+        access: auth.via === 'token' ? 'agent' : 'session',
         abort: new AbortController(),
         busy: true,
         pollAt: 0,
@@ -397,7 +513,7 @@ export class BankingService implements OnModuleDestroy {
         links: selected,
         from: input.from,
         to: input.to,
-        secrets: new Set([input.pin]),
+        secrets: new Set([pin, login]),
         method: c.selected_tan_method_id ?? undefined,
         media: c.selected_tan_media_name ?? undefined,
         bankingInformation: bankingInformation(c.banking_info),
@@ -406,13 +522,12 @@ export class BankingService implements OnModuleDestroy {
       this.operations.set(operationId, d);
       d.timer = setTimeout(() => this.finish(dialog, 'expired'), TTL);
       d.timer.unref();
-      const userId = c.user_id;
       return this.dispatch(auth, d, 'create_client', async () => {
         const client = await this.adapter.create({
           bank_id: c.bank_id,
           bank_url: c.bank_url,
-          user_id: userId,
-          pin: input.pin,
+          user_id: login,
+          pin,
           product_id: this.config.get<string>('FINTS_PRODUCT_ID')!,
           product_version: this.version,
           banking_information: d.bankingInformation,
@@ -429,7 +544,7 @@ export class BankingService implements OnModuleDestroy {
         // Client creation can involve DNS/import work. Recheck revocation before
         // sending the PIN, as well as again before applying the bank result.
         this.stage(d, 'authorize');
-        await this.store.authorize(auth);
+        await this.store.authorize(auth, true, undefined, d.access);
         this.assertActive(d);
         this.stage(d, input.action);
         const step = await (input.action === 'connect'
@@ -482,6 +597,7 @@ export class BankingService implements OnModuleDestroy {
       bank_source_storage_failed:
         'Das Bankoriginal konnte nicht sicher archiviert werden. Es wurden keine Umsätze übernommen.',
       session_expired: 'Die Web-Sitzung ist abgelaufen. Bitte erneut anmelden.',
+      token_invalid: 'Der API-Token ist nicht mehr gültig.',
     };
     if (typeof code === 'string' && Object.hasOwn(messages, code))
       failure = { code, message: messages[code] };
@@ -492,6 +608,7 @@ export class BankingService implements OnModuleDestroy {
           d.view.connection_id,
           d.from,
           d.to,
+          d.access,
         );
       } catch (historyError) {
         this.stage(d, 'record_failure');
@@ -520,7 +637,7 @@ export class BankingService implements OnModuleDestroy {
   private async apply(auth: AuthContext, d: Dialog, step: FintsStep) {
     this.stage(d, 'authorize');
     this.assertActive(d);
-    await this.store.authorize(auth);
+    await this.store.authorize(auth, true, undefined, d.access);
     this.assertActive(d);
     this.stage(d, 'apply_result');
     if (step.selected_tan_method_id !== undefined)
@@ -613,6 +730,7 @@ export class BankingService implements OnModuleDestroy {
           d.to!,
           { ...step, banking_information: d.bankingInformation },
           () => this.assertActive(d),
+          d.access,
         );
         if (importId) {
           d.view.import_id = importId;
@@ -637,6 +755,12 @@ export class BankingService implements OnModuleDestroy {
     if (d.busy) fail('operation_busy', 409);
     fields(input, ['tan_method_id', 'tan_media_name', 'tan']);
     const keys = Object.keys(input);
+    if (auth.via === 'token' && keys.includes('tan'))
+      fail(
+        'session_required',
+        403,
+        'Eine TAN wird nur in der Web-App eingegeben. API-Tokens warten auf die App-Freigabe.',
+      );
     switch (d.view.state) {
       case 'select_tan_method':
         if (
@@ -686,7 +810,7 @@ export class BankingService implements OnModuleDestroy {
     await this.store.authorize(auth);
     uuid(id);
     mappingInput(input);
-    const d = await this.owned(auth, input.operation_id);
+    const d = await this.owned(auth, input.operation_id, 'session');
     this.assertActive(d);
     if (d.view.connection_id !== id) fail('not_found', 404);
     if (d.view.state !== 'accounts_available' || d.busy)
@@ -718,7 +842,7 @@ export class BankingService implements OnModuleDestroy {
     }
   }
   async imports(auth: AuthContext, query: Record<string, unknown>) {
-    await this.store.authorize(auth);
+    await this.store.authorize(auth, true, undefined, 'agent');
     const p = pagination(query);
     return this.store.listImports(
       auth,
@@ -728,7 +852,7 @@ export class BankingService implements OnModuleDestroy {
     );
   }
   async import(auth: AuthContext, id: string) {
-    await this.store.authorize(auth);
+    await this.store.authorize(auth, true, undefined, 'agent');
     uuid(id);
     return this.store.importDetail(auth, id);
   }
@@ -760,10 +884,10 @@ export class BankingService implements OnModuleDestroy {
     return this.store.restoreBooking(auth, id);
   }
   async commit(auth: AuthContext, id: string, input: unknown) {
-    await this.store.authorize(auth);
+    await this.store.authorize(auth, true, undefined, 'agent');
     uuid(id);
     commitInput(input);
-    const detail = await this.store.commit(auth, id, input);
+    const detail = await this.store.commit(auth, id, input, 'agent');
     // Eindeutige Rechnungszahlungen nach dem Import über den bestehenden
     // Zahlungsvertrag zuordnen; Vorschläge und Fehler nur zurückmelden.
     // Der Import ist bereits festgeschrieben; ein Zuordnungsfehler darf ihn

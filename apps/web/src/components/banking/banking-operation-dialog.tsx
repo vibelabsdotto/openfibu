@@ -27,6 +27,8 @@ const operationLabels: Record<BankOperation["state"], string> = {
 }
 export function BankingOperationDialog({ userId, owner, connection, action, sync, onClose, onSuccess }: BankingOperationDialogProps) {
   const [pin, setPin] = useState("")
+  const storedCredentials = !!connection.credentials?.stored
+  const [useStored, setUseStored] = useState(storedCredentials)
   const [tan, setTan] = useState("")
   const [confirmed, setConfirmed] = useState(false)
   const [method, setMethod] = useState<string | null>(null)
@@ -175,8 +177,9 @@ export function BankingOperationDialog({ userId, owner, connection, action, sync
 
   async function start(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!pin || !confirmed || !host || started.current || inFlight.current || connection.status === "disconnected" || !controller.current) return
-    let body: { action: "connect" | "sync"; pin: string; account_ids?: string[]; from?: string; to?: string } | null = { action, pin, ...(action === "sync" ? sync : {}) }
+    if ((!pin && !useStored) || !confirmed || !host || started.current || inFlight.current || connection.status === "disconnected" || !controller.current) return
+    // Without a PIN the API uses the connection's stored encrypted credentials.
+    let body: { action: "connect" | "sync"; pin?: string; account_ids?: string[]; from?: string; to?: string } | null = { action, ...(useStored ? {} : { pin }), ...(action === "sync" ? sync : {}) }
     setPin(""); setTan(""); setBusy(true); setError(null)
     started.current = true; inFlight.current = true
     setHasStarted(true)
@@ -241,9 +244,10 @@ export function BankingOperationDialog({ userId, owner, connection, action, sync
         {error && <Alert variant="destructive"><AlertTitle>Bankvorgang nicht bestätigt</AlertTitle><AlertDescription><p>{error}</p>{!operation && hasStarted && <p>Die Vorgangs-ID ist nicht bekannt. Prüfe nach dem Schließen den Bankzugang und melde dich frühestens nach zehn Minuten erneut an, wenn der Bankdialog verfallen ist.</p>}{operation && !terminal && <Button variant="outline" className="h-auto min-h-8 w-fit whitespace-normal" disabled={busy} onClick={() => void run(null, true)}>Vorgangsstatus lesen, ohne Bankabruf</Button>}</AlertDescription></Alert>}
         {!operation && !hasStarted && connection.status !== "disconnected" && <form onSubmit={start} autoComplete="off"><FieldGroup>
           <Field orientation="horizontal"><Checkbox id="bank-endpoint-confirm" checked={confirmed} disabled={busy || !host} onCheckedChange={(checked) => { setConfirmed(checked); setPin("") }} /><FieldContent><FieldLabel htmlFor="bank-endpoint-confirm" className="[overflow-wrap:anywhere]">Ich habe den offiziellen HTTPS-Endpunkt bei {host ?? "meiner Bank"} geprüft.</FieldLabel><FieldDescription>Gib deine PIN nur ein, wenn diese Adresse aus einer offiziellen Quelle deiner Bank stammt.</FieldDescription></FieldContent></Field>
-          {confirmed && <Field><FieldLabel htmlFor="bank-pin">Onlinebanking-PIN</FieldLabel><Input id="bank-pin" type="password" autoComplete="off" spellCheck={false} autoCapitalize="none" value={pin} disabled={busy} maxLength={128} onChange={(event) => setPin(event.target.value)} /><FieldDescription>Gilt nur für diesen Vorgang. Nach dem Absenden ist das Feld wieder leer.</FieldDescription></Field>}
+          {confirmed && storedCredentials && <Field orientation="horizontal"><Checkbox id="bank-use-stored" checked={useStored} disabled={busy} onCheckedChange={(checked) => { setUseStored(checked); setPin("") }} /><FieldContent><FieldLabel htmlFor="bank-use-stored">Hinterlegte Zugangsdaten verwenden</FieldLabel><FieldDescription>Der Server nutzt den verschlüsselt gespeicherten Anmeldenamen und die PIN. Die Freigabe bestätigst du in deiner Banking-App.</FieldDescription></FieldContent></Field>}
+          {confirmed && !useStored && <Field><FieldLabel htmlFor="bank-pin">Onlinebanking-PIN</FieldLabel><Input id="bank-pin" type="password" autoComplete="off" spellCheck={false} autoCapitalize="none" value={pin} disabled={busy} maxLength={128} onChange={(event) => setPin(event.target.value)} /><FieldDescription>Gilt nur für diesen Vorgang. Nach dem Absenden ist das Feld wieder leer.</FieldDescription></Field>}
           {action === "sync" && sync && <p className="text-sm text-muted-foreground">Du prüfst die Umsätze in einer Vorschau, bevor etwas übernommen wird.</p>}
-          <Button type="submit" className="h-auto min-h-8 w-fit whitespace-normal" disabled={busy || !pin || !confirmed || !host}>Mit der Bank verbinden</Button>
+          <Button type="submit" className="h-auto min-h-8 w-fit whitespace-normal" disabled={busy || (!pin && !useStored) || !confirmed || !host}>Mit der Bank verbinden</Button>
         </FieldGroup></form>}
         {busy && <p role="status" className="flex items-center gap-2 text-sm"><Spinner aria-hidden />Warte auf die Bank. Bitte nicht erneut absenden.</p>}
         {operation && <section aria-live="polite" className="flex min-w-0 flex-col gap-4">

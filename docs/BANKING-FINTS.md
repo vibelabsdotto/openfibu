@@ -7,13 +7,13 @@ Dieser Zusatz zu CONTRACT.md beschreibt den beauftragten bankunabhängigen FinTS
 - FinTS 3.0 PIN/TAN, mehrere Verbindungen und Konten pro Mandant, manueller Abruf. Kein FYRST-Hardcoding, kein Banking-Proxy von VibeLabs.
 - Ein API-Prozess verwaltet kurzlebige, maximal zehn Minuten gültige Dialoge. Jeder Vorgang ist an Mandant, Benutzer und authentisierte Session gebunden. GET darf keinen Bankabruf auslösen. Kein Cronjob, Redis oder neues Dauer-Service.
 - `FINTS_API_REPLICAS` hat den Standard `1`. Jeder andere oder ungültige Wert sperrt Banking mit `fints_single_process_required`. Der Betreiber muss die tatsächliche Prozesszahl entsprechend konfigurieren; mehrere Replikas oder Cluster-Worker sind in dieser Ausbaustufe nicht unterstützt.
-- Bank-PIN/TAN ausschließlich im Request-Body und im flüchtigen Dialogspeicher; nicht in DB, URLs, Query-Caches, Browser-Storage, Logs, Audit oder Export. Freigabeanforderungen sind keine Erlaubnis, Geheimnisse zu protokollieren.
+- Eine interaktiv eingegebene Bank-PIN und jede TAN ausschließlich im Request-Body und im flüchtigen Dialogspeicher; nicht in DB, URLs, Query-Caches, Browser-Storage, Logs, Audit oder Export. Einzige Ausnahme sind ausdrücklich vom Inhaber hinterlegte Zugangsdaten (Abschnitt „Hinterlegte Zugangsdaten“), ausschließlich als Chiffrat. Freigabeanforderungen sind keine Erlaubnis, Geheimnisse zu protokollieren.
 - `FINTS_PRODUCT_ID` ist Betreiberkonfiguration, keine Bank-PIN. Ohne gültige Produkt-ID bleiben neue Verbindungen und Bankkontakte gesperrt. Lesen, Umbenennen, Zurücksetzen der TAN-Auswahl und Trennen bestehender Verbindungen bleiben für berechtigte Eigentümer verfügbar. Registrierung, Distributionsklärung und echte Bankabnahme sind externe Voraussetzungen.
 - Ausschließlich gebuchte EUR-Umsätze werden nach Vorschau/Bestätigung offene Bankköpfe. Kein automatisches Matching mit Festschreibung, keine Überweisung und keine Rechnung-als-bezahlt-Aktion.
 
 ## Rechte und Fehler
 
-Alle neuen aktiven Banking-/Verbindungs-/Importaktionen verlangen `owner` über eine aktive Web-Session. Generische API-Tokens reichen nicht. `GET /v1/banking/status` darf einer authentisierten Session `can_manage:false` liefern; es enthält keine Geheimnisse. Übrige Banking-Routen weisen Member und Tokens ab. Importierte Fachdaten folgen bestehenden Mandantenrechten.
+Alle aktiven Banking-/Verbindungs-/Importaktionen verlangen `owner`. Grundsätzlich ist eine aktive Web-Session nötig; die im Abschnitt „Hinterlegte Zugangsdaten“ genannten Abrufschritte akzeptieren zusätzlich den API-Token eines Inhabers mit passendem Scope. `GET /v1/banking/status` darf einer authentisierten Session `can_manage:false` liefern; es enthält keine Geheimnisse. Übrige Banking-Routen weisen Member und Tokens ab. Importierte Fachdaten folgen bestehenden Mandantenrechten.
 
 Neue Operationen binden sich an die tatsächliche Auth-Session, nicht bloß an Benutzer-ID oder frei gesendete Header. Mandant bei jeder Abfrage, jeder Quelle und jedem Fremdschlüssel prüfen. Sessionstatus bei jeder Fortsetzung erneut authentisieren. Vorgänge abgelaufener/deaktivierter Sessions dürfen nicht fortgesetzt werden.
 
@@ -25,7 +25,7 @@ Die folgenden JSON-Formen sind der verbindliche gemeinsame Vertrag von API und W
 
 ### Status und Verbindungen
 
-- `GET /v1/banking/status` → `{configured:boolean, can_manage:boolean, reason:string|null, product_version:string, pin_storage:'memory_only'}`. Fehlende ID: `reason:'fints_product_id_missing'`. Nicht unterstützte Replikazahl: `reason:'fints_single_process_required'`. Instanzkonfiguration ist keine Live-Bankprüfung.
+- `GET /v1/banking/status` → `{configured:boolean, can_manage:boolean, reason:string|null, product_version:string, pin_storage:'memory_only', credential_storage:{available:boolean, reason:'fints_credentials_key_missing'|null}}`. `pin_storage` beschreibt die interaktiv eingegebene PIN. Fehlende ID: `reason:'fints_product_id_missing'`. Nicht unterstützte Replikazahl: `reason:'fints_single_process_required'`. Instanzkonfiguration ist keine Live-Bankprüfung.
 - `GET /v1/banking/connections` → Connection-Liste.
 - `POST /v1/banking/connections` mit `{name,bank_id,bank_url,user_id}` → Connection, HTTP 201. Kein Bankkontakt. `bank_id` exakt acht Ziffern. `bank_url` muss ausdrücklich bestätigtes öffentliches HTTPS-Ziel ohne URL-Credentials/Fragment und ohne beliebigen Port sein. Die verbindende Aktion zeigt die Domain vor PIN-Eingabe.
 - `PATCH /v1/banking/connections/:id` mit `{name?:string, reset_tan?:boolean}` → Connection. Bei aktivem Dialog ablehnen. Kein Austausch der Bankadresse in einer bestehenden authentisierten Verbindung.
@@ -41,6 +41,7 @@ Connection:
   selected_tan_method_id: number | null;
   selected_tan_media_name: string | null;
   last_sync_at: string | null;
+  credentials: { stored: boolean; updated_at: string | null };
   accounts: LinkedAccount[];
 }
 // Kein vollständiges BankingInformation/FinTSConfig in dieser Antwort.
@@ -55,7 +56,7 @@ Connection:
 
 ### Interaktiver Vorgang
 
-- `POST /v1/banking/connections/:id/operations` mit `{action:'connect'|'sync', pin:string, account_ids?:string[], from?:'YYYY-MM-DD', to?:'YYYY-MM-DD'}` → Operation, HTTP 202 mit `state:'running'`, ohne auf Bank-I/O zu warten. Bei Sync sind Kontenauswahl und Datumsbereich Pflicht. Die IDs beziehen sich auf `LinkedAccount.id` dieser Verbindung. Kein automatischer Login-Retry.
+- `POST /v1/banking/connections/:id/operations` mit `{action:'connect'|'sync', pin?:string, account_ids?:string[], from?:'YYYY-MM-DD', to?:'YYYY-MM-DD'}`. Ohne `pin` verwendet die API die hinterlegten Zugangsdaten (`409 credentials_missing`, wenn keine vorliegen) → Operation, HTTP 202 mit `state:'running'`, ohne auf Bank-I/O zu warten. Bei Sync sind Kontenauswahl und Datumsbereich Pflicht. Die IDs beziehen sich auf `LinkedAccount.id` dieser Verbindung. Kein automatischer Login-Retry.
 - `GET /v1/banking/operations/:id` → Operation, ohne Bankwirkung.
 - `POST /v1/banking/operations/:id/continue` mit genau einer zum Zustand passenden Auswahl `{tan_method_id:number}` oder `{tan_media_name:string}` oder `{tan:string}`. Decoupled-Polling mit `{}` frühestens nach `retry_after_ms`, serialisiert und an Versuchslimits gebunden. → HTTP 200 mit Operation im Zustand `running`, ohne auf Bank-I/O zu warten. Fortschritt per GET lesen, keine POST-Wiederholung während `running`. Das Bank-Polling-Limit blockiert keine schreibfreien GET-Statusabfragen.
 - `POST /v1/banking/operations/:id/cancel` → Operation mit `cancelled`, temporäre Geheimnisse verwerfen.
@@ -122,9 +123,20 @@ Beträge SCALE=4/ROUND_HALF_UP wie im Hauptvertrag. Exakte Dezimalquelle erhalte
 
 Dedupe ist kontobezogen. Stabile Bankreferenz verwenden, `NOTPROVIDED`/leere/wiederverwendete Werte ausschließen. Fallback-Fingerprint muss identische Mehrfachumsätze erhalten; nicht bloß Datum+Betrag oder globale Listenposition als ID. Änderungen/Überschneidungen mit WISO/Altbestand ohne sicher bekannte Kontoidentität bleiben prüfpflichtig. Bankbewegung und Ledger-Entry nicht verwechseln.
 
+## Hinterlegte Zugangsdaten
+
+Beauftragte Erweiterung für agent-ausgelöste Abrufe. Sie ersetzt weder den interaktiven Ablauf noch den Import: Ein Abruf mit hinterlegten Zugangsdaten durchläuft denselben Vorgang, dieselbe Vorschau, Dublettenprüfung, Originalarchivierung, denselben Commit und dasselbe Audit.
+
+- `PUT /v1/banking/connections/:id/credentials` mit `{user_id:string, pin:string}` → Connection. `DELETE /v1/banking/connections/:id/credentials` → Connection. Nur Inhaber mit Web-Session, nie per API-Token (`403 session_required`), nicht während eines aktiven Vorgangs, nicht für getrennte Verbindungen. Audit `banking.credentials.store` bzw. `.delete` nur mit `{stored, replaced|removed}`.
+- Gespeichert wird ausschließlich AES-256-GCM-Chiffrat aus `{user_id,pin}` in `bank_connection_credentials`, gebunden an Mandant und Verbindung (AAD), mit Schlüsselfingerabdruck `key_id`. Der Schlüssel kommt aus `FINTS_CREDENTIALS_KEY` (32 Bytes base64) der Server-Umgebung, nie aus DB oder Repo. Ohne gültigen Schlüssel `503 fints_credentials_key_missing`; ein geänderter Schlüssel ergibt `409 fints_credentials_key_changed` und verlangt neue Eingabe. Beim Hinterlegen wird die Klartext-Login-Kennung `bank_connections.user_id` geleert. Trennen löscht die Zugangsdaten.
+- Keine Route gibt Login, PIN, Chiffrat oder Teile davon zurück, auch nicht maskiert; `Connection.credentials` enthält nur `stored` und `updated_at`, `user_id_hint` ist dann leer. Logs, Fehlermeldungen, Audit und Exporte enthalten keine Werte. Die Tabelle ist wie `api_tokens` von Backup und Z3 ausgeschlossen; nach einem Restore werden Zugangsdaten neu eingetragen.
+- Owner-API-Token (Scope `read` für GET, `write` für POST) dürfen: `GET status`, `GET connections`, `POST operations` nur mit `action:'sync'` und ohne `pin` (`422 pin_not_accepted`), `GET operations/:id`, `POST operations/:id/continue` mit `{}` (App-Freigabe-Polling) oder TAN-Verfahren/-Medium, `POST operations/:id/cancel`, `GET imports`, `GET imports/:id`, `POST imports/:id/commit`. Eine TAN-Eingabe, Verbindungsanlage/-änderung/-trennung, Kontenzuordnung, Rücknahme, Verwerfen und Wiederaufnahme bleiben Web-Session. Jede Prüfung liest Token (nicht widerrufen, nicht abgelaufen) und Inhaberrolle live aus PostgreSQL, auch in den Transaktionen von Vorschau und Commit.
+- Ein Vorgang gehört dem startenden Prinzipal (`session:<id>` bzw. `token:<id>`); andere Sessions oder Tokens erhalten `404`. Audit von Vorschau, Fehlschlag und Commit trägt `via:'token', token_id`.
+- Verlangt die Bank eine App-Freigabe, liefert der Vorgang `approval_pending`. Der Agent fragt mit `continue {}` im Takt `retry_after_ms` nach; die CLI meldet `approval_required` („Freigabe in der Banking-App nötig“) mit dem Fortsetzungsbefehl. Der Commit übernimmt in der CLI nur Zeilen `new`; `review` und `unsupported` bleiben für die Web-Prüfung.
+
 ## Daten und Originale
 
-Die Tabellen heißen `bank_connections`, `bank_account_links`, `bank_sync_runs`, `bank_sources` und `bank_transactions`. `bank_accounts` bleibt Fachstamm; `bookings.bank_account_id` ordnet FinTS-Köpfe zu und ist für Altdaten nullable. Jede dauerhafte Beziehung ist tenant-sicher abgesichert. Flüchtige PIN/TAN/Challenges/Clientobjekte gehören in keine dieser Tabellen.
+Die Tabellen heißen `bank_connections`, `bank_account_links`, `bank_sync_runs`, `bank_sources` und `bank_transactions`. `bank_accounts` bleibt Fachstamm; `bookings.bank_account_id` ordnet FinTS-Köpfe zu und ist für Altdaten nullable. Jede dauerhafte Beziehung ist tenant-sicher abgesichert. Flüchtige PIN/TAN/Challenges/Clientobjekte gehören in keine dieser Tabellen. Hinterlegte Zugangsdaten liegen ausschließlich verschlüsselt in `bank_connection_credentials`.
 
 `bank_connections.banking_info` enthält ausschließlich eine validierte `{systemId}`. Erfolgreiche Kontenzuordnung und vollständig gespeicherte Abrufe aktualisieren sie atomar. Der Adapter verwendet sie beim nächsten manuellen Abruf; BPD/UPD werden neu abgerufen. Ungültige Metadaten werden verworfen. TAN-Reset und Trennen löschen den Cache. Öffentliche DTOs und Exporte enthalten ihn nicht.
 

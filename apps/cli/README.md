@@ -779,6 +779,19 @@ Die Aktion sendet weder Erlös noch Steuer noch Bankbetrag. Die bereits gebuchte
 
 Bei den neuen Finanzaktionen müssen UUIDs vollständig und unverändert vorliegen. Die CLI trimmt keine IDs, ergänzt keine Bindestriche und normalisiert keine Beweisreferenzen. Beträge, Datumswerte, Begründungen und Nachweise werden vor dem Request geprüft; fachliche Prüfung, Rollen und Scopes bleiben serverseitig.
 
+## Bankabruf per FinTS
+
+Der Inhaber hinterlegt Anmeldename und PIN einmal in der Web-App unter Einstellungen, Bankzugänge (`/settings/banking`). Sie werden verschlüsselt gespeichert; kein Token kann sie lesen oder setzen.
+
+```sh
+openfibu --json bank sync --commit          # einziger Bankzugang, alle abrufbaren Konten, ab letztem Abruf
+openfibu --json bank sync --from 2026-11-01 --to 2026-11-30   # nur Vorschau
+openfibu --json bank continue --id <vorgangs-id> --commit     # nach Freigabe in der Banking-App
+openfibu --json bank import commit --id <import-id>
+```
+
+`status` ist `imported`, `preview`, `no_transactions`, `approval_required` (Freigabe in der Banking-App nötig) oder `action_required` (TAN-Verfahren wählen oder TAN in der Web-App). `counts` trennt `new`, `duplicate`, `skipped` (review/unsupported, Grund in `skipped[]`) und `imported`. Der Commit legt offene Bankköpfe an, keine Journalbuchung; Dubletten entstehen nicht erneut. Zeiträume älter als 90 Tage verlangen bei vielen Banken eine zusätzliche Freigabe.
+
 ## Bankquelle, Zuordnung und Journal
 
 Ein importierter Bankkopf ist die Bankquelle, keine festgeschriebene Journalbuchung. `bookings` und `booking show` zeigen die vom Server gelieferten Zustände getrennt:

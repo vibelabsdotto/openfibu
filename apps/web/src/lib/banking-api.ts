@@ -1,9 +1,9 @@
 import { readAuthSession } from "@/lib/auth-session"
 import { confirmedRead } from "@/lib/session-check"
 export type PageResult<T> = { items: T[]; total: number }
-export type BankingStatus = { configured: boolean; can_manage: boolean; reason: string | null; product_version: string; pin_storage: "memory_only" }
+export type BankingStatus = { configured: boolean; can_manage: boolean; reason: string | null; product_version: string; pin_storage: "memory_only"; credential_storage?: { available: boolean; reason: string | null } }
 export type LinkedAccount = { id: string; bank_account_id: string; account_key: string; name: string; iban: string; currency: string; can_sync: boolean; last_sync_at: string | null; balance_eur?: string | null; balance_as_of?: string | null }
-export type BankConnection = { id: string; name: string; bank_id: string; bank_url: string; user_id_hint: string; status: "draft" | "connected" | "disconnected" | "error"; selected_tan_method_id: number | null; selected_tan_media_name: string | null; last_sync_at: string | null; accounts: LinkedAccount[] }
+export type BankConnection = { id: string; name: string; bank_id: string; bank_url: string; user_id_hint: string; status: "draft" | "connected" | "disconnected" | "error"; selected_tan_method_id: number | null; selected_tan_media_name: string | null; last_sync_at: string | null; credentials?: { stored: boolean; updated_at: string | null }; accounts: LinkedAccount[] }
 export type DiscoveredAccount = { account_key: string; account_number: string; sub_account: string; iban: string; bic: string; name: string; holder: string; currency: string; can_sync: boolean; can_balance: boolean }
 export type BankOperation = { id: string; connection_id: string; action: "connect" | "sync"; state: "running" | "select_tan_method" | "select_tan_media" | "tan_required" | "approval_pending" | "accounts_available" | "preview_ready" | "completed" | "failed" | "expired" | "cancelled"; expires_at: string; tan_methods?: { id: number; name: string; decoupled: boolean }[]; tan_media?: string[]; challenge?: { text: string; decoupled: boolean; retry_after_ms: number }; accounts?: DiscoveredAccount[]; import_id?: string; transaction_count?: number; error?: { code: string; message: string } }
 export type ImportSummary = { id: string; archived?: boolean; archived_at?: string | null; can_delete?: boolean; delete_block_reason?: string | null; connection_id: string; connection_name: string; status: "preview" | "committed" | "failed" | "discarded"; version: number; from: string; to: string; created_at: string; counts: { new: number; duplicate: number; review: number; unsupported: number; imported: number; removed?: number } }
@@ -76,6 +76,11 @@ export function bankingCodeMessage(code: string): string | undefined {
     bank_source_invalid: "Die Bankoriginale sind unvollständig oder haben ein nicht unterstütztes Format. Es wurden keine Umsätze übernommen.",
     bank_source_storage_failed: "Die Bankoriginale konnten nicht gespeichert werden. Es wurden keine Umsätze übernommen.",
     session_expired: "Die Web-Sitzung ist abgelaufen. Bitte erneut anmelden.",
+    credentials_missing: "Für diesen Bankzugang sind keine Zugangsdaten hinterlegt. Trage sie unter Einstellungen, Bankzugänge ein oder gib die PIN für diesen Abruf ein.",
+    fints_credentials_key_missing: "Auf diesem Server ist kein Schlüssel für Bankzugangsdaten eingerichtet. Zugangsdaten lassen sich hier nicht hinterlegen.",
+    fints_credentials_key_changed: "Die hinterlegten Zugangsdaten passen nicht mehr zum Serverschlüssel. Trage sie neu ein.",
+    fints_credentials_unreadable: "Die hinterlegten Zugangsdaten lassen sich nicht lesen. Trage sie neu ein.",
+    session_required: "Das geht nur mit deiner Web-Sitzung als Inhaber.",
   }
   return Object.hasOwn(messages, code) ? messages[code] : undefined
 }

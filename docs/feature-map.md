@@ -80,6 +80,7 @@ Seitenleiste: Übersicht, Rechnungen, Belege, Umsätze, Buchhaltung, Steuern, Ko
 | --- | --- | --- | --- |
 | Unternehmen: Stammdaten, Logo, Profil | `/settings/company`, `components/company-data/company-profile-settings.tsx`, `editor-logo.tsx` | Login, Admin | Änderung speichern, neu laden, Wert bleibt |
 | Benutzer und Zugriff: Benutzer, Einladungen | `/settings/users`, `components/settings/users-settings.tsx`, `invitations-list.tsx` | Login, Inhaber | Einladung erscheint als offen; Rolle owner oder member sichtbar |
+| Bankzugänge mit write-only FinTS-Zugangsdaten (Anmeldename, PIN) | `/settings/banking`, `banking-settings.tsx`, `bank-credentials-dialog.tsx` | Login, Inhaber; nie per Token | Nach dem Speichern zeigt die Karte "verschlüsselt hinterlegt (seit …)"; weder Seite noch `GET /v1/banking/connections` enthalten Anmeldename oder PIN; Löschen setzt den Status auf "Nicht hinterlegt" |
 | API-Tokens | `/settings/tokens`, `components/token-settings.tsx` | Login | Token mit Scope und Ablauf anlegen; Klartext nur einmal sichtbar; Widerruf setzt `revokedAt` |
 | Profil | `/settings/profile`, `components/settings/profile-settings.tsx` | Login | Name und Passwort ändern, Meldung erscheint |
 
@@ -101,7 +102,7 @@ Gleicher Fachvertrag wie Web und CLI, definiert in `docs/CONTRACT.md`. Abnahme: 
 | --- | --- | --- |
 | Stammdaten | `contacts`, `articles`, `categories`, `number-ranges`, `skr`, `asset-categories` | Token read bzw. write |
 | Belege und Rechnungen | `documents`, `invoices`, `quotes`, `invoice-templates`, `reminders`, `open-items` | Token read bzw. write |
-| Bank | `bank-accounts`, `banking` | Token, Admin für Zugänge |
+| Bank | `bank-accounts`, `banking` | Owner-Token read/write für Status, Verbindungen, Sync mit hinterlegten Zugangsdaten, Freigabe-Polling, Importe und Commit; Zugangsdaten, Einrichtung, Kontenzuordnung und TAN nur Web-Session |
 | Buchhaltung | `bookings`, `assets`, `periods`, `closings` | Token write, Sperren Admin |
 | Steuern und Berichte | `ustva`, `euer`, `reports`, `filings`, `export`, `dashboard`, `stats` | Token read |
 | Zugriff | `users`, `tokens`, Auth (Better Auth), `GET /health`, `GET /v1` | Session bzw. Token |
@@ -111,6 +112,7 @@ Gleicher Fachvertrag wie Web und CLI, definiert in `docs/CONTRACT.md`. Abnahme: 
 | Feature | Ort | Abnahmekriterium |
 | --- | --- | --- |
 | Lesen und Schreiben aller API-Ressourcen mit `--json` | `bin/openfibu.js`, `lib/*-commands.mjs` | `node apps/cli/bin/openfibu.js --instance http://localhost:3020 --json contacts` liefert JSON; Exit-Code 0 |
+| Bankabruf per FinTS mit hinterlegten Zugangsdaten | `bank sync`, `bank continue`, `bank import commit`, `lib/bank-commands.mjs` | `openfibu --json bank sync --commit` liefert `status` (`imported`, `preview`, `approval_required`, `action_required`, `no_transactions`) und `counts` {new, duplicate, skipped, imported}; erneuter Abruf desselben Zeitraums zählt die Umsätze als duplicate |
 | Befehlskatalog und Diagnose | `commands`, `doctor`, `docs llms`, `config`, `context` | `commands` listet alle Befehle; `doctor` prüft nur `/health` und `/v1/stats` |
 | Konfiguration | `~/.config/openfibu/`, `./.accounting/accounting.json`, `ACCOUNTING_INSTANCE` | Lokale Instanz explizit setzen; Prod nie |
 

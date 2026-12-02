@@ -3,7 +3,7 @@
 import Link from "next/link"
 import { cn } from "cn"
 import { useEffect, useMemo, useRef, useState } from "react"
-import { ChevronDownIcon, EllipsisIcon, KeyRoundIcon, LandmarkIcon, PencilIcon, PlusIcon, RefreshCwIcon, RotateCcwIcon, UnplugIcon } from "lucide-react"
+import { ChevronDownIcon, EllipsisIcon, KeyRoundIcon, LockKeyholeIcon, Trash2Icon, LandmarkIcon, PencilIcon, PlusIcon, RefreshCwIcon, RotateCcwIcon, UnplugIcon } from "lucide-react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
@@ -21,6 +21,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { authClient } from "@/lib/auth-client"
 import { bankingConfigurationDetail, bankingConfigurationMessage, bankingError, bankingInvalidationEvent, bankingRequest, currentBankingOwner, endpointHost, loadBankConnections, type BankConnection, type BankingOwner, type BankingStatus } from "@/lib/banking-api"
 import { EMPTY, formatAmount, formatDateTime } from "@/lib/format"
+import { BankCredentialsDialog, type CredentialAction } from "./bank-credentials-dialog"
 import { BankingOperationDialog } from "./banking-operation-dialog"
 import { NewBankConnection } from "./new-bank-connection"
 import { useBankingAccess } from "./use-banking-access"
@@ -69,12 +70,13 @@ function OwnerBankSettings({ userId, owner, status }: { userId: string; owner: B
   const [create, setCreate] = useState(false)
   const [operation, setOperation] = useState<BankConnection | null>(null)
   const [manage, setManage] = useState<{ connection: BankConnection; action: ManageAction } | null>(null)
+  const [credentials, setCredentials] = useState<{ connection: BankConnection; action: CredentialAction } | null>(null)
   const [invalidated, setInvalidated] = useState(false)
   const opener = useRef<HTMLElement | null>(null)
   const refocus = useRef(false)
   useEffect(() => {
     const controller = new AbortController()
-    const invalidate = () => { controller.abort(); setConnections(null); setCreate(false); setOperation(null); setManage(null); setInvalidated(true) }
+    const invalidate = () => { controller.abort(); setConnections(null); setCreate(false); setOperation(null); setManage(null); setCredentials(null); setInvalidated(true) }
     window.addEventListener(bankingInvalidationEvent, invalidate)
     async function load() {
       setLoading(true)
@@ -96,7 +98,7 @@ function OwnerBankSettings({ userId, owner, status }: { userId: string; owner: B
     return () => { controller.abort(); window.removeEventListener(bankingInvalidationEvent, invalidate) }
   }, [userId, owner, revision])
   function focusOpener() { const current = opener.current; const target = current?.isConnected && !current.matches(":disabled") ? current : document.getElementById("bank-connections"); target?.focus() }
-  function close() { setCreate(false); setOperation(null); setManage(null); setRevision((value) => value + 1); refocus.current = true; requestAnimationFrame(focusOpener) }
+  function close() { setCreate(false); setOperation(null); setManage(null); setCredentials(null); setRevision((value) => value + 1); refocus.current = true; requestAnimationFrame(focusOpener) }
   if (invalidated) return null
   const locked = loading || !!error
   return <>
@@ -105,7 +107,7 @@ function OwnerBankSettings({ userId, owner, status }: { userId: string; owner: B
       <header className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="flex min-w-0 flex-col gap-1">
           <h2 id="bank-connections" tabIndex={-1} className="text-lg font-semibold outline-none">Bankzugänge</h2>
-          <p className="text-sm text-muted-foreground">Nur Lesezugriff per FinTS. Deine PIN gibst du bei jedem Abruf neu ein, gespeichert wird sie nie.</p>
+          <p className="text-sm text-muted-foreground">Nur Lesezugriff per FinTS. Ohne hinterlegte Zugangsdaten gibst du die PIN bei jedem Abruf neu ein. Hinterlegte Zugangsdaten speichert der Server verschlüsselt, damit ein Agent Umsätze abrufen kann; angezeigt werden sie nie wieder.</p>
         </div>
         <div className="flex shrink-0 flex-wrap gap-2">
           <Tooltip>
@@ -118,17 +120,19 @@ function OwnerBankSettings({ userId, owner, status }: { userId: string; owner: B
       {error && <Alert variant="destructive"><AlertTitle>Bankzugänge nicht vollständig geladen</AlertTitle><AlertDescription>{error} Lade neu, bevor du einen Bankzugang änderst.</AlertDescription></Alert>}
       {loading && !connections ? <div role="status"><span className="sr-only">Bankzugänge werden geladen</span><Skeleton className="h-48 w-full" /></div>
         : !connections?.length && !error ? <Empty className="border"><EmptyHeader><EmptyMedia variant="icon"><LandmarkIcon /></EmptyMedia><EmptyTitle>Noch keine Bank verbunden</EmptyTitle><EmptyDescription>Verbinde dein Geschäftskonto, um Umsätze direkt von der Bank abzurufen. Du brauchst Bankleitzahl, FinTS-Adresse und deine Onlinebanking-Kennung.</EmptyDescription></EmptyHeader></Empty>
-        : connections?.map((connection) => <BankConnectionCard key={connection.id} connection={connection} configured={status.configured} locked={locked}
+        : connections?.map((connection) => <BankConnectionCard key={connection.id} connection={connection} configured={status.configured} locked={locked} credentialStorage={status.credential_storage?.available === true}
           onCheck={(trigger) => { opener.current = trigger; setOperation(connection) }}
+          onCredentials={(trigger, action) => { opener.current = trigger; setCredentials({ connection, action }) }}
           onManage={(trigger, action) => { opener.current = trigger; setManage({ connection, action }) }} />)}
     </section>
     {create && status.configured && <NewBankConnection userId={userId} owner={owner} onClose={close} onCreated={(saved) => { setCreate(false); setOperation(saved); setRevision((value) => value + 1) }} />}
     {operation && status.configured && <BankingOperationDialog key={operation.id} userId={userId} owner={owner} connection={operation} action="connect" onClose={close} onSuccess={({ connection }) => { if (!connection) return; close(); toast.add({ title: "Bankzugang eingerichtet", description: `${accounts(connection.accounts.length)} zugeordnet.`, type: "success", timeout: 5000 }) }} />}
+    {credentials && <BankCredentialsDialog userId={userId} owner={owner} connection={credentials.connection} action={credentials.action} onClose={close} onSaved={() => { const action = credentials.action; close(); toast.add({ title: action === "delete" ? "Zugangsdaten gelöscht" : "Zugangsdaten verschlüsselt hinterlegt", type: "success", timeout: 5000 }) }} />}
     {manage && <ManageBankConnection userId={userId} owner={owner} target={manage} onClose={close} onSaved={() => { close(); toast.add({ title: manage.action === "disconnect" ? "Bankzugang getrennt" : manage.action === "reset" ? "TAN-Auswahl zurückgesetzt" : "Bankzugang umbenannt", type: "success", timeout: 5000 }) }} />}
   </>
 }
 
-function BankConnectionCard({ connection, configured, locked, onCheck, onManage }: { connection: BankConnection; configured: boolean; locked: boolean; onCheck: (trigger: HTMLElement) => void; onManage: (trigger: HTMLElement, action: ManageAction) => void }) {
+function BankConnectionCard({ connection, configured, locked, credentialStorage, onCheck, onManage, onCredentials }: { connection: BankConnection; configured: boolean; locked: boolean; credentialStorage: boolean; onCheck: (trigger: HTMLElement) => void; onManage: (trigger: HTMLElement, action: ManageAction) => void; onCredentials: (trigger: HTMLElement, action: CredentialAction) => void }) {
   const trigger = useRef<HTMLButtonElement>(null)
   const handoff = useRef(false)
   const host = endpointHost(connection.bank_url)
@@ -167,6 +171,7 @@ function BankConnectionCard({ connection, configured, locked, onCheck, onManage 
       <dl className="grid min-w-0 grid-cols-[repeat(auto-fill,minmax(min(100%,8.5rem),1fr))] gap-x-6 gap-y-3 text-sm">
         {details.map((item) => <div key={item.label} className="flex min-w-0 flex-col gap-0.5"><dt className="text-muted-foreground">{item.label}</dt><dd className="[overflow-wrap:anywhere]">{item.value}</dd></div>)}
       </dl>
+      {active && <BankCredentialsSection connection={connection} available={credentialStorage} locked={locked} onCredentials={onCredentials} />}
       {connection.status === "disconnected" && <Alert role="status"><AlertTitle>Zugang getrennt, Daten erhalten</AlertTitle><AlertDescription>Konten und importierte Umsätze bleiben. Für neue Abrufe legst du einen neuen Bankzugang an und ordnest die Konten dort wieder zu.</AlertDescription></Alert>}
       {connection.accounts.length > 0 ? <Table>
         <TableHeader><TableRow><TableHead>Konto</TableHead><TableHead className="hidden md:table-cell">IBAN</TableHead><TableHead className="hidden md:table-cell">Abruf</TableHead><TableHead className="text-right">Saldo laut Bank</TableHead></TableRow></TableHeader>
@@ -190,6 +195,25 @@ function BankConnectionCard({ connection, configured, locked, onCheck, onManage 
       <Button className="h-auto whitespace-normal" disabled={!configured || locked} onClick={(event) => onCheck(event.currentTarget)}><KeyRoundIcon data-icon="inline-start" />Einrichtung mit neuer PIN fortsetzen</Button>
     </CardFooter>}
   </Card>
+}
+
+function BankCredentialsSection({ connection, available, locked, onCredentials }: { connection: BankConnection; available: boolean; locked: boolean; onCredentials: (trigger: HTMLElement, action: CredentialAction) => void }) {
+  const stored = !!connection.credentials?.stored
+  return <section aria-label={`FinTS-Zugangsdaten für ${connection.name}`} className="flex min-w-0 flex-col gap-3 rounded-lg border p-3">
+    <div className="flex min-w-0 items-start gap-3">
+      <LockKeyholeIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+      <div className="flex min-w-0 flex-col gap-1">
+        <h3 className="text-sm font-medium">Zugangsdaten für Agent-Abrufe</h3>
+        <p className="text-sm text-muted-foreground">{stored
+          ? `Anmeldename und PIN sind verschlüsselt hinterlegt (seit ${date(connection.credentials?.updated_at) ?? "unbekannt"}). Ein Agent startet den Abruf mit openfibu bank sync; die Freigabe bestätigst du in deiner Banking-App.`
+          : available ? "Nicht hinterlegt. Ohne Zugangsdaten kann nur die Web-App mit PIN-Eingabe abrufen." : "Auf diesem Server ist kein Schlüssel für Bankzugangsdaten eingerichtet (FINTS_CREDENTIALS_KEY)."}</p>
+      </div>
+    </div>
+    <div className="flex flex-wrap gap-2">
+      <Button variant="outline" size="sm" className="h-auto min-h-8 whitespace-normal" disabled={locked || !available} onClick={(event) => onCredentials(event.currentTarget, "store")}><KeyRoundIcon data-icon="inline-start" />{stored ? "Zugangsdaten ersetzen" : "Zugangsdaten hinterlegen"}</Button>
+      {stored && <Button variant="ghost" size="sm" className="h-auto min-h-8 whitespace-normal text-destructive" disabled={locked} onClick={(event) => onCredentials(event.currentTarget, "delete")}><Trash2Icon data-icon="inline-start" />Löschen</Button>}
+    </div>
+  </section>
 }
 
 function ManageBankConnection({ userId, owner, target, onClose, onSaved }: { userId: string; owner: BankingOwner; target: { connection: BankConnection; action: ManageAction }; onClose: () => void; onSaved: () => void }) {

@@ -2,13 +2,14 @@
 
 import Link from "next/link"
 import { usePathname } from "next/navigation"
-import { Building2Icon, UserRoundIcon, UsersIcon } from "lucide-react"
+import { Building2Icon, LandmarkIcon, UserRoundIcon, UsersIcon } from "lucide-react"
 import { cn } from "cn"
 import { buttonVariants } from "@/components/ui/button"
 
 const sections = [
   { href: "/settings/company", label: "Unternehmen", icon: Building2Icon },
   { href: "/settings/users", label: "Benutzer und Zugriff", icon: UsersIcon },
+  { href: "/settings/banking", label: "Bankzugänge", icon: LandmarkIcon },
   { href: "/settings/profile", label: "Profil", icon: UserRoundIcon },
 ] as const
 

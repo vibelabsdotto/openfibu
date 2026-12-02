@@ -188,6 +188,41 @@ export const bankConnections = pgTable(
   ],
 );
 
+// Optional stored FinTS access for agent-triggered syncs. Only AES-256-GCM
+// ciphertext; the key lives in server env (FINTS_CREDENTIALS_KEY), never here.
+// Excluded from backup/Z3 like api_tokens.
+export const bankConnectionCredentials = pgTable(
+  'bank_connection_credentials',
+  {
+    connectionId: uuid('connection_id').primaryKey(),
+    tenantId: uuid('tenant_id').notNull(),
+    keyId: text('key_id').notNull(),
+    sealed: text('sealed').notNull(),
+    createdBy: text('created_by').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    foreignKey({
+      name: 'bank_connection_credentials_connection_fkey',
+      columns: [t.tenantId, t.connectionId],
+      foreignColumns: [bankConnections.tenantId, bankConnections.id],
+    }),
+    check(
+      'bank_connection_credentials_key_id_check',
+      sql`${t.keyId} ~ '^[0-9a-f]{16}$'`,
+    ),
+    check(
+      'bank_connection_credentials_sealed_check',
+      sql`${t.sealed} LIKE 'v1.%'`,
+    ),
+  ],
+);
+
 export const bankAccountLinks = pgTable(
   'bank_account_links',
   {

@@ -6,6 +6,8 @@ import type {
 } from './fints/types';
 
 export const FINTS_ADAPTER = Symbol('FINTS_ADAPTER');
+/** `agent`: an owner API token may run this step (stored-credential sync only). */
+export type BankingAccess = 'session' | 'agent';
 /** Matches the adapter's systemId contract. Never retain nested FinTS config. */
 export function bankingInformation(
   value: unknown,
@@ -32,10 +34,15 @@ export interface ConnectionInput {
 }
 export interface StartInput {
   action: 'connect' | 'sync';
-  pin: string;
+  /** Omitted: use the connection's stored encrypted credentials. */
+  pin?: string;
   account_ids?: string[];
   from?: string;
   to?: string;
+}
+export interface CredentialsInput {
+  user_id: string;
+  pin: string;
 }
 export interface MappingInput {
   operation_id: string;

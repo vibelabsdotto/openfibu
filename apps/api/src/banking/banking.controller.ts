@@ -50,6 +50,19 @@ export class BankingController {
   ) {
     return this.banking.disconnect(r.auth!, id);
   }
+  @Put('connections/:id/credentials') putCredentials(
+    @Req() r: AuthenticatedRequest,
+    @Param('id') id: string,
+    @Body() input: unknown,
+  ) {
+    return this.banking.putCredentials(r.auth!, id, input);
+  }
+  @Delete('connections/:id/credentials') deleteCredentials(
+    @Req() r: AuthenticatedRequest,
+    @Param('id') id: string,
+  ) {
+    return this.banking.deleteCredentials(r.auth!, id);
+  }
   @Post('connections/:id/operations') @HttpCode(202) start(
     @Req() r: AuthenticatedRequest,
     @Param('id') id: string,

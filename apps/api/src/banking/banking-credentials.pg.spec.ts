@@ -1,0 +1,616 @@
+import { INestApplication, Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
+import { Test } from '@nestjs/testing';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import request from 'supertest';
+
+import { DatabaseService } from '../database/database.service';
+import { DocumentsService } from '../documents/documents.service';
+import { AuthService, hashToken } from '../auth/auth.service';
+import type { Auth } from '../auth/auth';
+import type { AuthContext, TokenScope } from '../auth/auth.types';
+import { AuthGuard } from '../auth/auth.guard';
+import { AuthRateLimiter } from '../common/security/auth-rate-limit';
+import { TenantInterceptor } from '../common/tenant.interceptor';
+import { FlatErrorFilter } from '../common/flat-error.filter';
+import { runWithTenant } from '../common/tenant';
+import type { InvoicesService } from '../invoices/invoices.service';
+import { BankingStore } from './banking.store';
+import { BankingService } from './banking.service';
+import { BankingController } from './banking.controller';
+import type { BankingAdapter, Operation } from './banking.types';
+import type { FintsAccount, FintsStep, FintsTransaction } from './fints/types';
+
+const TARGET = 'postgres://postgres@127.0.0.1:55436/vibeaccounting_dev';
+// Sentinels: none of these may appear in any response, row, audit or log.
+const LOGIN = 'Sentinel-Login-7Q4';
+const PIN = 'Sentinel-Pin-93X';
+
+const account: FintsAccount = {
+  account_key: 'synthetic-account-key',
+  account_number: '202051',
+  sub_account: '',
+  iban: 'DE02120300000000202051',
+  bic: 'BYLADEM1001',
+  name: 'Synthetic bank account',
+  holder: 'Fixture owner',
+  currency: 'EUR',
+  can_sync: true,
+  can_balance: true,
+};
+const mt940 = Buffer.from(
+  ':20:SYNTHETIC\r\n:25:DE02120300000000202051\r\n:28C:00001/001\r\n:60F:C260901EUR0,00\r\n:61:2609020902C1,00NTRFREFERENCE\r\n:86:Explicit synthetic fixture\r\n:62F:C260902EUR1,00\r\n',
+);
+const transaction: FintsTransaction = {
+  account_key: account.account_key,
+  booking_date: '2026-09-02',
+  value_date: '2026-09-02',
+  amount_eur: '1.00',
+  currency: 'EUR',
+  counterparty_name: 'Synthetic sender',
+  counterparty_iban: 'DE02120300000000202051',
+  purpose: 'Explicitly synthetic test transfer',
+  bank_reference: 'SYNTHETIC-REF-1',
+  end_to_end_id: 'NOTPROVIDED',
+  source_key: 'page-one',
+  source_index: 0,
+  booked: true,
+};
+const preview = (): FintsStep => ({
+  state: 'preview_ready',
+  sources: [
+    {
+      source_key: 'page-one',
+      account_key: account.account_key,
+      format: 'mt940',
+      bytes: mt940,
+    },
+  ],
+  transactions: [transaction],
+  balances: [
+    {
+      account_key: account.account_key,
+      amount_eur: '1.00',
+      currency: 'EUR',
+      as_of: '2026-09-02T12:00:00Z',
+    },
+  ],
+});
+const approval: FintsStep = {
+  state: 'approval_pending',
+  challenge: {
+    text: 'Bitte den Umsatzabruf in der App freigeben.',
+    decoupled: true,
+    retry_after_ms: 1000,
+  },
+};
+
+/** Offline adapter and cookie verifier fixtures. Routes, guard, token lookup,
+ * SQL, migrations, encryption, evidence and audit run against PostgreSQL. */
+describe('Stored FinTS credentials and agent-triggered sync on PostgreSQL', () => {
+  const schema = 'bank_cred_' + randomUUID().replaceAll('-', '');
+  const previousEnv = { ...process.env };
+  let admin: DatabaseService;
+  let db: DatabaseService;
+  let service: BankingService;
+  let app: INestApplication;
+  let directory: string;
+  let owner: AuthContext;
+  let token: string;
+  const logs: string[] = [];
+  const cookies = new Map<string, AuthContext>();
+  let nextSync: FintsStep;
+  let nextContinue: FintsStep;
+  const sync = jest.fn<Promise<FintsStep>, []>();
+  const connect = jest.fn<Promise<FintsStep>, []>();
+  const continuation = jest.fn<Promise<FintsStep>, []>();
+  const close = jest.fn<Promise<void>, []>();
+  const create = jest.fn<
+    ReturnType<BankingAdapter['create']>,
+    Parameters<BankingAdapter['create']>
+  >();
+  const adapter: BankingAdapter = {
+    create,
+    validateEndpoint: jest.fn((url) => Promise.resolve(url)),
+  };
+  const config = new ConfigService({
+    FINTS_PRODUCT_ID: 'SYNTHETICOFFLINEONLY',
+    FINTS_API_REPLICAS: '1',
+    FINTS_CREDENTIALS_KEY: randomBytes(32).toString('base64'),
+  });
+  const invoices = {
+    applyImportedPaymentMatches: jest.fn(() => Promise.resolve([])),
+  } as unknown as InvoicesService;
+
+  const asSession = (
+    method: 'get' | 'post' | 'put' | 'patch' | 'delete',
+    path: string,
+  ) =>
+    request(app.getHttpServer())
+      [method]('/v1/banking' + path)
+      .set('Cookie', 'fixture=' + owner.sessionId);
+  const asToken = (
+    method: 'get' | 'post' | 'put' | 'patch' | 'delete',
+    path: string,
+    value = token,
+  ) =>
+    request(app.getHttpServer())
+      [method]('/v1/banking' + path)
+      .set('Authorization', 'Bearer ' + value);
+
+  beforeAll(async () => {
+    if (process.env.VA_ISO_DB !== TARGET)
+      throw new Error('unsafe_test_database');
+    admin = new DatabaseService(TARGET);
+    await admin.check();
+    await admin.pool.query(`CREATE SCHEMA "${schema}"`);
+    const url = new URL(TARGET);
+    url.searchParams.set('options', `-c search_path=${schema}`);
+    db = new DatabaseService(url.toString());
+    // Same lineage as an empty production database: the fresh baseline, then
+    // every journal migration after its cutoff. Only this schema is written.
+    const migrations = db.resolveMigrationDirectory();
+    const files = [
+      join(migrations, '..', 'drizzle-fresh', '0000_fresh.sql'),
+      ...(await readdir(migrations))
+        .filter(
+          (f) => /^\d+.*\.sql$/.test(f) && f > '0064_dumb_db_drop_guards.sql',
+        )
+        .sort()
+        .map((f) => join(migrations, f)),
+    ];
+    for (const file of files)
+      await db.pool.query(
+        (await readFile(file, 'utf8'))
+          .replaceAll('"public".', `"${schema}".`)
+          .replace(/(?<![\w"])public\./g, `"${schema}".`)
+          .replaceAll("search_path TO 'public'", `search_path TO '${schema}'`),
+      );
+    directory = await mkdtemp(join(tmpdir(), 'va-bank-cred-'));
+    process.env.DOCUMENT_STORAGE = 'local';
+    process.env.UPLOAD_DIR = directory;
+    const docs = new DocumentsService(db);
+    const store = new BankingStore(db, docs);
+    service = new BankingService(store, config, adapter, invoices);
+    const provider = {
+      api: {
+        getSession: async ({
+          headers,
+        }: {
+          headers: Record<string, string>;
+        }) => {
+          const cookie = headers.cookie ?? '';
+          const id = cookie.startsWith('fixture=') ? cookie.slice(8) : '';
+          const a = cookies.get(id);
+          if (!a) return null;
+          const s = (
+            await db.pool.query(
+              'SELECT * FROM session WHERE id=$1 AND expires_at>now()',
+              [id],
+            )
+          ).rows[0] as { created_at: Date } | undefined;
+          if (!s) return null;
+          return {
+            user: { id: a.userId },
+            session: { id, createdAt: s.created_at },
+          };
+        },
+      },
+    } as unknown as Auth;
+    const authService = new AuthService(
+      db,
+      new ConfigService({
+        BETTER_AUTH_SECRET: 'synthetic-banking-test-secret-at-least-32-bytes',
+      }),
+      provider,
+    );
+    const module = await Test.createTestingModule({
+      controllers: [BankingController],
+      providers: [
+        { provide: BankingService, useValue: service },
+        { provide: AuthService, useValue: authService },
+        AuthRateLimiter,
+        { provide: APP_GUARD, useClass: AuthGuard },
+        { provide: APP_INTERCEPTOR, useClass: TenantInterceptor },
+      ],
+    }).compile();
+    app = module.createNestApplication({ logger: false });
+    app.useGlobalFilters(new FlatErrorFilter());
+    await app.init();
+    for (const level of ['log', 'warn', 'error', 'debug'] as const)
+      jest
+        .spyOn(Logger.prototype, level)
+        .mockImplementation((...args: unknown[]) => {
+          logs.push(JSON.stringify(args));
+        });
+  }, 120000);
+
+  afterAll(async () => {
+    jest.restoreAllMocks();
+    await app?.close();
+    service?.onModuleDestroy();
+    await db?.onModuleDestroy();
+    if (admin) {
+      await admin.pool.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
+      await admin.onModuleDestroy();
+    }
+    if (directory) await rm(directory, { recursive: true, force: true });
+    process.env = previousEnv;
+  });
+
+  async function identity(): Promise<AuthContext> {
+    const tenantId = randomUUID();
+    const userId = randomUUID();
+    const sessionId = randomUUID();
+    const email = userId + '@synthetic.invalid';
+    await db.pool.query(
+      'INSERT INTO tenants(id,name) VALUES($1::uuid,$1::text)',
+      [tenantId],
+    );
+    await db.pool.query(
+      `INSERT INTO "user"(id,tenant_id,name,email,role,created_at,updated_at) VALUES($1,$2,'Synthetic owner',$3,'owner',now(),now())`,
+      [userId, tenantId, email],
+    );
+    await db.pool.query(
+      "INSERT INTO session(id,user_id,token,expires_at,created_at,updated_at) VALUES($1,$2,$3,now()+interval '1 hour',now(),now())",
+      [sessionId, userId, randomBytes(32).toString('hex')],
+    );
+    const a: AuthContext = {
+      tenantId,
+      role: 'owner',
+      userId,
+      sessionId,
+      email,
+      via: 'session',
+    };
+    cookies.set(sessionId, a);
+    return a;
+  }
+  async function apiToken(
+    who: AuthContext,
+    scopes: TokenScope[] = ['read', 'write'],
+  ) {
+    const value = `va_${randomBytes(24).toString('hex')}`;
+    await db.pool.query(
+      `INSERT INTO api_tokens(id,tenant_id,owner_user_id,owner_email,name,token_hash,prefix,scopes,expires_at)
+       VALUES($1,$2,$3,$4,'agent',$5,$6,$7,now()+interval '1 day')`,
+      [
+        randomUUID(),
+        who.tenantId,
+        who.userId,
+        who.email,
+        hashToken(value),
+        value.slice(0, 12),
+        scopes,
+      ],
+    );
+    return value;
+  }
+  async function linkedConnection() {
+    const c = await runWithTenant(owner, () =>
+      service.create(owner, {
+        name: 'Synthetic FYRST',
+        bank_id: '12030000',
+        bank_url: 'https://bank.invalid/fints',
+        user_id: 'interactive-login',
+      }),
+    );
+    const op = (
+      await asSession('post', `/connections/${c.id}/operations`)
+        .send({ action: 'connect', pin: 'interactive-pin' })
+        .expect(202)
+    ).body as Operation;
+    await settle(op.id, asSession);
+    const mapped = await asSession('put', `/connections/${c.id}/accounts`)
+      .send({
+        operation_id: op.id,
+        accounts: [{ account_key: account.account_key, name: 'Bank' }],
+      })
+      .expect(200);
+    return mapped.body as { id: string; accounts: { id: string }[] };
+  }
+  async function settle(
+    id: string,
+    as: typeof asSession | typeof asToken = asToken,
+  ): Promise<Operation> {
+    for (let i = 0; i < 400; i++) {
+      const op = (await as('get', `/operations/${id}`).expect(200))
+        .body as Operation;
+      if (op.state !== 'running') return op;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    throw new Error('operation did not settle');
+  }
+  async function secretFree() {
+    const dump = JSON.stringify([
+      (await db.pool.query('SELECT to_jsonb(a) AS r FROM audit_events a')).rows,
+      (await db.pool.query('SELECT to_jsonb(c) AS r FROM bank_connections c'))
+        .rows,
+      (
+        await db.pool.query(
+          'SELECT to_jsonb(c) AS r FROM bank_connection_credentials c',
+        )
+      ).rows,
+      (await db.pool.query('SELECT to_jsonb(r) AS r FROM bank_sync_runs r'))
+        .rows,
+      logs,
+    ]);
+    expect(dump).not.toContain(LOGIN);
+    expect(dump).not.toContain(PIN);
+  }
+
+  beforeEach(async () => {
+    owner = await identity();
+    token = await apiToken(owner);
+    nextSync = preview();
+    nextContinue = preview();
+    connect
+      .mockReset()
+      .mockResolvedValue({ state: 'accounts_available', accounts: [account] });
+    sync.mockReset().mockImplementation(() => Promise.resolve(nextSync));
+    continuation
+      .mockReset()
+      .mockImplementation(() => Promise.resolve(nextContinue));
+    close.mockReset().mockResolvedValue();
+    create
+      .mockReset()
+      .mockResolvedValue({ connect, sync, continue: continuation, close });
+  });
+
+  it('stores login and PIN write-only, encrypted, and never returns them', async () => {
+    const c = await linkedConnection();
+    // A token can neither set nor delete credentials.
+    expect(
+      (
+        await asToken('put', `/connections/${c.id}/credentials`)
+          .send({ user_id: LOGIN, pin: PIN })
+          .expect(403)
+      ).body.error,
+    ).toBe('session_required');
+    await asToken('delete', `/connections/${c.id}/credentials`).expect(403);
+
+    const saved = await asSession('put', `/connections/${c.id}/credentials`)
+      .send({ user_id: LOGIN, pin: PIN })
+      .expect(200);
+    expect(saved.body.credentials).toEqual({
+      stored: true,
+      updated_at: expect.any(String),
+    });
+    expect(saved.body.user_id_hint).toBe('');
+
+    for (const res of [
+      saved,
+      await asSession('get', '/connections').expect(200),
+      await asToken('get', '/connections').expect(200),
+      await asToken('get', '/status').expect(200),
+    ]) {
+      expect(res.text).not.toContain(LOGIN);
+      expect(res.text).not.toContain(PIN);
+      expect(res.text).not.toMatch(/sealed|key_id/);
+    }
+    expect(
+      (await asToken('get', '/status').expect(200)).body.credential_storage,
+    ).toEqual({ available: true, reason: null });
+
+    const row = (
+      await db.pool.query(
+        'SELECT * FROM bank_connection_credentials WHERE connection_id=$1',
+        [c.id],
+      )
+    ).rows[0] as { sealed: string; tenant_id: string };
+    expect(row.sealed).toMatch(/^v1\./);
+    expect(row.tenant_id).toBe(owner.tenantId);
+    // The plaintext login identifier moves into the encrypted record.
+    expect(
+      (
+        await db.pool.query(
+          'SELECT user_id FROM bank_connections WHERE id=$1',
+          [c.id],
+        )
+      ).rows[0].user_id,
+    ).toBeNull();
+    await secretFree();
+
+    const removed = await asSession(
+      'delete',
+      `/connections/${c.id}/credentials`,
+    ).expect(200);
+    expect(removed.body.credentials).toEqual({
+      stored: false,
+      updated_at: null,
+    });
+    expect(
+      (
+        await db.pool.query(
+          'SELECT count(*)::int AS n FROM bank_connection_credentials WHERE connection_id=$1',
+          [c.id],
+        )
+      ).rows[0].n,
+    ).toBe(0);
+    const actions = (
+      await db.pool.query(
+        "SELECT action, after FROM audit_events WHERE entity_id=$1 AND action LIKE 'banking.credentials.%' ORDER BY id",
+        [c.id],
+      )
+    ).rows as { action: string }[];
+    expect(actions.map((a) => a.action).sort()).toEqual([
+      'banking.credentials.delete',
+      'banking.credentials.store',
+    ]);
+  });
+
+  it('lets a token sync with stored credentials, wait for app approval and commit idempotently', async () => {
+    const c = await linkedConnection();
+    await asSession('put', `/connections/${c.id}/credentials`)
+      .send({ user_id: LOGIN, pin: PIN })
+      .expect(200);
+    create.mockClear();
+    sync.mockImplementationOnce(() => Promise.resolve(approval));
+    const body = {
+      action: 'sync',
+      account_ids: c.accounts.map((a) => a.id),
+      from: '2026-09-01',
+      to: '2026-09-03',
+    };
+
+    const started = (
+      await asToken('post', `/connections/${c.id}/operations`)
+        .send(body)
+        .expect(202)
+    ).body as Operation;
+    // The bank dialog received the decrypted values; the agent never did.
+    expect(create.mock.calls[0][0]).toMatchObject({ user_id: LOGIN, pin: PIN });
+    const pending = await settle(started.id);
+    expect(pending.state).toBe('approval_pending');
+    expect(pending.challenge?.decoupled).toBe(true);
+    // Neither a TAN from a token nor another principal's view of the dialog.
+    expect(
+      (
+        await asToken('post', `/operations/${started.id}/continue`)
+          .send({ tan: '123456' })
+          .expect(403)
+      ).body.error,
+    ).toBe('session_required');
+    await asSession('get', `/operations/${started.id}`).expect(404);
+    await new Promise((resolve) => setTimeout(resolve, 1050));
+    await asToken('post', `/operations/${started.id}/continue`)
+      .send({})
+      .expect(200);
+    const ready = await settle(started.id);
+    expect(ready.state).toBe('preview_ready');
+
+    const detail = (
+      await asToken('get', `/imports/${ready.import_id}`).expect(200)
+    ).body as { version: number; items: { id: string; status: string }[] };
+    expect(detail.items.map((i) => i.status)).toEqual(['new']);
+    const commit = {
+      version: detail.version,
+      transaction_ids: detail.items.map((i) => i.id),
+    };
+    const first = (
+      await asToken('post', `/imports/${ready.import_id}/commit`)
+        .send(commit)
+        .expect(200)
+    ).body as { status: string; counts: { imported: number } };
+    expect(first.status).toBe('committed');
+    expect(first.counts.imported).toBe(1);
+    const replay = (
+      await asToken('post', `/imports/${ready.import_id}/commit`)
+        .send(commit)
+        .expect(200)
+    ).body as typeof first;
+    expect(replay.counts).toEqual(first.counts);
+    const heads = async () =>
+      (
+        await db.pool.query(
+          "SELECT count(*)::int AS n FROM bookings WHERE tenant_id=$1 AND type='bank'",
+          [owner.tenantId],
+        )
+      ).rows[0].n as number;
+    expect(await heads()).toBe(1);
+    const audit = (
+      await db.pool.query(
+        "SELECT after FROM audit_events WHERE action='banking.import.commit' AND entity_id=$1",
+        [ready.import_id],
+      )
+    ).rows as { after: Record<string, unknown> }[];
+    expect(audit).toHaveLength(1);
+    expect(audit[0].after.via).toBe('token');
+
+    // Same window again: the existing dedupe marks the movement as duplicate.
+    const again = (
+      await asToken('post', `/connections/${c.id}/operations`)
+        .send(body)
+        .expect(202)
+    ).body as Operation;
+    const second = await settle(again.id);
+    expect(second.state).toBe('preview_ready');
+    const repeat = (
+      await asToken('get', `/imports/${second.import_id}`).expect(200)
+    ).body as { items: { status: string }[] };
+    expect(repeat.items.map((i) => i.status)).toEqual(['duplicate']);
+    expect(await heads()).toBe(1);
+    await secretFree();
+  });
+
+  it('limits tokens to sync, polling and commit', async () => {
+    const c = await linkedConnection();
+    const sync = {
+      action: 'sync',
+      account_ids: c.accounts.map((a) => a.id),
+      from: '2026-09-01',
+      to: '2026-09-03',
+    };
+    expect(
+      (
+        await asToken('post', `/connections/${c.id}/operations`)
+          .send(sync)
+          .expect(409)
+      ).body.error,
+    ).toBe('credentials_missing');
+    await asSession('put', `/connections/${c.id}/credentials`)
+      .send({ user_id: LOGIN, pin: PIN })
+      .expect(200);
+    await asToken('post', `/connections/${c.id}/operations`)
+      .send({ action: 'connect' })
+      .expect(403);
+    expect(
+      (
+        await asToken('post', `/connections/${c.id}/operations`)
+          .send({ ...sync, pin: 'x' })
+          .expect(422)
+      ).body.error,
+    ).toBe('pin_not_accepted');
+    await asToken('patch', `/connections/${c.id}`)
+      .send({ reset_tan: true })
+      .expect(403);
+    await asToken('delete', `/connections/${c.id}`).expect(403);
+    await asToken('post', '/connections')
+      .send({
+        name: 'x',
+        bank_id: '12030000',
+        bank_url: 'https://bank.invalid/fints',
+        user_id: 'x',
+      })
+      .expect(403);
+    const readOnly = await apiToken(owner, ['read']);
+    expect(
+      (
+        await asToken('post', `/connections/${c.id}/operations`, readOnly)
+          .send(sync)
+          .expect(403)
+      ).body.error,
+    ).toBe('insufficient_scope');
+    await db.pool.query(
+      'UPDATE api_tokens SET revoked_at=now() WHERE tenant_id=$1',
+      [owner.tenantId],
+    );
+    await asToken('get', '/connections').expect(401);
+    expect(create).toHaveBeenCalledTimes(1); // only the interactive connect
+  });
+
+  it('refuses to store credentials without a server key', async () => {
+    const c = await linkedConnection();
+    const key = config.get<string>('FINTS_CREDENTIALS_KEY');
+    config.set('FINTS_CREDENTIALS_KEY', '');
+    try {
+      expect(
+        (
+          await asSession('put', `/connections/${c.id}/credentials`)
+            .send({ user_id: LOGIN, pin: PIN })
+            .expect(503)
+        ).body.error,
+      ).toBe('fints_credentials_key_missing');
+      expect(
+        (await asSession('get', '/status').expect(200)).body.credential_storage,
+      ).toEqual({ available: false, reason: 'fints_credentials_key_missing' });
+    } finally {
+      config.set('FINTS_CREDENTIALS_KEY', key);
+    }
+    await secretFree();
+  });
+});

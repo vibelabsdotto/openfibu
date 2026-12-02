@@ -31,6 +31,8 @@ export const runtimeTables: Readonly<Record<string, readonly string[]>> = {
   articles: mutable,
   bank_accounts: mutable,
   bank_connections: lockableAppend,
+  // Encrypted FinTS access; replaced and deleted by the owner (write-only API).
+  bank_connection_credentials: mutable,
   bank_account_links: lockableAppend,
   bank_sync_runs: lockableAppend,
   bank_sources: lockableAppend,

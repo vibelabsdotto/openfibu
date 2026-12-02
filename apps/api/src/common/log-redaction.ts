@@ -18,7 +18,7 @@ export const REDACTED = '[REDACTED]';
 const BANK_SECRET_KEY =
   /^(?:.*(?:pin|tan|userid)|username|bankinginfo(?:rmation)?|.*challenge.*|.*config.*|.*client.*|.*login.*|selectedtan.*|tanmedia.*|tanmethod.*)$/i;
 const SECRET_KEY =
-  /token|secret|password|passwd|pwd|apikey|cookie|authorization/i;
+  /token|secret|password|passwd|pwd|apikey|cookie|authorization|credential|sealed/i;
 
 /** Deep structured logging boundary. Never stringify clients, errors or binary bank responses. */
 export function redactValue(

@@ -505,6 +505,13 @@
       "when": 1792422622583,
       "tag": "0071_invoice_request_marker_delete",
       "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "7",
+      "when": 1796209654251,
+      "tag": "0072_banking_credentials",
+      "breakpoints": true
     }
   ]
 }

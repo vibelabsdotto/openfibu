@@ -14,6 +14,7 @@ import { INVOICE_REQUIRED_FIELDS_HELP } from './invoice-inputs.mjs';
 import { MONTHLY_SERVICE_HELP, MONTHLY_PAYMENT_FLAGS } from './invoice-monthly-commands.mjs';
 import { WORKFLOW_REMOVAL_HELP } from './workflow-removal.mjs';
 import { ADMIN_HELP } from './admin-commands.mjs';
+import { BANK_HELP, BANK_ROUTES } from './bank-commands.mjs';
 
 export const VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 export const GLOBAL_FLAGS = ['instance', 'context', 'json', 'help', 'h', 'debug', 'timeout-ms', 'version'];
@@ -239,7 +240,10 @@ const NOTES = {
 for (const command of [...Object.keys(COMMAND_FLAGS), ...Object.keys(EXTRA_ROUTES)]) {
   if (command.endsWith(' rm')) NOTES[command] = WORKFLOW_REMOVAL_HELP;
 }
-const INTEGERS = new Set(['page', 'limit', 'timeout-ms', 'year', 'current', 'level', 'expires-in-days', 'due-within-days', 'general-capture-days', 'draft-post-days', 'expected-version']);
+for (const command of Object.keys(BANK_ROUTES)) {
+  NOTES[command] = BANK_HELP;
+}
+const INTEGERS = new Set(['wait', 'page', 'limit', 'timeout-ms', 'year', 'current', 'level', 'expires-in-days', 'due-within-days', 'general-capture-days', 'draft-post-days', 'expected-version']);
 const DECIMALS = new Set(['amount', 'cost', 'net-price', 'tax-rate', 'tax-amount', 'min', 'max', 'useful-life', 'declining-rate', 'input-tax-deduction-percent']);
 const JSON_FLAGS = new Set(['scopes', 'document-settings', 'items', 'addresses', 'types', 'roles', 'filters', 'seller-snapshot', 'buyer-snapshot', 'decisions', 'cash-coa-ids', 'from-invoice-json', 'payment-terms', 'template-periods', 'service-periods', 'monthly-services', 'command', 'evidence', 'allocations', 'tax-context']);
 const BOOLEAN_VALUES = new Set(['recipient-consent', 'number-assignment-confirmed', 'finalization-confirmed', 'active', 'archived', 'is-default', 'show-in-menu', 'movable-asset', 'independently-usable', 'disabled', 'no-input-vat', 'include-counter', 'overdue']);

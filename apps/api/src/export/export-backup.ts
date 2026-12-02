@@ -20,6 +20,8 @@ export const EXCLUDED_TABLES: ReadonlySet<string> = new Set([
   'account',
   'verification',
   'api_tokens',
+  // Encrypted FinTS login/PIN. Never exported; a restore requires re-entry.
+  'bank_connection_credentials',
   // Registration admission is auth policy, not financial backup data. Restore
   // leaves registration closed until the owner deliberately configures it.
   'tenant_settings',

@@ -6,6 +6,7 @@ import type { FintsAccount, FintsTransaction } from './fints/types';
 import type {
   CommitInput,
   ConnectionInput,
+  CredentialsInput,
   MappingInput,
   StartInput,
 } from './banking.types';
@@ -88,7 +89,7 @@ export function connectionInput(
 }
 export function startInput(value: unknown): asserts value is StartInput {
   fields(value, ['action', 'pin', 'account_ids', 'from', 'to']);
-  text(value.pin, 128);
+  if (value.pin !== undefined) text(value.pin, 128);
   if (!['connect', 'sync'].includes(value.action as string))
     fail('invalid_action');
   if (value.action === 'sync') {
@@ -107,6 +108,13 @@ export function startInput(value: unknown): asserts value is StartInput {
     value.to !== undefined
   )
     fail('invalid_fields');
+}
+export function credentialsInput(
+  value: unknown,
+): asserts value is CredentialsInput {
+  fields(value, ['user_id', 'pin']);
+  text(value.user_id, 128);
+  text(value.pin, 128);
 }
 export function mappingInput(value: unknown): asserts value is MappingInput {
   fields(value, ['operation_id', 'accounts']);
