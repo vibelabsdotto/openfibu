@@ -331,6 +331,21 @@ openfibu booking entry add --id '<bankkopf-id>' --amount '<belegte-differenz-eur
 
 Ein Kursgewinn bucht Soll Bank an Haben 4840. Ein Bank-Split muss dieselbe Richtung wie die Kontobewegung haben (`bank_direction_mismatch`). Ein Gewinn bei einer ausgehenden Zahlung oder ein Verlust bei einem Zahlungseingang wird deshalb ohne Bankkopf gegen das Personen- oder Verbindlichkeitskonto gebucht, zum Beispiel Soll 3300 an Haben 4840. Gegenkonto darf Bank (18xx), Geldtransit 1360, Verrechnung 1460, Verbindlichkeiten 3300 oder ein Personenkonto sein. Die Kursdifferenz erscheint nicht in der UStVA. Andere Steuerfälle auf 4840/6880 werden mit `exchange_difference_account_reserved` abgelehnt.
 
+### Sonstige nicht steuerbare Vorgänge
+
+Geld ohne Leistungsaustausch, etwa eine Testüberweisung zur Kontoverifizierung, echter Schadensersatz oder eine Erstattung ohne Leistungsbezug, ist `non-taxable-outside-exchange` mit `tax_subcase: 'other-non-exchange'`. Pflicht ist `tax_context.reason`, eine Begründung von mindestens 10 Zeichen, warum kein Leistungsaustausch vorliegt. Ohne sie lehnt die API das Schreiben mit 422 `other_non_exchange_reason_required` ab. Platzhalter, kein Auftrag für Testbuchungen oder Produktion:
+
+```sh
+openfibu booking update --id '<split-id>' \
+  --tax-category non-taxable-outside-exchange --tax-subcase other-non-exchange \
+  --tax-rate-status not-applicable --tax-rate null --tax-amount 0 \
+  --input-tax-deduction not-applicable \
+  --tax-context '{"reason":"Testüberweisung zur Kontoverifizierung, kein Entgelt für eine Leistung"}' \
+  --posting-kind manual --json
+```
+
+Zulässig sind manuelle EUR-Buchungen im SKR04: Ertrag Soll Bank (18xx), Geldtransit 1360, Verrechnung 1460 oder Personenkonto an Haben 4830, 4835, 4837, 4839 oder 4970, Aufwand Soll 6300 an Haben eines dieser Konten. Umsatzerlöskonten, 4836, Anlagenverkäufe, Zinsen und Einkaufsaufwand blockieren mit `invalid_other_non_exchange`. Entgeltminderungen, Erstattungen eines Einkaufs, Zuschüsse und ungeklärte Eingänge gehören nicht hierher; ungeklärte Vorgänge bleiben `tax_category: null`. Keine UStVA-, ZM- oder DATEV-Wirkung.
+
 ### Rücklesung und Journal
 
 Nach Create, Update und Split liest die CLI automatisch die konkrete Buchung über `GET /v1/bookings/:id`. Sie vergleicht die Steuerangaben mit Auftrag und Schreibantwort, einschließlich `null`, Prozentwerten, Kontextobjekt, Rolle und serverseitigen Modell-/Regelversionen. Bei Splits muss die gelesene `parent_booking_id` zum gewählten Kopf passen. Storno liest sowohl Gegenbuchung als auch Ursprung und prüft die gegenseitigen Verweise. Erst bestätigte Rücklesung erzeugt Erfolgsausgabe; `--json` liefert das vollständige zurückgelesene API-Objekt. Bei fehlenden Feldern, abweichendem Zustand oder einem Lesefehler erscheint keine Erfolgsausgabe. Eine fehlgeschlagene Rücklesung nimmt einen bereits erfolgten Schreibvorgang nicht zurück. Vor einer Wiederholung zuerst lesen, niemals blind erneut schreiben.

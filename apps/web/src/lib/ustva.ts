@@ -250,6 +250,8 @@ const issueLabels: Record<string, string> = {
   invalid_non_taxable_capital: "Die Angaben zur nicht umsatzsteuerbaren Kapitalentstehung sind widersprüchlich.",
   invalid_exchange_difference: "Die Angaben zur realisierten Kursdifferenz sind widersprüchlich.",
   invalid_shareholder_clearing: "Die Angaben zur Gesellschafter-Verrechnung sind widersprüchlich.",
+  invalid_other_non_exchange: "Die Angaben zum sonstigen nicht steuerbaren Vorgang sind widersprüchlich.",
+  other_non_exchange_reason_too_short: "Beim sonstigen nicht steuerbaren Vorgang fehlt eine ausreichende Begründung.",
   invalid_payroll_accrual: "Die Angaben zum Lohn- und Gehaltsaufwand sind widersprüchlich.",
   invalid_eu_purchase_margin_scheme: "Die Angaben zur EU-Eingangsrechnung mit Differenzbesteuerung sind widersprüchlich.",
   eu_purchase_margin_scheme_supplier_country_invalid: "Der Lieferer der EU-Eingangsrechnung mit Differenzbesteuerung ist nicht in einem anderen EU-Land ansässig.",

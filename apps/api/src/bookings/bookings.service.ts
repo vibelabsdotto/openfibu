@@ -28,6 +28,7 @@ import {
 import { assertPeriodOpen } from '../common/periods';
 import {
   isNoVatPurchaseFields,
+  missingReasonIssue,
   missingTaxDateIssue,
   type TaxFields,
 } from '../common/tax-cases';
@@ -348,6 +349,19 @@ function assertExplicitTaxDate(
       error: issue.code,
       code: issue.code,
       field: 'tax_date',
+      tax_category: fields.tax_category,
+      message: issue.message,
+    });
+}
+
+/** 422 before the other-non-exchange catch-all is stored without a reason. */
+function assertStatedReason(fields: TaxFields): void {
+  const issue = missingReasonIssue(fields);
+  if (issue)
+    throw new UnprocessableEntityException({
+      error: issue.code,
+      code: issue.code,
+      field: 'tax_context.reason',
       tax_category: fields.tax_category,
       message: issue.message,
     });
@@ -1027,6 +1041,7 @@ export class BookingsService {
       dto.tax_date ?? dto.booking_date ?? null,
     );
     assertExplicitTaxDate(fields, dto.tax_date ?? null);
+    assertStatedReason(fields);
     const postingKind =
       dto.posting_kind ?? (dto.type === 'bank' ? 'payment' : 'manual');
     const taxAmount =
@@ -1182,6 +1197,7 @@ export class BookingsService {
           !missingTaxDateIssue(readTaxFields(header), current.tax_date)
         )
           assertExplicitTaxDate(fields, taxDate);
+        if (touchesTax) assertStatedReason(fields);
         const taxAmount =
           parseOptionalAmount({
             tax_amount_eur: dto.tax_amount_eur,

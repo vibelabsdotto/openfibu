@@ -135,6 +135,8 @@ export interface TaxCase {
   reporting?: { ustva?: string[]; zm?: 'L' | 'D' | 'S' };
 }
 export const EU_PURCHASE_MARGIN_LEGAL_BASIS = '§ 25a Abs. 7 Nr. 2 UStG';
+/** Minimum length of the stated reason for other-non-exchange. */
+export const OTHER_NON_EXCHANGE_REASON_MIN = 10;
 
 const INPUT: Deduction[] = ['deductible', 'not-deductible', 'to-apportion'];
 const OUTPUT: Deduction[] = ['not-applicable'];
@@ -1115,10 +1117,18 @@ export const TAX_CASES: TaxCase[] = [
           'shareholder-clearing',
           'Verrechnung von Forderung und Verbindlichkeit gegenüber dem Gesellschafter',
         ),
+        sub(
+          'other-non-exchange',
+          'Sonstiger nicht steuerbarer Vorgang ohne Leistungsaustausch',
+          context('reason'),
+        ),
       ],
       required_fields: ['tax_subcase'],
       support: { ...CORE_SUPPORT },
       blocking_reason: null,
+      field_hints: {
+        'tax_context.reason': `Nur für other-non-exchange: warum keine Leistung gegen Entgelt vorliegt (mindestens ${OTHER_NON_EXCHANGE_REASON_MIN} Zeichen), z. B. Testüberweisung zur Kontoprüfung, echter Schadensersatz oder Erstattung ohne Leistungsbezug. Entgeltminderungen, Zinsen und Zuschüsse sind kein Fall hierfür.`,
+      },
       datev: { path: 'account', reference_keys: [] },
     },
   ),
@@ -1177,6 +1187,31 @@ export function requiredTaxFields(
     ...selected.required_fields,
     ...(selected.subcases.find((s) => s.id === subcase)?.required_fields ?? []),
   ];
+}
+
+/**
+ * Writers store the stated reason with the classification itself: a catch-all
+ * without it would only move an unexplained receipt out of the UStVA. Returns
+ * the 422 issue, or null.
+ */
+export function missingReasonIssue(
+  fields: Pick<TaxFields, 'tax_category' | 'tax_subcase' | 'tax_context'>,
+): TaxIssue | null {
+  if (
+    fields.tax_category !== 'non-taxable-outside-exchange' ||
+    fields.tax_subcase !== 'other-non-exchange'
+  )
+    return null;
+  const reason = fields.tax_context.reason;
+  if (
+    typeof reason === 'string' &&
+    reason.trim().length >= OTHER_NON_EXCHANGE_REASON_MIN
+  )
+    return null;
+  return {
+    code: 'other_non_exchange_reason_required',
+    message: `Ein sonstiger nicht steuerbarer Vorgang braucht tax_context.reason: mindestens ${OTHER_NON_EXCHANGE_REASON_MIN} Zeichen, warum kein Leistungsaustausch vorliegt (z. B. Testüberweisung zur Kontoprüfung).`,
+  };
 }
 
 /**
@@ -1271,6 +1306,7 @@ const CONTEXT_ENUMS: Record<string, readonly string[]> = {
 };
 const CONTEXT_TEXT = new Set([
   'legal_basis',
+  'reason',
   'vat_id',
   'valuation_basis',
   'calculation_basis',
@@ -1743,6 +1779,38 @@ function paymentPair(row: TaxCaseRow): boolean {
 }
 /** SKR04 accounts reserved for exchange differences (Währungsumrechnung). */
 const EXCHANGE_DIFFERENCE_ACCOUNTS = ['4840', '6880'];
+/** Other non-exchange receipts and payments, DATEV SKR04: sonstige betriebliche
+ * Erträge without VAT (4830, 4835, 4837, 4839), Versicherungsentschädigungen
+ * und Schadenersatzleistungen (4970); sonstige betriebliche Aufwendungen
+ * (6300). Never revenue (4000-4799), taxable other income (4836), asset
+ * disposals, interest, subsidies or purchase expense accounts.
+ */
+export const OTHER_NON_EXCHANGE_INCOME_SKR04 = [
+  '4830',
+  '4835',
+  '4837',
+  '4839',
+  '4970',
+] as const;
+export const OTHER_NON_EXCHANGE_EXPENSE_SKR04 = ['6300'] as const;
+/** The bank, Geldtransit 1360, Verrechnung 1460 or a personal account. */
+function otherNonExchangePair(row: TaxCaseRow): boolean {
+  if (!sameFramework(row, '04') || row.coa_number === row.counter_coa_number)
+    return false;
+  const counterpart = (number: string | null | undefined) =>
+    typeof number === 'string' &&
+    (/^[1-9]\d{4}$/.test(number) ||
+      bank(number, '04') ||
+      ['1360', '1460'].includes(number));
+  const income: readonly string[] = OTHER_NON_EXCHANGE_INCOME_SKR04;
+  const expense: readonly string[] = OTHER_NON_EXCHANGE_EXPENSE_SKR04;
+  return (
+    (income.includes(row.counter_coa_number ?? '') &&
+      counterpart(row.coa_number)) ||
+    (expense.includes(row.coa_number ?? '') &&
+      counterpart(row.counter_coa_number))
+  );
+}
 /** Payroll accrual, DATEV SKR04 (Art.-Nr. 11175): Gehälter, Geschäftsführer-
  * gehälter der GmbH-Gesellschafter, Geschäftsführergehälter; employer social
  * security 6110 only against 3740. Whether a contribution is owed at all
@@ -2155,6 +2223,35 @@ export function taxCaseIssues(row: TaxCaseRow, step: TaxStep): TaxIssue[] {
       fields.tax_rate_status === 'not-applicable' &&
       fields.input_tax_deduction === 'not-applicable' &&
       row.tax_amount === 0;
+    if (fields.tax_subcase === 'other-non-exchange') {
+      // Catch-all for money moved without a supply (account test deposit,
+      // genuine damages, refund without a supply). Kept narrow: a stated
+      // reason, no revenue account, never a payment role or UStVA amount.
+      if (
+        !nonTaxable ||
+        row.posting_kind !== 'manual' ||
+        !otherNonExchangePair(row)
+      )
+        add(
+          'invalid_other_non_exchange',
+          `Ein sonstiger nicht steuerbarer Vorgang erfordert eine manuelle EUR-Buchung im SKR04: Ertrag Soll Bank, Geldtransit 1360, Verrechnung 1460 oder Personenkonto an Haben ${OTHER_NON_EXCHANGE_INCOME_SKR04.join(', ')}, Aufwand Soll ${OTHER_NON_EXCHANGE_EXPENSE_SKR04.join(', ')} an Haben eines dieser Konten, ohne Umsatzsteuer. Umsatzerlöskonten sind ausgeschlossen.`,
+        );
+      const reason = fields.tax_context.reason;
+      if (
+        typeof reason === 'string' &&
+        reason.trim().length < OTHER_NON_EXCHANGE_REASON_MIN
+      )
+        add(
+          'other_non_exchange_reason_too_short',
+          `Die Begründung (tax_context.reason) muss mindestens ${OTHER_NON_EXCHANGE_REASON_MIN} Zeichen haben und erklären, warum kein Leistungsaustausch vorliegt.`,
+        );
+      if (row.amount === 0 || (row.amount < 0 && !text(row.reversal_of)))
+        add(
+          'other_non_exchange_reversal_reference_required',
+          'Ein negativer Betrag benötigt den belegten Stornobezug; ein Nullbetrag ist kein Vorgang.',
+        );
+      return issues;
+    }
     if (fields.tax_subcase === 'shareholder-clearing') {
       // Offsetting the shareholder's debt against the company's debt to him.
       // Bank settlements of 1307/3510 stay pure payments (SETTLEMENT_SKR04).

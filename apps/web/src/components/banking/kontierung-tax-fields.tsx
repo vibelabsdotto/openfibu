@@ -43,6 +43,7 @@ const CONTEXT: Record<string, ContextKind> = {
   valuation_basis: { type: "long", label: "Bemessungsgrundlage" },
   calculation_basis: { type: "long", label: "Berechnungsgrundlage" },
   adjustment_reason: { type: "long", label: "Grund der Berichtigung" },
+  reason: { type: "long", label: "Begründung: warum kein Leistungsaustausch" },
   reference_object_id: { type: "text", label: "Bezug (Gegenstand, Vorgang oder Nummer)" },
   customs_document_id: { type: "text", label: "Nummer des Zollbelegs" },
   vehicle_id: { type: "text", label: "Fahrzeug-Identifizierungsnummer" },
