@@ -325,7 +325,9 @@ const isoDay = (value: Date | string): string =>
  *   fingerprint are not built.
  * - Lifecycle: `booking_bank_lifecycle(b)` without cutoff. Its family follows
  *   reversal chains through archived rows; the allocation family stops there.
- *   One recursion carries both, `retained` marks the allocation subset.
+ *   One recursion carries both, `retained` marks the allocation subset. Like
+ *   the SQL function (drizzle/0075), completeness counts the reserved draft
+ *   tax legs (`projected.tax_effect`), never for the journal status.
  * - Evidence: `booking_evidence_status`, evaluated once per needed booking
  *   (bank rows and posted/reversed family rows). The stored original is
  *   decoded and hashed only for candidates that pass every other check.
@@ -415,11 +417,12 @@ function bankRowsSql(
       order by case v.kind when 'internal_exception' then 0 else 1 end,v.reviewed_at desc limit 1),'missing') end as status
     from evidence_target t
   ), life_roots as (
-    select v.bank_id,v.root_id,coalesce(sum(v.effect),0) as effect,
+    select v.bank_id,v.root_id,coalesce(sum(v.effect+v.tax_effect),0) as effect,
       coalesce(sum(v.effect) filter(where v.valid and v.posted),0) as posted_effect,
       coalesce(bool_and(v.valid),true) as valid,coalesce(bool_and(v.valid and v.posted),true) as posted
-    from (select v.bank_id,v.root_id,v.effect,v.valid,v.posted_status and s.status<>'missing' as posted
-      from evaluated v left join evidence_status s on s.id=v.id) v
+    from (select v.bank_id,v.root_id,v.effect,coalesce(p.tax_effect,0) as tax_effect,v.valid,v.posted_status and s.status<>'missing' as posted
+      from evaluated v left join evidence_status s on s.id=v.id
+      left join projected p on p.bank_id=v.bank_id and p.id=v.id) v
     group by v.bank_id,v.root_id
   ), state as (
     select b.id as bank_id,alloc.*,life.*,

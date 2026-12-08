@@ -526,6 +526,13 @@
       "when": 1796758989180,
       "tag": "0074_tax_context_reason",
       "breakpoints": true
+    },
+    {
+      "idx": 75,
+      "version": "7",
+      "when": 1796759991767,
+      "tag": "0075_bank_lifecycle_draft_tax",
+      "breakpoints": true
     }
   ]
 }

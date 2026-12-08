@@ -196,7 +196,9 @@ export async function projectedBankEffect(
  * Shared current-state ledger SELECT. The family/evaluated/roots calculation
  * mirrors installed drizzle/0049 (list rows: `bankRowsSql` in bank-read.ts),
  * with no cutoff for current writes. Statuses
- * still come from booking_bank_lifecycle, not the projected reservation.
+ * still come from booking_bank_lifecycle; since drizzle/0075 its allocation
+ * status counts the same draft tax reservation, so `complete` and
+ * `remainder = 0` agree for valid draft splits.
  * Exclusion removes the edited source and its tax rows, never other roots.
  * Lifecycle statuses describe the full persisted state even with exclusion.
  * Callers performing writes must hold journal_lock_tenant before source locks.
