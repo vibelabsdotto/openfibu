@@ -247,6 +247,8 @@ const issueLabels: Record<string, string> = {
   invalid_exchange_difference: "Die Angaben zur realisierten Kursdifferenz sind widersprüchlich.",
   invalid_shareholder_clearing: "Die Angaben zur Gesellschafter-Verrechnung sind widersprüchlich.",
   invalid_payroll_accrual: "Die Angaben zum Lohn- und Gehaltsaufwand sind widersprüchlich.",
+  invalid_eu_purchase_margin_scheme: "Die Angaben zur EU-Eingangsrechnung mit Differenzbesteuerung sind widersprüchlich.",
+  eu_purchase_margin_scheme_supplier_country_invalid: "Der Lieferer der EU-Eingangsrechnung mit Differenzbesteuerung ist nicht in einem anderen EU-Land ansässig.",
   exchange_difference_account_reserved: "Auf 4840/6880 ist nur die realisierte Kursdifferenz zulässig.",
   foreign_currency_without_eur_basis: "Für die Fremdwährungsbuchung fehlt eine bestätigte EUR-Basis.",
   invoice_tax_method_mismatch: "Die Besteuerungsart der Rechnung passt nicht zur gewählten Berechnung.",

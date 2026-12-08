@@ -124,9 +124,13 @@ export interface TaxCase {
     datev: boolean;
   };
   blocking_reason: string | null;
+  /** Suggested values for required context fields. The client sends them;
+   * the server never fills a missing fact on its own. */
+  context_defaults?: Record<string, string>;
   sources: string[];
   datev: { path: 'key' | 'account'; reference_keys: string[] };
 }
+export const EU_PURCHASE_MARGIN_LEGAL_BASIS = '§ 25a Abs. 7 Nr. 2 UStG';
 
 const INPUT: Deduction[] = ['deductible', 'not-deductible', 'to-apportion'];
 const OUTPUT: Deduction[] = ['not-applicable'];
@@ -1106,6 +1110,22 @@ export const TAX_CASES: TaxCase[] = [
       datev: { path: 'account', reference_keys: [] },
     },
   ),
+  // The EU supplier taxed the supply under its margin scheme, so the
+  // acquisition is not taxable here (§ 25a Abs. 7 Nr. 2 UStG): no acquisition
+  // tax, no input VAT, no UStVA or ZM figure. The full price is the expense.
+  entry(
+    'eu-purchase-margin-scheme',
+    'Eingangsrechnung EU mit Differenzbesteuerung des Lieferers',
+    {
+      input_tax_deductions: ['not-deductible'],
+      required_fields: context('legal_basis', 'supplier_country'),
+      context_defaults: { legal_basis: EU_PURCHASE_MARGIN_LEGAL_BASIS },
+      support: { ...CORE_SUPPORT },
+      blocking_reason: null,
+      sources: [SOURCE, '§ 25a Abs. 7 Nr. 2 UStG', 'Art. 314 MwStSystRL'],
+      datev: { path: 'account', reference_keys: [] },
+    },
+  ),
 ];
 
 const CASES = new Map(TAX_CASES.map((c) => [c.id, c]));
@@ -1479,6 +1499,21 @@ function noVatExpensePair(row: TaxCaseRow): boolean {
     !['1401', '1406', '1407', '3801', '3806', '3837'].includes(
       row.counter_coa_number ?? '',
     )
+  );
+}
+/** Purchase without a tax leg: SKR04 expense, asset or stock account debited
+ * against bank, transit/clearing, payables, a personal account or the
+ * shareholder who paid it (3510). Tax accounts are never a counterpart. */
+function incomingExpensePair(row: TaxCaseRow): boolean {
+  const debit = row.coa_number ?? '',
+    credit = row.counter_coa_number ?? '';
+  return (
+    sameFramework(row, '04') &&
+    debit !== credit &&
+    /^(?:[5-7]\d{3}|0\d{3}|1[01]\d{2}|470|500|670)$/.test(debit) &&
+    (bank(credit, '04') ||
+      ['1360', '1460', '3300', '3510'].includes(credit) ||
+      /^[1-9]\d{4}$/.test(credit))
   );
 }
 export type TaxStep = 'posting' | 'ustva' | 'datev';
@@ -2030,6 +2065,47 @@ export function taxCaseIssues(row: TaxCaseRow, step: TaxStep): TaxIssue[] {
       'Die Konten 4840/6880 sind realisierten Kursdifferenzen vorbehalten. Steuerfall non-taxable-outside-exchange mit Unterfall realized-exchange-difference wählen.',
     );
   if (purePayment) return issues;
+  if (fields.tax_category === 'eu-purchase-margin-scheme') {
+    // The gross price is the expense; there is no tax leg to post or report.
+    const ctx = fields.tax_context;
+    if (
+      row.type !== 'entry' ||
+      row.posting_kind !== 'manual' ||
+      row.currency !== 'EUR' ||
+      fields.tax_rate_status !== 'not-applicable' ||
+      fields.input_tax_deduction !== 'not-deductible' ||
+      row.tax_amount !== 0 ||
+      row.tax_source_booking_id != null ||
+      !incomingExpensePair(row)
+    )
+      add(
+        'invalid_eu_purchase_margin_scheme',
+        'Eine EU-Eingangsrechnung mit Differenzbesteuerung erfordert eine manuelle EUR-Buchung im SKR04: Soll Aufwands-, Anlage- oder Warenkonto an Haben Bank, Verbindlichkeit oder Personenkonto, ohne Umsatzsteuer und ohne Vorsteuerabzug.',
+      );
+    if (
+      typeof ctx.supplier_country !== 'string' ||
+      !EU.has(ctx.supplier_country) ||
+      ctx.supplier_country === 'DE'
+    )
+      add(
+        'eu_purchase_margin_scheme_supplier_country_invalid',
+        'Der Lieferer muss in einem anderen EU-Mitgliedstaat ansässig sein.',
+      );
+    const legal = (typeof ctx.legal_basis === 'string' ? ctx.legal_basis : '')
+      .replace(/\s/g, '')
+      .toLowerCase();
+    if (!/25a(?:abs\.?7|\(7\))(?:satz1)?nr\.?2/.test(legal))
+      add(
+        'eu_purchase_margin_scheme_legal_basis_mismatch',
+        `Die Rechtsgrundlage muss ${EU_PURCHASE_MARGIN_LEGAL_BASIS} benennen.`,
+      );
+    if (row.amount === 0 || (row.amount < 0 && !text(row.reversal_of)))
+      add(
+        'eu_purchase_margin_scheme_reversal_reference_required',
+        'Ein negativer Einkauf benötigt den belegten Stornobezug; ein Nullbetrag ist kein Einkauf.',
+      );
+    return issues;
+  }
   if (isNoVatPurchaseFields(fields)) {
     if (
       row.type !== 'entry' ||

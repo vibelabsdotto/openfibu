@@ -29,6 +29,8 @@ export type TaxCase = {
   required_fields: string[]
   support: TaxCaseSupport
   blocking_reason: string | null
+  /** Suggested values for required context fields; never sent unless chosen. */
+  context_defaults?: Record<string, string>
 }
 export type TaxCaseCatalog = { model_version: "datev-v1"; cases: TaxCase[] }
 export const taxSupportLabels: Record<keyof TaxCaseSupport, string> = {
@@ -112,7 +114,8 @@ export function parseTaxCaseCatalog(value: unknown): TaxCaseCatalog | null {
       || new Set(item.subcases.map((subcase) => subcase.id)).size !== item.subcases.length
       || !Array.isArray(item.allowed_rates) || item.allowed_rates.some((rate) => typeof rate !== "number" || !Number.isFinite(rate))
       || (item.rate_statuses !== undefined && (!Array.isArray(item.rate_statuses) || item.rate_statuses.some((status) => typeof status !== "string" || !Object.hasOwn(taxRateStatusLabels, status))))
-      || !textArray(item.input_tax_deductions) || !textArray(item.required_fields) || !validSupport(item.support) || !nullableText(item.blocking_reason)) return null
+      || !textArray(item.input_tax_deductions) || !textArray(item.required_fields) || !validSupport(item.support) || !nullableText(item.blocking_reason)
+      || (item.context_defaults !== undefined && (!taxRecord(item.context_defaults) || Object.values(item.context_defaults).some((v) => typeof v !== "string")))) return null
   }
   if (new Set(value.cases.map((item) => item.id)).size !== value.cases.length) return null
   return value as TaxCaseCatalog
@@ -151,6 +154,10 @@ export const taxModelIssueLabels: Record<string, string> = {
   shareholder_clearing_reversal_reference_required: "Eine negative Gesellschafter-Verrechnung braucht den belegten Stornobezug.",
   invalid_payroll_accrual: "Lohnaufwand braucht eine manuelle EUR-Buchung im SKR04: 6020, 6024 oder 6027 an 3720, 3730 oder 3740, beziehungsweise 6110 an 3740, ohne Umsatzsteuer.",
   payroll_reversal_reference_required: "Ein negativer Lohnaufwand braucht den belegten Stornobezug.",
+  invalid_eu_purchase_margin_scheme: "Die EU-Eingangsrechnung mit Differenzbesteuerung braucht eine manuelle EUR-Buchung im SKR04: Aufwands-, Anlage- oder Warenkonto an Bank, Verbindlichkeit oder Personenkonto, ohne Umsatzsteuer.",
+  eu_purchase_margin_scheme_supplier_country_invalid: "Der Lieferer muss in einem anderen EU-Mitgliedstaat ansässig sein.",
+  eu_purchase_margin_scheme_legal_basis_mismatch: "Als Rechtsgrundlage § 25a Abs. 7 Nr. 2 UStG angeben.",
+  eu_purchase_margin_scheme_reversal_reference_required: "Ein negativer Einkauf braucht den belegten Stornobezug.",
   exchange_difference_account_reserved: "4840 und 6880 sind realisierten Kursdifferenzen vorbehalten.",
   tax_case_posting_role_mismatch: "Der Steuerfall passt nicht zur technischen Buchungsrolle.",
   tax_case_account_effect_mismatch: "Die Kontenwirkung passt nicht zum Steuerfall.",

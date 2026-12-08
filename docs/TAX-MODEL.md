@@ -29,7 +29,7 @@ Konten, organisatorische Kategorien und ertragsteuerlicher Betriebsausgabenabzug
 
 Bei manuellen steuerpflichtigen Inlandsverkaufs-, Inlandskaufs- und RC-Quellen ist `amount` der Nettobetrag der Hauptbuchungszeile. `tax_amount` ist die dazugehörige gesamte Steuer, vor Begrenzung des Vorsteuerabzugs. Die Festschreibung erzeugt die erforderlichen echten Steuerkomponenten als eigene `manual-tax`-Zeilen mit `tax_source_booking_id`. Der Bankursprung bleibt dagegen die tatsächliche Geldbewegung. Einen Bruttobetrag nicht unverändert als Nettoquelle eingeben.
 
-Zur Festschreibung sind derzeit die abgegrenzten Kernfälle `domestic-sale`, `domestic-purchase`, `rc-incoming-eu-service`, `rc-incoming-foreign-service`, `non-taxable-outside-exchange` (Stammkapital, realisierte Kursdifferenz, Gesellschafter-Verrechnung) und `non-taxable-payroll` (Lohn- und Gehaltsaufwand) implementiert. Die konkrete Unterfall-, Satz-, EUR-/Konten-/Nachweis- und Kontextprüfung bleibt verbindlich. Die gegenwärtige Regelversion ist `datev-v1-2026.1`; kein beliebiges Jahr ist damit freigegeben. Weitere Katalogfälle sind als Entwurf erfassbar, nicht automatisch buchbar.
+Zur Festschreibung sind derzeit die abgegrenzten Kernfälle `domestic-sale`, `domestic-purchase`, `rc-incoming-eu-service`, `rc-incoming-foreign-service`, `non-taxable-outside-exchange` (Stammkapital, realisierte Kursdifferenz, Gesellschafter-Verrechnung), `non-taxable-payroll` (Lohn- und Gehaltsaufwand) und `eu-purchase-margin-scheme` (EU-Eingangsrechnung mit Differenzbesteuerung des Lieferers) implementiert. Die konkrete Unterfall-, Satz-, EUR-/Konten-/Nachweis- und Kontextprüfung bleibt verbindlich. Die gegenwärtige Regelversion ist `datev-v1-2026.1`; kein beliebiges Jahr ist damit freigegeben. Weitere Katalogfälle sind als Entwurf erfassbar, nicht automatisch buchbar.
 
 EÜR kann RC mit nichtabziehbarem Anteil noch nicht verlässlich der Geldbewegung zuordnen. Solche Fälle blockieren dort ausdrücklich mit `euer_reverse_charge_non_deductible_cash_allocation_unsupported`. Das ist eine Grenze dieses Berichts, kein fehlender Ausweis der physischen Steuerkomponenten im Journal. DATEV-Ausgabe bleibt insgesamt bis zur gesonderten Abnahme gesperrt.
 
@@ -90,9 +90,12 @@ Festgeschriebenes geht nicht zurück auf Entwurf. Korrekturen erzeugen verknüpf
       datev: boolean;
     };
     blocking_reason: string | null;
+    context_defaults?: Record<string, string>;
   }>;
 }
 ```
+
+`context_defaults` nennt Vorschlagswerte für Pflichtangaben im `tax_context`, etwa die Rechtsgrundlage eines Falls. Der Client übernimmt sie ausdrücklich; der Server ergänzt fehlende Angaben nicht selbst.
 
 Der Katalog ersetzt unabhängige Steuerlisten in API, CLI und Web. Ein Supportwert beschreibt den implementierten Weg, nicht die Freigabe eines konkreten Belegs. Konkrete Buchungen brauchen weiterhin die schreibfreie Prüfung. Die statische Route steht vor dynamischen `:id`-Routen.
 
@@ -139,6 +142,14 @@ Konten nach DATEV-Kontenrahmen SKR 04 (Art.-Nr. 11175, gültig für 2025): 1307 
 **Lohn- und Gehaltsaufwand** ist der eigene Fall `non-taxable-payroll` mit `tax_subcase: 'payroll-accrual'`: Die Arbeitsleistung eines Arbeitnehmers ist kein steuerbarer Umsatz, der Aufwand trägt weder Umsatzsteuer noch Vorsteuer. `manual`, Entry, EUR, SKR04, je Betrag der Gehaltsabrechnung eine Buchung: Soll 6020, 6024 oder 6027 an Haben 3720 (Netto), 3730 (Lohnsteuer mit Solidaritätszuschlag und Kirchensteuer) oder 3740 (Arbeitnehmeranteil); Arbeitgeberanteil Soll 6110 an Haben 3740. Original ist die Gehaltsabrechnung. Ob und in welchem Zweig Sozialversicherungspflicht besteht, insbesondere bei einem beherrschenden Gesellschafter-Geschäftsführer, ist eine Tatsache der Abrechnung und nicht fest eingebaut. Verstöße `invalid_payroll_accrual`, negative Beträge ohne Stornobezug `payroll_reversal_reference_required`.
 
 Keiner dieser Vorgänge erscheint in der UStVA. Nicht unterstützt: Lohnsteuerberechnung (PAP), Beitragsberechnung, Lohnsteuer-Anmeldung über ELSTER, Sachbezüge, Zinsen auf Gesellschafterdarlehen (bei mehr als 25 % Beteiligung DATEV 7317), SKR03 und der DATEV-Export (`datev` bleibt `false`). Die Regeln liegen in `taxCaseIssues`; es gibt keine Migration.
+
+## EU-Eingangsrechnung mit Differenzbesteuerung des Lieferers
+
+Liefert ein Wiederverkäufer aus einem anderen EU-Mitgliedstaat einen Gebrauchtgegenstand, ein Kunstwerk, Sammlungsstück oder eine Antiquität unter der Differenzbesteuerung seines Landes (Rechnungsvermerk etwa „Sonderregelung für Gebrauchtgegenstände“, „Special Scheme - second hand goods“, Art. 313 ff. MwStSystRL), unterliegt der innergemeinschaftliche Erwerb nicht der Umsatzsteuer ([§ 25a Abs. 7 Nr. 2 UStG](https://www.gesetze-im-internet.de/ustg_1980/__25a.html)). Die Rechnung weist keine Umsatzsteuer aus; ein Vorsteuerabzug besteht nicht. Das ist weder der steuerpflichtige Erwerb `eu-acquisition` (Erwerbsteuer mit Vorsteuer, Kz 89/61) noch der steuerfreie Erwerb `eu-exempt-acquisition` (§ 4b, Kz 91) und auch nicht die eigene Differenzbesteuerung beim Verkauf `differential-margin`.
+
+Eigener Fall `eu-purchase-margin-scheme` ohne Unterfall: `manual`, Entry, EUR, SKR04, `tax_rate_status: 'not-applicable'`, Satz `null`, Steuer null, `input_tax_deduction: 'not-deductible'`. Pflichtangaben `tax_context.legal_basis` (muss § 25a Abs. 7 Nr. 2 UStG benennen, Katalogvorschlag in `context_defaults`) und `tax_context.supplier_country` (EU-Mitgliedstaat außer DE). Der Bruttobetrag der Rechnung ist der Betrag. Soll Aufwands-, GWG-, Anlage- oder Warenkonto (z. B. 6260 Sofortabschreibung GWG) an Haben Bank (18xx), Geldtransit 1360, Verrechnung 1460, Verbindlichkeiten 3300, Gesellschafter 3510 oder Personenkonto; Steuerkonten sind kein Gegenkonto. Original ist die Rechnung mit dem Vermerk. Verstöße `invalid_eu_purchase_margin_scheme`, `eu_purchase_margin_scheme_supplier_country_invalid`, `eu_purchase_margin_scheme_legal_basis_mismatch`, negative Beträge ohne Stornobezug `eu_purchase_margin_scheme_reversal_reference_required`.
+
+Der Vorgang erzeugt keine Steuerkomponenten und erscheint weder in der UStVA noch in der ZM; die UStVA prüft die Angaben trotzdem und blockiert bei widersprüchlichen Fakten. Bestehende Fälle und Regelversionen bleiben unverändert, der Server stempelt die Regelversion des Steuerdatums. Nicht unterstützt: Aktivierung über die Anlagenbuchhaltung (die Anschaffungskostenprüfung kennt nur Inlandskauf und RC), SKR03 und der DATEV-Export (`datev` bleibt `false`). Die Regeln liegen in `taxCaseIssues`; es gibt keine Migration.
 
 ## DATEV als versionierter Adapter
 

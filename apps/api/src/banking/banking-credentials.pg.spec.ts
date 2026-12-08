@@ -3,12 +3,13 @@ import { ConfigService } from '@nestjs/config';
 import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import request from 'supertest';
 
 import { DatabaseService } from '../database/database.service';
+import { loadMigrationLineages } from '../database/migration-lineage';
 import { DocumentsService } from '../documents/documents.service';
 import { AuthService, hashToken } from '../auth/auth.service';
 import type { Auth } from '../auth/auth';
@@ -151,21 +152,14 @@ describe('Stored FinTS credentials and agent-triggered sync on PostgreSQL', () =
     const url = new URL(TARGET);
     url.searchParams.set('options', `-c search_path=${schema}`);
     db = new DatabaseService(url.toString());
-    // Same lineage as an empty production database: the fresh baseline, then
-    // every journal migration after its cutoff. Only this schema is written.
-    const migrations = db.resolveMigrationDirectory();
-    const files = [
-      join(migrations, '..', 'drizzle-fresh', '0000_fresh.sql'),
-      ...(await readdir(migrations))
-        .filter(
-          (f) => /^\d+.*\.sql$/.test(f) && f > '0064_dumb_db_drop_guards.sql',
-        )
-        .sort()
-        .map((f) => join(migrations, f)),
-    ];
-    for (const file of files)
+    // The production fresh lineage: baseline plus every journal entry after
+    // its cutoff, in journal order. Only this schema is written.
+    const fresh = loadMigrationLineages(db.resolveMigrationDirectory()).find(
+      (lineage) => lineage.name === 'fresh',
+    )!;
+    for (const file of fresh.files)
       await db.pool.query(
-        (await readFile(file, 'utf8'))
+        file.sql
           .replaceAll('"public".', `"${schema}".`)
           .replace(/(?<![\w"])public\./g, `"${schema}".`)
           .replaceAll("search_path TO 'public'", `search_path TO '${schema}'`),

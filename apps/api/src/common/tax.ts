@@ -455,6 +455,7 @@ export function aggregateUstva(
       kind !== 'payment' &&
       r.tax_category !== 'non-taxable-outside-exchange' &&
       r.tax_category !== 'non-taxable-payroll' &&
+      r.tax_category !== 'eu-purchase-margin-scheme' &&
       (kind === 'manual' ||
         kind === 'import' ||
         kind === 'invoice-refund' ||
