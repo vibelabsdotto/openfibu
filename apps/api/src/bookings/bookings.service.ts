@@ -3,6 +3,7 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  UnprocessableEntityException,
 } from '@nestjs/common';
 import { sql, type SQL } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
@@ -25,10 +26,15 @@ import {
   type BankLifecycle,
 } from '../common/booking-evidence';
 import { assertPeriodOpen } from '../common/periods';
-import { isNoVatPurchaseFields, type TaxFields } from '../common/tax-cases';
+import {
+  isNoVatPurchaseFields,
+  missingTaxDateIssue,
+  type TaxFields,
+} from '../common/tax-cases';
 import { taxComponentsValid } from './no-vat-purchase';
 import { readTaxFields } from '../ustva/tax-source';
 import {
+  TAX_FIELD_NAMES,
   taxInput,
   taxAssignments,
   taxInsertColumns,
@@ -96,7 +102,10 @@ export interface BookingShape extends BankLifecycle, TaxFields {
   type: string;
   parent_booking_id: string | null;
   booking_date: string;
-  tax_date: string;
+  /** Stored tax date; null when none was given. */
+  tax_date: string | null;
+  /** Date the tax rules apply to: tax_date, else booking_date. */
+  effective_tax_date: string;
   coa_id: string | null;
   counter_coa_id: string | null;
   tax_rate: number | null;
@@ -328,6 +337,22 @@ function assertPostable(
   }
 }
 
+/** 422 before a case that requires an explicit tax date is stored without one. */
+function assertExplicitTaxDate(
+  fields: TaxFields,
+  storedTaxDate: string | null,
+): void {
+  const issue = missingTaxDateIssue(fields, storedTaxDate);
+  if (issue)
+    throw new UnprocessableEntityException({
+      error: issue.code,
+      code: issue.code,
+      field: 'tax_date',
+      tax_category: fields.tax_category,
+      message: issue.message,
+    });
+}
+
 function assertCreatableStatus(status: string | undefined): 'draft' | 'posted' {
   const s = status ?? 'draft';
   if (s !== 'draft' && s !== 'posted') {
@@ -351,7 +376,8 @@ function mapBase(
     parent_booking_id:
       r.parent_booking_id === null ? null : String(r.parent_booking_id),
     booking_date: bookingDate,
-    tax_date: r.tax_date === null ? bookingDate : isoDate(r.tax_date),
+    tax_date: r.tax_date === null ? null : isoDate(r.tax_date),
+    effective_tax_date: r.tax_date === null ? bookingDate : isoDate(r.tax_date),
     coa_id: coaId,
     counter_coa_id: counterCoaId,
     ...readTaxFields(r),
@@ -1000,6 +1026,7 @@ export class BookingsService {
       undefined,
       dto.tax_date ?? dto.booking_date ?? null,
     );
+    assertExplicitTaxDate(fields, dto.tax_date ?? null);
     const postingKind =
       dto.posting_kind ?? (dto.type === 'bank' ? 'payment' : 'manual');
     const taxAmount =
@@ -1134,15 +1161,27 @@ export class BookingsService {
             : dto.counter_coa_id;
 
         const bookingDate = dto.booking_date ?? current.booking_date;
+        const taxDate =
+          dto.tax_date === undefined ? current.tax_date : dto.tax_date;
         const fields = taxInput(
           dto,
           readTaxFields(header),
-          (dto.tax_date === undefined
-            ? header.tax_date === null
-              ? null
-              : isoDate(header.tax_date)
-            : dto.tax_date) ?? isoDate(bookingDate),
+          taxDate ?? isoDate(bookingDate),
         );
+        // A legacy draft that already lacks the date keeps accepting edits
+        // that leave tax facts and dates alone; the period preview still
+        // blocks it until the date is supplied.
+        const touchesTax =
+          dto.tax_date !== undefined ||
+          dto.booking_date !== undefined ||
+          TAX_FIELD_NAMES.some(
+            (name) => (dto as Record<string, unknown>)[name] !== undefined,
+          );
+        if (
+          touchesTax ||
+          !missingTaxDateIssue(readTaxFields(header), current.tax_date)
+        )
+          assertExplicitTaxDate(fields, taxDate);
         const taxAmount =
           parseOptionalAmount({
             tax_amount_eur: dto.tax_amount_eur,
@@ -1182,12 +1221,7 @@ export class BookingsService {
                 counter_coa_id: counterCoaId,
                 posting_kind: postingKind,
                 booking_date: bookingDate,
-                tax_date:
-                  dto.tax_date === undefined
-                    ? header.tax_date === null
-                      ? null
-                      : isoDate(header.tax_date)
-                    : dto.tax_date,
+                tax_date: taxDate,
               },
               id,
             );

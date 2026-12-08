@@ -313,20 +313,23 @@ Usage:
   openfibu booking journal [--lifecycle draft|posted|reversed] [--page 1 --limit 25]
   openfibu booking journal show --id <entry-id>
   openfibu booking add --type bank|entry --date <iso> --amount <eur>
-                              [--tax-rate <n>] [--coa <id>] [--counter-coa <id>]
+                              [--tax-date <iso>] [--tax-rate <n>] [--coa <id>] [--counter-coa <id>]
                               [--contact <id>] [--category <id>] [--doc-number <v>]
                               [--iban <v>] [--currency EUR] [--notes <buchungstext>]
                               [--rationale <herleitung>] [--status draft]
                               (standardmäßig draft, auch mit beiden Konten)
   --notes ist der Buchungstext: kurz und lesbar, höchstens etwa 60 Zeichen mit
   Leerzeichen. Kursrechnung, Rechtsgrundlage und Begründung gehören in --rationale.
-  openfibu booking update --id <id> [--amount <eur> ...]
+  openfibu booking update --id <id> [--amount <eur> ...] [--tax-date <iso>]
   openfibu booking rm --id <id>   (nur drafts; sonst reverse)
   openfibu booking reverse --id <id> [--reason <v>]   (Storno per Gegenbuchung)
   openfibu booking link-doc --id <bookingId> --document-id <docId>
   openfibu booking unlink-doc --id <bookingId> --document-id <docId>
   openfibu booking suggest --bank-id <id>
-  openfibu booking entry add --id <bankkopf-id> --amount <eur> [--tax-category <kategorie> ...]
+  openfibu booking entry add --id <bankkopf-id> --amount <eur> [--tax-date <iso>] [--tax-category <kategorie> ...]
+  --tax-date ist das Steuerdatum (Leistungszeitpunkt). Reverse Charge (rc-incoming-*) und
+  jeder Fall mit tax_date in den Pflichtfeldern braucht es ausdrücklich, sonst 422
+  reverse_charge_tax_date_required bzw. tax_context_required.
 
 ${BOOKING_STATUS_HELP}
 
@@ -351,6 +354,12 @@ const BOOKING_FIELDS = [
   ["status", "status"]
 ];
 
+/** Stored tax date, or the derived one marked as not stored. */
+function taxDateCell(b) {
+  if (b.tax_date) return b.tax_date;
+  return b.effective_tax_date ? `nicht gespeichert, wirksam ${b.effective_tax_date} = Buchungsdatum` : "—";
+}
+
 export async function cmdBookingShow(args, ctx) {
   const { url, key } = connect(args.instance);
   const id = positionalId(args, "openfibu booking show needs --id <id>");
@@ -360,7 +369,7 @@ export async function cmdBookingShow(args, ctx) {
   const lines = [
     `Buchung ${b.id ?? id}`,
     `  Typ:      ${b.type ?? "—"}`,
-    `  Datum:    ${b.booking_date ?? "—"} (Steuer: ${b.tax_date ?? "—"})`,
+    `  Datum:    ${b.booking_date ?? "—"} (Steuer: ${taxDateCell(b)})`,
     `  Betrag:   ${eurCell(b)} ${b.currency ?? ""}`,
     `  Steuerbetrag: ${eurCell(b, "tax_amount_eur", "tax_amount")}`,
     bookingTaxLines(b),

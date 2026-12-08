@@ -1168,6 +1168,44 @@ export const taxCaseById = (
   id: string | null | undefined,
 ): TaxCase | undefined => (id == null ? undefined : CASES.get(id));
 
+/** Required facts of a case including those of the chosen subcase. */
+export function requiredTaxFields(
+  selected: TaxCase,
+  subcase: string | null | undefined,
+): string[] {
+  return [
+    ...selected.required_fields,
+    ...(selected.subcases.find((s) => s.id === subcase)?.required_fields ?? []),
+  ];
+}
+
+/**
+ * Writers store an explicit tax date for every case whose catalog requires
+ * one (§ 13b: the date follows the service, not the booking). Returns the
+ * blocker the period preview would report later, or null.
+ */
+export function missingTaxDateIssue(
+  fields: Pick<TaxFields, 'tax_category' | 'tax_subcase'>,
+  storedTaxDate: string | null,
+): TaxIssue | null {
+  const selected = taxCaseById(fields.tax_category);
+  if (
+    storedTaxDate !== null ||
+    !selected ||
+    !requiredTaxFields(selected, fields.tax_subcase).includes('tax_date')
+  )
+    return null;
+  return selected.id.startsWith('rc-incoming-')
+    ? {
+        code: 'reverse_charge_tax_date_required',
+        message: `${selected.label}: Steuerdatum fehlt. Reverse Charge braucht es ausdrücklich (Tag der Leistung bzw. Ende des Leistungszeitraums); es wird nicht aus dem Buchungsdatum übernommen. Bitte tax_date angeben.`,
+      }
+    : {
+        code: 'tax_context_required',
+        message: `Für ${selected.label} fehlt tax_date. Das Steuerdatum muss ausdrücklich angegeben werden und wird nicht aus dem Buchungsdatum übernommen.`,
+      };
+}
+
 function fail(code: string, message: string, field?: string): never {
   throw new BadRequestException({
     error: code,
@@ -2071,12 +2109,7 @@ export function taxCaseIssues(row: TaxCaseRow, step: TaxStep): TaxIssue[] {
       );
     return issues;
   }
-  const required = [
-    ...selected.required_fields,
-    ...(selected.subcases.find((s) => s.id === fields.tax_subcase)
-      ?.required_fields ?? []),
-  ];
-  for (const name of required) {
+  for (const name of requiredTaxFields(selected, fields.tax_subcase)) {
     const value = name.startsWith('tax_context.')
       ? fields.tax_context[name.slice('tax_context.'.length)]
       : row[name];
