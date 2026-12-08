@@ -4,6 +4,16 @@ import { createHash } from 'node:crypto';
 export const TAX_NUMBER_RE = /^(?:\d{2,3}\/\d{3}\/\d{4,5}|\d{13})$/;
 export const VAT_ID_RE = /^DE\d{9}$/;
 export const SMALL_INVOICE_GROSS = 2500000;
+/** Explicit issuance choice for an outgoing EU B2B service whose recipient
+ * owes the tax (§ 3a Abs. 2, § 13b Abs. 1 und 5 UStG), PDF or ZUGFeRD. It is
+ * frozen as `document_settings.tax_regime = 'reverse_charge_eu'`; the facts
+ * are checked in eu-reverse-charge.ts. */
+export const EU_REVERSE_CHARGE = 'eu-reverse-charge';
+export function isEuReverseCharge(source: {
+  document_settings?: { tax_regime?: string | null } | null;
+}): boolean {
+  return source.document_settings?.tax_regime === 'reverse_charge_eu';
+}
 /** The PDF business-case opt-in is still required; absence is not foreign-country permission. */
 export function allowsMissingBuyer(source: {
   invoice_format?: unknown;
@@ -145,7 +155,12 @@ export function verifiedInvoicePdf(
 export function assertInvoiceOriginal(source: PdfInvoiceSource): void {
   verifiedInvoicePdf(source);
   if (source.invoice_format === 'pdf') {
-    assertPdfScope(source, berlinDate(), false);
+    if (source.pdf_business_case === EU_REVERSE_CHARGE) {
+      // No e-invoice obligation for a recipient abroad (§ 14 Abs. 2 UStG);
+      // the reverse-charge facts were checked when the original was issued.
+      if (!isEuReverseCharge(source) || source.pdf_recipient_consent !== false)
+        throw new ConflictException({ error: 'invoice_original_corrupt' });
+    } else assertPdfScope(source, berlinDate(), false);
     if (source.finalized_xml !== null || source.xml_sha256 !== null)
       throw new ConflictException({ error: 'invoice_original_corrupt' });
   } else {

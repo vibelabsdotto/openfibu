@@ -212,6 +212,24 @@ export function missingSellerTaxId(body) {
   );
 }
 
+export const EU_REVERSE_CHARGE_HELP = `EU-Reverse-Charge (sonstige B2B-Leistung, § 3a Abs. 2 und § 13b UStG):
+  invoice finalize <invoice-id> --format zugferd --business-case eu-reverse-charge
+  invoice finalize <invoice-id> --format pdf --business-case eu-reverse-charge
+  invoice send <entwurfs-id> --invoice-format zugferd --business-case eu-reverse-charge
+      --confirm-send --idempotency-key <eigene-versand-uuid>
+  Ausdrückliche Wahl, nie aus Land, Name oder 0 % abgeleitet. Pflicht: USt-IdNr. des
+  Leistenden (DE + 9 Ziffern), Empfänger in einem EU-Staat außer DE mit USt-IdNr. seines
+  Staats (Griechenland EL), EUR, alle Positionen 0 % mit Befreiungs-/Reverse-Charge-Hinweis
+  (Position oder document_settings.tax_exemption_reason). Fehlt etwas:
+  400 eu_reverse_charge_requirements mit issues[].path, der Entwurf bleibt unverändert.
+  Die Rechnung trägt den Vermerk "Steuerschuldnerschaft des Leistungsempfängers" und die
+  USt-IdNr. des Empfängers; ZUGFeRD mit Kategorie AE (VATEX-EU-AE). document_settings.tax_regime
+  wird reverse_charge_eu. Ohne --recipient-consent, ohne --force/--pending-tax/--monthly-services,
+  nicht als XRechnung. Buchung: 10000 an 4336 im Steuerfall eu-b2b-service mit der USt-IdNr.
+  des Empfängers; Kz 21 und ZM im Leistungszeitraum (Soll und Ist). Zahlungen vor dem
+  Leistungsende sind gesperrt (prepayment_requires_separate_workflow). Storno, Gutschrift
+  und Rückzahlung sind noch nicht freigegeben (eu_reverse_charge_correction_unsupported).`;
+
 export const INVOICE_ZUGFERD_HELP = `ZUGFeRD im bestehenden Rechnungsweg:
   invoice finalize <invoice-id> --format zugferd
   invoice show <invoice-id> --json
@@ -234,9 +252,11 @@ export const INVOICE_ZUGFERD_HELP = `ZUGFeRD im bestehenden Rechnungsweg:
   Lastschrift nur ZUGFeRD).
   Gesperrt (422 invoice_required_fields, requirement format): Fremdwährungen, andere
   Steuerregeln, 0 %, Kreditkarte, Online-Zahlung, Verrechnung, Scheck, Lastschrift bei
-  XRechnung. Ebenfalls nicht im ZUGFeRD-Weg: Angebote, --monthly-services, --pending-tax.
-  --business-case und --recipient-consent gehören ausschließlich zum reinen PDF-Weg,
-  nicht zu ZUGFeRD. --force ersetzt keine XML-Pflichtangaben.
+  XRechnung. Ausnahme ist die EU-Reverse-Charge-Rechnung (siehe unten).
+  Ebenfalls nicht im ZUGFeRD-Weg: Angebote, --monthly-services, --pending-tax.
+  --business-case domestic-standard und --recipient-consent gehören ausschließlich zum
+  reinen PDF-Weg. --force ersetzt keine XML-Pflichtangaben.
+${EU_REVERSE_CHARGE_HELP}
   Andere Formatwahl bei ausgestellten Originalen: invoice_format_locked.
   Historischer Korrektur-XML-Befehl bleibt invoice correction xml mit /correction/xrechnung.
   Nach unklarem Finalisierungs- oder Versandausgang dieselbe Rechnung zurücklesen,
@@ -648,11 +668,17 @@ export function invoiceFinalizeBody(args) {
   if (format === 'zugferd' && ['pending-tax', 'monthly-services', ...PENDING_TAX_FLAGS].some((name) => args[name] !== undefined)) throw new UsageError('ZUGFeRD unterstützt weder --pending-tax und dessen Antrags-/Zeitraumflags noch --monthly-services');
   const pending = pendingTaxBody(args);
   if (pending && format !== 'pdf') throw new UsageError('--pending-tax verlangt ausdrücklich --format pdf');
+  if (args['business-case'] === 'eu-reverse-charge') {
+    if (format === 'xrechnung') throw new UsageError('--business-case eu-reverse-charge ist nur mit --format pdf oder zugferd zulässig');
+    if (args['recipient-consent'] !== undefined) throw new UsageError('--recipient-consent gehört zum inländischen PDF-Weg; bei eu-reverse-charge weglassen');
+    if (args.force === true || pending || args['monthly-services'] !== undefined) throw new UsageError('eu-reverse-charge nicht mit --force, --pending-tax oder --monthly-services kombinieren');
+    return { ...(format ? { format } : {}), business_case: 'eu-reverse-charge' };
+  }
   if (format !== 'pdf') {
-    if (args['business-case'] !== undefined || args['recipient-consent'] !== undefined) throw new UsageError('--business-case und --recipient-consent sind nur mit --invoice-format pdf zulässig');
+    if (args['business-case'] !== undefined || args['recipient-consent'] !== undefined) throw new UsageError('--business-case domestic-standard und --recipient-consent sind nur mit --invoice-format pdf zulässig; für ZUGFeRD gibt es nur --business-case eu-reverse-charge');
     return format === undefined ? (args.force === true ? force : undefined) : { format, ...force };
   }
-  choice(args['business-case'], 'business-case', ['domestic-standard']);
+  choice(args['business-case'], 'business-case', ['domestic-standard', 'eu-reverse-charge']);
   if (booleanFlag(args['recipient-consent'], 'recipient-consent') !== true) throw new UsageError('PDF verlangt die ausdrückliche Zustimmung mit --recipient-consent true');
   return { format, business_case: args['business-case'], recipient_consent: true, ...force, ...(pending ? { pending_tax: pending } : {}) };
 }

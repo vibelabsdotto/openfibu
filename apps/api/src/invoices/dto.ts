@@ -270,8 +270,8 @@ export class FinalizeInvoiceDto {
   @IsOptional() @IsIn(['xrechnung', 'pdf', 'zugferd']) format?:
     'xrechnung' | 'pdf' | 'zugferd';
   @IsOptional()
-  @IsIn(['domestic-standard'])
-  business_case?: 'domestic-standard';
+  @IsIn(['domestic-standard', 'eu-reverse-charge'])
+  business_case?: 'domestic-standard' | 'eu-reverse-charge';
   @IsOptional() @Equals(true) recipient_consent?: true;
   @ValidateIf((_object, value) => value !== undefined)
   @IsObject()
@@ -289,8 +289,8 @@ export class SendInvoiceDto {
   @IsOptional() @IsIn(['xrechnung', 'pdf', 'zugferd']) format?:
     'xrechnung' | 'pdf' | 'zugferd';
   @IsOptional()
-  @IsIn(['domestic-standard'])
-  business_case?: 'domestic-standard';
+  @IsIn(['domestic-standard', 'eu-reverse-charge'])
+  business_case?: 'domestic-standard' | 'eu-reverse-charge';
   @IsOptional() @Equals(true) recipient_consent?: true;
   @ValidateIf((_object, value) => value !== undefined)
   @IsUUID()

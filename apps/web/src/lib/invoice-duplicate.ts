@@ -250,6 +250,7 @@ export async function correctPaidInvoice(invoice: Invoice, input: { issue_date: 
 }
 
 const cancelMessages: Record<string, string> = {
+  eu_reverse_charge_correction_unsupported: "Storno und Gutschrift einer EU-Reverse-Charge-Rechnung sind noch nicht freigegeben, weil Kz 21 und ZM dafür eine eigene Korrekturregel brauchen.",
   paid_cancellation_requires_refund: "Zu dieser Rechnung gibt es schon eine Zahlung. Wähle dafür den Vertrag über die Rückzahlung aus.",
   period_locked: "Der heutige Monat ist gesperrt. Storniert wird immer mit dem heutigen Datum.",
   legacy_invoice_requires_review: "Diese ältere Rechnung hat keine passenden Buchungen. Sie lässt sich hier nicht stornieren.",

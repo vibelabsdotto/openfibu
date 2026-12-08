@@ -21,10 +21,15 @@ import type { UstvaMoneyField } from '../common/tax';
  *   neu berechnet.
  * - Zeilen 37, 45, 48 und Kz 83 ergeben sich aus diesen Formularwerten.
  *
+ * Kz 21 (Zeile 35, nicht steuerbare sonstige Leistungen nach § 18b Satz 1
+ * Nr. 2 UStG) stammt aus dem Steuerfall eu-b2b-service, volle Euro. Ältere
+ * Berechnungen und archivierte Snapshots ohne `kz21_eu_b2b_service_basis`
+ * werden mit ihrem damaligen Stand gelesen: Kz 21 bleibt dort nicht modelliert.
+ *
  * Nicht modelliert und daher nie befüllt: alle Kennzahlen ohne Quelle in der
- * Berechnung (NOT_MODELLED), u. a. Sondervorauszahlung (Kz 39), Kz 21/45 für
- * nicht steuerbare Umsätze und Kz 48. Das Ergebnis bleibt eine Vorschau ohne
- * Übermittlung, Zahllastfestsetzung oder ELSTER-Annahme.
+ * Berechnung (NOT_MODELLED), u. a. Sondervorauszahlung (Kz 39), Kz 45 für
+ * übrige nicht steuerbare Umsätze und Kz 48. Das Ergebnis bleibt eine Vorschau
+ * ohne Übermittlung, Zahllastfestsetzung oder ELSTER-Annahme.
  */
 export const USTVA_OFFICIAL_FORM_VERSION = 'ust-1a-2026-form-v1';
 export const USTVA_OFFICIAL_FORM_SOURCE =
@@ -45,7 +50,6 @@ const NOT_MODELLED = [
   '74',
   '42',
   '60',
-  '21',
   '45',
   '63',
   '59',
@@ -176,6 +180,10 @@ export function ustvaOfficialForm2026(
     if (value === null) return null;
     v[field] = value;
   }
+  // Snapshots before Kz 21 was modelled carry no field; read them as they were.
+  const kz21Modelled = source.kz21_eu_b2b_service_basis !== undefined;
+  const kz21Source = money(source.kz21_eu_b2b_service_basis);
+  if (kz21Modelled && kz21Source === null) return null;
   if (
     typeof source.period !== 'string' ||
     (source.method !== 'soll' && source.method !== 'ist')
@@ -303,6 +311,13 @@ export function ustvaOfficialForm2026(
     v.kz84_rc_basis,
   );
   const kz85 = tax(32, '85', 'Steuer zu Kz 84', v.kz85_rc_tax);
+  if (kz21Source !== null)
+    basis(
+      35,
+      '21',
+      'Nicht steuerbare sonstige Leistungen gem. § 18b Satz 1 Nr. 2 UStG',
+      kz21Source,
+    );
   const kz66 = tax(38, '66', 'Vorsteuer aus Rechnungen', v.kz66_input_tax);
   const kz61 = tax(
     39,
@@ -393,7 +408,7 @@ export function ustvaOfficialForm2026(
     'Nur Vorschau. Keine Übermittlung, keine ELSTER-Annahme und keine festgesetzte Zahllast.',
     'Bemessungsgrundlagen in vollen Euro ohne Cent, Steuer- und Vorsteuerbeträge mit Cent (Anleitung USt 1 E 2026).',
     'Die Steuer zu Kz 81, 86, 89 und 93 rechnet das Formular aus der vollen-Euro-Bemessungsgrundlage; Kz 36, 47, 85, 98 und die Vorsteuer stammen centgenau aus dem Journal.',
-    'Nicht modellierte Kennzahlen (not_modelled), etwa Sondervorauszahlung (Kz 39), nicht steuerbare Umsätze (Kz 21, 45) und steuerfreie Umsätze ohne Vorsteuerabzug (Kz 48), sind nicht enthalten und vor der Abgabe gesondert zu prüfen.',
+    `Nicht modellierte Kennzahlen (not_modelled), etwa Sondervorauszahlung (Kz 39), ${kz21Modelled ? 'übrige nicht steuerbare Umsätze (Kz 45)' : 'nicht steuerbare Umsätze (Kz 21, 45)'} und steuerfreie Umsätze ohne Vorsteuerabzug (Kz 48), sind nicht enthalten und vor der Abgabe gesondert zu prüfen.`,
   ];
   if (containsDrafts)
     notes.push(
@@ -436,7 +451,7 @@ export function ustvaOfficialForm2026(
       minor: safe(difference),
       value: centText(cents(difference)),
     },
-    not_modelled: [...NOT_MODELLED],
+    not_modelled: kz21Modelled ? [...NOT_MODELLED] : [...NOT_MODELLED, '21'],
     notes,
   };
 }

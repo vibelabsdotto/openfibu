@@ -201,6 +201,18 @@ export function ordinaryInvoiceService(row: { tax_context?: unknown }): {
       })
     : null;
 }
+/** Rows that carry the consideration of an EU B2B service (Kz 21, ZM).
+ * The service is reported for the period it was performed in, under Soll
+ * and Ist alike (§ 13b Abs. 1, § 18a Abs. 8 UStG); an invoice payment only
+ * settles the receivable. */
+export function isEuB2bServiceSupply(
+  row: Pick<UstvaInput, 'tax_category' | 'posting_kind'>,
+): boolean {
+  return (
+    row.tax_category === 'eu-b2b-service' &&
+    (row.posting_kind === 'manual' || row.posting_kind === 'invoice-revenue')
+  );
+}
 export function isEarlyInvoicePayment(row: UstvaInput): boolean {
   const service = ordinaryInvoiceService(row);
   return (
@@ -234,6 +246,7 @@ export const USTVA_MONEY_FIELDS = [
   'kz47_eu_service_tax',
   'kz84_rc_basis',
   'kz85_rc_tax',
+  'kz21_eu_b2b_service_basis',
   'kz66_input_tax',
   'kz61_input_eu_acquisition',
   'kz62_input_eu_import',
@@ -271,6 +284,8 @@ export interface UstvaSums {
   kz47_eu_service_tax: number;
   kz84_rc_basis: number;
   kz85_rc_tax: number;
+  /** Nicht steuerbare sonstige Leistungen nach § 18b Satz 1 Nr. 2 UStG. */
+  kz21_eu_b2b_service_basis: number;
   kz66_input_tax: number;
   kz61_input_eu_acquisition: number;
   kz62_input_eu_import: number;
@@ -369,7 +384,12 @@ export function aggregateUstva(
     schema: '2026',
     mapping_version:
       `ust-1a-2026-${taxRuleVersionForRows(rows)}` +
-      (rows.some(ordinaryInvoiceService) ? '+ordinary-service-v1' : ''),
+      (rows.some(ordinaryInvoiceService) ? '+ordinary-service-v1' : '') +
+      // Kz 21 is a new calculation for these sources; earlier results for
+      // the same rows were blocked, so the fingerprint must differ.
+      (rows.some((row) => row.tax_category === 'eu-b2b-service')
+        ? '+eu-b2b-kz21-v1'
+        : ''),
     status: 'preview',
     submission_ready: false,
     method,
@@ -394,6 +414,7 @@ export function aggregateUstva(
     kz47_eu_service_tax: 0,
     kz84_rc_basis: 0,
     kz85_rc_tax: 0,
+    kz21_eu_b2b_service_basis: 0,
     kz66_input_tax: 0,
     kz61_input_eu_acquisition: 0,
     kz62_input_eu_import: 0,
@@ -450,23 +471,26 @@ export function aggregateUstva(
     const input =
       r.tax_category === 'domestic-purchase' ||
       isIncomingServiceCase(r.tax_category);
+    const euService = r.tax_category === 'eu-b2b-service';
     const inScope =
       !TECHNICAL.has(kind) &&
       kind !== 'payment' &&
       r.tax_category !== 'non-taxable-outside-exchange' &&
       r.tax_category !== 'non-taxable-payroll' &&
       r.tax_category !== 'eu-purchase-margin-scheme' &&
-      (kind === 'manual' ||
-        kind === 'import' ||
-        kind === 'invoice-refund' ||
-        input ||
-        (method === 'soll' &&
-          ['receivable', 'invoice-revenue', 'invoice-credit-unpaid'].includes(
-            kind,
-          )) ||
-        (method === 'ist' &&
-          ['settlement', 'invoice-payment'].includes(kind)) ||
-        (method === 'soll' && isEarlyInvoicePayment(r)));
+      (euService
+        ? isEuB2bServiceSupply(r)
+        : kind === 'manual' ||
+          kind === 'import' ||
+          kind === 'invoice-refund' ||
+          input ||
+          (method === 'soll' &&
+            ['receivable', 'invoice-revenue', 'invoice-credit-unpaid'].includes(
+              kind,
+            )) ||
+          (method === 'ist' &&
+            ['settlement', 'invoice-payment'].includes(kind)) ||
+          (method === 'soll' && isEarlyInvoicePayment(r)));
     if (inScope) s.booking_count = checked(s.booking_count + 1);
     if (inScope) {
       if (r.status === 'draft') {
@@ -507,6 +531,7 @@ export function aggregateUstva(
       continue;
     if (
       kind !== 'invoice-refund' &&
+      !euService &&
       r.invoice_tax_method &&
       r.invoice_tax_method !== method
     ) {
@@ -526,7 +551,12 @@ export function aggregateUstva(
     let amount = checked(r.amount * dir),
       tax = checked(r.tax_amount * dir);
     const service = ordinaryInvoiceService(r);
-    if (method === 'soll' && kind === 'invoice-revenue' && service) {
+    if (
+      method === 'soll' &&
+      kind === 'invoice-revenue' &&
+      service &&
+      !euService
+    ) {
       const payments = r.invoice_service_payments;
       if (!Array.isArray(payments)) {
         block(r, 'invoice_service_payment_sources_missing');
@@ -626,6 +656,15 @@ export function aggregateUstva(
         );
         break;
       }
+      case 'eu-b2b-service':
+        // Net consideration, no German tax and no input tax.
+        s.kz21_eu_b2b_service_basis = checked(
+          s.kz21_eu_b2b_service_basis + basis,
+        );
+        share.kz21_eu_b2b_service_basis = checked(
+          share.kz21_eu_b2b_service_basis + basis,
+        );
+        break;
       default:
         // Schema compatibility only: no invented tax-free/zero/payment fallback.
         s.exempt_review_sum = checked(s.exempt_review_sum + basis);

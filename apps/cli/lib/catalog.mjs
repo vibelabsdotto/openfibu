@@ -57,9 +57,9 @@ const CHOICES = {
   'booking journal:sort': ['booking_date', 'amount', 'document_number'], 'booking journal:direction': ['asc', 'desc'],
   'contact:type': ['customer', 'supplier', 'own', 'insurance', 'other'],
   'invoice:type': ['invoice', 'quote'], 'invoice:status': ['draft', 'final', 'sent', 'paid', 'partial', 'overdue', 'cancelled'],
-  'invoice send:format': ['xrechnung', 'pdf', 'zugferd'], 'invoice send:invoice-format': ['xrechnung', 'pdf', 'zugferd'], 'invoice send:business-case': ['domestic-standard'], 'invoice send:recipient-consent': ['true'],
+  'invoice send:format': ['xrechnung', 'pdf', 'zugferd'], 'invoice send:invoice-format': ['xrechnung', 'pdf', 'zugferd'], 'invoice send:business-case': ['domestic-standard', 'eu-reverse-charge'], 'invoice send:recipient-consent': ['true'],
   'quote:status': ['draft', 'sent', 'accepted', 'declined', 'expired'],
-  'invoice finalize:format': ['xrechnung', 'pdf', 'zugferd'], 'invoice finalize:invoice-format': ['xrechnung', 'pdf', 'zugferd'], 'invoice finalize:business-case': ['domestic-standard'], 'invoice finalize:recipient-consent': ['true'],
+  'invoice finalize:format': ['xrechnung', 'pdf', 'zugferd'], 'invoice finalize:invoice-format': ['xrechnung', 'pdf', 'zugferd'], 'invoice finalize:business-case': ['domestic-standard', 'eu-reverse-charge'], 'invoice finalize:recipient-consent': ['true'],
   'invoice finalize:pending-tax': [true], 'invoice finalize:confirm-application': [true], 'invoice finalize:confirm-incomplete': [true], 'invoice finalize:confirm-completed-single-period': [true], 'invoice send:pending-tax': [true], 'invoice send:confirm-send': [true],
   'invoice tax-supplement add:kind': ['tax_number', 'vat_id'], 'invoice tax-supplement add:number-assignment-confirmed': ['true'],
   'invoice tax-supplement draft add:kind': ['tax_number', 'vat_id'],
@@ -71,7 +71,7 @@ const CHOICES = {
   'filing:kind': ['ustva'], 'filing:method': ['soll', 'ist'], 'filing event add:type': ['submitted', 'accepted', 'rejected'],
   'closing event add:type': ['approved_preparation', 'rejected'], 'invoice refund add:kind': ['consideration', 'overpayment'],
   'asset dispose:kind': ['scrapping', 'invoiced-sale'], 'booking evidence add:kind': ['original', 'internal_exception', 'capture_review'],
-  'report account-statement:format': ['json', 'csv'], 'ustva:method': ['soll', 'ist'], 'ustva export:format': ['elster-xml'], 'ustva export:tax-state': ['SN'],
+  'report account-statement:format': ['json', 'csv'], 'ustva:method': ['soll', 'ist'], 'ustva export:format': ['elster-xml'], 'zm export:format': ['elster-csv'], 'ustva export:tax-state': ['SN'],
   'reminder:level': ['1', '2', '3'], 'dashboard:basis': ['journal', 'bank'], 'user:role': ['member', 'owner'],
   'invoice tax-supplement batch finalize:kind': ['tax_number', 'vat_id'], 'invoice tax-supplement batch finalize:number-assignment-confirmed': ['true'],
 };
@@ -96,11 +96,13 @@ const CONDITIONAL = {
     { when: { 'monthly-services': 'present' }, exactlyOne: ['format', 'invoice-format'], required: ['business-case', 'recipient-consent'], forbidden: PENDING_TAX_PERIOD_FLAGS },
     { when: {}, mutuallyExclusive: ['format', 'invoice-format'] },
     ...['format', 'invoice-format'].flatMap((name) => [
-      { when: { [name]: 'pdf' }, required: ['business-case', 'recipient-consent'], values: { 'business-case': 'domestic-standard', 'recipient-consent': 'true' } },
+      { when: { [name]: 'pdf', 'business-case': 'domestic-standard' }, required: ['recipient-consent'], values: { 'recipient-consent': 'true' } },
+      { when: { [name]: 'pdf' }, required: ['business-case'] },
       { when: { [name]: 'xrechnung' }, forbidden: ['business-case', 'recipient-consent', 'monthly-services', 'pending-tax', ...PENDING_TAX_FLAGS] },
-      { when: { [name]: 'zugferd' }, forbidden: ['business-case', 'recipient-consent', 'monthly-services', 'pending-tax', ...PENDING_TAX_FLAGS] },
+      { when: { [name]: 'zugferd' }, forbidden: ['recipient-consent', 'monthly-services', 'pending-tax', ...PENDING_TAX_FLAGS], values: { 'business-case': 'eu-reverse-charge' } },
     ]),
-    { when: { format: null, 'invoice-format': null }, forbidden: ['business-case', 'recipient-consent', 'monthly-services', 'pending-tax', ...PENDING_TAX_FLAGS] },
+    { when: { 'business-case': 'eu-reverse-charge' }, forbidden: ['recipient-consent', 'force', 'monthly-services', 'pending-tax', ...PENDING_TAX_FLAGS] },
+    { when: { format: null, 'invoice-format': null }, forbidden: ['recipient-consent', 'monthly-services', 'pending-tax', ...PENDING_TAX_FLAGS], values: { 'business-case': 'eu-reverse-charge' } },
     { when: { 'pending-tax': true, 'monthly-services': null }, required: [...PENDING_TAX_FLAGS, 'business-case', 'recipient-consent'], exactlyOne: ['format', 'invoice-format'], values: { 'confirm-application': true, 'confirm-incomplete': true, 'confirm-completed-single-period': true } },
     { when: { 'pending-tax': true, 'monthly-services': 'present' }, required: [...PENDING_TAX_APPLICATION_FLAGS, 'business-case', 'recipient-consent'], forbidden: PENDING_TAX_PERIOD_FLAGS, exactlyOne: ['format', 'invoice-format'], values: { 'confirm-application': true, 'confirm-incomplete': true } },
     { when: { 'pending-tax': null }, forbidden: PENDING_TAX_FLAGS },
@@ -111,11 +113,13 @@ const CONDITIONAL = {
   'invoice send': [
     { when: {}, mutuallyExclusive: ['format', 'invoice-format'] },
     ...['format', 'invoice-format'].flatMap((name) => [
-      { when: { [name]: 'pdf' }, required: ['business-case', 'recipient-consent'], values: { 'business-case': 'domestic-standard', 'recipient-consent': 'true' } },
+      { when: { [name]: 'pdf', 'business-case': 'domestic-standard' }, required: ['recipient-consent'], values: { 'recipient-consent': 'true' } },
+      { when: { [name]: 'pdf' }, required: ['business-case'] },
       { when: { [name]: 'xrechnung' }, forbidden: ['business-case', 'recipient-consent'] },
-      { when: { [name]: 'zugferd' }, forbidden: ['business-case', 'recipient-consent', 'pending-tax'] },
+      { when: { [name]: 'zugferd' }, forbidden: ['recipient-consent', 'pending-tax'], values: { 'business-case': 'eu-reverse-charge' } },
     ]),
-    { when: { format: null, 'invoice-format': null }, forbidden: ['business-case', 'recipient-consent'] },
+    { when: { 'business-case': 'eu-reverse-charge' }, forbidden: ['recipient-consent', 'force'] },
+    { when: { format: null, 'invoice-format': null }, forbidden: ['recipient-consent'], values: { 'business-case': 'eu-reverse-charge' } },
     { when: { 'pending-tax': true }, required: ['idempotency-key', 'confirm-send'], values: { 'confirm-send': true } },
     { when: { 'confirm-send': true }, required: ['idempotency-key'] },
     { when: { 'idempotency-key': null }, forbidden: ['pending-tax', 'confirm-send'] },
@@ -180,7 +184,9 @@ const NOTES = {
   'booking capture-policy add': CAPTURE_POLICY_HELP,
   'booking capture-policy': 'Liest die aktuelle optionale interne Erfassungsrichtlinie oder null. Kein Pflicht-Setup für Bankimport, Festschreibung oder UStVA. Token-Scope read erforderlich. Keine Richtlinie wird angelegt.',
   'ustva export': 'GET /v1/ustva/export, ausschließlich lesend. Schreibt die Werte aus official_form der UStVA-Vorschau als ELSTER-XML (Anmeldungssteuern, ISO-8859-15) für Mein ELSTER → Datenübernahme → XML-Import. Keine Übermittlung, kein ERiC, keine eigene Berechnung. Kz 83 steht standardmäßig nicht in der Datei, ELSTER rechnet sie; vor dem Absenden mit official_form Kz 83 abgleichen. --include-kz83 schreibt sie ausdrücklich mit; ELSTER übernimmt sie dann ins manuelle Feld und überschreibt die eigene Berechnung. --month YYYY-MM oder YYYY-Q1..Q4 eines Jahres aus supported_years (ustva cases), Zeitraum 01–12 bzw. 41–44. --tax-state ist optional: ohne Angabe leitet die API das Steuernummernschema aus Steuernummer und PLZ des eigenen Firmenkontakts ab; unterstützt ist derzeit nur SN (Sachsen, 2FF/BBB/UUUUP → 32FF0BBBUUUUP), sonst tax_state_unsupported. Steuernummer, Name, Anschrift, Telefon und E-Mail stammen aus dem eigenen Firmenkontakt; gibt es mehrere eigene Firmen, ist --company-id Pflicht (Fehler own_company_ambiguous nennt die Kandidaten). Spätere Jahre ohne amtlichen Vordruck: 409 official_form_unavailable, die CLI zeigt message und supported_years der API. Gesperrte Vorschau (blocked) wird nie exportiert. Enthält die Vorschau Entwürfe, nur mit --allow-drafts. Berichtigte Anmeldung (Kz 10) nur mit --corrected. Nicht modellierte Kennzahlen (not_modelled) sind nie enthalten und vor dem Import gesondert zu prüfen. Datei vor dem Absenden im ELSTER-Formular mit official_form abgleichen.',
-  'ustva preview': 'GET /v1/ustva/preview, ausschließlich lesend. Centgenaue Rechenvorschau samt Entwürfen und zusätzlich official_form: abgeleitete Werte des Vordrucks USt 1 A 2026. Bemessungsgrundlagen in vollen Euro ohne Cent (abgeschnitten), Steuer und Vorsteuer mit Cent. Die Steuer zu Kz 81/86/89/93 rechnet das Formular aus der vollen-Euro-Grundlage, Kz 36/47/85/98/66/61/62/67 stammen centgenau aus dem Journal. kz83_difference_to_journal zeigt die Abweichung zur Rechenvorschau. Nicht modellierte Kennzahlen stehen in not_modelled (u. a. Kz 39, 21, 45, 48). Bleibt Vorschau ohne Übermittlung, Zahllastfestsetzung oder ELSTER-Annahme; maßgeblich ist ein Stand ohne Entwürfe und ohne blocked. --month YYYY-MM oder YYYY-Q1..Q4 eines Jahres aus supported_years (ustva cases). Für spätere Jahre antwortet die API 409 official_form_unavailable mit reason, year, supported_years und message; die CLI gibt message und supported_years aus.',
+  'ustva preview': 'GET /v1/ustva/preview, ausschließlich lesend. Centgenaue Rechenvorschau samt Entwürfen und zusätzlich official_form: abgeleitete Werte des Vordrucks USt 1 A 2026. Bemessungsgrundlagen in vollen Euro ohne Cent (abgeschnitten), Steuer und Vorsteuer mit Cent. Die Steuer zu Kz 81/86/89/93 rechnet das Formular aus der vollen-Euro-Grundlage, Kz 36/47/85/98/66/61/62/67 stammen centgenau aus dem Journal. kz83_difference_to_journal zeigt die Abweichung zur Rechenvorschau. Kz 21 (nicht steuerbare sonstige Leistungen nach § 18b Satz 1 Nr. 2, Steuerfall eu-b2b-service) steht in volle Euro im Formular. Nicht modellierte Kennzahlen stehen in not_modelled (u. a. Kz 39, 45, 48). Bleibt Vorschau ohne Übermittlung, Zahllastfestsetzung oder ELSTER-Annahme; maßgeblich ist ein Stand ohne Entwürfe und ohne blocked. --month YYYY-MM oder YYYY-Q1..Q4 eines Jahres aus supported_years (ustva cases). Für spätere Jahre antwortet die API 409 official_form_unavailable mit reason, year, supported_years und message; die CLI gibt message und supported_years aus.',
+  'zm preview': 'GET /v1/zm/preview, ausschließlich lesend. Zusammenfassende Meldung (§ 18a UStG) aus derselben Journal-Berechnung wie ustva preview, samt Entwürfen. lines: je USt-IdNr. des Leistungsempfängers (tax_context.vat_id) die Summe der Bemessungsgrundlagen in ganzen Euro (value, Cent abgeschnitten), journal_minor centgenau, art_der_leistung S und kennzeichen_sonstige_leistung 1, source_ids. Enthalten ist nur der Steuerfall eu-b2b-service; innergemeinschaftliche Lieferungen und Dreiecksgeschäfte werden nicht gemeldet. total.journal_minor entspricht ustva_kz21_journal_minor, sonst blocked mit zm_ustva_kz21_mismatch. blocked und blocking_reasons übernehmen alle Blocker der UStVA-Berechnung, blocking_issues zeigt die der ZM-Quellen. --period YYYY-Q1..Q4 oder YYYY-MM eines Jahres aus supported_years (ustva cases). Keine Übermittlung an das BZSt.',
+  'zm export': 'GET /v1/zm/export, ausschließlich lesend. Schreibt die Zeilen aus zm preview als ELSTER-CSV (UTF-8, #v3.0/#ve3.2.1, Spalten USt-IdNr.,Summe (Euro),Art der Leistung) für den CSV-Import der ZM in Mein ELSTER. Gesperrte Stände (blocked) nie; Entwürfe nur mit --allow-drafts. --period YYYY-Q1..Q4 oder YYYY-MM. Keine Übermittlung.',
   'filing show': 'GET /v1/filings/:id, ausschließlich lesend. Gespeicherter Snapshot unverändert, official_form wird beim Lesen aus dem Snapshot abgeleitet und ist für Snapshots ohne Schema 2026 null.',
   'booking controls': BOOKING_CONTROLS_HELP,
   'booking evidence add': 'Verknüpft einen Originalnachweis oder ergänzt eine ausdrücklich gewählte historische Erklärung. capture_review ist freiwillig, keine Pflicht für Routinevorgänge und keine Journalfreigabe. internal_exception bleibt eine begründete Owner-Ausnahme ohne Vorsteuer. Vorhandene Nachweise und Historie bleiben unverändert.',
@@ -296,6 +302,8 @@ function sample(o, command) {
   if (o.name === 'out' && command.endsWith(' preview')) return './vorschau.pdf';
   if (o.name === 'out' && command === 'ustva export') return './ustva-elster.xml';
   if (o.name === 'month' && command.startsWith('ustva ')) return '2026-Q3';
+  if (o.name === 'out' && command === 'zm export') return './zm-elster.csv';
+  if (o.name === 'period' && command.startsWith('zm ')) return '2026-Q4';
   if (o.type === 'url') return 'http://localhost:3020';
   if (o.name === 'period') return '2026-01';
   if (o.name === 'expected-fingerprint') return "'<64-kleine-hexzeichen-aus-preview>'";

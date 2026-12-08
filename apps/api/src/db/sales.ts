@@ -242,7 +242,7 @@ export const invoices = pgTable(
   (t) => [
     check(
       'invoice_format_check',
-      sql`(${t.invoiceFormat}='xrechnung' AND ${t.pdfBusinessCase} IS NULL AND NOT ${t.pdfRecipientConsent}) OR (${t.invoiceFormat}='zugferd' AND ${t.pdfBusinessCase} IS NULL AND NOT ${t.pdfRecipientConsent}) OR (${t.invoiceFormat}='pdf' AND ${t.documentType}='invoice' AND ${t.pdfBusinessCase} IS NOT DISTINCT FROM 'domestic-standard' AND ${t.pdfRecipientConsent} AND ${t.finalizedXml} IS NULL AND ${t.xmlSha256} IS NULL)`,
+      sql`(${t.invoiceFormat}='xrechnung' AND ${t.pdfBusinessCase} IS NULL AND NOT ${t.pdfRecipientConsent}) OR (${t.invoiceFormat}='zugferd' AND ${t.pdfBusinessCase} IS NULL AND NOT ${t.pdfRecipientConsent}) OR (${t.invoiceFormat}='pdf' AND ${t.documentType}='invoice' AND ((${t.pdfBusinessCase} IS NOT DISTINCT FROM 'domestic-standard' AND ${t.pdfRecipientConsent}) OR (${t.pdfBusinessCase} IS NOT DISTINCT FROM 'eu-reverse-charge' AND NOT ${t.pdfRecipientConsent})) AND ${t.finalizedXml} IS NULL AND ${t.xmlSha256} IS NULL)`,
     ),
     check(
       'invoice_pending_tax_pair',

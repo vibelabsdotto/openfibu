@@ -4,6 +4,7 @@ import {
   taxRuleVersionFor,
   type TaxFields,
 } from '../common/tax-cases';
+import { euReverseChargeTaxFields } from './eu-reverse-charge';
 
 /** Internal components are not independent tax cases or zero-rate sales.
  * The rule version follows the posting's tax date. */
@@ -23,14 +24,21 @@ export function componentTaxFields(taxDate: string | null): TaxFields {
   };
 }
 
-/** Called only after the invoice's supported domestic scope was validated. */
+/** Called only after the invoice's supported domestic or EU reverse-charge
+ * scope was validated. */
 export function invoicePostingTaxFields(
   rate: number | undefined,
   seller: Record<string, unknown>,
   buyer: Record<string, unknown>,
   taxDate: string | null,
+  taxRegime?: string | null,
 ): TaxFields {
   if (rate === undefined) return componentTaxFields(taxDate);
+  if (taxRegime === 'reverse_charge_eu') {
+    if (rate !== 0 || seller.country !== 'DE')
+      throw new BadRequestException({ error: 'unsupported_invoice_tax_case' });
+    return euReverseChargeTaxFields(buyer, componentTaxFields(taxDate));
+  }
   if (
     ![7, 19].includes(rate) ||
     seller.country !== 'DE' ||

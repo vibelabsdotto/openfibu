@@ -1,6 +1,10 @@
 import { sql } from 'drizzle-orm';
 import { createHash } from 'node:crypto';
 import type { BookingEvidenceDb } from './booking-evidence';
+import {
+  EU_REVERSE_CHARGE,
+  isEuReverseCharge,
+} from '../invoices/pdf-invoice-policy';
 
 /** Validate archived bytes using the same-tenant original's explicit format.
  * A correction has no independent format fields; null XML alone is not consent. */
@@ -22,8 +26,11 @@ export function validInvoiceOriginal(
   if (original.invoice_format === 'pdf')
     return (
       original.document_type === 'invoice' &&
-      original.pdf_business_case === 'domestic-standard' &&
-      original.pdf_recipient_consent === true &&
+      ((original.pdf_business_case === 'domestic-standard' &&
+        original.pdf_recipient_consent === true) ||
+        (original.pdf_business_case === EU_REVERSE_CHARGE &&
+          original.pdf_recipient_consent === false &&
+          isEuReverseCharge(original))) &&
       row.finalized_xml === null &&
       row.xml_sha256 === null
     );

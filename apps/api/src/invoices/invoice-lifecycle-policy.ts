@@ -3,6 +3,7 @@ import {
   assertInvoiceOriginal,
   assertPdfScope,
   berlinDate,
+  EU_REVERSE_CHARGE,
   SMALL_INVOICE_GROSS,
   allowsMissingBuyer,
   verifiedInvoicePdf,
@@ -96,7 +97,11 @@ export function assertCompletedOriginal(
   source: PdfInvoiceSource,
   items: ConcretePeriod[],
 ): void {
-  if (source.invoice_format !== 'pdf' || source.delivery_date !== null) {
+  if (
+    source.invoice_format !== 'pdf' ||
+    source.delivery_date !== null ||
+    source.pdf_business_case === EU_REVERSE_CHARGE
+  ) {
     assertInvoiceOriginal(source);
     return;
   }

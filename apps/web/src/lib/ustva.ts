@@ -8,6 +8,7 @@ export const ustvaMoneyFields = [
   "kz89_acquisition_basis", "kz93_acquisition_basis_7", "kz90_acquisition_basis_zero",
   "kz95_acquisition_basis_other", "kz98_acquisition_tax_other", "acquisition_tax_19", "acquisition_tax_7",
   "kz46_eu_service_basis", "kz47_eu_service_tax", "kz84_rc_basis", "kz85_rc_tax",
+  "kz21_eu_b2b_service_basis",
   "kz66_input_tax", "kz61_input_eu_acquisition", "kz62_input_eu_import", "kz67_input_rc",
   "exempt_review_sum", "kz83_balance",
 ] as const
@@ -152,8 +153,11 @@ export const taxGroups: TaxGroup[] = [
     unsupported: "Der konkrete §-13b-Tatbestand und die Vorsteuerbehandlung bleiben getrennt. Unterstützung, bestätigte Teilabzüge und fehlende Voraussetzungen ergeben sich aus Serverkatalog und Buchungsprüfung.",
   },
   {
-    id: "additional", label: "Ergänzende Angaben zu Umsätzen", lines: [],
-    unsupported: "Dreiecksgeschäfte, ausgehende Reverse-Charge-Leistungen und nicht im Inland steuerbare Leistungen werden noch nicht unterstützt.",
+    id: "additional", label: "Ergänzende Angaben zu Umsätzen",
+    lines: [
+      { label: "Nicht steuerbare sonstige Leistungen an Unternehmer im übrigen Gemeinschaftsgebiet (§ 18b Satz 1 Nr. 2 UStG)", basis: "kz21_eu_b2b_service_basis", basisCode: "21" },
+    ],
+    unsupported: "Dreiecksgeschäfte (Kz 42), Umsätze nach § 13b Abs. 5 an inländische Leistungsempfänger (Kz 60) und übrige nicht steuerbare Umsätze (Kz 45) werden noch nicht unterstützt.",
   },
   {
     id: "input", label: "Abziehbare Vorsteuerbeträge",
@@ -249,6 +253,8 @@ const issueLabels: Record<string, string> = {
   invalid_payroll_accrual: "Die Angaben zum Lohn- und Gehaltsaufwand sind widersprüchlich.",
   invalid_eu_purchase_margin_scheme: "Die Angaben zur EU-Eingangsrechnung mit Differenzbesteuerung sind widersprüchlich.",
   eu_purchase_margin_scheme_supplier_country_invalid: "Der Lieferer der EU-Eingangsrechnung mit Differenzbesteuerung ist nicht in einem anderen EU-Land ansässig.",
+  invalid_eu_b2b_service: "Die Angaben zur EU-B2B-Dienstleistung (Kz 21) sind widersprüchlich.",
+  zm_ustva_kz21_mismatch: "Zusammenfassende Meldung und Kz 21 weichen voneinander ab.",
   exchange_difference_account_reserved: "Auf 4840/6880 ist nur die realisierte Kursdifferenz zulässig.",
   foreign_currency_without_eur_basis: "Für die Fremdwährungsbuchung fehlt eine bestätigte EUR-Basis.",
   invoice_tax_method_mismatch: "Die Besteuerungsart der Rechnung passt nicht zur gewählten Berechnung.",
@@ -283,7 +289,7 @@ export function ustvaNotes(report: UstvaReport): string[] {
   const notes = [...(report.official_form?.notes ?? []), ...report.warn.filter((warning) => !report.blocking_issues.some((issue) => issue.reason === warning))]
   return [...new Set(notes.flatMap((note) => {
     if (REDUNDANT_NOTE.some((pattern) => pattern.test(note))) return []
-    if (note.includes("not_modelled")) return ["Nicht berechnet: Sondervorauszahlung (Kz 39), nicht steuerbare Umsätze (Kz 21, 45) und steuerfreie Umsätze ohne Vorsteuerabzug (Kz 48). Trag sie bei Bedarf selbst in ELSTER ein."]
+    if (note.includes("not_modelled")) return [`Nicht berechnet: Sondervorauszahlung (Kz 39), ${report.official_form?.not_modelled.includes("21") ? "nicht steuerbare Umsätze (Kz 21, 45)" : "übrige nicht steuerbare Umsätze (Kz 45)"} und steuerfreie Umsätze ohne Vorsteuerabzug (Kz 48). Trag sie bei Bedarf selbst in ELSTER ein.`]
     return [note.replace(/Perioden-Lock/g, "Monatssperre").replace(/Meldeakte/g, "Abgabeakte")]
   }))]
 }

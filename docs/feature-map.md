@@ -104,7 +104,7 @@ Gleicher Fachvertrag wie Web und CLI, definiert in `docs/CONTRACT.md`. Abnahme: 
 | Belege und Rechnungen | `documents`, `invoices`, `quotes`, `invoice-templates`, `reminders`, `open-items` | Token read bzw. write |
 | Bank | `bank-accounts`, `banking` | Owner-Token read/write für Status, Verbindungen, Sync mit hinterlegten Zugangsdaten, Freigabe-Polling, Importe und Commit; Zugangsdaten, Einrichtung, Kontenzuordnung und TAN nur Web-Session |
 | Buchhaltung | `bookings`, `assets`, `periods`, `closings` | Token write, Sperren Admin |
-| Steuern und Berichte | `ustva`, `euer`, `reports`, `filings`, `export`, `dashboard`, `stats` | Token read |
+| Steuern und Berichte | `ustva`, `zm`, `euer`, `reports`, `filings`, `export`, `dashboard`, `stats` | Token read |
 | Zugriff | `users`, `tokens`, Auth (Better Auth), `GET /health`, `GET /v1` | Session bzw. Token |
 
 ## CLI (`apps/cli`, Befehl `openfibu`)
@@ -112,6 +112,8 @@ Gleicher Fachvertrag wie Web und CLI, definiert in `docs/CONTRACT.md`. Abnahme: 
 | Feature | Ort | Abnahmekriterium |
 | --- | --- | --- |
 | Lesen und Schreiben aller API-Ressourcen mit `--json` | `bin/openfibu.js`, `lib/*-commands.mjs` | `node apps/cli/bin/openfibu.js --instance http://localhost:3020 --json contacts` liefert JSON; Exit-Code 0 |
+| Zusammenfassende Meldung (sonstige Leistungen) | `zm preview`, `zm export`, `lib/extra-commands.mjs` | `openfibu --json zm preview --period 2026-Q4` listet je USt-IdNr. die Summe in vollen Euro mit Kennzeichen 1; die Summe gleicht `ustva preview` Kz 21 desselben Zeitraums |
+| EU-Reverse-Charge-Rechnung ausstellen | `invoice finalize <id> --format zugferd\|pdf --business-case eu-reverse-charge` | Ausgestellte Rechnung hat `document_settings.tax_regime: reverse_charge_eu`; PDF zeigt beide USt-IdNrn. und „Steuerschuldnerschaft des Leistungsempfängers“; Buchung 10000 an 4336 im Fall `eu-b2b-service`, erscheint in Kz 21 und ZM; fehlende USt-IdNr. liefert `eu_reverse_charge_requirements` und lässt den Entwurf unverändert |
 | Bankabruf per FinTS mit hinterlegten Zugangsdaten | `bank sync`, `bank continue`, `bank import commit`, `lib/bank-commands.mjs` | `openfibu --json bank sync --commit` liefert `status` (`imported`, `preview`, `approval_required`, `action_required`, `no_transactions`) und `counts` {new, duplicate, skipped, imported}; erneuter Abruf desselben Zeitraums zählt die Umsätze als duplicate |
 | Befehlskatalog und Diagnose | `commands`, `doctor`, `docs llms`, `config`, `context` | `commands` listet alle Befehle; `doctor` prüft nur `/health` und `/v1/stats` |
 | Konfiguration | `~/.config/openfibu/`, `./.accounting/accounting.json`, `ACCOUNTING_INSTANCE` | Lokale Instanz explizit setzen; Prod nie |

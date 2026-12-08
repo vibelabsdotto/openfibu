@@ -512,6 +512,13 @@
       "when": 1796209654251,
       "tag": "0072_banking_credentials",
       "breakpoints": true
+    },
+    {
+      "idx": 73,
+      "version": "7",
+      "when": 1796747579310,
+      "tag": "0073_invoice_eu_reverse_charge_pdf",
+      "breakpoints": true
     }
   ]
 }

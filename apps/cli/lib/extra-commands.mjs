@@ -82,6 +82,8 @@ export const EXTRA_ROUTES = {
   'report asset-register': { path: '/v1/reports/asset-register', query: ['year'], required: ['year'] },
   'ustva preview': { path: '/v1/ustva/preview', query: ['month', 'method'], required: ['month'] },
   'ustva export': { path: '/v1/ustva/export', query: ['month', 'method', 'format', 'tax-state', 'company-id', 'allow-drafts', 'corrected', 'include-kz83'], required: ['month'], download: true },
+  'zm preview': { path: '/v1/zm/preview', query: ['period'], required: ['period'] },
+  'zm export': { path: '/v1/zm/export', query: ['period', 'format', 'allow-drafts'], required: ['period'], download: true },
   'export z3': { path: '/v1/export/z3', download: true },
 };
 

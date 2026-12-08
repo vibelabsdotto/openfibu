@@ -26,6 +26,12 @@ This section supersedes the historical issue-date-only descriptions below.
 - Every generated leg checks its own open period; backdated receipts cannot add settlement into a locked service month. Future `paid_at` is rejected as `future_payment_date`.
 - The existing supported 2026 domestic 7%/19% tax model and PDF consent/transition scope remain unchanged. No automatic 2027 rules, legacy transit-account conversion or changes to explicitly registered monthly contracts.
 
+## EU reverse charge (`business_case: 'eu-reverse-charge'`)
+
+- Explicit choice at finalize or draft send, PDF or ZUGFeRD, never XRechnung, never with consent, force, pending tax or monthly services. `eu-reverse-charge.ts` checks the seller's German VAT ID, a recipient in another EU state with a matching VAT ID, EUR, positive total and 0 % with an exemption note on every item. The original freezes `document_settings.tax_regime='reverse_charge_eu'` (reason defaults to the statutory wording); plain PDF stores `pdf_business_case='eu-reverse-charge'` without consent.
+- `invoice-revenue` per service item: debit 10000, credit 4336, tax 0, tax case `eu-b2b-service`/`section-18b-no-2` with the frozen buyer's country and VAT ID, `reporting_scheme: 'ustva-zm'`. No VAT leg. `invoice-payment` bank to 10000 with the same tax facts. Early receipt before the service date is rejected (`prepayment_requires_separate_workflow`); cancellation, credit and refund are rejected with `eu_reverse_charge_correction_unsupported` before any leg is written.
+- UStVA Kz 21 and ZM count the revenue under Soll and Ist; payments never.
+
 ## Actual journal pairs
 
 - `invoice-revenue`: debtor -> revenue, amount NET, tax_amount VAT metadata. `invoice-vat`: debtor -> VAT due or deferred, amount VAT, tax_amount 0. Both are real ledger drafts created at finalization and posted by period review; reports must not synthesize further VAT legs.

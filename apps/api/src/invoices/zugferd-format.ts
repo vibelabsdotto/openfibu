@@ -13,7 +13,12 @@ import {
 } from '@stackforge-eu/factur-x';
 import { formatPlain } from '../money';
 import { EMAIL_RE } from '../emails/email-policy';
-import { sellerNumbers } from './pdf-invoice-policy';
+import { isEuReverseCharge, sellerNumbers } from './pdf-invoice-policy';
+import {
+  assertEuReverseChargeScope,
+  EU_REVERSE_CHARGE_VATEX,
+  REVERSE_CHARGE_STATEMENT,
+} from './eu-reverse-charge';
 import { assertEditorFinalization } from './document-settings';
 import {
   accountingReferenceXml,
@@ -52,7 +57,8 @@ function iccProfileBytes(): Buffer {
 /**
  * InvoiceShape → Factur-X-Lib-Input. Spiegelt bewusst dieselbe
  * unterstützte-Fälle-Hülle wie buildXrechnungXml (inländisch DE, 7/19 %,
- * Kategorie S, IBAN-Pflicht). Anders als XRechnung benötigt EN 16931
+ * Kategorie S, IBAN-Pflicht). Zusätzlich: EU-Reverse-Charge (Kategorie AE,
+ * 0 %, USt-IdNr. beider Parteien, Empfänger in einem anderen EU-Staat). Anders als XRechnung benötigt EN 16931
  * keine Käuferreferenz; freie Zahlungsbedingungen sind ohne Fälligkeit möglich.
  */
 export function mapInvoiceToFacturX(
@@ -85,7 +91,12 @@ export function mapInvoiceToFacturX(
   }
   const sellerCountry = countryCodeOf(seller, 'seller');
   const buyerCountry = countryCodeOf(buyer, 'buyer');
-  if (sellerCountry !== 'DE' || buyerCountry !== 'DE') {
+  // EU reverse charge: category AE with both VAT IDs (BR-AE-02), else
+  // domestic standard rate S.
+  const reverseCharge = isEuReverseCharge(invoice);
+  if (reverseCharge) assertEuReverseChargeScope(invoice, invoice.items);
+  const category = reverseCharge ? ('AE' as const) : ('S' as const);
+  if (sellerCountry !== 'DE' || (buyerCountry !== 'DE' && !reverseCharge)) {
     throw new BadRequestException({
       error: 'unsupported_cross_border_tax_case',
     });
@@ -214,7 +225,7 @@ export function mapInvoiceToFacturX(
     if (!Number.isFinite(rate)) {
       throw new BadRequestException({ error: 'bad_tax_rate' });
     }
-    vatCategoryOf(rate);
+    if (!reverseCharge) vatCategoryOf(rate);
     const qty = String(it.quantity).trim();
     if (!qty || !Number.isFinite(Number(qty))) {
       throw new BadRequestException({ error: 'bad_quantity' });
@@ -228,16 +239,22 @@ export function mapInvoiceToFacturX(
       unitCode: unitCodeOf(it.unit),
       unitPrice: Number(formatPlain(completeAmount(it.net_price), 4)),
       lineTotal: Number(formatPlain(line.lineNet)),
-      vatCategoryCode: 'S' as const,
+      vatCategoryCode: category,
       vatRatePercent: rate,
     };
   });
 
   const vatBreakdown = content.groups.map((group) => ({
-    categoryCode: 'S' as const,
+    categoryCode: category,
     ratePercent: group.rate,
     taxableAmount: Number(formatPlain(group.net)),
     taxAmount: Number(formatPlain(group.tax)),
+    ...(reverseCharge
+      ? {
+          exemptionReason: REVERSE_CHARGE_STATEMENT,
+          exemptionReasonCode: EU_REVERSE_CHARGE_VATEX,
+        }
+      : {}),
   }));
 
   const paid = Number(invoice.paid_sum ?? 0);
@@ -293,6 +310,13 @@ export function mapInvoiceToFacturX(
         postalCode: buyerZip,
         country: buyerCountry,
       },
+      ...(reverseCharge
+        ? {
+            taxRegistrations: [
+              { id: snapStr(buyer, 'tax_id'), schemeId: 'VA' as const },
+            ],
+          }
+        : {}),
       ...(buyerEmail
         ? {
             contact: { name: buyerName, email: buyerEmail },
@@ -308,7 +332,7 @@ export function mapInvoiceToFacturX(
             amount: Number(formatPlain(allowance.amount)),
             reasonCode: '95',
             reason: allowance.reason,
-            vatCategoryCode: 'S' as const,
+            vatCategoryCode: category,
             vatRatePercent: allowance.rate,
           })),
         }

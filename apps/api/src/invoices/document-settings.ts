@@ -284,16 +284,22 @@ export function assertEditorFinalization(
     : [];
   const settings = documentSettingsField(header.document_settings, fields);
   recipientField(header.recipient, fields);
-  // Real limits: no FX ledger, no non-domestic tax case, no zero-rate line.
+  // Real limits: no FX ledger, no zero-rate line and no non-domestic tax
+  // case except the EU reverse charge (eu-reverse-charge.ts checks its facts).
   if (settings?.currency && settings.currency !== 'EUR')
     fields.push(issue('document_settings.currency', 'unsupported', 'format'));
-  if (settings?.tax_regime && settings.tax_regime !== 'domestic')
+  const reverseCharge = settings?.tax_regime === 'reverse_charge_eu';
+  if (
+    settings?.tax_regime &&
+    settings.tax_regime !== 'domestic' &&
+    !reverseCharge
+  )
     fields.push(issue('document_settings.tax_regime', 'unsupported', 'format'));
   items.forEach((item, index) => {
     if (
       item.tax_rate != null &&
       item.tax_rate !== '' &&
-      Number(item.tax_rate) === 0
+      (Number(item.tax_rate) === 0) !== reverseCharge
     )
       fields.push(issue(`items.${index}.tax_rate`, 'unsupported', 'format'));
   });

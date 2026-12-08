@@ -134,7 +134,7 @@ export type Invoice = ArchiveMetadata & {
   payment_request_remaining?: number
   recognized_receivable_remaining?: number
   invoice_format?: InvoiceFormat
-  pdf_business_case?: "domestic-standard" | null
+  pdf_business_case?: "domestic-standard" | "eu-reverse-charge" | null
   pdf_recipient_consent?: boolean
   pending_tax?: {
     mode?: "owner_force"

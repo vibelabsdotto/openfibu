@@ -129,6 +129,10 @@ export interface TaxCase {
   context_defaults?: Record<string, string>;
   sources: string[];
   datev: { path: 'key' | 'account'; reference_keys: string[] };
+  /** Meaning of a required field where its name alone is ambiguous. */
+  field_hints?: Record<string, string>;
+  /** Report adapters fed by this case: UStVA Kennzahlen, ZM Art der Leistung. */
+  reporting?: { ustva?: string[]; zm?: 'L' | 'D' | 'S' };
 }
 export const EU_PURCHASE_MARGIN_LEGAL_BASIS = '§ 25a Abs. 7 Nr. 2 UStG';
 
@@ -190,6 +194,36 @@ const CORE_SUPPORT: TaxCase['support'] = {
   ustva: true,
   // A keyed mapping is not a validated production DATEV export release.
   datev: false,
+};
+/** Outgoing B2B service to a VAT-identified business in another EU state,
+ * place of supply there (§ 3a Abs. 2 UStG), the recipient owes the tax. No
+ * German VAT and no tax components: net revenue SKR04 4336 (SKR03 8336) only.
+ * UStVA Kz 21 (§ 18b Satz 1 Nr. 2), ZM as sonstige Leistung (§ 18a UStG).
+ */
+export const EU_B2B_SERVICE_LEGAL_BASIS = '§ 3a Abs. 2 UStG';
+const EU_B2B_SERVICE_RELEASE: Partial<TaxCase> = {
+  support: { ...CORE_SUPPORT },
+  blocking_reason: null,
+  context_defaults: {
+    legal_basis: EU_B2B_SERVICE_LEGAL_BASIS,
+    reporting_scheme: 'ustva-zm',
+  },
+  field_hints: {
+    'tax_context.vat_id':
+      'USt-IdNr. des Leistungsempfängers mit Länderkennzeichen (Griechenland EL), z. B. IE6388047V. Erscheint so in der Zusammenfassenden Meldung.',
+    'tax_context.customer_country':
+      'Sitzstaat des Leistungsempfängers, EU-Mitgliedstaat außer DE.',
+    'tax_context.tax_country':
+      'Leistungsort nach § 3a Abs. 2 UStG, gleich customer_country.',
+    'tax_context.reporting_scheme': 'ustva-zm (ustva wird gleich behandelt).',
+    'tax_context.legal_basis': 'Muss § 3a Abs. 2 UStG nennen.',
+  },
+  reporting: { ustva: ['21'], zm: 'S' },
+  sources: [
+    SOURCE,
+    'UStG § 3a Abs. 2, § 13b Abs. 1 und 5, § 18a, § 18b Satz 1 Nr. 2',
+    'DATEV-Kontenrahmen SKR 04: 4336 Erlöse aus im anderen EU-Land steuerpflichtigen sonstigen Leistungen, für die der Leistungsempfänger die Umsatzsteuer schuldet',
+  ],
 };
 const incoming = (legalBasis: string): Partial<TaxCase> => ({
   allowed_rates: [7, 19],
@@ -440,6 +474,7 @@ export const TAX_CASES: TaxCase[] = [
       'vat_id',
       'reporting_scheme',
     ),
+    ...EU_B2B_SERVICE_RELEASE,
   }),
   entry(
     'foreign-sale-net',
@@ -1161,7 +1196,8 @@ const dateValid = (value: unknown): value is string => {
     Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value
   );
 };
-const EU = new Set(
+/** EU member states (ISO 3166-1 alpha-2). */
+export const EU = new Set(
   'AT BE BG HR CY CZ DK EE FI FR DE GR HU IE IT LV LT LU MT NL PL PT RO SK SI ES SE'.split(
     ' ',
   ),
@@ -1757,6 +1793,110 @@ function commercialAccountPair(row: TaxCaseRow, sale: boolean): boolean {
   );
 }
 
+/** Released cases whose revenue account is credited (Erlöse). */
+const OUTGOING_CASES = new Set(['domestic-sale', 'eu-b2b-service']);
+/** VAT-ID prefix per member state; Greece uses EL, not its ISO code. */
+export const vatIdPrefix = (country: string): string =>
+  country === 'GR' ? 'EL' : country;
+/** Revenue account of the released EU B2B service per framework. */
+export const EU_B2B_SERVICE_REVENUE: Record<string, string> = {
+  '04': '4336',
+  '03': '8336',
+};
+/** Roles of the EU B2B service: a manual booking or an issued invoice's
+ * receivable (consideration) and its payment (settlement only). */
+const EU_B2B_SERVICE_KINDS = new Set([
+  'manual',
+  'invoice-revenue',
+  'invoice-payment',
+]);
+
+/** EU B2B service (§ 3a Abs. 2, § 18b Satz 1 Nr. 2): net revenue in EUR
+ * without German VAT, credited to 4336 (SKR03 8336) against a balance
+ * account, recipient VAT ID of the customer's member state. Missing facts
+ * stay blockers; nothing is inferred from vendor, account or amount.
+ */
+function euB2bServiceIssues(row: TaxCaseRow, fields: TaxFields): TaxIssue[] {
+  const issues: TaxIssue[] = [];
+  const add = (code: string, message: string) => issues.push({ code, message });
+  const ctx = fields.tax_context;
+  const framework = row.coa_framework ?? '';
+  const revenue = EU_B2B_SERVICE_REVENUE[framework];
+  // The invoice writer checks its legs before the accounts are resolved;
+  // every stored row is checked again with its accounts.
+  const accounts =
+    row.posting_kind === 'manual' ||
+    row.coa_number != null ||
+    row.counter_coa_number != null;
+  const accountEffect =
+    !accounts ||
+    (!!revenue &&
+      sameFramework(row, framework) &&
+      row.coa_number !== revenue &&
+      (row.posting_kind === 'invoice-payment'
+        ? row.counter_coa_number !== revenue
+        : row.counter_coa_number === revenue));
+  if (
+    row.type !== 'entry' ||
+    !EU_B2B_SERVICE_KINDS.has(row.posting_kind) ||
+    fields.tax_rate_status !== 'not-applicable' ||
+    fields.input_tax_deduction !== 'not-applicable' ||
+    row.tax_amount !== 0 ||
+    !accountEffect
+  )
+    add(
+      'invalid_eu_b2b_service',
+      'Die EU-B2B-Dienstleistung erfordert eine manuelle Buchung oder eine ausgestellte Reverse-Charge-Rechnung in EUR ohne deutsche Umsatzsteuer: Soll Bank/Forderung an Haben 4336 (SKR03 8336), Zahlungseingänge ohne Erlöskonto, Steuersatz und Vorsteuerabzug nicht anwendbar, Steuer 0.',
+    );
+  const customer = ctx.customer_country;
+  if (typeof customer === 'string' && (!EU.has(customer) || customer === 'DE'))
+    add(
+      'eu_b2b_service_customer_country_invalid',
+      'Der Leistungsempfänger muss in einem anderen EU-Mitgliedstaat ansässig sein.',
+    );
+  if (
+    typeof customer === 'string' &&
+    ctx.tax_country !== undefined &&
+    ctx.tax_country !== customer
+  )
+    add(
+      'eu_b2b_service_tax_country_mismatch',
+      'Leistungsort nach § 3a Abs. 2 UStG ist der Sitzstaat des Leistungsempfängers (tax_country gleich customer_country).',
+    );
+  if (
+    typeof customer === 'string' &&
+    typeof ctx.vat_id === 'string' &&
+    !ctx.vat_id.startsWith(vatIdPrefix(customer))
+  )
+    add(
+      'eu_b2b_service_vat_id_country_mismatch',
+      'Die USt-IdNr. des Leistungsempfängers muss mit dem Länderkennzeichen seines Sitzstaats beginnen (Griechenland EL).',
+    );
+  if (
+    ctx.reporting_scheme !== undefined &&
+    ctx.reporting_scheme !== 'ustva' &&
+    ctx.reporting_scheme !== 'ustva-zm'
+  )
+    add(
+      'eu_b2b_service_reporting_scheme_mismatch',
+      'Die EU-B2B-Dienstleistung gehört in UStVA Kz 21 und die Zusammenfassende Meldung (reporting_scheme ustva-zm).',
+    );
+  const legal = (typeof ctx.legal_basis === 'string' ? ctx.legal_basis : '')
+    .replace(/\s/g, '')
+    .toLowerCase();
+  if (ctx.legal_basis !== undefined && !/3a(?:abs\.?2|\(2\))/.test(legal))
+    add(
+      'eu_b2b_service_legal_basis_mismatch',
+      'Die erklärte Rechtsgrundlage muss § 3a Abs. 2 UStG nennen.',
+    );
+  if (row.amount === 0 || (row.amount < 0 && !text(row.reversal_of)))
+    add(
+      'eu_b2b_service_reversal_reference_required',
+      'Ein negativer Erlös benötigt den belegten Stornobezug; ein Nullbetrag ist keine Leistung.',
+    );
+  return issues;
+}
+
 /** Pure semantic gate. It does not replace original-document, producer, profile,
  * permission or period-lock checks in the transaction-bound posting reader.
  * Validation always precedes role exclusions, including capital and payment.
@@ -2136,7 +2276,7 @@ export function taxCaseIssues(row: TaxCaseRow, step: TaxStep): TaxIssue[] {
   }
   if (
     selected.support.posting &&
-    selected.id !== 'domestic-sale' &&
+    !OUTGOING_CASES.has(selected.id) &&
     !['manual', 'import'].includes(row.posting_kind)
   )
     add(
@@ -2147,7 +2287,7 @@ export function taxCaseIssues(row: TaxCaseRow, step: TaxStep): TaxIssue[] {
     selected.support.posting &&
     ['manual', 'import'].includes(row.posting_kind) &&
     (row.coa_number != null || row.counter_coa_number != null) &&
-    !commercialAccountPair(row, selected.id === 'domestic-sale')
+    !commercialAccountPair(row, OUTGOING_CASES.has(selected.id))
   )
     add(
       'tax_case_account_effect_mismatch',
@@ -2278,6 +2418,8 @@ export function taxCaseIssues(row: TaxCaseRow, step: TaxStep): TaxIssue[] {
         'Dieser Unterfall ist ausschließlich UStVA zugeordnet.',
       );
   }
+  if (selected.id === 'eu-b2b-service')
+    issues.push(...euB2bServiceIssues(row, fields));
   if (
     typeof ctx.tax_profile_valid_from === 'string' &&
     dateValid(effectiveDate) &&

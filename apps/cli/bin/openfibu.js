@@ -70,6 +70,8 @@ Auswertung und Export:
   dashboard | euer | ustva preview --month YYYY-MM | open-items
   ustva export --month 2026-Q3 --tax-state SN --out <datei.xml> [--allow-drafts]
          ELSTER-XML für Mein ELSTER (XML-Import), schreibfrei, keine Übermittlung
+  zm preview --period 2026-Q4 | zm export --period 2026-Q4 --out <datei.csv>
+         Zusammenfassende Meldung (sonstige Leistungen, Art S) je USt-IdNr., ELSTER-CSV
   closecalc --year YYYY | closings | closing add | closing show | closing event add
   closing original <id> --document-id <uuid> --out <datei>
   Abschlussvorbereitung ist kein fertiger HGB-Abschluss. closecalc liest getrennte

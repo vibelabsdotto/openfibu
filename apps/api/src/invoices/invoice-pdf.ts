@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import type { InvoiceShape } from './invoices.service';
 import { formatPlain, toEur } from '../money';
 import { hasAmounts } from './required-fields/validation';
+import { REVERSE_CHARGE_STATEMENT } from './eu-reverse-charge';
 import {
   computeInvoiceAmounts,
   type InvoiceDiscount,
@@ -392,6 +393,10 @@ export function renderInvoicePdf(
             .filter(Boolean)
             .join(' '),
           value(buyer, 'country'),
+          // § 14a Abs. 1 UStG: the recipient's VAT ID under reverse charge.
+          invoice.document_settings?.tax_regime === 'reverse_charge_eu'
+            ? `${t('USt-IdNr.', 'VAT ID')}: ${value(buyer, 'tax_id')}`
+            : '',
         ]
           .filter(Boolean)
           .join('\n'),
@@ -818,8 +823,8 @@ export function renderInvoicePdf(
           'Reverse charge',
         ),
         reverse_charge_eu: t(
-          'Sonstige Leistung in der EU, § 18b UStG',
-          'EU service, reverse charge',
+          `${REVERSE_CHARGE_STATEMENT}. Sonstige Leistung, Leistungsort nach § 3a Abs. 2 UStG im Mitgliedstaat des Leistungsempfängers.`,
+          `Reverse charge (${REVERSE_CHARGE_STATEMENT}). Service taxable in the recipient's member state, Art. 44 and 196 VAT Directive.`,
         ),
         non_taxable_abroad: t(
           'Nicht im Inland steuerbar',
@@ -844,7 +849,13 @@ export function renderInvoicePdf(
         );
         space(6);
       }
-      if (settings.tax_exemption_reason) {
+      if (
+        settings.tax_exemption_reason &&
+        !(
+          settings.tax_regime === 'reverse_charge_eu' &&
+          settings.tax_exemption_reason === REVERSE_CHARGE_STATEMENT
+        )
+      ) {
         flow(
           `${t('Steuerbefreiungsgrund', 'Tax exemption reason')}: ${settings.tax_exemption_reason}`,
           9,

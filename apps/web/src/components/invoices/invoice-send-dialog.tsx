@@ -148,6 +148,14 @@ function sendErrorMessage(error: unknown): string {
         return "PDF ist für diese Angaben nicht freigegeben. Unterstützt wird der gewöhnliche Inlandsfall in EUR. Bitte Leistungszeit, Länder und Steuersätze prüfen."
       case "invalid_invoice_format_options":
         return "Bitte Format und Zustimmung des Empfängers prüfen."
+      case "eu_reverse_charge_requirements":
+        return "Für die Reverse-Charge-Rechnung fehlen Angaben: USt-IdNr. von Aussteller und Empfänger, Empfänger in einem anderen EU-Land und 0 % mit Hinweis auf allen Positionen."
+      case "eu_reverse_charge_business_case_required":
+        return "Diese Rechnung ist als EU-Reverse-Charge erfasst und wird derzeit über API oder CLI mit business_case eu-reverse-charge ausgestellt."
+      case "eu_reverse_charge_format_unsupported":
+        return "EU-Reverse-Charge-Rechnungen gehen als ZUGFeRD oder PDF, nicht als XRechnung."
+      case "eu_reverse_charge_tax_regime_conflict":
+        return "Die gespeicherte Steuerregelung passt nicht zu einer EU-Reverse-Charge-Rechnung."
       case "pdf_transition_expired":
         return "Seit 1.1.2027 gehen Rechnungen über 250 € brutto nicht mehr als reines PDF. Bitte XRechnung oder ZUGFeRD wählen."
       case "seller_tax_id_required":

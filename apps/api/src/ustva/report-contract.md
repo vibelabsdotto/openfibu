@@ -116,8 +116,15 @@ Grundlage ist das BMF-Schreiben vom 29.12.2025 mit Vordruck USt 1 A 2026 und Anl
 - Steuer mit eigener Kennzahl (36, 47, 85, 98) und Vorsteuer (66, 61, 62, 67): centgenauer Journalwert, kaufmännisch auf Cent gerundet. §13b-Steuer wird nicht aus der abgerundeten Grundlage neu berechnet.
 - Zeile 37 summiert die Formularsteuer, Zeile 45 zieht die Vorsteuer ab, Zeile 48 und Kz 83 folgen. `kz83_difference_to_journal` weist die Abweichung zur centgenauen Rechenvorschau aus.
 - `fields` enthält alle Kennzahlen ungleich null und stets Kz 83, `computed` die berechneten Zeilen ohne Kennzahl und die Summenzeilen.
-- Nicht modelliert und nie befüllt sind alle Kennzahlen ohne Quelle in der Berechnung (`not_modelled`), u. a. Sondervorauszahlung Kz 39, nicht steuerbare Umsätze Kz 21/45 und steuerfreie Umsätze ohne Vorsteuerabzug Kz 48. Diese Angaben sind vor einer Abgabe gesondert zu prüfen. Ein von null abweichender `exempt_review_sum` setzt `blocked` mit `exempt_review_unresolved`.
+- Nicht modelliert und nie befüllt sind alle Kennzahlen ohne Quelle in der Berechnung (`not_modelled`), u. a. Sondervorauszahlung Kz 39, nicht steuerbare Umsätze Kz 45 und steuerfreie Umsätze ohne Vorsteuerabzug Kz 48. Kz 21 (Zeile 35, sonstige Leistungen nach § 18b Satz 1 Nr. 2) kommt aus `kz21_eu_b2b_service_basis` (Fall `eu-b2b-service`, nur `manual` und `invoice-revenue`); gespeicherte Snapshots ohne dieses Feld führen Kz 21 weiter als `not_modelled`. Neue Berechnungen mit diesem Fall tragen das Mapping-Suffix `+eu-b2b-kz21-v1`. Diese Angaben sind vor einer Abgabe gesondert zu prüfen. Ein von null abweichender `exempt_review_sum` setzt `blocked` mit `exempt_review_unresolved`.
 - Blocker der Berechnung erscheinen als `blocked`/`blocking_reasons`, Entwürfe als `contains_drafts`. Die Werte bleiben eine Vorschau ohne Übermittlung, ohne festgesetzte Zahllast und ohne ELSTER-Annahme.
+
+## Zusammenfassende Meldung (`zm.ts`, Version `zm-2026-v1`)
+
+- Quelle ist dieselbe UStVA-Berechnung (`ustva.preview(period, 'soll', true)`), keine zweite Abfrage. Gruppiert werden nicht blockierte Zeilen des Falls `eu-b2b-service` (`isEuB2bServiceSupply`) nach `tax_context.vat_id`; das Länderkennzeichen ist der Präfix der USt-IdNr.
+- Summen je USt-IdNr. in vollen Euro, Cent abgeschnitten wie bei den UStVA-Bemessungsgrundlagen; `journal_minor` behält den centgenauen Wert. Art der Leistung `S`, Kennzeichen sonstige Leistung `1`.
+- Gesperrt (`blocked`), wenn das amtliche Formular blockiert, die ZM-Summe nicht Kz 21 entspricht (`zm_ustva_kz21_mismatch`) oder mehr als 1500 Zeilen entstehen (`zm_csv_line_limit`). Blocker und Entwürfe werden auf Zeilen des Falls eingeschränkt ausgewiesen.
+- CSV `elster-csv`: Kopf `#v3.0`, `#ve3.2.1`, Spaltenzeile, je Empfänger `USt-IdNr.,Summe,S`, CRLF. Nicht modelliert: innergemeinschaftliche Lieferungen (`L`), Dreiecksgeschäfte (`D`), Berichtigungen früherer Meldezeiträume, Übermittlung.
 
 ## Jahr 2027: Formular, ELSTER-Schema, Regelversion (Stand 18.10.2026)
 

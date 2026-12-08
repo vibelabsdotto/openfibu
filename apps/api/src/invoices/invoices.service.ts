@@ -37,7 +37,11 @@ import {
 import { DatabaseService } from '../database/database.service';
 import { writeAudit, type DbExecutor } from '../common/audit';
 import { assertPeriodOpen } from '../common/periods';
-import { taxCaseIssues, type TaxFields } from '../common/tax-cases';
+import {
+  EU_B2B_SERVICE_REVENUE,
+  taxCaseIssues,
+  type TaxFields,
+} from '../common/tax-cases';
 import { invoicePostingTaxFields } from './posting-tax-fields';
 import {
   invoiceJournalState,
@@ -81,10 +85,16 @@ import type {
 } from './dto';
 import {
   berlinDate,
+  EU_REVERSE_CHARGE,
+  isEuReverseCharge,
   sellerNumbers,
   SMALL_INVOICE_GROSS,
   allowsMissingBuyer,
 } from './pdf-invoice-policy';
+import {
+  assertEuReverseChargeScope,
+  REVERSE_CHARGE_STATEMENT,
+} from './eu-reverse-charge';
 import type {
   FinalizeInvoiceDto,
   SendCorrectionDto,
@@ -740,7 +750,8 @@ function assertFinalizable(
   assertParty(seller, 'seller');
   if (!allowsMissingBuyer(header)) assertParty(buyer, 'buyer');
   sellerNumbers(seller);
-  if (pdf) {
+  if (isEuReverseCharge(header)) assertEuReverseChargeScope(header, items);
+  else if (pdf) {
     assertCompletedPdfScope(header, items);
     if (items.some((item) => ![7, 19].includes(Number(item.tax_rate))))
       throw new BadRequestException({ error: 'unsupported_pdf_business_case' });
@@ -755,26 +766,59 @@ function assertFinalizable(
   }
 }
 
-function assertSendFormat(header: InvoiceRow, dto: SendInvoiceDto): void {
-  if (
-    ![undefined, 'pdf', 'xrechnung', 'zugferd'].includes(dto.format) ||
+/** Format options of finalize and draft send. The EU reverse charge is an
+ * explicit choice for PDF or ZUGFeRD without the domestic PDF consent. */
+function invalidFormatOptions(dto: {
+  format?: string;
+  business_case?: string;
+  recipient_consent?: boolean;
+  pending_tax?: unknown;
+  monthly_services?: unknown;
+  force?: boolean;
+}): boolean {
+  if (![undefined, 'xrechnung', 'pdf', 'zugferd'].includes(dto.format))
+    return true;
+  if (dto.business_case === EU_REVERSE_CHARGE)
+    return (
+      dto.format === 'xrechnung' ||
+      dto.recipient_consent !== undefined ||
+      dto.pending_tax !== undefined ||
+      dto.monthly_services !== undefined ||
+      dto.force === true
+    );
+  return (
     (dto.format !== 'pdf' &&
-      (dto.business_case !== undefined || dto.recipient_consent !== undefined))
-  )
-    throw new BadRequestException({ error: 'invalid_invoice_format_options' });
-  if (header.status === 'draft') {
-    if (
-      dto.format === 'pdf' &&
+      (dto.business_case !== undefined ||
+        dto.recipient_consent !== undefined ||
+        dto.pending_tax !== undefined ||
+        dto.monthly_services !== undefined)) ||
+    (dto.format === 'pdf' &&
       (dto.business_case !== 'domestic-standard' ||
-        dto.recipient_consent !== true)
-    )
+        dto.recipient_consent !== true))
+  );
+}
+
+function assertSendFormat(header: InvoiceRow, dto: SendInvoiceDto): void {
+  if (header.status === 'draft') {
+    if (invalidFormatOptions(dto))
       throw new BadRequestException({
         error: 'invalid_invoice_format_options',
       });
   } else if (
+    ![undefined, 'pdf', 'xrechnung', 'zugferd'].includes(dto.format) ||
+    (dto.format !== 'pdf' &&
+      dto.business_case !== undefined &&
+      dto.business_case !== EU_REVERSE_CHARGE) ||
+    (dto.format !== 'pdf' && dto.recipient_consent !== undefined)
+  )
+    throw new BadRequestException({ error: 'invalid_invoice_format_options' });
+  else if (
     (dto.format !== undefined && dto.format !== header.invoice_format) ||
     (dto.business_case !== undefined &&
-      dto.business_case !== header.pdf_business_case) ||
+      dto.business_case !==
+        (isEuReverseCharge(header)
+          ? EU_REVERSE_CHARGE
+          : header.pdf_business_case)) ||
     (dto.recipient_consent !== undefined &&
       dto.recipient_consent !== header.pdf_recipient_consent)
   ) {
@@ -1246,17 +1290,7 @@ export class InvoicesService {
           error: 'force_combination_unsupported',
         });
     }
-    if (
-      ![undefined, 'xrechnung', 'pdf', 'zugferd'].includes(dto.format) ||
-      (dto.format !== 'pdf' &&
-        (dto.business_case !== undefined ||
-          dto.recipient_consent !== undefined ||
-          dto.pending_tax !== undefined ||
-          dto.monthly_services !== undefined)) ||
-      (dto.format === 'pdf' &&
-        (dto.business_case !== 'domestic-standard' ||
-          dto.recipient_consent !== true))
-    )
+    if (invalidFormatOptions(dto))
       throw new BadRequestException({
         error: 'invalid_invoice_format_options',
       });
@@ -1339,6 +1373,7 @@ export class InvoicesService {
     const format: 'pdf' | 'xrechnung' | 'zugferd' =
       dto.format ??
       (header.invoice_format === 'zugferd' ? 'zugferd' : 'xrechnung');
+    const reverseCharge = dto.business_case === EU_REVERSE_CHARGE;
     header = {
       ...header,
       invoice_format: format,
@@ -1346,10 +1381,35 @@ export class InvoicesService {
       pdf_recipient_consent: format === 'pdf' && dto.recipient_consent === true,
     };
     if (
-      (format === 'pdf' || dto.format === 'zugferd') &&
+      (format === 'pdf' || dto.format === 'zugferd' || reverseCharge) &&
       header.document_type !== 'invoice'
     )
       throw new BadRequestException({ error: 'unsupported_pdf_business_case' });
+    if (reverseCharge) {
+      if (format === 'xrechnung')
+        throw new BadRequestException({
+          error: 'eu_reverse_charge_format_unsupported',
+        });
+      const settings = header.document_settings ?? {};
+      if (
+        settings.tax_regime != null &&
+        !['domestic', 'reverse_charge_eu'].includes(settings.tax_regime)
+      )
+        throw new BadRequestException({
+          error: 'eu_reverse_charge_tax_regime_conflict',
+        });
+      // The issued original carries the reverse charge as its tax regime.
+      header.document_settings = {
+        ...settings,
+        tax_regime: 'reverse_charge_eu',
+        tax_exemption_reason: settings.tax_exemption_reason?.trim()
+          ? settings.tax_exemption_reason
+          : REVERSE_CHARGE_STATEMENT,
+      };
+    } else if (isEuReverseCharge(header) && header.document_type !== 'quote')
+      throw new BadRequestException({
+        error: 'eu_reverse_charge_business_case_required',
+      });
     const rawItems = await this.loadItems(header.id, tx);
     const items = rawItems.map((item) =>
       dto.monthly_services
@@ -1469,6 +1529,10 @@ export class InvoicesService {
     const pdfHash = createHash('sha256').update(pdf).digest('hex');
     if (header.document_type !== 'quote' && !dto.monthly_services)
       await this.postReceivableTx(tx, frozen, items, actor);
+    if (reverseCharge)
+      await tx.execute(
+        sql`update invoices set document_settings = ${JSON.stringify(header.document_settings)} where id = ${header.id} and tenant_id = ${tenantId()}`,
+      );
     await tx.execute(sql`update invoices set number = ${number}, status = ${status}, seller_snapshot = ${JSON.stringify(frozen.seller_snapshot)},
       invoice_format=${header.invoice_format}, pdf_business_case=${header.pdf_business_case ?? null}, pdf_recipient_consent=${header.pdf_recipient_consent ?? false},
       pending_tax = ${header.pending_tax ? JSON.stringify(header.pending_tax) : null}, pending_tax_fingerprint = ${header.pending_tax_fingerprint ?? null},
@@ -1516,6 +1580,12 @@ export class InvoicesService {
         invoice_format: header.invoice_format,
         pdf_business_case: header.pdf_business_case,
         pdf_recipient_consent: header.pdf_recipient_consent,
+        ...(reverseCharge
+          ? {
+              business_case: EU_REVERSE_CHARGE,
+              document_settings: header.document_settings,
+            }
+          : {}),
         pending_tax: header.pending_tax ?? null,
         pending_tax_fingerprint: header.pending_tax_fingerprint ?? null,
         monthly_services_request: dto.monthly_services ? dto : null,
@@ -1890,6 +1960,15 @@ export class InvoicesService {
             (a, b) => a.rateKey - b.rateKey,
           );
       await this.assertInvoiceSourcesTx(tx, header);
+      // The reverse-charge consideration is reported for the service period;
+      // an advance would need its own reporting rule.
+      if (
+        isEuReverseCharge(header) &&
+        groups.some((g) => !g.service || paidAt < g.service.service_date)
+      )
+        throw new BadRequestException({
+          error: 'prepayment_requires_separate_workflow',
+        });
       const paidRes = await tx.execute(
         sql`select coalesce(sum(amount), 0) as paid from invoice_payments where invoice_id = ${id} and tenant_id = ${tenantId()}`,
       );
@@ -2807,11 +2886,14 @@ export class InvoicesService {
     actor: string,
   ): Promise<void> {
     const debtor = await this.requireCoa(exec, DEBTOR_ACCOUNT_NUMBER);
+    const reverseCharge = isEuReverseCharge(header);
     for (const group of serviceGroups(header, items)) {
       const day =
         header.pending_tax?.service_period_end ?? group.service!.service_date;
       await assertPeriodOpen(exec, day);
-      if (![7, 19].includes(group.ratePct))
+      if (
+        reverseCharge ? group.ratePct !== 0 : ![7, 19].includes(group.ratePct)
+      )
         throw new BadRequestException({
           error: 'unsupported_invoice_tax_case',
         });
@@ -2820,7 +2902,9 @@ export class InvoicesService {
         debit: debtor,
         credit: await this.requireCoa(
           exec,
-          REVENUE_ACCOUNT_BY_RATE[group.ratePct],
+          reverseCharge
+            ? EU_B2B_SERVICE_REVENUE['04']
+            : REVENUE_ACCOUNT_BY_RATE[group.ratePct],
         ),
         amount: group.net,
         tax: group.tax,
@@ -2884,6 +2968,7 @@ export class InvoicesService {
       header.seller_snapshot,
       header.buyer_snapshot,
       v.date,
+      header.document_settings?.tax_regime,
     );
     if (v.reversalOf) {
       // General reversals preserve the source's exact tax facts and versions.
@@ -3474,6 +3559,10 @@ export class InvoicesService {
     await this.databaseService.transaction(async (tx) => {
       const header = await this.lockHeader(tx, id);
       await this.assertNotMonthly(tx, id);
+      if (isEuReverseCharge(header))
+        throw new BadRequestException({
+          error: 'eu_reverse_charge_correction_unsupported',
+        });
       await tx.execute(sql`select journal_lock_tenant(${tenantId()})`);
       await this.refundScopeTx(tx, header);
       const source = await tx.execute(
@@ -3716,6 +3805,12 @@ export class InvoicesService {
     evidence?: CorrectionDto & { document_sha256: string },
     userReason?: string,
   ): Promise<string> {
+    // Cancellation, credit and refund of an EU reverse charge need their own
+    // Kz 21/ZM correction rule; until then the step stays explicitly closed.
+    if (isEuReverseCharge(header))
+      throw new BadRequestException({
+        error: 'eu_reverse_charge_correction_unsupported',
+      });
     if (
       (header.invoice_format !== 'pdf' && !header.finalized_xml) ||
       !header.finalized_pdf_b64
