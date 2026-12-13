@@ -12,7 +12,7 @@ services:
       NODE_ENV: production
       MIGRATION_DATABASE_URL: postgresql://va_accounting_owner@127.0.0.1:5432/vibeaccounting
       DB_RUNTIME_ROLE: va_accounting_runtime
-    network_mode: "container:yw7osvmcoktd74dmnurskh4f"
+    network_mode: "${MIGRATION_NETWORK_MODE:-container:yw7osvmcoktd74dmnurskh4f}"
     restart: "no"
     healthcheck:
       disable: true
