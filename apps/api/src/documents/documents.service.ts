@@ -307,7 +307,7 @@ export class DocumentsService {
       !Buffer.isBuffer(input.bytes) ||
       input.bytes.length < 1 ||
       input.bytes.length > BANK_SOURCE_MAX_BYTES ||
-      !['camt', 'mt940'].includes(input.format) ||
+      !['camt', 'mt940', 'vivid'].includes(input.format) ||
       !/^\d{4}-\d{2}-\d{2}$/.test(input.date) ||
       !Number.isFinite(Date.parse(input.date + 'T00:00:00Z')) ||
       new Date(input.date + 'T00:00:00Z').toISOString().slice(0, 10) !==
@@ -318,7 +318,7 @@ export class DocumentsService {
     const bytes = Buffer.from(input.bytes);
     const { format, date } = input;
     const id = randomUUID();
-    const filename = `${id}.${format === 'camt' ? 'xml' : 'mt940'}`;
+    const filename = `${id}.${{ camt: 'xml', mt940: 'mt940', vivid: 'json' }[format]}`;
     const hash = sha256Hex(bytes);
 
     const mediaType = await validateBankSourceContent(bytes, format);
@@ -386,7 +386,7 @@ export class DocumentsService {
     if (!row) throw new NotFoundException({ error: 'not_found' });
     if (
       row.kind !== 'bank_source' ||
-      !['camt', 'mt940'].includes(row.original_format ?? '') ||
+      !['camt', 'mt940', 'vivid'].includes(row.original_format ?? '') ||
       !/^[a-f0-9]{64}$/.test(expectedSha256) ||
       row.content_sha256 !== expectedSha256 ||
       !Number.isSafeInteger(Number(row.bytes)) ||

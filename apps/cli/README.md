@@ -803,6 +803,21 @@ Die Aktion sendet weder Erlös noch Steuer noch Bankbetrag. Die bereits gebuchte
 
 Bei den neuen Finanzaktionen müssen UUIDs vollständig und unverändert vorliegen. Die CLI trimmt keine IDs, ergänzt keine Bindestriche und normalisiert keine Beweisreferenzen. Beträge, Datumswerte, Begründungen und Nachweise werden vor dem Request geprüft; fachliche Prüfung, Rollen und Scopes bleiben serverseitig.
 
+## Vivid Business per API
+
+Die [Vivid-API](https://api.prime.vivid.money/sme-integration/docs/) liefert ein rollierendes Fenster von 90 Tagen. Der Rechner mit der CLI braucht eine freigegebene Ausgangs-IP und `VIVID_API_KEY` aus dem Secret-Speicher für diesen Prozess. Leserechte für Konten und Umsätze reichen. In OpenFibu ein aktives EUR-Bankkonto mit eindeutiger IBAN wählen. `--account` bezeichnet hier die OpenFibu-Bankkonto-ID. Die CLI gleicht die IBAN mit den sichtbaren Vivid-Konten ab und ruft nur die Seiten für deren eindeutige Konto-ID ab. FinTS bleibt separat.
+
+```sh
+openfibu --json bank vivid --account <bankkonto-id> --local
+openfibu --json bank vivid --account <bankkonto-id>
+openfibu --json bank import commit --id <import-id>
+```
+
+- **Quellvorschau** mit `--local` liest den Kontostamm und zeigt Datum und Betrag direkt aus Vivid. Sie sendet keine Originale an OpenFibu und prüft keine dortigen Dubletten.
+- **Gespeicherte Vorschau** ohne Zusatz speichert Originalseiten und die feste Kontoverknüpfung bei der ersten Übernahme in die Vorschau. Die Antwort enthält `import_id` und die Dublettenprüfung. Ein Inhaber-Token mit `read` und `write` ist dafür erforderlich.
+- **Einzelner automatisierter Aufruf** mit `openfibu --json bank vivid --account <bankkonto-id> --commit` holt neu ab und übernimmt aus dieser Vorschau nur `new`. Bereits gespeicherte Vorschauen gezielt über ihre Import-ID übernehmen. Bei unklarer Antwort zuerst `bank imports` und `bank import show --id <import-id>` prüfen.
+- **Grenzen** gelten für den gesamten Abruf. Bei fehlerhafter Seite oder mehr als 1 MiB JSON für die OpenFibu-API bricht die CLI vor dem Upload ab. Nur abgeschlossene EUR-Umsätze kommen infrage. `excluded` zählt nicht abgeschlossene Datensätze. Eine Übernahme erzeugt offene Bankköpfe ohne automatische Rechnungszuordnung oder Journalbuchung.
+
 ## Bankabruf per FinTS
 
 Der Inhaber hinterlegt Anmeldename und PIN einmal in der Web-App unter Einstellungen, Bankzugänge (`/settings/banking`). Sie werden verschlüsselt gespeichert; kein Token kann sie lesen oder setzen.

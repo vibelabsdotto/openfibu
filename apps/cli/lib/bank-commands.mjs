@@ -1,20 +1,24 @@
+import { fetchVivid } from './vivid.mjs';
 import { ApiError, UsageError, connect, request } from './client.mjs';
 
 // FinTS-Abruf mit den beim Bankzugang hinterlegten Zugangsdaten. Dieselben
 // Routen wie im Web (/v1/banking/*). Login und PIN hinterlegt der Inhaber nur
 // in der Web-App; die CLI sendet und sieht sie nie.
-export const BANK_HELP = `openfibu bank — status | connections | sync | continue | imports | import show | import commit
+export const BANK_HELP = `openfibu bank — status | connections | sync | vivid | continue | imports | import show | import commit
 
 Ruft Bankumsätze per FinTS ab, mit den Zugangsdaten, die der Inhaber in der Web-App unter Einstellungen, Bankzugänge (/settings/banking) hinterlegt hat. Der Token sendet und sieht weder Anmeldename noch PIN. Einrichtung, Kontenzuordnung und TAN-Eingabe bleiben in der Web-App.
 
 Usage:
   openfibu bank status
   openfibu bank connections
+  openfibu bank vivid --account <bankkonto-id> [--local | --commit]
   openfibu bank sync [--connection <id>] [--account <konto-id>] [--from <datum>] [--to <datum>] [--commit] [--wait <sekunden>]
   openfibu bank continue --id <vorgangs-id> [--tan-method <id>] [--tan-media <name>] [--commit] [--wait <sekunden>]
   openfibu bank imports
   openfibu bank import show --id <import-id>
   openfibu bank import commit --id <import-id>
+
+bank vivid liest Vivid Business mit VIVID_API_KEY auf diesem Rechner. --account ist die ID des bestehenden OpenFibu-Bankkontos. --local zeigt die schreibfreie Quellvorschau ohne Dublettenprüfung gegen OpenFibu. Ohne --local wird der Import mit Originalen als Vorschau gespeichert. Nur --commit übernimmt neue Umsätze. Keine Rechnungszuordnung. Inhaber mit read und für die Speicherung zusätzlich write.
 
 bank sync startet einen Abruf und läuft durch den bestehenden Bankimport: Vorschau mit Dublettenprüfung, Bankoriginal mit Prüfsumme, Audit. Ohne --commit bleibt es bei der Vorschau. Mit --commit übernimmt die API genau die Umsätze mit Status new als offene Bankköpfe (keine Journalbuchung). duplicate wird nicht erneut angelegt, review und unsupported werden übersprungen und müssen in der Web-App geprüft werden.
 Standard: einziger verbundener Bankzugang mit hinterlegten Zugangsdaten, alle abrufbaren Konten, --to heute, --from drei Tage vor dem letzten Abruf (höchstens 89 Tage zurück, sonst 30 Tage). Ältere Zeiträume verlangen bei vielen Banken eine zusätzliche Freigabe (PSD2-90-Tage-Regel).
@@ -28,6 +32,7 @@ const ownerWrite = { role: 'owner', tokenScopes: ['write'] };
 export const BANK_ROUTES = {
   'bank status': { path: '/v1/banking/status', permissions: ownerRead },
   'bank connections': { path: '/v1/banking/connections', permissions: ownerRead },
+  'bank vivid': { method: 'POST', path: '/v1/banking/imports/vivid', required: ['account'], extraFlags: ['account', 'local', 'commit'], permissions: { role: 'owner', tokenScopes: ['read', 'write'] } },
   'bank sync': { method: 'POST', path: '/v1/banking/connections/{connection}/operations', extraFlags: ['connection', 'account', 'from', 'to', 'commit', 'wait'], permissions: ownerWrite },
   'bank continue': { method: 'POST', path: '/v1/banking/operations/:id/continue', extraFlags: ['tan-method', 'tan-media', 'commit', 'wait'], permissions: ownerWrite },
   'bank imports': { path: '/v1/banking/imports', permissions: ownerRead },
@@ -94,8 +99,8 @@ function summary(detail) {
   };
 }
 
-async function commitNew(url, key, importId) {
-  const detail = await request(url, { path: `/v1/banking/imports/${encodeURIComponent(importId)}`, token: key });
+async function commitNew(url, key, importId, preview) {
+  const detail = preview ?? await request(url, { path: `/v1/banking/imports/${encodeURIComponent(importId)}`, token: key });
   if (detail?.status === 'committed') return detail;
   if (detail?.status !== 'preview' || !Number.isSafeInteger(detail.version)) throw new ApiError('Import ist keine offene Vorschau', 409, { error: 'import_not_preview' });
   const ids = detail.items.filter((item) => item.status === 'new').map((item) => item.id);
@@ -153,6 +158,8 @@ function print(ctx, data) {
   if (ctx.json) { process.stdout.write(`${JSON.stringify(data, null, 2)}\n`); return; }
   if (!data?.status) { process.stdout.write(`${JSON.stringify(data, null, 2)}\n`); return; }
   const lines = [`${data.status}${data.message ? `: ${data.message}` : ''}`];
+  for (const item of data.transactions ?? []) lines.push('  ' + item.booking_date + ' ' + item.amount_eur + ' EUR');
+  if (data.excluded) lines.push('Nicht abgeschlossen: ' + data.excluded);
   if (data.from) lines.push(`Zeitraum ${data.from} bis ${data.to}`);
   if (data.counts) lines.push(`neu ${data.counts.new}, Dubletten ${data.counts.duplicate}, übersprungen ${data.counts.skipped}, übernommen ${data.counts.imported}`);
   for (const item of data.skipped ?? []) lines.push(`  übersprungen ${item.booking_date} ${item.amount_eur} ${item.counterparty_name}: ${item.reason}`);
@@ -163,6 +170,24 @@ function print(ctx, data) {
 export async function runBank(command, args, ctx) {
   const { url, key } = connect(args.instance);
   const idOf = () => uuid(args.id ?? args._positional?.[0], 'id');
+  if (command === 'bank vivid') {
+    if (args.local && args.commit) throw new UsageError('--local und --commit schließen sich aus.');
+    const id = uuid(args.account, 'account');
+    const account = await request(url, { path: '/v1/bank-accounts/' + id, token: key });
+    if (account?.id !== id) throw new UsageError('Bankkonto nicht bestätigt.');
+    const { body, items, skipped } = await fetchVivid(account, berlinDay);
+    if (args.local) return print(ctx, { status: 'local_preview', transactions: items, excluded: skipped });
+    if (!items.length) return print(ctx, { status: 'no_transactions', excluded: skipped, ...summary({ items: [] }) });
+    if (Buffer.byteLength(JSON.stringify(body)) > 1024 * 1024) throw new UsageError('Vivid-Abruf überschreitet das API-Limit von 1 MiB. Kein Teilimport.');
+    const preview = await request(url, { method: 'POST', path: BANK_ROUTES[command].path, body, token: key, timeoutMs: 120000, redirect: 'error' });
+    if (preview?.provider !== 'vivid' || preview.status !== 'preview' || !uuidShape.test(preview.id) ||
+        preview.items?.length !== items.length || preview.items.some(t => t.bank_account_id !== id))
+      throw new UsageError('Vivid-Vorschau nicht bestätigt. Import prüfen.');
+    const detail = args.commit ? await commitNew(url, key, preview.id, preview) : preview;
+    if (args.commit && (detail.id !== preview.id || detail.provider !== 'vivid' || detail.status !== 'committed')) throw new UsageError('Übernahme nicht bestätigt. Import prüfen.');
+    return print(ctx, { status: args.commit ? 'imported' : 'preview', import_id: preview.id, excluded: skipped,
+      ...summary(detail), ...(args.commit ? {} : { transactions: items, next: 'openfibu bank import commit --id ' + preview.id }) });
+  }
   if (command === 'bank sync') {
     const connections = await request(url, { path: '/v1/banking/connections', query: { limit: 100 }, token: key });
     const plan = syncPlan(connections.items ?? [], args);

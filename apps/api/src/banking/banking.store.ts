@@ -18,6 +18,7 @@ import {
 import { TAX_MODEL_VERSION, taxRuleVersionFor } from '../common/tax-cases';
 import { toEur, toMinor } from '../money';
 import type { FintsAccount, FintsStep } from './fints/types';
+import type { VividBatch } from './vivid';
 import { bankingInformation } from './banking.types';
 import type {
   BankingAccess,
@@ -155,8 +156,8 @@ export class BankingStore {
   /**
    * Owner check against live PostgreSQL state. Web sessions are always
    * accepted; API tokens only where the caller explicitly passes `agent`
-   * (stored-credential sync, approval polling, import commit). Credential
-   * writes, connection setup and account mapping never accept a token.
+   * (stored-credential sync, approval polling, Vivid import, commit).
+   * FinTS configuration and credentials always require a session.
    */
   async authorize(
     auth: AuthContext | undefined,
@@ -228,7 +229,7 @@ export class BankingStore {
     tx: DbExecutor = this.database.db,
   ): Promise<ConnectionRow> {
     const result = await tx.execute(
-      sql`SELECT ${connectionColumns} FROM bank_connections WHERE tenant_id=${auth.tenantId} AND id=${id}`,
+      sql`SELECT ${connectionColumns} FROM bank_connections WHERE bank_id <> 'vivid' AND tenant_id=${auth.tenantId} AND id=${id}`,
     );
     if (!result.rows[0]) fail('not_found', 404);
     return result.rows[0] as ConnectionRow;
@@ -289,10 +290,10 @@ export class BankingStore {
   }
   async listConnections(auth: AuthContext, limit: number, offset: number) {
     const rows = await this.database.db.execute(
-      sql`SELECT id FROM bank_connections WHERE tenant_id=${auth.tenantId} ORDER BY created_at DESC,id DESC LIMIT ${limit} OFFSET ${offset}`,
+      sql`SELECT id FROM bank_connections WHERE bank_id <> 'vivid' AND tenant_id=${auth.tenantId} ORDER BY created_at DESC,id DESC LIMIT ${limit} OFFSET ${offset}`,
     );
     const count = await this.database.db.execute(
-      sql`SELECT count(*)::int AS n FROM bank_connections WHERE tenant_id=${auth.tenantId}`,
+      sql`SELECT count(*)::int AS n FROM bank_connections WHERE bank_id <> 'vivid' AND tenant_id=${auth.tenantId}`,
     );
     return {
       items: await Promise.all(
@@ -578,6 +579,67 @@ export class BankingStore {
       ).rows.length > 0
     );
   }
+
+  private async checkVividAccount(
+    tx: DbExecutor,
+    auth: AuthContext,
+    id: string,
+    iban: string,
+  ) {
+    const row = (
+      await tx.execute(sql`SELECT id FROM bank_accounts a
+      WHERE tenant_id=${auth.tenantId} AND id=${id} AND NOT is_cash
+        AND upper(regexp_replace(iban, '[[:space:]]', '', 'g'))=${iban}
+        AND ${workflowRecordFilter('bank_account', sql`a.id`)} FOR UPDATE`)
+    ).rows[0];
+    if (!row) fail('vivid_account_mismatch', 409);
+  }
+
+  private async vividTarget(
+    tx: DbExecutor,
+    auth: AuthContext,
+    batch: VividBatch,
+  ) {
+    const { bank_account_id: id, account_id: key, iban } = batch;
+    await this.checkVividAccount(tx, auth, id, iban);
+    const prior = (
+      await tx.execute(sql`SELECT l.*,c.bank_id FROM bank_account_links l
+      JOIN bank_connections c ON c.tenant_id=l.tenant_id AND c.id=l.connection_id
+      WHERE l.tenant_id=${auth.tenantId} AND (l.bank_account_id=${id}
+        OR (c.bank_id='vivid' AND (l.account_key=${key} OR l.iban=${iban})))`)
+    ).rows as (LinkRow & { bank_id: string })[];
+    if (prior.length) {
+      const link = prior[0];
+      if (
+        prior.length !== 1 ||
+        !link.active ||
+        link.bank_id !== 'vivid' ||
+        link.account_key !== key ||
+        link.bank_account_id !== id ||
+        link.iban !== iban
+      )
+        fail('bank_account_identity_mismatch', 409);
+      return { connectionId: link.connection_id, links: [link] };
+    }
+    const connectionId = randomUUID();
+    await tx.execute(sql`INSERT INTO bank_connections(id,tenant_id,name,bank_id,bank_url,status)
+      VALUES(${connectionId},${auth.tenantId},'Vivid Business','vivid','https://api.prime.vivid.money/sme-integration/api/v1','connected')`);
+    await tx.execute(sql`INSERT INTO bank_account_links(id,tenant_id,connection_id,bank_account_id,account_key,account_identity,iban,name)
+      VALUES(${randomUUID()},${auth.tenantId},${connectionId},${id},${key},${digest(['vivid', key])},${iban},'Vivid Business')`);
+    return { connectionId, links: await this.links(auth, connectionId, tx) };
+  }
+
+  previewVivid(auth: AuthContext, batch: VividBatch) {
+    return this.savePreview(
+      auth,
+      batch.from,
+      batch.to,
+      batch,
+      (tx) => this.vividTarget(tx, auth, batch),
+      'agent',
+    );
+  }
+
   async preview(
     auth: AuthContext,
     connectionId: string,
@@ -588,6 +650,30 @@ export class BankingStore {
     assertActive: () => void,
     access: BankingAccess = 'session',
   ) {
+    return this.savePreview(
+      auth,
+      from,
+      to,
+      step,
+      () => ({ connectionId, links }),
+      access,
+      assertActive,
+    );
+  }
+
+  private async savePreview(
+    auth: AuthContext,
+    from: string,
+    to: string,
+    step: FintsStep | VividBatch,
+    resolveTarget: (
+      tx: DbExecutor,
+    ) =>
+      | Promise<{ connectionId: string; links: LinkRow[] }>
+      | { connectionId: string; links: LinkRow[] },
+    access: BankingAccess,
+    assertActive?: () => void,
+  ) {
     if (
       !Array.isArray(step.transactions) ||
       !Array.isArray(step.sources) ||
@@ -597,13 +683,18 @@ export class BankingStore {
     const transactions = step.transactions;
     const sources = step.sources;
     const balances = step.balances;
+    const info =
+      'banking_information' in step
+        ? bankingInformation(step.banking_information)
+        : undefined;
     if (transactions.length > 10000 || sources.length > 500 || !sources.length)
       fail('bank_result_incomplete', 409);
     const id = randomUUID();
     await this.atomic(
       auth,
       async (tx) => {
-        assertActive();
+        assertActive?.();
+        const { connectionId, links } = await resolveTarget(tx);
         const current = await this.links(auth, connectionId, tx);
         if (links.some((l) => !current.some((c) => c.id === l.id)))
           fail('account_mapping_changed', 409);
@@ -671,7 +762,11 @@ export class BankingStore {
           )
             fail('bank_result_invalid', 409);
           const amount = toMinor(t.amount_eur);
-          const fp = transactionFingerprint(t);
+          // Vivid keeps its record ID across metadata corrections and settlement.
+          const fp =
+            'account_id' in step
+              ? digest(['vivid', t.bank_reference])
+              : transactionFingerprint(t);
           const ref = reference(t);
           const account = source.link.bank_account_id;
           return { t, source, amount, fp, ref, account };
@@ -768,11 +863,11 @@ export class BankingStore {
             sql`UPDATE bank_account_links SET last_sync_at=now(),updated_at=now() WHERE tenant_id=${auth.tenantId} AND id=${l.id}`,
           );
         await tx.execute(
-          sql`UPDATE bank_connections SET last_sync_at=now(),status='connected',banking_info=${JSON.stringify(bankingInformation(step.banking_information)) ?? null}::jsonb,updated_at=now() WHERE tenant_id=${auth.tenantId} AND id=${connectionId}`,
+          sql`UPDATE bank_connections SET last_sync_at=now(),status='connected',banking_info=${JSON.stringify(info) ?? null}::jsonb,updated_at=now() WHERE tenant_id=${auth.tenantId} AND id=${connectionId}`,
         );
         for (const d of docs.values())
           await this.documents.verifyBankSourceOriginal(tx, d.document, d.sha);
-        assertActive();
+        assertActive?.();
         await this.authorize(auth, true, tx, access);
         await writeAudit(tx, {
           actor: auth.email,
@@ -899,7 +994,7 @@ export class BankingStore {
     tx: DbExecutor = this.database.db,
   ) {
     const result = await tx.execute(
-      sql`SELECT r.*,c.name AS connection_name FROM bank_sync_runs r JOIN bank_connections c ON c.tenant_id=r.tenant_id AND c.id=r.connection_id WHERE r.tenant_id=${auth.tenantId} AND r.id=${id}`,
+      sql`SELECT r.*,c.name AS connection_name,c.bank_id FROM bank_sync_runs r JOIN bank_connections c ON c.tenant_id=r.tenant_id AND c.id=r.connection_id WHERE r.tenant_id=${auth.tenantId} AND r.id=${id}`,
     );
     const run = result.rows[0] as RunRow | undefined;
     if (!run) fail('not_found', 404);
@@ -979,6 +1074,7 @@ export class BankingStore {
       id: run.id,
       connection_id: run.connection_id,
       connection_name: run.connection_name,
+      ...(run.bank_id === 'vivid' ? { provider: 'vivid' as const } : {}),
       status: run.status,
       version: run.version,
       from: day(run.from_date),
@@ -1231,7 +1327,7 @@ export class BankingStore {
       async (tx) => {
         const run = (
           await tx.execute(
-            sql`SELECT * FROM bank_sync_runs WHERE tenant_id=${auth.tenantId} AND id=${id} FOR UPDATE`,
+            sql`SELECT r.*,c.bank_id FROM bank_sync_runs r JOIN bank_connections c ON c.tenant_id=r.tenant_id AND c.id=r.connection_id WHERE r.tenant_id=${auth.tenantId} AND r.id=${id} FOR UPDATE OF r`,
           )
         ).rows[0] as RunRow | undefined;
         if (!run) fail('not_found', 404);
@@ -1252,6 +1348,20 @@ export class BankingStore {
             sql`SELECT t.*,s.document_id,s.sha256 FROM bank_transactions t JOIN bank_sources s ON s.tenant_id=t.tenant_id AND s.id=t.source_id WHERE t.tenant_id=${auth.tenantId} AND t.run_id=${id} FOR UPDATE OF t`,
           )
         ).rows as TransactionRow[];
+        if (run.bank_id === 'vivid') {
+          const links = await this.links(auth, run.connection_id, tx);
+          if (
+            links.length !== 1 ||
+            rows.some((row) => row.bank_account_id !== links[0].bank_account_id)
+          )
+            fail('account_mapping_changed', 409);
+          await this.checkVividAccount(
+            tx,
+            auth,
+            links[0].bank_account_id,
+            links[0].iban,
+          );
+        }
         const selected = input.transaction_ids.map((id) => {
           const t = rows.find((t) => t.id === id);
           if (!t) fail('transaction_not_in_preview', 422);

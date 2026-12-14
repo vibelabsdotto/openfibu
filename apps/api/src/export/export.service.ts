@@ -14,7 +14,10 @@ import {
   assertTaxModelRows,
   Z3_SCHEMA,
 } from './tax-model-export';
-import { validateBankSourceContent } from '../documents/bank-source';
+import {
+  validateBankSourceContent,
+  type BankSourceFormat,
+} from '../documents/bank-source';
 import {
   BANK_EXPORT_COLUMNS,
   BANK_RESTORE_DEPENDENCIES,
@@ -302,7 +305,7 @@ export class ExportService {
       if (row.kind === 'bank_source') {
         const mediaType = await validateBankSourceContent(
           Buffer.from(file.base64, 'base64'),
-          row.original_format as 'camt' | 'mt940',
+          row.original_format as BankSourceFormat,
         );
         const metadata =
           typeof row.extracted_json === 'string'

@@ -10,6 +10,7 @@ import { randomUUID } from 'node:crypto';
 import type { AuthContext } from '../auth/auth.types';
 import { InvoicesService } from '../invoices/invoices.service';
 import type { FintsAccount, FintsSession, FintsStep } from './fints/types';
+import { parseVivid } from './vivid';
 import { BankingStore } from './banking.store';
 import { bankingErrorCode } from './banking.diagnostics';
 import { fintsDiagnostic } from './fints/errors';
@@ -883,11 +884,21 @@ export class BankingService implements OnModuleDestroy {
     uuid(id);
     return this.store.restoreBooking(auth, id);
   }
+  async vivid(auth: AuthContext, input: unknown) {
+    await this.store.authorize(auth, true, undefined, 'agent');
+    const batch = parseVivid(input);
+    if (!batch.transactions.length)
+      return { status: 'no_transactions', items: [] };
+    const id = await this.store.previewVivid(auth, batch);
+    if (!id) fail('bank_result_incomplete', 409);
+    return this.store.importDetail(auth, id);
+  }
   async commit(auth: AuthContext, id: string, input: unknown) {
     await this.store.authorize(auth, true, undefined, 'agent');
     uuid(id);
     commitInput(input);
     const detail = await this.store.commit(auth, id, input, 'agent');
+    if (detail.provider === 'vivid') return { ...detail, payment_matches: [] };
     // Eindeutige Rechnungszahlungen nach dem Import über den bestehenden
     // Zahlungsvertrag zuordnen; Vorschläge und Fehler nur zurückmelden.
     // Der Import ist bereits festgeschrieben; ein Zuordnungsfehler darf ihn

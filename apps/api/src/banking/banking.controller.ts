@@ -96,6 +96,12 @@ export class BankingController {
   ) {
     return this.banking.accounts(r.auth!, id, input);
   }
+  @Post('imports/vivid') vivid(
+    @Req() r: AuthenticatedRequest,
+    @Body() input: unknown,
+  ) {
+    return this.banking.vivid(r.auth!, input);
+  }
   @Get('imports') imports(
     @Req() r: AuthenticatedRequest,
     @Query() q: Record<string, unknown>,
