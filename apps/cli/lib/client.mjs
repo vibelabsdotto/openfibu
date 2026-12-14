@@ -112,7 +112,7 @@ export function connect(flag) {
  * @returns parsed JSON (or { ok:true } for empty bodies)
  * @throws ApiError with .status (0 when unreachable)
  */
-export async function request(instance, { method = "GET", path = "/", query, body, token, timeoutMs = 15_000 } = {}) {
+export async function request(instance, { method = "GET", path = "/", query, body, token, redirect, timeoutMs = 15_000 } = {}) {
   const base = instance.replace(/\/+$/, "");
   let target = `${base}${path}`;
   if (query) {
@@ -125,7 +125,7 @@ export async function request(instance, { method = "GET", path = "/", query, bod
     if (s) target += `?${s}`;
   }
   const { res, content: text } = await fetchBody(target, base, {
-    method,
+    method, redirect,
     headers: {
       ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
       ...(token ? { Authorization: `Bearer ${token}` } : {})

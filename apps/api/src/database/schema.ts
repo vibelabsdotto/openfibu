@@ -135,7 +135,7 @@ export const tenantSettings = pgTable('tenant_settings', {
     .defaultNow(),
 });
 
-// FinTS durable data only. PIN/TAN and live client/dialog objects stay in memory.
+// Bank connection metadata. Vivid API keys and FinTS sessions are never persisted.
 // Immutable source/history triggers and evidence FK deferral are in migration 0041.
 export const bankConnections = pgTable(
   'bank_connections',
@@ -175,7 +175,10 @@ export const bankConnections = pgTable(
       t.id,
     ),
     check('bank_connections_name_check', sql`btrim(${t.name})<>''`),
-    check('bank_connections_bank_id_check', sql`${t.bankId} ~ '^[0-9]{8}$'`),
+    check(
+      'bank_connections_bank_id_check',
+      sql`${t.bankId} ~ '^[0-9]{8}$' OR ${t.bankId}='vivid'`,
+    ),
     check('bank_connections_bank_url_check', sql`btrim(${t.bankUrl})<>''`),
     check(
       'bank_connections_status_check',
@@ -365,7 +368,7 @@ export const bankSources = pgTable(
     sourceKey: text('source_key').notNull(),
     accountLinkId: uuid('account_link_id').notNull(),
     sha256: text('sha256').notNull(),
-    format: text('format', { enum: ['camt', 'mt940'] }).notNull(),
+    format: text('format', { enum: ['camt', 'mt940', 'vivid'] }).notNull(),
   },
   (t) => [
     unique('bank_sources_tenant_id_unique').on(t.tenantId, t.id),
@@ -400,7 +403,10 @@ export const bankSources = pgTable(
     index('bank_sources_account_link_idx').on(t.tenantId, t.accountLinkId),
     check('bank_sources_source_key_check', sql`btrim(${t.sourceKey})<>''`),
     check('bank_sources_sha256_check', sql`${t.sha256} ~ '^[a-f0-9]{64}$'`),
-    check('bank_sources_format_check', sql`${t.format} IN ('camt','mt940')`),
+    check(
+      'bank_sources_format_check',
+      sql`${t.format} IN ('camt','mt940','vivid')`,
+    ),
   ],
 );
 

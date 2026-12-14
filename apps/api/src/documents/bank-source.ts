@@ -10,7 +10,7 @@ import type { PoolClient } from 'pg';
 import type { DbExecutor } from '../common/audit';
 
 export type BankDocumentTransaction = DbExecutor | Pick<PoolClient, 'query'>;
-export type BankSourceFormat = 'camt' | 'mt940';
+export type BankSourceFormat = 'camt' | 'mt940' | 'vivid';
 export interface StageBankSourceInput {
   bytes: Buffer;
   format: BankSourceFormat;
@@ -22,7 +22,7 @@ export interface BankSourceDocument {
   sha256: string;
   bytes: number;
   format: BankSourceFormat;
-  media_type: 'application/xml' | 'text/plain';
+  media_type: 'application/xml' | 'text/plain' | 'application/json';
 }
 export const BANK_SOURCE_MAX_BYTES = 10 * 1024 * 1024;
 
@@ -42,7 +42,7 @@ const invalid = () =>
   new UnprocessableEntityException({
     error: 'bank_source_invalid',
     message:
-      'Das Bankoriginal ist kein unterstützter vollständiger CAMT-/MT940-Kontoauszug.',
+      'Das Bankoriginal ist kein unterstütztes CAMT-, MT940- oder Vivid-Original.',
   });
 
 /** Well-formed XML and a bank-specific namespace/envelope, not invoice validation or XSD approval. */
@@ -171,6 +171,35 @@ function validateMt940(bytes: Buffer): void {
   }
 }
 
+export function vividPage(bytes: Buffer) {
+  let page: unknown;
+  try {
+    page = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+  } catch {
+    throw invalid();
+  }
+  if (
+    !page ||
+    typeof page !== 'object' ||
+    !('transactions' in page) ||
+    !Array.isArray(page.transactions) ||
+    !('next_cursor' in page) ||
+    (page.next_cursor !== null &&
+      (typeof page.next_cursor !== 'string' || !page.next_cursor.trim())) ||
+    Object.keys(page).some(
+      (k) => k !== 'transactions' && k !== 'next_cursor',
+    ) ||
+    /vivid_sk_|"(?:authorization|api_key|access_token)"\s*:/i.test(
+      JSON.stringify(page),
+    )
+  )
+    throw invalid();
+  return {
+    transactions: page.transactions as unknown[],
+    next: page.next_cursor,
+  };
+}
+
 export async function validateBankSourceContent(
   bytes: Buffer,
   format: BankSourceFormat,
@@ -184,6 +213,10 @@ export async function validateBankSourceContent(
   if (format === 'camt') {
     await validateCamt(bytes);
     return 'application/xml';
+  }
+  if (format === 'vivid') {
+    vividPage(bytes);
+    return 'application/json';
   }
   if (format === 'mt940') {
     validateMt940(bytes);

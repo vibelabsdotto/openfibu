@@ -1527,18 +1527,21 @@ Beispiel:
 ### bank connections
 
 openfibu bank connections
-openfibu bank — status | connections | sync | continue | imports | import show | import commit
+openfibu bank — status | connections | sync | vivid | continue | imports | import show | import commit
 
 Ruft Bankumsätze per FinTS ab, mit den Zugangsdaten, die der Inhaber in der Web-App unter Einstellungen, Bankzugänge (/settings/banking) hinterlegt hat. Der Token sendet und sieht weder Anmeldename noch PIN. Einrichtung, Kontenzuordnung und TAN-Eingabe bleiben in der Web-App.
 
 Usage:
   openfibu bank status
   openfibu bank connections
+  openfibu bank vivid --account <bankkonto-id> [--local | --commit]
   openfibu bank sync [--connection <id>] [--account <konto-id>] [--from <datum>] [--to <datum>] [--commit] [--wait <sekunden>]
   openfibu bank continue --id <vorgangs-id> [--tan-method <id>] [--tan-media <name>] [--commit] [--wait <sekunden>]
   openfibu bank imports
   openfibu bank import show --id <import-id>
   openfibu bank import commit --id <import-id>
+
+bank vivid liest Vivid Business mit VIVID_API_KEY auf diesem Rechner. --account ist die ID des bestehenden OpenFibu-Bankkontos. --local zeigt die schreibfreie Quellvorschau ohne Dublettenprüfung gegen OpenFibu. Ohne --local wird der Import mit Originalen als Vorschau gespeichert. Nur --commit übernimmt neue Umsätze. Keine Rechnungszuordnung. Inhaber mit read und für die Speicherung zusätzlich write.
 
 bank sync startet einen Abruf und läuft durch den bestehenden Bankimport: Vorschau mit Dublettenprüfung, Bankoriginal mit Prüfsumme, Audit. Ohne --commit bleibt es bei der Vorschau. Mit --commit übernimmt die API genau die Umsätze mit Status new als offene Bankköpfe (keine Journalbuchung). duplicate wird nicht erneut angelegt, review und unsupported werden übersprungen und müssen in der Web-App geprüft werden.
 Standard: einziger verbundener Bankzugang mit hinterlegten Zugangsdaten, alle abrufbaren Konten, --to heute, --from drei Tage vor dem letzten Abruf (höchstens 89 Tage zurück, sonst 30 Tage). Ältere Zeiträume verlangen bei vielen Banken eine zusätzliche Freigabe (PSD2-90-Tage-Regel).
@@ -1562,18 +1565,21 @@ Beispiel:
 ### bank continue
 
 openfibu bank continue
-openfibu bank — status | connections | sync | continue | imports | import show | import commit
+openfibu bank — status | connections | sync | vivid | continue | imports | import show | import commit
 
 Ruft Bankumsätze per FinTS ab, mit den Zugangsdaten, die der Inhaber in der Web-App unter Einstellungen, Bankzugänge (/settings/banking) hinterlegt hat. Der Token sendet und sieht weder Anmeldename noch PIN. Einrichtung, Kontenzuordnung und TAN-Eingabe bleiben in der Web-App.
 
 Usage:
   openfibu bank status
   openfibu bank connections
+  openfibu bank vivid --account <bankkonto-id> [--local | --commit]
   openfibu bank sync [--connection <id>] [--account <konto-id>] [--from <datum>] [--to <datum>] [--commit] [--wait <sekunden>]
   openfibu bank continue --id <vorgangs-id> [--tan-method <id>] [--tan-media <name>] [--commit] [--wait <sekunden>]
   openfibu bank imports
   openfibu bank import show --id <import-id>
   openfibu bank import commit --id <import-id>
+
+bank vivid liest Vivid Business mit VIVID_API_KEY auf diesem Rechner. --account ist die ID des bestehenden OpenFibu-Bankkontos. --local zeigt die schreibfreie Quellvorschau ohne Dublettenprüfung gegen OpenFibu. Ohne --local wird der Import mit Originalen als Vorschau gespeichert. Nur --commit übernimmt neue Umsätze. Keine Rechnungszuordnung. Inhaber mit read und für die Speicherung zusätzlich write.
 
 bank sync startet einen Abruf und läuft durch den bestehenden Bankimport: Vorschau mit Dublettenprüfung, Bankoriginal mit Prüfsumme, Audit. Ohne --commit bleibt es bei der Vorschau. Mit --commit übernimmt die API genau die Umsätze mit Status new als offene Bankköpfe (keine Journalbuchung). duplicate wird nicht erneut angelegt, review und unsupported werden übersprungen und müssen in der Web-App geprüft werden.
 Standard: einziger verbundener Bankzugang mit hinterlegten Zugangsdaten, alle abrufbaren Konten, --to heute, --from drei Tage vor dem letzten Abruf (höchstens 89 Tage zurück, sonst 30 Tage). Ältere Zeiträume verlangen bei vielen Banken eine zusätzliche Freigabe (PSD2-90-Tage-Regel).
@@ -1603,18 +1609,21 @@ Beispiel:
 ### bank import commit
 
 openfibu bank import commit
-openfibu bank — status | connections | sync | continue | imports | import show | import commit
+openfibu bank — status | connections | sync | vivid | continue | imports | import show | import commit
 
 Ruft Bankumsätze per FinTS ab, mit den Zugangsdaten, die der Inhaber in der Web-App unter Einstellungen, Bankzugänge (/settings/banking) hinterlegt hat. Der Token sendet und sieht weder Anmeldename noch PIN. Einrichtung, Kontenzuordnung und TAN-Eingabe bleiben in der Web-App.
 
 Usage:
   openfibu bank status
   openfibu bank connections
+  openfibu bank vivid --account <bankkonto-id> [--local | --commit]
   openfibu bank sync [--connection <id>] [--account <konto-id>] [--from <datum>] [--to <datum>] [--commit] [--wait <sekunden>]
   openfibu bank continue --id <vorgangs-id> [--tan-method <id>] [--tan-media <name>] [--commit] [--wait <sekunden>]
   openfibu bank imports
   openfibu bank import show --id <import-id>
   openfibu bank import commit --id <import-id>
+
+bank vivid liest Vivid Business mit VIVID_API_KEY auf diesem Rechner. --account ist die ID des bestehenden OpenFibu-Bankkontos. --local zeigt die schreibfreie Quellvorschau ohne Dublettenprüfung gegen OpenFibu. Ohne --local wird der Import mit Originalen als Vorschau gespeichert. Nur --commit übernimmt neue Umsätze. Keine Rechnungszuordnung. Inhaber mit read und für die Speicherung zusätzlich write.
 
 bank sync startet einen Abruf und läuft durch den bestehenden Bankimport: Vorschau mit Dublettenprüfung, Bankoriginal mit Prüfsumme, Audit. Ohne --commit bleibt es bei der Vorschau. Mit --commit übernimmt die API genau die Umsätze mit Status new als offene Bankköpfe (keine Journalbuchung). duplicate wird nicht erneut angelegt, review und unsupported werden übersprungen und müssen in der Web-App geprüft werden.
 Standard: einziger verbundener Bankzugang mit hinterlegten Zugangsdaten, alle abrufbaren Konten, --to heute, --from drei Tage vor dem letzten Abruf (höchstens 89 Tage zurück, sonst 30 Tage). Ältere Zeiträume verlangen bei vielen Banken eine zusätzliche Freigabe (PSD2-90-Tage-Regel).
@@ -1640,18 +1649,21 @@ Beispiel:
 ### bank import get
 
 openfibu bank import get
-openfibu bank — status | connections | sync | continue | imports | import show | import commit
+openfibu bank — status | connections | sync | vivid | continue | imports | import show | import commit
 
 Ruft Bankumsätze per FinTS ab, mit den Zugangsdaten, die der Inhaber in der Web-App unter Einstellungen, Bankzugänge (/settings/banking) hinterlegt hat. Der Token sendet und sieht weder Anmeldename noch PIN. Einrichtung, Kontenzuordnung und TAN-Eingabe bleiben in der Web-App.
 
 Usage:
   openfibu bank status
   openfibu bank connections
+  openfibu bank vivid --account <bankkonto-id> [--local | --commit]
   openfibu bank sync [--connection <id>] [--account <konto-id>] [--from <datum>] [--to <datum>] [--commit] [--wait <sekunden>]
   openfibu bank continue --id <vorgangs-id> [--tan-method <id>] [--tan-media <name>] [--commit] [--wait <sekunden>]
   openfibu bank imports
   openfibu bank import show --id <import-id>
   openfibu bank import commit --id <import-id>
+
+bank vivid liest Vivid Business mit VIVID_API_KEY auf diesem Rechner. --account ist die ID des bestehenden OpenFibu-Bankkontos. --local zeigt die schreibfreie Quellvorschau ohne Dublettenprüfung gegen OpenFibu. Ohne --local wird der Import mit Originalen als Vorschau gespeichert. Nur --commit übernimmt neue Umsätze. Keine Rechnungszuordnung. Inhaber mit read und für die Speicherung zusätzlich write.
 
 bank sync startet einen Abruf und läuft durch den bestehenden Bankimport: Vorschau mit Dublettenprüfung, Bankoriginal mit Prüfsumme, Audit. Ohne --commit bleibt es bei der Vorschau. Mit --commit übernimmt die API genau die Umsätze mit Status new als offene Bankköpfe (keine Journalbuchung). duplicate wird nicht erneut angelegt, review und unsupported werden übersprungen und müssen in der Web-App geprüft werden.
 Standard: einziger verbundener Bankzugang mit hinterlegten Zugangsdaten, alle abrufbaren Konten, --to heute, --from drei Tage vor dem letzten Abruf (höchstens 89 Tage zurück, sonst 30 Tage). Ältere Zeiträume verlangen bei vielen Banken eine zusätzliche Freigabe (PSD2-90-Tage-Regel).
@@ -1678,18 +1690,21 @@ Beispiel:
 ### bank import show
 
 openfibu bank import show
-openfibu bank — status | connections | sync | continue | imports | import show | import commit
+openfibu bank — status | connections | sync | vivid | continue | imports | import show | import commit
 
 Ruft Bankumsätze per FinTS ab, mit den Zugangsdaten, die der Inhaber in der Web-App unter Einstellungen, Bankzugänge (/settings/banking) hinterlegt hat. Der Token sendet und sieht weder Anmeldename noch PIN. Einrichtung, Kontenzuordnung und TAN-Eingabe bleiben in der Web-App.
 
 Usage:
   openfibu bank status
   openfibu bank connections
+  openfibu bank vivid --account <bankkonto-id> [--local | --commit]
   openfibu bank sync [--connection <id>] [--account <konto-id>] [--from <datum>] [--to <datum>] [--commit] [--wait <sekunden>]
   openfibu bank continue --id <vorgangs-id> [--tan-method <id>] [--tan-media <name>] [--commit] [--wait <sekunden>]
   openfibu bank imports
   openfibu bank import show --id <import-id>
   openfibu bank import commit --id <import-id>
+
+bank vivid liest Vivid Business mit VIVID_API_KEY auf diesem Rechner. --account ist die ID des bestehenden OpenFibu-Bankkontos. --local zeigt die schreibfreie Quellvorschau ohne Dublettenprüfung gegen OpenFibu. Ohne --local wird der Import mit Originalen als Vorschau gespeichert. Nur --commit übernimmt neue Umsätze. Keine Rechnungszuordnung. Inhaber mit read und für die Speicherung zusätzlich write.
 
 bank sync startet einen Abruf und läuft durch den bestehenden Bankimport: Vorschau mit Dublettenprüfung, Bankoriginal mit Prüfsumme, Audit. Ohne --commit bleibt es bei der Vorschau. Mit --commit übernimmt die API genau die Umsätze mit Status new als offene Bankköpfe (keine Journalbuchung). duplicate wird nicht erneut angelegt, review und unsupported werden übersprungen und müssen in der Web-App geprüft werden.
 Standard: einziger verbundener Bankzugang mit hinterlegten Zugangsdaten, alle abrufbaren Konten, --to heute, --from drei Tage vor dem letzten Abruf (höchstens 89 Tage zurück, sonst 30 Tage). Ältere Zeiträume verlangen bei vielen Banken eine zusätzliche Freigabe (PSD2-90-Tage-Regel).
@@ -1715,18 +1730,21 @@ Beispiel:
 ### bank imports
 
 openfibu bank imports
-openfibu bank — status | connections | sync | continue | imports | import show | import commit
+openfibu bank — status | connections | sync | vivid | continue | imports | import show | import commit
 
 Ruft Bankumsätze per FinTS ab, mit den Zugangsdaten, die der Inhaber in der Web-App unter Einstellungen, Bankzugänge (/settings/banking) hinterlegt hat. Der Token sendet und sieht weder Anmeldename noch PIN. Einrichtung, Kontenzuordnung und TAN-Eingabe bleiben in der Web-App.
 
 Usage:
   openfibu bank status
   openfibu bank connections
+  openfibu bank vivid --account <bankkonto-id> [--local | --commit]
   openfibu bank sync [--connection <id>] [--account <konto-id>] [--from <datum>] [--to <datum>] [--commit] [--wait <sekunden>]
   openfibu bank continue --id <vorgangs-id> [--tan-method <id>] [--tan-media <name>] [--commit] [--wait <sekunden>]
   openfibu bank imports
   openfibu bank import show --id <import-id>
   openfibu bank import commit --id <import-id>
+
+bank vivid liest Vivid Business mit VIVID_API_KEY auf diesem Rechner. --account ist die ID des bestehenden OpenFibu-Bankkontos. --local zeigt die schreibfreie Quellvorschau ohne Dublettenprüfung gegen OpenFibu. Ohne --local wird der Import mit Originalen als Vorschau gespeichert. Nur --commit übernimmt neue Umsätze. Keine Rechnungszuordnung. Inhaber mit read und für die Speicherung zusätzlich write.
 
 bank sync startet einen Abruf und läuft durch den bestehenden Bankimport: Vorschau mit Dublettenprüfung, Bankoriginal mit Prüfsumme, Audit. Ohne --commit bleibt es bei der Vorschau. Mit --commit übernimmt die API genau die Umsätze mit Status new als offene Bankköpfe (keine Journalbuchung). duplicate wird nicht erneut angelegt, review und unsupported werden übersprungen und müssen in der Web-App geprüft werden.
 Standard: einziger verbundener Bankzugang mit hinterlegten Zugangsdaten, alle abrufbaren Konten, --to heute, --from drei Tage vor dem letzten Abruf (höchstens 89 Tage zurück, sonst 30 Tage). Ältere Zeiträume verlangen bei vielen Banken eine zusätzliche Freigabe (PSD2-90-Tage-Regel).
@@ -1750,18 +1768,21 @@ Beispiel:
 ### bank status
 
 openfibu bank status
-openfibu bank — status | connections | sync | continue | imports | import show | import commit
+openfibu bank — status | connections | sync | vivid | continue | imports | import show | import commit
 
 Ruft Bankumsätze per FinTS ab, mit den Zugangsdaten, die der Inhaber in der Web-App unter Einstellungen, Bankzugänge (/settings/banking) hinterlegt hat. Der Token sendet und sieht weder Anmeldename noch PIN. Einrichtung, Kontenzuordnung und TAN-Eingabe bleiben in der Web-App.
 
 Usage:
   openfibu bank status
   openfibu bank connections
+  openfibu bank vivid --account <bankkonto-id> [--local | --commit]
   openfibu bank sync [--connection <id>] [--account <konto-id>] [--from <datum>] [--to <datum>] [--commit] [--wait <sekunden>]
   openfibu bank continue --id <vorgangs-id> [--tan-method <id>] [--tan-media <name>] [--commit] [--wait <sekunden>]
   openfibu bank imports
   openfibu bank import show --id <import-id>
   openfibu bank import commit --id <import-id>
+
+bank vivid liest Vivid Business mit VIVID_API_KEY auf diesem Rechner. --account ist die ID des bestehenden OpenFibu-Bankkontos. --local zeigt die schreibfreie Quellvorschau ohne Dublettenprüfung gegen OpenFibu. Ohne --local wird der Import mit Originalen als Vorschau gespeichert. Nur --commit übernimmt neue Umsätze. Keine Rechnungszuordnung. Inhaber mit read und für die Speicherung zusätzlich write.
 
 bank sync startet einen Abruf und läuft durch den bestehenden Bankimport: Vorschau mit Dublettenprüfung, Bankoriginal mit Prüfsumme, Audit. Ohne --commit bleibt es bei der Vorschau. Mit --commit übernimmt die API genau die Umsätze mit Status new als offene Bankköpfe (keine Journalbuchung). duplicate wird nicht erneut angelegt, review und unsupported werden übersprungen und müssen in der Web-App geprüft werden.
 Standard: einziger verbundener Bankzugang mit hinterlegten Zugangsdaten, alle abrufbaren Konten, --to heute, --from drei Tage vor dem letzten Abruf (höchstens 89 Tage zurück, sonst 30 Tage). Ältere Zeiträume verlangen bei vielen Banken eine zusätzliche Freigabe (PSD2-90-Tage-Regel).
@@ -1785,18 +1806,21 @@ Beispiel:
 ### bank sync
 
 openfibu bank sync
-openfibu bank — status | connections | sync | continue | imports | import show | import commit
+openfibu bank — status | connections | sync | vivid | continue | imports | import show | import commit
 
 Ruft Bankumsätze per FinTS ab, mit den Zugangsdaten, die der Inhaber in der Web-App unter Einstellungen, Bankzugänge (/settings/banking) hinterlegt hat. Der Token sendet und sieht weder Anmeldename noch PIN. Einrichtung, Kontenzuordnung und TAN-Eingabe bleiben in der Web-App.
 
 Usage:
   openfibu bank status
   openfibu bank connections
+  openfibu bank vivid --account <bankkonto-id> [--local | --commit]
   openfibu bank sync [--connection <id>] [--account <konto-id>] [--from <datum>] [--to <datum>] [--commit] [--wait <sekunden>]
   openfibu bank continue --id <vorgangs-id> [--tan-method <id>] [--tan-media <name>] [--commit] [--wait <sekunden>]
   openfibu bank imports
   openfibu bank import show --id <import-id>
   openfibu bank import commit --id <import-id>
+
+bank vivid liest Vivid Business mit VIVID_API_KEY auf diesem Rechner. --account ist die ID des bestehenden OpenFibu-Bankkontos. --local zeigt die schreibfreie Quellvorschau ohne Dublettenprüfung gegen OpenFibu. Ohne --local wird der Import mit Originalen als Vorschau gespeichert. Nur --commit übernimmt neue Umsätze. Keine Rechnungszuordnung. Inhaber mit read und für die Speicherung zusätzlich write.
 
 bank sync startet einen Abruf und läuft durch den bestehenden Bankimport: Vorschau mit Dublettenprüfung, Bankoriginal mit Prüfsumme, Audit. Ohne --commit bleibt es bei der Vorschau. Mit --commit übernimmt die API genau die Umsätze mit Status new als offene Bankköpfe (keine Journalbuchung). duplicate wird nicht erneut angelegt, review und unsupported werden übersprungen und müssen in der Web-App geprüft werden.
 Standard: einziger verbundener Bankzugang mit hinterlegten Zugangsdaten, alle abrufbaren Konten, --to heute, --from drei Tage vor dem letzten Abruf (höchstens 89 Tage zurück, sonst 30 Tage). Ältere Zeiträume verlangen bei vielen Banken eine zusätzliche Freigabe (PSD2-90-Tage-Regel).
@@ -1822,6 +1846,47 @@ Optionen:
   --wait <integer>
 Beispiel:
   openfibu bank sync --instance http://localhost:3020
+
+### bank vivid
+
+openfibu bank vivid
+openfibu bank — status | connections | sync | vivid | continue | imports | import show | import commit
+
+Ruft Bankumsätze per FinTS ab, mit den Zugangsdaten, die der Inhaber in der Web-App unter Einstellungen, Bankzugänge (/settings/banking) hinterlegt hat. Der Token sendet und sieht weder Anmeldename noch PIN. Einrichtung, Kontenzuordnung und TAN-Eingabe bleiben in der Web-App.
+
+Usage:
+  openfibu bank status
+  openfibu bank connections
+  openfibu bank vivid --account <bankkonto-id> [--local | --commit]
+  openfibu bank sync [--connection <id>] [--account <konto-id>] [--from <datum>] [--to <datum>] [--commit] [--wait <sekunden>]
+  openfibu bank continue --id <vorgangs-id> [--tan-method <id>] [--tan-media <name>] [--commit] [--wait <sekunden>]
+  openfibu bank imports
+  openfibu bank import show --id <import-id>
+  openfibu bank import commit --id <import-id>
+
+bank vivid liest Vivid Business mit VIVID_API_KEY auf diesem Rechner. --account ist die ID des bestehenden OpenFibu-Bankkontos. --local zeigt die schreibfreie Quellvorschau ohne Dublettenprüfung gegen OpenFibu. Ohne --local wird der Import mit Originalen als Vorschau gespeichert. Nur --commit übernimmt neue Umsätze. Keine Rechnungszuordnung. Inhaber mit read und für die Speicherung zusätzlich write.
+
+bank sync startet einen Abruf und läuft durch den bestehenden Bankimport: Vorschau mit Dublettenprüfung, Bankoriginal mit Prüfsumme, Audit. Ohne --commit bleibt es bei der Vorschau. Mit --commit übernimmt die API genau die Umsätze mit Status new als offene Bankköpfe (keine Journalbuchung). duplicate wird nicht erneut angelegt, review und unsupported werden übersprungen und müssen in der Web-App geprüft werden.
+Standard: einziger verbundener Bankzugang mit hinterlegten Zugangsdaten, alle abrufbaren Konten, --to heute, --from drei Tage vor dem letzten Abruf (höchstens 89 Tage zurück, sonst 30 Tage). Ältere Zeiträume verlangen bei vielen Banken eine zusätzliche Freigabe (PSD2-90-Tage-Regel).
+Verlangt die Bank eine Freigabe, meldet bank sync status approval_required ("Freigabe in der Banking-App nötig") und wartet bis --wait Sekunden (Standard 180), während die API im Takt der Bank nachfragt. Danach mit bank continue --id fortsetzen; der Vorgang gilt zehn Minuten.
+Ergebnis (--json): status imported|preview|no_transactions|approval_required|action_required, counts {new, duplicate, skipped, imported}, skipped[] mit Grund.
+Token-Scopes: read für status, connections, imports, import show; write für sync, continue, import commit. Nur Inhaber.
+Wirkung: write
+Berechtigung: Owner; Token-Scopes read und write
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --account <string> (Pflicht)
+  --local
+  --commit
+Beispiel:
+  openfibu bank vivid --account '<text>' --instance http://localhost:3020
 
 ### booking add
 

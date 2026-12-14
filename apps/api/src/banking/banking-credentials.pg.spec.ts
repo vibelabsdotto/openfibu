@@ -2,7 +2,7 @@ import { INestApplication, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -353,6 +353,130 @@ describe('Stored FinTS credentials and agent-triggered sync on PostgreSQL', () =
     create
       .mockReset()
       .mockResolvedValue({ connect, sync, continue: continuation, close });
+  });
+
+  it('isolates Vivid sources, serializes parallel commits and never matches invoices', async () => {
+    const bankId = randomUUID();
+    const accountId = randomUUID();
+    const iban = account.iban;
+    await db.pool.query(
+      "INSERT INTO bank_accounts(id,tenant_id,name,iban) VALUES($1,$2,'Synthetic EUR',$3)",
+      [bankId, owner.tenantId, iban],
+    );
+    const record = {
+      id: 'one',
+      account_id: accountId,
+      account_type: 'current',
+      state: 'completed',
+      currency: 'EUR',
+      amount: '-12.3456',
+      show_at: '2026-03-31T23:11:00Z',
+      reference: 'fixture',
+    };
+    const first =
+      ' ' +
+      JSON.stringify({
+        transactions: [record, { ...record, id: 'pending', state: 'pending' }],
+        next_cursor: 'opaque',
+      }) +
+      '\n';
+    const second = JSON.stringify({
+      transactions: [record, { ...record, id: 'two' }],
+      next_cursor: null,
+    });
+    const body = {
+      bank_account_id: bankId,
+      account_id: accountId,
+      iban,
+      pages: [first, second],
+    };
+    const route = '/imports/vivid';
+    await asToken('post', route, await apiToken(owner, ['read']))
+      .send(body)
+      .expect(403);
+    await asToken('post', route)
+      .send({ ...body, iban: 'DE00111111111111111111' })
+      .expect(409);
+    await asToken('post', route, await apiToken(await identity()))
+      .send(body)
+      .expect(409);
+    const match = jest
+      .spyOn(invoices, 'applyImportedPaymentMatches')
+      .mockClear();
+    const stage = async (data = body) =>
+      (await asToken('post', route).send(data).expect(201)).body as {
+        id: string;
+        version: number;
+        provider: string;
+        items: {
+          id: string;
+          status: string;
+          amount: number;
+          booking_date: string;
+        }[];
+      };
+    const [a, b] = await Promise.all([stage(), stage()]);
+    expect(a.provider).toBe('vivid');
+    expect(a.items).toHaveLength(2);
+    for (const item of a.items)
+      expect(item).toMatchObject({
+        status: 'new',
+        amount: -123456,
+        booking_date: '2026-04-01',
+      });
+    expect(
+      (await asToken('get', '/connections').expect(200)).body.items,
+    ).toHaveLength(0);
+    const sources = await db.pool.query(
+      'SELECT s.sha256,d.original_format FROM bank_sources s JOIN documents d ON d.id=s.document_id WHERE s.run_id=$1 ORDER BY s.source_key',
+      [a.id],
+    );
+    expect(sources.rows).toEqual(
+      body.pages.map((raw) => ({
+        sha256: createHash('sha256').update(raw).digest('hex'),
+        original_format: 'vivid',
+      })),
+    );
+    const heads = async () =>
+      (
+        await db.pool.query(
+          'SELECT type,status,amount::text FROM bookings WHERE tenant_id=$1',
+          [owner.tenantId],
+        )
+      ).rows;
+    expect(await heads()).toEqual([]);
+    const commit = (run: typeof a) =>
+      asToken('post', '/imports/' + run.id + '/commit').send({
+        version: run.version,
+        transaction_ids: run.items.map((i) => i.id),
+      });
+    await db.pool.query("UPDATE bank_accounts SET iban='' WHERE id=$1", [
+      bankId,
+    ]);
+    await commit(a).expect(409);
+    expect(await heads()).toEqual([]);
+    await db.pool.query('UPDATE bank_accounts SET iban=$1 WHERE id=$2', [
+      iban,
+      bankId,
+    ]);
+    const results = await Promise.all([commit(a), commit(b)]);
+    expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+    await commit(results[0].status === 200 ? a : b).expect(200);
+    const again = await stage({
+      ...body,
+      pages: [
+        JSON.stringify({
+          transactions: [{ ...record, reference: 'updated' }],
+          next_cursor: null,
+        }),
+      ],
+    });
+    expect(again.items.map((i) => i.status)).toEqual(['duplicate']);
+    expect(await heads()).toEqual(
+      Array(2).fill({ type: 'bank', status: 'draft', amount: '-123456' }),
+    );
+    expect(match).not.toHaveBeenCalled();
+    expect(create).not.toHaveBeenCalled();
   });
 
   it('stores login and PIN write-only, encrypted, and never returns them', async () => {

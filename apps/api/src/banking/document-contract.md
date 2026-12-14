@@ -1,13 +1,13 @@
 # Banking document API
 
-Import `DocumentsService` through the existing `DocumentsModule`. Methods use the current tenant context and require owner role. Banking remains responsible for active Web-session authorization.
+Import `DocumentsService` through the existing `DocumentsModule`. Methods use the current tenant context and require owner role. Banking remains responsible for owner authorization, including scoped tokens for imported Vivid pages.
 
 ```ts
 import type { PoolClient } from 'pg';
 import type { DbExecutor } from '../common/audit';
 
 type BankDocumentTransaction = DbExecutor | Pick<PoolClient, 'query'>;
-type BankSourceFormat = 'camt' | 'mt940';
+type BankSourceFormat = 'camt' | 'mt940' | 'vivid';
 interface StageBankSourceInput {
   bytes: Buffer;
   format: BankSourceFormat;
@@ -19,7 +19,7 @@ interface BankSourceDocument {
   sha256: string;
   bytes: number;
   format: BankSourceFormat;
-  media_type: 'application/xml' | 'text/plain';
+  media_type: 'application/xml' | 'text/plain' | 'application/json';
 }
 
 // No nested transaction, COMMIT, implicit booking or auto-linking.
@@ -47,7 +47,7 @@ DocumentsService.attachBankSourceEvidence(
 ): Promise<void>;
 ```
 
-`stageBankSource` copies raw bytes before async work, validates CAMT namespace/envelope or MT940 statement envelope, applies existing storage limits and quota, stores through `putDocumentOriginal`, inserts a document and safe audit on the supplied client, and verifies original bytes before returning. It never calls invoice XML validation. Generated filenames contain only a random document UUID. Metadata uses `documents.kind='bank_source'`, `original_format='camt'|'mt940'`, and `extracted_json.media_type`. Generic non-bank format validation remains separate.
+`stageBankSource` copies raw bytes before async work, validates CAMT namespace/envelope, MT940 statement envelope or Vivid JSON page, applies existing storage limits and quota, stores through `putDocumentOriginal`, inserts a document and safe audit on the supplied client, and verifies original bytes before returning. It never calls invoice XML validation. Generated filenames contain only a random document UUID. Metadata uses `documents.kind='bank_source'`, `original_format='camt'|'mt940'|'vivid'`, and `extracted_json.media_type`. Generic non-bank format validation remains separate.
 
 Implementation and real PostgreSQL integration are in place. `src/export/banking-backup.pg.spec.ts` stages on a checked-out `PoolClient`, attaches ordinary booking evidence, verifies exact bytes, tests rollback, and replays the exported backup into a second random schema. Both raw `PoolClient.query` and existing transaction `.execute` handles were exercised. The schema includes `documents.kind`. Bank originals remain immutable.
 

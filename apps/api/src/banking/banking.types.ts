@@ -6,7 +6,7 @@ import type {
 } from './fints/types';
 
 export const FINTS_ADAPTER = Symbol('FINTS_ADAPTER');
-/** `agent`: an owner API token may run this step (stored-credential sync only). */
+/** `agent`: an owner API token may run this step (sync and import only). */
 export type BankingAccess = 'session' | 'agent';
 /** Matches the adapter's systemId contract. Never retain nested FinTS config. */
 export function bankingInformation(
@@ -119,6 +119,7 @@ export interface RunRow {
   id: string;
   connection_id: string;
   connection_name: string;
+  bank_id: string;
   status: 'preview' | 'committed' | 'failed' | 'discarded';
   version: number;
   from_date: Date | string;
