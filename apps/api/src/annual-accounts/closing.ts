@@ -8,6 +8,7 @@ import {
   type EBilanzFiles,
   type EBilanzPerson,
 } from './ebilanz';
+import { addressParts, equityMovement } from './equity-movement';
 import {
   corporateTaxForm,
   registerForm,
@@ -176,14 +177,6 @@ export interface AnnualClosing {
   /** Every package that is needed can be handed in. */
   submission_ready: boolean;
 }
-
-const splitStreet = (street: string): [string, string] => {
-  const match =
-    /^(.*\S)\s+(\d+\s*[a-zA-Z]?(?:\s*[-/]\s*\d+\s*[a-zA-Z]?)?)$/.exec(
-      street.trim(),
-    );
-  return match ? [match[1], match[2]] : [street.trim(), ''];
-};
 
 export const accountAmount = (
   balances: readonly AccountBalance[],
@@ -369,7 +362,7 @@ export function composeClosing(facts: ClosingFacts): AnnualClosing {
   const names = new Map(facts.balances.map((a) => [a.number, a.name]));
   const schedule = assetSchedule(facts.assets, period, names);
 
-  const [street, houseNo] = splitStreet(company.street);
+  const [street, houseNo] = addressParts(company.street);
   const eCompany: EBilanzCompany = {
     name: company.name,
     street,
@@ -405,26 +398,17 @@ export function composeClosing(facts: ClosingFacts): AnnualClosing {
         mapping,
       })
     : null;
-  const openingEquity = facts.opening_day
-    ? -facts.opening_day
-        .filter((a) => {
-          const n = Number(a.number);
-          return n === 1298 || (n >= 2900 && n < 3000);
-        })
-        .reduce((sum, a) => sum + a.balance, 0)
-    : null;
-  const previousEquity = previous
-    ? previous.equity.total
-    : period.founding_year
-      ? openingEquity
-      : null;
-  // Paid-in capital of the year: share capital and capital reserve.
-  const capital = (s: AnnualStatements) =>
-    s.equity.subscribed - s.equity.uncalled + s.equity.capital_reserve;
-  const contributions =
-    previousEquity === null
-      ? 0
-      : capital(statements) - (previous ? capital(previous) : previousEquity);
+  const openingStatements =
+    facts.opening_day &&
+    annualStatements(
+      facts.opening_day.map((a) => ({
+        number: a.number,
+        name: a.name,
+        opening: 0,
+        closing: a.balance,
+      })),
+    );
+  const movement = equityMovement(statements, previous, openingStatements);
   const ebilanz = annualEBilanz({
     statements,
     balances: facts.balances,
@@ -437,8 +421,8 @@ export function composeClosing(facts: ClosingFacts): AnnualClosing {
     company: eCompany,
     sender,
     asset_schedule: schedule.rows,
-    previous_equity: previousEquity,
-    contributions,
+    previous_equity: movement.opening,
+    contributions: movement.contributions,
     deviations: facts.adjustments ? facts.adjustments.length : null,
     mapping,
     corrected: facts.submitted.includes('ebilanz'),
@@ -578,16 +562,7 @@ export function composeClosing(facts: ClosingFacts): AnnualClosing {
     partners: facts.partners,
     statements,
     previous_statements: previous,
-    opening_statements:
-      facts.opening_day &&
-      annualStatements(
-        facts.opening_day.map((a) => ({
-          number: a.number,
-          name: a.name,
-          opening: 0,
-          closing: a.balance,
-        })),
-      ),
+    opening_statements: openingStatements,
     size,
     notes,
     asset_schedule: schedule,

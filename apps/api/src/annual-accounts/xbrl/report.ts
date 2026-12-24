@@ -49,7 +49,7 @@ export interface ReportPeriod {
 export interface ReportCompany {
   name: string;
   /** Last part of genInfo.company.id.legalStatus.legalStatus, e.g. UG, GMBH,
-   * KG, EUN. See LEGAL_STATUS in legal-status.ts. */
+   * KG, EUN. */
   legal_status: string;
   street: string;
   house_no: string;
@@ -141,8 +141,10 @@ export interface CapitalEntry {
   /** ReportOwner.number; null for a sole proprietor. */
   owner: number | null;
   /** FK fixed, VK variable, VVK losses carried forward, KK limited partner's
-   * capital. null for a sole proprietor. */
-  account_kind: 'FK' | 'VK' | 'VVK' | 'KK' | null;
+   * capital, reserve: the partner's part of the joint reserves, uncalled: part
+   * of the contribution that was not called in (negative). null for a sole
+   * proprietor. */
+  account_kind: 'FK' | 'VK' | 'VVK' | 'KK' | 'reserve' | 'uncalled' | null;
   movement: CapitalMovement;
   /** An increase of the capital is positive. */
   amount: number;
@@ -170,7 +172,7 @@ export interface ReportAssetRow {
 }
 
 /** Betriebsvermögensvergleich of a corporation. For other forms it follows
- * from the capital; only what bypasses the capital accounts is stated here. */
+ * from the capital. */
 export interface EquityComparison {
   /** Equity at the end of the previous year, in the first year the capital of
    * the opening balance sheet. null: not known. */
@@ -181,7 +183,10 @@ export interface EquityComparison {
   withdrawals: number;
 }
 
-/** Change of one position from the commercial to the tax balance sheet. */
+/** Change of one position from the commercial to the tax balance sheet. The
+ * effect on the equity is added by the generator (steuerlicher
+ * Ausgleichsposten), and without a position of the income statement also the
+ * effect on the result (Sammelposten für Gewinnänderungen). */
 export interface ReportTransfer {
   id: string;
   /** Effect of this year. */
@@ -215,7 +220,7 @@ export interface EBilanzReport {
   previous_positions: Array<{ id: string; amount: number }>;
   capital: CapitalEntry[];
   asset_schedule: ReportAssetRow[];
-  /** null: opening balance sheet. */
+  /** Corporations, except in an opening balance sheet. Otherwise null. */
   equity: EquityComparison | null;
   /** Additions and deductions outside the balance sheet, ids below "fpl." and
    * "fplgm.". Sole proprietors and partnerships only. */

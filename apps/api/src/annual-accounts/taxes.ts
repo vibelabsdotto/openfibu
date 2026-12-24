@@ -40,6 +40,11 @@ export interface TaxAdjustment {
   label: string;
   /** Added to the result for tax purposes, negative if it is deducted. */
   amount: number;
+  /** Position of the balance sheet that differs, for the reconciliation in
+   * the E-Bilanz. */
+  position?: string;
+  /** Effect on the equity from the years before, minor units. */
+  earlier?: number;
 }
 
 export interface TaxInputs {
