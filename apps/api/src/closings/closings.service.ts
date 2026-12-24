@@ -1181,15 +1181,15 @@ export function nextStep(
         : 'Alles ist geprüft. Halte den Abschluss jetzt fest.',
       link: page,
       command: closing
-        ? `openfibu closing create --year ${y} --replaces ${closing.id} --reason "<grund>"`
-        : `openfibu closing create --year ${y} --reason "Jahresabschluss ${y}"`,
+        ? `openfibu closing add --year ${y} --replaces-id ${closing.id} --reason "<grund>"`
+        : `openfibu closing add --year ${y} --reason "Jahresabschluss ${y}"`,
     };
   if (closing.status !== 'approved_preparation')
     return {
       title: 'Unterschreiben und ablegen',
       text: 'Drucke den Jahresabschluss, unterschreibe ihn und lade ihn hoch.',
       link: page,
-      command: `openfibu closing event ${closing.id} --type approved_preparation --document-id <beleg> --reference "<zeichen>" --note "<text>"`,
+      command: `openfibu closing event add ${closing.id} --type approved_preparation --document-id <beleg> --reference "<zeichen>" --note "<text>"`,
     };
   const done = new Set(
     submissions.filter((s) => s.closing_id === closing.id).map((s) => s.kind),
