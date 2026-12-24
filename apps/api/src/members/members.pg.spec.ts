@@ -1,4 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { BilanzService } from '../bilanz/bilanz.service';
 import { BookingsService } from '../bookings/bookings.service';
 import { runWithTenant } from '../common/tenant';
@@ -30,6 +33,8 @@ describe('nonprofit and members on PostgreSQL', () => {
   let receipts: ReceiptsService;
   let community: CommunityService;
   let fees: FeesService;
+  let directory: string;
+  const uploads = process.env.UPLOAD_DIR;
 
   const as = <T>(tenantId: string, fn: () => Promise<T>) =>
     runWithTenant(
@@ -67,6 +72,8 @@ describe('nonprofit and members on PostgreSQL', () => {
   beforeAll(async () => {
     if (process.env.VA_ISO_DB !== TARGET)
       throw new Error('unsafe_test_database');
+    directory = await mkdtemp(join(tmpdir(), 'members-'));
+    process.env.UPLOAD_DIR = directory;
     admin = new DatabaseService(TARGET);
     await admin.check();
     await admin.pool.query(`CREATE SCHEMA "${schema}"`);
@@ -107,6 +114,9 @@ describe('nonprofit and members on PostgreSQL', () => {
   }, 120000);
 
   afterAll(async () => {
+    if (uploads === undefined) delete process.env.UPLOAD_DIR;
+    else process.env.UPLOAD_DIR = uploads;
+    if (directory) await rm(directory, { recursive: true, force: true });
     await db?.onModuleDestroy();
     if (admin) {
       await admin.pool.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);

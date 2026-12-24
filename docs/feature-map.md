@@ -8,7 +8,7 @@ Stand: abgeleitet aus `apps/web/src/routes`, `apps/web/src/components`, `apps/ap
 
 ## Web-App (`apps/web`, Paket `@openfibu/web`)
 
-Seitenleiste: Übersicht, Rechnungen, Belege, Umsätze, Buchhaltung, Steuern, Kontakte; unten Einstellungen (`/settings/company`) und Benutzermenü.
+Seitenleiste: Übersicht, Rechnungen, Belege, Umsätze, Buchhaltung, Steuern, Kontakte, je nach Rechtsform Gemeinnützigkeit, Mitglieder oder Eigentümer, Betrieb; unten Einstellungen (`/settings/company`) und Benutzermenü.
 
 ### Übersicht
 
@@ -67,6 +67,24 @@ Seitenleiste: Übersicht, Rechnungen, Belege, Umsätze, Buchhaltung, Steuern, Ko
 | EÜR (`?tab=euer`) | `euer-section.tsx` | Login | Summen stimmen mit `openfibu --json` EÜR-Ausgabe überein |
 | Z3-Export (`?tab=z3`) | `z3-export-section.tsx` | Login | Export startet und liefert Datei oder maschinenlesbaren Ablehnungsgrund |
 
+### Gemeinnützigkeit
+
+| Feature | Ort | Zugang | Abnahmekriterium |
+| --- | --- | --- | --- |
+| Bereiche zuordnen (einzeln, gesammelt, Vorschläge) | `/nonprofit`, Tab Bereiche, `components/nonprofit/spheres-tab.tsx` | Login, nur bei gemeinnützigem Profil | Zähler „ohne Bereich“ sinkt nach dem Zuordnen; `openfibu sphere bookings` zeigt dieselbe Zahl |
+| Bericht je Bereich mit Vorjahr, Grenzen, Vermögen, CSV und PDF | Tab Bericht, `sphere-report-tab.tsx` | Login | Summen stimmen mit `openfibu sphere report`; PDF öffnet |
+| Rücklagen und Mittelverwendung | Tab Rücklagen, `reserves-tab.tsx` | Login, Schreiben Inhaber | Freie Rücklage über dem Höchstbetrag wird abgelehnt |
+| Spendenbestätigungen | Tab Spenden, `receipts-tab.tsx` | Login, Schreiben Inhaber | Ausstellen vergibt eine Nummer, PDF bleibt gleich, Ungültig machen lässt das Doppel stehen; ohne gültigen Bescheid gesperrt |
+
+### Mitglieder, Eigentümer und öffentliche Hand
+
+| Feature | Ort | Zugang | Abnahmekriterium |
+| --- | --- | --- | --- |
+| Mitglieder oder Eigentümer mit offenen Beträgen, bei eG Anteile und Geschäftsguthaben | `/members`, `components/members/members-tab.tsx` | Login, Schreiben Inhaber | Neues Mitglied erscheint; offener Betrag passt zu `openfibu members` |
+| Beitragslauf und Hausgeld: berechnen, fällig stellen, Zahlung, zurücknehmen | `/members`, Tab Beiträge oder Hausgeld, `fees-tab.tsx` | Login, Schreiben Inhaber | Zahlung erscheint als Buchungsentwurf; Zurücknehmen entfernt ihn |
+| Wirtschaftsplan und Jahresabrechnung mit Vermögensbericht | `/members`, bei WEG, `plans-tab.tsx` | Login, Schreiben Inhaber | Summe je Eigentümer gleich Gesamtbetrag; nach dem Beschluss unveränderlich |
+| Betrieb gewerblicher Art | `/public-business`, `components/members/public-business-page.tsx` | Login, nur öffentliche Hand | Ergebnis, Freibetrag und Rest stimmen mit `openfibu public-business` |
+
 ### Kontakte und Produkte
 
 | Feature | Ort | Zugang | Abnahmekriterium |
@@ -118,6 +136,8 @@ Gleicher Fachvertrag wie Web und CLI, definiert in `docs/CONTRACT.md`. Abnahme: 
 | --- | --- | --- |
 | Stammdaten | `contacts`, `articles`, `categories`, `number-ranges`, `skr`, `asset-categories` | Token read bzw. write |
 | Unternehmen | `legal-forms`, `company-profile`, `company-partners` | Token read, Schreiben Owner-Token write und admin |
+| Gemeinnützigkeit | `spheres`, `charitable-reserves`, `donation-receipts` | Token read; Bereiche write, sonst Owner-Token write und admin |
+| Mitglieder, WEG, öffentliche Hand | `members`, `fee-runs`, `community-plans`, `public-business` | Token read, Schreiben Owner-Token write und admin |
 | Belege und Rechnungen | `documents`, `invoices`, `quotes`, `invoice-templates`, `reminders`, `open-items` | Token read bzw. write |
 | Bank | `bank-accounts`, `banking` | Owner-Token read/write für Status, Verbindungen, Sync mit hinterlegten Zugangsdaten, Freigabe-Polling, Importe und Commit; Zugangsdaten, Einrichtung, Kontenzuordnung und TAN nur Web-Session |
 | Buchhaltung | `bookings`, `assets`, `periods`, `closings` | Token write, Sperren Admin |
@@ -133,6 +153,7 @@ Gleicher Fachvertrag wie Web und CLI, definiert in `docs/CONTRACT.md`. Abnahme: 
 | EU-Reverse-Charge-Rechnung ausstellen | `invoice finalize <id> --format zugferd\|pdf --business-case eu-reverse-charge` | Ausgestellte Rechnung hat `document_settings.tax_regime: reverse_charge_eu`; PDF zeigt beide USt-IdNrn. und „Steuerschuldnerschaft des Leistungsempfängers“; Buchung 10000 an 4336 im Fall `eu-b2b-service`, erscheint in Kz 21 und ZM; fehlende USt-IdNr. liefert `eu_reverse_charge_requirements` und lässt den Entwurf unverändert |
 | Vivid Business | `bank vivid --account <bankkonto-id>`, `lib/vivid.mjs` | `--local` zeigt nur Quelldaten. Vorschau speichert Originale mit SHA-256. `--commit` erzeugt pro abgeschlossener EUR-Umsatz-ID genau einen offenen Bankkopf, auch bei parallelem Abruf. Keine Rechnungszuordnung. |
 | Bankabruf per FinTS mit hinterlegten Zugangsdaten | `bank sync`, `bank continue`, `bank import commit`, `lib/bank-commands.mjs` | `openfibu --json bank sync --commit` liefert `status` (`imported`, `preview`, `approval_required`, `action_required`, `no_transactions`) und `counts` {new, duplicate, skipped, imported}; erneuter Abruf desselben Zeitraums zählt die Umsätze als duplicate |
+| Gemeinnützigkeit, Mitglieder, WEG | `sphere`, `reserve`, `donation`, `members`, `fee`, `plan`, `public-business` | Je Befehl 409, wenn die Rechtsform nicht passt; Zahlen gleich der Web-Ansicht |
 | Befehlskatalog und Diagnose | `commands`, `doctor`, `docs llms`, `config`, `context` | `commands` listet alle Befehle; `doctor` prüft nur `/health` und `/v1/stats` |
 | Konfiguration | `~/.config/openfibu/`, `./.accounting/accounting.json`, `ACCOUNTING_INSTANCE` | Lokale Instanz explizit setzen; Prod nie |
 

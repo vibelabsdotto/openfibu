@@ -87,6 +87,8 @@ export interface ReceiptItem {
   fee: boolean;
   waiver: boolean;
   endowment: boolean;
+  /** Confirmed booking; not printed. */
+  booking_id?: string;
 }
 /** Everything the printed receipt needs; frozen when it is issued. */
 export interface ReceiptContent {

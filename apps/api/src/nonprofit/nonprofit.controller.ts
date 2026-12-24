@@ -46,6 +46,11 @@ export class SpheresController {
     return this.service.bookings(query);
   }
 
+  @Get('bookings/:id')
+  booking(@Param('id', ParseUUIDPipe) id: string) {
+    return this.service.booking(id);
+  }
+
   @Put('bookings')
   assign(@Body() dto: AssignSpheresDto) {
     return this.service.assign(dto);

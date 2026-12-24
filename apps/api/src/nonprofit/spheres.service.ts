@@ -153,6 +153,22 @@ export class SpheresService {
     };
   }
 
+  /** Sphere of one booking; a reversal follows its original. */
+  async booking(id: string) {
+    await this.charitableProfiles();
+    const res = await this.db.execute(
+      sql`select b.id, s.sphere, o.sphere as inherited from bookings b
+        left join booking_spheres s on s.tenant_id = b.tenant_id and s.booking_id = b.id
+        left join booking_spheres o on o.tenant_id = b.tenant_id and o.booking_id = b.reversal_of
+        where b.tenant_id = ${tenantId()} and b.type = 'entry' and b.id = ${id}`,
+    );
+    const row = res.rows[0] as
+      | { id: string; sphere: Sphere | null; inherited: Sphere | null }
+      | undefined;
+    if (!row) throw new NotFoundException({ error: 'not_found' });
+    return { id: row.id, sphere: row.sphere ?? row.inherited };
+  }
+
   async assign(dto: AssignSpheresDto) {
     await this.charitableProfiles();
     const items = new Map(
@@ -282,7 +298,10 @@ export class SpheresService {
 
   /** Vermögensübersicht: what the body owns and owes on a day. */
   async assets(asOf: string) {
-    const { accounts } = await this.bilanz.trialBalance(asOf, true);
+    const { accounts, draft_issues } = await this.bilanz.trialBalance(
+      asOf,
+      true,
+    );
     const groups = [
       {
         key: 'money',
@@ -334,6 +353,9 @@ export class SpheresService {
     );
     return {
       as_of: asOf,
+      /** Drafts that cannot be posted yet are not in the balances. */
+      missing_count: new Set((draft_issues ?? []).map((i) => i.booking_id))
+        .size,
       groups: groups.map((g) => ({ ...g, total: fromMinor(g.total) })),
       net: fromMinor(net),
       reserves: fromMinor(
@@ -352,7 +374,7 @@ export class SpheresService {
     const lastYear = String(report.year - 1);
     const blocks = [
       ...report.spheres,
-      ...(report.unassigned.count
+      ...(hasAmounts(report.unassigned)
         ? [{ label: 'Noch keinem Bereich zugeordnet', ...report.unassigned }]
         : []),
     ];
@@ -465,7 +487,7 @@ export class SpheresService {
           ],
         },
         {
-          heading: `Vermögen am ${deDate(a.as_of)}`,
+          heading: `Vermögen am ${deDate(a.as_of)}${a.missing_count ? `, ${a.missing_count} unvollständige Entwürfe nicht enthalten` : ''}`,
           columns: ['Posten', 'Betrag'],
           rows: [
             ...a.groups.flatMap((g) => [
@@ -484,3 +506,13 @@ export class SpheresService {
     };
   }
 }
+
+/** Bookings without a sphere in this year or the year before. */
+const hasAmounts = (block: {
+  count: number;
+  previous: { income: number; expense: number; investment: number };
+}) =>
+  block.count > 0 ||
+  block.previous.income !== 0 ||
+  block.previous.expense !== 0 ||
+  block.previous.investment !== 0;

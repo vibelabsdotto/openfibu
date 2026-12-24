@@ -151,6 +151,9 @@ export class ReservesService {
       reserves,
       total: reserves.reduce((sum, r) => sum + r.left, 0),
       unassigned_count: calc.unassigned,
+      /** First year with open assignments; earlier years feed this one. */
+      unassigned_year:
+        calc.years.find((entry) => entry.unassigned > 0)?.year ?? null,
       calculated_from: calc.years[0].year,
       free_reserve: {
         ...free,

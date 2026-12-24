@@ -391,6 +391,7 @@ export class ReceiptsService {
           fee: i.fee === true,
           waiver: dto.kind === 'waiver' || i.waiver === true,
           endowment: i.endowment === true,
+          ...(i.booking_id ? { booking_id: i.booking_id.toLowerCase() } : {}),
         })),
         purpose,
         notice: notice && {
