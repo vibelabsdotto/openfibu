@@ -11,15 +11,20 @@ export const SMALL_BUSINESS_STATEMENT =
 
 interface SmallBusinessSource {
   document_type?: string | null;
-  document_settings?: { currency?: string | null } | null;
+  document_settings?: {
+    currency?: string | null;
+    place_of_supply?: string | null;
+  } | null;
   seller_snapshot: Record<string, unknown>;
   buyer_snapshot: Record<string, unknown>;
   gross_total?: number | string | null;
   pending_tax?: unknown;
 }
 
-/** Facts of an invoice under § 19 UStG. Only domestic customers: a service to
- * a business abroad is taxed there and needs another wording. */
+/** Facts of an invoice under § 19 UStG. The exemption covers supplies made in
+ * Germany only (§ 19 Abs. 1, § 1 Abs. 1 Nr. 1 UStG). A customer abroad
+ * therefore needs the issuer's statement of the place of supply: a service to
+ * a business abroad is made there (§ 3a Abs. 2 UStG) and stays closed. */
 export function smallBusinessInvoiceIssues(
   source: SmallBusinessSource,
   items: { tax_rate?: unknown }[],
@@ -34,11 +39,16 @@ export function smallBusinessInvoiceIssues(
       'unsupported',
       'Die Kleinunternehmerrechnung setzt einen Sitz in Deutschland voraus.',
     );
-  if (buyerCountry != null && buyerCountry !== '' && buyerCountry !== 'DE')
+  if (
+    buyerCountry != null &&
+    buyerCountry !== '' &&
+    buyerCountry !== 'DE' &&
+    source.document_settings?.place_of_supply !== 'domestic'
+  )
     add(
-      'buyer_snapshot.country',
-      'unsupported',
-      'Kleinunternehmerrechnungen an Kunden im Ausland werden noch nicht unterstützt.',
+      'document_settings.place_of_supply',
+      'required',
+      'Der Kunde sitzt im Ausland. § 19 UStG gilt nur für Leistungen, die in Deutschland ausgeführt werden. Bestätige den Leistungsort Deutschland (place_of_supply domestic). Dienstleistungen an Unternehmen im Ausland gehören nicht dazu (§ 3a Abs. 2 UStG).',
     );
   const currency = source.document_settings?.currency;
   if (currency != null && currency !== 'EUR')
@@ -85,6 +95,7 @@ export function assertSmallBusinessScope(
   if (issues.length)
     throw new BadRequestException({
       error: 'small_business_invoice_requirements',
+      message: issues.map((entry) => entry.message).join(' '),
       issues,
     });
 }

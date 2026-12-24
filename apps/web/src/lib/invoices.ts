@@ -38,6 +38,8 @@ export type DocumentSettings = {
   cash_discount?: { days: number; percent: string } | null
   discount?: Discount | null
   tax_regime?: "domestic" | "domestic_exempt" | "reverse_charge" | "intra_community" | "export" | "small_business" | "reverse_charge_eu" | "non_taxable_abroad" | "oss"
+  /** Stated by the issuer: the supply is made in Germany. */
+  place_of_supply?: "domestic"
   tax_exemption_reason?: string | null
 }
 export function defaultDocumentSettings(): DocumentSettings {
@@ -465,7 +467,7 @@ function documentSettingsPayload(value: unknown, fields: FieldIssue[]): Document
     fields.push({ path: "document_settings", message: "Bitte gültige Dokumenteinstellungen angeben." })
     return defaults
   }
-  unknownFields(value, Object.keys(defaults), "document_settings", fields)
+  unknownFields(value, [...Object.keys(defaults), "place_of_supply"], "document_settings", fields)
   const settings = { ...defaults }
   for (const key of ["subject", "header_text", "footer_text", "contact_person", "cost_center", "tax_exemption_reason"] as const) {
     if (value[key] === undefined) continue
@@ -483,6 +485,7 @@ function documentSettingsPayload(value: unknown, fields: FieldIssue[]): Document
     language: ["de", "en"],
     payment_method: ["bank_transfer", "cash", "direct_debit", "paypal", "credit_card", "netting", "cheque"],
     tax_regime: ["domestic", "domestic_exempt", "reverse_charge", "intra_community", "export", "small_business", "reverse_charge_eu", "non_taxable_abroad", "oss"],
+    place_of_supply: ["domestic"],
   } as const
   for (const key of Object.keys(options) as Array<keyof typeof options>) {
     if (value[key] === undefined) continue
@@ -530,6 +533,9 @@ function documentSettingsPayload(value: unknown, fields: FieldIssue[]): Document
 
   return settings
 }
+
+export const isGermany = (country: unknown) =>
+  typeof country === "string" && ["de", "deutschland", "germany"].includes(country.trim().toLowerCase())
 
 export function isZeroTaxRegime(settings?: DocumentSettings | null) {
   return !!settings?.tax_regime && settings.tax_regime !== "domestic" && settings.tax_regime !== "oss"

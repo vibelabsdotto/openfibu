@@ -18,7 +18,7 @@ import type {
 } from "@/lib/invoices";
 
 /** A document-only copy. Editing the address never updates the contact. */
-function contactRecipient(
+export function contactRecipient(
   contact: InvoiceContact | undefined,
 ): InvoiceRecipient {
   const address =
@@ -68,7 +68,12 @@ export function InvoiceRecipientFields({
         contacts={contacts}
         value={form.contact_id}
         onValue={(contact_id) =>
-          onChange({ ...form, contact_id, recipient: contact_id ? null : { ...recipient } })
+          onChange({
+            ...form,
+            contact_id,
+            recipient: contact_id ? null : { ...recipient },
+            document_settings: { ...form.document_settings, place_of_supply: undefined },
+          })
         }
         issues={issues}
         disabled={disabled || loading}

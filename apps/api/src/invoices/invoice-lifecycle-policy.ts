@@ -5,6 +5,7 @@ import {
   berlinDate,
   EU_REVERSE_CHARGE,
   allowsMissingBuyer,
+  isDomesticSmallBusinessSupply,
   pdfTransitionApplies,
   verifiedInvoicePdf,
   type PdfInvoiceSource,
@@ -69,7 +70,9 @@ export function assertCompletedPdfScope(
     source.pdf_business_case !== 'domestic-standard' ||
     source.pdf_recipient_consent !== true ||
     source.seller_snapshot.country !== 'DE' ||
-    (source.buyer_snapshot.country !== 'DE' && !allowsMissingBuyer(source)) ||
+    (source.buyer_snapshot.country !== 'DE' &&
+      !allowsMissingBuyer(source) &&
+      !isDomesticSmallBusinessSupply(source)) ||
     [source.seller_snapshot.currency, source.buyer_snapshot.currency].some(
       (c) => c !== undefined && c !== 'EUR',
     ) ||

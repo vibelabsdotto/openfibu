@@ -1447,7 +1447,9 @@ export class InvoicesService {
         : { ...item, ...effectivePeriod(header, item) },
     );
     if (header.document_type !== 'quote' && isSmallBusiness(header))
-      header = await this.smallBusinessHeader(tx, header, items, format, dto);
+      header = await this.smallBusinessHeader(tx, header, items, dto);
+    else if (reverseCharge)
+      await this.assertNoSmallBusinessTx(tx, header, items);
     // With monthly_services the discount rule runs here, before pending-tax
     // acceptance, numbering and PDF; the contract registration repeats it.
     if (header.document_type !== 'quote')
@@ -1631,13 +1633,38 @@ export class InvoicesService {
     });
   }
 
+  /** The EU service posts into the recapitulative statement, which a small
+   * business does not file (§ 18a Abs. 4 UStG). */
+  private async assertNoSmallBusinessTx(
+    tx: DbExecutor,
+    header: InvoiceRow,
+    items: ItemRow[],
+  ): Promise<void> {
+    const profiles = await new LegalFormsService(this.databaseService).profiles(
+      tx,
+    );
+    if (
+      items.some(
+        (item) =>
+          profileAt(
+            profiles,
+            str(item.service_period_end) || str(header.delivery_date),
+          )?.vat_status === 'small_business',
+      )
+    )
+      throw new BadRequestException({
+        error: 'small_business_abroad_unsupported',
+        message:
+          'Als Kleinunternehmer lassen sich Dienstleistungen an Unternehmen im Ausland noch nicht abrechnen.',
+      });
+  }
+
   /** § 19 UStG needs a profile that says so on every service date. Without any
    * profile the tax regime stays closed as before. */
   private async smallBusinessHeader(
     tx: DbExecutor,
     header: InvoiceRow,
     items: ItemRow[],
-    format: string,
     dto: FinalizeInvoiceDto,
   ): Promise<InvoiceRow> {
     const profiles = await new LegalFormsService(this.databaseService).profiles(
@@ -1647,12 +1674,6 @@ export class InvoicesService {
       throw new RequiredFieldsError('finalization', [
         issue('document_settings.tax_regime', 'unsupported', 'format'),
       ]);
-    if (format === 'xrechnung')
-      throw new BadRequestException({
-        error: 'small_business_format_unsupported',
-        message:
-          'Kleinunternehmerrechnungen gibt es als PDF oder ZUGFeRD, nicht als XRechnung.',
-      });
     if (dto.monthly_services)
       throw new BadRequestException({
         error: 'small_business_monthly_services_unsupported',
@@ -4822,7 +4843,12 @@ export function buildXrechnungXml(invoice: InvoiceShape): string {
   }
   const sellerCountry = countryCodeOf(seller, 'seller');
   const buyerCountry = countryCodeOf(buyer, 'buyer');
-  if (sellerCountry !== 'DE' || buyerCountry !== 'DE')
+  // § 34a UStDV: tax-free, category E with the reason in words (BR-E-10).
+  const smallBusiness = isSmallBusiness(invoice);
+  if (smallBusiness) assertSmallBusinessScope(invoice, invoice.items);
+  const categoryOf = (rate: number) =>
+    smallBusiness ? 'E' : vatCategoryOf(rate);
+  if (sellerCountry !== 'DE' || (buyerCountry !== 'DE' && !smallBusiness))
     throw new BadRequestException({
       error: 'unsupported_cross_border_tax_case',
     });
@@ -4947,8 +4973,10 @@ export function buildXrechnungXml(invoice: InvoiceShape): string {
   const taxBlocks = [...content.groups]
     .sort((a, b) => a.rate - b.rate)
     .map(({ rate, ...v }) => {
-      const cat = vatCategoryOf(rate);
-      const reason = '';
+      const cat = categoryOf(rate);
+      const reason = smallBusiness
+        ? `\n      <ram:ExemptionReason>${escXml(invoice.document_settings?.tax_exemption_reason?.trim() || SMALL_BUSINESS_STATEMENT)}</ram:ExemptionReason>`
+        : '';
       return `    <ram:ApplicableTradeTax>
       <ram:CalculatedAmount>${formatPlain(v.tax)}</ram:CalculatedAmount>
       <ram:TypeCode>VAT</ram:TypeCode>${reason}
@@ -4962,7 +4990,7 @@ export function buildXrechnungXml(invoice: InvoiceShape): string {
     .map((it, index) => {
       const line = content.lines[index];
       const rate = Number(it.tax_rate);
-      const cat = vatCategoryOf(rate);
+      const cat = categoryOf(rate);
       const qty = String(it.quantity).trim();
       if (!qty || !Number.isFinite(Number(qty))) {
         throw new BadRequestException({ error: 'bad_quantity' });
@@ -4999,7 +5027,7 @@ export function buildXrechnungXml(invoice: InvoiceShape): string {
   const documentAllowances = content.documentAllowances
     .map(
       (allowance) =>
-        `\n      <ram:SpecifiedTradeAllowanceCharge><ram:ChargeIndicator><udt:Indicator>false</udt:Indicator></ram:ChargeIndicator><ram:ActualAmount>${formatPlain(allowance.amount)}</ram:ActualAmount><ram:ReasonCode>95</ram:ReasonCode><ram:Reason>${escXml(allowance.reason)}</ram:Reason><ram:CategoryTradeTax><ram:TypeCode>VAT</ram:TypeCode><ram:CategoryCode>${vatCategoryOf(allowance.rate)}</ram:CategoryCode><ram:RateApplicablePercent>${String(allowance.rate)}</ram:RateApplicablePercent></ram:CategoryTradeTax></ram:SpecifiedTradeAllowanceCharge>`,
+        `\n      <ram:SpecifiedTradeAllowanceCharge><ram:ChargeIndicator><udt:Indicator>false</udt:Indicator></ram:ChargeIndicator><ram:ActualAmount>${formatPlain(allowance.amount)}</ram:ActualAmount><ram:ReasonCode>95</ram:ReasonCode><ram:Reason>${escXml(allowance.reason)}</ram:Reason><ram:CategoryTradeTax><ram:TypeCode>VAT</ram:TypeCode><ram:CategoryCode>${categoryOf(allowance.rate)}</ram:CategoryCode><ram:RateApplicablePercent>${String(allowance.rate)}</ram:RateApplicablePercent></ram:CategoryTradeTax></ram:SpecifiedTradeAllowanceCharge>`,
     )
     .join('');
   const notes = [...content.notes, ...(timingNote ? [timingNote] : [])]

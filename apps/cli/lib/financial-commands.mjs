@@ -232,10 +232,12 @@ export const EU_REVERSE_CHARGE_HELP = `EU-Reverse-Charge (sonstige B2B-Leistung,
 
 Kleinunternehmer (§ 19 UStG): Steht das Firmenprofil am Leistungstag auf Kleinunternehmer, legt
   invoice add den Entwurf mit document_settings.tax_regime small_business an; alle Positionen
-  0 Prozent, die Rechnung trägt den Hinweis auf die Steuerbefreiung. Ausstellen als ZUGFeRD oder
-  PDF (--business-case domestic-standard --recipient-consent true), auch über 250 EUR und nach 2026.
-  Nur Kunden in Deutschland und EUR (small_business_invoice_requirements), keine XRechnung
-  (small_business_format_unsupported), keine Monatsleistungen. Buchung 10000 an 4185. Storno
+  0 Prozent, die Rechnung trägt den Hinweis auf die Steuerbefreiung. Ausstellen als ZUGFeRD, XRechnung
+  oder PDF (--business-case domestic-standard --recipient-consent true), auch über 250 EUR und nach 2026.
+  Kunde im Ausland: nur, wenn der Ort der Leistung Deutschland ist. Im Entwurf ausdrücklich angeben:
+  document_settings.place_of_supply domestic (sonst small_business_invoice_requirements). Dienstleistungen
+  an Unternehmen im Ausland gehören nicht dazu (§ 3a Abs. 2 UStG, small_business_abroad_unsupported).
+  Nur EUR, keine Monatsleistungen. Buchung 10000 an 4185. Storno
   einer unbezahlten Rechnung geht, Rückzahlung noch nicht (small_business_refund_unsupported).`;
 
 export const INVOICE_ZUGFERD_HELP = `ZUGFeRD im bestehenden Rechnungsweg:

@@ -111,7 +111,11 @@ export function mapInvoiceToFacturX(
     : smallBusiness
       ? ('E' as const)
       : ('S' as const);
-  if (sellerCountry !== 'DE' || (buyerCountry !== 'DE' && !reverseCharge)) {
+  // The scope check above covers customers abroad of a small business.
+  if (
+    sellerCountry !== 'DE' ||
+    (buyerCountry !== 'DE' && !reverseCharge && !smallBusiness)
+  ) {
     throw new BadRequestException({
       error: 'unsupported_cross_border_tax_case',
     });

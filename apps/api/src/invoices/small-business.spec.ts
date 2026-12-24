@@ -4,6 +4,7 @@ import {
   smallBusinessInvoiceIssues,
   smallBusinessSettings,
 } from './small-business';
+import { buildXrechnungXml } from './invoices.service';
 import { buildZugferdXml } from './zugferd-format';
 
 /** Rechnung nach § 19 UStG, § 34a UStDV. Rein rechnerisch, ohne Datenbank. */
@@ -76,10 +77,31 @@ describe('small business invoice', () => {
       [{ tax_rate: '19' }],
     ).map((i) => i.path);
     expect(paths).toEqual([
-      'buyer_snapshot.country',
+      'document_settings.place_of_supply',
       'pending_tax',
       'items.0.tax_rate',
     ]);
+  });
+
+  it('writes category E into XRechnung and takes a customer abroad only with the stated place', () => {
+    const abroad = (place_of_supply?: 'domestic') =>
+      buildXrechnungXml({
+        ...invoice,
+        buyer_snapshot: {
+          ...invoice.buyer_snapshot,
+          country: 'AT',
+          email: 'kunde@example.org',
+          buyer_reference: 'R-1',
+        },
+        document_settings: { ...invoice.document_settings, place_of_supply },
+      });
+    const xml = abroad('domestic');
+    expect(xml).toContain(
+      `<ram:TypeCode>VAT</ram:TypeCode>\n      <ram:ExemptionReason>${SMALL_BUSINESS_STATEMENT}</ram:ExemptionReason>`,
+    );
+    expect(xml).not.toContain('<ram:CategoryCode>S</ram:CategoryCode>');
+    expect(xml).toContain('<ram:CountryID>AT</ram:CountryID>');
+    expect(() => abroad()).toThrow();
   });
 
   it('presets the exemption only where nothing else was chosen', () => {
