@@ -1,7 +1,7 @@
-"use client"
+import { lazy } from "react"
 
 import { useCallback, useEffect, useMemo, useState } from "react"
-import { useSearchParams } from "next/navigation"
+import { useSearchParams } from "@/lib/navigation"
 import { useTable } from "@tanstack/react-table"
 import {
   ChevronLeftIcon,
@@ -63,10 +63,10 @@ import { toast } from "@/components/ui/toast"
 import { useInvoiceList } from "./use-invoice-list"
 import { invoiceError, invoiceRequest, useInvoiceOwner, type InvoiceOwner } from "@/lib/invoice-api"
 import { RemovalRecovery } from "@/components/removal/removal-workflow"
-import { InvoiceDrawer } from "./invoice-drawer"
-import { QuoteEditor } from "./quote-editor"
-import { TemplatesTab } from "./templates-tab"
-import { RemindersTab } from "./reminders-tab"
+const InvoiceDrawer = lazy(() => import("./invoice-drawer").then(module => ({default: module.InvoiceDrawer})))
+const QuoteEditor = lazy(() => import("./quote-editor").then(module => ({default: module.QuoteEditor})))
+const TemplatesTab = lazy(() => import("./templates-tab").then(module => ({default: module.TemplatesTab})))
+const RemindersTab = lazy(() => import("./reminders-tab").then(module => ({default: module.RemindersTab})))
 import { TaxSupplementBulk } from "./tax-supplement-bulk"
 import {
   invoiceStatusFilters,

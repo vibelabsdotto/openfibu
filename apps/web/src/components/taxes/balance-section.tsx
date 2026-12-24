@@ -1,7 +1,7 @@
 "use client"
 
 import { Fragment, useEffect, useState } from "react"
-import Link from "next/link"
+import Link from "@/lib/navigation"
 import { AlertCircleIcon, ChevronLeftIcon, ChevronRightIcon, RefreshCwIcon } from "lucide-react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"

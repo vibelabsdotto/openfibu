@@ -1,4 +1,4 @@
-"use client";
+import { lazy } from "react"
 
 import { useCallback, useState } from "react";
 import { PlusIcon } from "lucide-react";
@@ -8,8 +8,8 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "@/components/ui/toast";
-import { ContactDrawer } from "./contact-drawer";
-import { ProductDrawer } from "./product-drawer";
+const ContactDrawer = lazy(() => import("./contact-drawer").then(module => ({default: module.ContactDrawer})))
+const ProductDrawer = lazy(() => import("./product-drawer").then(module => ({default: module.ProductDrawer})))
 import { CompanyDataTable, type CompanyArea } from "./company-data-table";
 import { useCompanyData } from "./use-company-data";
 import { RemovalRecovery } from "@/components/removal/removal-workflow";

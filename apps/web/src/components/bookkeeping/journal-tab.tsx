@@ -1,7 +1,7 @@
 "use client"
 
 import { Fragment, useCallback, useMemo, useRef, useState } from "react"
-import Link from "next/link"
+import Link from "@/lib/navigation"
 import { useTable } from "@tanstack/react-table"
 import { ListFilterIcon, LockIcon, LockKeyholeIcon, LockOpenIcon, RefreshCwIcon, SearchIcon, XIcon } from "lucide-react"
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert"

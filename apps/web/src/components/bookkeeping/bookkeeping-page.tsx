@@ -1,16 +1,17 @@
-"use client"
+import { lazy } from "react"
+import { useRouter } from "@tanstack/react-router"
 
 import { useEffect, useMemo, useState } from "react"
-import { useSearchParams } from "next/navigation"
+import { useSearchParams } from "@/lib/navigation"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { authClient } from "@/lib/auth-client"
 import { bookkeepingError, currentBookkeepingOwner, ownerKey, type BookkeepingOwner } from "@/lib/bookkeeping-api"
-import { AssetsTab } from "./assets-tab"
-import { ClosingsSection } from "./closings-section"
-import { MonthsTab } from "./months-tab"
+const AssetsTab = lazy(() => import("./assets-tab").then(module => ({default: module.AssetsTab})))
+const ClosingsSection = lazy(() => import("./closings-section").then(module => ({default: module.ClosingsSection})))
+const MonthsTab = lazy(() => import("./months-tab").then(module => ({default: module.MonthsTab})))
 import { JournalTab } from "./journal-tab"
 
 export function BookkeepingPage({ userId, year }: { userId: string; year: number }) {
@@ -38,6 +39,7 @@ const tabs = ["journal", "months", "assets", "closing"] as const
 type Tab = typeof tabs[number]
 /** Route contract: `?tab=months&month=YYYY-MM`, `?tab=closing`, `?booking=<id>` opens a journal entry. */
 function BookkeepingContent({ owner, year }: { owner: BookkeepingOwner; year: number }) {
+  const router = useRouter()
   const params = useSearchParams()
   const requested = params.get("tab")
   const month = params.get("month")
@@ -47,7 +49,7 @@ function BookkeepingContent({ owner, year }: { owner: BookkeepingOwner; year: nu
   function navigate(next: Record<string, string | null>) {
     const url = new URL(window.location.href)
     for (const [key, value] of Object.entries(next)) { if (value) url.searchParams.set(key, value); else url.searchParams.delete(key) }
-    window.history.replaceState(window.history.state, "", url)
+    void router.navigate({href:url.pathname+url.search, replace:true, resetScroll:false})
   }
   return <div className="mx-auto flex w-full max-w-7xl flex-col gap-6 p-4 md:p-8">
     <h1 id="bookkeeping-title" tabIndex={-1} className="text-2xl font-semibold tracking-tight outline-none">Buchhaltung</h1>

@@ -1,8 +1,7 @@
 "use client"
 
 import { useRef, useState, type FormEvent } from "react"
-import Link from "next/link"
-import { useRouter } from "next/navigation"
+import Link from "@/lib/navigation"
 import { cn } from "cn"
 import { authClient } from "@/lib/auth-client"
 import { Alert, AlertDescription } from "@/components/ui/alert"
@@ -28,7 +27,6 @@ export function LoginForm({
   passwordReset = false,
   ...props
 }: React.ComponentProps<"div"> & { passwordReset?: boolean }) {
-  const router = useRouter()
   const submitting = useRef(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -55,8 +53,7 @@ export function LoginForm({
         return
       }
       if (!result.data?.user) throw new Error("Missing authenticated user")
-      router.replace("/")
-      router.refresh()
+      window.location.replace("/")
     } catch {
       setError("Anmeldung ist gerade nicht möglich. Bitte versuche es erneut.")
     } finally {

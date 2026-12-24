@@ -1,13 +1,19 @@
 // @vitest-environment jsdom
+import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } from "@tanstack/react-router"
 // Offline navigation and local-management regressions. All responses are fixtures.
 import { createElement } from "react"
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { cleanup, fireEvent, render as mount, screen, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { BankingSettings } from "@/components/banking/banking-settings"
 import { TransactionsPage } from "@/components/banking/transactions-page"
 import { bankingRequest, currentBankingOwner, loadBankConnections, type BankConnection, type BankingStatus } from "@/lib/banking-api"
 
 vi.mock("@/lib/banking-api", async (original) => ({ ...await original<typeof import("@/lib/banking-api")>(), bankingRequest: vi.fn(), currentBankingOwner: vi.fn(), loadBankConnections: vi.fn() }))
+function render(element: React.ReactElement) {
+  const routeTree = createRootRoute({component: () => element})
+  const router = createRouter({routeTree, history: createMemoryHistory({initialEntries:["/"]})})
+  return mount(createElement(RouterProvider, {router}))
+}
 const owner = { userId: "fixture-owner", tenantId: "fixture-tenant", sessionId: "fixture-session" }
 const status: BankingStatus = { configured: false, can_manage: true, reason: "fints_product_id_missing", product_version: "0.1.0", pin_storage: "memory_only" }
 const connection: BankConnection = { id: "fixture-connection", name: "Offline-Fixturebank", bank_id: "12345678", bank_url: "https://bank.example/fints", user_id_hint: "", status: "connected", selected_tan_method_id: null, selected_tan_media_name: null, last_sync_at: null, accounts: [] }

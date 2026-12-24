@@ -1,7 +1,7 @@
 "use client"
 
 import { useId, useRef, type ComponentProps } from "react"
-import Link from "next/link"
+import Link from "@/lib/navigation"
 import { ArrowRightIcon, EllipsisIcon, EyeIcon, Trash2Icon, Undo2Icon } from "lucide-react"
 import { RemovalAction } from "@/components/removal/removal-workflow"
 import { type RemovalBlockLink } from "@/lib/removal-api"

@@ -1,3 +1,4 @@
+import {apiFetch} from "./changes"
 import { useMemo } from "react"
 import { authClient } from "@/lib/auth-client"
 import { readAuthSession } from "@/lib/auth-session"
@@ -42,7 +43,7 @@ export async function invoiceRequest<T>(
     signal?: AbortSignal
   } = {},
 ): Promise<T> {
-  const response = await fetch(path, {
+  const response = await apiFetch(path, {
     method: options.method ?? "GET",
     credentials: "same-origin",
     cache: "no-store",

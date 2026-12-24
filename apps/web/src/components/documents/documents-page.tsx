@@ -1,5 +1,6 @@
-"use client"
+import { lazy } from "react"
 
+import {useQueryClient} from "@tanstack/react-query"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useTable } from "@tanstack/react-table"
 import {
@@ -62,7 +63,7 @@ import {
   type DocumentOwner,
 } from "@/lib/document-api"
 import { type DocumentRecord, type DocumentView } from "@/lib/documents"
-import { DocumentDrawer } from "./document-drawer"
+const DocumentDrawer = lazy(() => import("./document-drawer").then(module => ({default: module.DocumentDrawer})))
 import { DocumentDelete, type DocumentDeleteGuard } from "./document-delete"
 import {
   documentTableColumns,
@@ -130,6 +131,7 @@ function DocumentsWorkspace({ userId, sessionOwnerKey, sessionStatus }: {
 }) {
   const [revision, setRevision] = useState(0)
 
+  const client = useQueryClient()
   const [resource, setResource] = useState<DocumentResource | null>(null)
   const [selection, setSelection] = useState<DocumentSelection | null>(null)
   const [deleteSelection, setDeleteSelection] = useState<{ document: DocumentRecord; opener: HTMLElement; owner: DocumentOwner } | null>(null)
@@ -154,7 +156,7 @@ function DocumentsWorkspace({ userId, sessionOwnerKey, sessionStatus }: {
     let active = true
     async function load() {
       try {
-        const result = await listDocuments(userId, controller.signal)
+        const result = await client.fetchQuery({queryKey:["documents",sessionOwnerKey],staleTime:revision ? 0 : 20000,queryFn:({signal})=>listDocuments(userId,signal)})
         if (!active || controller.signal.aborted) return
         if (ownerKey(result.owner) !== sessionOwnerKey)
           throw new Error("Du bist inzwischen mit einem anderen Konto angemeldet. Bitte lade die Seite neu.")
@@ -199,7 +201,7 @@ function DocumentsWorkspace({ userId, sessionOwnerKey, sessionStatus }: {
       controller.abort()
       clearTimeout(timeout)
     }
-  }, [revision, userId, sessionOwnerKey, sessionStatus])
+  }, [client, revision, userId, sessionOwnerKey, sessionStatus])
 
   useEffect(() => {
     const urls = downloads.current

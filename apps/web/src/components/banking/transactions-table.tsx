@@ -1,4 +1,5 @@
-"use client"
+import { useResource } from "@/lib/resources"
+
 
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { cn } from "cn"
@@ -57,12 +58,6 @@ export function TransactionsTable({ today, owner, onOpenDetail, revision: extern
   const [sorting, setSorting] = useState<{ column: "booking_date" | "amount"; direction: "asc" | "desc" }>({ column: "booking_date", direction: "desc" })
   const [expanded, setExpanded] = useState(false)
   const [revision, setRevision] = useState(0)
-  const [accounts, setAccounts] = useState<BankAccountOption[] | null>(null)
-  const [result, setResult] = useState<{ key: object; data: BankTransactionList | null; error: string | null } | null>(null)
-  const key = useMemo(
-    () => ({ filters, page, sorting, revision, externalRevision, owner }),
-    [filters, page, sorting, revision, externalRevision, owner],
-  )
   const invalidDates = !!filters.from && !!filters.to && filters.from > filters.to
   const query = useMemo(() => {
     const params = new URLSearchParams({ page: String(page), limit: String(pageSize) })
@@ -79,37 +74,17 @@ export function TransactionsTable({ today, owner, onOpenDetail, revision: extern
     return `/v1/bookings/bank-transactions?${params}`
   }, [filters, page, sorting])
 
-  useEffect(() => {
-    const controller = new AbortController()
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30000)])
-    void (owner ? bookkeepingRequest<unknown>(owner, "/v1/bank-accounts", signal) : transactionsRequest<unknown>("/v1/bank-accounts", { signal })).then((value) => {
-      if (!controller.signal.aborted && Array.isArray(value)) setAccounts(value as BankAccountOption[])
-    }).catch(() => { /* Die Kontenauswahl ist optional; die Liste bleibt nutzbar. */ })
-    return () => controller.abort()
-  }, [revision, owner])
-
-  useEffect(() => {
-    if (invalidDates) return
-    const controller = new AbortController()
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30000)])
-    // Der Aufruf steht in der Kette, damit auch ein synchroner Guard-Fehler
-    // den Ladezustand nicht dauerhaft blockiert.
-    void Promise.resolve()
-      .then(() => owner ? bookkeepingRequest<unknown>(owner, query, signal) : transactionsRequest<unknown>(query, { signal }))
-      .then((value) => {
-        if (controller.signal.aborted) return
-        if (!validBankList(value) || value.items.some((row) => !!row.archived !== (filters.archive === "archived"))) throw new Error("Die Umsatzliste konnte nicht bestätigt werden.")
-        setResult({ key, data: value, error: null })
-      })
-      .catch((cause) => {
-        if (!controller.signal.aborted) setResult({ key, data: null, error: owner ? bookkeepingError(cause) : bankingError(cause) })
-      })
-    return () => controller.abort()
-  }, [query, key, revision, invalidDates, externalRevision, filters.archive, owner])
-
-  const current = result?.key === key ? result : null
-  const loading = !invalidDates && !current
-  const data = current?.data ?? null
+  const read = (path:string,signal:AbortSignal)=>owner ? bookkeepingRequest<unknown>(owner,path,signal) : transactionsRequest<unknown>(path,{signal})
+  const {data:accounts} = useResource(["bank",owner,"accounts"],revision,true,async signal=>{
+    const result = await read("/v1/bank-accounts",signal)
+    return Array.isArray(result) ? result as BankAccountOption[] : null
+  },bankingError)
+  const current = useResource(["bank",owner,query],revision+externalRevision,!invalidDates,async signal=>{
+    const value = await read(query,signal)
+    if (!validBankList(value) || value.items.some(row=>!!row.archived !== (filters.archive==="archived"))) throw new Error("Die Umsatzliste konnte nicht bestätigt werden.")
+    return value
+  },owner ? bookkeepingError : bankingError)
+  const {data,loading} = current
   const rows = data?.items ?? []
   const pages = data ? Math.max(1, Math.ceil(data.total / data.page_size)) : 1
   const hasFilters = Object.values(filters).some((value, index) => value !== Object.values(initialFilters)[index])

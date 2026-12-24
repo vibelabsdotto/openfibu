@@ -9,7 +9,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import Link from "next/link";
+import Link from "@/lib/navigation";
 import { ArrowRightIcon, CheckIcon, CopyIcon, SaveIcon } from "lucide-react";
 import { useRemovalPending } from "@/components/removal/removal-workflow";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";

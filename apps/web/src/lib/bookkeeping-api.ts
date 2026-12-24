@@ -1,3 +1,4 @@
+import {apiFetch} from "./changes"
 import { readAuthSession } from "@/lib/auth-session"
 import { confirmedRead } from "@/lib/session-check"
 import { sameTaxFields, taxModelIssueLabels, validTaxFields, type TaxFields } from "@/lib/tax-model"
@@ -134,7 +135,7 @@ export async function bookkeepingRequest<T>(owner: BookkeepingOwner, path: strin
     return result
   }
   await currentBookkeepingOwner(owner.userId, owner, signal)
-  const response = await fetch(path, { method, signal, credentials: "same-origin", mode: "same-origin", redirect: "error", cache: "no-store", ...(body ? { body: JSON.stringify(body), headers: { "Content-Type": "application/json" } } : {}) })
+  const response = await apiFetch(path, { method, signal, credentials: "same-origin", mode: "same-origin", redirect: "error", cache: "no-store", ...(body ? { body: JSON.stringify(body), headers: { "Content-Type": "application/json" } } : {}) })
   if (!response.ok) {
     const data = await response.json().catch(() => null)
     await currentBookkeepingOwner(owner.userId, owner, signal)

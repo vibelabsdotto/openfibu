@@ -1,7 +1,7 @@
 "use client"
 
-import Link from "next/link"
-import { usePathname } from "next/navigation"
+import Link from "@/lib/navigation"
+import { usePathname } from "@/lib/navigation"
 import { Building2Icon, LandmarkIcon, UserRoundIcon, UsersIcon } from "lucide-react"
 import { cn } from "cn"
 import { buttonVariants } from "@/components/ui/button"

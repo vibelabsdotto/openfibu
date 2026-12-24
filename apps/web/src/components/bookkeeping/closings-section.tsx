@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react"
-import Link from "next/link"
+import Link from "@/lib/navigation"
 import { ChevronRightIcon, DownloadIcon, FilePlusIcon, RefreshCwIcon } from "lucide-react"
 import { BookkeepingDrawer, ResourceState } from "@/components/bookkeeping/bookkeeping-shared"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"

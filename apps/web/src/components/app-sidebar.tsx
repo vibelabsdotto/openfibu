@@ -1,8 +1,8 @@
 "use client"
 
 import * as React from "react"
-import Link from "next/link"
-import { usePathname } from "next/navigation"
+import Link from "@/lib/navigation"
+import { usePathname } from "@/lib/navigation"
 import {
   ArrowRightLeftIcon,
   BookOpenIcon,
@@ -87,7 +87,7 @@ export function AppSidebar({ user, ...props }: React.ComponentProps<typeof Sideb
               <SidebarMenuButton
                 size="lg"
                 className="flex-1"
-                render={<Link href="/" aria-label="OpenFibu, zur Übersicht" onNavigate={() => setOpenMobile(false)} />}
+                render={<Link href="/" aria-label="OpenFibu, zur Übersicht" onClick={() => setOpenMobile(false)} />}
               >
                 <OpenFibuLogo className="size-8!" />
                 <span className="font-semibold">OpenFibu</span>
@@ -117,7 +117,7 @@ export function AppSidebar({ user, ...props }: React.ComponentProps<typeof Sideb
                         <Link
                           href={item.href}
                           aria-current={isActive(item.href) ? "page" : undefined}
-                          onNavigate={() => setOpenMobile(false)}
+                          onClick={() => setOpenMobile(false)}
                         />
                       }
                     >
@@ -140,7 +140,7 @@ export function AppSidebar({ user, ...props }: React.ComponentProps<typeof Sideb
                   <Link
                     href="/settings/company"
                     aria-current={isActive("/settings") ? "page" : undefined}
-                    onNavigate={() => setOpenMobile(false)}
+                    onClick={() => setOpenMobile(false)}
                   />
                 }
               >

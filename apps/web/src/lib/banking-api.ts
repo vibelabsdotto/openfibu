@@ -1,3 +1,4 @@
+import {apiFetch} from "./changes"
 import { readAuthSession } from "@/lib/auth-session"
 import { confirmedRead } from "@/lib/session-check"
 export type PageResult<T> = { items: T[]; total: number }
@@ -27,7 +28,7 @@ export async function transactionsRequest<T>(path: string, options: { method?: "
   const allowed = path.startsWith("/v1/bookings") || path.startsWith("/v1/bank-accounts")
   if (!allowed) throw new Error("Ungültiger Umsatz-API-Pfad.")
   const timeout = AbortSignal.timeout(bankingRequestTimeout)
-  const response = await fetch(path, {
+  const response = await apiFetch(path, {
     method: options.method ?? "GET", credentials: "same-origin", cache: "no-store", redirect: "error",
     signal: options.signal ? AbortSignal.any([options.signal, timeout]) : timeout,
     ...(options.body !== undefined ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(options.body) } : {}),
@@ -103,7 +104,7 @@ export function bankingError(error: unknown): string {
 export async function bankingRequest<T>(path: string, options: { method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; body?: unknown; signal?: AbortSignal; keepalive?: boolean } = {}): Promise<T> {
   if (!path.startsWith("/v1/banking/") && path !== "/v1/bank-accounts" && !path.startsWith("/v1/bank-accounts?")) throw new Error("Ungültiger Banking-API-Pfad.")
   const timeout = AbortSignal.timeout(bankingRequestTimeout)
-  const response = await fetch(path, {
+  const response = await apiFetch(path, {
     method: options.method ?? "GET", credentials: "same-origin", cache: "no-store", redirect: "error",
     signal: options.signal ? AbortSignal.any([options.signal, timeout]) : timeout,
     keepalive: options.keepalive ?? false,

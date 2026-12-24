@@ -54,7 +54,6 @@ function LoadedPreview({ documentId, file, owner, renderDownload }: PreviewProps
     {result.type === "pdf" ? <iframe src={`${result.url}#toolbar=0&navpanes=0&view=FitH`} title={`Originalbeleg ${result.filename}`} referrerPolicy="no-referrer" className="min-h-72 w-full flex-1 rounded-lg border bg-muted" />
       : result.type === "image" ? <div className="min-h-0 flex-1 overflow-auto rounded-lg border bg-muted/25 p-2">
         {/* Original blob stays private and must not go through the image optimizer. */}
-        {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src={result.url} alt={`Originalbeleg ${result.filename}`} className="mx-auto h-auto max-w-full object-contain" />
       </div>
       : <Empty className="min-h-72"><EmptyHeader><EmptyMedia variant="icon"><FileTextIcon /></EmptyMedia><EmptyTitle>Keine Vorschau für dieses Format</EmptyTitle><EmptyDescription>XML-, Text- und ZIP-Dateien zeigt OpenFibu nicht an. Lade das Original herunter, um es zu öffnen.</EmptyDescription></EmptyHeader></Empty>}

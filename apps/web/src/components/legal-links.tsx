@@ -8,8 +8,8 @@ function legalUrl(value: string | undefined, fallback: string): string {
 }
 
 const links = [
-  { href: legalUrl(process.env.NEXT_PUBLIC_IMPRINT_URL, "https://vibelabs.to/de/imprint"), label: "Impressum" },
-  { href: legalUrl(process.env.NEXT_PUBLIC_PRIVACY_URL, "https://vibelabs.to/de/privacy#openfibu"), label: "Datenschutz" },
+  { href: legalUrl(import.meta.env.PUBLIC_IMPRINT_URL, "https://vibelabs.to/de/imprint"), label: "Impressum" },
+  { href: legalUrl(import.meta.env.PUBLIC_PRIVACY_URL, "https://vibelabs.to/de/privacy#openfibu"), label: "Datenschutz" },
 ]
 
 export function LegalLinks({

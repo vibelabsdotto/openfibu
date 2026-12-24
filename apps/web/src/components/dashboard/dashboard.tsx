@@ -1,14 +1,14 @@
-"use client"
+import { lazy } from "react"
 
 import { useState, useTransition } from "react"
-import { useRouter } from "next/navigation"
+import { useQueryClient } from "@tanstack/react-query"
 import { FilePlus2Icon, RefreshCwIcon, UploadIcon } from "lucide-react"
 import { cn } from "cn"
 import { Button } from "@/components/ui/button"
 import { toast } from "@/components/ui/toast"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { InvoiceDrawer } from "@/components/invoices/invoice-drawer"
-import { DocumentDrawer } from "@/components/documents/document-drawer"
+const InvoiceDrawer = lazy(() => import("@/components/invoices/invoice-drawer").then(module => ({default: module.InvoiceDrawer})))
+const DocumentDrawer = lazy(() => import("@/components/documents/document-drawer").then(module => ({default: module.DocumentDrawer})))
 import { FinancialOverview } from "./financial-overview"
 import { CustomerRanking, OutstandingInvoices } from "./invoice-cards"
 import { TaxOverview } from "./tax-overview"
@@ -30,7 +30,7 @@ export function Dashboard({
   today: string
   invoices: DashboardResource<InvoiceSummary[]>
 }) {
-  const router = useRouter()
+  const router = useQueryClient()
   const [revision, setRevision] = useState(0)
   const [refreshing, startTransition] = useTransition()
   const [creation, setCreation] = useState<{
@@ -44,7 +44,7 @@ export function Dashboard({
 
   function refresh() {
     setRevision((value) => value + 1)
-    startTransition(() => router.refresh())
+    startTransition(() => router.invalidateQueries({queryKey:["dashboard"]}))
   }
 
   function saved(message: string) {

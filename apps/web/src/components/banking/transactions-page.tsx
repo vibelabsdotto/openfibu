@@ -1,6 +1,9 @@
-"use client"
+import { lazy } from "react"
+import { useResource } from "@/lib/resources"
+import {confirmedRead} from "@/lib/session-check"
+import {useRouter} from "@tanstack/react-router"
 
-import { usePathname, useRouter, useSearchParams } from "next/navigation"
+import { usePathname, useSearchParams } from "@/lib/navigation"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { ChevronLeftIcon, ChevronRightIcon, DownloadIcon, LandmarkIcon, RefreshCwIcon } from "lucide-react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -21,14 +24,14 @@ import { toast } from "@/components/ui/toast"
 import { RemovalRecovery } from "@/components/removal/removal-workflow"
 import { formatDateTime } from "@/lib/format"
 import { BankingRowMenu } from "./banking-row-menu"
-import { BankingSettings } from "./banking-settings"
+const BankingSettings = lazy(() => import("./banking-settings").then(module => ({default: module.BankingSettings})))
 import {
   bankingConfigurationMessage, bankingError, bankingRequest, currentBankingOwner,
   type BankConnection, type BankingOwner, type BankingStatus, type ImportSummary, type PageResult,
 } from "@/lib/banking-api"
-import { BankingOperationDialog } from "./banking-operation-dialog"
+const BankingOperationDialog = lazy(() => import("./banking-operation-dialog").then(module => ({default: module.BankingOperationDialog})))
 import { ImportPreview, formatBankDate, importStatusLabels, type ImportFilters } from "./import-preview"
-import { TransactionDrawer } from "./transaction-drawer"
+const TransactionDrawer = lazy(() => import("./transaction-drawer").then(module => ({default: module.TransactionDrawer})))
 import { TransactionsTable } from "./transactions-table"
 import { useBankingAccess } from "./use-banking-access"
 
@@ -59,33 +62,11 @@ export function bankSyncValidation(connection: BankConnection | undefined, accou
 }
 
 function useBankingList<T>(path: string, userId: string, owner: BankingOwner, revision: number) {
-  const [result, setResult] = useState<{ path: string; revision: number; data: PageResult<T> | null; error: string | null } | null>(null)
-  useEffect(() => {
-    const controller = new AbortController()
-    const invalidate = () => { controller.abort(); setResult(null) }
-    window.addEventListener("va-banking-invalidated", invalidate)
-    async function load() {
-      try {
-        await currentBankingOwner(userId, owner, controller.signal)
-        controller.signal.throwIfAborted()
-        const data = await bankingRequest<PageResult<T>>(path, { signal: controller.signal })
-        controller.signal.throwIfAborted()
-        await currentBankingOwner(userId, owner, controller.signal)
-        controller.signal.throwIfAborted()
-        if (!Array.isArray(data.items) || !Number.isInteger(data.total) || data.total < data.items.length) throw new Error("Die Liste konnte nicht vollständig gelesen werden.")
-        setResult({ path, revision, data, error: null })
-      } catch (cause) {
-        if (!controller.signal.aborted) setResult({ path, revision, data: null, error: bankingError(cause) })
-      }
-    }
-    void load()
-    return () => { controller.abort(); window.removeEventListener("va-banking-invalidated", invalidate) }
-  }, [path, userId, owner, revision])
-  return {
-    data: result?.path === path ? result.data : null,
-    error: result?.path === path && result.revision === revision ? result.error : null,
-    loading: result?.path !== path || result?.revision !== revision,
-  }
+  return useResource(["bank",owner,path],revision,true,async signal=>{
+    const data = await confirmedRead(bankingRequest<PageResult<T>>(path,{signal}),currentBankingOwner(userId,owner,signal))
+    if (!Array.isArray(data.items) || !Number.isInteger(data.total) || data.total < data.items.length) throw new Error("Die Liste konnte nicht vollständig gelesen werden.")
+    return data
+  },bankingError)
 }
 
 function BankingLoading({ label }: { label: string }) {
@@ -114,7 +95,7 @@ export function TransactionsPage({ userId, today }: { userId: string; today: str
     const query = new URLSearchParams(params.toString())
     for (const [name, value] of Object.entries(next)) { if (value === null) query.delete(name); else query.set(name, value) }
     const text = query.toString()
-    router.replace(text ? `${pathname}?${text}` : pathname, { scroll: false })
+    void router.navigate({href:text ? `${pathname}?${text}` : pathname,replace:true,resetScroll:false})
   }
   const setTab = (value: string) => navigate({ tab: value === "transactions" ? null : value, id: null, import: null })
   const [selection, setSelection] = useState<{ id: string; opener: HTMLElement; ownerKey: string; intent?: "document" } | null>(null)

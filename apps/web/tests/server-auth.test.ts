@@ -3,8 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getSession } from "@/lib/server-auth";
 
 const state = vi.hoisted(() => ({ cookie: "", fetch: vi.fn() }));
-vi.mock("server-only", () => ({}));
-vi.mock("next/headers", () => ({ cookies: async () => ({ toString: () => state.cookie }) }));
+vi.mock("@tanstack/react-start/server", () => ({ getRequestHeader: () => state.cookie }));
 const user = { id: "test-user", email: "test@example.invalid", name: "Test User" };
 beforeEach(() => { state.cookie = "test-session=synthetic"; vi.stubGlobal("fetch", state.fetch); vi.stubEnv("API_URL", "http://localhost:3120"); });
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
@@ -17,7 +16,7 @@ describe("server-side session verification", () => {
   });
   it("forwards cookies only to the configured backend and disables caching", async () => {
     state.fetch.mockResolvedValue(Response.json({ session: { id: "session" }, user }));
-    expect(await getSession()).toEqual({ user });
+    expect(await getSession()).toMatchObject({ user });
     expect(state.fetch).toHaveBeenCalledWith("http://localhost:3120/api/auth/get-session", expect.objectContaining({ headers: { cookie: state.cookie }, cache: "no-store", redirect: "error" }));
   });
   it.each([null, { session: null, user }, { session: {}, user: { ...user, disabled: true } }, { session: {}, user: { ...user, id: 123 } }])("rejects missing, disabled or malformed sessions", async data => {

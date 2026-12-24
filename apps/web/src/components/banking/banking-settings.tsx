@@ -1,6 +1,6 @@
 "use client"
 
-import Link from "next/link"
+import Link from "@/lib/navigation"
 import { cn } from "cn"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { ChevronDownIcon, EllipsisIcon, KeyRoundIcon, LockKeyholeIcon, Trash2Icon, LandmarkIcon, PencilIcon, PlusIcon, RefreshCwIcon, RotateCcwIcon, UnplugIcon } from "lucide-react"

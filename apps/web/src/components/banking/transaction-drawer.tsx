@@ -1,7 +1,7 @@
 "use client"
 import { RemovalAction, useRemovalPending } from "@/components/removal/removal-workflow"
 
-import Link from "next/link"
+import Link from "@/lib/navigation"
 import { useEffect, useMemo, useState } from "react"
 import { cn } from "cn"
 import { CalendarCheckIcon, ChevronDownIcon, FileTextIcon, FileUpIcon, LightbulbIcon, LockKeyholeIcon, PlusIcon, RefreshCwIcon } from "lucide-react"

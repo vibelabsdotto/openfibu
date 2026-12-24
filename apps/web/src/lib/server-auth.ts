@@ -1,5 +1,5 @@
-import "server-only";
-import { cookies } from "next/headers";
+
+import { getRequestHeader } from "@tanstack/react-start/server";
 
 export type SessionUser = { id: string; email: string; name: string };
 
@@ -7,8 +7,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
-export async function getSession(): Promise<{ user: SessionUser } | null> {
-  const cookie = (await cookies()).toString();
+export async function getSession(): Promise<{ user: SessionUser; scope: string } | null> {
+  const cookie = getRequestHeader("cookie") ?? "";
   if (!cookie) return null;
 
   try {
@@ -25,7 +25,7 @@ export async function getSession(): Promise<{ user: SessionUser } | null> {
     if (!isRecord(data) || !isRecord(data.session) || !isRecord(data.user)) return null;
     const user = data.user;
     if (typeof user.id !== "string" || !user.id || typeof user.email !== "string" || !user.email || user.disabled === true) return null;
-    return { user: { id: user.id, email: user.email, name: typeof user.name === "string" && user.name ? user.name : user.email } };
+    return { scope: JSON.stringify([user.id, user.tenantId, data.session.id]), user: { id: user.id, email: user.email, name: typeof user.name === "string" && user.name ? user.name : user.email } };
   } catch {
     // A backend outage is not a logout. Never expose cookie/transport details.
     throw new Error("Anmeldung konnte nicht geprüft werden.");

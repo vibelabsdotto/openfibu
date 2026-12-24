@@ -1,7 +1,7 @@
 "use client"
 
 import { useRef, useState } from "react"
-import { useRouter } from "next/navigation"
+import { useRouter } from "@tanstack/react-router"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
@@ -62,7 +62,7 @@ function NameForm({ name, email }: { name: string; email: string }) {
         return
       }
       toast.add({ title: "Name gespeichert", type: "success", timeout: 4000 })
-      router.refresh()
+      void router.invalidate()
     } catch {
       setError("Der Name ließ sich nicht speichern. Prüfe deine Verbindung und versuche es noch einmal.")
     } finally {
