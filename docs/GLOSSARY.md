@@ -128,6 +128,9 @@ Rechnungsbetrag, bereits buchhalterisch realisierter Betrag und Zahlungsstand si
 ## Jahresabschluss, Stand, Mappe und Einreichung
 
 - **Stand:** festgehaltene Version des Jahresabschlusses mit allen Zahlen, Antworten und Unterlagen. Sie ändert sich nicht mehr. Ändern sich danach Buchungen oder Antworten, gilt sie nicht mehr und eine neue Version ist nötig.
+- **E-Bilanz:** Bilanz, GuV und Konten eines Stands als Datei nach der amtlichen Taxonomie. Sie rechnet nicht neu.
+- **Testsendung:** Sendung mit Testmerker. Sie gilt beim Finanzamt nicht als Abgabe und erzeugt keine Einreichung.
+- **Unklare Sendung:** Niemand weiß, ob die E-Bilanz angekommen ist. Vor der Klärung wird nicht noch einmal gesendet.
 - **Buchungsvorschlag:** berechnete Abschlussbuchung, zum Beispiel Rückstellung, Steuern oder Rücklage. Er ist erst nach Auftrag ein Entwurf und erst nach der Periodensperre festgeschrieben.
 - **Mappe:** alles, was ein Empfänger braucht, mit Ort, Frist, Zugang und Schritten.
 - **Einreichung:** Vermerk, dass eine Mappe außerhalb von OpenFibu abgegeben wurde, mit Datum, Beleg und den eingereichten Dateien. Sie ist keine Bestätigung der Behörde.
