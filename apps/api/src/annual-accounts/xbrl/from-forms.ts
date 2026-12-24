@@ -413,7 +413,7 @@ function ownerCapital(
       if (partners) entry('result_share', m.result);
     }
     // A partner without capital is named with zero.
-    if (partners && !movements.some((m) => m.owner === o.id && m.closing))
+    if (partners && !report.capital.some((c) => c.owner === number))
       report.capital.push({
         owner: number,
         account_kind: main,

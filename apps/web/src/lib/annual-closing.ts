@@ -88,13 +88,15 @@ export type AnnualFrozen = {
   packages: AnnualPackage[]
   documents: AnnualFile[]
 }
+/** What the form for signature and resolution asks for this legal form. */
+type ResolutionFields = { prepared_hint: string | null; adopted: string | null; adopted_hint: string; distribution: boolean; other_reserves: boolean; legal_reserve: boolean }
 export type AnnualYear = {
   year: number
   /** Last days to choose from, where several fiscal years end in the year. */
   choices?: string[]
   supported: true
   over: boolean
-  labels: { item_groups: Record<string, string>; question_groups: Record<string, string> }
+  labels: { item_groups: Record<string, string>; question_groups: Record<string, string>; resolution: ResolutionFields }
   period: { from: string; to: string; short: boolean }
   company: { name: string }
   statements: { totals: { assets: number }; equity: { net_income: number } }

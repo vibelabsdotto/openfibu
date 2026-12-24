@@ -3,6 +3,7 @@ import {
   hasOwners,
   hasPartners,
   hasShares,
+  isAdopted,
   isDirect,
   underCommercialLaw,
   type ClosingTraits,
@@ -53,8 +54,11 @@ export function resolutionText(
 
   if (hasPartners(traits))
     return {
-      participants: c.partners.map(
-        (p) => `${p.name} (${p.share_percent.replace('.', ',')} %)`,
+      participants: c.partners.map((p) =>
+        // Without fixed contributions there is no share in the capital.
+        p.share_percent
+          ? `${p.name} (${p.share_percent.replace('.', ',')} %)`
+          : p.name,
       ),
       opening: `Die ${members} fassen folgende Beschlüsse:`,
       adoption: underCommercialLaw(traits)
@@ -133,5 +137,38 @@ export function resolutionText(
       ? ['Vorsitz der Versammlung', `${c.company.managers[0] ?? ''}, Vorstand`]
       : ['Leitung der Versammlung', 'Protokoll'],
     dated: true,
+  };
+}
+
+/** What the form for signature and resolution asks for this legal form. */
+export function resolutionFields(c: AnnualClosing) {
+  const traits = c.traits!;
+  const shares = hasShares(traits);
+  const board =
+    traits.reserve === 'aktg' &&
+    traits.capital !== 'share_capital_with_partners' &&
+    !c.links?.liquidation;
+  return {
+    prepared_hint:
+      hasPartners(traits) && underCommercialLaw(traits)
+        ? 'Alle persönlich haftenden Gesellschafter unterschreiben (§ 245 HGB).'
+        : shares && traits.reserve !== 'aktg' && !traits.in_liquidation
+          ? 'Tag, an dem die Geschäftsführung unterschreibt.'
+          : null,
+    adopted: !isAdopted(traits, c.company.assembly)
+      ? null
+      : board
+        ? 'Vom Aufsichtsrat gebilligt am'
+        : shares && traits.reserve === 'aktg'
+          ? 'Beschluss der Hauptversammlung am'
+          : shares || hasPartners(traits)
+            ? 'Beschluss der Gesellschafter am'
+            : 'Beschluss am',
+    adopted_hint: traits.publication
+      ? 'Kann später kommen. Ohne den Beschluss geht nur die Hinterlegung noch nicht.'
+      : 'Kann später kommen.',
+    distribution: hasOwners(traits) && !traits.charitable,
+    other_reserves: !isDirect(traits),
+    legal_reserve: traits.reserve !== 'none',
   };
 }

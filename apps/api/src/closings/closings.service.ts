@@ -185,9 +185,16 @@ export function canonicalJson(value: unknown): string {
 const hash = (value: unknown) =>
   createHash('sha256').update(canonicalJson(value)).digest('hex');
 /** A new wording of the guided part does not make a frozen version stale. */
+/** The work list and the packages follow from the facts and from what is
+ * handled elsewhere. They must not keep an unchanged version from being signed. */
 const comparable = (snapshot: Snapshot) =>
   snapshot.annual
-    ? { ...snapshot, annual: closingFacts(snapshot.annual) }
+    ? {
+        ...snapshot,
+        submission_ready: undefined,
+        remaining_requirements: undefined,
+        annual: closingFacts(snapshot.annual),
+      }
     : snapshot;
 const safe = (n: number) => {
   if (!Number.isSafeInteger(n)) throw new RangeError('unsafe_money_amount');
@@ -359,7 +366,10 @@ export class ClosingsService {
           closing.snapshot.annual !== undefined,
         );
         if (
-          current.sourceHash !== closing.source_hash ||
+          // With `annual` the hash also covers those lists; the sources
+          // themselves are part of the snapshot.
+          (!closing.snapshot.annual &&
+            current.sourceHash !== closing.source_hash) ||
           hash(comparable(current.snapshot)) !==
             hash(comparable(closing.snapshot))
         )

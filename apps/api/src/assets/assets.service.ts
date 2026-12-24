@@ -1015,7 +1015,6 @@ export class AssetsService {
         life,
         notes,
         rate,
-        acquired,
         plan,
       } = prepared;
       const yy = acquiredAt.slice(2, 4);
