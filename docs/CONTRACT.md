@@ -251,6 +251,8 @@ Quellen der Mappen und Formularzeilen:
 | Hinterlegung | §§ 325 bis 326 HGB, [publikations-plattform.de](https://publikations-plattform.de) |
 | Fristen | §§ 108, 149 AO, §§ 264, 325 HGB, § 42a GmbHG |
 
+Der Gewerbesteuer-Messbetrag wird ab 2026 auf volle Euro abgerundet (R 14.1 Satz 3 GewStR 2009, GewStH 2024; `taxes.rules_version` `corporate-tax-2026-v2`). Frühere Jahre und Abschlüsse, die mit `corporate-tax-2026-v1` festgehalten wurden, behalten ihre Zahlen. Den Freibetrag nach § 24 KStG bekommt auch der VVaG (R 24 Abs. 1 Satz 2 KStR).
+
 Die Formulare für Körperschaftsteuer und Gewerbesteuer 2026 waren am 24.12.2026 noch nicht veröffentlicht. Die Zeilen stammen aus 2025 und sind im Ausfüllblatt so gekennzeichnet. Jede Zeile trägt `evidence`: `official`, `secondary` oder `unresolved`. Nicht belegt ist, ob der Gewerbesteuermessbetrag vor dem Hebesatz gerundet wird; gerechnet wird ungerundet.
 
 ### Noch erforderliche fachliche Abläufe

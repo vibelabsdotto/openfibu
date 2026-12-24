@@ -319,8 +319,8 @@ describe('closing without a balance sheet', () => {
     );
     expect(c.profit?.profit).toBe(eur(60_000));
     expect(c.partners.map((p) => p.total)).toEqual([eur(37_000), eur(25_000)]);
-    // 62,000 - 24,500 = 37,500 x 3.5 %
-    expect(c.taxes?.trade.base_amount).toBe(eur(1_312.5));
+    // 62,000 - 24,500 = 37,500 x 3.5 % = 1,312.50, rounded down
+    expect(c.taxes?.trade.base_amount).toBe(eur(1_312));
     expect(c.taxes?.missing).toEqual([]);
   });
 

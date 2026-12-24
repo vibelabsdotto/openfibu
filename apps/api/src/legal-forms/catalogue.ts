@@ -1166,6 +1166,8 @@ const FORMS: LegalForm[] = [
     register: 'HRB',
     register_required: true,
     capital: 'mutual',
+    // R 24 Abs. 1 Satz 2 KStR names them.
+    corporate_tax_allowance: 5_000,
     // § 193 VAG: loss reserve, amount set by the articles.
     reserve: 'statute',
     income_tax: 'corporate',

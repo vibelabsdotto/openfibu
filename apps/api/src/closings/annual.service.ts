@@ -511,7 +511,16 @@ export class AnnualService {
       string
     >;
     const properties = taxProperties(profile)!;
+    const [frozen] = await rows(
+      sql`select c.snapshot->'annual'->'taxes'->>'rules_version' as rules
+        from closing_records c where c.tenant_id=${tid} and c.year=${year}
+          and c.snapshot->>'artifact_type'='annual-close'
+          and not exists(select 1 from closing_events e where e.tenant_id=c.tenant_id
+            and e.closing_id=c.id and e.type='rejected')
+        order by c.version desc limit 1`,
+    );
     const base = {
+      frozen_tax_rules: (frozen?.rules ?? null) as string | null,
       period: { ...range, founding_year: profile.founded_on === from },
       company,
       company_issues: issues,

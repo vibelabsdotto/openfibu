@@ -125,6 +125,8 @@ export interface CashFacts {
   rules: CashRules;
   partners: PartnerBasis[];
   trade_tax_rate: number | null;
+  /** `taxes.rules_version` of the last frozen version of this year. */
+  frozen_tax_rules?: string | null;
   dates: ClosingDates;
   /** null: this company has no profit to declare. For a charitable body only
    * the bookings of the taxable business. */
@@ -372,6 +374,7 @@ export function composeCashClosing(facts: CashFacts): CashClosing {
       year: period.year,
       founding_year: period.founding_year,
       statements: cashStatements(accounts, form),
+      frozen_rules: facts.frozen_tax_rules,
       trade_tax_rate: trade ? facts.trade_tax_rate : 0,
       corporate_tax_allowance: rules.allowances.corporate,
       trade_tax_allowance: rules.allowances.trade,

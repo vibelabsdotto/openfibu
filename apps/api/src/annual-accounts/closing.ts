@@ -153,6 +153,8 @@ export interface ClosingFacts {
   share_capital: number | null;
   trade_tax_rate: number | null;
   allowances: { corporate: number; trade: number };
+  /** `taxes.rules_version` of the last frozen version of this year. */
+  frozen_tax_rules?: string | null;
   dates: ClosingDates;
   stored_size: SizeClass | null;
   balances: AccountBalance[];
@@ -410,6 +412,7 @@ export function composeClosing(facts: ClosingFacts): AnnualClosing {
     year: period.year,
     founding_year: period.founding_year,
     statements,
+    frozen_rules: facts.frozen_tax_rules,
     trade_tax_rate: facts.trade_tax_rate,
     corporate_tax_allowance: facts.allowances.corporate,
     trade_tax_allowance: facts.allowances.trade,

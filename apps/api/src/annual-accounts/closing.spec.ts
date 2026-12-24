@@ -224,23 +224,23 @@ const PROFIT: Books = {
 describe('closing of a founding year', () => {
   it('books costs, taxes and reserve in this order and gets ready', () => {
     // 1,200 - 800 - 100 closing costs = 300 before taxes.
-    // Trade tax: 300 x 3.5 % = 10.50 x 410 % = 43.05.
+    // Trade tax: 300 x 3.5 % = 10.50, down to 10, x 410 % = 41.
     // Corporate tax 15 % = 45, solidarity 5.5 % = 2.475, cut to 2.47.
-    // 300 - 90.52 = 209.48, a quarter is 52.37.
+    // 300 - 88.47 = 211.53, a quarter is 52.89.
     const { facts, booked } = work(founding(PROFIT));
     expect(booked).toEqual([
       '6827/3095 100',
-      '7610/3035 43.05',
+      '7610/3035 41',
       '7600/3040 45',
       '7608/3040 2.47',
-      '7765/2930 52.37',
+      '7765/2930 52.89',
     ]);
     const result = composeClosing(facts);
     expect(openItems(result)).toEqual([]);
     expect(result.statements.equity).toMatchObject({
-      net_income: eur(209.48),
-      balance_profit: eur(157.11),
-      total: eur(1_209.48),
+      net_income: eur(211.53),
+      balance_profit: eur(158.64),
+      total: eur(1_211.53),
     });
     expect(result.packages.map((p) => [p.key, p.ready, p.missing])).toEqual([
       ['opening_ebilanz', true, []],
@@ -355,7 +355,7 @@ describe('closing of a founding year', () => {
         {
           id: 'elsewhere',
           status: 'draft',
-          amount: eur(52.37),
+          amount: eur(52.89),
           document_number: `JA${facts.period.year}-RUECKLAGE`,
           elsewhere: true,
         },
@@ -366,7 +366,7 @@ describe('closing of a founding year', () => {
         key: 'ruecklage',
         status: 'draft',
         booking_id: 'elsewhere',
-        amount: eur(52.37),
+        amount: eur(52.89),
       }),
     ]);
   });
@@ -539,22 +539,22 @@ describe('closing of the year after a loss', () => {
 
   it('deducts the loss before tax and before the reserve', () => {
     // 3,000 - 900 - 100 = 2,000, less 500 loss = 1,500.
-    // Trade tax: 1,500 x 3.5 % = 52.50 x 410 % = 215.25.
+    // Trade tax: 1,500 x 3.5 % = 52.50, down to 52, x 410 % = 213.20.
     // Corporate tax 225, solidarity 12.375, cut to 12.37.
-    // 2,000 - 452.62 = 1,547.38; (1,547.38 - 500) / 4 = 261.845 -> 261.85.
+    // 2,000 - 450.57 = 1,549.43; (1,549.43 - 500) / 4 = 262.3575 -> 262.36.
     const { facts, booked } = work(later());
     expect(booked).toEqual([
       '6827/3095 100',
-      '7610/3035 215.25',
+      '7610/3035 213.2',
       '7600/3040 225',
       '7608/3040 12.37',
-      '7765/2930 261.85',
+      '7765/2930 262.36',
     ]);
     const result = composeClosing(facts);
     expect(openItems(result)).toEqual([]);
     expect(result.accounts_ready).toBe(true);
-    // 1,547.38 - 500 - 261.85
-    expect(result.statements.equity.balance_profit).toBe(eur(785.53));
+    // 1,549.43 - 500 - 262.36
+    expect(result.statements.equity.balance_profit).toBe(eur(787.07));
     expect(result.taxes.corporate).toMatchObject({ tax: eur(225) });
   });
 

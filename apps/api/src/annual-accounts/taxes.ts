@@ -12,7 +12,11 @@ import type { AccountShare, AnnualStatements } from './statements';
 /** Corporate tax, solidarity surcharge and trade tax of a corporation. Pure
  * functions, amounts in minor units. A fact that is not known is reported in
  * `missing` and never replaced by zero. */
-export const TAX_RULES_VERSION = 'corporate-tax-2026-v1';
+const FIRST_RULES = 'corporate-tax-2026-v1';
+/** R 14.1 Satz 3 GewStR 2009 (GewStH 2024): the base amount is rounded down to
+ * full euros. From 2026 on; earlier years and closings frozen before this rule
+ * keep the figures they were signed with. */
+const ROUNDED_TRADE_BASE = { from: 2026, version: 'corporate-tax-2026-v2' };
 
 const EUR = 10_000;
 const CENT = 100;
@@ -63,6 +67,8 @@ export interface TaxStatements {
 export interface TaxInputs {
   /** Year in which the fiscal year ends. */
   year: number;
+  /** Rules a frozen closing of this year was computed with, if there is one. */
+  frozen_rules?: string | null;
   /** First fiscal year: no loss from before, no year to carry back to. */
   founding_year: boolean;
   statements: TaxStatements;
@@ -579,7 +585,10 @@ export function corporateTaxes(input: TaxInputs): TaxResult {
     input.trade_tax_allowance,
   );
   const tradeTaxable = roundedTradeIncome - tradeAllowance;
-  const base = share(tradeTaxable, TRADE_BASE_PERMILLE, 1000);
+  const exactBase = share(tradeTaxable, TRADE_BASE_PERMILLE, 1000);
+  const rounded =
+    input.year >= ROUNDED_TRADE_BASE.from && input.frozen_rules !== FIRST_RULES;
+  const base = rounded ? floorTo(exactBase, EUR) : exactBase;
   const tradeRate = input.trade_tax_rate;
   if (tradeRate === null)
     missing.push({
@@ -602,7 +611,7 @@ export function corporateTaxes(input: TaxInputs): TaxResult {
 
   const bookedTax = (...roles: TaxRole[]) => total(accounts(...roles));
   return {
-    rules_version: TAX_RULES_VERSION,
+    rules_version: rounded ? ROUNDED_TRADE_BASE.version : FIRST_RULES,
     accounts_version: TAX_ACCOUNTS_VERSION,
     bridge,
     corporate: {

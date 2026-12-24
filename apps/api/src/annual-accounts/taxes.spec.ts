@@ -42,7 +42,8 @@ describe('corporate and trade tax', () => {
     // surcharge 27.50, trade tax 600. Result 11,772.50.
     // Income: 11,772.50 + 500 + 27.50 + 600 + 30 = 12,930.
     // Corporate tax 15 % = 1,939.50, rounded to 1,939. Surcharge 106.645,
-    // cut to 106.64. Trade tax: 12,900 x 3.5 % = 451.50 x 410 % = 1,851.15.
+    // cut to 106.64. Trade tax: 12,900 x 3.5 % = 451.50, rounded down to 451,
+    // x 410 % = 1,849.10.
     const result = corporateTaxes(
       input([
         account('4400', -20_000),
@@ -59,13 +60,23 @@ describe('corporate and trade tax', () => {
     expect(result.corporate.tax).toBe(eur(1_939));
     expect(result.solidarity.tax).toBe(eur(106.64));
     expect(result.trade.taxable_income).toBe(eur(12_900));
-    expect(result.trade.base_amount).toBe(eur(451.5));
-    expect(result.trade.tax).toBe(eur(1_851.15));
+    expect(result.trade.base_amount).toBe(eur(451));
+    expect(result.trade.tax).toBe(eur(1_849.1));
     expect(result.to_book).toEqual({
       corporate: eur(1_439),
       solidarity: eur(79.14),
-      trade: eur(1_251.15),
+      trade: eur(1_249.1),
     });
+  });
+
+  it('keeps the unrounded base amount of years before 2026', () => {
+    const accounts = [account('4400', -20_000), account('6300', 7_100)];
+    const of = (year: number) =>
+      corporateTaxes({ ...input(accounts), year }).trade;
+    expect(of(2025)).toMatchObject({ base_amount: eur(451.5) });
+    expect(of(2025).tax).toBe(eur(1_851.15));
+    expect(of(2026)).toMatchObject({ base_amount: eur(451) });
+    expect(of(2026).tax).toBe(eur(1_849.1));
   });
 
   it('does not change once the taxes are booked', () => {

@@ -39,6 +39,7 @@ type Shared =
   | 'company'
   | 'company_issues'
   | 'trade_tax_rate'
+  | 'frozen_tax_rules'
   | 'dates'
   | 'assets'
   | 'asset_issues'
