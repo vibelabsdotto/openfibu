@@ -31,6 +31,31 @@ import {
   type BankingOwner,
 } from "@/lib/banking-api"
 
+const normalizeIban = (iban: string) => iban.replace(/\s/g, "").toUpperCase()
+
+/** Existing bank accounts the reported account may be linked to. */
+function possibleTargets(iban: string, accounts: BankAccount[], connections: BankConnection[], connectionId: string) {
+  return accounts.filter(
+    (item) =>
+      !item.is_cash &&
+      (!item.iban || normalizeIban(item.iban) === normalizeIban(iban)) &&
+      !connections.some(
+        (other) =>
+          other.status !== "disconnected" &&
+          other.id !== connectionId &&
+          other.accounts.some((link) => link.bank_account_id === item.id),
+      ),
+  )
+}
+
+/** A new account is the only choice when neither a candidate nor the same IBAN exists. */
+function onlyNewAccount(iban: string, accounts: BankAccount[], connections: BankConnection[], connectionId: string) {
+  return (
+    !possibleTargets(iban, accounts, connections, connectionId).length &&
+    !accounts.some((item) => !item.is_cash && iban && normalizeIban(item.iban) === normalizeIban(iban))
+  )
+}
+
 export function BankAccountMapping({
   operation,
   connection,
@@ -72,24 +97,24 @@ export function BankAccountMapping({
         )
         controller.signal.throwIfAborted()
         if (!Array.isArray(accounts)) throw new Error("Der Bankkontenstamm konnte nicht gelesen werden.")
-        const normalize = (iban: string) => iban.replace(/\s/g, "").toUpperCase()
         const available = (operation.accounts ?? []).filter((item) => item.can_sync && item.currency === "EUR")
         setSelections(
           Object.fromEntries(
             available.map((item) => {
-              const iban = normalize(item.iban)
-              const matches = accounts.filter((target) => iban && !target.is_cash && normalize(target.iban) === iban)
+              const iban = normalizeIban(item.iban)
+              const matches = accounts.filter((target) => iban && !target.is_cash && normalizeIban(target.iban) === iban)
               const unique =
-                matches.length === 1 && available.filter((other) => normalize(other.iban) === iban).length === 1
+                matches.length === 1 && available.filter((other) => normalizeIban(other.iban) === iban).length === 1
               const linked = connections.some(
                 (other) =>
                   other.id !== connection.id &&
                   other.status !== "disconnected" &&
                   other.accounts.some((link) => link.bank_account_id === matches[0]?.id),
               )
+              const fallback = onlyNewAccount(item.iban, accounts, connections, connection.id) ? "__new__" : null
               return [
                 item.account_key,
-                { target: unique && !linked ? matches[0].id : null, name: item.name || connection.name, skr: "" },
+                { target: unique && !linked ? matches[0].id : fallback, name: item.name || connection.name, skr: "" },
               ]
             }),
           ),
@@ -159,18 +184,7 @@ export function BankAccountMapping({
           {accounts.map((account, index) => {
             const selected = selections[account.account_key]
             const eligible = account.can_sync && account.currency === "EUR"
-            const targets = resources.accounts.filter(
-              (item) =>
-                !item.is_cash &&
-                (!item.iban ||
-                  item.iban.replace(/\s/g, "").toUpperCase() === account.iban.replace(/\s/g, "").toUpperCase()) &&
-                !resources.connections.some(
-                  (other) =>
-                    other.status !== "disconnected" &&
-                    other.id !== connection.id &&
-                    other.accounts.some((link) => link.bank_account_id === item.id),
-                ),
-            )
+            const targets = possibleTargets(account.iban, resources.accounts, resources.connections, connection.id)
             const options = [
               { value: "__new__", label: "Neues Bank-Fachkonto anlegen", iban: null as string | null },
               ...targets.map((item) => ({
@@ -191,7 +205,18 @@ export function BankAccountMapping({
                       setSelections((old) => {
                         const next = { ...old }
                         if (checked)
-                          next[account.account_key] = { target: null, name: account.name || connection.name, skr: "" }
+                          next[account.account_key] = {
+                            target: onlyNewAccount(
+                              account.iban,
+                              resources.accounts,
+                              resources.connections,
+                              connection.id,
+                            )
+                              ? "__new__"
+                              : null,
+                            name: account.name || connection.name,
+                            skr: "",
+                          }
                         else delete next[account.account_key]
                         return next
                       })

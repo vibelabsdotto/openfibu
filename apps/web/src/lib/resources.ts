@@ -23,6 +23,6 @@ export function useResource<T>(
     error: enabled && error ? message(error) : null,
     /** First load only; cached data stays visible during later reads. */
     loading: enabled && isPending,
-    refreshing: enabled && isFetching,
+    refreshing: enabled && isFetching && !isPending,
   }
 }

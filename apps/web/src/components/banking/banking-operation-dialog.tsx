@@ -75,7 +75,9 @@ export function BankingOperationDialog({
   const storedCredentials = !!connection.credentials?.stored
   const [useStored, setUseStored] = useState(storedCredentials)
   const [tan, setTan] = useState("")
-  const [confirmed, setConfirmed] = useState(confirmedHost)
+  // The address of a connected bank was confirmed when it was set up and cannot change afterwards.
+  const hostKnown = confirmedHost || connection.status === "connected"
+  const [confirmed, setConfirmed] = useState(hostKnown)
   const [method, setMethod] = useState<string | null>(null)
   const [media, setMedia] = useState<string | null>(null)
   const [operation, setOperation] = useState<BankOperation | null>(null)
@@ -496,7 +498,7 @@ export function BankingOperationDialog({
           {!operation && !hasStarted && connection.status !== "disconnected" && (
             <form onSubmit={start} autoComplete="off">
               <FieldGroup>
-                {!confirmedHost && (
+                {!hostKnown && (
                   <Field orientation="horizontal">
                     <Checkbox
                       id="bank-endpoint-confirm"
@@ -543,6 +545,7 @@ export function BankingOperationDialog({
                     <Input
                       id="bank-pin"
                       type="password"
+                      autoFocus={hostKnown}
                       autoComplete="off"
                       spellCheck={false}
                       autoCapitalize="none"
