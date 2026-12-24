@@ -1,5 +1,12 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import {
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises';
 import { dirname, join, relative } from 'node:path';
 import { tmpdir } from 'node:os';
 import { promisify, TextDecoder } from 'node:util';
@@ -198,7 +205,7 @@ export interface EmbeddedXmlEvidence {
   extractor: string;
 }
 
-/** Extract only an identified attachment by index to stdout, never its path. */
+/** Extract only an identified attachment by index to an own path, never its name. */
 export async function extractPdfInvoiceXml(
   path: string,
   original: Buffer,
@@ -229,13 +236,26 @@ export async function extractPdfInvoiceXml(
           ? 'Mehrdeutige XML-Anhänge; manuelle Prüfung erforderlich.'
           : 'Kein eindeutig benannter Rechnungs-XML-Anhang.',
       };
-    const extracted = await run(
-      bin,
-      ['-save', invoices[0][1], '-o', '/dev/stdout', path],
-      { timeout: 15000, maxBuffer: limit, encoding: 'buffer' },
+    // Child output is a socket on Linux, /dev/stdout cannot be opened there.
+    // The file size limit (512-byte blocks) stops oversized attachments early.
+    const attachment = join(directory, 'attachment.xml');
+    await run(
+      '/bin/sh',
+      [
+        '-c',
+        'ulimit -f 20480 && exec "$@"',
+        'sh',
+        bin,
+        '-save',
+        invoices[0][1],
+        '-o',
+        attachment,
+        path,
+      ],
+      { timeout: 15000, maxBuffer: 65536 },
     );
-    if (!extracted.stdout.length || extracted.stdout.length > 10 * 1024 * 1024)
-      throw new Error('Attachment limit');
+    const { size } = await stat(attachment);
+    if (!size || size > 10 * 1024 * 1024) throw new Error('Attachment limit');
     // Poppler's version-only invocation deliberately exits 99.
     const version = await run(bin, ['-v'], {
       timeout: 5000,
@@ -253,7 +273,7 @@ export async function extractPdfInvoiceXml(
         throw error;
       return { stdout: result.stdout ?? '', stderr: result.stderr };
     });
-    const bytes = extracted.stdout;
+    const bytes = await readFile(attachment);
     return {
       embedded_xml: {
         filename: invoices[0][2],
