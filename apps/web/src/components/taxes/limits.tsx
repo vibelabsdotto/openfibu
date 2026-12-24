@@ -17,7 +17,7 @@ function Meter({ label, current, limit, unit = "EUR", over = false }: { label: s
     <div className="flex flex-col gap-1.5">
       <div className="flex flex-wrap justify-between gap-x-4 text-sm">
         <span className="text-muted-foreground">{label}</span>
-        <span className="tabular-nums">{current === null ? "nicht erfasst" : show(current, unit)} von {show(limit, unit)}{unit === "people" && " Beschäftigten"}</span>
+        <span className="tabular-nums">{current === null ? "nicht erfasst, Grenze" : `${show(current, unit)} von`} {show(limit, unit)}{unit === "people" && " Beschäftigten"}</span>
       </div>
       {current !== null && <div role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={limit} aria-valuenow={Math.max(0, Math.min(current, limit))} className="h-1.5 overflow-hidden rounded-full bg-muted">
         <div className={cn("h-full rounded-full", over && current > limit ? "bg-destructive" : "bg-foreground")} style={{ width: `${share * 100}%` }} />

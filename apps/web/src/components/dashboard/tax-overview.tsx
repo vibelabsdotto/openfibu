@@ -65,7 +65,7 @@ export function TaxOverview({
         <CardDescription>
           {ustva?.profile
             ? `${vatMethodLabels[method]}, ${vatPeriodLabels[ustva.interval]}`
-            : "Annahme: Sollversteuerung, vierteljährlich. Nicht gespeichert."}
+            : worklist.loading ? "" : "Annahme: Sollversteuerung, vierteljährlich. Nicht gespeichert."}
         </CardDescription>
         <CardAction>
           <Badge variant="secondary">Vorschau</Badge>
