@@ -8,6 +8,7 @@ import {
 import { sql } from 'drizzle-orm';
 import { createHash, randomUUID } from 'node:crypto';
 import {
+  adjustmentOptions,
   closingEBilanz,
   ebilanzXml,
   previewEBilanz,
@@ -88,6 +89,7 @@ export class EBilanzService {
         report,
         file: `${report === 'annual' ? 'openfibu-ebilanz' : 'openfibu-eroeffnungsbilanz'}-${year}.xbrl`,
         ...previewEBilanz(built),
+        adjustment_positions: adjustmentOptions(built),
         sending: { ready: missing.length === 0, missing },
         transmissions: await this.transmissions(tx, year),
       };

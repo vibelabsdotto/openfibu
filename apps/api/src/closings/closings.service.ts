@@ -1250,7 +1250,10 @@ export function nextStep(
       title: `Einreichen: ${pack.title}`,
       text: pack.ready ? pack.steps[0] : pack.missing[0],
       link: page,
-      command: `openfibu closing submit ${closing.id} --package ${pack.key} --submitted-on <datum> --document-id <protokoll>`,
+      command:
+        pack.ready && (pack.key === 'ebilanz' || pack.key === 'opening_ebilanz')
+          ? `openfibu closing ebilanz --year ${y}${pack.key === 'ebilanz' ? '' : ' --report opening'}`
+          : `openfibu closing submit ${closing.id} --package ${pack.key} --submitted-on <datum> --document-id <protokoll>`,
     };
   return null;
 }
