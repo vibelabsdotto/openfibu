@@ -1,13 +1,13 @@
 "use client"
 
 import { useEffect, useMemo, useState } from "react"
-import { authClient } from "@/lib/auth-client"
+import { useSession } from "@/lib/use-session"
 import { bookkeepingError, bookkeepingRequest, type BookkeepingOwner } from "@/lib/bookkeeping-api"
 import { parseTaxCaseCatalog, type TaxCaseCatalog } from "@/lib/tax-model"
 
 export type TaxCatalogResource = { data: TaxCaseCatalog | null; loading: boolean; error: string | null }
 export function useTaxCaseCatalog(userId: string, expected?: { tenantId: string; sessionId?: string }, revision = 0): TaxCatalogResource {
-  const session = authClient.useSession()
+  const session = useSession()
   const user = session.data?.user as { id?: string; tenantId?: string; disabled?: boolean } | undefined
   const tenantId = user?.tenantId
   const sessionId = session.data?.session.id

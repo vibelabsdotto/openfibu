@@ -1,16 +1,17 @@
 import { getRequestHeader } from "@tanstack/react-start/server"
 
-export type SessionUser = { id: string; email: string; name: string }
+export type SessionUser = { id: string; email: string; name: string; role?: string }
+export type CheckedSession = {
+  user: SessionUser
+  scope: string
+  owner: { userId: string; tenantId: string; sessionId: string }
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null
 }
 
-export async function getSession(): Promise<{
-  user: SessionUser
-  scope: string
-  owner: { userId: string; tenantId: string; sessionId: string }
-} | null> {
+export async function getSession(): Promise<CheckedSession | null> {
   const cookie = getRequestHeader("cookie") ?? ""
   if (!cookie) return null
 
@@ -44,6 +45,7 @@ export async function getSession(): Promise<{
         id: user.id,
         email: user.email,
         name: typeof user.name === "string" && user.name ? user.name : user.email,
+        role: typeof user.role === "string" ? user.role : undefined,
       },
     }
   } catch {

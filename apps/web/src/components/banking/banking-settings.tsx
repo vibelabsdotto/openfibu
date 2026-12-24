@@ -45,7 +45,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { toast } from "@/components/ui/toast"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { authClient } from "@/lib/auth-client"
+import { useSession } from "@/lib/use-session"
 import {
   bankingConfigurationDetail,
   bankingConfigurationMessage,
@@ -90,7 +90,7 @@ export function BankingSettings({ userId }: { userId?: string }) {
 }
 
 function SessionBankingSettings() {
-  const session = authClient.useSession()
+  const session = useSession()
   const userId = (session.data?.user as { id?: string } | undefined)?.id
   if (userId) return <BankingSettingsContent key={userId} userId={userId} />
   return !session.isPending ? (

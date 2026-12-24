@@ -53,7 +53,7 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { toast } from "@/components/ui/toast"
-import { authClient } from "@/lib/auth-client"
+import { useSession } from "@/lib/use-session"
 import {
   documentError,
   downloadDocument,
@@ -100,14 +100,13 @@ function ownerKey(owner: DocumentOwner | null) {
 }
 
 export function DocumentsPage({ userId }: { userId: string }) {
-  const session = authClient.useSession()
+  const session = useSession()
   const liveUser = session.data?.user as
     | { id?: string; tenantId?: string; disabled?: boolean }
     | undefined
   const sessionStatus =
     session.isPending && !liveUser
       ? "pending"
-      // A 401 empties the session. Any other failed check keeps the confirmed one.
       : liveUser?.id === userId && liveUser.tenantId && !liveUser.disabled
         ? "ready"
         : "invalid"

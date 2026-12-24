@@ -28,7 +28,7 @@ import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
-import { authClient } from "@/lib/auth-client"
+import { useSession } from "@/lib/use-session"
 import { formatDate, formatDateTime } from "@/lib/format"
 
 type Role = "owner" | "member"
@@ -64,8 +64,7 @@ function errorCode(value: unknown): string | null {
 }
 
 export function UsersSettings() {
-  const session = authClient.useSession()
-  // A 401 empties the session. Any other failed check keeps the confirmed one.
+  const session = useSession()
   const data: unknown = session.data
   const user = isRecord(data) && isRecord(data.user) ? data.user : null
   const userId = user && typeof user.id === "string" ? user.id : null

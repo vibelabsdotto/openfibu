@@ -12,11 +12,11 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
 import { authClient } from "@/lib/auth-client"
+import { useSession } from "@/lib/use-session"
 import { reloadSession } from "@/lib/session"
 
 export function ProfileSettings() {
-  const session = authClient.useSession()
-  // A 401 empties the session. Any other failed check keeps the confirmed one.
+  const session = useSession()
   const user = session.data?.user ?? null
 
   if (session.isPending) {

@@ -13,7 +13,7 @@ import { FieldDescription, FieldGroup, FieldLegend, FieldSeparator, FieldSet } f
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
-import { authClient } from "@/lib/auth-client"
+import { useSession } from "@/lib/use-session"
 import { currentInvoiceOwner, invoiceRequest, useInvoiceOwner, type InvoiceOwner } from "@/lib/invoice-api"
 import { confirmedRead } from "@/lib/session-check"
 import {
@@ -67,7 +67,7 @@ async function ownedRead<T>(path: string, owner: InvoiceOwner, signal: AbortSign
 
 /** Einstellungen > Unternehmen: the one company profile of this company. */
 export function CompanyProfileSettings() {
-  const session = authClient.useSession()
+  const session = useSession()
   const userId = session.data?.user?.id
   if (!userId) return session.isPending ? <ProfileSkeleton />
     : <Alert variant="destructive"><AlertTitle>Sitzung nicht bestätigt</AlertTitle><AlertDescription>Lade die Seite neu oder melde dich erneut an.</AlertDescription></Alert>

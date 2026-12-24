@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react"
 import { CheckIcon, CircleAlertIcon, CircleHelpIcon } from "lucide-react"
-import { authClient } from "@/lib/auth-client"
+import { useSession } from "@/lib/use-session"
 import { InvoiceApiError, invoiceError } from "@/lib/invoice-api"
 import { formatDate, formatMinor } from "@/lib/format"
 import {
@@ -40,7 +40,7 @@ function messageOf(cause: unknown): string {
 
 /** Hinweis über der Rechnungsliste und Sammelablauf im Drawer. Lädt eigene Daten, rendert nichts, wenn nichts offen ist. */
 export function TaxSupplementBulk({ onChanged }: { onChanged?: () => void }) {
-  const session = authClient.useSession()
+  const session = useSession()
   const role = (session.data?.user as { role?: string } | undefined)?.role
   const [data, setData] = useState<OpenTaxSupplements | null>(null)
   const [open, setOpen] = useState(false)

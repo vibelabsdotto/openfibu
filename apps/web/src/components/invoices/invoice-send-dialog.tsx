@@ -29,7 +29,7 @@ import {
   type InvoiceOwner,
 } from "@/lib/invoice-api"
 import { todayIso, type Invoice, type InvoiceFormat } from "@/lib/invoices"
-import { authClient } from "@/lib/auth-client"
+import { useSession } from "@/lib/use-session"
 
 /** Gleiche Adresse wie die Server-Policy (apps/api/src/emails/email-policy.ts). */
 const EMAIL_RE =
@@ -263,9 +263,9 @@ export function InvoiceSendDialog({
   const [domesticConfirmed, setDomesticConfirmed] = useState(false)
   const [consent, setConsent] = useState(false)
   const [force, setForce] = useState(false)
-  const session = authClient.useSession()
+  const session = useSession()
   const user = session.data?.user as { id?: string; tenantId?: string; role?: string; disabled?: boolean } | undefined
-  const canForce = !session.error && !user?.disabled && user?.role === "owner" &&
+  const canForce = !user?.disabled && user?.role === "owner" &&
     user.id === owner.userId && user.tenantId === owner.tenantId &&
     (!owner.sessionId || session.data?.session?.id === owner.sessionId)
   const missingSellerTaxId = [invoice.seller_snapshot?.tax_number, invoice.seller_snapshot?.tax_id]

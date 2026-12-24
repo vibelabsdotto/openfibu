@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react"
 import { ChevronDownIcon, DownloadIcon, ExternalLinkIcon } from "lucide-react"
-import { authClient } from "@/lib/auth-client"
+import { useSession } from "@/lib/use-session"
 import { currentInvoiceOwner, InvoiceApiError, invoiceError, type InvoiceOwner } from "@/lib/invoice-api"
 import { type Invoice } from "@/lib/invoices"
 import { formatDate, formatDateTime } from "@/lib/format"
@@ -107,7 +107,7 @@ export function TaxSupplementPanel({ invoice, owner, onGuard, onSaved }: {
   onGuard: (guard: EditorGuard) => void
   onSaved: (invoice: Invoice) => void
 }) {
-  const session = authClient.useSession()
+  const session = useSession()
   const user = session.data?.user as { id?: string; tenantId?: string; role?: string; disabled?: boolean } | undefined
   const sessionId = session.data?.session?.id
   const boundOwner = useMemo(() => owner.sessionId

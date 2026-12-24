@@ -1,6 +1,6 @@
 import { useResource } from "@/lib/resources"
 import { useMemo } from "react"
-import { authClient } from "@/lib/auth-client"
+import { useSession } from "@/lib/use-session"
 import { bookkeepingError, bookkeepingRequest, type BookkeepingOwner } from "@/lib/bookkeeping-api"
 import { parseFiling, type Filing } from "@/lib/ustva"
 
@@ -15,7 +15,7 @@ export type FilingsResource = {
 
 /** Abgabeakten der UStVA und Monatsstatus, beides nur lesend. */
 export function useFilings(userId: string, revision: number): FilingsResource {
-  const session = authClient.useSession()
+  const session = useSession()
   const user = session.data?.user as { id?: string; tenantId?: string; disabled?: boolean } | undefined
   const tenantId = user?.tenantId
   const sessionId = session.data?.session.id

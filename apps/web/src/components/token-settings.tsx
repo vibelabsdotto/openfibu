@@ -31,7 +31,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 import { toast } from "@/components/ui/toast"
-import { authClient } from "@/lib/auth-client"
+import { useSession } from "@/lib/use-session"
 import { readAuthSession } from "@/lib/auth-session"
 import { formatDate, formatDateTime } from "@/lib/format"
 
@@ -133,8 +133,7 @@ function parseNewToken(result: unknown): { id: string; token: string } | null {
 }
 
 export function TokenSettings({ className, ...props }: React.ComponentProps<"section">) {
-  const session = authClient.useSession()
-  // A 401 empties the session. Any other failed check keeps the confirmed one.
+  const session = useSession()
   const identity = parseTokenSession(session.data)
   if (!identity) return (
     <TokenSection className={className} {...props}>

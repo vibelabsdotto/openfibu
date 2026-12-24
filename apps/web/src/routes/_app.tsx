@@ -1,19 +1,21 @@
 import { createFileRoute, Outlet, redirect, useRouter } from "@tanstack/react-router"
-import { useEffect } from "react"
+import { useEffect, useRef } from "react"
 import { AppSidebar } from "@/components/app-sidebar"
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar"
 import { reloadSession, sessionCheck } from "@/lib/session"
+import { usePathname } from "@/lib/navigation"
+import { CheckedSessionContext } from "@/lib/use-session"
 import ErrorPage from "@/components/error-page"
 
 const berlinToday = () =>
   new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Berlin", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date())
 
 export const Route = createFileRoute("/_app")({
-  beforeLoad: async ({ context, location, cause }) => {
-    // Filters, tabs and dialogs only change the query string of a page that is
-    // already open. They must neither wait for nor fail on another check.
+  beforeLoad: async ({ context, cause }) => {
+    // Once confirmed in this tab, pages open right away. App checks the sign-in
+    // again next to every page change, and the API checks every request anyway.
     const known = context.verified.current
-    if (known && known.pathname === location.pathname) return { session: known.session, today: berlinToday() }
+    if (known) return { session: known, today: berlinToday() }
     const { session, unavailable } = await sessionCheck()
     if (!session) {
       context.queryClient.clear()
@@ -21,7 +23,7 @@ export const Route = createFileRoute("/_app")({
       throw redirect({ to: "/sign-in" })
     }
     if (!import.meta.env.SSR && cause !== "preload")
-      context.verified.current = { session, pathname: location.pathname }
+      context.verified.current = session
     return { session, today: berlinToday() }
   },
   errorComponent: ErrorPage,
@@ -29,14 +31,15 @@ export const Route = createFileRoute("/_app")({
 })
 
 function App() {
-  const { session, queryClient, verified } = Route.useRouteContext()
+  const { session, today, queryClient, verified } = Route.useRouteContext()
   const router = useRouter()
+  const pathname = usePathname()
+  const checkedPath = useRef(pathname)
   useEffect(() => {
     // The first page arrives checked by the server.
-    verified.current ??= { session, pathname: window.location.pathname }
+    verified.current ??= session
   }, [verified, session])
   useEffect(() => {
-    let active = true
     const clear = () => queryClient.clear()
     const recheck = () => {
       clear()
@@ -49,34 +52,44 @@ function App() {
     window.addEventListener("openfibu:change", change)
     const channel = typeof BroadcastChannel !== "undefined" ? new BroadcastChannel("va-banking-session") : null
     if (channel) channel.onmessage = recheck
-    // Returning to the tab must not unmount open forms: an unreachable API is
-    // not a sign-out. Only a different sign-in starts over.
-    const verify = async () => {
-      if (document.visibilityState !== "visible") return
-      const result = await sessionCheck().catch(() => null)
-      if (!active || !result || result.unavailable) return
-      if (result.session?.scope !== session.scope) return recheck()
-      verified.current = { session: result.session, pathname: window.location.pathname }
-      void router.invalidate()
-    }
     window.addEventListener("va-banking-invalidated", clear)
-    document.addEventListener("visibilitychange", verify)
     return () => {
-      active = false
       verified.current = null
       channel?.close()
       window.removeEventListener("openfibu:change", change)
       window.removeEventListener("va-banking-invalidated", clear)
-      document.removeEventListener("visibilitychange", verify)
       clear()
     }
   }, [queryClient, router, session.scope, verified])
+  useEffect(() => {
+    let active = true
+    // Open forms must survive this: an unreachable API is not a sign-out.
+    // Only a different sign-in starts over.
+    const verify = async () => {
+      if (document.visibilityState !== "visible") return
+      const result = await sessionCheck().catch(() => null)
+      if (!active || !result || result.unavailable) return
+      const sameSignIn = result.session?.scope === session.scope
+      if (!sameSignIn) queryClient.clear()
+      if (!sameSignIn || JSON.stringify(result.session?.user) !== JSON.stringify(session.user) || berlinToday() !== today)
+        void reloadSession(router)
+    }
+    if (checkedPath.current !== pathname) void verify()
+    checkedPath.current = pathname
+    document.addEventListener("visibilitychange", verify)
+    return () => {
+      active = false
+      document.removeEventListener("visibilitychange", verify)
+    }
+  }, [pathname, queryClient, router, session, today])
   return (
-    <SidebarProvider key={session.scope}>
-      <AppSidebar user={session.user} />
-      <SidebarInset className="min-w-0 bg-muted/25">
-        <Outlet />
-      </SidebarInset>
-    </SidebarProvider>
+    <CheckedSessionContext value={session}>
+      <SidebarProvider key={session.scope}>
+        <AppSidebar user={session.user} />
+        <SidebarInset className="min-w-0 bg-muted/25">
+          <Outlet />
+        </SidebarInset>
+      </SidebarProvider>
+    </CheckedSessionContext>
   )
 }

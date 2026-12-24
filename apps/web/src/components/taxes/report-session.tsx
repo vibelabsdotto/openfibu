@@ -4,11 +4,11 @@ import { Fragment, useMemo, type ReactNode } from "react"
 import { AlertCircleIcon } from "lucide-react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Skeleton } from "@/components/ui/skeleton"
-import { authClient } from "@/lib/auth-client"
+import { useSession } from "@/lib/use-session"
 import { ownerKey, type BookkeepingOwner } from "@/lib/bookkeeping-api"
 
 export function ReportSession({ userId, children }: { userId: string; children: (owner: BookkeepingOwner) => ReactNode }) {
-  const session = authClient.useSession()
+  const session = useSession()
   const user = session.data?.user as { id?: string; tenantId?: string; disabled?: boolean } | undefined
   const authenticatedUserId = user?.id
   const tenantId = user?.tenantId

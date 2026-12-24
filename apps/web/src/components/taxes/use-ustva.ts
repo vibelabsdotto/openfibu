@@ -1,12 +1,12 @@
 import { useResource } from "@/lib/resources"
 import {confirmedRead} from "@/lib/session-check"
 import { useEffect, useState } from "react"
-import { authClient } from "@/lib/auth-client"
+import { useSession } from "@/lib/use-session"
 import { currentDocumentOwner } from "@/lib/document-api"
 import { fetchUstvaYears, parseUstvaReport, ustvaUnavailableMessage, type TaxMethod } from "@/lib/ustva"
 
 export function useUstva(userId: string, period: string, method: TaxMethod, revision: number) {
-  const session = authClient.useSession()
+  const session = useSession()
   const user = session.data?.user as { id?: string; tenantId?: string } | undefined
   const identity = `${user?.id ?? ""}:${user?.tenantId ?? ""}:${session.data?.session.id ?? ""}`
   const authorized = user?.id === userId && !!user?.tenantId && !!session.data?.session.id
