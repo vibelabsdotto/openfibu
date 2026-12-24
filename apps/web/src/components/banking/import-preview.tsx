@@ -58,7 +58,6 @@ export const importStatusLabels: Record<ImportItem["status"], string> = {
 
 export type ImportFilters = {
   query: string
-  status: ImportItem["status"] | "all"
   accountId: string
   direction?: string
   from?: string
@@ -213,11 +212,24 @@ export async function discardBankingImport(
   return saved
 }
 
+/** One spelling for amounts: "−1.500,00 €" and "-1500.00" both become "-1500,00". */
+function amountText(amountEur: string) {
+  return formatImportAmount(amountEur, "EUR").replace("−", "-").replace(/[. €]/g, "")
+}
+
+/** German ("1.500,00") or plain ("1500.00") input, null when it is no amount. */
+function amountQuery(query: string) {
+  const text = query.replace("−", "-").replace(/eur|[€\s]/g, "")
+  if (/^-?\d+\.\d{1,2}$/.test(text)) return text.replace(".", ",")
+  if (!/^-?(\d+|\d{1,3}(\.\d{3})+)(,\d*)?$/.test(text)) return null
+  return text.replace(/\./g, "")
+}
+
 export function filterImportItems(items: ImportItem[], filters: ImportFilters) {
   const query = filters.query.trim().toLocaleLowerCase("de-DE")
+  const amount = amountQuery(query)
   return items.filter(
     (item) =>
-      (filters.status === "all" || item.status === filters.status) &&
       (filters.accountId === "all" || item.bank_account_id === filters.accountId) &&
       (!filters.from || item.booking_date >= filters.from) &&
       (!filters.to || item.booking_date <= filters.to) &&
@@ -225,9 +237,10 @@ export function filterImportItems(items: ImportItem[], filters: ImportFilters) {
         filters.direction === "all" ||
         (item.amount_eur.startsWith("-") ? "out" : "in") === filters.direction) &&
       (!query ||
-        [item.account_name, item.counterparty_name, item.counterparty_iban, item.purpose, item.amount_eur].some(
-          (value) => value?.toLocaleLowerCase("de-DE").includes(query),
-        )),
+        [item.account_name, item.counterparty_name, item.counterparty_iban, item.purpose].some((value) =>
+          value?.toLocaleLowerCase("de-DE").includes(query),
+        ) ||
+        (!!amount && amountText(item.amount_eur).includes(amount))),
   )
 }
 
@@ -278,6 +291,8 @@ export function ImportPreview({
   const [showPresent, setShowPresent] = useState(false)
   const [selected, setSelected] = useState<string[]>([])
   const anchor = useRef<string | null>(null)
+  /** A reload selects new rows again, but never one that was deselected here. */
+  const deselected = useRef(new Set<string>())
   const chosen = new Set(selected)
   const reviewed =
     detail?.items.filter((row) => row.status === "review" && chosen.has(row.id)).map((row) => row.id) ?? []
@@ -296,8 +311,12 @@ export function ImportPreview({
       .then((result) => {
         if (!controller.signal.aborted) {
           setDetail(result)
-          if (result.status === "preview" && !result.archived && revision === 0)
-            setSelected(result.items.filter((row) => eligible(row) && row.status === "new").map((row) => row.id))
+          if (result.status === "preview" && !result.archived)
+            setSelected(
+              result.items
+                .filter((row) => eligible(row) && row.status === "new" && !deselected.current.has(row.id))
+                .map((row) => row.id),
+            )
         }
       })
       .catch((cause: unknown) => {
@@ -497,8 +516,13 @@ export function ImportPreview({
   function select(items: ImportItem[], checked: boolean) {
     const next = new Set(selected)
     for (const item of items) {
-      if (checked) next.add(item.id)
-      else next.delete(item.id)
+      if (checked) {
+        next.add(item.id)
+        deselected.current.delete(item.id)
+      } else {
+        next.delete(item.id)
+        deselected.current.add(item.id)
+      }
     }
     setSelected([...next])
   }

@@ -90,7 +90,7 @@ function TransactionDrawerSession({ owner, bankId, opener, onChanged, onClosed, 
   const [documentLink, setDocumentLink] = useState<HTMLElement | null>(null)
   const [autoDocumentLink, setAutoDocumentLink] = useState(intent === "document")
   const [importOpener, setImportOpener] = useState<HTMLElement | null>(null)
-  const [importFilters, setImportFilters] = useState<ImportFilters>({ query: "", status: "all", accountId: "all" })
+  const [importFilters, setImportFilters] = useState<ImportFilters>({ query: "", accountId: "all" })
   const [sourceDocument, setSourceDocument] = useState<{ id: string; opener: HTMLElement } | null>(null)
   const [suggestion, setSuggestion] = useState<{ key: string; value: BankSuggestion | null; error: string | null; loading: boolean } | null>(null)
   const suggestionKey = `${bankId}:${row?.updated_at ?? ""}`

@@ -41,7 +41,7 @@ function linkedImportOpener(id: string): HTMLElement | null {
   return document.querySelector<HTMLElement>(`[data-import-row="${id}"] button`) ?? document.getElementById("import-history-title")
 }
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-const emptyFilters: ImportFilters = { query: "", status: "all", accountId: "all" }
+const emptyFilters: ImportFilters = { query: "", accountId: "all" }
 const runStatusLabels: Record<ImportSummary["status"], string> = {
   preview: "Vorschau offen", committed: "Übernommen", failed: "Fehlgeschlagen", discarded: "Verworfen",
 }
