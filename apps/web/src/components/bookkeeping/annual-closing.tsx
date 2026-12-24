@@ -223,7 +223,7 @@ function ItemRow({ item, data, busy, run, open, problem }: RowProps & { item: An
           {item.changed && <p className="text-sm">Die Zahlen haben sich seit deiner Bestätigung geändert.</p>}
           {item.reason && <p className="text-sm text-muted-foreground">{item.reason}</p>}
           {item.missing.length > 0 && <ul className="flex list-disc flex-col gap-1 pl-4 text-sm">{item.missing.map((text) => <li key={text} className="break-words">{text}</li>)}</ul>}
-          {item.figures.length > 0 && <dl className="flex max-w-xl flex-col gap-1 text-sm">{item.figures.map((figure) => <div key={figure.label} className="flex min-w-0 justify-between gap-4"><dt className="min-w-0 break-words text-muted-foreground">{figure.label}</dt><dd className="shrink-0 tabular-nums">{figure.text ?? formatMinor(figure.amount)}</dd></div>)}</dl>}
+          {item.figures.length > 0 && <dl className="flex max-w-xl flex-col gap-1 text-sm">{item.figures.map((figure) => <div key={figure.label} className="flex min-w-0 justify-between gap-4"><dt className="min-w-0 break-words text-muted-foreground">{figure.label}</dt><dd className="shrink-0 tabular-nums">{figure.text === undefined ? formatMinor(figure.amount) : /^\d{4}-\d{2}-\d{2}$/.test(figure.text) ? formatDate(figure.text) : figure.text}</dd></div>)}</dl>}
           {proposals.map((proposal) => <Proposal key={proposal.key} proposal={proposal} busy={busy} problem={problem} onBook={() => run(proposal.key, () => bookProposal(data.year, proposal.key), "Entwurf angelegt")} />)}
           {problem(item.key)}
           {skip !== null ? <form className="flex max-w-xl flex-col gap-3" onSubmit={(event) => { event.preventDefault(); if (skip.trim()) { save("not_applicable", skip.trim()); setSkip(null) } }}>
@@ -267,6 +267,7 @@ function PackageCard({ pack, data, signed, fileUrl, busy, run, open, problem }: 
   const current = !!sent && sent.closing_id === data.closing?.id
   const status = current ? "Eingereicht" : !pack.needed ? "Entfällt" : pack.ready ? "Bereit" : "Offen"
   const save = (next: "open" | "not_applicable", reason?: string) => run(key, () => saveAnnualItem(data.year, { key, status: next, ...(reason ? { reason } : {}) }))
+  const fileLabel = (name: string) => pack.files.find((file) => file.name === name)?.label ?? name
   const older = data.submissions.filter((s) => s.kind === pack.key && s.id !== sent?.id)
   return <li className="flex min-w-0 flex-col gap-3 rounded-xl border bg-background p-4">
     <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
@@ -279,7 +280,7 @@ function PackageCard({ pack, data, signed, fileUrl, busy, run, open, problem }: 
     {!pack.needed && pack.reason && <p className="text-sm text-muted-foreground">{pack.reason}</p>}
     {sent && <div className="flex min-w-0 flex-col gap-2">
       <p className="text-sm">Eingereicht am {formatDate(sent.submitted_on)} mit Version {sent.version}{sent.reference && `, ${sent.reference}`}.{!current && " Es gibt einen neueren Stand."}</p>
-      <Files files={sent.files.map((file) => ({ name: file.name, label: file.name }))} url={(name) => submissionFileUrl(sent.id, name)} />
+      <Files files={sent.files.map((file) => ({ name: file.name, label: fileLabel(file.name) }))} url={(name) => submissionFileUrl(sent.id, name)} />
     </div>}
     {pack.needed && !current && <>
       {pack.missing.length > 0 && <ul className="flex list-disc flex-col gap-1 pl-4 text-sm">{pack.missing.map((text) => <li key={text} className="break-words">{text}</li>)}</ul>}
@@ -291,7 +292,7 @@ function PackageCard({ pack, data, signed, fileUrl, busy, run, open, problem }: 
       </Disclosure>
       {pack.ready && <Files files={pack.files} url={fileUrl} />}
     </>}
-    {older.length > 0 && <Disclosure title="Frühere Einreichungen"><ul className="flex min-w-0 flex-col gap-2">{older.map((s) => <li key={s.id} className="flex min-w-0 flex-col gap-2 text-sm"><span>{formatDate(s.submitted_on)}, Version {s.version}</span><Files files={s.files.map((file) => ({ name: file.name, label: file.name }))} url={(name) => submissionFileUrl(s.id, name)} /></li>)}</ul></Disclosure>}
+    {older.length > 0 && <Disclosure title="Frühere Einreichungen"><ul className="flex min-w-0 flex-col gap-2">{older.map((s) => <li key={s.id} className="flex min-w-0 flex-col gap-2 text-sm"><span>{formatDate(s.submitted_on)}, Version {s.version}</span><Files files={s.files.map((file) => ({ name: file.name, label: fileLabel(file.name) }))} url={(name) => submissionFileUrl(s.id, name)} /></li>)}</ul></Disclosure>}
     {problem(key)}
     {skip !== null ? <form className="flex max-w-xl flex-col gap-3" onSubmit={(event) => { event.preventDefault(); if (skip.trim()) { save("not_applicable", skip.trim()); setSkip(null) } }}>
       <Field><FieldLabel htmlFor={`skip-${pack.key}`}>Wo wird das stattdessen gemacht?</FieldLabel><Input id={`skip-${pack.key}`} autoFocus maxLength={2000} value={skip} onChange={(event) => setSkip(event.target.value)} /></Field>
