@@ -1,4 +1,4 @@
-import type { ScheduleRow } from './depreciation';
+import { yearKey, type ScheduleRow } from './depreciation';
 
 /** Validate the stored basis without recalculating historical schedules. */
 export function validatedFrozenPlan(input: {
@@ -18,12 +18,19 @@ export function validatedFrozenPlan(input: {
     value !== Number(input.cost)
   )
     return null;
-  let year = Number(input.basisYear);
+  let previous: ScheduleRow | null = null;
   for (const item of plan as ScheduleRow[]) {
     if (
       !item ||
       !Number.isInteger(item.year) ||
-      item.year !== year ||
+      // Year by year, or a second fiscal year ending in the same one.
+      (previous
+        ? item.year !== previous.year + 1 &&
+          !(
+            item.year === previous.year &&
+            yearKey(item) === yearKey(previous) + 1
+          )
+        : item.year !== Number(input.basisYear)) ||
       !Number.isSafeInteger(item.amount) ||
       item.amount < 0 ||
       item.bookValueStart !== value ||
@@ -32,7 +39,7 @@ export function validatedFrozenPlan(input: {
     )
       return null;
     value = item.bookValueEnd;
-    year++;
+    previous = item;
   }
   return value === 0 ? (plan as ScheduleRow[]) : null;
 }

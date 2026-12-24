@@ -90,8 +90,20 @@ describe('fiscalYearRange', () => {
     expect(fiscalYearRange(toJuly, 2027)?.from).toBe('2026-07-01');
     const toJanuary = [state('2020-01-01', 7), state('2027-01-01', 1)];
     expect(fiscalYears(toJanuary, 2026)).toEqual([
-      { year: 2026, from: '2025-07-01', to: '2026-06-30', short: false },
-      { year: 2026, from: '2026-07-01', to: '2026-12-31', short: true },
+      {
+        year: 2026,
+        from: '2025-07-01',
+        to: '2026-06-30',
+        short: false,
+        part: 0,
+      },
+      {
+        year: 2026,
+        from: '2026-07-01',
+        to: '2026-12-31',
+        short: true,
+        part: 1,
+      },
     ]);
   });
 

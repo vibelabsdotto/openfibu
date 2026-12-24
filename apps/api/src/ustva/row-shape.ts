@@ -16,7 +16,9 @@ const LATER_OPTIONAL_COLUMNS = {
   // Migration 0067
   bookings: { rationale: '' },
   documents: { counterparty: '', total_amount: null, currency: null },
-} as const satisfies Record<string, Record<string, string | null>>;
+  // Migration 0078
+  asset_depreciations: { part: 0 },
+} as const satisfies Record<string, Record<string, string | number | null>>;
 
 type ShapedTable = keyof typeof LATER_OPTIONAL_COLUMNS;
 
@@ -25,7 +27,7 @@ export function rowJson(table: ShapedTable, alias: string): SQL {
   if (!/^[a-z_][a-z0-9_]*$/.test(alias)) throw new Error('invalid_sql_alias');
   const columns = Object.entries(LATER_OPTIONAL_COLUMNS[table]).map(
     ([column, fallback]) =>
-      `case when ${alias}.${column} ${fallback === null ? 'is null' : `= '${fallback}'`} then '${column}' end`,
+      `case when ${alias}.${column} ${fallback === null ? 'is null' : typeof fallback === 'number' ? `= ${fallback}` : `= '${fallback}'`} then '${column}' end`,
   );
   return sql.raw(
     `(to_jsonb(${alias}) - array_remove(array[${columns.join(', ')}]::text[], null))`,

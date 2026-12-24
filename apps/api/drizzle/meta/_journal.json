@@ -547,6 +547,13 @@
       "when": 1798099662081,
       "tag": "0077_legal_forms",
       "breakpoints": true
+    },
+    {
+      "idx": 78,
+      "version": "7",
+      "when": 1798144813426,
+      "tag": "0078_fiscal_year_parts",
+      "breakpoints": true
     }
   ]
 }
