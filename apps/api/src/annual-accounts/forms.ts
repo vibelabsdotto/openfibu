@@ -629,7 +629,12 @@ export function tradeTaxForm(input: FormInput): FormSet {
       reason: 'Hauptvordruck',
       lines: [
         row('1–20', 'Name', company.name, 'Stammdaten'),
-        row('1–20', 'Gegenstand', textOf(answers, 'business'), 'Frage'),
+        row(
+          '1–20',
+          'Gegenstand des Unternehmens',
+          textOf(answers, 'business'),
+          'Frage',
+        ),
         row('1–20', 'W-IdNr.', textOf(answers, 'economic_id'), 'Frage', {
           optional: true,
         }),

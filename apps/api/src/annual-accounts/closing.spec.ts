@@ -1,5 +1,6 @@
 import { fromMinor, toMinor } from '../money';
 import {
+  closingFacts,
   composeClosing,
   type AnnualClosing,
   type ClosingFacts,
@@ -304,6 +305,29 @@ describe('closing of a founding year', () => {
     expect(result.submission_ready).toBe(false);
   });
 
+  it('keeps a frozen version valid through a new wording, not a new figure', () => {
+    const { facts } = work(founding(PROFIT));
+    const frozen = composeClosing(facts);
+    const worded: AnnualClosing = {
+      ...frozen,
+      items: frozen.items.map((i) => ({ ...i, title: 'Neu' })),
+      forms: [],
+    };
+    expect(closingFacts(worded)).toEqual(closingFacts(frozen));
+    const [answered, skipped] = [
+      composeClosing({
+        ...facts,
+        answers: { ...facts.answers, hidden_distributions: 10 },
+      }),
+      {
+        ...frozen,
+        packages: frozen.packages.map((p) => ({ ...p, needed: false })),
+      },
+    ];
+    expect(closingFacts(answered)).not.toEqual(closingFacts(frozen));
+    expect(closingFacts(skipped)).not.toEqual(closingFacts(frozen));
+  });
+
   it('does not hold up a tax because of the draft of another tax', () => {
     const { facts } = work(founding(PROFIT));
     const open = {
@@ -348,7 +372,7 @@ describe('closing of a founding year', () => {
       key: 'rst-abschluss',
       status: 'waiting',
     });
-    expect(result.proposals[0].note).toContain('2026-12');
+    expect(result.proposals[0].note).toContain('Dezember 2026');
   });
 });
 

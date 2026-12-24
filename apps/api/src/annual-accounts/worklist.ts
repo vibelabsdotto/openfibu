@@ -379,7 +379,7 @@ export function buildWorkList(input: WorkListInput): WorkItem[] {
       missing: [
         ...(facts.deferrals === null
           ? [
-              'Trage ein, was für das nächste Jahr bezahlt oder eingenommen wurde. Gab es nichts, speichere eine leere Liste.',
+              'Trage ein, was für das nächste Jahr bezahlt oder eingenommen wurde. Gab es nichts, bestätige das.',
             ]
           : []),
         ...proposed('deferrals'),
@@ -464,7 +464,7 @@ export function buildWorkList(input: WorkListInput): WorkItem[] {
       missing:
         facts.adjustments === null
           ? [
-              'Trage Abweichungen ein. Sind Handels- und Steuerbilanz gleich, speichere eine leere Liste.',
+              'Trage Abweichungen ein. Sind Handels- und Steuerbilanz gleich, bestätige das.',
             ]
           : [],
       figures: (facts.adjustments ?? []).map((a) => ({

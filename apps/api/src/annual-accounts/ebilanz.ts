@@ -177,7 +177,11 @@ const companyIssues = (company: EBilanzCompany): EBilanzIssue[] => {
     'tax_office_number',
     'Die vierstellige Nummer des Finanzamts fehlt.',
   );
-  need(!!company.business.trim(), 'business', 'Der Gegenstand fehlt.');
+  need(
+    !!company.business.trim(),
+    'business',
+    'Der Gegenstand des Unternehmens fehlt.',
+  );
   return issues;
 };
 

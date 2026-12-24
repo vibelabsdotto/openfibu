@@ -30,7 +30,7 @@ import {
   taxRuleVersionSetSupported,
 } from '../common/tax-cases';
 import { BilanzService } from '../bilanz/bilanz.service';
-import type { AnnualClosing } from '../annual-accounts/closing';
+import { closingFacts, type AnnualClosing } from '../annual-accounts/closing';
 import { writeAudit, type DbExecutor } from '../common/audit';
 import { today } from '../legal-forms/legal-forms.service';
 import {
@@ -170,6 +170,11 @@ export function canonicalJson(value: unknown): string {
 }
 const hash = (value: unknown) =>
   createHash('sha256').update(canonicalJson(value)).digest('hex');
+/** A new wording of the guided part does not make a frozen version stale. */
+const comparable = (snapshot: Snapshot) =>
+  snapshot.annual
+    ? { ...snapshot, annual: closingFacts(snapshot.annual) }
+    : snapshot;
 const safe = (n: number) => {
   if (!Number.isSafeInteger(n)) throw new RangeError('unsafe_money_amount');
   return n;
@@ -325,7 +330,8 @@ export class ClosingsService {
         );
         if (
           current.sourceHash !== closing.source_hash ||
-          hash(current.snapshot) !== closing.snapshot_hash
+          hash(comparable(current.snapshot)) !==
+            hash(comparable(closing.snapshot))
         )
           throw new ConflictException({ error: 'closing_stale' });
         if (current.snapshot.blocking_issues.length)
@@ -368,7 +374,9 @@ export class ClosingsService {
         packages: latest.snapshot.annual!.packages,
         documents: closingDocuments(latest.snapshot.annual!),
         /** The books still say what this version says. */
-        current: hash(latest.snapshot.annual) === hash(annual),
+        current:
+          hash(closingFacts(latest.snapshot.annual!)) ===
+          hash(closingFacts(annual)),
       };
       const over = annual.period.to < today();
       const { ebilanz, opening_ebilanz, ...rest } = annual;

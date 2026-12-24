@@ -555,7 +555,7 @@ export function composeClosing(facts: ClosingFacts): AnnualClosing {
       ? {
           ...p,
           status: 'waiting' as const,
-          note: `Der Monat ${p.date.slice(0, 7)} ist festgeschrieben. Bitte zuerst unter Buchhaltung öffnen.`,
+          note: `${new Date(p.date).toLocaleDateString('de-DE', { month: 'long', year: 'numeric', timeZone: 'UTC' })} ist festgeschrieben. Öffne den Monat zuerst wieder.`,
         }
       : p,
   );
@@ -628,3 +628,56 @@ export const euro = (minor: number): string =>
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   }) + ' €';
+
+const WORDING = new Set(['label', 'basis', 'text']);
+
+/**
+ * What a frozen version states: figures, answers and decisions. A new wording
+ * or a new layout of the files leaves a signed and submitted version valid, a
+ * changed figure does not.
+ */
+export function closingFacts(annual: AnnualClosing) {
+  const {
+    period,
+    company,
+    partners,
+    statements,
+    previous_statements,
+    opening_statements,
+    asset_schedule,
+    size,
+    taxes,
+    reserve,
+    resolution,
+    carried_forward,
+    answers,
+    adjustments,
+    account_positions,
+    deferrals,
+  } = annual;
+  const facts = {
+    period,
+    company,
+    partners,
+    statements,
+    previous_statements,
+    opening_statements,
+    asset_schedule,
+    size,
+    taxes,
+    reserve,
+    resolution,
+    carried_forward,
+    answers,
+    adjustments,
+    account_positions,
+    deferrals,
+    items: annual.items.map((i) => [i.key, i.status]),
+    packages: annual.packages.map((p) => [p.key, p.needed]),
+  };
+  return JSON.parse(
+    JSON.stringify(facts, (key, value: unknown) =>
+      WORDING.has(key) ? undefined : value,
+    ),
+  ) as Record<string, unknown>;
+}
