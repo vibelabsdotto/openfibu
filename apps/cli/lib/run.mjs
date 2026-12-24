@@ -10,6 +10,7 @@ import { INVOICE_TEMPLATE_HELP } from './invoice-template-commands.mjs';
 import { requiredFieldLines } from './invoice-inputs.mjs';
 import { MONTHLY_SERVICE_HELP } from './invoice-monthly-commands.mjs';
 import { REMINDER_HELP } from './reminder-commands.mjs';
+import { NONPROFIT_HELP } from './nonprofit-commands.mjs';
 import { PERIOD_HELP } from './period-commands.mjs';
 import { OVERVIEW_HELP } from './overview-commands.mjs';
 import { ADMIN_HELP } from './admin-commands.mjs';
@@ -71,6 +72,7 @@ HELP['invoice service-event'] = MONTHLY_SERVICE_HELP;
 HELP.closings = CLOSING_HELP;
 HELP.closecalc = CLOSING_HELP;
 HELP.reminder = `${C.REMINDERS_HELP}\n\n${REMINDER_HELP}`;
+for (const group of ['sphere', 'reserve', 'donation', 'fee', 'plan']) HELP[group] = NONPROFIT_HELP;
 HELP.period = `${PERIOD_HELP}\n${OVERVIEW_HELP}`;
 HELP.dashboard = `${CATALOG.commands.find((command) => command.name === 'dashboard').summary}\n${OVERVIEW_HELP}`;
 // Options the API rejects for this command; refuse before sending anything.

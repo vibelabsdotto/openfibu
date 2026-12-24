@@ -13,6 +13,7 @@ import { REMINDER_ROUTES, runReminder } from './reminder-commands.mjs';
 import { OVERVIEW_ROUTES, runOverview } from './overview-commands.mjs';
 import { ADMIN_ROUTES, runAdmin } from './admin-commands.mjs';
 import { BANK_ROUTES, runBank } from './bank-commands.mjs';
+import { NONPROFIT_ROUTES, runNonprofit } from './nonprofit-commands.mjs';
 
 // Additional adapters share only transport/field copying, never accounting logic.
 export const EXTRA_ROUTES = {
@@ -26,6 +27,7 @@ export const EXTRA_ROUTES = {
   ...OVERVIEW_ROUTES,
   ...ADMIN_ROUTES,
   ...BANK_ROUTES,
+  ...NONPROFIT_ROUTES,
   'booking tax-cases': { path: '/v1/bookings/tax-cases' },
   'booking journal': { path: '/v1/bookings/journal', query: ['search', 'lifecycle', 'from', 'to', 'coa', 'origin', 'currency', 'page', 'limit', 'sort', 'direction', 'archived'] },
   'booking journal show': { path: '/v1/bookings/journal/:id' },
@@ -60,7 +62,7 @@ export const EXTRA_ROUTES = {
   'reminder update': { method: 'PUT', path: '/v1/reminders/:id', fields: ['level', 'sent-at', 'notes'], integers: ['level'] },
   'reminder rm': { method: 'DELETE', path: '/v1/reminders/:id' },
   'document download': { path: '/v1/documents/:id/file', download: true },
-  'booking entry add': { method: 'POST', path: '/v1/bookings/:id/entries', fields: ['amount', 'date', 'tax-date', 'coa', 'counter-coa', 'tax-amount', ...BOOKING_TAX_FLAGS, 'status', 'currency', 'contact', 'category', 'doc-number', 'iban', 'notes', 'rationale', 'document-id'], required: ['amount'], map: { amount: 'amount_eur', date: 'booking_date', coa: 'coa_id', 'counter-coa': 'counter_coa_id', 'tax-amount': 'tax_amount_eur', contact: 'contact_id', category: 'category_id', 'doc-number': 'document_number', iban: 'foreign_iban' } },
+  'booking entry add': { method: 'POST', path: '/v1/bookings/:id/entries', fields: ['amount', 'date', 'tax-date', 'coa', 'counter-coa', 'tax-amount', ...BOOKING_TAX_FLAGS, 'status', 'currency', 'contact', 'category', 'doc-number', 'iban', 'notes', 'rationale', 'document-id', 'sphere'], required: ['amount'], map: { amount: 'amount_eur', date: 'booking_date', coa: 'coa_id', 'counter-coa': 'counter_coa_id', 'tax-amount': 'tax_amount_eur', contact: 'contact_id', category: 'category_id', 'doc-number': 'document_number', iban: 'foreign_iban' } },
   'invoice convert': { method: 'POST', path: '/v1/invoices/:id/convert' },
   'invoice payment matches': { path: '/v1/invoices/payment-matches', query: ['bank-id'] },
   'invoice payment apply-match': { method: 'POST', path: '/v1/invoices/payment-matches/apply', fields: ['bank-id'], required: ['bank-id'] },
@@ -101,6 +103,7 @@ export async function runExtra(command, args, ctx) {
   if (Object.hasOwn(OVERVIEW_ROUTES, command)) return runOverview(command, args, ctx);
   if (Object.hasOwn(ADMIN_ROUTES, command)) return runAdmin(command, args, ctx);
   if (Object.hasOwn(BANK_ROUTES, command)) return runBank(command, args, ctx);
+  if (Object.hasOwn(NONPROFIT_ROUTES, command)) return runNonprofit(command, args, ctx);
   const spec = EXTRA_ROUTES[command];
   const need = (name) => { const v = args[name]; if (typeof v !== 'string' || !v) throw new UsageError(`${command} benötigt --${name}`); return v; };
   for (const name of spec.required ?? []) need(name);

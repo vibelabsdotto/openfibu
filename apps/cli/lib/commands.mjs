@@ -131,7 +131,7 @@ export const COMMAND_FLAGS = {
   health: GLOBAL_FLAGS,
   bookings: [...GLOBAL_FLAGS, "type", "from", "to", "coa", "contact", "currency", "min", "max", "limit", "page"],
   "booking show": [...GLOBAL_FLAGS, "id"],
-  "booking add": [...GLOBAL_FLAGS, "type", "date", "amount", "tax-date", "tax-rate", "tax-amount", "currency", "coa", "counter-coa", "contact", "category", "doc-number", "document-number", "iban", "notes", "rationale", "status"],
+  "booking add": [...GLOBAL_FLAGS, "type", "date", "amount", "tax-date", "tax-rate", "tax-amount", "currency", "coa", "counter-coa", "contact", "category", "doc-number", "document-number", "iban", "notes", "rationale", "status", "sphere"],
   "booking update": [...GLOBAL_FLAGS, "id", "type", "date", "amount", "tax-date", "tax-rate", "tax-amount", "currency", "coa", "counter-coa", "contact", "category", "doc-number", "document-number", "iban", "notes", "rationale", "status"],
   "booking rm": [...GLOBAL_FLAGS, "id"],
   "booking reverse": [...GLOBAL_FLAGS, "id", "reason"],
@@ -317,6 +317,7 @@ Usage:
                               [--contact <id>] [--category <id>] [--doc-number <v>]
                               [--iban <v>] [--currency EUR] [--notes <buchungstext>]
                               [--rationale <herleitung>] [--status draft]
+                              [--sphere ideal|assets|purpose|business] (gemeinnützig)
                               (standardmäßig draft, auch mit beiden Konten)
   --notes ist der Buchungstext: kurz und lesbar, höchstens etwa 60 Zeichen mit
   Leerzeichen. Kursrechnung, Rechtsgrundlage und Begründung gehören in --rationale.
@@ -351,7 +352,8 @@ const BOOKING_FIELDS = [
   ["iban", "foreign_iban"],
   ["notes", "notes"],
   ["rationale", "rationale"],
-  ["status", "status"]
+  ["status", "status"],
+  ["sphere", "sphere"]
 ];
 
 /** Stored tax date, or the derived one marked as not stored. */
