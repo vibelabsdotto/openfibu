@@ -862,11 +862,12 @@ export class AnnualService {
     return loaded;
   }
 
-  /** Newest fiscal year that is over; the first one if none is yet. */
+  /** Last year if the company profile covers its end, otherwise this year. */
   async defaultYear(tx: DbExecutor): Promise<number> {
     const now = Number(today().slice(0, 4));
     const profiles = await this.legalForms.profiles(tx);
-    return fiscalYearRange(profiles, now - 1) ? now - 1 : now;
+    const last = fiscalYearRange(profiles, now - 1);
+    return last && profileAt(profiles, last.to) ? now - 1 : now;
   }
 }
 

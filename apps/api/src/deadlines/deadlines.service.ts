@@ -16,6 +16,7 @@ import {
 } from './rules';
 
 export interface DeadlineShape extends Deadline {
+  /** Never with a condition: nobody knows here whether the date applies. */
   overdue: boolean;
   /** manual: ticked off; filing: submission recorded in the filings. */
   done: { at: string; by: string; note: string; source: string } | null;
@@ -76,7 +77,8 @@ export class DeadlinesService {
       return {
         ...d,
         done: tick,
-        overdue: !tick && d.due_date !== null && d.due_date < now,
+        overdue:
+          !tick && !d.condition && d.due_date !== null && d.due_date < now,
       };
     });
     return { ...head, deadlines };

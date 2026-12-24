@@ -61,14 +61,15 @@ function DeadlineRow({ deadline, today }: { deadline: Deadline; today: string })
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
           {filed ? <span>Gemeldet am {formatDate(deadline.done!.at)}</span>
             : deadline.done ? <span>Erledigt am {formatDate(deadline.done.at)}</span>
-              : deadline.due_date && <span className={cn(deadline.overdue && "font-medium text-destructive")}>{deadline.overdue ? "Überfällig" : "Fällig"} {distance(deadline.due_date, today)}</span>}
+              : deadline.due_date && (deadline.overdue || deadline.due_date >= today) && <span className={cn(deadline.overdue && "font-medium text-destructive")}>{deadline.overdue ? "Überfällig" : "Fällig"} {distance(deadline.due_date, today)}</span>}
+          {!deadline.done && deadline.condition && <span>{deadline.condition}</span>}
           <CollapsibleTrigger className="group inline-flex items-center gap-1 rounded-sm underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50">
             Warum?<ChevronDownIcon aria-hidden className="size-3 transition-transform group-data-panel-open:rotate-180" />
           </CollapsibleTrigger>
         </div>
         <CollapsibleContent className="pt-1.5 text-xs text-muted-foreground">
           <p>{deadline.basis}</p>
-          {deadline.condition && <p>{deadline.condition}</p>}
+          {deadline.done && deadline.condition && <p>{deadline.condition}</p>}
           {deadline.note && <p>{deadline.note}</p>}
           {deadline.shifted_because && deadline.statutory_date && <p>Eigentlich {formatDate(deadline.statutory_date)}. {deadline.shifted_because}</p>}
         </CollapsibleContent>
@@ -89,7 +90,7 @@ export function NextDeadlines({ revision, retry }: { revision: number; retry: ()
       <CardContent className="flex-1">
         <ResourceContent resource={resource} retry={retry}>
           {(data) => {
-            const open = data.deadlines.filter((d) => !d.done && d.due_date).sort(byDate).slice(0, 5)
+            const open = data.deadlines.filter((d) => !d.done && d.due_date && (d.overdue || d.due_date >= data.today)).sort(byDate).slice(0, 5)
             return open.length
               ? <ul className="-my-3 divide-y">{open.map((d) => <DeadlineRow key={`${d.key}:${d.period}`} deadline={d} today={data.today} />)}</ul>
               : <p className="text-sm text-muted-foreground">Keine offenen Termine in den nächsten zwölf Monaten.</p>
