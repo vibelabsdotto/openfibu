@@ -68,6 +68,8 @@ Auswertung und Export:
   report trial-balance | ledger | balance-sheet | income-statement
          statutory-reserve | account-statement | asset-register
   dashboard | euer | ustva preview --month YYYY-MM | open-items
+  deadlines | deadline done | tax vat | tax limits | tax forecast --year YYYY
+         Termine, Umsatzsteuer, Grenzen und Steuervorschau nach dem Firmenprofil
   ustva export --month 2026-Q3 --tax-state SN --out <datei.xml> [--allow-drafts]
          ELSTER-XML für Mein ELSTER (XML-Import), schreibfrei, keine Übermittlung
   zm preview --period 2026-Q4 | zm export --period 2026-Q4 --out <datei.csv>
