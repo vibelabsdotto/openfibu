@@ -96,6 +96,22 @@ export const BACKUP_TABLE_ORDER: readonly string[] = [
   'filing_sources',
   'filing_events',
   'reminders',
+  'company_profiles',
+  'company_partners',
+  'profit_appropriations',
+  'profit_appropriation_bookings',
+  'booking_spheres',
+  'charitable_reserves',
+  'donation_receipts',
+  'donation_receipt_bookings',
+  'community_plans',
+  'fee_runs',
+  'fee_run_items',
+  'deadline_states',
+  'closing_items',
+  'closing_item_links',
+  'closing_inputs',
+  'closing_submissions',
   'workflow_removals',
 ];
 
@@ -113,6 +129,14 @@ export const FIELD_MEANINGS: Readonly<Record<string, string>> = {
     'Währung von documents.total_amount (ISO 4217); null, wenn kein Betrag erfasst.',
   'bookings.rationale':
     'Herleitung der Buchung (z. B. Begründung des Agenten, Kursrechnung), getrennt vom Buchungstext notes. Ältere Buchungen: leer, ihre notes bleiben unverändert.',
+  'company_profiles.valid_from':
+    'Beginn des Unternehmensstands; er gilt bis zum nächsten Stand desselben Mandanten.',
+  'company_profiles.legal_form':
+    'Schlüssel der Unternehmensform aus dem OpenFibu-Katalog, z. B. ug, gbr, ev.',
+  'company_partners.account_digit':
+    'Letzte Ziffer der SKR04-Kapitalkonten dieser Person (0 bis 9); null: eigene Konten in accounts oder keine Kapitalkonten.',
+  'booking_spheres.sphere':
+    'Bereich nach Gemeinnützigkeitsrecht: ideal ideeller Bereich, assets Vermögensverwaltung, purpose Zweckbetrieb, business wirtschaftlicher Geschäftsbetrieb.',
   'contacts.idempotency_key':
     'Technischer Wiederholungsschutz der Anlage (UUID oder null), kein Fachfeld. Bleibt bei Wiederherstellung erhalten, damit eine wiederholte Anfrage keinen zweiten Kontakt anlegt.',
   'articles.idempotency_key':

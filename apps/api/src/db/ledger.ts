@@ -147,7 +147,7 @@ export const numberRanges = pgTable(
     ),
     check(
       'number_ranges_values_check',
-      sql`${t.kind} IN ('invoice', 'quote', 'receipt') AND ${t.current} >= 0 AND (${t.year} IS NULL OR ${t.year} BETWEEN 1900 AND 9999)`,
+      sql`${t.kind} IN ('invoice', 'quote', 'receipt', 'donation') AND ${t.current} >= 0 AND (${t.year} IS NULL OR ${t.year} BETWEEN 1900 AND 9999)`,
     ),
   ],
 );
