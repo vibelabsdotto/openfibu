@@ -6,7 +6,12 @@ FROM node:22-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY apps/web/package.json apps/web/package.json
-RUN npm ci --workspace apps/web --omit=peer --no-fund --no-audit
+# fetch-retries covers failed requests; npm aborts when a download breaks midway.
+# Another pass then reuses every package that is already in the npm cache.
+RUN for attempt in 1 2 3; do \
+      npm ci --workspace apps/web --omit=peer --no-fund --no-audit \
+        --fetch-retries=5 --fetch-timeout=120000 --maxsockets=5 && exit 0; \
+    done; exit 1
 COPY apps/web ./apps/web
 ARG API_URL=http://localhost:3120
 ARG NEXT_PUBLIC_API_URL
