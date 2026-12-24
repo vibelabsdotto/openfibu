@@ -62,6 +62,8 @@ services:
         aliases: [vibeaccounting-api]
     volumes:
       - accounting-data:/data
+      # ERiC of the tax authority, unpacked by the operator, see deploy/README.md
+      - /opt/eric:/opt/eric:ro
     labels:
       - "traefik.enable=true"
       - "traefik.docker.network=${APP_DOCKER_NETWORK:-coolify}"
