@@ -171,6 +171,8 @@ Ein falsches Paar meldet `invalid_capital_booking`, ein negativer Betrag ohne St
 
 Ein Beitrag, dem keine Leistung an das einzelne Mitglied gegenübersteht, ist nicht umsatzsteuerbar ([§ 1 Abs. 1 Nr. 1 UStG](https://www.gesetze-im-internet.de/ustg_1980/__1.html)). Dafür gibt es `non-taxable-outside-exchange` mit `tax_subcase: 'member-contribution'`: `manual`, Entry, EUR, SKR04, Soll Bank, Kasse, 1360, 1460 oder Personenkonto an Haben 4090 (Beiträge), 4091 (Spenden), 4092 (Zuschüsse), 4093 (Hausgeld), 4094 (Erhaltungsrücklage) oder 4095 (Sonderumlagen). Zahlt das Mitglied für eine bestimmte Leistung, ist es ein Umsatz. Keine UStVA-Wirkung, Storno nur mit Bezug.
 
+Hat eine WEG für einen Eigentümer auf die Steuerbefreiung verzichtet (§ 9 Abs. 1 UStG), ist sein Hausgeld ein gewöhnlicher steuerpflichtiger Umsatz auf 4400 oder 4300 mit UStVA-Wirkung bei Zahlung. Für alle anderen Eigentümer und für die Erhaltungsrücklage bleibt es bei 4093 und 4094.
+
 ## Sonstige nicht steuerbare Vorgänge ohne Leistungsaustausch
 
 Geld, dem keine Leistung gegenübersteht, ist kein Entgelt und damit nicht umsatzsteuerbar ([§ 1 Abs. 1 Nr. 1 UStG](https://www.gesetze-im-internet.de/ustg_1980/__1.html)): eine Testüberweisung eines Zahlungsdienstleisters zur Verifizierung des Bankkontos, echter Schadensersatz, eine Versicherungsentschädigung oder die Erstattung eines Betrags, der nicht Entgelt für eine Leistung war. Dafür gibt es den Unterfall `non-taxable-outside-exchange` mit `tax_subcase: 'other-non-exchange'`.

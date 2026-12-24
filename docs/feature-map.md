@@ -91,6 +91,7 @@ Seitenleiste: Übersicht, Rechnungen, Belege, Umsätze, Buchhaltung, Steuern, Ko
 | Mitglieder oder Eigentümer mit offenen Beträgen, bei eG Anteile und Geschäftsguthaben | `/members`, `components/members/members-tab.tsx` | Login, Schreiben Inhaber | Neues Mitglied erscheint; offener Betrag passt zu `openfibu members` |
 | Beitragslauf und Hausgeld: berechnen, fällig stellen, Zahlung, zurücknehmen | `/members`, Tab Beiträge oder Hausgeld, `fees-tab.tsx` | Login, Schreiben Inhaber | Zahlung erscheint als Buchungsentwurf; Zurücknehmen entfernt ihn |
 | Wirtschaftsplan und Jahresabrechnung mit Vermögensbericht | `/members`, bei WEG, `plans-tab.tsx` | Login, Schreiben Inhaber | Summe je Eigentümer gleich Gesamtbetrag; nach dem Beschluss unveränderlich |
+| WEG mit Umsatzsteuer für einzelne Eigentümer | `/settings/company` (Umsatzsteuer), `/members`, `plans-tab.tsx`, `fees-tab.tsx` | Login, Schreiben Inhaber | Plan zeigt Umsatzsteuer je Eigentümer und abziehbaren Anteil je Kostenart; bezahlter Betrag bietet „Rechnung (PDF)“; Umsatz steht in der UStVA |
 | Betrieb gewerblicher Art | `/public-business`, `components/members/public-business-page.tsx` | Login, nur öffentliche Hand | Ergebnis, Freibetrag und Rest stimmen mit `openfibu public-business` |
 
 ### Kontakte und Produkte

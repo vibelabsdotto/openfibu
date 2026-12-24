@@ -182,7 +182,7 @@ function ProfileEditor({ catalogue, profiles, current, onClose }: { catalogue: L
             </Section>
             {(form.register || form.organs.management) && <Section title="Register und Leitung"><RegisterFields {...section} /></Section>}
             <Section title="Umsatzsteuer"><VatFields {...section} /></Section>
-            {(form.vat || form.income_tax !== "none") && <Section title="Finanzamt"><TaxOfficeFields {...section} /></Section>}
+            {(form.vat || (form.vat_option && value.vat_status === "regular") || form.income_tax !== "none") && <Section title="Finanzamt"><TaxOfficeFields {...section} /></Section>}
             {(hasCapitalStep(form) || hasReserveFields(form)) && <Section title="Kapital"><CapitalFields {...section} /></Section>}
             <Section title="Buchführung"><BookkeepingFields {...section} /></Section>
           </> : value.legal_form ? defaults.isError ? <Alert variant="destructive"><AlertDescription>{defaults.error.message}</AlertDescription></Alert> : <Skeleton className="h-64 w-full" /> : null}

@@ -19,7 +19,7 @@ import {
   partnerAccounts,
   requiredAccounts,
 } from './accounts';
-import { findLegalForm, LEGAL_FORMS } from './catalogue';
+import { findLegalForm, profileForm, LEGAL_FORMS } from './catalogue';
 import { type Letterhead, letterhead } from './letterhead';
 import {
   type CreatePartnerDto,
@@ -248,7 +248,7 @@ export class LegalFormsService {
     exec: DbExecutor = this.db,
   ): Promise<{ profile: CompanyProfile; form: LegalForm } | null> {
     const profile = profileAt(await this.profiles(exec), date);
-    const form = findLegalForm(profile?.legal_form);
+    const form = profileForm(profile);
     return profile && form ? { profile, form } : null;
   }
 
@@ -259,7 +259,7 @@ export class LegalFormsService {
     exec: DbExecutor = this.db,
   ): Promise<(CaseProfile & { label: string }) | null> {
     const profile = explainingProfile(await this.profiles(exec), date);
-    const form = findLegalForm(profile?.legal_form);
+    const form = profileForm(profile);
     if (!profile || !form) return null;
     return {
       label: form.label,
@@ -586,7 +586,9 @@ export class LegalFormsService {
       dto.vat_status ??
       (form.vat
         ? (before?.vat_status ?? form.vat_default ?? 'exempt')
-        : 'exempt');
+        : form.vat_option && sameForm
+          ? before.vat_status
+          : 'exempt');
     const foundedOn = keep(dto.founded_on, before?.founded_on ?? null);
     const vatPeriod =
       dto.vat_period ??

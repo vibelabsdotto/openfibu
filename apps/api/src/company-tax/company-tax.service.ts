@@ -14,7 +14,7 @@ import {
   profileAt,
   taxProperties,
 } from '../legal-forms/profile';
-import { findLegalForm } from '../legal-forms/catalogue';
+import { profileForm } from '../legal-forms/catalogue';
 import { fromMinor, toMinor } from '../money';
 import { USTVA_FORM_YEARS } from '../ustva/form-years';
 import { UstvaService } from '../ustva/ustva.service';
@@ -50,7 +50,7 @@ export class CompanyTaxService {
   private async context(date: string) {
     const profiles = await this.legalForms.profiles();
     const profile = profileAt(profiles, date);
-    const form = findLegalForm(profile?.legal_form);
+    const form = profileForm(profile);
     const tax = profile && taxProperties(profile);
     return profile && form && tax ? { profiles, profile, form, tax } : null;
   }

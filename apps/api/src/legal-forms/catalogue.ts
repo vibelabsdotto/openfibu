@@ -130,6 +130,7 @@ const BASE = {
   liquidation: null,
   silent_partners_possible: false,
   vat: true,
+  vat_option: null,
   vat_default: 'regular',
   foreign: false,
 } satisfies Partial<LegalForm>;
@@ -1106,8 +1107,9 @@ const FORMS: LegalForm[] = [
     partner_roles: [role('unit_owner', 'Eigentümer', 'Eigentümer', 2)],
     fiscal_year: 'calendar',
     fiscal_year_basis: '§ 28 Abs. 1 WEG',
-    // VAT and all profit taxes are hidden; optional VAT is not supported.
+    // Exempt (§ 4 Nr. 13 UStG) and hidden until the community waives it.
     vat: false,
+    vat_option: '§ 4 Nr. 13, § 9 Abs. 1 UStG',
     vat_default: 'exempt',
   },
   {
@@ -1216,4 +1218,17 @@ const BY_KEY = new Map(LEGAL_FORMS.map((form) => [form.key, form]));
 
 export function findLegalForm(key: string | null | undefined) {
   return key ? BY_KEY.get(key) : undefined;
+}
+
+/** The form as it applies to a profile: a waived exemption brings VAT. */
+export function profileForm(
+  profile: { legal_form: string; vat_status?: string } | null | undefined,
+): LegalForm | undefined {
+  const form = findLegalForm(profile?.legal_form);
+  return form &&
+    !form.vat &&
+    form.vat_option &&
+    profile?.vat_status === 'regular'
+    ? { ...form, vat: true }
+    : form;
 }

@@ -38,12 +38,12 @@ const stepFields: Record<StepKey, string[]> = {
   partners: ["share_capital", "reserve_rate", "reserve_minimum"],
   books: ["profit_method", "fiscal_year_start_month", "valid_from"],
 }
-function stepsFor(form: LegalForm | undefined): StepKey[] {
+function stepsFor(form: LegalForm | undefined, vatStatus?: ProfileForm["vat_status"]): StepKey[] {
   if (!form) return ["form", "company", "vat", "tax", "books"]
   const steps: StepKey[] = ["form", "company"]
   if (form.register || (form.organs.management && !managedByPartners(form))) steps.push("register")
-  if (form.vat) steps.push("vat")
-  if (form.vat || form.income_tax !== "none") steps.push("tax")
+  if (form.vat || form.vat_option) steps.push("vat")
+  if (form.vat || (form.vat_option && vatStatus === "regular") || form.income_tax !== "none") steps.push("tax")
   if (setupRoles(form).length || hasCapitalStep(form) || hasReserveFields(form)) steps.push("partners")
   steps.push("books")
   return steps
@@ -107,7 +107,7 @@ function Wizard({ storageKey, catalogue, state, contact, today }: { storageKey: 
   const heading = useRef<HTMLHeadingElement>(null)
   const { profile, company, partners } = draft
   const form = catalogue.forms.find((item) => item.key === profile.legal_form)
-  const steps = stepsFor(form)
+  const steps = stepsFor(form, profile.vat_status)
   const step = form && steps.includes(draft.step) ? draft.step : "form"
   const index = steps.indexOf(step)
   const defaults = useProfileDefaults(profile, today)

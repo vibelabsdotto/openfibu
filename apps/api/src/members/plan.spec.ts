@@ -1,4 +1,11 @@
-import { allocate, distribute, feeFor, monthsPart, settle } from './plan';
+import {
+  allocate,
+  distribute,
+  feeFor,
+  monthsPart,
+  settle,
+  vatMonths,
+} from './plan';
 
 const eur = (n: number) => Math.round(n * 100) * 100;
 const unit = (key: string, shares: number, units = 1) => ({
@@ -31,6 +38,74 @@ describe('WEG distribution', () => {
       expect(parts.every((p) => p % 100 === 0 && p >= 0)).toBe(true);
     }
     expect(() => distribute(eur(1), [0, 0])).toThrow();
+  });
+
+  it('charges an owner with VAT net of input tax; the community stays even', () => {
+    const units = [unit('Laden', 400), unit('W1', 350), unit('W2', 250)].map(
+      (u) => (u.key === 'Laden' ? { ...u, vat_option: true as const } : u),
+    );
+    const positions = [
+      {
+        cost_type: 'Hausmeister',
+        amount: eur(1190),
+        input_tax: eur(190),
+        distribution_key: 'shares' as const,
+      },
+      {
+        cost_type: 'Versicherung',
+        amount: eur(500),
+        distribution_key: 'shares' as const,
+      },
+      {
+        cost_type: 'Wasser',
+        amount: eur(214),
+        input_tax: eur(14),
+        tax_rate: 7 as const,
+        distribution_key: 'shares' as const,
+      },
+    ];
+    const [shop, ...flats] = allocate(positions, eur(1000), units);
+    // 40 %: (1000 + 500) x 0.4 = 600 with 19 %, 200 x 0.4 = 80 with 7 %.
+    expect(shop.vat).toEqual([
+      { rate: 19, net: eur(600), tax: eur(114) },
+      { rate: 7, net: eur(80), tax: eur(5.6) },
+    ]);
+    expect(shop.cost_total).toBe(eur(799.6));
+    expect(shop.total).toBe(eur(1199.6));
+    expect(flats.every((f) => !('vat' in f))).toBe(true);
+    // Receipts less VAT due plus input tax of the shop cover all costs.
+    const input = sum(shop.costs.map((c) => c.input_tax ?? 0));
+    expect(input).toBe(eur(81.6));
+    expect(
+      sum([shop, ...flats].map((a) => a.cost_total)) - eur(119.6) + input,
+    ).toBe(eur(1190 + 500 + 214));
+    // Twelve months add up; the statement shows the difference per rate.
+    const months = Array.from({ length: 12 }, (_, i) =>
+      vatMonths(shop.vat!, i + 1, i + 1),
+    ).flat();
+    expect(sum(months.map((v) => v.net + v.tax))).toBe(shop.cost_total);
+    const [settled] = settle(
+      [shop],
+      new Map([
+        [
+          'Laden',
+          {
+            costs: eur(565),
+            reserve: 0,
+            paid: 0,
+            vat: [
+              { rate: 19 as const, net: eur(400), tax: eur(76) },
+              { rate: 7 as const, net: eur(83.18), tax: eur(5.82) },
+            ],
+          },
+        ],
+      ]),
+    );
+    expect(settled.adjustment).toBe(eur(234.6));
+    expect(settled.adjustment_vat).toEqual([
+      { rate: 19, net: eur(200), tax: eur(38) },
+      { rate: 7, net: -eur(3.18), tax: -eur(0.22) },
+    ]);
   });
 
   it('settles a year: sum of the owners equals the total per cost type', () => {

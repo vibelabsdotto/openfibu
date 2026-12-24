@@ -152,6 +152,18 @@ export class PlanPositionDto {
   @IsOptional()
   @IsBoolean()
   from_reserve?: boolean;
+
+  /** VAT charged by the suppliers, contained in the amount. */
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(-MAX_EUR)
+  @Max(MAX_EUR)
+  input_tax?: number;
+
+  /** Rate for owners with VAT. */
+  @IsOptional()
+  @IsIn([7, 19])
+  tax_rate?: 7 | 19;
 }
 
 export class OtherAssetDto {

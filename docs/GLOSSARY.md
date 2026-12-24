@@ -150,6 +150,8 @@ Rechnungsbetrag, bereits buchhalterisch realisierter Betrag und Zahlungsstand si
 
 **Wirtschaftsplan** legt die Vorschüsse eines Jahres fest, die **Jahresabrechnung** die Abweichung davon: **Nachschuss** oder Guthaben. **Verteilschlüssel** ist der Maßstab je Kostenart. Der **Vermögensbericht** zeigt Erhaltungsrücklage und Vermögen zum Jahresende.
 
+**Eigentümer mit Umsatzsteuer** zahlt sein Hausgeld netto zuzüglich Umsatzsteuer und bekommt eine Rechnung, weil die Gemeinschaft für ihn auf die Steuerbefreiung verzichtet hat. Das ist eine Eigenschaft des Eigentümers, keine Unternehmensform.
+
 ## Zusammenspiel
 
 Es gibt keine verbindliche Reihenfolge für die Erfassung in der Software. Häufig liegt zunächst eine Rechnung vor, später die Zahlung. Die Banktransaktion kann aber auch vor dem zugehörigen Beleg importiert werden.

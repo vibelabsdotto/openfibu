@@ -62,7 +62,7 @@ import {
 } from '../legal-forms/profile';
 import { closingDates, holidayState } from '../deadlines/rules';
 import { partnerAccounts } from '../legal-forms/accounts';
-import { findLegalForm } from '../legal-forms/catalogue';
+import { profileForm } from '../legal-forms/catalogue';
 import type { LegalForm } from '../legal-forms/types';
 import { canBeAdjusted } from '../annual-accounts/taxonomy';
 import { toMinor } from '../money';
@@ -177,7 +177,7 @@ export class AnnualService {
         `${year} endet kein Geschäftsjahr dieses Unternehmens.`,
       );
     const profile = profileAt(profiles, range.to);
-    const form = findLegalForm(profile?.legal_form);
+    const form = profileForm(profile);
     if (!profile || !form)
       return unsupported(
         'no_profile',

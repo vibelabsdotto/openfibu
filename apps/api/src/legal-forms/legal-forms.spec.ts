@@ -155,6 +155,7 @@ describe('profileIssues', () => {
     founded_on: null,
     fiscal_year_start_month: 1,
     vat_status: 'regular',
+    vat_method: 'soll',
     vat_period: 'quarterly',
     vat_extension: false,
     charitable: false,

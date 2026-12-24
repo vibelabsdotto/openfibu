@@ -58,7 +58,7 @@ function StartDrawer({ kind, year, opener, onStart, onClosed }: { kind: PlanKind
     <SelectField label="Jahr" value={chosen} options={[year + 1, year, year - 1, year - 2].map((item) => ({ value: String(item), label: String(item) }))} onChange={setChosen} />
   </BookkeepingDrawer>
 }
-type Position = { id: string; cost: string; amount: string; key: DistributionKey; values: Record<string, string>; fromReserve: boolean }
+type Position = { id: string; cost: string; amount: string; key: DistributionKey; values: Record<string, string>; fromReserve: boolean; tax: string; rate: string }
 type Asset = { id: string; label: string; amount: string }
 const number = (text: string) => /^\d+([.,]\d+)?$/.test(text.trim()) ? Number(text.trim().replace(",", ".")) : null
 /** Loads the starting values first; the form itself never reloads while typing. */
@@ -76,7 +76,8 @@ function PlanEditor(props: Editing & { owner: BookkeepingOwner; onClosed: () => 
 function PlanForm({ owner, kind, year, plan, start, opener, onClosed }: Editing & { owner: BookkeepingOwner; start: PlanProposal; onClosed: () => void }) {
   const from = plan ?? start
   const units = start.units
-  const [positions, setPositions] = useState<Position[]>(() => from.positions.map((item) => ({ id: crypto.randomUUID(), cost: item.cost_type, amount: euroInput(item.amount), key: item.distribution_key, values: Object.fromEntries(Object.entries(item.values ?? {}).map(([key, value]) => [key, String(value).replace(".", ",")])), fromReserve: item.from_reserve ?? false })))
+  const withVat = units.some((unit) => unit.vat_option)
+  const [positions, setPositions] = useState<Position[]>(() => from.positions.map((item) => ({ id: crypto.randomUUID(), cost: item.cost_type, amount: euroInput(item.amount), key: item.distribution_key, values: Object.fromEntries(Object.entries(item.values ?? {}).map(([key, value]) => [key, String(value).replace(".", ",")])), fromReserve: item.from_reserve ?? false, tax: euroInput(item.input_tax), rate: String(item.tax_rate ?? 19) })))
   const [reserve, setReserve] = useState(euroInput(from.reserve_amount))
   const [opening, setOpening] = useState(euroInput(from.reserve_opening))
   const [assets, setAssets] = useState<Asset[]>(() => from.other_assets.map((item) => ({ id: crypto.randomUUID(), label: item.label, amount: euroInput(item.amount) })))
@@ -85,13 +86,14 @@ function PlanForm({ owner, kind, year, plan, start, opener, onClosed }: Editing 
   const { busy, error, write } = useWrite(owner)
   const statement = kind === "statement"
   const change = (id: string, patch: Partial<Position>) => setPositions(positions.map((item) => item.id === id ? { ...item, ...patch } : item))
-  const ready = positions.every((item) => item.cost.trim() && parseEuro(item.amount) !== null && (item.key !== "usage" || item.fromReserve || units.every((unit) => !item.values[unit.key] || number(item.values[unit.key]) !== null)))
+  const ready = positions.every((item) => item.cost.trim() && parseEuro(item.amount) !== null && (!withVat || !item.tax || parseEuro(item.tax) !== null) && (item.key !== "usage" || item.fromReserve || units.every((unit) => !item.values[unit.key] || number(item.values[unit.key]) !== null)))
     && (parseEuro(reserve || "0") ?? -1) >= 0 && parseEuro(opening || "0") !== null && assets.every((item) => item.label.trim() && (!item.amount || parseEuro(item.amount) !== null))
   const total = positions.reduce((sum, item) => sum + (item.fromReserve ? 0 : parseEuro(item.amount) ?? 0), 0)
   async function save() {
     const body = {
       positions: positions.map((item) => ({ cost_type: item.cost.trim(), amount: parseEuro(item.amount), distribution_key: item.key,
-        ...(item.key === "usage" ? { values: Object.fromEntries(units.map((unit) => [unit.key, number(item.values[unit.key] ?? "") ?? 0])) } : {}), ...(statement && item.fromReserve ? { from_reserve: true } : {}) })),
+        ...(item.key === "usage" ? { values: Object.fromEntries(units.map((unit) => [unit.key, number(item.values[unit.key] ?? "") ?? 0])) } : {}), ...(statement && item.fromReserve ? { from_reserve: true } : {}),
+        ...(withVat && !item.fromReserve ? { input_tax: parseEuro(item.tax || "0"), tax_rate: Number(item.rate) } : {}) })),
       reserve_amount: parseEuro(reserve || "0"), note: note.trim(),
       ...(statement ? { reserve_opening: parseEuro(opening || "0"), other_assets: assets.map((item) => ({ label: item.label.trim(), amount: parseEuro(item.amount) })) } : {}),
     }
@@ -111,6 +113,10 @@ function PlanForm({ owner, kind, year, plan, start, opener, onClosed }: Editing 
           <TextField label="Betrag in Euro" inputMode="decimal" value={item.amount} invalid={!!item.amount && parseEuro(item.amount) === null} onChange={(amount) => change(item.id, { amount })} />
         </div>
         {!item.fromReserve && <SelectField label="Verteilt nach" value={item.key} options={distribution} onChange={(key) => change(item.id, { key: key as DistributionKey })} />}
+        {withVat && !item.fromReserve && <div className="grid grid-cols-2 items-start gap-3">
+          <TextField label="Davon Umsatzsteuer" inputMode="decimal" value={item.tax} invalid={!!item.tax && parseEuro(item.tax) === null} onChange={(tax) => change(item.id, { tax })} hint="Laut Rechnungen, leer: keine" />
+          <SelectField label="Steuersatz im Hausgeld" value={item.rate} options={[{ value: "19", label: "19 %" }, { value: "7", label: "7 %" }]} onChange={(rate) => change(item.id, { rate })} />
+        </div>}
         {item.key === "usage" && !item.fromReserve && <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">{units.map((unit) => <TextField key={unit.key} label={unit.unit_label || unit.name} inputMode="decimal" value={item.values[unit.key] ?? ""} invalid={!!item.values[unit.key] && number(item.values[unit.key]) === null} onChange={(value) => change(item.id, { values: { ...item.values, [unit.key]: value } })} />)}</div>}
         <div className="flex flex-wrap items-center justify-between gap-2">
           {statement ? <div><CheckField label="Aus der Erhaltungsrücklage bezahlt" checked={item.fromReserve} onChange={(fromReserve) => change(item.id, { fromReserve })} /></div> : <span />}
@@ -118,7 +124,7 @@ function PlanForm({ owner, kind, year, plan, start, opener, onClosed }: Editing 
         </div>
       </div>)}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <Button variant="outline" onClick={() => setPositions([...positions, { id: crypto.randomUUID(), cost: "", amount: "", key: "shares", values: {}, fromReserve: false }])}><PlusIcon data-icon="inline-start" />Kostenart</Button>
+        <Button variant="outline" onClick={() => setPositions([...positions, { id: crypto.randomUUID(), cost: "", amount: "", key: "shares", values: {}, fromReserve: false, tax: "", rate: "19" }])}><PlusIcon data-icon="inline-start" />Kostenart</Button>
         <span className="text-sm font-medium tabular-nums">Verteilt: {formatAmount(total)}</span>
       </div>
     </FieldSet>
@@ -179,6 +185,7 @@ function PlanDrawer({ owner, canWrite, today, id, opener, onClosed, onEdit }: { 
             <TableHeader><TableRow><TableHead>Eigentümer</TableHead><TableHead className="hidden text-right sm:table-cell">Kosten</TableHead>{statement && <TableHead className="hidden text-right sm:table-cell">Vorschuss</TableHead>}{!statement && <TableHead className="hidden text-right sm:table-cell">Rücklage</TableHead>}<TableHead className="text-right">{statement ? "Nachschuss" : "Im Monat"}</TableHead></TableRow></TableHeader>
             <TableBody>{plan.allocations.map((item) => <TableRow key={item.key}>
               <TableCell className="w-full max-w-0 whitespace-normal break-words">{item.name}<span className="block text-xs text-muted-foreground">{item.unit_label}{statement && item.arrears ? `${item.unit_label ? " · " : ""}${item.arrears > 0 ? "Rückstand" : "Zu viel gezahlt"} ${formatAmount(Math.abs(item.arrears))}` : ""}</span>
+                {item.vat?.map((vat) => <span key={vat.rate} className="block text-xs text-muted-foreground">inkl. {formatAmount(vat.tax)} Umsatzsteuer ({vat.rate} %)</span>)}
                 <a className="text-xs underline-offset-4 hover:underline" href={`${path}?format=pdf&unit=${encodeURIComponent(item.key)}`} download>Einzelblatt (PDF)</a></TableCell>
               <TableCell className="hidden text-right tabular-nums sm:table-cell">{formatAmount(item.cost_total)}</TableCell>
               <TableCell className="hidden text-right tabular-nums sm:table-cell">{formatAmount(statement ? item.advance_due ?? 0 : item.reserve)}</TableCell>
@@ -186,6 +193,10 @@ function PlanDrawer({ owner, canWrite, today, id, opener, onClosed, onEdit }: { 
             </TableRow>)}</TableBody>
             <TableFooter><TableRow><TableCell>Summe</TableCell><TableCell className="hidden text-right tabular-nums sm:table-cell">{formatAmount(sum((item) => item.cost_total) / 100)}</TableCell><TableCell className="hidden text-right tabular-nums sm:table-cell">{formatAmount(sum((item) => statement ? item.advance_due : item.reserve) / 100)}</TableCell><TableCell className="text-right tabular-nums">{formatAmount(statement ? sum((item) => item.adjustment) / 100 : sum((item) => item.total) / 1200)}</TableCell></TableRow></TableFooter>
           </Table></div></section>}
+          {plan.vat && plan.vat.input_tax > 0 && <section className="flex min-w-0 flex-col gap-2"><h3 className="font-medium">Umsatzsteuer, die ihr zurückbekommt</h3><div className="overflow-hidden rounded-lg border"><Table aria-label="Abziehbare Vorsteuer">
+            <TableBody>{plan.vat.positions.filter((item) => item.input_tax).map((item, index) => <TableRow key={index}><TableCell className="w-full max-w-0 whitespace-normal break-words">{item.cost_type}<span className="block text-xs text-muted-foreground">{(item.deductible_percent ?? 0).toLocaleString("de-DE")} % von {formatAmount(item.input_tax)}</span></TableCell><TableCell className="text-right tabular-nums">{formatAmount(item.deductible)}</TableCell></TableRow>)}</TableBody>
+            <TableFooter><TableRow><TableCell>Summe</TableCell><TableCell className="text-right tabular-nums">{formatAmount(plan.vat.deductible)}</TableCell></TableRow></TableFooter>
+          </Table></div><p className="text-xs text-muted-foreground">Trag bei der Buchung der Rechnung diesen Prozentsatz als Vorsteuerabzug ein.</p></section>}
           {plan.assets && <section className="flex min-w-0 flex-col gap-2"><h3 className="font-medium">Vermögen am {formatDate(plan.assets.as_of)}</h3><div className="overflow-hidden rounded-lg border"><Table aria-label="Vermögensbericht"><TableBody>
             {[
               { label: "Erhaltungsrücklage am Jahresanfang", amount: plan.assets.reserve_opening }, { label: "Zugeführt", amount: plan.assets.reserve_added }, { label: "Entnommen", amount: 0 - plan.assets.reserve_used },

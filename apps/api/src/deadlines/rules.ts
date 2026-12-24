@@ -1,5 +1,5 @@
 import type { CompanyProfile } from '../legal-forms/legal-forms.service';
-import { findLegalForm } from '../legal-forms/catalogue';
+import { profileForm } from '../legal-forms/catalogue';
 import {
   addDays,
   fiscalYears,
@@ -98,7 +98,7 @@ export function stateOn(
   const profile =
     profileAt(profiles, date) ??
     (first?.founded_on && first.founded_on <= date ? first : undefined);
-  const form = findLegalForm(profile?.legal_form);
+  const form = profileForm(profile);
   const tax = profile && taxProperties(profile);
   if (!profile || !form || !tax) return null;
   if (profile.founded_on && profile.founded_on > date) return null;

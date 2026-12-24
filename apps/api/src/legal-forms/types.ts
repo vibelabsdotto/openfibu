@@ -166,6 +166,9 @@ export interface LegalForm {
   fiscal_year: 'registered' | 'agriculture' | 'calendar';
   fiscal_year_basis: string;
   vat: boolean;
+  /** Without VAT in the first place, but it can waive the exemption for
+   * supplies to businesses: the legal basis of the waiver. */
+  vat_option: string | null;
   /** Suggested VAT status; null: no answer fits most, so the setup asks. */
   vat_default: 'regular' | 'exempt' | null;
   /** Branch of a company with its seat abroad. */

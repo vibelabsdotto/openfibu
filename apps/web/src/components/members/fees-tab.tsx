@@ -160,6 +160,7 @@ function RunDrawer({ owner, canWrite, today, runs, id, opener, onClosed }: { own
               <TableCell className="w-full max-w-0 whitespace-normal break-words">{item.name}<span className="block text-xs text-muted-foreground">{[item.unit_label || item.member_number, item.paid && item.paid_on && `bezahlt ${formatDate(item.paid_on)}`, item.note].filter(Boolean).join(" · ")}</span></TableCell>
               <TableCell className="text-right tabular-nums">
                 {editable ? <div className="ml-auto w-28"><TextField label={`Betrag ${item.name}`} hideLabel inputMode="decimal" value={amounts[item.id] ?? euroInput(item.amount)} invalid={amounts[item.id] !== undefined && parseEuro(amounts[item.id]) === null} onChange={(value) => setAmounts({ ...amounts, [item.id]: value })} /></div> : formatAmount(item.amount)}
+                {run.status === "posted" && item.vat && <a className="block text-xs underline-offset-4 hover:underline" href={`/v1/fee-runs/${id}/items/${item.id}/invoice`} download>Rechnung (PDF)</a>}
                 {canWrite && item.paid && item.payment_booking_id && <Button variant="link" size="sm" className="ml-auto h-auto px-0" onClick={(event) => setReason({ opener: event.currentTarget, title: "Zahlung zurücknehmen", text: `${item.name}, ${formatAmount(item.amount)}. Der Betrag ist danach wieder offen.`, action: "Zurücknehmen", path: `/v1/fee-runs/${id}/items/${item.id}/undo-payment`, last: false })}>Zurücknehmen</Button>}
               </TableCell>
             </TableRow>)}</TableBody>

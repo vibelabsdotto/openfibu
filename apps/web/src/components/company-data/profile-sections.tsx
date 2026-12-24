@@ -80,14 +80,18 @@ export function RegisterFields({ form, value, defaults, onChange, issues, disabl
 }
 
 export function VatFields({ form, value, defaults, onChange, issues, disabled }: SectionProps) {
-  if (!form.vat) return <p className="text-sm text-muted-foreground">{form.label} wird hier ohne Umsatzsteuer geführt. Du musst nichts einstellen.</p>
+  const option = !form.vat && !!form.vat_option
+  if (!form.vat && !option) return <p className="text-sm text-muted-foreground">{form.label} wird hier ohne Umsatzsteuer geführt. Du musst nichts einstellen.</p>
   // Without a suggestion the question stays open until it is answered.
   const open = form.vat_default === null
   const status = value.vat_status ?? (open ? undefined : defaults.vat_status)
   const period = value.vat_period ?? defaults.vat_period
   const free = form.tax[value.activity ?? defaults.activity]?.cash_vat === "unlimited"
   return <>
-    <EditorChoice<ProfileForm["vat_status"] & string> label="Berechnest du Umsatzsteuer?" value={status} disabled={disabled} onChange={(vat_status) => onChange({ vat_status })} issue={issues.vat_status} items={open ? [
+    <EditorChoice<ProfileForm["vat_status"] & string> label={option ? "Zahlen Eigentümer mit Umsatzsteuer?" : "Berechnest du Umsatzsteuer?"} value={status} disabled={disabled} onChange={(vat_status) => onChange({ vat_status, ...(option ? { vat_method: vat_status === "regular" ? "ist" : undefined } : {}) })} issue={issues.vat_status} items={option ? [
+      { value: "exempt", label: "Nein", description: "Das Hausgeld ist steuerfrei. So machen es fast alle." },
+      { value: "regular", label: "Ja, einzelne", description: "Zum Beispiel ein Laden. Die Gemeinschaft hat dafür auf die Steuerbefreiung verzichtet (§ 9 UStG)." },
+    ] : open ? [
       { value: "small_business", label: "Nein, die Umsätze sind klein", description: "Verkauf, Eintritt und Werbung bis 25.000 € im Vorjahr und 100.000 € in diesem Jahr. Mitgliedsbeiträge und Spenden zählen in der Regel nicht mit." },
       { value: "exempt", label: "Nein, nur Beiträge, Spenden oder Steuerfreies", description: "Es wird nichts verkauft, oder alles Verkaufte ist steuerfrei." },
       { value: "regular", label: "Ja", description: "Die Umsätze liegen über der Grenze, oder ihr habt auf die Kleinunternehmerregelung verzichtet." },
@@ -97,11 +101,11 @@ export function VatFields({ form, value, defaults, onChange, issues, disabled }:
       { value: "exempt", label: "Nein, alles steuerfrei", description: "Zum Beispiel nur Heilbehandlungen oder Wohnungsvermietung." },
     ]} />
     {status === "regular" && <>
-      <EditorSelect label="Wann ist sie fällig?" value={value.vat_method ?? defaults.vat_method} disabled={disabled} onChange={(next) => onChange({ vat_method: next as ProfileForm["vat_method"] })}
+      {!option && <EditorSelect label="Wann ist sie fällig?" value={value.vat_method ?? defaults.vat_method} disabled={disabled} onChange={(next) => onChange({ vat_method: next as ProfileForm["vat_method"] })}
         items={[{ value: "ist", label: "Wenn der Kunde bezahlt hat (Ist)" }, { value: "soll", label: "Wenn die Leistung erbracht ist (Soll)" }]}
         description={(value.vat_method ?? defaults.vat_method) === "ist"
           ? free ? "Das Finanzamt muss es auf Antrag erlaubt haben. Eine Umsatzgrenze gibt es für dich nicht." : "Das Finanzamt muss es auf Antrag erlaubt haben. Möglich bis 800.000 € Umsatz im Vorjahr."
-          : "Der Regelfall ohne Antrag, auch wenn der Kunde noch nicht bezahlt hat."} />
+          : "Der Regelfall ohne Antrag, auch wenn der Kunde noch nicht bezahlt hat."} />}
       <EditorSelect label="Wie oft meldest du sie?" value={period} disabled={disabled} onChange={(next) => onChange({ vat_period: next as ProfileForm["vat_period"], ...(next === "yearly" ? { vat_extension: false } : {}) })}
         items={[{ value: "quarterly", label: "Alle drei Monate" }, { value: "monthly", label: "Jeden Monat" }, { value: "yearly", label: "Einmal im Jahr" }]}
         description={period === "quarterly" ? "Der Regelfall bis 9.000 € Umsatzsteuer im Vorjahr."

@@ -1,4 +1,4 @@
-import { findLegalForm } from './catalogue';
+import { findLegalForm, profileForm } from './catalogue';
 import type {
   Activity,
   IncomeTaxKind,
@@ -226,10 +226,11 @@ export interface TaxProperties {
 /** Tax properties of a stored profile: form, activity and additions. */
 export function taxProperties(profile: {
   legal_form: string;
+  vat_status?: string;
   activity: Activity;
   corporate_tax_option?: boolean;
 }): TaxProperties | undefined {
-  const form = findLegalForm(profile.legal_form);
+  const form = profileForm(profile);
   if (!form) return undefined;
   // § 1a KStG, § 2 Abs. 8 GewStG: treated as a corporation.
   const option = profile.corporate_tax_option === true;
@@ -289,6 +290,7 @@ export function profileIssues(profile: {
   founded_on: string | null;
   fiscal_year_start_month: number;
   vat_status: string;
+  vat_method: string;
   vat_period: string;
   vat_extension: boolean;
   charitable: boolean;
@@ -303,7 +305,7 @@ export function profileIssues(profile: {
   const issues: FieldIssue[] = [];
   const add = (field: string, code: string, message: string) =>
     issues.push({ field, code, message });
-  const form = findLegalForm(profile.legal_form);
+  const form = profileForm(profile);
   if (!form) {
     add(
       'legal_form',
@@ -341,7 +343,19 @@ export function profileIssues(profile: {
     add(
       'vat_status',
       'vat_not_supported',
-      `${form.label} wird ohne Umsatzsteuer geführt.`,
+      form.vat_option
+        ? `${form.label}: Möglich ist nur der Verzicht auf die Steuerbefreiung (${form.vat_option}).`
+        : `${form.label} wird ohne Umsatzsteuer geführt.`,
+    );
+  if (
+    form.vat_option &&
+    profile.vat_status === 'regular' &&
+    profile.vat_method !== 'ist'
+  )
+    add(
+      'vat_method',
+      'cash_method_required',
+      `${form.label}: Hausgeld wird erst bei Zahlung gebucht. Deshalb geht nur die Versteuerung nach Zahlung (§ 20 UStG).`,
     );
   if (
     profile.vat_extension &&
