@@ -9,7 +9,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
-import { closingFileUrl, draftFileUrl } from "@/lib/annual-closing"
+import { closingFileUrl, draftFileUrl, type YearKey } from "@/lib/annual-closing"
 import { checkEBilanz, clearEBilanz, readEBilanz, sendEBilanz, type EBilanzReportKey, type EBilanzRow, type EBilanzTransmission, type EBilanzYear } from "@/lib/ebilanz"
 import { formatDate, formatDateTime, formatMinor } from "@/lib/format"
 
@@ -17,8 +17,8 @@ const message = (cause: unknown) => (cause instanceof Error ? cause.message : "D
 type Closing = { id: string; version: number; signed: boolean }
 
 /** What the E-Bilanz says, whether it is right, and the way to send it. */
-export function EBilanzDrawer({ year, report, closing, opener, onClosed, onSent }: {
-  year: number
+export function EBilanzDrawer({ yearKey, report, closing, opener, onClosed, onSent }: {
+  yearKey: YearKey
   report: EBilanzReportKey
   /** The version that counts, null while nothing current is frozen. */
   closing: Closing | null
@@ -29,19 +29,19 @@ export function EBilanzDrawer({ year, report, closing, opener, onClosed, onSent 
   const [data, setData] = useState<EBilanzYear | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const load = useCallback(() => readEBilanz(year, report).then((next) => { setData(next); setError(null) }).catch((cause) => setError(message(cause))), [year, report])
+  const load = useCallback(() => readEBilanz(yearKey, report).then((next) => { setData(next); setError(null) }).catch((cause) => setError(message(cause))), [yearKey, report])
   useEffect(() => { void load() }, [load])
-  const title = report === "opening" ? `E-Bilanz der Eröffnungsbilanz ${year}` : `E-Bilanz ${year}`
+  const title = report === "opening" ? `E-Bilanz der Eröffnungsbilanz ${yearKey.year}` : `E-Bilanz ${yearKey.year}`
   return <BookkeepingDrawer title={title} description="Vorschau, Prüfung und Versand der E-Bilanz" opener={opener} onClosed={onClosed} busy={busy}>
     <ResourceState loading={!data && !error} error={data ? null : error} empty={false} onRetry={() => void load()} emptyTitle="" emptyDescription="">
       {data && <>
         <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <p className="min-w-0 text-sm">{data.company.name}<span className="block text-muted-foreground">{report === "opening" ? `Zum ${formatDate(data.period.from)}` : `${formatDate(data.period.from)} bis ${formatDate(data.period.to)}`}, Taxonomie {data.taxonomy}{data.revision === "corrected" && ", berichtigt"}</span></p>
-          <Button variant="outline" size="sm" className="w-fit shrink-0" nativeButton={false} render={<a href={closing ? closingFileUrl(closing.id, data.file) : draftFileUrl(year, data.file)} download={data.file} />}><DownloadIcon data-icon="inline-start" />Datei (XBRL)</Button>
+          <Button variant="outline" size="sm" className="w-fit shrink-0" nativeButton={false} render={<a href={closing ? closingFileUrl(closing.id, data.file) : draftFileUrl(yearKey, data.file)} download={data.file} />}><DownloadIcon data-icon="inline-start" />Datei (XBRL)</Button>
         </div>
         <Issues issues={data.issues} />
         <Preview data={data} />
-        <Sending data={data} closing={closing} busy={busy} setBusy={setBusy} reload={load} onSent={onSent} />
+        <Sending yearKey={yearKey} data={data} closing={closing} busy={busy} setBusy={setBusy} reload={load} onSent={onSent} />
       </>}
     </ResourceState>
   </BookkeepingDrawer>
@@ -118,7 +118,7 @@ const TITLE: Record<EBilanzTransmission["state"], string> = {
   not_arrived: "Nicht angekommen",
 }
 
-function Sending({ data, closing, busy, setBusy, reload, onSent }: { data: EBilanzYear; closing: Closing | null; busy: boolean; setBusy: (busy: boolean) => void; reload: () => Promise<void>; onSent: () => void }) {
+function Sending({ yearKey, data, closing, busy, setBusy, reload, onSent }: { yearKey: YearKey; data: EBilanzYear; closing: Closing | null; busy: boolean; setBusy: (busy: boolean) => void; reload: () => Promise<void>; onSent: () => void }) {
   const id = useId()
   const [working, setWorking] = useState<"check" | "test" | "real" | null>(null)
   const [result, setResult] = useState<Result | null>(null)
@@ -147,7 +147,7 @@ function Sending({ data, closing, busy, setBusy, reload, onSent }: { data: EBila
     }
   }
   const check = () => run("check", async () => {
-    const r = await checkEBilanz(data.year, data.report)
+    const r = await checkEBilanz(yearKey, data.report)
     return { good: r.valid, title: r.valid ? "Prüfung bestanden" : "Prüfung nicht bestanden", text: r.text, messages: r.messages.map((m) => m.text) }
   })
   const send = (real: boolean) => {
@@ -204,7 +204,7 @@ function Sending({ data, closing, busy, setBusy, reload, onSent }: { data: EBila
     </div>
     {own.length > 0 && <div className="flex min-w-0 flex-col gap-2 border-t pt-4">
       <h4 className="text-sm font-medium">Bisher gesendet</h4>
-      <ul className="flex min-w-0 flex-col gap-3">{own.toReversed().map((t) => <Sent key={t.id} year={data.year} transmission={t} busy={busy} reload={reload} onSent={onSent} />)}</ul>
+      <ul className="flex min-w-0 flex-col gap-3">{own.toReversed().map((t) => <Sent key={t.id} yearKey={yearKey} transmission={t} busy={busy} reload={reload} onSent={onSent} />)}</ul>
     </div>}
     <AlertDialog open={confirm} onOpenChange={setConfirm}><AlertDialogContent>
       <AlertDialogHeader><AlertDialogTitle>E-Bilanz jetzt an das Finanzamt senden?</AlertDialogTitle><AlertDialogDescription>Version {closing?.version} für {data.company.name} geht echt an das Finanzamt. Zurückholen geht nicht, nur eine berichtigte E-Bilanz senden.</AlertDialogDescription></AlertDialogHeader>
@@ -213,7 +213,7 @@ function Sending({ data, closing, busy, setBusy, reload, onSent }: { data: EBila
   </section>
 }
 
-function Sent({ year, transmission: t, busy, reload, onSent }: { year: number; transmission: EBilanzTransmission; busy: boolean; reload: () => Promise<void>; onSent: () => void }) {
+function Sent({ yearKey, transmission: t, busy, reload, onSent }: { yearKey: YearKey; transmission: EBilanzTransmission; busy: boolean; reload: () => Promise<void>; onSent: () => void }) {
   const id = useId()
   const [reason, setReason] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -223,7 +223,7 @@ function Sent({ year, transmission: t, busy, reload, onSent }: { year: number; t
     if (!reason?.trim() || saving) return
     setSaving(true)
     try {
-      await clearEBilanz(year, t.id, reason.trim())
+      await clearEBilanz(yearKey, t.id, reason.trim())
       setReason(null)
       await reload()
       onSent()

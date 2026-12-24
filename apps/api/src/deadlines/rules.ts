@@ -250,8 +250,9 @@ export function computeDeadlines(
   function vatDates(year: number) {
     for (let month = 1; month <= 12; month++) {
       const end = endOfMonthAfter(`${year}-${pad(month)}-01`, 0);
-      if (ended && ended < `${end.slice(0, 7)}-01`) continue;
       const at = stateOn(profiles, end);
+      const months = at?.profile.vat_period === 'quarterly' ? 3 : 1;
+      if (ended && ended <= endOfMonthAfter(end, -months)) continue;
       if (!at || !at.form.vat || at.profile.vat_status !== 'regular') continue;
       const { vat_period, vat_extension } = at.profile;
       const quarter = month / 3;

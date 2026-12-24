@@ -3,7 +3,7 @@ import { ArrowRightIcon, CheckIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRig
 import { AnnualFormDrawer, type AnnualForm } from "@/components/bookkeeping/annual-forms"
 import { EBilanzDrawer } from "@/components/bookkeeping/ebilanz-drawer"
 import { ClosingsSection } from "@/components/bookkeeping/closings-section"
-import { ResourceState } from "@/components/bookkeeping/bookkeeping-shared"
+import { BookkeepingSelect, ResourceState } from "@/components/bookkeeping/bookkeeping-shared"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -17,6 +17,7 @@ import {
   closingFileUrl,
   draftFileUrl,
   freezeAnnual,
+  keyOf,
   readAnnualYear,
   saveAnnualItem,
   submissionFileUrl,
@@ -56,6 +57,8 @@ export function ClosingTab({ owner }: { owner: BookkeepingOwner }) {
   const filters = useFilters()
   const requested = Number(params.get("year"))
   const wanted = Number.isInteger(requested) && requested >= 1900 && requested <= 9998 ? requested : null
+  const last = params.get("ends_on") ?? ""
+  const endsOn = wanted !== null && last.startsWith(`${wanted}-`) && /^\d{4}-\d{2}-\d{2}$/.test(last) ? last : null
   const [data, setData] = useState<AnnualYear | AnnualUnsupported | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [revision, setRevision] = useState(0)
@@ -63,13 +66,13 @@ export function ClosingTab({ owner }: { owner: BookkeepingOwner }) {
 
   useEffect(() => {
     let active = true
-    readAnnualYear(wanted)
+    readAnnualYear(wanted === null ? null : { year: wanted, ...(endsOn ? { ends_on: endsOn } : {}) })
       .then((next) => { if (active) { setData(next); setError(null) } })
       .catch((cause: Error) => { if (active) setError(cause.message) })
     return () => { active = false }
-  }, [wanted, revision])
+  }, [wanted, endsOn, revision])
 
-  const shown = data && (wanted === null || data.year === wanted) ? data : null
+  const shown = data && (wanted === null || data.year === wanted) && (!endsOn || !data.supported || data.period.to === endsOn) ? data : null
   // Without a company profile nothing changes for the tenant.
   if (shown && !shown.supported && wanted === null)
     return <div className="flex min-w-0 flex-col gap-4">
@@ -85,13 +88,15 @@ export function ClosingTab({ owner }: { owner: BookkeepingOwner }) {
             {shown.supported && <p className="text-sm text-muted-foreground">{formatDate(shown.period.from)} bis {formatDate(shown.period.to)}{shown.period.short && ", Rumpfjahr"}</p>}
           </div>
           <div className="flex items-center gap-1">
-            <Button variant="outline" size="icon" aria-label={`Jahr ${shown.year - 1}`} onClick={() => filters.replace({ year: String(shown.year - 1) })}><ChevronLeftIcon /></Button>
-            <Button variant="outline" size="icon" aria-label={`Jahr ${shown.year + 1}`} onClick={() => filters.replace({ year: String(shown.year + 1) })}><ChevronRightIcon /></Button>
+            <Button variant="outline" size="icon" aria-label={`Jahr ${shown.year - 1}`} onClick={() => filters.replace({ year: String(shown.year - 1), ends_on: null })}><ChevronLeftIcon /></Button>
+            <Button variant="outline" size="icon" aria-label={`Jahr ${shown.year + 1}`} onClick={() => filters.replace({ year: String(shown.year + 1), ends_on: null })}><ChevronRightIcon /></Button>
             <Button variant="ghost" size="icon" aria-label="Neu laden" onClick={reload}><RefreshCwIcon /></Button>
           </div>
         </header>
+        {shown.supported && !!shown.choices?.length && <Field className="max-w-sm"><FieldLabel>Welches Geschäftsjahr?</FieldLabel>
+          <BookkeepingSelect label="Welches Geschäftsjahr?" value={shown.period.to} options={shown.choices.map((day) => ({ value: day, label: `Bis ${formatDate(day)}` }))} onChange={(ends_on) => filters.replace({ year: String(shown.year), ends_on })} /></Field>}
         {error && <Alert variant="destructive"><AlertTitle>Nicht aktualisiert</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>}
-        {shown.supported ? <GuidedClosing key={shown.year} data={shown} owner={owner} onChanged={reload} />
+        {shown.supported ? <GuidedClosing key={shown.period.to} data={shown} owner={owner} onChanged={reload} />
           : <Alert><AlertTitle>Für {shown.year} gibt es keinen Abschluss</AlertTitle><AlertDescription>{shown.message}</AlertDescription></Alert>}
       </>}
     </ResourceState>
@@ -130,8 +135,9 @@ function GuidedClosing({ data, owner, onChanged }: { data: AnnualYear; owner: Bo
   const { closing } = data
   const valid = !!closing?.current && !closing.archived && closing.status !== "rejected"
   const signed = valid && closing.status === "approved_preparation"
+  const [yearKey] = useState(() => keyOf(data))
   const packages = valid ? closing.packages : data.packages
-  const fileUrl = (name: string) => (valid ? closingFileUrl(closing.id, name) : draftFileUrl(data.year, name))
+  const fileUrl = (name: string) => (valid ? closingFileUrl(closing.id, name) : draftFileUrl(yearKey, name))
 
   return <>
     <section aria-label="Nächster Schritt" className="flex min-w-0 flex-col gap-3 rounded-xl border bg-muted/40 p-4 sm:flex-row sm:items-center sm:justify-between">
@@ -163,7 +169,7 @@ function GuidedClosing({ data, owner, onChanged }: { data: AnnualYear; owner: Bo
                   : `Version ${closing.version} gilt nicht mehr, weil sich etwas geändert hat. Halte einen neuen Stand fest.`}
           </p>
           {valid ? !signed && <Button className="shrink-0" onClick={(event) => open({ kind: "sign" }, event.currentTarget)}>Unterschriebenen Abschluss hochladen</Button>
-            : <Button className="shrink-0" disabled={!data.accounts_ready || !data.over || busy !== null} onClick={() => run("freeze", () => freezeAnnual(data.year, closing ? `Korrektur Jahresabschluss ${data.year}` : `Jahresabschluss ${data.year}`, closing?.id), "Stand festgehalten")}>
+            : <Button className="shrink-0" disabled={!data.accounts_ready || !data.over || busy !== null} onClick={() => run("freeze", () => freezeAnnual(keyOf(data), closing ? `Korrektur Jahresabschluss ${data.year}` : `Jahresabschluss ${data.year}`, closing?.id), "Stand festgehalten")}>
               {busy === "freeze" && <Spinner data-icon="inline-start" aria-hidden />}{closing ? "Neuen Stand festhalten" : "Stand festhalten"}</Button>}
         </div>
         {problem("freeze")}
@@ -179,7 +185,7 @@ function GuidedClosing({ data, owner, onChanged }: { data: AnnualYear; owner: Bo
         {packages.map((pack) => <PackageCard key={pack.key} pack={pack} data={data} signed={signed} fileUrl={fileUrl} busy={busy} run={run} open={open} openEBilanz={(report, opener) => setEBilanz({ report, opener })} problem={problem} />)}
       </ul>
     </Section>
-    {ebilanz && <EBilanzDrawer year={data.year} report={ebilanz.report} closing={valid ? { id: closing.id, version: closing.version, signed } : null} opener={ebilanz.opener} onClosed={() => setEBilanz(null)} onSent={onChanged} />}
+    {ebilanz && <EBilanzDrawer yearKey={yearKey} report={ebilanz.report} closing={valid ? { id: closing.id, version: closing.version, signed } : null} opener={ebilanz.opener} onClosed={() => setEBilanz(null)} onSent={onChanged} />}
 
     {form && <AnnualFormDrawer form={form.form} data={data} owner={owner} opener={form.opener} onClosed={() => setForm(null)} onSaved={onChanged} />}
   </>
@@ -214,7 +220,7 @@ function ItemRow({ item, data, busy, run, open, problem }: RowProps & { item: An
   const form = formOf(item, data)
   const proposals = data.proposals.filter((proposal) => proposal.item === item.key)
   const save = (status: AnnualItem["status"], reason?: string) =>
-    run(item.key, () => saveAnnualItem(data.year, { key: item.key, status, fingerprint: item.fingerprint, ...(reason ? { reason } : {}) }))
+    run(item.key, () => saveAnnualItem(keyOf(data), { key: item.key, status, fingerprint: item.fingerprint, ...(reason ? { reason } : {}) }))
   return <li className="min-w-0">
     <Collapsible>
       <CollapsibleTrigger className="group flex w-full min-w-0 items-center gap-3 px-4 py-3 text-left outline-none hover:bg-muted/50 focus-visible:ring-[3px] focus-visible:ring-ring/50">
@@ -231,7 +237,7 @@ function ItemRow({ item, data, busy, run, open, problem }: RowProps & { item: An
           {item.reason && <p className="text-sm text-muted-foreground">{item.reason}</p>}
           {item.missing.length > 0 && <ul className="flex list-disc flex-col gap-1 pl-4 text-sm">{item.missing.map((text) => <li key={text} className="break-words">{text}</li>)}</ul>}
           {item.figures.length > 0 && <dl className="flex max-w-xl flex-col gap-1 text-sm">{item.figures.map((figure) => <div key={figure.label} className="flex min-w-0 justify-between gap-4"><dt className="min-w-0 break-words text-muted-foreground">{figure.label}</dt><dd className="shrink-0 tabular-nums">{figure.text === undefined ? formatMinor(figure.amount) : /^\d{4}-\d{2}-\d{2}$/.test(figure.text) ? formatDate(figure.text) : figure.text}</dd></div>)}</dl>}
-          {proposals.map((proposal) => <Proposal key={proposal.key} proposal={proposal} busy={busy} problem={problem} onBook={() => run(proposal.key, () => bookProposal(data.year, proposal.key), "Entwurf angelegt")} />)}
+          {proposals.map((proposal) => <Proposal key={proposal.key} proposal={proposal} busy={busy} problem={problem} onBook={() => run(proposal.key, () => bookProposal(keyOf(data), proposal.key), "Entwurf angelegt")} />)}
           {problem(item.key)}
           {skip !== null ? <form className="flex max-w-xl flex-col gap-3" onSubmit={(event) => { event.preventDefault(); if (skip.trim()) { save("not_applicable", skip.trim()); setSkip(null) } }}>
             <Field><FieldLabel htmlFor={`skip-${item.key}`}>Warum trifft das nicht zu?</FieldLabel><Input id={`skip-${item.key}`} autoFocus maxLength={2000} value={skip} onChange={(event) => setSkip(event.target.value)} /></Field>
@@ -273,7 +279,7 @@ function PackageCard({ pack, data, signed, fileUrl, busy, run, open, openEBilanz
   const sent = submissionOf(data, pack.key)
   const current = !!sent && sent.closing_id === data.closing?.id
   const status = current ? "Eingereicht" : !pack.needed ? "Entfällt" : pack.ready ? "Bereit" : "Offen"
-  const save = (next: "open" | "not_applicable", reason?: string) => run(key, () => saveAnnualItem(data.year, { key, status: next, ...(reason ? { reason } : {}) }))
+  const save = (next: "open" | "not_applicable", reason?: string) => run(key, () => saveAnnualItem(keyOf(data), { key, status: next, ...(reason ? { reason } : {}) }))
   const fileLabel = (name: string) => pack.files.find((file) => file.name === name)?.label ?? SENT_FILES[name] ?? name
   // The E-Bilanz has its own page to look at, check and send it. A version
   // frozen before that has only the files for the other program.

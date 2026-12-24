@@ -13,6 +13,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import {
   euroText,
   parseEuro,
+  keyOf,
   saveAnnualInput,
   signAnnual,
   submitAnnual,
@@ -125,7 +126,7 @@ function QuestionsForm({ data, group, ...props }: FormProps & { group: "sharehol
         answers[key] = number
       } else answers[key] = typeof value === "string" ? value.trim() : value
     }
-    if (changed.length) await saveAnnualInput(data.year, "answers", answers)
+    if (changed.length) await saveAnnualInput(keyOf(data), "answers", answers)
   }
 
   const groups = Object.entries(data.labels.question_groups).filter(([key]) => questions.some((q) => q.group === key))
@@ -185,7 +186,7 @@ function DeferralsForm({ data, ...props }: FormProps) {
   async function save() {
     const items = rows.map((row) => ({ ...row, label: row.label.trim(), account: row.account.trim(), amount: parseEuro(row.amount) }))
     if (items.some((row) => row.amount === null)) return "Bitte jeden Betrag wie 120,00 eintragen."
-    await saveAnnualInput(data.year, "deferrals", { items })
+    await saveAnnualInput(keyOf(data), "deferrals", { items })
   }
   return <FormDrawer {...props} title="Zahlungen für das nächste Jahr" description="Abgrenzung von Ausgaben und Einnahmen." dirty={dirty} save={save} saved="Abgrenzung gespeichert" action={rows.length ? "Speichern" : "Es gab keine"}>
     <p className="text-sm text-muted-foreground">Zum Beispiel ein Jahresabo, das ins nächste Jahr reicht. Trage nur den Teil ein, der zum nächsten Jahr gehört. Den Buchungsvorschlag findest du danach in der Liste.</p>
@@ -209,16 +210,16 @@ function AdjustmentsForm({ data, ...props }: FormProps) {
   const [positions, setPositions] = useState<PositionOption[] | null>(null)
   useEffect(() => {
     let active = true
-    readEBilanz(data.year, "annual").then((e) => { if (active) setPositions(e.adjustment_positions) }).catch(() => { if (active) setPositions([]) })
+    readEBilanz(keyOf(data), "annual").then((e) => { if (active) setPositions(e.adjustment_positions) }).catch(() => { if (active) setPositions([]) })
     return () => { active = false }
-  }, [data.year])
+  }, [data])
   const [dirty, setDirty] = useState(false)
   const update = (next: typeof rows) => { setRows(next); setDirty(true) }
   const set = (index: number, change: Partial<(typeof rows)[number]>) => update(rows.map((row, i) => (i === index ? { ...row, ...change } : row)))
   async function save() {
     const items = rows.map((row) => ({ label: row.label.trim(), amount: parseEuro(row.amount), ...(row.position ? { position: row.position } : {}), earlier: parseEuro(row.earlier || "0") }))
     if (items.some((row) => row.amount === null || row.earlier === null)) return "Bitte jeden Betrag wie 500,00 eintragen."
-    await saveAnnualInput(data.year, "adjustments", { items })
+    await saveAnnualInput(keyOf(data), "adjustments", { items })
   }
   return <FormDrawer {...props} title="Abweichungen zur Steuerbilanz" description="Unterschiede zwischen Handelsbilanz und Steuerbilanz." dirty={dirty} save={save} saved="Abweichungen gespeichert" action={rows.length ? "Speichern" : "Es gibt keine"}>
     <p className="text-sm text-muted-foreground">Meistens gibt es keine. Eine Abweichung ist zum Beispiel eine Rückstellung für drohende Verluste, die steuerlich nicht zählt. Ein Plus erhöht den steuerlichen Gewinn, ein Minus senkt ihn.</p>
@@ -248,7 +249,7 @@ function AdjustmentsForm({ data, ...props }: FormProps) {
 function PositionsForm({ data, ...props }: FormProps) {
   const [positions, setPositions] = useState(data.account_positions)
   const [dirty, setDirty] = useState(false)
-  const save = async () => void (await saveAnnualInput(data.year, "account_positions", positions))
+  const save = async () => void (await saveAnnualInput(keyOf(data), "account_positions", positions))
   return <FormDrawer {...props} title="Konten zuordnen" description="Position der E-Bilanz je Konto." dirty={dirty} save={save} saved="Zuordnung gespeichert">
     <p className="text-sm text-muted-foreground">Diese Konten haben noch keinen Platz in der E-Bilanz. Wähle die Position, die zum Inhalt passt.</p>
     <FieldGroup className="gap-5">
@@ -275,7 +276,7 @@ function ResolutionForm({ data, ...props }: FormProps) {
   async function save() {
     const [other_reserves, distribution] = [parseEuro(draft.other_reserves), parseEuro(draft.distribution)]
     if (other_reserves === null || distribution === null) return "Bitte Beträge wie 1.234,50 eintragen."
-    await saveAnnualInput(data.year, "resolution", { prepared_on: draft.prepared_on || null, adopted_on: draft.adopted_on || null, place: draft.place.trim(), other_reserves, distribution })
+    await saveAnnualInput(keyOf(data), "resolution", { prepared_on: draft.prepared_on || null, adopted_on: draft.adopted_on || null, place: draft.place.trim(), other_reserves, distribution })
   }
   const field = (key: "prepared_on" | "adopted_on" | "place" | "other_reserves" | "distribution", label: string, type: "date" | "text", hint?: string) => <Field>
     <FieldLabel htmlFor={`${id}-${key}`}>{label}</FieldLabel>

@@ -234,8 +234,9 @@ describe('deadlines', () => {
       ['2026', '2027-07-31'],
       ['2028', '2029-07-31'],
     ]);
-    expect(dates(list, 'vat_annual_return').at(-1)?.slice(0, 2)).toEqual([
+    expect(dates(list, 'vat_annual_return')).toContainEqual([
       '2028',
+      '2028-02-29',
       '2028-02-29',
     ]);
     expect(dates(list, 'vat_return').at(-1)?.[0]).toBe('2028-Q1');

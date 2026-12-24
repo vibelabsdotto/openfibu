@@ -31,6 +31,7 @@ export type ProfileForm = {
   corporate_tax_option?: boolean
   in_formation?: boolean
   in_liquidation?: boolean
+  extras?: Record<string, unknown>
   register_court: string
   register_number: string
   registered_office: string
@@ -106,7 +107,7 @@ export function changeLegalForm(form: ProfileForm, legalForm: string): ProfileFo
   return {
     ...form, legal_form: legalForm, activity: undefined, profit_method: undefined, fiscal_year_start_month: undefined,
     vat_status: undefined, vat_method: undefined, vat_period: undefined, vat_extension: undefined,
-    charitable: undefined, corporate_tax_option: undefined, in_formation: undefined, in_liquidation: undefined,
+    charitable: undefined, corporate_tax_option: undefined, in_formation: undefined, in_liquidation: undefined, extras: undefined,
     register_number: "", share_capital: "", reserve_rate: "", reserve_minimum: "", reserve_cap_rate: "",
   }
 }
@@ -134,6 +135,8 @@ export function profilePayload(form: ProfileForm, validFrom: string) {
     corporate_tax_option: form.corporate_tax_option,
     in_formation: form.in_formation,
     in_liquidation: form.in_liquidation,
+    // Both entries belong to a winding up only.
+    extras: form.extras && (form.in_liquidation ? form.extras : { ...form.extras, liquidation_ended_on: undefined, liquidation_keeps_fiscal_year: undefined }),
     register_court: form.register_court,
     register_number: form.register_number,
     registered_office: form.registered_office,

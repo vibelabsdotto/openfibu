@@ -426,7 +426,7 @@ Alle neuen Journalbuchungen aus Rechnungen, Zahlungen, Korrekturen, Erstattungen
 
 ## Jahresabschluss
 
-Für Kapitalgesellschaften mit Bilanz und Geschäftsjahr ab Januar. `next` nennt immer den nächsten Schritt.
+Für jede Unternehmensform mit Bilanz. Enden im selben Jahr mehrere Geschäftsjahre, wählt `--ends-on YYYY-MM-DD` eines über seinen letzten Tag. `next` nennt immer den nächsten Schritt.
 
 ```sh
 openfibu closing year --year 2026 --json

@@ -1,4 +1,4 @@
-import { closingRequest, yearPath } from "./annual-closing"
+import { closingRequest, yearPath, type YearKey } from "./annual-closing"
 
 /** GET /v1/closings/years/:year/ebilanz/:report. Amounts are minor units. The
  * API decides what is valid and whether anything can be sent. */
@@ -54,12 +54,12 @@ export type EBilanzYear = {
 }
 export type EBilanzCheck = { valid: boolean; code: number; text: string; messages: { level: "error" | "warning"; text: string }[]; eric_version: string }
 
-const path = (year: number, report: EBilanzReportKey) => `${yearPath(year)}/ebilanz/${report}`
+const path = (year: YearKey, report: EBilanzReportKey, action = "") => yearPath(year, `/ebilanz/${report}${action}`)
 /** The official program may take its time limit. */
 const LONG = 180_000
 
-export const readEBilanz = (year: number, report: EBilanzReportKey) => closingRequest<EBilanzYear>(path(year, report))
-export const checkEBilanz = (year: number, report: EBilanzReportKey) => closingRequest<EBilanzCheck>(`${path(year, report)}/check`, "POST", undefined, LONG)
+export const readEBilanz = (year: YearKey, report: EBilanzReportKey) => closingRequest<EBilanzYear>(path(year, report))
+export const checkEBilanz = (year: YearKey, report: EBilanzReportKey) => closingRequest<EBilanzCheck>(path(year, report, "/check"), "POST", undefined, LONG)
 export function sendEBilanz(closingId: string, report: EBilanzReportKey, input: { certificate: File; pin: string; real: boolean }) {
   const body = new FormData()
   body.set("pin", input.pin)
@@ -68,5 +68,5 @@ export function sendEBilanz(closingId: string, report: EBilanzReportKey, input: 
   body.set("certificate", input.certificate)
   return closingRequest<{ transmission: EBilanzTransmission; note: string }>(`/v1/closings/${closingId}/ebilanz/${report}/send`, "POST", body, LONG)
 }
-export const clearEBilanz = (year: number, id: string, reason: string) =>
-  closingRequest<{ transmissions: EBilanzTransmission[] }>(`${yearPath(year)}/ebilanz/transmissions/${id}/not-arrived`, "POST", { reason })
+export const clearEBilanz = (year: YearKey, id: string, reason: string) =>
+  closingRequest<{ transmissions: EBilanzTransmission[] }>(yearPath(year, `/ebilanz/transmissions/${id}/not-arrived`), "POST", { reason })

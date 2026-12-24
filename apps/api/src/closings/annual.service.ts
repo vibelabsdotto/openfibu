@@ -1027,10 +1027,14 @@ export class AnnualService {
     return years.length > 1 ? years.map((y) => y.to) : [];
   }
 
-  /** Last year if the company profile covers its end, otherwise this year. */
+  /** The last finished year the company profile covers, otherwise this year. */
   async defaultYear(tx: DbExecutor): Promise<number> {
     const now = Number(today().slice(0, 4));
     const profiles = await this.legalForms.profiles(tx);
+    // A fiscal year that does not end in December can be over already.
+    const current = fiscalYearRange(profiles, now);
+    if (current && current.to < today() && profileAt(profiles, current.to))
+      return now;
     const last = fiscalYearRange(profiles, now - 1);
     return last && profileAt(profiles, last.to) ? now - 1 : now;
   }

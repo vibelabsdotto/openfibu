@@ -228,9 +228,17 @@ Die tatsächliche Steuerübermittlung ist laut ausdrücklicher Nutzerentscheidun
 
 ### Geführter Jahresabschluss
 
-Für Kapitalgesellschaften mit Bilanz und Geschäftsjahr ab Januar führt `/v1/closings/years/:year` durch den Abschluss: Arbeitsliste, Fragen, Buchungsvorschläge, Unterlagen und eine Mappe je Empfänger. Ablauf, Felder und Fehler stehen in [closings/contract.md](../apps/api/src/closings/contract.md). Verbindlich gilt:
+Für jede Unternehmensform, die eine Bilanz aufstellt, führt `/v1/closings/years/:year` durch den Abschluss: Arbeitsliste, Fragen, Buchungsvorschläge, Unterlagen und eine Mappe je Empfänger. Ablauf, Felder und Fehler stehen in [closings/contract.md](../apps/api/src/closings/contract.md). Verbindlich gilt:
 
 - Zahlen kommen aus festgeschriebenen Buchungen. Eine fehlende Angabe steht als fehlend da und sperrt Mappe und Unterschrift. Nichts wird still auf null gesetzt.
+- Was ein Abschluss verlangt, folgt aus Eigenschaften des Formenkatalogs (`annual-accounts/traits.ts`), nie aus einem Vergleich einzelner Formen: Kapital, Rücklage, wer die Steuer zahlt, Gewerbesteuer, Größenklassen, Offenlegung, Organe, gemeinnützig, in Auflösung.
+- Körperschaften zahlen Körperschaftsteuer. Bei Einzelunternehmen und Personengesellschaften gibt es dafür Kapitalkonten je Beteiligtem, die Feststellungserklärung oder die Anlage zur Einkommensteuer und Gewerbesteuer mit Freibetrag. Mit Option nach § 1a KStG gilt die Körperschaftsteuer.
+- Gemeinnützige Körperschaften mit Bilanz: Ergebnis nach Bereichen, Mittelverwendung, Steuer nur auf den wirtschaftlichen Geschäftsbetrieb über der Grenze des § 64 Abs. 3 AO.
+- Ein Abschluss gehört zu genau einem Geschäftsjahr. Enden in einem Kalenderjahr mehrere, nennt `choices` ihre letzten Tage; `ends_on=YYYY-MM-DD` wählt eines, ohne Angabe gilt das letzte. Alle Pfade unter `years/:year` nehmen `ends_on` als Abfrage, `POST /v1/closings` im Körper.
+- Geschäftsjahre, die im selben Kalenderjahr enden, werden zusammen besteuert (§ 7 Abs. 4 KStG, § 4a EStG, § 10 Abs. 2 GewStG). Die Steuererklärungen stehen am letzten davon, `links.assessment` nennt den Zeitraum. Die Umsatzsteuererklärung gehört zum Kalenderjahr, dessen 31.12. im Geschäftsjahr liegt.
+- Auflösung: Mit dem Tag der Auflösung beginnt bei Kapitalgesellschaften und Genossenschaften ein eigenes Geschäftsjahr mit Eröffnungsbilanz (§ 71 GmbHG, § 270 AktG, § 89 GenG). Personengesellschaften behalten ihre Geschäftsjahre. Die Auflösung einer Körperschaft ist ein Besteuerungszeitraum von höchstens drei Jahren (§ 11 KStG), ihr Gewerbeertrag verteilt sich nach Kalendermonaten (§ 16 GewStDV). `extras.liquidation_ended_on` im Unternehmensprofil beendet sie, `extras.liquidation_keeps_fiscal_year` behält das alte Geschäftsjahr.
+- Unterlagen je Form: Den Beschluss gibt es nur, wo ein Organ oder die Gesellschafter feststellen, `kapitalkonten.pdf` nur bei Inhabern und Personengesellschaften.
+- Nicht unterstützt, mit Grund in der Antwort oder Arbeitsliste: Versicherungsverein (`insurance_unsupported`, eigene Rechnungslegung nach § 341a HGB und RechVersV), E-Bilanz für KGaA, Option nach § 1a KStG, Zweigniederlassung und einzelne Betriebe einer Körperschaft, Sonder- und Ergänzungsbilanzen. Diese werden abgefragt und bleiben ein offener Punkt. Der Anhang wird nicht geschrieben, die Arbeitsliste nennt ihn.
 - Vorschläge legen nur Entwürfe an. Festgeschrieben wird über die Periodensperre.
 - `submission_ready` ist nur wahr, wenn alle Punkte erledigt, alle nötigen Mappen vollständig und der unveränderte Stand unterschrieben ist.
 - Fristen der Mappen und Termine unter `/v1/deadlines` kommen aus derselben Berechnung (`apps/api/src/deadlines/rules.ts`).
@@ -249,6 +257,8 @@ Quellen der Mappen und Formularzeilen:
 | Gewerbesteuer | GewStG, [ELSTER-Hilfe GewSt 2025](https://www.elster.de/eportal/helpGlobal?themaGlobal=help_gewst_ufa_20_2025) |
 | Umsatzsteuer | [Muster USt 2 A 2026](https://www.bundesfinanzministerium.de/Content/DE/Downloads/BMF_Schreiben/Steuerarten/Umsatzsteuer/2025-12-29-muster-USt-erklaerung-2026.pdf?__blob=publicationFile), [ELSTER-Hilfe USt 2026](https://www.elster.de/eportal/helpGlobal?themaGlobal=help_ust_ufa_50_2026) |
 | Hinterlegung | §§ 325 bis 326 HGB, [publikations-plattform.de](https://publikations-plattform.de) |
+| Feststellung | §§ 121, 264a, 264c HGB, § 48 GmbHG, §§ 150, 172, 174, 286 AktG, §§ 7, 48 GenG |
+| Zusammengefasste Jahre, Auflösung | § 7 Abs. 4, § 11 KStG, § 10 Abs. 2 GewStG, § 16 GewStDV, R 7.1 Abs. 8 GewStR ([BR-Drs. 52/10](https://dserver.bundestag.de/brd/2010/0052-10.pdf)), § 16 Abs. 3 und § 18 Abs. 3 UStG |
 | Fristen | §§ 108, 149 AO, §§ 264, 325 HGB, § 42a GmbHG |
 
 Die Formulare für Körperschaftsteuer und Gewerbesteuer 2026 waren am 24.12.2026 noch nicht veröffentlicht. Die Zeilen stammen aus 2025 und sind im Ausfüllblatt so gekennzeichnet. Jede Zeile trägt `evidence`: `official`, `secondary` oder `unresolved`. Nicht belegt ist, ob der Gewerbesteuermessbetrag vor dem Hebesatz gerundet wird; gerechnet wird ungerundet.
@@ -498,7 +508,7 @@ Der begrenzte ZUGFeRD-Vertrag einschließlich Originalschutz, Stornoformat und F
 
 | Methode | Pfad | Zweck |
 | --- | --- | --- |
-| GET | `/v1/closings/years`, `/v1/closings/years/:year` | Arbeitsliste, Fragen, Vorschläge, Zahlen, Mappen, letzter Stand, Einreichungen und `next` |
+| GET | `/v1/closings/years`, `/v1/closings/years/:year[?ends_on=YYYY-MM-DD]` | Arbeitsliste, Fragen, Vorschläge, Zahlen, Mappen, letzter Stand, Einreichungen und `next` |
 | PUT | `/v1/closings/years/:year/inputs` | `{kind,data}`: Antworten, Abgrenzung, Abweichungen, Kontenzuordnung, Beschluss |
 | PUT | `/v1/closings/years/:year/items` | `{key,status,reason?,fingerprint?}`: Punkt bestätigen oder mit Grund ausnehmen |
 | POST | `/v1/closings/years/:year/proposals/:key` | Vorschlag als Buchungsentwurf mit Eigenbeleg anlegen |
