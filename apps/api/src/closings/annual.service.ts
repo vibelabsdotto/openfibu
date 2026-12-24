@@ -1,0 +1,960 @@
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { sql } from 'drizzle-orm';
+import { randomUUID } from 'node:crypto';
+import {
+  composeClosing,
+  type AnnualClosing,
+  type ClosingFacts,
+  type Resolution,
+} from '../annual-accounts/closing';
+import type { TaxAdjustment, TaxMissing } from '../annual-accounts/taxes';
+import type { Deferral } from '../annual-accounts/proposals';
+import {
+  answerProblems,
+  QUESTION_GROUPS,
+  type Answers,
+} from '../annual-accounts/questions';
+import type { AccountBalance } from '../annual-accounts/statements';
+import { overrideProblem } from '../annual-accounts/taxonomy';
+import { ITEM_GROUPS, type StoredItem } from '../annual-accounts/worklist';
+import { BilanzService } from '../bilanz/bilanz.service';
+import { writeAudit, type DbExecutor } from '../common/audit';
+import { bookingControls } from '../common/booking-evidence';
+import type { UstvaSums } from '../common/tax';
+import { currentTenant, tenantId } from '../common/tenant';
+import { workflowRecordFilter } from '../common/workflow-removal';
+import { DatabaseService } from '../database/database.service';
+import {
+  type CompanyPartner,
+  type CompanyProfile,
+  LegalFormsService,
+  today,
+} from '../legal-forms/legal-forms.service';
+import {
+  addDays,
+  fiscalYearRange,
+  profileAt,
+  taxProperties,
+} from '../legal-forms/profile';
+import { findLegalForm } from '../legal-forms/catalogue';
+import type { LegalForm } from '../legal-forms/types';
+import { toMinor } from '../money';
+import { ustvaOfficialForm2026 } from '../ustva/official-form-2026';
+import { UstvaService } from '../ustva/ustva.service';
+import type { ClosingInputDto, ClosingItemDto } from './dto';
+
+type Row = Record<string, unknown>;
+type Fiscal = NonNullable<ReturnType<typeof fiscalYearRange>>;
+
+export interface AnnualUnsupported {
+  supported: false;
+  code: string;
+  message: string;
+}
+export type AnnualLoad =
+  { supported: true; annual: AnnualClosing } | AnnualUnsupported;
+
+const unsupported = (code: string, message: string): AnnualUnsupported => ({
+  supported: false,
+  code,
+  message,
+});
+
+/** Which companies the guided closing covers. Asked by property, never by a
+ * single legal form. */
+export function annualSupport(
+  profile: CompanyProfile,
+  form: LegalForm,
+): AnnualUnsupported | null {
+  const tax = taxProperties(profile);
+  if (profile.profit_method !== 'balance')
+    return unsupported(
+      'no_balance_sheet',
+      'Dieses Unternehmen stellt keine Bilanz auf. Die Übersicht steht unter Berichte.',
+    );
+  if (
+    form.capital !== 'share_capital' ||
+    form.foreign ||
+    profile.corporate_tax_option ||
+    tax?.income_tax !== 'corporate' ||
+    tax.trade_tax !== 'yes' ||
+    !['ug', 'none'].includes(form.reserve)
+  )
+    return unsupported(
+      'legal_form_unsupported',
+      `Der geführte Abschluss ist für ${form.label} noch nicht da.`,
+    );
+  if (profile.charitable)
+    return unsupported(
+      'charitable_unsupported',
+      'Der geführte Abschluss ist für gemeinnützige Gesellschaften noch nicht da.',
+    );
+  if (profile.in_liquidation)
+    return unsupported(
+      'liquidation_unsupported',
+      'Der geführte Abschluss ist für Gesellschaften in Liquidation noch nicht da.',
+    );
+  if (profile.fiscal_year_start_month !== 1)
+    return unsupported(
+      'fiscal_year_unsupported',
+      'Der geführte Abschluss geht bisher nur, wenn das Geschäftsjahr im Januar beginnt.',
+    );
+  return null;
+}
+
+/** VAT fields the annual return does not list yet. A value in one of them
+ * keeps the return open instead of being left out. */
+const UNLISTED_VAT = {
+  kz35_basis_other: 'Umsätze zu anderen Steuersätzen',
+  kz36_tax_other: 'Steuer zu anderen Steuersätzen',
+  kz87_basis_zero: 'Umsätze zu 0 %',
+  kz41_eu_supply: 'Lieferungen in die EU',
+  kz43_export: 'Ausfuhren und andere steuerfreie Umsätze mit Vorsteuerabzug',
+  kz89_acquisition_basis: 'Einkäufe aus der EU',
+  kz93_acquisition_basis_7: 'Einkäufe aus der EU zu 7 %',
+  kz90_acquisition_basis_zero: 'Einkäufe aus der EU zu 0 %',
+  kz95_acquisition_basis_other: 'Einkäufe aus der EU zu anderen Sätzen',
+  kz61_input_eu_acquisition: 'Vorsteuer aus Einkäufen in der EU',
+  kz62_input_eu_import: 'Einfuhrumsatzsteuer',
+  exempt_review_sum: 'Steuerfreie Umsätze',
+} as const satisfies Partial<Record<keyof UstvaSums, string>>;
+
+/** Percent with up to four places, as text for forms. */
+const percent = (part: number, whole: number): string =>
+  String(Math.round((part / whole) * 1_000_000) / 10_000);
+
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const validDate = (value: unknown): value is string =>
+  typeof value === 'string' &&
+  DATE.test(value) &&
+  !Number.isNaN(Date.parse(value)) &&
+  new Date(value).toISOString().slice(0, 10) === value;
+
+/** Live state of a fiscal year from booked data, and its inputs. */
+@Injectable()
+export class AnnualService {
+  constructor(
+    private readonly database: DatabaseService,
+    private readonly legalForms: LegalFormsService,
+  ) {}
+
+  /** Repeatable read, so that every figure belongs to the same moment. */
+  read<T>(fn: (tx: DbExecutor) => Promise<T>): Promise<T> {
+    return this.database.db.transaction((tx) => fn(tx), {
+      isolationLevel: 'repeatable read',
+      accessMode: 'read only',
+    });
+  }
+
+  /** `beforeVersion`: packages handed in with this or a later version of the
+   * closing are not a reason to mark the files as corrected. */
+  async load(
+    tx: DbExecutor,
+    year: number,
+    beforeVersion: number,
+  ): Promise<AnnualLoad> {
+    const profiles = await this.legalForms.profiles(tx);
+    if (!profiles.length)
+      return unsupported(
+        'no_profile',
+        'Wähle zuerst unter Einstellungen die Unternehmensform.',
+      );
+    const range = fiscalYearRange(profiles, year);
+    if (!range)
+      return unsupported(
+        'no_fiscal_year',
+        `${year} endet kein Geschäftsjahr dieses Unternehmens.`,
+      );
+    const profile = profileAt(profiles, range.to);
+    const form = findLegalForm(profile?.legal_form);
+    if (!profile || !form)
+      return unsupported(
+        'no_profile',
+        `Für ${year} ist keine Unternehmensform eingetragen.`,
+      );
+    const reason = annualSupport(profile, form);
+    if (reason) return reason;
+    const facts = await this.facts(
+      tx,
+      range,
+      profiles,
+      profile,
+      form,
+      beforeVersion,
+    );
+    return { supported: true, annual: composeClosing(facts) };
+  }
+
+  private async facts(
+    tx: DbExecutor,
+    range: Fiscal,
+    profiles: CompanyProfile[],
+    profile: CompanyProfile,
+    form: LegalForm,
+    beforeVersion: number,
+  ): Promise<ClosingFacts> {
+    const tid = tenantId();
+    const { year, from, to } = range;
+    const adapter = new Proxy(this.database, {
+      get(_target, key) {
+        if (key === 'db') return tx;
+        throw new Error('annual_closing_requires_transaction_adapter');
+      },
+    });
+    const bilanz = new BilanzService(adapter);
+    const ustva = new UstvaService(adapter);
+    const foundedOn = profile.founded_on;
+    const foundingYear = foundedOn === from;
+    const previousRange = foundingYear
+      ? null
+      : fiscalYearRange(profiles, year - 1);
+
+    const trial = await bilanz.trialBalance(to);
+    const opening = await bilanz.trialBalance(addDays(from, -1));
+    const balances = merge(trial.accounts, opening.accounts);
+    const previousBalances = previousRange
+      ? merge(
+          opening.accounts,
+          (await bilanz.trialBalance(addDays(previousRange.from, -1))).accounts,
+        )
+      : null;
+    const openingDay = foundingYear
+      ? (await bilanz.trialBalance(from)).accounts
+          .filter((a) => a.balance !== 0)
+          .map(({ number, name, balance }) => ({ number, name, balance }))
+      : null;
+
+    const partners = (await this.legalForms.partners(tx)).filter(
+      (p) =>
+        p.role !== 'silent' &&
+        (!p.left_on || p.left_on > to) &&
+        (!p.joined_on || p.joined_on <= to),
+    );
+    const { company, issues } = await this.company(
+      ustva,
+      profile,
+      form,
+      partners,
+    );
+    const register = await bilanz.assetRegister(year);
+    const inputs = await this.inputs(tx, year);
+    const previousInputs = await this.inputs(tx, year - 1);
+    const vat = await this.vat(tx, ustva, profile, range);
+
+    const controls = await bookingControls(tx, tid, to);
+    const relevant = new Set(
+      controls.items
+        .filter((i) => i.business_date <= to)
+        .map((i) => i.booking_id),
+    );
+    const rows = async (query: ReturnType<typeof sql>) =>
+      (await tx.execute(query)).rows as Row[];
+    const [drafts] = await rows(
+      sql`select count(*)::int as n from bookings b
+        where b.tenant_id=${tid} and b.type='entry' and b.status='draft'
+          and b.booking_date<=${to}::date and ${workflowRecordFilter('booking', sql`b.id`)}`,
+    );
+    const booked = await rows(
+      sql`select b.id, b.status, b.amount, b.document_number from bookings b
+        where b.tenant_id=${tid} and b.type='entry' and b.reversal_of is null
+          and b.status in ('draft','posted') and b.document_number like ${`JA${year}-%`}
+          and (b.status='posted' or ${workflowRecordFilter('booking', sql`b.id`)})
+        order by (b.status='draft'), b.created_at, b.id`,
+    );
+    const locked = await rows(
+      sql`select period from accounting_periods where tenant_id=${tid} and locked
+        and period between ${from.slice(0, 7)} and ${to.slice(0, 7)} order by period`,
+    );
+    const items = await rows(
+      sql`select item_key, status, reason from closing_items
+        where tenant_id=${tid} and year=${year} order by item_key`,
+    );
+    const submitted = await rows(
+      sql`select distinct s.kind from closing_submissions s
+        join closing_records c on c.tenant_id=s.tenant_id and c.id=s.closing_id
+        where s.tenant_id=${tid} and c.year=${year} and c.version<${beforeVersion}
+        order by s.kind`,
+    );
+    const [archived] = await rows(
+      sql`select c.snapshot->'annual'->'statements' as statements from closing_records c
+        where c.tenant_id=${tid} and c.year=${year - 1}
+          and c.snapshot->>'artifact_type'='annual-close'
+          and not exists(select 1 from closing_events e where e.tenant_id=c.tenant_id
+            and e.closing_id=c.id and e.type='rejected')
+        order by c.version desc limit 1`,
+    );
+    const statements = archived?.statements as
+      AnnualClosing['statements'] | undefined;
+    const confirmations = (inputs.confirmations ?? {}) as Record<
+      string,
+      string
+    >;
+    const deferrals = (data: Row | undefined): Deferral[] | null =>
+      data
+        ? (data.items as Deferral[]).map((d) => ({
+            ...d,
+            amount: toMinor(d.amount),
+          }))
+        : null;
+    const resolution = inputs.resolution as
+      | (Omit<Resolution, 'other_reserves' | 'distribution'> & {
+          other_reserves: number;
+          distribution: number;
+        })
+      | undefined;
+    const properties = taxProperties(profile)!;
+    const { closing } = form;
+    return {
+      period: { ...range, founding_year: foundingYear },
+      previous_period: previousRange && {
+        from: previousRange.from,
+        to: previousRange.to,
+      },
+      company,
+      company_issues: issues,
+      partners: await this.formPartners(tx, partners, profile),
+      share_capital:
+        profile.share_capital === null ? null : toMinor(profile.share_capital),
+      trade_tax_rate: profile.trade_tax_rate,
+      allowances: {
+        corporate: toMinor(properties.corporate_tax_allowance),
+        trade: toMinor(properties.trade_tax_allowance),
+      },
+      has_quarter_reserve: form.reserve === 'ug',
+      deadlines: {
+        regular: {
+          preparation: closing.preparation_months,
+          adoption: closing.adoption_months,
+          publication: closing.publication_months,
+          basis: closing.basis,
+        },
+        small: {
+          preparation: closing.preparation_months_small,
+          adoption: closing.adoption_months_small,
+          publication: closing.publication_months,
+          basis: closing.basis,
+        },
+      },
+      stored_size: profile.size_class,
+      tax_advisor: profile.tax_advisor,
+      balances,
+      previous_balances: previousBalances,
+      opening_day: openingDay,
+      chart: trial.accounts.map((a) => a.number),
+      assets: register.assets
+        .filter((a) => !a.acquisition_pending)
+        .map((a) => {
+          const raw = a as unknown as Row;
+          return {
+            account: String(raw.fixed_account),
+            cost: a.cost,
+            acquired_at: a.acquired_at,
+            disposed_at: a.disposal_pending ? null : a.disposed_at,
+            depreciation_year: Number(raw[`depreciation_${year}`]),
+            depreciation_total: a.depreciation_cumulative,
+          };
+        }),
+      asset_issues: [...new Set(assetIssues(register).map((i) => i.action))],
+      assets_pending: register.assets
+        .filter((a) => a.pending_depreciation_years.length)
+        .map((a) => {
+          const raw = a as unknown as Row;
+          return {
+            id: String(raw.id),
+            name: String(raw.name),
+            years: a.pending_depreciation_years,
+          };
+        }),
+      drafts: Number(drafts.n),
+      source_issues: controls.blocking_issues
+        .map((i) => ({
+          message: i.action,
+          count: i.ids.filter((id) => relevant.has(id)).length,
+        }))
+        .filter((i) => i.count > 0),
+      foreign_currency: trial.skipped_foreign,
+      vat_status: profile.vat_status,
+      vat_method: profile.vat_method,
+      vat_special_prepayment:
+        profile.vat_extension && profile.vat_period === 'monthly',
+      ...vat,
+      booked: booked.map((b) => ({
+        id: String(b.id),
+        status: String(b.status),
+        amount: Number(b.amount),
+        document_number: String(b.document_number),
+      })),
+      locked_periods: locked.map((l) => String(l.period)),
+      answers: (inputs.answers ?? {}) as Answers,
+      adjustments: inputs.adjustments
+        ? (inputs.adjustments.items as TaxAdjustment[]).map((a) => ({
+            label: a.label,
+            amount: toMinor(a.amount),
+          }))
+        : null,
+      account_positions: (inputs.account_positions ?? {}) as Record<
+        string,
+        string
+      >,
+      deferrals: deferrals(inputs.deferrals),
+      previous_deferrals: deferrals(previousInputs.deferrals) ?? [],
+      resolution: resolution
+        ? {
+            ...resolution,
+            other_reserves: toMinor(resolution.other_reserves),
+            distribution: toMinor(resolution.distribution),
+          }
+        : null,
+      items: items.map((i): StoredItem => ({
+        key: String(i.item_key),
+        status: i.status as StoredItem['status'],
+        reason: String(i.reason),
+        confirmed: confirmations[String(i.item_key)] ?? null,
+      })),
+      previous_closing: statements
+        ? { assets: statements.totals.assets, equity: statements.equity.total }
+        : null,
+      submitted: submitted.map((s) => String(s.kind)),
+    };
+  }
+
+  private async company(
+    ustva: UstvaService,
+    profile: CompanyProfile,
+    form: LegalForm,
+    partners: CompanyPartner[],
+  ): Promise<{ company: ClosingFacts['company']; issues: TaxMissing[] }> {
+    const issues: TaxMissing[] = [];
+    const own = await ustva.ownCompany().catch((error: unknown) => {
+      if (!(error instanceof BadRequestException)) throw error;
+      issues.push({
+        code: 'own_company',
+        message:
+          'Die eigene Firma mit Anschrift fehlt oder ist mehrfach angelegt.',
+      });
+      return null;
+    });
+    const need = (value: unknown, code: string, message: string) => {
+      if (value === null || value === undefined || value === '')
+        issues.push({ code, message });
+    };
+    const managers = profile.management.map((m) => m.name).filter(Boolean);
+    if (own) {
+      need(own.street, 'street', 'Die Straße der Firma fehlt.');
+      need(own.zip, 'zip', 'Die Postleitzahl der Firma fehlt.');
+      need(own.city, 'city', 'Der Ort der Firma fehlt.');
+    }
+    need(profile.founded_on, 'founded_on', 'Das Gründungsdatum fehlt.');
+    need(profile.registered_office, 'office', 'Der Sitz fehlt.');
+    need(profile.register_court, 'court', 'Das Registergericht fehlt.');
+    need(profile.register_number, 'number', 'Die Registernummer fehlt.');
+    need(profile.tax_office, 'tax_office', 'Das Finanzamt fehlt.');
+    need(profile.municipality, 'municipality', 'Die Gemeinde fehlt.');
+    need(
+      profile.trade_tax_rate,
+      'trade_tax_rate',
+      'Der Hebesatz der Gemeinde fehlt.',
+    );
+    if (!managers.length)
+      issues.push({
+        code: 'management',
+        message: `${form.organs.management ?? 'Die Leitung'} fehlt.`,
+      });
+    if (!partners.length)
+      issues.push({ code: 'partners', message: 'Die Gesellschafter fehlen.' });
+    else if (
+      profile.share_capital !== null &&
+      partners.reduce((a, p) => a + toMinor(p.contribution), 0) !==
+        toMinor(profile.share_capital)
+    )
+      issues.push({
+        code: 'partner_shares',
+        message:
+          'Die Anteile der Gesellschafter ergeben zusammen nicht das Stammkapital.',
+      });
+    return {
+      company: {
+        name: own?.name ?? '',
+        street: own?.street ?? '',
+        zip: own?.zip ?? '',
+        city: own?.city ?? '',
+        phone: own?.phone ?? '',
+        email: own?.email ?? '',
+        registered_office: profile.registered_office,
+        register_court: profile.register_court,
+        register_number: [profile.register_type, profile.register_number]
+          .filter(Boolean)
+          .join(' ')
+          // The number may already carry the type.
+          .replace(/^(\w+) \1\b/, '$1'),
+        legal_form: form.label,
+        legal_form_key: form.key,
+        tax_office: profile.tax_office,
+        municipality: profile.municipality,
+        managers,
+        management_label: form.organs.management ?? 'Leitung',
+        shareholder_label: form.organs.partners ?? 'Gesellschafter',
+        assembly: form.organs.assembly,
+      },
+      issues,
+    };
+  }
+
+  private async formPartners(
+    tx: DbExecutor,
+    partners: CompanyPartner[],
+    profile: CompanyProfile,
+  ): Promise<ClosingFacts['partners']> {
+    const result = await tx.execute(
+      sql`select distinct on (contact_id) contact_id, street, zip, city
+        from contact_addresses where tenant_id=${tenantId()}
+        order by contact_id, case when kind='billing' then 0 else 1 end, id`,
+    );
+    const addresses = new Map(
+      (result.rows as Row[]).map((a) => [
+        String(a.contact_id),
+        [a.street, [a.zip, a.city].filter(Boolean).join(' ')]
+          .filter(Boolean)
+          .join(', '),
+      ]),
+    );
+    const capital =
+      profile.share_capital ?? partners.reduce((a, p) => a + p.contribution, 0);
+    return partners.map((p) => ({
+      name: p.name,
+      address: (p.contact_id && addresses.get(p.contact_id)) || '',
+      contribution: toMinor(p.contribution),
+      share_percent: capital ? percent(p.contribution, capital) : '',
+      joined_on: p.joined_on,
+    }));
+  }
+
+  private async vat(
+    tx: DbExecutor,
+    ustva: UstvaService,
+    profile: CompanyProfile,
+    range: Fiscal,
+  ): Promise<Pick<ClosingFacts, 'vat' | 'vat_filed' | 'vat_issues'>> {
+    if (profile.vat_status !== 'regular')
+      return { vat: null, vat_filed: 0, vat_issues: [] };
+    const { year, from } = range;
+    if (year !== 2026)
+      return {
+        vat: null,
+        vat_filed: 0,
+        vat_issues: [
+          {
+            code: 'vat_year_unsupported',
+            message: `Für ${year} ist die Berechnung der Umsatzsteuer noch nicht hinterlegt.`,
+          },
+        ],
+      };
+    const quarters: UstvaSums[] = [];
+    for (const q of [1, 2, 3, 4])
+      quarters.push(
+        await ustva.preview(`${year}-Q${q}`, profile.vat_method, false),
+      );
+    const sum = (key: keyof UstvaSums['locked_totals']) =>
+      quarters.reduce((a, q) => a + q[key], 0);
+    const issues: TaxMissing[] = quarters.flatMap((q) =>
+      q.blocking_issues.map((i) => ({
+        code: i.reason,
+        message:
+          i.message ??
+          `Umsatzsteuer ${q.period}: Buchung ${i.id} klären (${i.reason}).`,
+      })),
+    );
+    const foreign = quarters.reduce((a, q) => a + q.skipped_foreign, 0);
+    if (foreign)
+      issues.push({
+        code: 'vat_foreign_currency',
+        message: `${foreign} Buchungen in fremder Währung fehlen in der Umsatzsteuer.`,
+      });
+    for (const [key, label] of Object.entries(UNLISTED_VAT))
+      if (quarters.some((q) => q[key as keyof typeof UNLISTED_VAT] !== 0))
+        issues.push({
+          code: `vat_line_unsupported:${key}`,
+          message: `${label} sind gebucht. Diese Zeile der Jahreserklärung wird noch nicht erstellt.`,
+        });
+    const expected =
+      profile.vat_period === 'yearly'
+        ? []
+        : Array.from({ length: 12 }, (_, i) => String(i + 1).padStart(2, '0'))
+            .filter((m) => `${year}-${m}` >= from.slice(0, 7))
+            .map((m) =>
+              profile.vat_period === 'monthly'
+                ? `${year}-${m}`
+                : `${year}-Q${Math.ceil(Number(m) / 3)}`,
+            )
+            .filter((p, i, all) => all.indexOf(p) === i);
+    const result = await tx.execute(
+      sql`select distinct on (f.period) f.period, f.snapshot from filing_records f
+        where f.tenant_id=${tenantId()} and f.kind='ustva' and f.period like ${`${year}-%`}
+          and (select e.type from filing_events e where e.tenant_id=f.tenant_id and e.filing_id=f.id
+            order by e.created_at desc, e.id desc limit 1) in ('submitted','accepted')
+        order by f.period, f.version desc`,
+    );
+    const filed = new Map(
+      (result.rows as Row[]).map((f) => [
+        String(f.period),
+        ustvaOfficialForm2026(
+          f.snapshot as Parameters<typeof ustvaOfficialForm2026>[0],
+        )?.fields.find((x) => x.kz === '83')?.minor,
+      ]),
+    );
+    const known = expected.filter((p) => filed.get(p) !== undefined);
+    return {
+      vat: {
+        basis_19: sum('kz81_basis_19'),
+        tax_19: sum('kz81_tax_19'),
+        basis_7: sum('kz86_basis_7'),
+        tax_7: sum('kz86_tax_7'),
+        eu_b2b_services: sum('kz21_eu_b2b_service_basis'),
+        eu_services_basis: sum('kz46_eu_service_basis'),
+        eu_services_tax: sum('kz47_eu_service_tax'),
+        other_reverse_charge_basis: sum('kz84_rc_basis'),
+        other_reverse_charge_tax: sum('kz85_rc_tax'),
+        input_invoices: sum('kz66_input_tax'),
+        input_reverse_charge: sum('kz67_input_rc'),
+        advance_missing: expected.filter((p) => !known.includes(p)),
+      },
+      vat_filed: known.reduce((a, p) => a + filed.get(p)!, 0),
+      vat_issues: issues,
+    };
+  }
+
+  // -- inputs --------------------------------------------------------------
+
+  /** Newest version of every kind. */
+  private async inputs(
+    tx: DbExecutor,
+    year: number,
+  ): Promise<Record<string, Row | undefined>> {
+    const result = await tx.execute(
+      sql`select distinct on (kind) kind, data from closing_inputs
+        where tenant_id=${tenantId()} and year=${year} order by kind, version desc`,
+    );
+    return Object.fromEntries(
+      (result.rows as Array<{ kind: string; data: Row }>).map((r) => [
+        r.kind,
+        r.data,
+      ]),
+    );
+  }
+
+  private async store(
+    tx: DbExecutor,
+    year: number,
+    kind: string,
+    data: Row,
+    before: Row | undefined,
+  ) {
+    const actor = currentTenant().email;
+    const id = randomUUID();
+    await tx.execute(
+      sql`insert into closing_inputs(id,tenant_id,year,kind,version,data,created_by)
+        select ${id}::uuid,${tenantId()}::uuid,${year}::int,${kind}::text,
+          coalesce(max(version),0)+1,${JSON.stringify(data)}::jsonb,${actor}::text
+        from closing_inputs where tenant_id=${tenantId()} and year=${year} and kind=${kind}`,
+    );
+    await writeAudit(tx, {
+      actor,
+      action: 'closing.input.save',
+      entity: 'closing_input',
+      entityId: id,
+      reason: `Jahresabschluss ${year}: ${kind}`,
+      before: before ?? null,
+      after: data,
+    });
+  }
+
+  private write<T>(fn: (tx: DbExecutor) => Promise<T>): Promise<T> {
+    if (currentTenant().role !== 'owner')
+      throw new ForbiddenException({ error: 'owner_only' });
+    return this.database.transaction(async (tx) => {
+      await tx.execute(sql`select journal_lock_tenant(${tenantId()}::uuid)`);
+      return fn(tx);
+    });
+  }
+
+  async saveInput(year: number, dto: ClosingInputDto): Promise<void> {
+    await this.write(async (tx) => {
+      const { annual } = await this.supported(tx, year);
+      const all = await this.inputs(tx, year);
+      const before = all[dto.kind];
+      const data =
+        dto.kind === 'answers' || dto.kind === 'account_positions'
+          ? merged(before, dto.data)
+          : dto.data;
+      const problems = inputProblems(dto.kind, data, annual.period.to);
+      if (problems.length)
+        throw new BadRequestException({
+          error: 'closing_input_invalid',
+          message: problems.map((p) => p.message).join(' '),
+          problems,
+        });
+      await this.store(tx, year, dto.kind, data, before);
+    });
+  }
+
+  async saveItem(year: number, dto: ClosingItemDto): Promise<void> {
+    await this.write(async (tx) => {
+      const { annual } = await this.supported(tx, year);
+      const pack = annual.packages.find((p) => `package:${p.key}` === dto.key);
+      const item = annual.items.find((i) => i.key === dto.key);
+      const reason = dto.reason?.trim() ?? '';
+      if (!pack && !item) throw new NotFoundException({ error: 'not_found' });
+      if (dto.status === 'not_applicable' && !reason)
+        throw new BadRequestException({
+          error: 'closing_item_reason_required',
+          message: 'Bitte einen Grund eintragen.',
+        });
+      if (pack) {
+        // needed false with can_skip: already marked, may be taken back.
+        if (!pack.can_skip || dto.status === 'done')
+          throw new ConflictException({
+            error: 'closing_package_required',
+            message: 'Diese Unterlage muss hier fertig werden.',
+          });
+      } else if (item!.check !== 'person')
+        throw new ConflictException({
+          error: 'closing_item_from_books',
+          message:
+            `Dieser Punkt wird aus den Buchungen geprüft. ${item!.missing.join(' ')}`.trim(),
+        });
+      else if (dto.status !== 'open' && dto.fingerprint !== item!.fingerprint)
+        throw new ConflictException({
+          error: 'closing_item_changed',
+          message: 'Die Zahlen haben sich geändert. Bitte noch einmal ansehen.',
+          fingerprint: item!.fingerprint,
+        });
+      const actor = currentTenant().email;
+      const old = await tx.execute(
+        sql`select id,status,reason from closing_items where tenant_id=${tenantId()}
+          and year=${year} and item_key=${dto.key}`,
+      );
+      const before = (old.rows as Row[])[0] ?? null;
+      const id = before ? String(before.id) : randomUUID();
+      await tx.execute(
+        sql`insert into closing_items(id,tenant_id,year,item_key,status,reason,updated_by)
+          values(${id},${tenantId()},${year},${dto.key},${dto.status},${reason},${actor})
+          on conflict on constraint closing_items_key_unique
+          do update set status=excluded.status,reason=excluded.reason,
+            updated_by=excluded.updated_by,updated_at=now()`,
+      );
+      await writeAudit(tx, {
+        actor,
+        action: 'closing.item.save',
+        entity: 'closing_item',
+        entityId: id,
+        reason: `Jahresabschluss ${year}: ${dto.key}`,
+        before,
+        after: { status: dto.status, reason },
+      });
+      if (item) {
+        const { confirmations } = await this.inputs(tx, year);
+        const next: Row = { ...confirmations };
+        if (dto.status === 'open') delete next[dto.key];
+        else next[dto.key] = item.fingerprint;
+        await this.store(tx, year, 'confirmations', next, confirmations);
+      }
+    });
+  }
+
+  async supported(tx: DbExecutor, year: number) {
+    const loaded = await this.load(tx, year, 1);
+    if (!loaded.supported)
+      throw new ConflictException({
+        error: loaded.code,
+        message: loaded.message,
+      });
+    return loaded;
+  }
+
+  /** Newest fiscal year that is over; the first one if none is yet. */
+  async defaultYear(tx: DbExecutor): Promise<number> {
+    const now = Number(today().slice(0, 4));
+    const profiles = await this.legalForms.profiles(tx);
+    return fiscalYearRange(profiles, now - 1) ? now - 1 : now;
+  }
+}
+
+/** A booked disposal needs no further review here. */
+export function assetIssues(register: {
+  assets: Array<{ asset_status: string }>;
+  reconciliation: {
+    blocking_issues: Array<{ code: string; action: string; ids?: string[] }>;
+  };
+}): Array<{ code: string; action: string; ids?: string[] }> {
+  const disposed = new Set(
+    register.assets
+      .filter((a) => a.asset_status === 'disposed')
+      .map((a) => String((a as unknown as Row).id)),
+  );
+  return register.reconciliation.blocking_issues.filter(
+    (i) =>
+      i.code !== 'asset_disposal_review_required' ||
+      !i.ids?.every((id) => disposed.has(id)),
+  );
+}
+
+function merge(
+  closing: ReadonlyArray<{ number: string; name: string; balance: number }>,
+  opening: ReadonlyArray<{ number: string; name: string; balance: number }>,
+): AccountBalance[] {
+  const before = new Map(opening.map((a) => [a.number, a.balance]));
+  return closing
+    .map((a) => ({
+      number: a.number,
+      name: a.name,
+      opening: before.get(a.number) ?? 0,
+      closing: a.balance,
+    }))
+    .filter((a) => a.opening !== 0 || a.closing !== 0);
+}
+
+/** null removes an entry, everything else replaces it. */
+function merged(before: Row | undefined, patch: Row): Row {
+  const next: Row = { ...before };
+  for (const [key, value] of Object.entries(patch))
+    if (value === null) delete next[key];
+    else next[key] = value;
+  return next;
+}
+
+interface InputProblem {
+  key: string;
+  message: string;
+}
+export function inputProblems(
+  kind: ClosingInputDto['kind'],
+  data: Row,
+  yearEnd: string,
+): InputProblem[] {
+  const problems: InputProblem[] = [];
+  const add = (key: string, message: string) => problems.push({ key, message });
+  const onlyKeys = (row: Row, allowed: string[], at: string) => {
+    for (const key of Object.keys(row))
+      if (!allowed.includes(key))
+        add(`${at}${key}`, `Die Angabe „${key}“ gibt es nicht.`);
+  };
+  const amount = (value: unknown): value is number =>
+    typeof value === 'number' &&
+    Number.isFinite(value) &&
+    // Cents only, and small enough for exact sums.
+    Math.abs(value) < 1e9 &&
+    Math.abs(value * 100 - Math.round(value * 100)) < 1e-6;
+  const list = (): Row[] => {
+    onlyKeys(data, ['items'], '');
+    if (
+      !Array.isArray(data.items) ||
+      data.items.length > 200 ||
+      data.items.some((i) => typeof i !== 'object' || i === null)
+    ) {
+      add('items', 'Bitte eine Liste „items“ angeben. Sie darf leer sein.');
+      return [];
+    }
+    return data.items as Row[];
+  };
+  const label = (row: Row, at: string) => {
+    if (typeof row.label !== 'string' || !row.label.trim())
+      add(`${at}label`, 'Bitte jeden Eintrag benennen.');
+  };
+  switch (kind) {
+    case 'answers':
+      return answerProblems(data as Answers);
+    case 'account_positions':
+      for (const [number, position] of Object.entries(data)) {
+        const problem = overrideProblem(number, String(position));
+        if (problem)
+          add(
+            number,
+            {
+              unknown_position: `Die Position „${String(position)}“ gibt es nicht.`,
+              not_needed: `Konto ${number} ist schon zugeordnet.`,
+              other_line: `Konto ${number} passt nicht zu dieser Position.`,
+            }[problem],
+          );
+      }
+      return problems;
+    case 'adjustments':
+      list().forEach((row, i) => {
+        const at = `items.${i}.`;
+        onlyKeys(row, ['label', 'amount'], at);
+        label(row, at);
+        if (!amount(row.amount))
+          add(`${at}amount`, 'Bitte einen Betrag in Euro eintragen.');
+      });
+      return problems;
+    case 'deferrals':
+      list().forEach((row, i) => {
+        const at = `items.${i}.`;
+        onlyKeys(row, ['label', 'side', 'account', 'amount'], at);
+        label(row, at);
+        if (row.side !== 'prepaid' && row.side !== 'income')
+          add(`${at}side`, 'Bitte Ausgabe oder Einnahme wählen.');
+        // The same ranges as the tax case of the entry.
+        else if (
+          typeof row.account !== 'string' ||
+          !/^\d{4}$/.test(row.account) ||
+          (row.side === 'prepaid'
+            ? row.account < '5000' || row.account > '6969'
+            : !row.account.startsWith('4'))
+        )
+          add(
+            `${at}account`,
+            row.side === 'prepaid'
+              ? 'Bitte ein Kostenkonto (5000 bis 6969) eintragen.'
+              : 'Bitte ein Erlöskonto (4000 bis 4999) eintragen.',
+          );
+        if (!amount(row.amount) || row.amount <= 0)
+          add(`${at}amount`, 'Bitte einen Betrag über 0 eintragen.');
+      });
+      return problems;
+    case 'resolution': {
+      onlyKeys(
+        data,
+        [
+          'prepared_on',
+          'adopted_on',
+          'place',
+          'other_reserves',
+          'distribution',
+        ],
+        '',
+      );
+      if (typeof data.place !== 'string')
+        add('place', 'Bitte den Ort eintragen.');
+      for (const key of ['other_reserves', 'distribution'])
+        if (!amount(data[key]) || data[key] < 0)
+          add(key, 'Bitte einen Betrag ab 0 eintragen.');
+      for (const key of ['prepared_on', 'adopted_on']) {
+        const value = data[key];
+        if (value === null) continue;
+        if (!validDate(value)) add(key, 'Bitte ein Datum eintragen.');
+        else if (value <= yearEnd)
+          add(key, 'Das Datum liegt vor dem Ende des Geschäftsjahres.');
+      }
+      if (
+        validDate(data.adopted_on) &&
+        (!validDate(data.prepared_on) || data.adopted_on < data.prepared_on)
+      )
+        add(
+          'adopted_on',
+          'Der Beschluss kommt nach der Unterschrift unter den Abschluss.',
+        );
+      return problems;
+    }
+  }
+}
+
+export const annualLabels = {
+  item_groups: ITEM_GROUPS,
+  question_groups: QUESTION_GROUPS,
+};

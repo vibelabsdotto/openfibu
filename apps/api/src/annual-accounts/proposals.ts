@@ -114,6 +114,11 @@ export function bookingProposals(input: ProposalInput): BookingProposal[] {
             note: 'Gebucht ist ein anderer Betrag. Die alte Buchung stornieren, dann neu buchen.',
           }
         : {}),
+      ...(entry?.status === 'draft' && entry.amount !== p.amount
+        ? {
+            note: 'Der Entwurf hat einen anderen Betrag. Bitte löschen und neu anlegen.',
+          }
+        : {}),
       ...(entry && (entry.status === 'draft' || differs)
         ? { booking_id: entry.id }
         : {}),

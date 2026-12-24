@@ -1,0 +1,130 @@
+import type { AnnualClosing } from '../annual-accounts/closing';
+import { encodeWindows1252 } from '../annual-accounts/ebilanz';
+import type { FormSet } from '../annual-accounts/forms';
+import {
+  accountsPdf,
+  annualAccountsPdf,
+  assetSchedulePdf,
+  formHint,
+  formPdf,
+  formValue,
+  openingBalancePdf,
+  reconciliationPdf,
+  registerBalancePdf,
+  resolutionPdf,
+  voucherPdf,
+  type PdfOptions,
+} from './annual-pdf';
+
+/** Every file of a closing by its name. */
+
+export interface ClosingFile {
+  name: string;
+  label: string;
+}
+export interface FileContent {
+  name: string;
+  type: string;
+  content: Buffer;
+}
+
+const cell = (value: string) =>
+  // A leading formula sign would be run by a spreadsheet; numbers stay as is.
+  `"${(/^[=+@]|^-(?![\d.,]+$)/.test(value) ? `'${value}` : value).replace(/"/g, '""')}"`;
+
+export function formCsv(form: FormSet): Buffer {
+  const rows = [
+    ['Vordruck', 'Zeile', 'Kennzahl', 'Bezeichnung', 'Wert', 'Hinweis'],
+    ...form.sheets
+      .filter((s) => s.needed)
+      .flatMap((s) =>
+        s.lines.map((l) => [
+          s.part,
+          l.line ?? '',
+          l.code ?? '',
+          l.label,
+          formValue(l),
+          formHint(l, form),
+        ]),
+      ),
+  ];
+  return Buffer.from(
+    '\ufeff' + rows.map((r) => r.map(cell).join(';')).join('\r\n') + '\r\n',
+    'utf8',
+  );
+}
+
+/** Documents that stay with the company or are signed. */
+export const closingDocuments = (c: AnnualClosing): ClosingFile[] => [
+  { name: 'jahresabschluss.pdf', label: 'Jahresabschluss zum Unterschreiben' },
+  { name: 'beschluss.pdf', label: 'Beschluss über Feststellung und Ergebnis' },
+  ...(c.opening_statements
+    ? [{ name: 'eroeffnungsbilanz.pdf', label: 'Eröffnungsbilanz' }]
+    : []),
+  { name: 'kontennachweis.pdf', label: 'Kontennachweis' },
+  { name: 'anlagenspiegel.pdf', label: 'Anlagenspiegel' },
+  { name: 'ueberleitung.pdf', label: 'Überleitung zur Steuerbilanz' },
+];
+
+const PDF = 'application/pdf';
+
+/** null: this closing has no file with that name. */
+export async function closingFile(
+  c: AnnualClosing,
+  name: string,
+  options: PdfOptions,
+): Promise<FileContent | null> {
+  const pdf = async (content: Promise<Buffer>): Promise<FileContent> => ({
+    name,
+    type: PDF,
+    content: await content,
+  });
+  const text = (type: string, content: Buffer): FileContent => ({
+    name,
+    type,
+    content,
+  });
+  switch (name) {
+    case 'jahresabschluss.pdf':
+      return pdf(annualAccountsPdf(c, options));
+    case 'beschluss.pdf':
+      return pdf(resolutionPdf(c, options));
+    case 'eroeffnungsbilanz.pdf':
+      return c.opening_statements ? pdf(openingBalancePdf(c, options)) : null;
+    case 'kontennachweis.pdf':
+      return pdf(accountsPdf(c, options));
+    case 'anlagenspiegel.pdf':
+      return pdf(assetSchedulePdf(c, options));
+    case 'ueberleitung.pdf':
+      return pdf(reconciliationPdf(c, options));
+    case 'bilanz-hinterlegung.pdf':
+      return pdf(registerBalancePdf(c, options));
+  }
+  const sheet = /^ausfuellblatt-([a-z_]+)\.(pdf|csv)$/.exec(name);
+  if (sheet) {
+    const form = c.forms.find((f) => f.key === sheet[1]);
+    if (!form) return null;
+    return sheet[2] === 'pdf'
+      ? pdf(formPdf(c, form, options))
+      : text('text/csv; charset=utf-8', formCsv(form));
+  }
+  const voucher = /^eigenbeleg-([a-z0-9-]+)\.pdf$/.exec(name);
+  if (voucher) {
+    const proposal = c.proposals.find((p) => p.key === voucher[1]);
+    return proposal ? pdf(voucherPdf(c, proposal, options)) : null;
+  }
+  for (const [files, ini] of [
+    [c.ebilanz, `openfibu-ebilanz-${c.period.year}.ini`],
+    [c.opening_ebilanz, `openfibu-eroeffnungsbilanz-${c.period.year}.ini`],
+  ] as const) {
+    if (!files) continue;
+    if (name === ini)
+      return text('application/octet-stream', encodeWindows1252(files.ini));
+    if (name === files.csv_name)
+      return text(
+        'text/csv; charset=windows-1252',
+        encodeWindows1252(files.csv),
+      );
+  }
+  return null;
+}

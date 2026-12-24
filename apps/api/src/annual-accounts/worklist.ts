@@ -553,11 +553,17 @@ export function buildWorkList(input: WorkListInput): WorkItem[] {
         ...(r?.adopted_on ? [{ label: 'Datum', text: r.adopted_on }] : []),
         { label: 'Auf neue Rechnung', amount: input.carried_forward },
       ],
-      missing: r?.adopted_on
-        ? []
-        : [
-            'Trage das Datum des Beschlusses ein. Ohne Feststellung geht die Hinterlegung nicht.',
-          ],
+      missing: [
+        ...(r?.adopted_on
+          ? []
+          : [
+              'Trage das Datum des Beschlusses ein. Ohne Feststellung geht die Hinterlegung nicht.',
+            ]),
+        ...(r &&
+        r.other_reserves + r.distribution > Math.max(0, equity.balance_profit)
+          ? ['Der Beschluss verteilt mehr als den Bilanzgewinn.']
+          : []),
+      ],
       link: PAGE,
       command: enter('resolution'),
     },

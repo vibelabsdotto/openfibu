@@ -158,6 +158,8 @@ export interface AnnualClosing {
   partners: FormPartner[];
   statements: AnnualStatements;
   previous_statements: AnnualStatements | null;
+  /** Opening balance sheet, § 242 Abs. 1 HGB. Only in the founding year. */
+  opening_statements: AnnualStatements | null;
   size: { class: SizeClass; employees: number } | null;
   notes: string[];
   asset_schedule: { rows: AssetScheduleRow[]; total: AssetScheduleRow };
@@ -574,6 +576,16 @@ export function composeClosing(facts: ClosingFacts): AnnualClosing {
     partners: facts.partners,
     statements,
     previous_statements: previous,
+    opening_statements:
+      facts.opening_day &&
+      annualStatements(
+        facts.opening_day.map((a) => ({
+          number: a.number,
+          name: a.name,
+          opening: 0,
+          closing: a.balance,
+        })),
+      ),
     size,
     notes,
     asset_schedule: schedule,
