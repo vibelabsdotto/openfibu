@@ -148,7 +148,9 @@ export function buildPackages(input: {
       title,
       recipient: 'Finanzamt',
       reason,
-      can_skip: !input.taxonomy_available,
+      // Skipped before its taxonomy was stored: the decision stands, so a signed
+      // version stays valid. It can be taken back.
+      can_skip: !input.taxonomy_available || skipped(key) !== undefined,
       missing: [...missing],
       due_on: due,
       due_basis: basis,
