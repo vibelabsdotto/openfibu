@@ -157,7 +157,7 @@ describe('appropriation of the result on PostgreSQL', () => {
         [tenant],
       );
     forms = new LegalFormsService(db);
-    bookings = new BookingsService(db);
+    bookings = new BookingsService(db, forms);
     service = new AppropriationsService(
       db,
       forms,

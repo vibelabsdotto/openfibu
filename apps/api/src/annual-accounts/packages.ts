@@ -1,4 +1,4 @@
-import type { DeadlineMonths } from './closing';
+import type { ClosingDates } from '../deadlines/rules';
 import type { EBilanzFiles } from './ebilanz';
 import type { FormPeriod, FormSet } from './forms';
 import type { StoredItem } from './worklist';
@@ -43,19 +43,6 @@ export interface SubmissionPackage {
 
 export const packageItem = (key: PackageKey): string => `package:${key}`;
 
-/** Last day of the period plus whole months, always a month end. */
-export function monthsAfter(to: string, months: number): string {
-  const [y, m] = to.split('-').map(Number);
-  return new Date(Date.UTC(y, m + months, 0)).toISOString().slice(0, 10);
-}
-/** § 108 Abs. 3 AO. Holidays never fall on the end of July or February. */
-export function nextWorkday(date: string): string {
-  const d = new Date(`${date}T00:00:00Z`);
-  while (d.getUTCDay() === 0 || d.getUTCDay() === 6)
-    d.setUTCDate(d.getUTCDate() + 1);
-  return d.toISOString().slice(0, 10);
-}
-
 const ELSTER =
   'https://www.elster.de/eportal/formulare-leistungen/alleformulare';
 const CERTIFICATE = 'ELSTER-Zertifikat';
@@ -70,19 +57,12 @@ export function buildPackages(input: {
   accounts_ready: boolean;
   adopted: boolean;
   stored: readonly StoredItem[];
-  deadlines: DeadlineMonths;
-  tax_advisor: boolean;
+  /** From the list of statutory dates (deadlines/rules). */
+  dates: ClosingDates;
   donations: boolean;
 }): SubmissionPackage[] {
   const { period } = input;
-  // § 149 Abs. 2 AO: seven months. The longer period with an advisor
-  // (§ 149 Abs. 3 AO) is the last day of February of the second year after.
-  const taxDue = nextWorkday(
-    monthsAfter(period.to, input.tax_advisor ? 14 : 7),
-  );
-  const taxBasis = input.tax_advisor
-    ? '§ 149 Abs. 3 AO, mit Steuerberatung'
-    : '§ 149 Abs. 2 AO';
+  const { dates } = input;
   const accountsOpen = input.accounts_ready
     ? []
     : ['Der Jahresabschluss hat noch offene Punkte.'];
@@ -127,8 +107,8 @@ export function buildPackages(input: {
       reason: set.sheets[0].reason,
       can_skip: key === 'vat' && needed && !input.vat_available,
       missing: messages(set.issues),
-      due_on: taxDue,
-      due_basis: taxBasis,
+      due_on: dates[key].date,
+      due_basis: dates[key].basis,
       place: 'Mein ELSTER',
       url: `${ELSTER}/${path}`,
       access: CERTIFICATE,
@@ -204,8 +184,9 @@ export function buildPackages(input: {
       'Bilanz, GuV und alle Konten (§ 5b EStG).',
       input.ebilanz,
       `openfibu-ebilanz-${period.year}`,
-      taxDue,
-      taxBasis,
+      // It belongs to the corporate tax return (§ 5b Abs. 1 EStG).
+      dates.corporate_tax.date,
+      dates.corporate_tax.basis,
     ),
     typed('corporate_tax', 'Körperschaftsteuererklärung', 'kst'),
     typed('trade_tax', 'Gewerbesteuererklärung', 'gewst'),
@@ -215,17 +196,14 @@ export function buildPackages(input: {
       title: 'Bilanz hinterlegen',
       recipient: 'Unternehmensregister',
       reason: register.sheets[0].reason,
-      needed: input.deadlines.publication !== null,
+      needed: dates.publication.date !== null,
       missing: [
         ...(input.adopted
           ? []
           : ['Der Abschluss ist noch nicht festgestellt.']),
         ...messages(register.issues),
       ],
-      due_on:
-        input.deadlines.publication === null
-          ? null
-          : monthsAfter(period.to, input.deadlines.publication),
+      due_on: dates.publication.date,
       due_basis: '§ 325 Abs. 1a, § 326 Abs. 2 HGB',
       place: 'publikations-plattform.de',
       url: 'https://publikations-plattform.de',

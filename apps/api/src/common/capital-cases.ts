@@ -187,6 +187,26 @@ function fits(id: string, profile: CaseProfile): boolean {
   return FORM_CASES[id]?.includes(profile.capital) ?? true;
 }
 
+/** Why a booking may not use its case, or null. Without a profile no case is
+ * refused. Written appropriations do not come through here. */
+export function caseIssue(
+  fields: { tax_category?: string | null; tax_subcase?: string | null },
+  profile: (CaseProfile & { label: string }) | null,
+): { code: string; message: string } | null {
+  if (!profile) return null;
+  const refused = [fields.tax_category, fields.tax_subcase].find(
+    (id) => id && !fits(id, profile),
+  );
+  if (!refused) return null;
+  return {
+    code: 'tax_case_not_available',
+    message:
+      refused === 'profit-appropriation'
+        ? 'Eine Ergebnisverwendung wird nur unter Steuern, Ergebnis verwenden gebucht.'
+        : `Dieser Buchungsfall passt nicht zur Unternehmensform ${profile.label}.`,
+  };
+}
+
 /** Which cases a new booking may pick. Without a profile the list of today;
  * stored bookings always keep their case and its label. */
 export function offeredCases<

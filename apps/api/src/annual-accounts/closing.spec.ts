@@ -10,11 +10,11 @@ import type { AccountBalance } from './statements';
 
 const eur = (value: number) => toMinor(value);
 
-const MONTHS = {
-  preparation: 6,
-  adoption: 11,
-  publication: 12,
-  basis: '§ 264 HGB',
+const DATES = {
+  corporate_tax: { date: '2027-08-02', basis: '' },
+  trade_tax: { date: '2027-08-02', basis: '' },
+  vat: { date: '2027-08-02', basis: '' },
+  publication: { date: '2027-12-31', basis: '' },
 };
 const COMPANY: ClosingFacts['company'] = {
   name: 'Muster UG (haftungsbeschränkt)',
@@ -94,9 +94,8 @@ const founding = (books: Books): ClosingFacts => ({
   trade_tax_rate: 410,
   allowances: { corporate: 0, trade: 0 },
   has_quarter_reserve: true,
-  deadlines: { regular: MONTHS, small: MONTHS },
+  dates: DATES,
   stored_size: null,
-  tax_advisor: false,
   balances: balances(books),
   previous_balances: null,
   opening_day: [

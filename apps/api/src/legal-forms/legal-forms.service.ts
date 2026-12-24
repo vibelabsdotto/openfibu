@@ -7,6 +7,7 @@ import {
 import { sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { type DbExecutor, writeAudit } from '../common/audit';
+import type { CaseProfile } from '../common/capital-cases';
 import { masterdataWrite } from '../common/masterdata-history';
 import { currentTenant, tenantId } from '../common/tenant';
 import { DatabaseService } from '../database/database.service';
@@ -29,6 +30,7 @@ import {
 } from './dto';
 import {
   defaultVatPeriod,
+  explainingProfile,
   fiscalYearAt,
   profileAt,
   profileIssues,
@@ -248,6 +250,23 @@ export class LegalFormsService {
     const profile = profileAt(await this.profiles(exec), date);
     const form = findLegalForm(profile?.legal_form);
     return profile && form ? { profile, form } : null;
+  }
+
+  /** What decides which booking cases fit on a date. Days before the first
+   * state belong to that state; null without any profile. */
+  async caseProfile(
+    date: string = today(),
+    exec: DbExecutor = this.db,
+  ): Promise<(CaseProfile & { label: string }) | null> {
+    const profile = explainingProfile(await this.profiles(exec), date);
+    const form = findLegalForm(profile?.legal_form);
+    if (!profile || !form) return null;
+    return {
+      label: form.label,
+      capital: form.capital,
+      charitable: profile.charitable,
+      private_accounts: taxProperties(profile)?.private_accounts ?? false,
+    };
   }
 
   async partners(exec: DbExecutor = this.db): Promise<CompanyPartner[]> {

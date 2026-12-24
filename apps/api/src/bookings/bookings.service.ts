@@ -53,7 +53,9 @@ import {
   type WorkflowDeleteResult,
 } from '../common/workflow-removal';
 import { writeInitialSphere } from '../nonprofit/sphere-write';
+import { caseIssue } from '../common/capital-cases';
 import { DatabaseService } from '../database/database.service';
+import { LegalFormsService } from '../legal-forms/legal-forms.service';
 import { NumberRangesService } from '../number-ranges/number-ranges.service';
 import { toEur, toMinor, taxFromNet, formatPlain } from '../money';
 import {
@@ -490,9 +492,20 @@ function withChildren(
  * Auch `parent_booking_id` ist nach Festschreibung unveränderbar.
  * DB-Trigger in 0013 schützen die Zeilen und schreiben vollständige Historie.
  */
+/** Optional links of a booking to master data. */
+const REFERENCES = [
+  { field: 'coa_id', table: 'chart_of_accounts' },
+  { field: 'counter_coa_id', table: 'chart_of_accounts' },
+  { field: 'contact_id', table: 'contacts' },
+  { field: 'category_id', table: 'categories' },
+] as const;
+
 @Injectable()
 export class BookingsService {
-  constructor(private readonly databaseService: DatabaseService) {}
+  constructor(
+    private readonly databaseService: DatabaseService,
+    private readonly legalForms: LegalFormsService,
+  ) {}
 
   private get db(): RawDb {
     return this.databaseService.db;
@@ -652,7 +665,12 @@ export class BookingsService {
             throw new ConflictException({ error: 'idempotency_conflict' });
           return this.kontierungReplay(tx, previous);
         }
-        const preview = await kontierungPreview(tx, tenantId(), original);
+        const preview = await kontierungPreview(
+          tx,
+          tenantId(),
+          original,
+          (date) => this.legalForms.caseProfile(date, tx),
+        );
         if (preview.fingerprint !== expected_fingerprint)
           throw new ConflictException({
             error: 'kontierung_changed',
@@ -776,7 +794,9 @@ export class BookingsService {
       await tx.execute(
         sql`set transaction isolation level repeatable read read only`,
       );
-      return kontierungPreview(tx, tenantId(), input);
+      return kontierungPreview(tx, tenantId(), input, (date) =>
+        this.legalForms.caseProfile(date, tx),
+      );
     });
   }
 
@@ -1013,10 +1033,48 @@ export class BookingsService {
     actor: string,
   ): Promise<RetainedBookingShape> {
     const id = await this.databaseService.transaction(
-      (tx) => this.createInTransaction(tx, dto, actor),
+      async (tx) => {
+        await this.assertCaseFits(tx, dto, dto.booking_date);
+        return this.createInTransaction(tx, dto, actor);
+      },
       { actor },
     );
     return this.detail(id);
+  }
+
+  /** A case that does not fit the legal form is refused where somebody picks
+   * it. Stored bookings keep theirs. */
+  private async assertCaseFits(
+    tx: DbExecutor,
+    fields: Parameters<typeof caseIssue>[0],
+    date: string,
+  ) {
+    if (!fields.tax_category && !fields.tax_subcase) return;
+    const issue = caseIssue(
+      fields,
+      await this.legalForms.caseProfile(date, tx),
+    );
+    if (issue)
+      throw new BadRequestException({
+        error: issue.code,
+        message: issue.message,
+      });
+  }
+
+  /** Ids of a request must exist in the own tenant, like documents do. */
+  private async assertReferences(
+    tx: DbExecutor,
+    ids: Partial<Record<(typeof REFERENCES)[number]['field'], string | null>>,
+  ) {
+    for (const { field, table } of REFERENCES) {
+      const id = ids[field];
+      if (!id) continue;
+      const found = await tx.execute(
+        sql`select 1 from ${sql.raw(table)} where tenant_id = ${tenantId()} and id = ${id}`,
+      );
+      if (found.rows.length === 0)
+        throw new NotFoundException({ error: 'not_found', field });
+    }
   }
 
   /** The generic writer also serves kontierung and the appropriation of the
@@ -1082,6 +1140,7 @@ export class BookingsService {
         });
       }
     }
+    await this.assertReferences(tx, dto);
     await tx.execute(
       sql`insert into bookings (id, tenant_id, type, parent_booking_id, booking_date, tax_date,
             coa_id, counter_coa_id, tax_amount, amount, currency,
@@ -1205,6 +1264,13 @@ export class BookingsService {
         )
           assertExplicitTaxDate(fields, taxDate);
         if (touchesTax) assertStatedReason(fields);
+        const stored = readTaxFields(header);
+        if (
+          fields.tax_category !== stored.tax_category ||
+          fields.tax_subcase !== stored.tax_subcase
+        )
+          await this.assertCaseFits(tx, fields, bookingDate);
+        await this.assertReferences(tx, dto);
         const taxAmount =
           parseOptionalAmount({
             tax_amount_eur: dto.tax_amount_eur,

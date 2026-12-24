@@ -128,7 +128,10 @@ describe('bank allocation with draft manual VAT splits on PostgreSQL', () => {
     const module = await Test.createTestingModule({
       controllers: [BookingsController, PeriodsController],
       providers: [
-        { provide: BookingsService, useValue: new BookingsService(db) },
+        {
+          provide: BookingsService,
+          useValue: new BookingsService(db, new LegalFormsService(db)),
+        },
         { provide: LegalFormsService, useValue: new LegalFormsService(db) },
         { provide: PeriodsService, useValue: new PeriodsService(db) },
         { provide: AuthService, useValue: authService },

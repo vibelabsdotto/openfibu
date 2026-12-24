@@ -105,6 +105,46 @@ export function stateOn(
   return { profile, form, tax };
 }
 
+/** Federal state whose holidays move a date. */
+export const holidayState = (
+  profiles: readonly (DeadlineProfile & {
+    federal_state: CompanyProfile['federal_state'];
+  })[],
+  today: string,
+): string | null => {
+  const current = stateOn(profiles, today)?.profile;
+  return (
+    (profiles.find((p) => p === current) ?? profiles.at(-1))?.federal_state ??
+    null
+  );
+};
+
+/** Dates of one fiscal year for the guided annual closing, taken from the
+ * same list as every other date. */
+export function closingDates(
+  input: Pick<DeadlineInput, 'today' | 'profiles' | 'state'>,
+  range: { year: number; to: string },
+) {
+  const all = computeDeadlines(
+    { ...input, recapitulative_quarters: [], distributions: [] },
+    range.to,
+    `${range.year + 3}-12-31`,
+  );
+  const pick = (key: string, period: string) => {
+    const found = all.find((d) => d.key === key && d.period === period);
+    return found
+      ? { date: found.due_date, basis: found.basis }
+      : { date: null, basis: '' };
+  };
+  return {
+    corporate_tax: pick('corporate_tax_return', String(range.year)),
+    trade_tax: pick('trade_tax_return', String(range.year)),
+    vat: pick('vat_annual_return', String(range.year)),
+    publication: pick('closing_publication', range.to),
+  };
+}
+export type ClosingDates = ReturnType<typeof closingDates>;
+
 const PREPAID = 'Nur, wenn ein Bescheid Vorauszahlungen festsetzt.';
 
 /** Every date with a due day in [from, to] and the open-ended tasks of the

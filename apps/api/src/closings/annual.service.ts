@@ -42,6 +42,7 @@ import {
   profileAt,
   taxProperties,
 } from '../legal-forms/profile';
+import { closingDates, holidayState } from '../deadlines/rules';
 import { findLegalForm } from '../legal-forms/catalogue';
 import type { LegalForm } from '../legal-forms/types';
 import { toMinor } from '../money';
@@ -311,7 +312,6 @@ export class AnnualService {
         })
       | undefined;
     const properties = taxProperties(profile)!;
-    const { closing } = form;
     return {
       period: { ...range, founding_year: foundingYear },
       previous_period: previousRange && {
@@ -329,22 +329,15 @@ export class AnnualService {
         trade: toMinor(properties.trade_tax_allowance),
       },
       has_quarter_reserve: form.reserve === 'ug',
-      deadlines: {
-        regular: {
-          preparation: closing.preparation_months,
-          adoption: closing.adoption_months,
-          publication: closing.publication_months,
-          basis: closing.basis,
+      dates: closingDates(
+        {
+          today: today(),
+          profiles,
+          state: holidayState(profiles, today()),
         },
-        small: {
-          preparation: closing.preparation_months_small,
-          adoption: closing.adoption_months_small,
-          publication: closing.publication_months,
-          basis: closing.basis,
-        },
-      },
+        range,
+      ),
       stored_size: profile.size_class,
-      tax_advisor: profile.tax_advisor,
       balances,
       previous_balances: previousBalances,
       opening_day: openingDay,

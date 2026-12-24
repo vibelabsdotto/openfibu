@@ -23,7 +23,6 @@ import type { BankTransactionQuery } from './bank-read';
 import { offeredCases } from '../common/capital-cases';
 import { TAX_CASES, TAX_MODEL_VERSION } from '../common/tax-cases';
 import { LegalFormsService } from '../legal-forms/legal-forms.service';
-import { taxProperties } from '../legal-forms/profile';
 import {
   CapitalClassificationDto,
   BookingEvidenceDto,
@@ -50,18 +49,9 @@ export class BookingsController {
   /** `offered` is false for cases that do not fit the legal form of today. */
   @Get('tax-cases')
   async taxCases() {
-    const current = await this.legalForms.profileOn();
     return {
       model_version: TAX_MODEL_VERSION,
-      cases: offeredCases(
-        TAX_CASES,
-        current && {
-          capital: current.form.capital,
-          charitable: current.profile.charitable,
-          private_accounts:
-            taxProperties(current.profile)?.private_accounts ?? false,
-        },
-      ),
+      cases: offeredCases(TAX_CASES, await this.legalForms.caseProfile()),
     };
   }
 

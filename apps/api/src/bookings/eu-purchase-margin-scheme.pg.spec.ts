@@ -124,7 +124,10 @@ describe('EU purchase under the margin scheme on PostgreSQL', () => {
     const module = await Test.createTestingModule({
       controllers: [BookingsController, UstvaController],
       providers: [
-        { provide: BookingsService, useValue: new BookingsService(db) },
+        {
+          provide: BookingsService,
+          useValue: new BookingsService(db, new LegalFormsService(db)),
+        },
         { provide: LegalFormsService, useValue: new LegalFormsService(db) },
         { provide: UstvaService, useValue: new UstvaService(db) },
         { provide: AuthService, useValue: authService },

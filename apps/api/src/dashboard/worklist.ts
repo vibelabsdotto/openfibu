@@ -8,7 +8,7 @@ import {
   type CompanyProfile,
   LegalFormsService,
 } from '../legal-forms/legal-forms.service';
-import { addDays, profileAt } from '../legal-forms/profile';
+import { addDays, explainingProfile } from '../legal-forms/profile';
 
 /** Read-only counters for the overview's "Zu erledigen" and setup checklist. */
 export interface DashboardWorklist {
@@ -69,7 +69,9 @@ function lastEndedQuarter(today: string) {
  * GET /v1/deadlines. */
 function lastReturn(profiles: CompanyProfile[], today: string) {
   const current = stateOn(profiles, today)?.profile;
-  const profile = profiles.find((p) => p === current);
+  const profile = current
+    ? profiles.find((p) => p === current)
+    : explainingProfile(profiles, today);
   if (!profile) return null;
   const settings = {
     interval: profile.vat_period,
@@ -99,9 +101,7 @@ function lastReturn(profiles: CompanyProfile[], today: string) {
     year: Number(found.period.slice(0, 4)),
     end: periodEnd(found.period),
     due: found.due_date!,
-    method:
-      profileAt(profiles, periodEnd(found.period))?.vat_method ??
-      profile.vat_method,
+    method: explainingProfile(profiles, periodEnd(found.period))!.vat_method,
   };
 }
 

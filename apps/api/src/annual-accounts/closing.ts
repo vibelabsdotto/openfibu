@@ -1,3 +1,4 @@
+import type { ClosingDates } from '../deadlines/rules';
 import type { AssetFacts, AssetScheduleRow } from './asset-schedule';
 import { assetSchedule } from './asset-schedule';
 import {
@@ -92,13 +93,6 @@ export interface ClosingCompany extends FormCompany {
   assembly: string | null;
 }
 
-export interface DeadlineMonths {
-  preparation: number | null;
-  adoption: number | null;
-  publication: number | null;
-  basis: string;
-}
-
 export interface ClosingFacts {
   period: ClosingPeriod;
   previous_period: { from: string; to: string } | null;
@@ -110,10 +104,8 @@ export interface ClosingFacts {
   allowances: { corporate: number; trade: number };
   /** Legal reserve of the entrepreneurial company, § 5a GmbHG. */
   has_quarter_reserve: boolean;
-  /** Rules per size: [others, small]. */
-  deadlines: { regular: DeadlineMonths; small: DeadlineMonths };
+  dates: ClosingDates;
   stored_size: SizeClass | null;
-  tax_advisor: boolean;
   balances: AccountBalance[];
   previous_balances: AccountBalance[] | null;
   opening_day: Array<{ number: string; name: string; balance: number }> | null;
@@ -564,8 +556,6 @@ export function composeClosing(facts: ClosingFacts): AnnualClosing {
     .filter((i) => i.group !== 'filing')
     .every((i) => i.status !== 'open');
 
-  const small =
-    size === null || size.class === 'micro' || size.class === 'small';
   const packages = buildPackages({
     period,
     form_sets: forms,
@@ -576,8 +566,7 @@ export function composeClosing(facts: ClosingFacts): AnnualClosing {
     accounts_ready: accountsReady,
     adopted: !!resolution?.adopted_on,
     stored: facts.items,
-    deadlines: small ? facts.deadlines.small : facts.deadlines.regular,
-    tax_advisor: facts.tax_advisor,
+    dates: facts.dates,
     donations: context.donations,
   });
 

@@ -31,6 +31,18 @@ export function profileAt<T extends { valid_from: string }>(
   return found;
 }
 
+/** State that explains a date: a day before the first state belongs to that
+ * state, because a profile is usually entered later. */
+export const explainingProfile = <T extends { valid_from: string }>(
+  profiles: readonly T[],
+  date: string,
+): T | undefined =>
+  profileAt(profiles, date) ??
+  profiles.reduce<T | undefined>(
+    (first, p) => (!first || p.valid_from < first.valid_from ? p : first),
+    undefined,
+  );
+
 export interface FiscalYear {
   /** Calendar year in which the fiscal year ends (§ 4a Abs. 2 Nr. 2 EStG,
    * § 7 Abs. 4 Satz 2 KStG). */

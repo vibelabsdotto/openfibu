@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { LegalFormsService } from '../legal-forms/legal-forms.service';
-import { profileAt } from '../legal-forms/profile';
+import { explainingProfile } from '../legal-forms/profile';
 import { sql, type SQLWrapper } from 'drizzle-orm';
 import { resolveNoVatComponentValidity } from '../bookings/no-vat-purchase';
 import { resolveDraftComponentValidity } from '../bookings/tax-components';
@@ -140,7 +140,7 @@ export class UstvaService {
     const end = quarter
       ? `${period.slice(0, 5)}${String(Number(quarter) * 3).padStart(2, '0')}-31`
       : `${period}-31`;
-    return profileAt(profiles, end)?.vat_method ?? 'soll';
+    return explainingProfile(profiles, end)?.vat_method ?? 'soll';
   }
 
   /**

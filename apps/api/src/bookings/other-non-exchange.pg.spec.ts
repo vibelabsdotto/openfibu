@@ -137,7 +137,10 @@ describe('Other non-exchange receipt on PostgreSQL', () => {
         PeriodsController,
       ],
       providers: [
-        { provide: BookingsService, useValue: new BookingsService(db) },
+        {
+          provide: BookingsService,
+          useValue: new BookingsService(db, new LegalFormsService(db)),
+        },
         { provide: LegalFormsService, useValue: new LegalFormsService(db) },
         { provide: UstvaService, useValue: ustva },
         { provide: PeriodsService, useValue: new PeriodsService(db) },

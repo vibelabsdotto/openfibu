@@ -12,7 +12,7 @@ import {
   computeDeadlines,
   type Deadline,
   DEADLINE_CATEGORIES,
-  stateOn,
+  holidayState,
 } from './rules';
 
 export interface DeadlineShape extends Deadline {
@@ -39,9 +39,7 @@ export class DeadlinesService {
         message: 'Der Zeitraum umfasst höchstens fünf Jahre.',
       });
     const profiles = await this.legalForms.profiles();
-    const current = stateOn(profiles, now)?.profile ?? profiles.at(-1);
-    const profileState = profiles.find((p) => p === current)?.federal_state;
-    const state = query.state ?? profileState ?? null;
+    const state = query.state ?? holidayState(profiles, now);
     const head = {
       from,
       to,

@@ -96,7 +96,7 @@ describe('nonprofit and members on PostgreSQL', () => {
         [tenant],
       );
     forms = new LegalFormsService(db);
-    bookings = new BookingsService(db);
+    bookings = new BookingsService(db, forms);
     const bilanz = new BilanzService(db);
     spheres = new SpheresService(db, forms, bilanz);
     reserves = new ReservesService(db, spheres);
