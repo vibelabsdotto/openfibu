@@ -1,11 +1,13 @@
 import { defineConfig, globalIgnores } from "eslint/config";
-import nextVitals from "eslint-config-next/core-web-vitals";
-import nextTs from "eslint-config-next/typescript";
+import js from "@eslint/js";
+import ts from "typescript-eslint";
+import globals from "globals";
 
 export default defineConfig([
-  ...nextVitals,
-  ...nextTs,
-  globalIgnores([".next/**", "coverage/**", "next-env.d.ts"]),
+  js.configs.recommended,
+  ...ts.configs.recommended,
+  { languageOptions: { globals: { ...globals.node, ...globals.browser } } },
+  globalIgnores(["src/routeTree.gen.ts", "dist/**", "coverage/**", ".tanstack/**"]),
   {
     linterOptions: { reportUnusedDisableDirectives: 'error' },
     rules: {
