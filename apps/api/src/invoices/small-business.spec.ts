@@ -1,3 +1,4 @@
+import { extractXrechnungBt, scanXml } from '../documents/invoice-format';
 import type { InvoiceShape } from './invoices.service';
 import {
   SMALL_BUSINESS_STATEMENT,
@@ -96,6 +97,8 @@ describe('small business invoice', () => {
         document_settings: { ...invoice.document_settings, place_of_supply },
       });
     const xml = abroad('domestic');
+    // Read back as an uploaded document: BT-1, not an ID of the CII context.
+    expect(extractXrechnungBt(scanXml(xml))?.number).toBe(invoice.number);
     expect(xml).toContain(
       `<ram:TypeCode>VAT</ram:TypeCode>\n      <ram:ExemptionReason>${SMALL_BUSINESS_STATEMENT}</ram:ExemptionReason>`,
     );
