@@ -1,0 +1,306 @@
+import { useCallback, useEffect, useState, type ReactNode } from "react"
+import { ArrowRightIcon, CheckIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, CircleIcon, DownloadIcon, ExternalLinkIcon, MinusIcon, RefreshCwIcon } from "lucide-react"
+import { AnnualFormDrawer, type AnnualForm } from "@/components/bookkeeping/annual-forms"
+import { ClosingsSection } from "@/components/bookkeeping/closings-section"
+import { ResourceState } from "@/components/bookkeeping/bookkeeping-shared"
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
+import { Field, FieldLabel } from "@/components/ui/field"
+import { Input } from "@/components/ui/input"
+import { Spinner } from "@/components/ui/spinner"
+import { toast } from "@/components/ui/toast"
+import {
+  bookProposal,
+  closingFileUrl,
+  draftFileUrl,
+  freezeAnnual,
+  readAnnualYear,
+  saveAnnualItem,
+  submissionFileUrl,
+  submissionOf,
+  type AnnualItem,
+  type AnnualPackage,
+  type AnnualProposal,
+  type AnnualUnsupported,
+  type AnnualYear,
+} from "@/lib/annual-closing"
+import type { BookkeepingOwner } from "@/lib/bookkeeping-api"
+import { formatDate, formatMinor } from "@/lib/format"
+import Link, { useFilters, useSearchParams } from "@/lib/navigation"
+
+const PAGE = "/bookkeeping?tab=closing"
+/** Points that are answered in a form of this page. */
+const FORMS: Record<string, { form: AnnualForm; label: string }> = {
+  shareholder_questions: { form: { kind: "questions", group: "shareholders" }, label: "Fragen beantworten" },
+  questions: { form: { kind: "questions", group: "other" }, label: "Fragen beantworten" },
+  deferrals: { form: { kind: "deferrals" }, label: "Eintragen" },
+  tax_adjustments: { form: { kind: "adjustments" }, label: "Eintragen" },
+  prepared: { form: { kind: "resolution" }, label: "Datum eintragen" },
+  adopted: { form: { kind: "resolution" }, label: "Beschluss eintragen" },
+}
+
+type Run = (key: string, work: () => Promise<unknown>, done?: string) => void
+type Open = (form: AnnualForm, opener: HTMLElement) => void
+
+/** The guided closing where the company draws up a balance sheet that is
+ * covered; every other company keeps the plain list of closings. */
+export function ClosingTab({ owner }: { owner: BookkeepingOwner }) {
+  const params = useSearchParams()
+  const filters = useFilters()
+  const requested = Number(params.get("year"))
+  const wanted = Number.isInteger(requested) && requested >= 1900 && requested <= 9998 ? requested : null
+  const [data, setData] = useState<AnnualYear | AnnualUnsupported | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [revision, setRevision] = useState(0)
+  const reload = useCallback(() => setRevision((value) => value + 1), [])
+
+  useEffect(() => {
+    let active = true
+    readAnnualYear(wanted)
+      .then((next) => { if (active) { setData(next); setError(null) } })
+      .catch((cause: Error) => { if (active) setError(cause.message) })
+    return () => { active = false }
+  }, [wanted, revision])
+
+  const shown = data && (wanted === null || data.year === wanted) ? data : null
+  // Without a company profile nothing changes for the tenant.
+  if (shown && !shown.supported && wanted === null)
+    return <div className="flex min-w-0 flex-col gap-4">
+      {shown.code !== "no_profile" && <p className="text-sm text-muted-foreground">{shown.message}</p>}
+      <ClosingsSection />
+    </div>
+  return <div className="flex min-w-0 flex-col gap-6">
+    <ResourceState loading={!shown && !error} error={shown ? null : error} empty={false} onRetry={reload} emptyTitle="" emptyDescription="">
+      {shown && <>
+        <header className="flex min-w-0 flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0">
+            <h2 className="text-lg font-semibold tracking-tight">Jahresabschluss {shown.year}</h2>
+            {shown.supported && <p className="text-sm text-muted-foreground">{formatDate(shown.period.from)} bis {formatDate(shown.period.to)}{shown.period.short && ", Rumpfjahr"}</p>}
+          </div>
+          <div className="flex items-center gap-1">
+            <Button variant="outline" size="icon" aria-label={`Jahr ${shown.year - 1}`} onClick={() => filters.replace({ year: String(shown.year - 1) })}><ChevronLeftIcon /></Button>
+            <Button variant="outline" size="icon" aria-label={`Jahr ${shown.year + 1}`} onClick={() => filters.replace({ year: String(shown.year + 1) })}><ChevronRightIcon /></Button>
+            <Button variant="ghost" size="icon" aria-label="Neu laden" onClick={reload}><RefreshCwIcon /></Button>
+          </div>
+        </header>
+        {error && <Alert variant="destructive"><AlertTitle>Nicht aktualisiert</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>}
+        {shown.supported ? <GuidedClosing key={shown.year} data={shown} owner={owner} onChanged={reload} />
+          : <Alert><AlertTitle>Für {shown.year} gibt es keinen Abschluss</AlertTitle><AlertDescription>{shown.message}</AlertDescription></Alert>}
+      </>}
+    </ResourceState>
+    {shown && <Disclosure title="Alle festgehaltenen Stände"><ClosingsSection key={revision} /></Disclosure>}
+  </div>
+}
+
+function Disclosure({ title, children }: { title: string; children: ReactNode }) {
+  return <Collapsible className="flex min-w-0 flex-col gap-3">
+    <CollapsibleTrigger render={<Button variant="ghost" size="sm" className="group -ml-2 w-fit" />}><ChevronRightIcon data-icon="inline-start" className="transition-transform group-data-panel-open:rotate-90" />{title}</CollapsibleTrigger>
+    <CollapsibleContent className="min-w-0">{children}</CollapsibleContent>
+  </Collapsible>
+}
+
+function GuidedClosing({ data, owner, onChanged }: { data: AnnualYear; owner: BookkeepingOwner; onChanged: () => void }) {
+  const [busy, setBusy] = useState<string | null>(null)
+  const [failed, setFailed] = useState<{ key: string; message: string } | null>(null)
+  const [form, setForm] = useState<{ form: AnnualForm; opener: HTMLElement } | null>(null)
+  const run: Run = (key, work, done) => {
+    if (busy) return
+    setBusy(key)
+    setFailed(null)
+    void work()
+      .then(() => { if (done) toast.add({ title: done, type: "success" }) })
+      .catch((cause: Error) => setFailed({ key, message: cause.message }))
+      .finally(() => { setBusy(null); onChanged() })
+  }
+  const open: Open = (next, opener) => setForm({ form: next, opener })
+  const problem = (key: string) => failed?.key === key && <p role="alert" className="text-sm text-destructive">{failed.message}</p>
+
+  const applicable = data.items.filter((item) => item.status !== "not_applicable")
+  const settled = applicable.filter((item) => item.status === "done").length
+  const next = data.next && data.items.find((item) => item.title === data.next?.title && item.status === "open")
+  const nextForm = next && formOf(next, data)
+  const { closing } = data
+  const valid = !!closing?.current && !closing.archived && closing.status !== "rejected"
+  const signed = valid && closing.status === "approved_preparation"
+  const packages = valid ? closing.packages : data.packages
+  const fileUrl = (name: string) => (valid ? closingFileUrl(closing.id, name) : draftFileUrl(data.year, name))
+
+  return <>
+    <section aria-label="Nächster Schritt" className="flex min-w-0 flex-col gap-3 rounded-xl border bg-muted/40 p-4 sm:flex-row sm:items-center sm:justify-between">
+      <div className="min-w-0">
+        <p className="text-xs text-muted-foreground tabular-nums">{settled} von {applicable.length} Punkten erledigt</p>
+        <p className="font-medium">{data.next ? data.next.title : "Alles eingereicht"}</p>
+        {data.next?.text && <p className="text-sm text-muted-foreground">{data.next.text}</p>}
+      </div>
+      {nextForm ? <Button className="shrink-0" onClick={(event) => open(nextForm.form, event.currentTarget)}>{nextForm.label}</Button>
+        : data.next && data.next.link !== PAGE && <Button className="shrink-0" render={<Link href={data.next.link} />} nativeButton={false}>Öffnen<ArrowRightIcon data-icon="inline-end" /></Button>}
+    </section>
+
+    {Object.entries(data.labels.item_groups).map(([group, title]) => {
+      const items = data.items.filter((item) => item.group === group)
+      return items.length > 0 && <Section key={group} title={title}>
+        <ul className="divide-y rounded-xl border bg-background">
+          {items.map((item) => <ItemRow key={item.key} item={item} data={data} busy={busy} run={run} open={open} problem={problem} />)}
+        </ul>
+      </Section>
+    })}
+
+    <Section title="Festhalten und unterschreiben">
+      <div className="flex min-w-0 flex-col gap-4 rounded-xl border bg-background p-4">
+        <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <p className="min-w-0 text-sm">
+            {!closing ? "Wenn alle Punkte erledigt sind, hältst du den Stand fest. Er ändert sich danach nicht mehr."
+              : signed ? `Version ${closing.version} ist festgehalten und unterschrieben.`
+                : valid ? `Version ${closing.version} ist festgehalten. Jetzt ausdrucken, unterschreiben und hochladen.`
+                  : `Version ${closing.version} gilt nicht mehr, weil sich etwas geändert hat. Halte einen neuen Stand fest.`}
+          </p>
+          {valid ? !signed && <Button className="shrink-0" onClick={(event) => open({ kind: "sign" }, event.currentTarget)}>Unterschriebenen Abschluss hochladen</Button>
+            : <Button className="shrink-0" disabled={!data.accounts_ready || !data.over || busy !== null} onClick={() => run("freeze", () => freezeAnnual(data.year, closing ? `Korrektur Jahresabschluss ${data.year}` : `Jahresabschluss ${data.year}`, closing?.id), "Stand festgehalten")}>
+              {busy === "freeze" && <Spinner data-icon="inline-start" aria-hidden />}{closing ? "Neuen Stand festhalten" : "Stand festhalten"}</Button>}
+        </div>
+        {problem("freeze")}
+        <div className="flex min-w-0 flex-col gap-2">
+          {!valid && <p className="text-xs text-muted-foreground">Bis dahin sind das Entwürfe.</p>}
+          <Files files={data.closing && valid ? data.closing.documents : data.documents} url={fileUrl} />
+        </div>
+      </div>
+    </Section>
+
+    <Section title="Einreichen">
+      <ul className="flex min-w-0 flex-col gap-3">
+        {packages.map((pack) => <PackageCard key={pack.key} pack={pack} data={data} signed={signed} fileUrl={fileUrl} busy={busy} run={run} open={open} problem={problem} />)}
+      </ul>
+    </Section>
+
+    {form && <AnnualFormDrawer form={form.form} data={data} owner={owner} opener={form.opener} onClosed={() => setForm(null)} onSaved={onChanged} />}
+  </>
+}
+
+function formOf(item: AnnualItem, data: AnnualYear) {
+  if (item.key === "accounts" && data.position_options.length)
+    return { form: { kind: "account_positions" } as AnnualForm, label: "Konten zuordnen" }
+  return FORMS[item.key] ?? null
+}
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return <section aria-label={title} className="flex min-w-0 flex-col gap-3"><h3 className="text-sm font-medium">{title}</h3>{children}</section>
+}
+
+function Files({ files, url }: { files: { name: string; label: string }[]; url: (name: string) => string }) {
+  return <div className="flex min-w-0 flex-wrap gap-2">
+    {files.map((file) => <Button key={file.name} variant="outline" size="sm" className="h-auto min-h-8 max-w-full whitespace-normal text-left" nativeButton={false} render={<a href={url(file.name)} download={file.name} />}><DownloadIcon data-icon="inline-start" />{file.label}</Button>)}
+  </div>
+}
+
+const states = {
+  open: { label: "Offen", icon: <CircleIcon className="size-4 text-muted-foreground" /> },
+  done: { label: "Erledigt", icon: <CheckIcon className="size-4 text-emerald-600 dark:text-emerald-400" /> },
+  not_applicable: { label: "Entfällt", icon: <MinusIcon className="size-4 text-muted-foreground" /> },
+}
+
+type RowProps = { data: AnnualYear; busy: string | null; run: Run; open: Open; problem: (key: string) => ReactNode }
+
+function ItemRow({ item, data, busy, run, open, problem }: RowProps & { item: AnnualItem }) {
+  const [skip, setSkip] = useState<string | null>(null)
+  const form = formOf(item, data)
+  const proposals = data.proposals.filter((proposal) => proposal.item === item.key)
+  const save = (status: AnnualItem["status"], reason?: string) =>
+    run(item.key, () => saveAnnualItem(data.year, { key: item.key, status, fingerprint: item.fingerprint, ...(reason ? { reason } : {}) }))
+  return <li className="min-w-0">
+    <Collapsible>
+      <CollapsibleTrigger className="group flex w-full min-w-0 items-center gap-3 px-4 py-3 text-left outline-none hover:bg-muted/50 focus-visible:ring-[3px] focus-visible:ring-ring/50">
+        <span className="shrink-0">{states[item.status].icon}<span className="sr-only">{states[item.status].label}</span></span>
+        <span className="min-w-0 flex-1">
+          <span className={item.status === "open" ? "block text-sm font-medium" : "block text-sm"}>{item.title}</span>
+          {item.status !== "done" && <span className="block text-sm text-muted-foreground group-data-panel-open:hidden">{item.status === "open" ? <span className="line-clamp-1">{item.missing[0]}</span> : item.reason}</span>}
+        </span>
+        <ChevronDownIcon className="size-4 shrink-0 text-muted-foreground transition-transform group-data-panel-open:rotate-180" />
+      </CollapsibleTrigger>
+      <CollapsibleContent className="min-w-0">
+        <div className="flex min-w-0 flex-col gap-3 px-4 pb-4 sm:pl-11">
+          {item.changed && <p className="text-sm">Die Zahlen haben sich seit deiner Bestätigung geändert.</p>}
+          {item.reason && <p className="text-sm text-muted-foreground">{item.reason}</p>}
+          {item.missing.length > 0 && <ul className="flex list-disc flex-col gap-1 pl-4 text-sm">{item.missing.map((text) => <li key={text} className="break-words">{text}</li>)}</ul>}
+          {item.figures.length > 0 && <dl className="flex max-w-xl flex-col gap-1 text-sm">{item.figures.map((figure) => <div key={figure.label} className="flex min-w-0 justify-between gap-4"><dt className="min-w-0 break-words text-muted-foreground">{figure.label}</dt><dd className="shrink-0 tabular-nums">{figure.text ?? formatMinor(figure.amount)}</dd></div>)}</dl>}
+          {proposals.map((proposal) => <Proposal key={proposal.key} proposal={proposal} busy={busy} problem={problem} onBook={() => run(proposal.key, () => bookProposal(data.year, proposal.key), "Entwurf angelegt")} />)}
+          {problem(item.key)}
+          {skip !== null ? <form className="flex max-w-xl flex-col gap-3" onSubmit={(event) => { event.preventDefault(); if (skip.trim()) { save("not_applicable", skip.trim()); setSkip(null) } }}>
+            <Field><FieldLabel htmlFor={`skip-${item.key}`}>Warum trifft das nicht zu?</FieldLabel><Input id={`skip-${item.key}`} autoFocus maxLength={2000} value={skip} onChange={(event) => setSkip(event.target.value)} /></Field>
+            <div className="flex gap-2"><Button type="submit" size="sm" disabled={!skip.trim()}>Speichern</Button><Button type="button" size="sm" variant="ghost" onClick={() => setSkip(null)}>Abbrechen</Button></div>
+          </form> : <div className="flex flex-wrap gap-2">
+            {form && <Button size="sm" variant={item.status === "open" ? "default" : "outline"} onClick={(event) => open(form.form, event.currentTarget)}>{item.status === "open" ? form.label : "Ändern"}</Button>}
+            {!form && item.link !== PAGE && <Button size="sm" variant="outline" nativeButton={false} render={<Link href={item.link} />}>Dort prüfen<ArrowRightIcon data-icon="inline-end" /></Button>}
+            {item.check === "person" && (item.status === "open" ? <>
+              <Button size="sm" disabled={busy !== null || proposals.length > 0} onClick={() => save("done")}>{busy === item.key && <Spinner data-icon="inline-start" aria-hidden />}Geprüft</Button>
+              <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => setSkip("")}>Trifft nicht zu</Button>
+            </> : <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => save("open")}>Wieder öffnen</Button>)}
+          </div>}
+        </div>
+      </CollapsibleContent>
+    </Collapsible>
+  </li>
+}
+
+function Proposal({ proposal, busy, problem, onBook }: { proposal: AnnualProposal; busy: string | null; problem: RowProps["problem"]; onBook: () => void }) {
+  return <div className="flex max-w-2xl min-w-0 flex-col gap-2 rounded-lg border p-3">
+    <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+      <p className="text-sm font-medium">{proposal.title}</p>
+      <p className="text-sm tabular-nums">{formatMinor(proposal.amount)}</p>
+    </div>
+    <p className="text-sm text-muted-foreground">{proposal.debit} an {proposal.credit}, {formatDate(proposal.date)}. {proposal.reason}</p>
+    {proposal.note && <p className="text-sm">{proposal.note}</p>}
+    {problem(proposal.key)}
+    <div className="flex flex-wrap gap-2">
+      {proposal.status === "open" && <Button size="sm" disabled={busy !== null} onClick={onBook}>{busy === proposal.key && <Spinner data-icon="inline-start" aria-hidden />}Entwurf anlegen</Button>}
+      {proposal.booking_id && <Button size="sm" variant="outline" nativeButton={false} render={<Link href={`/bookkeeping?booking=${proposal.booking_id}`} />}>Buchung ansehen</Button>}
+      {(proposal.status === "draft" || proposal.note?.includes("festgeschrieben")) && <Button size="sm" variant="outline" nativeButton={false} render={<Link href={`/bookkeeping?tab=months&month=${proposal.date.slice(0, 7)}`} />}>Zum Monat<ArrowRightIcon data-icon="inline-end" /></Button>}
+    </div>
+  </div>
+}
+
+function PackageCard({ pack, data, signed, fileUrl, busy, run, open, problem }: RowProps & { pack: AnnualPackage; signed: boolean; fileUrl: (name: string) => string }) {
+  const [skip, setSkip] = useState<string | null>(null)
+  const key = `package:${pack.key}`
+  const sent = submissionOf(data, pack.key)
+  const current = !!sent && sent.closing_id === data.closing?.id
+  const status = current ? "Eingereicht" : !pack.needed ? "Entfällt" : pack.ready ? "Bereit" : "Offen"
+  const save = (next: "open" | "not_applicable", reason?: string) => run(key, () => saveAnnualItem(data.year, { key, status: next, ...(reason ? { reason } : {}) }))
+  const older = data.submissions.filter((s) => s.kind === pack.key && s.id !== sent?.id)
+  return <li className="flex min-w-0 flex-col gap-3 rounded-xl border bg-background p-4">
+    <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
+      <div className="min-w-0">
+        <p className="font-medium">{pack.order}. {pack.title}</p>
+        <p className="text-sm text-muted-foreground">An {pack.recipient} über {pack.url ? <a href={pack.url} target="_blank" rel="noreferrer" className="underline underline-offset-4">{pack.place}<ExternalLinkIcon className="ml-1 inline size-3" aria-hidden /></a> : pack.place}{pack.due_on && `, bis ${formatDate(pack.due_on)}`}</p>
+      </div>
+      <Badge variant={current ? "default" : pack.ready ? "secondary" : "outline"}>{status}</Badge>
+    </div>
+    {!pack.needed && pack.reason && <p className="text-sm text-muted-foreground">{pack.reason}</p>}
+    {sent && <div className="flex min-w-0 flex-col gap-2">
+      <p className="text-sm">Eingereicht am {formatDate(sent.submitted_on)} mit Version {sent.version}{sent.reference && `, ${sent.reference}`}.{!current && " Es gibt einen neueren Stand."}</p>
+      <Files files={sent.files.map((file) => ({ name: file.name, label: file.name }))} url={(name) => submissionFileUrl(sent.id, name)} />
+    </div>}
+    {pack.needed && !current && <>
+      {pack.missing.length > 0 && <ul className="flex list-disc flex-col gap-1 pl-4 text-sm">{pack.missing.map((text) => <li key={text} className="break-words">{text}</li>)}</ul>}
+      <Disclosure title="So geht es">
+        <div className="flex min-w-0 flex-col gap-3 text-sm">
+          <ol className="flex list-decimal flex-col gap-1 pl-5">{pack.steps.map((step) => <li key={step}>{step}</li>)}</ol>
+          <p className="text-muted-foreground">Zugang: {pack.access}{pack.cost && ` Kosten: ${pack.cost}`}{pack.due_basis && ` Frist nach ${pack.due_basis}.`}</p>
+        </div>
+      </Disclosure>
+      {pack.ready && <Files files={pack.files} url={fileUrl} />}
+    </>}
+    {older.length > 0 && <Disclosure title="Frühere Einreichungen"><ul className="flex min-w-0 flex-col gap-2">{older.map((s) => <li key={s.id} className="flex min-w-0 flex-col gap-2 text-sm"><span>{formatDate(s.submitted_on)}, Version {s.version}</span><Files files={s.files.map((file) => ({ name: file.name, label: file.name }))} url={(name) => submissionFileUrl(s.id, name)} /></li>)}</ul></Disclosure>}
+    {problem(key)}
+    {skip !== null ? <form className="flex max-w-xl flex-col gap-3" onSubmit={(event) => { event.preventDefault(); if (skip.trim()) { save("not_applicable", skip.trim()); setSkip(null) } }}>
+      <Field><FieldLabel htmlFor={`skip-${pack.key}`}>Wo wird das stattdessen gemacht?</FieldLabel><Input id={`skip-${pack.key}`} autoFocus maxLength={2000} value={skip} onChange={(event) => setSkip(event.target.value)} /></Field>
+      <div className="flex gap-2"><Button type="submit" size="sm" disabled={!skip.trim()}>Speichern</Button><Button type="button" size="sm" variant="ghost" onClick={() => setSkip(null)}>Abbrechen</Button></div>
+    </form> : <div className="flex flex-wrap items-center gap-2">
+      {pack.needed && pack.ready && !current && <Button size="sm" disabled={!signed} onClick={(event) => open({ kind: "submit", pack }, event.currentTarget)}>Einreichung festhalten</Button>}
+      {pack.needed && pack.ready && !current && !signed && <span className="text-sm text-muted-foreground">Erst festhalten und unterschreiben.</span>}
+      {pack.can_skip && pack.needed && <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => setSkip("")}>Außerhalb erledigen</Button>}
+      {pack.can_skip && !pack.needed && <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => save("open")}>Wieder öffnen</Button>}
+    </div>}
+  </li>
+}

@@ -205,7 +205,7 @@ export function buildWorkList(input: WorkListInput): WorkItem[] {
           : []),
         ...issue('balance_mismatch', 'fraction_of_cent'),
       ],
-      link: JOURNAL,
+      link: facts.drafts ? '/bookkeeping?tab=months' : JOURNAL,
       command: facts.drafts
         ? 'openfibu period overview'
         : 'openfibu booking controls',

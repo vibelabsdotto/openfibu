@@ -444,3 +444,11 @@ export function overrideProblem(
     return 'other_line';
   return belongsToLine(position, target.line) ? null : 'other_line';
 }
+
+/** Every position a person may choose for an account without one. */
+export const positionOptions = (
+  number: string,
+): Array<{ position: string; label: string }> =>
+  [...POSITIONS.values()]
+    .filter((p) => overrideProblem(number, p.id) === null)
+    .map((p) => ({ position: p.id, label: p.label }));

@@ -9,6 +9,7 @@ import {
 import { sql } from 'drizzle-orm';
 import { createHash, randomUUID } from 'node:crypto';
 import { readDocumentOriginal } from '../documents/document-storage';
+import { positionOptions } from '../annual-accounts/taxonomy';
 import { DatabaseService } from '../database/database.service';
 import { currentTenant, tenantId } from '../common/tenant';
 import {
@@ -387,6 +388,15 @@ export class ClosingsService {
         ebilanz: summary(ebilanz),
         opening_ebilanz: opening_ebilanz && summary(opening_ebilanz),
         documents: closingDocuments(annual),
+        /** Choices for accounts without a position of the E-Bilanz. */
+        position_options: ebilanz.issues
+          .filter((i) => i.code === 'account_without_position')
+          .flatMap((i) => i.accounts ?? [])
+          .map((a) => ({
+            number: a.number,
+            name: a.name,
+            options: positionOptions(a.number),
+          })),
         /** Taken from the previous year, to confirm as answers. */
         suggestions: await this.annual.suggestions(tx, year),
         closing: closing ?? null,
