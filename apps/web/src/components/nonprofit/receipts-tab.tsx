@@ -99,6 +99,8 @@ function ReceiptDrawer({ owner, options, year, receipt, prefill, opener, onClose
   const [waiverBasis, setWaiverBasis] = useState(content?.records.waiver_basis ?? "")
   const [closed, setClosed] = useState(false)
   const { busy, error, write } = useWrite(owner)
+  const fees = options.issuer_type === "body" || options.issuer_type === "party"
+  const foundation = options.issuer_type === "foundation" || options.issuer_type === "public_foundation"
   const shown = kind === "money" ? items : items.slice(0, 1)
   const collective = shown.length > 1
   const ready = shown.every((item) => item.date && (parseEuro(item.amount) ?? 0) > 0) && !!name.trim()
@@ -134,8 +136,8 @@ function ReceiptDrawer({ owner, options, year, receipt, prefill, opener, onClose
             <TextField label="Betrag in Euro" inputMode="decimal" value={item.amount} invalid={!!item.amount && parseEuro(item.amount) === null} onChange={(amount) => change(index, { amount })} />
           </div>
           <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-            {kind === "money" && options.issuer_type === "body" && <div><CheckField label="Mitgliedsbeitrag" checked={item.fee} onChange={(fee) => change(index, { fee })} /></div>}
-            {options.issuer_type === "foundation" && <div><CheckField label="In das Stiftungsvermögen" checked={item.endowment} onChange={(endowment) => change(index, { endowment })} /></div>}
+            {kind === "money" && fees && <div><CheckField label="Mitgliedsbeitrag" checked={item.fee} onChange={(fee) => change(index, { fee })} /></div>}
+            {foundation && <div><CheckField label="In das Stiftungsvermögen" checked={item.endowment} onChange={(endowment) => change(index, { endowment })} /></div>}
             {shown.length > 1 && <Button size="sm" variant="ghost" className="ml-auto" onClick={() => setItems(items.filter((other) => other !== item))}><XIcon data-icon="inline-start" />Entfernen</Button>}
           </div>
         </div>)}
@@ -149,10 +151,10 @@ function ReceiptDrawer({ owner, options, year, receipt, prefill, opener, onClose
         <CheckField label="Unterlagen zum Wert liegen vor" checked={documents} onChange={setDocuments} />
       </>}
       {kind === "waiver" && <TextField label="Woher kommt der Anspruch?" value={waiverBasis} onChange={setWaiverBasis} multiline hint="Vertrag, Satzung oder Beschluss, mit Datum" />}
-      <TextField label="Wofür wird es verwendet?" value={purpose} onChange={setPurpose} multiline hint="Zweck aus dem Bescheid" />
+      {options.issuer_type !== "party" && <TextField label="Wofür wird es verwendet?" value={purpose} onChange={setPurpose} multiline hint={options.notice ? "Zweck aus dem Bescheid" : "Zum Beispiel „der Bildung“"} />}
       {options.notice?.kind === "exemption" && <TextField label="Zeitraum im Freistellungsbescheid" value={assessment} onChange={setAssessment} placeholder="z. B. 2023 bis 2025" />}
       {options.issuer_type === "body" && kind !== "goods" && <CheckField label="Es ist kein Mitgliedsbeitrag, dessen Abzug ausgeschlossen ist" checked={noFee} onChange={setNoFee} />}
-      {options.issuer_type === "foundation" && <CheckField label="Fließt nicht in verbrauchbares Vermögen" checked={notConsumable} onChange={setNotConsumable} />}
+      {foundation && <CheckField label="Fließt nicht in verbrauchbares Vermögen" checked={notConsumable} onChange={setNotConsumable} />}
     </FieldGroup>
   </BookkeepingDrawer>
 }

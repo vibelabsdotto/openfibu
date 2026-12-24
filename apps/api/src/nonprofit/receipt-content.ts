@@ -1,10 +1,11 @@
 import { deDate } from '../common/report-output';
+import type { DonationIssuer } from '../legal-forms/types';
 import { formatDe } from '../money';
 
 /**
  * Wording of the binding samples for Zuwendungsbestätigungen (§ 50 Abs. 1
  * EStDV), taken word for word from BMF, 07.11.2013, IV C 4 - S 2223/07/0018
- * :005, BStBl I S. 1333, Anlagen 1 to 4, 11 to 14 and 18; still in force per
+ * :005, BStBl I S. 1333, Anlagen 1 to 6, 9 to 15, 17 and 18; still in force per
  * EStH 2025, Anhang 37 I. The letter allows leaving out statements that do not
  * apply; wording and order must stay. Only samples listed here are offered.
  */
@@ -12,8 +13,8 @@ export const RECEIPT_SOURCE =
   'BMF-Schreiben vom 7. November 2013, IV C 4 - S 2223/07/0018 :005, BStBl I S. 1333';
 
 export type ReceiptKind = 'money' | 'goods' | 'waiver';
-/** Who receives the donation; follows from the capital kind of the form. */
-export type ReceiptIssuer = 'body' | 'foundation' | 'public';
+/** Who receives the donation: `donation_issuer` of the legal form. */
+export type ReceiptIssuer = DonationIssuer;
 
 const SAMPLES: Record<
   ReceiptIssuer,
@@ -62,10 +63,37 @@ const SAMPLES: Record<
     goods: { sample: 2, title: 'Bestätigung über Sachzuwendungen' },
     collective: { sample: 13, title: 'Sammelbestätigung über Geldzuwendungen' },
   },
+  public_foundation: {
+    label: 'Stiftung des öffentlichen Rechts',
+    issuer:
+      'Aussteller (Bezeichnung und Anschrift der inländischen Stiftung des öffentlichen Rechts)',
+    subject:
+      'im Sinne des § 10b des Einkommensteuergesetzes an inländische Stiftungen des öffentlichen Rechts',
+    money: { sample: 9, title: 'Bestätigung über Geldzuwendungen' },
+    goods: { sample: 10, title: 'Bestätigung über Sachzuwendungen' },
+    collective: { sample: 17, title: 'Sammelbestätigung über Geldzuwendungen' },
+  },
+  party: {
+    label: 'Politische Partei',
+    issuer: 'Bezeichnung und Anschrift der Partei',
+    subject:
+      'im Sinne des § 34g, § 10b des Einkommensteuergesetzes an politische Parteien im Sinne des Parteiengesetzes',
+    money: {
+      sample: 5,
+      title: 'Bestätigung über Geldzuwendungen/Mitgliedsbeitrag',
+    },
+    goods: { sample: 6, title: 'Bestätigung über Sachzuwendungen' },
+    collective: {
+      sample: 15,
+      title: 'Sammelbestätigung über Geldzuwendungen/Mitgliedsbeiträge',
+    },
+  },
 };
 
 export const LIABILITY_NOTE =
   'Wer vorsätzlich oder grob fahrlässig eine unrichtige Zuwendungsbestätigung erstellt oder veranlasst, dass Zuwendungen nicht zu den in der Zuwendungsbestätigung angegebenen steuerbegünstigten Zwecken verwendet werden, haftet für die entgangene Steuer (§ 10b Abs. 4 EStG, § 9 Abs. 3 KStG, § 9 Nr. 5 GewStG).';
+export const PARTY_LIABILITY_NOTE =
+  'Wer vorsätzlich oder grob fahrlässig eine unrichtige Zuwendungsbestätigung erstellt oder veranlasst, dass Zuwendungen nicht zu den in der Zuwendungsbestätigung angegebenen steuerbegünstigten Zwecken verwendet werden, haftet für die entgangene Steuer (§ 34g Satz 3, § 10b Abs. 4 EStG).';
 export const NOTICE_NOTE =
   'Diese Bestätigung wird nicht als Nachweis für die steuerliche Berücksichtigung der Zuwendung anerkannt, wenn das Datum des Freistellungsbescheides länger als 5 Jahre bzw. das Datum der Feststellung der Einhaltung der satzungsmäßigen Voraussetzungen nach § 60a Abs. 1 AO länger als 3 Jahre seit Ausstellung des Bescheides zurückliegt (§ 63 Abs. 5 AO).';
 export const FORWARDING_NOTE =
@@ -138,10 +166,17 @@ export function receiptLayout(c: ReceiptContent): {
   title: string;
   subject: string;
   blocks: ReceiptBlock[];
+  signature: string;
   notes: string[];
   annex: { columns: string[]; rows: string[][]; total: string } | null;
 } {
   const s = SAMPLES[c.issuer_type];
+  const party = c.issuer_type === 'party';
+  const publicLaw =
+    c.issuer_type === 'public' || c.issuer_type === 'public_foundation';
+  const foundation =
+    c.issuer_type === 'foundation' || c.issuer_type === 'public_foundation';
+  const withFees = c.issuer_type === 'body' || party;
   const sample = c.collective
     ? s.collective
     : c.kind === 'goods'
@@ -176,11 +211,13 @@ export function receiptLayout(c: ReceiptContent): {
   );
   const purpose: ReceiptBlock = {
     type: 'text',
-    text: `Es wird bestätigt, dass die Zuwendung nur zur Förderung ${c.purpose} verwendet wird.`,
+    text: party
+      ? 'Es wird bestätigt, dass diese Zuwendung ausschließlich für die satzungsgemäßen Zwecke verwendet wird.'
+      : `Es wird bestätigt, dass die Zuwendung nur zur Förderung ${c.purpose} verwendet wird.`,
   };
   const waiver: ReceiptBlock = {
     type: 'yes_no',
-    text: 'Es handelt sich um den Verzicht auf Erstattung von Aufwendungen',
+    text: `Es handelt sich um den Verzicht auf ${party ? 'die ' : ''}Erstattung von Aufwendungen`,
     yes: c.items[0].waiver,
   };
   const goods: ReceiptBlock[] = c.goods
@@ -214,32 +251,32 @@ export function receiptLayout(c: ReceiptContent): {
         },
       ]
     : [];
-  const stock: ReceiptBlock[] =
-    c.issuer_type === 'foundation'
-      ? [
-          ...(!c.collective && c.items[0].endowment
-            ? [
-                {
-                  type: 'check' as const,
-                  text: 'Die Zuwendung erfolgte in das zu erhaltende Vermögen (Vermögensstock).',
-                },
-              ]
-            : []),
-          ...(c.not_consumable
-            ? [
-                {
-                  type: 'check' as const,
-                  text: 'Es handelt sich nicht um Zuwendungen in das verbrauchbare Vermögen einer Stiftung.',
-                },
-              ]
-            : []),
-        ]
-      : [];
-  if (c.issuer_type === 'public') {
+  const stock: ReceiptBlock[] = foundation
+    ? [
+        ...(!c.collective && c.items[0].endowment
+          ? [
+              {
+                type: 'check' as const,
+                text: 'Die Zuwendung erfolgte in das zu erhaltende Vermögen (Vermögensstock).',
+              },
+            ]
+          : []),
+        ...(c.not_consumable
+          ? [
+              {
+                type: 'check' as const,
+                text: 'Es handelt sich nicht um Zuwendungen in das verbrauchbare Vermögen einer Stiftung.',
+              },
+            ]
+          : []),
+      ]
+    : [];
+  if (publicLaw) {
     if (c.kind === 'goods') blocks.push(...goods);
     blocks.push(purpose);
     if (!c.collective && c.kind !== 'goods') blocks.push(waiver);
     blocks.push(
+      ...stock,
       { type: 'text', text: 'Die Zuwendung wird' },
       {
         type: 'check',
@@ -274,12 +311,17 @@ export function receiptLayout(c: ReceiptContent): {
         text: 'Ob es sich um den Verzicht auf Erstattung von Aufwendungen handelt, ist der Anlage zur Sammelbestätigung zu entnehmen.',
       },
     );
-    if (c.issuer_type === 'foundation')
+    if (foundation)
       blocks.push({
         type: 'text',
         text: 'Ob die Zuwendung in das zu erhaltende Vermögen (Vermögensstock) erfolgt ist, ist der Anlage zur Sammelbestätigung zu entnehmen.',
       });
   }
+  // Samples 9 and 10 read „in Fällen“, 1, 2, 13 and 17 „in den Fällen“.
+  const forwarding =
+    c.issuer_type === 'public_foundation' && !c.collective
+      ? FORWARDING_NOTE.replace('in den Fällen', 'in Fällen')
+      : FORWARDING_NOTE;
   const yesNo = (v: boolean) => (v ? 'ja' : 'nein');
   const waiverColumn = 'Verzicht auf die Erstattung von Aufwendungen (ja/nein)';
   return {
@@ -288,19 +330,24 @@ export function receiptLayout(c: ReceiptContent): {
     title: sample.title,
     subject: s.subject,
     blocks,
+    signature: party
+      ? '(Ort, Datum, Unterschrift(en) und Funktion(en))'
+      : '(Ort, Datum und Unterschrift des Zuwendungsempfängers)',
     notes: [
-      LIABILITY_NOTE,
-      ...(c.issuer_type === 'public'
-        ? [`${FORWARDING_NOTE}\n${NOTICE_NOTE}`]
-        : [NOTICE_NOTE]),
+      party ? PARTY_LIABILITY_NOTE : LIABILITY_NOTE,
+      ...(publicLaw
+        ? [`${forwarding}\n${NOTICE_NOTE}`]
+        : party
+          ? []
+          : [NOTICE_NOTE]),
     ],
     annex: c.collective
       ? {
           columns: [
             'Datum der Zuwendung',
-            ...(c.issuer_type === 'body'
+            ...(withFees
               ? ['Art der Zuwendung (Geldzuwendung/Mitgliedsbeitrag)']
-              : c.issuer_type === 'foundation'
+              : foundation
                 ? [
                     'Zuwendung erfolgte in das zu erhaltende Vermögen (Vermögensstock) (ja/nein)',
                   ]
@@ -310,9 +357,9 @@ export function receiptLayout(c: ReceiptContent): {
           ],
           rows: c.items.map((i) => [
             deDate(i.date),
-            ...(c.issuer_type === 'body'
+            ...(withFees
               ? [i.fee ? 'Mitgliedsbeitrag' : 'Geldzuwendung']
-              : c.issuer_type === 'foundation'
+              : foundation
                 ? [yesNo(i.endowment)]
                 : []),
             yesNo(i.waiver),

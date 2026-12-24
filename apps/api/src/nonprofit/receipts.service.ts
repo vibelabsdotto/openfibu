@@ -24,7 +24,6 @@ import {
   issuerLabel,
   RECEIPT_SOURCE,
   type ReceiptContent,
-  type ReceiptIssuer,
   receiptLayout,
 } from './receipt-content';
 import { ReceiptTooLongError, renderReceiptPdf } from './receipt-pdf';
@@ -82,10 +81,10 @@ export class ReceiptsService {
   /** Who issues, and whether receipts are allowed on a day. */
   async permission(date: string = today(), exec: DbExecutor = this.db) {
     const state = await this.legalForms.profileOn(date, exec);
-    if (
-      !state ||
-      (!state.profile.charitable && state.form.capital !== 'public')
-    )
+    const issuer = state?.form.donation_issuer;
+    // § 63 Abs. 5 AO covers bodies under § 5 Abs. 1 Nr. 9 KStG only.
+    const needsNotice = issuer === 'body' || issuer === 'foundation';
+    if (!state || !issuer || (needsNotice && !state.profile.charitable))
       return {
         issuer_type: null,
         purposes: '',
@@ -93,23 +92,16 @@ export class ReceiptsService {
         valid_until: null,
         reason: 'not_charitable',
         message:
-          'Zuwendungsbestätigungen gibt es nur bei gemeinnützigen und öffentlichen Einrichtungen.',
+          'Zuwendungsbestätigungen gibt es nur bei gemeinnützigen und öffentlichen Einrichtungen und Parteien.',
         notice: null,
       };
-    const { profile, form } = state;
-    const issuer: ReceiptIssuer =
-      form.capital === 'public'
-        ? 'public'
-        : form.capital === 'foundation'
-          ? 'foundation'
-          : 'body';
+    const { profile } = state;
     const base = {
       issuer_type: issuer,
       issuer_label: issuerLabel(issuer),
       purposes: profile.charitable_purposes,
     };
-    // § 63 Abs. 5 AO covers bodies under § 5 Abs. 1 Nr. 9 KStG only.
-    if (issuer === 'public')
+    if (!needsNotice)
       return { ...base, allowed: true, valid_until: null, notice: null };
     const kind = profile.charitable_notice_kind;
     const noticeDate = profile.charitable_notice_date;
@@ -364,7 +356,9 @@ export class ReceiptsService {
         'Die Anschrift des Spenders muss auf die Bestätigung.',
       );
     const purpose = dto.purpose ?? permission.purposes ?? '';
-    if (!purpose) fail('purpose', 'Wofür wird die Zuwendung verwendet?');
+    // A party confirms the purposes of its statutes, nothing else.
+    if (!purpose && permission.issuer_type !== 'party')
+      fail('purpose', 'Wofür wird die Zuwendung verwendet?');
     const bookingIds = await this.checkBookings(tx, dto, receiptId);
     const amount = items.reduce((sum, i) => sum + toMinor(i.amount), 0);
     const { notice } = permission;

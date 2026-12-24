@@ -1,3 +1,4 @@
+import { type ReceiptContent, receiptLayout } from './receipt-content';
 import {
   amountInWords,
   BUSINESS_LIMIT,
@@ -190,5 +191,71 @@ describe('receipts', () => {
     expect(amountInWords(eur(21000))).toBe('einundzwanzigtausend Euro');
     expect(amountInWords(eur(1000016))).toBe('eine Million sechzehn Euro');
     expect(amountInWords(eur(0.5))).toBe('null Euro und 50 Cent');
+  });
+});
+
+describe('samples of the BMF letter of 7 November 2013', () => {
+  const content: ReceiptContent = {
+    issuer_type: 'party',
+    kind: 'money',
+    collective: false,
+    issuer: { name: 'A', street: '', zip: '', city: '' },
+    donor: { name: 'B', address: 'C' },
+    amount: eur(50),
+    amount_words: 'fünfzig Euro',
+    period_from: null,
+    period_to: null,
+    items: [
+      {
+        date: '2026-03-01',
+        amount: eur(50),
+        fee: true,
+        waiver: false,
+        endowment: true,
+      },
+    ],
+    purpose: 'der Bildung',
+    notice: null,
+    no_excluded_fee: false,
+    not_consumable: true,
+    goods: null,
+    records: { value_basis: '', waiver_basis: '' },
+    place: 'Leipzig',
+    issued_on: null,
+  };
+  const texts = (c: ReceiptContent) =>
+    receiptLayout(c).blocks.map((b) => ('text' in b ? b.text : b.type));
+
+  it('a party confirms its statutes only, samples 5, 6 and 15', () => {
+    expect(texts(content)).toEqual([
+      'field',
+      'fields',
+      'Es handelt sich um den Verzicht auf die Erstattung von Aufwendungen',
+      'Es wird bestätigt, dass diese Zuwendung ausschließlich für die satzungsgemäßen Zwecke verwendet wird.',
+    ]);
+    expect(receiptLayout(content)).toMatchObject({
+      sample: 5,
+      signature: '(Ort, Datum, Unterschrift(en) und Funktion(en))',
+      notes: [expect.stringContaining('(§ 34g Satz 3, § 10b Abs. 4 EStG)')],
+    });
+    const all = receiptLayout({ ...content, collective: true });
+    expect(all.sample).toBe(15);
+    expect(all.annex?.rows[0][1]).toBe('Mitgliedsbeitrag');
+  });
+
+  it('a public foundation names its stock and the use, samples 9, 10 and 17', () => {
+    const c: ReceiptContent = { ...content, issuer_type: 'public_foundation' };
+    expect(receiptLayout(c).sample).toBe(9);
+    expect(texts(c).slice(2)).toEqual([
+      'Es wird bestätigt, dass die Zuwendung nur zur Förderung der Bildung verwendet wird.',
+      'Es handelt sich um den Verzicht auf Erstattung von Aufwendungen',
+      'Die Zuwendung erfolgte in das zu erhaltende Vermögen (Vermögensstock).',
+      'Es handelt sich nicht um Zuwendungen in das verbrauchbare Vermögen einer Stiftung.',
+      'Die Zuwendung wird',
+      'von uns unmittelbar für den angegebenen Zweck verwendet.',
+    ]);
+    const all = receiptLayout({ ...c, collective: true });
+    expect(all.sample).toBe(17);
+    expect(all.annex?.rows[0][1]).toBe('ja');
   });
 });

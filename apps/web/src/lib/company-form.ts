@@ -6,6 +6,8 @@ export type ActiveForm = {
   profile: CompanyProfile
   form: LegalForm
   charitable: boolean
+  /** Donation receipts without the rest of the rules for charitable bodies. */
+  donations: boolean
   memberRole: LegalForm["partner_roles"][number] | null
   publicBody: boolean
   /** No VAT and no taxes on profit: only deadlines and the export are left. */
@@ -28,6 +30,7 @@ export function useCompanyForm(userId: string): ActiveForm | null | undefined {
     profile,
     form,
     charitable: profile.charitable,
+    donations: !profile.charitable && !!form.donation_issuer && !["body", "foundation"].includes(form.donation_issuer),
     memberRole: form.partner_roles.find((role) => role.role === "member" || role.role === "unit_owner") ?? null,
     publicBody: form.capital === "public",
     taxFree: !form.vat && form.income_tax === "none",

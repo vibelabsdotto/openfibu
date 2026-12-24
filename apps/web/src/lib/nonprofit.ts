@@ -1,3 +1,5 @@
+import type { DonationIssuer } from "./legal-forms"
+
 /** Answers of the endpoints for charitable bodies, members and communities.
  * Money in EUR, dates as YYYY-MM-DD. All rules live in the API. */
 export const SPHERES = [
@@ -72,7 +74,7 @@ export type Receipt = {
   }
 }
 export type ReceiptOptions = {
-  issuer_type: "body" | "foundation" | "public" | null; allowed: boolean; valid_until: string | null
+  issuer_type: DonationIssuer | null; allowed: boolean; valid_until: string | null
   message?: string; notice: { kind: "exemption" | "determination"; date: string } | null
   kinds: { key: ReceiptKind; label: string; collective: boolean }[]
   defaults: { purpose: string; assessment_period: string; place: string }

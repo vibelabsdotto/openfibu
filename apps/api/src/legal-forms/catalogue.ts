@@ -123,6 +123,7 @@ const BASE = {
   capital_below: null,
   minimum_capital_basis: null,
   charitable_possible: false,
+  donation_issuer: null,
   corporate_tax_option_possible: false,
   in_formation_possible: false,
   liquidation_possible: false,
@@ -338,6 +339,7 @@ const CORPORATION = {
   closing: CLOSING_GMBH,
   letterhead: LETTER_GMBH,
   charitable_possible: true,
+  donation_issuer: 'body',
   in_formation_possible: true,
   liquidation_possible: true,
   liquidation: LIQUIDATION,
@@ -408,6 +410,7 @@ const NONPROFIT_BODY = {
   closing: CLOSING_NONE,
   letterhead: LETTER_NAME,
   charitable_possible: true,
+  donation_issuer: 'body',
   liquidation_possible: true,
   liquidation: LIQUIDATION,
   organs: organs('Vorstand', 'Vorstand', 'Mitglieder', 'Mitgliederversammlung'),
@@ -439,6 +442,7 @@ const COOPERATIVE = {
   closing: CLOSING_COOPERATIVE,
   letterhead: LETTER_EG,
   charitable_possible: true,
+  donation_issuer: 'body',
   in_formation_possible: true,
   liquidation_possible: true,
   liquidation: LIQUIDATION,
@@ -476,6 +480,7 @@ const PUBLIC_BODY = {
   closing: CLOSING_NONE,
   letterhead: LETTER_NAME,
   charitable_possible: true,
+  donation_issuer: 'public',
   organs: organs('Leitung', 'Leitung', null, null),
   partner_roles: [],
 } satisfies Partial<LegalForm>;
@@ -968,6 +973,27 @@ const FORMS: LegalForm[] = [
   },
   {
     ...NONPROFIT_BODY,
+    key: 'party',
+    label: 'Politische Partei',
+    explanation:
+      'Partei nach dem Parteiengesetz, auch ein Orts- oder Kreisverband.',
+    search: ['Partei', 'Ortsverband', 'Kreisverband', 'Landesverband'],
+    // § 2 PartG; a party is never charitable (§ 55 Abs. 1 Nr. 1 Satz 3 AO).
+    register: 'VR',
+    charitable_possible: false,
+    donation_issuer: 'party',
+    activities: ['nonprofit'],
+    profit_methods: [
+      rule(
+        'nonprofit',
+        ['records', 'euer'],
+        'Einnahmen und Ausgaben genügen hier. Den Rechenschaftsbericht für den Bundestag erstellt OpenFibu nicht.',
+        '§§ 23, 24 PartG',
+      ),
+    ],
+  },
+  {
+    ...NONPROFIT_BODY,
     key: 'economic_association',
     label: 'Wirtschaftlicher Verein',
     explanation:
@@ -995,6 +1021,7 @@ const FORMS: LegalForm[] = [
     search: ['Stiftung', 'Stiftung bürgerlichen Rechts', 'Familienstiftung'],
     register: 'StiftR',
     capital: 'foundation',
+    donation_issuer: 'foundation',
     organs: organs('Vorstand', 'Vorstand', null, null, 'possible'),
     partner_roles: [],
   },
@@ -1006,6 +1033,7 @@ const FORMS: LegalForm[] = [
       'Ein Vermögen für einen festgelegten Zweck, das ein Treuhänder verwaltet.',
     search: ['Treuhandstiftung', 'unselbstständige Stiftung', 'Stiftung'],
     capital: 'foundation',
+    donation_issuer: 'foundation',
     liquidation_possible: false,
     liquidation: null,
     organs: organs('Treuhänder', 'Treuhänder', null, null, 'possible'),
@@ -1113,6 +1141,16 @@ const FORMS: LegalForm[] = [
       'juristische Person',
       'Innung',
     ],
+    activities: ['public', 'commercial'],
+  },
+  {
+    ...PUBLIC_BODY,
+    key: 'public_foundation',
+    label: 'Stiftung des öffentlichen Rechts',
+    explanation:
+      'Eine Stiftung, die der Staat durch Gesetz oder Verwaltungsakt errichtet hat.',
+    search: ['SdöR', 'öffentliche Stiftung', 'staatliche Stiftung'],
+    donation_issuer: 'public_foundation',
     activities: ['public', 'commercial'],
   },
   {

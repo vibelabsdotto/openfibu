@@ -39,7 +39,7 @@ const CODES: Record<FormGroup, Record<string, readonly string[]>> = {
     ST: ['foundation'],
     EG: ['eg'],
     SCE: ['sce'],
-    KOER: ['bga', 'public_body'],
+    KOER: ['bga', 'public_body', 'public_foundation'],
     VVAG: ['vvag'],
     'Other.KOER': ['foreign_corporation_eu', 'foreign_corporation_non_eu'],
   },

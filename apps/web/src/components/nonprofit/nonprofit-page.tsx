@@ -1,6 +1,7 @@
 import { useState } from "react"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import type { BookkeepingOwner } from "@/lib/bookkeeping-api"
+import { useCompanyForm } from "@/lib/company-form"
 import { useFilters } from "@/lib/navigation"
 import { YearPicker } from "./parts"
 import { ReceiptsTab } from "./receipts-tab"
@@ -13,6 +14,7 @@ type Tab = (typeof tabs)[number]
 /** Route contract: `?tab=report&year=2026`. */
 export function NonprofitPage({ owner, canWrite, initialTab, initialYear }: { owner: BookkeepingOwner; canWrite: boolean; initialTab: string | undefined; initialYear: number }) {
   const filters = useFilters()
+  const donationsOnly = useCompanyForm(owner.userId)?.donations === true
   const [tab, setTab] = useState<Tab>(tabs.find((value) => value === initialTab) ?? "spheres")
   const [year, setYear] = useState(initialYear)
   const choose = (next: Tab, nextYear = year) => {
@@ -22,10 +24,10 @@ export function NonprofitPage({ owner, canWrite, initialTab, initialYear }: { ow
   }
   return <div className="mx-auto flex w-full max-w-7xl flex-col gap-6 p-4 md:p-8">
     <header className="flex flex-wrap items-center justify-between gap-3">
-      <h1 id="bookkeeping-title" tabIndex={-1} className="text-2xl font-semibold tracking-tight outline-none">Gemeinnützigkeit</h1>
+      <h1 id="bookkeeping-title" tabIndex={-1} className="text-2xl font-semibold tracking-tight outline-none">{donationsOnly ? "Spenden" : "Gemeinnützigkeit"}</h1>
       <YearPicker year={year} onYear={(next) => choose(tab, next)} />
     </header>
-    <Tabs value={tab} onValueChange={(value) => choose(value as Tab)} className="min-w-0 gap-6">
+    {donationsOnly ? <ReceiptsTab owner={owner} year={year} canWrite={canWrite} /> : <Tabs value={tab} onValueChange={(value) => choose(value as Tab)} className="min-w-0 gap-6">
       <div className="min-w-0 overflow-x-auto border-b pb-1">
         <TabsList variant="line" className="w-max justify-start gap-4 px-0" aria-label="Gemeinnützigkeit">
           <TabsTrigger value="spheres">Bereiche</TabsTrigger>
@@ -38,6 +40,6 @@ export function NonprofitPage({ owner, canWrite, initialTab, initialYear }: { ow
       <TabsContent value="report" className="min-w-0"><SphereReportTab owner={owner} year={year} onAssign={() => choose("spheres")} /></TabsContent>
       <TabsContent value="reserves" className="min-w-0"><ReservesTab owner={owner} year={year} canWrite={canWrite} onAssign={(open) => choose("spheres", open)} /></TabsContent>
       <TabsContent value="donations" className="min-w-0"><ReceiptsTab owner={owner} year={year} canWrite={canWrite} /></TabsContent>
-    </Tabs>
+    </Tabs>}
   </div>
 }
