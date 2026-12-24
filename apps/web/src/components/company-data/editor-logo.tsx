@@ -1,6 +1,5 @@
 "use client"
 
-import Image from "next/image"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { ImageIcon, UploadIcon, XIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -69,9 +68,9 @@ export function EditorLogo({ contact, owner, disabled, dirty, file, onFileChange
     <Item variant="outline" className="items-center">
       <ItemMedia className="h-16 w-32 justify-start rounded-md bg-muted/40 p-2">
         {selected
-          ? <Image src={selected} alt="Ausgewähltes Logo" width={240} height={120} unoptimized className="size-full object-contain object-left" />
+          ? <img src={selected} alt="Ausgewähltes Logo" width={240} height={120} className="size-full object-contain object-left" />
           : current
-          ? <Image src={current.url} alt={`Gespeichertes Logo von ${contact?.display_name ?? "Unternehmen"}`} width={240} height={120} unoptimized className="size-full object-contain object-left" />
+          ? <img src={current.url} alt={`Gespeichertes Logo von ${contact?.display_name ?? "Unternehmen"}`} width={240} height={120} className="size-full object-contain object-left" />
           : <ImageIcon className="mx-auto text-muted-foreground" aria-hidden />}
       </ItemMedia>
       <ItemContent className="min-w-48">

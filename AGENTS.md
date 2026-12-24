@@ -33,7 +33,7 @@ Fachliche Grundlage der Historienregeln: [§ 146 Abs. 4 AO](https://www.gesetze-
 ## Arbeitsweise
 
 - Teile: `apps/api` | `apps/web` | `apps/cli` | `apps/website`. Keine Imports zwischen Apps.
-- `apps/website` (Marketing und Blog) ist eigenständig: Root-Gates decken es nicht ab, Build mit `npm run build --workspace apps/website`. Blog-Regeln in `apps/website/content/blog/AGENTS.md`.
+- `apps/website` (Marketing und Blog) ist eigenständig: Root-Gates decken es nicht ab. Typecheck, Lint, Test und Build jeweils mit `--workspace apps/website` ausführen. Blog-Regeln in `apps/website/content/blog/AGENTS.md`.
 - Commits scopen: `git add <pfad>`, niemals `git commit -a`.
 - Typecheck, Tests und Build des geänderten Teils müssen grün sein.
 - Keine Secrets committen. `.env*` ist gitignored; nur `.env.example` mit Platzhaltern.

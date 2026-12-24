@@ -1,9 +1,6 @@
-<!-- BEGIN:nextjs-agent-rules -->
+# OpenFibu Web
 
-# This is NOT the Next.js you know
-
-This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
-
-This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
-
-<!-- END:nextjs-agent-rules -->
+- TanStack Start mit Vite. Routen unter `src/routes` pflegen, `src/routeTree.gen.ts` per Build generieren.
+- Geschützte Seiten liegen unter `_app`. Router und QueryClient pro Anfrage erzeugen. Sitzungen, PIN und TAN nie in den Query-Cache legen.
+- Browserzugriffe bleiben same-origin. Dev und Produktion verwenden dieselbe Middleware in `gateway.mjs`.
+- Bevor du abschließt, Typecheck, Lint, Vitest und Production-Build ausführen.

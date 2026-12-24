@@ -39,7 +39,7 @@ npm run build --workspace apps/api
 npm run build --workspace apps/web
 ```
 
-Beim Web-Build muss `API_URL` auf die vorgesehene API zeigen. Die Proxy-Zieladresse wird beim Build festgelegt; ein Zielwechsel erfordert einen neuen Web-Build und denselben API-Ursprung zur Runtime. Das neue Frontend liegt unter `apps/web`; sein externer Dockerfile-Pfad bleibt `/apps/web/Dockerfile` mit dem Repository-Root als Build-Kontext. Lokale Entwicklung läuft mit `npm run dev:api` und `npm run dev:web`.
+Beim Web-Build muss `API_URL` auf die vorgesehene API zeigen. Der Build-Wert ist der Standard im Image, zur Laufzeit gilt `API_URL` des Containers. Das Frontend liegt unter `apps/web`; sein externer Dockerfile-Pfad bleibt `/apps/web/Dockerfile` mit dem Repository-Root als Build-Kontext. Lokale Entwicklung läuft mit `npm run dev:api` und `npm run dev:web`.
 
 Für Produktion verbindet [Docker Compose](../deploy/README.md) den automatischen Migrationsjob mit dem API-Start. Die API-Ressource erhält zwei Dienste aus demselben Quellstand, keine zusätzliche dauerhafte Anwendung:
 

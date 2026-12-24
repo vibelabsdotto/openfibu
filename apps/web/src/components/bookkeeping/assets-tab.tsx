@@ -2,8 +2,8 @@
 
 import { useCallback, useMemo, useRef, useState } from "react"
 import { createColumnHelper, rowPaginationFeature, tableFeatures, useTable } from "@tanstack/react-table"
-import { PlusIcon, RefreshCwIcon, SearchIcon, XIcon } from "lucide-react"
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { PlusIcon, SearchIcon, XIcon } from "lucide-react"
+import { RefreshButton } from "@/components/refresh-button"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -88,7 +88,7 @@ function AssetsContent({ owner, year: initialYear, sourceDocumentId }: Props) {
         <BookkeepingSelect label="Anlagenstatus" value={status} options={[{ value: "all", label: "Alle Status" }, ...Object.entries(assetStatusLabels).map(([value, label]) => ({ value, label }))]} onChange={(value) => { setStatus(value); resetPage() }} />
         <BookkeepingSelect label="Anlagenjahr" value={String(year)} options={years.map((value) => ({ value: String(value), label: String(value) }))} onChange={(value) => { setYear(Number(value)); resetPage() }} />
         {filtered && <Button variant="ghost" onClick={resetFilters}><XIcon data-icon="inline-start" />Zurücksetzen</Button>}
-        <Tooltip><TooltipTrigger render={<Button variant="ghost" size="icon" aria-label="Anlagenverzeichnis neu laden" disabled={resource.loading || !!selection} onClick={() => setRevision((value) => value + 1)} />}><RefreshCwIcon /></TooltipTrigger><TooltipContent>Neu laden</TooltipContent></Tooltip>
+        <RefreshButton variant="ghost" label="Anlagenverzeichnis neu laden" refreshing={resource.refreshing} disabled={!!selection} onClick={() => setRevision((value) => value + 1)} />
       </div>
       {!archived && !(valid && !data.items.length && !filtered) && <Button className="h-auto min-h-8 w-fit max-w-full whitespace-normal sm:ml-auto" onClick={(event) => setSelection({ opener: event.currentTarget })}><PlusIcon data-icon="inline-start" />{sourceDocumentId ? "Anlage aus diesem Beleg erfassen" : "Anlage erfassen"}</Button>}
     </div>

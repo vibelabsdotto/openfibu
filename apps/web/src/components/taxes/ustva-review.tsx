@@ -1,7 +1,7 @@
 "use client"
 
 import { useState } from "react"
-import Link from "next/link"
+import Link from "@/lib/navigation"
 import { cn } from "cn"
 import { ChevronRightIcon, FileSearchIcon, XIcon } from "lucide-react"
 import { Badge } from "@/components/ui/badge"

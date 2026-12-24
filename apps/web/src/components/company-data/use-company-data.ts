@@ -1,6 +1,5 @@
-"use client";
-
-import { useEffect, useState } from "react";
+import { useResource } from "@/lib/resources"
+import {useQueryClient} from "@tanstack/react-query"
 import { currentInvoiceOwner, invoiceRequest, type InvoiceOwner } from "@/lib/invoice-api";
 import { confirmedRead } from "@/lib/session-check";
 import { formatUnitPrice, type Contact, type Product } from "@/lib/company-data";
@@ -99,30 +98,18 @@ export function useCompanyData(
   revision: number,
   expectedOwner: InvoiceOwner,
 ) {
-  const [result, setResult] = useState<{
-    userId: string;
-    kind: string;
-    revision: number;
-    rows: CompanyDataRow[];
-    error: string | null;
-  } | null>(null);
-  useEffect(() => {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 30000);
-    let active = true;
-    // Read only: dispatch each request first and confirm the owner right after
-    // it, in parallel. The check is never older than the read it confirms.
+  const client = useQueryClient()
+  const key = ["company",expectedOwner,kind]
+  const result = useResource(key,revision,true,async signal=>{
     let owner = expectedOwner;
     async function ownedRead<T>(path: string): Promise<T> {
-      const read = invoiceRequest<T>(path, { signal: controller.signal });
+      const read = invoiceRequest<T>(path, { signal: signal });
       const check = currentInvoiceOwner(userId, owner);
       const value = await confirmedRead(read, check);
       owner = await check;
-      controller.signal.throwIfAborted();
+      signal.throwIfAborted();
       return value;
     }
-    async function load() {
-      try {
         let rows: CompanyDataRow[];
         if (kind === "contacts") {
           const all: CompanyDataRow[] = [];
@@ -152,32 +139,10 @@ export function useCompanyData(
             throw new Error(loadFailed);
         }
         if (rows.some((row) => row.archived === true)) throw new Error(loadFailed);
-        if (active) setResult({ userId, kind, revision, rows, error: null });
-      } catch {
-        if (active)
-          setResult({
-            userId,
-            kind,
-            revision,
-            rows: [],
-            error: loadFailed,
-          });
-      } finally {
-        clearTimeout(timeout);
-      }
-    }
-    void load();
-    return () => {
-      active = false;
-      clearTimeout(timeout);
-      controller.abort();
-    };
-  }, [kind, userId, revision, expectedOwner]);
-  const current = result?.userId === userId && result.kind === kind ? result : null;
+        return rows
+  },()=>loadFailed)
   return {
-    rows: current?.rows ?? [],
-    error: current?.revision === revision ? current.error : null,
-    loading: current?.revision !== revision,
-    removeRow: (id: string) => setResult((value) => value ? { ...value, rows: value.rows.filter((row) => row.id !== id) } : null),
-  };
+    rows:result.data ?? [], error:result.error, loading:result.loading, refreshing:result.refreshing,
+    removeRow:(id:string)=>client.setQueryData<CompanyDataRow[]>(key,old=>old?.filter(row=>row.id!==id)),
+  }
 }

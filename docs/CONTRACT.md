@@ -396,7 +396,7 @@ Der gemeinsame Fachvertrag ist [im Glossar](GLOSSARY.md#löschung-und-aufbewahru
 
 Es gilt der Abschnitt „Verbindliche fachliche Korrekturen“: Bruttoforderung gegen Nettoerlös und Umsatzsteuer bei Rechnungsstellung, Zahlung als Bank gegen Forderung. Die früheren Wartekonten 4340, 4345 und 4405 gehören nicht mehr zum Startbestand. Bücher, die sie noch enthalten, werden weiter ausgewertet; EÜR und Bilanz behandeln sie erfolgsneutral.
 
-## 5. Web (Next.js 16, App Router, Port lokal `3020`)
+## 5. Web (TanStack Start mit Vite, Port lokal `3020`)
 
 Die Routen und Abnahmekriterien stehen in [feature-map.md](feature-map.md).
 
@@ -406,7 +406,7 @@ Die Routen und Abnahmekriterien stehen in [feature-map.md](feature-map.md).
 - AfA-Rechner + EÜR als Client-Komponenten mit Live-Recalc (Debounce), Server als Source of Truth.
 - Theme: Tailwind v4, Dark-Mode via Klasse + `@custom-variant dark`, Farben ( `--coral #FF7A5C, --teal #2CCABB, --amber #EFBB63, --danger #F1646B, --bg #0B0C0E, --surface-2 #1C1D21, --border #232529, --text #F2F2F2`), Fonts Inter + Space Grotesk + JetBrains Mono, Buttons `min-h-11`.
 - API-Client: `apiFetch` (Bearer + Cookie-Passthrough serverseitig), `NEXT_PUBLIC_API_URL` (Build-Arg), `NEXT_PUBLIC_WEB_URL`.
-- `export const dynamic = "force-dynamic"` auf allen Seiten mit Session-Zugriff.
+- Seiten mit Session-Zugriff liegen unter dem Layout `_app`, das die Anmeldung beim Erstaufruf auf dem Server prüft.
 
 ## 6. CLI (`apps/cli`, plain ESM, `bin/openfibu.js`)
 

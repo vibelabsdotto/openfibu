@@ -1,4 +1,4 @@
-"use client"
+import {apiFetch} from "./changes"
 
 export type ReminderLevel = 1 | 2 | 3
 
@@ -169,7 +169,7 @@ export async function reminderRequest<T>(
     signal?: AbortSignal
   } = {},
 ): Promise<T> {
-  const response = await fetch(path, {
+  const response = await apiFetch(path, {
     method: options.method ?? "GET",
     credentials: "same-origin",
     cache: "no-store",

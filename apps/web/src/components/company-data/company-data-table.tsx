@@ -1,4 +1,4 @@
-"use client";
+import {useFilters} from "@/lib/navigation"
 
 import { createContext, useContext, useEffect, useId, useMemo, useRef } from "react";
 import { RemovalAction } from "@/components/removal/removal-workflow";
@@ -31,7 +31,6 @@ import {
   PackageIcon,
   PencilIcon,
   PlusIcon,
-  RefreshCwIcon,
   SearchIcon,
   Trash2Icon,
   UserIcon,
@@ -72,7 +71,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { RefreshButton } from "@/components/refresh-button";
 import {
   Table,
   TableBody,
@@ -427,6 +426,7 @@ export function CompanyDataTable({
   area,
   data,
   loading,
+  refreshing,
   onRefresh,
   onOpen,
   onCreate,
@@ -437,6 +437,7 @@ export function CompanyDataTable({
   area: CompanyArea;
   data: CompanyDataRow[];
   loading: boolean;
+  refreshing: boolean;
   onRefresh: () => void;
   onOpen: OpenCompanyData;
   onCreate: (opener: HTMLElement) => void;
@@ -444,6 +445,7 @@ export function CompanyDataTable({
   onRemoved: (id: string) => void;
   finalFocus: () => HTMLElement | null | false;
 }) {
+  const urlFilters=useFilters()
   const columns = useMemo(() => columnsFor(area, onOpen), [area, onOpen]);
   const table = useTable({
     features,
@@ -451,6 +453,7 @@ export function CompanyDataTable({
     columns,
     getRowId: (row) => row.id,
     initialState: {
+      columnFilters:urlFilters.columns({name:"q",[area==="products"?"active":"types"]:"kind"}),
       sorting: [{ id: "name", desc: false }],
       pagination: { pageIndex: 0, pageSize: 25 },
     },
@@ -472,7 +475,7 @@ export function CompanyDataTable({
     if (pageIndex >= pageCount) table.setPageIndex(pageCount - 1);
   }, [table, pageIndex, pageCount]);
   function reset() {
-    table.resetColumnFilters();
+    table.setColumnFilters([]);urlFilters.replace({q:null,kind:null});
     table.setPageIndex(0);
   }
   const EmptyIcon = area === "products" ? PackageIcon : UsersIcon;
@@ -492,6 +495,7 @@ export function CompanyDataTable({
             value={query}
             onChange={(event) => {
               table.getColumn("name")?.setFilterValue(event.target.value);
+              urlFilters.replace({q:event.target.value})
               table.setPageIndex(0);
             }}
           />
@@ -504,6 +508,7 @@ export function CompanyDataTable({
               items={options}
               value={filterValue}
               onValueChange={(value) => {
+                urlFilters.replace({kind:value})
                 filterColumn?.setFilterValue(
                   value === "all" ? undefined : value,
                 );
@@ -533,22 +538,7 @@ export function CompanyDataTable({
               Zurücksetzen
             </Button>
           )}
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  aria-label={`${nouns[area]} neu laden`}
-                  disabled={loading}
-                  onClick={onRefresh}
-                />
-              }
-            >
-              <RefreshCwIcon />
-            </TooltipTrigger>
-            <TooltipContent>Neu laden</TooltipContent>
-          </Tooltip>
+          <RefreshButton variant="ghost" label={`${nouns[area]} neu laden`} refreshing={refreshing} onClick={onRefresh} />
         </div>
       </div>}
       {!count ? (
@@ -584,7 +574,7 @@ export function CompanyDataTable({
             <Table
               className="table-fixed"
               aria-label={`${nouns[area]}liste`}
-              aria-busy={loading}
+              aria-busy={refreshing}
             >
               <TableHeader>
                 {table.getHeaderGroups().map((group) => (

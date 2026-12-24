@@ -1,3 +1,4 @@
+import { apiFetch } from "./changes"
 import { currentInvoiceOwner, type InvoiceOwner } from "@/lib/invoice-api"
 import { removalBlockReason } from "@/lib/removal-api"
 import type { FieldIssue, Invoice } from "@/lib/invoices"
@@ -143,7 +144,7 @@ async function templateRequest<T>(
     signal?: AbortSignal
   } = {},
 ): Promise<T> {
-  const response = await fetch(path, {
+  const response = await apiFetch(path, {
     method: options.method ?? "GET",
     credentials: "same-origin",
     cache: "no-store",

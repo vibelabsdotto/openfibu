@@ -1,8 +1,11 @@
-"use client"
+import { lazy, Suspense } from "react"
+import { useResource } from "@/lib/resources"
+import {confirmedRead} from "@/lib/session-check"
+import {useRouter} from "@tanstack/react-router"
 
-import { usePathname, useRouter, useSearchParams } from "next/navigation"
+import { usePathname, useSearchParams } from "@/lib/navigation"
 import { useEffect, useMemo, useRef, useState } from "react"
-import { ChevronLeftIcon, ChevronRightIcon, DownloadIcon, LandmarkIcon, RefreshCwIcon } from "lucide-react"
+import { ChevronLeftIcon, ChevronRightIcon, DownloadIcon, LandmarkIcon } from "lucide-react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -20,15 +23,17 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { toast } from "@/components/ui/toast"
 import { RemovalRecovery } from "@/components/removal/removal-workflow"
 import { formatDateTime } from "@/lib/format"
+import { RefreshButton } from "@/components/refresh-button"
+import { OverlaySuspense } from "@/components/overlay-suspense"
 import { BankingRowMenu } from "./banking-row-menu"
-import { BankingSettings } from "./banking-settings"
+const BankingSettings = lazy(() => import("./banking-settings").then(module => ({default: module.BankingSettings})))
 import {
   bankingConfigurationMessage, bankingError, bankingRequest, currentBankingOwner,
   type BankConnection, type BankingOwner, type BankingStatus, type ImportSummary, type PageResult,
 } from "@/lib/banking-api"
-import { BankingOperationDialog } from "./banking-operation-dialog"
+const BankingOperationDialog = lazy(() => import("./banking-operation-dialog").then(module => ({default: module.BankingOperationDialog})))
 import { ImportPreview, formatBankDate, importStatusLabels, type ImportFilters } from "./import-preview"
-import { TransactionDrawer } from "./transaction-drawer"
+const TransactionDrawer = lazy(() => import("./transaction-drawer").then(module => ({default: module.TransactionDrawer})))
 import { TransactionsTable } from "./transactions-table"
 import { useBankingAccess } from "./use-banking-access"
 
@@ -38,7 +43,7 @@ function linkedImportOpener(id: string): HTMLElement | null {
   return document.querySelector<HTMLElement>(`[data-import-row="${id}"] button`) ?? document.getElementById("import-history-title")
 }
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-const emptyFilters: ImportFilters = { query: "", status: "all", accountId: "all" }
+const emptyFilters: ImportFilters = { query: "", accountId: "all" }
 const runStatusLabels: Record<ImportSummary["status"], string> = {
   preview: "Vorschau offen", committed: "Übernommen", failed: "Fehlgeschlagen", discarded: "Verworfen",
 }
@@ -59,33 +64,11 @@ export function bankSyncValidation(connection: BankConnection | undefined, accou
 }
 
 function useBankingList<T>(path: string, userId: string, owner: BankingOwner, revision: number) {
-  const [result, setResult] = useState<{ path: string; revision: number; data: PageResult<T> | null; error: string | null } | null>(null)
-  useEffect(() => {
-    const controller = new AbortController()
-    const invalidate = () => { controller.abort(); setResult(null) }
-    window.addEventListener("va-banking-invalidated", invalidate)
-    async function load() {
-      try {
-        await currentBankingOwner(userId, owner, controller.signal)
-        controller.signal.throwIfAborted()
-        const data = await bankingRequest<PageResult<T>>(path, { signal: controller.signal })
-        controller.signal.throwIfAborted()
-        await currentBankingOwner(userId, owner, controller.signal)
-        controller.signal.throwIfAborted()
-        if (!Array.isArray(data.items) || !Number.isInteger(data.total) || data.total < data.items.length) throw new Error("Die Liste konnte nicht vollständig gelesen werden.")
-        setResult({ path, revision, data, error: null })
-      } catch (cause) {
-        if (!controller.signal.aborted) setResult({ path, revision, data: null, error: bankingError(cause) })
-      }
-    }
-    void load()
-    return () => { controller.abort(); window.removeEventListener("va-banking-invalidated", invalidate) }
-  }, [path, userId, owner, revision])
-  return {
-    data: result?.path === path ? result.data : null,
-    error: result?.path === path && result.revision === revision ? result.error : null,
-    loading: result?.path !== path || result?.revision !== revision,
-  }
+  return useResource(["bank",owner,path],revision,true,async signal=>{
+    const data = await confirmedRead(bankingRequest<PageResult<T>>(path,{signal}),currentBankingOwner(userId,owner,signal))
+    if (!Array.isArray(data.items) || !Number.isInteger(data.total) || data.total < data.items.length) throw new Error("Die Liste konnte nicht vollständig gelesen werden.")
+    return data
+  },bankingError)
 }
 
 function BankingLoading({ label }: { label: string }) {
@@ -114,9 +97,9 @@ export function TransactionsPage({ userId, today }: { userId: string; today: str
     const query = new URLSearchParams(params.toString())
     for (const [name, value] of Object.entries(next)) { if (value === null) query.delete(name); else query.set(name, value) }
     const text = query.toString()
-    router.replace(text ? `${pathname}?${text}` : pathname, { scroll: false })
+    void router.navigate({href:text ? `${pathname}?${text}` : pathname,replace:true,resetScroll:false})
   }
-  const setTab = (value: string) => navigate({ tab: value === "transactions" ? null : value, id: null, import: null })
+  const setTab = (value: string) => navigate({ tab: value === "transactions" ? null : value, id: null, import: null,connection:null })
   const [selection, setSelection] = useState<{ id: string; opener: HTMLElement; ownerKey: string; intent?: "document" } | null>(null)
   // Ein Link aus dem Drawer auf einen anderen Tab (etwa „Zum Bankabruf“) schließt den Drawer.
   const [shownTab, setShownTab] = useState(tab)
@@ -168,31 +151,32 @@ export function TransactionsPage({ userId, today }: { userId: string; today: str
             ) : !access.status.can_manage ? (
               <Alert role="status"><AlertTitle>Bankabruf nur für Inhaber</AlertTitle><AlertDescription>Du kannst die vorhandenen Umsätze lesen. Für einen neuen Abruf wende dich an den Inhaber.</AlertDescription></Alert>
             ) : owner?.userId === userId ? (
-              <OwnerTransactions key={`${owner.userId}:${owner.tenantId}:${owner.sessionId}`} userId={userId} owner={owner} status={access.status} today={today} linkedImport={linkedImport} onLinkedImportClosed={() => navigate({ import: null })} onCommitted={() => setRevision((value) => value + 1)} onOpenTransaction={(id, opener) => setSelection({ id, opener, ownerKey })} onOpenConnections={() => setTab("connections")} />
+              <OwnerTransactions key={`${owner.userId}:${owner.tenantId}:${owner.sessionId}`} userId={userId} owner={owner} status={access.status} today={today} linkedImport={linkedImport} onLinkedImportClosed={() => navigate({ import: null })} onImported={() => {setRevision(value=>value+1); void router.navigate({to:"/transactions",replace:true})}} onCommitted={() => setRevision((value) => value + 1)} onOpenTransaction={(id, opener) => setSelection({ id, opener, ownerKey })} onOpenConnections={() => setTab("connections")} />
             ) : (
               <Alert variant="destructive"><AlertTitle>Keine aktive Inhaber-Sitzung</AlertTitle><AlertDescription>Melde dich erneut an, bevor du Bankdaten abrufst.</AlertDescription></Alert>
             )}
           </TabsContent>
           <TabsContent value="connections" className="min-w-0">
-            {tab === "connections" && <BankingSettings />}
+            {tab === "connections" && <Suspense fallback={<BankingLoading label="Bankzugänge werden geladen" />}><BankingSettings /></Suspense>}
           </TabsContent>
         </Tabs>
       )}
-      {shown && shown.ownerKey === ownerKey && !access.invalidated && owner?.userId === userId && <TransactionDrawer key={`${ownerKey}:${shown.id}`} owner={owner} bankId={shown.id} opener={shown.opener} intent={shown.intent} onChanged={() => setRevision((value) => value + 1)} onClosed={closeDrawer} />}
+      {shown && shown.ownerKey === ownerKey && !access.invalidated && owner?.userId === userId && <OverlaySuspense><TransactionDrawer key={`${ownerKey}:${shown.id}`} owner={owner} bankId={shown.id} opener={shown.opener} intent={shown.intent} onChanged={() => setRevision((value) => value + 1)} onClosed={closeDrawer} /></OverlaySuspense>}
     </div>
   )
 }
 
-function OwnerTransactions({ userId, owner, status, today, linkedImport, onLinkedImportClosed, onCommitted, onOpenTransaction, onOpenConnections }: { userId: string; owner: BankingOwner; status: BankingStatus; today: string; linkedImport: string | null; onLinkedImportClosed: () => void; onCommitted: () => void; onOpenTransaction: (id: string, opener: HTMLElement) => void; onOpenConnections: () => void }) {
+function OwnerTransactions({ userId, owner, status, today, linkedImport, onLinkedImportClosed, onImported, onCommitted, onOpenTransaction, onOpenConnections }: { userId: string; owner: BankingOwner; status: BankingStatus; today: string; linkedImport: string | null; onLinkedImportClosed: () => void; onImported: () => void; onCommitted: () => void; onOpenTransaction: (id: string, opener: HTMLElement) => void; onOpenConnections: () => void }) {
   const [revision, setRevision] = useState(0)
   const [connectionPage, setConnectionPage] = useState(1)
   const connections = useBankingList<BankConnection>(`/v1/banking/connections?page=${connectionPage}&limit=50`, userId, owner, revision)
   const [historyPage, setHistoryPage] = useState(1)
   const [historyArchived, setHistoryArchived] = useState(false)
   const history = useBankingList<ImportSummary>(`/v1/banking/imports?page=${historyPage}&limit=${historyPageSize}${historyArchived ? "&archived=true" : ""}`, userId, owner, revision)
-  const [connectionId, setConnectionId] = useState<string | null>(null)
-  const [accountIds, setAccountIds] = useState<string[]>([])
-  const [from, setFrom] = useState(`${today.slice(0, 7)}-01`)
+  const requested=useSearchParams().get("connection")
+  const [choice, setConnectionId] = useState<string | null>(null)
+  const [selection, setAccountIds] = useState<string[]|null>(null)
+  const [startDate, setFrom] = useState<string|null>(null)
   const [to, setTo] = useState(today)
   const [submitted, setSubmitted] = useState(false)
   const [operation, setOperation] = useState<{ connection: BankConnection; sync: { account_ids: string[]; from: string; to: string } } | null>(null)
@@ -221,7 +205,16 @@ function OwnerTransactions({ userId, owner, status, today, linkedImport, onLinke
   }, [])
 
   if (invalidated) return null
+  const connected = connections.data?.items.filter(item=>item.status==="connected")??[]
+  const connectionId = choice ?? connected.find(item=>item.id===requested)?.id ?? (connected.length===1 ? connected[0].id : null)
   const connection = connections.data?.items.find((item) => item.id === connectionId)
+  const available=connection?.accounts.filter(item=>item.can_sync && item.currency==="EUR")??[]
+  const accountIds=selection??(available.length<=50?available.map(item=>item.id):[])
+  const last = available.filter(item=>accountIds.includes(item.id)).map(item=>item.last_sync_at?.slice(0,10)??"").sort()[0]
+  const defaultFrom = last && Number.isFinite(Date.parse(last)) && last<=today && Date.parse(today)-Date.parse(last)<=363*86400000
+    ? new Date(Date.parse(last)-3*86400000).toISOString().slice(0,10)
+    : today.slice(0,7)+"-01"
+  const from=startDate??defaultFrom
   const options = connections.data?.items.map((item) => ({
     value: item.id,
     label: item.status !== "connected" ? `${item.name} (nicht verbunden)` : item.name,
@@ -247,7 +240,7 @@ function OwnerTransactions({ userId, owner, status, today, linkedImport, onLinke
         <Alert role="status"><AlertTitle>Bankabruf noch nicht freigeschaltet</AlertTitle><AlertDescription>{bankingConfigurationMessage(status.reason)} Gespeicherte Importe und offene Vorschauen kannst du weiter öffnen.</AlertDescription></Alert>
       )}
       <Card className="min-w-0">
-        <CardHeader><CardTitle>Umsätze von der Bank abrufen</CardTitle><CardDescription>Die PIN fragt OpenFibu erst im nächsten Schritt ab und speichert sie nicht.</CardDescription></CardHeader>
+        <CardHeader><CardTitle>Umsätze von der Bank abrufen</CardTitle><CardDescription>Wähle Konten und Zeitraum für die Vorschau.</CardDescription></CardHeader>
         <CardContent>
           {connections.error ? (
             <Alert variant="destructive"><AlertTitle>Bankzugänge nicht verfügbar</AlertTitle><AlertDescription><p>{connections.error}</p><Button variant="outline" className="w-fit" onClick={() => setRevision((value) => value + 1)}>Erneut laden</Button></AlertDescription></Alert>
@@ -258,7 +251,7 @@ function OwnerTransactions({ userId, owner, status, today, linkedImport, onLinke
               <FieldGroup>
                 <Field data-invalid={submitted && !connection}>
                   <FieldLabel htmlFor="sync-connection">Bankzugang</FieldLabel>
-                  <Select items={options} value={connectionId} disabled={connections.loading || !!operation} onValueChange={(value) => { setConnectionId(value); setAccountIds([]); setSubmitted(false) }}>
+                  <Select items={options} value={connectionId} disabled={connections.loading || !!operation} onValueChange={(value) => { setConnectionId(value); setAccountIds(null); setFrom(null); setSubmitted(false) }}>
                     <SelectTrigger id="sync-connection" className="w-full min-w-0 sm:max-w-md" aria-invalid={submitted && !connection}><SelectValue placeholder="Bankzugang auswählen" /></SelectTrigger>
                     <SelectContent><SelectGroup>{connections.data.items.map((item) => <SelectItem key={item.id} value={item.id} disabled={item.status !== "connected"}>{options.find((option) => option.value === item.id)?.label}</SelectItem>)}</SelectGroup></SelectContent>
                   </Select>
@@ -266,12 +259,12 @@ function OwnerTransactions({ userId, owner, status, today, linkedImport, onLinke
                 {connection && (
                   <FieldSet>
                     <FieldLegend variant="label">Konten</FieldLegend>
-                    <FieldDescription>Abrufbar sind EUR-Konten dieses Bankzugangs.</FieldDescription>
+                    {available.length>1 && <div className="flex gap-2"><Button type="button" variant="outline" disabled={available.length>50 || !!operation} onClick={()=>setAccountIds(null)}>Alle</Button><Button type="button" variant="outline" disabled={!!operation} onClick={()=>setAccountIds([])}>Keine</Button></div>}
                     <FieldGroup>
                       {connection.accounts.length ? connection.accounts.map((account) => {
                         const eligible = account.can_sync && account.currency === "EUR"
                         return <Field key={account.id} orientation="horizontal" data-disabled={!eligible}>
-                          <Checkbox id={`sync-${account.id}`} checked={accountIds.includes(account.id)} disabled={!eligible || !!operation || connections.loading} onCheckedChange={(checked) => { setAccountIds((ids) => checked ? [...ids.filter((id) => id !== account.id), account.id] : ids.filter((id) => id !== account.id)) }} />
+                          <Checkbox id={`sync-${account.id}`} checked={accountIds.includes(account.id)} disabled={!eligible || !!operation || connections.loading} onCheckedChange={(checked) => { setAccountIds(checked ? [...accountIds.filter((id) => id !== account.id), account.id] : accountIds.filter((id) => id !== account.id)) }} />
                           <FieldContent className="min-w-0">
                             <FieldLabel htmlFor={`sync-${account.id}`} className="wrap-anywhere">{account.name}</FieldLabel>
                             <FieldDescription className="flex flex-wrap items-center gap-2 wrap-anywhere"><span>{account.iban || "IBAN nicht angegeben"}</span><Badge variant="outline">{account.currency}</Badge>{!eligible && <Badge variant="outline">Nicht abrufbar</Badge>}</FieldDescription>
@@ -303,7 +296,7 @@ function OwnerTransactions({ userId, owner, status, today, linkedImport, onLinke
           </Button>
         </CardFooter>
       </Card>
-      {connectionPages > 1 && <div className="flex flex-wrap items-center justify-end gap-2"><span className="text-sm text-muted-foreground">Bankzugänge, Seite {connectionPage} von {connectionPages}</span><Button variant="outline" disabled={connections.loading || connectionPage <= 1} onClick={() => { setConnectionId(null); setAccountIds([]); setConnectionPage((value) => value - 1) }}>Zurück</Button><Button variant="outline" disabled={connections.loading || connectionPage >= connectionPages} onClick={() => { setConnectionId(null); setAccountIds([]); setConnectionPage((value) => value + 1) }}>Weiter</Button></div>}
+      {connectionPages > 1 && <div className="flex flex-wrap items-center justify-end gap-2"><span className="text-sm text-muted-foreground">Bankzugänge, Seite {connectionPage} von {connectionPages}</span><Button variant="outline" disabled={connections.loading || connectionPage <= 1} onClick={() => { setConnectionId(null); setAccountIds(null); setFrom(null); setConnectionPage((value) => value - 1) }}>Zurück</Button><Button variant="outline" disabled={connections.loading || connectionPage >= connectionPages} onClick={() => { setConnectionId(null); setAccountIds(null); setFrom(null); setConnectionPage((value) => value + 1) }}>Weiter</Button></div>}
       <section aria-labelledby="import-history-title" className="flex min-w-0 flex-col gap-4">
         <RemovalRecovery resource="banking/imports" owner={owner} onRemoved={() => { setRevision((value) => value + 1); onCommitted() }} finalFocus={() => document.getElementById("import-history-title")} />
         <div className="flex flex-wrap items-end justify-between gap-3">
@@ -313,13 +306,13 @@ function OwnerTransactions({ userId, owner, status, today, linkedImport, onLinke
               <ToggleGroupItem value="active" className="text-muted-foreground aria-pressed:text-foreground">Aktiv</ToggleGroupItem>
               <ToggleGroupItem value="archive" className="text-muted-foreground aria-pressed:text-foreground">Zurückgenommen</ToggleGroupItem>
             </ToggleGroup>
-            <Button variant="outline" size="icon" aria-label="Importe aktualisieren" disabled={history.loading} onClick={() => setRevision((value) => value + 1)}><RefreshCwIcon /></Button>
+            <RefreshButton label="Importe aktualisieren" refreshing={history.refreshing} onClick={() => setRevision((value) => value + 1)} />
           </div>
         </div>
         {history.error ? (
           <Alert variant="destructive"><AlertTitle>Importe nicht geladen</AlertTitle><AlertDescription><p>{history.error}</p><Button variant="outline" className="w-fit" onClick={() => setRevision((value) => value + 1)}>Erneut laden</Button></AlertDescription></Alert>
         ) : history.loading && !history.data ? <BankingLoading label="Importe werden geladen" /> : history.data?.items.length ? (
-          <div className="min-w-0 rounded-xl border bg-card" aria-busy={history.loading}>
+          <div className="min-w-0 rounded-xl border bg-card" aria-busy={history.refreshing}>
             <Table><TableHeader><TableRow><TableHead>Abruf</TableHead><TableHead>Zeitraum</TableHead><TableHead>Status</TableHead><TableHead>Umsätze</TableHead><TableHead><span className="sr-only">Aktion</span></TableHead></TableRow></TableHeader>
               <TableBody>{history.data.items.map((run) => <TableRow key={run.id} data-import-row={run.id} data-state={run.id === markedImport ? "selected" : undefined} aria-current={run.id === markedImport ? "true" : undefined}>
                 <TableCell className="max-w-64 whitespace-normal wrap-anywhere"><span className="block font-medium">{run.connection_name}</span><span className="text-xs text-muted-foreground">{formatDateTime(run.created_at)}</span></TableCell>
@@ -343,16 +336,16 @@ function OwnerTransactions({ userId, owner, status, today, linkedImport, onLinke
           </div>
         )}
       </section>
-      {operation && status.configured && <BankingOperationDialog key={`sync:${operation.connection.id}`} userId={userId} owner={owner} connection={operation.connection} action="sync" sync={operation.sync} onClose={() => { setOperation(null); fetchButton.current?.focus() }} onSuccess={(result) => {
+      {operation && status.configured && <OverlaySuspense><BankingOperationDialog key={`sync:${operation.connection.id}`} userId={userId} owner={owner} connection={operation.connection} action="sync" sync={operation.sync} onClose={() => { setOperation(null); fetchButton.current?.focus() }} onSuccess={(result) => {
         setOperation(null)
         setRevision((value) => value + 1)
         if (result.empty) toast.add({ title: "Keine Umsätze im gewählten Zeitraum", description: "Der Abruf hat geklappt, es gibt nichts zu übernehmen.", type: "info", timeout: 5000 })
         if (result.importDetail && fetchButton.current) openPreview(result.importDetail.id, fetchButton.current)
-      }} />}
+      }} /></OverlaySuspense>}
       {preview?.open && <ImportPreview key={preview.id} userId={userId} owner={owner} importId={preview.id} filters={preview.filters} opener={preview.opener ?? (() => linkedImportOpener(preview.id))} onOpenTransaction={(id) => { onOpenTransaction(id, preview.opener ?? document.getElementById("import-history-title") ?? document.body); setPreview((current) => current ? { ...current, open: false } : null) }} onFiltersChange={(filters) => setPreview((current) => current ? { ...current, filters } : null)} onClose={() => { setPreview((current) => current ? { ...current, open: false } : null); if (linkedImport) onLinkedImportClosed() }} onRestored={() => { setRevision((value) => value + 1); onCommitted() }} onDiscarded={() => setRevision((value) => value + 1)} onCommitted={(_detail, count) => {
    toast.add({ title: count === 1 ? "1 Umsatz übernommen" : `${count} Umsätze übernommen`, description: "Ordne jetzt Belege zu und verbuche die Umsätze.", type: "success", timeout: 5000 })
    setRevision((value) => value + 1)
-   onCommitted()
+   onImported()
  }} />}
     </div>
   )

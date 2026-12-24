@@ -2,7 +2,7 @@
 import { RemovalDeleteAction, useRemovalPending } from "@/components/removal/removal-workflow"
 
 import { useState, type ReactNode } from "react"
-import Link from "next/link"
+import Link from "@/lib/navigation"
 import { ArrowRightIcon, ChevronDownIcon, CircleAlertIcon, CopyIcon, LockIcon } from "lucide-react"
 import { cn } from "cn"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"

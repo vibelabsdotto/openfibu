@@ -2,9 +2,9 @@
 
 Gemeinsames Vokabular für Runtime-Verifikation. Ein Feature gilt als fertig, wenn sein Abnahmekriterium gegen die laufende lokale App (Web 3020, API 3120, Dev-DB 55436) nachgewiesen ist (Screenshot, CLI-Ausgabe oder HTTP-Status). Start siehe `AGENTS.md`, Abschnitt Lokaler Start. Fachbegriffe stehen in `docs/GLOSSARY.md`.
 
-Zugang: **Login** heißt Session im Web, lokal über den Button im Block "Dev-Zugang" auf `/sign-in`. **Token** heißt CLI-Zugriff mit `va_`-Token und Scope (`read`, `write`, `admin`), nur gegen die lokale Instanz. Alle Web-Routen unten außer Abschnitt "Auth" und `/health` leiten ohne Session auf `/sign-in`.
+Zugang: **Login** heißt Session im Web, lokal über den Button im Block "Dev-Zugang" auf `/sign-in`. **Token** heißt CLI-Zugriff mit `va_`-Token und Scope (`read`, `write`, `admin`), nur gegen die lokale Instanz. Alle Web-Routen unten außer Abschnitt "Auth" und den Gesundheitsprüfungen leiten ohne Session auf `/sign-in`.
 
-Stand: abgeleitet aus `apps/web/src/app`, `apps/web/src/components`, `apps/api/src` (Controller) und `apps/cli/lib`. Bei neuen Routen, Tabs oder Controllern diese Datei im selben Zug ändern.
+Stand: abgeleitet aus `apps/web/src/routes`, `apps/web/src/components`, `apps/api/src` (Controller) und `apps/cli/lib`. Bei neuen Routen, Tabs oder Controllern diese Datei im selben Zug ändern.
 
 ## Web-App (`apps/web`, Paket `@openfibu/web`)
 
@@ -14,7 +14,7 @@ Seitenleiste: Übersicht, Rechnungen, Belege, Umsätze, Buchhaltung, Steuern, Ko
 
 | Feature | Ort | Zugang | Abnahmekriterium |
 | --- | --- | --- | --- |
-| Dashboard mit Finanzübersicht, Steuerübersicht, Bankkarten, Rechnungskarten, Arbeitsliste | `/`, `app/page.tsx`, `components/dashboard/` | Login | `/` zeigt Überschrift "Übersicht"; jede Karte lädt Daten oder eine Fehlermeldung, kein Dauer-Spinner; Werte stimmen mit `openfibu --json dashboard` überein |
+| Dashboard mit Finanzübersicht, Steuerübersicht, Bankkarten, Rechnungskarten, Arbeitsliste | `/`, `routes/_app.index.tsx`, `components/dashboard/` | Login | `/` zeigt Überschrift "Übersicht"; jede Karte lädt Daten oder eine Fehlermeldung, kein Dauer-Spinner; Werte stimmen mit `openfibu --json dashboard` überein |
 
 ### Rechnungen
 
@@ -27,7 +27,7 @@ Seitenleiste: Übersicht, Rechnungen, Belege, Umsätze, Buchhaltung, Steuern, Ko
 | Angebote (Tab Angebote) | `/invoices`, `quote-editor.tsx` | Login | Angebot anlegen und in der Liste wiederfinden |
 | Mahnungen (Tab Überfällig) | `/invoices`, `reminders-tab.tsx`, `reminder-send-dialog.tsx` | Login | Offene Posten erscheinen; Versanddialog öffnet ohne Fehler |
 | Rechnungsvorlagen (Tab Vorlagen) | `/invoices`, `templates-tab.tsx`, `invoice-template-form.tsx` | Login | Vorlage speichern und im Editor auswählbar |
-| Löschen mit Wiederherstellung | Zeilenmenü, `RemovalRecovery` | Login, Schreibrecht | Entfernte Rechnung ist über die Wiederherstellung zurückholbar |
+| Entfernen und Wiederherstellung | Zeilenmenü, `RemovalRecovery` | Login, Schreibrecht | Die Oberfläche zeigt nur für wiederherstellbare Datensätze die Wiederherstellung an. Endgültiges Löschen verlangt Bestätigung |
 
 ### Belege
 
@@ -45,8 +45,8 @@ Seitenleiste: Übersicht, Rechnungen, Belege, Umsätze, Buchhaltung, Steuern, Ko
 | Umsatzliste (Tab Umsätze) mit Zeilenmenü und Detail-Drawer | `/transactions`, `components/banking/transactions-page.tsx`, `transaction-drawer.tsx` | Login | Banktransaktionen mit Betrag, Datum, Status; Drawer öffnet Details |
 | Kontierung (Buchung aus Umsatz, Steuerfelder) | `kontierung-form.tsx`, `kontierung-tax-fields.tsx` | Login, Schreibrecht | Gebuchter Umsatz erscheint als Buchung unter `/bookkeeping` |
 | Umsatz einer Rechnung, einem Eintrag, einer Verbindlichkeit oder einem Zahlungsbeleg zuordnen | `invoice-assign-form.tsx`, `entry-assign-form.tsx`, `liability-settle-form.tsx`, `payment-document-form.tsx` | Login, Schreibrecht | Zuordnung ändert Status der Rechnung bzw. offenen Posten nachvollziehbar |
-| Bankabruf und Importvorschau (Tab Bankabruf) | `import-preview.tsx` | Login, Schreibrecht, FinTS-Zugang | Vorschau listet neue Umsätze vor dem Schreiben; ohne Zugang erscheint ein klarer Hinweis |
-| Bankzugänge und Kontenzuordnung (Tab Bankzugänge) | `new-bank-connection.tsx`, `bank-account-mapping.tsx`, `banking-settings.tsx` | Login, Admin | Verbindungen mit Status "verbunden" bzw. "nicht verbunden" sichtbar |
+| Bankabruf und Importvorschau (Tab Bankabruf) | `import-preview.tsx` | Login, Schreibrecht, FinTS-Zugang | Neue EUR-Umsätze sind vorausgewählt. Duplikate bleiben eingeklappt. Prüffälle brauchen eine einzelne Auswahl. Alle/Keine wirkt auf sichtbare neue Umsätze. Die Suche findet Beträge wie „148,75“ und „1.500,00“. „Vorschau neu laden“ wählt neue Umsätze wieder aus, bewusst abgewählte nicht. Nach dem Rücklesen öffnet sich die Umsatzliste. Ohne Zugang erscheint ein Hinweis |
+| Bankzugänge und Kontenzuordnung (Tab Bankzugänge) | `new-bank-connection.tsx`, `bank-account-mapping.tsx`, `banking-settings.tsx` | Login, Admin | BLZ oder deutsche IBAN, Anmeldung, Freigabe und eindeutige IBAN-Zuordnung führen zum Abruf. Änderungen werden über `GET /v1/banking/connections/:id` in der Inhabersitzung bestätigt |
 
 ### Buchhaltung
 
@@ -88,11 +88,27 @@ Seitenleiste: Übersicht, Rechnungen, Belege, Umsätze, Buchhaltung, Steuern, Ko
 
 | Feature | Ort | Zugang | Abnahmekriterium |
 | --- | --- | --- | --- |
-| Anmelden, lokal mit Dev-Zugang | `/sign-in`, `components/dev-login.tsx` | offen | Mit Session leitet `/sign-in` auf `/` um; Dev-Zugang-Block nur im Next-Dev-Modus |
+| Anmelden, lokal mit Dev-Zugang | `/sign-in`, `components/dev-login.tsx` | offen | Mit Session leitet `/sign-in` auf `/` um; Dev-Zugang-Block nur im Vite-Dev-Modus |
 | Erstbesitzer anlegen | `/bootstrap`, `bootstrap-form.tsx` | offen, nur solange kein Inhaber existiert | Nach Anlage ist die Seite nicht mehr nutzbar |
 | Registrierung, Einladung annehmen, Passwort zurücksetzen | `/sign-up`, `/accept-invitation`, `/reset-password` | offen mit Token | Ungültiger Token zeigt klare Fehlermeldung statt leerer Seite |
-| Gesundheitsprüfung | `/health` (Web), `GET :3120/health` (API) | offen | Web 200; API `ok:true, db:true` |
-| Fehlerseite | `app/error.tsx` | automatisch | Erzwungener Fehler zeigt Fehlerseite mit Wiederholen |
+| Gesundheitsprüfung | `/health` (Web), `GET :3120/health` (API) | offen | Web 200, `/v1/health` bestätigt API und Datenbank, API `ok:true, db:true` |
+| Fehlerseite und unbekannte URL | `components/error-page.tsx`, `routes/__root.tsx` | automatisch | Erzwungener Fehler bietet Wiederholen an. Eine unbekannte URL liefert HTTP 404. |
+
+### Lokaler Prüflauf der Start-Migration am 24.12.2026
+
+Die Bankdialoge wurden ohne externen Bankkontakt mit synthetischen Antworten geprüft. Die übrigen Daten stammen aus der lokalen API. Geprüft mit Chromium bei 1440 und 390 Pixeln, heller und dunkler Darstellung, lokalem Testmandanten und simulierten Fehlerantworten für Web-Abfragen. Die Spalte „Offen“ bezeichnet fehlende Nachweise.
+
+| Bereich | Lokal nachgewiesen | Offen |
+| --- | --- | --- |
+| Übersicht | Karten im leeren Mandanten und mit Beispieldaten, Nullsummen im CLI-Dashboard, Fehleranzeigen und Navigation | Auswertung mit festgeschriebenen Geschäftsfällen |
+| Rechnungen | Liste, Suche und Zurück, Entwurf mit Anhang, geänderter Zusatztext, 148,75 EUR brutto nach Rücklesen und CLI-Abgleich, PDF-Vorschau, Angebot und Vorlage in ihren Tabs, zweiter Entwurf aus Vorlage, leere Mahnliste | Ausstellen, Versanddialog, Steuerergänzung einzeln und gesammelt, Mahnlauf, Entfernen und Wiederherstellen |
+| Belege | PNG-Upload, Vorschau, Verknüpfung am Beleg und an der Rechnung, identischer Download, gesperrtes Löschen bei bestehender Verknüpfung, Suche und CLI-Zählung | Löschen eines unverknüpften Belegs, Verknüpfen mit Umsatz und Buchung |
+| Umsätze | Lokale Bankquelle mit 148,75 EUR, Liste und Detailansicht, Filter und Rückkehr. Simulierte FinTS-Antworten für Einrichtung, App-Freigabe, Zuordnung, Import, getrennte Prüffälle und Duplikate, Bereichsauswahl, Tastatur, Filter, Übernahme und Rücklesen | Echter FinTS-Dialog, dauerhaft hinterlegte Zugangsdaten im Browser, Kontierung und Zuordnungen zu offenen Posten |
+| Buchhaltung | Getrennter Buchungsentwurf mit 37 EUR, Journal, Detail, fehlender Nachweis, offener Monat mit Entwurf, leere Anlagen- und Abschlussansicht | Festschreibung, Storno, Entfernen, Periodensperre und Entsperrung, Abschreibungsplan und archivierter Abschluss |
+| Steuern | UStVA-Monatsansicht, Bilanz, GuV und EÜR ohne festgeschriebene Beträge, lokale CLI-Berichte, Z3-Download | Gefüllte Steuerfälle, Quartalsprüfung und Abgabeakte |
+| Kontakte und Produkte | Zwei Kunden und ein Produkt in den Listen, eigener Kontakt getrennt, Kontaktformular, Tabs, Suche und Zurück, Produktauswahl im Rechnungseditor | Keine weiteren Kriterien in der Web-Tabelle |
+| Einstellungen | Geändertes Firmentelefon nach Neuladen, Benutzerliste, Inhaber, eigener Profilname nach Neuladen, befristeter Lesetoken per Web-Sitzung, CLI-Abruf und bestätigter Widerruf | Logo, Passwortwechsel und Einladungsversand |
+| Auth und Betrieb | Dev-Anmeldung, Abmelden, Schutz ohne Sitzung, Ersteinrichtung bei vorhandenem Inhaber, öffentliche Formulare und ungültige Links, Weiterleitungen, 404, API-Ausfall mit Wiederholen, ungespeicherte Eingaben bei API-Ausfall und Rückkehr in den Tab, abgelaufene Sitzung beim Seitenwechsel, Docker-Healthcheck und Proxy | Erfolgreiche Registrierung, Ersteinrichtung über das Formular, Annahme mit gültigem Einladungslink und Passwort-Reset mit gültigem Link |
 
 ## API (`apps/api`, Basis `/v1`)
 

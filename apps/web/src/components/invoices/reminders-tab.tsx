@@ -5,7 +5,7 @@ import { BellRingIcon, ExternalLinkIcon, MailIcon, SendIcon, StampIcon } from "l
 import { ReminderDrawer } from "./reminder-send-dialog"
 import { InvoiceSendDialog } from "./invoice-send-dialog"
 import { Spinner } from "@/components/ui/spinner"
-import { authClient } from "@/lib/auth-client"
+import { useSession } from "@/lib/use-session"
 import { currentInvoiceOwner, invoiceError, invoiceRequest, type InvoiceOwner } from "@/lib/invoice-api"
 import type { Invoice } from "@/lib/invoices"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -84,7 +84,7 @@ export function RemindersTab({
   const [sendTarget, setSendTarget] = useState<{ invoice: Invoice; owner: InvoiceOwner; open: boolean; seq: number } | null>(null)
   const [sendLoading, setSendLoading] = useState<string | null>(null)
   const [sendError, setSendError] = useState<string | null>(null)
-  const session = authClient.useSession()
+  const session = useSession()
   const sessionUserId = (session.data?.user as { id?: string } | undefined)?.id
   const opener = useRef<HTMLElement | null>(null)
   // Each opening is a new send dialog with its own idempotency key.

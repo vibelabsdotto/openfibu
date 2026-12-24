@@ -1,22 +1,23 @@
 import { cn } from "cn"
 
-// Rechtstexte: eigene Adressen per NEXT_PUBLIC_IMPRINT_URL/NEXT_PUBLIC_PRIVACY_URL
-// (beim Build gesetzt), sonst die zentralen Texte der VibeLabs UG.
-function legalUrl(value: string | undefined, fallback: string): string {
+// Rechtstexte des Betreibers: NEXT_PUBLIC_IMPRINT_URL und NEXT_PUBLIC_PRIVACY_URL
+// beim Build setzen. Ohne Adresse erscheint kein Link.
+function legalUrl(value: string | undefined): string | null {
   const trimmed = value?.trim()
-  return trimmed && /^https?:\/\//i.test(trimmed) ? trimmed : fallback
+  return trimmed && /^https?:\/\//i.test(trimmed) ? trimmed : null
 }
 
 const links = [
-  { href: legalUrl(process.env.NEXT_PUBLIC_IMPRINT_URL, "https://vibelabs.to/de/imprint"), label: "Impressum" },
-  { href: legalUrl(process.env.NEXT_PUBLIC_PRIVACY_URL, "https://vibelabs.to/de/privacy#openfibu"), label: "Datenschutz" },
-]
+  { href: legalUrl(import.meta.env.PUBLIC_IMPRINT_URL), label: "Impressum" },
+  { href: legalUrl(import.meta.env.PUBLIC_PRIVACY_URL), label: "Datenschutz" },
+].flatMap(({ href, label }) => (href ? [{ href, label }] : []))
 
 export function LegalLinks({
   newTab = false,
   className,
   ...props
 }: React.ComponentProps<"nav"> & { newTab?: boolean }) {
+  if (!links.length) return null
   return (
     <nav
       aria-label="Rechtliches"

@@ -1,5 +1,5 @@
-import "server-only"
-import { cookies } from "next/headers"
+
+import { getRequestHeader } from "@tanstack/react-start/server"
 import type { InvoiceSummary } from "@/components/dashboard/invoice-summary"
 import type { DashboardResource } from "@/components/dashboard/use-dashboard-resource"
 
@@ -22,7 +22,7 @@ export async function getDashboardInvoices(): Promise<
     const origin = new URL(process.env.API_URL || "http://localhost:3120")
       .origin
     const response = await fetch(`${origin}/v1/invoices?type=invoice`, {
-      headers: { cookie: (await cookies()).toString() },
+      headers: { cookie: getRequestHeader("cookie") ?? "" },
       cache: "no-store",
       redirect: "error",
       signal: AbortSignal.timeout(15000),

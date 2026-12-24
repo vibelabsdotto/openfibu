@@ -88,9 +88,20 @@ describe("Importauswahl und Prüfbestätigung", () => {
   })
   it("filters own accounts, states and plain counterparty/purpose text without changing selection", () => {
     const data = preview([row("a"), row("b", "review", { bank_account_id: "bank-b", purpose: "Miete BERLIN" })])
-    expect(filterImportItems(data.items, { query: "berlin", status: "review", accountId: "bank-b" }).map((item) => item.id)).toEqual(["b"])
-    expect(filterImportItems(data.items, { query: "", status: "all", accountId: "all" })).toHaveLength(2)
+    expect(filterImportItems(data.items, { query: "berlin", accountId: "bank-b" }).map((item) => item.id)).toEqual(["b"])
+    expect(filterImportItems(data.items, { query: "", accountId: "all" })).toHaveLength(2)
     expect(data.items[1].status).toBe("review")
+  })
+  it.each([
+    ["148,75", ["a"]], ["148.75", ["a"]], ["-148,75 €", ["a"]], ["−148,75", ["a"]],
+    ["1.500,00", ["b"]], ["1500", ["b"]], ["1.500", ["b"]], ["1500.00", ["b"]], ["1500,00 EUR", ["b"]],
+    ["-1.500,00", []], ["Rechnung 101", ["b"]],
+  ])("finds amounts the way they are shown and typed: %s", (query, ids) => {
+    const items = [
+      row("a", "new", { amount_eur: "-148.7500", purpose: "Büro" }),
+      row("b", "new", { amount_eur: "1500.0000", purpose: "Rechnung 101" }),
+    ]
+    expect(filterImportItems(items, { query, accountId: "all" }).map((item) => item.id)).toEqual(ids)
   })
 })
 
@@ -103,7 +114,7 @@ describe("Commit und verbindliches Rücklesen", () => {
       method: "POST", body: { version: 3, transaction_ids: ["new", "review"], reviewed_ids: ["review"] }, signal,
     })
     expect(bankingRequest).toHaveBeenNthCalledWith(2, "/v1/banking/imports/run-a", { signal })
-    expect(currentBankingOwner).toHaveBeenCalledTimes(3)
+    expect(currentBankingOwner).toHaveBeenCalledTimes(2)
     expect(currentBankingOwner).toHaveBeenLastCalledWith(owner.userId, owner, signal)
     expect(result.status).toBe("committed")
   })
@@ -132,7 +143,7 @@ describe("Commit und verbindliches Rücklesen", () => {
   })
   it("does not accept readback after a tenant/session change", async () => {
     vi.mocked(bankingRequest).mockResolvedValue(saved())
-    vi.mocked(currentBankingOwner).mockResolvedValueOnce(owner).mockResolvedValueOnce(owner).mockRejectedValueOnce(new Error("Tenant changed"))
+    vi.mocked(currentBankingOwner).mockResolvedValueOnce(owner).mockRejectedValueOnce(new Error("Tenant changed"))
     await expect(commitBankingImport(preview(), ["new"], [], owner.userId, owner, new AbortController().signal)).rejects.toThrow("Tenant changed")
   })
   it("does not retry a failed POST or a failed GET", async () => {
@@ -159,17 +170,15 @@ describe("Bankbewegungen erfassen mit echten UI-Controls und Offline-Antworten",
   function mountImport() {
     const onCommitted = vi.fn()
     render(createElement(ImportPreview, {
-      userId: owner.userId, owner, importId: "run-a", filters: { query: "", status: "all", accountId: "all" },
+      userId: owner.userId, owner, importId: "run-a", filters: { query: "", accountId: "all" },
       onFiltersChange: vi.fn(), onClose: vi.fn(), onCommitted,
     }))
     return onCommitted
   }
   async function confirmCapture() {
-    fireEvent.click(await screen.findByRole("checkbox", { name: "Umsatz auswählen: Kunde" }))
-    fireEvent.click(screen.getByRole("button", { name: "1 Umsatz übernehmen" }))
-    const dialog = await screen.findByRole("alertdialog")
-    expect(dialog.textContent).toContain("keine Zuordnung, keine Journalbuchung")
-    fireEvent.click(screen.getByRole("button", { name: "Umsätze übernehmen" }))
+    const button = await screen.findByRole("button", { name: "1 Umsatz übernehmen" })
+    fireEvent.click(button)
+    expect(screen.queryByRole("alertdialog")).toBeNull()
   }
   it("captures selected bank movements without a policy request, and confirms capture only after exact readback", async () => {
     let commitSent = false
@@ -187,7 +196,9 @@ describe("Bankbewegungen erfassen mit echten UI-Controls und Offline-Antworten",
     await act(async () => confirmRead?.(saved()))
     await waitFor(() => expect(onCommitted).toHaveBeenCalledWith(saved(), 1))
     expect(await screen.findByText(/Das bestätigt keine Journalbuchung/)).toBeTruthy()
-    expect(screen.getByText("Erfasst", { selector: '[data-slot="badge"]' })).toBeTruthy()
+    expect(screen.queryByText("Erfasst", { selector: '[data-slot="badge"]' })).toBeNull()
+    fireEvent.click(screen.getByText(/schon vorhanden/))
+    expect(await screen.findByText("Erfasst", { selector: '[data-slot="badge"]' })).toBeTruthy()
     expect(vi.mocked(bankingRequest).mock.calls.map(([path]) => path)).toEqual([
       "/v1/banking/imports/run-a", "/v1/banking/imports/run-a/commit", "/v1/banking/imports/run-a",
     ])
@@ -210,19 +221,22 @@ describe("Bankbewegungen erfassen mit echten UI-Controls und Offline-Antworten",
     expect(bankingRequest).toHaveBeenCalledTimes(2)
     expect(onCommitted).not.toHaveBeenCalled()
   })
-  it("reloads only a known stale preview and requires a fresh selection", async () => {
+  it("reloads only a known stale preview, selects new rows again and keeps deselected ones out", async () => {
     vi.mocked(bankingRequest).mockImplementation(async (_path, options) => {
       if (options?.method === "POST") throw new BankingApiError(409, "preview_stale")
-      return preview([row("new")])
+      return preview([row("new"), row("private", "new", { counterparty_name: "Privat" }), row("review", "review", { counterparty_name: "Prüffall" })])
     })
     mountImport()
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Umsatz auswählen: Privat" }))
     await confirmCapture()
     await screen.findByText("Import konnte nicht verarbeitet werden")
     expect(screen.getByRole("alert").textContent).toContain("nicht mehr aktuell")
     fireEvent.click(screen.getByRole("button", { name: "Vorschau neu laden" }))
     await waitFor(() => expect(screen.getByRole("checkbox", { name: "Umsatz auswählen: Kunde" }).hasAttribute("disabled")).toBe(false))
-    expect(screen.getByRole("checkbox", { name: "Umsatz auswählen: Kunde" }).getAttribute("aria-checked")).toBe("false")
-    expect(screen.getByRole("button", { name: "0 Umsätze übernehmen" }).hasAttribute("disabled")).toBe(true)
+    expect(screen.getByRole("checkbox", { name: "Umsatz auswählen: Kunde" }).getAttribute("aria-checked")).toBe("true")
+    for (const name of ["Privat", "Prüffall"])
+      expect(screen.getByRole("checkbox", { name: `Umsatz auswählen: ${name}` }).getAttribute("aria-checked")).toBe("false")
+    expect(screen.getByRole("button", { name: "1 Umsatz übernehmen" }).hasAttribute("disabled")).toBe(false)
     expect(vi.mocked(bankingRequest).mock.calls.filter(([, options]) => options?.method === "POST")).toHaveLength(1)
   })
 })
