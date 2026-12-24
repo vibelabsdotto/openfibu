@@ -1,9 +1,10 @@
 import { connect, download, request, UsageError } from './client.mjs';
 import { integerFlag, jsonFlag } from './fields.mjs';
+import { dateFlag } from './financial-commands.mjs';
 
 // Geführter Jahresabschluss je Geschäftsjahr. Die CLI rechnet nichts selbst:
 // Arbeitsliste, Fragen, Vorschläge und Mappen kommen unverändert von der API.
-export const ANNUAL_CLOSING_HELP = `Geführter Jahresabschluss, mit Bilanz und ohne (EÜR, Vereine, Eigentümergemeinschaft; dann kind "cash"), Reihenfolge für Agenten:
+export const ANNUAL_CLOSING_HELP = `Geführter Jahresabschluss, mit Bilanz (auch abweichende Geschäftsjahre, Rumpfjahre und Auflösung) und ohne (EÜR, Vereine, Eigentümergemeinschaft; dann kind "cash"), Reihenfolge für Agenten:
   1. closing year --year YYYY --json        Alles auf einmal: items (Arbeitsliste), questions, proposals, packages, documents, closing, submissions. next nennt immer den nächsten Schritt mit Befehl.
   2. closing questions --year YYYY          Fragen, dann closing answer --year YYYY --answers '{"employees":0,"gifts":false}'. Beträge in EUR. Eine Antwort Ja braucht zusätzlich <key>_detail als Text. null löscht eine Antwort. suggestions enthält Werte aus dem Vorjahr, erst prüfen, dann als Antwort speichern.
   3. closing input --year YYYY --kind <art> --data '<json>'. Mit Bilanz: deferrals, adjustments, account_positions, resolution. Ohne Bilanz: euer_lines, partner_amounts, account_positions.
@@ -19,24 +20,24 @@ export const ANNUAL_CLOSING_HELP = `Geführter Jahresabschluss, mit Bilanz und o
   7. Nur wenn signature nicht null ist: closing file <id> --name <signature.document> --out <datei>, unterschreiben lassen, document add, closing event add <id> --type approved_preparation ...
   8. Nur mit Bilanz: closing ebilanz --year YYYY   Vorschau der E-Bilanz: Bilanz, GuV, Konten, offene Fehler. Mit --report opening die Eröffnungsbilanz. closing ebilanz check --year YYYY prüft mit dem Prüfprogramm der Finanzverwaltung (ERiC) und sendet nichts. Die Datei: closing file --year YYYY --name openfibu-ebilanz-YYYY.xbrl --out <datei>. Senden kann nur der Inhaber im Browser mit Zertifikat und PIN, nie ein Token. Eine erfolgreiche Sendung steht danach in closing submissions.
   9. closing file <id> --name <datei aus packages[].files> --out <datei>, außerhalb einreichen, Protokoll mit document add ablegen, closing submit <id> --package <key> --submitted-on <datum> --document-id <uuid>
-closing file ohne <id> liefert mit --year den Entwurf, mit --submission-id das eingereichte Original. Außer der E-Bilanz im Browser sendet die API nichts an Behörden. Lesen braucht read, Schreiben die Rolle Inhaber und write/admin.`;
+closing file ohne <id> liefert mit --year den Entwurf, mit --submission-id das eingereichte Original. Außer der E-Bilanz im Browser sendet die API nichts an Behörden. Enden in einem Jahr mehrere Geschäftsjahre (choices in closing year), gilt ohne weitere Angabe das letzte; --ends-on YYYY-MM-DD wählt eines über seinen letzten Tag, bei jedem Befehl mit --year. Lesen braucht read, Schreiben die Rolle Inhaber und write/admin.`;
 
 const read = { tokenScopes: ['read'] };
 const write = { role: 'owner', tokenScopes: ['write', 'admin'] };
 const KINDS = ['deferrals', 'adjustments', 'account_positions', 'resolution', 'euer_lines', 'partner_amounts', 'answers'];
 const base = '/v1/closings/years';
 export const ANNUAL_CLOSING_ROUTES = {
-  'closing year': { path: base, extraFlags: ['year'], permissions: read },
-  'closing questions': { path: base, extraFlags: ['year'], permissions: read },
-  'closing proposals': { path: base, extraFlags: ['year'], permissions: read },
-  'closing ebilanz': { path: `${base}/:year/ebilanz/:report`, extraFlags: ['year', 'report'], required: ['year'], permissions: read },
-  'closing ebilanz check': { method: 'POST', path: `${base}/:year/ebilanz/:report/check`, extraFlags: ['year', 'report'], required: ['year'], permissions: write },
-  'closing submissions': { path: base, extraFlags: ['year'], permissions: read },
-  'closing answer': { method: 'PUT', path: base, extraFlags: ['year', 'answers'], required: ['year', 'answers'], permissions: write },
-  'closing input': { method: 'PUT', path: base, extraFlags: ['year', 'kind', 'data'], required: ['year', 'kind', 'data'], permissions: write },
-  'closing item': { method: 'PUT', path: base, extraFlags: ['year', 'key', 'status', 'reason', 'fingerprint'], required: ['year', 'key', 'status'], permissions: write },
-  'closing book': { method: 'POST', path: base, extraFlags: ['year', 'key'], required: ['year', 'key'], permissions: write },
-  'closing file': { path: base, extraFlags: ['year', 'closing-id', 'submission-id', 'name'], required: ['name'], download: true, permissions: read },
+  'closing year': { path: base, extraFlags: ['year', 'ends-on'], permissions: read },
+  'closing questions': { path: base, extraFlags: ['year', 'ends-on'], permissions: read },
+  'closing proposals': { path: base, extraFlags: ['year', 'ends-on'], permissions: read },
+  'closing ebilanz': { path: `${base}/:year/ebilanz/:report`, extraFlags: ['year', 'ends-on', 'report'], required: ['year'], permissions: read },
+  'closing ebilanz check': { method: 'POST', path: `${base}/:year/ebilanz/:report/check`, extraFlags: ['year', 'ends-on', 'report'], required: ['year'], permissions: write },
+  'closing submissions': { path: base, extraFlags: ['year', 'ends-on'], permissions: read },
+  'closing answer': { method: 'PUT', path: base, extraFlags: ['year', 'ends-on', 'answers'], required: ['year', 'answers'], permissions: write },
+  'closing input': { method: 'PUT', path: base, extraFlags: ['year', 'ends-on', 'kind', 'data'], required: ['year', 'kind', 'data'], permissions: write },
+  'closing item': { method: 'PUT', path: base, extraFlags: ['year', 'ends-on', 'key', 'status', 'reason', 'fingerprint'], required: ['year', 'key', 'status'], permissions: write },
+  'closing book': { method: 'POST', path: base, extraFlags: ['year', 'ends-on', 'key'], required: ['year', 'key'], permissions: write },
+  'closing file': { path: base, extraFlags: ['year', 'ends-on', 'ends-on', 'closing-id', 'submission-id', 'name'], required: ['name'], download: true, permissions: read },
   'closing submit': { method: 'POST', path: '/v1/closings/:id/submissions', extraFlags: ['package', 'submitted-on', 'document-id', 'reference', 'note'], required: ['package', 'submitted-on', 'document-id'], permissions: write },
 };
 
@@ -46,6 +47,7 @@ const MARK = { open: 'offen', done: 'fertig', not_applicable: 'entfällt' };
 function yearText(d) {
   if (!d.supported) return `${d.year}: ${d.message} [${d.code}]`;
   const lines = [`Jahresabschluss ${d.year}: ${d.company.name}, ${d.period.from} bis ${d.period.to}${d.period.short ? ' (Rumpfjahr)' : ''}`];
+  if (d.choices?.length) lines.push(`In ${d.year} enden mehrere Geschäftsjahre: ${d.choices.join(', ')}. Auswahl mit --ends-on.`);
   lines.push(d.next ? `Nächster Schritt: ${d.next.title}. ${d.next.text}\n  ${d.next.command}` : 'Alles erledigt.');
   for (const [group, title] of Object.entries(d.labels.item_groups)) {
     const items = d.items.filter((x) => x.group === group);
@@ -57,7 +59,7 @@ function yearText(d) {
       for (const m of i.missing) lines.push(`      - ${m}`);
       if (i.changed) lines.push('      Die Zahlen haben sich seit der Bestätigung geändert.');
       lines.push(`      ${i.command}`);
-      if (i.check === 'person') lines.push(`      closing item --year ${d.year} --key ${i.key} --status done --fingerprint ${i.fingerprint}`);
+      if (i.check === 'person') lines.push(`      closing item --year ${d.year}${d.choices?.length ? ` --ends-on ${d.period.to}` : ''} --key ${i.key} --status done --fingerprint ${i.fingerprint}`);
     }
   }
   lines.push('', 'Einreichen');
@@ -97,7 +99,8 @@ const STATE = { sending: 'läuft', accepted: 'angekommen', failed: 'nicht gesend
 function ebilanzText(d) {
   const lines = [`${{ annual: 'E-Bilanz', opening: 'E-Bilanz der Eröffnungsbilanz' }[d.report]} ${d.year}: ${d.company.name}, ${d.period.from} bis ${d.period.to}, Taxonomie ${d.taxonomy}`];
   for (const section of d.sections) {
-    lines.push('', section.title);
+    const [first] = section.rows;
+    lines.push('', section.title.padEnd(72) + ['Betrag', first.previous !== null && 'Vorjahr', first.tax_amount !== null && 'Steuerbilanz'].filter(Boolean).map((v) => v.padStart(16)).join(''));
     for (const row of section.rows) {
       const amounts = [row.amount, row.previous, row.tax_amount].map((v) => (v === null ? '' : euro(v).padStart(16))).join('');
       lines.push(`  ${`${'  '.repeat(row.depth)}${row.label}`.slice(0, 70).padEnd(70)}${amounts}`);
@@ -122,6 +125,8 @@ function yearFlag(value) {
 }
 
 export async function runAnnualClosing(command, args, ctx) {
+  // One of several fiscal years that end in the same year.
+  const inYear = (path = '') => `${base}/${yearFlag(args.year)}${path}${args['ends-on'] === undefined ? '' : `?ends_on=${dateFlag(args['ends-on'], 'ends-on')}`}`;
   const need = (name) => {
     if (typeof args[name] !== 'string' || !args[name]) throw new UsageError(`${command} benötigt --${name}`);
     return args[name];
@@ -134,9 +139,9 @@ export async function runAnnualClosing(command, args, ctx) {
     const closing = args['closing-id'] ?? args._positional[0];
     const chosen = [closing, args['submission-id'], args.year].filter((v) => v !== undefined);
     if (chosen.length !== 1) throw new UsageError('closing file erwartet genau eins: <closing-id>, --submission-id oder --year');
-    const from = args['submission-id'] ? `/v1/closings/submissions/${encodeURIComponent(args['submission-id'])}` : closing ? `/v1/closings/${encodeURIComponent(closing)}` : `${base}/${yearFlag(args.year)}`;
+    const from = args['submission-id'] ? `/v1/closings/submissions/${encodeURIComponent(args['submission-id'])}` : closing ? `/v1/closings/${encodeURIComponent(closing)}` : null;
     const { url, key } = connect(args.instance);
-    const result = await download(url, { path: `${from}/files/${encodeURIComponent(name)}`, token: key, out });
+    const result = await download(url, { path: from ? `${from}/files/${encodeURIComponent(name)}` : inYear(`/files/${encodeURIComponent(name)}`), token: key, out });
     process.stdout.write(ctx.json ? `${JSON.stringify(result, null, 2)}\n` : `✓ Gespeichert: ${result.out} (${result.bytes} Bytes)\n`);
     return;
   }
@@ -145,7 +150,7 @@ export async function runAnnualClosing(command, args, ctx) {
     if (!['annual', 'opening'].includes(report)) throw new UsageError('--report erwartet annual oder opening');
     const check = command === 'closing ebilanz check';
     const { url, key } = connect(args.instance);
-    const data = await request(url, { method: check ? 'POST' : 'GET', path: `${base}/${yearFlag(need('year'))}/ebilanz/${report}${check ? '/check' : ''}`, token: key, timeoutMs: check ? 180_000 : 60_000 });
+    const data = await request(url, { method: check ? 'POST' : 'GET', path: inYear(`/ebilanz/${report}${check ? '/check' : ''}`), token: key, timeoutMs: check ? 180_000 : 60_000 });
     process.stdout.write(`${ctx.json ? JSON.stringify(data, null, 2) : (check ? checkText : ebilanzText)(data)}\n`);
     return;
   }
@@ -154,16 +159,16 @@ export async function runAnnualClosing(command, args, ctx) {
     if (!id) throw new UsageError('closing submit benötigt die ID des festgehaltenen Abschlusses');
     call = { method: 'POST', path: `/v1/closings/${encodeURIComponent(id)}/submissions`, body: optional({ package: need('package'), submitted_on: need('submitted-on'), document_id: need('document-id') }, 'reference', 'note') };
   } else if (command === 'closing answer') {
-    call = { method: 'PUT', path: `${base}/${yearFlag(need('year'))}/inputs`, body: { kind: 'answers', data: jsonFlag(need('answers'), 'answers', 'object') } };
+    call = { method: 'PUT', path: inYear('/inputs'), body: { kind: 'answers', data: jsonFlag(need('answers'), 'answers', 'object') } };
   } else if (command === 'closing input') {
     if (!KINDS.includes(need('kind'))) throw new UsageError(`--kind erwartet ${KINDS.join(', ')}`);
-    call = { method: 'PUT', path: `${base}/${yearFlag(need('year'))}/inputs`, body: { kind: args.kind, data: jsonFlag(need('data'), 'data', 'object') } };
+    call = { method: 'PUT', path: inYear('/inputs'), body: { kind: args.kind, data: jsonFlag(need('data'), 'data', 'object') } };
   } else if (command === 'closing item') {
-    call = { method: 'PUT', path: `${base}/${yearFlag(need('year'))}/items`, body: optional({ key: need('key'), status: need('status') }, 'reason', 'fingerprint') };
+    call = { method: 'PUT', path: inYear('/items'), body: optional({ key: need('key'), status: need('status') }, 'reason', 'fingerprint') };
   } else if (command === 'closing book') {
-    call = { method: 'POST', path: `${base}/${yearFlag(need('year'))}/proposals/${encodeURIComponent(need('key'))}` };
+    call = { method: 'POST', path: inYear(`/proposals/${encodeURIComponent(need('key'))}`) };
   } else {
-    call = { path: args.year === undefined ? base : `${base}/${yearFlag(args.year)}` };
+    call = { path: args.year === undefined ? base : inYear() };
   }
   const { url, key } = connect(args.instance);
   // The answer to every write is the whole year again, read after the write.

@@ -1,7 +1,7 @@
 const read = { tokenScopes: ['read'] };
 const write = { role: 'owner', tokenScopes: ['write', 'admin'] };
 const proposal = {
-  fields: ['year', 'reserves', 'advances', 'shares', 'general-partners-share', 'distribution', 'credit-to-shares', 'resolved-on', 'payout-on', 'church-tax'],
+  fields: ['year', 'ends-on', 'reserves', 'advances', 'shares', 'general-partners-share', 'distribution', 'credit-to-shares', 'resolved-on', 'payout-on', 'church-tax'],
   integers: ['year'],
   json: ['reserves', 'advances', 'shares', 'church-tax'],
   decimals: ['general-partners-share', 'distribution'],
@@ -10,9 +10,9 @@ const proposal = {
 
 /** Statements by legal form, capital accounts and the use of the result: the same API contract as the web pages. */
 export const APPROPRIATION_ROUTES = {
-  'report statements': { path: '/v1/reports/statements', query: ['year', 'layout', 'include-drafts'], queryMap: { 'include-drafts': 'include_drafts' }, required: ['year'], permissions: read },
-  'report capital-accounts': { path: '/v1/reports/capital-accounts', query: ['year', 'format', 'include-drafts'], queryMap: { 'include-drafts': 'include_drafts' }, required: ['year'], optionalDownload: true, permissions: read },
-  appropriations: { path: '/v1/appropriations', query: ['year'], required: ['year'], permissions: read },
+  'report statements': { path: '/v1/reports/statements', query: ['year', 'ends-on', 'layout', 'include-drafts'], queryMap: { 'ends-on': 'ends_on', 'include-drafts': 'include_drafts' }, required: ['year'], permissions: read },
+  'report capital-accounts': { path: '/v1/reports/capital-accounts', query: ['year', 'ends-on', 'format', 'include-drafts'], queryMap: { 'ends-on': 'ends_on', 'include-drafts': 'include_drafts' }, required: ['year'], optionalDownload: true, permissions: read },
+  appropriations: { path: '/v1/appropriations', query: ['year', 'ends-on'], queryMap: { 'ends-on': 'ends_on' }, required: ['year'], permissions: read },
   'appropriation show': { path: '/v1/appropriations/:id', permissions: read },
   'appropriation preview': { method: 'POST', path: '/v1/appropriations/preview', readOnly: true, ...proposal, required: ['year'], permissions: { ...write, note: 'schreibfreie Prüfung' } },
   'appropriation add': { method: 'POST', path: '/v1/appropriations', ...proposal, fields: [...proposal.fields, 'expected-fingerprint', 'idempotency-key', 'document-id', 'note'], required: ['year', 'expected-fingerprint', 'idempotency-key'], permissions: write },
@@ -21,7 +21,7 @@ export const APPROPRIATION_ROUTES = {
 
 export const STATEMENTS_HELP = `report statements --year YYYY liest Bilanz und GuV in der Gliederung der Rechtsform, Eigenkapital je Form, Größenklasse und die zulässige Verkürzung. --layout statutory (Standard) oder full. Das Jahr meint das Geschäftsjahr, das in diesem Kalenderjahr endet.
 report capital-accounts --year YYYY liest die Kapitalkontenentwicklung je Gesellschafter: Anfangsstand, Einlagen, Entnahmen, Ergebnisanteil, Endstand. --format csv --out <datei> speichert die Tabelle.
-Beide lesen nur festgeschriebene Buchungen, --include-drafts nimmt Entwürfe dazu. Beträge der Antwort in 1/10000 EUR.`;
+Enden im selben Jahr mehrere Geschäftsjahre, wählt --ends-on YYYY-MM-DD eines über seinen letzten Tag, auch bei appropriation. Beide lesen nur festgeschriebene Buchungen, --include-drafts nimmt Entwürfe dazu. Beträge der Antwort in 1/10000 EUR.`;
 
 export const APPROPRIATION_HELP = `Ergebnisverwendung, ein Ablauf für alle Rechtsformen: Vorschlag, Prüfen, Buchen, Storno.
 appropriation preview --year YYYY rechnet Vorschlag und Buchungen und schreibt nichts. Ohne weitere Angaben gilt der Vorschlag der Rechtsform. Antwort: Ergebnis, Verwendung, bookings, blockers, warnings, can_book, fingerprint.

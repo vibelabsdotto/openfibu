@@ -64,6 +64,31 @@ export interface TaxStatements {
   equity: Pick<AnnualStatements['equity'], 'net_income'>;
 }
 
+/** What earlier fiscal years of the same assessment already contributed. */
+export interface EarlierResult {
+  income: number;
+  /** Trade tax: weighted amounts of § 8 Nr. 1 and the deduction of § 9 Nr. 1
+   * GewStG. */
+  weighted: number;
+  property: number;
+  confirmed_donations: number;
+  /** Revenue and wages for the limit of the donations. */
+  turnover: number;
+  /** Tax that is booked or withheld there. */
+  settled: { corporate: number; solidarity: number; trade: number };
+}
+
+/** Trade tax of one calendar year of a winding up, § 16 GewStDV. */
+export interface TradeTaxYear {
+  year: number;
+  months: number;
+  income: number;
+  loss_used: number;
+  taxable_income: number;
+  base_amount: number;
+  tax: number | null;
+}
+
 export interface TaxInputs {
   /** Year in which the fiscal year ends. */
   year: number;
@@ -100,6 +125,10 @@ export interface TaxInputs {
   electric_rent: number | null;
   /** Real estate tax on own property, § 9 Nr. 1 GewStG. */
   own_property_tax: number | null;
+  /** Only when several fiscal years are taxed together. */
+  earlier?: EarlierResult | null;
+  /** Winding up only: the income is spread over the calendar years. */
+  trade_months?: ReadonlyArray<{ year: number; months: number }>;
 }
 
 export interface TaxMissing {
@@ -160,6 +189,8 @@ export interface TaxResult {
     base_amount: number;
     rate: number | null;
     tax: number | null;
+    /** Only in a winding up over more than one calendar year. */
+    years?: TradeTaxYear[];
   };
   /** Tax of the year against what is booked; positive: still to be booked. */
   to_book: {
@@ -401,21 +432,34 @@ export function corporateTaxes(input: TaxInputs): TaxResult {
     );
   for (const [i, a] of (adjustments ?? []).entries())
     income += step(`adjustment_${i + 1}`, a.label, a.amount, '§ 5 EStG');
+  const earlier = input.earlier ?? null;
+  if (earlier)
+    income += step(
+      'earlier_years',
+      'Einkünfte der früheren Geschäftsjahre im selben Zeitraum',
+      earlier.income,
+      '§ 7 Abs. 4 Satz 2, § 11 KStG',
+    );
   step('income', 'Summe der Einkünfte', income, '');
 
   // Donations: 20 per cent of the income or 0.4 per cent of revenue and wages.
   const booked = total(accounts('donation'));
   const confirmed =
-    booked === 0
+    (earlier?.confirmed_donations ?? 0) +
+    (booked === 0
       ? 0
       : known(
           input.confirmed_donations,
           'donation_receipts',
           'Liegen für alle Spenden Bestätigungen vor?',
           booked,
-        );
+        ));
   const wages = statements.income.find((l) => l.key === '6a')?.amount ?? 0;
-  const turnoverLimit = share(statements.totals.revenue + wages, 4, 1000);
+  const turnoverLimit = share(
+    statements.totals.revenue + wages + (earlier?.turnover ?? 0),
+    4,
+    1000,
+  );
   const donationLimit = (base: number) =>
     base <= 0 ? 0 : Math.max(share(base, 20, 100), turnoverLimit, 0);
   if (confirmed > 0 && income <= 0)
@@ -542,18 +586,22 @@ export function corporateTaxes(input: TaxInputs): TaxResult {
       );
     }
   }
-  const weighted = addBacks.reduce((a, b) => a + b.weighted, 0);
+  const weighted = addBacks.reduce(
+    (a, b) => a + b.weighted,
+    earlier?.weighted ?? 0,
+  );
   const added = share(Math.max(0, weighted - ADD_BACK_ALLOWANCE), 1, 4);
   const propertyTax = expenseOf.get('7680')?.amount ?? 0;
   const property =
-    propertyTax === 0
+    (earlier?.property ?? 0) +
+    (propertyTax === 0
       ? 0
       : known(
           input.own_property_tax,
           'own_property_tax',
           'Welcher Teil der Grundsteuer betrifft eigene Grundstücke der Gesellschaft?',
           propertyTax,
-        );
+        ));
   const tradeDonations =
     confirmed +
     carry(
@@ -574,21 +622,6 @@ export function corporateTaxes(input: TaxInputs): TaxResult {
     'trade_loss_carryforward',
     'Verlustvortrag Gewerbesteuer am Ende des Vorjahres fehlt (letzter Bescheid).',
   );
-  const tradeUse = lossDeduction(tradeIncome, tradeCarry, TRADE_LOSS_PERCENT);
-  const roundedTradeIncome = floorTo(
-    Math.max(0, tradeIncome - tradeUse.used),
-    100 * EUR,
-  );
-  // § 11 Abs. 1 Satz 3 GewStG: rounding first, then the allowance.
-  const tradeAllowance = Math.min(
-    roundedTradeIncome,
-    input.trade_tax_allowance,
-  );
-  const tradeTaxable = roundedTradeIncome - tradeAllowance;
-  const exactBase = share(tradeTaxable, TRADE_BASE_PERMILLE, 1000);
-  const rounded =
-    input.year >= ROUNDED_TRADE_BASE.from && input.frozen_rules !== FIRST_RULES;
-  const base = rounded ? floorTo(exactBase, EUR) : exactBase;
   const tradeRate = input.trade_tax_rate;
   if (tradeRate === null)
     missing.push({
@@ -600,10 +633,61 @@ export function corporateTaxes(input: TaxInputs): TaxResult {
       code: 'trade_tax_rate_too_low',
       message: 'Der Hebesatz beträgt mindestens 280 Prozent.',
     });
-  const tradeTax =
-    tradeRate === null
-      ? null
-      : floorTo(share(base, Math.round(tradeRate * 100), 10_000), CENT);
+  const fullEuros =
+    input.year >= ROUNDED_TRADE_BASE.from && input.frozen_rules !== FIRST_RULES;
+  /** § 10a, § 11 GewStG for one calendar year. */
+  const tradeYear = (amount: number, carried: number) => {
+    const { used } = lossDeduction(amount, carried, TRADE_LOSS_PERCENT);
+    const rounded = floorTo(Math.max(0, amount - used), 100 * EUR);
+    // § 11 Abs. 1 Satz 3 GewStG: rounding first, then the allowance.
+    const allowance = Math.min(rounded, input.trade_tax_allowance);
+    const exact = share(rounded - allowance, TRADE_BASE_PERMILLE, 1000);
+    const base = fullEuros ? floorTo(exact, EUR) : exact;
+    return {
+      used,
+      allowance,
+      taxable: rounded - allowance,
+      base,
+      tax:
+        tradeRate === null
+          ? null
+          : floorTo(share(base, Math.round(tradeRate * 100), 10_000), CENT),
+    };
+  };
+  const months = input.trade_months ?? [];
+  const tradeYears: TradeTaxYear[] = [];
+  const spread = { used: 0, allowance: 0, taxable: 0, base: 0, tax: 0 };
+  if (months.length > 1) {
+    const all = months.reduce((a, m) => a + m.months, 0);
+    let rest = tradeIncome;
+    let carried = tradeCarry;
+    months.forEach((m, i) => {
+      const part =
+        i === months.length - 1
+          ? rest
+          : floorTo(share(tradeIncome, m.months, all), CENT);
+      rest -= part;
+      const y = tradeYear(part, carried);
+      carried += Math.max(0, -part) - y.used;
+      spread.used += y.used;
+      spread.allowance += y.allowance;
+      spread.taxable += y.taxable;
+      spread.base += y.base;
+      spread.tax += y.tax ?? 0;
+      tradeYears.push({
+        ...m,
+        income: part,
+        loss_used: y.used,
+        taxable_income: y.taxable,
+        base_amount: y.base,
+        tax: y.tax,
+      });
+    });
+  }
+  const tradeUse = tradeYears.length
+    ? { ...spread, tax: tradeRate === null ? null : spread.tax }
+    : tradeYear(tradeIncome, tradeCarry);
+  const { base, tax: tradeTax } = tradeUse;
   if (base % EUR !== 0)
     notes.push(
       'Der Messbetrag ist nicht gerundet. Das Finanzamt kann um weniger als 1 € abweichen.',
@@ -611,7 +695,7 @@ export function corporateTaxes(input: TaxInputs): TaxResult {
 
   const bookedTax = (...roles: TaxRole[]) => total(accounts(...roles));
   return {
-    rules_version: rounded ? ROUNDED_TRADE_BASE.version : FIRST_RULES,
+    rules_version: fullEuros ? ROUNDED_TRADE_BASE.version : FIRST_RULES,
     accounts_version: TAX_ACCOUNTS_VERSION,
     bridge,
     corporate: {
@@ -646,17 +730,29 @@ export function corporateTaxes(input: TaxInputs): TaxResult {
         !input.founding_year && input.trade_loss_carryforward === null
           ? null
           : tradeCarry - tradeUse.used + tradeLoss,
-      allowance: tradeAllowance,
-      taxable_income: tradeTaxable,
+      allowance: tradeUse.allowance,
+      taxable_income: tradeUse.taxable,
       base_amount: base,
       rate: tradeRate,
       tax: tradeTax,
+      ...(tradeYears.length ? { years: tradeYears } : {}),
     },
     to_book: {
       // Withheld tax is part of the corporate tax only if it can be credited.
-      corporate: corporateTax - creditableTax - bookedTax('corporate_tax'),
-      solidarity: solidarity - creditableSoli - bookedTax('solidarity'),
-      trade: tradeTax === null ? null : tradeTax - bookedTax('trade_tax'),
+      corporate:
+        corporateTax -
+        creditableTax -
+        bookedTax('corporate_tax') -
+        (earlier?.settled.corporate ?? 0),
+      solidarity:
+        solidarity -
+        creditableSoli -
+        bookedTax('solidarity') -
+        (earlier?.settled.solidarity ?? 0),
+      trade:
+        tradeTax === null
+          ? null
+          : tradeTax - bookedTax('trade_tax') - (earlier?.settled.trade ?? 0),
     },
     missing,
     notes,

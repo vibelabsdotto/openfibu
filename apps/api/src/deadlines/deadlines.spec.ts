@@ -213,4 +213,33 @@ describe('deadlines', () => {
       '2026-12',
     ]);
   });
+
+  it('taxes the winding up once and stops when the company is gone', () => {
+    // Dissolved on 15 May 2026, closed on 31 January 2028.
+    const list = compute({}, '2026-01-01', '2029-12-31', {
+      profiles: [
+        profile({ valid_from: '2020-03-01' }),
+        profile({
+          valid_from: '2026-05-15',
+          in_liquidation: true,
+          extras: { liquidation_ended_on: '2028-01-31' },
+        }),
+      ],
+    });
+    // 2026: the short year up to 14 May. No return for the open winding up.
+    expect(
+      dates(list, 'corporate_tax_return').map(([period, day]) => [period, day]),
+    ).toEqual([
+      ['2025', '2026-07-31'],
+      ['2026', '2027-07-31'],
+      ['2028', '2029-07-31'],
+    ]);
+    expect(dates(list, 'vat_annual_return')).toContainEqual([
+      '2028',
+      '2028-02-29',
+      '2028-02-29',
+    ]);
+    expect(dates(list, 'vat_return').at(-1)?.[0]).toBe('2028-Q1');
+    expect(dates(list, 'trade_tax_prepayment').at(-1)?.[0]).toBe('2027-Q4');
+  });
 });

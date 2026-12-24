@@ -13,7 +13,7 @@ import { DocumentsService } from '../documents/documents.service';
 import { fromMinor } from '../money';
 import { SkrService } from '../skr/skr.service';
 import { closingFile } from './annual-files';
-import { AnnualService } from './annual.service';
+import { AnnualService, type ClosingKey } from './annual.service';
 
 /** Turns a proposal into a draft on the normal booking path: own voucher,
  * missing accounts, draft with its tax case. Posting stays a separate step. */
@@ -27,7 +27,7 @@ export class AnnualBookingsService {
     private readonly bookings: BookingsService,
   ) {}
 
-  async draft(year: number, key: string): Promise<void> {
+  async draft(year: ClosingKey, key: string): Promise<void> {
     if (currentTenant().role !== 'owner')
       throw new ForbiddenException({ error: 'owner_only' });
     const annual = await this.annual.read((tx) =>
@@ -65,7 +65,7 @@ export class AnnualBookingsService {
         info: `Eigenbeleg ${proposal.document_number}: ${proposal.title}`,
       },
       {
-        filename: `${proposal.document_number}.pdf`,
+        filename: `${proposal.document_number.replace('/', '-')}.pdf`,
         buffer: voucher!.content,
       },
     );

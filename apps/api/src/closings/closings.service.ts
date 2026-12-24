@@ -41,16 +41,24 @@ import {
   ENTRY_GROUPS,
   entriesFor,
 } from '../annual-accounts/cash-profit';
+import { ericSetup } from '../ebilanz/eric';
 import { closingFacts, type AnnualClosing } from '../annual-accounts/closing';
 import { writeAudit, type DbExecutor } from '../common/audit';
 import { today } from '../legal-forms/legal-forms.service';
+import { addDays, type FiscalYear } from '../legal-forms/profile';
 import {
   closingDocuments,
   closingFile,
   type ClosingFile,
   type FileContent,
 } from './annual-files';
-import { annualLabels, AnnualService, assetIssues } from './annual.service';
+import {
+  annualLabels,
+  AnnualService,
+  assetIssues,
+  type ClosingKey,
+} from './annual.service';
+import { closingCaptureSources, closingLiveSources } from './closing-sources';
 import { readMonthlyTaxReport } from '../invoices/monthly-services/reporting';
 import { shapeRow, shapeRows } from '../ustva/row-shape';
 import {
@@ -89,6 +97,9 @@ interface Sources {
   }>;
   documents: SourceRow[];
 }
+/** Where a frozen version belongs. */
+type Place = Pick<FiscalYear, 'year' | 'part'>;
+const partOf = (place: Place): number => place.part ?? 0;
 interface Blocker {
   code: string;
   action: string;
@@ -139,6 +150,8 @@ export interface ClosingRecord {
   id: string;
   tenant_id: string;
   year: number;
+  /** See `FiscalYear.part`. */
+  part: number;
   version: number;
   replaces_id: string | null;
   reason: string;
@@ -215,6 +228,14 @@ function record(row: ClosingRecord): ClosingRecord {
     status: row.events.at(-1)?.type ?? 'prepared',
   };
 }
+const isCalendarEnd = (p: { to: string }): boolean => p.to.endsWith('-12-31');
+/** The fiscal year a stored version was made for. */
+const keyOf = (closing: ClosingRecord): ClosingKey => ({
+  year: closing.year,
+  ...(closing.snapshot.annual
+    ? { ends_on: closing.snapshot.annual.period.to }
+    : {}),
+});
 @Injectable()
 export class ClosingsService {
   constructor(
@@ -287,7 +308,14 @@ export class ClosingsService {
     this.owner();
     return this.mutate(async (tx) => {
       await this.lock(tx, dto.year);
-      const latest = await this.latest(tx, dto.year);
+      const loaded = await this.annual.load(tx, dto, 1);
+      if (!loaded.supported && dto.ends_on)
+        throw new ConflictException({
+          error: loaded.code,
+          message: loaded.message,
+        });
+      const place: Place = loaded.supported ? loaded.annual.period : dto;
+      const latest = await this.latest(tx, place);
       // An archived predecessor is retained ancestry, not a workflow target.
       // Never filter or renumber the immutable version chain.
       const previous = dto.replaces_id
@@ -296,19 +324,20 @@ export class ClosingsService {
       if (
         (latest && previous?.id !== latest.id) ||
         (!latest && previous) ||
-        (previous && previous.year !== dto.year)
+        (previous &&
+          (previous.year !== dto.year || previous.part !== partOf(place)))
       )
         throw new ConflictException({ error: 'closing_version_conflict' });
       const version = (previous?.version ?? 0) + 1;
       const result = await this.calculate(
         tx,
-        dto.year,
+        dto,
         dto.decisions ?? [],
         version,
       );
       const id = randomUUID();
-      await tx.execute(sql`insert into closing_records(id,tenant_id,year,version,replaces_id,reason,created_by,snapshot,snapshot_hash,source_hash)
-    values(${id},${tenantId()},${dto.year},${version},${previous?.id ?? null},${dto.reason},${currentTenant().email},${JSON.stringify(result.snapshot)}::jsonb,${hash(result.snapshot)},${result.sourceHash})`);
+      await tx.execute(sql`insert into closing_records(id,tenant_id,year,part,version,replaces_id,reason,created_by,snapshot,snapshot_hash,source_hash)
+    values(${id},${tenantId()},${dto.year},${partOf(place)},${version},${previous?.id ?? null},${dto.reason},${currentTenant().email},${JSON.stringify(result.snapshot)}::jsonb,${hash(result.snapshot)},${result.sourceHash})`);
       if (result.snapshot.sources.bookings.length)
         await tx.execute(sql`insert into closing_sources(tenant_id,closing_id,booking_id)
     select ${tenantId()}::uuid,${id}::uuid,value::uuid from jsonb_array_elements_text(${JSON.stringify(result.snapshot.sources.bookings.map((b) => b.id))}::jsonb)`);
@@ -361,11 +390,11 @@ export class ClosingsService {
       throw new ConflictException({
         error: 'closing_capture_unverifiable',
       });
-    if ((await this.latest(tx, closing.year))?.id !== closing.id)
+    if ((await this.latest(tx, closing))?.id !== closing.id)
       throw new ConflictException({ error: 'closing_stale' });
     const current = await this.calculate(
       tx,
-      closing.year,
+      keyOf(closing),
       closing.snapshot.decisions,
       closing.version,
       closing.snapshot.annual !== undefined,
@@ -385,14 +414,16 @@ export class ClosingsService {
   // -- guided closing of a fiscal year -------------------------------------
 
   /** Live state of a year with its frozen versions and submissions. */
-  async year(wanted: number | null) {
+  async year(wanted: ClosingKey | null) {
     return this.annual.read(async (tx) => {
-      const year = wanted ?? (await this.annual.defaultYear(tx));
-      const latest = await this.latestFrozen(tx, year);
-      const loaded = await this.annual.load(tx, year, latest?.version ?? 1);
+      const key = wanted ?? { year: await this.annual.defaultYear(tx) };
+      const { year } = key;
+      const place = await this.annual.place(tx, key);
+      const latest = await this.latestFrozen(tx, place);
+      const loaded = await this.annual.load(tx, key, latest?.version ?? 1);
       if (!loaded.supported) return { year, ...loaded };
       const { annual } = loaded;
-      const submissions = await this.submissions(tx, year);
+      const submissions = await this.submissions(tx, place);
       const closing = latest && {
         id: latest.id,
         version: latest.version,
@@ -414,6 +445,8 @@ export class ClosingsService {
       const over = annual.period.to < today();
       const common = {
         year,
+        /** Last days to choose from, where two fiscal years end in the year. */
+        choices: await this.annual.endsOn(tx, year),
         supported: true as const,
         over,
         labels: annualLabels(annual),
@@ -422,7 +455,7 @@ export class ClosingsService {
         signature: signature(annual),
         documents: closingDocuments(annual),
         /** Taken from the previous year, to confirm as answers. */
-        suggestions: await this.annual.suggestions(tx, year),
+        suggestions: await this.annual.suggestions(tx, annual),
         closing: closing ?? null,
         submissions,
         next: nextStep(annual, closing ?? null, submissions, over),
@@ -459,6 +492,8 @@ export class ClosingsService {
         ...common,
         ebilanz: summary(ebilanz),
         opening_ebilanz: opening_ebilanz && summary(opening_ebilanz),
+        /** The E-Bilanz can be sent from here. */
+        ebilanz_sending: ericSetup().missing.length === 0,
         /** Choices for accounts without a position of the E-Bilanz. */
         position_options: ebilanz.issues
           .filter((i) => i.code === 'account_without_position')
@@ -473,15 +508,15 @@ export class ClosingsService {
       };
     });
   }
-  async saveInput(year: number, dto: ClosingInputDto) {
+  async saveInput(year: ClosingKey, dto: ClosingInputDto) {
     await this.annual.saveInput(year, dto);
     return this.year(year);
   }
-  async saveItem(year: number, dto: ClosingItemDto) {
+  async saveItem(year: ClosingKey, dto: ClosingItemDto) {
     await this.annual.saveItem(year, dto);
     return this.year(year);
   }
-  async yearFile(year: number, name: string): Promise<FileContent> {
+  async yearFile(year: ClosingKey, name: string): Promise<FileContent> {
     const annual = await this.annual.read(
       async (tx) => (await this.annual.supported(tx, year)).annual,
     );
@@ -539,7 +574,7 @@ export class ClosingsService {
     const refuse = (error: string, message: string, extra = {}) => {
       throw new ConflictException({ error, message, ...extra });
     };
-    if ((await this.latest(tx, closing.year))?.id !== id)
+    if ((await this.latest(tx, closing))?.id !== id)
       refuse(
         'closing_stale',
         'Es gibt einen neueren Stand. Bitte dort eintragen.',
@@ -567,7 +602,7 @@ export class ClosingsService {
         message:
           'Das Datum muss nach dem Geschäftsjahr und darf nicht in der Zukunft liegen.',
       });
-    const earlier = (await this.submissions(tx, closing.year)).filter(
+    const earlier = (await this.submissions(tx, closing)).filter(
       (s) => s.kind === pack.key && !s.replaced,
     );
     if (earlier.some((s) => s.closing_id === id))
@@ -589,7 +624,7 @@ export class ClosingsService {
     sent: readonly FileContent[] = [],
   ) {
     this.owner();
-    const year = await this.mutate(async (tx) => {
+    const key = await this.mutate(async (tx) => {
       const { closing, annual, pack, earlier } = await this.submittable(
         tx,
         id,
@@ -600,7 +635,10 @@ export class ClosingsService {
       await this.storeOriginal(tx, id, original);
       const files: FrozenFile[] = [];
       const contents = [...sent];
-      for (const { name } of pack.files)
+      // The files for another program did not go out with it.
+      for (const { name } of pack.files.filter(
+        (f) => !sent.length || f.name.endsWith('.xbrl'),
+      ))
         contents.push(await this.required(this.frozenFile(closing, name)));
       for (const file of contents)
         files.push({
@@ -639,13 +677,13 @@ export class ClosingsService {
         reason: `Jahresabschluss ${closing.year}: ${pack.title}`,
         after: { id: submission, ...values, snapshot_hash: hash(snapshot) },
       });
-      return closing.year;
+      return keyOf(closing);
     }, dto.note || 'Einreichung festgehalten');
-    return this.year(year);
+    return this.year(key);
   }
   private async submissions(
     tx: DbExecutor,
-    year: number,
+    place: Place,
   ): Promise<ClosingSubmission[]> {
     const result = await tx.execute(
       sql`select s.id, s.closing_id, c.version, s.kind, s.recipient,
@@ -655,7 +693,7 @@ export class ClosingsService {
           (select jsonb_agg(f - 'content_base64') from jsonb_array_elements(s.snapshot->'files') f) as files
         from closing_submissions s
         join closing_records c on c.tenant_id=s.tenant_id and c.id=s.closing_id
-        where s.tenant_id=${tenantId()} and c.year=${year}
+        where s.tenant_id=${tenantId()} and c.year=${place.year} and c.part=${partOf(place)}
         order by s.created_at, s.id`,
     );
     return (result.rows as ClosingSubmission[]).map((s) => ({
@@ -665,9 +703,9 @@ export class ClosingsService {
     }));
   }
   /** Newest version of the guided closing. */
-  private async latestFrozen(tx: DbExecutor, year: number) {
+  private async latestFrozen(tx: DbExecutor, place: Place) {
     const result = await tx.execute(
-      sql`select c.id from closing_records c where c.tenant_id=${tenantId()} and c.year=${year}
+      sql`select c.id from closing_records c where c.tenant_id=${tenantId()} and c.year=${place.year} and c.part=${partOf(place)}
         and c.snapshot->>'artifact_type'='annual-close'
         order by c.version desc limit 1`,
     );
@@ -689,9 +727,9 @@ export class ClosingsService {
       ...(await readWorkflowRemoval(tx, 'closing', id)),
     };
   }
-  private async latest(tx: DbExecutor, year: number) {
+  private async latest(tx: DbExecutor, place: Place) {
     const result = await tx.execute(
-      sql`select id from closing_records where tenant_id=${tenantId()} and year=${year} order by version desc limit 1`,
+      sql`select id from closing_records where tenant_id=${tenantId()} and year=${place.year} and part=${partOf(place)} order by version desc limit 1`,
     );
     return result.rows[0] as { id: string } | undefined;
   }
@@ -706,13 +744,13 @@ export class ClosingsService {
   }
   private async calculate(
     tx: DbExecutor,
-    year: number,
+    key: ClosingKey,
     decisions: ClosingDecisionDto[],
     version: number,
     /** A stored preparation from before the guided closing stays one. */
     guided = true,
   ) {
-    const loaded = guided ? await this.annual.load(tx, year, version) : null;
+    const loaded = guided ? await this.annual.load(tx, key, version) : null;
     const annual = loaded?.supported ? loaded.annual : null;
     const adapter = new Proxy(this.database, {
       get(_target, key) {
@@ -721,25 +759,35 @@ export class ClosingsService {
       },
     });
     const calculator = new BilanzService(adapter);
-    const from = `${year}-01-01`,
-      to = `${year}-12-31`;
-    const opening = await calculator.trialBalance(`${year - 1}-12-31`);
+    const { year } = key;
+    const calendar = { year, from: `${year}-01-01`, to: `${year}-12-31` };
+    // The founding year has always been stored from January on.
+    const range: Omit<FiscalYear, 'short'> =
+      annual && !(annual.period.founding_year && isCalendarEnd(annual.period))
+        ? annual.period
+        : calendar;
+    const { from, to } = range;
+    const opening = await calculator.trialBalance(addDays(from, -1));
     const trial = await calculator.trialBalance(to);
     const balance = await calculator.balanceSheet(to);
     const income = await calculator.incomeStatement(from, to);
-    const reserve = await calculator.statutoryReserve(year);
-    const assets = await calculator.assetRegister(year);
+    const reserve = await calculator.statutoryReserve(range);
+    const assets = await calculator.assetRegister(annual?.period ?? year);
     const sourcesResult = await tx.execute(
-      sql`select closing_live_sources(${tenantId()}::uuid,${year}) as sources, current_date::text as today`,
+      sql`select current_date::text as today`,
     );
-    const { sources: liveSources, today: databaseDay } = sourcesResult
-      .rows[0] as { sources: Sources; today: string };
+    const { today: databaseDay } = sourcesResult.rows[0] as { today: string };
+    const liveSources = await closingLiveSources<Sources>(tx, range);
     // Later optional columns count only with a set value (see ustva/row-shape).
     const sources: Sources = {
       ...liveSources,
       bookings: shapeRows('bookings', liveSources.bookings),
       drafts: shapeRows('bookings', liveSources.drafts),
       documents: shapeRows('documents', liveSources.documents),
+      depreciations: shapeRows(
+        'asset_depreciations',
+        liveSources.depreciations,
+      ),
     };
     const monthly = await readMonthlyTaxReport(
       tx,
@@ -770,18 +818,13 @@ export class ClosingsService {
         ids: issue.ids.filter((id) => relevantIds.has(id)),
       }))
       .filter((issue) => issue.ids.length > 0);
-    const captureSources = await tx.execute(
-      sql`select closing_capture_sources(${tenantId()}::uuid,${year}) as capture`,
-    );
-    const { capture: persistent } = captureSources.rows[0] as {
-      capture: {
-        bookings: SourceRow[];
-        allocation_inputs?: SourceRow[];
-        policies: SourceRow[];
-        reviews: Array<SourceRow & { document_id: string; booking_id: string }>;
-        approval_blocking_ids: string[];
-      };
-    };
+    const persistent = await closingCaptureSources<{
+      bookings: SourceRow[];
+      allocation_inputs?: SourceRow[];
+      policies: SourceRow[];
+      reviews: Array<SourceRow & { document_id: string; booking_id: string }>;
+      approval_blocking_ids: string[];
+    }>(tx, to);
     persistent.bookings = shapeRows('bookings', persistent.bookings);
     if (Array.isArray(persistent.allocation_inputs))
       persistent.allocation_inputs = shapeRows(
@@ -1082,7 +1125,7 @@ export class ClosingsService {
     }));
     const carryforward = {
       status: 'unposted_proposal',
-      date: `${year + 1}-01-01`,
+      date: addDays(to, 1),
       accounts: trial.accounts
         .filter((a) => a.kind === 'aktiva' || a.kind === 'passiva')
         .map((a) => ({ number: a.number, balance: a.balance })),
@@ -1261,6 +1304,8 @@ export function nextStep(
   over: boolean,
 ): NextStep | null {
   const y = annual.period.year;
+  const at =
+    annual.period.part === undefined ? '' : ` --ends-on ${annual.period.to}`;
   const page = '/bookkeeping?tab=closing';
   // Without the resolution the accounts can be signed, but not deposited.
   const open = annual.items.find((i) => i.status === 'open');
@@ -1276,7 +1321,7 @@ export function nextStep(
       title: 'Geschäftsjahr abwarten',
       text: `Der Abschluss geht erst nach dem ${annual.period.to.split('-').reverse().join('.')}.`,
       link: page,
-      command: `openfibu closing year --year ${y}`,
+      command: `openfibu closing year --year ${y}${at}`,
     };
   if (
     !closing ||
@@ -1291,8 +1336,8 @@ export function nextStep(
         : 'Alles ist geprüft. Halte den Abschluss jetzt fest.',
       link: page,
       command: closing
-        ? `openfibu closing add --year ${y} --replaces-id ${closing.id} --reason "<grund>"`
-        : `openfibu closing add --year ${y} --reason "Jahresabschluss ${y}"`,
+        ? `openfibu closing add --year ${y}${at} --replaces-id ${closing.id} --reason "<grund>"`
+        : `openfibu closing add --year ${y}${at} --reason "Jahresabschluss ${y}"`,
     };
   const sign = signature(annual);
   if (sign && closing.status !== 'approved_preparation')
@@ -1313,7 +1358,7 @@ export function nextStep(
       link: page,
       command:
         pack.ready && (pack.key === 'ebilanz' || pack.key === 'opening_ebilanz')
-          ? `openfibu closing ebilanz --year ${y}${pack.key === 'ebilanz' ? '' : ' --report opening'}`
+          ? `openfibu closing ebilanz --year ${y}${at}${pack.key === 'ebilanz' ? '' : ' --report opening'}`
           : `openfibu closing submit ${closing.id} --package ${pack.key} --submitted-on <datum> --document-id <protokoll>`,
     };
   return null;

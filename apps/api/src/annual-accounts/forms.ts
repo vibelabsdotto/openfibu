@@ -1,3 +1,4 @@
+import type { YearLinks } from '../legal-forms/assessment';
 import { amountOf, detailKey, textOf, yesNo, type Answers } from './questions';
 import { balanceLayout } from './statements';
 import type { AccountShare, AnnualStatements } from './statements';
@@ -128,6 +129,76 @@ export interface FormInput {
   taxable: boolean;
   charity: CharityFacts | null;
   partner_income: readonly PartnerIncome[];
+  links: YearLinks;
+  /** Equity of the opening balance sheet, § 71 GmbHG. */
+  opening_equity: number | null;
+}
+
+/** Fiscal years of the assessment, as text. */
+const fiscalYearsText = (links: YearLinks): string =>
+  links.assessment.fiscal_years.map((y) => `${y.from} bis ${y.to}`).join('; ');
+
+/** Income of the fiscal years before this one in the same assessment. */
+const earlierRow = (input: FormInput): FormLine[] => {
+  const s = input.taxes.bridge.find((b) => b.key === 'earlier_years');
+  return s
+    ? [
+        row(null, s.label, s.amount, 'Abschlüsse davor', {
+          note: 'Für jedes Geschäftsjahr gibt es eine eigene Anlage. Die Werte stehen im Abschluss davor.',
+        }),
+      ]
+    : [];
+};
+
+/** § 11 KStG: assets at the end against assets at the beginning. */
+function windingUpSheet(input: FormInput): FormSheet {
+  const { links, taxes } = input;
+  const { assessment, liquidation } = links;
+  return {
+    key: 'winding_up',
+    title: 'Besteuerung der Abwicklung',
+    part: 'Abwicklung (§ 11 KStG)',
+    needed: true,
+    reason: 'Die Gesellschaft ist aufgelöst.',
+    lines: [
+      row(
+        null,
+        'Zeitraum',
+        `${assessment.from} bis ${assessment.to}`,
+        '§ 11 Abs. 1 KStG',
+        {
+          note: 'Höchstens drei Jahre, danach jedes Geschäftsjahr einzeln (R 11 Abs. 1 KStR). Das Finanzamt kann ihn anders festlegen.',
+        },
+      ),
+      row(null, 'Geschäftsjahre', fiscalYearsText(links), 'Stammdaten'),
+      row(
+        null,
+        'Liquidation beendet',
+        liquidation?.ended_on ?? 'Nein',
+        'Stammdaten',
+      ),
+      row(
+        null,
+        'Eigenkapital zu Beginn',
+        input.opening_equity,
+        'Eröffnungsbilanz',
+        {
+          optional: true,
+          note: 'Abwicklungs-Anfangsvermögen vor steuerlichen Abweichungen (§ 11 Abs. 4 KStG).',
+        },
+      ),
+      row(
+        null,
+        'Eigenkapital am Ende',
+        input.statements.equity.total,
+        'Bilanz',
+        {
+          note: 'Vor der Verteilung an die Gesellschafter (§ 11 Abs. 3 KStG).',
+        },
+      ),
+      row(null, 'Gewinn der Abwicklung', taxes.corporate.income, 'Überleitung'),
+    ],
+  };
 }
 
 const EUR = 10_000;
@@ -286,7 +357,7 @@ export function profitAssessmentForm(input: FormInput): FormSet {
         row(
           null,
           'Wirtschaftsjahr',
-          `${period.from} bis ${period.to}`,
+          fiscalYearsText(input.links),
           'Stammdaten',
         ),
         row(
@@ -545,7 +616,7 @@ export function corporateTaxForm(input: FormInput): FormSet {
         row(
           '14',
           'Wirtschaftsjahr',
-          `${period.from} bis ${period.to}`,
+          fiscalYearsText(input.links),
           'Stammdaten',
           period.short
             ? {}
@@ -640,6 +711,7 @@ export function corporateTaxForm(input: FormInput): FormSet {
               note: 'Steht nach Zeile 13. Die genaue Zeile ist ungeklärt.',
             }),
           ),
+        ...earlierRow(input),
         row('75', 'Verdeckte Gewinnausschüttungen', hidden, 'Frage', {
           optional: hidden !== null,
         }),
@@ -884,6 +956,7 @@ export function corporateTaxForm(input: FormInput): FormSet {
       ],
     },
     ...(traits.charitable ? [charitySheet(input)] : []),
+    ...(input.links.assessment.liquidation ? [windingUpSheet(input)] : []),
   ];
 
   const extra: TaxMissing[] = [];
@@ -920,6 +993,7 @@ export function tradeTaxForm(
     >;
     /** Without a balance sheet: where the profit comes from. */
     profit_source?: string;
+    links?: YearLinks;
   },
 ): FormSet {
   const { period, company, statements, taxes, answers, traits } = input;
@@ -987,7 +1061,9 @@ export function tradeTaxForm(
               row(
                 null,
                 'Rumpfjahr',
-                `${period.from} bis ${period.to}`,
+                input.links
+                  ? fiscalYearsText(input.links)
+                  : `${period.from} bis ${period.to}`,
                 'Stammdaten',
                 {
                   note: 'Zeile 34–38. Die genaue Zeile ist ungeklärt.',
@@ -1087,6 +1163,11 @@ export function tradeTaxForm(
         row(null, 'Messbetrag', t.base_amount, 'berechnet'),
         row(null, 'Hebesatz', t.rate, 'Stammdaten', { unit: 'percent' }),
         row(null, 'Gewerbesteuer', t.tax, 'berechnet'),
+        ...(t.years ?? []).map((y) =>
+          row(null, `Davon ${y.year}`, y.tax, 'berechnet', {
+            note: `${y.months} Monate, Gewerbeertrag ${(y.income / EUR).toLocaleString('de-DE', { minimumFractionDigits: 2 })} € (§ 16 GewStDV)`,
+          }),
+        ),
         row(
           null,
           'Verlustvortrag Ende des Jahres',

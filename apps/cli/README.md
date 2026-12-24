@@ -426,7 +426,7 @@ Alle neuen Journalbuchungen aus Rechnungen, Zahlungen, Korrekturen, Erstattungen
 
 ## Jahresabschluss
 
-Mit Bilanz und ohne (EÜR, Vereine, Eigentümergemeinschaft). `next` nennt immer den nächsten Schritt, `signature` was zu unterschreiben ist (`null`: nichts).
+Mit Bilanz und ohne (EÜR, Vereine, Eigentümergemeinschaft). Enden im selben Jahr mehrere Geschäftsjahre, wählt `--ends-on YYYY-MM-DD` eines über seinen letzten Tag. `next` nennt immer den nächsten Schritt, `signature` was zu unterschreiben ist (`null`: nichts).
 
 ```sh
 openfibu closing year --year 2026 --json

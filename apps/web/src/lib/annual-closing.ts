@@ -75,6 +75,8 @@ export type AnnualSubmission = {
   files: { name: string }[]
 }
 export type Deferral = { label: string; side: "prepaid" | "income"; account: string; amount: number }
+/** `amount` changes the result of the year, `earlier` the one of the years before. */
+export type Adjustment = { label: string; amount: number; position?: string; earlier?: number }
 export type Resolution = { prepared_on: string | null; adopted_on: string | null; place: string; other_reserves: number; distribution: number }
 export type AnnualFrozen = {
   id: string
@@ -91,6 +93,8 @@ export type EntryRule = { key: string; group: string; label: string; hint?: stri
 export type PartnerAmount = { partner_id: string; prior: number; special: number; share: number | null }
 type AnnualCommon = {
   year: number
+  /** Last days to choose from, where several fiscal years end in the year. */
+  choices?: string[]
   supported: true
   over: boolean
   labels: { item_groups: Record<string, string>; question_groups: Record<string, string> }
@@ -108,12 +112,14 @@ type AnnualCommon = {
   signature: { label: string; title: string; text: string; document: string } | null
   closing: AnnualFrozen | null
   submissions: AnnualSubmission[]
+  /** The E-Bilanz can be sent from here. */
+  ebilanz_sending?: boolean
   next: { title: string; text: string; link: string } | null
 }
 export type BalanceYear = AnnualCommon & {
   kind?: undefined
   resolution: Resolution | null
-  adjustments: { label: string; amount: number }[] | null
+  adjustments: Adjustment[] | null
   account_positions: Record<string, string>
   position_options: { number: string; name: string; options: { position: string; label: string }[] }[]
   deferrals: Deferral[] | null
@@ -132,14 +138,14 @@ export type CashYear = AnnualCommon & {
   asset_group_options: Record<string, string>
 }
 export type AnnualYear = BalanceYear | CashYear
-export type AnnualUnsupported = { year: number; supported: false; code: string; message: string }
+export type AnnualUnsupported = { year: number; choices?: undefined; supported: false; code: string; message: string }
 export type InputKind = "answers" | "adjustments" | "deferrals" | "account_positions" | "resolution" | "euer_lines" | "partner_amounts"
 
 export class AnnualClosingError extends Error {}
 
 const base = "/v1/closings"
 
-async function request<T>(path: string, method = "GET", body?: object): Promise<T> {
+export async function closingRequest<T>(path: string, method = "GET", body?: object, timeout = 60_000): Promise<T> {
   let response: Response
   try {
     response = await apiFetch(path, {
@@ -148,8 +154,8 @@ async function request<T>(path: string, method = "GET", body?: object): Promise<
       mode: "same-origin",
       redirect: "error",
       cache: "no-store",
-      signal: AbortSignal.timeout(60_000),
-      ...(body ? { body: JSON.stringify(body), headers: { "Content-Type": "application/json" } } : {}),
+      signal: AbortSignal.timeout(timeout),
+      ...(body instanceof FormData ? { body } : body ? { body: JSON.stringify(body), headers: { "Content-Type": "application/json" } } : {}),
     })
   } catch {
     throw new AnnualClosingError("Die Verbindung wurde unterbrochen. Lade neu und prüfe den Stand.")
@@ -166,25 +172,28 @@ async function request<T>(path: string, method = "GET", body?: object): Promise<
   )
 }
 
-const yearPath = (year: number) => `${base}/years/${year}`
-export const readAnnualYear = (year: number | null) =>
-  request<AnnualYear | AnnualUnsupported>(year === null ? `${base}/years` : yearPath(year))
-export const saveAnnualInput = (year: number, kind: InputKind, data: object) =>
-  request<AnnualYear>(`${yearPath(year)}/inputs`, "PUT", { kind, data })
-export const saveAnnualItem = (year: number, item: { key: string; status: ItemStatus; reason?: string; fingerprint?: string }) =>
-  request<AnnualYear>(`${yearPath(year)}/items`, "PUT", item)
-export const bookProposal = (year: number, key: string) =>
-  request<AnnualYear>(`${yearPath(year)}/proposals/${encodeURIComponent(key)}`, "POST")
-export const freezeAnnual = (year: number, reason: string, replaces?: string) =>
-  request<{ id: string }>(base, "POST", { year, reason, ...(replaces ? { replaces_id: replaces } : {}) })
+/** `ends_on` names one of several fiscal years that end in the same year. */
+export type YearKey = { year: number; ends_on?: string }
+export const keyOf = (data: AnnualYear): YearKey => ({ year: data.year, ...(data.choices?.length ? { ends_on: data.period.to } : {}) })
+export const yearPath = (key: YearKey, path = "") => `${base}/years/${key.year}${path}${key.ends_on ? `?ends_on=${key.ends_on}` : ""}`
+export const readAnnualYear = (key: YearKey | null) =>
+  closingRequest<AnnualYear | AnnualUnsupported>(key === null ? `${base}/years` : yearPath(key))
+export const saveAnnualInput = (year: YearKey, kind: InputKind, data: object) =>
+  closingRequest<AnnualYear>(yearPath(year, "/inputs"), "PUT", { kind, data })
+export const saveAnnualItem = (year: YearKey, item: { key: string; status: ItemStatus; reason?: string; fingerprint?: string }) =>
+  closingRequest<AnnualYear>(yearPath(year, "/items"), "PUT", item)
+export const bookProposal = (year: YearKey, key: string) =>
+  closingRequest<AnnualYear>(yearPath(year, `/proposals/${encodeURIComponent(key)}`), "POST")
+export const freezeAnnual = (year: YearKey, reason: string, replaces?: string) =>
+  closingRequest<{ id: string }>(base, "POST", { ...year, reason, ...(replaces ? { replaces_id: replaces } : {}) })
 export const signAnnual = (id: string, documentId: string, reference: string, label: string) =>
-  request<{ id: string }>(`${base}/${id}/events`, "POST", {
+  closingRequest<{ id: string }>(`${base}/${id}/events`, "POST", {
     type: "approved_preparation", document_id: documentId, reference, note: `${label}, unterschrieben`,
   })
 export const submitAnnual = (id: string, input: { package: string; submitted_on: string; document_id: string; reference?: string }) =>
-  request<AnnualYear>(`${base}/${id}/submissions`, "POST", input)
+  closingRequest<AnnualYear>(`${base}/${id}/submissions`, "POST", input)
 
-export const draftFileUrl = (year: number, name: string) => `${yearPath(year)}/files/${encodeURIComponent(name)}`
+export const draftFileUrl = (year: YearKey, name: string) => yearPath(year, `/files/${encodeURIComponent(name)}`)
 export const closingFileUrl = (id: string, name: string) => `${base}/${id}/files/${encodeURIComponent(name)}`
 export const submissionFileUrl = (id: string, name: string) => `${base}/submissions/${id}/files/${encodeURIComponent(name)}`
 

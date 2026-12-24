@@ -75,6 +75,8 @@ const RESERVE_REASONS: Record<string, string> = {
 
 export interface ProposalInput {
   year: number;
+  /** See `FiscalYear.part`. */
+  part?: number;
   from: string;
   to: string;
   chart: ReadonlySet<string>;
@@ -92,8 +94,13 @@ export interface ProposalInput {
   before_taxes_done: boolean;
 }
 
+/** Start of the document numbers of a closing. A second fiscal year in the same
+ * calendar year has numbers of its own. */
+export const closingPrefix = (range: { year: number; part?: number }): string =>
+  `JA${range.year}${range.part ? `/${range.part + 1}` : ''}-`;
+
 export function bookingProposals(input: ProposalInput): BookingProposal[] {
-  const { year, taxes } = input;
+  const { taxes } = input;
   const result: BookingProposal[] = [];
   const add = (
     p: Pick<
@@ -104,7 +111,7 @@ export function bookingProposals(input: ProposalInput): BookingProposal[] {
      * shrink when the entry is posted. */
     fixed: boolean,
   ) => {
-    const document_number = `JA${year}-${p.key.toUpperCase()}`;
+    const document_number = `${closingPrefix(input)}${p.key.toUpperCase()}`;
     const entry = input.booked.get(document_number);
     if (fixed && entry && entry.status !== 'draft' && entry.amount === p.amount)
       return;

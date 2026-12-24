@@ -3,6 +3,7 @@ import { amountOf, partnerQuestionKey, type Answers } from './questions';
 import { annualStatements, type AccountBalance } from './statements';
 import {
   corporateTaxes,
+  type EarlierResult,
   type TaxInputs,
   type TaxMissing,
   type TaxResult,
@@ -66,6 +67,20 @@ export interface PartnerIncome {
   trade_base: number;
 }
 
+/** Earlier fiscal years of the same assessment, as their closings state them. */
+export interface EarlierYears {
+  from: string;
+  to: string;
+  /** The company was founded in one of them. */
+  founding: boolean;
+  result: EarlierResult;
+  /** Differs from the income only where a part is taxed elsewhere. */
+  trade_income: number;
+  partner_income: PartnerIncome[];
+  /** Equity of the opening balance sheet of a winding up. */
+  opening_equity: number | null;
+}
+
 /** Above the limit the business of a charitable body is taxed. */
 export const businessTaxed = (charity: CharityFacts | null): boolean =>
   charity !== null && charity.business_income > charity.business_limit;
@@ -105,6 +120,7 @@ export function closingTaxes(
     /** Result shares of the general partners of a KGaA. */
     general_partners: number;
     charity: CharityFacts | null;
+    earlier?: EarlierYears | null;
   },
 ): TaxResult {
   const corporate = isCorporateTaxed(traits);
@@ -127,6 +143,18 @@ export function closingTaxes(
     );
   }
   const trade = traits.trade_tax !== 'no';
+  const kgaa = traits.capital === 'share_capital_with_partners';
+  const earlier = facts.earlier ?? null;
+  const generalPartners =
+    facts.general_partners +
+    (kgaa && earlier ? earlier.trade_income - earlier.result.income : 0);
+  if (earlier)
+    inputs = {
+      ...inputs,
+      earlier: kgaa
+        ? { ...earlier.result, income: earlier.trade_income }
+        : earlier.result,
+    };
   const extra: TaxInputs['balance_adjustments'] = [];
   const missing: TaxMissing[] = [];
   if (!corporate && hasPartners(traits)) {
@@ -188,7 +216,10 @@ export function closingTaxes(
         ...extra,
         {
           label: 'Nicht im wirtschaftlichen Geschäftsbetrieb',
-          amount: (economic ?? 0) - result.corporate.income,
+          amount:
+            (economic ?? 0) +
+            (earlier?.trade_income ?? 0) -
+            result.corporate.income,
         },
       ]),
     );
@@ -198,9 +229,9 @@ export function closingTaxes(
       to_book: { ...result.to_book, trade: other.to_book.trade },
     };
   }
-  if (facts.general_partners) {
+  if (generalPartners) {
     // § 9 Abs. 1 Nr. 1 KStG, added back by § 8 Nr. 4 GewStG.
-    const part = facts.general_partners;
+    const part = generalPartners;
     const reduced = corporateTaxes({
       ...inputs,
       balance_adjustments: inputs.balance_adjustments && [
@@ -330,6 +361,7 @@ export function partnerIncome(
   taxes: TaxResult,
   owners: readonly ShareOwner[],
   answers: Answers,
+  earlier: EarlierYears | null = null,
 ): PartnerIncome[] {
   if (!owners.length) return [];
   const part = (kind: 'special_result' | 'remuneration', id: string) =>
@@ -340,6 +372,7 @@ export function partnerIncome(
   }));
   const pool = fullCents(
     taxes.corporate.income -
+      (earlier?.result.income ?? 0) -
       own.reduce((a, o) => a + o.special + o.remuneration, 0),
   );
   const weights = shareWeights(owners);
@@ -353,15 +386,23 @@ export function partnerIncome(
   );
   // § 35 Abs. 2 Satz 2 EStG: by the general key, without advance shares.
   const base = splitByWeights(fullCents(taxes.trade.base_amount), weights);
-  return owners.map((o, i) => ({
-    id: o.id,
-    name: o.name,
-    role: o.role,
-    share: shares[i].amount,
-    ...own[i],
-    total: shares[i].amount + own[i].special + own[i].remuneration,
-    trade_base: base[i].amount,
-  }));
+  return owners.map((o, i) => {
+    const before = earlier?.partner_income.find((p) => p.id === o.id);
+    return {
+      id: o.id,
+      name: o.name,
+      role: o.role,
+      share: shares[i].amount + (before?.share ?? 0),
+      special: own[i].special + (before?.special ?? 0),
+      remuneration: own[i].remuneration + (before?.remuneration ?? 0),
+      total:
+        shares[i].amount +
+        own[i].special +
+        own[i].remuneration +
+        (before?.total ?? 0),
+      trade_base: base[i].amount,
+    };
+  });
 }
 
 /** § 709 Abs. 3 BGB: agreed shares, then contributions, then equal parts. */

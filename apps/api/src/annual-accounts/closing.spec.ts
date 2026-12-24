@@ -1,7 +1,10 @@
+import { yearLinks } from '../legal-forms/assessment';
+import { fiscalYears } from '../legal-forms/profile';
 import { fromMinor, toMinor } from '../money';
 import {
   closingFacts,
   composeClosing,
+  earlierYears,
   type AnnualClosing,
   type ClosingFacts,
 } from './closing';
@@ -72,6 +75,13 @@ const balances = (books: Books): AccountBalance[] =>
     closing: eur(opening) + eur(movement),
   }));
 
+const PROFILES = [
+  {
+    valid_from: '2026-07-01',
+    founded_on: '2026-07-01',
+    fiscal_year_start_month: 1,
+  },
+];
 const founding = (books: Books): ClosingFacts => ({
   period: {
     year: 2026,
@@ -81,6 +91,14 @@ const founding = (books: Books): ClosingFacts => ({
     founding_year: true,
   },
   previous_period: null,
+  links: yearLinks(PROFILES, {
+    year: 2026,
+    from: '2026-07-01',
+    to: '2026-12-31',
+    short: true,
+  }),
+  earlier: null,
+  revenue_twelve_months: null,
   company: COMPANY,
   company_issues: [],
   partners: [
@@ -515,6 +533,12 @@ describe('closing of the year after a loss', () => {
       founding_year: false,
     },
     previous_period: { from: '2026-07-01', to: '2026-12-31' },
+    links: yearLinks(PROFILES, {
+      year: 2027,
+      from: '2027-01-01',
+      to: '2027-12-31',
+      short: false,
+    }),
     previous_balances: balances({
       '1800': [0, 500],
       '2900': [0, -1_000],
@@ -577,7 +601,7 @@ describe('closing of the year after a loss', () => {
       ...facts,
       items: [
         ...facts.items,
-        ...['vat', 'corporate_tax'].map((key) => ({
+        ...['vat', 'corporate_tax', 'ebilanz'].map((key) => ({
           key: `package:${key}`,
           status: 'not_applicable' as const,
           reason: 'Macht die Steuerberatung.',
@@ -588,6 +612,199 @@ describe('closing of the year after a loss', () => {
     expect(pack(elsewhere, 'vat').needed).toBe(false);
     // Only what cannot be computed here may be handed over.
     expect(pack(elsewhere, 'corporate_tax').needed).toBe(true);
+    // Skipped before its taxonomy was stored: a signed version stays valid.
+    expect(pack(elsewhere, 'ebilanz')).toMatchObject({
+      needed: false,
+      can_skip: true,
+    });
     expect(elsewhere.submission_ready).toBe(true);
+  });
+});
+
+describe('fiscal years that are taxed together', () => {
+  // October to September, from October 2026 on the calendar year.
+  const profiles = [
+    {
+      valid_from: '2024-10-01',
+      founded_on: '2024-10-01',
+      fiscal_year_start_month: 10,
+    },
+    {
+      valid_from: '2026-10-01',
+      founded_on: '2024-10-01',
+      fiscal_year_start_month: 1,
+    },
+  ];
+  const carried: Answers = {
+    ...ANSWERS,
+    closing_costs: 0,
+    loss_lost: 0,
+    corporate_loss_carryforward: 0,
+    trade_loss_carryforward: 0,
+    contribution_account: 0,
+    corporate_donation_carryforward: 0,
+    trade_donation_carryforward: 0,
+  };
+  const at = (part: number, books: Books): ClosingFacts => {
+    const range = fiscalYears(profiles, 2026)[part];
+    return {
+      ...founding(books),
+      traits: firstTraits(false),
+      period: { ...range, founding_year: false },
+      links: yearLinks(profiles, range),
+      opening_day: null,
+      previous_balances: [],
+      answers: carried,
+      vat: null,
+    };
+  };
+
+  it('adds the short year to the year before and books only the difference', () => {
+    // Year to September: 10,000. Corporate tax 1,500, solidarity 82.50,
+    // trade tax 10,000 x 3.5 % = 350 x 410 % = 1,435.
+    const first = composeClosing(
+      at(0, { '1800': [0, 11_000], '2900': [-1_000, 0], '4400': [0, -10_000] }),
+    );
+    expect(first.period).toMatchObject({
+      from: '2025-10-01',
+      to: '2026-09-30',
+      part: 0,
+    });
+    expect(first.taxes.to_book).toEqual({
+      corporate: eur(1_500),
+      solidarity: eur(82.5),
+      trade: eur(1_435),
+    });
+    // The returns come with the last fiscal year of 2026.
+    expect(first.packages.map((p) => p.key)).toEqual([
+      'ebilanz',
+      'vat',
+      'register',
+    ]);
+    expect(first.forms.find((f) => f.key === 'vat')?.title).toBe(
+      'Umsatzsteuer 2025',
+    );
+
+    // October to December: 5,050, together 15,050. Corporate tax 2,257.50,
+    // cut to 2,257; solidarity 124.135, cut to 124.13; trade tax 15,000 x
+    // 3.5 % = 525 x 410 % = 2,152.50.
+    const second = composeClosing({
+      ...at(1, { '1800': [11_000, 5_050], '4400': [-10_000, -5_050] }),
+      earlier: earlierYears(first),
+    });
+    expect(second.taxes.corporate).toMatchObject({
+      income: eur(15_050),
+      tax: eur(2_257),
+    });
+    expect(second.taxes.trade.tax).toBe(eur(2_152.5));
+    // Less what the first closing asked for, booked or not.
+    expect(second.taxes.to_book).toEqual({
+      corporate: eur(2_257),
+      solidarity: eur(124.13),
+      trade: eur(2_152.5),
+    });
+    expect(second.packages.map((p) => p.key)).toEqual([
+      'ebilanz',
+      'corporate_tax',
+      'trade_tax',
+      'vat',
+      'register',
+    ]);
+  });
+});
+
+describe('winding up of a GmbH', () => {
+  const profiles = [
+    {
+      valid_from: '2020-01-01',
+      founded_on: '2020-01-01',
+      fiscal_year_start_month: 1,
+      legal_form: 'gmbh',
+    },
+    {
+      valid_from: '2026-05-15',
+      founded_on: '2020-01-01',
+      fiscal_year_start_month: 1,
+      legal_form: 'gmbh',
+      in_liquidation: true,
+      extras: { liquidation_ended_on: '2027-05-14' },
+    },
+  ];
+
+  it('spreads the trade income over the months of the calendar years', () => {
+    const [range] = fiscalYears(profiles, 2027);
+    // Bank 40,000 before; 12,000 earned until the end.
+    const closing = composeClosing({
+      ...founding({
+        '1800': [40_000, 12_000],
+        '2900': [-25_000, 0],
+        '2970': [-15_000, 0],
+        '4400': [0, -12_000],
+      }),
+      traits: { ...firstTraits(false), in_liquidation: true },
+      period: { ...range, founding_year: false },
+      links: yearLinks(profiles, range),
+      share_capital: eur(25_000),
+      company: { ...COMPANY, legal_form: 'GmbH', legal_form_key: 'gmbh' },
+      opening_day: [
+        { number: '1800', name: 'Bank', balance: eur(40_000) },
+        { number: '2900', name: 'Gezeichnetes Kapital', balance: eur(-25_000) },
+        { number: '2970', name: 'Gewinnvortrag', balance: eur(-15_000) },
+      ],
+      answers: {
+        ...ANSWERS,
+        loss_lost: 0,
+        corporate_loss_carryforward: 0,
+        trade_loss_carryforward: 0,
+        corporate_donation_carryforward: 0,
+        trade_donation_carryforward: 0,
+        contribution_account: 0,
+      },
+    });
+    expect(closing.links?.assessment).toMatchObject({
+      from: '2026-05-15',
+      to: '2027-05-14',
+      liquidation: true,
+      final: true,
+    });
+    // May to December 8 months, January to May 5: 12,000 x 8 / 13 = 7,384.61
+    // -> 7,300 x 3.5 % = 255.50, rounded down 255 x 410 % = 1,045.50;
+    // 4,615.39 -> 4,600 -> 161 -> 660.10.
+    expect(
+      closing.taxes.trade.years?.map((y) => [
+        y.year,
+        fromMinor(y.income),
+        fromMinor(y.tax!),
+      ]),
+    ).toEqual([
+      [2026, 7_384.61, 1_045.5],
+      [2027, 4_615.39, 660.1],
+    ]);
+    expect(closing.taxes.trade.tax).toBe(eur(1_705.6));
+    expect(closing.taxes.corporate.tax).toBe(eur(1_800));
+    // The winding up starts without a result of its own.
+    expect(closing.opening_statements?.equity).toMatchObject({
+      net_income: 0,
+      total: eur(40_000),
+    });
+    expect(
+      closingEBilanz(closing, 'opening', '2027-06-01')?.report,
+    ).toMatchObject({
+      kind: 'liquidation_opening',
+      period: { from: '2026-05-15', to: '2026-05-15' },
+    });
+    expect(closingEBilanz(closing, 'annual', '2027-06-01')?.report.kind).toBe(
+      'liquidation_closing',
+    );
+    expect(
+      closing.items
+        .filter((i) => i.key.startsWith('liquidation_'))
+        .map((i) => i.key),
+    ).toEqual([
+      'liquidation_opening',
+      'liquidation_creditors',
+      'liquidation_end',
+      'liquidation_vat',
+    ]);
   });
 });
