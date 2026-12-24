@@ -3,6 +3,8 @@
 import * as React from "react"
 import Link from "@/lib/navigation"
 import { usePathname } from "@/lib/navigation"
+import { useQueryClient } from "@tanstack/react-query"
+import { useRouter } from "@tanstack/react-router"
 import {
   ArrowRightLeftIcon,
   BookOpenIcon,
@@ -42,7 +44,7 @@ const navigation = [
   { href: "/bookkeeping", label: "Buchhaltung", icon: BookOpenIcon },
   { href: "/reports", label: "Steuern", icon: ChartNoAxesCombinedIcon },
   { href: "/contacts", label: "Kontakte", icon: ContactRoundIcon },
-]
+] as const
 
 const noSubscription = () => () => {}
 
@@ -54,8 +56,32 @@ function useIsApplePlatform() {
   )
 }
 
+/** Loads the code of the main pages once the open page has its data, so a click only waits for data. */
+function useIdlePages() {
+  const router = useRouter()
+  const queryClient = useQueryClient()
+  React.useEffect(() => {
+    const pages = navigation.map((item) => router.routesByPath[item.href])
+    let stopped = false
+    const next = async () => {
+      while (!stopped && pages.length) {
+        await new Promise((resolve) => setTimeout(resolve, 100))
+        // A chunk that fails here is requested again by the click.
+        if (!queryClient.isFetching()) await router.loadRouteChunk(pages.shift()!)?.catch(() => undefined)
+      }
+    }
+    if (document.readyState === "complete") void next()
+    else window.addEventListener("load", next, { once: true })
+    return () => {
+      stopped = true
+      window.removeEventListener("load", next)
+    }
+  }, [router, queryClient])
+}
+
 export function AppSidebar({ user, ...props }: React.ComponentProps<typeof Sidebar> & { user: SessionUser }) {
   const pathname = usePathname()
+  useIdlePages()
   const { state, isMobile, openMobile, setOpenMobile } = useSidebar()
   const apple = useIsApplePlatform()
   const collapsed = !isMobile && state === "collapsed"
