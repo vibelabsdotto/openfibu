@@ -656,7 +656,7 @@ export class AnnualService {
         management_label: profile.in_liquidation
           ? form.reserve === 'aktg'
             ? 'Abwickler'
-            : 'Liquidatoren'
+            : 'Liquidator'
           : (form.organs.management ?? 'Inhaber'),
         shareholder_label: form.organs.partners ?? 'Gesellschafter',
         assembly: form.organs.assembly,

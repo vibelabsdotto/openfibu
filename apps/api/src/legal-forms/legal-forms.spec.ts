@@ -134,6 +134,14 @@ describe('tax properties', () => {
       trade_tax: 'yes',
       trade_tax_allowance: 0,
     });
+    // § 11 Abs. 1 Satz 3 Nr. 2 with § 3 Nr. 6 GewStG
+    expect(
+      taxProperties({
+        legal_form: 'gmbh',
+        activity: 'commercial',
+        charitable: true,
+      })?.trade_tax_allowance,
+    ).toBe(5_000);
   });
 });
 

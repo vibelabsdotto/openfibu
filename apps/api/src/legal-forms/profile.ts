@@ -228,6 +228,7 @@ export function taxProperties(profile: {
   legal_form: string;
   activity: Activity;
   corporate_tax_option?: boolean;
+  charitable?: boolean;
 }): TaxProperties | undefined {
   const form = findLegalForm(profile.legal_form);
   if (!form) return undefined;
@@ -248,7 +249,13 @@ export function taxProperties(profile: {
     income_tax: option ? 'corporate' : form.income_tax,
     trade_tax: tradeTax,
     trade_tax_allowance:
-      option || tradeTax === 'no' ? 0 : form.trade_tax_allowance,
+      option || tradeTax === 'no'
+        ? 0
+        : // § 11 Abs. 1 Satz 3 Nr. 2 GewStG names the charitable bodies of
+          // § 3 Nr. 6, a gGmbH among them.
+          profile.charitable && form.income_tax === 'corporate'
+          ? 5_000
+          : form.trade_tax_allowance,
     corporate_tax_allowance: form.corporate_tax_allowance,
     cash_vat: !form.vat
       ? 'none'
