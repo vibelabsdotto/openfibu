@@ -15,7 +15,13 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { RefreshButton } from "@/components/refresh-button"
 import { formatMinor } from "@/lib/format"
 import { filingState, filingSubmittedAt, kz83, type TaxMethod } from "@/lib/ustva"
+import { useDashboardResource } from "@/components/dashboard/use-dashboard-resource"
+import { periodEnd, profileAt, vatMethodLabels, vatPeriodLabels } from "@/lib/company-tax"
+import type { CompanyProfileState } from "@/lib/legal-forms"
 import { BalanceSection } from "./balance-section"
+import { DeadlinesSection } from "./deadlines"
+import { ForecastSection } from "./forecast-section"
+import { PeriodHints, VatStatus } from "./vat-status"
 import { EuerSection } from "./euer-section"
 import { useFilings } from "./use-filings"
 import { useUstva, useUstvaYears } from "./use-ustva"
@@ -24,7 +30,7 @@ import { UstvaReview } from "./ustva-review"
 import { UstvaTable } from "./ustva-table"
 import { Z3ExportSection } from "./z3-export-section"
 
-export const reportTabs = ["ustva", "balance", "euer", "z3"] as const
+export const reportTabs = ["ustva", "balance", "euer", "z3", "deadlines", "forecast"] as const
 export type ReportTab = typeof reportTabs[number]
 const months = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"]
 const quarters = ["Jan – Mär", "Apr – Jun", "Jul – Sep", "Okt – Dez"]
@@ -35,22 +41,41 @@ function periodLabel(period: string) {
   return `${quarter ? quarters[Number(quarter[1]) - 1] : months[Number(period.slice(5, 7)) - 1]} ${period.slice(0, 4)}`
 }
 
-export function TaxesPage({ userId, initialYear, initialTab, initialPeriod }: { userId: string; initialYear: number; initialTab: ReportTab; initialPeriod: string }) {
+/** Ended period that has to be reported next. Only 2026 has a checked form. */
+function lastEndedPeriod(today: string, monthly: boolean) {
+  const month = today < "2026-02-01" ? 1 : today >= "2027-01-01" ? 13 : Number(today.slice(5, 7))
+  return monthly
+    ? `2026-${String(Math.max(1, month - 1)).padStart(2, "0")}`
+    : `2026-Q${Math.max(1, Math.ceil(month / 3) - 1)}`
+}
+
+export function TaxesPage({ userId, initialYear, initialTab, initialPeriod, today }: { userId: string; initialYear: number; initialTab: ReportTab; initialPeriod: string | null; today: string }) {
   const urlFilters=useFilters()
   const [tab, setTab] = useState<ReportTab>(initialTab)
-  const [period, setPeriod] = useState(initialPeriod)
-  const [method, setMethod] = useState<TaxMethod>("soll")
-  const [comparing, setComparing] = useState(!period.includes("Q"))
+  const [chosenPeriod, setPeriod] = useState(initialPeriod)
+  const [chosenMethod, setMethod] = useState<TaxMethod | null>(null)
+  const [compare, setComparing] = useState<boolean | null>(null)
+  const [showReturn, setShowReturn] = useState(false)
   const [revision, setRevision] = useState(0)
+  const company = useDashboardResource<CompanyProfileState>("/v1/company-profile", revision)
+  const profiles = company.data?.profiles ?? []
+  // Without a profile: accrual basis and quarters, as an assumption.
+  const profile = profileAt(profiles, periodEnd(chosenPeriod ?? lastEndedPeriod(today, false)))
+  const base = { method: profile?.vat_method ?? "soll", frequency: profile?.vat_period === "monthly" ? "month" : "quarter" } as const
+  const period = chosenPeriod ?? lastEndedPeriod(today, base.frequency === "month")
+  const method = chosenMethod ?? base.method
   const [filingsRevision, setFilingsRevision] = useState(0)
   const [review, setReview] = useState<{ key: string; opener: HTMLElement } | null>(null)
   const frequency = period.includes("Q") ? "quarter" : "month"
-  // Annahme bis zum Steuerprofil: Sollversteuerung, vierteljährlich. Alles andere ist ein Vergleich.
-  const comparison = method !== "soll" || frequency !== "quarter"
+  const comparison = method !== base.method || frequency !== base.frequency
+  const comparing = compare ?? comparison
+  const noReturn = !!profile && (profile.vat_status !== "regular" || profile.vat_period === "yearly")
+  // A small business has no numbers to switch through, unless it once charged VAT.
+  const onlyStatus = noReturn && !showReturn
   const label = periodLabel(period)
   const year = period.slice(0, 4)
   const years = useUstvaYears(userId, year)
-  const resource = useUstva(userId, period, method, revision)
+  const resource = useUstva(userId, period, method, revision, !company.loading && !onlyStatus)
   const filings = useFilings(userId, filingsRevision)
   const report = resource.data
   const reviewKey = `${resource.identity}:${period}:${method}:${revision}:${report?.snapshot_hash ?? ""}`
@@ -78,8 +103,8 @@ export function TaxesPage({ userId, initialYear, initialTab, initialPeriod }: { 
   }
   function stopComparing() {
     setComparing(false)
-    setMethod("soll")
-    if (frequency === "month") chooseFrequency("quarter")
+    setMethod(null)
+    if (frequency !== base.frequency) chooseFrequency(base.frequency)
   }
   const openReview = (opener: HTMLElement) => setReview({ key: reviewKey, opener })
   function recalculate() {
@@ -101,15 +126,20 @@ export function TaxesPage({ userId, initialYear, initialTab, initialPeriod }: { 
             <TabsTrigger value="balance" className="h-auto flex-none">Bilanz und GuV</TabsTrigger>
             <TabsTrigger value="euer" className="h-auto flex-none">EÜR</TabsTrigger>
             <TabsTrigger value="z3" className="h-auto flex-none">Z3-Export</TabsTrigger>
+            <TabsTrigger value="deadlines" className="h-auto flex-none">Termine</TabsTrigger>
+            <TabsTrigger value="forecast" className="h-auto flex-none">Vorschau</TabsTrigger>
           </TabsList>
         </div>
         <TabsContent value="ustva" className="flex min-w-0 flex-col gap-5">
           <h2 className="sr-only">Umsatzsteuervoranmeldung</h2>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-sm text-muted-foreground">Annahme: Sollversteuerung, vierteljährlich. Nicht gespeichert.</p>
+          {noReturn && <VatStatus date={periodEnd(period)} showing={showReturn} onToggle={() => setShowReturn((value) => !value)} revision={revision} retry={recalculate} />}
+          {(!onlyStatus || profiles.some((item) => item.vat_status === "regular")) && <>
+          {!onlyStatus && <PeriodHints revision={revision} />}
+          {!onlyStatus && <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm text-muted-foreground">{profile ? <>{vatMethodLabels[base.method]}, {vatPeriodLabels[profile.vat_period]}. <Link href="/settings/company" className="underline underline-offset-4">Ändern</Link></> : "Annahme: Sollversteuerung, vierteljährlich. Nicht gespeichert."}</p>
             <Button variant="ghost" size="sm" aria-expanded={comparing} onClick={() => comparing ? stopComparing() : setComparing(true)}>{comparing ? "Vergleich beenden" : "Anders rechnen"}</Button>
-          </div>
-          {comparing && <div className="flex flex-col gap-3 rounded-lg border border-dashed p-3">
+          </div>}
+          {comparing && !onlyStatus && <div className="flex flex-col gap-3 rounded-lg border border-dashed p-3">
             <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
               <Field className="w-auto">
                 <FieldLabel id="tax-frequency-label">Meldezeitraum</FieldLabel>
@@ -126,7 +156,7 @@ export function TaxesPage({ userId, initialYear, initialTab, initialPeriod }: { 
                 </ToggleGroup>
               </Field>
             </div>
-            <p className="text-xs text-muted-foreground">Nur zum Vergleich. Abgeben kannst du mit der Annahme.</p>
+            <p className="text-xs text-muted-foreground">Nur zum Vergleich. Abgeben kannst du {profile ? "so, wie es bei deinem Unternehmen hinterlegt ist" : "mit der Annahme"}.</p>
           </div>}
           <Tabs value={period} onValueChange={(next) => { if (periods.some((item) => item.value === next)) choosePeriod(next as string) }} className="min-w-0 gap-5">
             {years.length > 1 && <ToggleGroup aria-label="Jahr" variant="outline" value={[year]} onValueChange={(next) => { if (next[0] && years.includes(next[0])) chooseYear(next[0]) }}>
@@ -137,7 +167,7 @@ export function TaxesPage({ userId, initialYear, initialTab, initialPeriod }: { 
                 {item.label}{submittedPeriods.has(item.value) && <><CheckIcon aria-hidden className="text-muted-foreground" /><span className="sr-only">, gemeldet</span></>}
               </TabsTrigger>)}
             </TabsList>
-            <TabsContent value={period} className="flex min-w-0 flex-col gap-5">
+            {!onlyStatus && <TabsContent value={period} className="flex min-w-0 flex-col gap-5">
               <Card>
                 <CardHeader>
                   <CardDescription className="col-start-1">{value && value.value < 0 ? "Überschuss" : "Zahllast"} {label} (Kz 83)</CardDescription>
@@ -167,8 +197,9 @@ export function TaxesPage({ userId, initialYear, initialTab, initialPeriod }: { 
                     {report.source_rows.length === 0 && !report.monthly_services?.sources.length && <p role="status" className="text-sm text-muted-foreground">In diesem Zeitraum gibt es keine Buchungen. Alle Positionen stehen auf 0,00 €.</p>}
                     <UstvaTable report={report} label={label} />
                   </>}
-            </TabsContent>
+            </TabsContent>}
           </Tabs>
+          </>}
         </TabsContent>
         <TabsContent value="balance" className="min-w-0">
           <BalanceSection userId={userId} initialYear={initialYear} />
@@ -179,6 +210,8 @@ export function TaxesPage({ userId, initialYear, initialTab, initialPeriod }: { 
         <TabsContent value="z3" className="min-w-0">
           <Z3ExportSection userId={userId} />
         </TabsContent>
+        <TabsContent value="deadlines" className="min-w-0"><DeadlinesSection /></TabsContent>
+        <TabsContent value="forecast" className="min-w-0"><ForecastSection initialYear={initialYear} /></TabsContent>
       </Tabs>
       {report && review?.key === reviewKey && <UstvaReview key={reviewKey} userId={userId} report={report} label={label} opener={review.opener} onClosed={() => setReview(null)}
         owner={filings.owner} filings={filings.filings} locked={filings.locked} state={state} comparison={comparison} onRecorded={() => setFilingsRevision((current) => current + 1)}
