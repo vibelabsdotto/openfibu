@@ -88,6 +88,9 @@ export const INPUT_KINDS = [
   'deferrals',
   'account_positions',
   'resolution',
+  // Without a balance sheet.
+  'euer_lines',
+  'partner_amounts',
 ] as const;
 export class ClosingYearDto {
   @Transform(integer) @IsInt() @Min(1900) @Max(9998) year!: number;
@@ -101,7 +104,8 @@ export class ClosingProposalDto extends ClosingYearDto {
 export class ClosingFileDto extends ClosingIdDto {
   @Matches(/^[\w.-]{1,120}$/) name!: string;
 }
-/** Money in EUR as entered. answers and account_positions are merged into what
+/** Money in EUR as entered. account_positions holds positions of the E-Bilanz
+ * or, without a balance sheet, groups of the Anlage AVEÜR. answers and account_positions are merged into what
  * is stored, null removes an entry; the other kinds replace it. */
 export class ClosingInputDto {
   @IsIn(INPUT_KINDS) kind!: (typeof INPUT_KINDS)[number];

@@ -126,7 +126,6 @@ export interface CashFacts {
     accounts: Array<{ account: string; name: string; amount: number }>;
     form: EuerForm | null;
     ten_days: TenDayNote[];
-    issues: Array<{ message: string; count: number }>;
   } | null;
   /** All cash effects of the year, for the statement of accounts. */
   overview: {
@@ -192,6 +191,11 @@ export interface CashClosing {
   accounts_ready: boolean;
   submission_ready: boolean;
 }
+
+/** Versions from before this kind existed carry none: they have a balance
+ * sheet. */
+export const isCashClosing = (closing: object): closing is CashClosing =>
+  'kind' in closing && closing.kind === 'cash';
 
 export function composeCashClosing(facts: CashFacts): CashClosing {
   const { period, rules, answers, company } = facts;
@@ -550,7 +554,9 @@ export function composeCashClosing(facts: CashFacts): CashClosing {
     company,
     profit,
     asset_schedule: schedule,
-    partners: shares ?? [],
+    // The people stay visible while the entered shares do not add up yet.
+    partners:
+      shares ?? partnerResults(profit!.profit, facts.partners, []) ?? [],
     answers,
   };
   return {

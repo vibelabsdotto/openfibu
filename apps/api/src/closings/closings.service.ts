@@ -30,6 +30,16 @@ import {
   taxRuleVersionSetSupported,
 } from '../common/tax-cases';
 import { BilanzService } from '../bilanz/bilanz.service';
+import {
+  cashClosingFacts,
+  isCashClosing,
+  type CashClosing,
+} from '../annual-accounts/cash-closing';
+import {
+  ASSET_GROUPS,
+  ENTRY_GROUPS,
+  entriesFor,
+} from '../annual-accounts/cash-profit';
 import { closingFacts, type AnnualClosing } from '../annual-accounts/closing';
 import { writeAudit, type DbExecutor } from '../common/audit';
 import { today } from '../legal-forms/legal-forms.service';
@@ -98,7 +108,7 @@ interface Snapshot extends Record<string, unknown> {
   blocking_issues: Blocker[];
   originals: Array<Omit<Original, 'content_base64'>>;
   /** Only in `annual-close`: the whole closing as it was frozen. */
-  annual?: AnnualClosing;
+  annual?: AnnualClosing | CashClosing;
 }
 export interface ClosingSubmission {
   id: string;
@@ -170,11 +180,28 @@ export function canonicalJson(value: unknown): string {
 }
 const hash = (value: unknown) =>
   createHash('sha256').update(canonicalJson(value)).digest('hex');
+const annualFacts = (annual: AnnualClosing | CashClosing) =>
+  isCashClosing(annual) ? cashClosingFacts(annual) : closingFacts(annual);
 /** A new wording of the guided part does not make a frozen version stale. */
 const comparable = (snapshot: Snapshot) =>
   snapshot.annual
-    ? { ...snapshot, annual: closingFacts(snapshot.annual) }
+    ? { ...snapshot, annual: annualFacts(snapshot.annual) }
     : snapshot;
+/** Who signs before anything is handed in; null: nobody has to. */
+const signature = (annual: AnnualClosing | CashClosing) =>
+  isCashClosing(annual)
+    ? annual.signature
+    : {
+        title: 'Unterschreiben und ablegen',
+        text: 'Drucke den Jahresabschluss, unterschreibe ihn und lade ihn hoch.',
+        document: 'jahresabschluss.pdf',
+      };
+/** The version may be handed in. */
+const released = (closing: ClosingRecord) =>
+  closing.status === 'approved_preparation' ||
+  (closing.status === 'prepared' &&
+    !!closing.snapshot.annual &&
+    signature(closing.snapshot.annual) === null);
 const safe = (n: number) => {
   if (!Number.isSafeInteger(n)) throw new RangeError('unsafe_money_amount');
   return n;
@@ -298,47 +325,7 @@ export class ClosingsService {
       if (closing.events.length)
         throw new ConflictException({ error: 'closing_event_conflict' });
       if (dto.type === 'approved_preparation') {
-        const capture = closing.snapshot.booking_capture as
-          | {
-              lifecycle_version?: unknown;
-              bookings?: unknown;
-              approval_blocking_ids?: unknown;
-            }
-          | undefined;
-        if (
-          capture?.lifecycle_version !== 'bank-source-v2' ||
-          closing.snapshot.calculator_version !== CALCULATOR_VERSION ||
-          closing.snapshot.tax_model_version !== TAX_MODEL_VERSION ||
-          !taxRuleVersionSetSupported(closing.snapshot.tax_rule_version)
-        )
-          throw new ConflictException({ error: 'closing_stale' });
-        if (
-          !Array.isArray(capture?.bookings) ||
-          !Array.isArray(capture?.approval_blocking_ids)
-        )
-          throw new ConflictException({
-            error: 'closing_capture_unverifiable',
-          });
-        if ((await this.latest(tx, closing.year))?.id !== id)
-          throw new ConflictException({ error: 'closing_stale' });
-        const current = await this.calculate(
-          tx,
-          closing.year,
-          closing.snapshot.decisions,
-          closing.version,
-          closing.snapshot.annual !== undefined,
-        );
-        if (
-          current.sourceHash !== closing.source_hash ||
-          hash(comparable(current.snapshot)) !==
-            hash(comparable(closing.snapshot))
-        )
-          throw new ConflictException({ error: 'closing_stale' });
-        if (current.snapshot.blocking_issues.length)
-          throw new ConflictException({
-            error: 'closing_blocked',
-            blocking_issues: current.snapshot.blocking_issues,
-          });
+        await this.assertCurrent(tx, closing);
       }
       const original = await this.original(tx, dto.document_id);
       await this.storeOriginal(tx, id, original);
@@ -346,6 +333,51 @@ export class ClosingsService {
     values(${randomUUID()},${tenantId()},${id},${dto.type},${dto.document_id},${dto.reference},${dto.note},${currentTenant().email})`);
       return this.getFrom(tx, id);
     }, dto.note);
+  }
+
+  /** The version is the newest, the books still say the same and nothing is
+   * open. */
+  private async assertCurrent(tx: DbExecutor, closing: ClosingRecord) {
+    const capture = closing.snapshot.booking_capture as
+      | {
+          lifecycle_version?: unknown;
+          bookings?: unknown;
+          approval_blocking_ids?: unknown;
+        }
+      | undefined;
+    if (
+      capture?.lifecycle_version !== 'bank-source-v2' ||
+      closing.snapshot.calculator_version !== CALCULATOR_VERSION ||
+      closing.snapshot.tax_model_version !== TAX_MODEL_VERSION ||
+      !taxRuleVersionSetSupported(closing.snapshot.tax_rule_version)
+    )
+      throw new ConflictException({ error: 'closing_stale' });
+    if (
+      !Array.isArray(capture?.bookings) ||
+      !Array.isArray(capture?.approval_blocking_ids)
+    )
+      throw new ConflictException({
+        error: 'closing_capture_unverifiable',
+      });
+    if ((await this.latest(tx, closing.year))?.id !== closing.id)
+      throw new ConflictException({ error: 'closing_stale' });
+    const current = await this.calculate(
+      tx,
+      closing.year,
+      closing.snapshot.decisions,
+      closing.version,
+      closing.snapshot.annual !== undefined,
+    );
+    if (
+      current.sourceHash !== closing.source_hash ||
+      hash(comparable(current.snapshot)) !== hash(comparable(closing.snapshot))
+    )
+      throw new ConflictException({ error: 'closing_stale' });
+    if (current.snapshot.blocking_issues.length)
+      throw new ConflictException({
+        error: 'closing_blocked',
+        blocking_issues: current.snapshot.blocking_issues,
+      });
   }
 
   // -- guided closing of a fiscal year -------------------------------------
@@ -368,17 +400,45 @@ export class ClosingsService {
         created_by: latest.created_by,
         reason: latest.reason,
         submission_ready:
-          latest.snapshot.submission_ready === true &&
-          latest.status === 'approved_preparation',
+          latest.snapshot.submission_ready === true && released(latest),
         blocking_issues: latest.snapshot.blocking_issues,
         packages: latest.snapshot.annual!.packages,
         documents: closingDocuments(latest.snapshot.annual!),
         /** The books still say what this version says. */
         current:
-          hash(closingFacts(latest.snapshot.annual!)) ===
-          hash(closingFacts(annual)),
+          hash(annualFacts(latest.snapshot.annual!)) ===
+          hash(annualFacts(annual)),
       };
       const over = annual.period.to < today();
+      const common = {
+        year,
+        supported: true as const,
+        over,
+        labels: annualLabels(annual),
+        /** Everything answered, frozen unchanged and signed. */
+        submission_ready: !!closing?.current && closing.submission_ready,
+        signature: signature(annual),
+        documents: closingDocuments(annual),
+        /** Taken from the previous year, to confirm as answers. */
+        suggestions: await this.annual.suggestions(tx, year),
+        closing: closing ?? null,
+        submissions,
+        next: nextStep(annual, closing ?? null, submissions, over),
+      };
+      if (isCashClosing(annual)) {
+        const { reports, ...rest } = annual;
+        void reports;
+        return {
+          ...rest,
+          ...common,
+          /** What can be entered beside the bookings. */
+          entry_rules: annual.profit
+            ? entriesFor(annual.rules.income_tax === 'corporate')
+            : [],
+          entry_groups: ENTRY_GROUPS,
+          asset_group_options: ASSET_GROUPS,
+        };
+      }
       const { ebilanz, opening_ebilanz, ...rest } = annual;
       const summary = (e: AnnualClosing['ebilanz']) => ({
         taxonomy: e.taxonomy,
@@ -386,16 +446,10 @@ export class ClosingsService {
         issues: e.issues,
       });
       return {
-        year,
-        supported: true as const,
-        over,
-        labels: annualLabels(annual),
         ...rest,
-        /** Everything answered, frozen unchanged and signed. */
-        submission_ready: !!closing?.current && closing.submission_ready,
+        ...common,
         ebilanz: summary(ebilanz),
         opening_ebilanz: opening_ebilanz && summary(opening_ebilanz),
-        documents: closingDocuments(annual),
         /** Choices for accounts without a position of the E-Bilanz. */
         position_options: ebilanz.issues
           .filter((i) => i.code === 'account_without_position')
@@ -405,11 +459,6 @@ export class ClosingsService {
             name: a.name,
             options: positionOptions(a.number),
           })),
-        /** Taken from the previous year, to confirm as answers. */
-        suggestions: await this.annual.suggestions(tx, year),
-        closing: closing ?? null,
-        submissions,
-        next: nextStep(annual, closing ?? null, submissions, over),
       };
     });
   }
@@ -483,11 +532,13 @@ export class ClosingsService {
         );
       const pack = annual?.packages.find((p) => p.key === dto.package);
       if (!annual || !pack) throw new NotFoundException({ error: 'not_found' });
-      if (closing.status !== 'approved_preparation')
+      if (!released(closing))
         refuse(
           'closing_not_signed',
-          'Zuerst den unterschriebenen Jahresabschluss ablegen.',
+          `Zuerst: ${signature(annual)?.title ?? 'Stand neu festhalten'}.`,
         );
+      // A signature was only possible on a complete, unchanged version.
+      if (signature(annual) === null) await this.assertCurrent(tx, closing);
       if (!pack.ready)
         refuse(
           'closing_package_not_ready',
@@ -771,7 +822,8 @@ export class ClosingsService {
       trial.totals.soll !== trial.totals.haben ||
       // The older balance sheet does not know the use of the result.
       (annual
-        ? annual.statements.issues.some((i) => i.code === 'balance_mismatch')
+        ? !isCashClosing(annual) &&
+          annual.statements.issues.some((i) => i.code === 'balance_mismatch')
         : balance.aktiva.total !== balance.passiva.total)
     )
       add(
@@ -1006,9 +1058,11 @@ export class ClosingsService {
     };
     const snapshot: Snapshot = {
       artifact_type: annual ? 'annual-close' : 'annual-close-preparation',
-      completed_hgb: !!annual?.accounts_ready && !blockers.length,
+      completed_hgb:
+        !!annual?.accounts_ready && !isCashClosing(annual) && !blockers.length,
       submission_ready: !!annual?.submission_ready && !blockers.length,
-      taxonomy: annual?.ebilanz.taxonomy ?? null,
+      taxonomy:
+        annual && !isCashClosing(annual) ? annual.ebilanz.taxonomy : null,
       ...(annual ? { annual } : {}),
       tenant_id: tenantId(),
       year,
@@ -1159,7 +1213,7 @@ export interface NextStep {
 }
 /** The one thing to do now. */
 export function nextStep(
-  annual: AnnualClosing,
+  annual: AnnualClosing | CashClosing,
   closing: {
     id: string;
     status: ClosingRecord['status'];
@@ -1204,10 +1258,11 @@ export function nextStep(
         ? `openfibu closing add --year ${y} --replaces-id ${closing.id} --reason "<grund>"`
         : `openfibu closing add --year ${y} --reason "Jahresabschluss ${y}"`,
     };
-  if (closing.status !== 'approved_preparation')
+  const sign = signature(annual);
+  if (sign && closing.status !== 'approved_preparation')
     return {
-      title: 'Unterschreiben und ablegen',
-      text: 'Drucke den Jahresabschluss, unterschreibe ihn und lade ihn hoch.',
+      title: sign.title,
+      text: sign.text,
       link: page,
       command: `openfibu closing event add ${closing.id} --type approved_preparation --document-id <beleg> --reference "<zeichen>" --note "<text>"`,
     };

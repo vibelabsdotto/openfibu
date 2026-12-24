@@ -781,15 +781,9 @@ export function bodyTaxForm(
             'berechnet',
           ),
           row('71', `Körperschaftsteuer ${c.rate} %`, c.tax, 'berechnet'),
-          row(
-            null,
-            'Solidaritätszuschlag',
-            taxes!.solidarity.tax,
-            'berechnet',
-            {
-              note: 'Nur zur Kontrolle des Bescheids.',
-            },
-          ),
+          row(null, 'Solidaritätszuschlag', taxes.solidarity.tax, 'berechnet', {
+            note: 'Nur zur Kontrolle des Bescheids.',
+          }),
         ],
       },
     );

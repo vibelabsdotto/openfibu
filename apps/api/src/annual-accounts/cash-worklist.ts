@@ -1,5 +1,10 @@
 import type { CashFacts } from './cash-closing';
-import type { AssetRegister, CashProfit, PartnerResult } from './cash-profit';
+import {
+  ASSET_GROUPS,
+  type AssetRegister,
+  type CashProfit,
+  type PartnerResult,
+} from './cash-profit';
 import type { EvaluatedQuestion } from './closing';
 import type { VatYear } from './forms';
 import type { TaxMissing, TaxResult } from './taxes';
@@ -75,7 +80,6 @@ export function cashWorkList(input: {
           ]
         : []),
       ...facts.source_issues.map(count),
-      ...(facts.euer?.issues.map(count) ?? []),
       ...(facts.foreign_currency
         ? [
             `${facts.foreign_currency} Buchungen in fremder Währung sind nicht in Euro bewertet.`,
@@ -193,7 +197,7 @@ export function cashWorkList(input: {
       group: 'assets',
       title: 'Abschreibungen gebucht',
       figures: input.register.groups.map((g) => ({
-        label: g.group,
+        label: ASSET_GROUPS[g.group],
         amount: g.depreciation,
       })),
       missing: [

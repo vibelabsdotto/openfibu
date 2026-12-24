@@ -30,8 +30,8 @@ export class AnnualBookingsService {
   async draft(year: number, key: string): Promise<void> {
     if (currentTenant().role !== 'owner')
       throw new ForbiddenException({ error: 'owner_only' });
-    const annual = await this.annual.read(
-      async (tx) => (await this.annual.supported(tx, year)).annual,
+    const annual = await this.annual.read((tx) =>
+      this.annual.withBalance(tx, year),
     );
     const proposal = annual.proposals.find((p) => p.key === key);
     if (!proposal) throw new NotFoundException({ error: 'not_found' });
@@ -72,7 +72,7 @@ export class AnnualBookingsService {
     // Same lock as the use of the result: whoever comes second sees the draft
     // of the first and stops.
     await masterdataWrite(this.database, async (tx) => {
-      const now = (await this.annual.supported(tx, year)).annual.proposals.find(
+      const now = (await this.annual.withBalance(tx, year)).proposals.find(
         (p) => p.key === key,
       );
       if (now?.status !== 'open' || now.amount !== proposal.amount)

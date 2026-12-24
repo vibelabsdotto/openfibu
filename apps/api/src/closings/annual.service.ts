@@ -13,6 +13,14 @@ import {
   type ClosingFacts,
   type Resolution,
 } from '../annual-accounts/closing';
+import {
+  composeCashClosing,
+  isCashClosing,
+  type CashClosing,
+} from '../annual-accounts/cash-closing';
+import { ASSET_GROUPS, entriesFor } from '../annual-accounts/cash-profit';
+import { CASH_QUESTION_LIST } from '../annual-accounts/cash-questions';
+import { CASH_ITEM_GROUPS } from '../annual-accounts/cash-worklist';
 import type { TaxAdjustment, TaxMissing } from '../annual-accounts/taxes';
 import type { Deferral } from '../annual-accounts/proposals';
 import {
@@ -58,24 +66,19 @@ import type { LegalForm } from '../legal-forms/types';
 import { toMinor } from '../money';
 import { ustvaOfficialForm2026 } from '../ustva/official-form-2026';
 import { UstvaService } from '../ustva/ustva.service';
+import {
+  cashSupport,
+  unsupported,
+  type AnnualUnsupported,
+} from './annual-support';
+import { cashFacts } from './cash-facts';
 import type { ClosingInputDto, ClosingItemDto } from './dto';
 
 type Row = Record<string, unknown>;
 type Fiscal = NonNullable<ReturnType<typeof fiscalYearRange>>;
 
-export interface AnnualUnsupported {
-  supported: false;
-  code: string;
-  message: string;
-}
 export type AnnualLoad =
-  { supported: true; annual: AnnualClosing } | AnnualUnsupported;
-
-const unsupported = (code: string, message: string): AnnualUnsupported => ({
-  supported: false,
-  code,
-  message,
-});
+  { supported: true; annual: AnnualClosing | CashClosing } | AnnualUnsupported;
 
 /** Which companies the guided closing covers. Asked by property, never by a
  * single legal form. */
@@ -83,11 +86,7 @@ export function annualSupport(
   profile: CompanyProfile,
   form: LegalForm,
 ): AnnualUnsupported | null {
-  if (profile.profit_method !== 'balance')
-    return unsupported(
-      'no_balance_sheet',
-      'Dieses Unternehmen stellt keine Bilanz auf. Die Übersicht steht unter Berichte.',
-    );
+  if (profile.profit_method !== 'balance') return cashSupport(profile, form);
   if (form.capital === 'mutual')
     return unsupported(
       'insurance_unsupported',
@@ -188,6 +187,30 @@ export class AnnualService {
       );
     const reason = annualSupport(profile, form);
     if (reason) return reason;
+    if (profile.profit_method !== 'balance') {
+      const { base, inputs } = await this.base(
+        tx,
+        range,
+        profiles,
+        profile,
+        form,
+        beforeVersion,
+      );
+      return {
+        supported: true,
+        annual: composeCashClosing(
+          await cashFacts({
+            tx,
+            database: this.adapter(tx),
+            range,
+            profile,
+            form,
+            base,
+            inputs,
+          }),
+        ),
+      };
+    }
     const facts = await this.facts(
       tx,
       range,
@@ -209,16 +232,16 @@ export class AnnualService {
   ): Promise<ClosingFacts> {
     const tid = tenantId();
     const { year, from, to } = range;
-    const adapter = new Proxy(this.database, {
-      get(_target, key) {
-        if (key === 'db') return tx;
-        throw new Error('annual_closing_requires_transaction_adapter');
-      },
-    });
-    const bilanz = new BilanzService(adapter);
-    const ustva = new UstvaService(adapter);
-    const foundedOn = profile.founded_on;
-    const foundingYear = foundedOn === from;
+    const bilanz = new BilanzService(this.adapter(tx));
+    const { base, traits, partners, inputs } = await this.base(
+      tx,
+      range,
+      profiles,
+      profile,
+      form,
+      beforeVersion,
+    );
+    const foundingYear = base.period.founding_year;
     const previousRange = foundingYear
       ? null
       : fiscalYearRange(profiles, year - 1);
@@ -238,41 +261,10 @@ export class AnnualService {
           .map(({ number, name, balance }) => ({ number, name, balance }))
       : null;
 
-    const partners = (await this.legalForms.partners(tx)).filter(
-      (p) =>
-        p.role !== 'silent' &&
-        (!p.left_on || p.left_on > to) &&
-        (!p.joined_on || p.joined_on <= to),
-    );
-    const traits = closingTraits(profile, form);
-    const { company, issues } = await this.company(
-      ustva,
-      profile,
-      form,
-      traits,
-      partners,
-    );
     const owners = closingOwners(traits, partners);
-    const register = await bilanz.assetRegister(year);
-    const inputs = await this.inputs(tx, year);
     const previousInputs = await this.inputs(tx, year - 1);
-    const vat = await this.vat(tx, ustva, profile, range);
-
-    const controls = await bookingControls(tx, tid, to);
     const rows = async (query: ReturnType<typeof sql>) =>
       (await tx.execute(query)).rows as Row[];
-    const drafts = await rows(
-      sql`select b.id from bookings b
-        where b.tenant_id=${tid} and b.type='entry' and b.status='draft'
-          and b.booking_date<=${to}::date and ${workflowRecordFilter('booking', sql`b.id`)}`,
-    );
-    // Drafts are counted on their own, their open points come with posting.
-    const draftIds = new Set(drafts.map((d) => String(d.id)));
-    const relevant = new Set(
-      controls.items
-        .filter((i) => i.business_date <= to && !draftIds.has(i.booking_id))
-        .map((i) => i.booking_id),
-    );
     const booked = await rows(
       sql`select b.id, b.status, b.amount, b.document_number from bookings b
         where b.tenant_id=${tid} and b.type='entry' and b.reversal_of is null
@@ -310,16 +302,6 @@ export class AnnualService {
       sql`select period from accounting_periods where tenant_id=${tid} and locked
         and period between ${from.slice(0, 7)} and ${to.slice(0, 7)} order by period`,
     );
-    const items = await rows(
-      sql`select item_key, status, reason from closing_items
-        where tenant_id=${tid} and year=${year} order by item_key`,
-    );
-    const submitted = await rows(
-      sql`select distinct s.kind from closing_submissions s
-        join closing_records c on c.tenant_id=s.tenant_id and c.id=s.closing_id
-        where s.tenant_id=${tid} and c.year=${year} and c.version<${beforeVersion}
-        order by s.kind`,
-    );
     const [archived] = await rows(
       sql`select c.snapshot->'annual'->'statements' as statements from closing_records c
         where c.tenant_id=${tid} and c.year=${year - 1}
@@ -330,10 +312,6 @@ export class AnnualService {
     );
     const statements = archived?.statements as
       AnnualClosing['statements'] | undefined;
-    const confirmations = (inputs.confirmations ?? {}) as Record<
-      string,
-      string
-    >;
     const deferrals = (data: Row | undefined): Deferral[] | null =>
       data
         ? (data.items as Deferral[]).map((d) => ({
@@ -347,8 +325,8 @@ export class AnnualService {
           distribution: number;
         })
       | undefined;
-    const properties = taxProperties(profile)!;
     return {
+      ...base,
       traits,
       owners,
       unassigned_capital: unassignedCapital(traits, owners, balances),
@@ -361,13 +339,10 @@ export class AnnualService {
         cap_rate: profile.reserve_cap_rate,
       },
       charity: null,
-      period: { ...range, founding_year: foundingYear },
       previous_period: previousRange && {
         from: previousRange.from,
         to: previousRange.to,
       },
-      company,
-      company_issues: issues,
       partners: await this.formPartners(
         tx,
         // Members of a cooperative or an association are not listed.
@@ -378,6 +353,135 @@ export class AnnualService {
       ),
       share_capital:
         profile.share_capital === null ? null : toMinor(profile.share_capital),
+      stored_size: profile.size_class,
+      balances,
+      previous_balances: previousBalances,
+      opening_day: openingDay,
+      chart: trial.accounts.map((a) => a.number),
+      foreign_currency: trial.skipped_foreign,
+      booked: [
+        ...booked.map((b) => ({
+          id: String(b.id),
+          status: String(b.status),
+          amount: Number(b.amount),
+          document_number: String(b.document_number),
+        })),
+        ...(typeof reserveDraft.id === 'string'
+          ? [
+              {
+                id: reserveDraft.id,
+                status: 'draft',
+                amount: Number(reserveDraft.amount),
+                document_number: `JA${year}-RUECKLAGE`,
+                elsewhere: true,
+              },
+            ]
+          : []),
+      ],
+      locked_periods: locked.map((l) => String(l.period)),
+      adjustments: inputs.adjustments
+        ? (inputs.adjustments.items as TaxAdjustment[]).map((a) => ({
+            label: a.label,
+            amount: toMinor(a.amount),
+          }))
+        : null,
+      account_positions: (inputs.account_positions ?? {}) as Record<
+        string,
+        string
+      >,
+      deferrals: deferrals(inputs.deferrals),
+      previous_deferrals: deferrals(previousInputs.deferrals) ?? [],
+      resolution: resolution
+        ? {
+            ...resolution,
+            // A booked resolution counts, not a second set of figures.
+            ...(resolved
+              ? booked2970
+              : {
+                  other_reserves: toMinor(resolution.other_reserves),
+                  distribution: toMinor(resolution.distribution),
+                }),
+          }
+        : null,
+      previous_closing: statements
+        ? { assets: statements.totals.assets, equity: statements.equity.total }
+        : null,
+    };
+  }
+
+  private adapter(tx: DbExecutor): DatabaseService {
+    return new Proxy(this.database, {
+      get(_target, key) {
+        if (key === 'db') return tx;
+        throw new Error('annual_closing_requires_transaction_adapter');
+      },
+    });
+  }
+
+  /** What every closing needs, with or without a balance sheet. */
+  private async base(
+    tx: DbExecutor,
+    range: Fiscal,
+    profiles: CompanyProfile[],
+    profile: CompanyProfile,
+    form: LegalForm,
+    beforeVersion: number,
+  ) {
+    const tid = tenantId();
+    const { year, from, to } = range;
+    const adapter = this.adapter(tx);
+    const ustva = new UstvaService(adapter);
+    const partners = (await this.legalForms.partners(tx)).filter(
+      (p) =>
+        p.role !== 'silent' &&
+        (!p.left_on || p.left_on > to) &&
+        (!p.joined_on || p.joined_on <= to),
+    );
+    const traits = closingTraits(profile, form);
+    const { company, issues } = await this.company(
+      ustva,
+      profile,
+      form,
+      traits,
+      partners,
+    );
+    const register = await new BilanzService(adapter).assetRegister(year);
+    const inputs = await this.inputs(tx, year);
+    const vat = await this.vat(tx, ustva, profile, range);
+    const controls = await bookingControls(tx, tid, to);
+    const rows = async (query: ReturnType<typeof sql>) =>
+      (await tx.execute(query)).rows as Row[];
+    const drafts = await rows(
+      sql`select b.id from bookings b
+        where b.tenant_id=${tid} and b.type='entry' and b.status='draft'
+          and b.booking_date<=${to}::date and ${workflowRecordFilter('booking', sql`b.id`)}`,
+    );
+    // Drafts are counted on their own, their open points come with posting.
+    const draftIds = new Set(drafts.map((d) => String(d.id)));
+    const relevant = new Set(
+      controls.items
+        .filter((i) => i.business_date <= to && !draftIds.has(i.booking_id))
+        .map((i) => i.booking_id),
+    );
+    const items = await rows(
+      sql`select item_key, status, reason from closing_items
+        where tenant_id=${tid} and year=${year} order by item_key`,
+    );
+    const submitted = await rows(
+      sql`select distinct s.kind from closing_submissions s
+        join closing_records c on c.tenant_id=s.tenant_id and c.id=s.closing_id
+        where s.tenant_id=${tid} and c.year=${year} and c.version<${beforeVersion}
+        order by s.kind`,
+    );
+    const confirmations = (inputs.confirmations ?? {}) as Record<
+      string,
+      string
+    >;
+    const properties = taxProperties(profile)!;
+    const base = {
+      period: { ...range, founding_year: profile.founded_on === from },
+      company,
+      company_issues: issues,
       trade_tax_rate: profile.trade_tax_rate,
       allowances: {
         corporate: toMinor(properties.corporate_tax_allowance),
@@ -391,11 +495,6 @@ export class AnnualService {
         },
         range,
       ),
-      stored_size: profile.size_class,
-      balances,
-      previous_balances: previousBalances,
-      opening_day: openingDay,
-      chart: trial.accounts.map((a) => a.number),
       assets: register.assets
         .filter((a) => !a.acquisition_pending)
         .map((a) => {
@@ -427,68 +526,21 @@ export class AnnualService {
           count: i.ids.filter((id) => relevant.has(id)).length,
         }))
         .filter((i) => i.count > 0),
-      foreign_currency: trial.skipped_foreign,
       vat_status: profile.vat_status,
       vat_method: profile.vat_method,
       vat_special_prepayment:
         profile.vat_extension && profile.vat_period === 'monthly',
       ...vat,
-      booked: [
-        ...booked.map((b) => ({
-          id: String(b.id),
-          status: String(b.status),
-          amount: Number(b.amount),
-          document_number: String(b.document_number),
-        })),
-        ...(typeof reserveDraft.id === 'string'
-          ? [
-              {
-                id: reserveDraft.id,
-                status: 'draft',
-                amount: Number(reserveDraft.amount),
-                document_number: `JA${year}-RUECKLAGE`,
-                elsewhere: true,
-              },
-            ]
-          : []),
-      ],
-      locked_periods: locked.map((l) => String(l.period)),
       answers: (inputs.answers ?? {}) as Answers,
-      adjustments: inputs.adjustments
-        ? (inputs.adjustments.items as TaxAdjustment[]).map((a) => ({
-            label: a.label,
-            amount: toMinor(a.amount),
-          }))
-        : null,
-      account_positions: (inputs.account_positions ?? {}) as Record<
-        string,
-        string
-      >,
-      deferrals: deferrals(inputs.deferrals),
-      previous_deferrals: deferrals(previousInputs.deferrals) ?? [],
-      resolution: resolution
-        ? {
-            ...resolution,
-            // A booked resolution counts, not a second set of figures.
-            ...(resolved
-              ? booked2970
-              : {
-                  other_reserves: toMinor(resolution.other_reserves),
-                  distribution: toMinor(resolution.distribution),
-                }),
-          }
-        : null,
       items: items.map((i): StoredItem => ({
         key: String(i.item_key),
         status: i.status as StoredItem['status'],
         reason: String(i.reason),
         confirmed: confirmations[String(i.item_key)] ?? null,
       })),
-      previous_closing: statements
-        ? { assets: statements.totals.assets, equity: statements.equity.total }
-        : null,
       submitted: submitted.map((s) => String(s.kind)),
     };
+    return { base, traits, partners, inputs };
   }
 
   private async company(
@@ -737,6 +789,8 @@ export class AnnualService {
       'tax_office_number',
       'economic_id',
       'business',
+      'business_name',
+      'statute_date',
     ]) {
       const value = answers[key];
       if (typeof value === 'string' && value) known[key] = value;
@@ -748,10 +802,10 @@ export class AnnualService {
           and not exists(select 1 from closing_events e where e.tenant_id=c.tenant_id
             and e.closing_id=c.id and e.type='rejected')
         order by c.version desc limit 1`)
-    ).rows as Array<{ annual: AnnualClosing }>;
+    ).rows as Array<{ annual: AnnualClosing | CashClosing }>;
     if (!row) return known;
     const { taxes, forms } = row.annual;
-    if (!taxes.missing.length)
+    if (taxes && !taxes.missing.length)
       for (const [key, amount] of Object.entries({
         corporate_loss_carryforward: taxes.corporate.loss_carryforward,
         trade_loss_carryforward: taxes.trade.loss_carryforward,
@@ -828,7 +882,9 @@ export class AnnualService {
         dto.kind === 'answers' || dto.kind === 'account_positions'
           ? merged(before, dto.data)
           : dto.data;
-      const problems = inputProblems(dto.kind, data, annual.period.to);
+      const problems = isCashClosing(annual)
+        ? cashInputProblems(dto.kind, data, annual)
+        : inputProblems(dto.kind, data, annual.period.to);
       if (problems.length)
         throw new BadRequestException({
           error: 'closing_input_invalid',
@@ -911,6 +967,18 @@ export class AnnualService {
         message: loaded.message,
       });
     return loaded;
+  }
+
+  /** For steps that exist only with a balance sheet. */
+  async withBalance(tx: DbExecutor, year: number): Promise<AnnualClosing> {
+    const { annual } = await this.supported(tx, year);
+    if (isCashClosing(annual))
+      throw new ConflictException({
+        error: 'closing_without_balance_sheet',
+        message:
+          'Ohne Bilanz gibt es keine Abschlussbuchungen. Trage Angaben unter „euer_lines“ ein.',
+      });
+    return annual;
   }
 
   /** Last year if the company profile covers its end, otherwise this year. */
@@ -1053,15 +1121,12 @@ function merged(before: Row | undefined, patch: Row): Row {
   return next;
 }
 
-interface InputProblem {
+export interface InputProblem {
   key: string;
   message: string;
 }
-export function inputProblems(
-  kind: ClosingInputDto['kind'],
-  data: Row,
-  yearEnd: string,
-): InputProblem[] {
+/** Collects what is wrong with an input. */
+function inputCheck(data: Row) {
   const problems: InputProblem[] = [];
   const add = (key: string, message: string) => problems.push({ key, message });
   const onlyKeys = (row: Row, allowed: string[], at: string) => {
@@ -1091,6 +1156,15 @@ export function inputProblems(
     if (typeof row.label !== 'string' || !row.label.trim())
       add(`${at}label`, 'Bitte jeden Eintrag benennen.');
   };
+  return { problems, add, onlyKeys, amount, list, label };
+}
+
+export function inputProblems(
+  kind: ClosingInputDto['kind'],
+  data: Row,
+  yearEnd: string,
+): InputProblem[] {
+  const { problems, add, onlyKeys, amount, list, label } = inputCheck(data);
   switch (kind) {
     case 'answers':
       return answerProblems(data as Answers);
@@ -1176,10 +1250,96 @@ export function inputProblems(
         );
       return problems;
     }
+    case 'euer_lines':
+    case 'partner_amounts':
+      add('kind', 'Diese Angabe gibt es nur ohne Bilanz.');
+      return problems;
   }
 }
 
-export const annualLabels = (annual: AnnualClosing) => ({
-  item_groups: itemGroups(annual.traits!, annual.company.shareholder_label),
-  question_groups: QUESTION_GROUPS,
-});
+/** The same for a year without a balance sheet. */
+export function cashInputProblems(
+  kind: ClosingInputDto['kind'],
+  data: Row,
+  closing: Pick<CashClosing, 'rules' | 'partners' | 'asset_schedule'>,
+): InputProblem[] {
+  const { problems, add, onlyKeys, amount, list } = inputCheck(data);
+  switch (kind) {
+    case 'answers':
+      return answerProblems(data as Answers, CASH_QUESTION_LIST);
+    case 'account_positions': {
+      const accounts = new Set(
+        closing.asset_schedule.rows.map((r) => r.account),
+      );
+      for (const [number, group] of Object.entries(data)) {
+        if (!accounts.has(number))
+          add(number, `Konto ${number} hat keine Anlagen.`);
+        if (typeof group !== 'string' || !(group in ASSET_GROUPS))
+          add(number, `Die Gruppe „${String(group)}“ gibt es nicht.`);
+      }
+      return problems;
+    }
+    case 'euer_lines': {
+      const rules = new Map(
+        entriesFor(closing.rules.income_tax === 'corporate').map((e) => [
+          e.key,
+          e,
+        ]),
+      );
+      const seen = new Set<unknown>();
+      list().forEach((row, i) => {
+        const at = `items.${i}.`;
+        onlyKeys(row, ['key', 'amount'], at);
+        const rule = rules.get(String(row.key));
+        if (!rule)
+          add(`${at}key`, `Die Angabe „${String(row.key)}“ gibt es nicht.`);
+        else if (seen.has(row.key))
+          add(`${at}key`, `„${rule.label}“ ist doppelt.`);
+        seen.add(row.key);
+        if (!amount(row.amount) || (row.amount < 0 && !rule?.signed))
+          add(`${at}amount`, 'Bitte einen Betrag ab 0 eintragen.');
+      });
+      return problems;
+    }
+    case 'partner_amounts': {
+      const partners = new Set(closing.partners.map((p) => p.partner_id));
+      const rows = list();
+      rows.forEach((row, i) => {
+        const at = `items.${i}.`;
+        onlyKeys(row, ['partner_id', 'prior', 'special', 'share'], at);
+        if (!partners.delete(String(row.partner_id)))
+          add(
+            `${at}partner_id`,
+            'Diese Person ist nicht beteiligt oder doppelt.',
+          );
+        if (!amount(row.prior) || !amount(row.special))
+          add(`${at}prior`, 'Bitte Beträge in Euro eintragen.');
+        if (row.share !== null && !amount(row.share))
+          add(`${at}share`, 'Bitte einen Betrag oder nichts eintragen.');
+      });
+      if (
+        rows.some((r) => r.share !== null) &&
+        (partners.size || rows.some((r) => r.share === null))
+      )
+        add('items', 'Trage den Anteil bei allen ein oder bei niemandem.');
+      return problems;
+    }
+    default:
+      add('kind', 'Diese Angabe gibt es nur mit Bilanz.');
+      return problems;
+  }
+}
+
+export const annualLabels = (annual: AnnualClosing | CashClosing) =>
+  isCashClosing(annual)
+    ? {
+        item_groups: CASH_ITEM_GROUPS,
+        question_groups: { ...QUESTION_GROUPS, shareholders: 'Beteiligte' },
+      }
+    : {
+        item_groups: itemGroups(
+          annual.traits!,
+          annual.company.shareholder_label,
+        ),
+        question_groups: QUESTION_GROUPS,
+      };

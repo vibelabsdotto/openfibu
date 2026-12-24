@@ -260,7 +260,7 @@ function render(
   });
 }
 
-const companyLine = (c: AnnualClosing): string =>
+const companyLine = (c: Pick<AnnualClosing, 'company'>): string =>
   [
     c.company.name,
     c.company.registered_office,
@@ -270,7 +270,7 @@ const companyLine = (c: AnnualClosing): string =>
   ]
     .filter(Boolean)
     .join(', ');
-const yearText = (c: AnnualClosing): string =>
+const yearText = (c: Pick<AnnualClosing, 'period'>): string =>
   `${c.period.short ? 'Rumpfgeschäftsjahr' : 'Geschäftsjahr'} ${day(c.period.from)} bis ${day(c.period.to)}`;
 
 function balanceRows(
@@ -818,7 +818,7 @@ export const formHint = (l: FormLine, form: FormSet): string =>
     .join('. ');
 
 export function formPdf(
-  c: AnnualClosing,
+  c: Pick<AnnualClosing, 'company' | 'period'>,
   form: FormSet,
   options: PdfOptions,
 ): Promise<Buffer> {

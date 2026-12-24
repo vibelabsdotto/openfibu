@@ -36,7 +36,6 @@ const euer = (accounts: ReturnType<typeof acc>[]): CashFacts['euer'] => ({
     small_business: false,
   }),
   ten_days: [],
-  issues: [],
 });
 
 const facts = (change: Partial<CashFacts> = {}): CashFacts => ({
