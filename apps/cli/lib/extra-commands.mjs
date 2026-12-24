@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import { PERIOD_ROUTES, runPeriod } from './period-commands.mjs';
 import { ApiError, assertInstance, connect, download, request, UsageError } from './client.mjs';
-import { booleanFlag, integerFlag } from './fields.mjs';
+import { booleanFlag, decimalFlag, integerFlag, jsonFlag } from './fields.mjs';
 import { FINANCIAL_ROUTES, bookingControlsText, runCloseCalculators, validateFinancial } from './financial-commands.mjs';
 import { BOOKING_TAX_FLAGS, bookingTaxLines, copyBookingTax, taxCasesText, validateBookingFilters, writeBooking } from './booking-tax.mjs';
 import { INVOICE_TEMPLATE_ROUTES, runInvoiceTemplate } from './invoice-template-commands.mjs';
@@ -13,6 +13,7 @@ import { REMINDER_ROUTES, runReminder } from './reminder-commands.mjs';
 import { OVERVIEW_ROUTES, runOverview } from './overview-commands.mjs';
 import { ADMIN_ROUTES, runAdmin } from './admin-commands.mjs';
 import { BANK_ROUTES, runBank } from './bank-commands.mjs';
+import { APPROPRIATION_ROUTES } from './appropriation-commands.mjs';
 
 // Additional adapters share only transport/field copying, never accounting logic.
 export const EXTRA_ROUTES = {
@@ -26,6 +27,7 @@ export const EXTRA_ROUTES = {
   ...OVERVIEW_ROUTES,
   ...ADMIN_ROUTES,
   ...BANK_ROUTES,
+  ...APPROPRIATION_ROUTES,
   'booking tax-cases': { path: '/v1/bookings/tax-cases' },
   'booking journal': { path: '/v1/bookings/journal', query: ['search', 'lifecycle', 'from', 'to', 'coa', 'origin', 'currency', 'page', 'limit', 'sort', 'direction', 'archived'] },
   'booking journal show': { path: '/v1/bookings/journal/:id' },
@@ -107,7 +109,7 @@ export async function runExtra(command, args, ctx) {
   const target = spec.path.replace(/:([a-zA-Z]+)/g, (_, name) => encodeURIComponent(args[spec.params?.[name] ?? name] ?? (name === 'id' ? args._positional[0] : undefined) ?? need(spec.params?.[name] ?? name)));
   const body = {};
   for (const name of spec.fields ?? []) if (args[name] !== undefined) {
-    body[spec.map?.[name] ?? name.replaceAll('-', '_')] = spec.booleans?.includes(name) ? booleanFlag(args[name], name) : spec.integers?.includes(name) ? integerFlag(args[name], name) : args[name];
+    body[spec.map?.[name] ?? name.replaceAll('-', '_')] = spec.booleans?.includes(name) ? booleanFlag(args[name], name) : spec.integers?.includes(name) ? integerFlag(args[name], name) : spec.decimals?.includes(name) ? decimalFlag(args[name], name) : spec.json?.includes(name) ? jsonFlag(args[name], name) : args[name];
   }
   if (['PUT', 'PATCH'].includes(spec.method) && !Object.keys(body).length) throw new UsageError(`${command} benötigt mindestens ein Feld`);
   if (body.expected_snapshot_hash !== undefined && !/^[0-9a-f]{64}$/.test(body.expected_snapshot_hash)) throw new UsageError('--expected-snapshot-hash erwartet snapshot_hash unverändert (64 kleine Hexzeichen)');
