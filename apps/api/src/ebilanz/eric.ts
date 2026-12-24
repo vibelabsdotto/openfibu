@@ -186,7 +186,6 @@ function start(
         cwd,
         // Nothing of the server's own secrets.
         env: {
-          PATH: process.env.PATH,
           HOME: cwd,
           TMPDIR: cwd,
           LANG: 'C.UTF-8',

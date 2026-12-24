@@ -1,8 +1,11 @@
 # syntax=docker/dockerfile:1
 # Build context: repo root (Coolify: base_directory "/", dockerfile
 # location "/apps/api/Dockerfile").
+#
+# Debian and Node 26: ERiC, the library of the tax authorities, needs glibc and
+# is called through node:ffi. It is never part of this image, see deploy/README.md.
 
-FROM node:22-alpine AS deps
+FROM node:26-trixie-slim AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY apps/api/package.json apps/api/package.json
@@ -31,8 +34,10 @@ RUN npm ci --omit=dev --workspace apps/api \
 # the COPY below never fails (require() resolves via /app/node_modules).
 RUN mkdir -p /app/apps/api/node_modules
 
-FROM node:22-alpine AS invoice-tools
-RUN apk add --no-cache ca-certificates curl unzip
+FROM node:26-trixie-slim AS invoice-tools
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl unzip \
+    && rm -rf /var/lib/apt/lists/*
 # Official releases, pinned to their published SHA-256 digests. Fail the
 # image build rather than shipping an absent or unchecked validator.
 RUN mkdir -p /opt/kosit/config \
@@ -44,8 +49,11 @@ RUN curl --fail --location --retry 3 https://github.com/itplr-kosit/validator-co
     && test -s /opt/kosit/config/scenarios.xml \
     && rm /tmp/xrechnung.zip
 
-FROM node:22-alpine AS runtime
-RUN apk add --no-cache openjdk21-jre-headless poppler-utils libxml2-utils
+FROM node:26-trixie-slim AS runtime
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+      ca-certificates tzdata openjdk-21-jre-headless poppler-utils libxml2-utils \
+    && rm -rf /var/lib/apt/lists/*
 ENV NODE_ENV=production \
     PORT=3100 \
     KOSIT_VALIDATOR_JAR=/opt/kosit/validator.jar \
