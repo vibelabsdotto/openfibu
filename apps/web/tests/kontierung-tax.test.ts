@@ -4,7 +4,7 @@ import type { TaxCaseCatalog } from "@/lib/tax-model"
 
 const support = { capture: true, posting: true, correction: true, ustva: true, datev: false }
 const catalog: TaxCaseCatalog = { model_version: "datev-v1", cases: [{
-  id: "non-taxable-payroll", label: "Lohn", subcases: [
+  id: "non-taxable-payroll", label: "Lohn", kind: "transaction", subcases: [
     { id: "payroll-accrual", label: "Lohn und Gehalt", offered: true },
     { id: "partner-remuneration", label: "Vergütung an einen Mitunternehmer", offered: false },
   ],
