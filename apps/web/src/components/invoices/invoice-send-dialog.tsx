@@ -76,7 +76,7 @@ const isGermany = (country: unknown) =>
 function domesticCase(invoice: Invoice): { state: "yes" | "no" | "unknown"; reason?: string } {
   const settings = invoice.document_settings
   if ((settings?.currency ?? "EUR") !== "EUR") return { state: "no", reason: "Die Rechnung ist nicht in EUR." }
-  if ((settings?.tax_regime ?? "domestic") !== "domestic") return { state: "no", reason: "Die Rechnung weist keine deutsche Umsatzsteuer aus." }
+  if (!["domestic", "small_business"].includes(settings?.tax_regime ?? "domestic")) return { state: "no", reason: "Die Rechnung weist keine deutsche Umsatzsteuer aus." }
   const countries = [invoice.seller_snapshot?.country, invoice.buyer_snapshot?.country]
   if (countries.some((country) => typeof country === "string" && country.trim() && !isGermany(country)))
     return { state: "no", reason: "Aussteller oder Empfänger sitzt nicht in Deutschland." }
@@ -108,12 +108,13 @@ function xmlIssue(invoice: Invoice, format: "zugferd" | "xrechnung"): string | n
   if (format === "zugferd" && (invoice.document_type !== "invoice" || invoice.monthly_service || invoice.pending_tax))
     return "Nicht für Angebote, registrierte Monatsleistungen und Rechnungen mit offener Steuerergänzung."
   const settings = invoice.document_settings
+  const smallBusiness = settings?.tax_regime === "small_business"
   const payment = settings?.payment_method ?? "bank_transfer"
   const countries = [invoice.seller_snapshot?.country, invoice.buyer_snapshot?.country]
   const limits = [
     (settings?.currency ?? "EUR") !== "EUR" ? "Fremdwährung" : null,
-    (settings?.tax_regime ?? "domestic") !== "domestic" ? "Steuerregelung ohne deutsche Umsatzsteuer" : null,
-    invoice.items.some((item) => item.tax_rate != null && item.tax_rate !== "" && Number(item.tax_rate) === 0) ? "Steuersatz 0 %" : null,
+    (settings?.tax_regime ?? "domestic") !== "domestic" && !(smallBusiness && format === "zugferd") ? "Steuerregelung ohne deutsche Umsatzsteuer" : null,
+    !smallBusiness && invoice.items.some((item) => item.tax_rate != null && item.tax_rate !== "" && Number(item.tax_rate) === 0) ? "Steuersatz 0 %" : null,
     paymentLimitLabels[payment] ?? null,
     payment === "direct_debit" ? "Lastschrift (ohne Mandatsreferenz und Gläubiger-ID nur als PDF)" : null,
     format === "zugferd" && countries.some((country) => typeof country === "string" && country.trim() && !isGermany(country))
@@ -156,6 +157,14 @@ function sendErrorMessage(error: unknown): string {
         return "EU-Reverse-Charge-Rechnungen gehen als ZUGFeRD oder PDF, nicht als XRechnung."
       case "eu_reverse_charge_tax_regime_conflict":
         return "Die gespeicherte Steuerregelung passt nicht zu einer EU-Reverse-Charge-Rechnung."
+      case "small_business_invoice_requirements":
+        return "Als Kleinunternehmer geht die Rechnung nur an Kunden in Deutschland, in EUR und mit 0 % auf allen Positionen."
+      case "small_business_profile_required":
+        return "Zum Leistungsdatum ist dein Unternehmen nicht als Kleinunternehmer hinterlegt. Bitte Datum oder Unternehmen prüfen."
+      case "small_business_format_unsupported":
+        return "Für Kleinunternehmer gehen ZUGFeRD und PDF, XRechnung noch nicht."
+      case "small_business_monthly_services_unsupported":
+        return "Monatsleistungen gehen für Kleinunternehmer noch nicht."
       case "pdf_transition_expired":
         return "Seit 1.1.2027 gehen Rechnungen über 250 € brutto nicht mehr als reines PDF. Bitte XRechnung oder ZUGFeRD wählen."
       case "seller_tax_id_required":
@@ -245,7 +254,7 @@ export function InvoiceSendDialog({
     : !!invoice.send_attempts?.length)
   const domestic = domesticCase(invoice)
   // PDF über 250 € brutto nur mit Rechnungsdatum bis 31.12.2026 (API-Regel).
-  const pdfExpired = (invoice.issue_date ?? todayIso()) > PDF_LIMIT_DATE &&
+  const pdfExpired = invoice.document_settings?.tax_regime !== "small_business" && (invoice.issue_date ?? todayIso()) > PDF_LIMIT_DATE &&
     (invoice.gross_total ?? 0) > SMALL_INVOICE_GROSS
   const formatIssues: Record<InvoiceFormat, string | null> = {
     zugferd: xmlIssue(invoice, "zugferd"),

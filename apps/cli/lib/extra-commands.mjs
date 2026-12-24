@@ -12,6 +12,7 @@ import { TAX_SUPPLEMENT_BATCH_ROUTES, runTaxSupplementBatch } from './tax-supple
 import { REMINDER_ROUTES, runReminder } from './reminder-commands.mjs';
 import { ANNUAL_CLOSING_ROUTES, runAnnualClosing } from './annual-closing-commands.mjs';
 import { OVERVIEW_ROUTES, runOverview } from './overview-commands.mjs';
+import { COMPANY_TAX_ROUTES, runCompanyTax } from './company-tax-commands.mjs';
 import { ADMIN_ROUTES, runAdmin } from './admin-commands.mjs';
 import { COMPANY_ROUTES, runCompany } from './company-commands.mjs';
 import { BANK_ROUTES, runBank } from './bank-commands.mjs';
@@ -28,6 +29,7 @@ export const EXTRA_ROUTES = {
   ...REMINDER_ROUTES,
   ...OVERVIEW_ROUTES,
   ...ANNUAL_CLOSING_ROUTES,
+  ...COMPANY_TAX_ROUTES,
   ...ADMIN_ROUTES,
   ...BANK_ROUTES,
   ...COMPANY_ROUTES,
@@ -106,6 +108,7 @@ export async function runExtra(command, args, ctx) {
   if (Object.hasOwn(REMINDER_ROUTES, command)) return runReminder(command, args);
   if (Object.hasOwn(ANNUAL_CLOSING_ROUTES, command)) return runAnnualClosing(command, args, ctx);
   if (Object.hasOwn(OVERVIEW_ROUTES, command)) return runOverview(command, args, ctx);
+  if (Object.hasOwn(COMPANY_TAX_ROUTES, command)) return runCompanyTax(command, args, ctx);
   if (Object.hasOwn(ADMIN_ROUTES, command)) return runAdmin(command, args, ctx);
   if (Object.hasOwn(BANK_ROUTES, command)) return runBank(command, args, ctx);
   if (Object.hasOwn(COMPANY_ROUTES, command)) return runCompany(command, args, ctx);

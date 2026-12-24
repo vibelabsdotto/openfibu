@@ -68,6 +68,10 @@ Seitenleiste: Übersicht, Rechnungen, Belege, Umsätze, Buchhaltung, Steuern, Ko
 | Kapitalkonten (`?tab=capital`, nur Formen mit Kapital je Person) | `capital-accounts-section.tsx` | Login | Ende eines Jahres ist Anfang des nächsten; CSV gleich `openfibu report capital-accounts` |
 | Ergebnis verwenden (`?tab=appropriation`, mit Profil) | `appropriation-section.tsx`, `appropriation-drawer.tsx`, `appropriation-reverse-drawer.tsx` | Login, Buchen nur Inhaber | Prüfen schreibt nichts; geänderte Angaben verlangen neue Prüfung; nach dem Buchen steht das Jahr auf null; Storno nimmt alles zurück |
 | EÜR (`?tab=euer`), mit Profil nur ohne Bilanz | `euer-section.tsx` | Login | Summen stimmen mit `openfibu --json` EÜR-Ausgabe überein |
+| Umsatzsteuer aus dem Profil: Methode und Zeitraum, Stand der Kleinunternehmer-Grenzen statt Voranmeldung, Hinweis zum Zeitraum | `taxes-page.tsx`, `vat-status.tsx`, `limits.tsx` | Login | Mit Kleinunternehmer-Profil steht der Umsatz gegen 25.000 € und 100.000 € statt der Voranmeldung; ohne Profil bleibt die Annahme Soll/vierteljährlich |
+| Termine (`?tab=deadlines`) und Karte „Nächste Termine“ auf `/` | `deadlines.tsx` | Login, Abhaken Inhaber | Liste stimmt mit `openfibu --json deadlines` überein; abgehakter Termin bleibt nach Neuladen erledigt; „Warum?“ nennt den Paragrafen |
+| Steuervorschau und Grenzen (`?tab=forecast`) | `forecast-section.tsx`, `limits.tsx` | Login | Werte stimmen mit `openfibu --json tax forecast` und `tax limits` überein; Eingaben ändern nur die Ansicht |
+| Zeilen der Anlage EÜR, Anteile je Person, Hinweis zum Jahreswechsel (`?tab=euer`) | `euer-section.tsx` | Login, Profil mit EÜR | Zeilensummen stimmen mit `form` aus `openfibu --json euer` überein; Konten ohne Zeile sind einzeln genannt |
 | Z3-Export (`?tab=z3`) | `z3-export-section.tsx` | Login | Export startet und liefert Datei oder maschinenlesbaren Ablehnungsgrund |
 
 ### Kontakte und Produkte
@@ -123,7 +127,7 @@ Gleicher Fachvertrag wie Web und CLI, definiert in `docs/CONTRACT.md`. Abnahme: 
 | Bereich | Ressourcen (Controller) | Zugang |
 | --- | --- | --- |
 | Stammdaten | `contacts`, `articles`, `categories`, `number-ranges`, `skr`, `asset-categories` | Token read bzw. write |
-| Unternehmen | `legal-forms`, `company-profile`, `company-partners`, `company-setup` | Token read, Schreiben Owner-Token write und admin |
+| Unternehmen | `legal-forms`, `company-profile`, `company-partners`, `company-setup`, `deadlines`, `company-tax` | Token read, Schreiben Owner-Token write und admin |
 | Belege und Rechnungen | `documents`, `invoices`, `quotes`, `invoice-templates`, `reminders`, `open-items` | Token read bzw. write |
 | Bank | `bank-accounts`, `banking` | Owner-Token read/write für Status, Verbindungen, Sync mit hinterlegten Zugangsdaten, Freigabe-Polling, Importe und Commit; Zugangsdaten, Einrichtung, Kontenzuordnung und TAN nur Web-Session |
 | Buchhaltung | `bookings`, `assets`, `periods`, `closings` | Token write, Sperren Admin |
@@ -137,6 +141,8 @@ Gleicher Fachvertrag wie Web und CLI, definiert in `docs/CONTRACT.md`. Abnahme: 
 | --- | --- | --- |
 | Lesen und Schreiben aller API-Ressourcen mit `--json` | `bin/openfibu.js`, `lib/*-commands.mjs` | `node apps/cli/bin/openfibu.js --instance http://localhost:3020 --json contacts` liefert JSON; Exit-Code 0 |
 | Zusammenfassende Meldung (sonstige Leistungen) | `zm preview`, `zm export`, `lib/extra-commands.mjs` | `openfibu --json zm preview --period 2026-Q4` listet je USt-IdNr. die Summe in vollen Euro mit Kennzeichen 1; die Summe gleicht `ustva preview` Kz 21 desselben Zeitraums |
+| Termine, Umsatzsteuer, Grenzen, Steuervorschau | `deadlines`, `deadline done`, `deadline reopen`, `tax vat`, `tax limits`, `tax forecast`, `lib/company-tax-commands.mjs` | `openfibu --json deadlines` liefert je Termin `due_date` und `basis`; `deadline done` erscheint danach unter `done` |
+| Kleinunternehmer-Rechnung ausstellen | `invoice add`, `invoice finalize <id> --format zugferd` | Ausgestellte Rechnung hat `document_settings.tax_regime: small_business`, 0 % und den Hinweis auf § 19 UStG; Buchung 10000 an 4185 |
 | EU-Reverse-Charge-Rechnung ausstellen | `invoice finalize <id> --format zugferd\|pdf --business-case eu-reverse-charge` | Ausgestellte Rechnung hat `document_settings.tax_regime: reverse_charge_eu`; PDF zeigt beide USt-IdNrn. und „Steuerschuldnerschaft des Leistungsempfängers“; Buchung 10000 an 4336 im Fall `eu-b2b-service`, erscheint in Kz 21 und ZM; fehlende USt-IdNr. liefert `eu_reverse_charge_requirements` und lässt den Entwurf unverändert |
 | Vivid Business | `bank vivid --account <bankkonto-id>`, `lib/vivid.mjs` | `--local` zeigt nur Quelldaten. Vorschau speichert Originale mit SHA-256. `--commit` erzeugt pro abgeschlossener EUR-Umsatz-ID genau einen offenen Bankkopf, auch bei parallelem Abruf. Keine Rechnungszuordnung. |
 | Bankabruf per FinTS mit hinterlegten Zugangsdaten | `bank sync`, `bank continue`, `bank import commit`, `lib/bank-commands.mjs` | `openfibu --json bank sync --commit` liefert `status` (`imported`, `preview`, `approval_required`, `action_required`, `no_transactions`) und `counts` {new, duplicate, skipped, imported}; erneuter Abruf desselben Zeitraums zählt die Umsätze als duplicate |

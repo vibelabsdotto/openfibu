@@ -13,13 +13,18 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { RefreshButton } from "@/components/refresh-button"
-import { formatMinor } from "@/lib/format"
+import { formatDate, formatMinor } from "@/lib/format"
 import { filingState, filingSubmittedAt, kz83, type TaxMethod } from "@/lib/ustva"
+import { periodEnd, profileAt, vatMethodLabels, vatPeriodLabels } from "@/lib/company-tax"
+import { reportsOf, useCompanyForm } from "@/lib/company-form"
+import { useCompanyProfile } from "@/lib/company-setup"
 import { AppropriationSection } from "./appropriation-section"
 import { BalanceSection } from "./balance-section"
 import { CapitalAccountsSection } from "./capital-accounts-section"
+import { DeadlinesSection } from "./deadlines"
+import { ForecastSection } from "./forecast-section"
+import { PeriodHints, VatStatus } from "./vat-status"
 import { EuerSection } from "./euer-section"
-import { hasPartnerCapital, useCompanyForm } from "./use-company-form"
 import { useFilings } from "./use-filings"
 import { useUstva, useUstvaYears } from "./use-ustva"
 import { FilingBadge } from "./ustva-filing"
@@ -27,8 +32,12 @@ import { UstvaReview } from "./ustva-review"
 import { UstvaTable } from "./ustva-table"
 import { Z3ExportSection } from "./z3-export-section"
 
-export const reportTabs = ["ustva", "balance", "euer", "z3", "capital", "appropriation"] as const
+export const reportTabs = ["ustva", "deadlines", "forecast", "balance", "euer", "capital", "appropriation", "z3"] as const
 export type ReportTab = typeof reportTabs[number]
+const tabLabels: Record<ReportTab, string> = {
+  ustva: "Umsatzsteuer", deadlines: "Termine", forecast: "Vorschau", balance: "Bilanz und GuV", euer: "EÜR",
+  capital: "Kapitalkonten", appropriation: "Ergebnis verwenden", z3: "Z3-Export",
+}
 const months = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"]
 const quarters = ["Jan – Mär", "Apr – Jun", "Jul – Sep", "Okt – Dez"]
 const toggleItem = "px-3 text-muted-foreground aria-pressed:text-foreground"
@@ -38,27 +47,49 @@ function periodLabel(period: string) {
   return `${quarter ? quarters[Number(quarter[1]) - 1] : months[Number(period.slice(5, 7)) - 1]} ${period.slice(0, 4)}`
 }
 
-export function TaxesPage({ userId, initialYear, initialTab, initialPeriod }: { userId: string; initialYear: number; initialTab: ReportTab; initialPeriod: string }) {
+/** Ended period that has to be reported next. Only 2026 has a checked form. */
+function lastEndedPeriod(today: string, monthly: boolean) {
+  const month = today < "2026-02-01" ? 1 : today >= "2027-01-01" ? 13 : Number(today.slice(5, 7))
+  return monthly
+    ? `2026-${String(Math.max(1, month - 1)).padStart(2, "0")}`
+    : `2026-Q${Math.max(1, Math.ceil(month / 3) - 1)}`
+}
+
+export function TaxesPage({ userId, initialYear, initialTab, initialPeriod, today }: { userId: string; initialYear: number; initialTab: ReportTab; initialPeriod: string | null; today: string }) {
   const urlFilters=useFilters()
   const [chosenTab, setTab] = useState<ReportTab>(initialTab)
-  const company = useCompanyForm()
-  // Without a profile both views stay. An earlier state keeps its view readable.
-  const states = company?.state.profiles ?? []
-  const shows = { balance: !states.length || states.some((state) => state.profit_method === "balance"), euer: !states.length || states.some((state) => state.profit_method !== "balance") }
-  const tab = chosenTab === "balance" && !shows.balance ? "euer" : chosenTab === "euer" && !shows.euer ? "balance" : chosenTab
-  const [period, setPeriod] = useState(initialPeriod)
-  const [method, setMethod] = useState<TaxMethod>("soll")
-  const [comparing, setComparing] = useState(!period.includes("Q"))
+  const [chosenPeriod, setPeriod] = useState(initialPeriod)
+  const [chosenMethod, setMethod] = useState<TaxMethod | null>(null)
+  const [compare, setComparing] = useState<boolean | null>(null)
+  const [showReturn, setShowReturn] = useState(false)
   const [revision, setRevision] = useState(0)
+  const company = useCompanyForm(userId)
+  const companyRead = useCompanyProfile(userId)
+  const reports = reportsOf(company ?? null)
+  const shows: Record<ReportTab, boolean> = { ...reports, ustva: reports.vat, z3: true }
+  const tabs = reportTabs.filter((item) => shows[item])
+  // A link to a report the company does not have opens the one it has instead.
+  const tab = shows[chosenTab] ? chosenTab : chosenTab === "balance" && shows.euer ? "euer" : chosenTab === "euer" && shows.balance ? "balance" : tabs[0]
+  const profiles = company?.state.profiles ?? []
+  // Without a profile: accrual basis and quarters, as an assumption. A period
+  // before the first state uses that state, the page says from when it applies.
+  const date = periodEnd(chosenPeriod ?? lastEndedPeriod(today, false))
+  const profile = profileAt(profiles, date) ?? profiles.reduce<(typeof profiles)[number] | null>((first, item) => !first || item.valid_from < first.valid_from ? item : first, null)
+  const base = { method: profile?.vat_method ?? "soll", frequency: profile?.vat_period === "monthly" ? "month" : "quarter" } as const
+  const period = chosenPeriod ?? lastEndedPeriod(today, base.frequency === "month")
+  const method = chosenMethod ?? base.method
   const [filingsRevision, setFilingsRevision] = useState(0)
   const [review, setReview] = useState<{ key: string; opener: HTMLElement } | null>(null)
   const frequency = period.includes("Q") ? "quarter" : "month"
-  // Annahme bis zum Steuerprofil: Sollversteuerung, vierteljährlich. Alles andere ist ein Vergleich.
-  const comparison = method !== "soll" || frequency !== "quarter"
+  const comparison = method !== base.method || frequency !== base.frequency
+  const comparing = compare ?? comparison
+  const noReturn = !!profile && (profile.vat_status !== "regular" || profile.vat_period === "yearly")
+  // A small business has no numbers to switch through, unless it once charged VAT.
+  const onlyStatus = noReturn && !showReturn
   const label = periodLabel(period)
   const year = period.slice(0, 4)
   const years = useUstvaYears(userId, year)
-  const resource = useUstva(userId, period, method, revision)
+  const resource = useUstva(userId, period, method, revision, company !== undefined && tab === "ustva" && !onlyStatus)
   const filings = useFilings(userId, filingsRevision)
   const report = resource.data
   const reviewKey = `${resource.identity}:${period}:${method}:${revision}:${report?.snapshot_hash ?? ""}`
@@ -86,8 +117,8 @@ export function TaxesPage({ userId, initialYear, initialTab, initialPeriod }: { 
   }
   function stopComparing() {
     setComparing(false)
-    setMethod("soll")
-    if (frequency === "month") chooseFrequency("quarter")
+    setMethod(null)
+    if (frequency !== base.frequency) chooseFrequency(base.frequency)
   }
   const openReview = (opener: HTMLElement) => setReview({ key: reviewKey, opener })
   function recalculate() {
@@ -100,26 +131,26 @@ export function TaxesPage({ userId, initialYear, initialTab, initialPeriod }: { 
     <div className="mx-auto flex w-full max-w-7xl flex-col gap-6 p-4 md:p-8">
       <header className="flex flex-col gap-2">
         <h1 className="text-2xl font-semibold tracking-tight">Steuern</h1>
-        <p className="text-sm text-muted-foreground">Umsatzsteuer melden, {shows.balance ? "Bilanz und GuV" : "Einnahmen und Ausgaben"} prüfen und Daten für die Betriebsprüfung exportieren.</p>
+        <p className="text-sm text-muted-foreground">{shows.ustva ? `Umsatzsteuer melden, ${shows.balance ? "Bilanz und GuV" : "Einnahmen und Ausgaben"} prüfen und Daten für die Betriebsprüfung exportieren.` : "Termine im Blick behalten und Daten für die Betriebsprüfung exportieren."}</p>
       </header>
-      <Tabs value={tab} onValueChange={(next) => { if (reportTabs.includes(next as ReportTab)) { setTab(next as ReportTab); navigate(next as ReportTab) } }} className="min-w-0 gap-6">
+      {companyRead.isError && !companyRead.data ? <Alert variant="destructive"><AlertCircleIcon /><AlertTitle>Angaben zum Unternehmen nicht geladen</AlertTitle><AlertDescription>Ohne sie steht nicht fest, welche Regeln gelten.<Button variant="outline" className="mt-2 w-fit" onClick={() => void companyRead.refetch()}>Erneut versuchen</Button></AlertDescription></Alert>
+      : company === undefined ? <div role="status" aria-label="Steuern werden geladen" className="flex flex-col gap-6"><Skeleton className="h-8 w-full max-w-md" /><Skeleton className="h-64 w-full" /></div>
+      : <Tabs value={tab} onValueChange={(next) => { if (reportTabs.includes(next as ReportTab)) { setTab(next as ReportTab); navigate(next as ReportTab) } }} className="min-w-0 gap-6">
         <div className="min-w-0 border-b pb-1">
           <TabsList variant="line" className="h-auto! max-w-full flex-wrap justify-start px-0" aria-label="Steuerbereiche">
-            <TabsTrigger value="ustva" className="h-auto flex-none">Umsatzsteuer</TabsTrigger>
-            {shows.balance && <TabsTrigger value="balance" className="h-auto flex-none">Bilanz und GuV</TabsTrigger>}
-            {hasPartnerCapital(company) && <TabsTrigger value="capital" className="h-auto flex-none">Kapitalkonten</TabsTrigger>}
-            {company && <TabsTrigger value="appropriation" className="h-auto flex-none">Ergebnis verwenden</TabsTrigger>}
-            {shows.euer && <TabsTrigger value="euer" className="h-auto flex-none">EÜR</TabsTrigger>}
-            <TabsTrigger value="z3" className="h-auto flex-none">Z3-Export</TabsTrigger>
+            {tabs.map((item) => <TabsTrigger key={item} value={item} className="h-auto flex-none">{tabLabels[item]}</TabsTrigger>)}
           </TabsList>
         </div>
         <TabsContent value="ustva" className="flex min-w-0 flex-col gap-5">
           <h2 className="sr-only">Umsatzsteuervoranmeldung</h2>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-sm text-muted-foreground">Annahme: Sollversteuerung, vierteljährlich. Nicht gespeichert.</p>
+          {noReturn && <VatStatus date={periodEnd(period)} showing={showReturn} onToggle={() => setShowReturn((value) => !value)} revision={revision} retry={recalculate} />}
+          {(!onlyStatus || profiles.some((item) => item.vat_status === "regular")) && <>
+          {!onlyStatus && <PeriodHints revision={revision} />}
+          {!onlyStatus && <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm text-muted-foreground">{profile ? <>{vatMethodLabels[base.method]}, {vatPeriodLabels[profile.vat_period]}{profile.valid_from > periodEnd(period) && `, hinterlegt ab ${formatDate(profile.valid_from)}`}. <Link href="/settings/company" className="underline underline-offset-4">Ändern</Link></> : "Annahme: Sollversteuerung, vierteljährlich. Nicht gespeichert."}</p>
             <Button variant="ghost" size="sm" aria-expanded={comparing} onClick={() => comparing ? stopComparing() : setComparing(true)}>{comparing ? "Vergleich beenden" : "Anders rechnen"}</Button>
-          </div>
-          {comparing && <div className="flex flex-col gap-3 rounded-lg border border-dashed p-3">
+          </div>}
+          {comparing && !onlyStatus && <div className="flex flex-col gap-3 rounded-lg border border-dashed p-3">
             <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
               <Field className="w-auto">
                 <FieldLabel id="tax-frequency-label">Meldezeitraum</FieldLabel>
@@ -136,7 +167,7 @@ export function TaxesPage({ userId, initialYear, initialTab, initialPeriod }: { 
                 </ToggleGroup>
               </Field>
             </div>
-            <p className="text-xs text-muted-foreground">Nur zum Vergleich. Abgeben kannst du mit der Annahme.</p>
+            <p className="text-xs text-muted-foreground">Nur zum Vergleich. Abgeben kannst du {profile ? "so, wie es bei deinem Unternehmen hinterlegt ist" : "mit der Annahme"}.</p>
           </div>}
           <Tabs value={period} onValueChange={(next) => { if (periods.some((item) => item.value === next)) choosePeriod(next as string) }} className="min-w-0 gap-5">
             {years.length > 1 && <ToggleGroup aria-label="Jahr" variant="outline" value={[year]} onValueChange={(next) => { if (next[0] && years.includes(next[0])) chooseYear(next[0]) }}>
@@ -147,7 +178,7 @@ export function TaxesPage({ userId, initialYear, initialTab, initialPeriod }: { 
                 {item.label}{submittedPeriods.has(item.value) && <><CheckIcon aria-hidden className="text-muted-foreground" /><span className="sr-only">, gemeldet</span></>}
               </TabsTrigger>)}
             </TabsList>
-            <TabsContent value={period} className="flex min-w-0 flex-col gap-5">
+            {!onlyStatus && <TabsContent value={period} className="flex min-w-0 flex-col gap-5">
               <Card>
                 <CardHeader>
                   <CardDescription className="col-start-1">{value && value.value < 0 ? "Überschuss" : "Zahllast"} {label} (Kz 83)</CardDescription>
@@ -177,22 +208,20 @@ export function TaxesPage({ userId, initialYear, initialTab, initialPeriod }: { 
                     {report.source_rows.length === 0 && !report.monthly_services?.sources.length && <p role="status" className="text-sm text-muted-foreground">In diesem Zeitraum gibt es keine Buchungen. Alle Positionen stehen auf 0,00 €.</p>}
                     <UstvaTable report={report} label={label} />
                   </>}
-            </TabsContent>
+            </TabsContent>}
           </Tabs>
+          </>}
         </TabsContent>
-        {shows.balance && <TabsContent value="balance" className="min-w-0">
-          <BalanceSection userId={userId} initialYear={initialYear} company={company} />
-        </TabsContent>}
-        {([["capital", CapitalAccountsSection], ["appropriation", AppropriationSection]] as const).map(([value, Section]) => <TabsContent key={value} value={value} className="min-w-0">
-          {company ? <Section userId={userId} initialYear={initialYear} company={company} /> : company === null && <p className="text-sm text-muted-foreground">Lege zuerst unter <Link href="/settings/company" className="underline underline-offset-4">Unternehmen</Link> die Unternehmensform fest.</p>}
-        </TabsContent>)}
-        {shows.euer && <TabsContent value="euer" className="min-w-0">
-          <EuerSection userId={userId} initialYear={initialYear} company={company} />
-        </TabsContent>}
-        <TabsContent value="z3" className="min-w-0">
-          <Z3ExportSection userId={userId} />
-        </TabsContent>
-      </Tabs>
+        <TabsContent value="deadlines" className="min-w-0"><DeadlinesSection /></TabsContent>
+        <TabsContent value="forecast" className="min-w-0"><ForecastSection initialYear={initialYear} /></TabsContent>
+        <TabsContent value="balance" className="min-w-0"><BalanceSection userId={userId} initialYear={initialYear} company={company} /></TabsContent>
+        <TabsContent value="euer" className="min-w-0"><EuerSection userId={userId} initialYear={initialYear} company={company} /></TabsContent>
+        {company && <>
+          <TabsContent value="capital" className="min-w-0"><CapitalAccountsSection userId={userId} initialYear={initialYear} company={company} /></TabsContent>
+          <TabsContent value="appropriation" className="min-w-0"><AppropriationSection userId={userId} initialYear={initialYear} company={company} /></TabsContent>
+        </>}
+        <TabsContent value="z3" className="min-w-0"><Z3ExportSection userId={userId} /></TabsContent>
+      </Tabs>}
       {report && review?.key === reviewKey && <UstvaReview key={reviewKey} userId={userId} report={report} label={label} opener={review.opener} onClosed={() => setReview(null)}
         owner={filings.owner} filings={filings.filings} locked={filings.locked} state={state} comparison={comparison} onRecorded={() => setFilingsRevision((current) => current + 1)}
         onStale={() => { recalculate(); requestAnimationFrame(() => document.getElementById("review-ustva")?.focus()) }} />}

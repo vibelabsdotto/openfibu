@@ -15,7 +15,7 @@ import { bookkeepingIssue, type BookkeepingOwner } from "@/lib/bookkeeping-api"
 import { formatDate, formatMinor } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import { DraftSwitch, ReportHeading } from "./report-year"
-import { profitMethodText, type ActiveForm } from "./use-company-form"
+import { profitMethodText, type ActiveForm } from "@/lib/company-form"
 
 const sizes: Record<SizeClass, string> = { micro: "Kleinst", small: "Klein", medium: "Mittelgroß", large: "Groß" }
 

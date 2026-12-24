@@ -12,6 +12,7 @@ import { OverlaySuspense } from "@/components/overlay-suspense"
 import { FinancialOverview } from "./financial-overview"
 import { CustomerRanking, OutstandingInvoices } from "./invoice-cards"
 import { TaxOverview } from "./tax-overview"
+import { NextDeadlines } from "@/components/taxes/deadlines"
 import { BankOverview } from "./bank-cards"
 import { LegalFormHint } from "./legal-form-hint"
 import { SetupChecklist, WorkQueue } from "./work-queue"
@@ -89,7 +90,7 @@ export function Dashboard({
           worklist={worklist.data}
           onCreateInvoice={(opener) => setCreation({ kind: "invoice", opener })}
         />
-        <WorkQueue worklist={worklist} invoices={invoices} today={today} retry={refresh} />
+        <WorkQueue worklist={worklist} invoices={invoices} today={today} revision={revision} retry={refresh} />
       </div>
       <div className="grid min-w-0 gap-5 lg:grid-cols-2">
         <BankOverview {...common} />
@@ -100,8 +101,9 @@ export function Dashboard({
         revision={revision}
         retry={refresh}
       />
-      <div className="grid min-w-0 gap-5 lg:grid-cols-2">
+      <div className="grid min-w-0 gap-5 lg:grid-cols-2 lg:[&>*:last-child:nth-child(3)]:col-span-2">
         <TaxOverview {...common} />
+        <NextDeadlines revision={revision} retry={refresh} />
         <CustomerRanking {...invoiceProps} />
       </div>
       {creation && <OverlaySuspense>{creation.kind === "invoice" ? (

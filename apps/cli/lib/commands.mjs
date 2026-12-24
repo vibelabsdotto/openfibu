@@ -1625,6 +1625,13 @@ export async function cmdEuer(args, ctx) {
         ),
       );
     }
+    if (e.form) {
+      out.push(`\n${e.form.source.title}:`);
+      out.push(table(e.form.lines.map((l) => ({ zeile: String(l.line), bezeichnung: l.title, betrag: eurCell(l, "amount_eur", "amount") })), ["zeile", "bezeichnung", "betrag"]));
+      for (const l of e.form.open) out.push(`Keine Zeile: ${l.account} ${l.name}, ${eurCell(l, "amount_eur", "amount")}`);
+      out.push(...e.form.notes);
+    }
+    for (const note of e.ten_day_rule ?? []) out.push(`${note.date}, ${eurCell(note, "amount_eur", "amount")}: ${note.message}`);
     console.log(out.join("\n"));
     return;
   }

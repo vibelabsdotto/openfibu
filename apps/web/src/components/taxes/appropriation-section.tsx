@@ -18,7 +18,7 @@ import { AppropriationReverseDrawer } from "./appropriation-reverse-drawer"
 import { Amounts, Findings, PlannedBookings } from "./appropriation-shared"
 import { ReportHeading } from "./report-year"
 import { ReportSession } from "./report-session"
-import type { ActiveForm } from "./use-company-form"
+import type { ActiveForm } from "@/lib/company-form"
 
 export function AppropriationSection({ userId, company, initialYear }: { userId: string; company: ActiveForm; initialYear: number }) {
   return <ReportSession userId={userId}>{(owner) => <AppropriationView owner={owner} company={company} initialYear={initialYear} />}</ReportSession>

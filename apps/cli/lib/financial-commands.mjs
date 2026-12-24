@@ -228,7 +228,15 @@ export const EU_REVERSE_CHARGE_HELP = `EU-Reverse-Charge (sonstige B2B-Leistung,
   nicht als XRechnung. Buchung: 10000 an 4336 im Steuerfall eu-b2b-service mit der USt-IdNr.
   des Empfängers; Kz 21 und ZM im Leistungszeitraum (Soll und Ist). Zahlungen vor dem
   Leistungsende sind gesperrt (prepayment_requires_separate_workflow). Storno, Gutschrift
-  und Rückzahlung sind noch nicht freigegeben (eu_reverse_charge_correction_unsupported).`;
+  und Rückzahlung sind noch nicht freigegeben (eu_reverse_charge_correction_unsupported).
+
+Kleinunternehmer (§ 19 UStG): Steht das Firmenprofil am Leistungstag auf Kleinunternehmer, legt
+  invoice add den Entwurf mit document_settings.tax_regime small_business an; alle Positionen
+  0 Prozent, die Rechnung trägt den Hinweis auf die Steuerbefreiung. Ausstellen als ZUGFeRD oder
+  PDF (--business-case domestic-standard --recipient-consent true), auch über 250 EUR und nach 2026.
+  Nur Kunden in Deutschland und EUR (small_business_invoice_requirements), keine XRechnung
+  (small_business_format_unsupported), keine Monatsleistungen. Buchung 10000 an 4185. Storno
+  einer unbezahlten Rechnung geht, Rückzahlung noch nicht (small_business_refund_unsupported).`;
 
 export const INVOICE_ZUGFERD_HELP = `ZUGFeRD im bestehenden Rechnungsweg:
   invoice finalize <invoice-id> --format zugferd

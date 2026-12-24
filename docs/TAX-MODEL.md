@@ -202,6 +202,12 @@ Fall `eu-b2b-service`, Unterfall `section-18b-no-2`: EUR, `tax_rate_status: 'not
 
 Kz 21 und ZM zählen nur `manual` und `invoice-revenue`, unabhängig von Soll- oder Istversteuerung im Zeitraum der Leistung; Zahlungen begleichen nur die Forderung. Anzahlungen vor Leistungsende (`prepayment_requires_separate_workflow`) sowie Storno, Gutschrift und Rückzahlung solcher Rechnungen (`eu_reverse_charge_correction_unsupported`) sind noch nicht freigegeben. Fehlt die USt-IdNr., blockiert die Berechnung mit `tax_context_required`; bestehende Buchungen werden nicht umgeschrieben. Die ZM leitet sich aus derselben UStVA-Berechnung ab und blockiert, wenn ihre Summe nicht Kz 21 entspricht. Nicht unterstützt: innergemeinschaftliche Lieferungen und Dreiecksgeschäfte in der ZM, Übermittlung an BZSt/ELSTER, DATEV-Export (`datev` bleibt `false`).
 
+## Umsatz als Kleinunternehmer
+
+Umsätze eines Kleinunternehmers im Inland sind steuerfrei ([§ 19 Abs. 1 UStG](https://www.gesetze-im-internet.de/ustg_1980/__19.html)). Fall `small-business-sale`, Unterfall `domestic`: EUR, `tax_rate_status: 'not-applicable'`, Satz `null`, Steuer null, `input_tax_deduction: 'not-applicable'`, Konto SKR04 4185 im Haben gegen Bank oder Forderung. Pflichtkontext sind `legal_basis`, `tax_profile_id` und `tax_profile_valid_from`; `GET /v1/company-tax/vat` liefert sie fertig in `defaults.sale`. `eu-abroad` bleibt gesperrt.
+
+Die ausgestellte Rechnung bucht 10000 an 4185, die Zahlung Bank an 10000. Der Fall erscheint nicht in der Voranmeldung. Ein unbezahltes Dokument kann storniert werden; Gutschrift und Rückzahlung bezahlter Rechnungen sind noch nicht freigegeben (`small_business_refund_unsupported`). Geht Geld vor der Leistung ein, bleibt es als Guthaben auf dem Debitor. Vorsteuer aus Einkäufen ist nicht abziehbar ([§ 15 Abs. 2 Satz 1 Nr. 1 UStG](https://www.gesetze-im-internet.de/ustg_1980/__15.html)); die Oberfläche schlägt das vor und buchen lässt sich weiterhin jeder Fall.
+
 ## DATEV als versionierter Adapter
 
 Interne IDs sind keine BU-Schlüssel. Die Referenz ist die von Max bereitgestellte Originaldatei `st63880282379_de.xlsx`, `Tabelle1` einschließlich Fußnoten, [DATEV-Dokument 0907048](https://wissensplattform.apps.datev.de/help/document/0907048). Quelle und Zielversion gehören zur Zuordnung.

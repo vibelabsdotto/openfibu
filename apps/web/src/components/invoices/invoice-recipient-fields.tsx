@@ -54,7 +54,7 @@ export function InvoiceRecipientFields({
   const addressDisabled = disabled;
   const totals = previewTotals(form.items, form.document_settings);
   const smallInvoice = (form.document_settings.currency ?? "EUR") === "EUR"
-    && (form.document_settings.tax_regime ?? "domestic") === "domestic"
+    && ["domestic", "small_business"].includes(form.document_settings.tax_regime ?? "domestic")
     && totals !== null && totals.gross <= BigInt(250) * BigInt(10000);
   function update(key: keyof InvoiceRecipient, value: string) {
     onChange({ ...form, recipient: { ...recipient, [key]: value } });

@@ -16,7 +16,7 @@ import Link from "@/lib/navigation"
 import { cn } from "@/lib/utils"
 import { DraftSwitch, ReportHeading } from "./report-year"
 import { ReportSession } from "./report-session"
-import type { ActiveForm } from "./use-company-form"
+import type { ActiveForm } from "@/lib/company-form"
 
 export function CapitalAccountsSection({ userId, company, initialYear }: { userId: string; company: ActiveForm; initialYear: number }) {
   return <ReportSession userId={userId}>{(owner) => <CapitalAccountsView owner={owner} company={company} initialYear={initialYear} />}</ReportSession>

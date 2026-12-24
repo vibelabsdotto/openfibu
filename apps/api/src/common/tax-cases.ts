@@ -233,6 +233,9 @@ const EU_B2B_SERVICE_RELEASE: Partial<TaxCase> = {
     'DATEV-Kontenrahmen SKR 04: 4336 Erlöse aus im anderen EU-Land steuerpflichtigen sonstigen Leistungen, für die der Leistungsempfänger die Umsatzsteuer schuldet',
   ],
 };
+/** Domestic supply of a small business. Tax-free, no input tax deduction and
+ * not part of the advance return; revenue SKR04 4185 only. */
+export const SMALL_BUSINESS_LEGAL_BASIS = '§ 19 Abs. 1 UStG';
 const incoming = (legalBasis: string): Partial<TaxCase> => ({
   allowed_rates: [7, 19],
   rate_statuses: ['known'],
@@ -336,12 +339,21 @@ export const TAX_CASES: TaxCase[] = [
     ],
     required_fields: [
       'tax_subcase',
-      ...context(
-        'legal_basis',
-        'tax_profile_id',
-        'tax_profile_valid_from',
-        'tax_profile_valid_to',
-      ),
+      ...context('legal_basis', 'tax_profile_id', 'tax_profile_valid_from'),
+    ],
+    support: { ...CORE_SUPPORT },
+    blocking_reason: null,
+    context_defaults: { legal_basis: SMALL_BUSINESS_LEGAL_BASIS },
+    field_hints: {
+      'tax_context.tax_profile_id':
+        'id des Unternehmensprofils mit vat_status small_business (GET /v1/company-tax/vat, defaults.sale).',
+      'tax_context.tax_profile_valid_from': 'valid_from dieses Profils.',
+      'tax_context.legal_basis': 'Muss § 19 UStG nennen.',
+    },
+    sources: [
+      SOURCE,
+      'UStG § 19 Abs. 1, UStDV § 34a',
+      'DATEV-Kontenrahmen SKR 04: 4185 Erlöse als Kleinunternehmer nach § 19 Abs. 1 UStG',
     ],
   }),
   entry('eu-supply', 'Innergemeinschaftliche Lieferung', {
@@ -1961,7 +1973,11 @@ function commercialAccountPair(row: TaxCaseRow, sale: boolean): boolean {
 }
 
 /** Released cases whose revenue account is credited (Erlöse). */
-const OUTGOING_CASES = new Set(['domestic-sale', 'eu-b2b-service']);
+const OUTGOING_CASES = new Set([
+  'domestic-sale',
+  'eu-b2b-service',
+  'small-business-sale',
+]);
 /** VAT-ID prefix per member state; Greece uses EL, not its ISO code. */
 export const vatIdPrefix = (country: string): string =>
   country === 'GR' ? 'EL' : country;
@@ -2059,6 +2075,60 @@ function euB2bServiceIssues(row: TaxCaseRow, fields: TaxFields): TaxIssue[] {
   if (row.amount === 0 || (row.amount < 0 && !text(row.reversal_of)))
     add(
       'eu_b2b_service_reversal_reference_required',
+      'Ein negativer Erlös benötigt den belegten Stornobezug; ein Nullbetrag ist keine Leistung.',
+    );
+  return issues;
+}
+
+export const SMALL_BUSINESS_REVENUE: Record<string, string> = {
+  '04': '4185',
+};
+/** Small business sale (§ 19 Abs. 1 UStG): the consideration is the revenue,
+ * credited to 4185 against a balance account, without any tax. */
+function smallBusinessIssues(row: TaxCaseRow, fields: TaxFields): TaxIssue[] {
+  const issues: TaxIssue[] = [];
+  const add = (code: string, message: string) => issues.push({ code, message });
+  if (fields.tax_subcase === 'eu-abroad')
+    add(
+      'tax_subcase_capture_only',
+      'Die Kleinunternehmerregelung in einem anderen EU-Staat (§ 19a UStG) kann noch nicht gebucht werden.',
+    );
+  const revenue = SMALL_BUSINESS_REVENUE[row.coa_framework ?? ''];
+  // As above: the invoice writer checks its legs before accounts are resolved.
+  const accounts =
+    row.posting_kind === 'manual' ||
+    row.coa_number != null ||
+    row.counter_coa_number != null;
+  if (
+    row.type !== 'entry' ||
+    !EU_B2B_SERVICE_KINDS.has(row.posting_kind) ||
+    row.currency !== 'EUR' ||
+    fields.tax_rate_status !== 'not-applicable' ||
+    fields.input_tax_deduction !== 'not-applicable' ||
+    row.tax_amount !== 0 ||
+    (accounts &&
+      (!revenue ||
+        !sameFramework(row, row.coa_framework ?? '') ||
+        row.coa_number === revenue ||
+        (row.counter_coa_number === revenue) ===
+          (row.posting_kind === 'invoice-payment')))
+  )
+    add(
+      'invalid_small_business_sale',
+      'Ein Kleinunternehmerumsatz erfordert eine Buchung in EUR ohne Umsatzsteuer: Soll Bank/Forderung an Haben 4185, Steuersatz und Vorsteuerabzug nicht anwendbar, Steuer 0.',
+    );
+  const legal = fields.tax_context.legal_basis;
+  if (
+    typeof legal === 'string' &&
+    !/§19(?!\d|a(?!bs))/.test(legal.replace(/\s/g, '').toLowerCase())
+  )
+    add(
+      'small_business_legal_basis_mismatch',
+      'Die Rechtsgrundlage muss § 19 UStG nennen.',
+    );
+  if (row.amount === 0 || (row.amount < 0 && !text(row.reversal_of)))
+    add(
+      'small_business_reversal_reference_required',
       'Ein negativer Erlös benötigt den belegten Stornobezug; ein Nullbetrag ist keine Leistung.',
     );
   return issues;
@@ -2647,6 +2717,8 @@ export function taxCaseIssues(row: TaxCaseRow, step: TaxStep): TaxIssue[] {
   }
   if (selected.id === 'eu-b2b-service')
     issues.push(...euB2bServiceIssues(row, fields));
+  if (selected.id === 'small-business-sale')
+    issues.push(...smallBusinessIssues(row, fields));
   if (
     typeof ctx.tax_profile_valid_from === 'string' &&
     dateValid(effectiveDate) &&

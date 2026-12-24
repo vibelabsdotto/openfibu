@@ -97,6 +97,18 @@ const OWNER = role('owner', 'Inhaber', 'Inhaber', 1, 1);
 const SHAREHOLDER = role('shareholder', 'Gesellschafter', 'Gesellschafter', 1);
 const STOCKHOLDER = role('shareholder', 'Aktionär', 'Aktionäre', 0);
 
+// § 71 Abs. 5 GmbHG, § 148 Abs. 3 HGB; § 268 Abs. 4 AktG
+const LIQUIDATION = {
+  addition: 'in Liquidation',
+  organ: 'Liquidator',
+  organ_plural: 'Liquidatoren',
+};
+const WINDING_UP = {
+  addition: 'in Abwicklung',
+  organ: 'Abwickler',
+  organ_plural: 'Abwickler',
+};
+
 const BASE = {
   suffix: null,
   official_keys: [],
@@ -114,6 +126,7 @@ const BASE = {
   corporate_tax_option_possible: false,
   in_formation_possible: false,
   liquidation_possible: false,
+  liquidation: null,
   silent_partners_possible: false,
   vat: true,
   foreign: false,
@@ -268,6 +281,7 @@ const PARTNERSHIP = {
     'Gesellschafterversammlung',
   ),
   liquidation_possible: true,
+  liquidation: LIQUIDATION,
   partner_roles: [
     role('general_partner', 'Gesellschafter', 'Gesellschafter', 2),
   ],
@@ -325,6 +339,7 @@ const CORPORATION = {
   charitable_possible: true,
   in_formation_possible: true,
   liquidation_possible: true,
+  liquidation: LIQUIDATION,
   silent_partners_possible: true,
   organs: organs(
     'Geschäftsführer',
@@ -341,6 +356,7 @@ const STOCK_CORPORATION = {
   reserve: 'aktg',
   closing: CLOSING_AG,
   letterhead: LETTER_AG,
+  liquidation: WINDING_UP,
   organs: organs(
     'Vorstand',
     'Vorstand',
@@ -392,6 +408,7 @@ const NONPROFIT_BODY = {
   letterhead: LETTER_NAME,
   charitable_possible: true,
   liquidation_possible: true,
+  liquidation: LIQUIDATION,
   organs: organs('Vorstand', 'Vorstand', 'Mitglieder', 'Mitgliederversammlung'),
   partner_roles: [role('member', 'Mitglied', 'Mitglieder', 0)],
 } satisfies Partial<LegalForm>;
@@ -421,6 +438,7 @@ const COOPERATIVE = {
   charitable_possible: true,
   in_formation_possible: true,
   liquidation_possible: true,
+  liquidation: LIQUIDATION,
   silent_partners_possible: true,
   organs: organs(
     'Vorstand',
@@ -986,6 +1004,7 @@ const FORMS: LegalForm[] = [
     search: ['Treuhandstiftung', 'unselbstständige Stiftung', 'Stiftung'],
     capital: 'foundation',
     liquidation_possible: false,
+    liquidation: null,
     organs: organs('Treuhänder', 'Treuhänder', null, null, 'possible'),
     partner_roles: [],
   },
@@ -1135,6 +1154,7 @@ const FORMS: LegalForm[] = [
     ),
     letterhead: LETTER_NAME,
     liquidation_possible: true,
+    liquidation: LIQUIDATION,
     partner_roles: [role('member', 'Mitglied', 'Mitglieder', 0)],
     ...REGISTERED_YEAR,
     fiscal_year_basis: '§ 7 Abs. 4 KStG',

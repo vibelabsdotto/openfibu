@@ -2,6 +2,7 @@ import { apiFetch } from "./changes"
 import { invoiceError } from "@/lib/invoice-api"
 import {
   blankItem,
+  changeTaxRegime,
   discountPayload,
   draftForm,
   isIsoDate,
@@ -94,10 +95,10 @@ function euroText(minor: bigint): string {
   return fraction ? `${minor / scale}.${fraction}` : String(minor / scale)
 }
 
-export function quoteForm(quote: Quote | undefined, today: string): QuoteForm {
+export function quoteForm(quote: Quote | undefined, today: string, smallBusiness = false): QuoteForm {
   if (!quote) {
     // Same visible suggestions as a new invoice: today, 14 days, one item.
-    return { ...draftForm(), issue_date: today, valid_until: "" }
+    return { ...(smallBusiness ? changeTaxRegime(draftForm(), "small_business") : draftForm()), issue_date: today, valid_until: "" }
   }
   const form = draftForm(quote)
   const items = form.items.map((item) => ({

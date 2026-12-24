@@ -139,6 +139,13 @@ export interface LegalForm {
   /** § 264a HGB: no natural person with unlimited liability. */
   no_natural_full_partner: boolean;
   organs: Organs;
+  /** Addition and organ while the company is wound up; null where the form
+   * has no such state. */
+  liquidation: {
+    addition: string;
+    organ: string;
+    organ_plural: string;
+  } | null;
   letterhead: LetterheadRule;
   /** EUR. */
   minimum_capital: number | null;

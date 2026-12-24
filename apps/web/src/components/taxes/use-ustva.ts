@@ -5,13 +5,13 @@ import { useSession } from "@/lib/use-session"
 import { currentDocumentOwner } from "@/lib/document-api"
 import { fetchUstvaYears, parseUstvaReport, ustvaUnavailableMessage, type TaxMethod } from "@/lib/ustva"
 
-export function useUstva(userId: string, period: string, method: TaxMethod, revision: number) {
+export function useUstva(userId: string, period: string, method: TaxMethod, revision: number, enabled = true) {
   const session = useSession()
   const user = session.data?.user as { id?: string; tenantId?: string } | undefined
   const identity = `${user?.id ?? ""}:${user?.tenantId ?? ""}:${session.data?.session.id ?? ""}`
   const authorized = user?.id === userId && !!user?.tenantId && !!session.data?.session.id
 
-  const result = useResource(["tax",identity,period,method],revision,authorized,async signal=>{
+  const result = useResource(["tax",identity,period,method],revision,authorized && enabled,async signal=>{
         const response = await confirmedRead(fetch(`/v1/ustva/preview?${new URLSearchParams({ month: period, method })}`, {
           method: "GET", credentials: "same-origin", mode: "same-origin", cache: "no-store", redirect: "error", signal,
         }),currentDocumentOwner(userId,{userId,tenantId:user!.tenantId!},signal))

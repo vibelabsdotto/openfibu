@@ -167,11 +167,11 @@ function priceInput(minor: number) {
   const whole = (value / BigInt(10000)).toLocaleString("de-DE")
   return `${minor < 0 ? "-" : ""}${whole},${fraction.padEnd(2, "0")}`
 }
-export function productForm(product?: Product): ProductForm {
+export function productForm(product?: Product, smallBusiness = false): ProductForm {
   return {
     name: product?.name ?? "", description: product?.description ?? "", unit: product?.unit ?? "Stk",
     price: product ? priceInput(product.net_price) : "",
-    tax_rate: String(product?.tax_rate ?? 19), active: product?.active ?? true,
+    tax_rate: String(product?.tax_rate ?? (smallBusiness ? 0 : 19)), active: product?.active ?? true,
   }
 }
 function productMinor(value: string) {

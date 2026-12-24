@@ -16,7 +16,7 @@ import { formatDate, formatMinor } from "@/lib/format"
 import { readBalanceReports, taxReportError, type BalanceGroup, type BalanceSheet, type IncomeStatement } from "@/lib/tax-reports"
 import { FormStatementsView } from "./form-statements"
 import { ReportSession } from "./report-session"
-import type { ActiveForm } from "./use-company-form"
+import type { ActiveForm } from "@/lib/company-form"
 
 const berlinToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Berlin", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date())
 

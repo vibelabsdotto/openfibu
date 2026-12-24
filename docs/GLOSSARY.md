@@ -136,6 +136,10 @@ Rechnungsbetrag, bereits buchhalterisch realisierter Betrag und Zahlungsstand si
 
 **Ergebnisverwendung** ist die Entscheidung, was mit dem Gewinn oder Verlust eines Geschäftsjahres geschieht: Rücklage, Anteile der Gesellschafter, Ausschüttung oder Vortrag. Sie besteht aus mehreren Buchungen und wird nur als Ganzes gebucht und storniert. Der **Beschluss** ist ihr Beleg. Ein Vorschlag ist noch keine Verwendung.
 
+**Termin** ist eine gesetzliche Frist, die aus Profil und Zeitraum folgt. Abhaken ist eine eigene Notiz und keine Übermittlung an ein Amt. **Voranmeldungszeitraum** ist der Monat oder das Vierteljahr der Umsatzsteuervoranmeldung.
+
+**Kleinunternehmer** ist ein Umsatzsteuerstatus nach § 19 UStG und keine Unternehmensform. **Grenze** ist ein Schwellenwert, ab dem eine andere Regel gilt. **Steuervorschau** ist eine Schätzung aus den Buchungen und keine Steuererklärung.
+
 ## Zusammenspiel
 
 Es gibt keine verbindliche Reihenfolge für die Erfassung in der Software. Häufig liegt zunächst eine Rechnung vor, später die Zahlung. Die Banktransaktion kann aber auch vor dem zugehörigen Beleg importiert werden.

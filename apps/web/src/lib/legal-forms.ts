@@ -28,6 +28,7 @@ export type LegalForm = {
     management: string | null; management_plural: string | null; partners: string | null
     supervisory_board: "required" | "possible" | "none"; assembly: string | null
   }
+  liquidation: { addition: string; organ: string; organ_plural: string } | null
   letterhead: { fields: string[]; basis: string }
   minimum_capital: number | null; capital_below: number | null; minimum_capital_basis: string | null
   charitable_possible: boolean; corporate_tax_option_possible: boolean; in_formation_possible: boolean

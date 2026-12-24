@@ -14,6 +14,25 @@ export function isEuReverseCharge(source: {
 }): boolean {
   return source.document_settings?.tax_regime === 'reverse_charge_eu';
 }
+/** Issued under § 19 UStG; the facts are checked in small-business.ts. */
+export function isSmallBusiness(source: {
+  document_settings?: unknown;
+}): boolean {
+  return (
+    (source.document_settings as { tax_regime?: unknown } | null | undefined)
+      ?.tax_regime === 'small_business'
+  );
+}
+/** § 34a UStDV: a small business may always issue a non-electronic invoice,
+ * so the transition period of § 27 Abs. 38 UStG does not limit it. */
+export function pdfTransitionApplies(source: {
+  gross_total: unknown;
+  document_settings?: unknown;
+}): boolean {
+  return (
+    Number(source.gross_total) > SMALL_INVOICE_GROSS && !isSmallBusiness(source)
+  );
+}
 /** The PDF business-case opt-in is still required; absence is not foreign-country permission. */
 export function allowsMissingBuyer(source: {
   invoice_format?: unknown;
@@ -39,7 +58,9 @@ export function allowsMissingBuyer(source: {
       buyer.country === '' ||
       buyer.country === 'DE') &&
     (settings?.currency == null || settings.currency === 'EUR') &&
-    (settings?.tax_regime == null || settings.tax_regime === 'domestic') &&
+    (settings?.tax_regime == null ||
+      settings.tax_regime === 'domestic' ||
+      isSmallBusiness(source)) &&
     [seller?.currency, buyer?.currency].every(
       (c) => c === undefined || c === 'EUR',
     )
@@ -129,7 +150,7 @@ export function assertPdfScope(
     throw new BadRequestException({ error: 'unsupported_pdf_business_case' });
   }
   if (
-    Number(source.gross_total) > SMALL_INVOICE_GROSS &&
+    pdfTransitionApplies(source) &&
     (source.issue_date < '2025-01-01' ||
       source.issue_date > '2026-12-31' ||
       source.delivery_date < '2025-01-01' ||

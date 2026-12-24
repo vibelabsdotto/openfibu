@@ -50,7 +50,8 @@ export interface TaxInputs {
   statements: AnnualStatements;
   /** Municipal rate in per cent, § 16 GewStG. */
   trade_tax_rate: number | null;
-  /** § 24 KStG and § 11 Abs. 1 GewStG, from the legal form catalogue. */
+  /** § 24 KStG and § 11 Abs. 1 GewStG, from the legal form catalogue, in
+   * minor units. */
   corporate_tax_allowance: number;
   trade_tax_allowance: number;
   /** Losses at the end of the previous year from the assessment notices. */
@@ -104,6 +105,8 @@ export interface TaxResult {
     loss_of_year: number;
     loss_used: number;
     loss_carryforward: number | null;
+    /** § 24 KStG. */
+    allowance: number;
     taxable_income: number;
     rate: number;
     tax: number;
@@ -126,7 +129,9 @@ export interface TaxResult {
     loss_of_year: number;
     loss_used: number;
     loss_carryforward: number | null;
-    /** Rounded down to full 100 EUR, § 11 Abs. 1 Satz 3 GewStG. */
+    /** § 11 Abs. 1 Satz 3 GewStG. */
+    allowance: number;
+    /** Rounded down to full 100 EUR, less the allowance. */
     taxable_income: number;
     base_amount: number;
     rate: number | null;
@@ -263,11 +268,6 @@ export function corporateTaxes(input: TaxInputs): TaxResult {
       message:
         'Erträge oder Aufwendungen aus Beteiligungen (§ 8b KStG) werden noch nicht berechnet.',
       amount: participation,
-    });
-  if (input.corporate_tax_allowance !== 0 || input.trade_tax_allowance !== 0)
-    missing.push({
-      code: 'allowance_unsupported',
-      message: 'Freibeträge dieser Rechtsform werden noch nicht berechnet.',
     });
 
   // From the result to the income (Anlage GK).
@@ -450,7 +450,13 @@ export function corporateTaxes(input: TaxInputs): TaxResult {
         );
   if (carryback < 0 || carryback > corporateLoss)
     throw new RangeError('loss_carryback_out_of_range');
-  const taxable = Math.max(0, afterDonations - corporateUse.used);
+  const beforeAllowance = Math.max(0, afterDonations - corporateUse.used);
+  // § 24 KStG: at most the income itself.
+  const corporateAllowance = Math.min(
+    beforeAllowance,
+    input.corporate_tax_allowance,
+  );
+  const taxable = beforeAllowance - corporateAllowance;
   const rate = corporateTaxRate(input.year);
   // § 31 Abs. 1 Satz 2 KStG: full euros in favour of the taxpayer.
   const corporateTax = floorTo(share(taxable, rate, 100), EUR);
@@ -545,10 +551,16 @@ export function corporateTaxes(input: TaxInputs): TaxResult {
     'Verlustvortrag Gewerbesteuer am Ende des Vorjahres fehlt (letzter Bescheid).',
   );
   const tradeUse = lossDeduction(tradeIncome, tradeCarry, TRADE_LOSS_PERCENT);
-  const tradeTaxable = floorTo(
+  const roundedTradeIncome = floorTo(
     Math.max(0, tradeIncome - tradeUse.used),
     100 * EUR,
   );
+  // § 11 Abs. 1 Satz 3 GewStG: rounding first, then the allowance.
+  const tradeAllowance = Math.min(
+    roundedTradeIncome,
+    input.trade_tax_allowance,
+  );
+  const tradeTaxable = roundedTradeIncome - tradeAllowance;
   const base = share(tradeTaxable, TRADE_BASE_PERMILLE, 1000);
   const tradeRate = input.trade_tax_rate;
   if (tradeRate === null)
@@ -586,6 +598,7 @@ export function corporateTaxes(input: TaxInputs): TaxResult {
         !input.founding_year && input.corporate_loss_carryforward === null
           ? null
           : corporateCarry - corporateUse.used + corporateLoss - carryback,
+      allowance: corporateAllowance,
       taxable_income: taxable,
       rate,
       tax: corporateTax,
@@ -606,6 +619,7 @@ export function corporateTaxes(input: TaxInputs): TaxResult {
         !input.founding_year && input.trade_loss_carryforward === null
           ? null
           : tradeCarry - tradeUse.used + tradeLoss,
+      allowance: tradeAllowance,
       taxable_income: tradeTaxable,
       base_amount: base,
       rate: tradeRate,
