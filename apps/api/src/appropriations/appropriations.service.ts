@@ -734,7 +734,12 @@ export class AppropriationsService {
         error: 'fiscal_year_unknown',
         message: `${year} endet kein Geschäftsjahr.`,
       });
-    const profile = profileAt(profiles, range.to)!;
+    const profile = profileAt(profiles, range.to);
+    if (!profile)
+      throw new ConflictException({
+        error: 'profile_missing_for_year',
+        message: `Für ${year} ist keine Unternehmensform festgelegt.`,
+      });
     const form = findLegalForm(profile.legal_form)!;
     return {
       profile,

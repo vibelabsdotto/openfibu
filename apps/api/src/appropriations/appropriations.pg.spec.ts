@@ -248,6 +248,9 @@ describe('appropriation of the result on PostgreSQL', () => {
     );
     const key = randomUUID();
     const annual = await as(ug, async () => {
+      expect(await code(service.statements(2025, { full: false }))).toBe(
+        'profile_missing_for_year',
+      );
       const preview = await service.preview({ year: 2026 });
       expect(preview.figures.max_distribution).toBe(toMinor(750));
       expect(
