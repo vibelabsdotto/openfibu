@@ -42,7 +42,7 @@ Welche Angaben ein Geschäftsbrief braucht, steht je Form in `letterhead` des Ka
 - Rechtsform im Firmennamen, Sitz, Register mit Gericht und Nummer, Geschäftsführung, Vorstand, Vorsitz des Aufsichtsrats, Name des Inhabers, je nach Form.
 - Bei einer Gesellschaft als Vollhafter deren eigene Angaben aus dem verknüpften Kontakt, zum Beispiel bei GmbH & Co. KG.
 - „in Gründung“ und „in Liquidation“, bei Aktiengesellschaften „in Abwicklung“.
-- Rechtsgrundlagen: § 35a GmbHG, § 80 AktG, § 25a GenG, §§ 37a, 125, 177a HGB, § 7 Abs. 4 PartGG; je Form steht sie in `letterhead.basis`.
+- Rechtsgrundlagen: § 35a GmbHG, § 80 AktG, § 25a GenG, §§ 37a, 125, 177a HGB, § 7 Abs. 3 und § 8 Abs. 4 PartGG; je Form steht sie in `letterhead.basis`.
 
 Der Entwurf friert die Angaben in `seller_snapshot.letterhead` ein; ausgestellte Rechnungen behalten ihren Stand. E-Mails und Mahnungen nehmen den aktuellen Stand. Fehlendes meldet `letterhead_missing` am Entwurf. Es sperrt das Ausstellen nicht, weil diese Angaben keine Rechnungsangaben nach § 14 UStG sind. Ohne Profil bleibt die bisherige Fußzeile.
 
