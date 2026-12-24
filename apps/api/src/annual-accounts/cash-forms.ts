@@ -324,7 +324,7 @@ export function ownerForm(input: CashFormInput): FormSet {
     };
   }
   return {
-    key: 'income_tax',
+    key: 'owner_tax',
     title: `Werte für die Einkommensteuer ${period.year}`,
     form_year: OWNER_FORM_YEAR,
     notes: [

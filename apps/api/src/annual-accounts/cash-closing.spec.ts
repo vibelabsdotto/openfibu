@@ -13,7 +13,7 @@ const eur = toMinor;
 const NOTHING = { date: null, basis: '' };
 const DATES = {
   corporate_tax: NOTHING,
-  income_tax: { date: '2027-08-02', basis: '' },
+  owner_tax: { date: '2027-08-02', basis: '' },
   profit_assessment: { date: '2027-08-02', basis: '' },
   trade_tax: NOTHING,
   vat: NOTHING,
@@ -256,7 +256,7 @@ describe('closing without a balance sheet', () => {
     expect(c.taxes?.trade.tax).toBe(eur(9_758));
     expect(c.packages.map((p) => [p.key, p.needed, p.ready])).toEqual([
       ['euer', true, true],
-      ['income_tax', true, true],
+      ['owner_tax', true, true],
       ['trade_tax', true, true],
       ['vat', false, false],
     ]);

@@ -136,10 +136,17 @@ export function closingDates(
       ? { date: found.due_date, basis: found.basis }
       : { date: null, basis: '' };
   };
+  const only = <K extends string>(key: K, found: ReturnType<typeof pick>) =>
+    (found.date ? { [key]: found } : {}) as Partial<
+      Record<K, ReturnType<typeof pick>>
+    >;
   return {
     corporate_tax: pick('corporate_tax_return', String(range.year)),
-    income_tax: pick('income_tax_return', String(range.year)),
-    profit_assessment: pick('profit_assessment_return', String(range.year)),
+    ...only(
+      'profit_assessment',
+      pick('profit_assessment_return', String(range.year)),
+    ),
+    ...only('owner_tax', pick('income_tax_return', String(range.year))),
     trade_tax: pick('trade_tax_return', String(range.year)),
     vat: pick('vat_annual_return', String(range.year)),
     publication: pick('closing_publication', range.to),

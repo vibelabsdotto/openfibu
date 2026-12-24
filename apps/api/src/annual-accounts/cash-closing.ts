@@ -491,6 +491,7 @@ export function composeCashClosing(facts: CashFacts): CashClosing {
           tradeTaxForm({
             period,
             company,
+            traits: rules,
             statements: cashStatements(accounts, form),
             taxes,
             answers,

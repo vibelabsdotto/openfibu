@@ -737,8 +737,18 @@ export function propose(
 }
 
 /** Statutory addition to the legal reserve for the whole year. */
-function requiredReserve(
-  facts: AppropriationFacts,
+export function requiredReserve(
+  facts: Pick<
+    AppropriationFacts,
+    | 'capital'
+    | 'reserve'
+    | 'carry'
+    | 'booked'
+    | 'share_capital'
+    | 'reserve_rate'
+    | 'reserve_minimum'
+    | 'reserve_cap_rate'
+  >,
   net: number,
   stock: (number: string) => number,
   block: (code: string, message: string) => void,

@@ -22,7 +22,16 @@ import {
 } from '../annual-accounts/questions';
 import type { AccountBalance } from '../annual-accounts/statements';
 import { overrideProblem } from '../annual-accounts/taxonomy';
-import { ITEM_GROUPS, type StoredItem } from '../annual-accounts/worklist';
+import {
+  capitalName,
+  closingTraits,
+  hasPartners,
+  hasShares,
+  isDirect,
+  paysTradeTax,
+  type ClosingTraits,
+} from '../annual-accounts/traits';
+import { itemGroups, type StoredItem } from '../annual-accounts/worklist';
 import { BilanzService } from '../bilanz/bilanz.service';
 import { writeAudit, type DbExecutor } from '../common/audit';
 import { bookingControls } from '../common/booking-evidence';
@@ -43,6 +52,7 @@ import {
   taxProperties,
 } from '../legal-forms/profile';
 import { closingDates, holidayState } from '../deadlines/rules';
+import { partnerAccounts } from '../legal-forms/accounts';
 import { findLegalForm } from '../legal-forms/catalogue';
 import type { LegalForm } from '../legal-forms/types';
 import { toMinor } from '../money';
@@ -73,20 +83,17 @@ export function annualSupport(
   profile: CompanyProfile,
   form: LegalForm,
 ): AnnualUnsupported | null {
-  const tax = taxProperties(profile);
   if (profile.profit_method !== 'balance')
     return unsupported(
       'no_balance_sheet',
       'Dieses Unternehmen stellt keine Bilanz auf. Die Übersicht steht unter Berichte.',
     );
-  if (
-    form.capital !== 'share_capital' ||
-    form.foreign ||
-    profile.corporate_tax_option ||
-    tax?.income_tax !== 'corporate' ||
-    tax.trade_tax !== 'yes' ||
-    !['ug', 'none'].includes(form.reserve)
-  )
+  if (form.capital === 'mutual')
+    return unsupported(
+      'insurance_unsupported',
+      'Versicherer bilanzieren nach der RechVersV mit eigenen Formblättern (§ 341a HGB). Die gibt es hier noch nicht.',
+    );
+  if (form.capital === 'community')
     return unsupported(
       'legal_form_unsupported',
       `Der geführte Abschluss ist für ${form.label} noch nicht da.`,
@@ -94,12 +101,12 @@ export function annualSupport(
   if (profile.charitable)
     return unsupported(
       'charitable_unsupported',
-      'Der geführte Abschluss ist für gemeinnützige Gesellschaften noch nicht da.',
+      'Der geführte Abschluss ist für gemeinnützige Unternehmen noch nicht da.',
     );
   if (profile.in_liquidation)
     return unsupported(
       'liquidation_unsupported',
-      'Der geführte Abschluss ist für Gesellschaften in Liquidation noch nicht da.',
+      'Der geführte Abschluss ist für Unternehmen in Liquidation noch nicht da.',
     );
   if (profile.fiscal_year_start_month !== 1)
     return unsupported(
@@ -237,12 +244,15 @@ export class AnnualService {
         (!p.left_on || p.left_on > to) &&
         (!p.joined_on || p.joined_on <= to),
     );
+    const traits = closingTraits(profile, form);
     const { company, issues } = await this.company(
       ustva,
       profile,
       form,
+      traits,
       partners,
     );
+    const owners = closingOwners(traits, partners);
     const register = await bilanz.assetRegister(year);
     const inputs = await this.inputs(tx, year);
     const previousInputs = await this.inputs(tx, year - 1);
@@ -339,6 +349,18 @@ export class AnnualService {
       | undefined;
     const properties = taxProperties(profile)!;
     return {
+      traits,
+      owners,
+      unassigned_capital: unassignedCapital(traits, owners, balances),
+      reserve_rule: {
+        rate: profile.reserve_rate,
+        minimum:
+          profile.reserve_minimum === null
+            ? null
+            : toMinor(profile.reserve_minimum),
+        cap_rate: profile.reserve_cap_rate,
+      },
+      charity: null,
       period: { ...range, founding_year: foundingYear },
       previous_period: previousRange && {
         from: previousRange.from,
@@ -346,7 +368,14 @@ export class AnnualService {
       },
       company,
       company_issues: issues,
-      partners: await this.formPartners(tx, partners, profile),
+      partners: await this.formPartners(
+        tx,
+        // Members of a cooperative or an association are not listed.
+        partners.filter((p) =>
+          hasShares(traits) ? p.role === 'shareholder' : isDirect(traits),
+        ),
+        profile,
+      ),
       share_capital:
         profile.share_capital === null ? null : toMinor(profile.share_capital),
       trade_tax_rate: profile.trade_tax_rate,
@@ -354,7 +383,6 @@ export class AnnualService {
         corporate: toMinor(properties.corporate_tax_allowance),
         trade: toMinor(properties.trade_tax_allowance),
       },
-      has_quarter_reserve: form.reserve === 'ug',
       dates: closingDates(
         {
           today: today(),
@@ -467,6 +495,7 @@ export class AnnualService {
     ustva: UstvaService,
     profile: CompanyProfile,
     form: LegalForm,
+    traits: ClosingTraits,
     partners: CompanyPartner[],
   ): Promise<{ company: ClosingFacts['company']; issues: TaxMissing[] }> {
     const issues: TaxMissing[] = [];
@@ -483,39 +512,61 @@ export class AnnualService {
       if (value === null || value === undefined || value === '')
         issues.push({ code, message });
     };
-    const managers = profile.management.map((m) => m.name).filter(Boolean);
+    const managers = signatories(profile, form, traits, partners, own?.name);
     if (own) {
       need(own.street, 'street', 'Die Straße der Firma fehlt.');
       need(own.zip, 'zip', 'Die Postleitzahl der Firma fehlt.');
       need(own.city, 'city', 'Der Ort der Firma fehlt.');
     }
     need(profile.founded_on, 'founded_on', 'Das Gründungsdatum fehlt.');
-    need(profile.registered_office, 'office', 'Der Sitz fehlt.');
-    need(profile.register_court, 'court', 'Das Registergericht fehlt.');
-    need(profile.register_number, 'number', 'Die Registernummer fehlt.');
+    if (form.letterhead.fields.includes('registered_office'))
+      need(profile.registered_office, 'office', 'Der Sitz fehlt.');
+    if (form.register_required) {
+      need(profile.register_court, 'court', 'Das Registergericht fehlt.');
+      need(profile.register_number, 'number', 'Die Registernummer fehlt.');
+    }
     need(profile.tax_office, 'tax_office', 'Das Finanzamt fehlt.');
-    need(profile.municipality, 'municipality', 'Die Gemeinde fehlt.');
-    need(
-      profile.trade_tax_rate,
-      'trade_tax_rate',
-      'Der Hebesatz der Gemeinde fehlt.',
-    );
+    if (paysTradeTax(traits)) {
+      need(profile.municipality, 'municipality', 'Die Gemeinde fehlt.');
+      need(
+        profile.trade_tax_rate,
+        'trade_tax_rate',
+        'Der Hebesatz der Gemeinde fehlt.',
+      );
+    }
     if (!managers.length)
       issues.push({
         code: 'management',
-        message: `${form.organs.management ?? 'Die Leitung'} fehlt.`,
+        message: `${form.organs.management ?? 'Der Name des Inhabers'} fehlt.`,
       });
-    if (!partners.length)
-      issues.push({ code: 'partners', message: 'Die Gesellschafter fehlen.' });
+    const missingRoles = form.partner_roles.filter(
+      (rule) =>
+        rule.min > 0 &&
+        rule.role !== 'owner' &&
+        partners.filter((p) => p.role === rule.role).length <
+          // One entry shows that the list is kept.
+          (isDirect(traits) ? rule.min : 1),
+    );
+    const capital = capitalName(traits);
+    const holders = partners.filter((p) => p.role === 'shareholder');
+    if (missingRoles.length)
+      issues.push({
+        code: 'partners',
+        message: `Die ${missingRoles.map((m) => m.label_plural).join(' und ')} fehlen.`,
+      });
     else if (
+      capital !== null &&
+      holders.length &&
       profile.share_capital !== null &&
-      partners.reduce((a, p) => a + toMinor(p.contribution), 0) !==
+      holders.reduce((a, p) => a + toMinor(p.contribution), 0) !==
         toMinor(profile.share_capital)
     )
       issues.push({
         code: 'partner_shares',
-        message:
-          'Die Anteile der Gesellschafter ergeben zusammen nicht das Stammkapital.',
+        message: `Die Anteile der ${
+          form.partner_roles.find((r) => r.role === 'shareholder')
+            ?.label_plural ?? 'Gesellschafter'
+        } ergeben zusammen nicht das ${capital}.`,
       });
     return {
       company: {
@@ -537,7 +588,7 @@ export class AnnualService {
         tax_office: profile.tax_office,
         municipality: profile.municipality,
         managers,
-        management_label: form.organs.management ?? 'Leitung',
+        management_label: form.organs.management ?? 'Inhaber',
         shareholder_label: form.organs.partners ?? 'Gesellschafter',
         assembly: form.organs.assembly,
       },
@@ -871,6 +922,94 @@ export class AnnualService {
   }
 }
 
+/** Who signs the accounts, § 245 HGB: the owner, every fully liable partner
+ * or the management. */
+function signatories(
+  profile: CompanyProfile,
+  form: LegalForm,
+  traits: ClosingTraits,
+  partners: readonly CompanyPartner[],
+  companyName: string | undefined,
+): string[] {
+  const managers = profile.management.map((m) => m.name).filter(Boolean);
+  if (traits.capital === 'owner') {
+    const owner = partners.find((p) => p.role === 'owner')?.name;
+    // Without an entry in a register the business carries the own name.
+    return [owner || (form.register ? '' : (companyName ?? ''))].filter(
+      Boolean,
+    );
+  }
+  if (!hasPartners(traits)) return managers;
+  const full = partners.filter((p) => p.role === 'general_partner');
+  const names = [
+    ...full.filter((p) => p.natural_person).map((p) => p.name),
+    // A company as partner is represented by its own management.
+    ...(full.some((p) => !p.natural_person) ? managers : []),
+  ].filter(Boolean);
+  return [...new Set(names.length ? names : managers)];
+}
+
+/** Owners and partners with capital accounts of their own. */
+function closingOwners(
+  traits: ClosingTraits,
+  partners: readonly CompanyPartner[],
+): ClosingFacts['owners'] {
+  const owners = partners
+    .filter((p) =>
+      ['owner', 'general_partner', 'limited_partner'].includes(p.role),
+    )
+    .map((p) => ({
+      id: p.id,
+      role: p.role,
+      name: p.name,
+      account_digit: p.account_digit,
+      accounts: p.accounts,
+      share_parts: p.share_parts,
+      contribution: toMinor(p.contribution),
+      loss_participation: p.loss_participation,
+    }));
+  // A business with one owner works without an entry in the partner list.
+  return traits.capital === 'owner' && !owners.length
+    ? [
+        {
+          id: '',
+          role: 'owner',
+          name: '',
+          account_digit: 0,
+          accounts: {},
+          share_parts: null,
+          contribution: 0,
+          loss_participation: true,
+        },
+      ]
+    : owners;
+}
+
+/** Capital accounts 2000 to 2899 with a balance that no owner has. */
+function unassignedCapital(
+  traits: ClosingTraits,
+  owners: ClosingFacts['owners'],
+  balances: readonly AccountBalance[],
+): string[] {
+  if (!isDirect(traits) && traits.capital !== 'share_capital_with_partners')
+    return [];
+  const known = new Set(
+    owners.flatMap((o) =>
+      Object.values(partnerAccounts(o)).map((a) => a.number),
+    ),
+  );
+  return balances
+    .filter(
+      (a) =>
+        a.number.length === 4 &&
+        a.number >= '2000' &&
+        a.number <= '2899' &&
+        a.closing !== 0 &&
+        !known.has(a.number),
+    )
+    .map((a) => `${a.number} ${a.name}`);
+}
+
 /** A booked disposal needs no further review here. */
 export function assetIssues(register: {
   assets: Array<{ asset_status: string }>;
@@ -1040,7 +1179,7 @@ export function inputProblems(
   }
 }
 
-export const annualLabels = {
-  item_groups: ITEM_GROUPS,
+export const annualLabels = (annual: AnnualClosing) => ({
+  item_groups: itemGroups(annual.traits!, annual.company.shareholder_label),
   question_groups: QUESTION_GROUPS,
-};
+});

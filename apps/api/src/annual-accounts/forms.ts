@@ -1,6 +1,14 @@
 import { amountOf, detailKey, textOf, yesNo, type Answers } from './questions';
 import { balanceLayout } from './statements';
 import type { AccountShare, AnnualStatements } from './statements';
+import type { CharityFacts, PartnerIncome } from './closing-taxes';
+import {
+  capitalName,
+  hasShares,
+  isCorporateTaxed,
+  paysTradeTax,
+  type ClosingTraits,
+} from './traits';
 import {
   ADD_BACK_LABELS,
   type TaxMissing,
@@ -46,13 +54,13 @@ export interface FormSheet {
 export interface FormSet {
   key:
     | 'corporate_tax'
+    | 'profit_assessment'
+    | 'owner_tax'
     | 'trade_tax'
     | 'vat'
     | 'register'
     // Companies without a balance sheet, see cash-forms.ts.
-    | 'euer'
-    | 'income_tax'
-    | 'profit_assessment';
+    | 'euer';
   title: string;
   /** Year of the form the line numbers belong to. */
   form_year: number | null;
@@ -115,6 +123,11 @@ export interface FormInput {
   statements: AnnualStatements;
   taxes: TaxResult;
   answers: Answers;
+  traits: ClosingTraits;
+  /** Income is taxed at all; false: a charitable body below the limit. */
+  taxable: boolean;
+  charity: CharityFacts | null;
+  partner_income: readonly PartnerIncome[];
 }
 
 const EUR = 10_000;
@@ -214,9 +227,242 @@ export const uniqueIssues = (issues: readonly TaxMissing[]) => [
   ...new Map(issues.map((i) => [`${i.code}|${i.message}`, i])).values(),
 ];
 
+const UNTAXED =
+  'Kein steuerpflichtiger Geschäftsbetrieb über 50.000 € Einnahmen (§ 64 Abs. 3 AO).';
+
+/** Anlage Gem. The numbers come from the spheres of the bookings. */
+function charitySheet(input: FormInput): FormSheet {
+  const { answers, charity } = input;
+  const source = 'Bereiche der Buchungen';
+  return {
+    key: 'gem',
+    title: 'Angaben zur Gemeinnützigkeit',
+    part: 'Anlage Gem',
+    needed: true,
+    reason: 'Für jede gemeinnützige Körperschaft (§§ 51 bis 68 AO).',
+    lines: [
+      row(
+        null,
+        'Letzter Bescheid über die Gemeinnützigkeit',
+        textOf(answers, 'exemption_notice'),
+        'Frage',
+      ),
+      answerRow(null, 'Bericht über die Tätigkeit', 'activity_report', answers),
+      ...(charity?.spheres ?? []).flatMap((s) => [
+        row(null, `${s.label}: Einnahmen`, s.income, source, {
+          optional: true,
+          note: 'Mit Umsatzsteuer',
+        }),
+        row(null, `${s.label}: Ausgaben`, s.expense, source, {
+          optional: true,
+          note: 'Mit Umsatzsteuer',
+        }),
+      ]),
+      row(
+        null,
+        'Steuerpflichtiger wirtschaftlicher Geschäftsbetrieb',
+        input.taxable ? 'Ja' : 'Nein',
+        '§ 64 Abs. 3 AO',
+      ),
+    ],
+  };
+}
+
+/** Income of every partner for the assessment, § 180 Abs. 1 Nr. 2 AO. */
+export function profitAssessmentForm(input: FormInput): FormSet {
+  const { period, company, taxes, answers, traits } = input;
+  const kind = INCOME_KINDS[traits.activity] ?? INCOME_KINDS.commercial;
+  const trade = paysTradeTax(traits);
+  const sheets: FormSheet[] = [
+    {
+      key: 'assessment',
+      title: 'Gesonderte und einheitliche Feststellung',
+      part: 'ESt 1 B',
+      needed: true,
+      reason: 'Mehrere Personen sind am Gewinn beteiligt (§ 180 Abs. 1 AO).',
+      lines: [
+        row(null, 'Name', company.name, 'Stammdaten'),
+        row(null, 'Rechtsform', company.legal_form, 'Stammdaten'),
+        row(
+          null,
+          'Wirtschaftsjahr',
+          `${period.from} bis ${period.to}`,
+          'Stammdaten',
+        ),
+        row(
+          null,
+          `Einkünfte aus ${kind}`,
+          taxes.corporate.income,
+          'Überleitung',
+        ),
+        answerRow(null, 'Ein- oder Austritt', 'partners_changed', answers),
+        answerRow(null, 'Sonderbetriebsvermögen', 'special_assets', answers),
+        answerRow(null, 'Ergänzungsbilanz', 'supplementary_balance', answers),
+        ...(trade
+          ? [
+              row(
+                null,
+                'Gewerbesteuer-Messbetrag',
+                taxes.trade.base_amount,
+                'berechnet',
+                {
+                  note: 'Für die Anrechnung bei den Beteiligten (§ 35 Abs. 2 EStG).',
+                },
+              ),
+              row(
+                null,
+                'Gewerbesteuer des Jahres',
+                taxes.trade.tax,
+                'berechnet',
+              ),
+            ]
+          : []),
+      ],
+    },
+    {
+      key: 'partners',
+      title: 'Anteile der Beteiligten',
+      part: 'Anlagen FB und FE 1',
+      needed: true,
+      reason: 'Für jeden Beteiligten.',
+      lines: input.partner_income.length
+        ? input.partner_income.flatMap((p) => {
+            const address = input.partners.find((x) => x.name === p.name);
+            return [
+              row(
+                null,
+                `${p.name}: Anschrift`,
+                address?.address ?? null,
+                'Stammdaten',
+              ),
+              row(null, `${p.name}: Anteil am Gewinn`, p.share, 'Verteilung'),
+              row(
+                null,
+                `${p.name}: Vergütungen der Firma`,
+                p.remuneration,
+                'Frage',
+                {
+                  optional: true,
+                },
+              ),
+              row(
+                null,
+                `${p.name}: Sonder- und Ergänzungsergebnis`,
+                p.special,
+                'Frage',
+                {
+                  optional: true,
+                },
+              ),
+              row(null, `${p.name}: Summe`, p.total, 'berechnet'),
+              ...(trade
+                ? [
+                    row(
+                      null,
+                      `${p.name}: Anteil am Messbetrag`,
+                      p.trade_base,
+                      'berechnet',
+                      {
+                        optional: true,
+                      },
+                    ),
+                  ]
+                : []),
+            ];
+          })
+        : [row(null, 'Beteiligte', null, 'Stammdaten')],
+    },
+  ];
+  return {
+    key: 'profit_assessment',
+    title: `Feststellungserklärung ${period.year}`,
+    form_year: null,
+    notes: [
+      'Die Zeilennummern sind nicht belegt. Die Bezeichnungen folgen dem Gesetz.',
+      ...(traits.capital === 'limited_partners'
+        ? [
+            'Verluste der Kommanditisten über ihre Einlage hinaus sind nur verrechenbar (§ 15a EStG). Das berechnet OpenFibu noch nicht.',
+          ]
+        : []),
+    ],
+    sheets,
+    issues: uniqueIssues([
+      ...taxes.missing.filter((m) => !m.code.startsWith('trade_')),
+      ...sheetIssues(sheets),
+    ]),
+  };
+}
+
+const INCOME_KINDS: Partial<Record<ClosingTraits['activity'], string>> & {
+  commercial: string;
+} = {
+  commercial: 'Gewerbebetrieb',
+  freelance: 'selbständiger Arbeit',
+  agriculture: 'Land- und Forstwirtschaft',
+};
+const OWNER_ANNEX: Partial<Record<ClosingTraits['activity'], string>> = {
+  commercial: 'Anlage G',
+  freelance: 'Anlage S',
+  agriculture: 'Anlage L',
+};
+
+/** Figures of the business for the income tax return of its owner. */
+export function ownerTaxForm(input: FormInput): FormSet {
+  const { period, company, taxes, traits } = input;
+  const annex = OWNER_ANNEX[traits.activity] ?? 'Anlage G';
+  const sheets: FormSheet[] = [
+    {
+      key: 'owner',
+      title: 'Werte aus dem Betrieb',
+      part: annex,
+      needed: true,
+      reason: 'Der Inhaber versteuert den Gewinn selbst.',
+      lines: [
+        row(null, 'Betrieb', company.name, 'Stammdaten'),
+        row(null, 'Gewinn', taxes.corporate.income, 'Überleitung', {
+          note: period.to.endsWith('-12-31')
+            ? undefined
+            : `Zählt im Jahr ${period.year}, in dem das Wirtschaftsjahr endet (§ 4a Abs. 2 Nr. 2 EStG).`,
+        }),
+        ...(paysTradeTax(traits)
+          ? [
+              row(
+                null,
+                'Gewerbesteuer-Messbetrag',
+                taxes.trade.base_amount,
+                'berechnet',
+                {
+                  note: 'Für die Anrechnung (§ 35 EStG).',
+                },
+              ),
+              row(
+                null,
+                'Gewerbesteuer des Jahres',
+                taxes.trade.tax,
+                'berechnet',
+              ),
+            ]
+          : []),
+      ],
+    },
+  ];
+  return {
+    key: 'owner_tax',
+    title: `Einkommensteuer ${period.year}`,
+    form_year: null,
+    notes: ['Die Zeilennummern sind nicht belegt.'],
+    sheets,
+    issues: uniqueIssues([
+      ...taxes.missing.filter((m) => !m.code.startsWith('trade_')),
+      ...sheetIssues(sheets),
+    ]),
+  };
+}
+
 /** KSt 1 with its annexes. */
 export function corporateTaxForm(input: FormInput): FormSet {
-  const { period, company, statements, taxes, answers } = input;
+  const { period, company, statements, taxes, answers, traits } = input;
+  const shares = hasShares(traits);
   const c = taxes.corporate;
   const step = (key: string) => taxes.bridge.find((s) => s.key === key);
   const bridge = (
@@ -257,7 +503,20 @@ export function corporateTaxForm(input: FormInput): FormSet {
   const contracts = yesNo(answers, 'shareholder_contracts');
   const changed = yesNo(answers, 'shareholders_changed');
   const lossSheet =
-    c.loss_of_year > 0 || c.loss_used > 0 || (lossBefore ?? 1) > 0;
+    input.taxable &&
+    (c.loss_of_year > 0 || c.loss_used > 0 || (lossBefore ?? 1) > 0);
+  // An unanswered question keeps the sheet; one that is not asked does not.
+  const asked = (value: boolean | null, applies: boolean) =>
+    applies && value !== false;
+  const otherSheet =
+    withheld !== 0 ||
+    asked(contracts, shares || traits.capital === 'cooperative') ||
+    asked(changed, shares);
+  const donationSheet =
+    input.taxable && (donations !== 0 || (donationCarry ?? 1) > 0);
+  const contributionSheet =
+    !traits.foreign &&
+    (shares || traits.capital === 'cooperative' || traits.corporate_tax_option);
   const firstMillion = Math.min(c.loss_used, 1_000_000 * EUR);
 
   const sheets: FormSheet[] = [
@@ -300,45 +559,61 @@ export function corporateTaxForm(input: FormInput): FormSet {
           period.founding_year ? 'Ja' : 'Nein',
           'Stammdaten',
         ),
-        answerRow(
-          '21a',
-          'Angaben zu Anteilseignern geändert',
-          'shareholders_changed',
-          answers,
-        ),
-        ...(input.partners.length
-          ? input.partners.flatMap((p) => [
-              row(
-                'ab 22',
-                'Anteilseigner: Name und Anschrift',
-                p.address ? `${p.name}, ${p.address}` : null,
-                'Stammdaten',
-                p.address ? {} : { note: `Die Anschrift von ${p.name} fehlt.` },
+        ...(shares
+          ? [
+              answerRow(
+                '21a',
+                'Angaben zu Anteilseignern geändert',
+                'shareholders_changed',
+                answers,
               ),
-              row(
-                'ab 22',
-                `Beteiligung von ${p.name}`,
-                p.contribution,
-                'Stammdaten',
-                {
-                  note: `${p.share_percent} % des Stammkapitals`,
-                },
+            ]
+          : []),
+        ...(!shares
+          ? []
+          : input.partners.length
+            ? input.partners.flatMap((p) => [
+                row(
+                  'ab 22',
+                  'Anteilseigner: Name und Anschrift',
+                  p.address ? `${p.name}, ${p.address}` : null,
+                  'Stammdaten',
+                  p.address
+                    ? {}
+                    : { note: `Die Anschrift von ${p.name} fehlt.` },
+                ),
+                row(
+                  'ab 22',
+                  `Beteiligung von ${p.name}`,
+                  p.contribution,
+                  'Stammdaten',
+                  {
+                    note: `${p.share_percent} % des ${capitalName(traits) ?? 'Kapital'}s`,
+                  },
+                ),
+                row(
+                  '23b',
+                  `Besitzdauer von ${p.name}: ab`,
+                  p.joined_on,
+                  'Stammdaten',
+                  { unit: 'date', note: 'Das Feld „bis“ bleibt leer.' },
+                ),
+              ])
+            : [
+                row('ab 22', 'Anteilseigner', null, 'Stammdaten', {
+                  optional: traits.reserve === 'aktg' || !!traits.foreign,
+                }),
+              ]),
+        ...(shares
+          ? [
+              answerRow(
+                '26',
+                'Abweichende Stimmrechte',
+                'voting_rights_differ',
+                answers,
               ),
-              row(
-                '23b',
-                `Besitzdauer von ${p.name}: ab`,
-                p.joined_on,
-                'Stammdaten',
-                { unit: 'date', note: 'Das Feld „bis“ bleibt leer.' },
-              ),
-            ])
-          : [row('ab 22', 'Anteilseigner', null, 'Stammdaten')]),
-        answerRow(
-          '26',
-          'Abweichende Stimmrechte',
-          'voting_rights_differ',
-          answers,
-        ),
+            ]
+          : []),
         row(null, 'Rechtsform', company.legal_form, 'Stammdaten', {
           note: 'Die Zeile ist ungeklärt.',
         }),
@@ -348,14 +623,14 @@ export function corporateTaxForm(input: FormInput): FormSet {
       key: 'gk',
       title: 'Ermittlung der Einkünfte aus Gewerbebetrieb',
       part: 'Anlage GK',
-      needed: true,
-      reason: 'Immer',
+      needed: input.taxable,
+      reason: input.taxable ? 'Immer' : UNTAXED,
       lines: [
         row(
           '11',
           'Jahresüberschuss/Jahresfehlbetrag',
-          statements.equity.net_income,
-          'GuV',
+          step('net_income')?.amount ?? statements.equity.net_income,
+          traits.charitable ? 'Wirtschaftlicher Geschäftsbetrieb' : 'GuV',
           { ...official, note: 'Vor Rücklage und Vortrag' },
         ),
         ...taxes.bridge
@@ -383,8 +658,8 @@ export function corporateTaxForm(input: FormInput): FormSet {
       key: 'zve',
       title: 'Zu versteuerndes Einkommen',
       part: 'Anlage ZVE',
-      needed: true,
-      reason: 'Immer',
+      needed: input.taxable,
+      reason: input.taxable ? 'Immer' : UNTAXED,
       lines: [
         row(
           '2',
@@ -417,6 +692,9 @@ export function corporateTaxForm(input: FormInput): FormSet {
             optional: true,
           },
         ),
+        ...(c.allowance
+          ? [row(null, 'Freibetrag (§ 24 KStG)', c.allowance, 'berechnet')]
+          : []),
         row('70', 'Zu versteuerndes Einkommen', c.taxable_income, 'berechnet'),
         row('71', `Körperschaftsteuer ${c.rate} %`, c.tax, 'berechnet'),
         row(null, 'Solidaritätszuschlag', taxes.solidarity.tax, 'berechnet', {
@@ -434,10 +712,14 @@ export function corporateTaxForm(input: FormInput): FormSet {
         : 'Kein Verlust und kein Verlustvortrag.',
       lines: [
         row('11', 'Verlustvortrag Ende Vorjahr', lossBefore, 'Bescheid'),
-        row('15', 'Wegfallender Verlust', lossLost, 'Frage', {
-          ...official,
-          optional: lossLost !== null,
-        }),
+        ...(shares
+          ? [
+              row('15', 'Wegfallender Verlust', lossLost, 'Frage', {
+                ...official,
+                optional: lossLost !== null,
+              }),
+            ]
+          : []),
         row('19', 'Verlust des Jahres', c.loss_of_year, 'berechnet'),
         row('20', 'Rücktrag ins Vorjahr', carryback, 'Frage', official),
         row('25', 'Abzug bis 1 Mio. €', firstMillion, 'berechnet'),
@@ -462,11 +744,10 @@ export function corporateTaxForm(input: FormInput): FormSet {
       key: 'wa',
       title: 'Weitere Angaben',
       part: 'Anlage WA',
-      needed: withheld !== 0 || contracts !== false || changed !== false,
-      reason:
-        withheld !== 0 || contracts !== false || changed !== false
-          ? 'Kapitalertragsteuer, Verträge mit Gesellschaftern oder geänderte Anteile.'
-          : 'Nichts davon trifft zu.',
+      needed: otherSheet,
+      reason: otherSheet
+        ? 'Kapitalertragsteuer, Verträge mit Gesellschaftern oder geänderte Anteile.'
+        : 'Nichts davon trifft zu.',
       lines: [
         ...(withheld !== 0
           ? [
@@ -491,7 +772,16 @@ export function corporateTaxForm(input: FormInput): FormSet {
               ),
             ]
           : []),
-        answerRow('11–11g', 'Anteilserwerb', 'shareholders_changed', answers),
+        ...(shares
+          ? [
+              answerRow(
+                '11–11g',
+                'Anteilserwerb',
+                'shareholders_changed',
+                answers,
+              ),
+            ]
+          : []),
         answerRow(
           '15',
           'Verträge mit Gesellschaftern oder nahestehenden Personen',
@@ -505,11 +795,10 @@ export function corporateTaxForm(input: FormInput): FormSet {
       key: 'z',
       title: 'Spenden',
       part: 'Anlage Z',
-      needed: donations !== 0 || (donationCarry ?? 1) > 0,
-      reason:
-        donations !== 0 || (donationCarry ?? 1) > 0
-          ? 'Es gibt Spenden oder einen Spendenvortrag.'
-          : 'Keine Spenden.',
+      needed: donationSheet,
+      reason: donationSheet
+        ? 'Es gibt Spenden oder einen Spendenvortrag.'
+        : 'Keine Spenden.',
       lines: [
         row('1', 'Vortrag aus dem Vorjahr', donationCarry, 'Bescheid'),
         row(
@@ -534,8 +823,10 @@ export function corporateTaxForm(input: FormInput): FormSet {
       key: 'kst1f',
       title: 'Steuerliches Einlagekonto',
       part: 'KSt 1 F',
-      needed: true,
-      reason: 'Immer, auch bei Bestand null.',
+      needed: contributionSheet,
+      reason: contributionSheet
+        ? 'Immer, auch bei Bestand null.'
+        : 'Nur für Körperschaften mit Sitz im Inland, die etwas auszahlen können (§ 27 Abs. 1 und 7 KStG).',
       lines: [
         ...(period.founding_year
           ? [
@@ -579,7 +870,7 @@ export function corporateTaxForm(input: FormInput): FormSet {
           {
             ...official,
             optional: true,
-            note: 'Nur was geflossen ist. Das Stammkapital gehört nicht dazu.',
+            note: `Nur was geflossen ist. Das ${capitalName(traits) ?? 'Nennkapital'} gehört nicht dazu.`,
           },
         ),
         row(
@@ -592,6 +883,7 @@ export function corporateTaxForm(input: FormInput): FormSet {
         ),
       ],
     },
+    ...(traits.charitable ? [charitySheet(input)] : []),
   ];
 
   const extra: TaxMissing[] = [];
@@ -619,7 +911,8 @@ export function corporateTaxForm(input: FormInput): FormSet {
 
 /** GewSt 1 A. */
 export function tradeTaxForm(
-  input: Omit<FormInput, 'statements' | 'partners' | 'company'> & {
+  input: Pick<FormInput, 'period' | 'taxes' | 'answers'> & {
+    traits: Pick<ClosingTraits, 'income_tax' | 'capital'>;
     statements: TaxStatements;
     company: Pick<
       FormCompany,
@@ -629,7 +922,8 @@ export function tradeTaxForm(
     profit_source?: string;
   },
 ): FormSet {
-  const { period, company, statements, taxes, answers } = input;
+  const { period, company, statements, taxes, answers, traits } = input;
+  const corporate = isCorporateTaxed(traits);
   const t = taxes.trade;
   const wages = statements.income.find((l) => l.key === '6a')?.amount ?? 0;
   const donations = taxes.bridge.find((s) => s.key === 'donations');
@@ -701,11 +995,16 @@ export function tradeTaxForm(
               ),
             ]
           : []),
-        input.profit_source === undefined
-          ? row('39', 'Gewinn', t.income, 'Anlage ZVE Zeile 32', {
-              note: 'Nicht der Jahresüberschuss',
-            })
-          : row('39', 'Gewinn', t.income, input.profit_source),
+        row(
+          '39',
+          'Gewinn',
+          t.income,
+          input.profit_source ??
+            (corporate ? 'Anlage ZVE Zeile 32' : 'Überleitung'),
+          input.profit_source === undefined
+            ? { note: 'Nicht der Jahresüberschuss' }
+            : {},
+        ),
         ...lines.map(([line, kind]) => {
           const add = t.add_backs.find((a) => a.kind === kind);
           return row(line, ADD_BACK_LABELS[kind], add?.amount ?? 0, 'Konten', {
@@ -740,7 +1039,7 @@ export function tradeTaxForm(
               ),
             ]
           : []),
-        ...(input.profit_source === undefined
+        ...(input.profit_source === undefined && hasShares(traits)
           ? [
               answerRow(
                 '123–126',
@@ -767,9 +1066,21 @@ export function tradeTaxForm(
           optional: true,
         }),
         row(null, 'Verlustabzug', t.loss_used, 'berechnet', { optional: true }),
+        ...(t.allowance
+          ? [
+              row(
+                null,
+                'Freibetrag (§ 11 Abs. 1 GewStG)',
+                t.allowance,
+                'berechnet',
+              ),
+            ]
+          : []),
         row(
           null,
-          'Gewerbeertrag, auf 100 € abgerundet',
+          t.allowance
+            ? 'Gewerbeertrag nach Freibetrag'
+            : 'Gewerbeertrag, auf 100 € abgerundet',
           t.taxable_income,
           'berechnet',
         ),
@@ -993,7 +1304,10 @@ export function registerForm(input: {
   statements: AnnualStatements;
   previous: AnnualStatements | null;
   notes: readonly string[];
+  /** Who has to publish. */
+  basis: string;
   size_class: 'micro' | 'small' | 'medium' | 'large' | null;
+  appendix_ready: boolean | null;
   adopted_on: string | null;
   signed_on: string | null;
   signatories: readonly string[];
@@ -1008,6 +1322,7 @@ export function registerForm(input: {
       )
     : null;
   const micro = input.size_class === 'micro';
+  const deposit = micro || input.size_class === null;
   const field = (
     label: string,
     value: string | number | null,
@@ -1041,15 +1356,17 @@ export function registerForm(input: {
   const sheets: FormSheet[] = [
     {
       key: 'register',
-      title: 'Hinterlegung der Bilanz',
+      title: deposit ? 'Hinterlegung der Bilanz' : 'Offenlegung',
       part: 'Unternehmensregister',
       needed: true,
-      reason: 'Jede Kapitalgesellschaft legt ihre Bilanz offen (§ 325 HGB).',
+      reason: input.basis,
       lines: [
-        row(null, 'Art', 'Hinterlegung', '§ 326 Abs. 2 HGB', {
-          ...official,
-          note: 'Nach einer Veröffentlichung ist kein Wechsel mehr möglich.',
-        }),
+        deposit
+          ? row(null, 'Art', 'Hinterlegung', '§ 326 Abs. 2 HGB', {
+              ...official,
+              note: 'Nach einer Veröffentlichung ist kein Wechsel mehr möglich.',
+            })
+          : row(null, 'Art', 'Offenlegung', '§ 325 Abs. 1 HGB', official),
         field('Firma', company.name, 'Stammdaten'),
         field('Sitz', company.registered_office, 'Stammdaten'),
         field('Registergericht', company.register_court, 'Stammdaten'),
@@ -1080,16 +1397,20 @@ export function registerForm(input: {
     title: `Unternehmensregister ${period.year}`,
     form_year: null,
     notes: [
-      'Nur die Bilanz mit den Angaben darunter. Keine Gewinn- und Verlustrechnung.',
+      deposit
+        ? 'Nur die Bilanz mit den Angaben darunter. Keine Gewinn- und Verlustrechnung.'
+        : input.size_class === 'small'
+          ? 'Bilanz und Anhang. Die Gewinn- und Verlustrechnung bleibt weg (§ 326 Abs. 1 HGB).'
+          : 'Bilanz, Gewinn- und Verlustrechnung, Anhang, Lagebericht und Bestätigungsvermerk (§§ 325, 327 HGB).',
     ],
     sheets,
     issues: uniqueIssues([
-      ...(input.size_class !== null && !micro
+      ...(!deposit && input.appendix_ready !== true
         ? [
             {
-              code: 'deposit_not_allowed',
+              code: 'appendix_missing',
               message:
-                'Hinterlegen darf nur eine Kleinstgesellschaft. Die Offenlegung größerer Gesellschaften wird noch nicht erstellt.',
+                'Der Anhang fehlt. Hinterlegen ohne Anhang darf nur eine Kleinstgesellschaft.',
             },
           ]
         : []),

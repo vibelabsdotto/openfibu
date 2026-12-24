@@ -162,11 +162,11 @@ export function cashPackages(input: {
   const allowance = rules.allowances.corporate;
   const assessed =
     !!taxes && corporate && (!charity || taxes.corporate.income > allowance);
-  const main = corporate
+  const main = (corporate
     ? dates.corporate_tax
     : rules.income_tax === 'partners'
       ? dates.profit_assessment
-      : dates.income_tax;
+      : dates.owner_tax) ?? { date: null, basis: '' };
   if (facts.euer)
     elster('euer', 'Anlage EÜR', 'euer', main, {
       reason: charity
@@ -181,7 +181,7 @@ export function cashPackages(input: {
       ],
     });
   if (rules.income_tax === 'owner')
-    elster('income_tax', 'Werte für die Einkommensteuer', 'est', main, {
+    elster('owner_tax', 'Werte für die Einkommensteuer', 'est', main, {
       reason:
         'Der Gewinn gehört in deine eigene Einkommensteuererklärung (§ 25 Abs. 3 EStG).',
       can_skip: formMissing,
