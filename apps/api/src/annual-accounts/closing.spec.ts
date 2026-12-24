@@ -313,6 +313,13 @@ describe('closing of a founding year', () => {
       forms: [],
     };
     expect(closingFacts(worded)).toEqual(closingFacts(frozen));
+    // A version from before the allowances of §§ 24 KStG, 11 GewStG.
+    const older = JSON.parse(
+      JSON.stringify(frozen, (key, value: unknown) =>
+        key === 'allowance' ? undefined : value,
+      ),
+    ) as AnnualClosing;
+    expect(closingFacts(older)).toEqual(closingFacts(frozen));
     const [answered, skipped] = [
       composeClosing({
         ...facts,

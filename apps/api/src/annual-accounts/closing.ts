@@ -666,7 +666,10 @@ export function closingFacts(annual: AnnualClosing) {
   };
   return JSON.parse(
     JSON.stringify(facts, (key, value: unknown) =>
-      WORDING.has(key) ? undefined : value,
+      // Versions from before the allowances have no such field.
+      WORDING.has(key) || (key === 'allowance' && value === 0)
+        ? undefined
+        : value,
     ),
   ) as Record<string, unknown>;
 }
