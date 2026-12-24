@@ -248,17 +248,19 @@ export class AnnualService {
     const vat = await this.vat(tx, ustva, profile, range);
 
     const controls = await bookingControls(tx, tid, to);
-    const relevant = new Set(
-      controls.items
-        .filter((i) => i.business_date <= to)
-        .map((i) => i.booking_id),
-    );
     const rows = async (query: ReturnType<typeof sql>) =>
       (await tx.execute(query)).rows as Row[];
-    const [drafts] = await rows(
-      sql`select count(*)::int as n from bookings b
+    const drafts = await rows(
+      sql`select b.id from bookings b
         where b.tenant_id=${tid} and b.type='entry' and b.status='draft'
           and b.booking_date<=${to}::date and ${workflowRecordFilter('booking', sql`b.id`)}`,
+    );
+    // Drafts are counted on their own, their open points come with posting.
+    const draftIds = new Set(drafts.map((d) => String(d.id)));
+    const relevant = new Set(
+      controls.items
+        .filter((i) => i.business_date <= to && !draftIds.has(i.booking_id))
+        .map((i) => i.booking_id),
     );
     const booked = await rows(
       sql`select b.id, b.status, b.amount, b.document_number from bookings b
@@ -371,7 +373,7 @@ export class AnnualService {
             years: a.pending_depreciation_years,
           };
         }),
-      drafts: Number(drafts.n),
+      drafts: drafts.length,
       source_issues: controls.blocking_issues
         .map((i) => ({
           message: i.action,
@@ -632,6 +634,52 @@ export class AnnualService {
   // -- inputs --------------------------------------------------------------
 
   /** Newest version of every kind. */
+  /** Answers known from the previous year. Only a proposal: they count once
+   * someone saved them as answers of this year. */
+  async suggestions(
+    tx: DbExecutor,
+    year: number,
+  ): Promise<Record<string, string | number>> {
+    const { answers = {} } = (await this.inputs(tx, year - 1)) as {
+      answers?: Answers;
+    };
+    const known: Record<string, string | number> = {};
+    for (const key of [
+      'tax_number',
+      'tax_office_number',
+      'economic_id',
+      'business',
+    ]) {
+      const value = answers[key];
+      if (typeof value === 'string' && value) known[key] = value;
+    }
+    const [row] = (
+      await tx.execute(sql`select c.snapshot->'annual' as annual from closing_records c
+        where c.tenant_id=${tenantId()} and c.year=${year - 1}
+          and c.snapshot->>'artifact_type'='annual-close'
+          and not exists(select 1 from closing_events e where e.tenant_id=c.tenant_id
+            and e.closing_id=c.id and e.type='rejected')
+        order by c.version desc limit 1`)
+    ).rows as Array<{ annual: AnnualClosing }>;
+    if (!row) return known;
+    const { taxes, forms } = row.annual;
+    if (!taxes.missing.length)
+      for (const [key, amount] of Object.entries({
+        corporate_loss_carryforward: taxes.corporate.loss_carryforward,
+        trade_loss_carryforward: taxes.trade.loss_carryforward,
+        corporate_donation_carryforward: taxes.corporate.donation_carryforward,
+        trade_donation_carryforward: taxes.trade.donation_carryforward,
+      }))
+        if (amount !== null) known[key] = amount / 10_000;
+    const contributions = forms
+      .flatMap((f) => f.sheets)
+      .find((s) => s.part === 'KSt 1 F')
+      ?.lines.find((l) => l.line === '152')?.value;
+    if (typeof contributions === 'number')
+      known.contribution_account = contributions / 10_000;
+    return known;
+  }
+
   private async inputs(
     tx: DbExecutor,
     year: number,

@@ -5,14 +5,14 @@ import { integerFlag, jsonFlag } from './fields.mjs';
 // Arbeitsliste, Fragen, Vorschläge und Mappen kommen unverändert von der API.
 export const ANNUAL_CLOSING_HELP = `Geführter Jahresabschluss (Kapitalgesellschaft mit Bilanz, Geschäftsjahr ab Januar), Reihenfolge für Agenten:
   1. closing year --year YYYY --json        Alles auf einmal: items (Arbeitsliste), questions, proposals, packages, documents, closing, submissions. next nennt immer den nächsten Schritt mit Befehl.
-  2. closing questions --year YYYY          Fragen, dann closing answer --year YYYY --answers '{"employees":0,"gifts":false}'. Beträge in EUR. Eine Antwort Ja braucht zusätzlich <key>_detail als Text. null löscht eine Antwort.
+  2. closing questions --year YYYY          Fragen, dann closing answer --year YYYY --answers '{"employees":0,"gifts":false}'. Beträge in EUR. Eine Antwort Ja braucht zusätzlich <key>_detail als Text. null löscht eine Antwort. suggestions enthält Werte aus dem Vorjahr, erst prüfen, dann als Antwort speichern.
   3. closing input --year YYYY --kind deferrals|adjustments|account_positions|resolution --data '<json>'
        deferrals: {"items":[{"label":"Hosting","side":"prepaid","account":"6810","amount":120}]}, side prepaid (Ausgabe) oder income (Einnahme) für das nächste Jahr. Leere Liste heißt: es gibt keine.
        adjustments: {"items":[{"label":"Drohverlustrückstellung","amount":500}]}, Abweichungen zur Steuerbilanz.
        account_positions: {"<konto>":"<taxonomie-position>"}, nur für Konten ohne Zuordnung.
        resolution: {"prepared_on":"2027-03-01","adopted_on":"2027-03-15","place":"Berlin","other_reserves":0,"distribution":0}. Datum erst eintragen, wenn wirklich unterschrieben bzw. beschlossen wird; sonst null.
   4. closing item --year YYYY --key <key> --status done --fingerprint <aus closing year>   Bestätigt, was nur ein Mensch beurteilen kann. Punkte mit check "books" löst nur die Buchung selbst. not_applicable verlangt --reason. package:<key> nur mit can_skip.
-  5. closing proposals --year YYYY, closing book --year YYYY --key <key>   Legt Eigenbeleg, fehlendes Konto und Entwurf an. Festschreiben wie jede Buchung: period preview, dann period lock, oder booking posting.
+  5. closing proposals --year YYYY, closing book --year YYYY --key <key>   Legt Eigenbeleg, fehlendes Konto und Entwurf an. Festschreiben wie jede Buchung: period preview, dann period lock. Ist der letzte Monat schon gesperrt: period unlock --period YYYY-12 --reason, buchen, wieder sperren.
   6. closing add --year YYYY --reason <grund>   Hält den Stand fest (ab dem ersten Stand mit --replaces-id).
   7. closing file <id> --name jahresabschluss.pdf --out <datei>, unterschreiben lassen, document add, closing event add <id> --type approved_preparation ...
   8. closing file <id> --name <datei aus packages[].files> --out <datei>, außerhalb einreichen, Protokoll mit document add ablegen, closing submit <id> --package <key> --submitted-on <datum> --document-id <uuid>
@@ -72,6 +72,7 @@ function questionsText(d) {
     if (q.hint) lines.push(`    ${q.hint}`);
     if (q.options) lines.push(`    Werte: ${q.options.map((o) => `${o.value} (${o.label})`).join(', ')}`);
     if (q.detail) lines.push(`    Bei true zusätzlich ${q.key}_detail: ${q.detail}`);
+    if (!q.answered && d.suggestions[q.key] !== undefined) lines.push(`    Aus dem Vorjahr: ${d.suggestions[q.key]}`);
     if (value !== undefined) lines.push(`    Antwort: ${value}${detail ? `, ${detail}` : ''}`);
   }
   return lines.join('\n') || 'Keine Fragen.';

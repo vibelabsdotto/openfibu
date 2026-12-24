@@ -1743,12 +1743,17 @@ function bank(number: string | null | undefined, framework: string): boolean {
 /** SKR04 balance accounts settled by a pure bank payment, besides transit,
  * clearing, capital and payables: receivable from and liability to the GmbH
  * shareholder (1307, 3510), payroll liabilities (3720 net pay, 3730 wage and
- * church tax incl. solidarity surcharge, 3740 social security) and VAT
- * prepayments (3820). DATEV-Kontenrahmen SKR 04, Art.-Nr. 11175. The tax
+ * church tax incl. solidarity surcharge, 3740 social security), VAT
+ * prepayments (3820), and income taxes against their provision or refund claim
+ * (3035, 3040, 1435, 1450). DATEV-Kontenrahmen SKR 04, Art.-Nr. 11175. The tax
  * effect lies in the booking that created the item, never in its settlement.
  */
 export const SETTLEMENT_ACCOUNTS_SKR04 = [
   '1307',
+  '1435',
+  '1450',
+  '3035',
+  '3040',
   '3510',
   '3720',
   '3730',

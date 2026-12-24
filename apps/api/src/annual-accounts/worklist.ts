@@ -206,7 +206,9 @@ export function buildWorkList(input: WorkListInput): WorkItem[] {
         ...issue('balance_mismatch', 'fraction_of_cent'),
       ],
       link: JOURNAL,
-      command: 'openfibu booking controls',
+      command: facts.drafts
+        ? 'openfibu period overview'
+        : 'openfibu booking controls',
     },
     {
       key: 'accounts',
@@ -390,7 +392,8 @@ export function buildWorkList(input: WorkListInput): WorkItem[] {
       key: 'provisions',
       group: 'cutoff',
       title: 'Rückstellungen gebildet und alte aufgelöst',
-      figures: accounts(3000, 3099),
+      // Tax provisions follow from the taxes, they are not judged here.
+      figures: [...accounts(3000, 3019), ...accounts(3061, 3099)],
       missing: proposed('provisions'),
       confirm:
         'Fehlt etwas, zum Beispiel ausstehende Rechnungen, Urlaub oder ein Streit? Sind alte Rückstellungen verbraucht oder aufgelöst?',

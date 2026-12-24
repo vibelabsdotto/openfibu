@@ -65,6 +65,8 @@ export interface ProposalInput {
   /** Entries of the year by document number. */
   booked: ReadonlyMap<string, BookedEntry>;
   closing_costs: number | null;
+  /** Used or superfluous part of the previous year's provision. */
+  closing_costs_released: number | null;
   deferrals: readonly Deferral[];
   previous_deferrals: readonly Deferral[];
   statements: AnnualStatements;
@@ -158,6 +160,20 @@ export function bookingProposals(input: ProposalInput): BookingProposal[] {
       true,
     ),
   );
+  if (input.closing_costs_released)
+    add(
+      {
+        key: 'aufl-abschluss',
+        item: 'provisions',
+        title: 'Rückstellung für den Vorjahresabschluss auflösen',
+        reason:
+          'Die Kosten sind bezahlt oder fallen nicht mehr an (§ 249 Abs. 2 HGB).',
+        debit: '3095',
+        credit: '6827',
+        amount: input.closing_costs_released,
+      },
+      true,
+    );
   if (input.closing_costs)
     add(
       {
@@ -247,7 +263,9 @@ export function bookingProposals(input: ProposalInput): BookingProposal[] {
           ...(taxesOpen
             ? {
                 status: 'waiting' as const,
-                note: 'Erst die Steuern buchen. Sie ändern den Jahresüberschuss.',
+                note: waiting
+                  ? 'Erst die offenen Punkte davor erledigen.'
+                  : 'Erst die Steuern buchen. Sie ändern den Jahresüberschuss.',
               }
             : {}),
         },

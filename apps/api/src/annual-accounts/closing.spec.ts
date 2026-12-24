@@ -304,6 +304,25 @@ describe('closing of a founding year', () => {
     expect(result.submission_ready).toBe(false);
   });
 
+  it('does not hold up a tax because of the draft of another tax', () => {
+    const { facts } = work(founding(PROFIT));
+    const open = {
+      ...facts,
+      booked: facts.booked.map((b) =>
+        b.document_number.endsWith('-GEWST') ? { ...b, status: 'draft' } : b,
+      ),
+      balances: facts.balances.filter(
+        (a) => !['7600', '7608', '3040', '7765', '2930'].includes(a.number),
+      ),
+      drafts: 1,
+    };
+    const status = (drafts: number) =>
+      composeClosing({ ...open, drafts }).proposals.find((p) => p.key === 'kst')
+        ?.status;
+    expect(status(1)).toBe('open');
+    expect(status(2)).toBe('waiting');
+  });
+
   it('does not let a person dismiss a difference in the books', () => {
     const { facts } = work(founding(PROFIT));
     const result = composeClosing({
