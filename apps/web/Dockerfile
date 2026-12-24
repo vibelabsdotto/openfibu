@@ -8,7 +8,6 @@ COPY package.json package-lock.json ./
 # Install the four application workspaces; the separate website is not an image input.
 COPY apps/api/package.json apps/api/package.json
 COPY apps/cli/package.json apps/cli/package.json
-COPY apps/legacy/package.json apps/legacy/package.json
 COPY apps/web/package.json apps/web/package.json
 RUN npm ci
 # Some dependencies are workspace-local; an empty directory is valid when hoisted.
@@ -22,7 +21,6 @@ COPY --from=deps /app/apps/web/node_modules ./apps/web/node_modules
 COPY package.json ./
 COPY apps/api/package.json apps/api/package.json
 COPY apps/cli/package.json apps/cli/package.json
-COPY apps/legacy/package.json apps/legacy/package.json
 COPY apps/web ./apps/web
 # Rewrites capture API_URL at build time. SSR must use this same origin at runtime.
 ARG API_URL

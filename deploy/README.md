@@ -1,0 +1,58 @@
+# Automatische API-Migrationen
+
+`docker-compose.yaml` startet zwei Dienste aus demselben API-Quellstand:
+
+- `db-upgrade` führt `node apps/api/dist/scripts/db-upgrade.js` aus und beendet sich. Nur dieser Dienst bekommt `MIGRATION_DATABASE_URL` und `DB_RUNTIME_ROLE`.
+- `api` startet erst nach einem erfolgreichen Job. Sie bekommt ausschließlich den eingeschränkten Zugang in `DATABASE_URL`. Ihr Produktionsstart prüft weiterhin Schema, Migrationsstand und effektive Rechte.
+
+PostgreSQL, das private Docker-Netz und das Upload-Volume bleiben extern. Der Compose-Stack erstellt keine Datenbank und löscht keine vorhandenen Daten. Erstinstallation und Updates verwenden dieselbe nummerierte Migrationskette. Ein Advisory Lock serialisiert Migrationen, Kataloginitialisierung, Rechtevergabe und Rücklesung. Bei einem Fehler bleibt die API aus. Kein automatischer Reset oder Rücksprung auf ein altes Image.
+
+## Einmalige Einrichtung
+
+Die Datenbank und getrennte Owner-/Runtime-Rollen müssen bereits existieren, siehe [Rollenvertrag](../apps/api/src/database/runtime-role-contract.md). Ein Datenbankbenutzer ist kein Anwendungsbenutzer. Den ersten Anwendungsbesitzer über den [Operator-Befehl](../apps/api/src/auth/OPERATOR.md) einladen und das Passwort auf `/accept-invitation` vergeben. Keine öffentliche Registrierung einschalten.
+
+Die geschützte Deployment-Konfiguration benötigt:
+
+- Operator: `MIGRATION_DATABASE_URL`, `DB_RUNTIME_ROLE`.
+- HTTP: `DATABASE_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `CORS_ORIGIN`, `WEB_BASE_URL` und die tatsächlich benötigten Storage-/Mail-/OAuth-Werte aus dem API-Environment.
+- Docker: `MIGRATION_NETWORK_MODE`, `APP_DOCKER_NETWORK`, `APP_DATA_VOLUME`, `APP_ROUTE_NAME`, `API_DOMAIN`.
+
+`MIGRATION_NETWORK_MODE` bestimmt das Netzwerk ausschließlich des Operator-Jobs. `MIGRATION_NETWORK_MODE=container:<db-container>` setzen; ohne Einstellung gilt `container:openfibu-postgres`. Der Job erreicht PostgreSQL weiterhin über `127.0.0.1`. Externe Datenbanken benötigen einen erreichbaren, geschützten Owner-Zugang mit passenden TLS-Einstellungen. Der HTTP-Dienst erhält diese Einstellung nicht.
+
+`APP_DATA_VOLUME` benennt das vorhandene Docker-Volume, `APP_DOCKER_NETWORK` das vorhandene Netzwerk. Der interne API-Alias ist `vibeaccounting-api`; die separat betriebene Web-App verwendet `http://vibeaccounting-api:3100`. `API_DOMAIN` ist nur der API-Hostname, ohne Schema oder Pfad. Traefik benötigt die EntryPoints `http`/`https` und den Resolver `letsencrypt`.
+
+## Standalone-Update
+
+Nach Aktualisierung des Checkouts und einem geprüften Backup nach eigenem Sicherungskonzept:
+
+```sh
+ACCOUNTING_DEPLOY_ENV=/geschuetzter/pfad/production.env sh deploy/update-api.sh
+```
+
+Die Env-Datei nur für den Betreiber lesbar halten. Optional setzt `ACCOUNTING_COMPOSE_PROJECT` einen installationsspezifischen Projektnamen. Das Script baut vor der Unterbrechung, stoppt die alte API, prüft den Stopp und erzeugt den Migrationsjob bei jedem Update neu. `--no-build --pull never` bindet den Start an die zuvor gebauten Images. Der Start wartet auf die API-Bereitschaft. Ein bloßes `docker compose up` ersetzt diesen Upgrade-Ablauf nicht, da es die alte API nicht zwingend vor der Migration stoppt.
+
+## Betrieb mit Coolify
+
+Die API-Ressource verwendet den Git-Build-Pack `dockercompose`, `/docker-compose.yaml` und **Raw Compose**. Web und Datenbank sind eigene Ressourcen. Raw Compose ist notwendig, weil Coolify im normalen Compose-Modus seine vollständige `.env` in jeden Dienst einbindet. Das würde die getrennte Credential-Zuweisung aufheben.
+
+Nur nicht geheime Docker-/Routingwerte als Build- und Runtime-Variablen markieren. Verbindungs- und Auth-/Storage-Secrets bleiben runtime-only. Keine `env_file`-Einträge ergänzen und keine Owner-Variablen im HTTP-Environment. Compose verwendet gewöhnliche Interpolation, keine `${SECRET:?…}`-Prüfung, da Coolify beim Build noch keine Runtime-Secrets bereitstellt. Die Programme prüfen Pflichtwerte vor dem Betrieb.
+
+Coolify baut den neuen Stand vor dem Stoppen der alten API. Sein Stop-Versuch kann jedoch trotz eines Fehlers fortgesetzt werden. Deshalb muss der Custom-Start den erfolgreichen Writer-Stopp explizit prüfen. Für jede Installation die echte numerische `coolify.applicationId` und die Ressourcen-UUID aus dem bestehenden Container übernehmen:
+
+```sh
+sh -ec 'running=$(docker ps -q --filter label=coolify.applicationId=<application-id>); test -z "$running"' && docker compose --project-name <resource-uuid> --file docker-compose.yaml --env-file .env up -d --force-recreate --no-build --pull never
+```
+
+Die relativen Dateiangaben verweisen im Coolify-Helper auf dessen vorbereitete Compose-/Runtime-Konfiguration. Pre-/Post-Deployment-Hooks bleiben leer. Beide Dienste haben ein `build`-Feld, damit Coolifys `pull --ignore-buildable` keine lokal gebauten Images aus einer Registry ziehen will.
+
+`restart: "no"` nimmt den beendeten Migrationsjob aus Coolifys aggregierter Dauerbetriebsgesundheit heraus. Das beweist keinen erfolgreichen Lauf: Der Exitcode muss null sein, und `service_completed_successfully` muss den API-Start sperren, wenn der Job scheitert.
+
+## Abnahme und Fehlerfall
+
+`node --test deploy/compose.test.mjs` prüft mit `docker compose config` und künstlichen Werten den Netzwerkmodus, die Rollentrennung und das externe Volume. Der Test startet keine Dienste und greift auf keine Datenbank zu.
+
+Nach dem Deployment das tatsächliche Commit, beide Container, den erfolgreichen Job-Exitcode und `/health` prüfen. Den kompletten Migrationsledger und die Runtime-Rolle gegen den ausgelieferten Stand lesen. Ein erneutes Deployment muss den Job erneut ausführen, ohne Finanzdaten umzuschreiben oder Seeds zu verdoppeln.
+
+Wenn eine Migration scheitert, wird ihre SQL-Datei samt Ledger-Eintrag zurückgerollt. Zuvor erfolgreich angewendete Dateien bleiben angewendet. Nicht manuell Einträge ergänzen, Schutzprüfungen entfernen oder das alte Image als automatischen Rollback starten. Das alte Image kann wegen seines abweichenden Migrationsstands nicht mehr startfähig sein.
+
+`0050_tax_case_model.sql` ist ein ausdrücklich bestandsbeschränkter Übergang. Automatische Ausführung macht daraus keine bestandserhaltende Übernahme. Ein Reset bleibt ein separater, ausdrücklich genehmigter Operator-Eingriff und gehört nicht in den Startjob. Verlustrisiken vorher benennen und eine geprüfte Sicherung bereithalten.

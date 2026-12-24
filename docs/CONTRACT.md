@@ -2,13 +2,13 @@
 
 Der Produkt-Rebrand ändert Anzeige, Paketnamen und CLI zu OpenFibu beziehungsweise `openfibu` und `@openfibu/*`. Ein vorhandener globaler CLI-Store `~/.config/vibe-accounting/` bleibt aktiv, solange `~/.config/openfibu/` nicht existiert. Bestandskennungen für Datenbanken, Docker-Ressourcen, Cookies, Wiederholungsschlüssel und Exportformate sowie Produktionsadressen bleiben unverändert. Historische Originale, Migrationen und Prüfberichte werden nicht neu geschrieben.
 
-Verbindlich für `apps/api`, `apps/web`, `apps/cli` und das bisherige Frontend unter `apps/legacy`. Abweichungen nur nach Absprache (dann dieses Dokument aktualisieren).
+Verbindlich für `apps/api`, `apps/web` und `apps/cli`. Abweichungen nur nach Absprache (dann dieses Dokument aktualisieren).
 
 ## Vorrangige Audit-Korrekturen
 
-### Aktueller Lieferumfang: interne Version
+### Aktueller Lieferumfang
 
-Der Auftraggeber hat den Umfang auf die kleinstmögliche funktionierende interne Version für sein Unternehmen begrenzt. Vorhandene Rechnungs-, Zahlungs-, Beleg-, Buchungs-, Anlagen- und Berichtsabläufe sowie der Z3-Export gehören zum funktionalen Umfang. Der freigegebene reduzierte Testumfang steht unten; eine vollständige Ende-zu-Ende-Abnahme aller Abläufe wird nicht behauptet. Begonnene Ergänzungen werden nur im dafür notwendigen Umfang fertiggestellt. Korrekte Beträge, Belegintegrität, nachvollziehbare Korrekturen und Zugriffsschutz bleiben verbindlich.
+Der Umfang ist auf eine kleine funktionierende Version begrenzt. Vorhandene Rechnungs-, Zahlungs-, Beleg-, Buchungs-, Anlagen- und Berichtsabläufe sowie der Z3-Export gehören zum funktionalen Umfang. Der freigegebene reduzierte Testumfang steht unten; eine vollständige Ende-zu-Ende-Abnahme aller Abläufe wird nicht behauptet. Begonnene Ergänzungen werden nur im dafür notwendigen Umfang fertiggestellt. Korrekte Beträge, Belegintegrität, nachvollziehbare Korrekturen und Zugriffsschutz bleiben verbindlich.
 
 Nicht Teil dieser Fertigstellung sind neue MFA-/Datenschutz-Verwaltungssysteme, zusätzliche Steuer-Sonderfälle, eine eigene ELSTER-Übermittlung, vollständige HGB-/E-Bilanz-/Offenlegungserstellung oder eine DATEV-Anbindung. Nicht unterstützte Funktionen bleiben klar gekennzeichnet oder gesperrt. Vorhandene Abschlussvorbereitung ist kein gesetzlicher Jahresabschluss. Externe Pflichten und fachliche Freigaben werden dadurch weder aufgehoben noch als erfüllt erklärt.
 
@@ -71,7 +71,7 @@ Die vom Auftraggeber zur Umsetzung beauftragten Reports `audit-vibeaccounting-20
 
 - Authentisierung gewährt keinen globalen Datenzugriff. Registrierung ist geschlossen; Benutzer und Tokens sind an Mandant, Eigentümer, Rolle, Scopes und Laufzeit gebunden. Fachliche Exporte enthalten keine Authentifizierungsgeheimnisse.
 - Eine UG führt doppelte Buchführung. Jede festgeschriebene Buchung hat verschiedene, vorhandene Konten und ausgeglichene Soll-/Habenseiten. Festschreibung, Storno, Periodensperren und Historie sind verbindlich. Steuerlich relevante Originale werden nicht regulär hart gelöscht.
-- Der bisherige §8-Wartekontoablauf ist fachlich falsch und wird ersetzt. Bei Rechnungsstellung entsteht die Bruttoforderung gegen Nettoerlös und getrennte Umsatzsteuer je Steuergruppe, unabhängig vom Zahlungsstatus. Jede Zahlung bucht Bank gegen Forderung mit ihrem tatsächlichen Zahlungsdatum. Überzahlungen sind Verbindlichkeiten, keine zusätzlichen Erlöse. Bei Istversteuerung ist nicht fällige von fälliger Umsatzsteuer zu unterscheiden und bei Zahlung proportional umzubuchen. Die handelsrechtliche Erlösrealisierung wird dadurch nicht verschoben. UStVA und EÜR dürfen Erlöse oder Steuern nicht doppelt zählen.
+- Der frühere Wartekontoablauf ist fachlich falsch und wird ersetzt. Bei Rechnungsstellung entsteht die Bruttoforderung gegen Nettoerlös und getrennte Umsatzsteuer je Steuergruppe, unabhängig vom Zahlungsstatus. Jede Zahlung bucht Bank gegen Forderung mit ihrem tatsächlichen Zahlungsdatum. Überzahlungen sind Verbindlichkeiten, keine zusätzlichen Erlöse. Bei Istversteuerung ist nicht fällige von fälliger Umsatzsteuer zu unterscheiden und bei Zahlung proportional umzubuchen. Die handelsrechtliche Erlösrealisierung wird dadurch nicht verschoben. UStVA und EÜR dürfen Erlöse oder Steuern nicht doppelt zählen.
 - Rechnung, Steuerzeilen, Zahlung, Nummernvergabe und zugehörige Audit-Ereignisse werden auf demselben Datenbankclient atomar gespeichert. Keine Erfolgsmeldung bei fehlgeschlagenem Posting. Teilzahlungen, Steuergruppen und Stornos bleiben auf den Ursprung zurückführbar.
 - Rechnungsnummern werden erst bei Finalisierung vergeben. Rechnung, Angebot und Beleg haben getrennte Kreise. Pflichtangaben werden serverseitig geprüft. Finalisierte PDF/XML-Originale werden unveränderbar gehasht gespeichert und unverändert versandt.
 - Dashboard und EÜR sind kein HGB-Abschluss. SuSa, Bilanz und GuV beruhen auf denselben tatsächlichen Journalzeilen. Berichte dürfen fehlende Buchungen nicht durch erfundene Ausgleichsposten kaschieren.
@@ -137,7 +137,7 @@ Der beauftragte lokale Modellwechsel folgt [TAX-MODEL.md](TAX-MODEL.md). Dieser 
 - Satz `known` mit 0, Satz `not-applicable` und Satz `unknown` bleiben verschieden. Konto, freie Kategorie, ertragsteuerlicher Betriebsausgabenabzug und DATEV-Schlüssel sind keine Ersatz-Steuerklassifikation.
 - Regelversion nach Steuerdatum (`tax_date`, sonst `booking_date`): 2026 stempelt `datev-v1-2026.1` bzw. `datev-v1-2026.2` (Eingang ohne USt) wie bisher, 2027 stempelt `datev-v1-2027.1`. Inhaltlich gleicht 2027.1 den 2026er Regeln der unterstützten Fälle: § 12 Abs. 1/2 und § 13b Abs. 1, Abs. 2 Nr. 1 UStG gelten zum 1.1.2027 unverändert, die DATEV-Steuerschlüssel-Tabelle 2027 (Dok. 0907055, Stand 16.10.2026) meldet vorläufig keine Änderung. Steuerdaten ab 2028 bleiben mit `tax_rule_period_unsupported` gesperrt. Ein Storno behält die Regelversion seines Originals, auch mit Stornodatum 2027. Der DATEV-Adapter meldet für Buchungsdaten 2027 `datev-bu-2027.1` mit unveränderten BU-Schlüsseln. Alte Buchungen behalten ihre Version, Berichte lesen versionsgenau (`taxRuleVersionForRows`; gemischte Bestände als `datev-v1-2026.x+datev-v1-2027.1`). Die Datenbank prüft nur die Form `datev-v1-JJJJ.N` (`bookings_tax_version_check`, Migrationen 0068/0069), die zulässigen Versionen legt allein die API fest (`common/tax-cases.ts`). **Recheck vor dem 31.12.2026:** Ist das JStG 2026 verkündet und ändert es einen unterstützten Fall? Ist die DATEV-Steuerschlüssel-Tabelle 2027 final (Programmversion 15.2, 30.12.2026)? Betreffen die DATEV-Kontenrahmenänderungen SKR04 2026/2027 (Dok. 0907109, ab Mitte Dezember) ein Konto des Fallkatalogs? Bei einer Änderung bekommt 2027 eine neue Regelversion, 2027.1 behält seine Bedeutung. Die UStVA 2027 bleibt unabhängig davon gesperrt, siehe Abgabeakte.
 - Neue Snapshots, Fingerprints, Prüfexporte und Backups erhalten den neuen Regelstand und seine Voraussetzungen. Alte Originale und Hashes werden nicht neu geschrieben. Generalumkehr und fachliche Folgekorrekturen behalten Original und nachvollziehbare Gegenwirkung; keine Rückkehr von `posted` nach `draft`.
-- Die Migration ist ein vorbereiteter Clean-Cutover, kein Datenlöschwerkzeug. Bei vorhandenem betroffenen Finanzbestand bricht sie ab. Ein späterer Reset samt vollständiger Archivierung, produktive Migration und Deployment benötigen Max' separates Go. Alte angewendete Migrationen und das Referenzfrontend `apps/legacy` bleiben erhalten.
+- Die Migration ist ein vorbereiteter Clean-Cutover, kein Datenlöschwerkzeug. Bei vorhandenem betroffenen Finanzbestand bricht sie ab. Ein späterer Reset samt vollständiger Archivierung, produktive Migration und Deployment benötigen eine eigene Freigabe des Betreibers. Alte angewendete Migrationen bleiben erhalten.
 
 Die frühere Kapital-Klassifikation und ihr produktiver Nachweisfehler sind historische/operative Altfälle. Der neue Writer braucht keine einmalige Altfallentscheidung. Dieser Auftrag repariert oder verändert den produktiven Altbestand nicht. Der historische Ablauf ist in [CAPITAL-BOOKINGS.md](CAPITAL-BOOKINGS.md) dokumentiert; seine alten Kategorie-/Satzwerte sind keine neuen Eingabewerte.
 
@@ -164,20 +164,19 @@ Die tatsächliche Steuerübermittlung ist laut ausdrücklicher Nutzerentscheidun
 - Bei bereits bezahlten Rechnungen sind Korrekturrechnung, Rückzahlungsverpflichtung und tatsächliche Rückzahlung getrennte Vorgänge. Der Eingang einer Zahlung darf durch Storno nicht nachträglich gelöscht oder als zurückgezahlt dargestellt werden. Eine Rückzahlung braucht ihren tatsächlichen Tag, Betrag, Bank-/Kassenkonto und Nachweis, unveränderliche Ursprungsverknüpfung sowie Schutz gegen Wiederholung und Überschreitung. Der Zeitpunkt der Umsatzsteuerkorrektur folgt dem belegten Korrekturgrund, nicht pauschal dem Rechnungsstorno.
 - Anlagenabgänge benötigen einen tatsächlichen Abgangstag, Abgangsgrund, Nachweis und nachvollziehbare Restbuchwertausbuchung. Ein bloßes Abgangsjahr ist kein Buchungsauftrag. Verkaufsentgelt und Steuer dürfen bei einer bereits gebuchten Verkaufsrechnung nicht doppelt gebucht werden. Nicht unterstützte Sonderfälle werden begründet gesperrt.
 
-Stack (Next.js + NestJS + **Postgres** + Better Auth + Agent-CLI).
-**Diffs zum Original:** kein Einzelbenutzer-Modus ohne Login (immer Auth, internet-facing) — dafür Better Auth statt scrypt/sessions; **keine SQL-Konsole** (Sicherheitsrisiko, entfällt ersatzlos); **kein lokales Backup nach /backup** (Postgres-Dumps via Coolify statt 7-Zip) — dafür DB-Export als SQL-INSERT-Dump; Rebrand auf OpenFibu.
+**Grundsätze:** immer mit Anmeldung (Better Auth), keine SQL-Konsole, Datenexport statt eingebauter Datenbanksicherung. Datenbankbackups übernimmt der Betreiber.
 
 ## 1. Begriffe & Geld
 
 - **Geld**: alle Beträge als BIGINT Minor Units, SCALE=4 (1 Unit = 0,0001 EUR), ROUND_HALF_UP. API nimmt Euro-Dezimale als String oder Number entgegen (`"19.99"`, `19.99`, deutsches `"1.234,56"` wird akzeptiert), speichert BIGINT. Responses enthalten **beide** Formen: `amount` (Minor Units, Integer) + `amount_eur` (String mit 2 Dezimalen). Steuerberechnung Brutto→MwSt-Anteil in Minor Units.
-- **Booking**: Buchungstransaktion, Typ `bank` (echte Bankbewegung) oder `entry` (Buchungssatz). Splits via `parent_booking_id`. Bank↔Entry auto-verknüpft (Matching wie Original `link_bank_to_entries`: Betrag + Datum + IBAN-Nähe).
+- **Booking**: Buchungstransaktion, Typ `bank` (echte Bankbewegung) oder `entry` (Buchungssatz). Splits via `parent_booking_id`. Bank↔Entry auto-verknüpft (Abgleich über Betrag + Datum + IBAN-Nähe).
 - **Invoice**: Rechnung ODER Angebot (`document_type`: `invoice|quote`). Snapshot-Prinzip: Verkäufer-/Käuferdaten als Kopie auf der Rechnung.
 - **Tenant-Modell v1: Single-Workspace.** Jede authentifizierte Identität (Session ODER Token) hat volles CRUD auf alle Daten. Kein Row-Ownership, kein Sharing.
 - **API-Token**: Personal Access Token für CLI/Agents, Format `va_<48 hex>` (Prefix `va_`).
 
 ## 2. Storage — Postgres (drizzle + pg)
 
-`DATABASE_URL` (lokal `postgres://postgres@localhost:55436/vibeaccounting_dev`, Prod via Coolify-Postgres). Migrationen via drizzle-kit, committed unter `apps/api/drizzle/`.
+`DATABASE_URL` (lokal `postgres://postgres@localhost:55436/vibeaccounting_dev`, in Produktion die Datenbank des Betreibers). Migrationen via drizzle-kit, committed unter `apps/api/drizzle/`.
 
 ### Tabellen `user`, `session`, `account`, `verification` (Better Auth)
 
@@ -195,7 +194,7 @@ Von Better Auth verwaltet (Drizzle-Adapter). Nicht manuell verändern.
 | `show_in_menu` | BOOLEAN | NOT NULL DEFAULT true |
 | `created_at`/`updated_at` | TIMESTAMPTZ | NOT NULL DEFAULT now() |
 
-UNIQUE(`framework`,`number`). Referenz-Schutz: Löschen bei Verwendung in Bookings → 409. Seed bei leerer Tabelle: Standard-SKR04 aus `apps/api/src/seed/`.
+UNIQUE(`framework`,`number`). Referenz-Schutz: Löschen bei Verwendung in Bookings → 409. Seed bei leerer Tabelle: SKR04-Auswahl aus `apps/api/src/seed/chart_of_accounts_skr04.json`.
 
 ### Tabelle `bank_accounts`
 
@@ -239,7 +238,7 @@ Die Anwendung benötigt keinen Virenscanner und führt keine automatische Malwar
 
 - Merged Display: Bankbuchungen liefern verknüpfte Entry-Daten mit (SKR-Konto, Steuersatz, Belegnr.).
 - Status derived: `linked|open` (bank), `ok` (entry / Split-Kopf mit vollständig gebuchten Kindern).
-- Doppik-Filter: reine Gegenbuchungen auf Bankkonten (SKR = `bank_accounts.skr_account`) werden in Listen standardmäßig ausgeblendet (`?include_counter=true` zeigt sie).
+- Buchungslisten zeigen je Geschäftsvorfall die fachliche Seite. Zeilen, die nur das Bankkonto aus `bank_accounts.skr_account` gegenbuchen, erscheinen erst mit `?include_counter=true`.
 - `GET /v1/bookings/suggest?bank_id=` — Vorschlag aus Historie desselben Empfängers (SKR + Steuer der letzten passenden Buchung, nächste Belegnr.; Split-Vorlage → gesamte Aufteilung als Vorschlag, nichts gespeichert).
 
 ### Tabelle `booking_documents` (n:m)
@@ -250,7 +249,7 @@ Die Anwendung benötigt keinen Virenscanner und führt keine automatische Malwar
 
 - `invoices`: `id` PK, `document_type` (`invoice|quote`) DEFAULT `'invoice'`, `number` TEXT UNIQUE NOT NULL (aus Nummernkreis), `status` (`draft|final|sent|paid|partial|overdue|cancelled` für invoices; quotes: `draft|sent|accepted|declined|expired`) DEFAULT `'draft'`, `seller_snapshot` JSONB NOT NULL (eigene Firma als Kopie + Logo), `buyer_snapshot` JSONB NOT NULL (Kontakt als Kopie), `contact_id` NULL → contacts SET NULL (Referenz, Snapshots bleiben), `source_quote_id` NULL → self (Angebot→Rechnung-Umwandlung), `issue_date`/`due_date`/`valid_until` (quotes) DATE, `notes` TEXT DEFAULT `''`, Summen DENORMALISIERT + recompute: `net_total`, `tax_total`, `gross_total` (BIGINT Minor Units), timestamps.
 - `invoice_items`: `id` PK, `invoice_id` FK CASCADE, `position` INTEGER, `article_id` NULL → articles SET NULL, `description` NOT NULL, `quantity` NUMERIC(12,4) DEFAULT 1, `unit` DEFAULT `'Stk'`, `net_price` BIGINT (Minor Units), `tax_rate` NUMERIC(5,2).
-- Status-Flow serverseitig erzwungen: `draft→final→sent→paid`, `sent→partial→paid`, jederzeit `→cancelled`; `final` friert Nummern/Snapshots ein. `sent` bucht Forderung (siehe §8 Offene Posten).
+- Status-Flow serverseitig erzwungen: `draft→final→sent→paid`, `sent→partial→paid`, jederzeit `→cancelled`; `final` friert Nummern/Snapshots ein. `sent` bucht Forderung (siehe Offene Posten).
 - Zahlungen: `invoice_payments` (`id`, `invoice_id` CASCADE, `booking_id` NULL → bookings SET NULL, `amount` BIGINT, `paid_at` DATE). Teilzahlungen erlaubt; `paid` erst bei Vollzahlung.
 
 ### Tabelle `reminders` (Mahnwesen)
@@ -259,13 +258,13 @@ Die Anwendung benötigt keinen Virenscanner und führt keine automatische Malwar
 
 ### Tabellen `asset_categories`, `assets`, `asset_depreciations`
 
-- `asset_categories`: 30 BMF-Kategorien aus Original-Seed, `id` PK, `name` NOT NULL, `useful_life_years` NUMERIC, `code` TEXT.
+- `asset_categories`: 30 BMF-Kategorien aus `apps/api/src/seed/asset_categories.json`, `id` PK, `name` NOT NULL, `useful_life_years` NUMERIC, `code` TEXT.
 - `assets`: `id` PK, `inventory_number` UNIQUE (`INV-YY-###`, atomar wie Nummernkreise), `name` NOT NULL, `category_id` → categories, `acquired_at` DATE, `cost` BIGINT (Minor Units), `method` (`linear|declining|gwg`; GWG nur ≤ 800 EUR netto, sonst 400), `useful_life_years` OVERRIDE NULL, `parent_id` NULL → self (Sub-Anlagen), `booking_id` NULL → bookings (AfA-Buchung), `notes`.
-- `asset_depreciations`: (`asset_id` CASCADE, `year`) PK, `amount` BIGINT, `book_value_start`/`book_value_end` BIGINT. `GET /v1/assets/:id/schedule` rechnet AfA-Plan live (linear anteilig, degressiv 25 %, GWG sofort) — gleiche Formeln wie Original.
+- `asset_depreciations`: (`asset_id` CASCADE, `year`) PK, `amount` BIGINT, `book_value_start`/`book_value_end` BIGINT. `GET /v1/assets/:id/schedule` rechnet AfA-Plan live (linear anteilig, degressiv 25 %, GWG sofort).
 
 ### Tabelle `tax_keys` (BU-Schlüssel)
 
-`key` TEXT PK (WISO BU-Schlüssel), `tax_rate` NUMERIC(5,2), `description`. Seed aus Original.
+`key` TEXT PK (WISO BU-Schlüssel), `tax_rate` NUMERIC(5,2), `description`. Startbestand aus `apps/api/src/seed/tax_keys.json`.
 
 ### Tabelle `api_tokens`
 
@@ -393,16 +392,19 @@ Der gemeinsame Fachvertrag ist [im Glossar](GLOSSARY.md#löschung-und-aufbewahru
 - Der Dokument-Writer entfernt die Originaldatei nach dem Datenbank-Commit. Ein Storagefehler kann eine verwaiste Datei hinterlassen; Datenbank- und Storage-Löschung sind keine gemeinsame Transaktion.
 - Wiederholung nach Löschung: Ein Rechnungs- oder Angebotsentwurf (auch aus Vorlage kopiert) behält seinen Wiederholungsschlüssel. Die API markiert die Zeile in `invoice_required_field_requests` vor dem Löschen (`invoice_id` → `deleted_invoice_id`, `deleted_at`, Migration 0070/0071). Derselbe Schlüssel mit gleichem Inhalt liefert danach `409 command_result_deleted` mit `id` des gelöschten Entwurfs und `deleted:true`; es entsteht kein zweiter Entwurf. Gleiches gilt für Rechnungsvorlagen (erkannt am Before-Image von `invoice_template.delete`) und, mit `409 idempotency_key_used`, für Kontakte und Produkte. Geänderter Inhalt unter einem erhaltenen Schlüssel bleibt `409 idempotency_conflict`.
 
+### Offene Posten
+
+Es gilt der Abschnitt „Verbindliche fachliche Korrekturen“: Bruttoforderung gegen Nettoerlös und Umsatzsteuer bei Rechnungsstellung, Zahlung als Bank gegen Forderung. Die früheren Wartekonten 4340, 4345 und 4405 gehören nicht mehr zum Startbestand. Bücher, die sie noch enthalten, werden weiter ausgewertet; EÜR und Bilanz behandeln sie erfolgsneutral.
 
 ## 5. Web (Next.js 16, App Router, Port lokal `3020`)
 
-Die folgenden Fachseiten beschreiben den erhaltenen Referenzbestand in `apps/legacy`. Das neue `apps/web`, Paket `@openfibu/web`, enthält derzeit nur Anmeldung und geschützte Startseite. Die Umbenennung überträgt keine Legacy-Fachseiten und ist kein Deployment.
+Die Routen und Abnahmekriterien stehen in [feature-map.md](feature-map.md).
 
 - Routes: `/` (Dashboard + EÜR), `/bookings` (Bank+Entry merged, Filter, Suggest-Button 🪄, Split-Editor), `/documents` (Belege), `/invoices` + `/invoices/:id` (Positionen, PDF/XRechnung/Send-Buttons, Zahlungen, Status-Flow), `/quotes` + `/quotes/:id`, `/reminders` (Ampel-Farbcodierung, Fälligkeitsvorschau), `/assets` + `/assets/:id` (AfA-Live-Vorschau, Schedule), `/contacts`, `/masterdata` (SKR, Bankkonten, Artikel, Nummernkreise, Kategorien), `/export` (GoBD-Z3), `/settings/users` (Benutzer, Einladungen, API-Tokens; `/settings/tokens` leitet um), `/settings/company` (Firmenprofil), `/settings/profile`, `/sign-in`, `/sign-up`.
-- Shell: Sidebar (vibe-crm/vibevision-Pattern) + sticky Header + mobile Bottom-Nav. Sidebar-Badges: offene Bankbuchungen, überfällige Rechnungen.
+- Shell: Sidebar + sticky Header + mobile Bottom-Nav. Sidebar-Badges: offene Bankbuchungen, überfällige Rechnungen.
 - Tabellen: Sekundärspalten `hidden sm/md/lg:table-cell` + Card-Grid-Fallback + `overflow-x-auto`. Beträge immer mit 2 Dezimalen + EUR.
 - AfA-Rechner + EÜR als Client-Komponenten mit Live-Recalc (Debounce), Server als Source of Truth.
-- Theme: Tailwind v4, Dark-Mode via Klasse + `@custom-variant dark`, VibeLabs-Brand (wie vibe-crm: `--coral #FF7A5C, --teal #2CCABB, --amber #EFBB63, --danger #F1646B, --bg #0B0C0E, --surface-2 #1C1D21, --border #232529, --text #F2F2F2`), Fonts Inter + Space Grotesk + JetBrains Mono, Buttons `min-h-11`.
+- Theme: Tailwind v4, Dark-Mode via Klasse + `@custom-variant dark`, Farben ( `--coral #FF7A5C, --teal #2CCABB, --amber #EFBB63, --danger #F1646B, --bg #0B0C0E, --surface-2 #1C1D21, --border #232529, --text #F2F2F2`), Fonts Inter + Space Grotesk + JetBrains Mono, Buttons `min-h-11`.
 - API-Client: `apiFetch` (Bearer + Cookie-Passthrough serverseitig), `NEXT_PUBLIC_API_URL` (Build-Arg), `NEXT_PUBLIC_WEB_URL`.
 - `export const dynamic = "force-dynamic"` auf allen Seiten mit Session-Zugriff.
 

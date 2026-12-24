@@ -1,7 +1,1 @@
-{
-  "src/filings/testing/postgres.ts": {
-    "no-restricted-syntax": {
-      "count": 3
-    }
-  }
-}
+{}

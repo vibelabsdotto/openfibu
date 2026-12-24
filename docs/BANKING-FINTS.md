@@ -4,7 +4,7 @@ Dieser Zusatz zu CONTRACT.md beschreibt den beauftragten bankunabhängigen FinTS
 
 ## Grenzen
 
-- FinTS 3.0 PIN/TAN, mehrere Verbindungen und Konten pro Mandant, manueller Abruf. Kein FYRST-Hardcoding, kein Banking-Proxy von VibeLabs.
+- FinTS 3.0 PIN/TAN, mehrere Verbindungen und Konten pro Mandant, manueller Abruf. Keine Festlegung auf eine Bank, kein zentraler Banking-Proxy.
 - Ein API-Prozess verwaltet kurzlebige, maximal zehn Minuten gültige Dialoge. Jeder Vorgang ist an Mandant, Benutzer und authentisierte Session gebunden. GET darf keinen Bankabruf auslösen. Kein Cronjob, Redis oder neues Dauer-Service.
 - `FINTS_API_REPLICAS` hat den Standard `1`. Jeder andere oder ungültige Wert sperrt Banking mit `fints_single_process_required`. Der Betreiber muss die tatsächliche Prozesszahl entsprechend konfigurieren; mehrere Replikas oder Cluster-Worker sind in dieser Ausbaustufe nicht unterstützt.
 - Eine interaktiv eingegebene Bank-PIN und jede TAN ausschließlich im Request-Body und im flüchtigen Dialogspeicher; nicht in DB, URLs, Query-Caches, Browser-Storage, Logs, Audit oder Export. Einzige Ausnahme sind ausdrücklich vom Inhaber hinterlegte Zugangsdaten (Abschnitt „Hinterlegte Zugangsdaten“), ausschließlich als Chiffrat. Freigabeanforderungen sind keine Erlaubnis, Geheimnisse zu protokollieren.

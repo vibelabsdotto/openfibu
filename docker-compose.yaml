@@ -6,13 +6,13 @@ services:
     build:
       context: .
       dockerfile: apps/api/Dockerfile
-    image: ${DB_UPGRADE_IMAGE:-qbusvlruwvw95dpgewerks9p:pr}
+    image: ${DB_UPGRADE_IMAGE:-openfibu-api:local}
     command: ["node", "apps/api/dist/scripts/db-upgrade.js"]
     environment:
       NODE_ENV: production
       MIGRATION_DATABASE_URL: postgresql://va_accounting_owner@127.0.0.1:5432/vibeaccounting
       DB_RUNTIME_ROLE: va_accounting_runtime
-    network_mode: "${MIGRATION_NETWORK_MODE:-container:yw7osvmcoktd74dmnurskh4f}"
+    network_mode: "${MIGRATION_NETWORK_MODE:-container:openfibu-postgres}"
     restart: "no"
     healthcheck:
       disable: true
@@ -21,7 +21,7 @@ services:
     build:
       context: .
       dockerfile: apps/api/Dockerfile
-    image: ${API_IMAGE:-qbusvlruwvw95dpgewerks9p:pr}
+    image: ${API_IMAGE:-openfibu-api:local}
     command: ["node", "apps/api/dist/src/main.js"]
     depends_on:
       db-upgrade:
@@ -64,11 +64,11 @@ services:
       - "traefik.docker.network=${APP_DOCKER_NETWORK:-coolify}"
       - "traefik.http.middlewares.${APP_ROUTE_NAME:-vibeaccounting}-redirect.redirectscheme.scheme=https"
       - "traefik.http.routers.${APP_ROUTE_NAME:-vibeaccounting}-http.entrypoints=http"
-      - "traefik.http.routers.${APP_ROUTE_NAME:-vibeaccounting}-http.rule=Host(`${API_DOMAIN:-api-accounting.vibelabs.to}`)"
+      - "traefik.http.routers.${APP_ROUTE_NAME:-vibeaccounting}-http.rule=Host(`${API_DOMAIN:-api.openfibu.localhost}`)"
       - "traefik.http.routers.${APP_ROUTE_NAME:-vibeaccounting}-http.middlewares=${APP_ROUTE_NAME:-vibeaccounting}-redirect"
       - "traefik.http.routers.${APP_ROUTE_NAME:-vibeaccounting}-http.service=${APP_ROUTE_NAME:-vibeaccounting}-api"
       - "traefik.http.routers.${APP_ROUTE_NAME:-vibeaccounting}-https.entrypoints=https"
-      - "traefik.http.routers.${APP_ROUTE_NAME:-vibeaccounting}-https.rule=Host(`${API_DOMAIN:-api-accounting.vibelabs.to}`)"
+      - "traefik.http.routers.${APP_ROUTE_NAME:-vibeaccounting}-https.rule=Host(`${API_DOMAIN:-api.openfibu.localhost}`)"
       - "traefik.http.routers.${APP_ROUTE_NAME:-vibeaccounting}-https.tls=true"
       - "traefik.http.routers.${APP_ROUTE_NAME:-vibeaccounting}-https.tls.certresolver=letsencrypt"
       - "traefik.http.routers.${APP_ROUTE_NAME:-vibeaccounting}-https.service=${APP_ROUTE_NAME:-vibeaccounting}-api"
@@ -81,5 +81,5 @@ networks:
 
 volumes:
   accounting-data:
-    name: ${APP_DATA_VOLUME:-qbusvlruwvw95dpgewerks9p-vibeaccounting-data}
+    name: ${APP_DATA_VOLUME:-openfibu-data}
     external: true

@@ -2,12 +2,12 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import test from 'node:test';
 
-const legacyMode = 'container:yw7osvmcoktd74dmnurskh4f';
-const legacyVolume = 'qbusvlruwvw95dpgewerks9p-vibeaccounting-data';
+const defaultMode = 'container:openfibu-postgres';
+const defaultVolume = 'openfibu-data';
 const runtimeUrl = 'postgresql://va_accounting_runtime@db.invalid/accounting';
 
 for (const [name, overrides] of [
-  ['existing deployment', {}],
+  ['default settings', {}],
   ['empty network setting', { MIGRATION_NETWORK_MODE: '' }],
   ['new database container', { MIGRATION_NETWORK_MODE: 'container:test-db', APP_DATA_VOLUME: 'test-data' }],
 ]) {
@@ -20,7 +20,7 @@ for (const [name, overrides] of [
       encoding: 'utf8',
     }));
     const { api, 'db-upgrade': job } = config.services;
-    assert.equal(job.network_mode, overrides.MIGRATION_NETWORK_MODE || legacyMode);
+    assert.equal(job.network_mode, overrides.MIGRATION_NETWORK_MODE || defaultMode);
     assert.equal(api.network_mode, undefined);
     assert.equal(api.depends_on['db-upgrade'].condition, 'service_completed_successfully');
 
@@ -34,7 +34,7 @@ for (const [name, overrides] of [
 
     const volume = config.volumes['accounting-data'];
     assert.equal(volume.external, true);
-    assert.equal(volume.name, overrides.APP_DATA_VOLUME ?? legacyVolume);
+    assert.equal(volume.name, overrides.APP_DATA_VOLUME ?? defaultVolume);
     assert.equal(api.volumes.find(mount => mount.target === '/data')?.source, 'accounting-data');
   });
 }

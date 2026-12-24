@@ -130,4 +130,3 @@ Eigenständig, nicht Teil der Root-Gates. Build: `npm run build --workspace apps
 
 ## Legacy
 
-`apps/legacy` (Paket `@openfibu/legacy`) ist Referenz, kein Pflichtgate und nicht in dieser Karte.

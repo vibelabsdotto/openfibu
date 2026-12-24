@@ -12,7 +12,7 @@ import { sql } from 'drizzle-orm';
 
 // ---------------------------------------------------------------------------
 // Better Auth core tables (CONTRACT §2) — Better Auth 1.7.x default schema,
-// Postgres (drizzle + pg) port of the vibe-crm SQLite original.
+// Better Auth tables on Postgres (drizzle + pg).
 //
 // Managed by Better Auth via the drizzle adapter (provider 'pg'); do not
 // modify manually. `user.id` is the owner identity used by `api_tokens`.
