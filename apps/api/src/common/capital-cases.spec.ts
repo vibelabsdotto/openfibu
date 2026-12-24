@@ -76,11 +76,27 @@ it('offers what fits the legal form and nothing new without a profile', () => {
         ? [c.id, ...c.subcases.filter((s) => s.offered).map((s) => s.id)]
         : [],
     );
-  const gmbh = ids({ capital: 'share_capital', private_accounts: false });
+  const gmbh = ids({
+    capital: 'share_capital',
+    private_accounts: false,
+    charitable: false,
+  });
   expect(gmbh).toContain('share-capital-contribution');
   expect(gmbh).not.toContain('partner-withdrawal');
+  expect(gmbh).not.toContain('member-contribution');
+  expect(
+    ids({
+      capital: 'share_capital',
+      private_accounts: false,
+      charitable: true,
+    }),
+  ).toContain('member-contribution');
   expect(gmbh).not.toContain('deemed-goods-withdrawal');
-  const kg = ids({ capital: 'limited_partners', private_accounts: true });
+  const kg = ids({
+    capital: 'limited_partners',
+    private_accounts: true,
+    charitable: false,
+  });
   expect(kg).toEqual(
     expect.arrayContaining([
       'limited-partner-contribution',

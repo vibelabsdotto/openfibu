@@ -1145,6 +1145,10 @@ export const TAX_CASES: TaxCase[] = [
           context('reason'),
         ),
         ...CAPITAL_CASES.map((c) => sub(c.id, c.label)),
+        sub(
+          'member-contribution',
+          'Mitgliedsbeitrag, Spende, Zuschuss oder Hausgeld ohne Gegenleistung',
+        ),
       ],
       required_fields: ['tax_subcase'],
       support: { ...CORE_SUPPORT },
@@ -1884,6 +1888,29 @@ function closingPair(row: TaxCaseRow): boolean {
       (within(row.coa_number, b) && within(row.counter_coa_number, a)),
   );
 }
+/** Income without a supply in return: genuine membership fees, donations,
+ * grants (Abschn. 1.4 and 10.2 UStAE) and payments of co-owners to their
+ * community. Accounts are created with the legal form (legal-forms/accounts). */
+export const MEMBER_CONTRIBUTION_SKR04 = [
+  '4090',
+  '4091',
+  '4092',
+  '4093',
+  '4094',
+  '4095',
+] as const;
+function memberContributionPair(row: TaxCaseRow): boolean {
+  const debit = row.coa_number ?? '';
+  const credit: string = row.counter_coa_number ?? '';
+  return (
+    sameFramework(row, '04') &&
+    (MEMBER_CONTRIBUTION_SKR04 as readonly string[]).includes(credit) &&
+    (bank(debit, '04') ||
+      /^16[0-2]\d$/.test(debit) ||
+      ['1360', '1460'].includes(debit) ||
+      /^[1-9]\d{4}$/.test(debit))
+  );
+}
 /** Payroll accrual, DATEV SKR04 (Art.-Nr. 11175): Gehälter, Geschäftsführer-
  * gehälter der GmbH-Gesellschafter, Geschäftsführergehälter; employer social
  * security 6110 only against 3740. Whether a contribution is owed at all
@@ -2398,6 +2425,23 @@ export function taxCaseIssues(row: TaxCaseRow, step: TaxStep): TaxIssue[] {
       if (row.amount === 0 || (row.amount < 0 && !text(row.reversal_of)))
         add(
           'capital_reversal_reference_required',
+          'Ein negativer Betrag benötigt den belegten Stornobezug; ein Nullbetrag ist kein Vorgang.',
+        );
+      return issues;
+    }
+    if (fields.tax_subcase === 'member-contribution') {
+      if (
+        !nonTaxable ||
+        row.posting_kind !== 'manual' ||
+        !memberContributionPair(row)
+      )
+        add(
+          'invalid_member_contribution',
+          `Beiträge, Spenden, Zuschüsse und Hausgeld erfordern eine manuelle EUR-Buchung im SKR04: Soll Bank, Kasse, Geldtransit 1360, Verrechnung 1460 oder Personenkonto an Haben ${MEMBER_CONTRIBUTION_SKR04.join(', ')}, ohne Umsatzsteuer.`,
+        );
+      if (row.amount === 0 || (row.amount < 0 && !text(row.reversal_of)))
+        add(
+          'member_contribution_reversal_reference_required',
           'Ein negativer Betrag benötigt den belegten Stornobezug; ein Nullbetrag ist kein Vorgang.',
         );
       return issues;

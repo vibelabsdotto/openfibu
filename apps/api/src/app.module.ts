@@ -30,6 +30,8 @@ import { FilingsModule } from './filings/filings.module';
 import { HealthController } from './health/health.controller';
 import { InvoicesModule } from './invoices/invoices.module';
 import { LegalFormsModule } from './legal-forms/legal-forms.module';
+import { MembersModule } from './members/members.module';
+import { NonprofitModule } from './nonprofit/nonprofit.module';
 import { NumberRangesModule } from './number-ranges/number-ranges.module';
 import { OpenItemsModule } from './open-items/open-items.module';
 import { PeriodsModule } from './periods/periods.module';
@@ -67,6 +69,8 @@ import { TenantInterceptor } from './common/tenant.interceptor';
     InvoicesModule,
     LegalFormsModule,
     AppropriationsModule,
+    MembersModule,
+    NonprofitModule,
     NumberRangesModule,
     OpenItemsModule,
     PeriodsModule,

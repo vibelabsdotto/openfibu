@@ -60,6 +60,7 @@ describe('non-taxable-outside-exchange / other-non-exchange', () => {
       'closing-entry',
       'other-non-exchange',
       ...CAPITAL_CASES.map((c) => c.id),
+      'member-contribution',
     ]);
     expect(requiredTaxFields(item, 'other-non-exchange')).toEqual([
       'tax_subcase',

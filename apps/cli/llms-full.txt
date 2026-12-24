@@ -76,6 +76,7 @@ Kapital von Inhabern und Gesellschaftern: non-taxable-outside-exchange, --postin
 Abschlussbuchung (Ertragsteuern, Rückstellung, Rechnungsabgrenzung, Rücklage): non-taxable-outside-exchange mit tax_subcase closing-entry, --posting-kind manual, EUR, SKR04, nicht anwendbare Steuerangaben, Steuer 0. Nur feste Kontenpaare, etwa Soll 7600 an Haben 3040 oder Soll 1900 an Haben Aufwand; andere Paare lehnt die Prüfung mit invalid_closing_entry ab. Im geführten Jahresabschluss legt closing book diese Entwürfe samt Eigenbeleg an.
 Sonstiger nicht steuerbarer Vorgang ohne Leistungsaustausch (Testüberweisung zur Kontoprüfung, echter Schadensersatz, Erstattung ohne Leistungsbezug): non-taxable-outside-exchange mit tax_subcase other-non-exchange, --posting-kind manual, EUR, SKR04, nicht anwendbare Steuerangaben, Steuer 0 und Pflicht --tax-context '{"reason":"<warum kein Leistungsaustausch, mindestens 10 Zeichen>"}'. Ohne reason lehnen booking add, booking update und booking entry add mit 422 other_non_exchange_reason_required ab. Ertrag Soll Bank/1360/1460/Personenkonto an Haben 4830, 4835, 4837, 4839 oder 4970, Aufwand Soll 6300 an Haben Bank/1360/1460/Personenkonto. Umsatzerlöse (4000-4799), 4836, Anlagenverkäufe, Zinsen und Einkaufsaufwand blockieren mit invalid_other_non_exchange. Nicht für Entgeltminderungen, Erstattungen eines Einkaufs, Zuschüsse oder ungeklärte Eingänge (dann tax_category null lassen). Keine UStVA-, ZM- oder DATEV-Wirkung. Beispiel Bank-Split umstellen:
   openfibu booking update --id '<split-id>' --tax-category non-taxable-outside-exchange --tax-subcase other-non-exchange --tax-rate-status not-applicable --tax-rate null --tax-amount 0 --input-tax-deduction not-applicable --tax-context '{"reason":"<Begründung>"}' --posting-kind manual --json
+Mitgliedsbeitrag, Spende, Zuschuss oder Hausgeld ohne Gegenleistung: non-taxable-outside-exchange mit tax_subcase member-contribution, --posting-kind manual, EUR, SKR04, nicht anwendbare Steuerangaben, Steuer 0, Soll Bank, Kasse, 1360, 1460 oder Personenkonto an Haben 4090 (Beiträge), 4091 (Spenden), 4092 (Zuschüsse), 4093 (Hausgeld), 4094 (Erhaltungsrücklage) oder 4095 (Sonderumlagen). Steht der Zahlung eine Leistung gegenüber, ist es ein Umsatz und kein Beitrag. Keine UStVA-Wirkung.
 EU-B2B-Dienstleistung mit Steuerschuld des Leistungsempfängers (§ 3a Abs. 2 UStG, z. B. Google-Play-Auszahlung an Google Commerce Ltd): eu-b2b-service mit tax_subcase section-18b-no-2, tax_rate_status not-applicable, tax_rate null, input_tax_deduction not-applicable, Steuer 0, --posting-kind manual, EUR, Soll Bank/Forderung an Haben 4336 (SKR03 8336). --tax-context mit legal_basis (nennt § 3a Abs. 2 UStG), customer_country (EU außer DE), tax_country gleich customer_country, vat_id = USt-IdNr. des Leistungsempfängers mit Länderkennzeichen (Griechenland EL) und reporting_scheme ustva-zm, z. B. '{"legal_basis":"§ 3a Abs. 2 UStG","customer_country":"IE","tax_country":"IE","vat_id":"IE6388047V","reporting_scheme":"ustva-zm"}'. Nettobetrag erscheint in UStVA Kz 21 und je USt-IdNr. in der Zusammenfassenden Meldung (zm preview). Ohne vat_id bleibt die Buchung mit tax_context_required gesperrt.
 Erlös als Kleinunternehmer (§ 19 UStG): small-business-sale mit tax_subcase domestic, tax_rate_status not-applicable, tax_rate null, input_tax_deduction not-applicable, Steuer 0, --posting-kind manual, EUR, Soll Bank/Forderung an Haben 4185. --tax-context und alle weiteren Steuerfelder unverändert aus defaults.sale von tax vat --json übernehmen; sie nennen das Firmenprofil, auf dem die Befreiung beruht. Einkäufe eines Kleinunternehmers mit --input-tax-deduction not-deductible und Bruttobetrag erfassen.
 Lohn- und Gehaltsabrechnung: non-taxable-payroll mit tax_subcase payroll-accrual, --posting-kind manual, EUR, SKR04, nicht anwendbare Steuerangaben, Steuer 0, Gehaltsabrechnung als Original. Je Betrag eine Buchung: Soll 6020/6024/6027 an Haben 3720 (Netto), 3730 (Lohnsteuer, Soli, Kirchensteuer) oder 3740 (Arbeitnehmeranteil SV); Arbeitgeberanteil Soll 6110 an Haben 3740. 6024 ist das DATEV-Konto für Geschäftsführergehälter der GmbH-Gesellschafter. Beträge und Sozialversicherungspflicht stammen aus der Abrechnung; OpenFibu berechnet weder Lohnsteuer noch Beiträge und erzeugt keine Lohnsteuer-Anmeldung. Keine UStVA-Wirkung.
@@ -751,6 +752,19 @@ company profile set schreibt den Stand ab --valid-from. Weggelassene Felder beha
 company setup --file <json> richtet ein leeres Unternehmen in einem Schritt ein: {"profile":{…},"company":{"name":…},"partners":[…]}. Gibt es schon ein Profil, antwortet die API mit 409 already_set_up.
 Beträge in Euro, Sätze in Prozent, Zahlen mit Punkt. Literal null leert ein Feld, das leer sein darf.
 Lesen geht mit read, Schreiben nur für Inhaber mit write und admin, auch die Vorschau.
+
+## Verein, Stiftung, Genossenschaft, WEG und öffentliche Hand
+
+Rechtsform-Funktionen. Verfügbar je nach Unternehmensprofil, sonst 409 (charitable_required, members_not_supported, community_required, public_body_required). Beträge in Euro. Schreiben nur Inhaber mit Token-Scope write, Bereiche zuordnen wie Buchungen.
+Vier Bereiche: ideal, assets (Vermögensverwaltung), purpose (Zweckbetrieb), business (wirtschaftlicher Geschäftsbetrieb).
+sphere bookings [--year] [--sphere unassigned|all|<bereich>] [--page] [--limit] listet Buchungen mit Bereich und Vorschlag samt Grund. sphere assign --booking-ids <id,id> --sphere <bereich>|none ordnet zu; festgeschriebene Buchungen bleiben unverändert. booking add und booking entry add nehmen --sphere direkt.
+sphere report [--year] [--format json|csv|pdf --out <datei>] zeigt Einnahmen, Ausgaben, Überschuss je Bereich, Vorjahr, Grenzen § 64 Abs. 3 und § 55 Abs. 1 Nr. 5 AO und Vermögen.
+reserves [--year] liest Rücklagen (§ 62 AO), Höchstbetrag der freien Rücklage und Mittelverwendung. reserve add --year --kind project|replacement|free|shareholding|assets|foundation --amount [--purpose] [--planned-until <jahr>] [--opening true] [--note]. reserve release --id --year --amount [--note]. reserve rm --id.
+donation options nennt Muster, Sperrgrund und Vorgaben, donation candidates [--year] unbestätigte Spendenbuchungen. donation add|update --file <json> speichert einen Entwurf, donation issue --id [--issued-on] [--place] stellt aus (Nummer, Inhalt und PDF sind dann fest), donation void --id --reason macht ungültig, donation pdf --id --out <datei>, donation rm löscht nur Entwürfe.
+members liest Mitglieder oder Eigentümer mit offenen Beträgen, bei Genossenschaften Anteile und Geschäftsguthaben.
+fees listet Beitragsläufe. fee preview --kind membership|housing --from --to [--plan-id] rechnet schreibfrei, fee add zusätzlich mit --due-on [--label] legt den Entwurf an, fee item update --id --item-id --amount [--note], fee post macht fällig (Forderungen nur bei Bilanz), fee pay --id --item-ids <id,id> mit --coa-id und --paid-on oder --bank-booking-id bucht Zahlungen als Entwürfe, fee undo-payment --id --item-id --reason, fee reverse --id --reason, fee rm.
+plans [--year] [--kind budget|statement] listet Wirtschaftspläne und Jahresabrechnungen (§ 28 WEG). plan proposal --kind [--year] schlägt Werte aus Plan und Buchungen vor. plan add --kind --year --file <json> und plan update --id --file <json> mit positions [{cost_type, amount, distribution_key: shares|units|usage, values, from_reserve}], reserve_amount, reserve_opening, other_assets, note. plan show --id [--format json|csv|pdf --out <datei>] [--unit <einheit>], plan resolve --id --resolved-on, plan void --id --reason, plan rm.
+public-business [--year] zeigt Ergebnis und Freibetrag (§ 24 KStG) eines Betriebs gewerblicher Art.
 
 ## Termine, Grenzen und Steuervorschau
 
@@ -2158,6 +2172,7 @@ Kapital von Inhabern und Gesellschaftern: non-taxable-outside-exchange, --postin
 Abschlussbuchung (Ertragsteuern, Rückstellung, Rechnungsabgrenzung, Rücklage): non-taxable-outside-exchange mit tax_subcase closing-entry, --posting-kind manual, EUR, SKR04, nicht anwendbare Steuerangaben, Steuer 0. Nur feste Kontenpaare, etwa Soll 7600 an Haben 3040 oder Soll 1900 an Haben Aufwand; andere Paare lehnt die Prüfung mit invalid_closing_entry ab. Im geführten Jahresabschluss legt closing book diese Entwürfe samt Eigenbeleg an.
 Sonstiger nicht steuerbarer Vorgang ohne Leistungsaustausch (Testüberweisung zur Kontoprüfung, echter Schadensersatz, Erstattung ohne Leistungsbezug): non-taxable-outside-exchange mit tax_subcase other-non-exchange, --posting-kind manual, EUR, SKR04, nicht anwendbare Steuerangaben, Steuer 0 und Pflicht --tax-context '{"reason":"<warum kein Leistungsaustausch, mindestens 10 Zeichen>"}'. Ohne reason lehnen booking add, booking update und booking entry add mit 422 other_non_exchange_reason_required ab. Ertrag Soll Bank/1360/1460/Personenkonto an Haben 4830, 4835, 4837, 4839 oder 4970, Aufwand Soll 6300 an Haben Bank/1360/1460/Personenkonto. Umsatzerlöse (4000-4799), 4836, Anlagenverkäufe, Zinsen und Einkaufsaufwand blockieren mit invalid_other_non_exchange. Nicht für Entgeltminderungen, Erstattungen eines Einkaufs, Zuschüsse oder ungeklärte Eingänge (dann tax_category null lassen). Keine UStVA-, ZM- oder DATEV-Wirkung. Beispiel Bank-Split umstellen:
   openfibu booking update --id '<split-id>' --tax-category non-taxable-outside-exchange --tax-subcase other-non-exchange --tax-rate-status not-applicable --tax-rate null --tax-amount 0 --input-tax-deduction not-applicable --tax-context '{"reason":"<Begründung>"}' --posting-kind manual --json
+Mitgliedsbeitrag, Spende, Zuschuss oder Hausgeld ohne Gegenleistung: non-taxable-outside-exchange mit tax_subcase member-contribution, --posting-kind manual, EUR, SKR04, nicht anwendbare Steuerangaben, Steuer 0, Soll Bank, Kasse, 1360, 1460 oder Personenkonto an Haben 4090 (Beiträge), 4091 (Spenden), 4092 (Zuschüsse), 4093 (Hausgeld), 4094 (Erhaltungsrücklage) oder 4095 (Sonderumlagen). Steht der Zahlung eine Leistung gegenüber, ist es ein Umsatz und kein Beitrag. Keine UStVA-Wirkung.
 EU-B2B-Dienstleistung mit Steuerschuld des Leistungsempfängers (§ 3a Abs. 2 UStG, z. B. Google-Play-Auszahlung an Google Commerce Ltd): eu-b2b-service mit tax_subcase section-18b-no-2, tax_rate_status not-applicable, tax_rate null, input_tax_deduction not-applicable, Steuer 0, --posting-kind manual, EUR, Soll Bank/Forderung an Haben 4336 (SKR03 8336). --tax-context mit legal_basis (nennt § 3a Abs. 2 UStG), customer_country (EU außer DE), tax_country gleich customer_country, vat_id = USt-IdNr. des Leistungsempfängers mit Länderkennzeichen (Griechenland EL) und reporting_scheme ustva-zm, z. B. '{"legal_basis":"§ 3a Abs. 2 UStG","customer_country":"IE","tax_country":"IE","vat_id":"IE6388047V","reporting_scheme":"ustva-zm"}'. Nettobetrag erscheint in UStVA Kz 21 und je USt-IdNr. in der Zusammenfassenden Meldung (zm preview). Ohne vat_id bleibt die Buchung mit tax_context_required gesperrt.
 Erlös als Kleinunternehmer (§ 19 UStG): small-business-sale mit tax_subcase domestic, tax_rate_status not-applicable, tax_rate null, input_tax_deduction not-applicable, Steuer 0, --posting-kind manual, EUR, Soll Bank/Forderung an Haben 4185. --tax-context und alle weiteren Steuerfelder unverändert aus defaults.sale von tax vat --json übernehmen; sie nennen das Firmenprofil, auf dem die Befreiung beruht. Einkäufe eines Kleinunternehmers mit --input-tax-deduction not-deductible und Bruttobetrag erfassen.
 Lohn- und Gehaltsabrechnung: non-taxable-payroll mit tax_subcase payroll-accrual, --posting-kind manual, EUR, SKR04, nicht anwendbare Steuerangaben, Steuer 0, Gehaltsabrechnung als Original. Je Betrag eine Buchung: Soll 6020/6024/6027 an Haben 3720 (Netto), 3730 (Lohnsteuer, Soli, Kirchensteuer) oder 3740 (Arbeitnehmeranteil SV); Arbeitgeberanteil Soll 6110 an Haben 3740. 6024 ist das DATEV-Konto für Geschäftsführergehälter der GmbH-Gesellschafter. Beträge und Sozialversicherungspflicht stammen aus der Abrechnung; OpenFibu berechnet weder Lohnsteuer noch Beiträge und erzeugt keine Lohnsteuer-Anmeldung. Keine UStVA-Wirkung.
@@ -2191,6 +2206,7 @@ Optionen:
   --notes <string>
   --rationale <string>
   --status <string>: draft
+  --sphere <string>: ideal|assets|purpose|business
   --tax-category <string> (Literal null erlaubt), Werte: booking tax-cases --json
   --tax-subcase <string> (Literal null erlaubt), Werte: booking tax-cases --json
   --tax-rate-status <string>: known|not-applicable|unknown
@@ -2404,6 +2420,7 @@ Kapital von Inhabern und Gesellschaftern: non-taxable-outside-exchange, --postin
 Abschlussbuchung (Ertragsteuern, Rückstellung, Rechnungsabgrenzung, Rücklage): non-taxable-outside-exchange mit tax_subcase closing-entry, --posting-kind manual, EUR, SKR04, nicht anwendbare Steuerangaben, Steuer 0. Nur feste Kontenpaare, etwa Soll 7600 an Haben 3040 oder Soll 1900 an Haben Aufwand; andere Paare lehnt die Prüfung mit invalid_closing_entry ab. Im geführten Jahresabschluss legt closing book diese Entwürfe samt Eigenbeleg an.
 Sonstiger nicht steuerbarer Vorgang ohne Leistungsaustausch (Testüberweisung zur Kontoprüfung, echter Schadensersatz, Erstattung ohne Leistungsbezug): non-taxable-outside-exchange mit tax_subcase other-non-exchange, --posting-kind manual, EUR, SKR04, nicht anwendbare Steuerangaben, Steuer 0 und Pflicht --tax-context '{"reason":"<warum kein Leistungsaustausch, mindestens 10 Zeichen>"}'. Ohne reason lehnen booking add, booking update und booking entry add mit 422 other_non_exchange_reason_required ab. Ertrag Soll Bank/1360/1460/Personenkonto an Haben 4830, 4835, 4837, 4839 oder 4970, Aufwand Soll 6300 an Haben Bank/1360/1460/Personenkonto. Umsatzerlöse (4000-4799), 4836, Anlagenverkäufe, Zinsen und Einkaufsaufwand blockieren mit invalid_other_non_exchange. Nicht für Entgeltminderungen, Erstattungen eines Einkaufs, Zuschüsse oder ungeklärte Eingänge (dann tax_category null lassen). Keine UStVA-, ZM- oder DATEV-Wirkung. Beispiel Bank-Split umstellen:
   openfibu booking update --id '<split-id>' --tax-category non-taxable-outside-exchange --tax-subcase other-non-exchange --tax-rate-status not-applicable --tax-rate null --tax-amount 0 --input-tax-deduction not-applicable --tax-context '{"reason":"<Begründung>"}' --posting-kind manual --json
+Mitgliedsbeitrag, Spende, Zuschuss oder Hausgeld ohne Gegenleistung: non-taxable-outside-exchange mit tax_subcase member-contribution, --posting-kind manual, EUR, SKR04, nicht anwendbare Steuerangaben, Steuer 0, Soll Bank, Kasse, 1360, 1460 oder Personenkonto an Haben 4090 (Beiträge), 4091 (Spenden), 4092 (Zuschüsse), 4093 (Hausgeld), 4094 (Erhaltungsrücklage) oder 4095 (Sonderumlagen). Steht der Zahlung eine Leistung gegenüber, ist es ein Umsatz und kein Beitrag. Keine UStVA-Wirkung.
 EU-B2B-Dienstleistung mit Steuerschuld des Leistungsempfängers (§ 3a Abs. 2 UStG, z. B. Google-Play-Auszahlung an Google Commerce Ltd): eu-b2b-service mit tax_subcase section-18b-no-2, tax_rate_status not-applicable, tax_rate null, input_tax_deduction not-applicable, Steuer 0, --posting-kind manual, EUR, Soll Bank/Forderung an Haben 4336 (SKR03 8336). --tax-context mit legal_basis (nennt § 3a Abs. 2 UStG), customer_country (EU außer DE), tax_country gleich customer_country, vat_id = USt-IdNr. des Leistungsempfängers mit Länderkennzeichen (Griechenland EL) und reporting_scheme ustva-zm, z. B. '{"legal_basis":"§ 3a Abs. 2 UStG","customer_country":"IE","tax_country":"IE","vat_id":"IE6388047V","reporting_scheme":"ustva-zm"}'. Nettobetrag erscheint in UStVA Kz 21 und je USt-IdNr. in der Zusammenfassenden Meldung (zm preview). Ohne vat_id bleibt die Buchung mit tax_context_required gesperrt.
 Erlös als Kleinunternehmer (§ 19 UStG): small-business-sale mit tax_subcase domestic, tax_rate_status not-applicable, tax_rate null, input_tax_deduction not-applicable, Steuer 0, --posting-kind manual, EUR, Soll Bank/Forderung an Haben 4185. --tax-context und alle weiteren Steuerfelder unverändert aus defaults.sale von tax vat --json übernehmen; sie nennen das Firmenprofil, auf dem die Befreiung beruht. Einkäufe eines Kleinunternehmers mit --input-tax-deduction not-deductible und Bruttobetrag erfassen.
 Lohn- und Gehaltsabrechnung: non-taxable-payroll mit tax_subcase payroll-accrual, --posting-kind manual, EUR, SKR04, nicht anwendbare Steuerangaben, Steuer 0, Gehaltsabrechnung als Original. Je Betrag eine Buchung: Soll 6020/6024/6027 an Haben 3720 (Netto), 3730 (Lohnsteuer, Soli, Kirchensteuer) oder 3740 (Arbeitnehmeranteil SV); Arbeitgeberanteil Soll 6110 an Haben 3740. 6024 ist das DATEV-Konto für Geschäftsführergehälter der GmbH-Gesellschafter. Beträge und Sozialversicherungspflicht stammen aus der Abrechnung; OpenFibu berechnet weder Lohnsteuer noch Beiträge und erzeugt keine Lohnsteuer-Anmeldung. Keine UStVA-Wirkung.
@@ -2446,6 +2463,7 @@ Optionen:
   --notes <string>
   --rationale <string>
   --document-id <string>
+  --sphere <string>: ideal|assets|purpose|business
   --id <string> (Pflicht)
 Beispiel:
   openfibu booking entry add --amount 19.99 --id '<uuid>' --instance http://localhost:3020
@@ -2533,6 +2551,7 @@ Kapital von Inhabern und Gesellschaftern: non-taxable-outside-exchange, --postin
 Abschlussbuchung (Ertragsteuern, Rückstellung, Rechnungsabgrenzung, Rücklage): non-taxable-outside-exchange mit tax_subcase closing-entry, --posting-kind manual, EUR, SKR04, nicht anwendbare Steuerangaben, Steuer 0. Nur feste Kontenpaare, etwa Soll 7600 an Haben 3040 oder Soll 1900 an Haben Aufwand; andere Paare lehnt die Prüfung mit invalid_closing_entry ab. Im geführten Jahresabschluss legt closing book diese Entwürfe samt Eigenbeleg an.
 Sonstiger nicht steuerbarer Vorgang ohne Leistungsaustausch (Testüberweisung zur Kontoprüfung, echter Schadensersatz, Erstattung ohne Leistungsbezug): non-taxable-outside-exchange mit tax_subcase other-non-exchange, --posting-kind manual, EUR, SKR04, nicht anwendbare Steuerangaben, Steuer 0 und Pflicht --tax-context '{"reason":"<warum kein Leistungsaustausch, mindestens 10 Zeichen>"}'. Ohne reason lehnen booking add, booking update und booking entry add mit 422 other_non_exchange_reason_required ab. Ertrag Soll Bank/1360/1460/Personenkonto an Haben 4830, 4835, 4837, 4839 oder 4970, Aufwand Soll 6300 an Haben Bank/1360/1460/Personenkonto. Umsatzerlöse (4000-4799), 4836, Anlagenverkäufe, Zinsen und Einkaufsaufwand blockieren mit invalid_other_non_exchange. Nicht für Entgeltminderungen, Erstattungen eines Einkaufs, Zuschüsse oder ungeklärte Eingänge (dann tax_category null lassen). Keine UStVA-, ZM- oder DATEV-Wirkung. Beispiel Bank-Split umstellen:
   openfibu booking update --id '<split-id>' --tax-category non-taxable-outside-exchange --tax-subcase other-non-exchange --tax-rate-status not-applicable --tax-rate null --tax-amount 0 --input-tax-deduction not-applicable --tax-context '{"reason":"<Begründung>"}' --posting-kind manual --json
+Mitgliedsbeitrag, Spende, Zuschuss oder Hausgeld ohne Gegenleistung: non-taxable-outside-exchange mit tax_subcase member-contribution, --posting-kind manual, EUR, SKR04, nicht anwendbare Steuerangaben, Steuer 0, Soll Bank, Kasse, 1360, 1460 oder Personenkonto an Haben 4090 (Beiträge), 4091 (Spenden), 4092 (Zuschüsse), 4093 (Hausgeld), 4094 (Erhaltungsrücklage) oder 4095 (Sonderumlagen). Steht der Zahlung eine Leistung gegenüber, ist es ein Umsatz und kein Beitrag. Keine UStVA-Wirkung.
 EU-B2B-Dienstleistung mit Steuerschuld des Leistungsempfängers (§ 3a Abs. 2 UStG, z. B. Google-Play-Auszahlung an Google Commerce Ltd): eu-b2b-service mit tax_subcase section-18b-no-2, tax_rate_status not-applicable, tax_rate null, input_tax_deduction not-applicable, Steuer 0, --posting-kind manual, EUR, Soll Bank/Forderung an Haben 4336 (SKR03 8336). --tax-context mit legal_basis (nennt § 3a Abs. 2 UStG), customer_country (EU außer DE), tax_country gleich customer_country, vat_id = USt-IdNr. des Leistungsempfängers mit Länderkennzeichen (Griechenland EL) und reporting_scheme ustva-zm, z. B. '{"legal_basis":"§ 3a Abs. 2 UStG","customer_country":"IE","tax_country":"IE","vat_id":"IE6388047V","reporting_scheme":"ustva-zm"}'. Nettobetrag erscheint in UStVA Kz 21 und je USt-IdNr. in der Zusammenfassenden Meldung (zm preview). Ohne vat_id bleibt die Buchung mit tax_context_required gesperrt.
 Erlös als Kleinunternehmer (§ 19 UStG): small-business-sale mit tax_subcase domestic, tax_rate_status not-applicable, tax_rate null, input_tax_deduction not-applicable, Steuer 0, --posting-kind manual, EUR, Soll Bank/Forderung an Haben 4185. --tax-context und alle weiteren Steuerfelder unverändert aus defaults.sale von tax vat --json übernehmen; sie nennen das Firmenprofil, auf dem die Befreiung beruht. Einkäufe eines Kleinunternehmers mit --input-tax-deduction not-deductible und Bruttobetrag erfassen.
 Lohn- und Gehaltsabrechnung: non-taxable-payroll mit tax_subcase payroll-accrual, --posting-kind manual, EUR, SKR04, nicht anwendbare Steuerangaben, Steuer 0, Gehaltsabrechnung als Original. Je Betrag eine Buchung: Soll 6020/6024/6027 an Haben 3720 (Netto), 3730 (Lohnsteuer, Soli, Kirchensteuer) oder 3740 (Arbeitnehmeranteil SV); Arbeitgeberanteil Soll 6110 an Haben 3740. 6024 ist das DATEV-Konto für Geschäftsführergehälter der GmbH-Gesellschafter. Beträge und Sozialversicherungspflicht stammen aus der Abrechnung; OpenFibu berechnet weder Lohnsteuer noch Beiträge und erzeugt keine Lohnsteuer-Anmeldung. Keine UStVA-Wirkung.
@@ -2681,6 +2700,7 @@ Kapital von Inhabern und Gesellschaftern: non-taxable-outside-exchange, --postin
 Abschlussbuchung (Ertragsteuern, Rückstellung, Rechnungsabgrenzung, Rücklage): non-taxable-outside-exchange mit tax_subcase closing-entry, --posting-kind manual, EUR, SKR04, nicht anwendbare Steuerangaben, Steuer 0. Nur feste Kontenpaare, etwa Soll 7600 an Haben 3040 oder Soll 1900 an Haben Aufwand; andere Paare lehnt die Prüfung mit invalid_closing_entry ab. Im geführten Jahresabschluss legt closing book diese Entwürfe samt Eigenbeleg an.
 Sonstiger nicht steuerbarer Vorgang ohne Leistungsaustausch (Testüberweisung zur Kontoprüfung, echter Schadensersatz, Erstattung ohne Leistungsbezug): non-taxable-outside-exchange mit tax_subcase other-non-exchange, --posting-kind manual, EUR, SKR04, nicht anwendbare Steuerangaben, Steuer 0 und Pflicht --tax-context '{"reason":"<warum kein Leistungsaustausch, mindestens 10 Zeichen>"}'. Ohne reason lehnen booking add, booking update und booking entry add mit 422 other_non_exchange_reason_required ab. Ertrag Soll Bank/1360/1460/Personenkonto an Haben 4830, 4835, 4837, 4839 oder 4970, Aufwand Soll 6300 an Haben Bank/1360/1460/Personenkonto. Umsatzerlöse (4000-4799), 4836, Anlagenverkäufe, Zinsen und Einkaufsaufwand blockieren mit invalid_other_non_exchange. Nicht für Entgeltminderungen, Erstattungen eines Einkaufs, Zuschüsse oder ungeklärte Eingänge (dann tax_category null lassen). Keine UStVA-, ZM- oder DATEV-Wirkung. Beispiel Bank-Split umstellen:
   openfibu booking update --id '<split-id>' --tax-category non-taxable-outside-exchange --tax-subcase other-non-exchange --tax-rate-status not-applicable --tax-rate null --tax-amount 0 --input-tax-deduction not-applicable --tax-context '{"reason":"<Begründung>"}' --posting-kind manual --json
+Mitgliedsbeitrag, Spende, Zuschuss oder Hausgeld ohne Gegenleistung: non-taxable-outside-exchange mit tax_subcase member-contribution, --posting-kind manual, EUR, SKR04, nicht anwendbare Steuerangaben, Steuer 0, Soll Bank, Kasse, 1360, 1460 oder Personenkonto an Haben 4090 (Beiträge), 4091 (Spenden), 4092 (Zuschüsse), 4093 (Hausgeld), 4094 (Erhaltungsrücklage) oder 4095 (Sonderumlagen). Steht der Zahlung eine Leistung gegenüber, ist es ein Umsatz und kein Beitrag. Keine UStVA-Wirkung.
 EU-B2B-Dienstleistung mit Steuerschuld des Leistungsempfängers (§ 3a Abs. 2 UStG, z. B. Google-Play-Auszahlung an Google Commerce Ltd): eu-b2b-service mit tax_subcase section-18b-no-2, tax_rate_status not-applicable, tax_rate null, input_tax_deduction not-applicable, Steuer 0, --posting-kind manual, EUR, Soll Bank/Forderung an Haben 4336 (SKR03 8336). --tax-context mit legal_basis (nennt § 3a Abs. 2 UStG), customer_country (EU außer DE), tax_country gleich customer_country, vat_id = USt-IdNr. des Leistungsempfängers mit Länderkennzeichen (Griechenland EL) und reporting_scheme ustva-zm, z. B. '{"legal_basis":"§ 3a Abs. 2 UStG","customer_country":"IE","tax_country":"IE","vat_id":"IE6388047V","reporting_scheme":"ustva-zm"}'. Nettobetrag erscheint in UStVA Kz 21 und je USt-IdNr. in der Zusammenfassenden Meldung (zm preview). Ohne vat_id bleibt die Buchung mit tax_context_required gesperrt.
 Erlös als Kleinunternehmer (§ 19 UStG): small-business-sale mit tax_subcase domestic, tax_rate_status not-applicable, tax_rate null, input_tax_deduction not-applicable, Steuer 0, --posting-kind manual, EUR, Soll Bank/Forderung an Haben 4185. --tax-context und alle weiteren Steuerfelder unverändert aus defaults.sale von tax vat --json übernehmen; sie nennen das Firmenprofil, auf dem die Befreiung beruht. Einkäufe eines Kleinunternehmers mit --input-tax-deduction not-deductible und Bruttobetrag erfassen.
 Lohn- und Gehaltsabrechnung: non-taxable-payroll mit tax_subcase payroll-accrual, --posting-kind manual, EUR, SKR04, nicht anwendbare Steuerangaben, Steuer 0, Gehaltsabrechnung als Original. Je Betrag eine Buchung: Soll 6020/6024/6027 an Haben 3720 (Netto), 3730 (Lohnsteuer, Soli, Kirchensteuer) oder 3740 (Arbeitnehmeranteil SV); Arbeitgeberanteil Soll 6110 an Haben 3740. 6024 ist das DATEV-Konto für Geschäftsführergehälter der GmbH-Gesellschafter. Beträge und Sozialversicherungspflicht stammen aus der Abrechnung; OpenFibu berechnet weder Lohnsteuer noch Beiträge und erzeugt keine Lohnsteuer-Anmeldung. Keine UStVA-Wirkung.
@@ -2902,6 +2922,7 @@ Kapital von Inhabern und Gesellschaftern: non-taxable-outside-exchange, --postin
 Abschlussbuchung (Ertragsteuern, Rückstellung, Rechnungsabgrenzung, Rücklage): non-taxable-outside-exchange mit tax_subcase closing-entry, --posting-kind manual, EUR, SKR04, nicht anwendbare Steuerangaben, Steuer 0. Nur feste Kontenpaare, etwa Soll 7600 an Haben 3040 oder Soll 1900 an Haben Aufwand; andere Paare lehnt die Prüfung mit invalid_closing_entry ab. Im geführten Jahresabschluss legt closing book diese Entwürfe samt Eigenbeleg an.
 Sonstiger nicht steuerbarer Vorgang ohne Leistungsaustausch (Testüberweisung zur Kontoprüfung, echter Schadensersatz, Erstattung ohne Leistungsbezug): non-taxable-outside-exchange mit tax_subcase other-non-exchange, --posting-kind manual, EUR, SKR04, nicht anwendbare Steuerangaben, Steuer 0 und Pflicht --tax-context '{"reason":"<warum kein Leistungsaustausch, mindestens 10 Zeichen>"}'. Ohne reason lehnen booking add, booking update und booking entry add mit 422 other_non_exchange_reason_required ab. Ertrag Soll Bank/1360/1460/Personenkonto an Haben 4830, 4835, 4837, 4839 oder 4970, Aufwand Soll 6300 an Haben Bank/1360/1460/Personenkonto. Umsatzerlöse (4000-4799), 4836, Anlagenverkäufe, Zinsen und Einkaufsaufwand blockieren mit invalid_other_non_exchange. Nicht für Entgeltminderungen, Erstattungen eines Einkaufs, Zuschüsse oder ungeklärte Eingänge (dann tax_category null lassen). Keine UStVA-, ZM- oder DATEV-Wirkung. Beispiel Bank-Split umstellen:
   openfibu booking update --id '<split-id>' --tax-category non-taxable-outside-exchange --tax-subcase other-non-exchange --tax-rate-status not-applicable --tax-rate null --tax-amount 0 --input-tax-deduction not-applicable --tax-context '{"reason":"<Begründung>"}' --posting-kind manual --json
+Mitgliedsbeitrag, Spende, Zuschuss oder Hausgeld ohne Gegenleistung: non-taxable-outside-exchange mit tax_subcase member-contribution, --posting-kind manual, EUR, SKR04, nicht anwendbare Steuerangaben, Steuer 0, Soll Bank, Kasse, 1360, 1460 oder Personenkonto an Haben 4090 (Beiträge), 4091 (Spenden), 4092 (Zuschüsse), 4093 (Hausgeld), 4094 (Erhaltungsrücklage) oder 4095 (Sonderumlagen). Steht der Zahlung eine Leistung gegenüber, ist es ein Umsatz und kein Beitrag. Keine UStVA-Wirkung.
 EU-B2B-Dienstleistung mit Steuerschuld des Leistungsempfängers (§ 3a Abs. 2 UStG, z. B. Google-Play-Auszahlung an Google Commerce Ltd): eu-b2b-service mit tax_subcase section-18b-no-2, tax_rate_status not-applicable, tax_rate null, input_tax_deduction not-applicable, Steuer 0, --posting-kind manual, EUR, Soll Bank/Forderung an Haben 4336 (SKR03 8336). --tax-context mit legal_basis (nennt § 3a Abs. 2 UStG), customer_country (EU außer DE), tax_country gleich customer_country, vat_id = USt-IdNr. des Leistungsempfängers mit Länderkennzeichen (Griechenland EL) und reporting_scheme ustva-zm, z. B. '{"legal_basis":"§ 3a Abs. 2 UStG","customer_country":"IE","tax_country":"IE","vat_id":"IE6388047V","reporting_scheme":"ustva-zm"}'. Nettobetrag erscheint in UStVA Kz 21 und je USt-IdNr. in der Zusammenfassenden Meldung (zm preview). Ohne vat_id bleibt die Buchung mit tax_context_required gesperrt.
 Erlös als Kleinunternehmer (§ 19 UStG): small-business-sale mit tax_subcase domestic, tax_rate_status not-applicable, tax_rate null, input_tax_deduction not-applicable, Steuer 0, --posting-kind manual, EUR, Soll Bank/Forderung an Haben 4185. --tax-context und alle weiteren Steuerfelder unverändert aus defaults.sale von tax vat --json übernehmen; sie nennen das Firmenprofil, auf dem die Befreiung beruht. Einkäufe eines Kleinunternehmers mit --input-tax-deduction not-deductible und Bruttobetrag erfassen.
 Lohn- und Gehaltsabrechnung: non-taxable-payroll mit tax_subcase payroll-accrual, --posting-kind manual, EUR, SKR04, nicht anwendbare Steuerangaben, Steuer 0, Gehaltsabrechnung als Original. Je Betrag eine Buchung: Soll 6020/6024/6027 an Haben 3720 (Netto), 3730 (Lohnsteuer, Soli, Kirchensteuer) oder 3740 (Arbeitnehmeranteil SV); Arbeitgeberanteil Soll 6110 an Haben 3740. 6024 ist das DATEV-Konto für Geschäftsführergehälter der GmbH-Gesellschafter. Beträge und Sozialversicherungspflicht stammen aus der Abrechnung; OpenFibu berechnet weder Lohnsteuer noch Beiträge und erzeugt keine Lohnsteuer-Anmeldung. Keine UStVA-Wirkung.
@@ -3008,6 +3029,7 @@ Kapital von Inhabern und Gesellschaftern: non-taxable-outside-exchange, --postin
 Abschlussbuchung (Ertragsteuern, Rückstellung, Rechnungsabgrenzung, Rücklage): non-taxable-outside-exchange mit tax_subcase closing-entry, --posting-kind manual, EUR, SKR04, nicht anwendbare Steuerangaben, Steuer 0. Nur feste Kontenpaare, etwa Soll 7600 an Haben 3040 oder Soll 1900 an Haben Aufwand; andere Paare lehnt die Prüfung mit invalid_closing_entry ab. Im geführten Jahresabschluss legt closing book diese Entwürfe samt Eigenbeleg an.
 Sonstiger nicht steuerbarer Vorgang ohne Leistungsaustausch (Testüberweisung zur Kontoprüfung, echter Schadensersatz, Erstattung ohne Leistungsbezug): non-taxable-outside-exchange mit tax_subcase other-non-exchange, --posting-kind manual, EUR, SKR04, nicht anwendbare Steuerangaben, Steuer 0 und Pflicht --tax-context '{"reason":"<warum kein Leistungsaustausch, mindestens 10 Zeichen>"}'. Ohne reason lehnen booking add, booking update und booking entry add mit 422 other_non_exchange_reason_required ab. Ertrag Soll Bank/1360/1460/Personenkonto an Haben 4830, 4835, 4837, 4839 oder 4970, Aufwand Soll 6300 an Haben Bank/1360/1460/Personenkonto. Umsatzerlöse (4000-4799), 4836, Anlagenverkäufe, Zinsen und Einkaufsaufwand blockieren mit invalid_other_non_exchange. Nicht für Entgeltminderungen, Erstattungen eines Einkaufs, Zuschüsse oder ungeklärte Eingänge (dann tax_category null lassen). Keine UStVA-, ZM- oder DATEV-Wirkung. Beispiel Bank-Split umstellen:
   openfibu booking update --id '<split-id>' --tax-category non-taxable-outside-exchange --tax-subcase other-non-exchange --tax-rate-status not-applicable --tax-rate null --tax-amount 0 --input-tax-deduction not-applicable --tax-context '{"reason":"<Begründung>"}' --posting-kind manual --json
+Mitgliedsbeitrag, Spende, Zuschuss oder Hausgeld ohne Gegenleistung: non-taxable-outside-exchange mit tax_subcase member-contribution, --posting-kind manual, EUR, SKR04, nicht anwendbare Steuerangaben, Steuer 0, Soll Bank, Kasse, 1360, 1460 oder Personenkonto an Haben 4090 (Beiträge), 4091 (Spenden), 4092 (Zuschüsse), 4093 (Hausgeld), 4094 (Erhaltungsrücklage) oder 4095 (Sonderumlagen). Steht der Zahlung eine Leistung gegenüber, ist es ein Umsatz und kein Beitrag. Keine UStVA-Wirkung.
 EU-B2B-Dienstleistung mit Steuerschuld des Leistungsempfängers (§ 3a Abs. 2 UStG, z. B. Google-Play-Auszahlung an Google Commerce Ltd): eu-b2b-service mit tax_subcase section-18b-no-2, tax_rate_status not-applicable, tax_rate null, input_tax_deduction not-applicable, Steuer 0, --posting-kind manual, EUR, Soll Bank/Forderung an Haben 4336 (SKR03 8336). --tax-context mit legal_basis (nennt § 3a Abs. 2 UStG), customer_country (EU außer DE), tax_country gleich customer_country, vat_id = USt-IdNr. des Leistungsempfängers mit Länderkennzeichen (Griechenland EL) und reporting_scheme ustva-zm, z. B. '{"legal_basis":"§ 3a Abs. 2 UStG","customer_country":"IE","tax_country":"IE","vat_id":"IE6388047V","reporting_scheme":"ustva-zm"}'. Nettobetrag erscheint in UStVA Kz 21 und je USt-IdNr. in der Zusammenfassenden Meldung (zm preview). Ohne vat_id bleibt die Buchung mit tax_context_required gesperrt.
 Erlös als Kleinunternehmer (§ 19 UStG): small-business-sale mit tax_subcase domestic, tax_rate_status not-applicable, tax_rate null, input_tax_deduction not-applicable, Steuer 0, --posting-kind manual, EUR, Soll Bank/Forderung an Haben 4185. --tax-context und alle weiteren Steuerfelder unverändert aus defaults.sale von tax vat --json übernehmen; sie nennen das Firmenprofil, auf dem die Befreiung beruht. Einkäufe eines Kleinunternehmers mit --input-tax-deduction not-deductible und Bruttobetrag erfassen.
 Lohn- und Gehaltsabrechnung: non-taxable-payroll mit tax_subcase payroll-accrual, --posting-kind manual, EUR, SKR04, nicht anwendbare Steuerangaben, Steuer 0, Gehaltsabrechnung als Original. Je Betrag eine Buchung: Soll 6020/6024/6027 an Haben 3720 (Netto), 3730 (Lohnsteuer, Soli, Kirchensteuer) oder 3740 (Arbeitnehmeranteil SV); Arbeitgeberanteil Soll 6110 an Haben 3740. 6024 ist das DATEV-Konto für Geschäftsführergehälter der GmbH-Gesellschafter. Beträge und Sozialversicherungspflicht stammen aus der Abrechnung; OpenFibu berechnet weder Lohnsteuer noch Beiträge und erzeugt keine Lohnsteuer-Anmeldung. Keine UStVA-Wirkung.
@@ -3095,6 +3117,7 @@ Kapital von Inhabern und Gesellschaftern: non-taxable-outside-exchange, --postin
 Abschlussbuchung (Ertragsteuern, Rückstellung, Rechnungsabgrenzung, Rücklage): non-taxable-outside-exchange mit tax_subcase closing-entry, --posting-kind manual, EUR, SKR04, nicht anwendbare Steuerangaben, Steuer 0. Nur feste Kontenpaare, etwa Soll 7600 an Haben 3040 oder Soll 1900 an Haben Aufwand; andere Paare lehnt die Prüfung mit invalid_closing_entry ab. Im geführten Jahresabschluss legt closing book diese Entwürfe samt Eigenbeleg an.
 Sonstiger nicht steuerbarer Vorgang ohne Leistungsaustausch (Testüberweisung zur Kontoprüfung, echter Schadensersatz, Erstattung ohne Leistungsbezug): non-taxable-outside-exchange mit tax_subcase other-non-exchange, --posting-kind manual, EUR, SKR04, nicht anwendbare Steuerangaben, Steuer 0 und Pflicht --tax-context '{"reason":"<warum kein Leistungsaustausch, mindestens 10 Zeichen>"}'. Ohne reason lehnen booking add, booking update und booking entry add mit 422 other_non_exchange_reason_required ab. Ertrag Soll Bank/1360/1460/Personenkonto an Haben 4830, 4835, 4837, 4839 oder 4970, Aufwand Soll 6300 an Haben Bank/1360/1460/Personenkonto. Umsatzerlöse (4000-4799), 4836, Anlagenverkäufe, Zinsen und Einkaufsaufwand blockieren mit invalid_other_non_exchange. Nicht für Entgeltminderungen, Erstattungen eines Einkaufs, Zuschüsse oder ungeklärte Eingänge (dann tax_category null lassen). Keine UStVA-, ZM- oder DATEV-Wirkung. Beispiel Bank-Split umstellen:
   openfibu booking update --id '<split-id>' --tax-category non-taxable-outside-exchange --tax-subcase other-non-exchange --tax-rate-status not-applicable --tax-rate null --tax-amount 0 --input-tax-deduction not-applicable --tax-context '{"reason":"<Begründung>"}' --posting-kind manual --json
+Mitgliedsbeitrag, Spende, Zuschuss oder Hausgeld ohne Gegenleistung: non-taxable-outside-exchange mit tax_subcase member-contribution, --posting-kind manual, EUR, SKR04, nicht anwendbare Steuerangaben, Steuer 0, Soll Bank, Kasse, 1360, 1460 oder Personenkonto an Haben 4090 (Beiträge), 4091 (Spenden), 4092 (Zuschüsse), 4093 (Hausgeld), 4094 (Erhaltungsrücklage) oder 4095 (Sonderumlagen). Steht der Zahlung eine Leistung gegenüber, ist es ein Umsatz und kein Beitrag. Keine UStVA-Wirkung.
 EU-B2B-Dienstleistung mit Steuerschuld des Leistungsempfängers (§ 3a Abs. 2 UStG, z. B. Google-Play-Auszahlung an Google Commerce Ltd): eu-b2b-service mit tax_subcase section-18b-no-2, tax_rate_status not-applicable, tax_rate null, input_tax_deduction not-applicable, Steuer 0, --posting-kind manual, EUR, Soll Bank/Forderung an Haben 4336 (SKR03 8336). --tax-context mit legal_basis (nennt § 3a Abs. 2 UStG), customer_country (EU außer DE), tax_country gleich customer_country, vat_id = USt-IdNr. des Leistungsempfängers mit Länderkennzeichen (Griechenland EL) und reporting_scheme ustva-zm, z. B. '{"legal_basis":"§ 3a Abs. 2 UStG","customer_country":"IE","tax_country":"IE","vat_id":"IE6388047V","reporting_scheme":"ustva-zm"}'. Nettobetrag erscheint in UStVA Kz 21 und je USt-IdNr. in der Zusammenfassenden Meldung (zm preview). Ohne vat_id bleibt die Buchung mit tax_context_required gesperrt.
 Erlös als Kleinunternehmer (§ 19 UStG): small-business-sale mit tax_subcase domestic, tax_rate_status not-applicable, tax_rate null, input_tax_deduction not-applicable, Steuer 0, --posting-kind manual, EUR, Soll Bank/Forderung an Haben 4185. --tax-context und alle weiteren Steuerfelder unverändert aus defaults.sale von tax vat --json übernehmen; sie nennen das Firmenprofil, auf dem die Befreiung beruht. Einkäufe eines Kleinunternehmers mit --input-tax-deduction not-deductible und Bruttobetrag erfassen.
 Lohn- und Gehaltsabrechnung: non-taxable-payroll mit tax_subcase payroll-accrual, --posting-kind manual, EUR, SKR04, nicht anwendbare Steuerangaben, Steuer 0, Gehaltsabrechnung als Original. Je Betrag eine Buchung: Soll 6020/6024/6027 an Haben 3720 (Netto), 3730 (Lohnsteuer, Soli, Kirchensteuer) oder 3740 (Arbeitnehmeranteil SV); Arbeitgeberanteil Soll 6110 an Haben 3740. 6024 ist das DATEV-Konto für Geschäftsführergehälter der GmbH-Gesellschafter. Beträge und Sozialversicherungspflicht stammen aus der Abrechnung; OpenFibu berechnet weder Lohnsteuer noch Beiträge und erzeugt keine Lohnsteuer-Anmeldung. Keine UStVA-Wirkung.
@@ -5135,6 +5158,354 @@ Optionen:
 Beispiel:
   openfibu documents --instance http://localhost:3020
 
+### donation add
+
+openfibu donation add
+Rechtsform-Funktionen. Verfügbar je nach Unternehmensprofil, sonst 409 (charitable_required, members_not_supported, community_required, public_body_required). Beträge in Euro. Schreiben nur Inhaber mit Token-Scope write, Bereiche zuordnen wie Buchungen.
+Vier Bereiche: ideal, assets (Vermögensverwaltung), purpose (Zweckbetrieb), business (wirtschaftlicher Geschäftsbetrieb).
+sphere bookings [--year] [--sphere unassigned|all|<bereich>] [--page] [--limit] listet Buchungen mit Bereich und Vorschlag samt Grund. sphere assign --booking-ids <id,id> --sphere <bereich>|none ordnet zu; festgeschriebene Buchungen bleiben unverändert. booking add und booking entry add nehmen --sphere direkt.
+sphere report [--year] [--format json|csv|pdf --out <datei>] zeigt Einnahmen, Ausgaben, Überschuss je Bereich, Vorjahr, Grenzen § 64 Abs. 3 und § 55 Abs. 1 Nr. 5 AO und Vermögen.
+reserves [--year] liest Rücklagen (§ 62 AO), Höchstbetrag der freien Rücklage und Mittelverwendung. reserve add --year --kind project|replacement|free|shareholding|assets|foundation --amount [--purpose] [--planned-until <jahr>] [--opening true] [--note]. reserve release --id --year --amount [--note]. reserve rm --id.
+donation options nennt Muster, Sperrgrund und Vorgaben, donation candidates [--year] unbestätigte Spendenbuchungen. donation add|update --file <json> speichert einen Entwurf, donation issue --id [--issued-on] [--place] stellt aus (Nummer, Inhalt und PDF sind dann fest), donation void --id --reason macht ungültig, donation pdf --id --out <datei>, donation rm löscht nur Entwürfe.
+members liest Mitglieder oder Eigentümer mit offenen Beträgen, bei Genossenschaften Anteile und Geschäftsguthaben.
+fees listet Beitragsläufe. fee preview --kind membership|housing --from --to [--plan-id] rechnet schreibfrei, fee add zusätzlich mit --due-on [--label] legt den Entwurf an, fee item update --id --item-id --amount [--note], fee post macht fällig (Forderungen nur bei Bilanz), fee pay --id --item-ids <id,id> mit --coa-id und --paid-on oder --bank-booking-id bucht Zahlungen als Entwürfe, fee undo-payment --id --item-id --reason, fee reverse --id --reason, fee rm.
+plans [--year] [--kind budget|statement] listet Wirtschaftspläne und Jahresabrechnungen (§ 28 WEG). plan proposal --kind [--year] schlägt Werte aus Plan und Buchungen vor. plan add --kind --year --file <json> und plan update --id --file <json> mit positions [{cost_type, amount, distribution_key: shares|units|usage, values, from_reserve}], reserve_amount, reserve_opening, other_assets, note. plan show --id [--format json|csv|pdf --out <datei>] [--unit <einheit>], plan resolve --id --resolved-on, plan void --id --reason, plan rm.
+public-business [--year] zeigt Ergebnis und Freibetrag (§ 24 KStG) eines Betriebs gewerblicher Art.
+Wirkung: write
+Berechtigung: Owner; Token-Scopes write und admin
+Argumente: file (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --file <path> (Pflicht)
+Beispiel:
+  openfibu donation add --file ./eingabe.dat --instance http://localhost:3020
+
+### donation candidates
+
+openfibu donation candidates
+Rechtsform-Funktionen. Verfügbar je nach Unternehmensprofil, sonst 409 (charitable_required, members_not_supported, community_required, public_body_required). Beträge in Euro. Schreiben nur Inhaber mit Token-Scope write, Bereiche zuordnen wie Buchungen.
+Vier Bereiche: ideal, assets (Vermögensverwaltung), purpose (Zweckbetrieb), business (wirtschaftlicher Geschäftsbetrieb).
+sphere bookings [--year] [--sphere unassigned|all|<bereich>] [--page] [--limit] listet Buchungen mit Bereich und Vorschlag samt Grund. sphere assign --booking-ids <id,id> --sphere <bereich>|none ordnet zu; festgeschriebene Buchungen bleiben unverändert. booking add und booking entry add nehmen --sphere direkt.
+sphere report [--year] [--format json|csv|pdf --out <datei>] zeigt Einnahmen, Ausgaben, Überschuss je Bereich, Vorjahr, Grenzen § 64 Abs. 3 und § 55 Abs. 1 Nr. 5 AO und Vermögen.
+reserves [--year] liest Rücklagen (§ 62 AO), Höchstbetrag der freien Rücklage und Mittelverwendung. reserve add --year --kind project|replacement|free|shareholding|assets|foundation --amount [--purpose] [--planned-until <jahr>] [--opening true] [--note]. reserve release --id --year --amount [--note]. reserve rm --id.
+donation options nennt Muster, Sperrgrund und Vorgaben, donation candidates [--year] unbestätigte Spendenbuchungen. donation add|update --file <json> speichert einen Entwurf, donation issue --id [--issued-on] [--place] stellt aus (Nummer, Inhalt und PDF sind dann fest), donation void --id --reason macht ungültig, donation pdf --id --out <datei>, donation rm löscht nur Entwürfe.
+members liest Mitglieder oder Eigentümer mit offenen Beträgen, bei Genossenschaften Anteile und Geschäftsguthaben.
+fees listet Beitragsläufe. fee preview --kind membership|housing --from --to [--plan-id] rechnet schreibfrei, fee add zusätzlich mit --due-on [--label] legt den Entwurf an, fee item update --id --item-id --amount [--note], fee post macht fällig (Forderungen nur bei Bilanz), fee pay --id --item-ids <id,id> mit --coa-id und --paid-on oder --bank-booking-id bucht Zahlungen als Entwürfe, fee undo-payment --id --item-id --reason, fee reverse --id --reason, fee rm.
+plans [--year] [--kind budget|statement] listet Wirtschaftspläne und Jahresabrechnungen (§ 28 WEG). plan proposal --kind [--year] schlägt Werte aus Plan und Buchungen vor. plan add --kind --year --file <json> und plan update --id --file <json> mit positions [{cost_type, amount, distribution_key: shares|units|usage, values, from_reserve}], reserve_amount, reserve_opening, other_assets, note. plan show --id [--format json|csv|pdf --out <datei>] [--unit <einheit>], plan resolve --id --resolved-on, plan void --id --reason, plan rm.
+public-business [--year] zeigt Ergebnis und Freibetrag (§ 24 KStG) eines Betriebs gewerblicher Art.
+Wirkung: read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --year <integer>
+Beispiel:
+  openfibu donation candidates --instance http://localhost:3020
+
+### donation delete
+
+openfibu donation delete
+Rechtsform-Funktionen. Verfügbar je nach Unternehmensprofil, sonst 409 (charitable_required, members_not_supported, community_required, public_body_required). Beträge in Euro. Schreiben nur Inhaber mit Token-Scope write, Bereiche zuordnen wie Buchungen.
+Vier Bereiche: ideal, assets (Vermögensverwaltung), purpose (Zweckbetrieb), business (wirtschaftlicher Geschäftsbetrieb).
+sphere bookings [--year] [--sphere unassigned|all|<bereich>] [--page] [--limit] listet Buchungen mit Bereich und Vorschlag samt Grund. sphere assign --booking-ids <id,id> --sphere <bereich>|none ordnet zu; festgeschriebene Buchungen bleiben unverändert. booking add und booking entry add nehmen --sphere direkt.
+sphere report [--year] [--format json|csv|pdf --out <datei>] zeigt Einnahmen, Ausgaben, Überschuss je Bereich, Vorjahr, Grenzen § 64 Abs. 3 und § 55 Abs. 1 Nr. 5 AO und Vermögen.
+reserves [--year] liest Rücklagen (§ 62 AO), Höchstbetrag der freien Rücklage und Mittelverwendung. reserve add --year --kind project|replacement|free|shareholding|assets|foundation --amount [--purpose] [--planned-until <jahr>] [--opening true] [--note]. reserve release --id --year --amount [--note]. reserve rm --id.
+donation options nennt Muster, Sperrgrund und Vorgaben, donation candidates [--year] unbestätigte Spendenbuchungen. donation add|update --file <json> speichert einen Entwurf, donation issue --id [--issued-on] [--place] stellt aus (Nummer, Inhalt und PDF sind dann fest), donation void --id --reason macht ungültig, donation pdf --id --out <datei>, donation rm löscht nur Entwürfe.
+members liest Mitglieder oder Eigentümer mit offenen Beträgen, bei Genossenschaften Anteile und Geschäftsguthaben.
+fees listet Beitragsläufe. fee preview --kind membership|housing --from --to [--plan-id] rechnet schreibfrei, fee add zusätzlich mit --due-on [--label] legt den Entwurf an, fee item update --id --item-id --amount [--note], fee post macht fällig (Forderungen nur bei Bilanz), fee pay --id --item-ids <id,id> mit --coa-id und --paid-on oder --bank-booking-id bucht Zahlungen als Entwürfe, fee undo-payment --id --item-id --reason, fee reverse --id --reason, fee rm.
+plans [--year] [--kind budget|statement] listet Wirtschaftspläne und Jahresabrechnungen (§ 28 WEG). plan proposal --kind [--year] schlägt Werte aus Plan und Buchungen vor. plan add --kind --year --file <json> und plan update --id --file <json> mit positions [{cost_type, amount, distribution_key: shares|units|usage, values, from_reserve}], reserve_amount, reserve_opening, other_assets, note. plan show --id [--format json|csv|pdf --out <datei>] [--unit <einheit>], plan resolve --id --resolved-on, plan void --id --reason, plan rm.
+public-business [--year] zeigt Ergebnis und Freibetrag (§ 24 KStG) eines Betriebs gewerblicher Art.
+Wirkung: write
+Alias für: donation rm
+Berechtigung: Owner; Token-Scopes write und admin
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  openfibu donation delete --id '<uuid>' --instance http://localhost:3020
+
+### donation get
+
+openfibu donation get
+Rechtsform-Funktionen. Verfügbar je nach Unternehmensprofil, sonst 409 (charitable_required, members_not_supported, community_required, public_body_required). Beträge in Euro. Schreiben nur Inhaber mit Token-Scope write, Bereiche zuordnen wie Buchungen.
+Vier Bereiche: ideal, assets (Vermögensverwaltung), purpose (Zweckbetrieb), business (wirtschaftlicher Geschäftsbetrieb).
+sphere bookings [--year] [--sphere unassigned|all|<bereich>] [--page] [--limit] listet Buchungen mit Bereich und Vorschlag samt Grund. sphere assign --booking-ids <id,id> --sphere <bereich>|none ordnet zu; festgeschriebene Buchungen bleiben unverändert. booking add und booking entry add nehmen --sphere direkt.
+sphere report [--year] [--format json|csv|pdf --out <datei>] zeigt Einnahmen, Ausgaben, Überschuss je Bereich, Vorjahr, Grenzen § 64 Abs. 3 und § 55 Abs. 1 Nr. 5 AO und Vermögen.
+reserves [--year] liest Rücklagen (§ 62 AO), Höchstbetrag der freien Rücklage und Mittelverwendung. reserve add --year --kind project|replacement|free|shareholding|assets|foundation --amount [--purpose] [--planned-until <jahr>] [--opening true] [--note]. reserve release --id --year --amount [--note]. reserve rm --id.
+donation options nennt Muster, Sperrgrund und Vorgaben, donation candidates [--year] unbestätigte Spendenbuchungen. donation add|update --file <json> speichert einen Entwurf, donation issue --id [--issued-on] [--place] stellt aus (Nummer, Inhalt und PDF sind dann fest), donation void --id --reason macht ungültig, donation pdf --id --out <datei>, donation rm löscht nur Entwürfe.
+members liest Mitglieder oder Eigentümer mit offenen Beträgen, bei Genossenschaften Anteile und Geschäftsguthaben.
+fees listet Beitragsläufe. fee preview --kind membership|housing --from --to [--plan-id] rechnet schreibfrei, fee add zusätzlich mit --due-on [--label] legt den Entwurf an, fee item update --id --item-id --amount [--note], fee post macht fällig (Forderungen nur bei Bilanz), fee pay --id --item-ids <id,id> mit --coa-id und --paid-on oder --bank-booking-id bucht Zahlungen als Entwürfe, fee undo-payment --id --item-id --reason, fee reverse --id --reason, fee rm.
+plans [--year] [--kind budget|statement] listet Wirtschaftspläne und Jahresabrechnungen (§ 28 WEG). plan proposal --kind [--year] schlägt Werte aus Plan und Buchungen vor. plan add --kind --year --file <json> und plan update --id --file <json> mit positions [{cost_type, amount, distribution_key: shares|units|usage, values, from_reserve}], reserve_amount, reserve_opening, other_assets, note. plan show --id [--format json|csv|pdf --out <datei>] [--unit <einheit>], plan resolve --id --resolved-on, plan void --id --reason, plan rm.
+public-business [--year] zeigt Ergebnis und Freibetrag (§ 24 KStG) eines Betriebs gewerblicher Art.
+Wirkung: read
+Alias für: donation show
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  openfibu donation get --id '<uuid>' --instance http://localhost:3020
+
+### donation issue
+
+openfibu donation issue
+Rechtsform-Funktionen. Verfügbar je nach Unternehmensprofil, sonst 409 (charitable_required, members_not_supported, community_required, public_body_required). Beträge in Euro. Schreiben nur Inhaber mit Token-Scope write, Bereiche zuordnen wie Buchungen.
+Vier Bereiche: ideal, assets (Vermögensverwaltung), purpose (Zweckbetrieb), business (wirtschaftlicher Geschäftsbetrieb).
+sphere bookings [--year] [--sphere unassigned|all|<bereich>] [--page] [--limit] listet Buchungen mit Bereich und Vorschlag samt Grund. sphere assign --booking-ids <id,id> --sphere <bereich>|none ordnet zu; festgeschriebene Buchungen bleiben unverändert. booking add und booking entry add nehmen --sphere direkt.
+sphere report [--year] [--format json|csv|pdf --out <datei>] zeigt Einnahmen, Ausgaben, Überschuss je Bereich, Vorjahr, Grenzen § 64 Abs. 3 und § 55 Abs. 1 Nr. 5 AO und Vermögen.
+reserves [--year] liest Rücklagen (§ 62 AO), Höchstbetrag der freien Rücklage und Mittelverwendung. reserve add --year --kind project|replacement|free|shareholding|assets|foundation --amount [--purpose] [--planned-until <jahr>] [--opening true] [--note]. reserve release --id --year --amount [--note]. reserve rm --id.
+donation options nennt Muster, Sperrgrund und Vorgaben, donation candidates [--year] unbestätigte Spendenbuchungen. donation add|update --file <json> speichert einen Entwurf, donation issue --id [--issued-on] [--place] stellt aus (Nummer, Inhalt und PDF sind dann fest), donation void --id --reason macht ungültig, donation pdf --id --out <datei>, donation rm löscht nur Entwürfe.
+members liest Mitglieder oder Eigentümer mit offenen Beträgen, bei Genossenschaften Anteile und Geschäftsguthaben.
+fees listet Beitragsläufe. fee preview --kind membership|housing --from --to [--plan-id] rechnet schreibfrei, fee add zusätzlich mit --due-on [--label] legt den Entwurf an, fee item update --id --item-id --amount [--note], fee post macht fällig (Forderungen nur bei Bilanz), fee pay --id --item-ids <id,id> mit --coa-id und --paid-on oder --bank-booking-id bucht Zahlungen als Entwürfe, fee undo-payment --id --item-id --reason, fee reverse --id --reason, fee rm.
+plans [--year] [--kind budget|statement] listet Wirtschaftspläne und Jahresabrechnungen (§ 28 WEG). plan proposal --kind [--year] schlägt Werte aus Plan und Buchungen vor. plan add --kind --year --file <json> und plan update --id --file <json> mit positions [{cost_type, amount, distribution_key: shares|units|usage, values, from_reserve}], reserve_amount, reserve_opening, other_assets, note. plan show --id [--format json|csv|pdf --out <datei>] [--unit <einheit>], plan resolve --id --resolved-on, plan void --id --reason, plan rm.
+public-business [--year] zeigt Ergebnis und Freibetrag (§ 24 KStG) eines Betriebs gewerblicher Art.
+Wirkung: write
+Berechtigung: Owner; Token-Scopes write und admin
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --issued-on <string>
+  --place <string>
+  --id <string> (Pflicht)
+Beispiel:
+  openfibu donation issue --id '<uuid>' --instance http://localhost:3020
+
+### donation options
+
+openfibu donation options
+Rechtsform-Funktionen. Verfügbar je nach Unternehmensprofil, sonst 409 (charitable_required, members_not_supported, community_required, public_body_required). Beträge in Euro. Schreiben nur Inhaber mit Token-Scope write, Bereiche zuordnen wie Buchungen.
+Vier Bereiche: ideal, assets (Vermögensverwaltung), purpose (Zweckbetrieb), business (wirtschaftlicher Geschäftsbetrieb).
+sphere bookings [--year] [--sphere unassigned|all|<bereich>] [--page] [--limit] listet Buchungen mit Bereich und Vorschlag samt Grund. sphere assign --booking-ids <id,id> --sphere <bereich>|none ordnet zu; festgeschriebene Buchungen bleiben unverändert. booking add und booking entry add nehmen --sphere direkt.
+sphere report [--year] [--format json|csv|pdf --out <datei>] zeigt Einnahmen, Ausgaben, Überschuss je Bereich, Vorjahr, Grenzen § 64 Abs. 3 und § 55 Abs. 1 Nr. 5 AO und Vermögen.
+reserves [--year] liest Rücklagen (§ 62 AO), Höchstbetrag der freien Rücklage und Mittelverwendung. reserve add --year --kind project|replacement|free|shareholding|assets|foundation --amount [--purpose] [--planned-until <jahr>] [--opening true] [--note]. reserve release --id --year --amount [--note]. reserve rm --id.
+donation options nennt Muster, Sperrgrund und Vorgaben, donation candidates [--year] unbestätigte Spendenbuchungen. donation add|update --file <json> speichert einen Entwurf, donation issue --id [--issued-on] [--place] stellt aus (Nummer, Inhalt und PDF sind dann fest), donation void --id --reason macht ungültig, donation pdf --id --out <datei>, donation rm löscht nur Entwürfe.
+members liest Mitglieder oder Eigentümer mit offenen Beträgen, bei Genossenschaften Anteile und Geschäftsguthaben.
+fees listet Beitragsläufe. fee preview --kind membership|housing --from --to [--plan-id] rechnet schreibfrei, fee add zusätzlich mit --due-on [--label] legt den Entwurf an, fee item update --id --item-id --amount [--note], fee post macht fällig (Forderungen nur bei Bilanz), fee pay --id --item-ids <id,id> mit --coa-id und --paid-on oder --bank-booking-id bucht Zahlungen als Entwürfe, fee undo-payment --id --item-id --reason, fee reverse --id --reason, fee rm.
+plans [--year] [--kind budget|statement] listet Wirtschaftspläne und Jahresabrechnungen (§ 28 WEG). plan proposal --kind [--year] schlägt Werte aus Plan und Buchungen vor. plan add --kind --year --file <json> und plan update --id --file <json> mit positions [{cost_type, amount, distribution_key: shares|units|usage, values, from_reserve}], reserve_amount, reserve_opening, other_assets, note. plan show --id [--format json|csv|pdf --out <datei>] [--unit <einheit>], plan resolve --id --resolved-on, plan void --id --reason, plan rm.
+public-business [--year] zeigt Ergebnis und Freibetrag (§ 24 KStG) eines Betriebs gewerblicher Art.
+Wirkung: read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+Beispiel:
+  openfibu donation options --instance http://localhost:3020
+
+### donation pdf
+
+openfibu donation pdf
+Rechtsform-Funktionen. Verfügbar je nach Unternehmensprofil, sonst 409 (charitable_required, members_not_supported, community_required, public_body_required). Beträge in Euro. Schreiben nur Inhaber mit Token-Scope write, Bereiche zuordnen wie Buchungen.
+Vier Bereiche: ideal, assets (Vermögensverwaltung), purpose (Zweckbetrieb), business (wirtschaftlicher Geschäftsbetrieb).
+sphere bookings [--year] [--sphere unassigned|all|<bereich>] [--page] [--limit] listet Buchungen mit Bereich und Vorschlag samt Grund. sphere assign --booking-ids <id,id> --sphere <bereich>|none ordnet zu; festgeschriebene Buchungen bleiben unverändert. booking add und booking entry add nehmen --sphere direkt.
+sphere report [--year] [--format json|csv|pdf --out <datei>] zeigt Einnahmen, Ausgaben, Überschuss je Bereich, Vorjahr, Grenzen § 64 Abs. 3 und § 55 Abs. 1 Nr. 5 AO und Vermögen.
+reserves [--year] liest Rücklagen (§ 62 AO), Höchstbetrag der freien Rücklage und Mittelverwendung. reserve add --year --kind project|replacement|free|shareholding|assets|foundation --amount [--purpose] [--planned-until <jahr>] [--opening true] [--note]. reserve release --id --year --amount [--note]. reserve rm --id.
+donation options nennt Muster, Sperrgrund und Vorgaben, donation candidates [--year] unbestätigte Spendenbuchungen. donation add|update --file <json> speichert einen Entwurf, donation issue --id [--issued-on] [--place] stellt aus (Nummer, Inhalt und PDF sind dann fest), donation void --id --reason macht ungültig, donation pdf --id --out <datei>, donation rm löscht nur Entwürfe.
+members liest Mitglieder oder Eigentümer mit offenen Beträgen, bei Genossenschaften Anteile und Geschäftsguthaben.
+fees listet Beitragsläufe. fee preview --kind membership|housing --from --to [--plan-id] rechnet schreibfrei, fee add zusätzlich mit --due-on [--label] legt den Entwurf an, fee item update --id --item-id --amount [--note], fee post macht fällig (Forderungen nur bei Bilanz), fee pay --id --item-ids <id,id> mit --coa-id und --paid-on oder --bank-booking-id bucht Zahlungen als Entwürfe, fee undo-payment --id --item-id --reason, fee reverse --id --reason, fee rm.
+plans [--year] [--kind budget|statement] listet Wirtschaftspläne und Jahresabrechnungen (§ 28 WEG). plan proposal --kind [--year] schlägt Werte aus Plan und Buchungen vor. plan add --kind --year --file <json> und plan update --id --file <json> mit positions [{cost_type, amount, distribution_key: shares|units|usage, values, from_reserve}], reserve_amount, reserve_opening, other_assets, note. plan show --id [--format json|csv|pdf --out <datei>] [--unit <einheit>], plan resolve --id --resolved-on, plan void --id --reason, plan rm.
+public-business [--year] zeigt Ergebnis und Freibetrag (§ 24 KStG) eines Betriebs gewerblicher Art.
+Wirkung: download
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+  --out <path> (Pflicht)
+Beispiel:
+  openfibu donation pdf --id '<uuid>' --out ./export.dat --instance http://localhost:3020
+
+### donation rm
+
+openfibu donation rm
+Rechtsform-Funktionen. Verfügbar je nach Unternehmensprofil, sonst 409 (charitable_required, members_not_supported, community_required, public_body_required). Beträge in Euro. Schreiben nur Inhaber mit Token-Scope write, Bereiche zuordnen wie Buchungen.
+Vier Bereiche: ideal, assets (Vermögensverwaltung), purpose (Zweckbetrieb), business (wirtschaftlicher Geschäftsbetrieb).
+sphere bookings [--year] [--sphere unassigned|all|<bereich>] [--page] [--limit] listet Buchungen mit Bereich und Vorschlag samt Grund. sphere assign --booking-ids <id,id> --sphere <bereich>|none ordnet zu; festgeschriebene Buchungen bleiben unverändert. booking add und booking entry add nehmen --sphere direkt.
+sphere report [--year] [--format json|csv|pdf --out <datei>] zeigt Einnahmen, Ausgaben, Überschuss je Bereich, Vorjahr, Grenzen § 64 Abs. 3 und § 55 Abs. 1 Nr. 5 AO und Vermögen.
+reserves [--year] liest Rücklagen (§ 62 AO), Höchstbetrag der freien Rücklage und Mittelverwendung. reserve add --year --kind project|replacement|free|shareholding|assets|foundation --amount [--purpose] [--planned-until <jahr>] [--opening true] [--note]. reserve release --id --year --amount [--note]. reserve rm --id.
+donation options nennt Muster, Sperrgrund und Vorgaben, donation candidates [--year] unbestätigte Spendenbuchungen. donation add|update --file <json> speichert einen Entwurf, donation issue --id [--issued-on] [--place] stellt aus (Nummer, Inhalt und PDF sind dann fest), donation void --id --reason macht ungültig, donation pdf --id --out <datei>, donation rm löscht nur Entwürfe.
+members liest Mitglieder oder Eigentümer mit offenen Beträgen, bei Genossenschaften Anteile und Geschäftsguthaben.
+fees listet Beitragsläufe. fee preview --kind membership|housing --from --to [--plan-id] rechnet schreibfrei, fee add zusätzlich mit --due-on [--label] legt den Entwurf an, fee item update --id --item-id --amount [--note], fee post macht fällig (Forderungen nur bei Bilanz), fee pay --id --item-ids <id,id> mit --coa-id und --paid-on oder --bank-booking-id bucht Zahlungen als Entwürfe, fee undo-payment --id --item-id --reason, fee reverse --id --reason, fee rm.
+plans [--year] [--kind budget|statement] listet Wirtschaftspläne und Jahresabrechnungen (§ 28 WEG). plan proposal --kind [--year] schlägt Werte aus Plan und Buchungen vor. plan add --kind --year --file <json> und plan update --id --file <json> mit positions [{cost_type, amount, distribution_key: shares|units|usage, values, from_reserve}], reserve_amount, reserve_opening, other_assets, note. plan show --id [--format json|csv|pdf --out <datei>] [--unit <einheit>], plan resolve --id --resolved-on, plan void --id --reason, plan rm.
+public-business [--year] zeigt Ergebnis und Freibetrag (§ 24 KStG) eines Betriebs gewerblicher Art.
+Wirkung: write
+Berechtigung: Owner; Token-Scopes write und admin
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  openfibu donation rm --id '<uuid>' --instance http://localhost:3020
+
+### donation show
+
+openfibu donation show
+Rechtsform-Funktionen. Verfügbar je nach Unternehmensprofil, sonst 409 (charitable_required, members_not_supported, community_required, public_body_required). Beträge in Euro. Schreiben nur Inhaber mit Token-Scope write, Bereiche zuordnen wie Buchungen.
+Vier Bereiche: ideal, assets (Vermögensverwaltung), purpose (Zweckbetrieb), business (wirtschaftlicher Geschäftsbetrieb).
+sphere bookings [--year] [--sphere unassigned|all|<bereich>] [--page] [--limit] listet Buchungen mit Bereich und Vorschlag samt Grund. sphere assign --booking-ids <id,id> --sphere <bereich>|none ordnet zu; festgeschriebene Buchungen bleiben unverändert. booking add und booking entry add nehmen --sphere direkt.
+sphere report [--year] [--format json|csv|pdf --out <datei>] zeigt Einnahmen, Ausgaben, Überschuss je Bereich, Vorjahr, Grenzen § 64 Abs. 3 und § 55 Abs. 1 Nr. 5 AO und Vermögen.
+reserves [--year] liest Rücklagen (§ 62 AO), Höchstbetrag der freien Rücklage und Mittelverwendung. reserve add --year --kind project|replacement|free|shareholding|assets|foundation --amount [--purpose] [--planned-until <jahr>] [--opening true] [--note]. reserve release --id --year --amount [--note]. reserve rm --id.
+donation options nennt Muster, Sperrgrund und Vorgaben, donation candidates [--year] unbestätigte Spendenbuchungen. donation add|update --file <json> speichert einen Entwurf, donation issue --id [--issued-on] [--place] stellt aus (Nummer, Inhalt und PDF sind dann fest), donation void --id --reason macht ungültig, donation pdf --id --out <datei>, donation rm löscht nur Entwürfe.
+members liest Mitglieder oder Eigentümer mit offenen Beträgen, bei Genossenschaften Anteile und Geschäftsguthaben.
+fees listet Beitragsläufe. fee preview --kind membership|housing --from --to [--plan-id] rechnet schreibfrei, fee add zusätzlich mit --due-on [--label] legt den Entwurf an, fee item update --id --item-id --amount [--note], fee post macht fällig (Forderungen nur bei Bilanz), fee pay --id --item-ids <id,id> mit --coa-id und --paid-on oder --bank-booking-id bucht Zahlungen als Entwürfe, fee undo-payment --id --item-id --reason, fee reverse --id --reason, fee rm.
+plans [--year] [--kind budget|statement] listet Wirtschaftspläne und Jahresabrechnungen (§ 28 WEG). plan proposal --kind [--year] schlägt Werte aus Plan und Buchungen vor. plan add --kind --year --file <json> und plan update --id --file <json> mit positions [{cost_type, amount, distribution_key: shares|units|usage, values, from_reserve}], reserve_amount, reserve_opening, other_assets, note. plan show --id [--format json|csv|pdf --out <datei>] [--unit <einheit>], plan resolve --id --resolved-on, plan void --id --reason, plan rm.
+public-business [--year] zeigt Ergebnis und Freibetrag (§ 24 KStG) eines Betriebs gewerblicher Art.
+Wirkung: read
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  openfibu donation show --id '<uuid>' --instance http://localhost:3020
+
+### donation update
+
+openfibu donation update
+Rechtsform-Funktionen. Verfügbar je nach Unternehmensprofil, sonst 409 (charitable_required, members_not_supported, community_required, public_body_required). Beträge in Euro. Schreiben nur Inhaber mit Token-Scope write, Bereiche zuordnen wie Buchungen.
+Vier Bereiche: ideal, assets (Vermögensverwaltung), purpose (Zweckbetrieb), business (wirtschaftlicher Geschäftsbetrieb).
+sphere bookings [--year] [--sphere unassigned|all|<bereich>] [--page] [--limit] listet Buchungen mit Bereich und Vorschlag samt Grund. sphere assign --booking-ids <id,id> --sphere <bereich>|none ordnet zu; festgeschriebene Buchungen bleiben unverändert. booking add und booking entry add nehmen --sphere direkt.
+sphere report [--year] [--format json|csv|pdf --out <datei>] zeigt Einnahmen, Ausgaben, Überschuss je Bereich, Vorjahr, Grenzen § 64 Abs. 3 und § 55 Abs. 1 Nr. 5 AO und Vermögen.
+reserves [--year] liest Rücklagen (§ 62 AO), Höchstbetrag der freien Rücklage und Mittelverwendung. reserve add --year --kind project|replacement|free|shareholding|assets|foundation --amount [--purpose] [--planned-until <jahr>] [--opening true] [--note]. reserve release --id --year --amount [--note]. reserve rm --id.
+donation options nennt Muster, Sperrgrund und Vorgaben, donation candidates [--year] unbestätigte Spendenbuchungen. donation add|update --file <json> speichert einen Entwurf, donation issue --id [--issued-on] [--place] stellt aus (Nummer, Inhalt und PDF sind dann fest), donation void --id --reason macht ungültig, donation pdf --id --out <datei>, donation rm löscht nur Entwürfe.
+members liest Mitglieder oder Eigentümer mit offenen Beträgen, bei Genossenschaften Anteile und Geschäftsguthaben.
+fees listet Beitragsläufe. fee preview --kind membership|housing --from --to [--plan-id] rechnet schreibfrei, fee add zusätzlich mit --due-on [--label] legt den Entwurf an, fee item update --id --item-id --amount [--note], fee post macht fällig (Forderungen nur bei Bilanz), fee pay --id --item-ids <id,id> mit --coa-id und --paid-on oder --bank-booking-id bucht Zahlungen als Entwürfe, fee undo-payment --id --item-id --reason, fee reverse --id --reason, fee rm.
+plans [--year] [--kind budget|statement] listet Wirtschaftspläne und Jahresabrechnungen (§ 28 WEG). plan proposal --kind [--year] schlägt Werte aus Plan und Buchungen vor. plan add --kind --year --file <json> und plan update --id --file <json> mit positions [{cost_type, amount, distribution_key: shares|units|usage, values, from_reserve}], reserve_amount, reserve_opening, other_assets, note. plan show --id [--format json|csv|pdf --out <datei>] [--unit <einheit>], plan resolve --id --resolved-on, plan void --id --reason, plan rm.
+public-business [--year] zeigt Ergebnis und Freibetrag (§ 24 KStG) eines Betriebs gewerblicher Art.
+Wirkung: write
+Berechtigung: Owner; Token-Scopes write und admin
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+  --file <path> (Pflicht)
+Bedingungen:
+  {"when":{},"atLeastOne":["file"]}
+Beispiel:
+  openfibu donation update --id '<uuid>' --file ./eingabe.dat --file ./eingabe.dat --instance http://localhost:3020
+
+### donation void
+
+openfibu donation void
+Rechtsform-Funktionen. Verfügbar je nach Unternehmensprofil, sonst 409 (charitable_required, members_not_supported, community_required, public_body_required). Beträge in Euro. Schreiben nur Inhaber mit Token-Scope write, Bereiche zuordnen wie Buchungen.
+Vier Bereiche: ideal, assets (Vermögensverwaltung), purpose (Zweckbetrieb), business (wirtschaftlicher Geschäftsbetrieb).
+sphere bookings [--year] [--sphere unassigned|all|<bereich>] [--page] [--limit] listet Buchungen mit Bereich und Vorschlag samt Grund. sphere assign --booking-ids <id,id> --sphere <bereich>|none ordnet zu; festgeschriebene Buchungen bleiben unverändert. booking add und booking entry add nehmen --sphere direkt.
+sphere report [--year] [--format json|csv|pdf --out <datei>] zeigt Einnahmen, Ausgaben, Überschuss je Bereich, Vorjahr, Grenzen § 64 Abs. 3 und § 55 Abs. 1 Nr. 5 AO und Vermögen.
+reserves [--year] liest Rücklagen (§ 62 AO), Höchstbetrag der freien Rücklage und Mittelverwendung. reserve add --year --kind project|replacement|free|shareholding|assets|foundation --amount [--purpose] [--planned-until <jahr>] [--opening true] [--note]. reserve release --id --year --amount [--note]. reserve rm --id.
+donation options nennt Muster, Sperrgrund und Vorgaben, donation candidates [--year] unbestätigte Spendenbuchungen. donation add|update --file <json> speichert einen Entwurf, donation issue --id [--issued-on] [--place] stellt aus (Nummer, Inhalt und PDF sind dann fest), donation void --id --reason macht ungültig, donation pdf --id --out <datei>, donation rm löscht nur Entwürfe.
+members liest Mitglieder oder Eigentümer mit offenen Beträgen, bei Genossenschaften Anteile und Geschäftsguthaben.
+fees listet Beitragsläufe. fee preview --kind membership|housing --from --to [--plan-id] rechnet schreibfrei, fee add zusätzlich mit --due-on [--label] legt den Entwurf an, fee item update --id --item-id --amount [--note], fee post macht fällig (Forderungen nur bei Bilanz), fee pay --id --item-ids <id,id> mit --coa-id und --paid-on oder --bank-booking-id bucht Zahlungen als Entwürfe, fee undo-payment --id --item-id --reason, fee reverse --id --reason, fee rm.
+plans [--year] [--kind budget|statement] listet Wirtschaftspläne und Jahresabrechnungen (§ 28 WEG). plan proposal --kind [--year] schlägt Werte aus Plan und Buchungen vor. plan add --kind --year --file <json> und plan update --id --file <json> mit positions [{cost_type, amount, distribution_key: shares|units|usage, values, from_reserve}], reserve_amount, reserve_opening, other_assets, note. plan show --id [--format json|csv|pdf --out <datei>] [--unit <einheit>], plan resolve --id --resolved-on, plan void --id --reason, plan rm.
+public-business [--year] zeigt Ergebnis und Freibetrag (§ 24 KStG) eines Betriebs gewerblicher Art.
+Wirkung: write
+Berechtigung: Owner; Token-Scopes write und admin
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --reason <string> (Pflicht)
+  --id <string> (Pflicht)
+Beispiel:
+  openfibu donation void --reason '<text>' --id '<uuid>' --instance http://localhost:3020
+
+### donations
+
+openfibu donations
+Rechtsform-Funktionen. Verfügbar je nach Unternehmensprofil, sonst 409 (charitable_required, members_not_supported, community_required, public_body_required). Beträge in Euro. Schreiben nur Inhaber mit Token-Scope write, Bereiche zuordnen wie Buchungen.
+Vier Bereiche: ideal, assets (Vermögensverwaltung), purpose (Zweckbetrieb), business (wirtschaftlicher Geschäftsbetrieb).
+sphere bookings [--year] [--sphere unassigned|all|<bereich>] [--page] [--limit] listet Buchungen mit Bereich und Vorschlag samt Grund. sphere assign --booking-ids <id,id> --sphere <bereich>|none ordnet zu; festgeschriebene Buchungen bleiben unverändert. booking add und booking entry add nehmen --sphere direkt.
+sphere report [--year] [--format json|csv|pdf --out <datei>] zeigt Einnahmen, Ausgaben, Überschuss je Bereich, Vorjahr, Grenzen § 64 Abs. 3 und § 55 Abs. 1 Nr. 5 AO und Vermögen.
+reserves [--year] liest Rücklagen (§ 62 AO), Höchstbetrag der freien Rücklage und Mittelverwendung. reserve add --year --kind project|replacement|free|shareholding|assets|foundation --amount [--purpose] [--planned-until <jahr>] [--opening true] [--note]. reserve release --id --year --amount [--note]. reserve rm --id.
+donation options nennt Muster, Sperrgrund und Vorgaben, donation candidates [--year] unbestätigte Spendenbuchungen. donation add|update --file <json> speichert einen Entwurf, donation issue --id [--issued-on] [--place] stellt aus (Nummer, Inhalt und PDF sind dann fest), donation void --id --reason macht ungültig, donation pdf --id --out <datei>, donation rm löscht nur Entwürfe.
+members liest Mitglieder oder Eigentümer mit offenen Beträgen, bei Genossenschaften Anteile und Geschäftsguthaben.
+fees listet Beitragsläufe. fee preview --kind membership|housing --from --to [--plan-id] rechnet schreibfrei, fee add zusätzlich mit --due-on [--label] legt den Entwurf an, fee item update --id --item-id --amount [--note], fee post macht fällig (Forderungen nur bei Bilanz), fee pay --id --item-ids <id,id> mit --coa-id und --paid-on oder --bank-booking-id bucht Zahlungen als Entwürfe, fee undo-payment --id --item-id --reason, fee reverse --id --reason, fee rm.
+plans [--year] [--kind budget|statement] listet Wirtschaftspläne und Jahresabrechnungen (§ 28 WEG). plan proposal --kind [--year] schlägt Werte aus Plan und Buchungen vor. plan add --kind --year --file <json> und plan update --id --file <json> mit positions [{cost_type, amount, distribution_key: shares|units|usage, values, from_reserve}], reserve_amount, reserve_opening, other_assets, note. plan show --id [--format json|csv|pdf --out <datei>] [--unit <einheit>], plan resolve --id --resolved-on, plan void --id --reason, plan rm.
+public-business [--year] zeigt Ergebnis und Freibetrag (§ 24 KStG) eines Betriebs gewerblicher Art.
+Wirkung: read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --year <integer>
+  --status <string>: draft|issued|void
+Beispiel:
+  openfibu donations --instance http://localhost:3020
+
 ### euer
 
 openfibu euer
@@ -5171,6 +5542,368 @@ Optionen:
   --out <path> (Pflicht)
 Beispiel:
   openfibu export z3 --out ./export.dat --instance http://localhost:3020
+
+### fee add
+
+openfibu fee add
+Rechtsform-Funktionen. Verfügbar je nach Unternehmensprofil, sonst 409 (charitable_required, members_not_supported, community_required, public_body_required). Beträge in Euro. Schreiben nur Inhaber mit Token-Scope write, Bereiche zuordnen wie Buchungen.
+Vier Bereiche: ideal, assets (Vermögensverwaltung), purpose (Zweckbetrieb), business (wirtschaftlicher Geschäftsbetrieb).
+sphere bookings [--year] [--sphere unassigned|all|<bereich>] [--page] [--limit] listet Buchungen mit Bereich und Vorschlag samt Grund. sphere assign --booking-ids <id,id> --sphere <bereich>|none ordnet zu; festgeschriebene Buchungen bleiben unverändert. booking add und booking entry add nehmen --sphere direkt.
+sphere report [--year] [--format json|csv|pdf --out <datei>] zeigt Einnahmen, Ausgaben, Überschuss je Bereich, Vorjahr, Grenzen § 64 Abs. 3 und § 55 Abs. 1 Nr. 5 AO und Vermögen.
+reserves [--year] liest Rücklagen (§ 62 AO), Höchstbetrag der freien Rücklage und Mittelverwendung. reserve add --year --kind project|replacement|free|shareholding|assets|foundation --amount [--purpose] [--planned-until <jahr>] [--opening true] [--note]. reserve release --id --year --amount [--note]. reserve rm --id.
+donation options nennt Muster, Sperrgrund und Vorgaben, donation candidates [--year] unbestätigte Spendenbuchungen. donation add|update --file <json> speichert einen Entwurf, donation issue --id [--issued-on] [--place] stellt aus (Nummer, Inhalt und PDF sind dann fest), donation void --id --reason macht ungültig, donation pdf --id --out <datei>, donation rm löscht nur Entwürfe.
+members liest Mitglieder oder Eigentümer mit offenen Beträgen, bei Genossenschaften Anteile und Geschäftsguthaben.
+fees listet Beitragsläufe. fee preview --kind membership|housing --from --to [--plan-id] rechnet schreibfrei, fee add zusätzlich mit --due-on [--label] legt den Entwurf an, fee item update --id --item-id --amount [--note], fee post macht fällig (Forderungen nur bei Bilanz), fee pay --id --item-ids <id,id> mit --coa-id und --paid-on oder --bank-booking-id bucht Zahlungen als Entwürfe, fee undo-payment --id --item-id --reason, fee reverse --id --reason, fee rm.
+plans [--year] [--kind budget|statement] listet Wirtschaftspläne und Jahresabrechnungen (§ 28 WEG). plan proposal --kind [--year] schlägt Werte aus Plan und Buchungen vor. plan add --kind --year --file <json> und plan update --id --file <json> mit positions [{cost_type, amount, distribution_key: shares|units|usage, values, from_reserve}], reserve_amount, reserve_opening, other_assets, note. plan show --id [--format json|csv|pdf --out <datei>] [--unit <einheit>], plan resolve --id --resolved-on, plan void --id --reason, plan rm.
+public-business [--year] zeigt Ergebnis und Freibetrag (§ 24 KStG) eines Betriebs gewerblicher Art.
+Wirkung: write
+Berechtigung: Owner; Token-Scopes write und admin
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --kind <string> (Pflicht): membership|housing
+  --from <date> (Pflicht)
+  --to <date> (Pflicht)
+  --due-on <string> (Pflicht)
+  --label <string>
+  --plan-id <string>
+Beispiel:
+  openfibu fee add --kind membership --from 2026-01-15 --to 2026-01-15 --due-on '<text>' --instance http://localhost:3020
+
+### fee delete
+
+openfibu fee delete
+Rechtsform-Funktionen. Verfügbar je nach Unternehmensprofil, sonst 409 (charitable_required, members_not_supported, community_required, public_body_required). Beträge in Euro. Schreiben nur Inhaber mit Token-Scope write, Bereiche zuordnen wie Buchungen.
+Vier Bereiche: ideal, assets (Vermögensverwaltung), purpose (Zweckbetrieb), business (wirtschaftlicher Geschäftsbetrieb).
+sphere bookings [--year] [--sphere unassigned|all|<bereich>] [--page] [--limit] listet Buchungen mit Bereich und Vorschlag samt Grund. sphere assign --booking-ids <id,id> --sphere <bereich>|none ordnet zu; festgeschriebene Buchungen bleiben unverändert. booking add und booking entry add nehmen --sphere direkt.
+sphere report [--year] [--format json|csv|pdf --out <datei>] zeigt Einnahmen, Ausgaben, Überschuss je Bereich, Vorjahr, Grenzen § 64 Abs. 3 und § 55 Abs. 1 Nr. 5 AO und Vermögen.
+reserves [--year] liest Rücklagen (§ 62 AO), Höchstbetrag der freien Rücklage und Mittelverwendung. reserve add --year --kind project|replacement|free|shareholding|assets|foundation --amount [--purpose] [--planned-until <jahr>] [--opening true] [--note]. reserve release --id --year --amount [--note]. reserve rm --id.
+donation options nennt Muster, Sperrgrund und Vorgaben, donation candidates [--year] unbestätigte Spendenbuchungen. donation add|update --file <json> speichert einen Entwurf, donation issue --id [--issued-on] [--place] stellt aus (Nummer, Inhalt und PDF sind dann fest), donation void --id --reason macht ungültig, donation pdf --id --out <datei>, donation rm löscht nur Entwürfe.
+members liest Mitglieder oder Eigentümer mit offenen Beträgen, bei Genossenschaften Anteile und Geschäftsguthaben.
+fees listet Beitragsläufe. fee preview --kind membership|housing --from --to [--plan-id] rechnet schreibfrei, fee add zusätzlich mit --due-on [--label] legt den Entwurf an, fee item update --id --item-id --amount [--note], fee post macht fällig (Forderungen nur bei Bilanz), fee pay --id --item-ids <id,id> mit --coa-id und --paid-on oder --bank-booking-id bucht Zahlungen als Entwürfe, fee undo-payment --id --item-id --reason, fee reverse --id --reason, fee rm.
+plans [--year] [--kind budget|statement] listet Wirtschaftspläne und Jahresabrechnungen (§ 28 WEG). plan proposal --kind [--year] schlägt Werte aus Plan und Buchungen vor. plan add --kind --year --file <json> und plan update --id --file <json> mit positions [{cost_type, amount, distribution_key: shares|units|usage, values, from_reserve}], reserve_amount, reserve_opening, other_assets, note. plan show --id [--format json|csv|pdf --out <datei>] [--unit <einheit>], plan resolve --id --resolved-on, plan void --id --reason, plan rm.
+public-business [--year] zeigt Ergebnis und Freibetrag (§ 24 KStG) eines Betriebs gewerblicher Art.
+Wirkung: write
+Alias für: fee rm
+Berechtigung: Owner; Token-Scopes write und admin
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  openfibu fee delete --id '<uuid>' --instance http://localhost:3020
+
+### fee get
+
+openfibu fee get
+Rechtsform-Funktionen. Verfügbar je nach Unternehmensprofil, sonst 409 (charitable_required, members_not_supported, community_required, public_body_required). Beträge in Euro. Schreiben nur Inhaber mit Token-Scope write, Bereiche zuordnen wie Buchungen.
+Vier Bereiche: ideal, assets (Vermögensverwaltung), purpose (Zweckbetrieb), business (wirtschaftlicher Geschäftsbetrieb).
+sphere bookings [--year] [--sphere unassigned|all|<bereich>] [--page] [--limit] listet Buchungen mit Bereich und Vorschlag samt Grund. sphere assign --booking-ids <id,id> --sphere <bereich>|none ordnet zu; festgeschriebene Buchungen bleiben unverändert. booking add und booking entry add nehmen --sphere direkt.
+sphere report [--year] [--format json|csv|pdf --out <datei>] zeigt Einnahmen, Ausgaben, Überschuss je Bereich, Vorjahr, Grenzen § 64 Abs. 3 und § 55 Abs. 1 Nr. 5 AO und Vermögen.
+reserves [--year] liest Rücklagen (§ 62 AO), Höchstbetrag der freien Rücklage und Mittelverwendung. reserve add --year --kind project|replacement|free|shareholding|assets|foundation --amount [--purpose] [--planned-until <jahr>] [--opening true] [--note]. reserve release --id --year --amount [--note]. reserve rm --id.
+donation options nennt Muster, Sperrgrund und Vorgaben, donation candidates [--year] unbestätigte Spendenbuchungen. donation add|update --file <json> speichert einen Entwurf, donation issue --id [--issued-on] [--place] stellt aus (Nummer, Inhalt und PDF sind dann fest), donation void --id --reason macht ungültig, donation pdf --id --out <datei>, donation rm löscht nur Entwürfe.
+members liest Mitglieder oder Eigentümer mit offenen Beträgen, bei Genossenschaften Anteile und Geschäftsguthaben.
+fees listet Beitragsläufe. fee preview --kind membership|housing --from --to [--plan-id] rechnet schreibfrei, fee add zusätzlich mit --due-on [--label] legt den Entwurf an, fee item update --id --item-id --amount [--note], fee post macht fällig (Forderungen nur bei Bilanz), fee pay --id --item-ids <id,id> mit --coa-id und --paid-on oder --bank-booking-id bucht Zahlungen als Entwürfe, fee undo-payment --id --item-id --reason, fee reverse --id --reason, fee rm.
+plans [--year] [--kind budget|statement] listet Wirtschaftspläne und Jahresabrechnungen (§ 28 WEG). plan proposal --kind [--year] schlägt Werte aus Plan und Buchungen vor. plan add --kind --year --file <json> und plan update --id --file <json> mit positions [{cost_type, amount, distribution_key: shares|units|usage, values, from_reserve}], reserve_amount, reserve_opening, other_assets, note. plan show --id [--format json|csv|pdf --out <datei>] [--unit <einheit>], plan resolve --id --resolved-on, plan void --id --reason, plan rm.
+public-business [--year] zeigt Ergebnis und Freibetrag (§ 24 KStG) eines Betriebs gewerblicher Art.
+Wirkung: read
+Alias für: fee show
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  openfibu fee get --id '<uuid>' --instance http://localhost:3020
+
+### fee item update
+
+openfibu fee item update
+Rechtsform-Funktionen. Verfügbar je nach Unternehmensprofil, sonst 409 (charitable_required, members_not_supported, community_required, public_body_required). Beträge in Euro. Schreiben nur Inhaber mit Token-Scope write, Bereiche zuordnen wie Buchungen.
+Vier Bereiche: ideal, assets (Vermögensverwaltung), purpose (Zweckbetrieb), business (wirtschaftlicher Geschäftsbetrieb).
+sphere bookings [--year] [--sphere unassigned|all|<bereich>] [--page] [--limit] listet Buchungen mit Bereich und Vorschlag samt Grund. sphere assign --booking-ids <id,id> --sphere <bereich>|none ordnet zu; festgeschriebene Buchungen bleiben unverändert. booking add und booking entry add nehmen --sphere direkt.
+sphere report [--year] [--format json|csv|pdf --out <datei>] zeigt Einnahmen, Ausgaben, Überschuss je Bereich, Vorjahr, Grenzen § 64 Abs. 3 und § 55 Abs. 1 Nr. 5 AO und Vermögen.
+reserves [--year] liest Rücklagen (§ 62 AO), Höchstbetrag der freien Rücklage und Mittelverwendung. reserve add --year --kind project|replacement|free|shareholding|assets|foundation --amount [--purpose] [--planned-until <jahr>] [--opening true] [--note]. reserve release --id --year --amount [--note]. reserve rm --id.
+donation options nennt Muster, Sperrgrund und Vorgaben, donation candidates [--year] unbestätigte Spendenbuchungen. donation add|update --file <json> speichert einen Entwurf, donation issue --id [--issued-on] [--place] stellt aus (Nummer, Inhalt und PDF sind dann fest), donation void --id --reason macht ungültig, donation pdf --id --out <datei>, donation rm löscht nur Entwürfe.
+members liest Mitglieder oder Eigentümer mit offenen Beträgen, bei Genossenschaften Anteile und Geschäftsguthaben.
+fees listet Beitragsläufe. fee preview --kind membership|housing --from --to [--plan-id] rechnet schreibfrei, fee add zusätzlich mit --due-on [--label] legt den Entwurf an, fee item update --id --item-id --amount [--note], fee post macht fällig (Forderungen nur bei Bilanz), fee pay --id --item-ids <id,id> mit --coa-id und --paid-on oder --bank-booking-id bucht Zahlungen als Entwürfe, fee undo-payment --id --item-id --reason, fee reverse --id --reason, fee rm.
+plans [--year] [--kind budget|statement] listet Wirtschaftspläne und Jahresabrechnungen (§ 28 WEG). plan proposal --kind [--year] schlägt Werte aus Plan und Buchungen vor. plan add --kind --year --file <json> und plan update --id --file <json> mit positions [{cost_type, amount, distribution_key: shares|units|usage, values, from_reserve}], reserve_amount, reserve_opening, other_assets, note. plan show --id [--format json|csv|pdf --out <datei>] [--unit <einheit>], plan resolve --id --resolved-on, plan void --id --reason, plan rm.
+public-business [--year] zeigt Ergebnis und Freibetrag (§ 24 KStG) eines Betriebs gewerblicher Art.
+Wirkung: write
+Berechtigung: Owner; Token-Scopes write und admin
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --amount <decimal> (Pflicht)
+  --note <string>
+  --item-id <string> (Pflicht)
+  --id <string> (Pflicht)
+Bedingungen:
+  {"when":{},"atLeastOne":["amount","note","item-id"]}
+Beispiel:
+  openfibu fee item update --amount 19.99 --item-id '<uuid>' --id '<uuid>' --amount 19.99 --instance http://localhost:3020
+
+### fee pay
+
+openfibu fee pay
+Rechtsform-Funktionen. Verfügbar je nach Unternehmensprofil, sonst 409 (charitable_required, members_not_supported, community_required, public_body_required). Beträge in Euro. Schreiben nur Inhaber mit Token-Scope write, Bereiche zuordnen wie Buchungen.
+Vier Bereiche: ideal, assets (Vermögensverwaltung), purpose (Zweckbetrieb), business (wirtschaftlicher Geschäftsbetrieb).
+sphere bookings [--year] [--sphere unassigned|all|<bereich>] [--page] [--limit] listet Buchungen mit Bereich und Vorschlag samt Grund. sphere assign --booking-ids <id,id> --sphere <bereich>|none ordnet zu; festgeschriebene Buchungen bleiben unverändert. booking add und booking entry add nehmen --sphere direkt.
+sphere report [--year] [--format json|csv|pdf --out <datei>] zeigt Einnahmen, Ausgaben, Überschuss je Bereich, Vorjahr, Grenzen § 64 Abs. 3 und § 55 Abs. 1 Nr. 5 AO und Vermögen.
+reserves [--year] liest Rücklagen (§ 62 AO), Höchstbetrag der freien Rücklage und Mittelverwendung. reserve add --year --kind project|replacement|free|shareholding|assets|foundation --amount [--purpose] [--planned-until <jahr>] [--opening true] [--note]. reserve release --id --year --amount [--note]. reserve rm --id.
+donation options nennt Muster, Sperrgrund und Vorgaben, donation candidates [--year] unbestätigte Spendenbuchungen. donation add|update --file <json> speichert einen Entwurf, donation issue --id [--issued-on] [--place] stellt aus (Nummer, Inhalt und PDF sind dann fest), donation void --id --reason macht ungültig, donation pdf --id --out <datei>, donation rm löscht nur Entwürfe.
+members liest Mitglieder oder Eigentümer mit offenen Beträgen, bei Genossenschaften Anteile und Geschäftsguthaben.
+fees listet Beitragsläufe. fee preview --kind membership|housing --from --to [--plan-id] rechnet schreibfrei, fee add zusätzlich mit --due-on [--label] legt den Entwurf an, fee item update --id --item-id --amount [--note], fee post macht fällig (Forderungen nur bei Bilanz), fee pay --id --item-ids <id,id> mit --coa-id und --paid-on oder --bank-booking-id bucht Zahlungen als Entwürfe, fee undo-payment --id --item-id --reason, fee reverse --id --reason, fee rm.
+plans [--year] [--kind budget|statement] listet Wirtschaftspläne und Jahresabrechnungen (§ 28 WEG). plan proposal --kind [--year] schlägt Werte aus Plan und Buchungen vor. plan add --kind --year --file <json> und plan update --id --file <json> mit positions [{cost_type, amount, distribution_key: shares|units|usage, values, from_reserve}], reserve_amount, reserve_opening, other_assets, note. plan show --id [--format json|csv|pdf --out <datei>] [--unit <einheit>], plan resolve --id --resolved-on, plan void --id --reason, plan rm.
+public-business [--year] zeigt Ergebnis und Freibetrag (§ 24 KStG) eines Betriebs gewerblicher Art.
+Wirkung: write
+Berechtigung: Owner; Token-Scopes write und admin
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --item-ids <string> (Pflicht)
+  --paid-on <string>
+  --coa-id <string>
+  --bank-booking-id <string>
+  --id <string> (Pflicht)
+Beispiel:
+  openfibu fee pay --item-ids '<text>' --id '<uuid>' --instance http://localhost:3020
+
+### fee post
+
+openfibu fee post
+Rechtsform-Funktionen. Verfügbar je nach Unternehmensprofil, sonst 409 (charitable_required, members_not_supported, community_required, public_body_required). Beträge in Euro. Schreiben nur Inhaber mit Token-Scope write, Bereiche zuordnen wie Buchungen.
+Vier Bereiche: ideal, assets (Vermögensverwaltung), purpose (Zweckbetrieb), business (wirtschaftlicher Geschäftsbetrieb).
+sphere bookings [--year] [--sphere unassigned|all|<bereich>] [--page] [--limit] listet Buchungen mit Bereich und Vorschlag samt Grund. sphere assign --booking-ids <id,id> --sphere <bereich>|none ordnet zu; festgeschriebene Buchungen bleiben unverändert. booking add und booking entry add nehmen --sphere direkt.
+sphere report [--year] [--format json|csv|pdf --out <datei>] zeigt Einnahmen, Ausgaben, Überschuss je Bereich, Vorjahr, Grenzen § 64 Abs. 3 und § 55 Abs. 1 Nr. 5 AO und Vermögen.
+reserves [--year] liest Rücklagen (§ 62 AO), Höchstbetrag der freien Rücklage und Mittelverwendung. reserve add --year --kind project|replacement|free|shareholding|assets|foundation --amount [--purpose] [--planned-until <jahr>] [--opening true] [--note]. reserve release --id --year --amount [--note]. reserve rm --id.
+donation options nennt Muster, Sperrgrund und Vorgaben, donation candidates [--year] unbestätigte Spendenbuchungen. donation add|update --file <json> speichert einen Entwurf, donation issue --id [--issued-on] [--place] stellt aus (Nummer, Inhalt und PDF sind dann fest), donation void --id --reason macht ungültig, donation pdf --id --out <datei>, donation rm löscht nur Entwürfe.
+members liest Mitglieder oder Eigentümer mit offenen Beträgen, bei Genossenschaften Anteile und Geschäftsguthaben.
+fees listet Beitragsläufe. fee preview --kind membership|housing --from --to [--plan-id] rechnet schreibfrei, fee add zusätzlich mit --due-on [--label] legt den Entwurf an, fee item update --id --item-id --amount [--note], fee post macht fällig (Forderungen nur bei Bilanz), fee pay --id --item-ids <id,id> mit --coa-id und --paid-on oder --bank-booking-id bucht Zahlungen als Entwürfe, fee undo-payment --id --item-id --reason, fee reverse --id --reason, fee rm.
+plans [--year] [--kind budget|statement] listet Wirtschaftspläne und Jahresabrechnungen (§ 28 WEG). plan proposal --kind [--year] schlägt Werte aus Plan und Buchungen vor. plan add --kind --year --file <json> und plan update --id --file <json> mit positions [{cost_type, amount, distribution_key: shares|units|usage, values, from_reserve}], reserve_amount, reserve_opening, other_assets, note. plan show --id [--format json|csv|pdf --out <datei>] [--unit <einheit>], plan resolve --id --resolved-on, plan void --id --reason, plan rm.
+public-business [--year] zeigt Ergebnis und Freibetrag (§ 24 KStG) eines Betriebs gewerblicher Art.
+Wirkung: write
+Berechtigung: Owner; Token-Scopes write und admin
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  openfibu fee post --id '<uuid>' --instance http://localhost:3020
+
+### fee preview
+
+openfibu fee preview
+Rechtsform-Funktionen. Verfügbar je nach Unternehmensprofil, sonst 409 (charitable_required, members_not_supported, community_required, public_body_required). Beträge in Euro. Schreiben nur Inhaber mit Token-Scope write, Bereiche zuordnen wie Buchungen.
+Vier Bereiche: ideal, assets (Vermögensverwaltung), purpose (Zweckbetrieb), business (wirtschaftlicher Geschäftsbetrieb).
+sphere bookings [--year] [--sphere unassigned|all|<bereich>] [--page] [--limit] listet Buchungen mit Bereich und Vorschlag samt Grund. sphere assign --booking-ids <id,id> --sphere <bereich>|none ordnet zu; festgeschriebene Buchungen bleiben unverändert. booking add und booking entry add nehmen --sphere direkt.
+sphere report [--year] [--format json|csv|pdf --out <datei>] zeigt Einnahmen, Ausgaben, Überschuss je Bereich, Vorjahr, Grenzen § 64 Abs. 3 und § 55 Abs. 1 Nr. 5 AO und Vermögen.
+reserves [--year] liest Rücklagen (§ 62 AO), Höchstbetrag der freien Rücklage und Mittelverwendung. reserve add --year --kind project|replacement|free|shareholding|assets|foundation --amount [--purpose] [--planned-until <jahr>] [--opening true] [--note]. reserve release --id --year --amount [--note]. reserve rm --id.
+donation options nennt Muster, Sperrgrund und Vorgaben, donation candidates [--year] unbestätigte Spendenbuchungen. donation add|update --file <json> speichert einen Entwurf, donation issue --id [--issued-on] [--place] stellt aus (Nummer, Inhalt und PDF sind dann fest), donation void --id --reason macht ungültig, donation pdf --id --out <datei>, donation rm löscht nur Entwürfe.
+members liest Mitglieder oder Eigentümer mit offenen Beträgen, bei Genossenschaften Anteile und Geschäftsguthaben.
+fees listet Beitragsläufe. fee preview --kind membership|housing --from --to [--plan-id] rechnet schreibfrei, fee add zusätzlich mit --due-on [--label] legt den Entwurf an, fee item update --id --item-id --amount [--note], fee post macht fällig (Forderungen nur bei Bilanz), fee pay --id --item-ids <id,id> mit --coa-id und --paid-on oder --bank-booking-id bucht Zahlungen als Entwürfe, fee undo-payment --id --item-id --reason, fee reverse --id --reason, fee rm.
+plans [--year] [--kind budget|statement] listet Wirtschaftspläne und Jahresabrechnungen (§ 28 WEG). plan proposal --kind [--year] schlägt Werte aus Plan und Buchungen vor. plan add --kind --year --file <json> und plan update --id --file <json> mit positions [{cost_type, amount, distribution_key: shares|units|usage, values, from_reserve}], reserve_amount, reserve_opening, other_assets, note. plan show --id [--format json|csv|pdf --out <datei>] [--unit <einheit>], plan resolve --id --resolved-on, plan void --id --reason, plan rm.
+public-business [--year] zeigt Ergebnis und Freibetrag (§ 24 KStG) eines Betriebs gewerblicher Art.
+Wirkung: read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --kind <string> (Pflicht): membership|housing
+  --from <date> (Pflicht)
+  --to <date> (Pflicht)
+  --plan-id <string>
+Beispiel:
+  openfibu fee preview --kind membership --from 2026-01-15 --to 2026-01-15 --instance http://localhost:3020
+
+### fee reverse
+
+openfibu fee reverse
+Rechtsform-Funktionen. Verfügbar je nach Unternehmensprofil, sonst 409 (charitable_required, members_not_supported, community_required, public_body_required). Beträge in Euro. Schreiben nur Inhaber mit Token-Scope write, Bereiche zuordnen wie Buchungen.
+Vier Bereiche: ideal, assets (Vermögensverwaltung), purpose (Zweckbetrieb), business (wirtschaftlicher Geschäftsbetrieb).
+sphere bookings [--year] [--sphere unassigned|all|<bereich>] [--page] [--limit] listet Buchungen mit Bereich und Vorschlag samt Grund. sphere assign --booking-ids <id,id> --sphere <bereich>|none ordnet zu; festgeschriebene Buchungen bleiben unverändert. booking add und booking entry add nehmen --sphere direkt.
+sphere report [--year] [--format json|csv|pdf --out <datei>] zeigt Einnahmen, Ausgaben, Überschuss je Bereich, Vorjahr, Grenzen § 64 Abs. 3 und § 55 Abs. 1 Nr. 5 AO und Vermögen.
+reserves [--year] liest Rücklagen (§ 62 AO), Höchstbetrag der freien Rücklage und Mittelverwendung. reserve add --year --kind project|replacement|free|shareholding|assets|foundation --amount [--purpose] [--planned-until <jahr>] [--opening true] [--note]. reserve release --id --year --amount [--note]. reserve rm --id.
+donation options nennt Muster, Sperrgrund und Vorgaben, donation candidates [--year] unbestätigte Spendenbuchungen. donation add|update --file <json> speichert einen Entwurf, donation issue --id [--issued-on] [--place] stellt aus (Nummer, Inhalt und PDF sind dann fest), donation void --id --reason macht ungültig, donation pdf --id --out <datei>, donation rm löscht nur Entwürfe.
+members liest Mitglieder oder Eigentümer mit offenen Beträgen, bei Genossenschaften Anteile und Geschäftsguthaben.
+fees listet Beitragsläufe. fee preview --kind membership|housing --from --to [--plan-id] rechnet schreibfrei, fee add zusätzlich mit --due-on [--label] legt den Entwurf an, fee item update --id --item-id --amount [--note], fee post macht fällig (Forderungen nur bei Bilanz), fee pay --id --item-ids <id,id> mit --coa-id und --paid-on oder --bank-booking-id bucht Zahlungen als Entwürfe, fee undo-payment --id --item-id --reason, fee reverse --id --reason, fee rm.
+plans [--year] [--kind budget|statement] listet Wirtschaftspläne und Jahresabrechnungen (§ 28 WEG). plan proposal --kind [--year] schlägt Werte aus Plan und Buchungen vor. plan add --kind --year --file <json> und plan update --id --file <json> mit positions [{cost_type, amount, distribution_key: shares|units|usage, values, from_reserve}], reserve_amount, reserve_opening, other_assets, note. plan show --id [--format json|csv|pdf --out <datei>] [--unit <einheit>], plan resolve --id --resolved-on, plan void --id --reason, plan rm.
+public-business [--year] zeigt Ergebnis und Freibetrag (§ 24 KStG) eines Betriebs gewerblicher Art.
+Wirkung: write
+Berechtigung: Owner; Token-Scopes write und admin
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --reason <string> (Pflicht)
+  --id <string> (Pflicht)
+Beispiel:
+  openfibu fee reverse --reason '<text>' --id '<uuid>' --instance http://localhost:3020
+
+### fee rm
+
+openfibu fee rm
+Rechtsform-Funktionen. Verfügbar je nach Unternehmensprofil, sonst 409 (charitable_required, members_not_supported, community_required, public_body_required). Beträge in Euro. Schreiben nur Inhaber mit Token-Scope write, Bereiche zuordnen wie Buchungen.
+Vier Bereiche: ideal, assets (Vermögensverwaltung), purpose (Zweckbetrieb), business (wirtschaftlicher Geschäftsbetrieb).
+sphere bookings [--year] [--sphere unassigned|all|<bereich>] [--page] [--limit] listet Buchungen mit Bereich und Vorschlag samt Grund. sphere assign --booking-ids <id,id> --sphere <bereich>|none ordnet zu; festgeschriebene Buchungen bleiben unverändert. booking add und booking entry add nehmen --sphere direkt.
+sphere report [--year] [--format json|csv|pdf --out <datei>] zeigt Einnahmen, Ausgaben, Überschuss je Bereich, Vorjahr, Grenzen § 64 Abs. 3 und § 55 Abs. 1 Nr. 5 AO und Vermögen.
+reserves [--year] liest Rücklagen (§ 62 AO), Höchstbetrag der freien Rücklage und Mittelverwendung. reserve add --year --kind project|replacement|free|shareholding|assets|foundation --amount [--purpose] [--planned-until <jahr>] [--opening true] [--note]. reserve release --id --year --amount [--note]. reserve rm --id.
+donation options nennt Muster, Sperrgrund und Vorgaben, donation candidates [--year] unbestätigte Spendenbuchungen. donation add|update --file <json> speichert einen Entwurf, donation issue --id [--issued-on] [--place] stellt aus (Nummer, Inhalt und PDF sind dann fest), donation void --id --reason macht ungültig, donation pdf --id --out <datei>, donation rm löscht nur Entwürfe.
+members liest Mitglieder oder Eigentümer mit offenen Beträgen, bei Genossenschaften Anteile und Geschäftsguthaben.
+fees listet Beitragsläufe. fee preview --kind membership|housing --from --to [--plan-id] rechnet schreibfrei, fee add zusätzlich mit --due-on [--label] legt den Entwurf an, fee item update --id --item-id --amount [--note], fee post macht fällig (Forderungen nur bei Bilanz), fee pay --id --item-ids <id,id> mit --coa-id und --paid-on oder --bank-booking-id bucht Zahlungen als Entwürfe, fee undo-payment --id --item-id --reason, fee reverse --id --reason, fee rm.
+plans [--year] [--kind budget|statement] listet Wirtschaftspläne und Jahresabrechnungen (§ 28 WEG). plan proposal --kind [--year] schlägt Werte aus Plan und Buchungen vor. plan add --kind --year --file <json> und plan update --id --file <json> mit positions [{cost_type, amount, distribution_key: shares|units|usage, values, from_reserve}], reserve_amount, reserve_opening, other_assets, note. plan show --id [--format json|csv|pdf --out <datei>] [--unit <einheit>], plan resolve --id --resolved-on, plan void --id --reason, plan rm.
+public-business [--year] zeigt Ergebnis und Freibetrag (§ 24 KStG) eines Betriebs gewerblicher Art.
+Wirkung: write
+Berechtigung: Owner; Token-Scopes write und admin
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  openfibu fee rm --id '<uuid>' --instance http://localhost:3020
+
+### fee show
+
+openfibu fee show
+Rechtsform-Funktionen. Verfügbar je nach Unternehmensprofil, sonst 409 (charitable_required, members_not_supported, community_required, public_body_required). Beträge in Euro. Schreiben nur Inhaber mit Token-Scope write, Bereiche zuordnen wie Buchungen.
+Vier Bereiche: ideal, assets (Vermögensverwaltung), purpose (Zweckbetrieb), business (wirtschaftlicher Geschäftsbetrieb).
+sphere bookings [--year] [--sphere unassigned|all|<bereich>] [--page] [--limit] listet Buchungen mit Bereich und Vorschlag samt Grund. sphere assign --booking-ids <id,id> --sphere <bereich>|none ordnet zu; festgeschriebene Buchungen bleiben unverändert. booking add und booking entry add nehmen --sphere direkt.
+sphere report [--year] [--format json|csv|pdf --out <datei>] zeigt Einnahmen, Ausgaben, Überschuss je Bereich, Vorjahr, Grenzen § 64 Abs. 3 und § 55 Abs. 1 Nr. 5 AO und Vermögen.
+reserves [--year] liest Rücklagen (§ 62 AO), Höchstbetrag der freien Rücklage und Mittelverwendung. reserve add --year --kind project|replacement|free|shareholding|assets|foundation --amount [--purpose] [--planned-until <jahr>] [--opening true] [--note]. reserve release --id --year --amount [--note]. reserve rm --id.
+donation options nennt Muster, Sperrgrund und Vorgaben, donation candidates [--year] unbestätigte Spendenbuchungen. donation add|update --file <json> speichert einen Entwurf, donation issue --id [--issued-on] [--place] stellt aus (Nummer, Inhalt und PDF sind dann fest), donation void --id --reason macht ungültig, donation pdf --id --out <datei>, donation rm löscht nur Entwürfe.
+members liest Mitglieder oder Eigentümer mit offenen Beträgen, bei Genossenschaften Anteile und Geschäftsguthaben.
+fees listet Beitragsläufe. fee preview --kind membership|housing --from --to [--plan-id] rechnet schreibfrei, fee add zusätzlich mit --due-on [--label] legt den Entwurf an, fee item update --id --item-id --amount [--note], fee post macht fällig (Forderungen nur bei Bilanz), fee pay --id --item-ids <id,id> mit --coa-id und --paid-on oder --bank-booking-id bucht Zahlungen als Entwürfe, fee undo-payment --id --item-id --reason, fee reverse --id --reason, fee rm.
+plans [--year] [--kind budget|statement] listet Wirtschaftspläne und Jahresabrechnungen (§ 28 WEG). plan proposal --kind [--year] schlägt Werte aus Plan und Buchungen vor. plan add --kind --year --file <json> und plan update --id --file <json> mit positions [{cost_type, amount, distribution_key: shares|units|usage, values, from_reserve}], reserve_amount, reserve_opening, other_assets, note. plan show --id [--format json|csv|pdf --out <datei>] [--unit <einheit>], plan resolve --id --resolved-on, plan void --id --reason, plan rm.
+public-business [--year] zeigt Ergebnis und Freibetrag (§ 24 KStG) eines Betriebs gewerblicher Art.
+Wirkung: read
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  openfibu fee show --id '<uuid>' --instance http://localhost:3020
+
+### fee undo-payment
+
+openfibu fee undo-payment
+Rechtsform-Funktionen. Verfügbar je nach Unternehmensprofil, sonst 409 (charitable_required, members_not_supported, community_required, public_body_required). Beträge in Euro. Schreiben nur Inhaber mit Token-Scope write, Bereiche zuordnen wie Buchungen.
+Vier Bereiche: ideal, assets (Vermögensverwaltung), purpose (Zweckbetrieb), business (wirtschaftlicher Geschäftsbetrieb).
+sphere bookings [--year] [--sphere unassigned|all|<bereich>] [--page] [--limit] listet Buchungen mit Bereich und Vorschlag samt Grund. sphere assign --booking-ids <id,id> --sphere <bereich>|none ordnet zu; festgeschriebene Buchungen bleiben unverändert. booking add und booking entry add nehmen --sphere direkt.
+sphere report [--year] [--format json|csv|pdf --out <datei>] zeigt Einnahmen, Ausgaben, Überschuss je Bereich, Vorjahr, Grenzen § 64 Abs. 3 und § 55 Abs. 1 Nr. 5 AO und Vermögen.
+reserves [--year] liest Rücklagen (§ 62 AO), Höchstbetrag der freien Rücklage und Mittelverwendung. reserve add --year --kind project|replacement|free|shareholding|assets|foundation --amount [--purpose] [--planned-until <jahr>] [--opening true] [--note]. reserve release --id --year --amount [--note]. reserve rm --id.
+donation options nennt Muster, Sperrgrund und Vorgaben, donation candidates [--year] unbestätigte Spendenbuchungen. donation add|update --file <json> speichert einen Entwurf, donation issue --id [--issued-on] [--place] stellt aus (Nummer, Inhalt und PDF sind dann fest), donation void --id --reason macht ungültig, donation pdf --id --out <datei>, donation rm löscht nur Entwürfe.
+members liest Mitglieder oder Eigentümer mit offenen Beträgen, bei Genossenschaften Anteile und Geschäftsguthaben.
+fees listet Beitragsläufe. fee preview --kind membership|housing --from --to [--plan-id] rechnet schreibfrei, fee add zusätzlich mit --due-on [--label] legt den Entwurf an, fee item update --id --item-id --amount [--note], fee post macht fällig (Forderungen nur bei Bilanz), fee pay --id --item-ids <id,id> mit --coa-id und --paid-on oder --bank-booking-id bucht Zahlungen als Entwürfe, fee undo-payment --id --item-id --reason, fee reverse --id --reason, fee rm.
+plans [--year] [--kind budget|statement] listet Wirtschaftspläne und Jahresabrechnungen (§ 28 WEG). plan proposal --kind [--year] schlägt Werte aus Plan und Buchungen vor. plan add --kind --year --file <json> und plan update --id --file <json> mit positions [{cost_type, amount, distribution_key: shares|units|usage, values, from_reserve}], reserve_amount, reserve_opening, other_assets, note. plan show --id [--format json|csv|pdf --out <datei>] [--unit <einheit>], plan resolve --id --resolved-on, plan void --id --reason, plan rm.
+public-business [--year] zeigt Ergebnis und Freibetrag (§ 24 KStG) eines Betriebs gewerblicher Art.
+Wirkung: write
+Berechtigung: Owner; Token-Scopes write und admin
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --reason <string> (Pflicht)
+  --item-id <string> (Pflicht)
+  --id <string> (Pflicht)
+Beispiel:
+  openfibu fee undo-payment --reason '<text>' --item-id '<uuid>' --id '<uuid>' --instance http://localhost:3020
+
+### fees
+
+openfibu fees
+Rechtsform-Funktionen. Verfügbar je nach Unternehmensprofil, sonst 409 (charitable_required, members_not_supported, community_required, public_body_required). Beträge in Euro. Schreiben nur Inhaber mit Token-Scope write, Bereiche zuordnen wie Buchungen.
+Vier Bereiche: ideal, assets (Vermögensverwaltung), purpose (Zweckbetrieb), business (wirtschaftlicher Geschäftsbetrieb).
+sphere bookings [--year] [--sphere unassigned|all|<bereich>] [--page] [--limit] listet Buchungen mit Bereich und Vorschlag samt Grund. sphere assign --booking-ids <id,id> --sphere <bereich>|none ordnet zu; festgeschriebene Buchungen bleiben unverändert. booking add und booking entry add nehmen --sphere direkt.
+sphere report [--year] [--format json|csv|pdf --out <datei>] zeigt Einnahmen, Ausgaben, Überschuss je Bereich, Vorjahr, Grenzen § 64 Abs. 3 und § 55 Abs. 1 Nr. 5 AO und Vermögen.
+reserves [--year] liest Rücklagen (§ 62 AO), Höchstbetrag der freien Rücklage und Mittelverwendung. reserve add --year --kind project|replacement|free|shareholding|assets|foundation --amount [--purpose] [--planned-until <jahr>] [--opening true] [--note]. reserve release --id --year --amount [--note]. reserve rm --id.
+donation options nennt Muster, Sperrgrund und Vorgaben, donation candidates [--year] unbestätigte Spendenbuchungen. donation add|update --file <json> speichert einen Entwurf, donation issue --id [--issued-on] [--place] stellt aus (Nummer, Inhalt und PDF sind dann fest), donation void --id --reason macht ungültig, donation pdf --id --out <datei>, donation rm löscht nur Entwürfe.
+members liest Mitglieder oder Eigentümer mit offenen Beträgen, bei Genossenschaften Anteile und Geschäftsguthaben.
+fees listet Beitragsläufe. fee preview --kind membership|housing --from --to [--plan-id] rechnet schreibfrei, fee add zusätzlich mit --due-on [--label] legt den Entwurf an, fee item update --id --item-id --amount [--note], fee post macht fällig (Forderungen nur bei Bilanz), fee pay --id --item-ids <id,id> mit --coa-id und --paid-on oder --bank-booking-id bucht Zahlungen als Entwürfe, fee undo-payment --id --item-id --reason, fee reverse --id --reason, fee rm.
+plans [--year] [--kind budget|statement] listet Wirtschaftspläne und Jahresabrechnungen (§ 28 WEG). plan proposal --kind [--year] schlägt Werte aus Plan und Buchungen vor. plan add --kind --year --file <json> und plan update --id --file <json> mit positions [{cost_type, amount, distribution_key: shares|units|usage, values, from_reserve}], reserve_amount, reserve_opening, other_assets, note. plan show --id [--format json|csv|pdf --out <datei>] [--unit <einheit>], plan resolve --id --resolved-on, plan void --id --reason, plan rm.
+public-business [--year] zeigt Ergebnis und Freibetrag (§ 24 KStG) eines Betriebs gewerblicher Art.
+Wirkung: read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+Beispiel:
+  openfibu fees --instance http://localhost:3020
 
 ### filing add
 
@@ -9019,6 +9752,32 @@ Optionen:
 Beispiel:
   openfibu legal-forms --instance http://localhost:3020
 
+### members
+
+openfibu members
+Rechtsform-Funktionen. Verfügbar je nach Unternehmensprofil, sonst 409 (charitable_required, members_not_supported, community_required, public_body_required). Beträge in Euro. Schreiben nur Inhaber mit Token-Scope write, Bereiche zuordnen wie Buchungen.
+Vier Bereiche: ideal, assets (Vermögensverwaltung), purpose (Zweckbetrieb), business (wirtschaftlicher Geschäftsbetrieb).
+sphere bookings [--year] [--sphere unassigned|all|<bereich>] [--page] [--limit] listet Buchungen mit Bereich und Vorschlag samt Grund. sphere assign --booking-ids <id,id> --sphere <bereich>|none ordnet zu; festgeschriebene Buchungen bleiben unverändert. booking add und booking entry add nehmen --sphere direkt.
+sphere report [--year] [--format json|csv|pdf --out <datei>] zeigt Einnahmen, Ausgaben, Überschuss je Bereich, Vorjahr, Grenzen § 64 Abs. 3 und § 55 Abs. 1 Nr. 5 AO und Vermögen.
+reserves [--year] liest Rücklagen (§ 62 AO), Höchstbetrag der freien Rücklage und Mittelverwendung. reserve add --year --kind project|replacement|free|shareholding|assets|foundation --amount [--purpose] [--planned-until <jahr>] [--opening true] [--note]. reserve release --id --year --amount [--note]. reserve rm --id.
+donation options nennt Muster, Sperrgrund und Vorgaben, donation candidates [--year] unbestätigte Spendenbuchungen. donation add|update --file <json> speichert einen Entwurf, donation issue --id [--issued-on] [--place] stellt aus (Nummer, Inhalt und PDF sind dann fest), donation void --id --reason macht ungültig, donation pdf --id --out <datei>, donation rm löscht nur Entwürfe.
+members liest Mitglieder oder Eigentümer mit offenen Beträgen, bei Genossenschaften Anteile und Geschäftsguthaben.
+fees listet Beitragsläufe. fee preview --kind membership|housing --from --to [--plan-id] rechnet schreibfrei, fee add zusätzlich mit --due-on [--label] legt den Entwurf an, fee item update --id --item-id --amount [--note], fee post macht fällig (Forderungen nur bei Bilanz), fee pay --id --item-ids <id,id> mit --coa-id und --paid-on oder --bank-booking-id bucht Zahlungen als Entwürfe, fee undo-payment --id --item-id --reason, fee reverse --id --reason, fee rm.
+plans [--year] [--kind budget|statement] listet Wirtschaftspläne und Jahresabrechnungen (§ 28 WEG). plan proposal --kind [--year] schlägt Werte aus Plan und Buchungen vor. plan add --kind --year --file <json> und plan update --id --file <json> mit positions [{cost_type, amount, distribution_key: shares|units|usage, values, from_reserve}], reserve_amount, reserve_opening, other_assets, note. plan show --id [--format json|csv|pdf --out <datei>] [--unit <einheit>], plan resolve --id --resolved-on, plan void --id --reason, plan rm.
+public-business [--year] zeigt Ergebnis und Freibetrag (§ 24 KStG) eines Betriebs gewerblicher Art.
+Wirkung: read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+Beispiel:
+  openfibu members --instance http://localhost:3020
+
 ### number-range list
 
 openfibu number-range list
@@ -9425,6 +10184,334 @@ Optionen:
   --version
 Beispiel:
   openfibu periods --instance http://localhost:3020
+
+### plan add
+
+openfibu plan add
+Rechtsform-Funktionen. Verfügbar je nach Unternehmensprofil, sonst 409 (charitable_required, members_not_supported, community_required, public_body_required). Beträge in Euro. Schreiben nur Inhaber mit Token-Scope write, Bereiche zuordnen wie Buchungen.
+Vier Bereiche: ideal, assets (Vermögensverwaltung), purpose (Zweckbetrieb), business (wirtschaftlicher Geschäftsbetrieb).
+sphere bookings [--year] [--sphere unassigned|all|<bereich>] [--page] [--limit] listet Buchungen mit Bereich und Vorschlag samt Grund. sphere assign --booking-ids <id,id> --sphere <bereich>|none ordnet zu; festgeschriebene Buchungen bleiben unverändert. booking add und booking entry add nehmen --sphere direkt.
+sphere report [--year] [--format json|csv|pdf --out <datei>] zeigt Einnahmen, Ausgaben, Überschuss je Bereich, Vorjahr, Grenzen § 64 Abs. 3 und § 55 Abs. 1 Nr. 5 AO und Vermögen.
+reserves [--year] liest Rücklagen (§ 62 AO), Höchstbetrag der freien Rücklage und Mittelverwendung. reserve add --year --kind project|replacement|free|shareholding|assets|foundation --amount [--purpose] [--planned-until <jahr>] [--opening true] [--note]. reserve release --id --year --amount [--note]. reserve rm --id.
+donation options nennt Muster, Sperrgrund und Vorgaben, donation candidates [--year] unbestätigte Spendenbuchungen. donation add|update --file <json> speichert einen Entwurf, donation issue --id [--issued-on] [--place] stellt aus (Nummer, Inhalt und PDF sind dann fest), donation void --id --reason macht ungültig, donation pdf --id --out <datei>, donation rm löscht nur Entwürfe.
+members liest Mitglieder oder Eigentümer mit offenen Beträgen, bei Genossenschaften Anteile und Geschäftsguthaben.
+fees listet Beitragsläufe. fee preview --kind membership|housing --from --to [--plan-id] rechnet schreibfrei, fee add zusätzlich mit --due-on [--label] legt den Entwurf an, fee item update --id --item-id --amount [--note], fee post macht fällig (Forderungen nur bei Bilanz), fee pay --id --item-ids <id,id> mit --coa-id und --paid-on oder --bank-booking-id bucht Zahlungen als Entwürfe, fee undo-payment --id --item-id --reason, fee reverse --id --reason, fee rm.
+plans [--year] [--kind budget|statement] listet Wirtschaftspläne und Jahresabrechnungen (§ 28 WEG). plan proposal --kind [--year] schlägt Werte aus Plan und Buchungen vor. plan add --kind --year --file <json> und plan update --id --file <json> mit positions [{cost_type, amount, distribution_key: shares|units|usage, values, from_reserve}], reserve_amount, reserve_opening, other_assets, note. plan show --id [--format json|csv|pdf --out <datei>] [--unit <einheit>], plan resolve --id --resolved-on, plan void --id --reason, plan rm.
+public-business [--year] zeigt Ergebnis und Freibetrag (§ 24 KStG) eines Betriebs gewerblicher Art.
+Wirkung: write
+Berechtigung: Owner; Token-Scopes write und admin
+Argumente: file (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --kind <string> (Pflicht): budget|statement
+  --year <integer> (Pflicht)
+  --file <path> (Pflicht)
+Beispiel:
+  openfibu plan add --kind budget --year 2026 --file ./eingabe.dat --instance http://localhost:3020
+
+### plan delete
+
+openfibu plan delete
+Rechtsform-Funktionen. Verfügbar je nach Unternehmensprofil, sonst 409 (charitable_required, members_not_supported, community_required, public_body_required). Beträge in Euro. Schreiben nur Inhaber mit Token-Scope write, Bereiche zuordnen wie Buchungen.
+Vier Bereiche: ideal, assets (Vermögensverwaltung), purpose (Zweckbetrieb), business (wirtschaftlicher Geschäftsbetrieb).
+sphere bookings [--year] [--sphere unassigned|all|<bereich>] [--page] [--limit] listet Buchungen mit Bereich und Vorschlag samt Grund. sphere assign --booking-ids <id,id> --sphere <bereich>|none ordnet zu; festgeschriebene Buchungen bleiben unverändert. booking add und booking entry add nehmen --sphere direkt.
+sphere report [--year] [--format json|csv|pdf --out <datei>] zeigt Einnahmen, Ausgaben, Überschuss je Bereich, Vorjahr, Grenzen § 64 Abs. 3 und § 55 Abs. 1 Nr. 5 AO und Vermögen.
+reserves [--year] liest Rücklagen (§ 62 AO), Höchstbetrag der freien Rücklage und Mittelverwendung. reserve add --year --kind project|replacement|free|shareholding|assets|foundation --amount [--purpose] [--planned-until <jahr>] [--opening true] [--note]. reserve release --id --year --amount [--note]. reserve rm --id.
+donation options nennt Muster, Sperrgrund und Vorgaben, donation candidates [--year] unbestätigte Spendenbuchungen. donation add|update --file <json> speichert einen Entwurf, donation issue --id [--issued-on] [--place] stellt aus (Nummer, Inhalt und PDF sind dann fest), donation void --id --reason macht ungültig, donation pdf --id --out <datei>, donation rm löscht nur Entwürfe.
+members liest Mitglieder oder Eigentümer mit offenen Beträgen, bei Genossenschaften Anteile und Geschäftsguthaben.
+fees listet Beitragsläufe. fee preview --kind membership|housing --from --to [--plan-id] rechnet schreibfrei, fee add zusätzlich mit --due-on [--label] legt den Entwurf an, fee item update --id --item-id --amount [--note], fee post macht fällig (Forderungen nur bei Bilanz), fee pay --id --item-ids <id,id> mit --coa-id und --paid-on oder --bank-booking-id bucht Zahlungen als Entwürfe, fee undo-payment --id --item-id --reason, fee reverse --id --reason, fee rm.
+plans [--year] [--kind budget|statement] listet Wirtschaftspläne und Jahresabrechnungen (§ 28 WEG). plan proposal --kind [--year] schlägt Werte aus Plan und Buchungen vor. plan add --kind --year --file <json> und plan update --id --file <json> mit positions [{cost_type, amount, distribution_key: shares|units|usage, values, from_reserve}], reserve_amount, reserve_opening, other_assets, note. plan show --id [--format json|csv|pdf --out <datei>] [--unit <einheit>], plan resolve --id --resolved-on, plan void --id --reason, plan rm.
+public-business [--year] zeigt Ergebnis und Freibetrag (§ 24 KStG) eines Betriebs gewerblicher Art.
+Wirkung: write
+Alias für: plan rm
+Berechtigung: Owner; Token-Scopes write und admin
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  openfibu plan delete --id '<uuid>' --instance http://localhost:3020
+
+### plan get
+
+openfibu plan get
+Rechtsform-Funktionen. Verfügbar je nach Unternehmensprofil, sonst 409 (charitable_required, members_not_supported, community_required, public_body_required). Beträge in Euro. Schreiben nur Inhaber mit Token-Scope write, Bereiche zuordnen wie Buchungen.
+Vier Bereiche: ideal, assets (Vermögensverwaltung), purpose (Zweckbetrieb), business (wirtschaftlicher Geschäftsbetrieb).
+sphere bookings [--year] [--sphere unassigned|all|<bereich>] [--page] [--limit] listet Buchungen mit Bereich und Vorschlag samt Grund. sphere assign --booking-ids <id,id> --sphere <bereich>|none ordnet zu; festgeschriebene Buchungen bleiben unverändert. booking add und booking entry add nehmen --sphere direkt.
+sphere report [--year] [--format json|csv|pdf --out <datei>] zeigt Einnahmen, Ausgaben, Überschuss je Bereich, Vorjahr, Grenzen § 64 Abs. 3 und § 55 Abs. 1 Nr. 5 AO und Vermögen.
+reserves [--year] liest Rücklagen (§ 62 AO), Höchstbetrag der freien Rücklage und Mittelverwendung. reserve add --year --kind project|replacement|free|shareholding|assets|foundation --amount [--purpose] [--planned-until <jahr>] [--opening true] [--note]. reserve release --id --year --amount [--note]. reserve rm --id.
+donation options nennt Muster, Sperrgrund und Vorgaben, donation candidates [--year] unbestätigte Spendenbuchungen. donation add|update --file <json> speichert einen Entwurf, donation issue --id [--issued-on] [--place] stellt aus (Nummer, Inhalt und PDF sind dann fest), donation void --id --reason macht ungültig, donation pdf --id --out <datei>, donation rm löscht nur Entwürfe.
+members liest Mitglieder oder Eigentümer mit offenen Beträgen, bei Genossenschaften Anteile und Geschäftsguthaben.
+fees listet Beitragsläufe. fee preview --kind membership|housing --from --to [--plan-id] rechnet schreibfrei, fee add zusätzlich mit --due-on [--label] legt den Entwurf an, fee item update --id --item-id --amount [--note], fee post macht fällig (Forderungen nur bei Bilanz), fee pay --id --item-ids <id,id> mit --coa-id und --paid-on oder --bank-booking-id bucht Zahlungen als Entwürfe, fee undo-payment --id --item-id --reason, fee reverse --id --reason, fee rm.
+plans [--year] [--kind budget|statement] listet Wirtschaftspläne und Jahresabrechnungen (§ 28 WEG). plan proposal --kind [--year] schlägt Werte aus Plan und Buchungen vor. plan add --kind --year --file <json> und plan update --id --file <json> mit positions [{cost_type, amount, distribution_key: shares|units|usage, values, from_reserve}], reserve_amount, reserve_opening, other_assets, note. plan show --id [--format json|csv|pdf --out <datei>] [--unit <einheit>], plan resolve --id --resolved-on, plan void --id --reason, plan rm.
+public-business [--year] zeigt Ergebnis und Freibetrag (§ 24 KStG) eines Betriebs gewerblicher Art.
+Wirkung: read-or-download
+Alias für: plan show
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --format <string>: json|csv|pdf
+  --unit <string>
+  --id <string> (Pflicht)
+  --out <path>
+Beispiel:
+  openfibu plan get --id '<uuid>' --instance http://localhost:3020
+
+### plan proposal
+
+openfibu plan proposal
+Rechtsform-Funktionen. Verfügbar je nach Unternehmensprofil, sonst 409 (charitable_required, members_not_supported, community_required, public_body_required). Beträge in Euro. Schreiben nur Inhaber mit Token-Scope write, Bereiche zuordnen wie Buchungen.
+Vier Bereiche: ideal, assets (Vermögensverwaltung), purpose (Zweckbetrieb), business (wirtschaftlicher Geschäftsbetrieb).
+sphere bookings [--year] [--sphere unassigned|all|<bereich>] [--page] [--limit] listet Buchungen mit Bereich und Vorschlag samt Grund. sphere assign --booking-ids <id,id> --sphere <bereich>|none ordnet zu; festgeschriebene Buchungen bleiben unverändert. booking add und booking entry add nehmen --sphere direkt.
+sphere report [--year] [--format json|csv|pdf --out <datei>] zeigt Einnahmen, Ausgaben, Überschuss je Bereich, Vorjahr, Grenzen § 64 Abs. 3 und § 55 Abs. 1 Nr. 5 AO und Vermögen.
+reserves [--year] liest Rücklagen (§ 62 AO), Höchstbetrag der freien Rücklage und Mittelverwendung. reserve add --year --kind project|replacement|free|shareholding|assets|foundation --amount [--purpose] [--planned-until <jahr>] [--opening true] [--note]. reserve release --id --year --amount [--note]. reserve rm --id.
+donation options nennt Muster, Sperrgrund und Vorgaben, donation candidates [--year] unbestätigte Spendenbuchungen. donation add|update --file <json> speichert einen Entwurf, donation issue --id [--issued-on] [--place] stellt aus (Nummer, Inhalt und PDF sind dann fest), donation void --id --reason macht ungültig, donation pdf --id --out <datei>, donation rm löscht nur Entwürfe.
+members liest Mitglieder oder Eigentümer mit offenen Beträgen, bei Genossenschaften Anteile und Geschäftsguthaben.
+fees listet Beitragsläufe. fee preview --kind membership|housing --from --to [--plan-id] rechnet schreibfrei, fee add zusätzlich mit --due-on [--label] legt den Entwurf an, fee item update --id --item-id --amount [--note], fee post macht fällig (Forderungen nur bei Bilanz), fee pay --id --item-ids <id,id> mit --coa-id und --paid-on oder --bank-booking-id bucht Zahlungen als Entwürfe, fee undo-payment --id --item-id --reason, fee reverse --id --reason, fee rm.
+plans [--year] [--kind budget|statement] listet Wirtschaftspläne und Jahresabrechnungen (§ 28 WEG). plan proposal --kind [--year] schlägt Werte aus Plan und Buchungen vor. plan add --kind --year --file <json> und plan update --id --file <json> mit positions [{cost_type, amount, distribution_key: shares|units|usage, values, from_reserve}], reserve_amount, reserve_opening, other_assets, note. plan show --id [--format json|csv|pdf --out <datei>] [--unit <einheit>], plan resolve --id --resolved-on, plan void --id --reason, plan rm.
+public-business [--year] zeigt Ergebnis und Freibetrag (§ 24 KStG) eines Betriebs gewerblicher Art.
+Wirkung: read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --kind <string> (Pflicht): budget|statement
+  --year <integer>
+Beispiel:
+  openfibu plan proposal --kind budget --instance http://localhost:3020
+
+### plan resolve
+
+openfibu plan resolve
+Rechtsform-Funktionen. Verfügbar je nach Unternehmensprofil, sonst 409 (charitable_required, members_not_supported, community_required, public_body_required). Beträge in Euro. Schreiben nur Inhaber mit Token-Scope write, Bereiche zuordnen wie Buchungen.
+Vier Bereiche: ideal, assets (Vermögensverwaltung), purpose (Zweckbetrieb), business (wirtschaftlicher Geschäftsbetrieb).
+sphere bookings [--year] [--sphere unassigned|all|<bereich>] [--page] [--limit] listet Buchungen mit Bereich und Vorschlag samt Grund. sphere assign --booking-ids <id,id> --sphere <bereich>|none ordnet zu; festgeschriebene Buchungen bleiben unverändert. booking add und booking entry add nehmen --sphere direkt.
+sphere report [--year] [--format json|csv|pdf --out <datei>] zeigt Einnahmen, Ausgaben, Überschuss je Bereich, Vorjahr, Grenzen § 64 Abs. 3 und § 55 Abs. 1 Nr. 5 AO und Vermögen.
+reserves [--year] liest Rücklagen (§ 62 AO), Höchstbetrag der freien Rücklage und Mittelverwendung. reserve add --year --kind project|replacement|free|shareholding|assets|foundation --amount [--purpose] [--planned-until <jahr>] [--opening true] [--note]. reserve release --id --year --amount [--note]. reserve rm --id.
+donation options nennt Muster, Sperrgrund und Vorgaben, donation candidates [--year] unbestätigte Spendenbuchungen. donation add|update --file <json> speichert einen Entwurf, donation issue --id [--issued-on] [--place] stellt aus (Nummer, Inhalt und PDF sind dann fest), donation void --id --reason macht ungültig, donation pdf --id --out <datei>, donation rm löscht nur Entwürfe.
+members liest Mitglieder oder Eigentümer mit offenen Beträgen, bei Genossenschaften Anteile und Geschäftsguthaben.
+fees listet Beitragsläufe. fee preview --kind membership|housing --from --to [--plan-id] rechnet schreibfrei, fee add zusätzlich mit --due-on [--label] legt den Entwurf an, fee item update --id --item-id --amount [--note], fee post macht fällig (Forderungen nur bei Bilanz), fee pay --id --item-ids <id,id> mit --coa-id und --paid-on oder --bank-booking-id bucht Zahlungen als Entwürfe, fee undo-payment --id --item-id --reason, fee reverse --id --reason, fee rm.
+plans [--year] [--kind budget|statement] listet Wirtschaftspläne und Jahresabrechnungen (§ 28 WEG). plan proposal --kind [--year] schlägt Werte aus Plan und Buchungen vor. plan add --kind --year --file <json> und plan update --id --file <json> mit positions [{cost_type, amount, distribution_key: shares|units|usage, values, from_reserve}], reserve_amount, reserve_opening, other_assets, note. plan show --id [--format json|csv|pdf --out <datei>] [--unit <einheit>], plan resolve --id --resolved-on, plan void --id --reason, plan rm.
+public-business [--year] zeigt Ergebnis und Freibetrag (§ 24 KStG) eines Betriebs gewerblicher Art.
+Wirkung: write
+Berechtigung: Owner; Token-Scopes write und admin
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --resolved-on <string> (Pflicht)
+  --id <string> (Pflicht)
+Beispiel:
+  openfibu plan resolve --resolved-on '<text>' --id '<uuid>' --instance http://localhost:3020
+
+### plan rm
+
+openfibu plan rm
+Rechtsform-Funktionen. Verfügbar je nach Unternehmensprofil, sonst 409 (charitable_required, members_not_supported, community_required, public_body_required). Beträge in Euro. Schreiben nur Inhaber mit Token-Scope write, Bereiche zuordnen wie Buchungen.
+Vier Bereiche: ideal, assets (Vermögensverwaltung), purpose (Zweckbetrieb), business (wirtschaftlicher Geschäftsbetrieb).
+sphere bookings [--year] [--sphere unassigned|all|<bereich>] [--page] [--limit] listet Buchungen mit Bereich und Vorschlag samt Grund. sphere assign --booking-ids <id,id> --sphere <bereich>|none ordnet zu; festgeschriebene Buchungen bleiben unverändert. booking add und booking entry add nehmen --sphere direkt.
+sphere report [--year] [--format json|csv|pdf --out <datei>] zeigt Einnahmen, Ausgaben, Überschuss je Bereich, Vorjahr, Grenzen § 64 Abs. 3 und § 55 Abs. 1 Nr. 5 AO und Vermögen.
+reserves [--year] liest Rücklagen (§ 62 AO), Höchstbetrag der freien Rücklage und Mittelverwendung. reserve add --year --kind project|replacement|free|shareholding|assets|foundation --amount [--purpose] [--planned-until <jahr>] [--opening true] [--note]. reserve release --id --year --amount [--note]. reserve rm --id.
+donation options nennt Muster, Sperrgrund und Vorgaben, donation candidates [--year] unbestätigte Spendenbuchungen. donation add|update --file <json> speichert einen Entwurf, donation issue --id [--issued-on] [--place] stellt aus (Nummer, Inhalt und PDF sind dann fest), donation void --id --reason macht ungültig, donation pdf --id --out <datei>, donation rm löscht nur Entwürfe.
+members liest Mitglieder oder Eigentümer mit offenen Beträgen, bei Genossenschaften Anteile und Geschäftsguthaben.
+fees listet Beitragsläufe. fee preview --kind membership|housing --from --to [--plan-id] rechnet schreibfrei, fee add zusätzlich mit --due-on [--label] legt den Entwurf an, fee item update --id --item-id --amount [--note], fee post macht fällig (Forderungen nur bei Bilanz), fee pay --id --item-ids <id,id> mit --coa-id und --paid-on oder --bank-booking-id bucht Zahlungen als Entwürfe, fee undo-payment --id --item-id --reason, fee reverse --id --reason, fee rm.
+plans [--year] [--kind budget|statement] listet Wirtschaftspläne und Jahresabrechnungen (§ 28 WEG). plan proposal --kind [--year] schlägt Werte aus Plan und Buchungen vor. plan add --kind --year --file <json> und plan update --id --file <json> mit positions [{cost_type, amount, distribution_key: shares|units|usage, values, from_reserve}], reserve_amount, reserve_opening, other_assets, note. plan show --id [--format json|csv|pdf --out <datei>] [--unit <einheit>], plan resolve --id --resolved-on, plan void --id --reason, plan rm.
+public-business [--year] zeigt Ergebnis und Freibetrag (§ 24 KStG) eines Betriebs gewerblicher Art.
+Wirkung: write
+Berechtigung: Owner; Token-Scopes write und admin
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  openfibu plan rm --id '<uuid>' --instance http://localhost:3020
+
+### plan show
+
+openfibu plan show
+Rechtsform-Funktionen. Verfügbar je nach Unternehmensprofil, sonst 409 (charitable_required, members_not_supported, community_required, public_body_required). Beträge in Euro. Schreiben nur Inhaber mit Token-Scope write, Bereiche zuordnen wie Buchungen.
+Vier Bereiche: ideal, assets (Vermögensverwaltung), purpose (Zweckbetrieb), business (wirtschaftlicher Geschäftsbetrieb).
+sphere bookings [--year] [--sphere unassigned|all|<bereich>] [--page] [--limit] listet Buchungen mit Bereich und Vorschlag samt Grund. sphere assign --booking-ids <id,id> --sphere <bereich>|none ordnet zu; festgeschriebene Buchungen bleiben unverändert. booking add und booking entry add nehmen --sphere direkt.
+sphere report [--year] [--format json|csv|pdf --out <datei>] zeigt Einnahmen, Ausgaben, Überschuss je Bereich, Vorjahr, Grenzen § 64 Abs. 3 und § 55 Abs. 1 Nr. 5 AO und Vermögen.
+reserves [--year] liest Rücklagen (§ 62 AO), Höchstbetrag der freien Rücklage und Mittelverwendung. reserve add --year --kind project|replacement|free|shareholding|assets|foundation --amount [--purpose] [--planned-until <jahr>] [--opening true] [--note]. reserve release --id --year --amount [--note]. reserve rm --id.
+donation options nennt Muster, Sperrgrund und Vorgaben, donation candidates [--year] unbestätigte Spendenbuchungen. donation add|update --file <json> speichert einen Entwurf, donation issue --id [--issued-on] [--place] stellt aus (Nummer, Inhalt und PDF sind dann fest), donation void --id --reason macht ungültig, donation pdf --id --out <datei>, donation rm löscht nur Entwürfe.
+members liest Mitglieder oder Eigentümer mit offenen Beträgen, bei Genossenschaften Anteile und Geschäftsguthaben.
+fees listet Beitragsläufe. fee preview --kind membership|housing --from --to [--plan-id] rechnet schreibfrei, fee add zusätzlich mit --due-on [--label] legt den Entwurf an, fee item update --id --item-id --amount [--note], fee post macht fällig (Forderungen nur bei Bilanz), fee pay --id --item-ids <id,id> mit --coa-id und --paid-on oder --bank-booking-id bucht Zahlungen als Entwürfe, fee undo-payment --id --item-id --reason, fee reverse --id --reason, fee rm.
+plans [--year] [--kind budget|statement] listet Wirtschaftspläne und Jahresabrechnungen (§ 28 WEG). plan proposal --kind [--year] schlägt Werte aus Plan und Buchungen vor. plan add --kind --year --file <json> und plan update --id --file <json> mit positions [{cost_type, amount, distribution_key: shares|units|usage, values, from_reserve}], reserve_amount, reserve_opening, other_assets, note. plan show --id [--format json|csv|pdf --out <datei>] [--unit <einheit>], plan resolve --id --resolved-on, plan void --id --reason, plan rm.
+public-business [--year] zeigt Ergebnis und Freibetrag (§ 24 KStG) eines Betriebs gewerblicher Art.
+Wirkung: read-or-download
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --format <string>: json|csv|pdf
+  --unit <string>
+  --id <string> (Pflicht)
+  --out <path>
+Beispiel:
+  openfibu plan show --id '<uuid>' --instance http://localhost:3020
+
+### plan update
+
+openfibu plan update
+Rechtsform-Funktionen. Verfügbar je nach Unternehmensprofil, sonst 409 (charitable_required, members_not_supported, community_required, public_body_required). Beträge in Euro. Schreiben nur Inhaber mit Token-Scope write, Bereiche zuordnen wie Buchungen.
+Vier Bereiche: ideal, assets (Vermögensverwaltung), purpose (Zweckbetrieb), business (wirtschaftlicher Geschäftsbetrieb).
+sphere bookings [--year] [--sphere unassigned|all|<bereich>] [--page] [--limit] listet Buchungen mit Bereich und Vorschlag samt Grund. sphere assign --booking-ids <id,id> --sphere <bereich>|none ordnet zu; festgeschriebene Buchungen bleiben unverändert. booking add und booking entry add nehmen --sphere direkt.
+sphere report [--year] [--format json|csv|pdf --out <datei>] zeigt Einnahmen, Ausgaben, Überschuss je Bereich, Vorjahr, Grenzen § 64 Abs. 3 und § 55 Abs. 1 Nr. 5 AO und Vermögen.
+reserves [--year] liest Rücklagen (§ 62 AO), Höchstbetrag der freien Rücklage und Mittelverwendung. reserve add --year --kind project|replacement|free|shareholding|assets|foundation --amount [--purpose] [--planned-until <jahr>] [--opening true] [--note]. reserve release --id --year --amount [--note]. reserve rm --id.
+donation options nennt Muster, Sperrgrund und Vorgaben, donation candidates [--year] unbestätigte Spendenbuchungen. donation add|update --file <json> speichert einen Entwurf, donation issue --id [--issued-on] [--place] stellt aus (Nummer, Inhalt und PDF sind dann fest), donation void --id --reason macht ungültig, donation pdf --id --out <datei>, donation rm löscht nur Entwürfe.
+members liest Mitglieder oder Eigentümer mit offenen Beträgen, bei Genossenschaften Anteile und Geschäftsguthaben.
+fees listet Beitragsläufe. fee preview --kind membership|housing --from --to [--plan-id] rechnet schreibfrei, fee add zusätzlich mit --due-on [--label] legt den Entwurf an, fee item update --id --item-id --amount [--note], fee post macht fällig (Forderungen nur bei Bilanz), fee pay --id --item-ids <id,id> mit --coa-id und --paid-on oder --bank-booking-id bucht Zahlungen als Entwürfe, fee undo-payment --id --item-id --reason, fee reverse --id --reason, fee rm.
+plans [--year] [--kind budget|statement] listet Wirtschaftspläne und Jahresabrechnungen (§ 28 WEG). plan proposal --kind [--year] schlägt Werte aus Plan und Buchungen vor. plan add --kind --year --file <json> und plan update --id --file <json> mit positions [{cost_type, amount, distribution_key: shares|units|usage, values, from_reserve}], reserve_amount, reserve_opening, other_assets, note. plan show --id [--format json|csv|pdf --out <datei>] [--unit <einheit>], plan resolve --id --resolved-on, plan void --id --reason, plan rm.
+public-business [--year] zeigt Ergebnis und Freibetrag (§ 24 KStG) eines Betriebs gewerblicher Art.
+Wirkung: write
+Berechtigung: Owner; Token-Scopes write und admin
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+  --file <path> (Pflicht)
+Bedingungen:
+  {"when":{},"atLeastOne":["file"]}
+Beispiel:
+  openfibu plan update --id '<uuid>' --file ./eingabe.dat --file ./eingabe.dat --instance http://localhost:3020
+
+### plan void
+
+openfibu plan void
+Rechtsform-Funktionen. Verfügbar je nach Unternehmensprofil, sonst 409 (charitable_required, members_not_supported, community_required, public_body_required). Beträge in Euro. Schreiben nur Inhaber mit Token-Scope write, Bereiche zuordnen wie Buchungen.
+Vier Bereiche: ideal, assets (Vermögensverwaltung), purpose (Zweckbetrieb), business (wirtschaftlicher Geschäftsbetrieb).
+sphere bookings [--year] [--sphere unassigned|all|<bereich>] [--page] [--limit] listet Buchungen mit Bereich und Vorschlag samt Grund. sphere assign --booking-ids <id,id> --sphere <bereich>|none ordnet zu; festgeschriebene Buchungen bleiben unverändert. booking add und booking entry add nehmen --sphere direkt.
+sphere report [--year] [--format json|csv|pdf --out <datei>] zeigt Einnahmen, Ausgaben, Überschuss je Bereich, Vorjahr, Grenzen § 64 Abs. 3 und § 55 Abs. 1 Nr. 5 AO und Vermögen.
+reserves [--year] liest Rücklagen (§ 62 AO), Höchstbetrag der freien Rücklage und Mittelverwendung. reserve add --year --kind project|replacement|free|shareholding|assets|foundation --amount [--purpose] [--planned-until <jahr>] [--opening true] [--note]. reserve release --id --year --amount [--note]. reserve rm --id.
+donation options nennt Muster, Sperrgrund und Vorgaben, donation candidates [--year] unbestätigte Spendenbuchungen. donation add|update --file <json> speichert einen Entwurf, donation issue --id [--issued-on] [--place] stellt aus (Nummer, Inhalt und PDF sind dann fest), donation void --id --reason macht ungültig, donation pdf --id --out <datei>, donation rm löscht nur Entwürfe.
+members liest Mitglieder oder Eigentümer mit offenen Beträgen, bei Genossenschaften Anteile und Geschäftsguthaben.
+fees listet Beitragsläufe. fee preview --kind membership|housing --from --to [--plan-id] rechnet schreibfrei, fee add zusätzlich mit --due-on [--label] legt den Entwurf an, fee item update --id --item-id --amount [--note], fee post macht fällig (Forderungen nur bei Bilanz), fee pay --id --item-ids <id,id> mit --coa-id und --paid-on oder --bank-booking-id bucht Zahlungen als Entwürfe, fee undo-payment --id --item-id --reason, fee reverse --id --reason, fee rm.
+plans [--year] [--kind budget|statement] listet Wirtschaftspläne und Jahresabrechnungen (§ 28 WEG). plan proposal --kind [--year] schlägt Werte aus Plan und Buchungen vor. plan add --kind --year --file <json> und plan update --id --file <json> mit positions [{cost_type, amount, distribution_key: shares|units|usage, values, from_reserve}], reserve_amount, reserve_opening, other_assets, note. plan show --id [--format json|csv|pdf --out <datei>] [--unit <einheit>], plan resolve --id --resolved-on, plan void --id --reason, plan rm.
+public-business [--year] zeigt Ergebnis und Freibetrag (§ 24 KStG) eines Betriebs gewerblicher Art.
+Wirkung: write
+Berechtigung: Owner; Token-Scopes write und admin
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --reason <string> (Pflicht)
+  --id <string> (Pflicht)
+Beispiel:
+  openfibu plan void --reason '<text>' --id '<uuid>' --instance http://localhost:3020
+
+### plans
+
+openfibu plans
+Rechtsform-Funktionen. Verfügbar je nach Unternehmensprofil, sonst 409 (charitable_required, members_not_supported, community_required, public_body_required). Beträge in Euro. Schreiben nur Inhaber mit Token-Scope write, Bereiche zuordnen wie Buchungen.
+Vier Bereiche: ideal, assets (Vermögensverwaltung), purpose (Zweckbetrieb), business (wirtschaftlicher Geschäftsbetrieb).
+sphere bookings [--year] [--sphere unassigned|all|<bereich>] [--page] [--limit] listet Buchungen mit Bereich und Vorschlag samt Grund. sphere assign --booking-ids <id,id> --sphere <bereich>|none ordnet zu; festgeschriebene Buchungen bleiben unverändert. booking add und booking entry add nehmen --sphere direkt.
+sphere report [--year] [--format json|csv|pdf --out <datei>] zeigt Einnahmen, Ausgaben, Überschuss je Bereich, Vorjahr, Grenzen § 64 Abs. 3 und § 55 Abs. 1 Nr. 5 AO und Vermögen.
+reserves [--year] liest Rücklagen (§ 62 AO), Höchstbetrag der freien Rücklage und Mittelverwendung. reserve add --year --kind project|replacement|free|shareholding|assets|foundation --amount [--purpose] [--planned-until <jahr>] [--opening true] [--note]. reserve release --id --year --amount [--note]. reserve rm --id.
+donation options nennt Muster, Sperrgrund und Vorgaben, donation candidates [--year] unbestätigte Spendenbuchungen. donation add|update --file <json> speichert einen Entwurf, donation issue --id [--issued-on] [--place] stellt aus (Nummer, Inhalt und PDF sind dann fest), donation void --id --reason macht ungültig, donation pdf --id --out <datei>, donation rm löscht nur Entwürfe.
+members liest Mitglieder oder Eigentümer mit offenen Beträgen, bei Genossenschaften Anteile und Geschäftsguthaben.
+fees listet Beitragsläufe. fee preview --kind membership|housing --from --to [--plan-id] rechnet schreibfrei, fee add zusätzlich mit --due-on [--label] legt den Entwurf an, fee item update --id --item-id --amount [--note], fee post macht fällig (Forderungen nur bei Bilanz), fee pay --id --item-ids <id,id> mit --coa-id und --paid-on oder --bank-booking-id bucht Zahlungen als Entwürfe, fee undo-payment --id --item-id --reason, fee reverse --id --reason, fee rm.
+plans [--year] [--kind budget|statement] listet Wirtschaftspläne und Jahresabrechnungen (§ 28 WEG). plan proposal --kind [--year] schlägt Werte aus Plan und Buchungen vor. plan add --kind --year --file <json> und plan update --id --file <json> mit positions [{cost_type, amount, distribution_key: shares|units|usage, values, from_reserve}], reserve_amount, reserve_opening, other_assets, note. plan show --id [--format json|csv|pdf --out <datei>] [--unit <einheit>], plan resolve --id --resolved-on, plan void --id --reason, plan rm.
+public-business [--year] zeigt Ergebnis und Freibetrag (§ 24 KStG) eines Betriebs gewerblicher Art.
+Wirkung: read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --year <integer>
+  --kind <string>: budget|statement
+Beispiel:
+  openfibu plans --instance http://localhost:3020
+
+### public-business
+
+openfibu public-business
+Rechtsform-Funktionen. Verfügbar je nach Unternehmensprofil, sonst 409 (charitable_required, members_not_supported, community_required, public_body_required). Beträge in Euro. Schreiben nur Inhaber mit Token-Scope write, Bereiche zuordnen wie Buchungen.
+Vier Bereiche: ideal, assets (Vermögensverwaltung), purpose (Zweckbetrieb), business (wirtschaftlicher Geschäftsbetrieb).
+sphere bookings [--year] [--sphere unassigned|all|<bereich>] [--page] [--limit] listet Buchungen mit Bereich und Vorschlag samt Grund. sphere assign --booking-ids <id,id> --sphere <bereich>|none ordnet zu; festgeschriebene Buchungen bleiben unverändert. booking add und booking entry add nehmen --sphere direkt.
+sphere report [--year] [--format json|csv|pdf --out <datei>] zeigt Einnahmen, Ausgaben, Überschuss je Bereich, Vorjahr, Grenzen § 64 Abs. 3 und § 55 Abs. 1 Nr. 5 AO und Vermögen.
+reserves [--year] liest Rücklagen (§ 62 AO), Höchstbetrag der freien Rücklage und Mittelverwendung. reserve add --year --kind project|replacement|free|shareholding|assets|foundation --amount [--purpose] [--planned-until <jahr>] [--opening true] [--note]. reserve release --id --year --amount [--note]. reserve rm --id.
+donation options nennt Muster, Sperrgrund und Vorgaben, donation candidates [--year] unbestätigte Spendenbuchungen. donation add|update --file <json> speichert einen Entwurf, donation issue --id [--issued-on] [--place] stellt aus (Nummer, Inhalt und PDF sind dann fest), donation void --id --reason macht ungültig, donation pdf --id --out <datei>, donation rm löscht nur Entwürfe.
+members liest Mitglieder oder Eigentümer mit offenen Beträgen, bei Genossenschaften Anteile und Geschäftsguthaben.
+fees listet Beitragsläufe. fee preview --kind membership|housing --from --to [--plan-id] rechnet schreibfrei, fee add zusätzlich mit --due-on [--label] legt den Entwurf an, fee item update --id --item-id --amount [--note], fee post macht fällig (Forderungen nur bei Bilanz), fee pay --id --item-ids <id,id> mit --coa-id und --paid-on oder --bank-booking-id bucht Zahlungen als Entwürfe, fee undo-payment --id --item-id --reason, fee reverse --id --reason, fee rm.
+plans [--year] [--kind budget|statement] listet Wirtschaftspläne und Jahresabrechnungen (§ 28 WEG). plan proposal --kind [--year] schlägt Werte aus Plan und Buchungen vor. plan add --kind --year --file <json> und plan update --id --file <json> mit positions [{cost_type, amount, distribution_key: shares|units|usage, values, from_reserve}], reserve_amount, reserve_opening, other_assets, note. plan show --id [--format json|csv|pdf --out <datei>] [--unit <einheit>], plan resolve --id --resolved-on, plan void --id --reason, plan rm.
+public-business [--year] zeigt Ergebnis und Freibetrag (§ 24 KStG) eines Betriebs gewerblicher Art.
+Wirkung: read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --year <integer>
+Beispiel:
+  openfibu public-business --instance http://localhost:3020
 
 ### quote add
 
@@ -10173,6 +11260,158 @@ Optionen:
 Beispiel:
   openfibu report trial-balance --as-of 2026-01-15 --instance http://localhost:3020
 
+### reserve add
+
+openfibu reserve add
+Rechtsform-Funktionen. Verfügbar je nach Unternehmensprofil, sonst 409 (charitable_required, members_not_supported, community_required, public_body_required). Beträge in Euro. Schreiben nur Inhaber mit Token-Scope write, Bereiche zuordnen wie Buchungen.
+Vier Bereiche: ideal, assets (Vermögensverwaltung), purpose (Zweckbetrieb), business (wirtschaftlicher Geschäftsbetrieb).
+sphere bookings [--year] [--sphere unassigned|all|<bereich>] [--page] [--limit] listet Buchungen mit Bereich und Vorschlag samt Grund. sphere assign --booking-ids <id,id> --sphere <bereich>|none ordnet zu; festgeschriebene Buchungen bleiben unverändert. booking add und booking entry add nehmen --sphere direkt.
+sphere report [--year] [--format json|csv|pdf --out <datei>] zeigt Einnahmen, Ausgaben, Überschuss je Bereich, Vorjahr, Grenzen § 64 Abs. 3 und § 55 Abs. 1 Nr. 5 AO und Vermögen.
+reserves [--year] liest Rücklagen (§ 62 AO), Höchstbetrag der freien Rücklage und Mittelverwendung. reserve add --year --kind project|replacement|free|shareholding|assets|foundation --amount [--purpose] [--planned-until <jahr>] [--opening true] [--note]. reserve release --id --year --amount [--note]. reserve rm --id.
+donation options nennt Muster, Sperrgrund und Vorgaben, donation candidates [--year] unbestätigte Spendenbuchungen. donation add|update --file <json> speichert einen Entwurf, donation issue --id [--issued-on] [--place] stellt aus (Nummer, Inhalt und PDF sind dann fest), donation void --id --reason macht ungültig, donation pdf --id --out <datei>, donation rm löscht nur Entwürfe.
+members liest Mitglieder oder Eigentümer mit offenen Beträgen, bei Genossenschaften Anteile und Geschäftsguthaben.
+fees listet Beitragsläufe. fee preview --kind membership|housing --from --to [--plan-id] rechnet schreibfrei, fee add zusätzlich mit --due-on [--label] legt den Entwurf an, fee item update --id --item-id --amount [--note], fee post macht fällig (Forderungen nur bei Bilanz), fee pay --id --item-ids <id,id> mit --coa-id und --paid-on oder --bank-booking-id bucht Zahlungen als Entwürfe, fee undo-payment --id --item-id --reason, fee reverse --id --reason, fee rm.
+plans [--year] [--kind budget|statement] listet Wirtschaftspläne und Jahresabrechnungen (§ 28 WEG). plan proposal --kind [--year] schlägt Werte aus Plan und Buchungen vor. plan add --kind --year --file <json> und plan update --id --file <json> mit positions [{cost_type, amount, distribution_key: shares|units|usage, values, from_reserve}], reserve_amount, reserve_opening, other_assets, note. plan show --id [--format json|csv|pdf --out <datei>] [--unit <einheit>], plan resolve --id --resolved-on, plan void --id --reason, plan rm.
+public-business [--year] zeigt Ergebnis und Freibetrag (§ 24 KStG) eines Betriebs gewerblicher Art.
+Wirkung: write
+Berechtigung: Owner; Token-Scopes write und admin
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --year <integer> (Pflicht)
+  --kind <string> (Pflicht): project|replacement|free|shareholding|assets|foundation
+  --amount <decimal> (Pflicht)
+  --purpose <string>
+  --planned-until <date>
+  --opening <string>
+  --note <string>
+Beispiel:
+  openfibu reserve add --year 2026 --kind project --amount 19.99 --instance http://localhost:3020
+
+### reserve delete
+
+openfibu reserve delete
+Rechtsform-Funktionen. Verfügbar je nach Unternehmensprofil, sonst 409 (charitable_required, members_not_supported, community_required, public_body_required). Beträge in Euro. Schreiben nur Inhaber mit Token-Scope write, Bereiche zuordnen wie Buchungen.
+Vier Bereiche: ideal, assets (Vermögensverwaltung), purpose (Zweckbetrieb), business (wirtschaftlicher Geschäftsbetrieb).
+sphere bookings [--year] [--sphere unassigned|all|<bereich>] [--page] [--limit] listet Buchungen mit Bereich und Vorschlag samt Grund. sphere assign --booking-ids <id,id> --sphere <bereich>|none ordnet zu; festgeschriebene Buchungen bleiben unverändert. booking add und booking entry add nehmen --sphere direkt.
+sphere report [--year] [--format json|csv|pdf --out <datei>] zeigt Einnahmen, Ausgaben, Überschuss je Bereich, Vorjahr, Grenzen § 64 Abs. 3 und § 55 Abs. 1 Nr. 5 AO und Vermögen.
+reserves [--year] liest Rücklagen (§ 62 AO), Höchstbetrag der freien Rücklage und Mittelverwendung. reserve add --year --kind project|replacement|free|shareholding|assets|foundation --amount [--purpose] [--planned-until <jahr>] [--opening true] [--note]. reserve release --id --year --amount [--note]. reserve rm --id.
+donation options nennt Muster, Sperrgrund und Vorgaben, donation candidates [--year] unbestätigte Spendenbuchungen. donation add|update --file <json> speichert einen Entwurf, donation issue --id [--issued-on] [--place] stellt aus (Nummer, Inhalt und PDF sind dann fest), donation void --id --reason macht ungültig, donation pdf --id --out <datei>, donation rm löscht nur Entwürfe.
+members liest Mitglieder oder Eigentümer mit offenen Beträgen, bei Genossenschaften Anteile und Geschäftsguthaben.
+fees listet Beitragsläufe. fee preview --kind membership|housing --from --to [--plan-id] rechnet schreibfrei, fee add zusätzlich mit --due-on [--label] legt den Entwurf an, fee item update --id --item-id --amount [--note], fee post macht fällig (Forderungen nur bei Bilanz), fee pay --id --item-ids <id,id> mit --coa-id und --paid-on oder --bank-booking-id bucht Zahlungen als Entwürfe, fee undo-payment --id --item-id --reason, fee reverse --id --reason, fee rm.
+plans [--year] [--kind budget|statement] listet Wirtschaftspläne und Jahresabrechnungen (§ 28 WEG). plan proposal --kind [--year] schlägt Werte aus Plan und Buchungen vor. plan add --kind --year --file <json> und plan update --id --file <json> mit positions [{cost_type, amount, distribution_key: shares|units|usage, values, from_reserve}], reserve_amount, reserve_opening, other_assets, note. plan show --id [--format json|csv|pdf --out <datei>] [--unit <einheit>], plan resolve --id --resolved-on, plan void --id --reason, plan rm.
+public-business [--year] zeigt Ergebnis und Freibetrag (§ 24 KStG) eines Betriebs gewerblicher Art.
+Wirkung: write
+Alias für: reserve rm
+Berechtigung: Owner; Token-Scopes write und admin
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  openfibu reserve delete --id '<uuid>' --instance http://localhost:3020
+
+### reserve release
+
+openfibu reserve release
+Rechtsform-Funktionen. Verfügbar je nach Unternehmensprofil, sonst 409 (charitable_required, members_not_supported, community_required, public_body_required). Beträge in Euro. Schreiben nur Inhaber mit Token-Scope write, Bereiche zuordnen wie Buchungen.
+Vier Bereiche: ideal, assets (Vermögensverwaltung), purpose (Zweckbetrieb), business (wirtschaftlicher Geschäftsbetrieb).
+sphere bookings [--year] [--sphere unassigned|all|<bereich>] [--page] [--limit] listet Buchungen mit Bereich und Vorschlag samt Grund. sphere assign --booking-ids <id,id> --sphere <bereich>|none ordnet zu; festgeschriebene Buchungen bleiben unverändert. booking add und booking entry add nehmen --sphere direkt.
+sphere report [--year] [--format json|csv|pdf --out <datei>] zeigt Einnahmen, Ausgaben, Überschuss je Bereich, Vorjahr, Grenzen § 64 Abs. 3 und § 55 Abs. 1 Nr. 5 AO und Vermögen.
+reserves [--year] liest Rücklagen (§ 62 AO), Höchstbetrag der freien Rücklage und Mittelverwendung. reserve add --year --kind project|replacement|free|shareholding|assets|foundation --amount [--purpose] [--planned-until <jahr>] [--opening true] [--note]. reserve release --id --year --amount [--note]. reserve rm --id.
+donation options nennt Muster, Sperrgrund und Vorgaben, donation candidates [--year] unbestätigte Spendenbuchungen. donation add|update --file <json> speichert einen Entwurf, donation issue --id [--issued-on] [--place] stellt aus (Nummer, Inhalt und PDF sind dann fest), donation void --id --reason macht ungültig, donation pdf --id --out <datei>, donation rm löscht nur Entwürfe.
+members liest Mitglieder oder Eigentümer mit offenen Beträgen, bei Genossenschaften Anteile und Geschäftsguthaben.
+fees listet Beitragsläufe. fee preview --kind membership|housing --from --to [--plan-id] rechnet schreibfrei, fee add zusätzlich mit --due-on [--label] legt den Entwurf an, fee item update --id --item-id --amount [--note], fee post macht fällig (Forderungen nur bei Bilanz), fee pay --id --item-ids <id,id> mit --coa-id und --paid-on oder --bank-booking-id bucht Zahlungen als Entwürfe, fee undo-payment --id --item-id --reason, fee reverse --id --reason, fee rm.
+plans [--year] [--kind budget|statement] listet Wirtschaftspläne und Jahresabrechnungen (§ 28 WEG). plan proposal --kind [--year] schlägt Werte aus Plan und Buchungen vor. plan add --kind --year --file <json> und plan update --id --file <json> mit positions [{cost_type, amount, distribution_key: shares|units|usage, values, from_reserve}], reserve_amount, reserve_opening, other_assets, note. plan show --id [--format json|csv|pdf --out <datei>] [--unit <einheit>], plan resolve --id --resolved-on, plan void --id --reason, plan rm.
+public-business [--year] zeigt Ergebnis und Freibetrag (§ 24 KStG) eines Betriebs gewerblicher Art.
+Wirkung: write
+Berechtigung: Owner; Token-Scopes write und admin
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --year <integer> (Pflicht)
+  --amount <decimal> (Pflicht)
+  --note <string>
+  --id <string> (Pflicht)
+Beispiel:
+  openfibu reserve release --year 2026 --amount 19.99 --id '<uuid>' --instance http://localhost:3020
+
+### reserve rm
+
+openfibu reserve rm
+Rechtsform-Funktionen. Verfügbar je nach Unternehmensprofil, sonst 409 (charitable_required, members_not_supported, community_required, public_body_required). Beträge in Euro. Schreiben nur Inhaber mit Token-Scope write, Bereiche zuordnen wie Buchungen.
+Vier Bereiche: ideal, assets (Vermögensverwaltung), purpose (Zweckbetrieb), business (wirtschaftlicher Geschäftsbetrieb).
+sphere bookings [--year] [--sphere unassigned|all|<bereich>] [--page] [--limit] listet Buchungen mit Bereich und Vorschlag samt Grund. sphere assign --booking-ids <id,id> --sphere <bereich>|none ordnet zu; festgeschriebene Buchungen bleiben unverändert. booking add und booking entry add nehmen --sphere direkt.
+sphere report [--year] [--format json|csv|pdf --out <datei>] zeigt Einnahmen, Ausgaben, Überschuss je Bereich, Vorjahr, Grenzen § 64 Abs. 3 und § 55 Abs. 1 Nr. 5 AO und Vermögen.
+reserves [--year] liest Rücklagen (§ 62 AO), Höchstbetrag der freien Rücklage und Mittelverwendung. reserve add --year --kind project|replacement|free|shareholding|assets|foundation --amount [--purpose] [--planned-until <jahr>] [--opening true] [--note]. reserve release --id --year --amount [--note]. reserve rm --id.
+donation options nennt Muster, Sperrgrund und Vorgaben, donation candidates [--year] unbestätigte Spendenbuchungen. donation add|update --file <json> speichert einen Entwurf, donation issue --id [--issued-on] [--place] stellt aus (Nummer, Inhalt und PDF sind dann fest), donation void --id --reason macht ungültig, donation pdf --id --out <datei>, donation rm löscht nur Entwürfe.
+members liest Mitglieder oder Eigentümer mit offenen Beträgen, bei Genossenschaften Anteile und Geschäftsguthaben.
+fees listet Beitragsläufe. fee preview --kind membership|housing --from --to [--plan-id] rechnet schreibfrei, fee add zusätzlich mit --due-on [--label] legt den Entwurf an, fee item update --id --item-id --amount [--note], fee post macht fällig (Forderungen nur bei Bilanz), fee pay --id --item-ids <id,id> mit --coa-id und --paid-on oder --bank-booking-id bucht Zahlungen als Entwürfe, fee undo-payment --id --item-id --reason, fee reverse --id --reason, fee rm.
+plans [--year] [--kind budget|statement] listet Wirtschaftspläne und Jahresabrechnungen (§ 28 WEG). plan proposal --kind [--year] schlägt Werte aus Plan und Buchungen vor. plan add --kind --year --file <json> und plan update --id --file <json> mit positions [{cost_type, amount, distribution_key: shares|units|usage, values, from_reserve}], reserve_amount, reserve_opening, other_assets, note. plan show --id [--format json|csv|pdf --out <datei>] [--unit <einheit>], plan resolve --id --resolved-on, plan void --id --reason, plan rm.
+public-business [--year] zeigt Ergebnis und Freibetrag (§ 24 KStG) eines Betriebs gewerblicher Art.
+Wirkung: write
+Berechtigung: Owner; Token-Scopes write und admin
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  openfibu reserve rm --id '<uuid>' --instance http://localhost:3020
+
+### reserves
+
+openfibu reserves
+Rechtsform-Funktionen. Verfügbar je nach Unternehmensprofil, sonst 409 (charitable_required, members_not_supported, community_required, public_body_required). Beträge in Euro. Schreiben nur Inhaber mit Token-Scope write, Bereiche zuordnen wie Buchungen.
+Vier Bereiche: ideal, assets (Vermögensverwaltung), purpose (Zweckbetrieb), business (wirtschaftlicher Geschäftsbetrieb).
+sphere bookings [--year] [--sphere unassigned|all|<bereich>] [--page] [--limit] listet Buchungen mit Bereich und Vorschlag samt Grund. sphere assign --booking-ids <id,id> --sphere <bereich>|none ordnet zu; festgeschriebene Buchungen bleiben unverändert. booking add und booking entry add nehmen --sphere direkt.
+sphere report [--year] [--format json|csv|pdf --out <datei>] zeigt Einnahmen, Ausgaben, Überschuss je Bereich, Vorjahr, Grenzen § 64 Abs. 3 und § 55 Abs. 1 Nr. 5 AO und Vermögen.
+reserves [--year] liest Rücklagen (§ 62 AO), Höchstbetrag der freien Rücklage und Mittelverwendung. reserve add --year --kind project|replacement|free|shareholding|assets|foundation --amount [--purpose] [--planned-until <jahr>] [--opening true] [--note]. reserve release --id --year --amount [--note]. reserve rm --id.
+donation options nennt Muster, Sperrgrund und Vorgaben, donation candidates [--year] unbestätigte Spendenbuchungen. donation add|update --file <json> speichert einen Entwurf, donation issue --id [--issued-on] [--place] stellt aus (Nummer, Inhalt und PDF sind dann fest), donation void --id --reason macht ungültig, donation pdf --id --out <datei>, donation rm löscht nur Entwürfe.
+members liest Mitglieder oder Eigentümer mit offenen Beträgen, bei Genossenschaften Anteile und Geschäftsguthaben.
+fees listet Beitragsläufe. fee preview --kind membership|housing --from --to [--plan-id] rechnet schreibfrei, fee add zusätzlich mit --due-on [--label] legt den Entwurf an, fee item update --id --item-id --amount [--note], fee post macht fällig (Forderungen nur bei Bilanz), fee pay --id --item-ids <id,id> mit --coa-id und --paid-on oder --bank-booking-id bucht Zahlungen als Entwürfe, fee undo-payment --id --item-id --reason, fee reverse --id --reason, fee rm.
+plans [--year] [--kind budget|statement] listet Wirtschaftspläne und Jahresabrechnungen (§ 28 WEG). plan proposal --kind [--year] schlägt Werte aus Plan und Buchungen vor. plan add --kind --year --file <json> und plan update --id --file <json> mit positions [{cost_type, amount, distribution_key: shares|units|usage, values, from_reserve}], reserve_amount, reserve_opening, other_assets, note. plan show --id [--format json|csv|pdf --out <datei>] [--unit <einheit>], plan resolve --id --resolved-on, plan void --id --reason, plan rm.
+public-business [--year] zeigt Ergebnis und Freibetrag (§ 24 KStG) eines Betriebs gewerblicher Art.
+Wirkung: read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --year <integer>
+Beispiel:
+  openfibu reserves --instance http://localhost:3020
+
 ### setup
 
 openfibu setup
@@ -10429,6 +11668,93 @@ Bedingungen:
   {"when":{},"atLeastOne":["framework","number","name","is-default","show-in-menu"]}
 Beispiel:
   openfibu skr update --id '<uuid>' --framework 04 --instance http://localhost:3020
+
+### sphere assign
+
+openfibu sphere assign
+Rechtsform-Funktionen. Verfügbar je nach Unternehmensprofil, sonst 409 (charitable_required, members_not_supported, community_required, public_body_required). Beträge in Euro. Schreiben nur Inhaber mit Token-Scope write, Bereiche zuordnen wie Buchungen.
+Vier Bereiche: ideal, assets (Vermögensverwaltung), purpose (Zweckbetrieb), business (wirtschaftlicher Geschäftsbetrieb).
+sphere bookings [--year] [--sphere unassigned|all|<bereich>] [--page] [--limit] listet Buchungen mit Bereich und Vorschlag samt Grund. sphere assign --booking-ids <id,id> --sphere <bereich>|none ordnet zu; festgeschriebene Buchungen bleiben unverändert. booking add und booking entry add nehmen --sphere direkt.
+sphere report [--year] [--format json|csv|pdf --out <datei>] zeigt Einnahmen, Ausgaben, Überschuss je Bereich, Vorjahr, Grenzen § 64 Abs. 3 und § 55 Abs. 1 Nr. 5 AO und Vermögen.
+reserves [--year] liest Rücklagen (§ 62 AO), Höchstbetrag der freien Rücklage und Mittelverwendung. reserve add --year --kind project|replacement|free|shareholding|assets|foundation --amount [--purpose] [--planned-until <jahr>] [--opening true] [--note]. reserve release --id --year --amount [--note]. reserve rm --id.
+donation options nennt Muster, Sperrgrund und Vorgaben, donation candidates [--year] unbestätigte Spendenbuchungen. donation add|update --file <json> speichert einen Entwurf, donation issue --id [--issued-on] [--place] stellt aus (Nummer, Inhalt und PDF sind dann fest), donation void --id --reason macht ungültig, donation pdf --id --out <datei>, donation rm löscht nur Entwürfe.
+members liest Mitglieder oder Eigentümer mit offenen Beträgen, bei Genossenschaften Anteile und Geschäftsguthaben.
+fees listet Beitragsläufe. fee preview --kind membership|housing --from --to [--plan-id] rechnet schreibfrei, fee add zusätzlich mit --due-on [--label] legt den Entwurf an, fee item update --id --item-id --amount [--note], fee post macht fällig (Forderungen nur bei Bilanz), fee pay --id --item-ids <id,id> mit --coa-id und --paid-on oder --bank-booking-id bucht Zahlungen als Entwürfe, fee undo-payment --id --item-id --reason, fee reverse --id --reason, fee rm.
+plans [--year] [--kind budget|statement] listet Wirtschaftspläne und Jahresabrechnungen (§ 28 WEG). plan proposal --kind [--year] schlägt Werte aus Plan und Buchungen vor. plan add --kind --year --file <json> und plan update --id --file <json> mit positions [{cost_type, amount, distribution_key: shares|units|usage, values, from_reserve}], reserve_amount, reserve_opening, other_assets, note. plan show --id [--format json|csv|pdf --out <datei>] [--unit <einheit>], plan resolve --id --resolved-on, plan void --id --reason, plan rm.
+public-business [--year] zeigt Ergebnis und Freibetrag (§ 24 KStG) eines Betriebs gewerblicher Art.
+Wirkung: write
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --booking-ids <string> (Pflicht)
+  --sphere <string> (Pflicht): ideal|assets|purpose|business|none
+Beispiel:
+  openfibu sphere assign --booking-ids '<text>' --sphere ideal --instance http://localhost:3020
+
+### sphere bookings
+
+openfibu sphere bookings
+Rechtsform-Funktionen. Verfügbar je nach Unternehmensprofil, sonst 409 (charitable_required, members_not_supported, community_required, public_body_required). Beträge in Euro. Schreiben nur Inhaber mit Token-Scope write, Bereiche zuordnen wie Buchungen.
+Vier Bereiche: ideal, assets (Vermögensverwaltung), purpose (Zweckbetrieb), business (wirtschaftlicher Geschäftsbetrieb).
+sphere bookings [--year] [--sphere unassigned|all|<bereich>] [--page] [--limit] listet Buchungen mit Bereich und Vorschlag samt Grund. sphere assign --booking-ids <id,id> --sphere <bereich>|none ordnet zu; festgeschriebene Buchungen bleiben unverändert. booking add und booking entry add nehmen --sphere direkt.
+sphere report [--year] [--format json|csv|pdf --out <datei>] zeigt Einnahmen, Ausgaben, Überschuss je Bereich, Vorjahr, Grenzen § 64 Abs. 3 und § 55 Abs. 1 Nr. 5 AO und Vermögen.
+reserves [--year] liest Rücklagen (§ 62 AO), Höchstbetrag der freien Rücklage und Mittelverwendung. reserve add --year --kind project|replacement|free|shareholding|assets|foundation --amount [--purpose] [--planned-until <jahr>] [--opening true] [--note]. reserve release --id --year --amount [--note]. reserve rm --id.
+donation options nennt Muster, Sperrgrund und Vorgaben, donation candidates [--year] unbestätigte Spendenbuchungen. donation add|update --file <json> speichert einen Entwurf, donation issue --id [--issued-on] [--place] stellt aus (Nummer, Inhalt und PDF sind dann fest), donation void --id --reason macht ungültig, donation pdf --id --out <datei>, donation rm löscht nur Entwürfe.
+members liest Mitglieder oder Eigentümer mit offenen Beträgen, bei Genossenschaften Anteile und Geschäftsguthaben.
+fees listet Beitragsläufe. fee preview --kind membership|housing --from --to [--plan-id] rechnet schreibfrei, fee add zusätzlich mit --due-on [--label] legt den Entwurf an, fee item update --id --item-id --amount [--note], fee post macht fällig (Forderungen nur bei Bilanz), fee pay --id --item-ids <id,id> mit --coa-id und --paid-on oder --bank-booking-id bucht Zahlungen als Entwürfe, fee undo-payment --id --item-id --reason, fee reverse --id --reason, fee rm.
+plans [--year] [--kind budget|statement] listet Wirtschaftspläne und Jahresabrechnungen (§ 28 WEG). plan proposal --kind [--year] schlägt Werte aus Plan und Buchungen vor. plan add --kind --year --file <json> und plan update --id --file <json> mit positions [{cost_type, amount, distribution_key: shares|units|usage, values, from_reserve}], reserve_amount, reserve_opening, other_assets, note. plan show --id [--format json|csv|pdf --out <datei>] [--unit <einheit>], plan resolve --id --resolved-on, plan void --id --reason, plan rm.
+public-business [--year] zeigt Ergebnis und Freibetrag (§ 24 KStG) eines Betriebs gewerblicher Art.
+Wirkung: read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --year <integer>
+  --sphere <string>
+  --page <integer>
+  --limit <integer>
+Beispiel:
+  openfibu sphere bookings --instance http://localhost:3020
+
+### sphere report
+
+openfibu sphere report
+Rechtsform-Funktionen. Verfügbar je nach Unternehmensprofil, sonst 409 (charitable_required, members_not_supported, community_required, public_body_required). Beträge in Euro. Schreiben nur Inhaber mit Token-Scope write, Bereiche zuordnen wie Buchungen.
+Vier Bereiche: ideal, assets (Vermögensverwaltung), purpose (Zweckbetrieb), business (wirtschaftlicher Geschäftsbetrieb).
+sphere bookings [--year] [--sphere unassigned|all|<bereich>] [--page] [--limit] listet Buchungen mit Bereich und Vorschlag samt Grund. sphere assign --booking-ids <id,id> --sphere <bereich>|none ordnet zu; festgeschriebene Buchungen bleiben unverändert. booking add und booking entry add nehmen --sphere direkt.
+sphere report [--year] [--format json|csv|pdf --out <datei>] zeigt Einnahmen, Ausgaben, Überschuss je Bereich, Vorjahr, Grenzen § 64 Abs. 3 und § 55 Abs. 1 Nr. 5 AO und Vermögen.
+reserves [--year] liest Rücklagen (§ 62 AO), Höchstbetrag der freien Rücklage und Mittelverwendung. reserve add --year --kind project|replacement|free|shareholding|assets|foundation --amount [--purpose] [--planned-until <jahr>] [--opening true] [--note]. reserve release --id --year --amount [--note]. reserve rm --id.
+donation options nennt Muster, Sperrgrund und Vorgaben, donation candidates [--year] unbestätigte Spendenbuchungen. donation add|update --file <json> speichert einen Entwurf, donation issue --id [--issued-on] [--place] stellt aus (Nummer, Inhalt und PDF sind dann fest), donation void --id --reason macht ungültig, donation pdf --id --out <datei>, donation rm löscht nur Entwürfe.
+members liest Mitglieder oder Eigentümer mit offenen Beträgen, bei Genossenschaften Anteile und Geschäftsguthaben.
+fees listet Beitragsläufe. fee preview --kind membership|housing --from --to [--plan-id] rechnet schreibfrei, fee add zusätzlich mit --due-on [--label] legt den Entwurf an, fee item update --id --item-id --amount [--note], fee post macht fällig (Forderungen nur bei Bilanz), fee pay --id --item-ids <id,id> mit --coa-id und --paid-on oder --bank-booking-id bucht Zahlungen als Entwürfe, fee undo-payment --id --item-id --reason, fee reverse --id --reason, fee rm.
+plans [--year] [--kind budget|statement] listet Wirtschaftspläne und Jahresabrechnungen (§ 28 WEG). plan proposal --kind [--year] schlägt Werte aus Plan und Buchungen vor. plan add --kind --year --file <json> und plan update --id --file <json> mit positions [{cost_type, amount, distribution_key: shares|units|usage, values, from_reserve}], reserve_amount, reserve_opening, other_assets, note. plan show --id [--format json|csv|pdf --out <datei>] [--unit <einheit>], plan resolve --id --resolved-on, plan void --id --reason, plan rm.
+public-business [--year] zeigt Ergebnis und Freibetrag (§ 24 KStG) eines Betriebs gewerblicher Art.
+Wirkung: read-or-download
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --year <integer>
+  --format <string>: json|csv|pdf
+  --out <path>
+Beispiel:
+  openfibu sphere report --instance http://localhost:3020
 
 ### stats
 

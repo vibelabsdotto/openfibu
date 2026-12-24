@@ -157,24 +157,43 @@ const FORM_CASES: Record<string, readonly CapitalKind[]> = {
   [PARTNER_REMUNERATION.id]: PARTNER_REMUNERATION.capital,
   ...Object.fromEntries(CAPITAL_CASES.map((c) => [c.id, c.capital])),
 };
+/** Fees, donations and grants: bodies with members, and every charitable one. */
+const MEMBER_CONTRIBUTION = 'member-contribution';
+const WITH_MEMBERS: readonly CapitalKind[] = [
+  'association',
+  'foundation',
+  'cooperative',
+  'mutual',
+  'community',
+];
 const NEW_CASES = new Set([
   PARTNER_REMUNERATION.id,
+  MEMBER_CONTRIBUTION,
+  'closing-entry',
   ...CAPITAL_CASES.map((c) => c.id),
 ]);
+
+/** The form of a company as far as it decides about cases. */
+export interface CaseProfile {
+  capital: CapitalKind;
+  private_accounts: boolean;
+  charitable: boolean;
+}
+/** Does a case fit the legal form? */
+function fits(id: string, profile: CaseProfile): boolean {
+  if (PRIVATE_USE_CASES.includes(id)) return profile.private_accounts;
+  if (id === MEMBER_CONTRIBUTION)
+    return profile.charitable || WITH_MEMBERS.includes(profile.capital);
+  return FORM_CASES[id]?.includes(profile.capital) ?? true;
+}
 
 /** Which cases a new booking may pick. Without a profile the list of today;
  * stored bookings always keep their case and its label. */
 export function offeredCases<
   T extends { id: string; subcases: readonly { id: string }[] },
->(
-  cases: readonly T[],
-  profile: { capital: CapitalKind; private_accounts: boolean } | null,
-) {
-  const offered = (id: string) => {
-    if (!profile) return !NEW_CASES.has(id);
-    if (PRIVATE_USE_CASES.includes(id)) return profile.private_accounts;
-    return FORM_CASES[id]?.includes(profile.capital) ?? true;
-  };
+>(cases: readonly T[], profile: CaseProfile | null) {
+  const offered = (id: string) =>
+    profile ? fits(id, profile) : !NEW_CASES.has(id);
   return cases.map((item) => {
     const { subcases, ...rest } = item;
     return {

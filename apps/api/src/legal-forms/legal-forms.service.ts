@@ -892,7 +892,7 @@ export class LegalFormsService {
   // -- accounts ----------------------------------------------------------
 
   /** Adds only what is missing; existing accounts keep their name. */
-  private async ensureAccounts(
+  async ensureAccounts(
     tx: DbExecutor,
     needs: AccountNeed[],
   ): Promise<AccountNeed[]> {

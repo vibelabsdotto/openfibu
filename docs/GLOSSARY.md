@@ -140,6 +140,16 @@ Rechnungsbetrag, bereits buchhalterisch realisierter Betrag und Zahlungsstand si
 
 **Kleinunternehmer** ist ein Umsatzsteuerstatus nach § 19 UStG und keine Unternehmensform. **Grenze** ist ein Schwellenwert, ab dem eine andere Regel gilt. **Steuervorschau** ist eine Schätzung aus den Buchungen und keine Steuererklärung.
 
+## Gemeinnützigkeit, Mitglieder und WEG
+
+**Bereich** ordnet Einnahmen und Ausgaben gemeinnütziger Organisationen zu: ideeller Bereich, Vermögensverwaltung, Zweckbetrieb oder wirtschaftlicher Geschäftsbetrieb. Er ist weder Konto noch Kategorie noch Steuerfall. **Rücklage nach § 62 AO** hält Mittel fest, die nicht zeitnah verwendet werden müssen; sie ist eine Nebenrechnung und keine Buchung.
+
+**Zuwendungsbestätigung** ist die amtliche Spendenquittung. Einmal ausgestellt, bleibt sie unverändert und kann nur **ungültig** werden.
+
+**Beitragslauf** berechnet Beiträge oder Hausgeld für alle Mitglieder oder Eigentümer eines Zeitraums. **Fällig** heißt: Der Betrag ist offen. Erst die Zahlung ist Geldeingang.
+
+**Wirtschaftsplan** legt die Vorschüsse eines Jahres fest, die **Jahresabrechnung** die Abweichung davon: **Nachschuss** oder Guthaben. **Verteilschlüssel** ist der Maßstab je Kostenart. Der **Vermögensbericht** zeigt Erhaltungsrücklage und Vermögen zum Jahresende.
+
 ## Zusammenspiel
 
 Es gibt keine verbindliche Reihenfolge für die Erfassung in der Software. Häufig liegt zunächst eine Rechnung vor, später die Zahlung. Die Banktransaktion kann aber auch vor dem zugehörigen Beleg importiert werden.

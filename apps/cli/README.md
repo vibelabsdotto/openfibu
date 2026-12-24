@@ -348,6 +348,29 @@ openfibu booking entry add --id '<bankkopf-id>' --amount '<belegte-differenz-eur
 
 Ein Kursgewinn bucht Soll Bank an Haben 4840. Ein Bank-Split muss dieselbe Richtung wie die Kontobewegung haben (`bank_direction_mismatch`). Ein Gewinn bei einer ausgehenden Zahlung oder ein Verlust bei einem Zahlungseingang wird deshalb ohne Bankkopf gegen das Personen- oder Verbindlichkeitskonto gebucht, zum Beispiel Soll 3300 an Haben 4840. Gegenkonto darf Bank (18xx), Geldtransit 1360, Verrechnung 1460, Verbindlichkeiten 3300 oder ein Personenkonto sein. Die Kursdifferenz erscheint nicht in der UStVA. Andere Steuerfälle auf 4840/6880 werden mit `exchange_difference_account_reserved` abgelehnt.
 
+### Verein, Stiftung, Genossenschaft, WEG und öffentliche Hand
+
+Welche Befehle etwas liefern, entscheidet das Unternehmensprofil. Ohne passende Rechtsform antwortet der Server mit 409.
+
+```sh
+openfibu sphere bookings --sphere unassigned            # Buchungen ohne Bereich, mit Vorschlag
+openfibu sphere assign --booking-ids '<id>,<id>' --sphere purpose
+openfibu sphere report --year 2026 --format pdf --out ./kassenbericht.pdf
+openfibu reserve add --year 2026 --kind free --amount 1200
+openfibu donation candidates --year 2026
+openfibu donation add --file ./spende.json              # Entwurf
+openfibu donation issue --id '<id>'                     # Nummer, Inhalt und PDF stehen fest
+openfibu fee add --kind membership --from 2026-01-01 --to 2026-12-31 --due-on 2026-01-31
+openfibu fee post --id '<id>'
+openfibu fee pay --id '<id>' --item-ids '<id>' --coa-id '<bankkonto-id>' --paid-on 2026-02-01
+openfibu plan proposal --kind budget --year 2027
+openfibu plan add --kind budget --year 2027 --file ./plan.json
+openfibu plan resolve --id '<id>' --resolved-on 2026-11-20
+openfibu public-business --year 2026
+```
+
+Beiträge, Spenden, Zuschüsse und Hausgeld ohne Gegenleistung haben den Unterfall `member-contribution` (Haben 4090 bis 4095, Steuer 0). `--sphere` setzt den Bereich schon bei `booking add` und `booking entry add`.
+
 ### Sonstige nicht steuerbare Vorgänge
 
 Geld ohne Leistungsaustausch, etwa eine Testüberweisung zur Kontoverifizierung, echter Schadensersatz oder eine Erstattung ohne Leistungsbezug, ist `non-taxable-outside-exchange` mit `tax_subcase: 'other-non-exchange'`. Pflicht ist `tax_context.reason`, eine Begründung von mindestens 10 Zeichen, warum kein Leistungsaustausch vorliegt. Ohne sie lehnt die API das Schreiben mit 422 `other_non_exchange_reason_required` ab. Platzhalter, kein Auftrag für Testbuchungen oder Produktion:

@@ -57,6 +57,7 @@ export class BookingsController {
         TAX_CASES,
         current && {
           capital: current.form.capital,
+          charitable: current.profile.charitable,
           private_accounts:
             taxProperties(current.profile)?.private_accounts ?? false,
         },
