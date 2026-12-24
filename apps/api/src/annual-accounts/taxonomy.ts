@@ -445,6 +445,13 @@ export function overrideProblem(
   return belongsToLine(position, target.line) ? null : 'other_line';
 }
 
+/** Position of the balance sheet that can differ between the commercial and
+ * the tax balance sheet. The equity follows from the others. */
+export const canBeAdjusted = (id: string): boolean =>
+  POSITIONS.has(id) &&
+  id.startsWith('bs.') &&
+  !id.startsWith('bs.eqLiab.equity');
+
 /** Every position a person may choose for an account without one. */
 export const positionOptions = (
   number: string,

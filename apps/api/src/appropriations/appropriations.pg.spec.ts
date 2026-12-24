@@ -219,14 +219,14 @@ describe('appropriation of the result on PostgreSQL', () => {
         'already_reversed',
       );
       await commit({ year: 2026 });
-      const report = await service.capitalAccounts(2026, true);
+      const report = await service.capitalAccounts({ year: 2026 }, true);
       expect(report.partners.map((p) => p.result_share)).toEqual([
         toMinor(66.67),
         toMinor(33.33),
       ]);
       expect(report.undistributed).toBe(0);
       // Nothing is posted yet, so the official report is still empty.
-      expect((await service.capitalAccounts(2026)).result).toBe(0);
+      expect((await service.capitalAccounts({ year: 2026 })).result).toBe(0);
     });
   });
 
@@ -248,9 +248,9 @@ describe('appropriation of the result on PostgreSQL', () => {
     );
     const key = randomUUID();
     const annual = await as(ug, async () => {
-      expect(await code(service.statements(2025, { full: false }))).toBe(
-        'profile_missing_for_year',
-      );
+      expect(
+        await code(service.statements({ year: 2025 }, { full: false })),
+      ).toBe('profile_missing_for_year');
       const preview = await service.preview({ year: 2026 });
       expect(preview.figures.max_distribution).toBe(toMinor(750));
       expect(
@@ -276,7 +276,7 @@ describe('appropriation of the result on PostgreSQL', () => {
     await lock(ug, '2026-11');
     await as(ug, async () => {
       expect((await service.record(annual.id)).journal_status).toBe('posted');
-      const report = await service.statements(2026);
+      const report = await service.statements({ year: 2026 });
       expect(report.issues).toEqual([]);
       expect(report.size_class.applied).toBe('micro');
       expect(report.liabilities.find((l) => l.key === 'l.A')).toMatchObject({
@@ -284,7 +284,7 @@ describe('appropriation of the result on PostgreSQL', () => {
         memos: [{ label: 'davon gesetzliche Rücklage', amount: toMinor(250) }],
       });
       // Next year starts with what is left, without any closing booking.
-      expect((await service.statements(2027)).figures).toMatchObject({
+      expect((await service.statements({ year: 2027 })).figures).toMatchObject({
         result: 0,
         carry: toMinor(750),
       });
@@ -329,7 +329,7 @@ describe('appropriation of the result on PostgreSQL', () => {
         ['posted', toMinor(250)],
         ['draft', toMinor(-250)],
       ]);
-      expect((await service.list(2026)).data).toHaveLength(2);
+      expect((await service.list({ year: 2026 })).data).toHaveLength(2);
     });
   });
 });

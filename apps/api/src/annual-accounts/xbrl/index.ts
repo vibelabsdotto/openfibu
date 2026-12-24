@@ -1,4 +1,5 @@
-import type { AnnualClosing } from '../closing';
+import type { ClosingContent } from '../closing';
+import { canBeAdjusted } from '../taxonomy';
 import { checkReport } from './check';
 import {
   CAPITAL_KINDS,
@@ -8,7 +9,7 @@ import {
 } from './compute';
 import { reportFromClosing, type ClosingReport } from './from-closing';
 import { reportParts, writeInstance } from './instance';
-import { shortLabel, type Role } from './official';
+import { allowed, shortLabel, type Role } from './official';
 import type {
   AccountingStandard,
   EBilanzReport,
@@ -44,7 +45,7 @@ export function buildEBilanz(
 }
 
 export function closingEBilanz(
-  closing: AnnualClosing,
+  closing: ClosingContent,
   which: ClosingReport,
   generatedOn: string,
 ): EBilanz | null {
@@ -120,6 +121,16 @@ const SECTIONS: Array<[Role, string]> = [
     'Steuerlicher Gewinn der Gesellschaft',
   ],
 ];
+
+/** Choices for the position of a deviation from the commercial balance sheet. */
+export const adjustmentOptions = ({ report, computed }: EBilanz) =>
+  [...computed.taxonomy.positions.values()]
+    .filter(
+      (p) =>
+        canBeAdjusted(p.id) &&
+        allowed(p, report.form_group, report.income_format, false),
+    )
+    .map((p) => ({ position: p.id, label: p.label }));
 
 /** What the file says, in words. Positions without a value are left out. */
 export function previewEBilanz(e: EBilanz): EBilanzPreview {

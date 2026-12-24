@@ -80,7 +80,7 @@ import {
   paysTradeTax,
   type ClosingTraits,
 } from './traits';
-import { closingEBilanz } from './xbrl';
+import { closingEBilanz, type ClosingReport } from './xbrl';
 import { formEBilanz, type FormReport } from './xbrl/from-forms';
 import { taxonomyFor } from './xbrl/official';
 import { buildWorkList, type StoredItem, type WorkItem } from './worklist';
@@ -302,6 +302,24 @@ export function lockedProfit(s: AnnualStatements): number {
       amount(s.liabilities, 'l.E'),
   );
 }
+/** Everything the packages are built from. */
+export type ClosingContent = Omit<
+  AnnualClosing,
+  'packages' | 'submission_ready'
+>;
+
+/** Errors of the own E-Bilanz. The date in the file does not matter here. */
+const ebilanzMissing = (
+  closing: ClosingContent,
+  which: ClosingReport,
+): string[] => {
+  const errors = (
+    closingEBilanz(closing, which, closing.period.to)?.issues ?? []
+  ).filter((i) => i.level === 'error');
+  // Without a file for this legal form nothing else has to be settled.
+  const pending = errors.filter((i) => i.code === 'legal_form_pending');
+  return (pending.length ? pending : errors).map((i) => i.message);
+};
 
 export function composeClosing(facts: ClosingFacts): AnnualClosing {
   const { period, answers, company, traits } = facts;
@@ -723,63 +741,7 @@ export function composeClosing(facts: ClosingFacts): AnnualClosing {
     .filter((i) => i.group !== 'filing')
     .every((i) => i.status !== 'open');
 
-  // The forms beyond GmbH and UG have only the file of OpenFibu itself, so its
-  // checks decide whether it is ready.
-  const checked = (which: 'annual' | 'opening', files: EBilanzFiles) => {
-    const report = closingEBilanz(
-      {
-        traits,
-        period,
-        previous_period: facts.previous_period,
-        company,
-        answers,
-        statements,
-        previous_statements: previous,
-        opening_statements: openingStatements,
-        asset_schedule: schedule,
-        adjustments: facts.adjustments,
-        account_positions: facts.account_positions,
-        ebilanz,
-        opening_ebilanz: opening,
-        ebilanz_form: ebilanzForm,
-      } as AnnualClosing,
-      which,
-      period.to,
-    );
-    const pending = files.issues.some((i) => i.code === 'legal_form_pending');
-    if (!report || pending) return;
-    const known = new Set(files.issues.map((i) => i.code));
-    for (const i of report.issues)
-      if (i.level === 'error' && !known.has(i.code))
-        files.issues.push({ code: i.code, message: i.message });
-  };
-  if (annualForm) checked('annual', annualForm.files);
-  if (openingForm) checked('opening', openingForm.files);
-
-  const packages = buildPackages({
-    period,
-    form_sets: forms,
-    ebilanz,
-    opening_ebilanz: opening,
-    taxonomy_available: firstKind
-      ? TAXONOMY_YEARS.includes(period.year)
-      : taxonomyFor(period.from, period.to) !== null,
-    vat_available: facts.vat !== null,
-    accounts_ready: accountsReady,
-    adopted: !!resolution?.adopted_on,
-    stored: facts.items,
-    dates: facts.dates,
-    donations: context.donations,
-    traits,
-    size: size?.class ?? null,
-    ebilanz_needed: {
-      needed: taxable && traits.income_tax !== 'none',
-      reason:
-        'Nur für den steuerpflichtigen Geschäftsbetrieb (§ 5b Abs. 1 EStG, § 64 Abs. 3 AO).',
-    },
-  });
-
-  return {
+  const closing: ClosingContent = {
     version: ANNUAL_CLOSING_VERSION,
     traits,
     period,
@@ -809,8 +771,35 @@ export function composeClosing(facts: ClosingFacts): AnnualClosing {
     ebilanz,
     opening_ebilanz: opening,
     ...(ebilanzForm ? { ebilanz_form: ebilanzForm } : {}),
-    packages,
     accounts_ready: accountsReady,
+  };
+  const packages = buildPackages({
+    period,
+    form_sets: forms,
+    ebilanz,
+    opening_ebilanz: opening,
+    ebilanz_missing: ebilanzMissing(closing, 'annual'),
+    opening_ebilanz_missing: ebilanzMissing(closing, 'opening'),
+    taxonomy_available: taxonomyFor(period.from, period.to) !== null,
+    import_file_available: firstKind && TAXONOMY_YEARS.includes(period.year),
+    vat_available: facts.vat !== null,
+    accounts_ready: accountsReady,
+    adopted: !!resolution?.adopted_on,
+    stored: facts.items,
+    dates: facts.dates,
+    donations: context.donations,
+    traits,
+    size: size?.class ?? null,
+    ebilanz_needed: {
+      needed: taxable && traits.income_tax !== 'none',
+      reason:
+        'Nur für den steuerpflichtigen Geschäftsbetrieb (§ 5b Abs. 1 EStG, § 64 Abs. 3 AO).',
+    },
+  });
+
+  return {
+    ...closing,
+    packages,
     submission_ready:
       accountsReady && packages.every((p) => !p.needed || p.ready),
   };

@@ -24,6 +24,6 @@ import { ClosingsAccessGuard } from './closings-access.guard';
     AnnualBookingsService,
     ClosingsAccessGuard,
   ],
-  exports: [ClosingsService],
+  exports: [ClosingsService, AnnualService],
 })
 export class ClosingsModule {}

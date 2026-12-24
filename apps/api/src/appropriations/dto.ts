@@ -41,6 +41,12 @@ export class YearQueryDto {
   @Max(9998)
   year!: number;
 
+  /** Only needed when two fiscal years end in this year. */
+  @IsOptional()
+  @Matches(DAY)
+  @IsISO8601({ strict: true })
+  ends_on?: string;
+
   @IsOptional()
   @IsIn(['true', 'false'])
   include_drafts?: 'true' | 'false';
@@ -92,6 +98,12 @@ export class AppropriationPreviewDto {
   @Min(1900)
   @Max(9998)
   year!: number;
+
+  /** Only needed when two fiscal years end in this year. */
+  @IsOptional()
+  @Matches(DAY)
+  @IsISO8601({ strict: true })
+  ends_on?: string;
 
   @IsOptional()
   @IsArray()

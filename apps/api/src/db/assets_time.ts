@@ -97,6 +97,8 @@ export const assetDepreciations = pgTable(
     tenantId: uuid('tenant_id').notNull(),
     bookingId: uuid('booking_id'),
     year: integer('year').notNull(),
+    /** Place of the fiscal year among those ending in `year`. */
+    part: integer('part').notNull().default(0),
     amount: bigint('amount', { mode: 'number' }).notNull().default(0),
     bookValueStart: bigint('book_value_start', { mode: 'number' })
       .notNull()
@@ -106,7 +108,7 @@ export const assetDepreciations = pgTable(
       .default(0),
   },
   (t) => [
-    primaryKey({ columns: [t.assetId, t.year] }),
+    primaryKey({ columns: [t.assetId, t.year, t.part] }),
     unique('asset_depreciations_tenant_booking_unique').on(
       t.tenantId,
       t.bookingId,

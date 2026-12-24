@@ -1,5 +1,5 @@
 import { ebilanzStatus } from '../../legal-forms/ebilanz-status';
-import type { AnnualClosing } from '../closing';
+import type { ClosingContent } from '../closing';
 import type { EBilanzFiles, PositionAmount } from '../ebilanz';
 import type { AccountShare, AnnualStatements } from '../statements';
 import {
@@ -67,7 +67,7 @@ function reportPositions(
 /** Balance sheet and income statement of the year before. */
 function previousPositions(
   s: AnnualStatements,
-  c: AnnualClosing,
+  c: ClosingContent,
 ): Array<{ id: string; amount: number }> {
   const amounts = new Map<string, number>();
   const add = (id: string, amount: number) =>
@@ -105,7 +105,7 @@ function previousPositions(
   return [...amounts].map(([id, amount]) => ({ id, amount }));
 }
 
-const decisionsOf = (c: AnnualClosing) =>
+const decisionsOf = (c: ClosingContent) =>
   Object.fromEntries(
     Object.entries(c.answers).flatMap(([key, value]) =>
       key.startsWith('account_') &&
@@ -115,7 +115,7 @@ const decisionsOf = (c: AnnualClosing) =>
     ),
   ) as Record<string, 'deductible' | 'not_deductible'>;
 
-function assetRows(c: AnnualClosing): ReportAssetRow[] {
+function assetRows(c: ClosingContent): ReportAssetRow[] {
   const rows = new Map<string, ReportAssetRow>();
   for (const row of c.asset_schedule.rows) {
     const at = accountPosition(row.account, {
@@ -149,7 +149,7 @@ function assetRows(c: AnnualClosing): ReportAssetRow[] {
 
 /** Changes from the commercial to the tax balance sheet. The closing states
  * the effect on the result and equity, a position has its own sign. */
-function transfersOf(c: AnnualClosing): {
+function transfersOf(c: ClosingContent): {
   transfers: ReportTransfer[];
   missing: string[];
 } {
@@ -180,7 +180,7 @@ const INCOME: Partial<Record<string, EBilanzReport['company']['income']>> = {
 
 /** null: the closing has no such balance sheet. */
 export function reportFromClosing(
-  c: AnnualClosing,
+  c: ClosingContent,
   which: ClosingReport,
   /** Date in the file, YYYY-MM-DD. */
   generatedOn: string,

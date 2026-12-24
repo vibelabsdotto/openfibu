@@ -27,6 +27,8 @@ export const closingRecords = pgTable(
       .notNull()
       .references(() => tenants.id),
     year: integer('year').notNull(),
+    /** Place among the fiscal years ending in `year`. */
+    part: integer('part').notNull().default(0),
     version: integer('version').notNull(),
     replacesId: uuid('replaces_id'),
     reason: text('reason').notNull(),
@@ -40,13 +42,18 @@ export const closingRecords = pgTable(
   },
   (t) => [
     unique().on(t.tenantId, t.id),
-    unique().on(t.tenantId, t.year, t.version),
+    unique('closing_records_tenant_year_version_key').on(
+      t.tenantId,
+      t.year,
+      t.part,
+      t.version,
+    ),
     foreignKey({
       columns: [t.tenantId, t.replacesId],
       foreignColumns: [t.tenantId, t.id],
     }),
     uniqueIndex('closing_one_root')
-      .on(t.tenantId, t.year)
+      .on(t.tenantId, t.year, t.part)
       .where(sql`${t.replacesId} is null`),
     uniqueIndex('closing_one_successor')
       .on(t.tenantId, t.replacesId)
@@ -205,6 +212,8 @@ export const closingItems = pgTable(
       .notNull()
       .references(() => tenants.id),
     year: integer('year').notNull(),
+    /** Place among the fiscal years ending in `year`. */
+    part: integer('part').notNull().default(0),
     itemKey: text('item_key').notNull(),
     status: text('status').notNull().default('open'),
     reason: text('reason').notNull().default(''),
@@ -215,7 +224,12 @@ export const closingItems = pgTable(
   },
   (t) => [
     unique('closing_items_tenant_id_unique').on(t.tenantId, t.id),
-    unique('closing_items_key_unique').on(t.tenantId, t.year, t.itemKey),
+    unique('closing_items_key_unique').on(
+      t.tenantId,
+      t.year,
+      t.part,
+      t.itemKey,
+    ),
     check('closing_items_year_check', sql`${t.year} between 1900 and 9998`),
     check('closing_items_key_check', sql`btrim(${t.itemKey})<>''`),
     check(
@@ -281,6 +295,8 @@ export const closingInputs = pgTable(
       .notNull()
       .references(() => tenants.id),
     year: integer('year').notNull(),
+    /** Place among the fiscal years ending in `year`. */
+    part: integer('part').notNull().default(0),
     kind: text('kind').notNull(),
     version: integer('version').notNull(),
     data: jsonb('data').$type<Record<string, unknown>>().notNull(),
@@ -293,6 +309,7 @@ export const closingInputs = pgTable(
     unique('closing_inputs_version_unique').on(
       t.tenantId,
       t.year,
+      t.part,
       t.kind,
       t.version,
     ),
