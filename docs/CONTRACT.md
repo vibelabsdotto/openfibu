@@ -155,7 +155,7 @@ Der beauftragte lokale Modellwechsel folgt [TAX-MODEL.md](TAX-MODEL.md). Dieser 
 - Neue manuelle Buchungen beginnen standardmäßig als `draft`. Der Lebenszyklus enthält nur `draft`, `posted` und `reversed`. Prüfung, Zahlung, Bankzuordnung und Meldung sind getrennte Zustände. `payment` ist eine Buchungsrolle, `null` als Steuerfall ist ungeklärt. Ungeklärte Fälle werden nicht aus einer Prüfung entfernt, indem man sie als Zahlung oder Nullsteuerfall bezeichnet.
 - Die neue Stammkapitalentstehung verwendet `tax_category: 'non-taxable-outside-exchange'`, `tax_subcase: 'share-capital-contribution'`, `tax_rate_status: 'not-applicable'`, `tax_rate: null`, `input_tax_deduction: 'not-applicable'` und Steuer null. Der abgegrenzte Fall bleibt Entry/EUR/SKR04, Soll 1298 an Haben 2900. Die spätere Zahlung, Soll 1800 an Haben 1298, bleibt ein eigener Zahlungsvorgang mit genau einer Kontierungszeile neben dem Bankursprung.
 - Realisierte Kursdifferenzen verwenden `tax_category: 'non-taxable-outside-exchange'`, `tax_subcase: 'realized-exchange-difference'`, nicht anwendbaren Satz und Vorsteuerabzug und Steuer null. Abgegrenzt ist `manual`/Entry/EUR/SKR04, Verlust Soll 6880 oder Gewinn Haben 4840 gegen Bank, Geldtransit, Verrechnung, 3300 oder Personenkonto. 4840/6880 lehnen andere Steuerfälle ab. Keine UStVA-Wirkung. Details in [TAX-MODEL.md](TAX-MODEL.md#realisierte-kursdifferenzen).
-- Reine Zahlung (`payment`, ohne Steuerfall) ist im SKR04 zusätzlich Bank gegen 1307, 3510, 3720, 3730, 3740 oder 3820: Gesellschafterdarlehen und Tilgung, Auslagenerstattung, Bankzahlung für den Gesellschafter und deren Ausgleich, Netto-, Lohnsteuer- und SV-Abführung, USt-Vorauszahlung und Erstattung. Die Gesellschafter-Verrechnung ohne Bank (3510 gegen 1307) ist `non-taxable-outside-exchange`/`shareholder-clearing`, `manual`. Lohn- und Gehaltsaufwand ist der eigene Fall `non-taxable-payroll`/`payroll-accrual`, `manual`, Soll 6020/6024/6027 an 3720/3730/3740 oder Soll 6110 an 3740. Beide ohne UStVA-Wirkung. Details in [TAX-MODEL.md](TAX-MODEL.md#gesellschafter-lohn-und-steuerzahlungen).
+- Reine Zahlung (`payment`, ohne Steuerfall) ist im SKR04 zusätzlich Bank gegen 1307, 1435, 1450, 3035, 3040, 3510, 3720, 3730, 3740 oder 3820: Zahlung und Erstattung von Ertragsteuern, Gesellschafterdarlehen und Tilgung, Auslagenerstattung, Bankzahlung für den Gesellschafter und deren Ausgleich, Netto-, Lohnsteuer- und SV-Abführung, USt-Vorauszahlung und Erstattung. Die Gesellschafter-Verrechnung ohne Bank (3510 gegen 1307) ist `non-taxable-outside-exchange`/`shareholder-clearing`, `manual`. Lohn- und Gehaltsaufwand ist der eigene Fall `non-taxable-payroll`/`payroll-accrual`, `manual`, Soll 6020/6024/6027 an 3720/3730/3740 oder Soll 6110 an 3740. Beide ohne UStVA-Wirkung. Details in [TAX-MODEL.md](TAX-MODEL.md#gesellschafter-lohn-und-steuerzahlungen).
 - Sonstige nicht steuerbare Vorgänge ohne Leistungsaustausch (Testüberweisung zur Kontoprüfung, echter Schadensersatz, Erstattung ohne Leistungsbezug) verwenden `non-taxable-outside-exchange`/`other-non-exchange` mit Pflichtkontext `reason` (mindestens 10 Zeichen, sonst 422 `other_non_exchange_reason_required`), `manual`/Entry/EUR/SKR04, nicht anwendbarem Satz und Vorsteuerabzug, Steuer null. Ertrag Bank/1360/1460/Personenkonto an 4830, 4835, 4837, 4839 oder 4970, Aufwand 6300 an eines dieser Konten; Umsatzerlöskonten sind ausgeschlossen. Keine UStVA-, ZM- oder DATEV-Wirkung. Details in [TAX-MODEL.md](TAX-MODEL.md#sonstige-nicht-steuerbare-vorgänge-ohne-leistungsaustausch).
 - Eingangsrechnungen eines EU-Wiederverkäufers mit Differenzbesteuerung sind der eigene Fall `eu-purchase-margin-scheme` (§ 25a Abs. 7 Nr. 2 UStG): `manual`/Entry/EUR/SKR04, nicht anwendbarer Satz, Steuer null, `input_tax_deduction: 'not-deductible'`, Pflichtkontext `legal_basis` und `supplier_country` (EU ohne DE). Soll Aufwands-/Anlage-/Warenkonto an Bank, 1360, 1460, 3300, 3510 oder Personenkonto. Weder Erwerbsteuer noch Vorsteuer, keine UStVA- oder ZM-Wirkung. Details in [TAX-MODEL.md](TAX-MODEL.md#eu-eingangsrechnung-mit-differenzbesteuerung-des-lieferers).
 - Sonstige Leistungen an Unternehmer im EU-Ausland sind der Fall `eu-b2b-service` (§ 3a Abs. 2, § 18b Satz 1 Nr. 2 UStG): nicht anwendbarer Satz, Steuer null, Pflichtkontext `legal_basis`, `customer_country`, `tax_country`, `vat_id`, `reporting_scheme`. Als `manual` Bank/Forderung an 4336 oder als ausgestellte Rechnung mit `business_case: 'eu-reverse-charge'` (10000 an 4336, Zahlung Bank an 10000). UStVA Kz 21 und ZM zählen nur den Erlös. Details in [TAX-MODEL.md](TAX-MODEL.md#eu-b2b-dienstleistung-kz-21-zm).
@@ -183,6 +183,31 @@ Die tatsächliche Steuerübermittlung ist laut ausdrücklicher Nutzerentscheidun
 - Fingerabdrücke über ganze Quellzeilen (UStVA-`snapshot_hash`, Abschluss-`snapshot_hash`/`source_hash`, Festschreibungs- und Sperrvorschau) enthalten später ergänzte optionale Spalten nur mit gesetztem Wert. Steht der Spalten-Default drin, fehlt der Schlüssel wie vor der Migration (Liste in `apps/api/src/ustva/row-shape.ts`, derzeit 0067: `bookings.rationale`, `documents.counterparty/total_amount/currency`). Akten und Abschlüsse aus der Zeit vor einer solchen Migration bleiben dadurch gültig. Ein gesetzter Wert ändert den Fingerabdruck wie jede andere Änderung an der Quellzeile.
 - Erstellung und Ereignisse sind Eigentümeraktionen mit transaktionaler Historie. Snapshot und Ereignisse sind auf Datenbankebene gegen Änderung/Löschung geschützt; Verbindungen sind mandantengebundene Fremdschlüssel. API-Token benötigen zusätzlich den passenden Schreib-/Adminscope. Exporte (Z3) müssen diese Akten und Dokumentverbindungen vollständig berücksichtigen.
 - Ein hinterlegtes Annahmeprotokoll dokumentiert die Erklärung des zuständigen Benutzers. Echtheit und tatsächliche externe Annahme werden nicht aus Dateiname oder API-Erfolg abgeleitet. Die verantwortliche Person und das externe Übergabeverfahren bleiben nachweispflichtig.
+
+### Geführter Jahresabschluss
+
+Für Kapitalgesellschaften mit Bilanz und Geschäftsjahr ab Januar führt `/v1/closings/years/:year` durch den Abschluss: Arbeitsliste, Fragen, Buchungsvorschläge, Unterlagen und eine Mappe je Empfänger. Ablauf, Felder und Fehler stehen in [closings/contract.md](../apps/api/src/closings/contract.md). Verbindlich gilt:
+
+- Zahlen kommen aus festgeschriebenen Buchungen. Eine fehlende Angabe steht als fehlend da und sperrt Mappe und Unterschrift. Nichts wird still auf null gesetzt.
+- Vorschläge legen nur Entwürfe an. Festgeschrieben wird über die Periodensperre.
+- `submission_ready` ist nur wahr, wenn alle Punkte erledigt, alle nötigen Mappen vollständig und der unveränderte Stand unterschrieben ist.
+- Eine Einreichung friert die eingereichten Dateien samt Beleg ein. Eine Korrektur ist eine neue Version, die alte Einreichung bleibt lesbar.
+- OpenFibu sendet nichts an Behörden.
+- Für Jahre ohne hinterlegte Taxonomie oder ohne Umsatzsteuerformular ist die Mappe offen und nennt den Grund. Sie kann mit Begründung außerhalb erledigt werden.
+
+Quellen der Mappen und Formularzeilen:
+
+| Mappe | Quelle |
+| --- | --- |
+| Bilanz und GuV | §§ 264 bis 278 HGB, § 5a und § 42 GmbHG |
+| E-Bilanz | § 5b EStG, [Taxonomie 6.9](https://www.esteuer.de/download/taxonomie_20250618/german-gaap-taxonomy-v6.9-2025-04-01-xbrl.zip), Handbuch zu myebilanz |
+| Körperschaftsteuer | KStG, [ELSTER-Hilfe KSt 2025](https://www.elster.de/eportal/helpGlobal?themaGlobal=help_kst_2025) |
+| Gewerbesteuer | GewStG, [ELSTER-Hilfe GewSt 2025](https://www.elster.de/eportal/helpGlobal?themaGlobal=help_gewst_ufa_20_2025) |
+| Umsatzsteuer | [Muster USt 2 A 2026](https://www.bundesfinanzministerium.de/Content/DE/Downloads/BMF_Schreiben/Steuerarten/Umsatzsteuer/2025-12-29-muster-USt-erklaerung-2026.pdf?__blob=publicationFile), [ELSTER-Hilfe USt 2026](https://www.elster.de/eportal/helpGlobal?themaGlobal=help_ust_ufa_50_2026) |
+| Hinterlegung | §§ 325 bis 326 HGB, [publikations-plattform.de](https://publikations-plattform.de) |
+| Fristen | §§ 108, 149 AO, §§ 264, 325 HGB, § 42a GmbHG |
+
+Die Formulare für Körperschaftsteuer und Gewerbesteuer 2026 waren am 24.12.2026 noch nicht veröffentlicht. Die Zeilen stammen aus 2025 und sind im Ausfüllblatt so gekennzeichnet. Jede Zeile trägt `evidence`: `official`, `secondary` oder `unresolved`. Nicht belegt ist, ob der Gewerbesteuermessbetrag vor dem Hebesatz gerundet wird; gerechnet wird ungerundet.
 
 ### Noch erforderliche fachliche Abläufe
 
@@ -405,6 +430,19 @@ CC/BCC gelten für Normalversand, Pending-Tax-Originale und Steuerergänzungen. 
 
 Der begrenzte ZUGFeRD-Vertrag einschließlich Originalschutz, Stornoformat und Formatgrenzen steht in [INVOICE-ZUGFERD.md](INVOICE-ZUGFERD.md). ZUGFeRD ergänzt den bestehenden Finalisierungs-, Versand- und Korrekturweg, nicht die unterstützten Steuerfälle.
 
+### Jahresabschluss je Geschäftsjahr
+
+| Methode | Pfad | Zweck |
+| --- | --- | --- |
+| GET | `/v1/closings/years`, `/v1/closings/years/:year` | Arbeitsliste, Fragen, Vorschläge, Zahlen, Mappen, letzter Stand, Einreichungen und `next` |
+| PUT | `/v1/closings/years/:year/inputs` | `{kind,data}`: Antworten, Abgrenzung, Abweichungen, Kontenzuordnung, Beschluss |
+| PUT | `/v1/closings/years/:year/items` | `{key,status,reason?,fingerprint?}`: Punkt bestätigen oder mit Grund ausnehmen |
+| POST | `/v1/closings/years/:year/proposals/:key` | Vorschlag als Buchungsentwurf mit Eigenbeleg anlegen |
+| GET | `/v1/closings/years/:year/files/:name` | Entwurf einer Unterlage |
+| GET | `/v1/closings/:id/files/:name` | Unterlage eines festgehaltenen Stands |
+| POST | `/v1/closings/:id/submissions` | `{package,submitted_on,document_id,reference?,note?}`: Einreichung festhalten |
+| GET | `/v1/closings/submissions/:id/files/:name` | Eingereichte Datei, bytegleich |
+
 ### Löschen und getrennte Bankrücknahme
 
 Der gemeinsame Fachvertrag ist [im Glossar](GLOSSARY.md#löschung-und-aufbewahrung) definiert. DELETE löscht physisch. Es gibt keinen gesonderten Purge-Befehl, kein `?purge=true` und keinen allgemeinen Archivierungs-Endpunkt.
@@ -449,7 +487,7 @@ Die folgenden Fachseiten beschreiben den erhaltenen Referenzbestand in `apps/leg
   - Belege und Stammdaten: `documents`, `document show|add|update|rm|download` (`--counterparty`, `--amount`, `--currency`; `document update` lehnt `--date`/`--number` vor dem Senden ab), `accounts`, `account …`, `skr …`, `contacts`, `contact show|add|update|rm|history` (`--expected-updated-at`), `categories`, `category …`, `articles`, `article add|update|rm|show` (`--expected-version` = 32 Hexzeichen), `number-ranges …`, `setup`.
   - Rechnungen und Angebote: `invoices`, `invoice show|add|update|finalize|send|rm|convert|pdf|xml|preview`, `invoice update --status cancelled [--cancel-reason]`, `invoice payment add|matches|apply-match`, `invoice correction add|show|pdf|xml|send`, `invoice refund add`, `invoice refunds`, `invoice service-ledger`, `invoice service-event add`, `invoice tax-supplement …` einschließlich `open` und `batch finalize|send`, `invoice-template …`, `quotes`, `quote show|add|update|preview|convert|rm`. Neue Entwürfe tragen ZUGFeRD; PDF und XRechnung sind beim finalize/send wählbar, Rabatte laufen über `items[].discount` und `document_settings.discount`.
   - Mahnen: `reminders`, `reminder overdue|preview|send|mark|show|update|rm`. `reminder add` ist ein Alias für `reminder mark` und verlangt `--date`; es gibt keinen zweiten Markierungsweg.
-  - Monate, Steuern, Berichte: `periods`, `period overview|preview|lock|lock-command|unlock`, `ustva cases|preview|export` (`--tax-state` optional), `filings`, `filing show|add|rm`, `filing event add`, `closings`, `closing …`, `closecalc`, `report trial-balance|ledger|balance-sheet|income-statement|statutory-reserve|account-statement|asset-register`, `dashboard [--basis] [--include-drafts]`, `dashboard worklist`, `euer`, `open-items`, `export z3`, `stats`.
+  - Monate, Steuern, Berichte: `periods`, `period overview|preview|lock|lock-command|unlock`, `ustva cases|preview|export` (`--tax-state` optional), `filings`, `filing show|add|rm`, `filing event add`, `closings`, `closing year|questions|answer|input|item|proposals|book|file|submit|submissions` (geführter Jahresabschluss), `closing …`, `closecalc`, `report trial-balance|ledger|balance-sheet|income-statement|statutory-reserve|account-statement|asset-register`, `dashboard [--basis] [--include-drafts]`, `dashboard worklist`, `euer`, `open-items`, `export z3`, `stats`.
   - Anlagen: `assets`, `asset add|update|rm|show|schedule|depreciate|dispose`, `asset-categories`.
   - Zugang: `tokens`, `token create|revoke` (alte Namen `tokens ls|create|revoke` bleiben Aliase), `users`, `user invite|update|accept-invitation`, `invitations`, `invitation revoke`.
 - Berechtigung je Befehl steht in `commands --json` (`permissions`) und in der Blatthilfe. Es gilt der API-Guard: GET braucht `read`, jeder POST/PUT/PATCH/DELETE `write`, auch schreibfreie Vorschauen (`invoice preview`, `quote preview`, `reminder preview`, `booking settle preview`). `/v1/periods/**` und `/v1/export/**` verlangen Inhaber und zusätzlich `admin`; schreibende Abgabe- und Abschlussakten Inhaber mit `write` und `admin`; `invoice tax-supplement batch finalize|send` Inhaber mit `write` und `admin`. Benutzer, Einladungen und Tokens gehen per CLI mit dem Token eines Inhabers mit `admin`, dazu `read` zum Lesen und `write` für Änderungen. Ein neuer Token bekommt höchstens die Scopes und die Laufzeit des aufrufenden Tokens. Einladungstoken und neuer API-Token erscheinen genau einmal auf stdout (mit `--json` im Feld `invite_token` bzw. `token`), nie auf stderr oder in `--debug`. Passwörter, Sitzungen, Registrierungsfreigabe und Bankzugänge bleiben in der Inhaber-Web-Session (`403 session_required`); für Banking gibt es keine CLI-Befehle.

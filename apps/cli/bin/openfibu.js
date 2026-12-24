@@ -72,10 +72,12 @@ Auswertung und Export:
          ELSTER-XML für Mein ELSTER (XML-Import), schreibfrei, keine Übermittlung
   zm preview --period 2026-Q4 | zm export --period 2026-Q4 --out <datei.csv>
          Zusammenfassende Meldung (sonstige Leistungen, Art S) je USt-IdNr., ELSTER-CSV
+  closing year --year YYYY           Geführter Jahresabschluss: offene Punkte, Mappen, nächster Schritt
+  closing questions | answer | input | item | proposals | book | file | submit | submissions
   closecalc --year YYYY | closings | closing add | closing show | closing event add
   closing original <id> --document-id <uuid> --out <datei>
-  Abschlussvorbereitung ist kein fertiger HGB-Abschluss. closecalc liest getrennte
-  Berichte, keinen atomaren Paketstand. closing --help erklärt Entscheidungen und Scopes.
+  closecalc liest getrennte Berichte, keinen atomaren Paketstand. closing --help erklärt
+  jeden Schritt, Entscheidungen und Scopes.
   filings | filing show | filing add | filing event add | filing rm
   Abgabeakten dokumentieren externe Übermittlung, keine ELSTER-/Annahmebestätigung.
   export datev --from YYYY-MM-DD --to YYYY-MM-DD --out <datei>

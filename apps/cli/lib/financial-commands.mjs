@@ -1,7 +1,7 @@
 import { connect, request, UsageError } from './client.mjs';
 import { booleanFlag, integerFlag, jsonFlag } from './fields.mjs';
 
-export const CLOSING_HELP = `openfibu closing: Vorbereitung, kein fertiger HGB-Abschluss
+export const CLOSING_HELP = `openfibu closing: festgehaltene Stände. Mit passender Unternehmensform enthält ein Stand den geführten Abschluss (artifact_type annual-close), sonst ist er eine Vorbereitung und kein fertiger HGB-Abschluss
   closings | closing list [--year YYYY --page 1 --limit 25 --archived true]
   closing show|get <id>
   closing rm <id>   Vorbereitung aus aktiver Liste entfernen, Akte bleibt im Archiv

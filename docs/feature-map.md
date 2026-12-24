@@ -56,7 +56,7 @@ Seitenleiste: Übersicht, Rechnungen, Belege, Umsätze, Buchhaltung, Steuern, Ko
 | Buchung anlegen, stornieren, entfernen | `posting-dialog.tsx`, `booking-reverse-drawer.tsx`, `record-removal.tsx` | Login, Schreibrecht | Neue Buchung erscheint im Journal; Storno erzeugt Gegenbuchung statt Änderung |
 | Monatsübersicht (`?tab=months`) mit Periodensperre | `months-tab.tsx`, `period-lock-dialog.tsx`, `period-unlock-drawer.tsx` | Login, Admin für Sperren | Gesperrter Monat lehnt Schreiben ab; Entsperren verlangt Grund |
 | Anlagen und Abschreibung (`?tab=assets`) | `assets-tab.tsx`, `asset-create-drawer.tsx`, `asset-schedule.tsx` | Login, Schreibrecht | Anlage mit Abschreibungsplan sichtbar; Plan stimmt mit `openfibu --json assets` überein |
-| Jahresabschluss (`?tab=closing`) | `closings-section.tsx` | Login | Abschlussstände je Jahr sichtbar, archivierte Stände bleiben unverändert |
+| Jahresabschluss (`?tab=closing&year=YYYY`) | `annual-closing.tsx`, `annual-forms.tsx`, `closings-section.tsx` | Login, Schreiben Inhaber | Arbeitsliste nennt offene Punkte mit Weg dorthin; Vorschlag wird Entwurf; Stand festhalten, unterschriebenes PDF und Einreichung je Mappe ablegen; danach ändert sich der Stand nicht mehr. Ohne Unternehmensprofil nur die Liste der Abschlussstände |
 
 ### Steuern
 

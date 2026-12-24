@@ -56,6 +56,7 @@ describe('non-taxable-outside-exchange / other-non-exchange', () => {
       'share-capital-contribution',
       'realized-exchange-difference',
       'shareholder-clearing',
+      'closing-entry',
       'other-non-exchange',
     ]);
     expect(requiredTaxFields(item, 'other-non-exchange')).toEqual([

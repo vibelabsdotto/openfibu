@@ -1118,6 +1118,10 @@ export const TAX_CASES: TaxCase[] = [
           'Verrechnung von Forderung und Verbindlichkeit gegenüber dem Gesellschafter',
         ),
         sub(
+          'closing-entry',
+          'Abschlussbuchung: Steuern, Rückstellung, Abgrenzung oder Rücklage',
+        ),
+        sub(
           'other-non-exchange',
           'Sonstiger nicht steuerbarer Vorgang ohne Leistungsaustausch',
           context('reason'),
@@ -1739,12 +1743,17 @@ function bank(number: string | null | undefined, framework: string): boolean {
 /** SKR04 balance accounts settled by a pure bank payment, besides transit,
  * clearing, capital and payables: receivable from and liability to the GmbH
  * shareholder (1307, 3510), payroll liabilities (3720 net pay, 3730 wage and
- * church tax incl. solidarity surcharge, 3740 social security) and VAT
- * prepayments (3820). DATEV-Kontenrahmen SKR 04, Art.-Nr. 11175. The tax
+ * church tax incl. solidarity surcharge, 3740 social security), VAT
+ * prepayments (3820), and income taxes against their provision or refund claim
+ * (3035, 3040, 1435, 1450). DATEV-Kontenrahmen SKR 04, Art.-Nr. 11175. The tax
  * effect lies in the booking that created the item, never in its settlement.
  */
 export const SETTLEMENT_ACCOUNTS_SKR04 = [
   '1307',
+  '1435',
+  '1450',
+  '3035',
+  '3040',
   '3510',
   '3720',
   '3730',
@@ -1809,6 +1818,49 @@ function otherNonExchangePair(row: TaxCaseRow): boolean {
       counterpart(row.coa_number)) ||
     (expense.includes(row.coa_number ?? '') &&
       counterpart(row.counter_coa_number))
+  );
+}
+/** Year-end entries without money and without a supply, DATEV SKR04: income
+ * taxes against provisions or refund claims, provisions against expenses,
+ * deferrals against expenses or revenue (VAT stays with the invoice), and
+ * appropriation of the result against reserves. Never a bank or a personal
+ * account, never revenue against anything but the deferral 3900.
+ */
+const CLOSING_PAIRS_SKR04: ReadonlyArray<
+  readonly [readonly [number, number][], readonly [number, number][]]
+> = [
+  [
+    [[7600, 7649]],
+    [
+      [3020, 3060],
+      [1434, 1435],
+      [1450, 1450],
+    ],
+  ],
+  [[[6000, 6969]], [[3070, 3099]]],
+  [[[1900, 1940]], [[5000, 6969]]],
+  [[[3900, 3900]], [[4000, 4999]]],
+  [
+    [[7730, 7780]],
+    [
+      [2920, 2928],
+      [2930, 2966],
+    ],
+  ],
+];
+function closingPair(row: TaxCaseRow): boolean {
+  if (!sameFramework(row, '04')) return false;
+  const within = (
+    number: string | null | undefined,
+    ranges: readonly [number, number][],
+  ) =>
+    typeof number === 'string' &&
+    /^\d{4}$/.test(number) &&
+    ranges.some(([from, to]) => Number(number) >= from && Number(number) <= to);
+  return CLOSING_PAIRS_SKR04.some(
+    ([a, b]) =>
+      (within(row.coa_number, a) && within(row.counter_coa_number, b)) ||
+      (within(row.coa_number, b) && within(row.counter_coa_number, a)),
   );
 }
 /** Payroll accrual, DATEV SKR04 (Art.-Nr. 11175): Gehälter, Geschäftsführer-
@@ -2249,6 +2301,19 @@ export function taxCaseIssues(row: TaxCaseRow, step: TaxStep): TaxIssue[] {
         add(
           'other_non_exchange_reversal_reference_required',
           'Ein negativer Betrag benötigt den belegten Stornobezug; ein Nullbetrag ist kein Vorgang.',
+        );
+      return issues;
+    }
+    if (fields.tax_subcase === 'closing-entry') {
+      if (!nonTaxable || row.posting_kind !== 'manual' || !closingPair(row))
+        add(
+          'invalid_closing_entry',
+          'Eine Abschlussbuchung erfordert eine manuelle EUR-Buchung im SKR04 ohne Umsatzsteuer: Ertragsteuern gegen Steuerrückstellung (3020–3060) oder Erstattung (1434, 1435, 1450), Aufwand gegen Rückstellung (3070–3099), Aufwand gegen aktive Abgrenzung (1900), Erlös gegen passive Abgrenzung (3900) oder Rücklagen gegen 7730–7780. Bank- und Personenkonten sind ausgeschlossen.',
+        );
+      if (row.amount === 0 || (row.amount < 0 && !text(row.reversal_of)))
+        add(
+          'closing_entry_reversal_reference_required',
+          'Ein negativer Betrag benötigt den belegten Stornobezug; ein Nullbetrag ist keine Abschlussbuchung.',
         );
       return issues;
     }
