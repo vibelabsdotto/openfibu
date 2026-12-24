@@ -2,9 +2,22 @@ import { createHash } from 'node:crypto';
 import type { ClosingFacts, EvaluatedQuestion } from './closing';
 import type { EBilanzFiles } from './ebilanz';
 import type { VatYear } from './forms';
-import type { BookingProposal } from './proposals';
+import type { BookingProposal, LegalReserve } from './proposals';
 import type { AnnualStatements, SizeClass, StatementIssue } from './statements';
+import type { PartnerIncome } from './closing-taxes';
 import type { TaxResult } from './taxes';
+import {
+  capitalName,
+  hasOwners,
+  hasPartners,
+  hasShares,
+  isAdopted,
+  isCorporateTaxed,
+  isDirect,
+  isFirstKind,
+  paysTradeTax,
+  type ClosingTraits,
+} from './traits';
 
 /** Work list of a closing. A point is settled by the books or, where only a
  * person can judge, by a confirmation of the figures shown. */
@@ -19,6 +32,20 @@ export const ITEM_GROUPS: Record<ItemGroup, string> = {
   taxes: 'Fragen, Steuern und Rücklage',
   filing: 'Aufstellen und feststellen',
 };
+
+/** Headings for a company; only the name of its owners changes. */
+export const itemGroups = (
+  traits: ClosingTraits,
+  owners: string,
+): Record<ItemGroup, string> => ({
+  ...ITEM_GROUPS,
+  shareholder: isFirstKind(traits) ? ITEM_GROUPS.shareholder : owners,
+  ...(isAdopted(traits, 'any') && !hasNoAssembly(traits)
+    ? {}
+    : { filing: 'Aufstellen' }),
+});
+const hasNoAssembly = (t: ClosingTraits) =>
+  t.capital === 'owner' || t.capital === 'public';
 
 export interface StoredItem {
   key: string;
@@ -60,7 +87,12 @@ export interface WorkListInput {
   statements: AnnualStatements;
   previous: AnnualStatements | null;
   taxes: TaxResult;
-  reserve: { required: number; booked: number } | null;
+  reserve: LegalReserve | null;
+  /** Balance sheet profit the owners can use. */
+  usable: number;
+  /** § 268 Abs. 8 HGB. */
+  locked: number;
+  partner_income: readonly PartnerIncome[];
   size: { class: SizeClass; employees: number } | null;
   questions: readonly EvaluatedQuestion[];
   ebilanz: EBilanzFiles;
@@ -99,7 +131,11 @@ const PAGE = '/bookkeeping?tab=closing';
 
 export function buildWorkList(input: WorkListInput): WorkItem[] {
   const { facts, statements, taxes } = input;
-  const { period } = facts;
+  const { answers } = facts;
+  const { period, traits } = facts;
+  const corporate = isCorporateTaxed(traits);
+  const adopted = isAdopted(traits, facts.company.assembly);
+  const capital = capitalName(traits);
   const y = period.year;
   const base = 'openfibu closing';
   const trial = `openfibu report trial-balance --as-of ${period.to}`;
@@ -147,9 +183,15 @@ export function buildWorkList(input: WorkListInput): WorkItem[] {
       .map((q) => q.label);
 
   const equity = statements.equity;
+  // § 33 Abs. 3 GenG counts the shares of the members.
+  const paidIn =
+    traits.capital === 'cooperative'
+      ? (statements.liabilities.find((l) => l.key === 'l.A.I')?.amount ?? 0)
+      : equity.subscribed - equity.uncalled;
   const halfLost =
     equity.deficit > 0 ||
-    equity.total * 2 < equity.subscribed - equity.uncalled;
+    ((capital !== null || traits.capital === 'cooperative') &&
+      equity.total * 2 < paidIn);
   const vatTurnover = input.vat
     ? input.vat.basis_19 + input.vat.basis_7 + input.vat.eu_b2b_services
     : null;
@@ -173,6 +215,13 @@ export function buildWorkList(input: WorkListInput): WorkItem[] {
       'Die Konten 1900 und 3900 stimmen nicht mit den eingetragenen Abgrenzungen überein.',
     );
   const r = facts.resolution;
+
+  // § 268 Abs. 8 HGB: free reserves and the profit must cover what is locked.
+  const free = input.usable + equity.other_reserves + freeCapitalReserve(facts);
+  const blocked =
+    input.locked > 0 && r
+      ? Math.max(0, r.distribution - Math.max(0, free - input.locked))
+      : 0;
 
   const drafts: Draft[] = [
     {
@@ -308,30 +357,34 @@ export function buildWorkList(input: WorkListInput): WorkItem[] {
       link: JOURNAL,
       command: trial,
     },
-    {
-      key: 'capital',
-      group: 'check',
-      title: 'Stammkapital stimmt',
-      figures: [
-        { label: 'Gebuchtes Stammkapital', amount: equity.subscribed },
-        ...(equity.uncalled
-          ? [{ label: 'Nicht eingefordert', amount: equity.uncalled }]
-          : []),
-        ...(balance(1298)
-          ? [{ label: 'Noch nicht eingezahlt', amount: balance(1298) }]
-          : []),
-      ],
-      missing:
-        facts.share_capital === null
-          ? ['Das Stammkapital fehlt in den Firmendaten.']
-          : facts.share_capital !== equity.subscribed
-            ? [
-                'Das gebuchte Stammkapital ist nicht gleich dem Stammkapital in den Firmendaten.',
-              ]
-            : [],
-      link: '/settings/company',
-      command: `${base} year --year ${y}`,
-    },
+    ...(capital === null
+      ? []
+      : [
+          {
+            key: 'capital',
+            group: 'check' as const,
+            title: `${capital} stimmt`,
+            figures: [
+              { label: `Gebuchtes ${capital}`, amount: equity.subscribed },
+              ...(equity.uncalled
+                ? [{ label: 'Nicht eingefordert', amount: equity.uncalled }]
+                : []),
+              ...(balance(1298)
+                ? [{ label: 'Noch nicht eingezahlt', amount: balance(1298) }]
+                : []),
+            ],
+            missing:
+              facts.share_capital === null
+                ? [`Das ${capital} fehlt in den Firmendaten.`]
+                : facts.share_capital !== equity.subscribed
+                  ? [
+                      `Das gebuchte ${capital} ist nicht gleich dem ${capital} in den Firmendaten.`,
+                    ]
+                  : [],
+            link: '/settings/company',
+            command: `${base} year --year ${y}`,
+          },
+        ]),
     {
       key: 'vat',
       group: 'check',
@@ -425,26 +478,97 @@ export function buildWorkList(input: WorkListInput): WorkItem[] {
       link: '/bookkeeping?tab=assets',
       command: `openfibu asset depreciate --year ${y} --id <anlage>`,
     },
-    {
-      key: 'shareholder_accounts',
-      group: 'shareholder',
-      title: 'Konten der Gesellschafter geklärt',
-      figures: [
-        ...accounts(1307, 1309),
-        ...accounts(1330, 1339),
-        ...accounts(3340, 3348),
-        ...accounts(3510, 3519),
-        ...accounts(3640, 3643),
-      ],
-      confirm:
-        'Forderungen gegen Gesellschafter müssen üblich verzinst sein. Privates gehört auf dieses Konto, nicht in die Kosten.',
-      link: JOURNAL,
-      command: trial,
-    },
+    ...(hasOwners(traits) || traits.corporate_tax_option
+      ? [
+          {
+            key: 'shareholder_accounts',
+            group: 'shareholder' as const,
+            title: isFirstKind(traits)
+              ? 'Konten der Gesellschafter geklärt'
+              : `Konten der ${facts.company.shareholder_label} geklärt`,
+            figures: [
+              ...accounts(1307, 1309),
+              ...accounts(1330, 1339),
+              ...accounts(3340, 3348),
+              ...accounts(3510, 3519),
+              ...accounts(3640, 3643),
+            ],
+            confirm:
+              'Forderungen gegen Gesellschafter müssen üblich verzinst sein. Privates gehört auf dieses Konto, nicht in die Kosten.',
+            link: JOURNAL,
+            command: trial,
+          },
+        ]
+      : []),
+    ...(isDirect(traits)
+      ? [
+          {
+            key: 'private_accounts',
+            group: 'shareholder' as const,
+            title:
+              traits.capital === 'owner'
+                ? 'Entnahmen und Einlagen geprüft'
+                : 'Kapitalkonten je Beteiligtem geprüft',
+            figures:
+              traits.capital === 'owner'
+                ? movements(2000, 2999)
+                : accounts(2000, 2899),
+            missing: facts.unassigned_capital.length
+              ? [
+                  `Diese Kapitalkonten gehören zu niemandem: ${facts.unassigned_capital.join(', ')}.`,
+                ]
+              : [],
+            confirm:
+              'Jede private Zahlung, private Steuer und Nutzung gehört auf diese Konten, nicht in die Kosten.',
+            link: '/reports?tab=capital',
+            command: `openfibu report capital-accounts --year ${y}`,
+          },
+        ]
+      : []),
+    ...(answers.special_assets === true ||
+    answers.supplementary_balance === true
+      ? [
+          {
+            key: 'special_balance',
+            group: 'taxes' as const,
+            title: 'Sonder- und Ergänzungsbilanzen liegen vor',
+            confirm:
+              'OpenFibu erstellt diese Bilanzen nicht. Halte fest, wo sie liegen. Ihre Ergebnisse gehören in die Fragen.',
+            link: PAGE,
+            command: `${base} questions --year ${y}`,
+          },
+        ]
+      : []),
+    ...(input.partner_income.length
+      ? [
+          {
+            key: 'partner_income',
+            group: 'taxes' as const,
+            title: 'Gewinn auf die Beteiligten verteilt',
+            before_taxes: false,
+            figures: input.partner_income.map((p) => ({
+              label: p.name,
+              amount: p.total,
+            })),
+            missing: [...remunerationGap(facts, input.partner_income)],
+            confirm:
+              answers.partners_changed === true
+                ? 'Bei einem Wechsel im Jahr rechnet OpenFibu die Verteilung nicht nach Tagen. Trage die vereinbarten Beträge von Hand in die Erklärung ein und halte hier den Grund fest.'
+                : 'Vergleiche die Anteile mit dem Gesellschaftsvertrag, auch bei Vorabgewinnen.',
+            link: PAGE,
+            command: `${base} year --year ${y}`,
+          },
+        ]
+      : []),
     {
       key: 'shareholder_questions',
       group: 'shareholder',
-      title: 'Fragen zu Gesellschaftern beantwortet',
+      title: isFirstKind(traits)
+        ? 'Fragen zu Gesellschaftern beantwortet'
+        : `Fragen zu ${traits.capital === 'owner' ? 'Inhabern' : 'Beteiligten'} beantwortet`,
+      skip: input.questions.some((q) => q.group === 'shareholders')
+        ? null
+        : 'Keine Fragen offen.',
       missing: open(['shareholders']),
       link: PAGE,
       command: `${base} questions --year ${y}`,
@@ -480,10 +604,20 @@ export function buildWorkList(input: WorkListInput): WorkItem[] {
       title: 'Steuern berechnet und gebucht',
       before_taxes: false,
       figures: [
-        { label: 'Gewerbesteuer', amount: taxes.trade.tax ?? 0 },
-        { label: 'Körperschaftsteuer', amount: taxes.corporate.tax },
-        { label: 'Solidaritätszuschlag', amount: taxes.solidarity.tax },
+        ...(paysTradeTax(traits)
+          ? [{ label: 'Gewerbesteuer', amount: taxes.trade.tax ?? 0 }]
+          : []),
+        ...(corporate
+          ? [
+              { label: 'Körperschaftsteuer', amount: taxes.corporate.tax },
+              { label: 'Solidaritätszuschlag', amount: taxes.solidarity.tax },
+            ]
+          : []),
       ],
+      skip:
+        !corporate && !paysTradeTax(traits) && !taxes.missing.length
+          ? 'Die Firma zahlt selbst keine Steuern auf den Gewinn.'
+          : null,
       missing: [...taxes.missing.map((m) => m.message), ...proposed('taxes')],
       link: PAGE,
       command: `${base} proposals --year ${y}`,
@@ -497,7 +631,9 @@ export function buildWorkList(input: WorkListInput): WorkItem[] {
             before_taxes: false,
             skip:
               input.reserve.required === 0 && input.reserve.booked === 0
-                ? 'Kein Jahresüberschuss nach Abzug des Verlustvortrags.'
+                ? isFirstKind(traits)
+                  ? 'Kein Jahresüberschuss nach Abzug des Verlustvortrags.'
+                  : 'Dieses Jahr ist nichts einzustellen.'
                 : null,
             figures: [
               { label: 'Mindestens', amount: input.reserve.required },
@@ -525,11 +661,54 @@ export function buildWorkList(input: WorkListInput): WorkItem[] {
             title:
               equity.deficit > 0
                 ? 'Das Eigenkapital ist negativ'
-                : 'Mehr als die Hälfte des Stammkapitals ist verloren',
+                : traits.capital === 'cooperative'
+                  ? 'Mehr als die Hälfte der Geschäftsguthaben ist verloren'
+                  : `Mehr als die Hälfte des ${capital}s ist verloren`,
             before_taxes: false,
             figures: [{ label: 'Eigenkapital', amount: equity.total }],
+            confirm: lossDuty(traits),
+            link: PAGE,
+            command: `${base} year --year ${y}`,
+          },
+        ]
+      : []),
+    ...(traits.size_classes && needsAudit(input)
+      ? [
+          {
+            key: 'audit',
+            group: 'filing' as const,
+            title: 'Prüfung geklärt',
+            before_taxes: false,
+            confirm: needsAudit(input)!,
+            link: PAGE,
+            command: `${base} year --year ${y}`,
+          },
+        ]
+      : []),
+    ...(answers.appendix_ready === false
+      ? [
+          {
+            key: 'appendix',
+            group: 'filing' as const,
+            title: 'Anhang geschrieben',
+            before_taxes: false,
+            missing: [
+              'Der Anhang fehlt (§ 264 Abs. 1, § 284 HGB). OpenFibu erstellt ihn noch nicht.',
+            ],
+            link: PAGE,
+            command: `${base} questions --year ${y}`,
+          },
+        ]
+      : []),
+    ...(traits.foreign && hasShares(traits)
+      ? [
+          {
+            key: 'head_office_accounts',
+            group: 'filing' as const,
+            title: 'Abschluss der Hauptniederlassung offengelegt',
+            before_taxes: false,
             confirm:
-              'Die Geschäftsführung muss sofort handeln: Gesellschafter einberufen (§ 49 Abs. 3, § 5a Abs. 4 GmbHG) und die Zahlungsfähigkeit prüfen (§ 15a InsO).',
+              'Offenzulegen sind die Unterlagen der Hauptniederlassung, nicht dieser Abschluss (§ 325a HGB).',
             link: PAGE,
             command: `${base} year --year ${y}`,
           },
@@ -547,29 +726,54 @@ export function buildWorkList(input: WorkListInput): WorkItem[] {
       link: PAGE,
       command: enter('resolution'),
     },
-    {
-      key: 'adopted',
-      group: 'filing',
-      title: 'Abschluss festgestellt und Ergebnis verwendet',
-      before_taxes: false,
-      figures: [
-        ...(r?.adopted_on ? [{ label: 'Datum', text: r.adopted_on }] : []),
-        { label: 'Auf neue Rechnung', amount: input.carried_forward },
-      ],
-      missing: [
-        ...(r?.adopted_on
-          ? []
-          : [
-              'Trage das Datum des Beschlusses ein. Ohne Feststellung geht die Hinterlegung nicht.',
-            ]),
-        ...(r &&
-        r.other_reserves + r.distribution > Math.max(0, equity.balance_profit)
-          ? ['Der Beschluss verteilt mehr als den Bilanzgewinn.']
-          : []),
-      ],
-      link: PAGE,
-      command: enter('resolution'),
-    },
+    ...(adopted
+      ? [
+          {
+            key: 'adopted',
+            group: 'filing' as const,
+            title: hasPartners(traits)
+              ? 'Abschluss festgestellt'
+              : 'Abschluss festgestellt und Ergebnis verwendet',
+            before_taxes: false,
+            figures: [
+              ...(r?.adopted_on
+                ? [{ label: 'Datum', text: r.adopted_on }]
+                : []),
+              { label: 'Auf neue Rechnung', amount: input.carried_forward },
+            ],
+            missing: [
+              ...(r?.adopted_on
+                ? []
+                : [
+                    traits.reserve === 'aktg'
+                      ? 'Trage das Datum ein, an dem der Aufsichtsrat den Abschluss gebilligt hat (§ 172 AktG). Über den Bilanzgewinn beschließt die Hauptversammlung (§ 174 AktG).'
+                      : traits.publication
+                        ? 'Trage das Datum des Beschlusses ein. Ohne Feststellung geht die Hinterlegung nicht.'
+                        : 'Trage das Datum des Beschlusses ein.',
+                  ]),
+              ...(r &&
+              r.other_reserves + r.distribution > Math.max(0, input.usable)
+                ? ['Der Beschluss verteilt mehr als den Bilanzgewinn.']
+                : []),
+              ...(r && r.distribution > 0 && !hasOwners(traits)
+                ? ['Eine Ausschüttung gibt es bei dieser Form nicht.']
+                : []),
+              ...(r && r.distribution > 0 && traits.charitable
+                ? [
+                    'Eine gemeinnützige Körperschaft darf nichts ausschütten (§ 55 Abs. 1 Nr. 1 AO).',
+                  ]
+                : []),
+              ...(r && r.distribution > 0 && blocked > 0
+                ? [
+                    `Von der Ausschüttung sind ${euroText(blocked)} gesperrt (§ 268 Abs. 8 HGB).`,
+                  ]
+                : []),
+            ],
+            link: PAGE,
+            command: enter('resolution'),
+          },
+        ]
+      : []),
   ];
 
   const stored = new Map(facts.items.map((i) => [i.key, i]));
@@ -617,4 +821,60 @@ export function buildWorkList(input: WorkListInput): WorkItem[] {
       before_taxes: d.before_taxes ?? true,
     };
   });
+}
+
+const euroText = (minor: number) =>
+  `${(minor / EUR).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
+
+/** Other payments of the owners, § 272 Abs. 2 Nr. 4 HGB (2928). */
+const freeCapitalReserve = (facts: ClosingFacts) =>
+  -facts.balances
+    .filter((a) => a.number === '2928')
+    .reduce((sum, a) => sum + a.closing, 0) || 0;
+
+function remunerationGap(
+  facts: ClosingFacts,
+  partners: readonly PartnerIncome[],
+): string[] {
+  const booked = facts.balances
+    .filter((a) => a.number === '6028')
+    .reduce((sum, a) => sum + a.closing - a.opening, 0);
+  const split = partners.reduce((sum, p) => sum + p.remuneration, 0);
+  return booked === split
+    ? []
+    : [
+        `Auf 6028 stehen ${euroText(booked)}, verteilt sind ${euroText(split)}.`,
+      ];
+}
+
+/** Who has to act when the capital is used up. */
+function lossDuty(t: ClosingTraits): string {
+  if (t.capital === 'owner' || (hasPartners(t) && !t.no_natural_full_partner))
+    return 'Das Kapital ist negativ. Prüfe, ob alle Rechnungen bezahlt werden können.';
+  if (hasPartners(t))
+    return 'Prüfe sofort die Zahlungsfähigkeit. Weil kein Mensch voll haftet, gilt die Pflicht zum Insolvenzantrag (§ 15a Abs. 1 Satz 3 InsO).';
+  if (t.reserve === 'aktg')
+    return 'Der Vorstand muss die Hauptversammlung einberufen (§ 92 AktG) und die Zahlungsfähigkeit prüfen (§ 15a InsO).';
+  if (t.capital === 'cooperative')
+    return 'Der Vorstand muss die Generalversammlung einberufen (§ 33 Abs. 3 GenG) und die Zahlungsfähigkeit prüfen (§ 15a InsO).';
+  if (t.capital === 'association' || t.capital === 'foundation')
+    return 'Der Vorstand muss die Zahlungsfähigkeit prüfen (§ 42 Abs. 2 BGB).';
+  return 'Die Geschäftsführung muss sofort handeln: Gesellschafter einberufen (§ 49 Abs. 3, § 5a Abs. 4 GmbHG) und die Zahlungsfähigkeit prüfen (§ 15a InsO).';
+}
+
+/** Only a hint: the audit happens outside. null: no duty by the figures. */
+function needsAudit(input: WorkListInput): string | null {
+  const { traits } = input.facts;
+  if (traits.foreign) return null;
+  if (traits.capital === 'cooperative') {
+    const { size_total, revenue } = input.statements.totals;
+    if (size_total > 1_500_000 * EUR && revenue > 3_000_000 * EUR)
+      return 'Der Prüfungsverband prüft auch den Jahresabschluss (§ 53 Abs. 2 GenG). Lass ihn vor der Generalversammlung prüfen.';
+    return size_total > 2_000_000 * EUR
+      ? 'Der Prüfungsverband prüft die Genossenschaft jedes Jahr (§ 53 Abs. 1 GenG).'
+      : 'Der Prüfungsverband prüft die Genossenschaft mindestens in jedem zweiten Geschäftsjahr (§ 53 Abs. 1 GenG).';
+  }
+  return input.size?.class === 'medium' || input.size?.class === 'large'
+    ? 'Ab mittlerer Größe muss ein Abschlussprüfer den Abschluss prüfen. Ohne Prüfung kann er nicht festgestellt werden (§ 316 Abs. 1 HGB).'
+    : null;
 }

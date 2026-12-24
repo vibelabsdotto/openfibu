@@ -389,7 +389,7 @@ export class ClosingsService {
         year,
         supported: true as const,
         over,
-        labels: annualLabels,
+        labels: annualLabels(annual),
         ...rest,
         /** Everything answered, frozen unchanged and signed. */
         submission_ready: !!closing?.current && closing.submission_ready,

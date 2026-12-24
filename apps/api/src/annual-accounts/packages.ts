@@ -1,6 +1,7 @@
 import type { ClosingDates } from '../deadlines/rules';
 import type { EBilanzFiles } from './ebilanz';
 import type { FormPeriod, FormSet } from './forms';
+import type { ClosingTraits } from './traits';
 import type { StoredItem } from './worklist';
 
 /** What has to be handed in, to whom, where, until when and how. Nothing is
@@ -10,6 +11,8 @@ export type PackageKey =
   | 'opening_ebilanz'
   | 'ebilanz'
   | 'corporate_tax'
+  | 'profit_assessment'
+  | 'owner_tax'
   | 'trade_tax'
   | 'vat'
   | 'register';
@@ -60,14 +63,17 @@ export function buildPackages(input: {
   /** From the list of statutory dates (deadlines/rules). */
   dates: ClosingDates;
   donations: boolean;
+  traits: ClosingTraits;
+  /** Size class; null: not known yet or no size classes. */
+  size: 'micro' | 'small' | 'medium' | 'large' | null;
+  /** The balance sheet goes to the tax office, § 5b Abs. 1 EStG. */
+  ebilanz_needed: { needed: boolean; reason: string };
 }): SubmissionPackage[] {
   const { period } = input;
   const { dates } = input;
   const accountsOpen = input.accounts_ready
     ? []
     : ['Der Jahresabschluss hat noch offene Punkte.'];
-  const form = (key: FormSet['key']) =>
-    input.form_sets.find((f) => f.key === key)!;
   const skipped = (key: PackageKey) =>
     input.stored.find(
       (i) => i.key === packageItem(key) && i.status === 'not_applicable',
@@ -93,11 +99,12 @@ export function buildPackages(input: {
   const messages = (list: ReadonlyArray<{ message: string }>) =>
     list.map((i) => i.message);
   const typed = (
-    key: 'corporate_tax' | 'trade_tax' | 'vat',
+    key: Exclude<FormSet['key'], 'register'>,
     title: string,
     path: string,
   ) => {
-    const set = form(key);
+    const set = input.form_sets.find((f) => f.key === key);
+    if (!set) return null;
     const needed = set.sheets.some((s) => s.needed);
     return build({
       key,
@@ -107,8 +114,8 @@ export function buildPackages(input: {
       reason: set.sheets[0].reason,
       can_skip: key === 'vat' && needed && !input.vat_available,
       missing: messages(set.issues),
-      due_on: dates[key].date,
-      due_basis: dates[key].basis,
+      due_on: dates[key]?.date ?? null,
+      due_basis: dates[key]?.basis ?? '',
       place: 'Mein ELSTER',
       url: `${ELSTER}/${path}`,
       access: CERTIFICATE,
@@ -147,7 +154,10 @@ export function buildPackages(input: {
       key,
       title,
       recipient: 'Finanzamt',
-      reason,
+      needed: input.ebilanz_needed.needed,
+      reason: input.ebilanz_needed.needed
+        ? reason
+        : input.ebilanz_needed.reason,
       can_skip: !input.taxonomy_available,
       missing: messages(files.issues),
       due_on: due,
@@ -163,7 +173,12 @@ export function buildPackages(input: {
       ],
     });
 
-  const register = form('register');
+  const register = input.form_sets.find((f) => f.key === 'register');
+  // It belongs to the return that taxes the profit (§ 5b Abs. 1 EStG).
+  const profitReturn =
+    dates.corporate_tax.date !== null
+      ? dates.corporate_tax
+      : (dates.profit_assessment ?? dates.owner_tax ?? dates.corporate_tax);
   const list = [
     ...(input.opening_ebilanz
       ? [
@@ -184,16 +199,31 @@ export function buildPackages(input: {
       'Bilanz, GuV und alle Konten (§ 5b EStG).',
       input.ebilanz,
       `openfibu-ebilanz-${period.year}`,
-      // It belongs to the corporate tax return (§ 5b Abs. 1 EStG).
-      dates.corporate_tax.date,
-      dates.corporate_tax.basis,
+      profitReturn.date,
+      profitReturn.basis,
     ),
-    typed('corporate_tax', 'Körperschaftsteuererklärung', 'kst'),
+    typed(
+      'corporate_tax',
+      input.traits.charitable
+        ? 'Steuererklärung für gemeinnützige Körperschaften'
+        : 'Körperschaftsteuererklärung',
+      'kst',
+    ),
+    typed('profit_assessment', 'Feststellungserklärung', 'est1b'),
+    typed('owner_tax', 'Werte für die Einkommensteuer', 'est'),
     typed('trade_tax', 'Gewerbesteuererklärung', 'gewst'),
     typed('vat', 'Umsatzsteuererklärung', 'ust'),
-    build({
+    register && input.traits.publication ? publication(register) : null,
+  ].filter((p) => p !== null);
+  return list.map((p, i) => ({ ...p, order: i + 1 }));
+
+  function publication(register: FormSet) {
+    // § 326 Abs. 2 HGB: only the smallest may deposit instead of publish.
+    const deposit = input.size === null || input.size === 'micro';
+    const small = input.size === 'small';
+    return build({
       key: 'register',
-      title: 'Bilanz hinterlegen',
+      title: deposit ? 'Bilanz hinterlegen' : 'Abschluss offenlegen',
       recipient: 'Unternehmensregister',
       reason: register.sheets[0].reason,
       needed: dates.publication.date !== null,
@@ -204,24 +234,37 @@ export function buildPackages(input: {
         ...messages(register.issues),
       ],
       due_on: dates.publication.date,
-      due_basis: '§ 325 Abs. 1a, § 326 Abs. 2 HGB',
+      due_basis: deposit
+        ? '§ 325 Abs. 1a, § 326 Abs. 2 HGB'
+        : small
+          ? '§ 325 Abs. 1a, § 326 Abs. 1 HGB'
+          : '§ 325 Abs. 1a, § 327 HGB',
       place: 'publikations-plattform.de',
       url: 'https://publikations-plattform.de',
       access:
         'Eigenes Konto. Wer sendet, weist sich vorher einmal aus (Online-Ausweis 12 € oder Video 22 €). Früh beginnen.',
-      cost: '21,50 € im Jahr',
-      steps: [
-        'Anmelden und unter „Unternehmensregister“ einen Auftrag anlegen.',
-        'Ausdrücklich „Hinterlegung“ wählen, nicht „Veröffentlichung“.',
-        'Die Werte aus dem Blatt in das Webformular eintragen. Eine GuV gehört nicht hinein.',
-        'Bestätigen, dass zwei der drei Größenmerkmale nicht überschritten sind.',
-        'Absenden und die Bestätigung hier hochladen.',
-      ],
+      cost: deposit
+        ? '21,50 € im Jahr'
+        : 'Nach der Gebührenliste des Registers',
+      steps: deposit
+        ? [
+            'Anmelden und unter „Unternehmensregister“ einen Auftrag anlegen.',
+            'Ausdrücklich „Hinterlegung“ wählen, nicht „Veröffentlichung“.',
+            'Die Werte aus dem Blatt in das Webformular eintragen. Eine GuV gehört nicht hinein.',
+            'Bestätigen, dass zwei der drei Größenmerkmale nicht überschritten sind.',
+            'Absenden und die Bestätigung hier hochladen.',
+          ]
+        : [
+            'Anmelden und unter „Unternehmensregister“ einen Auftrag zur Offenlegung anlegen.',
+            small
+              ? 'Bilanz und Anhang hochladen. Die GuV gehört nicht hinein.'
+              : 'Bilanz, GuV, Anhang, Lagebericht und Bestätigungsvermerk hochladen.',
+            'Absenden und die Bestätigung hier hochladen.',
+          ],
       files: [
         { name: 'ausfuellblatt-register.pdf', label: 'Werte für das Formular' },
         { name: 'bilanz-hinterlegung.pdf', label: 'Verkürzte Bilanz' },
       ],
-    }),
-  ];
-  return list.map((p, i) => ({ ...p, order: i + 1 }));
+    });
+  }
 }

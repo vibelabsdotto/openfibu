@@ -11,6 +11,7 @@ import {
 import type { Answers } from './questions';
 import { annualStatements, type AccountBalance } from './statements';
 import { corporateTaxes } from './taxes';
+import { firstTraits } from './traits';
 
 const eur = (value: number) => toMinor(value);
 const account = (
@@ -101,6 +102,10 @@ const second = (answers: Answers): FormInput => {
       own_property_tax: null,
     }),
     answers,
+    traits: firstTraits(true),
+    taxable: true,
+    charity: null,
+    partner_income: [],
   };
 };
 const LATER: Answers = {
@@ -212,6 +217,8 @@ describe('forms of a corporation', () => {
       company,
       statements,
       previous: null,
+      basis: '',
+      appendix_ready: null,
       notes: ['Keine Haftungsverhältnisse.'],
       size_class: 'micro' as const,
       adopted_on: null,
@@ -225,6 +232,6 @@ describe('forms of a corporation', () => {
     expect(
       registerForm({ ...input, adopted_on: '2027-03-02', size_class: 'small' })
         .issues[0].code,
-    ).toBe('deposit_not_allowed');
+    ).toBe('appendix_missing');
   });
 });

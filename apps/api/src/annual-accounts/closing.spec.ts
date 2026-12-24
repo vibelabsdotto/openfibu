@@ -7,6 +7,7 @@ import {
 } from './closing';
 import type { Answers } from './questions';
 import type { AccountBalance } from './statements';
+import { firstTraits } from './traits';
 
 const eur = (value: number) => toMinor(value);
 
@@ -93,7 +94,11 @@ const founding = (books: Books): ClosingFacts => ({
   share_capital: eur(1_000),
   trade_tax_rate: 410,
   allowances: { corporate: 0, trade: 0 },
-  has_quarter_reserve: true,
+  traits: firstTraits(true),
+  owners: [],
+  unassigned_capital: [],
+  reserve_rule: { rate: null, minimum: null, cap_rate: null },
+  charity: null,
   dates: DATES,
   stored_size: null,
   balances: balances(books),
