@@ -357,7 +357,12 @@ describe('closing without a balance sheet', () => {
 
   it('leaves a charitable body below the limit without tax', () => {
     const c = composeCashClosing(
-      facts({ ...body, euer: null, charity: charity(50_000) }),
+      facts({
+        ...body,
+        euer: null,
+        charity: charity(50_000),
+        answers: { ...facts().answers, statute_known: true },
+      }),
     );
     expect(c.taxes).toBeNull();
     expect(c.packages.map((p) => p.key)).toEqual([
@@ -367,6 +372,7 @@ describe('closing without a balance sheet', () => {
     ]);
     const kst = c.forms.find((f) => f.key === 'corporate_tax')!;
     expect(kst.sheets.map((s) => s.part)).toEqual(['KSt 1', 'Anlage Gem']);
+    expect(kst.sheets[1].lines.find((l) => l.line === '6')?.value).toBe('Ja');
     expect(c.signature?.document).toBe('kassenbericht.pdf');
   });
 

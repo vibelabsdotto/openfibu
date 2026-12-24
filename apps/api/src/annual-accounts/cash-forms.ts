@@ -628,7 +628,7 @@ export function bodyTaxForm(
         ),
         row(
           null,
-          `Einnahmen aus Betrieben und Zweckbetrieben über ${charity.business_limit / 10_000} €`,
+          `Einnahmen aus Betrieben und Zweckbetrieben über ${(charity.business_limit / 10_000).toLocaleString('de-DE')} €`,
           above === null ? null : above ? 'Ja' : 'Nein',
           'Bereiche',
           { ...official, note: 'Teilseite 3' },
