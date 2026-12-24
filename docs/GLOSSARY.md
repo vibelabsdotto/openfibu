@@ -135,6 +135,7 @@ Rechnungsbetrag, bereits buchhalterisch realisierter Betrag und Zahlungsstand si
 - **Rumpfjahr:** Geschäftsjahr mit weniger als zwölf Monaten, zum Beispiel nach der Gründung oder bei einem Wechsel des Geschäftsjahres.
 - **Auflösung:** Zeit vom Beschluss, die Firma zu beenden, bis alles verkauft, bezahlt und verteilt ist. Sie beginnt mit einer Eröffnungsbilanz und endet mit der **Schlussbilanz**.
 - **Buchungsvorschlag:** berechnete Abschlussbuchung, zum Beispiel Rückstellung, Steuern oder Rücklage. Er ist erst nach Auftrag ein Entwurf und erst nach der Periodensperre festgeschrieben.
+- **Abschluss ohne Bilanz:** derselbe geführte Weg für Unternehmen mit EÜR oder einfachen Aufzeichnungen. **Ausfüllblatt** nennt je Vordruck Zeile, Wert und Herkunft; eingetragen wird es in Mein ELSTER.
 - **Mappe:** alles, was ein Empfänger braucht, mit Ort, Frist, Zugang und Schritten.
 - **Einreichung:** Vermerk, dass eine Mappe außerhalb von OpenFibu abgegeben wurde, mit Datum, Beleg und den eingereichten Dateien. Sie ist keine Bestätigung der Behörde.
 

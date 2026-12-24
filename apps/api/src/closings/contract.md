@@ -1,6 +1,6 @@
 # Annual closing contract
 
-Two stages share the same tables, versions, events and hashes. The guided closing covers every legal form that draws up a balance sheet, by the properties of the form catalogue (`annual-accounts/traits.ts`). Every other tenant keeps the preparation package below, unchanged. Old versions stay readable as they were written.
+Two stages share the same tables, versions, events and hashes. The guided closing covers every legal form that draws up a balance sheet, by the properties of the form catalogue (`annual-accounts/traits.ts`). Companies without one get the same closing with other papers, see "Without a balance sheet". Every other tenant keeps the preparation package below, unchanged. Old versions stay readable as they were written.
 
 ## Guided closing of a fiscal year
 
@@ -30,7 +30,18 @@ Files: `years/:year/files/:name` (draft), `:id/files/:name` (frozen version), `s
 
 `submission_ready` is true only when every item is settled, every needed package is ready and the current version is signed. Only the E-Bilanz can be transmitted, by the owner in a web session (`ebilanz/`, docs/CONTRACT.md section E-Bilanz). After a correction every needed package is asked for again, also when its files did not change.
 
-Not covered: insurance associations (`insurance_unsupported`), the E-Bilanz of a KGaA, of a company that opted for corporate tax, of a branch and of single businesses of a body, special and supplementary balance sheets (asked for, stay open), the notes (Anhang), E-Bilanz and VAT return for years without a stored taxonomy or form (`can_skip`; a skip from before the taxonomy was stored stays valid and can be taken back), confirmed rounding of the trade tax base amount.
+Not covered: insurance associations (`insurance_unsupported`), the E-Bilanz of a KGaA, of a company that opted for corporate tax, of a branch and of single businesses of a body, special and supplementary balance sheets (asked for, stay open), the notes (Anhang), E-Bilanz and VAT return for years without a stored taxonomy or form (`can_skip`; a skip from before the taxonomy was stored stays valid and can be taken back).
+
+### Without a balance sheet
+
+`kind:'cash'` marks the response and the frozen `annual`; versions without `kind` have a balance sheet. Composed by `composeCashClosing` from `cash-facts.ts`, which reads the cash report, areas, reserves and community plans inside the same transaction. `base()` in `annual.service.ts` holds everything both kinds share. Instead of `statements`, `proposals` and `resolution` it carries:
+
+- `profit` (lines of the Anlage EÜR, null where no profit is taxed), `entries`, `entry_rules`, `partner_amounts`, `partners` with their shares, `register` and `asset_groups`, `withdrawals`, `contributions`
+- `charity` (areas, reserves, limits) or `community` (resolved annual statement)
+- `taxes`: trade tax only, unless the company itself owes corporate tax
+- `signature`: the document to sign with `label`, `title`, `text`, or null. With null a frozen version can be handed in at once; `POST :id/submissions` then checks that it is the newest and still matches the books.
+
+Inputs: `answers`, `euer_lines`, `partner_amounts`, `account_positions` (`{account: asset group}`). Balance-sheet-only steps return `409 closing_without_balance_sheet`. `frozen_tax_rules` keeps the rounding of the trade tax base a version was frozen with, for both kinds.
 
 ## Preparation package (v1)
 

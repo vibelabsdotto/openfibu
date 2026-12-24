@@ -230,7 +230,7 @@ Die tatsächliche Steuerübermittlung ist laut ausdrücklicher Nutzerentscheidun
 
 ### Geführter Jahresabschluss
 
-Für jede Unternehmensform, die eine Bilanz aufstellt, führt `/v1/closings/years/:year` durch den Abschluss: Arbeitsliste, Fragen, Buchungsvorschläge, Unterlagen und eine Mappe je Empfänger. Ablauf, Felder und Fehler stehen in [closings/contract.md](../apps/api/src/closings/contract.md). Verbindlich gilt:
+Für jede Unternehmensform mit Bilanz und die Formen unter „Ohne Bilanz“ führt `/v1/closings/years/:year` durch den Abschluss: Arbeitsliste, Fragen, Buchungsvorschläge, Unterlagen und eine Mappe je Empfänger. Ablauf, Felder und Fehler stehen in [closings/contract.md](../apps/api/src/closings/contract.md). Verbindlich gilt:
 
 - Zahlen kommen aus festgeschriebenen Buchungen. Eine fehlende Angabe steht als fehlend da und sperrt Mappe und Unterschrift. Nichts wird still auf null gesetzt.
 - Was ein Abschluss verlangt, folgt aus Eigenschaften des Formenkatalogs (`annual-accounts/traits.ts`), nie aus einem Vergleich einzelner Formen: Kapital, Rücklage, wer die Steuer zahlt, Gewerbesteuer, Größenklassen, Offenlegung, Organe, gemeinnützig, in Auflösung.
@@ -265,7 +265,7 @@ Quellen der Mappen und Formularzeilen:
 
 Der Gewerbesteuer-Messbetrag wird ab 2026 auf volle Euro abgerundet (R 14.1 Satz 3 GewStR 2009, GewStH 2024; `taxes.rules_version` `corporate-tax-2026-v2`). Frühere Jahre und Abschlüsse, die mit `corporate-tax-2026-v1` festgehalten wurden, behalten ihre Zahlen. Den Freibetrag nach § 24 KStG bekommt auch der VVaG (R 24 Abs. 1 Satz 2 KStR).
 
-Die Formulare für Körperschaftsteuer und Gewerbesteuer 2026 waren am 24.12.2026 noch nicht veröffentlicht. Die Zeilen stammen aus 2025 und sind im Ausfüllblatt so gekennzeichnet. Jede Zeile trägt `evidence`: `official`, `secondary` oder `unresolved`. Nicht belegt ist, ob der Gewerbesteuermessbetrag vor dem Hebesatz gerundet wird; gerechnet wird ungerundet.
+Die Formulare für Körperschaftsteuer und Gewerbesteuer 2026 waren am 24.12.2026 noch nicht veröffentlicht. Die Zeilen stammen aus 2025 und sind im Ausfüllblatt so gekennzeichnet. Jede Zeile trägt `evidence`: `official`, `secondary` oder `unresolved`.
 
 ### E-Bilanz
 
@@ -286,6 +286,31 @@ Der Abschluss ist die einzige Quelle. Die E-Bilanz rechnet nichts neu, sie ordne
 - Ein weiterer Datenbestand bekommt einen eigenen Umschlag (`envelope.ts`) und nutzt `ebilanz/eric.ts` unverändert. Er braucht einen eigenen Auftrag.
 
 Nicht abgedeckt und als Fehler gemeldet: Überleitung zur Steuerbilanz bei Personengesellschaften, Sonder- und Ergänzungsbilanzen, Gesellschafterliste der Kapitalgesellschaften (bleibt leer).
+
+#### Ohne Bilanz
+
+Derselbe Endpunkt, dieselben Stände und Einreichungen für Selbstständige, Kleingewerbe, GbR, PartG, Land- und Forstwirte im Kalenderjahr, gemeinnützige Vereine und Stiftungen, WEG und Betriebe gewerblicher Art. Die Antwort trägt `kind: 'cash'`. Welche Unterlagen nötig sind, folgt aus Katalog und Profil (`cashSupport`, `composeCashClosing`).
+
+| Unternehmen | Mappen | Unterschrift (`signature`) |
+| --- | --- | --- |
+| Einzelperson | Anlage EÜR, Anlage G, S oder L, Gewerbesteuer, Umsatzsteuer | keine |
+| Personengesellschaft | Anlage EÜR, Feststellungserklärung mit Gewinnverteilung, Gewerbesteuer, Umsatzsteuer | keine |
+| Gemeinnützig | Rechenschaftsbericht für die Versammlung, KSt 1 mit Anlage Gem, über 50.000 € im wirtschaftlichen Betrieb auch EÜR und Gewerbesteuer, Umsatzsteuer | Kassenbericht |
+| WEG | Jahresabrechnung mit Vermögensbericht, Umsatzsteuer nur bei Verzicht auf die Befreiung | keine |
+
+- Zahlen kommen aus `/v1/euer`, den Bereichen, Rücklagen und WEG-Plänen. Ein Konto ohne Formularzeile und eine Buchung, die der Bericht nicht zählen kann, sperren den Abschluss.
+- `PUT …/inputs` kennt hier zusätzlich `euer_lines` (Beträge ohne Zahlung, etwa Fahrten, Homeoffice, Zahlungen um den Jahreswechsel, Investitionsabzugsbetrag), `partner_amounts` (`{partner_id,prior,special,share}`: Vorab-Anteil, Sonderbetriebsergebnis, abweichender Anteil) und `account_positions` als Anlagegruppe je Konto. Eine leere Liste heißt: es gibt nichts.
+- `signature: null` heißt: Nach dem Festhalten kann eingereicht werden. Sonst wird zuerst das genannte Dokument unterschrieben abgelegt.
+- Vorschläge und E-Bilanz gibt es nur mit Bilanz (`409 closing_without_balance_sheet`).
+- Nicht unterstützt, mit Grund in der Antwort: `asset_management_unsupported` (Anlage V, KAP), `partial_taxation_unsupported` (Vereine, Stiftungen und Parteien ohne Gemeinnützigkeit), `fiscal_year_unsupported` (Geschäftsjahr nicht ab Januar, auch Juli bis Juni in der Landwirtschaft), `liquidation_unsupported`, `corporate_tax_option_unsupported`, `profit_method_unsupported`. Formulare für die Anlage EÜR sind nur für 2026 hinterlegt.
+- Nicht berechnet, wird abgefragt oder genannt: Zerlegung der Gewerbesteuer, geschätzter Gewinn nach § 64 Abs. 5 und 6 AO, Kapitalertragsteuer nach § 20 Abs. 1 Nr. 10 Buchst. b EStG, Aufgabe oder Verkauf des Betriebs. Die Anlage AVEÜR des wirtschaftlichen Betriebs füllt der Verein selbst aus.
+
+| Vordruck | Quelle | `evidence` |
+| --- | --- | --- |
+| Anlage EÜR und AVEÜR 2026 | BMF vom 01.09.2026, IV C 6 - S 2142/00024/010/001 | `official` |
+| ESt 1 B 2026 mit Anlage FB, FE-L, FE-G, FE-S | [ELSTER-Hilfe 2026](https://www.elster.de/eportal/helpGlobal?themaGlobal=help_fein_2026) | `official` |
+| KSt 1, Anlage Gem und GK 2025 | Oberfinanzdirektion Nordrhein-Westfalen, „Mein ELSTER für Vereine“ | `official` |
+| Anlage G, S und L 2025 | Verlagsanleitung | `secondary` |
 
 ### Noch erforderliche fachliche Abläufe
 
