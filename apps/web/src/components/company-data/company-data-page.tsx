@@ -12,6 +12,7 @@ import { toast } from "@/components/ui/toast";
 const ContactDrawer = lazy(() => import("./contact-drawer").then(module => ({default: module.ContactDrawer})))
 const ProductDrawer = lazy(() => import("./product-drawer").then(module => ({default: module.ProductDrawer})))
 import { CompanyDataTable, type CompanyArea } from "./company-data-table";
+import { OverlaySuspense } from "@/components/overlay-suspense";
 import { useCompanyData } from "./use-company-data";
 import { RemovalRecovery } from "@/components/removal/removal-workflow";
 import { type InvoiceOwner } from "@/lib/invoice-api";
@@ -99,6 +100,7 @@ export function CompanyDataPage({ userId, owner, initialTab }: { userId: string;
                   area={area.value}
                   data={resource.rows}
                   loading={resource.loading}
+                  refreshing={resource.refreshing}
                   owner={owner}
                   onRemoved={(id) => removed(area.value, id)}
                   finalFocus={finalFocus}
@@ -111,13 +113,13 @@ export function CompanyDataPage({ userId, owner, initialTab }: { userId: string;
           );
         })}
       </Tabs>
-      {selection && (selection.area === "products" ? (
+      {selection && <OverlaySuspense>{selection.area === "products" ? (
         <ProductDrawer key={`${userId}:product:${selection.id ?? "new"}`} productId={selection.id} userId={userId} opener={selection.opener}
           onClosed={() => setSelection(null)} onSaved={saved} onRemoved={(id) => removed("products", id)} finalFocus={finalFocus} />
       ) : (
         <ContactDrawer key={`${userId}:contact:${selection.id ?? "new"}`} contactId={selection.id} userId={userId} opener={selection.opener}
           onClosed={() => setSelection(null)} onSaved={saved} onRemoved={(id) => removed("contacts", id)} finalFocus={finalFocus} />
-      ))}
+      )}</OverlaySuspense>}
     </div>
   );
 }

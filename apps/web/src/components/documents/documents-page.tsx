@@ -8,7 +8,6 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
   FileTextIcon,
-  RefreshCwIcon,
   SearchIcon,
   UploadIcon,
   XIcon,
@@ -65,6 +64,8 @@ import {
 } from "@/lib/document-api"
 import { type DocumentRecord, type DocumentView } from "@/lib/documents"
 const DocumentDrawer = lazy(() => import("./document-drawer").then(module => ({default: module.DocumentDrawer})))
+import { RefreshButton } from "@/components/refresh-button"
+import { OverlaySuspense } from "@/components/overlay-suspense"
 import { DocumentDelete, type DocumentDeleteGuard } from "./document-delete"
 import {
   documentTableColumns,
@@ -106,7 +107,8 @@ export function DocumentsPage({ userId }: { userId: string }) {
   const sessionStatus =
     session.isPending && !liveUser
       ? "pending"
-      : !session.error && liveUser?.id === userId && liveUser.tenantId && !liveUser.disabled
+      // A 401 empties the session. Any other failed check keeps the confirmed one.
+      : liveUser?.id === userId && liveUser.tenantId && !liveUser.disabled
         ? "ready"
         : "invalid"
   const sessionOwnerKey =
@@ -468,15 +470,7 @@ function DocumentsWorkspace({ userId, sessionOwnerKey, sessionStatus }: {
                 <XIcon />
               </Button>
             )}
-            <Button
-              variant="outline"
-              size="icon"
-              aria-label="Belege aktualisieren"
-              disabled={loading}
-              onClick={refresh}
-            >
-              <RefreshCwIcon />
-            </Button>
+            <RefreshButton label="Belege aktualisieren" refreshing={loading} onClick={refresh} />
           </div>
         </div>
         {downloadError && (
@@ -634,14 +628,16 @@ function DocumentsWorkspace({ userId, sessionOwnerKey, sessionStatus }: {
       </section>
 
       {selection && selection.ownerKey === currentOwnerKey && (
-        <DocumentDrawer
-          documentId={selection.id}
-          userId={userId}
-          initialView={selection.view}
-          opener={selection.opener}
-          onClosed={() => { setSelection(null); refresh() }}
-          onSaved={saved}
-        />
+        <OverlaySuspense>
+          <DocumentDrawer
+            documentId={selection.id}
+            userId={userId}
+            initialView={selection.view}
+            opener={selection.opener}
+            onClosed={() => { setSelection(null); refresh() }}
+            onSaved={saved}
+          />
+        </OverlaySuspense>
       )}
     </div>
   )

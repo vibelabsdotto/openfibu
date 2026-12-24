@@ -1,8 +1,7 @@
-import { lazy } from "react"
+import { lazy, Suspense, useState } from "react"
 import { ClientOnly, useRouter } from "@tanstack/react-router"
-
-import { useState } from "react"
 import { useSearchParams } from "@/lib/navigation"
+import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { type BookkeepingOwner } from "@/lib/bookkeeping-api"
 const AssetsTab = lazy(() => import("./assets-tab").then((module) => ({ default: module.AssetsTab })))
@@ -10,6 +9,13 @@ const ClosingsSection = lazy(() => import("./closings-section").then((module) =>
 const MonthsTab = lazy(() => import("./months-tab").then((module) => ({ default: module.MonthsTab })))
 import { JournalTab } from "./journal-tab"
 
+const tabLoading = (
+  <div role="status" className="flex flex-col gap-3 rounded-xl border bg-background p-4">
+    <span className="sr-only">Bereich wird geladen</span>
+    <Skeleton className="h-9 w-64 max-w-full" />
+    <Skeleton className="h-40 w-full" />
+  </div>
+)
 const tabs = ["journal", "months", "assets", "closing"] as const
 type Tab = (typeof tabs)[number]
 /** Route contract: `?tab=months&month=YYYY-MM`, `?tab=closing`, `?booking=<id>` opens a journal entry. */
@@ -55,17 +61,23 @@ export function BookkeepingPage({ owner, year }: { owner: BookkeepingOwner; year
           <ClientOnly><JournalTab owner={owner} initialBooking={tab === "journal" ? initialBooking : null} /></ClientOnly>
         </TabsContent>
         <TabsContent value="months" className="min-w-0">
-          <MonthsTab
-            owner={owner}
-            month={tab === "months" ? month : null}
-            onMonth={(period) => navigate({ tab: "months", month: period })}
-          />
+          <Suspense fallback={tabLoading}>
+            <MonthsTab
+              owner={owner}
+              month={tab === "months" ? month : null}
+              onMonth={(period) => navigate({ tab: "months", month: period })}
+            />
+          </Suspense>
         </TabsContent>
         <TabsContent value="assets" className="min-w-0">
-          <AssetsTab owner={owner} year={year} />
+          <Suspense fallback={tabLoading}>
+            <AssetsTab owner={owner} year={year} />
+          </Suspense>
         </TabsContent>
         <TabsContent value="closing" className="min-w-0">
-          <ClosingsSection />
+          <Suspense fallback={tabLoading}>
+            <ClosingsSection />
+          </Suspense>
         </TabsContent>
       </Tabs>
     </div>

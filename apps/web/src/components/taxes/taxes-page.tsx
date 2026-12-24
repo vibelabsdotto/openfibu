@@ -2,7 +2,7 @@ import {useFilters} from "@/lib/navigation"
 
 import { useState } from "react"
 import Link from "@/lib/navigation"
-import { AlertCircleIcon, CheckIcon, FileTextIcon, InfoIcon, RefreshCwIcon } from "lucide-react"
+import { AlertCircleIcon, CheckIcon, FileTextIcon, InfoIcon } from "lucide-react"
 import { cn } from "cn"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
@@ -12,7 +12,7 @@ import { Field, FieldLabel } from "@/components/ui/field"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { RefreshButton } from "@/components/refresh-button"
 import { formatMinor } from "@/lib/format"
 import { filingState, filingSubmittedAt, kz83, type TaxMethod } from "@/lib/ustva"
 import { BalanceSection } from "./balance-section"
@@ -151,10 +151,7 @@ export function TaxesPage({ userId, initialYear, initialTab, initialPeriod }: { 
                     {report.blocking_issues.length > 0 && <Badge variant="destructive">{report.blocking_issues.length} {report.blocking_issues.length === 1 ? "Prüfhinweis" : "Prüfhinweise"}</Badge>}
                   </div>}
                   <CardAction className="flex gap-2 pt-2 col-start-1 row-span-1 row-start-auto justify-self-start @md/card-header:col-start-2 @md/card-header:row-span-3 @md/card-header:row-start-1 @md/card-header:justify-self-end @md/card-header:pt-0">
-                    <Tooltip>
-                      <TooltipTrigger render={<Button variant="outline" size="icon" aria-label="Neu berechnen" disabled={resource.loading} onClick={recalculate} />}><RefreshCwIcon /></TooltipTrigger>
-                      <TooltipContent>Neu berechnen</TooltipContent>
-                    </Tooltip>
+                    <RefreshButton label="Neu berechnen" hint="Neu berechnen" refreshing={resource.refreshing} onClick={recalculate} />
                     <Button id="review-ustva" className="h-auto min-h-9 max-w-full whitespace-normal" disabled={!report} onClick={(event) => openReview(event.currentTarget)}><FileTextIcon data-icon="inline-start" />{comparison ? "Formular und Quellen" : "Abgabe und Formular"}</Button>
                   </CardAction>
                 </CardHeader>

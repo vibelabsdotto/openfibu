@@ -4,7 +4,8 @@ import { useResource } from "@/lib/resources"
 
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { cn } from "cn"
-import { ArrowDownIcon, ArrowUpIcon, ArrowUpDownIcon, ChevronLeftIcon, ChevronRightIcon, FileCheckIcon, FileUpIcon, ListFilterIcon, PaperclipIcon, RefreshCwIcon, SearchIcon, XIcon } from "lucide-react"
+import { RefreshButton } from "@/components/refresh-button"
+import { ArrowDownIcon, ArrowUpIcon, ArrowUpDownIcon, ChevronLeftIcon, ChevronRightIcon, FileCheckIcon, FileUpIcon, ListFilterIcon, PaperclipIcon, SearchIcon, XIcon } from "lucide-react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -131,7 +132,7 @@ export function TransactionsTable({ today, owner, onOpenDetail, revision: extern
           <ToggleGroupItem value="open" className="text-muted-foreground aria-pressed:text-foreground">Offen</ToggleGroupItem>
         </ToggleGroup>
         <Button variant="outline" aria-expanded={expanded} aria-controls="transaction-filters" onClick={() => setExpanded((value) => !value)}><ListFilterIcon data-icon="inline-start" />Filter{panelFilters > 0 && <Badge variant="secondary">{panelFilters}</Badge>}</Button>
-        <Button variant="outline" size="icon" aria-label="Umsätze aktualisieren" disabled={loading} onClick={() => setRevision((value) => value + 1)}><RefreshCwIcon /></Button>
+        <RefreshButton label="Umsätze aktualisieren" refreshing={current.refreshing} onClick={() => setRevision((value) => value + 1)} />
         {hasFilters && <Button variant="ghost" onClick={reset}><XIcon data-icon="inline-start" />Zurücksetzen</Button>}
       </div>
     </div>
@@ -166,7 +167,7 @@ export function TransactionsTable({ today, owner, onOpenDetail, revision: extern
       <Empty className="min-h-64 rounded-xl border bg-background"><EmptyHeader><EmptyMedia variant="icon">{quick === "missing" ? <FileCheckIcon /> : <SearchIcon />}</EmptyMedia><EmptyTitle>{page > 1 ? "Keine Umsätze auf dieser Seite" : quick === "missing" && !filters.search ? "Alle Umsätze haben einen Beleg" : hasFilters ? "Keine Umsätze in dieser Auswahl" : "Noch keine Umsätze"}</EmptyTitle><EmptyDescription>{page > 1 ? "Die Liste hat sich geändert. Gehe zur ersten Seite zurück." : quick === "missing" && !filters.search ? "Hier ist gerade nichts zu tun." : hasFilters ? "Passe Suche oder Filter an." : "Rufe deine Umsätze unter Bankabruf von der Bank ab."}</EmptyDescription></EmptyHeader>{page > 1 ? <Button variant="outline" onClick={() => setPage(1)}>Erste Seite</Button> : hasFilters && <Button variant="outline" onClick={reset}>Filter zurücksetzen</Button>}</Empty>
     ) : (
       <div className="min-w-0 overflow-hidden rounded-xl border bg-background">
-          <Table className="table-fixed" aria-label="Erfasste Umsätze" aria-busy={loading}>
+          <Table className="table-fixed" aria-label="Erfasste Umsätze" aria-busy={current.refreshing}>
             <TableHeader><TableRow>
               <TableHead className="pl-4">Umsatz</TableHead>
               <TableHead className="hidden w-28 lg:table-cell" aria-sort={sorting.column === "booking_date" ? sorting.direction === "asc" ? "ascending" : "descending" : undefined}>{sortHeader("booking_date", "Datum")}</TableHead>

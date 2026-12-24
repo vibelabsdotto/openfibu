@@ -1,11 +1,11 @@
-import { lazy } from "react"
+import { lazy, Suspense } from "react"
 import { useResource } from "@/lib/resources"
 import {confirmedRead} from "@/lib/session-check"
 import {useRouter} from "@tanstack/react-router"
 
 import { usePathname, useSearchParams } from "@/lib/navigation"
 import { useEffect, useMemo, useRef, useState } from "react"
-import { ChevronLeftIcon, ChevronRightIcon, DownloadIcon, LandmarkIcon, RefreshCwIcon } from "lucide-react"
+import { ChevronLeftIcon, ChevronRightIcon, DownloadIcon, LandmarkIcon } from "lucide-react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -23,6 +23,8 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { toast } from "@/components/ui/toast"
 import { RemovalRecovery } from "@/components/removal/removal-workflow"
 import { formatDateTime } from "@/lib/format"
+import { RefreshButton } from "@/components/refresh-button"
+import { OverlaySuspense } from "@/components/overlay-suspense"
 import { BankingRowMenu } from "./banking-row-menu"
 const BankingSettings = lazy(() => import("./banking-settings").then(module => ({default: module.BankingSettings})))
 import {
@@ -155,11 +157,11 @@ export function TransactionsPage({ userId, today }: { userId: string; today: str
             )}
           </TabsContent>
           <TabsContent value="connections" className="min-w-0">
-            {tab === "connections" && <BankingSettings />}
+            {tab === "connections" && <Suspense fallback={<BankingLoading label="Bankzugänge werden geladen" />}><BankingSettings /></Suspense>}
           </TabsContent>
         </Tabs>
       )}
-      {shown && shown.ownerKey === ownerKey && !access.invalidated && owner?.userId === userId && <TransactionDrawer key={`${ownerKey}:${shown.id}`} owner={owner} bankId={shown.id} opener={shown.opener} intent={shown.intent} onChanged={() => setRevision((value) => value + 1)} onClosed={closeDrawer} />}
+      {shown && shown.ownerKey === ownerKey && !access.invalidated && owner?.userId === userId && <OverlaySuspense><TransactionDrawer key={`${ownerKey}:${shown.id}`} owner={owner} bankId={shown.id} opener={shown.opener} intent={shown.intent} onChanged={() => setRevision((value) => value + 1)} onClosed={closeDrawer} /></OverlaySuspense>}
     </div>
   )
 }
@@ -304,13 +306,13 @@ function OwnerTransactions({ userId, owner, status, today, linkedImport, onLinke
               <ToggleGroupItem value="active" className="text-muted-foreground aria-pressed:text-foreground">Aktiv</ToggleGroupItem>
               <ToggleGroupItem value="archive" className="text-muted-foreground aria-pressed:text-foreground">Zurückgenommen</ToggleGroupItem>
             </ToggleGroup>
-            <Button variant="outline" size="icon" aria-label="Importe aktualisieren" disabled={history.loading} onClick={() => setRevision((value) => value + 1)}><RefreshCwIcon /></Button>
+            <RefreshButton label="Importe aktualisieren" refreshing={history.refreshing} onClick={() => setRevision((value) => value + 1)} />
           </div>
         </div>
         {history.error ? (
           <Alert variant="destructive"><AlertTitle>Importe nicht geladen</AlertTitle><AlertDescription><p>{history.error}</p><Button variant="outline" className="w-fit" onClick={() => setRevision((value) => value + 1)}>Erneut laden</Button></AlertDescription></Alert>
         ) : history.loading && !history.data ? <BankingLoading label="Importe werden geladen" /> : history.data?.items.length ? (
-          <div className="min-w-0 rounded-xl border bg-card" aria-busy={history.loading}>
+          <div className="min-w-0 rounded-xl border bg-card" aria-busy={history.refreshing}>
             <Table><TableHeader><TableRow><TableHead>Abruf</TableHead><TableHead>Zeitraum</TableHead><TableHead>Status</TableHead><TableHead>Umsätze</TableHead><TableHead><span className="sr-only">Aktion</span></TableHead></TableRow></TableHeader>
               <TableBody>{history.data.items.map((run) => <TableRow key={run.id} data-import-row={run.id} data-state={run.id === markedImport ? "selected" : undefined} aria-current={run.id === markedImport ? "true" : undefined}>
                 <TableCell className="max-w-64 whitespace-normal wrap-anywhere"><span className="block font-medium">{run.connection_name}</span><span className="text-xs text-muted-foreground">{formatDateTime(run.created_at)}</span></TableCell>
@@ -334,12 +336,12 @@ function OwnerTransactions({ userId, owner, status, today, linkedImport, onLinke
           </div>
         )}
       </section>
-      {operation && status.configured && <BankingOperationDialog key={`sync:${operation.connection.id}`} userId={userId} owner={owner} connection={operation.connection} action="sync" sync={operation.sync} onClose={() => { setOperation(null); fetchButton.current?.focus() }} onSuccess={(result) => {
+      {operation && status.configured && <OverlaySuspense><BankingOperationDialog key={`sync:${operation.connection.id}`} userId={userId} owner={owner} connection={operation.connection} action="sync" sync={operation.sync} onClose={() => { setOperation(null); fetchButton.current?.focus() }} onSuccess={(result) => {
         setOperation(null)
         setRevision((value) => value + 1)
         if (result.empty) toast.add({ title: "Keine Umsätze im gewählten Zeitraum", description: "Der Abruf hat geklappt, es gibt nichts zu übernehmen.", type: "info", timeout: 5000 })
         if (result.importDetail && fetchButton.current) openPreview(result.importDetail.id, fetchButton.current)
-      }} />}
+      }} /></OverlaySuspense>}
       {preview?.open && <ImportPreview key={preview.id} userId={userId} owner={owner} importId={preview.id} filters={preview.filters} opener={preview.opener ?? (() => linkedImportOpener(preview.id))} onOpenTransaction={(id) => { onOpenTransaction(id, preview.opener ?? document.getElementById("import-history-title") ?? document.body); setPreview((current) => current ? { ...current, open: false } : null) }} onFiltersChange={(filters) => setPreview((current) => current ? { ...current, filters } : null)} onClose={() => { setPreview((current) => current ? { ...current, open: false } : null); if (linkedImport) onLinkedImportClosed() }} onRestored={() => { setRevision((value) => value + 1); onCommitted() }} onDiscarded={() => setRevision((value) => value + 1)} onCommitted={(_detail, count) => {
    toast.add({ title: count === 1 ? "1 Umsatz übernommen" : `${count} Umsätze übernommen`, description: "Ordne jetzt Belege zu und verbuche die Umsätze.", type: "success", timeout: 5000 })
    setRevision((value) => value + 1)

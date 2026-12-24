@@ -142,7 +142,7 @@ export function useCompanyData(
         return rows
   },()=>loadFailed)
   return {
-    rows:result.data ?? [], error:result.error, loading:result.loading,
+    rows:result.data ?? [], error:result.error, loading:result.loading, refreshing:result.refreshing,
     removeRow:(id:string)=>client.setQueryData<CompanyDataRow[]>(key,old=>old?.filter(row=>row.id!==id)),
   }
 }

@@ -1,14 +1,14 @@
 import { lazy } from "react"
 
-import { useState, useTransition } from "react"
-import { useQueryClient } from "@tanstack/react-query"
-import { FilePlus2Icon, RefreshCwIcon, UploadIcon } from "lucide-react"
-import { cn } from "cn"
+import { useState } from "react"
+import { useIsFetching, useQueryClient } from "@tanstack/react-query"
+import { FilePlus2Icon, UploadIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { toast } from "@/components/ui/toast"
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { RefreshButton } from "@/components/refresh-button"
 const InvoiceDrawer = lazy(() => import("@/components/invoices/invoice-drawer").then(module => ({default: module.InvoiceDrawer})))
 const DocumentDrawer = lazy(() => import("@/components/documents/document-drawer").then(module => ({default: module.DocumentDrawer})))
+import { OverlaySuspense } from "@/components/overlay-suspense"
 import { FinancialOverview } from "./financial-overview"
 import { CustomerRanking, OutstandingInvoices } from "./invoice-cards"
 import { TaxOverview } from "./tax-overview"
@@ -30,9 +30,9 @@ export function Dashboard({
   today: string
   invoices: DashboardResource<InvoiceSummary[]>
 }) {
-  const router = useQueryClient()
+  const client = useQueryClient()
   const [revision, setRevision] = useState(0)
-  const [refreshing, startTransition] = useTransition()
+  const refreshing = useIsFetching({ queryKey: ["dashboard"] }) > 0
   const [creation, setCreation] = useState<{
     kind: "invoice" | "document"
     opener: HTMLElement
@@ -44,7 +44,7 @@ export function Dashboard({
 
   function refresh() {
     setRevision((value) => value + 1)
-    startTransition(() => router.invalidateQueries({predicate:q=>q.queryKey[0]==="dashboard" && q.queryKey[2]==="invoices"}))
+    void client.invalidateQueries({ predicate: (query) => query.queryKey[0] === "dashboard" && query.queryKey[2] === "invoices" })
   }
 
   function saved(message: string) {
@@ -53,31 +53,13 @@ export function Dashboard({
   }
 
   const common = { today, revision, retry: refresh, worklist }
-  const invoiceResource: DashboardResource<InvoiceSummary[]> = refreshing
-    ? { data: null, error: null, loading: true }
-    : invoices
-  const invoiceProps = { today, retry: refresh, resource: invoiceResource }
+  const invoiceProps = { today, retry: refresh, resource: invoices }
 
   return (
     <div className="mx-auto flex w-full max-w-7xl flex-col gap-6 p-4 md:px-8 md:py-8">
       <header className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-4 lg:grid-cols-[minmax(0,1fr)_auto_auto]">
         <h1 className="min-w-0 text-2xl font-semibold tracking-tight">Übersicht</h1>
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label="Übersicht neu laden"
-                disabled={refreshing}
-                onClick={refresh}
-              />
-            }
-          >
-            <RefreshCwIcon className={cn(refreshing && "motion-safe:animate-spin")} />
-          </TooltipTrigger>
-          <TooltipContent>Neu laden</TooltipContent>
-        </Tooltip>
+        <RefreshButton variant="ghost" label="Übersicht neu laden" refreshing={refreshing} onClick={refresh} />
         <div
           aria-label="Schnellaktionen"
           role="group"
@@ -105,7 +87,7 @@ export function Dashboard({
           worklist={worklist.data}
           onCreateInvoice={(opener) => setCreation({ kind: "invoice", opener })}
         />
-        <WorkQueue worklist={worklist} invoices={invoiceResource} today={today} retry={refresh} />
+        <WorkQueue worklist={worklist} invoices={invoices} today={today} retry={refresh} />
       </div>
       <div className="grid min-w-0 gap-5 lg:grid-cols-2">
         <BankOverview {...common} />
@@ -120,7 +102,7 @@ export function Dashboard({
         <TaxOverview {...common} />
         <CustomerRanking {...invoiceProps} />
       </div>
-      {creation?.kind === "invoice" && (
+      {creation && <OverlaySuspense>{creation.kind === "invoice" ? (
         <InvoiceDrawer
           userId={userId}
           today={today}
@@ -130,8 +112,7 @@ export function Dashboard({
           onRemoved={refresh}
           finalFocus={() => document.getElementById("dashboard-create-invoice")}
         />
-      )}
-      {creation?.kind === "document" && (
+      ) : (
         <DocumentDrawer
           userId={userId}
           initialView="data"
@@ -139,7 +120,7 @@ export function Dashboard({
           onClosed={() => setCreation(null)}
           onSaved={saved}
         />
-      )}
+      )}</OverlaySuspense>}
     </div>
   )
 }

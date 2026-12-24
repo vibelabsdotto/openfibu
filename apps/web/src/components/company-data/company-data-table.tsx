@@ -31,7 +31,6 @@ import {
   PackageIcon,
   PencilIcon,
   PlusIcon,
-  RefreshCwIcon,
   SearchIcon,
   Trash2Icon,
   UserIcon,
@@ -72,7 +71,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { RefreshButton } from "@/components/refresh-button";
 import {
   Table,
   TableBody,
@@ -427,6 +426,7 @@ export function CompanyDataTable({
   area,
   data,
   loading,
+  refreshing,
   onRefresh,
   onOpen,
   onCreate,
@@ -437,6 +437,7 @@ export function CompanyDataTable({
   area: CompanyArea;
   data: CompanyDataRow[];
   loading: boolean;
+  refreshing: boolean;
   onRefresh: () => void;
   onOpen: OpenCompanyData;
   onCreate: (opener: HTMLElement) => void;
@@ -537,22 +538,7 @@ export function CompanyDataTable({
               Zurücksetzen
             </Button>
           )}
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  aria-label={`${nouns[area]} neu laden`}
-                  disabled={loading}
-                  onClick={onRefresh}
-                />
-              }
-            >
-              <RefreshCwIcon />
-            </TooltipTrigger>
-            <TooltipContent>Neu laden</TooltipContent>
-          </Tooltip>
+          <RefreshButton variant="ghost" label={`${nouns[area]} neu laden`} refreshing={refreshing} onClick={onRefresh} />
         </div>
       </div>}
       {!count ? (
@@ -588,7 +574,7 @@ export function CompanyDataTable({
             <Table
               className="table-fixed"
               aria-label={`${nouns[area]}liste`}
-              aria-busy={loading}
+              aria-busy={refreshing}
             >
               <TableHeader>
                 {table.getHeaderGroups().map((group) => (

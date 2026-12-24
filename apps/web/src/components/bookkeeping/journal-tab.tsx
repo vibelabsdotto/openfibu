@@ -4,7 +4,7 @@ import {useListFilters,useFilters} from "@/lib/navigation"
 import { Fragment, useCallback, useMemo, useRef, useState } from "react"
 import Link from "@/lib/navigation"
 import { useTable } from "@tanstack/react-table"
-import { ListFilterIcon, LockIcon, LockKeyholeIcon, LockOpenIcon, RefreshCwIcon, SearchIcon, XIcon } from "lucide-react"
+import { ListFilterIcon, LockIcon, LockKeyholeIcon, LockOpenIcon, SearchIcon, XIcon } from "lucide-react"
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -13,10 +13,11 @@ import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field
 import { Input } from "@/components/ui/input"
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { RefreshButton } from "@/components/refresh-button"
 import { accountText, lifecycleLabels, originLabels, pendingPosting, validJournal, type BookkeepingAccount, type BookkeepingOwner, type JournalList } from "@/lib/bookkeeping-api"
 import { BookkeepingPagination, BookkeepingSelect, ResourceState } from "./bookkeeping-shared"
 import { JournalTaxCatalogContext, JournalTableContext, journalColumns, journalFeatures, type JournalSort } from "./journal-columns"
+import { OverlaySuspense } from "@/components/overlay-suspense"
 const JournalDrawer=lazy(()=>import("./journal-drawer").then(module=>({default:module.JournalDrawer})))
 const PostingDialog=lazy(()=>import("./posting-dialog").then(module=>({default:module.PostingDialog})))
 import { formatMonth } from "@/lib/format"
@@ -99,7 +100,7 @@ export function JournalTab({ owner, initialBooking = null }: { owner: Bookkeepin
       <BookkeepingSelect label="Buchungsjahr" value={filters.year} options={years} onChange={(value) => filter("year", value)} />
       <Button variant="outline" aria-expanded={expanded} aria-controls="journal-filters" onClick={() => setExpanded((value) => !value)}><ListFilterIcon data-icon="inline-start" />Filter{extraCount > 0 && <Badge variant="secondary" className="tabular-nums">{extraCount}</Badge>}</Button>
       {filtered && <Button variant="ghost" onClick={reset}><XIcon data-icon="inline-start" />Zurücksetzen</Button>}
-      <Tooltip><TooltipTrigger render={<Button variant="ghost" size="icon" aria-label="Buchungen neu laden" disabled={resource.loading} onClick={refresh} />}><RefreshCwIcon /></TooltipTrigger><TooltipContent>Neu laden</TooltipContent></Tooltip>
+      <RefreshButton variant="ghost" label="Buchungen neu laden" refreshing={resource.refreshing} onClick={refresh} />
     </div>
     {expanded && <FieldGroup id="journal-filters" className="grid gap-3 rounded-xl border bg-background p-4 sm:grid-cols-2 lg:grid-cols-4">
       <Field data-invalid={invalidDates || undefined}><FieldLabel htmlFor="journal-from">Von</FieldLabel><Input id="journal-from" type="date" value={filters.from} onChange={(event) => filter("from", event.target.value)} /></Field>
@@ -123,7 +124,7 @@ export function JournalTab({ owner, initialBooking = null }: { owner: Bookkeepin
     </ResourceState>
     {valid && <BookkeepingPagination page={data.page} total={data.total} pageSize={data.page_size} label="Buchungen" disabled={resource.loading} onPage={(page) => { table.setPageIndex(page - 1) }} />}
 
-    {selection && <JournalDrawer owner={owner} bookingId={selection.id} opener={selection.opener} onClosed={closeDrawer} onSaved={() => { changed.current = true }} />}
-    {posting && <PostingDialog owner={owner} ids={posting.ids} opener={posting.opener} onClosed={() => { setPosting(null); closeOverlay() }} onSaved={() => { changed.current = true }} />}
+    {selection && <OverlaySuspense><JournalDrawer owner={owner} bookingId={selection.id} opener={selection.opener} onClosed={closeDrawer} onSaved={() => { changed.current = true }} /></OverlaySuspense>}
+    {posting && <OverlaySuspense><PostingDialog owner={owner} ids={posting.ids} opener={posting.opener} onClosed={() => { setPosting(null); closeOverlay() }} onSaved={() => { changed.current = true }} /></OverlaySuspense>}
   </div>
 }

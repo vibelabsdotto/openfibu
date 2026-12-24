@@ -8,7 +8,7 @@ export function useResource<T>(
   load: (signal: AbortSignal) => Promise<T>,
   message: (error: unknown) => string,
 ) {
-  const { data, error, isPending, refetch } = useQuery({
+  const { data, error, isPending, isFetching, refetch } = useQuery({
     queryKey: key,
     enabled: enabled && !import.meta.env.SSR,
     queryFn: ({ signal }) => load(AbortSignal.any([signal, AbortSignal.timeout(30000)])),
@@ -21,6 +21,8 @@ export function useResource<T>(
   return {
     data: enabled && !error ? (data ?? null) : null,
     error: enabled && error ? message(error) : null,
+    /** First load only; cached data stays visible during later reads. */
     loading: enabled && isPending,
+    refreshing: enabled && isFetching,
   }
 }

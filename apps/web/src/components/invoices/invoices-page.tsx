@@ -1,4 +1,5 @@
 import { lazy, Suspense } from "react"
+import { OverlaySuspense } from "@/components/overlay-suspense"
 
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { useSearchParams,useFilters } from "@/lib/navigation"
@@ -430,7 +431,7 @@ export function InvoicesPage({ userId, today, owner }: { userId: string; today: 
               <div className="min-w-0 overflow-hidden rounded-xl border bg-background">
                 <Table
                   aria-label={noun}
-                  aria-busy={resource.loading}
+                  aria-busy={resource.refreshing}
                   className="table-fixed"
                 >
                   <TableHeader>
@@ -509,7 +510,7 @@ export function InvoicesPage({ userId, today, owner }: { userId: string; today: 
               </div>
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <p role="status" className="text-sm text-muted-foreground tabular-nums">
-                  {resource.loading ? "Wird aktualisiert. " : ""}
+                  {resource.refreshing ? "Wird aktualisiert. " : ""}
                   {pageCount > 1
                     ? `${pageIndex * pageSize + 1} bis ${Math.min(currentPage * pageSize, filteredCount)} von ${filteredCount} ${noun}`
                     : `${filteredCount} ${filteredCount === 1 ? (documentType === "quote" ? "Angebot" : "Rechnung") : noun}`}
@@ -567,7 +568,7 @@ export function InvoicesPage({ userId, today, owner }: { userId: string; today: 
         </TabsContent>}
       </Tabs>
       {selection && listFocus && (
-        <Suspense fallback={<span role="status" className="sr-only">Rechnung wird geöffnet …</span>}>
+        <OverlaySuspense>
           <InvoiceDrawer
             key={`${owner.userId}:${owner.tenantId}:${owner.sessionId}:${selection.id ?? "new"}`}
             invoiceId={selection.id}
@@ -579,7 +580,7 @@ export function InvoicesPage({ userId, today, owner }: { userId: string; today: 
             onRemoved={removed}
             finalFocus={finalFocus}
           />
-        </Suspense>
+        </OverlaySuspense>
       )}
       <Drawer
         open={quoteCreate}
