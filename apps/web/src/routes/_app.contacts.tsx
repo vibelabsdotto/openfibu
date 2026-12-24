@@ -16,6 +16,7 @@ function Page() {
     <CompanyDataPage
       key={session.user.id}
       userId={session.user.id}
+      owner={session.owner}
       initialTab={tab === "products" ? "products" : "contacts"}
     />
   )

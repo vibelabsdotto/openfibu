@@ -23,7 +23,10 @@ describe("server-side session verification", () => {
   })
   it("forwards cookies only to the configured backend and disables caching", async () => {
     state.fetch.mockResolvedValue(Response.json({ session: { id: "session" }, user }))
-    expect(await getSession()).toMatchObject({ user: { id: user.id, name: user.name, email: user.email }, owner: {userId:user.id, tenantId:user.tenantId,sessionId:"session"} })
+    expect(await getSession()).toMatchObject({
+      user: { id: user.id, name: user.name, email: user.email },
+      owner: { userId: user.id, tenantId: user.tenantId, sessionId: "session" },
+    })
     expect(state.fetch).toHaveBeenCalledWith(
       "http://localhost:3120/api/auth/get-session",
       expect.objectContaining({ headers: { cookie: state.cookie }, cache: "no-store", redirect: "error" }),

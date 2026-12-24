@@ -7,6 +7,8 @@ import { gateway } from "./gateway.mjs"
 const handle = getRequestListener(start.fetch)
 const assets = sirv("dist/client", {
   etag: true,
+  brotli: true,
+  gzip: true,
   setHeaders(res, path) {
     if (/^\/?assets\/.*-[\w-]{8,}\./.test(path)) res.setHeader("Cache-Control", "public, max-age=31536000, immutable")
   },

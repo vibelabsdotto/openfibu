@@ -4,7 +4,7 @@ import react from "@vitejs/plugin-react"
 import { gateway, apiOrigin } from "./gateway.mjs"
 
 apiOrigin()
-export default defineConfig(({command}) => ({
+export default defineConfig(({ command }) => ({
   resolve: {
     alias: { "@": import.meta.dirname + "/src" },
     dedupe: ["react", "react-dom"],

@@ -1,3 +1,4 @@
+import { lazy } from "react"
 import {useListFilters,useFilters} from "@/lib/navigation"
 
 import { Fragment, useCallback, useMemo, useRef, useState } from "react"
@@ -16,8 +17,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { accountText, lifecycleLabels, originLabels, pendingPosting, validJournal, type BookkeepingAccount, type BookkeepingOwner, type JournalList } from "@/lib/bookkeeping-api"
 import { BookkeepingPagination, BookkeepingSelect, ResourceState } from "./bookkeeping-shared"
 import { JournalTaxCatalogContext, JournalTableContext, journalColumns, journalFeatures, type JournalSort } from "./journal-columns"
-import { JournalDrawer } from "./journal-drawer"
-import { PostingDialog } from "./posting-dialog"
+const JournalDrawer=lazy(()=>import("./journal-drawer").then(module=>({default:module.JournalDrawer})))
+const PostingDialog=lazy(()=>import("./posting-dialog").then(module=>({default:module.PostingDialog})))
 import { formatMonth } from "@/lib/format"
 import { monthsPath, parsePeriodOverview, type PeriodOverview } from "@/lib/periods"
 

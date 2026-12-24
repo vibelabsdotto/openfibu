@@ -14,19 +14,13 @@ const ProductDrawer = lazy(() => import("./product-drawer").then(module => ({def
 import { CompanyDataTable, type CompanyArea } from "./company-data-table";
 import { useCompanyData } from "./use-company-data";
 import { RemovalRecovery } from "@/components/removal/removal-workflow";
-import { useInvoiceOwner, type InvoiceOwner } from "@/lib/invoice-api";
+import { type InvoiceOwner } from "@/lib/invoice-api";
 
 const areas: { value: CompanyArea; label: string; create: string; created: string; saved: string }[] = [
   { value: "contacts", label: "Kontakte", create: "Kontakt anlegen", created: "Kontakt angelegt", saved: "Kontakt gespeichert" },
   { value: "products", label: "Produkte", create: "Produkt anlegen", created: "Produkt angelegt", saved: "Produkt gespeichert" },
 ];
-export function CompanyDataPage({ userId, initialTab = "contacts" }: { userId: string; initialTab?: CompanyArea }) {
-  const { owner, loading } = useInvoiceOwner(userId);
-  if (!owner) return <div className="p-4 md:p-8">{loading ? <p role="status" className="text-sm text-muted-foreground">Sitzung wird geprüft …</p>
-    : <Alert variant="destructive"><AlertTitle>Sitzung nicht bestätigt</AlertTitle><AlertDescription>Lade die Seite neu oder melde dich erneut an.</AlertDescription></Alert>}</div>;
-  return <OwnerCompanyDataPage key={`${owner.userId}:${owner.tenantId}:${owner.sessionId}`} userId={userId} owner={owner} initialTab={initialTab} />;
-}
-function OwnerCompanyDataPage({ userId, owner, initialTab }: { userId: string; owner: InvoiceOwner; initialTab: CompanyArea }) {
+export function CompanyDataPage({ userId, owner, initialTab }: { userId: string; owner: InvoiceOwner; initialTab: CompanyArea }) {
   const urlFilters = useFilters()
   const [tab, setTab] = useState<CompanyArea>(initialTab);
   const [contactRevision, setContactRevision] = useState(0);

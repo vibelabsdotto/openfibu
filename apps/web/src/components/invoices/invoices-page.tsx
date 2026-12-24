@@ -61,7 +61,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { toast } from "@/components/ui/toast"
 import { useInvoiceList } from "./use-invoice-list"
-import { invoiceError, invoiceRequest, useInvoiceOwner, type InvoiceOwner } from "@/lib/invoice-api"
+import { invoiceError, invoiceRequest, type InvoiceOwner } from "@/lib/invoice-api"
 import { RemovalRecovery } from "@/components/removal/removal-workflow"
 const InvoiceDrawer = lazy(() => import("./invoice-drawer").then(module => ({default: module.InvoiceDrawer})))
 const QuoteEditor = lazy(() => import("./quote-editor").then(module => ({default: module.QuoteEditor})))
@@ -94,19 +94,6 @@ const invoiceTabs = [
   { value: "reminders", label: "Überfällig" },
 ] as const
 type InvoiceTab = (typeof invoiceTabs)[number]["value"]
-export function InvoicesPage({
-  userId,
-  today,
-}: {
-  userId: string
-  today: string
-}) {
-  const { owner, loading } = useInvoiceOwner(userId)
-  if (!owner) return <div className="p-4 md:p-8">{loading
-    ? <div role="status" aria-label="Wird geladen" className="mx-auto flex max-w-7xl flex-col gap-6"><Skeleton className="h-8 w-48" /><Skeleton className="h-9 w-80" /><Skeleton className="h-96 w-full" /></div>
-    : <Alert variant="destructive"><AlertTitle>Sitzung nicht bestätigt</AlertTitle><AlertDescription>Lade die Seite neu. Hilft das nicht, melde dich erneut an.</AlertDescription></Alert>}</div>
-  return <OwnerInvoicesPage key={`${owner.userId}:${owner.tenantId}:${owner.sessionId}`} userId={userId} today={today} owner={owner} />
-}
 function validInvoiceTab(value: string | null): InvoiceTab | null {
   return value === "invoices" ||
     value === "quotes" ||
@@ -115,7 +102,7 @@ function validInvoiceTab(value: string | null): InvoiceTab | null {
     ? value
     : null
 }
-function OwnerInvoicesPage({ userId, today, owner }: { userId: string; today: string; owner: InvoiceOwner }) {
+export function InvoicesPage({ userId, today, owner }: { userId: string; today: string; owner: InvoiceOwner }) {
   const [headerActions, setHeaderActions] = useState<HTMLDivElement | null>(null)
   const [listFocus, setListFocus] = useState<HTMLHeadingElement | null>(null)
   const [revision, setRevision] = useState(0)
