@@ -44,7 +44,7 @@ export function Dashboard({
 
   function refresh() {
     setRevision((value) => value + 1)
-    startTransition(() => router.invalidateQueries({queryKey:["dashboard"]}))
+    startTransition(() => router.invalidateQueries({predicate:q=>q.queryKey[0]==="dashboard" && q.queryKey[2]==="invoices"}))
   }
 
   function saved(message: string) {

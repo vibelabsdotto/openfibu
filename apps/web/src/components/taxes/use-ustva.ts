@@ -3,7 +3,7 @@ import {confirmedRead} from "@/lib/session-check"
 import { useEffect, useState } from "react"
 import { authClient } from "@/lib/auth-client"
 import { currentDocumentOwner } from "@/lib/document-api"
-import { fetchUstvaYears, parseUstvaReport, ustvaUnavailableMessage, type TaxMethod, type UstvaReport } from "@/lib/ustva"
+import { fetchUstvaYears, parseUstvaReport, ustvaUnavailableMessage, type TaxMethod } from "@/lib/ustva"
 
 export function useUstva(userId: string, period: string, method: TaxMethod, revision: number) {
   const session = authClient.useSession()

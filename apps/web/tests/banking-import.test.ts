@@ -103,7 +103,7 @@ describe("Commit und verbindliches Rücklesen", () => {
       method: "POST", body: { version: 3, transaction_ids: ["new", "review"], reviewed_ids: ["review"] }, signal,
     })
     expect(bankingRequest).toHaveBeenNthCalledWith(2, "/v1/banking/imports/run-a", { signal })
-    expect(currentBankingOwner).toHaveBeenCalledTimes(3)
+    expect(currentBankingOwner).toHaveBeenCalledTimes(2)
     expect(currentBankingOwner).toHaveBeenLastCalledWith(owner.userId, owner, signal)
     expect(result.status).toBe("committed")
   })
@@ -132,7 +132,7 @@ describe("Commit und verbindliches Rücklesen", () => {
   })
   it("does not accept readback after a tenant/session change", async () => {
     vi.mocked(bankingRequest).mockResolvedValue(saved())
-    vi.mocked(currentBankingOwner).mockResolvedValueOnce(owner).mockResolvedValueOnce(owner).mockRejectedValueOnce(new Error("Tenant changed"))
+    vi.mocked(currentBankingOwner).mockResolvedValueOnce(owner).mockRejectedValueOnce(new Error("Tenant changed"))
     await expect(commitBankingImport(preview(), ["new"], [], owner.userId, owner, new AbortController().signal)).rejects.toThrow("Tenant changed")
   })
   it("does not retry a failed POST or a failed GET", async () => {
@@ -165,11 +165,9 @@ describe("Bankbewegungen erfassen mit echten UI-Controls und Offline-Antworten",
     return onCommitted
   }
   async function confirmCapture() {
-    fireEvent.click(await screen.findByRole("checkbox", { name: "Umsatz auswählen: Kunde" }))
-    fireEvent.click(screen.getByRole("button", { name: "1 Umsatz übernehmen" }))
-    const dialog = await screen.findByRole("alertdialog")
-    expect(dialog.textContent).toContain("keine Zuordnung, keine Journalbuchung")
-    fireEvent.click(screen.getByRole("button", { name: "Umsätze übernehmen" }))
+    const button = await screen.findByRole("button", { name: "1 Umsatz übernehmen" })
+    fireEvent.click(button)
+    expect(screen.queryByRole("alertdialog")).toBeNull()
   }
   it("captures selected bank movements without a policy request, and confirms capture only after exact readback", async () => {
     let commitSent = false

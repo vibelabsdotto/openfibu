@@ -17,7 +17,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import {
   allocationLabels, bankRemovalDescription, transactionReceipts, validBankDetail, validBankList,
-  type BankAccountOption, type BankTransactionDetail, type BankTransactionList,
+  type BankAccountOption, type BankTransactionDetail,
 } from "@/lib/bank-transactions"
 import { bankingError, transactionsRequest } from "@/lib/banking-api"
 import { bankingHasDocuments, bankingJournalLabels, bankingStatus, counterpartyLabel, maskCardNumbers } from "@/lib/banking-display"

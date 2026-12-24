@@ -149,7 +149,7 @@ export function TransactionsPage({ userId, today }: { userId: string; today: str
             ) : !access.status.can_manage ? (
               <Alert role="status"><AlertTitle>Bankabruf nur für Inhaber</AlertTitle><AlertDescription>Du kannst die vorhandenen Umsätze lesen. Für einen neuen Abruf wende dich an den Inhaber.</AlertDescription></Alert>
             ) : owner?.userId === userId ? (
-              <OwnerTransactions key={`${owner.userId}:${owner.tenantId}:${owner.sessionId}`} userId={userId} owner={owner} status={access.status} today={today} linkedImport={linkedImport} onLinkedImportClosed={() => navigate({ import: null })} onCommitted={() => setRevision((value) => value + 1)} onOpenTransaction={(id, opener) => setSelection({ id, opener, ownerKey })} onOpenConnections={() => setTab("connections")} />
+              <OwnerTransactions key={`${owner.userId}:${owner.tenantId}:${owner.sessionId}`} userId={userId} owner={owner} status={access.status} today={today} linkedImport={linkedImport} onLinkedImportClosed={() => navigate({ import: null })} onImported={() => {setRevision(value=>value+1); navigate({tab:null,id:null,import:null,filter:null})}} onCommitted={() => setRevision((value) => value + 1)} onOpenTransaction={(id, opener) => setSelection({ id, opener, ownerKey })} onOpenConnections={() => setTab("connections")} />
             ) : (
               <Alert variant="destructive"><AlertTitle>Keine aktive Inhaber-Sitzung</AlertTitle><AlertDescription>Melde dich erneut an, bevor du Bankdaten abrufst.</AlertDescription></Alert>
             )}
@@ -164,7 +164,7 @@ export function TransactionsPage({ userId, today }: { userId: string; today: str
   )
 }
 
-function OwnerTransactions({ userId, owner, status, today, linkedImport, onLinkedImportClosed, onCommitted, onOpenTransaction, onOpenConnections }: { userId: string; owner: BankingOwner; status: BankingStatus; today: string; linkedImport: string | null; onLinkedImportClosed: () => void; onCommitted: () => void; onOpenTransaction: (id: string, opener: HTMLElement) => void; onOpenConnections: () => void }) {
+function OwnerTransactions({ userId, owner, status, today, linkedImport, onLinkedImportClosed, onImported, onCommitted, onOpenTransaction, onOpenConnections }: { userId: string; owner: BankingOwner; status: BankingStatus; today: string; linkedImport: string | null; onLinkedImportClosed: () => void; onImported: () => void; onCommitted: () => void; onOpenTransaction: (id: string, opener: HTMLElement) => void; onOpenConnections: () => void }) {
   const [revision, setRevision] = useState(0)
   const [connectionPage, setConnectionPage] = useState(1)
   const connections = useBankingList<BankConnection>(`/v1/banking/connections?page=${connectionPage}&limit=50`, userId, owner, revision)
@@ -333,7 +333,7 @@ function OwnerTransactions({ userId, owner, status, today, linkedImport, onLinke
       {preview?.open && <ImportPreview key={preview.id} userId={userId} owner={owner} importId={preview.id} filters={preview.filters} opener={preview.opener ?? (() => linkedImportOpener(preview.id))} onOpenTransaction={(id) => { onOpenTransaction(id, preview.opener ?? document.getElementById("import-history-title") ?? document.body); setPreview((current) => current ? { ...current, open: false } : null) }} onFiltersChange={(filters) => setPreview((current) => current ? { ...current, filters } : null)} onClose={() => { setPreview((current) => current ? { ...current, open: false } : null); if (linkedImport) onLinkedImportClosed() }} onRestored={() => { setRevision((value) => value + 1); onCommitted() }} onDiscarded={() => setRevision((value) => value + 1)} onCommitted={(_detail, count) => {
    toast.add({ title: count === 1 ? "1 Umsatz übernommen" : `${count} Umsätze übernommen`, description: "Ordne jetzt Belege zu und verbuche die Umsätze.", type: "success", timeout: 5000 })
    setRevision((value) => value + 1)
-   onCommitted()
+   onImported()
  }} />}
     </div>
   )
