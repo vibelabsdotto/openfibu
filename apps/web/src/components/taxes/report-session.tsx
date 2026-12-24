@@ -16,7 +16,7 @@ export function ReportSession({ userId, children }: { userId: string; children: 
   const owner = useMemo(() => authenticatedUserId && tenantId && sessionId
     ? { userId: authenticatedUserId, tenantId, sessionId } : null, [authenticatedUserId, tenantId, sessionId])
   if (session.isPending) return <div role="status" aria-label="Anmeldung wird geprüft"><Skeleton className="h-24 w-full" /></div>
-  if (session.error || !owner || owner.userId !== userId || user?.disabled) return <Alert variant="destructive"><AlertCircleIcon /><AlertTitle>Anmeldung prüfen</AlertTitle><AlertDescription>Die Sitzung konnte nicht bestätigt werden. Bitte im ursprünglichen Konto erneut anmelden.</AlertDescription></Alert>
+  if (!owner || owner.userId !== userId || user?.disabled) return <Alert variant="destructive"><AlertCircleIcon /><AlertTitle>Anmeldung prüfen</AlertTitle><AlertDescription>Die Sitzung konnte nicht bestätigt werden. Bitte im ursprünglichen Konto erneut anmelden.</AlertDescription></Alert>
   // A changed user, tenant or session unmounts pending reads and downloads.
   return <Fragment key={ownerKey(owner)}>{children(owner)}</Fragment>
 }

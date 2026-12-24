@@ -132,7 +132,8 @@ export function useInvoiceOwner(expectedUserId: string) {
   const userId = user?.id
   const tenantId = user?.tenantId
   const sessionId = session.data?.session?.id
-  const allowed = !session.error && !user?.disabled && userId === expectedUserId
+  // A 401 empties the session. Any other failed check keeps the confirmed one.
+  const allowed = !user?.disabled && userId === expectedUserId
   const owner = useMemo(() => allowed && userId && tenantId && sessionId
     ? { userId, tenantId, sessionId } : null, [allowed, userId, tenantId, sessionId])
   return { owner, loading: session.isPending }

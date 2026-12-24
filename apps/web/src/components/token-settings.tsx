@@ -134,7 +134,8 @@ function parseNewToken(result: unknown): { id: string; token: string } | null {
 
 export function TokenSettings({ className, ...props }: React.ComponentProps<"section">) {
   const session = authClient.useSession()
-  const identity = session.error ? null : parseTokenSession(session.data)
+  // A 401 empties the session. Any other failed check keeps the confirmed one.
+  const identity = parseTokenSession(session.data)
   if (!identity) return (
     <TokenSection className={className} {...props}>
       {session.isPending ? (

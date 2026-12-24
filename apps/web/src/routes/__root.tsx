@@ -1,12 +1,13 @@
 import { createRootRouteWithContext, HeadContent, Scripts } from "@tanstack/react-router"
 import type { QueryClient } from "@tanstack/react-query"
+import type { Verified } from "@/lib/session"
 import { Toaster } from "@/components/ui/toast"
 import ErrorPage from "@/components/error-page"
 import "@fontsource-variable/geist"
 import "@fontsource-variable/geist-mono"
 import "../globals.css"
 
-export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()({
+export const Route = createRootRouteWithContext<{ queryClient: QueryClient; verified: { current: Verified | null } }>()({
   head: () => ({
     meta: [
       { charSet: "utf-8" },

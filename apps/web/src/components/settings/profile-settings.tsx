@@ -12,10 +12,12 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
 import { authClient } from "@/lib/auth-client"
+import { reloadSession } from "@/lib/session"
 
 export function ProfileSettings() {
   const session = authClient.useSession()
-  const user = session.error ? null : session.data?.user ?? null
+  // A 401 empties the session. Any other failed check keeps the confirmed one.
+  const user = session.data?.user ?? null
 
   if (session.isPending) {
     return (
@@ -62,7 +64,7 @@ function NameForm({ name, email }: { name: string; email: string }) {
         return
       }
       toast.add({ title: "Name gespeichert", type: "success", timeout: 4000 })
-      void router.invalidate()
+      void reloadSession(router)
     } catch {
       setError("Der Name ließ sich nicht speichern. Prüfe deine Verbindung und versuche es noch einmal.")
     } finally {

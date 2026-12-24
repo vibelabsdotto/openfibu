@@ -8,7 +8,7 @@ export function getRouter() {
   })
   return createRouter({
     routeTree,
-    context: { queryClient },
+    context: { queryClient, verified: { current: null } },
     defaultPreload: "intent",
     defaultPreloadStaleTime: 0,
     scrollRestoration: true,

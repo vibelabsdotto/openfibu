@@ -19,7 +19,7 @@ export function useFilings(userId: string, revision: number): FilingsResource {
   const user = session.data?.user as { id?: string; tenantId?: string; disabled?: boolean } | undefined
   const tenantId = user?.tenantId
   const sessionId = session.data?.session.id
-  const authenticated = !session.error && !user?.disabled && user?.id === userId && !!tenantId && !!sessionId
+  const authenticated = !user?.disabled && user?.id === userId && !!tenantId && !!sessionId
   const owner = useMemo(() => authenticated && tenantId && sessionId ? { userId, tenantId, sessionId } : null, [authenticated, userId, tenantId, sessionId])
   const result = useResource(["tax",owner,"filings"],revision,!!owner,async signal=>{
     if(!owner) throw Error()

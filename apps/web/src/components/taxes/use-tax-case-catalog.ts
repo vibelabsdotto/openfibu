@@ -11,7 +11,7 @@ export function useTaxCaseCatalog(userId: string, expected?: { tenantId: string;
   const user = session.data?.user as { id?: string; tenantId?: string; disabled?: boolean } | undefined
   const tenantId = user?.tenantId
   const sessionId = session.data?.session.id
-  const authorized = !session.error && !user?.disabled && user?.id === userId && !!tenantId && !!sessionId
+  const authorized = !user?.disabled && user?.id === userId && !!tenantId && !!sessionId
     && (!expected || (expected.tenantId === tenantId && (!expected.sessionId || expected.sessionId === sessionId)))
   const token = useMemo(() => ({ userId, tenantId, sessionId, authorized, revision }), [userId, tenantId, sessionId, authorized, revision])
   const [result, setResult] = useState<{ token: object; data: TaxCaseCatalog | null; error: string | null } | null>(null)

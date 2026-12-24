@@ -9,7 +9,7 @@ export function useUstva(userId: string, period: string, method: TaxMethod, revi
   const session = authClient.useSession()
   const user = session.data?.user as { id?: string; tenantId?: string } | undefined
   const identity = `${user?.id ?? ""}:${user?.tenantId ?? ""}:${session.data?.session.id ?? ""}`
-  const authorized = user?.id === userId && !!user?.tenantId && !!session.data?.session.id && !session.error
+  const authorized = user?.id === userId && !!user?.tenantId && !!session.data?.session.id
 
   const result = useResource(["tax",identity,period,method],revision,authorized,async signal=>{
         const response = await confirmedRead(fetch(`/v1/ustva/preview?${new URLSearchParams({ month: period, method })}`, {
@@ -24,7 +24,7 @@ export function useUstva(userId: string, period: string, method: TaxMethod, revi
         }
         return parseUstvaReport(await response.json(),period,method)
   }, error=>error instanceof Error && error.name==="Error" ? error.message : "Die Verbindung wurde unterbrochen. Versuche es erneut.")
-  if (!authorized) return { data: null, error: session.isPending ? null : "Die Anmeldung konnte nicht bestätigt werden. Bitte im ursprünglichen Konto erneut anmelden.", loading: session.isPending, identity }
+  if (!authorized) return { data: null, error: session.isPending ? null : "Die Anmeldung konnte nicht bestätigt werden. Bitte im ursprünglichen Konto erneut anmelden.", loading: session.isPending, refreshing: session.isPending, identity }
   return {...result,identity}
 }
 

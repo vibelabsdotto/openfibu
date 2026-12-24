@@ -65,7 +65,8 @@ function errorCode(value: unknown): string | null {
 
 export function UsersSettings() {
   const session = authClient.useSession()
-  const data: unknown = session.error ? null : session.data
+  // A 401 empties the session. Any other failed check keeps the confirmed one.
+  const data: unknown = session.data
   const user = isRecord(data) && isRecord(data.user) ? data.user : null
   const userId = user && typeof user.id === "string" ? user.id : null
   const role = user?.role === "owner" || user?.role === "member" ? user.role : null
