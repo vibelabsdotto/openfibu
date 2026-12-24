@@ -1,9 +1,9 @@
 const read = { tokenScopes: ['read'] };
 const write = { role: 'owner', tokenScopes: ['write', 'admin'] };
 const proposal = {
-  fields: ['year', 'reserves', 'advances', 'shares', 'general-partners-share', 'distribution', 'credit-to-shares', 'resolved-on', 'payout-on'],
+  fields: ['year', 'reserves', 'advances', 'shares', 'general-partners-share', 'distribution', 'credit-to-shares', 'resolved-on', 'payout-on', 'church-tax'],
   integers: ['year'],
-  json: ['reserves', 'advances', 'shares'],
+  json: ['reserves', 'advances', 'shares', 'church-tax'],
   decimals: ['general-partners-share', 'distribution'],
   booleans: ['credit-to-shares'],
 };
@@ -25,6 +25,6 @@ Beide lesen nur festgeschriebene Buchungen, --include-drafts nimmt Entwürfe daz
 
 export const APPROPRIATION_HELP = `Ergebnisverwendung, ein Ablauf für alle Rechtsformen: Vorschlag, Prüfen, Buchen, Storno.
 appropriation preview --year YYYY rechnet Vorschlag und Buchungen und schreibt nichts. Ohne weitere Angaben gilt der Vorschlag der Rechtsform. Antwort: Ergebnis, Verwendung, bookings, blockers, warnings, can_book, fingerprint.
-Beträge in EUR: --reserves '[{"key":"legal","add":1000}]' (key capital, legal, statutory, board, other, joint, purpose, free, replacement oder reallocation; add oder release), --advances und --shares '[{"partner_id":"<uuid>","amount":1000}]' (Vorabvergütung und Ergebnisanteil), --general-partners-share (nur KGaA), --distribution (brutto), --credit-to-shares true|false (Genossenschaft), --resolved-on Beschlussdatum, --payout-on Auszahlungsdatum.
+Beträge in EUR: --reserves '[{"key":"legal","add":1000}]' (key capital, legal, statutory, board, other, joint, purpose, free, replacement oder reallocation; add oder release), --advances und --shares '[{"partner_id":"<uuid>","amount":1000}]' (Vorabvergütung und Ergebnisanteil), --general-partners-share (nur KGaA), --distribution (brutto), --credit-to-shares true|false (Genossenschaft), --resolved-on Beschlussdatum, --payout-on Auszahlungsdatum, --church-tax '[{"partner_id":"<uuid>","rate":9,"community":"<Religionsgemeinschaft>"}]' (rate 0, 8 oder 9 laut Abfrage beim Bundeszentralamt für Steuern; nur Menschen, distribution.church_owners nennt sie; ohne Antwort warnt church_tax_open).
 appropriation add bucht genau die geprüften Angaben: dieselben Werte, --expected-fingerprint aus preview, --idempotency-key UUID, --document-id des Beschlusses und optional --note. Die Buchungen bleiben Entwürfe bis zur Periodensperre; ohne Beschluss als Beleg lässt sich der Monat nicht sperren. 409 appropriation_changed heißt: neu prüfen. 409 appropriation_blocked nennt die Gründe. Bei unklarem Ausgang appropriation show mit demselben Schlüssel als --id lesen.
 appropriation reverse <id> --reason (mindestens 10 Zeichen) nimmt die ganze Verwendung zurück: Entwürfe werden gelöscht, festgeschriebene Buchungen bekommen eine Gegenbuchung. Zuerst das späteste Jahr.`;

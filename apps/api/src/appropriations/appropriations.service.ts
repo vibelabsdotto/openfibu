@@ -85,6 +85,7 @@ const partnerFacts = (p: CompanyPartner): PartnerFacts & CapitalPartner => ({
   contribution_paid: minorOrNull(p.contribution_paid),
   liability_amount: minorOrNull(p.liability_amount),
   loss_participation: p.loss_participation,
+  natural_person: p.natural_person,
   joined_on: p.joined_on,
   left_on: p.left_on,
 });
@@ -100,6 +101,7 @@ const SOLE_OWNER: PartnerFacts & CapitalPartner = {
   contribution_paid: null,
   liability_amount: null,
   loss_participation: true,
+  natural_person: true,
   joined_on: null,
   left_on: null,
 };
@@ -123,6 +125,15 @@ const requestOf = (dto: AppropriationPreviewDto): AppropriationRequest => ({
   credit_to_shares: dto.credit_to_shares ?? false,
   resolved_on: dto.resolved_on ?? null,
   payout_on: dto.payout_on ?? null,
+  ...(dto.church_tax?.length
+    ? {
+        church_tax: dto.church_tax.map((c) => ({
+          partner_id: c.partner_id,
+          rate: c.rate,
+          community: c.community ?? '',
+        })),
+      }
+    : {}),
 });
 
 type Wanted = Pick<YearQueryDto, 'year' | 'ends_on'>;

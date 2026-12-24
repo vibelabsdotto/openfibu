@@ -37,7 +37,8 @@ export type CapitalAccounts = {
 
 export type ReserveLine = { key: string; label: string; account: string; balance: number; add: number; release: number; required: number; basis: string | null; can_add: boolean; can_release: boolean }
 export type PartnerLine = { partner_id: string | null; name: string; role: string; weight: number; advance: number; rounding: number; share: number; total: number; bookings: { account: string; amount: number }[] }
-export type RecipientLine = { partner_id: string | null; name: string; gross: number; capital_gains_tax: number; solidarity: number; net: number }
+export type RecipientLine = { partner_id: string | null; name: string; gross: number; capital_gains_tax: number; solidarity: number; church_tax: number; church_rate: ChurchRate; church_community: string; net: number }
+export type ChurchRate = 0 | 8 | 9
 export type PlannedBooking = { date: string; debit: string; credit: string; amount: number; text: string }
 export type Proposal = {
   supported: boolean
@@ -52,7 +53,7 @@ export type Proposal = {
   share_basis: "agreed" | "contributions" | "heads" | "manual" | null
   partners: PartnerLine[]
   general_partners_share_possible: boolean
-  distribution: { possible: boolean; credit_to_shares_possible: boolean; amount: number; capital_gains_tax: number; solidarity: number; net: number; recipients: RecipientLine[]; remittance: { amount: number; due_on: string } | null }
+  distribution: { possible: boolean; credit_to_shares_possible: boolean; amount: number; capital_gains_tax: number; solidarity: number; church_tax: number; church_owners: { partner_id: string; name: string }[]; net: number; recipients: RecipientLine[]; remittance: { amount: number; due_on: string } | null }
   bookings: PlannedBooking[]
   blockers: Finding[]
   warnings: Finding[]
@@ -75,6 +76,7 @@ export type AppropriationInput = {
   credit_to_shares?: boolean
   resolved_on?: string | null
   payout_on?: string | null
+  church_tax?: { partner_id: string; rate: ChurchRate; community?: string }[]
 }
 
 export const reportPath = (path: string, year: number, params: Record<string, string> = {}) =>
