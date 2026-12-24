@@ -22,6 +22,7 @@ import { BookkeepingApiError, BookkeepingUiError, bookkeepingError, bookkeepingI
 import { formatDate } from "@/lib/format"
 import { formatMoney, isIsoDate, minorInput, parseMinor } from "@/lib/invoices"
 import { isPurchaseWithoutVat, sameTaxFields, taxRecord } from "@/lib/tax-model"
+import { useCompanyVat } from "@/lib/use-company-vat"
 import { deriveTax, emptyTaxInput, isPaymentPair, issueText, KontierungTaxFields, taxInputFromFields, type DerivedTax, type TaxInput } from "./kontierung-tax-fields"
 import { allocationAvailable, assertCommand, clearCommand, commandStorageKey, confirmKontierung, freeze, readCommand, requestSignal, storeCommand, useBankCommand } from "./transaction-commands"
 
@@ -97,6 +98,7 @@ export function KontierungForm({ owner, row, suggestion, opener, onSaved, onClos
   const [replayAllowed, setReplayAllowed] = useState(false)
   const { busy, error, setError, run } = useBankCommand(owner)
   const catalog = useTaxCaseCatalog(owner.userId, owner, revision)
+  const { smallBusiness, vat } = useCompanyVat()
   const accounts = useBookkeepingResource<Account[]>(owner, "/v1/skr?framework=04", revision)
   const key = commandStorageKey("kontierung", owner, row.id)
   const available = allocationAvailable(row)
@@ -145,10 +147,17 @@ export function KontierungForm({ owner, row, suggestion, opener, onSaved, onClos
   const shown = previewKey && result && "preview" in result ? result : null
   const current = fresh && "preview" in fresh ? fresh : null
 
+  /** § 15 Abs. 2 Satz 1 Nr. 1, § 19 Abs. 1 UStG: no input tax for a small business. A default, still editable. */
+  function smallBusinessTax(patch: Partial<FormValues>): Partial<FormValues> {
+    if (!smallBusiness || !patch.taxCategory) return {}
+    if (patch.taxCategory !== "small-business-sale") return { deduction: "not-deductible" }
+    const sale = vat?.defaults?.sale
+    return sale ? { ...taxInputFromFields(sale, catalog.data), taxDate: patch.taxDate ?? form.taxDate } : {}
+  }
   function change(patch: Partial<FormValues>) {
     if (pending || !storageReady) return
     setError(null)
-    setForm((before) => ({ ...before, ...patch }))
+    setForm((before) => ({ ...before, ...patch, ...smallBusinessTax(patch) }))
   }
   function applySuggestion() {
     if (!suggestion || suggestion.missing) return

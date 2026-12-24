@@ -497,7 +497,9 @@ export function InvoiceDocumentOptions({
               option.value === "domestic" || option.value === settings.tax_regime)}
           />
           <FieldDescription>
-            Ausstellen geht derzeit nur mit Umsatzsteuer im Inland. Alle Positionen stehen auf 0 %.
+            {settings.tax_regime === "small_business"
+              ? "Alle Positionen stehen auf 0 %. Ausstellen geht für Kunden in Deutschland, als ZUGFeRD oder PDF."
+              : "Ausstellen geht derzeit nur mit Umsatzsteuer im Inland. Alle Positionen stehen auf 0 %."}
           </FieldDescription>
         </>
       )}

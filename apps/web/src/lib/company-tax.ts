@@ -1,6 +1,7 @@
 import { apiFetch } from "./changes"
 import { formatMonth } from "./format"
 import type { CompanyProfile } from "./legal-forms"
+import type { TaxFields } from "./tax-model"
 import type { TaxMethod } from "./ustva"
 
 /** Types of GET /v1/deadlines and /v1/company-tax/*. Amounts there are EUR. */
@@ -33,6 +34,7 @@ export type CompanyVat = {
   date: string; profile: boolean
   status?: CompanyProfile["vat_status"]; method?: TaxMethod; period?: CompanyProfile["vat_period"]
   small_business?: SmallBusinessState | null
+  defaults?: { sale: Partial<TaxFields> | null }
   period_checks?: { year: number; stored: string; required: string | null; hint: string | null; basis: string }[]
 }
 export type TaxForecast = {

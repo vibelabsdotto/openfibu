@@ -25,6 +25,7 @@ import { PillTabsContent } from "@/components/ui/pill-tabs"
 import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
+import { useCompanyVat } from "@/lib/use-company-vat"
 import { useSession } from "@/lib/use-session"
 import { clearlyRejected, loadContacts, useInvoiceOwner } from "@/lib/invoice-api"
 import {
@@ -67,12 +68,21 @@ function formSnapshot(form: QuoteForm) {
  * the invoice drawer's PillTabs root and fills its "data" and "preview" panels;
  * without `initial` (new quote) it renders the form only.
  */
-export function QuoteEditor({
+export function QuoteEditor(props: Omit<Parameters<typeof QuoteFields>[0], "smallBusiness">) {
+  const { loading, smallBusiness } = useCompanyVat()
+  if (!props.initial && loading)
+    return <div role="status" aria-label="Angebot wird vorbereitet" className="flex flex-col gap-4 p-4 sm:p-6"><Skeleton className="h-10 w-full" /><Skeleton className="h-40 w-full" /></div>
+  return <QuoteFields {...props} smallBusiness={smallBusiness} />
+}
+
+function QuoteFields({
+  smallBusiness,
   initial,
   today,
   onSaved,
   onCancel,
 }: {
+  smallBusiness: boolean
   initial?: Quote
   today: string
   onSaved: (quote: Quote) => void
@@ -81,7 +91,7 @@ export function QuoteEditor({
   const [contacts, setContacts] = useState<InvoiceContact[] | null>(null)
   const [contactsError, setContactsError] = useState<string | null>(null)
   const [contactsRevision, setContactsRevision] = useState(0)
-  const [start, setStart] = useState(() => quoteForm(initial, today))
+  const [start, setStart] = useState(() => quoteForm(initial, today, smallBusiness))
   const [form, setForm] = useState<QuoteForm>(start)
   const [issues, setIssues] = useState<FieldIssue[]>([])
   const [formError, setFormError] = useState<string | null>(null)
@@ -346,6 +356,7 @@ export function QuoteEditor({
         onChange={(items) => update({ ...form, items })}
         issues={issues}
         disabled={locked}
+        settings={settings}
         discount={settings.discount}
         onDiscountChange={(discount) =>
           update({ ...form, document_settings: { ...settings, discount } })
