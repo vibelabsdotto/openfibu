@@ -1,8 +1,10 @@
 import type { CompanyProfile } from '../legal-forms/legal-forms.service';
+import { assessmentOf } from '../legal-forms/assessment';
 import { findLegalForm } from '../legal-forms/catalogue';
 import {
   addDays,
   fiscalYears,
+  liquidationPeriod,
   profileAt,
   taxProperties,
   type TaxProperties,
@@ -40,7 +42,8 @@ export type DeadlineProfile = Pick<
   | 'charitable_notice_date'
   | 'corporate_tax_option'
   | 'size_class'
->;
+> &
+  Partial<Pick<CompanyProfile, 'in_liquidation' | 'extras'>>;
 
 export interface Deadline {
   key: string;
@@ -84,6 +87,13 @@ export function endOfMonthAfter(date: string, months: number): string {
   );
   return d.toISOString().slice(0, 10);
 }
+
+/** One month later, on the last day of a shorter month (§ 188 Abs. 3 BGB). */
+const oneMonthAfter = (date: string): string => {
+  const last = endOfMonthAfter(date, 1);
+  const same = `${last.slice(0, 8)}${date.slice(8)}`;
+  return same > last ? last : same;
+};
 
 /** State on a date. Before the first state the first one applies back to the
  * founding, because a profile is usually entered later. */
@@ -169,6 +179,9 @@ export function computeDeadlines(
   to: string,
 ): Deadline[] {
   const { profiles } = input;
+  const winding = liquidationPeriod(profiles);
+  /** Last day of the business once its winding up is over. */
+  const ended = winding?.ended_on ?? null;
   const result: Deadline[] = [];
   const add = (
     d: Omit<Deadline, 'due_date' | 'shifted_because' | 'condition' | 'note'> & {
@@ -237,6 +250,7 @@ export function computeDeadlines(
   function vatDates(year: number) {
     for (let month = 1; month <= 12; month++) {
       const end = endOfMonthAfter(`${year}-${pad(month)}-01`, 0);
+      if (ended && ended < `${end.slice(0, 7)}-01`) continue;
       const at = stateOn(profiles, end);
       if (!at || !at.form.vat || at.profile.vat_status !== 'regular') continue;
       const { vat_period, vat_extension } = at.profile;
@@ -279,6 +293,7 @@ export function computeDeadlines(
     // extension.
     const january = stateOn(profiles, `${year}-01-31`);
     if (
+      (!ended || ended >= `${year}-01-01`) &&
       january?.form.vat &&
       january.profile.vat_status === 'regular' &&
       january.profile.vat_period === 'monthly' &&
@@ -299,6 +314,7 @@ export function computeDeadlines(
   function prepayments(year: number) {
     for (const [i, day] of ['03-10', '06-10', '09-10', '12-10'].entries()) {
       const date = `${year}-${day}`;
+      if (ended && ended < date) continue;
       const at = stateOn(profiles, date);
       if (!at) continue;
       const corporate = at.tax.income_tax === 'corporate';
@@ -321,6 +337,7 @@ export function computeDeadlines(
     }
     for (const [i, day] of ['02-15', '05-15', '08-15', '11-15'].entries()) {
       const date = `${year}-${day}`;
+      if (ended && ended < date) continue;
       const at = stateOn(profiles, date);
       if (!at || at.tax.trade_tax === 'no' || idealOnly(at)) continue;
       add({
@@ -337,6 +354,7 @@ export function computeDeadlines(
   }
 
   function annualReturns(year: number) {
+    if (ended && ended < `${year}-01-01`) return;
     const at = stateOn(profiles, `${year}-12-31`);
     if (!at) return;
     const { profile, form, tax } = at;
@@ -382,12 +400,24 @@ export function computeDeadlines(
         note,
       });
     if (form.vat && profile.vat_status === 'regular')
-      annual(
-        'vat_annual_return',
-        'vat',
-        'Umsatzsteuererklärung',
-        '§ 18 Abs. 3 UStG',
-      );
+      if (ended && ended < `${year}-12-31`)
+        add({
+          key: 'vat_annual_return',
+          category: 'vat',
+          title: 'Letzte Umsatzsteuererklärung',
+          period: String(year),
+          period_label: `${year} bis ${ended.split('-').reverse().join('.')}`,
+          statutory_date: oneMonthAfter(ended),
+          basis: '§ 18 Abs. 3 Satz 2, § 16 Abs. 3 UStG',
+          note: 'Die Firma ist beendet.',
+        });
+      else
+        annual(
+          'vat_annual_return',
+          'vat',
+          'Umsatzsteuererklärung',
+          '§ 18 Abs. 3 UStG',
+        );
     if (tax.income_tax === 'owner')
       annual(
         'income_tax_return',
@@ -402,7 +432,13 @@ export function computeDeadlines(
         `Feststellungserklärung${profile.profit_method === 'euer' ? ' mit Anlage EÜR' : ' mit E-Bilanz'}`,
         '§§ 180, 181 AO',
       );
-    if (tax.income_tax === 'corporate') {
+    // The winding up of a corporation is taxed at its end, § 11 KStG.
+    const assessed =
+      !winding?.own_years ||
+      fiscalYears(profiles, year).some(
+        (y) => assessmentOf(profiles, y).to === y.to,
+      );
+    if (tax.income_tax === 'corporate' && assessed) {
       if (profile.charitable)
         add({
           key: 'charity_tax_return',
@@ -425,7 +461,7 @@ export function computeDeadlines(
     // § 25 GewStDV: who has to file.
     const personal =
       tax.income_tax === 'owner' || tax.income_tax === 'partners';
-    if (tax.trade_tax !== 'no' && !idealOnly(at))
+    if (tax.trade_tax !== 'no' && !idealOnly(at) && assessed)
       annual(
         'trade_tax_return',
         'trade',
