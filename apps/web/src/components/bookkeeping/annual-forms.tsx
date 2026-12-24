@@ -1,8 +1,9 @@
-import { useId, useRef, useState, type FormEvent, type ReactNode } from "react"
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react"
 import { PlusIcon, Trash2Icon } from "lucide-react"
 import { BookkeepingDrawer, BookkeepingSelect } from "@/components/bookkeeping/bookkeeping-shared"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
+import { Combobox, ComboboxContent, ComboboxEmpty, ComboboxInput, ComboboxItem, ComboboxList } from "@/components/ui/combobox"
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
@@ -23,6 +24,7 @@ import {
 import type { BookkeepingOwner } from "@/lib/bookkeeping-api"
 import { createDocument } from "@/lib/document-api"
 import { documentFileIssue } from "@/lib/documents"
+import { readEBilanz, type PositionOption } from "@/lib/ebilanz"
 
 export type AnnualForm =
   | { kind: "questions"; group: "shareholders" | "other" }
@@ -203,21 +205,41 @@ function DeferralsForm({ data, ...props }: FormProps) {
 
 function AdjustmentsForm({ data, ...props }: FormProps) {
   const id = useId()
-  const [rows, setRows] = useState(() => (data.adjustments ?? []).map((a) => ({ label: a.label, amount: euros(a.amount) })))
+  const [rows, setRows] = useState(() => (data.adjustments ?? []).map((a) => ({ label: a.label, amount: euros(a.amount), position: a.position ?? "", earlier: a.earlier ? euros(a.earlier) : "" })))
+  const [positions, setPositions] = useState<PositionOption[] | null>(null)
+  useEffect(() => {
+    let active = true
+    readEBilanz(data.year, "annual").then((e) => { if (active) setPositions(e.adjustment_positions) }).catch(() => { if (active) setPositions([]) })
+    return () => { active = false }
+  }, [data.year])
   const [dirty, setDirty] = useState(false)
   const update = (next: typeof rows) => { setRows(next); setDirty(true) }
   const set = (index: number, change: Partial<(typeof rows)[number]>) => update(rows.map((row, i) => (i === index ? { ...row, ...change } : row)))
   async function save() {
-    const items = rows.map((row) => ({ label: row.label.trim(), amount: parseEuro(row.amount) }))
-    if (items.some((row) => row.amount === null)) return "Bitte jeden Betrag wie 500,00 eintragen."
+    const items = rows.map((row) => ({ label: row.label.trim(), amount: parseEuro(row.amount), ...(row.position ? { position: row.position } : {}), earlier: parseEuro(row.earlier || "0") }))
+    if (items.some((row) => row.amount === null || row.earlier === null)) return "Bitte jeden Betrag wie 500,00 eintragen."
     await saveAnnualInput(data.year, "adjustments", { items })
   }
   return <FormDrawer {...props} title="Abweichungen zur Steuerbilanz" description="Unterschiede zwischen Handelsbilanz und Steuerbilanz." dirty={dirty} save={save} saved="Abweichungen gespeichert" action={rows.length ? "Speichern" : "Es gibt keine"}>
     <p className="text-sm text-muted-foreground">Meistens gibt es keine. Eine Abweichung ist zum Beispiel eine Rückstellung für drohende Verluste, die steuerlich nicht zählt. Ein Plus erhöht den steuerlichen Gewinn, ein Minus senkt ihn.</p>
-    <RowList rows={rows} empty="Noch nichts eingetragen." add="Abweichung hinzufügen" onAdd={() => update([...rows, { label: "", amount: "" }])} onRemove={(index) => update(rows.filter((_, i) => i !== index))}>
+    <RowList rows={rows} empty="Noch nichts eingetragen." add="Abweichung hinzufügen" onAdd={() => update([...rows, { label: "", amount: "", position: "", earlier: "" }])} onRemove={(index) => update(rows.filter((_, i) => i !== index))}>
       {(row, index) => <>
         <Field><FieldLabel htmlFor={`${id}-${index}-label`}>Was weicht ab?</FieldLabel><Input id={`${id}-${index}-label`} value={row.label} onChange={(event) => set(index, { label: event.target.value })} /></Field>
-        <Field><FieldLabel htmlFor={`${id}-${index}-amount`}>Betrag in €</FieldLabel><Input id={`${id}-${index}-amount`} className="sm:max-w-48" placeholder="0,00" value={row.amount} onChange={(event) => set(index, { amount: event.target.value })} /></Field>
+        <Field>
+          <FieldLabel htmlFor={`${id}-${index}-position`}>Position der Bilanz</FieldLabel>
+          <Combobox items={positions ?? []} value={positions?.find((p) => p.position === row.position) ?? null} disabled={!positions} onValueChange={(next) => set(index, { position: next?.position ?? "" })}
+            itemToStringValue={(p) => p.position} itemToStringLabel={(p) => p.label} isItemEqualToValue={(a, b) => a.position === b.position}
+            filter={(p, query) => p.label.toLocaleLowerCase("de-DE").includes(query.toLocaleLowerCase("de-DE"))}>
+            <ComboboxInput id={`${id}-${index}-position`} className="w-full min-w-0" placeholder={positions ? "Position suchen" : "Wird geladen"} showClear />
+            <ComboboxContent><ComboboxEmpty>Keine Position gefunden.</ComboboxEmpty>
+              <ComboboxList>{(p: PositionOption) => <ComboboxItem key={p.position} value={p}><span className="min-w-0 break-words">{p.label}</span></ComboboxItem>}</ComboboxList></ComboboxContent>
+          </Combobox>
+          <FieldDescription>Die E-Bilanz zeigt die Abweichung an dieser Stelle.</FieldDescription>
+        </Field>
+        <div className="grid min-w-0 gap-4 sm:grid-cols-2">
+          <Field><FieldLabel htmlFor={`${id}-${index}-amount`}>Dieses Jahr in €</FieldLabel><Input id={`${id}-${index}-amount`} placeholder="0,00" value={row.amount} onChange={(event) => set(index, { amount: event.target.value })} /></Field>
+          <Field><FieldLabel htmlFor={`${id}-${index}-earlier`}>Aus Vorjahren in €</FieldLabel><Input id={`${id}-${index}-earlier`} placeholder="0,00" value={row.earlier} onChange={(event) => set(index, { earlier: event.target.value })} /></Field>
+        </div>
       </>}
     </RowList>
   </FormDrawer>

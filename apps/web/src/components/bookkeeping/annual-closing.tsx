@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react"
 import { ArrowRightIcon, CheckIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, CircleIcon, DownloadIcon, ExternalLinkIcon, MinusIcon, RefreshCwIcon } from "lucide-react"
 import { AnnualFormDrawer, type AnnualForm } from "@/components/bookkeeping/annual-forms"
+import { EBilanzDrawer } from "@/components/bookkeeping/ebilanz-drawer"
 import { ClosingsSection } from "@/components/bookkeeping/closings-section"
 import { ResourceState } from "@/components/bookkeeping/bookkeeping-shared"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -27,6 +28,7 @@ import {
   type AnnualYear,
 } from "@/lib/annual-closing"
 import type { BookkeepingOwner } from "@/lib/bookkeeping-api"
+import { EBILANZ_REPORT, type EBilanzReportKey } from "@/lib/ebilanz"
 import { formatDate, formatMinor } from "@/lib/format"
 import Link, { useFilters, useSearchParams } from "@/lib/navigation"
 
@@ -40,6 +42,9 @@ const FORMS: Record<string, { form: AnnualForm; label: string }> = {
   prepared: { form: { kind: "resolution" }, label: "Datum eintragen" },
   adopted: { form: { kind: "resolution" }, label: "Beschluss eintragen" },
 }
+
+/** Files kept with an E-Bilanz sent from here. */
+const SENT_FILES: Record<string, string> = { "uebermittlung.xml": "Gesendete Datei", "serverantwort.xml": "Antwort des Servers" }
 
 type Run = (key: string, work: () => Promise<unknown>, done?: string) => void
 type Open = (form: AnnualForm, opener: HTMLElement) => void
@@ -105,6 +110,7 @@ function GuidedClosing({ data, owner, onChanged }: { data: AnnualYear; owner: Bo
   const [busy, setBusy] = useState<string | null>(null)
   const [failed, setFailed] = useState<{ key: string; message: string } | null>(null)
   const [form, setForm] = useState<{ form: AnnualForm; opener: HTMLElement } | null>(null)
+  const [ebilanz, setEBilanz] = useState<{ report: EBilanzReportKey; opener: HTMLElement } | null>(null)
   const run: Run = (key, work, done) => {
     if (busy) return
     setBusy(key)
@@ -170,9 +176,10 @@ function GuidedClosing({ data, owner, onChanged }: { data: AnnualYear; owner: Bo
 
     <Section title="Einreichen">
       <ul className="flex min-w-0 flex-col gap-3">
-        {packages.map((pack) => <PackageCard key={pack.key} pack={pack} data={data} signed={signed} fileUrl={fileUrl} busy={busy} run={run} open={open} problem={problem} />)}
+        {packages.map((pack) => <PackageCard key={pack.key} pack={pack} data={data} signed={signed} fileUrl={fileUrl} busy={busy} run={run} open={open} openEBilanz={(report, opener) => setEBilanz({ report, opener })} problem={problem} />)}
       </ul>
     </Section>
+    {ebilanz && <EBilanzDrawer year={data.year} report={ebilanz.report} closing={valid ? { id: closing.id, version: closing.version, signed } : null} opener={ebilanz.opener} onClosed={() => setEBilanz(null)} onSent={onChanged} />}
 
     {form && <AnnualFormDrawer form={form.form} data={data} owner={owner} opener={form.opener} onClosed={() => setForm(null)} onSaved={onChanged} />}
   </>
@@ -260,14 +267,20 @@ function Proposal({ proposal, busy, problem, onBook }: { proposal: AnnualProposa
   </div>
 }
 
-function PackageCard({ pack, data, signed, fileUrl, busy, run, open, problem }: RowProps & { pack: AnnualPackage; signed: boolean; fileUrl: (name: string) => string }) {
+function PackageCard({ pack, data, signed, fileUrl, busy, run, open, openEBilanz, problem }: RowProps & { pack: AnnualPackage; signed: boolean; fileUrl: (name: string) => string; openEBilanz: (report: EBilanzReportKey, opener: HTMLElement) => void }) {
   const [skip, setSkip] = useState<string | null>(null)
   const key = `package:${pack.key}`
   const sent = submissionOf(data, pack.key)
   const current = !!sent && sent.closing_id === data.closing?.id
   const status = current ? "Eingereicht" : !pack.needed ? "Entfällt" : pack.ready ? "Bereit" : "Offen"
   const save = (next: "open" | "not_applicable", reason?: string) => run(key, () => saveAnnualItem(data.year, { key, status: next, ...(reason ? { reason } : {}) }))
-  const fileLabel = (name: string) => pack.files.find((file) => file.name === name)?.label ?? name
+  const fileLabel = (name: string) => pack.files.find((file) => file.name === name)?.label ?? SENT_FILES[name] ?? name
+  // The E-Bilanz has its own page to look at, check and send it. A version
+  // frozen before that has only the files for the other program.
+  const report = EBILANZ_REPORT[pack.key]
+  const own = report ? pack.files.filter((file) => file.name.endsWith(".xbrl")) : pack.files
+  const foreign = pack.files.filter((file) => !own.includes(file))
+  const record = pack.needed && pack.ready && !current && <Button size="sm" variant={report ? "outline" : "default"} disabled={!signed} onClick={(event) => open({ kind: "submit", pack }, event.currentTarget)}>Einreichung festhalten</Button>
   const older = data.submissions.filter((s) => s.kind === pack.key && s.id !== sent?.id)
   return <li className="flex min-w-0 flex-col gap-3 rounded-xl border bg-background p-4">
     <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
@@ -290,7 +303,14 @@ function PackageCard({ pack, data, signed, fileUrl, busy, run, open, problem }: 
           <p className="text-muted-foreground">Zugang: {pack.access}{pack.cost && ` Kosten: ${pack.cost}`}{pack.due_basis && ` Frist nach ${pack.due_basis}.`}</p>
         </div>
       </Disclosure>
-      {pack.ready && <Files files={pack.files} url={fileUrl} />}
+      {pack.ready && own.length > 0 && <Files files={own} url={fileUrl} />}
+      {report && pack.ready && <Disclosure title="Mit einem anderen Programm senden">
+        <div className="flex min-w-0 flex-col gap-3 text-sm">
+          <p className="text-muted-foreground">Hast du die E-Bilanz anders gesendet, lege hier das Protokoll ab.</p>
+          {!data.ebilanz_sending && foreign.length > 0 && <Files files={foreign} url={fileUrl} />}
+          <div>{record}</div>
+        </div>
+      </Disclosure>}
     </>}
     {older.length > 0 && <Disclosure title="Frühere Einreichungen"><ul className="flex min-w-0 flex-col gap-2">{older.map((s) => <li key={s.id} className="flex min-w-0 flex-col gap-2 text-sm"><span>{formatDate(s.submitted_on)}, Version {s.version}</span><Files files={s.files.map((file) => ({ name: file.name, label: fileLabel(file.name) }))} url={(name) => submissionFileUrl(s.id, name)} /></li>)}</ul></Disclosure>}
     {problem(key)}
@@ -298,7 +318,8 @@ function PackageCard({ pack, data, signed, fileUrl, busy, run, open, problem }: 
       <Field><FieldLabel htmlFor={`skip-${pack.key}`}>Wo wird das stattdessen gemacht?</FieldLabel><Input id={`skip-${pack.key}`} autoFocus maxLength={2000} value={skip} onChange={(event) => setSkip(event.target.value)} /></Field>
       <div className="flex gap-2"><Button type="submit" size="sm" disabled={!skip.trim()}>Speichern</Button><Button type="button" size="sm" variant="ghost" onClick={() => setSkip(null)}>Abbrechen</Button></div>
     </form> : <div className="flex flex-wrap items-center gap-2 empty:hidden">
-      {pack.needed && pack.ready && !current && <Button size="sm" disabled={!signed} onClick={(event) => open({ kind: "submit", pack }, event.currentTarget)}>Einreichung festhalten</Button>}
+      {report && pack.needed && <Button size="sm" variant={pack.ready && !current ? "default" : "outline"} onClick={(event) => openEBilanz(report, event.currentTarget)}>{data.ebilanz_sending && !current ? "Ansehen und senden" : "Ansehen"}</Button>}
+      {!report && record}
       {pack.needed && pack.ready && !current && !signed && <span className="text-sm text-muted-foreground">Erst festhalten und unterschreiben.</span>}
       {pack.can_skip && pack.needed && <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => setSkip("")}>Außerhalb erledigen</Button>}
       {pack.can_skip && !pack.needed && <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => save("open")}>Wieder öffnen</Button>}
