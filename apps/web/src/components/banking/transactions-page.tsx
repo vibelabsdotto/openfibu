@@ -97,7 +97,7 @@ export function TransactionsPage({ userId, today }: { userId: string; today: str
     const text = query.toString()
     void router.navigate({href:text ? `${pathname}?${text}` : pathname,replace:true,resetScroll:false})
   }
-  const setTab = (value: string) => navigate({ tab: value === "transactions" ? null : value, id: null, import: null })
+  const setTab = (value: string) => navigate({ tab: value === "transactions" ? null : value, id: null, import: null,connection:null })
   const [selection, setSelection] = useState<{ id: string; opener: HTMLElement; ownerKey: string; intent?: "document" } | null>(null)
   // Ein Link aus dem Drawer auf einen anderen Tab (etwa „Zum Bankabruf“) schließt den Drawer.
   const [shownTab, setShownTab] = useState(tab)
@@ -149,7 +149,7 @@ export function TransactionsPage({ userId, today }: { userId: string; today: str
             ) : !access.status.can_manage ? (
               <Alert role="status"><AlertTitle>Bankabruf nur für Inhaber</AlertTitle><AlertDescription>Du kannst die vorhandenen Umsätze lesen. Für einen neuen Abruf wende dich an den Inhaber.</AlertDescription></Alert>
             ) : owner?.userId === userId ? (
-              <OwnerTransactions key={`${owner.userId}:${owner.tenantId}:${owner.sessionId}`} userId={userId} owner={owner} status={access.status} today={today} linkedImport={linkedImport} onLinkedImportClosed={() => navigate({ import: null })} onImported={() => {setRevision(value=>value+1); navigate({tab:null,id:null,import:null,filter:null})}} onCommitted={() => setRevision((value) => value + 1)} onOpenTransaction={(id, opener) => setSelection({ id, opener, ownerKey })} onOpenConnections={() => setTab("connections")} />
+              <OwnerTransactions key={`${owner.userId}:${owner.tenantId}:${owner.sessionId}`} userId={userId} owner={owner} status={access.status} today={today} linkedImport={linkedImport} onLinkedImportClosed={() => navigate({ import: null })} onImported={() => {setRevision(value=>value+1); void router.navigate({to:"/transactions",replace:true})}} onCommitted={() => setRevision((value) => value + 1)} onOpenTransaction={(id, opener) => setSelection({ id, opener, ownerKey })} onOpenConnections={() => setTab("connections")} />
             ) : (
               <Alert variant="destructive"><AlertTitle>Keine aktive Inhaber-Sitzung</AlertTitle><AlertDescription>Melde dich erneut an, bevor du Bankdaten abrufst.</AlertDescription></Alert>
             )}
@@ -171,9 +171,10 @@ function OwnerTransactions({ userId, owner, status, today, linkedImport, onLinke
   const [historyPage, setHistoryPage] = useState(1)
   const [historyArchived, setHistoryArchived] = useState(false)
   const history = useBankingList<ImportSummary>(`/v1/banking/imports?page=${historyPage}&limit=${historyPageSize}${historyArchived ? "&archived=true" : ""}`, userId, owner, revision)
-  const [connectionId, setConnectionId] = useState<string | null>(null)
-  const [accountIds, setAccountIds] = useState<string[]>([])
-  const [from, setFrom] = useState(`${today.slice(0, 7)}-01`)
+  const requested=useSearchParams().get("connection")
+  const [choice, setConnectionId] = useState<string | null>(null)
+  const [selection, setAccountIds] = useState<string[]|null>(null)
+  const [startDate, setFrom] = useState<string|null>(null)
   const [to, setTo] = useState(today)
   const [submitted, setSubmitted] = useState(false)
   const [operation, setOperation] = useState<{ connection: BankConnection; sync: { account_ids: string[]; from: string; to: string } } | null>(null)
@@ -202,7 +203,16 @@ function OwnerTransactions({ userId, owner, status, today, linkedImport, onLinke
   }, [])
 
   if (invalidated) return null
+  const connected = connections.data?.items.filter(item=>item.status==="connected")??[]
+  const connectionId = choice ?? connected.find(item=>item.id===requested)?.id ?? (connected.length===1 ? connected[0].id : null)
   const connection = connections.data?.items.find((item) => item.id === connectionId)
+  const available=connection?.accounts.filter(item=>item.can_sync && item.currency==="EUR")??[]
+  const accountIds=selection??(available.length<=50?available.map(item=>item.id):[])
+  const last = available.filter(item=>accountIds.includes(item.id)).map(item=>item.last_sync_at?.slice(0,10)??"").sort()[0]
+  const defaultFrom = last && Number.isFinite(Date.parse(last)) && last<=today && Date.parse(today)-Date.parse(last)<=363*86400000
+    ? new Date(Date.parse(last)-3*86400000).toISOString().slice(0,10)
+    : today.slice(0,7)+"-01"
+  const from=startDate??defaultFrom
   const options = connections.data?.items.map((item) => ({
     value: item.id,
     label: item.status !== "connected" ? `${item.name} (nicht verbunden)` : item.name,
@@ -228,7 +238,7 @@ function OwnerTransactions({ userId, owner, status, today, linkedImport, onLinke
         <Alert role="status"><AlertTitle>Bankabruf noch nicht freigeschaltet</AlertTitle><AlertDescription>{bankingConfigurationMessage(status.reason)} Gespeicherte Importe und offene Vorschauen kannst du weiter öffnen.</AlertDescription></Alert>
       )}
       <Card className="min-w-0">
-        <CardHeader><CardTitle>Umsätze von der Bank abrufen</CardTitle><CardDescription>Die PIN fragt OpenFibu erst im nächsten Schritt ab und speichert sie nicht.</CardDescription></CardHeader>
+        <CardHeader><CardTitle>Umsätze von der Bank abrufen</CardTitle><CardDescription>Wähle Konten und Zeitraum für die Vorschau.</CardDescription></CardHeader>
         <CardContent>
           {connections.error ? (
             <Alert variant="destructive"><AlertTitle>Bankzugänge nicht verfügbar</AlertTitle><AlertDescription><p>{connections.error}</p><Button variant="outline" className="w-fit" onClick={() => setRevision((value) => value + 1)}>Erneut laden</Button></AlertDescription></Alert>
@@ -239,7 +249,7 @@ function OwnerTransactions({ userId, owner, status, today, linkedImport, onLinke
               <FieldGroup>
                 <Field data-invalid={submitted && !connection}>
                   <FieldLabel htmlFor="sync-connection">Bankzugang</FieldLabel>
-                  <Select items={options} value={connectionId} disabled={connections.loading || !!operation} onValueChange={(value) => { setConnectionId(value); setAccountIds([]); setSubmitted(false) }}>
+                  <Select items={options} value={connectionId} disabled={connections.loading || !!operation} onValueChange={(value) => { setConnectionId(value); setAccountIds(null); setFrom(null); setSubmitted(false) }}>
                     <SelectTrigger id="sync-connection" className="w-full min-w-0 sm:max-w-md" aria-invalid={submitted && !connection}><SelectValue placeholder="Bankzugang auswählen" /></SelectTrigger>
                     <SelectContent><SelectGroup>{connections.data.items.map((item) => <SelectItem key={item.id} value={item.id} disabled={item.status !== "connected"}>{options.find((option) => option.value === item.id)?.label}</SelectItem>)}</SelectGroup></SelectContent>
                   </Select>
@@ -247,12 +257,12 @@ function OwnerTransactions({ userId, owner, status, today, linkedImport, onLinke
                 {connection && (
                   <FieldSet>
                     <FieldLegend variant="label">Konten</FieldLegend>
-                    <FieldDescription>Abrufbar sind EUR-Konten dieses Bankzugangs.</FieldDescription>
+                    {available.length>1 && <div className="flex gap-2"><Button type="button" variant="outline" disabled={available.length>50 || !!operation} onClick={()=>setAccountIds(null)}>Alle</Button><Button type="button" variant="outline" disabled={!!operation} onClick={()=>setAccountIds([])}>Keine</Button></div>}
                     <FieldGroup>
                       {connection.accounts.length ? connection.accounts.map((account) => {
                         const eligible = account.can_sync && account.currency === "EUR"
                         return <Field key={account.id} orientation="horizontal" data-disabled={!eligible}>
-                          <Checkbox id={`sync-${account.id}`} checked={accountIds.includes(account.id)} disabled={!eligible || !!operation || connections.loading} onCheckedChange={(checked) => { setAccountIds((ids) => checked ? [...ids.filter((id) => id !== account.id), account.id] : ids.filter((id) => id !== account.id)) }} />
+                          <Checkbox id={`sync-${account.id}`} checked={accountIds.includes(account.id)} disabled={!eligible || !!operation || connections.loading} onCheckedChange={(checked) => { setAccountIds(checked ? [...accountIds.filter((id) => id !== account.id), account.id] : accountIds.filter((id) => id !== account.id)) }} />
                           <FieldContent className="min-w-0">
                             <FieldLabel htmlFor={`sync-${account.id}`} className="wrap-anywhere">{account.name}</FieldLabel>
                             <FieldDescription className="flex flex-wrap items-center gap-2 wrap-anywhere"><span>{account.iban || "IBAN nicht angegeben"}</span><Badge variant="outline">{account.currency}</Badge>{!eligible && <Badge variant="outline">Nicht abrufbar</Badge>}</FieldDescription>
@@ -284,7 +294,7 @@ function OwnerTransactions({ userId, owner, status, today, linkedImport, onLinke
           </Button>
         </CardFooter>
       </Card>
-      {connectionPages > 1 && <div className="flex flex-wrap items-center justify-end gap-2"><span className="text-sm text-muted-foreground">Bankzugänge, Seite {connectionPage} von {connectionPages}</span><Button variant="outline" disabled={connections.loading || connectionPage <= 1} onClick={() => { setConnectionId(null); setAccountIds([]); setConnectionPage((value) => value - 1) }}>Zurück</Button><Button variant="outline" disabled={connections.loading || connectionPage >= connectionPages} onClick={() => { setConnectionId(null); setAccountIds([]); setConnectionPage((value) => value + 1) }}>Weiter</Button></div>}
+      {connectionPages > 1 && <div className="flex flex-wrap items-center justify-end gap-2"><span className="text-sm text-muted-foreground">Bankzugänge, Seite {connectionPage} von {connectionPages}</span><Button variant="outline" disabled={connections.loading || connectionPage <= 1} onClick={() => { setConnectionId(null); setAccountIds(null); setFrom(null); setConnectionPage((value) => value - 1) }}>Zurück</Button><Button variant="outline" disabled={connections.loading || connectionPage >= connectionPages} onClick={() => { setConnectionId(null); setAccountIds(null); setFrom(null); setConnectionPage((value) => value + 1) }}>Weiter</Button></div>}
       <section aria-labelledby="import-history-title" className="flex min-w-0 flex-col gap-4">
         <RemovalRecovery resource="banking/imports" owner={owner} onRemoved={() => { setRevision((value) => value + 1); onCommitted() }} finalFocus={() => document.getElementById("import-history-title")} />
         <div className="flex flex-wrap items-end justify-between gap-3">

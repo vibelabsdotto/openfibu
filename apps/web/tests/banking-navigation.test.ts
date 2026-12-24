@@ -57,6 +57,7 @@ describe("Local connection management without FinTS product configuration", () =
     vi.mocked(bankingRequest).mockImplementation(async (path, options) => {
       if (path === "/v1/banking/status") return status
       expect(path).toBe(`/v1/banking/connections/${connection.id}`)
+      if (!options?.method) return saved
       expect(options?.method).toBe(method)
       expect(options?.body).toEqual(body)
       saved = action === "disconnect" ? { ...saved, status: "disconnected", user_id_hint: "", selected_tan_method_id: null, selected_tan_media_name: null }
@@ -77,7 +78,8 @@ describe("Local connection management without FinTS product configuration", () =
     fireEvent.click(screen.getByRole("button", { name: confirm }))
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull())
     expect(vi.mocked(bankingRequest).mock.calls.filter(([, options]) => options?.method === method)).toHaveLength(1)
-    expect(vi.mocked(loadBankConnections).mock.calls.length).toBeGreaterThanOrEqual(2)
+    expect(loadBankConnections).toHaveBeenCalledTimes(1)
+    expect(bankingRequest).toHaveBeenCalledWith(`/v1/banking/connections/${connection.id}`, {signal:expect.any(AbortSignal)})
     expect(vi.mocked(bankingRequest).mock.calls.some(([path]) => path.includes("/operations"))).toBe(false)
     expect(console.error).not.toHaveBeenCalled()
   })

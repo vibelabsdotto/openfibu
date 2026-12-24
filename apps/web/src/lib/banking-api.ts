@@ -198,3 +198,11 @@ export function accountMappingError(accounts: DiscoveredAccount[], mappings: Acc
   }
   return null
 }
+
+export function bankCode(value:string) {
+  const number = value.replace(/\s/g,"").toUpperCase()
+  if (/^\d{8}$/.test(number)) return number
+  if (!/^DE\d{20}$/.test(number)) return ""
+  const checksum = BigInt(number.slice(4) + "1314" + number.slice(2,4))
+  return checksum % 97n === 1n ? number.slice(4,12) : ""
+}
