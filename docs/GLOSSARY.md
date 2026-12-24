@@ -121,6 +121,10 @@ Rechnungsbetrag, bereits buchhalterisch realisierter Betrag und Zahlungsstand si
 
 **Tätigkeit** (Gewerbe, freier Beruf, Vermögensverwaltung …) ist unabhängig von der Form und entscheidet zum Beispiel über die Gewerbesteuer. **Beteiligte** sind Inhaber, Gesellschafter, Mitglieder, Wohnungseigentümer oder stille Beteiligte. **Vollhafter** haften unbegrenzt, **Kommanditisten** nur mit ihrer Haftsumme. **Rumpfjahr** ist ein Geschäftsjahr mit weniger als zwölf Monaten.
 
+**Kapitalkonto** zeigt, was einer Person am Unternehmen gehört: Einlagen, Entnahmen und Ergebnisanteil. Das **Verrechnungskonto** eines Kommanditisten ist davon getrennt und eine Schuld der Gesellschaft. **Einlage** und **Entnahme** sind keine Umsätze.
+
+**Ergebnisverwendung** ist die Entscheidung, was mit dem Gewinn oder Verlust eines Geschäftsjahres geschieht: Rücklage, Anteile der Gesellschafter, Ausschüttung oder Vortrag. Sie besteht aus mehreren Buchungen und wird nur als Ganzes gebucht und storniert. Der **Beschluss** ist ihr Beleg. Ein Vorschlag ist noch keine Verwendung.
+
 ## Zusammenspiel
 
 Es gibt keine verbindliche Reihenfolge für die Erfassung in der Software. Häufig liegt zunächst eine Rechnung vor, später die Zahlung. Die Banktransaktion kann aber auch vor dem zugehörigen Beleg importiert werden.

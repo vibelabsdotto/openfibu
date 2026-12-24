@@ -29,7 +29,7 @@ Konten, organisatorische Kategorien und ertragsteuerlicher Betriebsausgabenabzug
 
 Bei manuellen steuerpflichtigen Inlandsverkaufs-, Inlandskaufs- und RC-Quellen ist `amount` der Nettobetrag der Hauptbuchungszeile. `tax_amount` ist die dazugehörige gesamte Steuer, vor Begrenzung des Vorsteuerabzugs. Die Festschreibung erzeugt die erforderlichen echten Steuerkomponenten als eigene `manual-tax`-Zeilen mit `tax_source_booking_id`. Der Bankursprung bleibt dagegen die tatsächliche Geldbewegung. Einen Bruttobetrag nicht unverändert als Nettoquelle eingeben.
 
-Zur Festschreibung sind derzeit die abgegrenzten Kernfälle `domestic-sale`, `domestic-purchase`, `rc-incoming-eu-service`, `rc-incoming-foreign-service`, `non-taxable-outside-exchange` (Stammkapital, realisierte Kursdifferenz, Gesellschafter-Verrechnung, sonstiger Vorgang ohne Leistungsaustausch), `non-taxable-payroll` (Lohn- und Gehaltsaufwand), `eu-purchase-margin-scheme` (EU-Eingangsrechnung mit Differenzbesteuerung des Lieferers) und `eu-b2b-service` (EU-B2B-Dienstleistung, UStVA Kz 21 und ZM) implementiert. Die konkrete Unterfall-, Satz-, EUR-/Konten-/Nachweis- und Kontextprüfung bleibt verbindlich. Die gegenwärtige Regelversion ist `datev-v1-2026.1`; kein beliebiges Jahr ist damit freigegeben. Weitere Katalogfälle sind als Entwurf erfassbar, nicht automatisch buchbar.
+Zur Festschreibung sind derzeit die abgegrenzten Kernfälle `domestic-sale`, `domestic-purchase`, `rc-incoming-eu-service`, `rc-incoming-foreign-service`, `non-taxable-outside-exchange` (Stammkapital, realisierte Kursdifferenz, Gesellschafter-Verrechnung, Kapital von Inhabern und Gesellschaftern, sonstiger Vorgang ohne Leistungsaustausch), `non-taxable-payroll` (Lohn- und Gehaltsaufwand, Vergütung an Mitunternehmer), `eu-purchase-margin-scheme` (EU-Eingangsrechnung mit Differenzbesteuerung des Lieferers) und `eu-b2b-service` (EU-B2B-Dienstleistung, UStVA Kz 21 und ZM) implementiert. Die konkrete Unterfall-, Satz-, EUR-/Konten-/Nachweis- und Kontextprüfung bleibt verbindlich. Die gegenwärtige Regelversion ist `datev-v1-2026.1`; kein beliebiges Jahr ist damit freigegeben. Weitere Katalogfälle sind als Entwurf erfassbar, nicht automatisch buchbar.
 
 EÜR kann RC mit nichtabziehbarem Anteil noch nicht verlässlich der Geldbewegung zuordnen. Solche Fälle blockieren dort ausdrücklich mit `euer_reverse_charge_non_deductible_cash_allocation_unsupported`. Das ist eine Grenze dieses Berichts, kein fehlender Ausweis der physischen Steuerkomponenten im Journal. DATEV-Ausgabe bleibt insgesamt bis zur gesonderten Abnahme gesperrt.
 
@@ -142,6 +142,26 @@ Konten nach DATEV-Kontenrahmen SKR 04 (Art.-Nr. 11175, gültig für 2025): 1307 
 **Lohn- und Gehaltsaufwand** ist der eigene Fall `non-taxable-payroll` mit `tax_subcase: 'payroll-accrual'`: Die Arbeitsleistung eines Arbeitnehmers ist kein steuerbarer Umsatz, der Aufwand trägt weder Umsatzsteuer noch Vorsteuer. `manual`, Entry, EUR, SKR04, je Betrag der Gehaltsabrechnung eine Buchung: Soll 6020, 6024 oder 6027 an Haben 3720 (Netto), 3730 (Lohnsteuer mit Solidaritätszuschlag und Kirchensteuer) oder 3740 (Arbeitnehmeranteil); Arbeitgeberanteil Soll 6110 an Haben 3740. Original ist die Gehaltsabrechnung. Ob und in welchem Zweig Sozialversicherungspflicht besteht, insbesondere bei einem beherrschenden Gesellschafter-Geschäftsführer, ist eine Tatsache der Abrechnung und nicht fest eingebaut. Verstöße `invalid_payroll_accrual`, negative Beträge ohne Stornobezug `payroll_reversal_reference_required`.
 
 Keiner dieser Vorgänge erscheint in der UStVA. Nicht unterstützt: Lohnsteuerberechnung (PAP), Beitragsberechnung, Lohnsteuer-Anmeldung über ELSTER, Sachbezüge, Zinsen auf Gesellschafterdarlehen (bei mehr als 25 % Beteiligung DATEV 7317), SKR03 und der DATEV-Export (`datev` bleibt `false`). Die Regeln liegen in `taxCaseIssues`; es gibt keine Migration.
+
+## Kapital von Inhabern und Gesellschaftern
+
+Geld zwischen dem Unternehmen und seinen Eigentümern ist kein Leistungsaustausch (§ 1 Abs. 1 Nr. 1 UStG). Die Unterfälle von `non-taxable-outside-exchange` stehen in `apps/api/src/common/capital-cases.ts`, sind `manual`/Entry/EUR/SKR04, ohne Steuersatz, Vorsteuer und UStVA-Wirkung. Geld heißt Bank, Kasse, 1360, 1460, 3300 oder Personenkonto.
+
+| Unterfall | Buchung | Angeboten für |
+| --- | --- | --- |
+| `partner-contribution` | Geld an 2000–2019 oder 2180–2199 | Einzelunternehmen, Personengesellschaften, KGaA |
+| `partner-withdrawal` | 2010–2019, 2100–2179, 2200–2349 oder 2500–2579 an Geld | wie oben |
+| `limited-partner-contribution` | Geld an 2050–2059 oder 2580–2589 | Formen mit Kommanditisten |
+| `capital-reserve-contribution` | Geld oder 1298 an 2920–2928 | Kapitalgesellschaften |
+| `cooperative-share` | Geld an 2901–2903, Auszahlung und Umgliederung umgekehrt | Genossenschaften |
+| `endowment` | Geld an 2040 oder 2041 | Stiftungen |
+| `profit-appropriation` | 7700–7899 gegen Eigenkapital, 2970 an Rücklagen, 3519 und 3760 | nur durch die Ergebnisverwendung |
+
+Die **Vergütung an einen Mitunternehmer** (§ 15 Abs. 1 Satz 1 Nr. 2 EStG) ist `non-taxable-payroll` mit `tax_subcase: 'partner-remuneration'`: Soll 6028 an Kapital- oder Verrechnungskonto, 3645, 3650, 3720, 3730, 3740 oder Geld.
+
+Darlehen, Dividenden und Verrechnungen mit Eigentümern (2020–2029, 2070–2079, 3519, 3635, 3645, 3650, 3760) werden über die Bank als reine Zahlung ausgeglichen.
+
+Ein falsches Paar meldet `invalid_capital_booking`, ein negativer Betrag ohne Stornobezug `capital_reversal_reference_required`. `offered` am Katalog sagt, ob ein Fall zur Unternehmensform passt. Der Server bucht auch einen nicht angebotenen Fall, wenn Konten und Angaben stimmen; ohne Profil gilt die Liste von vorher.
 
 ## Sonstige nicht steuerbare Vorgänge ohne Leistungsaustausch
 
