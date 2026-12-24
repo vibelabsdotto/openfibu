@@ -1,4 +1,4 @@
-import type { AnnualClosing } from '../closing';
+import type { ClosingContent } from '../closing';
 import { checkReport } from './check';
 import {
   CAPITAL_KINDS,
@@ -44,7 +44,7 @@ export function buildEBilanz(
 }
 
 export function closingEBilanz(
-  closing: AnnualClosing,
+  closing: ClosingContent,
   which: ClosingReport,
   generatedOn: string,
 ): EBilanz | null {

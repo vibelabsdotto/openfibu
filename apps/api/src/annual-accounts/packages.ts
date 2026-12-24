@@ -3,8 +3,8 @@ import type { EBilanzFiles } from './ebilanz';
 import type { FormPeriod, FormSet } from './forms';
 import type { StoredItem } from './worklist';
 
-/** What has to be handed in, to whom, where, until when and how. Nothing is
- * sent from here. Sources are listed in docs/CONTRACT.md. */
+/** What has to be handed in, to whom, where, until when and how. Only the
+ * E-Bilanz can be sent from here, see ebilanz/. Sources are listed in docs/CONTRACT.md. */
 
 export type PackageKey =
   | 'opening_ebilanz'
@@ -52,7 +52,13 @@ export function buildPackages(input: {
   form_sets: readonly FormSet[];
   ebilanz: EBilanzFiles;
   opening_ebilanz: EBilanzFiles | null;
+  /** What the check of the own E-Bilanz still finds. */
+  ebilanz_missing: readonly string[];
+  opening_ebilanz_missing: readonly string[];
+  /** A taxonomy for this fiscal year is stored. */
   taxonomy_available: boolean;
+  /** The import file for myebilanz fits this fiscal year. */
+  import_file_available: boolean;
   vat_available: boolean;
   accounts_ready: boolean;
   adopted: boolean;
@@ -127,18 +133,12 @@ export function buildPackages(input: {
         : [],
     });
   };
-  const ebilanzSteps = (prefix: string) => [
-    'myebilanz BASIS öffnen (Windows, unter Linux mit Wine).',
-    `INI-Datei und Saldenliste in denselben Ordner legen und die Datei „${prefix}.ini“ öffnen.`,
-    'Rechtsform und Zertifikat im Programm auswählen. Die PIN fragt das Programm ab.',
-    'Prüfen, dann erst eine Testsendung, dann echt senden.',
-    'Das Übertragungsprotokoll hier hochladen.',
-  ];
   const ebilanz = (
     key: 'ebilanz' | 'opening_ebilanz',
     title: string,
     reason: string,
     files: EBilanzFiles,
+    missing: readonly string[],
     prefix: string,
     due: string | null,
     basis: string,
@@ -149,17 +149,27 @@ export function buildPackages(input: {
       recipient: 'Finanzamt',
       reason,
       can_skip: !input.taxonomy_available,
-      missing: messages(files.issues),
+      missing: [...missing],
       due_on: due,
       due_basis: basis,
-      place: 'myebilanz BASIS',
-      url: 'https://www.myebilanz.de/',
+      place: 'OpenFibu',
+      url: null,
       access: CERTIFICATE,
       cost: 'Kostenlos',
-      steps: ebilanzSteps(prefix),
+      steps: [
+        'Vorschau ansehen: Bilanz, GuV und Konten müssen stimmen.',
+        'Mit dem Prüfprogramm der Finanzverwaltung prüfen.',
+        'Zertifikat und PIN eingeben und zuerst eine Testsendung machen.',
+        'Echt senden. Das Protokoll wird hier abgelegt.',
+      ],
       files: [
-        { name: `${prefix}.ini`, label: 'Datei für myebilanz' },
-        { name: files.csv_name, label: 'Saldenliste' },
+        { name: `${prefix}.xbrl`, label: 'E-Bilanz (XBRL)' },
+        ...(input.import_file_available
+          ? [
+              { name: `${prefix}.ini`, label: 'Datei für myebilanz' },
+              { name: files.csv_name, label: 'Saldenliste für myebilanz' },
+            ]
+          : []),
       ],
     });
 
@@ -172,6 +182,7 @@ export function buildPackages(input: {
             'E-Bilanz der Eröffnungsbilanz',
             'Nur im Gründungsjahr (§ 5b Abs. 1 Satz 4 EStG).',
             input.opening_ebilanz,
+            input.opening_ebilanz_missing,
             `openfibu-eroeffnungsbilanz-${period.year}`,
             null,
             'Eine eigene Frist steht nicht im Gesetz. Empfehlung: zusammen mit der ersten E-Bilanz senden.',
@@ -183,6 +194,7 @@ export function buildPackages(input: {
       'E-Bilanz',
       'Bilanz, GuV und alle Konten (§ 5b EStG).',
       input.ebilanz,
+      input.ebilanz_missing,
       `openfibu-ebilanz-${period.year}`,
       // It belongs to the corporate tax return (§ 5b Abs. 1 EStG).
       dates.corporate_tax.date,

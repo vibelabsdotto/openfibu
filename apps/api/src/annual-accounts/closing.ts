@@ -54,6 +54,8 @@ import {
   type TaxResult,
 } from './taxes';
 import { TAXONOMY_YEARS } from './taxonomy';
+import { closingEBilanz, type ClosingReport } from './xbrl';
+import { taxonomyFor } from './xbrl/official';
 import { buildWorkList, type StoredItem, type WorkItem } from './worklist';
 
 /** One fiscal year of a corporation from booked balances to the packages for
@@ -211,6 +213,21 @@ function balanceNotes(answers: Answers): string[] {
   if (other) notes.push(other);
   return notes;
 }
+
+/** Everything the packages are built from. */
+export type ClosingContent = Omit<
+  AnnualClosing,
+  'packages' | 'submission_ready'
+>;
+
+/** Errors of the own E-Bilanz. The date in the file does not matter here. */
+const ebilanzMissing = (
+  closing: ClosingContent,
+  which: ClosingReport,
+): string[] =>
+  (closingEBilanz(closing, which, closing.period.to)?.issues ?? [])
+    .filter((i) => i.level === 'error')
+    .map((i) => i.message);
 
 export function composeClosing(facts: ClosingFacts): AnnualClosing {
   const { period, answers, company } = facts;
@@ -540,21 +557,7 @@ export function composeClosing(facts: ClosingFacts): AnnualClosing {
     .filter((i) => i.group !== 'filing')
     .every((i) => i.status !== 'open');
 
-  const packages = buildPackages({
-    period,
-    form_sets: forms,
-    ebilanz,
-    opening_ebilanz: opening,
-    taxonomy_available: TAXONOMY_YEARS.includes(period.year),
-    vat_available: facts.vat !== null,
-    accounts_ready: accountsReady,
-    adopted: !!resolution?.adopted_on,
-    stored: facts.items,
-    dates: facts.dates,
-    donations: context.donations,
-  });
-
-  return {
+  const closing: ClosingContent = {
     version: ANNUAL_CLOSING_VERSION,
     period,
     previous_period: facts.previous_period,
@@ -580,8 +583,28 @@ export function composeClosing(facts: ClosingFacts): AnnualClosing {
     forms,
     ebilanz,
     opening_ebilanz: opening,
-    packages,
     accounts_ready: accountsReady,
+  };
+  const packages = buildPackages({
+    period,
+    form_sets: forms,
+    ebilanz,
+    opening_ebilanz: opening,
+    ebilanz_missing: ebilanzMissing(closing, 'annual'),
+    opening_ebilanz_missing: ebilanzMissing(closing, 'opening'),
+    taxonomy_available: taxonomyFor(period.from, period.to) !== null,
+    import_file_available: TAXONOMY_YEARS.includes(period.year),
+    vat_available: facts.vat !== null,
+    accounts_ready: accountsReady,
+    adopted: !!resolution?.adopted_on,
+    stored: facts.items,
+    dates: facts.dates,
+    donations: context.donations,
+  });
+
+  return {
+    ...closing,
+    packages,
     submission_ready:
       accountsReady && packages.every((p) => !p.needed || p.ready),
   };

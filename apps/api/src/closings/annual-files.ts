@@ -1,5 +1,6 @@
 import type { AnnualClosing } from '../annual-accounts/closing';
 import { encodeWindows1252 } from '../annual-accounts/ebilanz';
+import { closingEBilanz, ebilanzXml } from '../annual-accounts/xbrl';
 import type { FormSet } from '../annual-accounts/forms';
 import {
   accountsPdf,
@@ -112,6 +113,23 @@ export async function closingFile(
   if (voucher) {
     const proposal = c.proposals.find((p) => p.key === voucher[1]);
     return proposal ? pdf(voucherPdf(c, proposal, options)) : null;
+  }
+  for (const [which, prefix] of [
+    ['annual', 'openfibu-ebilanz'],
+    ['opening', 'openfibu-eroeffnungsbilanz'],
+  ] as const) {
+    if (name !== `${prefix}-${c.period.year}.xbrl`) continue;
+    const report = closingEBilanz(
+      c,
+      which,
+      options.created.toLocaleDateString('sv-SE', {
+        timeZone: 'Europe/Berlin',
+      }),
+    );
+    return (
+      report &&
+      text('application/xml; charset=utf-8', Buffer.from(ebilanzXml(report)))
+    );
   }
   for (const [files, ini] of [
     [c.ebilanz, `openfibu-ebilanz-${c.period.year}.ini`],
