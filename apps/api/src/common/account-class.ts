@@ -98,6 +98,16 @@ export function classifyAccount(
         klasse,
       };
     case 2:
+      // Gesellschafterdarlehen der Vollhafter (2020–2029) und Teilhafter
+      // (2070–2079) sowie die Privatkonten der Teilhafter (2500–2799) weist
+      // der SKR04 2026 als Fremdkapital aus.
+      if (
+        (within >= 20 && within <= 29) ||
+        (within >= 70 && within <= 79) ||
+        (within >= 500 && within <= 799)
+      ) {
+        return { kind: 'passiva', gruppe: 'fremdkapital', klasse };
+      }
       // 2100–2199 Privatkonten (SKR03-Relikt im Privat-Kontenblock), Rest EK.
       if (within >= 100 && within <= 199) {
         return { kind: 'passiva', gruppe: 'privat', klasse };

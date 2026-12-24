@@ -17,7 +17,9 @@ records `migration_lineage`, `migration_journal` and lineage-specific
 
 The allowlist includes `booking_evidence`, `booking_capture_policies`,
 `invoice_refunds`, `closing_records`, `closing_sources`,
-`closing_documents`, `closing_events` and `asset_disposals`. All actual
+`closing_documents`, `closing_events`, `closing_items`, `closing_item_links`,
+`closing_inputs`, `closing_submissions`, the legal form tables of
+`src/db/legal-forms.ts` and `asset_disposals`. All actual
 columns, composite FK component positions and deferrable relationships
 come from PostgreSQL metadata. Z3 `bundle.beziehungen` carries the FK
 set. Frozen refund allocations, disposal plans/snapshots, filing and

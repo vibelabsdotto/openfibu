@@ -6,11 +6,26 @@ Verbindlich für `apps/api`, `apps/web`, `apps/cli` und das bisherige Frontend u
 
 ## Vorrangige Audit-Korrekturen
 
-### Aktueller Lieferumfang: interne Version
+### Aktueller Lieferumfang: alle deutschen Unternehmensformen
 
-Der Auftraggeber hat den Umfang auf die kleinstmögliche funktionierende interne Version für sein Unternehmen begrenzt. Vorhandene Rechnungs-, Zahlungs-, Beleg-, Buchungs-, Anlagen- und Berichtsabläufe sowie der Z3-Export gehören zum funktionalen Umfang. Der freigegebene reduzierte Testumfang steht unten; eine vollständige Ende-zu-Ende-Abnahme aller Abläufe wird nicht behauptet. Begonnene Ergänzungen werden nur im dafür notwendigen Umfang fertiggestellt. Korrekte Beträge, Belegintegrität, nachvollziehbare Korrekturen und Zugriffsschutz bleiben verbindlich.
+Der Auftraggeber hat die frühere Begrenzung auf eine interne Version am 24.12.2026 für diesen Ausbau aufgehoben. OpenFibu deckt jede deutsche Unternehmensform mit den dafür nötigen Kapital-, Steuer- und Abschlussabläufen ab, selbst gehostet und gehostet. Korrekte Beträge, Belegintegrität, nachvollziehbare Korrekturen und Zugriffsschutz bleiben verbindlich. Ohne Unternehmensprofil gilt das bisherige Verhalten unverändert.
 
-Nicht Teil dieser Fertigstellung sind neue MFA-/Datenschutz-Verwaltungssysteme, zusätzliche Steuer-Sonderfälle, eine eigene ELSTER-Übermittlung, vollständige HGB-/E-Bilanz-/Offenlegungserstellung oder eine DATEV-Anbindung. Nicht unterstützte Funktionen bleiben klar gekennzeichnet oder gesperrt. Vorhandene Abschlussvorbereitung ist kein gesetzlicher Jahresabschluss. Externe Pflichten und fachliche Freigaben werden dadurch weder aufgehoben noch als erfüllt erklärt.
+Außerhalb des Umfangs bleiben die technische Übermittlung an ELSTER, die Übermittlung an das Unternehmensregister, eine DATEV-Schnittstelle und die Lohnabrechnung. Werte und Dateien dafür darf OpenFibu vorbereiten, das Einreichen übernimmt der Nutzer. Nicht unterstützte Funktionen bleiben klar gekennzeichnet oder gesperrt. Die bestehende Abschlussvorbereitung (`artifact_type: annual-close-preparation`) ist kein gesetzlicher Jahresabschluss.
+
+### Unternehmensform, Profil und Beteiligte
+
+Der Katalog `apps/api/src/legal-forms/catalogue.ts` ist die einzige Quelle für Unternehmensformen. Jede Form ist ein Datensatz mit Eigenschaften samt Rechtsgrundlage. Code fragt Eigenschaften ab und vergleicht nie einzelne Formen; Web und CLI lesen den Katalog über die API. Gemeinnützig, in Gründung, in Liquidation, Option zur Körperschaftsteuer und stille Beteiligung sind Zusätze am Profil.
+
+- `GET /v1/legal-forms` → `{groups,activities,federal_states,forms}`.
+- `GET /v1/company-profile?date=YYYY-MM-DD` (Standard heute) → `{date,current,profiles,properties,fiscal_year,suggestion,onboarding_completed_at}`. `current: null` heißt: keine Form festgelegt. `suggestion` ist ein Vorschlag aus dem Firmennamen und wird nie von selbst übernommen.
+- `PUT /v1/company-profile` legt den Stand zu `valid_from` an oder ändert ihn. Ein Wechsel (UG zu GmbH, Kleinunternehmer zu Regelbesteuerung) ist ein neuer Stand; frühere Stände bleiben. Weggelassene Felder übernehmen den bis dahin geltenden Wert, `null` leert. `dry_run: true` prüft und zeigt `changes`, `accounts_created` und `warnings`, ohne zu schreiben. `expected_updated_at` abweichend → `409 stale_record`. Unzulässige Angaben → `400 profile_invalid` mit `fields:[{field,code,message}]`.
+- `DELETE /v1/company-profile/:id` nimmt einen irrtümlichen Stand zurück; er bleibt im Audit.
+- `GET/POST /v1/company-partners`, `PATCH/DELETE /v1/company-partners/:id`. Ohne Profil → `409 profile_required`. `account_digit` wird vergeben (Vollhafter und Kommanditisten je 0 bis 9), ab der elften Person eigene Konten in `accounts` (`fixed|variable|loan|loss|withdrawal|private_use|private_tax|contribution`, 2000 bis 2999). Löschen mit vorhandenen Vorgängen → `409 partner_in_use`; dann `left_on` setzen.
+- Lesen alle Angemeldeten, schreiben nur Inhaber (Token: `write` und `admin`). Geld in Euro, Sätze in Prozent, jede Änderung im Audit.
+- Beim Speichern ergänzt die API fehlende SKR04-Konten der Form und der Beteiligten. Vorhandene Konten werden nie umbenannt oder gelöscht.
+- Geschäftsjahr: `fiscalYearRange(profile, year)` meint das Geschäftsjahr, das in diesem Kalenderjahr endet (§ 4a Abs. 2 Nr. 2 EStG, § 7 Abs. 4 KStG). Gründung und Wechsel des Beginns ergeben ein Rumpfjahr (`short: true`).
+
+Die Migration `0077_legal_forms.sql` legt auch die Tabellen für Ergebnisverwendung, Bereiche, Rücklagen, Zuwendungsbestätigungen, Beitragsläufe, WEG-Pläne, Fristen sowie Arbeitsliste, Eingaben und Einreichungen des Jahresabschlusses an. Eine Tabelle allein ist noch keine unterstützte Funktion.
 
 ### Eingangsaufwand ohne Umsatzsteuer / DATEV 490
 
@@ -221,7 +236,7 @@ UNIQUE(`framework`,`number`). Referenz-Schutz: Löschen bei Verwendung in Bookin
 
 ### Tabelle `number_ranges`
 
-`id` PK, `kind` (`invoice|receipt`) NOT NULL, `prefix` TEXT DEFAULT `''` (z. B. `R`), `letter` TEXT DEFAULT `''`, `current` INTEGER DEFAULT 0, `year` INTEGER (Jahreswechsel-Support). Format: `YY[Buchstabe][Präfix]###` (z. B. `26R001`). `next_number(kind)` vergibt atomar (Transaktion + Row-Lock) und verbraucht die Nummer erst beim Speichern. Belegjahr ohne eigenen Kreis: der Upload führt den jüngsten aktiven Jahreskreis mit gleichem Präfix/Buchstaben fort; legt ein paralleler Upload ihn zeitgleich an, wird dieser verwendet. Belegt ein archivierter Kreis desselben Jahres Präfix und Buchstaben (eindeutiger Schlüssel), lehnt der Upload mit `409 number_range_conflict` ab statt mit 500.
+`id` PK, `kind` (`invoice|quote|receipt|donation`) NOT NULL, `prefix` TEXT DEFAULT `''` (z. B. `R`), `letter` TEXT DEFAULT `''`, `current` INTEGER DEFAULT 0, `year` INTEGER (Jahreswechsel-Support). Format: `YY[Buchstabe][Präfix]###` (z. B. `26R001`). `next_number(kind)` vergibt atomar (Transaktion + Row-Lock) und verbraucht die Nummer erst beim Speichern. Belegjahr ohne eigenen Kreis: der Upload führt den jüngsten aktiven Jahreskreis mit gleichem Präfix/Buchstaben fort; legt ein paralleler Upload ihn zeitgleich an, wird dieser verwendet. Belegt ein archivierter Kreis desselben Jahres Präfix und Buchstaben (eindeutiger Schlüssel), lehnt der Upload mit `409 number_range_conflict` ab statt mit 500.
 
 ### Tabelle `documents` (Dokumente mit unterschiedlicher fachlicher Rolle)
 

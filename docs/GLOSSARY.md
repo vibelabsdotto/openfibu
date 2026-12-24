@@ -115,6 +115,12 @@ Rechnungsbetrag, bereits buchhalterisch realisierter Betrag und Zahlungsstand si
 
 **Festschreibung** übernimmt einen geprüften Buchungsentwurf unveränderbar ins Journal. Historische Buchungen werden über den vorgesehenen Storno- oder Korrekturweg berichtigt, nicht durch heimliches Überschreiben.
 
+## Unternehmensprofil und Beteiligte
+
+**Unternehmensform** (Rechtsform) ist ein Eintrag im Katalog der API mit Eigenschaften wie Register, Kapital, Steuern und Fristen. **Unternehmensprofil** ist der Stand des eigenen Unternehmens ab einem Datum („gilt ab“). Eine Änderung ist ein neuer Stand und deutet frühere Vorgänge nicht um.
+
+**Tätigkeit** (Gewerbe, freier Beruf, Vermögensverwaltung …) ist unabhängig von der Form und entscheidet zum Beispiel über die Gewerbesteuer. **Beteiligte** sind Inhaber, Gesellschafter, Mitglieder, Wohnungseigentümer oder stille Beteiligte. **Vollhafter** haften unbegrenzt, **Kommanditisten** nur mit ihrer Haftsumme. **Rumpfjahr** ist ein Geschäftsjahr mit weniger als zwölf Monaten.
+
 ## Zusammenspiel
 
 Es gibt keine verbindliche Reihenfolge für die Erfassung in der Software. Häufig liegt zunächst eine Rechnung vor, später die Zahlung. Die Banktransaktion kann aber auch vor dem zugehörigen Beleg importiert werden.

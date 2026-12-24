@@ -38,6 +38,7 @@ export * from '../db/invoice-pending-tax';
 export * from '../db/invoice-integration';
 export * from '../db/booking-evidence';
 export * from '../closings/schema';
+export * from '../db/legal-forms';
 
 import { filingSchema } from '../db/filings';
 import { invoiceTaxSupplementSchema } from '../db/invoice-tax-supplements';
@@ -45,6 +46,7 @@ import { invoicePendingTaxSchema } from '../db/invoice-pending-tax';
 import { invoiceIntegrationSchema } from '../db/invoice-integration';
 import { bookingEvidenceSchema } from '../db/booking-evidence';
 import { closingSchema } from '../closings/schema';
+import { legalFormSchema } from '../db/legal-forms';
 
 import {
   assetCategories,
@@ -130,6 +132,10 @@ export const tenantSettings = pgTable('tenant_settings', {
     .primaryKey()
     .references(() => tenants.id, { onDelete: 'cascade' }),
   registrationOpen: boolean('registration_open').notNull().default(false),
+  /** Set once the owner finished or dismissed the guided setup. */
+  onboardingCompletedAt: timestamp('onboarding_completed_at', {
+    withTimezone: true,
+  }),
   updatedAt: timestamp('updated_at', { withTimezone: true })
     .notNull()
     .defaultNow(),
@@ -607,6 +613,7 @@ export const databaseSchema = {
   ...invoiceIntegrationSchema,
   ...bookingEvidenceSchema,
   ...closingSchema,
+  ...legalFormSchema,
   assetCategories,
   assets,
   assetDepreciations,
