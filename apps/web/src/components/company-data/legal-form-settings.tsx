@@ -143,6 +143,7 @@ function ProfileEditor({ catalogue, profiles, current, onClose }: { catalogue: L
   async function check() {
     const wrong = (["trade_tax_rate", "share_capital", "reserve_rate", "reserve_minimum"] as const).filter((field) => value[field].trim() && parseNumber(value[field]) === null)
     if (wrong.length) { setIssues(Object.fromEntries(wrong.map((field) => [field, "Bitte eine Zahl angeben."]))); return }
+    if (form?.vat_default === null && !value.vat_status) { setIssues({ vat_status: "Bitte eine Antwort wählen." }); return }
     setBusy(true); setError(null); setIssues({})
     try {
       const body = profilePayload(value, validFrom)

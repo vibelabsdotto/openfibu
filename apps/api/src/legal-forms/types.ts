@@ -163,6 +163,8 @@ export interface LegalForm {
   fiscal_year: 'registered' | 'agriculture' | 'calendar';
   fiscal_year_basis: string;
   vat: boolean;
+  /** Suggested VAT status; null: no answer fits most, so the setup asks. */
+  vat_default: 'regular' | 'exempt' | null;
   /** Branch of a company with its seat abroad. */
   foreign: false | 'eu' | 'non_eu';
 }

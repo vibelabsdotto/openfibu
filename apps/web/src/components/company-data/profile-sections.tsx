@@ -79,13 +79,19 @@ export function RegisterFields({ form, value, defaults, onChange, issues, disabl
   </>
 }
 
-export function VatFields({ form, value, defaults, onChange, disabled }: SectionProps) {
+export function VatFields({ form, value, defaults, onChange, issues, disabled }: SectionProps) {
   if (!form.vat) return <p className="text-sm text-muted-foreground">{form.label} wird hier ohne Umsatzsteuer geführt. Du musst nichts einstellen.</p>
-  const status = value.vat_status ?? defaults.vat_status
+  // Without a suggestion the question stays open until it is answered.
+  const open = form.vat_default === null
+  const status = value.vat_status ?? (open ? undefined : defaults.vat_status)
   const period = value.vat_period ?? defaults.vat_period
   const free = form.tax[value.activity ?? defaults.activity]?.cash_vat === "unlimited"
   return <>
-    <EditorChoice<ProfileForm["vat_status"] & string> label="Berechnest du Umsatzsteuer?" value={status} disabled={disabled} onChange={(vat_status) => onChange({ vat_status })} items={[
+    <EditorChoice<ProfileForm["vat_status"] & string> label="Berechnest du Umsatzsteuer?" value={status} disabled={disabled} onChange={(vat_status) => onChange({ vat_status })} issue={issues.vat_status} items={open ? [
+      { value: "small_business", label: "Nein, die Umsätze sind klein", description: "Verkauf, Eintritt und Werbung bis 25.000 € im Vorjahr und 100.000 € in diesem Jahr. Mitgliedsbeiträge und Spenden zählen in der Regel nicht mit." },
+      { value: "exempt", label: "Nein, nur Beiträge, Spenden oder Steuerfreies", description: "Es wird nichts verkauft, oder alles Verkaufte ist steuerfrei." },
+      { value: "regular", label: "Ja", description: "Die Umsätze liegen über der Grenze, oder ihr habt auf die Kleinunternehmerregelung verzichtet." },
+    ] : [
       { value: "regular", label: "Ja", description: "Du schlägst sie auf deine Preise auf und bekommst gezahlte zurück." },
       { value: "small_business", label: "Nein, Kleinunternehmer", description: "Möglich bis 25.000 € Umsatz im Vorjahr und 100.000 € im laufenden Jahr." },
       { value: "exempt", label: "Nein, alles steuerfrei", description: "Zum Beispiel nur Heilbehandlungen oder Wohnungsvermietung." },

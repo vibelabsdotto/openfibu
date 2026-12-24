@@ -51,14 +51,14 @@ export function EditorSelect({ label, value, items, onChange, disabled, descript
   </Field>
 }
 /** Few options that each need one sentence. */
-export function EditorChoice<T extends string>({ label, value, items, onChange, disabled }: {
-  label: string; value: T | undefined; onChange: (value: T) => void; disabled?: boolean
+export function EditorChoice<T extends string>({ label, value, items, onChange, disabled, issue }: {
+  label: string; value: T | undefined; onChange: (value: T) => void; disabled?: boolean; issue?: string
   items: { value: T; label: string; description?: string; badge?: string }[]
 }) {
   const id = useId()
   return <FieldSet disabled={disabled}>
     <FieldLegend variant="label">{label}</FieldLegend>
-    <RadioGroup aria-label={label} value={value ?? null} disabled={disabled} onValueChange={(next) => onChange(next as T)}>
+    <RadioGroup aria-label={label} aria-invalid={!!issue} value={value ?? null} disabled={disabled} onValueChange={(next) => onChange(next as T)}>
       {items.map((item) => <FieldLabel key={item.value} htmlFor={`${id}-${item.value}`}>
         <Field orientation="horizontal">
           <FieldContent>
@@ -69,6 +69,7 @@ export function EditorChoice<T extends string>({ label, value, items, onChange, 
         </Field>
       </FieldLabel>)}
     </RadioGroup>
+    {issue && <FieldError>{issue}</FieldError>}
   </FieldSet>
 }
 export function EditorSwitch({ label, description, checked, onChange, disabled }: {

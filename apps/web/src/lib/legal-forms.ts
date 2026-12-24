@@ -35,7 +35,7 @@ export type LegalForm = {
   liquidation_possible: boolean; silent_partners_possible: boolean
   partner_roles: { role: PartnerRole; label: string; label_plural: string; min: number; max: number | null }[]
   fiscal_year: "registered" | "agriculture" | "calendar"; fiscal_year_basis: string
-  vat: boolean; foreign: false | "eu" | "non_eu"
+  vat: boolean; vat_default: "regular" | "exempt" | null; foreign: false | "eu" | "non_eu"
   /** Tax properties per possible activity. */
   tax: Partial<Record<Activity, TaxProperties>>
 }

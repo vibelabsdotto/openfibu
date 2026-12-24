@@ -153,6 +153,7 @@ function Wizard({ storageKey, catalogue, state, contact, today }: { storageKey: 
   function localIssues(): Record<string, string> {
     const found: Record<string, string> = {}
     if (step === "company" && !company.name.trim()) found.name = "Bitte einen Namen angeben."
+    if (step === "vat" && form?.vat_default === null && !profile.vat_status) found.vat_status = "Bitte eine Antwort wählen."
     if (step === "tax") {
       if (company.tax_number.trim() && !TAX_NUMBER.test(company.tax_number.trim())) found.tax_number = "Format 123/456/78901 oder 13 Ziffern."
       if (company.vat_id.trim() && !VAT_ID.test(company.vat_id.trim())) found.vat_id = "Format DE und 9 Ziffern."
@@ -300,7 +301,7 @@ function stepText(step: StepKey, form: LegalForm | undefined): { title: string; 
     case "register": return form?.register
       ? { title: managedByPartners(form) ? "Register" : "Register und Leitung", text: "Diese Angaben kommen auf Rechnungen und Briefe." }
       : { title: form?.organs.management ?? "Leitung", text: "Wer das Unternehmen nach außen vertritt." }
-    case "vat": return { title: "Umsatzsteuer", text: "Die Vorschläge passen für die meisten. Später änderbar." }
+    case "vat": return { title: "Umsatzsteuer", text: form?.vat_default === null ? "Entscheidend ist, was ihr verkauft. Später änderbar." : "Die Vorschläge passen für die meisten. Später änderbar." }
     case "tax": return { title: "Finanzamt", text: "Alles hier kannst du überspringen und später nachtragen." }
     case "partners": {
       const people = form && setupRoles(form).length ? form.organs.partners : null

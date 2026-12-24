@@ -129,6 +129,7 @@ const BASE = {
   liquidation: null,
   silent_partners_possible: false,
   vat: true,
+  vat_default: 'regular',
   foreign: false,
 } satisfies Partial<LegalForm>;
 
@@ -411,6 +412,8 @@ const NONPROFIT_BODY = {
   liquidation: LIQUIDATION,
   organs: organs('Vorstand', 'Vorstand', 'Mitglieder', 'Mitgliederversammlung'),
   partner_roles: [role('member', 'Mitglied', 'Mitglieder', 0)],
+  // Fees and donations are no sales; only the body itself knows its sales.
+  vat_default: null,
 } satisfies Partial<LegalForm>;
 
 const COOPERATIVE = {
@@ -1077,6 +1080,7 @@ const FORMS: LegalForm[] = [
     fiscal_year_basis: '§ 28 Abs. 1 WEG',
     // VAT and all profit taxes are hidden; optional VAT is not supported.
     vat: false,
+    vat_default: 'exempt',
   },
   {
     ...PUBLIC_BODY,
