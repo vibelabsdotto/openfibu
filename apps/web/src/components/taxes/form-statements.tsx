@@ -1,6 +1,6 @@
 "use client"
 
-import { Fragment, useState } from "react"
+import { Fragment, useState, type ReactNode } from "react"
 import { AlertCircleIcon, InfoIcon, PrinterIcon } from "lucide-react"
 import { RefreshButton } from "@/components/refresh-button"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -11,7 +11,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { useBookkeepingResource } from "@/components/bookkeeping/use-bookkeeping-resource"
 import { reportPath, type AccountShare, type IncomeLine, type SizeClass, type StatementLine, type Statements } from "@/lib/appropriations"
-import type { BookkeepingOwner } from "@/lib/bookkeeping-api"
+import { bookkeepingIssue, type BookkeepingOwner } from "@/lib/bookkeeping-api"
 import { formatDate, formatMinor } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import { DraftSwitch, ReportHeading } from "./report-year"
@@ -19,23 +19,30 @@ import { profitMethodText, type ActiveForm } from "./use-company-form"
 
 const sizes: Record<SizeClass, string> = { micro: "Kleinst", small: "Klein", medium: "Mittelgroß", large: "Groß" }
 
-/** Balance sheet and income statement in the order of the legal form. */
-export function FormStatementsView({ owner, company, initialYear }: { owner: BookkeepingOwner; company: ActiveForm; initialYear: number }) {
+/** Balance sheet and income statement in the order of the legal form.
+ * `general` shows the years before the first state of the company. */
+export function FormStatementsView({ owner, company, initialYear, general }: { owner: BookkeepingOwner; company: ActiveForm; initialYear: number; general: (year: number, retry: () => void) => ReactNode }) {
   const [year, setYear] = useState(company.state.fiscal_year?.year ?? initialYear)
   const [drafts, setDrafts] = useState(false)
   const [full, setFull] = useState(false)
   const [revision, setRevision] = useState(0)
   const path = reportPath("/v1/reports/statements", year, { include_drafts: String(drafts), layout: full ? "full" : "statutory" })
   const report = useBookkeepingResource<Statements>(owner, path, revision)
+  const beforeProfile = report.error === bookkeepingIssue("profile_missing_for_year")
   const data = report.data
   const size = data?.size_class
   const shortened = size?.applied === "micro" || size?.applied === "small"
   const loss = (data?.figures.result ?? 0) < 0
+  const retry = () => setRevision((value) => value + 1)
   return <section className="flex min-w-0 flex-col gap-5" aria-labelledby="balance-title" data-print-area>
     <ReportHeading id="balance-title" title="Bilanz und GuV" year={year} range={data?.fiscal_year} onYear={setYear} badge="Vorläufig">
-      <Button variant="outline" size="icon" aria-label="Drucken" disabled={!data} onClick={() => window.print()}><PrinterIcon /></Button>
-      <RefreshButton label="Neu berechnen" hint="Neu berechnen" refreshing={report.refreshing} onClick={() => setRevision((value) => value + 1)} />
+      <Button variant="outline" size="icon" aria-label="Drucken" disabled={!data && !beforeProfile} onClick={() => window.print()}><PrinterIcon /></Button>
+      <RefreshButton label="Neu berechnen" hint="Neu berechnen" refreshing={report.refreshing} onClick={retry} />
     </ReportHeading>
+    {beforeProfile ? <Fragment key={revision}>
+      <p className="text-sm text-muted-foreground">Für {year} ist keine Unternehmensform festgelegt. Du siehst die allgemeine Gliederung.</p>
+      {general(year, retry)}
+    </Fragment> : <>
     <div className="flex flex-col gap-3">
       <p className="text-sm text-muted-foreground">{profitMethodText(company)}{size?.applied && ` Größe: ${sizes[size.applied]}${size.source === "computed" ? ", berechnet aus Bilanzsumme und Umsatz" : ""}.`}</p>
       <div className="flex flex-wrap items-center gap-x-6 gap-y-3 print:hidden">
@@ -47,7 +54,7 @@ export function FormStatementsView({ owner, company, initialYear }: { owner: Boo
       </div>
     </div>
     {report.loading ? <div role="status" aria-label="Bilanz und GuV werden geladen" className="grid gap-5 lg:grid-cols-2"><Skeleton className="h-64 w-full" /><Skeleton className="h-64 w-full" /></div>
-      : !data ? <Alert variant="destructive"><AlertCircleIcon /><AlertTitle>Bilanz und GuV nicht verfügbar</AlertTitle><AlertDescription>{report.error}<Button variant="outline" className="mt-2 w-fit" onClick={() => setRevision((value) => value + 1)}>Erneut versuchen</Button></AlertDescription></Alert>
+      : !data ? <Alert variant="destructive"><AlertCircleIcon /><AlertTitle>Bilanz und GuV nicht verfügbar</AlertTitle><AlertDescription>{report.error}<Button variant="outline" className="mt-2 w-fit" onClick={retry}>Erneut versuchen</Button></AlertDescription></Alert>
         : <>
           <p className="text-sm"><span className="font-medium">{drafts ? "Basis: festgeschrieben und Entwürfe." : "Basis: nur festgeschrieben."}</span>
             {data.draft_issues > 0 && <span className="text-muted-foreground"> {data.draft_issues === 1 ? "Ein unfertiger Entwurf ist" : `${data.draft_issues} unfertige Entwürfe sind`} nicht enthalten.</span>}
@@ -87,6 +94,7 @@ export function FormStatementsView({ owner, company, initialYear }: { owner: Boo
             </Card>
           </div>
         </>}
+    </>}
   </section>
 }
 

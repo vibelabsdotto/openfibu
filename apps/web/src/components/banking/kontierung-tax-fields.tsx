@@ -111,7 +111,7 @@ export function deriveTax(input: TaxInput, catalog: TaxCaseCatalog | null, posti
   if (!selected) return { ...emptyDerived, fields: { ...noTax, tax_rate_status: "unknown", input_tax_deduction: "unknown" }, taxDate, missing: [catalog ? "Steuerfall" : "Steuerfallkatalog"] }
   const missing: string[] = []
   const subcaseOptions = selected.subcases.filter((item) => offered(item, input.taxSubcase)).map((item) => ({ value: item.id, label: item.label }))
-  const subcase = selected.subcases.length === 1 ? selected.subcases[0].id : selected.subcases.some((item) => item.id === input.taxSubcase) ? input.taxSubcase : ""
+  const subcase = subcaseOptions.length === 1 ? subcaseOptions[0].value : selected.subcases.some((item) => item.id === input.taxSubcase) ? input.taxSubcase : ""
   const required = [...new Set([...selected.required_fields, ...(selected.subcases.find((item) => item.id === subcase)?.required_fields ?? [])])]
   if (!subcase && required.includes("tax_subcase")) missing.push("Unterfall")
 

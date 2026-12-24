@@ -38,6 +38,7 @@ const messages: Record<string, string> = {
   not_posted: "Nur festgeschriebene Buchungen lassen sich stornieren. Einen Entwurf kannst du löschen oder im Ursprung ändern.",
   use_appropriation_reversal: "Diese Buchung gehört zur Ergebnisverwendung. Storniere sie unter Steuern, Ergebnis verwenden.",
   profile_required: "Lege zuerst unter Einstellungen, Unternehmen die Unternehmensform fest.",
+  profile_missing_for_year: "Für dieses Jahr ist noch keine Unternehmensform festgelegt.",
   fiscal_year_unknown: "In diesem Jahr endet kein Geschäftsjahr deines Unternehmens.",
   appropriation_changed: "Die Zahlen haben sich seit der Prüfung geändert. Bitte neu prüfen.",
   appropriation_blocked: "So lässt sich das Ergebnis nicht buchen. Bitte neu prüfen.",
