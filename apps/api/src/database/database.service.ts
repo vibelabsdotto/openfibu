@@ -11,6 +11,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { Pool, PoolClient } from 'pg';
+import type { DbExecutor } from '../common/audit';
 import { currentTenant } from '../common/tenant';
 import {
   assertOperatorRole,
@@ -367,41 +368,78 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     return Number(rows[0]?.n ?? 0) === 0;
   }
 
+  private readSeed<T>(file: string): T {
+    return JSON.parse(
+      readFileSync(join(this.resolveSeedDirectory(), file), 'utf8'),
+    ) as T;
+  }
+
+  /** What every new company starts with: standard accounts and the cash
+   * account. Asset categories and tax keys are shared catalogues. The caller
+   * passes its transaction (DatabaseService.transaction). */
+  async seedTenant(tx: DbExecutor, tenantId: string): Promise<void> {
+    const db = tx as NodePgDatabase<typeof databaseSchema>;
+    await this.seedAccounts(db, tenantId);
+    await this.seedCashAccount(db, tenantId);
+  }
+
+  private async seedAccounts(
+    db: NodePgDatabase<typeof databaseSchema>,
+    tenantId: string,
+  ): Promise<void> {
+    const seed = this.readSeed<{
+      framework: number | string;
+      accounts: Array<{
+        account_number: number | string;
+        name: string;
+        is_standard?: boolean;
+      }>;
+    }>('chart_of_accounts_skr04.json');
+    const framework = String(seed.framework).padStart(2, '0');
+    const now = new Date();
+    await db.insert(chartOfAccounts).values(
+      seed.accounts.map((a) => ({
+        id: randomUUID(),
+        tenantId,
+        framework,
+        number: String(a.account_number),
+        name: a.name,
+        isDefault: a.is_standard ?? false,
+        showInMenu: true,
+        createdAt: now,
+        updatedAt: now,
+      })),
+    );
+    this.logger.log(`seeded chart_of_accounts (${seed.accounts.length})`);
+  }
+
+  private async seedCashAccount(
+    db: NodePgDatabase<typeof databaseSchema>,
+    tenantId: string,
+  ): Promise<void> {
+    await db.insert(bankAccounts).values({
+      id: randomUUID(),
+      tenantId,
+      name: 'Kasse',
+      holder: '',
+      iban: '',
+      bic: '',
+      bankName: '',
+      skrAccount: '',
+      isCash: true,
+    });
+    this.logger.log('seeded bank_accounts (Kasse)');
+  }
+
   private async seedIfEmpty(
     db: NodePgDatabase<typeof databaseSchema>,
   ): Promise<void> {
-    const seedDir = this.resolveSeedDirectory();
-    const readSeed = <T>(file: string): T =>
-      JSON.parse(readFileSync(join(seedDir, file), 'utf8')) as T;
+    const readSeed = <T>(file: string): T => this.readSeed<T>(file);
     const tenantId = await this.resolveDefaultTenantId(db);
 
     // Standard-SKR04 (CONTRACT §2 chart_of_accounts).
-    if (await this.tableIsEmpty(db, chartOfAccounts)) {
-      const seed = readSeed<{
-        framework: number | string;
-        accounts: Array<{
-          account_number: number | string;
-          name: string;
-          is_standard?: boolean;
-        }>;
-      }>('chart_of_accounts_skr04.json');
-      const framework = String(seed.framework).padStart(2, '0');
-      const now = new Date();
-      await db.insert(chartOfAccounts).values(
-        seed.accounts.map((a) => ({
-          id: randomUUID(),
-          tenantId,
-          framework,
-          number: String(a.account_number),
-          name: a.name,
-          isDefault: a.is_standard ?? false,
-          showInMenu: true,
-          createdAt: now,
-          updatedAt: now,
-        })),
-      );
-      this.logger.log(`seeded chart_of_accounts (${seed.accounts.length})`);
-    }
+    if (await this.tableIsEmpty(db, chartOfAccounts))
+      await this.seedAccounts(db, tenantId);
 
     // Kasse cash account (CONTRACT §2 bank_accounts; not deletable → 409 is
     // enforced by the bank-accounts slice, here we only ensure existence).
@@ -410,20 +448,7 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       .from(bankAccounts)
       .where(eq(bankAccounts.isCash, true))
       .limit(1);
-    if (cashAccounts.length === 0) {
-      await db.insert(bankAccounts).values({
-        id: randomUUID(),
-        tenantId,
-        name: 'Kasse',
-        holder: '',
-        iban: '',
-        bic: '',
-        bankName: '',
-        skrAccount: '',
-        isCash: true,
-      });
-      this.logger.log('seeded bank_accounts (Kasse)');
-    }
+    if (cashAccounts.length === 0) await this.seedCashAccount(db, tenantId);
 
     // BMF asset categories (CONTRACT §2 asset_categories; shape follows
     // src/db/assets_time.ts — `coa_id` from the seed JSON has no column

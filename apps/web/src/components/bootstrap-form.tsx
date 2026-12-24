@@ -3,6 +3,7 @@
 import { useRef, useState, type FormEvent } from "react"
 import Link from "@/lib/navigation"
 import { cn } from "cn"
+import { authClient } from "@/lib/auth-client"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
@@ -87,10 +88,13 @@ export function BootstrapForm({ alreadySetUp = false, className, ...props }: Rea
         setError(UNCONFIRMED_ERROR)
         return
       }
+      // Straight on to the setup; without a sign-in the login page takes over.
+      const signedIn = await authClient.signIn.email({ email: confirmed, password: String(data.get("password") ?? "") }).catch(() => null)
       form.reset()
       data.delete("email")
       data.delete("name")
       data.delete("password")
+      if (signedIn?.data?.user) { window.location.replace("/onboarding"); return }
       setEmail(confirmed)
     } catch {
       setUnconfirmed(true)

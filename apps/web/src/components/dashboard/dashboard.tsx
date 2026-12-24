@@ -13,6 +13,7 @@ import { FinancialOverview } from "./financial-overview"
 import { CustomerRanking, OutstandingInvoices } from "./invoice-cards"
 import { TaxOverview } from "./tax-overview"
 import { BankOverview } from "./bank-cards"
+import { LegalFormHint } from "./legal-form-hint"
 import { SetupChecklist, WorkQueue } from "./work-queue"
 import type { DashboardWorklist } from "./dashboard-worklist"
 import type { InvoiceSummary } from "./invoice-summary"
@@ -82,6 +83,7 @@ export function Dashboard({
           </Button>
         </div>
       </header>
+      <LegalFormHint userId={userId} />
       <div className="grid min-w-0 gap-5 lg:grid-cols-2 lg:[&>*:only-child]:col-span-2">
         <SetupChecklist
           worklist={worklist.data}

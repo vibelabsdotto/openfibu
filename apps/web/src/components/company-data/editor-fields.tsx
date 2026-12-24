@@ -2,11 +2,14 @@
 
 import { useId, type ComponentProps } from "react"
 import { Combobox, ComboboxContent, ComboboxEmpty, ComboboxInput, ComboboxItem, ComboboxList } from "@/components/ui/combobox"
-import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field"
+import { Badge } from "@/components/ui/badge"
+import { Field, FieldContent, FieldDescription, FieldError, FieldLabel, FieldLegend, FieldSet, FieldTitle } from "@/components/ui/field"
 import { invoiceCountries } from "@/lib/invoice-countries"
 import { Input } from "@/components/ui/input"
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@/components/ui/input-group"
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
+import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 
 type EditorInputProps = {
@@ -45,6 +48,39 @@ export function EditorSelect({ label, value, items, onChange, disabled, descript
       <SelectContent><SelectGroup>{items.map((item) => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}</SelectGroup></SelectContent>
     </Select>
     {description && <FieldDescription id={`${id}-description`}>{description}</FieldDescription>}
+  </Field>
+}
+/** Few options that each need one sentence. */
+export function EditorChoice<T extends string>({ label, value, items, onChange, disabled }: {
+  label: string; value: T | undefined; onChange: (value: T) => void; disabled?: boolean
+  items: { value: T; label: string; description?: string; badge?: string }[]
+}) {
+  const id = useId()
+  return <FieldSet disabled={disabled}>
+    <FieldLegend variant="label">{label}</FieldLegend>
+    <RadioGroup aria-label={label} value={value ?? null} disabled={disabled} onValueChange={(next) => onChange(next as T)}>
+      {items.map((item) => <FieldLabel key={item.value} htmlFor={`${id}-${item.value}`}>
+        <Field orientation="horizontal">
+          <FieldContent>
+            <FieldTitle>{item.label}{item.badge && <Badge variant="secondary">{item.badge}</Badge>}</FieldTitle>
+            {item.description && <FieldDescription>{item.description}</FieldDescription>}
+          </FieldContent>
+          <RadioGroupItem id={`${id}-${item.value}`} value={item.value} />
+        </Field>
+      </FieldLabel>)}
+    </RadioGroup>
+  </FieldSet>
+}
+export function EditorSwitch({ label, description, checked, onChange, disabled }: {
+  label: string; description?: string; checked: boolean; onChange: (value: boolean) => void; disabled?: boolean
+}) {
+  const id = useId()
+  return <Field orientation="horizontal" data-disabled={!!disabled}>
+    <FieldContent>
+      <FieldLabel htmlFor={id}>{label}</FieldLabel>
+      {description && <FieldDescription id={`${id}-description`}>{description}</FieldDescription>}
+    </FieldContent>
+    <Switch id={id} checked={checked} disabled={disabled} onCheckedChange={onChange} aria-describedby={description ? `${id}-description` : undefined} />
   </Field>
 }
 /** Country by name; stores the ISO code. Unknown stored codes stay visible. */

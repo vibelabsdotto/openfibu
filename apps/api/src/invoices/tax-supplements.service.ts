@@ -26,6 +26,7 @@ import {
   emailDailyLimitFromEnv,
   INVOICE_COPY_LIMIT,
 } from '../emails/email-policy';
+import { replyToAddress } from '../emails/audited-email';
 import { DatabaseService } from '../database/database.service';
 import { currentTenant, tenantId } from '../common/tenant';
 import { assertWorkflowRecordActive } from '../common/workflow-removal';
@@ -528,6 +529,7 @@ export class TaxSupplementsService {
         attempt,
         to,
         copies,
+        replyTo: await replyToAddress(tx),
         original,
         originalBytes,
         supplementBytes,
@@ -540,6 +542,7 @@ export class TaxSupplementsService {
       to: reservation.to,
       cc: reservation.copies.cc,
       bcc: reservation.copies.bcc,
+      replyTo: reservation.replyTo,
       subject: `Ergänzung zur Rechnung ${reservation.original.number}`,
       text: 'Anbei die ursprüngliche Rechnung und der separate Ergänzungsbeleg. Alle übrigen Angaben bleiben unverändert. Kein neuer Zahlungsanspruch.',
       attachments: [

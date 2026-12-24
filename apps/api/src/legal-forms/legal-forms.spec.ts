@@ -2,6 +2,7 @@ import { classifyAccount } from '../common/account-class';
 import { partnerAccounts, requiredAccounts } from './accounts';
 import { LEGAL_FORMS } from './catalogue';
 import {
+  defaultVatPeriod,
   fiscalYearAt,
   fiscalYearRange,
   fiscalYears,
@@ -121,6 +122,15 @@ describe('tax properties', () => {
       trade_tax: 'yes',
       trade_tax_allowance: 0,
     });
+  });
+});
+
+describe('defaultVatPeriod', () => {
+  it('asks founders monthly except in 2021 to 2026 (§ 18 Abs. 2 UStG)', () => {
+    expect(defaultVatPeriod('2026-03-01', '2026-12-24')).toBe('quarterly');
+    expect(defaultVatPeriod('2026-03-01', '2027-01-01')).toBe('monthly');
+    expect(defaultVatPeriod('2026-03-01', '2028-01-01')).toBe('quarterly');
+    expect(defaultVatPeriod(null, '2027-01-01')).toBe('quarterly');
   });
 });
 

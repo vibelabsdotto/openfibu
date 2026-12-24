@@ -171,6 +171,20 @@ export function taxProperties(profile: {
   };
 }
 
+/** § 18 Abs. 2 UStG: usually quarterly. In the founding year and the year after
+ * it is monthly (Satz 4); Satz 6 suspends that for 2021 to 2026. Above 9,000 EUR
+ * of VAT in the previous year it is monthly as well; the user has to say so. */
+export function defaultVatPeriod(
+  foundedOn: string | null,
+  date: string,
+): 'monthly' | 'quarterly' {
+  const year = Number(date.slice(0, 4));
+  const suspended = year >= 2021 && year <= 2026;
+  return !suspended && foundedOn && Number(foundedOn.slice(0, 4)) >= year - 1
+    ? 'monthly'
+    : 'quarterly';
+}
+
 export interface FieldIssue {
   field: string;
   code: string;

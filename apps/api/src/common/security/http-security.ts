@@ -84,6 +84,24 @@ export function configureHttpSecurity(
       if (!res.headersSent) res.status(500).json({ error: 'internal_error' });
     }
   });
+  // Public sign-ups create companies and send mail, so every attempt counts,
+  // not only failed ones. Per process, like the limiter above.
+  const signUps = new AuthRateLimiter({ maxFailures: 10, windowMs: 3_600_000 });
+  app.use((req, res, next) => {
+    if (
+      req.method === 'POST' &&
+      /^\/v1\/users\/sign-up(?:\/confirm)?\/?$/i.test(req.path)
+    ) {
+      try {
+        signUps.reserve(authRateLimitIpKey(req));
+      } catch {
+        res.setHeader('Retry-After', '3600');
+        res.status(429).json({ error: 'rate_limited' });
+        return;
+      }
+    }
+    next();
+  });
   app.use((req, res, next) => {
     try {
       originGuard.use(req, res, next);
