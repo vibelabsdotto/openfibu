@@ -8,6 +8,7 @@ import {
 import type { Answers } from './questions';
 import type { AccountBalance } from './statements';
 import { firstTraits } from './traits';
+import { closingEBilanz, ebilanzXml } from './xbrl';
 
 const eur = (value: number) => toMinor(value);
 
@@ -418,6 +419,82 @@ describe('closing of a founding year', () => {
   });
 });
 
+describe('E-Bilanz of a closing', () => {
+  const value = (closing: AnnualClosing, id: string, which = 'annual') =>
+    eur(
+      (closingEBilanz(
+        closing,
+        which as 'annual' | 'opening',
+        '2027-05-31',
+      )!.computed.values.get(id) ?? Number.NaN) / 100,
+    );
+
+  it('states the same figures as the closing and its import file', () => {
+    const { facts } = work(founding(PROFIT));
+    const result = composeClosing(facts);
+    const { equity, totals } = result.statements;
+    expect(value(result, 'bs.ass')).toBe(totals.assets);
+    expect(value(result, 'is.netIncome')).toBe(equity.net_income);
+    expect(value(result, 'bs.eqLiab.equity.profitLoss')).toBe(
+      equity.balance_profit,
+    );
+    expect(value(result, 'bs.ass', 'opening')).toBe(eur(1_000));
+    const files = result.ebilanz;
+    for (const p of files.positions) expect(value(result, p.id)).toBe(p.amount);
+    for (const [, field, amount] of files.ini.matchAll(
+      /de-gaap-ci:(BVV\.[\w.]+)="\[(-?[\d,]+)\]"/g,
+    ))
+      expect(value(result, field)).toBe(eur(Number(amount.replace(',', '.'))));
+  });
+
+  it('reads a frozen version without anything new in it', () => {
+    const { facts } = work(founding(PROFIT));
+    const live = composeClosing(facts);
+    const frozen = JSON.parse(JSON.stringify(live)) as AnnualClosing;
+    const file = (c: AnnualClosing) =>
+      ebilanzXml(closingEBilanz(c, 'annual', '2027-05-31')!);
+    expect(file(frozen)).toBe(file(live));
+  });
+
+  it('asks for the position of a deviation and then reconciles it', () => {
+    const { facts } = work(founding(PROFIT));
+    const label = 'Rückstellung';
+    const open = composeClosing({
+      ...facts,
+      adjustments: [{ label, amount: eur(60) }],
+    });
+    expect(pack(open, 'ebilanz').missing).toEqual(
+      expect.arrayContaining([expect.stringContaining(label)]),
+    );
+    const report = closingEBilanz(
+      composeClosing({
+        ...facts,
+        adjustments: [
+          {
+            label,
+            amount: eur(60),
+            position: 'bs.eqLiab.accruals.other.uncertainLiab.other',
+          },
+        ],
+      }),
+      'annual',
+      '2027-05-31',
+    )!;
+    expect(report.issues).toEqual([]);
+    expect(report.report.standard).toBe('commercial');
+    expect(report.computed.transfers).toEqual(
+      expect.arrayContaining([
+        {
+          id: 'bs.eqLiab.accruals.other.uncertainLiab.other',
+          current: -6_000,
+          earlier: 0,
+        },
+        { id: 'is.netIncome', current: 6_000, earlier: 0 },
+      ]),
+    );
+  });
+});
+
 describe('closing of the year after a loss', () => {
   // First year: 500 loss. Second year: 3,000 revenue, 900 costs.
   const BOOKS: Books = {
@@ -444,7 +521,7 @@ describe('closing of the year after a loss', () => {
       '6815': [0, 500],
     }),
     opening_day: null,
-    // No official VAT form and no taxonomy for this year yet.
+    // No official VAT form for this year yet.
     vat: null,
     vat_filed: 0,
     vat_issues: [{ code: 'vat_year_unsupported', message: 'Kein Formular.' }],
@@ -485,17 +562,22 @@ describe('closing of the year after a loss', () => {
     const { facts } = work(later());
     const blocked = composeClosing(facts);
     expect(blocked.submission_ready).toBe(false);
-    for (const key of ['ebilanz', 'vat'])
-      expect(pack(blocked, key)).toMatchObject({
-        needed: true,
-        ready: false,
-        can_skip: true,
-      });
+    expect(pack(blocked, 'vat')).toMatchObject({
+      needed: true,
+      ready: false,
+      can_skip: true,
+    });
+    // Taxonomy 6.10 is stored; only the import file for myebilanz stays 6.9.
+    expect(pack(blocked, 'ebilanz')).toMatchObject({
+      ready: true,
+      can_skip: false,
+      files: [{ name: 'openfibu-ebilanz-2027.xbrl', label: 'E-Bilanz (XBRL)' }],
+    });
     const elsewhere = composeClosing({
       ...facts,
       items: [
         ...facts.items,
-        ...['ebilanz', 'vat', 'corporate_tax'].map((key) => ({
+        ...['vat', 'corporate_tax'].map((key) => ({
           key: `package:${key}`,
           status: 'not_applicable' as const,
           reason: 'Macht die Steuerberatung.',

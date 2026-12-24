@@ -696,15 +696,16 @@ Geführter Jahresabschluss (Kapitalgesellschaft mit Bilanz, Geschäftsjahr ab Ja
   2. closing questions --year YYYY          Fragen, dann closing answer --year YYYY --answers '{"employees":0,"gifts":false}'. Beträge in EUR. Eine Antwort Ja braucht zusätzlich <key>_detail als Text. null löscht eine Antwort. suggestions enthält Werte aus dem Vorjahr, erst prüfen, dann als Antwort speichern.
   3. closing input --year YYYY --kind deferrals|adjustments|account_positions|resolution --data '<json>'
        deferrals: {"items":[{"label":"Hosting","side":"prepaid","account":"6810","amount":120}]}, side prepaid (Ausgabe) oder income (Einnahme) für das nächste Jahr. Leere Liste heißt: es gibt keine.
-       adjustments: {"items":[{"label":"Drohverlustrückstellung","amount":500}]}, Abweichungen zur Steuerbilanz.
+       adjustments: {"items":[{"label":"Drohverlustrückstellung","amount":500,"position":"bs.eqLiab.accruals.other.imminentLoss","earlier":0}]}, Abweichungen zur Steuerbilanz. amount ist die Wirkung auf den Gewinn des Jahres, earlier die Summe der Vorjahre. position ist die Bilanzposition, die abweicht; ohne sie gibt es keine E-Bilanz. Auswahl: closing ebilanz --year YYYY --json, adjustment_positions.
        account_positions: {"<konto>":"<taxonomie-position>"}, nur für Konten ohne Zuordnung.
        resolution: {"prepared_on":"2027-03-01","adopted_on":"2027-03-15","place":"Berlin","other_reserves":0,"distribution":0}. Datum erst eintragen, wenn wirklich unterschrieben bzw. beschlossen wird; sonst null.
   4. closing item --year YYYY --key <key> --status done --fingerprint <aus closing year>   Bestätigt, was nur ein Mensch beurteilen kann. Punkte mit check "books" löst nur die Buchung selbst. not_applicable verlangt --reason. package:<key> nur mit can_skip.
   5. closing proposals --year YYYY, closing book --year YYYY --key <key>   Legt Eigenbeleg, fehlendes Konto und Entwurf an. Festschreiben wie jede Buchung: period preview, dann period lock. Ist der letzte Monat schon gesperrt: period unlock --period YYYY-12 --reason, buchen, wieder sperren.
   6. closing add --year YYYY --reason <grund>   Hält den Stand fest (ab dem ersten Stand mit --replaces-id).
   7. closing file <id> --name jahresabschluss.pdf --out <datei>, unterschreiben lassen, document add, closing event add <id> --type approved_preparation ...
-  8. closing file <id> --name <datei aus packages[].files> --out <datei>, außerhalb einreichen, Protokoll mit document add ablegen, closing submit <id> --package <key> --submitted-on <datum> --document-id <uuid>
-closing file ohne <id> liefert mit --year den Entwurf, mit --submission-id das eingereichte Original. Die API sendet nichts an Behörden. Lesen braucht read, Schreiben die Rolle Inhaber und write/admin.
+  8. closing ebilanz --year YYYY   Vorschau der E-Bilanz: Bilanz, GuV, Konten, offene Fehler. Mit --report opening die Eröffnungsbilanz. closing ebilanz check --year YYYY prüft mit dem Prüfprogramm der Finanzverwaltung (ERiC) und sendet nichts. Die Datei: closing file --year YYYY --name openfibu-ebilanz-YYYY.xbrl --out <datei>. Senden kann nur der Inhaber im Browser mit Zertifikat und PIN, nie ein Token. Eine erfolgreiche Sendung steht danach in closing submissions.
+  9. closing file <id> --name <datei aus packages[].files> --out <datei>, außerhalb einreichen, Protokoll mit document add ablegen, closing submit <id> --package <key> --submitted-on <datum> --document-id <uuid>
+closing file ohne <id> liefert mit --year den Entwurf, mit --submission-id das eingereichte Original. Außer der E-Bilanz im Browser sendet die API nichts an Behörden. Lesen braucht read, Schreiben die Rolle Inhaber und write/admin.
 
 ## Mahnen
 

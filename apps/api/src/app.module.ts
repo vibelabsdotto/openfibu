@@ -24,6 +24,7 @@ import { DatabaseModule } from './database/database.module';
 import { DatabaseService } from './database/database.service';
 import { DeadlinesModule } from './deadlines/deadlines.module';
 import { DocumentsModule } from './documents/documents.module';
+import { EBilanzModule } from './ebilanz/ebilanz.module';
 import { EuerModule } from './euer/euer.module';
 import { ExportModule } from './export/export.module';
 import { FilingsModule } from './filings/filings.module';
@@ -63,6 +64,7 @@ import { TenantInterceptor } from './common/tenant.interceptor';
     DashboardModule,
     DeadlinesModule,
     DocumentsModule,
+    EBilanzModule,
     EuerModule,
     ExportModule,
     FilingsModule,

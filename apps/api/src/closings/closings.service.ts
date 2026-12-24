@@ -10,6 +10,7 @@ import { sql } from 'drizzle-orm';
 import { createHash, randomUUID } from 'node:crypto';
 import { readDocumentOriginal } from '../documents/document-storage';
 import { positionOptions } from '../annual-accounts/taxonomy';
+import { taxonomy, taxonomyFor } from '../annual-accounts/xbrl/official';
 import { DatabaseService } from '../database/database.service';
 import { currentTenant, tenantId } from '../common/tenant';
 import {
@@ -379,6 +380,8 @@ export class ClosingsService {
           hash(closingFacts(annual)),
       };
       const over = annual.period.to < today();
+      const version = taxonomyFor(annual.period.from, annual.period.to);
+      const positions = version && taxonomy(version).positions;
       const { ebilanz, opening_ebilanz, ...rest } = annual;
       const summary = (e: AnnualClosing['ebilanz']) => ({
         taxonomy: e.taxonomy,
@@ -403,7 +406,9 @@ export class ClosingsService {
           .map((a) => ({
             number: a.number,
             name: a.name,
-            options: positionOptions(a.number),
+            options: positionOptions(a.number).filter(
+              (o) => !positions || positions.has(o.position),
+            ),
           })),
         /** Taken from the previous year, to confirm as answers. */
         suggestions: await this.annual.suggestions(tx, year),
@@ -464,65 +469,90 @@ export class ClosingsService {
       content: Buffer.from(file.content_base64, 'base64'),
     };
   }
-  /** Records what was handed in. Nothing is sent from here. */
-  async submit(id: string, dto: ClosingSubmissionDto) {
+  /** The frozen version and its package, if it may be handed in now. */
+  private async submittable(
+    tx: DbExecutor,
+    id: string,
+    key: string,
+    submittedOn: string,
+  ) {
+    const identity = await this.getFrom(tx, id);
+    await this.lock(tx, identity.year);
+    await assertWorkflowRecordActive(tx, 'closing', id);
+    const closing = await this.getFrom(tx, id);
+    const { annual } = closing.snapshot;
+    const refuse = (error: string, message: string, extra = {}) => {
+      throw new ConflictException({ error, message, ...extra });
+    };
+    if ((await this.latest(tx, closing.year))?.id !== id)
+      refuse(
+        'closing_stale',
+        'Es gibt einen neueren Stand. Bitte dort eintragen.',
+      );
+    const pack = annual?.packages.find((p) => p.key === key);
+    if (!annual || !pack) throw new NotFoundException({ error: 'not_found' });
+    if (closing.status !== 'approved_preparation')
+      refuse(
+        'closing_not_signed',
+        'Zuerst den unterschriebenen Jahresabschluss ablegen.',
+      );
+    if (!pack.ready)
+      refuse(
+        'closing_package_not_ready',
+        pack.needed
+          ? pack.missing.join(' ')
+          : 'Diese Unterlage wird für das Jahr nicht gebraucht.',
+        { missing: pack.missing },
+      );
+    if (submittedOn <= annual.period.to || submittedOn > today())
+      throw new BadRequestException({
+        error: 'closing_submission_date',
+        message:
+          'Das Datum muss nach dem Geschäftsjahr und darf nicht in der Zukunft liegen.',
+      });
+    const earlier = (await this.submissions(tx, closing.year)).filter(
+      (s) => s.kind === pack.key && !s.replaced,
+    );
+    if (earlier.some((s) => s.closing_id === id))
+      refuse(
+        'closing_already_submitted',
+        'Diese Unterlage ist schon eingereicht. Eine Korrektur braucht einen neuen Stand.',
+      );
+    return { closing, annual, pack, earlier };
+  }
+  /** Same check as submit, before something is really sent. */
+  async assertSubmittable(tx: DbExecutor, id: string, key: string) {
+    this.owner();
+    await this.submittable(tx, id, key, today());
+  }
+  /** Records what was handed in. `sent`: files of an own transmission. */
+  async submit(
+    id: string,
+    dto: ClosingSubmissionDto,
+    sent: readonly FileContent[] = [],
+  ) {
     this.owner();
     const year = await this.mutate(async (tx) => {
-      const identity = await this.getFrom(tx, id);
-      await this.lock(tx, identity.year);
-      await assertWorkflowRecordActive(tx, 'closing', id);
-      const closing = await this.getFrom(tx, id);
-      const { annual } = closing.snapshot;
-      const refuse = (error: string, message: string, extra = {}) => {
-        throw new ConflictException({ error, message, ...extra });
-      };
-      if ((await this.latest(tx, closing.year))?.id !== id)
-        refuse(
-          'closing_stale',
-          'Es gibt einen neueren Stand. Bitte dort eintragen.',
-        );
-      const pack = annual?.packages.find((p) => p.key === dto.package);
-      if (!annual || !pack) throw new NotFoundException({ error: 'not_found' });
-      if (closing.status !== 'approved_preparation')
-        refuse(
-          'closing_not_signed',
-          'Zuerst den unterschriebenen Jahresabschluss ablegen.',
-        );
-      if (!pack.ready)
-        refuse(
-          'closing_package_not_ready',
-          pack.needed
-            ? pack.missing.join(' ')
-            : 'Diese Unterlage wird für das Jahr nicht gebraucht.',
-          { missing: pack.missing },
-        );
-      if (dto.submitted_on <= annual.period.to || dto.submitted_on > today())
-        throw new BadRequestException({
-          error: 'closing_submission_date',
-          message:
-            'Das Datum muss nach dem Geschäftsjahr und darf nicht in der Zukunft liegen.',
-        });
-      const earlier = (await this.submissions(tx, closing.year)).filter(
-        (s) => s.kind === pack.key && !s.replaced,
+      const { closing, annual, pack, earlier } = await this.submittable(
+        tx,
+        id,
+        dto.package,
+        dto.submitted_on,
       );
-      if (earlier.some((s) => s.closing_id === id))
-        refuse(
-          'closing_already_submitted',
-          'Diese Unterlage ist schon eingereicht. Eine Korrektur braucht einen neuen Stand.',
-        );
       const original = await this.original(tx, dto.document_id);
       await this.storeOriginal(tx, id, original);
       const files: FrozenFile[] = [];
-      for (const { name } of pack.files) {
-        const file = await this.required(this.frozenFile(closing, name));
+      const contents = [...sent];
+      for (const { name } of pack.files)
+        contents.push(await this.required(this.frozenFile(closing, name)));
+      for (const file of contents)
         files.push({
-          name,
+          name: file.name,
           type: file.type,
           sha256: createHash('sha256').update(file.content).digest('hex'),
           bytes: file.content.length,
           content_base64: file.content.toString('base64'),
         });
-      }
       const snapshot = {
         closing_id: id,
         closing_version: closing.version,
@@ -1220,7 +1250,10 @@ export function nextStep(
       title: `Einreichen: ${pack.title}`,
       text: pack.ready ? pack.steps[0] : pack.missing[0],
       link: page,
-      command: `openfibu closing submit ${closing.id} --package ${pack.key} --submitted-on <datum> --document-id <protokoll>`,
+      command:
+        pack.ready && (pack.key === 'ebilanz' || pack.key === 'opening_ebilanz')
+          ? `openfibu closing ebilanz --year ${y}${pack.key === 'ebilanz' ? '' : ' --report opening'}`
+          : `openfibu closing submit ${closing.id} --package ${pack.key} --submitted-on <datum> --document-id <protokoll>`,
     };
   return null;
 }

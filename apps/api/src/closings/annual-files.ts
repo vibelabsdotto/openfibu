@@ -114,14 +114,22 @@ export async function closingFile(
     const proposal = c.proposals.find((p) => p.key === voucher[1]);
     return proposal ? pdf(voucherPdf(c, proposal, options)) : null;
   }
-  const report = /^openfibu-(ebilanz|eroeffnungsbilanz)-\d{4}\.xml$/.exec(name);
-  if (report && c.ebilanz_form) {
-    const e = closingEBilanz(
+  for (const [which, prefix] of [
+    ['annual', 'openfibu-ebilanz'],
+    ['opening', 'openfibu-eroeffnungsbilanz'],
+  ] as const) {
+    if (name !== `${prefix}-${c.period.year}.xbrl`) continue;
+    const report = closingEBilanz(
       c,
-      report[1] === 'ebilanz' ? 'annual' : 'opening',
-      options.created.toISOString().slice(0, 10),
+      which,
+      options.created.toLocaleDateString('sv-SE', {
+        timeZone: 'Europe/Berlin',
+      }),
     );
-    return e && text('application/xml', Buffer.from(ebilanzXml(e), 'utf8'));
+    return (
+      report &&
+      text('application/xml; charset=utf-8', Buffer.from(ebilanzXml(report)))
+    );
   }
   for (const [files, ini] of [
     [c.ebilanz, `openfibu-ebilanz-${c.period.year}.ini`],

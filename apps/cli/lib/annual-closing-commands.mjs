@@ -8,15 +8,16 @@ export const ANNUAL_CLOSING_HELP = `Geführter Jahresabschluss (Kapitalgesellsch
   2. closing questions --year YYYY          Fragen, dann closing answer --year YYYY --answers '{"employees":0,"gifts":false}'. Beträge in EUR. Eine Antwort Ja braucht zusätzlich <key>_detail als Text. null löscht eine Antwort. suggestions enthält Werte aus dem Vorjahr, erst prüfen, dann als Antwort speichern.
   3. closing input --year YYYY --kind deferrals|adjustments|account_positions|resolution --data '<json>'
        deferrals: {"items":[{"label":"Hosting","side":"prepaid","account":"6810","amount":120}]}, side prepaid (Ausgabe) oder income (Einnahme) für das nächste Jahr. Leere Liste heißt: es gibt keine.
-       adjustments: {"items":[{"label":"Drohverlustrückstellung","amount":500}]}, Abweichungen zur Steuerbilanz.
+       adjustments: {"items":[{"label":"Drohverlustrückstellung","amount":500,"position":"bs.eqLiab.accruals.other.imminentLoss","earlier":0}]}, Abweichungen zur Steuerbilanz. amount ist die Wirkung auf den Gewinn des Jahres, earlier die Summe der Vorjahre. position ist die Bilanzposition, die abweicht; ohne sie gibt es keine E-Bilanz. Auswahl: closing ebilanz --year YYYY --json, adjustment_positions.
        account_positions: {"<konto>":"<taxonomie-position>"}, nur für Konten ohne Zuordnung.
        resolution: {"prepared_on":"2027-03-01","adopted_on":"2027-03-15","place":"Berlin","other_reserves":0,"distribution":0}. Datum erst eintragen, wenn wirklich unterschrieben bzw. beschlossen wird; sonst null.
   4. closing item --year YYYY --key <key> --status done --fingerprint <aus closing year>   Bestätigt, was nur ein Mensch beurteilen kann. Punkte mit check "books" löst nur die Buchung selbst. not_applicable verlangt --reason. package:<key> nur mit can_skip.
   5. closing proposals --year YYYY, closing book --year YYYY --key <key>   Legt Eigenbeleg, fehlendes Konto und Entwurf an. Festschreiben wie jede Buchung: period preview, dann period lock. Ist der letzte Monat schon gesperrt: period unlock --period YYYY-12 --reason, buchen, wieder sperren.
   6. closing add --year YYYY --reason <grund>   Hält den Stand fest (ab dem ersten Stand mit --replaces-id).
   7. closing file <id> --name jahresabschluss.pdf --out <datei>, unterschreiben lassen, document add, closing event add <id> --type approved_preparation ...
-  8. closing file <id> --name <datei aus packages[].files> --out <datei>, außerhalb einreichen, Protokoll mit document add ablegen, closing submit <id> --package <key> --submitted-on <datum> --document-id <uuid>
-closing file ohne <id> liefert mit --year den Entwurf, mit --submission-id das eingereichte Original. Die API sendet nichts an Behörden. Lesen braucht read, Schreiben die Rolle Inhaber und write/admin.`;
+  8. closing ebilanz --year YYYY   Vorschau der E-Bilanz: Bilanz, GuV, Konten, offene Fehler. Mit --report opening die Eröffnungsbilanz. closing ebilanz check --year YYYY prüft mit dem Prüfprogramm der Finanzverwaltung (ERiC) und sendet nichts. Die Datei: closing file --year YYYY --name openfibu-ebilanz-YYYY.xbrl --out <datei>. Senden kann nur der Inhaber im Browser mit Zertifikat und PIN, nie ein Token. Eine erfolgreiche Sendung steht danach in closing submissions.
+  9. closing file <id> --name <datei aus packages[].files> --out <datei>, außerhalb einreichen, Protokoll mit document add ablegen, closing submit <id> --package <key> --submitted-on <datum> --document-id <uuid>
+closing file ohne <id> liefert mit --year den Entwurf, mit --submission-id das eingereichte Original. Außer der E-Bilanz im Browser sendet die API nichts an Behörden. Lesen braucht read, Schreiben die Rolle Inhaber und write/admin.`;
 
 const read = { tokenScopes: ['read'] };
 const write = { role: 'owner', tokenScopes: ['write', 'admin'] };
@@ -26,6 +27,8 @@ export const ANNUAL_CLOSING_ROUTES = {
   'closing year': { path: base, extraFlags: ['year'], permissions: read },
   'closing questions': { path: base, extraFlags: ['year'], permissions: read },
   'closing proposals': { path: base, extraFlags: ['year'], permissions: read },
+  'closing ebilanz': { path: `${base}/:year/ebilanz/:report`, extraFlags: ['year', 'report'], required: ['year'], permissions: read },
+  'closing ebilanz check': { method: 'POST', path: `${base}/:year/ebilanz/:report/check`, extraFlags: ['year', 'report'], required: ['year'], permissions: write },
   'closing submissions': { path: base, extraFlags: ['year'], permissions: read },
   'closing answer': { method: 'PUT', path: base, extraFlags: ['year', 'answers'], required: ['year', 'answers'], permissions: write },
   'closing input': { method: 'PUT', path: base, extraFlags: ['year', 'kind', 'data'], required: ['year', 'kind', 'data'], permissions: write },
@@ -80,6 +83,28 @@ function questionsText(d) {
 const proposalsText = (d) => d.proposals.map((p) => `[${{ open: 'offen', waiting: 'wartet', draft: 'Entwurf' }[p.status]}] ${p.key}: ${p.title}\n    ${p.date} ${p.debit} an ${p.credit} ${euro(p.amount)} EUR. ${p.reason}${p.note ? `\n    ${p.note}` : ''}${p.booking_id ? `\n    Buchung ${p.booking_id}` : ''}`).join('\n') || 'Keine Buchung vorgeschlagen.';
 const submissionsText = (d) => d.submissions.map((s) => `${s.submitted_on} ${s.kind} an ${s.recipient}, Version ${s.version}${s.replaced ? ' (ersetzt)' : ''}${s.reference ? `, ${s.reference}` : ''}\n    ${s.id}: ${s.files.map((f) => f.name).join(', ')}`).join('\n') || 'Noch nichts eingereicht.';
 
+const STATE = { sending: 'läuft', accepted: 'angekommen', failed: 'nicht gesendet', refused: 'abgelehnt', unclear: 'unklar', not_arrived: 'nicht angekommen' };
+function ebilanzText(d) {
+  const lines = [`${{ annual: 'E-Bilanz', opening: 'E-Bilanz der Eröffnungsbilanz' }[d.report]} ${d.year}: ${d.company.name}, ${d.period.from} bis ${d.period.to}, Taxonomie ${d.taxonomy}`];
+  for (const section of d.sections) {
+    lines.push('', section.title);
+    for (const row of section.rows) {
+      const amounts = [row.amount, row.previous, row.tax_amount].map((v) => (v === null ? '' : euro(v).padStart(16))).join('');
+      lines.push(`  ${`${'  '.repeat(row.depth)}${row.label}`.slice(0, 70).padEnd(70)}${amounts}`);
+      for (const a of row.accounts) lines.push(`  ${'  '.repeat(row.depth + 1)}${a.number} ${a.name}: ${euro(a.amount)}`);
+    }
+  }
+  for (const c of d.capital) lines.push('', `Kapital ${c.owner}: Anfang ${euro(c.start)}, Ergebnis ${euro(c.result)}, Einlagen ${euro(c.contributions)}, Entnahmen ${euro(c.withdrawals)}, Ende ${euro(c.end)}`);
+  if (d.transfers.length) lines.push('', 'Abweichungen zur Steuerbilanz', ...d.transfers.map((t) => `  ${t.label}: ${euro(t.current)}, Vorjahre ${euro(t.earlier)}`));
+  lines.push('', d.valid ? 'Prüfung in OpenFibu: ohne Fehler.' : 'Prüfung in OpenFibu: Fehler.');
+  for (const i of d.issues) lines.push(`  [${i.level === 'error' ? 'Fehler' : 'Hinweis'}] ${i.message}`);
+  lines.push(`Datei: ${d.file}`);
+  if (!d.sending.ready) lines.push('Prüfen und Senden mit ERiC ist nicht eingerichtet:', ...d.sending.missing.map((m) => `  - ${m}`));
+  for (const t of d.transmissions.filter((x) => x.report === d.report)) lines.push(`${t.test ? 'Test' : 'Echt'} ${t.started_at} [${STATE[t.state]}] Version ${t.closing_version}${t.ticket ? `, Ticket ${t.ticket}` : ''}${t.text ? `: ${t.text}` : ''}`);
+  return lines.join('\n');
+}
+const checkText = (d) => [`${d.valid ? 'Ohne Fehler' : 'Mit Fehlern'} (ERiC ${d.eric_version}, Code ${d.code}). ${d.text}`, ...d.messages.map((m) => `  - ${m.text}`)].join('\n');
+
 function yearFlag(value) {
   const number = integerFlag(value, 'year');
   if (number < 1900 || number > 9998) throw new UsageError('--year erwartet ein Jahr als YYYY');
@@ -103,6 +128,15 @@ export async function runAnnualClosing(command, args, ctx) {
     const { url, key } = connect(args.instance);
     const result = await download(url, { path: `${from}/files/${encodeURIComponent(name)}`, token: key, out });
     process.stdout.write(ctx.json ? `${JSON.stringify(result, null, 2)}\n` : `✓ Gespeichert: ${result.out} (${result.bytes} Bytes)\n`);
+    return;
+  }
+  if (command.startsWith('closing ebilanz')) {
+    const report = args.report ?? 'annual';
+    if (!['annual', 'opening'].includes(report)) throw new UsageError('--report erwartet annual oder opening');
+    const check = command === 'closing ebilanz check';
+    const { url, key } = connect(args.instance);
+    const data = await request(url, { method: check ? 'POST' : 'GET', path: `${base}/${yearFlag(need('year'))}/ebilanz/${report}${check ? '/check' : ''}`, token: key, timeoutMs: check ? 180_000 : 60_000 });
+    process.stdout.write(`${ctx.json ? JSON.stringify(data, null, 2) : (check ? checkText : ebilanzText)(data)}\n`);
     return;
   }
   let call;

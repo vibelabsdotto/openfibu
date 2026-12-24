@@ -56,6 +56,7 @@ import { closingDates, holidayState } from '../deadlines/rules';
 import { partnerAccounts } from '../legal-forms/accounts';
 import { findLegalForm } from '../legal-forms/catalogue';
 import type { LegalForm } from '../legal-forms/types';
+import { canBeAdjusted } from '../annual-accounts/taxonomy';
 import { toMinor } from '../money';
 import { ustvaOfficialForm2026 } from '../ustva/official-form-2026';
 import { UstvaService } from '../ustva/ustva.service';
@@ -476,6 +477,8 @@ export class AnnualService {
         ? (inputs.adjustments.items as TaxAdjustment[]).map((a) => ({
             label: a.label,
             amount: toMinor(a.amount),
+            ...(a.position ? { position: a.position } : {}),
+            ...(a.earlier ? { earlier: toMinor(a.earlier) } : {}),
           }))
         : null,
       account_positions: (inputs.account_positions ?? {}) as Record<
@@ -1142,10 +1145,20 @@ export function inputProblems(
     case 'adjustments':
       list().forEach((row, i) => {
         const at = `items.${i}.`;
-        onlyKeys(row, ['label', 'amount'], at);
+        onlyKeys(row, ['label', 'amount', 'position', 'earlier'], at);
         label(row, at);
         if (!amount(row.amount))
           add(`${at}amount`, 'Bitte einen Betrag in Euro eintragen.');
+        if (row.earlier !== undefined && !amount(row.earlier))
+          add(`${at}earlier`, 'Bitte einen Betrag in Euro eintragen.');
+        if (
+          row.position !== undefined &&
+          !(typeof row.position === 'string' && canBeAdjusted(row.position))
+        )
+          add(
+            `${at}position`,
+            'Bitte eine Position der Bilanz wählen, nicht das Eigenkapital.',
+          );
       });
       return problems;
     case 'deferrals':
