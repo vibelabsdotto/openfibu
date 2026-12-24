@@ -1,7 +1,7 @@
 import { createBlog } from "@vibelabsdotto/blog";
 
 export const blog = createBlog({
-  siteUrl: "https://openfibu.org",
+  siteUrl: "https://openfibu.io",
   basePath: "/blog",
   contentDir: "content/blog",
   title: "Blog",
