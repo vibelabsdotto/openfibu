@@ -173,6 +173,31 @@ Die tatsächliche Steuerübermittlung ist laut ausdrücklicher Nutzerentscheidun
 - Erstellung und Ereignisse sind Eigentümeraktionen mit transaktionaler Historie. Snapshot und Ereignisse sind auf Datenbankebene gegen Änderung/Löschung geschützt; Verbindungen sind mandantengebundene Fremdschlüssel. API-Token benötigen zusätzlich den passenden Schreib-/Adminscope. Exporte (Z3) müssen diese Akten und Dokumentverbindungen vollständig berücksichtigen.
 - Ein hinterlegtes Annahmeprotokoll dokumentiert die Erklärung des zuständigen Benutzers. Echtheit und tatsächliche externe Annahme werden nicht aus Dateiname oder API-Erfolg abgeleitet. Die verantwortliche Person und das externe Übergabeverfahren bleiben nachweispflichtig.
 
+### Geführter Jahresabschluss
+
+Für Kapitalgesellschaften mit Bilanz und Geschäftsjahr ab Januar führt `/v1/closings/years/:year` durch den Abschluss: Arbeitsliste, Fragen, Buchungsvorschläge, Unterlagen und eine Mappe je Empfänger. Ablauf, Felder und Fehler stehen in [closings/contract.md](../apps/api/src/closings/contract.md). Verbindlich gilt:
+
+- Zahlen kommen aus festgeschriebenen Buchungen. Eine fehlende Angabe steht als fehlend da und sperrt Mappe und Unterschrift. Nichts wird still auf null gesetzt.
+- Vorschläge legen nur Entwürfe an. Festgeschrieben wird über die Periodensperre.
+- `submission_ready` ist nur wahr, wenn alle Punkte erledigt, alle nötigen Mappen vollständig und der unveränderte Stand unterschrieben ist.
+- Eine Einreichung friert die eingereichten Dateien samt Beleg ein. Eine Korrektur ist eine neue Version, die alte Einreichung bleibt lesbar.
+- OpenFibu sendet nichts an Behörden.
+- Für Jahre ohne hinterlegte Taxonomie oder ohne Umsatzsteuerformular ist die Mappe offen und nennt den Grund. Sie kann mit Begründung außerhalb erledigt werden.
+
+Quellen der Mappen und Formularzeilen:
+
+| Mappe | Quelle |
+| --- | --- |
+| Bilanz und GuV | §§ 264 bis 278 HGB, § 5a und § 42 GmbHG |
+| E-Bilanz | § 5b EStG, [Taxonomie 6.9](https://www.esteuer.de/download/taxonomie_20250618/german-gaap-taxonomy-v6.9-2025-04-01-xbrl.zip), Handbuch zu myebilanz |
+| Körperschaftsteuer | KStG, [ELSTER-Hilfe KSt 2025](https://www.elster.de/eportal/helpGlobal?themaGlobal=help_kst_2025) |
+| Gewerbesteuer | GewStG, [ELSTER-Hilfe GewSt 2025](https://www.elster.de/eportal/helpGlobal?themaGlobal=help_gewst_ufa_20_2025) |
+| Umsatzsteuer | [Muster USt 2 A 2026](https://www.bundesfinanzministerium.de/Content/DE/Downloads/BMF_Schreiben/Steuerarten/Umsatzsteuer/2025-12-29-muster-USt-erklaerung-2026.pdf?__blob=publicationFile), [ELSTER-Hilfe USt 2026](https://www.elster.de/eportal/helpGlobal?themaGlobal=help_ust_ufa_50_2026) |
+| Hinterlegung | §§ 325 bis 326 HGB, [publikations-plattform.de](https://publikations-plattform.de) |
+| Fristen | §§ 108, 149 AO, §§ 264, 325 HGB, § 42a GmbHG |
+
+Die Formulare für Körperschaftsteuer und Gewerbesteuer 2026 waren am 24.12.2026 noch nicht veröffentlicht. Die Zeilen stammen aus 2025 und sind im Ausfüllblatt so gekennzeichnet. Jede Zeile trägt `evidence`: `official`, `secondary` oder `unresolved`. Nicht belegt ist, ob der Gewerbesteuermessbetrag vor dem Hebesatz gerundet wird; gerechnet wird ungerundet.
+
 ### Noch erforderliche fachliche Abläufe
 
 - Der Jahresabschluss benötigt einen versionierten, unveränderlichen Stand mit zugrunde liegenden Journalzeilen, Kontenzuordnung, Anlagenspiegel, Abstimmungen, Abschlussentscheidungen und archivierten Belegen. Eine fachliche Freigabe darf nur eine zuständige Person erteilen; offene Differenzen und fehlende Pflichtunterlagen sperren die Freigabe. Kein automatischer Statuswechsel von einer Vorschau zum fertigen HGB-/Steuerabschluss. Die Software darf die tatsächlichen Gründungs-, Finanzamts- oder Gesellschafterunterlagen nicht erfinden.
@@ -392,6 +417,19 @@ CC/BCC gelten für Normalversand, Pending-Tax-Originale und Steuerergänzungen. 
 
 Der begrenzte ZUGFeRD-Vertrag einschließlich Originalschutz, Stornoformat und Formatgrenzen steht in [INVOICE-ZUGFERD.md](INVOICE-ZUGFERD.md). ZUGFeRD ergänzt den bestehenden Finalisierungs-, Versand- und Korrekturweg, nicht die unterstützten Steuerfälle.
 
+### Jahresabschluss je Geschäftsjahr
+
+| Methode | Pfad | Zweck |
+| --- | --- | --- |
+| GET | `/v1/closings/years`, `/v1/closings/years/:year` | Arbeitsliste, Fragen, Vorschläge, Zahlen, Mappen, letzter Stand, Einreichungen und `next` |
+| PUT | `/v1/closings/years/:year/inputs` | `{kind,data}`: Antworten, Abgrenzung, Abweichungen, Kontenzuordnung, Beschluss |
+| PUT | `/v1/closings/years/:year/items` | `{key,status,reason?,fingerprint?}`: Punkt bestätigen oder mit Grund ausnehmen |
+| POST | `/v1/closings/years/:year/proposals/:key` | Vorschlag als Buchungsentwurf mit Eigenbeleg anlegen |
+| GET | `/v1/closings/years/:year/files/:name` | Entwurf einer Unterlage |
+| GET | `/v1/closings/:id/files/:name` | Unterlage eines festgehaltenen Stands |
+| POST | `/v1/closings/:id/submissions` | `{package,submitted_on,document_id,reference?,note?}`: Einreichung festhalten |
+| GET | `/v1/closings/submissions/:id/files/:name` | Eingereichte Datei, bytegleich |
+
 ### Löschen und getrennte Bankrücknahme
 
 Der gemeinsame Fachvertrag ist [im Glossar](GLOSSARY.md#löschung-und-aufbewahrung) definiert. DELETE löscht physisch. Es gibt keinen gesonderten Purge-Befehl, kein `?purge=true` und keinen allgemeinen Archivierungs-Endpunkt.
@@ -436,7 +474,7 @@ Die folgenden Fachseiten beschreiben den erhaltenen Referenzbestand in `apps/leg
   - Belege und Stammdaten: `documents`, `document show|add|update|rm|download` (`--counterparty`, `--amount`, `--currency`; `document update` lehnt `--date`/`--number` vor dem Senden ab), `accounts`, `account …`, `skr …`, `contacts`, `contact show|add|update|rm|history` (`--expected-updated-at`), `categories`, `category …`, `articles`, `article add|update|rm|show` (`--expected-version` = 32 Hexzeichen), `number-ranges …`, `setup`.
   - Rechnungen und Angebote: `invoices`, `invoice show|add|update|finalize|send|rm|convert|pdf|xml|preview`, `invoice update --status cancelled [--cancel-reason]`, `invoice payment add|matches|apply-match`, `invoice correction add|show|pdf|xml|send`, `invoice refund add`, `invoice refunds`, `invoice service-ledger`, `invoice service-event add`, `invoice tax-supplement …` einschließlich `open` und `batch finalize|send`, `invoice-template …`, `quotes`, `quote show|add|update|preview|convert|rm`. Neue Entwürfe tragen ZUGFeRD; PDF und XRechnung sind beim finalize/send wählbar, Rabatte laufen über `items[].discount` und `document_settings.discount`.
   - Mahnen: `reminders`, `reminder overdue|preview|send|mark|show|update|rm`. `reminder add` ist ein Alias für `reminder mark` und verlangt `--date`; es gibt keinen zweiten Markierungsweg.
-  - Monate, Steuern, Berichte: `periods`, `period overview|preview|lock|lock-command|unlock`, `ustva cases|preview|export` (`--tax-state` optional), `filings`, `filing show|add|rm`, `filing event add`, `closings`, `closing …`, `closecalc`, `report trial-balance|ledger|balance-sheet|income-statement|statutory-reserve|account-statement|asset-register`, `dashboard [--basis] [--include-drafts]`, `dashboard worklist`, `euer`, `open-items`, `export z3`, `stats`.
+  - Monate, Steuern, Berichte: `periods`, `period overview|preview|lock|lock-command|unlock`, `ustva cases|preview|export` (`--tax-state` optional), `filings`, `filing show|add|rm`, `filing event add`, `closings`, `closing year|questions|answer|input|item|proposals|book|file|submit|submissions` (geführter Jahresabschluss), `closing …`, `closecalc`, `report trial-balance|ledger|balance-sheet|income-statement|statutory-reserve|account-statement|asset-register`, `dashboard [--basis] [--include-drafts]`, `dashboard worklist`, `euer`, `open-items`, `export z3`, `stats`.
   - Anlagen: `assets`, `asset add|update|rm|show|schedule|depreciate|dispose`, `asset-categories`.
   - Zugang: `tokens`, `token create|revoke` (alte Namen `tokens ls|create|revoke` bleiben Aliase), `users`, `user invite|update|accept-invitation`, `invitations`, `invitation revoke`.
 - Berechtigung je Befehl steht in `commands --json` (`permissions`) und in der Blatthilfe. Es gilt der API-Guard: GET braucht `read`, jeder POST/PUT/PATCH/DELETE `write`, auch schreibfreie Vorschauen (`invoice preview`, `quote preview`, `reminder preview`, `booking settle preview`). `/v1/periods/**` und `/v1/export/**` verlangen Inhaber und zusätzlich `admin`; schreibende Abgabe- und Abschlussakten Inhaber mit `write` und `admin`; `invoice tax-supplement batch finalize|send` Inhaber mit `write` und `admin`. Benutzer, Einladungen und Tokens gehen per CLI mit dem Token eines Inhabers mit `admin`, dazu `read` zum Lesen und `write` für Änderungen. Ein neuer Token bekommt höchstens die Scopes und die Laufzeit des aufrufenden Tokens. Einladungstoken und neuer API-Token erscheinen genau einmal auf stdout (mit `--json` im Feld `invite_token` bzw. `token`), nie auf stderr oder in `--debug`. Passwörter, Sitzungen, Registrierungsfreigabe und Bankzugänge bleiben in der Inhaber-Web-Session (`403 session_required`); für Banking gibt es keine CLI-Befehle.

@@ -1,4 +1,35 @@
-# Annual-close preparation contract v1
+# Annual closing contract
+
+Two stages share the same tables, versions, events and hashes. The guided closing covers corporations that draw up a balance sheet and have a fiscal year from January. Every other tenant keeps the preparation package below, unchanged. Old versions stay readable as they were written.
+
+## Guided closing of a fiscal year
+
+`GET /v1/closings/years/:year` (without `:year`: last year, in the founding year the current one) returns `supported:false` with `code` and `message`, or:
+
+- `period`, `company`, `partners`, `statements` (§§ 266, 275 HGB), `previous_statements`, `asset_schedule`, `size`, `notes`, `taxes`, `reserve`, `resolution`, `carried_forward`
+- `items`: work list. `status` is `open`, `done` or `not_applicable`. `check:'books'` is settled only by the books, `check:'person'` by a confirmation with the current `fingerprint`. A confirmation lapses when its figures change (`changed:true`).
+- `questions`, `answers`, `suggestions` (previous year, never applied by itself), `deferrals`, `adjustments`, `account_positions`, `position_options`
+- `proposals`: `status` `open`, `waiting` (see `note`) or `draft`
+- `packages`: per recipient `needed`, `ready`, `missing`, `place`, `due_on`, `access`, `steps`, `files`
+- `closing`: latest frozen version with `current`. It compares figures, answers and decisions, not wording or layout, so a new release does not void a signed version.
+- `submissions`, `documents`, `next`, `over`, `submission_ready`
+
+Amounts are minor units in the response and EUR in `inputs`.
+
+1. `PUT years/:year/inputs` `{kind,data}`, kinds `answers`, `adjustments`, `deferrals`, `account_positions`, `resolution`. `answers` merges by key, `null` removes an answer. `{"items":[]}` states that there are none; nothing stored means not answered.
+2. `PUT years/:year/items` `{key,status,reason?,fingerprint?}`. `not_applicable` needs a reason. `package:<key>` only where `can_skip`.
+3. `POST years/:year/proposals/:key` creates own voucher, missing account and draft. Posting stays with the period lock. Taxes wait for everything before them, the reserve waits for the taxes.
+4. `POST /v1/closings` `{year,reason,replaces_id?}` freezes the year. The snapshot carries `annual`, including all file contents' source data.
+5. `POST :id/events` `approved_preparation` records the signed annual accounts. Refused while anything is open or once the figures differ.
+6. `POST :id/submissions` `{package,submitted_on,document_id,reference?,note?}` freezes the handed-in files and the evidence. Needs the signature and a ready package. A submission of a newer version marks the older one `replaced`. A version with a submission cannot be deleted.
+
+Files: `years/:year/files/:name` (draft), `:id/files/:name` (frozen version), `submissions/:id/files/:name` (as handed in, hash-checked).
+
+`submission_ready` is true only when every item is settled, every needed package is ready and the current version is signed. Nothing is transmitted. After a correction every needed package is asked for again, also when its files did not change.
+
+Not covered: fiscal years that do not start in January, partnerships, E-Bilanz and VAT return for years without a stored taxonomy or form (`can_skip`), confirmed rounding of the trade tax base amount.
+
+## Preparation package (v1)
 
 Frozen integration contract for API, Web, CLI and export. This is an owner-reviewed preparation package, never a completed HGB annual account, E-Bilanz, taxonomy filing or transmission receipt.
 

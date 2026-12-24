@@ -143,6 +143,10 @@ Konten nach DATEV-Kontenrahmen SKR 04 (Art.-Nr. 11175, gültig für 2025): 1307 
 
 Keiner dieser Vorgänge erscheint in der UStVA. Nicht unterstützt: Lohnsteuerberechnung (PAP), Beitragsberechnung, Lohnsteuer-Anmeldung über ELSTER, Sachbezüge, Zinsen auf Gesellschafterdarlehen (bei mehr als 25 % Beteiligung DATEV 7317), SKR03 und der DATEV-Export (`datev` bleibt `false`). Die Regeln liegen in `taxCaseIssues`; es gibt keine Migration.
 
+## Abschlussbuchungen
+
+`non-taxable-outside-exchange` mit Unterfall `closing-entry` ist die Buchung zum Jahresende ohne Umsatz und ohne Bank: Steuern vom Einkommen und Ertrag gegen Steuerrückstellung (3020 bis 3060) oder Erstattung (1434, 1435, 1450), Aufwand gegen Rückstellung (3070 bis 3099), Aufwand gegen aktive Abgrenzung (1900), Erlös gegen passive Abgrenzung (3900) und Rücklagen gegen 7730 bis 7780. Immer `manual`, EUR, Steuer null, mit Eigenbeleg. Andere Kontenpaare lehnt die API mit `invalid_closing_entry` ab. Die Vorschläge des Jahresabschlusses verwenden genau diesen Fall.
+
 ## Sonstige nicht steuerbare Vorgänge ohne Leistungsaustausch
 
 Geld, dem keine Leistung gegenübersteht, ist kein Entgelt und damit nicht umsatzsteuerbar ([§ 1 Abs. 1 Nr. 1 UStG](https://www.gesetze-im-internet.de/ustg_1980/__1.html)): eine Testüberweisung eines Zahlungsdienstleisters zur Verifizierung des Bankkontos, echter Schadensersatz, eine Versicherungsentschädigung oder die Erstattung eines Betrags, der nicht Entgelt für eine Leistung war. Dafür gibt es den Unterfall `non-taxable-outside-exchange` mit `tax_subcase: 'other-non-exchange'`.

@@ -384,7 +384,30 @@ Nach Commit liest die CLI `GET /v1/periods/:period/lock-commands/:key`, prüft V
 
 Alle neuen Journalbuchungen aus Rechnungen, Zahlungen, Korrekturen, Erstattungen, Monatsleistungen, Anlagen und Gegenbuchungen bleiben bis zur Periodensperre Entwürfe. Generierte Quellbuchungen bleiben geschützt, nicht frei editierbar. Historische Antworten und Versionen bleiben unverändert; aus einer erfolgreichen Quelloperation folgt keine Festschreibung. Periodensperre ist kein Jahresabschluss, keine Einreichung oder Bestätigung rechtlicher Vollständigkeit.
 
+## Jahresabschluss
+
+Für Kapitalgesellschaften mit Bilanz und Geschäftsjahr ab Januar. `next` nennt immer den nächsten Schritt.
+
+```sh
+openfibu closing year --year 2026 --json
+openfibu closing questions --year 2026
+openfibu closing answer --year 2026 --answers '{"employees":0,"gifts":false}'
+openfibu closing input --year 2026 --kind deferrals --data '{"items":[]}'
+openfibu closing item --year 2026 --key bank --status done --fingerprint <aus closing year>
+openfibu closing proposals --year 2026
+openfibu closing book --year 2026 --key <vorschlag>
+openfibu closing add --year 2026 --reason "Jahresabschluss"
+openfibu closing file <id> --name jahresabschluss.pdf --out jahresabschluss.pdf
+openfibu closing event add <id> --type approved_preparation --document-id <unterschriebenes-pdf> --reference "JA 2026" --note "Unterschrieben"
+openfibu closing submit <id> --package corporate_tax --submitted-on 2027-03-12 --document-id <protokoll>
+openfibu closing submissions --year 2026
+```
+
+`closing book` legt nur einen Entwurf an. Festgeschrieben wird mit `period preview` und `period lock`. Beträge in `--answers` und `--data` sind EUR, Beträge in der Ausgabe Minor-Units. Eine leere Liste heißt: es gibt keine. Vor `submission_ready: true` ist nichts zum Einreichen bereit. Eine Korrektur ist ein neuer Stand mit `--replaces-id`; danach alle nötigen Mappen erneut festhalten. Die CLI sendet nichts an Behörden. `closing --help` erklärt jeden Schritt.
+
 ## Abschlussvorbereitung
+
+Ohne geführten Abschluss, zum Beispiel ohne Unternehmensprofil:
 
 ```sh
 openfibu closecalc --year 2025 --json

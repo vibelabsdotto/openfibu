@@ -297,7 +297,7 @@ function PackageCard({ pack, data, signed, fileUrl, busy, run, open, problem }: 
     {skip !== null ? <form className="flex max-w-xl flex-col gap-3" onSubmit={(event) => { event.preventDefault(); if (skip.trim()) { save("not_applicable", skip.trim()); setSkip(null) } }}>
       <Field><FieldLabel htmlFor={`skip-${pack.key}`}>Wo wird das stattdessen gemacht?</FieldLabel><Input id={`skip-${pack.key}`} autoFocus maxLength={2000} value={skip} onChange={(event) => setSkip(event.target.value)} /></Field>
       <div className="flex gap-2"><Button type="submit" size="sm" disabled={!skip.trim()}>Speichern</Button><Button type="button" size="sm" variant="ghost" onClick={() => setSkip(null)}>Abbrechen</Button></div>
-    </form> : <div className="flex flex-wrap items-center gap-2">
+    </form> : <div className="flex flex-wrap items-center gap-2 empty:hidden">
       {pack.needed && pack.ready && !current && <Button size="sm" disabled={!signed} onClick={(event) => open({ kind: "submit", pack }, event.currentTarget)}>Einreichung festhalten</Button>}
       {pack.needed && pack.ready && !current && !signed && <span className="text-sm text-muted-foreground">Erst festhalten und unterschreiben.</span>}
       {pack.can_skip && pack.needed && <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => setSkip("")}>Außerhalb erledigen</Button>}
