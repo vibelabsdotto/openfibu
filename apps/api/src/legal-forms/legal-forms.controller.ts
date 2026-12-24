@@ -13,7 +13,9 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { FilingsAccessGuard } from '../filings/filings-access.guard';
+import { CompanySetupService } from './company-setup.service';
 import {
+  CompanySetupDto,
   CreatePartnerDto,
   ProfileQueryDto,
   SaveProfileDto,
@@ -25,7 +27,10 @@ import { LegalFormsService } from './legal-forms.service';
 @Controller('v1')
 @UseGuards(FilingsAccessGuard)
 export class LegalFormsController {
-  constructor(private readonly service: LegalFormsService) {}
+  constructor(
+    private readonly service: LegalFormsService,
+    private readonly setup: CompanySetupService,
+  ) {}
 
   @Get('legal-forms')
   catalogue() {
@@ -45,6 +50,19 @@ export class LegalFormsController {
   @Delete('company-profile/:id')
   removeProfile(@Param('id', ParseUUIDPipe) id: string) {
     return this.service.removeProfile(id);
+  }
+
+  /** Profile, own company and partners in one operation. */
+  @Post('company-setup')
+  @HttpCode(201)
+  completeSetup(@Body() dto: CompanySetupDto) {
+    return this.setup.complete(dto);
+  }
+
+  @Post('company-setup/dismiss')
+  @HttpCode(200)
+  dismissSetup() {
+    return this.setup.dismiss();
   }
 
   @Get('company-partners')

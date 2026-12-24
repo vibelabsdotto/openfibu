@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  HttpCode,
   Param,
   Patch,
   Post,
@@ -11,16 +12,21 @@ import { Auth, Public } from '../auth/auth.decorator';
 import type { AuthContext } from '../auth/auth.types';
 import {
   AcceptInvitationDto,
+  ConfirmSignUpDto,
   InviteUserDto,
   PublicAccountDto,
   RegistrationPolicyDto,
   UpdateUserDto,
 } from './dto';
+import { SignUpService } from './sign-up.service';
 import { UsersService } from './users.service';
 
 @Controller('v1/users')
 export class UsersController {
-  constructor(private readonly users: UsersService) {}
+  constructor(
+    private readonly users: UsersService,
+    private readonly signUps: SignUpService,
+  ) {}
 
   @Public()
   @Get('status')
@@ -38,6 +44,21 @@ export class UsersController {
   @Post('register')
   register(@Body() dto: PublicAccountDto) {
     return this.users.register(dto);
+  }
+
+  /** Hosted operation only: own company per sign-up. */
+  @Public()
+  @Post('sign-up')
+  @HttpCode(200)
+  signUp(@Body() dto: PublicAccountDto) {
+    return this.signUps.signUp(dto);
+  }
+
+  @Public()
+  @Post('sign-up/confirm')
+  @HttpCode(200)
+  confirmSignUp(@Body() dto: ConfirmSignUpDto) {
+    return this.signUps.confirm(dto.token);
   }
 
   // Declared before @Patch(':id') so the literal path is matched first.

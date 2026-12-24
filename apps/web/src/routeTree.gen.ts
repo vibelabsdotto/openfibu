@@ -6,6 +6,8 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as AppRouteImport } from './routes/_app'
 import { Route as AcceptInvitationRouteImport } from './routes/accept-invitation'
 import { Route as BootstrapRouteImport } from './routes/bootstrap'
+import { Route as ConfirmEmailRouteImport } from './routes/confirm-email'
+import { Route as OnboardingRouteImport } from './routes/onboarding'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as SignInRouteImport } from './routes/sign-in'
 import { Route as SignUpRouteImport } from './routes/sign-up'
@@ -36,6 +38,16 @@ const AcceptInvitationRoute = AcceptInvitationRouteImport.update({
 const BootstrapRoute = BootstrapRouteImport.update({
   id: '/bootstrap',
   path: '/bootstrap',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ConfirmEmailRoute = ConfirmEmailRouteImport.update({
+  id: '/confirm-email',
+  path: '/confirm-email',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const OnboardingRoute = OnboardingRouteImport.update({
+  id: '/onboarding',
+  path: '/onboarding',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ResetPasswordRoute = ResetPasswordRouteImport.update({
@@ -128,6 +140,8 @@ export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
   '/accept-invitation': typeof AcceptInvitationRoute
   '/bootstrap': typeof BootstrapRoute
+  '/confirm-email': typeof ConfirmEmailRoute
+  '/onboarding': typeof OnboardingRoute
   '/reset-password': typeof ResetPasswordRoute
   '/sign-in': typeof SignInRoute
   '/sign-up': typeof SignUpRoute
@@ -148,6 +162,8 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/accept-invitation': typeof AcceptInvitationRoute
   '/bootstrap': typeof BootstrapRoute
+  '/confirm-email': typeof ConfirmEmailRoute
+  '/onboarding': typeof OnboardingRoute
   '/reset-password': typeof ResetPasswordRoute
   '/sign-in': typeof SignInRoute
   '/sign-up': typeof SignUpRoute
@@ -170,6 +186,8 @@ export interface FileRoutesById {
   '/_app': typeof AppRouteWithChildren
   '/accept-invitation': typeof AcceptInvitationRoute
   '/bootstrap': typeof BootstrapRoute
+  '/confirm-email': typeof ConfirmEmailRoute
+  '/onboarding': typeof OnboardingRoute
   '/reset-password': typeof ResetPasswordRoute
   '/sign-in': typeof SignInRoute
   '/sign-up': typeof SignUpRoute
@@ -194,6 +212,8 @@ export interface FileRouteTypes {
     | '/'
     | '/accept-invitation'
     | '/bootstrap'
+    | '/confirm-email'
+    | '/onboarding'
     | '/reset-password'
     | '/sign-in'
     | '/sign-up'
@@ -214,6 +234,8 @@ export interface FileRouteTypes {
   to:
     | '/accept-invitation'
     | '/bootstrap'
+    | '/confirm-email'
+    | '/onboarding'
     | '/reset-password'
     | '/sign-in'
     | '/sign-up'
@@ -235,6 +257,8 @@ export interface FileRouteTypes {
     | '/_app'
     | '/accept-invitation'
     | '/bootstrap'
+    | '/confirm-email'
+    | '/onboarding'
     | '/reset-password'
     | '/sign-in'
     | '/sign-up'
@@ -258,6 +282,8 @@ export interface RootRouteChildren {
   AppRoute: typeof AppRouteWithChildren
   AcceptInvitationRoute: typeof AcceptInvitationRoute
   BootstrapRoute: typeof BootstrapRoute
+  ConfirmEmailRoute: typeof ConfirmEmailRoute
+  OnboardingRoute: typeof OnboardingRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
   SignInRoute: typeof SignInRoute
   SignUpRoute: typeof SignUpRoute
@@ -284,6 +310,20 @@ declare module '@tanstack/react-router' {
       path: '/bootstrap'
       fullPath: '/bootstrap'
       preLoaderRoute: typeof BootstrapRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/confirm-email': {
+      id: '/confirm-email'
+      path: '/confirm-email'
+      fullPath: '/confirm-email'
+      preLoaderRoute: typeof ConfirmEmailRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/onboarding': {
+      id: '/onboarding'
+      path: '/onboarding'
+      fullPath: '/onboarding'
+      preLoaderRoute: typeof OnboardingRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/reset-password': {
@@ -458,6 +498,8 @@ const rootRouteChildren: RootRouteChildren = {
   AppRoute: AppRouteWithChildren,
   AcceptInvitationRoute: AcceptInvitationRoute,
   BootstrapRoute: BootstrapRoute,
+  ConfirmEmailRoute: ConfirmEmailRoute,
+  OnboardingRoute: OnboardingRoute,
   ResetPasswordRoute: ResetPasswordRoute,
   SignInRoute: SignInRoute,
   SignUpRoute: SignUpRoute,

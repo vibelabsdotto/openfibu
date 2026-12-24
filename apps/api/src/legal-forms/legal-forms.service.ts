@@ -27,6 +27,7 @@ import {
   type UpdatePartnerDto,
 } from './dto';
 import {
+  defaultVatPeriod,
   fiscalYearAt,
   profileAt,
   profileIssues,
@@ -195,7 +196,16 @@ export class LegalFormsService {
       groups: LEGAL_FORM_GROUPS,
       activities: ACTIVITIES,
       federal_states: FEDERAL_STATES,
-      forms: LEGAL_FORMS,
+      forms: LEGAL_FORMS.map((form) => ({
+        ...form,
+        /** Tax properties per possible activity. */
+        tax: Object.fromEntries(
+          form.activities.map((activity) => [
+            activity,
+            taxProperties({ legal_form: form.key, activity }),
+          ]),
+        ),
+      })),
     };
   }
 
@@ -248,7 +258,25 @@ export class LegalFormsService {
       fiscal_year: current ? fiscalYearAt(profiles, date) : null,
       suggestion: profiles.length === 0 ? await this.suggestion() : null,
       onboarding_completed_at: completed ? instant(completed) : null,
+      onboarding_due:
+        profiles.length === 0 && !completed && (await this.isUnused()),
     };
+  }
+
+  /** No own data yet; the seeded accounts and cash account do not count. */
+  private async isUnused(): Promise<boolean> {
+    const t = tenantId();
+    const res = await this.db.execute(
+      sql`select not (
+        exists(select 1 from contacts where tenant_id = ${t})
+        or exists(select 1 from invoices where tenant_id = ${t})
+        or exists(select 1 from documents where tenant_id = ${t})
+        or exists(select 1 from bookings where tenant_id = ${t})
+        or exists(select 1 from bank_transactions where tenant_id = ${t})
+        or exists(select 1 from bank_accounts where tenant_id = ${t} and not is_cash)
+      ) as unused`,
+    );
+    return (res.rows as { unused: boolean }[])[0]?.unused === true;
   }
 
   /** Proposal from the name of the own company; never applied by itself. */
@@ -264,7 +292,10 @@ export class LegalFormsService {
         order by c.created_at asc limit 1`,
     );
     const name = (res.rows as { name: string }[])[0]?.name;
-    return name ? suggestLegalForm(name, LEGAL_FORMS) : null;
+    const found = name ? suggestLegalForm(name, LEGAL_FORMS) : null;
+    return found
+      ? { ...found, label: findLegalForm(found.legal_form)!.label }
+      : null;
   }
 
   async save(dto: SaveProfileDto) {
@@ -372,6 +403,7 @@ export class LegalFormsService {
     return {
       dry_run: true,
       profile: plan.values,
+      properties: taxProperties(plan.values) ?? null,
       changes: plan.changes,
       accounts_created: await this.missingAccounts(this.db, plan.accounts),
       warnings: plan.warnings,
@@ -454,13 +486,17 @@ export class LegalFormsService {
     const vatStatus =
       dto.vat_status ??
       (form.vat ? (before?.vat_status ?? 'regular') : 'exempt');
-    const vatPeriod = dto.vat_period ?? before?.vat_period ?? 'quarterly';
+    const foundedOn = keep(dto.founded_on, before?.founded_on ?? null);
+    const vatPeriod =
+      dto.vat_period ??
+      before?.vat_period ??
+      defaultVatPeriod(foundedOn, dto.valid_from);
     return {
       valid_from: dto.valid_from,
       legal_form: form.key,
       activity,
       profit_method: profitMethod,
-      founded_on: keep(dto.founded_on, before?.founded_on ?? null),
+      founded_on: foundedOn,
       fiscal_year_start_month:
         dto.fiscal_year_start_month ??
         (form.fiscal_year === 'calendar'
@@ -902,15 +938,16 @@ function assignments(columns: Columns) {
   );
 }
 
+/** Statement time, so rows of one transaction keep their order. */
 async function insertRow(tx: DbExecutor, table: string, columns: Columns) {
   const entries = Object.entries(columns);
   await tx.execute(
     sql`insert into ${sql.identifier(table)} (${sql.join(
       entries.map(([name]) => sql.identifier(name)),
       sql`, `,
-    )}) values (${sql.join(
+    )}, created_at) values (${sql.join(
       entries.map(([, value]) => sql`${value}`),
       sql`, `,
-    )})`,
+    )}, clock_timestamp())`,
   );
 }

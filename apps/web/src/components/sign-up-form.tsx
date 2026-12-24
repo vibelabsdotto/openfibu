@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react"
 import Link from "@/lib/navigation"
 import { cn } from "cn"
+import { authClient } from "@/lib/auth-client"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
@@ -19,7 +20,8 @@ type StatusState =
   | { kind: "loading" }
   | { kind: "error"; message: string }
   | { kind: "closed" }
-  | { kind: "open" }
+  /** company: own company per sign-up. member: join the existing company. */
+  | { kind: "open"; company: boolean; member: boolean }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null
@@ -36,7 +38,8 @@ async function loadStatus(signal: AbortSignal): Promise<StatusState> {
   if (!response.ok) throw new Error("Status nicht lesbar")
   const result: unknown = await response.json().catch(() => null)
   if (!isRecord(result) || typeof result.registrationOpen !== "boolean") throw new Error("Status unvollständig")
-  return result.registrationOpen ? { kind: "open" } : { kind: "closed" }
+  const company = result.companySignUp === true
+  return result.registrationOpen || company ? { kind: "open", company, member: result.registrationOpen } : { kind: "closed" }
 }
 
 function returnedEmail(result: unknown): string | null {
@@ -53,6 +56,9 @@ export function SignUpForm({ className, ...props }: React.ComponentProps<"div">)
   const [error, setError] = useState<string | null>(null)
   const [unconfirmed, setUnconfirmed] = useState(false)
   const [email, setEmail] = useState<string | null>(null)
+  const [mailSent, setMailSent] = useState(false)
+  const [joining, setJoining] = useState(false)
+  const own = status.kind === "open" && status.company && !joining
   const disabled = busy || unconfirmed
 
   useEffect(() => {
@@ -79,7 +85,7 @@ export function SignUpForm({ className, ...props }: React.ComponentProps<"div">)
     try {
       // Values go straight from the form into the request body: the password is
       // never copied into component state or logs.
-      const response = await fetch("/v1/users/register", {
+      const response = await fetch(own ? "/v1/users/sign-up" : "/v1/users/register", {
         method: "POST",
         credentials: "same-origin",
         mode: "same-origin",
@@ -99,13 +105,13 @@ export function SignUpForm({ className, ...props }: React.ComponentProps<"div">)
           setUnconfirmed(true)
           setError(UNCONFIRMED_ERROR)
         } else if (response.status === 403) {
-          if (isRecord(result) && result.error === "registration_closed") {
+          if (isRecord(result) && (result.error === "registration_closed" || result.error === "sign_up_disabled")) {
             setStatus({ kind: "closed" })
           } else {
             setError("Die Anfrage wurde aus Sicherheitsgründen abgelehnt. Bitte öffne diese Seite über die reguläre OpenFibu-Adresse.")
           }
         } else if (response.status === 429) {
-          setError("Zu viele Versuche. Bitte warte einen Moment, bevor du erneut sendest.")
+          setError(own ? "Zu viele Versuche. Bitte versuche es in einer Stunde noch einmal." : "Zu viele Versuche. Bitte warte einen Moment, bevor du erneut sendest.")
         } else if (response.status === 409) {
           setError("Diese E-Mail ist bereits registriert. Bitte melde dich mit deinem bestehenden Konto an.")
         } else if (response.status === 401) {
@@ -123,10 +129,15 @@ export function SignUpForm({ className, ...props }: React.ComponentProps<"div">)
         setError(UNCONFIRMED_ERROR)
         return
       }
+      const waitsForMail = isRecord(result) && result.status === "confirm_email"
+      const signedIn = own && !waitsForMail
+        ? await authClient.signIn.email({ email: confirmed, password: String(data.get("password") ?? "") }).catch(() => null) : null
       form.reset()
       data.delete("email")
       data.delete("name")
       data.delete("password")
+      if (signedIn?.data?.user) { window.location.replace("/onboarding"); return }
+      setMailSent(waitsForMail)
       setEmail(confirmed)
     } catch {
       setUnconfirmed(true)
@@ -141,9 +152,11 @@ export function SignUpForm({ className, ...props }: React.ComponentProps<"div">)
     <div className={cn("flex flex-col gap-6", className)} {...props}>
       <Card>
         <CardHeader>
-          <CardTitle><h1>{email ? "Registrierung abgeschlossen" : "Registrieren"}</h1></CardTitle>
+          <CardTitle><h1>{mailSent ? "Schau in dein Postfach" : email ? "Registrierung abgeschlossen" : "Registrieren"}</h1></CardTitle>
           <CardDescription>
-            {email ? "Dein OpenFibu-Konto ist eingerichtet."
+            {mailSent ? "Ein Klick fehlt noch."
+              : email ? "Dein OpenFibu-Konto ist eingerichtet."
+              : own ? "Erstelle dein Konto. Danach richtest du dein Unternehmen ein."
               : "Erstelle dein OpenFibu-Konto."}
           </CardDescription>
         </CardHeader>
@@ -151,7 +164,8 @@ export function SignUpForm({ className, ...props }: React.ComponentProps<"div">)
           {email ? (
             <Alert role="status">
               <AlertDescription className="break-all">
-                Du kannst dich jetzt mit {email} und deinem gewählten Passwort anmelden.
+                {mailSent ? `Wir haben eine Mail an ${email} geschickt. Öffne den Link darin, um fortzufahren. Er gilt 24 Stunden.`
+                  : `Du kannst dich jetzt mit ${email} und deinem gewählten Passwort anmelden.`}
               </AlertDescription>
             </Alert>
           ) : status.kind === "loading" ? (
@@ -203,6 +217,9 @@ export function SignUpForm({ className, ...props }: React.ComponentProps<"div">)
                     {busy ? "Wird registriert…" : "Registrieren"}
                   </Button>
                 </Field>
+                {status.company && status.member && <Button type="button" variant="link" disabled={disabled} onClick={() => { setJoining(!joining); setError(null) }}>
+                  {joining ? "Eigenes Unternehmen anlegen" : "Zum bestehenden Unternehmen dazukommen"}
+                </Button>}
               </FieldGroup>
             </form>
           )}

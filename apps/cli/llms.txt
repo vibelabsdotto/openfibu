@@ -725,3 +725,19 @@ Schreibfrei, aber POST: Token-Scope write nötig (API-Guard).
 period overview liest die Monatsübersicht (GET /v1/periods/overview): je Monat offen oder gesperrt, Anzahl Entwürfe und festgeschriebener Buchungen, Buchungsvolumen, Sperrnotiz und Sperr-/Entsperrverlauf. Gruppiert nach Buchungsdatum; den genauen Sperrumfang (auch Steuerdatum) liefert period preview. Nur Inhaber, Token-Scopes read und admin.
 dashboard worklist liest den Arbeitsvorrat der Übersicht (GET /v1/dashboard/worklist): offene und teilweise zugeordnete Umsätze, abgelaufene offene Monate mit Entwürfen, fällige UStVA-Zeiträume ohne erfasste Übermittlung, Einrichtungsschritte. Token-Scope read.
 Beide Befehle schreiben nichts.
+
+## Unternehmensform und Beteiligte
+
+openfibu legal-forms | company profile [set|remove] | company partners | company partner add|update|remove | company setup
+
+Unternehmensform festlegen und pflegen. Welche Formen und Tätigkeiten es gibt, sagt legal-forms --json.
+
+Ablauf:
+  1. company profile --json lesen. current null heißt: keine Form festgelegt. suggestion ist nur ein Vorschlag aus dem Firmennamen.
+  2. company profile set … --dry-run zeigt vollständigen Stand, Änderungen, neue Konten und Hinweise, ohne zu schreiben.
+  3. Nach Prüfung denselben Befehl ohne --dry-run senden, bei vorhandenem Stand mit --expected-updated-at aus company profile.
+
+company profile set schreibt den Stand ab --valid-from. Weggelassene Felder behalten den bis dahin geltenden Wert, beim ersten Stand gilt der Vorschlag der Form. Ein Wechsel, etwa von der UG zur GmbH, ist ein neuer Stand mit neuem --valid-from; frühere Stände und Buchungen bleiben.
+company setup --file <json> richtet ein leeres Unternehmen in einem Schritt ein: {"profile":{…},"company":{"name":…},"partners":[…]}. Gibt es schon ein Profil, antwortet die API mit 409 already_set_up.
+Beträge in Euro, Sätze in Prozent, Zahlen mit Punkt. Literal null leert ein Feld, das leer sein darf.
+Lesen geht mit read, Schreiben nur für Inhaber mit write und admin, auch die Vorschau.

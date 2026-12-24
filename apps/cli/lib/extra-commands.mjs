@@ -13,6 +13,7 @@ import { REMINDER_ROUTES, runReminder } from './reminder-commands.mjs';
 import { ANNUAL_CLOSING_ROUTES, runAnnualClosing } from './annual-closing-commands.mjs';
 import { OVERVIEW_ROUTES, runOverview } from './overview-commands.mjs';
 import { ADMIN_ROUTES, runAdmin } from './admin-commands.mjs';
+import { COMPANY_ROUTES, runCompany } from './company-commands.mjs';
 import { BANK_ROUTES, runBank } from './bank-commands.mjs';
 
 // Additional adapters share only transport/field copying, never accounting logic.
@@ -28,6 +29,7 @@ export const EXTRA_ROUTES = {
   ...ANNUAL_CLOSING_ROUTES,
   ...ADMIN_ROUTES,
   ...BANK_ROUTES,
+  ...COMPANY_ROUTES,
   'booking tax-cases': { path: '/v1/bookings/tax-cases' },
   'booking journal': { path: '/v1/bookings/journal', query: ['search', 'lifecycle', 'from', 'to', 'coa', 'origin', 'currency', 'page', 'limit', 'sort', 'direction', 'archived'] },
   'booking journal show': { path: '/v1/bookings/journal/:id' },
@@ -104,6 +106,7 @@ export async function runExtra(command, args, ctx) {
   if (Object.hasOwn(OVERVIEW_ROUTES, command)) return runOverview(command, args, ctx);
   if (Object.hasOwn(ADMIN_ROUTES, command)) return runAdmin(command, args, ctx);
   if (Object.hasOwn(BANK_ROUTES, command)) return runBank(command, args, ctx);
+  if (Object.hasOwn(COMPANY_ROUTES, command)) return runCompany(command, args, ctx);
   const spec = EXTRA_ROUTES[command];
   const need = (name) => { const v = args[name]; if (typeof v !== 'string' || !v) throw new UsageError(`${command} benötigt --${name}`); return v; };
   for (const name of spec.required ?? []) need(name);

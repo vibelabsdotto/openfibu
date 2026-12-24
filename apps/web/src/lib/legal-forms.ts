@@ -35,6 +35,13 @@ export type LegalForm = {
   partner_roles: { role: PartnerRole; label: string; label_plural: string; min: number; max: number | null }[]
   fiscal_year: "registered" | "agriculture" | "calendar"; fiscal_year_basis: string
   vat: boolean; foreign: false | "eu" | "non_eu"
+  /** Tax properties per possible activity. */
+  tax: Partial<Record<Activity, TaxProperties>>
+}
+export type TaxProperties = {
+  income_tax: LegalForm["income_tax"]; trade_tax: "yes" | "economic_only" | "no"
+  trade_tax_allowance: number; corporate_tax_allowance: number
+  cash_vat: "unlimited" | "turnover" | "none"; private_accounts: boolean
 }
 export type LegalFormCatalogue = {
   groups: { key: string; label: string }[]
@@ -65,14 +72,12 @@ export type CompanyProfileState = {
   /** null: no legal form chosen; everything behaves as without a profile. */
   current: CompanyProfile | null
   profiles: CompanyProfile[]
-  properties: {
-    income_tax: LegalForm["income_tax"]; trade_tax: "yes" | "economic_only" | "no"
-    trade_tax_allowance: number; corporate_tax_allowance: number
-    cash_vat: "unlimited" | "turnover" | "none"; private_accounts: boolean
-  } | null
+  properties: TaxProperties | null
   fiscal_year: { year: number; from: string; to: string; short: boolean } | null
-  suggestion: { legal_form: string; charitable: boolean; in_formation: boolean; in_liquidation: boolean } | null
+  suggestion: { legal_form: string; label: string; charitable: boolean; in_formation: boolean; in_liquidation: boolean } | null
   onboarding_completed_at: string | null
+  /** Nothing entered yet and never asked before. */
+  onboarding_due: boolean
 }
 export type CompanyPartner = {
   id: string; role: PartnerRole; name: string; contact_id: string | null

@@ -53,3 +53,25 @@ export async function getSession(): Promise<CheckedSession | null> {
     throw new Error("Anmeldung konnte nicht geprüft werden.")
   }
 }
+
+export async function getOnboardingState(): Promise<{ due: boolean; configured: boolean }> {
+  const none = { due: false, configured: false }
+  const cookie = getRequestHeader("cookie") ?? ""
+  if (!cookie) return none
+  try {
+    const origin = new URL(process.env.API_URL || "http://localhost:3120").origin
+    const response = await fetch(`${origin}/v1/company-profile`, {
+      headers: { cookie },
+      cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.timeout(5000),
+    })
+    if (!response.ok) return none
+    const data: unknown = await response.json()
+    if (!isRecord(data)) return none
+    return { due: data.onboarding_due === true, configured: Array.isArray(data.profiles) && data.profiles.length > 0 }
+  } catch {
+    // The setup is an offer: an unreachable answer must never block the app.
+    return none
+  }
+}

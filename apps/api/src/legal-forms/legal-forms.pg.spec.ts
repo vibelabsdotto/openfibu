@@ -1,18 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { runWithTenant } from '../common/tenant';
-import { DatabaseService } from '../database/database.service';
-import { loadMigrationLineages } from '../database/migration-lineage';
+import type { DatabaseService } from '../database/database.service';
+import { openTestSchema } from '../database/pg-schema.testing';
 import { LegalFormsService } from './legal-forms.service';
-
-const TARGET = 'postgres://postgres@127.0.0.1:55436/vibeaccounting_dev';
 
 /** Tenant separation and account creation through the real service, SQL and
  * migrations, in a test-owned schema. */
 describe('company profile on PostgreSQL', () => {
-  const schema = 'legal_forms_' + randomUUID().replaceAll('-', '');
   const [a, b] = [randomUUID(), randomUUID()];
-  let admin: DatabaseService;
   let db: DatabaseService;
+  let close: (() => Promise<void>) | undefined;
   let service: LegalFormsService;
 
   const as = <T>(tenantId: string, fn: () => Promise<T>) =>
@@ -37,24 +34,7 @@ describe('company profile on PostgreSQL', () => {
     );
 
   beforeAll(async () => {
-    if (process.env.VA_ISO_DB !== TARGET)
-      throw new Error('unsafe_test_database');
-    admin = new DatabaseService(TARGET);
-    await admin.check();
-    await admin.pool.query(`CREATE SCHEMA "${schema}"`);
-    const url = new URL(TARGET);
-    url.searchParams.set('options', `-c search_path=${schema}`);
-    db = new DatabaseService(url.toString());
-    const fresh = loadMigrationLineages(db.resolveMigrationDirectory()).find(
-      (lineage) => lineage.name === 'fresh',
-    );
-    for (const file of fresh!.files)
-      await db.pool.query(
-        file.sql
-          .replaceAll('"public".', `"${schema}".`)
-          .replace(/(?<![\w"])public\./g, `"${schema}".`)
-          .replaceAll("search_path TO 'public'", `search_path TO '${schema}'`),
-      );
+    ({ db, close } = await openTestSchema('legal_forms'));
     for (const tenant of [a, b])
       await db.pool.query(
         'INSERT INTO tenants(id,name) VALUES($1::uuid,$1::text)',
@@ -67,13 +47,7 @@ describe('company profile on PostgreSQL', () => {
     service = new LegalFormsService(db);
   }, 120000);
 
-  afterAll(async () => {
-    await db?.onModuleDestroy();
-    if (admin) {
-      await admin.pool.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
-      await admin.onModuleDestroy();
-    }
-  });
+  afterAll(() => close?.());
 
   it('keeps profiles, partners and accounts of two tenants apart', async () => {
     const form = { valid_from: '2026-01-01', legal_form: 'gbr' };

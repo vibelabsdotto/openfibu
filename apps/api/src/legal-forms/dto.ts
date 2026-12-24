@@ -402,3 +402,77 @@ export class ProfileQueryDto {
   @IsISO8601({ strict: true })
   date?: string;
 }
+
+/** Own company as invoice sender; becomes the contact of type `own`. */
+export class SetupCompanyDto {
+  @trim()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(200)
+  name!: string;
+
+  @IsOptional()
+  @trim()
+  @IsString()
+  @MaxLength(320)
+  email?: string;
+
+  @IsOptional()
+  @trim()
+  @IsString()
+  @MaxLength(100)
+  phone?: string;
+
+  @IsOptional()
+  @trim()
+  @IsString()
+  @MaxLength(200)
+  street?: string;
+
+  @IsOptional()
+  @trim()
+  @IsString()
+  @MaxLength(20)
+  zip?: string;
+
+  @IsOptional()
+  @trim()
+  @IsString()
+  @MaxLength(200)
+  city?: string;
+
+  @IsOptional()
+  @Matches(/^[A-Z]{2}$/)
+  country?: string;
+
+  @IsOptional()
+  @trim()
+  @IsString()
+  @MaxLength(50)
+  tax_number?: string;
+
+  @IsOptional()
+  @trim()
+  @IsString()
+  @MaxLength(50)
+  vat_id?: string;
+}
+
+export class CompanySetupDto {
+  @IsObject()
+  @ValidateNested()
+  @Type(() => PutProfileDto)
+  profile!: PutProfileDto;
+
+  @IsObject()
+  @ValidateNested()
+  @Type(() => SetupCompanyDto)
+  company!: SetupCompanyDto;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(200)
+  @ValidateNested({ each: true })
+  @Type(() => CreatePartnerDto)
+  partners?: CreatePartnerDto[];
+}

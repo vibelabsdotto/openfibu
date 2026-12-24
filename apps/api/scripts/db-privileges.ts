@@ -14,7 +14,7 @@ export const runtimeTables: Readonly<Record<string, readonly string[]>> = {
   __drizzle_migrations: read,
   // UPDATE is required by existing SELECT ... FOR UPDATE/FOR SHARE and the
   // closing source SHARE locks. INSERT: hosted sign-up creates a tenant
-  // (HOSTED_SIGNUP). No DELETE, and no INSERT into global catalogs.
+  // (HOSTED_SIGN_UP). No DELETE, and no INSERT into global catalogs.
   tenants: lockableAppend,
   // Public registration gate. Runtime reads it and upserts (INSERT ... ON
   // CONFLICT DO UPDATE) per owner decision; rows are never deleted.

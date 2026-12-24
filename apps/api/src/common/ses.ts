@@ -58,6 +58,8 @@ export async function sendEmail(
     cc?: string[];
     /** Verdeckte Kopien; ohne Angabe bleibt der Payload unverändert. */
     bcc?: string[];
+    /** Antwortadresse; ohne Angabe bleibt der Payload unverändert. */
+    replyTo?: string;
     subject: string;
     text: string;
     attachments: Array<{
@@ -88,6 +90,7 @@ export async function sendEmail(
           ...(message.cc?.length ? { CcAddresses: message.cc } : {}),
           ...(message.bcc?.length ? { BccAddresses: message.bcc } : {}),
         },
+        ...(message.replyTo ? { ReplyToAddresses: [message.replyTo] } : {}),
         Content: {
           Simple: {
             Subject: { Data: message.subject, Charset: 'UTF-8' },

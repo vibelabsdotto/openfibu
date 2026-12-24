@@ -726,6 +726,22 @@ period overview liest die Monatsübersicht (GET /v1/periods/overview): je Monat 
 dashboard worklist liest den Arbeitsvorrat der Übersicht (GET /v1/dashboard/worklist): offene und teilweise zugeordnete Umsätze, abgelaufene offene Monate mit Entwürfen, fällige UStVA-Zeiträume ohne erfasste Übermittlung, Einrichtungsschritte. Token-Scope read.
 Beide Befehle schreiben nichts.
 
+## Unternehmensform und Beteiligte
+
+openfibu legal-forms | company profile [set|remove] | company partners | company partner add|update|remove | company setup
+
+Unternehmensform festlegen und pflegen. Welche Formen und Tätigkeiten es gibt, sagt legal-forms --json.
+
+Ablauf:
+  1. company profile --json lesen. current null heißt: keine Form festgelegt. suggestion ist nur ein Vorschlag aus dem Firmennamen.
+  2. company profile set … --dry-run zeigt vollständigen Stand, Änderungen, neue Konten und Hinweise, ohne zu schreiben.
+  3. Nach Prüfung denselben Befehl ohne --dry-run senden, bei vorhandenem Stand mit --expected-updated-at aus company profile.
+
+company profile set schreibt den Stand ab --valid-from. Weggelassene Felder behalten den bis dahin geltenden Wert, beim ersten Stand gilt der Vorschlag der Form. Ein Wechsel, etwa von der UG zur GmbH, ist ein neuer Stand mit neuem --valid-from; frühere Stände und Buchungen bleiben.
+company setup --file <json> richtet ein leeres Unternehmen in einem Schritt ein: {"profile":{…},"company":{"name":…},"partners":[…]}. Gibt es schon ein Profil, antwortet die API mit 409 already_set_up.
+Beträge in Euro, Sätze in Prozent, Zahlen mit Punkt. Literal null leert ein Feld, das leer sein darf.
+Lesen geht mit read, Schreiben nur für Inhaber mit write und admin, auch die Vorschau.
+
 ## Vollständiger Befehlskatalog
 
 ### account add
@@ -3738,6 +3754,333 @@ Optionen:
   --version
 Beispiel:
   openfibu commands
+
+### company partner add
+
+openfibu company partner add
+openfibu legal-forms | company profile [set|remove] | company partners | company partner add|update|remove | company setup
+
+Unternehmensform festlegen und pflegen. Welche Formen und Tätigkeiten es gibt, sagt legal-forms --json.
+
+Ablauf:
+  1. company profile --json lesen. current null heißt: keine Form festgelegt. suggestion ist nur ein Vorschlag aus dem Firmennamen.
+  2. company profile set … --dry-run zeigt vollständigen Stand, Änderungen, neue Konten und Hinweise, ohne zu schreiben.
+  3. Nach Prüfung denselben Befehl ohne --dry-run senden, bei vorhandenem Stand mit --expected-updated-at aus company profile.
+
+company profile set schreibt den Stand ab --valid-from. Weggelassene Felder behalten den bis dahin geltenden Wert, beim ersten Stand gilt der Vorschlag der Form. Ein Wechsel, etwa von der UG zur GmbH, ist ein neuer Stand mit neuem --valid-from; frühere Stände und Buchungen bleiben.
+company setup --file <json> richtet ein leeres Unternehmen in einem Schritt ein: {"profile":{…},"company":{"name":…},"partners":[…]}. Gibt es schon ein Profil, antwortet die API mit 409 already_set_up.
+Beträge in Euro, Sätze in Prozent, Zahlen mit Punkt. Literal null leert ein Feld, das leer sein darf.
+Lesen geht mit read, Schreiben nur für Inhaber mit write und admin, auch die Vorschau.
+Wirkung: write
+Berechtigung: Owner; Token-Scopes write und admin
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --role <string> (Pflicht): owner|general_partner|limited_partner|shareholder|member|unit_owner|silent
+  --name <string> (Pflicht)
+  --contact-id <string> (Literal null erlaubt)
+  --natural-person <boolean-string>
+  --managing <boolean-string>
+  --member-number <string>
+  --account-digit <integer> (Literal null erlaubt)
+  --accounts <json>
+  --contribution <decimal>
+  --contribution-paid <decimal> (Literal null erlaubt)
+  --liability-amount <decimal> (Literal null erlaubt)
+  --share-parts <integer> (Literal null erlaubt)
+  --share-count <integer> (Literal null erlaubt)
+  --loss-participation <boolean-string>
+  --unit-label <string>
+  --unit-count <decimal> (Literal null erlaubt)
+  --fee-amount <decimal> (Literal null erlaubt)
+  --fee-interval <string> (Literal null erlaubt): monthly|quarterly|half_yearly|yearly
+  --joined-on <date> (Literal null erlaubt)
+  --left-on <date> (Literal null erlaubt)
+  --extras <json>
+Beispiel:
+  openfibu company partner add --role owner --name '<text>' --instance http://localhost:3020
+
+### company partner remove
+
+openfibu company partner remove
+openfibu legal-forms | company profile [set|remove] | company partners | company partner add|update|remove | company setup
+
+Unternehmensform festlegen und pflegen. Welche Formen und Tätigkeiten es gibt, sagt legal-forms --json.
+
+Ablauf:
+  1. company profile --json lesen. current null heißt: keine Form festgelegt. suggestion ist nur ein Vorschlag aus dem Firmennamen.
+  2. company profile set … --dry-run zeigt vollständigen Stand, Änderungen, neue Konten und Hinweise, ohne zu schreiben.
+  3. Nach Prüfung denselben Befehl ohne --dry-run senden, bei vorhandenem Stand mit --expected-updated-at aus company profile.
+
+company profile set schreibt den Stand ab --valid-from. Weggelassene Felder behalten den bis dahin geltenden Wert, beim ersten Stand gilt der Vorschlag der Form. Ein Wechsel, etwa von der UG zur GmbH, ist ein neuer Stand mit neuem --valid-from; frühere Stände und Buchungen bleiben.
+company setup --file <json> richtet ein leeres Unternehmen in einem Schritt ein: {"profile":{…},"company":{"name":…},"partners":[…]}. Gibt es schon ein Profil, antwortet die API mit 409 already_set_up.
+Beträge in Euro, Sätze in Prozent, Zahlen mit Punkt. Literal null leert ein Feld, das leer sein darf.
+Lesen geht mit read, Schreiben nur für Inhaber mit write und admin, auch die Vorschau.
+Wirkung: write
+Berechtigung: Owner; Token-Scopes write und admin
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  openfibu company partner remove --id '<uuid>' --instance http://localhost:3020
+
+### company partner update
+
+openfibu company partner update
+openfibu legal-forms | company profile [set|remove] | company partners | company partner add|update|remove | company setup
+
+Unternehmensform festlegen und pflegen. Welche Formen und Tätigkeiten es gibt, sagt legal-forms --json.
+
+Ablauf:
+  1. company profile --json lesen. current null heißt: keine Form festgelegt. suggestion ist nur ein Vorschlag aus dem Firmennamen.
+  2. company profile set … --dry-run zeigt vollständigen Stand, Änderungen, neue Konten und Hinweise, ohne zu schreiben.
+  3. Nach Prüfung denselben Befehl ohne --dry-run senden, bei vorhandenem Stand mit --expected-updated-at aus company profile.
+
+company profile set schreibt den Stand ab --valid-from. Weggelassene Felder behalten den bis dahin geltenden Wert, beim ersten Stand gilt der Vorschlag der Form. Ein Wechsel, etwa von der UG zur GmbH, ist ein neuer Stand mit neuem --valid-from; frühere Stände und Buchungen bleiben.
+company setup --file <json> richtet ein leeres Unternehmen in einem Schritt ein: {"profile":{…},"company":{"name":…},"partners":[…]}. Gibt es schon ein Profil, antwortet die API mit 409 already_set_up.
+Beträge in Euro, Sätze in Prozent, Zahlen mit Punkt. Literal null leert ein Feld, das leer sein darf.
+Lesen geht mit read, Schreiben nur für Inhaber mit write und admin, auch die Vorschau.
+Wirkung: write
+Berechtigung: Owner; Token-Scopes write und admin
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --role <string>: owner|general_partner|limited_partner|shareholder|member|unit_owner|silent
+  --name <string>
+  --contact-id <string> (Literal null erlaubt)
+  --natural-person <boolean-string>
+  --managing <boolean-string>
+  --member-number <string>
+  --account-digit <integer> (Literal null erlaubt)
+  --accounts <json>
+  --contribution <decimal>
+  --contribution-paid <decimal> (Literal null erlaubt)
+  --liability-amount <decimal> (Literal null erlaubt)
+  --share-parts <integer> (Literal null erlaubt)
+  --share-count <integer> (Literal null erlaubt)
+  --loss-participation <boolean-string>
+  --unit-label <string>
+  --unit-count <decimal> (Literal null erlaubt)
+  --fee-amount <decimal> (Literal null erlaubt)
+  --fee-interval <string> (Literal null erlaubt): monthly|quarterly|half_yearly|yearly
+  --joined-on <date> (Literal null erlaubt)
+  --left-on <date> (Literal null erlaubt)
+  --extras <json>
+  --id <string> (Pflicht)
+Bedingungen:
+  {"when":{},"atLeastOne":["role","name","contact-id","natural-person","managing","member-number","account-digit","accounts","contribution","contribution-paid","liability-amount","share-parts","share-count","loss-participation","unit-label","unit-count","fee-amount","fee-interval","joined-on","left-on","extras"]}
+Beispiel:
+  openfibu company partner update --id '<uuid>' --role owner --instance http://localhost:3020
+
+### company partners
+
+openfibu company partners
+openfibu legal-forms | company profile [set|remove] | company partners | company partner add|update|remove | company setup
+
+Unternehmensform festlegen und pflegen. Welche Formen und Tätigkeiten es gibt, sagt legal-forms --json.
+
+Ablauf:
+  1. company profile --json lesen. current null heißt: keine Form festgelegt. suggestion ist nur ein Vorschlag aus dem Firmennamen.
+  2. company profile set … --dry-run zeigt vollständigen Stand, Änderungen, neue Konten und Hinweise, ohne zu schreiben.
+  3. Nach Prüfung denselben Befehl ohne --dry-run senden, bei vorhandenem Stand mit --expected-updated-at aus company profile.
+
+company profile set schreibt den Stand ab --valid-from. Weggelassene Felder behalten den bis dahin geltenden Wert, beim ersten Stand gilt der Vorschlag der Form. Ein Wechsel, etwa von der UG zur GmbH, ist ein neuer Stand mit neuem --valid-from; frühere Stände und Buchungen bleiben.
+company setup --file <json> richtet ein leeres Unternehmen in einem Schritt ein: {"profile":{…},"company":{"name":…},"partners":[…]}. Gibt es schon ein Profil, antwortet die API mit 409 already_set_up.
+Beträge in Euro, Sätze in Prozent, Zahlen mit Punkt. Literal null leert ein Feld, das leer sein darf.
+Lesen geht mit read, Schreiben nur für Inhaber mit write und admin, auch die Vorschau.
+Wirkung: read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+Beispiel:
+  openfibu company partners --instance http://localhost:3020
+
+### company profile
+
+openfibu company profile
+openfibu legal-forms | company profile [set|remove] | company partners | company partner add|update|remove | company setup
+
+Unternehmensform festlegen und pflegen. Welche Formen und Tätigkeiten es gibt, sagt legal-forms --json.
+
+Ablauf:
+  1. company profile --json lesen. current null heißt: keine Form festgelegt. suggestion ist nur ein Vorschlag aus dem Firmennamen.
+  2. company profile set … --dry-run zeigt vollständigen Stand, Änderungen, neue Konten und Hinweise, ohne zu schreiben.
+  3. Nach Prüfung denselben Befehl ohne --dry-run senden, bei vorhandenem Stand mit --expected-updated-at aus company profile.
+
+company profile set schreibt den Stand ab --valid-from. Weggelassene Felder behalten den bis dahin geltenden Wert, beim ersten Stand gilt der Vorschlag der Form. Ein Wechsel, etwa von der UG zur GmbH, ist ein neuer Stand mit neuem --valid-from; frühere Stände und Buchungen bleiben.
+company setup --file <json> richtet ein leeres Unternehmen in einem Schritt ein: {"profile":{…},"company":{"name":…},"partners":[…]}. Gibt es schon ein Profil, antwortet die API mit 409 already_set_up.
+Beträge in Euro, Sätze in Prozent, Zahlen mit Punkt. Literal null leert ein Feld, das leer sein darf.
+Lesen geht mit read, Schreiben nur für Inhaber mit write und admin, auch die Vorschau.
+Wirkung: read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --date <date>
+Beispiel:
+  openfibu company profile --instance http://localhost:3020
+
+### company profile remove
+
+openfibu company profile remove
+openfibu legal-forms | company profile [set|remove] | company partners | company partner add|update|remove | company setup
+
+Unternehmensform festlegen und pflegen. Welche Formen und Tätigkeiten es gibt, sagt legal-forms --json.
+
+Ablauf:
+  1. company profile --json lesen. current null heißt: keine Form festgelegt. suggestion ist nur ein Vorschlag aus dem Firmennamen.
+  2. company profile set … --dry-run zeigt vollständigen Stand, Änderungen, neue Konten und Hinweise, ohne zu schreiben.
+  3. Nach Prüfung denselben Befehl ohne --dry-run senden, bei vorhandenem Stand mit --expected-updated-at aus company profile.
+
+company profile set schreibt den Stand ab --valid-from. Weggelassene Felder behalten den bis dahin geltenden Wert, beim ersten Stand gilt der Vorschlag der Form. Ein Wechsel, etwa von der UG zur GmbH, ist ein neuer Stand mit neuem --valid-from; frühere Stände und Buchungen bleiben.
+company setup --file <json> richtet ein leeres Unternehmen in einem Schritt ein: {"profile":{…},"company":{"name":…},"partners":[…]}. Gibt es schon ein Profil, antwortet die API mit 409 already_set_up.
+Beträge in Euro, Sätze in Prozent, Zahlen mit Punkt. Literal null leert ein Feld, das leer sein darf.
+Lesen geht mit read, Schreiben nur für Inhaber mit write und admin, auch die Vorschau.
+Wirkung: write
+Berechtigung: Owner; Token-Scopes write und admin
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+Beispiel:
+  openfibu company profile remove --id '<uuid>' --instance http://localhost:3020
+
+### company profile set
+
+openfibu company profile set
+openfibu legal-forms | company profile [set|remove] | company partners | company partner add|update|remove | company setup
+
+Unternehmensform festlegen und pflegen. Welche Formen und Tätigkeiten es gibt, sagt legal-forms --json.
+
+Ablauf:
+  1. company profile --json lesen. current null heißt: keine Form festgelegt. suggestion ist nur ein Vorschlag aus dem Firmennamen.
+  2. company profile set … --dry-run zeigt vollständigen Stand, Änderungen, neue Konten und Hinweise, ohne zu schreiben.
+  3. Nach Prüfung denselben Befehl ohne --dry-run senden, bei vorhandenem Stand mit --expected-updated-at aus company profile.
+
+company profile set schreibt den Stand ab --valid-from. Weggelassene Felder behalten den bis dahin geltenden Wert, beim ersten Stand gilt der Vorschlag der Form. Ein Wechsel, etwa von der UG zur GmbH, ist ein neuer Stand mit neuem --valid-from; frühere Stände und Buchungen bleiben.
+company setup --file <json> richtet ein leeres Unternehmen in einem Schritt ein: {"profile":{…},"company":{"name":…},"partners":[…]}. Gibt es schon ein Profil, antwortet die API mit 409 already_set_up.
+Beträge in Euro, Sätze in Prozent, Zahlen mit Punkt. Literal null leert ein Feld, das leer sein darf.
+Lesen geht mit read, Schreiben nur für Inhaber mit write und admin, auch die Vorschau.
+Wirkung: write
+Berechtigung: Owner; Token-Scopes write und admin
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --valid-from <date> (Pflicht)
+  --legal-form <string> (Pflicht), Werte: legal-forms --json
+  --activity <string>, Werte: legal-forms --json
+  --profit-method <string>: euer|balance|records
+  --founded-on <date> (Literal null erlaubt)
+  --fiscal-year-start-month <integer>
+  --vat-status <string>: regular|small_business|exempt
+  --vat-method <string>: soll|ist
+  --vat-period <string>: monthly|quarterly|yearly
+  --vat-extension <boolean-string>
+  --trade-tax-rate <decimal> (Literal null erlaubt)
+  --municipality <string>
+  --federal-state <string> (Literal null erlaubt)
+  --tax-office <string>
+  --tax-advisor <boolean-string>
+  --charitable <boolean-string>
+  --charitable-notice-kind <string> (Literal null erlaubt): exemption|determination
+  --charitable-notice-date <date> (Literal null erlaubt)
+  --charitable-purposes <string>
+  --corporate-tax-option <boolean-string>
+  --in-formation <boolean-string>
+  --in-liquidation <boolean-string>
+  --register-type <string> (Literal null erlaubt): HRA|HRB|GnR|PR|GsR|VR|StiftR
+  --register-court <string>
+  --register-number <string>
+  --registered-office <string>
+  --management <json>
+  --supervisory-board-chair <string>
+  --share-capital <decimal> (Literal null erlaubt)
+  --reserve-rate <decimal> (Literal null erlaubt)
+  --reserve-minimum <decimal> (Literal null erlaubt)
+  --reserve-cap-rate <decimal> (Literal null erlaubt)
+  --size-class <string> (Literal null erlaubt): micro|small|medium|large
+  --extras <json>
+  --expected-updated-at <datetime>
+  --dry-run
+Beispiel:
+  openfibu company profile set --valid-from 2026-01-15 --legal-form '<text>' --instance http://localhost:3020
+
+### company setup
+
+openfibu company setup
+openfibu legal-forms | company profile [set|remove] | company partners | company partner add|update|remove | company setup
+
+Unternehmensform festlegen und pflegen. Welche Formen und Tätigkeiten es gibt, sagt legal-forms --json.
+
+Ablauf:
+  1. company profile --json lesen. current null heißt: keine Form festgelegt. suggestion ist nur ein Vorschlag aus dem Firmennamen.
+  2. company profile set … --dry-run zeigt vollständigen Stand, Änderungen, neue Konten und Hinweise, ohne zu schreiben.
+  3. Nach Prüfung denselben Befehl ohne --dry-run senden, bei vorhandenem Stand mit --expected-updated-at aus company profile.
+
+company profile set schreibt den Stand ab --valid-from. Weggelassene Felder behalten den bis dahin geltenden Wert, beim ersten Stand gilt der Vorschlag der Form. Ein Wechsel, etwa von der UG zur GmbH, ist ein neuer Stand mit neuem --valid-from; frühere Stände und Buchungen bleiben.
+company setup --file <json> richtet ein leeres Unternehmen in einem Schritt ein: {"profile":{…},"company":{"name":…},"partners":[…]}. Gibt es schon ein Profil, antwortet die API mit 409 already_set_up.
+Beträge in Euro, Sätze in Prozent, Zahlen mit Punkt. Literal null leert ein Feld, das leer sein darf.
+Lesen geht mit read, Schreiben nur für Inhaber mit write und admin, auch die Vorschau.
+Wirkung: write
+Berechtigung: Owner; Token-Scopes write und admin
+Argumente: file (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --file <path>
+Beispiel:
+  openfibu company setup --instance http://localhost:3020
 
 ### completion bash
 
@@ -8332,6 +8675,35 @@ Optionen:
   --archived <boolean-string>: true|false
 Beispiel:
   openfibu invoices --instance http://localhost:3020
+
+### legal-forms
+
+openfibu legal-forms
+openfibu legal-forms | company profile [set|remove] | company partners | company partner add|update|remove | company setup
+
+Unternehmensform festlegen und pflegen. Welche Formen und Tätigkeiten es gibt, sagt legal-forms --json.
+
+Ablauf:
+  1. company profile --json lesen. current null heißt: keine Form festgelegt. suggestion ist nur ein Vorschlag aus dem Firmennamen.
+  2. company profile set … --dry-run zeigt vollständigen Stand, Änderungen, neue Konten und Hinweise, ohne zu schreiben.
+  3. Nach Prüfung denselben Befehl ohne --dry-run senden, bei vorhandenem Stand mit --expected-updated-at aus company profile.
+
+company profile set schreibt den Stand ab --valid-from. Weggelassene Felder behalten den bis dahin geltenden Wert, beim ersten Stand gilt der Vorschlag der Form. Ein Wechsel, etwa von der UG zur GmbH, ist ein neuer Stand mit neuem --valid-from; frühere Stände und Buchungen bleiben.
+company setup --file <json> richtet ein leeres Unternehmen in einem Schritt ein: {"profile":{…},"company":{"name":…},"partners":[…]}. Gibt es schon ein Profil, antwortet die API mit 409 already_set_up.
+Beträge in Euro, Sätze in Prozent, Zahlen mit Punkt. Literal null leert ein Feld, das leer sein darf.
+Lesen geht mit read, Schreiben nur für Inhaber mit write und admin, auch die Vorschau.
+Wirkung: read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+Beispiel:
+  openfibu legal-forms --instance http://localhost:3020
 
 ### number-range list
 
