@@ -1,7 +1,6 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import { useRouter } from "next/navigation"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
@@ -15,7 +14,6 @@ type DevUser = {
 
 /** Local passwordless sign-in. The API only exposes the endpoints in development. */
 export function DevLogin() {
-  const router = useRouter()
   const [users, setUsers] = useState<DevUser[] | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -45,8 +43,7 @@ export function DevLogin() {
         body: JSON.stringify({ userId }),
       })
       if (!response.ok) throw new Error(String(response.status))
-      router.replace("/")
-      router.refresh()
+      window.location.replace("/")
     } catch {
       setError("Dev-Anmeldung fehlgeschlagen. Läuft die API im Dev-Modus?")
       setBusy(null)

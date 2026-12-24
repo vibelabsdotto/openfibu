@@ -181,6 +181,11 @@ export class BankingService implements OnModuleDestroy {
     const p = pagination(query);
     return this.store.listConnections(auth, p.limit, p.offset);
   }
+  async connection(auth: AuthContext, id: string) {
+    await this.store.authorize(auth);
+    uuid(id);
+    return this.store.connectionDto(auth, id);
+  }
   async create(auth: AuthContext, input: unknown) {
     await this.store.authorize(auth);
     this.configured();

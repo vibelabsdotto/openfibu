@@ -1,3 +1,4 @@
+import {apiFetch} from "./changes"
 import { readAuthSession } from "@/lib/auth-session"
 import { confirmedRead } from "@/lib/session-check"
 import { validTaxFields } from "@/lib/tax-model"
@@ -53,7 +54,7 @@ export function documentError(error: unknown): string {
   return error instanceof Error && error.name === "Error" ? error.message : "Die Verbindung wurde unterbrochen. Bitte den gespeicherten Stand prüfen."
 }
 async function request<T>(path: string, signal: AbortSignal, method = "GET", body?: FormData | object): Promise<T> {
-  const response = await fetch(path, {
+  const response = await apiFetch(path, {
     method, credentials: "same-origin", mode: "same-origin", redirect: "error", cache: "no-store", signal,
     ...(body instanceof FormData ? { body } : body ? { body: JSON.stringify(body), headers: { "Content-Type": "application/json" } } : {}),
   })

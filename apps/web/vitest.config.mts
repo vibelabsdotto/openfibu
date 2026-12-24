@@ -21,7 +21,7 @@ export default defineConfig({
     // Shared Base UI and Lucide dependencies otherwise resolve the reference
     // workspace's React. Prebundle every subpath with this app's React aliases.
     deps: {
-      optimizer: { client: { enabled: true, include: ["@base-ui/react/**", "@testing-library/react", "lucide-react"] } },
+      optimizer: { client: { enabled: true, include: ["@tanstack/react-router", "@tanstack/react-query", "@base-ui/react/**", "@testing-library/react", "lucide-react"] } },
     },
   },
 });

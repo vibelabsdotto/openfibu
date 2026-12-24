@@ -1,3 +1,4 @@
+import {apiFetch} from "./changes"
 import { currentInvoiceOwner, type InvoiceOwner } from "@/lib/invoice-api"
 import { confirmedRead } from "@/lib/session-check"
 import {
@@ -43,7 +44,7 @@ async function ownerCheck(owner: CompanyDataOwner, signal: AbortSignal) {
   signal.throwIfAborted()
 }
 async function request(path: string, signal: AbortSignal, method = "GET", body?: unknown) {
-  const response = await fetch(path, {
+  const response = await apiFetch(path, {
     method, credentials: "same-origin", mode: "same-origin", cache: "no-store", redirect: "error", signal,
     ...(body instanceof FormData ? { body } : body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
   })

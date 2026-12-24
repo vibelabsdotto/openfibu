@@ -1,8 +1,7 @@
 "use client"
 
 import { useRef, useState } from "react"
-import Link from "next/link"
-import { useRouter } from "next/navigation"
+import Link from "@/lib/navigation"
 import { authClient } from "@/lib/auth-client"
 import { invalidateBanking } from "@/lib/banking-api"
 import type { SessionUser } from "@/lib/server-auth"
@@ -34,7 +33,6 @@ export function NavUser({
   user: SessionUser
 }) {
   const { isMobile, setOpenMobile } = useSidebar()
-  const router = useRouter()
   const submitting = useRef(false)
   const [busy, setBusy] = useState(false)
   const initials = user.name.trim().split(/\s+/).map(part => part[0]).slice(0, 2).join("").toUpperCase()
@@ -45,15 +43,14 @@ export function NavUser({
     setBusy(true)
     try {
       invalidateBanking()
+      const result = await authClient.signOut()
+      if (result.error || !result.data?.success) throw new Error("Sign-out failed")
       if (typeof BroadcastChannel !== "undefined") {
         const channel = new BroadcastChannel("va-banking-session")
         channel.postMessage("invalidate")
         channel.close()
       }
-      const result = await authClient.signOut()
-      if (result.error || !result.data?.success) throw new Error("Sign-out failed")
-      router.replace("/sign-in")
-      router.refresh()
+      window.location.replace("/sign-in")
     } catch {
       toast.add({
         title: "Abmelden fehlgeschlagen",

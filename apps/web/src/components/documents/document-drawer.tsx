@@ -16,7 +16,7 @@ import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Textarea } from "@/components/ui/textarea"
-import { authClient } from "@/lib/auth-client"
+import { useSession } from "@/lib/use-session"
 import { confirmDocumentWrite, createDocument, currentDocumentOwner, documentError, documentErrorField, downloadDocument, linkDocument, pendingDocumentDelete, pendingDocumentWrite, readDocument, updateDocument, type DocumentOwner, type DocumentWrite } from "@/lib/document-api"
 import { DOCUMENT_CURRENCIES, documentAmountCents, documentAmountInput, documentAmountWire, documentDate, documentFileIssue, documentSize, hasDocumentOriginal, isDocumentDate, MAX_COUNTERPARTY_LENGTH, parseDocumentAmount, type DocumentBooking, type DocumentFields, type DocumentRecord, type DocumentView } from "@/lib/documents"
 import { DocumentLinking, DocumentLinks } from "./document-linking"
@@ -36,7 +36,7 @@ export function DocumentDrawer({ documentId, userId, initialView, opener, onClos
   const [error, setError] = useState<string | null>(null)
   const [revision, setRevision] = useState(0)
   const deleted = useRef(false)
-  const session = authClient.useSession()
+  const session = useSession()
   const liveUser = session.data?.user as { id?: string; tenantId?: string } | undefined
   // Mount the editor only for the document that was actually loaded. A stale
   // `loaded` from the previous document would seed the form with old values

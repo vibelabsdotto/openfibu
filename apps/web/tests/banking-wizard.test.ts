@@ -84,34 +84,31 @@ describe("Bank wizard with actual Base UI controls", () => {
     await screen.findByLabelText("TAN für diesen Vorgang")
     expect(vi.mocked(bankingRequest).mock.calls[2]).toMatchObject(["/v1/banking/operations/test-operation/continue", { method: "POST", body: { tan_media_name: "Testgerät B" } }])
   })
-  it("requires account selection and identity consent, omits empty SKR, and reads mapping back before success", async () => {
+  it("preselects eligible accounts, requires a target, omits empty SKR, and reads mapping back before success", async () => {
     const discovered = { account_key: "test-account", account_number: "123", sub_account: "", iban: "DE001234", bic: "TEST", name: "Testgiro", holder: "Fixture owner", currency: "EUR", can_sync: true, can_balance: true }
     const saved = { ...connection, status: "connected" as const, accounts: [{ id: "test-link", bank_account_id: "test-domain", account_key: discovered.account_key, name: discovered.name, iban: discovered.iban, currency: "EUR", can_sync: true, last_sync_at: null }] }
     let written = false
-    let confirmRead: ((value: BankConnection[]) => void) | undefined
-    vi.mocked(loadBankConnections).mockResolvedValueOnce([connection]).mockImplementationOnce(() => new Promise((resolve) => { confirmRead = resolve }))
+    let confirmRead: ((value: BankConnection) => void) | undefined
+    vi.mocked(loadBankConnections).mockResolvedValueOnce([connection])
     vi.mocked(bankingRequest).mockImplementation(async (path, options) => {
       if (path.endsWith("/operations")) return step("accounts_available", { accounts: [discovered] })
       if (path === "/v1/bank-accounts") return []
+      if (path === `/v1/banking/connections/${connection.id}`) return new Promise<BankConnection>(resolve=>{ confirmRead=resolve })
       if (options?.method === "PUT") { written = true; return saved }
 
       return step("cancelled")
     })
     const view = mount(); await start()
     const checkbox = await screen.findByRole("checkbox", { name: "Testgiro" })
-    expect(checkbox.getAttribute("aria-checked")).toBe("false")
-    fireEvent.click(checkbox)
+    expect(checkbox.getAttribute("aria-checked")).toBe("true")
     fireEvent.click(screen.getByLabelText("Buchhalterisches Fachkonto"))
     fireEvent.click(await screen.findByRole("option", { name: "Neues Bank-Fachkonto anlegen" }))
-    const confirm = screen.getByRole("checkbox", { name: /Kontoinhaber, IBAN und Fachkonto/ })
-    expect(confirm.getAttribute("aria-checked")).toBe("false")
-    fireEvent.click(confirm)
     fireEvent.click(screen.getByRole("button", { name: /1 Konto zuordnen/ }))
     await waitFor(() => expect(written).toBe(true))
     expect(view.onSuccess).not.toHaveBeenCalled()
     const mapping = vi.mocked(bankingRequest).mock.calls.find(([, options]) => options?.method === "PUT")
     expect(mapping?.[1]?.body).toEqual({ operation_id: "test-operation", accounts: [{ account_key: "test-account", name: "Testgiro" }] })
-    await act(async () => confirmRead?.([saved]))
+    await act(async () => confirmRead?.(saved))
     await waitFor(() => expect(view.onSuccess).toHaveBeenCalledWith({ connection: saved }))
   })
   it("expires a TAN challenge and destroys the entered value without a bank retry", async () => {

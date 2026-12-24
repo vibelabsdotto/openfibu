@@ -31,6 +31,12 @@ export class BankingController {
   ) {
     return this.banking.connections(r.auth!, q);
   }
+  @Get('connections/:id') connection(
+    @Req() r: AuthenticatedRequest,
+    @Param('id') id: string,
+  ) {
+    return this.banking.connection(r.auth!, id);
+  }
   @Post('connections') create(
     @Req() r: AuthenticatedRequest,
     @Body() input: unknown,

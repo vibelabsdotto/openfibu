@@ -1,7 +1,7 @@
 "use client"
 
 import { useRef, useState } from "react"
-import { useRouter } from "next/navigation"
+import { useRouter } from "@tanstack/react-router"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
@@ -12,10 +12,12 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
 import { authClient } from "@/lib/auth-client"
+import { useSession } from "@/lib/use-session"
+import { reloadSession } from "@/lib/session"
 
 export function ProfileSettings() {
-  const session = authClient.useSession()
-  const user = session.error ? null : session.data?.user ?? null
+  const session = useSession()
+  const user = session.data?.user ?? null
 
   if (session.isPending) {
     return (
@@ -62,7 +64,7 @@ function NameForm({ name, email }: { name: string; email: string }) {
         return
       }
       toast.add({ title: "Name gespeichert", type: "success", timeout: 4000 })
-      router.refresh()
+      void reloadSession(router)
     } catch {
       setError("Der Name ließ sich nicht speichern. Prüfe deine Verbindung und versuche es noch einmal.")
     } finally {

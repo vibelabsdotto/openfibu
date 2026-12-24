@@ -25,7 +25,7 @@ import { PillTabsContent } from "@/components/ui/pill-tabs"
 import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
-import { authClient } from "@/lib/auth-client"
+import { useSession } from "@/lib/use-session"
 import { clearlyRejected, loadContacts, useInvoiceOwner } from "@/lib/invoice-api"
 import {
   previewTotals,
@@ -100,7 +100,7 @@ export function QuoteEditor({
   const [confirmDiscard, setConfirmDiscard] = useState(false)
   const dirty = useMemo(() => formSnapshot(form) !== formSnapshot(start), [form, start])
 
-  const session = authClient.useSession()
+  const session = useSession()
   const sessionUserId = (session.data?.user as { id?: string } | undefined)?.id ?? ""
   const { owner } = useInvoiceOwner(sessionUserId)
 

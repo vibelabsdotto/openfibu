@@ -1,7 +1,6 @@
 "use client"
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react"
-import { RefreshCwIcon } from "lucide-react"
 import { BookkeepingDrawer } from "@/components/bookkeeping/bookkeeping-shared"
 import { SourceLinks } from "@/components/bookkeeping/bookkeeping-sources"
 import { useBookkeepingResource } from "@/components/bookkeeping/use-bookkeeping-resource"
@@ -14,7 +13,7 @@ import { Combobox, ComboboxContent, ComboboxEmpty, ComboboxInput, ComboboxItem, 
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Skeleton } from "@/components/ui/skeleton"
 import { toast } from "@/components/ui/toast"
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { RefreshButton } from "@/components/refresh-button"
 import { validBankDetail, type BankTransactionDetail } from "@/lib/bank-transactions"
 import {
   BookkeepingApiError, BookkeepingUiError, bookkeepingError, bookkeepingId,
@@ -405,12 +404,7 @@ function InvoiceAssignSession({ owner, row, opener, onSaved, onClosed }: Invoice
   const selectionDisabled = busy || !storageReady || !!pending || completed
   // Display only: mirrors the overpayment split checked in confirmAssignment.
   const remainingAfter = selected && !selected.monthly_service ? Math.max(selected.remaining ?? 0, 0) - row.amount : 0
-  const reloadButton = storageReady && <Tooltip>
-    <TooltipTrigger render={<Button variant="ghost" size="icon" aria-label="Rechnungen neu laden und Auswahl zurücksetzen" disabled={selectionDisabled || invoices.loading} onClick={reloadInvoices} />}>
-      <RefreshCwIcon />
-    </TooltipTrigger>
-    <TooltipContent>Neu laden und Auswahl zurücksetzen</TooltipContent>
-  </Tooltip>
+  const reloadButton = storageReady && <RefreshButton variant="ghost" label="Rechnungen neu laden und Auswahl zurücksetzen" hint="Neu laden und Auswahl zurücksetzen" refreshing={invoices.refreshing} disabled={selectionDisabled} onClick={reloadInvoices} />
   return <BookkeepingDrawer title={pending ? "Zahlungsauftrag prüfen" : "Rechnung zuordnen"}
     description="Erfasst die Zahlung zur Rechnung. Ihre Journalentwürfe werden erst mit der Monatssperre festgeschrieben."
     opener={opener} onClosed={onClosed} busy={busy} dirty={!!pending || confirmed}

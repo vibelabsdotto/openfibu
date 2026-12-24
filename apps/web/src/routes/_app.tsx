@@ -1,0 +1,95 @@
+import { createFileRoute, Outlet, redirect, useRouter } from "@tanstack/react-router"
+import { useEffect, useRef } from "react"
+import { AppSidebar } from "@/components/app-sidebar"
+import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar"
+import { reloadSession, sessionCheck } from "@/lib/session"
+import { usePathname } from "@/lib/navigation"
+import { CheckedSessionContext } from "@/lib/use-session"
+import ErrorPage from "@/components/error-page"
+
+const berlinToday = () =>
+  new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Berlin", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date())
+
+export const Route = createFileRoute("/_app")({
+  beforeLoad: async ({ context, cause }) => {
+    // Once confirmed in this tab, pages open right away. App checks the sign-in
+    // again next to every page change, and the API checks every request anyway.
+    const known = context.verified.current
+    if (known) return { session: known, today: berlinToday() }
+    const { session, unavailable } = await sessionCheck()
+    if (!session) {
+      context.queryClient.clear()
+      if (unavailable) throw new Error("Anmeldung konnte nicht geprüft werden.")
+      throw redirect({ to: "/sign-in" })
+    }
+    if (!import.meta.env.SSR && cause !== "preload")
+      context.verified.current = session
+    return { session, today: berlinToday() }
+  },
+  errorComponent: ErrorPage,
+  component: App,
+})
+
+function App() {
+  const { session, today, queryClient, verified } = Route.useRouteContext()
+  const router = useRouter()
+  const pathname = usePathname()
+  const checkedPath = useRef(pathname)
+  useEffect(() => {
+    // The first page arrives checked by the server.
+    verified.current ??= session
+  }, [verified, session])
+  useEffect(() => {
+    const clear = () => queryClient.clear()
+    const recheck = () => {
+      clear()
+      void reloadSession(router)
+    }
+    const change = (event: Event) => {
+      const groups: string[] = (event as CustomEvent).detail
+      void queryClient.invalidateQueries({ predicate: (q) => groups.includes(String(q.queryKey[0])) })
+    }
+    window.addEventListener("openfibu:change", change)
+    const channel = typeof BroadcastChannel !== "undefined" ? new BroadcastChannel("va-banking-session") : null
+    if (channel) channel.onmessage = recheck
+    window.addEventListener("va-banking-invalidated", clear)
+    return () => {
+      verified.current = null
+      channel?.close()
+      window.removeEventListener("openfibu:change", change)
+      window.removeEventListener("va-banking-invalidated", clear)
+      clear()
+    }
+  }, [queryClient, router, session.scope, verified])
+  useEffect(() => {
+    let active = true
+    // Open forms must survive this: an unreachable API is not a sign-out.
+    // Only a different sign-in starts over.
+    const verify = async () => {
+      if (document.visibilityState !== "visible") return
+      const result = await sessionCheck().catch(() => null)
+      if (!active || !result || result.unavailable) return
+      const sameSignIn = result.session?.scope === session.scope
+      if (!sameSignIn) queryClient.clear()
+      if (!sameSignIn || JSON.stringify(result.session?.user) !== JSON.stringify(session.user) || berlinToday() !== today)
+        void reloadSession(router)
+    }
+    if (checkedPath.current !== pathname) void verify()
+    checkedPath.current = pathname
+    document.addEventListener("visibilitychange", verify)
+    return () => {
+      active = false
+      document.removeEventListener("visibilitychange", verify)
+    }
+  }, [pathname, queryClient, router, session, today])
+  return (
+    <CheckedSessionContext value={session}>
+      <SidebarProvider key={session.scope}>
+        <AppSidebar user={session.user} />
+        <SidebarInset className="min-w-0 bg-muted/25">
+          <Outlet />
+        </SidebarInset>
+      </SidebarProvider>
+    </CheckedSessionContext>
+  )
+}

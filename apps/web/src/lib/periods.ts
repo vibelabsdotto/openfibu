@@ -1,3 +1,4 @@
+import {apiFetch} from "./changes"
 export const PERIOD_RE = /^\d{4}-(0[1-9]|1[0-2])$/
 
 export type Period = {
@@ -116,7 +117,7 @@ export function periodError(error: unknown): string {
 }
 
 async function request<T>(path: string, signal: AbortSignal, method = "GET", body?: object): Promise<T> {
-  const response = await fetch(path, {
+  const response = await apiFetch(path, {
     method,
     credentials: "same-origin",
     mode: "same-origin",

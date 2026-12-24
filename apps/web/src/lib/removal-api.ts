@@ -1,3 +1,4 @@
+import {apiFetch} from "./changes"
 import { currentDocumentOwner, type DocumentOwner } from "@/lib/document-api"
 
 export type BankRecovery = { action: "restore_bank_transaction"; method: "POST"; path: string; booking_id: string }
@@ -140,7 +141,7 @@ class RemovalApiError extends Error {
   }
 }
 async function request(url: string, signal: AbortSignal, method = "GET"): Promise<unknown> {
-  const response = await fetch(url, { method, signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]), credentials: "same-origin", mode: "same-origin", redirect: "error", cache: "no-store" })
+  const response = await apiFetch(url, { method, signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]), credentials: "same-origin", mode: "same-origin", redirect: "error", cache: "no-store" })
   const value = await response.json().catch(() => null)
   if (!response.ok) throw new RemovalApiError(response.status, typeof value?.error === "string" ? value.error : "request_failed",
     typeof value?.delete_block_reason === "string" ? value.delete_block_reason : undefined)

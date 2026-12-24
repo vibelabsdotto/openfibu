@@ -1,12 +1,13 @@
-"use client"
+import { useFilters } from "@/lib/navigation"
+import { lazy } from "react"
 
+import {useQueryClient} from "@tanstack/react-query"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useTable } from "@tanstack/react-table"
 import {
   ChevronLeftIcon,
   ChevronRightIcon,
   FileTextIcon,
-  RefreshCwIcon,
   SearchIcon,
   UploadIcon,
   XIcon,
@@ -52,7 +53,7 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { toast } from "@/components/ui/toast"
-import { authClient } from "@/lib/auth-client"
+import { useSession } from "@/lib/use-session"
 import {
   documentError,
   downloadDocument,
@@ -62,7 +63,9 @@ import {
   type DocumentOwner,
 } from "@/lib/document-api"
 import { type DocumentRecord, type DocumentView } from "@/lib/documents"
-import { DocumentDrawer } from "./document-drawer"
+const DocumentDrawer = lazy(() => import("./document-drawer").then(module => ({default: module.DocumentDrawer})))
+import { RefreshButton } from "@/components/refresh-button"
+import { OverlaySuspense } from "@/components/overlay-suspense"
 import { DocumentDelete, type DocumentDeleteGuard } from "./document-delete"
 import {
   documentTableColumns,
@@ -97,14 +100,14 @@ function ownerKey(owner: DocumentOwner | null) {
 }
 
 export function DocumentsPage({ userId }: { userId: string }) {
-  const session = authClient.useSession()
+  const session = useSession()
   const liveUser = session.data?.user as
     | { id?: string; tenantId?: string; disabled?: boolean }
     | undefined
   const sessionStatus =
     session.isPending && !liveUser
       ? "pending"
-      : !session.error && liveUser?.id === userId && liveUser.tenantId && !liveUser.disabled
+      : liveUser?.id === userId && liveUser.tenantId && !liveUser.disabled
         ? "ready"
         : "invalid"
   const sessionOwnerKey =
@@ -130,6 +133,8 @@ function DocumentsWorkspace({ userId, sessionOwnerKey, sessionStatus }: {
 }) {
   const [revision, setRevision] = useState(0)
 
+  const client = useQueryClient()
+  const urlFilters = useFilters()
   const [resource, setResource] = useState<DocumentResource | null>(null)
   const [selection, setSelection] = useState<DocumentSelection | null>(null)
   const [deleteSelection, setDeleteSelection] = useState<{ document: DocumentRecord; opener: HTMLElement; owner: DocumentOwner } | null>(null)
@@ -154,7 +159,7 @@ function DocumentsWorkspace({ userId, sessionOwnerKey, sessionStatus }: {
     let active = true
     async function load() {
       try {
-        const result = await listDocuments(userId, controller.signal)
+        const result = await client.fetchQuery({queryKey:["documents",sessionOwnerKey],staleTime:revision ? 0 : 20000,queryFn:({signal})=>listDocuments(userId,signal)})
         if (!active || controller.signal.aborted) return
         if (ownerKey(result.owner) !== sessionOwnerKey)
           throw new Error("Du bist inzwischen mit einem anderen Konto angemeldet. Bitte lade die Seite neu.")
@@ -199,7 +204,7 @@ function DocumentsWorkspace({ userId, sessionOwnerKey, sessionStatus }: {
       controller.abort()
       clearTimeout(timeout)
     }
-  }, [revision, userId, sessionOwnerKey, sessionStatus])
+  }, [client, revision, userId, sessionOwnerKey, sessionStatus])
 
   useEffect(() => {
     const urls = downloads.current
@@ -295,6 +300,7 @@ function DocumentsWorkspace({ userId, sessionOwnerKey, sessionStatus }: {
     columns,
     getRowId: (document) => document.id,
     initialState: {
+      columnFilters:urlFilters.columns({number:"q",links:"links",date:"year"}),
       sorting: [{ id: "date", desc: true }],
       pagination: { pageIndex: 0, pageSize },
     },
@@ -338,11 +344,12 @@ function DocumentsWorkspace({ userId, sessionOwnerKey, sessionStatus }: {
   }, [table, currentOwnerKey])
 
   function filter(columnId: string, value: string) {
+    urlFilters.replace({[columnId==="date"?"year":columnId]:value})
     table.getColumn(columnId)?.setFilterValue(value === "all" ? undefined : value)
     table.setPageIndex(0)
   }
   function resetFilters() {
-    table.resetColumnFilters()
+    table.setColumnFilters([]);urlFilters.replace({q:null,links:null,year:null})
     table.setPageIndex(0)
   }
   function refresh() {
@@ -416,6 +423,7 @@ function DocumentsWorkspace({ userId, sessionOwnerKey, sessionStatus }: {
               value={query}
               onChange={(event) => {
                 table.getColumn("number")?.setFilterValue(event.target.value)
+                urlFilters.replace({q:event.target.value})
                 table.setPageIndex(0)
               }}
             />
@@ -461,15 +469,7 @@ function DocumentsWorkspace({ userId, sessionOwnerKey, sessionStatus }: {
                 <XIcon />
               </Button>
             )}
-            <Button
-              variant="outline"
-              size="icon"
-              aria-label="Belege aktualisieren"
-              disabled={loading}
-              onClick={refresh}
-            >
-              <RefreshCwIcon />
-            </Button>
+            <RefreshButton label="Belege aktualisieren" refreshing={loading} onClick={refresh} />
           </div>
         </div>
         {downloadError && (
@@ -627,14 +627,16 @@ function DocumentsWorkspace({ userId, sessionOwnerKey, sessionStatus }: {
       </section>
 
       {selection && selection.ownerKey === currentOwnerKey && (
-        <DocumentDrawer
-          documentId={selection.id}
-          userId={userId}
-          initialView={selection.view}
-          opener={selection.opener}
-          onClosed={() => { setSelection(null); refresh() }}
-          onSaved={saved}
-        />
+        <OverlaySuspense>
+          <DocumentDrawer
+            documentId={selection.id}
+            userId={userId}
+            initialView={selection.view}
+            opener={selection.opener}
+            onClosed={() => { setSelection(null); refresh() }}
+            onSaved={saved}
+          />
+        </OverlaySuspense>
       )}
     </div>
   )

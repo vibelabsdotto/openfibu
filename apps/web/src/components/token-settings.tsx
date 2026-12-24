@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react"
 import { ChevronDownIcon, KeyRoundIcon, PlusIcon } from "lucide-react"
 import { cn } from "cn"
+import { apiFetch } from "@/lib/changes"
 import { CopyField } from "@/components/settings/copy-field"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import {
@@ -30,7 +31,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 import { toast } from "@/components/ui/toast"
-import { authClient } from "@/lib/auth-client"
+import { useSession } from "@/lib/use-session"
 import { readAuthSession } from "@/lib/auth-session"
 import { formatDate, formatDateTime } from "@/lib/format"
 
@@ -132,8 +133,8 @@ function parseNewToken(result: unknown): { id: string; token: string } | null {
 }
 
 export function TokenSettings({ className, ...props }: React.ComponentProps<"section">) {
-  const session = authClient.useSession()
-  const identity = session.error ? null : parseTokenSession(session.data)
+  const session = useSession()
+  const identity = parseTokenSession(session.data)
   if (!identity) return (
     <TokenSection className={className} {...props}>
       {session.isPending ? (
@@ -256,7 +257,7 @@ function TokenSettingsForm({ identity, className, ...props }: React.ComponentPro
         setError("Anmeldung oder Rolle hat sich geändert. Lade die Seite neu und wähle die Berechtigungen erneut.")
         return
       }
-      const response = await fetch("/v1/tokens", {
+      const response = await apiFetch("/v1/tokens", {
         method: "POST",
         credentials: "same-origin",
         cache: "no-store",
@@ -289,7 +290,7 @@ function TokenSettingsForm({ identity, className, ...props }: React.ComponentPro
     setRevoking(true)
     setRevokeError(null)
     try {
-      const response = await fetch(`/v1/tokens/${token.id}`, {
+      const response = await apiFetch(`/v1/tokens/${token.id}`, {
         method: "DELETE",
         credentials: "same-origin",
         cache: "no-store",

@@ -1,77 +1,289 @@
-"use client"
-
 import { useEffect, useRef, useState } from "react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
-import { Checkbox } from "@/components/ui/checkbox"
-import { Drawer, DrawerContent, DrawerDescription, DrawerFooter, DrawerHeader, DrawerTitle } from "@/components/ui/drawer"
+import {
+  Drawer,
+  DrawerContent,
+  DrawerDescription,
+  DrawerFooter,
+  DrawerHeader,
+  DrawerTitle,
+} from "@/components/ui/drawer"
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field"
+import {
+  bankCode,
+  BankingApiError,
+  bankingError,
+  bankingInvalidationEvent,
+  bankingRequest,
+  currentBankingOwner,
+  endpointHost,
+  loadBankConnections,
+  validateBankConnection,
+  type BankConnection,
+  type BankingOwner,
+} from "@/lib/banking-api"
 import { Input } from "@/components/ui/input"
-import { Separator } from "@/components/ui/separator"
-import { bankingError, bankingInvalidationEvent, bankingRequest, currentBankingOwner, endpointHost, loadBankConnections, validateBankConnection, type BankConnection, type BankingOwner } from "@/lib/banking-api"
+import { BankProgress } from "./bank-progress"
+import { readConnection } from "./connection-read"
 
-export function NewBankConnection({ userId, owner, onClose, onCreated }: { userId: string; owner: BankingOwner; onClose: () => void; onCreated: (connection: BankConnection) => void }) {
-  const [form, setForm] = useState({ name: "", bank_id: "", bank_url: "", user_id: "" })
-  const [confirmed, setConfirmed] = useState(false)
+export function NewBankConnection({
+  userId,
+  owner,
+  connections,
+  onClose,
+  onCreated,
+}: {
+  userId: string
+  owner: BankingOwner
+  connections: BankConnection[]
+  onClose: () => void
+  onCreated: (value: BankConnection) => void
+}) {
+  const [number, setNumber] = useState("")
+  const [name, setName] = useState("")
+  const [url, setUrl] = useState("")
+  const [login, setLogin] = useState("")
+  const [step, setStep] = useState(0)
   const [submitted, setSubmitted] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [uncertain, setUncertain] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState("")
+  const [unconfirmed, setUnconfirmed] = useState<string | null>(null)
   const controller = useRef<AbortController | null>(null)
   const lock = useRef(false)
   useEffect(() => {
     const current = new AbortController()
     controller.current = current
-    const invalidate = () => { current.abort(); setForm({ name: "", bank_id: "", bank_url: "", user_id: "" }); setConfirmed(false) }
+    const invalidate = () => {
+      current.abort()
+      setLogin("")
+      setNumber("")
+      setUrl("")
+      setName("")
+    }
     window.addEventListener(bankingInvalidationEvent, invalidate)
-    return () => { current.abort(); window.removeEventListener(bankingInvalidationEvent, invalidate) }
+    return () => {
+      current.abort()
+      window.removeEventListener(bankingInvalidationEvent, invalidate)
+    }
   }, [])
+  const code = bankCode(number)
+  const host = endpointHost(url)
+  const form = {
+    bank_id: code,
+    bank_url: host ? new URL(url).href : url,
+    name: name.trim() || host || "",
+    user_id: login.trim(),
+  }
   const issues = validateBankConnection(form)
-  const host = endpointHost(form.bank_url)
-  function close() { controller.current?.abort(); setForm({ name: "", bank_id: "", bank_url: "", user_id: "" }); setConfirmed(false); onClose() }
-  async function submit(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault(); setSubmitted(true)
-    if (Object.keys(issues).length || !confirmed || lock.current || uncertain || !controller.current) return
-    lock.current = true; setBusy(true); setError(null)
+  function identify(value: string) {
+    setNumber(value)
+    const next = bankCode(value)
+    if (code === next) return
+    const addresses = new Set(
+      connections
+        .filter((item) => item.bank_id === next && item.status === "connected" && endpointHost(item.bank_url))
+        .map((item) => item.bank_url),
+    )
+    setUrl(addresses.size === 1 ? [...addresses][0] : "")
+  }
+  async function submit(event: React.FormEvent) {
+    event.preventDefault()
+    if (lock.current || !controller.current) return
+    setSubmitted(true)
+    if (!code || !host) return
+    if (!step) {
+      setStep(1)
+      setSubmitted(false)
+      return
+    }
+    if (Object.keys(issues).length) return
     const signal = controller.current.signal
-    let writing = false
+    lock.current = true
+    setBusy(true)
+    setError("")
+    let id = unconfirmed
     try {
-      await currentBankingOwner(userId, owner, signal)
-      signal.throwIfAborted()
-      writing = true
-      const result = await bankingRequest<BankConnection>("/v1/banking/connections", { method: "POST", body: { ...form, name: form.name.trim() }, signal })
-      setForm((old) => ({ ...old, user_id: "" }))
-      const saved = (await loadBankConnections(signal)).find((item) => item.id === result.id)
-      if (!saved || saved.name !== form.name.trim() || saved.bank_id !== form.bank_id || saved.bank_url !== new URL(form.bank_url).toString() && saved.bank_url !== form.bank_url || saved.status !== "draft") throw new Error("Der gespeicherte Stand bestätigt den neuen Bankzugang nicht.")
-      await currentBankingOwner(userId, owner, signal)
-      signal.throwIfAborted()
+      if (id === null) {
+        await currentBankingOwner(userId, owner, signal)
+        signal.throwIfAborted()
+        id = ""
+        const result = await bankingRequest<BankConnection>("/v1/banking/connections", {
+          method: "POST",
+          body: form,
+          signal,
+        })
+        id = result.id
+      }
+      if (!id) {
+        const current = await loadBankConnections(signal, () => currentBankingOwner(userId, owner, signal))
+        const candidates = current.filter(
+          (item) =>
+            !connections.some((old) => old.id === item.id) &&
+            item.bank_id === code &&
+            item.bank_url === form.bank_url &&
+            item.name === form.name &&
+            item.user_id_hint === "••••" + (form.user_id.length > 4 ? form.user_id.slice(-2) : "") &&
+            item.status === "draft",
+        )
+        if (candidates.length !== 1)
+          throw Error("Kein eindeutiger neuer Zugang gefunden. Prüfe den Stand gleich noch einmal.")
+        id = candidates[0].id
+      }
+      const saved = await readConnection(id, owner, signal)
+      if (
+        saved.bank_id !== code ||
+        saved.bank_url !== form.bank_url ||
+        saved.name !== form.name ||
+        saved.status !== "draft"
+      )
+        throw Error("Der gespeicherte Zugang passt nicht zu den Eingaben. Prüfe die Bankzugänge.")
       onCreated(saved)
     } catch (cause) {
-      setForm((old) => ({ ...old, user_id: "" }))
-      if (!signal.aborted) { setError(bankingError(cause)); setUncertain(writing) }
-    } finally { lock.current = false; if (!signal.aborted) setBusy(false) }
+      if (signal.aborted) return
+      setError(bankingError(cause))
+      setUnconfirmed(
+        id === "" && cause instanceof BankingApiError && cause.status < 500 && cause.status !== 408 ? null : id,
+      )
+    } finally {
+      lock.current = false
+      if (!signal.aborted) setBusy(false)
+    }
   }
-  function update(key: keyof typeof form, value: string) {
-    setForm((old) => ({ ...old, [key]: value }))
-    if (key === "bank_url") setConfirmed(false)
+  const locked = busy || unconfirmed !== null
+  function close() {
+    controller.current?.abort()
+    onClose()
   }
-  return <Drawer open swipeDirection="right" onOpenChange={(open, details) => { if (!open) { details.cancel(); close() } }}>
-    <DrawerContent className="h-dvh w-full max-w-full sm:w-[min(32rem,calc(100vw-3rem))] motion-reduce:transition-none">
-      <DrawerHeader className="gap-1 p-4 sm:p-6"><DrawerTitle>Bankzugang hinzufügen</DrawerTitle><DrawerDescription>Die Angaben stehen in der FinTS-Auskunft deiner Bank. Beim Speichern wird die Bank noch nicht kontaktiert.</DrawerDescription></DrawerHeader>
-      <Separator />
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-5 overflow-y-auto p-4 sm:p-6">
-        {error && <Alert variant="destructive"><AlertTitle>Bankzugang nicht bestätigt</AlertTitle><AlertDescription><p>{error}</p>{uncertain && <p>Schließe das Fenster und lade neu. Leg den Bankzugang nur an, wenn er dort fehlt.</p>}</AlertDescription></Alert>}
-        <form id="new-bank-connection" onSubmit={submit} noValidate autoComplete="off"><FieldGroup>
-          <Field data-invalid={submitted && !!issues.name}><FieldLabel htmlFor="connection-name">Name des Bankzugangs</FieldLabel><Input id="connection-name" value={form.name} maxLength={200} aria-invalid={submitted && !!issues.name} disabled={busy || uncertain} onChange={(event) => update("name", event.target.value)} />{submitted && issues.name && <FieldError>{issues.name}</FieldError>}</Field>
-          <Field data-invalid={submitted && !!issues.bank_id}><FieldLabel htmlFor="connection-blz">Bankleitzahl</FieldLabel><Input id="connection-blz" inputMode="numeric" value={form.bank_id} maxLength={8} aria-invalid={submitted && !!issues.bank_id} disabled={busy || uncertain} onChange={(event) => update("bank_id", event.target.value)} />{submitted && issues.bank_id && <FieldError>{issues.bank_id}</FieldError>}</Field>
-          <Field data-invalid={submitted && !!issues.bank_url}><FieldLabel htmlFor="connection-url">FinTS-Endpunkt</FieldLabel><Input id="connection-url" type="url" placeholder="https://" value={form.bank_url} maxLength={2048} autoCapitalize="none" spellCheck={false} aria-invalid={submitted && !!issues.bank_url} disabled={busy || uncertain} onChange={(event) => update("bank_url", event.target.value)} /><FieldDescription>Die HTTPS-Adresse aus der FinTS-Auskunft deiner Bank, nicht die Login-Seite des Onlinebankings.</FieldDescription>{submitted && issues.bank_url && <FieldError>{issues.bank_url}</FieldError>}</Field>
-          <Field data-invalid={submitted && !!issues.user_id}><FieldLabel htmlFor="connection-user">Onlinebanking-Benutzerkennung</FieldLabel><Input id="connection-user" value={form.user_id} maxLength={128} autoComplete="off" autoCapitalize="none" spellCheck={false} aria-invalid={submitted && !!issues.user_id} disabled={busy || uncertain} onChange={(event) => update("user_id", event.target.value)} /><FieldDescription>Nur die Kennung. Die PIN gibst du im nächsten Schritt ein.</FieldDescription>{submitted && issues.user_id && <FieldError>{issues.user_id}</FieldError>}</Field>
-          <Alert role="status"><AlertTitle className="[overflow-wrap:anywhere]">{host ?? "Noch keine gültige HTTPS-Adresse"}</AlertTitle><AlertDescription>Fahre nur fort, wenn diese Domain aus einer offiziellen Quelle deiner Bank stammt.</AlertDescription></Alert>
-          <Field orientation="horizontal"><Checkbox id="new-bank-endpoint-confirm" checked={confirmed} disabled={!host || busy || uncertain} onCheckedChange={setConfirmed} /><FieldLabel htmlFor="new-bank-endpoint-confirm" className="[overflow-wrap:anywhere]">Ich bestätige den offiziellen FinTS-Endpunkt bei {host ?? "meiner Bank"}.</FieldLabel></Field>
-        </FieldGroup></form>
-      </div>
-      <Separator />
-      <DrawerFooter className="flex-row flex-wrap justify-end gap-2 p-4 sm:px-6"><Button variant="outline" className="h-auto min-h-8 whitespace-normal" onClick={close}>{uncertain ? "Schließen" : "Abbrechen"}</Button><Button form="new-bank-connection" type="submit" className="h-auto min-h-8 whitespace-normal" disabled={busy || uncertain || !confirmed}>{busy ? "Bankzugang wird gespeichert …" : "Speichern und PIN eingeben"}</Button></DrawerFooter>
-    </DrawerContent>
-  </Drawer>
+  return (
+    <Drawer
+      open
+      swipeDirection="right"
+      onOpenChange={(open, details) => {
+        if (!open) {
+          details.cancel()
+          close()
+        }
+      }}
+    >
+      <DrawerContent className="h-dvh w-full max-w-full sm:w-[min(40rem,calc(100vw-3rem))]">
+        <DrawerHeader className="border-b p-4 sm:p-6">
+          <DrawerTitle>Bank hinzufügen</DrawerTitle>
+          <DrawerDescription>Du gibst nur den Lesezugriff frei.</DrawerDescription>
+          <BankProgress step={step} />
+        </DrawerHeader>
+        <form
+          className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6"
+          id="new-bank-connection"
+          onSubmit={submit}
+          noValidate
+          autoComplete="off"
+        >
+          <FieldGroup>
+            {error && (
+              <Alert variant="destructive">
+                <AlertTitle>Bankzugang nicht bestätigt</AlertTitle>
+                <AlertDescription>{error}</AlertDescription>
+              </Alert>
+            )}
+            {!step ? (
+              <>
+                <Field>
+                  <FieldLabel htmlFor="connection-blz">Deutsche IBAN oder BLZ</FieldLabel>
+                  <Input
+                    id="connection-blz"
+                    placeholder="DE… oder 8 Ziffern"
+                    value={number}
+                    maxLength={32}
+                    onChange={(event) => identify(event.target.value)}
+                  />
+                  {submitted && !code && (
+                    <FieldError>Prüfe die IBAN oder gib die achtstellige Bankleitzahl ein.</FieldError>
+                  )}
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="connection-url">FinTS-Adresse</FieldLabel>
+                  <Input
+                    id="connection-url"
+                    type="url"
+                    value={url}
+                    placeholder="https://"
+                    onChange={(event) => setUrl(event.target.value.trim())}
+                    maxLength={2048}
+                    autoCapitalize="none"
+                    spellCheck={false}
+                  />
+                  <FieldDescription>
+                    {url && connections.some((item) => item.bank_url === url && item.bank_id === code)
+                      ? "Vorschlag aus deinen Bankzugängen. Prüfe die Adresse bei deiner Bank."
+                      : "Suche in der Hilfe deiner Bank nach „FinTS PIN/TAN“ oder „HBCI-Server“. Die Login-Seite ist dafür ungeeignet."}
+                  </FieldDescription>
+                  {submitted && issues.bank_url && <FieldError>{issues.bank_url}</FieldError>}
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="connection-name">Name des Zugangs (optional)</FieldLabel>
+                  <Input
+                    id="connection-name"
+                    placeholder={host ?? "z. B. Geschäftskonto"}
+                    value={name}
+                    maxLength={200}
+                    onChange={(event) => setName(event.target.value)}
+                  />
+                </Field>
+              </>
+            ) : (
+              <>
+                <Alert>
+                  <AlertTitle className="break-all">{host}</AlertTitle>
+                  <AlertDescription className="break-all">
+                    {form.bank_url} · BLZ {code}
+                  </AlertDescription>
+                </Alert>
+                <Field>
+                  <FieldLabel htmlFor="connection-user">Onlinebanking-Kennung</FieldLabel>
+                  <Input
+                    id="connection-user"
+                    autoFocus
+                    autoCapitalize="none"
+                    autoComplete="off"
+                    disabled={locked}
+                    value={login}
+                    maxLength={128}
+                    onChange={(event) => setLogin(event.target.value)}
+                  />
+                  {submitted && issues.user_id && <FieldError>{issues.user_id}</FieldError>}
+                  <FieldDescription>
+                    Bestätige die Adresse nur, wenn sie von deiner Bank stammt. Danach gibst du deine PIN ein.
+                  </FieldDescription>
+                </Field>
+              </>
+            )}
+          </FieldGroup>
+        </form>
+        <DrawerFooter className="flex-row flex-wrap justify-end border-t p-4">
+          <Button
+            variant="outline"
+            onClick={() => {
+              if (step && !locked) {
+                setStep(0)
+                setError("")
+                setSubmitted(false)
+              } else close()
+            }}
+          >
+            {step && !locked ? "Zurück" : "Schließen"}
+          </Button>
+          <Button form="new-bank-connection" type="submit" disabled={busy}>
+            {busy
+              ? "Bitte warten …"
+              : unconfirmed !== null
+                ? "Stand prüfen"
+                : step
+                  ? "Adresse bestätigen und weiter"
+                  : "Weiter"}
+          </Button>
+        </DrawerFooter>
+      </DrawerContent>
+    </Drawer>
+  )
 }

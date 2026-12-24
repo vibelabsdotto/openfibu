@@ -1,7 +1,8 @@
-"use client"
+import { lazy, Suspense } from "react"
+import { OverlaySuspense } from "@/components/overlay-suspense"
 
 import { useCallback, useEffect, useMemo, useState } from "react"
-import { useSearchParams } from "next/navigation"
+import { useSearchParams,useFilters } from "@/lib/navigation"
 import { useTable } from "@tanstack/react-table"
 import {
   ChevronLeftIcon,
@@ -61,12 +62,12 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { toast } from "@/components/ui/toast"
 import { useInvoiceList } from "./use-invoice-list"
-import { invoiceError, invoiceRequest, useInvoiceOwner, type InvoiceOwner } from "@/lib/invoice-api"
+import { invoiceError, invoiceRequest, type InvoiceOwner } from "@/lib/invoice-api"
 import { RemovalRecovery } from "@/components/removal/removal-workflow"
-import { InvoiceDrawer } from "./invoice-drawer"
-import { QuoteEditor } from "./quote-editor"
-import { TemplatesTab } from "./templates-tab"
-import { RemindersTab } from "./reminders-tab"
+const InvoiceDrawer = lazy(() => import("./invoice-drawer").then(module => ({default: module.InvoiceDrawer})))
+const QuoteEditor = lazy(() => import("./quote-editor").then(module => ({default: module.QuoteEditor})))
+const TemplatesTab = lazy(() => import("./templates-tab").then(module => ({default: module.TemplatesTab})))
+const RemindersTab = lazy(() => import("./reminders-tab").then(module => ({default: module.RemindersTab})))
 import { TaxSupplementBulk } from "./tax-supplement-bulk"
 import {
   invoiceStatusFilters,
@@ -87,12 +88,6 @@ const quoteStatusFilters = [
 function urlStatus(value: string | null) {
   return invoiceStatusFilters.some((option) => option.value === value && value !== "all") ? value : null
 }
-function writeStatusParam(value: string | null) {
-  const url = new URL(window.location.href)
-  if (value) url.searchParams.set("status", value)
-  else url.searchParams.delete("status")
-  window.history.replaceState(window.history.state, "", url)
-}
 const invoiceTabs = [
   { value: "invoices", label: "Rechnungen" },
   { value: "quotes", label: "Angebote" },
@@ -100,19 +95,6 @@ const invoiceTabs = [
   { value: "reminders", label: "Überfällig" },
 ] as const
 type InvoiceTab = (typeof invoiceTabs)[number]["value"]
-export function InvoicesPage({
-  userId,
-  today,
-}: {
-  userId: string
-  today: string
-}) {
-  const { owner, loading } = useInvoiceOwner(userId)
-  if (!owner) return <div className="p-4 md:p-8">{loading
-    ? <div role="status" aria-label="Wird geladen" className="mx-auto flex max-w-7xl flex-col gap-6"><Skeleton className="h-8 w-48" /><Skeleton className="h-9 w-80" /><Skeleton className="h-96 w-full" /></div>
-    : <Alert variant="destructive"><AlertTitle>Sitzung nicht bestätigt</AlertTitle><AlertDescription>Lade die Seite neu. Hilft das nicht, melde dich erneut an.</AlertDescription></Alert>}</div>
-  return <OwnerInvoicesPage key={`${owner.userId}:${owner.tenantId}:${owner.sessionId}`} userId={userId} today={today} owner={owner} />
-}
 function validInvoiceTab(value: string | null): InvoiceTab | null {
   return value === "invoices" ||
     value === "quotes" ||
@@ -121,13 +103,12 @@ function validInvoiceTab(value: string | null): InvoiceTab | null {
     ? value
     : null
 }
-function OwnerInvoicesPage({ userId, today, owner }: { userId: string; today: string; owner: InvoiceOwner }) {
+export function InvoicesPage({ userId, today, owner }: { userId: string; today: string; owner: InvoiceOwner }) {
   const [headerActions, setHeaderActions] = useState<HTMLDivElement | null>(null)
   const [listFocus, setListFocus] = useState<HTMLHeadingElement | null>(null)
   const [revision, setRevision] = useState(0)
   const searchParams = useSearchParams()
-  // Native Links aus Dashboard und Rechnungs-Drawer laden
-  // /invoices neu, daher werden Tab und Vorbelegung einmalig initialisiert.
+  const urlFilters=useFilters()
   const [tab, setTab] = useState<InvoiceTab>(() => validInvoiceTab(searchParams.get("tab")) ?? "invoices")
   const [quoteCreate, setQuoteCreate] = useState(false)
   const [reminderPrefill] = useState<{ invoiceId: string; nonce: number } | null>(() => {
@@ -206,7 +187,7 @@ function OwnerInvoicesPage({ userId, today, owner }: { userId: string; today: st
     columns,
     getRowId: (invoice) => invoice.id,
     initialState: {
-      columnFilters: initialStatus ? [{ id: "status", value: initialStatus }] : [],
+      columnFilters: [...urlFilters.columns({number:"q",issue_date:"year"}), ...initialStatus?[{id:"status",value:initialStatus}]:[]],
       sorting: [{ id: "issue_date", desc: true }],
       pagination: { pageIndex: 0, pageSize },
     },
@@ -252,12 +233,12 @@ function OwnerInvoicesPage({ userId, today, owner }: { userId: string; today: st
       .getColumn(columnId)
       ?.setFilterValue(value === "all" ? undefined : value)
     table.setPageIndex(0)
-    if (columnId === "status" && documentType === "invoice") writeStatusParam(value === "all" ? null : value)
+    urlFilters.replace({[columnId==="issue_date"?"year":columnId]:value})
   }
-  function resetFilters() {
+  function resetFilters(nextTab?:InvoiceTab) {
     table.setColumnFilters([])
     table.setPageIndex(0)
-    writeStatusParam(null)
+    urlFilters.replace({status:null,year:null,q:null,...nextTab?{tab:nextTab==="invoices"?null:nextTab,invoice_id:null,nonce:null}:{}})
   }
   function saved(invoice?: Invoice) {
     // Follow-up actions (Stornieren, Kopieren, Status, Steuerergänzung) show
@@ -296,7 +277,7 @@ function OwnerInvoicesPage({ userId, today, owner }: { userId: string; today: st
       </header>
       <RemovalRecovery resource="invoices" owner={owner} onRemoved={removed} finalFocus={finalFocus} />
       <TaxSupplementBulk onChanged={() => setRevision((current) => current + 1)} />
-      <Tabs value={tab} onValueChange={(value) => { setTab(value); setRevision((current) => current + 1); resetFilters() }} className="min-w-0 gap-6">
+      <Tabs value={tab} onValueChange={(value) => { setTab(value); resetFilters(value) }} className="min-w-0 gap-6">
         <div className="min-w-0 overflow-x-auto border-b pb-1">
           <TabsList
             variant="line"
@@ -319,6 +300,7 @@ function OwnerInvoicesPage({ userId, today, owner }: { userId: string; today: st
                 value={query}
                 onChange={(event) => {
                   table.getColumn("number")?.setFilterValue(event.target.value)
+                  urlFilters.replace({q:event.target.value})
                   table.setPageIndex(0)
                 }}
               />
@@ -369,7 +351,7 @@ function OwnerInvoicesPage({ userId, today, owner }: { userId: string; today: st
                   variant="ghost"
                   size="icon"
                   aria-label="Filter zurücksetzen"
-                  onClick={resetFilters}
+                  onClick={()=>resetFilters()}
                 >
                   <XIcon />
                 </Button>
@@ -424,7 +406,7 @@ function OwnerInvoicesPage({ userId, today, owner }: { userId: string; today: st
               </EmptyHeader>
               <EmptyContent>
               {hasFilters ? (
-                <Button variant="outline" onClick={resetFilters}>
+                <Button variant="outline" onClick={()=>resetFilters()}>
                   Filter zurücksetzen
                 </Button>
               ) : documentType === "invoice" ? (
@@ -449,7 +431,7 @@ function OwnerInvoicesPage({ userId, today, owner }: { userId: string; today: st
               <div className="min-w-0 overflow-hidden rounded-xl border bg-background">
                 <Table
                   aria-label={noun}
-                  aria-busy={resource.loading}
+                  aria-busy={resource.refreshing}
                   className="table-fixed"
                 >
                   <TableHeader>
@@ -528,7 +510,7 @@ function OwnerInvoicesPage({ userId, today, owner }: { userId: string; today: st
               </div>
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <p role="status" className="text-sm text-muted-foreground tabular-nums">
-                  {resource.loading ? "Wird aktualisiert. " : ""}
+                  {resource.refreshing ? "Wird aktualisiert. " : ""}
                   {pageCount > 1
                     ? `${pageIndex * pageSize + 1} bis ${Math.min(currentPage * pageSize, filteredCount)} von ${filteredCount} ${noun}`
                     : `${filteredCount} ${filteredCount === 1 ? (documentType === "quote" ? "Angebot" : "Rechnung") : noun}`}
@@ -572,29 +554,33 @@ function OwnerInvoicesPage({ userId, today, owner }: { userId: string; today: st
           )}
         </TabsContent>}
         {tab === "templates" && <TabsContent value="templates" className="min-w-0">
-          <TemplatesTab
-            headerActions={headerActions}
-            key={`${owner.userId}:${owner.tenantId}:${owner.sessionId}`}
-            today={today}
-            owner={owner}
-          />
+          <Suspense fallback={<Skeleton className="h-56" />}>
+            <TemplatesTab
+              headerActions={headerActions}
+              key={`${owner.userId}:${owner.tenantId}:${owner.sessionId}`}
+              today={today}
+              owner={owner}
+            />
+          </Suspense>
         </TabsContent>}
         {tab === "reminders" && <TabsContent value="reminders" className="min-w-0">
-          <RemindersTab prefill={reminderPrefill} />
+          <Suspense fallback={<Skeleton className="h-56" />}><RemindersTab prefill={reminderPrefill} /></Suspense>
         </TabsContent>}
       </Tabs>
       {selection && listFocus && (
-        <InvoiceDrawer
-          key={`${owner.userId}:${owner.tenantId}:${owner.sessionId}:${selection.id ?? "new"}`}
-          invoiceId={selection.id}
-          userId={userId}
-          today={today}
-          opener={selection.opener ?? listFocus}
-          onClosed={() => setSelection(null)}
-          onSaved={saved}
-          onRemoved={removed}
-          finalFocus={finalFocus}
-        />
+        <OverlaySuspense>
+          <InvoiceDrawer
+            key={`${owner.userId}:${owner.tenantId}:${owner.sessionId}:${selection.id ?? "new"}`}
+            invoiceId={selection.id}
+            userId={userId}
+            today={today}
+            opener={selection.opener ?? listFocus}
+            onClosed={() => setSelection(null)}
+            onSaved={saved}
+            onRemoved={removed}
+            finalFocus={finalFocus}
+          />
+        </OverlaySuspense>
       )}
       <Drawer
         open={quoteCreate}
@@ -612,7 +598,7 @@ function OwnerInvoicesPage({ userId, today, owner }: { userId: string; today: st
             <DrawerDescription className="sr-only">Kunde, Positionen und Gültigkeit erfassen</DrawerDescription>
           </DrawerHeader>
           <Separator />
-          {(
+          <Suspense fallback={<Skeleton className="m-4 h-56" />}>
             <QuoteEditor
               today={today}
               onSaved={() => {
@@ -622,7 +608,7 @@ function OwnerInvoicesPage({ userId, today, owner }: { userId: string; today: st
               }}
               onCancel={() => setQuoteCreate(false)}
             />
-          )}
+          </Suspense>
         </DrawerContent>
       </Drawer>
     </div>
