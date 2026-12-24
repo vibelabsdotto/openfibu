@@ -1,4 +1,4 @@
-import { lazy } from "react"
+import { lazy, Suspense } from "react"
 
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { useSearchParams,useFilters } from "@/lib/navigation"
@@ -553,29 +553,33 @@ export function InvoicesPage({ userId, today, owner }: { userId: string; today: 
           )}
         </TabsContent>}
         {tab === "templates" && <TabsContent value="templates" className="min-w-0">
-          <TemplatesTab
-            headerActions={headerActions}
-            key={`${owner.userId}:${owner.tenantId}:${owner.sessionId}`}
-            today={today}
-            owner={owner}
-          />
+          <Suspense fallback={<Skeleton className="h-56" />}>
+            <TemplatesTab
+              headerActions={headerActions}
+              key={`${owner.userId}:${owner.tenantId}:${owner.sessionId}`}
+              today={today}
+              owner={owner}
+            />
+          </Suspense>
         </TabsContent>}
         {tab === "reminders" && <TabsContent value="reminders" className="min-w-0">
-          <RemindersTab prefill={reminderPrefill} />
+          <Suspense fallback={<Skeleton className="h-56" />}><RemindersTab prefill={reminderPrefill} /></Suspense>
         </TabsContent>}
       </Tabs>
       {selection && listFocus && (
-        <InvoiceDrawer
-          key={`${owner.userId}:${owner.tenantId}:${owner.sessionId}:${selection.id ?? "new"}`}
-          invoiceId={selection.id}
-          userId={userId}
-          today={today}
-          opener={selection.opener ?? listFocus}
-          onClosed={() => setSelection(null)}
-          onSaved={saved}
-          onRemoved={removed}
-          finalFocus={finalFocus}
-        />
+        <Suspense fallback={<span role="status" className="sr-only">Rechnung wird geöffnet …</span>}>
+          <InvoiceDrawer
+            key={`${owner.userId}:${owner.tenantId}:${owner.sessionId}:${selection.id ?? "new"}`}
+            invoiceId={selection.id}
+            userId={userId}
+            today={today}
+            opener={selection.opener ?? listFocus}
+            onClosed={() => setSelection(null)}
+            onSaved={saved}
+            onRemoved={removed}
+            finalFocus={finalFocus}
+          />
+        </Suspense>
       )}
       <Drawer
         open={quoteCreate}
@@ -593,7 +597,7 @@ export function InvoicesPage({ userId, today, owner }: { userId: string; today: 
             <DrawerDescription className="sr-only">Kunde, Positionen und Gültigkeit erfassen</DrawerDescription>
           </DrawerHeader>
           <Separator />
-          {(
+          <Suspense fallback={<Skeleton className="m-4 h-56" />}>
             <QuoteEditor
               today={today}
               onSaved={() => {
@@ -603,7 +607,7 @@ export function InvoicesPage({ userId, today, owner }: { userId: string; today: 
               }}
               onCancel={() => setQuoteCreate(false)}
             />
-          )}
+          </Suspense>
         </DrawerContent>
       </Drawer>
     </div>
