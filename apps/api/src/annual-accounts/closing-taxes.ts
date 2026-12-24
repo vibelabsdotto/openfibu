@@ -21,8 +21,20 @@ export interface CharityFacts {
   business_limit: number;
   /** Net movements of the business per account of the income statement. */
   business: AccountBalance[];
-  /** Income or expenses without a sphere. */
+  /** Posted income, expenses and purchases without a sphere. */
   unassigned: number;
+  /** Use of funds, § 55 Abs. 1 Nr. 5 AO, and reserves, § 62 AO. */
+  funds: {
+    /** Received and not used yet. */
+    open: number;
+    /** Of it beyond the two years allowed. */
+    overdue: number;
+    /** Income of the body up to 100,000 EUR: no time limit. */
+    exempt: boolean;
+    reserves: number;
+    /** Free reserve above § 62 Abs. 1 Nr. 3 AO. */
+    free_exceeded: number;
+  };
   spheres: Array<{
     key: string;
     label: string;
@@ -152,6 +164,17 @@ export function closingTaxes(
   let result = corporateTaxes(
     extra.length || !corporate || !trade ? adjusted(extra) : inputs,
   );
+  // § 10 Nr. 4 KStG halves it for corporations only.
+  const board = corporate
+    ? 0
+    : (result.bridge.find((b) => b.key === 'supervisory_board')?.amount ?? 0);
+  if (board) {
+    extra.push({
+      label: 'Vergütung des Beirats, voll abziehbar',
+      amount: -board,
+    });
+    result = corporateTaxes(adjusted(extra));
+  }
   if (traits.trade_tax === 'economic_only') {
     // § 2 Abs. 3 GewStG: only the economic business is a trade.
     const economic = amountOf(facts.answers, 'economic_result');

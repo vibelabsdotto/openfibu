@@ -4,6 +4,7 @@ import {
 } from '../annual-accounts/cash-closing';
 import type { AnnualClosing } from '../annual-accounts/closing';
 import { encodeWindows1252 } from '../annual-accounts/ebilanz';
+import { closingEBilanz, ebilanzXml } from '../annual-accounts/xbrl';
 import type { FormSet } from '../annual-accounts/forms';
 import { reportPdf } from '../common/report-output';
 import {
@@ -138,11 +139,20 @@ export async function closingFile(
     const proposal = c.proposals.find((p) => p.key === voucher[1]);
     return proposal ? pdf(voucherPdf(c, proposal, options)) : null;
   }
+  const report = /^openfibu-(ebilanz|eroeffnungsbilanz)-\d{4}\.xml$/.exec(name);
+  if (report && c.ebilanz_form) {
+    const e = closingEBilanz(
+      c,
+      report[1] === 'ebilanz' ? 'annual' : 'opening',
+      options.created.toISOString().slice(0, 10),
+    );
+    return e && text('application/xml', Buffer.from(ebilanzXml(e), 'utf8'));
+  }
   for (const [files, ini] of [
     [c.ebilanz, `openfibu-ebilanz-${c.period.year}.ini`],
     [c.opening_ebilanz, `openfibu-eroeffnungsbilanz-${c.period.year}.ini`],
   ] as const) {
-    if (!files) continue;
+    if (!files?.ini) continue;
     if (name === ini)
       return text('application/octet-stream', encodeWindows1252(files.ini));
     if (name === files.csv_name)

@@ -162,11 +162,25 @@ export function cashPackages(input: {
   const allowance = rules.allowances.corporate;
   const assessed =
     !!taxes && corporate && (!charity || taxes.corporate.income > allowance);
-  const main = (corporate
-    ? dates.corporate_tax
-    : rules.income_tax === 'partners'
-      ? dates.profit_assessment
-      : dates.owner_tax) ?? { date: null, basis: '' };
+  // The list of dates knows a charitable body only from its profile. With a
+  // taxable business the general date applies, the same as for the VAT return.
+  const charityDue = (
+    taxed: boolean,
+    due: { date: string | null; basis: string },
+  ) =>
+    !charity || due.date
+      ? due
+      : taxed && dates.vat.date
+        ? { date: dates.vat.date, basis: '§ 149 Abs. 2 AO' }
+        : {
+            date: null,
+            basis: 'Das Finanzamt nennt den Termin (§ 149 Abs. 1 Satz 2 AO).',
+          };
+  const main = corporate
+    ? charityDue(assessed, dates.corporate_tax)
+    : ((rules.income_tax === 'partners'
+        ? dates.profit_assessment
+        : dates.owner_tax) ?? { date: null, basis: '' });
   if (facts.euer)
     elster('euer', 'Anlage EÜR', 'euer', main, {
       reason: charity
@@ -179,6 +193,16 @@ export function cashPackages(input: {
           label: 'Einnahmen und Ausgaben je Konto',
         },
       ],
+      ...(charity && (amountOf(answers, 'business_depreciation') ?? 0) > 0
+        ? {
+            steps: [
+              `In Mein ELSTER anmelden und das Formular für ${period.year} öffnen.`,
+              'Die Werte aus dem Ausfüllblatt eintragen.',
+              'Die Güter des wirtschaftlichen Betriebs selbst in die Anlage AVEÜR eintragen. Dafür gibt es noch kein Ausfüllblatt.',
+              'Prüfen lassen, senden und das Übertragungsprotokoll hier hochladen.',
+            ],
+          }
+        : {}),
     });
   if (rules.income_tax === 'owner')
     elster('owner_tax', 'Werte für die Einkommensteuer', 'est', main, {
@@ -227,16 +251,22 @@ export function cashPackages(input: {
     const carried = amountOf(answers, 'trade_loss_carryforward') ?? 0;
     const above = taxes.trade.income_before_loss > rules.allowances.trade;
     const requested = yesNo(answers, 'trade_tax_requested') === true;
-    elster('trade_tax', 'Gewerbesteuererklärung', 'gewst', dates.trade_tax, {
-      needed: above || requested || carried > 0,
-      reason: above
-        ? `Der Gewerbeertrag liegt über ${(rules.allowances.trade / 10_000).toLocaleString('de-DE')} € (§ 25 GewStDV).`
-        : requested
-          ? 'Das Finanzamt hat sie verlangt.'
-          : carried > 0
-            ? 'Es gibt einen festgestellten Gewerbeverlust.'
-            : `Der Gewerbeertrag liegt nicht über ${(rules.allowances.trade / 10_000).toLocaleString('de-DE')} € (§ 25 GewStDV).`,
-    });
+    elster(
+      'trade_tax',
+      'Gewerbesteuererklärung',
+      'gewst',
+      charityDue(above, dates.trade_tax),
+      {
+        needed: above || requested || carried > 0,
+        reason: above
+          ? `Der Gewerbeertrag liegt über ${(rules.allowances.trade / 10_000).toLocaleString('de-DE')} € (§ 25 GewStDV).`
+          : requested
+            ? 'Das Finanzamt hat sie verlangt.'
+            : carried > 0
+              ? 'Es gibt einen festgestellten Gewerbeverlust.'
+              : `Der Gewerbeertrag liegt nicht über ${(rules.allowances.trade / 10_000).toLocaleString('de-DE')} € (§ 25 GewStDV).`,
+      },
+    );
   }
   const vat = input.forms.find((f) => f.key === 'vat');
   if (vat) {

@@ -541,6 +541,57 @@ export function buildWorkList(input: WorkListInput): WorkItem[] {
           },
         ]
       : []),
+    ...(facts.charity
+      ? [
+          {
+            key: 'spheres',
+            group: 'check' as const,
+            title: 'Jede Buchung hat einen Bereich',
+            figures: facts.charity.spheres.map((s) => ({
+              label: `${s.label}: Überschuss`,
+              amount: s.income - s.expense,
+            })),
+            missing: facts.charity.unassigned
+              ? [
+                  facts.charity.unassigned === 1
+                    ? 'Eine Buchung hat noch keinen Bereich.'
+                    : `${facts.charity.unassigned} Buchungen haben noch keinen Bereich.`,
+                ]
+              : [],
+            link: '/nonprofit',
+            command: `openfibu sphere bookings --year ${y}`,
+          },
+          {
+            key: 'use_of_funds',
+            group: 'taxes' as const,
+            title: 'Mittel rechtzeitig verwendet',
+            before_taxes: false,
+            figures: [
+              {
+                label: 'Noch nicht verwendet',
+                amount: facts.charity.funds.open,
+              },
+              { label: 'In Rücklagen', amount: facts.charity.funds.reserves },
+            ],
+            missing: [
+              ...(facts.charity.funds.overdue > 0 && !facts.charity.funds.exempt
+                ? [
+                    `${euroText(facts.charity.funds.overdue)} sind länger als zwei Jahre nicht verwendet (§ 55 Abs. 1 Nr. 5 AO).`,
+                  ]
+                : []),
+              ...(facts.charity.funds.free_exceeded > 0
+                ? [
+                    `Die freie Rücklage ist um ${euroText(facts.charity.funds.free_exceeded)} zu hoch (§ 62 Abs. 1 Nr. 3 AO).`,
+                  ]
+                : []),
+            ],
+            confirm:
+              'Prüfe, ob das Geld für den Satzungszweck geplant ist oder in eine Rücklage gehört.',
+            link: '/nonprofit',
+            command: `openfibu reserves --year ${y}`,
+          },
+        ]
+      : []),
     {
       key: 'shareholder_questions',
       group: 'shareholder',

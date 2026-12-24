@@ -1,3 +1,4 @@
+import type { AccountMovement } from '../appropriations/capital-development';
 import { requiredReserve } from '../appropriations/compute';
 import {
   formStatements,
@@ -14,6 +15,7 @@ import {
   type EBilanzFiles,
   type EBilanzPerson,
 } from './ebilanz';
+import { addressParts, equityMovement } from './equity-movement';
 import {
   businessTaxed,
   closingTaxes,
@@ -69,7 +71,7 @@ import {
   type TaxMissing,
   type TaxResult,
 } from './taxes';
-import { TAXONOMY_VERSION, TAXONOMY_YEARS } from './taxonomy';
+import { TAXONOMY_YEARS } from './taxonomy';
 import {
   hasPartners,
   hasShares,
@@ -78,6 +80,9 @@ import {
   paysTradeTax,
   type ClosingTraits,
 } from './traits';
+import { closingEBilanz } from './xbrl';
+import { formEBilanz, type FormReport } from './xbrl/from-forms';
+import { taxonomyFor } from './xbrl/official';
 import { buildWorkList, type StoredItem, type WorkItem } from './worklist';
 
 /** One fiscal year of a company with a balance sheet from booked balances to the packages for
@@ -119,12 +124,18 @@ export interface ClosingCompany extends FormCompany {
 }
 
 /** Owner with the accounts of his capital, § 120, § 167 HGB. */
-export type ClosingOwner = PartnerAccountFacts & ShareOwner;
+export type ClosingOwner = PartnerAccountFacts &
+  ShareOwner & {
+    /** Running number, the same over the years. */
+    number: number;
+    natural_person: boolean;
+  };
 
 export interface ClosingFacts {
   traits: ClosingTraits;
   /** Owners and partners with capital accounts of their own. */
   owners: ClosingOwner[];
+  capital_movements: AccountMovement[];
   /** Capital accounts that belong to nobody. */
   unassigned_capital: string[];
   /** Rule of the articles for the reserve, per cent and minor units. */
@@ -213,20 +224,18 @@ export interface AnnualClosing {
   forms: FormSet[];
   ebilanz: EBilanzFiles;
   opening_ebilanz: EBilanzFiles | null;
+  /** Owners, capital and taxable profit of the forms beyond GmbH and UG. */
+  ebilanz_form?: {
+    annual: FormReport;
+    opening: FormReport | null;
+    corrected: boolean;
+  };
   packages: SubmissionPackage[];
   /** Every point of the accounts themselves is settled. */
   accounts_ready: boolean;
   /** Every package that is needed can be handed in. */
   submission_ready: boolean;
 }
-
-const splitStreet = (street: string): [string, string] => {
-  const match =
-    /^(.*\S)\s+(\d+\s*[a-zA-Z]?(?:\s*[-/]\s*\d+\s*[a-zA-Z]?)?)$/.exec(
-      street.trim(),
-    );
-  return match ? [match[1], match[2]] : [street.trim(), ''];
-};
 
 export const accountAmount = (
   balances: readonly AccountBalance[],
@@ -466,7 +475,7 @@ export function composeClosing(facts: ClosingFacts): AnnualClosing {
   const names = new Map(facts.balances.map((a) => [a.number, a.name]));
   const schedule = assetSchedule(facts.assets, period, names);
 
-  const [street, houseNo] = splitStreet(company.street);
+  const [street, houseNo] = addressParts(company.street);
   const eCompany: EBilanzCompany = {
     name: company.name,
     street,
@@ -492,57 +501,91 @@ export function composeClosing(facts: ClosingFacts): AnnualClosing {
       }
     : null;
   const mapping = { decisions, overrides: facts.account_positions };
-  const opening =
-    facts.opening_day && isFirstKind(traits)
-      ? openingEBilanz({
-          date: period.from,
-          year: period.year,
-          balances: facts.opening_day,
-          company: eCompany,
-          sender,
-          mapping,
+  const firstKind = isFirstKind(traits);
+  const openingBalances =
+    facts.opening_day?.map((a) => ({
+      number: a.number,
+      name: a.name,
+      opening: 0,
+      closing: a.balance,
+    })) ?? null;
+  const openingStatements =
+    openingBalances && closingStatements(traits, facts.owners, openingBalances);
+  const movement = equityMovement(statements, previous, openingStatements);
+  const formInputs = {
+    period,
+    legal_form: company.legal_form_key,
+    traits,
+    taxable,
+    owners: facts.owners,
+    movements: facts.capital_movements,
+    answers,
+    mapping,
+  };
+  const openingForm =
+    openingBalances && !firstKind
+      ? formEBilanz({
+          ...formInputs,
+          opening: true,
+          statements: openingStatements as FormStatements,
+          previous: null,
+          opening_statements: null,
+          balances: openingBalances,
+          taxes: null,
+          deviations: true,
         })
       : null;
-  const openingEquity = facts.opening_day
-    ? -facts.opening_day
-        .filter((a) => {
-          const n = Number(a.number);
-          return n === 1298 || (n >= 2900 && n < 3000);
-        })
-        .reduce((sum, a) => sum + a.balance, 0)
-    : null;
-  const previousEquity = previous
-    ? previous.equity.total
-    : period.founding_year
-      ? openingEquity
-      : null;
-  // Paid-in capital of the year: share capital and capital reserve.
-  const capital = (s: AnnualStatements) =>
-    s.equity.subscribed - s.equity.uncalled + s.equity.capital_reserve;
-  const contributions =
-    previousEquity === null
-      ? 0
-      : capital(statements) - (previous ? capital(previous) : previousEquity);
-  const ebilanz = !isFirstKind(traits)
-    ? pendingEBilanz(period.year)
-    : annualEBilanz({
-        statements,
-        balances: facts.balances,
-        period: {
-          year: period.year,
-          from: period.from,
-          to: period.to,
-          previous: facts.previous_period,
-        },
+  const opening = firstKind
+    ? facts.opening_day &&
+      openingEBilanz({
+        date: period.from,
+        year: period.year,
+        balances: facts.opening_day,
         company: eCompany,
         sender,
-        asset_schedule: schedule.rows,
-        previous_equity: previousEquity,
-        contributions,
-        deviations: facts.adjustments ? facts.adjustments.length : null,
         mapping,
-        corrected: facts.submitted.includes('ebilanz'),
+      })
+    : (openingForm?.files ?? null);
+  const annualForm = firstKind
+    ? null
+    : formEBilanz({
+        ...formInputs,
+        opening: false,
+        statements: statements as FormStatements,
+        previous: previous as FormStatements | null,
+        opening_statements: openingStatements as FormStatements | null,
+        balances: facts.balances,
+        taxes,
+        deviations: facts.adjustments !== null,
       });
+  const ebilanz =
+    annualForm?.files ??
+    annualEBilanz({
+      statements,
+      balances: facts.balances,
+      period: {
+        year: period.year,
+        from: period.from,
+        to: period.to,
+        previous: facts.previous_period,
+      },
+      company: eCompany,
+      sender,
+      asset_schedule: schedule.rows,
+      previous_equity: movement.opening,
+      contributions: movement.contributions,
+      deviations: facts.adjustments ? facts.adjustments.length : null,
+      mapping,
+      corrected: facts.submitted.includes('ebilanz'),
+    });
+
+  const ebilanzForm = annualForm
+    ? {
+        annual: annualForm.report,
+        opening: openingForm?.report ?? null,
+        corrected: facts.submitted.includes('ebilanz'),
+      }
+    : undefined;
 
   const unfiled = facts.vat?.advance_missing ?? [];
   const extra = unfiled.length ? amountOf(answers, 'vat_advances_unfiled') : 0;
@@ -680,12 +723,47 @@ export function composeClosing(facts: ClosingFacts): AnnualClosing {
     .filter((i) => i.group !== 'filing')
     .every((i) => i.status !== 'open');
 
+  // The forms beyond GmbH and UG have only the file of OpenFibu itself, so its
+  // checks decide whether it is ready.
+  const checked = (which: 'annual' | 'opening', files: EBilanzFiles) => {
+    const report = closingEBilanz(
+      {
+        traits,
+        period,
+        previous_period: facts.previous_period,
+        company,
+        answers,
+        statements,
+        previous_statements: previous,
+        opening_statements: openingStatements,
+        asset_schedule: schedule,
+        adjustments: facts.adjustments,
+        account_positions: facts.account_positions,
+        ebilanz,
+        opening_ebilanz: opening,
+        ebilanz_form: ebilanzForm,
+      } as AnnualClosing,
+      which,
+      period.to,
+    );
+    const pending = files.issues.some((i) => i.code === 'legal_form_pending');
+    if (!report || pending) return;
+    const known = new Set(files.issues.map((i) => i.code));
+    for (const i of report.issues)
+      if (i.level === 'error' && !known.has(i.code))
+        files.issues.push({ code: i.code, message: i.message });
+  };
+  if (annualForm) checked('annual', annualForm.files);
+  if (openingForm) checked('opening', openingForm.files);
+
   const packages = buildPackages({
     period,
     form_sets: forms,
     ebilanz,
     opening_ebilanz: opening,
-    taxonomy_available: TAXONOMY_YEARS.includes(period.year),
+    taxonomy_available: firstKind
+      ? TAXONOMY_YEARS.includes(period.year)
+      : taxonomyFor(period.from, period.to) !== null,
     vat_available: facts.vat !== null,
     accounts_ready: accountsReady,
     adopted: !!resolution?.adopted_on,
@@ -710,18 +788,7 @@ export function composeClosing(facts: ClosingFacts): AnnualClosing {
     partners: facts.partners,
     statements,
     previous_statements: previous,
-    opening_statements:
-      facts.opening_day &&
-      closingStatements(
-        traits,
-        facts.owners,
-        facts.opening_day.map((a) => ({
-          number: a.number,
-          name: a.name,
-          opening: 0,
-          closing: a.balance,
-        })),
-      ),
+    opening_statements: openingStatements,
     size,
     notes,
     asset_schedule: schedule,
@@ -741,6 +808,7 @@ export function composeClosing(facts: ClosingFacts): AnnualClosing {
     forms,
     ebilanz,
     opening_ebilanz: opening,
+    ...(ebilanzForm ? { ebilanz_form: ebilanzForm } : {}),
     packages,
     accounts_ready: accountsReady,
     submission_ready:
@@ -789,23 +857,6 @@ function reserveOf(
   );
   return { required: amount, booked: added, ...(basis ? { basis } : {}) };
 }
-
-/** The generator for the other legal forms is not connected yet. */
-const pendingEBilanz = (year: number): EBilanzFiles => ({
-  format_version: 'none',
-  taxonomy: TAXONOMY_VERSION,
-  ini: '',
-  csv: '',
-  csv_name: `openfibu-saldenliste-${year}.csv`,
-  positions: [],
-  issues: [
-    {
-      code: 'legal_form_pending',
-      message:
-        'Die E-Bilanz für diese Unternehmensform wird hier noch nicht erzeugt.',
-    },
-  ],
-});
 
 export const euro = (minor: number): string =>
   (minor / EUR).toLocaleString('de-DE', {

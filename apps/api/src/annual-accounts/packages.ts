@@ -166,15 +166,30 @@ export function buildPackages(input: {
       missing: messages(files.issues),
       due_on: due,
       due_basis: basis,
-      place: 'myebilanz BASIS',
-      url: 'https://www.myebilanz.de/',
+      ...(files.ini
+        ? {
+            place: 'myebilanz BASIS',
+            url: 'https://www.myebilanz.de/',
+            steps: ebilanzSteps(prefix),
+            files: [
+              { name: `${prefix}.ini`, label: 'Datei für myebilanz' },
+              { name: files.csv_name, label: 'Saldenliste' },
+            ],
+          }
+        : {
+            place: 'Finanzamt, elektronisch',
+            url: 'https://www.esteuer.de/',
+            steps: [
+              'OpenFibu erzeugt und prüft die fertige E-Bilanz-Datei (XBRL).',
+              'Mit einem Programm senden, das eine fertige XBRL-Datei annimmt.',
+              'Das Übertragungsprotokoll hier hochladen.',
+            ],
+            files: files.issues.some((i) => i.code === 'legal_form_pending')
+              ? []
+              : [{ name: `${prefix}.xml`, label: 'E-Bilanz-Datei' }],
+          }),
       access: CERTIFICATE,
       cost: 'Kostenlos',
-      steps: ebilanzSteps(prefix),
-      files: [
-        { name: `${prefix}.ini`, label: 'Datei für myebilanz' },
-        { name: files.csv_name, label: 'Saldenliste' },
-      ],
     });
 
   const register = input.form_sets.find((f) => f.key === 'register');
