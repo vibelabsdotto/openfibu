@@ -437,13 +437,16 @@ openfibu closing item --year 2026 --key bank --status done --fingerprint <aus cl
 openfibu closing proposals --year 2026
 openfibu closing book --year 2026 --key <vorschlag>
 openfibu closing add --year 2026 --reason "Jahresabschluss"
+openfibu closing ebilanz --year 2026
+openfibu closing ebilanz check --year 2026
+openfibu closing file --year 2026 --name openfibu-ebilanz-2026.xbrl --out ebilanz.xbrl
 openfibu closing file <id> --name jahresabschluss.pdf --out jahresabschluss.pdf
 openfibu closing event add <id> --type approved_preparation --document-id <unterschriebenes-pdf> --reference "JA 2026" --note "Unterschrieben"
 openfibu closing submit <id> --package corporate_tax --submitted-on 2027-03-12 --document-id <protokoll>
 openfibu closing submissions --year 2026
 ```
 
-`closing book` legt nur einen Entwurf an. Festgeschrieben wird mit `period preview` und `period lock`. Beträge in `--answers` und `--data` sind EUR, Beträge in der Ausgabe Minor-Units. Eine leere Liste heißt: es gibt keine. Vor `submission_ready: true` ist nichts zum Einreichen bereit. Eine Korrektur ist ein neuer Stand mit `--replaces-id`; danach alle nötigen Mappen erneut festhalten. Die CLI sendet nichts an Behörden. `closing --help` erklärt jeden Schritt.
+`closing book` legt nur einen Entwurf an. Festgeschrieben wird mit `period preview` und `period lock`. Beträge in `--answers` und `--data` sind EUR, Beträge in der Ausgabe Minor-Units. Eine leere Liste heißt: es gibt keine. Vor `submission_ready: true` ist nichts zum Einreichen bereit. Eine Korrektur ist ein neuer Stand mit `--replaces-id`; danach alle nötigen Mappen erneut festhalten. Die CLI sendet nichts an Behörden. `closing ebilanz` zeigt die E-Bilanz mit Konten, Fehlern und früheren Sendungen (`--report opening` für die Eröffnungsbilanz), `closing ebilanz check` prüft sie mit ERiC, ohne zu senden. Ohne `ERIC_HOME` und `ELSTER_MANUFACTURER_ID` auf dem Server antwortet die Prüfung mit `409 ebilanz_sending_not_set_up`. Senden kann nur der Inhaber im Browser mit Zertifikat und PIN; ein Token bekommt `403 session_required`. `closing --help` erklärt jeden Schritt.
 
 ## Abschlussvorbereitung
 

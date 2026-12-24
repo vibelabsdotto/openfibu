@@ -74,6 +74,7 @@ const CHOICES = {
   'invoice update:status': ['draft', 'sent', 'overdue', 'cancelled'],
   'category:kind': ['private', 'business'], 'asset:method': ['linear', 'declining', 'gwg'],
   'number-range:kind': ['invoice', 'quote', 'receipt'],
+  'closing ebilanz:report': ['annual', 'opening'], 'closing ebilanz check:report': ['annual', 'opening'],
   'filing:kind': ['ustva'], 'filing:method': ['soll', 'ist'], 'filing event add:type': ['submitted', 'accepted', 'rejected'],
   'closing event add:type': ['approved_preparation', 'rejected'], 'invoice refund add:kind': ['consideration', 'overpayment'],
   'asset dispose:kind': ['scrapping', 'invoiced-sale'], 'booking evidence add:kind': ['original', 'internal_exception', 'capture_review'],
