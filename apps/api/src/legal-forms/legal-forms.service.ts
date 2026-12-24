@@ -19,6 +19,7 @@ import {
   requiredAccounts,
 } from './accounts';
 import { findLegalForm, LEGAL_FORMS } from './catalogue';
+import { type Letterhead, letterhead } from './letterhead';
 import {
   type CreatePartnerDto,
   FEDERAL_STATES,
@@ -177,6 +178,25 @@ export function today(): string {
 const partnerActive = (p: { left_on: string | null }, date: string) =>
   !p.left_on || p.left_on >= date;
 
+/** Block below the company name of an e-mail; empty without a profile. */
+export async function letterDetails(
+  exec: DbExecutor,
+  company: Record<string, unknown>,
+): Promise<string> {
+  const found = await new LegalFormsService({
+    db: exec,
+  } as DatabaseService).letterhead(company);
+  if (!found) return '';
+  const address = [
+    company.street,
+    [company.zip, company.city].filter(Boolean).join(' '),
+  ];
+  return [...address, ...found.lines]
+    .filter(Boolean)
+    .map((line) => `\n${String(line)}`)
+    .join('');
+}
+
 /**
  * Company profile (states with valid_from), partners and the accounts they
  * need. Reading for everyone, writing for the owner. Without a profile the
@@ -227,6 +247,46 @@ export class LegalFormsService {
         order by account_digit asc nulls last, created_at asc, id asc`,
     );
     return (res.rows as Row[]).map(mapPartner);
+  }
+
+  /** Details for letters, invoices and e-mails; null without a profile. */
+  async letterhead(
+    company: Record<string, unknown>,
+    date: string = today(),
+    exec: DbExecutor = this.db,
+  ): Promise<Letterhead | null> {
+    const state = await this.profileOn(date, exec);
+    if (!state) return null;
+    const res = await exec.execute(
+      sql`select p.role, p.natural_person, p.left_on::text, p.name,
+          d.registered_office, d.commercial_register, d.managing_director
+        from company_partners p
+        left join company_details d on d.tenant_id = p.tenant_id
+          and d.contact_id = p.contact_id
+        where p.tenant_id = ${tenantId()}
+        order by p.account_digit asc nulls last, p.created_at asc, p.id asc`,
+    );
+    const text = (v: unknown) => (typeof v === 'string' ? v : '');
+    return letterhead(
+      state.form,
+      state.profile,
+      {
+        name: text(company.name),
+        registered_office: text(company.registered_office),
+        commercial_register: text(company.commercial_register),
+        managing_director: text(company.managing_director),
+      },
+      (res.rows as Row[])
+        .filter((p) => partnerActive(p as { left_on: string | null }, date))
+        .map((p) => ({
+          role: text(p.role),
+          natural_person: p.natural_person === true,
+          name: text(p.name),
+          registered_office: text(p.registered_office),
+          commercial_register: text(p.commercial_register),
+          managing_director: text(p.managing_director),
+        })),
+    );
   }
 
   // -- profile -----------------------------------------------------------

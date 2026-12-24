@@ -102,7 +102,11 @@ import {
   SMALL_BUSINESS_STATEMENT,
   smallBusinessSettings,
 } from './small-business';
-import { LegalFormsService } from '../legal-forms/legal-forms.service';
+import {
+  letterDetails,
+  LegalFormsService,
+  today,
+} from '../legal-forms/legal-forms.service';
 import { profileAt } from '../legal-forms/profile';
 import type {
   FinalizeInvoiceDto,
@@ -294,6 +298,8 @@ export interface InvoiceShape extends Partial<
   seller_contact_id?: string | null;
   payment_terms?: unknown;
   draft_version?: number;
+  /** Drafts: details the legal form needs on letters and the profile lacks. */
+  letterhead_missing?: { field: string; message: string }[];
   required_field_issues?: FieldIssue[];
   /** Write-free: what a finalize with `monthly_services` would reject (discounts). */
   monthly_service_issues?: FieldIssue[];
@@ -376,6 +382,8 @@ interface InvoiceRow {
   seller_contact_id?: string | null;
   payment_terms?: unknown;
   draft_version?: number;
+  /** Drafts: details the legal form needs on letters and the profile lacks. */
+  letterhead_missing?: { field: string; message: string }[];
   required_field_issues?: FieldIssue[];
   /** Write-free: what a finalize with `monthly_services` would reject (discounts). */
   monthly_service_issues?: FieldIssue[];
@@ -543,6 +551,7 @@ function composeEmailText(
   deadline: { label: string; date: string } | null,
   sellerName: string | undefined,
   incomplete = false,
+  details = '',
 ): string {
   const article = kind === 'Angebot' ? 'das' : 'die';
   const reference = `${kind} ${number}${
@@ -554,7 +563,7 @@ function composeEmailText(
   const notice = incomplete
     ? '\n\nDie Rechnung ist formal unvollständig. Die fehlende Steuernummer oder USt-IdNr. ist separat zu ergänzen. § 31 Absatz 5 UStDV ermöglicht die Berichtigung, befreit aber nicht von der Pflichtangabe. Keine Zusage zum Vorsteuerabzug.'
     : '';
-  return `Guten Tag,\n\n${sentence}${notice}\n\nMit freundlichen Grüßen\n${sellerName ?? ''}`.trimEnd();
+  return `Guten Tag,\n\n${sentence}${notice}\n\nMit freundlichen Grüßen\n${sellerName ?? ''}${details}`.trimEnd();
 }
 /** Mailtext des Stornobelegs mit Bezug auf die ursprüngliche Rechnung. */
 function composeCorrectionEmailText(
@@ -564,6 +573,7 @@ function composeCorrectionEmailText(
   originalIssueDate: string | null,
   cancelled: boolean,
   sellerName: string | undefined,
+  details = '',
 ): string {
   const original = `Rechnung ${originalNumber}${
     originalIssueDate ? ` vom ${emailDate(originalIssueDate)}` : ''
@@ -571,7 +581,7 @@ function composeCorrectionEmailText(
   const notice = cancelled
     ? ` Die Rechnung ${originalNumber} ist damit vollständig storniert.`
     : '';
-  return `Guten Tag,\n\nanbei die Stornorechnung ${number} vom ${emailDate(issueDate)} zur ${original}.${notice}\n\nMit freundlichen Grüßen\n${sellerName ?? ''}`.trimEnd();
+  return `Guten Tag,\n\nanbei die Stornorechnung ${number} vom ${emailDate(issueDate)} zur ${original}.${notice}\n\nMit freundlichen Grüßen\n${sellerName ?? ''}${details}`.trimEnd();
 }
 function deferredVat(rate: number): string {
   return rate === 7 ? '3811' : '3816';
@@ -937,6 +947,15 @@ export class InvoicesService {
       exec,
       options.originals ?? true,
     );
+    if (shape.status === 'draft')
+      shape.letterhead_missing =
+        (
+          await new LegalFormsService(this.databaseService).letterhead(
+            shape.seller_snapshot,
+            today(),
+            exec as DbExecutor,
+          )
+        )?.missing ?? [];
     return shape;
   }
 
@@ -2883,6 +2902,7 @@ export class InvoicesService {
               deadline,
               sellerName,
               !!invoice.pending_tax,
+              await letterDetails(tx, invoice.seller_snapshot),
             ),
             attachments: [...attachments, ...verifiedAttachments],
           },
@@ -4118,6 +4138,7 @@ export class InvoicesService {
           header.issue_date,
           header.status === 'cancelled',
           sellerName,
+          await letterDetails(tx, header.seller_snapshot),
         ),
         attachments,
       },

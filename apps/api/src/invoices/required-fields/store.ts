@@ -202,6 +202,11 @@ export class RequiredFieldsStore {
     } else seller = uuid(selectedSeller, 'seller_contact_id', stage);
     const sellerSnapshot = await this.party(tx, seller, 'own', lock);
     if (!sellerSnapshot) fail(stage, 'seller_contact_id', 'unavailable');
+    const letterhead = await new LegalFormsService(
+      this.database as DatabaseService,
+    ).letterhead(sellerSnapshot, today(), tx);
+    if (letterhead?.lines.length)
+      sellerSnapshot.letterhead = letterhead.lines.join('\n');
     return {
       customer_id: contact as string,
       customer,

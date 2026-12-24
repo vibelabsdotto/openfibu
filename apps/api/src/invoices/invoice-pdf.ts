@@ -223,6 +223,7 @@ export function renderInvoicePdf(
         .join(' ');
       const labelled = (label: string, text: string) =>
         text ? `${label}: ${text}` : '';
+      const letterhead = value(seller, 'letterhead');
       const footerColumns = [
         {
           heading: t('Unternehmen', 'Company'),
@@ -230,14 +231,20 @@ export function renderInvoicePdf(
             sellerName,
             value(seller, 'street'),
             sellerCity,
-            labelled(
-              t('Geschäftsführer', 'Managing director'),
-              value(seller, 'managing_director'),
-            ),
-            labelled(
-              t('Sitz', 'Registered office'),
-              value(seller, 'registered_office'),
-            ),
+            // With a company profile the details of its legal form are frozen
+            // in one block; older snapshots keep their single fields.
+            ...(letterhead
+              ? [letterhead]
+              : [
+                  labelled(
+                    t('Geschäftsführer', 'Managing director'),
+                    value(seller, 'managing_director'),
+                  ),
+                  labelled(
+                    t('Sitz', 'Registered office'),
+                    value(seller, 'registered_office'),
+                  ),
+                ]),
           ]
             .filter(Boolean)
             .join('\n'),
@@ -248,10 +255,12 @@ export function renderInvoicePdf(
             value(seller, 'email'),
             value(seller, 'phone'),
             value(seller, 'website'),
-            labelled(
-              t('Handelsregister', 'Commercial register'),
-              value(seller, 'commercial_register'),
-            ),
+            letterhead
+              ? ''
+              : labelled(
+                  t('Handelsregister', 'Commercial register'),
+                  value(seller, 'commercial_register'),
+                ),
             labelled(
               t('USt-IdNr.', 'VAT ID'),
               value(seller, 'tax_id', 'vat_id'),
