@@ -123,6 +123,15 @@ const QUESTIONS: readonly Question[] = [
     optional: true,
   },
   {
+    key: 'owner_tax_id',
+    group: 'company',
+    type: 'text',
+    label: 'Steuer-ID des Inhabers (11 Stellen)',
+    pattern: '^\\d{11}$',
+    used_in: 'E-Bilanz',
+    when: (c) => c.traits.capital === 'owner',
+  },
+  {
     key: 'business',
     group: 'company',
     type: 'text',
@@ -564,10 +573,17 @@ const PARTNER_QUESTIONS = {
     hint: 'Zum Beispiel Gehalt, Miete oder Zinsen. Zusammen ergeben sie den Saldo von 6028.',
     used_in: 'Feststellungserklärung, § 15 Abs. 1 Satz 1 Nr. 2 EStG',
   },
+  tax_id: {
+    label: (name: string) => `${name}: Steuer-ID oder Steuernummer`,
+    hint: 'Steuer-ID mit 11 Stellen, Steuernummer mit 13 Stellen oder Wirtschafts-ID.',
+    used_in: 'E-Bilanz, Feststellungserklärung',
+  },
 } as const;
 export type PartnerQuestion = keyof typeof PARTNER_QUESTIONS;
 export const partnerQuestionKey = (kind: PartnerQuestion, id: string) =>
   `${kind}:${id}`;
+/** Steuer-ID, tax number in the ELSTER form or W-IdNr. */
+const TAX_ID = '^(\\d{11}|\\d{13}|DE\\d{9}-\\d{5})$';
 const PARTNER_KEY = new RegExp(
   `^(${Object.keys(PARTNER_QUESTIONS).join('|')}):[0-9a-f-]{36}$`,
 );
@@ -577,7 +593,7 @@ function partnerQuestions(
   answers: Answers,
 ): Question[] {
   if (!partnership(context)) return [];
-  const kinds: PartnerQuestion[] = [];
+  const kinds: PartnerQuestion[] = ['tax_id'];
   if (context.partner_remuneration) kinds.push('remuneration');
   if (
     yesNo(answers, 'special_assets') === true ||
@@ -588,8 +604,9 @@ function partnerQuestions(
     context.partners.map((p): Question => ({
       key: partnerQuestionKey(kind, p.id),
       group: 'shareholders',
-      type: 'amount',
-      signed: true,
+      ...(kind === 'tax_id'
+        ? { type: 'text' as const, pattern: TAX_ID }
+        : { type: 'amount' as const, signed: true as const }),
       label: PARTNER_QUESTIONS[kind].label(p.name),
       hint: PARTNER_QUESTIONS[kind].hint,
       used_in: PARTNER_QUESTIONS[kind].used_in,
@@ -643,6 +660,18 @@ export function answerProblems(answers: Answers): AnswerProblem[] {
       continue;
     }
     if (PARTNER_KEY.test(key)) {
+      if (key.startsWith('tax_id:')) {
+        if (
+          typeof value !== 'string' ||
+          (value !== '' && !new RegExp(TAX_ID).test(value))
+        )
+          problems.push({
+            key,
+            code: 'wrong_format',
+            message: 'Bitte die Steuer-ID ohne Leerzeichen eintragen.',
+          });
+        continue;
+      }
       if (typeof value !== 'number' || !Number.isFinite(value))
         wrong(key, 'Bitte eine Zahl eintragen.');
       continue;

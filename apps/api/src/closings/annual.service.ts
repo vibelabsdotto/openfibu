@@ -32,6 +32,7 @@ import {
   type ClosingTraits,
 } from '../annual-accounts/traits';
 import { itemGroups, type StoredItem } from '../annual-accounts/worklist';
+import { accountMovements } from '../appropriations/capital-development';
 import { BilanzService } from '../bilanz/bilanz.service';
 import { writeAudit, type DbExecutor } from '../common/audit';
 import { bookingControls } from '../common/booking-evidence';
@@ -238,7 +239,8 @@ export class AnnualService {
           .map(({ number, name, balance }) => ({ number, name, balance }))
       : null;
 
-    const partners = (await this.legalForms.partners(tx)).filter(
+    const everyone = await this.legalForms.partners(tx);
+    const partners = everyone.filter(
       (p) =>
         p.role !== 'silent' &&
         (!p.left_on || p.left_on > to) &&
@@ -252,7 +254,7 @@ export class AnnualService {
       traits,
       partners,
     );
-    const owners = closingOwners(traits, partners);
+    const owners = closingOwners(traits, partners, everyone);
     const register = await bilanz.assetRegister(year);
     const inputs = await this.inputs(tx, year);
     const previousInputs = await this.inputs(tx, year - 1);
@@ -351,6 +353,17 @@ export class AnnualService {
     return {
       traits,
       owners,
+      capital_movements: isDirect(traits)
+        ? accountMovements({
+            from,
+            to,
+            founding: foundingYear,
+            owners,
+            postings: [...(await bilanz.accountPostings(to)).postings.values()]
+              .flat()
+              .filter((p) => p.account.startsWith('2')),
+          })
+        : [],
       unassigned_capital: unassignedCapital(traits, owners, balances),
       reserve_rule: {
         rate: profile.reserve_rate,
@@ -953,7 +966,16 @@ function signatories(
 function closingOwners(
   traits: ClosingTraits,
   partners: readonly CompanyPartner[],
+  everyone: readonly CompanyPartner[],
 ): ClosingFacts['owners'] {
+  // By entry, so a partner who leaves does not change the others.
+  const numbers = [...everyone]
+    .sort((a, b) =>
+      a.created_at === b.created_at
+        ? a.id.localeCompare(b.id)
+        : a.created_at.localeCompare(b.created_at),
+    )
+    .map((p) => p.id);
   const owners = partners
     .filter((p) =>
       ['owner', 'general_partner', 'limited_partner'].includes(p.role),
@@ -967,6 +989,8 @@ function closingOwners(
       share_parts: p.share_parts,
       contribution: toMinor(p.contribution),
       loss_participation: p.loss_participation,
+      number: numbers.indexOf(p.id) + 1,
+      natural_person: p.natural_person,
     }));
   // A business with one owner works without an entry in the partner list.
   return traits.capital === 'owner' && !owners.length
@@ -980,6 +1004,8 @@ function closingOwners(
           share_parts: null,
           contribution: 0,
           loss_participation: true,
+          number: 1,
+          natural_person: true,
         },
       ]
     : owners;

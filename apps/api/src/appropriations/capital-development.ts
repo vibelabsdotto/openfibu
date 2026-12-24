@@ -161,3 +161,58 @@ export function capitalDevelopment(input: {
     ].sort(),
   };
 }
+
+/** What happened on one account of an owner in the fiscal year; capital
+ * positive. The parts always add up to the balance at the end. */
+export interface AccountMovement extends CapitalColumns {
+  owner: string;
+  number: string;
+  name: string;
+  /** Equity; otherwise a loan or current account, a debt of the company. */
+  equity: boolean;
+  /** Between two accounts of the same owner, zero in total. */
+  transfers: number;
+}
+
+export function accountMovements(input: {
+  from: string;
+  to: string;
+  /** Bookings of the first day are the opening balance sheet. */
+  founding: boolean;
+  owners: ReadonlyArray<PartnerAccountFacts & { id: string }>;
+  postings: readonly CapitalPosting[];
+}): AccountMovement[] {
+  return input.owners.flatMap((owner) => {
+    const equity = new Set(capitalNumbers(owner));
+    const accounts = Object.values(partnerAccounts(owner));
+    const own = new Set(accounts.map((a) => a.number));
+    return accounts.map(({ number, name }): AccountMovement => {
+      const m = {
+        ...EMPTY,
+        owner: owner.id,
+        number,
+        name,
+        equity: equity.has(number),
+        transfers: 0,
+      };
+      for (const p of input.postings) {
+        if (p.account !== number || p.date > input.to) continue;
+        const value = p.haben - p.soll;
+        m.closing += value;
+        if (p.date < input.from || (input.founding && p.date === input.from))
+          m.opening += value;
+        else if (p.counterparty !== null && own.has(p.counterparty)) {
+          // To a loan it leaves the capital, otherwise it only moves.
+          if (equity.has(p.counterparty) === m.equity) m.transfers += value;
+          else if (value > 0) m.contributions += value;
+          else m.withdrawals -= value;
+        } else if (isResult(p.counterparty)) m.result += value;
+        else if (p.counterparty === REMUNERATION_ACCOUNT)
+          m.remuneration += value;
+        else if (p.haben !== 0) m.contributions += p.haben;
+        else m.withdrawals += p.soll;
+      }
+      return m;
+    });
+  });
+}

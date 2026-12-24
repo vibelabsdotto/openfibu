@@ -152,6 +152,17 @@ export function closingTaxes(
   let result = corporateTaxes(
     extra.length || !corporate || !trade ? adjusted(extra) : inputs,
   );
+  // § 10 Nr. 4 KStG halves it for corporations only.
+  const board = corporate
+    ? 0
+    : (result.bridge.find((b) => b.key === 'supervisory_board')?.amount ?? 0);
+  if (board) {
+    extra.push({
+      label: 'Vergütung des Beirats, voll abziehbar',
+      amount: -board,
+    });
+    result = corporateTaxes(adjusted(extra));
+  }
   if (traits.trade_tax === 'economic_only') {
     // § 2 Abs. 3 GewStG: only the economic business is a trade.
     const economic = amountOf(facts.answers, 'economic_result');

@@ -96,6 +96,7 @@ const founding = (books: Books): ClosingFacts => ({
   allowances: { corporate: 0, trade: 0 },
   traits: firstTraits(true),
   owners: [],
+  capital_movements: [],
   unassigned_capital: [],
   reserve_rule: { rate: null, minimum: null, cap_rate: null },
   charity: null,
