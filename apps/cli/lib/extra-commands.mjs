@@ -10,6 +10,7 @@ import { removeWorkflowRecord } from './workflow-removal.mjs';
 import { SETTLE_ROUTES, runSettle } from './settle-commands.mjs';
 import { TAX_SUPPLEMENT_BATCH_ROUTES, runTaxSupplementBatch } from './tax-supplement-commands.mjs';
 import { REMINDER_ROUTES, runReminder } from './reminder-commands.mjs';
+import { ANNUAL_CLOSING_ROUTES, runAnnualClosing } from './annual-closing-commands.mjs';
 import { OVERVIEW_ROUTES, runOverview } from './overview-commands.mjs';
 import { ADMIN_ROUTES, runAdmin } from './admin-commands.mjs';
 import { BANK_ROUTES, runBank } from './bank-commands.mjs';
@@ -24,6 +25,7 @@ export const EXTRA_ROUTES = {
   ...TAX_SUPPLEMENT_BATCH_ROUTES,
   ...REMINDER_ROUTES,
   ...OVERVIEW_ROUTES,
+  ...ANNUAL_CLOSING_ROUTES,
   ...ADMIN_ROUTES,
   ...BANK_ROUTES,
   'booking tax-cases': { path: '/v1/bookings/tax-cases' },
@@ -98,6 +100,7 @@ export async function runExtra(command, args, ctx) {
   if (Object.hasOwn(SETTLE_ROUTES, command)) return runSettle(command, args);
   if (Object.hasOwn(TAX_SUPPLEMENT_BATCH_ROUTES, command)) return runTaxSupplementBatch(command, args);
   if (Object.hasOwn(REMINDER_ROUTES, command)) return runReminder(command, args);
+  if (Object.hasOwn(ANNUAL_CLOSING_ROUTES, command)) return runAnnualClosing(command, args, ctx);
   if (Object.hasOwn(OVERVIEW_ROUTES, command)) return runOverview(command, args, ctx);
   if (Object.hasOwn(ADMIN_ROUTES, command)) return runAdmin(command, args, ctx);
   if (Object.hasOwn(BANK_ROUTES, command)) return runBank(command, args, ctx);

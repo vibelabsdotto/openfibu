@@ -18,6 +18,7 @@ import {
   ClosingIdDto,
   ClosingInputDto,
   ClosingItemDto,
+  ClosingProposalDto,
   ClosingSubmissionDto,
   ClosingYearDto,
   ClosingYearFileDto,
@@ -26,6 +27,7 @@ import {
 } from './dto';
 import { ClosingsAccessGuard } from './closings-access.guard';
 import { ClosingsService } from './closings.service';
+import { AnnualBookingsService } from './annual-bookings.service';
 import type { FileContent } from './annual-files';
 function send(response: Response, file: FileContent) {
   response.setHeader('Content-Type', file.type);
@@ -40,7 +42,10 @@ function send(response: Response, file: FileContent) {
 @Controller('v1/closings')
 @UseGuards(ClosingsAccessGuard)
 export class ClosingsController {
-  constructor(private readonly service: ClosingsService) {}
+  constructor(
+    private readonly service: ClosingsService,
+    private readonly bookings: AnnualBookingsService,
+  ) {}
   @Get() list(@Query() query: ListClosingsDto) {
     return this.service.list(query);
   }
@@ -62,6 +67,13 @@ export class ClosingsController {
     @Body() dto: ClosingItemDto,
   ) {
     return this.service.saveItem(params.year, dto);
+  }
+  /** Creates the draft of a proposed entry. It is posted like any other. */
+  @Post('years/:year/proposals/:key') async book(
+    @Param() params: ClosingProposalDto,
+  ) {
+    await this.bookings.draft(params.year, params.key);
+    return this.service.year(params.year);
   }
   @Get('years/:year/files/:name') async yearFile(
     @Param() params: ClosingYearFileDto,

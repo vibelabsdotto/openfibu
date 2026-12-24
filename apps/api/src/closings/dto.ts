@@ -95,6 +95,9 @@ export class ClosingYearDto {
 export class ClosingYearFileDto extends ClosingYearDto {
   @Matches(/^[\w.-]{1,120}$/) name!: string;
 }
+export class ClosingProposalDto extends ClosingYearDto {
+  @Matches(/^[a-z0-9-]{1,40}$/) key!: string;
+}
 export class ClosingFileDto extends ClosingIdDto {
   @Matches(/^[\w.-]{1,120}$/) name!: string;
 }

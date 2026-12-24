@@ -72,6 +72,7 @@ Stammkapital: non-taxable-outside-exchange mit tax_subcase share-capital-contrib
 Realisierte Kursdifferenz beim Ausgleich einer Fremdwährungsforderung oder -verbindlichkeit: non-taxable-outside-exchange mit tax_subcase realized-exchange-difference, tax_rate_status not-applicable, tax_rate null, input_tax_deduction not-applicable, Steuerbetrag 0, --posting-kind manual, EUR, SKR04. Verlust Soll 6880 an Haben Bank/Geldtransit/Verrechnung/Personenkonto/3300, Gewinn Soll Bank/Geldtransit/Verrechnung/Personenkonto/3300 an Haben 4840. Als Bank-Split getrennt neben der Zahlung des ausgeglichenen Postens erfassen (booking entry add je Teilbetrag). Keine UStVA-Wirkung, kein domestic-purchase, keine Bankgebühr und keine payment-Rolle. 4840/6880 lehnen jeden anderen Steuerfall ab. Stichtagsbewertung nach § 256a HGB und Fremdwährungsbankkonten sind nicht unterstützt.
 Ausgleich von Bestandsposten über die Bank ist eine reine Zahlung (--posting-kind payment, --tax-category null, nicht anwendbare Steuerangaben, Steuer 0) gegen SKR04 1307 Forderungen gegen GmbH-Gesellschafter, 3510 Verbindlichkeiten gegenüber Gesellschaftern, 3720 Lohn und Gehalt, 3730 Lohn- und Kirchensteuer, 3740 soziale Sicherheit oder 3820 Umsatzsteuer-Vorauszahlungen: Gesellschafterdarlehen ein Soll Bank an Haben 3510, Tilgung und Auslagenerstattung Soll 3510 an Haben Bank, Bankzahlung für den Gesellschafter Soll 1307 an Haben Bank, sein Ausgleich Soll Bank an Haben 1307, Netto-/Lohnsteuer-/SV-Abführung Soll 3720/3730/3740 an Haben Bank, USt-Vorauszahlung Soll 3820 an Haben Bank, Erstattung umgekehrt. Die Steuerwirkung liegt in der Buchung, die den Posten entstehen ließ.
 Gesellschafter-Verrechnung ohne Bank (Forderung gegen Verbindlichkeit): non-taxable-outside-exchange mit tax_subcase shareholder-clearing, --posting-kind manual, EUR, SKR04 Soll 3510 an Haben 1307 oder umgekehrt, nicht anwendbare Steuerangaben, Steuer 0.
+Abschlussbuchung (Ertragsteuern, Rückstellung, Rechnungsabgrenzung, Rücklage): non-taxable-outside-exchange mit tax_subcase closing-entry, --posting-kind manual, EUR, SKR04, nicht anwendbare Steuerangaben, Steuer 0. Nur feste Kontenpaare, etwa Soll 7600 an Haben 3040 oder Soll 1900 an Haben Aufwand; andere Paare lehnt die Prüfung mit invalid_closing_entry ab. Im geführten Jahresabschluss legt closing book diese Entwürfe samt Eigenbeleg an.
 Sonstiger nicht steuerbarer Vorgang ohne Leistungsaustausch (Testüberweisung zur Kontoprüfung, echter Schadensersatz, Erstattung ohne Leistungsbezug): non-taxable-outside-exchange mit tax_subcase other-non-exchange, --posting-kind manual, EUR, SKR04, nicht anwendbare Steuerangaben, Steuer 0 und Pflicht --tax-context '{"reason":"<warum kein Leistungsaustausch, mindestens 10 Zeichen>"}'. Ohne reason lehnen booking add, booking update und booking entry add mit 422 other_non_exchange_reason_required ab. Ertrag Soll Bank/1360/1460/Personenkonto an Haben 4830, 4835, 4837, 4839 oder 4970, Aufwand Soll 6300 an Haben Bank/1360/1460/Personenkonto. Umsatzerlöse (4000-4799), 4836, Anlagenverkäufe, Zinsen und Einkaufsaufwand blockieren mit invalid_other_non_exchange. Nicht für Entgeltminderungen, Erstattungen eines Einkaufs, Zuschüsse oder ungeklärte Eingänge (dann tax_category null lassen). Keine UStVA-, ZM- oder DATEV-Wirkung. Beispiel Bank-Split umstellen:
   openfibu booking update --id '<split-id>' --tax-category non-taxable-outside-exchange --tax-subcase other-non-exchange --tax-rate-status not-applicable --tax-rate null --tax-amount 0 --input-tax-deduction not-applicable --tax-context '{"reason":"<Begründung>"}' --posting-kind manual --json
 EU-B2B-Dienstleistung mit Steuerschuld des Leistungsempfängers (§ 3a Abs. 2 UStG, z. B. Google-Play-Auszahlung an Google Commerce Ltd): eu-b2b-service mit tax_subcase section-18b-no-2, tax_rate_status not-applicable, tax_rate null, input_tax_deduction not-applicable, Steuer 0, --posting-kind manual, EUR, Soll Bank/Forderung an Haben 4336 (SKR03 8336). --tax-context mit legal_basis (nennt § 3a Abs. 2 UStG), customer_country (EU außer DE), tax_country gleich customer_country, vat_id = USt-IdNr. des Leistungsempfängers mit Länderkennzeichen (Griechenland EL) und reporting_scheme ustva-zm, z. B. '{"legal_basis":"§ 3a Abs. 2 UStG","customer_country":"IE","tax_country":"IE","vat_id":"IE6388047V","reporting_scheme":"ustva-zm"}'. Nettobetrag erscheint in UStVA Kz 21 und je USt-IdNr. in der Zusammenfassenden Meldung (zm preview). Ohne vat_id bleibt die Buchung mit tax_context_required gesperrt.
@@ -676,6 +677,23 @@ Bearbeitbarer Steuernummer-Ergänzungsentwurf, keine automatische Finalisierung 
   Originalbytes, Snapshots, Nummernkreis, Journal, Leistung, Entgelt, Steuer, Zahlungen und
       Perioden bleiben unverändert. Bestehende PDF-Eignungsgrenzen und freiwillige Ergänzung
       bei Alternativnummer/Kleinbetrag gelten weiter. Keine Vorsteuerzusage oder UStVA-Korrektur.
+
+## Jahresabschluss
+
+Geführter Jahresabschluss (Kapitalgesellschaft mit Bilanz, Geschäftsjahr ab Januar), Reihenfolge für Agenten:
+  1. closing year --year YYYY --json        Alles auf einmal: items (Arbeitsliste), questions, proposals, packages, documents, closing, submissions. next nennt immer den nächsten Schritt mit Befehl.
+  2. closing questions --year YYYY          Fragen, dann closing answer --year YYYY --answers '{"employees":0,"gifts":false}'. Beträge in EUR. Eine Antwort Ja braucht zusätzlich <key>_detail als Text. null löscht eine Antwort.
+  3. closing input --year YYYY --kind deferrals|adjustments|account_positions|resolution --data '<json>'
+       deferrals: {"items":[{"label":"Hosting","side":"prepaid","account":"6810","amount":120}]}, side prepaid (Ausgabe) oder income (Einnahme) für das nächste Jahr. Leere Liste heißt: es gibt keine.
+       adjustments: {"items":[{"label":"Drohverlustrückstellung","amount":500}]}, Abweichungen zur Steuerbilanz.
+       account_positions: {"<konto>":"<taxonomie-position>"}, nur für Konten ohne Zuordnung.
+       resolution: {"prepared_on":"2027-03-01","adopted_on":"2027-03-15","place":"Berlin","other_reserves":0,"distribution":0}. Datum erst eintragen, wenn wirklich unterschrieben bzw. beschlossen wird; sonst null.
+  4. closing item --year YYYY --key <key> --status done --fingerprint <aus closing year>   Bestätigt, was nur ein Mensch beurteilen kann. Punkte mit check "books" löst nur die Buchung selbst. not_applicable verlangt --reason. package:<key> nur mit can_skip.
+  5. closing proposals --year YYYY, closing book --year YYYY --key <key>   Legt Eigenbeleg, fehlendes Konto und Entwurf an. Festschreiben wie jede Buchung: period preview, dann period lock, oder booking posting.
+  6. closing add --year YYYY --reason <grund>   Hält den Stand fest (ab dem ersten Stand mit --replaces-id).
+  7. closing file <id> --name jahresabschluss.pdf --out <datei>, unterschreiben lassen, document add, closing event add <id> --type approved_preparation ...
+  8. closing file <id> --name <datei aus packages[].files> --out <datei>, außerhalb einreichen, Protokoll mit document add ablegen, closing submit <id> --package <key> --submitted-on <datum> --document-id <uuid>
+closing file ohne <id> liefert mit --year den Entwurf, mit --submission-id das eingereichte Original. Die API sendet nichts an Behörden. Lesen braucht read, Schreiben die Rolle Inhaber und write/admin.
 
 ## Mahnen
 
@@ -1914,6 +1932,7 @@ Stammkapital: non-taxable-outside-exchange mit tax_subcase share-capital-contrib
 Realisierte Kursdifferenz beim Ausgleich einer Fremdwährungsforderung oder -verbindlichkeit: non-taxable-outside-exchange mit tax_subcase realized-exchange-difference, tax_rate_status not-applicable, tax_rate null, input_tax_deduction not-applicable, Steuerbetrag 0, --posting-kind manual, EUR, SKR04. Verlust Soll 6880 an Haben Bank/Geldtransit/Verrechnung/Personenkonto/3300, Gewinn Soll Bank/Geldtransit/Verrechnung/Personenkonto/3300 an Haben 4840. Als Bank-Split getrennt neben der Zahlung des ausgeglichenen Postens erfassen (booking entry add je Teilbetrag). Keine UStVA-Wirkung, kein domestic-purchase, keine Bankgebühr und keine payment-Rolle. 4840/6880 lehnen jeden anderen Steuerfall ab. Stichtagsbewertung nach § 256a HGB und Fremdwährungsbankkonten sind nicht unterstützt.
 Ausgleich von Bestandsposten über die Bank ist eine reine Zahlung (--posting-kind payment, --tax-category null, nicht anwendbare Steuerangaben, Steuer 0) gegen SKR04 1307 Forderungen gegen GmbH-Gesellschafter, 3510 Verbindlichkeiten gegenüber Gesellschaftern, 3720 Lohn und Gehalt, 3730 Lohn- und Kirchensteuer, 3740 soziale Sicherheit oder 3820 Umsatzsteuer-Vorauszahlungen: Gesellschafterdarlehen ein Soll Bank an Haben 3510, Tilgung und Auslagenerstattung Soll 3510 an Haben Bank, Bankzahlung für den Gesellschafter Soll 1307 an Haben Bank, sein Ausgleich Soll Bank an Haben 1307, Netto-/Lohnsteuer-/SV-Abführung Soll 3720/3730/3740 an Haben Bank, USt-Vorauszahlung Soll 3820 an Haben Bank, Erstattung umgekehrt. Die Steuerwirkung liegt in der Buchung, die den Posten entstehen ließ.
 Gesellschafter-Verrechnung ohne Bank (Forderung gegen Verbindlichkeit): non-taxable-outside-exchange mit tax_subcase shareholder-clearing, --posting-kind manual, EUR, SKR04 Soll 3510 an Haben 1307 oder umgekehrt, nicht anwendbare Steuerangaben, Steuer 0.
+Abschlussbuchung (Ertragsteuern, Rückstellung, Rechnungsabgrenzung, Rücklage): non-taxable-outside-exchange mit tax_subcase closing-entry, --posting-kind manual, EUR, SKR04, nicht anwendbare Steuerangaben, Steuer 0. Nur feste Kontenpaare, etwa Soll 7600 an Haben 3040 oder Soll 1900 an Haben Aufwand; andere Paare lehnt die Prüfung mit invalid_closing_entry ab. Im geführten Jahresabschluss legt closing book diese Entwürfe samt Eigenbeleg an.
 Sonstiger nicht steuerbarer Vorgang ohne Leistungsaustausch (Testüberweisung zur Kontoprüfung, echter Schadensersatz, Erstattung ohne Leistungsbezug): non-taxable-outside-exchange mit tax_subcase other-non-exchange, --posting-kind manual, EUR, SKR04, nicht anwendbare Steuerangaben, Steuer 0 und Pflicht --tax-context '{"reason":"<warum kein Leistungsaustausch, mindestens 10 Zeichen>"}'. Ohne reason lehnen booking add, booking update und booking entry add mit 422 other_non_exchange_reason_required ab. Ertrag Soll Bank/1360/1460/Personenkonto an Haben 4830, 4835, 4837, 4839 oder 4970, Aufwand Soll 6300 an Haben Bank/1360/1460/Personenkonto. Umsatzerlöse (4000-4799), 4836, Anlagenverkäufe, Zinsen und Einkaufsaufwand blockieren mit invalid_other_non_exchange. Nicht für Entgeltminderungen, Erstattungen eines Einkaufs, Zuschüsse oder ungeklärte Eingänge (dann tax_category null lassen). Keine UStVA-, ZM- oder DATEV-Wirkung. Beispiel Bank-Split umstellen:
   openfibu booking update --id '<split-id>' --tax-category non-taxable-outside-exchange --tax-subcase other-non-exchange --tax-rate-status not-applicable --tax-rate null --tax-amount 0 --input-tax-deduction not-applicable --tax-context '{"reason":"<Begründung>"}' --posting-kind manual --json
 EU-B2B-Dienstleistung mit Steuerschuld des Leistungsempfängers (§ 3a Abs. 2 UStG, z. B. Google-Play-Auszahlung an Google Commerce Ltd): eu-b2b-service mit tax_subcase section-18b-no-2, tax_rate_status not-applicable, tax_rate null, input_tax_deduction not-applicable, Steuer 0, --posting-kind manual, EUR, Soll Bank/Forderung an Haben 4336 (SKR03 8336). --tax-context mit legal_basis (nennt § 3a Abs. 2 UStG), customer_country (EU außer DE), tax_country gleich customer_country, vat_id = USt-IdNr. des Leistungsempfängers mit Länderkennzeichen (Griechenland EL) und reporting_scheme ustva-zm, z. B. '{"legal_basis":"§ 3a Abs. 2 UStG","customer_country":"IE","tax_country":"IE","vat_id":"IE6388047V","reporting_scheme":"ustva-zm"}'. Nettobetrag erscheint in UStVA Kz 21 und je USt-IdNr. in der Zusammenfassenden Meldung (zm preview). Ohne vat_id bleibt die Buchung mit tax_context_required gesperrt.
@@ -2157,6 +2176,7 @@ Stammkapital: non-taxable-outside-exchange mit tax_subcase share-capital-contrib
 Realisierte Kursdifferenz beim Ausgleich einer Fremdwährungsforderung oder -verbindlichkeit: non-taxable-outside-exchange mit tax_subcase realized-exchange-difference, tax_rate_status not-applicable, tax_rate null, input_tax_deduction not-applicable, Steuerbetrag 0, --posting-kind manual, EUR, SKR04. Verlust Soll 6880 an Haben Bank/Geldtransit/Verrechnung/Personenkonto/3300, Gewinn Soll Bank/Geldtransit/Verrechnung/Personenkonto/3300 an Haben 4840. Als Bank-Split getrennt neben der Zahlung des ausgeglichenen Postens erfassen (booking entry add je Teilbetrag). Keine UStVA-Wirkung, kein domestic-purchase, keine Bankgebühr und keine payment-Rolle. 4840/6880 lehnen jeden anderen Steuerfall ab. Stichtagsbewertung nach § 256a HGB und Fremdwährungsbankkonten sind nicht unterstützt.
 Ausgleich von Bestandsposten über die Bank ist eine reine Zahlung (--posting-kind payment, --tax-category null, nicht anwendbare Steuerangaben, Steuer 0) gegen SKR04 1307 Forderungen gegen GmbH-Gesellschafter, 3510 Verbindlichkeiten gegenüber Gesellschaftern, 3720 Lohn und Gehalt, 3730 Lohn- und Kirchensteuer, 3740 soziale Sicherheit oder 3820 Umsatzsteuer-Vorauszahlungen: Gesellschafterdarlehen ein Soll Bank an Haben 3510, Tilgung und Auslagenerstattung Soll 3510 an Haben Bank, Bankzahlung für den Gesellschafter Soll 1307 an Haben Bank, sein Ausgleich Soll Bank an Haben 1307, Netto-/Lohnsteuer-/SV-Abführung Soll 3720/3730/3740 an Haben Bank, USt-Vorauszahlung Soll 3820 an Haben Bank, Erstattung umgekehrt. Die Steuerwirkung liegt in der Buchung, die den Posten entstehen ließ.
 Gesellschafter-Verrechnung ohne Bank (Forderung gegen Verbindlichkeit): non-taxable-outside-exchange mit tax_subcase shareholder-clearing, --posting-kind manual, EUR, SKR04 Soll 3510 an Haben 1307 oder umgekehrt, nicht anwendbare Steuerangaben, Steuer 0.
+Abschlussbuchung (Ertragsteuern, Rückstellung, Rechnungsabgrenzung, Rücklage): non-taxable-outside-exchange mit tax_subcase closing-entry, --posting-kind manual, EUR, SKR04, nicht anwendbare Steuerangaben, Steuer 0. Nur feste Kontenpaare, etwa Soll 7600 an Haben 3040 oder Soll 1900 an Haben Aufwand; andere Paare lehnt die Prüfung mit invalid_closing_entry ab. Im geführten Jahresabschluss legt closing book diese Entwürfe samt Eigenbeleg an.
 Sonstiger nicht steuerbarer Vorgang ohne Leistungsaustausch (Testüberweisung zur Kontoprüfung, echter Schadensersatz, Erstattung ohne Leistungsbezug): non-taxable-outside-exchange mit tax_subcase other-non-exchange, --posting-kind manual, EUR, SKR04, nicht anwendbare Steuerangaben, Steuer 0 und Pflicht --tax-context '{"reason":"<warum kein Leistungsaustausch, mindestens 10 Zeichen>"}'. Ohne reason lehnen booking add, booking update und booking entry add mit 422 other_non_exchange_reason_required ab. Ertrag Soll Bank/1360/1460/Personenkonto an Haben 4830, 4835, 4837, 4839 oder 4970, Aufwand Soll 6300 an Haben Bank/1360/1460/Personenkonto. Umsatzerlöse (4000-4799), 4836, Anlagenverkäufe, Zinsen und Einkaufsaufwand blockieren mit invalid_other_non_exchange. Nicht für Entgeltminderungen, Erstattungen eines Einkaufs, Zuschüsse oder ungeklärte Eingänge (dann tax_category null lassen). Keine UStVA-, ZM- oder DATEV-Wirkung. Beispiel Bank-Split umstellen:
   openfibu booking update --id '<split-id>' --tax-category non-taxable-outside-exchange --tax-subcase other-non-exchange --tax-rate-status not-applicable --tax-rate null --tax-amount 0 --input-tax-deduction not-applicable --tax-context '{"reason":"<Begründung>"}' --posting-kind manual --json
 EU-B2B-Dienstleistung mit Steuerschuld des Leistungsempfängers (§ 3a Abs. 2 UStG, z. B. Google-Play-Auszahlung an Google Commerce Ltd): eu-b2b-service mit tax_subcase section-18b-no-2, tax_rate_status not-applicable, tax_rate null, input_tax_deduction not-applicable, Steuer 0, --posting-kind manual, EUR, Soll Bank/Forderung an Haben 4336 (SKR03 8336). --tax-context mit legal_basis (nennt § 3a Abs. 2 UStG), customer_country (EU außer DE), tax_country gleich customer_country, vat_id = USt-IdNr. des Leistungsempfängers mit Länderkennzeichen (Griechenland EL) und reporting_scheme ustva-zm, z. B. '{"legal_basis":"§ 3a Abs. 2 UStG","customer_country":"IE","tax_country":"IE","vat_id":"IE6388047V","reporting_scheme":"ustva-zm"}'. Nettobetrag erscheint in UStVA Kz 21 und je USt-IdNr. in der Zusammenfassenden Meldung (zm preview). Ohne vat_id bleibt die Buchung mit tax_context_required gesperrt.
@@ -2283,6 +2303,7 @@ Stammkapital: non-taxable-outside-exchange mit tax_subcase share-capital-contrib
 Realisierte Kursdifferenz beim Ausgleich einer Fremdwährungsforderung oder -verbindlichkeit: non-taxable-outside-exchange mit tax_subcase realized-exchange-difference, tax_rate_status not-applicable, tax_rate null, input_tax_deduction not-applicable, Steuerbetrag 0, --posting-kind manual, EUR, SKR04. Verlust Soll 6880 an Haben Bank/Geldtransit/Verrechnung/Personenkonto/3300, Gewinn Soll Bank/Geldtransit/Verrechnung/Personenkonto/3300 an Haben 4840. Als Bank-Split getrennt neben der Zahlung des ausgeglichenen Postens erfassen (booking entry add je Teilbetrag). Keine UStVA-Wirkung, kein domestic-purchase, keine Bankgebühr und keine payment-Rolle. 4840/6880 lehnen jeden anderen Steuerfall ab. Stichtagsbewertung nach § 256a HGB und Fremdwährungsbankkonten sind nicht unterstützt.
 Ausgleich von Bestandsposten über die Bank ist eine reine Zahlung (--posting-kind payment, --tax-category null, nicht anwendbare Steuerangaben, Steuer 0) gegen SKR04 1307 Forderungen gegen GmbH-Gesellschafter, 3510 Verbindlichkeiten gegenüber Gesellschaftern, 3720 Lohn und Gehalt, 3730 Lohn- und Kirchensteuer, 3740 soziale Sicherheit oder 3820 Umsatzsteuer-Vorauszahlungen: Gesellschafterdarlehen ein Soll Bank an Haben 3510, Tilgung und Auslagenerstattung Soll 3510 an Haben Bank, Bankzahlung für den Gesellschafter Soll 1307 an Haben Bank, sein Ausgleich Soll Bank an Haben 1307, Netto-/Lohnsteuer-/SV-Abführung Soll 3720/3730/3740 an Haben Bank, USt-Vorauszahlung Soll 3820 an Haben Bank, Erstattung umgekehrt. Die Steuerwirkung liegt in der Buchung, die den Posten entstehen ließ.
 Gesellschafter-Verrechnung ohne Bank (Forderung gegen Verbindlichkeit): non-taxable-outside-exchange mit tax_subcase shareholder-clearing, --posting-kind manual, EUR, SKR04 Soll 3510 an Haben 1307 oder umgekehrt, nicht anwendbare Steuerangaben, Steuer 0.
+Abschlussbuchung (Ertragsteuern, Rückstellung, Rechnungsabgrenzung, Rücklage): non-taxable-outside-exchange mit tax_subcase closing-entry, --posting-kind manual, EUR, SKR04, nicht anwendbare Steuerangaben, Steuer 0. Nur feste Kontenpaare, etwa Soll 7600 an Haben 3040 oder Soll 1900 an Haben Aufwand; andere Paare lehnt die Prüfung mit invalid_closing_entry ab. Im geführten Jahresabschluss legt closing book diese Entwürfe samt Eigenbeleg an.
 Sonstiger nicht steuerbarer Vorgang ohne Leistungsaustausch (Testüberweisung zur Kontoprüfung, echter Schadensersatz, Erstattung ohne Leistungsbezug): non-taxable-outside-exchange mit tax_subcase other-non-exchange, --posting-kind manual, EUR, SKR04, nicht anwendbare Steuerangaben, Steuer 0 und Pflicht --tax-context '{"reason":"<warum kein Leistungsaustausch, mindestens 10 Zeichen>"}'. Ohne reason lehnen booking add, booking update und booking entry add mit 422 other_non_exchange_reason_required ab. Ertrag Soll Bank/1360/1460/Personenkonto an Haben 4830, 4835, 4837, 4839 oder 4970, Aufwand Soll 6300 an Haben Bank/1360/1460/Personenkonto. Umsatzerlöse (4000-4799), 4836, Anlagenverkäufe, Zinsen und Einkaufsaufwand blockieren mit invalid_other_non_exchange. Nicht für Entgeltminderungen, Erstattungen eines Einkaufs, Zuschüsse oder ungeklärte Eingänge (dann tax_category null lassen). Keine UStVA-, ZM- oder DATEV-Wirkung. Beispiel Bank-Split umstellen:
   openfibu booking update --id '<split-id>' --tax-category non-taxable-outside-exchange --tax-subcase other-non-exchange --tax-rate-status not-applicable --tax-rate null --tax-amount 0 --input-tax-deduction not-applicable --tax-context '{"reason":"<Begründung>"}' --posting-kind manual --json
 EU-B2B-Dienstleistung mit Steuerschuld des Leistungsempfängers (§ 3a Abs. 2 UStG, z. B. Google-Play-Auszahlung an Google Commerce Ltd): eu-b2b-service mit tax_subcase section-18b-no-2, tax_rate_status not-applicable, tax_rate null, input_tax_deduction not-applicable, Steuer 0, --posting-kind manual, EUR, Soll Bank/Forderung an Haben 4336 (SKR03 8336). --tax-context mit legal_basis (nennt § 3a Abs. 2 UStG), customer_country (EU außer DE), tax_country gleich customer_country, vat_id = USt-IdNr. des Leistungsempfängers mit Länderkennzeichen (Griechenland EL) und reporting_scheme ustva-zm, z. B. '{"legal_basis":"§ 3a Abs. 2 UStG","customer_country":"IE","tax_country":"IE","vat_id":"IE6388047V","reporting_scheme":"ustva-zm"}'. Nettobetrag erscheint in UStVA Kz 21 und je USt-IdNr. in der Zusammenfassenden Meldung (zm preview). Ohne vat_id bleibt die Buchung mit tax_context_required gesperrt.
@@ -2428,6 +2449,7 @@ Stammkapital: non-taxable-outside-exchange mit tax_subcase share-capital-contrib
 Realisierte Kursdifferenz beim Ausgleich einer Fremdwährungsforderung oder -verbindlichkeit: non-taxable-outside-exchange mit tax_subcase realized-exchange-difference, tax_rate_status not-applicable, tax_rate null, input_tax_deduction not-applicable, Steuerbetrag 0, --posting-kind manual, EUR, SKR04. Verlust Soll 6880 an Haben Bank/Geldtransit/Verrechnung/Personenkonto/3300, Gewinn Soll Bank/Geldtransit/Verrechnung/Personenkonto/3300 an Haben 4840. Als Bank-Split getrennt neben der Zahlung des ausgeglichenen Postens erfassen (booking entry add je Teilbetrag). Keine UStVA-Wirkung, kein domestic-purchase, keine Bankgebühr und keine payment-Rolle. 4840/6880 lehnen jeden anderen Steuerfall ab. Stichtagsbewertung nach § 256a HGB und Fremdwährungsbankkonten sind nicht unterstützt.
 Ausgleich von Bestandsposten über die Bank ist eine reine Zahlung (--posting-kind payment, --tax-category null, nicht anwendbare Steuerangaben, Steuer 0) gegen SKR04 1307 Forderungen gegen GmbH-Gesellschafter, 3510 Verbindlichkeiten gegenüber Gesellschaftern, 3720 Lohn und Gehalt, 3730 Lohn- und Kirchensteuer, 3740 soziale Sicherheit oder 3820 Umsatzsteuer-Vorauszahlungen: Gesellschafterdarlehen ein Soll Bank an Haben 3510, Tilgung und Auslagenerstattung Soll 3510 an Haben Bank, Bankzahlung für den Gesellschafter Soll 1307 an Haben Bank, sein Ausgleich Soll Bank an Haben 1307, Netto-/Lohnsteuer-/SV-Abführung Soll 3720/3730/3740 an Haben Bank, USt-Vorauszahlung Soll 3820 an Haben Bank, Erstattung umgekehrt. Die Steuerwirkung liegt in der Buchung, die den Posten entstehen ließ.
 Gesellschafter-Verrechnung ohne Bank (Forderung gegen Verbindlichkeit): non-taxable-outside-exchange mit tax_subcase shareholder-clearing, --posting-kind manual, EUR, SKR04 Soll 3510 an Haben 1307 oder umgekehrt, nicht anwendbare Steuerangaben, Steuer 0.
+Abschlussbuchung (Ertragsteuern, Rückstellung, Rechnungsabgrenzung, Rücklage): non-taxable-outside-exchange mit tax_subcase closing-entry, --posting-kind manual, EUR, SKR04, nicht anwendbare Steuerangaben, Steuer 0. Nur feste Kontenpaare, etwa Soll 7600 an Haben 3040 oder Soll 1900 an Haben Aufwand; andere Paare lehnt die Prüfung mit invalid_closing_entry ab. Im geführten Jahresabschluss legt closing book diese Entwürfe samt Eigenbeleg an.
 Sonstiger nicht steuerbarer Vorgang ohne Leistungsaustausch (Testüberweisung zur Kontoprüfung, echter Schadensersatz, Erstattung ohne Leistungsbezug): non-taxable-outside-exchange mit tax_subcase other-non-exchange, --posting-kind manual, EUR, SKR04, nicht anwendbare Steuerangaben, Steuer 0 und Pflicht --tax-context '{"reason":"<warum kein Leistungsaustausch, mindestens 10 Zeichen>"}'. Ohne reason lehnen booking add, booking update und booking entry add mit 422 other_non_exchange_reason_required ab. Ertrag Soll Bank/1360/1460/Personenkonto an Haben 4830, 4835, 4837, 4839 oder 4970, Aufwand Soll 6300 an Haben Bank/1360/1460/Personenkonto. Umsatzerlöse (4000-4799), 4836, Anlagenverkäufe, Zinsen und Einkaufsaufwand blockieren mit invalid_other_non_exchange. Nicht für Entgeltminderungen, Erstattungen eines Einkaufs, Zuschüsse oder ungeklärte Eingänge (dann tax_category null lassen). Keine UStVA-, ZM- oder DATEV-Wirkung. Beispiel Bank-Split umstellen:
   openfibu booking update --id '<split-id>' --tax-category non-taxable-outside-exchange --tax-subcase other-non-exchange --tax-rate-status not-applicable --tax-rate null --tax-amount 0 --input-tax-deduction not-applicable --tax-context '{"reason":"<Begründung>"}' --posting-kind manual --json
 EU-B2B-Dienstleistung mit Steuerschuld des Leistungsempfängers (§ 3a Abs. 2 UStG, z. B. Google-Play-Auszahlung an Google Commerce Ltd): eu-b2b-service mit tax_subcase section-18b-no-2, tax_rate_status not-applicable, tax_rate null, input_tax_deduction not-applicable, Steuer 0, --posting-kind manual, EUR, Soll Bank/Forderung an Haben 4336 (SKR03 8336). --tax-context mit legal_basis (nennt § 3a Abs. 2 UStG), customer_country (EU außer DE), tax_country gleich customer_country, vat_id = USt-IdNr. des Leistungsempfängers mit Länderkennzeichen (Griechenland EL) und reporting_scheme ustva-zm, z. B. '{"legal_basis":"§ 3a Abs. 2 UStG","customer_country":"IE","tax_country":"IE","vat_id":"IE6388047V","reporting_scheme":"ustva-zm"}'. Nettobetrag erscheint in UStVA Kz 21 und je USt-IdNr. in der Zusammenfassenden Meldung (zm preview). Ohne vat_id bleibt die Buchung mit tax_context_required gesperrt.
@@ -2646,6 +2668,7 @@ Stammkapital: non-taxable-outside-exchange mit tax_subcase share-capital-contrib
 Realisierte Kursdifferenz beim Ausgleich einer Fremdwährungsforderung oder -verbindlichkeit: non-taxable-outside-exchange mit tax_subcase realized-exchange-difference, tax_rate_status not-applicable, tax_rate null, input_tax_deduction not-applicable, Steuerbetrag 0, --posting-kind manual, EUR, SKR04. Verlust Soll 6880 an Haben Bank/Geldtransit/Verrechnung/Personenkonto/3300, Gewinn Soll Bank/Geldtransit/Verrechnung/Personenkonto/3300 an Haben 4840. Als Bank-Split getrennt neben der Zahlung des ausgeglichenen Postens erfassen (booking entry add je Teilbetrag). Keine UStVA-Wirkung, kein domestic-purchase, keine Bankgebühr und keine payment-Rolle. 4840/6880 lehnen jeden anderen Steuerfall ab. Stichtagsbewertung nach § 256a HGB und Fremdwährungsbankkonten sind nicht unterstützt.
 Ausgleich von Bestandsposten über die Bank ist eine reine Zahlung (--posting-kind payment, --tax-category null, nicht anwendbare Steuerangaben, Steuer 0) gegen SKR04 1307 Forderungen gegen GmbH-Gesellschafter, 3510 Verbindlichkeiten gegenüber Gesellschaftern, 3720 Lohn und Gehalt, 3730 Lohn- und Kirchensteuer, 3740 soziale Sicherheit oder 3820 Umsatzsteuer-Vorauszahlungen: Gesellschafterdarlehen ein Soll Bank an Haben 3510, Tilgung und Auslagenerstattung Soll 3510 an Haben Bank, Bankzahlung für den Gesellschafter Soll 1307 an Haben Bank, sein Ausgleich Soll Bank an Haben 1307, Netto-/Lohnsteuer-/SV-Abführung Soll 3720/3730/3740 an Haben Bank, USt-Vorauszahlung Soll 3820 an Haben Bank, Erstattung umgekehrt. Die Steuerwirkung liegt in der Buchung, die den Posten entstehen ließ.
 Gesellschafter-Verrechnung ohne Bank (Forderung gegen Verbindlichkeit): non-taxable-outside-exchange mit tax_subcase shareholder-clearing, --posting-kind manual, EUR, SKR04 Soll 3510 an Haben 1307 oder umgekehrt, nicht anwendbare Steuerangaben, Steuer 0.
+Abschlussbuchung (Ertragsteuern, Rückstellung, Rechnungsabgrenzung, Rücklage): non-taxable-outside-exchange mit tax_subcase closing-entry, --posting-kind manual, EUR, SKR04, nicht anwendbare Steuerangaben, Steuer 0. Nur feste Kontenpaare, etwa Soll 7600 an Haben 3040 oder Soll 1900 an Haben Aufwand; andere Paare lehnt die Prüfung mit invalid_closing_entry ab. Im geführten Jahresabschluss legt closing book diese Entwürfe samt Eigenbeleg an.
 Sonstiger nicht steuerbarer Vorgang ohne Leistungsaustausch (Testüberweisung zur Kontoprüfung, echter Schadensersatz, Erstattung ohne Leistungsbezug): non-taxable-outside-exchange mit tax_subcase other-non-exchange, --posting-kind manual, EUR, SKR04, nicht anwendbare Steuerangaben, Steuer 0 und Pflicht --tax-context '{"reason":"<warum kein Leistungsaustausch, mindestens 10 Zeichen>"}'. Ohne reason lehnen booking add, booking update und booking entry add mit 422 other_non_exchange_reason_required ab. Ertrag Soll Bank/1360/1460/Personenkonto an Haben 4830, 4835, 4837, 4839 oder 4970, Aufwand Soll 6300 an Haben Bank/1360/1460/Personenkonto. Umsatzerlöse (4000-4799), 4836, Anlagenverkäufe, Zinsen und Einkaufsaufwand blockieren mit invalid_other_non_exchange. Nicht für Entgeltminderungen, Erstattungen eines Einkaufs, Zuschüsse oder ungeklärte Eingänge (dann tax_category null lassen). Keine UStVA-, ZM- oder DATEV-Wirkung. Beispiel Bank-Split umstellen:
   openfibu booking update --id '<split-id>' --tax-category non-taxable-outside-exchange --tax-subcase other-non-exchange --tax-rate-status not-applicable --tax-rate null --tax-amount 0 --input-tax-deduction not-applicable --tax-context '{"reason":"<Begründung>"}' --posting-kind manual --json
 EU-B2B-Dienstleistung mit Steuerschuld des Leistungsempfängers (§ 3a Abs. 2 UStG, z. B. Google-Play-Auszahlung an Google Commerce Ltd): eu-b2b-service mit tax_subcase section-18b-no-2, tax_rate_status not-applicable, tax_rate null, input_tax_deduction not-applicable, Steuer 0, --posting-kind manual, EUR, Soll Bank/Forderung an Haben 4336 (SKR03 8336). --tax-context mit legal_basis (nennt § 3a Abs. 2 UStG), customer_country (EU außer DE), tax_country gleich customer_country, vat_id = USt-IdNr. des Leistungsempfängers mit Länderkennzeichen (Griechenland EL) und reporting_scheme ustva-zm, z. B. '{"legal_basis":"§ 3a Abs. 2 UStG","customer_country":"IE","tax_country":"IE","vat_id":"IE6388047V","reporting_scheme":"ustva-zm"}'. Nettobetrag erscheint in UStVA Kz 21 und je USt-IdNr. in der Zusammenfassenden Meldung (zm preview). Ohne vat_id bleibt die Buchung mit tax_context_required gesperrt.
@@ -2749,6 +2772,7 @@ Stammkapital: non-taxable-outside-exchange mit tax_subcase share-capital-contrib
 Realisierte Kursdifferenz beim Ausgleich einer Fremdwährungsforderung oder -verbindlichkeit: non-taxable-outside-exchange mit tax_subcase realized-exchange-difference, tax_rate_status not-applicable, tax_rate null, input_tax_deduction not-applicable, Steuerbetrag 0, --posting-kind manual, EUR, SKR04. Verlust Soll 6880 an Haben Bank/Geldtransit/Verrechnung/Personenkonto/3300, Gewinn Soll Bank/Geldtransit/Verrechnung/Personenkonto/3300 an Haben 4840. Als Bank-Split getrennt neben der Zahlung des ausgeglichenen Postens erfassen (booking entry add je Teilbetrag). Keine UStVA-Wirkung, kein domestic-purchase, keine Bankgebühr und keine payment-Rolle. 4840/6880 lehnen jeden anderen Steuerfall ab. Stichtagsbewertung nach § 256a HGB und Fremdwährungsbankkonten sind nicht unterstützt.
 Ausgleich von Bestandsposten über die Bank ist eine reine Zahlung (--posting-kind payment, --tax-category null, nicht anwendbare Steuerangaben, Steuer 0) gegen SKR04 1307 Forderungen gegen GmbH-Gesellschafter, 3510 Verbindlichkeiten gegenüber Gesellschaftern, 3720 Lohn und Gehalt, 3730 Lohn- und Kirchensteuer, 3740 soziale Sicherheit oder 3820 Umsatzsteuer-Vorauszahlungen: Gesellschafterdarlehen ein Soll Bank an Haben 3510, Tilgung und Auslagenerstattung Soll 3510 an Haben Bank, Bankzahlung für den Gesellschafter Soll 1307 an Haben Bank, sein Ausgleich Soll Bank an Haben 1307, Netto-/Lohnsteuer-/SV-Abführung Soll 3720/3730/3740 an Haben Bank, USt-Vorauszahlung Soll 3820 an Haben Bank, Erstattung umgekehrt. Die Steuerwirkung liegt in der Buchung, die den Posten entstehen ließ.
 Gesellschafter-Verrechnung ohne Bank (Forderung gegen Verbindlichkeit): non-taxable-outside-exchange mit tax_subcase shareholder-clearing, --posting-kind manual, EUR, SKR04 Soll 3510 an Haben 1307 oder umgekehrt, nicht anwendbare Steuerangaben, Steuer 0.
+Abschlussbuchung (Ertragsteuern, Rückstellung, Rechnungsabgrenzung, Rücklage): non-taxable-outside-exchange mit tax_subcase closing-entry, --posting-kind manual, EUR, SKR04, nicht anwendbare Steuerangaben, Steuer 0. Nur feste Kontenpaare, etwa Soll 7600 an Haben 3040 oder Soll 1900 an Haben Aufwand; andere Paare lehnt die Prüfung mit invalid_closing_entry ab. Im geführten Jahresabschluss legt closing book diese Entwürfe samt Eigenbeleg an.
 Sonstiger nicht steuerbarer Vorgang ohne Leistungsaustausch (Testüberweisung zur Kontoprüfung, echter Schadensersatz, Erstattung ohne Leistungsbezug): non-taxable-outside-exchange mit tax_subcase other-non-exchange, --posting-kind manual, EUR, SKR04, nicht anwendbare Steuerangaben, Steuer 0 und Pflicht --tax-context '{"reason":"<warum kein Leistungsaustausch, mindestens 10 Zeichen>"}'. Ohne reason lehnen booking add, booking update und booking entry add mit 422 other_non_exchange_reason_required ab. Ertrag Soll Bank/1360/1460/Personenkonto an Haben 4830, 4835, 4837, 4839 oder 4970, Aufwand Soll 6300 an Haben Bank/1360/1460/Personenkonto. Umsatzerlöse (4000-4799), 4836, Anlagenverkäufe, Zinsen und Einkaufsaufwand blockieren mit invalid_other_non_exchange. Nicht für Entgeltminderungen, Erstattungen eines Einkaufs, Zuschüsse oder ungeklärte Eingänge (dann tax_category null lassen). Keine UStVA-, ZM- oder DATEV-Wirkung. Beispiel Bank-Split umstellen:
   openfibu booking update --id '<split-id>' --tax-category non-taxable-outside-exchange --tax-subcase other-non-exchange --tax-rate-status not-applicable --tax-rate null --tax-amount 0 --input-tax-deduction not-applicable --tax-context '{"reason":"<Begründung>"}' --posting-kind manual --json
 EU-B2B-Dienstleistung mit Steuerschuld des Leistungsempfängers (§ 3a Abs. 2 UStG, z. B. Google-Play-Auszahlung an Google Commerce Ltd): eu-b2b-service mit tax_subcase section-18b-no-2, tax_rate_status not-applicable, tax_rate null, input_tax_deduction not-applicable, Steuer 0, --posting-kind manual, EUR, Soll Bank/Forderung an Haben 4336 (SKR03 8336). --tax-context mit legal_basis (nennt § 3a Abs. 2 UStG), customer_country (EU außer DE), tax_country gleich customer_country, vat_id = USt-IdNr. des Leistungsempfängers mit Länderkennzeichen (Griechenland EL) und reporting_scheme ustva-zm, z. B. '{"legal_basis":"§ 3a Abs. 2 UStG","customer_country":"IE","tax_country":"IE","vat_id":"IE6388047V","reporting_scheme":"ustva-zm"}'. Nettobetrag erscheint in UStVA Kz 21 und je USt-IdNr. in der Zusammenfassenden Meldung (zm preview). Ohne vat_id bleibt die Buchung mit tax_context_required gesperrt.
@@ -2833,6 +2857,7 @@ Stammkapital: non-taxable-outside-exchange mit tax_subcase share-capital-contrib
 Realisierte Kursdifferenz beim Ausgleich einer Fremdwährungsforderung oder -verbindlichkeit: non-taxable-outside-exchange mit tax_subcase realized-exchange-difference, tax_rate_status not-applicable, tax_rate null, input_tax_deduction not-applicable, Steuerbetrag 0, --posting-kind manual, EUR, SKR04. Verlust Soll 6880 an Haben Bank/Geldtransit/Verrechnung/Personenkonto/3300, Gewinn Soll Bank/Geldtransit/Verrechnung/Personenkonto/3300 an Haben 4840. Als Bank-Split getrennt neben der Zahlung des ausgeglichenen Postens erfassen (booking entry add je Teilbetrag). Keine UStVA-Wirkung, kein domestic-purchase, keine Bankgebühr und keine payment-Rolle. 4840/6880 lehnen jeden anderen Steuerfall ab. Stichtagsbewertung nach § 256a HGB und Fremdwährungsbankkonten sind nicht unterstützt.
 Ausgleich von Bestandsposten über die Bank ist eine reine Zahlung (--posting-kind payment, --tax-category null, nicht anwendbare Steuerangaben, Steuer 0) gegen SKR04 1307 Forderungen gegen GmbH-Gesellschafter, 3510 Verbindlichkeiten gegenüber Gesellschaftern, 3720 Lohn und Gehalt, 3730 Lohn- und Kirchensteuer, 3740 soziale Sicherheit oder 3820 Umsatzsteuer-Vorauszahlungen: Gesellschafterdarlehen ein Soll Bank an Haben 3510, Tilgung und Auslagenerstattung Soll 3510 an Haben Bank, Bankzahlung für den Gesellschafter Soll 1307 an Haben Bank, sein Ausgleich Soll Bank an Haben 1307, Netto-/Lohnsteuer-/SV-Abführung Soll 3720/3730/3740 an Haben Bank, USt-Vorauszahlung Soll 3820 an Haben Bank, Erstattung umgekehrt. Die Steuerwirkung liegt in der Buchung, die den Posten entstehen ließ.
 Gesellschafter-Verrechnung ohne Bank (Forderung gegen Verbindlichkeit): non-taxable-outside-exchange mit tax_subcase shareholder-clearing, --posting-kind manual, EUR, SKR04 Soll 3510 an Haben 1307 oder umgekehrt, nicht anwendbare Steuerangaben, Steuer 0.
+Abschlussbuchung (Ertragsteuern, Rückstellung, Rechnungsabgrenzung, Rücklage): non-taxable-outside-exchange mit tax_subcase closing-entry, --posting-kind manual, EUR, SKR04, nicht anwendbare Steuerangaben, Steuer 0. Nur feste Kontenpaare, etwa Soll 7600 an Haben 3040 oder Soll 1900 an Haben Aufwand; andere Paare lehnt die Prüfung mit invalid_closing_entry ab. Im geführten Jahresabschluss legt closing book diese Entwürfe samt Eigenbeleg an.
 Sonstiger nicht steuerbarer Vorgang ohne Leistungsaustausch (Testüberweisung zur Kontoprüfung, echter Schadensersatz, Erstattung ohne Leistungsbezug): non-taxable-outside-exchange mit tax_subcase other-non-exchange, --posting-kind manual, EUR, SKR04, nicht anwendbare Steuerangaben, Steuer 0 und Pflicht --tax-context '{"reason":"<warum kein Leistungsaustausch, mindestens 10 Zeichen>"}'. Ohne reason lehnen booking add, booking update und booking entry add mit 422 other_non_exchange_reason_required ab. Ertrag Soll Bank/1360/1460/Personenkonto an Haben 4830, 4835, 4837, 4839 oder 4970, Aufwand Soll 6300 an Haben Bank/1360/1460/Personenkonto. Umsatzerlöse (4000-4799), 4836, Anlagenverkäufe, Zinsen und Einkaufsaufwand blockieren mit invalid_other_non_exchange. Nicht für Entgeltminderungen, Erstattungen eines Einkaufs, Zuschüsse oder ungeklärte Eingänge (dann tax_category null lassen). Keine UStVA-, ZM- oder DATEV-Wirkung. Beispiel Bank-Split umstellen:
   openfibu booking update --id '<split-id>' --tax-category non-taxable-outside-exchange --tax-subcase other-non-exchange --tax-rate-status not-applicable --tax-rate null --tax-amount 0 --input-tax-deduction not-applicable --tax-context '{"reason":"<Begründung>"}' --posting-kind manual --json
 EU-B2B-Dienstleistung mit Steuerschuld des Leistungsempfängers (§ 3a Abs. 2 UStG, z. B. Google-Play-Auszahlung an Google Commerce Ltd): eu-b2b-service mit tax_subcase section-18b-no-2, tax_rate_status not-applicable, tax_rate null, input_tax_deduction not-applicable, Steuer 0, --posting-kind manual, EUR, Soll Bank/Forderung an Haben 4336 (SKR03 8336). --tax-context mit legal_basis (nennt § 3a Abs. 2 UStG), customer_country (EU außer DE), tax_country gleich customer_country, vat_id = USt-IdNr. des Leistungsempfängers mit Länderkennzeichen (Griechenland EL) und reporting_scheme ustva-zm, z. B. '{"legal_basis":"§ 3a Abs. 2 UStG","customer_country":"IE","tax_country":"IE","vat_id":"IE6388047V","reporting_scheme":"ustva-zm"}'. Nettobetrag erscheint in UStVA Kz 21 und je USt-IdNr. in der Zusammenfassenden Meldung (zm preview). Ohne vat_id bleibt die Buchung mit tax_context_required gesperrt.
@@ -3118,7 +3143,7 @@ Beispiel:
 ### closing add
 
 openfibu closing add
-Speichert unveränderbaren Abschlussvorbereitungsstand, keinen abgeschlossenen HGB-Abschluss und keine Behördenannahme.
+Hält den Stand des Geschäftsjahres unveränderbar fest. Mit passender Unternehmensform samt geführtem Abschluss, sonst nur als Vorbereitung. Keine Behördenannahme.
 Wirkung: write
 Berechtigung: Owner; Token-Scopes write und admin
 Optionen:
@@ -3136,6 +3161,72 @@ Optionen:
   --decisions <json>
 Beispiel:
   openfibu closing add --year 2026 --reason '<text>' --instance http://localhost:3020
+
+### closing answer
+
+openfibu closing answer
+Geführter Jahresabschluss (Kapitalgesellschaft mit Bilanz, Geschäftsjahr ab Januar), Reihenfolge für Agenten:
+  1. closing year --year YYYY --json        Alles auf einmal: items (Arbeitsliste), questions, proposals, packages, documents, closing, submissions. next nennt immer den nächsten Schritt mit Befehl.
+  2. closing questions --year YYYY          Fragen, dann closing answer --year YYYY --answers '{"employees":0,"gifts":false}'. Beträge in EUR. Eine Antwort Ja braucht zusätzlich <key>_detail als Text. null löscht eine Antwort.
+  3. closing input --year YYYY --kind deferrals|adjustments|account_positions|resolution --data '<json>'
+       deferrals: {"items":[{"label":"Hosting","side":"prepaid","account":"6810","amount":120}]}, side prepaid (Ausgabe) oder income (Einnahme) für das nächste Jahr. Leere Liste heißt: es gibt keine.
+       adjustments: {"items":[{"label":"Drohverlustrückstellung","amount":500}]}, Abweichungen zur Steuerbilanz.
+       account_positions: {"<konto>":"<taxonomie-position>"}, nur für Konten ohne Zuordnung.
+       resolution: {"prepared_on":"2027-03-01","adopted_on":"2027-03-15","place":"Berlin","other_reserves":0,"distribution":0}. Datum erst eintragen, wenn wirklich unterschrieben bzw. beschlossen wird; sonst null.
+  4. closing item --year YYYY --key <key> --status done --fingerprint <aus closing year>   Bestätigt, was nur ein Mensch beurteilen kann. Punkte mit check "books" löst nur die Buchung selbst. not_applicable verlangt --reason. package:<key> nur mit can_skip.
+  5. closing proposals --year YYYY, closing book --year YYYY --key <key>   Legt Eigenbeleg, fehlendes Konto und Entwurf an. Festschreiben wie jede Buchung: period preview, dann period lock, oder booking posting.
+  6. closing add --year YYYY --reason <grund>   Hält den Stand fest (ab dem ersten Stand mit --replaces-id).
+  7. closing file <id> --name jahresabschluss.pdf --out <datei>, unterschreiben lassen, document add, closing event add <id> --type approved_preparation ...
+  8. closing file <id> --name <datei aus packages[].files> --out <datei>, außerhalb einreichen, Protokoll mit document add ablegen, closing submit <id> --package <key> --submitted-on <datum> --document-id <uuid>
+closing file ohne <id> liefert mit --year den Entwurf, mit --submission-id das eingereichte Original. Die API sendet nichts an Behörden. Lesen braucht read, Schreiben die Rolle Inhaber und write/admin.
+Wirkung: write
+Berechtigung: Owner; Token-Scopes write und admin
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --year <integer> (Pflicht)
+  --answers <string> (Pflicht)
+Beispiel:
+  openfibu closing answer --year 2026 --answers '<text>' --instance http://localhost:3020
+
+### closing book
+
+openfibu closing book
+Geführter Jahresabschluss (Kapitalgesellschaft mit Bilanz, Geschäftsjahr ab Januar), Reihenfolge für Agenten:
+  1. closing year --year YYYY --json        Alles auf einmal: items (Arbeitsliste), questions, proposals, packages, documents, closing, submissions. next nennt immer den nächsten Schritt mit Befehl.
+  2. closing questions --year YYYY          Fragen, dann closing answer --year YYYY --answers '{"employees":0,"gifts":false}'. Beträge in EUR. Eine Antwort Ja braucht zusätzlich <key>_detail als Text. null löscht eine Antwort.
+  3. closing input --year YYYY --kind deferrals|adjustments|account_positions|resolution --data '<json>'
+       deferrals: {"items":[{"label":"Hosting","side":"prepaid","account":"6810","amount":120}]}, side prepaid (Ausgabe) oder income (Einnahme) für das nächste Jahr. Leere Liste heißt: es gibt keine.
+       adjustments: {"items":[{"label":"Drohverlustrückstellung","amount":500}]}, Abweichungen zur Steuerbilanz.
+       account_positions: {"<konto>":"<taxonomie-position>"}, nur für Konten ohne Zuordnung.
+       resolution: {"prepared_on":"2027-03-01","adopted_on":"2027-03-15","place":"Berlin","other_reserves":0,"distribution":0}. Datum erst eintragen, wenn wirklich unterschrieben bzw. beschlossen wird; sonst null.
+  4. closing item --year YYYY --key <key> --status done --fingerprint <aus closing year>   Bestätigt, was nur ein Mensch beurteilen kann. Punkte mit check "books" löst nur die Buchung selbst. not_applicable verlangt --reason. package:<key> nur mit can_skip.
+  5. closing proposals --year YYYY, closing book --year YYYY --key <key>   Legt Eigenbeleg, fehlendes Konto und Entwurf an. Festschreiben wie jede Buchung: period preview, dann period lock, oder booking posting.
+  6. closing add --year YYYY --reason <grund>   Hält den Stand fest (ab dem ersten Stand mit --replaces-id).
+  7. closing file <id> --name jahresabschluss.pdf --out <datei>, unterschreiben lassen, document add, closing event add <id> --type approved_preparation ...
+  8. closing file <id> --name <datei aus packages[].files> --out <datei>, außerhalb einreichen, Protokoll mit document add ablegen, closing submit <id> --package <key> --submitted-on <datum> --document-id <uuid>
+closing file ohne <id> liefert mit --year den Entwurf, mit --submission-id das eingereichte Original. Die API sendet nichts an Behörden. Lesen braucht read, Schreiben die Rolle Inhaber und write/admin.
+Wirkung: write
+Berechtigung: Owner; Token-Scopes write und admin
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --year <integer> (Pflicht)
+  --key <string> (Pflicht)
+Beispiel:
+  openfibu closing book --year 2026 --key '<text>' --instance http://localhost:3020
 
 ### closing calculate
 
@@ -3206,6 +3297,42 @@ Optionen:
 Beispiel:
   openfibu closing event add --type approved_preparation --document-id '<uuid>' --reference '<text>' --note '<text>' --id '<uuid>' --instance http://localhost:3020
 
+### closing file
+
+openfibu closing file
+Geführter Jahresabschluss (Kapitalgesellschaft mit Bilanz, Geschäftsjahr ab Januar), Reihenfolge für Agenten:
+  1. closing year --year YYYY --json        Alles auf einmal: items (Arbeitsliste), questions, proposals, packages, documents, closing, submissions. next nennt immer den nächsten Schritt mit Befehl.
+  2. closing questions --year YYYY          Fragen, dann closing answer --year YYYY --answers '{"employees":0,"gifts":false}'. Beträge in EUR. Eine Antwort Ja braucht zusätzlich <key>_detail als Text. null löscht eine Antwort.
+  3. closing input --year YYYY --kind deferrals|adjustments|account_positions|resolution --data '<json>'
+       deferrals: {"items":[{"label":"Hosting","side":"prepaid","account":"6810","amount":120}]}, side prepaid (Ausgabe) oder income (Einnahme) für das nächste Jahr. Leere Liste heißt: es gibt keine.
+       adjustments: {"items":[{"label":"Drohverlustrückstellung","amount":500}]}, Abweichungen zur Steuerbilanz.
+       account_positions: {"<konto>":"<taxonomie-position>"}, nur für Konten ohne Zuordnung.
+       resolution: {"prepared_on":"2027-03-01","adopted_on":"2027-03-15","place":"Berlin","other_reserves":0,"distribution":0}. Datum erst eintragen, wenn wirklich unterschrieben bzw. beschlossen wird; sonst null.
+  4. closing item --year YYYY --key <key> --status done --fingerprint <aus closing year>   Bestätigt, was nur ein Mensch beurteilen kann. Punkte mit check "books" löst nur die Buchung selbst. not_applicable verlangt --reason. package:<key> nur mit can_skip.
+  5. closing proposals --year YYYY, closing book --year YYYY --key <key>   Legt Eigenbeleg, fehlendes Konto und Entwurf an. Festschreiben wie jede Buchung: period preview, dann period lock, oder booking posting.
+  6. closing add --year YYYY --reason <grund>   Hält den Stand fest (ab dem ersten Stand mit --replaces-id).
+  7. closing file <id> --name jahresabschluss.pdf --out <datei>, unterschreiben lassen, document add, closing event add <id> --type approved_preparation ...
+  8. closing file <id> --name <datei aus packages[].files> --out <datei>, außerhalb einreichen, Protokoll mit document add ablegen, closing submit <id> --package <key> --submitted-on <datum> --document-id <uuid>
+closing file ohne <id> liefert mit --year den Entwurf, mit --submission-id das eingereichte Original. Die API sendet nichts an Behörden. Lesen braucht read, Schreiben die Rolle Inhaber und write/admin.
+Wirkung: download
+Berechtigung: Token-Scopes read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --year <integer>
+  --closing-id <string>
+  --submission-id <string>
+  --name <string> (Pflicht)
+  --out <path> (Pflicht)
+Beispiel:
+  openfibu closing file --name '<text>' --out ./export.dat --instance http://localhost:3020
+
 ### closing get
 
 openfibu closing get
@@ -3225,6 +3352,76 @@ Optionen:
   --id <string> (Pflicht)
 Beispiel:
   openfibu closing get --id '<uuid>' --instance http://localhost:3020
+
+### closing input
+
+openfibu closing input
+Geführter Jahresabschluss (Kapitalgesellschaft mit Bilanz, Geschäftsjahr ab Januar), Reihenfolge für Agenten:
+  1. closing year --year YYYY --json        Alles auf einmal: items (Arbeitsliste), questions, proposals, packages, documents, closing, submissions. next nennt immer den nächsten Schritt mit Befehl.
+  2. closing questions --year YYYY          Fragen, dann closing answer --year YYYY --answers '{"employees":0,"gifts":false}'. Beträge in EUR. Eine Antwort Ja braucht zusätzlich <key>_detail als Text. null löscht eine Antwort.
+  3. closing input --year YYYY --kind deferrals|adjustments|account_positions|resolution --data '<json>'
+       deferrals: {"items":[{"label":"Hosting","side":"prepaid","account":"6810","amount":120}]}, side prepaid (Ausgabe) oder income (Einnahme) für das nächste Jahr. Leere Liste heißt: es gibt keine.
+       adjustments: {"items":[{"label":"Drohverlustrückstellung","amount":500}]}, Abweichungen zur Steuerbilanz.
+       account_positions: {"<konto>":"<taxonomie-position>"}, nur für Konten ohne Zuordnung.
+       resolution: {"prepared_on":"2027-03-01","adopted_on":"2027-03-15","place":"Berlin","other_reserves":0,"distribution":0}. Datum erst eintragen, wenn wirklich unterschrieben bzw. beschlossen wird; sonst null.
+  4. closing item --year YYYY --key <key> --status done --fingerprint <aus closing year>   Bestätigt, was nur ein Mensch beurteilen kann. Punkte mit check "books" löst nur die Buchung selbst. not_applicable verlangt --reason. package:<key> nur mit can_skip.
+  5. closing proposals --year YYYY, closing book --year YYYY --key <key>   Legt Eigenbeleg, fehlendes Konto und Entwurf an. Festschreiben wie jede Buchung: period preview, dann period lock, oder booking posting.
+  6. closing add --year YYYY --reason <grund>   Hält den Stand fest (ab dem ersten Stand mit --replaces-id).
+  7. closing file <id> --name jahresabschluss.pdf --out <datei>, unterschreiben lassen, document add, closing event add <id> --type approved_preparation ...
+  8. closing file <id> --name <datei aus packages[].files> --out <datei>, außerhalb einreichen, Protokoll mit document add ablegen, closing submit <id> --package <key> --submitted-on <datum> --document-id <uuid>
+closing file ohne <id> liefert mit --year den Entwurf, mit --submission-id das eingereichte Original. Die API sendet nichts an Behörden. Lesen braucht read, Schreiben die Rolle Inhaber und write/admin.
+Wirkung: write
+Berechtigung: Owner; Token-Scopes write und admin
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --year <integer> (Pflicht)
+  --kind <string> (Pflicht)
+  --data <string> (Pflicht)
+Beispiel:
+  openfibu closing input --year 2026 --kind '<text>' --data '<text>' --instance http://localhost:3020
+
+### closing item
+
+openfibu closing item
+Geführter Jahresabschluss (Kapitalgesellschaft mit Bilanz, Geschäftsjahr ab Januar), Reihenfolge für Agenten:
+  1. closing year --year YYYY --json        Alles auf einmal: items (Arbeitsliste), questions, proposals, packages, documents, closing, submissions. next nennt immer den nächsten Schritt mit Befehl.
+  2. closing questions --year YYYY          Fragen, dann closing answer --year YYYY --answers '{"employees":0,"gifts":false}'. Beträge in EUR. Eine Antwort Ja braucht zusätzlich <key>_detail als Text. null löscht eine Antwort.
+  3. closing input --year YYYY --kind deferrals|adjustments|account_positions|resolution --data '<json>'
+       deferrals: {"items":[{"label":"Hosting","side":"prepaid","account":"6810","amount":120}]}, side prepaid (Ausgabe) oder income (Einnahme) für das nächste Jahr. Leere Liste heißt: es gibt keine.
+       adjustments: {"items":[{"label":"Drohverlustrückstellung","amount":500}]}, Abweichungen zur Steuerbilanz.
+       account_positions: {"<konto>":"<taxonomie-position>"}, nur für Konten ohne Zuordnung.
+       resolution: {"prepared_on":"2027-03-01","adopted_on":"2027-03-15","place":"Berlin","other_reserves":0,"distribution":0}. Datum erst eintragen, wenn wirklich unterschrieben bzw. beschlossen wird; sonst null.
+  4. closing item --year YYYY --key <key> --status done --fingerprint <aus closing year>   Bestätigt, was nur ein Mensch beurteilen kann. Punkte mit check "books" löst nur die Buchung selbst. not_applicable verlangt --reason. package:<key> nur mit can_skip.
+  5. closing proposals --year YYYY, closing book --year YYYY --key <key>   Legt Eigenbeleg, fehlendes Konto und Entwurf an. Festschreiben wie jede Buchung: period preview, dann period lock, oder booking posting.
+  6. closing add --year YYYY --reason <grund>   Hält den Stand fest (ab dem ersten Stand mit --replaces-id).
+  7. closing file <id> --name jahresabschluss.pdf --out <datei>, unterschreiben lassen, document add, closing event add <id> --type approved_preparation ...
+  8. closing file <id> --name <datei aus packages[].files> --out <datei>, außerhalb einreichen, Protokoll mit document add ablegen, closing submit <id> --package <key> --submitted-on <datum> --document-id <uuid>
+closing file ohne <id> liefert mit --year den Entwurf, mit --submission-id das eingereichte Original. Die API sendet nichts an Behörden. Lesen braucht read, Schreiben die Rolle Inhaber und write/admin.
+Wirkung: write
+Berechtigung: Owner; Token-Scopes write und admin
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --year <integer> (Pflicht)
+  --key <string> (Pflicht)
+  --status <string> (Pflicht)
+  --reason <string>
+  --fingerprint <string>
+Beispiel:
+  openfibu closing item --year 2026 --key '<text>' --status '<text>' --instance http://localhost:3020
 
 ### closing list
 
@@ -3272,7 +3469,7 @@ Beispiel:
 ### closing package
 
 openfibu closing package
-Speichert unveränderbaren Abschlussvorbereitungsstand, keinen abgeschlossenen HGB-Abschluss und keine Behördenannahme.
+Hält den Stand des Geschäftsjahres unveränderbar fest. Mit passender Unternehmensform samt geführtem Abschluss, sonst nur als Vorbereitung. Keine Behördenannahme.
 Wirkung: write
 Alias für: closing add
 Berechtigung: Owner; Token-Scopes write und admin
@@ -3291,6 +3488,70 @@ Optionen:
   --decisions <json>
 Beispiel:
   openfibu closing package --year 2026 --reason '<text>' --instance http://localhost:3020
+
+### closing proposals
+
+openfibu closing proposals
+Geführter Jahresabschluss (Kapitalgesellschaft mit Bilanz, Geschäftsjahr ab Januar), Reihenfolge für Agenten:
+  1. closing year --year YYYY --json        Alles auf einmal: items (Arbeitsliste), questions, proposals, packages, documents, closing, submissions. next nennt immer den nächsten Schritt mit Befehl.
+  2. closing questions --year YYYY          Fragen, dann closing answer --year YYYY --answers '{"employees":0,"gifts":false}'. Beträge in EUR. Eine Antwort Ja braucht zusätzlich <key>_detail als Text. null löscht eine Antwort.
+  3. closing input --year YYYY --kind deferrals|adjustments|account_positions|resolution --data '<json>'
+       deferrals: {"items":[{"label":"Hosting","side":"prepaid","account":"6810","amount":120}]}, side prepaid (Ausgabe) oder income (Einnahme) für das nächste Jahr. Leere Liste heißt: es gibt keine.
+       adjustments: {"items":[{"label":"Drohverlustrückstellung","amount":500}]}, Abweichungen zur Steuerbilanz.
+       account_positions: {"<konto>":"<taxonomie-position>"}, nur für Konten ohne Zuordnung.
+       resolution: {"prepared_on":"2027-03-01","adopted_on":"2027-03-15","place":"Berlin","other_reserves":0,"distribution":0}. Datum erst eintragen, wenn wirklich unterschrieben bzw. beschlossen wird; sonst null.
+  4. closing item --year YYYY --key <key> --status done --fingerprint <aus closing year>   Bestätigt, was nur ein Mensch beurteilen kann. Punkte mit check "books" löst nur die Buchung selbst. not_applicable verlangt --reason. package:<key> nur mit can_skip.
+  5. closing proposals --year YYYY, closing book --year YYYY --key <key>   Legt Eigenbeleg, fehlendes Konto und Entwurf an. Festschreiben wie jede Buchung: period preview, dann period lock, oder booking posting.
+  6. closing add --year YYYY --reason <grund>   Hält den Stand fest (ab dem ersten Stand mit --replaces-id).
+  7. closing file <id> --name jahresabschluss.pdf --out <datei>, unterschreiben lassen, document add, closing event add <id> --type approved_preparation ...
+  8. closing file <id> --name <datei aus packages[].files> --out <datei>, außerhalb einreichen, Protokoll mit document add ablegen, closing submit <id> --package <key> --submitted-on <datum> --document-id <uuid>
+closing file ohne <id> liefert mit --year den Entwurf, mit --submission-id das eingereichte Original. Die API sendet nichts an Behörden. Lesen braucht read, Schreiben die Rolle Inhaber und write/admin.
+Wirkung: read
+Berechtigung: Token-Scopes read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --year <integer>
+Beispiel:
+  openfibu closing proposals --instance http://localhost:3020
+
+### closing questions
+
+openfibu closing questions
+Geführter Jahresabschluss (Kapitalgesellschaft mit Bilanz, Geschäftsjahr ab Januar), Reihenfolge für Agenten:
+  1. closing year --year YYYY --json        Alles auf einmal: items (Arbeitsliste), questions, proposals, packages, documents, closing, submissions. next nennt immer den nächsten Schritt mit Befehl.
+  2. closing questions --year YYYY          Fragen, dann closing answer --year YYYY --answers '{"employees":0,"gifts":false}'. Beträge in EUR. Eine Antwort Ja braucht zusätzlich <key>_detail als Text. null löscht eine Antwort.
+  3. closing input --year YYYY --kind deferrals|adjustments|account_positions|resolution --data '<json>'
+       deferrals: {"items":[{"label":"Hosting","side":"prepaid","account":"6810","amount":120}]}, side prepaid (Ausgabe) oder income (Einnahme) für das nächste Jahr. Leere Liste heißt: es gibt keine.
+       adjustments: {"items":[{"label":"Drohverlustrückstellung","amount":500}]}, Abweichungen zur Steuerbilanz.
+       account_positions: {"<konto>":"<taxonomie-position>"}, nur für Konten ohne Zuordnung.
+       resolution: {"prepared_on":"2027-03-01","adopted_on":"2027-03-15","place":"Berlin","other_reserves":0,"distribution":0}. Datum erst eintragen, wenn wirklich unterschrieben bzw. beschlossen wird; sonst null.
+  4. closing item --year YYYY --key <key> --status done --fingerprint <aus closing year>   Bestätigt, was nur ein Mensch beurteilen kann. Punkte mit check "books" löst nur die Buchung selbst. not_applicable verlangt --reason. package:<key> nur mit can_skip.
+  5. closing proposals --year YYYY, closing book --year YYYY --key <key>   Legt Eigenbeleg, fehlendes Konto und Entwurf an. Festschreiben wie jede Buchung: period preview, dann period lock, oder booking posting.
+  6. closing add --year YYYY --reason <grund>   Hält den Stand fest (ab dem ersten Stand mit --replaces-id).
+  7. closing file <id> --name jahresabschluss.pdf --out <datei>, unterschreiben lassen, document add, closing event add <id> --type approved_preparation ...
+  8. closing file <id> --name <datei aus packages[].files> --out <datei>, außerhalb einreichen, Protokoll mit document add ablegen, closing submit <id> --package <key> --submitted-on <datum> --document-id <uuid>
+closing file ohne <id> liefert mit --year den Entwurf, mit --submission-id das eingereichte Original. Die API sendet nichts an Behörden. Lesen braucht read, Schreiben die Rolle Inhaber und write/admin.
+Wirkung: read
+Berechtigung: Token-Scopes read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --year <integer>
+Beispiel:
+  openfibu closing questions --instance http://localhost:3020
 
 ### closing rm
 
@@ -3336,6 +3597,108 @@ Optionen:
   --id <string> (Pflicht)
 Beispiel:
   openfibu closing show --id '<uuid>' --instance http://localhost:3020
+
+### closing submissions
+
+openfibu closing submissions
+Geführter Jahresabschluss (Kapitalgesellschaft mit Bilanz, Geschäftsjahr ab Januar), Reihenfolge für Agenten:
+  1. closing year --year YYYY --json        Alles auf einmal: items (Arbeitsliste), questions, proposals, packages, documents, closing, submissions. next nennt immer den nächsten Schritt mit Befehl.
+  2. closing questions --year YYYY          Fragen, dann closing answer --year YYYY --answers '{"employees":0,"gifts":false}'. Beträge in EUR. Eine Antwort Ja braucht zusätzlich <key>_detail als Text. null löscht eine Antwort.
+  3. closing input --year YYYY --kind deferrals|adjustments|account_positions|resolution --data '<json>'
+       deferrals: {"items":[{"label":"Hosting","side":"prepaid","account":"6810","amount":120}]}, side prepaid (Ausgabe) oder income (Einnahme) für das nächste Jahr. Leere Liste heißt: es gibt keine.
+       adjustments: {"items":[{"label":"Drohverlustrückstellung","amount":500}]}, Abweichungen zur Steuerbilanz.
+       account_positions: {"<konto>":"<taxonomie-position>"}, nur für Konten ohne Zuordnung.
+       resolution: {"prepared_on":"2027-03-01","adopted_on":"2027-03-15","place":"Berlin","other_reserves":0,"distribution":0}. Datum erst eintragen, wenn wirklich unterschrieben bzw. beschlossen wird; sonst null.
+  4. closing item --year YYYY --key <key> --status done --fingerprint <aus closing year>   Bestätigt, was nur ein Mensch beurteilen kann. Punkte mit check "books" löst nur die Buchung selbst. not_applicable verlangt --reason. package:<key> nur mit can_skip.
+  5. closing proposals --year YYYY, closing book --year YYYY --key <key>   Legt Eigenbeleg, fehlendes Konto und Entwurf an. Festschreiben wie jede Buchung: period preview, dann period lock, oder booking posting.
+  6. closing add --year YYYY --reason <grund>   Hält den Stand fest (ab dem ersten Stand mit --replaces-id).
+  7. closing file <id> --name jahresabschluss.pdf --out <datei>, unterschreiben lassen, document add, closing event add <id> --type approved_preparation ...
+  8. closing file <id> --name <datei aus packages[].files> --out <datei>, außerhalb einreichen, Protokoll mit document add ablegen, closing submit <id> --package <key> --submitted-on <datum> --document-id <uuid>
+closing file ohne <id> liefert mit --year den Entwurf, mit --submission-id das eingereichte Original. Die API sendet nichts an Behörden. Lesen braucht read, Schreiben die Rolle Inhaber und write/admin.
+Wirkung: read
+Berechtigung: Token-Scopes read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --year <integer>
+Beispiel:
+  openfibu closing submissions --instance http://localhost:3020
+
+### closing submit
+
+openfibu closing submit
+Geführter Jahresabschluss (Kapitalgesellschaft mit Bilanz, Geschäftsjahr ab Januar), Reihenfolge für Agenten:
+  1. closing year --year YYYY --json        Alles auf einmal: items (Arbeitsliste), questions, proposals, packages, documents, closing, submissions. next nennt immer den nächsten Schritt mit Befehl.
+  2. closing questions --year YYYY          Fragen, dann closing answer --year YYYY --answers '{"employees":0,"gifts":false}'. Beträge in EUR. Eine Antwort Ja braucht zusätzlich <key>_detail als Text. null löscht eine Antwort.
+  3. closing input --year YYYY --kind deferrals|adjustments|account_positions|resolution --data '<json>'
+       deferrals: {"items":[{"label":"Hosting","side":"prepaid","account":"6810","amount":120}]}, side prepaid (Ausgabe) oder income (Einnahme) für das nächste Jahr. Leere Liste heißt: es gibt keine.
+       adjustments: {"items":[{"label":"Drohverlustrückstellung","amount":500}]}, Abweichungen zur Steuerbilanz.
+       account_positions: {"<konto>":"<taxonomie-position>"}, nur für Konten ohne Zuordnung.
+       resolution: {"prepared_on":"2027-03-01","adopted_on":"2027-03-15","place":"Berlin","other_reserves":0,"distribution":0}. Datum erst eintragen, wenn wirklich unterschrieben bzw. beschlossen wird; sonst null.
+  4. closing item --year YYYY --key <key> --status done --fingerprint <aus closing year>   Bestätigt, was nur ein Mensch beurteilen kann. Punkte mit check "books" löst nur die Buchung selbst. not_applicable verlangt --reason. package:<key> nur mit can_skip.
+  5. closing proposals --year YYYY, closing book --year YYYY --key <key>   Legt Eigenbeleg, fehlendes Konto und Entwurf an. Festschreiben wie jede Buchung: period preview, dann period lock, oder booking posting.
+  6. closing add --year YYYY --reason <grund>   Hält den Stand fest (ab dem ersten Stand mit --replaces-id).
+  7. closing file <id> --name jahresabschluss.pdf --out <datei>, unterschreiben lassen, document add, closing event add <id> --type approved_preparation ...
+  8. closing file <id> --name <datei aus packages[].files> --out <datei>, außerhalb einreichen, Protokoll mit document add ablegen, closing submit <id> --package <key> --submitted-on <datum> --document-id <uuid>
+closing file ohne <id> liefert mit --year den Entwurf, mit --submission-id das eingereichte Original. Die API sendet nichts an Behörden. Lesen braucht read, Schreiben die Rolle Inhaber und write/admin.
+Wirkung: write
+Berechtigung: Owner; Token-Scopes write und admin
+Argumente: id (optional)
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --id <string> (Pflicht)
+  --package <string> (Pflicht)
+  --submitted-on <string> (Pflicht)
+  --document-id <string> (Pflicht)
+  --reference <string>
+  --note <string>
+Beispiel:
+  openfibu closing submit --id '<uuid>' --package '<text>' --submitted-on '<text>' --document-id '<uuid>' --instance http://localhost:3020
+
+### closing year
+
+openfibu closing year
+Geführter Jahresabschluss (Kapitalgesellschaft mit Bilanz, Geschäftsjahr ab Januar), Reihenfolge für Agenten:
+  1. closing year --year YYYY --json        Alles auf einmal: items (Arbeitsliste), questions, proposals, packages, documents, closing, submissions. next nennt immer den nächsten Schritt mit Befehl.
+  2. closing questions --year YYYY          Fragen, dann closing answer --year YYYY --answers '{"employees":0,"gifts":false}'. Beträge in EUR. Eine Antwort Ja braucht zusätzlich <key>_detail als Text. null löscht eine Antwort.
+  3. closing input --year YYYY --kind deferrals|adjustments|account_positions|resolution --data '<json>'
+       deferrals: {"items":[{"label":"Hosting","side":"prepaid","account":"6810","amount":120}]}, side prepaid (Ausgabe) oder income (Einnahme) für das nächste Jahr. Leere Liste heißt: es gibt keine.
+       adjustments: {"items":[{"label":"Drohverlustrückstellung","amount":500}]}, Abweichungen zur Steuerbilanz.
+       account_positions: {"<konto>":"<taxonomie-position>"}, nur für Konten ohne Zuordnung.
+       resolution: {"prepared_on":"2027-03-01","adopted_on":"2027-03-15","place":"Berlin","other_reserves":0,"distribution":0}. Datum erst eintragen, wenn wirklich unterschrieben bzw. beschlossen wird; sonst null.
+  4. closing item --year YYYY --key <key> --status done --fingerprint <aus closing year>   Bestätigt, was nur ein Mensch beurteilen kann. Punkte mit check "books" löst nur die Buchung selbst. not_applicable verlangt --reason. package:<key> nur mit can_skip.
+  5. closing proposals --year YYYY, closing book --year YYYY --key <key>   Legt Eigenbeleg, fehlendes Konto und Entwurf an. Festschreiben wie jede Buchung: period preview, dann period lock, oder booking posting.
+  6. closing add --year YYYY --reason <grund>   Hält den Stand fest (ab dem ersten Stand mit --replaces-id).
+  7. closing file <id> --name jahresabschluss.pdf --out <datei>, unterschreiben lassen, document add, closing event add <id> --type approved_preparation ...
+  8. closing file <id> --name <datei aus packages[].files> --out <datei>, außerhalb einreichen, Protokoll mit document add ablegen, closing submit <id> --package <key> --submitted-on <datum> --document-id <uuid>
+closing file ohne <id> liefert mit --year den Entwurf, mit --submission-id das eingereichte Original. Die API sendet nichts an Behörden. Lesen braucht read, Schreiben die Rolle Inhaber und write/admin.
+Wirkung: read
+Berechtigung: Token-Scopes read
+Optionen:
+  --instance <url>
+  --context <string>
+  --json
+  --help
+  --h
+  --debug
+  --timeout-ms <integer>
+  --version
+  --year <integer>
+Beispiel:
+  openfibu closing year --instance http://localhost:3020
 
 ### closings
 
