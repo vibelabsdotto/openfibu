@@ -5,6 +5,9 @@ import {
   IsArray,
   IsIn,
   IsInt,
+  IsISO8601,
+  IsObject,
+  IsOptional,
   IsString,
   IsUUID,
   Matches,
@@ -77,4 +80,44 @@ export class ListClosingsDto {
   @Min(1900)
   @Max(9998)
   year?: number;
+}
+
+export const INPUT_KINDS = [
+  'answers',
+  'adjustments',
+  'deferrals',
+  'account_positions',
+  'resolution',
+] as const;
+export class ClosingYearDto {
+  @Transform(integer) @IsInt() @Min(1900) @Max(9998) year!: number;
+}
+export class ClosingYearFileDto extends ClosingYearDto {
+  @Matches(/^[\w.-]{1,120}$/) name!: string;
+}
+export class ClosingFileDto extends ClosingIdDto {
+  @Matches(/^[\w.-]{1,120}$/) name!: string;
+}
+/** Money in EUR as entered. answers and account_positions are merged into what
+ * is stored, null removes an entry; the other kinds replace it. */
+export class ClosingInputDto {
+  @IsIn(INPUT_KINDS) kind!: (typeof INPUT_KINDS)[number];
+  @IsObject() data!: Record<string, unknown>;
+}
+export class ClosingItemDto {
+  @IsString() @Matches(/^[a-z_:]{1,60}$/) key!: string;
+  @IsIn(['open', 'done', 'not_applicable']) status!:
+    'open' | 'done' | 'not_applicable';
+  @IsOptional() @IsString() @MaxLength(2000) reason?: string;
+  /** Fingerprint of the figures that were looked at. */
+  @IsOptional() @Matches(/^[a-f0-9]{64}$/) fingerprint?: string;
+}
+export class ClosingSubmissionDto {
+  @IsString() @Matches(/^[a-z_]{1,40}$/) package!: string;
+  @IsISO8601({ strict: true })
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  submitted_on!: string;
+  @IsUUID() document_id!: string;
+  @IsOptional() @IsString() @MaxLength(200) reference?: string;
+  @IsOptional() @IsString() @MaxLength(2000) note?: string;
 }

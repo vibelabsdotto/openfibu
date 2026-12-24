@@ -5,6 +5,7 @@ import {
   Get,
   Param,
   Post,
+  Put,
   Query,
   Res,
   UseGuards,
@@ -13,18 +14,66 @@ import type { Response } from 'express';
 import {
   ClosingDocumentIdDto,
   ClosingEventDto,
+  ClosingFileDto,
   ClosingIdDto,
+  ClosingInputDto,
+  ClosingItemDto,
+  ClosingSubmissionDto,
+  ClosingYearDto,
+  ClosingYearFileDto,
   CreateClosingDto,
   ListClosingsDto,
 } from './dto';
 import { ClosingsAccessGuard } from './closings-access.guard';
 import { ClosingsService } from './closings.service';
+import type { FileContent } from './annual-files';
+function send(response: Response, file: FileContent) {
+  response.setHeader('Content-Type', file.type);
+  response.setHeader('Cache-Control', 'no-store');
+  response.setHeader(
+    'Content-Disposition',
+    `attachment; filename="${file.name}"`,
+  );
+  response.send(file.content);
+}
+
 @Controller('v1/closings')
 @UseGuards(ClosingsAccessGuard)
 export class ClosingsController {
   constructor(private readonly service: ClosingsService) {}
   @Get() list(@Query() query: ListClosingsDto) {
     return this.service.list(query);
+  }
+  // Before :id, so that "years" is never read as an id.
+  @Get('years') currentYear() {
+    return this.service.year(null);
+  }
+  @Get('years/:year') year(@Param() params: ClosingYearDto) {
+    return this.service.year(params.year);
+  }
+  @Put('years/:year/inputs') input(
+    @Param() params: ClosingYearDto,
+    @Body() dto: ClosingInputDto,
+  ) {
+    return this.service.saveInput(params.year, dto);
+  }
+  @Put('years/:year/items') item(
+    @Param() params: ClosingYearDto,
+    @Body() dto: ClosingItemDto,
+  ) {
+    return this.service.saveItem(params.year, dto);
+  }
+  @Get('years/:year/files/:name') async yearFile(
+    @Param() params: ClosingYearFileDto,
+    @Res() response: Response,
+  ) {
+    send(response, await this.service.yearFile(params.year, params.name));
+  }
+  @Get('submissions/:id/files/:name') async submissionFile(
+    @Param() params: ClosingFileDto,
+    @Res() response: Response,
+  ) {
+    send(response, await this.service.submissionFile(params.id, params.name));
   }
   @Get(':id') get(@Param() params: ClosingIdDto) {
     return this.service.get(params.id);
@@ -41,6 +90,18 @@ export class ClosingsController {
     @Body() dto: ClosingEventDto,
   ) {
     return this.service.addEvent(params.id, dto);
+  }
+  @Post(':id/submissions') submit(
+    @Param() params: ClosingIdDto,
+    @Body() dto: ClosingSubmissionDto,
+  ) {
+    return this.service.submit(params.id, dto);
+  }
+  @Get(':id/files/:name') async file(
+    @Param() params: ClosingFileDto,
+    @Res() response: Response,
+  ) {
+    send(response, await this.service.file(params.id, params.name));
   }
   @Get(':id/documents/:documentId') async document(
     @Param() params: ClosingDocumentIdDto,

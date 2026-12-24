@@ -10,7 +10,6 @@ import { sql } from 'drizzle-orm';
 import { createHash, randomUUID } from 'node:crypto';
 import { readDocumentOriginal } from '../documents/document-storage';
 import { DatabaseService } from '../database/database.service';
-import type { DbExecutor } from '../common/audit';
 import { currentTenant, tenantId } from '../common/tenant';
 import {
   assertWorkflowRecordActive,
@@ -30,12 +29,25 @@ import {
   taxRuleVersionSetSupported,
 } from '../common/tax-cases';
 import { BilanzService } from '../bilanz/bilanz.service';
+import type { AnnualClosing } from '../annual-accounts/closing';
+import { writeAudit, type DbExecutor } from '../common/audit';
+import { today } from '../legal-forms/legal-forms.service';
+import {
+  closingDocuments,
+  closingFile,
+  type ClosingFile,
+  type FileContent,
+} from './annual-files';
+import { annualLabels, AnnualService, assetIssues } from './annual.service';
 import { readMonthlyTaxReport } from '../invoices/monthly-services/reporting';
 import { shapeRow, shapeRows } from '../ustva/row-shape';
 import {
   DECISION_KINDS,
   type ClosingDecisionDto,
   type ClosingEventDto,
+  type ClosingInputDto,
+  type ClosingItemDto,
+  type ClosingSubmissionDto,
   type CreateClosingDto,
   type ListClosingsDto,
 } from './dto';
@@ -84,6 +96,32 @@ interface Snapshot extends Record<string, unknown> {
   decisions: ClosingDecisionDto[];
   blocking_issues: Blocker[];
   originals: Array<Omit<Original, 'content_base64'>>;
+  /** Only in `annual-close`: the whole closing as it was frozen. */
+  annual?: AnnualClosing;
+}
+export interface ClosingSubmission {
+  id: string;
+  closing_id: string;
+  version: number;
+  kind: string;
+  recipient: string;
+  submitted_on: string;
+  document_id: string;
+  reference: string;
+  note: string;
+  replaces_id: string | null;
+  /** A later submission of the same package corrects this one. */
+  replaced: boolean;
+  files: Array<{ name: string; sha256: string; bytes: number }>;
+  created_by: string;
+  created_at: string;
+}
+interface FrozenFile {
+  name: string;
+  type: string;
+  sha256: string;
+  bytes: number;
+  content_base64: string;
 }
 export interface ClosingRecord {
   id: string;
@@ -144,7 +182,10 @@ function record(row: ClosingRecord): ClosingRecord {
 }
 @Injectable()
 export class ClosingsService {
-  constructor(private readonly database: DatabaseService) {}
+  constructor(
+    private readonly database: DatabaseService,
+    private readonly annual: AnnualService,
+  ) {}
   async list(query: ListClosingsDto) {
     const { page = 1, limit = 25 } = query;
     const offset = (page - 1) * limit;
@@ -177,6 +218,15 @@ export class ClosingsService {
   }
   async remove(id: string) {
     this.owner();
+    const submitted = await this.database.db.execute(
+      sql`select 1 from closing_submissions where tenant_id=${tenantId()} and closing_id=${id} limit 1`,
+    );
+    if (submitted.rows.length)
+      throw new ConflictException({
+        error: 'closing_submitted',
+        message:
+          'Aus diesem Stand wurde schon etwas eingereicht. Er bleibt erhalten.',
+      });
     return this.mutate(
       (tx) => removeWorkflowRecord(tx, 'closing', id, currentTenant().email),
       'Aus dem aktiven Abschlussworkflow entfernt; Originalstand bleibt erhalten.',
@@ -214,10 +264,16 @@ export class ClosingsService {
         (previous && previous.year !== dto.year)
       )
         throw new ConflictException({ error: 'closing_version_conflict' });
-      const result = await this.calculate(tx, dto.year, dto.decisions ?? []);
+      const version = (previous?.version ?? 0) + 1;
+      const result = await this.calculate(
+        tx,
+        dto.year,
+        dto.decisions ?? [],
+        version,
+      );
       const id = randomUUID();
       await tx.execute(sql`insert into closing_records(id,tenant_id,year,version,replaces_id,reason,created_by,snapshot,snapshot_hash,source_hash)
-    values(${id},${tenantId()},${dto.year},${(previous?.version ?? 0) + 1},${previous?.id ?? null},${dto.reason},${currentTenant().email},${JSON.stringify(result.snapshot)}::jsonb,${hash(result.snapshot)},${result.sourceHash})`);
+    values(${id},${tenantId()},${dto.year},${version},${previous?.id ?? null},${dto.reason},${currentTenant().email},${JSON.stringify(result.snapshot)}::jsonb,${hash(result.snapshot)},${result.sourceHash})`);
       if (result.snapshot.sources.bookings.length)
         await tx.execute(sql`insert into closing_sources(tenant_id,closing_id,booking_id)
     select ${tenantId()}::uuid,${id}::uuid,value::uuid from jsonb_array_elements_text(${JSON.stringify(result.snapshot.sources.bookings.map((b) => b.id))}::jsonb)`);
@@ -263,6 +319,8 @@ export class ClosingsService {
           tx,
           closing.year,
           closing.snapshot.decisions,
+          closing.version,
+          closing.snapshot.annual !== undefined,
         );
         if (
           current.sourceHash !== closing.source_hash ||
@@ -281,6 +339,233 @@ export class ClosingsService {
     values(${randomUUID()},${tenantId()},${id},${dto.type},${dto.document_id},${dto.reference},${dto.note},${currentTenant().email})`);
       return this.getFrom(tx, id);
     }, dto.note);
+  }
+
+  // -- guided closing of a fiscal year -------------------------------------
+
+  /** Live state of a year with its frozen versions and submissions. */
+  async year(wanted: number | null) {
+    return this.annual.read(async (tx) => {
+      const year = wanted ?? (await this.annual.defaultYear(tx));
+      const latest = await this.latestFrozen(tx, year);
+      const loaded = await this.annual.load(
+        tx,
+        year,
+        latest?.version ?? Number.MAX_SAFE_INTEGER,
+      );
+      if (!loaded.supported) return { year, ...loaded };
+      const { annual } = loaded;
+      const submissions = await this.submissions(tx, year);
+      const closing = latest && {
+        id: latest.id,
+        version: latest.version,
+        status: latest.status,
+        archived: latest.archived,
+        created_at: latest.created_at,
+        created_by: latest.created_by,
+        reason: latest.reason,
+        submission_ready: latest.snapshot.submission_ready === true,
+        blocking_issues: latest.snapshot.blocking_issues,
+        packages: latest.snapshot.annual!.packages,
+        documents: closingDocuments(latest.snapshot.annual!),
+        /** The books still say what this version says. */
+        current: hash(latest.snapshot.annual) === hash(annual),
+      };
+      const over = annual.period.to < today();
+      const { ebilanz, opening_ebilanz, ...rest } = annual;
+      const summary = (e: AnnualClosing['ebilanz']) => ({
+        taxonomy: e.taxonomy,
+        positions: e.positions,
+        issues: e.issues,
+      });
+      return {
+        year,
+        supported: true as const,
+        over,
+        labels: annualLabels,
+        ...rest,
+        ebilanz: summary(ebilanz),
+        opening_ebilanz: opening_ebilanz && summary(opening_ebilanz),
+        documents: closingDocuments(annual),
+        closing: closing ?? null,
+        submissions,
+        next: nextStep(annual, closing ?? null, submissions, over),
+      };
+    });
+  }
+  async saveInput(year: number, dto: ClosingInputDto) {
+    await this.annual.saveInput(year, dto);
+    return this.year(year);
+  }
+  async saveItem(year: number, dto: ClosingItemDto) {
+    await this.annual.saveItem(year, dto);
+    return this.year(year);
+  }
+  async yearFile(year: number, name: string): Promise<FileContent> {
+    const annual = await this.annual.read(
+      async (tx) => (await this.annual.supported(tx, year)).annual,
+    );
+    return this.required(
+      closingFile(annual, name, { draft: true, created: new Date() }),
+    );
+  }
+  async file(id: string, name: string): Promise<FileContent> {
+    const closing = await this.get(id);
+    return this.required(this.frozenFile(closing, name));
+  }
+  private frozenFile(closing: ClosingRecord, name: string) {
+    const { annual } = closing.snapshot;
+    return annual
+      ? closingFile(annual, name, {
+          draft: false,
+          created: new Date(closing.created_at),
+        })
+      : Promise.resolve(null);
+  }
+  private async required(file: Promise<FileContent | null>) {
+    const found = await file;
+    if (!found) throw new NotFoundException({ error: 'not_found' });
+    return found;
+  }
+  async submissionFile(id: string, name: string): Promise<FileContent> {
+    const result = await this.database.db.execute(
+      sql`select snapshot, snapshot_hash from closing_submissions
+        where tenant_id=${tenantId()} and id=${id}`,
+    );
+    const row = result.rows[0] as
+      { snapshot: { files: FrozenFile[] }; snapshot_hash: string } | undefined;
+    const file = row?.snapshot.files.find((f) => f.name === name);
+    if (!row || !file) throw new NotFoundException({ error: 'not_found' });
+    if (hash(row.snapshot) !== row.snapshot_hash)
+      throw new ConflictException({ error: 'closing_evidence_invalid' });
+    return {
+      name,
+      type: file.type,
+      content: Buffer.from(file.content_base64, 'base64'),
+    };
+  }
+  /** Records what was handed in. Nothing is sent from here. */
+  async submit(id: string, dto: ClosingSubmissionDto) {
+    this.owner();
+    const year = await this.mutate(async (tx) => {
+      const identity = await this.getFrom(tx, id);
+      await this.lock(tx, identity.year);
+      await assertWorkflowRecordActive(tx, 'closing', id);
+      const closing = await this.getFrom(tx, id);
+      const { annual } = closing.snapshot;
+      const refuse = (error: string, message: string, extra = {}) => {
+        throw new ConflictException({ error, message, ...extra });
+      };
+      if ((await this.latest(tx, closing.year))?.id !== id)
+        refuse(
+          'closing_stale',
+          'Es gibt einen neueren Stand. Bitte dort eintragen.',
+        );
+      const pack = annual?.packages.find((p) => p.key === dto.package);
+      if (!annual || !pack) throw new NotFoundException({ error: 'not_found' });
+      if (closing.status !== 'approved_preparation')
+        refuse(
+          'closing_not_signed',
+          'Zuerst den unterschriebenen Jahresabschluss ablegen.',
+        );
+      if (!pack.ready)
+        refuse(
+          'closing_package_not_ready',
+          pack.needed
+            ? pack.missing.join(' ')
+            : 'Diese Unterlage wird für das Jahr nicht gebraucht.',
+          { missing: pack.missing },
+        );
+      if (dto.submitted_on <= annual.period.to || dto.submitted_on > today())
+        throw new BadRequestException({
+          error: 'closing_submission_date',
+          message:
+            'Das Datum muss nach dem Geschäftsjahr und darf nicht in der Zukunft liegen.',
+        });
+      const earlier = (await this.submissions(tx, closing.year)).filter(
+        (s) => s.kind === pack.key && !s.replaced,
+      );
+      if (earlier.some((s) => s.closing_id === id))
+        refuse(
+          'closing_already_submitted',
+          'Diese Unterlage ist schon eingereicht. Eine Korrektur braucht einen neuen Stand.',
+        );
+      const original = await this.original(tx, dto.document_id);
+      await this.storeOriginal(tx, id, original);
+      const files: FrozenFile[] = [];
+      for (const { name } of pack.files) {
+        const file = await this.required(this.frozenFile(closing, name));
+        files.push({
+          name,
+          type: file.type,
+          sha256: createHash('sha256').update(file.content).digest('hex'),
+          bytes: file.content.length,
+          content_base64: file.content.toString('base64'),
+        });
+      }
+      const snapshot = {
+        closing_id: id,
+        closing_version: closing.version,
+        closing_snapshot_hash: closing.snapshot_hash,
+        package: pack,
+        form: annual.forms.find((f) => f.key === pack.key) ?? null,
+        files,
+      };
+      const submission = randomUUID();
+      const actor = currentTenant().email;
+      const values = {
+        recipient: pack.recipient,
+        kind: pack.key,
+        submitted_on: dto.submitted_on,
+        document_id: dto.document_id,
+        reference: dto.reference?.trim() ?? '',
+        note: dto.note?.trim() ?? '',
+        replaces_id: earlier.at(-1)?.id ?? null,
+      };
+      await tx.execute(sql`insert into closing_submissions(id,tenant_id,closing_id,recipient,kind,submitted_on,document_id,reference,note,snapshot,snapshot_hash,replaces_id,created_by)
+        values(${submission},${tenantId()},${id},${values.recipient},${values.kind},${values.submitted_on},${values.document_id},${values.reference},${values.note},${JSON.stringify(snapshot)}::jsonb,${hash(snapshot)},${values.replaces_id},${actor})`);
+      await writeAudit(tx, {
+        actor,
+        action: 'closing.submission.record',
+        entity: 'closing',
+        entityId: id,
+        reason: `Jahresabschluss ${closing.year}: ${pack.title}`,
+        after: { id: submission, ...values, snapshot_hash: hash(snapshot) },
+      });
+      return closing.year;
+    }, dto.note || 'Einreichung festgehalten');
+    return this.year(year);
+  }
+  private async submissions(
+    tx: DbExecutor,
+    year: number,
+  ): Promise<ClosingSubmission[]> {
+    const result = await tx.execute(
+      sql`select s.id, s.closing_id, c.version, s.kind, s.recipient,
+          s.submitted_on::text as submitted_on, s.document_id, s.reference, s.note,
+          s.replaces_id, s.created_by, s.created_at,
+          exists(select 1 from closing_submissions n where n.tenant_id=s.tenant_id and n.replaces_id=s.id) as replaced,
+          (select jsonb_agg(f - 'content_base64') from jsonb_array_elements(s.snapshot->'files') f) as files
+        from closing_submissions s
+        join closing_records c on c.tenant_id=s.tenant_id and c.id=s.closing_id
+        where s.tenant_id=${tenantId()} and c.year=${year}
+        order by s.created_at, s.id`,
+    );
+    return (result.rows as ClosingSubmission[]).map((s) => ({
+      ...s,
+      files: s.files ?? [],
+      created_at: new Date(s.created_at).toISOString(),
+    }));
+  }
+  /** Newest version of the guided closing. */
+  private async latestFrozen(tx: DbExecutor, year: number) {
+    const result = await tx.execute(
+      sql`select c.id from closing_records c where c.tenant_id=${tenantId()} and c.year=${year}
+        and c.snapshot->>'artifact_type'='annual-close'
+        order by c.version desc limit 1`,
+    );
+    const row = result.rows[0] as { id: string } | undefined;
+    return row ? this.getFrom(tx, row.id) : null;
   }
   private owner() {
     if (currentTenant().role !== 'owner')
@@ -316,7 +601,12 @@ export class ClosingsService {
     tx: DbExecutor,
     year: number,
     decisions: ClosingDecisionDto[],
+    version: number,
+    /** A stored preparation from before the guided closing stays one. */
+    guided = true,
   ) {
+    const loaded = guided ? await this.annual.load(tx, year, version) : null;
+    const annual = loaded?.supported ? loaded.annual : null;
     const adapter = new Proxy(this.database, {
       get(_target, key) {
         if (key === 'db') return tx;
@@ -335,10 +625,8 @@ export class ClosingsService {
     const sourcesResult = await tx.execute(
       sql`select closing_live_sources(${tenantId()}::uuid,${year}) as sources, current_date::text as today`,
     );
-    const { sources: liveSources, today } = sourcesResult.rows[0] as {
-      sources: Sources;
-      today: string;
-    };
+    const { sources: liveSources, today: databaseDay } = sourcesResult
+      .rows[0] as { sources: Sources; today: string };
     // Later optional columns count only with a set value (see ustva/row-shape).
     const sources: Sources = {
       ...liveSources,
@@ -443,7 +731,7 @@ export class ClosingsService {
       })),
     };
     const blockers: Blocker[] = [
-      ...assets.reconciliation.blocking_issues,
+      ...(annual ? assetIssues(assets) : assets.reconciliation.blocking_issues),
       ...captureBlockers,
       ...monthly.blocking_issues.map((issue) => ({
         code: issue.reason,
@@ -454,14 +742,17 @@ export class ClosingsService {
     ];
     const add = (code: string, action: string, ids?: string[]) =>
       blockers.push({ code, action, ...(ids?.length ? { ids } : {}) });
-    if (to >= today)
+    if (to >= (annual ? today() : databaseDay))
       add(
         'fiscal_year_incomplete',
         'Erst nach dem tatsächlichen Geschäftsjahresende und vollständiger Erfassung freigeben.',
       );
     if (
       trial.totals.soll !== trial.totals.haben ||
-      balance.aktiva.total !== balance.passiva.total
+      // The older balance sheet does not know the use of the result.
+      (annual
+        ? annual.statements.issues.some((i) => i.code === 'balance_mismatch')
+        : balance.aktiva.total !== balance.passiva.total)
     )
       add(
         'journal_difference',
@@ -487,12 +778,24 @@ export class ClosingsService {
         'mapping_review_required',
         'Ein eindeutiger SKR04-Kontenrahmen ist erforderlich.',
       );
-    if (trial.accounts.some((a) => a.kind === 'neutral' && a.balance !== 0))
+    // The guided closing replaces the free decisions below by its work list,
+    // knows every account and carries results forward by itself.
+    for (const item of annual?.items ?? [])
+      if (item.status === 'open' && item.key !== 'adopted')
+        add(
+          `closing_item_open:${item.key}`,
+          [`${item.title}.`, ...item.missing].join(' '),
+        );
+    if (
+      !annual &&
+      trial.accounts.some((a) => a.kind === 'neutral' && a.balance !== 0)
+    )
       add(
         'unclassified_balance',
         'Nicht zugeordnete Abschluss-/Statistikkonten fachlich abstimmen.',
       );
     if (
+      !annual &&
       opening.accounts.some(
         (a) => (a.kind === 'ertrag' || a.kind === 'aufwand') && a.balance !== 0,
       )
@@ -514,7 +817,7 @@ export class ClosingsService {
       result: income.ergebnis,
       reserve: reserve.zufuehrung,
     };
-    for (const kind of DECISION_KINDS) {
+    for (const kind of annual ? [] : DECISION_KINDS) {
       const decision = sortedDecisions.find((d) => d.kind === kind);
       if (!decision)
         add(
@@ -682,10 +985,11 @@ export class ClosingsService {
         'Kein automatischer Vortrag in das kumulative Journal. Zuständige Person muss Abschluss und tatsächliche Eröffnungsbuchungen abstimmen.',
     };
     const snapshot: Snapshot = {
-      artifact_type: 'annual-close-preparation',
-      completed_hgb: false,
-      submission_ready: false,
-      taxonomy: null,
+      artifact_type: annual ? 'annual-close' : 'annual-close-preparation',
+      completed_hgb: !!annual?.accounts_ready && !blockers.length,
+      submission_ready: !!annual?.submission_ready && !blockers.length,
+      taxonomy: annual?.ebilanz.taxonomy ?? null,
+      ...(annual ? { annual } : {}),
       tenant_id: tenantId(),
       year,
       calculator_version: CALCULATOR_VERSION,
@@ -706,14 +1010,18 @@ export class ClosingsService {
       decisions: sortedDecisions,
       originals: manifest,
       blocking_issues: blockers,
-      remaining_requirements: [
-        'actual_fiscal_and_opening_evidence',
-        'statutory_hgb_presentation_and_approval',
-        'actual_closing_opening_and_appropriation_postings',
-        'structured_tax_reconciliation',
-        'official_versioned_taxonomy_and_validation',
-        'disclosure_artifacts',
-      ],
+      remaining_requirements: annual
+        ? annual.packages
+            .filter((p) => p.needed && !p.ready)
+            .map((p) => `package:${p.key}`)
+        : [
+            'actual_fiscal_and_opening_evidence',
+            'statutory_hgb_presentation_and_approval',
+            'actual_closing_opening_and_appropriation_postings',
+            'structured_tax_reconciliation',
+            'official_versioned_taxonomy_and_validation',
+            'disclosure_artifacts',
+          ],
     };
     return {
       snapshot,
@@ -728,6 +1036,7 @@ export class ClosingsService {
         sources,
         monthly_services: monthly,
         booking_capture: bookingCapture,
+        ...(annual ? { annual } : {}),
       }),
     };
   }
@@ -821,3 +1130,78 @@ export class ClosingsService {
     }
   }
 }
+
+export interface NextStep {
+  title: string;
+  text: string;
+  link: string;
+  command: string;
+}
+/** The one thing to do now. */
+export function nextStep(
+  annual: AnnualClosing,
+  closing: {
+    id: string;
+    status: ClosingRecord['status'];
+    archived: boolean;
+    current: boolean;
+    packages: AnnualClosing['packages'];
+  } | null,
+  submissions: readonly ClosingSubmission[],
+  over: boolean,
+): NextStep | null {
+  const y = annual.period.year;
+  const page = '/bookkeeping?tab=closing';
+  // Without the resolution the accounts can be signed, but not deposited.
+  const open = annual.items.find((i) => i.status === 'open');
+  if (open)
+    return {
+      title: open.title,
+      text: open.missing[0] ?? '',
+      link: open.link,
+      command: open.command,
+    };
+  if (!over)
+    return {
+      title: 'Geschäftsjahr abwarten',
+      text: `Der Abschluss geht erst nach dem ${annual.period.to.split('-').reverse().join('.')}.`,
+      link: page,
+      command: `openfibu closing year --year ${y}`,
+    };
+  if (
+    !closing ||
+    !closing.current ||
+    closing.archived ||
+    closing.status === 'rejected'
+  )
+    return {
+      title: 'Stand festhalten',
+      text: closing
+        ? 'Der alte Stand gilt nicht mehr. Halte einen neuen Stand fest.'
+        : 'Alles ist geprüft. Halte den Abschluss jetzt fest.',
+      link: page,
+      command: closing
+        ? `openfibu closing create --year ${y} --replaces ${closing.id} --reason "<grund>"`
+        : `openfibu closing create --year ${y} --reason "Jahresabschluss ${y}"`,
+    };
+  if (closing.status !== 'approved_preparation')
+    return {
+      title: 'Unterschreiben und ablegen',
+      text: 'Drucke den Jahresabschluss, unterschreibe ihn und lade ihn hoch.',
+      link: page,
+      command: `openfibu closing event ${closing.id} --type approved_preparation --document-id <beleg> --reference "<zeichen>" --note "<text>"`,
+    };
+  const done = new Set(
+    submissions.filter((s) => s.closing_id === closing.id).map((s) => s.kind),
+  );
+  const pack = closing.packages.find((p) => p.needed && !done.has(p.key));
+  if (pack)
+    return {
+      title: `Einreichen: ${pack.title}`,
+      text: pack.ready ? pack.steps[0] : pack.missing[0],
+      link: page,
+      command: `openfibu closing submit ${closing.id} --package ${pack.key} --submitted-on <datum> --document-id <protokoll>`,
+    };
+  return null;
+}
+export type { ClosingFile };
