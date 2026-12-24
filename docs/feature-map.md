@@ -63,8 +63,8 @@ Seitenleiste: Übersicht, Rechnungen, Belege, Umsätze, Buchhaltung, Steuern, Ko
 | Feature | Ort | Zugang | Abnahmekriterium |
 | --- | --- | --- | --- |
 | Umsatzsteuervoranmeldung (Tab Umsatzsteuer, Standard) mit Monats- oder Quartalswahl, Prüfung, Abgabe | `/reports`, `components/taxes/ustva-table.tsx`, `ustva-review.tsx`, `ustva-filing.tsx` | Login | Zeitraum wählbar; Tabelle zeigt Kennzahlen; Prüfung nennt fehlende Voraussetzungen; Abgabeakte wird nicht still ersetzt |
-| Bilanz und GuV (`?tab=balance`) | `balance-section.tsx` | Login | Werte stimmen mit `openfibu --json reports` überein |
-| EÜR (`?tab=euer`) | `euer-section.tsx` | Login | Summen stimmen mit `openfibu --json` EÜR-Ausgabe überein |
+| Bilanz und GuV (`?tab=balance`), mit Profil nur bei Bilanz | `balance-section.tsx` | Login | Werte stimmen mit `openfibu --json reports` überein |
+| EÜR (`?tab=euer`), mit Profil nur ohne Bilanz | `euer-section.tsx` | Login | Summen stimmen mit `openfibu --json` EÜR-Ausgabe überein |
 | Z3-Export (`?tab=z3`) | `z3-export-section.tsx` | Login | Export startet und liefert Datei oder maschinenlesbaren Ablehnungsgrund |
 
 ### Kontakte und Produkte
@@ -79,6 +79,7 @@ Seitenleiste: Übersicht, Rechnungen, Belege, Umsätze, Buchhaltung, Steuern, Ko
 | Feature | Ort | Zugang | Abnahmekriterium |
 | --- | --- | --- | --- |
 | Unternehmen: Stammdaten, Logo, Profil | `/settings/company`, `components/company-data/company-profile-settings.tsx`, `editor-logo.tsx` | Login, Admin | Änderung speichern, neu laden, Wert bleibt |
+| Unternehmensform ab Datum, Beteiligte | `/settings/company`, `components/company-data/legal-form-settings.tsx` | Login; ändern nur Inhaber | „Änderungen ansehen“ zeigt alt und neu; nach dem Speichern steht ein späterer Stand als „Geplant“ in der Liste; stimmt mit `openfibu company profile` überein |
 | Benutzer und Zugriff: Benutzer, Einladungen | `/settings/users`, `components/settings/users-settings.tsx`, `invitations-list.tsx` | Login, Inhaber | Einladung erscheint als offen; Rolle owner oder member sichtbar |
 | Bankzugänge mit write-only FinTS-Zugangsdaten (Anmeldename, PIN) | `/settings/banking`, `banking-settings.tsx`, `bank-credentials-dialog.tsx` | Login, Inhaber; nie per Token | Nach dem Speichern zeigt die Karte "verschlüsselt hinterlegt (seit …)"; weder Seite noch `GET /v1/banking/connections` enthalten Anmeldename oder PIN; Löschen setzt den Status auf "Nicht hinterlegt" |
 | API-Tokens | `/settings/tokens`, `components/token-settings.tsx` | Login | Token mit Scope und Ablauf anlegen; Klartext nur einmal sichtbar; Widerruf setzt `revokedAt` |
@@ -90,6 +91,8 @@ Seitenleiste: Übersicht, Rechnungen, Belege, Umsätze, Buchhaltung, Steuern, Ko
 | --- | --- | --- | --- |
 | Anmelden, lokal mit Dev-Zugang | `/sign-in`, `components/dev-login.tsx` | offen | Mit Session leitet `/sign-in` auf `/` um; Dev-Zugang-Block nur im Vite-Dev-Modus |
 | Erstbesitzer anlegen | `/bootstrap`, `bootstrap-form.tsx` | offen, nur solange kein Inhaber existiert | Nach Anlage ist die Seite nicht mehr nutzbar |
+| Einrichtung: Unternehmensform, Firmenprofil, Steuern, Beteiligte, Buchführung | `/onboarding`, `components/onboarding/onboarding.tsx` | Login, Inhaber | Öffnet sich im leeren Mandanten nach der Anmeldung von selbst, nach „Später“ oder „Fertig“ nicht mehr. Entwurf übersteht Neuladen. „Fertig“ zeigt den gespeicherten Stand. Mandanten mit Daten bekommen nur einen Hinweis auf der Übersicht |
+| Eigenes Unternehmen registrieren, E-Mail bestätigen | `/sign-up`, `/confirm-email` | offen, nur mit `HOSTED_SIGN_UP=true` | Ohne Mailversand direkt angemeldet auf `/onboarding`; mit Mailversand erst nach dem Link |
 | Registrierung, Einladung annehmen, Passwort zurücksetzen | `/sign-up`, `/accept-invitation`, `/reset-password` | offen mit Token | Ungültiger Token zeigt klare Fehlermeldung statt leerer Seite |
 | Gesundheitsprüfung | `/health` (Web), `GET :3120/health` (API) | offen | Web 200, `/v1/health` bestätigt API und Datenbank, API `ok:true, db:true` |
 | Fehlerseite und unbekannte URL | `components/error-page.tsx`, `routes/__root.tsx` | automatisch | Erzwungener Fehler bietet Wiederholen an. Eine unbekannte URL liefert HTTP 404. |
@@ -117,7 +120,7 @@ Gleicher Fachvertrag wie Web und CLI, definiert in `docs/CONTRACT.md`. Abnahme: 
 | Bereich | Ressourcen (Controller) | Zugang |
 | --- | --- | --- |
 | Stammdaten | `contacts`, `articles`, `categories`, `number-ranges`, `skr`, `asset-categories` | Token read bzw. write |
-| Unternehmen | `legal-forms`, `company-profile`, `company-partners` | Token read, Schreiben Owner-Token write und admin |
+| Unternehmen | `legal-forms`, `company-profile`, `company-partners`, `company-setup` | Token read, Schreiben Owner-Token write und admin |
 | Belege und Rechnungen | `documents`, `invoices`, `quotes`, `invoice-templates`, `reminders`, `open-items` | Token read bzw. write |
 | Bank | `bank-accounts`, `banking` | Owner-Token read/write für Status, Verbindungen, Sync mit hinterlegten Zugangsdaten, Freigabe-Polling, Importe und Commit; Zugangsdaten, Einrichtung, Kontenzuordnung und TAN nur Web-Session |
 | Buchhaltung | `bookings`, `assets`, `periods`, `closings` | Token write, Sperren Admin |

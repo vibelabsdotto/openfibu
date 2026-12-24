@@ -121,6 +121,10 @@ Rechnungsbetrag, bereits buchhalterisch realisierter Betrag und Zahlungsstand si
 
 **Tätigkeit** (Gewerbe, freier Beruf, Vermögensverwaltung …) ist unabhängig von der Form und entscheidet zum Beispiel über die Gewerbesteuer. **Beteiligte** sind Inhaber, Gesellschafter, Mitglieder, Wohnungseigentümer oder stille Beteiligte. **Vollhafter** haften unbegrenzt, **Kommanditisten** nur mit ihrer Haftsumme. **Rumpfjahr** ist ein Geschäftsjahr mit weniger als zwölf Monaten.
 
+**Einrichtung** ist der geführte Ablauf nach der ersten Anmeldung. Er speichert Unternehmensprofil, Firmenprofil und Beteiligte zusammen. **Firmenprofil** ist der eigene Kontakt mit Name, Anschrift und Steuernummern, der auf Rechnungen steht.
+
+**Mandant** ist ein Unternehmen mit eigenen Daten auf einem Server. **Selbst gehostet** heißt ein Mandant je Server, **gehostet** ein Mandant je Registrierung.
+
 ## Zusammenspiel
 
 Es gibt keine verbindliche Reihenfolge für die Erfassung in der Software. Häufig liegt zunächst eine Rechnung vor, später die Zahlung. Die Banktransaktion kann aber auch vor dem zugehörigen Beleg importiert werden.

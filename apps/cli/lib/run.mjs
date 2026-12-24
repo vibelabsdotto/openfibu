@@ -13,6 +13,7 @@ import { REMINDER_HELP } from './reminder-commands.mjs';
 import { PERIOD_HELP } from './period-commands.mjs';
 import { OVERVIEW_HELP } from './overview-commands.mjs';
 import { ADMIN_HELP } from './admin-commands.mjs';
+import { COMPANY_HELP } from './company-commands.mjs';
 import { BANK_HELP } from './bank-commands.mjs';
 
 export const HANDLERS = {
@@ -65,6 +66,8 @@ HELP['invoice tax-supplement'] = `${INVOICE_PDF_HELP}\n\n${TAX_SUPPLEMENT_HELP}`
 HELP['invoice tax-supplement draft'] = TAX_SUPPLEMENT_DRAFT_HELP;
 HELP.closing = CLOSING_HELP;
 HELP.bank = BANK_HELP;
+HELP.company = COMPANY_HELP;
+HELP['legal-forms'] = COMPANY_HELP;
 HELP['bank import'] = BANK_HELP;
 HELP['invoice-template'] = INVOICE_TEMPLATE_HELP;
 HELP['invoice service-event'] = MONTHLY_SERVICE_HELP;

@@ -190,6 +190,21 @@ Firma und Person werden bei `contact add` und `contact update` verschachtelt ges
 
 Achtung bei anderen `contact update`-Aufträgen: Mit einem Firmenfeld wird `company_details` vollständig ersetzt; mit einem Personenfeld wird `person_details` vollständig ersetzt. Ausgelassene Detailwerte werden gelöscht bzw. auf Standardwerte zurückgesetzt. Alle zu erhaltenden Steuer-, Bank- und übrigen Detailwerte ausdrücklich mitsenden. Ein bereits gespeichertes Logo erhält die API bei Firmenupdates ohne `logo_path`. Ohne Details-Flags bleibt das jeweilige Objekt unverändert. Vorher `contact show '<kontakt-id>' --json` prüfen und nachher erneut rücklesen; parallele Änderungen vermeiden. Die CLI führt kein automatisches GET/Merge/PUT aus.
 
+### Unternehmensform und Beteiligte
+
+```sh
+openfibu legal-forms --json
+openfibu company profile --json
+# Vorschau, schreibt nichts:
+openfibu company profile set --valid-from 2026-01-01 --legal-form ug --share-capital 1000 --dry-run
+# Danach denselben Befehl ohne --dry-run. Beteiligte einzeln:
+openfibu company partner add --role shareholder --name "Beispiel Person" --contribution 1000
+# Leeres Unternehmen in einem Schritt:
+openfibu company setup --file einrichtung.json
+```
+
+Regeln, Vorschläge und nötige Konten kommen aus der API. Ein Wechsel der Form ist ein neuer Stand mit neuem `--valid-from`.
+
 ### Firmenlogo hochladen
 
 ```sh

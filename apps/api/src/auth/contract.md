@@ -13,7 +13,7 @@ This contract describes the current server controls. Local tests do not establis
 
 ## Application authorization
 
-The real AppModule registers AuthGuard globally before the business throttler. Only `/health`, `GET /v1/users/status`, `POST /v1/users/bootstrap`, `POST /v1/users/register` and `POST /v1/users/accept-invitation` are public Nest routes. Better Auth endpoints use their own verifier and the shared raw-handler security middleware.
+The real AppModule registers AuthGuard globally before the business throttler. Only `/health`, `GET /v1/users/status`, `POST /v1/users/bootstrap`, `POST /v1/users/register`, `POST /v1/users/sign-up`, `POST /v1/users/sign-up/confirm` and `POST /v1/users/accept-invitation` are public Nest routes. Better Auth endpoints use their own verifier and the shared raw-handler security middleware.
 
 | Operation | Session | API token |
 | --- | --- | --- |
@@ -21,7 +21,7 @@ The real AppModule registers AuthGuard globally before the business throttler. O
 | Ordinary business write | Active member or owner | Active bound member or owner and `write` scope |
 | `/v1/users` list/invite/update, `/v1/users/invitations` list/revoke | Active owner only | Owner role, `admin` plus `read` (GET) or `write` (POST/PATCH/DELETE) |
 | `PATCH /v1/users/registration` | Active owner only | Rejected (`session_required`), including admin tokens |
-| `GET /v1/users/status`, `POST /v1/users/bootstrap`, `POST /v1/users/register` | Public | Public |
+| `GET /v1/users/status`, `POST /v1/users/bootstrap`, `POST /v1/users/register`, `POST /v1/users/sign-up`, `POST /v1/users/sign-up/confirm` | Public | Public |
 | `/v1/periods` and `/v1/export` | Active owner only | Owner role, method scope and `admin` |
 | `POST /v1/tokens` | Active session, members cannot request `admin` | Owner role, `write` and `admin`; new scopes within the caller's scopes, expiry not after the caller's |
 | `GET /v1/tokens` | Members see own metadata, owners see tenant metadata | `read`, own metadata unless owner with `admin` |
@@ -31,11 +31,12 @@ Domain controllers may enforce additional authorization. A newly created control
 
 ## Invitations and account changes
 
-- `GET /v1/users/status` is public and returns only `{firstUserAvailable, registrationOpen}`. `firstUserAvailable` is true only while the seeded tenant (first row by `created_at`, like every public tenant resolution) has zero users; no tenant means false. `registrationOpen` is the tenant's `tenant_settings.registration_open` (migration 0052), false when the row is absent. The endpoint never exposes user lists, emails or counts.
+- `GET /v1/users/status` is public and returns only `{firstUserAvailable, registrationOpen, companySignUp, passwordReset}`. `firstUserAvailable` is true only while the seeded tenant (first row by `created_at`, like every public tenant resolution) has zero users; no tenant means false. `registrationOpen` is the tenant's `tenant_settings.registration_open` (migration 0052), false when the row is absent. The endpoint never exposes user lists, emails or counts.
 - `POST /v1/users/bootstrap` is public and accepts `email`, optional `name` (max 100) and a 12..128-character `password` — exactly the invitation-redemption policy. It works only while the seeded tenant has zero users: one transaction locks the tenant row `FOR UPDATE` and rechecks zero users under the lock, so it cannot race the operator's first-owner invitation or a concurrent bootstrap; any existing user (member or disabled) yields `bootstrap_taken` (409). A duplicate email yields `user_exists` (409). It creates the owner through the same `hashPassword` + local credential issuer path as invitation redemption and records `user.bootstrap_owner` with reason `public-bootstrap`. The 201 response mirrors the user DTO (`id`, `email`, `name`, `role`, `disabled`, `created_at`); no session or token is returned.
 - `POST /v1/users/register` is public with the same body and policy. It is rejected with `registration_closed` (403) unless the owner set `registrationOpen=true`. It creates a non-owner member with exactly the invitation-redemption defaults (role `member`, `email_verified` false, name defaulting to the email local-part) and records `user.registered_public`. No session is returned.
+- `POST /v1/users/sign-up` is public with the same body and works only with the operator setting `HOSTED_SIGN_UP=true` (otherwise `sign_up_disabled`, 403). It creates a separate tenant with its owner, standard accounts and cash account in one transaction and records `user.signed_up`. With a mail sender it only stores a digest and the password hash in `verification` and mails a `vas_` link (24 hours, single use, three mails per address and hour); `POST /v1/users/sign-up/confirm` creates the tenant and marks the address as verified. The answer does not reveal whether an address is known. Both share a limit of ten calls per IP and hour per process. No session is returned.
 - `PATCH /v1/users/registration` requires an active owner session (API tokens rejected with `session_required`, unlike the other owner-only user endpoints), accepts exactly `{registrationOpen: boolean}` with strict validation, upserts `tenant_settings` under the tenant lock and records `tenant.registration_policy_changed` with before/after values. Response is `{registrationOpen}`.
-- The invitation flow is unchanged: invitations remain the owner-controlled path for adding users and the operator path for the first owner remains `OPERATOR.md`. Registration never grants the owner role and never bypasses the last-owner protections.
+- The invitation flow is unchanged: invitations remain the owner-controlled path for adding users and the operator path for the first owner remains `OPERATOR.md`. Joining through `register` never grants the owner role and never bypasses the last-owner protections.
 
 - `POST /v1/users/invite` accepts `email` and optional `role`, either `member` or `owner`. It returns `id`, `email`, `invite_token` and `expires_at` once. The token format is `vai_<64 lowercase hexadecimal characters>`.
 - Only the invitation digest is stored under `invite:<sha256>` in the existing `verification` table. Ordinary invitations expire after 24 hours. Their existing untagged payload remains `{email, tenantId, role, inviterId}`. Issuance requires an owner session or an owner's API token with `admin` and `write`; redemption locks and verifies the inviter as an active same-tenant owner.
