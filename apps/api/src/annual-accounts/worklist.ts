@@ -779,7 +779,14 @@ export function buildWorkList(input: WorkListInput): WorkItem[] {
               ...(r?.adopted_on
                 ? [{ label: 'Datum', text: r.adopted_on }]
                 : []),
-              { label: 'Auf neue Rechnung', amount: input.carried_forward },
+              ...(hasPartners(traits)
+                ? []
+                : [
+                    {
+                      label: 'Auf neue Rechnung',
+                      amount: input.carried_forward,
+                    },
+                  ]),
             ],
             missing: [
               ...(r?.adopted_on

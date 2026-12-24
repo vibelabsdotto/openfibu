@@ -9,6 +9,7 @@ Two stages share the same tables, versions, events and hashes. The guided closin
 - `period`, `company`, `partners`, `statements` (§§ 266, 275 HGB), `previous_statements`, `asset_schedule`, `size`, `notes`, `taxes`, `reserve`, `resolution`, `carried_forward`
 - `items`: work list. `status` is `open`, `done` or `not_applicable`. `check:'books'` is settled only by the books, `check:'person'` by a confirmation with the current `fingerprint`. A confirmation lapses when its figures change (`changed:true`).
 - `choices`: last days of the fiscal years ending in the year, empty for a single one
+- `labels.resolution`: what the form for signature and resolution asks for this legal form
 - `traits`, `partner_income` (owners and partners), `charity` (areas of a charitable body)
 - `links`, `earlier`: only where a fiscal year does not stand alone. `links.assessment` is the period taxed together with `final` on its last fiscal year, `links.vat` the calendar year of the VAT return or null, `links.liquidation` the winding up. `earlier` holds what the fiscal years before contribute to the same assessment.
 - `questions`, `answers`, `suggestions` (previous year, never applied by itself), `deferrals`, `adjustments`, `account_positions`, `position_options`
@@ -23,7 +24,7 @@ Amounts are minor units in the response and EUR in `inputs`.
 2. `PUT years/:year/items` `{key,status,reason?,fingerprint?}`. `not_applicable` needs a reason. `package:<key>` only where `can_skip`.
 3. `POST years/:year/proposals/:key` creates own voucher, missing account and draft. Posting stays with the period lock. Taxes wait for everything before them, the reserve waits for the taxes. A reserve draft of the use of the result shows up as `draft` with its `booking_id`; a second one is refused (`409 closing_proposal_draft`, in a race `409 closing_proposal_changed`).
 4. `POST /v1/closings` `{year,ends_on?,reason,replaces_id?}` freezes the year. The snapshot carries `annual`, including all file contents' source data.
-5. `POST :id/events` `approved_preparation` records the signed annual accounts. Refused while anything is open or once the figures differ.
+5. `POST :id/events` `approved_preparation` records the signed annual accounts. Refused while anything is open or once the figures differ. A changed readiness of packages alone does not block it.
 6. `POST :id/submissions` `{package,submitted_on,document_id,reference?,note?}` freezes the handed-in files and the evidence. Needs the signature and a ready package. A submission of a newer version marks the older one `replaced`. A version with a submission cannot be deleted.
 
 Files: `years/:year/files/:name` (draft), `:id/files/:name` (frozen version), `submissions/:id/files/:name` (as handed in, hash-checked).

@@ -37,7 +37,7 @@ export const ANNUAL_CLOSING_ROUTES = {
   'closing input': { method: 'PUT', path: base, extraFlags: ['year', 'ends-on', 'kind', 'data'], required: ['year', 'kind', 'data'], permissions: write },
   'closing item': { method: 'PUT', path: base, extraFlags: ['year', 'ends-on', 'key', 'status', 'reason', 'fingerprint'], required: ['year', 'key', 'status'], permissions: write },
   'closing book': { method: 'POST', path: base, extraFlags: ['year', 'ends-on', 'key'], required: ['year', 'key'], permissions: write },
-  'closing file': { path: base, extraFlags: ['year', 'ends-on', 'ends-on', 'closing-id', 'submission-id', 'name'], required: ['name'], download: true, permissions: read },
+  'closing file': { path: base, extraFlags: ['year', 'ends-on', 'closing-id', 'submission-id', 'name'], required: ['name'], download: true, permissions: read },
   'closing submit': { method: 'POST', path: '/v1/closings/:id/submissions', extraFlags: ['package', 'submitted-on', 'document-id', 'reference', 'note'], required: ['package', 'submitted-on', 'document-id'], permissions: write },
 };
 

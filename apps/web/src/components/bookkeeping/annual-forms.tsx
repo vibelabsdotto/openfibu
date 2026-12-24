@@ -273,6 +273,7 @@ function PositionsForm({ data, ...props }: FormProps<BalanceYear>) {
 
 function ResolutionForm({ data, ...props }: FormProps<BalanceYear>) {
   const id = useId()
+  const ask = data.labels.resolution
   const [initial] = useState(() => ({
     prepared_on: data.resolution?.prepared_on ?? "",
     adopted_on: data.resolution?.adopted_on ?? "",
@@ -285,20 +286,20 @@ function ResolutionForm({ data, ...props }: FormProps<BalanceYear>) {
   async function save() {
     const [other_reserves, distribution] = [parseEuro(draft.other_reserves), parseEuro(draft.distribution)]
     if (other_reserves === null || distribution === null) return "Bitte Beträge wie 1.234,50 eintragen."
-    await saveAnnualInput(keyOf(data), "resolution", { prepared_on: draft.prepared_on || null, adopted_on: draft.adopted_on || null, place: draft.place.trim(), other_reserves, distribution })
+    await saveAnnualInput(keyOf(data), "resolution", { prepared_on: draft.prepared_on || null, adopted_on: draft.adopted_on || null, place: draft.place.trim(), other_reserves: ask.other_reserves ? other_reserves : 0, distribution: ask.distribution ? distribution : 0 })
   }
   const field = (key: "prepared_on" | "adopted_on" | "place" | "other_reserves" | "distribution", label: string, type: "date" | "text", hint?: string) => <Field>
     <FieldLabel htmlFor={`${id}-${key}`}>{label}</FieldLabel>
     <Input id={`${id}-${key}`} type={type} className={key === "place" ? undefined : "sm:max-w-48"} value={draft[key]} onChange={(event) => set({ [key]: event.target.value })} />
     {hint && <FieldDescription>{hint}</FieldDescription>}
   </Field>
-  return <FormDrawer {...props} title="Unterschrift und Beschluss" description="Aufstellen, feststellen und Ergebnis verwenden." dirty={JSON.stringify(draft) !== JSON.stringify(initial)} save={save} saved="Beschluss gespeichert">
+  return <FormDrawer {...props} title={ask.adopted ? "Unterschrift und Beschluss" : "Unterschrift"} description={ask.distribution ? "Aufstellen, feststellen und Ergebnis verwenden." : ask.adopted ? "Aufstellen und feststellen." : "Abschluss aufstellen."} dirty={JSON.stringify(draft) !== JSON.stringify(initial)} save={save} saved={ask.adopted ? "Beschluss gespeichert" : "Datum gespeichert"}>
     <FieldGroup className="gap-5">
       {field("place", "Ort", "text")}
-      {field("prepared_on", "Abschluss unterschrieben am", "date", "Tag, an dem die Geschäftsführung unterschreibt.")}
-      {field("adopted_on", "Beschluss der Gesellschafter am", "date", "Kann später kommen. Ohne den Beschluss geht nur die Hinterlegung noch nicht.")}
-      {field("distribution", "Ausschüttung in €", "text", "Nichts ausschütten: 0.")}
-      {field("other_reserves", "In andere Rücklagen in €", "text", "Der Rest wird ins nächste Jahr vorgetragen. Die gesetzliche Rücklage ist schon abgezogen.")}
+      {field("prepared_on", "Abschluss unterschrieben am", "date", ask.prepared_hint ?? undefined)}
+      {ask.adopted && field("adopted_on", ask.adopted, "date", ask.adopted_hint)}
+      {ask.distribution && field("distribution", "Ausschüttung in €", "text", "Nichts ausschütten: 0.")}
+      {ask.other_reserves && field("other_reserves", "In andere Rücklagen in €", "text", `Der Rest wird ins nächste Jahr vorgetragen.${ask.legal_reserve ? " Die gesetzliche Rücklage ist schon abgezogen." : ""}`)}
     </FieldGroup>
   </FormDrawer>
 }

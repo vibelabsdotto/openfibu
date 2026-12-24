@@ -196,10 +196,17 @@ const hash = (value: unknown) =>
   createHash('sha256').update(canonicalJson(value)).digest('hex');
 const annualFacts = (annual: AnnualClosing | CashClosing) =>
   isCashClosing(annual) ? cashClosingFacts(annual) : closingFacts(annual);
-/** A new wording of the guided part does not make a frozen version stale. */
+/** A new wording of the guided part does not make a frozen version stale. The
+ * work list and the packages follow from the facts and from what is
+ * handled elsewhere. They must not keep an unchanged version from being signed. */
 const comparable = (snapshot: Snapshot) =>
   snapshot.annual
-    ? { ...snapshot, annual: annualFacts(snapshot.annual) }
+    ? {
+        ...snapshot,
+        submission_ready: undefined,
+        remaining_requirements: undefined,
+        annual: annualFacts(snapshot.annual),
+      }
     : snapshot;
 /** Who signs before anything is handed in; null: nobody has to. */
 const signature = (annual: AnnualClosing | CashClosing) =>
@@ -400,7 +407,10 @@ export class ClosingsService {
       closing.snapshot.annual !== undefined,
     );
     if (
-      current.sourceHash !== closing.source_hash ||
+      // With `annual` the hash also covers those lists; the sources
+      // themselves are part of the snapshot.
+      (!closing.snapshot.annual &&
+        current.sourceHash !== closing.source_hash) ||
       hash(comparable(current.snapshot)) !== hash(comparable(closing.snapshot))
     )
       throw new ConflictException({ error: 'closing_stale' });

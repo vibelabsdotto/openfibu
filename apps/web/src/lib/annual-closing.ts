@@ -91,6 +91,8 @@ export type AnnualFrozen = {
 export type AssetGroupAccount = { account: string; name: string }
 export type EntryRule = { key: string; group: string; label: string; hint?: string; signed?: true }
 export type PartnerAmount = { partner_id: string; prior: number; special: number; share: number | null }
+/** What the form for signature and resolution asks for this legal form. */
+type ResolutionFields = { prepared_hint: string | null; adopted: string | null; adopted_hint: string; distribution: boolean; other_reserves: boolean; legal_reserve: boolean }
 type AnnualCommon = {
   year: number
   /** Last days to choose from, where several fiscal years end in the year. */
@@ -118,6 +120,7 @@ type AnnualCommon = {
 }
 export type BalanceYear = AnnualCommon & {
   kind?: undefined
+  labels: { resolution: ResolutionFields }
   resolution: Resolution | null
   adjustments: Adjustment[] | null
   account_positions: Record<string, string>

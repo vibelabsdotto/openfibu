@@ -75,7 +75,7 @@ function Summary({ profile, profiles, form, catalogue, onEdit }: { profile: Comp
   const facts = [
     ["Gewinnermittlung", profitMethodLabels[profile.profit_method]],
     ["Umsatzsteuer", profile.vat_status === "regular" ? `${vatStatus.regular}, ${vatMethod[profile.vat_method]}, ${vatPeriod[profile.vat_period]}` : vatStatus[profile.vat_status]],
-    ["Geschäftsjahr", profile.fiscal_year_start_month === 1 ? "Kalenderjahr" : `Beginnt am 01.${String(profile.fiscal_year_start_month).padStart(2, "0")}.`],
+    ["Geschäftsjahr", profile.in_liquidation && form && LIQUIDATION_YEARS.includes(form.capital) && profile.extras?.liquidation_keeps_fiscal_year !== true ? "Zwölf Monate ab der Auflösung" : profile.fiscal_year_start_month === 1 ? "Kalenderjahr" : `Beginnt am 01.${String(profile.fiscal_year_start_month).padStart(2, "0")}.`],
     ...(profile.trade_tax_rate !== null ? [["Hebesatz", `${profile.trade_tax_rate.toLocaleString("de-DE")} %`]] : []),
     ...(profile.share_capital !== null ? [["Kapital", `${profile.share_capital.toLocaleString("de-DE")} €`]] : []),
   ]

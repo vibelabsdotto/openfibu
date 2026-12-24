@@ -75,6 +75,7 @@ import {
   type FiscalYear,
 } from '../legal-forms/profile';
 import { closingDates, holidayState } from '../deadlines/rules';
+import { resolutionFields } from './resolution-text';
 import { partnerAccounts } from '../legal-forms/accounts';
 import { profileForm } from '../legal-forms/catalogue';
 import type { LegalForm } from '../legal-forms/types';
@@ -1537,4 +1538,5 @@ export const annualLabels = (annual: AnnualClosing | CashClosing) =>
           annual.company.shareholder_label,
         ),
         question_groups: QUESTION_GROUPS,
+        resolution: resolutionFields(annual),
       };
