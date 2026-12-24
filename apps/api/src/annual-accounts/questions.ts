@@ -597,6 +597,20 @@ const PARTNER_KEY = new RegExp(
   `^(${Object.keys(PARTNER_QUESTIONS).join('|')}):[0-9a-f-]{36}$`,
 );
 
+export const partnerQuestion = (
+  kind: PartnerQuestion,
+  partner: { id: string; name: string },
+): Question => ({
+  key: partnerQuestionKey(kind, partner.id),
+  group: 'shareholders',
+  ...(kind === 'tax_id'
+    ? { type: 'text' as const, pattern: TAX_ID }
+    : { type: 'amount' as const, signed: true as const }),
+  label: PARTNER_QUESTIONS[kind].label(partner.name),
+  hint: PARTNER_QUESTIONS[kind].hint,
+  used_in: PARTNER_QUESTIONS[kind].used_in,
+});
+
 function partnerQuestions(
   context: QuestionContext,
   answers: Answers,
@@ -610,16 +624,7 @@ function partnerQuestions(
   )
     kinds.push('special_result');
   return kinds.flatMap((kind) =>
-    context.partners.map((p): Question => ({
-      key: partnerQuestionKey(kind, p.id),
-      group: 'shareholders',
-      ...(kind === 'tax_id'
-        ? { type: 'text' as const, pattern: TAX_ID }
-        : { type: 'amount' as const, signed: true as const }),
-      label: PARTNER_QUESTIONS[kind].label(p.name),
-      hint: PARTNER_QUESTIONS[kind].hint,
-      used_in: PARTNER_QUESTIONS[kind].used_in,
-    })),
+    context.partners.map((p) => partnerQuestion(kind, p)),
   );
 }
 

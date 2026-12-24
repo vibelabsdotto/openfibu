@@ -21,7 +21,14 @@ import {
   type FormSheet,
   type LineOptions,
 } from './forms';
-import { amountOf, detailKey, textOf, yesNo, type Answers } from './questions';
+import {
+  amountOf,
+  detailKey,
+  partnerQuestionKey,
+  textOf,
+  yesNo,
+  type Answers,
+} from './questions';
 import type { TaxMissing, TaxResult } from './taxes';
 
 /** Sheets for companies without a balance sheet. Sources of the lines:
@@ -374,7 +381,13 @@ export function assessmentForm(input: CashFormInput): FormSet {
   ]
     .filter(Boolean)
     .join(', ');
-  const ask = 'Beim Beteiligten erfragen.';
+  /** The personal number has 11 digits, everything else is a tax number. */
+  const taxNumber = (p: PartnerResult): FormLine => {
+    const id = textOf(answers, partnerQuestionKey('tax_id', p.partner_id));
+    return id && id.length !== 11
+      ? row('17, 18', `Steuernummer von ${p.name}`, id, 'Frage', official)
+      : row('19', `Identifikationsnummer von ${p.name}`, id, 'Frage', official);
+  };
   const sheets: FormSheet[] = [
     {
       key: 'est1b',
@@ -415,22 +428,7 @@ export function assessmentForm(input: CashFormInput): FormSet {
       lines: partners.length
         ? partners.flatMap((p, i) => [
             row('3', `Beteiligter ${i + 1}`, p.name, 'Stammdaten', official),
-            row(
-              '17, 18',
-              `Finanzamt und Steuernummer von ${p.name}`,
-              null,
-              '',
-              {
-                ...official,
-                optional: true,
-                note: ask,
-              },
-            ),
-            row('19', `Identifikationsnummer von ${p.name}`, null, '', {
-              ...official,
-              optional: true,
-              note: ask,
-            }),
+            taxNumber(p),
             ...(p.left_on && p.left_on < period.to
               ? [
                   row('37', `Austritt von ${p.name}`, p.left_on, 'Stammdaten', {

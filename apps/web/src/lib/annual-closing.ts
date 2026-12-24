@@ -86,36 +86,54 @@ export type AnnualFrozen = {
   packages: AnnualPackage[]
   documents: AnnualFile[]
 }
-export type AnnualYear = {
+export type AssetGroupAccount = { account: string; name: string }
+export type EntryRule = { key: string; group: string; label: string; hint?: string; signed?: true }
+export type PartnerAmount = { partner_id: string; prior: number; special: number; share: number | null }
+type AnnualCommon = {
   year: number
   supported: true
   over: boolean
   labels: { item_groups: Record<string, string>; question_groups: Record<string, string> }
   period: { from: string; to: string; short: boolean }
   company: { name: string }
-  statements: { totals: { assets: number }; equity: { net_income: number } }
-  taxes: { to_book: Record<string, number | null> }
-  carried_forward: number
-  resolution: Resolution | null
   questions: AnnualQuestion[]
   answers: Record<string, AnswerValue>
   suggestions: Record<string, string | number>
-  adjustments: { label: string; amount: number }[] | null
-  account_positions: Record<string, string>
-  position_options: { number: string; name: string; options: { position: string; label: string }[] }[]
-  deferrals: Deferral[] | null
   items: AnnualItem[]
-  proposals: AnnualProposal[]
   packages: AnnualPackage[]
   accounts_ready: boolean
   submission_ready: boolean
   documents: AnnualFile[]
+  /** What has to be signed before handing in; null: nothing. */
+  signature: { label: string; title: string; text: string; document: string } | null
   closing: AnnualFrozen | null
   submissions: AnnualSubmission[]
   next: { title: string; text: string; link: string } | null
 }
+export type BalanceYear = AnnualCommon & {
+  kind?: undefined
+  resolution: Resolution | null
+  adjustments: { label: string; amount: number }[] | null
+  account_positions: Record<string, string>
+  position_options: { number: string; name: string; options: { position: string; label: string }[] }[]
+  deferrals: Deferral[] | null
+  proposals: AnnualProposal[]
+}
+/** A company without a balance sheet. */
+export type CashYear = AnnualCommon & {
+  kind: "cash"
+  entries: { key: string; amount: number }[] | null
+  entry_rules: EntryRule[]
+  partners: { partner_id: string; name: string }[]
+  partner_amounts: PartnerAmount[] | null
+  register: { open: AssetGroupAccount[] }
+  asset_schedule: { rows: AssetGroupAccount[] }
+  asset_groups: Record<string, string>
+  asset_group_options: Record<string, string>
+}
+export type AnnualYear = BalanceYear | CashYear
 export type AnnualUnsupported = { year: number; supported: false; code: string; message: string }
-export type InputKind = "answers" | "adjustments" | "deferrals" | "account_positions" | "resolution"
+export type InputKind = "answers" | "adjustments" | "deferrals" | "account_positions" | "resolution" | "euer_lines" | "partner_amounts"
 
 export class AnnualClosingError extends Error {}
 
@@ -159,9 +177,9 @@ export const bookProposal = (year: number, key: string) =>
   request<AnnualYear>(`${yearPath(year)}/proposals/${encodeURIComponent(key)}`, "POST")
 export const freezeAnnual = (year: number, reason: string, replaces?: string) =>
   request<{ id: string }>(base, "POST", { year, reason, ...(replaces ? { replaces_id: replaces } : {}) })
-export const signAnnual = (id: string, documentId: string, reference: string) =>
+export const signAnnual = (id: string, documentId: string, reference: string, label: string) =>
   request<{ id: string }>(`${base}/${id}/events`, "POST", {
-    type: "approved_preparation", document_id: documentId, reference, note: "Unterschriebener Jahresabschluss",
+    type: "approved_preparation", document_id: documentId, reference, note: `${label}, unterschrieben`,
   })
 export const submitAnnual = (id: string, input: { package: string; submitted_on: string; document_id: string; reference?: string }) =>
   request<AnnualYear>(`${base}/${id}/submissions`, "POST", input)

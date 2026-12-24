@@ -691,18 +691,20 @@ Bearbeitbarer Steuernummer-Ergänzungsentwurf, keine automatische Finalisierung 
 
 ## Jahresabschluss
 
-Geführter Jahresabschluss (Kapitalgesellschaft mit Bilanz, Geschäftsjahr ab Januar), Reihenfolge für Agenten:
+Geführter Jahresabschluss, mit Bilanz und ohne (EÜR, Vereine, Eigentümergemeinschaft; dann kind "cash"), Reihenfolge für Agenten:
   1. closing year --year YYYY --json        Alles auf einmal: items (Arbeitsliste), questions, proposals, packages, documents, closing, submissions. next nennt immer den nächsten Schritt mit Befehl.
   2. closing questions --year YYYY          Fragen, dann closing answer --year YYYY --answers '{"employees":0,"gifts":false}'. Beträge in EUR. Eine Antwort Ja braucht zusätzlich <key>_detail als Text. null löscht eine Antwort. suggestions enthält Werte aus dem Vorjahr, erst prüfen, dann als Antwort speichern.
-  3. closing input --year YYYY --kind deferrals|adjustments|account_positions|resolution --data '<json>'
+  3. closing input --year YYYY --kind <art> --data '<json>'. Mit Bilanz: deferrals, adjustments, account_positions, resolution. Ohne Bilanz: euer_lines, partner_amounts, account_positions.
        deferrals: {"items":[{"label":"Hosting","side":"prepaid","account":"6810","amount":120}]}, side prepaid (Ausgabe) oder income (Einnahme) für das nächste Jahr. Leere Liste heißt: es gibt keine.
        adjustments: {"items":[{"label":"Drohverlustrückstellung","amount":500}]}, Abweichungen zur Steuerbilanz.
-       account_positions: {"<konto>":"<taxonomie-position>"}, nur für Konten ohne Zuordnung.
+       account_positions: {"<konto>":"<taxonomie-position>"}, nur für Konten ohne Zuordnung. Ohne Bilanz {"<anlagekonto>":"<gruppe>"}, Gruppen in asset_group_options.
        resolution: {"prepared_on":"2027-03-01","adopted_on":"2027-03-15","place":"Berlin","other_reserves":0,"distribution":0}. Datum erst eintragen, wenn wirklich unterschrieben bzw. beschlossen wird; sonst null.
+       euer_lines: {"items":[{"key":"home_office_days","amount":400}]}, was zum Gewinn gehört und in keiner Zahlung steht. Erlaubte key in entry_rules, auch in closing questions. Leere Liste heißt: es gibt nichts.
+       partner_amounts: {"items":[{"partner_id":"<uuid>","prior":6000,"special":-500,"share":null}]}, Vorab-Anteil und Sonderbetriebsergebnis je Beteiligtem. share nur, wenn sich die Verteilung im Jahr geändert hat.
   4. closing item --year YYYY --key <key> --status done --fingerprint <aus closing year>   Bestätigt, was nur ein Mensch beurteilen kann. Punkte mit check "books" löst nur die Buchung selbst. not_applicable verlangt --reason. package:<key> nur mit can_skip.
-  5. closing proposals --year YYYY, closing book --year YYYY --key <key>   Legt Eigenbeleg, fehlendes Konto und Entwurf an. Festschreiben wie jede Buchung: period preview, dann period lock. Ist der letzte Monat schon gesperrt: period unlock --period YYYY-12 --reason, buchen, wieder sperren.
+  5. Nur mit Bilanz: closing proposals --year YYYY, closing book --year YYYY --key <key>   Legt Eigenbeleg, fehlendes Konto und Entwurf an. Festschreiben wie jede Buchung: period preview, dann period lock. Ist der letzte Monat schon gesperrt: period unlock --period YYYY-12 --reason, buchen, wieder sperren.
   6. closing add --year YYYY --reason <grund>   Hält den Stand fest (ab dem ersten Stand mit --replaces-id).
-  7. closing file <id> --name jahresabschluss.pdf --out <datei>, unterschreiben lassen, document add, closing event add <id> --type approved_preparation ...
+  7. Nur wenn signature nicht null ist: closing file <id> --name <signature.document> --out <datei>, unterschreiben lassen, document add, closing event add <id> --type approved_preparation ...
   8. closing file <id> --name <datei aus packages[].files> --out <datei>, außerhalb einreichen, Protokoll mit document add ablegen, closing submit <id> --package <key> --submitted-on <datum> --document-id <uuid>
 closing file ohne <id> liefert mit --year den Entwurf, mit --submission-id das eingereichte Original. Die API sendet nichts an Behörden. Lesen braucht read, Schreiben die Rolle Inhaber und write/admin.
 
@@ -3424,18 +3426,20 @@ Beispiel:
 ### closing answer
 
 openfibu closing answer
-Geführter Jahresabschluss (Kapitalgesellschaft mit Bilanz, Geschäftsjahr ab Januar), Reihenfolge für Agenten:
+Geführter Jahresabschluss, mit Bilanz und ohne (EÜR, Vereine, Eigentümergemeinschaft; dann kind "cash"), Reihenfolge für Agenten:
   1. closing year --year YYYY --json        Alles auf einmal: items (Arbeitsliste), questions, proposals, packages, documents, closing, submissions. next nennt immer den nächsten Schritt mit Befehl.
   2. closing questions --year YYYY          Fragen, dann closing answer --year YYYY --answers '{"employees":0,"gifts":false}'. Beträge in EUR. Eine Antwort Ja braucht zusätzlich <key>_detail als Text. null löscht eine Antwort. suggestions enthält Werte aus dem Vorjahr, erst prüfen, dann als Antwort speichern.
-  3. closing input --year YYYY --kind deferrals|adjustments|account_positions|resolution --data '<json>'
+  3. closing input --year YYYY --kind <art> --data '<json>'. Mit Bilanz: deferrals, adjustments, account_positions, resolution. Ohne Bilanz: euer_lines, partner_amounts, account_positions.
        deferrals: {"items":[{"label":"Hosting","side":"prepaid","account":"6810","amount":120}]}, side prepaid (Ausgabe) oder income (Einnahme) für das nächste Jahr. Leere Liste heißt: es gibt keine.
        adjustments: {"items":[{"label":"Drohverlustrückstellung","amount":500}]}, Abweichungen zur Steuerbilanz.
-       account_positions: {"<konto>":"<taxonomie-position>"}, nur für Konten ohne Zuordnung.
+       account_positions: {"<konto>":"<taxonomie-position>"}, nur für Konten ohne Zuordnung. Ohne Bilanz {"<anlagekonto>":"<gruppe>"}, Gruppen in asset_group_options.
        resolution: {"prepared_on":"2027-03-01","adopted_on":"2027-03-15","place":"Berlin","other_reserves":0,"distribution":0}. Datum erst eintragen, wenn wirklich unterschrieben bzw. beschlossen wird; sonst null.
+       euer_lines: {"items":[{"key":"home_office_days","amount":400}]}, was zum Gewinn gehört und in keiner Zahlung steht. Erlaubte key in entry_rules, auch in closing questions. Leere Liste heißt: es gibt nichts.
+       partner_amounts: {"items":[{"partner_id":"<uuid>","prior":6000,"special":-500,"share":null}]}, Vorab-Anteil und Sonderbetriebsergebnis je Beteiligtem. share nur, wenn sich die Verteilung im Jahr geändert hat.
   4. closing item --year YYYY --key <key> --status done --fingerprint <aus closing year>   Bestätigt, was nur ein Mensch beurteilen kann. Punkte mit check "books" löst nur die Buchung selbst. not_applicable verlangt --reason. package:<key> nur mit can_skip.
-  5. closing proposals --year YYYY, closing book --year YYYY --key <key>   Legt Eigenbeleg, fehlendes Konto und Entwurf an. Festschreiben wie jede Buchung: period preview, dann period lock. Ist der letzte Monat schon gesperrt: period unlock --period YYYY-12 --reason, buchen, wieder sperren.
+  5. Nur mit Bilanz: closing proposals --year YYYY, closing book --year YYYY --key <key>   Legt Eigenbeleg, fehlendes Konto und Entwurf an. Festschreiben wie jede Buchung: period preview, dann period lock. Ist der letzte Monat schon gesperrt: period unlock --period YYYY-12 --reason, buchen, wieder sperren.
   6. closing add --year YYYY --reason <grund>   Hält den Stand fest (ab dem ersten Stand mit --replaces-id).
-  7. closing file <id> --name jahresabschluss.pdf --out <datei>, unterschreiben lassen, document add, closing event add <id> --type approved_preparation ...
+  7. Nur wenn signature nicht null ist: closing file <id> --name <signature.document> --out <datei>, unterschreiben lassen, document add, closing event add <id> --type approved_preparation ...
   8. closing file <id> --name <datei aus packages[].files> --out <datei>, außerhalb einreichen, Protokoll mit document add ablegen, closing submit <id> --package <key> --submitted-on <datum> --document-id <uuid>
 closing file ohne <id> liefert mit --year den Entwurf, mit --submission-id das eingereichte Original. Die API sendet nichts an Behörden. Lesen braucht read, Schreiben die Rolle Inhaber und write/admin.
 Wirkung: write
@@ -3457,18 +3461,20 @@ Beispiel:
 ### closing book
 
 openfibu closing book
-Geführter Jahresabschluss (Kapitalgesellschaft mit Bilanz, Geschäftsjahr ab Januar), Reihenfolge für Agenten:
+Geführter Jahresabschluss, mit Bilanz und ohne (EÜR, Vereine, Eigentümergemeinschaft; dann kind "cash"), Reihenfolge für Agenten:
   1. closing year --year YYYY --json        Alles auf einmal: items (Arbeitsliste), questions, proposals, packages, documents, closing, submissions. next nennt immer den nächsten Schritt mit Befehl.
   2. closing questions --year YYYY          Fragen, dann closing answer --year YYYY --answers '{"employees":0,"gifts":false}'. Beträge in EUR. Eine Antwort Ja braucht zusätzlich <key>_detail als Text. null löscht eine Antwort. suggestions enthält Werte aus dem Vorjahr, erst prüfen, dann als Antwort speichern.
-  3. closing input --year YYYY --kind deferrals|adjustments|account_positions|resolution --data '<json>'
+  3. closing input --year YYYY --kind <art> --data '<json>'. Mit Bilanz: deferrals, adjustments, account_positions, resolution. Ohne Bilanz: euer_lines, partner_amounts, account_positions.
        deferrals: {"items":[{"label":"Hosting","side":"prepaid","account":"6810","amount":120}]}, side prepaid (Ausgabe) oder income (Einnahme) für das nächste Jahr. Leere Liste heißt: es gibt keine.
        adjustments: {"items":[{"label":"Drohverlustrückstellung","amount":500}]}, Abweichungen zur Steuerbilanz.
-       account_positions: {"<konto>":"<taxonomie-position>"}, nur für Konten ohne Zuordnung.
+       account_positions: {"<konto>":"<taxonomie-position>"}, nur für Konten ohne Zuordnung. Ohne Bilanz {"<anlagekonto>":"<gruppe>"}, Gruppen in asset_group_options.
        resolution: {"prepared_on":"2027-03-01","adopted_on":"2027-03-15","place":"Berlin","other_reserves":0,"distribution":0}. Datum erst eintragen, wenn wirklich unterschrieben bzw. beschlossen wird; sonst null.
+       euer_lines: {"items":[{"key":"home_office_days","amount":400}]}, was zum Gewinn gehört und in keiner Zahlung steht. Erlaubte key in entry_rules, auch in closing questions. Leere Liste heißt: es gibt nichts.
+       partner_amounts: {"items":[{"partner_id":"<uuid>","prior":6000,"special":-500,"share":null}]}, Vorab-Anteil und Sonderbetriebsergebnis je Beteiligtem. share nur, wenn sich die Verteilung im Jahr geändert hat.
   4. closing item --year YYYY --key <key> --status done --fingerprint <aus closing year>   Bestätigt, was nur ein Mensch beurteilen kann. Punkte mit check "books" löst nur die Buchung selbst. not_applicable verlangt --reason. package:<key> nur mit can_skip.
-  5. closing proposals --year YYYY, closing book --year YYYY --key <key>   Legt Eigenbeleg, fehlendes Konto und Entwurf an. Festschreiben wie jede Buchung: period preview, dann period lock. Ist der letzte Monat schon gesperrt: period unlock --period YYYY-12 --reason, buchen, wieder sperren.
+  5. Nur mit Bilanz: closing proposals --year YYYY, closing book --year YYYY --key <key>   Legt Eigenbeleg, fehlendes Konto und Entwurf an. Festschreiben wie jede Buchung: period preview, dann period lock. Ist der letzte Monat schon gesperrt: period unlock --period YYYY-12 --reason, buchen, wieder sperren.
   6. closing add --year YYYY --reason <grund>   Hält den Stand fest (ab dem ersten Stand mit --replaces-id).
-  7. closing file <id> --name jahresabschluss.pdf --out <datei>, unterschreiben lassen, document add, closing event add <id> --type approved_preparation ...
+  7. Nur wenn signature nicht null ist: closing file <id> --name <signature.document> --out <datei>, unterschreiben lassen, document add, closing event add <id> --type approved_preparation ...
   8. closing file <id> --name <datei aus packages[].files> --out <datei>, außerhalb einreichen, Protokoll mit document add ablegen, closing submit <id> --package <key> --submitted-on <datum> --document-id <uuid>
 closing file ohne <id> liefert mit --year den Entwurf, mit --submission-id das eingereichte Original. Die API sendet nichts an Behörden. Lesen braucht read, Schreiben die Rolle Inhaber und write/admin.
 Wirkung: write
@@ -3559,18 +3565,20 @@ Beispiel:
 ### closing file
 
 openfibu closing file
-Geführter Jahresabschluss (Kapitalgesellschaft mit Bilanz, Geschäftsjahr ab Januar), Reihenfolge für Agenten:
+Geführter Jahresabschluss, mit Bilanz und ohne (EÜR, Vereine, Eigentümergemeinschaft; dann kind "cash"), Reihenfolge für Agenten:
   1. closing year --year YYYY --json        Alles auf einmal: items (Arbeitsliste), questions, proposals, packages, documents, closing, submissions. next nennt immer den nächsten Schritt mit Befehl.
   2. closing questions --year YYYY          Fragen, dann closing answer --year YYYY --answers '{"employees":0,"gifts":false}'. Beträge in EUR. Eine Antwort Ja braucht zusätzlich <key>_detail als Text. null löscht eine Antwort. suggestions enthält Werte aus dem Vorjahr, erst prüfen, dann als Antwort speichern.
-  3. closing input --year YYYY --kind deferrals|adjustments|account_positions|resolution --data '<json>'
+  3. closing input --year YYYY --kind <art> --data '<json>'. Mit Bilanz: deferrals, adjustments, account_positions, resolution. Ohne Bilanz: euer_lines, partner_amounts, account_positions.
        deferrals: {"items":[{"label":"Hosting","side":"prepaid","account":"6810","amount":120}]}, side prepaid (Ausgabe) oder income (Einnahme) für das nächste Jahr. Leere Liste heißt: es gibt keine.
        adjustments: {"items":[{"label":"Drohverlustrückstellung","amount":500}]}, Abweichungen zur Steuerbilanz.
-       account_positions: {"<konto>":"<taxonomie-position>"}, nur für Konten ohne Zuordnung.
+       account_positions: {"<konto>":"<taxonomie-position>"}, nur für Konten ohne Zuordnung. Ohne Bilanz {"<anlagekonto>":"<gruppe>"}, Gruppen in asset_group_options.
        resolution: {"prepared_on":"2027-03-01","adopted_on":"2027-03-15","place":"Berlin","other_reserves":0,"distribution":0}. Datum erst eintragen, wenn wirklich unterschrieben bzw. beschlossen wird; sonst null.
+       euer_lines: {"items":[{"key":"home_office_days","amount":400}]}, was zum Gewinn gehört und in keiner Zahlung steht. Erlaubte key in entry_rules, auch in closing questions. Leere Liste heißt: es gibt nichts.
+       partner_amounts: {"items":[{"partner_id":"<uuid>","prior":6000,"special":-500,"share":null}]}, Vorab-Anteil und Sonderbetriebsergebnis je Beteiligtem. share nur, wenn sich die Verteilung im Jahr geändert hat.
   4. closing item --year YYYY --key <key> --status done --fingerprint <aus closing year>   Bestätigt, was nur ein Mensch beurteilen kann. Punkte mit check "books" löst nur die Buchung selbst. not_applicable verlangt --reason. package:<key> nur mit can_skip.
-  5. closing proposals --year YYYY, closing book --year YYYY --key <key>   Legt Eigenbeleg, fehlendes Konto und Entwurf an. Festschreiben wie jede Buchung: period preview, dann period lock. Ist der letzte Monat schon gesperrt: period unlock --period YYYY-12 --reason, buchen, wieder sperren.
+  5. Nur mit Bilanz: closing proposals --year YYYY, closing book --year YYYY --key <key>   Legt Eigenbeleg, fehlendes Konto und Entwurf an. Festschreiben wie jede Buchung: period preview, dann period lock. Ist der letzte Monat schon gesperrt: period unlock --period YYYY-12 --reason, buchen, wieder sperren.
   6. closing add --year YYYY --reason <grund>   Hält den Stand fest (ab dem ersten Stand mit --replaces-id).
-  7. closing file <id> --name jahresabschluss.pdf --out <datei>, unterschreiben lassen, document add, closing event add <id> --type approved_preparation ...
+  7. Nur wenn signature nicht null ist: closing file <id> --name <signature.document> --out <datei>, unterschreiben lassen, document add, closing event add <id> --type approved_preparation ...
   8. closing file <id> --name <datei aus packages[].files> --out <datei>, außerhalb einreichen, Protokoll mit document add ablegen, closing submit <id> --package <key> --submitted-on <datum> --document-id <uuid>
 closing file ohne <id> liefert mit --year den Entwurf, mit --submission-id das eingereichte Original. Die API sendet nichts an Behörden. Lesen braucht read, Schreiben die Rolle Inhaber und write/admin.
 Wirkung: download
@@ -3616,18 +3624,20 @@ Beispiel:
 ### closing input
 
 openfibu closing input
-Geführter Jahresabschluss (Kapitalgesellschaft mit Bilanz, Geschäftsjahr ab Januar), Reihenfolge für Agenten:
+Geführter Jahresabschluss, mit Bilanz und ohne (EÜR, Vereine, Eigentümergemeinschaft; dann kind "cash"), Reihenfolge für Agenten:
   1. closing year --year YYYY --json        Alles auf einmal: items (Arbeitsliste), questions, proposals, packages, documents, closing, submissions. next nennt immer den nächsten Schritt mit Befehl.
   2. closing questions --year YYYY          Fragen, dann closing answer --year YYYY --answers '{"employees":0,"gifts":false}'. Beträge in EUR. Eine Antwort Ja braucht zusätzlich <key>_detail als Text. null löscht eine Antwort. suggestions enthält Werte aus dem Vorjahr, erst prüfen, dann als Antwort speichern.
-  3. closing input --year YYYY --kind deferrals|adjustments|account_positions|resolution --data '<json>'
+  3. closing input --year YYYY --kind <art> --data '<json>'. Mit Bilanz: deferrals, adjustments, account_positions, resolution. Ohne Bilanz: euer_lines, partner_amounts, account_positions.
        deferrals: {"items":[{"label":"Hosting","side":"prepaid","account":"6810","amount":120}]}, side prepaid (Ausgabe) oder income (Einnahme) für das nächste Jahr. Leere Liste heißt: es gibt keine.
        adjustments: {"items":[{"label":"Drohverlustrückstellung","amount":500}]}, Abweichungen zur Steuerbilanz.
-       account_positions: {"<konto>":"<taxonomie-position>"}, nur für Konten ohne Zuordnung.
+       account_positions: {"<konto>":"<taxonomie-position>"}, nur für Konten ohne Zuordnung. Ohne Bilanz {"<anlagekonto>":"<gruppe>"}, Gruppen in asset_group_options.
        resolution: {"prepared_on":"2027-03-01","adopted_on":"2027-03-15","place":"Berlin","other_reserves":0,"distribution":0}. Datum erst eintragen, wenn wirklich unterschrieben bzw. beschlossen wird; sonst null.
+       euer_lines: {"items":[{"key":"home_office_days","amount":400}]}, was zum Gewinn gehört und in keiner Zahlung steht. Erlaubte key in entry_rules, auch in closing questions. Leere Liste heißt: es gibt nichts.
+       partner_amounts: {"items":[{"partner_id":"<uuid>","prior":6000,"special":-500,"share":null}]}, Vorab-Anteil und Sonderbetriebsergebnis je Beteiligtem. share nur, wenn sich die Verteilung im Jahr geändert hat.
   4. closing item --year YYYY --key <key> --status done --fingerprint <aus closing year>   Bestätigt, was nur ein Mensch beurteilen kann. Punkte mit check "books" löst nur die Buchung selbst. not_applicable verlangt --reason. package:<key> nur mit can_skip.
-  5. closing proposals --year YYYY, closing book --year YYYY --key <key>   Legt Eigenbeleg, fehlendes Konto und Entwurf an. Festschreiben wie jede Buchung: period preview, dann period lock. Ist der letzte Monat schon gesperrt: period unlock --period YYYY-12 --reason, buchen, wieder sperren.
+  5. Nur mit Bilanz: closing proposals --year YYYY, closing book --year YYYY --key <key>   Legt Eigenbeleg, fehlendes Konto und Entwurf an. Festschreiben wie jede Buchung: period preview, dann period lock. Ist der letzte Monat schon gesperrt: period unlock --period YYYY-12 --reason, buchen, wieder sperren.
   6. closing add --year YYYY --reason <grund>   Hält den Stand fest (ab dem ersten Stand mit --replaces-id).
-  7. closing file <id> --name jahresabschluss.pdf --out <datei>, unterschreiben lassen, document add, closing event add <id> --type approved_preparation ...
+  7. Nur wenn signature nicht null ist: closing file <id> --name <signature.document> --out <datei>, unterschreiben lassen, document add, closing event add <id> --type approved_preparation ...
   8. closing file <id> --name <datei aus packages[].files> --out <datei>, außerhalb einreichen, Protokoll mit document add ablegen, closing submit <id> --package <key> --submitted-on <datum> --document-id <uuid>
 closing file ohne <id> liefert mit --year den Entwurf, mit --submission-id das eingereichte Original. Die API sendet nichts an Behörden. Lesen braucht read, Schreiben die Rolle Inhaber und write/admin.
 Wirkung: write
@@ -3650,18 +3660,20 @@ Beispiel:
 ### closing item
 
 openfibu closing item
-Geführter Jahresabschluss (Kapitalgesellschaft mit Bilanz, Geschäftsjahr ab Januar), Reihenfolge für Agenten:
+Geführter Jahresabschluss, mit Bilanz und ohne (EÜR, Vereine, Eigentümergemeinschaft; dann kind "cash"), Reihenfolge für Agenten:
   1. closing year --year YYYY --json        Alles auf einmal: items (Arbeitsliste), questions, proposals, packages, documents, closing, submissions. next nennt immer den nächsten Schritt mit Befehl.
   2. closing questions --year YYYY          Fragen, dann closing answer --year YYYY --answers '{"employees":0,"gifts":false}'. Beträge in EUR. Eine Antwort Ja braucht zusätzlich <key>_detail als Text. null löscht eine Antwort. suggestions enthält Werte aus dem Vorjahr, erst prüfen, dann als Antwort speichern.
-  3. closing input --year YYYY --kind deferrals|adjustments|account_positions|resolution --data '<json>'
+  3. closing input --year YYYY --kind <art> --data '<json>'. Mit Bilanz: deferrals, adjustments, account_positions, resolution. Ohne Bilanz: euer_lines, partner_amounts, account_positions.
        deferrals: {"items":[{"label":"Hosting","side":"prepaid","account":"6810","amount":120}]}, side prepaid (Ausgabe) oder income (Einnahme) für das nächste Jahr. Leere Liste heißt: es gibt keine.
        adjustments: {"items":[{"label":"Drohverlustrückstellung","amount":500}]}, Abweichungen zur Steuerbilanz.
-       account_positions: {"<konto>":"<taxonomie-position>"}, nur für Konten ohne Zuordnung.
+       account_positions: {"<konto>":"<taxonomie-position>"}, nur für Konten ohne Zuordnung. Ohne Bilanz {"<anlagekonto>":"<gruppe>"}, Gruppen in asset_group_options.
        resolution: {"prepared_on":"2027-03-01","adopted_on":"2027-03-15","place":"Berlin","other_reserves":0,"distribution":0}. Datum erst eintragen, wenn wirklich unterschrieben bzw. beschlossen wird; sonst null.
+       euer_lines: {"items":[{"key":"home_office_days","amount":400}]}, was zum Gewinn gehört und in keiner Zahlung steht. Erlaubte key in entry_rules, auch in closing questions. Leere Liste heißt: es gibt nichts.
+       partner_amounts: {"items":[{"partner_id":"<uuid>","prior":6000,"special":-500,"share":null}]}, Vorab-Anteil und Sonderbetriebsergebnis je Beteiligtem. share nur, wenn sich die Verteilung im Jahr geändert hat.
   4. closing item --year YYYY --key <key> --status done --fingerprint <aus closing year>   Bestätigt, was nur ein Mensch beurteilen kann. Punkte mit check "books" löst nur die Buchung selbst. not_applicable verlangt --reason. package:<key> nur mit can_skip.
-  5. closing proposals --year YYYY, closing book --year YYYY --key <key>   Legt Eigenbeleg, fehlendes Konto und Entwurf an. Festschreiben wie jede Buchung: period preview, dann period lock. Ist der letzte Monat schon gesperrt: period unlock --period YYYY-12 --reason, buchen, wieder sperren.
+  5. Nur mit Bilanz: closing proposals --year YYYY, closing book --year YYYY --key <key>   Legt Eigenbeleg, fehlendes Konto und Entwurf an. Festschreiben wie jede Buchung: period preview, dann period lock. Ist der letzte Monat schon gesperrt: period unlock --period YYYY-12 --reason, buchen, wieder sperren.
   6. closing add --year YYYY --reason <grund>   Hält den Stand fest (ab dem ersten Stand mit --replaces-id).
-  7. closing file <id> --name jahresabschluss.pdf --out <datei>, unterschreiben lassen, document add, closing event add <id> --type approved_preparation ...
+  7. Nur wenn signature nicht null ist: closing file <id> --name <signature.document> --out <datei>, unterschreiben lassen, document add, closing event add <id> --type approved_preparation ...
   8. closing file <id> --name <datei aus packages[].files> --out <datei>, außerhalb einreichen, Protokoll mit document add ablegen, closing submit <id> --package <key> --submitted-on <datum> --document-id <uuid>
 closing file ohne <id> liefert mit --year den Entwurf, mit --submission-id das eingereichte Original. Die API sendet nichts an Behörden. Lesen braucht read, Schreiben die Rolle Inhaber und write/admin.
 Wirkung: write
@@ -3752,18 +3764,20 @@ Beispiel:
 ### closing proposals
 
 openfibu closing proposals
-Geführter Jahresabschluss (Kapitalgesellschaft mit Bilanz, Geschäftsjahr ab Januar), Reihenfolge für Agenten:
+Geführter Jahresabschluss, mit Bilanz und ohne (EÜR, Vereine, Eigentümergemeinschaft; dann kind "cash"), Reihenfolge für Agenten:
   1. closing year --year YYYY --json        Alles auf einmal: items (Arbeitsliste), questions, proposals, packages, documents, closing, submissions. next nennt immer den nächsten Schritt mit Befehl.
   2. closing questions --year YYYY          Fragen, dann closing answer --year YYYY --answers '{"employees":0,"gifts":false}'. Beträge in EUR. Eine Antwort Ja braucht zusätzlich <key>_detail als Text. null löscht eine Antwort. suggestions enthält Werte aus dem Vorjahr, erst prüfen, dann als Antwort speichern.
-  3. closing input --year YYYY --kind deferrals|adjustments|account_positions|resolution --data '<json>'
+  3. closing input --year YYYY --kind <art> --data '<json>'. Mit Bilanz: deferrals, adjustments, account_positions, resolution. Ohne Bilanz: euer_lines, partner_amounts, account_positions.
        deferrals: {"items":[{"label":"Hosting","side":"prepaid","account":"6810","amount":120}]}, side prepaid (Ausgabe) oder income (Einnahme) für das nächste Jahr. Leere Liste heißt: es gibt keine.
        adjustments: {"items":[{"label":"Drohverlustrückstellung","amount":500}]}, Abweichungen zur Steuerbilanz.
-       account_positions: {"<konto>":"<taxonomie-position>"}, nur für Konten ohne Zuordnung.
+       account_positions: {"<konto>":"<taxonomie-position>"}, nur für Konten ohne Zuordnung. Ohne Bilanz {"<anlagekonto>":"<gruppe>"}, Gruppen in asset_group_options.
        resolution: {"prepared_on":"2027-03-01","adopted_on":"2027-03-15","place":"Berlin","other_reserves":0,"distribution":0}. Datum erst eintragen, wenn wirklich unterschrieben bzw. beschlossen wird; sonst null.
+       euer_lines: {"items":[{"key":"home_office_days","amount":400}]}, was zum Gewinn gehört und in keiner Zahlung steht. Erlaubte key in entry_rules, auch in closing questions. Leere Liste heißt: es gibt nichts.
+       partner_amounts: {"items":[{"partner_id":"<uuid>","prior":6000,"special":-500,"share":null}]}, Vorab-Anteil und Sonderbetriebsergebnis je Beteiligtem. share nur, wenn sich die Verteilung im Jahr geändert hat.
   4. closing item --year YYYY --key <key> --status done --fingerprint <aus closing year>   Bestätigt, was nur ein Mensch beurteilen kann. Punkte mit check "books" löst nur die Buchung selbst. not_applicable verlangt --reason. package:<key> nur mit can_skip.
-  5. closing proposals --year YYYY, closing book --year YYYY --key <key>   Legt Eigenbeleg, fehlendes Konto und Entwurf an. Festschreiben wie jede Buchung: period preview, dann period lock. Ist der letzte Monat schon gesperrt: period unlock --period YYYY-12 --reason, buchen, wieder sperren.
+  5. Nur mit Bilanz: closing proposals --year YYYY, closing book --year YYYY --key <key>   Legt Eigenbeleg, fehlendes Konto und Entwurf an. Festschreiben wie jede Buchung: period preview, dann period lock. Ist der letzte Monat schon gesperrt: period unlock --period YYYY-12 --reason, buchen, wieder sperren.
   6. closing add --year YYYY --reason <grund>   Hält den Stand fest (ab dem ersten Stand mit --replaces-id).
-  7. closing file <id> --name jahresabschluss.pdf --out <datei>, unterschreiben lassen, document add, closing event add <id> --type approved_preparation ...
+  7. Nur wenn signature nicht null ist: closing file <id> --name <signature.document> --out <datei>, unterschreiben lassen, document add, closing event add <id> --type approved_preparation ...
   8. closing file <id> --name <datei aus packages[].files> --out <datei>, außerhalb einreichen, Protokoll mit document add ablegen, closing submit <id> --package <key> --submitted-on <datum> --document-id <uuid>
 closing file ohne <id> liefert mit --year den Entwurf, mit --submission-id das eingereichte Original. Die API sendet nichts an Behörden. Lesen braucht read, Schreiben die Rolle Inhaber und write/admin.
 Wirkung: read
@@ -3784,18 +3798,20 @@ Beispiel:
 ### closing questions
 
 openfibu closing questions
-Geführter Jahresabschluss (Kapitalgesellschaft mit Bilanz, Geschäftsjahr ab Januar), Reihenfolge für Agenten:
+Geführter Jahresabschluss, mit Bilanz und ohne (EÜR, Vereine, Eigentümergemeinschaft; dann kind "cash"), Reihenfolge für Agenten:
   1. closing year --year YYYY --json        Alles auf einmal: items (Arbeitsliste), questions, proposals, packages, documents, closing, submissions. next nennt immer den nächsten Schritt mit Befehl.
   2. closing questions --year YYYY          Fragen, dann closing answer --year YYYY --answers '{"employees":0,"gifts":false}'. Beträge in EUR. Eine Antwort Ja braucht zusätzlich <key>_detail als Text. null löscht eine Antwort. suggestions enthält Werte aus dem Vorjahr, erst prüfen, dann als Antwort speichern.
-  3. closing input --year YYYY --kind deferrals|adjustments|account_positions|resolution --data '<json>'
+  3. closing input --year YYYY --kind <art> --data '<json>'. Mit Bilanz: deferrals, adjustments, account_positions, resolution. Ohne Bilanz: euer_lines, partner_amounts, account_positions.
        deferrals: {"items":[{"label":"Hosting","side":"prepaid","account":"6810","amount":120}]}, side prepaid (Ausgabe) oder income (Einnahme) für das nächste Jahr. Leere Liste heißt: es gibt keine.
        adjustments: {"items":[{"label":"Drohverlustrückstellung","amount":500}]}, Abweichungen zur Steuerbilanz.
-       account_positions: {"<konto>":"<taxonomie-position>"}, nur für Konten ohne Zuordnung.
+       account_positions: {"<konto>":"<taxonomie-position>"}, nur für Konten ohne Zuordnung. Ohne Bilanz {"<anlagekonto>":"<gruppe>"}, Gruppen in asset_group_options.
        resolution: {"prepared_on":"2027-03-01","adopted_on":"2027-03-15","place":"Berlin","other_reserves":0,"distribution":0}. Datum erst eintragen, wenn wirklich unterschrieben bzw. beschlossen wird; sonst null.
+       euer_lines: {"items":[{"key":"home_office_days","amount":400}]}, was zum Gewinn gehört und in keiner Zahlung steht. Erlaubte key in entry_rules, auch in closing questions. Leere Liste heißt: es gibt nichts.
+       partner_amounts: {"items":[{"partner_id":"<uuid>","prior":6000,"special":-500,"share":null}]}, Vorab-Anteil und Sonderbetriebsergebnis je Beteiligtem. share nur, wenn sich die Verteilung im Jahr geändert hat.
   4. closing item --year YYYY --key <key> --status done --fingerprint <aus closing year>   Bestätigt, was nur ein Mensch beurteilen kann. Punkte mit check "books" löst nur die Buchung selbst. not_applicable verlangt --reason. package:<key> nur mit can_skip.
-  5. closing proposals --year YYYY, closing book --year YYYY --key <key>   Legt Eigenbeleg, fehlendes Konto und Entwurf an. Festschreiben wie jede Buchung: period preview, dann period lock. Ist der letzte Monat schon gesperrt: period unlock --period YYYY-12 --reason, buchen, wieder sperren.
+  5. Nur mit Bilanz: closing proposals --year YYYY, closing book --year YYYY --key <key>   Legt Eigenbeleg, fehlendes Konto und Entwurf an. Festschreiben wie jede Buchung: period preview, dann period lock. Ist der letzte Monat schon gesperrt: period unlock --period YYYY-12 --reason, buchen, wieder sperren.
   6. closing add --year YYYY --reason <grund>   Hält den Stand fest (ab dem ersten Stand mit --replaces-id).
-  7. closing file <id> --name jahresabschluss.pdf --out <datei>, unterschreiben lassen, document add, closing event add <id> --type approved_preparation ...
+  7. Nur wenn signature nicht null ist: closing file <id> --name <signature.document> --out <datei>, unterschreiben lassen, document add, closing event add <id> --type approved_preparation ...
   8. closing file <id> --name <datei aus packages[].files> --out <datei>, außerhalb einreichen, Protokoll mit document add ablegen, closing submit <id> --package <key> --submitted-on <datum> --document-id <uuid>
 closing file ohne <id> liefert mit --year den Entwurf, mit --submission-id das eingereichte Original. Die API sendet nichts an Behörden. Lesen braucht read, Schreiben die Rolle Inhaber und write/admin.
 Wirkung: read
@@ -3861,18 +3877,20 @@ Beispiel:
 ### closing submissions
 
 openfibu closing submissions
-Geführter Jahresabschluss (Kapitalgesellschaft mit Bilanz, Geschäftsjahr ab Januar), Reihenfolge für Agenten:
+Geführter Jahresabschluss, mit Bilanz und ohne (EÜR, Vereine, Eigentümergemeinschaft; dann kind "cash"), Reihenfolge für Agenten:
   1. closing year --year YYYY --json        Alles auf einmal: items (Arbeitsliste), questions, proposals, packages, documents, closing, submissions. next nennt immer den nächsten Schritt mit Befehl.
   2. closing questions --year YYYY          Fragen, dann closing answer --year YYYY --answers '{"employees":0,"gifts":false}'. Beträge in EUR. Eine Antwort Ja braucht zusätzlich <key>_detail als Text. null löscht eine Antwort. suggestions enthält Werte aus dem Vorjahr, erst prüfen, dann als Antwort speichern.
-  3. closing input --year YYYY --kind deferrals|adjustments|account_positions|resolution --data '<json>'
+  3. closing input --year YYYY --kind <art> --data '<json>'. Mit Bilanz: deferrals, adjustments, account_positions, resolution. Ohne Bilanz: euer_lines, partner_amounts, account_positions.
        deferrals: {"items":[{"label":"Hosting","side":"prepaid","account":"6810","amount":120}]}, side prepaid (Ausgabe) oder income (Einnahme) für das nächste Jahr. Leere Liste heißt: es gibt keine.
        adjustments: {"items":[{"label":"Drohverlustrückstellung","amount":500}]}, Abweichungen zur Steuerbilanz.
-       account_positions: {"<konto>":"<taxonomie-position>"}, nur für Konten ohne Zuordnung.
+       account_positions: {"<konto>":"<taxonomie-position>"}, nur für Konten ohne Zuordnung. Ohne Bilanz {"<anlagekonto>":"<gruppe>"}, Gruppen in asset_group_options.
        resolution: {"prepared_on":"2027-03-01","adopted_on":"2027-03-15","place":"Berlin","other_reserves":0,"distribution":0}. Datum erst eintragen, wenn wirklich unterschrieben bzw. beschlossen wird; sonst null.
+       euer_lines: {"items":[{"key":"home_office_days","amount":400}]}, was zum Gewinn gehört und in keiner Zahlung steht. Erlaubte key in entry_rules, auch in closing questions. Leere Liste heißt: es gibt nichts.
+       partner_amounts: {"items":[{"partner_id":"<uuid>","prior":6000,"special":-500,"share":null}]}, Vorab-Anteil und Sonderbetriebsergebnis je Beteiligtem. share nur, wenn sich die Verteilung im Jahr geändert hat.
   4. closing item --year YYYY --key <key> --status done --fingerprint <aus closing year>   Bestätigt, was nur ein Mensch beurteilen kann. Punkte mit check "books" löst nur die Buchung selbst. not_applicable verlangt --reason. package:<key> nur mit can_skip.
-  5. closing proposals --year YYYY, closing book --year YYYY --key <key>   Legt Eigenbeleg, fehlendes Konto und Entwurf an. Festschreiben wie jede Buchung: period preview, dann period lock. Ist der letzte Monat schon gesperrt: period unlock --period YYYY-12 --reason, buchen, wieder sperren.
+  5. Nur mit Bilanz: closing proposals --year YYYY, closing book --year YYYY --key <key>   Legt Eigenbeleg, fehlendes Konto und Entwurf an. Festschreiben wie jede Buchung: period preview, dann period lock. Ist der letzte Monat schon gesperrt: period unlock --period YYYY-12 --reason, buchen, wieder sperren.
   6. closing add --year YYYY --reason <grund>   Hält den Stand fest (ab dem ersten Stand mit --replaces-id).
-  7. closing file <id> --name jahresabschluss.pdf --out <datei>, unterschreiben lassen, document add, closing event add <id> --type approved_preparation ...
+  7. Nur wenn signature nicht null ist: closing file <id> --name <signature.document> --out <datei>, unterschreiben lassen, document add, closing event add <id> --type approved_preparation ...
   8. closing file <id> --name <datei aus packages[].files> --out <datei>, außerhalb einreichen, Protokoll mit document add ablegen, closing submit <id> --package <key> --submitted-on <datum> --document-id <uuid>
 closing file ohne <id> liefert mit --year den Entwurf, mit --submission-id das eingereichte Original. Die API sendet nichts an Behörden. Lesen braucht read, Schreiben die Rolle Inhaber und write/admin.
 Wirkung: read
@@ -3893,18 +3911,20 @@ Beispiel:
 ### closing submit
 
 openfibu closing submit
-Geführter Jahresabschluss (Kapitalgesellschaft mit Bilanz, Geschäftsjahr ab Januar), Reihenfolge für Agenten:
+Geführter Jahresabschluss, mit Bilanz und ohne (EÜR, Vereine, Eigentümergemeinschaft; dann kind "cash"), Reihenfolge für Agenten:
   1. closing year --year YYYY --json        Alles auf einmal: items (Arbeitsliste), questions, proposals, packages, documents, closing, submissions. next nennt immer den nächsten Schritt mit Befehl.
   2. closing questions --year YYYY          Fragen, dann closing answer --year YYYY --answers '{"employees":0,"gifts":false}'. Beträge in EUR. Eine Antwort Ja braucht zusätzlich <key>_detail als Text. null löscht eine Antwort. suggestions enthält Werte aus dem Vorjahr, erst prüfen, dann als Antwort speichern.
-  3. closing input --year YYYY --kind deferrals|adjustments|account_positions|resolution --data '<json>'
+  3. closing input --year YYYY --kind <art> --data '<json>'. Mit Bilanz: deferrals, adjustments, account_positions, resolution. Ohne Bilanz: euer_lines, partner_amounts, account_positions.
        deferrals: {"items":[{"label":"Hosting","side":"prepaid","account":"6810","amount":120}]}, side prepaid (Ausgabe) oder income (Einnahme) für das nächste Jahr. Leere Liste heißt: es gibt keine.
        adjustments: {"items":[{"label":"Drohverlustrückstellung","amount":500}]}, Abweichungen zur Steuerbilanz.
-       account_positions: {"<konto>":"<taxonomie-position>"}, nur für Konten ohne Zuordnung.
+       account_positions: {"<konto>":"<taxonomie-position>"}, nur für Konten ohne Zuordnung. Ohne Bilanz {"<anlagekonto>":"<gruppe>"}, Gruppen in asset_group_options.
        resolution: {"prepared_on":"2027-03-01","adopted_on":"2027-03-15","place":"Berlin","other_reserves":0,"distribution":0}. Datum erst eintragen, wenn wirklich unterschrieben bzw. beschlossen wird; sonst null.
+       euer_lines: {"items":[{"key":"home_office_days","amount":400}]}, was zum Gewinn gehört und in keiner Zahlung steht. Erlaubte key in entry_rules, auch in closing questions. Leere Liste heißt: es gibt nichts.
+       partner_amounts: {"items":[{"partner_id":"<uuid>","prior":6000,"special":-500,"share":null}]}, Vorab-Anteil und Sonderbetriebsergebnis je Beteiligtem. share nur, wenn sich die Verteilung im Jahr geändert hat.
   4. closing item --year YYYY --key <key> --status done --fingerprint <aus closing year>   Bestätigt, was nur ein Mensch beurteilen kann. Punkte mit check "books" löst nur die Buchung selbst. not_applicable verlangt --reason. package:<key> nur mit can_skip.
-  5. closing proposals --year YYYY, closing book --year YYYY --key <key>   Legt Eigenbeleg, fehlendes Konto und Entwurf an. Festschreiben wie jede Buchung: period preview, dann period lock. Ist der letzte Monat schon gesperrt: period unlock --period YYYY-12 --reason, buchen, wieder sperren.
+  5. Nur mit Bilanz: closing proposals --year YYYY, closing book --year YYYY --key <key>   Legt Eigenbeleg, fehlendes Konto und Entwurf an. Festschreiben wie jede Buchung: period preview, dann period lock. Ist der letzte Monat schon gesperrt: period unlock --period YYYY-12 --reason, buchen, wieder sperren.
   6. closing add --year YYYY --reason <grund>   Hält den Stand fest (ab dem ersten Stand mit --replaces-id).
-  7. closing file <id> --name jahresabschluss.pdf --out <datei>, unterschreiben lassen, document add, closing event add <id> --type approved_preparation ...
+  7. Nur wenn signature nicht null ist: closing file <id> --name <signature.document> --out <datei>, unterschreiben lassen, document add, closing event add <id> --type approved_preparation ...
   8. closing file <id> --name <datei aus packages[].files> --out <datei>, außerhalb einreichen, Protokoll mit document add ablegen, closing submit <id> --package <key> --submitted-on <datum> --document-id <uuid>
 closing file ohne <id> liefert mit --year den Entwurf, mit --submission-id das eingereichte Original. Die API sendet nichts an Behörden. Lesen braucht read, Schreiben die Rolle Inhaber und write/admin.
 Wirkung: write
@@ -3931,18 +3951,20 @@ Beispiel:
 ### closing year
 
 openfibu closing year
-Geführter Jahresabschluss (Kapitalgesellschaft mit Bilanz, Geschäftsjahr ab Januar), Reihenfolge für Agenten:
+Geführter Jahresabschluss, mit Bilanz und ohne (EÜR, Vereine, Eigentümergemeinschaft; dann kind "cash"), Reihenfolge für Agenten:
   1. closing year --year YYYY --json        Alles auf einmal: items (Arbeitsliste), questions, proposals, packages, documents, closing, submissions. next nennt immer den nächsten Schritt mit Befehl.
   2. closing questions --year YYYY          Fragen, dann closing answer --year YYYY --answers '{"employees":0,"gifts":false}'. Beträge in EUR. Eine Antwort Ja braucht zusätzlich <key>_detail als Text. null löscht eine Antwort. suggestions enthält Werte aus dem Vorjahr, erst prüfen, dann als Antwort speichern.
-  3. closing input --year YYYY --kind deferrals|adjustments|account_positions|resolution --data '<json>'
+  3. closing input --year YYYY --kind <art> --data '<json>'. Mit Bilanz: deferrals, adjustments, account_positions, resolution. Ohne Bilanz: euer_lines, partner_amounts, account_positions.
        deferrals: {"items":[{"label":"Hosting","side":"prepaid","account":"6810","amount":120}]}, side prepaid (Ausgabe) oder income (Einnahme) für das nächste Jahr. Leere Liste heißt: es gibt keine.
        adjustments: {"items":[{"label":"Drohverlustrückstellung","amount":500}]}, Abweichungen zur Steuerbilanz.
-       account_positions: {"<konto>":"<taxonomie-position>"}, nur für Konten ohne Zuordnung.
+       account_positions: {"<konto>":"<taxonomie-position>"}, nur für Konten ohne Zuordnung. Ohne Bilanz {"<anlagekonto>":"<gruppe>"}, Gruppen in asset_group_options.
        resolution: {"prepared_on":"2027-03-01","adopted_on":"2027-03-15","place":"Berlin","other_reserves":0,"distribution":0}. Datum erst eintragen, wenn wirklich unterschrieben bzw. beschlossen wird; sonst null.
+       euer_lines: {"items":[{"key":"home_office_days","amount":400}]}, was zum Gewinn gehört und in keiner Zahlung steht. Erlaubte key in entry_rules, auch in closing questions. Leere Liste heißt: es gibt nichts.
+       partner_amounts: {"items":[{"partner_id":"<uuid>","prior":6000,"special":-500,"share":null}]}, Vorab-Anteil und Sonderbetriebsergebnis je Beteiligtem. share nur, wenn sich die Verteilung im Jahr geändert hat.
   4. closing item --year YYYY --key <key> --status done --fingerprint <aus closing year>   Bestätigt, was nur ein Mensch beurteilen kann. Punkte mit check "books" löst nur die Buchung selbst. not_applicable verlangt --reason. package:<key> nur mit can_skip.
-  5. closing proposals --year YYYY, closing book --year YYYY --key <key>   Legt Eigenbeleg, fehlendes Konto und Entwurf an. Festschreiben wie jede Buchung: period preview, dann period lock. Ist der letzte Monat schon gesperrt: period unlock --period YYYY-12 --reason, buchen, wieder sperren.
+  5. Nur mit Bilanz: closing proposals --year YYYY, closing book --year YYYY --key <key>   Legt Eigenbeleg, fehlendes Konto und Entwurf an. Festschreiben wie jede Buchung: period preview, dann period lock. Ist der letzte Monat schon gesperrt: period unlock --period YYYY-12 --reason, buchen, wieder sperren.
   6. closing add --year YYYY --reason <grund>   Hält den Stand fest (ab dem ersten Stand mit --replaces-id).
-  7. closing file <id> --name jahresabschluss.pdf --out <datei>, unterschreiben lassen, document add, closing event add <id> --type approved_preparation ...
+  7. Nur wenn signature nicht null ist: closing file <id> --name <signature.document> --out <datei>, unterschreiben lassen, document add, closing event add <id> --type approved_preparation ...
   8. closing file <id> --name <datei aus packages[].files> --out <datei>, außerhalb einreichen, Protokoll mit document add ablegen, closing submit <id> --package <key> --submitted-on <datum> --document-id <uuid>
 closing file ohne <id> liefert mit --year den Entwurf, mit --submission-id das eingereichte Original. Die API sendet nichts an Behörden. Lesen braucht read, Schreiben die Rolle Inhaber und write/admin.
 Wirkung: read

@@ -192,6 +192,7 @@ const signature = (annual: AnnualClosing | CashClosing) =>
   isCashClosing(annual)
     ? annual.signature
     : {
+        label: 'Jahresabschluss',
         title: 'Unterschreiben und ablegen',
         text: 'Drucke den Jahresabschluss, unterschreibe ihn und lade ihn hoch.',
         document: 'jahresabschluss.pdf',
@@ -426,10 +427,15 @@ export class ClosingsService {
         next: nextStep(annual, closing ?? null, submissions, over),
       };
       if (isCashClosing(annual)) {
-        const { reports, ...rest } = annual;
+        const { reports, taxes, ...rest } = annual;
         void reports;
         return {
           ...rest,
+          // The company itself owes no income tax: only the trade tax counts.
+          taxes:
+            taxes && annual.rules.income_tax !== 'corporate'
+              ? { trade: taxes.trade, missing: taxes.missing }
+              : taxes,
           ...common,
           /** What can be entered beside the bookings. */
           entry_rules: annual.profit

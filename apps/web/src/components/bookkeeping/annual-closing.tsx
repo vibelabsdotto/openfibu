@@ -39,13 +39,16 @@ const FORMS: Record<string, { form: AnnualForm; label: string }> = {
   tax_adjustments: { form: { kind: "adjustments" }, label: "Eintragen" },
   prepared: { form: { kind: "resolution" }, label: "Datum eintragen" },
   adopted: { form: { kind: "resolution" }, label: "Beschluss eintragen" },
+  euer_lines: { form: { kind: "euer_lines" }, label: "Eintragen" },
+  turn_of_year: { form: { kind: "euer_lines" }, label: "Eintragen" },
+  partner_split: { form: { kind: "partner_amounts" }, label: "Beträge eintragen" },
 }
 
 type Run = (key: string, work: () => Promise<unknown>, done?: string) => void
 type Open = (form: AnnualForm, opener: HTMLElement) => void
 
-/** The guided closing where the company draws up a balance sheet that is
- * covered; every other company keeps the plain list of closings. */
+/** The guided closing for every covered company; the others keep the plain
+ * list of closings. */
 export function ClosingTab({ owner }: { owner: BookkeepingOwner }) {
   const params = useSearchParams()
   const filters = useFilters()
@@ -123,7 +126,8 @@ function GuidedClosing({ data, owner, onChanged }: { data: AnnualYear; owner: Bo
   const nextForm = next && formOf(next, data)
   const { closing } = data
   const valid = !!closing?.current && !closing.archived && closing.status !== "rejected"
-  const signed = valid && closing.status === "approved_preparation"
+  const { signature } = data
+  const signed = valid && (!signature || closing.status === "approved_preparation")
   const packages = valid ? closing.packages : data.packages
   const fileUrl = (name: string) => (valid ? closingFileUrl(closing.id, name) : draftFileUrl(data.year, name))
 
@@ -147,16 +151,16 @@ function GuidedClosing({ data, owner, onChanged }: { data: AnnualYear; owner: Bo
       </Section>
     })}
 
-    <Section title="Festhalten und unterschreiben">
+    <Section title={signature ? "Festhalten und unterschreiben" : "Festhalten"}>
       <div className="flex min-w-0 flex-col gap-4 rounded-xl border bg-background p-4">
         <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <p className="min-w-0 text-sm">
             {!closing ? "Wenn alle Punkte erledigt sind, hältst du den Stand fest. Er ändert sich danach nicht mehr."
-              : signed ? `Version ${closing.version} ist festgehalten und unterschrieben.`
-                : valid ? `Version ${closing.version} ist festgehalten. Jetzt ausdrucken, unterschreiben und hochladen.`
+              : signed ? `Version ${closing.version} ist festgehalten${signature ? " und unterschrieben" : ""}.`
+                : valid ? `Version ${closing.version} ist festgehalten. ${signature?.text}`
                   : `Version ${closing.version} gilt nicht mehr, weil sich etwas geändert hat. Halte einen neuen Stand fest.`}
           </p>
-          {valid ? !signed && <Button className="shrink-0" onClick={(event) => open({ kind: "sign" }, event.currentTarget)}>Unterschriebenen Abschluss hochladen</Button>
+          {valid ? !signed && <Button className="shrink-0" onClick={(event) => open({ kind: "sign" }, event.currentTarget)}>{signature?.label} hochladen</Button>
             : <Button className="shrink-0" disabled={!data.accounts_ready || !data.over || busy !== null} onClick={() => run("freeze", () => freezeAnnual(data.year, closing ? `Korrektur Jahresabschluss ${data.year}` : `Jahresabschluss ${data.year}`, closing?.id), "Stand festgehalten")}>
               {busy === "freeze" && <Spinner data-icon="inline-start" aria-hidden />}{closing ? "Neuen Stand festhalten" : "Stand festhalten"}</Button>}
         </div>
@@ -179,7 +183,10 @@ function GuidedClosing({ data, owner, onChanged }: { data: AnnualYear; owner: Bo
 }
 
 function formOf(item: AnnualItem, data: AnnualYear) {
-  if (item.key === "accounts" && data.position_options.length)
+  if (data.kind === "cash") {
+    if (item.key === "questions") return { form: { kind: "questions", group: "all" } as AnnualForm, label: "Fragen beantworten" }
+    if (item.key === "depreciation" && data.register.open.length) return { form: { kind: "asset_groups" } as AnnualForm, label: "Anlagen zuordnen" }
+  } else if (item.key === "accounts" && data.position_options.length)
     return { form: { kind: "account_positions" } as AnnualForm, label: "Konten zuordnen" }
   return FORMS[item.key] ?? null
 }
@@ -205,7 +212,7 @@ type RowProps = { data: AnnualYear; busy: string | null; run: Run; open: Open; p
 function ItemRow({ item, data, busy, run, open, problem }: RowProps & { item: AnnualItem }) {
   const [skip, setSkip] = useState<string | null>(null)
   const form = formOf(item, data)
-  const proposals = data.proposals.filter((proposal) => proposal.item === item.key)
+  const proposals = data.kind === "cash" ? [] : data.proposals.filter((proposal) => proposal.item === item.key)
   const save = (status: AnnualItem["status"], reason?: string) =>
     run(item.key, () => saveAnnualItem(data.year, { key: item.key, status, fingerprint: item.fingerprint, ...(reason ? { reason } : {}) }))
   return <li className="min-w-0">
@@ -287,7 +294,7 @@ function PackageCard({ pack, data, signed, fileUrl, busy, run, open, problem }: 
       <Disclosure title="So geht es">
         <div className="flex min-w-0 flex-col gap-3 text-sm">
           <ol className="flex list-decimal flex-col gap-1 pl-5">{pack.steps.map((step) => <li key={step}>{step}</li>)}</ol>
-          <p className="text-muted-foreground">Zugang: {pack.access}{pack.cost && ` Kosten: ${pack.cost}`}{pack.due_basis && ` Frist nach ${pack.due_basis}.`}</p>
+          <p className="text-muted-foreground">Zugang: {pack.access}{pack.cost && ` Kosten: ${pack.cost}`}{pack.due_basis && (pack.due_on ? ` Frist nach ${pack.due_basis}.` : ` ${pack.due_basis}`)}</p>
         </div>
       </Disclosure>
       {pack.ready && <Files files={pack.files} url={fileUrl} />}
@@ -299,7 +306,7 @@ function PackageCard({ pack, data, signed, fileUrl, busy, run, open, problem }: 
       <div className="flex gap-2"><Button type="submit" size="sm" disabled={!skip.trim()}>Speichern</Button><Button type="button" size="sm" variant="ghost" onClick={() => setSkip(null)}>Abbrechen</Button></div>
     </form> : <div className="flex flex-wrap items-center gap-2 empty:hidden">
       {pack.needed && pack.ready && !current && <Button size="sm" disabled={!signed} onClick={(event) => open({ kind: "submit", pack }, event.currentTarget)}>Einreichung festhalten</Button>}
-      {pack.needed && pack.ready && !current && !signed && <span className="text-sm text-muted-foreground">Erst festhalten und unterschreiben.</span>}
+      {pack.needed && pack.ready && !current && !signed && <span className="text-sm text-muted-foreground">{data.signature ? "Erst festhalten und unterschreiben." : "Erst den Stand festhalten."}</span>}
       {pack.can_skip && pack.needed && <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => setSkip("")}>Außerhalb erledigen</Button>}
       {pack.can_skip && !pack.needed && <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => save("open")}>Wieder öffnen</Button>}
     </div>}

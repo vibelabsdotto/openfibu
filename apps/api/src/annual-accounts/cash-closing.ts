@@ -42,7 +42,13 @@ import type {
 } from './closing';
 import { tradeTaxForm, vatForm, type FormSet, type VatYear } from './forms';
 import type { SubmissionPackage } from './packages';
-import { amountOf, answered, yesNo, type Answers } from './questions';
+import {
+  amountOf,
+  answered,
+  partnerQuestion,
+  yesNo,
+  type Answers,
+} from './questions';
 import { corporateTaxes, type TaxMissing, type TaxResult } from './taxes';
 import type { StoredItem, WorkItem } from './worklist';
 
@@ -187,7 +193,12 @@ export interface CashClosing {
   packages: SubmissionPackage[];
   reports: NamedReport[];
   /** Who signs before anything is handed in; null: nobody has to. */
-  signature: { title: string; text: string; document: string } | null;
+  signature: {
+    label: string;
+    title: string;
+    text: string;
+    document: string;
+  } | null;
   accounts_ready: boolean;
   submission_ready: boolean;
 }
@@ -344,7 +355,12 @@ export function composeCashClosing(facts: CashFacts): CashClosing {
       facts.vat !== null &&
       facts.vat_special_prepayment,
   };
-  const questions = cashQuestions(context).map((q): EvaluatedQuestion => ({
+  const questions = [
+    ...cashQuestions(context),
+    ...(rules.income_tax === 'partners'
+      ? facts.partners.map((p) => partnerQuestion('tax_id', p))
+      : []),
+  ].map((q): EvaluatedQuestion => ({
     ...q,
     answered: answered(q, answers),
   }));
@@ -580,6 +596,7 @@ export function composeCashClosing(facts: CashFacts): CashClosing {
     reports: cashReports(facts, base),
     signature: charity
       ? {
+          label: 'Kassenbericht',
           title: 'Kassenbericht unterschreiben und ablegen',
           text: 'Drucke den Kassenbericht. Vorstand und Kassenprüfer unterschreiben, dann hochladen.',
           document: 'kassenbericht.pdf',

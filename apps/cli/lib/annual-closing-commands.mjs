@@ -3,24 +3,26 @@ import { integerFlag, jsonFlag } from './fields.mjs';
 
 // Geführter Jahresabschluss je Geschäftsjahr. Die CLI rechnet nichts selbst:
 // Arbeitsliste, Fragen, Vorschläge und Mappen kommen unverändert von der API.
-export const ANNUAL_CLOSING_HELP = `Geführter Jahresabschluss (Kapitalgesellschaft mit Bilanz, Geschäftsjahr ab Januar), Reihenfolge für Agenten:
+export const ANNUAL_CLOSING_HELP = `Geführter Jahresabschluss, mit Bilanz und ohne (EÜR, Vereine, Eigentümergemeinschaft; dann kind "cash"), Reihenfolge für Agenten:
   1. closing year --year YYYY --json        Alles auf einmal: items (Arbeitsliste), questions, proposals, packages, documents, closing, submissions. next nennt immer den nächsten Schritt mit Befehl.
   2. closing questions --year YYYY          Fragen, dann closing answer --year YYYY --answers '{"employees":0,"gifts":false}'. Beträge in EUR. Eine Antwort Ja braucht zusätzlich <key>_detail als Text. null löscht eine Antwort. suggestions enthält Werte aus dem Vorjahr, erst prüfen, dann als Antwort speichern.
-  3. closing input --year YYYY --kind deferrals|adjustments|account_positions|resolution --data '<json>'
+  3. closing input --year YYYY --kind <art> --data '<json>'. Mit Bilanz: deferrals, adjustments, account_positions, resolution. Ohne Bilanz: euer_lines, partner_amounts, account_positions.
        deferrals: {"items":[{"label":"Hosting","side":"prepaid","account":"6810","amount":120}]}, side prepaid (Ausgabe) oder income (Einnahme) für das nächste Jahr. Leere Liste heißt: es gibt keine.
        adjustments: {"items":[{"label":"Drohverlustrückstellung","amount":500}]}, Abweichungen zur Steuerbilanz.
-       account_positions: {"<konto>":"<taxonomie-position>"}, nur für Konten ohne Zuordnung.
+       account_positions: {"<konto>":"<taxonomie-position>"}, nur für Konten ohne Zuordnung. Ohne Bilanz {"<anlagekonto>":"<gruppe>"}, Gruppen in asset_group_options.
        resolution: {"prepared_on":"2027-03-01","adopted_on":"2027-03-15","place":"Berlin","other_reserves":0,"distribution":0}. Datum erst eintragen, wenn wirklich unterschrieben bzw. beschlossen wird; sonst null.
+       euer_lines: {"items":[{"key":"home_office_days","amount":400}]}, was zum Gewinn gehört und in keiner Zahlung steht. Erlaubte key in entry_rules, auch in closing questions. Leere Liste heißt: es gibt nichts.
+       partner_amounts: {"items":[{"partner_id":"<uuid>","prior":6000,"special":-500,"share":null}]}, Vorab-Anteil und Sonderbetriebsergebnis je Beteiligtem. share nur, wenn sich die Verteilung im Jahr geändert hat.
   4. closing item --year YYYY --key <key> --status done --fingerprint <aus closing year>   Bestätigt, was nur ein Mensch beurteilen kann. Punkte mit check "books" löst nur die Buchung selbst. not_applicable verlangt --reason. package:<key> nur mit can_skip.
-  5. closing proposals --year YYYY, closing book --year YYYY --key <key>   Legt Eigenbeleg, fehlendes Konto und Entwurf an. Festschreiben wie jede Buchung: period preview, dann period lock. Ist der letzte Monat schon gesperrt: period unlock --period YYYY-12 --reason, buchen, wieder sperren.
+  5. Nur mit Bilanz: closing proposals --year YYYY, closing book --year YYYY --key <key>   Legt Eigenbeleg, fehlendes Konto und Entwurf an. Festschreiben wie jede Buchung: period preview, dann period lock. Ist der letzte Monat schon gesperrt: period unlock --period YYYY-12 --reason, buchen, wieder sperren.
   6. closing add --year YYYY --reason <grund>   Hält den Stand fest (ab dem ersten Stand mit --replaces-id).
-  7. closing file <id> --name jahresabschluss.pdf --out <datei>, unterschreiben lassen, document add, closing event add <id> --type approved_preparation ...
+  7. Nur wenn signature nicht null ist: closing file <id> --name <signature.document> --out <datei>, unterschreiben lassen, document add, closing event add <id> --type approved_preparation ...
   8. closing file <id> --name <datei aus packages[].files> --out <datei>, außerhalb einreichen, Protokoll mit document add ablegen, closing submit <id> --package <key> --submitted-on <datum> --document-id <uuid>
 closing file ohne <id> liefert mit --year den Entwurf, mit --submission-id das eingereichte Original. Die API sendet nichts an Behörden. Lesen braucht read, Schreiben die Rolle Inhaber und write/admin.`;
 
 const read = { tokenScopes: ['read'] };
 const write = { role: 'owner', tokenScopes: ['write', 'admin'] };
-const KINDS = ['deferrals', 'adjustments', 'account_positions', 'resolution', 'answers'];
+const KINDS = ['deferrals', 'adjustments', 'account_positions', 'resolution', 'euer_lines', 'partner_amounts', 'answers'];
 const base = '/v1/closings/years';
 export const ANNUAL_CLOSING_ROUTES = {
   'closing year': { path: base, extraFlags: ['year'], permissions: read },
@@ -43,8 +45,9 @@ function yearText(d) {
   const lines = [`Jahresabschluss ${d.year}: ${d.company.name}, ${d.period.from} bis ${d.period.to}${d.period.short ? ' (Rumpfjahr)' : ''}`];
   lines.push(d.next ? `Nächster Schritt: ${d.next.title}. ${d.next.text}\n  ${d.next.command}` : 'Alles erledigt.');
   for (const [group, title] of Object.entries(d.labels.item_groups)) {
-    lines.push('', title);
-    for (const i of d.items.filter((x) => x.group === group)) {
+    const items = d.items.filter((x) => x.group === group);
+    if (items.length) lines.push('', title);
+    for (const i of items) {
       lines.push(`  [${MARK[i.status]}] ${i.title} (${i.key})${i.reason ? `: ${i.reason}` : ''}`);
       if (i.status !== 'open') continue;
       for (const f of i.figures) lines.push(`      ${f.label}: ${f.text ?? euro(f.amount)}`);
@@ -75,9 +78,16 @@ function questionsText(d) {
     if (!q.answered && d.suggestions[q.key] !== undefined) lines.push(`    Aus dem Vorjahr: ${d.suggestions[q.key]}`);
     if (value !== undefined) lines.push(`    Antwort: ${value}${detail ? `, ${detail}` : ''}`);
   }
+  if (d.entry_rules?.length) {
+    lines.push('', 'Angaben ohne Zahlung (closing input --kind euer_lines):');
+    for (const r of d.entry_rules) {
+      const entry = d.entries?.find((e) => e.key === r.key);
+      lines.push(`  ${r.key}: ${r.label}${entry ? ` = ${euro(entry.amount)} EUR` : ''}`);
+    }
+  }
   return lines.join('\n') || 'Keine Fragen.';
 }
-const proposalsText = (d) => d.proposals.map((p) => `[${{ open: 'offen', waiting: 'wartet', draft: 'Entwurf' }[p.status]}] ${p.key}: ${p.title}\n    ${p.date} ${p.debit} an ${p.credit} ${euro(p.amount)} EUR. ${p.reason}${p.note ? `\n    ${p.note}` : ''}${p.booking_id ? `\n    Buchung ${p.booking_id}` : ''}`).join('\n') || 'Keine Buchung vorgeschlagen.';
+const proposalsText = (d) => (d.proposals ?? []).map((p) => `[${{ open: 'offen', waiting: 'wartet', draft: 'Entwurf' }[p.status]}] ${p.key}: ${p.title}\n    ${p.date} ${p.debit} an ${p.credit} ${euro(p.amount)} EUR. ${p.reason}${p.note ? `\n    ${p.note}` : ''}${p.booking_id ? `\n    Buchung ${p.booking_id}` : ''}`).join('\n') || 'Keine Buchung vorgeschlagen.';
 const submissionsText = (d) => d.submissions.map((s) => `${s.submitted_on} ${s.kind} an ${s.recipient}, Version ${s.version}${s.replaced ? ' (ersetzt)' : ''}${s.reference ? `, ${s.reference}` : ''}\n    ${s.id}: ${s.files.map((f) => f.name).join(', ')}`).join('\n') || 'Noch nichts eingereicht.';
 
 function yearFlag(value) {

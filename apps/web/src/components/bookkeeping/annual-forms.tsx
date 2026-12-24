@@ -19,17 +19,20 @@ import {
   type AnnualQuestion,
   type AnnualYear,
   type AnswerValue,
+  type BalanceYear,
+  type CashYear,
 } from "@/lib/annual-closing"
 import type { BookkeepingOwner } from "@/lib/bookkeeping-api"
 import { createDocument } from "@/lib/document-api"
 import { documentFileIssue } from "@/lib/documents"
 
 export type AnnualForm =
-  | { kind: "questions"; group: "shareholders" | "other" }
+  | { kind: "questions"; group: "shareholders" | "other" | "all" }
   | { kind: "deferrals" | "adjustments" | "account_positions" | "resolution" | "sign" }
+  | { kind: "euer_lines" | "partner_amounts" | "asset_groups" }
   | { kind: "submit"; pack: AnnualPackage }
 
-type FormProps = { data: AnnualYear; opener: HTMLElement; onClosed: () => void; onSaved: () => void }
+type FormProps<D = AnnualYear> = { data: D; opener: HTMLElement; onClosed: () => void; onSaved: () => void }
 const euros = (minor: number) => euroText(minor / 10_000)
 const message = (cause: unknown) => (cause instanceof Error ? cause.message : "Das hat nicht geklappt. Lade neu und prüfe den Stand.")
 
@@ -78,11 +81,17 @@ function FormDrawer({ title, description, opener, onClosed, onSaved, dirty, save
 
 export function AnnualFormDrawer({ form, owner, ...props }: FormProps & { form: AnnualForm; owner: BookkeepingOwner }) {
   if (form.kind === "questions") return <QuestionsForm {...props} group={form.group} />
-  if (form.kind === "deferrals") return <DeferralsForm {...props} />
-  if (form.kind === "adjustments") return <AdjustmentsForm {...props} />
-  if (form.kind === "account_positions") return <PositionsForm {...props} />
-  if (form.kind === "resolution") return <ResolutionForm {...props} />
-  return <EvidenceForm {...props} owner={owner} pack={form.kind === "submit" ? form.pack : null} />
+  if (form.kind === "sign" || form.kind === "submit") return <EvidenceForm {...props} owner={owner} pack={form.kind === "submit" ? form.pack : null} />
+  const { data } = props
+  if (data.kind === "cash") {
+    if (form.kind === "partner_amounts") return <PartnersForm {...props} data={data} />
+    if (form.kind === "asset_groups") return <AssetGroupsForm {...props} data={data} />
+    return <EntriesForm {...props} data={data} />
+  }
+  if (form.kind === "deferrals") return <DeferralsForm {...props} data={data} />
+  if (form.kind === "adjustments") return <AdjustmentsForm {...props} data={data} />
+  if (form.kind === "account_positions") return <PositionsForm {...props} data={data} />
+  return <ResolutionForm {...props} data={data} />
 }
 
 type Draft = Record<string, string | boolean>
@@ -92,9 +101,9 @@ function answerText(question: AnnualQuestion, value: AnswerValue | undefined): s
   return question.type === "amount" && typeof value === "number" ? euroText(value) : typeof value === "number" ? String(value) : value
 }
 
-function QuestionsForm({ data, group, ...props }: FormProps & { group: "shareholders" | "other" }) {
+function QuestionsForm({ data, group, ...props }: FormProps & { group: "shareholders" | "other" | "all" }) {
   const id = useId()
-  const questions = data.questions.filter((q) => (q.group === "shareholders") === (group === "shareholders"))
+  const questions = data.questions.filter((q) => group === "all" || (q.group === "shareholders") === (group === "shareholders"))
   const [initial] = useState(() => {
     const draft: Draft = {}
     for (const q of questions) {
@@ -146,7 +155,7 @@ function QuestionsForm({ data, group, ...props }: FormProps & { group: "sharehol
               <ToggleGroupItem value="true" className="px-4">Ja</ToggleGroupItem>
             </ToggleGroup>
               : q.type === "choice" ? <BookkeepingSelect label={q.label} value={String(value)} options={[{ value: "", label: "Bitte wählen" }, ...(q.options ?? [])]} onChange={(next) => set(q.key, next)} />
-                : q.key === "other_notes" ? <Textarea id={field} rows={3} value={String(value)} onChange={(event) => set(q.key, event.target.value)} />
+                : q.key === "other_notes" || q.key === "activities" ? <Textarea id={field} rows={3} value={String(value)} onChange={(event) => set(q.key, event.target.value)} />
                   : <Input id={field} type={q.type === "date" ? "date" : "text"} inputMode={q.type === "amount" ? "decimal" : q.type === "number" ? "decimal" : undefined}
                     className={q.type === "text" ? undefined : "sm:max-w-48"} placeholder={q.type === "amount" ? "0,00" : undefined} value={String(value)} onChange={(event) => set(q.key, event.target.value)} />}
             {q.hint && <FieldDescription>{q.hint}</FieldDescription>}
@@ -174,7 +183,7 @@ function RowList<T>({ rows, empty, add, onAdd, onRemove, children }: { rows: T[]
   </div>
 }
 
-function DeferralsForm({ data, ...props }: FormProps) {
+function DeferralsForm({ data, ...props }: FormProps<BalanceYear>) {
   const id = useId()
   const [rows, setRows] = useState(() => (data.deferrals ?? []).map((d) => ({ ...d, amount: euros(d.amount) })))
   const [dirty, setDirty] = useState(false)
@@ -201,7 +210,7 @@ function DeferralsForm({ data, ...props }: FormProps) {
   </FormDrawer>
 }
 
-function AdjustmentsForm({ data, ...props }: FormProps) {
+function AdjustmentsForm({ data, ...props }: FormProps<BalanceYear>) {
   const id = useId()
   const [rows, setRows] = useState(() => (data.adjustments ?? []).map((a) => ({ label: a.label, amount: euros(a.amount) })))
   const [dirty, setDirty] = useState(false)
@@ -223,7 +232,7 @@ function AdjustmentsForm({ data, ...props }: FormProps) {
   </FormDrawer>
 }
 
-function PositionsForm({ data, ...props }: FormProps) {
+function PositionsForm({ data, ...props }: FormProps<BalanceYear>) {
   const [positions, setPositions] = useState(data.account_positions)
   const [dirty, setDirty] = useState(false)
   const save = async () => void (await saveAnnualInput(data.year, "account_positions", positions))
@@ -239,7 +248,7 @@ function PositionsForm({ data, ...props }: FormProps) {
   </FormDrawer>
 }
 
-function ResolutionForm({ data, ...props }: FormProps) {
+function ResolutionForm({ data, ...props }: FormProps<BalanceYear>) {
   const id = useId()
   const [initial] = useState(() => ({
     prepared_on: data.resolution?.prepared_on ?? "",
@@ -271,11 +280,86 @@ function ResolutionForm({ data, ...props }: FormProps) {
   </FormDrawer>
 }
 
+/** What belongs to the profit without a payment: choose, enter, add the next. */
+function EntriesForm({ data, ...props }: FormProps<CashYear>) {
+  const id = useId()
+  const [rows, setRows] = useState(() => (data.entries ?? []).map((e) => ({ key: e.key, amount: euros(e.amount) })))
+  const [dirty, setDirty] = useState(false)
+  const update = (next: typeof rows) => { setRows(next); setDirty(true) }
+  const set = (index: number, change: Partial<(typeof rows)[number]>) => update(rows.map((row, i) => (i === index ? { ...row, ...change } : row)))
+  async function save() {
+    if (rows.some((row) => !row.key)) return "Bitte überall eine Angabe wählen."
+    const items = rows.map((row) => ({ key: row.key, amount: parseEuro(row.amount) }))
+    if (items.some((row) => row.amount === null)) return "Bitte jeden Betrag wie 120,00 eintragen."
+    await saveAnnualInput(data.year, "euer_lines", { items })
+  }
+  return <FormDrawer {...props} title="Angaben ohne Zahlung" description="Was zum Gewinn gehört, aber in keiner Zahlung steht." dirty={dirty} save={save} saved="Angaben gespeichert" action={rows.length ? "Speichern" : "Es gibt keine"}>
+    <p className="text-sm text-muted-foreground">Zum Beispiel Kilometer mit dem eigenen Auto oder die Tagespauschale für die Arbeit zu Hause.</p>
+    <RowList rows={rows} empty="Noch nichts eingetragen." add="Angabe hinzufügen" onAdd={() => update([...rows, { key: "", amount: "" }])} onRemove={(index) => update(rows.filter((_, i) => i !== index))}>
+      {(row, index) => {
+        const rule = data.entry_rules.find((r) => r.key === row.key)
+        const free = data.entry_rules.filter((r) => r.key === row.key || !rows.some((other) => other.key === r.key))
+        return <>
+          <Field><FieldLabel>Angabe</FieldLabel><BookkeepingSelect label="Angabe" value={row.key} options={[{ value: "", label: "Bitte wählen" }, ...free.map((r) => ({ value: r.key, label: r.label }))]} onChange={(key) => set(index, { key })} />
+            {rule?.hint && <FieldDescription>{rule.hint}</FieldDescription>}</Field>
+          <Field><FieldLabel htmlFor={`${id}-${index}-amount`}>Betrag im Jahr in €</FieldLabel><Input id={`${id}-${index}-amount`} inputMode={rule?.signed ? undefined : "decimal"} className="sm:max-w-48" placeholder="0,00" value={row.amount} onChange={(event) => set(index, { amount: event.target.value })} /></Field>
+        </>
+      }}
+    </RowList>
+  </FormDrawer>
+}
+
+function PartnersForm({ data, ...props }: FormProps<CashYear>) {
+  const id = useId()
+  const [initial] = useState(() => data.partners.map((p) => {
+    const saved = data.partner_amounts?.find((a) => a.partner_id === p.partner_id)
+    return { partner_id: p.partner_id, name: p.name, prior: euros(saved?.prior ?? 0), special: euros(saved?.special ?? 0), share: saved?.share == null ? "" : euros(saved.share) }
+  }))
+  const [rows, setRows] = useState(initial)
+  const set = (index: number, change: Partial<(typeof rows)[number]>) => setRows(rows.map((row, i) => (i === index ? { ...row, ...change } : row)))
+  async function save() {
+    const items = rows.map((row) => ({ partner_id: row.partner_id, prior: parseEuro(row.prior), special: parseEuro(row.special), share: row.share.trim() ? parseEuro(row.share) : null }))
+    if (items.some((item, i) => item.prior === null || item.special === null || (rows[i].share.trim() && item.share === null))) return "Bitte Beträge wie 1.234,50 eintragen."
+    await saveAnnualInput(data.year, "partner_amounts", { items })
+  }
+  const field = (index: number, key: "prior" | "special" | "share", label: string, hint: string) => <Field>
+    <FieldLabel htmlFor={`${id}-${index}-${key}`}>{label}</FieldLabel>
+    <Input id={`${id}-${index}-${key}`} className="sm:max-w-48" value={rows[index][key]} onChange={(event) => set(index, { [key]: event.target.value })} />
+    <FieldDescription>{hint}</FieldDescription>
+  </Field>
+  return <FormDrawer {...props} title="Gewinn verteilen" description="Beträge je Beteiligtem." dirty={JSON.stringify(rows) !== JSON.stringify(initial)} save={save} saved="Verteilung gespeichert">
+    <p className="text-sm text-muted-foreground">Ohne Einträge wird der Gewinn nach den Anteilen in den Firmendaten verteilt.</p>
+    {rows.map((row, index) => <fieldset key={row.partner_id} className="min-w-0"><legend className="mb-3 text-sm font-medium">{row.name}</legend>
+      <FieldGroup className="gap-5">
+        {field(index, "prior", "Vorab vom Gewinn in €", "Zum Beispiel eine vereinbarte Vergütung für die Arbeit.")}
+        {field(index, "special", "Eigene Einnahmen minus eigene Kosten in €", "Zum Beispiel Miete für ein Büro, das ihm oder ihr allein gehört, oder selbst bezahlte Fahrten.")}
+        {field(index, "share", "Fester Anteil am Rest in €", "Nur wenn sich die Verteilung im Jahr geändert hat. Sonst leer lassen.")}
+      </FieldGroup></fieldset>)}
+  </FormDrawer>
+}
+
+function AssetGroupsForm({ data, ...props }: FormProps<CashYear>) {
+  const [groups, setGroups] = useState(data.asset_groups)
+  const [dirty, setDirty] = useState(false)
+  const accounts = data.asset_schedule.rows.filter((row) => row.account in data.asset_groups || data.register.open.some((o) => o.account === row.account))
+  const save = async () => void (await saveAnnualInput(data.year, "account_positions", groups))
+  return <FormDrawer {...props} title="Anlagen zuordnen" description="Gruppe im Anlageverzeichnis je Konto." dirty={dirty} save={save} saved="Zuordnung gespeichert">
+    <FieldGroup className="gap-5">
+      {accounts.map((row) => <Field key={row.account}>
+        <FieldLabel>{row.account} {row.name}</FieldLabel>
+        <BookkeepingSelect label={`Gruppe für Konto ${row.account}`} value={groups[row.account] ?? ""} options={[{ value: "", label: "Bitte wählen" }, ...Object.entries(data.asset_group_options).map(([value, label]) => ({ value, label }))]}
+          onChange={(next) => { setGroups(next ? { ...groups, [row.account]: next } : Object.fromEntries(Object.entries(groups).filter(([key]) => key !== row.account))); setDirty(true) }} />
+      </Field>)}
+    </FieldGroup>
+  </FormDrawer>
+}
+
 /** Uploads the evidence and records the signature or the submission. */
 function EvidenceForm({ data, pack, owner, ...props }: FormProps & { owner: BookkeepingOwner; pack: AnnualPackage | null }) {
   const id = useId()
   const [file, setFile] = useState<File | null>(null)
-  const [date, setDate] = useState(pack ? "" : (data.resolution?.prepared_on ?? ""))
+  const [date, setDate] = useState(pack || data.kind === "cash" ? "" : (data.resolution?.prepared_on ?? ""))
+  const signed = data.signature?.label ?? "Jahresabschluss"
   const [reference, setReference] = useState("")
   // A second try after a failed second step must not upload the file again.
   const uploaded = useRef<{ file: File; date: string; id: string } | null>(null)
@@ -286,19 +370,19 @@ function EvidenceForm({ data, pack, owner, ...props }: FormProps & { owner: Book
     const issue = documentFileIssue(file)
     if (issue) return issue
     if (!date) return pack ? "Bitte den Tag der Einreichung eintragen." : "Bitte das Datum der Unterschrift eintragen."
-    const info = pack ? `${pack.title} ${data.year}: Nachweis der Einreichung` : `Jahresabschluss ${data.year}, unterschrieben`
+    const info = pack ? `${pack.title} ${data.year}: Nachweis der Einreichung` : `${signed} ${data.year}, unterschrieben`
     if (uploaded.current?.file !== file || uploaded.current.date !== date)
       uploaded.current = { file, date, id: (await createDocument(file, date, info, owner, AbortSignal.timeout(90_000))).id }
     const document = uploaded.current.id
     if (pack) await submitAnnual(closing.id, { package: pack.key, submitted_on: date, document_id: document, ...(reference.trim() ? { reference: reference.trim() } : {}) })
-    else await signAnnual(closing.id, document, `Jahresabschluss ${data.year}`)
+    else await signAnnual(closing.id, document, `${signed} ${data.year}`, signed)
   }
-  return <FormDrawer {...props} title={pack ? `${pack.title}: Einreichung festhalten` : "Unterschriebenen Abschluss ablegen"} description="Nachweis hochladen."
-    dirty={!!file || !!reference} save={save} saved={pack ? `${pack.title} festgehalten` : "Unterschriebener Abschluss abgelegt"} action={pack ? "Einreichung festhalten" : "Ablegen"}>
+  return <FormDrawer {...props} title={pack ? `${pack.title}: Einreichung festhalten` : `${signed} ablegen`} description="Nachweis hochladen."
+    dirty={!!file || !!reference} save={save} saved={pack ? `${pack.title} festgehalten` : `${signed} abgelegt`} action={pack ? "Einreichung festhalten" : "Ablegen"}>
     <p className="text-sm text-muted-foreground">{pack ? "Danach sind die eingereichten Dateien eingefroren. Eine Korrektur wird eine neue Version." : "Danach kannst du die Unterlagen einreichen."}</p>
     <FieldGroup className="gap-5">
       <Field>
-        <FieldLabel htmlFor={`${id}-file`}>{pack ? "Übertragungsprotokoll oder Bestätigung" : "Unterschriebener Jahresabschluss"}</FieldLabel>
+        <FieldLabel htmlFor={`${id}-file`}>{pack ? "Übertragungsprotokoll oder Bestätigung" : `${signed} mit Unterschrift`}</FieldLabel>
         <Input id={`${id}-file`} type="file" accept=".pdf,.png,.jpg,.jpeg,.xml,.txt,.zip" onChange={(event) => setFile(event.target.files?.[0] ?? null)} />
       </Field>
       <Field><FieldLabel htmlFor={`${id}-date`}>{pack ? "Eingereicht am" : "Unterschrieben am"}</FieldLabel><Input id={`${id}-date`} type="date" className="sm:max-w-48" value={date} onChange={(event) => setDate(event.target.value)} /></Field>
