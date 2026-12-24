@@ -1,7 +1,12 @@
 import { amountOf, detailKey, textOf, yesNo, type Answers } from './questions';
 import { balanceLayout } from './statements';
 import type { AccountShare, AnnualStatements } from './statements';
-import { ADD_BACK_LABELS, type TaxMissing, type TaxResult } from './taxes';
+import {
+  ADD_BACK_LABELS,
+  type TaxMissing,
+  type TaxResult,
+  type TaxStatements,
+} from './taxes';
 
 /** Sheets to type into Mein ELSTER and into the register form: official line,
  * value and origin. Line numbers come from the research listed in
@@ -39,7 +44,15 @@ export interface FormSheet {
 }
 
 export interface FormSet {
-  key: 'corporate_tax' | 'trade_tax' | 'vat' | 'register';
+  key:
+    | 'corporate_tax'
+    | 'trade_tax'
+    | 'vat'
+    | 'register'
+    // Companies without a balance sheet, see cash-forms.ts.
+    | 'euer'
+    | 'income_tax'
+    | 'profit_assessment';
   title: string;
   /** Year of the form the line numbers belong to. */
   form_year: number | null;
@@ -117,7 +130,7 @@ const GEWST_FORM_YEAR = 2025;
 
 const fullEuro = (value: number) => Math.trunc(value / EUR) * EUR || 0;
 
-interface LineOptions {
+export interface LineOptions {
   evidence?: LineEvidence;
   unit?: LineUnit;
   code?: string;
@@ -126,7 +139,7 @@ interface LineOptions {
   /** Nothing to enter if the value is zero. */
   optional?: boolean;
 }
-const row = (
+export const row = (
   line: string | null,
   label: string,
   value: string | number | null,
@@ -155,7 +168,7 @@ const row = (
   };
 };
 /** Yes with its explanation, no, or not answered. */
-const answerRow = (
+export const answerRow = (
   line: string | null,
   label: string,
   key: string,
@@ -174,7 +187,11 @@ const answerRow = (
 };
 const official: LineOptions = { evidence: 'official' };
 
-const yearNote = (form: string, formYear: number, year: number): string[] =>
+export const yearNote = (
+  form: string,
+  formYear: number,
+  year: number,
+): string[] =>
   formYear === year
     ? []
     : [
@@ -193,7 +210,7 @@ export const sheetIssues = (sheets: readonly FormSheet[]): TaxMissing[] =>
         })),
     );
 
-const uniqueIssues = (issues: readonly TaxMissing[]) => [
+export const uniqueIssues = (issues: readonly TaxMissing[]) => [
   ...new Map(issues.map((i) => [`${i.code}|${i.message}`, i])).values(),
 ];
 
@@ -601,7 +618,17 @@ export function corporateTaxForm(input: FormInput): FormSet {
 }
 
 /** GewSt 1 A. */
-export function tradeTaxForm(input: FormInput): FormSet {
+export function tradeTaxForm(
+  input: Omit<FormInput, 'statements' | 'partners' | 'company'> & {
+    statements: TaxStatements;
+    company: Pick<
+      FormCompany,
+      'name' | 'zip' | 'city' | 'municipality' | 'legal_form'
+    >;
+    /** Without a balance sheet: where the profit comes from. */
+    profit_source?: string;
+  },
+): FormSet {
   const { period, company, statements, taxes, answers } = input;
   const t = taxes.trade;
   const wages = statements.income.find((l) => l.key === '6a')?.amount ?? 0;
@@ -674,9 +701,11 @@ export function tradeTaxForm(input: FormInput): FormSet {
               ),
             ]
           : []),
-        row('39', 'Gewinn', t.income, 'Anlage ZVE Zeile 32', {
-          note: 'Nicht der Jahresüberschuss',
-        }),
+        input.profit_source === undefined
+          ? row('39', 'Gewinn', t.income, 'Anlage ZVE Zeile 32', {
+              note: 'Nicht der Jahresüberschuss',
+            })
+          : row('39', 'Gewinn', t.income, input.profit_source),
         ...lines.map(([line, kind]) => {
           const add = t.add_backs.find((a) => a.kind === kind);
           return row(line, ADD_BACK_LABELS[kind], add?.amount ?? 0, 'Konten', {
@@ -711,12 +740,16 @@ export function tradeTaxForm(input: FormInput): FormSet {
               ),
             ]
           : []),
-        answerRow(
-          '123–126',
-          'Anteile verkauft',
-          'shareholders_changed',
-          answers,
-        ),
+        ...(input.profit_source === undefined
+          ? [
+              answerRow(
+                '123–126',
+                'Anteile verkauft',
+                'shareholders_changed',
+                answers,
+              ),
+            ]
+          : []),
         row('129–142a', 'Gewerbeverlust Ende Vorjahr', lossBefore, 'Bescheid', {
           note: 'Nur zur Kontrolle',
           optional: lossBefore !== null,

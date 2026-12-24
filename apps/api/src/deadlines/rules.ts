@@ -138,6 +138,8 @@ export function closingDates(
   };
   return {
     corporate_tax: pick('corporate_tax_return', String(range.year)),
+    income_tax: pick('income_tax_return', String(range.year)),
+    profit_assessment: pick('profit_assessment_return', String(range.year)),
     trade_tax: pick('trade_tax_return', String(range.year)),
     vat: pick('vat_annual_return', String(range.year)),
     publication: pick('closing_publication', range.to),

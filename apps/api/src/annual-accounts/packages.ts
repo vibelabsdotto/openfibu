@@ -12,7 +12,13 @@ export type PackageKey =
   | 'corporate_tax'
   | 'trade_tax'
   | 'vat'
-  | 'register';
+  | 'register'
+  // Companies without a balance sheet, see cash-packages.ts.
+  | 'euer'
+  | 'income_tax'
+  | 'profit_assessment'
+  | 'assembly'
+  | 'statement';
 
 export interface PackageFile {
   name: string;

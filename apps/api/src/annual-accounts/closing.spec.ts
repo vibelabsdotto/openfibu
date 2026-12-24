@@ -12,6 +12,8 @@ const eur = (value: number) => toMinor(value);
 
 const DATES = {
   corporate_tax: { date: '2027-08-02', basis: '' },
+  income_tax: { date: null, basis: '' },
+  profit_assessment: { date: null, basis: '' },
   trade_tax: { date: '2027-08-02', basis: '' },
   vat: { date: '2027-08-02', basis: '' },
   publication: { date: '2027-12-31', basis: '' },

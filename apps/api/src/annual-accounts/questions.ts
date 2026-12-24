@@ -422,6 +422,15 @@ const QUESTIONS: readonly Question[] = [
   },
 ];
 
+/** The same question for a company without a balance sheet. */
+export function sharedQuestion(key: string): Omit<Question, 'when'> {
+  const found = QUESTIONS.find((q) => q.key === key);
+  if (!found) throw new RangeError(`unknown_question:${key}`);
+  const { when, ...question } = found;
+  void when;
+  return question;
+}
+
 export const questionsFor = (context: QuestionContext): Question[] =>
   QUESTIONS.filter((q) => !q.when || q.when(context));
 
@@ -431,7 +440,10 @@ const known = (value: AnswerValue | undefined): value is AnswerValue =>
   value !== undefined && value !== '';
 
 /** Answered completely; yes needs its explanation. */
-export function answered(question: Question, answers: Answers): boolean {
+export function answered(
+  question: Omit<Question, 'when'>,
+  answers: Answers,
+): boolean {
   const value = answers[question.key];
   if (!known(value)) return question.optional === true;
   return !(
@@ -449,10 +461,13 @@ export interface AnswerProblem {
 }
 
 /** Checks a set of answers before it is stored. */
-export function answerProblems(answers: Answers): AnswerProblem[] {
-  const byKey = new Map(QUESTIONS.map((q) => [q.key, q]));
+export function answerProblems(
+  answers: Answers,
+  questions: ReadonlyArray<Omit<Question, 'when'>> = QUESTIONS,
+): AnswerProblem[] {
+  const byKey = new Map(questions.map((q) => [q.key, q]));
   const details = new Set(
-    QUESTIONS.filter((q) => q.detail).map((q) => detailKey(q.key)),
+    questions.filter((q) => q.detail).map((q) => detailKey(q.key)),
   );
   const problems: AnswerProblem[] = [];
   const wrong = (key: string, message: string) =>

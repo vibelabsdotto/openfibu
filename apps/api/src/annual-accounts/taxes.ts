@@ -42,12 +42,25 @@ export interface TaxAdjustment {
   amount: number;
 }
 
+/** What the taxes and the trade tax form read from the accounts. A company
+ * without a balance sheet fills it from its cash effects (cash-profit.ts). */
+export interface TaxStatements {
+  income: ReadonlyArray<
+    Pick<
+      AnnualStatements['income'][number],
+      'key' | 'sign' | 'amount' | 'accounts'
+    >
+  >;
+  totals: Pick<AnnualStatements['totals'], 'revenue'>;
+  equity: Pick<AnnualStatements['equity'], 'net_income'>;
+}
+
 export interface TaxInputs {
   /** Year in which the fiscal year ends. */
   year: number;
   /** First fiscal year: no loss from before, no year to carry back to. */
   founding_year: boolean;
-  statements: AnnualStatements;
+  statements: TaxStatements;
   /** Municipal rate in per cent, § 16 GewStG. */
   trade_tax_rate: number | null;
   /** § 24 KStG and § 11 Abs. 1 GewStG, from the legal form catalogue, in
