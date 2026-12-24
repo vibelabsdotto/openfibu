@@ -33,6 +33,7 @@ import {
   issue,
   record,
   RequiredFieldsError,
+  type FieldIssue,
 } from './required-fields/errors';
 import { DatabaseService } from '../database/database.service';
 import { writeAudit, type DbExecutor } from '../common/audit';
@@ -87,6 +88,7 @@ import {
   berlinDate,
   EU_REVERSE_CHARGE,
   isEuReverseCharge,
+  isSmallBusiness,
   sellerNumbers,
   SMALL_INVOICE_GROSS,
   allowsMissingBuyer,
@@ -95,6 +97,13 @@ import {
   assertEuReverseChargeScope,
   REVERSE_CHARGE_STATEMENT,
 } from './eu-reverse-charge';
+import {
+  assertSmallBusinessScope,
+  SMALL_BUSINESS_STATEMENT,
+  smallBusinessSettings,
+} from './small-business';
+import { LegalFormsService } from '../legal-forms/legal-forms.service';
+import { profileAt } from '../legal-forms/profile';
 import type {
   FinalizeInvoiceDto,
   SendCorrectionDto,
@@ -122,7 +131,6 @@ import {
   hasAmounts,
   recheckInvoice,
 } from './required-fields/validation';
-import type { FieldIssue } from './required-fields/errors';
 import { effectivePeriod } from './service-period';
 import { buildZugferdHybrid, buildZugferdXml } from './zugferd-format';
 import {
@@ -751,7 +759,10 @@ function assertFinalizable(
   if (!allowsMissingBuyer(header)) assertParty(buyer, 'buyer');
   sellerNumbers(seller);
   if (isEuReverseCharge(header)) assertEuReverseChargeScope(header, items);
-  else if (pdf) {
+  else if (isSmallBusiness(header)) {
+    assertSmallBusinessScope(header, items);
+    if (pdf) assertCompletedPdfScope(header, items);
+  } else if (pdf) {
     assertCompletedPdfScope(header, items);
     if (items.some((item) => ![7, 19].includes(Number(item.tax_rate))))
       throw new BadRequestException({ error: 'unsupported_pdf_business_case' });
@@ -1416,6 +1427,8 @@ export class InvoicesService {
         ? item
         : { ...item, ...effectivePeriod(header, item) },
     );
+    if (header.document_type !== 'quote' && isSmallBusiness(header))
+      header = await this.smallBusinessHeader(tx, header, items, format, dto);
     // With monthly_services the discount rule runs here, before pending-tax
     // acceptance, numbering and PDF; the contract registration repeats it.
     if (header.document_type !== 'quote')
@@ -1529,7 +1542,10 @@ export class InvoicesService {
     const pdfHash = createHash('sha256').update(pdf).digest('hex');
     if (header.document_type !== 'quote' && !dto.monthly_services)
       await this.postReceivableTx(tx, frozen, items, actor);
-    if (reverseCharge)
+    if (
+      reverseCharge ||
+      (header.document_type !== 'quote' && isSmallBusiness(header))
+    )
       await tx.execute(
         sql`update invoices set document_settings = ${JSON.stringify(header.document_settings)} where id = ${header.id} and tenant_id = ${tenantId()}`,
       );
@@ -1594,6 +1610,64 @@ export class InvoicesService {
         ),
       },
     });
+  }
+
+  /** § 19 UStG needs a profile that says so on every service date. Without any
+   * profile the tax regime stays closed as before. */
+  private async smallBusinessHeader(
+    tx: DbExecutor,
+    header: InvoiceRow,
+    items: ItemRow[],
+    format: string,
+    dto: FinalizeInvoiceDto,
+  ): Promise<InvoiceRow> {
+    const profiles = await new LegalFormsService(this.databaseService).profiles(
+      tx,
+    );
+    if (!profiles.length)
+      throw new RequiredFieldsError('finalization', [
+        issue('document_settings.tax_regime', 'unsupported', 'format'),
+      ]);
+    if (format === 'xrechnung')
+      throw new BadRequestException({
+        error: 'small_business_format_unsupported',
+        message:
+          'Kleinunternehmerrechnungen gibt es als PDF oder ZUGFeRD, nicht als XRechnung.',
+      });
+    if (dto.monthly_services)
+      throw new BadRequestException({
+        error: 'small_business_monthly_services_unsupported',
+        message:
+          'Monatsleistungen lassen sich nicht mit der Kleinunternehmerregelung verbinden.',
+      });
+    const states = items.map((item) =>
+      profileAt(
+        profiles,
+        str(item.service_period_end) || str(header.delivery_date),
+      ),
+    );
+    const state = states[0];
+    if (!state || states.some((p) => p?.vat_status !== 'small_business'))
+      throw new BadRequestException({
+        error: 'small_business_profile_required',
+        message:
+          'Laut Unternehmensprofil gilt die Kleinunternehmerregelung am Leistungsdatum nicht. Prüfe die Steuerregelung der Rechnung.',
+      });
+    const settings = header.document_settings ?? {};
+    return {
+      ...header,
+      document_settings: {
+        ...settings,
+        tax_exemption_reason: settings.tax_exemption_reason?.trim()
+          ? settings.tax_exemption_reason
+          : SMALL_BUSINESS_STATEMENT,
+      },
+      seller_snapshot: {
+        ...header.seller_snapshot,
+        tax_profile_id: state.id,
+        tax_profile_valid_from: state.valid_from,
+      },
+    };
   }
 
   private async assertNotMonthly(tx: DbExecutor, id: string) {
@@ -2023,7 +2097,13 @@ export class InvoicesService {
           parent: dto.booking_id,
         });
         firstBooking ??= booking;
-        if (group.service && paidAt < group.service.service_date) {
+        // The advance accounts belong to 7 % and 19 %. An early receipt of a
+        // small business stays a credit balance of the customer until then.
+        if (
+          group.service &&
+          paidAt < group.service.service_date &&
+          !isSmallBusiness(header)
+        ) {
           const advances = await this.requireCoa(
             tx,
             group.ratePct === 7 ? '3260' : '3272',
@@ -2195,7 +2275,7 @@ export class InvoicesService {
         header.contact_id,
         header.seller_contact_id ?? undefined,
       );
-      const target = prepareDraft(
+      const prepared = prepareDraft(
         {
           contact_id: header.contact_id,
           seller_contact_id: header.seller_contact_id ?? undefined,
@@ -2216,6 +2296,7 @@ export class InvoicesService {
         },
         context,
       );
+      const target = await this.requiredFields.withProfile(tx, prepared);
       target.seller_snapshot.tax_method = invoiceTaxMethod(
         target.seller_snapshot,
       );
@@ -2301,7 +2382,7 @@ export class InvoicesService {
     header?: InvoiceRow,
   ) {
     const settingsInput = this.quoteSettings(dto);
-    const settings =
+    const chosen =
       settingsInput === undefined
         ? (header?.document_settings ?? null)
         : settingsInput;
@@ -2351,6 +2432,24 @@ export class InvoicesService {
             service_period_end: it.service_period_end ?? null,
             tax_exemption_reason: it.tax_exemption_reason ?? null,
           }));
+    // A new quote of a small business names the exemption like its invoice.
+    const smallBusiness = header
+      ? isSmallBusiness(header)
+      : profileAt(
+          await new LegalFormsService(this.databaseService).profiles(exec),
+          dto.issue_date ?? todayIso(),
+        )?.vat_status === 'small_business';
+    const settings = smallBusiness
+      ? smallBusinessSettings(
+          chosen && {
+            ...chosen,
+            tax_regime: undefined,
+            tax_exemption_reason:
+              header?.document_settings?.tax_exemption_reason,
+          },
+          items,
+        )
+      : chosen;
     const totals = computeTotals(items, settings?.discount);
     const keep = <T>(value: T | undefined, current: T): T =>
       value !== undefined ? value : current;
@@ -2887,13 +2986,12 @@ export class InvoicesService {
   ): Promise<void> {
     const debtor = await this.requireCoa(exec, DEBTOR_ACCOUNT_NUMBER);
     const reverseCharge = isEuReverseCharge(header);
+    const taxFree = reverseCharge || isSmallBusiness(header);
     for (const group of serviceGroups(header, items)) {
       const day =
         header.pending_tax?.service_period_end ?? group.service!.service_date;
       await assertPeriodOpen(exec, day);
-      if (
-        reverseCharge ? group.ratePct !== 0 : ![7, 19].includes(group.ratePct)
-      )
+      if (taxFree ? group.ratePct !== 0 : ![7, 19].includes(group.ratePct))
         throw new BadRequestException({
           error: 'unsupported_invoice_tax_case',
         });
@@ -3162,6 +3260,14 @@ export class InvoicesService {
     exec: DbExecutor,
     header: InvoiceRow,
   ): Promise<RateGroup[]> {
+    // Credits and refunds of paid invoices prove a tax rate; without one the
+    // step stays closed. Cancelling an unpaid invoice works.
+    if (isSmallBusiness(header))
+      throw new BadRequestException({
+        error: 'small_business_refund_unsupported',
+        message:
+          'Erstattungen zu bezahlten Kleinunternehmerrechnungen werden noch nicht unterstützt.',
+      });
     if (
       header.document_type !== 'invoice' ||
       (header.invoice_format !== 'pdf' && !header.finalized_xml) ||

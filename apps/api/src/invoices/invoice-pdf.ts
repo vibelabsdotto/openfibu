@@ -709,10 +709,13 @@ export function renderInvoicePdf(
       }
       summary.push(
         [t('Nettobetrag', 'Net amount'), money(netTotal)],
-        ...taxGroups.map((g) => [
-          `${t('Umsatzsteuer', 'VAT')} ${number(String(g.rate))} %${taxGroups.length > 1 ? ` ${t('auf', 'on')} ${money(g.net)}` : ''}`,
-          money(g.tax),
-        ]),
+        // § 34a Satz 1 Nr. 4 UStDV: one sum, no tax line.
+        ...(settings.tax_regime === 'small_business' ? [] : taxGroups).map(
+          (g) => [
+            `${t('Umsatzsteuer', 'VAT')} ${number(String(g.rate))} %${taxGroups.length > 1 ? ` ${t('auf', 'on')} ${money(g.net)}` : ''}`,
+            money(g.tax),
+          ],
+        ),
       );
       const summaryX = 150;
       const summaryLabelWidth = 195;
@@ -842,7 +845,13 @@ export function renderInvoicePdf(
       };
       // Plain domestic VAT is internal bookkeeping; only special regimes
       // carry a statutory hint for the recipient.
-      if (settings.tax_regime && settings.tax_regime !== 'domestic') {
+      // § 34a UStDV: the reference to the exemption is the reason itself.
+      const smallBusiness = settings.tax_regime === 'small_business';
+      if (
+        settings.tax_regime &&
+        settings.tax_regime !== 'domestic' &&
+        !(smallBusiness && settings.tax_exemption_reason && language !== 'en')
+      ) {
         flow(
           `${t('Steuerregelung', 'Tax treatment')}: ${regimes[settings.tax_regime]}`,
           9,
@@ -857,7 +866,9 @@ export function renderInvoicePdf(
         )
       ) {
         flow(
-          `${t('Steuerbefreiungsgrund', 'Tax exemption reason')}: ${settings.tax_exemption_reason}`,
+          smallBusiness
+            ? settings.tax_exemption_reason
+            : `${t('Steuerbefreiungsgrund', 'Tax exemption reason')}: ${settings.tax_exemption_reason}`,
           9,
         );
         space(8);

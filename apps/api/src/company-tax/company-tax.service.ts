@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { annualStatements } from '../annual-accounts/statements';
 import { BilanzService } from '../bilanz/bilanz.service';
+import { SMALL_BUSINESS_LEGAL_BASIS } from '../common/tax-cases';
 import { tenantId } from '../common/tenant';
 import { workflowRecordFilter } from '../common/workflow-removal';
 import { DatabaseService } from '../database/database.service';
@@ -69,7 +70,23 @@ export class CompanyTaxService {
       period: profile.vat_period,
       extension: profile.vat_extension,
       valid_from: profile.valid_from,
-      defaults: vatDefaults(form.vat ? profile.vat_status : 'exempt'),
+      defaults: {
+        ...vatDefaults(form.vat ? profile.vat_status : 'exempt'),
+        /** Tax fields of a manual revenue booking to 4185. */
+        sale: small
+          ? {
+              tax_category: 'small-business-sale',
+              tax_subcase: 'domestic',
+              tax_rate_status: 'not-applicable',
+              input_tax_deduction: 'not-applicable',
+              tax_context: {
+                legal_basis: SMALL_BUSINESS_LEGAL_BASIS,
+                tax_profile_id: profile.id,
+                tax_profile_valid_from: profile.valid_from,
+              },
+            }
+          : null,
+      },
       small_business: small
         ? smallBusinessState(
             { year, cash_turnover: await this.receipts(year) },

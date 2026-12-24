@@ -130,7 +130,9 @@ export class EuerService {
         (SELECT r.counter_coa_id FROM bookings r
           WHERE r.tenant_id = b.tenant_id AND r.invoice_id = b.invoice_id
             AND b.posting_kind IN ('invoice-payment','invoice-refund') AND r.posting_kind = 'invoice-revenue'
-            AND r.tax_rate = b.tax_rate AND r.reversal_of IS NULL
+            AND (r.tax_rate = b.tax_rate OR (b.tax_category = 'small-business-sale'
+              AND r.tax_category = b.tax_category AND r.tax_rate IS NULL AND b.tax_rate IS NULL))
+            AND r.reversal_of IS NULL
             AND (CASE WHEN b.tax_context->'invoice_service'->>'version'='ordinary-service-v1'
               THEN r.tax_context->'invoice_service'->>'version'='ordinary-service-v1'
                 AND r.tax_context->'invoice_service'->>'item_id'=b.tax_context->'invoice_service'->>'item_id'
