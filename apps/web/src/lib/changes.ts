@@ -8,7 +8,9 @@ export async function apiFetch(path: string, options: RequestInit) {
       const area = path.split("/")[2]
       const groups = ["dashboard"]
       if (area === "contacts" || area === "articles") groups.push("company", "invoices")
-      else if (area === "banking" && !path.includes("/imports/")) groups.push("bank")
+      else if (area === "tokens") {
+        // Only the setup checklist shows whether a token exists.
+      } else if (area === "banking" && !path.includes("/imports/")) groups.push("bank")
       else groups.push("invoices", "documents", "bookkeeping", "tax", "bank")
       window.dispatchEvent(new CustomEvent("openfibu:change", { detail: groups }))
     }

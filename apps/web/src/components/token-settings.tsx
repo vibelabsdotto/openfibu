@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react"
 import { ChevronDownIcon, KeyRoundIcon, PlusIcon } from "lucide-react"
 import { cn } from "cn"
+import { apiFetch } from "@/lib/changes"
 import { CopyField } from "@/components/settings/copy-field"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import {
@@ -256,7 +257,7 @@ function TokenSettingsForm({ identity, className, ...props }: React.ComponentPro
         setError("Anmeldung oder Rolle hat sich geändert. Lade die Seite neu und wähle die Berechtigungen erneut.")
         return
       }
-      const response = await fetch("/v1/tokens", {
+      const response = await apiFetch("/v1/tokens", {
         method: "POST",
         credentials: "same-origin",
         cache: "no-store",
@@ -289,7 +290,7 @@ function TokenSettingsForm({ identity, className, ...props }: React.ComponentPro
     setRevoking(true)
     setRevokeError(null)
     try {
-      const response = await fetch(`/v1/tokens/${token.id}`, {
+      const response = await apiFetch(`/v1/tokens/${token.id}`, {
         method: "DELETE",
         credentials: "same-origin",
         cache: "no-store",

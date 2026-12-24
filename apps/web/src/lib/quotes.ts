@@ -1,3 +1,4 @@
+import { apiFetch } from "./changes"
 import { invoiceError } from "@/lib/invoice-api"
 import {
   blankItem,
@@ -361,7 +362,7 @@ async function quoteFetch<T>(
     signal?: AbortSignal
   } = {},
 ): Promise<T> {
-  const response = await fetch(path, {
+  const response = await apiFetch(path, {
     method: init.method ?? "GET",
     credentials: "same-origin",
     cache: "no-store",
