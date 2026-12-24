@@ -601,7 +601,7 @@ describe('closing of the year after a loss', () => {
       ...facts,
       items: [
         ...facts.items,
-        ...['vat', 'corporate_tax'].map((key) => ({
+        ...['vat', 'corporate_tax', 'ebilanz'].map((key) => ({
           key: `package:${key}`,
           status: 'not_applicable' as const,
           reason: 'Macht die Steuerberatung.',
@@ -612,6 +612,11 @@ describe('closing of the year after a loss', () => {
     expect(pack(elsewhere, 'vat').needed).toBe(false);
     // Only what cannot be computed here may be handed over.
     expect(pack(elsewhere, 'corporate_tax').needed).toBe(true);
+    // Skipped before its taxonomy was stored: a signed version stays valid.
+    expect(pack(elsewhere, 'ebilanz')).toMatchObject({
+      needed: false,
+      can_skip: true,
+    });
     expect(elsewhere.submission_ready).toBe(true);
   });
 });

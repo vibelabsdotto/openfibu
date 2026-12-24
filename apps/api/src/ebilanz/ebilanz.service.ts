@@ -307,7 +307,8 @@ export class EBilanzService {
       (t) =>
         !t.test &&
         t.report === report &&
-        (t.state === 'sending' || t.state === 'unclear'),
+        // Recorded by hand: it did arrive.
+        (t.state === 'sending' || (t.state === 'unclear' && !t.recorded)),
     );
     if (open)
       throw new ConflictException({

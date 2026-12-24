@@ -141,8 +141,13 @@ export function previewEBilanz(e: EBilanz): EBilanzPreview {
     c.values.has(id) || c.previous.has(id) || !!c.tax_values.get(id);
   const sections = SECTIONS.map(([key, title]) => {
     const depths = new Map<string, number>();
+    // Not every part has a previous year or a tax value of its own.
+    const own = tax.roles.get(key) ?? [];
+    const earlier = own.some((p) => c.previous.has(p.id));
+    const taxed =
+      c.transfers.length > 0 && own.some((p) => c.tax_values.has(p.id));
     const rows: PreviewRow[] = [];
-    for (const p of tax.roles.get(key) ?? []) {
+    for (const p of own) {
       if (!shown(p.id) || p.heading) continue;
       const depth = p.parent ? (depths.get(p.parent) ?? -1) + 1 : 0;
       depths.set(p.id, depth);
@@ -153,13 +158,9 @@ export function previewEBilanz(e: EBilanz): EBilanzPreview {
         label: shortLabel(tax, p.id),
         depth,
         amount: minor(amount),
-        previous: c.previous.size ? minor(c.previous.get(p.id) ?? 0) : null,
-        tax_amount: c.transfers.length
-          ? minor(c.tax_values.get(p.id) ?? amount)
-          : null,
-        total: (tax.roles.get(key) ?? []).some(
-          (o) => o.total?.id === p.id && c.values.has(o.id),
-        ),
+        previous: earlier ? minor(c.previous.get(p.id) ?? 0) : null,
+        tax_amount: taxed ? minor(c.tax_values.get(p.id) ?? amount) : null,
+        total: own.some((o) => o.total?.id === p.id && shown(o.id)),
         accounts: accounts.map(({ number, name, amount: value }) => ({
           number,
           name,

@@ -147,6 +147,8 @@ Keiner dieser Vorgänge erscheint in der UStVA. Nicht unterstützt: Lohnsteuerbe
 
 `non-taxable-outside-exchange` mit Unterfall `closing-entry` ist die Buchung zum Jahresende ohne Umsatz und ohne Bank: Steuern vom Einkommen und Ertrag gegen Steuerrückstellung (3020 bis 3060) oder Erstattung (1434, 1435, 1450), Aufwand gegen Rückstellung (3070 bis 3099), Aufwand gegen aktive Abgrenzung (1900), Erlös gegen passive Abgrenzung (3900) und Rücklagen gegen 7730 bis 7780. Immer `manual`, EUR, Steuer null, mit Eigenbeleg. Andere Kontenpaare lehnt die API mit `invalid_closing_entry` ab. Die Vorschläge des Jahresabschlusses verwenden genau diesen Fall.
 
+Abweichungen zwischen Handels- und Steuerbilanz (§ 60 Abs. 2 EStDV) sind keine Buchungen. Sie stehen als Angabe am Abschluss: Wirkung im Jahr, Wirkung der Vorjahre und Position der Bilanz. Daraus entstehen die Steuerberechnung und die Überleitung in der E-Bilanz.
+
 ## Kapital von Inhabern und Gesellschaftern
 
 Geld zwischen dem Unternehmen und seinen Eigentümern ist kein Leistungsaustausch (§ 1 Abs. 1 Nr. 1 UStG). Die Unterfälle von `non-taxable-outside-exchange` stehen in `apps/api/src/common/capital-cases.ts`, sind `manual`/Entry/EUR/SKR04, ohne Steuersatz, Vorsteuer und UStVA-Wirkung. Geld heißt Bank, Kasse, 1360, 1460, 3300 oder Personenkonto.

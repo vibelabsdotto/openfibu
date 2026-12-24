@@ -3,7 +3,19 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AnnualClosing } from '../annual-accounts/closing';
 import type { FormLine, FormSet } from '../annual-accounts/forms';
+import type { CapitalEntry } from '../annual-accounts/xbrl/report';
 import type { BookingProposal } from '../annual-accounts/proposals';
+import {
+  firstTraits,
+  hasOwners,
+  hasPartners,
+  isCorporateTaxed,
+  paysTradeTax,
+  type ClosingTraits,
+} from '../annual-accounts/traits';
+import { day, money } from './annual-pdf-format';
+import { capitalNames, resolutionText } from './resolution-text';
+import type { FormStatements } from '../appropriations/form-statements';
 import {
   balanceLayout,
   type AccountShare,
@@ -35,14 +47,6 @@ function fonts(doc: PDFKit.PDFDocument): void {
   }
   throw new Error('closing font assets missing (apps/api/assets/fonts)');
 }
-
-export const money = (minor: number): string =>
-  ((minor || 0) / 10_000).toLocaleString('de-DE', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
-export const day = (iso: string): string =>
-  iso.replace(/\b(\d{4})-(\d{2})-(\d{2})\b/g, '$3.$2.$1');
 
 interface Column {
   label: string;
@@ -271,7 +275,12 @@ const companyLine = (c: AnnualClosing): string =>
     .filter(Boolean)
     .join(', ');
 const yearText = (c: AnnualClosing): string =>
-  `${c.period.short ? 'Rumpfgeschäftsjahr' : 'Geschäftsjahr'} ${day(c.period.from)} bis ${day(c.period.to)}`;
+  `${c.period.short ? 'Rumpfgeschäftsjahr' : 'Geschäftsjahr'} ${day(c.period.from)} bis ${day(c.period.to)}${c.links?.liquidation ? ', in Auflösung' : ''}`;
+/** Versions without traits are from the time of GmbH and UG only. */
+export const traitsOf = (c: AnnualClosing): ClosingTraits =>
+  c.traits ?? firstTraits(c.reserve !== null);
+/** Last accounts of a winding up. */
+const isFinal = (c: AnnualClosing): boolean => !!c.links?.liquidation?.ends;
 
 function balanceRows(
   lines: readonly StatementLine[],
@@ -321,6 +330,20 @@ function balanceRows(
   });
   return rows;
 }
+/** Capital accounts can end within the year: the line of the year before still
+ * needs its place, § 265 Abs. 2 HGB. */
+function withPrevious(
+  lines: readonly StatementLine[],
+  before: readonly StatementLine[] | null,
+): StatementLine[] {
+  const result = [...lines];
+  before?.forEach((line, i) => {
+    if (!line.amount || result.some((l) => l.key === line.key)) return;
+    const at = result.findIndex((l) => l.key === before[i - 1]?.key);
+    result.splice(at + 1, 0, { ...line, amount: 0, accounts: [], memos: [] });
+  });
+  return result;
+}
 /** Without a previous year the amounts move to the right edge. */
 const threeColumns = (now: string, before: string): Column[] => [
   { label: '', share: before ? 68 : 84 },
@@ -344,7 +367,11 @@ function balanceSheet(
     page.heading(title);
     page.table(
       threeColumns(...labels),
-      balanceRows(lines(s[side]), before ? lines(before[side]) : null, total),
+      balanceRows(
+        withPrevious(lines(s[side]), before && lines(before[side])),
+        before && lines(before[side]),
+        total,
+      ),
     );
   }
 }
@@ -363,7 +390,10 @@ export function annualAccountsPdf(
     companyLine(c),
     options,
     (page) => {
-      page.title(`Jahresabschluss zum ${day(c.period.to)}`, yearText(c));
+      page.title(
+        `${isFinal(c) ? 'Schlussbilanz' : 'Jahresabschluss'} zum ${day(c.period.to)}`,
+        yearText(c),
+      );
       balanceSheet(page, c.statements, before, 'full', labels);
       if (c.notes.length) {
         page.heading('Angaben unter der Bilanz');
@@ -399,7 +429,28 @@ export function annualAccountsPdf(
         });
       }
       const e = c.statements.equity;
-      if (e.after_appropriation) {
+      if ('result_use' in c.statements) {
+        // Every form but GmbH and UG, § 158 Abs. 1 AktG as the model.
+        const now = (c.statements as FormStatements).result_use;
+        const was = before && (before as FormStatements).result_use;
+        const keys = [...now, ...(was ?? [])];
+        rows.push(
+          ...keys
+            .filter((u, i) => keys.findIndex((k) => k.key === u.key) === i)
+            .sort((a, b) =>
+              a.key === 'profit' ? 1 : b.key === 'profit' ? -1 : 0,
+            )
+            .map((u) => ({
+              cells: [
+                u.label,
+                money(now.find((n) => n.key === u.key)?.amount ?? 0),
+                was ? money(was.find((n) => n.key === u.key)?.amount ?? 0) : '',
+              ],
+              bold: u.key === 'profit',
+              rule: u.key === 'profit',
+            })),
+        );
+      } else if (e.after_appropriation) {
         const p = before?.equity;
         const old = (value: number | undefined) => (p ? money(value ?? 0) : '');
         const a = e.appropriation;
@@ -465,7 +516,9 @@ export function openingBalancePdf(
     companyLine(c),
     options,
     (page) => {
-      page.title(`Eröffnungsbilanz zum ${day(c.period.from)}`);
+      page.title(
+        `${c.links?.liquidation ? 'Eröffnungsbilanz der Auflösung' : 'Eröffnungsbilanz'} zum ${day(c.period.from)}`,
+      );
       balanceSheet(page, c.opening_statements!, null, 'full', [
         `${day(c.period.from)} €`,
         '',
@@ -625,9 +678,15 @@ export function resolutionPdf(
 ): Promise<Buffer> {
   const { equity: e, totals } = c.statements;
   const r = c.resolution;
-  const single = c.partners.length === 1;
+  const traits = traitsOf(c);
+  const text = resolutionText(c, traits);
   const signed = (value: number, plus: string, minus: string) =>
     value < 0 ? minus : plus;
+  const result = signed(e.net_income, 'Jahresüberschuss', 'Jahresfehlbetrag');
+  const amounts: Column[] = [
+    { label: '', share: 78 },
+    { label: '€', share: 22, right: true },
+  ];
   return render(
     `Beschluss ${c.period.year}`,
     companyLine(c),
@@ -637,38 +696,91 @@ export function resolutionPdf(
         'Niederschrift über die Beschlüsse zum Jahresabschluss',
         `${c.company.assembly ?? 'Gesellschafterversammlung'}, ${yearText(c)}`,
       );
-      page.heading('Beteiligte');
-      c.partners.forEach((p) =>
-        page.text(
-          `${p.name}, Geschäftsanteile ${money(p.contribution)} € (${p.share_percent.replace('.', ',')} %)`,
-        ),
-      );
-      page.text(
-        single
-          ? 'Der alleinige Gesellschafter fasst folgende Beschlüsse:'
-          : 'Die Gesellschafter fassen folgende Beschlüsse:',
-      );
+      if (text.participants.length) {
+        page.heading('Beteiligte');
+        text.participants.forEach((p) => page.text(p));
+      }
+      page.text(text.opening);
       page.heading('1. Feststellung');
       page.text(
-        `Der Jahresabschluss zum ${day(c.period.to)} wird festgestellt. Die Bilanzsumme beträgt ${money(totals.assets)} €, der ${signed(e.net_income, 'Jahresüberschuss', 'Jahresfehlbetrag')} ${money(Math.abs(e.net_income))} €.`,
+        `${text.adoption} Die Bilanzsumme beträgt ${money(totals.assets)} €, der ${result} ${money(Math.abs(e.net_income))} €.`,
       );
-      page.heading('2. Verwendung des Ergebnisses');
       const other = r?.other_reserves ?? 0;
       const distribution = r?.distribution ?? 0;
-      const legal = e.appropriation.add_legal;
-      const rest = e.balance_profit - e.net_income - e.carry_forward + legal;
-      page.table(
-        [
-          { label: '', share: 78 },
-          { label: '€', share: 22, right: true },
-        ],
-        [
-          {
-            cells: [
-              signed(e.net_income, 'Jahresüberschuss', 'Jahresfehlbetrag'),
-              money(e.net_income),
-            ],
-          },
+      const last: Row[] = [
+        ...(other
+          ? [
+              {
+                cells: [
+                  `Einstellung in andere ${traits.capital === 'cooperative' ? 'Ergebnisrücklagen' : 'Gewinnrücklagen'}`,
+                  money(-other),
+                ],
+              },
+            ]
+          : []),
+        ...(distribution || (hasOwners(traits) && !traits.charitable)
+          ? [{ cells: [text.distribution, money(-distribution)] }]
+          : []),
+        {
+          cells: ['Vortrag auf neue Rechnung', money(c.carried_forward)],
+          bold: true,
+          rule: true,
+        },
+      ];
+      if (hasPartners(traits)) {
+        page.heading('2. Verteilung des Ergebnisses');
+        const shares = capitalNames(c)
+          .map((o) => ({
+            name: o.name,
+            amount: o.entries
+              .filter((x) => x.movement === 'result_share')
+              .reduce((sum, x) => sum + x.amount, 0),
+          }))
+          .filter((o) => o.name);
+        if (shares.length)
+          page.table(amounts, [
+            ...shares.map((o) => ({ cells: [o.name, money(o.amount)] })),
+            {
+              cells: [result, money(e.net_income)],
+              bold: true,
+              rule: true,
+            },
+          ]);
+        else
+          page.text(
+            `Der ${result} wird nach dem Gesellschaftsvertrag auf die ${c.company.shareholder_label} verteilt.`,
+          );
+      } else if ('result_use' in c.statements) {
+        page.heading('2. Verwendung des Ergebnisses');
+        const s = c.statements as FormStatements;
+        const use = s.result_use.length
+          ? s.result_use
+          : [
+              {
+                key: 'carry',
+                label: signed(
+                  s.figures.carry,
+                  'Gewinnvortrag',
+                  'Verlustvortrag',
+                ),
+                amount: s.figures.carry,
+              },
+            ];
+        page.table(amounts, [
+          { cells: [result, money(e.net_income)] },
+          ...use.map((u) => ({
+            cells: [u.label, money(u.amount)],
+            bold: u.key === 'profit',
+            rule: u.key === 'profit',
+          })),
+          ...last,
+        ]);
+      } else {
+        page.heading('2. Verwendung des Ergebnisses');
+        const legal = e.appropriation.add_legal;
+        const rest = e.balance_profit - e.net_income - e.carry_forward + legal;
+        page.table(amounts, [
+          { cells: [result, money(e.net_income)] },
           {
             cells: [
               signed(e.carry_forward, 'Gewinnvortrag', 'Verlustvortrag'),
@@ -696,37 +808,80 @@ export function resolutionPdf(
             bold: true,
             rule: true,
           },
-          ...(other
-            ? [
-                {
-                  cells: [
-                    'Einstellung in andere Gewinnrücklagen',
-                    money(-other),
-                  ],
-                },
-              ]
-            : []),
-          {
-            cells: ['Ausschüttung an die Gesellschafter', money(-distribution)],
-          },
-          {
-            cells: ['Vortrag auf neue Rechnung', money(c.carried_forward)],
-            bold: true,
-            rule: true,
-          },
-        ],
-      );
-      if (single)
-        page.text(
-          'Bei nur einem Gesellschafter wird die Niederschrift unverzüglich nach dem Beschluss angefertigt und unterschrieben (§ 48 Abs. 3 GmbHG).',
-          true,
-        );
+          ...last,
+        ]);
+      }
+      if (text.note) page.text(text.note, true);
       page.signatures(
         r?.place ?? '',
-        r?.adopted_on ?? null,
-        c.partners.map((p) => `${p.name}, Gesellschafter`),
+        text.dated ? (r?.adopted_on ?? null) : null,
+        text.signers,
       );
     },
+  );
+}
+
+/** Kapitalkontenentwicklung, one table per owner, §§ 120, 167 HGB. */
+export function capitalAccountsPdf(
+  c: AnnualClosing,
+  options: PdfOptions,
+): Promise<Buffer> {
+  const names: Array<[string, string]> = [
+    ['contribution', 'Einlagen'],
+    ['withdrawal', 'Entnahmen'],
+    ['reserve_6b', 'Rücklage nach § 6b EStG'],
+    ['result_share', 'Anteil am Ergebnis'],
+    ['transfer', 'Umbuchungen'],
+  ];
+  const right = (label: string): Column => ({ label, share: 12, right: true });
+  return render(
+    `Kapitalkonten ${c.period.year}`,
+    companyLine(c),
+    options,
+    (page) => {
+      page.title(
+        `Kapitalkonten zum ${day(c.period.to)}`,
+        `${yearText(c)}. Beträge in Euro.`,
+      );
+      const total = (entries: readonly CapitalEntry[], movement?: string) =>
+        entries
+          .filter((x) => !movement || x.movement === movement)
+          .reduce((sum, x) => sum + x.amount, 0);
+      const list = capitalNames(c);
+      const row = (
+        name: string,
+        entries: readonly CapitalEntry[],
+      ): string[] => [
+        name,
+        money(total(entries, 'opening')),
+        ...names
+          .filter(([key]) => key !== 'reserve_6b')
+          .map(([key]) => money(total(entries, key))),
+        money(total(entries)),
+      ];
+      const all = list.flatMap((o) => o.entries);
+      page.table(
+        [
+          { label: '', share: 24 },
+          right('Anfang'),
+          ...names
+            .filter(([key]) => key !== 'reserve_6b')
+            .map(([, label]) => right(label)),
+          right('Ende'),
+        ],
+        [
+          ...list.map((o) => ({
+            cells: row(
+              o.name || (c.company.managers[0] ?? 'Inhaber'),
+              o.entries,
+            ),
+          })),
+          { cells: row('Zusammen', all), bold: true, rule: true },
+        ],
+        8.5,
+      );
+    },
+    true,
   );
 }
 
@@ -751,6 +906,8 @@ export function reconciliationPdf(
             ? `Handels- und Steuerbilanz weichen in ${c.adjustments.length} Punkten voneinander ab. Sie stehen unten mit § 5 EStG.`
             : 'Handels- und Steuerbilanz weichen nicht voneinander ab.',
       );
+      const traits = traitsOf(c);
+      const corporateTaxed = isCorporateTaxed(traits);
       page.heading('Vom Ergebnis zum Einkommen');
       page.table(
         [
@@ -758,38 +915,89 @@ export function reconciliationPdf(
           { label: 'Grundlage', share: 26 },
           { label: '€', share: 18, right: true },
         ],
-        c.taxes.bridge.map((s) => ({
-          cells: [s.label, s.basis, money(s.amount)],
-          bold: s.basis === '',
-          rule: s.basis === '',
-        })),
+        // Steps of the corporate tax law stay at zero for owners and partners.
+        c.taxes.bridge
+          .filter((s) => corporateTaxed || s.amount !== 0 || s.basis === '')
+          .map((s) => ({
+            cells: [s.label, s.basis, money(s.amount)],
+            bold: s.basis === '',
+            rule: s.basis === '',
+          })),
       );
       const { corporate, solidarity, trade } = c.taxes;
-      page.heading('Steuern');
-      page.table(
-        [
-          { label: '', share: 80 },
-          { label: '€', share: 20, right: true },
-        ],
-        [
-          {
-            cells: [
-              'Zu versteuerndes Einkommen',
-              money(corporate.taxable_income),
-            ],
-          },
-          { cells: ['Körperschaftsteuer', money(corporate.tax)] },
-          { cells: ['Solidaritätszuschlag', money(solidarity.tax)] },
-          { cells: ['Gewerbeertrag, abgerundet', money(trade.taxable_income)] },
-          { cells: ['Steuermessbetrag', money(trade.base_amount)] },
-          {
-            cells: [
-              `Gewerbesteuer, Hebesatz ${trade.rate ?? 'fehlt'} %`,
-              trade.tax === null ? 'offen' : money(trade.tax),
-            ],
-          },
-        ],
-      );
+      const amounts: Column[] = [
+        { label: '', share: 80 },
+        { label: '€', share: 20, right: true },
+      ];
+      if (c.partner_income?.length) {
+        page.heading('Anteile der Beteiligten');
+        page.table(
+          amounts,
+          c.partner_income.map((p) => ({ cells: [p.name, money(p.total)] })),
+        );
+      }
+      const rows: Row[] = [
+        ...(corporateTaxed
+          ? [
+              ...(corporate.allowance
+                ? [
+                    {
+                      cells: [
+                        'Freibetrag (§ 24 KStG)',
+                        money(-corporate.allowance),
+                      ],
+                    },
+                  ]
+                : []),
+              {
+                cells: [
+                  'Zu versteuerndes Einkommen',
+                  money(corporate.taxable_income),
+                ],
+              },
+              { cells: ['Körperschaftsteuer', money(corporate.tax)] },
+              { cells: ['Solidaritätszuschlag', money(solidarity.tax)] },
+            ]
+          : []),
+        ...(!paysTradeTax(traits)
+          ? []
+          : trade.years
+            ? trade.years.map((y) => ({
+                cells: [
+                  `Gewerbesteuer ${y.year}: ${y.months} Monate, Messbetrag ${money(y.base_amount)} €`,
+                  y.tax === null ? 'offen' : money(y.tax),
+                ],
+              }))
+            : [
+                ...(trade.allowance
+                  ? [
+                      {
+                        cells: [
+                          'Freibetrag (§ 11 Abs. 1 GewStG)',
+                          money(-trade.allowance),
+                        ],
+                      },
+                    ]
+                  : []),
+                {
+                  cells: [
+                    'Gewerbeertrag, abgerundet',
+                    money(trade.taxable_income),
+                  ],
+                },
+                { cells: ['Steuermessbetrag', money(trade.base_amount)] },
+                {
+                  cells: [
+                    `Gewerbesteuer, Hebesatz ${trade.rate ?? 'fehlt'} %`,
+                    trade.tax === null ? 'offen' : money(trade.tax),
+                  ],
+                },
+              ]),
+      ];
+      if (rows.length) {
+        page.heading('Steuern');
+        page.table(amounts, rows);
+      }
       [
         ...c.taxes.notes,
         ...c.taxes.missing.map((m) => `Offen: ${m.message}`),
@@ -917,6 +1125,12 @@ export function voucherPdf(
           ],
           p.key === 'gewst'
             ? [
+                ...(trade.years ?? []).map((y) => ({
+                  cells: [
+                    `Davon ${y.year} (${y.months} Monate)`,
+                    money(y.tax ?? 0),
+                  ],
+                })),
                 {
                   cells: [
                     'Gewerbeertrag, abgerundet',
@@ -967,7 +1181,12 @@ export function voucherPdf(
               cells: ['Verlustvortrag', money(Math.min(0, e.carry_forward))],
             },
             {
-              cells: ['Davon ein Viertel', money(c.reserve?.required ?? 0)],
+              cells: [
+                traitsOf(c).reserve === 'ug'
+                  ? 'Davon ein Viertel'
+                  : `Einstellung nach ${c.reserve?.basis ?? 'Satzung'}`,
+                money(c.reserve?.required ?? 0),
+              ],
               bold: true,
               rule: true,
             },

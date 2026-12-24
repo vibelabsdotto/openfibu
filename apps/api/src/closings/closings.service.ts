@@ -31,6 +31,7 @@ import {
   taxRuleVersionSetSupported,
 } from '../common/tax-cases';
 import { BilanzService } from '../bilanz/bilanz.service';
+import { ericSetup } from '../ebilanz/eric';
 import { closingFacts, type AnnualClosing } from '../annual-accounts/closing';
 import { writeAudit, type DbExecutor } from '../common/audit';
 import { today } from '../legal-forms/legal-forms.service';
@@ -431,6 +432,8 @@ export class ClosingsService {
         ebilanz: summary(ebilanz),
         opening_ebilanz: opening_ebilanz && summary(opening_ebilanz),
         documents: closingDocuments(annual),
+        /** The E-Bilanz can be sent from here. */
+        ebilanz_sending: ericSetup().missing.length === 0,
         /** Choices for accounts without a position of the E-Bilanz. */
         position_options: ebilanz.issues
           .filter((i) => i.code === 'account_without_position')
@@ -575,7 +578,10 @@ export class ClosingsService {
       await this.storeOriginal(tx, id, original);
       const files: FrozenFile[] = [];
       const contents = [...sent];
-      for (const { name } of pack.files)
+      // The files for another program did not go out with it.
+      for (const { name } of pack.files.filter(
+        (f) => !sent.length || f.name.endsWith('.xbrl'),
+      ))
         contents.push(await this.required(this.frozenFile(closing, name)));
       for (const file of contents)
         files.push({

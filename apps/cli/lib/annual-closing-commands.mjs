@@ -87,7 +87,8 @@ const STATE = { sending: 'läuft', accepted: 'angekommen', failed: 'nicht gesend
 function ebilanzText(d) {
   const lines = [`${{ annual: 'E-Bilanz', opening: 'E-Bilanz der Eröffnungsbilanz' }[d.report]} ${d.year}: ${d.company.name}, ${d.period.from} bis ${d.period.to}, Taxonomie ${d.taxonomy}`];
   for (const section of d.sections) {
-    lines.push('', section.title);
+    const [first] = section.rows;
+    lines.push('', section.title.padEnd(72) + ['Betrag', first.previous !== null && 'Vorjahr', first.tax_amount !== null && 'Steuerbilanz'].filter(Boolean).map((v) => v.padStart(16)).join(''));
     for (const row of section.rows) {
       const amounts = [row.amount, row.previous, row.tax_amount].map((v) => (v === null ? '' : euro(v).padStart(16))).join('');
       lines.push(`  ${`${'  '.repeat(row.depth)}${row.label}`.slice(0, 70).padEnd(70)}${amounts}`);

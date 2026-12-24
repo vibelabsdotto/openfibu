@@ -16,7 +16,7 @@ Two stages share the same tables, versions, events and hashes. The guided closin
 
 Amounts are minor units in the response and EUR in `inputs`.
 
-1. `PUT years/:year/inputs` `{kind,data}`, kinds `answers`, `adjustments`, `deferrals`, `account_positions`, `resolution`. `answers` merges by key, `null` removes an answer. `{"items":[]}` states that there are none; nothing stored means not answered.
+1. `PUT years/:year/inputs` `{kind,data}`, kinds `answers`, `adjustments`, `deferrals`, `account_positions`, `resolution`. `answers` merges by key, `null` removes an answer. An adjustment is `{label,amount,position?,earlier?}`; the E-Bilanz needs `position`. `{"items":[]}` states that there are none; nothing stored means not answered.
 2. `PUT years/:year/items` `{key,status,reason?,fingerprint?}`. `not_applicable` needs a reason. `package:<key>` only where `can_skip`.
 3. `POST years/:year/proposals/:key` creates own voucher, missing account and draft. Posting stays with the period lock. Taxes wait for everything before them, the reserve waits for the taxes. A reserve draft of the use of the result shows up as `draft` with its `booking_id`; a second one is refused (`409 closing_proposal_draft`, in a race `409 closing_proposal_changed`).
 4. `POST /v1/closings` `{year,reason,replaces_id?}` freezes the year. The snapshot carries `annual`, including all file contents' source data.
@@ -25,9 +25,9 @@ Amounts are minor units in the response and EUR in `inputs`.
 
 Files: `years/:year/files/:name` (draft), `:id/files/:name` (frozen version), `submissions/:id/files/:name` (as handed in, hash-checked).
 
-`submission_ready` is true only when every item is settled, every needed package is ready and the current version is signed. Nothing is transmitted. After a correction every needed package is asked for again, also when its files did not change.
+`submission_ready` is true only when every item is settled, every needed package is ready and the current version is signed. Only the E-Bilanz can be transmitted, by the owner in a web session (`ebilanz/`, docs/CONTRACT.md section E-Bilanz). After a correction every needed package is asked for again, also when its files did not change.
 
-Not covered: fiscal years that do not start in January, partnerships, E-Bilanz and VAT return for years without a stored taxonomy or form (`can_skip`), confirmed rounding of the trade tax base amount.
+Not covered: fiscal years that do not start in January, partnerships, E-Bilanz and VAT return for years without a stored taxonomy or form (`can_skip`; a skip from before the taxonomy was stored stays valid and can be taken back), confirmed rounding of the trade tax base amount.
 
 ## Preparation package (v1)
 
@@ -119,4 +119,4 @@ Restore order: existing documents/bookings, closing records ascending version, s
 
 ## Mandatory work not claimed
 
-Automatic closing/opening/appropriation journal execution, complete HGB presentation and legal approval, non-calendar/short fiscal years, versioned official E-Bilanz taxonomy and schema validation, structured tax-adjustment calculator, disclosure artifacts and external verification remain separate work. The Ledger reply reports a calendar year and activity starting 2026-08-24, but this lane has not independently examined those originals. Opening bank/capital originals and the actual opening package remain externally open. No company facts or opening entries are seeded by this implementation. Actual transmission is excluded by user; external DATEV acceptance stays open. Legacy asset review, unsupported asset movements and missing general-ledger evidence block preparation approval rather than being invented.
+Automatic closing/opening/appropriation journal execution, complete HGB presentation and legal approval, non-calendar/short fiscal years, versioned official E-Bilanz taxonomy and schema validation, structured tax-adjustment calculator, disclosure artifacts and external verification remain separate work. The Ledger reply reports a calendar year and activity starting 2026-08-24, but this lane has not independently examined those originals. Opening bank/capital originals and the actual opening package remain externally open. No company facts or opening entries are seeded by this implementation. This preparation package is never transmitted; external DATEV acceptance stays open. Legacy asset review, unsupported asset movements and missing general-ledger evidence block preparation approval rather than being invented.

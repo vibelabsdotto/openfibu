@@ -10,7 +10,7 @@ Verbindlich für `apps/api`, `apps/web`, `apps/cli` und das bisherige Frontend u
 
 Der Auftraggeber hat die frühere Begrenzung auf eine interne Version am 24.12.2026 für diesen Ausbau aufgehoben. OpenFibu deckt jede deutsche Unternehmensform mit den dafür nötigen Kapital-, Steuer- und Abschlussabläufen ab, selbst gehostet und gehostet. Korrekte Beträge, Belegintegrität, nachvollziehbare Korrekturen und Zugriffsschutz bleiben verbindlich. Ohne Unternehmensprofil gilt das bisherige Verhalten unverändert.
 
-Außerhalb des Umfangs bleiben die technische Übermittlung an ELSTER, die Übermittlung an das Unternehmensregister, eine DATEV-Schnittstelle und die Lohnabrechnung. Werte und Dateien dafür darf OpenFibu vorbereiten, das Einreichen übernimmt der Nutzer. Nicht unterstützte Funktionen bleiben klar gekennzeichnet oder gesperrt. Die bestehende Abschlussvorbereitung (`artifact_type: annual-close-preparation`) ist kein gesetzlicher Jahresabschluss.
+Die E-Bilanz sendet OpenFibu seit dem 24.12.2026 selbst an die Finanzverwaltung (Auftrag Paket X). Alle anderen Übermittlungen an ELSTER bleiben außerhalb des Umfangs, ebenso die Übermittlung an das Unternehmensregister, eine DATEV-Schnittstelle und die Lohnabrechnung. Werte und Dateien dafür darf OpenFibu vorbereiten, das Einreichen übernimmt der Nutzer. Nicht unterstützte Funktionen bleiben klar gekennzeichnet oder gesperrt. Die bestehende Abschlussvorbereitung (`artifact_type: annual-close-preparation`) ist kein gesetzlicher Jahresabschluss.
 
 ### Unternehmensform, Profil und Beteiligte
 
@@ -236,7 +236,7 @@ Für Kapitalgesellschaften mit Bilanz und Geschäftsjahr ab Januar führt `/v1/c
 - Fristen der Mappen und Termine unter `/v1/deadlines` kommen aus derselben Berechnung (`apps/api/src/deadlines/rules.ts`).
 - Die gesetzliche Rücklage steht einmal im Journal. Ein Entwurf aus `/v1/appropriations` erscheint im Abschluss als vorhandener Entwurf mit `booking_id`, ein zweiter → `409 closing_proposal_draft`. Umgekehrt zählt die Ergebnisverwendung den Entwurf des Abschlusses mit. Den Beschluss bucht nur `/v1/appropriations`; ist er gebucht, übernimmt der Abschluss dessen Beträge statt der Eingabe.
 - Eine Einreichung friert die eingereichten Dateien samt Beleg ein. Eine Korrektur ist eine neue Version, die alte Einreichung bleibt lesbar.
-- OpenFibu sendet nichts an Behörden.
+- Gesendet wird nur die E-Bilanz und nur nach dem Abschnitt „E-Bilanz“. Alles andere reicht der Nutzer selbst ein.
 - Für Jahre ohne hinterlegte Taxonomie oder ohne Umsatzsteuerformular ist die Mappe offen und nennt den Grund. Sie kann mit Begründung außerhalb erledigt werden.
 
 Quellen der Mappen und Formularzeilen:
@@ -244,7 +244,7 @@ Quellen der Mappen und Formularzeilen:
 | Mappe | Quelle |
 | --- | --- |
 | Bilanz und GuV | §§ 264 bis 278 HGB, § 5a und § 42 GmbHG |
-| E-Bilanz | § 5b EStG, [Taxonomie 6.9](https://www.esteuer.de/download/taxonomie_20250618/german-gaap-taxonomy-v6.9-2025-04-01-xbrl.zip), Handbuch zu myebilanz |
+| E-Bilanz | § 5b EStG, amtliche Taxonomien 6.9 ([Archiv](https://www.esteuer.de/download/taxonomie_20250618/german-gaap-taxonomy-v6.9-2025-04-01-xbrl.zip)) und 6.10, technische Leitfäden dazu, BMF-Schreiben vom 10.06.2025 und 08.06.2026; für die Importdatei das Handbuch zu myebilanz |
 | Körperschaftsteuer | KStG, [ELSTER-Hilfe KSt 2025](https://www.elster.de/eportal/helpGlobal?themaGlobal=help_kst_2025) |
 | Gewerbesteuer | GewStG, [ELSTER-Hilfe GewSt 2025](https://www.elster.de/eportal/helpGlobal?themaGlobal=help_gewst_ufa_20_2025) |
 | Umsatzsteuer | [Muster USt 2 A 2026](https://www.bundesfinanzministerium.de/Content/DE/Downloads/BMF_Schreiben/Steuerarten/Umsatzsteuer/2025-12-29-muster-USt-erklaerung-2026.pdf?__blob=publicationFile), [ELSTER-Hilfe USt 2026](https://www.elster.de/eportal/helpGlobal?themaGlobal=help_ust_ufa_50_2026) |
@@ -252,6 +252,26 @@ Quellen der Mappen und Formularzeilen:
 | Fristen | §§ 108, 149 AO, §§ 264, 325 HGB, § 42a GmbHG |
 
 Die Formulare für Körperschaftsteuer und Gewerbesteuer 2026 waren am 24.12.2026 noch nicht veröffentlicht. Die Zeilen stammen aus 2025 und sind im Ausfüllblatt so gekennzeichnet. Jede Zeile trägt `evidence`: `official`, `secondary` oder `unresolved`. Nicht belegt ist, ob der Gewerbesteuermessbetrag vor dem Hebesatz gerundet wird; gerechnet wird ungerundet.
+
+### E-Bilanz
+
+Der Abschluss ist die einzige Quelle. Die E-Bilanz rechnet nichts neu, sie ordnet die Konten des Abschlusses den amtlichen Positionen zu (`apps/api/src/annual-accounts/xbrl`).
+
+- **Eingabe:** `EBilanzReport` (`report.ts`) beschreibt jede Berichtsart: Körperschaft, Einzelunternehmen, Personengesellschaft, Eröffnungs-, Liquidations- und berichtigte Bilanz. Welche Angaben eine Rechtsform braucht, steht in `legal-forms/ebilanz-status.ts`.
+- **Taxonomie nach Geschäftsjahr:** 6.9 für Beginn 2025 und 2026, 6.10 ab Beginn 2027 bis Ende vor dem 31.12.2028. Die Tabellen entstehen mit `apps/api/scripts/build-taxonomy.mjs` aus dem amtlichen Archiv und werden nicht von Hand geändert. Spätere Jahre sind gesperrt, bis ihre Taxonomie hinterlegt ist.
+- **Leere Pflichtfelder** gehen als `xsi:nil` hinaus. Fehlt eine Angabe, die nötig ist, nennt die Prüfung sie und die Mappe bleibt offen.
+- **Abweichungen zur Steuerbilanz** (`adjustments`) brauchen je Zeile `position` (Position der Bilanz, nicht Eigenkapital) und optional `earlier` (Wirkung der Vorjahre). Ohne Position bleibt der Abschluss möglich, die E-Bilanz nicht.
+- `GET /v1/closings/years/:year/ebilanz/:report` (`annual` oder `opening`): Vorschau mit Positionen, Konten, Kapital, Anlagen, Abweichungen, `issues`, `valid`, `file`, `adjustment_positions`, `sending:{ready,missing}` und `transmissions`. Die Datei liefern die üblichen Dateipfade als `openfibu-ebilanz-YYYY.xbrl` und `openfibu-eroeffnungsbilanz-YYYY.xbrl`. INI und CSV für myebilanz bleiben für 2025 und 2026 abrufbar; das Web zeigt sie nur, solange Senden nicht eingerichtet ist.
+- `POST …/ebilanz/:report/check` prüft mit ERiC und sendet nichts. Rolle Inhaber, 10 je Minute.
+- `POST /v1/closings/:id/ebilanz/:report/send`, multipart mit `certificate` (höchstens 64 KB), `pin`, `mode: test|real` und bei `real` `confirm: send`. Nur in der Web-Session des Inhabers, ein Token bekommt `403 session_required`. 5 je Minute. `test` setzt den Testmerker. `real` verlangt den unterschriebenen, aktuellen Stand und geht je Stand einmal.
+- **ERiC** ist die Bibliothek der Finanzverwaltung. Sie liegt nicht bei. `ERIC_HOME` zeigt auf den entpackten Ordner, `ELSTER_MANUFACTURER_ID` ist die eigene Hersteller-ID. Nötig sind Linux x86-64 mit glibc und Node ab 26 (`node:ffi`). Fehlt etwas, antwortet die API mit `409 ebilanz_sending_not_set_up`, alles andere geht weiter. Jeder Aufruf läuft in einem eigenen Prozess mit Zeitlimit, nie zwei zugleich (`409 ebilanz_busy`).
+- **Zertifikat und PIN** gelten für einen Aufruf. Sie stehen weder in Datenbank, Protokoll, Audit noch Fehlertext. Die Zertifikatsdatei liegt kurz im Arbeitsspeicher-Dateisystem und wird überschrieben und gelöscht.
+- **Zustände:** `sending`, `accepted`, `failed` (nicht gesendet), `refused` (abgelehnt), `unclear`, `not_arrived`. Jede Sendung ist vor dem Aufruf als Eingabe `ebilanz_transmission` des Abschlusses gespeichert. Bricht sie ab oder fehlt die Antwort, ist sie `unclear` und jede weitere echte Sendung gesperrt (`409 ebilanz_unclear`), bis der Inhaber die Einreichung von Hand festhält oder `POST …/ebilanz/transmissions/:id/not-arrived` mit Grund aufruft. Es gibt keine automatische Wiederholung.
+- **Angekommen** heißt: Protokoll als Beleg, Einreichung mit Ticket, gesendeter Datei und Antwort des Servers über den bestehenden Weg `closing_submissions`.
+- Ob die Finanzverwaltung eine Datei annimmt, zeigt nur ERiC. Mit dem echten ERiC ist noch nichts geprüft. Schema, Summenregeln und Dimensionen prüft in der Entwicklung zusätzlich Arelle, siehe `apps/api/scripts/ebilanz-samples.ts`.
+- Ein weiterer Datenbestand bekommt einen eigenen Umschlag (`envelope.ts`) und nutzt `ebilanz/eric.ts` unverändert. Er braucht einen eigenen Auftrag.
+
+Nicht abgedeckt und als Fehler gemeldet: Überleitung zur Steuerbilanz bei Personengesellschaften, Sonder- und Ergänzungsbilanzen, Gesellschafterliste der Kapitalgesellschaften (bleibt leer).
 
 ### Noch erforderliche fachliche Abläufe
 

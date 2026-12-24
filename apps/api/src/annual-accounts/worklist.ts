@@ -804,11 +804,13 @@ export function buildWorkList(input: WorkListInput): WorkItem[] {
               ...(r?.adopted_on
                 ? []
                 : [
-                    traits.reserve === 'aktg' && !winding
-                      ? 'Trage das Datum ein, an dem der Aufsichtsrat den Abschluss gebilligt hat (§ 172 AktG). Über den Bilanzgewinn beschließt die Hauptversammlung (§ 174 AktG).'
-                      : traits.publication
-                        ? 'Trage das Datum des Beschlusses ein. Ohne Feststellung geht die Hinterlegung nicht.'
-                        : 'Trage das Datum des Beschlusses ein.',
+                    traits.capital === 'share_capital_with_partners'
+                      ? 'Trage das Datum ein, an dem die Hauptversammlung den Abschluss mit Zustimmung der persönlich haftenden Gesellschafter festgestellt hat (§ 286 Abs. 1 AktG).'
+                      : traits.reserve === 'aktg' && !winding
+                        ? 'Trage das Datum ein, an dem der Aufsichtsrat den Abschluss gebilligt hat (§ 172 AktG). Über den Bilanzgewinn beschließt die Hauptversammlung (§ 174 AktG).'
+                        : traits.publication
+                          ? 'Trage das Datum des Beschlusses ein. Ohne Feststellung geht die Hinterlegung nicht.'
+                          : 'Trage das Datum des Beschlusses ein.',
                   ]),
               ...(r &&
               r.other_reserves + r.distribution > Math.max(0, input.usable)
