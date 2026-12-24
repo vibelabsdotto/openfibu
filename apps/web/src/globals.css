@@ -135,3 +135,13 @@
     flex-direction: column;
   }
 }
+/* A report marked as print area prints alone, in dark mode as well. */
+@media print {
+  body:has([data-print-area]) :not(:has([data-print-area]), [data-print-area], [data-print-area] *) {
+    display: none;
+  }
+  [data-print-area] * {
+    color: black;
+    background: none;
+  }
+}

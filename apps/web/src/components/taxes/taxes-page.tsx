@@ -15,8 +15,11 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { RefreshButton } from "@/components/refresh-button"
 import { formatMinor } from "@/lib/format"
 import { filingState, filingSubmittedAt, kz83, type TaxMethod } from "@/lib/ustva"
+import { AppropriationSection } from "./appropriation-section"
 import { BalanceSection } from "./balance-section"
+import { CapitalAccountsSection } from "./capital-accounts-section"
 import { EuerSection } from "./euer-section"
+import { hasPartnerCapital, useCompanyForm } from "./use-company-form"
 import { useFilings } from "./use-filings"
 import { useUstva, useUstvaYears } from "./use-ustva"
 import { FilingBadge } from "./ustva-filing"
@@ -24,7 +27,7 @@ import { UstvaReview } from "./ustva-review"
 import { UstvaTable } from "./ustva-table"
 import { Z3ExportSection } from "./z3-export-section"
 
-export const reportTabs = ["ustva", "balance", "euer", "z3"] as const
+export const reportTabs = ["ustva", "balance", "euer", "z3", "capital", "appropriation"] as const
 export type ReportTab = typeof reportTabs[number]
 const months = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"]
 const quarters = ["Jan – Mär", "Apr – Jun", "Jul – Sep", "Okt – Dez"]
@@ -37,6 +40,7 @@ function periodLabel(period: string) {
 
 export function TaxesPage({ userId, initialYear, initialTab, initialPeriod }: { userId: string; initialYear: number; initialTab: ReportTab; initialPeriod: string }) {
   const urlFilters=useFilters()
+  const company = useCompanyForm()
   const [tab, setTab] = useState<ReportTab>(initialTab)
   const [period, setPeriod] = useState(initialPeriod)
   const [method, setMethod] = useState<TaxMethod>("soll")
@@ -99,6 +103,8 @@ export function TaxesPage({ userId, initialYear, initialTab, initialPeriod }: { 
           <TabsList variant="line" className="h-auto! max-w-full flex-wrap justify-start px-0" aria-label="Steuerbereiche">
             <TabsTrigger value="ustva" className="h-auto flex-none">Umsatzsteuer</TabsTrigger>
             <TabsTrigger value="balance" className="h-auto flex-none">Bilanz und GuV</TabsTrigger>
+            {hasPartnerCapital(company) && <TabsTrigger value="capital" className="h-auto flex-none">Kapitalkonten</TabsTrigger>}
+            {company && <TabsTrigger value="appropriation" className="h-auto flex-none">Ergebnis verwenden</TabsTrigger>}
             <TabsTrigger value="euer" className="h-auto flex-none">EÜR</TabsTrigger>
             <TabsTrigger value="z3" className="h-auto flex-none">Z3-Export</TabsTrigger>
           </TabsList>
@@ -171,10 +177,13 @@ export function TaxesPage({ userId, initialYear, initialTab, initialPeriod }: { 
           </Tabs>
         </TabsContent>
         <TabsContent value="balance" className="min-w-0">
-          <BalanceSection userId={userId} initialYear={initialYear} />
+          <BalanceSection userId={userId} initialYear={initialYear} company={company} />
         </TabsContent>
+        {([["capital", CapitalAccountsSection], ["appropriation", AppropriationSection]] as const).map(([value, Section]) => <TabsContent key={value} value={value} className="min-w-0">
+          {company ? <Section userId={userId} initialYear={initialYear} company={company} /> : company === null && <p className="text-sm text-muted-foreground">Lege zuerst unter <Link href="/settings/company" className="underline underline-offset-4">Unternehmen</Link> die Unternehmensform fest.</p>}
+        </TabsContent>)}
         <TabsContent value="euer" className="min-w-0">
-          <EuerSection userId={userId} initialYear={initialYear} />
+          <EuerSection userId={userId} initialYear={initialYear} company={company} />
         </TabsContent>
         <TabsContent value="z3" className="min-w-0">
           <Z3ExportSection userId={userId} />

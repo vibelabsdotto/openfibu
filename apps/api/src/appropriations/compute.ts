@@ -243,8 +243,12 @@ export interface Proposal {
   reserves: ReserveLine[];
   share_basis: ShareBasis | null;
   partners: PartnerLine[];
+  /** KGaA: the general partners can take a part of the result. */
+  general_partners_share_possible: boolean;
   distribution: {
     possible: boolean;
+    /** Cooperative: a dividend can stay as a credit on the shares. */
+    credit_to_shares_possible: boolean;
     amount: number;
     capital_gains_tax: number;
     solidarity: number;
@@ -705,8 +709,11 @@ export function propose(
     reserves,
     share_basis: shareBasis,
     partners: lines,
+    general_partners_share_possible:
+      facts.capital === 'share_capital_with_partners' && facts.annual_open,
     distribution: {
       possible,
+      credit_to_shares_possible: possible && facts.capital === 'cooperative',
       amount: gross,
       capital_gains_tax: tax,
       solidarity,
