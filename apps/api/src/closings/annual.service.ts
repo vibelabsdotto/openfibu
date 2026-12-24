@@ -9,18 +9,23 @@ import { sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import {
   composeClosing,
+  earlierYears,
   type AnnualClosing,
   type ClosingFacts,
   type Resolution,
 } from '../annual-accounts/closing';
+import type { EarlierYears } from '../annual-accounts/closing-taxes';
 import type { TaxAdjustment, TaxMissing } from '../annual-accounts/taxes';
-import type { Deferral } from '../annual-accounts/proposals';
+import { closingPrefix, type Deferral } from '../annual-accounts/proposals';
 import {
   answerProblems,
   QUESTION_GROUPS,
   type Answers,
 } from '../annual-accounts/questions';
-import type { AccountBalance } from '../annual-accounts/statements';
+import {
+  annualStatements,
+  type AccountBalance,
+} from '../annual-accounts/statements';
 import { overrideProblem } from '../annual-accounts/taxonomy';
 import {
   capitalName,
@@ -47,10 +52,19 @@ import {
   today,
 } from '../legal-forms/legal-forms.service';
 import {
+  assessmentOf,
+  yearLinks,
+  type YearLinks,
+} from '../legal-forms/assessment';
+import {
   addDays,
   fiscalYearRange,
+  fiscalYears,
+  pickFiscalYear,
+  previousFiscalYear,
   profileAt,
   taxProperties,
+  type FiscalYear,
 } from '../legal-forms/profile';
 import { closingDates, holidayState } from '../deadlines/rules';
 import { partnerAccounts } from '../legal-forms/accounts';
@@ -64,7 +78,13 @@ import { charityFacts } from './charity-facts';
 import type { ClosingInputDto, ClosingItemDto } from './dto';
 
 type Row = Record<string, unknown>;
-type Fiscal = NonNullable<ReturnType<typeof fiscalYearRange>>;
+/** A fiscal year by the calendar year it ends in; its last day decides where
+ * two end in the same one. */
+export interface ClosingKey {
+  year: number;
+  ends_on?: string;
+}
+const partOf = (range: Pick<FiscalYear, 'part'>): number => range.part ?? 0;
 
 export interface AnnualUnsupported {
   supported: false;
@@ -100,16 +120,6 @@ export function annualSupport(
     return unsupported(
       'legal_form_unsupported',
       `Der geführte Abschluss ist für ${form.label} noch nicht da.`,
-    );
-  if (profile.in_liquidation)
-    return unsupported(
-      'liquidation_unsupported',
-      'Der geführte Abschluss ist für Unternehmen in Liquidation noch nicht da.',
-    );
-  if (profile.fiscal_year_start_month !== 1)
-    return unsupported(
-      'fiscal_year_unsupported',
-      'Der geführte Abschluss geht bisher nur, wenn das Geschäftsjahr im Januar beginnt.',
     );
   return null;
 }
@@ -162,7 +172,7 @@ export class AnnualService {
    * closing are not a reason to mark the files as corrected. */
   async load(
     tx: DbExecutor,
-    year: number,
+    key: ClosingKey,
     beforeVersion: number,
   ): Promise<AnnualLoad> {
     const profiles = await this.legalForms.profiles(tx);
@@ -171,24 +181,34 @@ export class AnnualService {
         'no_profile',
         'Wähle zuerst unter Einstellungen die Unternehmensform.',
       );
-    const range = fiscalYearRange(profiles, year);
+    const range = pickFiscalYear(profiles, key.year, key.ends_on);
     if (!range)
       return unsupported(
         'no_fiscal_year',
-        `${year} endet kein Geschäftsjahr dieses Unternehmens.`,
+        key.ends_on
+          ? `Am ${key.ends_on.split('-').reverse().join('.')} endet kein Geschäftsjahr dieses Unternehmens.`
+          : `${key.year} endet kein Geschäftsjahr dieses Unternehmens.`,
       );
     const profile = profileAt(profiles, range.to);
     const form = findLegalForm(profile?.legal_form);
     if (!profile || !form)
       return unsupported(
         'no_profile',
-        `Für ${year} ist keine Unternehmensform eingetragen.`,
+        `Für ${key.year} ist keine Unternehmensform eingetragen.`,
       );
     const reason = annualSupport(profile, form);
     if (reason) return reason;
+    // Fiscal years of one assessment build on each other.
+    const { years } = assessmentOf(profiles, range);
+    const before = years[years.findIndex((y) => y.to === range.to) - 1];
+    const loaded = before
+      ? await this.load(tx, { year: before.year, ends_on: before.to }, 99_999)
+      : null;
+    if (loaded && !loaded.supported) return loaded;
     const facts = await this.facts(
       tx,
       range,
+      loaded?.supported ? earlierYears(loaded.annual) : null,
       profiles,
       profile,
       form,
@@ -199,7 +219,8 @@ export class AnnualService {
 
   private async facts(
     tx: DbExecutor,
-    range: Fiscal,
+    range: FiscalYear,
+    earlier: EarlierYears | null,
     profiles: CompanyProfile[],
     profile: CompanyProfile,
     form: LegalForm,
@@ -207,6 +228,9 @@ export class AnnualService {
   ): Promise<ClosingFacts> {
     const tid = tenantId();
     const { year, from, to } = range;
+    const part = partOf(range);
+    const prefix = closingPrefix(range);
+    const links = yearLinks(profiles, range);
     const adapter = new Proxy(this.database, {
       get(_target, key) {
         if (key === 'db') return tx;
@@ -219,7 +243,7 @@ export class AnnualService {
     const foundingYear = foundedOn === from;
     const previousRange = foundingYear
       ? null
-      : fiscalYearRange(profiles, year - 1);
+      : previousFiscalYear(profiles, range);
 
     const trial = await bilanz.trialBalance(to);
     const opening = await bilanz.trialBalance(addDays(from, -1));
@@ -230,11 +254,15 @@ export class AnnualService {
           (await bilanz.trialBalance(addDays(previousRange.from, -1))).accounts,
         )
       : null;
-    const openingDay = foundingYear
-      ? (await bilanz.trialBalance(from)).accounts
-          .filter((a) => a.balance !== 0)
-          .map(({ number, name, balance }) => ({ number, name, balance }))
-      : null;
+    // The first day of the company, or the day before its winding up began.
+    const windingUp =
+      links.liquidation?.own_years === true && links.liquidation.begins;
+    const openingDay =
+      foundingYear || windingUp
+        ? (foundingYear ? await bilanz.trialBalance(from) : opening).accounts
+            .filter((a) => a.balance !== 0)
+            .map(({ number, name, balance }) => ({ number, name, balance }))
+        : null;
 
     const everyone = await this.legalForms.partners(tx);
     const partners = everyone.filter(
@@ -252,10 +280,21 @@ export class AnnualService {
       partners,
     );
     const owners = closingOwners(traits, partners, everyone);
-    const register = await bilanz.assetRegister(year);
-    const inputs = await this.inputs(tx, year);
-    const previousInputs = await this.inputs(tx, year - 1);
-    const vat = await this.vat(tx, ustva, profile, range);
+    const register = await bilanz.assetRegister(range);
+    const inputs = await this.inputs(tx, range);
+    const previousInputs = previousRange
+      ? await this.inputs(tx, previousRange)
+      : {};
+    const vat = await this.vat(tx, ustva, profile, links.vat);
+    const twelveMonths =
+      range.short && !foundingYear && traits.size_classes
+        ? annualStatements(
+            merge(
+              trial.accounts,
+              (await bilanz.trialBalance(yearBefore(to))).accounts,
+            ),
+          ).totals.revenue
+        : null;
 
     const controls = await bookingControls(tx, tid, to);
     const rows = async (query: ReturnType<typeof sql>) =>
@@ -275,7 +314,7 @@ export class AnnualService {
     const booked = await rows(
       sql`select b.id, b.status, b.amount, b.document_number from bookings b
         where b.tenant_id=${tid} and b.type='entry' and b.reversal_of is null
-          and b.status in ('draft','posted') and b.document_number like ${`JA${year}-%`}
+          and b.status in ('draft','posted') and b.document_number like ${`${prefix}%`}
           and (b.status='posted' or ${workflowRecordFilter('booking', sql`b.id`)})
         order by (b.status='draft'), b.created_at, b.id`,
     );
@@ -287,7 +326,7 @@ export class AnnualService {
         join chart_of_accounts c on c.tenant_id=b.tenant_id and c.id=b.counter_coa_id and c.number='2930'
         where b.tenant_id=${tid} and b.type='entry' and b.reversal_of is null and b.status='draft'
           and b.booking_date between ${from}::date and ${to}::date
-          and coalesce(b.document_number,'') not like ${`JA${year}-%`}
+          and coalesce(b.document_number,'') not like ${`${prefix}%`}
           and ${workflowRecordFilter('booking', sql`b.id`)}`,
     );
     const [used] = await rows(
@@ -298,7 +337,7 @@ export class AnnualService {
         join bookings b on b.tenant_id=l.tenant_id and b.id=l.booking_id
         join chart_of_accounts d on d.tenant_id=b.tenant_id and d.id=b.coa_id and d.number='2970'
         join chart_of_accounts c on c.tenant_id=b.tenant_id and c.id=b.counter_coa_id
-        where a.tenant_id=${tid} and a.fiscal_year=${year} and a.status='posted' and a.reversal_of is null`,
+        where a.tenant_id=${tid} and a.fiscal_year=${year} and a.fiscal_year_part=${part} and a.status='posted' and a.reversal_of is null`,
     );
     const booked2970 = {
       other_reserves: Number(used.other_reserves),
@@ -311,17 +350,18 @@ export class AnnualService {
     );
     const items = await rows(
       sql`select item_key, status, reason from closing_items
-        where tenant_id=${tid} and year=${year} order by item_key`,
+        where tenant_id=${tid} and year=${year} and part=${part} order by item_key`,
     );
     const submitted = await rows(
       sql`select distinct s.kind from closing_submissions s
         join closing_records c on c.tenant_id=s.tenant_id and c.id=s.closing_id
-        where s.tenant_id=${tid} and c.year=${year} and c.version<${beforeVersion}
+        where s.tenant_id=${tid} and c.year=${year} and c.part=${part} and c.version<${beforeVersion}
         order by s.kind`,
     );
     const [archived] = await rows(
       sql`select c.snapshot->'annual'->'statements' as statements from closing_records c
-        where c.tenant_id=${tid} and c.year=${year - 1}
+        where c.tenant_id=${tid} and c.year=${previousRange?.year ?? 0}
+          and c.part=${previousRange ? partOf(previousRange) : 0}
           and c.snapshot->>'artifact_type'='annual-close'
           and not exists(select 1 from closing_events e where e.tenant_id=c.tenant_id
             and e.closing_id=c.id and e.type='rejected')
@@ -385,6 +425,9 @@ export class AnnualService {
         from: previousRange.from,
         to: previousRange.to,
       },
+      links,
+      earlier,
+      revenue_twelve_months: twelveMonths,
       company,
       company_issues: issues,
       partners: await this.formPartners(
@@ -409,6 +452,7 @@ export class AnnualService {
           state: holidayState(profiles, today()),
         },
         range,
+        links,
       ),
       stored_size: profile.size_class,
       balances,
@@ -465,7 +509,7 @@ export class AnnualService {
                 id: reserveDraft.id,
                 status: 'draft',
                 amount: Number(reserveDraft.amount),
-                document_number: `JA${year}-RUECKLAGE`,
+                document_number: `${prefix}RUECKLAGE`,
                 elsewhere: true,
               },
             ]
@@ -609,7 +653,11 @@ export class AnnualService {
         tax_office: profile.tax_office,
         municipality: profile.municipality,
         managers,
-        management_label: form.organs.management ?? 'Inhaber',
+        management_label: profile.in_liquidation
+          ? form.reserve === 'aktg'
+            ? 'Abwickler'
+            : 'Liquidatoren'
+          : (form.organs.management ?? 'Inhaber'),
         shareholder_label: form.organs.partners ?? 'Gesellschafter',
         assembly: form.organs.assembly,
       },
@@ -650,11 +698,11 @@ export class AnnualService {
     tx: DbExecutor,
     ustva: UstvaService,
     profile: CompanyProfile,
-    range: Fiscal,
+    range: YearLinks['vat'],
   ): Promise<Pick<ClosingFacts, 'vat' | 'vat_filed' | 'vat_issues'>> {
-    if (profile.vat_status !== 'regular')
+    if (profile.vat_status !== 'regular' || !range)
       return { vat: null, vat_filed: 0, vat_issues: [] };
-    const { year, from } = range;
+    const { year, from, to } = range;
     if (year !== 2026)
       return {
         vat: null,
@@ -697,7 +745,11 @@ export class AnnualService {
       profile.vat_period === 'yearly'
         ? []
         : Array.from({ length: 12 }, (_, i) => String(i + 1).padStart(2, '0'))
-            .filter((m) => `${year}-${m}` >= from.slice(0, 7))
+            .filter(
+              (m) =>
+                `${year}-${m}` >= from.slice(0, 7) &&
+                `${year}-${m}` <= to.slice(0, 7),
+            )
             .map((m) =>
               profile.vat_period === 'monthly'
                 ? `${year}-${m}`
@@ -742,17 +794,27 @@ export class AnnualService {
 
   // -- inputs --------------------------------------------------------------
 
-  /** Newest version of every kind. */
   /** Answers known from the previous year. Only a proposal: they count once
    * someone saved them as answers of this year. */
   async suggestions(
     tx: DbExecutor,
-    year: number,
+    annual: AnnualClosing,
   ): Promise<Record<string, string | number>> {
-    const { answers = {} } = (await this.inputs(tx, year - 1)) as {
+    const previous = previousFiscalYear(
+      await this.legalForms.profiles(tx),
+      annual.period,
+    );
+    if (!previous) return {};
+    const { answers = {} } = (await this.inputs(tx, previous)) as {
       answers?: Answers;
     };
     const known: Record<string, string | number> = {};
+    // The same assessment starts with the same figures from the last notice.
+    if (annual.earlier)
+      for (const key of CARRIED) {
+        const value = answers[key];
+        if (typeof value === 'number') known[key] = value;
+      }
     for (const key of [
       'tax_number',
       'tax_office_number',
@@ -764,13 +826,13 @@ export class AnnualService {
     }
     const [row] = (
       await tx.execute(sql`select c.snapshot->'annual' as annual from closing_records c
-        where c.tenant_id=${tenantId()} and c.year=${year - 1}
+        where c.tenant_id=${tenantId()} and c.year=${previous.year} and c.part=${partOf(previous)}
           and c.snapshot->>'artifact_type'='annual-close'
           and not exists(select 1 from closing_events e where e.tenant_id=c.tenant_id
             and e.closing_id=c.id and e.type='rejected')
         order by c.version desc limit 1`)
     ).rows as Array<{ annual: AnnualClosing }>;
-    if (!row) return known;
+    if (!row || annual.earlier) return known;
     const { taxes, forms } = row.annual;
     if (!taxes.missing.length)
       for (const [key, amount] of Object.entries({
@@ -789,13 +851,14 @@ export class AnnualService {
     return known;
   }
 
+  /** Newest version of every kind. */
   private async inputs(
     tx: DbExecutor,
-    year: number,
+    range: Pick<FiscalYear, 'year' | 'part'>,
   ): Promise<Record<string, Row | undefined>> {
     const result = await tx.execute(
       sql`select distinct on (kind) kind, data from closing_inputs
-        where tenant_id=${tenantId()} and year=${year} order by kind, version desc`,
+        where tenant_id=${tenantId()} and year=${range.year} and part=${partOf(range)} order by kind, version desc`,
     );
     return Object.fromEntries(
       (result.rows as Array<{ kind: string; data: Row }>).map((r) => [
@@ -807,18 +870,20 @@ export class AnnualService {
 
   private async store(
     tx: DbExecutor,
-    year: number,
+    range: Pick<FiscalYear, 'year' | 'part'>,
     kind: string,
     data: Row,
     before: Row | undefined,
   ) {
     const actor = currentTenant().email;
     const id = randomUUID();
+    const { year } = range;
+    const part = partOf(range);
     await tx.execute(
-      sql`insert into closing_inputs(id,tenant_id,year,kind,version,data,created_by)
-        select ${id}::uuid,${tenantId()}::uuid,${year}::int,${kind}::text,
+      sql`insert into closing_inputs(id,tenant_id,year,part,kind,version,data,created_by)
+        select ${id}::uuid,${tenantId()}::uuid,${year}::int,${part}::int,${kind}::text,
           coalesce(max(version),0)+1,${JSON.stringify(data)}::jsonb,${actor}::text
-        from closing_inputs where tenant_id=${tenantId()} and year=${year} and kind=${kind}`,
+        from closing_inputs where tenant_id=${tenantId()} and year=${year} and part=${part} and kind=${kind}`,
     );
     await writeAudit(tx, {
       actor,
@@ -840,10 +905,10 @@ export class AnnualService {
     });
   }
 
-  async saveInput(year: number, dto: ClosingInputDto): Promise<void> {
+  async saveInput(key: ClosingKey, dto: ClosingInputDto): Promise<void> {
     await this.write(async (tx) => {
-      const { annual } = await this.supported(tx, year);
-      const all = await this.inputs(tx, year);
+      const { annual } = await this.supported(tx, key);
+      const all = await this.inputs(tx, annual.period);
       const before = all[dto.kind];
       const data =
         dto.kind === 'answers' || dto.kind === 'account_positions'
@@ -856,13 +921,15 @@ export class AnnualService {
           message: problems.map((p) => p.message).join(' '),
           problems,
         });
-      await this.store(tx, year, dto.kind, data, before);
+      await this.store(tx, annual.period, dto.kind, data, before);
     });
   }
 
-  async saveItem(year: number, dto: ClosingItemDto): Promise<void> {
+  async saveItem(key: ClosingKey, dto: ClosingItemDto): Promise<void> {
     await this.write(async (tx) => {
-      const { annual } = await this.supported(tx, year);
+      const { annual } = await this.supported(tx, key);
+      const { year } = annual.period;
+      const part = partOf(annual.period);
       const pack = annual.packages.find((p) => `package:${p.key}` === dto.key);
       const item = annual.items.find((i) => i.key === dto.key);
       const reason = dto.reason?.trim() ?? '';
@@ -894,13 +961,13 @@ export class AnnualService {
       const actor = currentTenant().email;
       const old = await tx.execute(
         sql`select id,status,reason from closing_items where tenant_id=${tenantId()}
-          and year=${year} and item_key=${dto.key}`,
+          and year=${year} and part=${part} and item_key=${dto.key}`,
       );
       const before = (old.rows as Row[])[0] ?? null;
       const id = before ? String(before.id) : randomUUID();
       await tx.execute(
-        sql`insert into closing_items(id,tenant_id,year,item_key,status,reason,updated_by)
-          values(${id},${tenantId()},${year},${dto.key},${dto.status},${reason},${actor})
+        sql`insert into closing_items(id,tenant_id,year,part,item_key,status,reason,updated_by)
+          values(${id},${tenantId()},${year},${part},${dto.key},${dto.status},${reason},${actor})
           on conflict on constraint closing_items_key_unique
           do update set status=excluded.status,reason=excluded.reason,
             updated_by=excluded.updated_by,updated_at=now()`,
@@ -915,23 +982,49 @@ export class AnnualService {
         after: { status: dto.status, reason },
       });
       if (item) {
-        const { confirmations } = await this.inputs(tx, year);
+        const { confirmations } = await this.inputs(tx, annual.period);
         const next: Row = { ...confirmations };
         if (dto.status === 'open') delete next[dto.key];
         else next[dto.key] = item.fingerprint;
-        await this.store(tx, year, 'confirmations', next, confirmations);
+        await this.store(
+          tx,
+          annual.period,
+          'confirmations',
+          next,
+          confirmations,
+        );
       }
     });
   }
 
-  async supported(tx: DbExecutor, year: number) {
-    const loaded = await this.load(tx, year, 1);
+  async supported(tx: DbExecutor, key: ClosingKey) {
+    const loaded = await this.load(tx, key, 1);
     if (!loaded.supported)
       throw new ConflictException({
         error: loaded.code,
         message: loaded.message,
       });
     return loaded;
+  }
+
+  /** Where the versions of a fiscal year are stored. */
+  async place(
+    tx: DbExecutor,
+    key: ClosingKey,
+  ): Promise<Pick<FiscalYear, 'year' | 'part'>> {
+    return (
+      pickFiscalYear(
+        await this.legalForms.profiles(tx),
+        key.year,
+        key.ends_on,
+      ) ?? { year: key.year }
+    );
+  }
+
+  /** Fiscal years that end in the same calendar year, for a choice. */
+  async endsOn(tx: DbExecutor, year: number): Promise<string[]> {
+    const years = fiscalYears(await this.legalForms.profiles(tx), year);
+    return years.length > 1 ? years.map((y) => y.to) : [];
   }
 
   /** Last year if the company profile covers its end, otherwise this year. */
@@ -942,6 +1035,25 @@ export class AnnualService {
     return last && profileAt(profiles, last.to) ? now - 1 : now;
   }
 }
+
+/** Figures of the last notice, § 10d EStG, § 10a GewStG, § 27 KStG. */
+const CARRIED = [
+  'corporate_loss_carryforward',
+  'trade_loss_carryforward',
+  'corporate_donation_carryforward',
+  'trade_donation_carryforward',
+  'contribution_account',
+];
+
+const yearBefore = (date: string): string => {
+  const [y, m, d] = date.split('-').map(Number);
+  // 29 February has no counterpart and falls back to the last day.
+  const last = new Date(Date.UTC(y - 1, m, 0)).getUTCDate();
+  return addDays(
+    addDays(`${y - 1}-${String(m).padStart(2, '0')}-01`, -1),
+    Math.min(d, last),
+  );
+};
 
 /** Who signs the accounts, § 245 HGB: the owner, every fully liable partner
  * or the management. */

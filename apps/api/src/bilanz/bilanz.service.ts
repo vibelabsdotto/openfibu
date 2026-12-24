@@ -868,7 +868,9 @@ export class BilanzService {
     return Math.floor((jahresueberschuss - verlustvortrag) / 4);
   }
 
-  async statutoryReserve(year: number): Promise<{
+  async statutoryReserve(
+    wanted: number | Pick<FiscalYear, 'year' | 'from' | 'to'>,
+  ): Promise<{
     year: number;
     jahresueberschuss: number;
     verlustvortrag: number;
@@ -880,8 +882,10 @@ export class BilanzService {
     skipped_foreign: number;
     warn: string[];
   }> {
-    const from = `${year}-01-01`;
-    const to = `${year}-12-31`;
+    const { year, from, to } =
+      typeof wanted === 'number'
+        ? { year: wanted, from: `${wanted}-01-01`, to: `${wanted}-12-31` }
+        : wanted;
     const guv = await this.incomeStatement(from, to);
     const jahresueberschuss = guv.ergebnis;
     // Use the same as-of balances as SuSa: carryforward and reserve stock

@@ -1,4 +1,5 @@
 import type { ClosingDates } from '../deadlines/rules';
+import type { YearLinks } from '../legal-forms/assessment';
 import type { EBilanzFiles } from './ebilanz';
 import type { FormPeriod, FormSet } from './forms';
 import type { ClosingTraits } from './traits';
@@ -69,6 +70,9 @@ export function buildPackages(input: {
   /** From the list of statutory dates (deadlines/rules). */
   dates: ClosingDates;
   donations: boolean;
+  liquidation: YearLinks['liquidation'];
+  /** Calendar year of the VAT return. */
+  vat_year: number;
   traits: ClosingTraits;
   /** Size class; null: not known yet or no size classes. */
   size: 'micro' | 'small' | 'medium' | 'large' | null;
@@ -127,7 +131,7 @@ export function buildPackages(input: {
       access: CERTIFICATE,
       cost: 'Kostenlos',
       steps: [
-        `In Mein ELSTER anmelden und das Formular für ${period.year} öffnen.`,
+        `In Mein ELSTER anmelden und das Formular für ${key === 'vat' ? input.vat_year : period.year} öffnen.`,
         'Die Werte aus dem Ausfüllblatt Zeile für Zeile eintragen. Eine Datei nimmt ELSTER hier nicht an.',
         'Prüfen lassen, senden und das Übertragungsprotokoll als PDF speichern.',
         'Das Protokoll hier hochladen.',
@@ -197,12 +201,14 @@ export function buildPackages(input: {
           ebilanz(
             'opening_ebilanz',
             'E-Bilanz der Eröffnungsbilanz',
-            'Nur im Gründungsjahr (§ 5b Abs. 1 Satz 4 EStG).',
+            input.liquidation
+              ? 'Zum Beginn der Liquidation (§ 5b Abs. 1 EStG, § 11 Abs. 4 KStG).'
+              : 'Nur im Gründungsjahr (§ 5b Abs. 1 Satz 4 EStG).',
             input.opening_ebilanz,
             input.opening_ebilanz_missing,
             `openfibu-eroeffnungsbilanz-${period.year}`,
             null,
-            'Eine eigene Frist steht nicht im Gesetz. Empfehlung: zusammen mit der ersten E-Bilanz senden.',
+            `Eine eigene Frist steht nicht im Gesetz. Empfehlung: zusammen mit der ${input.liquidation ? 'E-Bilanz dieses Jahres' : 'ersten E-Bilanz'} senden.`,
           ),
         ]
       : []),

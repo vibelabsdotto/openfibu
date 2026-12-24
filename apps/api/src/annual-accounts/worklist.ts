@@ -98,6 +98,8 @@ export interface WorkListInput {
   ebilanz: EBilanzFiles;
   vat: VatYear | null;
   carried_forward: number;
+  /** Balance sheet of the first day, or of the start of the winding up. */
+  opening_statements: AnnualStatements | null;
   reserve_added: number;
   proposals: readonly BookingProposal[];
 }
@@ -139,7 +141,8 @@ export function buildWorkList(input: WorkListInput): WorkItem[] {
   const y = period.year;
   const base = 'openfibu closing';
   const trial = `openfibu report trial-balance --as-of ${period.to}`;
-  const enter = (kind: string) => `${base} input --year ${y} --kind ${kind}`;
+  const at = yearArgument(period);
+  const enter = (kind: string) => `${base} input ${at} --kind ${kind}`;
   const accounts = (from: number, to = from, zero = false): ItemFigure[] =>
     facts.balances
       .filter(
@@ -192,9 +195,13 @@ export function buildWorkList(input: WorkListInput): WorkItem[] {
     equity.deficit > 0 ||
     ((capital !== null || traits.capital === 'cooperative') &&
       equity.total * 2 < paidIn);
-  const vatTurnover = input.vat
-    ? input.vat.basis_19 + input.vat.basis_7 + input.vat.eu_b2b_services
-    : null;
+  const { vat: vatYear, liquidation: winding } = facts.links;
+  // Only a calendar year can be compared with the VAT return.
+  const sameSpan = vatYear?.from === period.from && vatYear.to === period.to;
+  const vatTurnover =
+    input.vat && sameSpan
+      ? input.vat.basis_19 + input.vat.basis_7 + input.vat.eu_b2b_services
+      : null;
   const turnoverGap =
     vatTurnover === null ? 0 : statements.totals.revenue - vatTurnover;
   const deferrals = facts.deferrals ?? [];
@@ -230,7 +237,7 @@ export function buildWorkList(input: WorkListInput): WorkItem[] {
       title: 'Firmendaten vollständig',
       missing: facts.company_issues.map((i) => i.message),
       link: '/settings/company',
-      command: `${base} year --year ${y}`,
+      command: `${base} year ${at}`,
     },
     {
       key: 'bookings',
@@ -382,7 +389,7 @@ export function buildWorkList(input: WorkListInput): WorkItem[] {
                     ]
                   : [],
             link: '/settings/company',
-            command: `${base} year --year ${y}`,
+            command: `${base} year ${at}`,
           },
         ]),
     {
@@ -402,7 +409,7 @@ export function buildWorkList(input: WorkListInput): WorkItem[] {
         ...(vatTurnover === null
           ? []
           : [{ label: 'Umsatz laut Umsatzsteuer', amount: vatTurnover }]),
-        ...(input.vat?.advance == null
+        ...(input.vat?.advance == null || !sameSpan
           ? []
           : [{ label: 'Angemeldet im Jahr', amount: input.vat.advance }]),
       ],
@@ -412,7 +419,7 @@ export function buildWorkList(input: WorkListInput): WorkItem[] {
           ? 'Der Umsatz in GuV und Umsatzsteuer ist verschieden. Kläre den Unterschied und schreibe den Grund dazu.'
           : 'Der offene Betrag auf den Umsatzsteuerkonten muss zu den letzten Voranmeldungen passen.',
       link: '/reports?tab=ustva',
-      command: `openfibu ustva preview --month ${y}-Q4`,
+      command: `openfibu ustva preview --month ${period.to.slice(0, 4)}-Q${Math.ceil(Number(period.to.slice(5, 7)) / 3)}`,
     },
     {
       key: 'revenue_cutoff',
@@ -451,7 +458,7 @@ export function buildWorkList(input: WorkListInput): WorkItem[] {
       confirm:
         'Fehlt etwas, zum Beispiel ausstehende Rechnungen, Urlaub oder ein Streit? Sind alte Rückstellungen verbraucht oder aufgelöst?',
       link: PAGE,
-      command: `${base} proposals --year ${y}`,
+      command: `${base} proposals ${at}`,
     },
     {
       key: 'asset_additions',
@@ -521,7 +528,7 @@ export function buildWorkList(input: WorkListInput): WorkItem[] {
             confirm:
               'Jede private Zahlung, private Steuer und Nutzung gehört auf diese Konten, nicht in die Kosten.',
             link: '/reports?tab=capital',
-            command: `openfibu report capital-accounts --year ${y}`,
+            command: `openfibu report capital-accounts ${at}`,
           },
         ]
       : []),
@@ -535,7 +542,7 @@ export function buildWorkList(input: WorkListInput): WorkItem[] {
             confirm:
               'OpenFibu erstellt diese Bilanzen nicht. Halte fest, wo sie liegen. Ihre Ergebnisse gehören in die Fragen.',
             link: PAGE,
-            command: `${base} questions --year ${y}`,
+            command: `${base} questions ${at}`,
           },
         ]
       : []),
@@ -556,7 +563,7 @@ export function buildWorkList(input: WorkListInput): WorkItem[] {
                 ? 'Bei einem Wechsel im Jahr rechnet OpenFibu die Verteilung nicht nach Tagen. Trage die vereinbarten Beträge von Hand in die Erklärung ein und halte hier den Grund fest.'
                 : 'Vergleiche die Anteile mit dem Gesellschaftsvertrag, auch bei Vorabgewinnen.',
             link: PAGE,
-            command: `${base} year --year ${y}`,
+            command: `${base} year ${at}`,
           },
         ]
       : []),
@@ -578,7 +585,7 @@ export function buildWorkList(input: WorkListInput): WorkItem[] {
                 ]
               : [],
             link: '/nonprofit',
-            command: `openfibu sphere bookings --year ${y}`,
+            command: `openfibu sphere bookings ${at}`,
           },
           {
             key: 'use_of_funds',
@@ -607,7 +614,7 @@ export function buildWorkList(input: WorkListInput): WorkItem[] {
             confirm:
               'Prüfe, ob das Geld für den Satzungszweck geplant ist oder in eine Rücklage gehört.',
             link: '/nonprofit',
-            command: `openfibu reserves --year ${y}`,
+            command: `openfibu reserves ${at}`,
           },
         ]
       : []),
@@ -622,7 +629,7 @@ export function buildWorkList(input: WorkListInput): WorkItem[] {
         : 'Keine Fragen offen.',
       missing: open(['shareholders']),
       link: PAGE,
-      command: `${base} questions --year ${y}`,
+      command: `${base} questions ${at}`,
     },
     {
       key: 'questions',
@@ -630,7 +637,7 @@ export function buildWorkList(input: WorkListInput): WorkItem[] {
       title: 'Fragen zum Jahr beantwortet',
       missing: open(['company', 'year', 'taxes', 'notes']),
       link: PAGE,
-      command: `${base} questions --year ${y}`,
+      command: `${base} questions ${at}`,
     },
     {
       key: 'tax_adjustments',
@@ -671,7 +678,7 @@ export function buildWorkList(input: WorkListInput): WorkItem[] {
           : null,
       missing: [...taxes.missing.map((m) => m.message), ...proposed('taxes')],
       link: PAGE,
-      command: `${base} proposals --year ${y}`,
+      command: `${base} proposals ${at}`,
     },
     ...(input.reserve
       ? [
@@ -700,7 +707,7 @@ export function buildWorkList(input: WorkListInput): WorkItem[] {
                 : []),
             ],
             link: PAGE,
-            command: `${base} proposals --year ${y}`,
+            command: `${base} proposals ${at}`,
           },
         ]
       : []),
@@ -719,7 +726,7 @@ export function buildWorkList(input: WorkListInput): WorkItem[] {
             figures: [{ label: 'Eigenkapital', amount: equity.total }],
             confirm: lossDuty(traits),
             link: PAGE,
-            command: `${base} year --year ${y}`,
+            command: `${base} year ${at}`,
           },
         ]
       : []),
@@ -732,7 +739,7 @@ export function buildWorkList(input: WorkListInput): WorkItem[] {
             before_taxes: false,
             confirm: needsAudit(input)!,
             link: PAGE,
-            command: `${base} year --year ${y}`,
+            command: `${base} year ${at}`,
           },
         ]
       : []),
@@ -747,7 +754,7 @@ export function buildWorkList(input: WorkListInput): WorkItem[] {
               'Der Anhang fehlt (§ 264 Abs. 1, § 284 HGB). OpenFibu erstellt ihn noch nicht.',
             ],
             link: PAGE,
-            command: `${base} questions --year ${y}`,
+            command: `${base} questions ${at}`,
           },
         ]
       : []),
@@ -761,10 +768,11 @@ export function buildWorkList(input: WorkListInput): WorkItem[] {
             confirm:
               'Offenzulegen sind die Unterlagen der Hauptniederlassung, nicht dieser Abschluss (§ 325a HGB).',
             link: PAGE,
-            command: `${base} year --year ${y}`,
+            command: `${base} year ${at}`,
           },
         ]
       : []),
+    ...(winding ? windingItems(input, winding) : []),
     {
       key: 'prepared',
       group: 'filing',
@@ -796,7 +804,7 @@ export function buildWorkList(input: WorkListInput): WorkItem[] {
               ...(r?.adopted_on
                 ? []
                 : [
-                    traits.reserve === 'aktg'
+                    traits.reserve === 'aktg' && !winding
                       ? 'Trage das Datum ein, an dem der Aufsichtsrat den Abschluss gebilligt hat (§ 172 AktG). Über den Bilanzgewinn beschließt die Hauptversammlung (§ 174 AktG).'
                       : traits.publication
                         ? 'Trage das Datum des Beschlusses ein. Ohne Feststellung geht die Hinterlegung nicht.'
@@ -812,6 +820,11 @@ export function buildWorkList(input: WorkListInput): WorkItem[] {
               ...(r && r.distribution > 0 && traits.charitable
                 ? [
                     'Eine gemeinnützige Körperschaft darf nichts ausschütten (§ 55 Abs. 1 Nr. 1 AO).',
+                  ]
+                : []),
+              ...(r && r.distribution > 0 && winding?.own_years && !winding.ends
+                ? [
+                    `Vor Ablauf des Sperrjahrs wird nichts verteilt (${windingLaw(traits).block}).`,
                   ]
                 : []),
               ...(r && r.distribution > 0 && blocked > 0
@@ -868,10 +881,167 @@ export function buildWorkList(input: WorkListInput): WorkItem[] {
       figures,
       fingerprint: print,
       link: d.link ?? PAGE,
-      command: d.command ?? `${base} year --year ${y}`,
+      command: d.command ?? `${base} year ${at}`,
       before_taxes: d.before_taxes ?? true,
     };
   });
+}
+
+/** Two fiscal years of one calendar year are told apart by their last day. */
+const yearArgument = (p: { year: number; to: string; part?: number }) =>
+  `--year ${p.year}${p.part === undefined ? '' : ` --ends-on ${p.to}`}`;
+
+interface WindingLaw {
+  opening: string;
+  values: string;
+  call: string;
+  block: string;
+  end: string;
+}
+/** Rules of the winding up per kind of company. */
+function windingLaw(t: ClosingTraits): WindingLaw {
+  if (t.capital === 'cooperative')
+    return {
+      opening: '§ 89 Satz 2 GenG',
+      values: '',
+      call: '§ 82 Abs. 2 GenG',
+      block: '§ 90 Abs. 1 GenG',
+      end: '',
+    };
+  if (t.reserve === 'aktg')
+    return {
+      opening: '§ 270 Abs. 1 und 2 AktG',
+      values: '§ 270 Abs. 2 Satz 3 AktG',
+      call: '§ 267 AktG',
+      block: '§ 272 Abs. 1 AktG',
+      end: '§ 273 Abs. 1 AktG',
+    };
+  if (hasShares(t))
+    return {
+      opening: '§ 71 Abs. 1 und 2 GmbHG',
+      values: '§ 71 Abs. 2 Satz 3 GmbHG',
+      call: '§ 65 Abs. 2 GmbHG',
+      block: '§ 73 Abs. 1 GmbHG',
+      end: '§ 74 Abs. 1 GmbHG',
+    };
+  if (hasPartners(t) || t.capital === 'owner')
+    return {
+      opening: '§ 148 Abs. 4 HGB',
+      values: '',
+      call: '',
+      block: '',
+      end: '',
+    };
+  return {
+    opening: '',
+    values: '',
+    call: '§ 50 Abs. 1 BGB',
+    block: '§ 51 BGB',
+    end: '',
+  };
+}
+
+/** Winding up of the company: what the books cannot say. */
+function windingItems(
+  input: WorkListInput,
+  winding: NonNullable<ClosingFacts['links']['liquidation']>,
+): Draft[] {
+  const { facts, statements, opening_statements: opening } = input;
+  const law = windingLaw(facts.traits);
+  const partners = hasPartners(facts.traits);
+  const command = `openfibu closing year ${yearArgument(facts.period)}`;
+  const day = winding.from.split('-').reverse().join('.');
+  const item = (d: Pick<Draft, 'key' | 'title'> & Partial<Draft>): Draft => ({
+    group: 'filing',
+    before_taxes: false,
+    link: PAGE,
+    command,
+    ...d,
+  });
+  const totals = (s: AnnualStatements): ItemFigure[] => [
+    { label: 'Bilanzsumme', amount: s.totals.assets },
+    { label: 'Eigenkapital', amount: s.equity.total },
+  ];
+  const result: Draft[] = [];
+  if (winding.begins && law.opening)
+    result.push(
+      item({
+        key: 'liquidation_opening',
+        title: `Eröffnungsbilanz der Liquidation zum ${day}`,
+        figures: opening && winding.own_years ? totals(opening) : [],
+        confirm: partners
+          ? `Stelle für die Beteiligten eine Bilanz zum ${day} auf (${law.opening}). Die Zahlen stehen unter Berichte, Bilanz.`
+          : facts.traits.capital === 'cooperative'
+            ? 'Drucken, unterschreiben und offenlegen (§ 89 Satz 2 und 3 GenG).'
+            : `Drucken, mit einem kurzen Bericht erläutern, unterschreiben, feststellen lassen und offenlegen (${law.opening}).`,
+        ...(partners
+          ? {
+              link: '/reports?tab=balance',
+              command: `openfibu report balance-sheet --as-of ${winding.from}`,
+            }
+          : {}),
+      }),
+    );
+  if (law.values && facts.assets.length)
+    result.push(
+      item({
+        key: 'liquidation_values',
+        group: 'assets',
+        title: 'Anlagen auf den Verkauf geprüft',
+        confirm: `Was bald verkauft oder nicht mehr gebraucht wird, zählt höchstens mit dem Wert, den es noch bringt (${law.values}).`,
+        link: '/bookkeeping?tab=assets',
+        command: 'openfibu assets',
+        before_taxes: true,
+      }),
+    );
+  if (law.call)
+    result.push(
+      item({
+        key: 'liquidation_creditors',
+        title: winding.ends
+          ? 'Schulden bezahlt und Sperrjahr abgelaufen'
+          : 'Gläubiger aufgerufen',
+        confirm: winding.ends
+          ? `Verteilt wird erst ein Jahr nach dem Aufruf der Gläubiger und nach Zahlung der Schulden (${law.block}).`
+          : `Der Aufruf muss veröffentlicht sein (${law.call}). Schreibe das Datum dazu. Verteilt wird frühestens ein Jahr danach (${law.block}).`,
+      }),
+    );
+  if (winding.ends)
+    result.push(
+      item({
+        key: 'liquidation_end',
+        title: 'Liquidation abgeschlossen',
+        figures: totals(statements),
+        confirm: partners
+          ? `Stelle für die Beteiligten die Schlussbilanz auf und verteile den Rest nach den Kapitalanteilen (§ 148 Abs. 4 und 8 HGB).`
+          : [
+              'Lege die Schlussrechnung.',
+              ...(law.end
+                ? [`Melde das Ende zum Handelsregister an (${law.end}).`]
+                : []),
+              'Bücher und Belege werden weiter aufbewahrt.',
+            ].join(' '),
+      }),
+    );
+  // § 18 Abs. 3 Satz 2, § 16 Abs. 3 UStG: a year that ends early.
+  const last = winding.ended_on?.slice(0, 4);
+  if (
+    winding.ends &&
+    facts.vat_status === 'regular' &&
+    last !== undefined &&
+    String(facts.links.vat?.year) !== last
+  )
+    result.push(
+      item({
+        key: 'liquidation_vat',
+        title: `Letzte Umsatzsteuererklärung für ${last}`,
+        confirm:
+          'Für das angefangene Kalenderjahr gibt es eine eigene Erklärung. Sie ist einen Monat nach dem Ende fällig (§ 16 Abs. 3, § 18 Abs. 3 UStG).',
+        link: '/reports?tab=ustva',
+        command: `openfibu ustva preview --month ${last}-Q4`,
+      }),
+    );
+  return result;
 }
 
 const euroText = (minor: number) =>

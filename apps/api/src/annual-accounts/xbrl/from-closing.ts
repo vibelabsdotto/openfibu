@@ -178,6 +178,18 @@ const INCOME: Partial<Record<string, EBilanzReport['company']['income']>> = {
   agriculture: 'forestryAndAgriculture',
 };
 
+/** B.18: corporations send balance sheets of their own while they are wound up.
+ * Partnerships keep their normal years, § 148 Abs. 4 HGB. */
+function statementKind(
+  c: ClosingContent,
+  opening: boolean,
+): EBilanzReport['kind'] {
+  const winding = c.links?.liquidation;
+  if (!winding?.own_years) return opening ? 'opening' : 'annual';
+  if (opening) return 'liquidation_opening';
+  return winding.ends ? 'liquidation_closing' : 'liquidation_interim';
+}
+
 /** null: the closing has no such balance sheet. */
 export function reportFromClosing(
   c: ClosingContent,
@@ -242,7 +254,7 @@ export function reportFromClosing(
     report: {
       taxonomy: version,
       form_group: status?.form_group ?? 'corporation',
-      kind: opening ? 'opening' : 'annual',
+      kind: statementKind(c, opening),
       revision:
         !opening &&
         (c.ebilanz_form?.corrected ||

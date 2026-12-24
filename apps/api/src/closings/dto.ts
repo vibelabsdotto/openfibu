@@ -37,7 +37,14 @@ export class ClosingDecisionDto {
   @Max(Number.MAX_SAFE_INTEGER)
   amount?: number;
 }
-export class CreateClosingDto {
+/** Last day of the fiscal year, where two end in the same calendar year. */
+export class EndsOnDto {
+  @ValidateIf((_object, value: unknown) => value !== undefined)
+  @IsISO8601({ strict: true })
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  ends_on?: string;
+}
+export class CreateClosingDto extends EndsOnDto {
   @IsInt() @Min(1900) @Max(9998) year!: number;
   @IsString() @Matches(/\S/) @MaxLength(2000) reason!: string;
   @ValidateIf((_object, value: unknown) => value !== undefined)

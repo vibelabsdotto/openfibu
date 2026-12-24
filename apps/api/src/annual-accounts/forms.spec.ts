@@ -1,3 +1,4 @@
+import { yearLinks } from '../legal-forms/assessment';
 import { toMinor } from '../money';
 import {
   corporateTaxForm,
@@ -69,6 +70,17 @@ const second = (answers: Answers): FormInput => {
       short: false,
       founding_year: false,
     },
+    links: yearLinks(
+      [
+        {
+          valid_from: '2025-07-01',
+          founded_on: '2025-07-01',
+          fiscal_year_start_month: 1,
+        },
+      ],
+      { year: 2026, from: '2026-01-01', to: '2026-12-31', short: false },
+    ),
+    opening_equity: null,
     company,
     partners: [
       {

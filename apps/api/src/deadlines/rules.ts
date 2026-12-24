@@ -124,6 +124,8 @@ export const holidayState = (
 export function closingDates(
   input: Pick<DeadlineInput, 'today' | 'profiles' | 'state'>,
   range: { year: number; to: string },
+  /** Calendar year of the VAT return, if it is another one. */
+  links?: { vat: { year: number } | null },
 ) {
   const all = computeDeadlines(
     { ...input, recapitulative_quarters: [], distributions: [] },
@@ -148,7 +150,10 @@ export function closingDates(
     ),
     ...only('owner_tax', pick('income_tax_return', String(range.year))),
     trade_tax: pick('trade_tax_return', String(range.year)),
-    vat: pick('vat_annual_return', String(range.year)),
+    vat: pick(
+      'vat_annual_return',
+      String(links ? links.vat?.year : range.year),
+    ),
     publication: pick('closing_publication', range.to),
   };
 }

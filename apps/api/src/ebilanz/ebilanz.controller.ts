@@ -7,6 +7,7 @@ import {
   HttpCode,
   Param,
   Post,
+  Query,
   Req,
   UploadedFile,
   UseGuards,
@@ -16,6 +17,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { Throttle } from '@nestjs/throttler';
 import { memoryStorage } from 'multer';
 import type { AuthenticatedRequest } from '../auth/auth.types';
+import { EndsOnDto } from '../closings/dto';
 import { ClosingsAccessGuard } from '../closings/closings-access.guard';
 import {
   EBilanzClearDto,
@@ -33,15 +35,18 @@ const perMinute = (limit: number) => ({ default: { ttl: 60_000, limit } });
 export class EBilanzController {
   constructor(private readonly service: EBilanzService) {}
 
-  @Get('years/:year/ebilanz/:report') year(@Param() params: EBilanzYearDto) {
-    return this.service.year(params.year, params.report);
+  @Get('years/:year/ebilanz/:report') year(
+    @Param() params: EBilanzYearDto,
+    @Query() query: EndsOnDto,
+  ) {
+    return this.service.year({ ...query, year: params.year }, params.report);
   }
   /** Official check without sending. */
   @Post('years/:year/ebilanz/:report/check')
   @HttpCode(200)
   @Throttle(perMinute(10))
-  check(@Param() params: EBilanzYearDto) {
-    return this.service.check(params.year, params.report);
+  check(@Param() params: EBilanzYearDto, @Query() query: EndsOnDto) {
+    return this.service.check({ ...query, year: params.year }, params.report);
   }
   /** Multipart: `certificate`, `pin`, `mode`, `confirm`. A person has to be
    * signed in; an API token cannot send, not even with every scope. */
@@ -87,10 +92,15 @@ export class EBilanzController {
   clear(
     @Req() request: AuthenticatedRequest,
     @Param() params: EBilanzTransmissionDto,
+    @Query() query: EndsOnDto,
     @Body() dto: EBilanzClearDto,
   ) {
     this.person(request);
-    return this.service.clear(params.year, params.id, dto.reason);
+    return this.service.clear(
+      { ...query, year: params.year },
+      params.id,
+      dto.reason,
+    );
   }
 
   private person(request: AuthenticatedRequest) {

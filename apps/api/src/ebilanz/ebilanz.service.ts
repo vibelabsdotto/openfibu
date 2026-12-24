@@ -16,13 +16,14 @@ import {
   type EBilanz,
 } from '../annual-accounts/xbrl';
 import { wrapForElster } from '../annual-accounts/xbrl/envelope';
-import { AnnualService } from '../closings/annual.service';
+import { AnnualService, type ClosingKey } from '../closings/annual.service';
 import { ClosingsService } from '../closings/closings.service';
 import { writeAudit, type DbExecutor } from '../common/audit';
 import { currentTenant, tenantId } from '../common/tenant';
 import { DatabaseService } from '../database/database.service';
 import { DocumentsService } from '../documents/documents.service';
 import { today } from '../legal-forms/legal-forms.service';
+import type { FiscalYear } from '../legal-forms/profile';
 import {
   callEric,
   EricBusyError,
@@ -36,6 +37,8 @@ import {
  * written down before it starts, so an interrupted one is never repeated by
  * accident. Certificate and PIN are only handed on, never kept. */
 
+/** Where the transmissions of a fiscal year are stored. */
+type Place = Pick<FiscalYear, 'year' | 'part'>;
 const KIND = 'ebilanz_transmission';
 /** A transmission that never reported back counts as unclear after this. */
 const LOST_AFTER_MS = 10 * 60 * 1000;
@@ -79,11 +82,12 @@ export class EBilanzService {
   ) {}
 
   /** Preview of the live year with everything needed to send it. */
-  async year(year: number, report: ClosingReport) {
+  async year(key: ClosingKey, report: ClosingReport) {
     return this.annual.read(async (tx) => {
-      const { annual } = await this.annual.supported(tx, year);
+      const { annual } = await this.annual.supported(tx, key);
       const built = this.required(closingEBilanz(annual, report, today()));
       const { missing } = ericSetup();
+      const { year } = key;
       return {
         year,
         report,
@@ -91,15 +95,15 @@ export class EBilanzService {
         ...previewEBilanz(built),
         adjustment_positions: adjustmentOptions(built),
         sending: { ready: missing.length === 0, missing },
-        transmissions: await this.transmissions(tx, year),
+        transmissions: await this.transmissions(tx, annual.period),
       };
     });
   }
 
   /** Check with the official rules. Nothing is sent. */
-  async check(year: number, report: ClosingReport) {
+  async check(key: ClosingKey, report: ClosingReport) {
     const { annual } = await this.annual.read((tx) =>
-      this.annual.supported(tx, year),
+      this.annual.supported(tx, key),
     );
     const built = this.valid(closingEBilanz(annual, report, today()));
     const { library, xml } = this.prepare(built, true);
@@ -168,9 +172,9 @@ export class EBilanzService {
     await this.write(async (tx) => {
       if (real) {
         await this.closings.assertSubmittable(tx, closingId, PACKAGE[report]);
-        this.assertNoneOpen(await this.transmissions(tx, closing.year), report);
+        this.assertNoneOpen(await this.transmissions(tx, closing), report);
       }
-      await this.store(tx, closing.year, started);
+      await this.store(tx, closing, started);
     });
 
     let result: EricResult;
@@ -187,7 +191,7 @@ export class EBilanzService {
       );
     } catch (error) {
       const busy = error instanceof ConflictException; // another call, never started
-      await this.finish(closing.year, {
+      await this.finish(closing, {
         ...started,
         state: busy ? 'failed' : 'unclear',
         text: busy ? 'Nicht gestartet.' : 'Die Übermittlung wurde abgebrochen.',
@@ -204,20 +208,21 @@ export class EBilanzService {
       eric_version: result.version,
     };
     // First the outcome: nothing after this may lose it.
-    await this.finish(closing.year, finished);
+    await this.finish(closing, finished);
     if (!real || finished.state !== 'accepted')
       return { transmission: finished, note: '' };
-    return this.record(closing.year, finished, result, xml);
+    return this.record(closing, finished, result, xml);
   }
 
   /** Stores the protocol and the submission of an accepted transmission. */
   private async record(
-    year: number,
+    place: Place,
     accepted: Transmission,
     result: EricResult,
     xml: string,
   ): Promise<{ transmission: Transmission; note: string }> {
     const submitted_on = today();
+    const { year } = place;
     let transmission = accepted;
     try {
       const document = await this.documents.create(
@@ -234,7 +239,7 @@ export class EBilanzService {
             },
       );
       transmission = { ...accepted, document_id: document.id };
-      await this.finish(year, transmission);
+      await this.finish(place, transmission);
       await this.closings.submit(
         accepted.closing_id,
         {
@@ -272,10 +277,11 @@ export class EBilanzService {
   }
 
   /** The owner asked the tax office: an unclear transmission never arrived. */
-  async clear(year: number, id: string, reason: string) {
+  async clear(key: ClosingKey, id: string, reason: string) {
     this.owner();
     return this.write(async (tx) => {
-      const open = (await this.transmissions(tx, year)).find(
+      const place = await this.annual.place(tx, key);
+      const open = (await this.transmissions(tx, place)).find(
         (t) => t.id === id,
       );
       if (!open) throw new NotFoundException({ error: 'not_found' });
@@ -284,12 +290,12 @@ export class EBilanzService {
           error: 'ebilanz_not_unclear',
           message: 'Diese Übermittlung ist nicht unklar.',
         });
-      await this.store(tx, year, {
+      await this.store(tx, place, {
         ...open,
         state: 'not_arrived',
         reason: reason.trim(),
       });
-      return { transmissions: await this.transmissions(tx, year) };
+      return { transmissions: await this.transmissions(tx, place) };
     });
   }
 
@@ -326,14 +332,14 @@ export class EBilanzService {
   /** Newest state of every transmission of a year, oldest first. */
   private async transmissions(
     tx: DbExecutor,
-    year: number,
+    place: Place,
   ): Promise<Array<Transmission & { recorded: boolean }>> {
     const result = await tx.execute(
       sql`select i.data, exists(select 1 from closing_submissions s
             where s.tenant_id=i.tenant_id and s.closing_id::text=i.data->>'closing_id'
               and s.kind=case i.data->>'report' when 'opening' then ${PACKAGE.opening} else ${PACKAGE.annual} end) as recorded
         from (select distinct on (data->>'id') tenant_id, data from closing_inputs
-          where tenant_id=${tenantId()} and year=${year} and kind=${KIND}
+          where tenant_id=${tenantId()} and year=${place.year} and part=${place.part ?? 0} and kind=${KIND}
           order by data->>'id', version desc) i
         order by i.data->>'started_at'`,
     );
@@ -352,19 +358,20 @@ export class EBilanzService {
     }));
   }
 
-  private finish(year: number, data: Transmission) {
-    return this.write((tx) => this.store(tx, year, data));
+  private finish(place: Place, data: Transmission) {
+    return this.write((tx) => this.store(tx, place, data));
   }
 
   /** A new version per state, as with every input of the closing. */
-  private async store(tx: DbExecutor, year: number, data: Transmission) {
+  private async store(tx: DbExecutor, place: Place, data: Transmission) {
+    const { year, part = 0 } = place;
     const { recorded, ...row } = data as Transmission & { recorded?: boolean };
     void recorded;
     await tx.execute(
-      sql`insert into closing_inputs(id,tenant_id,year,kind,version,data,created_by)
-        select ${randomUUID()}::uuid,${tenantId()}::uuid,${year}::int,${KIND}::text,
+      sql`insert into closing_inputs(id,tenant_id,year,part,kind,version,data,created_by)
+        select ${randomUUID()}::uuid,${tenantId()}::uuid,${year}::int,${part}::int,${KIND}::text,
           coalesce(max(version),0)+1,${JSON.stringify(row)}::jsonb,${currentTenant().email}::text
-        from closing_inputs where tenant_id=${tenantId()} and year=${year} and kind=${KIND}`,
+        from closing_inputs where tenant_id=${tenantId()} and year=${year} and part=${part} and kind=${KIND}`,
     );
     await writeAudit(tx, {
       actor: currentTenant().email,
