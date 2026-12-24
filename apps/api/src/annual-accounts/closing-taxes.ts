@@ -21,8 +21,20 @@ export interface CharityFacts {
   business_limit: number;
   /** Net movements of the business per account of the income statement. */
   business: AccountBalance[];
-  /** Income or expenses without a sphere. */
+  /** Posted income, expenses and purchases without a sphere. */
   unassigned: number;
+  /** Use of funds, § 55 Abs. 1 Nr. 5 AO, and reserves, § 62 AO. */
+  funds: {
+    /** Received and not used yet. */
+    open: number;
+    /** Of it beyond the two years allowed. */
+    overdue: number;
+    /** Income of the body up to 100,000 EUR: no time limit. */
+    exempt: boolean;
+    reserves: number;
+    /** Free reserve above § 62 Abs. 1 Nr. 3 AO. */
+    free_exceeded: number;
+  };
   spheres: Array<{
     key: string;
     label: string;

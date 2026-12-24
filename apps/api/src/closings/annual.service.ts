@@ -59,6 +59,7 @@ import type { LegalForm } from '../legal-forms/types';
 import { toMinor } from '../money';
 import { ustvaOfficialForm2026 } from '../ustva/official-form-2026';
 import { UstvaService } from '../ustva/ustva.service';
+import { charityFacts } from './charity-facts';
 import type { ClosingInputDto, ClosingItemDto } from './dto';
 
 type Row = Record<string, unknown>;
@@ -98,11 +99,6 @@ export function annualSupport(
     return unsupported(
       'legal_form_unsupported',
       `Der geführte Abschluss ist für ${form.label} noch nicht da.`,
-    );
-  if (profile.charitable)
-    return unsupported(
-      'charitable_unsupported',
-      'Der geführte Abschluss ist für gemeinnützige Unternehmen noch nicht da.',
     );
   if (profile.in_liquidation)
     return unsupported(
@@ -373,7 +369,16 @@ export class AnnualService {
             : toMinor(profile.reserve_minimum),
         cap_rate: profile.reserve_cap_rate,
       },
-      charity: null,
+      charity: traits.charitable
+        ? await charityFacts({
+            tx,
+            database: adapter,
+            legalForms: this.legalForms,
+            bilanz,
+            profiles,
+            range,
+          })
+        : null,
       period: { ...range, founding_year: foundingYear },
       previous_period: previousRange && {
         from: previousRange.from,
