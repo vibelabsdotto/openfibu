@@ -43,13 +43,13 @@ export function NavUser({
     setBusy(true)
     try {
       invalidateBanking()
+      const result = await authClient.signOut()
+      if (result.error || !result.data?.success) throw new Error("Sign-out failed")
       if (typeof BroadcastChannel !== "undefined") {
         const channel = new BroadcastChannel("va-banking-session")
         channel.postMessage("invalidate")
         channel.close()
       }
-      const result = await authClient.signOut()
-      if (result.error || !result.data?.success) throw new Error("Sign-out failed")
       window.location.replace("/sign-in")
     } catch {
       toast.add({

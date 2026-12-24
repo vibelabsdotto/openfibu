@@ -1,4 +1,4 @@
-"use client"
+import {useFilters} from "@/lib/navigation"
 
 import { useState } from "react"
 import Link from "@/lib/navigation"
@@ -36,6 +36,7 @@ function periodLabel(period: string) {
 }
 
 export function TaxesPage({ userId, initialYear, initialTab, initialPeriod }: { userId: string; initialYear: number; initialTab: ReportTab; initialPeriod: string }) {
+  const urlFilters=useFilters()
   const [tab, setTab] = useState<ReportTab>(initialTab)
   const [period, setPeriod] = useState(initialPeriod)
   const [method, setMethod] = useState<TaxMethod>("soll")
@@ -61,9 +62,7 @@ export function TaxesPage({ userId, initialYear, initialTab, initialPeriod }: { 
   const value = report ? kz83(report) : null
 
   function navigate(nextTab: ReportTab, nextPeriod = period) {
-    const params = new URLSearchParams({ tab: nextTab })
-    if (nextTab === "ustva") params.set("period", nextPeriod)
-    window.history.replaceState(null, "", `/reports?${params}`)
+    urlFilters.replace({tab:nextTab,period:nextTab==="ustva"?nextPeriod:null})
   }
   function choosePeriod(next: string) {
     setReview(null)

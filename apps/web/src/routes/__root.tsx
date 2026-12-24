@@ -6,9 +6,33 @@ import "@fontsource-variable/geist"
 import "@fontsource-variable/geist-mono"
 import "../globals.css"
 
-export const Route = createRootRouteWithContext<{queryClient:QueryClient}>()({
-  head: () => ({meta:[{charSet:"utf-8"},{name:"viewport",content:"width=device-width, initial-scale=1"},{title:"OpenFibu"}],links:[{rel:"icon",href:"/icon.svg"}]}),
+export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()({
+  head: () => ({
+    meta: [
+      { charSet: "utf-8" },
+      { name: "viewport", content: "width=device-width, initial-scale=1" },
+      { title: "OpenFibu" },
+    ],
+    links: [{ rel: "icon", href: "/icon.svg" }],
+  }),
   errorComponent: ErrorPage,
-  notFoundComponent: () => <main className="grid min-h-svh place-content-center gap-4"><h1>Seite nicht gefunden</h1><a className="underline" href="/">Zur Übersicht</a></main>,
-  shellComponent: ({children}) => <html lang="de"><head><HeadContent /></head><body className="font-sans antialiased"><Toaster>{children}</Toaster><Scripts /></body></html>,
+  notFoundComponent: () => (
+    <main className="grid min-h-svh place-content-center gap-4">
+      <h1>Seite nicht gefunden</h1>
+      <a className="underline" href="/">
+        Zur Übersicht
+      </a>
+    </main>
+  ),
+  shellComponent: ({ children }) => (
+    <html lang="de">
+      <head>
+        <HeadContent />
+      </head>
+      <body className="font-sans antialiased">
+        <Toaster>{children}</Toaster>
+        <Scripts />
+      </body>
+    </html>
+  ),
 })

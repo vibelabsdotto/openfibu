@@ -1,4 +1,4 @@
-"use client"
+import {useListFilters,useFilters} from "@/lib/navigation"
 
 import { Fragment, useCallback, useMemo, useRef, useState } from "react"
 import Link from "@/lib/navigation"
@@ -37,7 +37,8 @@ function MonthHeader({ period, info, colSpan }: { period: string; info: PeriodOv
   </div></TableCell></TableRow>
 }
 export function JournalTab({ owner, initialBooking = null }: { owner: BookkeepingOwner; initialBooking?: string | null }) {
-  const [filters, setFilters] = useState(initialFilters)
+  const [filters, setFilters] = useListFilters(initialFilters)
+  const urlFilters=useFilters()
   const [expanded, setExpanded] = useState(false)
   const [pagination, setPagination] = useState({ pageIndex: 0, pageSize: 25 })
   const [sort, setSort] = useState<JournalSort>("booking_date")
@@ -74,7 +75,7 @@ export function JournalTab({ owner, initialBooking = null }: { owner: Bookkeepin
   const table = useTable({ features: journalFeatures, columns, data: rows, getRowId: (row) => row.id, manualPagination: true, autoResetPageIndex: false, rowCount: valid ? data.total : 0, state: { pagination }, onPaginationChange: setPagination })
   function filter(field: keyof typeof filters, value: string) {
     setPagination((current) => ({ ...current, pageIndex: 0 }))
-    setFilters((current) => ({ ...current, [field]: value, ...(field === "year" ? { from: "", to: "" } : field === "from" || field === "to" ? { year: "all" } : {}) }))
+    setFilters({ [field]: value, ...(field === "year" ? { from: "", to: "" } : field === "from" || field === "to" ? { year: "all" } : {}) })
   }
   function reset() { setFilters(initialFilters); setPagination((value) => ({ ...value, pageIndex: 0 })) }
   const filtered = JSON.stringify(filters) !== JSON.stringify(initialFilters)
@@ -85,7 +86,7 @@ export function JournalTab({ owner, initialBooking = null }: { owner: Bookkeepin
     setSelection(null); closeOverlay()
     // Drop a consumed deep link so a reload does not reopen the drawer.
     const url = new URL(window.location.href)
-    if (url.searchParams.has("booking")) { url.searchParams.delete("booking"); window.history.replaceState(window.history.state, "", url) }
+    if (url.searchParams.has("booking")) urlFilters.replace({booking:null})
   }
   const years = [{ value: "all", label: "Alle Jahre" }, ...[...new Set([...(valid ? data.years : []), ...(filters.year === "all" ? [] : [Number(filters.year)])])].sort((a, b) => b - a).map((year) => ({ value: String(year), label: String(year) }))]
   return <div className="flex min-w-0 flex-col gap-4">

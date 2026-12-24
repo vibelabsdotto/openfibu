@@ -157,9 +157,9 @@ export function FinancialOverview({
                     </dd>
                   </div>
                 </dl>
-                <Suspense fallback={<div className="h-64 animate-pulse bg-muted"/>}>
+                {!empty && <Suspense fallback={<div className="h-64 animate-pulse bg-muted"/>}>
                   <FinancialChart chartData={chartData} axis={axis} year={year} />
-                </Suspense>
+                </Suspense>}
                 {empty && (
                   <p className="text-sm text-muted-foreground">
                     Für {year} gibt es noch keine Erträge oder Aufwendungen.

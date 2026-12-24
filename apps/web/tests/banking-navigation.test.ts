@@ -24,6 +24,7 @@ beforeEach(() => {
   vi.mocked(currentBankingOwner).mockResolvedValue(owner)
   vi.mocked(loadBankConnections).mockResolvedValue([connection])
   vi.mocked(bankingRequest).mockImplementation(async (path) => path === "/v1/banking/status" ? status : { items: [], total: 0, limit: 25, offset: 0 })
+  vi.stubGlobal("scrollTo", vi.fn())
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} })
   window.matchMedia = vi.fn().mockReturnValue({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })
 })

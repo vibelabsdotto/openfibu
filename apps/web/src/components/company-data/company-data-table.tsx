@@ -1,4 +1,4 @@
-"use client";
+import {useFilters} from "@/lib/navigation"
 
 import { createContext, useContext, useEffect, useId, useMemo, useRef } from "react";
 import { RemovalAction } from "@/components/removal/removal-workflow";
@@ -444,6 +444,7 @@ export function CompanyDataTable({
   onRemoved: (id: string) => void;
   finalFocus: () => HTMLElement | null | false;
 }) {
+  const urlFilters=useFilters()
   const columns = useMemo(() => columnsFor(area, onOpen), [area, onOpen]);
   const table = useTable({
     features,
@@ -451,6 +452,7 @@ export function CompanyDataTable({
     columns,
     getRowId: (row) => row.id,
     initialState: {
+      columnFilters:urlFilters.columns({name:"q",[area==="products"?"active":"types"]:"kind"}),
       sorting: [{ id: "name", desc: false }],
       pagination: { pageIndex: 0, pageSize: 25 },
     },
@@ -472,7 +474,7 @@ export function CompanyDataTable({
     if (pageIndex >= pageCount) table.setPageIndex(pageCount - 1);
   }, [table, pageIndex, pageCount]);
   function reset() {
-    table.resetColumnFilters();
+    table.setColumnFilters([]);urlFilters.replace({q:null,kind:null});
     table.setPageIndex(0);
   }
   const EmptyIcon = area === "products" ? PackageIcon : UsersIcon;
@@ -492,6 +494,7 @@ export function CompanyDataTable({
             value={query}
             onChange={(event) => {
               table.getColumn("name")?.setFilterValue(event.target.value);
+              urlFilters.replace({q:event.target.value})
               table.setPageIndex(0);
             }}
           />
@@ -504,6 +507,7 @@ export function CompanyDataTable({
               items={options}
               value={filterValue}
               onValueChange={(value) => {
+                urlFilters.replace({kind:value})
                 filterColumn?.setFilterValue(
                   value === "all" ? undefined : value,
                 );

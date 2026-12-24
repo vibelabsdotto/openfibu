@@ -1,10 +1,10 @@
-import { SignUpForm } from "@/components/sign-up-form";
-import { LegalLinks } from "@/components/legal-links";
-import { OpenFibuLogo } from "@/components/openfibu-logo";
+import { SignUpForm } from "@/components/sign-up-form"
+import { LegalLinks } from "@/components/legal-links"
+import { OpenFibuLogo } from "@/components/openfibu-logo"
 
 import { createFileRoute } from "@tanstack/react-router"
 export const Route = createFileRoute("/sign-up")({
-  head: () => ({ meta: [{title:"Registrieren | OpenFibu"}] }),
+  head: () => ({ meta: [{ title: "Registrieren | OpenFibu" }] }),
   component: Page,
 })
 
@@ -20,5 +20,5 @@ function Page() {
         <LegalLinks />
       </div>
     </main>
-  );
+  )
 }

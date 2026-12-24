@@ -1,3 +1,4 @@
+import { useFilters } from "@/lib/navigation"
 import { lazy } from "react"
 
 import {useQueryClient} from "@tanstack/react-query"
@@ -132,6 +133,7 @@ function DocumentsWorkspace({ userId, sessionOwnerKey, sessionStatus }: {
   const [revision, setRevision] = useState(0)
 
   const client = useQueryClient()
+  const urlFilters = useFilters()
   const [resource, setResource] = useState<DocumentResource | null>(null)
   const [selection, setSelection] = useState<DocumentSelection | null>(null)
   const [deleteSelection, setDeleteSelection] = useState<{ document: DocumentRecord; opener: HTMLElement; owner: DocumentOwner } | null>(null)
@@ -297,6 +299,7 @@ function DocumentsWorkspace({ userId, sessionOwnerKey, sessionStatus }: {
     columns,
     getRowId: (document) => document.id,
     initialState: {
+      columnFilters:urlFilters.columns({number:"q",links:"links",date:"year"}),
       sorting: [{ id: "date", desc: true }],
       pagination: { pageIndex: 0, pageSize },
     },
@@ -340,11 +343,12 @@ function DocumentsWorkspace({ userId, sessionOwnerKey, sessionStatus }: {
   }, [table, currentOwnerKey])
 
   function filter(columnId: string, value: string) {
+    urlFilters.replace({[columnId==="date"?"year":columnId]:value})
     table.getColumn(columnId)?.setFilterValue(value === "all" ? undefined : value)
     table.setPageIndex(0)
   }
   function resetFilters() {
-    table.resetColumnFilters()
+    table.setColumnFilters([]);urlFilters.replace({q:null,links:null,year:null})
     table.setPageIndex(0)
   }
   function refresh() {
@@ -418,6 +422,7 @@ function DocumentsWorkspace({ userId, sessionOwnerKey, sessionStatus }: {
               value={query}
               onChange={(event) => {
                 table.getColumn("number")?.setFilterValue(event.target.value)
+                urlFilters.replace({q:event.target.value})
                 table.setPageIndex(0)
               }}
             />

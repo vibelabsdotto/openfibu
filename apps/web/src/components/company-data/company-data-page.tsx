@@ -1,3 +1,4 @@
+import { useFilters } from "@/lib/navigation"
 import { lazy } from "react"
 
 import { useCallback, useState } from "react";
@@ -26,6 +27,7 @@ export function CompanyDataPage({ userId, initialTab = "contacts" }: { userId: s
   return <OwnerCompanyDataPage key={`${owner.userId}:${owner.tenantId}:${owner.sessionId}`} userId={userId} owner={owner} initialTab={initialTab} />;
 }
 function OwnerCompanyDataPage({ userId, owner, initialTab }: { userId: string; owner: InvoiceOwner; initialTab: CompanyArea }) {
+  const urlFilters = useFilters()
   const [tab, setTab] = useState<CompanyArea>(initialTab);
   const [contactRevision, setContactRevision] = useState(0);
   const [productRevision, setProductRevision] = useState(0);
@@ -66,7 +68,7 @@ function OwnerCompanyDataPage({ userId, owner, initialTab }: { userId: string; o
         if (value !== "contacts" && value !== "products") return;
         setTab(value);
         // Keep the tab in the URL so reloads and links land on the same list.
-        window.history.replaceState(null, "", value === "products" ? "/contacts?tab=products" : "/contacts");
+        urlFilters.replace({tab:value==="products"?value:null,q:null,kind:null})
       }}>
         <div className="min-w-0 overflow-x-auto border-b pb-1">
           <TabsList variant="line" className="w-max justify-start gap-2 px-0 sm:gap-4" aria-label="Bereiche">

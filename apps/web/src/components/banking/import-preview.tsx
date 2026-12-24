@@ -626,7 +626,7 @@ export function ImportPreview({
           </DrawerTitle>
           <DrawerDescription>
             {detail && `${formatBankDate(detail.from)} bis ${formatBankDate(detail.to)}. `}
-            Zuordnen und buchen kannst du danach.
+            Der Import ordnet keine Beträge zu, bucht nichts ins Journal und bezahlt keine Rechnung.
           </DrawerDescription>
         </DrawerHeader>
         <Separator />

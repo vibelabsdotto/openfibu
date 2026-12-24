@@ -185,7 +185,9 @@ describe("Bankbewegungen erfassen mit echten UI-Controls und Offline-Antworten",
     await act(async () => confirmRead?.(saved()))
     await waitFor(() => expect(onCommitted).toHaveBeenCalledWith(saved(), 1))
     expect(await screen.findByText(/Das bestätigt keine Journalbuchung/)).toBeTruthy()
-    expect(screen.getByText("Erfasst", { selector: '[data-slot="badge"]' })).toBeTruthy()
+    expect(screen.queryByText("Erfasst", { selector: '[data-slot="badge"]' })).toBeNull()
+    fireEvent.click(screen.getByText(/schon vorhanden/))
+    expect(await screen.findByText("Erfasst", { selector: '[data-slot="badge"]' })).toBeTruthy()
     expect(vi.mocked(bankingRequest).mock.calls.map(([path]) => path)).toEqual([
       "/v1/banking/imports/run-a", "/v1/banking/imports/run-a/commit", "/v1/banking/imports/run-a",
     ])

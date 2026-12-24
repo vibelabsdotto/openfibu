@@ -3,7 +3,7 @@ import { TokenSettings } from "@/components/token-settings"
 
 import { createFileRoute } from "@tanstack/react-router"
 export const Route = createFileRoute("/_app/settings/users")({
-  head: () => ({ meta: [{title:"Benutzer und Zugriff | OpenFibu"}] }),
+  head: () => ({ meta: [{ title: "Benutzer und Zugriff | OpenFibu" }] }),
   component: Page,
 })
 
@@ -15,4 +15,3 @@ function Page() {
     </>
   )
 }
-

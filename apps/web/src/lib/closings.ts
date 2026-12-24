@@ -1,3 +1,4 @@
+import {apiFetch} from "./changes"
 export type ClosingStatus = "prepared" | "approved_preparation" | "rejected"
 export type ClosingEventType = "approved_preparation" | "rejected"
 
@@ -164,7 +165,7 @@ export function closingError(error: unknown): string {
 }
 
 async function request<T>(path: string, signal: AbortSignal, method = "GET", body?: object): Promise<T> {
-  const response = await fetch(path, {
+  const response = await apiFetch(path, {
     method,
     credentials: "same-origin",
     mode: "same-origin",

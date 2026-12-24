@@ -1,7 +1,7 @@
 import { lazy } from "react"
 
 import { useCallback, useEffect, useMemo, useState } from "react"
-import { useSearchParams } from "@/lib/navigation"
+import { useSearchParams,useFilters } from "@/lib/navigation"
 import { useTable } from "@tanstack/react-table"
 import {
   ChevronLeftIcon,
@@ -87,12 +87,6 @@ const quoteStatusFilters = [
 function urlStatus(value: string | null) {
   return invoiceStatusFilters.some((option) => option.value === value && value !== "all") ? value : null
 }
-function writeStatusParam(value: string | null) {
-  const url = new URL(window.location.href)
-  if (value) url.searchParams.set("status", value)
-  else url.searchParams.delete("status")
-  window.history.replaceState(window.history.state, "", url)
-}
 const invoiceTabs = [
   { value: "invoices", label: "Rechnungen" },
   { value: "quotes", label: "Angebote" },
@@ -126,8 +120,7 @@ function OwnerInvoicesPage({ userId, today, owner }: { userId: string; today: st
   const [listFocus, setListFocus] = useState<HTMLHeadingElement | null>(null)
   const [revision, setRevision] = useState(0)
   const searchParams = useSearchParams()
-  // Native Links aus Dashboard und Rechnungs-Drawer laden
-  // /invoices neu, daher werden Tab und Vorbelegung einmalig initialisiert.
+  const urlFilters=useFilters()
   const [tab, setTab] = useState<InvoiceTab>(() => validInvoiceTab(searchParams.get("tab")) ?? "invoices")
   const [quoteCreate, setQuoteCreate] = useState(false)
   const [reminderPrefill] = useState<{ invoiceId: string; nonce: number } | null>(() => {
@@ -206,7 +199,7 @@ function OwnerInvoicesPage({ userId, today, owner }: { userId: string; today: st
     columns,
     getRowId: (invoice) => invoice.id,
     initialState: {
-      columnFilters: initialStatus ? [{ id: "status", value: initialStatus }] : [],
+      columnFilters: [...urlFilters.columns({number:"q",issue_date:"year"}), ...initialStatus?[{id:"status",value:initialStatus}]:[]],
       sorting: [{ id: "issue_date", desc: true }],
       pagination: { pageIndex: 0, pageSize },
     },
@@ -252,12 +245,12 @@ function OwnerInvoicesPage({ userId, today, owner }: { userId: string; today: st
       .getColumn(columnId)
       ?.setFilterValue(value === "all" ? undefined : value)
     table.setPageIndex(0)
-    if (columnId === "status" && documentType === "invoice") writeStatusParam(value === "all" ? null : value)
+    urlFilters.replace({[columnId==="issue_date"?"year":columnId]:value})
   }
-  function resetFilters() {
+  function resetFilters(nextTab?:InvoiceTab) {
     table.setColumnFilters([])
     table.setPageIndex(0)
-    writeStatusParam(null)
+    urlFilters.replace({status:null,year:null,q:null,...nextTab?{tab:nextTab==="invoices"?null:nextTab,invoice_id:null,nonce:null}:{}})
   }
   function saved(invoice?: Invoice) {
     // Follow-up actions (Stornieren, Kopieren, Status, Steuerergänzung) show
@@ -296,7 +289,7 @@ function OwnerInvoicesPage({ userId, today, owner }: { userId: string; today: st
       </header>
       <RemovalRecovery resource="invoices" owner={owner} onRemoved={removed} finalFocus={finalFocus} />
       <TaxSupplementBulk onChanged={() => setRevision((current) => current + 1)} />
-      <Tabs value={tab} onValueChange={(value) => { setTab(value); setRevision((current) => current + 1); resetFilters() }} className="min-w-0 gap-6">
+      <Tabs value={tab} onValueChange={(value) => { setTab(value); resetFilters(value) }} className="min-w-0 gap-6">
         <div className="min-w-0 overflow-x-auto border-b pb-1">
           <TabsList
             variant="line"
@@ -319,6 +312,7 @@ function OwnerInvoicesPage({ userId, today, owner }: { userId: string; today: st
                 value={query}
                 onChange={(event) => {
                   table.getColumn("number")?.setFilterValue(event.target.value)
+                  urlFilters.replace({q:event.target.value})
                   table.setPageIndex(0)
                 }}
               />
@@ -369,7 +363,7 @@ function OwnerInvoicesPage({ userId, today, owner }: { userId: string; today: st
                   variant="ghost"
                   size="icon"
                   aria-label="Filter zurücksetzen"
-                  onClick={resetFilters}
+                  onClick={()=>resetFilters()}
                 >
                   <XIcon />
                 </Button>
@@ -424,7 +418,7 @@ function OwnerInvoicesPage({ userId, today, owner }: { userId: string; today: st
               </EmptyHeader>
               <EmptyContent>
               {hasFilters ? (
-                <Button variant="outline" onClick={resetFilters}>
+                <Button variant="outline" onClick={()=>resetFilters()}>
                   Filter zurücksetzen
                 </Button>
               ) : documentType === "invoice" ? (

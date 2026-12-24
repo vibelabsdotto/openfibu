@@ -2,21 +2,25 @@ import { useQuery } from "@tanstack/react-query"
 import { useEffect, useRef } from "react"
 
 export function useResource<T>(
-  key: readonly unknown[], revision: number, enabled: boolean,
-  load: (signal:AbortSignal) => Promise<T>, message: (error:unknown) => string,
+  key: readonly unknown[],
+  revision: number,
+  enabled: boolean,
+  load: (signal: AbortSignal) => Promise<T>,
+  message: (error: unknown) => string,
 ) {
   const { data, error, isPending, refetch } = useQuery({
-    queryKey:key, enabled:enabled && !import.meta.env.SSR,
-    queryFn:({signal})=>load(AbortSignal.any([signal,AbortSignal.timeout(30000)])),
+    queryKey: key,
+    enabled: enabled && !import.meta.env.SSR,
+    queryFn: ({ signal }) => load(AbortSignal.any([signal, AbortSignal.timeout(30000)])),
   })
   const last = useRef(revision)
-  useEffect(()=>{
-    if(last.current !== revision && enabled) void refetch({cancelRefetch:false})
+  useEffect(() => {
+    if (last.current !== revision && enabled) void refetch({ cancelRefetch: false })
     last.current = revision
-  },[enabled,revision,refetch])
+  }, [enabled, revision, refetch])
   return {
-    data: enabled && !error ? data ?? null : null,
+    data: enabled && !error ? (data ?? null) : null,
     error: enabled && error ? message(error) : null,
-    loading:enabled && isPending,
+    loading: enabled && isPending,
   }
 }

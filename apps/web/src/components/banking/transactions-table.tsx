@@ -1,3 +1,4 @@
+import {useListFilters} from "@/lib/navigation"
 import { useResource } from "@/lib/resources"
 
 
@@ -53,7 +54,7 @@ export function TransactionsTable({ today, owner, onOpenDetail, revision: extern
   /** Startfilter aus der URL, etwa `/transactions?filter=open`. */
   initialAllocation?: "open"
 }) {
-  const [filters, setFilters] = useState(() => initialAllocation ? { ...initialFilters, allocation: initialAllocation } : initialFilters)
+  const [filters, setFilters] = useListFilters(initialFilters, initialAllocation ? {allocation:initialAllocation} : {})
   const [page, setPage] = useState(1)
   const [sorting, setSorting] = useState<{ column: "booking_date" | "amount"; direction: "asc" | "desc" }>({ column: "booking_date", direction: "desc" })
   const [expanded, setExpanded] = useState(false)
@@ -90,7 +91,7 @@ export function TransactionsTable({ today, owner, onOpenDetail, revision: extern
   const hasFilters = Object.values(filters).some((value, index) => value !== Object.values(initialFilters)[index])
 
   function filter(next: Partial<typeof filters>) {
-    setFilters((value) => ({ ...value, ...next }))
+    setFilters(next)
     setPage(1)
   }
   function reset() {
