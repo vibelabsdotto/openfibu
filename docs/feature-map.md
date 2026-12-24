@@ -62,6 +62,7 @@ Seitenleiste: Übersicht, Rechnungen, Belege, Umsätze, Buchhaltung, Steuern, Ko
 
 | Feature | Ort | Zugang | Abnahmekriterium |
 | --- | --- | --- | --- |
+| Reiter unter `/reports`: Umsatzsteuer, Termine, Vorschau, Bilanz und GuV, EÜR, Kapitalkonten, Ergebnis verwenden, Z3-Export | `taxes-page.tsx`, `lib/company-form.ts` | Login | Nur Reiter, die zur Unternehmensform passen; ohne Profil Umsatzsteuer, Bilanz und GuV, EÜR, Z3-Export |
 | Umsatzsteuervoranmeldung (Tab Umsatzsteuer, Standard) mit Monats- oder Quartalswahl, Prüfung, Abgabe | `/reports`, `components/taxes/ustva-table.tsx`, `ustva-review.tsx`, `ustva-filing.tsx` | Login | Zeitraum wählbar; Tabelle zeigt Kennzahlen; Prüfung nennt fehlende Voraussetzungen; Abgabeakte wird nicht still ersetzt |
 | Bilanz und GuV (`?tab=balance`), mit Profil nur bei Bilanz | `balance-section.tsx` | Login | Werte stimmen mit `openfibu --json reports` überein |
 | Bilanz und GuV je Rechtsform (`?tab=balance`, mit Profil) | `form-statements.tsx` | Login | Eigenkapital und Texte passen zur Form; Geschäftsjahr und Rumpfjahr stimmen; Aktiva gleich Passiva; Jahre vor dem ersten Stand zeigen die allgemeine Gliederung; Druck zeigt nur den Bericht |

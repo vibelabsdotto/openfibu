@@ -165,7 +165,7 @@ Die **Vergütung an einen Mitunternehmer** (§ 15 Abs. 1 Satz 1 Nr. 2 EStG) ist 
 
 Darlehen, Dividenden und Verrechnungen mit Eigentümern (2020–2029, 2070–2079, 3519, 3635, 3645, 3650, 3760) werden über die Bank als reine Zahlung ausgeglichen.
 
-Ein falsches Paar meldet `invalid_capital_booking`, ein negativer Betrag ohne Stornobezug `capital_reversal_reference_required`. `offered` am Katalog sagt, ob ein Fall zur Unternehmensform passt. Der Server bucht auch einen nicht angebotenen Fall, wenn Konten und Angaben stimmen; ohne Profil gilt die Liste von vorher.
+Ein falsches Paar meldet `invalid_capital_booking`, ein negativer Betrag ohne Stornobezug `capital_reversal_reference_required`. `offered` am Katalog sagt, ob ein Fall zur Unternehmensform passt. Wer einen nicht passenden Fall beim Anlegen oder Ändern wählt, bekommt `400 tax_case_not_available`; die Prüfung vorab nennt denselben Grund als Sperre. Gespeicherte Buchungen mit einem solchen Fall bleiben lesbar und änderbar, solange der Fall selbst gleich bleibt. Ohne Profil gilt die Liste von vorher.
 
 ## Beiträge, Spenden, Zuschüsse und Hausgeld
 
