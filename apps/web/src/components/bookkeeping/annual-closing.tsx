@@ -280,7 +280,7 @@ function PackageCard({ pack, data, signed, fileUrl, busy, run, open, problem }: 
     <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
       <div className="min-w-0">
         <p className="font-medium">{pack.order}. {pack.title}</p>
-        <p className="text-sm text-muted-foreground">An {pack.recipient} über {pack.url ? <a href={pack.url} target="_blank" rel="noreferrer" className="underline underline-offset-4">{pack.place}<ExternalLinkIcon className="ml-1 inline size-3" aria-hidden /></a> : pack.place}{pack.due_on && `, bis ${formatDate(pack.due_on)}`}</p>
+        <p className="text-sm text-muted-foreground">An {pack.recipient}{pack.place !== pack.recipient && " über "}{pack.place === pack.recipient ? null : pack.url ? <a href={pack.url} target="_blank" rel="noreferrer" className="underline underline-offset-4">{pack.place}<ExternalLinkIcon className="ml-1 inline size-3" aria-hidden /></a> : pack.place}{pack.due_on && `, bis ${formatDate(pack.due_on)}`}</p>
       </div>
       <Badge variant={current ? "default" : pack.ready ? "secondary" : "outline"}>{status}</Badge>
     </div>

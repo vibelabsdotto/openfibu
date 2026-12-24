@@ -426,10 +426,22 @@ export class AnnualService {
     };
   }
 
+  /** Every reader works inside the given transaction. A preview that opens its
+   * own would end this one, so it runs in the same. */
   private adapter(tx: DbExecutor): DatabaseService {
+    const db: DbExecutor = new Proxy(tx, {
+      get(target, key) {
+        if (key === 'transaction')
+          return (fn: (inner: DbExecutor) => unknown) => fn(db);
+        const value: unknown = Reflect.get(target, key, target);
+        return typeof value === 'function'
+          ? (value as (...args: unknown[]) => unknown).bind(target)
+          : value;
+      },
+    });
     return new Proxy(this.database, {
       get(_target, key) {
-        if (key === 'db') return tx;
+        if (key === 'db') return db;
         throw new Error('annual_closing_requires_transaction_adapter');
       },
     });

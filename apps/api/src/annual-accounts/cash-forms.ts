@@ -39,6 +39,24 @@ import type { TaxMissing, TaxResult } from './taxes';
  * - KSt 1, Anlage Gem and GK 2025: guide "Mein ELSTER für Vereine" of the
  *   Oberfinanzdirektion Nordrhein-Westfalen, with the limits from 2026 on. */
 
+/** For a question without a text behind the yes. */
+const yesNoRow = (
+  line: string,
+  label: string,
+  key: string,
+  answers: Answers,
+  options: LineOptions,
+): FormLine => {
+  const value = yesNo(answers, key);
+  return row(
+    line,
+    label,
+    value === null ? null : value ? 'Ja' : 'Nein',
+    'Frage',
+    options,
+  );
+};
+
 const official: LineOptions = { evidence: 'official' };
 const OWNER_FORM_YEAR = 2025;
 const KST_FORM_YEAR = 2025;
@@ -574,14 +592,8 @@ export function bodyTaxForm(
           'Frage',
           official,
         ),
-        answerRow(
-          '2',
-          'Kirchliche Zwecke',
-          'purpose_church',
-          answers,
-          official,
-        ),
-        answerRow(
+        yesNoRow('2', 'Kirchliche Zwecke', 'purpose_church', answers, official),
+        yesNoRow(
           '3',
           'Mildtätige Zwecke',
           'purpose_benevolent',
@@ -604,7 +616,7 @@ export function bodyTaxForm(
             unit: 'date',
           },
         ),
-        answerRow('6', 'Satzung liegt vor', 'statute_known', answers, official),
+        yesNoRow('6', 'Satzung liegt vor', 'statute_known', answers, official),
         ...years.map((y) =>
           row(
             null,
