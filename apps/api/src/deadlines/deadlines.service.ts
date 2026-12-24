@@ -1,8 +1,4 @@
-import {
-  BadRequestException,
-  Injectable,
-  NotFoundException,
-} from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { writeAudit } from '../common/audit';
 import { masterdataWrite } from '../common/masterdata-history';
@@ -96,7 +92,7 @@ export class DeadlinesService {
         to: addDays(today(), 1095),
       });
       if (!deadlines.some((d) => d.key === dto.key && d.period === dto.period))
-        throw new NotFoundException({
+        throw new BadRequestException({
           error: 'deadline_not_found',
           message: 'Diesen Termin gibt es für das Unternehmen nicht.',
         });
