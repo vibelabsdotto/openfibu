@@ -10,12 +10,13 @@ import {
 import { reportFromClosing, type ClosingReport } from './from-closing';
 import { reportParts, writeInstance } from './instance';
 import { allowed, shortLabel, type Role } from './official';
-import type {
-  AccountingStandard,
-  EBilanzReport,
-  ReportIssue,
-  Revision,
-  StatementKind,
+import {
+  ownerName,
+  type AccountingStandard,
+  type EBilanzReport,
+  type ReportIssue,
+  type Revision,
+  type StatementKind,
 } from './report';
 
 export type { ClosingReport } from './from-closing';
@@ -170,8 +171,10 @@ export function previewEBilanz(e: EBilanz): EBilanzPreview {
     }
     return { key, title, rows };
   }).filter((s) => s.rows.length);
-  const owner = (n: number) =>
-    report.owners.find((o) => o.number === n)?.name ?? String(n);
+  const owner = (n: number) => {
+    const found = report.owners.find((o) => o.number === n);
+    return found ? ownerName(found) : String(n);
+  };
   return {
     taxonomy: tax.version,
     taxonomy_date: tax.date,

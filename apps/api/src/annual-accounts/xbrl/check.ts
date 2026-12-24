@@ -1,6 +1,11 @@
 import { euroText, isOpening, type ComputedReport } from './compute';
 import { shortLabel, type OfficialPosition, type Taxonomy } from './official';
-import type { EBilanzReport, OwnerGroup, ReportIssue } from './report';
+import {
+  ownerName,
+  type EBilanzReport,
+  type OwnerGroup,
+  type ReportIssue,
+} from './report';
 
 /** Checks of the tax authorities that can be done without their library.
  * Chapters of the technical guide 6.10 stand next to each rule. */
@@ -221,7 +226,7 @@ function partners(r: EBilanzReport, error: Add) {
     if (!Number.isInteger(o.number) || o.number < 1 || o.number > 9999)
       error(
         'partner_number',
-        `${o.name}: Die laufende Nummer ist nicht 1 bis 9999.`,
+        `${ownerName(o)}: Die laufende Nummer ist nicht 1 bis 9999.`,
       );
     if (seen.has(o.number))
       error('partner_number', `Die laufende Nummer ${o.number} ist doppelt.`);
@@ -229,7 +234,7 @@ function partners(r: EBilanzReport, error: Add) {
     if (!o.group)
       error(
         'partner_group',
-        `${o.name}: Die Stellung in der Gesellschaft fehlt.`,
+        `${ownerName(o)}: Die Stellung in der Gesellschaft fehlt.`,
       );
     else if (
       (OHG.has(r.company.legal_status) && !ONLY_OHG.includes(o.group)) ||
@@ -237,29 +242,35 @@ function partners(r: EBilanzReport, error: Add) {
     )
       error(
         'partner_group',
-        `${o.name}: Diese Stellung gibt es bei der Rechtsform nicht.`,
+        `${ownerName(o)}: Diese Stellung gibt es bei der Rechtsform nicht.`,
       );
     if (!o.tax_number && !o.personal_tax_id && !o.economic_id) {
       // 6.10 has a field for "not assigned yet", 6.9 has not.
       if (r.taxonomy === '6.9')
         error(
           'partner_tax_id',
-          `${o.name}: Steuer-ID, Steuernummer oder Wirtschafts-ID fehlt.`,
+          `${ownerName(o)}: Steuer-ID, Steuernummer oder Wirtschafts-ID fehlt.`,
         );
     }
     if (o.tax_number && !validTaxNumber(o.tax_number))
-      error('partner_tax_id', `${o.name}: Die Steuernummer ist nicht richtig.`);
+      error(
+        'partner_tax_id',
+        `${ownerName(o)}: Die Steuernummer ist nicht richtig.`,
+      );
     if (o.tax_number && o.tax_number === r.company.tax_number)
       error(
         'partner_tax_id',
-        `${o.name}: Die Steuernummer ist die der Gesellschaft.`,
+        `${ownerName(o)}: Die Steuernummer ist die der Gesellschaft.`,
       );
     if (o.personal_tax_id && !validPersonalTaxId(o.personal_tax_id))
-      error('partner_tax_id', `${o.name}: Die Steuer-ID ist nicht gültig.`);
+      error(
+        'partner_tax_id',
+        `${ownerName(o)}: Die Steuer-ID ist nicht gültig.`,
+      );
     if (o.economic_id && !validEconomicId(o.economic_id))
       error(
         'partner_tax_id',
-        `${o.name}: Die Wirtschafts-ID ist nicht richtig.`,
+        `${ownerName(o)}: Die Wirtschafts-ID ist nicht richtig.`,
       );
     if (
       !o.share ||
@@ -271,7 +282,7 @@ function partners(r: EBilanzReport, error: Add) {
     )
       error(
         'partner_share',
-        `${o.name}: Der Anteil fehlt oder ist nicht richtig.`,
+        `${ownerName(o)}: Der Anteil fehlt oder ist nicht richtig.`,
       );
     else parts += o.share.numerator / o.share.denominator;
   }

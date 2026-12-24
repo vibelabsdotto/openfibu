@@ -112,6 +112,10 @@ export interface ReportOwner {
   supplementary_balance_sheet: boolean;
 }
 
+/** Full name for messages; the report keeps first name and surname apart. */
+export const ownerName = (o: Pick<ReportOwner, 'name' | 'first_name'>) =>
+  `${o.first_name} ${o.name}`.trim();
+
 /** One position without parts of its own. */
 export interface ReportPosition {
   /** Without prefix, e.g. "bs.ass.currAss.cashEquiv.bank". */

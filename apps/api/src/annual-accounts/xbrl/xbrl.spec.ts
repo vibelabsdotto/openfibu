@@ -51,8 +51,8 @@ describe('E-Bilanz of invented companies', () => {
       ]),
     ).toEqual([
       ['Beispiel Verwaltungs GmbH', 0],
-      ['Muster', toMinor(75_400)],
-      ['Probe', toMinor(-9_400)],
+      ['Alex Muster', toMinor(75_400)],
+      ['Sascha Probe', toMinor(-9_400)],
     ]);
   });
 

@@ -6,13 +6,14 @@ import {
   type Role,
   type Taxonomy,
 } from './official';
-import type {
-  CapitalEntry,
-  CapitalMovement,
-  EBilanzReport,
-  OwnerGroup,
-  ReportAssetRow,
-  ReportIssue,
+import {
+  ownerName,
+  type CapitalEntry,
+  type CapitalMovement,
+  type EBilanzReport,
+  type OwnerGroup,
+  type ReportAssetRow,
+  type ReportIssue,
 } from './report';
 
 /** Totals along the official calculation rules and every part that follows
@@ -317,7 +318,7 @@ export function computeReport(report: EBilanzReport): ComputedReport {
       if (without.length)
         error(
           'capital_missing',
-          `Die Kapitalkonten fehlen für: ${without.map((o) => o.name).join(', ')}.`,
+          `Die Kapitalkonten fehlen für: ${without.map(ownerName).join(', ')}.`,
         );
     }
   }

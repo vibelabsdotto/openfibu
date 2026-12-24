@@ -455,6 +455,17 @@ function adjustments(input: FormReportInput): FormReport['tax_adjustments'] {
 
 const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a);
 
+/** The surname is the last word, with "von", "zu" or "de" in front of it. */
+function personName(full: string) {
+  const words = full.trim().split(/\s+/);
+  const particle = words.findIndex((w, i) => i > 0 && /^\p{Ll}/u.test(w));
+  const at = particle > 0 ? particle : words.length - 1;
+  return {
+    name: words.slice(at).join(' '),
+    first_name: words.slice(0, at).join(' '),
+  };
+}
+
 function reportOwners(input: FormReportInput): ReportOwner[] {
   const { owners, answers } = input;
   const status = ebilanzStatus(input.legal_form)?.legal_status ?? '';
@@ -473,10 +484,9 @@ function reportOwners(input: FormReportInput): ReportOwner[] {
     const divisor = gcd(Math.round(weights[i]), Math.round(all)) || 1;
     return {
       number: o.number,
-      name: o.natural_person ? o.name.split(' ').slice(-1)[0] : o.name,
-      first_name: o.natural_person
-        ? o.name.split(' ').slice(0, -1).join(' ')
-        : '',
+      ...(o.natural_person
+        ? personName(o.name)
+        : { name: o.name, first_name: '' }),
       tax_number: /^\d{13}$/.test(id) ? id : '',
       personal_tax_id: /^\d{11}$/.test(id) ? id : '',
       economic_id: id.startsWith('DE') ? id : '',
