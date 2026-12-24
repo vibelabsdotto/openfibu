@@ -35,6 +35,21 @@ Eine vollständig erfasste Position kann eigene Leistungsdaten enthalten:
 - Tage sind echte kanonische `YYYY-MM-DD`-Werte, Beginn nicht nach Ende. Unterschiedliche oder zukünftige Zeiträume sind im Entwurf zulässig.
 - Ohne abweichende Positionsdaten gilt das ausdrücklich gewählte globale `delivery_date` oder der globale Zeitraum `service_period_start`/`service_period_end`. Das gilt auch für später hinzugefügte Positionen. Keine Ableitung aus Positionstext oder Rechnungsdatum. Ein Datum bestätigt keinen tatsächlichen Leistungsabschluss.
 
+## Angaben zum Unternehmen
+
+Welche Angaben ein Geschäftsbrief braucht, steht je Form in `letterhead` des Katalogs. `apps/api/src/legal-forms/letterhead.ts` setzt sie für Rechnungen, Angebote, Mahnungen und E-Mails zusammen:
+
+- Rechtsform im Firmennamen, Sitz, Register mit Gericht und Nummer, Geschäftsführung, Vorstand, Vorsitz des Aufsichtsrats, Name des Inhabers, je nach Form.
+- Bei einer Gesellschaft als Vollhafter deren eigene Angaben aus dem verknüpften Kontakt, zum Beispiel bei GmbH & Co. KG.
+- „in Gründung“ und „in Liquidation“, bei Aktiengesellschaften „in Abwicklung“.
+- Rechtsgrundlagen: § 35a GmbHG, § 80 AktG, § 25a GenG, §§ 37a, 125, 177a HGB, § 7 Abs. 4 PartGG; je Form steht sie in `letterhead.basis`.
+
+Der Entwurf friert die Angaben in `seller_snapshot.letterhead` ein; ausgestellte Rechnungen behalten ihren Stand. E-Mails und Mahnungen nehmen den aktuellen Stand. Fehlendes meldet `letterhead_missing` am Entwurf. Es sperrt das Ausstellen nicht, weil diese Angaben keine Rechnungsangaben nach § 14 UStG sind. Ohne Profil bleibt die bisherige Fußzeile.
+
+## Rechnung als Kleinunternehmer
+
+Nach [§ 34a UStDV](https://www.gesetze-im-internet.de/ustdv_1980/__34a.html) braucht die Rechnung einen Hinweis auf die Steuerbefreiung und kein E-Format. OpenFibu setzt „Steuerfrei nach § 19 UStG (Kleinunternehmer).“, alle Positionen stehen auf 0 %. Ausstellen geht als ZUGFeRD (Kategorie `E`) oder PDF an Kunden in Deutschland in EUR. Die PDF-Grenze von 250 € und der Stichtag 31.12.2026 gelten hier nicht.
+
 ## Zahlungsvereinbarung
 
 ```json

@@ -121,6 +121,10 @@ Rechnungsbetrag, bereits buchhalterisch realisierter Betrag und Zahlungsstand si
 
 **Tätigkeit** (Gewerbe, freier Beruf, Vermögensverwaltung …) ist unabhängig von der Form und entscheidet zum Beispiel über die Gewerbesteuer. **Beteiligte** sind Inhaber, Gesellschafter, Mitglieder, Wohnungseigentümer oder stille Beteiligte. **Vollhafter** haften unbegrenzt, **Kommanditisten** nur mit ihrer Haftsumme. **Rumpfjahr** ist ein Geschäftsjahr mit weniger als zwölf Monaten.
 
+**Termin** ist eine gesetzliche Frist, die aus Profil und Zeitraum folgt. Abhaken ist eine eigene Notiz und keine Übermittlung an ein Amt. **Voranmeldungszeitraum** ist der Monat oder das Vierteljahr der Umsatzsteuervoranmeldung.
+
+**Kleinunternehmer** ist ein Umsatzsteuerstatus nach § 19 UStG und keine Unternehmensform. **Grenze** ist ein Schwellenwert, ab dem eine andere Regel gilt. **Steuervorschau** ist eine Schätzung aus den Buchungen und keine Steuererklärung.
+
 ## Zusammenspiel
 
 Es gibt keine verbindliche Reihenfolge für die Erfassung in der Software. Häufig liegt zunächst eine Rechnung vor, später die Zahlung. Die Banktransaktion kann aber auch vor dem zugehörigen Beleg importiert werden.
