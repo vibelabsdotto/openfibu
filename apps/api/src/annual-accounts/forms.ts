@@ -989,7 +989,9 @@ export function registerForm(input: {
             ...official,
             ...(previous === undefined
               ? {}
-              : { note: `Vorjahr: ${(previous / EUR).toFixed(2)}` }),
+              : {
+                  note: `Vorjahr: ${(previous / EUR).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+                }),
           }),
           ...l.memos.map((m) =>
             row(null, m.label, m.amount, 'Bilanz', official),

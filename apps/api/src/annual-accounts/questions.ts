@@ -30,6 +30,8 @@ export interface QuestionContext {
   movable_rent: boolean;
   capital_reserve_added: boolean;
   ambiguous_accounts: readonly string[];
+  /** The provision for closing costs still holds the previous year. */
+  closing_provision: boolean;
   /** Advance VAT returns of these periods are not recorded here. */
   vat_periods_missing: readonly string[];
   /** Monthly returns with a permanent extension (§ 47 UStDV). */
@@ -360,6 +362,16 @@ const QUESTIONS: readonly Question[] = [
       'Kosten für Abschluss, Erklärungen und Hinterlegung, die noch nicht gebucht sind',
     hint: 'Zum Beispiel Programm und Gebühren. Daraus wird eine Rückstellung. Keine: 0.',
     used_in: 'Rückstellungen, § 249 Abs. 1 HGB, H 5.7 (4) EStH',
+  },
+  {
+    key: 'closing_costs_released',
+    group: 'taxes',
+    type: 'amount',
+    label:
+      'Rückstellung für den Vorjahresabschluss, die verbraucht oder nicht mehr nötig ist',
+    hint: 'Die Rechnungen dazu stehen als Kosten auf 6827. Dieser Betrag gleicht sie aus. Noch alles offen: 0.',
+    used_in: 'Rückstellungen, § 249 Abs. 2 HGB',
+    when: (c) => c.closing_provision,
   },
   {
     key: 'vat_advances_unfiled',

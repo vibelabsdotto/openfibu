@@ -268,6 +268,7 @@ export function formStatements(
   const own = balances.filter((a) => isOwnEquity(a.number, facts.capital));
   const base = annualStatements(
     balances.filter((a) => !own.includes(a)),
+    false,
     targetFor(facts),
   );
   const uses = own.filter((a) => within(a.number, ANY_APPROPRIATION));

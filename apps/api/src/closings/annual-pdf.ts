@@ -37,12 +37,12 @@ function fonts(doc: PDFKit.PDFDocument): void {
 }
 
 export const money = (minor: number): string =>
-  (minor / 10_000).toLocaleString('de-DE', {
+  ((minor || 0) / 10_000).toLocaleString('de-DE', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   });
 export const day = (iso: string): string =>
-  iso.replace(/^(\d{4})-(\d{2})-(\d{2})$/, '$3.$2.$1');
+  iso.replace(/\b(\d{4})-(\d{2})-(\d{2})\b/g, '$3.$2.$1');
 
 interface Column {
   label: string;
@@ -121,6 +121,7 @@ class Page {
     const total = columns.reduce((a, c) => a + c.share, 0);
     const widths = columns.map((c) => (c.share / total) * this.width);
     const draw = (row: Row, head = false) => {
+      const cells = row.cells.slice(0, columns.length);
       doc.font(row.bold || head ? BOLD : REGULAR).fontSize(size);
       const boxes = widths.map((w, i) => {
         const pad = i === 0 ? (row.indent ?? 0) * 12 : 0;
@@ -128,7 +129,7 @@ class Page {
       });
       const height =
         Math.max(
-          ...row.cells.map((c, i) =>
+          ...cells.map((c, i) =>
             doc.heightOfString(c || ' ', { width: boxes[i].width }),
           ),
         ) + 4;
@@ -147,7 +148,7 @@ class Page {
           .stroke();
       let x = LEFT;
       doc.fillColor(row.muted || head ? MUTED : INK);
-      row.cells.forEach((cell, i) => {
+      cells.forEach((cell, i) => {
         doc.text(cell, x + boxes[i].pad, y + 2, {
           width: boxes[i].width,
           align: columns[i].right ? 'right' : 'left',
@@ -320,10 +321,11 @@ function balanceRows(
   });
   return rows;
 }
+/** Without a previous year the amounts move to the right edge. */
 const threeColumns = (now: string, before: string): Column[] => [
-  { label: '', share: 68 },
+  { label: '', share: before ? 68 : 84 },
   { label: now, share: 16, right: true },
-  { label: before, share: 16, right: true },
+  ...(before ? [{ label: before, share: 16, right: true }] : []),
 ];
 
 function balanceSheet(
@@ -804,8 +806,7 @@ const EVIDENCE: Record<FormLine['evidence'], string> = {
 export const formValue = (l: FormLine): string => {
   if (l.status === 'missing') return 'FEHLT';
   if (l.status === 'empty' || l.value === null) return 'nichts eintragen';
-  if (typeof l.value === 'string')
-    return l.unit === 'date' ? day(l.value) : l.value;
+  if (typeof l.value === 'string') return day(l.value);
   if (l.unit === 'full_euro')
     return Math.trunc(l.value / 10_000).toLocaleString('de-DE');
   return l.unit === 'percent' ? `${l.value} %` : money(l.value);

@@ -85,11 +85,12 @@ function decimal(value: string, label: string, max?: number): { value?: number; 
 /** Only an SKR04 bank account against bank, transit, capital, payables, a
  * five-digit personal account or a settlement account (shareholder 1307/3510,
  * loans, dividends and settlements with owners 2020–2029, 2070–2079, 3519,
- * 3635, 3645, 3650, 3760, payroll 3720/3730/3740, VAT prepayment 3820) is a pure payment (server rule
+ * 3635, 3645, 3650, 3760, payroll 3720/3730/3740, VAT prepayment 3820, income
+ * taxes 1435/1450/3035/3040) is a pure payment (server rule
  * paymentPair). */
 export function isPaymentPair(debit: string, credit: string): boolean {
   const bank = (number: string) => /^18\d{2}$/.test(number)
-  const counterpart = (number: string) => /^[1-9]\d{4}$/.test(number) || bank(number) || ["1298", "1360", "1460", "3300", "1307", "3510", "3720", "3730", "3740", "3820", "3519", "3635", "3645", "3650", "3760"].includes(number) || /^20[27]\d$/.test(number)
+  const counterpart = (number: string) => /^[1-9]\d{4}$/.test(number) || bank(number) || ["1298", "1360", "1460", "3300", "1307", "3510", "3720", "3730", "3740", "3820", "1435", "1450", "3035", "3040", "3519", "3635", "3645", "3650", "3760"].includes(number) || /^20[27]\d$/.test(number)
   return debit !== credit && ((bank(debit) && counterpart(credit)) || (bank(credit) && counterpart(debit)))
 }
 

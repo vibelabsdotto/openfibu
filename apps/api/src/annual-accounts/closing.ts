@@ -231,7 +231,10 @@ export function composeClosing(facts: ClosingFacts): AnnualClosing {
   const { period, answers, company } = facts;
   const statements = annualStatements(facts.balances);
   const previous = facts.previous_balances
-    ? annualStatements(facts.previous_balances)
+    ? annualStatements(
+        facts.previous_balances,
+        statements.equity.after_appropriation,
+      )
     : null;
   const booked = (from: number, to = from) =>
     accountAmount(facts.balances, from, to) -
@@ -251,6 +254,8 @@ export function composeClosing(facts: ClosingFacts): AnnualClosing {
       0,
     capital_reserve_added: reserveAdded !== 0,
     ambiguous_accounts: ambiguous,
+    closing_provision:
+      accountAmount(facts.balances, 3095, 3095, 'opening') !== 0,
     vat_periods_missing:
       facts.vat_status === 'regular' && facts.vat
         ? facts.vat.advance_missing
@@ -507,6 +512,7 @@ export function composeClosing(facts: ClosingFacts): AnnualClosing {
     chart: new Set(facts.chart),
     booked: new Map(facts.booked.map((b) => [b.document_number, b])),
     closing_costs: amountOf(answers, 'closing_costs'),
+    closing_costs_released: amountOf(answers, 'closing_costs_released'),
     deferrals,
     previous_deferrals: facts.previous_deferrals,
     statements,
@@ -527,8 +533,15 @@ export function composeClosing(facts: ClosingFacts): AnnualClosing {
     reserve_added: reserveAdded,
   };
   // The taxes wait for everything before them, so the list is built twice.
+  // A draft of the taxes themselves must not hold up the next tax.
+  const taxDrafts = facts.booked.filter(
+    (b) =>
+      b.status === 'draft' &&
+      /-(GEWST|KST|SOLZ|RUECKLAGE)$/.test(b.document_number),
+  ).length;
   const first = buildWorkList({
     ...workInput,
+    facts: { ...facts, drafts: facts.drafts - taxDrafts },
     proposals: bookingProposals({ ...proposalInput, before_taxes_done: false }),
   });
   const beforeTaxes = first

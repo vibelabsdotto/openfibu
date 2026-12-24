@@ -348,11 +348,7 @@ export class ClosingsService {
     return this.annual.read(async (tx) => {
       const year = wanted ?? (await this.annual.defaultYear(tx));
       const latest = await this.latestFrozen(tx, year);
-      const loaded = await this.annual.load(
-        tx,
-        year,
-        latest?.version ?? Number.MAX_SAFE_INTEGER,
-      );
+      const loaded = await this.annual.load(tx, year, latest?.version ?? 1);
       if (!loaded.supported) return { year, ...loaded };
       const { annual } = loaded;
       const submissions = await this.submissions(tx, year);
@@ -364,7 +360,9 @@ export class ClosingsService {
         created_at: latest.created_at,
         created_by: latest.created_by,
         reason: latest.reason,
-        submission_ready: latest.snapshot.submission_ready === true,
+        submission_ready:
+          latest.snapshot.submission_ready === true &&
+          latest.status === 'approved_preparation',
         blocking_issues: latest.snapshot.blocking_issues,
         packages: latest.snapshot.annual!.packages,
         documents: closingDocuments(latest.snapshot.annual!),
@@ -384,9 +382,13 @@ export class ClosingsService {
         over,
         labels: annualLabels,
         ...rest,
+        /** Everything answered, frozen unchanged and signed. */
+        submission_ready: !!closing?.current && closing.submission_ready,
         ebilanz: summary(ebilanz),
         opening_ebilanz: opening_ebilanz && summary(opening_ebilanz),
         documents: closingDocuments(annual),
+        /** Taken from the previous year, to confirm as answers. */
+        suggestions: await this.annual.suggestions(tx, year),
         closing: closing ?? null,
         submissions,
         next: nextStep(annual, closing ?? null, submissions, over),

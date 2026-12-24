@@ -166,6 +166,8 @@ const isResultAccount = (target: LineTarget | undefined): boolean =>
 
 export function annualStatements(
   balances: readonly AccountBalance[],
+  /** Shows the balance profit like the year beside it, § 265 Abs. 2 HGB. */
+  asBalanceProfit = false,
   /** Other legal forms add their own accounts, see legal-forms/statements. */
   targetOf: (number: string) => LineTarget | undefined = lineTarget,
 ): AnnualStatements {
@@ -342,7 +344,8 @@ export function annualStatements(
     balance_profit: balanceProfit,
     total: 0,
     deficit: 0,
-    after_appropriation: Object.values(appropriation).some((v) => v !== 0),
+    after_appropriation:
+      asBalanceProfit || Object.values(appropriation).some((v) => v !== 0),
   };
   equity.total =
     equity.subscribed -
