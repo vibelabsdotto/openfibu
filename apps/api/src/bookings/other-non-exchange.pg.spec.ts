@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import request from 'supertest';
 
+import { LegalFormsService } from '../legal-forms/legal-forms.service';
 import { DatabaseService } from '../database/database.service';
 import { loadMigrationLineages } from '../database/migration-lineage';
 import { DocumentsService } from '../documents/documents.service';
@@ -137,6 +138,7 @@ describe('Other non-exchange receipt on PostgreSQL', () => {
       ],
       providers: [
         { provide: BookingsService, useValue: new BookingsService(db) },
+        { provide: LegalFormsService, useValue: new LegalFormsService(db) },
         { provide: UstvaService, useValue: ustva },
         { provide: PeriodsService, useValue: new PeriodsService(db) },
         { provide: AuthService, useValue: authService },

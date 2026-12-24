@@ -1,5 +1,11 @@
 import { BadRequestException } from '@nestjs/common';
 import { multiply, roundMinor, taxFromGross, taxFromNet } from '../money';
+import {
+  CAPITAL_CASES,
+  capitalCase,
+  isOwnerSettlementAccount,
+  PARTNER_REMUNERATION,
+} from './capital-cases';
 
 export const TAX_MODEL_VERSION = 'datev-v1';
 export const TAX_RULE_VERSION = 'datev-v1-2026.1';
@@ -1122,6 +1128,7 @@ export const TAX_CASES: TaxCase[] = [
           'Sonstiger nicht steuerbarer Vorgang ohne Leistungsaustausch',
           context('reason'),
         ),
+        ...CAPITAL_CASES.map((c) => sub(c.id, c.label)),
       ],
       required_fields: ['tax_subcase'],
       support: { ...CORE_SUPPORT },
@@ -1144,6 +1151,7 @@ export const TAX_CASES: TaxCase[] = [
           'payroll-accrual',
           'Lohn- und Gehaltsabrechnung (Aufwand an Verbindlichkeit)',
         ),
+        sub(PARTNER_REMUNERATION.id, PARTNER_REMUNERATION.label),
       ],
       required_fields: ['tax_subcase'],
       support: { ...CORE_SUPPORT },
@@ -1770,7 +1778,8 @@ function paymentPair(row: TaxCaseRow): boolean {
       bank(number, framework) ||
       (framework === '04'
         ? ['1298', '1360', '1460', '3300'].includes(number) ||
-          SETTLEMENT_SKR04.has(number)
+          SETTLEMENT_SKR04.has(number) ||
+          isOwnerSettlementAccount(number)
         : ['1360'].includes(number)));
   return (
     (bank(row.coa_number, framework) && counterpart(row.counter_coa_number)) ||
@@ -2252,6 +2261,25 @@ export function taxCaseIssues(row: TaxCaseRow, step: TaxStep): TaxIssue[] {
         );
       return issues;
     }
+    const capital = capitalCase(fields.tax_subcase);
+    if (capital) {
+      if (
+        !nonTaxable ||
+        row.posting_kind !== 'manual' ||
+        !sameFramework(row, '04') ||
+        !capital.pair(row.coa_number ?? '', row.counter_coa_number ?? '')
+      )
+        add(
+          'invalid_capital_booking',
+          `${capital.label}: ${capital.message} Manuelle EUR-Buchung im SKR04 ohne Umsatzsteuer.`,
+        );
+      if (row.amount === 0 || (row.amount < 0 && !text(row.reversal_of)))
+        add(
+          'capital_reversal_reference_required',
+          'Ein negativer Betrag benötigt den belegten Stornobezug; ein Nullbetrag ist kein Vorgang.',
+        );
+      return issues;
+    }
     if (fields.tax_subcase === 'shareholder-clearing') {
       // Offsetting the shareholder's debt against the company's debt to him.
       // Bank settlements of 1307/3510 stay pure payments (SETTLEMENT_SKR04).
@@ -2299,15 +2327,17 @@ export function taxCaseIssues(row: TaxCaseRow, step: TaxStep): TaxIssue[] {
     // security is a pure payment (SETTLEMENT_SKR04), without a tax case.
     const debit = row.coa_number ?? '',
       credit = row.counter_coa_number ?? '';
-    const accrual =
-      (PAYROLL_EXPENSE_SKR04.includes(debit) &&
-        PAYROLL_LIABILITY_SKR04.includes(credit)) ||
-      (debit === PAYROLL_SOCIAL_EXPENSE_SKR04 && credit === '3740');
+    const remuneration = fields.tax_subcase === PARTNER_REMUNERATION.id;
+    const accrual = remuneration
+      ? PARTNER_REMUNERATION.pair(debit, credit)
+      : (PAYROLL_EXPENSE_SKR04.includes(debit) &&
+          PAYROLL_LIABILITY_SKR04.includes(credit)) ||
+        (debit === PAYROLL_SOCIAL_EXPENSE_SKR04 && credit === '3740');
     if (
       row.type !== 'entry' ||
       row.posting_kind !== 'manual' ||
       row.currency !== 'EUR' ||
-      fields.tax_subcase !== 'payroll-accrual' ||
+      (!remuneration && fields.tax_subcase !== 'payroll-accrual') ||
       fields.tax_rate_status !== 'not-applicable' ||
       fields.input_tax_deduction !== 'not-applicable' ||
       row.tax_amount !== 0 ||
@@ -2316,7 +2346,9 @@ export function taxCaseIssues(row: TaxCaseRow, step: TaxStep): TaxIssue[] {
     )
       add(
         'invalid_payroll_accrual',
-        'Lohn- und Gehaltsaufwand erfordert eine manuelle EUR-Buchung im SKR04: Soll 6020, 6024 oder 6027 an Haben 3720, 3730 oder 3740, beziehungsweise Soll 6110 an Haben 3740, ohne Umsatzsteuer. Auszahlung und Abführung sind die Rolle payment ohne Steuerfall.',
+        remuneration
+          ? 'Die Vergütung an einen Mitunternehmer erfordert eine manuelle EUR-Buchung im SKR04: Soll 6028 an Haben Kapital-, Privat- oder Verrechnungskonto des Gesellschafters, Verbindlichkeit oder Bank, ohne Umsatzsteuer.'
+          : 'Lohn- und Gehaltsaufwand erfordert eine manuelle EUR-Buchung im SKR04: Soll 6020, 6024 oder 6027 an Haben 3720, 3730 oder 3740, beziehungsweise Soll 6110 an Haben 3740, ohne Umsatzsteuer. Auszahlung und Abführung sind die Rolle payment ohne Steuerfall.',
       );
     if (row.amount === 0 || (row.amount < 0 && !text(row.reversal_of)))
       add(
