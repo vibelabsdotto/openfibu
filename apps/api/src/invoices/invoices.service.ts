@@ -2225,7 +2225,7 @@ export class InvoicesService {
       const number = `DRAFT-${newId}`;
       // New invoices default to ZUGFeRD, like POST and template copies.
       await tx.execute(sql`insert into invoices (id, tenant_id, document_type, number, status, invoice_format, seller_snapshot, buyer_snapshot, contact_id, seller_contact_id, payment_terms, source_quote_id, issue_date, due_date, delivery_date, notes, document_settings, net_total, tax_total, gross_total)
-        values (${newId}, ${tenantId()}, 'invoice', ${number}, 'draft', 'zugferd', ${JSON.stringify(target.seller_snapshot)}, ${JSON.stringify(target.buyer_snapshot)}, ${target.contact_id}, ${target.seller_contact_id}, ${JSON.stringify(target.payment_terms)}, ${id}, ${target.issue_date}, ${target.due_date}, ${target.delivery_date ?? null}, ${target.notes}, ${target.document_settings ? JSON.stringify(target.document_settings) : null}, ${target.net_total}, ${target.tax_total}, ${target.gross_total})`);
+        values (${newId}, ${tenantId()}, 'invoice', ${number}, 'draft', 'zugferd', ${JSON.stringify(target.seller_snapshot)}, ${JSON.stringify(target.buyer_snapshot)}, ${target.contact_id}, ${target.seller_contact_id}, ${target.payment_terms == null ? null : JSON.stringify(target.payment_terms)}, ${id}, ${target.issue_date}, ${target.due_date}, ${target.delivery_date ?? null}, ${target.notes}, ${target.document_settings ? JSON.stringify(target.document_settings) : null}, ${target.net_total}, ${target.tax_total}, ${target.gross_total})`);
       await this.insertItems(newId, target.items, tx);
       await tx.execute(
         sql`update invoices set status = 'accepted', updated_at = now() where id = ${id} and tenant_id = ${tenantId()}`,
