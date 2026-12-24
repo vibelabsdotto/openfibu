@@ -58,8 +58,8 @@ const INK = '#16232e';
 const MUTED = '#4a5a66';
 const RULE = '#dfe4e7';
 
-const FONT_REGULAR = 'InvoiceSans';
-const FONT_BOLD = 'InvoiceSans-Bold';
+export const FONT_REGULAR = 'InvoiceSans';
+export const FONT_BOLD = 'InvoiceSans-Bold';
 /**
  * Eingebettete Fonts (Liberation Sans, OFL-1.1, metrikkompatibel zu
  * Arial/Helvetica): PDF/A-3 verlangt eingebettete Fonts, Base-14-Helvetica
@@ -77,7 +77,7 @@ function invoiceFontPaths(): { regular: string; bold: string } {
   }
   throw new Error('invoice font assets missing (apps/api/assets/fonts)');
 }
-function registerInvoiceFonts(doc: PDFKit.PDFDocument): void {
+export function registerInvoiceFonts(doc: PDFKit.PDFDocument): void {
   const { regular, bold } = invoiceFontPaths();
   doc.registerFont(FONT_REGULAR, regular);
   doc.registerFont(FONT_BOLD, bold);
@@ -127,7 +127,11 @@ function title(invoice: PdfInvoiceShape): string {
     : `${kind} ${invoice.number}`;
 }
 /** Pre-wrap all cells so PDFKit cannot advance only one column to another page. */
-function lines(doc: PDFKit.PDFDocument, text: string, width: number): string[] {
+export function lines(
+  doc: PDFKit.PDFDocument,
+  text: string,
+  width: number,
+): string[] {
   return text.split(/\r?\n/).flatMap((paragraph) => {
     const result: string[] = [];
     let line = '';

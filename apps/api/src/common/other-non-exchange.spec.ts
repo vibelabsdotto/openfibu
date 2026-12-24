@@ -57,6 +57,7 @@ describe('non-taxable-outside-exchange / other-non-exchange', () => {
       'realized-exchange-difference',
       'shareholder-clearing',
       'other-non-exchange',
+      'member-contribution',
     ]);
     expect(requiredTaxFields(item, 'other-non-exchange')).toEqual([
       'tax_subcase',

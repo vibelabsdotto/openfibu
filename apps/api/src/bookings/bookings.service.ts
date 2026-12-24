@@ -52,6 +52,7 @@ import {
   workflowRecordFilter,
   type WorkflowDeleteResult,
 } from '../common/workflow-removal';
+import { writeInitialSphere } from '../nonprofit/sphere-write';
 import { DatabaseService } from '../database/database.service';
 import { NumberRangesService } from '../number-ranges/number-ranges.service';
 import { toEur, toMinor, taxFromNet, formatPlain } from '../money';
@@ -620,8 +621,11 @@ export class BookingsService {
       !/^[a-f0-9]{64}$/.test(input.expected_fingerprint)
     )
       throw new BadRequestException({ error: 'bad_request' });
-    const { expected_fingerprint, idempotency_key, ...original } = input;
-    const requestDigest = kontierungDigest(original);
+    const { expected_fingerprint, idempotency_key, sphere, ...original } =
+      input;
+    const requestDigest = kontierungDigest(
+      sphere ? { ...original, sphere } : original,
+    );
     return this.databaseService.transaction(
       async (tx) => {
         await tx.execute(sql`select journal_lock_tenant(${tenantId()}::uuid)`);
@@ -677,6 +681,7 @@ export class BookingsService {
             amount_eur: formatPlain(draft.amount, 4),
             document_id: document_id ?? undefined,
             rationale: original.rationale,
+            sphere,
           },
           actor,
         );
@@ -1015,7 +1020,7 @@ export class BookingsService {
   }
 
   /** The generic writer also serves kontierung, without a nested commit. */
-  private async createInTransaction(
+  async createInTransaction(
     tx: DbExecutor,
     dto: CreateBookingDto,
     actor: string,
@@ -1120,6 +1125,7 @@ export class BookingsService {
       entityId: id,
       after: { id, type: dto.type, status: 'draft', amount },
     });
+    if (dto.sphere) await writeInitialSphere(tx, id, dto.sphere, actor);
 
     if (!dto.parent_booking_id && lifecycle === 'draft') {
       await this.autoLink(

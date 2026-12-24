@@ -315,7 +315,7 @@ const timestamp = (value: Timestamp): string =>
 
 /** Same root polarity and fixed account sides as BilanzService. UNION also
  * terminates malformed historic cycles; filtering never cuts off an ancestor. */
-function importDirections(tenant: string): SQL {
+export function importDirections(tenant: string): SQL {
   return sql`import_directions(id,direction) as (
     select id,case when amount<0 then -1 else 1 end from bookings
     where tenant_id=${tenant} and posting_kind='import' and reversal_of is null

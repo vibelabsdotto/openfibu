@@ -21,6 +21,7 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { Type } from 'class-transformer';
+import { SPHERE_KEYS, type Sphere } from '../nonprofit/rules';
 
 export class PostingPreviewDto {
   @IsArray()
@@ -112,6 +113,11 @@ export class BookingTaxDto {
 }
 
 export class CreateBookingDto extends BookingTaxDto {
+  /** Bereich gemeinnütziger Organisationen (Tabelle booking_spheres). */
+  @IsOptional()
+  @IsIn([...SPHERE_KEYS])
+  sphere?: Sphere;
+
   @IsOptional()
   @IsUUID()
   document_id?: string;
@@ -192,6 +198,11 @@ export class CreateBookingDto extends BookingTaxDto {
 
 /** Split-Kind: erbt Datum vom Bank-Kopf, wenn keins mitkommt. */
 export class CreateBookingEntryDto extends BookingTaxDto {
+  /** Bereich gemeinnütziger Organisationen (Tabelle booking_spheres). */
+  @IsOptional()
+  @IsIn([...SPHERE_KEYS])
+  sphere?: Sphere;
+
   @IsOptional()
   @IsUUID()
   document_id?: string;
@@ -477,6 +488,11 @@ export class KontierungPreviewDto extends BookingTaxDto {
 }
 
 export class KontierungDto extends KontierungPreviewDto {
+  /** Bereich gemeinnütziger Organisationen (Tabelle booking_spheres). */
+  @IsOptional()
+  @IsIn([...SPHERE_KEYS])
+  sphere?: Sphere;
+
   @IsString()
   @Matches(/^[a-f0-9]{64}$/)
   expected_fingerprint!: string;
