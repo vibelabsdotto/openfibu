@@ -11,5 +11,5 @@ export function openPanelInit(clientId: string) {
     trackOutgoingLinks: true,
     trackAttributes: true,
   };
-  return `window.op={q:[["init",${JSON.stringify(options)}]]}`;
+  return `window.op={q:[["init",${JSON.stringify(options).replaceAll("<", "\\u003c")}]]}`;
 }

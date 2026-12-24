@@ -5,12 +5,8 @@
 FROM node:22-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
-# Resolve against the application manifests, install only web dependencies.
-COPY apps/api/package.json apps/api/package.json
-COPY apps/cli/package.json apps/cli/package.json
-COPY apps/legacy/package.json apps/legacy/package.json
 COPY apps/web/package.json apps/web/package.json
-RUN npm ci --workspace apps/web --no-fund --no-audit
+RUN npm ci --workspace apps/web --omit=peer --no-fund --no-audit
 COPY apps/web ./apps/web
 ARG API_URL=http://localhost:3120
 ARG NEXT_PUBLIC_API_URL
