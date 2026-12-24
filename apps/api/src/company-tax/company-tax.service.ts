@@ -145,7 +145,15 @@ export class CompanyTaxService {
       this.bilanz.trialBalance(addDays(from, -1), true),
       this.bilanz.trialBalance(to, true),
     ]);
-    return { opening: opening.accounts, closing: closing.accounts };
+    const unclear = (issues: typeof closing.draft_issues) =>
+      new Set(issues?.map((issue) => issue.booking_id)).size;
+    return {
+      opening: opening.accounts,
+      closing: closing.accounts,
+      /** Drafts of this period the ledger cannot count yet. */
+      unclear_drafts:
+        unclear(closing.draft_issues) - unclear(opening.draft_issues),
+    };
   }
 
   private async figures(year: number): Promise<YearFigures> {
@@ -238,13 +246,17 @@ export class CompanyTaxService {
     const context = range ? await this.context(range.to) : null;
     if (!range || !context)
       return { year, profile: false as const, forecast: null };
-    const { opening, closing } = await this.period(range.from, range.to);
+    const { opening, closing, unclear_drafts } = await this.period(
+      range.from,
+      range.to,
+    );
     const before = new Map(opening.map((a) => [a.number, a.balance]));
     const eur = (value: number | undefined) =>
       value === undefined ? null : toMinor(value);
     const forecast = taxForecast({
       year,
       founding_year: context.profile.founded_on === range.from,
+      unclear_drafts,
       profile: context.profile,
       form: context.form,
       tax: context.tax,
@@ -310,9 +322,15 @@ function inEur(f: Forecast) {
             .filter((s) => s.amount !== 0)
             .map((s) => ({
               key: s.key,
-              label: s.label,
+              label:
+                s.key === 'net_income' ? 'Bisher gebuchtes Ergebnis' : s.label,
               amount: fromMinor(s.amount),
-              basis: s.basis,
+              // The expected rest of the year is an entry, not a rule.
+              basis: s.key.startsWith('adjustment')
+                ? ''
+                : s.key === 'net_income' && f.corporate_tax === null
+                  ? '§ 7 GewStG'
+                  : s.basis,
             })),
           corporate:
             f.corporate_tax === null

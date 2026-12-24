@@ -953,7 +953,7 @@ export class InvoicesService {
           await new LegalFormsService(this.databaseService).letterhead(
             shape.seller_snapshot,
             today(),
-            exec as DbExecutor,
+            exec,
           )
         )?.missing ?? [];
     return shape;

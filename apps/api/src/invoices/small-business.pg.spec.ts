@@ -228,9 +228,7 @@ describe('small business invoice on PostgreSQL', () => {
       invoices.create(input('800', '2026-12-01'), actor),
     );
     await as(() => invoices.finalize(created.id, actor, pdf));
-    await as(() =>
-      invoices.update(created.id, { status: 'cancelled' } as never, actor),
-    );
+    await as(() => invoices.update(created.id, { status: 'cancelled' }, actor));
     const sum = await db.pool.query(
       'SELECT sum(amount)::int s, count(*)::int n FROM bookings WHERE invoice_id=$1',
       [created.id],

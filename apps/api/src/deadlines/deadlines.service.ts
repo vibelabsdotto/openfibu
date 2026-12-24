@@ -1,4 +1,8 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { writeAudit } from '../common/audit';
 import { masterdataWrite } from '../common/masterdata-history';
@@ -85,6 +89,18 @@ export class DeadlinesService {
   }
 
   async setDone(dto: DeadlineDoneDto) {
+    // Only a date that applies can be done; reopening always works.
+    if (dto.done) {
+      const { deadlines } = await this.list({
+        from: addDays(today(), -731),
+        to: addDays(today(), 1095),
+      });
+      if (!deadlines.some((d) => d.key === dto.key && d.period === dto.period))
+        throw new NotFoundException({
+          error: 'deadline_not_found',
+          message: 'Diesen Termin gibt es für das Unternehmen nicht.',
+        });
+    }
     return masterdataWrite(this.database, async (tx) => {
       const actor = currentTenant().email;
       const read = async () =>

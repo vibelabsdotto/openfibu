@@ -126,6 +126,7 @@ describe('tax forecast', () => {
     return taxForecast({
       year: 2026,
       founding_year: true,
+      unclear_drafts: 0,
       profile: {
         activity,
         charitable: false,

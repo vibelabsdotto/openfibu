@@ -20,6 +20,8 @@ import { toMinor } from '../money';
 export interface ForecastInput {
   year: number;
   founding_year: boolean;
+  /** Drafts that are not in the statements, for example without a tax case. */
+  unclear_drafts: number;
   profile: Pick<
     CompanyProfile,
     'activity' | 'charitable' | 'trade_tax_rate' | 'profit_method'
@@ -187,7 +189,16 @@ export function taxForecast(input: ForecastInput): Forecast {
 
   const assumptions = [
     ...(input.expected_profit === null
-      ? ['Gerechnet mit dem Ergebnis, das bis jetzt gebucht ist.']
+      ? [
+          'Gerechnet mit dem Ergebnis, das bis jetzt gebucht ist.',
+          ...(input.unclear_drafts > 0
+            ? [
+                input.unclear_drafts === 1
+                  ? 'Eine Buchung mit offenen Angaben fehlt darin noch.'
+                  : `${input.unclear_drafts} Buchungen mit offenen Angaben fehlen darin noch.`,
+              ]
+            : []),
+        ]
       : []),
     ...(profile.profit_method === 'balance'
       ? []
