@@ -19,6 +19,8 @@ export interface BookedEntry {
   id: string;
   status: string;
   amount: number;
+  /** Draft written elsewhere, e.g. with the use of the result. */
+  elsewhere?: boolean;
 }
 
 export interface BookingProposal {
@@ -118,9 +120,15 @@ export function bookingProposals(input: ProposalInput): BookingProposal[] {
         : {}),
       ...(entry?.status === 'draft' && entry.amount !== p.amount
         ? {
-            note: 'Der Entwurf hat einen anderen Betrag. Bitte löschen und neu anlegen.',
+            note: entry.elsewhere
+              ? 'Ein Entwurf mit anderem Betrag steht schon, zum Beispiel aus Ergebnis verwenden. Bitte dort stornieren und neu anlegen.'
+              : 'Der Entwurf hat einen anderen Betrag. Bitte löschen und neu anlegen.',
           }
-        : {}),
+        : entry?.status === 'draft' && entry.elsewhere
+          ? {
+              note: 'Steht schon als Entwurf, zum Beispiel aus Ergebnis verwenden. Nicht noch einmal buchen.',
+            }
+          : {}),
       ...(entry && (entry.status === 'draft' || differs)
         ? { booking_id: entry.id }
         : {}),

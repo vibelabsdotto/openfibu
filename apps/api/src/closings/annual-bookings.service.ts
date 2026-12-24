@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { BookingsService } from '../bookings/bookings.service';
+import { masterdataWrite } from '../common/masterdata-history';
 import { currentTenant, tenantId } from '../common/tenant';
 import { DatabaseService } from '../database/database.service';
 import { DocumentsService } from '../documents/documents.service';
@@ -68,27 +69,43 @@ export class AnnualBookingsService {
         buffer: voucher!.content,
       },
     );
-    await this.bookings.create(
-      {
-        type: 'entry',
-        booking_date: proposal.date,
-        coa_id: ids.get(proposal.debit),
-        counter_coa_id: ids.get(proposal.credit),
-        amount_eur: fromMinor(proposal.amount),
-        currency: 'EUR',
-        document_id: document.id,
-        document_number: proposal.document_number,
-        notes: proposal.title,
-        rationale: proposal.reason,
-        posting_kind: 'manual',
-        tax_category: 'non-taxable-outside-exchange',
-        tax_subcase: 'closing-entry',
-        tax_rate_status: 'not-applicable',
-        tax_rate: null,
-        tax_amount_eur: 0,
-        input_tax_deduction: 'not-applicable',
-      },
-      currentTenant().email,
-    );
+    // Same lock as the use of the result: whoever comes second sees the draft
+    // of the first and stops.
+    await masterdataWrite(this.database, async (tx) => {
+      const now = (await this.annual.supported(tx, year)).annual.proposals.find(
+        (p) => p.key === key,
+      );
+      if (now?.status !== 'open' || now.amount !== proposal.amount)
+        throw new ConflictException({
+          error: 'closing_proposal_changed',
+          message:
+            now?.note ??
+            'Der Vorschlag hat sich inzwischen geändert. Bitte neu laden.',
+          booking_id: now?.booking_id,
+        });
+      await this.bookings.createInTransaction(
+        tx,
+        {
+          type: 'entry',
+          booking_date: proposal.date,
+          coa_id: ids.get(proposal.debit),
+          counter_coa_id: ids.get(proposal.credit),
+          amount_eur: fromMinor(proposal.amount),
+          currency: 'EUR',
+          document_id: document.id,
+          document_number: proposal.document_number,
+          notes: proposal.title,
+          rationale: proposal.reason,
+          posting_kind: 'manual',
+          tax_category: 'non-taxable-outside-exchange',
+          tax_subcase: 'closing-entry',
+          tax_rate_status: 'not-applicable',
+          tax_rate: null,
+          tax_amount_eur: 0,
+          input_tax_deduction: 'not-applicable',
+        },
+        currentTenant().email,
+      );
+    });
   }
 }

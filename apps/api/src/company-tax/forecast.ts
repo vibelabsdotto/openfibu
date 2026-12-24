@@ -11,6 +11,7 @@ import type {
 } from '../legal-forms/legal-forms.service';
 import type { TaxProperties } from '../legal-forms/profile';
 import type { LegalForm } from '../legal-forms/types';
+import { CENT, splitByWeights } from '../appropriations/split';
 import { toMinor } from '../money';
 
 /** Tax forecast of a running year. The calculation itself is the one of the
@@ -83,22 +84,21 @@ export function partnerShares(
   );
   if (profit < 0) list = list.filter((p) => p.loss_participation);
   if (list.length === 0) return [];
-  const weights = list.every((p) => (p.share_parts ?? 0) > 0)
-    ? list.map((p) => p.share_parts!)
-    : list.every((p) => p.contribution > 0)
-      ? list.map((p) => p.contribution)
-      : list.map(() => 1);
-  const total = weights.reduce((a, b) => a + b, 0);
-  let rest = profit;
-  return list.map((p, i) => {
-    // Whole cents; the last one takes the rounding difference.
-    const amount =
-      i === list.length - 1
-        ? rest
-        : Math.round((profit * weights[i]) / total / 100) * 100;
-    rest -= amount;
-    return { id: p.id, name: p.name, amount };
-  });
+  // The same weights and cents as the use of the result (appropriations).
+  const weights =
+    list.every((p) => p.share_parts !== null) &&
+    list.some((p) => p.share_parts! > 0)
+      ? list.map((p) => p.share_parts!)
+      : list.some((p) => p.contribution > 0)
+        ? list.map((p) => toMinor(p.contribution))
+        : list.map(() => 1);
+  const total = Math.round(profit / CENT) * CENT || 0;
+  const parts = splitByWeights(total, weights);
+  return list.map((p, i) => ({
+    id: p.id,
+    name: p.name,
+    amount: parts[i].amount,
+  }));
 }
 
 const TAX_STEPS = [

@@ -327,6 +327,36 @@ describe('closing of a founding year', () => {
     expect(closingFacts(skipped)).not.toEqual(closingFacts(frozen));
   });
 
+  it('does not offer the reserve again while the use of the result has a draft', () => {
+    const { facts } = work(founding(PROFIT));
+    const result = composeClosing({
+      ...facts,
+      // The posted reserve is taken back, the draft stands elsewhere.
+      balances: facts.balances.map((a) =>
+        ['7765', '2930'].includes(a.number) ? { ...a, closing: 0 } : a,
+      ),
+      drafts: 1,
+      booked: [
+        ...facts.booked.filter((b) => b.id !== 'ruecklage'),
+        {
+          id: 'elsewhere',
+          status: 'draft',
+          amount: eur(52.37),
+          document_number: `JA${facts.period.year}-RUECKLAGE`,
+          elsewhere: true,
+        },
+      ],
+    });
+    expect(result.proposals).toEqual([
+      expect.objectContaining({
+        key: 'ruecklage',
+        status: 'draft',
+        booking_id: 'elsewhere',
+        amount: eur(52.37),
+      }),
+    ]);
+  });
+
   it('does not hold up a tax because of the draft of another tax', () => {
     const { facts } = work(founding(PROFIT));
     const open = {

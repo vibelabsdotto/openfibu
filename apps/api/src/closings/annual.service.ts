@@ -270,6 +270,32 @@ export class AnnualService {
           and (b.status='posted' or ${workflowRecordFilter('booking', sql`b.id`)})
         order by (b.status='draft'), b.created_at, b.id`,
     );
+    // The use of the result can hold the legal reserve and the resolution
+    // already. Both screens then show the same entries, never a second one.
+    const [reserveDraft] = await rows(
+      sql`select min(b.id::text) as id, sum(b.amount) as amount from bookings b
+        join chart_of_accounts d on d.tenant_id=b.tenant_id and d.id=b.coa_id and d.number='7765'
+        join chart_of_accounts c on c.tenant_id=b.tenant_id and c.id=b.counter_coa_id and c.number='2930'
+        where b.tenant_id=${tid} and b.type='entry' and b.reversal_of is null and b.status='draft'
+          and b.booking_date between ${from}::date and ${to}::date
+          and coalesce(b.document_number,'') not like ${`JA${year}-%`}
+          and ${workflowRecordFilter('booking', sql`b.id`)}`,
+    );
+    const [used] = await rows(
+      sql`select coalesce(sum(b.amount) filter (where c.number like '29%'),0) as other_reserves,
+          coalesce(sum(b.amount) filter (where c.number not like '29%'),0) as distribution
+        from profit_appropriations a
+        join profit_appropriation_bookings l on l.tenant_id=a.tenant_id and l.appropriation_id=a.id
+        join bookings b on b.tenant_id=l.tenant_id and b.id=l.booking_id
+        join chart_of_accounts d on d.tenant_id=b.tenant_id and d.id=b.coa_id and d.number='2970'
+        join chart_of_accounts c on c.tenant_id=b.tenant_id and c.id=b.counter_coa_id
+        where a.tenant_id=${tid} and a.fiscal_year=${year} and a.status='posted' and a.reversal_of is null`,
+    );
+    const booked2970 = {
+      other_reserves: Number(used.other_reserves),
+      distribution: Number(used.distribution),
+    };
+    const resolved = booked2970.other_reserves + booked2970.distribution > 0;
     const locked = await rows(
       sql`select period from accounting_periods where tenant_id=${tid} and locked
         and period between ${from.slice(0, 7)} and ${to.slice(0, 7)} order by period`,
@@ -379,12 +405,25 @@ export class AnnualService {
       vat_special_prepayment:
         profile.vat_extension && profile.vat_period === 'monthly',
       ...vat,
-      booked: booked.map((b) => ({
-        id: String(b.id),
-        status: String(b.status),
-        amount: Number(b.amount),
-        document_number: String(b.document_number),
-      })),
+      booked: [
+        ...booked.map((b) => ({
+          id: String(b.id),
+          status: String(b.status),
+          amount: Number(b.amount),
+          document_number: String(b.document_number),
+        })),
+        ...(typeof reserveDraft.id === 'string'
+          ? [
+              {
+                id: reserveDraft.id,
+                status: 'draft',
+                amount: Number(reserveDraft.amount),
+                document_number: `JA${year}-RUECKLAGE`,
+                elsewhere: true,
+              },
+            ]
+          : []),
+      ],
       locked_periods: locked.map((l) => String(l.period)),
       answers: (inputs.answers ?? {}) as Answers,
       adjustments: inputs.adjustments
@@ -402,8 +441,13 @@ export class AnnualService {
       resolution: resolution
         ? {
             ...resolution,
-            other_reserves: toMinor(resolution.other_reserves),
-            distribution: toMinor(resolution.distribution),
+            // A booked resolution counts, not a second set of figures.
+            ...(resolved
+              ? booked2970
+              : {
+                  other_reserves: toMinor(resolution.other_reserves),
+                  distribution: toMinor(resolution.distribution),
+                }),
           }
         : null,
       items: items.map((i): StoredItem => ({

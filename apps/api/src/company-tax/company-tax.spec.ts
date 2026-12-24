@@ -275,7 +275,7 @@ it('splits the profit by agreed shares, contributions or equally', () => {
       partner('b', null),
       partner('c', null),
     ]),
-  ).toEqual([eur(33.33), eur(33.33), eur(33.34)]);
+  ).toEqual([eur(33.34), eur(33.33), eur(33.33)]);
   expect(
     split(eur(-100), [partner('a', 1), partner('b', 1, 0, false)]),
   ).toEqual([eur(-100)]);
