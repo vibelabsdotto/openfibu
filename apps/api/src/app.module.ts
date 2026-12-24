@@ -16,10 +16,12 @@ import { BilanzModule } from './bilanz/bilanz.module';
 import { BookingsModule } from './bookings/bookings.module';
 import { CategoriesModule } from './categories/categories.module';
 import { ClosingsModule } from './closings/closings.module';
+import { CompanyTaxModule } from './company-tax/company-tax.module';
 import { ContactsModule } from './contacts/contacts.module';
 import { DashboardModule } from './dashboard/dashboard.module';
 import { DatabaseModule } from './database/database.module';
 import { DatabaseService } from './database/database.service';
+import { DeadlinesModule } from './deadlines/deadlines.module';
 import { DocumentsModule } from './documents/documents.module';
 import { EuerModule } from './euer/euer.module';
 import { ExportModule } from './export/export.module';
@@ -53,8 +55,10 @@ import { TenantInterceptor } from './common/tenant.interceptor';
     BookingsModule,
     CategoriesModule,
     ClosingsModule,
+    CompanyTaxModule,
     ContactsModule,
     DashboardModule,
+    DeadlinesModule,
     DocumentsModule,
     EuerModule,
     ExportModule,
