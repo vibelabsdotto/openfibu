@@ -1124,6 +1124,10 @@ export const TAX_CASES: TaxCase[] = [
           'Verrechnung von Forderung und Verbindlichkeit gegenüber dem Gesellschafter',
         ),
         sub(
+          'closing-entry',
+          'Abschlussbuchung: Steuern, Rückstellung, Abgrenzung oder Rücklage',
+        ),
+        sub(
           'other-non-exchange',
           'Sonstiger nicht steuerbarer Vorgang ohne Leistungsaustausch',
           context('reason'),
@@ -1820,6 +1824,49 @@ function otherNonExchangePair(row: TaxCaseRow): boolean {
       counterpart(row.counter_coa_number))
   );
 }
+/** Year-end entries without money and without a supply, DATEV SKR04: income
+ * taxes against provisions or refund claims, provisions against expenses,
+ * deferrals against expenses or revenue (VAT stays with the invoice), and
+ * appropriation of the result against reserves. Never a bank or a personal
+ * account, never revenue against anything but the deferral 3900.
+ */
+const CLOSING_PAIRS_SKR04: ReadonlyArray<
+  readonly [readonly [number, number][], readonly [number, number][]]
+> = [
+  [
+    [[7600, 7649]],
+    [
+      [3020, 3060],
+      [1434, 1435],
+      [1450, 1450],
+    ],
+  ],
+  [[[6000, 6969]], [[3070, 3099]]],
+  [[[1900, 1940]], [[5000, 6969]]],
+  [[[3900, 3900]], [[4000, 4999]]],
+  [
+    [[7730, 7780]],
+    [
+      [2920, 2928],
+      [2930, 2966],
+    ],
+  ],
+];
+function closingPair(row: TaxCaseRow): boolean {
+  if (!sameFramework(row, '04')) return false;
+  const within = (
+    number: string | null | undefined,
+    ranges: readonly [number, number][],
+  ) =>
+    typeof number === 'string' &&
+    /^\d{4}$/.test(number) &&
+    ranges.some(([from, to]) => Number(number) >= from && Number(number) <= to);
+  return CLOSING_PAIRS_SKR04.some(
+    ([a, b]) =>
+      (within(row.coa_number, a) && within(row.counter_coa_number, b)) ||
+      (within(row.coa_number, b) && within(row.counter_coa_number, a)),
+  );
+}
 /** Payroll accrual, DATEV SKR04 (Art.-Nr. 11175): Gehälter, Geschäftsführer-
  * gehälter der GmbH-Gesellschafter, Geschäftsführergehälter; employer social
  * security 6110 only against 3740. Whether a contribution is owed at all
@@ -2277,6 +2324,19 @@ export function taxCaseIssues(row: TaxCaseRow, step: TaxStep): TaxIssue[] {
         add(
           'capital_reversal_reference_required',
           'Ein negativer Betrag benötigt den belegten Stornobezug; ein Nullbetrag ist kein Vorgang.',
+        );
+      return issues;
+    }
+    if (fields.tax_subcase === 'closing-entry') {
+      if (!nonTaxable || row.posting_kind !== 'manual' || !closingPair(row))
+        add(
+          'invalid_closing_entry',
+          'Eine Abschlussbuchung erfordert eine manuelle EUR-Buchung im SKR04 ohne Umsatzsteuer: Ertragsteuern gegen Steuerrückstellung (3020–3060) oder Erstattung (1434, 1435, 1450), Aufwand gegen Rückstellung (3070–3099), Aufwand gegen aktive Abgrenzung (1900), Erlös gegen passive Abgrenzung (3900) oder Rücklagen gegen 7730–7780. Bank- und Personenkonten sind ausgeschlossen.',
+        );
+      if (row.amount === 0 || (row.amount < 0 && !text(row.reversal_of)))
+        add(
+          'closing_entry_reversal_reference_required',
+          'Ein negativer Betrag benötigt den belegten Stornobezug; ein Nullbetrag ist keine Abschlussbuchung.',
         );
       return issues;
     }
