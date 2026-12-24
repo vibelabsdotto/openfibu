@@ -24,7 +24,7 @@ export function useUstva(userId: string, period: string, method: TaxMethod, revi
         }
         return parseUstvaReport(await response.json(),period,method)
   }, error=>error instanceof Error && error.name==="Error" ? error.message : "Die Verbindung wurde unterbrochen. Versuche es erneut.")
-  if (!authorized) return { data: null, error: session.isPending ? null : "Die Anmeldung konnte nicht bestätigt werden. Bitte im ursprünglichen Konto erneut anmelden.", loading: session.isPending, refreshing: session.isPending, identity }
+  if (!authorized) return { data: null, error: session.isPending ? null : "Die Anmeldung konnte nicht bestätigt werden. Bitte im ursprünglichen Konto erneut anmelden.", loading: session.isPending, refreshing: false, identity }
   return {...result,identity}
 }
 
