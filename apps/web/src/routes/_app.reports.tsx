@@ -1,6 +1,4 @@
-import { TaxesPage, type ReportTab } from "@/components/taxes/taxes-page"
-
-const reportTabs: readonly ReportTab[] = ["ustva", "balance", "euer", "z3"]
+import { reportTabs, TaxesPage, type ReportTab } from "@/components/taxes/taxes-page"
 
 /** Letztes abgeschlossenes Quartal 2026, das ist der Zeitraum, der als Nächstes zu melden ist. */
 function defaultPeriod(today: string) {

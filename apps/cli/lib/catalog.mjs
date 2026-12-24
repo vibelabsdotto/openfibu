@@ -17,6 +17,7 @@ import { WORKFLOW_REMOVAL_HELP } from './workflow-removal.mjs';
 import { ADMIN_HELP } from './admin-commands.mjs';
 import { COMPANY_HELP, COMPANY_ROUTES } from './company-commands.mjs';
 import { BANK_HELP, BANK_ROUTES } from './bank-commands.mjs';
+import { APPROPRIATION_HELP, STATEMENTS_HELP } from './appropriation-commands.mjs';
 
 export const VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 export const GLOBAL_FLAGS = ['instance', 'context', 'json', 'help', 'h', 'debug', 'timeout-ms', 'version'];
@@ -26,7 +27,7 @@ export const LOCAL_FLAGS = {
   commands: [], version: [], 'completion bash': [], 'completion zsh': [], 'docs llms': ['full'], doctor: [],
   'context add': ['url', 'scope'], 'context list': ['scope'], 'context use': ['scope'], 'context show': ['scope'], 'context remove': ['scope'],
 };
-const LIST_ALIASES = { booking: 'bookings', document: 'documents', account: 'accounts', contact: 'contacts', category: 'categories', article: 'articles', invoice: 'invoices', quote: 'quotes', reminder: 'reminders', asset: 'assets', skr: 'skr', filing: 'filings', closing: 'closings', 'asset-category': 'asset-categories', period: 'periods', user: 'users', invitation: 'invitations', token: 'tokens', 'number-range': 'number-ranges' };
+const LIST_ALIASES = { booking: 'bookings', document: 'documents', account: 'accounts', contact: 'contacts', category: 'categories', article: 'articles', invoice: 'invoices', quote: 'quotes', reminder: 'reminders', asset: 'assets', skr: 'skr', filing: 'filings', closing: 'closings', appropriation: 'appropriations', 'asset-category': 'asset-categories', period: 'periods', user: 'users', invitation: 'invitations', token: 'tokens', 'number-range': 'number-ranges' };
 export function aliasesFor(handlers) {
   const aliases = { 'invoice-template list': 'invoice-templates', 'invoice-template list-drafts': 'invoice-template drafts', 'reminder add': 'reminder mark', 'tokens ls': 'tokens', 'tokens create': 'token create', 'tokens revoke': 'token revoke' };
   for (const [noun, target] of Object.entries(LIST_ALIASES)) aliases[`${noun} list`] = target;
@@ -55,6 +56,7 @@ const CHOICES = {
   'booking:type': ['bank', 'entry'], 'booking:status': ['draft'],
   'booking:tax-rate-status': TAX_RATE_STATUSES, 'booking:input-tax-deduction': INPUT_TAX_DEDUCTIONS, 'booking:posting-kind': ['manual', 'payment'],
   'booking:lifecycle': BOOKING_LIFECYCLES,
+  'report statements:layout': ['statutory', 'full'],
   'booking journal:origin': ['manual', 'invoice', 'payment', 'asset', 'import', 'correction', 'other'],
   'booking journal:sort': ['booking_date', 'amount', 'document_number'], 'booking journal:direction': ['asc', 'desc'],
   'contact:type': ['customer', 'supplier', 'own', 'insurance', 'other'],
@@ -155,6 +157,13 @@ const NOTES = {
   'reminder preview': REMINDER_HELP,
   'reminder send': REMINDER_HELP,
   'reminder mark': REMINDER_HELP,
+  'report statements': STATEMENTS_HELP,
+  'report capital-accounts': STATEMENTS_HELP,
+  appropriations: APPROPRIATION_HELP,
+  'appropriation show': APPROPRIATION_HELP,
+  'appropriation preview': APPROPRIATION_HELP,
+  'appropriation add': APPROPRIATION_HELP,
+  'appropriation reverse': APPROPRIATION_HELP,
   'period overview': OVERVIEW_HELP,
   'dashboard worklist': OVERVIEW_HELP,
   'invoice preview': PREVIEW_HELP,
@@ -288,7 +297,7 @@ function option(name, command, spec, required) {
   const noun = Object.entries(LIST_ALIASES).find(([, plural]) => plural === group)?.[0] ?? group;
   const choices = spec.choices?.[name] ?? CHOICES[`${command}:${name}`] ?? CHOICES[`${noun}:${name}`] ?? ENUMS[name] ?? (BOOLEAN_VALUES.has(name) ? ['true', 'false'] : undefined);
   const versionHash = command === 'article update' && name === 'expected-version';
-  const type = spec.types?.[name] ? spec.types[name] : BOOLEAN_FLAGS.has(name) ? 'boolean' : name === 'email' || (EMAIL_TO_COMMANDS.includes(command) && name === 'to') ? 'email' : ['cc', 'bcc'].includes(name) && ['invoice send', 'invoice correction send', 'invoice tax-supplement send'].includes(command) ? 'email' : name === 'expected-updated-at' ? 'datetime' : versionHash ? 'string' : INTEGERS.has(name) || spec.integers?.includes(name) ? 'integer' : DECIMALS.has(name) ? 'decimal' : JSON_FLAGS.has(name) ? 'json' : BOOLEAN_VALUES.has(name) || spec.booleans?.includes(name) ? 'boolean-string' : ['url', 'instance'].includes(name) ? 'url' : ['file', 'out', 'token-file', 'password-file', 'logo-path'].includes(name) ? 'path' : /^(?:date|from|to|as-of|service-period-start|service-period-end)$|(?:-at|-date|-until)$/.test(name) ? 'date' : 'string';
+  const type = spec.types?.[name] ? spec.types[name] : BOOLEAN_FLAGS.has(name) ? 'boolean' : name === 'email' || (EMAIL_TO_COMMANDS.includes(command) && name === 'to') ? 'email' : ['cc', 'bcc'].includes(name) && ['invoice send', 'invoice correction send', 'invoice tax-supplement send'].includes(command) ? 'email' : name === 'expected-updated-at' ? 'datetime' : versionHash ? 'string' : INTEGERS.has(name) || spec.integers?.includes(name) ? 'integer' : DECIMALS.has(name) || spec.decimals?.includes(name) ? 'decimal' : JSON_FLAGS.has(name) || spec.json?.includes(name) ? 'json' : BOOLEAN_VALUES.has(name) || spec.booleans?.includes(name) ? 'boolean-string' : ['url', 'instance'].includes(name) ? 'url' : ['file', 'out', 'token-file', 'password-file', 'logo-path'].includes(name) ? 'path' : /^(?:date|from|to|as-of|service-period-start|service-period-end)$|(?:-at|-date|-until)$/.test(name) ? 'date' : 'string';
   const nullable = spec.nullable?.includes(name) || (noun === 'booking' && ['tax-category', 'tax-subcase', 'tax-rate', 'input-tax-deduction-percent', 'input-tax-deduction-basis', 'input-tax-deduction-reason'].includes(name)) || (['invoice add', 'invoice update'].includes(command) && ['delivery-date', 'service-period-start', 'service-period-end'].includes(name));
   const taxSupplementConstraints = !command.startsWith('invoice tax-supplement ') ? {} :
     ['id', 'draft-id', 'supplement-id', 'idempotency-key'].includes(name) ? { format: 'uuid' } :

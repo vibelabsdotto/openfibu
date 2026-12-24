@@ -16,6 +16,7 @@ import { OVERVIEW_HELP } from './overview-commands.mjs';
 import { ADMIN_HELP } from './admin-commands.mjs';
 import { COMPANY_HELP } from './company-commands.mjs';
 import { BANK_HELP } from './bank-commands.mjs';
+import { APPROPRIATION_HELP, STATEMENTS_HELP } from './appropriation-commands.mjs';
 
 export const HANDLERS = {
   bookings: C.cmdBookings,
@@ -69,6 +70,9 @@ HELP.closing = `${ANNUAL_CLOSING_HELP}\n\n${CLOSING_HELP}`;
 HELP.bank = BANK_HELP;
 HELP.company = COMPANY_HELP;
 HELP['legal-forms'] = COMPANY_HELP;
+HELP.appropriation = APPROPRIATION_HELP;
+HELP.appropriations = APPROPRIATION_HELP;
+HELP.report = STATEMENTS_HELP;
 HELP['bank import'] = BANK_HELP;
 HELP['invoice-template'] = INVOICE_TEMPLATE_HELP;
 HELP['invoice service-event'] = MONTHLY_SERVICE_HELP;

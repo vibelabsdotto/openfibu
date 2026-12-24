@@ -19,12 +19,13 @@ import { bookkeepingIssue, type BookkeepingOwner } from "@/lib/bookkeeping-api"
 import { formatMinor } from "@/lib/format"
 import { readEuer, taxReportError, type EuerReport } from "@/lib/tax-reports"
 import { ReportSession } from "./report-session"
+import { profitMethodText, type ActiveForm } from "./use-company-form"
 
-export function EuerSection({ userId, initialYear }: { userId: string; initialYear: number }) {
-  return <ReportSession userId={userId}>{(owner) => <EuerView owner={owner} initialYear={initialYear} />}</ReportSession>
+export function EuerSection({ userId, initialYear, company }: { userId: string; initialYear: number; company?: ActiveForm | null }) {
+  return <ReportSession userId={userId}>{(owner) => <EuerView owner={owner} initialYear={initialYear} company={company} />}</ReportSession>
 }
 
-function EuerView({ owner, initialYear }: { owner: BookkeepingOwner; initialYear: number }) {
+function EuerView({ owner, initialYear, company }: { owner: BookkeepingOwner; initialYear: number; company?: ActiveForm | null }) {
   const [year, setYear] = useState(String(initialYear))
   const [revision, setRevision] = useState(0)
   const validYear = /^\d{4}$/.test(year) && Number(year) > 0
@@ -33,7 +34,7 @@ function EuerView({ owner, initialYear }: { owner: BookkeepingOwner; initialYear
     <Card className={cn("min-w-0 gap-0 pb-0", !validYear && "[&>[data-slot=card-header]]:border-b-0")}>
       <CardHeader className="border-b">
         <CardTitle id="euer-title" className="col-start-1 flex flex-wrap items-center gap-2 hyphens-auto"><h2>Einnahmenüberschussrechnung{validYear ? ` ${year}` : ""}</h2><Badge variant="outline">Für Einnahmen-Überschuss-Rechner</Badge></CardTitle>
-        <CardDescription className="col-start-1">Basis: nur festgeschrieben, nach Zahlungseingang und -ausgang. Kapitalgesellschaften wie UG und GmbH bilanzieren, für sie gilt Bilanz und GuV.</CardDescription>
+        <CardDescription className="col-start-1">Basis: nur festgeschrieben, nach Zahlungseingang und -ausgang. {company ? profitMethodText(company) : "Kapitalgesellschaften wie UG und GmbH bilanzieren, für sie gilt Bilanz und GuV."}</CardDescription>
         <CardAction className="flex items-start gap-2 pt-2 col-start-1 row-span-1 row-start-auto justify-self-start @md/card-header:col-start-2 @md/card-header:row-span-2 @md/card-header:row-start-1 @md/card-header:justify-self-end @md/card-header:pt-0">
           <Field data-invalid={!validYear} className="w-auto gap-1">
             <FieldLabel htmlFor="euer-year" className="sr-only">Kalenderjahr</FieldLabel>

@@ -168,6 +168,8 @@ export function annualStatements(
   balances: readonly AccountBalance[],
   /** Shows the balance profit like the year beside it, § 265 Abs. 2 HGB. */
   asBalanceProfit = false,
+  /** Other legal forms add their own accounts, see legal-forms/statements. */
+  targetOf: (number: string) => LineTarget | undefined = lineTarget,
 ): AnnualStatements {
   const lines = new Map<string, AccountShare[]>();
   const incomeShares = new Map<IncomeKey, AccountShare[]>();
@@ -199,7 +201,7 @@ export function annualStatements(
 
   for (const a of balances) {
     if (a.opening === 0 && a.closing === 0) continue;
-    const target = lineTarget(a.number);
+    const target = targetOf(a.number);
     const account = { number: a.number, name: a.name };
     const movement = a.closing - a.opening;
     if (a.closing % 100 !== 0)

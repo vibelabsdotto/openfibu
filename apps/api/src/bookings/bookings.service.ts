@@ -1014,8 +1014,9 @@ export class BookingsService {
     return this.detail(id);
   }
 
-  /** The generic writer also serves kontierung, without a nested commit. */
-  private async createInTransaction(
+  /** The generic writer also serves kontierung and the appropriation of the
+   * result, without a nested commit. */
+  async createInTransaction(
     tx: DbExecutor,
     dto: CreateBookingDto,
     actor: string,
@@ -1336,72 +1337,92 @@ export class BookingsService {
     actor: string,
     reason = '',
   ): Promise<RetainedBookingShape> {
+    const newHeaderId = await this.databaseService.transaction(
+      async (tx) => {
+        const linked = await tx.execute(
+          sql`select 1 from profit_appropriation_bookings
+            where tenant_id = ${tenantId()} and booking_id = ${id} limit 1`,
+        );
+        if (linked.rows.length)
+          throw new ConflictException({ error: 'use_appropriation_reversal' });
+        return this.reverseInTransaction(tx, id, actor, reason);
+      },
+      { actor, reason },
+    );
+    return this.detail(newHeaderId);
+  }
+
+  /** Protected reversal draft inside the caller's transaction. */
+  async reverseInTransaction(
+    tx: DbExecutor,
+    id: string,
+    actor: string,
+    reason: string,
+  ): Promise<string> {
     if (reason.trim().length < 10)
       throw new BadRequestException({ error: 'reversal_reason_required' });
     const day = todayIso();
-    const newHeaderId = await this.databaseService.transaction(
-      async (tx) => {
-        const header = await this.fetchHeader(id, tx, true);
-        if (!header) throw new NotFoundException({ error: 'not_found' });
-        if (header.status !== 'posted') {
-          throw new ConflictException({ error: 'not_posted' });
-        }
-        if (header.type !== 'entry')
-          throw new ConflictException({ error: 'use_entry_reversal' });
-        await assertPeriodOpen(tx, day);
-        if (header.tax_source_booking_id)
-          throw new ConflictException({ error: 'use_tax_source_reversal' });
-        const current = mapBase(header);
-        const childRes = await tx.execute(
-          sql`select bookings.*, ${capitalDisplayProjection} from bookings where parent_booking_id = ${id} and tenant_id = ${tenantId()} and tax_source_booking_id is null and ${workflowRecordFilter('booking', sql`bookings.id`)} order by created_at asc for update`,
-        );
-        const children = childRes.rows as BookingRow[];
-        // Invoice components and applied bank receipts must use their subledger
-        // correction/refund workflow, never detach a generic negative pair.
-        const sources = [header, ...children];
-        const pending = await tx.execute(sql`select id from bookings
+    const header = await this.fetchHeader(id, tx, true);
+    if (!header) throw new NotFoundException({ error: 'not_found' });
+    if (header.status !== 'posted') {
+      throw new ConflictException({ error: 'not_posted' });
+    }
+    if (header.type !== 'entry')
+      throw new ConflictException({ error: 'use_entry_reversal' });
+    await assertPeriodOpen(tx, day);
+    if (header.tax_source_booking_id)
+      throw new ConflictException({ error: 'use_tax_source_reversal' });
+    const current = mapBase(header);
+    const childRes = await tx.execute(
+      sql`select bookings.*, ${capitalDisplayProjection} from bookings where parent_booking_id = ${id} and tenant_id = ${tenantId()} and tax_source_booking_id is null and ${workflowRecordFilter('booking', sql`bookings.id`)} order by created_at asc for update`,
+    );
+    const children = childRes.rows as BookingRow[];
+    // Invoice components and applied bank receipts must use their subledger
+    // correction/refund workflow, never detach a generic negative pair.
+    const sources = [header, ...children];
+    const pending = await tx.execute(sql`select id from bookings
           where tenant_id=${tenantId()} and reversal_of in (${sql.join(
             sources.map((source) => sql`${source.id}::uuid`),
             sql`, `,
           )}) limit 1`);
-        if (pending.rows.length)
-          throw new ConflictException({ error: 'reversal_exists' });
-        if (sources.some((source) => source.capital_display))
-          throw new ConflictException({
-            error: 'capital_classification_reverse_unsupported',
-          });
-        const applied = await tx.execute(sql`select 1 from invoice_payments
+    if (pending.rows.length)
+      throw new ConflictException({ error: 'reversal_exists' });
+    if (sources.some((source) => source.capital_display))
+      throw new ConflictException({
+        error: 'capital_classification_reverse_unsupported',
+      });
+    const applied = await tx.execute(sql`select 1 from invoice_payments
           where tenant_id = ${tenantId()} and booking_id in (${sql.join(
             sources.map((source) => sql`${source.id}::uuid`),
             sql`, `,
           )}) limit 1`);
-        if (
-          applied.rows.length ||
-          sources.some(
-            (source) =>
-              source.invoice_id ||
-              source.invoice_payment_id ||
-              source.invoice_correction_id ||
-              source.posting_kind?.startsWith('invoice-'),
-          )
-        ) {
-          throw new ConflictException({ error: 'use_invoice_correction' });
-        }
-        for (const child of children) {
-          if (child.status !== 'posted' || child.type !== 'entry') {
-            throw new ConflictException({ error: 'child_not_posted' });
-          }
-        }
-        const journalGroupId = randomUUID();
-        const reverseOne = async (
-          source: Omit<BookingShape, 'status' | 'entries' | 'documents'>,
-          newParentId: string | null,
-          taxSourceId: string | null = null,
-        ): Promise<string> => {
-          assertPostable(source.coa_id, source.counter_coa_id, source.amount);
-          const revId = randomUUID();
-          await tx.execute(
-            sql`insert into bookings (id, tenant_id, type, parent_booking_id, booking_date, tax_date,
+    if (
+      applied.rows.length ||
+      sources.some(
+        (source) =>
+          source.invoice_id ||
+          source.invoice_payment_id ||
+          source.invoice_correction_id ||
+          source.posting_kind?.startsWith('invoice-'),
+      )
+    ) {
+      throw new ConflictException({ error: 'use_invoice_correction' });
+    }
+    for (const child of children) {
+      if (child.status !== 'posted' || child.type !== 'entry') {
+        throw new ConflictException({ error: 'child_not_posted' });
+      }
+    }
+    const journalGroupId = randomUUID();
+    const reverseOne = async (
+      source: Omit<BookingShape, 'status' | 'entries' | 'documents'>,
+      newParentId: string | null,
+      taxSourceId: string | null = null,
+    ): Promise<string> => {
+      assertPostable(source.coa_id, source.counter_coa_id, source.amount);
+      const revId = randomUUID();
+      await tx.execute(
+        sql`insert into bookings (id, tenant_id, type, parent_booking_id, booking_date, tax_date,
               coa_id, counter_coa_id, tax_amount, amount, currency,
               ${taxInsertColumns}, posting_kind,
               contact_id, category_id, document_number, foreign_iban, notes,
@@ -1416,75 +1437,71 @@ export class BookingsService {
               ${source.notes === '' ? 'Storno' : `Storno: ${source.notes}`},
               'draft', null, ${source.id}, ${taxSourceId},
               'period-lock-v1', ${journalGroupId})`,
-          );
-          await writeAudit(tx, {
-            actor,
-            action: 'booking.reversal.draft',
-            entity: 'booking',
-            entityId: revId,
-            reason,
-            before: source,
-            after: {
-              id: revId,
-              reversal_of: source.id,
-              status: 'draft',
-              journal_draft_version: 'period-lock-v1',
-              journal_group_id: journalGroupId,
-              tax_source_booking_id: taxSourceId,
-            },
-          });
-          await tx.execute(
-            sql`insert into booking_documents (booking_id, document_id, tenant_id)
+      );
+      await writeAudit(tx, {
+        actor,
+        action: 'booking.reversal.draft',
+        entity: 'booking',
+        entityId: revId,
+        reason,
+        before: source,
+        after: {
+          id: revId,
+          reversal_of: source.id,
+          status: 'draft',
+          journal_draft_version: 'period-lock-v1',
+          journal_group_id: journalGroupId,
+          tax_source_booking_id: taxSourceId,
+        },
+      });
+      await tx.execute(
+        sql`insert into booking_documents (booking_id, document_id, tenant_id)
             select ${revId}, document_id, tenant_id from booking_documents
             where booking_id = ${source.id} and tenant_id = ${tenantId()}`,
-          );
-          if (!taxSourceId) {
-            // Reverse the persisted tax legs exactly, not a newly calculated
-            // account plan. Their originals remain posted until period lock.
-            const components = await tx.execute(sql`select * from bookings
+      );
+      if (!taxSourceId) {
+        // Reverse the persisted tax legs exactly, not a newly calculated
+        // account plan. Their originals remain posted until period lock.
+        const components = await tx.execute(sql`select * from bookings
               where tenant_id=${tenantId()} and tax_source_booking_id=${source.id}::uuid
               order by id for update`);
-            for (const component of components.rows as BookingRow[]) {
-              if (component.status !== 'posted' || component.reversed_by)
-                throw new ConflictException({
-                  error: 'tax_component_reversal_source_invalid',
-                });
-              const componentParent = source.tax_category?.startsWith('rc-')
-                ? null
-                : newParentId;
-              await reverseOne(mapBase(component), componentParent, revId);
-            }
-            // Only manual core tax cases carry tax legs. Payments, capital and
-            // exchange differences have none; their component plan is empty by
-            // design and must not block the reversal.
-            const carriesComponents =
-              components.rows.length > 0 ||
-              (source.posting_kind === 'manual' &&
-                [
-                  'domestic-sale',
-                  'domestic-purchase',
-                  'rc-incoming-eu-service',
-                  'rc-incoming-foreign-service',
-                ].includes(source.tax_category ?? ''));
-            if (
-              carriesComponents &&
-              !(await taxComponentsValid(tx, tenantId(), revId))
-            )
-              throw new ConflictException({
-                error: 'tax_components_incomplete',
-              });
-          }
-          return revId;
-        };
-        const createdHeaderId = await reverseOne(current, null);
-        for (const child of children) {
-          await reverseOne(mapBase(child), createdHeaderId);
+        for (const component of components.rows as BookingRow[]) {
+          if (component.status !== 'posted' || component.reversed_by)
+            throw new ConflictException({
+              error: 'tax_component_reversal_source_invalid',
+            });
+          const componentParent = source.tax_category?.startsWith('rc-')
+            ? null
+            : newParentId;
+          await reverseOne(mapBase(component), componentParent, revId);
         }
-        return createdHeaderId;
-      },
-      { actor, reason },
-    );
-    return this.detail(newHeaderId);
+        // Only manual core tax cases carry tax legs. Payments, capital and
+        // exchange differences have none; their component plan is empty by
+        // design and must not block the reversal.
+        const carriesComponents =
+          components.rows.length > 0 ||
+          (source.posting_kind === 'manual' &&
+            [
+              'domestic-sale',
+              'domestic-purchase',
+              'rc-incoming-eu-service',
+              'rc-incoming-foreign-service',
+            ].includes(source.tax_category ?? ''));
+        if (
+          carriesComponents &&
+          !(await taxComponentsValid(tx, tenantId(), revId))
+        )
+          throw new ConflictException({
+            error: 'tax_components_incomplete',
+          });
+      }
+      return revId;
+    };
+    const createdHeaderId = await reverseOne(current, null);
+    for (const child of children) {
+      await reverseOne(mapBase(child), createdHeaderId);
+    }
+    return createdHeaderId;
   }
 
   /** Split-Kind anlegen (erbt Datum vom Bank-Kopf, wenn keins mitkommt). */

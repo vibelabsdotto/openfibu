@@ -143,6 +143,7 @@ const PARTNER_APPROPRIATION = [
   need(7751, 'Entnahmen aus gesamthänderisch gebundenen Rücklagen'),
   need(7781, 'Einstellungen in gesamthänderisch gebundene Rücklagen'),
   need(7800, 'Ergebnisanteile der Gesellschafter'),
+  need(6028, 'Vergütungen an Mitunternehmer'),
 ];
 const CHARITABLE_RESERVES = [
   need(2035, 'Zweckgebundene Rücklagen'),

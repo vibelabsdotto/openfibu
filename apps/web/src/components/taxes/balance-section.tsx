@@ -14,20 +14,26 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import type { BookkeepingOwner } from "@/lib/bookkeeping-api"
 import { formatDate, formatMinor } from "@/lib/format"
 import { readBalanceReports, taxReportError, type BalanceGroup, type BalanceSheet, type IncomeStatement } from "@/lib/tax-reports"
+import { FormStatementsView } from "./form-statements"
 import { ReportSession } from "./report-session"
+import type { ActiveForm } from "./use-company-form"
 
 const berlinToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Berlin", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date())
 
-export function BalanceSection({ userId, initialYear }: { userId: string; initialYear: number }) {
-  return <ReportSession userId={userId}>{(owner) => <BalanceView owner={owner} initialYear={initialYear} />}</ReportSession>
+/** Laufendes Jahr: Stand heute. Abgelaufene Jahre: Bilanzstichtag 31.12. */
+const reportDay = (year: number) => { const today = berlinToday(); return `${year}-12-31` < today ? `${year}-12-31` : today }
+
+export function BalanceSection({ userId, initialYear, company }: { userId: string; initialYear: number; company: ActiveForm | null | undefined }) {
+  return <ReportSession userId={userId}>{(owner) => company === undefined ? <div role="status" aria-label="Bilanz und GuV werden geladen"><Skeleton className="h-64 w-full" /></div>
+    : company ? <FormStatementsView owner={owner} company={company} initialYear={initialYear} general={(year, retry) => <BalanceResult key={year} owner={owner} year={year} asOf={reportDay(year)} onRetry={retry} />} />
+      : <BalanceView owner={owner} initialYear={initialYear} />}</ReportSession>
 }
 
 function BalanceView({ owner, initialYear }: { owner: BookkeepingOwner; initialYear: number }) {
   const [year, setYear] = useState(initialYear)
   const [revision, setRevision] = useState(0)
   const today = berlinToday()
-  // Laufendes Jahr: Stand heute. Abgelaufene Jahre: Bilanzstichtag 31.12.
-  const asOf = `${year}-12-31` < today ? `${year}-12-31` : today
+  const asOf = reportDay(year)
   return <section className="flex min-w-0 flex-col gap-5" aria-labelledby="balance-title">
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div className="flex min-w-0 flex-col gap-1">

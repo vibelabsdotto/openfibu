@@ -67,6 +67,10 @@ Buchungen und Originale:
 Auswertung und Export:
   report trial-balance | ledger | balance-sheet | income-statement
          statutory-reserve | account-statement | asset-register
+  report statements --year YYYY [--layout full]        Bilanz und GuV je Rechtsform
+  report capital-accounts --year YYYY [--format csv --out <datei>]
+  appropriations --year YYYY | appropriation preview --year YYYY [--distribution <eur>]
+  appropriation add | show | reverse   Ergebnis verwenden, erst prüfen, dann buchen
   dashboard | euer | ustva preview --month YYYY-MM | open-items
   ustva export --month 2026-Q3 --tax-state SN --out <datei.xml> [--allow-drafts]
          ELSTER-XML für Mein ELSTER (XML-Import), schreibfrei, keine Übermittlung

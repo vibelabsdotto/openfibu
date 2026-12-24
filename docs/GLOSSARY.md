@@ -132,6 +132,10 @@ Rechnungsbetrag, bereits buchhalterisch realisierter Betrag und Zahlungsstand si
 - **Mappe:** alles, was ein Empfänger braucht, mit Ort, Frist, Zugang und Schritten.
 - **Einreichung:** Vermerk, dass eine Mappe außerhalb von OpenFibu abgegeben wurde, mit Datum, Beleg und den eingereichten Dateien. Sie ist keine Bestätigung der Behörde.
 
+**Kapitalkonto** zeigt, was einer Person am Unternehmen gehört: Einlagen, Entnahmen und Ergebnisanteil. Das **Verrechnungskonto** eines Kommanditisten ist davon getrennt und eine Schuld der Gesellschaft. **Einlage** und **Entnahme** sind keine Umsätze.
+
+**Ergebnisverwendung** ist die Entscheidung, was mit dem Gewinn oder Verlust eines Geschäftsjahres geschieht: Rücklage, Anteile der Gesellschafter, Ausschüttung oder Vortrag. Sie besteht aus mehreren Buchungen und wird nur als Ganzes gebucht und storniert. Der **Beschluss** ist ihr Beleg. Ein Vorschlag ist noch keine Verwendung.
+
 ## Zusammenspiel
 
 Es gibt keine verbindliche Reihenfolge für die Erfassung in der Software. Häufig liegt zunächst eine Rechnung vor, später die Zahlung. Die Banktransaktion kann aber auch vor dem zugehörigen Beleg importiert werden.

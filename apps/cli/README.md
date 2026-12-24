@@ -233,6 +233,8 @@ Anlagekonten und rechtliche Eignung sind explizite Eingaben für `asset add`: `-
 - `document add <datei> --date YYYY-MM-DD` lädt Originalbytes hoch. Ohne Datum verwendet die CLI das lokale heutige Datum. `document download --id <id> --out <datei>` verwendet `/:id/file`, nicht die Metadatenroute.
 - `invoice update` und `quote update` unterstützen Positionen, Snapshots, Lieferdatum, Käuferreferenz und Status. EUR-Werte und Positionsmengen bleiben Dezimalstrings. Finalisierung, Zahlung, Versand und Original-PDF/XML sind eigene Befehle.
 - `report` deckt SuSa, Kontenblatt, Bilanz, GuV, gesetzliche Rücklage, Kontennachweis und Anlagenverzeichnis ab. `report account-statement --format csv` verlangt `--out`. EÜR, Dashboard, offene Posten und UStVA-Vorschau bleiben separate Berichte.
+- `report statements --year YYYY` liest Bilanz und GuV in der Gliederung der Rechtsform, `report capital-accounts --year YYYY [--format csv --out <datei>]` die Kapitalkonten je Person.
+- `appropriation preview --year YYYY` prüft die Ergebnisverwendung ohne zu schreiben. `appropriation add` bucht dieselben Angaben mit `--expected-fingerprint` und `--idempotency-key`, `appropriation reverse <id> --reason` nimmt alles zurück. `appropriations --year YYYY` listet sie.
 - `export z3` speichert das vollständige GoBD-JSON-Bundle samt Manifest und Teilen.
 
 `commands --json` zeigt den CLI-Befehlskatalog. Listen reichen `--page`, `--limit`, `--sort`, `--order`, `--search`, `--filters` weiter. Ob die API diese Optionen ausführt, muss am jeweiligen Endpunkt geprüft werden. Die CLI erfindet keine Paging-Ergebnisse und lädt nicht implizit alle Seiten.

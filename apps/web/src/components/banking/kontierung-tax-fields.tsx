@@ -59,6 +59,8 @@ function countryName(code: string): string | null {
   if (!/^[A-Z]{2}$/.test(code)) return null
   try { const name = regionNames?.of(code); return name && name !== code ? name : null } catch { return null }
 }
+/** Only what fits the legal form, and whatever is already chosen. */
+const offered = (item: { id: string; offered?: boolean }, current: string) => item.offered !== false || item.id === current
 const rateLabel = (rate: number) => `${String(rate).replace(".", ",")} %`
 function contextValue(key: string, raw: string): { value?: string; problem?: string } {
   const kind = CONTEXT[key]
@@ -82,11 +84,13 @@ function decimal(value: string, label: string, max?: number): { value?: number; 
 
 /** Only an SKR04 bank account against bank, transit, capital, payables, a
  * five-digit personal account or a settlement account (shareholder 1307/3510,
- * payroll 3720/3730/3740, VAT prepayment 3820) is a pure payment (server rule
+ * loans, dividends and settlements with owners 2020–2029, 2070–2079, 3519,
+ * 3635, 3645, 3650, 3760, payroll 3720/3730/3740, VAT prepayment 3820, income
+ * taxes 1435/1450/3035/3040) is a pure payment (server rule
  * paymentPair). */
 export function isPaymentPair(debit: string, credit: string): boolean {
   const bank = (number: string) => /^18\d{2}$/.test(number)
-  const counterpart = (number: string) => /^[1-9]\d{4}$/.test(number) || bank(number) || ["1298", "1360", "1460", "3300", "1307", "3510", "3720", "3730", "3740", "3820"].includes(number)
+  const counterpart = (number: string) => /^[1-9]\d{4}$/.test(number) || bank(number) || ["1298", "1360", "1460", "3300", "1307", "3510", "3720", "3730", "3740", "3820", "1435", "1450", "3035", "3040", "3519", "3635", "3645", "3650", "3760"].includes(number) || /^20[27]\d$/.test(number)
   return debit !== credit && ((bank(debit) && counterpart(credit)) || (bank(credit) && counterpart(debit)))
 }
 
@@ -107,8 +111,8 @@ export function deriveTax(input: TaxInput, catalog: TaxCaseCatalog | null, posti
   const selected = catalog?.cases.find((item) => item.id === input.taxCategory)
   if (!selected) return { ...emptyDerived, fields: { ...noTax, tax_rate_status: "unknown", input_tax_deduction: "unknown" }, taxDate, missing: [catalog ? "Steuerfall" : "Steuerfallkatalog"] }
   const missing: string[] = []
-  const subcaseOptions = selected.subcases.map((item) => ({ value: item.id, label: item.label }))
-  const subcase = selected.subcases.length === 1 ? selected.subcases[0].id : selected.subcases.some((item) => item.id === input.taxSubcase) ? input.taxSubcase : ""
+  const subcaseOptions = selected.subcases.filter((item) => offered(item, input.taxSubcase)).map((item) => ({ value: item.id, label: item.label }))
+  const subcase = subcaseOptions.length === 1 ? subcaseOptions[0].value : selected.subcases.some((item) => item.id === input.taxSubcase) ? input.taxSubcase : ""
   const required = [...new Set([...selected.required_fields, ...(selected.subcases.find((item) => item.id === subcase)?.required_fields ?? [])])]
   if (!subcase && required.includes("tax_subcase")) missing.push("Unterfall")
 
@@ -220,7 +224,7 @@ export function KontierungTaxFields({ value, derived, catalog, postingKind, disa
     <FieldDescription>Reine Zahlung zwischen Bank und Bestandskonto. Dafür fällt keine Steuer an.</FieldDescription>
   </FieldSet>
   const { selected } = derived
-  const caseOptions = [{ value: "", label: catalog ? "Steuerfall wählen" : "Steuerfälle werden geladen" }, ...(catalog?.cases ?? []).map((item) => ({ value: item.id, label: item.support.posting ? item.label : `${item.label} (noch nicht buchbar)` }))]
+  const caseOptions = [{ value: "", label: catalog ? "Steuerfall wählen" : "Steuerfälle werden geladen" }, ...(catalog?.cases ?? []).filter((item) => offered(item, value.taxCategory)).map((item) => ({ value: item.id, label: item.support.posting ? item.label : `${item.label} (noch nicht buchbar)` }))]
   const singleRate = derived.rateOptions.length === 1 && derived.rateChoice !== "custom" ? derived.rateOptions[0] : null
   const singleDeduction = derived.deductionOptions.length === 1 ? derived.deductionOptions[0] : null
   const setContext = (key: string, next: string) => onChange({ context: { ...value.context, [key]: next } })

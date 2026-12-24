@@ -64,6 +64,9 @@ Seitenleiste: Übersicht, Rechnungen, Belege, Umsätze, Buchhaltung, Steuern, Ko
 | --- | --- | --- | --- |
 | Umsatzsteuervoranmeldung (Tab Umsatzsteuer, Standard) mit Monats- oder Quartalswahl, Prüfung, Abgabe | `/reports`, `components/taxes/ustva-table.tsx`, `ustva-review.tsx`, `ustva-filing.tsx` | Login | Zeitraum wählbar; Tabelle zeigt Kennzahlen; Prüfung nennt fehlende Voraussetzungen; Abgabeakte wird nicht still ersetzt |
 | Bilanz und GuV (`?tab=balance`), mit Profil nur bei Bilanz | `balance-section.tsx` | Login | Werte stimmen mit `openfibu --json reports` überein |
+| Bilanz und GuV je Rechtsform (`?tab=balance`, mit Profil) | `form-statements.tsx` | Login | Eigenkapital und Texte passen zur Form; Geschäftsjahr und Rumpfjahr stimmen; Aktiva gleich Passiva; Jahre vor dem ersten Stand zeigen die allgemeine Gliederung; Druck zeigt nur den Bericht |
+| Kapitalkonten (`?tab=capital`, nur Formen mit Kapital je Person) | `capital-accounts-section.tsx` | Login | Ende eines Jahres ist Anfang des nächsten; CSV gleich `openfibu report capital-accounts` |
+| Ergebnis verwenden (`?tab=appropriation`, mit Profil) | `appropriation-section.tsx`, `appropriation-drawer.tsx`, `appropriation-reverse-drawer.tsx` | Login, Buchen nur Inhaber | Prüfen schreibt nichts; geänderte Angaben verlangen neue Prüfung; nach dem Buchen steht das Jahr auf null; Storno nimmt alles zurück |
 | EÜR (`?tab=euer`), mit Profil nur ohne Bilanz | `euer-section.tsx` | Login | Summen stimmen mit `openfibu --json` EÜR-Ausgabe überein |
 | Z3-Export (`?tab=z3`) | `z3-export-section.tsx` | Login | Export startet und liefert Datei oder maschinenlesbaren Ablehnungsgrund |
 
@@ -125,6 +128,7 @@ Gleicher Fachvertrag wie Web und CLI, definiert in `docs/CONTRACT.md`. Abnahme: 
 | Bank | `bank-accounts`, `banking` | Owner-Token read/write für Status, Verbindungen, Sync mit hinterlegten Zugangsdaten, Freigabe-Polling, Importe und Commit; Zugangsdaten, Einrichtung, Kontenzuordnung und TAN nur Web-Session |
 | Buchhaltung | `bookings`, `assets`, `periods`, `closings` | Token write, Sperren Admin |
 | Steuern und Berichte | `ustva`, `zm`, `euer`, `reports`, `filings`, `export`, `dashboard`, `stats` | Token read |
+| Ergebnisverwendung | `appropriations` | Token read, Prüfen und Buchen Owner-Token write und admin |
 | Zugriff | `users`, `tokens`, Auth (Better Auth), `GET /health`, `GET /v1` | Session bzw. Token |
 
 ## CLI (`apps/cli`, Befehl `openfibu`)
