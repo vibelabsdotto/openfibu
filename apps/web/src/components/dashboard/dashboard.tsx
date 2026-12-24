@@ -14,6 +14,7 @@ import { CustomerRanking, OutstandingInvoices } from "./invoice-cards"
 import { TaxOverview } from "./tax-overview"
 import { BankOverview } from "./bank-cards"
 import { SetupChecklist, WorkQueue } from "./work-queue"
+import { useCompanyForm } from "@/lib/company-form"
 import type { DashboardWorklist } from "./dashboard-worklist"
 import type { InvoiceSummary } from "./invoice-summary"
 import {
@@ -52,6 +53,7 @@ export function Dashboard({
     refresh()
   }
 
+  const taxFree = !!useCompanyForm(userId)?.taxFree
   const common = { today, revision, retry: refresh, worklist }
   const invoiceProps = { today, retry: refresh, resource: invoices }
 
@@ -98,8 +100,8 @@ export function Dashboard({
         revision={revision}
         retry={refresh}
       />
-      <div className="grid min-w-0 gap-5 lg:grid-cols-2">
-        <TaxOverview {...common} />
+      <div className="grid min-w-0 gap-5 lg:grid-cols-2 lg:[&>*:only-child]:col-span-2">
+        {!taxFree && <TaxOverview {...common} />}
         <CustomerRanking {...invoiceProps} />
       </div>
       {creation && <OverlaySuspense>{creation.kind === "invoice" ? (

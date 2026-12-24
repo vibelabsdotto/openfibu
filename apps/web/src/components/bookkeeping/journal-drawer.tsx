@@ -12,6 +12,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Item, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle } from "@/components/ui/item"
 import { Separator } from "@/components/ui/separator"
 import { toast } from "@/components/ui/toast"
+import { BookingSphere } from "@/components/nonprofit/sphere-field"
 import { bookkeepingIssue, lifecycleLabels, originLabels, ownerKey, validJournal, type BookkeepingAccount, type BookkeepingOwner, type BookkeepingSource, type JournalDetail } from "@/lib/bookkeeping-api"
 import { bookingText, postingKindLabel } from "@/lib/booking-labels"
 import { formatDate, formatDateTime, formatMinor, formatMonth } from "@/lib/format"
@@ -129,6 +130,7 @@ function JournalDrawerContent({ owner, bookingId, opener, onClosed, onSaved }: P
           <Fact label="Erfasst"><span className="tabular-nums">{formatDateTime(row.created_at)}</span></Fact>
           {row.posted_at && <Fact label="Festgeschrieben"><span className="tabular-nums">{formatDateTime(row.posted_at)}</span></Fact>}
         </dl>
+        <BookingSphere owner={owner} bookingId={row.id} />
         {row.rationale?.trim() && <section className="flex min-w-0 flex-col gap-1 text-sm" aria-label="Herleitung"><h3 className="font-medium">Herleitung</h3><p className="whitespace-pre-wrap break-words text-muted-foreground">{row.rationale}</p></section>}
         {row.capital_classification_id && <Alert role="note"><AlertTitle>Gesonderte Kapital-Klassifikation</AlertTitle><AlertDescription>Für diese Buchung gilt eine eigene Kapital-Einordnung. Die ursprüngliche Buchung bleibt unverändert.</AlertDescription></Alert>}
         {row.issues.length > 0 && <section className="flex flex-col gap-2" aria-label="Prüfhinweise"><h3 className="text-sm font-medium">{row.issues.length === 1 ? "1 Prüfhinweis" : `${row.issues.length} Prüfhinweise`}</h3><ItemGroup className="gap-2">{row.issues.map((issue, index) => <Item key={`${issue.code}:${index}`} variant="outline" size="sm"><ItemMedia variant="icon" className="text-muted-foreground"><CircleAlertIcon /></ItemMedia><ItemContent className="min-w-0"><ItemDescription className="line-clamp-none text-foreground">{bookkeepingIssue(issue.code)}</ItemDescription></ItemContent></Item>)}</ItemGroup></section>}

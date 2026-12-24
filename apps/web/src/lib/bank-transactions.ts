@@ -1,6 +1,7 @@
 import { type JournalGeneration } from "@/lib/bookkeeping-api"
 import { documentAmountMinor } from "@/lib/documents"
 import { sameTaxFields, validTaxFields, type TaxFields } from "@/lib/tax-model"
+import { type Sphere } from "@/lib/nonprofit"
 import { type RemovalBlockSource } from "@/lib/removal-api"
 
 /**
@@ -155,6 +156,8 @@ export type KontierungPayload = {
   document_id: string | null
   /** Herleitung (Begründung, Kursrechnung). Nur beim Speichern gesendet; zählt zur Wiederholung, nicht zum Fingerprint. */
   rationale?: string
+  /** Bereich bei gemeinnützigen Körperschaften. Nur beim Speichern gesendet, wie die Herleitung. */
+  sphere?: Sphere
 } & Omit<TaxFields, "tax_model_version" | "tax_rule_version">
 
 /** Höchstlänge der Herleitung laut API (`bookings.rationale`). */

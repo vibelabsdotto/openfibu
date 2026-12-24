@@ -11,13 +11,17 @@ import {
   ChartNoAxesCombinedIcon,
   ContactRoundIcon,
   FileTextIcon,
+  HeartHandshakeIcon,
+  LandmarkIcon,
   LayoutDashboardIcon,
   ReceiptTextIcon,
   SettingsIcon,
+  UsersIcon,
 } from "lucide-react"
 import { LegalLinks } from "@/components/legal-links"
 import { NavUser } from "@/components/nav-user"
 import { OpenFibuLogo } from "@/components/openfibu-logo"
+import { useCompanyForm } from "@/lib/company-form"
 import type { SessionUser } from "@/lib/server-auth"
 import { Kbd } from "@/components/ui/kbd"
 import {
@@ -82,6 +86,13 @@ function useIdlePages() {
 export function AppSidebar({ user, ...props }: React.ComponentProps<typeof Sidebar> & { user: SessionUser }) {
   const pathname = usePathname()
   useIdlePages()
+  const company = useCompanyForm(user.id)
+  const items = [
+    ...navigation,
+    ...(company?.charitable ? [{ href: "/nonprofit", label: "Gemeinnützigkeit", icon: HeartHandshakeIcon }] : []),
+    ...(company?.memberRole ? [{ href: "/members", label: company.memberRole.label_plural, icon: UsersIcon }] : []),
+    ...(company?.publicBody ? [{ href: "/public-business", label: "Betrieb", icon: LandmarkIcon }] : []),
+  ]
   const { state, isMobile, openMobile, setOpenMobile } = useSidebar()
   const apple = useIsApplePlatform()
   const collapsed = !isMobile && state === "collapsed"
@@ -134,7 +145,7 @@ export function AppSidebar({ user, ...props }: React.ComponentProps<typeof Sideb
           <SidebarGroup>
             <SidebarGroupContent>
               <SidebarMenu>
-                {navigation.map((item) => (
+                {items.map((item) => (
                   <SidebarMenuItem key={item.href}>
                     <SidebarMenuButton
                       isActive={isActive(item.href)}

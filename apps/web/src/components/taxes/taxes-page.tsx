@@ -22,6 +22,7 @@ import { useUstva, useUstvaYears } from "./use-ustva"
 import { FilingBadge } from "./ustva-filing"
 import { UstvaReview } from "./ustva-review"
 import { UstvaTable } from "./ustva-table"
+import { useCompanyForm } from "@/lib/company-form"
 import { Z3ExportSection } from "./z3-export-section"
 
 export const reportTabs = ["ustva", "balance", "euer", "z3"] as const
@@ -37,7 +38,10 @@ function periodLabel(period: string) {
 
 export function TaxesPage({ userId, initialYear, initialTab, initialPeriod }: { userId: string; initialYear: number; initialTab: ReportTab; initialPeriod: string }) {
   const urlFilters=useFilters()
-  const [tab, setTab] = useState<ReportTab>(initialTab)
+  const [chosenTab, setTab] = useState<ReportTab>(initialTab)
+  // Without VAT and taxes on profit only the export for the tax audit is left.
+  const taxFree = !!useCompanyForm(userId)?.taxFree
+  const tab = taxFree ? "z3" : chosenTab
   const [period, setPeriod] = useState(initialPeriod)
   const [method, setMethod] = useState<TaxMethod>("soll")
   const [comparing, setComparing] = useState(!period.includes("Q"))
@@ -92,14 +96,14 @@ export function TaxesPage({ userId, initialYear, initialTab, initialPeriod }: { 
     <div className="mx-auto flex w-full max-w-7xl flex-col gap-6 p-4 md:p-8">
       <header className="flex flex-col gap-2">
         <h1 className="text-2xl font-semibold tracking-tight">Steuern</h1>
-        <p className="text-sm text-muted-foreground">Umsatzsteuer melden, Bilanz und GuV prüfen und Daten für die Betriebsprüfung exportieren.</p>
+        <p className="text-sm text-muted-foreground">{taxFree ? "Daten für die Betriebsprüfung exportieren." : "Umsatzsteuer melden, Bilanz und GuV prüfen und Daten für die Betriebsprüfung exportieren."}</p>
       </header>
       <Tabs value={tab} onValueChange={(next) => { if (reportTabs.includes(next as ReportTab)) { setTab(next as ReportTab); navigate(next as ReportTab) } }} className="min-w-0 gap-6">
         <div className="min-w-0 border-b pb-1">
           <TabsList variant="line" className="h-auto! max-w-full flex-wrap justify-start px-0" aria-label="Steuerbereiche">
-            <TabsTrigger value="ustva" className="h-auto flex-none">Umsatzsteuer</TabsTrigger>
+            {!taxFree && <><TabsTrigger value="ustva" className="h-auto flex-none">Umsatzsteuer</TabsTrigger>
             <TabsTrigger value="balance" className="h-auto flex-none">Bilanz und GuV</TabsTrigger>
-            <TabsTrigger value="euer" className="h-auto flex-none">EÜR</TabsTrigger>
+            <TabsTrigger value="euer" className="h-auto flex-none">EÜR</TabsTrigger></>}
             <TabsTrigger value="z3" className="h-auto flex-none">Z3-Export</TabsTrigger>
           </TabsList>
         </div>

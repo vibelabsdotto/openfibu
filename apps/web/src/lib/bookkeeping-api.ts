@@ -17,10 +17,13 @@ export type BookkeepingAccount = { id: string; number: string; name: string }
 export type BookkeepingDocumentRef = { id: string; number: string | null; filename: string | null; date: string | null }
 export type BookkeepingSource = { kind: "invoice" | "booking" | "bank" | "asset" | "document" | "import"; id: string; label: string }
 export const bookkeepingId = (value: unknown): value is string => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)
+/** German sentence the API sends with its own error codes; framework texts are not shown. */
+const errorDetail = (data: { error?: unknown; message?: unknown } | null) =>
+  typeof data?.error === "string" && /^[a-z0-9_]+$/.test(data.error) && typeof data.message === "string" ? data.message : null
 export const ownerKey = (owner: BookkeepingOwner) => JSON.stringify([owner.userId, owner.tenantId, owner.sessionId])
 export class BookkeepingUiError extends Error {}
 export class BookkeepingApiError extends Error {
-  constructor(public status: number, public code: string) { super(code) }
+  constructor(public status: number, public code: string, public detail: string | null = null) { super(code) }
 }
 const messages: Record<string, string> = {
   ...taxModelIssueLabels,
@@ -99,7 +102,7 @@ const messages: Record<string, string> = {
 export function bookkeepingIssue(code: string) { return messages[code] ?? "Dieser Vorgang benötigt eine fachliche Prüfung anhand der Buchung und ihrer Originalnachweise." }
 export function bookkeepingError(error: unknown) {
   if (error instanceof BookkeepingUiError) return error.message
-  if (error instanceof BookkeepingApiError) return messages[error.code] ?? (error.status === 401 ? "Die Sitzung ist abgelaufen. Bitte erneut anmelden."
+  if (error instanceof BookkeepingApiError) return messages[error.code] ?? error.detail ?? (error.status === 401 ? "Die Sitzung ist abgelaufen. Bitte erneut anmelden."
     : error.status === 403 ? "Dir fehlt die Berechtigung für diesen Vorgang."
     : error.status === 404 ? "Der Vorgang ist in diesem Unternehmen nicht verfügbar."
     : [400, 422].includes(error.status) ? "Die Angaben wurden abgelehnt. Bitte Auswahl, Datum und Voraussetzungen prüfen."
@@ -126,7 +129,7 @@ export async function bookkeepingRequest<T>(owner: BookkeepingOwner, path: strin
     const read = fetch(path, { method, signal, credentials: "same-origin", mode: "same-origin", redirect: "error", cache: "no-store" }).then(async (response) => {
       if (!response.ok) {
         const data = await response.json().catch(() => null)
-        throw new BookkeepingApiError(response.status, typeof data?.error === "string" ? data.error : "request_failed")
+        throw new BookkeepingApiError(response.status, typeof data?.error === "string" ? data.error : "request_failed", errorDetail(data))
       }
       return await response.json() as T
     })
@@ -140,7 +143,7 @@ export async function bookkeepingRequest<T>(owner: BookkeepingOwner, path: strin
     const data = await response.json().catch(() => null)
     await currentBookkeepingOwner(owner.userId, owner, signal)
     signal.throwIfAborted()
-    throw new BookkeepingApiError(response.status, typeof data?.error === "string" ? data.error : "request_failed")
+    throw new BookkeepingApiError(response.status, typeof data?.error === "string" ? data.error : "request_failed", errorDetail(data))
   }
   const result = await response.json() as T
   await currentBookkeepingOwner(owner.userId, owner, signal)
