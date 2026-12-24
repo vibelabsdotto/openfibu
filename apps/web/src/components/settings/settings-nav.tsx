@@ -17,7 +17,7 @@ export function SettingsNav() {
   const pathname = usePathname()
   return (
     <nav aria-label="Einstellungen" className="-mx-1 overflow-x-auto px-1 md:mx-0 md:overflow-visible md:px-0">
-      <ul className="flex gap-1 md:flex-col">
+      <ul className="grid grid-cols-2 gap-1 sm:flex md:flex-col">
         {sections.map((section) => {
           const active = pathname === section.href || pathname.startsWith(`${section.href}/`)
           return (
@@ -27,7 +27,7 @@ export function SettingsNav() {
                 aria-current={active ? "page" : undefined}
                 className={cn(
                   buttonVariants({ variant: "ghost" }),
-                  "w-full justify-start text-muted-foreground",
+                  "w-full justify-start text-muted-foreground max-sm:px-2",
                   active && "bg-muted text-foreground hover:bg-muted",
                 )}
               >
