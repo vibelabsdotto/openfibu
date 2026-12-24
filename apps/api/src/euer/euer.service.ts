@@ -11,6 +11,18 @@ import {
   readMonthlyTaxReport,
   type MonthlyReport,
 } from '../invoices/monthly-services/reporting';
+import { partnerShares, type PartnerShare } from '../company-tax/forecast';
+import { LegalFormsService } from '../legal-forms/legal-forms.service';
+import { profileAt } from '../legal-forms/profile';
+import {
+  DEPRECIATION_ACCOUNTS,
+  VAT_OFFICE_ACCOUNTS,
+  euerForm,
+  tenDayNotes,
+  type EuerForm,
+  type TenDayNote,
+  type VatOfficeMovement,
+} from './form';
 import { classifyAccount, isLiquidAccount } from '../common/account-class';
 import { attachInvoiceAdjustmentSources } from '../ustva/invoice-adjustment-source';
 import {
@@ -47,6 +59,7 @@ interface EntryRow extends Record<string, unknown> {
   coa_id: string | null;
   counter_coa_id: string | null;
   posting_kind: string;
+  reversal_of: string | null;
   currency: string;
   import_direction: number | null;
   invoice_revenue_coa_id: string | null;
@@ -88,7 +101,10 @@ const TAX_CASH_ACCOUNTS = new Set([
  */
 @Injectable()
 export class EuerService {
-  constructor(private readonly database: DatabaseService) {}
+  constructor(
+    private readonly database: DatabaseService,
+    private readonly legalForms: LegalFormsService,
+  ) {}
 
   async getEuer(year: number): Promise<{
     year: number;
@@ -103,8 +119,17 @@ export class EuerService {
     sonstige: EuerLine[];
     totals: EuerTotals;
     monthly_services: MonthlyReport;
+    /** Official lines; null without a profile or a published form. */
+    form: EuerForm | null;
+    partners: PartnerShare[];
+    ten_day_rule: TenDayNote[];
   }> {
     const tenant = tenantId();
+    const profile = await this.cashProfile(year);
+    const taxAccounts = profile
+      ? new Set([...TAX_CASH_ACCOUNTS, ...VAT_OFFICE_ACCOUNTS])
+      : TAX_CASH_ACCOUNTS;
+    const vatOffice = { refunded: 0, paid: 0 };
     const entriesRes = await this.database.db.execute(sql`
       WITH RECURSIVE import_directions AS (
         SELECT id, CASE WHEN amount < 0 THEN -1 ELSE 1 END AS direction
@@ -275,7 +300,17 @@ export class EuerService {
         e.posting_kind === 'settlement'
       )
         continue;
-      if (isCash(debit) === isCash(credit)) continue;
+      if (isCash(debit) === isCash(credit)) {
+        // § 4 Abs. 3 Satz 3 EStG: depreciation counts without a payment.
+        if (profile && !isCash(debit))
+          for (const [account, sign] of [
+            [debit, -1],
+            [credit, 1],
+          ] as const)
+            if (account && DEPRECIATION_ACCOUNTS.includes(account.number))
+              add(account.number, account.name, sign * amount);
+        continue;
+      }
       const purpose = isCash(debit) ? credit : debit;
       if (!purpose) {
         blocking.push({ id: e.id, reason: 'cash_counteraccount_missing' });
@@ -286,10 +321,16 @@ export class EuerService {
       if (
         cls.kind !== 'ertrag' &&
         cls.kind !== 'aufwand' &&
-        !TAX_CASH_ACCOUNTS.has(purpose.number)
+        !taxAccounts.has(purpose.number)
       )
         continue;
-      add(purpose.number, purpose.name, isCash(debit) ? amount : -amount);
+      const effect = isCash(debit) ? amount : -amount;
+      add(purpose.number, purpose.name, effect);
+      if (VAT_OFFICE_ACCOUNTS.includes(purpose.number)) {
+        // A reversal takes back the side of its original.
+        if (effect > 0 === !e.reversal_of) vatOffice.refunded += effect;
+        else vatOffice.paid -= effect;
+      }
     }
     const monthly = await readMonthlyTaxReport(
       this.database.db,
@@ -327,7 +368,7 @@ export class EuerService {
       a.account.localeCompare(b.account),
     )) {
       if (l.amount === 0) continue;
-      if (l.account === 'vat-received' || TAX_CASH_ACCOUNTS.has(l.account))
+      if (l.account === 'vat-received' || taxAccounts.has(l.account))
         sonstige.push(l);
       else if (classifyAccount(l.account).kind === 'ertrag') einnahmen.push(l);
       else ausgaben.push(l);
@@ -337,8 +378,24 @@ export class EuerService {
     const income = sum(einnahmen),
       expense = sum(ausgaben),
       result = minor(income + expense + sum(sonstige));
+    const form = profile?.form
+      ? euerForm({
+          year,
+          accounts: [...totals.values()],
+          vat_office: vatOffice,
+          small_business: profile.small_business,
+        })
+      : null;
     return {
       year,
+      form,
+      partners:
+        profile?.shared && form
+          ? partnerShares(form.result, await this.legalForms.partners())
+          : [],
+      ten_day_rule: profile
+        ? tenDayNotes(year, await this.vatOfficeMovements(year))
+        : [],
       annual_accounts: false,
       report_scope: 'cash-with-evidenced-disposal-deductions',
       status: 'preview',
@@ -358,5 +415,57 @@ export class EuerService {
         ergebnis_eur: toEur(result),
       },
     };
+  }
+
+  /** The profile, if this company determines its profit by cash accounting. */
+  private async cashProfile(year: number) {
+    const end = await this.legalForms.profileOn(`${year}-12-31`);
+    if (!end || end.profile.profit_method !== 'euer') return null;
+    const start =
+      profileAt(await this.legalForms.profiles(), `${year}-01-01`) ??
+      end.profile;
+    return {
+      small_business:
+        end.form.vat &&
+        end.profile.vat_status === 'small_business' &&
+        start.vat_status === 'small_business',
+      // The form covers income tax years from January to December.
+      form:
+        end.form.income_tax !== 'none' &&
+        end.profile.fiscal_year_start_month === 1,
+      shared: end.form.income_tax === 'partners',
+    };
+  }
+
+  private async vatOfficeMovements(year: number): Promise<VatOfficeMovement[]> {
+    const { rows } = await this.database.db.execute<{
+      id: string;
+      date: string;
+      amount: string;
+    }>(sql`
+      SELECT b.id, b.booking_date::text AS date,
+        (CASE WHEN credit.number IN (${sql.join(
+          VAT_OFFICE_ACCOUNTS.map((n) => sql`${n}`),
+          sql`, `,
+        )}) THEN abs(b.amount) ELSE -abs(b.amount) END)::text AS amount
+      FROM bookings b
+      JOIN chart_of_accounts debit ON debit.tenant_id=b.tenant_id AND debit.id=b.coa_id
+      JOIN chart_of_accounts credit ON credit.tenant_id=b.tenant_id AND credit.id=b.counter_coa_id
+      WHERE b.tenant_id = ${tenantId()} AND b.type='entry' AND b.status='posted'
+        AND b.reversal_of IS NULL
+        AND (debit.number IN (${sql.join(
+          VAT_OFFICE_ACCOUNTS.map((n) => sql`${n}`),
+          sql`, `,
+        )})
+          AND credit.number ~ '^1[678]'
+          OR credit.number IN (${sql.join(
+            VAT_OFFICE_ACCOUNTS.map((n) => sql`${n}`),
+            sql`, `,
+          )})
+          AND debit.number ~ '^1[678]')
+        AND (b.booking_date BETWEEN ${`${year}-01-01`} AND ${`${year}-01-10`}
+          OR b.booking_date BETWEEN ${`${year + 1}-01-01`} AND ${`${year + 1}-01-10`})
+      ORDER BY b.booking_date, b.id`);
+    return rows.map((r) => ({ ...r, amount: minor(r.amount) }));
   }
 }

@@ -7,6 +7,7 @@ import { runWithTenant } from '../common/tenant';
 import { DatabaseService } from '../database/database.service';
 import { loadMigrationLineages } from '../database/migration-lineage';
 import { UstvaService } from '../ustva/ustva.service';
+import { LegalFormsService } from '../legal-forms/legal-forms.service';
 import { EuerService } from '../euer/euer.service';
 import { seedInvoiceParty } from './invoice-fixtures.testing';
 import { InvoicesService } from './invoices.service';
@@ -144,7 +145,7 @@ describe('small business invoice on PostgreSQL', () => {
   const profile = (valid_from: string, vat: string, method = 'ist') =>
     db.pool.query(
       `INSERT INTO company_profiles(id,tenant_id,valid_from,legal_form,activity,profit_method,vat_status,vat_method,vat_period,created_by,updated_by)
-       VALUES($1,$2,$3,'einzelunternehmen','commercial','euer',$4,$5,'quarterly','t','t')`,
+       VALUES($1,$2,$3,'sole_trader','commercial','euer',$4,$5,'quarterly','t','t')`,
       [randomUUID(), owner.tenantId, valid_from, vat, method],
     );
 
@@ -209,11 +210,17 @@ describe('small business invoice on PostgreSQL', () => {
       "UPDATE bookings SET status='posted', posted_at=now() WHERE invoice_id=$1",
       [created.id],
     );
-    const euer = await as(() => new EuerService(db).getEuer(2026));
+    const euer = await as(() =>
+      new EuerService(db, new LegalFormsService(db)).getEuer(2026),
+    );
     expect(euer.blocking_issues).toEqual([]);
     expect(euer.einnahmen).toEqual([
       expect.objectContaining({ account: '4185', amount: 3000000 }),
     ]);
+    expect(euer.form?.lines).toEqual([
+      expect.objectContaining({ line: 12, amount: 3000000 }),
+    ]);
+    expect(euer.ten_day_rule).toEqual([]);
   });
 
   it('storniert eine unbezahlte Rechnung und erlaubt PDF über 250 €', async () => {
