@@ -88,7 +88,7 @@ export function VatFields({ form, value, defaults, onChange, issues, disabled }:
   const period = value.vat_period ?? defaults.vat_period
   const free = form.tax[value.activity ?? defaults.activity]?.cash_vat === "unlimited"
   return <>
-    <EditorChoice<ProfileForm["vat_status"] & string> label={option ? "Zahlen Eigentümer mit Umsatzsteuer?" : "Berechnest du Umsatzsteuer?"} value={status} disabled={disabled} onChange={(vat_status) => onChange({ vat_status, ...(option ? { vat_method: vat_status === "regular" ? "ist" : undefined } : {}) })} issue={issues.vat_status} items={option ? [
+    <EditorChoice<ProfileForm["vat_status"] & string> label={option ? "Zahlen Eigentümer mit Umsatzsteuer?" : open ? "Berechnet ihr Umsatzsteuer?" : "Berechnest du Umsatzsteuer?"} value={status} disabled={disabled} onChange={(vat_status) => onChange({ vat_status, ...(option ? { vat_method: vat_status === "regular" ? "ist" : undefined } : {}) })} issue={issues.vat_status} items={option ? [
       { value: "exempt", label: "Nein", description: "Das Hausgeld ist steuerfrei. So machen es fast alle." },
       { value: "regular", label: "Ja, einzelne", description: "Zum Beispiel ein Laden. Die Gemeinschaft hat dafür auf die Steuerbefreiung verzichtet (§ 9 UStG)." },
     ] : open ? [
