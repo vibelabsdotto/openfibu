@@ -111,7 +111,7 @@ export function deriveTax(input: TaxInput, catalog: TaxCaseCatalog | null, posti
   const selected = catalog?.cases.find((item) => item.id === input.taxCategory)
   if (!selected) return { ...emptyDerived, fields: { ...noTax, tax_rate_status: "unknown", input_tax_deduction: "unknown" }, taxDate, missing: [catalog ? "Steuerfall" : "Steuerfallkatalog"] }
   const missing: string[] = []
-  const subcaseOptions = selected.subcases.filter((item) => offered(item, input.taxSubcase)).map((item) => ({ value: item.id, label: item.label }))
+  const subcaseOptions = selected.subcases.filter((item) => offered(item, input.taxSubcase)).map((item) => ({ value: item.id, label: item.support?.posting === false ? `${item.label} (noch nicht buchbar)` : item.label }))
   const subcase = subcaseOptions.length === 1 ? subcaseOptions[0].value : selected.subcases.some((item) => item.id === input.taxSubcase) ? input.taxSubcase : ""
   const required = [...new Set([...selected.required_fields, ...(selected.subcases.find((item) => item.id === subcase)?.required_fields ?? [])])]
   if (!subcase && required.includes("tax_subcase")) missing.push("Unterfall")
@@ -230,7 +230,7 @@ export function KontierungTaxFields({ value, derived, catalog, postingKind, disa
   const setContext = (key: string, next: string) => onChange({ context: { ...value.context, [key]: next } })
   return <FieldSet className="min-w-0">
     <FieldLegend>Steuer</FieldLegend>
-    <FieldGroup className="grid gap-4 @md/field-group:grid-cols-2">
+    <FieldGroup className="grid grid-cols-1 gap-4 @md/field-group:grid-cols-2">
       <Field className="@md/field-group:col-span-2"><FieldLabel>Steuerfall</FieldLabel>
         <BookkeepingSelect label="Steuerfall" disabled={disabled || !catalog} value={value.taxCategory} options={caseOptions} onChange={(taxCategory) => onChange({ taxCategory, taxSubcase: "" })} />
         {selected && !selected.support.posting && <FieldDescription>Diesen Steuerfall kann OpenFibu erfassen, aber noch nicht buchen. Speichern bleibt gesperrt.</FieldDescription>}

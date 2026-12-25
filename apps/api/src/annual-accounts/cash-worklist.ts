@@ -131,7 +131,9 @@ export function cashWorkList(input: {
               amount:
                 input.vat.basis_19 +
                 input.vat.basis_7 +
-                input.vat.eu_b2b_services,
+                input.vat.eu_b2b_services +
+                (input.vat.exempt_rent ?? 0) +
+                (input.vat.exempt_interest ?? 0),
             },
             ...(input.vat.advance === null
               ? []

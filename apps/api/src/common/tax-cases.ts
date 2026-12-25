@@ -110,6 +110,8 @@ export interface TaxSubcase {
   id: string;
   label: string;
   required_fields?: string[];
+  /** Only where it differs from the case. */
+  support?: TaxCase['support'];
   /** As on the case, where the value depends on the subcase. */
   context_defaults?: Record<string, string>;
 }
@@ -197,6 +199,13 @@ function entry(
   }
   return result;
 }
+const CAPTURE_ONLY: TaxCase['support'] = {
+  capture: true,
+  posting: false,
+  correction: false,
+  ustva: false,
+  datev: false,
+};
 const CORE_SUPPORT: TaxCase['support'] = {
   capture: true,
   posting: true,
@@ -324,16 +333,22 @@ export const TAX_CASES: TaxCase[] = [
           ...sub('section-4-no-12', 'Grundstücksvermietung nach § 4 Nr. 12'),
           context_defaults: { legal_basis: '§ 4 Nr. 12 UStG' },
         },
-        sub(
-          'included-in-total-turnover',
-          'In den Gesamtumsatz einzubeziehender steuerfreier Umsatz',
-          context('total_turnover_treatment'),
-        ),
-        sub(
-          'excluded-from-total-turnover',
-          'Nicht in den Gesamtumsatz einzubeziehender steuerfreier Umsatz',
-          context('total_turnover_treatment'),
-        ),
+        {
+          ...sub(
+            'included-in-total-turnover',
+            'In den Gesamtumsatz einzubeziehender steuerfreier Umsatz',
+            context('total_turnover_treatment'),
+          ),
+          support: CAPTURE_ONLY,
+        },
+        {
+          ...sub(
+            'excluded-from-total-turnover',
+            'Nicht in den Gesamtumsatz einzubeziehender steuerfreier Umsatz',
+            context('total_turnover_treatment'),
+          ),
+          support: CAPTURE_ONLY,
+        },
       ],
       required_fields: ['tax_subcase', ...context('legal_basis')],
       // Advance return Kz 48.
