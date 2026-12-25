@@ -154,7 +154,7 @@ export function BankSyncButton({
                     ? "Alle Konten werden abgerufen."
                     : view.state === "waiting"
                       ? "Eine Freigabe fehlt noch."
-                      : `${syncSummary(view)}.`}
+                      : `${view.state === "completed" ? "" : "Nicht alle Konten sind abgerufen. "}${syncSummary(view)}.`}
               </DrawerDescription>
             </DrawerHeader>
             <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-5 overflow-y-auto p-4 sm:p-6">

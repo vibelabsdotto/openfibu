@@ -78,7 +78,7 @@ export function bankingCodeMessage(code: string): string | undefined {
     invalid_skr_account: "Das SKR-Bankkonto muss im SKR04-Kontenstamm vorhanden sein. Lass die optionale Angabe leer, wenn sie noch nicht feststeht.",
     invalid_date_range: "Der Zeitraum darf höchstens 366 Tage umfassen. Bitte Anfangs- und Enddatum prüfen.",
     connection_disconnected: "Der Bankzugang wurde getrennt. Verbinde die Bank neu und ordne die Konten wieder zu.",
-    fints_bank_rejected: "Die Bank hat den Vorgang abgelehnt. Prüfe Zugang und Freigabe bei deiner Bank, bevor du ausdrücklich einen neuen Versuch startest.",
+    fints_bank_rejected: "Die Bank hat den Vorgang abgelehnt. Prüfe Zugang und Freigabe bei deiner Bank, bevor du es noch einmal versuchst.",
     fints_unsupported_challenge: "Dieses optische oder strukturierte TAN-Verfahren wird nicht unterstützt. Bitte abbrechen und ein unterstütztes Verfahren wählen.",
     fints_tan_media_unavailable: "Für dieses TAN-Verfahren ist kein auswählbares Freigabegerät verfügbar. Bitte die Einrichtung bei deiner Bank prüfen.",
     fints_parse_error: "Die Umsatzdaten konnten nicht vollständig gelesen werden. Aus diesem Bankabruf werden keine Umsätze übernommen.",
