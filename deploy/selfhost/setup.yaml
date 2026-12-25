@@ -1,0 +1,12 @@
+# First step of docs/SELF-HOSTING.md, the same command on Linux, macOS and Windows:
+# docker compose -f deploy/selfhost/setup.yaml run --rm setup
+name: openfibu-setup
+
+services:
+  setup:
+    image: node:26-trixie-slim
+    network_mode: none
+    security_opt: ["label=disable"]
+    volumes:
+      - ../..:/openfibu
+    command: [node, /openfibu/deploy/selfhost/setup.mjs]

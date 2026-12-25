@@ -2,6 +2,10 @@
 
 Dieser Operator-Befehl ist kein öffentlicher HTTP-Endpunkt. Nur ein berechtigter Betreiber mit administrativem Zugriff auf die Zielumgebung darf ihn ausführen. Datenbankmigrationen müssen bereits angewendet sein und der Mandant muss existieren. Der Befehl legt weder Datenbank noch Mandant an und ändert keine Berechtigungen. Öffentliche Registrierung bleibt gesperrt.
 
+## Selbsthost-Paket
+
+Mit [`compose.selfhost.yaml`](../../../../docs/SELF-HOSTING.md) genügt `docker compose run --rm invite`, wahlweise mit E-Mail-Adresse und Name als Argumenten. `first-owner.cli.ts` nimmt den angelegten Mandanten, stellt dieselbe Einladung wie unten aus und zeigt den fertigen Link im Terminal. Gibt es schon einen Benutzer, sagt der Befehl das und ändert nichts. Alles Weitere hier gilt für andere Umgebungen.
+
 ## Erstbesitzer per Einladung
 
 Der Modus `invitation` stellt eine einmalige Einladung für einen Mandanten ohne Benutzer aus. Bereits ein Mitglied oder ein deaktiviertes Konto sperrt die Ausstellung und die Einlösung. Eine bereits irgendwo vorhandene E-Mail-Adresse wird ebenfalls abgewiesen. Der Befehl benötigt weder Passwort noch Auth-Secret oder Auth-URL. Er legt keinen temporären Benutzer an.

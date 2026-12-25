@@ -1,0 +1,176 @@
+# OpenFibu on your own machine: PostgreSQL, upgrade job, API and web.
+# Guide: docs/SELF-HOSTING.md. The generated .env selects this file, so every
+# later command is a plain "docker compose ...".
+name: openfibu
+
+x-api-image: &api-image
+  build:
+    context: .
+    dockerfile: apps/api/Dockerfile
+  image: openfibu-selfhost-api
+
+services:
+  postgres:
+    image: postgres:16-bookworm
+    restart: unless-stopped
+    networks: [database]
+    environment:
+      POSTGRES_DB: openfibu
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Zuerst einrichten: docker compose -f deploy/selfhost/setup.yaml run --rm setup}"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      # Over TCP: the temporary server of the first start only listens on its socket.
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, postgres, -d, openfibu]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 30s
+    stop_grace_period: 30s
+
+  # Creates the two database roles, or sets their passwords again. Only this
+  # job and PostgreSQL itself know the administrator password.
+  db-roles:
+    image: postgres:16-bookworm
+    restart: "no"
+    networks: [database]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGHOST: postgres
+      PGUSER: postgres
+      PGDATABASE: openfibu
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      DB_OWNER_PASSWORD: "${DB_OWNER_PASSWORD:?Zuerst einrichten: docker compose -f deploy/selfhost/setup.yaml run --rm setup}"
+      DB_RUNTIME_PASSWORD: "${DB_RUNTIME_PASSWORD:?Zuerst einrichten: docker compose -f deploy/selfhost/setup.yaml run --rm setup}"
+    security_opt: ["label=disable"]
+    volumes:
+      - ./deploy/selfhost/roles.sql:/roles.sql:ro
+    command: [psql, --no-psqlrc, --quiet, --set, ON_ERROR_STOP=1, --file, /roles.sql]
+
+  # Migrations, start data and the rights of the runtime role. Runs before
+  # every API start; the API stays off when it fails.
+  db-upgrade:
+    <<: *api-image
+    restart: "no"
+    networks: [database]
+    depends_on:
+      db-roles:
+        condition: service_completed_successfully
+    environment:
+      NODE_ENV: production
+      MIGRATION_DATABASE_URL: postgresql://openfibu_owner:${DB_OWNER_PASSWORD}@postgres:5432/openfibu
+      DB_RUNTIME_ROLE: openfibu_runtime
+    command: [node, apps/api/dist/scripts/db-upgrade.js]
+    healthcheck:
+      disable: true
+
+  api:
+    <<: *api-image
+    restart: unless-stopped
+    networks: [database, default]
+    depends_on:
+      db-upgrade:
+        condition: service_completed_successfully
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: "3100"
+      DATABASE_URL: postgresql://openfibu_runtime:${DB_RUNTIME_PASSWORD}@postgres:5432/openfibu
+      BETTER_AUTH_SECRET: "${BETTER_AUTH_SECRET:?Zuerst einrichten: docker compose -f deploy/selfhost/setup.yaml run --rm setup}"
+      BETTER_AUTH_URL: ${OPENFIBU_URL:-http://localhost:3080}
+      CORS_ORIGIN: ${OPENFIBU_URL:-http://localhost:3080}
+      WEB_BASE_URL: ${OPENFIBU_URL:-http://localhost:3080}
+      # Only the web container reaches the API, over the private network.
+      TRUSTED_PROXY_CIDRS: loopback,uniquelocal
+      HOSTED_SIGN_UP: ${HOSTED_SIGN_UP:-false}
+      DOCUMENT_STORAGE: ${DOCUMENT_STORAGE:-local}
+      UPLOAD_DIR: /data/uploads
+      R2_ENDPOINT: ${R2_ENDPOINT:-}
+      R2_BUCKET: ${R2_BUCKET:-}
+      R2_ACCESS_KEY_ID: ${R2_ACCESS_KEY_ID:-}
+      R2_SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY:-}
+      SES_ACCESS_KEY_ID: ${SES_ACCESS_KEY_ID:-}
+      SES_SECRET_ACCESS_KEY: ${SES_SECRET_ACCESS_KEY:-}
+      SES_REGION: ${SES_REGION:-}
+      SES_FROM: ${SES_FROM:-}
+      EMAIL_ALLOW_FREE_RECIPIENTS: ${EMAIL_ALLOW_FREE_RECIPIENTS:-false}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      FINTS_PRODUCT_ID: ${FINTS_PRODUCT_ID:-}
+      FINTS_CREDENTIALS_KEY: ${FINTS_CREDENTIALS_KEY:-}
+      ERIC_HOME: ${ERIC_DIR:+/opt/eric}
+      ELSTER_MANUFACTURER_ID: ${ELSTER_MANUFACTURER_ID:-}
+      SOURCE_COMMIT: selfhost
+    volumes:
+      - documents:/data
+      # The folder of the unpacked ERiC library; without ERIC_DIR an empty volume.
+      - ${ERIC_DIR:-eric}:/opt/eric:ro
+    healthcheck:
+      interval: 10s
+      start_period: 60s
+    stop_grace_period: 30s
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      args:
+        API_URL: http://api:3100
+        NEXT_PUBLIC_IMPRINT_URL: ${IMPRINT_URL:-}
+        NEXT_PUBLIC_PRIVACY_URL: ${PRIVACY_URL:-}
+    image: openfibu-selfhost-web
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      API_URL: http://api:3100
+    ports:
+      - "127.0.0.1:${OPENFIBU_PORT:-3080}:3000"
+    healthcheck:
+      interval: 10s
+      start_period: 30s
+
+  # docker compose run --rm invite
+  # Prints the one-time link for the first owner of an empty installation.
+  invite:
+    <<: *api-image
+    profiles: [tools]
+    networks: [database]
+    depends_on:
+      web:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://openfibu_runtime:${DB_RUNTIME_PASSWORD}@postgres:5432/openfibu
+      BETTER_AUTH_URL: ${OPENFIBU_URL:-http://localhost:3080}
+    entrypoint: [node, apps/api/dist/src/auth/first-owner.cli.js]
+    command: []
+    healthcheck:
+      disable: true
+
+  # Own domain: COMPOSE_PROFILES=https and OPENFIBU_URL=https://... in .env.
+  https:
+    image: caddy:2-alpine
+    profiles: [https]
+    restart: unless-stopped
+    depends_on: [web]
+    command: [caddy, reverse-proxy, --from, "${OPENFIBU_URL:-http://localhost:3080}", --to, "web:3000"]
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - certificates:/data
+
+networks:
+  database:
+    internal: true
+
+volumes:
+  postgres-data:
+  documents:
+  eric:
+  certificates:

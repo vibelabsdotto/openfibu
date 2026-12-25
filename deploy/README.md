@@ -1,5 +1,7 @@
 # Automatische API-Migrationen
 
+Für eine neue eigene Installation nimm das [Selbsthost-Paket](../docs/SELF-HOSTING.md). Diese Seite beschreibt `docker-compose.yaml` für Umgebungen, in denen Datenbank, Netzwerk und Proxy schon laufen.
+
 `docker-compose.yaml` startet zwei Dienste aus demselben API-Quellstand:
 
 - `db-upgrade` führt `node apps/api/dist/scripts/db-upgrade.js` aus und beendet sich. Nur dieser Dienst bekommt `MIGRATION_DATABASE_URL` und `DB_RUNTIME_ROLE`.

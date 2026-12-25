@@ -1,6 +1,6 @@
 # OpenFibu verwenden und betreiben
 
-OpenFibu ersetzt weder den Steuerberater noch einen fertigen gesetzlichen Jahresabschluss. Der begrenzte Lieferumfang steht am Anfang von [CONTRACT.md](CONTRACT.md).
+OpenFibu ersetzt keine Steuerberatung. Der Lieferumfang steht am Anfang von [CONTRACT.md](CONTRACT.md).
 
 ## Alltag
 
@@ -15,22 +15,18 @@ OpenFibu ersetzt weder den Steuerberater noch einen fertigen gesetzlichen Jahres
 ## Bewusste Grenzen
 
 - Unterstützte Rechnung-/Zahlungs-/Steuerfälle verwenden. Für nicht unterstützte Sonderfälle keine Standardbuchung oder Standard-Umsatzsteuer erzwingen.
-- DATEV ist nicht freigegeben. An ELSTER geht nur die E-Bilanz, und nur mit eingerichtetem ERiC. Es gibt keine vollständige HGB-Abschlusserstellung und keine Offenlegung.
-- Abschlussvorbereitung ist optional. Fehlende Unterlagen, ungeprüfte Quellen und Differenzen bleiben Sperrgründe. Für ihre Freigabe benötigen nicht automatisch erzeugte Quellen zusätzlich eine dokumentierte Erfassungsprüfung. Die laufende Belegerfassung benötigt kein Abschlussprojekt.
+- **Jahresabschluss:** OpenFibu führt je nach Rechtsform durch Bilanz und GuV oder EÜR und erstellt die Unterlagen als PDF, Ausfüllhilfen für die Steuererklärungen und die Datei der E-Bilanz. Anhang und Lagebericht schreibt es nicht. Versicherungsvereine sind nicht unterstützt, weitere Ausnahmen stehen in [CONTRACT.md](CONTRACT.md#geführter-jahresabschluss).
+- **Einreichen:** An ELSTER geht nur die E-Bilanz, und nur mit selbst eingerichtetem ERiC. Mit dem echten ERiC ist das noch nicht geprüft. Steuererklärungen, Umsatzsteuer-Voranmeldung und Offenlegung beim Unternehmensregister reichst du selbst ein.
+- DATEV-Schnittstelle und Lohnabrechnung gibt es nicht.
+- Die ältere Abschlussvorbereitung ist optional. Fehlende Unterlagen, ungeprüfte Quellen und Differenzen bleiben Sperrgründe. Für ihre Freigabe benötigen nicht automatisch erzeugte Quellen zusätzlich eine dokumentierte Erfassungsprüfung. Die laufende Belegerfassung benötigt kein Abschlussprojekt.
 - MFA- und Datenschutz-Verwaltungssysteme sind nicht enthalten. Zugriff beschränken und getrennte Zugangsdaten verwenden.
 - Der Kontenstamm ist eine Auswahl, kein vollständig fachlich abgenommener DATEV-Kontenrahmen. Benutzerdefinierte oder historische Konten werden nicht automatisch umbenannt. Die Seed-Bezeichnung von 1300 wurde für neue Initialisierungen korrigiert.
-
-## Bekannte technische Integrationslücken
-
-Die historischen Anlagen- und Buchungs-Audits wurden entfernt. Folgende noch vorhandene Grenzen sind dadurch nicht behoben:
-
-- Der gemeinsame `POSTING_KINDS`-Katalog in `apps/api/src/common/tax.ts` enthält `asset-depreciation` noch nicht. Anlagenabgangsrollen sind dagegen enthalten.
-- Der Datenbankfehler `asset_coordinated_reversal_required` besitzt noch keine eigene strukturierte HTTP-409-Zuordnung. Die Datenbanksperre bleibt aktiv.
-- `apps/api/drizzle/meta/_journal.json` endet bei `0013_journal_guards`. Der Anwendungs-Migrationsrunner findet spätere nummerierte SQL-Dateien selbst; das Metadateninventar ist daher keine vollständige Grundlage für Drizzle-Generierung.
 
 Unterstützte und ausgeschlossene Anlagenfälle stehen im [Anlagenabgangsvertrag](../apps/api/src/assets/disposal-contract.md). Grenzen der Audit-Herkunft und privilegierter Zugriffe stehen im [Restore-Vertrag](../apps/api/src/common/audit-restore-contract.md).
 
 ## Start und Aktualisierung
+
+Der einfache Weg mit Docker steht in [SELF-HOSTING.md](SELF-HOSTING.md). Dieser Abschnitt gilt für eigene Umgebungen, in denen Datenbank und Proxy schon laufen.
 
 Node.js ab 22 und PostgreSQL werden vorausgesetzt. Zugangsdaten kommen aus der bestehenden sicheren Konfiguration, nicht aus diesem Dokument. Lokale Entwicklung und Produktivbetrieb nicht vermischen.
 
@@ -66,7 +62,7 @@ Bekannte Betriebsgrenze: Bei unklar gescheiterten Uploads oder fehlgeschlagener 
 
 Regeln für lokale Tests stehen in [AGENTS.md](../AGENTS.md), der Testumfang in [CONTRACT.md](CONTRACT.md#testumfang).
 
-## Gehosteter Betrieb
+## Betrieb auf einem Server
 
 - Tests und Testbelege gehören in die lokale Umgebung, niemals in den echten Bestand.
 - Der Web-Build verwendet dieselbe öffentliche Origin für `NEXT_PUBLIC_API_URL` und `NEXT_PUBLIC_WEB_URL`. `API_URL` zeigt intern auf die API. Die HTTPS-Session ist hostgebunden.

@@ -4,7 +4,23 @@ Buchhaltung für Selbstständige und kleine Unternehmen in Deutschland. Im Brows
 
 Website: [openfibu.io](https://openfibu.io)
 
-> OpenFibu ersetzt keine Steuerberatung. Es übermittelt nichts an ELSTER und erstellt keinen fertigen Jahresabschluss. Was geht und was nicht, steht in [docs/USAGE.md](docs/USAGE.md#bewusste-grenzen).
+## Schnellstart
+
+Du brauchst [Docker](https://docs.docker.com/get-started/get-docker/) und [Git](https://git-scm.com/downloads). Die Befehle sind auf Linux, macOS und Windows gleich.
+
+```sh
+git clone https://github.com/vibelabsdotto/openfibu.git
+cd openfibu
+docker compose -f deploy/selfhost/setup.yaml run --rm setup
+docker compose up -d --build --wait
+docker compose run --rm invite
+```
+
+Der letzte Befehl zeigt einen Link. Öffne ihn, lege dein Passwort fest und richte dein Unternehmen ein. OpenFibu läuft auf <http://localhost:3080>, nur auf deinem Rechner erreichbar.
+
+Eigene Domain, E-Mail, Bankabruf, Aktualisieren und Sichern: [docs/SELF-HOSTING.md](docs/SELF-HOSTING.md).
+
+> OpenFibu ersetzt keine Steuerberatung. Es führt durch den Jahresabschluss, aber nicht für jeden Fall, und von allein reicht es nichts ein. Was geht und was nicht, steht in [docs/USAGE.md](docs/USAGE.md#bewusste-grenzen).
 
 ## Was es kann
 
@@ -12,6 +28,7 @@ Website: [openfibu.io](https://openfibu.io)
 - **Belege:** Original hochladen, unverändert archivieren, mit Buchungen verknüpfen
 - **Bankumsätze:** Abruf per FinTS oder Import, Vorschau vor der Übernahme, Erkennung von Duplikaten
 - **Buchhaltung:** Journal nach SKR04, Anlagen mit Abschreibung, Monatssperre, Storno statt Überschreiben
+- **Jahresabschluss:** Schritt für Schritt nach deiner Rechtsform mit Bilanz und GuV oder EÜR, Unterlagen als PDF, Ausfüllhilfen für die Steuererklärungen, Datei für die E-Bilanz
 - **Auswertungen:** EÜR, UStVA-Vorschau mit ELSTER-XML zum Import, Zusammenfassende Meldung, Z3-Export
 - **Agents:** jede Funktion auch als CLI-Befehl mit JSON-Ausgabe und eingeschränkten API-Tokens
 
@@ -26,7 +43,7 @@ Website: [openfibu.io](https://openfibu.io)
 
 ## Lokal starten
 
-Du brauchst Node.js ab 22 und Docker.
+Für die Arbeit am Code. Du brauchst Node.js ab 22 und Docker.
 
 ```sh
 npm ci
@@ -65,7 +82,7 @@ Wer schon ein Datenbank-Volume mit anderem Benutzer hat, setzt `VA_LOCAL_POSTGRE
 
 ## Selbst hosten
 
-Die API läuft mit [Docker Compose](deploy/README.md): Ein kurzer Job aktualisiert die Datenbank, erst danach startet die API. Das Web-Image baut `apps/web/Dockerfile`, mit dem Repository-Root als Build-Kontext. Einrichtung und Betrieb stehen in [docs/USAGE.md](docs/USAGE.md), alle Werte in [apps/api/.env.example](apps/api/.env.example).
+Der einfache Weg ist der [Schnellstart](#schnellstart), Einzelheiten stehen in [docs/SELF-HOSTING.md](docs/SELF-HOSTING.md). Wer Datenbank und Proxy schon selbst betreibt, findet die Einzelteile in [deploy/README.md](deploy/README.md) und alle Werte in [apps/api/.env.example](apps/api/.env.example).
 
 Einige technische Namen (`vibeaccounting_*`, `va_`) stammen aus einem früheren Projektnamen und bleiben für bestehende Installationen gleich.
 
@@ -73,8 +90,8 @@ Einige technische Namen (`vibeaccounting_*`, `va_`) stammen aus einem früheren 
 
 OpenFibu spricht über FinTS direkt mit deiner Bank, ohne Server dazwischen. Ob FinTS und PIN/TAN freigeschaltet sind, hängt von der Bank ab.
 
-1. **Produkt registrieren:** Registriere deine Installation bei der [FinTS-Leitstelle](https://www.fints.org/de/hersteller/produktregistrierung) und trage die Nummer als `FINTS_PRODUCT_ID` in der API ein.
-2. **Eine API-Instanz betreiben:** `FINTS_API_REPLICAS=1`. Laufende Bankdialoge liegen im Arbeitsspeicher.
+1. **Produkt registrieren:** Registriere deine Installation bei der [FinTS-Leitstelle](https://www.fints.org/de/hersteller/produktregistrierung) und trage die Nummer als `FINTS_PRODUCT_ID` in `.env` ein.
+2. **Eine API-Instanz betreiben:** Im Schnellstart ist das so. Laufende Bankdialoge liegen im Arbeitsspeicher.
 3. **Bank verbinden:** unter Einstellungen → Bankverbindungen. PIN nur eingeben, wenn die angezeigte Bankadresse stimmt.
 4. **Umsätze abrufen:** Konten und Zeitraum wählen, in der Bank freigeben, Vorschau prüfen, übernehmen.
 
@@ -88,6 +105,7 @@ npm run lint
 env -u DATABASE_URL -u ACCOUNTING_INSTANCE NODE_ENV=test DOCUMENT_STORAGE=local \
   VA_ISO_DB=postgres://postgres@127.0.0.1:55436/vibeaccounting_dev npm test
 npm run build
+node --test deploy/*.test.mjs deploy/selfhost/*.test.mjs
 ```
 
 Die Datenbanktests schreiben nur in eigene, zufällig benannte Schemas der lokalen Entwicklungsdatenbank.

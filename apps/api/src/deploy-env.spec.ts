@@ -33,14 +33,13 @@ function readEnvKeys(): Set<string> {
   return keys;
 }
 
-function composeApiKeys(): Set<string> {
-  const lines = readFileSync(join(root, 'docker-compose.yaml'), 'utf8').split(
-    '\n',
-  );
+function composeApiKeys(file: string): Set<string> {
+  const lines = readFileSync(join(root, file), 'utf8').split('\n');
   const start = lines.findIndex((l) => l === '  api:');
   const env = lines.findIndex((l, i) => i > start && l === '    environment:');
   const keys = new Set<string>();
   for (const line of lines.slice(env + 1)) {
+    if (/^ {6}#/.test(line)) continue;
     const m = /^ {6}([A-Z][A-Z0-9_]+):/.exec(line);
     if (!m) break;
     keys.add(m[1]);
@@ -59,14 +58,20 @@ function dockerfileEnvKeys(): Set<string> {
 }
 
 describe('production env forwarding', () => {
-  it('forwards every env var the API reads through docker-compose.yaml', () => {
-    const forwarded = new Set([...composeApiKeys(), ...dockerfileEnvKeys()]);
-    expect(forwarded.size).toBeGreaterThan(10);
-    const missing = [...readEnvKeys()]
-      .filter((key) => !forwarded.has(key) && !(key in IMAGE_DEFAULTS))
-      .sort();
-    // Coolify runs raw Compose: a variable set in Coolify only reaches the API
-    // container when the api service lists it under environment.
-    expect(missing).toEqual([]);
-  });
+  it.each(['docker-compose.yaml', 'compose.selfhost.yaml'])(
+    'forwards every env var the API reads through %s',
+    (file) => {
+      const forwarded = new Set([
+        ...composeApiKeys(file),
+        ...dockerfileEnvKeys(),
+      ]);
+      expect(forwarded.size).toBeGreaterThan(10);
+      const missing = [...readEnvKeys()]
+        .filter((key) => !forwarded.has(key) && !(key in IMAGE_DEFAULTS))
+        .sort();
+      // A variable set in Coolify or in .env only reaches the API container when
+      // the api service lists it under environment.
+      expect(missing).toEqual([]);
+    },
+  );
 });
