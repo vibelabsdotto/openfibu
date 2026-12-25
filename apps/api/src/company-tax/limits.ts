@@ -47,6 +47,8 @@ export interface LimitInput {
   current: YearFigures;
   previous: YearFigures;
   balance_total: number;
+  /** Revenue of the fiscal year, for the size class. */
+  fiscal_revenue: number;
   /** Gross receipts of the economic business, § 64 Abs. 3 AO. */
   economic_receipts: number | null;
 }
@@ -273,7 +275,7 @@ export function companyLimits(input: LimitInput): LimitItem[] {
   if (form.closing.size_classes) {
     const { size, depends_on_staff } = sizeClass(
       input.balance_total,
-      current.revenue,
+      input.fiscal_revenue,
     );
     const limits = SIZE_LIMITS.find((s) => s.key === size);
     items.push({
@@ -283,7 +285,7 @@ export function companyLimits(input: LimitInput): LimitItem[] {
         ? // One mark may exceed; the second one decides.
           [
             levelOf(input.balance_total, limits.total),
-            levelOf(current.revenue, limits.revenue),
+            levelOf(input.fiscal_revenue, limits.revenue),
           ].filter((l) => l !== 'ok').length === 2 || depends_on_staff
           ? 'near'
           : 'ok'
@@ -297,8 +299,8 @@ export function companyLimits(input: LimitInput): LimitItem[] {
               unit: 'EUR',
             },
             {
-              label: `Umsatz ${current.year}`,
-              current: current.revenue,
+              label: 'Umsatz im Geschäftsjahr',
+              current: input.fiscal_revenue,
               limit: limits.revenue,
               unit: 'EUR',
             },

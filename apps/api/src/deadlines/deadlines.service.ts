@@ -2,6 +2,7 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { writeAudit } from '../common/audit';
 import { masterdataWrite } from '../common/masterdata-history';
+import { CompanyTaxService } from '../company-tax/company-tax.service';
 import { currentTenant, tenantId } from '../common/tenant';
 import { workflowRecordFilter } from '../common/workflow-removal';
 import { DatabaseService } from '../database/database.service';
@@ -28,6 +29,7 @@ export class DeadlinesService {
   constructor(
     private readonly database: DatabaseService,
     private readonly legalForms: LegalFormsService,
+    private readonly companyTax: CompanyTaxService,
   ) {}
 
   async list(query: DeadlineQueryDto) {
@@ -53,11 +55,12 @@ export class DeadlinesService {
     };
     if (profiles.length === 0)
       return { ...head, deadlines: [] as DeadlineShape[] };
-    const [quarters, distributions, done, filed] = await Promise.all([
+    const [quarters, distributions, done, filed, size] = await Promise.all([
       this.recapitulativeQuarters(),
       this.distributions(),
       this.states(),
       this.filed(),
+      profiles.at(-1)?.size_class ? null : this.companyTax.smallSize(now),
     ]);
     const deadlines = computeDeadlines(
       {
@@ -66,6 +69,7 @@ export class DeadlinesService {
         state,
         recapitulative_quarters: quarters,
         distributions,
+        size_class: size,
       },
       from,
       to,
