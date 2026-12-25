@@ -12,8 +12,19 @@ import {
 } from '../common/workflow-removal';
 import { readBookingOriginal } from '../common/booking-evidence';
 import { caseIssue } from '../common/capital-cases';
-import { taxCaseIssues, type TaxFields } from '../common/tax-cases';
-import { formatDe, taxFromNet, toEur, toMinor } from '../money';
+import {
+  isPairedReverseCharge,
+  taxCaseIssues,
+  type TaxFields,
+} from '../common/tax-cases';
+import {
+  formatDe,
+  roundMinor,
+  taxFromGross,
+  taxFromNet,
+  toEur,
+  toMinor,
+} from '../money';
 import { taxInput } from './tax-input';
 import {
   draftTaxPlanSql,
@@ -136,6 +147,8 @@ export interface KontierungPreviewInput extends Omit<
   bank_id: string;
   coa_id?: string | null;
   counter_coa_id?: string | null;
+  /** Betrag, der über die Bank läuft. Der Server teilt ihn in Netto und Steuer auf; schließt amount_eur und amount aus. */
+  gross_amount_eur?: string | number;
   booking_date?: string;
   tax_date?: string | null;
   document_id?: string | null;
@@ -178,21 +191,54 @@ function date(value: unknown, field: string): string {
     throw new BadRequestException({ error: 'bad_request', field });
   return value;
 }
-function amount(input: KontierungPreviewInput, fallback: number): number {
-  if (input.amount_eur !== undefined) {
-    try {
-      return toMinor(input.amount_eur);
-    } catch {
-      throw new BadRequestException({
-        error: 'bad_request',
-        field: 'amount_eur',
-      });
-    }
+function euro(value: string | number, field: string): number {
+  try {
+    return toMinor(value);
+  } catch {
+    throw new BadRequestException({ error: 'bad_request', field });
   }
+}
+function amount(input: KontierungPreviewInput, fallback: number): number {
+  if (input.amount_eur !== undefined)
+    return euro(input.amount_eur, 'amount_eur');
   const result = input.amount === undefined ? fallback : input.amount;
   if (!Number.isSafeInteger(result))
     throw new BadRequestException({ error: 'bad_request', field: 'amount' });
   return result;
+}
+/**
+ * Netto und Steuer eines Kontierungsentwurfs. Aus dem Bankbetrag wird die
+ * Steuer einmal auf den Cent gerundet herausgerechnet (§ 35 Abs. 1 UStDV,
+ * dieselbe Regel wie `taxCaseIssues`), damit Netto plus Steuer den Umsatz
+ * genau deckt. Bei Reverse Charge und ohne Steuersatz ist der Bankbetrag die
+ * Bemessungsgrundlage.
+ */
+function kontierungAmounts(
+  input: KontierungPreviewInput,
+  fields: TaxFields,
+  fallback: number,
+): { net: number; tax: number } {
+  const rate =
+    fields.tax_rate_status === 'known' &&
+    CORE.includes(fields.tax_category ?? '')
+      ? fields.tax_rate
+      : null;
+  if (input.gross_amount_eur === undefined) {
+    const net = amount(input, fallback);
+    return { net, tax: rate === null ? 0 : taxFromNet(net, rate) };
+  }
+  for (const field of ['amount_eur', 'amount'] as const)
+    if (input[field] !== undefined)
+      throw new BadRequestException({
+        error: 'gross_amount_conflict',
+        field,
+      });
+  const gross = euro(input.gross_amount_eur, 'gross_amount_eur');
+  if (rate === null) return { net: gross, tax: 0 };
+  if (isPairedReverseCharge(fields.tax_category))
+    return { net: gross, tax: taxFromNet(gross, rate) };
+  const tax = roundMinor(taxFromGross(gross, rate), 2);
+  return { net: gross - tax, tax };
 }
 /** Shared admission for previews and generic bank-child writes. */
 export function bankAllocationIssues(
@@ -619,6 +665,7 @@ const SETTLEMENT_DERIVED = [
   'counter_coa_id',
   'amount_eur',
   'amount',
+  'gross_amount_eur',
   'positions',
   'tax_category',
   'tax_subcase',
@@ -798,13 +845,7 @@ export async function kontierungPreview(
           : 'Die Steuerangaben sind ungültig.',
     });
   }
-  const net = amount(input, bank.amount);
-  const taxAmount =
-    fields.tax_rate_status === 'known' &&
-    fields.tax_rate !== null &&
-    CORE.includes(fields.tax_category ?? '')
-      ? taxFromNet(net, fields.tax_rate)
-      : 0;
+  const { net, tax: taxAmount } = kontierungAmounts(input, fields, bank.amount);
   const draft: KontierungDraft = {
     ...fields,
     amount: net,

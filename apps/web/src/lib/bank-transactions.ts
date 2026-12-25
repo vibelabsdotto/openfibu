@@ -147,7 +147,10 @@ export type KontierungDraft = TaxFields & {
 }
 export type KontierungPayload = {
   bank_id: string
-  amount_eur: string
+  /** Bankbetrag; der Server teilt ihn in Netto und Steuer auf. */
+  gross_amount_eur?: string
+  /** Nettobetrag, nur in Aufträgen, die vor dem Bankbetrag begonnen wurden. */
+  amount_eur?: string
   coa_id: string | null
   counter_coa_id: string | null
   notes: string
