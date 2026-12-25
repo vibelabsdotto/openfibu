@@ -242,7 +242,8 @@ export async function taxComponentsValid(
   return (await validTaxComponents(tx, tenant, [id])).has(id.toLowerCase());
 }
 
-async function validTaxComponents(
+/** The IDs among `ids` whose stored tax legs match their source. */
+export async function validTaxComponents(
   tx: DbExecutor,
   tenant: string,
   ids: readonly string[],

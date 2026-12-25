@@ -286,6 +286,19 @@ export async function addBookingEvidence(
         error: 'booking_internal_evidence_no_vat',
       });
   }
+  const [row] = await storeEvidence(tx, tenant, [bookingId], input, actor);
+  return row;
+}
+
+/** Links one checked original to bookings and stores its copy for each. The
+ * caller holds the tenant lock and the booking rows. */
+async function storeEvidence(
+  tx: BookingEvidenceDb,
+  tenant: string,
+  bookingIds: readonly string[],
+  input: BookingEvidenceInput,
+  actor: string,
+): Promise<Array<Record<string, unknown>>> {
   const result = await tx.execute(
     sql`select * from documents where tenant_id=${tenant} and id=${input.document_id} for share`,
   );
@@ -293,17 +306,47 @@ export async function addBookingEvidence(
   if (!doc) throw new NotFoundException({ error: 'not_found' });
   const bytes = await readBookingOriginal(doc, tenant);
   await tx.execute(
-    sql`insert into booking_documents(tenant_id,booking_id,document_id) values(${tenant},${bookingId},${doc.id}) on conflict do nothing`,
+    sql`insert into booking_documents(tenant_id,booking_id,document_id) select ${tenant},id,${doc.id} from unnest(${textArray(bookingIds)}::uuid[]) as x(id) on conflict do nothing`,
   );
+  // Bytes stay in storage/export; HTTP returns the review identity and provenance.
   const inserted =
     await tx.execute(sql`insert into booking_evidence(id,tenant_id,booking_id,kind,document_id,document_sha256,document_bytes,content_base64,booking_snapshot,reason,no_input_vat,reviewed_by)
-    select ${randomUUID()},${tenant},${bookingId},${input.kind},${doc.id},${doc.content_sha256},${bytes.length},${bytes.toString('base64')},booking_evidence_snapshot(b),${input.reason ?? ''},${input.no_input_vat ?? false},${actor}
-    from bookings b where b.tenant_id=${tenant} and b.id=${bookingId} returning *`);
-  const row = inserted.rows[0] as Record<string, unknown>;
-  // Bytes stay in storage/export; HTTP returns the review identity and provenance.
-  const { content_base64: _bytes, ...metadata } = row;
-  void _bytes;
-  return metadata;
+    select x.id,${tenant},b.id,${input.kind},${doc.id},${doc.content_sha256},${bytes.length},${bytes.toString('base64')},booking_evidence_snapshot(b),${input.reason ?? ''},${input.no_input_vat ?? false},${actor}
+    from unnest(${textArray(bookingIds.map(() => randomUUID()))}::uuid[],${textArray(bookingIds)}::uuid[]) as x(id,booking_id)
+      join bookings b on b.tenant_id=${tenant} and b.id=x.booking_id
+    returning id,tenant_id,booking_id,kind,document_id,document_sha256,document_bytes,booking_snapshot,reason,no_input_vat,reviewed_by,reviewed_at`);
+  return inserted.rows as Array<Record<string, unknown>>;
+}
+
+/** The review rows posting and period lock write: each original is read and
+ * stored once per statement, however many bookings share it. */
+export async function addOriginalEvidence(
+  tx: BookingEvidenceDb,
+  tenant: string,
+  items: ReadonlyArray<{ booking_id: string; document_id: string }>,
+  actor: string,
+): Promise<void> {
+  if (!items.length) return;
+  await tx.execute(sql`select journal_lock_tenant(${tenant}::uuid)`);
+  const found = await tx.execute(
+    sql`select id from bookings where tenant_id=${tenant} and id=any(${textArray(items.map((item) => item.booking_id))}::uuid[]) order by id for update`,
+  );
+  if (found.rows.length !== items.length)
+    throw new NotFoundException({ error: 'not_found' });
+  const byDocument = new Map<string, string[]>();
+  for (const item of items)
+    byDocument.set(item.document_id, [
+      ...(byDocument.get(item.document_id) ?? []),
+      item.booking_id,
+    ]);
+  for (const [document_id, bookingIds] of byDocument)
+    await storeEvidence(
+      tx,
+      tenant,
+      bookingIds,
+      { kind: 'original', document_id },
+      actor,
+    );
 }
 
 export async function assertBookingEvidence(

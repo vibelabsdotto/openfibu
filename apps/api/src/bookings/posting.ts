@@ -5,13 +5,14 @@ import {
 } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { createHash } from 'node:crypto';
-import { type DbExecutor, writeAudit } from '../common/audit';
+import { type DbExecutor, writeAudit, writeAudits } from '../common/audit';
 import {
   assertWorkflowRecordActive,
+  removedBookings,
   workflowRecordFilter,
 } from '../common/workflow-removal';
 import {
-  addBookingEvidence,
+  addOriginalEvidence,
   inspectBookingEvidences,
   type BookingEvidenceInspection,
 } from '../common/booking-evidence';
@@ -219,15 +220,12 @@ export async function inspectPosting(
       .map((p) => p.period),
   );
   const originals = await invoiceOriginals(tx, tenant, items);
-  const archivedResult =
-    await tx.execute(sql`select wr.entity_id from workflow_removals wr where wr.tenant_id=${tenant}
-    and wr.entity_kind='booking' and wr.restored_at is null and wr.entity_id=any(${idArray(ids)}
-      || ARRAY(select parent_booking_id from bookings where tenant_id=${tenant} and id=any(${idArray(ids)})))`);
-  const archived = new Set(
-    (archivedResult.rows as Array<{ entity_id: string }>).map(
-      (row) => row.entity_id,
+  const archived = await removedBookings(tx, tenant, [
+    ...ids,
+    ...rows.flatMap((row) =>
+      typeof row.parent_booking_id === 'string' ? [row.parent_booking_id] : [],
     ),
-  );
+  ]);
   const active = rows
     .filter(
       (row) =>
@@ -441,17 +439,15 @@ export async function writePosting(
   await tx.execute(
     sql`select id from documents where tenant_id=${tenant} and id=any(${idArray(documentIds)}) order by id for share`,
   );
-  for (const item of inspection.preview.items) {
-    const proof = inspection.evidence.get(item.id)!;
-    if (proof.record_document_id)
-      await addBookingEvidence(
-        tx,
-        item.id,
-        tenant,
-        { kind: 'original', document_id: proof.record_document_id },
-        actor,
-      );
-  }
+  await addOriginalEvidence(
+    tx,
+    tenant,
+    inspection.preview.items.flatMap((item) => {
+      const document_id = inspection.evidence.get(item.id)!.record_document_id;
+      return document_id ? [{ booking_id: item.id, document_id }] : [];
+    }),
+    actor,
+  );
   const updated =
     await tx.execute(sql`update bookings set status='posted',posted_at=now(),updated_at=now()
     where tenant_id=${tenant} and id=any(${idArray(inspection.preview.ids)})
@@ -474,15 +470,17 @@ export async function writePosting(
     });
   if (!deferTaxComponents)
     await finishPostingTaxComponents(tx, tenant, inspection, actor);
-  for (const item of inspection.preview.items)
-    await writeAudit(tx, {
+  await writeAudits(
+    tx,
+    inspection.preview.items.map((item) => ({
       actor,
       action: 'booking.post',
       entity: 'booking',
       entityId: item.id,
       before: { lifecycle: item.lifecycle },
       after: { status: 'posted' },
-    });
+    })),
+  );
 }
 
 /** Complete tax groups only after every period batch has transitioned. */
@@ -492,16 +490,15 @@ export async function finishPostingTaxComponents(
   inspection: Awaited<ReturnType<typeof inspectPosting>>,
   actor: string,
 ) {
-  for (const item of inspection.preview.items) {
-    const source = await tx.execute(
-      sql`select tax_source_booking_id from bookings where tenant_id=${tenant} and id=${item.id}::uuid`,
-    );
-    if (
-      (source.rows[0] as { tax_source_booking_id: string | null })
-        .tax_source_booking_id === null
-    )
-      await writeTaxComponents(tx, tenant, item.id, actor);
-  }
+  const sources =
+    await tx.execute(sql`select id from bookings where tenant_id=${tenant}
+    and id=any(${idArray(inspection.preview.ids)}) and tax_source_booking_id is null order by id`);
+  await writeTaxComponents(
+    tx,
+    tenant,
+    (sources.rows as Array<{ id: string }>).map((row) => row.id),
+    actor,
+  );
 }
 
 interface StoredCommand {
