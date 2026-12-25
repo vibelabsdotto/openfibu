@@ -393,7 +393,7 @@ export function tenDayNotes(
         amount: m.amount,
         amount_eur: toEur(m.amount),
         belongs_to: belongs,
-        message: `Diese ${kind} gehört ins Jahr ${belongs}, wenn sie zwischen dem 1. und 10. Januar auch fällig war (§ 11 EStG).`,
+        message: `Diese ${kind} gehört ins Jahr ${belongs}, wenn sie bis zum 10. Januar fällig war (§ 11 EStG). Fällt der 10. Januar auf ein Wochenende, zählt trotzdem der 10. Januar.`,
       };
     });
 }
