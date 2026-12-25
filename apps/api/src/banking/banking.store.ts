@@ -1612,6 +1612,7 @@ export class BankingStore {
             t.status === 'new' &&
             (prior.some(
               (p) =>
+                p.run_id !== id &&
                 p.fingerprint === t.fingerprint &&
                 p.bank_reference !== t.bank_reference,
             ) ||
@@ -1653,8 +1654,9 @@ export class BankingStore {
             t.document_id,
             t.sha256,
           );
-          // Later selections must still see imports made earlier in this commit
-          // for changed-reference/identity checks, without renumbering the plan.
+          // Later selections must still see identities imported earlier in this
+          // commit. Equal payments with their own bank references in one
+          // statement are separate, so the changed-reference check skips them.
           prior.push({
             ...t,
             run_id: id,
