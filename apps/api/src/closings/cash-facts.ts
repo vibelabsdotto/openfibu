@@ -377,6 +377,7 @@ async function charityFacts(
           : funds.open
               .filter((o) => o.overdue)
               .reduce((n, o) => n + toMinor(o.amount), 0),
+      funds_exempt: funds?.exempt ?? true,
       overdue_plans: reserves.reserves.filter((r) => r.due).length,
       report: await spheres.reportDocument(year),
     },

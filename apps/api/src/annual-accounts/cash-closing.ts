@@ -136,6 +136,8 @@ export interface CharityFacts {
   free_reserve_exceeded: number;
   /** Funds that should have been spent by the end of the year. */
   overdue_funds: number;
+  /** Small enough to use its funds without a time limit. */
+  funds_exempt: boolean;
   overdue_plans: number;
   /** Kassenbericht. */
   report: ReportDocument;

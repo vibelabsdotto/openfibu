@@ -344,6 +344,7 @@ describe('closing without a balance sheet', () => {
     assets_added: [],
     free_reserve_exceeded: 0,
     overdue_funds: 0,
+    funds_exempt: true,
     overdue_plans: 0,
     report: { title: '', issuer: '', subtitle: '', sections: [] },
   });

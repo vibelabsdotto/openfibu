@@ -290,7 +290,9 @@ export function cashWorkList(input: {
           : []),
       ],
       confirm:
-        'Stimmen die Rücklagen mit den Beschlüssen überein? Was übrig ist, muss in den nächsten zwei Jahren ausgegeben werden.',
+        charity.funds_exempt
+          ? 'Stimmen die Rücklagen mit den Beschlüssen überein? Eine Frist für den Rest gibt es bei euren Einnahmen nicht.'
+          : 'Stimmen die Rücklagen mit den Beschlüssen überein? Was übrig ist, muss in den nächsten zwei Jahren ausgegeben werden.',
       link: '/nonprofit',
       command: `openfibu reserves --year ${y}`,
     });
