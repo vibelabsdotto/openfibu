@@ -110,6 +110,8 @@ export interface TaxSubcase {
   id: string;
   label: string;
   required_fields?: string[];
+  /** As on the case, where the value depends on the subcase. */
+  context_defaults?: Record<string, string>;
 }
 export interface TaxCase {
   id: string;
@@ -311,20 +313,36 @@ export const TAX_CASES: TaxCase[] = [
     'Steuerfreier Umsatz ohne Vorsteuerabzugsrecht',
     {
       subcases: [
-        sub('section-4-nos-8-following', 'Steuerbefreiung nach § 4 Nr. 8 ff.'),
-        sub('section-4-no-12', 'Grundstücksvermietung nach § 4 Nr. 12'),
+        {
+          ...sub(
+            'section-4-nos-8-following',
+            'Zinsen, Steuerbefreiung nach § 4 Nr. 8',
+          ),
+          context_defaults: { legal_basis: '§ 4 Nr. 8 UStG' },
+        },
+        {
+          ...sub('section-4-no-12', 'Grundstücksvermietung nach § 4 Nr. 12'),
+          context_defaults: { legal_basis: '§ 4 Nr. 12 UStG' },
+        },
         sub(
           'included-in-total-turnover',
           'In den Gesamtumsatz einzubeziehender steuerfreier Umsatz',
+          context('total_turnover_treatment'),
         ),
         sub(
           'excluded-from-total-turnover',
           'Nicht in den Gesamtumsatz einzubeziehender steuerfreier Umsatz',
+          context('total_turnover_treatment'),
         ),
       ],
-      required_fields: [
-        'tax_subcase',
-        ...context('legal_basis', 'total_turnover_treatment'),
+      required_fields: ['tax_subcase', ...context('legal_basis')],
+      // Advance return Kz 48.
+      support: CORE_SUPPORT,
+      blocking_reason: null,
+      sources: [
+        SOURCE,
+        'UStG § 4 Nr. 8, Nr. 12',
+        'DATEV-Kontenrahmen SKR 04: 7100 Sonstige Zinsen und ähnliche Erträge, 4860 Grundstückserträge, 7630 Kapitalertragsteuer, 7633 Solidaritätszuschlag darauf',
       ],
     },
   ),
@@ -2107,6 +2125,75 @@ function euB2bServiceIssues(row: TaxCaseRow, fields: TaxFields): TaxIssue[] {
   return issues;
 }
 
+/** Interest and rent without VAT, SKR04. Tax the bank keeps back is income as
+ * well (§ 20 EStG counts the full amount): 7630 or 7633 then stands in place
+ * of the money. */
+const INTEREST_SKR04 = /^71[0-3]\d$/;
+const RENT_SKR04 = /^486\d$/;
+const WITHHELD_SKR04 = ['7630', '7633'];
+/** Withheld tax against its interest: income and tax without a payment. */
+export const isWithheldInterest = (
+  debit: string | null | undefined,
+  credit: string | null | undefined,
+): boolean =>
+  WITHHELD_SKR04.includes(debit ?? '') && INTEREST_SKR04.test(credit ?? '');
+function exemptIncomeIssues(row: TaxCaseRow, fields: TaxFields): TaxIssue[] {
+  const issues: TaxIssue[] = [];
+  const add = (code: string, message: string) => issues.push({ code, message });
+  const interest = fields.tax_subcase === 'section-4-nos-8-following';
+  if (!interest && fields.tax_subcase !== 'section-4-no-12') {
+    add(
+      'tax_subcase_capture_only',
+      'Buchbar sind Zinsen (§ 4 Nr. 8 UStG) und Grundstücksvermietung (§ 4 Nr. 12 UStG).',
+    );
+    return issues;
+  }
+  const debit = row.coa_number ?? '';
+  if (
+    row.type !== 'entry' ||
+    row.posting_kind !== 'manual' ||
+    row.currency !== 'EUR' ||
+    fields.tax_rate_status !== 'not-applicable' ||
+    fields.input_tax_deduction !== 'not-applicable' ||
+    row.tax_amount !== 0 ||
+    !sameFramework(row, '04') ||
+    !(interest ? INTEREST_SKR04 : RENT_SKR04).test(
+      row.counter_coa_number ?? '',
+    ) ||
+    !(
+      bank(debit, '04') ||
+      /^16[0-2]\d$/.test(debit) ||
+      ['1360', '1460'].includes(debit) ||
+      /^[1-9]\d{4}$/.test(debit) ||
+      isWithheldInterest(debit, row.counter_coa_number)
+    )
+  )
+    add(
+      'invalid_exempt_income',
+      interest
+        ? 'Zinsen erfordern eine manuelle EUR-Buchung im SKR04 ohne Umsatzsteuer: Soll Bank, Kasse, 1360, 1460 oder Personenkonto an Haben 7100 bis 7139. Von der Bank einbehaltene Steuer: Soll 7630 oder 7633 an dasselbe Zinskonto.'
+        : 'Miete und Pacht erfordern eine manuelle EUR-Buchung im SKR04 ohne Umsatzsteuer: Soll Bank, Kasse, 1360, 1460 oder Personenkonto an Haben 4860 bis 4869.',
+    );
+  const legal = (
+    typeof fields.tax_context.legal_basis === 'string'
+      ? fields.tax_context.legal_basis
+      : ''
+  )
+    .replace(/\s/g, '')
+    .toLowerCase();
+  if (legal && !(interest ? /4nr\.?8/ : /4nr\.?12/).test(legal))
+    add(
+      'exempt_income_legal_basis_mismatch',
+      `Die Rechtsgrundlage muss ${interest ? '§ 4 Nr. 8' : '§ 4 Nr. 12'} UStG nennen.`,
+    );
+  if (row.amount === 0 || (row.amount < 0 && !text(row.reversal_of)))
+    add(
+      'exempt_income_reversal_reference_required',
+      'Ein negativer Betrag benötigt den belegten Stornobezug; ein Nullbetrag ist kein Vorgang.',
+    );
+  return issues;
+}
+
 export const SMALL_BUSINESS_REVENUE: Record<string, string> = {
   '04': '4185',
 };
@@ -2546,6 +2633,8 @@ export function taxCaseIssues(row: TaxCaseRow, step: TaxStep): TaxIssue[] {
       'Die Konten 4840/6880 sind realisierten Kursdifferenzen vorbehalten. Steuerfall non-taxable-outside-exchange mit Unterfall realized-exchange-difference wählen.',
     );
   if (purePayment) return issues;
+  if (selected.id === 'exempt-sale-without-deduction')
+    return [...issues, ...exemptIncomeIssues(row, fields)];
   if (fields.tax_category === 'eu-purchase-margin-scheme') {
     // The gross price is the expense; there is no tax leg to post or report.
     const ctx = fields.tax_context;

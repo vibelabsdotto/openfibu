@@ -255,9 +255,17 @@ export const USTVA_MONEY_FIELDS = [
   'kz83_balance',
 ] as const;
 export type UstvaMoneyField = (typeof USTVA_MONEY_FIELDS)[number];
-export type UstvaMoneyTotals = Record<UstvaMoneyField, number>;
+/** Exempt sales without input tax (Kz 48), only where such a source exists:
+ * earlier calculations and snapshots carry no field. */
+export interface UstvaExemptTotals {
+  kz48_exempt_basis?: number;
+  /** Rent in it (§ 4 Nr. 12 UStG); the annual return has a line of its own. */
+  kz48_rent_basis?: number;
+}
+export type UstvaMoneyTotals = Record<UstvaMoneyField, number> &
+  UstvaExemptTotals;
 
-export interface UstvaSums {
+export interface UstvaSums extends UstvaExemptTotals {
   schema: '2026';
   mapping_version: string;
   status: 'preview';
@@ -332,9 +340,10 @@ function checked(value: number): number {
 const TECHNICAL = new Set<string>(NON_TAX_TECHNICAL_KINDS);
 
 const zeroMoneyTotals = (): UstvaMoneyTotals =>
-  Object.fromEntries(
-    USTVA_MONEY_FIELDS.map((field) => [field, 0]),
-  ) as UstvaMoneyTotals;
+  Object.fromEntries(USTVA_MONEY_FIELDS.map((field) => [field, 0])) as Record<
+    UstvaMoneyField,
+    number
+  >;
 
 /** Kz 83 aus den Steuerbeträgen minus den abziehbaren Vorsteuern. */
 function ustvaBalanceOf(t: UstvaMoneyTotals): number {
@@ -389,6 +398,9 @@ export function aggregateUstva(
       // the same rows were blocked, so the fingerprint must differ.
       (rows.some((row) => row.tax_category === 'eu-b2b-service')
         ? '+eu-b2b-kz21-v1'
+        : '') +
+      (rows.some((row) => row.tax_category === 'exempt-sale-without-deduction')
+        ? '+exempt-kz48-v1'
         : ''),
     status: 'preview',
     submission_ready: false,
@@ -666,6 +678,17 @@ export function aggregateUstva(
         share.kz21_eu_b2b_service_basis = checked(
           share.kz21_eu_b2b_service_basis + basis,
         );
+        break;
+      case 'exempt-sale-without-deduction':
+        for (const total of [s, share]) {
+          total.kz48_exempt_basis = checked(
+            (total.kz48_exempt_basis ?? 0) + basis,
+          );
+          if (r.tax_subcase === 'section-4-no-12')
+            total.kz48_rent_basis = checked(
+              (total.kz48_rent_basis ?? 0) + basis,
+            );
+        }
         break;
       default:
         // Schema compatibility only: no invented tax-free/zero/payment fallback.

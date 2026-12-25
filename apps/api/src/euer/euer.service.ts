@@ -28,6 +28,7 @@ import { attachInvoiceAdjustmentSources } from '../ustva/invoice-adjustment-sour
 import {
   deductibleTaxAmount,
   isPairedReverseCharge,
+  isWithheldInterest,
   taxCaseIssues,
   taxRuleVersionForRows,
 } from '../common/tax-cases';
@@ -318,6 +319,11 @@ export class EuerService {
           ] as const)
             if (account && DEPRECIATION_ACCOUNTS.includes(account.number))
               add(account.number, account.name, sign * amount);
+        // Tax the bank kept back is interest received and tax paid.
+        if (isWithheldInterest(debit?.number, credit?.number)) {
+          add(credit!.number, credit!.name, amount);
+          add(debit!.number, debit!.name, -amount);
+        }
         continue;
       }
       const purpose = isCash(debit) ? credit : debit;

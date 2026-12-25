@@ -810,7 +810,9 @@ export class AnnualService {
         await ustva.preview(`${year}-Q${q}`, profile.vat_method, false),
       );
     const sum = (key: keyof UstvaSums['locked_totals']) =>
-      quarters.reduce((a, q) => a + q[key], 0);
+      quarters.reduce((a, q) => a + (q[key] ?? 0), 0);
+    const exempt = sum('kz48_exempt_basis');
+    const rent = sum('kz48_rent_basis');
     const issues: TaxMissing[] = quarters.flatMap((q) =>
       q.blocking_issues.map((i) => ({
         code: i.reason,
@@ -869,6 +871,9 @@ export class AnnualService {
         basis_7: sum('kz86_basis_7'),
         tax_7: sum('kz86_tax_7'),
         eu_b2b_services: sum('kz21_eu_b2b_service_basis'),
+        ...(exempt || rent
+          ? { exempt_rent: rent, exempt_interest: exempt - rent }
+          : {}),
         eu_services_basis: sum('kz46_eu_service_basis'),
         eu_services_tax: sum('kz47_eu_service_tax'),
         other_reverse_charge_basis: sum('kz84_rc_basis'),

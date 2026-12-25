@@ -173,7 +173,7 @@ export class SpheresService {
       [...facts, ...before.facts],
       scheme === 'separate_income',
     );
-    const assignable = facts.filter(isAssignable);
+    const assignable = facts.filter((f) => isAssignable(f) && !f.second);
     const wanted = query.sphere ?? 'unassigned';
     const selected = assignable.filter((f) =>
       wanted === 'all'
@@ -329,7 +329,7 @@ export class SpheresService {
       previous_from: previousRange.from,
       previous_to: previousRange.to,
       method: this.usesCash(profiles, range) ? 'cash' : 'accrual',
-      draft_count: facts.filter((f) => f.draft).length,
+      draft_count: facts.filter((f) => f.draft && !f.second).length,
       unsupported_count: unsupported.length,
       spheres: spheres.map((s) => ({
         key: s.key,
@@ -337,7 +337,7 @@ export class SpheresService {
         ...block(s.key),
       })),
       unassigned: {
-        count: assignable.filter((f) => !f.sphere).length,
+        count: assignable.filter((f) => !f.sphere && !f.second).length,
         ...block(null),
       },
       total: {

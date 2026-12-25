@@ -103,11 +103,11 @@ export async function bodyFacts(
       facts.filter((f) => f.sphere === 'business').map((f) => f.id),
     ),
     unsupported: unsupported.length,
-    assigned: facts.filter((f) => f.sphere).length,
+    assigned: facts.filter((f) => f.sphere && !f.second).length,
     facts: {
       members: rule.members,
       registered: rule.economic_purpose,
-      unassigned: facts.filter((f) => !f.sphere).length,
+      unassigned: facts.filter((f) => !f.sphere && !f.second).length,
       spheres: spheres.rules(profiles, range.to).spheres.map((s) => ({
         key: s.key,
         label: s.label,

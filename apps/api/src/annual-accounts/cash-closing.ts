@@ -445,7 +445,7 @@ export function composeCashClosing(facts: CashFacts): CashClosing {
       if (bodyContext!.withheld && (amountOf(answers, key) ?? 0) > booked)
         missing(
           `capital_tax_open:${account}`,
-          `Die Steuerbescheinigung nennt mehr, als auf ${account} gebucht ist. Buche die Zinsen in voller Höhe und die einbehaltene Steuer auf ${account}.`,
+          `Die Steuerbescheinigung nennt mehr, als auf ${account} gebucht ist. Buche die einbehaltene Steuer zusätzlich: Soll ${account} an Haben 7100.`,
         );
     }
     const used = businessDepreciation + separate.income.rental.depreciation;

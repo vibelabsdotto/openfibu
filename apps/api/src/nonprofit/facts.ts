@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm';
 import { classifyAccount, isLiquidAccount } from '../common/account-class';
 import type { DbExecutor } from '../common/audit';
-import { isPairedReverseCharge } from '../common/tax-cases';
+import { isPairedReverseCharge, isWithheldInterest } from '../common/tax-cases';
 import { tenantId } from '../common/tenant';
 import { workflowRecordFilter } from '../common/workflow-removal';
 import { importDirections } from '../bookings/journal-read';
@@ -23,6 +23,8 @@ export interface LedgerFact extends Omit<SphereFact, 'direction'> {
   tax: number;
   draft: boolean;
   assigned_at: string | null;
+  /** Second side of a booking that is already in the list. */
+  second?: true;
 }
 
 interface Row {
@@ -114,12 +116,15 @@ export async function ledgerFacts(
   for (const row of res.rows as Row[]) {
     const debitCash = isCash(row.debit_number);
     const creditCash = isCash(row.credit_number);
-    if (cash && debitCash === creditCash) continue;
+    // Tax the bank kept back: the interest came in, and the tax was paid.
+    const withheld =
+      cash && isWithheldInterest(row.debit_number, row.credit_number);
+    if (cash && debitCash === creditCash && !withheld) continue;
     if (cash && row.posting_kind.startsWith('monthly-service-')) {
       unsupported.push(row.id);
       continue;
     }
-    const side = pickSide(row, cash, debitCash);
+    const side = pickSide(row, cash, debitCash || withheld);
     if (!side) continue;
     const amount = Number(row.amount);
     const gross =
@@ -129,7 +134,7 @@ export async function ledgerFacts(
         ? amount
         : amount + Number(row.tax_amount);
     if (gross === 0) continue;
-    facts.push({
+    const fact: LedgerFact = {
       id: row.id,
       date: row.booking_date,
       sphere: row.sphere,
@@ -147,7 +152,16 @@ export async function ledgerFacts(
       assigned_at: row.assigned_at
         ? new Date(row.assigned_at).toISOString()
         : null,
-    });
+    };
+    facts.push(fact);
+    if (withheld)
+      facts.push({
+        ...fact,
+        direction: 'expense',
+        account: row.debit_number!,
+        account_name: row.debit_name ?? '',
+        second: true,
+      });
   }
   return { facts, unsupported };
 }

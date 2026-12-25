@@ -105,6 +105,9 @@ export interface VatYear {
   basis_7: number;
   tax_7: number;
   eu_b2b_services: number;
+  /** Exempt without input tax; absent in years without such sales. */
+  exempt_rent?: number;
+  exempt_interest?: number;
   eu_services_basis: number;
   eu_services_tax: number;
   other_reverse_charge_basis: number;
@@ -1210,6 +1213,8 @@ const VAT_LINES: Record<string, { 2025: string; 2026: string }> = {
   '133': { 2025: '19', 2026: '21' },
   '177': { 2025: '22', 2026: '24' },
   '275': { 2025: '25', 2026: '27' },
+  '286': { 2025: '46', 2026: '51' },
+  '287': { 2025: '47', 2026: '52' },
   '846': { 2025: '65', 2026: '71' },
   '877': { 2025: '67', 2026: '73' },
   '721': { 2025: '74', 2026: '80' },
@@ -1323,6 +1328,23 @@ export function vatForm(input: VatFormInput): FormSet {
       optional: true,
       note: 'Rechnet das Formular',
     }),
+    ...(vat.exempt_rent
+      ? [line('286', 'Steuerfreie Vermietung', ...basis(vat.exempt_rent))]
+      : []),
+    ...(vat.exempt_interest
+      ? [
+          line(
+            '287',
+            'Steuerfrei nach § 4 Nummer 8 UStG (Zinsen)',
+            fullEuro(vat.exempt_interest),
+            {
+              unit: 'full_euro',
+              optional: true,
+              note: 'Für Zinsen nebenbei, etwa vom Bankkonto.',
+            },
+          ),
+        ]
+      : []),
     line(
       '846',
       'Leistungen von Unternehmern aus der EU (§ 13b Abs. 1 UStG)',

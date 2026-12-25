@@ -324,7 +324,7 @@ const REFUSED: ReadonlyArray<{
   {
     key: 'interest_net',
     message:
-      'Buche die Zinsen in voller Höhe und die einbehaltene Steuer auf 7630 und 7633. Beantworte die Frage danach mit Nein.',
+      'Buche die einbehaltene Steuer zusätzlich: Soll 7630 (Kapitalertragsteuer) und Soll 7633 (Soli) an Haben 7100. Beantworte die Frage danach mit Nein.',
   },
   {
     key: 'foundation_kind',

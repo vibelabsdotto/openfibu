@@ -260,7 +260,7 @@ export function KontierungTaxFields({ value, derived, catalog, postingKind, disa
         if (kind.type === "enum") return <Field key={key}><FieldLabel>{kind.label}</FieldLabel><BookkeepingSelect label={kind.label} disabled={disabled} value={raw} options={[{ value: "", label: "Bitte wählen" }, ...kind.options]} onChange={(next) => setContext(key, next)} /></Field>
         if (kind.type === "long") return <Field key={key} className="@md/field-group:col-span-2"><FieldLabel htmlFor={fieldId}>{kind.label}</FieldLabel><Textarea id={fieldId} disabled={disabled} value={raw} onChange={(event) => setContext(key, event.target.value)} /></Field>
         const country = kind.type === "country" ? countryName(raw.trim().toUpperCase()) : null
-        const suggestion = derived.selected?.context_defaults?.[key]
+        const suggestion = (selected?.subcases.find((item) => item.id === derived.fields.tax_subcase)?.context_defaults ?? selected?.context_defaults)?.[key]
         return <Field key={key} className={kind.type === "text" ? "@md/field-group:col-span-2" : undefined}><FieldLabel htmlFor={fieldId}>{kind.label}</FieldLabel>
           <Input id={fieldId} disabled={disabled} type={kind.type === "date" ? "date" : "text"} maxLength={kind.type === "country" ? 2 : undefined} autoCapitalize={["country", "vat", "period"].includes(kind.type) ? "characters" : undefined}
             placeholder={kind.type === "country" ? "z. B. IE" : suggestion ?? kind.placeholder} value={raw} onChange={(event) => setContext(key, ["country", "vat", "period"].includes(kind.type) ? event.target.value.toUpperCase() : event.target.value)} />
