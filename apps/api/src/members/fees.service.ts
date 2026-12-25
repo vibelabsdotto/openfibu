@@ -330,6 +330,17 @@ export class FeesService {
         (m) =>
           m.fee_amount === null && (!m.left_on || m.left_on >= dto.period_from),
       ).length;
+      const later = members.filter(
+        (m) =>
+          m.fee_amount !== null &&
+          (!m.joined_on || m.joined_on <= dto.period_to) &&
+          (!m.left_on || m.left_on >= dto.period_from) &&
+          !items.some((i) => i.partner.id === m.id),
+      ).length;
+      if (later)
+        warnings.push(
+          `${later} ${later === 1 ? role.label : role.label_plural} nicht enthalten, weil in diesem Zeitraum kein Beitrag beginnt. Ein Jahresbeitrag beginnt im Januar oder mit dem Beitritt.`,
+        );
       if (without)
         warnings.push(
           `${without} ${without === 1 ? role.label : role.label_plural} ohne Beitrag.`,
@@ -452,7 +463,8 @@ export class FeesService {
           message:
             preview.kind === 'housing'
               ? 'Für diesen Zeitraum ist nichts offen.'
-              : 'Trage zuerst bei den Mitgliedern einen Beitrag ein.',
+              : (preview.warnings[0] ??
+                'Trage zuerst bei den Mitgliedern einen Beitrag ein.'),
         });
       const id = randomUUID();
       const actor = currentTenant().email;
