@@ -4,11 +4,12 @@ import { tanstackStart } from "@tanstack/react-start/plugin/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type UserConfig } from "vite";
 import { readPosts } from "./scripts/posts.tsx";
+import { formPages } from "./src/lib/legal-forms.ts";
 
 export default defineConfig(async ({ command }): Promise<UserConfig> => {
   const posts = await readPosts(command === "serve");
   const clientId = process.env.NEXT_PUBLIC_OPENPANEL_CLIENT_ID?.trim() || "";
-  const pages = ["/", "/blog", "/404", "/blog/rss.xml", "/sitemap.xml", ...posts.map((p) => p.path)];
+  const pages = ["/", "/blog", "/404", "/blog/rss.xml", "/sitemap.xml", ...formPages.map((p) => "/" + p.slug), ...posts.map((p) => p.path)];
 
   return {
     server: { host: "127.0.0.1", port: 3030, strictPort: true },
