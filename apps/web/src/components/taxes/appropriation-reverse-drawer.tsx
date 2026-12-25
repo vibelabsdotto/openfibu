@@ -10,8 +10,6 @@ import { toast } from "@/components/ui/toast"
 import { BookkeepingDrawer } from "@/components/bookkeeping/bookkeeping-shared"
 import type { AppropriationRecord } from "@/lib/appropriations"
 import { bookkeepingError, bookkeepingRequest, type BookkeepingOwner } from "@/lib/bookkeeping-api"
-import { formatDate } from "@/lib/format"
-import { berlinToday } from "@/lib/periods"
 import { PlannedBookings } from "./appropriation-shared"
 
 export function AppropriationReverseDrawer({ owner, record, opener, onClosed, onDone }: { owner: BookkeepingOwner; record: AppropriationRecord; opener: HTMLElement; onClosed: () => void; onDone: () => void }) {
@@ -44,7 +42,7 @@ export function AppropriationReverseDrawer({ owner, record, opener, onClosed, on
   return <BookkeepingDrawer size="sm" title={`Ergebnisverwendung ${record.fiscal_year} stornieren`} description="Storno begründen und bestätigen." opener={opener} onClosed={onClosed} busy={busy} dirty={!!reason.trim() && !done} closed={done}
     footer={<Button variant="destructive" disabled={busy || done || reason.trim().length < 10} onClick={() => void submit()}>{busy && <Spinner data-icon="inline-start" />}Stornieren</Button>}>
     {error && <Alert variant="destructive"><AlertTitle>Storno nicht bestätigt</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>}
-    <p className="text-sm text-muted-foreground">{posted ? `Festgeschriebene Buchungen bekommen eine Gegenbuchung am ${formatDate(berlinToday())}. Entwürfe werden gelöscht.` : "Die Buchungen sind noch Entwürfe und werden gelöscht."} Danach kannst du neu buchen.</p>
+    <p className="text-sm text-muted-foreground">{posted ? "Festgeschriebene Buchungen bekommen eine Gegenbuchung, bei einem abgelaufenen Geschäftsjahr mit dem Datum der ursprünglichen Buchung, sonst mit dem heutigen. Entwürfe werden gelöscht." : "Die Buchungen sind noch Entwürfe und werden gelöscht."} Danach kannst du neu buchen.</p>
     <PlannedBookings bookings={record.bookings} />
     <Field><FieldLabel htmlFor="appropriation-reverse-reason">Begründung</FieldLabel><Textarea id="appropriation-reverse-reason" maxLength={2000} required value={reason} disabled={busy || done} onChange={(event) => setReason(event.target.value)} /><FieldDescription>Mindestens 10 Zeichen.</FieldDescription></Field>
   </BookkeepingDrawer>
