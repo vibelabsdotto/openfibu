@@ -1,5 +1,7 @@
 import { openPanelInit, openPanelScript } from "@/lib/openpanel";
 import { buttonVariants } from "@/components/ui/button";
+import { cn } from "cn";
+import { githubUrl } from "@/lib/github";
 import { LogoMark } from "@/components/landing/logo";
 import { createRootRoute } from "@tanstack/react-router";
 import { NotFound } from "@/components/not-found";
@@ -57,15 +59,26 @@ function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
               <a href="/blog" className={buttonVariants({ variant: "ghost" })}>
                 Blog
               </a>
+              <a
+                href={githubUrl}
+                data-track="cta_click"
+                data-placement="nav"
+                className={cn(buttonVariants({ variant: "outline" }), "ml-1")}
+              >
+                GitHub
+              </a>
             </div>
           </nav>
         </header>
         <div id="inhalt" tabIndex={-1} className="flex flex-1 flex-col">{children}</div>
         <footer className="border-t">
           <nav
-            aria-label="Rechtliches"
+            aria-label="Fußzeile"
             className="mx-auto flex max-w-6xl flex-wrap gap-x-6 gap-y-2 px-6 py-6 text-sm text-muted-foreground"
           >
+            <a href={githubUrl} data-track="cta_click" data-placement="footer" className={footerLinkClass}>
+              GitHub
+            </a>
             <a href="https://vibelabs.to/de/imprint" className={footerLinkClass}>
               Impressum
             </a>

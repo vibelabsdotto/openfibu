@@ -13,8 +13,8 @@ import { toMinor } from '../money';
 import { commitPeriodLock, inspectPeriodLock } from '../periods/period-lock';
 import { AppropriationsService } from './appropriations.service';
 import type { AppropriationPreviewDto } from './dto';
+import { devTestDatabaseUrl } from '../database/testing/dev-database';
 
-const TARGET = 'postgres://postgres@127.0.0.1:55436/vibeaccounting_dev';
 const PDF = Buffer.from(
   '%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 10 10]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n',
 );
@@ -130,12 +130,11 @@ describe('appropriation of the result on PostgreSQL', () => {
   };
 
   beforeAll(async () => {
-    if (process.env.VA_ISO_DB !== TARGET)
-      throw new Error('unsafe_test_database');
-    admin = new DatabaseService(TARGET);
+    const target = devTestDatabaseUrl();
+    admin = new DatabaseService(target);
     await admin.check();
     await admin.pool.query(`CREATE SCHEMA "${schema}"`);
-    const url = new URL(TARGET);
+    const url = new URL(target);
     url.searchParams.set('options', `-c search_path=${schema}`);
     db = new DatabaseService(url.toString());
     const fresh = loadMigrationLineages(db.resolveMigrationDirectory()).find(

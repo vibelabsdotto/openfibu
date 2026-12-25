@@ -2,8 +2,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Client } from 'pg';
+import { devTestDatabaseUrl } from './testing/dev-database';
 
-const TARGET = 'postgres://postgres@127.0.0.1:55436/vibeaccounting_dev';
 const MIGRATION = '0046_remove_antivirus_dependency.sql';
 
 /** Actual SQL migrations and triggers. Only this random schema is written.
@@ -108,13 +108,12 @@ describe('Original evidence without antivirus dependencies on PostgreSQL', () =>
   }
 
   beforeAll(async () => {
-    if (process.env.VA_ISO_DB !== TARGET)
-      throw new Error('unsafe_test_database');
-    admin = new Client({ connectionString: TARGET });
+    const target = devTestDatabaseUrl();
+    admin = new Client({ connectionString: target });
     await admin.connect();
     await admin.query(`CREATE SCHEMA "${schema}"`);
     created = true;
-    const url = new URL(TARGET);
+    const url = new URL(target);
     url.searchParams.set('options', `-c search_path=${schema}`);
     db = new Client({ connectionString: url.toString() });
     await db.connect();

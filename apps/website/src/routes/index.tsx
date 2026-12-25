@@ -5,15 +5,15 @@ import { cn } from "cn";
 import { createFileRoute } from "@tanstack/react-router";
 import { Metadata } from "@/components/metadata";
 import interactionScript from "@/landing.js?url&no-inline";
-import { buttonVariants } from "@/components/ui/button";
 import { container, heading, lede, section } from "@/components/landing/layout";
+import { GithubButton } from "@/components/landing/github-button";
 import { HeroFilm, type Chapter } from "@/components/landing/hero-film";
 import { WhoDoesWhat } from "@/components/landing/who-does-what";
 import { formPages } from "@/lib/legal-forms";
 
 export const Route = createFileRoute("/")({ component: HomePage });
 
-// Kapitelzeiten in Sekunden aus out/web/chapters.json des Hero-Films (.hermes/media/video-openfibu-hero-2026-10-14).
+// Kapitelzeiten des Hero-Films in Sekunden.
 const chapters: Chapter[] = [
   {
     title: "Bisher trägst du alles von Hand zusammen.",
@@ -91,7 +91,8 @@ const scope = [
 ];
 
 const notIncluded = [
-  "Senden an ELSTER oder das Unternehmensregister. Das machst du selbst oder deine Steuerberatung.",
+  "Steuererklärungen und Voranmeldung einreichen, Bilanz beim Unternehmensregister hinterlegen. Das machst du selbst oder deine Steuerberatung.",
+  "E-Bilanz senden ohne eigene Einrichtung. Dafür brauchst du ERiC, die Software der Finanzverwaltung. Mit dem echten ERiC ist das noch nicht geprüft.",
   "Anhang und Lagebericht. Größere Gesellschaften brauchen sie zusätzlich.",
   "Überweisungen. OpenFibu liest Umsätze, es zahlt nichts.",
   "Lohnabrechnung und Steuerberatung.",
@@ -99,9 +100,14 @@ const notIncluded = [
 
 const faqs = [
   {
-    question: "Kann ich OpenFibu schon nutzen?",
+    question: "Wie bekomme ich OpenFibu?",
     answer:
-      "Noch nicht. OpenFibu läuft derzeit für die Buchhaltung der VibeLabs UG. Wann und wie es für andere Firmen verfügbar wird, steht im Blog, sobald es entschieden ist.",
+      "Du hostest es selbst. Der Quelltext liegt offen auf GitHub, unter der MIT-Lizenz. Du brauchst Docker und kopierst ein paar Befehle, die Anleitung liegt dabei. Eine gehostete Version gibt es nicht.",
+  },
+  {
+    question: "Wo liegen meine Daten?",
+    answer:
+      "Datenbank und Belege liegen auf deinem Rechner oder Server. Um Sicherungen und Aktualisierungen kümmerst du dich selbst, die Befehle stehen in der Anleitung. Was dein Agent liest, geht an den Anbieter deines Agenten.",
   },
   {
     question: "Kann ich einem Agenten bei Geld und Steuern trauen?",
@@ -147,23 +153,11 @@ function Hero() {
             OpenFibu ist eine Buchhaltung, in der dein Agent mitarbeitet. Er sammelt Belege, ordnet sie den Umsätzen zu
             und legt Buchungen als Entwurf an. Was verbindlich wird, entscheidest du.
           </p>
-          <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
-            <a
-              href="#monat"
-              data-track="cta_click"
-              data-placement="hero"
-              className={cn(buttonVariants({ size: "lg" }), "px-4")}
-            >
-              Sieh, was sich ändert
-            </a>
-            <a
-              href="/blog"
-              data-track="cta_click"
-              data-placement="hero_blog"
-              className={cn(buttonVariants({ variant: "outline", size: "lg" }), "px-4")}
-            >
-              Im Blog mitlesen
-            </a>
+          <div className="flex flex-col gap-3">
+            <GithubButton placement="hero" />
+            <p className="text-sm text-pretty text-muted-foreground">
+              Zum Selbsthosten auf deinem Rechner oder Server. Quelltext offen, MIT-Lizenz.
+            </p>
           </div>
         </div>
         <div id="ablauf" className="scroll-mt-8">
@@ -193,8 +187,7 @@ function Month() {
             Vorarbeit, und bei dir bleibt, was eine Entscheidung ist.
           </p>
           <p className="max-w-2xl text-sm text-pretty text-muted-foreground">
-            Die Voranmeldung übermittelst du weiter selbst oder über deine Steuerberatung. OpenFibu sendet nichts an
-            ELSTER.
+            Die Voranmeldung übermittelst du weiter selbst oder über deine Steuerberatung.
           </p>
         </div>
         <WhoDoesWhat />
@@ -240,7 +233,7 @@ function LegalForms() {
           </ul>
           <p className="pt-6 text-sm text-pretty text-muted-foreground">
             Einen geführten Abschluss gibt es auch für OHG, KG, GmbH & Co. KG, e. K., Partnerschaft, AG, Genossenschaft,
-            gemeinnützige GmbH und gemeinnützige Stiftung. Insgesamt sind 49 Rechtsformen wählbar, für einige davon fehlt
+            gemeinnützige GmbH und gemeinnützige Stiftung. Weitere Rechtsformen kannst du auswählen, für einzelne fehlt
             der geführte Abschluss noch.
           </p>
         </div>
@@ -361,7 +354,7 @@ function Origin() {
             <p className={lede}>
               Mein Agent nimmt mir viel Arbeit ab. Vor der Buchhaltung blieb er stehen: Belege, Umsätze und Rechnungen
               habe ich weiter von Hand übertragen. OpenFibu ist die Buchhaltung, in der er mitarbeiten kann. Ich führe
-              damit die Bücher der VibeLabs UG.
+              damit die Bücher der VibeLabs UG. Du kannst es genauso auf deinem eigenen Rechner oder Server betreiben.
             </p>
             <img loading="lazy" decoding="async"
               src={signature}
@@ -371,14 +364,7 @@ function Origin() {
               className="h-9 w-auto self-start dark:invert"
             />
           </div>
-          <a
-            href="/blog"
-            data-track="cta_click"
-            data-placement="origin"
-            className={cn(buttonVariants({ size: "lg" }), "self-start px-4")}
-          >
-            Im Blog mitlesen
-          </a>
+          <GithubButton placement="origin" />
         </div>
       </div>
     </section>

@@ -25,8 +25,8 @@ import { BankingService } from './banking.service';
 import { BankingController } from './banking.controller';
 import type { BankingAdapter, Operation } from './banking.types';
 import type { FintsAccount, FintsStep, FintsTransaction } from './fints/types';
+import { devTestDatabaseUrl } from '../database/testing/dev-database';
 
-const TARGET = 'postgres://postgres@127.0.0.1:55436/vibeaccounting_dev';
 // Sentinels: none of these may appear in any response, row, audit or log.
 const LOGIN = 'Sentinel-Login-7Q4';
 const PIN = 'Sentinel-Pin-93X';
@@ -144,12 +144,11 @@ describe('Stored FinTS credentials and agent-triggered sync on PostgreSQL', () =
       .set('Authorization', 'Bearer ' + value);
 
   beforeAll(async () => {
-    if (process.env.VA_ISO_DB !== TARGET)
-      throw new Error('unsafe_test_database');
-    admin = new DatabaseService(TARGET);
+    const target = devTestDatabaseUrl();
+    admin = new DatabaseService(target);
     await admin.check();
     await admin.pool.query(`CREATE SCHEMA "${schema}"`);
-    const url = new URL(TARGET);
+    const url = new URL(target);
     url.searchParams.set('options', `-c search_path=${schema}`);
     db = new DatabaseService(url.toString());
     // The production fresh lineage: baseline plus every journal entry after

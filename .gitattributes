@@ -1,0 +1,3 @@
+# Same bytes on every system: migration files are recognised by their hash,
+# and shell scripts run inside Linux containers even from a Windows checkout.
+* text=auto eol=lf

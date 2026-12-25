@@ -1,17 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import { DatabaseService } from './database.service';
 import { loadMigrationLineages } from './migration-lineage';
-
-const TARGET = 'postgres://postgres@127.0.0.1:55436/vibeaccounting_dev';
+import { devTestDatabaseUrl } from './testing/dev-database';
 
 /** Migrated, test-owned schema inside the local development database. */
 export async function openTestSchema(prefix: string) {
-  if (process.env.VA_ISO_DB !== TARGET) throw new Error('unsafe_test_database');
+  const target = devTestDatabaseUrl();
   const schema = `${prefix}_${randomUUID().replaceAll('-', '')}`;
-  const admin = new DatabaseService(TARGET);
+  const admin = new DatabaseService(target);
   await admin.check();
   await admin.pool.query(`CREATE SCHEMA "${schema}"`);
-  const url = new URL(TARGET);
+  const url = new URL(target);
   url.searchParams.set('options', `-c search_path=${schema}`);
   const db = new DatabaseService(url.toString());
   const close = async () => {

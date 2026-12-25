@@ -2,7 +2,7 @@
 
 ## Umfang und Einführung
 
-Dieses Dokument konkretisiert das vereinbarte Modell. Max hat dessen lokale Umsetzung und die Entfernung des Buchungsstatus `legacy` beauftragt. Der neue Vertrag ersetzt das frühere Steuerkategorienmodell für neue Erfassungen nach dem Cutover.
+Der Buchungsstatus `legacy` ist entfernt. Dieser Vertrag ersetzt das frühere Steuerkategorienmodell für neue Erfassungen nach dem Cutover.
 
 Der Katalog ist kein Versprechen vollständiger Steuerunterstützung. Nicht beauftragte Sonderberechnungen, OSS, ZM, ELSTER und externe DATEV-Abnahme bleiben gesonderte Arbeit. Ein gespeicherter Entwurf darf solche Fälle erfassen, aber nicht still als freigegebenen normalen Inlandsumsatz verbuchen. Die serverseitige Katalogantwort nennt unterstützte Schritte und Blocker.
 
@@ -65,7 +65,7 @@ DATEV-Schlüssel `490` bedeutet laut Originaltabelle ausdrücklich „ohne Vorst
 
 Neue manuelle Buchungen beginnen ohne ausdrückliche Festschreibung als `draft`. Die positive Fachprüfung schreibt nichts. Die berechtigte Festschreibungsaktion prüft den aktuellen Stand erneut und bindet ihn an den vorhandenen Fingerprint-/Idempotenzvertrag. Entwürfe bleiben nur im Rahmen ihrer geschützten Ursprungs- und Belegbeziehungen löschbar. Originale und Auditspur werden dadurch nicht vernichtet.
 
-Festgeschriebenes geht nicht zurück auf Entwurf. Korrekturen erzeugen verknüpfte Folgeereignisse, mit unverändertem Original und Regelstand. Der Prüfzustand, die Bankzuordnung, Zahlung, Periodensperre und Meldung sind keine weiteren Buchungsstatus. `legacy` ist kein neuer Lifecycle-Wert. Historische SQL-Migrationen und das Referenzfrontend `apps/legacy` werden nicht wegen dieses Namens gelöscht.
+Festgeschriebenes geht nicht zurück auf Entwurf. Korrekturen erzeugen verknüpfte Folgeereignisse, mit unverändertem Original und Regelstand. Der Prüfzustand, die Bankzuordnung, Zahlung, Periodensperre und Meldung sind keine weiteren Buchungsstatus. `legacy` ist kein neuer Lifecycle-Wert. Historische SQL-Migrationen werden nicht wegen dieses Namens gelöscht.
 
 ## Katalog und Agent-Vertrag
 
@@ -232,7 +232,7 @@ In der Einnahmenüberschussrechnung und in den Bereichen eines Vereins zählt da
 
 ## DATEV als versionierter Adapter
 
-Interne IDs sind keine BU-Schlüssel. Die Referenz ist die von Max bereitgestellte Originaldatei `st63880282379_de.xlsx`, `Tabelle1` einschließlich Fußnoten, [DATEV-Dokument 0907048](https://wissensplattform.apps.datev.de/help/document/0907048). Quelle und Zielversion gehören zur Zuordnung.
+Interne IDs sind keine BU-Schlüssel. Die Referenz ist die Steuerschlüssel-Tabelle einschließlich Fußnoten im [DATEV-Dokument 0907048](https://wissensplattform.apps.datev.de/help/document/0907048). Quelle und Zielversion gehören zur Zuordnung.
 
 - 101, 102 und 100 unterscheiden Satz-/Schlüsselvarianten desselben gewöhnlichen Inlandsumsatzes.
 - 506, 6506 und 9506 unterscheiden den Vorsteuerabzug bei derselben EU-Dienstleistung nach § 13b Abs. 1.

@@ -19,3 +19,6 @@ skills-lock.json
 
 # Lokale Operator-/Cleanup-Helfer; reguläre Build-Scripts bleiben versioniert.
 /apps/api/scripts/cleanup-test-bookings*
+
+# Betriebsregeln der eigenen Installation, nicht veröffentlichen.
+AGENTS.local.md

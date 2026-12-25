@@ -116,8 +116,7 @@ original invoice. Both archived PDFs must pass their hashes, and both XML fields
 must be null for the PDF path. Missing XML on an XML invoice remains invalid.
 Archived closing packages are not rewritten; recalculation uses current evidence.
 
-The bounded rollback rehearsal is retained under
-`.hermes/scripts/verify-ordinary-rollback.cjs`. It exercises issuance before
+A bounded rollback rehearsal exercised issuance before
 service, partial early receipt, January lock, rest receipt, March settlement
 lock, PDF correction, partial refund and April lock, with closing collection
 before and after correction. This is service-level verification, not HTTP/auth,

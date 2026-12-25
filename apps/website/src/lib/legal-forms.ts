@@ -65,7 +65,7 @@ export const ugGmbh: FormPage = {
   ],
   owner: ["Beantworten, was nur du weißt", "Buchungen festschreiben", "Abschluss unterschreiben und einreichen"],
   limits: [
-    "OpenFibu sendet nichts an ELSTER oder das Unternehmensregister. Für die E-Bilanz brauchst du noch ein eigenes Programm.",
+    "Steuererklärungen und Hinterlegung reichst du selbst ein. Die E-Bilanz sendest du mit einem eigenen Programm oder aus OpenFibu, wenn du ERiC von der Finanzverwaltung einrichtest. Mit dem echten ERiC ist das noch nicht geprüft.",
     "Anhang und Lagebericht schreibt es nicht. Kleinstgesellschaften dürfen auf beides verzichten, wenn ein paar Pflichtangaben unter der Bilanz stehen.",
     "Die Umsatzsteuererklärung rechnet OpenFibu für 2026, nicht für ältere Jahre.",
     "Lohnabrechnung und Steuerberatung gehören nicht dazu.",
@@ -175,7 +175,6 @@ export const verein: FormPage = {
   owner: ["Beschließen, was zurückgelegt wird", "Spendenbestätigungen ausstellen", "Berichte unterschreiben und Erklärungen senden"],
   limits: [
     "OpenFibu sendet nichts an ELSTER. Die Werte übertragt ihr aus dem Ausfüllblatt.",
-    "Vereine ohne Gemeinnützigkeit können buchen, haben aber noch keinen geführten Jahresabschluss.",
     "Pauschal geschätzte Gewinne aus Altmaterial oder Werbung rechnet OpenFibu nicht.",
     "Die Ausfüllblätter für EÜR und Umsatzsteuer gibt es für das Jahr 2026.",
     "Lohnabrechnung gehört nicht dazu.",

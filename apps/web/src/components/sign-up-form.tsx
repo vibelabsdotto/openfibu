@@ -13,7 +13,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 
 const PASSWORD_HINT = "12 bis 128 Zeichen."
-const UNCONFIRMED_ERROR = "Die Registrierung konnte nicht bestätigt werden. Bitte prüfe zuerst die Anmeldung mit deiner E-Mail und deinem gewählten Passwort. Falls das nicht klappt, kläre den Kontostand mit der Betreiberin oder dem Betreiber, bevor du erneut sendest."
+const UNCONFIRMED_ERROR = "Die Registrierung konnte nicht bestätigt werden. Bitte prüfe zuerst die Anmeldung mit deiner E-Mail und deinem gewählten Passwort. Falls das nicht klappt, frag die Person, die OpenFibu bei euch betreibt, bevor du erneut sendest."
 const CLOSED_ERROR = "Die Registrierung ist derzeit nicht möglich."
 
 type StatusState =
