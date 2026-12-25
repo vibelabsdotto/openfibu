@@ -137,6 +137,8 @@ export async function cashFacts(input: CashInput): Promise<CashFacts> {
       .filter((a) => a.amount !== 0);
   const sum = (list: Array<{ amount: number }>) =>
     list.reduce((n, a) => n + a.amount, 0);
+  // Capital accounts take both directions, see common/capital-cases.
+  const capital = movement([2000, 2019]);
 
   const all = await euer.getEuer(year);
   const issues = all.blocking_issues.map(
@@ -215,8 +217,14 @@ export async function cashFacts(input: CashInput): Promise<CashFacts> {
     },
     // Free withdrawals of goods and services, credit side.
     private_use_booked: -sum(movement([4600, 4689])) || 0,
-    withdrawals: sum(movement([2100, 2179], [2500, 2579])),
-    contributions: -sum(movement([2180, 2199], [2580, 2599])) || 0,
+    withdrawals:
+      sum(movement([2100, 2179], [2200, 2349], [2500, 2579])) +
+      sum(capital.filter((a) => a.amount > 0)),
+    contributions:
+      -sum([
+        ...movement([2180, 2199], [2580, 2599]),
+        ...capital.filter((a) => a.amount < 0),
+      ]) || 0,
     banks: closing.accounts
       .filter(
         (a) =>
