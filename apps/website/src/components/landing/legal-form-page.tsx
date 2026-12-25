@@ -1,5 +1,5 @@
 import { container, heading, lede, section } from "@/components/landing/layout";
-import { buttonVariants } from "@/components/ui/button";
+import { GithubButton } from "@/components/landing/github-button";
 import { formPages, type FormPage } from "@/lib/legal-forms";
 import { CheckIcon, MinusIcon } from "lucide-react";
 import { Metadata } from "@/components/metadata";
@@ -34,14 +34,7 @@ export function LegalFormPage({ form }: { form: FormPage }) {
               {form.title}
             </h1>
             <p className="max-w-2xl text-lg text-pretty text-muted-foreground sm:text-xl">{form.lede}</p>
-            <a
-              href="#unterlagen"
-              data-track="cta_click"
-              data-placement="legal_form_page"
-              className={cn(buttonVariants({ size: "lg" }), "px-4")}
-            >
-              Was am Ende bereitliegt
-            </a>
+            <GithubButton placement="legal_form_page" />
           </div>
         </div>
       </section>
@@ -131,21 +124,14 @@ export function LegalFormPage({ form }: { form: FormPage }) {
         <div className={cn(container, "flex flex-col items-start gap-8")}>
           <div className="flex flex-col gap-4">
             <h2 id="weiter-titel" className={heading}>
-              Noch nicht für alle offen.
+              Auf deinem Rechner oder Server.
             </h2>
             <p className={lede}>
-              OpenFibu läuft derzeit für die Buchhaltung der VibeLabs UG. Wann es für dich verfügbar ist, steht im Blog,
-              sobald es entschieden ist.
+              OpenFibu hostest du selbst. Der Quelltext ist offen und steht unter der MIT-Lizenz. Die Anleitung liegt auf
+              GitHub dabei.
             </p>
           </div>
-          <a
-            href="/blog"
-            data-track="cta_click"
-            data-placement="legal_form_page"
-            className={cn(buttonVariants({ size: "lg" }), "px-4")}
-          >
-            Im Blog mitlesen
-          </a>
+          <GithubButton placement="legal_form_page_end" />
           <nav aria-label="Weitere Rechtsformen" className="flex flex-col gap-3 text-muted-foreground">
             {formPages
               .filter((other) => other.slug !== form.slug)
