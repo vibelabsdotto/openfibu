@@ -1,6 +1,6 @@
 # Buchhaltung: Journal und Anlagen
 
-Freigegebener Umfang für das neue Frontend unter `/bookkeeping`: Tabs **Buchungen** und **Anlagen**, bestehende shadcn-/Base-UI-Komponenten und TanStack Table. Grundlage ist `.hermes/plans/plan-buchhaltung-2026-09-13.html`. Die unten beschriebenen Ergänzungen werden im aktuellen Auftrag implementiert; dieser Vertrag ist allein kein Laufzeitnachweis.
+Freigegebener Umfang für das neue Frontend unter `/bookkeeping`: Tabs **Buchungen** und **Anlagen**, bestehende shadcn-/Base-UI-Komponenten und TanStack Table. Dieser Vertrag ist allein kein Laufzeitnachweis.
 
 Keine neue freie Buchungserfassung, keine automatische Festschreibung, keine automatische Anschaffungsbuchung aus einem ungebuchten Beleg, keine Anlagenabgangserfassung und kein neuer Steuer-Sonderfall. Keine neuen Tests, Testframeworks oder Ersatz-Testskripte. Vorhandene Prüfungen und direkte lokale Browser-/HTTP-Prüfung bleiben Bestandteil der Abnahme. Keine Produktionseingriffe oder Deployments.
 

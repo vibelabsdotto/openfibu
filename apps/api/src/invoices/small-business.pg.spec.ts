@@ -11,8 +11,7 @@ import { LegalFormsService } from '../legal-forms/legal-forms.service';
 import { EuerService } from '../euer/euer.service';
 import { seedInvoiceParty } from './invoice-fixtures.testing';
 import { InvoicesService } from './invoices.service';
-
-const TARGET = 'postgres://postgres@127.0.0.1:55436/vibeaccounting_dev';
+import { devTestDatabaseUrl } from '../database/testing/dev-database';
 
 /** Quote, invoice, payment and cancellation of a small business (§ 19 UStG)
  * through the real services, SQL and migrations in a test-owned schema. */
@@ -27,12 +26,11 @@ describe('small business invoice on PostgreSQL', () => {
   let seller: string;
 
   beforeAll(async () => {
-    if (process.env.VA_ISO_DB !== TARGET)
-      throw new Error('unsafe_test_database');
-    admin = new DatabaseService(TARGET);
+    const target = devTestDatabaseUrl();
+    admin = new DatabaseService(target);
     await admin.check();
     await admin.pool.query(`CREATE SCHEMA "${schema}"`);
-    const url = new URL(TARGET);
+    const url = new URL(target);
     url.searchParams.set('options', `-c search_path=${schema}`);
     db = new DatabaseService(url.toString());
     // The fresh lineage in journal order, exactly as the migrator applies it

@@ -26,6 +26,7 @@ import {
 } from './form';
 import { classifyAccount, isLiquidAccount } from '../common/account-class';
 import { attachInvoiceAdjustmentSources } from '../ustva/invoice-adjustment-source';
+import { NEUTRAL_ACCOUNT_NUMBERS } from '../common/neutral-accounts';
 import {
   deductibleTaxAmount,
   isPairedReverseCharge,
@@ -39,7 +40,6 @@ import {
   taxSourceColumns,
 } from '../ustva/tax-source';
 
-export const NEUTRAL_ACCOUNT_NUMBERS = ['10000', '4340', '4345', '4405'];
 export interface EuerLine {
   account: string;
   name: string;
@@ -343,7 +343,7 @@ export class EuerService {
         continue;
       }
       const cls = classifyAccount(purpose.number);
-      if (NEUTRAL_ACCOUNT_NUMBERS.includes(purpose.number)) continue;
+      if (NEUTRAL_ACCOUNT_NUMBERS.has(purpose.number)) continue;
       if (
         cls.kind !== 'ertrag' &&
         cls.kind !== 'aufwand' &&

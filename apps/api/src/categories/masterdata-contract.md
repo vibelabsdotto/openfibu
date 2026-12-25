@@ -54,4 +54,4 @@ No Apple/Google, cross-border, tax-class, accounting-method or company-fact assi
 - API typecheck, scoped ESLint, build verification of 26 production artifacts and scoped `git diff --check` passed.
 - Expanded booking/invoice/export integration gate `583dfc46c84847b1b5f8bb0c6af85d22` passed 167/167 tests. Its runner correctly marked the run non-final because other lanes edited three unrelated test files during execution. Parent retains responsibility for the final stable whole-tree gate.
 
-Evidence lives under `.hermes/reports/evidence/closure-2026-09-05/gates/<gate-id>/`. Reproduce the focused suite with `node .hermes/scripts/script-closure-gates.cjs --testPathPattern='(masterdata-history.pg|/(categories|contacts|skr|bank-accounts)[.]spec)'`.
+Run the focused suite with `npm test --workspace apps/api -- --testPathPattern='(masterdata-history.pg|/(categories|contacts|skr|bank-accounts)[.]spec)'`.

@@ -13,7 +13,7 @@ import { formPages } from "@/lib/legal-forms";
 
 export const Route = createFileRoute("/")({ component: HomePage });
 
-// Kapitelzeiten in Sekunden aus out/web/chapters.json des Hero-Films (.hermes/media/video-openfibu-hero-2026-10-14).
+// Kapitelzeiten des Hero-Films in Sekunden.
 const chapters: Chapter[] = [
   {
     title: "Bisher trägst du alles von Hand zusammen.",

@@ -13,8 +13,8 @@ import { zmReport } from '../ustva/zm';
 import { REVERSE_CHARGE_STATEMENT } from './eu-reverse-charge';
 import { seedInvoiceParty } from './invoice-fixtures.testing';
 import { InvoicesService } from './invoices.service';
+import { devTestDatabaseUrl } from '../database/testing/dev-database';
 
-const TARGET = 'postgres://postgres@127.0.0.1:55436/vibeaccounting_dev';
 const GOOGLE_VAT = 'IE9825613N';
 
 /** Issuance of an EU reverse-charge invoice through the real service, SQL and
@@ -30,12 +30,11 @@ describe('EU reverse-charge invoice on PostgreSQL', () => {
   let seller: string;
 
   beforeAll(async () => {
-    if (process.env.VA_ISO_DB !== TARGET)
-      throw new Error('unsafe_test_database');
-    admin = new DatabaseService(TARGET);
+    const target = devTestDatabaseUrl();
+    admin = new DatabaseService(target);
     await admin.check();
     await admin.pool.query(`CREATE SCHEMA "${schema}"`);
-    const url = new URL(TARGET);
+    const url = new URL(target);
     url.searchParams.set('options', `-c search_path=${schema}`);
     db = new DatabaseService(url.toString());
     // The fresh lineage in journal order, exactly as the migrator applies it

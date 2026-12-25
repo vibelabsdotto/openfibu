@@ -16,7 +16,7 @@ COPY apps/web ./apps/web
 ARG API_URL=http://localhost:3120
 ARG NEXT_PUBLIC_API_URL
 ARG NEXT_PUBLIC_WEB_URL
-# Optional: own legal pages for self-hosted instances; empty keeps the defaults.
+# Optional: own legal pages for self-hosted instances; empty hides the links.
 ARG NEXT_PUBLIC_IMPRINT_URL
 ARG NEXT_PUBLIC_PRIVACY_URL
 ENV API_URL=$API_URL \

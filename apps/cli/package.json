@@ -3,7 +3,7 @@
     "openfibu": "bin/openfibu.js"
   },
   "description": "OpenFibu Agent-CLI (plain ESM, zero deps — läuft mit System-Node).",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "name": "openfibu",
   "private": true,
   "type": "module",

@@ -3,6 +3,7 @@ import { sql } from 'drizzle-orm';
 import { resolveNoVatComponentValidity } from '../bookings/no-vat-purchase';
 import { inspectTaxComponents } from '../bookings/tax-components';
 import { DatabaseService } from '../database/database.service';
+import { NEUTRAL_ACCOUNT_NUMBERS } from '../common/neutral-accounts';
 import { tenantId } from '../common/tenant';
 import { workflowRecordFilter } from '../common/workflow-removal';
 import { classifyAccount, type AccountKind } from '../common/account-class';
@@ -61,9 +62,6 @@ interface DraftIssue {
   booking_id: string;
   reason: string;
 }
-
-/** Transitkonten: GuV-neutral, Bilanz nach Vorzeichen (vgl. EÜR). */
-const TRANSIT_NUMBERS = new Set(['10000', '4340', '4345', '4405']);
 
 const POSTED = new Set(['posted', 'reversed']);
 
@@ -522,7 +520,7 @@ export class BilanzService {
           -a.balance,
         );
       } else if (a.kind === 'ertrag' || a.kind === 'aufwand') {
-        if (TRANSIT_NUMBERS.has(a.number)) {
+        if (NEUTRAL_ACCOUNT_NUMBERS.has(a.number)) {
           // Transit nach Vorzeichen (USt-Wartekonten u. Ä.).
           if (a.balance >= 0)
             pushGroup(aktiva, 'transit', 'Transitkonten', a.number, a.balance);
@@ -581,7 +579,7 @@ export class BilanzService {
     const erloese: GuvLine[] = [];
     const aufwendungen: GuvLine[] = [];
     for (const a of accounts) {
-      if (TRANSIT_NUMBERS.has(a.number)) continue;
+      if (NEUTRAL_ACCOUNT_NUMBERS.has(a.number)) continue;
       if (a.kind === 'ertrag') {
         const amount = -a.balance;
         if (amount !== 0)
@@ -830,7 +828,7 @@ export class BilanzService {
         if (selectedNumber && p.counterparty !== selectedNumber) continue;
         includedIds.add(p.booking_id);
         if (
-          TRANSIT_NUMBERS.has(number) ||
+          NEUTRAL_ACCOUNT_NUMBERS.has(number) ||
           (kind !== 'ertrag' && kind !== 'aufwand')
         )
           continue;

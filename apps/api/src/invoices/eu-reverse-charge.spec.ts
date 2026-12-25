@@ -18,7 +18,7 @@ import { buildZugferdXml } from './zugferd-format';
 const GOOGLE_VAT = 'IE9825613N';
 const ITEM_ID = '22222222-2222-4222-8222-222222222222';
 const seller = {
-  name: 'VibeLabs UG (haftungsbeschränkt)',
+  name: 'Beispiel UG (haftungsbeschränkt)',
   street: 'Musterstraße 1',
   zip: '10115',
   city: 'Berlin',

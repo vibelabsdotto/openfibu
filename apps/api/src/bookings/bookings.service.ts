@@ -479,7 +479,7 @@ function withChildren(
 /**
  * Buchungen (CONTRACT §2/`bookings`, §4 `/v1/bookings`).
  * Liste merged Kind-Daten auf Bankzeilen, Status abgeleitet,
- * Doppik-Filter default an. Splits via `parent_booking_id`.
+ * Reine Bankgegenbuchungen standardmaessig ausgeblendet. Splits via `parent_booking_id`.
  * Bank/Entry-Auto-Verknuepfung nur bei positiver gemeinsamer IBAN oder Kontakt-ID,
  * kompatiblen übrigen Referenzen und genau einem gleichwährungs-/betragsgleichen Entwurf.
  * Fehler rollen die gesamte Erstellung zurück.
@@ -877,7 +877,7 @@ export class BookingsService {
       );
     }
     if (query.include_counter !== 'true') {
-      // Doppik-Filter: reine Gegenbuchungen auf Bankkonten ausblenden.
+      // Zeilen, die nur das Bankkonto gegenbuchen, ausblenden.
       conditions.push(sql`not (bookings.type = 'entry' and bookings.coa_id in (
         select coa.id from chart_of_accounts coa where coa.tenant_id = ${tid} and coa.number in (
           select ba.skr_account from bank_accounts ba where ba.tenant_id = ${tid} and ba.skr_account <> '')))`);

@@ -68,7 +68,7 @@ Zusätzliche Konten erhalten eine zeitlich begrenzte Einladung aus einer aktiven
 
 ## HTTPS-Sessions nach dem Upgrade
 
-Bei einer HTTPS-Auth-URL heißen Session-Cookies `__Host-vibe-accounting.session_token`. Sie tragen `Secure`, `HttpOnly` und `Path=/`, aber kein `Domain`-Attribut. Das verhindert Kollisionen mit gleichnamigen alten Cookies für `.vibelabs.to`. Web und Auth müssen weiterhin dieselbe öffentliche Origin verwenden. Nach dem Upgrade ist eine neue Anmeldung nötig. Alte domainweite Cookies werden weder übernommen noch gelöscht. Lokale HTTP-Entwicklung behält den bisherigen Cookie-Namen.
+Bei einer HTTPS-Auth-URL heißen Session-Cookies `__Host-vibe-accounting.session_token`. Sie tragen `Secure`, `HttpOnly` und `Path=/`, aber kein `Domain`-Attribut. Das verhindert Kollisionen mit gleichnamigen alten Cookies einer übergeordneten Domain. Web und Auth müssen weiterhin dieselbe öffentliche Origin verwenden. Nach dem Upgrade ist eine neue Anmeldung nötig. Alte domainweite Cookies werden weder übernommen noch gelöscht. Lokale HTTP-Entwicklung behält den bisherigen Cookie-Namen.
 
 ## API-Tokens per CLI
 
