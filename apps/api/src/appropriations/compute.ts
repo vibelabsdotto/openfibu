@@ -757,7 +757,7 @@ export function propose(
         amount,
       })),
       church_owners: possible
-        ? shareOwners(facts).flatMap((p) =>
+        ? shareOwners(facts, request.resolved_on).flatMap((p) =>
             p.natural_person && p.id
               ? [{ partner_id: p.id, name: p.name }]
               : [],
@@ -978,14 +978,21 @@ export function withholding(gross: number, church?: ChurchTax) {
   };
 }
 
+/** Who takes part in a payout: with shares, whoever holds them on the day of
+ * the resolution, § 20 Abs. 5 EStG. */
 const shareOwners = (
-  facts: Pick<AppropriationFacts, 'partners' | 'fiscal_year'>,
-) =>
-  facts.partners.filter(
+  facts: Pick<AppropriationFacts, 'capital' | 'partners' | 'fiscal_year'>,
+  resolvedOn: string | null,
+) => {
+  const day =
+    (facts.capital !== 'cooperative' && resolvedOn) || facts.fiscal_year.to;
+  return facts.partners.filter(
     (p) =>
       ['shareholder', 'member'].includes(p.role) &&
-      (!p.left_on || p.left_on >= facts.fiscal_year.to),
+      (!p.joined_on || p.joined_on <= day) &&
+      (!p.left_on || p.left_on >= day),
   );
+};
 
 /** § 29 Abs. 3 GmbHG by shares; § 19 Abs. 1 GenG by the paid amounts. */
 function distribute(
@@ -995,7 +1002,7 @@ function distribute(
   block: (code: string, message: string) => void,
 ): RecipientLine[] {
   const gross = request.distribution;
-  const owners = shareOwners(facts);
+  const owners = shareOwners(facts, request.resolved_on);
   const church = new Map(
     (request.church_tax ?? []).map((c) => [c.partner_id, c]),
   );
