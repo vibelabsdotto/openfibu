@@ -57,7 +57,8 @@ import { caseIssue } from '../common/capital-cases';
 import { DatabaseService } from '../database/database.service';
 import { LegalFormsService } from '../legal-forms/legal-forms.service';
 import { NumberRangesService } from '../number-ranges/number-ranges.service';
-import { toEur, toMinor, taxFromNet, formatPlain } from '../money';
+import { toEur, toMinor, taxFromNet, formatPlain, roundMinor } from '../money';
+import { assertWholeCents } from '../common/cents';
 import {
   BOOKING_TYPES,
   type CreateBookingDto,
@@ -309,7 +310,10 @@ function parseOptionalAmount(dto: {
   if (eur === undefined && minor === undefined) {
     return undefined;
   }
-  return parseAmount({ amount_eur: eur, amount: minor });
+  return assertWholeCents(
+    parseAmount({ amount_eur: eur, amount: minor }),
+    'tax_amount_eur' in dto ? 'tax_amount' : 'amount',
+  );
 }
 
 function calculatedTax(fields: TaxFields, amount: number): number {
@@ -321,7 +325,7 @@ function calculatedTax(fields: TaxFields, amount: number): number {
       'rc-incoming-eu-service',
       'rc-incoming-foreign-service',
     ].includes(fields.tax_category ?? '')
-    ? taxFromNet(amount, fields.tax_rate)
+    ? roundMinor(taxFromNet(amount, fields.tax_rate))
     : 0;
 }
 
@@ -1104,12 +1108,15 @@ export class BookingsService {
     tx: DbExecutor,
     dto: CreateBookingDto,
     actor: string,
+    /** Only the server clears older fractions of a cent. */
+    allowFraction = false,
   ): Promise<string> {
     assertType(dto.type);
     const lifecycle = assertCreatableStatus(dto.status);
     if (lifecycle === 'posted')
       throw new ConflictException({ error: 'use_period_lock' });
     const amount = parseAmount(dto);
+    if (!allowFraction) assertWholeCents(amount, 'amount');
     const coaId = dto.coa_id ?? null;
     const counterCoaId = dto.counter_coa_id ?? null;
 

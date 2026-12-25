@@ -42,6 +42,7 @@ import {
   type FieldIssue,
 } from './required-fields/errors';
 import { DatabaseService } from '../database/database.service';
+import { assertWholeCents } from '../common/cents';
 import { writeAudit, type DbExecutor } from '../common/audit';
 import { assertPeriodOpen } from '../common/periods';
 import {
@@ -1998,6 +1999,7 @@ export class InvoicesService {
           )
         )
           throw new BadRequestException({ error: 'invalid_amount' });
+        dto.allocations.forEach((a) => assertWholeCents(a.gross, 'amount'));
         const amount = Number(
           dto.allocations.reduce((n, a) => n + BigInt(a.gross), 0n),
         );
@@ -2053,6 +2055,7 @@ export class InvoicesService {
         : parseEuroInput(dto.amount_eur, 'amount');
     if (!Number.isSafeInteger(amount) || amount <= 0)
       throw new BadRequestException({ error: 'invalid_amount' });
+    assertWholeCents(amount, 'amount');
     const paidAt = dto.paid_at ?? todayIso();
     assertDate(paidAt, 'paid_at');
     if (paidAt > todayIso())
@@ -3684,7 +3687,10 @@ export class InvoicesService {
   }
 
   async addRefund(id: string, dto: RefundDto, actor: string) {
-    const amount = parseEuroInput(dto.amount_eur, 'amount');
+    const amount = assertWholeCents(
+      parseEuroInput(dto.amount_eur, 'amount'),
+      'amount',
+    );
     assertDate(dto.refunded_at, 'refunded_at');
     if (
       amount <= 0 ||

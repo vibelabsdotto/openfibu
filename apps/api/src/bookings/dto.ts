@@ -41,6 +41,19 @@ export class PostingDto extends PostingPreviewDto {
   idempotency_key!: string;
 }
 
+export class WholeCentsDto {
+  @IsString()
+  @Matches(/^[a-f0-9]{64}$/)
+  expected_fingerprint!: string;
+}
+
+export class RoundingDifferenceDto extends WholeCentsDto {
+  /** Booked on the last day of this month. */
+  @IsString()
+  @Matches(/^\d{4}-(0[1-9]|1[0-2])$/)
+  period!: string;
+}
+
 export class CapitalClassificationDto {
   @IsString()
   @MinLength(10)

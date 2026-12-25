@@ -16,7 +16,12 @@ import {
   inspectBookingEvidences,
   type BookingEvidenceInspection,
 } from '../common/booking-evidence';
-import { taxCaseIssues } from '../common/tax-cases';
+import { isWholeCents } from '../common/cents';
+import {
+  ROUNDING_DIFFERENCE_SUBCASE,
+  taxCaseIssues,
+} from '../common/tax-cases';
+import { formatDe } from '../money';
 import { resolveNoVatComponentValidity } from './no-vat-purchase';
 import { assetSourceColumns, readTaxFields } from '../ustva/tax-source';
 import {
@@ -116,6 +121,14 @@ const digest = (value: unknown) =>
     .digest('hex');
 const date = (value: Date | string) =>
   value instanceof Date ? value.toISOString().slice(0, 10) : value.slice(0, 10);
+
+/** A reversal mirrors its original, an asset leaves the ledger with the cost it
+ * entered with, and a rounding difference clears what is less than a cent. */
+const mayCarryFraction = (row: StoredBooking): boolean =>
+  row.reversal_of != null ||
+  row.posting_kind.startsWith('asset-') ||
+  (row.tax_subcase === ROUNDING_DIFFERENCE_SUBCASE &&
+    Math.abs(Number(row.amount)) < 100);
 
 function taxIssues(
   row: StoredBooking,
@@ -329,6 +342,20 @@ export async function inspectPosting(
         tax_source_booking_id: row.id,
       })),
     );
+    const fraction = [
+      Number(row.amount),
+      Number(row.tax_amount),
+      ...components.components.map((component) => component.amount),
+    ].find((minor) => !isWholeCents(minor));
+    if (fraction !== undefined && !mayCarryFraction(row))
+      add(
+        'fraction_of_cent',
+        `${formatDe(fraction, 4)} ${row.currency} hat Bruchteile eines Cents, gebucht wird in ganzen Cent. ${
+          ['manual', 'payment'].includes(row.posting_kind)
+            ? 'Stelle die Entwürfe in einem Schritt auf ganze Cent.'
+            : 'Erfasse die Zahlung an der Rechnung neu.'
+        }`,
+      );
     if (
       locked.has(date(row.booking_date).slice(0, 7)) ||
       locked.has(date(row.tax_date ?? row.booking_date).slice(0, 7))

@@ -58,6 +58,7 @@ describe('non-taxable-outside-exchange / other-non-exchange', () => {
       'realized-exchange-difference',
       'shareholder-clearing',
       'closing-entry',
+      'rounding-difference',
       'other-non-exchange',
       ...CAPITAL_CASES.map((c) => c.id),
       'member-contribution',

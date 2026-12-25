@@ -151,6 +151,10 @@ export interface TaxCase {
   reporting?: { ustva?: string[]; zm?: 'L' | 'D' | 'S' };
 }
 export const EU_PURCHASE_MARGIN_LEGAL_BASIS = '§ 25a Abs. 7 Nr. 2 UStG';
+/** The pair 6300/4830 takes what rounding leaves on another account. */
+export const ROUNDING_DIFFERENCE_SUBCASE = 'rounding-difference';
+/** 5 EUR. More than that is no rounding and needs its own case. */
+export const ROUNDING_DIFFERENCE_LIMIT = 50000;
 /** Minimum length of the stated reason for other-non-exchange. */
 export const OTHER_NON_EXCHANGE_REASON_MIN = 10;
 
@@ -1172,12 +1176,13 @@ export const TAX_CASES: TaxCase[] = [
         ),
         sub(
           'shareholder-clearing',
-          'Verrechnung von Forderung und Verbindlichkeit gegenüber dem Gesellschafter',
+          'Verrechnung mit dem Gesellschafter: Forderung, Verbindlichkeit, Darlehen oder von ihm bezahlte Rechnung',
         ),
         sub(
           'closing-entry',
           'Abschlussbuchung: Steuern, Rückstellung, Abgrenzung oder Rücklage',
         ),
+        sub(ROUNDING_DIFFERENCE_SUBCASE, 'Rundungsdifferenz bis 5 Euro'),
         sub(
           'other-non-exchange',
           'Sonstiger nicht steuerbarer Vorgang ohne Leistungsaustausch',
@@ -1370,6 +1375,9 @@ const CONTEXT_ENUMS: Record<string, readonly string[]> = {
   correction_direction: ['increase', 'decrease'],
   asset_type: ['movable', 'immovable', 'other-service', 'other'],
   total_turnover_treatment: ['included', 'excluded'],
+  // Set by the server only (bookings/tax-input): the deductible share of the
+  // VAT is rounded to cents. Bookings without it keep their finer share.
+  deduction_rounding: ['cent'],
 };
 const CONTEXT_TEXT = new Set([
   'legal_basis',
@@ -1805,7 +1813,8 @@ function bank(number: string | null | undefined, framework: string): boolean {
 }
 /** SKR04 balance accounts settled by a pure bank payment, besides transit,
  * clearing, capital and payables: receivable from and liability to the GmbH
- * shareholder (1307, 3510), payroll liabilities (3720 net pay, 3730 wage and
+ * shareholder (1307 to 1309, 3510 to 3518 incl. an own loan account), other
+ * liabilities (3500), taxes and duties (3700), payroll liabilities (3720 net pay, 3730 wage and
  * church tax incl. solidarity surcharge, 3740 social security), VAT
  * prepayments (3820), and income taxes against their provision or refund claim
  * (3035, 3040, 1435, 1450). DATEV-Kontenrahmen SKR 04, Art.-Nr. 11175. The tax
@@ -1817,13 +1826,53 @@ export const SETTLEMENT_ACCOUNTS_SKR04 = [
   '1450',
   '3035',
   '3040',
+  '3500',
   '3510',
+  '3700',
   '3720',
   '3730',
   '3740',
   '3820',
 ] as const;
 const SETTLEMENT_SKR04 = new Set<string>(SETTLEMENT_ACCOUNTS_SKR04);
+/** Receivables from and debts to the GmbH shareholder, DATEV SKR04: 1307 to
+ * 1309 and 3510 to 3518. 3519 is the distribution of profit. */
+const isShareholderAccount = (number: string | null | undefined): boolean =>
+  /^(?:130[789]|351[0-8])$/.test(number ?? '');
+/** An unpaid supplier bill: 3300 or a creditor's personal account. */
+const isPayable = (number: string | null | undefined): boolean =>
+  /^(?:3300|[7-9]\d{4})$/.test(number ?? '');
+/** Provisions other than income taxes, DATEV SKR04 3070 to 3099. */
+const isOtherProvision = (number: string | null | undefined): boolean =>
+  /^30[7-9]\d$/.test(number ?? '');
+/** Between two accounts of the shareholder, or a bill the shareholder paid. */
+function shareholderClearingPair(row: TaxCaseRow): boolean {
+  const [debit, credit] = [row.coa_number, row.counter_coa_number];
+  return (
+    sameFramework(row, '04') &&
+    debit !== credit &&
+    ((isShareholderAccount(debit) &&
+      (isShareholderAccount(credit) || isPayable(credit))) ||
+      (isPayable(debit) && isShareholderAccount(credit)))
+  );
+}
+/** What rounding leaves on an account goes to 6300 or 4830. Whole cents only
+ * against a balance account other than money; the bank statement is right.
+ * Less than one cent may sit on any account, from times before 0082. */
+function roundingDifferencePair(row: TaxCaseRow): boolean {
+  if (!sameFramework(row, '04')) return false;
+  const [debit, credit] = [row.coa_number ?? '', row.counter_coa_number ?? ''];
+  if (debit === credit) return false;
+  const difference = (n: string) => n === '6300' || n === '4830';
+  const other = difference(debit) ? credit : debit;
+  if (!difference(debit) && !difference(credit)) return false;
+  if (Math.abs(row.amount) < 100) return true;
+  return (
+    Math.abs(row.amount) <= ROUNDING_DIFFERENCE_LIMIT &&
+    /^(?:[0-3]\d{3}|[1-9]\d{4})$/.test(other) &&
+    !/^1[678]\d{2}$/.test(other)
+  );
+}
 /** Only a bank/clearing or bank/personal-account balance pair is a payment.
  * Account numbers/frameworks are supplied by same-tenant DB joins, not a DTO.
  */
@@ -1843,6 +1892,8 @@ function paymentPair(row: TaxCaseRow): boolean {
       (framework === '04'
         ? ['1298', '1360', '1460', '3300'].includes(number) ||
           SETTLEMENT_SKR04.has(number) ||
+          isShareholderAccount(number) ||
+          isOtherProvision(number) ||
           isOwnerSettlementAccount(number)
         : ['1360'].includes(number)));
   return (
@@ -1902,6 +1953,14 @@ const CLOSING_PAIRS_SKR04: ReadonlyArray<
     ],
   ],
   [[[6000, 6969]], [[3070, 3099]]],
+  // The bill for a provision arrives: it becomes a debt.
+  [
+    [[3070, 3099]],
+    [
+      [3300, 3300],
+      [3500, 3500],
+    ],
+  ],
   [[[1900, 1940]], [[5000, 6969]]],
   [[[3900, 3900]], [[4000, 4999]]],
   [
@@ -2184,7 +2243,7 @@ function exemptIncomeIssues(row: TaxCaseRow, fields: TaxFields): TaxIssue[] {
     !(
       bank(debit, '04') ||
       /^16[0-2]\d$/.test(debit) ||
-      ['1360', '1460'].includes(debit) ||
+      ['1300', '1350', '1360', '1460'].includes(debit) ||
       /^[1-9]\d{4}$/.test(debit) ||
       isWithheldInterest(debit, row.counter_coa_number)
     )
@@ -2192,8 +2251,8 @@ function exemptIncomeIssues(row: TaxCaseRow, fields: TaxFields): TaxIssue[] {
     add(
       'invalid_exempt_income',
       interest
-        ? 'Zinsen erfordern eine manuelle EUR-Buchung im SKR04 ohne Umsatzsteuer: Soll Bank, Kasse, 1360, 1460 oder Personenkonto an Haben 7100 bis 7139. Von der Bank einbehaltene Steuer: Soll 7630 oder 7633 an dasselbe Zinskonto.'
-        : 'Miete und Pacht erfordern eine manuelle EUR-Buchung im SKR04 ohne Umsatzsteuer: Soll Bank, Kasse, 1360, 1460 oder Personenkonto an Haben 4860 bis 4869.',
+        ? 'Zinsen erfordern eine manuelle EUR-Buchung im SKR04 ohne Umsatzsteuer: Soll Bank, Kasse, 1300, 1350, 1360, 1460 oder Personenkonto an Haben 7100 bis 7139. Von der Bank einbehaltene Steuer: Soll 7630 oder 7633 an dasselbe Zinskonto.'
+        : 'Miete und Pacht erfordern eine manuelle EUR-Buchung im SKR04 ohne Umsatzsteuer: Soll Bank, Kasse, 1300, 1350, 1360, 1460 oder Personenkonto an Haben 4860 bis 4869.',
     );
   const legal = (
     typeof fields.tax_context.legal_basis === 'string'
@@ -2558,7 +2617,7 @@ export function taxCaseIssues(row: TaxCaseRow, step: TaxStep): TaxIssue[] {
       if (!nonTaxable || row.posting_kind !== 'manual' || !closingPair(row))
         add(
           'invalid_closing_entry',
-          'Eine Abschlussbuchung erfordert eine manuelle EUR-Buchung im SKR04 ohne Umsatzsteuer: Ertragsteuern gegen Steuerrückstellung (3020–3060) oder Erstattung (1434, 1435, 1450), Aufwand gegen Rückstellung (3070–3099), Aufwand gegen aktive Abgrenzung (1900), Erlös gegen passive Abgrenzung (3900) oder Rücklagen gegen 7730–7780. Bank- und Personenkonten sind ausgeschlossen.',
+          'Eine Abschlussbuchung erfordert eine manuelle EUR-Buchung im SKR04 ohne Umsatzsteuer: Ertragsteuern gegen Steuerrückstellung (3020–3060) oder Erstattung (1434, 1435, 1450), Aufwand gegen Rückstellung (3070–3099), Rückstellung gegen Verbindlichkeit (3300, 3500), Aufwand gegen aktive Abgrenzung (1900), Erlös gegen passive Abgrenzung (3900) oder Rücklagen gegen 7730–7780. Bank- und Personenkonten sind ausgeschlossen.',
         );
       if (row.amount === 0 || (row.amount < 0 && !text(row.reversal_of)))
         add(
@@ -2567,18 +2626,33 @@ export function taxCaseIssues(row: TaxCaseRow, step: TaxStep): TaxIssue[] {
         );
       return issues;
     }
-    if (fields.tax_subcase === 'shareholder-clearing') {
-      // Offsetting the shareholder's debt against the company's debt to him.
-      // Bank settlements of 1307/3510 stay pure payments (SETTLEMENT_SKR04).
+    if (fields.tax_subcase === ROUNDING_DIFFERENCE_SUBCASE) {
       if (
         !nonTaxable ||
         row.posting_kind !== 'manual' ||
-        !sameFramework(row, '04') ||
-        !(pair(row, '3510', '1307') || pair(row, '1307', '3510'))
+        !roundingDifferencePair(row)
+      )
+        add(
+          'invalid_rounding_difference',
+          'Eine Rundungsdifferenz erfordert eine manuelle EUR-Buchung im SKR04 ohne Umsatzsteuer, höchstens 5,00 €: 6300 (Aufwand) oder 4830 (Ertrag) gegen ein Bestandskonto, zum Beispiel 3806, 1406, 3820 oder 3300. Bank- und Kassenkonten sind ausgeschlossen, dort gilt der Kontoauszug.',
+        );
+      if (row.amount === 0 || (row.amount < 0 && !text(row.reversal_of)))
+        add(
+          'rounding_difference_reversal_reference_required',
+          'Ein negativer Betrag benötigt den belegten Stornobezug; ein Nullbetrag ist keine Differenz.',
+        );
+      return issues;
+    }
+    if (fields.tax_subcase === 'shareholder-clearing') {
+      // Bank settlements of these accounts stay pure payments.
+      if (
+        !nonTaxable ||
+        row.posting_kind !== 'manual' ||
+        !shareholderClearingPair(row)
       )
         add(
           'invalid_shareholder_clearing',
-          'Die Gesellschafter-Verrechnung erfordert eine manuelle EUR-Buchung im SKR04 zwischen 3510 (Verbindlichkeiten gegenüber Gesellschaftern) und 1307 (Forderungen gegen GmbH-Gesellschafter), ohne Umsatzsteuer. Zahlungen über die Bank sind die Rolle payment ohne Steuerfall.',
+          'Die Gesellschafter-Verrechnung erfordert eine manuelle EUR-Buchung im SKR04 ohne Umsatzsteuer: zwischen zwei Gesellschafterkonten (3510 bis 3518, 1307 bis 1309, zum Beispiel Verrechnungskonto 3510 und Darlehen 3511) oder zwischen einem davon und 3300 oder einem Kreditor (70000 bis 99999). Zahlungen über die Bank sind die Rolle payment ohne Steuerfall.',
         );
       if (row.amount === 0 || (row.amount < 0 && !text(row.reversal_of)))
         add(
@@ -2942,13 +3016,15 @@ export function taxCaseIssues(row: TaxCaseRow, step: TaxStep): TaxIssue[] {
   return issues;
 }
 
-/** SCALE=4, exact decimal factor, ROUND_HALF_UP. Unknown is never zero. */
+/** Exact decimal factor, ROUND_HALF_UP, in cents unless the booking is older
+ * than `deduction_rounding`. Unknown is never zero. Same rule as the SQL
+ * `booking_tax_component_plan` since 0082. */
 export function deductibleTaxAmount(
   tax: number,
   fields: Pick<
     TaxFields,
     'input_tax_deduction' | 'input_tax_deduction_percent'
-  >,
+  > & { tax_context?: Record<string, unknown> },
 ): number {
   if (!Number.isSafeInteger(tax)) throw new RangeError('unsafe_money_amount');
   const percent = fields.input_tax_deduction_percent;
@@ -2988,7 +3064,10 @@ export function deductibleTaxAmount(
   const [whole, fraction = ''] = String(percent).split('.');
   const digits = whole.padStart(3, '0');
   const factor = `${digits.slice(0, -2)}.${digits.slice(-2)}${fraction}`;
-  return multiply(tax, factor);
+  const share = multiply(tax, factor);
+  return fields.tax_context?.deduction_rounding === 'cent'
+    ? roundMinor(share, 2)
+    : share;
 }
 
 export interface ReverseChargeAmounts {

@@ -8,6 +8,7 @@ import {
   evidenceReadyAtPosting,
 } from '../common/booking-evidence';
 import { bankLifecycleSql } from '../bookings/booking-states';
+import { roundingResidues } from '../bookings/cents';
 import {
   finishPostingTaxComponents,
   inspectPosting,
@@ -64,6 +65,38 @@ async function periodState(tx: DbExecutor, tenant: string, period: string) {
       note: '',
     }
   );
+}
+
+/** Older postings with fractions of a cent stop the closing of a balance sheet.
+ * The last month of the fiscal year is the last chance to clear them. */
+async function residueIssue(tx: DbExecutor, tenant: string, period: string) {
+  const [year, month] = period.split('-').map(Number);
+  const day = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
+  const profile =
+    await tx.execute(sql`select profit_method from company_profiles
+    where tenant_id=${tenant} and valid_from<=${day} order by valid_from desc limit 1`);
+  if (
+    (profile.rows[0] as { profit_method: string } | undefined)
+      ?.profit_method !== 'balance'
+  )
+    return null;
+  const { fiscal_year, accounts } = await roundingResidues(tx, tenant, day);
+  if (!accounts.length) return null;
+  const last = fiscal_year.to <= day;
+  const numbers = accounts.map((a) => a.account_number);
+  const shown = numbers.slice(0, 5).join(', ');
+  return {
+    last,
+    issue: {
+      id: period,
+      code: 'posted_fraction_of_cent',
+      message: `${accounts.length === 1 ? 'Ein Konto hat' : `${accounts.length} Konten haben`} aus früheren Buchungen Bruchteile eines Cents im Saldo (${shown}${numbers.length > 5 ? ' und weitere' : ''}). ${
+        last
+          ? 'Buche jetzt die Rundungsdifferenz, sonst lässt sich das Geschäftsjahr nicht abschließen.'
+          : 'Buche die Rundungsdifferenz spätestens im letzten Monat des Geschäftsjahres.'
+      }`,
+    },
+  };
 }
 
 /** Include both dates: closing a tax month must not strand an active draft. */
@@ -158,6 +191,8 @@ export async function inspectPeriodLock(
       message:
         'Der Bankumsatz ist nicht vollständig zugeordnet und könnte nach der Sperre nicht mehr gebucht werden.',
     });
+  const residue = await residueIssue(tx, tenant, period);
+  if (residue?.last) blocking_issues.push(residue.issue);
   // A running month can still receive bank transactions and documents.
   const today = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Europe/Berlin',
@@ -201,7 +236,10 @@ export async function inspectPeriodLock(
       ids,
       can_lock: blocking_issues.length === 0,
       blocking_issues,
-      warning_issues: inspections.flatMap((i) => i.preview.warning_issues),
+      warning_issues: [
+        ...inspections.flatMap((i) => i.preview.warning_issues),
+        ...(residue && !residue.last ? [residue.issue] : []),
+      ],
       items: inspections.flatMap((i) => i.preview.items),
       tax_components: inspections.flatMap((i) => i.preview.tax_components),
       /** Bank originals whose review this lock writes. */
