@@ -41,6 +41,7 @@ import {
   ENTRY_GROUPS,
   entriesFor,
 } from '../annual-accounts/cash-profit';
+import { sentElsewhere } from '../annual-accounts/packages';
 import { ericSetup } from '../ebilanz/eric';
 import { closingFacts, type AnnualClosing } from '../annual-accounts/closing';
 import { writeAudit, type DbExecutor } from '../common/audit';
@@ -492,6 +493,7 @@ export class ClosingsService {
       const version = taxonomyFor(annual.period.from, annual.period.to);
       const positions = version && taxonomy(version).positions;
       const { ebilanz, opening_ebilanz, ...rest } = annual;
+      const sending = ericSetup().missing.length === 0;
       const summary = (e: AnnualClosing['ebilanz']) => ({
         taxonomy: e.taxonomy,
         positions: e.positions,
@@ -500,10 +502,11 @@ export class ClosingsService {
       return {
         ...rest,
         ...common,
+        packages: sending ? rest.packages : sentElsewhere(rest.packages),
         ebilanz: summary(ebilanz),
         opening_ebilanz: opening_ebilanz && summary(opening_ebilanz),
         /** The E-Bilanz can be sent from here. */
-        ebilanz_sending: ericSetup().missing.length === 0,
+        ebilanz_sending: sending,
         /** Choices for accounts without a position of the E-Bilanz. */
         position_options: ebilanz.issues
           .filter((i) => i.code === 'account_without_position')
