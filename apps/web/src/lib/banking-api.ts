@@ -98,7 +98,7 @@ export function bankingCodeMessage(code: string): string | undefined {
     fints_credentials_unreadable: "Die hinterlegten Zugangsdaten lassen sich nicht lesen. Trage sie neu ein.",
     statement_unreadable: "Die Datei ist kein vollständiger Kontoauszug im Format CAMT.052 oder CAMT.053 (XML).",
     statement_zipped: "Das ist eine ZIP-Datei. Entpacke sie und lade die XML-Dateien darin einzeln hoch.",
-    statement_ledger_account_missing: "In deinem Kontenrahmen ist kein Bankkonto von 1800 bis 1889 mehr frei. Lege dort zuerst ein weiteres an.",
+    statement_ledger_account_missing: "In deinem Kontenrahmen ist kein Bankkonto von 1800 bis 1889 mehr frei.",
     statement_account_ambiguous: "Der Auszug lässt sich keinem einzelnen Bankkonto zuordnen. Die IBAN muss in der Datei und in deinen Bankkonten genau einmal vorkommen.",
     statement_account_unknown: "Zu der IBAN in diesem Auszug gibt es noch kein Bankkonto. Gib ihm einen Namen, dann wird es angelegt.",
     statement_iban_unsupported: "Auszüge lassen sich bisher nur für Konten mit deutscher IBAN hochladen.",

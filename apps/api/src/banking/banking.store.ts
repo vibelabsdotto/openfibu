@@ -526,10 +526,17 @@ export class BankingStore {
         if (bankId) {
           const existing = (
             await tx.execute(
-              sql`SELECT id,iban,is_cash FROM bank_accounts WHERE tenant_id=${auth.tenantId} AND id=${bankId} FOR UPDATE`,
+              sql`SELECT id,name,iban,skr_account,is_cash FROM bank_accounts WHERE tenant_id=${auth.tenantId} AND id=${bankId} FOR UPDATE`,
             )
           ).rows[0] as
-            { id: string; iban: string; is_cash: boolean } | undefined;
+            | {
+                id: string;
+                name: string;
+                iban: string;
+                skr_account: string;
+                is_cash: boolean;
+              }
+            | undefined;
           if (!existing) fail('not_found', 404);
           if (existing.is_cash) fail('cash_not_supported', 422);
           const known = prior.filter((p) => p.bank_account_id === bankId);
@@ -554,6 +561,10 @@ export class BankingStore {
             await tx.execute(
               sql`UPDATE bank_accounts SET iban=${a.iban},bic=${a.bic},holder=${a.holder} WHERE tenant_id=${auth.tenantId} AND id=${bankId}`,
             );
+          if (!existing.skr_account)
+            await tx.execute(
+              sql`UPDATE bank_accounts SET skr_account=${await this.bankLedger(tx, auth, existing.name)} WHERE tenant_id=${auth.tenantId} AND id=${bankId}`,
+            );
         } else {
           bankId = randomUUID();
           if (
@@ -565,8 +576,12 @@ export class BankingStore {
             ).rows.length
           )
             fail('invalid_skr_account');
+          const name =
+            selected.name?.trim() || a.name || a.iban || a.account_number;
+          const ledger =
+            selected.skr_account || (await this.bankLedger(tx, auth, name));
           await tx.execute(
-            sql`INSERT INTO bank_accounts(id,tenant_id,name,holder,iban,bic,bank_name,skr_account,is_cash) VALUES(${bankId},${auth.tenantId},${selected.name?.trim() || a.name || a.iban || a.account_number},${a.holder},${a.iban},${a.bic},${connection.name},${selected.skr_account || ((await this.freeBankLedger(tx, auth)) ?? '')},false)`,
+            sql`INSERT INTO bank_accounts(id,tenant_id,name,holder,iban,bic,bank_name,skr_account,is_cash) VALUES(${bankId},${auth.tenantId},${name},${a.holder},${a.iban},${a.bic},${connection.name},${ledger},false)`,
           );
         }
         if (assigned.has(bankId)) fail('bank_account_already_linked', 409);
@@ -715,8 +730,11 @@ export class BankingStore {
     return keys;
   }
 
-  /** Erstes SKR04-Bankkonto (1800 bis 1889), das noch kein Bankkonto des Mandanten verwendet. */
-  private async freeBankLedger(tx: DbExecutor, auth: AuthContext) {
+  /**
+   * SKR04-Bankkonto für ein Bankkonto des Mandanten: das erste vorhandene ohne
+   * Bankkonto, sonst ein neues (1800, 1810 bis 1850, danach 1801 bis 1889).
+   */
+  private async bankLedger(tx: DbExecutor, auth: AuthContext, name: string) {
     const free = (
       await tx.execute(sql`SELECT c.number FROM chart_of_accounts c
       WHERE c.tenant_id=${auth.tenantId} AND c.framework='04' AND c.number BETWEEN '1800' AND '1889'
@@ -724,7 +742,22 @@ export class BankingStore {
         AND NOT EXISTS(SELECT 1 FROM bank_accounts a WHERE a.tenant_id=c.tenant_id AND a.skr_account=c.number)
       ORDER BY c.number LIMIT 1`)
     ).rows as { number: string }[];
-    return free[0]?.number;
+    if (free[0]) return free[0].number;
+    const created = (
+      await tx.execute(sql`INSERT INTO chart_of_accounts(id,tenant_id,framework,number,name)
+      SELECT ${randomUUID()}::uuid,${auth.tenantId}::uuid,'04',n::text,${name}
+      FROM generate_series(1800,1889) n
+      WHERE NOT EXISTS(SELECT 1 FROM chart_of_accounts c WHERE c.tenant_id=${auth.tenantId} AND c.framework='04' AND c.number=n::text)
+        AND NOT EXISTS(SELECT 1 FROM bank_accounts a WHERE a.tenant_id=${auth.tenantId} AND a.skr_account=n::text)
+      ORDER BY (n%10=0 AND n<=1850) DESC,n LIMIT 1 RETURNING number`)
+    ).rows as { number: string }[];
+    if (!created[0])
+      fail(
+        'statement_ledger_account_missing',
+        422,
+        'Im Kontenrahmen ist kein Bankkonto von 1800 bis 1889 mehr frei.',
+      );
+    return created[0].number;
   }
 
   private async fileTarget(
@@ -758,13 +791,7 @@ export class BankingStore {
       );
     const account = accounts[0];
     if (!account.skr_account) {
-      const ledger = await this.freeBankLedger(tx, auth);
-      if (!ledger)
-        fail(
-          'statement_ledger_account_missing',
-          422,
-          'Im Kontenrahmen ist kein Bankkonto von 1800 bis 1889 mehr frei. Lege dort zuerst ein weiteres an.',
-        );
+      const ledger = await this.bankLedger(tx, auth, account.name);
       await tx.execute(
         sql`UPDATE bank_accounts SET skr_account=${ledger} WHERE tenant_id=${auth.tenantId} AND id=${account.id}`,
       );

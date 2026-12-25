@@ -786,13 +786,16 @@ describe('Bank connections and the fetch for all accounts on PostgreSQL', () => 
       expect(accounts.rows).toEqual([
         { name: 'Hausbank', iban: account.iban, skr_account: '1800' },
       ]);
-      expect(
-        (
-          await upload(file.replace(account.iban, 'DE89370400440532013000'))
-            .field('account_name', 'Zweitbank')
-            .expect(422)
-        ).body.error,
-      ).toBe('statement_ledger_account_missing');
+      // The chart had only one bank account; the next one is added on demand.
+      await upload(file.replace(account.iban, 'DE89370400440532013000'))
+        .field('account_name', 'Zweitbank')
+        .expect(201);
+      const second = await db.pool.query(
+        `SELECT a.skr_account,c.name FROM bank_accounts a JOIN chart_of_accounts c
+         ON c.tenant_id=a.tenant_id AND c.number=a.skr_account WHERE a.tenant_id=$1 AND a.name='Zweitbank'`,
+        [owner.tenantId],
+      );
+      expect(second.rows).toEqual([{ skr_account: '1810', name: 'Zweitbank' }]);
     });
 
     it('explains files it cannot assign or read and stores nothing', async () => {
