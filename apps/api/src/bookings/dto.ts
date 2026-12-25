@@ -518,6 +518,54 @@ export class KontierungDto extends KontierungPreviewDto {
   idempotency_key!: string;
 }
 
+/** Gleiche Kontierung für mehrere Bankumsätze. Bankseite, Richtung und
+ * Betrag bestimmt der Server je Umsatz. */
+export class BulkKontierungPreviewDto extends BookingTaxDto {
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(100)
+  @ArrayUnique()
+  @IsUUID(undefined, { each: true })
+  bank_ids!: string[];
+
+  /** Das Konto neben der Bank. */
+  @IsUUID()
+  account_id!: string;
+
+  @IsOptional()
+  @IsUUID()
+  document_id?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(4000)
+  notes?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(4000)
+  rationale?: string;
+
+  /** Ein Steuerdatum für alle, oder `booking_date`: je Umsatz sein Tag. */
+  @IsOptional()
+  @Matches(/^(\d{4}-\d{2}-\d{2}|booking_date)$/)
+  tax_date?: string | null;
+}
+
+export class BulkKontierungDto extends BulkKontierungPreviewDto {
+  /** Bereich gemeinnütziger Organisationen (Tabelle booking_spheres). */
+  @IsOptional()
+  @IsIn([...SPHERE_KEYS])
+  sphere?: Sphere;
+
+  @IsString()
+  @Matches(/^[a-f0-9]{64}$/)
+  expected_fingerprint!: string;
+
+  @IsUUID()
+  idempotency_key!: string;
+}
+
 export class BookingEvidenceDto {
   @IsIn(['original', 'internal_exception', 'capture_review'])
   kind!: 'original' | 'internal_exception' | 'capture_review';
@@ -560,4 +608,9 @@ export class ReverseBookingDto {
   @IsOptional()
   @IsString()
   reason?: string;
+
+  /** Tag des Stornos. Ohne Angabe: Tag der Buchung, sonst erster offener Tag. */
+  @IsOptional()
+  @IsDateString()
+  date?: string;
 }

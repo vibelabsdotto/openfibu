@@ -25,13 +25,20 @@ import {
   type BookingCapturePolicyInput,
 } from '../common/booking-evidence';
 import { addBankLifecycles, type BankLifecycle } from './booking-states';
-import { assertPeriodOpen } from '../common/periods';
+import {
+  deleteReversalDraft,
+  lockedPeriods,
+  reversalDay,
+  type ReversalDay,
+} from './reversal';
 import {
   isNoVatPurchaseFields,
   missingReasonIssue,
   missingTaxDateIssue,
+  type TaxIssue,
   type TaxFields,
 } from '../common/tax-cases';
+import { assertDraftFits, draftIssues } from './draft-check';
 import { taxComponentsValid } from './no-vat-purchase';
 import { readTaxFields } from '../ustva/tax-source';
 import {
@@ -52,6 +59,7 @@ import {
   workflowRecordFilter,
   type WorkflowDeleteResult,
 } from '../common/workflow-removal';
+import type { Sphere } from '../nonprofit/rules';
 import { writeInitialSphere } from '../nonprofit/sphere-write';
 import { caseIssue } from '../common/capital-cases';
 import { DatabaseService } from '../database/database.service';
@@ -61,6 +69,8 @@ import { toEur, toMinor, taxFromNet, formatPlain, roundMinor } from '../money';
 import { assertWholeCents } from '../common/cents';
 import {
   BOOKING_TYPES,
+  type BulkKontierungDto,
+  type BulkKontierungPreviewDto,
   type CreateBookingDto,
   type KontierungDto,
 } from './dto';
@@ -75,6 +85,7 @@ import {
   kontierungPreview,
   bankAllocationIssues,
   kontierungDigest,
+  type KontierungPreview,
   KONTIERUNG_UUID,
   assertLiabilityBalancesKept,
   liabilityBalances,
@@ -82,6 +93,7 @@ import {
   liabilitySettledConflict,
   type KontierungPreviewInput,
 } from './kontierung-preview';
+import { bulkKontierungPreview } from './kontierung-bulk';
 import { assignEntryToBank, bankEntryCandidates } from './entry-assignment';
 import {
   projectedBankEffect,
@@ -163,6 +175,16 @@ export type RetainedBookingShape = BookingShape &
   Awaited<ReturnType<typeof readWorkflowRemoval>> & {
     entries: RetainedBookingShape[];
   };
+
+interface BulkKontierungSaved {
+  items: Array<{ id: string; bank_id: string }>;
+  fingerprint: string;
+  request_digest: string;
+}
+
+export type WrittenBookingShape = RetainedBookingShape & {
+  draft_issues: TaxIssue[];
+};
 
 export interface LinkedDocument {
   id: string;
@@ -327,16 +349,6 @@ function calculatedTax(fields: TaxFields, amount: number): number {
     ].includes(fields.tax_category ?? '')
     ? roundMinor(taxFromNet(amount, fields.tax_rate))
     : 0;
-}
-
-/** Kalendertag in Europe/Berlin, wie Monatssperre und Web (`berlinToday`). */
-function todayIso(): string {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Europe/Berlin',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(new Date());
 }
 
 /**
@@ -700,36 +712,10 @@ export class BookingsService {
             error: 'kontierung_blocked',
             blocking_issues: preview.blocking_issues,
           });
-        const {
-          tax_model_version: modelVersion,
-          tax_rule_version: ruleVersion,
-          document_id,
-          ...draft
-        } = preview.draft;
-        void modelVersion;
-        void ruleVersion;
-        const id = await this.createInTransaction(
-          tx,
-          {
-            ...draft,
-            type: 'entry',
-            parent_booking_id: input.bank_id,
-            status: 'draft',
-            amount_eur: formatPlain(draft.amount, 4),
-            document_id: document_id ?? undefined,
-            rationale: original.rationale,
-            sphere,
-          },
+        const id = await this.writeKontierung(tx, preview, original, {
+          sphere,
           actor,
-        );
-        if (document_id)
-          await addBookingEvidence(
-            tx,
-            id,
-            tenantId(),
-            { kind: 'original', document_id },
-            actor,
-          );
+        });
         await writeAudit(tx, {
           actor,
           action: 'booking.kontierung.saved',
@@ -753,6 +739,164 @@ export class BookingsService {
         return {
           id,
           bank_id: input.bank_id,
+          saved: true as const,
+          replayed: false,
+        };
+      },
+      { actor },
+    );
+  }
+
+  /** The booking of one checked bank transaction with its original. */
+  private async writeKontierung(
+    tx: DbExecutor,
+    preview: KontierungPreview,
+    input: { rationale?: string },
+    { sphere, actor }: { sphere?: Sphere; actor: string },
+  ): Promise<string> {
+    const {
+      tax_model_version: modelVersion,
+      tax_rule_version: ruleVersion,
+      document_id,
+      ...draft
+    } = preview.draft;
+    void modelVersion;
+    void ruleVersion;
+    const id = await this.createInTransaction(
+      tx,
+      {
+        ...draft,
+        type: 'entry',
+        parent_booking_id: preview.bank_id,
+        status: 'draft',
+        amount_eur: formatPlain(draft.amount, 4),
+        document_id: document_id ?? undefined,
+        rationale: input.rationale,
+        sphere,
+      },
+      actor,
+    );
+    if (document_id)
+      await addBookingEvidence(
+        tx,
+        id,
+        tenantId(),
+        { kind: 'original', document_id },
+        actor,
+      );
+    return id;
+  }
+
+  /** Several bank transactions with the same account and tax facts. */
+  async bulkKontierungPreview(input: BulkKontierungPreviewDto) {
+    return this.databaseService.transaction(async (tx) => {
+      await tx.execute(
+        sql`set transaction isolation level repeatable read read only`,
+      );
+      return (
+        await bulkKontierungPreview(tx, tenantId(), input, (date) =>
+          this.legalForms.caseProfile(date, tx),
+        )
+      ).preview;
+    });
+  }
+
+  private async bulkKontierungCommand(tx: DbExecutor, key: string) {
+    const result = await tx.execute(sql`select after from audit_events
+      where tenant_id=${tenantId()} and entity='booking_kontierung'
+        and action='booking.kontierung.bulk_saved' and entity_id=${key}::uuid
+      order by occurred_at,id limit 1`);
+    const found = result.rows[0] as { after: BulkKontierungSaved } | undefined;
+    return found?.after ?? null;
+  }
+
+  /** The stored answer, as long as every booking of it still exists. */
+  private async bulkKontierungReplay(
+    tx: DbExecutor,
+    { items }: BulkKontierungSaved,
+  ) {
+    for (const { id, bank_id } of items) {
+      const row = await tx.execute(sql`select 1 from bookings
+        where tenant_id=${tenantId()} and id=${id}::uuid
+          and parent_booking_id=${bank_id}::uuid`);
+      if (!row.rows.length)
+        throw new ConflictException({ error: 'record_removed', id });
+      await assertWorkflowRecordActive(tx, 'booking', id);
+    }
+    return { count: items.length, items, saved: true as const, replayed: true };
+  }
+
+  bulkKontierungStatus(key: string) {
+    return this.databaseService.transaction(async (tx) => {
+      await tx.execute(
+        sql`set transaction isolation level repeatable read read only`,
+      );
+      const command = await this.bulkKontierungCommand(tx, key);
+      return command ? this.bulkKontierungReplay(tx, command) : null;
+    });
+  }
+
+  /** All or nothing: one transaction, checked again right before writing. */
+  bulkKontierung(input: BulkKontierungDto, actor: string) {
+    const { expected_fingerprint, idempotency_key, sphere, ...original } =
+      input;
+    const request_digest = kontierungDigest({ ...original, sphere });
+    return this.databaseService.transaction(
+      async (tx) => {
+        await tx.execute(sql`select journal_lock_tenant(${tenantId()}::uuid)`);
+        const previous = await this.bulkKontierungCommand(tx, idempotency_key);
+        if (previous) {
+          if (
+            previous.fingerprint !== expected_fingerprint ||
+            previous.request_digest !== request_digest
+          )
+            throw new ConflictException({ error: 'idempotency_conflict' });
+          return this.bulkKontierungReplay(tx, previous);
+        }
+        const { preview, rows } = await bulkKontierungPreview(
+          tx,
+          tenantId(),
+          original,
+          (date) => this.legalForms.caseProfile(date, tx),
+        );
+        const { blocking_issues } = preview;
+        if (preview.fingerprint !== expected_fingerprint)
+          throw new ConflictException({
+            error: 'kontierung_changed',
+            message:
+              'Die Umsätze haben sich geändert. Es wurde nichts gebucht. Prüfe die Vorschau neu.',
+            blocking_issues,
+          });
+        if (!preview.can_save)
+          throw new ConflictException({
+            error: 'kontierung_blocked',
+            message: `Es wurde nichts gebucht. ${blocking_issues[0].message}`,
+            blocking_issues,
+          });
+        const items: BulkKontierungSaved['items'] = [];
+        for (const row of rows)
+          items.push({
+            id: await this.writeKontierung(tx, row.preview, original, {
+              sphere,
+              actor,
+            }),
+            bank_id: row.preview.bank_id,
+          });
+        const saved: BulkKontierungSaved = {
+          items,
+          fingerprint: expected_fingerprint,
+          request_digest,
+        };
+        await writeAudit(tx, {
+          actor,
+          action: 'booking.kontierung.bulk_saved',
+          entity: 'booking_kontierung',
+          entityId: idempotency_key,
+          after: saved,
+        });
+        return {
+          count: items.length,
+          items,
           saved: true as const,
           replayed: false,
         };
@@ -1056,7 +1200,7 @@ export class BookingsService {
   async create(
     dto: CreateBookingDto,
     actor: string,
-  ): Promise<RetainedBookingShape> {
+  ): Promise<WrittenBookingShape> {
     const id = await this.databaseService.transaction(
       async (tx) => {
         await this.assertCaseFits(tx, dto, dto.booking_date);
@@ -1064,7 +1208,16 @@ export class BookingsService {
       },
       { actor },
     );
-    return this.detail(id);
+    return this.written(id);
+  }
+
+  /** A written draft with what still keeps it out of the books. */
+  private async written(id: string): Promise<WrittenBookingShape> {
+    const booking = await this.detail(id);
+    return {
+      ...booking,
+      draft_issues: await draftIssues(this.db, tenantId(), { ...booking }),
+    };
   }
 
   /** A case that does not fit the legal form is refused where somebody picks
@@ -1169,6 +1322,18 @@ export class BookingsService {
       }
     }
     await this.assertReferences(tx, dto);
+    await assertDraftFits(tx, tenantId(), {
+      ...fields,
+      type: dto.type,
+      posting_kind: postingKind,
+      currency: dto.currency ?? 'EUR',
+      amount,
+      tax_amount: taxAmount,
+      booking_date: dto.booking_date,
+      tax_date: dto.tax_date ?? null,
+      coa_id: coaId,
+      counter_coa_id: counterCoaId,
+    });
     await tx.execute(
       sql`insert into bookings (id, tenant_id, type, parent_booking_id, booking_date, tax_date,
             coa_id, counter_coa_id, tax_amount, amount, currency,
@@ -1234,7 +1399,7 @@ export class BookingsService {
     id: string,
     dto: import('./dto').UpdateBookingDto,
     actor: string,
-  ): Promise<RetainedBookingShape> {
+  ): Promise<WrittenBookingShape> {
     if (dto.status === 'posted')
       throw new ConflictException({ error: 'use_period_lock' });
     await this.databaseService.transaction(
@@ -1314,6 +1479,29 @@ export class BookingsService {
             error: 'unexpected_tax_without_rate',
           });
         const postingKind = dto.posting_kind ?? current.posting_kind;
+        // A stored contradiction stays readable and its notes stay editable;
+        // whoever changes what it books has to make it fit.
+        if (
+          touchesTax ||
+          amount !== current.amount ||
+          taxAmount !== current.tax_amount ||
+          coaId !== current.coa_id ||
+          counterCoaId !== current.counter_coa_id ||
+          postingKind !== current.posting_kind ||
+          (dto.type ?? current.type) !== current.type
+        )
+          await assertDraftFits(tx, tenantId(), {
+            ...fields,
+            type: dto.type ?? current.type,
+            posting_kind: postingKind,
+            currency: dto.currency ?? current.currency,
+            amount,
+            tax_amount: taxAmount,
+            booking_date: isoDate(bookingDate),
+            tax_date: taxDate,
+            coa_id: coaId,
+            counter_coa_id: counterCoaId,
+          });
         if (current.parent_booking_id) {
           await assertWorkflowRecordActive(
             tx,
@@ -1391,7 +1579,7 @@ export class BookingsService {
       },
       { actor },
     );
-    return this.detail(id);
+    return this.written(id);
   }
 
   /** Individual posting is closed; only period lock may post new rows. */
@@ -1407,6 +1595,8 @@ export class BookingsService {
       async (tx) => {
         const header = await this.fetchHeader(id, tx, true);
         if (!header) throw new NotFoundException({ error: 'not_found' });
+        const reversal = await deleteReversalDraft(tx, tenantId(), id, actor);
+        if (reversal) return reversal;
         await this.assertOrdinaryDraft(tx, header);
         // Die Verbindlichkeit bleibt, solange ihr Ausgleich besteht. Den
         // Ausgleich selbst zu löschen öffnet sie wieder (Rückweg).
@@ -1429,15 +1619,16 @@ export class BookingsService {
   /**
    * Storno per Generalumkehr (P0-04): nur `posted`, nur bei offener
    * Storno-Periode. Erzeugt eine verknüpfte Gegenbuchung (Betrag negiert)
-   * als geschützten Entwurf mit heutigem Buchungs- und Steuerdatum.
+   * als geschützten Entwurf. Den Tag bestimmt `reversalDay`.
    * Ursprünge bleiben bis zur Periodenfestschreibung unverändert.
    */
   async reverse(
     id: string,
     actor: string,
     reason = '',
-  ): Promise<RetainedBookingShape> {
-    const newHeaderId = await this.databaseService.transaction(
+    date?: string,
+  ): Promise<RetainedBookingShape & { reversal: ReversalDay }> {
+    const created = await this.databaseService.transaction(
       async (tx) => {
         const linked = await tx.execute(
           sql`select 1 from profit_appropriation_bookings
@@ -1445,11 +1636,11 @@ export class BookingsService {
         );
         if (linked.rows.length)
           throw new ConflictException({ error: 'use_appropriation_reversal' });
-        return this.reverseInTransaction(tx, id, actor, reason);
+        return this.reverseInTransaction(tx, id, actor, reason, date);
       },
       { actor, reason },
     );
-    return this.detail(newHeaderId);
+    return { ...(await this.detail(created.id)), reversal: created.day };
   }
 
   /** Protected reversal draft inside the caller's transaction. */
@@ -1458,8 +1649,8 @@ export class BookingsService {
     id: string,
     actor: string,
     reason: string,
-    day = todayIso(),
-  ): Promise<string> {
+    requested?: string,
+  ): Promise<{ id: string; day: ReversalDay }> {
     if (reason.trim().length < 10)
       throw new BadRequestException({ error: 'reversal_reason_required' });
     const header = await this.fetchHeader(id, tx, true);
@@ -1469,7 +1660,6 @@ export class BookingsService {
     }
     if (header.type !== 'entry')
       throw new ConflictException({ error: 'use_entry_reversal' });
-    await assertPeriodOpen(tx, day);
     if (header.tax_source_booking_id)
       throw new ConflictException({ error: 'use_tax_source_reversal' });
     const current = mapBase(header);
@@ -1513,6 +1703,24 @@ export class BookingsService {
         throw new ConflictException({ error: 'child_not_posted' });
       }
     }
+    const locked = await lockedPeriods(tx, tenantId());
+    const chosen = reversalDay(
+      locked,
+      sources.map((source) => isoDate(source.booking_date)).sort()[
+        sources.length - 1
+      ],
+      requested,
+    );
+    const day = chosen.date;
+    // On the same day the reversal also belongs to the same tax period.
+    const taxDay = (source: {
+      booking_date: string;
+      tax_date: string | null;
+    }) =>
+      isoDate(source.booking_date) === day &&
+      !locked.has((source.tax_date ?? day).slice(0, 7))
+        ? (source.tax_date ?? day)
+        : day;
     const journalGroupId = randomUUID();
     const reverseOne = async (
       source: Omit<BookingShape, 'status' | 'entries' | 'documents'>,
@@ -1529,7 +1737,7 @@ export class BookingsService {
               status, posted_at, reversal_of, tax_source_booking_id,
               journal_draft_version, journal_group_id)
             values (${revId}, ${tenantId()}, ${source.type}, ${newParentId}, ${day},
-              ${day}, ${source.coa_id}, ${source.counter_coa_id},
+              ${taxDay(source)}, ${source.coa_id}, ${source.counter_coa_id},
               ${-source.tax_amount}, ${-source.amount},
               ${source.currency}, ${taxInsertValues(source)}, ${source.posting_kind},
               ${source.contact_id}, ${source.category_id},
@@ -1601,7 +1809,7 @@ export class BookingsService {
     for (const child of children) {
       await reverseOne(mapBase(child), createdHeaderId);
     }
-    return createdHeaderId;
+    return { id: createdHeaderId, day: chosen };
   }
 
   /** Split-Kind anlegen (erbt Datum vom Bank-Kopf, wenn keins mitkommt). */

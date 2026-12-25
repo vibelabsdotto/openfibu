@@ -1,5 +1,6 @@
 import { sql, type SQL } from 'drizzle-orm';
 import { auditMentions } from '../db/audit-mentions';
+import { removableReversalSql } from './reversal-draft';
 
 const MENTIONS = auditMentions(sql`r.before`, sql`r.after`);
 
@@ -187,12 +188,16 @@ function invoiceDeleteReasons(t: SQL, ids: SQL): SQL {
  * `has_children` or `final_use`; this read reports `bank_import`, because the
  * only way to remove it is withdrawing the whole import. Both block the same
  * rows, DELETE still decides with the function.
+ *
+ * A reversal draft is deletable here: DELETE clears its protection and its
+ * links as one group before the function sees the rows.
  */
 function bookingDeleteReasons(t: SQL, ids: SQL): SQL {
   return sql`with req as (select distinct s.id from (${ids}) s(id))
   select req.id, case
     when x.id is null then 'not_found'
     when ${removed(t, 'booking', sql`x.id`)} then 'archived'
+    when ${removableReversalSql(t, sql`x`)} then null
     when x.journal_draft_version is not null or exists(select 1 from bookings c
       where c.tenant_id=${t} and c.journal_draft_version='period-lock-v1'
         and (c.tax_source_booking_id=x.id or c.parent_booking_id=x.id)) then 'generated_draft'

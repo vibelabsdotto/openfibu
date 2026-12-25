@@ -31,7 +31,8 @@ export class BilanzController {
   /**
    * Summen-/Saldenliste zum Stichtag (`?as-of=YYYY-MM-DD`). Optional
    * `include_drafts=true`: Vorschau inklusive aktiver Entwürfe wie
-   * `/v1/dashboard`; Default bleibt nur festgeschrieben.
+   * `/v1/dashboard`; Default bleibt nur festgeschrieben. `excluded_drafts`
+   * nennt in beiden Fällen die Entwürfe, die nicht mitzählen.
    */
   @Get('trial-balance')
   trialBalance(
@@ -44,7 +45,7 @@ export class BilanzController {
       includeDrafts !== 'false'
     )
       throw new BadRequestException({ error: 'bad_include_drafts' });
-    return this.bilanz.trialBalance(
+    return this.bilanz.trialBalanceReport(
       needDate(asOf, 'as_of'),
       includeDrafts === 'true',
     );

@@ -31,6 +31,8 @@ import {
   CreateBookingEntryDto,
   AssignBankEntryDto,
   KontierungPreviewDto,
+  BulkKontierungDto,
+  BulkKontierungPreviewDto,
   KontierungDto,
   LinkDocumentDto,
   PostingDto,
@@ -143,6 +145,28 @@ export class BookingsController {
     @Res() response: Response,
   ) {
     response.json(await this.bookings.kontierungStatus(key));
+  }
+
+  /** Mehrere Bankumsätze gleich kontieren: Prüfung ohne Schreiben. */
+  @Post('kontierung/bulk-preview')
+  @HttpCode(200)
+  bulkKontierungPreview(@Body() dto: BulkKontierungPreviewDto) {
+    return this.bookings.bulkKontierungPreview(dto);
+  }
+
+  /** Alles oder nichts, je Umsatz eine Buchung. */
+  @Post('kontierung/bulk')
+  @HttpCode(201)
+  bulkKontierung(@Body() dto: BulkKontierungDto, @Auth() auth: AuthContext) {
+    return this.bookings.bulkKontierung(dto, auth.email);
+  }
+
+  @Get('kontierung/bulk/:key')
+  async bulkKontierungStatus(
+    @Param('key', ParseUUIDPipe) key: string,
+    @Res() response: Response,
+  ) {
+    response.json(await this.bookings.bulkKontierungStatus(key));
   }
 
   @Get('controls')
@@ -263,7 +287,7 @@ export class BookingsController {
     @Body() dto: ReverseBookingDto,
     @Auth() auth: AuthContext,
   ) {
-    return this.bookings.reverse(id, auth.email, dto.reason);
+    return this.bookings.reverse(id, auth.email, dto.reason, dto.date);
   }
 
   @Post(':id/entries')

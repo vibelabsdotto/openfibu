@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { runWithTenant, type TenantContext } from '../common/tenant';
 import { openTestSchema } from '../database/pg-schema.testing';
+import { BilanzService } from '../bilanz/bilanz.service';
 import { DocumentsService } from '../documents/documents.service';
 import { LegalFormsService } from '../legal-forms/legal-forms.service';
 import { commitPeriodLock, inspectPeriodLock } from '../periods/period-lock';
@@ -40,6 +41,7 @@ export async function openTestLedger(prefix: string, accounts: string[]) {
   );
   const documents = new DocumentsService(db);
   const bookings = new BookingsService(db, new LegalFormsService(db));
+  const bilanz = new BilanzService(db);
   const cents = new CentsService(db, documents, bookings);
   const document = (number = randomUUID().slice(0, 8), date = '2026-10-05') =>
     as(async () => {
@@ -136,6 +138,7 @@ export async function openTestLedger(prefix: string, accounts: string[]) {
     as,
     actor: context.email,
     bookings,
+    bilanz,
     cents,
     document,
     add,
