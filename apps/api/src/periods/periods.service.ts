@@ -115,8 +115,8 @@ export class PeriodsService {
         count(b.period) filter (where b.status='posted')::int as posted_count,
         count(b.period) filter (where b.status='reversed')::int as reversed_count,
         count(b.period) filter (where b.currency<>'EUR')::int as foreign_count,
-        coalesce(sum(b.amount) filter (where b.status='draft' and b.currency='EUR'),0)::text as draft_amount,
-        coalesce(sum(b.amount) filter (where b.currency='EUR'),0)::text as total_amount
+        coalesce(sum(abs(b.amount)) filter (where b.status='draft' and b.currency='EUR'),0)::text as draft_amount,
+        coalesce(sum(abs(b.amount)) filter (where b.currency='EUR'),0)::text as total_amount
       from months m
       left join accounting_periods p on p.tenant_id=${tenant} and p.period=m.period
       left join b on b.period=m.period
