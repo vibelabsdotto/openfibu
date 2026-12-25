@@ -95,6 +95,7 @@ it('counts receipts once and leaves out services abroad and other income', () =>
           tax_category: 'eu-b2b-service',
         }),
         row({ credit: '4845' }),
+        row({ credit: '4090', amount: eur(12_000) }),
         row({ debit: '4185', credit: '1800', amount: eur(30) }),
       ],
       new Set(),

@@ -371,7 +371,7 @@ const BODY_QUESTIONS: readonly CashQuestion[] = [
 
 const CASH_QUESTIONS: readonly CashQuestion[] = [
   shared('tax_number', taxed, {
-    label: 'Steuernummer des Betriebs mit 13 Stellen (ELSTER-Format)',
+    label: 'Steuernummer mit 13 Stellen (ELSTER-Format)',
     used_in: 'Alle Erklärungen',
   }),
   shared('economic_id', taxed, { used_in: 'Anlage EÜR Zeile 5' }),

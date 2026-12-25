@@ -32,7 +32,8 @@ import type { UstvaMoneyField } from '../common/tax';
  *
  * Nicht modelliert und daher nie befüllt: alle Kennzahlen ohne Quelle in der
  * Berechnung (NOT_MODELLED), u. a. Sondervorauszahlung (Kz 39), Kz 45 für
- * übrige nicht steuerbare Umsätze. Das Ergebnis bleibt eine Vorschau ohne Übermittlung, Zahllastfestsetzung oder ELSTER-Annahme.
+ * übrige nicht steuerbare Umsätze. Das Ergebnis bleibt eine Vorschau ohne
+ * Übermittlung, Zahllastfestsetzung oder ELSTER-Annahme.
  */
 export const USTVA_OFFICIAL_FORM_VERSION = 'ust-1a-2026-form-v1';
 export const USTVA_OFFICIAL_FORM_SOURCE =

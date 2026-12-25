@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import type { DatabaseService } from '../database/database.service';
 import { isLiquidAccount } from '../common/account-class';
+import { MEMBER_CONTRIBUTION_SKR04 } from '../common/tax-cases';
 import { tenantId } from '../common/tenant';
 import { workflowRecordFilter } from '../common/workflow-removal';
 
@@ -14,9 +15,12 @@ export const INTERIM_ACCOUNTS: ReadonlySet<string> = new Set([
 
 /** SKR04 4000–4799: sales, own use and reductions. Other income
  * (4800 ff.) stays out, in particular the sale of fixed assets (§ 19 Abs. 2
- * Satz 2 UStG). */
+ * Satz 2 UStG). Membership fees, donations and grants are no supply. */
 export const isTurnoverAccount = (number: string | null | undefined) =>
-  !!number && /^4[0-7]\d{2}$/.test(number) && !INTERIM_ACCOUNTS.has(number);
+  !!number &&
+  /^4[0-7]\d{2}$/.test(number) &&
+  !INTERIM_ACCOUNTS.has(number) &&
+  !(MEMBER_CONTRIBUTION_SKR04 as readonly string[]).includes(number);
 
 export interface CashRow {
   amount: number;
