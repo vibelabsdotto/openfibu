@@ -18,7 +18,7 @@ import { bankRemovalDescription, transactionReceipts, validLiability, type BankC
 import { bankingError } from "@/lib/banking-api"
 import { bankingAllocationDetails, bankingStatus, counterpartyLabel, maskCardNumbers, monthCloseHref } from "@/lib/banking-display"
 import { bookkeepingRequest, ownerKey, pendingPosting, type BookkeepingOwner } from "@/lib/bookkeeping-api"
-import { bookingText } from "@/lib/booking-labels"
+import { bookingText, shortReceiptNumber } from "@/lib/booking-labels"
 import { formatDate } from "@/lib/format"
 import { formatMoney } from "@/lib/invoices"
 import { useBookkeepingResource } from "@/components/bookkeeping/use-bookkeeping-resource"
@@ -198,8 +198,8 @@ function TransactionDrawerSession({ owner, bankId, opener, onChanged, onClosed, 
           {receipts.length ? <ItemGroup className="gap-2">{receipts.map((doc) => <Item key={doc.id} variant="outline" size="sm">
             <ItemMedia variant="icon"><FileTextIcon /></ItemMedia>
             <ItemContent className="min-w-0">
-              <ItemTitle>Beleg {doc.number || "ohne Nummer"}</ItemTitle>
-              <ItemDescription className="line-clamp-2 [overflow-wrap:anywhere]">{doc.via_booking_id ? `über Buchung ${bookingText(entryById.get(doc.via_booking_id)?.notes) || "ohne Buchungstext"}` : doc.filename}</ItemDescription>
+              <ItemTitle>Beleg {shortReceiptNumber(doc.number) || "ohne Nummer"}</ItemTitle>
+              <ItemDescription className="line-clamp-2 [overflow-wrap:anywhere]">{doc.via_booking_id ? `über Buchung ${shortReceiptNumber(bookingText(entryById.get(doc.via_booking_id)?.notes)) || "ohne Buchungstext"}` : doc.filename}</ItemDescription>
             </ItemContent>
             <ItemActions>
               <span className="text-xs text-muted-foreground tabular-nums">{formatDate(doc.date)}</span>
@@ -269,7 +269,7 @@ function TransactionDrawerSession({ owner, bankId, opener, onChanged, onClosed, 
           <h3 id="transaction-entries-title" className="font-medium">Buchungen</h3>
           {row.entries.length ? <ItemGroup className="gap-2">{row.entries.map((entry) => <Item key={entry.id} variant="outline" size="sm" className="items-start">
             <ItemContent className="min-w-0 gap-1">
-              <ItemTitle className="w-full min-w-0 [overflow-wrap:anywhere]">{bookingText(entry.notes) || "Ohne Buchungstext"}</ItemTitle>
+              <ItemTitle className="w-full min-w-0 [overflow-wrap:anywhere]">{shortReceiptNumber(bookingText(entry.notes)) || "Ohne Buchungstext"}</ItemTitle>
               <ItemDescription className="[overflow-wrap:anywhere]">Soll {accountLabel(entry.debit_account)}, Haben {accountLabel(entry.credit_account)}</ItemDescription>
               <SourceLinks owner={owner} sources={[{ kind: "booking", id: entry.id, label: entry.document_number || "im Journal" }]} documents={[]} onSaved={refresh} />
             </ItemContent>

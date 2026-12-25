@@ -28,6 +28,11 @@ export function bookingText(notes: string | null | undefined): string {
   return match[2] ? `${label} ${match[2]}` : label
 }
 
+/** A generated receipt number ends in the full document id. Its first block is enough to tell receipts apart on screen. */
+export function shortReceiptNumber(text: string): string {
+  return text.replace(/(BELEG-\d{4}-\d{2}-\d{2}-[0-9a-f]{8})-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, "$1")
+}
+
 /** Label for a posting kind (role) shown instead of a raw enum. */
 export function postingKindLabel(kind: string | null | undefined): string {
   if (!kind) return ""
