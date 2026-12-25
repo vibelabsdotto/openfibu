@@ -30,6 +30,7 @@ import {
 } from './dto';
 import {
   defaultVatPeriod,
+  calendarYearOnly,
   explainingProfile,
   fiscalYearAt,
   profileAt,
@@ -604,7 +605,7 @@ export class LegalFormsService {
       founded_on: foundedOn,
       fiscal_year_start_month:
         dto.fiscal_year_start_month ??
-        (form.fiscal_year === 'calendar'
+        (calendarYearOnly(form, activity)
           ? 1
           : before && (sameForm || form.fiscal_year === 'registered')
             ? before.fiscal_year_start_month

@@ -202,6 +202,10 @@ export function fiscalYearAt(
   return null;
 }
 
+/** § 4a Abs. 1 Nr. 1 EStG: agriculture has a year of its own in every form. */
+export const calendarYearOnly = (form: LegalForm, activity: Activity) =>
+  form.fiscal_year === 'calendar' && activity !== 'agriculture';
+
 export function profitMethodRule(
   form: LegalForm,
   activity: Activity,
@@ -355,7 +359,10 @@ export function profileIssues(profile: {
       'before_founding',
       'Der Stand kann nicht vor der Gründung beginnen.',
     );
-  if (form.fiscal_year === 'calendar' && profile.fiscal_year_start_month !== 1)
+  if (
+    calendarYearOnly(form, profile.activity) &&
+    profile.fiscal_year_start_month !== 1
+  )
     add(
       'fiscal_year_start_month',
       'calendar_year_required',
