@@ -23,8 +23,8 @@ import {
   addBookingCapturePolicy,
   type BookingEvidenceInput,
   type BookingCapturePolicyInput,
-  type BankLifecycle,
 } from '../common/booking-evidence';
+import { addBankLifecycles, type BankLifecycle } from './booking-states';
 import { assertPeriodOpen } from '../common/periods';
 import {
   isNoVatPurchaseFields,
@@ -910,18 +910,22 @@ export class BookingsService {
         : sql``;
     const offset = (page - 1) * limit;
     const result = await tx.execute(
-      sql`select bookings.*, ARRAY(select c.id from bookings c where c.tenant_id=bookings.tenant_id and c.tax_source_booking_id=bookings.id and ${workflowRecordFilter('booking', sql`c.id`)} order by c.id) as tax_component_ids, booking_bank_lifecycle(bookings) as bank_lifecycle, ${capitalDisplayProjection} from bookings ${where} order by booking_date desc, created_at desc, id desc limit ${limit} offset ${offset}`,
+      sql`select bookings.*, ARRAY(select c.id from bookings c where c.tenant_id=bookings.tenant_id and c.tax_source_booking_id=bookings.id and ${workflowRecordFilter('booking', sql`c.id`)} order by c.id) as tax_component_ids, ${capitalDisplayProjection} from bookings ${where} order by booking_date desc, created_at desc, id desc limit ${limit} offset ${offset}`,
     );
     const rows = result.rows as BookingRow[];
     if (rows.length === 0) return [];
     const ids = rows.map((r) => String(r.id));
     const childRes = await tx.execute(
-      sql`select bookings.*, ARRAY(select c.id from bookings c where c.tenant_id=bookings.tenant_id and c.tax_source_booking_id=bookings.id and ${workflowRecordFilter('booking', sql`c.id`)} order by c.id) as tax_component_ids, booking_bank_lifecycle(bookings) as bank_lifecycle, ${capitalDisplayProjection} from bookings where parent_booking_id IN (${sql.join(
+      sql`select bookings.*, ARRAY(select c.id from bookings c where c.tenant_id=bookings.tenant_id and c.tax_source_booking_id=bookings.id and ${workflowRecordFilter('booking', sql`c.id`)} order by c.id) as tax_component_ids, ${capitalDisplayProjection} from bookings where parent_booking_id IN (${sql.join(
         ids.map((v) => sql`${v}::uuid`),
         sql`, `,
       )}) and tenant_id = ${tid} and ${workflowRecordFilter('booking', sql`bookings.id`)} order by created_at asc`,
     );
     validateCapitalDisplay([...rows, ...(childRes.rows as BookingRow[])]);
+    await addBankLifecycles(tx, tid, [
+      ...rows,
+      ...(childRes.rows as BookingRow[]),
+    ]);
     const byParent = new Map<string, BookingRow[]>();
     for (const c of childRes.rows as BookingRow[]) {
       const key = String(c.parent_booking_id);
@@ -1849,8 +1853,9 @@ export class BookingsService {
       await assertWorkflowRecordActive(exec, 'booking', id);
     }
     const result = await exec.execute(
-      sql`select bookings.*, ARRAY(select c.id from bookings c where c.tenant_id=bookings.tenant_id and c.tax_source_booking_id=bookings.id and ${workflowRecordFilter('booking', sql`c.id`)} order by c.id) as tax_component_ids, booking_bank_lifecycle(bookings) as bank_lifecycle, ${capitalDisplayProjection} from bookings where id = ${id} and tenant_id = ${tenantId()} ${lock ? sql`for update` : sql``}`,
+      sql`select bookings.*, ARRAY(select c.id from bookings c where c.tenant_id=bookings.tenant_id and c.tax_source_booking_id=bookings.id and ${workflowRecordFilter('booking', sql`c.id`)} order by c.id) as tax_component_ids, ${capitalDisplayProjection} from bookings where id = ${id} and tenant_id = ${tenantId()} ${lock ? sql`for update` : sql``}`,
     );
+    await addBankLifecycles(exec, tenantId(), result.rows as BookingRow[]);
     return (result.rows as BookingRow[])[0] ?? null;
   }
 
@@ -1870,8 +1875,9 @@ export class BookingsService {
     const header = await this.fetchHeader(id, tx);
     if (!header) throw new NotFoundException({ error: 'not_found' });
     const childRes = await tx.execute(
-      sql`select bookings.*, ARRAY(select c.id from bookings c where c.tenant_id=bookings.tenant_id and c.tax_source_booking_id=bookings.id and ${workflowRecordFilter('booking', sql`c.id`)} order by c.id) as tax_component_ids, booking_bank_lifecycle(bookings) as bank_lifecycle, ${capitalDisplayProjection} from bookings where parent_booking_id = ${id} and tenant_id = ${tenantId()} and ${workflowRecordFilter('booking', sql`bookings.id`)} order by created_at asc`,
+      sql`select bookings.*, ARRAY(select c.id from bookings c where c.tenant_id=bookings.tenant_id and c.tax_source_booking_id=bookings.id and ${workflowRecordFilter('booking', sql`c.id`)} order by c.id) as tax_component_ids, ${capitalDisplayProjection} from bookings where parent_booking_id = ${id} and tenant_id = ${tenantId()} and ${workflowRecordFilter('booking', sql`bookings.id`)} order by created_at asc`,
     );
+    await addBankLifecycles(tx, tenantId(), childRes.rows as BookingRow[]);
     const docRes = await tx.execute(
       sql`select d.id, d.number, d.date, d.filename, d.info from documents d
         join booking_documents bd on bd.document_id = d.id and bd.tenant_id = ${tenantId()}

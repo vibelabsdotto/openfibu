@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import type { DatabaseService } from '../database/database.service';
 import { tenantId } from '../common/tenant';
 import { workflowRecordFilter } from '../common/workflow-removal';
+import { bankLifecycleSql } from '../bookings/booking-states';
 import { USTVA_FORM_YEARS } from '../ustva/form-years';
 import { computeDeadlines, stateOn } from '../deadlines/rules';
 import {
@@ -137,11 +138,14 @@ export async function readDashboardWorklist(
       db.execute<Record<string, unknown>>(
         // Materialized, otherwise every reference to l computes it again.
         sql`with heads as materialized (
-            select booking_bank_lifecycle(b)->>'allocation_status' as allocation from bookings b
+            select l.allocation_status as allocation from ${bankLifecycleSql(
+              tid,
+              sql`select b.id from bookings b
             where b.tenant_id = ${tid} and b.type = 'bank'
               and b.parent_booking_id is null and b.reversal_of is null
               and b.reversed_by is null and b.status <> 'reversed'
-              and ${workflowRecordFilter('booking', sql`b.id`)})
+              and ${workflowRecordFilter('booking', sql`b.id`)}`,
+            )} l)
           select count(*)::int as total,
             count(*) filter (where allocation = 'unassigned')::int as unassigned,
             count(*) filter (where allocation = 'partial')::int as partial

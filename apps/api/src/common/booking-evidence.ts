@@ -10,6 +10,12 @@ import { documentReady } from '../documents/stored-files';
 import { currentTenant } from './tenant';
 import { textArray } from './sql-arrays';
 import { ordinaryAdvanceEvidence } from './invoice-source-evidence';
+import {
+  bankLifecycleSql,
+  bookingSnapshotSql,
+  evidenceStatusSql,
+  type BankLifecycle,
+} from '../bookings/booking-states';
 import { journalRows } from '../bookings/journal-read';
 
 export interface BookingEvidenceDb {
@@ -83,8 +89,9 @@ export async function inspectBookingEvidences(
   if (!ids.length) return inspections;
   const selected = sql`${textArray(ids)}::uuid[]`;
   const state =
-    await tx.execute(sql`select b.id,booking_evidence_status(b) as status,
-    booking_evidence_snapshot(b) as snapshot from bookings b where tenant_id=${tenant} and id=any(${selected})`);
+    await tx.execute(sql`select b.id,s.status,${bookingSnapshotSql(sql`b`)} as snapshot
+    from bookings b join ${evidenceStatusSql(tenant, sql`select unnest(${selected})`)} s on s.id=b.id
+    where b.tenant_id=${tenant} and b.id=any(${selected})`);
   const states = new Map(
     (
       state.rows as Array<{ id: string; status: string; snapshot: unknown }>
@@ -113,12 +120,17 @@ export async function inspectBookingEvidences(
   const documentRows = await tx.execute(sql`with wanted as (
       select booking_id,document_id from booking_documents
         where tenant_id=${tenant} and booking_id=any(${selected})
-      union select * from unnest(${textArray(origins.map(([id]) => id))}::uuid[],${textArray(origins.map(([, document]) => document))}::uuid[]))
+      union select * from unnest(${textArray(origins.map(([id]) => id))}::uuid[],${textArray(origins.map(([, document]) => document))}::uuid[])),
+    reviewed as materialized (
+      select e.booking_id,e.document_id from booking_evidence e
+        join bookings b on b.tenant_id=e.tenant_id and b.id=e.booking_id
+        join booking_documents l on l.tenant_id=e.tenant_id and l.booking_id=e.booking_id and l.document_id=e.document_id
+        join documents d on d.tenant_id=e.tenant_id and d.id=e.document_id
+          and d.content_sha256=e.document_sha256 and d.bytes=e.document_bytes and d.path<>''
+        where e.tenant_id=${tenant} and e.booking_id=any(${selected}) and e.kind in ('original','internal_exception')
+          and e.booking_snapshot=${bookingSnapshotSql(sql`b`)})
     select w.booking_id,d.id,d.path,d.content_sha256,d.bytes,
-    exists(select 1 from booking_evidence e join bookings b on b.tenant_id=e.tenant_id and b.id=e.booking_id
-      where e.tenant_id=${tenant} and e.booking_id=w.booking_id and e.document_id=d.id
-      and e.kind in ('original','internal_exception') and e.booking_snapshot=booking_evidence_snapshot(b)
-      and booking_evidence_valid(e)) as reviewed,
+    exists(select 1 from reviewed r where r.booking_id=w.booking_id and r.document_id=d.id) as reviewed,
     exists(select 1 from booking_evidence e where e.tenant_id=${tenant}
       and e.document_id=d.id and e.kind='internal_exception') as internal
     from wanted w join documents d on d.tenant_id=${tenant} and d.id=w.document_id
@@ -416,10 +428,6 @@ export async function addBookingCapturePolicy(
   return inserted.rows[0] as BookingCapturePolicy;
 }
 
-export interface BankLifecycle {
-  allocation_status: 'unassigned' | 'partial' | 'complete' | null;
-  journal_status: 'unposted' | 'partial' | 'posted' | null;
-}
 export interface BookingControlItem extends BankLifecycle {
   booking_id: string;
   lifecycle: string;
@@ -472,20 +480,25 @@ export async function bookingControls(
   const policy = await bookingCapturePolicy(tx, tenant);
   const asOfResult = await tx.execute(sql`select clock_timestamp() as as_of`);
   const asOf = iso((asOfResult.rows[0] as { as_of: Date | string }).as_of);
-  const result =
-    await tx.execute(sql`select b.*,booking_bank_lifecycle(b,${cutoff}::date) as bank_lifecycle,
+  const result = await tx.execute(sql`with active as materialized (
+      select a.id from bookings a where a.tenant_id=${tenant} and not exists(select 1 from workflow_removals wr
+        where wr.tenant_id=a.tenant_id and wr.entity_kind='booking' and wr.entity_id=a.id and wr.restored_at is null))
+    select b.id,b.type,b.status,b.booking_date,b.created_at,b.coa_id,b.counter_coa_id,
+    jsonb_build_object('allocation_status',life.allocation_status,'journal_status',life.journal_status) as bank_lifecycle,
     exists(select 1 from bank_accounts ba where ba.tenant_id=b.tenant_id and ba.is_cash and
       (ba.id=b.bank_account_id or exists(select 1 from chart_of_accounts a where a.tenant_id=b.tenant_id and a.number=ba.skr_account and a.id in (b.coa_id,b.counter_coa_id)))) as mapped_cash,
-    posting.occurred_at as posted_at,booking_evidence_status(b) as evidence_status,cap.occurred_at as captured_at,cap.source_date,
-    (select max(e.reviewed_at) from booking_evidence e where e.tenant_id=b.tenant_id and e.booking_id=b.id and e.kind='capture_review' and e.booking_snapshot=booking_evidence_snapshot(b) and booking_evidence_valid(e)) as review_at,
+    posting.occurred_at as posted_at,evidence.status as evidence_status,cap.occurred_at as captured_at,cap.source_date,
+    (select max(e.reviewed_at) from booking_evidence e where e.tenant_id=b.tenant_id and e.booking_id=b.id and e.kind='capture_review' and e.booking_snapshot=${bookingSnapshotSql(sql`b`)} and booking_evidence_valid(e)) as review_at,
     (select to_jsonb(p) from booking_capture_policies p where p.tenant_id=b.tenant_id and p.created_at<=cap.occurred_at order by p.created_at desc,p.id desc limit 1) as policy,
     (select to_jsonb(p) from booking_capture_policies p where p.tenant_id=b.tenant_id order by p.created_at,p.id limit 1) as retrospective_policy
-    from bookings b left join lateral(select a.occurred_at,a.after->>'booking_date' as source_date from audit_events a where a.tenant_id=b.tenant_id and a.entity_id=b.id and a.action='booking.db.insert' order by a.occurred_at,a.id limit 1) cap on true
+    from bookings b join active on active.id=b.id
+    join ${evidenceStatusSql(tenant, sql`select id from active`)} evidence on evidence.id=b.id
+    left join ${bankLifecycleSql(tenant, sql`select id from active`, cutoff)} life on life.id=b.id
+    left join lateral(select a.occurred_at,a.after->>'booking_date' as source_date from audit_events a where a.tenant_id=b.tenant_id and a.entity_id=b.id and a.action='booking.db.insert' order by a.occurred_at,a.id limit 1) cap on true
     left join lateral(select a.occurred_at from audit_events a where a.tenant_id=b.tenant_id and a.entity_id=b.id and
       ((a.action='booking.db.insert' and a.after->>'status'='posted') or (a.action='booking.db.update' and a.before->>'status'='draft' and a.after->>'status'='posted'))
       order by a.occurred_at,a.id limit 1) posting on true
     where b.tenant_id=${tenant}
-      and not va_workflow_is_removed(b.tenant_id,'booking',b.id)
     order by b.booking_date,b.id`);
   const advanceEvidence = await ordinaryAdvanceEvidence(tx, tenant);
   const lockedResult = await tx.execute(

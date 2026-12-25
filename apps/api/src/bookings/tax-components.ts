@@ -10,6 +10,7 @@ import {
 } from '../common/tax-cases';
 import { tenantId } from '../common/tenant';
 import { textArray } from '../common/sql-arrays';
+import { evidenceStatusSql } from './booking-states';
 import { inspectNoVatPurchases, validTaxComponents } from './no-vat-purchase';
 import {
   assertWorkflowRecordActive,
@@ -238,9 +239,12 @@ async function verifyComponents(
   sourceIds: readonly string[],
 ) {
   if (!sourceIds.length) return;
-  const result = await tx.execute(sql`select id from bookings b
-    where tenant_id=${tenant} and id=any(${textArray(sourceIds)}::uuid[])
-      and booking_evidence_status(b)<>'missing'`);
+  const result = await tx.execute(
+    sql`select id from ${evidenceStatusSql(
+      tenant,
+      sql`select unnest(${textArray(sourceIds)}::uuid[])`,
+    )} s where status<>'missing'`,
+  );
   const proven = new Set(
     (result.rows as Array<{ id: string }>).map((r) => r.id),
   );
@@ -284,9 +288,12 @@ export async function writeTaxComponents(
     await assertWorkflowRecordActive(tx, 'booking', id);
   const inspections = await inspectActiveTaxComponents(tx, tenant, sourceIds);
   const stored = await readComponents(tx, tenant, sourceIds);
-  const missingEvidence =
-    await tx.execute(sql`select id from bookings b where tenant_id=${tenant}
-    and id=any(${textArray(sourceIds)}::uuid[]) and booking_evidence_status(b)='missing'`);
+  const missingEvidence = await tx.execute(
+    sql`select id from ${evidenceStatusSql(
+      tenant,
+      sql`select unnest(${textArray(sourceIds)}::uuid[])`,
+    )} s where status='missing'`,
+  );
   const unproven = new Set(
     (missingEvidence.rows as Array<{ id: string }>).map((row) => row.id),
   );
