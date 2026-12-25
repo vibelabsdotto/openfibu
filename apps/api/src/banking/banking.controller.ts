@@ -10,12 +10,16 @@ import {
   Put,
   Query,
   Req,
+  UploadedFile,
   UseFilters,
   UseInterceptors,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { memoryStorage } from 'multer';
 import type { AuthenticatedRequest } from '../auth/auth.types';
 import { BankingService } from './banking.service';
 import { BankingErrorFilter, BankingNoStore } from './banking.http';
+import { BANK_SOURCE_MAX_BYTES } from '../documents/bank-source';
 
 @Controller('v1/banking')
 @UseFilters(BankingErrorFilter)
@@ -107,6 +111,20 @@ export class BankingController {
     @Body() input: unknown,
   ) {
     return this.banking.vivid(r.auth!, input);
+  }
+  @Post('imports/file')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      storage: memoryStorage(),
+      limits: { fileSize: BANK_SOURCE_MAX_BYTES, files: 1 },
+    }),
+  )
+  statementFile(
+    @Req() r: AuthenticatedRequest,
+    @UploadedFile() file?: Express.Multer.File,
+    @Body('account_name') accountName?: unknown,
+  ) {
+    return this.banking.statementFile(r.auth!, file?.buffer, accountName);
   }
   @Get('imports') imports(
     @Req() r: AuthenticatedRequest,

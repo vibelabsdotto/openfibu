@@ -2792,9 +2792,19 @@ export function taxCaseIssues(row: TaxCaseRow, step: TaxStep): TaxIssue[] {
       row.posting_kind === 'import' && !isPairedReverseCharge(selected.id)
         ? taxFromGross(row.amount, fields.tax_rate)
         : taxFromNet(row.amount, fields.tax_rate);
+    // A receipt that only states gross yields net plus tax from the gross, both
+    // in full cents (§ 35 Abs. 1 UStDV): 9,99 EUR is 8,39 plus 1,60.
+    const fromGross =
+      row.posting_kind === 'manual' && !isPairedReverseCharge(selected.id)
+        ? roundMinor(
+            taxFromGross(row.amount + row.tax_amount, fields.tax_rate),
+            2,
+          )
+        : null;
     if (
       row.tax_amount !== expected &&
-      row.tax_amount !== roundMinor(expected, 2)
+      row.tax_amount !== roundMinor(expected, 2) &&
+      row.tax_amount !== fromGross
     )
       add(
         'tax_amount_inconsistent',

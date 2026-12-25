@@ -138,12 +138,8 @@ export function parseCamtBatch(
     fail('fints_parse_error');
   return rows;
 }
-export function parseCamt(
-  source: FintsSource,
-  account: FintsAccount,
-  pages?: CamtPages,
-): FintsTransaction[] {
-  const xml = decodeXml(source.bytes);
+function camtDocument(bytes: Buffer): { header: Obj; reports: unknown[] } {
+  const xml = decodeXml(bytes);
   if (
     xml.length > 12 * 1024 * 1024 ||
     /<!DOCTYPE|<!ENTITY/i.test(xml) ||
@@ -169,7 +165,21 @@ export function parseCamt(
   const container = obj(doc.BkToCstmrAcctRpt ?? doc.BkToCstmrStmt);
   const reports = list(container.Rpt ?? container.Stmt);
   if (!reports.length) fail('fints_parse_error');
-  const header = obj(container.GrpHdr);
+  return { header: obj(container.GrpHdr), reports };
+}
+/** Every account named in the file, once each. Empty when a report has no IBAN. */
+export function camtIbans(bytes: Buffer): string[] {
+  const ibans = camtDocument(bytes).reports.map((report) =>
+    text(at(report, 'Acct.Id.IBAN')),
+  );
+  return ibans.includes('') ? [] : [...new Set(ibans)];
+}
+export function parseCamt(
+  source: FintsSource,
+  account: FintsAccount,
+  pages?: CamtPages,
+): FintsTransaction[] {
+  const { header, reports } = camtDocument(source.bytes);
   recordPage(pages, `message:${text(header.MsgId)}`, header.MsgPgntn);
   const rows: FintsTransaction[] = [];
   for (const report of reports) {

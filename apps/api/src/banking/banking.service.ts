@@ -10,6 +10,7 @@ import { randomUUID } from 'node:crypto';
 import type { AuthContext } from '../auth/auth.types';
 import { InvoicesService } from '../invoices/invoices.service';
 import type { FintsAccount, FintsSession, FintsStep } from './fints/types';
+import { parseStatementFile } from './statement-file';
 import { parseVivid } from './vivid';
 import { BankingStore } from './banking.store';
 import { bankingErrorCode } from './banking.diagnostics';
@@ -895,6 +896,27 @@ export class BankingService implements OnModuleDestroy {
     if (!batch.transactions.length)
       return { status: 'no_transactions', items: [] };
     const id = await this.store.previewVivid(auth, batch);
+    if (!id) fail('bank_result_incomplete', 409);
+    return this.store.importDetail(auth, id);
+  }
+  /** `accountName` creates the bank account when the file's IBAN is new. */
+  async statementFile(
+    auth: AuthContext,
+    bytes: Buffer | undefined,
+    accountName?: unknown,
+  ) {
+    await this.store.authorize(auth, true, undefined, 'agent');
+    if (
+      accountName !== undefined &&
+      (typeof accountName !== 'string' ||
+        !accountName.trim() ||
+        accountName.length > 200)
+    )
+      fail('invalid_account_name', 422);
+    const file = parseStatementFile(bytes);
+    if (!file.transactions.length)
+      return { status: 'no_transactions', items: [] };
+    const id = await this.store.previewFile(auth, file, accountName?.trim());
     if (!id) fail('bank_result_incomplete', 409);
     return this.store.importDetail(auth, id);
   }

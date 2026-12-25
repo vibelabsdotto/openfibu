@@ -554,6 +554,13 @@
       "when": 1798144813426,
       "tag": "0078_fiscal_year_parts",
       "breakpoints": true
+    },
+    {
+      "idx": 79,
+      "version": "7",
+      "when": 1798168284221,
+      "tag": "0079_gross_tax_amount",
+      "breakpoints": true
     }
   ]
 }

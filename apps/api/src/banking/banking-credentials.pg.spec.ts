@@ -479,6 +479,256 @@ describe('Stored FinTS credentials and agent-triggered sync on PostgreSQL', () =
     expect(create).not.toHaveBeenCalled();
   });
 
+  describe('uploaded CAMT statements', () => {
+    type Row = { id: string; status: string; review_reason: string | null };
+    type Detail = {
+      id: string;
+      version: number;
+      status: string;
+      items: Row[];
+    };
+    const entry = (
+      day: string,
+      cents: string,
+      reference: string,
+      purpose: string,
+    ) =>
+      `<Ntry><Amt Ccy="EUR">${cents}</Amt><CdtDbtInd>CRDT</CdtDbtInd><Sts><Cd>BOOK</Cd></Sts><BookgDt><Dt>${day}</Dt></BookgDt><ValDt><Dt>${day}</Dt></ValDt>${reference && `<AcctSvcrRef>${reference}</AcctSvcrRef>`}<NtryDtls><TxDtls><RmtInf><Ustrd>${purpose}</Ustrd></RmtInf></TxDtls></NtryDtls></Ntry>`;
+    const statement = (entries: string, iban = account.iban) =>
+      `<?xml version="1.0" encoding="UTF-8"?><Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.08"><BkToCstmrStmt><Stmt><Id>one</Id><Acct><Id><IBAN>${iban}</IBAN></Id><Ccy>EUR</Ccy></Acct>${entries}</Stmt></BkToCstmrStmt></Document>`;
+    const file = statement(
+      entry('2026-09-02', '1.00', '', 'Kaffee') +
+        entry('2026-09-02', '1.00', '', 'Kaffee') +
+        entry('2026-09-03', '7.50', 'REF-7', 'Miete'),
+    );
+    const upload = (body: string | Buffer) =>
+      asToken('post', '/imports/file').attach(
+        'file',
+        Buffer.from(body),
+        'auszug.xml',
+      );
+    const stage = async (body: string) =>
+      (await upload(body).expect(201)).body as Detail;
+    const commit = (run: Detail) =>
+      asToken('post', `/imports/${run.id}/commit`).send({
+        version: run.version,
+        transaction_ids: run.items
+          .filter((item) => item.status === 'new')
+          .map((item) => item.id),
+      });
+    const statuses = (run: Detail) => run.items.map((item) => item.status);
+    const heads = async () =>
+      (
+        await db.pool.query(
+          'SELECT count(*)::int AS n FROM bookings WHERE tenant_id=$1',
+          [owner.tenantId],
+        )
+      ).rows[0].n as number;
+    const bankAccount = async (iban = 'DE02 1203 0000 0000 2020 51') => {
+      const id = randomUUID();
+      await db.pool.query(
+        "INSERT INTO bank_accounts(id,tenant_id,name,iban) VALUES($1,$2,'Synthetic EUR',$3)",
+        [id, owner.tenantId, iban],
+      );
+      return id;
+    };
+
+    beforeEach(() =>
+      db.pool.query(
+        "INSERT INTO chart_of_accounts(id,tenant_id,framework,number,name) VALUES($1,$2,'04','1800','Bank')",
+        [randomUUID(), owner.tenantId],
+      ),
+    );
+
+    it('imports the same file only once, also when two previews were open', async () => {
+      await bankAccount();
+      const first = await stage(file);
+      const parallel = await stage(file);
+      expect(statuses(first)).toEqual(['new', 'new', 'new']);
+      expect(await heads()).toBe(0);
+      expect((await commit(first).expect(200)).body.status).toBe('committed');
+      expect(await heads()).toBe(3);
+      expect((await commit(parallel).expect(409)).body.error).toBe(
+        'preview_stale',
+      );
+      expect(statuses(await stage(file))).toEqual([
+        'duplicate',
+        'duplicate',
+        'duplicate',
+      ]);
+      // A later file that overlaps the first one only adds what is new.
+      const next = await stage(
+        file.replace(
+          '</Stmt>',
+          entry('2026-09-04', '2.00', 'REF-8', 'Porto') + '</Stmt>',
+        ),
+      );
+      expect(statuses(next).sort()).toEqual([
+        'duplicate',
+        'duplicate',
+        'duplicate',
+        'new',
+      ]);
+      expect(await heads()).toBe(3);
+      expect(
+        (await asToken('get', '/connections').expect(200)).body.items,
+      ).toEqual([]);
+    });
+
+    it('asks before booking a movement the online fetch already delivered in other words', async () => {
+      const c = await linkedConnection();
+      const op = (
+        await asSession('post', `/connections/${c.id}/operations`)
+          .send({
+            action: 'sync',
+            pin: 'interactive-pin',
+            account_ids: [c.accounts[0].id],
+            from: '2026-09-01',
+            to: '2026-09-02',
+          })
+          .expect(202)
+      ).body as Operation;
+      const online = (await settle(op.id, asSession)) as { import_id: string };
+      await commit(
+        (await asToken('get', `/imports/${online.import_id}`).expect(200))
+          .body as Detail,
+      ).expect(200);
+      const before = await db.pool.query(
+        'SELECT last_sync_at FROM bank_connections WHERE id=$1',
+        [c.id],
+      );
+      const run = await stage(
+        statement(entry('2026-09-02', '1.00', 'OTHER', 'Anderer Text')),
+      );
+      expect(run.items[0]).toMatchObject({
+        status: 'review',
+        review_reason: 'existing_booking_overlap',
+      });
+      const after = await db.pool.query(
+        'SELECT last_sync_at FROM bank_connections WHERE id=$1',
+        [c.id],
+      );
+      expect(after.rows).toEqual(before.rows);
+    });
+
+    it('hands the account over to a later online connection', async () => {
+      const bankId = await bankAccount();
+      await commit(
+        await stage(statement(entry('2026-09-02', '1.00', 'X', 'Auszug'))),
+      ).expect(200);
+      const c = await runWithTenant(owner, () =>
+        service.create(owner, {
+          name: 'Synthetic FYRST',
+          bank_id: '12030000',
+          bank_url: 'https://bank.invalid/fints',
+          user_id: 'interactive-login',
+        }),
+      );
+      const connected = (
+        await asSession('post', `/connections/${c.id}/operations`)
+          .send({ action: 'connect', pin: 'interactive-pin' })
+          .expect(202)
+      ).body as Operation;
+      await settle(connected.id, asSession);
+      const map = (choice: object) =>
+        asSession('put', `/connections/${c.id}/accounts`).send({
+          operation_id: connected.id,
+          accounts: [{ account_key: account.account_key, ...choice }],
+        });
+      expect(
+        (await map({ name: 'Zweites Konto' }).expect(409)).body.error,
+      ).toBe('existing_bank_account_required');
+      const mapped = (await map({ bank_account_id: bankId }).expect(200))
+        .body as { accounts: { id: string }[] };
+      const op = (
+        await asSession('post', `/connections/${c.id}/operations`)
+          .send({
+            action: 'sync',
+            pin: 'interactive-pin',
+            account_ids: [mapped.accounts[0].id],
+            from: '2026-09-01',
+            to: '2026-09-02',
+          })
+          .expect(202)
+      ).body as Operation;
+      const online = (await settle(op.id, asSession)) as { import_id: string };
+      const detail = (
+        await asToken('get', `/imports/${online.import_id}`).expect(200)
+      ).body as Detail;
+      expect(detail.items[0]).toMatchObject({
+        status: 'review',
+        review_reason: 'existing_booking_overlap',
+      });
+      // Files keep working on the account the bank connection now owns.
+      expect(
+        statuses(
+          await stage(statement(entry('2026-09-02', '1.00', 'X', 'Auszug'))),
+        ),
+      ).toEqual(['duplicate']);
+    });
+
+    it('creates the bank account of an unknown IBAN only on request', async () => {
+      expect((await upload(file).expect(422)).body.error).toBe(
+        'statement_account_unknown',
+      );
+      const run = (
+        await upload(file).field('account_name', ' Hausbank ').expect(201)
+      ).body as Detail;
+      await commit(run).expect(200);
+      expect(
+        statuses(
+          (await upload(file).field('account_name', 'Nochmal').expect(201))
+            .body as Detail,
+        ),
+      ).toEqual(['duplicate', 'duplicate', 'duplicate']);
+      const accounts = await db.pool.query(
+        'SELECT name,iban,skr_account FROM bank_accounts WHERE tenant_id=$1 AND NOT is_cash',
+        [owner.tenantId],
+      );
+      // Without a ledger account nobody could book the imported transactions.
+      expect(accounts.rows).toEqual([
+        { name: 'Hausbank', iban: account.iban, skr_account: '1800' },
+      ]);
+      expect(
+        (
+          await upload(file.replace(account.iban, 'DE89370400440532013000'))
+            .field('account_name', 'Zweitbank')
+            .expect(422)
+        ).body.error,
+      ).toBe('statement_ledger_account_missing');
+    });
+
+    it('explains files it cannot assign or read and stores nothing', async () => {
+      await bankAccount('DE89370400440532013000');
+      const refused = async (body: string | Buffer, code: string) =>
+        expect((await upload(body).expect(422)).body.error).toBe(code);
+      await refused(file, 'statement_account_unknown');
+      await refused(
+        statement('', 'AT611904300234573201'),
+        'statement_iban_unsupported',
+      );
+      await refused('Datum;Betrag', 'statement_unreadable');
+      await refused(Buffer.from('PK\u0003\u0004'), 'statement_zipped');
+      expect(
+        (await asToken('post', '/imports/file').expect(422)).body.error,
+      ).toBe('statement_missing');
+      expect(
+        (await upload(statement('', 'DE89370400440532013000')).expect(201))
+          .body,
+      ).toEqual({ status: 'no_transactions', items: [] });
+      await asToken(
+        'post',
+        '/imports/file',
+        await apiToken(owner, ['read']),
+      ).expect(403);
+      const stored = await db.pool.query(
+        'SELECT count(*)::int AS n FROM bank_connections WHERE tenant_id=$1',
+        [owner.tenantId],
+      );
+      expect(stored.rows).toEqual([{ n: 0 }]);
+    });
+  });
+
   it('stores login and PIN write-only, encrypted, and never returns them', async () => {
     const c = await linkedConnection();
     // A token can neither set nor delete credentials.

@@ -45,7 +45,7 @@ export function BookkeepingDrawerActions({ children }: { children: ReactNode }) 
   const target = useContext(DrawerActionsContext)
   return target ? createPortal(children, target) : null
 }
-export function BookkeepingDrawer({ title, description, opener, onClosed, children, busy = false, dirty = false, closed = false, footer, finalFocus, size = "lg" }: { title: string; description: string; opener: HTMLElement; onClosed: () => void; children: ReactNode; busy?: boolean; dirty?: boolean; closed?: boolean; footer?: ReactNode; finalFocus?: () => HTMLElement | null | false; size?: "sm" | "lg" }) {
+export function BookkeepingDrawer({ title, description, opener, onClosed, children, busy = false, dirty = false, closed = false, footer, finalFocus, size = "lg", discardText = "Bereits Gespeichertes bleibt erhalten. Ein noch ungeklärter Auftrag bleibt für diese Sitzung hinterlegt und wird beim nächsten Öffnen geprüft." }: { title: string; description: string; opener: HTMLElement; onClosed: () => void; children: ReactNode; busy?: boolean; dirty?: boolean; closed?: boolean; footer?: ReactNode; finalFocus?: () => HTMLElement | null | false; size?: "sm" | "lg"; discardText?: string }) {
   const [actionsTarget, setActionsTarget] = useState<HTMLDivElement | null>(null)
   const [open, setOpen] = useState(true)
   const [discard, setDiscard] = useState(false)
@@ -61,7 +61,7 @@ export function BookkeepingDrawer({ title, description, opener, onClosed, childr
       <DrawerHeader className="p-4 sm:p-6"><DrawerTitle className="break-words">{title}</DrawerTitle><DrawerDescription className="sr-only">{description}</DrawerDescription></DrawerHeader>
       <Separator /><DrawerActionsContext.Provider value={actionsTarget}><div className="flex min-h-0 min-w-0 flex-1 flex-col gap-5 overflow-y-auto p-4 *:shrink-0 sm:p-6">{children}</div></DrawerActionsContext.Provider><Separator />
       <DrawerFooter className="flex-row flex-wrap justify-end gap-2 p-4 sm:px-6"><div ref={setActionsTarget} className="contents" />{footer}<Button variant="outline" aria-label="Drawer schließen" disabled={busy} onClick={close}>Schließen</Button></DrawerFooter>
-      <AlertDialog open={discard} onOpenChange={setDiscard}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Eingaben verwerfen?</AlertDialogTitle><AlertDialogDescription>Bereits Gespeichertes bleibt erhalten. Ein noch ungeklärter Auftrag bleibt für diese Sitzung hinterlegt und wird beim nächsten Öffnen geprüft.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Weiter bearbeiten</AlertDialogCancel><AlertDialogAction variant="destructive" onClick={() => { setDiscard(false); setOpen(false) }}>Verwerfen und schließen</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
+      <AlertDialog open={discard} onOpenChange={setDiscard}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Eingaben verwerfen?</AlertDialogTitle><AlertDialogDescription>{discardText}</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Weiter bearbeiten</AlertDialogCancel><AlertDialogAction variant="destructive" onClick={() => { setDiscard(false); setOpen(false) }}>Verwerfen und schließen</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
     </DrawerContent>
   </Drawer>
 }

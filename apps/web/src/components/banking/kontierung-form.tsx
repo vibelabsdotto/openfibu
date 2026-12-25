@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react"
 import { ChevronDownIcon, LightbulbIcon, RefreshCwIcon } from "lucide-react"
+import { AccountField } from "@/components/bookkeeping/account-field"
 import { BookkeepingDrawer, BookkeepingSelect } from "@/components/bookkeeping/bookkeeping-shared"
 import { useBookkeepingResource } from "@/components/bookkeeping/use-bookkeeping-resource"
 import { SphereSelect } from "@/components/nonprofit/sphere-field"
@@ -40,7 +41,7 @@ const unresolved = "Der Auftrag ist noch nicht bestätigt und kann schon gespeic
 const issueOverrides: Record<string, string> = { booking_evidence_required: "Ohne Beleg bleibt die Buchung ein Entwurf." }
 function validPending(value: unknown, bankId: string): value is Pending {
   return taxRecord(value) && taxRecord(value.payload) && value.payload.bank_id === bankId &&
-    typeof value.payload.amount_eur === "string" && validRationale(value.payload.rationale) && validKontierungDraft(value.draft) && validBankDetail(value.source, bankId) &&
+    (typeof value.payload.gross_amount_eur === "string" || typeof value.payload.amount_eur === "string") && validRationale(value.payload.rationale) && validKontierungDraft(value.draft) && validBankDetail(value.source, bankId) &&
     Number.isSafeInteger(value.bank_effect) && bookkeepingId(value.idempotency_key) && typeof value.expected_fingerprint === "string" && /^[a-f0-9]{64}$/i.test(value.expected_fingerprint)
 }
 function initialForm(row: BankTransactionDetail): FormValues {
@@ -54,13 +55,13 @@ type Prepared = { payload: KontierungPayload } | { missing: string[] } | { error
 /** Builds the exact preview/save payload, or names what is still missing. */
 function prepare(form: FormValues, row: BankTransactionDetail, tax: DerivedTax, postingKind: PostingKind, accountsReady: boolean): Prepared {
   const missing = [
-    !form.coaId && "Sollkonto", !form.counterCoaId && "Habenkonto", !form.amount.trim() && "Buchungsbetrag", !form.bookingDate && "Buchungsdatum",
+    !form.coaId && "Sollkonto", !form.counterCoaId && "Habenkonto", !form.amount.trim() && "Betrag", !form.bookingDate && "Buchungsdatum",
   ].filter((value): value is string => !!value)
   if (form.coaId && form.counterCoaId && !accountsReady) missing.push("Konten")
   let minor: bigint | null = null
   if (form.amount.trim()) {
-    try { minor = parseMinor(form.amount) } catch { return { error: "Gib einen positiven Buchungsbetrag ein, zum Beispiel 42,00." } }
-    if (minor <= BigInt(0) || minor > BigInt(Number.MAX_SAFE_INTEGER)) return { error: "Der Buchungsbetrag ist null, negativ oder zu groß. Korrigiere den Betrag." }
+    try { minor = parseMinor(form.amount) } catch { return { error: "Gib einen positiven Betrag ein, zum Beispiel 42,00." } }
+    if (minor <= BigInt(0) || minor > BigInt(Number.MAX_SAFE_INTEGER)) return { error: "Der Betrag ist null, negativ oder zu groß. Korrigiere den Betrag." }
   }
   if (form.bookingDate && !isIsoDate(form.bookingDate)) return { error: "Trage ein vollständiges Buchungsdatum ein." }
   if (form.coaId && form.counterCoaId) {
@@ -72,7 +73,7 @@ function prepare(form: FormValues, row: BankTransactionDetail, tax: DerivedTax, 
   if (missing.length) return { missing }
   return {
     payload: {
-      bank_id: row.id, amount_eur: form.amount.trim().replace(",", "."), coa_id: form.coaId, counter_coa_id: form.counterCoaId,
+      bank_id: row.id, gross_amount_eur: form.amount.trim().replace(",", "."), coa_id: form.coaId, counter_coa_id: form.counterCoaId,
       notes: form.notes, booking_date: form.bookingDate, tax_date: tax.taxDate, document_id: form.documentId || null, posting_kind: postingKind,
       ...tax.fields,
     },
@@ -230,7 +231,7 @@ export function KontierungForm({ owner, row, suggestion, opener, onSaved, onClos
     })
   }
   const disabled = busy || !!pending || !storageReady
-  const accountOptions = [{ value: "", label: accounts.loading ? "Konten werden geladen" : "Konto wählen" }, ...(accounts.data ?? []).map((account) => ({ value: account.id, label: `${account.number} ${account.name}` }))]
+  const accountsBlocked = disabled || accounts.loading || !!accounts.error
   const suggestedAccount = suggestion?.coa_id ? accountById(suggestion.coa_id) : undefined
   const canSave = !!current?.preview.can_save && !!current.preview.draft && !previewLoading
   const preview = (current ?? shown)?.preview ?? null
@@ -242,7 +243,7 @@ export function KontierungForm({ owner, row, suggestion, opener, onSaved, onClos
     {pending ? <>
       <Alert role="status"><AlertTitle>Offener Auftrag aus dieser Sitzung</AlertTitle><AlertDescription>Prüfe zuerst den gespeicherten Stand. Schließen verwirft den Auftrag nicht.</AlertDescription></Alert>
       <dl className="grid min-w-0 grid-cols-2 gap-3 text-sm sm:grid-cols-3">
-        <div><dt className="text-muted-foreground">Betrag</dt><dd className="tabular-nums">{formatMoney(pending.draft.amount, pending.draft.currency)}</dd></div>
+        <div><dt className="text-muted-foreground">{pending.draft.tax_amount ? "Netto" : "Betrag"}</dt><dd className="tabular-nums">{formatMoney(pending.draft.amount, pending.draft.currency)}</dd></div>
         <div><dt className="text-muted-foreground">Steuer</dt><dd className="tabular-nums">{formatMoney(pending.draft.tax_amount, pending.draft.currency)}</dd></div>
         <div><dt className="text-muted-foreground">Buchungsdatum</dt><dd>{formatDate(pending.draft.booking_date)}</dd></div>
         <div className="col-span-full min-w-0"><dt className="text-muted-foreground">Steuer</dt><dd><TaxCaseSummary value={pending.draft} catalog={catalog.data} /></dd></div>
@@ -266,10 +267,10 @@ export function KontierungForm({ owner, row, suggestion, opener, onSaved, onClos
       <FieldGroup>
         <FieldSet className="min-w-0">
           <FieldLegend>Konten und Betrag</FieldLegend>
-          <FieldGroup className="grid gap-4 @md/field-group:grid-cols-2">
-            <Field><FieldLabel>Sollkonto</FieldLabel><BookkeepingSelect label="Sollkonto" value={form.coaId} disabled={disabled || accounts.loading || !!accounts.error} options={accountOptions} onChange={(coaId) => change({ coaId })} /><FieldDescription>{row.amount > 0 ? "Zufluss: Bankkonto im Soll." : "Konto des Geschäftsvorfalls."}</FieldDescription></Field>
-            <Field><FieldLabel>Habenkonto</FieldLabel><BookkeepingSelect label="Habenkonto" value={form.counterCoaId} disabled={disabled || accounts.loading || !!accounts.error} options={accountOptions} onChange={(counterCoaId) => change({ counterCoaId })} /><FieldDescription>{row.amount < 0 ? "Abfluss: Bankkonto im Haben." : "Konto des Geschäftsvorfalls."}</FieldDescription></Field>
-            <Field><FieldLabel htmlFor="kontierung-amount">Buchungsbetrag (EUR)</FieldLabel><Input id="kontierung-amount" disabled={disabled} inputMode="decimal" value={form.amount} onChange={(event) => change({ amount: event.target.value })} /><FieldDescription>{postingKind === "payment" ? "" : "Bei Steuerpflicht netto. "}Noch offen: {formatMoney(Math.abs(row.remainder), row.currency)}.</FieldDescription></Field>
+          <FieldGroup className="grid grid-cols-1 gap-4 @md/field-group:grid-cols-2">
+            <AccountField label="Sollkonto" description={row.amount > 0 ? "Zufluss: Bankkonto im Soll." : "Konto des Geschäftsvorfalls."} accounts={accounts.data ?? []} value={form.coaId} disabled={accountsBlocked} onChange={(coaId) => change({ coaId })} />
+            <AccountField label="Habenkonto" description={row.amount < 0 ? "Abfluss: Bankkonto im Haben." : "Konto des Geschäftsvorfalls."} accounts={accounts.data ?? []} value={form.counterCoaId} disabled={accountsBlocked} onChange={(counterCoaId) => change({ counterCoaId })} />
+            <Field><FieldLabel htmlFor="kontierung-amount">Betrag vom Umsatz (EUR)</FieldLabel><Input id="kontierung-amount" disabled={disabled} inputMode="decimal" value={form.amount} onChange={(event) => change({ amount: event.target.value })} /><FieldDescription>{postingKind === "payment" ? "" : "Brutto wie auf dem Konto, die Steuer wird herausgerechnet. "}Noch offen: {formatMoney(Math.abs(row.remainder), row.currency)}.</FieldDescription></Field>
             <Field><FieldLabel htmlFor="kontierung-booking-date">Buchungsdatum</FieldLabel><Input id="kontierung-booking-date" type="date" disabled={disabled} value={form.bookingDate} onChange={(event) => change({ bookingDate: event.target.value })} /></Field>
             {askKind && <Field className="@md/field-group:col-span-2"><FieldLabel>Buchungsart</FieldLabel><BookkeepingSelect label="Buchungsart" value={form.postingKind} disabled={disabled} options={[{ value: "manual", label: "Geschäftsvorfall mit Steuerangaben" }, { value: "payment", label: "Reine Zahlung ohne Steuer" }]} onChange={(value) => change({ postingKind: value as PostingKind })} /><FieldDescription>Reine Zahlung nur zwischen Bank und Geldtransit, Verbindlichkeit oder Personenkonto.</FieldDescription></Field>}
           </FieldGroup>
@@ -298,7 +299,7 @@ export function KontierungForm({ owner, row, suggestion, opener, onSaved, onClos
             </CardAction></CardHeader>
             <CardContent className={previewLoading ? "opacity-60" : undefined}>
               <dl className="grid min-w-0 grid-cols-2 gap-3 sm:grid-cols-3">
-                <div><dt className="text-muted-foreground">Betrag</dt><dd className="tabular-nums">{formatMoney(preview.effect.amount, preview.effect.currency)}</dd></div>
+                <div><dt className="text-muted-foreground">{preview.effect.tax_amount ? "Netto" : "Betrag"}</dt><dd className="tabular-nums">{formatMoney(preview.effect.amount, preview.effect.currency)}</dd></div>
                 <div><dt className="text-muted-foreground">Steuer</dt><dd className="tabular-nums">{formatMoney(preview.effect.tax_amount, preview.effect.currency)}</dd></div>
                 <div><dt className="text-muted-foreground">Bankbetrag</dt><dd className="tabular-nums">{formatMoney(preview.effect.bank_effect, preview.effect.currency)}</dd></div>
                 <div className="col-span-2 min-w-0 sm:col-span-1"><dt className="text-muted-foreground">Soll</dt><dd className="break-words">{accountText(preview.accounts.debit)}</dd></div>

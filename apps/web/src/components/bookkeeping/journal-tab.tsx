@@ -4,7 +4,7 @@ import {useListFilters,useFilters} from "@/lib/navigation"
 import { Fragment, useCallback, useMemo, useRef, useState } from "react"
 import Link from "@/lib/navigation"
 import { useTable } from "@tanstack/react-table"
-import { ListFilterIcon, LockIcon, LockKeyholeIcon, LockOpenIcon, SearchIcon, XIcon } from "lucide-react"
+import { ListFilterIcon, LockIcon, LockKeyholeIcon, LockOpenIcon, PlusIcon, SearchIcon, XIcon } from "lucide-react"
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -19,6 +19,7 @@ import { BookkeepingPagination, BookkeepingSelect, ResourceState } from "./bookk
 import { JournalTaxCatalogContext, JournalTableContext, journalColumns, journalFeatures, type JournalSort } from "./journal-columns"
 import { OverlaySuspense } from "@/components/overlay-suspense"
 const JournalDrawer=lazy(()=>import("./journal-drawer").then(module=>({default:module.JournalDrawer})))
+const BookingCreateDrawer=lazy(()=>import("./booking-create-drawer").then(module=>({default:module.BookingCreateDrawer})))
 const PostingDialog=lazy(()=>import("./posting-dialog").then(module=>({default:module.PostingDialog})))
 import { formatMonth } from "@/lib/format"
 import { monthsPath, parsePeriodOverview, type PeriodOverview } from "@/lib/periods"
@@ -49,6 +50,7 @@ export function JournalTab({ owner, initialBooking = null }: { owner: Bookkeepin
   // A linked booking has no row opener; a detached element sends focus back to the page title on close.
   const [selection, setSelection] = useState<{ id: string; opener: HTMLElement } | null>(() => initialBooking ? { id: initialBooking, opener: document.createElement("span") } : null)
   const [posting, setPosting] = useState<{ ids: string[]; opener: HTMLElement } | null>(null)
+  const [creating, setCreating] = useState<HTMLElement | null>(null)
   const hasPending = () => { try { return !!pendingPosting(owner) } catch { return true } }
   const [pending, setPending] = useState(hasPending)
   const changed = useRef(false)
@@ -101,6 +103,7 @@ export function JournalTab({ owner, initialBooking = null }: { owner: Bookkeepin
       <Button variant="outline" aria-expanded={expanded} aria-controls="journal-filters" onClick={() => setExpanded((value) => !value)}><ListFilterIcon data-icon="inline-start" />Filter{extraCount > 0 && <Badge variant="secondary" className="tabular-nums">{extraCount}</Badge>}</Button>
       {filtered && <Button variant="ghost" onClick={reset}><XIcon data-icon="inline-start" />Zurücksetzen</Button>}
       <RefreshButton variant="ghost" label="Buchungen neu laden" refreshing={resource.refreshing} onClick={refresh} />
+      <Button className="sm:ml-auto" onClick={(event) => setCreating(event.currentTarget)}><PlusIcon data-icon="inline-start" />Buchung anlegen</Button>
     </div>
     {expanded && <FieldGroup id="journal-filters" className="grid gap-3 rounded-xl border bg-background p-4 sm:grid-cols-2 lg:grid-cols-4">
       <Field data-invalid={invalidDates || undefined}><FieldLabel htmlFor="journal-from">Von</FieldLabel><Input id="journal-from" type="date" value={filters.from} onChange={(event) => filter("from", event.target.value)} /></Field>
@@ -111,8 +114,8 @@ export function JournalTab({ owner, initialBooking = null }: { owner: Bookkeepin
     <TaxCatalogState resource={catalog} onRetry={refresh} />
     <ResourceState loading={resource.loading} error={invalidDates ? "Das Enddatum liegt vor dem Startdatum. Passe den Zeitraum an." : resource.error ?? (!resource.loading && !archiveMatches ? "Die Buchungsliste ist unvollständig angekommen. Lade sie neu." : null)} empty={valid && !rows.length} onRetry={refresh}
       emptyTitle={filtered ? "Keine Buchungen für diese Filter" : "Noch keine Buchungen"}
-      emptyDescription={filtered ? "Ändere Suche oder Filter. Umsätze erscheinen hier erst, wenn sie kontiert sind, auch als Entwurf." : "Buchungen entstehen, wenn du Rechnungen stellst oder Umsätze und Belege buchst."}
-      emptyAction={filtered ? <Button variant="outline" onClick={reset}>Filter zurücksetzen</Button> : undefined}>
+      emptyDescription={filtered ? "Ändere Suche oder Filter. Umsätze erscheinen hier erst, wenn sie kontiert sind, auch als Entwurf." : "Buchungen entstehen, wenn du Rechnungen stellst oder Umsätze und Belege buchst. Du kannst sie auch selbst anlegen."}
+      emptyAction={filtered ? <Button variant="outline" onClick={reset}>Filter zurücksetzen</Button> : <Button variant="outline" onClick={(event) => setCreating(event.currentTarget)}><PlusIcon data-icon="inline-start" />Buchung anlegen</Button>}>
       <JournalTaxCatalogContext.Provider value={catalog.data}><JournalTableContext.Provider value={controls}><div className="min-w-0 overflow-x-auto rounded-xl border bg-background"><Table aria-label="Buchungsjournal"><TableHeader>{table.getHeaderGroups().map((group) => <TableRow key={group.id}>{group.headers.map((header) => <TableHead key={header.id} scope="col" className={header.column.columnDef.meta?.className} aria-sort={header.column.id === sort ? direction === "asc" ? "ascending" : "descending" : undefined}><table.FlexRender header={header} /></TableHead>)}</TableRow>)}</TableHeader><TableBody>{table.getRowModel().rows.map((row, index, all) => { const period = row.original.booking_date.slice(0, 7); const head = sort === "booking_date" && (index === 0 || all[index - 1].original.booking_date.slice(0, 7) !== period); return <Fragment key={row.id}>{head && <MonthHeader period={period} info={months?.get(period)} colSpan={columns.length} />}<TableRow data-booking-id={row.id} className="cursor-pointer [&>td]:align-top" onClick={(event) => {
         const target = event.target
         if (!(target instanceof Element)) return
@@ -124,6 +127,7 @@ export function JournalTab({ owner, initialBooking = null }: { owner: Bookkeepin
     </ResourceState>
     {valid && <BookkeepingPagination page={data.page} total={data.total} pageSize={data.page_size} label="Buchungen" disabled={resource.loading} onPage={(page) => { table.setPageIndex(page - 1) }} />}
 
+    {creating && <OverlaySuspense><BookingCreateDrawer owner={owner} opener={creating} onClosed={() => setCreating(null)} onSaved={({ id }) => { setCreating(null); setSelection({ id, opener: creating }); refresh() }} /></OverlaySuspense>}
     {selection && <OverlaySuspense><JournalDrawer owner={owner} bookingId={selection.id} opener={selection.opener} onClosed={closeDrawer} onSaved={() => { changed.current = true }} /></OverlaySuspense>}
     {posting && <OverlaySuspense><PostingDialog owner={owner} ids={posting.ids} opener={posting.opener} onClosed={() => { setPosting(null); closeOverlay() }} onSaved={() => { changed.current = true }} /></OverlaySuspense>}
   </div>

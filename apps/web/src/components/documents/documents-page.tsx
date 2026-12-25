@@ -62,7 +62,9 @@ import {
   type DocumentDeletion,
   type DocumentOwner,
 } from "@/lib/document-api"
+import type { BookkeepingOwner } from "@/lib/bookkeeping-api"
 import { type DocumentRecord, type DocumentView } from "@/lib/documents"
+const BookingCreateDrawer = lazy(() => import("@/components/bookkeeping/booking-create-drawer").then(module => ({default: module.BookingCreateDrawer})))
 const DocumentDrawer = lazy(() => import("./document-drawer").then(module => ({default: module.DocumentDrawer})))
 import { RefreshButton } from "@/components/refresh-button"
 import { OverlaySuspense } from "@/components/overlay-suspense"
@@ -70,6 +72,7 @@ import { DocumentDelete, type DocumentDeleteGuard } from "./document-delete"
 import {
   documentTableColumns,
   documentTableFeatures,
+  type BookDocument,
   type OpenDocument,
   type DeleteDocument,
 } from "./document-table-columns"
@@ -88,6 +91,7 @@ type DocumentSelection = {
   opener: HTMLElement
   ownerKey: string
 }
+type ReceiptBooking = { receipt: DocumentRecord; owner: BookkeepingOwner; opener: HTMLElement }
 type DocumentResource = {
   revision: number
   owner: DocumentOwner | null
@@ -137,6 +141,9 @@ function DocumentsWorkspace({ userId, sessionOwnerKey, sessionStatus }: {
   const urlFilters = useFilters()
   const [resource, setResource] = useState<DocumentResource | null>(null)
   const [selection, setSelection] = useState<DocumentSelection | null>(null)
+  const [booking, setBooking] = useState<ReceiptBooking | null>(null)
+  // Opens once the receipt drawer has closed, so both never compete for the focus.
+  const nextBooking = useRef<ReceiptBooking | null>(null)
   const [deleteSelection, setDeleteSelection] = useState<{ document: DocumentRecord; opener: HTMLElement; owner: DocumentOwner } | null>(null)
   const [downloadError, setDownloadError] = useState<string | null>(null)
   const [downloadingId, setDownloadingId] = useState<string | null>(null)
@@ -283,6 +290,10 @@ function DocumentsWorkspace({ userId, sessionOwnerKey, sessionStatus }: {
     const owner = confirmedOwner.current
     if (owner) setDeleteSelection({ document, opener, owner })
   }, [])
+  const openBooking = useCallback<BookDocument>((receipt, opener) => {
+    const { userId: user, tenantId, sessionId } = confirmedOwner.current ?? {}
+    if (user && tenantId && sessionId) setBooking({ receipt, owner: { userId: user, tenantId, sessionId }, opener })
+  }, [])
   const updateDeleteGuard = useCallback((guard: DocumentDeleteGuard) => {
     if (!guard.uncertain || !confirmedOwner.current) return
     const deletion = pendingDocumentDelete(confirmedOwner.current)
@@ -291,8 +302,8 @@ function DocumentsWorkspace({ userId, sessionOwnerKey, sessionStatus }: {
   const columns = useMemo(
     // The column factory stores event handlers; it never invokes them in render.
     // eslint-disable-next-line react-hooks/refs
-    () => documentTableColumns(openDocument, startDownload, downloadingId, openDelete),
-    [openDocument, startDownload, downloadingId, openDelete],
+    () => documentTableColumns(openDocument, startDownload, downloadingId, openDelete, openBooking),
+    [openDocument, startDownload, downloadingId, openDelete, openBooking],
   )
   const table = useTable({
     features: documentTableFeatures,
@@ -633,8 +644,24 @@ function DocumentsWorkspace({ userId, sessionOwnerKey, sessionStatus }: {
             userId={userId}
             initialView={selection.view}
             opener={selection.opener}
-            onClosed={() => { setSelection(null); refresh() }}
+            onClosed={() => { setSelection(null); setBooking(nextBooking.current); nextBooking.current = null; refresh() }}
             onSaved={saved}
+            onBook={(receipt, { userId: user, tenantId, sessionId }) => { if (sessionId) nextBooking.current = { receipt, owner: { userId: user, tenantId, sessionId }, opener: selection.opener } }}
+          />
+        </OverlaySuspense>
+      )}
+      {booking && ownerKey(booking.owner) === currentOwnerKey && (
+        <OverlaySuspense>
+          <BookingCreateDrawer
+            owner={booking.owner}
+            receipt={booking.receipt}
+            opener={booking.opener}
+            onClosed={() => setBooking(null)}
+            onSaved={({ hint }) => {
+              setBooking(null)
+              toast.add({ title: "Als Entwurf gebucht", description: hint ?? "Die Buchung wird festgeschrieben, wenn du ihren Monat sperrst.", type: "success", timeout: 8000 })
+              refresh()
+            }}
           />
         </OverlaySuspense>
       )}

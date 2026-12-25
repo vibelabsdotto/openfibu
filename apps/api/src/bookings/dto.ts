@@ -466,6 +466,10 @@ export class KontierungPreviewDto extends BookingTaxDto {
   @IsInt()
   amount?: number;
 
+  /** Bankbetrag statt Netto; der Server teilt ihn in Netto und Steuer auf. */
+  @IsOptional()
+  gross_amount_eur?: string | number;
+
   @IsOptional()
   @IsDateString()
   booking_date?: string;

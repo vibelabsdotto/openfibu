@@ -34,6 +34,7 @@ import {
 const BankingOperationDialog = lazy(() => import("./banking-operation-dialog").then(module => ({default: module.BankingOperationDialog})))
 import { ImportPreview, formatBankDate, importStatusLabels, type ImportFilters } from "./import-preview"
 const TransactionDrawer = lazy(() => import("./transaction-drawer").then(module => ({default: module.TransactionDrawer})))
+import { StatementUpload } from "./statement-upload"
 import { TransactionsTable } from "./transactions-table"
 import { useBankingAccess } from "./use-banking-access"
 
@@ -234,8 +235,13 @@ function OwnerTransactions({ userId, owner, status, today, linkedImport, onLinke
     setOperation({ connection, sync: { account_ids: [...accountIds], from, to } })
   }
 
+  // Without a bank connection the statement file is the only way in. The key keeps a chosen file when the card moves.
+  const uploadFirst = !status.configured || connections.data?.total === 0
+  const statementUpload = <StatementUpload key="statement-upload" owner={owner} onPreview={(id, opener) => { openPreview(id, opener); setRevision((value) => value + 1) }} />
+
   return (
     <div className="flex min-w-0 flex-col gap-8">
+      {uploadFirst && statementUpload}
       {!status.configured && (
         <Alert role="status"><AlertTitle>Bankabruf noch nicht freigeschaltet</AlertTitle><AlertDescription>{bankingConfigurationMessage(status.reason)} Gespeicherte Importe und offene Vorschauen kannst du weiter öffnen.</AlertDescription></Alert>
       )}
@@ -297,6 +303,7 @@ function OwnerTransactions({ userId, owner, status, today, linkedImport, onLinke
         </CardFooter>
       </Card>
       {connectionPages > 1 && <div className="flex flex-wrap items-center justify-end gap-2"><span className="text-sm text-muted-foreground">Bankzugänge, Seite {connectionPage} von {connectionPages}</span><Button variant="outline" disabled={connections.loading || connectionPage <= 1} onClick={() => { setConnectionId(null); setAccountIds(null); setFrom(null); setConnectionPage((value) => value - 1) }}>Zurück</Button><Button variant="outline" disabled={connections.loading || connectionPage >= connectionPages} onClick={() => { setConnectionId(null); setAccountIds(null); setFrom(null); setConnectionPage((value) => value + 1) }}>Weiter</Button></div>}
+      {!uploadFirst && statementUpload}
       <section aria-labelledby="import-history-title" className="flex min-w-0 flex-col gap-4">
         <RemovalRecovery resource="banking/imports" owner={owner} onRemoved={() => { setRevision((value) => value + 1); onCommitted() }} finalFocus={() => document.getElementById("import-history-title")} />
         <div className="flex flex-wrap items-end justify-between gap-3">
@@ -324,7 +331,7 @@ function OwnerTransactions({ userId, owner, status, today, linkedImport, onLinke
             </Table>
           </div>
         ) : (
-          <Empty className="border bg-background"><EmptyHeader><EmptyTitle>{historyPage > 1 ? "Keine Importe auf dieser Seite" : historyArchived ? "Keine zurückgenommenen Importe" : "Noch keine Importe"}</EmptyTitle><EmptyDescription>{historyPage > 1 ? "Die Liste hat sich geändert. Gehe zur ersten Seite zurück." : historyArchived ? "Zurückgenommene Importe erscheinen hier." : "Nach dem ersten Abruf siehst du hier die Vorschau und wählst aus, was übernommen wird."}</EmptyDescription></EmptyHeader>{historyPage > 1 && <Button variant="outline" onClick={() => setHistoryPage(1)}>Erste Seite</Button>}</Empty>
+          <Empty className="border bg-background"><EmptyHeader><EmptyTitle>{historyPage > 1 ? "Keine Importe auf dieser Seite" : historyArchived ? "Keine zurückgenommenen Importe" : "Noch keine Importe"}</EmptyTitle><EmptyDescription>{historyPage > 1 ? "Die Liste hat sich geändert. Gehe zur ersten Seite zurück." : historyArchived ? "Zurückgenommene Importe erscheinen hier." : "Nach dem ersten Abruf oder Auszug siehst du hier die Vorschau und wählst aus, was übernommen wird."}</EmptyDescription></EmptyHeader>{historyPage > 1 && <Button variant="outline" onClick={() => setHistoryPage(1)}>Erste Seite</Button>}</Empty>
         )}
         {history.data && (
           <div className="flex flex-wrap items-center justify-between gap-3">

@@ -147,6 +147,7 @@ export interface TransactionRow {
   review_reason: string | null;
   booking_id: string | null;
   source_id: string;
+  source_key: string;
   document_id: string;
   sha256: string;
 }

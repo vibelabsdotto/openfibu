@@ -12,6 +12,7 @@ import {
   type MonthlyReport,
 } from '../invoices/monthly-services/reporting';
 import { partnerShares, type PartnerShare } from '../company-tax/forecast';
+import { partnerAccounts } from '../legal-forms/accounts';
 import { LegalFormsService } from '../legal-forms/legal-forms.service';
 import { profileAt } from '../legal-forms/profile';
 import {
@@ -93,6 +94,11 @@ const TAX_CASH_ACCOUNTS = new Set([
   '3837',
   '3840',
 ]);
+
+/** SKR04 private deposits: 2180 to 2199 of full partners and sole owners, 2580
+ * to 2599 of limited partners. An expense paid from private money is paid by
+ * the business (§ 4 Abs. 3 Satz 1, Abs. 4 EStG); the deposit is no income. */
+const PRIVATE_DEPOSIT = '2(1[89]|5[89])[0-9]';
 
 /** EUR cash working paper. Never an HGB annual account or a tax filing.
  * Direct cash movements use the actual journal account and debit/credit sign.
@@ -213,6 +219,11 @@ export class EuerService {
     };
     const isCash = (c: CoaRow | undefined) =>
       !!c && (liquid.has(c.number) || isLiquidAccount(c.number));
+    // Private money counts like cash here, so an outlay counts once: paying it
+    // back moves money between two such accounts or to a withdrawal account.
+    const deposits = profile && (await this.depositAccounts());
+    const isMoney = (c: CoaRow | undefined) =>
+      isCash(c) || (!!c && !!deposits?.test(c.number));
     for (const e of entries) {
       const source = taxSources.get(e.id)!;
       if ((e.currency ?? 'EUR') !== 'EUR') skipped++;
@@ -307,9 +318,9 @@ export class EuerService {
         e.posting_kind === 'settlement'
       )
         continue;
-      if (isCash(debit) === isCash(credit)) {
+      if (isMoney(debit) === isMoney(credit)) {
         // § 4 Abs. 3 Satz 3 EStG: depreciation counts without a payment.
-        if (profile && !isCash(debit))
+        if (profile && !isMoney(debit))
           for (const [account, sign] of [
             [debit, -1],
             [credit, 1],
@@ -318,7 +329,7 @@ export class EuerService {
               add(account.number, account.name, sign * amount);
         continue;
       }
-      const purpose = isCash(debit) ? credit : debit;
+      const purpose = isMoney(debit) ? credit : debit;
       if (!purpose) {
         blocking.push({ id: e.id, reason: 'cash_counteraccount_missing' });
         continue;
@@ -331,7 +342,7 @@ export class EuerService {
         !taxAccounts.has(purpose.number)
       )
         continue;
-      const effect = isCash(debit) ? amount : -amount;
+      const effect = isMoney(debit) ? amount : -amount;
       add(purpose.number, purpose.name, effect);
       if (VAT_OFFICE_ACCOUNTS.includes(purpose.number)) {
         // A reversal takes back the side of its original.
@@ -442,6 +453,14 @@ export class EuerService {
         end.profile.fiscal_year_start_month === 1,
       shared: end.form.income_tax === 'partners',
     };
+  }
+
+  /** Private deposits, with the accounts a partner chose instead. */
+  private async depositAccounts(): Promise<RegExp> {
+    const own = (await this.legalForms.partners()).flatMap(
+      (p) => partnerAccounts(p).contribution?.number ?? [],
+    );
+    return new RegExp(`^(${[PRIVATE_DEPOSIT, ...own].join('|')})$`);
   }
 
   private async vatOfficeMovements(year: number): Promise<VatOfficeMovement[]> {
