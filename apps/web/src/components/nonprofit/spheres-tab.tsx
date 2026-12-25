@@ -9,11 +9,13 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import type { BookkeepingOwner } from "@/lib/bookkeeping-api"
 import { formatAmount, formatDate } from "@/lib/format"
 import Link from "@/lib/navigation"
-import { sphereLabel, SPHERES, type Sphere, type SphereBookings } from "@/lib/nonprofit"
+import { useCompanyForm } from "@/lib/company-form"
+import { SPHERES, type Sphere, type SphereBookings, type SphereOption } from "@/lib/nonprofit"
 import { useWrite, WriteError } from "./parts"
 
 const PAGE = 50
 export function SpheresTab({ owner, year }: { owner: BookkeepingOwner; year: number }) {
+  const spheres = useCompanyForm(owner.userId)?.spheres ?? SPHERES
   const [filter, setFilter] = useState("unassigned")
   const [page, setPage] = useState(1)
   const [selected, setSelected] = useState<string[]>([])
@@ -38,7 +40,7 @@ export function SpheresTab({ owner, year }: { owner: BookkeepingOwner; year: num
       <BookkeepingSelect label="Anzeigen" value={filter} onChange={(value) => { setFilter(value); setPage(1); setSelected([]) }} options={[
         { value: "unassigned", label: `Ohne Bereich${count("unassigned")}` },
         { value: "all", label: `Alle${count("all")}` },
-        ...SPHERES.map((item) => ({ value: item.value, label: `${item.label}${count(item.value)}` })),
+        ...spheres.map((item) => ({ value: item.value, label: `${item.label}${count(item.value)}` })),
       ]} />
       {suggested.length > 0 && <Button variant="outline" disabled={busy} onClick={() => void assign(suggested.map((row) => ({ booking_id: row.id, sphere: row.suggestion!.sphere })))}>
         <LightbulbIcon data-icon="inline-start" />{suggested.length === 1 ? "Vorschlag" : `${suggested.length} Vorschläge`} übernehmen</Button>}
@@ -46,7 +48,7 @@ export function SpheresTab({ owner, year }: { owner: BookkeepingOwner; year: num
     <WriteError error={error} />
     {chosen.length > 0 && <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/40 p-3 text-sm" role="group" aria-label="Auswahl zuordnen">
       <span className="tabular-nums">{chosen.length} ausgewählt:</span>
-      {SPHERES.map((item) => <Button key={item.value} size="sm" variant="outline" disabled={busy} onClick={() => void assign(chosen.map((id) => ({ booking_id: id, sphere: item.value })))}>{item.label}</Button>)}
+      {spheres.map((item) => <Button key={item.value} size="sm" variant="outline" disabled={busy} onClick={() => void assign(chosen.map((id) => ({ booking_id: id, sphere: item.value })))}>{item.label}</Button>)}
     </div>}
     <ResourceState loading={resource.loading} error={resource.error} empty={!!data && rows.length === 0} onRetry={() => setRevision((value) => value + 1)}
       emptyTitle={filter === "unassigned" && data?.counts.all ? "Alles zugeordnet" : "Keine Buchungen"}
@@ -60,7 +62,7 @@ export function SpheresTab({ owner, year }: { owner: BookkeepingOwner; year: num
             <TableHead className="hidden pr-4 md:table-cell">Bereich</TableHead>
           </TableRow></TableHeader>
           <TableBody>{rows.map((row) => {
-            const field = <SpherePicker value={row.sphere} suggestion={row.suggestion} disabled={busy} onChange={(sphere) => void assign([{ booking_id: row.id, sphere }])} />
+            const field = <SpherePicker spheres={spheres} value={row.sphere} suggestion={row.suggestion} disabled={busy} onChange={(sphere) => void assign([{ booking_id: row.id, sphere }])} />
             return <TableRow key={row.id}>
               <TableCell className="pl-4 align-top"><Checkbox aria-label={`${row.text || row.account_name} auswählen`} checked={chosen.includes(row.id)} onCheckedChange={(value) => setSelected(value ? [...chosen, row.id] : chosen.filter((id) => id !== row.id))} /></TableCell>
               <TableCell className="w-full max-w-0 whitespace-normal align-top">
@@ -79,10 +81,10 @@ export function SpheresTab({ owner, year }: { owner: BookkeepingOwner; year: num
     </ResourceState>
   </div>
 }
-function SpherePicker({ value, suggestion, disabled, onChange }: { value: Sphere | null; suggestion: { sphere: Sphere; reason: string } | null; disabled: boolean; onChange: (sphere: Sphere | null) => void }) {
+function SpherePicker({ spheres, value, suggestion, disabled, onChange }: { spheres: readonly SphereOption[]; value: Sphere | null; suggestion: { sphere: Sphere; reason: string } | null; disabled: boolean; onChange: (sphere: Sphere | null) => void }) {
   return <div className="flex min-w-0 flex-col items-start gap-1">
-    <BookkeepingSelect label="Bereich" value={value ?? ""} disabled={disabled} onChange={(next) => onChange(next ? next as Sphere : null)} options={[{ value: "", label: "Ohne Bereich" }, ...SPHERES]} />
+    <BookkeepingSelect label="Bereich" value={value ?? ""} disabled={disabled} onChange={(next) => onChange(next ? next as Sphere : null)} options={[{ value: "", label: "Ohne Bereich" }, ...spheres]} />
     {suggestion && <Button variant="link" size="sm" className="h-auto max-w-full px-0 text-left whitespace-normal" title={suggestion.reason} disabled={disabled} onClick={() => onChange(suggestion.sphere)}>
-      <LightbulbIcon data-icon="inline-start" />{sphereLabel(suggestion.sphere)}</Button>}
+      <LightbulbIcon data-icon="inline-start" />{spheres.find((item) => item.value === suggestion.sphere)?.label}</Button>}
   </div>
 }

@@ -89,6 +89,7 @@ import {
   type AnnualUnsupported,
 } from './annual-support';
 import { cashFacts } from './cash-facts';
+import { closingEntries } from './closing-sources';
 import { charityFacts } from './charity-facts';
 import type { ClosingInputDto, ClosingItemDto } from './dto';
 
@@ -109,8 +110,11 @@ export type AnnualLoad =
 export function annualSupport(
   profile: CompanyProfile,
   form: LegalForm,
+  profiles: CompanyProfile[],
+  range: FiscalYear,
 ): AnnualUnsupported | null {
-  if (profile.profit_method !== 'balance') return cashSupport(profile, form);
+  if (profile.profit_method !== 'balance')
+    return cashSupport(profile, form, profiles, range);
   if (form.capital === 'mutual')
     return unsupported(
       'insurance_unsupported',
@@ -196,7 +200,7 @@ export class AnnualService {
         'no_profile',
         `Für ${key.year} ist keine Unternehmensform eingetragen.`,
       );
-    const reason = annualSupport(profile, form);
+    const reason = annualSupport(profile, form, profiles, range);
     if (reason) return reason;
     if (profile.profit_method !== 'balance') {
       if (assessmentOf(profiles, range).years.length > 1)
@@ -314,13 +318,7 @@ export class AnnualService {
         : null;
     const rows = async (query: ReturnType<typeof sql>) =>
       (await tx.execute(query)).rows as Row[];
-    const booked = await rows(
-      sql`select b.id, b.status, b.amount, b.document_number from bookings b
-        where b.tenant_id=${tid} and b.type='entry' and b.reversal_of is null
-          and b.status in ('draft','posted') and b.document_number like ${`${prefix}%`}
-          and (b.status='posted' or ${workflowRecordFilter('booking', sql`b.id`)})
-        order by (b.status='draft'), b.created_at, b.id`,
-    );
+    const booked = await closingEntries(tx, prefix);
     // The use of the result can hold the legal reserve and the resolution
     // already. Both screens then show the same entries, never a second one.
     const [reserveDraft] = await rows(
@@ -433,12 +431,7 @@ export class AnnualService {
       chart: trial.accounts.map((a) => a.number),
       foreign_currency: trial.skipped_foreign,
       booked: [
-        ...booked.map((b) => ({
-          id: String(b.id),
-          status: String(b.status),
-          amount: Number(b.amount),
-          document_number: String(b.document_number),
-        })),
+        ...booked,
         ...(typeof reserveDraft.id === 'string'
           ? [
               {
@@ -807,7 +800,9 @@ export class AnnualService {
         await ustva.preview(`${year}-Q${q}`, profile.vat_method, false),
       );
     const sum = (key: keyof UstvaSums['locked_totals']) =>
-      quarters.reduce((a, q) => a + q[key], 0);
+      quarters.reduce((a, q) => a + (q[key] ?? 0), 0);
+    const exempt = sum('kz48_exempt_basis');
+    const rent = sum('kz48_rent_basis');
     const issues: TaxMissing[] = quarters.flatMap((q) =>
       q.blocking_issues.map((i) => ({
         code: i.reason,
@@ -866,6 +861,9 @@ export class AnnualService {
         basis_7: sum('kz86_basis_7'),
         tax_7: sum('kz86_tax_7'),
         eu_b2b_services: sum('kz21_eu_b2b_service_basis'),
+        ...(exempt || rent
+          ? { exempt_rent: rent, exempt_interest: exempt - rent }
+          : {}),
         eu_services_basis: sum('kz46_eu_service_basis'),
         eu_services_tax: sum('kz47_eu_service_tax'),
         other_reverse_charge_basis: sum('kz84_rc_basis'),
@@ -910,6 +908,9 @@ export class AnnualService {
       'business',
       'business_name',
       'statute_date',
+      'foundation_kind',
+      'supervision_state',
+      'replacement_tax_date',
     ]) {
       const value = answers[key];
       if (typeof value === 'string' && value) known[key] = value;
@@ -1097,6 +1098,18 @@ export class AnnualService {
         message: loaded.message,
       });
     return loaded;
+  }
+
+  /** Closings with entries to book: with a balance sheet, and associations
+   * and foundations for the tax the bank kept back. */
+  async withProposals(
+    tx: DbExecutor,
+    key: ClosingKey,
+  ): Promise<AnnualClosing | CashClosing> {
+    const { annual } = await this.supported(tx, key);
+    return isCashClosing(annual) && annual.proposals
+      ? annual
+      : this.withBalance(tx, key);
   }
 
   /** For steps that exist only with a balance sheet. */

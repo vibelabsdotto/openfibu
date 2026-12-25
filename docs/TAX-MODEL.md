@@ -216,6 +216,20 @@ Umsätze eines Kleinunternehmers im Inland sind steuerfrei ([§ 19 Abs. 1 UStG](
 
 Die ausgestellte Rechnung bucht 10000 an 4185, die Zahlung Bank an 10000. Der Fall erscheint nicht in der Voranmeldung. Ein unbezahltes Dokument kann storniert werden; Gutschrift und Rückzahlung bezahlter Rechnungen sind noch nicht freigegeben (`small_business_refund_unsupported`). Geht Geld vor der Leistung ein, bleibt es als Guthaben auf dem Debitor. Vorsteuer aus Einkäufen ist nicht abziehbar ([§ 15 Abs. 2 Satz 1 Nr. 1 UStG](https://www.gesetze-im-internet.de/ustg_1980/__15.html)); die Oberfläche schlägt das vor und buchen lässt sich weiterhin jeder Fall.
 
+## Zinsen und Vermietung ohne Umsatzsteuer (Kz 48)
+
+Fall `exempt-sale-without-deduction`: EUR, `manual`, Entry, SKR04, `tax_rate_status: 'not-applicable'`, Satz `null`, Steuer null, `input_tax_deduction: 'not-applicable'`. Pflichtkontext `legal_basis`; `context_defaults` am Unterfall schlägt sie vor.
+
+- `section-4-nos-8-following` (Zinsen, [§ 4 Nr. 8 UStG](https://www.gesetze-im-internet.de/ustg_1980/__4.html)): Geldkonto, 1360, 1460 oder Personenkonto an Haben 7100 bis 7139. Von der Bank einbehaltene Steuer wird zusätzlich gebucht: Soll 7630 oder 7633 an dasselbe Zinskonto. Damit stehen die Zinsen in voller Höhe in den Büchern.
+- `section-4-no-12` (Vermietung, § 4 Nr. 12 UStG): Haben 4860 bis 4869.
+- `included-in-total-turnover` und `excluded-from-total-turnover` bleiben Entwurf (`tax_subcase_capture_only`).
+
+Verstöße: `invalid_exempt_income`, `exempt_income_legal_basis_mismatch`, negativer Betrag ohne Stornobezug `exempt_income_reversal_reference_required`.
+
+Voranmeldung: [Vordruck USt 1 A 2026](https://www.bundesfinanzministerium.de/Content/DE/Downloads/BMF_Schreiben/Steuerarten/Umsatzsteuer/2025-12-29-vordruckmuster-USt-voranmeldung-2026.pdf) Zeile 23, Kz 48. `kz48_exempt_basis` und `kz48_rent_basis` (davon Vermietung) stehen nur in Berechnungen, die solche Buchungen enthalten; ältere Stände bleiben unverändert lesbar. Jahreserklärung [USt 2 A 2026](https://www.bundesfinanzministerium.de/Content/DE/Downloads/BMF_Schreiben/Steuerarten/Umsatzsteuer/2025-12-29-muster-USt-erklaerung-2026.pdf): Zeile 51 (Kz 286) Vermietung, Zeile 52 (Kz 287) Zinsen als Hilfsumsatz. Nicht unterstützt: Zinsen als Hauptgeschäft (Zeile 54, Kz 240), Option zur Steuer nach § 9 UStG, DATEV-Export.
+
+In der Einnahmenüberschussrechnung und in den Bereichen eines Vereins zählt das Paar 7630/7633 an 71xx als Einnahme und als gezahlte Steuer, obwohl kein Geldkonto beteiligt ist.
+
 ## DATEV als versionierter Adapter
 
 Interne IDs sind keine BU-Schlüssel. Die Referenz ist die von Max bereitgestellte Originaldatei `st63880282379_de.xlsx`, `Tabelle1` einschließlich Fußnoten, [DATEV-Dokument 0907048](https://wissensplattform.apps.datev.de/help/document/0907048). Quelle und Zielversion gehören zur Zuordnung.

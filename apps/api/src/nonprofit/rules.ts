@@ -1,5 +1,8 @@
-/** Pure rules for charitable bodies (§§ 55, 62, 63, 64 AO). Money in minor
- * units (SCALE 4). No database, no clock. */
+import type { SphereScheme } from '../legal-forms/profile';
+
+/** Pure rules for charitable bodies (§§ 55, 62, 63, 64 AO) and for the spheres
+ * of other associations and foundations. Money in minor units (SCALE 4). No
+ * database, no clock. */
 
 export const SPHERES = [
   {
@@ -25,6 +28,43 @@ export const SPHERES = [
 ] as const;
 export type Sphere = (typeof SPHERES)[number]['key'];
 export const SPHERE_KEYS = SPHERES.map((s) => s.key);
+
+export interface SphereRule {
+  key: Sphere;
+  label: string;
+  hint: string;
+}
+/** Without a tax exemption there is no Zweckbetrieb (§ 65 AO). What members pay
+ * and what the purpose costs stays out of the income (§ 8 Abs. 5, § 10 Nr. 1
+ * KStG). */
+const separateSpheres = (members: boolean): SphereRule[] => [
+  members
+    ? {
+        key: 'ideal',
+        label: 'Mitglieder und Satzung',
+        hint: 'Beiträge, Spenden und Kosten für den Vereinszweck',
+      }
+    : {
+        key: 'ideal',
+        label: 'Stiftungszweck',
+        hint: 'Spenden, Zuwendungen und Kosten für den Zweck',
+      },
+  {
+    key: 'assets',
+    label: 'Vermögensverwaltung',
+    hint: 'Zinsen, Miete und Pacht',
+  },
+  {
+    key: 'business',
+    label: 'Wirtschaftlicher Betrieb',
+    hint: 'Zum Beispiel Verkauf, Feste und Werbung',
+  },
+];
+export const spheresOf = (
+  scheme: SphereScheme,
+  members: boolean,
+): readonly SphereRule[] =>
+  scheme === 'charitable' ? SPHERES : separateSpheres(members);
 
 const EUR = 10_000;
 /** § 64 Abs. 3 AO: receipts including VAT, all taxable businesses together. */

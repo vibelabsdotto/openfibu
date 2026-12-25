@@ -149,7 +149,9 @@ Rechnungsbetrag, bereits buchhalterisch realisierter Betrag und Zahlungsstand si
 
 ## Gemeinnützigkeit, Mitglieder und WEG
 
-**Bereich** ordnet Einnahmen und Ausgaben gemeinnütziger Organisationen zu: ideeller Bereich, Vermögensverwaltung, Zweckbetrieb oder wirtschaftlicher Geschäftsbetrieb. Er ist weder Konto noch Kategorie noch Steuerfall. **Rücklage nach § 62 AO** hält Mittel fest, die nicht zeitnah verwendet werden müssen; sie ist eine Nebenrechnung und keine Buchung.
+**Einkunftsart** sagt, nach welcher Regel eine Einnahme besteuert wird: Gewerbebetrieb, Kapitalvermögen, Vermietung oder sonstige Einkünfte. Vereine und Stiftungen ohne Gemeinnützigkeit versteuern jede für sich. **Grundstockvermögen** ist das Vermögen, das eine Stiftung dauerhaft behalten muss (§ 83c BGB). **Jahresrechnung** heißt der Rechenschaftsbericht der Stiftung an die Stiftungsaufsicht.
+
+**Bereich** ordnet Einnahmen und Ausgaben gemeinnütziger Organisationen zu: ideeller Bereich, Vermögensverwaltung, Zweckbetrieb oder wirtschaftlicher Geschäftsbetrieb. Vereine und Stiftungen ohne Gemeinnützigkeit haben drei: Mitglieder und Satzung (Stiftung: Stiftungszweck), Vermögensverwaltung und wirtschaftlicher Betrieb. Er ist weder Konto noch Kategorie noch Steuerfall. **Rücklage nach § 62 AO** hält Mittel fest, die nicht zeitnah verwendet werden müssen; sie ist eine Nebenrechnung und keine Buchung.
 
 **Zuwendungsbestätigung** ist die amtliche Spendenquittung. Einmal ausgestellt, bleibt sie unverändert und kann nur **ungültig** werden.
 

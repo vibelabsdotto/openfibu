@@ -54,7 +54,7 @@ function Result({ data }: { data: TaxForecast }) {
         {data.trade_tax_applies && data.trade_tax_rate === null && <Link href="/settings/company" className="underline underline-offset-4">Hebesatz eintragen</Link>}
       </AlertDescription></Alert>}
       <dl className="divide-y">
-        <Row label="Ergebnis vor Steuern" amount={f.profit} />
+        <Row label={data.by_income ? "Einkünfte" : "Ergebnis vor Steuern"} amount={f.profit} />
         {!f.reason && <>
           {corporate && <Row label="Körperschaftsteuer" amount={f.corporate_tax} hint={f.steps?.corporate ? `${String(f.steps.corporate.rate).replace(".", ",")} Prozent, § 23 KStG` : undefined} />}
           {corporate && <Row label="Solidaritätszuschlag" amount={f.solidarity} />}
@@ -149,7 +149,7 @@ export function ForecastSection({ initialYear }: { initialYear: number }) {
           </CardHeader>
           <CardContent>
             <form className="flex flex-col gap-4" onSubmit={submit}>
-              {field("expected_profit", "Ergebnis im ganzen Jahr", "Vor Steuern, bei Verlust mit Minus.")}
+              {field("expected_profit", resource.data.by_income ? "Ergebnis des Betriebs im ganzen Jahr" : "Ergebnis im ganzen Jahr", "Vor Steuern, bei Verlust mit Minus.")}
               {corporate && field("corporate_loss_carryforward", "Verlustvortrag Körperschaftsteuer")}
               {trade && field("trade_loss_carryforward", "Verlustvortrag Gewerbesteuer")}
               {(corporate || trade) && field("not_deductible", "Nicht abziehbare Ausgaben", "Nur was noch nicht auf eigenen Konten steht.")}

@@ -4,9 +4,11 @@ import type {
   CommunityFacts,
 } from '../annual-accounts/cash-closing';
 import type { EuerEntry, PartnerAmount } from '../annual-accounts/cash-profit';
+import { closingPrefix } from '../annual-accounts/proposals';
 import { BilanzService } from '../bilanz/bilanz.service';
 import { classifyAccount, isLiquidAccount } from '../common/account-class';
 import type { DbExecutor } from '../common/audit';
+import { closingEntries } from './closing-sources';
 import { partnerWeights } from '../company-tax/forecast';
 import type { DatabaseService } from '../database/database.service';
 import { EuerService } from '../euer/euer.service';
@@ -17,11 +19,13 @@ import {
 import {
   addDays,
   type fiscalYearRange,
+  sphereScheme,
   taxProperties,
 } from '../legal-forms/profile';
 import type { LegalForm } from '../legal-forms/types';
 import { CommunityService } from '../members/community.service';
 import { toMinor } from '../money';
+import { bodyFacts } from '../nonprofit/body-facts';
 import { ReservesService } from '../nonprofit/reserves.service';
 import {
   BUSINESS_LIMIT,
@@ -72,7 +76,7 @@ interface CashInput {
  * case and are listed with the bookings as well. */
 const EUER_ISSUES: Record<string, string> = {
   tax_component_provenance_invalid:
-    'Die Steuerzeilen einer Buchung passen nicht zu ihrem Steuerfall.',
+    'Bei einer Buchung passen die Steuerzeilen nicht oder der Beleg lässt sich nicht öffnen.',
   euer_reverse_charge_non_deductible_cash_allocation_unsupported:
     'Eine Buchung mit Reverse Charge ohne vollen Vorsteuerabzug fehlt in der EÜR.',
   asset_disposal_source_evidence_invalid:
@@ -85,6 +89,9 @@ const EUER_ISSUES: Record<string, string> = {
   monthly_cash_revenue_account_missing:
     'Einer Monatsrechnung fehlt das Erlöskonto.',
 };
+
+/** Without a business there is no trade tax return. */
+const TRADE_TAX_FACTS = new Set(['municipality', 'trade_tax_rate']);
 
 const counted = (messages: readonly string[]) =>
   [...new Set(messages)].map((message) => ({
@@ -140,31 +147,47 @@ export async function cashFacts(input: CashInput): Promise<CashFacts> {
   const charity = profile.charitable
     ? await charityFacts(input, spheres, legalForms)
     : null;
-  const taxable = charity
-    ? charity.facts.years.find((y) => y.year === year)!.business >
-      BUSINESS_LIMIT
-    : tax.income_tax !== 'none';
+  const separate =
+    sphereScheme(profile) === 'separate_income'
+      ? await bodyFacts(
+          spheres,
+          bilanz,
+          await legalForms.profiles(),
+          spheres.range(await legalForms.profiles(), year),
+        )
+      : null;
+  const taxable = separate
+    ? separate.facts.business
+    : charity
+      ? charity.facts.years.find((y) => y.year === year)!.business >
+        BUSINESS_LIMIT
+      : tax.income_tax !== 'none';
   let own: Awaited<ReturnType<EuerService['getEuer']>> | null = null;
-  if (taxable && charity && profile.profit_method === 'euer') {
-    own = await euer.getEuer(year, charity.business);
-    if (charity.unsupported)
+  const part = charity ?? separate;
+  if (part && ((taxable && profile.profit_method === 'euer') || separate)) {
+    if (taxable && profile.profit_method === 'euer')
+      own = await euer.getEuer(year, part.business);
+    if (part.unsupported)
       issues.push(
-        ...Array<string>(charity.unsupported).fill(
+        ...Array<string>(part.unsupported).fill(
           'Eine Monatsrechnung ist keinem Bereich zugeordnet und fehlt im Bericht.',
         ),
       );
-  } else if (taxable && !charity) own = all;
+  } else if (taxable && !part) own = all;
 
   return {
     ...shared,
     company_issues: [
-      ...shared.company_issues,
+      ...shared.company_issues.filter(
+        (i) => !separate || taxable || !TRADE_TAX_FACTS.has(i.code),
+      ),
       ...(taxable && !own
         ? [
             {
               code: 'profit_method',
-              message:
-                'Der wirtschaftliche Geschäftsbetrieb liegt über 50.000 €. Er braucht eine EÜR. Wähle sie in den Einstellungen.',
+              message: separate
+                ? 'Der wirtschaftliche Betrieb braucht eine EÜR. Wähle sie in den Einstellungen.'
+                : 'Der wirtschaftliche Geschäftsbetrieb liegt über 50.000 €. Er braucht eine EÜR. Wähle sie in den Einstellungen.',
             },
           ]
         : []),
@@ -217,6 +240,12 @@ export async function cashFacts(input: CashInput): Promise<CashFacts> {
     })),
     asset_groups: (inputs.account_positions ?? {}) as Record<string, string>,
     charity: charity?.facts ?? null,
+    ...(separate
+      ? {
+          body: separate.facts,
+          closing_entries: await closingEntries(tx, closingPrefix(range)),
+        }
+      : {}),
     community:
       form.capital === 'community'
         ? await communityFacts(

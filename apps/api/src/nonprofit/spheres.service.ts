@@ -10,14 +10,25 @@ import {
   type ReportRow,
 } from '../common/report-output';
 import { currentTenant, tenantId } from '../common/tenant';
-import { charitableRequired, writeSphere } from './sphere-write';
+import {
+  assertSpheres,
+  charitableRequired,
+  hasMembers,
+  writeSphere,
+} from './sphere-write';
 import { DatabaseService } from '../database/database.service';
 import {
   type CompanyProfile,
   LegalFormsService,
   today,
 } from '../legal-forms/legal-forms.service';
-import { fiscalYearAt, fiscalYears, profileAt } from '../legal-forms/profile';
+import {
+  fiscalYearAt,
+  fiscalYears,
+  profileAt,
+  type SphereScheme,
+  sphereScheme,
+} from '../legal-forms/profile';
 import { fromMinor } from '../money';
 import type { AssignSpheresDto, SphereBookingsQueryDto } from './dto';
 import { type LedgerFact, ledgerFacts, suggester } from './facts';
@@ -26,7 +37,8 @@ import {
   limitState,
   type Sphere,
   type SphereFact,
-  SPHERES,
+  type SphereRule,
+  spheresOf,
   type SphereTotals,
   sphereTotals,
   TIMELY_USE_LIMIT,
@@ -55,7 +67,7 @@ const eurLimit = (l: ReturnType<typeof limitState>) => ({
   remaining: fromMinor(l.remaining),
 });
 
-/** Four spheres of a charitable body: assignment and yearly report. */
+/** Spheres of associations and foundations: assignment and yearly report. */
 @Injectable()
 export class SpheresService {
   constructor(
@@ -77,6 +89,42 @@ export class SpheresService {
     return profiles;
   }
 
+  /** Profiles of a body with spheres; 409 for everybody else. */
+  private async sphereProfiles(): Promise<CompanyProfile[]> {
+    const profiles = await this.legalForms.profiles(this.db);
+    assertSpheres(profiles);
+    return profiles;
+  }
+
+  /** What the state at the end of the year makes of the spheres. A year whose
+   * state has none keeps the view of the others. */
+  rules(
+    profiles: readonly CompanyProfile[],
+    to: string,
+  ): {
+    scheme: SphereScheme;
+    members: boolean;
+    spheres: readonly SphereRule[];
+  } {
+    const state = profileAt(profiles, to) ?? profiles[0];
+    const scheme =
+      sphereScheme(state) ??
+      (profiles.some((p) => p.charitable) ? 'charitable' : 'separate_income');
+    const members = hasMembers(state);
+    return { scheme, members, spheres: spheresOf(scheme, members) };
+  }
+
+  /** The spheres to choose from today. */
+  async spheres() {
+    const profiles = await this.legalForms.profiles(this.db);
+    const known = profiles.some((p) => sphereScheme(p));
+    return {
+      data: known
+        ? this.rules(profiles, today()).spheres
+        : spheresOf('charitable', true),
+    };
+  }
+
   /** Fiscal year ending in `year`, short years of a change included. */
   range(profiles: CompanyProfile[], year?: number): FiscalRange {
     const wanted = year ?? fiscalYearAt(profiles, today())?.year;
@@ -94,26 +142,38 @@ export class SpheresService {
     );
   }
 
-  facts(profiles: CompanyProfile[], range: FiscalRange, exec = this.db) {
-    return ledgerFacts(
+  async facts(profiles: CompanyProfile[], range: FiscalRange, exec = this.db) {
+    const result = await ledgerFacts(
       exec,
       range.from,
       range.to,
       this.usesCash(profiles, range),
     );
+    if (this.rules(profiles, range.to).scheme === 'charitable') return result;
+    // Assigned while the body was still charitable: to be decided again.
+    return {
+      ...result,
+      facts: result.facts.map((f) =>
+        f.sphere === 'purpose' ? { ...f, sphere: null } : f,
+      ),
+    };
   }
 
   async bookings(query: SphereBookingsQueryDto) {
-    const profiles = await this.charitableProfiles();
+    const profiles = await this.sphereProfiles();
     const range = this.range(profiles, query.year);
+    const { scheme, spheres } = this.rules(profiles, range.to);
     const { facts } = await this.facts(profiles, range);
     // Suggestions also learn from the year before.
     const before = await this.facts(
       profiles,
       this.range(profiles, range.year - 1),
     );
-    const suggest = suggester([...facts, ...before.facts]);
-    const assignable = facts.filter(isAssignable);
+    const suggest = suggester(
+      [...facts, ...before.facts],
+      scheme === 'separate_income',
+    );
+    const assignable = facts.filter((f) => isAssignable(f) && !f.second);
     const wanted = query.sphere ?? 'unassigned';
     const selected = assignable.filter((f) =>
       wanted === 'all'
@@ -131,7 +191,7 @@ export class SpheresService {
       counts: {
         all: assignable.length,
         unassigned: count(null),
-        ...Object.fromEntries(SPHERES.map((s) => [s.key, count(s.key)])),
+        ...Object.fromEntries(spheres.map((s) => [s.key, count(s.key)])),
       },
       total: selected.length,
       page,
@@ -155,7 +215,7 @@ export class SpheresService {
 
   /** Sphere of one booking; a reversal follows its original. */
   async booking(id: string) {
-    await this.charitableProfiles();
+    await this.sphereProfiles();
     const res = await this.db.execute(
       sql`select b.id, s.sphere, o.sphere as inherited from bookings b
         left join booking_spheres s on s.tenant_id = b.tenant_id and s.booking_id = b.id
@@ -170,7 +230,10 @@ export class SpheresService {
   }
 
   async assign(dto: AssignSpheresDto) {
-    await this.charitableProfiles();
+    assertSpheres(
+      await this.legalForms.profiles(this.db),
+      dto.items.map((i) => i.sphere ?? null),
+    );
     const items = new Map(
       dto.items.map((i) => [i.booking_id.toLowerCase(), i.sphere ?? null]),
     );
@@ -209,8 +272,9 @@ export class SpheresService {
   // -- report ------------------------------------------------------------
 
   async report(year?: number) {
-    const profiles = await this.charitableProfiles();
+    const profiles = await this.sphereProfiles();
     const range = this.range(profiles, year);
+    const { scheme, members, spheres } = this.rules(profiles, range.to);
     const previousRange = this.range(profiles, range.year - 1);
     const [{ facts, unsupported }, previous, assets] = await Promise.all([
       this.facts(profiles, range),
@@ -265,15 +329,15 @@ export class SpheresService {
       previous_from: previousRange.from,
       previous_to: previousRange.to,
       method: this.usesCash(profiles, range) ? 'cash' : 'accrual',
-      draft_count: facts.filter((f) => f.draft).length,
+      draft_count: facts.filter((f) => f.draft && !f.second).length,
       unsupported_count: unsupported.length,
-      spheres: SPHERES.map((s) => ({
+      spheres: spheres.map((s) => ({
         key: s.key,
         label: s.label,
         ...block(s.key),
       })),
       unassigned: {
-        count: assignable.filter((f) => !f.sphere).length,
+        count: assignable.filter((f) => !f.sphere && !f.second).length,
         ...block(null),
       },
       total: {
@@ -282,16 +346,21 @@ export class SpheresService {
       },
       /** Loans, transfers of capital and similar; neither income nor cost. */
       other_flows: fromMinor(other.reduce((sum, f) => sum + f.gross, 0)),
-      limits: {
-        business_income: {
-          basis: '§ 64 Abs. 3 AO',
-          ...eurLimit(limitState(totals.business.income, BUSINESS_LIMIT)),
-        },
-        total_income: {
-          basis: '§ 55 Abs. 1 Nr. 5 Satz 4 AO',
-          ...eurLimit(limitState(totals.total.income, TIMELY_USE_LIMIT)),
-        },
-      },
+      /** Only for charitable bodies. */
+      limits:
+        scheme === 'charitable'
+          ? {
+              business_income: {
+                basis: '§ 64 Abs. 3 AO',
+                ...eurLimit(limitState(totals.business.income, BUSINESS_LIMIT)),
+              },
+              total_income: {
+                basis: '§ 55 Abs. 1 Nr. 5 Satz 4 AO',
+                ...eurLimit(limitState(totals.total.income, TIMELY_USE_LIMIT)),
+              },
+            }
+          : null,
+      ...(scheme === 'separate_income' ? { members } : {}),
       assets,
     };
   }
@@ -364,7 +433,10 @@ export class SpheresService {
     };
   }
 
-  /** Kassenbericht for the assembly and the tax office. */
+  /** Kassenbericht of a charitable body, for the assembly and the tax office;
+   * otherwise the account to the members or the yearly accounts of the
+   * foundation: receipts and payments with a list of what is there (§§ 259,
+   * 260, 666 BGB). */
   async reportDocument(year?: number): Promise<ReportDocument> {
     const report = await this.report(year);
     const own = await readOwnCompany(this.db);
@@ -379,8 +451,10 @@ export class SpheresService {
         : []),
     ];
     const a = report.assets;
+    const { limits } = report;
+    const members = report.members ?? true;
     return {
-      title: `Kassenbericht ${report.year}`,
+      title: `${limits ? 'Kassenbericht' : members ? 'Rechenschaftsbericht' : 'Jahresrechnung'} ${report.year}`,
       issuer: own.name,
       subtitle: `${deDate(report.from)} bis ${deDate(report.to)}, ${
         report.method === 'cash'
@@ -464,30 +538,34 @@ export class SpheresService {
               rows,
             };
           }),
+        ...(limits
+          ? [
+              {
+                heading: 'Grenzen',
+                columns: ['Grenze', 'Stand', 'Grenze', 'Noch frei'],
+                rows: [
+                  {
+                    cells: [
+                      `Einnahmen wirtschaftlicher Geschäftsbetrieb (${limits.business_income.basis})`,
+                      m(limits.business_income.amount),
+                      m(limits.business_income.limit),
+                      m(limits.business_income.remaining),
+                    ],
+                  },
+                  {
+                    cells: [
+                      `Einnahmen gesamt, zeitnahe Mittelverwendung (${limits.total_income.basis})`,
+                      m(limits.total_income.amount),
+                      m(limits.total_income.limit),
+                      m(limits.total_income.remaining),
+                    ],
+                  },
+                ],
+              },
+            ]
+          : []),
         {
-          heading: 'Grenzen',
-          columns: ['Grenze', 'Stand', 'Grenze', 'Noch frei'],
-          rows: [
-            {
-              cells: [
-                `Einnahmen wirtschaftlicher Geschäftsbetrieb (${report.limits.business_income.basis})`,
-                m(report.limits.business_income.amount),
-                m(report.limits.business_income.limit),
-                m(report.limits.business_income.remaining),
-              ],
-            },
-            {
-              cells: [
-                `Einnahmen gesamt, zeitnahe Mittelverwendung (${report.limits.total_income.basis})`,
-                m(report.limits.total_income.amount),
-                m(report.limits.total_income.limit),
-                m(report.limits.total_income.remaining),
-              ],
-            },
-          ],
-        },
-        {
-          heading: `Vermögen am ${deDate(a.as_of)}${a.missing_count ? `, ${a.missing_count} unvollständige Entwürfe nicht enthalten` : ''}`,
+          heading: `${limits ? 'Vermögen' : members ? 'Bestandsverzeichnis' : 'Vermögensübersicht'} am ${deDate(a.as_of)}${a.missing_count ? `, ${a.missing_count} unvollständige Entwürfe nicht enthalten` : ''}`,
           columns: ['Posten', 'Betrag'],
           rows: [
             ...a.groups.flatMap((g) => [
@@ -499,7 +577,9 @@ export class SpheresService {
                 : []),
             ]),
             { cells: ['Reinvermögen', m(a.net)], strong: true },
-            { cells: ['davon Rücklagen nach § 62 AO', m(a.reserves)] },
+            ...(limits
+              ? [{ cells: ['davon Rücklagen nach § 62 AO', m(a.reserves)] }]
+              : []),
           ],
         },
       ],

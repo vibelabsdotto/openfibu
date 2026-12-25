@@ -8,6 +8,7 @@ import {
 } from './cash-closing';
 import { assetRegister, cashProfit, partnerResults } from './cash-profit';
 import { assetSchedule } from './asset-schedule';
+import type { BodyFacts } from './separate-income';
 
 const eur = toMinor;
 const NOTHING = { date: null, basis: '' };
@@ -411,6 +412,245 @@ describe('closing without a balance sheet', () => {
       'Anlage GK',
       'Anlage ZVE',
     ]);
+  });
+
+  const bodyFacts = (change: Partial<BodyFacts> = {}): BodyFacts => ({
+    members: true,
+    registered: true,
+    unassigned: 0,
+    spheres: [],
+    business: false,
+    fees: eur(8_000),
+    ideal_open: [],
+    capital: [],
+    rental: [],
+    other: [],
+    asset_open: [],
+    asset_costs: [],
+    asset_vat: false,
+    taxes: [],
+    net_assets: eur(30_000),
+    endowment: null,
+    exchange_reserve: 0,
+    federal_state: 'BY',
+    report: { title: '', issuer: '', subtitle: '', sections: [] },
+    ...change,
+  });
+  const no = [
+    'body_exempt',
+    'body_special_fees',
+    'body_abroad',
+    'body_restructured',
+    'body_farming',
+    'body_holdings',
+    'capital_special',
+    'body_related',
+    'several_businesses',
+    'bookkeeping_duty',
+    'fees_for_service',
+    'rental_special',
+    'body_tax_requested',
+    'endowment_reduced',
+  ];
+  const bodyAnswers = {
+    ...facts().answers,
+    ...Object.fromEntries(no.map((key) => [key, false])),
+    fees_vat: 'untaxed',
+    business_name: 'Vereinsheim',
+    corporate_loss_carryforward: 0,
+    corporate_donation_carryforward: 0,
+    trade_donation_carryforward: 0,
+  };
+  const part = (c: ReturnType<typeof composeCashClosing>, name: string) =>
+    c.forms.flatMap((f) => f.sheets).find((s) => s.part === name);
+  const line = (
+    c: ReturnType<typeof composeCashClosing>,
+    name: string,
+    number: string,
+  ) => part(c, name)?.lines.find((l) => l.line === number)?.value;
+
+  const association = () =>
+    facts({
+      ...body,
+      euer: euer([acc('4400', 45_000), acc('6310', -25_000)]),
+      body: bodyFacts({
+        business: true,
+        capital: [acc('7100', 2_400)],
+        taxes: [acc('7630', 600), acc('7633', 33)],
+      }),
+      answers: {
+        ...bodyAnswers,
+        creditable_capital_yields_tax: 600,
+        creditable_capital_yields_solidarity: 33,
+      },
+    });
+
+  it('taxes each kind of income of an association on its own', () => {
+    const c = confirmed(association());
+    expect(c.taxes?.missing).toEqual([]);
+    // 20,000 + (2,400 - 1,000) - 5,000 = 16,400 x 15 %, 5.5 % on it
+    expect(c.taxes?.corporate.income).toBe(eur(21_400));
+    expect(c.taxes?.corporate.taxable_income).toBe(eur(16_400));
+    expect(c.taxes?.corporate.tax).toBe(eur(2_460));
+    expect(c.taxes?.solidarity.tax).toBe(eur(135.3));
+    // Only the business: 15,000 x 3.5 % x 410 %
+    expect(c.taxes?.trade.income).toBe(eur(20_000));
+    expect(c.taxes?.trade.tax).toBe(eur(2_152.5));
+    expect(line(c, 'Anlage ZVE', '11')).toBe(eur(1_400));
+    expect(line(c, 'Anlage GK', '12')).toBe(eur(20_000));
+    expect(line(c, 'Anlage WA', '2')).toBe(eur(600));
+    expect(c.items.filter((i) => i.status === 'open')).toEqual([]);
+    expect(c.packages.map((p) => [p.key, p.needed, p.missing])).toEqual([
+      ['assembly', true, []],
+      ['euer', true, []],
+      ['corporate_tax', true, []],
+      ['trade_tax', true, []],
+      ['vat', false, []],
+    ]);
+    expect(c.submission_ready).toBe(true);
+  });
+
+  it('proposes the tax the bank kept back until it is booked', () => {
+    const f = association();
+    const year = (
+      booked: number,
+      closing_entries: CashFacts['closing_entries'] = [],
+      tax = 600,
+    ) =>
+      confirmed({
+        ...f,
+        closing_entries,
+        body: {
+          ...f.body!,
+          capital: [acc('7110', 1_767 + booked)],
+          taxes: booked ? [acc('7630', 600), acc('7633', 33)] : [],
+        },
+        answers: {
+          ...f.answers,
+          interest_net: true,
+          creditable_capital_yields_tax: tax,
+        },
+      });
+    const open = year(0);
+    expect(
+      open.proposals!.map((p) => [p.key, p.debit, p.credit, p.amount]),
+    ).toEqual([
+      ['kapest', '7630', '7110', eur(600)],
+      ['soli', '7633', '7110', eur(33)],
+    ]);
+    expect(open.items.find((i) => i.key === 'income_kinds')?.status).toBe(
+      'open',
+    );
+    const draft = year(0, [
+      {
+        id: 'b1',
+        status: 'draft',
+        amount: eur(600),
+        document_number: 'JA2026-KAPEST',
+      },
+    ]);
+    expect(draft.proposals!.map((p) => p.status)).toEqual(['draft', 'open']);
+    const done = year(633);
+    expect(done.proposals).toEqual([]);
+    expect(done.submission_ready).toBe(true);
+    // Yes, but nothing entered: the tax is still missing.
+    expect(year(0, [], 0).submission_ready).toBe(false);
+  });
+
+  it('leaves an association that only has fees without tax', () => {
+    const c = confirmed(
+      facts({ ...body, euer: null, body: bodyFacts(), answers: bodyAnswers }),
+    );
+    expect(c.taxes?.corporate.tax).toBe(0);
+    expect(c.taxes?.corporate.income).toBe(0);
+    expect(c.taxes?.missing).toEqual([]);
+    const kst = c.packages.find((p) => p.key === 'corporate_tax')!;
+    expect(kst.needed).toBe(false);
+    expect(kst.reason).toContain('NV-Bescheinigung');
+    expect(c.packages.some((p) => p.key === 'trade_tax')).toBe(false);
+    expect(c.submission_ready).toBe(true);
+    // The tax office asked: the return stays, whatever the income is.
+    expect(
+      composeCashClosing(
+        facts({
+          ...body,
+          euer: null,
+          body: bodyFacts(),
+          answers: { ...bodyAnswers, body_tax_requested: true },
+        }),
+      ).packages.find((p) => p.key === 'corporate_tax')?.needed,
+    ).toBe(true);
+  });
+
+  it('taxes interest and rent of a foundation, without trade tax', () => {
+    const c = confirmed(
+      facts({
+        ...body,
+        euer: null,
+        assets: [
+          {
+            account: '0240',
+            cost: eur(250_000),
+            acquired_at: '2020-01-01',
+            disposed_at: null,
+            depreciation_year: eur(5_000),
+            depreciation_total: eur(35_000),
+          },
+        ],
+        body: bodyFacts({
+          members: false,
+          fees: 0,
+          capital: [acc('7100', 3_000)],
+          rental: [acc('4860', 24_000)],
+          asset_costs: [acc('6350', 6_100)],
+        }),
+        answers: {
+          ...bodyAnswers,
+          foundation_kind: 'general',
+          interest_net: false,
+          rental_costs: 6_000,
+          rental_depreciation: 5_000,
+          purpose_report: 'Zwei Preise vergeben.',
+          endowment_amount: 25_000,
+        },
+      }),
+    );
+    // 3,000 - 1,000 and 24,000 - 6,000 - 5,000: 15,000 - 5,000 = 10,000
+    expect(c.taxes?.missing).toEqual([]);
+    expect(c.taxes?.corporate.income).toBe(eur(15_000));
+    expect(c.taxes?.corporate.tax).toBe(eur(1_500));
+    expect(c.taxes?.solidarity.tax).toBe(eur(82.5));
+    expect(line(c, 'Anlage ZVE', '12')).toBe(eur(13_000));
+    expect(part(c, 'Anlage GK')).toBeUndefined();
+    expect(c.items.filter((i) => i.status === 'open')).toEqual([]);
+    const supervision = c.packages.find((p) => p.key === 'supervision')!;
+    expect(supervision.due_on).toBe('2027-09-30');
+    expect(c.submission_ready).toBe(true);
+    expect(c.signature?.document).toBe('jahresrechnung.pdf');
+  });
+
+  it('keeps cases open that the calculation is not built for', () => {
+    const f = association();
+    const open = (answers: Record<string, unknown>, b?: Partial<BodyFacts>) =>
+      confirmed({
+        ...f,
+        body: { ...f.body!, ...b },
+        answers: { ...f.answers, ...answers } as CashFacts['answers'],
+      });
+    for (const key of ['body_exempt', 'several_businesses', 'body_related']) {
+      const c = open({ [key]: true });
+      expect(c.items.find((i) => i.key === 'body')?.status).toBe('open');
+      expect(c.submission_ready).toBe(false);
+    }
+    expect(open({}, { unassigned: 2 }).submission_ready).toBe(false);
+    expect(open({}, { asset_open: [acc('7000', 500)] }).submission_ready).toBe(
+      false,
+    );
+    // Fees are free only for members, § 8 Abs. 5 KStG.
+    expect(
+      open({}, { members: false, ideal_open: [acc('4090', 500)] })
+        .submission_ready,
+    ).toBe(false);
   });
 
   it('compares figures, not wording', () => {

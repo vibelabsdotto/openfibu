@@ -20,7 +20,8 @@ export type PackageKey =
   // Companies without a balance sheet, see cash-packages.ts.
   | 'euer'
   | 'assembly'
-  | 'statement';
+  | 'statement'
+  | 'supervision';
 
 export interface PackageFile {
   name: string;

@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router"
 import { NonprofitPage } from "@/components/nonprofit/nonprofit-page"
 
 export const Route = createFileRoute("/_app/nonprofit")({
-  head: () => ({ meta: [{ title: "Gemeinnützigkeit | OpenFibu" }] }),
+  head: () => ({ meta: [{ title: "Bereiche | OpenFibu" }] }),
   component: Page,
 })
 

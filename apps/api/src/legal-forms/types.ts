@@ -153,6 +153,10 @@ export interface LegalForm {
   capital_below: number | null;
   minimum_capital_basis: string | null;
   charitable_possible: boolean;
+  /** Bodies without the fiction of § 8 Abs. 2 KStG: unless they are charitable,
+   * every kind of income is taxed on its own and only the economic business
+   * pays trade tax. null: everybody else and bodies that is not built for. */
+  separate_income: SeparateIncome | null;
   /** Which official samples for donation receipts apply. Bodies and private
    * foundations also have to be charitable; null: no donation receipts. */
   donation_issuer: DonationIssuer | null;
@@ -173,6 +177,14 @@ export interface LegalForm {
   vat_default: 'regular' | 'exempt' | null;
   /** Branch of a company with its seat abroad. */
   foreign: false | 'eu' | 'non_eu';
+}
+
+export interface SeparateIncome {
+  /** Fees of real members are left out, § 8 Abs. 5 KStG. */
+  members: boolean;
+  /** An economic main purpose keeps the body subject to corporate tax. Without
+   * registration it does not (BFH 23.09.2026, I R 27/23). */
+  economic_purpose: boolean;
 }
 
 export type DonationIssuer =

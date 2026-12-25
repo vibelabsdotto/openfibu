@@ -131,6 +131,8 @@ export type BalanceYear = AnnualCommon & {
 /** A company without a balance sheet. */
 export type CashYear = AnnualCommon & {
   kind: "cash"
+  /** Tax the bank kept back from interest and nobody booked. */
+  proposals?: AnnualProposal[]
   entries: { key: string; amount: number }[] | null
   entry_rules: EntryRule[]
   partners: { partner_id: string; name: string }[]

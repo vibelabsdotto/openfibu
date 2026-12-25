@@ -31,6 +31,8 @@ export type LegalForm = {
   liquidation: { addition: string; organ: string; organ_plural: string } | null
   letterhead: { fields: string[]; basis: string }
   minimum_capital: number | null; capital_below: number | null; minimum_capital_basis: string | null
+  /** Without being charitable each kind of income is taxed on its own; null: not. */
+  separate_income: { members: boolean; economic_purpose: boolean } | null
   charitable_possible: boolean; donation_issuer: DonationIssuer | null; corporate_tax_option_possible: boolean; in_formation_possible: boolean
   liquidation_possible: boolean; silent_partners_possible: boolean
   partner_roles: { role: PartnerRole; label: string; label_plural: string; min: number; max: number | null }[]

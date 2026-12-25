@@ -35,6 +35,7 @@ import {
   profileAt,
   profileIssues,
   profitMethodRule,
+  sphereScheme,
   suggestLegalForm,
   taxProperties,
 } from './profile';
@@ -559,6 +560,7 @@ export class LegalFormsService {
       open,
       accounts: requiredAccounts(form, active, {
         charitable: values.charitable,
+        separate_income: sphereScheme(values) === 'separate_income',
       }),
     };
   }

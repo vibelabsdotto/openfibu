@@ -111,7 +111,7 @@ export function deriveTax(input: TaxInput, catalog: TaxCaseCatalog | null, posti
   const selected = catalog?.cases.find((item) => item.id === input.taxCategory)
   if (!selected) return { ...emptyDerived, fields: { ...noTax, tax_rate_status: "unknown", input_tax_deduction: "unknown" }, taxDate, missing: [catalog ? "Steuerfall" : "Steuerfallkatalog"] }
   const missing: string[] = []
-  const subcaseOptions = selected.subcases.filter((item) => offered(item, input.taxSubcase)).map((item) => ({ value: item.id, label: item.label }))
+  const subcaseOptions = selected.subcases.filter((item) => offered(item, input.taxSubcase)).map((item) => ({ value: item.id, label: item.support?.posting === false ? `${item.label} (noch nicht buchbar)` : item.label }))
   const subcase = subcaseOptions.length === 1 ? subcaseOptions[0].value : selected.subcases.some((item) => item.id === input.taxSubcase) ? input.taxSubcase : ""
   const required = [...new Set([...selected.required_fields, ...(selected.subcases.find((item) => item.id === subcase)?.required_fields ?? [])])]
   if (!subcase && required.includes("tax_subcase")) missing.push("Unterfall")
@@ -260,7 +260,7 @@ export function KontierungTaxFields({ value, derived, catalog, postingKind, disa
         if (kind.type === "enum") return <Field key={key}><FieldLabel>{kind.label}</FieldLabel><BookkeepingSelect label={kind.label} disabled={disabled} value={raw} options={[{ value: "", label: "Bitte wählen" }, ...kind.options]} onChange={(next) => setContext(key, next)} /></Field>
         if (kind.type === "long") return <Field key={key} className="@md/field-group:col-span-2"><FieldLabel htmlFor={fieldId}>{kind.label}</FieldLabel><Textarea id={fieldId} disabled={disabled} value={raw} onChange={(event) => setContext(key, event.target.value)} /></Field>
         const country = kind.type === "country" ? countryName(raw.trim().toUpperCase()) : null
-        const suggestion = derived.selected?.context_defaults?.[key]
+        const suggestion = (selected?.subcases.find((item) => item.id === derived.fields.tax_subcase)?.context_defaults ?? selected?.context_defaults)?.[key]
         return <Field key={key} className={kind.type === "text" ? "@md/field-group:col-span-2" : undefined}><FieldLabel htmlFor={fieldId}>{kind.label}</FieldLabel>
           <Input id={fieldId} disabled={disabled} type={kind.type === "date" ? "date" : "text"} maxLength={kind.type === "country" ? 2 : undefined} autoCapitalize={["country", "vat", "period"].includes(kind.type) ? "characters" : undefined}
             placeholder={kind.type === "country" ? "z. B. IE" : suggestion ?? kind.placeholder} value={raw} onChange={(event) => setContext(key, ["country", "vat", "period"].includes(kind.type) ? event.target.value.toUpperCase() : event.target.value)} />

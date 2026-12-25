@@ -13,6 +13,7 @@ import {
   FileTextIcon,
   HeartHandshakeIcon,
   LandmarkIcon,
+  LayersIcon,
   LayoutDashboardIcon,
   ReceiptTextIcon,
   SettingsIcon,
@@ -90,6 +91,7 @@ export function AppSidebar({ user, ...props }: React.ComponentProps<typeof Sideb
   const items = [
     ...navigation,
     ...(company?.charitable ? [{ href: "/nonprofit", label: "Gemeinnützigkeit", icon: HeartHandshakeIcon }] : []),
+    ...(company?.spheres && !company.charitable ? [{ href: "/nonprofit", label: "Bereiche", icon: LayersIcon }] : []),
     ...(company?.donations ? [{ href: "/nonprofit", label: "Spenden", icon: HeartHandshakeIcon }] : []),
     ...(company?.memberRole ? [{ href: "/members", label: company.memberRole.label_plural, icon: UsersIcon }] : []),
     ...(company?.publicBody ? [{ href: "/public-business", label: "Betrieb", icon: LandmarkIcon }] : []),

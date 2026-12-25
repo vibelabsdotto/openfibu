@@ -125,6 +125,9 @@ export interface TaxInputs {
   electric_rent: number | null;
   /** Real estate tax on own property, § 9 Nr. 1 GewStG. */
   own_property_tax: number | null;
+  /** Bodies taxed per kind of income: interest, rent and other income. They
+   * belong to the corporate tax only, § 2 Abs. 3 GewStG. */
+  other_income?: readonly TaxStep[];
   /** Only when several fiscal years are taxed together. */
   earlier?: EarlierResult | null;
   /** Winding up only: the income is spread over the calendar years. */
@@ -440,6 +443,9 @@ export function corporateTaxes(input: TaxInputs): TaxResult {
       earlier.income,
       '§ 7 Abs. 4 Satz 2, § 11 KStG',
     );
+  const business = income;
+  for (const o of input.other_income ?? [])
+    income += step(o.key, o.label, o.amount, o.basis, o.accounts);
   step('income', 'Summe der Einkünfte', income, '');
 
   // Donations: 20 per cent of the income or 0.4 per cent of revenue and wages.
@@ -609,10 +615,10 @@ export function corporateTaxes(input: TaxInputs): TaxResult {
       'trade_donation_carryforward',
       'Spendenvortrag Gewerbesteuer am Ende des Vorjahres fehlt.',
     );
-  const beforeDonations = income + added - property;
+  const beforeDonations = business + added - property;
   const usedTradeDonations = Math.min(
     tradeDonations,
-    donationLimit(income),
+    donationLimit(business),
     Math.max(0, beforeDonations),
   );
   const tradeIncome = beforeDonations - usedTradeDonations;
@@ -716,7 +722,7 @@ export function corporateTaxes(input: TaxInputs): TaxResult {
     },
     solidarity: { tax: solidarity },
     trade: {
-      income,
+      income: business,
       add_backs: addBacks,
       weighted_total: weighted,
       add_back: added,

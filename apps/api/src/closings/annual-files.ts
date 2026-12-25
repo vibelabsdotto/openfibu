@@ -119,6 +119,11 @@ export async function closingFile(
       ? pdf(formPdf(c, form, options))
       : text('text/csv; charset=utf-8', formCsv(form));
   }
+  const voucher = /^eigenbeleg-([a-z0-9-]+)\.pdf$/.exec(name);
+  if (voucher) {
+    const proposal = c.proposals?.find((p) => p.key === voucher[1]);
+    return proposal ? pdf(voucherPdf(c, proposal, options)) : null;
+  }
   if (isCashClosing(c)) {
     const found = c.reports.find((r) => r.name === name);
     if (!found) return null;
@@ -153,11 +158,6 @@ export async function closingFile(
       return pdf(reconciliationPdf(c, options));
     case 'bilanz-hinterlegung.pdf':
       return pdf(registerBalancePdf(c, options));
-  }
-  const voucher = /^eigenbeleg-([a-z0-9-]+)\.pdf$/.exec(name);
-  if (voucher) {
-    const proposal = c.proposals.find((p) => p.key === voucher[1]);
-    return proposal ? pdf(voucherPdf(c, proposal, options)) : null;
   }
   for (const [which, prefix] of [
     ['annual', 'openfibu-ebilanz'],

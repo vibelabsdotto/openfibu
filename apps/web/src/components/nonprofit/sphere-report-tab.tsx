@@ -26,16 +26,16 @@ export function SphereReportTab({ owner, year, onAssign }: { owner: BookkeepingO
         </div>
         <div className="flex flex-wrap gap-2">
           <DownloadLink href={`/v1/spheres/report?year=${year}&format=csv`}>CSV</DownloadLink>
-          <DownloadLink href={`/v1/spheres/report?year=${year}&format=pdf`}>Kassenbericht (PDF)</DownloadLink>
+          <DownloadLink href={`/v1/spheres/report?year=${year}&format=pdf`}>{report.limits ? "Kassenbericht" : report.members ? "Rechenschaftsbericht" : "Jahresrechnung"} (PDF)</DownloadLink>
         </div>
       </div>
       {report.unassigned.count > 0 && <Alert role="note"><TriangleAlertIcon /><AlertTitle>{report.unassigned.count} {report.unassigned.count === 1 ? "Buchung" : "Buchungen"} ohne Bereich</AlertTitle>
-        <AlertDescription>Sie fehlen in den vier Bereichen.<Button variant="outline" className="mt-2 w-fit" onClick={onAssign}>Jetzt zuordnen</Button></AlertDescription></Alert>}
+        <AlertDescription>Sie fehlen in den Bereichen.<Button variant="outline" className="mt-2 w-fit" onClick={onAssign}>Jetzt zuordnen</Button></AlertDescription></Alert>}
       {report.unsupported_count > 0 && <Alert role="note"><TriangleAlertIcon /><AlertTitle>{report.unsupported_count} Buchungen fehlen im Bericht</AlertTitle><AlertDescription>Rechnungen mit Monatsleistungen werden hier noch nicht mitgezählt.</AlertDescription></Alert>}
-      <div className="grid min-w-0 gap-5 lg:grid-cols-2">
+      {report.limits && <div className="grid min-w-0 gap-5 lg:grid-cols-2">
         <LimitCard title="Wirtschaftlicher Geschäftsbetrieb" limit={report.limits.business_income} below="Keine Körperschaft- und Gewerbesteuer." above="Der Gewinn ist steuerpflichtig." />
         <LimitCard title="Alle Einnahmen" limit={report.limits.total_income} below="Keine Pflicht, Geld zeitnah auszugeben." above="Geld muss zeitnah für den Zweck ausgegeben werden." />
-      </div>
+      </div>}
       <Card className="min-w-0 gap-0 pb-0">
         <CardHeader className="border-b"><CardTitle><h2>Einnahmen und Ausgaben {report.year}</h2></CardTitle><CardDescription>{report.method === "cash" ? "Nach Zahlung" : "Nach Rechnung"}, einschließlich Umsatzsteuer</CardDescription></CardHeader>
         <CardContent className="px-0">

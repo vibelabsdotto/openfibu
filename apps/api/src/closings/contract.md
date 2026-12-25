@@ -38,11 +38,12 @@ Not covered: insurance associations (`insurance_unsupported`), the E-Bilanz of a
 `kind:'cash'` marks the response and the frozen `annual`; versions without `kind` have a balance sheet. Composed by `composeCashClosing` from `cash-facts.ts`, which reads the cash report, areas, reserves and community plans inside the same transaction. `base()` in `annual.service.ts` holds everything both kinds share. Instead of `statements`, `proposals` and `resolution` it carries:
 
 - `profit` (lines of the Anlage EÜR, null where no profit is taxed), `entries`, `entry_rules`, `partner_amounts`, `partners` with their shares, `register` and `asset_groups`, `withdrawals`, `contributions`
-- `charity` (areas, reserves, limits) or `community` (resolved annual statement)
+- `charity` (areas, reserves, limits), `body` (areas and kinds of income of an association or foundation that is not charitable; the key is absent for everybody else, so older versions still compare equal) or `community` (resolved annual statement)
+- `proposals`: only together with `body`, the tax the bank kept back from interest (`kapest`, `soli`) as long as the certificate names more than is booked. Same endpoint and states as above.
 - `taxes`: trade tax only, unless the company itself owes corporate tax
 - `signature`: the document to sign with `label`, `title`, `text`, or null. With null a frozen version can be handed in at once; `POST :id/submissions` then checks that it is the newest and still matches the books.
 
-Inputs: `answers`, `euer_lines`, `partner_amounts`, `account_positions` (`{account: asset group}`). Balance-sheet-only steps return `409 closing_without_balance_sheet`. `frozen_tax_rules` keeps the rounding of the trade tax base a version was frozen with, for both kinds.
+Inputs: `answers`, `euer_lines`, `partner_amounts`, `account_positions` (`{account: asset group}`). Balance-sheet-only steps, and proposals of a closing without `body`, return `409 closing_without_balance_sheet`. `frozen_tax_rules` keeps the rounding of the trade tax base a version was frozen with, for both kinds.
 
 ## Preparation package (v1)
 

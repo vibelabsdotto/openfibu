@@ -1,3 +1,6 @@
+import { endOfMonthAfter } from '../deadlines/rules';
+import type { SupervisionRule } from '../legal-forms/foundation-supervision';
+import { certificateNote } from './body-forms';
 import type { CashFacts } from './cash-closing';
 import type { CashProfit } from './cash-profit';
 import type { FormSet } from './forms';
@@ -7,7 +10,7 @@ import {
   type PackageKey,
   type SubmissionPackage,
 } from './packages';
-import { amountOf, yesNo } from './questions';
+import { amountOf, textOf, yesNo } from './questions';
 import type { TaxResult } from './taxes';
 
 const ELSTER =
@@ -22,9 +25,11 @@ export function cashPackages(input: {
   trade: boolean;
   profit: CashProfit | null;
   accounts_ready: boolean;
+  /** Rule of the state for a foundation. */
+  supervision?: SupervisionRule | null;
 }): SubmissionPackage[] {
   const { facts, taxes } = input;
-  const { period, rules, answers, dates, charity, community } = facts;
+  const { period, rules, answers, dates, charity, community, body } = facts;
   const open = input.accounts_ready
     ? []
     : ['Der Jahresabschluss hat noch offene Punkte.'];
@@ -157,6 +162,67 @@ export function cashPackages(input: {
       ],
     });
 
+  if (body?.members)
+    add({
+      key: 'assembly',
+      title: 'Rechenschaftsbericht für die Mitgliederversammlung',
+      recipient: 'Mitgliederversammlung',
+      reason:
+        'Der Vorstand legt den Mitgliedern Rechenschaft ab (§§ 27, 259, 260, 666 BGB).',
+      missing: [],
+      due_on: null,
+      due_basis: 'Den Termin nennt eure Satzung.',
+      place: facts.company.assembly ?? 'Sitzung',
+      url: null,
+      access: 'Kein Zugang nötig',
+      steps: [
+        'Rechenschaftsbericht vorstellen und Fragen beantworten.',
+        'Über die Entlastung abstimmen und ein Protokoll schreiben.',
+        'Das Protokoll hier hochladen.',
+      ],
+      files: [
+        { name: 'rechenschaftsbericht.pdf', label: 'Rechenschaftsbericht' },
+      ],
+    });
+  if (body && !body.members) {
+    const { supervision } = input;
+    const requested = yesNo(answers, 'supervision_requested');
+    const other = textOf(answers, 'supervision_due');
+    const months = supervision?.months ?? null;
+    add({
+      key: 'supervision',
+      title: 'Jahresrechnung für die Stiftungsaufsicht',
+      recipient: 'Stiftungsaufsicht',
+      needed: supervision?.duty !== 'request' || requested !== false,
+      // The articles or the authority can release a foundation.
+      can_skip: supervision?.duty === 'law',
+      reason:
+        supervision?.duty === 'request' && requested === false
+          ? 'Die Stiftungsaufsicht will sie nicht sehen.'
+          : ['Die Stiftung legt ihre Jahresrechnung vor.', supervision?.note]
+              .filter(Boolean)
+              .join(' '),
+      missing: supervision
+        ? []
+        : ['Welches Land beaufsichtigt die Stiftung? Beantworte die Frage.'],
+      due_on:
+        other || (months === null ? null : endOfMonthAfter(period.to, months)),
+      due_basis: other
+        ? 'Eure Angabe'
+        : months === null
+          ? 'Die Stiftungsaufsicht nennt den Termin.'
+          : `${supervision!.basis}: ${months} Monate nach dem Geschäftsjahr. Vorschlag, ihr könnt ihn ändern.`,
+      place: 'Stiftungsaufsicht des Landes',
+      url: null,
+      access: 'Kein Zugang nötig',
+      steps: [
+        'Jahresrechnung unterschreiben und an die Stiftungsaufsicht schicken.',
+        'Die Bestätigung oder den Sendenachweis hier hochladen.',
+      ],
+      files: [{ name: 'jahresrechnung.pdf', label: 'Jahresrechnung' }],
+    });
+  }
+
   const formMissing = !facts.euer?.form;
   const corporate = rules.income_tax === 'corporate';
   const allowance = rules.allowances.corporate;
@@ -183,9 +249,11 @@ export function cashPackages(input: {
         : dates.owner_tax) ?? { date: null, basis: '' });
   if (facts.euer)
     elster('euer', 'Anlage EÜR', 'euer', main, {
-      reason: charity
-        ? 'Die Einnahmen des wirtschaftlichen Betriebs liegen über der Grenze (§ 64 Abs. 3 AO).'
-        : 'Einnahmen und Ausgaben des Jahres (§ 60 Abs. 4 EStDV).',
+      reason: body
+        ? 'Einnahmen und Ausgaben des wirtschaftlichen Betriebs (§ 60 Abs. 4 EStDV).'
+        : charity
+          ? 'Die Einnahmen des wirtschaftlichen Betriebs liegen über der Grenze (§ 64 Abs. 3 AO).'
+          : 'Einnahmen und Ausgaben des Jahres (§ 60 Abs. 4 EStDV).',
       can_skip: formMissing,
       files: [
         {
@@ -193,7 +261,8 @@ export function cashPackages(input: {
           label: 'Einnahmen und Ausgaben je Konto',
         },
       ],
-      ...(charity && (amountOf(answers, 'business_depreciation') ?? 0) > 0
+      ...((charity || body) &&
+      (amountOf(answers, 'business_depreciation') ?? 0) > 0
         ? {
             steps: [
               `In Mein ELSTER anmelden und das Formular für ${period.year} öffnen.`,
@@ -218,16 +287,43 @@ export function cashPackages(input: {
       files: [{ name: 'gewinnverteilung.pdf', label: 'Verteilung' }],
     });
   if (corporate) {
-    const requested = yesNo(answers, 'corporate_tax_requested');
+    const requested = yesNo(
+      answers,
+      body ? 'body_tax_requested' : 'corporate_tax_requested',
+    );
+    // R 24 Abs. 2 KStR, § 56 Satz 2 EStDV. Nobody but the user can say that
+    // the tax office has not asked.
+    const c = taxes?.corporate;
+    const filing =
+      !c ||
+      c.taxable_income > 0 ||
+      c.loss_of_year > 0 ||
+      (amountOf(answers, 'corporate_loss_carryforward') ?? 0) > 0
+        ? 'income'
+        : body?.taxes.some((a) => a.amount !== 0)
+          ? 'refund'
+          : null;
     elster('corporate_tax', 'Körperschaftsteuererklärung', 'kst', main, {
-      needed: !charity || assessed || requested !== false,
-      reason: !charity
-        ? 'Betrieb gewerblicher Art (§ 31 KStG).'
-        : assessed
-          ? 'Der wirtschaftliche Betrieb ist steuerpflichtig.'
-          : requested === false
-            ? 'Das Finanzamt will für dieses Jahr keine Erklärung.'
-            : 'Damit prüft das Finanzamt die Gemeinnützigkeit.',
+      needed: body
+        ? filing !== null || requested !== false
+        : !charity || assessed || requested !== false,
+      reason: body
+        ? filing === 'income'
+          ? 'Es gibt ein Einkommen über dem Freibetrag, einen Verlust oder einen Verlustvortrag (§ 31 KStG).'
+          : filing === 'refund'
+            ? 'Nur mit der Erklärung wird gezahlte Steuer angerechnet oder erstattet.'
+            : `${
+                requested === false
+                  ? 'Das Finanzamt will keine Erklärung, und das Einkommen liegt nicht über 5.000 € (R 24 KStR).'
+                  : 'Das Finanzamt will eine Erklärung.'
+              } ${certificateNote(body.capital.reduce((n, a) => n + a.amount, 0))}`
+        : !charity
+          ? 'Betrieb gewerblicher Art (§ 31 KStG).'
+          : assessed
+            ? 'Der wirtschaftliche Betrieb ist steuerpflichtig.'
+            : requested === false
+              ? 'Das Finanzamt will für dieses Jahr keine Erklärung.'
+              : 'Damit prüft das Finanzamt die Gemeinnützigkeit.',
       can_skip: facts.euer !== null && formMissing,
       ...(charity
         ? {

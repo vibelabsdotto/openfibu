@@ -29,6 +29,7 @@ import { attachInvoiceAdjustmentSources } from '../ustva/invoice-adjustment-sour
 import {
   deductibleTaxAmount,
   isPairedReverseCharge,
+  isWithheldInterest,
   taxCaseIssues,
   taxRuleVersionForRows,
 } from '../common/tax-cases';
@@ -113,10 +114,12 @@ export class EuerService {
   ) {}
 
   /** `only`: the bookings of one sphere of a charitable body. Monthly services
-   * have no sphere and are left out then. */
+   * have no sphere and are left out then. `drafts`: count drafts as well, for
+   * a forecast. */
   async getEuer(
     year: number,
     only?: ReadonlySet<string>,
+    drafts = false,
   ): Promise<{
     year: number;
     annual_accounts: false;
@@ -181,7 +184,7 @@ export class EuerService {
       LEFT JOIN asset_disposals ad ON ad.tenant_id=b.tenant_id AND b.id IN (ad.depreciation_booking_id,ad.residual_booking_id)
       LEFT JOIN documents adoc ON adoc.tenant_id=ad.tenant_id AND adoc.id=ad.document_id
       WHERE b.tenant_id = ${tenant} AND b.type = 'entry'
-        AND b.status IN ('posted', 'reversed')
+        AND b.status IN ('posted', 'reversed'${drafts ? sql`, 'draft'` : sql``})
         AND b.booking_date >= ${`${year}-01-01`} AND b.booking_date <= ${`${year}-12-31`}`);
     const coaRes = await this.database.db.execute<CoaRow>(
       sql`SELECT id, number, name FROM chart_of_accounts WHERE tenant_id = ${tenant}`,
@@ -327,6 +330,11 @@ export class EuerService {
           ] as const)
             if (account && DEPRECIATION_ACCOUNTS.includes(account.number))
               add(account.number, account.name, sign * amount);
+        // Tax the bank kept back is interest received and tax paid.
+        if (isWithheldInterest(debit?.number, credit?.number)) {
+          add(credit!.number, credit!.name, amount);
+          add(debit!.number, debit!.name, -amount);
+        }
         continue;
       }
       const purpose = isMoney(debit) ? credit : debit;
