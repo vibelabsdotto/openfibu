@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { DatabaseService } from '../database/database.service';
 import { openTestSchema } from '../database/pg-schema.testing';
 import { taxCaseIssues, type TaxCaseRow } from '../common/tax-cases';
-import { roundMinor, taxFromGross } from '../money';
+import { taxCentsFromGross } from '../money';
 
 const run = process.env.VA_ISO_DB ? describe : describe.skip;
 
@@ -12,7 +12,7 @@ const source = (
   rate: number,
   over: Record<string, unknown> = {},
 ) => {
-  const tax = roundMinor(taxFromGross(gross, rate), 2);
+  const tax = taxCentsFromGross(gross, rate);
   return {
     type: 'entry',
     status: 'draft',
@@ -53,6 +53,15 @@ describe('tax taken from the gross amount', () => {
         tax_amount: -row.tax_amount,
       }),
     ).toBe(false);
+  });
+
+  it('rounds the tax in 0.72 EUR once and keeps bookings rounded twice', () => {
+    const row = source(72 * CENT, 19);
+    expect([row.amount, row.tax_amount]).toEqual([61 * CENT, 11 * CENT]);
+    expect(rejected(row)).toBe(false);
+    expect(rejected({ ...row, amount: 60 * CENT, tax_amount: 12 * CENT })).toBe(
+      false,
+    );
   });
 
   it('still rejects any other tax amount and leaves reverse charge alone', () => {
@@ -129,10 +138,12 @@ run('tax taken from the gross amount in the component plan', () => {
     const row = source(999 * CENT, 19);
     const planned = await plans([
       row,
+      { ...source(72 * CENT, 19), amount: 60 * CENT, tax_amount: 12 * CENT },
       { ...row, tax_amount: 161 * CENT },
       { ...row, tax_category: 'rc-incoming-eu-service' },
     ]);
     expect(planned.map((item) => item.code)).toEqual([
+      null,
       null,
       'tax_amount_inconsistent',
       'tax_amount_inconsistent',

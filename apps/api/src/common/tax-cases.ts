@@ -1,5 +1,11 @@
 import { BadRequestException } from '@nestjs/common';
-import { multiply, roundMinor, taxFromGross, taxFromNet } from '../money';
+import {
+  multiply,
+  roundMinor,
+  taxCentsFromGross,
+  taxFromGross,
+  taxFromNet,
+} from '../money';
 import {
   CAPITAL_CASES,
   capitalCase,
@@ -2897,18 +2903,21 @@ export function taxCaseIssues(row: TaxCaseRow, step: TaxStep): TaxIssue[] {
         ? taxFromGross(row.amount, fields.tax_rate)
         : taxFromNet(row.amount, fields.tax_rate);
     // A receipt that only states gross yields net plus tax from the gross, both
-    // in full cents (§ 35 Abs. 1 UStDV): 9,99 EUR is 8,39 plus 1,60.
+    // in full cents (§ 35 Abs. 1 UStDV): 9,99 EUR is 8,39 plus 1,60. Until 0081
+    // the tax was rounded twice, 0,72 EUR gave 0,12 instead of 0,11; those
+    // bookings stay valid.
+    const gross = row.amount + row.tax_amount;
     const fromGross =
       row.posting_kind === 'manual' && !isPairedReverseCharge(selected.id)
-        ? roundMinor(
-            taxFromGross(row.amount + row.tax_amount, fields.tax_rate),
-            2,
-          )
-        : null;
+        ? [
+            taxCentsFromGross(gross, fields.tax_rate),
+            roundMinor(taxFromGross(gross, fields.tax_rate), 2),
+          ]
+        : [];
     if (
       row.tax_amount !== expected &&
       row.tax_amount !== roundMinor(expected, 2) &&
-      row.tax_amount !== fromGross
+      !fromGross.includes(row.tax_amount)
     )
       add(
         'tax_amount_inconsistent',

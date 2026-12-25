@@ -8,6 +8,7 @@ describe("splitting a receipt total", () => {
     ["9,99", 19, "8.39", "1.60"],
     ["1.234,56", 19, "1037.45", "197.11"],
     ["10,70", 7, "10.00", "0.70"],
+    ["0,72", 19, "0.61", "0.11"],
     ["0,01", 19, "0.01", "0.00"],
   ])("%s at %i %%", (input, rate, net, tax) => {
     const split = splitGross(parseGross(input)!, rate)
