@@ -31,12 +31,16 @@ export function affects(written: string, read: string) {
   if (catalogue.test(read)) return false
   const from = area(written), to = area(read)
   if (own[read]) return own[read].test(from)
-  if (from === "banking" && /^\/v1\/banking\/(imports|bookings)\b/.test(written)) return !apart.includes(to)
+  if (from === "banking" && /^\/v1\/banking\/(imports|bookings|sync)\b/.test(written)) return !apart.includes(to)
   return reach[from]?.includes(to) ?? !apart.includes(to)
 }
 /** The address a query reads: every key names it. */
 export const readPath = (key: readonly unknown[]) =>
   key.findLast((part): part is string => typeof part === "string" && part.startsWith("/v1/"))
+
+export const bankSyncPath = "/v1/banking/sync"
+/** Tells every view that data changed without a write of this page. */
+export const reportChange = (path: string) => window.dispatchEvent(new CustomEvent("openfibu:change", { detail: path }))
 
 /** The API counts requests per route and minute. Every id, year or month of a route counts together. */
 const minute = 60_000
@@ -58,7 +62,8 @@ export async function apiFetch(path: string, options: RequestInit = {}) {
   try {
     return await signedFetch(path, options)
   } finally {
-    if (method !== "GET" && !checkOnly(path, options.body) && !path.includes("/operations") && typeof window !== "undefined")
-      window.dispatchEvent(new CustomEvent("openfibu:change", { detail: path }))
+    // A bank fetch only starts here. The view that follows it reports what arrived.
+    if (method !== "GET" && !checkOnly(path, options.body) && !path.includes("/operations") && path !== bankSyncPath && typeof window !== "undefined")
+      reportChange(path)
   }
 }

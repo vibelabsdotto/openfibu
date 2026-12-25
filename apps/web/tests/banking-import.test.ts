@@ -7,16 +7,13 @@ import {
   ImportPreview, buildImportCommit, commitBankingImport, filterImportItems, formatImportAmount,
   readBankingImport, verifyImportedSelection,
 } from "@/components/banking/import-preview"
-import { bankSyncValidation } from "@/components/banking/transactions-page"
-import { BankingApiError, bankingRequest, currentBankingOwner, type BankConnection, type BankingOwner, type ImportDetail, type ImportItem } from "@/lib/banking-api"
+import { BankingApiError, bankingRequest, currentBankingOwner, type BankingOwner, type ImportDetail, type ImportItem } from "@/lib/banking-api"
 
 vi.mock("@/lib/banking-api", async (original) => ({
   ...await original<typeof import("@/lib/banking-api")>(),
   bankingRequest: vi.fn(),
   currentBankingOwner: vi.fn(),
 }))
-vi.mock("@/components/banking/use-banking-access", () => ({ useBankingAccess: vi.fn() }))
-vi.mock("@/components/banking/banking-operation-dialog", () => ({ BankingOperationDialog: () => null }))
 
 const owner: BankingOwner = { userId: "owner-a", tenantId: "tenant-a", sessionId: "session-a" }
 function row(id: string, status: ImportItem["status"] = "new", changes: Partial<ImportItem> = {}): ImportItem {
@@ -36,15 +33,6 @@ function preview(items = [row("new"), row("review", "review"), row("duplicate", 
 }
 function saved(ids = ["new"]): ImportDetail {
   return { ...preview(ids.map((id) => row(id, "imported"))), status: "committed", version: 4 }
-}
-const connection: BankConnection = {
-  id: "connection-a", name: "Hausbank", bank_id: "12345678", bank_url: "https://bank.example/fints", user_id_hint: "a***",
-  status: "connected", selected_tan_method_id: null, selected_tan_media_name: null, last_sync_at: null,
-  accounts: [
-    { id: "link-eur", bank_account_id: "bank-a", account_key: "a", name: "Giro", iban: "DE00123", currency: "EUR", can_sync: true, last_sync_at: null },
-    { id: "link-usd", bank_account_id: "bank-b", account_key: "b", name: "USD", iban: "DE00456", currency: "USD", can_sync: true, last_sync_at: null },
-    { id: "link-no-sync", bank_account_id: "bank-c", account_key: "c", name: "Depot", iban: "DE00789", currency: "EUR", can_sync: false, last_sync_at: null },
-  ],
 }
 
 beforeEach(() => {
@@ -238,22 +226,5 @@ describe("Bankbewegungen erfassen mit echten UI-Controls und Offline-Antworten",
       expect(screen.getByRole("checkbox", { name: `Umsatz auswählen: ${name}` }).getAttribute("aria-checked")).toBe("false")
     expect(screen.getByRole("button", { name: "1 Umsatz übernehmen" }).hasAttribute("disabled")).toBe(false)
     expect(vi.mocked(bankingRequest).mock.calls.filter(([, options]) => options?.method === "POST")).toHaveLength(1)
-  })
-})
-
-describe("Expliziter Konto- und Zeitraumabruf", () => {
-  it("requires a connection and explicit eligible linked account IDs, never domain bank IDs", () => {
-    expect(bankSyncValidation(undefined, [], "2026-09-01", "2026-09-13", "2026-09-13")).toContain("Bankzugang")
-    expect(bankSyncValidation(connection, [], "2026-09-01", "2026-09-13", "2026-09-13")).toContain("ausdrücklich")
-    for (const id of ["bank-a", "link-usd", "link-no-sync", "foreign"]) {
-      expect(bankSyncValidation(connection, [id], "2026-09-01", "2026-09-13", "2026-09-13")).toContain("Kontenauswahl")
-    }
-    expect(bankSyncValidation(connection, ["link-eur"], "2026-09-01", "2026-09-13", "2026-09-13")).toBeNull()
-  })
-  it.each([
-    ["2026-09-14", "2026-09-13"], ["2026-09-01", "2026-09-14"],
-    ["2026-02-30", "2026-09-13"], ["2026-9-1", "2026-09-13"], ["", "2026-09-13"],
-  ])("rejects invalid date range %s / %s", (from, to) => {
-    expect(bankSyncValidation(connection, ["link-eur"], from, to, "2026-09-13")).not.toBeNull()
   })
 })

@@ -9,46 +9,63 @@ import {
   DrawerHeader,
   DrawerTitle,
 } from "@/components/ui/drawer"
-import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field"
+import {
+  Field,
+  FieldContent,
+  FieldDescription,
+  FieldGroup,
+  FieldLabel,
+  FieldLegend,
+  FieldSet,
+  FieldTitle,
+} from "@/components/ui/field"
+import { Input } from "@/components/ui/input"
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import {
   bankCode,
   BankingApiError,
+  bankingConfigurationMessage,
   bankingError,
+  bankFieldIssues,
+  bankFieldValues,
   bankingInvalidationEvent,
   bankingRequest,
   currentBankingOwner,
   endpointHost,
-  loadBankConnections,
-  validateBankConnection,
+  type BankChoice,
   type BankConnection,
   type BankingOwner,
 } from "@/lib/banking-api"
-import { Input } from "@/components/ui/input"
+import { BankFields } from "./bank-fields"
 import { BankProgress } from "./bank-progress"
 import { readConnection } from "./connection-read"
 
+/** One way in for every bank: choose it, then fill in what this bank asks for. */
 export function NewBankConnection({
   userId,
   owner,
+  banks,
   connections,
   onClose,
   onCreated,
 }: {
   userId: string
   owner: BankingOwner
+  banks: BankChoice[]
   connections: BankConnection[]
   onClose: () => void
   onCreated: (value: BankConnection) => void
 }) {
-  const [number, setNumber] = useState("")
+  const usable = banks.filter((item) => item.available)
+  const [bankId, setBankId] = useState(usable.length === 1 ? usable[0].id : null)
+  const [values, setValues] = useState<Record<string, string>>({})
   const [name, setName] = useState("")
-  const [url, setUrl] = useState("")
-  const [login, setLogin] = useState("")
   const [step, setStep] = useState(0)
   const [submitted, setSubmitted] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
-  const [unconfirmed, setUnconfirmed] = useState<string | null>(null)
+  /** The request may have arrived. Sending it again could create the bank twice. */
+  const [unknown, setUnknown] = useState(false)
   const controller = useRef<AbortController | null>(null)
   const lock = useRef(false)
   useEffect(() => {
@@ -56,10 +73,7 @@ export function NewBankConnection({
     controller.current = current
     const invalidate = () => {
       current.abort()
-      setLogin("")
-      setNumber("")
-      setUrl("")
-      setName("")
+      setValues({})
     }
     window.addEventListener(bankingInvalidationEvent, invalidate)
     return () => {
@@ -67,93 +81,69 @@ export function NewBankConnection({
       window.removeEventListener(bankingInvalidationEvent, invalidate)
     }
   }, [])
-  const code = bankCode(number)
-  const host = endpointHost(url)
-  const form = {
-    bank_id: code,
-    bank_url: host ? new URL(url).href : url,
-    name: name.trim() || host || "",
-    user_id: login.trim(),
-  }
-  const issues = validateBankConnection(form)
-  function identify(value: string) {
-    setNumber(value)
-    const next = bankCode(value)
-    if (code === next) return
-    const addresses = new Set(
-      connections
-        .filter((item) => item.bank_id === next && item.status === "connected" && endpointHost(item.bank_url))
-        .map((item) => item.bank_url),
-    )
-    setUrl(addresses.size === 1 ? [...addresses][0] : "")
+  const bank = usable.find((item) => item.id === bankId)
+  const fields = (step ? bank?.credentials : bank?.address) ?? []
+  const issues = bankFieldIssues(fields, values)
+  const host = endpointHost(values.bank_url ?? "")
+  const fallbackName = host ?? bank?.name ?? ""
+
+  function change(field: string, value: string) {
+    const next = { ...values, [field]: value }
+    if (field === "bank_id" && bankCode(value) !== bankCode(values.bank_id ?? "")) {
+      const known = new Set(
+        connections
+          .filter((item) => item.status === "connected" && item.bank_id === bankCode(value))
+          .map((item) => item.bank_url),
+      )
+      next.bank_url = known.size === 1 ? [...known][0] : ""
+    }
+    setValues(next)
   }
   async function submit(event: React.FormEvent) {
     event.preventDefault()
-    if (lock.current || !controller.current) return
+    if (lock.current || unknown || !controller.current) return
     setSubmitted(true)
-    if (!code || !host) return
+    if (!bank || Object.keys(issues).length) return
     if (!step) {
       setStep(1)
       setSubmitted(false)
       return
     }
-    if (Object.keys(issues).length) return
     const signal = controller.current.signal
     lock.current = true
     setBusy(true)
     setError("")
-    let id = unconfirmed
+    let sent = false
     try {
-      if (id === null) {
-        await currentBankingOwner(userId, owner, signal)
-        signal.throwIfAborted()
-        id = ""
-        const result = await bankingRequest<BankConnection>("/v1/banking/connections", {
-          method: "POST",
-          body: form,
-          signal,
-        })
-        id = result.id
+      const body = {
+        bank: bank.id,
+        name: name.trim() || fallbackName,
+        ...bankFieldValues([...bank.address, ...bank.credentials], values),
       }
-      if (!id) {
-        const current = await loadBankConnections(signal, () => currentBankingOwner(userId, owner, signal))
-        const candidates = current.filter(
-          (item) =>
-            !connections.some((old) => old.id === item.id) &&
-            item.bank_id === code &&
-            item.bank_url === form.bank_url &&
-            item.name === form.name &&
-            item.user_id_hint === "••••" + (form.user_id.length > 4 ? form.user_id.slice(-2) : "") &&
-            item.status === "draft",
-        )
-        if (candidates.length !== 1)
-          throw Error("Kein eindeutiger neuer Zugang gefunden. Prüfe den Stand gleich noch einmal.")
-        id = candidates[0].id
-      }
+      await currentBankingOwner(userId, owner, signal)
+      signal.throwIfAborted()
+      sent = true
+      const { id } = await bankingRequest<BankConnection>("/v1/banking/connections", { method: "POST", body, signal })
+      sent = false
       const saved = await readConnection(id, owner, signal)
-      if (
-        saved.bank_id !== code ||
-        saved.bank_url !== form.bank_url ||
-        saved.name !== form.name ||
-        saved.status !== "draft"
-      )
-        throw Error("Der gespeicherte Zugang passt nicht zu den Eingaben. Prüfe die Bankzugänge.")
+      setValues({})
       onCreated(saved)
     } catch (cause) {
       if (signal.aborted) return
-      setError(bankingError(cause))
-      setUnconfirmed(
-        id === "" && cause instanceof BankingApiError && cause.status < 500 && cause.status !== 408 ? null : id,
+      const refused = cause instanceof BankingApiError && cause.status < 500 && cause.status !== 408
+      const secrets = new Set(bank.credentials.filter((field) => field.secret).map((field) => field.name))
+      setValues((old) => Object.fromEntries(Object.entries(old).filter(([field]) => !secrets.has(field))))
+      setSubmitted(false)
+      setUnknown(sent && !refused)
+      setError(
+        sent && !refused
+          ? "Die Antwort kam nicht an. Schließe das Fenster und sieh unter Bankzugänge nach, ob die Bank schon dort steht."
+          : bankingError(cause),
       )
     } finally {
       lock.current = false
       if (!signal.aborted) setBusy(false)
     }
-  }
-  const locked = busy || unconfirmed !== null
-  function close() {
-    controller.current?.abort()
-    onClose()
   }
   return (
     <Drawer
@@ -162,100 +152,95 @@ export function NewBankConnection({
       onOpenChange={(open, details) => {
         if (!open) {
           details.cancel()
-          close()
+          onClose()
         }
       }}
     >
       <DrawerContent className="h-dvh w-full max-w-full sm:w-[min(40rem,calc(100vw-3rem))]">
         <DrawerHeader className="border-b p-4 sm:p-6">
-          <DrawerTitle>Bank hinzufügen</DrawerTitle>
-          <DrawerDescription>Du gibst nur den Lesezugriff frei.</DrawerDescription>
+          <DrawerTitle>Bank verbinden</DrawerTitle>
+          <DrawerDescription>OpenFibu liest nur Konten und Umsätze. Überweisen kann es nicht.</DrawerDescription>
           <BankProgress step={step} />
         </DrawerHeader>
         <form
           className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6"
           id="new-bank-connection"
-          onSubmit={submit}
+          onSubmit={(event) => void submit(event)}
           noValidate
           autoComplete="off"
         >
           <FieldGroup>
             {error && (
               <Alert variant="destructive">
-                <AlertTitle>Bankzugang nicht bestätigt</AlertTitle>
+                <AlertTitle>Bank nicht verbunden</AlertTitle>
                 <AlertDescription>{error}</AlertDescription>
               </Alert>
             )}
             {!step ? (
               <>
-                <Field>
-                  <FieldLabel htmlFor="connection-blz">Deutsche IBAN oder BLZ</FieldLabel>
-                  <Input
-                    id="connection-blz"
-                    placeholder="DE… oder 8 Ziffern"
-                    value={number}
-                    maxLength={32}
-                    onChange={(event) => identify(event.target.value)}
-                  />
-                  {submitted && !code && (
-                    <FieldError>Prüfe die IBAN oder gib die achtstellige Bankleitzahl ein.</FieldError>
-                  )}
-                </Field>
-                <Field>
-                  <FieldLabel htmlFor="connection-url">FinTS-Adresse</FieldLabel>
-                  <Input
-                    id="connection-url"
-                    type="url"
-                    value={url}
-                    placeholder="https://"
-                    onChange={(event) => setUrl(event.target.value.trim())}
-                    maxLength={2048}
-                    autoCapitalize="none"
-                    spellCheck={false}
-                  />
-                  <FieldDescription>
-                    {url && connections.some((item) => item.bank_url === url && item.bank_id === code)
-                      ? "Vorschlag aus deinen Bankzugängen. Prüfe die Adresse bei deiner Bank."
-                      : "Suche in der Hilfe deiner Bank nach „FinTS PIN/TAN“ oder „HBCI-Server“. Die Login-Seite ist dafür ungeeignet."}
-                  </FieldDescription>
-                  {submitted && issues.bank_url && <FieldError>{issues.bank_url}</FieldError>}
-                </Field>
-                <Field>
-                  <FieldLabel htmlFor="connection-name">Name des Zugangs (optional)</FieldLabel>
-                  <Input
-                    id="connection-name"
-                    placeholder={host ?? "z. B. Geschäftskonto"}
-                    value={name}
-                    maxLength={200}
-                    onChange={(event) => setName(event.target.value)}
-                  />
-                </Field>
+                <FieldSet>
+                  <FieldLegend variant="label">Welche Bank?</FieldLegend>
+                  <RadioGroup value={bankId} onValueChange={(value) => {
+                    setBankId(value as string)
+                    setValues({})
+                    setSubmitted(false)
+                  }}>
+                    {banks.map((item) => (
+                      <FieldLabel key={item.id} htmlFor={`bank-${item.id}`}>
+                        <Field orientation="horizontal" data-disabled={!item.available}>
+                          <FieldContent>
+                            <FieldTitle>{item.name}</FieldTitle>
+                            <FieldDescription>
+                              {item.available ? item.description : bankingConfigurationMessage(item.reason)}
+                            </FieldDescription>
+                          </FieldContent>
+                          <RadioGroupItem id={`bank-${item.id}`} value={item.id} disabled={!item.available} />
+                        </Field>
+                      </FieldLabel>
+                    ))}
+                  </RadioGroup>
+                </FieldSet>
+                <BankFields
+                  id="connection"
+                  fields={fields}
+                  values={values}
+                  issues={submitted ? issues : {}}
+                  disabled={busy}
+                  onChange={change}
+                />
               </>
             ) : (
               <>
-                <Alert>
-                  <AlertTitle className="break-all">{host}</AlertTitle>
-                  <AlertDescription className="break-all">
-                    {form.bank_url} · BLZ {code}
-                  </AlertDescription>
-                </Alert>
+                {host && (
+                  <Alert>
+                    <AlertTitle className="[overflow-wrap:anywhere]">{host}</AlertTitle>
+                    <AlertDescription>
+                      An diese Adresse gehen deine Zugangsdaten. Mach nur weiter, wenn sie von deiner Bank stammt.
+                    </AlertDescription>
+                  </Alert>
+                )}
+                <BankFields
+                  id="connection"
+                  fields={fields}
+                  values={values}
+                  issues={submitted ? issues : {}}
+                  disabled={busy || unknown}
+                  onChange={change}
+                />
                 <Field>
-                  <FieldLabel htmlFor="connection-user">Onlinebanking-Kennung</FieldLabel>
+                  <FieldLabel htmlFor="connection-name">Name in OpenFibu (optional)</FieldLabel>
                   <Input
-                    id="connection-user"
-                    autoFocus
-                    autoCapitalize="none"
-                    autoComplete="off"
-                    disabled={locked}
-                    value={login}
-                    maxLength={128}
-                    onChange={(event) => setLogin(event.target.value)}
+                    id="connection-name"
+                    placeholder={fallbackName}
+                    value={name}
+                    maxLength={200}
+                    disabled={busy || unknown}
+                    onChange={(event) => setName(event.target.value)}
                   />
-                  {submitted && issues.user_id && <FieldError>{issues.user_id}</FieldError>}
-                  <FieldDescription>
-                    Bestätige die Adresse nur, wenn sie von deiner Bank stammt. Danach gibst du deine PIN ein.
-                  </FieldDescription>
                 </Field>
+                <FieldDescription>
+                  Die Zugangsdaten werden verschlüsselt gespeichert und nie wieder angezeigt.
+                </FieldDescription>
               </>
             )}
           </FieldGroup>
@@ -263,24 +248,18 @@ export function NewBankConnection({
         <DrawerFooter className="flex-row flex-wrap justify-end border-t p-4">
           <Button
             variant="outline"
+            disabled={busy}
             onClick={() => {
-              if (step && !locked) {
-                setStep(0)
-                setError("")
-                setSubmitted(false)
-              } else close()
+              if (!step || unknown) return onClose()
+              setStep(0)
+              setError("")
+              setSubmitted(false)
             }}
           >
-            {step && !locked ? "Zurück" : "Schließen"}
+            {step && !unknown ? "Zurück" : "Schließen"}
           </Button>
-          <Button form="new-bank-connection" type="submit" disabled={busy}>
-            {busy
-              ? "Bitte warten …"
-              : unconfirmed !== null
-                ? "Stand prüfen"
-                : step
-                  ? "Adresse bestätigen und weiter"
-                  : "Weiter"}
+          <Button form="new-bank-connection" type="submit" disabled={busy || unknown || !bank}>
+            {busy ? "Bitte warten …" : step ? "Verbinden" : "Weiter"}
           </Button>
         </DrawerFooter>
       </DrawerContent>

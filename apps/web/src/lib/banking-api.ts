@@ -2,11 +2,25 @@ import {apiFetch} from "./changes"
 import { readAuthSession } from "@/lib/sign-in"
 import { confirmedRead } from "@/lib/session-check"
 export type PageResult<T> = { items: T[]; total: number }
-export type BankingStatus = { configured: boolean; can_manage: boolean; reason: string | null; product_version: string; pin_storage: "memory_only"; credential_storage?: { available: boolean; reason: string | null } }
+/** One value a bank asks for. The API names it, so another bank needs no page of its own. */
+export type BankField = { name: string; label: string; hint?: string; secret?: true; numeric?: true }
+export type BankChoice = { id: string; name: string; description: string; available: boolean; reason: string | null; address: BankField[]; credentials: BankField[] }
+export type BankingStatus = { configured: boolean; can_manage: boolean; reason: string | null; product_version: string; credential_storage: { available: boolean; reason: string | null }; banks: BankChoice[] }
 export type LinkedAccount = { id: string; bank_account_id: string; account_key: string; name: string; iban: string; currency: string; can_sync: boolean; last_sync_at: string | null; balance_eur?: string | null; balance_as_of?: string | null }
-export type BankConnection = { id: string; name: string; bank_id: string; bank_url: string; user_id_hint: string; status: "draft" | "connected" | "disconnected" | "error"; selected_tan_method_id: number | null; selected_tan_media_name: string | null; last_sync_at: string | null; credentials?: { stored: boolean; updated_at: string | null }; accounts: LinkedAccount[] }
+export type BankConnection = { id: string; name: string; bank: string; bank_id: string; bank_url: string; user_id_hint: string; status: "draft" | "connected" | "disconnected" | "error"; selected_tan_method_id: number | null; selected_tan_media_name: string | null; last_sync_at: string | null; credentials?: { stored: boolean; updated_at: string | null }; accounts: LinkedAccount[] }
 export type DiscoveredAccount = { account_key: string; account_number: string; sub_account: string; iban: string; bic: string; name: string; holder: string; currency: string; can_sync: boolean; can_balance: boolean }
 export type BankOperation = { id: string; connection_id: string; action: "connect" | "sync"; state: "running" | "select_tan_method" | "select_tan_media" | "tan_required" | "approval_pending" | "accounts_available" | "preview_ready" | "completed" | "failed" | "expired" | "cancelled"; expires_at: string; tan_methods?: { id: number; name: string; decoupled: boolean }[]; tan_media?: string[]; challenge?: { text: string; decoupled: boolean; retry_after_ms: number }; accounts?: DiscoveredAccount[]; import_id?: string; transaction_count?: number; error?: { code: string; message: string } }
+/** What the bank waits for, while one or more accounts are fetched. */
+export type BankPrompt = Pick<BankOperation, "id" | "state" | "expires_at" | "tan_methods" | "tan_media" | "challenge">
+export type SyncAccount = {
+  id: string; name: string; iban: string; connection_id: string | null; connection_name: string | null
+  state: "manual" | "idle" | "setup_required" | "running" | "waiting" | "done" | "failed"
+  from: string | null; to: string | null; gap: { from: string; to: string } | null
+  new: number; duplicate: number; review: number; review_import_id: string | null; import_id: string | null
+  last_sync_at: string | null; last_transaction_date: string | null; balance_eur: string | null; balance_as_of: string | null; difference_eur: string | null
+  operation: BankPrompt | null; error: { code: string; message: string } | null
+}
+export type BankSync = { id: string | null; state: "idle" | "running" | "waiting" | "completed" | "incomplete"; preview: boolean; started_at: string | null; accounts: SyncAccount[] }
 export type ImportSummary = { id: string; archived?: boolean; archived_at?: string | null; can_delete?: boolean; delete_block_reason?: string | null; connection_id: string; connection_name: string; status: "preview" | "committed" | "failed" | "discarded"; version: number; from: string; to: string; created_at: string; counts: { new: number; duplicate: number; review: number; unsupported: number; imported: number; removed?: number } }
 export type ImportItem = { id: string; archived?: boolean; archived_at?: string | null; can_delete?: boolean; delete_block_reason?: string | null; bank_account_id: string; account_name: string; booking_date: string; value_date: string | null; amount: number; amount_eur: string; currency: string; counterparty_name: string; counterparty_iban: string; purpose: string; status: "new" | "duplicate" | "review" | "unsupported" | "imported"; review_reason: string | null; booking_id: string | null }
 /** Retained reads also expose withdrawn occurrences, never new import choices. */
@@ -56,14 +70,14 @@ export function bankingCodeMessage(code: string): string | undefined {
     connection_busy: "Dieser Bankzugang wird gerade geändert. Warte das Ende der Änderung ab und lade dann neu.",
     account_mapping_changed: "Die Kontenzuordnung hat sich geändert. Prüfe die gespeicherten Kontenzuordnungen.",
     period_locked: "Der Zeitraum ist gesperrt. Umsätze mit diesem Datum lassen sich nicht mehr erfassen.",
-    connection_reauthentication_required: "Die Zugangsdaten dieses Bankzugangs sind nicht mehr hinterlegt. Lege einen neuen Bankzugang an und ordne die Konten wieder zu.",
+    connection_reauthentication_required: "Die Zugangsdaten fehlen. Trage sie unter Bankzugänge ein.",
     connection_not_connected: "Dieser Bankzugang ist nicht verbunden. Schließe die Einrichtung unter Umsätze, Bankzugänge ab.",
     existing_bank_account_required: "Dieses Bankkonto ist bereits bekannt. Ordne das erhaltene Fachkonto zu, statt ein neues anzulegen.",
     bank_account_identity_mismatch: "Die Kontoidentität stimmt nicht mit dem bestehenden Fachkonto überein. Prüfe IBAN und Kontonummer.",
-    bank_account_already_linked: "Dieses Fachkonto ist bereits aktiv zugeordnet. Pro Fachkonto ist nur eine aktive FinTS-Zuordnung möglich.",
+    bank_account_already_linked: "Dieses Fachkonto ist bereits aktiv zugeordnet. Pro Fachkonto ist nur ein aktiver Bankzugang möglich.",
     invalid_skr_account: "Das SKR-Bankkonto muss im SKR04-Kontenstamm vorhanden sein. Lass die optionale Angabe leer, wenn sie noch nicht feststeht.",
     invalid_date_range: "Der Zeitraum darf höchstens 366 Tage umfassen. Bitte Anfangs- und Enddatum prüfen.",
-    connection_disconnected: "Der Bankzugang wurde getrennt. Lege einen neuen Bankzugang mit Bankadresse und Benutzerkennung an und ordne die Konten wieder zu.",
+    connection_disconnected: "Der Bankzugang wurde getrennt. Verbinde die Bank neu und ordne die Konten wieder zu.",
     fints_bank_rejected: "Die Bank hat den Vorgang abgelehnt. Prüfe Zugang und Freigabe bei deiner Bank, bevor du ausdrücklich einen neuen Versuch startest.",
     fints_unsupported_challenge: "Dieses optische oder strukturierte TAN-Verfahren wird nicht unterstützt. Bitte abbrechen und ein unterstütztes Verfahren wählen.",
     fints_tan_media_unavailable: "Für dieses TAN-Verfahren ist kein auswählbares Freigabegerät verfügbar. Bitte die Einrichtung bei deiner Bank prüfen.",
@@ -77,8 +91,9 @@ export function bankingCodeMessage(code: string): string | undefined {
     bank_source_invalid: "Die Bankoriginale sind unvollständig oder haben ein nicht unterstütztes Format. Es wurden keine Umsätze übernommen.",
     bank_source_storage_failed: "Die Bankoriginale konnten nicht gespeichert werden. Es wurden keine Umsätze übernommen.",
     session_expired: "Die Web-Sitzung ist abgelaufen. Bitte erneut anmelden.",
-    credentials_missing: "Für diesen Bankzugang sind keine Zugangsdaten hinterlegt. Trage sie unter Einstellungen, Bankzugänge ein oder gib die PIN für diesen Abruf ein.",
-    fints_credentials_key_missing: "Auf diesem Server fehlt der Schlüssel für Bankzugangsdaten (FINTS_CREDENTIALS_KEY). Zugangsdaten lassen sich hier nicht hinterlegen.",
+    no_bank_connection: "Es ist noch keine Bank verbunden.",
+    credentials_missing: "Die Zugangsdaten fehlen. Trage sie unter Bankzugänge ein.",
+    fints_credentials_key_missing: "Auf diesem Server fehlt der Schlüssel für Bankzugangsdaten (FINTS_CREDENTIALS_KEY). Ohne ihn lässt sich keine Bank verbinden.",
     fints_credentials_key_changed: "Die hinterlegten Zugangsdaten passen nicht mehr zum Serverschlüssel. Trage sie neu ein.",
     fints_credentials_unreadable: "Die hinterlegten Zugangsdaten lassen sich nicht lesen. Trage sie neu ein.",
     statement_unreadable: "Die Datei ist kein vollständiger Kontoauszug im Format CAMT.052 oder CAMT.053 (XML).",
@@ -86,8 +101,10 @@ export function bankingCodeMessage(code: string): string | undefined {
     statement_ledger_account_missing: "In deinem Kontenrahmen ist kein Bankkonto von 1800 bis 1889 mehr frei. Lege dort zuerst ein weiteres an.",
     statement_account_ambiguous: "Der Auszug lässt sich keinem einzelnen Bankkonto zuordnen. Die IBAN muss in der Datei und in deinen Bankkonten genau einmal vorkommen.",
     statement_account_unknown: "Zu der IBAN in diesem Auszug gibt es noch kein Bankkonto. Gib ihm einen Namen, dann wird es angelegt.",
-    statement_account_vivid: "Dieses Konto wird bereits über Vivid abgerufen. Ein Auszug würde dieselben Umsätze doppelt anlegen.",
+    statement_account_vivid: "Dieses Konto wird schon automatisch abgerufen. Ein Auszug würde dieselben Umsätze doppelt anlegen.",
     statement_iban_unsupported: "Auszüge lassen sich bisher nur für Konten mit deutscher IBAN hochladen.",
+    invalid_bank_endpoint: "Diese Bankadresse ist nicht erreichbar oder nicht erlaubt. Sie muss öffentlich sein und mit https:// beginnen.",
+    bank_endpoint_confirmation_required: "Gib die Bankadresse genau so ein, wie deine Bank sie nennt.",
     session_required: "Das geht nur mit deiner Web-Sitzung als Inhaber.",
   }
   return Object.hasOwn(messages, code) ? messages[code] : undefined
@@ -149,6 +166,7 @@ export function bankingConfigurationMessage(reason?: string | null) {
 export function bankingConfigurationDetail(reason: string | null | undefined): string | null {
   return reason === "fints_product_id_missing" ? "FinTS-Produkt-ID fehlt (fints_product_id_missing)."
     : reason === "fints_single_process_required" ? "FinTS braucht genau einen API-Prozess (FINTS_API_REPLICAS=1)."
+    : reason === "fints_credentials_key_missing" ? "Schlüssel für Bankzugangsdaten fehlt (FINTS_CREDENTIALS_KEY)."
     : reason ? reason : null
 }
 /** `confirm` runs right after each page is dispatched and settles with it. */
@@ -172,17 +190,24 @@ export function endpointHost(value: string): string | null {
     return url.hostname
   } catch { return null }
 }
-export function validateBankConnection(value: { name: string; bank_id: string; bank_url: string; user_id: string }): Record<string, string> {
+/** What is missing in the form of one bank, by field name. */
+export function bankFieldIssues(fields: BankField[], values: Record<string, string>): Record<string, string> {
   const issues: Record<string, string> = {}
-  if (!value.name.trim()) issues.name = "Gib einen Namen für diesen Bankzugang ein."
-  if (!/^\d{8}$/.test(value.bank_id)) issues.bank_id = "Die Bankleitzahl muss exakt acht Ziffern enthalten."
-  if (!endpointHost(value.bank_url)) issues.bank_url = "Gib den offiziellen öffentlichen HTTPS-FinTS-Endpunkt ohne Zugangsdaten, Fragment oder Sonderport ein."
-  if (!value.user_id.trim()) issues.user_id = "Gib die Onlinebanking-Benutzerkennung ein."
+  for (const { name, label } of fields) {
+    const value = values[name] ?? ""
+    if (name === "bank_id" ? !bankCode(value) : name === "bank_url" ? !endpointHost(value) : !value.trim())
+      issues[name] = name === "bank_id" ? "Prüfe die IBAN oder gib die achtstellige Bankleitzahl ein."
+        : name === "bank_url" ? "Gib die Adresse deiner Bank ein. Sie beginnt mit https://."
+        : `${label} fehlt.`
+  }
   return issues
 }
-export function decoupledDelay(operation: BankOperation): number | null {
-  const delay = operation.challenge?.retry_after_ms
-  return operation.state === "approval_pending" && operation.challenge?.decoupled === true && typeof delay === "number" && Number.isFinite(delay) && delay >= 0 ? Math.max(1000, delay) : null
+/** The form values the way the API stores them. Only a PIN may contain spaces on purpose. */
+export function bankFieldValues(fields: BankField[], values: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(fields.map(({ name }) => {
+    const value = values[name] ?? ""
+    return [name, name === "bank_id" ? bankCode(value) : name === "bank_url" ? new URL(value).href : name === "pin" ? value : value.trim()]
+  }))
 }
 export function activeBankOperation(operation: BankOperation) {
   return !["failed", "expired", "cancelled", "completed", "preview_ready"].includes(operation.state)

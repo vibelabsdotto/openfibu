@@ -229,7 +229,7 @@ const steps = [
     key: "bank_connection",
     icon: LandmarkIcon,
     title: "Bankzugang verbinden",
-    detail: "Geschäftskonto per FinTS anbinden",
+    detail: "Danach kommen die Umsätze aller Konten mit einem Klick",
     href: "/transactions?tab=connections",
   },
   {
