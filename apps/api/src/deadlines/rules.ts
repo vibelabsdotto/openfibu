@@ -170,6 +170,16 @@ export function closingDates(
 }
 export type ClosingDates = ReturnType<typeof closingDates>;
 
+/** Art. 97 § 36 Abs. 3 EGAO: longer time for the returns of 2023 and 2024.
+ * Months without an adviser, and the days with one. */
+const LONGER: Record<
+  number,
+  { months: number; advised: string; advised_farm: string }
+> = {
+  2023: { months: 8, advised: '2025-05-31', advised_farm: '2025-10-31' },
+  2024: { months: 7, advised: '2026-04-30', advised_farm: '2026-09-30' },
+};
+
 const PREPAID = 'Nur, wenn ein Bescheid Vorauszahlungen festsetzt.';
 
 /** Every date with a due day in [from, to] and the open-ended tasks of the
@@ -364,7 +374,9 @@ export function computeDeadlines(
     const at = stateOn(profiles, `${year}-12-31`);
     if (!at) return;
     const { profile, form, tax } = at;
-    let due = `${year + 1}-07-31`;
+    const longer = LONGER[year];
+    const months = longer?.months ?? 7;
+    let due = endOfMonthAfter(`${year}-12-31`, months);
     let basis = '§ 149 Abs. 2 AO';
     let note: string | null = null;
     // § 149 Abs. 2 Satz 2 AO: agriculture with its own fiscal year.
@@ -377,15 +389,15 @@ export function computeDeadlines(
             )
         : undefined;
     if (farmYear) {
-      const later = endOfMonthAfter(farmYear.to, 7);
+      const later = endOfMonthAfter(farmYear.to, months);
       if (later > due) due = later;
     }
     if (profile.tax_advisor) {
       basis = '§ 149 Abs. 3 AO';
       note = 'Frist mit Steuerberatung.';
       due = farmYear
-        ? `${year + 2}-07-31`
-        : endOfMonthAfter(`${year + 2}-02-01`, 0);
+        ? (longer?.advised_farm ?? `${year + 2}-07-31`)
+        : (longer?.advised ?? endOfMonthAfter(`${year + 2}-02-01`, 0));
     }
     const annual = (
       key: string,
@@ -474,9 +486,9 @@ export function computeDeadlines(
         'Gewerbesteuererklärung',
         '§ 14a GewStG, § 25 GewStDV',
         personal
-          ? 'Nur bei mehr als 24.500 € Gewerbeertrag oder auf Aufforderung.'
+          ? 'Nur bei mehr als 24.500 € Gewerbeertrag, bei festgestelltem Verlustvortrag oder auf Aufforderung.'
           : tax.trade_tax_allowance > 0
-            ? 'Nur für einen wirtschaftlichen Betrieb mit mehr als 5.000 € Gewerbeertrag oder auf Aufforderung.'
+            ? 'Nur für einen wirtschaftlichen Betrieb mit mehr als 5.000 € Gewerbeertrag, bei festgestelltem Verlustvortrag oder auf Aufforderung.'
             : null,
       );
   }
