@@ -198,7 +198,10 @@ export function formEBilanz(input: FormReportInput): {
 
   const direct = isDirect(traits);
   const partners = hasPartners(traits);
-  const capitalAccounts = new Set(input.movements.map((m) => m.number));
+  // Loans and clearing accounts of the partners are debt, not capital.
+  const capitalAccounts = new Set(
+    input.movements.filter((m) => m.equity).map((m) => m.number),
+  );
   const missing: AccountShare[] = [];
   const undecided: AccountShare[] = [];
   const vat: AccountShare[] = [];
