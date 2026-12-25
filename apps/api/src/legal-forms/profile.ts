@@ -268,6 +268,21 @@ export function taxProperties(profile: {
   };
 }
 
+/** Which rules sort the bookings of a body into spheres; null: none do. With a
+ * balance sheet the result is taxed as a whole, as before. */
+export type SphereScheme = 'charitable' | 'separate_income';
+export function sphereScheme(profile: {
+  legal_form: string;
+  charitable: boolean;
+  profit_method: string;
+}): SphereScheme | null {
+  if (profile.charitable) return 'charitable';
+  return profile.profit_method !== 'balance' &&
+    profileForm(profile)?.separate_income
+    ? 'separate_income'
+    : null;
+}
+
 /** § 18 Abs. 2 UStG: usually quarterly. In the founding year and the year after
  * it is monthly (Satz 4); Satz 6 suspends that for 2021 to 2026. Above 9,000 EUR
  * of VAT in the previous year it is monthly as well; the user has to say so. */

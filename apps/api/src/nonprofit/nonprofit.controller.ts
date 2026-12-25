@@ -28,7 +28,6 @@ import {
 } from './dto';
 import { ReceiptsService } from './receipts.service';
 import { ReservesService } from './reserves.service';
-import { SPHERES } from './rules';
 import { SpheresService } from './spheres.service';
 
 /** Assigning a sphere is part of booking: same access as bookings. */
@@ -38,7 +37,7 @@ export class SpheresController {
 
   @Get()
   spheres() {
-    return { data: SPHERES };
+    return this.service.spheres();
   }
 
   @Get('bookings')

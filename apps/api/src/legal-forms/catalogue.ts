@@ -123,6 +123,7 @@ const BASE = {
   capital_below: null,
   minimum_capital_basis: null,
   charitable_possible: false,
+  separate_income: null,
   donation_issuer: null,
   corporate_tax_option_possible: false,
   in_formation_possible: false,
@@ -411,6 +412,7 @@ const NONPROFIT_BODY = {
   closing: CLOSING_NONE,
   letterhead: LETTER_NAME,
   charitable_possible: true,
+  separate_income: { members: true, economic_purpose: true },
   donation_issuer: 'body',
   liquidation_possible: true,
   liquidation: LIQUIDATION,
@@ -971,6 +973,7 @@ const FORMS: LegalForm[] = [
       'Initiative',
       'Ortsgruppe',
     ],
+    separate_income: { members: true, economic_purpose: false },
   },
   {
     ...NONPROFIT_BODY,
@@ -982,6 +985,7 @@ const FORMS: LegalForm[] = [
     // § 2 PartG; a party is never charitable (§ 55 Abs. 1 Nr. 1 Satz 3 AO).
     register: 'VR',
     charitable_possible: false,
+    separate_income: null,
     donation_issuer: 'party',
     activities: ['nonprofit'],
     profit_methods: [
@@ -1022,6 +1026,7 @@ const FORMS: LegalForm[] = [
     search: ['Stiftung', 'Stiftung bürgerlichen Rechts', 'Familienstiftung'],
     register: 'StiftR',
     capital: 'foundation',
+    separate_income: { members: false, economic_purpose: true },
     donation_issuer: 'foundation',
     organs: organs('Vorstand', 'Vorstand', null, null, 'possible'),
     partner_roles: [],
@@ -1034,6 +1039,8 @@ const FORMS: LegalForm[] = [
       'Ein Vermögen für einen festgelegten Zweck, das ein Treuhänder verwaltet.',
     search: ['Treuhandstiftung', 'unselbstständige Stiftung', 'Stiftung'],
     capital: 'foundation',
+    // § 3 Abs. 1 KStG: first settle who owns the income.
+    separate_income: null,
     donation_issuer: 'foundation',
     liquidation_possible: false,
     liquidation: null,

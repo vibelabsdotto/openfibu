@@ -7,6 +7,8 @@ import {
 } from './cash-profit';
 import type { EvaluatedQuestion } from './closing';
 import type { VatYear } from './forms';
+import { beneficiaryTax, type SeparateIncome } from './separate-income';
+import { amountOf, textOf } from './questions';
 import type { TaxMissing, TaxResult } from './taxes';
 import { workItems, type WorkDraft } from './work-items';
 import type { ItemFigure, ItemGroup, WorkItem } from './worklist';
@@ -34,9 +36,10 @@ export function cashWorkList(input: {
   questions: readonly EvaluatedQuestion[];
   vat: VatYear | null;
   issues: readonly TaxMissing[];
+  separate?: SeparateIncome;
 }): WorkItem[] {
   const { facts, profit, taxes } = input;
-  const { period, rules, charity, community } = facts;
+  const { period, rules, charity, community, body } = facts;
   const y = period.year;
   const base = 'openfibu closing';
   const enter = (kind: string) => `${base} input --year ${y} --kind ${kind}`;
@@ -290,6 +293,137 @@ export function cashWorkList(input: {
       command: `openfibu reserves --year ${y}`,
     });
   }
+  const { separate } = input;
+  if (body && separate) {
+    const questions = `${base} questions --year ${y}`;
+    add({
+      key: 'body',
+      group: 'check',
+      title: 'Voraussetzungen geprüft',
+      missing: issue('unsupported:'),
+      command: questions,
+    });
+    add({
+      key: 'spheres',
+      group: 'check',
+      title: 'Jede Buchung hat einen Bereich',
+      missing: issue('spheres_open'),
+      figures: body.spheres.map((s) => ({
+        label: s.label,
+        amount: s.income - s.expense,
+      })),
+      link: '/nonprofit',
+      command: `openfibu sphere bookings --year ${y}`,
+    });
+    const { capital, rental, other } = separate;
+    add({
+      key: 'income_kinds',
+      group: 'taxes',
+      title: 'Einkünfte getrennt',
+      figures: [
+        ...(body.business
+          ? [
+              {
+                label: 'Wirtschaftlicher Betrieb',
+                amount: profit?.surplus ?? 0,
+              },
+            ]
+          : []),
+        ...(capital.gross
+          ? [
+              { label: 'Zinsen', amount: capital.gross },
+              { label: 'Sparer-Pauschbetrag', amount: -capital.allowance },
+            ]
+          : []),
+        ...(rental.gross
+          ? [
+              { label: 'Miete', amount: rental.gross },
+              { label: 'Kosten der Vermietung', amount: -rental.costs },
+              { label: 'Abschreibung', amount: -rental.depreciation },
+            ]
+          : []),
+        ...(other.gross
+          ? [{ label: 'Sonstige Einkünfte', amount: other.income }]
+          : []),
+      ],
+      missing: issue(
+        'ideal_income',
+        'asset_',
+        'capital_loss',
+        'capital_tax_open',
+        'other_',
+        'rental_',
+        'depreciation_share',
+      ),
+      link: '/nonprofit',
+      command: `openfibu sphere report --year ${y}`,
+    });
+    if (!body.members) {
+      const endowment =
+        body.endowment ?? amountOf(facts.answers, 'endowment_amount');
+      add({
+        key: 'endowment',
+        group: 'filing',
+        title: 'Grundstockvermögen erhalten',
+        figures: [
+          { label: 'Vermögen am Jahresende', amount: body.net_assets },
+          ...(endowment === null
+            ? []
+            : [{ label: 'Grundstockvermögen', amount: endowment }]),
+        ],
+        confirm:
+          'Ist das Grundstockvermögen noch da (§ 83c BGB)? Prüfe auch den Wert von Gebäuden und Wertpapieren.',
+        command: questions,
+      });
+    }
+    if (textOf(facts.answers, 'foundation_kind') === 'family') {
+      const paid = amountOf(facts.answers, 'beneficiary_payments') ?? 0;
+      const due = beneficiaryTax(paid);
+      const state = textOf(facts.answers, 'beneficiary_tax');
+      add({
+        key: 'beneficiaries',
+        group: 'taxes',
+        title: 'Steuer auf Zahlungen an Begünstigte',
+        skip: paid ? null : 'Keine Zahlungen an Begünstigte.',
+        figures: paid
+          ? [
+              { label: 'Gezahlt', amount: paid },
+              { label: 'Kapitalertragsteuer 25 %', amount: due.tax },
+              { label: 'Solidaritätszuschlag', amount: due.solidarity },
+            ]
+          : [],
+        missing: !paid
+          ? []
+          : state === 'open'
+            ? [
+                'Melde die Kapitalertragsteuer in Mein ELSTER an und zahle sie. Fällig ist sie am 10. des Monats nach der Zahlung.',
+              ]
+            : state === 'unclear'
+              ? [
+                  'Kläre mit dem Finanzamt oder einer Steuerberatung, ob Kapitalertragsteuer anfällt (§ 20 Abs. 1 Nr. 9 EStG).',
+                ]
+              : [],
+        command: questions,
+      });
+      const day = textOf(facts.answers, 'replacement_tax_date');
+      add({
+        key: 'replacement_tax',
+        group: 'taxes',
+        title: 'Erbersatzsteuer vorgemerkt',
+        figures: day
+          ? [{ label: 'Stichtag', text: day.split('-').reverse().join('.') }]
+          : [],
+        // A reminder. OpenFibu does not calculate this tax.
+        ...(day && Number(day.slice(0, 4)) <= y + 1
+          ? {
+              confirm:
+                'Der Stichtag steht an. OpenFibu berechnet diese Steuer nicht. Sprich rechtzeitig mit einer Steuerberatung.',
+            }
+          : {}),
+        command: questions,
+      });
+    }
+  }
   if (community)
     add({
       key: 'statement',
@@ -348,7 +482,7 @@ export function cashWorkList(input: {
       title: 'Steuern berechnet',
       missing: issue('business_ended'),
     });
-  if (charity && rules.capital === 'association')
+  if (body ? body.members : charity && rules.capital === 'association')
     add({
       key: 'cash_audit',
       group: 'filing',

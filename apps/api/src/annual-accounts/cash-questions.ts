@@ -1,3 +1,4 @@
+import { FEDERAL_STATES } from '../legal-forms/federal-states';
 import type { Activity, IncomeTaxKind } from '../legal-forms/types';
 import { sharedQuestion, type Question } from './questions';
 
@@ -20,6 +21,29 @@ export interface CashContext {
   movable_rent: boolean;
   vat_periods_missing: boolean;
   vat_special_prepayment: boolean;
+  /** An association or foundation that is not charitable. */
+  body?: BodyContext | null;
+}
+
+export interface BodyContext {
+  members: boolean;
+  registered: boolean;
+  business: boolean;
+  fees: boolean;
+  interest: boolean;
+  withheld: boolean;
+  rent: boolean;
+  /** Income of the assets on accounts that do not say what it is. */
+  other: boolean;
+  /** What is left of it after the rent. */
+  services: boolean;
+  asset_costs: boolean;
+  family: boolean;
+  payments: boolean;
+  endowment_booked: boolean;
+  state_known: boolean;
+  /** The state law decides whether the yearly accounts are handed in. */
+  supervision: 'law' | 'request' | null;
 }
 
 interface CashQuestion extends Omit<Question, 'when'> {
@@ -34,6 +58,313 @@ const shared = (
 
 const taxed = (c: CashContext) => c.income_tax !== 'none';
 const later = (c: CashContext) => !c.founding_year;
+/** A body whose kinds of income are taxed one by one. */
+const body =
+  (test: (b: BodyContext, c: CashContext) => boolean = () => true) =>
+  (c: CashContext) =>
+    !!c.body && test(c.body, c);
+const foundation = body((b) => !b.members);
+
+/** Facts no booking shows. Most of them end in a case that is not built, see
+ * the refusals in separate-income.ts. */
+const BODY_QUESTIONS: readonly CashQuestion[] = [
+  {
+    key: 'foundation_kind',
+    group: 'company',
+    type: 'choice',
+    label: 'Was für eine Stiftung ist es?',
+    options: [
+      { value: 'general', label: 'Für einen allgemeinen Zweck' },
+      { value: 'family', label: 'Für eine Familie' },
+      { value: 'spending', label: 'Das Vermögen wird verbraucht' },
+    ],
+    used_in: '§ 80 Abs. 1 BGB, § 1 Abs. 1 Nr. 4 ErbStG',
+    when: foundation,
+  },
+  {
+    key: 'body_economic_purpose',
+    group: 'company',
+    type: 'yes_no',
+    label: 'Ist ein wirtschaftlicher Betrieb der Hauptzweck des Vereins?',
+    used_in: '§ 1 Abs. 1 Nr. 5 KStG, BFH I R 27/23',
+    when: body((b) => !b.registered),
+  },
+  {
+    key: 'body_exempt',
+    group: 'company',
+    type: 'yes_no',
+    label: 'Seid ihr ganz oder teilweise von der Steuer befreit?',
+    hint: 'Zum Beispiel als Berufsverband, Kasse oder Vermietungsverein. Auch, wenn sich das im Jahr geändert hat.',
+    used_in: '§ 5, § 13 KStG',
+    when: body(),
+  },
+  {
+    key: 'body_special_fees',
+    group: 'company',
+    type: 'yes_no',
+    label:
+      'Seid ihr ein Verein für Hausbesitzer, Mieter, Garten, Tierzucht, Fremdenverkehr oder Lohnsteuerhilfe?',
+    used_in: 'R 8.12, 8.13 KStR',
+    when: body((b) => b.members),
+  },
+  {
+    key: 'body_abroad',
+    group: 'year',
+    type: 'yes_no',
+    label: 'Gab es Sitz, Leitung oder Einkünfte im Ausland?',
+    used_in: '§ 1, § 2 KStG, § 34c EStG',
+    when: body(),
+  },
+  {
+    key: 'body_restructured',
+    group: 'year',
+    type: 'yes_no',
+    label: 'Wurdet ihr im Jahr aufgelöst, umgewandelt oder zusammengelegt?',
+    used_in: '§ 11 KStG',
+    when: body(),
+  },
+  {
+    key: 'body_farming',
+    group: 'year',
+    type: 'yes_no',
+    label: 'Gab es Land- oder Forstwirtschaft?',
+    used_in: 'Anlage ZVE Zeile 1',
+    when: body(),
+  },
+  {
+    key: 'body_holdings',
+    group: 'year',
+    type: 'yes_no',
+    label:
+      'Gehört euch ein Teil einer Personengesellschaft oder ab 10 % einer Kapitalgesellschaft?',
+    hint: 'Auch eine Organschaft zählt.',
+    used_in: '§ 8b, § 14 KStG',
+    when: body(),
+  },
+  {
+    key: 'capital_special',
+    group: 'year',
+    type: 'yes_no',
+    label:
+      'Gab es Fonds, ETF, Kryptowerte oder Verkäufe von Wertpapieren oder Grundstücken?',
+    used_in: '§ 20 Abs. 2, 6, § 23 EStG',
+    when: body(),
+  },
+  {
+    key: 'body_related',
+    group: 'year',
+    type: 'yes_no',
+    label:
+      'Bekamen Vorstand, Mitglieder, Stifter oder Angehörige Vorteile, die Fremde nicht bekommen?',
+    hint: 'Zum Beispiel günstige Miete oder ein Darlehen ohne Zinsen.',
+    used_in: '§ 8 Abs. 3 KStG',
+    when: body(),
+  },
+  {
+    key: 'several_businesses',
+    group: 'year',
+    type: 'yes_no',
+    label: 'Gab es mehrere wirtschaftliche Betriebe?',
+    used_in: 'Anlage GK',
+    when: body((b) => b.business),
+  },
+  {
+    key: 'bookkeeping_duty',
+    group: 'taxes',
+    type: 'yes_no',
+    label: 'Hat das Finanzamt euch aufgefordert, Bücher zu führen?',
+    used_in: '§ 141 AO',
+    when: body((b) => b.business),
+  },
+  {
+    key: 'fees_for_service',
+    group: 'year',
+    type: 'yes_no',
+    label: 'Bekommen Mitglieder für den Beitrag eine besondere Leistung?',
+    hint: 'Zum Beispiel Unterricht, Beratung oder Waren.',
+    used_in: '§ 8 Abs. 5 KStG, R 8.11 KStR',
+    when: body((b) => b.fees),
+  },
+  {
+    key: 'fees_vat',
+    group: 'taxes',
+    type: 'choice',
+    label: 'Wie behandelt ihr die Umsatzsteuer auf Mitgliedsbeiträge?',
+    hint: 'Das ist rechtlich offen: Die Finanzämter verlangen keine, der Bundesfinanzhof sieht es anders (V R 4/23). Ihr dürft derzeit wählen (BT-Drs. 21/8811).',
+    options: [
+      { value: 'untaxed', label: 'Ohne Umsatzsteuer' },
+      { value: 'taxed', label: 'Mit Umsatzsteuer' },
+    ],
+    used_in: 'Umsatzsteuererklärung',
+    when: body((b) => b.fees),
+  },
+  {
+    key: 'interest_net',
+    group: 'taxes',
+    type: 'yes_no',
+    label: 'Hat die Bank von den Zinsen Steuer abgezogen?',
+    hint: 'Es ist keine gebucht.',
+    used_in: 'Anlage WA Zeile 2, 3',
+    when: body((b) => b.interest && !b.withheld),
+  },
+  shared(
+    'creditable_capital_yields_tax',
+    body((b) => b.withheld),
+  ),
+  shared(
+    'creditable_capital_yields_solidarity',
+    body((b) => b.withheld),
+  ),
+  {
+    key: 'other_rent',
+    group: 'taxes',
+    type: 'amount',
+    label: 'Miete und Pacht auf anderen Konten',
+    hint: 'In der Vermögensverwaltung stehen Einnahmen, deren Konto nicht sagt, was sie sind. Wie viel davon ist Miete? Keine: 0.',
+    used_in: 'Anlage ZVE Zeile 12',
+    when: body((b) => b.other),
+  },
+  {
+    key: 'other_income',
+    group: 'taxes',
+    type: 'amount',
+    label: 'Überschuss aus den übrigen Einnahmen der Vermögensverwaltung',
+    hint: 'Nur gelegentliche Leistungen, nach Abzug ihrer Kosten. Unter 256 € bleiben sie steuerfrei.',
+    used_in: 'Anlage ZVE Zeile 16–16c, § 22 Nr. 3 EStG',
+    when: body((b) => b.services),
+  },
+  {
+    key: 'rental_costs',
+    group: 'taxes',
+    type: 'amount',
+    label: 'Ausgaben der Vermögensverwaltung, die zur Vermietung gehören',
+    hint: 'Ohne Abschreibung und ohne Kosten des Bankkontos. Keine: 0.',
+    used_in: 'Anlage ZVE Zeile 12, § 9 EStG',
+    when: body((b) => b.rent && b.asset_costs),
+  },
+  {
+    key: 'rental_depreciation',
+    group: 'taxes',
+    type: 'amount',
+    label: 'Abschreibung der vermieteten Gebäude im Jahr',
+    hint: 'Keine: 0.',
+    used_in: 'Anlage ZVE Zeile 12, § 7 EStG',
+    when: body((b) => b.rent),
+  },
+  {
+    key: 'rental_special',
+    group: 'year',
+    type: 'yes_no',
+    label:
+      'Vermietet ihr an eine Firma, die ihr selbst beherrscht, oder handelt ihr mit Grundstücken?',
+    used_in: '§ 15, § 21 EStG',
+    when: body((b) => b.rent),
+  },
+  {
+    key: 'body_tax_requested',
+    group: 'taxes',
+    type: 'yes_no',
+    label: 'Will das Finanzamt für dieses Jahr eine Steuererklärung?',
+    hint: 'Eine Aufforderung per Brief genügt.',
+    used_in: 'KSt 1, § 149 Abs. 1 AO',
+    when: body(),
+  },
+  {
+    key: 'purpose_report',
+    group: 'year',
+    type: 'text',
+    label: 'Was habt ihr im Jahr für den Stiftungszweck getan?',
+    hint: 'Ein paar Sätze für die Jahresrechnung.',
+    used_in: 'Jahresrechnung',
+    when: foundation,
+  },
+  {
+    key: 'endowment_amount',
+    group: 'year',
+    type: 'amount',
+    label: 'Grundstockvermögen am Jahresende',
+    hint: 'Das Vermögen, das die Stiftung dauerhaft behalten muss.',
+    used_in: 'Jahresrechnung, § 83c BGB',
+    when: body((b) => !b.members && !b.endowment_booked),
+  },
+  {
+    key: 'endowment_reduced',
+    group: 'year',
+    type: 'yes_no',
+    label: 'Ist das Grundstockvermögen kleiner geworden?',
+    detail: 'Warum, und wie wird es wieder aufgefüllt?',
+    used_in: 'Jahresrechnung, § 83c BGB',
+    when: foundation,
+  },
+  {
+    key: 'supervision_state',
+    group: 'company',
+    type: 'choice',
+    label: 'Welches Land beaufsichtigt die Stiftung?',
+    options: FEDERAL_STATES.map(({ key, label }) => ({ value: key, label })),
+    used_in: 'Frist der Stiftungsaufsicht',
+    when: body((b) => !b.members && !b.state_known),
+  },
+  {
+    key: 'supervision_requested',
+    group: 'company',
+    type: 'yes_no',
+    label: 'Will die Stiftungsaufsicht die Jahresrechnung sehen?',
+    hint: 'Nach dem Gesetz eures Landes muss sie das verlangen.',
+    used_in: 'Stiftungsaufsicht',
+    when: body((b) => b.supervision === 'request'),
+  },
+  {
+    key: 'supervision_due',
+    group: 'company',
+    type: 'date',
+    label: 'Andere Frist der Stiftungsaufsicht',
+    hint: 'Nur wenn Satzung oder Behörde einen anderen Tag nennen.',
+    used_in: 'Stiftungsaufsicht',
+    optional: true,
+    when: body((b) => b.supervision !== null),
+  },
+  {
+    key: 'beneficiary_payments',
+    group: 'year',
+    type: 'amount',
+    label: 'Zahlungen an Begünstigte im Jahr',
+    hint: 'Voller Betrag vor Abzug der Steuer. Keine: 0.',
+    used_in: 'Kapitalertragsteuer, § 43 Abs. 1 Nr. 7a EStG',
+    when: body((b) => b.family),
+  },
+  {
+    key: 'beneficiaries_abroad',
+    group: 'year',
+    type: 'yes_no',
+    label: 'Leben Empfänger im Ausland?',
+    used_in: 'Kapitalertragsteuer',
+    when: body((b) => b.payments),
+  },
+  {
+    key: 'beneficiary_tax',
+    group: 'taxes',
+    type: 'choice',
+    label: 'Ist die Kapitalertragsteuer auf diese Zahlungen angemeldet?',
+    hint: 'Sie ist bis zum 10. des nächsten Monats fällig (§ 44 Abs. 1 EStG).',
+    options: [
+      { value: 'declared', label: 'Ja, angemeldet und bezahlt' },
+      { value: 'open', label: 'Noch nicht' },
+      { value: 'unclear', label: 'Unklar, ob sie anfällt' },
+    ],
+    used_in: 'Kapitalertragsteuer-Anmeldung',
+    when: body((b) => b.payments),
+  },
+  {
+    key: 'replacement_tax_date',
+    group: 'taxes',
+    type: 'date',
+    label: 'Nächster Stichtag der Erbersatzsteuer',
+    hint: 'Alle 30 Jahre ab dem Tag, an dem das erste Vermögen übertragen wurde.',
+    used_in: '§ 1 Abs. 1 Nr. 4, § 9 Abs. 1 Nr. 4 ErbStG',
+    when: body((b) => b.family),
+  },
+];
 
 const CASH_QUESTIONS: readonly CashQuestion[] = [
   shared('tax_number', taxed, {
@@ -88,7 +419,7 @@ const CASH_QUESTIONS: readonly CashQuestion[] = [
   shared('gifts', (c) => c.euer, { used_in: 'Anlage EÜR Zeile 63' }),
   shared('artists', (c) => c.euer),
   shared('relocation', (c) => c.trade_tax),
-  shared('tax_statement', (c) => c.trade_tax, {
+  shared('tax_statement', (c) => c.trade_tax || !!c.body, {
     used_in: 'GewSt 1 A Zeile 21',
   }),
   shared('cross_border_arrangement', (c) => c.trade_tax),
@@ -222,7 +553,7 @@ const CASH_QUESTIONS: readonly CashQuestion[] = [
     type: 'text',
     label: 'Bezeichnung des wirtschaftlichen Geschäftsbetriebs',
     used_in: 'Anlage GK Zeile 1',
-    when: (c) => c.charitable && c.taxable_body,
+    when: (c) => (c.charitable && c.taxable_body) || !!c.body?.business,
   },
   {
     key: 'business_depreciation',
@@ -231,7 +562,9 @@ const CASH_QUESTIONS: readonly CashQuestion[] = [
     label: 'Abschreibung, die auf den wirtschaftlichen Betrieb entfällt',
     hint: 'Anteil der gebuchten Abschreibung. Keine: 0.',
     used_in: 'Anlage EÜR Zeile 34',
-    when: (c) => c.charitable && c.taxable_body && c.depreciation,
+    when: (c) =>
+      ((c.charitable && c.taxable_body) || !!c.body?.business) &&
+      c.depreciation,
   },
   {
     key: 'flat_profit',
@@ -242,7 +575,11 @@ const CASH_QUESTIONS: readonly CashQuestion[] = [
     used_in: 'Anlage GK Zeile 28–37',
     when: (c) => c.charitable && c.taxable_body,
   },
-  shared('corporate_loss_carryforward', (c) => c.taxable_body && later(c)),
+  ...BODY_QUESTIONS,
+  shared(
+    'corporate_loss_carryforward',
+    (c) => (c.taxable_body || !!c.body) && later(c),
+  ),
   shared('corporate_donation_carryforward', (c) => c.taxable_body && later(c)),
   shared(
     'trade_donation_carryforward',

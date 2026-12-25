@@ -109,8 +109,11 @@ export type AnnualLoad =
 export function annualSupport(
   profile: CompanyProfile,
   form: LegalForm,
+  profiles: CompanyProfile[],
+  range: FiscalYear,
 ): AnnualUnsupported | null {
-  if (profile.profit_method !== 'balance') return cashSupport(profile, form);
+  if (profile.profit_method !== 'balance')
+    return cashSupport(profile, form, profiles, range);
   if (form.capital === 'mutual')
     return unsupported(
       'insurance_unsupported',
@@ -196,7 +199,7 @@ export class AnnualService {
         'no_profile',
         `Für ${key.year} ist keine Unternehmensform eingetragen.`,
       );
-    const reason = annualSupport(profile, form);
+    const reason = annualSupport(profile, form, profiles, range);
     if (reason) return reason;
     if (profile.profit_method !== 'balance') {
       if (assessmentOf(profiles, range).years.length > 1)
@@ -910,6 +913,9 @@ export class AnnualService {
       'business',
       'business_name',
       'statute_date',
+      'foundation_kind',
+      'supervision_state',
+      'replacement_tax_date',
     ]) {
       const value = answers[key];
       if (typeof value === 'string' && value) known[key] = value;

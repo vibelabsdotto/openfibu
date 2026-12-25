@@ -151,6 +151,14 @@ const CHARITABLE_RESERVES = [
   need(2037, 'Wiederbeschaffungsrücklage'),
 ];
 
+/** Interest, rent and withheld tax are told apart by their account. */
+const SEPARATE_INCOME = [
+  need(4860, 'Einnahmen aus Vermietung und Verpachtung'),
+  need(7100, 'Sonstige Zinsen und ähnliche Erträge'),
+  need(7630, 'Kapitalertragsteuer 25 %'),
+  need(7633, 'Solidaritätszuschlag auf Kapitalertragsteuer'),
+];
+
 const BY_CAPITAL: Record<LegalForm['capital'], AccountNeed[]> = {
   owner: [need(7800, 'Ergebnis des Inhabers')],
   partners: PARTNER_APPROPRIATION,
@@ -238,9 +246,10 @@ const SILENT = [
 export function requiredAccounts(
   form: LegalForm,
   partners: readonly PartnerAccountFacts[],
-  options: { charitable?: boolean } = {},
+  options: { charitable?: boolean; separate_income?: boolean } = {},
 ): AccountNeed[] {
   const needs = [...BY_CAPITAL[form.capital]];
+  if (options.separate_income) needs.push(...SEPARATE_INCOME);
   if (
     options.charitable &&
     !['association', 'foundation'].includes(form.capital)

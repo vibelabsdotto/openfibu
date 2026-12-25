@@ -1,13 +1,18 @@
-import { deDate, type ReportSection } from '../common/report-output';
+import {
+  deDate,
+  type ReportDocument,
+  type ReportSection,
+} from '../common/report-output';
 import type { AssetScheduleRow } from './asset-schedule';
 import type { CashFacts, NamedReport } from './cash-closing';
 import type { CashProfit, PartnerResult } from './cash-profit';
 import type { ClosingCompany, ClosingPeriod } from './closing';
-import { textOf, type Answers } from './questions';
+import { amountOf, detailKey, textOf, yesNo, type Answers } from './questions';
+import type { BodyFacts, SeparateIncome } from './separate-income';
 
 /** Papers that stay with the company or go to its members. */
 export function cashReports(
-  facts: Pick<CashFacts, 'overview' | 'charity' | 'community'>,
+  facts: Pick<CashFacts, 'overview' | 'charity' | 'community' | 'body'>,
   closing: {
     period: ClosingPeriod;
     company: ClosingCompany;
@@ -15,10 +20,11 @@ export function cashReports(
     asset_schedule: { rows: AssetScheduleRow[]; total: AssetScheduleRow };
     partners: PartnerResult[];
     answers: Answers;
+    separate?: SeparateIncome;
   },
 ): NamedReport[] {
   const { period, company, asset_schedule, partners, answers } = closing;
-  const { overview, charity, community } = facts;
+  const { overview, charity, community, body } = facts;
   const base = {
     issuer: company.name,
     subtitle: `${deDate(period.from)} bis ${deDate(period.to)}, alle Beträge in Euro`,
@@ -91,6 +97,7 @@ export function cashReports(
       },
     });
   }
+  if (body) reports.push(...bodyReports(body, closing, base));
   if (community) reports.push(...community.reports);
   if (overview) {
     const part = (
@@ -209,6 +216,147 @@ export function cashReports(
           },
         ],
       },
+    });
+  return reports;
+}
+
+/** Account to the members or yearly accounts of the foundation, and how the
+ * kinds of income were worked out. */
+function bodyReports(
+  body: BodyFacts,
+  {
+    company,
+    period,
+    answers,
+    profit,
+    separate,
+  }: Parameters<typeof cashReports>[1],
+  base: Pick<ReportDocument, 'issuer' | 'subtitle'>,
+): NamedReport[] {
+  const endowment = body.endowment ?? amountOf(answers, 'endowment_amount');
+  const reduced = yesNo(answers, 'endowment_reduced');
+  const foundation: ReportSection[] = body.members
+    ? []
+    : [
+        {
+          heading: 'Grundstockvermögen (§ 83c BGB)',
+          columns: ['Posten', 'Betrag'],
+          rows: [
+            { cells: ['Grundstockvermögen', endowment ?? 0] },
+            { cells: ['Umschichtungsrücklage', body.exchange_reserve] },
+            {
+              cells: [
+                'Übriges Vermögen',
+                body.net_assets - (endowment ?? 0) - body.exchange_reserve,
+              ],
+            },
+            { cells: ['Reinvermögen', body.net_assets], strong: true },
+          ],
+          note:
+            reduced === true
+              ? `Das Grundstockvermögen ist kleiner geworden. ${textOf(answers, detailKey('endowment_reduced'))}`
+              : reduced === false
+                ? 'Das Grundstockvermögen ist erhalten.'
+                : undefined,
+        },
+        {
+          heading: 'Erfüllung des Stiftungszwecks',
+          columns: ['Tätigkeiten im Jahr'],
+          rows: textOf(answers, 'purpose_report')
+            .split(/\n+/)
+            .map((line) => ({ cells: [line] })),
+        },
+      ];
+  const reports: NamedReport[] = [
+    {
+      name: body.members ? 'rechenschaftsbericht.pdf' : 'jahresrechnung.pdf',
+      label: `${body.members ? 'Rechenschaftsbericht' : 'Jahresrechnung'} zum Unterschreiben`,
+      report: {
+        ...body.report,
+        sections: [
+          ...body.report.sections,
+          ...foundation,
+          {
+            heading: 'Unterschriften',
+            columns: ['Name', 'Datum und Unterschrift'],
+            rows: [
+              ...(company.managers.length ? company.managers : ['Vorstand']),
+              ...(body.members ? ['Kassenprüfer'] : []),
+            ].map((name) => ({ cells: [name, ''] })),
+          },
+        ],
+      },
+    },
+  ];
+  if (!separate) return reports;
+  const { capital, rental, other } = separate;
+  const part = (
+    heading: string,
+    applies: boolean,
+    rows: Array<[string, number]>,
+    result: [string, number],
+  ): ReportSection[] =>
+    applies
+      ? [
+          {
+            heading,
+            columns: ['Posten', 'Betrag'],
+            rows: [
+              ...rows.map((cells) => ({ cells })),
+              { cells: result, strong: true },
+            ],
+          },
+        ]
+      : [];
+  const sections = [
+    ...part(
+      'Wirtschaftlicher Betrieb (§ 15 EStG)',
+      body.business && !!profit,
+      [
+        ['Betriebseinnahmen', profit?.income ?? 0],
+        ['Betriebsausgaben', -(profit?.expenses ?? 0) || 0],
+      ],
+      ['Überschuss', profit?.surplus ?? 0],
+    ),
+    ...part(
+      'Kapitalvermögen (§ 20 EStG)',
+      capital.gross !== 0,
+      [
+        ['Zinsen', capital.gross],
+        ['Sparer-Pauschbetrag', -capital.allowance || 0],
+      ],
+      ['Einkünfte', capital.income],
+    ),
+    ...part(
+      'Vermietung und Verpachtung (§ 21 EStG)',
+      rental.gross !== 0,
+      [
+        ['Miete und Pacht', rental.gross],
+        ['Kosten', -rental.costs || 0],
+        ['Abschreibung', -rental.depreciation || 0],
+      ],
+      ['Einkünfte', rental.income],
+    ),
+    ...part(
+      'Sonstige Einkünfte (§ 22 Nr. 3 EStG)',
+      other.gross !== 0,
+      [['Überschuss', other.result]],
+      ['Einkünfte', other.income],
+    ),
+    ...(body.fees
+      ? part(
+          'Bleibt außer Ansatz (§ 8 Abs. 5 KStG)',
+          true,
+          [],
+          ['Mitgliedsbeiträge', body.fees],
+        )
+      : []),
+  ];
+  if (sections.length)
+    reports.push({
+      name: 'einkuenfte.pdf',
+      label: 'Einkünfte je Art',
+      report: { ...base, title: `Einkünfte ${period.year}`, sections },
     });
   return reports;
 }

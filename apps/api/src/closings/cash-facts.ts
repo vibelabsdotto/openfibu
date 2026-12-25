@@ -17,11 +17,13 @@ import {
 import {
   addDays,
   type fiscalYearRange,
+  sphereScheme,
   taxProperties,
 } from '../legal-forms/profile';
 import type { LegalForm } from '../legal-forms/types';
 import { CommunityService } from '../members/community.service';
 import { toMinor } from '../money';
+import { bodyFacts } from '../nonprofit/body-facts';
 import { ReservesService } from '../nonprofit/reserves.service';
 import {
   BUSINESS_LIMIT,
@@ -86,6 +88,9 @@ const EUER_ISSUES: Record<string, string> = {
     'Einer Monatsrechnung fehlt das Erlöskonto.',
 };
 
+/** Without a business there is no trade tax return. */
+const TRADE_TAX_FACTS = new Set(['municipality', 'trade_tax_rate']);
+
 const counted = (messages: readonly string[]) =>
   [...new Set(messages)].map((message) => ({
     message,
@@ -140,31 +145,47 @@ export async function cashFacts(input: CashInput): Promise<CashFacts> {
   const charity = profile.charitable
     ? await charityFacts(input, spheres, legalForms)
     : null;
-  const taxable = charity
-    ? charity.facts.years.find((y) => y.year === year)!.business >
-      BUSINESS_LIMIT
-    : tax.income_tax !== 'none';
+  const separate =
+    sphereScheme(profile) === 'separate_income'
+      ? await bodyFacts(
+          spheres,
+          bilanz,
+          await legalForms.profiles(),
+          spheres.range(await legalForms.profiles(), year),
+        )
+      : null;
+  const taxable = separate
+    ? separate.facts.business
+    : charity
+      ? charity.facts.years.find((y) => y.year === year)!.business >
+        BUSINESS_LIMIT
+      : tax.income_tax !== 'none';
   let own: Awaited<ReturnType<EuerService['getEuer']>> | null = null;
-  if (taxable && charity && profile.profit_method === 'euer') {
-    own = await euer.getEuer(year, charity.business);
-    if (charity.unsupported)
+  const part = charity ?? separate;
+  if (part && ((taxable && profile.profit_method === 'euer') || separate)) {
+    if (taxable && profile.profit_method === 'euer')
+      own = await euer.getEuer(year, part.business);
+    if (part.unsupported)
       issues.push(
-        ...Array<string>(charity.unsupported).fill(
+        ...Array<string>(part.unsupported).fill(
           'Eine Monatsrechnung ist keinem Bereich zugeordnet und fehlt im Bericht.',
         ),
       );
-  } else if (taxable && !charity) own = all;
+  } else if (taxable && !part) own = all;
 
   return {
     ...shared,
     company_issues: [
-      ...shared.company_issues,
+      ...shared.company_issues.filter(
+        (i) => !separate || taxable || !TRADE_TAX_FACTS.has(i.code),
+      ),
       ...(taxable && !own
         ? [
             {
               code: 'profit_method',
-              message:
-                'Der wirtschaftliche Geschäftsbetrieb liegt über 50.000 €. Er braucht eine EÜR. Wähle sie in den Einstellungen.',
+              message: separate
+                ? 'Der wirtschaftliche Betrieb braucht eine EÜR. Wähle sie in den Einstellungen.'
+                : 'Der wirtschaftliche Geschäftsbetrieb liegt über 50.000 €. Er braucht eine EÜR. Wähle sie in den Einstellungen.',
             },
           ]
         : []),
@@ -217,6 +238,7 @@ export async function cashFacts(input: CashInput): Promise<CashFacts> {
     })),
     asset_groups: (inputs.account_positions ?? {}) as Record<string, string>,
     charity: charity?.facts ?? null,
+    ...(separate ? { body: separate.facts } : {}),
     community:
       form.capital === 'community'
         ? await communityFacts(

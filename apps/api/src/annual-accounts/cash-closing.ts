@@ -6,6 +6,7 @@ import type {
   CapitalKind,
   IncomeTaxKind,
 } from '../legal-forms/types';
+import { supervisionRule } from '../legal-forms/foundation-supervision';
 import {
   assetSchedule,
   type AssetFacts,
@@ -18,6 +19,7 @@ import {
   ownerForm,
   type CashFormInput,
 } from './cash-forms';
+import { separateTaxForm } from './body-forms';
 import { cashPackages } from './cash-packages';
 import {
   assetRegister,
@@ -32,7 +34,11 @@ import {
   type PartnerBasis,
   type PartnerResult,
 } from './cash-profit';
-import { cashQuestions, type CashContext } from './cash-questions';
+import {
+  cashQuestions,
+  type BodyContext,
+  type CashContext,
+} from './cash-questions';
 import { cashReports } from './cash-reports';
 import { cashWorkList } from './cash-worklist';
 import type {
@@ -43,9 +49,19 @@ import type {
 import { tradeTaxForm, vatForm, type FormSet, type VatYear } from './forms';
 import type { SubmissionPackage } from './packages';
 import {
+  hasIncome,
+  NO_BUSINESS,
+  refusals,
+  separateIncome,
+  withTaxes,
+  type BodyFacts,
+  type SeparateIncome,
+} from './separate-income';
+import {
   amountOf,
   answered,
   partnerQuestion,
+  textOf,
   yesNo,
   type Answers,
 } from './questions';
@@ -58,6 +74,12 @@ import type { StoredItem, WorkItem } from './worklist';
 export const CASH_CLOSING_VERSION = 'cash-closing-v1';
 
 const EUR = 10_000;
+/** Tax the bank keeps back from interest. */
+const WITHHELD_ANSWERS = {
+  '7630': 'creditable_capital_yields_tax',
+  '7633': 'creditable_capital_yields_solidarity',
+};
+const WITHHELD = new Set(Object.keys(WITHHELD_ANSWERS));
 
 /** What the catalogue and the profile say, never the name of a legal form. */
 export interface CashRules {
@@ -165,6 +187,8 @@ export interface CashFacts {
   partner_amounts: PartnerAmount[] | null;
   asset_groups: Record<string, string>;
   charity: CharityFacts | null;
+  /** An association or foundation that is not charitable; absent otherwise. */
+  body?: BodyFacts;
   community: CommunityFacts | null;
   items: StoredItem[];
   submitted: string[];
@@ -184,6 +208,8 @@ export interface CashClosing {
   partners: PartnerResult[];
   taxes: TaxResult | null;
   charity: Omit<CharityFacts, 'report'> | null;
+  /** Only for an association or foundation that is not charitable. */
+  body?: Omit<BodyFacts, 'report'> & { separate: SeparateIncome };
   community: Omit<CommunityFacts, 'reports'> | null;
   questions: EvaluatedQuestion[];
   answers: Answers;
@@ -213,16 +239,18 @@ export const isCashClosing = (closing: object): closing is CashClosing =>
 export function composeCashClosing(facts: CashFacts): CashClosing {
   const { period, rules, answers, company } = facts;
   const corporate = rules.income_tax === 'corporate';
-  const { charity } = facts;
+  const { charity, body } = facts;
+  // The business is only a part: its own bookings, not those of everything.
+  const part = charity !== null || !!body;
   const form = facts.euer?.form ?? null;
   const accounts = facts.euer?.accounts ?? [];
   const names = new Map(Object.entries(facts.asset_names));
   const schedule = assetSchedule(facts.assets, period, names);
   const register = assetRegister(schedule.rows, facts.asset_groups);
 
-  // A business within a charitable body: its share of the depreciation is not
+  // A business within an association or foundation: its share of the depreciation is not
   // in any booking, so it comes from a question.
-  const businessDepreciation = charity
+  const businessDepreciation = part
     ? (amountOf(answers, 'business_depreciation') ?? 0)
     : 0;
   const booked: Pick<EuerForm, 'lines'> | null =
@@ -279,7 +307,7 @@ export function composeCashClosing(facts: CashFacts): CashClosing {
         'interest_4a',
         'Über 2.050 € Schuldzinsen: Trage den nicht abziehbaren Teil ein (§ 4 Abs. 4a EStG). Sind keine betroffen, 0 €.',
       );
-    if (!charity && profit) {
+    if (!part && profit) {
       if (register.open.length)
         missing(
           'asset_groups_open',
@@ -328,7 +356,8 @@ export function composeCashClosing(facts: CashFacts): CashClosing {
   const special = amounts.reduce((a, p) => a + p.special, 0);
 
   // -- taxes -----------------------------------------------------------------
-  const taxable = corporate && facts.euer !== null;
+  const separate = body && separateIncome(body, answers);
+  const taxable = corporate && (body ? hasIncome(body) : facts.euer !== null);
   const trade =
     rules.trade_tax === 'yes' ||
     (rules.trade_tax === 'economic_only' && facts.euer !== null);
@@ -337,6 +366,36 @@ export function composeCashClosing(facts: CashFacts): CashClosing {
       (a) =>
         Number(a.account) >= from && Number(a.account) <= to && a.amount !== 0,
     );
+  const family = textOf(answers, 'foundation_kind') === 'family';
+  const supervision =
+    body && !body.members
+      ? supervisionRule(
+          body.federal_state ?? textOf(answers, 'supervision_state'),
+          family,
+        )
+      : null;
+  const bodyContext: BodyContext | null =
+    body && separate
+      ? {
+          members: body.members,
+          registered: body.registered,
+          business: body.business,
+          fees: body.fees !== 0,
+          interest: separate.income.capital.gross > 0,
+          withheld: body.taxes.some((a) => WITHHELD.has(a.account)),
+          rent: separate.income.rental.gross !== 0,
+          other: body.other.length > 0,
+          services:
+            amountOf(answers, 'other_rent') !== null &&
+            separate.income.other.gross !== 0,
+          asset_costs: body.asset_costs.length > 0,
+          family,
+          payments: (amountOf(answers, 'beneficiary_payments') ?? 0) > 0,
+          endowment_booked: body.endowment !== null,
+          state_known: body.federal_state !== null,
+          supervision: supervision?.duty ?? null,
+        }
+      : null;
   const context: CashContext = {
     income_tax: rules.income_tax,
     activity: rules.activity,
@@ -344,10 +403,16 @@ export function composeCashClosing(facts: CashFacts): CashClosing {
     euer: facts.euer !== null,
     charitable: charity !== null,
     taxable_body: taxable,
-    corporate_loss: (profit?.surplus ?? 0) < 0,
+    corporate_loss:
+      (separate?.steps ?? []).reduce(
+        (n, s) => n + s.amount,
+        profit?.surplus ?? 0,
+      ) < 0,
     trade_tax: trade,
     vehicles: register.groups.some((g) => g.group === 'vehicle'),
-    depreciation: register.groups.some((g) => g.depreciation !== 0),
+    depreciation: body
+      ? schedule.total.depreciation_year !== 0
+      : register.groups.some((g) => g.depreciation !== 0),
     property_tax: expense(7680),
     movable_rent: expense(6498) || expense(6560) || expense(6833, 6840),
     vat_periods_missing:
@@ -356,6 +421,7 @@ export function composeCashClosing(facts: CashFacts): CashClosing {
       facts.vat_status === 'regular' &&
       facts.vat !== null &&
       facts.vat_special_prepayment,
+    body: bodyContext,
   };
   const questions = [
     ...cashQuestions(context),
@@ -367,25 +433,58 @@ export function composeCashClosing(facts: CashFacts): CashClosing {
     answered: answered(q, answers),
   }));
 
+  if (separate) {
+    issues.push(
+      ...refusals(answers, new Set(questions.map((q) => q.key))),
+      ...separate.missing,
+    );
+    for (const [account, key] of Object.entries(WITHHELD_ANSWERS)) {
+      const booked = body.taxes
+        .filter((a) => a.account === account)
+        .reduce((n, a) => n + a.amount, 0);
+      if (bodyContext!.withheld && (amountOf(answers, key) ?? 0) > booked)
+        missing(
+          `capital_tax_open:${account}`,
+          `Die Steuerbescheinigung nennt mehr, als auf ${account} gebucht ist. Buche die Zinsen in voller Höhe und die einbehaltene Steuer auf ${account}.`,
+        );
+    }
+    const used = businessDepreciation + separate.income.rental.depreciation;
+    if (used > schedule.total.depreciation_year)
+      missing(
+        'depreciation_share',
+        'Es ist weniger Abschreibung gebucht, als ihr für Betrieb und Vermietung angebt. Lege die Anlagen an und buche ihre Abschreibung.',
+      );
+  }
+
   let taxes: TaxResult | null = null;
-  if (profit && form && (taxable || trade)) {
+  // Without a business there is no Anlage EÜR, but interest and rent count.
+  const statements =
+    profit && form
+      ? cashStatements(accounts, form)
+      : body && !facts.euer
+        ? NO_BUSINESS
+        : null;
+  if (statements && (taxable || trade || body)) {
     const own = (key: string) => (taxable ? amountOf(answers, key) : 0);
     const computed = corporateTaxes({
       year: period.year,
       founding_year: period.founding_year,
-      statements: cashStatements(accounts, form),
+      statements: withTaxes(statements, body?.taxes ?? []),
+      other_income: separate?.steps,
       frozen_rules: facts.frozen_tax_rules,
       trade_tax_rate: trade ? facts.trade_tax_rate : 0,
       corporate_tax_allowance: rules.allowances.corporate,
       trade_tax_allowance: rules.allowances.trade,
-      corporate_loss_carryforward: own('corporate_loss_carryforward'),
+      corporate_loss_carryforward: body
+        ? amountOf(answers, 'corporate_loss_carryforward')
+        : own('corporate_loss_carryforward'),
       trade_loss_carryforward: trade
         ? amountOf(answers, 'trade_loss_carryforward')
         : 0,
       corporate_loss_carryback: own('corporate_loss_carryback'),
       hidden_distributions: 0,
       balance_adjustments: [
-        ...profit.adjustments,
+        ...(profit?.adjustments ?? []),
         ...(businessDepreciation
           ? [
               {
@@ -408,8 +507,12 @@ export function composeCashClosing(facts: CashFacts): CashClosing {
       trade_donation_carryforward: trade
         ? own('trade_donation_carryforward')
         : 0,
-      creditable_capital_yields_tax: null,
-      creditable_capital_yields_solidarity: null,
+      creditable_capital_yields_tax: body
+        ? amountOf(answers, 'creditable_capital_yields_tax')
+        : null,
+      creditable_capital_yields_solidarity: body
+        ? amountOf(answers, 'creditable_capital_yields_solidarity')
+        : null,
       // The Anlage EÜR lists this account as not deductible.
       ambiguous_accounts: { '6845': 'not_deductible' },
       electric_rent: context.movable_rent
@@ -444,8 +547,13 @@ export function composeCashClosing(facts: CashFacts): CashClosing {
         message:
           'Der geschätzte Gewinn nach § 64 Abs. 5 und 6 AO wird noch nicht berechnet.',
       });
-    const expected = (corporate ? profit.surplus : profit.profit) + special;
-    if (!form.open.length && computed.corporate.income !== expected)
+    const result =
+      (profit ? (corporate ? profit.surplus : profit.profit) : 0) + special;
+    const expected = (separate?.steps ?? []).reduce(
+      (n, s) => n + s.amount,
+      result,
+    );
+    if (!form?.open.length && computed.corporate.income !== expected)
       unsupported.push({
         code: 'income_check',
         message:
@@ -457,6 +565,7 @@ export function composeCashClosing(facts: CashFacts): CashClosing {
     if (
       taxable &&
       rules.capital === 'public' &&
+      profit &&
       (profit.surplus > 30_000 * EUR || profit.income > 350_000 * EUR)
     )
       unsupported.push({
@@ -475,7 +584,7 @@ export function composeCashClosing(facts: CashFacts): CashClosing {
     income_tax: rules.income_tax,
     answers,
     profit,
-    register: charity ? { ...register, groups: [], open: [] } : register,
+    register: part ? { ...register, groups: [], open: [] } : register,
     withdrawals: facts.withdrawals,
     contributions: facts.contributions,
     partners: shares ?? [],
@@ -501,12 +610,20 @@ export function composeCashClosing(facts: CashFacts): CashClosing {
     ...(rules.income_tax === 'partners' ? [assessmentForm(input)] : []),
     ...(corporate
       ? [
-          bodyTaxForm({
-            ...input,
-            taxes,
-            charity,
-            allowance: rules.allowances.corporate,
-          }),
+          body && separate
+            ? separateTaxForm({
+                ...input,
+                taxes,
+                body,
+                separate: separate.income,
+                allowance: rules.allowances.corporate,
+              })
+            : bodyTaxForm({
+                ...input,
+                taxes,
+                charity,
+                allowance: rules.allowances.corporate,
+              }),
         ]
       : []),
     ...(trade && taxes && form
@@ -549,6 +666,7 @@ export function composeCashClosing(facts: CashFacts): CashClosing {
     questions,
     vat,
     issues,
+    separate: separate?.income,
   });
   const accountsReady = items.every((i) => i.status !== 'open');
   const packages = cashPackages({
@@ -558,6 +676,7 @@ export function composeCashClosing(facts: CashFacts): CashClosing {
     trade,
     profit,
     accounts_ready: accountsReady,
+    supervision,
   });
   const strip = <T extends object, K extends keyof T>(
     value: T | null,
@@ -588,6 +707,9 @@ export function composeCashClosing(facts: CashFacts): CashClosing {
     contributions: facts.contributions,
     taxes,
     charity: strip(charity, 'report'),
+    ...(body && separate
+      ? { body: { ...strip(body, 'report')!, separate: separate.income } }
+      : {}),
     community: strip(facts.community, 'reports'),
     questions,
     entries: facts.entries,
@@ -596,7 +718,7 @@ export function composeCashClosing(facts: CashFacts): CashClosing {
     items,
     forms,
     packages,
-    reports: cashReports(facts, base),
+    reports: cashReports(facts, { ...base, separate: separate?.income }),
     signature: charity
       ? {
           label: 'Kassenbericht',
@@ -604,7 +726,21 @@ export function composeCashClosing(facts: CashFacts): CashClosing {
           text: 'Drucke den Kassenbericht. Vorstand und Kassenprüfer unterschreiben, dann hochladen.',
           document: 'kassenbericht.pdf',
         }
-      : null,
+      : body
+        ? body.members
+          ? {
+              label: 'Rechenschaftsbericht',
+              title: 'Rechenschaftsbericht unterschreiben und ablegen',
+              text: 'Drucke den Rechenschaftsbericht. Der Vorstand unterschreibt, dann hochladen.',
+              document: 'rechenschaftsbericht.pdf',
+            }
+          : {
+              label: 'Jahresrechnung',
+              title: 'Jahresrechnung unterschreiben und ablegen',
+              text: 'Drucke die Jahresrechnung. Der Vorstand unterschreibt, dann hochladen.',
+              document: 'jahresrechnung.pdf',
+            }
+        : null,
     accounts_ready: accountsReady,
     submission_ready:
       accountsReady && packages.every((p) => !p.needed || p.ready),
@@ -628,6 +764,7 @@ export function cashClosingFacts(c: CashClosing): Record<string, unknown> {
     partners: c.partners,
     taxes: c.taxes,
     charity: c.charity,
+    body: c.body,
     community: c.community,
     answers: c.answers,
     entries: c.entries,
