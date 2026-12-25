@@ -14,6 +14,7 @@ import {
   type ReportDocument,
   type ReportSection,
 } from '../common/report-output';
+import { MEMBER_CONTRIBUTION_SKR04 } from '../common/tax-cases';
 import { currentTenant, tenantId } from '../common/tenant';
 import { DatabaseService } from '../database/database.service';
 import {
@@ -93,6 +94,8 @@ const yearRange = (year: number) => ({
   to: `${year}-12-31`,
 });
 const RESERVE_ACCOUNT = '4094';
+/** Number of a fee run item: with VAT its income stands on 4400 or 4300. */
+const FEE_ITEM = /^BL-[0-9A-F]{8}-[0-9A-F]+$/;
 
 /** Wirtschaftsplan, Jahresabrechnung and Vermögensbericht (§ 28 WEG). */
 @Injectable()
@@ -186,7 +189,9 @@ export class CommunityService {
     );
   }
 
-  /** Costs and reserve contributions of the year as booked. */
+  /** Costs, other income and reserve contributions of the year as booked.
+   * The statement holds income as well (§ 28 Abs. 2 Satz 2 WEG): interest or
+   * rent lower the costs. What the owners pay in is no such income. */
   private async ledger(exec: DbExecutor, year: number) {
     const { from, to } = yearRange(year);
     const { facts } = await ledgerFacts(exec, from, to, true);
@@ -204,12 +209,33 @@ export class CommunityService {
         sum.tax += f.tax;
         costs.set(f.account_name, sum);
       }
+    const income = new Map<string, number>();
+    for (const f of facts)
+      if (
+        f.direction === 'income' &&
+        !VAT_ACCOUNT.test(f.account) &&
+        !(MEMBER_CONTRIBUTION_SKR04 as readonly string[]).includes(f.account) &&
+        !FEE_ITEM.test(f.document_number ?? '')
+      )
+        // VAT on it goes to the tax office.
+        income.set(
+          f.account_name,
+          (income.get(f.account_name) ?? 0) + f.gross - f.tax,
+        );
     return {
-      costs: [...costs].map(([cost_type, sum]) => ({
-        cost_type,
-        amount: cents(sum.amount),
-        ...(vat && sum.tax ? { input_tax: cents(sum.tax) } : {}),
-      })),
+      costs: [
+        ...[...costs].map(([cost_type, sum]) => ({
+          cost_type,
+          amount: cents(sum.amount),
+          ...(vat && sum.tax ? { input_tax: cents(sum.tax) } : {}),
+        })),
+        ...[...income]
+          .filter(([, amount]) => amount !== 0)
+          .map(([cost_type, amount]) => ({
+            cost_type,
+            amount: -cents(amount),
+          })),
+      ],
       reserve_added: facts
         .filter(
           (f) => f.direction === 'income' && f.account === RESERVE_ACCOUNT,

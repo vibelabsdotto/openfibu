@@ -388,9 +388,22 @@ describe('nonprofit and members on PostgreSQL', () => {
         },
         'test',
       );
+      await bookings.create(
+        {
+          type: 'entry',
+          booking_date: '2025-12-30',
+          coa_id: bank,
+          counter_coa_id: await account(weg, '7100', 'Zinsen'),
+          amount_eur: 12.5,
+        },
+        'test',
+      );
       const proposal = await community.proposal('statement', 2025);
+      // § 28 Abs. 2 Satz 2 WEG: income belongs into the statement as well, the
+      // advances of the owners do not lower the costs.
       expect(proposal.positions).toMatchObject([
         { cost_type: 'Instandhaltung', amount: 1100.01 },
+        { cost_type: 'Zinsen', amount: -12.5 },
       ]);
       const statement = await community.save({
         kind: 'statement',
@@ -406,8 +419,8 @@ describe('nonprofit and members on PostgreSQL', () => {
           (n, a) => n + Math.round(pick(a) * 100),
           0,
         );
-      expect(cents((a) => a.cost_total)).toBe(110001);
-      expect(cents((a) => a.adjustment!)).toBe(10001);
+      expect(cents((a) => a.cost_total)).toBe(108751);
+      expect(cents((a) => a.adjustment!)).toBe(8751);
       expect(cents((a) => a.reserve)).toBe(10000);
       expect(statement.allocations.map((a) => a.arrears)).toEqual([
         0, 0, 367.4,
