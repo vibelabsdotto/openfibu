@@ -770,16 +770,9 @@ export class BankingStore {
       );
     }
     const active = (
-      await tx.execute(sql`SELECT l.*,c.bank_id FROM bank_account_links l
-      JOIN bank_connections c ON c.tenant_id=l.tenant_id AND c.id=l.connection_id
+      await tx.execute(sql`SELECT l.connection_id FROM bank_account_links l
       WHERE l.tenant_id=${auth.tenantId} AND l.bank_account_id=${account.id} AND l.active`)
-    ).rows[0] as (LinkRow & { bank_id: string }) | undefined;
-    if (active?.bank_id === 'vivid')
-      fail(
-        'statement_account_vivid',
-        409,
-        'Dieses Konto wird bereits über Vivid abgerufen. Ein Auszug derselben Bank würde Umsätze doppelt anlegen.',
-      );
+    ).rows[0] as Pick<LinkRow, 'connection_id'> | undefined;
     let connectionId = active?.connection_id;
     if (!connectionId) {
       connectionId = randomUUID();

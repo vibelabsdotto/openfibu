@@ -101,7 +101,6 @@ export function bankingCodeMessage(code: string): string | undefined {
     statement_ledger_account_missing: "In deinem Kontenrahmen ist kein Bankkonto von 1800 bis 1889 mehr frei. Lege dort zuerst ein weiteres an.",
     statement_account_ambiguous: "Der Auszug lässt sich keinem einzelnen Bankkonto zuordnen. Die IBAN muss in der Datei und in deinen Bankkonten genau einmal vorkommen.",
     statement_account_unknown: "Zu der IBAN in diesem Auszug gibt es noch kein Bankkonto. Gib ihm einen Namen, dann wird es angelegt.",
-    statement_account_vivid: "Dieses Konto wird schon automatisch abgerufen. Ein Auszug würde dieselben Umsätze doppelt anlegen.",
     statement_iban_unsupported: "Auszüge lassen sich bisher nur für Konten mit deutscher IBAN hochladen.",
     invalid_bank_endpoint: "Diese Bankadresse ist nicht erreichbar oder nicht erlaubt. Sie muss öffentlich sein und mit https:// beginnen.",
     bank_endpoint_confirmation_required: "Gib die Bankadresse genau so ein, wie deine Bank sie nennt.",
