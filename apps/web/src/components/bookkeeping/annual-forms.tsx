@@ -1,4 +1,5 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react"
+import { useQuery } from "@tanstack/react-query"
+import { useId, useRef, useState, type FormEvent, type ReactNode } from "react"
 import { PlusIcon, Trash2Icon } from "lucide-react"
 import { BookkeepingDrawer, BookkeepingSelect } from "@/components/bookkeeping/bookkeeping-shared"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -28,7 +29,9 @@ import type { BookkeepingOwner } from "@/lib/bookkeeping-api"
 import { parseNumber } from "@/lib/company-setup"
 import { createDocument } from "@/lib/document-api"
 import { documentFileIssue } from "@/lib/documents"
-import { readEBilanz, type PositionOption } from "@/lib/ebilanz"
+import { ebilanzQuery } from "@/lib/closing-queries"
+import type { PositionOption } from "@/lib/ebilanz"
+import { queryOptions } from "@/lib/resources"
 
 export type AnnualForm =
   | { kind: "questions"; group: "shareholders" | "other" | "all" }
@@ -36,7 +39,7 @@ export type AnnualForm =
   | { kind: "euer_lines" | "partner_amounts" | "asset_groups" }
   | { kind: "submit"; pack: AnnualPackage }
 
-type FormProps<D = AnnualYear> = { data: D; opener: HTMLElement; onClosed: () => void; onSaved: () => void }
+type FormProps<D = AnnualYear> = { data: D; opener: HTMLElement; onClosed: () => void; onSaved: (answer?: AnnualYear) => void }
 const euros = (minor: number) => euroText(minor / 10_000)
 const message = (cause: unknown) => (cause instanceof Error ? cause.message : "Das hat nicht geklappt. Lade neu und prüfe den Stand.")
 
@@ -46,7 +49,7 @@ function FormDrawer({ title, description, opener, onClosed, onSaved, dirty, save
   title: string
   description: string
   dirty: boolean
-  save: () => Promise<string | void>
+  save: () => Promise<string | AnnualYear | void>
   saved: string
   action?: string
   children: ReactNode
@@ -61,12 +64,12 @@ function FormDrawer({ title, description, opener, onClosed, onSaved, dirty, save
     setBusy(true)
     setError(null)
     try {
-      const problem = await save()
-      if (problem) setError(problem)
+      const answer = await save()
+      if (typeof answer === "string") setError(answer)
       else {
         toast.add({ title: saved, type: "success" })
         setDone(true)
-        onSaved()
+        onSaved(answer ?? undefined)
       }
     } catch (cause) {
       setError(message(cause))
@@ -93,7 +96,7 @@ export function AnnualFormDrawer({ form, owner, ...props }: FormProps & { form: 
     return <EntriesForm {...props} data={data} />
   }
   if (form.kind === "deferrals") return <DeferralsForm {...props} data={data} />
-  if (form.kind === "adjustments") return <AdjustmentsForm {...props} data={data} />
+  if (form.kind === "adjustments") return <AdjustmentsForm {...props} owner={owner} data={data} />
   if (form.kind === "account_positions") return <PositionsForm {...props} data={data} />
   return <ResolutionForm {...props} data={data} />
 }
@@ -136,7 +139,7 @@ function QuestionsForm({ data, group, ...props }: FormProps & { group: "sharehol
         answers[key] = number
       } else answers[key] = typeof value === "string" ? value.trim() : value
     }
-    if (changed.length) await saveAnnualInput(keyOf(data), "answers", answers)
+    if (changed.length) return saveAnnualInput(keyOf(data), "answers", answers)
   }
 
   const groups = Object.entries(data.labels.question_groups).filter(([key]) => questions.some((q) => q.group === key))
@@ -196,7 +199,7 @@ function DeferralsForm({ data, ...props }: FormProps<BalanceYear>) {
   async function save() {
     const items = rows.map((row) => ({ ...row, label: row.label.trim(), account: row.account.trim(), amount: parseEuro(row.amount) }))
     if (items.some((row) => row.amount === null)) return "Bitte jeden Betrag wie 120,00 eintragen."
-    await saveAnnualInput(keyOf(data), "deferrals", { items })
+    return saveAnnualInput(keyOf(data), "deferrals", { items })
   }
   return <FormDrawer {...props} title="Zahlungen für das nächste Jahr" description="Abgrenzung von Ausgaben und Einnahmen." dirty={dirty} save={save} saved="Abgrenzung gespeichert" action={rows.length ? "Speichern" : "Es gab keine"}>
     <p className="text-sm text-muted-foreground">Zum Beispiel ein Jahresabo, das ins nächste Jahr reicht. Trage nur den Teil ein, der zum nächsten Jahr gehört. Den Buchungsvorschlag findest du danach in der Liste.</p>
@@ -214,22 +217,18 @@ function DeferralsForm({ data, ...props }: FormProps<BalanceYear>) {
   </FormDrawer>
 }
 
-function AdjustmentsForm({ data, ...props }: FormProps<BalanceYear>) {
+function AdjustmentsForm({ data, owner, ...props }: FormProps<BalanceYear> & { owner: BookkeepingOwner }) {
   const id = useId()
   const [rows, setRows] = useState(() => (data.adjustments ?? []).map((a) => ({ label: a.label, amount: euros(a.amount), position: a.position ?? "", earlier: a.earlier ? euros(a.earlier) : "" })))
-  const [positions, setPositions] = useState<PositionOption[] | null>(null)
-  useEffect(() => {
-    let active = true
-    readEBilanz(keyOf(data), "annual").then((e) => { if (active) setPositions(e.adjustment_positions) }).catch(() => { if (active) setPositions([]) })
-    return () => { active = false }
-  }, [data])
+  const ebilanz = useQuery(queryOptions(ebilanzQuery(owner, keyOf(data), "annual")))
+  const positions: PositionOption[] | null = ebilanz.data?.adjustment_positions ?? (ebilanz.isError ? [] : null)
   const [dirty, setDirty] = useState(false)
   const update = (next: typeof rows) => { setRows(next); setDirty(true) }
   const set = (index: number, change: Partial<(typeof rows)[number]>) => update(rows.map((row, i) => (i === index ? { ...row, ...change } : row)))
   async function save() {
     const items = rows.map((row) => ({ label: row.label.trim(), amount: parseEuro(row.amount), ...(row.position ? { position: row.position } : {}), earlier: parseEuro(row.earlier || "0") }))
     if (items.some((row) => row.amount === null || row.earlier === null)) return "Bitte jeden Betrag wie 500,00 eintragen."
-    await saveAnnualInput(keyOf(data), "adjustments", { items })
+    return saveAnnualInput(keyOf(data), "adjustments", { items })
   }
   return <FormDrawer {...props} title="Abweichungen zur Steuerbilanz" description="Unterschiede zwischen Handelsbilanz und Steuerbilanz." dirty={dirty} save={save} saved="Abweichungen gespeichert" action={rows.length ? "Speichern" : "Es gibt keine"}>
     <p className="text-sm text-muted-foreground">Meistens gibt es keine. Eine Abweichung ist zum Beispiel eine Rückstellung für drohende Verluste, die steuerlich nicht zählt. Ein Plus erhöht den steuerlichen Gewinn, ein Minus senkt ihn.</p>
@@ -259,7 +258,7 @@ function AdjustmentsForm({ data, ...props }: FormProps<BalanceYear>) {
 function PositionsForm({ data, ...props }: FormProps<BalanceYear>) {
   const [positions, setPositions] = useState(data.account_positions)
   const [dirty, setDirty] = useState(false)
-  const save = async () => void (await saveAnnualInput(keyOf(data), "account_positions", positions))
+  const save = async () => saveAnnualInput(keyOf(data), "account_positions", positions)
   return <FormDrawer {...props} title="Konten zuordnen" description="Position der E-Bilanz je Konto." dirty={dirty} save={save} saved="Zuordnung gespeichert">
     <p className="text-sm text-muted-foreground">Diese Konten haben noch keinen Platz in der E-Bilanz. Wähle die Position, die zum Inhalt passt.</p>
     <FieldGroup className="gap-5">
@@ -287,7 +286,7 @@ function ResolutionForm({ data, ...props }: FormProps<BalanceYear>) {
   async function save() {
     const [other_reserves, distribution] = [parseEuro(draft.other_reserves), parseEuro(draft.distribution)]
     if (other_reserves === null || distribution === null) return "Bitte Beträge wie 1.234,50 eintragen."
-    await saveAnnualInput(keyOf(data), "resolution", { prepared_on: draft.prepared_on || null, adopted_on: draft.adopted_on || null, place: draft.place.trim(), other_reserves: ask.other_reserves ? other_reserves : 0, distribution: ask.distribution ? distribution : 0 })
+    return saveAnnualInput(keyOf(data), "resolution", { prepared_on: draft.prepared_on || null, adopted_on: draft.adopted_on || null, place: draft.place.trim(), other_reserves: ask.other_reserves ? other_reserves : 0, distribution: ask.distribution ? distribution : 0 })
   }
   const field = (key: "prepared_on" | "adopted_on" | "place" | "other_reserves" | "distribution", label: string, type: "date" | "text", hint?: string) => <Field>
     <FieldLabel htmlFor={`${id}-${key}`}>{label}</FieldLabel>
@@ -316,7 +315,7 @@ function EntriesForm({ data, ...props }: FormProps<CashYear>) {
     if (rows.some((row) => !row.key)) return "Bitte überall eine Angabe wählen."
     const items = rows.map((row) => ({ key: row.key, amount: parseEuro(row.amount) }))
     if (items.some((row) => row.amount === null)) return "Bitte jeden Betrag wie 120,00 eintragen."
-    await saveAnnualInput(keyOf(data), "euer_lines", { items })
+    return saveAnnualInput(keyOf(data), "euer_lines", { items })
   }
   return <FormDrawer {...props} title="Angaben ohne Zahlung" description="Was zum Gewinn gehört, aber in keiner Zahlung steht." dirty={dirty} save={save} saved="Angaben gespeichert" action={rows.length ? "Speichern" : "Es gibt keine"}>
     <p className="text-sm text-muted-foreground">Zum Beispiel Kilometer mit dem eigenen Auto oder die Tagespauschale für die Arbeit zu Hause.</p>
@@ -345,7 +344,7 @@ function PartnersForm({ data, ...props }: FormProps<CashYear>) {
   async function save() {
     const items = rows.map((row) => ({ partner_id: row.partner_id, prior: parseEuro(row.prior), special: parseEuro(row.special), share: row.share.trim() ? parseEuro(row.share) : null }))
     if (items.some((item, i) => item.prior === null || item.special === null || (rows[i].share.trim() && item.share === null))) return "Bitte Beträge wie 1.234,50 eintragen."
-    await saveAnnualInput(keyOf(data), "partner_amounts", { items })
+    return saveAnnualInput(keyOf(data), "partner_amounts", { items })
   }
   const field = (index: number, key: "prior" | "special" | "share", label: string, hint: string) => <Field>
     <FieldLabel htmlFor={`${id}-${index}-${key}`}>{label}</FieldLabel>
@@ -367,7 +366,7 @@ function AssetGroupsForm({ data, ...props }: FormProps<CashYear>) {
   const [groups, setGroups] = useState(data.asset_groups)
   const [dirty, setDirty] = useState(false)
   const accounts = data.asset_schedule.rows.filter((row) => row.account in data.asset_groups || data.register.open.some((o) => o.account === row.account))
-  const save = async () => void (await saveAnnualInput(keyOf(data), "account_positions", groups))
+  const save = async () => saveAnnualInput(keyOf(data), "account_positions", groups)
   return <FormDrawer {...props} title="Anlagen zuordnen" description="Gruppe im Anlageverzeichnis je Konto." dirty={dirty} save={save} saved="Zuordnung gespeichert">
     <FieldGroup className="gap-5">
       {accounts.map((row) => <Field key={row.account}>
@@ -389,17 +388,10 @@ function EvidenceForm({ data, pack, owner, ...props }: FormProps & { owner: Book
   // A second try after a failed second step must not upload the file again.
   const uploaded = useRef<{ file: File; date: string; id: string } | null>(null)
   // An E-Bilanz that already arrived belongs to the version it was sent with.
-  const [sent, setSent] = useState<{ id: string; version: number } | null>(null)
   const report = pack?.key === "ebilanz" ? "annual" : pack?.key === "opening_ebilanz" ? "opening" : null
-  useEffect(() => {
-    if (!report) return
-    let active = true
-    readEBilanz(keyOf(data), report).then(({ transmissions }) => {
-      const open = transmissions.find((t) => !t.test && !t.recorded && t.report === report && (t.state === "accepted" || t.state === "unclear"))
-      if (active && open) setSent({ id: open.closing_id, version: open.closing_version })
-    }).catch(() => undefined)
-    return () => { active = false }
-  }, [data, report])
+  const { data: ebilanz } = useQuery({ ...queryOptions(ebilanzQuery(owner, keyOf(data), report ?? "annual")), enabled: !!report })
+  const open = ebilanz?.transmissions.find((t) => !t.test && !t.recorded && t.report === report && (t.state === "accepted" || t.state === "unclear"))
+  const sent = open ? { id: open.closing_id, version: open.closing_version } : null
   async function save() {
     const closing = pack && sent ? sent : data.closing
     if (!closing) return "Halte zuerst einen Stand fest."
@@ -411,7 +403,7 @@ function EvidenceForm({ data, pack, owner, ...props }: FormProps & { owner: Book
     if (uploaded.current?.file !== file || uploaded.current.date !== date)
       uploaded.current = { file, date, id: (await createDocument(file, date, info, owner, AbortSignal.timeout(90_000))).id }
     const document = uploaded.current.id
-    if (pack) await submitAnnual(closing.id, { package: pack.key, submitted_on: date, document_id: document, ...(reference.trim() ? { reference: reference.trim() } : {}) })
+    if (pack) return submitAnnual(closing.id, { package: pack.key, submitted_on: date, document_id: document, ...(reference.trim() ? { reference: reference.trim() } : {}) })
     else await signAnnual(closing.id, document, `${signed} ${data.year}`, signed)
   }
   return <FormDrawer {...props} title={pack ? `${pack.title}: Einreichung festhalten` : `${signed} ablegen`} description="Nachweis hochladen."

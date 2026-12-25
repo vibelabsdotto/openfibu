@@ -53,7 +53,7 @@ export function Onboarding({ userId, tenantId, today }: { userId: string; tenant
   const catalogue = useLegalForms()
   const state = useCompanyProfile(userId)
   const own = useQuery({
-    queryKey: ["company", "own", tenantId], enabled: !import.meta.env.SSR,
+    queryKey: ["company", "own", tenantId, "/v1/contacts"], enabled: !import.meta.env.SSR,
     queryFn: ({ signal }) => companyRequest<Contact[]>("/v1/contacts?type=own&limit=100", "GET", undefined, signal),
   })
   const failed = catalogue.isError || state.isError || own.isError

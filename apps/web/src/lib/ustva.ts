@@ -1,3 +1,4 @@
+import { apiFetch } from "@/lib/changes"
 import { taxModelIssueLabels, validTaxFields, type TaxFields } from "@/lib/tax-model"
 
 // Read-only UStVA contract: server-calculated amounts and exact source metadata.
@@ -392,7 +393,7 @@ export function ustvaUnavailableMessage(body: unknown): string | null {
 
 /** Jahre mit amtlichem Formular laut API (`GET /v1/ustva/cases`, Feld `supported_years`). */
 export async function fetchUstvaYears(signal: AbortSignal): Promise<string[]> {
-  const response = await fetch("/v1/ustva/cases", { method: "GET", credentials: "same-origin", mode: "same-origin", cache: "no-store", redirect: "error", signal })
+  const response = await apiFetch("/v1/ustva/cases", { method: "GET", credentials: "same-origin", mode: "same-origin", cache: "no-store", redirect: "error", signal })
   if (!response.ok) throw new Error("ustva_cases_unavailable")
   const data = await response.json() as { supported_years?: unknown }
   return Array.isArray(data.supported_years) ? data.supported_years.filter((year): year is string => typeof year === "string" && /^\d{4}$/.test(year)) : []
@@ -404,7 +405,7 @@ export async function downloadElsterXml(params: { period: string; method: TaxMet
   if (params.allowDrafts) query.set("allow_drafts", "true")
   if (params.corrected) query.set("corrected", "true")
   if (params.companyId) query.set("company_id", params.companyId)
-  const response = await fetch(`/v1/ustva/export?${query}`, { method: "GET", credentials: "same-origin", mode: "same-origin", redirect: "error", cache: "no-store", signal })
+  const response = await apiFetch(`/v1/ustva/export?${query}`, { method: "GET", credentials: "same-origin", mode: "same-origin", redirect: "error", cache: "no-store", signal })
   if (!response.ok) {
     const data = await response.json().catch(() => null) as { error?: unknown; candidates?: unknown } | null
     const candidates = Array.isArray(data?.candidates) ? data.candidates.filter((item): item is { id: string; name: string } => record(item) && typeof item.id === "string" && typeof item.name === "string") : []

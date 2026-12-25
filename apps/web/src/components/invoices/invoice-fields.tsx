@@ -1,7 +1,7 @@
 "use client";
 
 import { formatDate, formatMinor, EMPTY } from "@/lib/format";
-import { useEffect, useState, type ComponentProps, type ReactNode } from "react";
+import { useState, type ComponentProps, type ReactNode } from "react";
 import { PackageIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -38,7 +38,10 @@ import {
   ComboboxList,
   ComboboxTrigger,
 } from "@/components/ui/combobox";
-import { invoiceError, invoiceRequest } from "@/lib/invoice-api";
+import { invoiceError } from "@/lib/invoice-api";
+import { articlesQuery, type Article } from "@/lib/invoice-queries";
+import { useResourceQuery } from "@/lib/resources";
+import { useSignedIn } from "@/lib/use-session";
 import {
   blankItem,
   duePreview,
@@ -475,15 +478,6 @@ export function InvoiceDiscountFields({
   );
 }
 
-type Article = {
-  id: string;
-  name: string;
-  description: string;
-  unit: string;
-  net_price: number;
-  tax_rate: string | number;
-  active: boolean;
-};
 function ArticlePicker({
   disabled,
   currency,
@@ -494,48 +488,8 @@ function ArticlePicker({
   onChoose: (article: Article) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [articles, setArticles] = useState<Article[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [revision, setRevision] = useState(0);
-  useEffect(() => {
-    if (!open) return;
-    let active = true;
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 15000);
-    invoiceRequest<Article[]>("/v1/articles?active=true", {
-      signal: controller.signal,
-    })
-      .then((rows) => {
-        if (
-          !Array.isArray(rows) ||
-          rows.some(
-            (article) =>
-              !article ||
-              typeof article.id !== "string" ||
-              typeof article.name !== "string" ||
-              typeof article.description !== "string" ||
-              typeof article.unit !== "string" ||
-              !Number.isSafeInteger(article.net_price) ||
-              article.net_price < 0 ||
-              ![0, 7, 19].includes(Number(article.tax_rate)),
-          )
-        )
-          throw new Error("Die Produktliste konnte nicht bestätigt werden.");
-        if (active) {
-          setArticles(rows.filter((article) => article.active));
-          setError(null);
-        }
-      })
-      .catch((error) => {
-        if (active) setError(invoiceError(error));
-      })
-      .finally(() => clearTimeout(timeout));
-    return () => {
-      active = false;
-      clearTimeout(timeout);
-      controller.abort();
-    };
-  }, [open, revision]);
+  const list = useResourceQuery(articlesQuery(useSignedIn()), invoiceError, { enabled: open });
+  const { data: articles, error } = list;
   return (
     <Combobox<Article>
       items={articles ?? []}
@@ -574,7 +528,7 @@ function ArticlePicker({
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => setRevision((value) => value + 1)}
+                onClick={list.reload}
               >
                 Erneut laden
               </Button>

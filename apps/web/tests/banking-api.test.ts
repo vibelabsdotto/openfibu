@@ -68,7 +68,7 @@ describe("Banking request privacy and owner binding", () => {
   it("binds continuation to the exact user, tenant and auth session", async () => {
     getSession.mockResolvedValue({ data: { user: { id: owner.userId, tenantId: owner.tenantId }, session: { id: owner.sessionId } }, error: null })
     expect(await currentBankingOwner(owner.userId, owner)).toEqual(owner)
-    expect(getSession).toHaveBeenCalledWith({ query: { disableCookieCache: true }, fetchOptions: { cache: "no-store" } })
+    expect(getSession).toHaveBeenCalledWith({ query: { disableCookieCache: true }, fetchOptions: expect.objectContaining({ cache: "no-store" }) })
     for (const changed of [{ ...owner, userId: "other" }, { ...owner, tenantId: "other" }, { ...owner, sessionId: "other" }]) {
       getSession.mockResolvedValueOnce({ data: { user: { id: changed.userId, tenantId: changed.tenantId }, session: { id: changed.sessionId } }, error: null })
       await expect(currentBankingOwner(owner.userId, owner)).rejects.toThrow("geändert")

@@ -1,5 +1,17 @@
 import type { TaxFields } from "@/lib/tax-model"
 
+// Building a format costs more than using it, and a list formats every cell.
+const dateFormat = new Intl.DateTimeFormat("de-DE", { timeZone: "UTC" })
+const moneyFormats = new Map<string, Intl.NumberFormat>()
+function moneyFormat(currency: string, language: "de" | "en") {
+  const key = language + currency
+  const known = moneyFormats.get(key)
+  if (known) return known
+  const format = new Intl.NumberFormat(language === "en" ? "en-US" : "de-DE", { style: "currency", currency, minimumFractionDigits: 2, maximumFractionDigits: 2 })
+  moneyFormats.set(key, format)
+  return format
+}
+
 export type InvoiceStatus =
   "draft" | "final" | "sent" | "paid" | "partial" | "overdue" | "cancelled" | "accepted" | "declined" | "expired"
 export type InvoiceFormat = "pdf" | "xrechnung" | "zugferd"
@@ -107,6 +119,7 @@ export type Invoice = ArchiveMetadata & {
   id: string
   document_type: "invoice" | "quote"
   number: string | null
+  created_at?: string
   status: InvoiceStatus
   contact_id: string | null
   seller_contact_id?: string | null
@@ -244,12 +257,7 @@ export function formatMoney(
   const value = BigInt(minor)
   const cents = (abs(value) + BigInt(50)) / BigInt(100)
   try {
-    const parts = new Intl.NumberFormat(language === "en" ? "en-US" : "de-DE", {
-      style: "currency",
-      currency,
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    }).formatToParts(cents / BigInt(100))
+    const parts = moneyFormat(currency, language).formatToParts(cents / BigInt(100))
     const formatted = parts.map((part) => part.type === "fraction"
       ? String(cents % BigInt(100)).padStart(2, "0")
       : part.value).join("")
@@ -260,7 +268,7 @@ export function formatMoney(
 }
 export function formatDate(date: string | null | undefined) {
   return date && isIsoDate(date)
-    ? new Intl.DateTimeFormat("de-DE", { timeZone: "UTC" }).format(
+    ? dateFormat.format(
         new Date(`${date}T00:00:00Z`),
       )
     : "Nicht festgelegt"

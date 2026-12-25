@@ -13,7 +13,9 @@ import { toast } from "@/components/ui/toast"
 import { BookkeepingDrawer } from "@/components/bookkeeping/bookkeeping-shared"
 import type { AppropriationInput, AppropriationRecord, ChurchRate, Proposal } from "@/lib/appropriations"
 import { bookkeepingError, bookkeepingRequest, type BookkeepingOwner } from "@/lib/bookkeeping-api"
-import { listEvidenceDocuments, type EvidenceDocument } from "@/lib/closings"
+import { evidenceQuery } from "@/lib/closing-queries"
+import { useResourceQuery } from "@/lib/resources"
+import type { EvidenceDocument } from "@/lib/closings"
 import { parseDocumentAmount } from "@/lib/documents"
 import { formatDate, formatMinor } from "@/lib/format"
 import Link from "@/lib/navigation"
@@ -31,20 +33,14 @@ export function AppropriationDrawer({ owner, proposal, opener, onClosed, onDone 
   const [ownShares, setOwnShares] = useState(false)
   const [credit, setCredit] = useState(false)
   const [document, setDocument] = useState<EvidenceDocument | null>(null)
-  const [documents, setDocuments] = useState<EvidenceDocument[] | null>(null)
+  const evidence = useResourceQuery(evidenceQuery(owner), bookkeepingError)
+  const documents = evidence.error ? [] : evidence.data
   const [checked, setChecked] = useState<{ input: string; body: AppropriationInput; key: string; result: Proposal } | null>(null)
   const [busy, setBusy] = useState<"check" | "book" | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [done, setDone] = useState(false)
   const action = useRef<AbortController | null>(null)
   useEffect(() => () => action.current?.abort(), [])
-  useEffect(() => {
-    const controller = new AbortController()
-    void listEvidenceDocuments(AbortSignal.any([controller.signal, AbortSignal.timeout(20000)]))
-      .then((items) => { if (!controller.signal.aborted) setDocuments(items) })
-      .catch(() => { if (!controller.signal.aborted) setDocuments([]) })
-    return () => controller.abort()
-  }, [])
 
   // The answer stands below the form.
   const answer = useRef<HTMLElement | null>(null)

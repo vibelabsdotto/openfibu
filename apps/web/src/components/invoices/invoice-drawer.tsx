@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useRef, useState } from "react";
 import { BanIcon, BellRingIcon, BookmarkPlusIcon, CalendarPlusIcon, ChevronDownIcon, CopyIcon, DownloadIcon, FileIcon, LandmarkIcon, MoreHorizontalIcon, PencilIcon, SendIcon, Trash2Icon } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -113,10 +114,16 @@ import {
 import {
   clearlyRejected,
   currentInvoiceOwner,
+  intentKey,
   invoiceError,
   invoiceRequest,
-  type InvoiceOwner,
+  useInvoiceOwner,
 } from "@/lib/invoice-api";
+import { useUnderWay } from "@/lib/in-order";
+import { invoiceQuery } from "@/lib/queries";
+import { useResourceQuery } from "@/lib/resources";
+
+const nobody = { userId: "", tenantId: "" };
 
 /** "Positionsrabatt 10 %" for percent discounts, the plain label for amounts, as in the PDF. */
 function discountLabel(label: string, discount: Discount) {
@@ -180,11 +187,6 @@ export function InvoiceDrawer({
   const [sendOpen, setSendOpen] = useState(false);
   const [statusBusy, setStatusBusy] = useState<QuoteStatus | null>(null);
   const [quoteActionError, setQuoteActionError] = useState<string | null>(null);
-  const [loaded, setLoaded] = useState<{
-    owner: InvoiceOwner;
-    invoice?: Invoice;
-  } | null>(null);
-  const [error, setError] = useState<string | null>(null);
   // „Speichern und ausstellen“ bei einer neuen Rechnung: Der Drawer bleibt
   // offen und lädt den gerade gespeicherten Entwurf.
   const [savedId, setSavedId] = useState<string | undefined>(undefined);
@@ -207,44 +209,24 @@ export function InvoiceDrawer({
   const pendingCopies = useRef<PendingCopies>(new Map());
   const actionLock = useRef(false);
   const [cancelledNow, setCancelledNow] = useState(false);
+  const client = useQueryClient();
+  const { owner } = useInvoiceOwner(userId);
+  const detail = useResourceQuery(invoiceQuery(owner ?? nobody, currentId ?? ""), invoiceError, { revision, enabled: !!owner && !!currentId });
+  // A later answer replaces the shown invoice only while nothing is typed or running.
+  // The editor saves against the version it was opened with, so it starts over with a new one.
+  const [shown, setShown] = useState<Invoice | null>(null);
+  // Opened again while its save is still running: wait for the saved state.
+  const saving = useUnderWay(intentKey(userId, currentId ?? undefined));
+  if (detail.data && detail.data !== shown && (shown?.id !== currentId ? !saving : !guard.dirty && !guard.locked && !editingQuote))
+    setShown(detail.data);
+  function show(saved: Invoice) {
+    if (owner) client.setQueryData(invoiceQuery(owner, saved.id).queryKey, saved);
+    setShown(saved);
+  }
+  const ready = !!owner && (!currentId || shown?.id === currentId);
+  const loaded = ready ? { owner, invoice: currentId ? shown! : undefined } : null;
+  const error = owner ? (guard.dirty ? null : detail.error) : "Die Anmeldung hat sich geändert. Bitte die Seite neu öffnen.";
   const catalog = useTaxCaseCatalog(userId, loaded?.owner, revision);
-  useEffect(() => {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 15000);
-    let active = true;
-    (async () => {
-      const owner = await currentInvoiceOwner(userId);
-      controller.signal.throwIfAborted();
-      const invoice = currentId ? await invoiceRequest<Invoice>(
-        `/v1/invoices/${encodeURIComponent(currentId)}`, { signal: controller.signal },
-      ) : undefined;
-      return { owner, invoice };
-    })()
-      .then(async ({ owner, invoice }) => {
-        await currentInvoiceOwner(userId, owner);
-        controller.signal.throwIfAborted();
-        if (
-          invoice &&
-          (invoice.id !== currentId ||
-            !["invoice", "quote"].includes(invoice.document_type) ||
-            !Array.isArray(invoice.items))
-        )
-          throw new Error("Die Rechnungsdaten konnten nicht bestätigt werden.");
-        if (active) {
-          setLoaded({ owner, invoice });
-          setError(null);
-        }
-      })
-      .catch((error) => {
-        if (active) setError(invoiceError(error));
-      })
-      .finally(() => clearTimeout(timeout));
-    return () => {
-      active = false;
-      clearTimeout(timeout);
-      controller.abort();
-    };
-  }, [currentId, userId, revision]);
   function close() {
     if (guard.locked) return;
     if (guard.dirty) setDiscard(true);
@@ -280,7 +262,6 @@ export function InvoiceDrawer({
       const draft = await copyOnce(pendingCopies.current, invoice, today, mode, loaded.owner);
       toast.add({ title: mode === "next" ? "Nächste Rechnung angelegt" : "Entwurf angelegt", description: "Prüfe die Angaben und stelle sie dann aus.", type: "success", timeout: 5000 });
       onSaved(draft);
-      setLoaded(null);
       setCancelledNow(false);
       setConverted(null);
       setView("data");
@@ -483,7 +464,7 @@ export function InvoiceDrawer({
   ] : [];
   return (
     <Drawer
-      open={open}
+      open={open && !guard.aside}
       swipeDirection="right"
       onOpenChange={(next, details) => {
         if (!next) {
@@ -492,10 +473,11 @@ export function InvoiceDrawer({
         }
       }}
       onOpenChangeComplete={(next) => {
-        if (!next) onClosed();
+        if (!next && !guard.aside) onClosed();
       }}
     >
       <DrawerContent
+        keepMounted={open}
         className="h-dvh w-full max-w-full sm:w-[min(54rem,calc(100vw-3rem))] motion-reduce:transition-none"
         finalFocus={() =>
           removed.current ? finalFocus() : opener.isConnected
@@ -571,7 +553,7 @@ export function InvoiceDrawer({
             </div>
           ) : editable ? (
             <InvoiceEditor
-              key={invoice?.id ?? "new"}
+              key={invoice ? `${invoice.id}:${invoice.draft_version}` : "new"}
               footerActions={deleteAction}
               initial={invoice}
               view={view}
@@ -591,12 +573,14 @@ export function InvoiceDrawer({
               onSendRequested={(saved: Invoice) => {
                 onSaved(saved);
                 if (!currentId) setSavedId(saved.id);
-                setRevision((value) => value + 1);
+                show(saved);
                 setSendOpen(true);
               }}
-              onSaved={(saved) => {
+              onSaved={(saved, stepped) => {
+                client.setQueryData(invoiceQuery(loaded.owner, saved.id).queryKey, saved);
                 setOpen(false);
                 onSaved(saved);
+                if (stepped) onClosed();
               }}
             />
           ) : quoteEditable && invoice ? (
@@ -791,8 +775,8 @@ export function InvoiceDrawer({
                 <InvoiceOptionalSection title="Gespeicherte Angaben" summary="Anschriften, Steuernummern, Zahlungsziel und Texte wie im Original" forceOpen={false}>
                   <InvoiceRetainedDetails invoice={invoice} />
                 </InvoiceOptionalSection>
-                {invoice.document_type === "invoice" && invoice.status !== "draft" && (
-                  <InvoiceReminderHistory invoiceId={invoice.id} revision={reminderRevision} onSentCount={setRemindersSent} />
+                {owner && invoice.document_type === "invoice" && invoice.status !== "draft" && (
+                  <InvoiceReminderHistory owner={owner} invoiceId={invoice.id} revision={reminderRevision} onSentCount={setRemindersSent} />
                 )}
                 {invoice.document_type === "invoice" && invoice.status !== "draft" && <>
                   <TaxSupplementPanel
@@ -800,7 +784,7 @@ export function InvoiceDrawer({
                     owner={loaded.owner}
                     onGuard={setGuard}
                     onSaved={(saved) => {
-                      setLoaded({ owner: loaded.owner, invoice: saved });
+                      show(saved);
                       onSaved(saved);
                     }}
                   />

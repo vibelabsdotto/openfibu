@@ -2,7 +2,7 @@
 import { RemovalAction, useRemovalPending } from "@/components/removal/removal-workflow"
 
 import Link from "@/lib/navigation"
-import { useEffect, useMemo, useState } from "react"
+import { useMemo, useState } from "react"
 import { cn } from "cn"
 import { CalendarCheckIcon, ChevronDownIcon, FileTextIcon, FileUpIcon, LightbulbIcon, LockKeyholeIcon, PlusIcon, RefreshCwIcon } from "lucide-react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -14,12 +14,15 @@ import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemMedia, 
 import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { bankRemovalDescription, transactionReceipts, validLiability, type BankCandidates, type BankSuggestion } from "@/lib/bank-transactions"
+import { bankRemovalDescription, transactionReceipts, validLiability, type BankCandidates, type BankTransactionDetail } from "@/lib/bank-transactions"
+import { isAheadId, useSettling } from "@/lib/ahead"
 import { bankingError } from "@/lib/banking-api"
 import { bankingAllocationDetails, bankingStatus, counterpartyLabel, maskCardNumbers, monthCloseHref } from "@/lib/banking-display"
-import { bookkeepingRequest, ownerKey, pendingPosting, type BookkeepingOwner } from "@/lib/bookkeeping-api"
+import { ownerKey, pendingPosting, type BookkeepingOwner } from "@/lib/bookkeeping-api"
 import { bookingText, shortReceiptNumber } from "@/lib/booking-labels"
 import { formatDate } from "@/lib/format"
+import { candidatesPath, suggestionQuery } from "@/lib/queries"
+import { useResourceQuery } from "@/lib/resources"
 import { formatMoney } from "@/lib/invoices"
 import { useBookkeepingResource } from "@/components/bookkeeping/use-bookkeeping-resource"
 import { LiabilitySettleForm, liabilityLabel } from "./liability-settle-form"
@@ -65,12 +68,14 @@ export function TransactionDrawer(props: TransactionDrawerProps) {
   const owner = useMemo(() => ({ userId, tenantId, sessionId }), [userId, tenantId, sessionId])
   return <TransactionDrawerSession key={`${ownerKey(owner)}:${props.bankId}`} {...props} owner={owner} />
 }
+const receiptsOf = (row: BankTransactionDetail) => transactionReceipts(row, row.import_source ? [row.import_source.document_id] : [])
 function TransactionDrawerSession({ owner, bankId, opener, onChanged, onClosed, intent }: TransactionDrawerProps) {
   const detail = useTransactionDetail(bankId, owner)
   const row = detail.data
   const allocation = bankingAllocationDetails(row)
   // Belegstatus wie der Server: direkte Belege plus Belege der zugeordneten Buchungen.
-  const receipts = row ? transactionReceipts(row, row.import_source ? [row.import_source.document_id] : []) : []
+  const receipts = row ? receiptsOf(row) : []
+  const settling = useSettling(row)
   const bankSources = row?.documents.filter((doc) => doc.kind === "bank_source" || doc.id === row.import_source?.document_id) ?? []
   const [removed, setRemoved] = useState(false)
   const archived = removed || !!row?.archived
@@ -92,32 +97,19 @@ function TransactionDrawerSession({ owner, bankId, opener, onChanged, onClosed, 
   const [importOpener, setImportOpener] = useState<HTMLElement | null>(null)
   const [importFilters, setImportFilters] = useState<ImportFilters>({ query: "", accountId: "all" })
   const [sourceDocument, setSourceDocument] = useState<{ id: string; opener: HTMLElement } | null>(null)
-  const [suggestion, setSuggestion] = useState<{ key: string; value: BankSuggestion | null; error: string | null; loading: boolean } | null>(null)
-  const suggestionKey = `${bankId}:${row?.updated_at ?? ""}`
-
-  useEffect(() => {
-    if (!row || archived) return
-    const controller = new AbortController()
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30000)])
-    void bookkeepingRequest<unknown>(owner, `/v1/bookings/suggest?bank_id=${encodeURIComponent(bankId)}`, signal).then((value) => {
-      if (!controller.signal.aborted) setSuggestion({ key: suggestionKey, value: value as BankSuggestion, error: null, loading: false })
-    }).catch((cause) => {
-      if (!controller.signal.aborted) setSuggestion({ key: suggestionKey, value: null, error: bankingError(cause), loading: false })
-    })
-    return () => controller.abort()
-  }, [owner, bankId, row, suggestionKey, archived])
-
-  const currentSuggestion = suggestion?.key === suggestionKey ? suggestion : null
-  const suggestionLoading = !!row && !currentSuggestion
+  const suggestion = useResourceQuery(suggestionQuery(owner, bankId), bankingError, { enabled: !archived })
   const editable = !!row && !archived && !removalPending
-  const linkOpener = documentLink ?? (autoDocumentLink && editable && receipts.length === 0 ? opener : null)
   const open = !!row && allocationAvailable(row)
   const outgoing = !!row && row.amount < 0
-  const liabilityResource = useBookkeepingResource<BankCandidates>(owner, editable && open && outgoing ? `/v1/bookings/bank-transactions/${encodeURIComponent(bankId)}/candidates` : null, candidateRevision)
+  const liabilityResource = useBookkeepingResource<BankCandidates>(owner, editable && open && outgoing ? candidatesPath(bankId) : null, candidateRevision)
   const liabilities = liabilityResource.data?.bank_id === bankId && Array.isArray(liabilityResource.data.liabilities) ? liabilityResource.data.liabilities.filter(validLiability) : []
   const exactLiability = liabilities.find((item) => item.matches_remainder) ?? null
   const paymentsMissingReceipt = row && !archived ? paymentsWithoutReceipt(row) : []
-  const kontierungOpener = kontierung ?? (restAfterSettle && row && row.entries.length > restAfterSettle.entries && allocationAvailable(row) ? restAfterSettle.opener : null)
+  // A form works on the state it was opened with. The view below already shows what its write leads to.
+  const [formRow, setFormRow] = useState(row)
+  const linkOpener = documentLink ?? (autoDocumentLink && editable && formRow && receiptsOf(formRow).length === 0 ? opener : null)
+  const kontierungOpener = kontierung ?? (restAfterSettle && formRow && formRow.entries.length > restAfterSettle.entries && allocationAvailable(formRow) ? restAfterSettle.opener : null)
+  if (row && row !== formRow && !settling && (!formRow || !(linkOpener || kontierungOpener || invoiceAssign || entryAssign || settle || paymentDocument))) setFormRow(row)
   const status = row ? bankingStatus({ ...row, has_documents: row.has_documents ?? receipts.length > 0 }) : null
   const entryById = new Map((row?.entries ?? []).map((entry) => [entry.id, entry]))
   const pendingCommand = !!row && (hasPendingInvoiceAssignment(owner, row.id) || hasPendingBankCommand("entry-assignment", owner, row.id) || hasPendingBankCommand("kontierung", owner, row.id) || hasPendingBankCommand("settlement", owner, row.id))
@@ -152,7 +144,7 @@ function TransactionDrawerSession({ owner, bankId, opener, onChanged, onClosed, 
         <BookkeepingDrawerActions>{!archived && <div className="mr-auto flex min-w-0 flex-col gap-3"><RemovalAction resource="bookings" owner={owner} record={{ ...row, archived }} label="Umsatz" wording={{ action: "Umsatz zurücknehmen", done: "Umsatz zurückgenommen" }}
           description={bankRemovalDescription}
           finalFocus={() => window.document.getElementById("transaction-detail-amount")}
-          disabled={!!posting || !!kontierungOpener || !!invoiceAssign || !!entryAssign || !!settle || !!paymentDocument || !!linkOpener || pendingCommand}
+          disabled={settling || !!posting || !!kontierungOpener || !!invoiceAssign || !!entryAssign || !!settle || !!paymentDocument || !!linkOpener || pendingCommand}
           onRemoved={() => { setRemoved(true); refresh() }} /></div>}</BookkeepingDrawerActions>
         <BookkeepingDrawerActions>
           <Tooltip>
@@ -223,7 +215,7 @@ function TransactionDrawerSession({ owner, bankId, opener, onChanged, onClosed, 
             </Empty>}
         </section>
 
-        {editable && (open || pendingCommand) && <>
+        {editable && !settling && (open || pendingCommand) && <>
           <Separator />
           <section aria-labelledby="transaction-assign-title" className="flex min-w-0 flex-col gap-3">
             <h3 id="transaction-assign-title" className="font-medium">Verbuchen</h3>
@@ -251,14 +243,14 @@ function TransactionDrawerSession({ owner, bankId, opener, onChanged, onClosed, 
                 <ItemActions><Button variant="outline" size="sm" disabled={!open && !hasPendingBankCommand("kontierung", owner, row.id)} aria-label="Neu kontieren" onClick={(event) => setKontierung(event.currentTarget)}>Kontieren</Button></ItemActions>
               </Item>
             </ItemGroup>
-            {suggestionLoading ? <Skeleton className="h-12 w-full" />
-              : currentSuggestion?.error ? <p className="text-xs text-muted-foreground">Kontierungsvorschlag nicht verfügbar: {currentSuggestion.error}</p>
-                : currentSuggestion?.value && !currentSuggestion.value.missing ? <Item variant="muted" size="sm">
+            {suggestion.loading ? <Skeleton className="h-12 w-full" />
+              : suggestion.error ? <p className="text-xs text-muted-foreground">Kontierungsvorschlag nicht verfügbar: {suggestion.error}</p>
+                : suggestion.data && !suggestion.data.missing ? <Item variant="muted" size="sm">
                   <ItemMedia variant="icon"><LightbulbIcon /></ItemMedia>
                   <ItemContent className="min-w-0">
                     <ItemTitle>Vorschlag aus früherer Buchung</ItemTitle>
-                    <ItemDescription className="break-words">{currentSuggestion.value.tax_rate === null ? "Steuersatz offen." : `Steuersatz ${currentSuggestion.value.tax_rate} %.`} Übernehmen kannst du ihn beim Kontieren.</ItemDescription>
-                    {currentSuggestion.value.source && <SourceLinks owner={owner} sources={[{ kind: "booking", id: currentSuggestion.value.source.id, label: currentSuggestion.value.source.label ?? "Frühere Buchung" }]} documents={[]} onSaved={refresh} />}
+                    <ItemDescription className="break-words">{suggestion.data.tax_rate === null ? "Steuersatz offen." : `Steuersatz ${suggestion.data.tax_rate} %.`} Übernehmen kannst du ihn beim Kontieren.</ItemDescription>
+                    {suggestion.data.source && <SourceLinks owner={owner} sources={[{ kind: "booking", id: suggestion.data.source.id, label: suggestion.data.source.label ?? "Frühere Buchung" }]} documents={[]} onSaved={refresh} />}
                   </ItemContent>
                 </Item> : null}
           </section>
@@ -271,7 +263,7 @@ function TransactionDrawerSession({ owner, bankId, opener, onChanged, onClosed, 
             <ItemContent className="min-w-0 gap-1">
               <ItemTitle className="w-full min-w-0 [overflow-wrap:anywhere]">{shortReceiptNumber(bookingText(entry.notes)) || "Ohne Buchungstext"}</ItemTitle>
               <ItemDescription className="[overflow-wrap:anywhere]">Soll {accountLabel(entry.debit_account)}, Haben {accountLabel(entry.credit_account)}</ItemDescription>
-              <SourceLinks owner={owner} sources={[{ kind: "booking", id: entry.id, label: entry.document_number || "im Journal" }]} documents={[]} onSaved={refresh} />
+              {!isAheadId(entry.id) && <SourceLinks owner={owner} sources={[{ kind: "booking", id: entry.id, label: entry.document_number || "im Journal" }]} documents={[]} onSaved={refresh} />}
             </ItemContent>
             <ItemActions className="flex-col items-end gap-1">
               <span className="font-medium tabular-nums">{formatMoney(entry.amount, entry.currency)}</span>
@@ -305,12 +297,12 @@ function TransactionDrawerSession({ owner, bankId, opener, onChanged, onClosed, 
         </Collapsible>
       </>}
     </ResourceState>
-    {row && editable && linkOpener && <TransactionDocumentLink owner={owner} row={row} opener={linkOpener} finalFocus={documentActionFocus} onSaved={() => { setDocumentLink(null); setAutoDocumentLink(false); refresh() }} onClosed={() => { setDocumentLink(null); setAutoDocumentLink(false) }} />}
-    {!archived && row && kontierungOpener && <KontierungForm key={`${row.id}:${row.remainder}`} owner={owner} row={row} suggestion={currentSuggestion?.value ?? null} opener={kontierungOpener} onSaved={() => { setKontierung(null); setRestAfterSettle(null); refresh() }} onClosed={() => { setKontierung(null); setRestAfterSettle(null) }} />}
-    {!archived && row && settle && <LiabilitySettleForm owner={owner} row={row} suggestion={currentSuggestion?.value ?? null} opener={settle} onSaved={(rest) => { const opener = settle; setSettle(null); if (rest) setRestAfterSettle({ entries: row.entries.length, opener }); refresh() }} onClosed={() => setSettle(null)} />}
-    {!archived && row && paymentDocument && <PaymentDocumentForm owner={owner} row={row} opener={paymentDocument} onSaved={() => { setPaymentDocument(null); refresh() }} onClosed={() => setPaymentDocument(null)} />}
-    {!archived && row && entryAssign && <EntryAssignForm owner={owner} row={row} opener={entryAssign} onSaved={() => { setEntryAssign(null); refresh() }} onClosed={() => setEntryAssign(null)} />}
-    {!archived && row && invoiceAssign && <InvoiceAssignForm owner={owner} row={row} opener={invoiceAssign} onSaved={() => { setInvoiceAssign(null); refresh() }} onClosed={() => setInvoiceAssign(null)} />}
+    {formRow && editable && linkOpener && <TransactionDocumentLink owner={owner} row={formRow} opener={linkOpener} finalFocus={documentActionFocus} onSaved={() => { setDocumentLink(null); setAutoDocumentLink(false); refresh() }} onClosed={() => { setDocumentLink(null); setAutoDocumentLink(false) }} />}
+    {!archived && formRow && kontierungOpener && <KontierungForm key={`${formRow.id}:${formRow.remainder}`} owner={owner} row={formRow} suggestion={suggestion.data} opener={kontierungOpener} onSaved={() => { setKontierung(null); setRestAfterSettle(null); refresh() }} onClosed={() => { setKontierung(null); setRestAfterSettle(null) }} />}
+    {!archived && formRow && settle && <LiabilitySettleForm owner={owner} row={formRow} suggestion={suggestion.data} opener={settle} onSaved={(rest) => { const opener = settle; setSettle(null); if (rest) setRestAfterSettle({ entries: formRow.entries.length, opener }); refresh() }} onClosed={() => setSettle(null)} />}
+    {!archived && formRow && paymentDocument && <PaymentDocumentForm owner={owner} row={formRow} opener={paymentDocument} onSaved={() => { setPaymentDocument(null); refresh() }} onClosed={() => setPaymentDocument(null)} />}
+    {!archived && formRow && entryAssign && <EntryAssignForm owner={owner} row={formRow} opener={entryAssign} onSaved={() => { setEntryAssign(null); refresh() }} onClosed={() => setEntryAssign(null)} />}
+    {!archived && formRow && invoiceAssign && <InvoiceAssignForm owner={owner} row={formRow} opener={invoiceAssign} onSaved={() => { setInvoiceAssign(null); refresh() }} onClosed={() => setInvoiceAssign(null)} />}
     {posting && <PostingDialog owner={owner} ids={posting.ids} opener={posting.opener} onSaved={refresh} onClosed={() => { setPosting(null); setPostingPending(hasPendingPosting()) }} />}
     {document && <BookkeepingDocumentDrawer owner={owner} documentId={document.id} opener={document.opener} onClosed={() => setDocument(null)} onSaved={refresh} />}
     {sourceDocument && <DocumentDrawer userId={owner.userId} documentId={sourceDocument.id} initialView="preview" opener={sourceDocument.opener} onClosed={() => setSourceDocument(null)} onSaved={refresh} />}

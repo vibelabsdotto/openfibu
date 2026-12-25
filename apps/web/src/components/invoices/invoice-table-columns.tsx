@@ -92,6 +92,7 @@ const germanCollator = new Intl.Collator("de-DE", {
   numeric: true,
   sensitivity: "base",
 });
+const orderNumber = (invoice: Invoice) => invoice.status === "draft" ? "DRAFT" : invoice.number ?? "";
 
 function InvoiceStatus({
   invoice,
@@ -294,7 +295,9 @@ export function invoiceTableColumns(today: string, onOpen: OpenInvoice, document
           .getValue<string>("issue_date")
           .localeCompare(b.getValue<string>("issue_date")) ||
         // Same day: higher number counts as later, so 26R007 sorts above 26R006.
-        germanCollator.compare(a.original.number ?? "", b.original.number ?? "") ||
+        // Drafts stand above, the newest first, also while it is being saved. Their number only repeats the id.
+        germanCollator.compare(orderNumber(a.original), orderNumber(b.original)) ||
+        (a.original.created_at ?? "").localeCompare(b.original.created_at ?? "") ||
         a.id.localeCompare(b.id),
       filterFn: (row, _columnId, value: string) =>
         !!row.original.issue_date?.startsWith(value),

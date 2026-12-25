@@ -2,10 +2,12 @@ import { useQuery } from "@tanstack/react-query"
 import { apiFetch } from "./changes"
 import type { Contact } from "./company-data"
 import {
-  readCompanyPartners, readCompanyProfile, readLegalForms, type Activity, type CompanyPartner, type CompanyProfile, type LegalForm,
+  readCompanyPartners, readCompanyProfile, readLegalForms, type Activity, type CompanyPartner, type CompanyProfile, type CompanyProfileState, type LegalForm,
+  type LegalFormCatalogue,
   type PartnerRole, type ProfitMethod, type TaxProperties,
 } from "./legal-forms"
 import { berlinToday } from "./periods"
+import { queryOptions, type ResourceQuery } from "./resources"
 
 /**
  * Form state of the company profile, shared by the first setup and by
@@ -287,8 +289,11 @@ export async function companyRequest<T>(path: string, method: "GET" | "POST" | "
   )
 }
 
-export const useLegalForms = () =>
-  useQuery({ queryKey: ["legal-forms"], queryFn: ({ signal }) => readLegalForms(signal), staleTime: Infinity, enabled: !import.meta.env.SSR })
+export const legalFormsQuery: ResourceQuery<LegalFormCatalogue> = { queryKey: ["legal-forms", "/v1/legal-forms"], load: readLegalForms, staleTime: Infinity }
+export const companyProfileQuery = (userId: string): ResourceQuery<CompanyProfileState> => ({ queryKey: ["company", "profile", userId, "/v1/company-profile"], load: readCompanyProfile })
+export const companyPartnersQuery = (userId: string) => ({ queryKey: ["company", "partners", userId, "/v1/company-partners"], load: readCompanyPartners })
+
+export const useLegalForms = () => useQuery({ ...queryOptions(legalFormsQuery), enabled: !import.meta.env.SSR })
 
 /** A date field reports every key press, so a year starts as 0002. */
 export const completeDate = (value: string) => /^[1-9]\d{3}-\d{2}-\d{2}$/.test(value)
@@ -300,7 +305,7 @@ export function useProfileDefaults(form: ProfileForm, day: string) {
   const start = completeDate(day) ? day : berlinToday()
   const valid_from = founded_on > start ? founded_on : start
   return useQuery({
-    queryKey: ["company", "profile-defaults", legal_form, activity, profit_method, founded_on, vat_status, valid_from],
+    queryKey: ["company", "profile-defaults", "/v1/company-profile", legal_form, activity, profit_method, founded_on, vat_status, valid_from],
     queryFn: ({ signal }) => previewProfile({ valid_from, legal_form, activity, profit_method, founded_on: founded_on || null, vat_status }, signal),
     enabled: !import.meta.env.SSR && !!legal_form,
     placeholderData: (previous) => (previous?.profile.legal_form === legal_form ? previous : undefined),
@@ -311,6 +316,6 @@ export const previewProfile = (body: object, signal?: AbortSignal) =>
 
 /** Company profile of the signed-in tenant; the cache is cleared on sign-out. */
 export const useCompanyProfile = (userId: string) =>
-  useQuery({ queryKey: ["company", "profile", userId], queryFn: ({ signal }) => readCompanyProfile(signal), enabled: !import.meta.env.SSR })
+  useQuery({ ...queryOptions(companyProfileQuery(userId)), enabled: !import.meta.env.SSR })
 export const useCompanyPartners = (userId: string) =>
-  useQuery({ queryKey: ["company", "partners", userId], queryFn: ({ signal }) => readCompanyPartners(signal), enabled: !import.meta.env.SSR })
+  useQuery({ ...queryOptions(companyPartnersQuery(userId)), enabled: !import.meta.env.SSR })

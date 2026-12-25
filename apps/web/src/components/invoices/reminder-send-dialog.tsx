@@ -33,6 +33,10 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Textarea } from "@/components/ui/textarea"
 import { toast } from "@/components/ui/toast"
+import { useQueryClient } from "@tanstack/react-query"
+import type { InvoiceOwner } from "@/lib/invoice-api"
+import { remindersQuery } from "@/lib/invoice-queries"
+import { useResourceQuery } from "@/lib/resources"
 import { formatDate, formatDateTime, formatMinor } from "@/lib/format"
 import {
   assertDuePreview,
@@ -565,27 +569,18 @@ function ReminderHistoryList({ reminders, onDelete }: { reminders: Reminder[]; o
 }
 
 /** Mahnverlauf im Rechnungs-Drawer; rendert nichts ohne Mahnungen. */
-export function InvoiceReminderHistory({ invoiceId, revision, onSentCount }: { invoiceId: string; revision: number; onSentCount?: (count: number) => void }) {
-  const [reminders, setReminders] = useState<Reminder[] | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [reload, setReload] = useState(0)
+export function InvoiceReminderHistory({ owner, invoiceId, revision, onSentCount }: { owner: InvoiceOwner; invoiceId: string; revision: number; onSentCount?: (count: number) => void }) {
+  const client = useQueryClient()
+  const query = remindersQuery(owner, invoiceId)
+  const list = useResourceQuery(query, reminderError, { revision })
+  const { data: reminders, error } = list
   const [target, setTarget] = useState<Reminder | null>(null)
   const [deleteBusy, setDeleteBusy] = useState(false)
   const [deleteError, setDeleteError] = useState<string | null>(null)
 
   useEffect(() => {
-    const controller = new AbortController()
-    reminderRequest<unknown>(`/v1/reminders?invoice_id=${encodeURIComponent(invoiceId)}`, { signal: controller.signal })
-      .then((value) => {
-        if (controller.signal.aborted) return
-        const list = assertReminderList(value)
-        setReminders(list)
-        setError(null)
-        onSentCount?.(list.filter((reminder) => reminder.sent_at !== null).length)
-      })
-      .catch((cause: unknown) => { if (!controller.signal.aborted) setError(reminderError(cause)) })
-    return () => controller.abort()
-  }, [invoiceId, revision, reload, onSentCount])
+    if (reminders) onSentCount?.(reminders.filter((reminder) => reminder.sent_at !== null).length)
+  }, [reminders, onSentCount])
 
   async function confirmDelete() {
     if (!target || deleteBusy) return
@@ -595,8 +590,7 @@ export function InvoiceReminderHistory({ invoiceId, revision, onSentCount }: { i
       await reminderRequest<unknown>(`/v1/reminders/${encodeURIComponent(target.id)}`, { method: "DELETE" })
       const rest = assertReminderList(await reminderRequest<unknown>(`/v1/reminders?invoice_id=${encodeURIComponent(invoiceId)}`))
       if (rest.some((row) => row.id === target.id)) throw new Error("Die Mahnung ist noch vorhanden. Lade den Drawer neu, statt erneut zu löschen.")
-      setReminders(rest)
-      onSentCount?.(rest.filter((reminder) => reminder.sent_at !== null).length)
+      client.setQueryData(query.queryKey, rest)
       setTarget(null)
       toast.add({ title: "Mahnung gelöscht", type: "success", timeout: 5000 })
     } catch (cause) {
@@ -609,7 +603,7 @@ export function InvoiceReminderHistory({ invoiceId, revision, onSentCount }: { i
   if (error) return (
     <Alert variant="destructive">
       <AlertTitle>Mahnverlauf nicht geladen</AlertTitle>
-      <AlertDescription className="flex flex-col items-start gap-2">{error}<Button variant="outline" size="sm" onClick={() => setReload((value) => value + 1)}>Erneut versuchen</Button></AlertDescription>
+      <AlertDescription className="flex flex-col items-start gap-2">{error}<Button variant="outline" size="sm" onClick={list.reload}>Erneut versuchen</Button></AlertDescription>
     </Alert>
   )
   if (!reminders?.length) return null

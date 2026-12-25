@@ -17,11 +17,11 @@ import { RefreshButton } from "@/components/refresh-button"
 import { validBankDetail, type BankTransactionDetail } from "@/lib/bank-transactions"
 import {
   BookkeepingApiError, BookkeepingUiError, bookkeepingError, bookkeepingId,
-  bookkeepingRequest, currentBookkeepingOwner, ownerKey, readJournal, sameIds, protectedJournalDraft, validJournalGeneration,
+  bookkeepingRequest, currentBookkeepingOwner, ownerKey, sameIds, protectedJournalDraft, validJournalGeneration,
   type BookkeepingOwner, type JournalGeneration,
 } from "@/lib/bookkeeping-api"
 import { formatDate, formatMoney, isIsoDate, parseMinor, type Invoice } from "@/lib/invoices"
-import { sameTaxFields, taxRecord } from "@/lib/tax-model"
+import { taxRecord } from "@/lib/tax-model"
 
 // InvoicesService.get includes payments; the shared editor Invoice type omits them.
 type InvoicePayment = { id: string; booking_id: string | null; amount: number; amount_eur: string; paid_at: string }
@@ -214,52 +214,23 @@ async function confirmAssignment(intent: PendingAssignment, signal: AbortSignal)
   const remaining = BigInt(before.remaining!) > BigInt(0) ? BigInt(before.remaining!) : BigInt(0)
   const excess = BigInt(source.amount) > remaining ? BigInt(source.amount) - remaining : BigInt(0)
   // The bank's aggregate journal status also depends on its own original evidence.
-  // Confirm this payment from its exact journal rows below, not that status.
+  // Confirm this payment from its own rows below, not that status.
   if (!sameJson(original, saved) || BigInt(invoice.paid_sum) !== paid ||
     BigInt(invoice.remaining!) !== BigInt(before.gross_total!) - paid || invoice.status !== (paid >= BigInt(before.gross_total!) ? "paid" : "partial") ||
     bank.allocated !== source.amount || bank.remainder !== 0 || bank.allocation_status !== "complete" ||
     bank.entries.length === 0 || bank.entries.reduce((sum, entry) => sum + BigInt(entry.amount), BigInt(0)) !== BigInt(source.amount) ||
     bank.entries.filter((entry) => entry.posting_kind === "invoice-overpayment").reduce((sum, entry) => sum + BigInt(entry.amount), BigInt(0)) !== excess) throw new BookkeepingUiError(mismatch)
-  // The command's journal IDs include VAT transfers without a bank parent.
-  // Read every returned ID, not only the bank-effective children.
-  const journals = []
-  for (const journalId of status.journal_ids) {
-    const journal = await readJournal(owner, journalId, phaseSignal(signal))
-    signal.throwIfAborted()
-    const commandRow = status.journal?.find((item) => item.id === journal.id)
-    if ((generated && (!commandRow || (commandRow.journal_draft_version ?? null) !== (journal.journal_draft_version ?? null) ||
-      (commandRow.journal_group_id ?? null) !== (journal.journal_group_id ?? null))) ||
-      !expectedLifecycle(journal) || journal.reversal_of !== null || journal.reversed_by !== null ||
-      journal.origin !== "payment" || journal.amount <= 0 || !matchesEuro(journal.amount_eur, journal.amount) ||
-      journal.currency !== source.currency || journal.booking_date !== payload.paid_at || journal.tax_date !== payload.paid_at ||
-      journal.document_number !== before.number || (journal.contact?.id ?? null) !== before.contact_id ||
-      !sameIds(journal.sources.filter((ref) => ref.kind === "bank").map((ref) => ref.id), [source.id]) ||
-      !sameIds(journal.sources.filter((ref) => ref.kind === "invoice").map((ref) => ref.id), [before.id])) throw new BookkeepingUiError(mismatch)
-    if (!bank.entries.some((entry) => entry.id === journal.id) &&
-      (journal.posting_kind !== "invoice-vat-transfer" || journal.tax_amount !== 0 ||
-        !journal.debit_account || !journal.credit_account || journal.debit_account.id === journal.credit_account.id ||
-        journal.debit_account.id === source.bank_coa_id || journal.credit_account.id === source.bank_coa_id)) throw new BookkeepingUiError(mismatch)
-    journals.push(journal)
-  }
-  if (!sameIds(journals.filter((journal) => journal.posting_kind !== "invoice-vat-transfer").map((journal) => journal.id), bank.entries.map((entry) => entry.id))) throw new BookkeepingUiError(mismatch)
+  // The command reports its journal rows, VAT transfers included. Those that move money are the entries of the bank row.
+  if (!bank.entries.every((entry) => status.journal_ids.includes(entry.id))) throw new BookkeepingUiError(mismatch)
   for (const entry of bank.entries) {
     if (!["invoice-payment", "invoice-overpayment"].includes(entry.posting_kind) || entry.parent_booking_id !== source.id ||
       !expectedLifecycle(entry) || entry.currency !== source.currency || entry.booking_date !== payload.paid_at ||
       entry.document_number !== before.number || entry.amount <= 0 || !matchesEuro(entry.amount_eur, entry.amount) ||
       entry.allocation_effect !== entry.amount || entry.coa_id !== source.bank_coa_id || entry.debit_account?.id !== source.bank_coa_id ||
       !entry.credit_account || entry.credit_account.id !== entry.counter_coa_id || entry.credit_account.id === source.bank_coa_id) throw new BookkeepingUiError(mismatch)
-    const journal = journals.find((item) => item.id === entry.id)
-    if (!journal || !expectedLifecycle(journal) || journal.lifecycle !== entry.lifecycle ||
-      (journal.journal_draft_version ?? null) !== (entry.journal_draft_version ?? null) ||
-      (journal.journal_group_id ?? null) !== (entry.journal_group_id ?? null) || journal.posted_at !== entry.posted_at || journal.reversal_of !== null || journal.reversed_by !== null ||
-      journal.origin !== "payment" || journal.amount !== entry.amount || journal.amount_eur !== entry.amount_eur || journal.currency !== entry.currency ||
-      journal.tax_amount !== entry.tax_amount || journal.tax_amount_eur !== entry.tax_amount_eur || !sameTaxFields(journal, entry) ||
-      journal.booking_date !== payload.paid_at || journal.tax_date !== payload.paid_at || journal.document_number !== before.number || journal.notes !== entry.notes ||
-      journal.debit_account?.id !== entry.coa_id || journal.credit_account?.id !== entry.counter_coa_id ||
-      (journal.contact?.id ?? null) !== before.contact_id ||
-      !sameIds(journal.sources.filter((ref) => ref.kind === "bank").map((ref) => ref.id), [source.id]) ||
-      !sameIds(journal.sources.filter((ref) => ref.kind === "invoice").map((ref) => ref.id), [before.id]) ||
-      !entry.document_ids.every((id) => journal.documents.some((doc) => doc.id === id))) throw new BookkeepingUiError(mismatch)
+    const reported = status.journal?.find((item) => item.id === entry.id)
+    if (generated && (!reported || (reported.journal_draft_version ?? null) !== (entry.journal_draft_version ?? null) ||
+      (reported.journal_group_id ?? null) !== (entry.journal_group_id ?? null))) throw new BookkeepingUiError(mismatch)
   }
   await currentBookkeepingOwner(owner.userId, owner, phaseSignal(signal))
   signal.throwIfAborted()

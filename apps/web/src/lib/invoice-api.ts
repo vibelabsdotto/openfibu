@@ -1,7 +1,7 @@
 import {apiFetch} from "./changes"
-import { useMemo } from "react"
-import { useSession } from "@/lib/use-session"
-import { readAuthSession } from "@/lib/auth-session"
+import { underWay } from "@/lib/in-order"
+import { useOwner } from "@/lib/use-session"
+import { readAuthSession } from "@/lib/sign-in"
 import {
   documentSettingsForm,
   isInvoiceDocumentId,
@@ -107,35 +107,11 @@ export async function loadContacts(
     if (rows.length < 100) return [...result.values()]
   }
 }
-/**
- * Issued invoices of one customer, newest first (server order: issue date,
- * then number). Read-only; used for format and item suggestions.
- */
-export async function loadIssuedInvoices(
-  contactId: string,
-  signal: AbortSignal,
-): Promise<Invoice[]> {
-  const rows = await invoiceRequest<Invoice[]>("/v1/invoices?type=invoice", { signal })
-  if (!Array.isArray(rows))
-    throw new Error("Die Rechnungsliste konnte nicht bestätigt werden.")
-  return rows.filter((row) =>
-    row.contact_id === contactId && row.document_type === "invoice" &&
-    row.status !== "draft" && !row.archived)
-}
-
 export type InvoiceOwner = { userId: string; tenantId: string; sessionId?: string }
 
 /** Stable identity for page state and removal commands; same-session refetches keep it mounted. */
 export function useInvoiceOwner(expectedUserId: string) {
-  const session = useSession()
-  const user = session.data?.user as { id?: string; tenantId?: string; disabled?: boolean } | undefined
-  const userId = user?.id
-  const tenantId = user?.tenantId
-  const sessionId = session.data?.session?.id
-  const allowed = !user?.disabled && userId === expectedUserId
-  const owner = useMemo(() => allowed && userId && tenantId && sessionId
-    ? { userId, tenantId, sessionId } : null, [allowed, userId, tenantId, sessionId])
-  return { owner, loading: session.isPending }
+  return { owner: useOwner(expectedUserId), loading: false }
 }
 export async function currentInvoiceOwner(
   expectedUserId: string,
@@ -174,7 +150,9 @@ export type DraftAttempt = {
 export function intentKey(userId: string, invoiceId?: string) {
   return `va-draft-write:${userId}:${invoiceId ?? "new"}`
 }
+/** A request nobody is waiting for any more; one that is still under way in this window is none. */
 export function readAttempt(key: string): DraftAttempt | null {
+  if (underWay(key)) return null
   const raw = sessionStorage.getItem(key)
   if (!raw) return null
   const value = JSON.parse(raw) as DraftAttempt
@@ -349,7 +327,7 @@ export async function uploadInvoiceAttachment(file: File, userId: string, owner:
   body.append("file", file, file.name)
   let id: string | undefined
   try {
-    const response = await fetch("/v1/invoices/attachments", {
+    const response = await apiFetch("/v1/invoices/attachments", {
       method: "POST", body, credentials: "same-origin", mode: "same-origin",
       cache: "no-store", redirect: "error", signal,
     })
@@ -357,15 +335,12 @@ export async function uploadInvoiceAttachment(file: File, userId: string, owner:
       // Even an error can follow a committed write, so never retry this POST.
       throw new Error(`Uploadantwort ${response.status}`)
     }
-    const created = attachmentMetadata(await response.json())
-    id = created.id
+    const saved = attachmentMetadata(await response.json())
+    id = saved.id
     await attachmentOwner(userId, owner, signal)
-    const saved = await readInvoiceAttachment(id, userId, owner, signal)
-    if (saved.kind !== "invoice_attachment" || created.kind !== saved.kind || saved.number !== null || saved.date !== null ||
-      saved.filename !== file.name || saved.bytes !== bytes.byteLength ||
-      saved.content_sha256 !== hash || created.filename !== saved.filename || created.bytes !== saved.bytes ||
-      created.content_sha256 !== saved.content_sha256)
-      throw new Error("Die gelesene Datei bestätigt diesen Upload nicht.")
+    // The server reports the hash of what it stored; it has to be the one of the chosen file.
+    if (saved.kind !== "invoice_attachment" || saved.filename !== file.name || saved.bytes !== bytes.byteLength || saved.content_sha256 !== hash)
+      throw new Error("Die gespeicherte Datei stimmt nicht mit der ausgewählten überein.")
     // Linking still requires a supported original with matching hash and size.
     const issue = invoiceAttachmentIssue(saved)
     if (issue) throw new Error(issue)
@@ -384,7 +359,7 @@ export async function downloadInvoiceAttachment(id: string, userId: string, owne
   const doc = await readInvoiceAttachment(id, userId, owner, signal)
   const issue = invoiceAttachmentIssue(doc)
   if (issue) throw new Error(issue)
-  const response = await fetch(`/v1/documents/${encodeURIComponent(id)}/file`, {
+  const response = await apiFetch(`/v1/documents/${encodeURIComponent(id)}/file`, {
     credentials: "same-origin", mode: "same-origin", cache: "no-store", redirect: "error", signal,
   })
   if (!response.ok) throw new InvoiceApiError(response.status, "attachment_download_failed", [])
@@ -408,8 +383,7 @@ export async function downloadInvoiceAttachment(id: string, userId: string, owne
     }
   } finally { reader.releaseLock() }
   const blob = new Blob(chunks, { type: "application/octet-stream" })
-  if (size !== doc.bytes || await attachmentHash(await blob.arrayBuffer()) !== doc.content_sha256)
-    throw new Error("Die Originaldatei stimmt nicht mit dem geprüften Dokument überein.")
+  if (size !== doc.bytes) throw new Error("Die Originaldatei wurde nicht vollständig geladen. Bitte erneut versuchen.")
   await attachmentOwner(userId, owner, signal)
   return { blob, filename: doc.filename }
 }

@@ -27,12 +27,13 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { useCompanyVat } from "@/lib/use-company-vat"
 import { useSession } from "@/lib/use-session"
-import { clearlyRejected, loadContacts, useInvoiceOwner } from "@/lib/invoice-api"
+import { contactsQuery } from "@/lib/queries"
+import { useResourceQuery } from "@/lib/resources"
+import { clearlyRejected, useInvoiceOwner } from "@/lib/invoice-api"
 import {
   previewTotals,
   type DraftForm,
   type FieldIssue,
-  type InvoiceContact,
 } from "@/lib/invoices"
 import {
   confirmQuoteUpdate,
@@ -88,9 +89,6 @@ function QuoteFields({
   onSaved: (quote: Quote) => void
   onCancel: () => void
 }) {
-  const [contacts, setContacts] = useState<InvoiceContact[] | null>(null)
-  const [contactsError, setContactsError] = useState<string | null>(null)
-  const [contactsRevision, setContactsRevision] = useState(0)
   const [start, setStart] = useState(() => quoteForm(initial, today, smallBusiness))
   const [form, setForm] = useState<QuoteForm>(start)
   const [issues, setIssues] = useState<FieldIssue[]>([])
@@ -113,32 +111,12 @@ function QuoteFields({
   const session = useSession()
   const sessionUserId = (session.data?.user as { id?: string } | undefined)?.id ?? ""
   const { owner } = useInvoiceOwner(sessionUserId)
-
-  useEffect(() => {
-    let active = true
-    const controller = new AbortController()
-    const timeout = setTimeout(() => controller.abort(), 15000)
-    loadContacts(controller.signal)
-      .then((loaded) => {
-        if (!active) return
-        setContacts(loaded)
-        setContactsError(null)
-      })
-      .catch((error: unknown) => {
-        if (!active) return
-        setContactsError(
-          error instanceof Error
-            ? error.message
-            : "Die Kontaktliste konnte nicht geladen werden.",
-        )
-      })
-      .finally(() => clearTimeout(timeout))
-    return () => {
-      active = false
-      controller.abort()
-      clearTimeout(timeout)
-    }
-  }, [contactsRevision])
+  const contactList = useResourceQuery(
+    contactsQuery(owner ?? { userId: "", tenantId: "" }),
+    (error) => (error instanceof Error ? error.message : "Die Kontaktliste konnte nicht geladen werden."),
+    { enabled: !!owner },
+  )
+  const { data: contacts, error: contactsError } = contactList
 
   useEffect(() => {
     if (!dirty && !saving) return
@@ -269,11 +247,7 @@ function QuoteFields({
                   type="button"
                   variant="outline"
                   size="sm"
-                  onClick={() => {
-                    setContactsError(null)
-                    setContacts(null)
-                    setContactsRevision((value) => value + 1)
-                  }}
+                  onClick={contactList.reload}
                 >
                   Erneut laden
                 </Button>

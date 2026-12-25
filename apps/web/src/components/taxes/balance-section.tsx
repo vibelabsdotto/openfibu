@@ -1,6 +1,6 @@
 "use client"
 
-import { Fragment, useEffect, useState } from "react"
+import { Fragment, useState } from "react"
 import Link from "@/lib/navigation"
 import { AlertCircleIcon, ChevronLeftIcon, ChevronRightIcon, RefreshCwIcon } from "lucide-react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -13,7 +13,9 @@ import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, Table
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import type { BookkeepingOwner } from "@/lib/bookkeeping-api"
 import { formatDate, formatMinor } from "@/lib/format"
-import { readBalanceReports, taxReportError, type BalanceGroup, type BalanceSheet, type IncomeStatement } from "@/lib/tax-reports"
+import { useResourceQuery } from "@/lib/resources"
+import { balanceReportsQuery } from "@/lib/tax-queries"
+import { taxReportError, type BalanceGroup } from "@/lib/tax-reports"
 import { FormStatementsView } from "./form-statements"
 import { ReportSession } from "./report-session"
 import type { ActiveForm } from "@/lib/company-form"
@@ -55,23 +57,15 @@ function BalanceView({ owner, initialYear }: { owner: BookkeepingOwner; initialY
         </Tooltip>
       </div>
     </div>
-    <BalanceResult key={`${year}:${asOf}:${revision}`} owner={owner} year={year} asOf={asOf} onRetry={() => setRevision((value) => value + 1)} />
+    <BalanceResult key={`${year}:${asOf}`} owner={owner} year={year} asOf={asOf} revision={revision} onRetry={() => setRevision((value) => value + 1)} />
   </section>
 }
 
-function BalanceResult({ owner, year, asOf, onRetry }: { owner: BookkeepingOwner; year: number; asOf: string; onRetry: () => void }) {
-  const [result, setResult] = useState<{ sheet?: BalanceSheet; income?: IncomeStatement; drafts?: number | null; error?: string } | null>(null)
-  useEffect(() => {
-    const controller = new AbortController()
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(20000)])
-    readBalanceReports(owner, year, asOf, signal)
-      .then((data) => { if (!controller.signal.aborted) setResult(data) })
-      .catch((cause: unknown) => { if (!controller.signal.aborted) setResult({ error: taxReportError(cause) }) })
-    return () => controller.abort()
-  }, [owner, year, asOf])
-  if (!result) return <div role="status" aria-label="Bilanz und GuV werden geladen" className="grid gap-5 lg:grid-cols-2"><Skeleton className="h-64 w-full" /><Skeleton className="h-64 w-full" /></div>
-  if (!result.sheet || !result.income) return <Alert variant="destructive"><AlertCircleIcon /><AlertTitle>Bilanz und GuV nicht verfügbar</AlertTitle><AlertDescription>{result.error}<Button variant="outline" className="mt-2 w-fit" onClick={onRetry}>Erneut versuchen</Button></AlertDescription></Alert>
-  const { sheet, income, drafts } = result
+function BalanceResult({ owner, year, asOf, revision = 0, onRetry }: { owner: BookkeepingOwner; year: number; asOf: string; revision?: number; onRetry: () => void }) {
+  const result = useResourceQuery(balanceReportsQuery(owner, year, asOf), taxReportError, { revision })
+  if (result.loading) return <div role="status" aria-label="Bilanz und GuV werden geladen" className="grid gap-5 lg:grid-cols-2"><Skeleton className="h-64 w-full" /><Skeleton className="h-64 w-full" /></div>
+  if (!result.data) return <Alert variant="destructive"><AlertCircleIcon /><AlertTitle>Bilanz und GuV nicht verfügbar</AlertTitle><AlertDescription>{result.error}<Button variant="outline" className="mt-2 w-fit" onClick={onRetry}>Erneut versuchen</Button></AlertDescription></Alert>
+  const { sheet, income, drafts } = result.data
   const difference = sheet.aktiva.total - sheet.passiva.total
   const foreign = Math.max(sheet.skipped_foreign, income.skipped_foreign)
   return <>

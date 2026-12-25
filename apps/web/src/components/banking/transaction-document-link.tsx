@@ -16,7 +16,10 @@ import { Spinner } from "@/components/ui/spinner"
 import { Textarea } from "@/components/ui/textarea"
 import { toast } from "@/components/ui/toast"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
-import { confirmDocumentWrite, createDocument, documentError, linkDocument, listDocuments, pendingDocumentWrite, type DocumentWrite } from "@/lib/document-api"
+import { bankDocumentAhead, linkAhead, useAhead, type Ahead } from "@/lib/ahead"
+import { documentsQuery } from "@/lib/queries"
+import { useResourceQuery } from "@/lib/resources"
+import { confirmDocumentWrite, createDocument, documentError, linkDocument, pendingDocumentWrite, type DocumentWrite } from "@/lib/document-api"
 import { documentAmountLabel, documentDate, documentFileIssue, firstLine, hasDocumentOriginal, isDocumentDate, type DocumentRecord } from "@/lib/documents"
 import { shortReceiptNumber } from "@/lib/booking-labels"
 import { rankReceiptCandidates, receiptFacts, type BankTransactionDetail, type ReceiptFit } from "@/lib/bank-transactions"
@@ -58,8 +61,8 @@ export function TransactionDocumentLink({ owner, row, opener, finalFocus, onSave
   onClosed: () => void
 }) {
   const [mode, setMode] = useState<Mode>("upload")
-  const [docs, setDocs] = useState<{ list?: DocumentRecord[]; error?: string }>({})
-  const [revision, setRevision] = useState(0)
+  const docs = useResourceQuery(documentsQuery(owner), documentError)
+  const documents = docs.data?.documents
   const [selected, setSelected] = useState<DocumentRecord | null>(null)
   const [file, setFile] = useState<File | null>(null)
   const [fileVersion, setFileVersion] = useState(0)
@@ -71,22 +74,13 @@ export function TransactionDocumentLink({ owner, row, opener, finalFocus, onSave
   const [pending, setPending] = useState(() => readPending(owner))
   const action = useRef<AbortController | null>(null)
   const input = useRef<HTMLInputElement>(null)
-  const { userId, tenantId } = owner
 
-  useEffect(() => {
-    const controller = new AbortController()
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30000)])
-    void listDocuments(userId, signal).then((result) => {
-      if (controller.signal.aborted) return
-      if (result.owner.userId !== userId || result.owner.tenantId !== tenantId) throw new Error("Konto oder Unternehmen gewechselt. Bitte die Seite neu laden.")
-      setDocs({ list: result.documents })
-    }).catch((cause) => { if (!controller.signal.aborted) setDocs({ error: documentError(cause) }) })
-    return () => controller.abort()
-  }, [userId, tenantId, revision])
-  useEffect(() => () => action.current?.abort(), [])
+  const { aside, start, done, failed, active } = useAhead()
+
+  useEffect(() => () => { if (!active()) action.current?.abort() }, [active])
 
   // Passende zuerst: gleicher Betrag, dann nahe Beträge (nur gleiche Währung), sonst Gegenpartei und Datum.
-  const ranked = rankReceiptCandidates((docs.list ?? [])
+  const ranked = rankReceiptCandidates((documents ?? [])
     .filter((doc) => doc.kind === "document" && !doc.archived && hasDocumentOriginal(doc) && !doc.links.some((link) => link.type === "booking" && link.id === row.id)),
   { amount: row.amount, date: row.booking_date, counterparty: counterpartyLabel(row), currency: row.currency })
   const fits = new Map<string, Fit>(ranked.map((entry) => [entry.doc.id, entry]))
@@ -110,18 +104,21 @@ export function TransactionDocumentLink({ owner, row, opener, finalFocus, onSave
     if (input.current) input.current.value = ""
   }
 
-  function run(work: (signal: AbortSignal) => Promise<DocumentRecord>, message: (document: DocumentRecord) => string, onFailure?: () => void) {
+  function run(work: (signal: AbortSignal) => Promise<DocumentRecord>, message: (document: DocumentRecord) => string, { changes, onFailure }: { changes?: Ahead[]; onFailure?: () => void } = {}) {
     if (action.current) return
     const controller = new AbortController()
     action.current = controller
     setBusy(true)
     setError(null)
+    if (changes) start(controller, changes)
     void work(AbortSignal.any([controller.signal, AbortSignal.timeout(90000)])).then((saved) => {
       if (controller.signal.aborted) return
+      done()
       setPending({ value: null, error: null })
       toast.add({ title: message(saved), type: "success", timeout: 5000 })
       onSaved()
     }).catch((cause) => {
+      failed(documentError(cause))
       if (controller.signal.aborted) return
       setError(documentError(cause))
       setPending(readPending(owner))
@@ -135,7 +132,10 @@ export function TransactionDocumentLink({ owner, row, opener, finalFocus, onSave
   function submit() {
     if (busy || blocked) return
     if (mode === "existing") {
-      if (selected) run((signal) => linkDocument(selected, row.id, owner, signal), (saved) => `Beleg ${saved.number} zugeordnet`)
+      if (selected) run((signal) => linkDocument(selected, row.id, owner, signal), (saved) => `Beleg ${saved.number} zugeordnet`, { changes: [
+        bankDocumentAhead(owner, row.id, selected),
+        linkAhead(owner, selected.id, { type: "booking", booking_type: "bank", id: row.id, number: row.document_number, date: row.booking_date, label: row.notes }),
+      ] })
       return
     }
     const next = { file: !file ? "Bitte eine Datei auswählen." : documentFileIssue(file) ?? undefined, date: !isDocumentDate(date) ? "Bitte das Datum auf dem Beleg angeben." : undefined }
@@ -145,7 +145,7 @@ export function TransactionDocumentLink({ owner, row, opener, finalFocus, onSave
     run(async (signal) => {
       created = await createDocument(file, date, info, owner, signal)
       return linkDocument(created, row.id, owner, signal)
-    }, (saved) => `Beleg ${saved.number} hochgeladen und zugeordnet`, () => {
+    }, (saved) => `Beleg ${saved.number} hochgeladen und zugeordnet`, { onFailure: () => {
       // The upload is confirmed but the link is not. Offer the saved document
       // for a separate, explicit link instead of uploading it a second time.
       const saved = created as DocumentRecord | null
@@ -155,8 +155,8 @@ export function TransactionDocumentLink({ owner, row, opener, finalFocus, onSave
       clearFile()
       setDate("")
       setInfo("")
-      setRevision((value) => value + 1)
-    })
+      docs.reload()
+    } })
   }
 
   function recover() {
@@ -174,7 +174,7 @@ export function TransactionDocumentLink({ owner, row, opener, finalFocus, onSave
         onSaved()
       } else {
         toast.add({ title: "Gespeicherten Stand bestätigt", type: "success", timeout: 5000 })
-        setRevision((value) => value + 1)
+        docs.reload()
       }
     }).catch((cause) => { if (!controller.signal.aborted) setError(documentError(cause)) })
       .finally(() => {
@@ -184,7 +184,7 @@ export function TransactionDocumentLink({ owner, row, opener, finalFocus, onSave
   }
 
   const submitLabel = mode === "upload" ? "Hochladen und zuordnen" : "Beleg zuordnen"
-  return <BookkeepingDrawer title="Beleg zuordnen" description="Beleg für diesen Umsatz hochladen oder einen vorhandenen Beleg wählen." opener={opener} finalFocus={finalFocus} onClosed={onClosed} busy={busy} dirty={dirty}
+  return <BookkeepingDrawer aside={aside} title="Beleg zuordnen" description="Beleg für diesen Umsatz hochladen oder einen vorhandenen Beleg wählen." opener={opener} finalFocus={finalFocus} onClosed={onClosed} busy={busy} dirty={dirty}
     footer={<Button disabled={busy || blocked || (mode === "existing" ? !selected : false)} onClick={submit}>{busy ? <Spinner data-icon="inline-start" /> : mode === "upload" ? <FileUpIcon data-icon="inline-start" /> : <LinkIcon data-icon="inline-start" />}{busy ? "Wird gespeichert …" : submitLabel}</Button>}>
     <div className="flex flex-wrap items-baseline justify-between gap-2 rounded-lg bg-muted/50 px-3 py-2 text-sm">
       <span className="min-w-0 break-words font-medium">{row.counterparty_name || "Umsatz ohne Gegenpartei"}</span>
@@ -217,7 +217,7 @@ export function TransactionDocumentLink({ owner, row, opener, finalFocus, onSave
       <Field>
         <FieldLabel htmlFor="transaction-document-select">Beleg</FieldLabel>
         <FieldDescription>Belege mit gleichem oder nahem Betrag stehen oben. Belege in anderer Währung ordnet die Liste nach Datum.</FieldDescription>
-        {!docs.list && !docs.error ? <Skeleton className="h-10 w-full" /> : docs.error ? <Alert variant="destructive"><AlertTitle>Belege nicht geladen</AlertTitle><AlertDescription>{docs.error}<Button variant="outline" className="w-fit" onClick={() => { setDocs({}); setRevision((value) => value + 1) }}>Erneut laden</Button></AlertDescription></Alert>
+        {docs.loading ? <Skeleton className="h-10 w-full" /> : docs.error ? <Alert variant="destructive"><AlertTitle>Belege nicht geladen</AlertTitle><AlertDescription>{docs.error}<Button variant="outline" className="w-fit" onClick={docs.reload}>Erneut laden</Button></AlertDescription></Alert>
           : !candidates.length ? <p className="text-sm text-muted-foreground">Keine passenden Belege vorhanden. Lade den Beleg neu hoch.</p>
             : <Combobox items={candidates} value={selected} disabled={busy || blocked} onValueChange={(value) => { setSelected(value); setError(null) }}
               itemToStringValue={(doc) => doc.id} itemToStringLabel={(doc) => `${doc.number} ${receiptFacts(doc).counterparty || firstLine(doc.info) || doc.filename}`} isItemEqualToValue={(a, b) => a.id === b.id}

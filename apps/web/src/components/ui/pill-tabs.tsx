@@ -72,7 +72,7 @@ function PillTabsContent({ className, ...props }: TabsPrimitive.Panel.Props) {
       data-slot="pill-tabs-content"
       className={(state) =>
         cn(
-          "min-h-0 min-w-0 flex-1 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring [[hidden]]:hidden",
+          "min-h-0 min-w-0 flex-1 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring inert:hidden [[hidden]]:hidden",
           typeof className === "function" ? className(state) : className,
         )
       }

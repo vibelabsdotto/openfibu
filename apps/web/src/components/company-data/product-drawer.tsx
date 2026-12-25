@@ -8,7 +8,7 @@ import { Switch } from "@/components/ui/switch"
 import { productForm, productIssues, productPayload, productTaxRates, sameCompanyData, type Product, type ProductForm } from "@/lib/company-data"
 import { useCompanyVat } from "@/lib/use-company-vat"
 import { EditorInput, EditorSelect } from "./editor-fields"
-import { useEditorSession, type EditorSession } from "./editor-session"
+import { useEditorSession, useNewerRecord, type EditorSession } from "./editor-session"
 import { CompanyRemoval, EditorDrawer, EditorFeedback, EditorFooter, EditorLoading, type EditorActions } from "./editor-shell"
 
 export function ProductDrawer({ productId, userId, opener, onClosed, onSaved, onRemoved, finalFocus }: {
@@ -35,6 +35,7 @@ function ProductFields({ session, smallBusiness, onGuard, onClose, onSaved, onRe
   const dirty = !sameCompanyData(form, initial)
   const locked = removalPending || session.busy || session.uncertain || session.stale
   const issues = productIssues(form)
+  useNewerRecord(session, !dirty && !locked)
   useEffect(() => { onGuard({ dirty, locked: session.busy, uncertain: session.uncertain }) }, [dirty, session.busy, session.uncertain, onGuard])
   // A stored rate outside 19/7/0 stays selectable so it is shown, not rewritten.
   const rates = [...new Set([...productTaxRates.map(String), initial.tax_rate])]

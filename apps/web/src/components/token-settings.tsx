@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useRef, useState, useSyncExternalStore } from "react"
+import { useRef, useState, useSyncExternalStore } from "react"
 import { ChevronDownIcon, KeyRoundIcon, PlusIcon } from "lucide-react"
 import { cn } from "cn"
 import { apiFetch } from "@/lib/changes"
@@ -31,8 +31,9 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 import { toast } from "@/components/ui/toast"
+import { readList, useResourceQuery, type ResourceQuery } from "@/lib/resources"
 import { useSession } from "@/lib/use-session"
-import { readAuthSession } from "@/lib/auth-session"
+import { readAuthSession } from "@/lib/sign-in"
 import { formatDate, formatDateTime } from "@/lib/format"
 
 type TokenMeta = {
@@ -125,6 +126,12 @@ function parseTokens(result: unknown, now: number): TokenMeta[] {
   return list
 }
 
+/** Only what the list shows. A new token itself never leaves the form. */
+export const tokensQuery = (identity: TokenSession): ResourceQuery<TokenMeta[]> => ({
+  queryKey: ["settings", identity, "/v1/tokens"],
+  load: (signal) => readList("/v1/tokens", signal, (value) => parseTokens(value, Date.now())),
+})
+
 function parseNewToken(result: unknown): { id: string; token: string } | null {
   if (!isRecord(result)) return null
   const { id, token } = result
@@ -169,9 +176,10 @@ function TokenSection({ action, children, className, ...props }: React.Component
 }
 
 function TokenSettingsForm({ identity, className, ...props }: React.ComponentProps<"section"> & { identity: TokenSession }) {
-  const [tokens, setTokens] = useState<TokenMeta[] | null>(null)
-  const [loadError, setLoadError] = useState<string | null>(null)
   const [revision, setRevision] = useState(0)
+  const list = useResourceQuery(tokensQuery(identity), () => "Die Tokens ließen sich nicht laden.", { revision })
+  const loadError = list.error
+  const tokens = loadError ? [] : list.data
   const [creating, setCreating] = useState(false)
   const [busy, setBusy] = useState(false)
   const [revoking, setRevoking] = useState(false)
@@ -186,40 +194,6 @@ function TokenSettingsForm({ identity, className, ...props }: React.ComponentPro
   const scopes: string[] = [...(LEVELS.find((entry) => entry.value === level)?.scopes ?? ["read"])]
   const active = tokens?.filter((token) => !token.revokedAt && !token.expired) ?? []
   const inactive = tokens?.filter((token) => token.revokedAt || token.expired) ?? []
-
-  async function loadTokens(signal: AbortSignal): Promise<TokenMeta[] | null> {
-    const timeout = AbortSignal.any([signal, AbortSignal.timeout(10_000)])
-    const response = await fetch("/v1/tokens", {
-      credentials: "same-origin",
-      cache: "no-store",
-      redirect: "error",
-      signal: timeout,
-    })
-    if (!response.ok) return null
-    const result: unknown = await response.json().catch(() => null)
-    return parseTokens(result, Date.now())
-  }
-
-  useEffect(() => {
-    const controller = new AbortController()
-    loadTokens(controller.signal)
-      .then((list) => {
-        if (controller.signal.aborted) return
-        if (list === null) {
-          setLoadError("Die Tokens ließen sich nicht laden.")
-          setTokens([])
-        } else {
-          setLoadError(null)
-          setTokens(list)
-        }
-      })
-      .catch(() => {
-        if (controller.signal.aborted) return
-        setLoadError("Die Tokens ließen sich nicht laden.")
-        setTokens([])
-      })
-    return () => controller.abort()
-  }, [revision])
 
   function openCreate() {
     setError(null)
@@ -327,7 +301,7 @@ function TokenSettingsForm({ identity, className, ...props }: React.ComponentPro
         <Alert variant="destructive">
           <AlertDescription className="flex flex-wrap items-center gap-3">
             {loadError}
-            <Button variant="outline" size="sm" onClick={() => { setTokens(null); setRevision((v) => v + 1) }}>Erneut laden</Button>
+            <Button variant="outline" size="sm" onClick={list.reload}>Erneut laden</Button>
           </AlertDescription>
         </Alert>
       )}

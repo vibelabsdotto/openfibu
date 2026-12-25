@@ -1,8 +1,12 @@
 import { createFileRoute } from "@tanstack/react-router"
+import { bookkeepingQuery } from "@/lib/queries"
+import { preload } from "@/lib/resources"
 import { PublicBusinessPage } from "@/components/members/public-business-page"
 
 export const Route = createFileRoute("/_app/public-business")({
   head: () => ({ meta: [{ title: "Betrieb | OpenFibu" }] }),
+  loader: ({ context: { queryClient, session, today } }) =>
+    preload(queryClient, bookkeepingQuery(session.owner, `/v1/public-business?year=${today.slice(0, 4)}`)),
   component: Page,
 })
 

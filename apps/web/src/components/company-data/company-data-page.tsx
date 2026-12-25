@@ -1,5 +1,9 @@
+import { useQueryClient } from "@tanstack/react-query"
+import { companyRecordQuery } from "@/lib/company-data-api"
+import { preload } from "@/lib/resources"
+import { usePeek } from "@/lib/use-peek"
+import { onDemand, useQuietWork } from "@/lib/on-demand"
 import { useFilters } from "@/lib/navigation"
-import { lazy } from "react"
 
 import { useCallback, useState } from "react";
 import { PlusIcon } from "lucide-react";
@@ -9,8 +13,8 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "@/components/ui/toast";
-const ContactDrawer = lazy(() => import("./contact-drawer").then(module => ({default: module.ContactDrawer})))
-const ProductDrawer = lazy(() => import("./product-drawer").then(module => ({default: module.ProductDrawer})))
+const ContactDrawer = onDemand(() => import("./contact-drawer").then((module) => module.ContactDrawer))
+const ProductDrawer = onDemand(() => import("./product-drawer").then((module) => module.ProductDrawer))
 import { CompanyDataTable, type CompanyArea } from "./company-data-table";
 import { OverlaySuspense } from "@/components/overlay-suspense";
 import { useCompanyData } from "./use-company-data";
@@ -26,8 +30,8 @@ export function CompanyDataPage({ userId, owner, initialTab }: { userId: string;
   const [tab, setTab] = useState<CompanyArea>(initialTab);
   const [contactRevision, setContactRevision] = useState(0);
   const [productRevision, setProductRevision] = useState(0);
-  const contacts = useCompanyData("contacts", userId, contactRevision, owner);
-  const products = useCompanyData("products", userId, productRevision, owner);
+  const contacts = useCompanyData("contacts", contactRevision, owner);
+  const products = useCompanyData("products", productRevision, owner);
   const [selection, setSelection] = useState<{ area: CompanyArea; id?: string; opener: HTMLElement } | null>(null);
   const openContact = useCallback((id: string, opener: HTMLElement) => setSelection({ area: "contacts", id, opener }), []);
   const openProduct = useCallback((id: string, opener: HTMLElement) => setSelection({ area: "products", id, opener }), []);
@@ -46,6 +50,13 @@ export function CompanyDataPage({ userId, owner, initialTab }: { userId: string;
     refresh(area);
   }
   function finalFocus() { return document.getElementById("company-data-list-focus"); }
+  const client = useQueryClient()
+  useQuietWork([ContactDrawer.preload, ProductDrawer.preload])
+  const peek = usePeek("[data-company-id]", ({ dataset }) => {
+    const product = tab === "products"
+    void (product ? ProductDrawer : ContactDrawer).preload()
+    preload(client, companyRecordQuery(product ? "articles" : "contacts", owner, dataset.companyId!))
+  })
   const currentArea = areas.find((area) => area.value === tab)!;
   return (
     <div className="mx-auto flex w-full max-w-7xl flex-col gap-6 p-4 md:p-8">
@@ -81,7 +92,7 @@ export function CompanyDataPage({ userId, owner, initialTab }: { userId: string;
         {areas.map((area) => {
           const resource = area.value === "products" ? products : contacts;
           return (
-            <TabsContent key={area.value} value={area.value} keepMounted className="flex min-w-0 flex-col gap-4 [[hidden]]:hidden">
+            <TabsContent key={area.value} value={area.value} keepMounted className="flex min-w-0 flex-col gap-4 [[hidden]]:hidden" {...peek}>
               {resource.error ? (
                 <Alert variant="destructive">
                   <AlertTitle>{area.label} nicht geladen</AlertTitle>

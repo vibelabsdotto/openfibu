@@ -2,8 +2,9 @@
 
 import { useState } from "react"
 import Link from "@/lib/navigation"
-import {lazy,Suspense} from "react"
-const FinancialChart=lazy(()=>import("./financial-chart"))
+import { Suspense } from "react"
+import { onDemand } from "@/lib/on-demand"
+const FinancialChart = onDemand(() => import("./financial-chart").then((module) => module.default))
 import {
   Card,
   CardAction,
@@ -22,6 +23,7 @@ import {
 } from "@/components/ui/select"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { formatMinor } from "@/lib/format"
+import { financialPath } from "@/lib/queries"
 import { useDashboardResource } from "./use-dashboard-resource"
 import { ResourceContent } from "./dashboard-parts"
 import { draftsLabel, MONTHS_HREF, niceAxis } from "./dashboard-format"
@@ -58,7 +60,7 @@ export function FinancialOverview({
     value: String(currentYear - index),
   }))
   const resource = useDashboardResource<FinancialReport>(
-    `/v1/dashboard?year=${year}&basis=journal&include_drafts=true`,
+    financialPath(year),
     revision,
   )
 

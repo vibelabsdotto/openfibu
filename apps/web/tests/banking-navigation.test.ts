@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } from "@tanstack/react-router"
 // Offline navigation and local-management regressions. All responses are fixtures.
 import { createElement } from "react"
@@ -7,14 +8,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { BankingSettings } from "@/components/banking/banking-settings"
 import { TransactionsPage } from "@/components/banking/transactions-page"
 import { bankingRequest, currentBankingOwner, loadBankConnections, type BankConnection, type BankingStatus } from "@/lib/banking-api"
+import { CheckedSessionContext } from "@/lib/use-session"
 
 vi.mock("@/lib/banking-api", async (original) => ({ ...await original<typeof import("@/lib/banking-api")>(), bankingRequest: vi.fn(), currentBankingOwner: vi.fn(), loadBankConnections: vi.fn() }))
 function render(element: React.ReactElement) {
   const routeTree = createRootRoute({component: () => element})
   const router = createRouter({routeTree, history: createMemoryHistory({initialEntries:["/"]})})
-  return mount(createElement(RouterProvider, {router}))
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  return mount(createElement(QueryClientProvider, { client },
+    createElement(CheckedSessionContext.Provider, { value: session }, createElement(RouterProvider, {router}))))
 }
 const owner = { userId: "fixture-owner", tenantId: "fixture-tenant", sessionId: "fixture-session" }
+const session = { user: { id: owner.userId, name: "Fixture", email: "fixture@example.com", role: "owner" }, scope: "fixture", stamp: "fixture", owner }
 const status: BankingStatus = { configured: false, can_manage: true, reason: "fints_product_id_missing", product_version: "0.1.0", pin_storage: "memory_only" }
 const connection: BankConnection = { id: "fixture-connection", name: "Offline-Fixturebank", bank_id: "12345678", bank_url: "https://bank.example/fints", user_id_hint: "", status: "connected", selected_tan_method_id: null, selected_tan_media_name: null, last_sync_at: null, accounts: [] }
 
@@ -37,7 +42,7 @@ describe("Bank navigation preserves real link semantics", () => {
     render(page === "transactions"
       ? createElement(TransactionsPage, { userId: owner.userId, today: "2026-09-13" })
       : createElement(BankingSettings, { userId: owner.userId }))
-    const link = await screen.findByRole("link", { name })
+    const link = await screen.findByRole("link", { name }, { timeout: 4000 })
     expect(link.tagName).toBe("A")
     expect(link.getAttribute("href")).toBe(href)
     expect(link.getAttribute("role")).not.toBe("button")

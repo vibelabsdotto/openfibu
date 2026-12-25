@@ -4,7 +4,7 @@ import { routeTree } from "./routeTree.gen"
 
 export function getRouter() {
   const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false, staleTime: 20_000, gcTime: 300_000 } },
+    defaultOptions: { queries: { retry: false, staleTime: 20_000, gcTime: Infinity } },
   })
   return createRouter({
     routeTree,

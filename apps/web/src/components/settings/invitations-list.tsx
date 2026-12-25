@@ -1,6 +1,7 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { apiFetch } from "@/lib/changes"
+import { useState } from "react"
 import { cn } from "cn"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import {
@@ -19,6 +20,8 @@ import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle }
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
 import { formatDateTime } from "@/lib/format"
+import { readList, useResourceQuery, type ResourceQuery } from "@/lib/resources"
+import { useSignedIn, type SessionOwner } from "@/lib/use-session"
 
 type Role = "owner" | "member"
 type OpenInvitation = { id: string; email: string; role: Role; expiresAt: string }
@@ -40,38 +43,24 @@ function parseInvitations(value: unknown): OpenInvitation[] | null {
   return list
 }
 
+export const invitationsQuery = (owner: SessionOwner): ResourceQuery<OpenInvitation[]> => ({
+  queryKey: ["settings", owner, "/v1/users/invitations"],
+  load: (signal) => readList("/v1/users/invitations", signal, parseInvitations),
+})
+
 /** Open invitations with expiry and "Widerrufen". Reloads when `revision` changes. */
 export function OpenInvitations({ revision }: { revision: number }) {
-  const [invitations, setInvitations] = useState<OpenInvitation[] | null>(null)
-  const [loadError, setLoadError] = useState(false)
-  const [reload, setReload] = useState(0)
+  const list = useResourceQuery(invitationsQuery(useSignedIn()), String, { revision })
   const [confirm, setConfirm] = useState<OpenInvitation | null>(null)
   const [revoking, setRevoking] = useState(false)
   const [revokeError, setRevokeError] = useState<string | null>(null)
-
-  useEffect(() => {
-    const controller = new AbortController()
-    fetch("/v1/users/invitations", { credentials: "same-origin", cache: "no-store", redirect: "error", signal: controller.signal })
-      .then(async (response) => (response.ok ? parseInvitations(await response.json().catch(() => null)) : null))
-      .then((list) => {
-        if (controller.signal.aborted) return
-        setLoadError(list === null)
-        setInvitations(list ?? [])
-      })
-      .catch(() => {
-        if (controller.signal.aborted) return
-        setLoadError(true)
-        setInvitations([])
-      })
-    return () => controller.abort()
-  }, [revision, reload])
 
   async function revoke(target: OpenInvitation) {
     if (revoking) return
     setRevoking(true)
     setRevokeError(null)
     try {
-      const response = await fetch(`/v1/users/invitations/${encodeURIComponent(target.id)}`, {
+      const response = await apiFetch(`/v1/users/invitations/${encodeURIComponent(target.id)}`, {
         method: "DELETE",
         credentials: "same-origin",
         cache: "no-store",
@@ -81,7 +70,7 @@ export function OpenInvitations({ revision }: { revision: number }) {
         const code = isRecord(result) && typeof result.error === "string" ? result.error : null
         if (code === "not_found" || response.status === 404) {
           setRevokeError("Diese Einladung gibt es nicht mehr. Sie wurde schon angenommen oder widerrufen.")
-          setReload((value) => value + 1)
+          list.reload()
         } else if (code === "owner_only" || response.status === 403) {
           setRevokeError("Das darf nur ein aktiver Inhaber.")
         } else {
@@ -94,7 +83,7 @@ export function OpenInvitations({ revision }: { revision: number }) {
         return
       }
       setConfirm(null)
-      setReload((value) => value + 1)
+      list.reload()
       toast.add({ title: `Einladung für ${target.email} widerrufen`, type: "success", timeout: 4000 })
     } catch {
       setRevokeError("Das hat nicht geklappt. Prüfe deine Verbindung und lade die Seite neu, bevor du es noch einmal versuchst.")
@@ -103,18 +92,18 @@ export function OpenInvitations({ revision }: { revision: number }) {
     }
   }
 
-  if (invitations === null) return null
-  if (loadError) {
+  const invitations = list.data
+  if (list.error) {
     return (
       <Alert variant="destructive">
         <AlertDescription className="flex flex-wrap items-center gap-3">
           Die offenen Einladungen ließen sich nicht laden.
-          <Button variant="outline" size="sm" onClick={() => setReload((value) => value + 1)}>Erneut laden</Button>
+          <Button variant="outline" size="sm" onClick={list.reload}>Erneut laden</Button>
         </AlertDescription>
       </Alert>
     )
   }
-  if (invitations.length === 0) return null
+  if (!invitations?.length) return null
 
   return (
     <section aria-labelledby="invitations-title" className="flex min-w-0 flex-col gap-3">

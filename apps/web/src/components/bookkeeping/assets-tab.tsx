@@ -19,6 +19,10 @@ import { AssetDrawer } from "./asset-drawer"
 import { BookkeepingRowMenu } from "./bookkeeping-row-menu"
 import { BookkeepingPagination, BookkeepingSelect, ResourceState } from "./bookkeeping-shared"
 import { SourceLinks } from "./bookkeeping-sources"
+import { assetPath, assetsPath, bookkeepingQuery } from "@/lib/queries"
+import { preload } from "@/lib/resources"
+import { usePeek } from "@/lib/use-peek"
+import { useQueryClient } from "@tanstack/react-query"
 import { useBookkeepingResource } from "./use-bookkeeping-resource"
 
 const features = tableFeatures({ rowPaginationFeature, columnMeta: {} as { className?: string } })
@@ -42,13 +46,15 @@ function AssetsContent({ owner, year: initialYear, sourceDocumentId }: Props) {
   const [revision, setRevision] = useState(0)
   const [selection, setSelection] = useState<{ id?: string; opener: HTMLElement } | null>(null)
   const refreshOnClose = useRef(false)
-  const params = new URLSearchParams({ year: String(year), search, page: String(pagination.pageIndex + 1), limit: String(pagination.pageSize) })
-  params.set("archived", String(archived))
-  if (status !== "all") params.set("status", status)
-  const resource = useBookkeepingResource<AssetRegister>(owner, `/v1/assets/register?${params}`, revision)
+  const answer = useBookkeepingResource<AssetRegister>(owner, assetsPath({ year, search, page: pagination.pageIndex + 1, limit: pagination.pageSize, status }), revision, { keep: true })
+  // The figures of another year never stand under this one.
+  const otherYear = answer.previous && answer.data?.year !== year
+  const resource = { ...answer, data: otherYear ? null : answer.data, loading: answer.loading || otherYear }
   const data = resource.data
-  const valid = data && data.year === year && Array.isArray(data.items) && Array.isArray(data.years) && Array.isArray(data.issues) && Number.isSafeInteger(data.total) && data.total >= data.items.length && data.page === pagination.pageIndex + 1 && data.page_size === pagination.pageSize && new Set(data.items.map((item) => item.id)).size === data.items.length
+  const valid = data && data.year === year && Array.isArray(data.items) && Array.isArray(data.years) && Array.isArray(data.issues) && Number.isSafeInteger(data.total) && data.total >= data.items.length && (resource.previous || (data.page === pagination.pageIndex + 1 && data.page_size === pagination.pageSize)) && new Set(data.items.map((item) => item.id)).size === data.items.length
   const archiveMatches = valid && data.items.every((row) => !!row.archived === archived)
+  const client = useQueryClient()
+  const peek = usePeek("[data-asset-id]", (row) => preload(client, bookkeepingQuery(owner, assetPath(row.dataset.assetId!))))
   const openAsset = useCallback<OpenAsset>((id, opener) => setSelection({ id, opener }), [])
   const removed = useCallback(() => setRevision((value) => value + 1), [])
   const columns = useMemo(() => helper.columns([
@@ -99,7 +105,7 @@ function AssetsContent({ owner, year: initialYear, sourceDocumentId }: Props) {
       emptyAction={filtered ? <Button variant="outline" onClick={resetFilters}>Filter zurücksetzen</Button> : !archived ? <Button onClick={(event) => setSelection({ opener: event.currentTarget })}><PlusIcon data-icon="inline-start" />Anlage erfassen</Button> : undefined}>
       <div className="min-w-0 overflow-hidden rounded-xl border bg-background"><Table aria-label={`Anlagenverzeichnis ${year}`} className="md:min-w-[960px]">
         <TableHeader>{table.getHeaderGroups().map((group) => <TableRow key={group.id}>{group.headers.map((header) => <TableHead key={header.id} scope="col" className={header.column.columnDef.meta?.className}><table.FlexRender header={header} /></TableHead>)}</TableRow>)}</TableHeader>
-        <TableBody>{table.getRowModel().rows.map((row) => <TableRow key={row.id} data-asset-id={row.id} className="cursor-pointer" onClick={(event) => {
+        <TableBody {...peek}>{table.getRowModel().rows.map((row) => <TableRow key={row.id} data-asset-id={row.id} className="cursor-pointer" onClick={(event) => {
           const target = event.target
           if (!(target instanceof Element)) return
           const control = target.closest('button, a, input, select, textarea, label, summary, [role], [tabindex], [contenteditable]:not([contenteditable="false"])')

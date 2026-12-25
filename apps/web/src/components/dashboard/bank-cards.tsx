@@ -2,6 +2,7 @@
 
 import Link from "@/lib/navigation"
 import { LandmarkIcon, WalletIcon } from "lucide-react"
+import { balancesPath } from "@/lib/queries"
 import {
   Card,
   CardContent,
@@ -76,7 +77,7 @@ export function BankOverview({
   const accounts = useDashboardResource<BankAccount[]>("/v1/bank-accounts", revision)
   const connections = useDashboardResource<Connections>("/v1/banking/connections", revision)
   const balances = useDashboardResource<TrialBalance>(
-    `/v1/reports/trial-balance?as-of=${today}&include_drafts=true`,
+    balancesPath(today),
     revision,
   )
   // Never call the posted-only balance "inkl. Entwürfe": trust only the response flag.

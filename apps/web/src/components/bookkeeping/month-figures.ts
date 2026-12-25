@@ -1,6 +1,7 @@
 "use client"
 
 import type { BookkeepingOwner } from "@/lib/bookkeeping-api"
+import { monthTaxPath } from "@/lib/queries"
 import { useBookkeepingResource } from "./use-bookkeeping-resource"
 
 type UstvaMonthRaw = Record<string, unknown> & {
@@ -35,6 +36,6 @@ export function monthTax(raw: UstvaMonthRaw | null): MonthTax | null {
 }
 
 export function useMonthTax(owner: BookkeepingOwner, period: string | null, revision = 0) {
-  const resource = useBookkeepingResource<UstvaMonthRaw>(owner, period ? `/v1/ustva/preview?month=${encodeURIComponent(period)}` : null, revision)
+  const resource = useBookkeepingResource<UstvaMonthRaw>(owner, period ? monthTaxPath(period) : null, revision)
   return { tax: monthTax(resource.data), loading: resource.loading, error: resource.error }
 }

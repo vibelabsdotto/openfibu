@@ -1,33 +1,23 @@
 import { createFileRoute } from "@tanstack/react-router"
-import { createServerFn } from "@tanstack/react-start"
-import { getDashboardInvoices } from "@/lib/dashboard-invoices"
+import { useMemo } from "react"
 import { Dashboard } from "@/components/dashboard/dashboard"
-import { useQuery } from "@tanstack/react-query"
+import { useInvoiceList } from "@/components/invoices/use-invoice-list"
+import { dashboardInvoices } from "@/lib/dashboard-invoices"
+import { dashboardPaths, dashboardQuery, invoiceList, invoicesPath } from "@/lib/queries"
+import { preload } from "@/lib/resources"
 
-const summaries = createServerFn({ method: "GET" }).handler(async () => getDashboardInvoices())
-function invoices(scope: string) {
-  return { queryKey: ["dashboard", scope, "invoices"], queryFn: () => summaries() }
-}
 export const Route = createFileRoute("/_app/")({
-  loader: ({ context }) => {
-    if (!import.meta.env.SSR) void context.queryClient.prefetchQuery(invoices(context.session.scope))
-  },
+  loader: ({ context: { queryClient, session, today } }) =>
+    preload(
+      queryClient,
+      invoiceList(invoicesPath("invoice"), session.owner),
+      ...dashboardPaths(today).map((path) => dashboardQuery(session, path)),
+    ),
   component: Overview,
 })
 function Overview() {
   const { session, today } = Route.useRouteContext()
-  const query = useQuery({ ...invoices(session.scope), enabled: !import.meta.env.SSR })
-  return (
-    <Dashboard
-      userId={session.user.id}
-      today={today}
-      invoices={
-        query.data ?? {
-          loading: query.isPending,
-          data: null,
-          error: query.isError ? "Rechnungen konnten nicht geladen werden." : null,
-        }
-      }
-    />
-  )
+  const list = useInvoiceList(invoicesPath("invoice"), 0, session.owner)
+  const invoices = useMemo(() => list.data && dashboardInvoices(list.data), [list.data])
+  return <Dashboard userId={session.user.id} today={today} invoices={{ data: invoices, error: list.error, loading: list.loading }} />
 }

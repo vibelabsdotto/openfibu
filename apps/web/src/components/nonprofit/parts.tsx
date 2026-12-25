@@ -11,8 +11,8 @@ import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { Textarea } from "@/components/ui/textarea"
 import { toast } from "@/components/ui/toast"
-import { useResource } from "@/lib/resources"
-import { loadContacts } from "@/lib/invoice-api"
+import { contactsQuery } from "@/lib/queries"
+import { useResourceQuery } from "@/lib/resources"
 import type { InvoiceContact } from "@/lib/invoices"
 import { bookkeepingError, bookkeepingRequest, type BookkeepingOwner } from "@/lib/bookkeeping-api"
 
@@ -96,7 +96,7 @@ export function CheckField({ label, checked, onChange, disabled }: { label: Reac
 /** Existing contact; the chosen one is handed over whole, so name and address can be prefilled. */
 export function ContactField({ owner, label, value, onChange, hint }: { owner: BookkeepingOwner; label: string; value: string | null; onChange: (contact: InvoiceContact | null) => void; hint?: ReactNode }) {
   const id = useId()
-  const contacts = useResource(["bookkeeping", owner, "contacts"], 0, true, loadContacts, bookkeepingError)
+  const contacts = useResourceQuery(contactsQuery(owner), bookkeepingError)
   const items = contacts.data ?? []
   return <Field data-invalid={!!contacts.error || undefined}>
     <FieldLabel htmlFor={id}>{label}</FieldLabel>

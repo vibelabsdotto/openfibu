@@ -1,8 +1,11 @@
 import {useListFilters} from "@/lib/navigation"
-import { useResource } from "@/lib/resources"
+import { preload, useResourceQuery } from "@/lib/resources"
+import { allTransactions, bankAccountsQuery, suggestionQuery, transactionQuery, transactionsPath, transactionsQuery, type TransactionSort } from "@/lib/queries"
+import { usePeek } from "@/lib/use-peek"
+import { useQueryClient } from "@tanstack/react-query"
 
 
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useState } from "react"
 import { cn } from "cn"
 import { RefreshButton } from "@/components/refresh-button"
 import { ArrowDownIcon, ArrowUpIcon, ArrowUpDownIcon, ChevronLeftIcon, ChevronRightIcon, FileCheckIcon, FileUpIcon, ListFilterIcon, PaperclipIcon, SearchIcon, XIcon } from "lucide-react"
@@ -19,25 +22,19 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import {
-  allocationLabels, bankRemovalDescription, transactionReceipts, validBankDetail, validBankList,
-  type BankAccountOption, type BankTransactionDetail,
+  allocationLabels, bankRemovalDescription, transactionReceipts,
 } from "@/lib/bank-transactions"
-import { bankingError, transactionsRequest } from "@/lib/banking-api"
 import { bankingHasDocuments, bankingJournalLabels, bankingStatus, counterpartyLabel, maskCardNumbers } from "@/lib/banking-display"
 import { formatDate } from "@/lib/format"
 import { formatMoney } from "@/lib/invoices"
 import { BookkeepingSelect } from "@/components/bookkeeping/bookkeeping-shared"
-import { bookkeepingError, bookkeepingRequest, type BookkeepingOwner } from "@/lib/bookkeeping-api"
+import { bookkeepingError, type BookkeepingOwner } from "@/lib/bookkeeping-api"
 
 import { BankingRowMenu } from "./banking-row-menu"
 import { hasPendingInvoiceAssignment } from "./invoice-assign-form"
 import { hasPendingBankCommand } from "./transaction-commands"
 
-const pageSize = 25
-const initialFilters = {
-  search: "", bankAccount: "all", from: "", to: "",
-  allocation: "all", journal: "all", documents: "all", archive: "active",
-}
+const initialFilters = allTransactions
 
 function formatAmount(row: { amount: number; currency: string }) {
   return formatMoney(row.amount, row.currency)
@@ -50,7 +47,7 @@ function amountClass(amount: number) {
 
 export function TransactionsTable({ today, owner, onOpenDetail, revision: externalRevision = 0, initialAllocation }: {
   today: string
-  owner?: BookkeepingOwner
+  owner: BookkeepingOwner
   onOpenDetail: (id: string, opener: HTMLElement, intent?: "document") => void
   revision?: number
   /** Startfilter aus der URL, etwa `/transactions?filter=open`. */
@@ -58,37 +55,24 @@ export function TransactionsTable({ today, owner, onOpenDetail, revision: extern
 }) {
   const [filters, setFilters] = useListFilters(initialFilters, initialAllocation ? {allocation:initialAllocation} : {})
   const [page, setPage] = useState(1)
-  const [sorting, setSorting] = useState<{ column: "booking_date" | "amount"; direction: "asc" | "desc" }>({ column: "booking_date", direction: "desc" })
+  const [sorting, setSorting] = useState<TransactionSort>({ column: "booking_date", direction: "desc" })
   const [expanded, setExpanded] = useState(false)
   const [revision, setRevision] = useState(0)
   const invalidDates = !!filters.from && !!filters.to && filters.from > filters.to
-  const query = useMemo(() => {
-    const params = new URLSearchParams({ page: String(page), limit: String(pageSize) })
-    params.set("sort", sorting.column)
-    params.set("direction", sorting.direction)
-    params.set("archived", String(filters.archive === "archived"))
-    if (filters.search) params.set("search", filters.search)
-    if (filters.bankAccount !== "all") params.set("bank_account", filters.bankAccount)
-    if (filters.from) params.set("from", filters.from)
-    if (filters.to) params.set("to", filters.to)
-    if (filters.allocation !== "all") params.set("allocation", filters.allocation)
-    if (filters.journal !== "all") params.set("journal", filters.journal)
-    if (filters.documents !== "all") params.set("documents", filters.documents)
-    return `/v1/bookings/bank-transactions?${params}`
-  }, [filters, page, sorting])
-
-  const read = (path:string,signal:AbortSignal)=>owner ? bookkeepingRequest<unknown>(owner,path,signal) : transactionsRequest<unknown>(path,{signal})
-  const {data:accounts} = useResource(["bank",owner,"accounts"],revision,true,async signal=>{
-    const result = await read("/v1/bank-accounts",signal)
-    return Array.isArray(result) ? result as BankAccountOption[] : null
-  },bankingError)
-  const current = useResource(["bank",owner,query],revision+externalRevision,!invalidDates,async signal=>{
-    const value = await read(query,signal)
-    if (!validBankList(value) || value.items.some(row=>!!row.archived !== (filters.archive==="archived"))) throw new Error("Die Umsatzliste konnte nicht bestätigt werden.")
-    return value
-  },owner ? bookkeepingError : bankingError)
-  const {data,loading} = current
+  const query = transactionsPath(filters, page, sorting)
+  const { data: accounts } = useResourceQuery(bankAccountsQuery(owner), bookkeepingError, { revision })
+  const current = useResourceQuery(transactionsQuery(owner, query), bookkeepingError, { revision: revision + externalRevision, enabled: !invalidDates, keep: true })
+  const { data, loading, previous } = current
   const rows = data?.items ?? []
+  const client = useQueryClient()
+  const nextPage = data && !previous && data.page * data.page_size < data.total ? transactionsPath(filters, page + 1, sorting) : null
+  useEffect(() => {
+    if (nextPage) preload(client, transactionsQuery(owner, nextPage))
+  }, [client, owner, nextPage])
+  const peek = usePeek("[data-transaction-id]", (row) => {
+    const id = row.dataset.transactionId!
+    preload(client, transactionQuery(owner, id), suggestionQuery(owner, id))
+  })
   const pages = data ? Math.max(1, Math.ceil(data.total / data.page_size)) : 1
   const hasFilters = Object.values(filters).some((value, index) => value !== Object.values(initialFilters)[index])
 
@@ -168,7 +152,7 @@ export function TransactionsTable({ today, owner, onOpenDetail, revision: extern
       <Empty className="min-h-64 rounded-xl border bg-background"><EmptyHeader><EmptyMedia variant="icon">{quick === "missing" ? <FileCheckIcon /> : <SearchIcon />}</EmptyMedia><EmptyTitle>{page > 1 ? "Keine Umsätze auf dieser Seite" : quick === "missing" && !filters.search ? "Alle Umsätze haben einen Beleg" : hasFilters ? "Keine Umsätze in dieser Auswahl" : "Noch keine Umsätze"}</EmptyTitle><EmptyDescription>{page > 1 ? "Die Liste hat sich geändert. Gehe zur ersten Seite zurück." : quick === "missing" && !filters.search ? "Hier ist gerade nichts zu tun." : hasFilters ? "Passe Suche oder Filter an." : "Rufe deine Umsätze unter Bankabruf von der Bank ab oder lade dort einen Kontoauszug hoch."}</EmptyDescription></EmptyHeader>{page > 1 ? <Button variant="outline" onClick={() => setPage(1)}>Erste Seite</Button> : hasFilters && <Button variant="outline" onClick={reset}>Filter zurücksetzen</Button>}</Empty>
     ) : (
       <div className="min-w-0 overflow-hidden rounded-xl border bg-background">
-          <Table className="table-fixed" aria-label="Erfasste Umsätze" aria-busy={current.refreshing}>
+          <Table aria-label="Erfasste Umsätze" aria-busy={current.refreshing} className={cn("table-fixed", previous && "opacity-60")}>
             <TableHeader><TableRow>
               <TableHead className="pl-4">Umsatz</TableHead>
               <TableHead className="hidden w-28 lg:table-cell" aria-sort={sorting.column === "booking_date" ? sorting.direction === "asc" ? "ascending" : "descending" : undefined}>{sortHeader("booking_date", "Datum")}</TableHead>
@@ -177,7 +161,7 @@ export function TransactionsTable({ today, owner, onOpenDetail, revision: extern
               <TableHead className="hidden w-52 xl:table-cell">Status</TableHead>
               <TableHead className="w-12"><span className="sr-only">Aktionen</span></TableHead>
             </TableRow></TableHeader>
-            <TableBody>{rows.map((row) => {
+            <TableBody {...peek}>{rows.map((row) => {
               const receipts = transactionReceipts(row)
               const documented = bankingHasDocuments(row)
               const state = bankingStatus(row)
@@ -214,13 +198,13 @@ export function TransactionsTable({ today, owner, onOpenDetail, revision: extern
                 : row.archived ? <span className="text-xs text-muted-foreground">Kein Beleg</span>
                   : <Button variant="outline" size="xs" onClick={(event) => onOpenDetail(row.id, event.currentTarget, "document")}><FileUpIcon data-icon="inline-start" />Beleg zuordnen</Button>}</TableCell>
               <TableCell className="hidden whitespace-normal xl:table-cell">{status}</TableCell>
-              <TableCell>{owner ? <BankingRowMenu label={`${name || "Umsatz"}, ${formatDate(row.booking_date)}`} onOpen={(opener) => onOpenDetail(row.id, opener)} removal={{
+              <TableCell><BankingRowMenu label={`${name || "Umsatz"}, ${formatDate(row.booking_date)}`} onOpen={(opener) => onOpenDetail(row.id, opener)} removal={{
                 resource: "bookings", owner, record: row, label: "Umsatz", wording: { action: "Umsatz zurücknehmen", done: "Umsatz zurückgenommen" },
                 description: bankRemovalDescription,
                 disabled: hasPendingInvoiceAssignment(owner, row.id) || hasPendingBankCommand("entry-assignment", owner, row.id) || hasPendingBankCommand("kontierung", owner, row.id) || hasPendingBankCommand("settlement", owner, row.id),
                 onRemoved: () => setRevision((value) => value + 1),
                 finalFocus: () => document.getElementById("transactions-title") ?? document.getElementById("bookkeeping-title"),
-              }} /> : <BankingRowMenu label="Umsatz" onOpen={(opener) => onOpenDetail(row.id, opener)} blockedReason="Sitzung und Unternehmen müssen vor dem Entfernen bestätigt sein." />}</TableCell>
+              }} /></TableCell>
             </TableRow>})}</TableBody>
           </Table>
       </div>
@@ -237,23 +221,8 @@ export function TransactionsTable({ today, owner, onOpenDetail, revision: extern
 }
 
 /** Wird vom Drawer genutzt, um nach dem Speichern die Liste zu aktualisieren. */
-export function useTransactionDetail(bankId: string | null, owner: BookkeepingOwner) {
-  const [result, setResult] = useState<{ key: object; data: BankTransactionDetail | null; error: string | null } | null>(null)
+export function useTransactionDetail(bankId: string, owner: BookkeepingOwner) {
   const [revision, setRevision] = useState(0)
-  const key = useMemo(() => ({ bankId, revision, owner }), [bankId, revision, owner])
-  useEffect(() => {
-    if (!bankId) return
-    const controller = new AbortController()
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30000)])
-    void bookkeepingRequest<unknown>(owner, `/v1/bookings/bank-transactions/${encodeURIComponent(bankId)}`, signal).then((value) => {
-      if (controller.signal.aborted) return
-      if (!validBankDetail(value, bankId)) throw new Error("Der Umsatz konnte nicht bestätigt werden.")
-      setResult({ key, data: value, error: null })
-    }).catch((cause) => {
-      if (!controller.signal.aborted) setResult({ key, data: null, error: bookkeepingError(cause) })
-    })
-    return () => controller.abort()
-  }, [bankId, key, revision, owner])
-  const current = result?.key === key ? result : null
-  return { data: current?.data ?? null, error: current?.error ?? null, loading: !!bankId && !current, refresh: useCallback(() => setRevision((value) => value + 1), []) }
+  const { data, error, loading, refreshing } = useResourceQuery(transactionQuery(owner, bankId), bookkeepingError, { revision })
+  return { data, error, loading, refreshing, refresh: useCallback(() => setRevision((value) => value + 1), []) }
 }

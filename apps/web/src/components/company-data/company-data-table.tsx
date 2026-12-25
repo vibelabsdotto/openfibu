@@ -606,6 +606,7 @@ export function CompanyDataTable({
                 {table.getRowModel().rows.map((row) => (
                   <TableRow
                     key={row.id}
+                    data-company-id={row.id}
                     className="cursor-pointer"
                     onClick={(event) => {
                       const target = event.target;

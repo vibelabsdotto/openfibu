@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { useState, type ReactNode } from "react"
 import { ArrowRightIcon, CheckIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, CircleIcon, DownloadIcon, ExternalLinkIcon, MinusIcon, RefreshCwIcon } from "lucide-react"
 import { AnnualFormDrawer, type AnnualForm } from "@/components/bookkeeping/annual-forms"
 import { EBilanzDrawer } from "@/components/bookkeeping/ebilanz-drawer"
@@ -18,17 +19,17 @@ import {
   draftFileUrl,
   freezeAnnual,
   keyOf,
-  readAnnualYear,
   saveAnnualItem,
   submissionFileUrl,
   submissionOf,
   type AnnualItem,
   type AnnualPackage,
   type AnnualProposal,
-  type AnnualUnsupported,
   type AnnualYear,
 } from "@/lib/annual-closing"
 import type { BookkeepingOwner } from "@/lib/bookkeeping-api"
+import { annualYearQuery } from "@/lib/closing-queries"
+import { queryOptions } from "@/lib/resources"
 import { EBILANZ_REPORT, type EBilanzReportKey } from "@/lib/ebilanz"
 import { formatDate, formatMinor } from "@/lib/format"
 import Link, { useFilters, useSearchParams } from "@/lib/navigation"
@@ -50,6 +51,9 @@ const FORMS: Record<string, { form: AnnualForm; label: string }> = {
 /** Files kept with an E-Bilanz sent from here. */
 const SENT_FILES: Record<string, string> = { "uebermittlung.xml": "Gesendete Datei", "serverantwort.xml": "Antwort des Servers" }
 
+const isAnnualYear = (value: unknown): value is AnnualYear =>
+  !!value && typeof value === "object" && "supported" in value && value.supported === true && "items" in value
+
 type Run = (key: string, work: () => Promise<unknown>, done?: string) => void
 type Open = (form: AnnualForm, opener: HTMLElement) => void
 
@@ -62,28 +66,28 @@ export function ClosingTab({ owner }: { owner: BookkeepingOwner }) {
   const wanted = Number.isInteger(requested) && requested >= 1900 && requested <= 9998 ? requested : null
   const last = params.get("ends_on") ?? ""
   const endsOn = wanted !== null && last.startsWith(`${wanted}-`) && /^\d{4}-\d{2}-\d{2}$/.test(last) ? last : null
-  const [data, setData] = useState<AnnualYear | AnnualUnsupported | null>(null)
-  const [error, setError] = useState<string | null>(null)
   const [revision, setRevision] = useState(0)
-  const reload = useCallback(() => setRevision((value) => value + 1), [])
-
-  useEffect(() => {
-    let active = true
-    readAnnualYear(wanted === null ? null : { year: wanted, ...(endsOn ? { ends_on: endsOn } : {}) })
-      .then((next) => { if (active) { setData(next); setError(null) } })
-      .catch((cause: Error) => { if (active) setError(cause.message) })
-    return () => { active = false }
-  }, [wanted, endsOn, revision])
+  const client = useQueryClient()
+  const query = annualYearQuery(owner, wanted === null ? null : { year: wanted, ...(endsOn ? { ends_on: endsOn } : {}) })
+  const result = useQuery(queryOptions(query))
+  const { data = null } = result
+  const error = result.error?.message ?? null
+  // A save answers with the whole year: show it at once and let the read confirm it.
+  const reload = (answer?: unknown) => {
+    if (isAnnualYear(answer)) client.setQueryData(query.queryKey, answer)
+    else setRevision((value) => value + 1)
+    void result.refetch({ cancelRefetch: false })
+  }
 
   const shown = data && (wanted === null || data.year === wanted) && (!endsOn || !data.supported || data.period.to === endsOn) ? data : null
   // Without a company profile nothing changes for the tenant.
   if (shown && !shown.supported && wanted === null)
     return <div className="flex min-w-0 flex-col gap-4">
       {shown.code !== "no_profile" && <p className="text-sm text-muted-foreground">{shown.message}</p>}
-      <ClosingsSection />
+      <ClosingsSection owner={owner} />
     </div>
   return <div className="flex min-w-0 flex-col gap-6">
-    <ResourceState loading={!shown && !error} error={shown ? null : error} empty={false} onRetry={reload} emptyTitle="" emptyDescription="">
+    <ResourceState loading={!shown && !error} error={shown ? null : error} empty={false} onRetry={() => reload()} emptyTitle="" emptyDescription="">
       {shown && <>
         <header className="flex min-w-0 flex-wrap items-center justify-between gap-3">
           <div className="min-w-0">
@@ -93,7 +97,7 @@ export function ClosingTab({ owner }: { owner: BookkeepingOwner }) {
           <div className="flex items-center gap-1">
             <Button variant="outline" size="icon" aria-label={`Jahr ${shown.year - 1}`} onClick={() => filters.replace({ year: String(shown.year - 1), ends_on: null })}><ChevronLeftIcon /></Button>
             <Button variant="outline" size="icon" aria-label={`Jahr ${shown.year + 1}`} onClick={() => filters.replace({ year: String(shown.year + 1), ends_on: null })}><ChevronRightIcon /></Button>
-            <Button variant="ghost" size="icon" aria-label="Neu laden" onClick={reload}><RefreshCwIcon /></Button>
+            <Button variant="ghost" size="icon" aria-label="Neu laden" onClick={() => reload()}><RefreshCwIcon /></Button>
           </div>
         </header>
         {shown.supported && !!shown.choices?.length && <Field className="max-w-sm"><FieldLabel>Welches Geschäftsjahr?</FieldLabel>
@@ -103,7 +107,7 @@ export function ClosingTab({ owner }: { owner: BookkeepingOwner }) {
           : <Alert><AlertTitle>Für {shown.year} gibt es keinen Abschluss</AlertTitle><AlertDescription>{shown.message}</AlertDescription></Alert>}
       </>}
     </ResourceState>
-    {shown && <Disclosure title="Alle festgehaltenen Stände"><ClosingsSection key={revision} /></Disclosure>}
+    {shown && <Disclosure title="Alle festgehaltenen Stände"><ClosingsSection key={revision} owner={owner} /></Disclosure>}
   </div>
 }
 
@@ -114,7 +118,7 @@ function Disclosure({ title, children }: { title: string; children: ReactNode })
   </Collapsible>
 }
 
-function GuidedClosing({ data, owner, onChanged }: { data: AnnualYear; owner: BookkeepingOwner; onChanged: () => void }) {
+function GuidedClosing({ data, owner, onChanged }: { data: AnnualYear; owner: BookkeepingOwner; onChanged: (answer?: unknown) => void }) {
   const [busy, setBusy] = useState<string | null>(null)
   const [failed, setFailed] = useState<{ key: string; message: string } | null>(null)
   const [form, setForm] = useState<{ form: AnnualForm; opener: HTMLElement } | null>(null)
@@ -124,9 +128,9 @@ function GuidedClosing({ data, owner, onChanged }: { data: AnnualYear; owner: Bo
     setBusy(key)
     setFailed(null)
     void work()
-      .then(() => { if (done) toast.add({ title: done, type: "success" }) })
-      .catch((cause: Error) => setFailed({ key, message: cause.message }))
-      .finally(() => { setBusy(null); onChanged() })
+      .then((answer) => { if (done) toast.add({ title: done, type: "success" }); onChanged(answer) })
+      .catch((cause: Error) => { setFailed({ key, message: cause.message }); onChanged() })
+      .finally(() => setBusy(null))
   }
   const open: Open = (next, opener) => setForm({ form: next, opener })
   const problem = (key: string) => failed?.key === key && <p role="alert" className="text-sm text-destructive">{failed.message}</p>
@@ -189,7 +193,7 @@ function GuidedClosing({ data, owner, onChanged }: { data: AnnualYear; owner: Bo
         {packages.map((pack) => <PackageCard key={pack.key} pack={pack} data={data} signed={signed} fileUrl={fileUrl} busy={busy} run={run} open={open} openEBilanz={(report, opener) => setEBilanz({ report, opener })} problem={problem} />)}
       </ul>
     </Section>
-    {ebilanz && <EBilanzDrawer yearKey={yearKey} report={ebilanz.report} closing={valid ? { id: closing.id, version: closing.version, signed } : null} opener={ebilanz.opener} onClosed={() => setEBilanz(null)} onSent={onChanged} />}
+    {ebilanz && <EBilanzDrawer owner={owner} yearKey={yearKey} report={ebilanz.report} closing={valid ? { id: closing.id, version: closing.version, signed } : null} opener={ebilanz.opener} onClosed={() => setEBilanz(null)} onSent={() => onChanged()} />}
 
     {form && <AnnualFormDrawer form={form.form} data={data} owner={owner} opener={form.opener} onClosed={() => setForm(null)} onSaved={onChanged} />}
   </>
