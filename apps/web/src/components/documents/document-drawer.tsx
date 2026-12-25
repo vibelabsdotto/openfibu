@@ -26,8 +26,8 @@ import { DocumentPreview } from "./document-preview"
 import { DocumentDelete, type DocumentDeleteGuard } from "./document-delete"
 
 type Guard = { dirty: boolean; busy: boolean; uncertain: boolean }
-export function DocumentDrawer({ documentId, userId, initialView, opener, onClosed, onSaved }: {
-  documentId?: string; userId: string; initialView: DocumentView; opener: HTMLElement; onClosed: () => void; onSaved: (message: string, deletedId?: string) => void
+export function DocumentDrawer({ documentId, userId, initialView, opener, onClosed, onSaved, onBook }: {
+  documentId?: string; userId: string; initialView: DocumentView; opener: HTMLElement; onClosed: () => void; onSaved: (message: string, deletedId?: string) => void; onBook?: (document: DocumentRecord, owner: DocumentOwner) => void
 }) {
   const [open, setOpen] = useState(true)
   const [guard, setGuard] = useState<Guard>({ dirty: false, busy: false, uncertain: false })
@@ -77,14 +77,14 @@ export function DocumentDrawer({ documentId, userId, initialView, opener, onClos
         <DrawerDescription className="sr-only">{loaded?.document?.filename || "Beleg"}</DrawerDescription>
       </DrawerHeader>
       {identityChanged ? <div className="flex flex-1 flex-col gap-4 p-4 sm:p-6"><Alert variant="destructive"><AlertTitle>Konto gewechselt</AlertTitle><AlertDescription>Der Beleg ist ausgeblendet. Öffne die Seite im ursprünglichen Konto erneut.</AlertDescription></Alert><Button type="button" variant="outline" onClick={close}>Schließen</Button></div>
-        : ready ? <DocumentEditor key={`${loaded.owner.tenantId}:${loaded.owner.userId}:${loaded.owner.sessionId}:${documentId ?? "new"}:${revision}`} initial={loaded.document} owner={loaded.owner} initialView={initialView} onGuard={setGuard} onClose={close} onSaved={(message) => { setOpen(false); onSaved(message) }} onDeleted={(message) => { deleted.current = true; setOpen(false); onSaved(message, documentId) }} />
+        : ready ? <DocumentEditor key={`${loaded.owner.tenantId}:${loaded.owner.userId}:${loaded.owner.sessionId}:${documentId ?? "new"}:${revision}`} initial={loaded.document} owner={loaded.owner} initialView={initialView} onGuard={setGuard} onClose={close} onBook={onBook && ((document) => { setOpen(false); onBook(document, loaded.owner) })} onSaved={(message) => { setOpen(false); onSaved(message) }} onDeleted={(message) => { deleted.current = true; setOpen(false); onSaved(message, documentId) }} />
           : <><div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-4 sm:p-6">{error ? <Alert variant="destructive"><AlertTitle>Beleg nicht geladen</AlertTitle><AlertDescription>{error}<Button type="button" variant="outline" onClick={() => { setError(null); setRevision((value) => value + 1) }}>Erneut laden</Button></AlertDescription></Alert> : <div role="status" aria-label="Beleg wird geladen" className="flex flex-col gap-6"><Skeleton className="h-10 w-2/3" /><Skeleton className="h-40 w-full" /><Skeleton className="h-28 w-full" /></div>}</div><Separator /><DrawerFooter className="flex-row justify-end p-4 sm:px-6"><Button variant="outline" onClick={close}>Schließen</Button></DrawerFooter></>}
       <AlertDialog open={discard} onOpenChange={setDiscard}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>{guard.uncertain ? "Ungeklärten Auftrag schließen?" : "Änderungen verwerfen?"}</AlertDialogTitle><AlertDialogDescription>{guard.uncertain ? "Der Auftrag ist vielleicht schon gespeichert. Er bleibt in diesem Browser gesperrt, bis du den gespeicherten Stand geprüft hast." : "Deine Eingaben gehen verloren. Gespeicherte Belege bleiben unverändert."}</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Weiter bearbeiten</AlertDialogCancel><AlertDialogAction variant="destructive" onClick={() => { setDiscard(false); setOpen(false) }}>{guard.uncertain ? "Trotzdem schließen" : "Verwerfen"}</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
     </DrawerContent>
   </Drawer>
 }
-function DocumentEditor({ initial, owner, initialView, onGuard, onClose, onSaved, onDeleted }: {
-  initial?: DocumentRecord; owner: DocumentOwner; initialView: DocumentView; onGuard: (guard: Guard) => void; onClose: () => void; onSaved: (message: string) => void; onDeleted: (message: string) => void
+function DocumentEditor({ initial, owner, initialView, onGuard, onClose, onSaved, onDeleted, onBook }: {
+  initial?: DocumentRecord; owner: DocumentOwner; initialView: DocumentView; onGuard: (guard: Guard) => void; onClose: () => void; onSaved: (message: string) => void; onDeleted: (message: string) => void; onBook?: (document: DocumentRecord) => void
 }) {
   const bankSource = initial?.kind === "bank_source"
   const archived = initial?.archived === true
@@ -117,6 +117,8 @@ function DocumentEditor({ initial, owner, initialView, onGuard, onClose, onSaved
   const currencies = [...new Set([...DOCUMENT_CURRENCIES, ...(current?.currency ? [current.currency] : [])])].map((value) => ({ value, label: value }))
   const actionBusy = busy || deletion.busy
   const locked = actionBusy || !!pending || deletion.uncertain || archived
+  // Only an unlinked receipt with its original: everything else is linked, not booked twice.
+  const book = onBook && current && !bankSource && !locked && hasDocumentOriginal(current) && !current.links.length ? () => onBook(current) : undefined
   useEffect(() => { onGuard({ dirty, busy: actionBusy, uncertain: !!pending || deletion.uncertain }) }, [dirty, actionBusy, pending, deletion.uncertain, onGuard])
   useEffect(() => {
     const urls = downloads.current
@@ -257,7 +259,7 @@ function DocumentEditor({ initial, owner, initialView, onGuard, onClose, onSaved
     {(archived || bankSource) && <div className="flex flex-wrap gap-2">{archived && <Badge variant="outline">Archiviert</Badge>}{bankSource && <Badge variant="outline">Bankimport-Nachweis, keine Rechnung</Badge>}</div>}
     <FieldGroup>{structuredFields}{infoField}</FieldGroup>
     <Separator />
-    <DocumentLinks document={initial} onLink={!bankSource && !archived && hasDocumentOriginal(initial) && !locked ? () => setView("link") : undefined} />
+    <DocumentLinks document={initial} onLink={!bankSource && !archived && hasDocumentOriginal(initial) && !locked ? () => setView("link") : undefined} onBook={book} unsaved={dirty} />
     {!bankSource && !archived && !hasDocumentOriginal(initial) && <p className="text-xs text-muted-foreground">Ohne Originaldatei ist keine neue Verknüpfung möglich.</p>}
     {bankSource && <Collapsible>
       <CollapsibleTrigger render={<Button type="button" variant="ghost" size="sm" className="group/trigger -ml-2.5 w-fit" />}><ChevronRightIcon data-icon="inline-start" className="transition-transform group-data-[panel-open]/trigger:rotate-90" />Technische Angaben</CollapsibleTrigger>
@@ -266,7 +268,7 @@ function DocumentEditor({ initial, owner, initialView, onGuard, onClose, onSaved
   </div>
   return <form className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" noValidate onSubmit={(event) => { event.preventDefault(); save() }}>
     {!initial ? <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-4 sm:p-6">{feedback}{createFields}</div>
-      : view === "link" && !bankSource && !archived ? <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-4 sm:p-6">{feedback}{dirty && <p className="text-sm text-muted-foreground">Deine geänderten Angaben werden beim Verknüpfen mitgespeichert.</p>}<DocumentLinking document={current ?? initial} owner={owner} selected={selected} onSelect={setSelected} disabled={locked} /></div>
+      : view === "link" && !bankSource && !archived ? <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-4 sm:p-6">{feedback}{dirty && <p className="text-sm text-muted-foreground">Deine geänderten Angaben werden beim Verknüpfen mitgespeichert.</p>}<DocumentLinking document={current ?? initial} owner={owner} selected={selected} onSelect={setSelected} onBook={dirty ? undefined : book} disabled={locked} /></div>
         : <PillTabs value={view} onValueChange={(value) => { if (!actionBusy && (value === "data" || value === "preview")) setView(value) }} className="min-h-0 flex-1 gap-0 overflow-hidden">
           <div className="flex shrink-0 px-4 pb-4 sm:px-6"><PillTabsList aria-label={bankSource ? "Nachweisansicht" : "Belegansicht"}><PillTabsTrigger value="data" disabled={actionBusy}>Angaben</PillTabsTrigger><PillTabsTrigger value="preview" disabled={actionBusy}>Vorschau</PillTabsTrigger></PillTabsList></div>
           <Separator />
