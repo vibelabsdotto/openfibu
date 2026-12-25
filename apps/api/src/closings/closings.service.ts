@@ -578,6 +578,8 @@ export class ClosingsService {
     id: string,
     key: string,
     submittedOn: string,
+    /** Asked before a transmission, not after it. */
+    sending = false,
   ) {
     const identity = await this.getFrom(tx, id);
     await this.lock(tx, identity.year);
@@ -587,7 +589,10 @@ export class ClosingsService {
     const refuse = (error: string, message: string, extra = {}) => {
       throw new ConflictException({ error, message, ...extra });
     };
-    if ((await this.latest(tx, closing))?.id !== id)
+    // What already is at the tax office can be recorded, whatever happened to
+    // the books or the versions since then.
+    const arrived = !sending && (await this.transmitted(tx, closing, key));
+    if (!arrived && (await this.latest(tx, closing))?.id !== id)
       refuse(
         'closing_stale',
         'Es gibt einen neueren Stand. Bitte dort eintragen.',
@@ -600,7 +605,8 @@ export class ClosingsService {
         `Zuerst: ${signature(annual)?.title ?? 'Stand neu festhalten'}.`,
       );
     // A signature was only possible on a complete, unchanged version.
-    if (signature(annual) === null) await this.assertCurrent(tx, closing);
+    if (!arrived && signature(annual) === null)
+      await this.assertCurrent(tx, closing);
     if (!pack.ready)
       refuse(
         'closing_package_not_ready',
@@ -625,10 +631,29 @@ export class ClosingsService {
       );
     return { closing, annual, pack, earlier };
   }
+  /** This version went to the tax office from here: accepted, or the answer
+   * got lost. */
+  private async transmitted(
+    tx: DbExecutor,
+    closing: ClosingRecord,
+    key: string,
+  ) {
+    const report = { ebilanz: 'annual', opening_ebilanz: 'opening' }[key];
+    if (!report) return false;
+    const found = await tx.execute(
+      sql`select 1 from (select distinct on (data->>'id') data from closing_inputs
+          where tenant_id=${tenantId()} and year=${closing.year} and part=${partOf(closing)}
+            and kind='ebilanz_transmission'
+          order by data->>'id', version desc) i
+        where i.data->>'closing_id'=${closing.id} and i.data->>'report'=${report}
+          and i.data->>'test'='false' and i.data->>'state' in ('accepted','unclear') limit 1`,
+    );
+    return found.rows.length > 0;
+  }
   /** Same check as submit, before something is really sent. */
   async assertSubmittable(tx: DbExecutor, id: string, key: string) {
     this.owner();
-    await this.submittable(tx, id, key, today());
+    await this.submittable(tx, id, key, today(), true);
   }
   /** Records what was handed in. `sent`: files of an own transmission. */
   async submit(

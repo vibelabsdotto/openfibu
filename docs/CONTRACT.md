@@ -559,7 +559,7 @@ Der begrenzte ZUGFeRD-Vertrag einschließlich Originalschutz, Stornoformat und F
 | POST | `/v1/closings/years/:year/proposals/:key` | Vorschlag als Buchungsentwurf mit Eigenbeleg anlegen |
 | GET | `/v1/closings/years/:year/files/:name` | Entwurf einer Unterlage |
 | GET | `/v1/closings/:id/files/:name` | Unterlage eines festgehaltenen Stands |
-| POST | `/v1/closings/:id/submissions` | `{package,submitted_on,document_id,reference?,note?}`: Einreichung festhalten |
+| POST | `/v1/closings/:id/submissions` | `{package,submitted_on,document_id,reference?,note?}`: Einreichung festhalten. Gilt für den neuesten, unveränderten Stand; ein Stand, dessen E-Bilanz von hier aus angekommen oder deren Ausgang unklar ist, bleibt eintragbar, auch wenn es einen neueren gibt |
 | GET | `/v1/closings/submissions/:id/files/:name` | Eingereichte Datei, bytegleich |
 
 ### Löschen und getrennte Bankrücknahme
