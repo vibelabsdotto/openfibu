@@ -109,7 +109,7 @@ const DEBTOR = {
 
 const runNumber = (id: string) => `BL-${id.slice(0, 8).toUpperCase()}`;
 const itemNumber = (item: ItemRow) =>
-  `${runNumber(item.run_id)}-${item.id.slice(0, 4).toUpperCase()}`;
+  `${runNumber(item.run_id)}-${item.id.replaceAll('-', '').slice(0, 12).toUpperCase()}`;
 
 /** Members or co-owners, their fees and what is still open. */
 @Injectable()
