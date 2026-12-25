@@ -28,7 +28,8 @@ export const bookingEvidence = pgTable(
     documentId: uuid('document_id').notNull(),
     documentSha256: text('document_sha256').notNull(),
     documentBytes: integer('document_bytes').notNull(),
-    contentBase64: text('content_base64').notNull(),
+    /** Only files from before 0080 that `files-move` has not moved yet. */
+    contentBase64: text('content_base64'),
     bookingSnapshot: jsonb('booking_snapshot').notNull(),
     reason: text('reason').notNull().default(''),
     noInputVat: boolean('no_input_vat').notNull().default(false),
@@ -39,6 +40,7 @@ export const bookingEvidence = pgTable(
   },
   (t) => [
     index('booking_evidence_booking_idx').on(t.tenantId, t.bookingId),
+    index('booking_evidence_document_idx').on(t.tenantId, t.documentId),
     unique('booking_evidence_scope_identity').on(
       t.tenantId,
       t.bookingId,

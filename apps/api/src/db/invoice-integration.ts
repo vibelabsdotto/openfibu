@@ -18,7 +18,8 @@ import { invoices, invoicePayments } from './sales';
 const evidenceColumns = () => ({
   documentId: uuid('document_id').notNull(),
   documentSha256: text('document_sha256').notNull(),
-  contentBase64: text('content_base64').notNull(),
+  /** Only files from before 0080 that `files-move` has not moved yet. */
+  contentBase64: text('content_base64'),
   reason: text('reason').notNull(),
   createdBy: text('created_by').notNull(),
   createdAt: timestamp('created_at', { withTimezone: true })
@@ -70,10 +71,6 @@ export const invoiceServiceContracts = pgTable(
     check(
       'invoice_service_contracts_document_sha256_check',
       sql`${t.documentSha256} ~ '^[a-f0-9]{64}$'`,
-    ),
-    check(
-      'invoice_service_contracts_check',
-      sql`${t.documentSha256}=encode(sha256(decode(${t.contentBase64},'base64')),'hex')`,
     ),
   ],
 );
@@ -167,10 +164,6 @@ export const invoiceServiceEvents = pgTable(
     check(
       'invoice_service_events_check1',
       sql`(${t.command}->>'type' IN ('receipt','refund'))=(${t.sourceBankId} IS NOT NULL)`,
-    ),
-    check(
-      'invoice_service_events_check2',
-      sql`${t.documentSha256}=encode(sha256(decode(${t.contentBase64},'base64')),'hex')`,
     ),
     check(
       'invoice_service_events_check3',

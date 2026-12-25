@@ -142,7 +142,7 @@ function taxIssues(
     add(issue.code, issue.message);
 }
 
-/** Archived invoice bytes are DB originals, not fabricated document references. */
+/** Issued invoices prove their own postings; they are not documents. */
 async function invoiceOriginals(
   tx: DbExecutor,
   tenant: string,
@@ -157,10 +157,7 @@ async function invoiceOriginals(
   ].sort();
   if (!ids.length) return [];
   const result = await tx.execute(sql`select id,pdf_sha256,xml_sha256,
-    (finalized_pdf_b64 is not null and pdf_sha256 is not null and
-      encode(sha256(decode(finalized_pdf_b64,'base64')),'hex')=pdf_sha256) as pdf_valid,
-    (finalized_xml is null or (xml_sha256 is not null and
-      encode(sha256(convert_to(finalized_xml,'UTF8')),'hex')=xml_sha256)) as xml_valid
+    pdf_sha256 is not null as pdf_valid,true as xml_valid
     from invoices where tenant_id=${tenant} and id=any(${idArray(ids)}) order by id`);
   return result.rows as Array<{
     id: string;

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react"
 import { ChevronRightIcon, DownloadIcon } from "lucide-react"
 import { BookkeepingDrawer, ResourceState } from "@/components/bookkeeping/bookkeeping-shared"
+import { SetupGuideLink } from "@/components/setup-guide-link"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
@@ -174,7 +175,7 @@ function Sending({ yearKey, data, closing, busy, setBusy, reload, onSent }: { ye
   return <section aria-label="Prüfen und senden" className="flex min-w-0 flex-col gap-4 rounded-xl border p-4">
     <h3 className="font-medium">Prüfen und senden</h3>
     {!data.sending.ready ? <div className="flex flex-col gap-2 text-sm">
-      <p>Prüfen und Senden ist auf diesem Server nicht eingerichtet. Lade die XBRL-Datei herunter und sende sie mit einem Programm, das E-Bilanzen übermittelt, oder gib sie der Steuerberatung. Lege das Protokoll danach beim Jahresabschluss ab.</p>
+      <p>Prüfen und Senden ist auf diesem Server nicht eingerichtet. Lade die XBRL-Datei herunter und sende sie mit einem Programm, das E-Bilanzen übermittelt, oder gib sie der Steuerberatung. Lege das Protokoll danach beim Jahresabschluss ab. <SetupGuideLink /></p>
       <ul className="flex list-disc flex-col gap-1 pl-4 text-muted-foreground">{data.sending.missing.map((text) => <li key={text}>{text}</li>)}</ul>
     </div> : <>
       <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">

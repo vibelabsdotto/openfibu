@@ -241,7 +241,7 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       .limit(1);
     if (rows[0]) return rows[0].id;
     const id = randomUUID();
-    await db.insert(tenants).values({ id, name: 'VibeLabs' });
+    await db.insert(tenants).values({ id, name: 'OpenFibu' });
     return id;
   }
 

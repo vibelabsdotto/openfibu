@@ -6,18 +6,17 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
-import { createHash } from 'node:crypto';
 import type { DbExecutor } from '../common/audit';
 import { textArray } from '../common/sql-arrays';
 import { currentTenant, tenantId } from '../common/tenant';
 import type { AuthContext } from '../auth/auth.types';
-import { readDocumentOriginal } from '../documents/document-storage';
+import { documentReady } from '../documents/stored-files';
 import { assertTaxSupplementWrite } from './invoice-write-policy';
 import {
   berlinDate,
   sellerNumbers,
   SMALL_INVOICE_GROSS,
-  verifiedInvoicePdf,
+  assertIssuedPdf,
   type PdfInvoiceSource,
 } from './pdf-invoice-policy';
 import {
@@ -130,23 +129,14 @@ export async function loadServiceEvidence(
   const row = rows.rows[0] as
     | { path: string; bytes: string | number; content_sha256: string }
     | undefined;
-  if (!row) throw new BadRequestException({ error: 'evidence_invalid' });
-  let bytes: Buffer;
-  try {
-    bytes = await readDocumentOriginal(row.path);
-  } catch {
-    throw new BadRequestException({ error: 'evidence_invalid' });
-  }
-  if (
-    !bytes.length ||
-    bytes.length !== Number(row.bytes) ||
-    createHash('sha256').update(bytes).digest('hex') !== row.content_sha256
-  )
+  if (!row || !documentReady(row))
     throw new BadRequestException({ error: 'evidence_invalid' });
   return {
     document_id: input.document_id,
     reason: input.reason,
-    content_base64: bytes.toString('base64'),
+    path: row.path,
+    sha256: row.content_sha256,
+    bytes: Number(row.bytes),
   };
 }
 /** No synthetic delivery date: structured item periods are the monthly business-case gate. */
@@ -235,9 +225,9 @@ export function assertMonthlyOriginal(
   items: ServiceItemInput[],
   pendingTaxApproved = false,
 ): void {
-  verifiedInvoicePdf(source);
+  assertIssuedPdf(source);
   assertMonthlyPdfScope(source, items, undefined, false, pendingTaxApproved);
-  if (source.finalized_xml !== null || source.xml_sha256 !== null)
+  if (source.xml_sha256 !== null)
     throw new ConflictException({ error: 'invoice_original_corrupt' });
 }
 /** Persisted registration, not a JSON flag, authorizes historical monthly mutations. */

@@ -399,17 +399,13 @@ function bankRowsSql(
     from bookings x where x.tenant_id=${tenant}
       and x.id in (select id from bank union select id from evaluated where posted_status)
   ), evidence as materialized (
-    select c.booking_id,c.kind,c.reviewed_at from (
-      select e.booking_id,e.kind,e.reviewed_at,e.document_bytes,e.document_sha256,
-        decode(e.content_base64,'base64') as content
+    select e.booking_id,e.kind,e.reviewed_at
       from evidence_target t join booking_evidence e on e.tenant_id=(t.x).tenant_id and e.booking_id=t.id
       where not t.generated and e.kind in ('original','internal_exception')
         and e.booking_snapshot=booking_evidence_snapshot(t.x)
         and exists(select 1 from documents d join booking_documents l on l.tenant_id=d.tenant_id and l.document_id=d.id
           where d.tenant_id=e.tenant_id and d.id=e.document_id and l.booking_id=e.booking_id
             and d.content_sha256=e.document_sha256 and d.bytes=e.document_bytes and d.path<>'')
-      offset 0) c
-    where octet_length(c.content)=c.document_bytes and encode(sha256(c.content),'hex')=c.document_sha256
   ), evidence_status as materialized (
     select t.id,case when t.generated then 'generated_source' else coalesce((
       select case v.kind when 'original' then 'verified_original' else 'internal_exception' end

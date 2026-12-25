@@ -1,10 +1,10 @@
 # OpenFibu Web
 
-Das Workspace-Paket `@openfibu/web` verwendet React, TanStack Start mit Vite, den dateibasierten TanStack Router, TanStack Query und die bestehenden Tailwind- und shadcn-Komponenten. Die eigenständige Referenz in `apps/legacy` kann auf Port 3021 laufen.
+Das Workspace-Paket `@openfibu/web` verwendet React, TanStack Start mit Vite, den dateibasierten TanStack Router, TanStack Query und die bestehenden Tailwind- und shadcn-Komponenten.
 
 ## Lokal starten
 
-Node ab Version 22 verwenden und die Workspace-Abhängigkeiten zentral mit `npm ci` installieren. Die lokale API und die vorhandene Entwicklungsdatenbank nach der Anleitung in `AGENTS.md` starten. Den Mailversand der lokalen API mit leerem `SES_ACCESS_KEY_ID` deaktivieren.
+Node ab Version 22 verwenden und die Workspace-Abhängigkeiten zentral mit `npm ci` installieren. Die lokale API und die vorhandene Entwicklungsdatenbank nach der [README](../../README.md#lokal-starten) starten. Den Mailversand der lokalen API mit leerem `SES_ACCESS_KEY_ID` deaktivieren.
 
 ```sh
 API_URL=http://localhost:3120 npm run dev:web
@@ -40,9 +40,9 @@ npm run build --workspace @openfibu/web
 
 Vitest prüft unter anderem die Sitzungsgrenzen, den Streaming-Proxy, den Rechnungseditor und die Bankdialoge. Für den lokalen Production-Build nach dem Build anstelle von Vite `npm run start --workspace apps/web` ausführen.
 
-## Docker und bestehender Deployment-Vertrag
+## Docker
 
-Der externe Dockerfile-Pfad bleibt `/apps/web/Dockerfile`, der Build-Kontext bleibt der Repository-Root. Die bestehende Coolify-Ressource `openfibu-web` verwendet das umbenannte GitHub-Repository `vibelabsdotto/openfibu`. Produktionsadressen und interner API-Alias bleiben unverändert.
+Das Image baut `apps/web/Dockerfile` mit dem Repository-Root als Build-Kontext.
 
 ```sh
 docker build -f apps/web/Dockerfile \
@@ -56,4 +56,4 @@ Die Origins im Beispiel sind Platzhalter, keine produktive Konfiguration. `API_U
 
 Der Runner enthält die gebaute Anwendung unter `dist` und curl. Er startet als Benutzer `node` mit `node dist/http.mjs`, `PORT=3000` und `HOSTNAME=0.0.0.0`. Der Healthcheck prüft `127.0.0.1:3000/sign-in`. `/health` prüft das Web und `/v1/health` zusätzlich die API samt Datenbank.
 
-`gateway.mjs` leitet `/api/auth/*` und `/v1/*` im Entwicklungs- und Produktionsbetrieb an die feste API-Origin weiter. Der Server verwendet zur Laufzeit `API_URL` für Proxy und Sitzungsprüfung. Der Build-Wert ist der Standard im Image. Die öffentliche Web-Origin muss zu Better Auth und den erlaubten Origins der API passen. Die vier öffentlichen Build-Argumente für API, Web, Impressum und Datenschutz werden zentral in `vite.config.ts` abgebildet. Für das gezielte Rücklesen nach einer Bankänderung benötigt das Web die API mit `GET /v1/banking/connections/:id`.
+`gateway.mjs` leitet `/api/auth/*` und `/v1/*` im Entwicklungs- und Produktionsbetrieb an die feste API-Origin weiter. Der Server verwendet zur Laufzeit `API_URL` für Proxy und Sitzungsprüfung. Der Build-Wert ist der Standard im Image. Die öffentliche Web-Origin muss zu Better Auth und den erlaubten Origins der API passen. Die vier öffentlichen Build-Argumente für API, Web, Impressum und Datenschutz werden zentral in `vite.config.ts` abgebildet. Ohne `NEXT_PUBLIC_IMPRINT_URL` und `NEXT_PUBLIC_PRIVACY_URL` zeigt die App keine Links auf Impressum und Datenschutz. Für das gezielte Rücklesen nach einer Bankänderung benötigt das Web die API mit `GET /v1/banking/connections/:id`.

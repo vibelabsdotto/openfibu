@@ -18,7 +18,7 @@ import { buildZugferdXml } from './zugferd-format';
 const GOOGLE_VAT = 'IE9825613N';
 const ITEM_ID = '22222222-2222-4222-8222-222222222222';
 const seller = {
-  name: 'VibeLabs UG (haftungsbeschränkt)',
+  name: 'Beispiel UG (haftungsbeschränkt)',
   street: 'Musterstraße 1',
   zip: '10115',
   city: 'Berlin',
@@ -63,8 +63,6 @@ function invoice(overrides: Partial<InvoiceShape> = {}): InvoiceShape {
       tax_exemption_reason: REVERSE_CHARGE_STATEMENT,
       service_timing: { mode: 'month', month: '2026-11' },
     },
-    finalized_xml: null,
-    finalized_pdf_b64: null,
     xml_sha256: null,
     pdf_sha256: null,
     notes: '',

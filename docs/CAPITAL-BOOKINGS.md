@@ -67,7 +67,7 @@ Die Instanz bei CLI-Aufrufen ausdrücklich mit `--instance` festlegen. Ein fehle
 
 Fachbackup, Wiederherstellung und Z3-Prüfexport erhalten Entscheidung, Beziehungen und Historie. Die isolierte HTTP-/PostgreSQL-Regression weist die erfolgreiche Korrektur, unveränderte Geldberichte und alte Abgabeakte, eine neue Folgeversion, Rechte-/Mandantengrenzen, Periodensperren, konkurrierende Schreibversuche sowie erfolgreichen und manipulierten Backup-Replay nach. Der genaue API-Vertrag steht in [non-taxable-capital-contract.md](../apps/api/src/bookings/non-taxable-capital-contract.md).
 
-Vor jedem produktiven Lauf die konkrete steuerliche Entscheidung und Ausführung mit Max/Ledger abstimmen. Die lokal geprüfte Implementierung ist keine Freigabe zur Änderung produktiver Finanzdaten.
+Vor jedem produktiven Lauf die konkrete steuerliche Entscheidung und Ausführung mit der verantwortlichen Person abstimmen. Die lokal geprüfte Implementierung ist keine Freigabe zur Änderung produktiver Finanzdaten.
 
 ## Lokale Verifikation und Auslieferung
 

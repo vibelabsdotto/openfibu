@@ -16,8 +16,7 @@ import { SpheresService } from '../nonprofit/spheres.service';
 import { NumberRangesService } from '../number-ranges/number-ranges.service';
 import { CommunityService } from './community.service';
 import { FeesService } from './fees.service';
-
-const TARGET = 'postgres://postgres@127.0.0.1:55436/vibeaccounting_dev';
+import { devTestDatabaseUrl } from '../database/testing/dev-database';
 
 /** Association, cooperative and community of owners through the real services
  * and SQL, in a test-owned schema. */
@@ -75,14 +74,13 @@ describe('nonprofit and members on PostgreSQL', () => {
     ).rows.map((r) => [r.number, Number(r.amount) / 10_000]);
 
   beforeAll(async () => {
-    if (process.env.VA_ISO_DB !== TARGET)
-      throw new Error('unsafe_test_database');
+    const target = devTestDatabaseUrl();
     directory = await mkdtemp(join(tmpdir(), 'members-'));
     process.env.UPLOAD_DIR = directory;
-    admin = new DatabaseService(TARGET);
+    admin = new DatabaseService(target);
     await admin.check();
     await admin.pool.query(`CREATE SCHEMA "${schema}"`);
-    const url = new URL(TARGET);
+    const url = new URL(target);
     url.searchParams.set('options', `-c search_path=${schema}`);
     db = new DatabaseService(url.toString());
     const fresh = loadMigrationLineages(db.resolveMigrationDirectory()).find(

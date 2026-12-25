@@ -446,6 +446,7 @@ export const donationReceipts = pgTable(
       .default({}),
     issuedOn: date('issued_on'),
     issuedBy: text('issued_by'),
+    /** Only files from before 0080 that `files-move` has not moved yet. */
     pdfB64: text('pdf_b64'),
     pdfSha256: text('pdf_sha256'),
     voidedAt: timestamp('voided_at', { withTimezone: true }),

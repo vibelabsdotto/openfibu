@@ -1,5 +1,4 @@
-import { createHash } from 'node:crypto';
-import { readDocumentOriginal } from '../documents/document-storage';
+import { documentReady } from '../documents/stored-files';
 import { Injectable } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { resolveNoVatComponentValidity } from '../bookings/no-vat-purchase';
@@ -34,6 +33,7 @@ import {
   TRANSIT_ACCOUNTS,
 } from '../common/account-class';
 import { attachInvoiceAdjustmentSources } from '../ustva/invoice-adjustment-source';
+import { NEUTRAL_ACCOUNT_NUMBERS } from '../common/neutral-accounts';
 import {
   deductibleTaxAmount,
   isPairedReverseCharge,
@@ -47,7 +47,6 @@ import {
   taxSourceColumns,
 } from '../ustva/tax-source';
 
-export const NEUTRAL_ACCOUNT_NUMBERS = ['10000', '4340', '4345', '4405'];
 export interface EuerLine {
   account: string;
   name: string;
@@ -288,21 +287,12 @@ export class EuerService {
         e.posting_kind === 'asset-disposal-depreciation' ||
         e.posting_kind === 'asset-disposal-residual'
       ) {
-        let valid = e.asset_disposal_valid === true && !!debit;
-        const doc = e.asset_document;
-        const content =
-          valid && doc?.path
-            ? await readDocumentOriginal(doc.path, tenant, 26214400).catch(
-                () => null,
-              )
-            : null;
-        valid =
-          !!content &&
-          content.length > 0 &&
-          content.length === Number(doc?.bytes) &&
-          createHash('sha256').update(content).digest('hex') ===
-            doc?.content_sha256;
-        if (!valid || !debit)
+        if (
+          e.asset_disposal_valid !== true ||
+          !debit ||
+          !e.asset_document ||
+          !documentReady(e.asset_document)
+        )
           blocking.push({
             id: e.id,
             reason: 'asset_disposal_source_evidence_invalid',
@@ -379,7 +369,7 @@ export class EuerService {
         continue;
       const cls = classifyAccount(purpose.number);
       if (
-        NEUTRAL_ACCOUNT_NUMBERS.includes(purpose.number) &&
+        NEUTRAL_ACCOUNT_NUMBERS.has(purpose.number) &&
         !openItems.has(purpose.id)
       )
         continue;

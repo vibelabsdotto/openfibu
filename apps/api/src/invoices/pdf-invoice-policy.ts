@@ -1,5 +1,4 @@
 import { BadRequestException, ConflictException } from '@nestjs/common';
-import { createHash } from 'node:crypto';
 
 /** As printed on the notices: 123/456/78901, 123/4567/8901 (Nordrhein-Westfalen),
  * 12345/67890 (Baden-Württemberg) or with spaces; otherwise the 13 digits of ELSTER. */
@@ -101,8 +100,7 @@ export interface PdfInvoiceSource {
   delivery_date: string | null;
   service_period_start?: string | null;
   service_period_end?: string | null;
-  finalized_pdf_b64: string | null;
-  finalized_xml: string | null;
+  /** Names the issued PDF in the document storage; null: not issued. */
   pdf_sha256: string | null;
   xml_sha256: string | null;
 }
@@ -176,21 +174,16 @@ export function assertPdfScope(
     throw new BadRequestException({ error: 'pdf_transition_expired' });
   }
 }
-export function verifiedInvoicePdf(
-  source: Pick<PdfInvoiceSource, 'finalized_pdf_b64' | 'pdf_sha256'>,
-): Buffer {
-  if (!source.finalized_pdf_b64 || !source.pdf_sha256)
+/** The invoice was issued with a PDF. Its bytes are checked where they are
+ * delivered (`openInvoiceFile`), not here. */
+export function assertIssuedPdf(
+  source: Pick<PdfInvoiceSource, 'pdf_sha256'>,
+): void {
+  if (!source.pdf_sha256)
     throw new ConflictException({ error: 'invoice_original_missing' });
-  const bytes = Buffer.from(source.finalized_pdf_b64, 'base64');
-  if (
-    !bytes.length ||
-    createHash('sha256').update(bytes).digest('hex') !== source.pdf_sha256
-  )
-    throw new ConflictException({ error: 'invoice_original_corrupt' });
-  return bytes;
 }
 export function assertInvoiceOriginal(source: PdfInvoiceSource): void {
-  verifiedInvoicePdf(source);
+  assertIssuedPdf(source);
   if (source.invoice_format === 'pdf') {
     if (source.pdf_business_case === EU_REVERSE_CHARGE) {
       // No e-invoice obligation for a recipient abroad (§ 14 Abs. 2 UStG);
@@ -198,15 +191,8 @@ export function assertInvoiceOriginal(source: PdfInvoiceSource): void {
       if (!isEuReverseCharge(source) || source.pdf_recipient_consent !== false)
         throw new ConflictException({ error: 'invoice_original_corrupt' });
     } else assertPdfScope(source, berlinDate(), false);
-    if (source.finalized_xml !== null || source.xml_sha256 !== null)
+    if (source.xml_sha256 !== null)
       throw new ConflictException({ error: 'invoice_original_corrupt' });
-  } else {
-    if (!source.finalized_xml || !source.xml_sha256)
-      throw new ConflictException({ error: 'invoice_original_missing' });
-    if (
-      createHash('sha256').update(source.finalized_xml).digest('hex') !==
-      source.xml_sha256
-    )
-      throw new ConflictException({ error: 'invoice_original_corrupt' });
-  }
+  } else if (!source.xml_sha256)
+    throw new ConflictException({ error: 'invoice_original_missing' });
 }

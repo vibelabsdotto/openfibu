@@ -10,7 +10,7 @@ import {
   assertWorkflowRecordActive,
   workflowRecordFilter,
 } from '../common/workflow-removal';
-import { readBookingOriginal } from '../common/booking-evidence';
+import { assertDocumentReady } from '../common/booking-evidence';
 import { caseIssue } from '../common/capital-cases';
 import {
   isPairedReverseCharge,
@@ -938,7 +938,7 @@ export async function kontierungPreview(
       });
     else {
       try {
-        await readBookingOriginal(doc, tenant);
+        assertDocumentReady(doc);
       } catch (error) {
         if (!(error instanceof ConflictException)) throw error;
         blocking_issues.push({

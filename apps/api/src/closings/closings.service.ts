@@ -8,7 +8,14 @@ import {
 } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { createHash, randomUUID } from 'node:crypto';
-import { readDocumentOriginal } from '../documents/document-storage';
+import {
+  documentReady,
+  MAX_FILE_BYTES,
+  openStoredPath,
+  recordFiles,
+  storeFile,
+} from '../documents/stored-files';
+import { withoutFiles } from '../common/without-files';
 import { positionOptions } from '../annual-accounts/taxonomy';
 import { taxonomy, taxonomyFor } from '../annual-accounts/xbrl/official';
 import { DatabaseService } from '../database/database.service';
@@ -74,7 +81,6 @@ import {
 } from './dto';
 
 const CALCULATOR_VERSION = 'skr04-pair-ledger-close-v4-tax-components';
-const MAX_BYTES = 25 * 1024 * 1024;
 interface SourceRow extends Record<string, unknown> {
   id: string;
 }
@@ -110,7 +116,6 @@ interface Original {
   document_id: string;
   content_sha256: string;
   bytes: number;
-  content_base64: string;
   metadata: Record<string, unknown>;
 }
 interface Snapshot extends Record<string, unknown> {
@@ -119,7 +124,7 @@ interface Snapshot extends Record<string, unknown> {
   sources: Sources;
   decisions: ClosingDecisionDto[];
   blocking_issues: Blocker[];
-  originals: Array<Omit<Original, 'content_base64'>>;
+  originals: Original[];
   /** Only in `annual-close`: the whole closing as it was frozen. */
   annual?: AnnualClosing | CashClosing;
 }
@@ -145,7 +150,8 @@ interface FrozenFile {
   type: string;
   sha256: string;
   bytes: number;
-  content_base64: string;
+  /** Only in submissions from before 0080; the hash covers it. */
+  content_base64?: string;
 }
 export interface ClosingRecord {
   id: string;
@@ -163,7 +169,7 @@ export interface ClosingRecord {
   source_hash: string;
   source_booking_ids: string[];
   status: 'prepared' | 'approved_preparation' | 'rejected';
-  documents: Array<Omit<Original, 'content_base64'>>;
+  documents: Original[];
   events: Array<{
     id: string;
     type: 'approved_preparation' | 'rejected';
@@ -200,15 +206,23 @@ const annualFacts = (annual: AnnualClosing | CashClosing) =>
 /** A new wording of the guided part does not make a frozen version stale. The
  * work list and the packages follow from the facts and from what is
  * handled elsewhere. They must not keep an unchanged version from being signed. */
-const comparable = (snapshot: Snapshot) =>
-  snapshot.annual
-    ? {
-        ...snapshot,
-        submission_ready: undefined,
-        remaining_requirements: undefined,
-        annual: annualFacts(snapshot.annual),
-      }
-    : snapshot;
+const comparable = (stored: Snapshot) => {
+  const snapshot = withoutFiles(stored);
+  const monthly = snapshot.monthly_services as
+    Record<string, unknown> | undefined;
+  return {
+    ...snapshot,
+    // Its own hash also covers the files of old versions.
+    monthly_services: monthly && { ...monthly, snapshot_hash: undefined },
+    ...(snapshot.annual
+      ? {
+          submission_ready: undefined,
+          remaining_requirements: undefined,
+          annual: annualFacts(snapshot.annual),
+        }
+      : {}),
+  };
+};
 /** Who signs before anything is handed in; null: nobody has to. */
 const signature = (annual: AnnualClosing | CashClosing) =>
   isCashClosing(annual)
@@ -299,17 +313,18 @@ export class ClosingsService {
   async document(id: string, documentId: string) {
     await this.get(id);
     const result = await this.database.db.execute(
-      sql`select content_base64,content_sha256,bytes from closing_documents where tenant_id=${tenantId()} and closing_id=${id} and document_id=${documentId}`,
+      sql`select c.content_sha256,d.path
+        from closing_documents c join documents d on d.tenant_id=c.tenant_id and d.id=c.document_id
+        where c.tenant_id=${tenantId()} and c.closing_id=${id} and c.document_id=${documentId}`,
     );
     const row = result.rows[0] as
-      Pick<Original, 'content_base64' | 'content_sha256' | 'bytes'> | undefined;
+      { content_sha256: string; path: string } | undefined;
     if (!row) throw new NotFoundException({ error: 'not_found' });
-    const content = Buffer.from(row.content_base64, 'base64');
-    if (
-      content.length !== row.bytes ||
-      createHash('sha256').update(content).digest('hex') !== row.content_sha256
-    )
-      throw new ConflictException({ error: 'closing_evidence_invalid' });
+    const content = await openStoredPath(
+      row.path,
+      row.content_sha256,
+      () => new ConflictException({ error: 'closing_evidence_invalid' }),
+    );
     return { content, hash: row.content_sha256 };
   }
   async create(dto: CreateClosingDto): Promise<ClosingRecord> {
@@ -407,11 +422,9 @@ export class ClosingsService {
       closing.version,
       closing.snapshot.annual !== undefined,
     );
+    // `source_hash` needs no comparison: everything it covers is part of the
+    // snapshot.
     if (
-      // With `annual` the hash also covers those lists; the sources
-      // themselves are part of the snapshot.
-      (!closing.snapshot.annual &&
-        current.sourceHash !== closing.source_hash) ||
       hash(comparable(current.snapshot)) !== hash(comparable(closing.snapshot))
     )
       throw new ConflictException({ error: 'closing_stale' });
@@ -566,11 +579,19 @@ export class ClosingsService {
     if (!row || !file) throw new NotFoundException({ error: 'not_found' });
     if (hash(row.snapshot) !== row.snapshot_hash)
       throw new ConflictException({ error: 'closing_evidence_invalid' });
-    return {
-      name,
-      type: file.type,
-      content: Buffer.from(file.content_base64, 'base64'),
-    };
+    return { name, type: file.type, content: await this.submitted(file) };
+  }
+  private async submitted(file: FrozenFile): Promise<Buffer> {
+    if (file.content_base64 !== undefined)
+      return Buffer.from(file.content_base64, 'base64');
+    const found = await this.database.db.execute(
+      sql`select path from stored_files where tenant_id=${tenantId()} and sha256=${file.sha256}`,
+    );
+    return openStoredPath(
+      (found.rows[0] as { path: string } | undefined)?.path ?? null,
+      file.sha256,
+      () => new ConflictException({ error: 'closing_evidence_invalid' }),
+    );
   }
   /** The frozen version and its package, if it may be handed in now. */
   private async submittable(
@@ -678,13 +699,15 @@ export class ClosingsService {
         (f) => !sent.length || f.name.endsWith('.xbrl'),
       ))
         contents.push(await this.required(this.frozenFile(closing, name)));
+      const uploads = contents.map((file) =>
+        storeFile(file.content, file.type),
+      );
       for (const file of contents)
         files.push({
           name: file.name,
           type: file.type,
           sha256: createHash('sha256').update(file.content).digest('hex'),
           bytes: file.content.length,
-          content_base64: file.content.toString('base64'),
         });
       const snapshot = {
         closing_id: id,
@@ -707,6 +730,7 @@ export class ClosingsService {
       };
       await tx.execute(sql`insert into closing_submissions(id,tenant_id,closing_id,recipient,kind,submitted_on,document_id,reference,note,snapshot,snapshot_hash,replaces_id,created_by)
         values(${submission},${tenantId()},${id},${values.recipient},${values.kind},${values.submitted_on},${values.document_id},${values.reference},${values.note},${JSON.stringify(snapshot)}::jsonb,${hash(snapshot)},${values.replaces_id},${actor})`);
+      await recordFiles(tx, await Promise.all(uploads));
       await writeAudit(tx, {
         actor,
         action: 'closing.submission.record',
@@ -1246,34 +1270,23 @@ export class ClosingsService {
     if (
       !row.path ||
       typeof d.content_sha256 !== 'string' ||
-      !/^[a-f0-9]{64}$/.test(d.content_sha256) ||
       !Number.isSafeInteger(expected) ||
       expected < 1
     )
       throw invalid();
-    if (expected > MAX_BYTES)
+    if (expected > MAX_FILE_BYTES)
       throw new HttpException({ error: 'payload_too_large' }, 413);
-    const content = await readDocumentOriginal(
-      row.path,
-      tenantId(),
-      MAX_BYTES,
-    ).catch(() => {
-      throw invalid();
-    });
-    const digest = createHash('sha256').update(content).digest('hex');
-    if (content.length !== expected || digest !== d.content_sha256)
-      throw invalid();
+    if (!documentReady({ ...d, path: row.path })) throw invalid();
     return {
       document_id: id,
-      content_base64: content.toString('base64'),
-      content_sha256: digest,
-      bytes: content.length,
+      content_sha256: d.content_sha256,
+      bytes: expected,
       metadata: shapeRow('documents', d),
     };
   }
   private async storeOriginal(tx: DbExecutor, id: string, o: Original) {
-    await tx.execute(sql`insert into closing_documents(tenant_id,closing_id,document_id,content_base64,content_sha256,bytes,metadata)
-   values(${tenantId()},${id},${o.document_id},${o.content_base64},${o.content_sha256},${o.bytes},${JSON.stringify(o.metadata)}::jsonb) on conflict(tenant_id,closing_id,document_id) do nothing`);
+    await tx.execute(sql`insert into closing_documents(tenant_id,closing_id,document_id,content_sha256,bytes,metadata)
+   values(${tenantId()},${id},${o.document_id},${o.content_sha256},${o.bytes},${JSON.stringify(o.metadata)}::jsonb) on conflict(tenant_id,closing_id,document_id) do nothing`);
   }
   private async mutate<T>(
     fn: (tx: DbExecutor) => Promise<T>,

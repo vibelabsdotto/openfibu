@@ -38,8 +38,8 @@ Both migration directories and journals ship in Nest build assets and Docker.
 
 ## Verification without a second database
 
-The bounded local scripts under `.hermes/scripts/` use only the existing
-`vibeaccounting_dev` on loopback port 55436. No service is started.
+The fresh lineage was verified with two bounded local scripts (not part of
+this repository) against `vibeaccounting_dev` on loopback port 55436 only.
 
 - `verify-fresh-baseline.mjs` relocates every `public` reference to a randomly
   named transaction-local schema and rejects global DDL. Official Drizzle
@@ -58,4 +58,4 @@ The bounded local scripts under `.hermes/scripts/` use only the existing
 
 These scripts roll back their own objects and do not migrate, seed or grant
 privileges on the live application schema. A real deployment still requires its
-normal operator role and separate runtime role. Create a backup only when Max explicitly requests that backup; a deployment or migration request is not backup approval.
+normal operator role and separate runtime role. Back up the database under your own operating procedure before an upgrade.

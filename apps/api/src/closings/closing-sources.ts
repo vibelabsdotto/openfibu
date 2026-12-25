@@ -6,7 +6,8 @@ import { workflowRecordFilter } from '../common/workflow-removal';
 
 /** Everything a frozen closing rests on, up to the last day of the fiscal
  * year. The rows and their order are part of the hash of stored versions, so
- * both queries only ever get additions. They replace the SQL functions
+ * both queries only ever get additions. Files stay out: versions from before
+ * 0080 carry them and are compared through `withoutFiles`. They replace the SQL functions
  * closing_live_sources and closing_capture_sources, which end every year on
  * the 31 December. */
 export async function closingLiveSources<T>(
@@ -25,9 +26,9 @@ export async function closingLiveSources<T>(
   'document_links', COALESCE((SELECT jsonb_agg(to_jsonb(d) ORDER BY d.booking_id,d.document_id) FROM booking_documents d JOIN bookings b ON b.tenant_id=d.tenant_id AND b.id=d.booking_id WHERE d.tenant_id=${tenant} AND b.type='entry' AND b.booking_date<=${until}::date AND b.status IN ('posted','reversed')), '[]'::jsonb),
   'documents', COALESCE((SELECT jsonb_agg(to_jsonb(d)-'path' ORDER BY d.id) FROM documents d WHERE d.tenant_id=${tenant} AND EXISTS(SELECT 1 FROM booking_documents bd JOIN bookings b ON b.tenant_id=bd.tenant_id AND b.id=bd.booking_id WHERE bd.tenant_id=${tenant} AND bd.document_id=d.id AND b.type='entry' AND b.booking_date<=${until}::date AND b.status IN ('posted','reversed'))), '[]'::jsonb),
  'asset_disposals', COALESCE((SELECT jsonb_agg(to_jsonb(d) ORDER BY d.id) FROM asset_disposals d WHERE d.tenant_id=${tenant} AND d.disposed_at<=${until}::date),'[]'::jsonb),
- 'invoices', COALESCE((SELECT jsonb_agg(to_jsonb(i) ORDER BY i.id) FROM invoices i WHERE i.tenant_id=${tenant} AND EXISTS(SELECT 1 FROM bookings b WHERE b.tenant_id=${tenant} AND b.invoice_id=i.id AND b.type='entry' AND b.status IN ('posted','reversed') AND b.booking_date<=${until}::date)),'[]'::jsonb),
+ 'invoices', COALESCE((SELECT jsonb_agg(to_jsonb(i)-ARRAY['finalized_pdf_b64','finalized_xml'] ORDER BY i.id) FROM invoices i WHERE i.tenant_id=${tenant} AND EXISTS(SELECT 1 FROM bookings b WHERE b.tenant_id=${tenant} AND b.invoice_id=i.id AND b.type='entry' AND b.status IN ('posted','reversed') AND b.booking_date<=${until}::date)),'[]'::jsonb),
  'invoice_items', COALESCE((SELECT jsonb_agg(to_jsonb(i) ORDER BY i.id) FROM invoice_items i WHERE i.tenant_id=${tenant} AND EXISTS(SELECT 1 FROM bookings b WHERE b.tenant_id=${tenant} AND b.invoice_id=i.invoice_id AND b.type='entry' AND b.status IN ('posted','reversed') AND b.booking_date<=${until}::date)),'[]'::jsonb),
- 'invoice_corrections', COALESCE((SELECT jsonb_agg(to_jsonb(i) ORDER BY i.id) FROM invoice_corrections i WHERE i.tenant_id=${tenant} AND EXISTS(SELECT 1 FROM bookings b WHERE b.tenant_id=${tenant} AND b.invoice_correction_id=i.id AND b.type='entry' AND b.status IN ('posted','reversed') AND b.booking_date<=${until}::date)),'[]'::jsonb)
+ 'invoice_corrections', COALESCE((SELECT jsonb_agg(to_jsonb(i)-ARRAY['finalized_pdf_b64','finalized_xml'] ORDER BY i.id) FROM invoice_corrections i WHERE i.tenant_id=${tenant} AND EXISTS(SELECT 1 FROM bookings b WHERE b.tenant_id=${tenant} AND b.invoice_correction_id=i.id AND b.type='entry' AND b.status IN ('posted','reversed') AND b.booking_date<=${until}::date)),'[]'::jsonb)
  ) as sources`);
   return (result.rows[0] as { sources: T }).sources;
 }

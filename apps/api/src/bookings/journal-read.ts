@@ -471,18 +471,15 @@ async function sourceBundles(
       select distinct n.booking_id,d.id,nullif(d.number,'') as number,nullif(d.filename,'') as filename,d.date
       from source_nodes n join documents d on n.kind='document' and d.id=n.id and d.tenant_id=${tenant}
     )
-    -- octet_length reads the stored size without detoasting the originals.
     select b.id as booking_id,
       coalesce((select jsonb_agg(jsonb_build_object('kind',r.kind,'id',r.id,'label',r.label) order by r.kind,r.id)
         from refs r where r.booking_id=b.id),'[]'::jsonb) as sources,
       coalesce((select jsonb_agg(jsonb_build_object('id',d.id,'number',d.number,'filename',d.filename,'date',d.date) order by d.date nulls last,d.id)
         from source_documents d where d.booking_id=b.id),'[]'::jsonb) as documents,
       (exists(select 1 from source_nodes n join invoices i on n.kind='invoice' and i.id=n.id and i.tenant_id=${tenant}
-        where n.booking_id=b.id and ((octet_length(i.finalized_pdf_b64)>0 and i.pdf_sha256 is not null)
-          or (octet_length(i.finalized_xml)>0 and i.xml_sha256 is not null)))
+        where n.booking_id=b.id and (i.pdf_sha256 is not null or i.xml_sha256 is not null))
       or exists(select 1 from source_nodes n join invoice_corrections c on n.kind='invoice_correction' and c.id=n.id and c.tenant_id=${tenant}
-        where n.booking_id=b.id and ((octet_length(c.finalized_pdf_b64)>0 and c.pdf_sha256 is not null)
-          or (octet_length(c.finalized_xml)>0 and c.xml_sha256 is not null)))) as has_invoice_original
+        where n.booking_id=b.id and (c.pdf_sha256 is not null or c.xml_sha256 is not null))) as has_invoice_original
     from bookings b where b.tenant_id=${tenant} and b.type='entry' and b.id=any(${uuidArray(ids)})`);
   return new Map(
     (result.rows as SourceBundle[]).map((row) => [row.booking_id, row]),
@@ -516,7 +513,7 @@ async function storedRows(
       and ${includeArchived ? sql`true` : workflowRecordFilter('booking', sql`bookings.id`)}
     order by array_position(${uuidArray(ids)},bookings.id),bookings.id`);
   const rows = result.rows as StoredRow[];
-  await validateCapitalDisplay(rows, tenant);
+  validateCapitalDisplay(rows);
   return rows;
 }
 function publicRow(

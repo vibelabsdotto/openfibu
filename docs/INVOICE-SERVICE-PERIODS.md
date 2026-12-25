@@ -36,7 +36,7 @@ Bestehender Endpunkt `POST /v1/invoices/:id/finalize` mit `format: 'pdf'`, `busi
 
 `completed_items` enthält nur tatsächlich abgeschlossene Positionen. Jeder Eintrag hat `item_id`, eigenen `idempotency_key` und `evidence`. Das Abschlussdatum stammt aus dem gespeicherten Positionszeitraum. Bei einer August-/September-Rechnung kann August mit Beleg abgeschlossen und September noch laufend sein. Die Rechnung wird deshalb weder rückdatiert noch in zwei künstliche Belege geteilt.
 
-Der Server lädt Belegbytes aus der eigenen mandantengebundenen Originalablage und prüft Hash, Größe, Quarantäne-/Scanstatus und Referenz. Öffentliche Eingaben dürfen keine `content_base64`, Akteur- oder Mandantenbehauptung enthalten.
+Der Server verweist auf den gespeicherten Beleg des eigenen Mandanten mit Pfad, SHA-256 und Größe. Die Datei selbst liegt im Dokumentenspeicher und wird beim Hochladen und beim Ausliefern geprüft. Öffentliche Eingaben dürfen keine Dateiinhalte, Akteur- oder Mandantenbehauptung enthalten.
 
 Nummer, unveränderliches Archiv, Registrierung, belegte Anfangsabschlüsse, Journal und Audit entstehen atomar. Der Monatswriter **ersetzt** den bisherigen Rechnungswriter für diesen Weg. Er läuft nicht zusätzlich. Finalisieren sendet keine E-Mail. Der bestehende getrennte Versand verwendet das archivierte Original unverändert.
 

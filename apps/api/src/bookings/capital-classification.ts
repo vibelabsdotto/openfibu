@@ -1,8 +1,8 @@
 import { ConflictException, NotFoundException } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import type { DbExecutor } from '../common/audit';
-import { readDocumentOriginal } from '../documents/document-storage';
+import { documentReady } from '../documents/stored-files';
 
 export interface CapitalClassification {
   id: string;
@@ -28,29 +28,12 @@ interface Original {
   document_sha256: string;
   document_bytes: number;
 }
-export async function capitalOriginalValid(
-  original: Original,
-  tenant: string,
-): Promise<boolean> {
-  if (
-    !original.path ||
-    !Number.isInteger(original.document_bytes) ||
-    original.document_bytes < 1 ||
-    original.document_bytes > 26214400
-  )
-    return false;
-  const bytes = await readDocumentOriginal(
-    original.path,
-    tenant,
-    26214400,
-  ).catch(() => null);
-  return (
-    !!bytes &&
-    bytes.length === original.document_bytes &&
-    createHash('sha256').update(bytes).digest('hex') ===
-      original.document_sha256
-  );
-}
+export const capitalOriginalValid = (original: Original): boolean =>
+  documentReady({
+    path: original.path,
+    content_sha256: original.document_sha256,
+    bytes: original.document_bytes,
+  });
 export async function capitalClassificationGet(
   tx: DbExecutor,
   id: string,
@@ -108,7 +91,7 @@ async function source(
         fingerprint: string;
       })
     | undefined;
-  if (!original || !(await capitalOriginalValid(original, tenant)))
+  if (!original || !capitalOriginalValid(original))
     throw new ConflictException({
       error: 'capital_classification_evidence_invalid',
     });
@@ -155,14 +138,13 @@ export interface CapitalDisplaySource extends Original {
 export const capitalDisplayProjection = sql`(select jsonb_build_object('id',c.id,'valid',capital_classification_valid(c),'path',d.path,'document_sha256',e.document_sha256,'document_bytes',e.document_bytes)
   from booking_capital_classifications c join booking_evidence e on e.tenant_id=c.tenant_id and e.id=c.evidence_id join documents d on d.tenant_id=c.tenant_id and d.id=c.document_id
   where c.tenant_id=bookings.tenant_id and c.booking_id=bookings.id) as capital_display`;
-export async function validateCapitalDisplay(
+export function validateCapitalDisplay(
   rows: Array<{ capital_display?: CapitalDisplaySource | null }>,
-  tenant: string,
 ) {
   for (const row of rows)
     if (
       row.capital_display?.valid &&
-      !(await capitalOriginalValid(row.capital_display, tenant))
+      !capitalOriginalValid(row.capital_display)
     )
       row.capital_display.valid = false;
 }

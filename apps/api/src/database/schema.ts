@@ -39,6 +39,7 @@ export * from '../db/invoice-integration';
 export * from '../db/booking-evidence';
 export * from '../closings/schema';
 export * from '../db/legal-forms';
+export * from '../db/stored-files';
 
 import { filingSchema } from '../db/filings';
 import { invoiceTaxSupplementSchema } from '../db/invoice-tax-supplements';
@@ -47,6 +48,7 @@ import { invoiceIntegrationSchema } from '../db/invoice-integration';
 import { bookingEvidenceSchema } from '../db/booking-evidence';
 import { closingSchema } from '../closings/schema';
 import { legalFormSchema } from '../db/legal-forms';
+import { storedFileSchema } from '../db/stored-files';
 
 import {
   assetCategories,
@@ -614,6 +616,7 @@ export const databaseSchema = {
   ...bookingEvidenceSchema,
   ...closingSchema,
   ...legalFormSchema,
+  ...storedFileSchema,
   assetCategories,
   assets,
   assetDepreciations,

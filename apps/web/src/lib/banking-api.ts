@@ -78,7 +78,7 @@ export function bankingCodeMessage(code: string): string | undefined {
     bank_source_storage_failed: "Die Bankoriginale konnten nicht gespeichert werden. Es wurden keine Umsätze übernommen.",
     session_expired: "Die Web-Sitzung ist abgelaufen. Bitte erneut anmelden.",
     credentials_missing: "Für diesen Bankzugang sind keine Zugangsdaten hinterlegt. Trage sie unter Einstellungen, Bankzugänge ein oder gib die PIN für diesen Abruf ein.",
-    fints_credentials_key_missing: "Auf diesem Server ist kein Schlüssel für Bankzugangsdaten eingerichtet. Zugangsdaten lassen sich hier nicht hinterlegen.",
+    fints_credentials_key_missing: "Auf diesem Server fehlt der Schlüssel für Bankzugangsdaten (FINTS_CREDENTIALS_KEY). Zugangsdaten lassen sich hier nicht hinterlegen.",
     fints_credentials_key_changed: "Die hinterlegten Zugangsdaten passen nicht mehr zum Serverschlüssel. Trage sie neu ein.",
     fints_credentials_unreadable: "Die hinterlegten Zugangsdaten lassen sich nicht lesen. Trage sie neu ein.",
     statement_unreadable: "Die Datei ist kein vollständiger Kontoauszug im Format CAMT.052 oder CAMT.053 (XML).",

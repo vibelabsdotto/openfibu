@@ -46,7 +46,9 @@ readMonthlyLedger(exec: DbExecutor, ctx: MonthlyContext, invoiceId: string)
 ```ts
 const evidence = {
   document_id: actualArchivedDocumentId,
-  content_base64: verifiedOriginalBytes.toString('base64'),
+  path: document.path,
+  sha256: document.content_sha256,
+  bytes: document.bytes,
   reason: 'Specific owner-reviewed agreement/completion/correction evidence',
 };
 const register = {
@@ -82,7 +84,7 @@ const refund = {
 };
 ```
 
-`event_id` is generated server-side; `source_event_id` identifies the original receipt event, not `invoice_payments.id`. The stored event exposes its `invoice_payment_id` separately. `content_base64` is an internal integration input obtained from document storage, not a replacement for original-byte download/verification or a public assertion of actual performance. The evidence document must be byte/hash matching and tenant-bound. All custom entries receive the existing `booking_evidence` original review and audit.
+`event_id` is generated server-side; `source_event_id` identifies the original receipt event, not `invoice_payments.id`. The stored event exposes its `invoice_payment_id` separately. Evidence names the stored document; it is not a public assertion of actual performance. Hash and size must match the tenant's document row. All custom entries receive the existing `booking_evidence` original review and audit.
 
 `reporting.ts`:
 

@@ -248,14 +248,11 @@ export class UstvaService {
         ) as CapitalClassification,
         valid:
           raw.classification_valid === 'true' &&
-          (await capitalOriginalValid(
-            {
-              path: databaseText(raw.classification_path),
-              document_sha256: databaseText(raw.classification_sha256),
-              document_bytes: Number(raw.classification_bytes),
-            },
-            tid,
-          )),
+          capitalOriginalValid({
+            path: databaseText(raw.classification_path),
+            document_sha256: databaseText(raw.classification_sha256),
+            document_bytes: Number(raw.classification_bytes),
+          }),
       };
     }
     const adjusted = await attachInvoiceAdjustmentSources(
