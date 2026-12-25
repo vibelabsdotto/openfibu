@@ -279,8 +279,9 @@ export type FeeInterval = keyof typeof INTERVAL_MONTHS;
 const monthIndex = (date: string) =>
   Number(date.slice(0, 4)) * 12 + Number(date.slice(5, 7)) - 1;
 
-/** Fee of one member for a run: every interval that begins in the period and
- * overlaps the membership counts in full. Intervals begin with the period. */
+/** Fee of one member for a run: every interval that begins in the period, or in
+ * which the member joins during the period, counts in full. Intervals follow
+ * the calendar, so several runs in a year charge each of them once. */
 export function feeFor(
   member: {
     fee_amount: number | null;
@@ -296,8 +297,11 @@ export function feeFor(
     INTERVAL_MONTHS[(member.fee_interval ?? 'yearly') as FeeInterval] ?? 12;
   const joined = member.joined_on ? monthIndex(member.joined_on) : -Infinity;
   const left = member.left_on ? monthIndex(member.left_on) : Infinity;
+  const [first, last] = [monthIndex(from), monthIndex(to)];
   let count = 0;
-  for (let m = monthIndex(from); m <= monthIndex(to); m += step)
-    if (joined <= m + step - 1 && left >= m) count++;
+  for (let m = first - (first % step); m <= last; m += step) {
+    const due = Math.max(m, joined);
+    if (due >= first && due <= last && due < m + step && left >= due) count++;
+  }
   return member.fee_amount * count;
 }

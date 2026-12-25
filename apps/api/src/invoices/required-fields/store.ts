@@ -18,7 +18,8 @@ import {
   LegalFormsService,
   today,
 } from '../../legal-forms/legal-forms.service';
-import { profileAt } from '../../legal-forms/profile';
+import { explainingProfile } from '../../legal-forms/profile';
+import { computeTotals } from '../invoice-math';
 import {
   invoiceDocumentIds,
   prepareInvoiceAttachments,
@@ -467,7 +468,7 @@ export class RequiredFieldsStore {
     ).profiles(tx);
     return withVatProfile(
       fields,
-      profileAt(profiles, fields.issue_date ?? today()),
+      explainingProfile(profiles, fields.issue_date ?? today()),
     );
   }
   private async insertDraft(
@@ -604,11 +605,26 @@ export class RequiredFieldsStore {
         template.contact_id,
         input.seller_contact_id,
       );
-      const fields = copyTemplateToDraft(
+      let fields = copyTemplateToDraft(
         templateFields(template),
         input,
         context,
       );
+      const profiles = await new LegalFormsService(
+        this.database as DatabaseService,
+      ).profiles(tx);
+      // A template from the time of the regular tax carries no VAT any more.
+      if (
+        explainingProfile(profiles, fields.issue_date ?? today())
+          ?.vat_status === 'small_business'
+      ) {
+        const items = fields.items.map((item) => ({ ...item, tax_rate: '0' }));
+        fields = {
+          ...fields,
+          items,
+          ...computeTotals(items, fields.document_settings?.discount),
+        };
+      }
       return this.insertDraft(tx, fields, request, actor, {
         id,
         month: input.month as string,

@@ -31,13 +31,19 @@ import {
 } from '../legal-forms/profile';
 import { profileForm } from '../legal-forms/catalogue';
 import { fromMinor, toMinor } from '../money';
+import { NO_RECEIPT } from '../nonprofit/rules';
 import { bodyFacts } from '../nonprofit/body-facts';
 import { SpheresService } from '../nonprofit/spheres.service';
 import { USTVA_FORM_YEARS } from '../ustva/form-years';
 import { UstvaService } from '../ustva/ustva.service';
 import type { ForecastQueryDto } from './dto';
 import { movements, results } from './figures';
-import { type Forecast, type ForecastInput, taxForecast } from './forecast';
+import {
+  type Forecast,
+  type ForecastInput,
+  taxForecast,
+  partnersOn,
+} from './forecast';
 import { companyLimits, smallBusinessState, type YearFigures } from './limits';
 import { readCashTurnover } from './turnover';
 import { vatPeriodCheck, type VatPeriodCheck } from './vat-period';
@@ -262,9 +268,9 @@ export class CompanyTaxService {
       gross: string | null;
     }>(
       sql`select count(*) as assigned,
-          sum(case when s.sphere = 'business' and c.number like '4%'
+          sum(case when s.sphere = 'business' and c.number like '4%' and c.number !~ ${NO_RECEIPT}
             then abs(b.amount) + case when b.posting_kind = 'import' then 0 else abs(b.tax_amount) end
-            when s.sphere = 'business' and d.number like '4%'
+            when s.sphere = 'business' and d.number like '4%' and d.number !~ ${NO_RECEIPT}
             then -(abs(b.amount) + case when b.posting_kind = 'import' then 0 else abs(b.tax_amount) end)
             else 0 end) as gross
         from booking_spheres s
@@ -411,9 +417,7 @@ export class CompanyTaxService {
       trade_loss_carryforward:
         eur(query.trade_loss_carryforward) ?? known('trade_loss_carryforward'),
       not_deductible: eur(query.not_deductible) ?? 0,
-      partners: (await this.legalForms.partners()).filter(
-        (p) => !p.left_on || p.left_on >= range.to,
-      ),
+      partners: partnersOn(await this.legalForms.partners(), range.to),
     });
     return {
       year,

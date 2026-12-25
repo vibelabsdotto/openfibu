@@ -1,6 +1,9 @@
 import { BadRequestException, ConflictException } from '@nestjs/common';
 
-export const TAX_NUMBER_RE = /^(?:\d{2,3}\/\d{3}\/\d{4,5}|\d{13})$/;
+/** As printed on the notices: 123/456/78901, 123/4567/8901 (Nordrhein-Westfalen),
+ * 12345/67890 (Baden-Württemberg) or with spaces; otherwise the 13 digits of ELSTER. */
+export const TAX_NUMBER_RE =
+  /^(?:\d{2,3}[/ ]\d{3,4}[/ ]\d{4,5}|\d{5}[/ ]\d{5}|\d{13})$/;
 export const VAT_ID_RE = /^DE\d{9}$/;
 export const SMALL_INVOICE_GROSS = 2500000;
 /** Explicit issuance choice for an outgoing EU B2B service whose recipient

@@ -332,6 +332,7 @@ describe('closing without a balance sheet', () => {
         year: 2026,
         income: eur(business + 20_000),
         business: eur(business),
+        receipts: eur(business),
         business_expense: eur(10_000),
         purpose: 0,
         unassigned: 0,
@@ -343,6 +344,7 @@ describe('closing without a balance sheet', () => {
     assets_added: [],
     free_reserve_exceeded: 0,
     overdue_funds: 0,
+    funds_exempt: true,
     overdue_plans: 0,
     report: { title: '', issuer: '', subtitle: '', sections: [] },
   });

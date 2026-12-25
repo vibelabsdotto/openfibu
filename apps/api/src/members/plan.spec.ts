@@ -197,4 +197,18 @@ describe('membership fee', () => {
     ).toBe(eur(10));
     expect(feeFor({ ...member, left_on: '2025-12-31' }, ...year)).toBe(0);
   });
+  it('charges a yearly fee once over twelve monthly runs', () => {
+    const runs = (joined_on: string | null) =>
+      Array.from({ length: 12 }, (_, i) => {
+        const day = `2026-${String(i + 1).padStart(2, '0')}`;
+        return feeFor(
+          { ...member, fee_interval: 'yearly', joined_on },
+          `${day}-01`,
+          `${day}-28`,
+        );
+      });
+    expect(sum(runs(null))).toBe(eur(10));
+    expect(runs('2026-05-10').indexOf(eur(10))).toBe(4);
+    expect(sum(runs('2026-05-10'))).toBe(eur(10));
+  });
 });

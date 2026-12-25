@@ -152,6 +152,9 @@ export function isPnlAccount(number: string | null | undefined): boolean {
   return kind === 'ertrag' || kind === 'aufwand';
 }
 
+/** Geldtransit und Verrechnungskonto: money on its way, SKR04. */
+export const TRANSIT_ACCOUNTS: readonly string[] = ['1360', '1460'];
+
 /** Geldmittel (Bank/Kasse/Paypal) — Basis für Cashflow-Dashboard-Split. */
 export function isLiquidAccount(number: string | null | undefined): boolean {
   return classifyAccount(number).gruppe === 'geldmittel';

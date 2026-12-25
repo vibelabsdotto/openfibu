@@ -538,12 +538,20 @@ export function buildWorkList(input: WorkListInput): WorkItem[] {
               label: p.name,
               amount: p.total,
             })),
-            missing: [...remunerationGap(facts, input.partner_income)],
+            missing: [
+              ...remunerationGap(facts, input.partner_income),
+              ...(facts.owners_changed &&
+              ![...bookedShares(facts).values()].some((amount) => amount !== 0)
+                ? [
+                    'Im Jahr ist jemand ein- oder ausgetreten. Verteile das Ergebnis unter „Ergebnis verwenden“ mit den vereinbarten Beträgen und schreibe die Buchungen fest.',
+                  ]
+                : []),
+            ],
             confirm:
-              answers.partners_changed === true
+              answers.partners_changed === true && !facts.owners_changed
                 ? 'Bei einem Wechsel im Jahr rechnet OpenFibu die Verteilung nicht nach Tagen. Trage die vereinbarten Beträge von Hand in die Erklärung ein und halte hier den Grund fest.'
                 : 'Vergleiche die Anteile mit dem Gesellschaftsvertrag, auch bei Vorabgewinnen.',
-            link: PAGE,
+            link: facts.owners_changed ? '/reports?tab=appropriation' : PAGE,
             command: `${base} year ${at}`,
           },
         ]
@@ -1005,6 +1013,16 @@ const freeCapitalReserve = (facts: ClosingFacts) =>
   -facts.balances
     .filter((a) => a.number === '2928')
     .reduce((sum, a) => sum + a.closing, 0) || 0;
+
+/** What the use of the result gave every partner. */
+export const bookedShares = (
+  facts: Pick<ClosingFacts, 'capital_movements'>,
+): Map<string, number> => {
+  const shares = new Map<string, number>();
+  for (const m of facts.capital_movements)
+    if (m.owner) shares.set(m.owner, (shares.get(m.owner) ?? 0) + m.result);
+  return shares;
+};
 
 function remunerationGap(
   facts: ClosingFacts,

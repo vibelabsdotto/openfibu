@@ -8,6 +8,7 @@ import {
   POSITIONS,
   VAT_POSITIONS,
 } from '../taxonomy';
+import { taxOfficeNumber } from '../tax-number';
 import { addressParts, equityMovement } from '../equity-movement';
 import { taxonomyFor } from './official';
 import type {
@@ -278,7 +279,7 @@ export function reportFromClosing(
         legal_status: status?.legal_status ?? '',
         ...address,
         tax_number: text('tax_number'),
-        tax_office_number: text('tax_office_number'),
+        tax_office_number: taxOfficeNumber(answers),
         personal_tax_id: text('owner_tax_id'),
         economic_id: text('economic_id'),
         business: text('business'),

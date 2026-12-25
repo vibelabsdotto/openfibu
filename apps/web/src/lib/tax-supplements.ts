@@ -92,7 +92,7 @@ export type TaxSupplementCommand = Immutable<CommandBase & (
 export type TaxSupplementPending = Readonly<{ key: string; raw: string; command: TaxSupplementCommand }>
 export type TaxSupplementRecovery = { draft: TaxSupplementDraft | null; final: TaxSupplementFinal | null; invoice: Invoice; rejection: InvoiceApiError | null }
 
-const TAX_NUMBER_RE = /^(?:\d{2,3}\/\d{3}\/\d{4,5}|\d{13})$/
+const TAX_NUMBER_RE = /^(?:\d{2,3}[/ ]\d{3,4}[/ ]\d{4,5}|\d{5}[/ ]\d{5}|\d{13})$/
 const VAT_ID_RE = /^DE\d{9}$/
 const SHA256_RE = /^[a-f0-9]{64}$/
 const EMAIL_RE = /^(?=.{1,254}$)[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+$/

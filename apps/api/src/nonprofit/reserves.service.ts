@@ -275,9 +275,13 @@ export class ReservesService {
           .filter((r) => r.kind === 'foundation' && r.year === dto.year)
           .reduce((n, r) => n + (r.release_of ? 0 : r.amount), 0);
         const available =
-          Math.max(0, totals.assets.surplus) +
-          Math.max(0, totals.business.surplus) -
-          used;
+          // AEAO zu § 62 Abs. 4: what remains after setting off the results.
+          Math.max(
+            0,
+            totals.assets.surplus +
+              totals.purpose.surplus +
+              totals.business.surplus,
+          ) - used;
         if (amount > available)
           throw new ConflictException({
             error: 'foundation_reserve_limit',

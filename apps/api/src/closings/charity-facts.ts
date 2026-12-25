@@ -8,7 +8,12 @@ import type {
 } from '../legal-forms/legal-forms.service';
 import { toMinor } from '../money';
 import { ReservesService } from '../nonprofit/reserves.service';
-import { BUSINESS_LIMIT, SPHERES, sphereTotals } from '../nonprofit/rules';
+import {
+  businessLimit,
+  businessReceipts,
+  SPHERES,
+  sphereTotals,
+} from '../nonprofit/rules';
 import {
   type FiscalRange,
   isAssignable,
@@ -60,8 +65,8 @@ export async function charityFacts(input: {
   const overview = await reserves.overview(range.year, tx);
   const funds = overview.use_of_funds.at(-1);
   return {
-    business_income: totals.business.income,
-    business_limit: BUSINESS_LIMIT,
+    business_income: businessReceipts(posted),
+    business_limit: businessLimit(range.year),
     business: business.sort((a, b) => a.number.localeCompare(b.number)),
     unassigned: posted.filter((f) => !f.sphere && !INCOME_TAX.test(f.account))
       .length,

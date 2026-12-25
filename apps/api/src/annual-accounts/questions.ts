@@ -102,6 +102,7 @@ const QUESTIONS: readonly Question[] = [
     group: 'company',
     type: 'text',
     label: 'Steuernummer mit 13 Stellen (ELSTER-Format)',
+    hint: 'Auf dem Bescheid steht sie kürzer. Die lange Form beginnt mit der Nummer des Finanzamts.',
     pattern: '^\\d{13}$',
     used_in: 'E-Bilanz, alle Erklärungen',
   },
@@ -632,7 +633,13 @@ export const questionsFor = (
   context: QuestionContext,
   answers: Answers = {},
 ): Question[] => [
-  ...QUESTIONS.filter((q) => !q.when || q.when(context)),
+  ...QUESTIONS.filter(
+    (q) =>
+      (!q.when || q.when(context)) &&
+      // The number of the tax office is part of the 13 digits.
+      (q.key !== 'tax_office_number' ||
+        !/^\d{13}$/.test(textOf(answers, 'tax_number'))),
+  ),
   ...partnerQuestions(context, answers),
 ];
 

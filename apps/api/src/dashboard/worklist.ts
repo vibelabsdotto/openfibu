@@ -93,8 +93,8 @@ function lastReturn(profiles: CompanyProfile[], today: string) {
     .filter((d) => d.key === 'vat_return' && periodEnd(d.period) < today)
     .sort((a, b) => periodEnd(a.period).localeCompare(periodEnd(b.period)))
     .at(-1);
-  if (profile.vat_status !== 'regular' || !found)
-    return { ...settings, required: false };
+  // The last return stays due after a change to a small business.
+  if (!found) return { ...settings, required: false };
   return {
     ...settings,
     required: true,

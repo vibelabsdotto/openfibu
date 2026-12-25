@@ -5,7 +5,7 @@ import {
   Injectable,
   Logger,
 } from '@nestjs/common';
-import { hashPassword } from '@better-auth/utils/password';
+import { hashPassword, verifyPassword } from '@better-auth/utils/password';
 import { sql } from 'drizzle-orm';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { DbExecutor } from '../common/audit';
@@ -37,6 +37,8 @@ const digest = (token: string) =>
  * Hosted operation: a sign-up creates its own tenant with owner, standard
  * accounts and cash account. With a mail sender nothing exists before the
  * address is confirmed; the answer never tells whether an address is known.
+ * The link alone is not enough: anyone can enter a foreign address, so only
+ * the person who also knows the password gets the account.
  * Joining the existing company (registration_open) is a different flow.
  */
 @Injectable()
@@ -99,7 +101,10 @@ export class SignUpService {
     return { status: 'confirm_email', email };
   }
 
-  async confirm(token: string): Promise<{ status: 'created'; email: string }> {
+  async confirm(
+    token: string,
+    password: string,
+  ): Promise<{ status: 'created'; email: string }> {
     this.assertEnabled();
     const invalid = () =>
       new BadRequestException({
@@ -120,6 +125,13 @@ export class SignUpService {
       const account = JSON.parse(row.value) as Partial<PendingSignUp>;
       if (!account.email || !account.name || !account.passwordHash)
         throw invalid();
+      // Rolls the consumption back: the link stays usable.
+      if (!(await verifyPassword(account.passwordHash, password)))
+        throw new BadRequestException({
+          error: 'wrong_password',
+          message:
+            'Das Passwort passt nicht zu dieser Registrierung. Hast du dich nicht selbst registriert, schließe diese Seite.',
+        });
       await this.createCompany(tx, account as PendingSignUp, true);
       return { status: 'created' as const, email: account.email };
     });
@@ -193,7 +205,7 @@ function confirmationMessage(account: PendingSignUp, link: string): Message {
     text: [
       `Hallo ${account.name},`,
       '',
-      'mit diesem Link bestätigst du deine E-Mail. Danach richtest du dein Unternehmen ein:',
+      'mit diesem Link und deinem Passwort bestätigst du deine E-Mail. Danach richtest du dein Unternehmen ein:',
       '',
       link,
       '',

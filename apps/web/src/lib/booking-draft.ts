@@ -9,8 +9,7 @@ const halfUp = (value: bigint, divisor: bigint) => (value * BigInt(2) + divisor)
  * the cent. Amounts are minor units (10000 per euro). */
 export function splitGross(gross: bigint, rate: number): { net: bigint; tax: bigint } {
   const hundredths = BigInt(Math.round(rate * 100))
-  const net = halfUp(gross * BigInt(10000), BigInt(10000) + hundredths)
-  const tax = halfUp(gross - net, CENT) * CENT
+  const tax = halfUp(gross * hundredths, (BigInt(10000) + hundredths) * CENT) * CENT
   return { net: gross - tax, tax }
 }
 

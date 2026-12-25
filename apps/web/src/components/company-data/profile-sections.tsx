@@ -162,8 +162,8 @@ export function BookkeepingFields({ form, value, defaults, onChange, issues, dis
         items={rule.allowed.map((key) => ({ value: key, label: profitMethodLabels[key], description: profitMethodTexts[key], badge: key === rule.default ? "Empfohlen" : undefined }))} />
       : <div className="flex flex-col gap-1 rounded-lg border p-3 text-sm"><p className="font-medium">{profitMethodLabels[rule.default]}</p><p className="text-muted-foreground">{profitMethodTexts[rule.default]}</p></div>)}
     {rule && <p className="text-sm text-muted-foreground">{rule.reason} <span className="text-xs">({rule.basis})</span></p>}
-    {form.fiscal_year !== "calendar" && <EditorSelect label="Das Geschäftsjahr beginnt im" value={String(month)} disabled={disabled} onChange={(next) => onChange({ fiscal_year_start_month: Number(next) })}
-      items={months.map((label, index) => ({ value: String(index + 1), label }))} description={issues.fiscal_year_start_month ?? (form.fiscal_year === "agriculture" ? "In der Landwirtschaft meist Juli bis Juni." : "Meist Januar. Etwas anderes steht im Vertrag.")} />}
+    {(form.fiscal_year !== "calendar" || activity === "agriculture") && <EditorSelect label="Das Geschäftsjahr beginnt im" value={String(month)} disabled={disabled} onChange={(next) => onChange({ fiscal_year_start_month: Number(next) })}
+      items={months.map((label, index) => ({ value: String(index + 1), label }))} description={issues.fiscal_year_start_month ?? (activity === "agriculture" ? "In der Landwirtschaft meist Juli bis Juni." : "Meist Januar. Etwas anderes steht im Vertrag.")} />}
     <EditorSwitch label="Mit Steuerberatung" description="Eine Steuerberatung gibt deine Erklärungen ab. Dafür gelten längere Fristen." disabled={disabled}
       checked={value.tax_advisor ?? defaults.tax_advisor} onChange={(tax_advisor) => onChange({ tax_advisor })} />
   </>

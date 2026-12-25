@@ -88,6 +88,7 @@ function OfficialLines({ report, form }: { report: EuerReport; form: EuerForm })
     </Table>
     {!!report.partners?.length && <div className="px-4 pb-4">
       <h3 className="font-medium">Anteile am Ergebnis</h3>
+      <p className="text-sm text-muted-foreground">Verteilt nach dem Stand am Jahresende.</p>
       <dl className="divide-y">{report.partners.map((partner) => <div key={partner.id} className="flex justify-between gap-4 py-2 text-sm"><dt className="min-w-0 break-words">{partner.name}</dt><dd className="tabular-nums">{formatMinor(partner.amount)}</dd></div>)}</dl>
     </div>}
   </div>

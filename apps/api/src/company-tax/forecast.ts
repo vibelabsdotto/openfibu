@@ -15,6 +15,7 @@ import type { TaxProperties } from '../legal-forms/profile';
 import type { LegalForm } from '../legal-forms/types';
 import { CENT, splitByWeights } from '../appropriations/split';
 import { toMinor } from '../money';
+import { businessLimit } from '../nonprofit/rules';
 
 /** Tax forecast of a running year. The calculation itself is the one of the
  * annual tax returns; this only chooses what applies and fills assumptions.
@@ -101,6 +102,18 @@ export const partnerWeights = (
       ? list.map((p) => toMinor(p.contribution))
       : list.map(() => 1);
 
+/** Partners on the last day of the year. */
+export const partnersOn = <
+  T extends { joined_on: string | null; left_on: string | null },
+>(
+  partners: readonly T[],
+  day: string,
+): T[] =>
+  partners.filter(
+    (p) =>
+      (!p.left_on || p.left_on >= day) && (!p.joined_on || p.joined_on <= day),
+  );
+
 /** § 709 Abs. 3 BGB: agreed shares, then contributions, then equal parts. */
 export function partnerShares(
   profit: number,
@@ -150,8 +163,7 @@ export function taxForecast(input: ForecastInput): Forecast {
   if (profile.charitable)
     return {
       ...base,
-      reason:
-        'Gemeinnützige zahlen nur für einen wirtschaftlichen Betrieb über 50.000 € Einnahmen (§ 64 Abs. 3 AO).',
+      reason: `Gemeinnützige zahlen nur für einen wirtschaftlichen Betrieb über ${(businessLimit(input.year) / 10_000).toLocaleString('de-DE')} € Einnahmen (§ 64 Abs. 3 AO).`,
     };
   const corporate = tax.income_tax === 'corporate';
   const noBusiness =

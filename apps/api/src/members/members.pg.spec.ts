@@ -22,7 +22,12 @@ import { devTestDatabaseUrl } from '../database/testing/dev-database';
  * and SQL, in a test-owned schema. */
 describe('nonprofit and members on PostgreSQL', () => {
   const schema = 'members_' + randomUUID().replaceAll('-', '');
-  const [club, coop, weg] = [randomUUID(), randomUUID(), randomUUID()];
+  const [club, coop, weg, city] = [
+    randomUUID(),
+    randomUUID(),
+    randomUUID(),
+    randomUUID(),
+  ];
   let admin: DatabaseService;
   let db: DatabaseService;
   let forms: LegalFormsService;
@@ -88,7 +93,7 @@ describe('nonprofit and members on PostgreSQL', () => {
           .replace(/(?<![\w"])public\./g, `"${schema}".`)
           .replaceAll("search_path TO 'public'", `search_path TO '${schema}'`),
       );
-    for (const tenant of [club, coop, weg])
+    for (const tenant of [club, coop, weg, city])
       await db.pool.query(
         'INSERT INTO tenants(id,name) VALUES($1::uuid,$1::text)',
         [tenant],
@@ -381,9 +386,22 @@ describe('nonprofit and members on PostgreSQL', () => {
         },
         'test',
       );
+      await bookings.create(
+        {
+          type: 'entry',
+          booking_date: '2025-12-30',
+          coa_id: bank,
+          counter_coa_id: await account(weg, '7100', 'Zinsen'),
+          amount_eur: 12.5,
+        },
+        'test',
+      );
       const proposal = await community.proposal('statement', 2025);
+      // § 28 Abs. 2 Satz 2 WEG: income belongs into the statement as well, the
+      // advances of the owners do not lower the costs.
       expect(proposal.positions).toMatchObject([
         { cost_type: 'Instandhaltung', amount: 1100.01 },
+        { cost_type: 'Zinsen', amount: -12.5 },
       ]);
       const statement = await community.save({
         kind: 'statement',
@@ -399,8 +417,8 @@ describe('nonprofit and members on PostgreSQL', () => {
           (n, a) => n + Math.round(pick(a) * 100),
           0,
         );
-      expect(cents((a) => a.cost_total)).toBe(110001);
-      expect(cents((a) => a.adjustment!)).toBe(10001);
+      expect(cents((a) => a.cost_total)).toBe(108751);
+      expect(cents((a) => a.adjustment!)).toBe(8751);
       expect(cents((a) => a.reserve)).toBe(10000);
       expect(statement.allocations.map((a) => a.arrears)).toEqual([
         0, 0, 367.4,
@@ -421,6 +439,28 @@ describe('nonprofit and members on PostgreSQL', () => {
       expect(await code(community.void(budget.id, 'Neuer Beschluss'))).toBe(
         'plan_in_use',
       );
+    });
+  });
+
+  it('subtracts the expenses of a public business', async () => {
+    await as(city, async () => {
+      await forms.save({
+        valid_from: '2026-01-01',
+        legal_form: 'public_foundation',
+        profit_method: 'euer',
+      });
+      const cent = (euros: number) => euros * 10_000;
+      jest.spyOn(EuerService.prototype, 'getEuer').mockResolvedValueOnce({
+        totals: { einnahmen: cent(10_000), ausgaben: cent(-6000) },
+        sonstige: [{ amount: cent(1900) }, { amount: cent(-1000) }],
+      } as Awaited<ReturnType<EuerService['getEuer']>>);
+      expect(await fees.publicBusiness(2026)).toMatchObject({
+        income: 11_900,
+        expenses: 7000,
+        result: 4900,
+        allowance_used: 4900,
+        remaining: 0,
+      });
     });
   });
 });

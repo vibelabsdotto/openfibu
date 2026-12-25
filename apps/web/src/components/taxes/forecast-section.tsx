@@ -65,6 +65,7 @@ function Result({ data }: { data: TaxForecast }) {
       {f.reason && <p className="text-sm">{f.reason}</p>}
       {f.partners.length > 0 && <section aria-labelledby="forecast-partners">
         <h3 id="forecast-partners" className="text-sm font-medium">Anteil am Ergebnis</h3>
+        <p className="text-sm text-muted-foreground">Verteilt nach dem Stand am Jahresende.</p>
         <dl className="divide-y">{f.partners.map((p) => <Row key={p.id} label={p.name} amount={p.amount} />)}</dl>
       </section>}
       {(data.income_tax === "owner" || data.income_tax === "partners") && <p className="text-sm text-muted-foreground">

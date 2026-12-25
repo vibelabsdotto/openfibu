@@ -116,7 +116,7 @@ import {
   LegalFormsService,
   today,
 } from '../legal-forms/legal-forms.service';
-import { profileAt } from '../legal-forms/profile';
+import { explainingProfile } from '../legal-forms/profile';
 import type {
   FinalizeInvoiceDto,
   SendCorrectionDto,
@@ -1456,6 +1456,8 @@ export class InvoicesService {
       header = await this.smallBusinessHeader(tx, header, items, dto);
     else if (reverseCharge)
       await this.assertNoSmallBusinessTx(tx, header, items);
+    else if (header.document_type !== 'quote')
+      await this.assertNotTaxedTx(tx, header, items);
     // With monthly_services the discount rule runs here, before pending-tax
     // acceptance, numbering and PDF; the contract registration repeats it.
     if (header.document_type !== 'quote')
@@ -1534,6 +1536,10 @@ export class InvoicesService {
       tx,
       header.document_type === 'quote' ? 'quote' : 'invoice',
     );
+    // The company data can be completed after the draft was made.
+    const letterhead = await new LegalFormsService(
+      this.databaseService,
+    ).letterhead(header.seller_snapshot, todayIso(), tx);
     const frozen = {
       ...header,
       number,
@@ -1541,6 +1547,9 @@ export class InvoicesService {
       seller_snapshot: {
         ...header.seller_snapshot,
         tax_method: taxMethod(header),
+        ...(letterhead?.lines.length
+          ? { letterhead: letterhead.lines.join('\n') }
+          : {}),
       },
     };
     const shape = this.mapHeader(frozen);
@@ -1644,7 +1653,7 @@ export class InvoicesService {
     if (
       items.some(
         (item) =>
-          profileAt(
+          explainingProfile(
             profiles,
             str(item.service_period_end) || str(header.delivery_date),
           )?.vat_status === 'small_business',
@@ -1654,6 +1663,34 @@ export class InvoicesService {
         error: 'small_business_abroad_unsupported',
         message:
           'Als Kleinunternehmer lassen sich Dienstleistungen an Unternehmen im Ausland noch nicht abrechnen.',
+      });
+  }
+
+  /** VAT on an invoice of a small business is owed although it is not due,
+   * § 14c UStG. */
+  private async assertNotTaxedTx(
+    tx: DbExecutor,
+    header: InvoiceRow,
+    items: ItemRow[],
+  ): Promise<void> {
+    const taxed = items.filter((item) => Number(item.tax_rate) > 0);
+    if (!taxed.length) return;
+    const profiles = await new LegalFormsService(this.databaseService).profiles(
+      tx,
+    );
+    if (
+      taxed.some(
+        (item) =>
+          explainingProfile(
+            profiles,
+            str(item.service_period_end) || str(header.delivery_date),
+          )?.vat_status === 'small_business',
+      )
+    )
+      throw new BadRequestException({
+        error: 'small_business_taxed_line',
+        message:
+          'Laut Unternehmensprofil gilt am Leistungsdatum die Kleinunternehmerregelung. Setze die Umsatzsteuer der Positionen auf 0 %.',
       });
   }
 
@@ -1679,7 +1716,7 @@ export class InvoicesService {
           'Monatsleistungen lassen sich nicht mit der Kleinunternehmerregelung verbinden.',
       });
     const states = items.map((item) =>
-      profileAt(
+      explainingProfile(
         profiles,
         str(item.service_period_end) || str(header.delivery_date),
       ),
@@ -1703,7 +1740,14 @@ export class InvoicesService {
       seller_snapshot: {
         ...header.seller_snapshot,
         tax_profile_id: state.id,
-        tax_profile_valid_from: state.valid_from,
+        // The first state also covers the days before it.
+        tax_profile_valid_from: [
+          state.valid_from,
+          str(header.delivery_date),
+          ...items.map((item) => str(item.service_period_end)),
+        ]
+          .filter(Boolean)
+          .sort()[0],
       },
     };
   }
@@ -2473,7 +2517,7 @@ export class InvoicesService {
     // A new quote of a small business names the exemption like its invoice.
     const smallBusiness = header
       ? isSmallBusiness(header)
-      : profileAt(
+      : explainingProfile(
           await new LegalFormsService(this.databaseService).profiles(exec),
           dto.issue_date ?? todayIso(),
         )?.vat_status === 'small_business';
