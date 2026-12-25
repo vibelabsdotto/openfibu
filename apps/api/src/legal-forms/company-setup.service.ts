@@ -123,21 +123,17 @@ export class CompanySetupService {
         bic: text(stored.bic),
       },
     };
+    const addresses = current?.addresses ?? [];
+    const before =
+      addresses.find((item) => item.kind === 'billing') ?? addresses.at(0);
     const address = {
       kind: 'billing',
-      street: dto.street ?? '',
-      zip: dto.zip ?? '',
-      city: dto.city ?? '',
-      country: dto.country ?? 'DE',
+      street: dto.street ?? before?.street ?? '',
+      zip: dto.zip ?? before?.zip ?? '',
+      city: dto.city ?? before?.city ?? '',
+      country: dto.country ?? before?.country ?? 'DE',
     };
-    const others = (current?.addresses ?? []).filter(
-      (a, index, all) =>
-        index !==
-        Math.max(
-          0,
-          all.findIndex((item) => item.kind === 'billing'),
-        ),
-    );
+    const others = addresses.filter((item) => item !== before);
     const input = { ...values, addresses: [address, ...others] };
     return current
       ? this.contacts.updateIn(tx, current.id, input)
