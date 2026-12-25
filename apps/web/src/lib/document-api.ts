@@ -238,7 +238,7 @@ export async function downloadDocument(id: string, owner: DocumentOwner, signal:
   if (length !== doc.bytes || await hashBytes(bytes) !== doc.content_sha256) throw new Error("Die Originaldatei stimmt nicht mit der gespeicherten Prüfsumme überein.")
   await currentDocumentOwner(owner.userId, owner, signal)
   const preview = documentPreviewType(new Uint8Array(bytes))
-  return { blob: new Blob([bytes], { type: preview.mime }), filename: doc.filename, previewType: preview.type }
+  return { document: doc, blob: new Blob([bytes], { type: preview.mime }), filename: doc.filename, previewType: preview.type }
 }
 function writeKey(owner: DocumentOwner): string { return `va-document-write:${owner.tenantId}:${owner.userId}` }
 /** A request nobody is waiting for any more; one that is still under way in this window is none. */
@@ -327,14 +327,14 @@ export async function confirmDocumentWrite(owner: DocumentOwner, signal: AbortSi
     attempt.documentId = id
     storeWrite(attempt)
   }
-  const doc = await readDocument(id, owner, signal)
+  // The original is checked against the record read for it, so one reading serves both.
+  const doc = attempt.hash ? (await downloadDocument(id, owner, signal)).document : await readDocument(id, owner, signal)
   if (!matches(attempt, doc)) throw new Error("Der gespeicherte Stand bestätigt den Auftrag nicht. Bitte nicht erneut speichern.")
   if (attempt.type === "link") {
     const booking = await readDocumentBooking(attempt.bookingId!, owner, signal)
     if (!booking.documents.some((item) => item.id === id) || !doc.links.some((link) => link.type === "booking" && link.id === booking.id))
       throw new Error("Die Verknüpfung ist noch nicht bestätigt. Es wurde keine weitere Buchung angelegt.")
   }
-  if (attempt.hash) await downloadDocument(id, owner, signal)
   await currentDocumentOwner(owner.userId, owner, signal)
   sessionStorage.removeItem(writeKey(owner))
   return doc
@@ -415,10 +415,9 @@ export const linkDocument = (doc: DocumentRecord, bookingId: string, owner: Docu
   inOrder(writeKey(owner), () => sendLinkDocument(doc, bookingId, owner, signal))
 async function sendLinkDocument(doc: DocumentRecord, bookingId: string, owner: DocumentOwner, signal: AbortSignal): Promise<DocumentRecord> {
   if (doc.kind === "bank_source") throw new Error("Bankimport-Nachweise werden ausschließlich über den Bankimport zugeordnet.")
-  const current = await readDocument(doc.id, owner, signal)
+  const { document: current } = await downloadDocument(doc.id, owner, signal)
   if (current.archived) throw new Error("Archivierte Belege können nicht neu verknüpft werden.")
   if (current.kind === "bank_source") throw new Error("Bankimport-Nachweise werden ausschließlich über den Bankimport zugeordnet.")
-  await downloadDocument(doc.id, owner, signal)
   const booking = await readDocumentBooking(bookingId, owner, signal)
   if (booking.documents.some((item) => item.id === doc.id)) throw new Error("Dieser Beleg ist bereits mit dem Vorgang verknüpft. Bitte den aktuellen Belegstand laden.")
   const attempt = { ...snapshot(current, owner, "link"), bookingId }
