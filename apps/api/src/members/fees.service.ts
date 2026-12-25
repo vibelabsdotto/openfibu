@@ -357,11 +357,25 @@ export class FeesService {
       const plans = new Map<string, string>();
       for (const id of new Set(overlapping.map((o) => o.plan_id)))
         if (id) plans.set(id, (await this.community.row(id, exec)).kind);
-      const clash = overlapping.find((o) =>
-        statement
-          ? o.plan_id === plan.id
-          : !!o.plan_id && plans.get(o.plan_id) === 'budget',
-      );
+      // One year is settled once, whatever the version and the period.
+      if (statement) {
+        const settled = (
+          await exec.execute(sql`select r.label from fee_runs r
+            join community_plans p on p.tenant_id = r.tenant_id and p.id = r.plan_id
+            where r.tenant_id = ${tenantId()} and r.status <> 'reversed'
+              and p.kind = 'statement' and p.year = ${plan.year}`)
+        ).rows[0] as { label: string } | undefined;
+        if (settled)
+          throw new ConflictException({
+            error: 'fee_run_overlaps',
+            message: `Für die Abrechnung ${year} gibt es schon „${settled.label}“. Nimm diesen Lauf zuerst zurück.`,
+          });
+      }
+      const clash =
+        !statement &&
+        overlapping.find(
+          (o) => !!o.plan_id && plans.get(o.plan_id) === 'budget',
+        );
       if (clash)
         throw new ConflictException({
           error: 'fee_run_overlaps',
