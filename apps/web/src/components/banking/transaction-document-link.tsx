@@ -16,6 +16,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { Textarea } from "@/components/ui/textarea"
 import { toast } from "@/components/ui/toast"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import { bankDocumentAhead, linkAhead, useAhead, type Ahead } from "@/lib/ahead"
 import { documentsQuery } from "@/lib/queries"
 import { useResourceQuery } from "@/lib/resources"
 import { confirmDocumentWrite, createDocument, documentError, linkDocument, pendingDocumentWrite, type DocumentWrite } from "@/lib/document-api"
@@ -74,7 +75,9 @@ export function TransactionDocumentLink({ owner, row, opener, finalFocus, onSave
   const action = useRef<AbortController | null>(null)
   const input = useRef<HTMLInputElement>(null)
 
-  useEffect(() => () => action.current?.abort(), [])
+  const { aside, start, done, failed, active } = useAhead()
+
+  useEffect(() => () => { if (!active()) action.current?.abort() }, [active])
 
   // Passende zuerst: gleicher Betrag, dann nahe Beträge (nur gleiche Währung), sonst Gegenpartei und Datum.
   const ranked = rankReceiptCandidates((documents ?? [])
@@ -101,18 +104,21 @@ export function TransactionDocumentLink({ owner, row, opener, finalFocus, onSave
     if (input.current) input.current.value = ""
   }
 
-  function run(work: (signal: AbortSignal) => Promise<DocumentRecord>, message: (document: DocumentRecord) => string, onFailure?: () => void) {
+  function run(work: (signal: AbortSignal) => Promise<DocumentRecord>, message: (document: DocumentRecord) => string, { changes, onFailure }: { changes?: Ahead[]; onFailure?: () => void } = {}) {
     if (action.current) return
     const controller = new AbortController()
     action.current = controller
     setBusy(true)
     setError(null)
+    if (changes) start(controller, changes)
     void work(AbortSignal.any([controller.signal, AbortSignal.timeout(90000)])).then((saved) => {
       if (controller.signal.aborted) return
+      done()
       setPending({ value: null, error: null })
       toast.add({ title: message(saved), type: "success", timeout: 5000 })
       onSaved()
     }).catch((cause) => {
+      failed(documentError(cause))
       if (controller.signal.aborted) return
       setError(documentError(cause))
       setPending(readPending(owner))
@@ -126,7 +132,10 @@ export function TransactionDocumentLink({ owner, row, opener, finalFocus, onSave
   function submit() {
     if (busy || blocked) return
     if (mode === "existing") {
-      if (selected) run((signal) => linkDocument(selected, row.id, owner, signal), (saved) => `Beleg ${saved.number} zugeordnet`)
+      if (selected) run((signal) => linkDocument(selected, row.id, owner, signal), (saved) => `Beleg ${saved.number} zugeordnet`, { changes: [
+        bankDocumentAhead(owner, row.id, selected),
+        linkAhead(owner, selected.id, { type: "booking", booking_type: "bank", id: row.id, number: row.document_number, date: row.booking_date, label: row.notes }),
+      ] })
       return
     }
     const next = { file: !file ? "Bitte eine Datei auswählen." : documentFileIssue(file) ?? undefined, date: !isDocumentDate(date) ? "Bitte das Datum auf dem Beleg angeben." : undefined }
@@ -136,7 +145,7 @@ export function TransactionDocumentLink({ owner, row, opener, finalFocus, onSave
     run(async (signal) => {
       created = await createDocument(file, date, info, owner, signal)
       return linkDocument(created, row.id, owner, signal)
-    }, (saved) => `Beleg ${saved.number} hochgeladen und zugeordnet`, () => {
+    }, (saved) => `Beleg ${saved.number} hochgeladen und zugeordnet`, { onFailure: () => {
       // The upload is confirmed but the link is not. Offer the saved document
       // for a separate, explicit link instead of uploading it a second time.
       const saved = created as DocumentRecord | null
@@ -147,7 +156,7 @@ export function TransactionDocumentLink({ owner, row, opener, finalFocus, onSave
       setDate("")
       setInfo("")
       docs.reload()
-    })
+    } })
   }
 
   function recover() {
@@ -175,7 +184,7 @@ export function TransactionDocumentLink({ owner, row, opener, finalFocus, onSave
   }
 
   const submitLabel = mode === "upload" ? "Hochladen und zuordnen" : "Beleg zuordnen"
-  return <BookkeepingDrawer title="Beleg zuordnen" description="Beleg für diesen Umsatz hochladen oder einen vorhandenen Beleg wählen." opener={opener} finalFocus={finalFocus} onClosed={onClosed} busy={busy} dirty={dirty}
+  return <BookkeepingDrawer aside={aside} title="Beleg zuordnen" description="Beleg für diesen Umsatz hochladen oder einen vorhandenen Beleg wählen." opener={opener} finalFocus={finalFocus} onClosed={onClosed} busy={busy} dirty={dirty}
     footer={<Button disabled={busy || blocked || (mode === "existing" ? !selected : false)} onClick={submit}>{busy ? <Spinner data-icon="inline-start" /> : mode === "upload" ? <FileUpIcon data-icon="inline-start" /> : <LinkIcon data-icon="inline-start" />}{busy ? "Wird gespeichert …" : submitLabel}</Button>}>
     <div className="flex flex-wrap items-baseline justify-between gap-2 rounded-lg bg-muted/50 px-3 py-2 text-sm">
       <span className="min-w-0 break-words font-medium">{row.counterparty_name || "Umsatz ohne Gegenpartei"}</span>

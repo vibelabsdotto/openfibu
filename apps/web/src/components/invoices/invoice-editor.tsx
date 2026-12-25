@@ -37,6 +37,7 @@ import {
   isZeroTaxRegime,
   InvoiceFieldError,
   minorInput,
+  duePreview,
   previewTotals,
   type DraftForm,
   type ItemForm,
@@ -58,8 +59,10 @@ import {
 
 import { contactsQuery, invoiceList, invoicesPath } from "@/lib/queries";
 import { useResourceQuery } from "@/lib/resources";
+import { invoiceDraftAhead, useAhead } from "@/lib/ahead";
 
-export type EditorGuard = { dirty: boolean; locked: boolean };
+/** `aside`: the draft is being saved and already shows in the list. */
+export type EditorGuard = { dirty: boolean; locked: boolean; aside?: boolean };
 export type InvoiceEditorView = "data" | "preview";
 /** A new invoice starts with the VAT rule of the company; saved ones keep theirs. */
 export function InvoiceEditor(props: Omit<Parameters<typeof InvoiceForm>[0], "smallBusiness">) {
@@ -90,7 +93,7 @@ function InvoiceForm({
   owner: InvoiceOwner;
   onGuard: (guard: EditorGuard) => void;
   onClose: () => void;
-  onSaved: (invoice: Invoice) => void;
+  onSaved: (invoice: Invoice, stepped: boolean) => void;
   view?: InvoiceEditorView;
   onViewChange?: (view: InvoiceEditorView) => void;
   renderPreview?: (form: DraftForm, contacts: InvoiceContact[]) => ReactNode;
@@ -131,6 +134,7 @@ function InvoiceForm({
   const issued = useResourceQuery(invoiceList(invoicesPath("invoice"), owner), invoiceError, {
     enabled: !!form.contact_id && (!initial?.status || initial.status === "draft"),
   });
+  const { aside, start, done, failed, active, gone } = useAhead();
   const lock = useRef(false);
   const feedback = useRef<HTMLDivElement>(null);
   const dirty = JSON.stringify(form) !== JSON.stringify(original);
@@ -173,8 +177,8 @@ function InvoiceForm({
     !!lastInvoice && !disabled && form.items.every(isUntouchedItem);
 
   useEffect(() => {
-    onGuard({ dirty, locked: busy || uncertain || attachmentsBusy });
-  }, [dirty, busy, uncertain, attachmentsBusy, onGuard]);
+    onGuard({ dirty, locked: busy || uncertain || attachmentsBusy, aside });
+  }, [dirty, busy, uncertain, attachmentsBusy, aside, onGuard]);
   useEffect(() => {
     if (!dirty && !uncertain && !busy && !attachmentsBusy) return;
     const prevent = (event: BeforeUnloadEvent) => {
@@ -195,13 +199,25 @@ function InvoiceForm({
   }
   async function confirm(value: DraftAttempt) {
     const saved = await readConfirmedDraft(value, userId);
+    const stepped = active();
+    done();
     remember(null);
     if (sendAfterSave.current && onSendRequested) {
       sendAfterSave.current = false;
       onSendRequested(saved);
       return;
     }
-    onSaved(saved);
+    onSaved(saved, stepped && !gone());
+  }
+  /** The row of the list with what is typed. */
+  function draftRow(): Partial<Invoice> {
+    const buyer = contacts?.find((contact) => contact.id === effectiveForm.contact_id);
+    return {
+      contact_id: effectiveForm.contact_id || null, recipient: effectiveForm.recipient, document_settings: settings,
+      ...(buyer ? { buyer_name: buyer.display_name } : {}),
+      issue_date: effectiveForm.issue_date || null, due_date: duePreview(effectiveForm), notes: effectiveForm.notes,
+      ...(totals ? { net_total: Number(totals.net), tax_total: Number(totals.tax), gross_total: Number(totals.gross), remaining: Number(totals.gross) } : {}),
+    };
   }
   async function save(retry = false, repeatUpdate = false) {
     if (
@@ -249,6 +265,8 @@ function InvoiceForm({
         };
         remember(value);
       }
+      if (!retry && !sendAfterSave.current)
+        start(new AbortController(), [invoiceDraftAhead(owner, draftRow(), initial?.id)]);
       await currentInvoiceOwner(userId, value.owner);
       if (retry && value.id && !repeatUpdate) {
         await confirm(value);
@@ -283,6 +301,7 @@ function InvoiceForm({
       remember(value);
       await confirm(value);
     } catch (error) {
+      failed(invoiceError(error));
       sendAfterSave.current = false;
       onViewChange?.("data");
       onShowData?.();
@@ -300,7 +319,8 @@ function InvoiceForm({
       ) {
         try {
           await currentInvoiceOwner(userId, owner);
-          remember(null);
+          // Without the form nobody could correct the input, so the request stays for the next opening.
+          if (!gone()) remember(null);
         } catch {
           /* Keep the original account-bound request for recovery. */
         }

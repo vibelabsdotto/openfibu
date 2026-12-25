@@ -12,6 +12,7 @@ import { Combobox, ComboboxContent, ComboboxEmpty, ComboboxInput, ComboboxItem, 
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Skeleton } from "@/components/ui/skeleton"
 import { toast } from "@/components/ui/toast"
+import { assignedAhead } from "@/lib/ahead"
 import { validBankDetail, type BankTransactionDetail, type EntryCandidate } from "@/lib/bank-transactions"
 import { BookkeepingUiError, bookkeepingError, bookkeepingId, bookkeepingRequest, currentBookkeepingOwner, readJournal, sameIds, validJournal, type BookkeepingOwner, type JournalRow } from "@/lib/bookkeeping-api"
 import { formatDate, formatMoney } from "@/lib/invoices"
@@ -38,9 +39,10 @@ export function EntryAssignForm({ owner, row, opener, onSaved, onClosed }: {
 }) {
   const [revision, setRevision] = useState(0)
   const [selected, setSelected] = useState<EntryCandidate | null>(null)
-  const [pending, setPending] = useState<Pending | null>(null)
+  const [stored, setPending] = useState<Pending | null>(null)
   const [storageReady, setStorageReady] = useState(false)
-  const { busy, error, setError, run } = useBankCommand(owner)
+  const { busy, error, setError, run, aside } = useBankCommand(owner)
+  const pending = aside ? null : stored
   const candidates = useBookkeepingResource<{ bank_id: string; items: EntryCandidate[] }>(owner, storageReady && !pending ? `/v1/bookings/bank-transactions/${encodeURIComponent(row.id)}/candidates` : null, revision)
   const selectedDetail = useBookkeepingResource<JournalRow>(owner, selected && !pending ? `/v1/bookings/journal/${encodeURIComponent(selected.id)}` : null)
   const catalog = useTaxCaseCatalog(owner.userId, owner)
@@ -100,11 +102,14 @@ export function EntryAssignForm({ owner, row, opener, onSaved, onClosed }: {
         // This command has no durable key. Recovery is strictly read-only.
       }
       await confirm(intent, signal)
-    })
+    }, [assignedAhead(owner, row, {
+      ...choice.journal, parent_booking_id: row.id, coa_id: choice.selected.coa_id, counter_coa_id: choice.selected.counter_coa_id,
+      document_ids: choice.journal.documents.map((doc) => doc.id), allocation_effect: row.remainder,
+    }, row.remainder)])
   }
   const candidateItems = candidates.data?.bank_id === row.id && Array.isArray(candidates.data.items) ? candidates.data.items : []
   const accountText = (account: { number: string; name: string } | null | undefined) => account ? `${account.number} ${account.name}` : "Nicht angegeben"
-  return <BookkeepingDrawer title={pending ? "Zuordnungsauftrag prüfen" : "Bestehende Buchung zuordnen"} description="Bindet einen passenden Buchungsentwurf an diesen Umsatz. Es entsteht keine neue Buchung oder Zahlung, der Betrag bleibt gleich." opener={opener} onClosed={onClosed} busy={busy} dirty={!!pending}
+  return <BookkeepingDrawer aside={aside} title={pending ? "Zuordnungsauftrag prüfen" : "Bestehende Buchung zuordnen"} description="Bindet einen passenden Buchungsentwurf an diesen Umsatz. Es entsteht keine neue Buchung oder Zahlung, der Betrag bleibt gleich." opener={opener} onClosed={onClosed} busy={busy} dirty={!!pending}
     footer={pending ? <Button variant="outline" disabled={busy} onClick={() => run((signal) => confirm(pending, signal))}>Gespeicherten Stand prüfen</Button> : <Button disabled={busy || !storageReady || !available || !currentDetail || selectedDetail.loading} onClick={assign}>Buchung zuordnen</Button>}>
     {error && <Alert variant="destructive"><AlertTitle>Zuordnung nicht bestätigt</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>}
     {pending ? <>

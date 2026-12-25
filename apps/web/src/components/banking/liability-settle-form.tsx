@@ -14,6 +14,7 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
+import { draftAhead } from "@/lib/ahead"
 import {
   rationalePayload, validBankDetail, validKontierungDraft, validKontierungPreview, validLiability, validRationale,
   type BankCandidates, type BankSuggestion, type BankTransactionDetail, type KontierungDraft, type KontierungPreview, type LiabilitySettlement,
@@ -63,10 +64,11 @@ export function LiabilitySettleForm({ owner, row, suggestion = null, opener, onS
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [showAll, setShowAll] = useState(false)
   const [rationale, setRationale] = useState("")
-  const [pending, setPending] = useState<Pending | null>(null)
+  const [stored, setPending] = useState<Pending | null>(null)
   const [storageReady, setStorageReady] = useState(false)
   const [preview, setPreview] = useState<{ key: string; value: KontierungPreview | null; error: string | null } | null>(null)
-  const { busy, error, setError, run } = useBankCommand(owner)
+  const { busy, error, setError, run, aside } = useBankCommand(owner)
+  const pending = aside ? null : stored
   const key = commandStorageKey("settlement", owner, row.id)
   const available = allocationAvailable(row) && row.amount < 0
   const candidates = useBookkeepingResource<BankCandidates>(owner, storageReady && !pending ? `/v1/bookings/bank-transactions/${encodeURIComponent(row.id)}/candidates` : null, revision)
@@ -160,7 +162,8 @@ export function LiabilitySettleForm({ owner, row, suggestion = null, opener, onS
       setPending(intent)
       storeCommand(key, intent)
       await send(intent, signal, true)
-    })
+      // A rest leads straight into the next form, so that one waits for the confirmed state.
+    }, partial ? undefined : draftAhead(owner, row, value))
   }
   function recover() {
     if (!pending) return
@@ -173,7 +176,7 @@ export function LiabilitySettleForm({ owner, row, suggestion = null, opener, onS
 
   const value = current?.value ?? null
   const canSave = !!value?.can_save && !!value.draft && !previewLoading && !busy
-  return <BookkeepingDrawer title={pending ? "Offenen Ausgleich prüfen" : "Offene Verbindlichkeit ausgleichen"} description={`${row.counterparty_name || "Umsatz"}, ${formatDate(row.booking_date)}, ${formatMoney(row.amount, row.currency)}`} opener={opener} onClosed={onClosed} busy={busy} dirty={!!pending}
+  return <BookkeepingDrawer aside={aside} title={pending ? "Offenen Ausgleich prüfen" : "Offene Verbindlichkeit ausgleichen"} description={`${row.counterparty_name || "Umsatz"}, ${formatDate(row.booking_date)}, ${formatMoney(row.amount, row.currency)}`} opener={opener} onClosed={onClosed} busy={busy} dirty={!!pending}
     footer={pending ? <Button variant="outline" className="h-auto min-h-8 whitespace-normal" disabled={busy} onClick={recover}>Gespeicherten Stand prüfen</Button>
       : <Button disabled={!canSave || !available} className="h-auto min-h-8 whitespace-normal" onClick={settle}>{busy && <Spinner data-icon="inline-start" aria-hidden />}{busy ? "Speichert …" : partial ? "Ausgleichen, dann Rest kontieren" : "Verbindlichkeit ausgleichen"}</Button>}>
     {error && <Alert variant="destructive"><AlertTitle>{pending ? "Ausgleich noch ungeklärt" : "Nicht gespeichert"}</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>}

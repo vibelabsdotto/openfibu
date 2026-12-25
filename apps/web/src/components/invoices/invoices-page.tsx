@@ -79,6 +79,7 @@ import {
 import { type Invoice } from "@/lib/invoices"
 import { useQueryClient } from "@tanstack/react-query"
 import { dueRemindersQuery, remindersQuery, templatesQuery } from "@/lib/invoice-queries"
+import { isAheadId } from "@/lib/ahead"
 import { contactsQuery, invoiceList, invoiceQuery, invoicesPath } from "@/lib/queries"
 import { preload } from "@/lib/resources"
 import { usePeek } from "@/lib/use-peek"
@@ -132,6 +133,8 @@ export function InvoicesPage({ userId, today, owner }: { userId: string; today: 
   const [selection, setSelection] = useState<{
     id?: string
     opener?: HTMLElement
+    /** Every opening is its own drawer: an earlier one may still be saving. */
+    at?: number
   } | null>(() => {
     const invoiceId = searchParams.get("invoice_id")
     const initialTab = validInvoiceTab(searchParams.get("tab")) ?? "invoices"
@@ -156,7 +159,7 @@ export function InvoicesPage({ userId, today, owner }: { userId: string; today: 
   }
   const invoices = confirmed.data
   const openInvoice = useCallback((id: string, opener: HTMLElement) => {
-    setSelection({ id, opener })
+    if (!isAheadId(id)) setSelection({ id, opener, at: performance.now() })
   }, [setSelection])
   const removed = useCallback((id: string) => {
     setRevision((value) => value + 1)
@@ -166,7 +169,7 @@ export function InvoicesPage({ userId, today, owner }: { userId: string; today: 
   // Plain mutable holder (not a ref): the column factory receives the callback during render.
   const [copies] = useState(() => ({ pending: new Map() as PendingCopies, running: new Set<string>() }))
   const copyInvoice = useCallback<CopyInvoice>((source, mode, opener) => {
-    if (copies.running.size) return
+    if (copies.running.size || isAheadId(source.id)) return
     copies.running.add(source.id)
     let sent = false
     // List rows may be summaries; copy from the full, current invoice.
@@ -175,7 +178,7 @@ export function InvoicesPage({ userId, today, owner }: { userId: string; today: 
       .then((draft) => {
         toast.add({ title: mode === "next" ? "Nächste Rechnung angelegt" : "Entwurf angelegt", description: "Prüfe die Angaben und stelle sie dann aus.", type: "success", timeout: 5000 })
         setRevision((value) => value + 1)
-        setSelection({ id: draft.id, opener })
+        setSelection({ id: draft.id, opener, at: performance.now() })
       })
       .catch((cause) => toast.add({
         ...(sent ? copyFailure(cause, "draft") : { title: "Kein Entwurf angelegt", description: invoiceError(cause) }),
@@ -260,7 +263,7 @@ export function InvoicesPage({ userId, today, owner }: { userId: string; today: 
     () => preload(client, contactsQuery(owner), invoiceList(invoicesPath("quote"), owner))])
   const peek = usePeek("[data-invoice-id]", (row) => {
     void InvoiceDrawer.preload()
-    preload(client, invoiceQuery(owner, row.dataset.invoiceId!), remindersQuery(owner, row.dataset.invoiceId!))
+    if (!isAheadId(row.dataset.invoiceId!)) preload(client, invoiceQuery(owner, row.dataset.invoiceId!), remindersQuery(owner, row.dataset.invoiceId!))
   })
   const ahead: Record<string, () => void> = {
     quotes: () => preload(client, invoiceList(invoicesPath("quote"), owner)),
@@ -279,7 +282,7 @@ export function InvoicesPage({ userId, today, owner }: { userId: string; today: 
           {tab === "invoices" && <Button
             id="create-invoice"
             className="w-fit shrink-0"
-            onClick={(event) => setSelection({ opener: event.currentTarget })}
+            onClick={(event) => setSelection({ opener: event.currentTarget, at: performance.now() })}
           >
             <PlusIcon data-icon="inline-start" />
             Rechnung erstellen
@@ -591,7 +594,7 @@ export function InvoicesPage({ userId, today, owner }: { userId: string; today: 
       {selection && listFocus && (
         <OverlaySuspense>
           <InvoiceDrawer
-            key={`${owner.userId}:${owner.tenantId}:${owner.sessionId}:${selection.id ?? "new"}`}
+            key={`${owner.userId}:${owner.tenantId}:${owner.sessionId}:${selection.id ?? "new"}:${selection.at ?? 0}`}
             invoiceId={selection.id}
             userId={userId}
             today={today}

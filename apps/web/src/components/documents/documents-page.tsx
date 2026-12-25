@@ -91,6 +91,8 @@ type DocumentSelection = {
   view: DocumentView
   opener: HTMLElement
   ownerKey: string
+  /** Every opening is its own drawer: an earlier one may still be saving. */
+  at: number
 }
 type ReceiptBooking = { receipt: DocumentRecord; owner: BookkeepingOwner; opener: HTMLElement }
 function ownerKey(owner: DocumentOwner | null) {
@@ -153,7 +155,7 @@ function DocumentsWorkspace({ owner }: { owner: DocumentOwner }) {
 
   const openDocument = useCallback<OpenDocument>((id, view, opener) => {
     setDownloadError(null)
-    setSelection({ id, view, opener, ownerKey: ownerKey(owner) })
+    setSelection({ id, view, opener, ownerKey: ownerKey(owner), at: performance.now() })
   }, [owner])
 
   const startDownload = useCallback((id: string) => {
@@ -296,6 +298,7 @@ function DocumentsWorkspace({ owner }: { owner: DocumentOwner }) {
       view: "data",
       opener,
       ownerKey: currentOwnerKey,
+      at: performance.now(),
     })
   }
   function saved(message: string, deletedId?: string) {
@@ -559,6 +562,7 @@ function DocumentsWorkspace({ owner }: { owner: DocumentOwner }) {
       {selection && selection.ownerKey === currentOwnerKey && (
         <OverlaySuspense>
           <DocumentDrawer
+            key={selection.at}
             documentId={selection.id}
             userId={userId}
             initialView={selection.view}

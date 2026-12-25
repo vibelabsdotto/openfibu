@@ -26,6 +26,7 @@ import { OverlaySuspense } from "@/components/overlay-suspense"
 export const JournalDrawer=onDemand(() => import("./journal-drawer").then((module) => module.JournalDrawer))
 export const BookingCreateDrawer=onDemand(() => import("./booking-create-drawer").then((module) => module.BookingCreateDrawer))
 const PostingDialog=onDemand(() => import("./posting-dialog").then((module) => module.PostingDialog))
+import { isAheadId } from "@/lib/ahead"
 import { formatMonth } from "@/lib/format"
 import { monthsPath, parsePeriodOverview, type PeriodOverview } from "@/lib/periods"
 
@@ -75,8 +76,10 @@ export function JournalTab({ owner, initialBooking = null }: { owner: Bookkeepin
   useEffect(() => {
     if (nextPage) preload(client, bookkeepingQuery(owner, nextPage))
   }, [client, owner, nextPage])
-  const peek = usePeek("[data-booking-id]", (row) => preload(client, bookkeepingQuery(owner, journalEntryPath(row.dataset.bookingId!))))
-  const open = useCallback((id: string, opener: HTMLElement) => setSelection({ id, opener }), [])
+  const peek = usePeek("[data-booking-id]", (row) => {
+    if (!isAheadId(row.dataset.bookingId!)) preload(client, bookkeepingQuery(owner, journalEntryPath(row.dataset.bookingId!)))
+  })
+  const open = useCallback((id: string, opener: HTMLElement) => { if (!isAheadId(id)) setSelection({ id, opener }) }, [])
   const refresh = useCallback(() => { setRevision((value) => value + 1) }, [])
   const columns = useMemo(() => journalColumns({ onOpen: open, owner, onRemoved: refresh }), [open, owner, refresh])
   const controls = { sort, direction,
@@ -133,7 +136,7 @@ export function JournalTab({ owner, initialBooking = null }: { owner: Bookkeepin
     </ResourceState>
     {valid && <BookkeepingPagination page={data.page} total={data.total} pageSize={data.page_size} label="Buchungen" disabled={resource.loading} onPage={(page) => { table.setPageIndex(page - 1) }} />}
 
-    {creating && <OverlaySuspense><BookingCreateDrawer owner={owner} opener={creating} onClosed={() => setCreating(null)} onSaved={({ id }) => { setCreating(null); setSelection({ id, opener: creating }); refresh() }} /></OverlaySuspense>}
+    {creating && <OverlaySuspense><BookingCreateDrawer owner={owner} opener={creating} onClosed={() => setCreating(null)} onSaved={({ id }) => { setCreating(null); setSelection((open) => open ?? { id, opener: creating }); refresh() }} /></OverlaySuspense>}
     {selection && <OverlaySuspense><JournalDrawer owner={owner} bookingId={selection.id} opener={selection.opener} onClosed={closeDrawer} onSaved={() => { changed.current = true }} /></OverlaySuspense>}
     {posting && <OverlaySuspense><PostingDialog owner={owner} ids={posting.ids} opener={posting.opener} onClosed={() => { setPosting(null); closeOverlay() }} onSaved={() => { changed.current = true }} /></OverlaySuspense>}
   </div>

@@ -19,6 +19,7 @@ import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle }
 import { Spinner } from "@/components/ui/spinner"
 import { Textarea } from "@/components/ui/textarea"
 import { toast } from "@/components/ui/toast"
+import { draftAhead } from "@/lib/ahead"
 import { RATIONALE_MAX, rationalePayload, validBankDetail, validKontierungDraft, validKontierungPreview, validRationale, type BankSuggestion, type BankTransactionDetail, type KontierungDraft, type KontierungPayload, type KontierungPreview } from "@/lib/bank-transactions"
 import { BookkeepingApiError, BookkeepingUiError, bookkeepingError, bookkeepingId, bookkeepingRequest, currentBookkeepingOwner, type BookkeepingOwner } from "@/lib/bookkeeping-api"
 import type { Sphere } from "@/lib/nonprofit"
@@ -95,11 +96,13 @@ export function KontierungForm({ owner, row, suggestion, opener, onSaved, onClos
   const [form, setForm] = useState(() => initialForm(row))
   const [result, setResult] = useState<PreviewResult | null>(null)
   const [previewNonce, setPreviewNonce] = useState(0)
-  const [pending, setPending] = useState<Pending | null>(null)
+  const [stored, setPending] = useState<Pending | null>(null)
   const [storageReady, setStorageReady] = useState(false)
   const [revision, setRevision] = useState(0)
   const [replayAllowed, setReplayAllowed] = useState(false)
-  const { busy, error, setError, run } = useBankCommand(owner)
+  const { busy, error, setError, run, aside } = useBankCommand(owner)
+  // The form keeps its look while it steps aside; only an unsettled write turns it into a check.
+  const pending = aside ? null : stored
   const catalog = useTaxCaseCatalog(owner.userId, owner, revision)
   const { smallBusiness, vat } = useCompanyVat()
   const accounts = useBookkeepingResource<Account[]>(owner, "/v1/skr?framework=04", revision)
@@ -218,7 +221,7 @@ export function KontierungForm({ owner, row, suggestion, opener, onSaved, onClos
       setPending(intent); setReplayAllowed(false)
       storeCommand(key, intent)
       await send(intent, signal, true)
-    })
+    }, draftAhead(owner, row, submitted.preview))
   }
   function recover(replay: boolean) {
     if (!pending) return
@@ -236,7 +239,7 @@ export function KontierungForm({ owner, row, suggestion, opener, onSaved, onClos
   const canSave = !!current?.preview.can_save && !!current.preview.draft && !previewLoading
   const preview = (current ?? shown)?.preview ?? null
   const previewError = fresh && "error" in fresh ? fresh.error : null
-  return <BookkeepingDrawer title={pending ? "Offenen Auftrag prüfen" : "Umsatz kontieren"} description={`${row.counterparty_name || "Umsatz"} · ${formatDate(row.booking_date)} · ${formatMoney(row.amount, row.currency)}`} opener={opener} onClosed={onClosed} busy={busy} dirty={!!pending}
+  return <BookkeepingDrawer aside={aside} title={pending ? "Offenen Auftrag prüfen" : "Umsatz kontieren"} description={`${row.counterparty_name || "Umsatz"} · ${formatDate(row.booking_date)} · ${formatMoney(row.amount, row.currency)}`} opener={opener} onClosed={onClosed} busy={busy} dirty={!!pending}
     footer={pending ? <><Button variant="outline" className="h-auto min-h-8 whitespace-normal" disabled={busy} onClick={() => recover(false)}>Gespeicherten Stand prüfen</Button><Button className="h-auto min-h-8 whitespace-normal" disabled={busy || !replayAllowed} onClick={() => recover(true)}>Denselben Auftrag fortsetzen</Button></>
       : <Button disabled={disabled || !available || !canSave} onClick={saveDraft}>{busy && <Spinner data-icon="inline-start" aria-hidden />}{busy ? "Speichert …" : "Als Entwurf speichern"}</Button>}>
     {error && <Alert variant="destructive"><AlertTitle>{pending ? "Auftrag noch ungeklärt" : "Nicht gespeichert"}</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>}

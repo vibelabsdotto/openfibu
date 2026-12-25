@@ -2,6 +2,7 @@ import { createFileRoute, Outlet, redirect, useRouter } from "@tanstack/react-ro
 import { useEffect, useRef, useState } from "react"
 import { AppSidebar } from "@/components/app-sidebar"
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar"
+import { stopAhead } from "@/lib/ahead"
 import { affects, readPath } from "@/lib/changes"
 import { berlinToday, onboardingState, reloadSession, sessionCheck } from "@/lib/session"
 import { forgetSignIn, learnSignIn, signInChangedEvent } from "@/lib/sign-in"
@@ -49,6 +50,7 @@ function App() {
   useEffect(() => {
     const clear = () => {
       forgetSignIn()
+      stopAhead()
       queryClient.clear()
     }
     const recheck = () => {
@@ -85,6 +87,7 @@ function App() {
       if (sameSignIn) learnSignIn(result.session!)
       else {
         forgetSignIn()
+        stopAhead()
         queryClient.clear()
       }
       if (!sameSignIn || JSON.stringify(result.session?.user) !== JSON.stringify(session.user) || berlinToday() !== today)

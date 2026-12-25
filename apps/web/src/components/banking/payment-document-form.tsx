@@ -15,6 +15,7 @@ import { rankReceiptCandidates, receiptFacts, type BankTransactionDetail, type B
 import { counterpartyLabel } from "@/lib/banking-display"
 import { type BookkeepingOwner } from "@/lib/bookkeeping-api"
 import { bookingText } from "@/lib/booking-labels"
+import { bankDocumentAhead, linkAhead, useAhead, type Ahead } from "@/lib/ahead"
 import { documentsQuery } from "@/lib/queries"
 import { useResourceQuery } from "@/lib/resources"
 import { confirmDocumentWrite, documentError, linkDocument, pendingDocumentWrite, type DocumentWrite } from "@/lib/document-api"
@@ -68,7 +69,9 @@ export function PaymentDocumentForm({ owner, row, opener, onSaved, onClosed }: {
   const [pending, setPending] = useState(() => readPending(owner))
   const action = useRef<AbortController | null>(null)
 
-  useEffect(() => () => action.current?.abort(), [])
+  const { aside, start, done, failed, active } = useAhead()
+
+  useEffect(() => () => { if (!active()) action.current?.abort() }, [active])
 
   // Passende zuerst: Belegbetrag zur Zahlung (nur gleiche Währung), dann Gegenpartei und Datum.
   const target = { amount: entry?.amount ?? row.amount, date: row.booking_date, counterparty: counterpartyLabel(row), currency: entry?.currency ?? row.currency }
@@ -82,17 +85,20 @@ export function PaymentDocumentForm({ owner, row, opener, onSaved, onClosed }: {
   const selected = ranked.find((item) => item.doc.id === docId)?.doc ?? null
   const blocked = !!pending.value || !!pending.error
 
-  function run(work: (signal: AbortSignal) => Promise<DocumentRecord>, done: (saved: DocumentRecord) => void) {
+  function run(work: (signal: AbortSignal) => Promise<DocumentRecord>, saved: (document: DocumentRecord) => void, changes?: Ahead[]) {
     if (action.current) return
     const controller = new AbortController()
     action.current = controller
     setBusy(true)
     setError(null)
-    void work(AbortSignal.any([controller.signal, AbortSignal.timeout(90000)])).then((saved) => {
+    if (changes) start(controller, changes)
+    void work(AbortSignal.any([controller.signal, AbortSignal.timeout(90000)])).then((document) => {
       if (controller.signal.aborted) return
+      done()
       setPending({ value: null, error: null })
-      done(saved)
+      saved(document)
     }).catch((cause) => {
+      failed(documentError(cause))
       if (controller.signal.aborted) return
       setError(documentError(cause))
       setPending(readPending(owner))
@@ -108,7 +114,10 @@ export function PaymentDocumentForm({ owner, row, opener, onSaved, onClosed }: {
     run((signal) => linkDocument(selected, paymentId, owner, signal), (saved) => {
       toast.add({ title: `Beleg ${saved.number} an die Zahlung gehängt`, type: "success", timeout: 5000 })
       onSaved()
-    })
+    }, [
+      bankDocumentAhead(owner, row.id, selected, paymentId),
+      linkAhead(owner, selected.id, { type: "booking", booking_type: "entry", id: paymentId, number: entry.document_number, date: entry.booking_date, label: entry.notes }),
+    ])
   }
   function recover() {
     const write = pending.value
@@ -124,7 +133,7 @@ export function PaymentDocumentForm({ owner, row, opener, onSaved, onClosed }: {
     })
   }
 
-  return <BookkeepingDrawer title="Rechnungsbeleg an Zahlung hängen" description={`${counterpartyLabel(row) || "Umsatz"}, ${formatDate(row.booking_date)}, ${formatMoney(row.amount, row.currency)}`} opener={opener} onClosed={onClosed} busy={busy} dirty={!!selected}
+  return <BookkeepingDrawer aside={aside} title="Rechnungsbeleg an Zahlung hängen" description={`${counterpartyLabel(row) || "Umsatz"}, ${formatDate(row.booking_date)}, ${formatMoney(row.amount, row.currency)}`} opener={opener} onClosed={onClosed} busy={busy} dirty={!!selected}
     footer={pending.value ? <Button variant="outline" className="h-auto min-h-8 whitespace-normal" disabled={busy} onClick={recover}>{busy && <Spinner data-icon="inline-start" aria-hidden />}Offenen Auftrag prüfen</Button>
       : <Button disabled={!entry || !selected || busy || blocked} onClick={submit}>{busy && <Spinner data-icon="inline-start" aria-hidden />}{busy ? "Speichert …" : "Beleg anhängen"}</Button>}>
     {error && <Alert variant="destructive"><AlertTitle>Nicht angehängt</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>}

@@ -2,6 +2,7 @@
 
 import * as React from "react"
 import Link from "@/lib/navigation"
+import { quiet } from "@/lib/resources"
 import { usePathname } from "@/lib/navigation"
 import { useQueryClient } from "@tanstack/react-query"
 import { useRouter } from "@tanstack/react-router"
@@ -63,32 +64,34 @@ function useIsApplePlatform() {
 
 /**
  * Gets the main pages ready, code and data, one after another while nothing
- * else loads. A write makes some of the data outdated: it is read again soon
- * after, so a click shows the new state and not the old one first.
+ * else loads. A write makes some of the data outdated: once a series of
+ * writes is over it is read again, a single time. A hidden tab reads nothing.
  */
+const seriesEnds = 5000
 function useIdlePages(hrefs: string) {
   const router = useRouter()
   const queryClient = useQueryClient()
   React.useEffect(() => {
     let waiting: string[] = []
     let timer: ReturnType<typeof setTimeout>
-    const step = async () => {
+    let round = 0
+    const step = async (mine: number) => {
       // What fails here is requested again by the click.
-      if (!queryClient.isFetching()) await router.preloadRoute({ to: waiting.shift() as "/" }).catch(() => undefined)
-      if (waiting.length) timer = setTimeout(step, 100)
+      if (quiet(queryClient)) await router.preloadRoute({ to: waiting.shift() as "/" }).catch(() => undefined)
+      if (mine === round && waiting.length) timer = setTimeout(step, 100, mine)
     }
     const start = (delay: number) => {
       clearTimeout(timer)
       waiting = hrefs.split(" ")
-      timer = setTimeout(step, delay)
+      timer = setTimeout(step, delay, ++round)
     }
     const first = () => start(100)
-    const again = () => start(1000)
+    const again = () => start(seriesEnds)
     if (document.readyState === "complete") first()
     else window.addEventListener("load", first, { once: true })
     window.addEventListener("openfibu:change", again)
     return () => {
-      waiting = []
+      round = -1
       clearTimeout(timer)
       window.removeEventListener("load", first)
       window.removeEventListener("openfibu:change", again)

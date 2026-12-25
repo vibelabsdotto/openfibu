@@ -460,7 +460,7 @@ export function InvoiceDrawer({
   ] : [];
   return (
     <Drawer
-      open={open}
+      open={open && !guard.aside}
       swipeDirection="right"
       onOpenChange={(next, details) => {
         if (!next) {
@@ -469,7 +469,7 @@ export function InvoiceDrawer({
         }
       }}
       onOpenChangeComplete={(next) => {
-        if (!next) onClosed();
+        if (!next && !guard.aside) onClosed();
       }}
     >
       <DrawerContent
@@ -571,9 +571,11 @@ export function InvoiceDrawer({
                 show(saved);
                 setSendOpen(true);
               }}
-              onSaved={(saved) => {
+              onSaved={(saved, stepped) => {
+                client.setQueryData(invoiceQuery(loaded.owner, saved.id).queryKey, saved);
                 setOpen(false);
                 onSaved(saved);
+                if (stepped) onClosed();
               }}
             />
           ) : quoteEditable && invoice ? (

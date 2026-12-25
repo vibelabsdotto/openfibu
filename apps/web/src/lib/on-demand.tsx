@@ -1,5 +1,6 @@
 import { lazy, useEffect, useState, type ComponentType } from "react"
 import { useQueryClient } from "@tanstack/react-query"
+import { quiet } from "@/lib/resources"
 
 type OnDemand<P> = ComponentType<P> & { preload: () => Promise<unknown> }
 
@@ -37,7 +38,7 @@ export function useQuietWork(steps: readonly (() => unknown)[]) {
     void (async () => {
       for (const step of work) {
         do await new Promise((resolve) => setTimeout(resolve, 100))
-        while (!stopped && client.isFetching())
+        while (!stopped && !quiet(client))
         if (stopped) return
         // What fails here is requested again by the click.
         await Promise.resolve(step()).catch(() => undefined)

@@ -1,4 +1,5 @@
 import { useId, useState } from "react"
+import { useQueryClient } from "@tanstack/react-query"
 import { deriveTax, emptyTaxInput, isPaymentPair, issueText, KontierungTaxFields, taxInputFromFields, type TaxInput } from "@/components/banking/kontierung-tax-fields"
 import { RationaleField } from "@/components/banking/kontierung-form"
 import { requestSignal, useBankCommand } from "@/components/banking/transaction-commands"
@@ -15,6 +16,8 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { rationalePayload } from "@/lib/bank-transactions"
 import { amountWire, findCreated, parseGross, splitGross, type BookingPayload } from "@/lib/booking-draft"
 import { BookkeepingApiError, bookkeepingId, bookkeepingRequest, BookkeepingUiError, readJournal, validJournal, type BookkeepingAccount, type BookkeepingOwner, type JournalList } from "@/lib/bookkeeping-api"
+import { aheadId, journalDraftAhead, linkAhead, type Ahead } from "@/lib/ahead"
+import { bookkeepingQuery, journalEntryPath } from "@/lib/queries"
 import { useCompanyForm } from "@/lib/company-form"
 import { documentAmountInput, documentTitle, firstLine, type DocumentRecord } from "@/lib/documents"
 import { formatMoney, isIsoDate } from "@/lib/invoices"
@@ -64,7 +67,8 @@ export function BookingCreateDrawer({ owner, receipt, opener, onSaved, onClosed 
   const [form, setForm] = useState(initial)
   const [revision, setRevision] = useState(0)
   const [attempt, setAttempt] = useState<Attempt | null>(null)
-  const { busy, error, setError, run } = useBankCommand(owner)
+  const { busy, error, setError, run, aside } = useBankCommand(owner)
+  const client = useQueryClient()
   const catalog = useTaxCaseCatalog(owner.userId, owner, revision)
   const { smallBusiness, vat } = useCompanyVat()
   const company = useCompanyForm(owner.userId)
@@ -123,6 +127,7 @@ export function BookingCreateDrawer({ owner, receipt, opener, onSaved, onClosed 
     // The booking exists from here on; a failed read only costs the hint.
     const detail = await readJournal(owner, id, requestSignal(signal)).catch(() => null)
     signal.throwIfAborted()
+    if (detail) client.setQueryData(bookkeepingQuery(owner, journalEntryPath(id)).queryKey, detail)
     // A freshly linked original is checked when the month is locked; that is no task for the user.
     const issue = detail?.issues.find((item) => item.code !== "booking_evidence_review_required")
     onSaved({ id, hint: issue ? issueText(issue.message) : null })
@@ -152,7 +157,20 @@ export function BookingCreateDrawer({ owner, receipt, opener, onSaved, onClosed 
         if (!id) throw new BookkeepingUiError(unresolved)
       }
       await finish(id, signal)
-    })
+    }, ahead(payload))
+  }
+  /** The draft as a row of the journal, or as a link of the receipt it comes from. */
+  function ahead(payload: BookingPayload): Ahead[] {
+    if (!debit || !credit) return []
+    const id = aheadId(), now = new Date().toISOString()
+    if (receipt) return [linkAhead(owner, receipt.id, { type: "booking", booking_type: "entry", id, number: "", date: payload.booking_date, label: payload.notes })]
+    return [journalDraftAhead(owner, {
+      ...tax.fields, posting_kind: postingKind, tax_model_version: "datev-v1", tax_rule_version: "datev-v1",
+      id, booking_date: payload.booking_date, tax_date: payload.tax_date, document_number: "", notes: payload.notes, currency: "EUR",
+      amount: Number(split?.net ?? gross), amount_eur: payload.amount_eur, tax_amount: Number(split?.tax ?? 0), tax_amount_eur: payload.tax_amount_eur ?? "0.00",
+      lifecycle: "draft", origin: "manual", created_at: now, updated_at: now, posted_at: null, reversal_of: null, reversed_by: null,
+      debit_account: debit, credit_account: credit, contact: null, sources: [], documents: [],
+    })]
   }
   function check() {
     if (!attempt) return
@@ -169,7 +187,7 @@ export function BookingCreateDrawer({ owner, receipt, opener, onSaved, onClosed 
     : payment === "self" ? capital === "owner" ? "Aus eigener Tasche bezahlt. Gilt als Privateinlage. Holst du dir das Geld zurück, ist das eine Privatentnahme und keine zweite Ausgabe." : "Von einem Gesellschafter bezahlt. Das Unternehmen schuldet ihm den Betrag."
       : payment === "bank" ? "Nur wählen, wenn dieser Umsatz nicht über den Bankabruf kommt. Sonst zählt er doppelt."
         : payment === "other" && cashBasis ? "In der EÜR zählen nur Buchungen über Bank, Kasse oder Privateinlage." : undefined
-  return <BookkeepingDrawer title={receipt ? "Beleg buchen" : "Buchung anlegen"} description={receipt ? documentTitle(receipt) : "Neue Buchung ohne Bankumsatz"} opener={opener} onClosed={onClosed} busy={busy}
+  return <BookkeepingDrawer aside={aside} title={receipt ? "Beleg buchen" : "Buchung anlegen"} description={receipt ? documentTitle(receipt) : "Neue Buchung ohne Bankumsatz"} opener={opener} onClosed={onClosed} busy={busy}
     dirty={!!attempt || JSON.stringify(form) !== JSON.stringify(initial)} discardText={attempt ? unresolved : "Deine Eingaben gehen verloren. Es wurde nichts gebucht."}
     finalFocus={() => opener.isConnected ? opener : document.getElementById("bookkeeping-title") ?? document.getElementById("create-document")}
     footer={attempt ? <Button disabled={busy} className="h-auto min-h-8 whitespace-normal" onClick={check}>{busy && <Spinner data-icon="inline-start" aria-hidden />}Gespeicherten Stand prüfen</Button>

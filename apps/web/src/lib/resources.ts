@@ -1,6 +1,6 @@
 import { keepPreviousData, useQuery, type QueryClient } from "@tanstack/react-query"
 import { useEffect, useRef, useState } from "react"
-import { apiFetch } from "@/lib/changes"
+import { apiFetch, crowded, readPath } from "@/lib/changes"
 
 /** One read: a fixed key per sign-in and address, and how to load and check it. */
 export type ResourceQuery<T> = {
@@ -31,14 +31,20 @@ export async function readList<T>(path: string, signal: AbortSignal, parse: (val
   if (!list) throw new Error("not_loaded")
   return list
 }
-/** Reads ahead without waiting. A failure is left to the view, which reads again. */
-export function preload(client: QueryClient, ...queries: ResourceQuery<unknown>[]) {
-  if (!import.meta.env.SSR) for (const query of queries) void client.prefetchQuery(queryOptions(query))
+/** Reads one answer ahead, unless its route is already busy. A failure is left to the view, which reads again. */
+export async function readAhead(client: QueryClient, query: ResourceQuery<unknown>) {
+  if (!import.meta.env.SSR && !crowded(readPath(query.queryKey) ?? "")) await client.prefetchQuery(queryOptions(query))
 }
+/** Reads ahead without waiting. */
+export function preload(client: QueryClient, ...queries: ResourceQuery<unknown>[]) {
+  for (const query of queries) void readAhead(client, query)
+}
+/** Nothing loads, and somebody is looking. */
+export const quiet = (client: QueryClient) => !client.isFetching() && document.visibilityState === "visible"
 
 /** Reads ahead what only follows from the answer of another read. */
 export function preloadThen<T>(client: QueryClient, query: ResourceQuery<T>, next: (data: T) => ResourceQuery<unknown>[]) {
-  if (!import.meta.env.SSR)
+  if (!import.meta.env.SSR && !crowded(readPath(query.queryKey) ?? ""))
     // The view asks again and shows what went wrong.
     client.fetchQuery(queryOptions(query)).then((data) => preload(client, ...next(data)), () => undefined)
 }

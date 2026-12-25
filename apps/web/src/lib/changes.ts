@@ -34,9 +34,23 @@ export function affects(written: string, read: string) {
 export const readPath = (key: readonly unknown[]) =>
   key.findLast((part): part is string => typeof part === "string" && part.startsWith("/v1/"))
 
+/** The API counts requests per route and minute. Every id, year or month of a route counts together. */
+const minute = 60_000
+const sent = new Map<string, number[]>()
+const routeOf = (path: string) => path.split("?")[0].replace(/\/(?=[^/]*\d)[0-9a-f-]+(?=\/|$)/gi, "/:id")
+function count(path: string) {
+  const route = routeOf(path), now = Date.now()
+  sent.set(route, [...(sent.get(route) ?? []).filter((at) => now - at < minute), now])
+}
+/** Half of what the API allows. Reading ahead stops there, so what a person opens always gets through. */
+const aheadLimit = 50
+export const crowded = (path: string) =>
+  (sent.get(routeOf(path)) ?? []).filter((at) => Date.now() - at < minute).length >= aheadLimit
+
 // Notify mounted views even after a lost response. Verification GETs stay uncached.
 export async function apiFetch(path: string, options: RequestInit = {}) {
   const method = options.method ?? "GET"
+  if (typeof window !== "undefined") count(path)
   try {
     return await signedFetch(path, options)
   } finally {

@@ -106,10 +106,6 @@ export async function loadContacts(
     if (rows.length < 100) return [...result.values()]
   }
 }
-/**
- * Issued invoices of one customer, newest first (server order: issue date,
- * then number). Read-only; used for format and item suggestions.
- */
 export type InvoiceOwner = { userId: string; tenantId: string; sessionId?: string }
 
 /** Stable identity for page state and removal commands; same-session refetches keep it mounted. */
