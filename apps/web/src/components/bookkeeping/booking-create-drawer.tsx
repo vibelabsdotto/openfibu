@@ -51,7 +51,7 @@ function AccountField({ label, description, accounts, value, disabled, onChange 
   return <Field>
     <FieldLabel htmlFor={id}>{label}</FieldLabel>
     <Combobox items={accounts} value={accounts.find((account) => account.id === value) ?? null} disabled={disabled} onValueChange={(next) => onChange(next?.id ?? "")}
-      itemToStringValue={(account) => account.id} itemToStringLabel={accountText} isItemEqualToValue={(a, b) => a?.id === b?.id}
+      itemToStringValue={(account) => account?.id ?? ""} itemToStringLabel={accountText} isItemEqualToValue={(a, b) => a?.id === b?.id}
       filter={(account, query) => accountText(account).toLocaleLowerCase("de-DE").includes(query.trim().toLocaleLowerCase("de-DE"))}>
       <ComboboxInput id={id} placeholder="Name oder Nummer suchen" disabled={disabled} showClear />
       <ComboboxContent><ComboboxEmpty>Kein Konto gefunden.</ComboboxEmpty><ComboboxList>{(account: BookkeepingAccount) => <ComboboxItem key={account.id} value={account}><span className="min-w-0 whitespace-normal break-words">{accountText(account)}</span></ComboboxItem>}</ComboboxList></ComboboxContent>
