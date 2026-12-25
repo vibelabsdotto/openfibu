@@ -36,7 +36,7 @@ Seitenleiste: Übersicht, Rechnungen, Belege, Umsätze, Buchhaltung, Steuern, Ko
 | Belegliste mit Filter Alle, Nicht verknüpft, Verknüpft und Jahresfilter | `/documents`, `components/documents/documents-page.tsx` | Login | Filter ändert Liste; Zählung passt zu `openfibu --json documents` |
 | Beleg hochladen, Vorschau, Details | Drawer, `document-drawer.tsx`, `document-file-field.tsx`, `document-preview.tsx` | Login, Schreibrecht | Upload erscheint in der Liste, Vorschau zeigt die Datei; Download liefert identische Bytes |
 | Beleg mit Umsatz, Buchung oder Rechnung verknüpfen | `document-linking.tsx` | Login, Schreibrecht | Beleg wechselt nach Verknüpfung in "Verknüpft" und ist am Ziel sichtbar |
-| Beleg ohne Bankumsatz buchen | „Buchen“ am Beleg, `document-linking.tsx`, `components/bookkeeping/booking-create-drawer.tsx` | Login, Schreibrecht | Entwurf mit Betrag, Datum und Text vom Beleg; brutto stimmt auf den Cent (etwa 9,99 €); Beleg ist danach verknüpft. Bei EÜR nur Bank, Kasse oder anderes Konto |
+| Beleg ohne Bankumsatz buchen | „Buchen“ am Beleg, `document-linking.tsx`, `components/bookkeeping/booking-create-drawer.tsx` | Login, Schreibrecht | Entwurf mit Betrag, Datum und Text vom Beleg; brutto stimmt auf den Cent (etwa 9,99 €); Beleg ist danach verknüpft. Bei EÜR als Einzelunternehmen auch „Selbst ausgelegt“, die Ausgabe steht nach dem Sperren des Monats einmal in der EÜR |
 | Beleg löschen | `document-delete.tsx` | Login, Schreibrecht | Beleg verschwindet aus der Liste; Verknüpfungen werden abgelehnt oder aufgelöst mit Meldung |
 
 ### Umsätze (Banking)
