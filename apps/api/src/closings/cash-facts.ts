@@ -28,7 +28,7 @@ import { toMinor } from '../money';
 import { bodyFacts } from '../nonprofit/body-facts';
 import { ReservesService } from '../nonprofit/reserves.service';
 import {
-  BUSINESS_LIMIT,
+  businessLimit,
   RESERVE_KINDS,
   SPHERES,
   sphereTotals,
@@ -160,7 +160,7 @@ export async function cashFacts(input: CashInput): Promise<CashFacts> {
     ? separate.facts.business
     : charity
       ? charity.facts.years.find((y) => y.year === year)!.business >
-        BUSINESS_LIMIT
+        businessLimit(year)
       : tax.income_tax !== 'none';
   let own: Awaited<ReturnType<EuerService['getEuer']>> | null = null;
   const part = charity ?? separate;
@@ -187,7 +187,7 @@ export async function cashFacts(input: CashInput): Promise<CashFacts> {
               code: 'profit_method',
               message: separate
                 ? 'Der wirtschaftliche Betrieb braucht eine EÜR. Wähle sie in den Einstellungen.'
-                : 'Der wirtschaftliche Geschäftsbetrieb liegt über 50.000 €. Er braucht eine EÜR. Wähle sie in den Einstellungen.',
+                : `Der wirtschaftliche Geschäftsbetrieb liegt über ${(businessLimit(year) / 10_000).toLocaleString('de-DE')} €. Er braucht eine EÜR. Wähle sie in den Einstellungen.`,
             },
           ]
         : []),
@@ -346,7 +346,7 @@ async function charityFacts(
         income: totals[key].income,
         expense: totals[key].expense,
       })),
-      business_limit: BUSINESS_LIMIT,
+      business_limit: businessLimit(year),
       reserves: RESERVE_KINDS.map(({ key, label, basis }) => ({
         key,
         label,

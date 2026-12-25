@@ -33,7 +33,7 @@ import { fromMinor } from '../money';
 import type { AssignSpheresDto, SphereBookingsQueryDto } from './dto';
 import { type LedgerFact, ledgerFacts, suggester } from './facts';
 import {
-  BUSINESS_LIMIT,
+  businessLimit,
   limitState,
   type Sphere,
   type SphereFact,
@@ -41,7 +41,7 @@ import {
   spheresOf,
   type SphereTotals,
   sphereTotals,
-  TIMELY_USE_LIMIT,
+  timelyUseLimit,
 } from './rules';
 
 export interface FiscalRange {
@@ -352,11 +352,15 @@ export class SpheresService {
           ? {
               business_income: {
                 basis: '§ 64 Abs. 3 AO',
-                ...eurLimit(limitState(totals.business.income, BUSINESS_LIMIT)),
+                ...eurLimit(
+                  limitState(totals.business.income, businessLimit(range.year)),
+                ),
               },
               total_income: {
                 basis: '§ 55 Abs. 1 Nr. 5 Satz 4 AO',
-                ...eurLimit(limitState(totals.total.income, TIMELY_USE_LIMIT)),
+                ...eurLimit(
+                  limitState(totals.total.income, timelyUseLimit(range.year)),
+                ),
               },
             }
           : null,

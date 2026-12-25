@@ -1,7 +1,7 @@
 import { type ReceiptContent, receiptLayout } from './receipt-content';
 import {
   amountInWords,
-  BUSINESS_LIMIT,
+  businessLimit,
   freeReserve,
   limitState,
   noticeValidUntil,
@@ -133,15 +133,18 @@ describe('limit of the taxable business (§ 64 Abs. 3 AO)', () => {
       fact('purpose', 'income', 40000),
       fact(null, 'income', 500),
     ]);
-    const exact = limitState(totals.business.income, BUSINESS_LIMIT);
+    const exact = limitState(totals.business.income, businessLimit(2026));
     expect(exact).toMatchObject({
       amount: eur(50000),
       remaining: 0,
       exceeded: false,
     });
     expect(
-      limitState(totals.business.income + 100, BUSINESS_LIMIT).exceeded,
+      limitState(totals.business.income + 100, businessLimit(2026)).exceeded,
     ).toBe(true);
+    expect(
+      limitState(totals.business.income, businessLimit(2025)),
+    ).toMatchObject({ limit: eur(45000), exceeded: true });
     expect(totals.total.income).toBe(eur(90500));
     expect(totals.unassigned.income).toBe(eur(500));
   });
@@ -166,7 +169,13 @@ describe('use of funds (§ 55 Abs. 1 Nr. 5 AO)', () => {
       year(2026, 50000, 0),
     ]);
     expect(result[0]).toMatchObject({ open_total: eur(60000), exempt: false });
-    expect(result[1].exempt).toBe(true);
+    expect(result.map((r) => r.exempt)).toEqual([
+      false,
+      false,
+      false,
+      true,
+      true,
+    ]);
     expect(result[2].open).toEqual([
       { year: 2022, amount: eur(10000), use_by: 2024, overdue: true },
       { year: 2023, amount: eur(100000), use_by: 2025, overdue: false },

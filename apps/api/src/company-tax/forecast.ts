@@ -15,6 +15,7 @@ import type { TaxProperties } from '../legal-forms/profile';
 import type { LegalForm } from '../legal-forms/types';
 import { CENT, splitByWeights } from '../appropriations/split';
 import { toMinor } from '../money';
+import { businessLimit } from '../nonprofit/rules';
 
 /** Tax forecast of a running year. The calculation itself is the one of the
  * annual tax returns; this only chooses what applies and fills assumptions.
@@ -150,8 +151,7 @@ export function taxForecast(input: ForecastInput): Forecast {
   if (profile.charitable)
     return {
       ...base,
-      reason:
-        'Gemeinnützige zahlen nur für einen wirtschaftlichen Betrieb über 50.000 € Einnahmen (§ 64 Abs. 3 AO).',
+      reason: `Gemeinnützige zahlen nur für einen wirtschaftlichen Betrieb über ${(businessLimit(input.year) / 10_000).toLocaleString('de-DE')} € Einnahmen (§ 64 Abs. 3 AO).`,
     };
   const corporate = tax.income_tax === 'corporate';
   const noBusiness =

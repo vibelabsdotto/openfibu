@@ -67,10 +67,14 @@ export const spheresOf = (
   scheme === 'charitable' ? SPHERES : separateSpheres(members);
 
 const EUR = 10_000;
-/** § 64 Abs. 3 AO: receipts including VAT, all taxable businesses together. */
-export const BUSINESS_LIMIT = 50_000 * EUR;
+/** § 64 Abs. 3 AO: receipts including VAT, all taxable businesses together.
+ * Both limits were raised for 2026 (Steueränderungsgesetz 2025, BGBl. 2025 I
+ * Nr. 363). */
+export const businessLimit = (year: number): number =>
+  (year >= 2026 ? 50_000 : 45_000) * EUR;
 /** § 55 Abs. 1 Nr. 5 Satz 4 AO: yearly receipts of the whole body. */
-export const TIMELY_USE_LIMIT = 100_000 * EUR;
+export const timelyUseLimit = (year: number): number =>
+  (year >= 2026 ? 100_000 : 45_000) * EUR;
 
 export interface SphereFact {
   sphere: Sphere | null;
@@ -306,7 +310,7 @@ export function useOfFunds(years: readonly FundsYear[]): UseOfFundsYear[] {
         overdue: y.year >= o.year + 2,
       })),
       open_total: open.reduce((sum, o) => sum + o.amount, 0),
-      exempt: t.total.income <= TIMELY_USE_LIMIT,
+      exempt: t.total.income <= timelyUseLimit(y.year),
     };
   });
 }

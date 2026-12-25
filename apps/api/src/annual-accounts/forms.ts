@@ -301,8 +301,8 @@ export const uniqueIssues = (issues: readonly TaxMissing[]) => [
   ...new Map(issues.map((i) => [`${i.code}|${i.message}`, i])).values(),
 ];
 
-const UNTAXED =
-  'Kein steuerpflichtiger Geschäftsbetrieb über 50.000 € Einnahmen (§ 64 Abs. 3 AO).';
+const untaxed = ({ charity }: FormInput): string =>
+  `Kein steuerpflichtiger Geschäftsbetrieb${charity ? ` über ${(charity.business_limit / 10_000).toLocaleString('de-DE')} € Einnahmen` : ''} (§ 64 Abs. 3 AO).`;
 
 /** Anlage Gem. The numbers come from the spheres of the bookings. */
 function charitySheet(input: FormInput): FormSheet {
@@ -698,7 +698,7 @@ export function corporateTaxForm(input: FormInput): FormSet {
       title: 'Ermittlung der Einkünfte aus Gewerbebetrieb',
       part: 'Anlage GK',
       needed: input.taxable,
-      reason: input.taxable ? 'Immer' : UNTAXED,
+      reason: input.taxable ? 'Immer' : untaxed(input),
       lines: [
         row(
           '11',
@@ -734,7 +734,7 @@ export function corporateTaxForm(input: FormInput): FormSet {
       title: 'Zu versteuerndes Einkommen',
       part: 'Anlage ZVE',
       needed: input.taxable,
-      reason: input.taxable ? 'Immer' : UNTAXED,
+      reason: input.taxable ? 'Immer' : untaxed(input),
       lines: [
         row(
           '2',
