@@ -58,7 +58,7 @@ export class UsersController {
   @Post('sign-up/confirm')
   @HttpCode(200)
   confirmSignUp(@Body() dto: ConfirmSignUpDto) {
-    return this.signUps.confirm(dto.token);
+    return this.signUps.confirm(dto.token, dto.password);
   }
 
   // Declared before @Patch(':id') so the literal path is matched first.

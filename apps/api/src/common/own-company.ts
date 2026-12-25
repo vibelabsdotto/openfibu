@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import type { DbExecutor } from './audit';
 import { tenantId } from './tenant';
+import { workflowRecordFilter } from './workflow-removal';
 
 export interface OwnCompany {
   name: string;
@@ -20,7 +21,9 @@ export async function readOwnCompany(exec: DbExecutor): Promise<OwnCompany> {
     left join lateral (select c.* from contacts c
       join contact_type_links l on l.tenant_id = c.tenant_id
         and l.contact_id = c.id and l.type = 'own'
-      where c.tenant_id = t.id order by c.created_at asc, c.id limit 1) c on true
+      where c.tenant_id = t.id
+        and ${workflowRecordFilter('contact', sql`c.id`)}
+      order by c.created_at asc, c.id limit 1) c on true
     left join company_details d on d.tenant_id = t.id and d.contact_id = c.id
     left join lateral (select a.* from contact_addresses a
       where a.tenant_id = t.id and a.contact_id = c.id

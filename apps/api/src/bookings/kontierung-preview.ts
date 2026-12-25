@@ -10,7 +10,7 @@ import {
   assertWorkflowRecordActive,
   workflowRecordFilter,
 } from '../common/workflow-removal';
-import { readBookingOriginal } from '../common/booking-evidence';
+import { assertDocumentReady } from '../common/booking-evidence';
 import { caseIssue } from '../common/capital-cases';
 import {
   isPairedReverseCharge,
@@ -19,8 +19,7 @@ import {
 } from '../common/tax-cases';
 import {
   formatDe,
-  roundMinor,
-  taxFromGross,
+  taxCentsFromGross,
   taxFromNet,
   toEur,
   toMinor,
@@ -237,7 +236,7 @@ function kontierungAmounts(
   if (rate === null) return { net: gross, tax: 0 };
   if (isPairedReverseCharge(fields.tax_category))
     return { net: gross, tax: taxFromNet(gross, rate) };
-  const tax = roundMinor(taxFromGross(gross, rate), 2);
+  const tax = taxCentsFromGross(gross, rate);
   return { net: gross - tax, tax };
 }
 /** Shared admission for previews and generic bank-child writes. */
@@ -938,7 +937,7 @@ export async function kontierungPreview(
       });
     else {
       try {
-        await readBookingOriginal(doc, tenant);
+        assertDocumentReady(doc);
       } catch (error) {
         if (!(error instanceof ConflictException)) throw error;
         blocking_issues.push({

@@ -1,5 +1,4 @@
-import { createHash } from 'node:crypto';
-import { readDocumentOriginal } from '../documents/document-storage';
+import { documentReady } from '../documents/stored-files';
 import { Injectable } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { resolveNoVatComponentValidity } from '../bookings/no-vat-purchase';
@@ -11,7 +10,11 @@ import {
   readMonthlyTaxReport,
   type MonthlyReport,
 } from '../invoices/monthly-services/reporting';
-import { partnerShares, type PartnerShare } from '../company-tax/forecast';
+import {
+  partnerShares,
+  partnersOn,
+  type PartnerShare,
+} from '../company-tax/forecast';
 import { partnerAccounts } from '../legal-forms/accounts';
 import { LegalFormsService } from '../legal-forms/legal-forms.service';
 import { profileAt } from '../legal-forms/profile';
@@ -24,7 +27,11 @@ import {
   type TenDayNote,
   type VatOfficeMovement,
 } from './form';
-import { classifyAccount, isLiquidAccount } from '../common/account-class';
+import {
+  classifyAccount,
+  isLiquidAccount,
+  TRANSIT_ACCOUNTS,
+} from '../common/account-class';
 import { attachInvoiceAdjustmentSources } from '../ustva/invoice-adjustment-source';
 import { NEUTRAL_ACCOUNT_NUMBERS } from '../common/neutral-accounts';
 import {
@@ -96,16 +103,26 @@ const TAX_CASH_ACCOUNTS = new Set([
   '3840',
 ]);
 
-/** SKR04 private deposits: 2180 to 2199 of full partners and sole owners, 2580
- * to 2599 of limited partners. An expense paid from private money is paid by
- * the business (§ 4 Abs. 3 Satz 1, Abs. 4 EStG); the deposit is no income. */
-const PRIVATE_DEPOSIT = '2(1[89]|5[89])[0-9]';
+/** SKR04 capital and private accounts of full partners and sole owners (2000
+ * to 2019, 2100 to 2349) and of limited partners (2050 to 2059, 2500 to 2599).
+ * An expense paid from private money is paid by the business (§ 4 Abs. 3
+ * Satz 1, Abs. 4 EStG), and a customer who pays the owner has paid; deposit and
+ * withdrawal themselves are neither income nor expense. */
+const OWNER_ACCOUNTS = '2(0[015]|1[0-9]|2[0-9]|3[0-4]|5[0-9])[0-9]';
+/** Private use: no money moves, and the closing has an entry of its own. */
+const PRIVATE_USE = /^46\d\d$/;
 
 /** EUR cash working paper. Never an HGB annual account or a tax filing.
  * Direct cash movements use the actual journal account and debit/credit sign.
  * Invoice payments carry persisted gross/tax allocation; their revenue account
  * comes from the original invoice-revenue pair, including earlier years.
  */
+/** Receivables and the account of the shareholders: they can hold a loan or a
+ * deposit as well, so only those with income or an expense on them count. */
+const OPEN_ITEM_ACCOUNT = /^(?:1[23]\d\d|35[01]\d|[1-6]\d{4})$/;
+/** Suppliers, wages and social security; paying them is no expense itself. */
+const PAYABLE_ACCOUNT = /^(?:33[0-4]\d|37[2-5]\d|3790|[7-9]\d{4})$/;
+
 @Injectable()
 export class EuerService {
   constructor(
@@ -222,11 +239,21 @@ export class EuerService {
     };
     const isCash = (c: CoaRow | undefined) =>
       !!c && (liquid.has(c.number) || isLiquidAccount(c.number));
-    // Private money counts like cash here, so an outlay counts once: paying it
-    // back moves money between two such accounts or to a withdrawal account.
-    const deposits = profile && (await this.depositAccounts());
+    // Money of the owner and money in transit count like cash here, so an
+    // outlay counts once: paying it back moves money between two such accounts.
+    const owners = profile && (await this.ownerAccounts());
     const isMoney = (c: CoaRow | undefined) =>
-      isCash(c) || (!!c && !!deposits?.test(c.number));
+      isCash(c) ||
+      (!!c &&
+        !!owners &&
+        (owners.test(c.number) || TRANSIT_ACCOUNTS.includes(c.number)));
+    const isPrivateUse = (e: EntryRow) =>
+      [e.coa_id, e.counter_coa_id].some((id) =>
+        PRIVATE_USE.test(accounts.get(id ?? '')?.number ?? ''),
+      );
+    // Its VAT follows the booking it belongs to.
+    const privateUse = new Set(entries.filter(isPrivateUse).map((e) => e.id));
+    const openItems = profile ? await this.openItemAccounts() : new Set();
     for (const e of entries) {
       const source = taxSources.get(e.id)!;
       if ((e.currency ?? 'EUR') !== 'EUR') skipped++;
@@ -260,21 +287,12 @@ export class EuerService {
         e.posting_kind === 'asset-disposal-depreciation' ||
         e.posting_kind === 'asset-disposal-residual'
       ) {
-        let valid = e.asset_disposal_valid === true && !!debit;
-        const doc = e.asset_document;
-        const content =
-          valid && doc?.path
-            ? await readDocumentOriginal(doc.path, tenant, 26214400).catch(
-                () => null,
-              )
-            : null;
-        valid =
-          !!content &&
-          content.length > 0 &&
-          content.length === Number(doc?.bytes) &&
-          createHash('sha256').update(content).digest('hex') ===
-            doc?.content_sha256;
-        if (!valid || !debit)
+        if (
+          e.asset_disposal_valid !== true ||
+          !debit ||
+          !e.asset_document ||
+          !documentReady(e.asset_document)
+        )
           blocking.push({
             id: e.id,
             reason: 'asset_disposal_source_evidence_invalid',
@@ -342,14 +360,34 @@ export class EuerService {
         blocking.push({ id: e.id, reason: 'cash_counteraccount_missing' });
         continue;
       }
+      if (
+        !isCash(debit) &&
+        !isCash(credit) &&
+        (privateUse.has(e.id) ||
+          privateUse.has(e.tax_source_booking_id as string))
+      )
+        continue;
       const cls = classifyAccount(purpose.number);
-      if (NEUTRAL_ACCOUNT_NUMBERS.has(purpose.number)) continue;
+      if (
+        NEUTRAL_ACCOUNT_NUMBERS.has(purpose.number) &&
+        !openItems.has(purpose.id)
+      )
+        continue;
       if (
         cls.kind !== 'ertrag' &&
         cls.kind !== 'aufwand' &&
         !taxAccounts.has(purpose.number)
-      )
+      ) {
+        // Income or expense was booked without money, so nothing counts it.
+        if (
+          profile &&
+          (PAYABLE_ACCOUNT.test(purpose.number) || openItems.has(purpose.id)) &&
+          e.status !== 'reversed' &&
+          !e.reversal_of
+        )
+          blocking.push({ id: e.id, reason: 'euer_payable_payment' });
         continue;
+      }
       const effect = isMoney(debit) ? amount : -amount;
       add(purpose.number, purpose.name, effect);
       if (VAT_OFFICE_ACCOUNTS.includes(purpose.number)) {
@@ -417,7 +455,10 @@ export class EuerService {
       form,
       partners:
         profile?.shared && form
-          ? partnerShares(form.result, await this.legalForms.partners())
+          ? partnerShares(
+              form.result,
+              partnersOn(await this.legalForms.partners(), `${year}-12-31`),
+            )
           : [],
       ten_day_rule: profile
         ? tenDayNotes(year, await this.vatOfficeMovements(year))
@@ -464,11 +505,27 @@ export class EuerService {
   }
 
   /** Private deposits, with the accounts a partner chose instead. */
-  private async depositAccounts(): Promise<RegExp> {
-    const own = (await this.legalForms.partners()).flatMap(
-      (p) => partnerAccounts(p).contribution?.number ?? [],
-    );
-    return new RegExp(`^(${[PRIVATE_DEPOSIT, ...own].join('|')})$`);
+  /** The blocks of the SKR04 and accounts somebody chose instead. */
+  private async ownerAccounts(): Promise<RegExp> {
+    const own = (await this.legalForms.partners()).flatMap((p) => {
+      const a = partnerAccounts(p);
+      return [a.contribution, a.withdrawal, a.variable, a.fixed].flatMap(
+        (account) => account?.number ?? [],
+      );
+    });
+    return new RegExp(`^(${[OWNER_ACCOUNTS, ...own].join('|')})$`);
+  }
+
+  /** Accounts of open items with income or an expense, in any year. */
+  private async openItemAccounts(): Promise<Set<unknown>> {
+    const { rows } = await this.database.db.execute<{ id: string }>(sql`
+      SELECT DISTINCT item.id FROM bookings b
+      JOIN chart_of_accounts item ON item.tenant_id=b.tenant_id AND item.id IN (b.coa_id, b.counter_coa_id)
+      JOIN chart_of_accounts other ON other.tenant_id=b.tenant_id AND other.id IN (b.coa_id, b.counter_coa_id)
+      WHERE b.tenant_id = ${tenantId()} AND b.type='entry' AND b.posting_kind='manual'
+        AND b.status='posted' AND b.reversal_of IS NULL
+        AND item.number ~ ${OPEN_ITEM_ACCOUNT.source} AND other.number ~ '^[4-7][0-9]{3}$'`);
+    return new Set(rows.map((r) => r.id));
   }
 
   private async vatOfficeMovements(year: number): Promise<VatOfficeMovement[]> {

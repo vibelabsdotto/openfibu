@@ -62,7 +62,7 @@ export function LegalFormPicker({ catalogue, value, onChange, suggestion, disabl
     <Button type="button" variant="link" className="-my-2 self-start px-0" disabled={disabled} onClick={() => setHelping(true)}>Ich weiß es nicht</Button>
     {found ? found.length
       ? <FormOptions forms={found.slice(0, 8)} value={value} onChange={onChange} disabled={disabled} label="Treffer" />
-      : <p role="status" className="text-sm text-muted-foreground">Nichts gefunden. Versuche ein anderes Wort oder nutze die Hilfe unten.</p>
+      : <p role="status" className="text-sm text-muted-foreground">Nichts gefunden. Versuche ein anderes Wort oder tippe auf „Ich weiß es nicht“.</p>
       : <div className="flex flex-col gap-2">
         {catalogue.groups.map((group) => {
           const forms = catalogue.forms.filter((form) => form.group === group.key)

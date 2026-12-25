@@ -28,7 +28,8 @@ import { toMinor } from '../money';
 import { bodyFacts } from '../nonprofit/body-facts';
 import { ReservesService } from '../nonprofit/reserves.service';
 import {
-  BUSINESS_LIMIT,
+  businessLimit,
+  businessReceipts,
   RESERVE_KINDS,
   SPHERES,
   sphereTotals,
@@ -85,6 +86,8 @@ const EUER_ISSUES: Record<string, string> = {
     'Bei einer erstatteten Rechnung fehlt der Nachweis.',
   invoice_payment_source_allocation_missing:
     'Eine Zahlung passt zu keiner Rechnung.',
+  euer_payable_payment:
+    'Eine Zahlung steht auf einem Konto für Forderungen oder Verbindlichkeiten. Die Einnahme oder Ausgabe dazu fehlt in der EÜR. Storniere beide Buchungen und buche die Zahlung direkt auf das Konto der Einnahme oder Ausgabe.',
   cash_counteraccount_missing: 'Einer Zahlung fehlt das Gegenkonto.',
   monthly_cash_revenue_account_missing:
     'Einer Monatsrechnung fehlt das Erlöskonto.',
@@ -136,6 +139,8 @@ export async function cashFacts(input: CashInput): Promise<CashFacts> {
       .filter((a) => a.amount !== 0);
   const sum = (list: Array<{ amount: number }>) =>
     list.reduce((n, a) => n + a.amount, 0);
+  // Capital accounts take both directions, see common/capital-cases.
+  const capital = movement([2000, 2019]);
 
   const all = await euer.getEuer(year);
   const issues = all.blocking_issues.map(
@@ -159,8 +164,8 @@ export async function cashFacts(input: CashInput): Promise<CashFacts> {
   const taxable = separate
     ? separate.facts.business
     : charity
-      ? charity.facts.years.find((y) => y.year === year)!.business >
-        BUSINESS_LIMIT
+      ? charity.facts.years.find((y) => y.year === year)!.receipts >
+        businessLimit(year)
       : tax.income_tax !== 'none';
   let own: Awaited<ReturnType<EuerService['getEuer']>> | null = null;
   const part = charity ?? separate;
@@ -179,7 +184,7 @@ export async function cashFacts(input: CashInput): Promise<CashFacts> {
     ...shared,
     company_issues: [
       ...shared.company_issues.filter(
-        (i) => !separate || taxable || !TRADE_TAX_FACTS.has(i.code),
+        (i) => !part || taxable || !TRADE_TAX_FACTS.has(i.code),
       ),
       ...(taxable && !own
         ? [
@@ -187,7 +192,7 @@ export async function cashFacts(input: CashInput): Promise<CashFacts> {
               code: 'profit_method',
               message: separate
                 ? 'Der wirtschaftliche Betrieb braucht eine EÜR. Wähle sie in den Einstellungen.'
-                : 'Der wirtschaftliche Geschäftsbetrieb liegt über 50.000 €. Er braucht eine EÜR. Wähle sie in den Einstellungen.',
+                : `Der wirtschaftliche Geschäftsbetrieb liegt über ${(businessLimit(year) / 10_000).toLocaleString('de-DE')} €. Er braucht eine EÜR. Wähle sie in den Einstellungen.`,
             },
           ]
         : []),
@@ -214,8 +219,14 @@ export async function cashFacts(input: CashInput): Promise<CashFacts> {
     },
     // Free withdrawals of goods and services, credit side.
     private_use_booked: -sum(movement([4600, 4689])) || 0,
-    withdrawals: sum(movement([2100, 2179], [2500, 2579])),
-    contributions: -sum(movement([2180, 2199], [2580, 2599])) || 0,
+    withdrawals:
+      sum(movement([2100, 2179], [2200, 2349], [2500, 2579])) +
+      sum(capital.filter((a) => a.amount > 0)),
+    contributions:
+      -sum([
+        ...movement([2180, 2199], [2580, 2599]),
+        ...capital.filter((a) => a.amount < 0),
+      ]) || 0,
     banks: closing.accounts
       .filter(
         (a) =>
@@ -335,6 +346,7 @@ async function charityFacts(
           year: y,
           income: t.total.income,
           business: t.business.income,
+          receipts: businessReceipts(facts),
           business_expense: t.business.expense,
           purpose: t.purpose.income,
           unassigned: facts.filter((f) => !f.sphere).length,
@@ -346,7 +358,7 @@ async function charityFacts(
         income: totals[key].income,
         expense: totals[key].expense,
       })),
-      business_limit: BUSINESS_LIMIT,
+      business_limit: businessLimit(year),
       reserves: RESERVE_KINDS.map(({ key, label, basis }) => ({
         key,
         label,
@@ -365,6 +377,7 @@ async function charityFacts(
           : funds.open
               .filter((o) => o.overdue)
               .reduce((n, o) => n + toMinor(o.amount), 0),
+      funds_exempt: funds?.exempt ?? true,
       overdue_plans: reserves.reserves.filter((r) => r.due).length,
       report: await spheres.reportDocument(year),
     },

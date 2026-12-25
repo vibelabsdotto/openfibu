@@ -87,9 +87,17 @@ docker compose up -d --wait
 
 Die Datenbank wird aktualisiert, bevor die API startet. Schlägt das fehl, bleibt die API aus und deine Daten bleiben auf dem letzten gültigen Stand. Den Grund zeigt `docker compose logs db-upgrade`. Ein älterer Stand von OpenFibu startet mit einer neueren Datenbank nicht mehr. Der Weg zurück ist die Sicherung.
 
+**Einmalig nach diesem Update:** Ältere Versionen haben Rechnungen und Belegkopien in der Datenbank gespeichert. Dieser Befehl legt sie zu den Belegen und leert die Kopien in der Datenbank. Mit `--dry-run` am Ende zeigt er nur, was er tun würde.
+
+```sh
+docker compose run --rm files-move
+```
+
+Er prüft jede Datei, bevor er die Kopie leert, und lässt sich jederzeit abbrechen und wiederholen. Steht am Ende etwas unter `problems`, ist diese Datei unverändert geblieben. Ohne den Befehl läuft OpenFibu normal weiter.
+
 ## Sichern
 
-Datenbank, Belege und `.env` gehören zusammen. Nimm für jede Sicherung einen neuen Ordner außerhalb von `openfibu`:
+Datenbank, Belege und `.env` gehören zusammen. In der Datenbank stehen nur Verweise und Prüfsummen, die Belege und ausgestellten Rechnungen selbst liegen im Dokumentenspeicher. Sichere und stelle beides immer vom selben Zeitpunkt wieder her. Nimm für jede Sicherung einen neuen Ordner außerhalb von `openfibu`:
 
 ```sh
 mkdir ../sicherung
@@ -148,4 +156,4 @@ Stellst du auf demselben Rechner mit derselben `.env` wieder her, lass die erste
 4. `api`: bekommt nur den Zugang mit weniger Rechten.
 5. `web`: der einzige Dienst mit einem Port auf deinem Rechner, gebunden an `127.0.0.1`.
 
-`https` läuft nur mit eigener Domain, `invite` nur auf deinen Befehl. Die Rechte der beiden Zugänge stehen im [Rollenvertrag](../apps/api/src/database/runtime-role-contract.md).
+`https` läuft nur mit eigener Domain, `invite` und `files-move` nur auf deinen Befehl. Die Rechte der beiden Zugänge stehen im [Rollenvertrag](../apps/api/src/database/runtime-role-contract.md).

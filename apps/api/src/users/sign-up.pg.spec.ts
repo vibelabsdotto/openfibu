@@ -170,14 +170,21 @@ describe('hosted sign-up on PostgreSQL', () => {
     const [toDora, toAnna] = send.mock.calls.map((call) => call[1].text);
     expect(toAnna).not.toContain('token=');
     const token = /token=(vas_[0-9a-f]{64})/.exec(toDora)![1];
-    expect(await code(signUps.confirm(`vas_${'0'.repeat(64)}`))).toBe(
+    const { password } = account('Dora');
+    expect(await code(signUps.confirm(`vas_${'0'.repeat(64)}`, password))).toBe(
       'invalid_confirmation',
     );
+    // Someone else entered this address: the click of its owner alone must
+    // not open an account with a password the owner does not know.
+    expect(await code(signUps.confirm(token, 'password-of-the-owner'))).toBe(
+      'wrong_password',
+    );
+    expect(await tenants()).toBe(before);
     expect(
       (
         await Promise.all([
-          code(signUps.confirm(token)),
-          code(signUps.confirm(token)),
+          code(signUps.confirm(token, password)),
+          code(signUps.confirm(token, password)),
         ])
       ).sort(),
     ).toEqual(['invalid_confirmation', 'ok']);

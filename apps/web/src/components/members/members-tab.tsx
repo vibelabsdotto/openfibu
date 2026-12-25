@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button"
 import { FieldGroup } from "@/components/ui/field"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import type { BookkeepingOwner } from "@/lib/bookkeeping-api"
+import { parseNumber } from "@/lib/company-setup"
 import { formatAmount, formatDate } from "@/lib/format"
 import { euroInput, feeIntervals, parseEuro, type Member, type Members } from "@/lib/nonprofit"
 
@@ -67,7 +68,8 @@ const feeText = (member: Member) => member.fee_amount === null ? "Kein Beitrag" 
 const optionalEuro = (text: string) => text.trim() ? parseEuro(text) ?? undefined : null
 const optionalNumber = (text: string, digits: number) => {
   if (!text.trim()) return null
-  return new RegExp(`^\\d+${digits ? `([.,]\\d{1,${digits}})?` : ""}$`).test(text.trim()) ? Number(text.trim().replace(",", ".")) : undefined
+  const value = parseNumber(text)
+  return value !== null && Number(value.toFixed(digits)) === value ? value : undefined
 }
 function MemberDrawer({ owner, data, member, opener, onClosed }: { owner: BookkeepingOwner; data: Members; member?: Member; opener: HTMLElement; onClosed: () => void }) {
   const housing = data.kind === "housing"

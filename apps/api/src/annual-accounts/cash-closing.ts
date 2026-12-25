@@ -1,6 +1,6 @@
 import type { ReportDocument } from '../common/report-output';
 import type { ClosingDates } from '../deadlines/rules';
-import type { EuerForm, TenDayNote } from '../euer/form';
+import { openAccountsText, type EuerForm, type TenDayNote } from '../euer/form';
 import type {
   Activity,
   CapitalKind,
@@ -107,6 +107,8 @@ export interface CharityYear {
   /** Receipts including VAT, all spheres. */
   income: number;
   business: number;
+  /** Of it receipts for supplies, for § 64 Abs. 3 AO. */
+  receipts: number;
   business_expense: number;
   purpose: number;
   unassigned: number;
@@ -134,6 +136,8 @@ export interface CharityFacts {
   free_reserve_exceeded: number;
   /** Funds that should have been spent by the end of the year. */
   overdue_funds: number;
+  /** Small enough to use its funds without a time limit. */
+  funds_exempt: boolean;
   overdue_plans: number;
   /** Kassenbericht. */
   report: ReportDocument;
@@ -293,10 +297,7 @@ export function composeCashClosing(facts: CashFacts): CashClosing {
         `Für ${period.year} ist die Anlage EÜR noch nicht hinterlegt.`,
       );
     if (form?.open.length)
-      missing(
-        'euer_accounts_open',
-        `Ohne Zeile in der Anlage EÜR: ${form.open.map((a) => `${a.account} ${a.name}`).join(', ')}.`,
-      );
+      missing('euer_accounts_open', openAccountsText(form.open));
     if (facts.entries === null)
       missing(
         'euer_entries',

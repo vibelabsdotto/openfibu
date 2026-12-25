@@ -1,9 +1,13 @@
 import { randomUUID } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { DatabaseService } from './database.service';
 import { loadMigrationLineages } from './migration-lineage';
 import { devTestDatabaseUrl } from './testing/dev-database';
 
-/** Migrated, test-owned schema inside the local development database. */
+/** Migrated, test-owned schema inside the local development database, and an
+ * own directory as document storage. */
 export async function openTestSchema(prefix: string) {
   const target = devTestDatabaseUrl();
   const schema = `${prefix}_${randomUUID().replaceAll('-', '')}`;
@@ -13,7 +17,14 @@ export async function openTestSchema(prefix: string) {
   const url = new URL(target);
   url.searchParams.set('options', `-c search_path=${schema}`);
   const db = new DatabaseService(url.toString());
+  const files = await mkdtemp(join(tmpdir(), 'openfibu-test-'));
+  const { DOCUMENT_STORAGE, UPLOAD_DIR } = process.env;
+  Object.assign(process.env, { DOCUMENT_STORAGE: 'local', UPLOAD_DIR: files });
   const close = async () => {
+    for (const [key, value] of Object.entries({ DOCUMENT_STORAGE, UPLOAD_DIR }))
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    await rm(files, { recursive: true, force: true });
     await db.onModuleDestroy();
     await admin.pool.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
     await admin.onModuleDestroy();
@@ -33,5 +44,5 @@ export async function openTestSchema(prefix: string) {
     await close();
     throw error;
   }
-  return { db, close };
+  return { db, files, close };
 }

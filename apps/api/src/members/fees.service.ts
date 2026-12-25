@@ -109,7 +109,7 @@ const DEBTOR = {
 
 const runNumber = (id: string) => `BL-${id.slice(0, 8).toUpperCase()}`;
 const itemNumber = (item: ItemRow) =>
-  `${runNumber(item.run_id)}-${item.id.slice(0, 4).toUpperCase()}`;
+  `${runNumber(item.run_id)}-${item.id.replaceAll('-', '').slice(0, 12).toUpperCase()}`;
 
 /** Members or co-owners, their fees and what is still open. */
 @Injectable()
@@ -330,6 +330,17 @@ export class FeesService {
         (m) =>
           m.fee_amount === null && (!m.left_on || m.left_on >= dto.period_from),
       ).length;
+      const later = members.filter(
+        (m) =>
+          m.fee_amount !== null &&
+          (!m.joined_on || m.joined_on <= dto.period_to) &&
+          (!m.left_on || m.left_on >= dto.period_from) &&
+          !items.some((i) => i.partner.id === m.id),
+      ).length;
+      if (later)
+        warnings.push(
+          `${later} ${later === 1 ? role.label : role.label_plural} nicht enthalten, weil in diesem Zeitraum kein Beitrag beginnt. Ein Jahresbeitrag beginnt im Januar oder mit dem Beitritt.`,
+        );
       if (without)
         warnings.push(
           `${without} ${without === 1 ? role.label : role.label_plural} ohne Beitrag.`,
@@ -357,11 +368,25 @@ export class FeesService {
       const plans = new Map<string, string>();
       for (const id of new Set(overlapping.map((o) => o.plan_id)))
         if (id) plans.set(id, (await this.community.row(id, exec)).kind);
-      const clash = overlapping.find((o) =>
-        statement
-          ? o.plan_id === plan.id
-          : !!o.plan_id && plans.get(o.plan_id) === 'budget',
-      );
+      // One year is settled once, whatever the version and the period.
+      if (statement) {
+        const settled = (
+          await exec.execute(sql`select r.label from fee_runs r
+            join community_plans p on p.tenant_id = r.tenant_id and p.id = r.plan_id
+            where r.tenant_id = ${tenantId()} and r.status <> 'reversed'
+              and p.kind = 'statement' and p.year = ${plan.year}`)
+        ).rows[0] as { label: string } | undefined;
+        if (settled)
+          throw new ConflictException({
+            error: 'fee_run_overlaps',
+            message: `Für die Abrechnung ${year} gibt es schon „${settled.label}“. Nimm diesen Lauf zuerst zurück.`,
+          });
+      }
+      const clash =
+        !statement &&
+        overlapping.find(
+          (o) => !!o.plan_id && plans.get(o.plan_id) === 'budget',
+        );
       if (clash)
         throw new ConflictException({
           error: 'fee_run_overlaps',
@@ -438,7 +463,8 @@ export class FeesService {
           message:
             preview.kind === 'housing'
               ? 'Für diesen Zeitraum ist nichts offen.'
-              : 'Trage zuerst bei den Mitgliedern einen Beitrag ein.',
+              : (preview.warnings[0] ??
+                'Trage zuerst bei den Mitgliedern einen Beitrag ein.'),
         });
       const id = randomUUID();
       const actor = currentTenant().email;
@@ -730,6 +756,11 @@ export class FeesService {
       for (const item of items) {
         const amount = Number(item.amount);
         if (amount === 0) continue;
+        if ((await this.liveBookings(tx, item, true)).length)
+          throw new ConflictException({
+            error: 'payment_partly_reversed',
+            message: `Von der alten Zahlung von ${item.name} ist noch ein Teil gebucht. Storniere zuerst alle Buchungen mit der Belegnummer ${itemNumber(item)}.`,
+          });
         const common = {
           debit: account,
           date,
@@ -1020,9 +1051,12 @@ export class FeesService {
       income = s.erloese.total;
       expenses = s.aufwendungen.total;
     } else {
-      const { totals } = await this.euer.getEuer(y);
-      income = totals.einnahmen;
-      expenses = totals.ausgaben;
+      // Expenses carry a minus here; VAT and the like are in `sonstige`.
+      const { totals, sonstige } = await this.euer.getEuer(y);
+      const other = (sign: 1 | -1) =>
+        sonstige.reduce((n, l) => n + Math.max(0, sign * l.amount), 0);
+      income = totals.einnahmen + other(1);
+      expenses = -totals.ausgaben + other(-1);
     }
     const result = income - expenses;
     const allowance = toMinor(state.form.corporate_tax_allowance);

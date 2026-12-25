@@ -10,6 +10,7 @@ import {
 } from '../common/tax-cases';
 import { tenantId } from '../common/tenant';
 import { textArray } from '../common/sql-arrays';
+import { evidenceStatusSql } from './booking-states';
 import { inspectNoVatPurchases, validTaxComponents } from './no-vat-purchase';
 import {
   assertWorkflowRecordActive,
@@ -77,20 +78,8 @@ async function readSources(
 /** Read-only, no locks and no guessed accounts. Only the persisted same-tenant
  * source is authoritative; supplied display/account metadata is never trusted.
  * Evidence and period admission remain the transaction-bound posting gate's job.
+ * The caller already knows the bookings to be active.
  */
-export async function inspectTaxComponents(
-  tx: DbExecutor,
-  tenant: string,
-  source: Source,
-): Promise<TaxComponentInspection> {
-  await assertWorkflowRecordActive(tx, 'booking', source.id);
-  const [inspection] = (
-    await inspectActiveTaxComponents(tx, tenant, [source.id])
-  ).values();
-  return inspection;
-}
-
-/** The same decision for many bookings the caller already knows to be active. */
 export async function inspectActiveTaxComponents(
   tx: DbExecutor,
   tenant: string,
@@ -172,7 +161,7 @@ export async function inspectActiveTaxComponents(
 }
 
 /** Preview-only: accept a draft source whose lock-time component plan is clean.
- * Persisted legs materialize at lock; the same `inspectTaxComponents` planner
+ * Persisted legs materialize at lock; the same `inspectActiveTaxComponents` planner
  * that gates `inspectPosting` decides. Genuinely broken drafts stay invalid
  * (blocker, excluded from totals). Never throws: fail closed.
  */
@@ -238,9 +227,12 @@ async function verifyComponents(
   sourceIds: readonly string[],
 ) {
   if (!sourceIds.length) return;
-  const result = await tx.execute(sql`select id from bookings b
-    where tenant_id=${tenant} and id=any(${textArray(sourceIds)}::uuid[])
-      and booking_evidence_status(b)<>'missing'`);
+  const result = await tx.execute(
+    sql`select id from ${evidenceStatusSql(
+      tenant,
+      sql`select unnest(${textArray(sourceIds)}::uuid[])`,
+    )} s where status<>'missing'`,
+  );
   const proven = new Set(
     (result.rows as Array<{ id: string }>).map((r) => r.id),
   );
@@ -284,9 +276,12 @@ export async function writeTaxComponents(
     await assertWorkflowRecordActive(tx, 'booking', id);
   const inspections = await inspectActiveTaxComponents(tx, tenant, sourceIds);
   const stored = await readComponents(tx, tenant, sourceIds);
-  const missingEvidence =
-    await tx.execute(sql`select id from bookings b where tenant_id=${tenant}
-    and id=any(${textArray(sourceIds)}::uuid[]) and booking_evidence_status(b)='missing'`);
+  const missingEvidence = await tx.execute(
+    sql`select id from ${evidenceStatusSql(
+      tenant,
+      sql`select unnest(${textArray(sourceIds)}::uuid[])`,
+    )} s where status='missing'`,
+  );
   const unproven = new Set(
     (missingEvidence.rows as Array<{ id: string }>).map((row) => row.id),
   );

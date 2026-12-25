@@ -37,7 +37,8 @@ export const invoiceTaxSupplements = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .default(sql`clock_timestamp()`),
-    finalizedPdfB64: text('finalized_pdf_b64').notNull(),
+    /** Only files from before 0080 that `files-move` has not moved yet. */
+    finalizedPdfB64: text('finalized_pdf_b64'),
     pdfSha256: text('pdf_sha256').notNull(),
     voluntary: boolean('voluntary').notNull(),
   },
@@ -76,10 +77,6 @@ export const invoiceTaxSupplements = pgTable(
     check(
       'invoice_tax_supplements_pdf_sha256_check',
       sql`${t.pdfSha256} ~ '^[a-f0-9]{64}$'`,
-    ),
-    check(
-      'invoice_tax_supplements_finalized_pdf_b64_check',
-      sql`length(${t.finalizedPdfB64})>0`,
     ),
   ],
 );

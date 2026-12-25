@@ -35,7 +35,7 @@ const INCOME_2026: readonly LineRule[] = [
     line: 16,
     code: '103',
     title: 'Umsatzsteuerfreie und nicht umsatzsteuerbare Betriebseinnahmen',
-    accounts: ['4100', '4120', '4336', '4970', '4975', '7000', '7100'],
+    accounts: ['4100', '4120', '4336', '4840', '4970', '4975', '7000', '7100'],
   },
   {
     line: 17,
@@ -87,6 +87,12 @@ const EXPENSES_2026: readonly LineRule[] = [
     code: '120',
     title: 'Ausgaben für eigenes Personal',
     accounts: ['6020', '6024', '6027', '6100', '6110', '6120', '6130'],
+  },
+  {
+    line: 32,
+    code: '136',
+    title: 'AfA auf Grundstücke und grundstücksgleiche Rechte',
+    accounts: ['6221'],
   },
   {
     line: 33,
@@ -177,7 +183,7 @@ const EXPENSES_2026: readonly LineRule[] = [
     line: 57,
     code: '234',
     title: 'Übrige Schuldzinsen',
-    accounts: ['7310', '7316'],
+    accounts: ['7300', '7310', '7316', '7320'],
   },
   {
     line: 58,
@@ -195,7 +201,7 @@ const EXPENSES_2026: readonly LineRule[] = [
     line: 61,
     code: '183',
     title: 'Übrige unbeschränkt abziehbare Betriebsausgaben',
-    accounts: ['6300', '6643', '6850', '6855', '6880'],
+    accounts: ['6300', '6643', '6850', '6855', '6860', '6880', '6960', '7355'],
   },
   {
     line: 64,
@@ -228,7 +234,28 @@ const EXPENSES_2026: readonly LineRule[] = [
 /** Payments to and refunds from the tax office. */
 export const VAT_OFFICE_ACCOUNTS = ['3820', '3830', '3840', '3841'];
 /** Depreciation is an expense without a payment (§ 4 Abs. 3 Satz 3 EStG). */
-export const DEPRECIATION_ACCOUNTS = ['6220', '6222', '6225', '6226'];
+export const DEPRECIATION_ACCOUNTS = [
+  '6220',
+  '6221',
+  '6222',
+  '6225',
+  '6226',
+  '6260',
+];
+/** Where the bookings of an account without a line belong. */
+const OTHER_ACCOUNT: Readonly<Record<string, string>> = {
+  '4200': '4400, 4300 oder 4185',
+  '4960': 'das Konto der ursprünglichen Einnahme',
+  '6028':
+    '2100 bis 2179 als Entnahme. Den Betrag beim Gesellschafter als Vorab eintragen',
+  '6225': '6221 für Gebäude oder 6222 für Fahrzeuge',
+  '6630': '6600 für Werbung oder 6845, wenn nicht abziehbar',
+};
+/** What to do with accounts the form has no line for. */
+export const openAccountsText = (
+  open: ReadonlyArray<{ account: string; name: string }>,
+): string =>
+  `Ohne Zeile in der Anlage EÜR: ${open.map((a) => `${a.account} ${a.name}${OTHER_ACCOUNT[a.account] ? ` (umbuchen auf ${OTHER_ACCOUNT[a.account]})` : ''}`).join(', ')}. Buche sie auf ein Konto um, das nur eine Art von Einnahmen oder Ausgaben enthält.`;
 
 interface Amount {
   account: string;
@@ -393,7 +420,7 @@ export function tenDayNotes(
         amount: m.amount,
         amount_eur: toEur(m.amount),
         belongs_to: belongs,
-        message: `Diese ${kind} gehört ins Jahr ${belongs}, wenn sie zwischen dem 1. und 10. Januar auch fällig war (§ 11 EStG).`,
+        message: `Diese ${kind} gehört ins Jahr ${belongs}, wenn sie bis zum 10. Januar fällig war (§ 11 EStG). Fällt der 10. Januar auf ein Wochenende, zählt trotzdem der 10. Januar.`,
       };
     });
 }

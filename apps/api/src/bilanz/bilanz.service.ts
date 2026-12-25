@@ -1,7 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { resolveNoVatComponentValidity } from '../bookings/no-vat-purchase';
-import { inspectTaxComponents } from '../bookings/tax-components';
+import { inspectActiveTaxComponents } from '../bookings/tax-components';
 import { DatabaseService } from '../database/database.service';
 import { NEUTRAL_ACCOUNT_NUMBERS } from '../common/neutral-accounts';
 import { tenantId } from '../common/tenant';
@@ -102,6 +102,20 @@ interface SideSums {
   haben: number;
 }
 
+/** Import polarity is resolved outside the report period, including reversal
+ * chains. Every generation inherits the root's direction. Tenant scope on both
+ * branches prevents a foreign legacy reference affecting signs. */
+const importDirectionsSql = (tenant: string) =>
+  sql`recursive import_directions as (
+      select id, case when amount < 0 then -1 else 1 end as direction
+      from bookings
+      where tenant_id = ${tenant} and posting_kind = 'import' and reversal_of is null
+      union all
+      select b.id, d.direction
+      from bookings b join import_directions d on b.reversal_of = d.id
+      where b.tenant_id = ${tenant} and b.posting_kind = 'import'
+    )`;
+
 @Injectable()
 export class BilanzService {
   constructor(private readonly databaseService: DatabaseService) {}
@@ -129,18 +143,7 @@ export class BilanzService {
     if (from) conds.push(sql`b.booking_date >= ${from}`);
     if (to) conds.push(sql`b.booking_date <= ${to}`);
     const res = await this.db.execute(
-      // Resolve import polarity outside the report period, including reversal
-      // chains. Every generation inherits the root's direction. Tenant scope
-      // on both branches prevents a foreign legacy reference affecting signs.
-      sql`with recursive import_directions as (
-          select id, case when amount < 0 then -1 else 1 end as direction
-          from bookings
-          where tenant_id = ${tid} and posting_kind = 'import' and reversal_of is null
-          union all
-          select b.id, d.direction
-          from bookings b join import_directions d on b.reversal_of = d.id
-          where b.tenant_id = ${tid} and b.posting_kind = 'import'
-        )
+      sql`with ${importDirectionsSql(tid)}
         select b.id, b.booking_date, b.coa_id, b.counter_coa_id, b.amount, b.tax_amount,
           ${taxSourceColumns}, b.posting_kind, b.status, b.currency, b.document_number,
           b.notes, b.reversal_of, coalesce(d.direction, 1) as import_direction
@@ -203,6 +206,17 @@ export class BilanzService {
       for (const reason of new Set(reasons))
         issues.push({ booking_id: str(row.id), reason });
     };
+    const plans = await inspectActiveTaxComponents(
+      this.db,
+      tenantId(),
+      draftSources
+        .filter(
+          (row) =>
+            row.currency === 'EUR' &&
+            ['manual', 'import'].includes(str(row.posting_kind)),
+        )
+        .map((row) => str(row.id)),
+    );
     for (const row of rows) {
       if (row.status !== 'draft') continue;
       if (
@@ -233,9 +247,10 @@ export class BilanzService {
       )
         reasons.push('draft_accounts_required');
       if (num(row.amount) === 0) reasons.push('draft_amount_required');
-      const plan = ['manual', 'import'].includes(str(row.posting_kind))
-        ? await inspectTaxComponents(this.db, tenantId(), { id: str(row.id) })
-        : { components: [], blocking_issues: [] };
+      const plan = plans.get(str(row.id)) ?? {
+        components: [],
+        blocking_issues: [],
+      };
       reasons.push(...plan.blocking_issues.map((issue) => issue.code));
       const components = storedComponents.filter(
         (component) => component.tax_source_booking_id === row.id,
@@ -310,6 +325,26 @@ export class BilanzService {
     return { rows: projected, issues };
   }
 
+  /** Accounts and signed amounts only, all a trial balance needs. */
+  private async movements(from?: string, to?: string) {
+    const tid = tenantId();
+    const res = await this.db.execute<{
+      coa_id: string | null;
+      counter_coa_id: string | null;
+      amount: string;
+      currency: string | null;
+      posting_kind: string;
+      import_direction: number;
+    }>(sql`with ${importDirectionsSql(tid)}
+      select b.coa_id, b.counter_coa_id, b.amount, b.currency, b.posting_kind,
+        coalesce(d.direction, 1) as import_direction
+      from bookings b left join import_directions d on d.id = b.id
+      where b.tenant_id = ${tid} and b.type = 'entry' and b.status in ('posted', 'reversed')
+        ${from ? sql`and b.booking_date >= ${from}` : sql``}
+        ${to ? sql`and b.booking_date <= ${to}` : sql``}`);
+    return res.rows;
+  }
+
   private async coa(): Promise<CoaRow[]> {
     const res = await this.db.execute<CoaRow>(
       sql`select id, number, name from chart_of_accounts where tenant_id = ${tenantId()} order by number asc`,
@@ -329,7 +364,7 @@ export class BilanzService {
     skippedForeign: number;
   }> {
     const [rows, coaRows] = await Promise.all([
-      this.legs(from, to),
+      this.movements(from, to),
       this.coa(),
     ]);
     const idToNumber = new Map<string, string>();

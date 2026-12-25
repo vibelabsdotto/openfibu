@@ -67,10 +67,14 @@ export const spheresOf = (
   scheme === 'charitable' ? SPHERES : separateSpheres(members);
 
 const EUR = 10_000;
-/** § 64 Abs. 3 AO: receipts including VAT, all taxable businesses together. */
-export const BUSINESS_LIMIT = 50_000 * EUR;
+/** § 64 Abs. 3 AO: receipts including VAT, all taxable businesses together.
+ * Both limits were raised for 2026 (Steueränderungsgesetz 2025, BGBl. 2025 I
+ * Nr. 363). */
+export const businessLimit = (year: number): number =>
+  (year >= 2026 ? 50_000 : 45_000) * EUR;
 /** § 55 Abs. 1 Nr. 5 Satz 4 AO: yearly receipts of the whole body. */
-export const TIMELY_USE_LIMIT = 100_000 * EUR;
+export const timelyUseLimit = (year: number): number =>
+  (year >= 2026 ? 100_000 : 45_000) * EUR;
 
 export interface SphereFact {
   sphere: Sphere | null;
@@ -105,6 +109,23 @@ export function sphereTotals(facts: readonly SphereFact[]): YearTotals {
     }
   return totals;
 }
+
+/** Not receipts for a supply (AEAO zu § 64 Abs. 3): private use, sale of fixed
+ * assets, released provisions, insurance payments, grants and allowances. */
+export const NO_RECEIPT = '^(46[0-8]|484[4-9]|485|49[0-3]|497|498[0-2])';
+/** Taxable receipts for the limit of § 64 Abs. 3 AO. Refunded VAT does not
+ * count either. */
+export const businessReceipts = (
+  facts: readonly (SphereFact & { account: string })[],
+): number =>
+  sphereTotals(
+    facts.filter(
+      (f) =>
+        f.sphere === 'business' &&
+        /^[47]/.test(f.account) &&
+        !new RegExp(NO_RECEIPT).test(f.account),
+    ),
+  ).business.income;
 
 /** Both limits are met up to and including the amount. */
 export function limitState(amount: number, limit: number) {
@@ -306,7 +327,7 @@ export function useOfFunds(years: readonly FundsYear[]): UseOfFundsYear[] {
         overdue: y.year >= o.year + 2,
       })),
       open_total: open.reduce((sum, o) => sum + o.amount, 0),
-      exempt: t.total.income <= TIMELY_USE_LIMIT,
+      exempt: t.total.income <= timelyUseLimit(y.year),
     };
   });
 }

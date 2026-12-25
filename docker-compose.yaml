@@ -17,6 +17,32 @@ services:
     healthcheck:
       disable: true
 
+  # Run by hand after the first deployment with migration 0080, see
+  # deploy/README.md. Never started by "up".
+  files-move:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    image: ${DB_UPGRADE_IMAGE:-qbusvlruwvw95dpgewerks9p:pr}
+    profiles: [tools]
+    entrypoint: ["node", "apps/api/dist/scripts/files-move.js"]
+    command: []
+    environment:
+      NODE_ENV: production
+      MIGRATION_DATABASE_URL: postgresql://va_accounting_owner@127.0.0.1:5432/vibeaccounting
+      DOCUMENT_STORAGE: ${DOCUMENT_STORAGE:-r2}
+      UPLOAD_DIR: /data/uploads
+      R2_ENDPOINT: ${R2_ENDPOINT:-}
+      R2_BUCKET: ${R2_BUCKET:-}
+      R2_ACCESS_KEY_ID: ${R2_ACCESS_KEY_ID:-}
+      R2_SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY:-}
+    network_mode: "${MIGRATION_NETWORK_MODE:-container:yw7osvmcoktd74dmnurskh4f}"
+    volumes:
+      - accounting-data:/data
+    restart: "no"
+    healthcheck:
+      disable: true
+
   api:
     build:
       context: .

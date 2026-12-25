@@ -45,6 +45,26 @@ ACCOUNTING_DEPLOY_ENV=/geschuetzter/pfad/production.env sh deploy/update-api.sh
 
 Die Env-Datei nur für den Betreiber lesbar halten. Optional setzt `ACCOUNTING_COMPOSE_PROJECT` einen installationsspezifischen Projektnamen. Das Script baut vor der Unterbrechung, stoppt die alte API, prüft den Stopp und erzeugt den Migrationsjob bei jedem Update neu. `--no-build --pull never` bindet den Start an die zuvor gebauten Images. Der Start wartet auf die API-Bereitschaft. Ein bloßes `docker compose up` ersetzt diesen Upgrade-Ablauf nicht, da es die alte API nicht zwingend vor der Migration stoppt.
 
+## Dateien aus der Datenbank umziehen
+
+Ab Migration `0080_files_in_document_storage` liegen Dateien nur noch im Dokumentenspeicher. Für eine Installation mit älteren Daten gilt diese Reihenfolge:
+
+1. **Sichern**, Datenbank und Dokumentenspeicher vom selben Zeitpunkt.
+2. **Migration** mit `db-upgrade`. Sie ändert nur das Schema und löscht keine Dateien.
+3. **Neue API** starten. Sie liest beide Formen.
+4. **Umzug** ansehen und ausführen:
+
+   ```sh
+   docker compose --file docker-compose.yaml --env-file .env run --rm files-move --dry-run
+   docker compose --file docker-compose.yaml --env-file .env run --rm files-move
+   ```
+
+Der Umzug legt jede Datei in den Speicher, liest sie einmal zurück, vergleicht den Hash und leert erst danach die Kopie in der Datenbank. Der letzte Schritt nimmt dieselben Kopien aus dem Protokoll. Dort verschwindet nur der Dateiinhalt; Akteur, Zeit, Aktion, Prüfsummen und alle anderen Angaben bleiben. Je Mandant und Schritt hält ein eigener Protokolleintrag `files.move` Anzahl und Größe fest. Abbrechen und Wiederholen ist jederzeit möglich. Was nicht zu seiner Prüfsumme passt, bleibt stehen, erscheint unter `problems` und beendet den Lauf mit Exitcode 2. Festgehaltene Abschlüsse werden nie umgeschrieben; `frozen_snapshots` nennt nur, wie viele Dateien darin liegen.
+
+Den Speicherplatz gibt PostgreSQL erst nach `VACUUM FULL` an das Betriebssystem zurück. Das sperrt die Tabellen und gehört in ein Wartungsfenster.
+
+**Weg zurück:** Zwischen Migration und Umzug können Zeilen der neuen API schon auf den Speicher verweisen. Die alte API kann diese Dateien nicht lesen und startet mit dem neuen Migrationsstand nicht. Zurück geht es nur mit der Sicherung aus Schritt 1, und zwar Datenbank und Speicher zusammen.
+
 ## Betrieb mit Coolify
 
 Die API-Ressource verwendet den Git-Build-Pack `dockercompose`, `/docker-compose.yaml` und **Raw Compose**. Web und Datenbank sind eigene Ressourcen. Raw Compose ist notwendig, weil Coolify im normalen Compose-Modus seine vollständige `.env` in jeden Dienst einbindet. Das würde die getrennte Credential-Zuweisung aufheben.

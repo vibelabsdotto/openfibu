@@ -561,6 +561,20 @@
       "when": 1798168284221,
       "tag": "0079_gross_tax_amount",
       "breakpoints": true
+    },
+    {
+      "idx": 80,
+      "version": "7",
+      "when": 1798226654721,
+      "tag": "0080_files_in_document_storage",
+      "breakpoints": true
+    },
+    {
+      "idx": 81,
+      "version": "7",
+      "when": 1798227544696,
+      "tag": "0081_gross_tax_rounded_once",
+      "breakpoints": true
     }
   ]
 }

@@ -26,6 +26,7 @@ import {
   type CashYear,
 } from "@/lib/annual-closing"
 import type { BookkeepingOwner } from "@/lib/bookkeeping-api"
+import { parseNumber } from "@/lib/company-setup"
 import { createDocument } from "@/lib/document-api"
 import { documentFileIssue } from "@/lib/documents"
 import { ebilanzQuery } from "@/lib/closing-queries"
@@ -104,7 +105,7 @@ type Draft = Record<string, string | boolean>
 
 function answerText(question: AnnualQuestion, value: AnswerValue | undefined): string | boolean {
   if (value === undefined) return ""
-  return question.type === "amount" && typeof value === "number" ? euroText(value) : typeof value === "number" ? String(value) : value
+  return question.type === "amount" && typeof value === "number" ? euroText(value) : typeof value === "number" ? String(value).replace(".", ",") : value
 }
 
 function QuestionsForm({ data, group, ...props }: FormProps & { group: "shareholders" | "other" | "all" }) {
@@ -133,8 +134,8 @@ function QuestionsForm({ data, group, ...props }: FormProps & { group: "sharehol
         if (amount === null) return `${question.label}: Bitte einen Betrag wie 1.234,50 eintragen.`
         answers[key] = amount
       } else if (typeof value === "string" && question?.type === "number") {
-        const number = Number(value.replace(",", "."))
-        if (!Number.isFinite(number)) return `${question.label}: Bitte eine Zahl eintragen.`
+        const number = parseNumber(value)
+        if (number === null) return `${question.label}: Bitte eine Zahl eintragen.`
         answers[key] = number
       } else answers[key] = typeof value === "string" ? value.trim() : value
     }
@@ -165,7 +166,7 @@ function QuestionsForm({ data, group, ...props }: FormProps & { group: "sharehol
                   : <Input id={field} type={q.type === "date" ? "date" : "text"} inputMode={q.type === "amount" ? "decimal" : q.type === "number" ? "decimal" : undefined}
                     className={q.type === "text" ? undefined : "sm:max-w-48"} placeholder={q.type === "amount" ? "0,00" : undefined} value={String(value)} onChange={(event) => set(q.key, event.target.value)} />}
             {q.hint && <FieldDescription>{q.hint}</FieldDescription>}
-            {proposed !== null && value === "" && <Button type="button" variant="outline" size="sm" className="h-auto min-h-8 w-fit max-w-full whitespace-normal text-left" onClick={() => set(q.key, proposed)}>Aus dem Vorjahr: {String(proposed)}</Button>}
+            {proposed !== null && value === "" && <Button type="button" variant="outline" size="sm" className="h-auto min-h-8 w-fit max-w-full whitespace-normal text-left" onClick={() => set(q.key, proposed)}>{q.key === "tax_number" ? "Übernehmen" : "Aus dem Vorjahr"}: {String(proposed)}</Button>}
             {q.detail && value === true && <div className="flex flex-col gap-2">
               <FieldLabel htmlFor={`${field}-detail`}>{q.detail}</FieldLabel>
               <Textarea id={`${field}-detail`} rows={2} value={String(draft[`${q.key}_detail`])} onChange={(event) => set(`${q.key}_detail`, event.target.value)} />

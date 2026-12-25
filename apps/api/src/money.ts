@@ -216,6 +216,18 @@ export function taxFromGross(grossMinor: number, ratePct: number): number {
   return safeNumber(g - net);
 }
 
+/** Steuer aus dem Brutto in vollen Cents, nur einmal gerundet. */
+export function taxCentsFromGross(grossMinor: number, ratePct: number): number {
+  const rateHundredths = taxRateHundredths(ratePct);
+  const cent = 10n ** BigInt(SCALE - 2);
+  return safeNumber(
+    divHalfUp(
+      minorInteger(grossMinor) * rateHundredths,
+      (10000n + rateHundredths) * cent,
+    ) * cent,
+  );
+}
+
 /** Brutto = Netto + Steuer (auf Netto). */
 export function grossFromNet(netMinor: number, ratePct: number): number {
   return safeNumber(

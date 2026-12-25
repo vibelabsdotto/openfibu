@@ -43,6 +43,8 @@ export const runtimeTables: Readonly<Record<string, readonly string[]>> = {
   categories: mutable,
   chart_of_accounts: mutable,
   documents: mutable,
+  // Files OpenFibu made itself: written once, never changed or removed.
+  stored_files: append,
   number_ranges: mutable,
   assets: mutable,
   asset_depreciations: lockableAppend,

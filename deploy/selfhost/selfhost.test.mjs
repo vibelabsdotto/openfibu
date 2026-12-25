@@ -48,7 +48,7 @@ test('the administrator and owner logins never reach the API', (t) => {
   const holders = (key) => Object.keys(services)
     .filter((name) => JSON.stringify(services[name]).includes(secret(key))).sort();
   assert.deepEqual(holders('POSTGRES_PASSWORD'), ['db-roles', 'postgres']);
-  assert.deepEqual(holders('DB_OWNER_PASSWORD'), ['db-roles', 'db-upgrade']);
+  assert.deepEqual(holders('DB_OWNER_PASSWORD'), ['db-roles', 'db-upgrade', 'files-move']);
   assert.deepEqual(holders('DB_RUNTIME_PASSWORD'), ['api', 'db-roles', 'invite']);
   assert.equal(services.api.depends_on['db-upgrade'].condition, 'service_completed_successfully');
 

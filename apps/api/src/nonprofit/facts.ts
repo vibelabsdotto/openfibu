@@ -1,5 +1,9 @@
 import { sql } from 'drizzle-orm';
-import { classifyAccount, isLiquidAccount } from '../common/account-class';
+import {
+  classifyAccount,
+  isLiquidAccount,
+  TRANSIT_ACCOUNTS,
+} from '../common/account-class';
 import type { DbExecutor } from '../common/audit';
 import { isPairedReverseCharge, isWithheldInterest } from '../common/tax-cases';
 import { tenantId } from '../common/tenant';
@@ -64,7 +68,7 @@ const GROSS_KINDS = new Set([
 
 /**
  * All income, expenses and purchases of a period with their sphere.
- * `cash` follows the EÜR rule (only movements of bank and cash accounts);
+ * `cash` follows the EÜR rule (only movements of bank, cash and transit);
  * otherwise the income statement decides. Drafts are included and marked,
  * separate VAT rows are not: the main row carries the gross amount.
  */
@@ -110,7 +114,10 @@ export async function ledgerFacts(
     (banks.rows as { skr_account: string }[]).map((b) => b.skr_account),
   );
   const isCash = (number: string | null) =>
-    !!number && (liquid.has(number) || isLiquidAccount(number));
+    !!number &&
+    (liquid.has(number) ||
+      isLiquidAccount(number) ||
+      (cash && TRANSIT_ACCOUNTS.includes(number)));
   const facts: LedgerFact[] = [];
   const unsupported: string[] = [];
   for (const row of res.rows as Row[]) {

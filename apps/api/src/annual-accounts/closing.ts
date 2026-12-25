@@ -1,3 +1,4 @@
+import { taxOfficeNumber } from './tax-number';
 import type { AccountMovement } from '../appropriations/capital-development';
 import { requiredReserve } from '../appropriations/compute';
 import {
@@ -89,7 +90,12 @@ import {
 import { closingEBilanz, type ClosingReport } from './xbrl';
 import { formEBilanz, type FormReport } from './xbrl/from-forms';
 import { taxonomyFor } from './xbrl/official';
-import { buildWorkList, type StoredItem, type WorkItem } from './worklist';
+import {
+  bookedShares,
+  buildWorkList,
+  type StoredItem,
+  type WorkItem,
+} from './worklist';
 
 /** One fiscal year of a company with a balance sheet from booked balances to the packages for
  * tax office and register. Pure: the same facts always give the same result,
@@ -143,6 +149,8 @@ export interface ClosingFacts {
   traits: ClosingTraits;
   /** Owners and partners with capital accounts of their own. */
   owners: ClosingOwner[];
+  /** Somebody joined or left within the year. */
+  owners_changed: boolean;
   capital_movements: AccountMovement[];
   /** Capital accounts that belong to nobody. */
   unassigned_capital: string[];
@@ -516,7 +524,13 @@ export function composeClosing(facts: ClosingFacts): AnnualClosing {
   const reserve = reserveOf(facts, statements, booked);
   const partners =
     hasPartners(traits) && !corporate
-      ? partnerIncome(taxes, facts.owners, answers, earlier)
+      ? partnerIncome(
+          taxes,
+          facts.owners,
+          answers,
+          earlier,
+          facts.owners_changed ? bookedShares(facts) : null,
+        )
       : [];
 
   const names = new Map(facts.balances.map((a) => [a.number, a.name]));
@@ -531,7 +545,7 @@ export function composeClosing(facts: ClosingFacts): AnnualClosing {
     city: company.city,
     country: 'Deutschland',
     tax_number: textOf(answers, 'tax_number'),
-    tax_office_number: textOf(answers, 'tax_office_number'),
+    tax_office_number: taxOfficeNumber(answers),
     economic_id: textOf(answers, 'economic_id'),
     business: textOf(answers, 'business'),
   };

@@ -29,9 +29,9 @@ import { EditorFeedback } from "./editor-shell"
 
 // Display mirror of the issuing checks (apps/api/src/invoices/pdf-invoice-policy.ts,
 // required-fields/validation.ts). The API stays authoritative; nothing here blocks saving.
-const TAX_NUMBER_RE = /^(?:\d{2,3}\/\d{3}\/\d{4,5}|\d{13})$/
+const TAX_NUMBER_RE = /^(?:\d{2,3}[/ ]\d{3,4}[/ ]\d{4,5}|\d{5}[/ ]\d{5}|\d{13})$/
 const VAT_ID_RE = /^DE\d{9}$/
-const taxNumberHint = "Format 123/456/78901 oder 13 Ziffern ohne Leerzeichen."
+const taxNumberHint = "So wie auf dem Steuerbescheid, zum Beispiel 123/456/78901, oder 13 Ziffern ohne Leerzeichen."
 const vatIdHint = "Format DE und 9 Ziffern, zum Beispiel DE123456789."
 
 type Check = { label: string; ok: boolean; detail?: string; optional?: boolean; upload?: boolean }

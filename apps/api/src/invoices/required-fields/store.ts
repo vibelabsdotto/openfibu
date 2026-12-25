@@ -18,13 +18,14 @@ import {
   LegalFormsService,
   today,
 } from '../../legal-forms/legal-forms.service';
-import { profileAt } from '../../legal-forms/profile';
+import { explainingProfile } from '../../legal-forms/profile';
+import { computeTotals } from '../invoice-math';
 import {
   invoiceDocumentIds,
   prepareInvoiceAttachments,
   readInvoiceAttachments,
   replaceInvoiceAttachments,
-  verifiedInvoiceAttachments,
+  checkedInvoiceAttachments,
   type AttachmentLink,
 } from '../invoice-attachments';
 import { fail, record, type InvoiceStage } from './errors';
@@ -467,7 +468,7 @@ export class RequiredFieldsStore {
     ).profiles(tx);
     return withVatProfile(
       fields,
-      profileAt(profiles, fields.issue_date ?? today()),
+      explainingProfile(profiles, fields.issue_date ?? today()),
     );
   }
   private async insertDraft(
@@ -604,11 +605,26 @@ export class RequiredFieldsStore {
         template.contact_id,
         input.seller_contact_id,
       );
-      const fields = copyTemplateToDraft(
+      let fields = copyTemplateToDraft(
         templateFields(template),
         input,
         context,
       );
+      const profiles = await new LegalFormsService(
+        this.database as DatabaseService,
+      ).profiles(tx);
+      // A template from the time of the regular tax carries no VAT any more.
+      if (
+        explainingProfile(profiles, fields.issue_date ?? today())
+          ?.vat_status === 'small_business'
+      ) {
+        const items = fields.items.map((item) => ({ ...item, tax_rate: '0' }));
+        fields = {
+          ...fields,
+          items,
+          ...computeTotals(items, fields.document_settings?.discount),
+        };
+      }
       return this.insertDraft(tx, fields, request, actor, {
         id,
         month: input.month as string,
@@ -654,7 +670,7 @@ export class RequiredFieldsStore {
               tx,
               invoiceDocumentIds(input.document_ids),
             );
-      if (attachments === undefined) await verifiedInvoiceAttachments(tx, id);
+      if (attachments === undefined) await checkedInvoiceAttachments(tx, id);
       await tx.execute(
         sql`UPDATE invoices SET contact_id=${fields.contact_id},seller_contact_id=${fields.seller_contact_id},seller_snapshot=${JSON.stringify(fields.seller_snapshot)},buyer_snapshot=${JSON.stringify(fields.buyer_snapshot)},notes=${fields.notes},issue_date=${fields.issue_date},due_date=${fields.due_date},delivery_date=${fields.delivery_date ?? null},service_period_start=${fields.service_period_start ?? null},service_period_end=${fields.service_period_end ?? null},valid_until=${fields.valid_until},payment_terms=${fields.payment_terms ? JSON.stringify(fields.payment_terms) : null},document_settings=${fields.document_settings ? JSON.stringify(fields.document_settings) : null},recipient=${fields.recipient ? JSON.stringify(fields.recipient) : null},net_total=${fields.net_total},tax_total=${fields.tax_total},gross_total=${fields.gross_total},draft_version=draft_version+1,updated_at=now() WHERE tenant_id=${tenantId()} AND id=${id}`,
       );

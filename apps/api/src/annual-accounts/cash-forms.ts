@@ -568,7 +568,7 @@ export function bodyTaxForm(
   ];
   if (charity) {
     const last = charity.years.find((y) => y.year === period.year);
-    const activity = last ? last.business + last.purpose : null;
+    const activity = last ? last.receipts + last.purpose : null;
     const above = activity === null ? null : activity > charity.business_limit;
     const benefits = yesNo(answers, 'free_benefits');
     const sport = amountOf(answers, 'sport_income');

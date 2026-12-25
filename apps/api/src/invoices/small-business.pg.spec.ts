@@ -4,20 +4,19 @@ import { join } from 'node:path';
 
 import type { AuthContext } from '../auth/auth.types';
 import { runWithTenant } from '../common/tenant';
-import { DatabaseService } from '../database/database.service';
-import { loadMigrationLineages } from '../database/migration-lineage';
+import type { DatabaseService } from '../database/database.service';
+import { openTestSchema } from '../database/pg-schema.testing';
 import { UstvaService } from '../ustva/ustva.service';
 import { LegalFormsService } from '../legal-forms/legal-forms.service';
 import { EuerService } from '../euer/euer.service';
 import { seedInvoiceParty } from './invoice-fixtures.testing';
+import { InvoiceTemplatesService } from './invoice-templates.service';
 import { InvoicesService } from './invoices.service';
-import { devTestDatabaseUrl } from '../database/testing/dev-database';
 
 /** Quote, invoice, payment and cancellation of a small business (§ 19 UStG)
  * through the real services, SQL and migrations in a test-owned schema. */
 describe('small business invoice on PostgreSQL', () => {
-  const schema = 'small_biz_' + randomUUID().replaceAll('-', '');
-  let admin: DatabaseService;
+  let close: () => Promise<void>;
   let db: DatabaseService;
   let invoices: InvoicesService;
   let ustva: UstvaService;
@@ -26,25 +25,7 @@ describe('small business invoice on PostgreSQL', () => {
   let seller: string;
 
   beforeAll(async () => {
-    const target = devTestDatabaseUrl();
-    admin = new DatabaseService(target);
-    await admin.check();
-    await admin.pool.query(`CREATE SCHEMA "${schema}"`);
-    const url = new URL(target);
-    url.searchParams.set('options', `-c search_path=${schema}`);
-    db = new DatabaseService(url.toString());
-    // The fresh lineage in journal order, exactly as the migrator applies it
-    // to an empty database. Only this schema is written.
-    const fresh = loadMigrationLineages(db.resolveMigrationDirectory()).find(
-      (lineage) => lineage.name === 'fresh',
-    );
-    for (const file of fresh!.files)
-      await db.pool.query(
-        file.sql
-          .replaceAll('"public".', `"${schema}".`)
-          .replace(/(?<![\w"])public\./g, `"${schema}".`)
-          .replaceAll("search_path TO 'public'", `search_path TO '${schema}'`),
-      );
+    ({ db, close } = await openTestSchema('small_biz'));
     invoices = new InvoicesService(db);
     ustva = new UstvaService(db);
     const tenant = randomUUID();
@@ -96,13 +77,7 @@ describe('small business invoice on PostgreSQL', () => {
     });
   }, 120000);
 
-  afterAll(async () => {
-    await db?.onModuleDestroy();
-    if (admin) {
-      await admin.pool.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
-      await admin.onModuleDestroy();
-    }
-  });
+  afterAll(async () => close?.());
 
   const as = <T>(fn: () => Promise<T>) => runWithTenant(owner, fn);
   const actor = 'owner@synthetic.invalid';
@@ -219,6 +194,91 @@ describe('small business invoice on PostgreSQL', () => {
       expect.objectContaining({ line: 12, amount: 3000000 }),
     ]);
     expect(euer.ten_day_rule).toEqual([]);
+  });
+
+  it('weist keine Steuer aus, auch nicht aus einer alten Vorlage', async () => {
+    const taxed = await as(() =>
+      invoices.create(input('100', '2026-12-01', '19'), actor),
+    );
+    await expect(
+      as(() => invoices.finalize(taxed.id, actor, { format: 'zugferd' })),
+    ).rejects.toMatchObject({
+      response: { error: 'small_business_taxed_line' },
+    });
+    const templates = new InvoiceTemplatesService(db, invoices);
+    const template = await as(() =>
+      templates.create(
+        {
+          idempotency_key: randomUUID(),
+          name: 'Beratung',
+          contact_id: customer,
+          payment_terms: {
+            kind: 'relative',
+            anchor: 'issue_date',
+            days: 14,
+          },
+          items: [
+            {
+              name: 'Beratung',
+              description: 'Beratung im Monat',
+              quantity: '1',
+              unit: 'Stk',
+              net_price_eur: '100',
+              tax_rate: '19',
+              service_period: { kind: 'month', offset: 0 },
+            },
+          ],
+        } as never,
+        actor,
+      ),
+    );
+    const copy = await as(() =>
+      templates.createDraft(
+        template.id,
+        {
+          idempotency_key: randomUUID(),
+          expected_version: template.version,
+          month: '2026-12',
+          seller_contact_id: seller,
+          issue_date: '2026-12-01',
+          delivery_date: '2026-12-01',
+        },
+        actor,
+      ),
+    );
+    expect(copy).toMatchObject({ tax_total: 0, gross_total: 1000000 });
+    expect((await setting(copy.id)).document_settings?.tax_regime).toBe(
+      'small_business',
+    );
+    // The company is completed before the invoice goes out.
+    await db.pool.query(
+      "UPDATE company_profiles SET legal_form='registered_merchant', registered_office='Potsdam' WHERE tenant_id=$1",
+      [owner.tenantId],
+    );
+    await as(() => invoices.finalize(copy.id, actor, pdf));
+    expect((await setting(copy.id)).seller_snapshot.letterhead).toContain(
+      'Sitz: Potsdam',
+    );
+    await db.pool.query(
+      "UPDATE company_profiles SET legal_form='sole_trader', registered_office='' WHERE tenant_id=$1",
+      [owner.tenantId],
+    );
+  });
+
+  it('rechnet eine Leistung vor dem ersten Stand des Profils ab', async () => {
+    const start = (day: string) =>
+      db.pool.query(
+        'UPDATE company_profiles SET valid_from=$2 WHERE tenant_id=$1',
+        [owner.tenantId, day],
+      );
+    await start('2026-12-02');
+    const created = await as(() =>
+      invoices.create(input('40', '2026-12-01'), actor),
+    );
+    expect(
+      await as(() => invoices.finalize(created.id, actor, pdf)),
+    ).toMatchObject({ status: 'final' });
+    await start('2026-01-01');
   });
 
   it('storniert eine unbezahlte Rechnung und erlaubt PDF über 250 €', async () => {

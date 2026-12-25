@@ -285,6 +285,10 @@ export const yearNote = (
         `Die Zeilen stammen aus dem Formular ${formYear}. Für ${year} sind sie noch nicht abgeglichen. Bitte die Bezeichnung im Formular ${form} vergleichen.`,
       ];
 
+const ADDRESS_HINT =
+  'Wähle in den Einstellungen unter Unternehmen einen Kontakt mit Anschrift für';
+const addressNote = (name: string) => ({ note: `${ADDRESS_HINT} ${name}.` });
+
 export const sheetIssues = (sheets: readonly FormSheet[]): TaxMissing[] =>
   sheets
     .filter((s) => s.needed)
@@ -293,7 +297,7 @@ export const sheetIssues = (sheets: readonly FormSheet[]): TaxMissing[] =>
         .filter((l) => l.status === 'missing')
         .map((l) => ({
           code: 'form_line_missing',
-          message: `${s.part}${l.line ? `, Zeile ${l.line}` : ''}: ${l.label} fehlt.`,
+          message: `${s.part}${l.line ? `, Zeile ${l.line}` : ''}: ${l.label} fehlt.${l.note?.startsWith(ADDRESS_HINT) ? ` ${l.note}` : ''}`,
         })),
     );
 
@@ -301,8 +305,8 @@ export const uniqueIssues = (issues: readonly TaxMissing[]) => [
   ...new Map(issues.map((i) => [`${i.code}|${i.message}`, i])).values(),
 ];
 
-const UNTAXED =
-  'Kein steuerpflichtiger Geschäftsbetrieb über 50.000 € Einnahmen (§ 64 Abs. 3 AO).';
+const untaxed = ({ charity }: FormInput): string =>
+  `Kein steuerpflichtiger Geschäftsbetrieb${charity ? ` über ${(charity.business_limit / 10_000).toLocaleString('de-DE')} € Einnahmen` : ''} (§ 64 Abs. 3 AO).`;
 
 /** Anlage Gem. The numbers come from the spheres of the bookings. */
 function charitySheet(input: FormInput): FormSheet {
@@ -408,6 +412,7 @@ export function profitAssessmentForm(input: FormInput): FormSet {
                 `${p.name}: Anschrift`,
                 address?.address ?? null,
                 'Stammdaten',
+                address?.address ? {} : addressNote(p.name),
               ),
               row(null, `${p.name}: Anteil am Gewinn`, p.share, 'Verteilung'),
               row(
@@ -652,9 +657,7 @@ export function corporateTaxForm(input: FormInput): FormSet {
                   'Anteilseigner: Name und Anschrift',
                   p.address ? `${p.name}, ${p.address}` : null,
                   'Stammdaten',
-                  p.address
-                    ? {}
-                    : { note: `Die Anschrift von ${p.name} fehlt.` },
+                  p.address ? {} : addressNote(p.name),
                 ),
                 row(
                   'ab 22',
@@ -698,7 +701,7 @@ export function corporateTaxForm(input: FormInput): FormSet {
       title: 'Ermittlung der Einkünfte aus Gewerbebetrieb',
       part: 'Anlage GK',
       needed: input.taxable,
-      reason: input.taxable ? 'Immer' : UNTAXED,
+      reason: input.taxable ? 'Immer' : untaxed(input),
       lines: [
         row(
           '11',
@@ -734,7 +737,7 @@ export function corporateTaxForm(input: FormInput): FormSet {
       title: 'Zu versteuerndes Einkommen',
       part: 'Anlage ZVE',
       needed: input.taxable,
-      reason: input.taxable ? 'Immer' : UNTAXED,
+      reason: input.taxable ? 'Immer' : untaxed(input),
       lines: [
         row(
           '2',

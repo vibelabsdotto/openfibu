@@ -21,6 +21,8 @@ import Link from "@/lib/navigation"
 import { useSession } from "@/lib/use-session"
 import { EditorInput, EditorSwitch } from "./editor-fields"
 import { LegalFormPicker } from "./legal-form-picker"
+import { ContactField } from "@/components/nonprofit/parts"
+import { ReportSession } from "@/components/taxes/report-session"
 import { PartnerFields } from "./partner-fields"
 import { ActivityFields, BookkeepingFields, CapitalFields, hasCapitalStep, hasReserveFields, profitMethodLabels, RegisterFields, TaxOfficeFields, VatFields, type SectionProps } from "./profile-sections"
 
@@ -273,14 +275,14 @@ function Partners({ userId, form, owner }: { userId: string; form: LegalForm; ow
           {owner && <ItemActions><Button variant="ghost" size="sm" aria-label={`${partner.name} bearbeiten`} onClick={() => setEditing({ partner, value: partnerForm(partner) })}>Bearbeiten</Button></ItemActions>}
         </Item>)}</ItemGroup>}
     </CardContent>
-    {editing && <PartnerDialog form={form} roles={roles.length ? roles : form.partner_roles} {...editing} onClose={(saved) => {
+    {editing && <PartnerDialog userId={userId} form={form} roles={roles.length ? roles : form.partner_roles} {...editing} onClose={(saved) => {
       setEditing(null)
       if (saved) void client.invalidateQueries({ queryKey: ["company", "partners"] })
     }} />}
   </Card>
 }
 
-function PartnerDialog({ form, roles, partner, value: initial, onClose }: { form: LegalForm; roles: LegalForm["partner_roles"]; partner?: CompanyPartner; value: PartnerForm; onClose: (saved: boolean) => void }) {
+function PartnerDialog({ userId, form, roles, partner, value: initial, onClose }: { userId: string; form: LegalForm; roles: LegalForm["partner_roles"]; partner?: CompanyPartner; value: PartnerForm; onClose: (saved: boolean) => void }) {
   const [value, setValue] = useState(initial)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -304,6 +306,8 @@ function PartnerDialog({ form, roles, partner, value: initial, onClose }: { form
       }}>
         {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
         <PartnerFields form={form} roles={roles} value={value} disabled={busy} dates issues={checked ? partnerIssues(value) : {}} onChange={(patch) => setValue((current) => ({ ...current, ...patch }))} />
+        <ReportSession userId={userId}>{(owner) => <ContactField owner={owner} label="Kontakt" value={value.contact_id ?? null}
+          hint="Die Anschrift für die Steuererklärung kommt aus diesem Kontakt." onChange={(contact) => setValue((current) => ({ ...current, contact_id: contact?.id ?? null }))} />}</ReportSession>
         <DialogFooter>
           {partner && <Button type="button" variant="ghost" className="sm:mr-auto" disabled={busy} onClick={() => void run(() => companyRequest(`/v1/company-partners/${partner.id}`, "DELETE"), "Entfernt")}>Entfernen</Button>}
           <Button type="button" variant="outline" disabled={busy} onClick={() => onClose(false)}>Abbrechen</Button>

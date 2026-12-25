@@ -22,6 +22,7 @@ import { toast } from "@/components/ui/toast"
 import { draftAhead } from "@/lib/ahead"
 import { RATIONALE_MAX, rationalePayload, validBankDetail, validKontierungDraft, validKontierungPreview, validRationale, type BankSuggestion, type BankTransactionDetail, type KontierungDraft, type KontierungPayload, type KontierungPreview } from "@/lib/bank-transactions"
 import { BookkeepingApiError, BookkeepingUiError, bookkeepingError, bookkeepingId, bookkeepingRequest, currentBookkeepingOwner, type BookkeepingOwner } from "@/lib/bookkeeping-api"
+import { parseNumber } from "@/lib/company-setup"
 import type { Sphere } from "@/lib/nonprofit"
 import { formatDate } from "@/lib/format"
 import { formatMoney, isIsoDate, minorInput, parseMinor } from "@/lib/invoices"
@@ -60,8 +61,10 @@ function prepare(form: FormValues, row: BankTransactionDetail, tax: DerivedTax, 
   ].filter((value): value is string => !!value)
   if (form.coaId && form.counterCoaId && !accountsReady) missing.push("Konten")
   let minor: bigint | null = null
+  // "1.000" is one thousand, as in every other amount field.
+  const amount = String(parseNumber(form.amount) ?? "")
   if (form.amount.trim()) {
-    try { minor = parseMinor(form.amount) } catch { return { error: "Gib einen positiven Betrag ein, zum Beispiel 42,00." } }
+    try { minor = parseMinor(amount) } catch { return { error: "Gib einen positiven Betrag ein, zum Beispiel 42,00." } }
     if (minor <= BigInt(0) || minor > BigInt(Number.MAX_SAFE_INTEGER)) return { error: "Der Betrag ist null, negativ oder zu groß. Korrigiere den Betrag." }
   }
   if (form.bookingDate && !isIsoDate(form.bookingDate)) return { error: "Trage ein vollständiges Buchungsdatum ein." }
@@ -74,7 +77,7 @@ function prepare(form: FormValues, row: BankTransactionDetail, tax: DerivedTax, 
   if (missing.length) return { missing }
   return {
     payload: {
-      bank_id: row.id, gross_amount_eur: form.amount.trim().replace(",", "."), coa_id: form.coaId, counter_coa_id: form.counterCoaId,
+      bank_id: row.id, gross_amount_eur: amount, coa_id: form.coaId, counter_coa_id: form.counterCoaId,
       notes: form.notes, booking_date: form.bookingDate, tax_date: tax.taxDate, document_id: form.documentId || null, posting_kind: postingKind,
       ...tax.fields,
     },

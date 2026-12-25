@@ -348,7 +348,6 @@ export class DocumentsService {
     };
     await tx.execute(sql`insert into documents(id,tenant_id,number,date,filename,path,info,kind,bytes,original_format,extracted_json,content_sha256)
       values(${id},${tenantId()},${'BANK-' + id},${date},${filename},${path},'Bankoriginal','bank_source',${bytes.length},${format},${JSON.stringify(extracted)}::jsonb,${hash})`);
-    const original = await this.verifyBankSourceOriginal(tx, id, hash);
     await writeAudit(tx, {
       actor: currentTenant().email,
       action: 'create',
@@ -362,9 +361,18 @@ export class DocumentsService {
         content_sha256: hash,
       },
     });
-    return original;
+    return {
+      document_id: id,
+      path,
+      sha256: hash,
+      bytes: bytes.length,
+      format,
+      media_type: mediaType,
+    };
   }
 
+  /** The bank document is the one that was staged. Its content was checked when
+   * it was uploaded and is checked again on download. */
   async verifyBankSourceOriginal(
     client: BankDocumentTransaction,
     documentId: string,
@@ -395,29 +403,18 @@ export class DocumentsService {
     )
       throw new ConflictException({ error: 'document_integrity_failed' });
 
-    const bytes = await readDocumentOriginal(
-      row.path ?? '',
-      tenantId(),
-      BANK_SOURCE_MAX_BYTES,
-    ).catch(() => {
+    if (!row.path)
       throw new ConflictException({ error: 'document_original_missing' });
-    });
-    if (
-      bytes.length !== Number(row.bytes) ||
-      sha256Hex(bytes) !== expectedSha256
-    )
-      throw new ConflictException({ error: 'document_integrity_failed' });
-    const format = row.original_format as BankSourceDocument['format'];
-    const mediaType = await validateBankSourceContent(bytes, format);
-    if (row.extracted_json?.media_type !== mediaType)
+    if (!row.extracted_json?.media_type)
       throw new ConflictException({ error: 'document_integrity_failed' });
     return {
       document_id: row.id,
-      path: row.path!,
+      path: row.path,
       sha256: expectedSha256,
-      bytes: bytes.length,
-      format,
-      media_type: mediaType,
+      bytes: Number(row.bytes),
+      format: row.original_format as BankSourceDocument['format'],
+      media_type: row.extracted_json
+        .media_type as BankSourceDocument['media_type'],
     };
   }
 
@@ -441,7 +438,6 @@ export class DocumentsService {
       kind: 'original',
       document_id: documentId,
     });
-    await this.verifyBankSourceOriginal(tx, documentId, expectedSha256);
   }
 
   private assertBankSourceOwner(): void {
@@ -610,9 +606,7 @@ export class DocumentsService {
         },
       });
     });
-    const result = await this.get(id);
-    await this.filePath(id);
-    return result;
+    return this.get(id);
   }
 
   async create(
@@ -685,9 +679,6 @@ export class DocumentsService {
                 'Originalspeicher nicht erreichbar. Speicherzustand vor einem erneuten Upload prüfen.',
             });
           });
-          const stored = await readDocumentOriginal(newPath);
-          if (stored.length !== incomingBytes || sha256Hex(stored) !== hash)
-            throw new ConflictException({ error: 'document_integrity_failed' });
         }
         const path = newPath ?? (file && 'path' in file ? file.path : '');
         const extractedJson = inspection

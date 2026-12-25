@@ -96,7 +96,7 @@ async function relatedSources(
       'invoice_payments', coalesce((select jsonb_agg(to_jsonb(p)||jsonb_build_object('amount',p.amount::text) order by p.id)
         from invoice_payments p where p.tenant_id=${ctx.tenant_id} and p.id in (select invoice_payment_id from events)), '[]'::jsonb),
       'journal', coalesce((select jsonb_agg(${rowJson('bookings', 'b')}||jsonb_build_object('amount',b.amount::text,'tax_amount',b.tax_amount::text) order by b.id) from journal b), '[]'::jsonb),
-      'booking_evidence', coalesce((select jsonb_agg(to_jsonb(e) order by e.id) from reviews e), '[]'::jsonb),
+      'booking_evidence', coalesce((select jsonb_agg(to_jsonb(e)-'content_base64' order by e.id) from reviews e), '[]'::jsonb),
       'document_links', coalesce((select jsonb_agg(to_jsonb(d) order by d.booking_id,d.document_id) from links d), '[]'::jsonb),
       'documents', coalesce((select jsonb_agg(${rowJson('documents', 'd')}-'path' order by d.id) from documents d
         where d.tenant_id=${ctx.tenant_id} and d.id in (
@@ -148,22 +148,14 @@ export async function readMonthlyTaxReport(
       'buyer_snapshot',buyer_snapshot,'net_total',net_total::text,'tax_total',tax_total::text,
       'gross_total',gross_total::text,'document_type',document_type,'invoice_format',invoice_format,
       'pdf_business_case',pdf_business_case,'pdf_recipient_consent',pdf_recipient_consent,
-      'finalized_pdf_b64',finalized_pdf_b64,'pdf_sha256',pdf_sha256,
-      'finalized_xml',finalized_xml,'xml_sha256',xml_sha256) as invoice
+      'pdf_sha256',pdf_sha256,'xml_sha256',xml_sha256) as invoice
       from invoices where tenant_id=${ctx.tenant_id} and id=${invoice_id}`);
     const invoice = (
       original.rows[0] as { invoice: Record<string, unknown> } | undefined
     )?.invoice;
     if (!invoice)
       throw new MonthlyServiceError('monthly_invoice_original_missing');
-    const pdf =
-      typeof invoice.finalized_pdf_b64 === 'string'
-        ? Buffer.from(invoice.finalized_pdf_b64, 'base64')
-        : Buffer.alloc(0);
-    if (
-      !pdf.length ||
-      createHash('sha256').update(pdf).digest('hex') !== invoice.pdf_sha256
-    )
+    if (!invoice.pdf_sha256)
       blocking_issues.push({
         invoice_id,
         reason: 'monthly_invoice_original_invalid',

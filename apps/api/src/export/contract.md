@@ -4,8 +4,8 @@
 
 `GET /v1/export/z3` returns the complete tenant dataset for the auditor
 (JSON bundle: data description, master data incl. history, journal,
-audit events, relationships, original documents as base64, manifest with
-SHA-256). Tenant isolation, actual global catalogs and auth exclusions
+audit events, relationships, original documents and issued files as base64,
+manifest with SHA-256). Tenant isolation, actual global catalogs and auth exclusions
 hold. The complete reviewed business-table set is `BACKUP_TABLE_ORDER`.
 Missing required tables and newly discovered tables fail closed. `quotes`
 and `quote_items` are not actual tables; quotes are rows of `invoices`
@@ -66,8 +66,10 @@ indexes stay consistent. Older bundles without these columns remain
 readable; the format ID stays `vibeaccounting-gobd-z3/2` because the change
 is additive and no existing field changes meaning.
 
-Original documents remain byte-identical base64 parts with lengths and
-SHA-256. Auth accounts/sessions/tokens are excluded.
+Original documents and issued files are read from the document storage and
+remain byte-identical base64 parts with lengths and SHA-256. The export stops
+if a file is missing or does not match its hash. Rows name files by hash;
+file columns of older versions are empty after `files-move`. Auth accounts/sessions/tokens are excluded.
 
 ## Verification scope
 

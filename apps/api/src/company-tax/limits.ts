@@ -1,6 +1,8 @@
 import type { CompanyProfile } from '../legal-forms/legal-forms.service';
 import type { TaxProperties } from '../legal-forms/profile';
 import type { LegalForm } from '../legal-forms/types';
+import { fromMinor } from '../money';
+import { businessLimit } from '../nonprofit/rules';
 
 /** Statutory limits that apply to a company. Pure functions, amounts in EUR. */
 
@@ -56,7 +58,7 @@ export interface LimitInput {
 const SMALL_BUSINESS = { previous: 25_000, current: 100_000 };
 const CASH_VAT = 800_000;
 const BOOKS = { turnover: 800_000, profit: 80_000 };
-const ECONOMIC_BUSINESS = 50_000;
+const economicLimit = (year: number) => fromMinor(businessLimit(year));
 const E_INVOICE = 800_000;
 /** §§ 267a Abs. 1, 267 Abs. 1 und 2 HGB. */
 export const SIZE_LIMITS = [
@@ -354,19 +356,19 @@ export function companyLimits(input: LimitInput): LimitItem[] {
       level:
         input.economic_receipts === null
           ? 'ok'
-          : levelOf(input.economic_receipts, ECONOMIC_BUSINESS),
+          : levelOf(input.economic_receipts, economicLimit(current.year)),
       measures: [
         {
           label: `Einnahmen ${current.year}, mit Umsatzsteuer`,
           current: input.economic_receipts,
-          limit: ECONOMIC_BUSINESS,
+          limit: economicLimit(current.year),
           unit: 'EUR',
         },
       ],
       message:
         input.economic_receipts === null
           ? 'Noch keine Buchung ist diesem Bereich zugeordnet.'
-          : `Über ${eur(ECONOMIC_BUSINESS)} fallen Körperschaftsteuer und Gewerbesteuer auf den ganzen wirtschaftlichen Betrieb an.`,
+          : `Über ${eur(economicLimit(current.year))} fallen Körperschaftsteuer und Gewerbesteuer auf den ganzen wirtschaftlichen Betrieb an.`,
       basis: '§ 64 Abs. 3 AO',
     });
   return items;
