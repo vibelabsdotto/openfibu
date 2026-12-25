@@ -42,7 +42,7 @@ export interface BookingProposal {
 }
 
 /** Accounts of the SKR04 the entries need and the seed chart may lack. */
-const NAMES: Record<string, string> = {
+export const ENTRY_ACCOUNTS: Record<string, string> = {
   '1435': 'Forderungen aus Gewerbesteuerüberzahlungen',
   '1450': 'Körperschaftsteuerrückforderung',
   '1900': 'Aktive Rechnungsabgrenzung',
@@ -55,6 +55,8 @@ const NAMES: Record<string, string> = {
   '7600': 'Körperschaftsteuer',
   '7608': 'Solidaritätszuschlag',
   '7610': 'Gewerbesteuer',
+  '7630': 'Kapitalertragsteuer 25 %',
+  '7633': 'Solidaritätszuschlag auf Kapitalertragsteuer',
   '7765': 'Einstellungen gesetzliche Rücklage',
 };
 
@@ -99,60 +101,95 @@ export interface ProposalInput {
 export const closingPrefix = (range: { year: number; part?: number }): string =>
   `JA${range.year}${range.part ? `/${range.part + 1}` : ''}-`;
 
+type Entry = Pick<
+  BookingProposal,
+  'key' | 'item' | 'title' | 'reason' | 'debit' | 'credit' | 'amount'
+> & { date?: string; status?: 'open' | 'waiting'; note?: string };
+
+/** null: the entry is booked.
+ * `fixed`: fixed amounts are compared with the entry; computed ones already
+ * shrink when the entry is posted. */
+function proposed(
+  input: Pick<ProposalInput, 'year' | 'part' | 'to' | 'chart' | 'booked'>,
+  p: Entry,
+  fixed: boolean,
+): BookingProposal | null {
+  const document_number = `${closingPrefix(input)}${p.key.toUpperCase()}`;
+  const entry = input.booked.get(document_number);
+  if (fixed && entry && entry.status !== 'draft' && entry.amount === p.amount)
+    return null;
+  const { date, status, ...rest } = p;
+  const differs = fixed && entry && entry.status !== 'draft';
+  return {
+    ...rest,
+    date: date ?? input.to,
+    document_number,
+    new_accounts: [p.debit, p.credit]
+      .filter((n) => !input.chart.has(n))
+      .map((number) => ({
+        number,
+        name: ENTRY_ACCOUNTS[number] ?? `Konto ${number}`,
+      })),
+    status:
+      entry?.status === 'draft'
+        ? 'draft'
+        : differs
+          ? 'waiting'
+          : (status ?? 'open'),
+    ...(differs
+      ? {
+          note: 'Gebucht ist ein anderer Betrag. Die alte Buchung stornieren, dann neu buchen.',
+        }
+      : {}),
+    ...(entry?.status === 'draft' && entry.amount !== p.amount
+      ? {
+          note: entry.elsewhere
+            ? 'Ein Entwurf mit anderem Betrag steht schon, zum Beispiel aus Ergebnis verwenden. Bitte dort stornieren und neu anlegen.'
+            : 'Der Entwurf hat einen anderen Betrag. Bitte löschen und neu anlegen.',
+        }
+      : entry?.status === 'draft' && entry.elsewhere
+        ? {
+            note: 'Steht schon als Entwurf, zum Beispiel aus Ergebnis verwenden. Nicht noch einmal buchen.',
+          }
+        : {}),
+    ...(entry && (entry.status === 'draft' || differs)
+      ? { booking_id: entry.id }
+      : {}),
+  };
+}
+
+/** Tax the bank kept back from interest, without a payment: interest counts
+ * before tax, so the books take the income and the tax. */
+export function withheldTaxProposals(
+  input: Parameters<typeof proposed>[0],
+  open: ReadonlyArray<{ account: string; interest: string; amount: number }>,
+): BookingProposal[] {
+  return open.flatMap(({ account, interest, amount }) => {
+    const solidarity = account === '7633';
+    const entry = proposed(
+      input,
+      {
+        key: solidarity ? 'soli' : 'kapest',
+        item: 'income_kinds',
+        title: `Einbehaltene${solidarity ? 'r Solidaritätszuschlag' : ' Kapitalertragsteuer'} auf Zinsen`,
+        reason:
+          'Laut Steuerbescheinigung. Zinsen zählen vor Abzug der Steuer (§ 20 EStG).',
+        debit: account,
+        credit: interest,
+        amount,
+      },
+      false,
+    );
+    return entry ? [entry] : [];
+  });
+}
+
 export function bookingProposals(input: ProposalInput): BookingProposal[] {
   const { taxes } = input;
   const result: BookingProposal[] = [];
-  const add = (
-    p: Pick<
-      BookingProposal,
-      'key' | 'item' | 'title' | 'reason' | 'debit' | 'credit' | 'amount'
-    > & { date?: string; status?: 'open' | 'waiting'; note?: string },
-    /** Fixed amounts are compared with the entry; computed ones already
-     * shrink when the entry is posted. */
-    fixed: boolean,
-  ) => {
-    const document_number = `${closingPrefix(input)}${p.key.toUpperCase()}`;
-    const entry = input.booked.get(document_number);
-    if (fixed && entry && entry.status !== 'draft' && entry.amount === p.amount)
-      return;
-    const { date, status, ...rest } = p;
-    const differs = fixed && entry && entry.status !== 'draft';
-    result.push({
-      ...rest,
-      date: date ?? input.to,
-      document_number,
-      new_accounts: [p.debit, p.credit]
-        .filter((n) => !input.chart.has(n))
-        .map((number) => ({
-          number,
-          name: NAMES[number] ?? `Konto ${number}`,
-        })),
-      status:
-        entry?.status === 'draft'
-          ? 'draft'
-          : differs
-            ? 'waiting'
-            : (status ?? 'open'),
-      ...(differs
-        ? {
-            note: 'Gebucht ist ein anderer Betrag. Die alte Buchung stornieren, dann neu buchen.',
-          }
-        : {}),
-      ...(entry?.status === 'draft' && entry.amount !== p.amount
-        ? {
-            note: entry.elsewhere
-              ? 'Ein Entwurf mit anderem Betrag steht schon, zum Beispiel aus Ergebnis verwenden. Bitte dort stornieren und neu anlegen.'
-              : 'Der Entwurf hat einen anderen Betrag. Bitte löschen und neu anlegen.',
-          }
-        : entry?.status === 'draft' && entry.elsewhere
-          ? {
-              note: 'Steht schon als Entwurf, zum Beispiel aus Ergebnis verwenden. Nicht noch einmal buchen.',
-            }
-          : {}),
-      ...(entry && (entry.status === 'draft' || differs)
-        ? { booking_id: entry.id }
-        : {}),
-    });
+  const add = (p: Entry, fixed: boolean) => {
+    const entry = proposed(input, p, fixed);
+    if (entry) result.push(entry);
   };
 
   // Release what the previous year deferred.

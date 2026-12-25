@@ -31,6 +31,9 @@ export interface BodyContext {
   business: boolean;
   fees: boolean;
   interest: boolean;
+  /** Tax the bank kept back is booked. */
+  withheld_booked: boolean;
+  /** Booked or named in the answers. */
   withheld: boolean;
   rent: boolean;
   /** Income of the assets on accounts that do not say what it is. */
@@ -205,7 +208,7 @@ const BODY_QUESTIONS: readonly CashQuestion[] = [
     label: 'Hat die Bank von den Zinsen Steuer abgezogen?',
     hint: 'Es ist keine gebucht.',
     used_in: 'Anlage WA Zeile 2, 3',
-    when: body((b) => b.interest && !b.withheld),
+    when: body((b) => b.interest && !b.withheld_booked),
   },
   shared(
     'creditable_capital_yields_tax',

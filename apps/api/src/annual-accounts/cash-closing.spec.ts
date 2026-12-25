@@ -510,6 +510,53 @@ describe('closing without a balance sheet', () => {
     expect(c.submission_ready).toBe(true);
   });
 
+  it('proposes the tax the bank kept back until it is booked', () => {
+    const f = association();
+    const year = (
+      booked: number,
+      closing_entries: CashFacts['closing_entries'] = [],
+      tax = 600,
+    ) =>
+      confirmed({
+        ...f,
+        closing_entries,
+        body: {
+          ...f.body!,
+          capital: [acc('7110', 1_767 + booked)],
+          taxes: booked ? [acc('7630', 600), acc('7633', 33)] : [],
+        },
+        answers: {
+          ...f.answers,
+          interest_net: true,
+          creditable_capital_yields_tax: tax,
+        },
+      });
+    const open = year(0);
+    expect(
+      open.proposals!.map((p) => [p.key, p.debit, p.credit, p.amount]),
+    ).toEqual([
+      ['kapest', '7630', '7110', eur(600)],
+      ['soli', '7633', '7110', eur(33)],
+    ]);
+    expect(open.items.find((i) => i.key === 'income_kinds')?.status).toBe(
+      'open',
+    );
+    const draft = year(0, [
+      {
+        id: 'b1',
+        status: 'draft',
+        amount: eur(600),
+        document_number: 'JA2026-KAPEST',
+      },
+    ]);
+    expect(draft.proposals!.map((p) => p.status)).toEqual(['draft', 'open']);
+    const done = year(633);
+    expect(done.proposals).toEqual([]);
+    expect(done.submission_ready).toBe(true);
+    // Yes, but nothing entered: the tax is still missing.
+    expect(year(0, [], 0).submission_ready).toBe(false);
+  });
+
   it('leaves an association that only has fees without tax', () => {
     const c = confirmed(
       facts({ ...body, euer: null, body: bodyFacts(), answers: bodyAnswers }),

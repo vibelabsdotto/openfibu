@@ -4,7 +4,14 @@ import { join } from 'node:path';
 import type { AnnualClosing } from '../annual-accounts/closing';
 import type { FormLine, FormSet } from '../annual-accounts/forms';
 import type { CapitalEntry } from '../annual-accounts/xbrl/report';
-import type { BookingProposal } from '../annual-accounts/proposals';
+import {
+  isCashClosing,
+  type CashClosing,
+} from '../annual-accounts/cash-closing';
+import {
+  ENTRY_ACCOUNTS,
+  type BookingProposal,
+} from '../annual-accounts/proposals';
 import {
   firstTraits,
   hasOwners,
@@ -1076,7 +1083,7 @@ export function formPdf(
 
 /** Own voucher for a proposed entry. Entered as the document of the draft. */
 export function voucherPdf(
-  c: AnnualClosing,
+  c: AnnualClosing | CashClosing,
   p: BookingProposal,
   options: PdfOptions,
 ): Promise<Buffer> {
@@ -1090,13 +1097,15 @@ export function voucherPdf(
         [
           number,
           p.new_accounts.find((a) => a.number === number)?.name ??
-            [
-              ...c.statements.assets,
-              ...c.statements.liabilities,
-              ...c.statements.income,
-            ]
-              .flatMap((l) => l.accounts)
-              .find((a) => a.number === number)?.name ??
+            (isCashClosing(c)
+              ? []
+              : [
+                  ...c.statements.assets,
+                  ...c.statements.liabilities,
+                  ...c.statements.income,
+                ].flatMap((l) => l.accounts)
+            ).find((a) => a.number === number)?.name ??
+            ENTRY_ACCOUNTS[number] ??
             '',
         ]
           .join(' ')
@@ -1115,6 +1124,7 @@ export function voucherPdf(
           { cells: ['Grund', p.reason] },
         ],
       );
+      if (isCashClosing(c)) return;
       if (p.item === 'taxes') {
         page.heading('Berechnung');
         const { corporate, trade } = c.taxes;

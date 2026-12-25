@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import type { DbExecutor } from '../common/audit';
 import { tenantId } from '../common/tenant';
 import type { FiscalYear } from '../legal-forms/profile';
+import { workflowRecordFilter } from '../common/workflow-removal';
 
 /** Everything a frozen closing rests on, up to the last day of the fiscal
  * year. The rows and their order are part of the hash of stored versions, so
@@ -63,4 +64,21 @@ export async function closingCaptureSources<T>(
       WHERE (b.type='entry' AND b.status IN ('draft')) OR booking_evidence_status(b)='missing' OR
         (b.type='bank' AND booking_bank_lifecycle(b,${until}::date)->>'journal_status'<>'posted')),'[]'::jsonb)) as capture`);
   return (result.rows[0] as { capture: T }).capture;
+}
+
+/** Entries created from the proposals of a closing, found by their number. */
+export async function closingEntries(tx: DbExecutor, prefix: string) {
+  const { rows } = await tx.execute(
+    sql`select b.id, b.status, b.amount, b.document_number from bookings b
+      where b.tenant_id=${tenantId()} and b.type='entry' and b.reversal_of is null
+        and b.status in ('draft','posted') and b.document_number like ${`${prefix}%`}
+        and (b.status='posted' or ${workflowRecordFilter('booking', sql`b.id`)})
+      order by (b.status='draft'), b.created_at, b.id`,
+  );
+  return (rows as Array<Record<string, unknown>>).map((b) => ({
+    id: String(b.id),
+    status: String(b.status),
+    amount: Number(b.amount),
+    document_number: String(b.document_number),
+  }));
 }

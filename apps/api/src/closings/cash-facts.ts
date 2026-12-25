@@ -4,9 +4,11 @@ import type {
   CommunityFacts,
 } from '../annual-accounts/cash-closing';
 import type { EuerEntry, PartnerAmount } from '../annual-accounts/cash-profit';
+import { closingPrefix } from '../annual-accounts/proposals';
 import { BilanzService } from '../bilanz/bilanz.service';
 import { classifyAccount, isLiquidAccount } from '../common/account-class';
 import type { DbExecutor } from '../common/audit';
+import { closingEntries } from './closing-sources';
 import { partnerWeights } from '../company-tax/forecast';
 import type { DatabaseService } from '../database/database.service';
 import { EuerService } from '../euer/euer.service';
@@ -238,7 +240,12 @@ export async function cashFacts(input: CashInput): Promise<CashFacts> {
     })),
     asset_groups: (inputs.account_positions ?? {}) as Record<string, string>,
     charity: charity?.facts ?? null,
-    ...(separate ? { body: separate.facts } : {}),
+    ...(separate
+      ? {
+          body: separate.facts,
+          closing_entries: await closingEntries(tx, closingPrefix(range)),
+        }
+      : {}),
     community:
       form.capital === 'community'
         ? await communityFacts(

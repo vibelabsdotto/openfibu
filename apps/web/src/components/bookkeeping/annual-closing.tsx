@@ -225,7 +225,7 @@ type RowProps = { data: AnnualYear; busy: string | null; run: Run; open: Open; p
 function ItemRow({ item, data, busy, run, open, problem }: RowProps & { item: AnnualItem }) {
   const [skip, setSkip] = useState<string | null>(null)
   const form = formOf(item, data)
-  const proposals = data.kind === "cash" ? [] : data.proposals.filter((proposal) => proposal.item === item.key)
+  const proposals = (data.proposals ?? []).filter((proposal) => proposal.item === item.key)
   const save = (status: AnnualItem["status"], reason?: string) =>
     run(item.key, () => saveAnnualItem(keyOf(data), { key: item.key, status, fingerprint: item.fingerprint, ...(reason ? { reason } : {}) }))
   return <li className="min-w-0">

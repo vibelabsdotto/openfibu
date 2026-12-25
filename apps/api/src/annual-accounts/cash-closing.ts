@@ -19,7 +19,13 @@ import {
   ownerForm,
   type CashFormInput,
 } from './cash-forms';
+import { isWithheldInterest } from '../common/tax-cases';
 import { separateTaxForm } from './body-forms';
+import {
+  withheldTaxProposals,
+  type BookedEntry,
+  type BookingProposal,
+} from './proposals';
 import { cashPackages } from './cash-packages';
 import {
   assetRegister,
@@ -170,6 +176,8 @@ export interface CashFacts {
   banks: Array<{ label: string; amount: number }>;
   assets: AssetFacts[];
   asset_names: Record<string, string>;
+  /** Entries created from proposals; only with `body`. */
+  closing_entries?: Array<BookedEntry & { document_number: string }>;
   asset_issues: string[];
   assets_pending: Array<{ id: string; name: string; years: number[] }>;
   low_value: Array<{ label: string; amount: number }>;
@@ -212,6 +220,8 @@ export interface CashClosing {
   body?: Omit<BodyFacts, 'report'> & { separate: SeparateIncome };
   community: Omit<CommunityFacts, 'reports'> | null;
   questions: EvaluatedQuestion[];
+  /** Tax the bank kept back and nobody booked. Only with `body`. */
+  proposals?: BookingProposal[];
   answers: Answers;
   entries: EuerEntry[] | null;
   partner_amounts: PartnerAmount[] | null;
@@ -374,6 +384,7 @@ export function composeCashClosing(facts: CashFacts): CashClosing {
           family,
         )
       : null;
+  const withheldBooked = !!body?.taxes.some((a) => WITHHELD.has(a.account));
   const bodyContext: BodyContext | null =
     body && separate
       ? {
@@ -382,7 +393,11 @@ export function composeCashClosing(facts: CashFacts): CashClosing {
           business: body.business,
           fees: body.fees !== 0,
           interest: separate.income.capital.gross > 0,
-          withheld: body.taxes.some((a) => WITHHELD.has(a.account)),
+          withheld_booked: withheldBooked,
+          withheld:
+            withheldBooked ||
+            (separate.income.capital.gross > 0 &&
+              yesNo(answers, 'interest_net') === true),
           rent: separate.income.rental.gross !== 0,
           other: body.other.length > 0,
           services:
@@ -433,6 +448,11 @@ export function composeCashClosing(facts: CashFacts): CashClosing {
     answered: answered(q, answers),
   }));
 
+  const withheldOpen: Array<{
+    account: string;
+    interest: string;
+    amount: number;
+  }> = [];
   if (separate) {
     issues.push(
       ...refusals(answers, new Set(questions.map((q) => q.key))),
@@ -442,12 +462,29 @@ export function composeCashClosing(facts: CashFacts): CashClosing {
       const booked = body.taxes
         .filter((a) => a.account === account)
         .reduce((n, a) => n + a.amount, 0);
-      if (bodyContext!.withheld && (amountOf(answers, key) ?? 0) > booked)
-        missing(
-          `capital_tax_open:${account}`,
-          `Die Steuerbescheinigung nennt mehr, als auf ${account} gebucht ist. Buche die einbehaltene Steuer zusätzlich: Soll ${account} an Haben 7100.`,
-        );
+      const open = (amountOf(answers, key) ?? 0) - booked;
+      if (!bodyContext!.withheld || open <= 0) continue;
+      withheldOpen.push({
+        account,
+        interest:
+          body.capital.find((a) => isWithheldInterest(account, a.account))
+            ?.account ?? '7100',
+        amount: open,
+      });
+      missing(
+        `capital_tax_open:${account}`,
+        `Die Steuerbescheinigung nennt mehr, als auf ${account} gebucht ist. Lege den Entwurf an und schreibe ihn fest.`,
+      );
     }
+    if (
+      bodyContext!.withheld &&
+      !withheldBooked &&
+      amountOf(answers, 'creditable_capital_yields_tax') === 0
+    )
+      missing(
+        'capital_tax_open',
+        'Die Bank hat Steuer abgezogen, angegeben sind 0 €. Trage den Betrag aus der Steuerbescheinigung ein.',
+      );
     const used = businessDepreciation + separate.income.rental.depreciation;
     if (used > schedule.total.depreciation_year)
       missing(
@@ -708,7 +745,22 @@ export function composeCashClosing(facts: CashFacts): CashClosing {
     taxes,
     charity: strip(charity, 'report'),
     ...(body && separate
-      ? { body: { ...strip(body, 'report')!, separate: separate.income } }
+      ? {
+          body: { ...strip(body, 'report')!, separate: separate.income },
+          proposals: withheldTaxProposals(
+            {
+              ...period,
+              chart: new Set(Object.keys(facts.asset_names)),
+              booked: new Map(
+                (facts.closing_entries ?? []).map((e) => [
+                  e.document_number,
+                  e,
+                ]),
+              ),
+            },
+            withheldOpen,
+          ),
+        }
       : {}),
     community: strip(facts.community, 'reports'),
     questions,

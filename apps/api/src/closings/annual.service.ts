@@ -89,6 +89,7 @@ import {
   type AnnualUnsupported,
 } from './annual-support';
 import { cashFacts } from './cash-facts';
+import { closingEntries } from './closing-sources';
 import { charityFacts } from './charity-facts';
 import type { ClosingInputDto, ClosingItemDto } from './dto';
 
@@ -317,13 +318,7 @@ export class AnnualService {
         : null;
     const rows = async (query: ReturnType<typeof sql>) =>
       (await tx.execute(query)).rows as Row[];
-    const booked = await rows(
-      sql`select b.id, b.status, b.amount, b.document_number from bookings b
-        where b.tenant_id=${tid} and b.type='entry' and b.reversal_of is null
-          and b.status in ('draft','posted') and b.document_number like ${`${prefix}%`}
-          and (b.status='posted' or ${workflowRecordFilter('booking', sql`b.id`)})
-        order by (b.status='draft'), b.created_at, b.id`,
-    );
+    const booked = await closingEntries(tx, prefix);
     // The use of the result can hold the legal reserve and the resolution
     // already. Both screens then show the same entries, never a second one.
     const [reserveDraft] = await rows(
@@ -436,12 +431,7 @@ export class AnnualService {
       chart: trial.accounts.map((a) => a.number),
       foreign_currency: trial.skipped_foreign,
       booked: [
-        ...booked.map((b) => ({
-          id: String(b.id),
-          status: String(b.status),
-          amount: Number(b.amount),
-          document_number: String(b.document_number),
-        })),
+        ...booked,
         ...(typeof reserveDraft.id === 'string'
           ? [
               {
@@ -1108,6 +1098,18 @@ export class AnnualService {
         message: loaded.message,
       });
     return loaded;
+  }
+
+  /** Closings with entries to book: with a balance sheet, and associations
+   * and foundations for the tax the bank kept back. */
+  async withProposals(
+    tx: DbExecutor,
+    key: ClosingKey,
+  ): Promise<AnnualClosing | CashClosing> {
+    const { annual } = await this.supported(tx, key);
+    return isCashClosing(annual) && annual.proposals
+      ? annual
+      : this.withBalance(tx, key);
   }
 
   /** For steps that exist only with a balance sheet. */

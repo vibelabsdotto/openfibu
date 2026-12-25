@@ -322,11 +322,6 @@ const REFUSED: ReadonlyArray<{
       'Beiträge mit Umsatzsteuer ändern auch die Vorsteuer. Das kann der geführte Abschluss noch nicht. Wende dich an eine Steuerberatung.',
   },
   {
-    key: 'interest_net',
-    message:
-      'Buche die einbehaltene Steuer zusätzlich: Soll 7630 (Kapitalertragsteuer) und Soll 7633 (Soli) an Haben 7100. Beantworte die Frage danach mit Nein.',
-  },
-  {
     key: 'foundation_kind',
     value: 'spending',
     message:
