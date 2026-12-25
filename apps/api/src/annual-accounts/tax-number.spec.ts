@@ -1,9 +1,10 @@
+import { TAX_NUMBER_RE } from '../invoices/pdf-invoice-policy';
 import { elsterTaxNumber } from './tax-number';
 
 describe('tax number for ELSTER', () => {
   // Synthetic numbers in the printed form of each state.
   it.each([
-    ['93/815/08152', 'BW', '2893081508152'],
+    ['93815/08152', 'BW', '2893081508152'],
     ['181/815/08155', 'BY', '9181081508155'],
     ['21/815/08150', 'BE', '1121081508150'],
     ['048/815/08155', 'BB', '3048081508155'],
@@ -15,6 +16,7 @@ describe('tax number for ELSTER', () => {
     ['93/815/08152', 'NW', ''],
     ['93/815/08152', null, ''],
   ])('%s in %s', (printed, state, expected) => {
+    expect(printed).toMatch(TAX_NUMBER_RE);
     expect(elsterTaxNumber(printed, state)).toBe(expected);
   });
 });
