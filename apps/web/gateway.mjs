@@ -72,6 +72,8 @@ function proxy(req, res, origin) {
       }
     }
     delete outgoing[signInHeader]
+    // Books never reach the disk cache of a browser. The page keeps its answers in memory and asks with their tag.
+    outgoing["cache-control"] = "private, no-store"
     res.writeHead(response.statusCode, { ...outgoing, ...security, ...(signIn && { [signInHeader]: signIn }) })
     response.on("error", () => res.destroy())
     res.on("close", () => response.destroy())

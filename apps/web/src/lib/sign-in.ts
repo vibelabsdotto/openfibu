@@ -77,7 +77,8 @@ export async function signedFetch(path: string, options: RequestInit = {}): Prom
   if (stamp) headers.set(header, stamp)
   const kept = read && stamp ? answers.get(path) : undefined
   if (kept) headers.set("if-none-match", kept.tag)
-  const response = await fetch(path, { ...options, headers })
+  // "no-store" would send "Cache-Control: no-cache", and the API then repeats the whole answer.
+  const response = await fetch(path, { ...options, headers, ...(kept && { cache: "no-cache" as const }) })
   if (stamp && response.status === 409 && response.headers.get(header) !== stamp) {
     // Another account signed in or out in this browser. The page starts over.
     if (known?.stamp === stamp) {

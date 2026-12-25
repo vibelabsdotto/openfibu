@@ -46,8 +46,8 @@ function count(path: string) {
   const route = routeOf(path), now = Date.now()
   sent.set(route, [...(sent.get(route) ?? []).filter((at) => now - at < minute), now])
 }
-/** Half of what the API allows. Reading ahead stops there, so what a person opens always gets through. */
-const aheadLimit = 50
+/** Half of the 600 the API allows. Reading ahead stops there, so what a person opens always gets through. */
+const aheadLimit = 300
 export const crowded = (path: string) =>
   (sent.get(routeOf(path)) ?? []).filter((at) => Date.now() - at < minute).length >= aheadLimit
 

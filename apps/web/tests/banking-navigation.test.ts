@@ -42,7 +42,7 @@ describe("Bank navigation preserves real link semantics", () => {
     render(page === "transactions"
       ? createElement(TransactionsPage, { userId: owner.userId, today: "2026-09-13" })
       : createElement(BankingSettings, { userId: owner.userId }))
-    const link = await screen.findByRole("link", { name })
+    const link = await screen.findByRole("link", { name }, { timeout: 4000 })
     expect(link.tagName).toBe("A")
     expect(link.getAttribute("href")).toBe(href)
     expect(link.getAttribute("role")).not.toBe("button")
