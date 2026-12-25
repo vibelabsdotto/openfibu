@@ -402,7 +402,9 @@ export function cashWorkList(input: {
               ? [
                   'Kläre mit dem Finanzamt oder einer Steuerberatung, ob Kapitalertragsteuer anfällt (§ 20 Abs. 1 Nr. 9 EStG).',
                 ]
-              : [],
+              : state
+                ? []
+                : ['Beantworte die Fragen zu den Zahlungen an Begünstigte.'],
         command: questions,
       });
       const day = textOf(facts.answers, 'replacement_tax_date');
@@ -472,7 +474,7 @@ export function cashWorkList(input: {
       ],
       missing: [
         ...issue('business_ended'),
-        ...taxes.missing.map((m) => m.message),
+        ...new Set(taxes.missing.map((m) => m.message)),
       ],
     });
   else if (facts.euer && issue('business_ended').length)
