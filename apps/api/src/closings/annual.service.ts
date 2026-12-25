@@ -34,6 +34,7 @@ import {
   annualStatements,
   type AccountBalance,
 } from '../annual-accounts/statements';
+import { elsterTaxNumber } from '../annual-accounts/tax-number';
 import { overrideProblem } from '../annual-accounts/taxonomy';
 import {
   capitalName,
@@ -50,6 +51,7 @@ import { BilanzService } from '../bilanz/bilanz.service';
 import { writeAudit, type DbExecutor } from '../common/audit';
 import { bookingControls } from '../common/booking-evidence';
 import type { UstvaSums } from '../common/tax';
+import { readOwnCompany } from '../common/own-company';
 import { currentTenant, tenantId } from '../common/tenant';
 import { workflowRecordFilter } from '../common/workflow-removal';
 import { DatabaseService } from '../database/database.service';
@@ -65,6 +67,7 @@ import {
   type YearLinks,
 } from '../legal-forms/assessment';
 import {
+  explainingProfile,
   addDays,
   fiscalYearRange,
   fiscalYears,
@@ -889,15 +892,18 @@ export class AnnualService {
     tx: DbExecutor,
     annual: AnnualClosing | CashClosing,
   ): Promise<Record<string, string | number>> {
-    const previous = previousFiscalYear(
-      await this.legalForms.profiles(tx),
-      annual.period,
+    const profiles = await this.legalForms.profiles(tx);
+    const number = elsterTaxNumber(
+      (await readOwnCompany(tx)).tax_number,
+      explainingProfile(profiles, annual.period.to)?.federal_state ?? null,
     );
-    if (!previous) return {};
+    const own: Record<string, string> = number ? { tax_number: number } : {};
+    const previous = previousFiscalYear(profiles, annual.period);
+    if (!previous) return own;
     const { answers = {} } = (await this.inputs(tx, previous)) as {
       answers?: Answers;
     };
-    const known: Record<string, string | number> = {};
+    const known: Record<string, string | number> = { ...own };
     // The same assessment starts with the same figures from the last notice.
     const inWindingUp = !isCashClosing(annual) && !!annual.earlier;
     if (inWindingUp)

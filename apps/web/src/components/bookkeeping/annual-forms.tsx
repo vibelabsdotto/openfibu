@@ -163,7 +163,7 @@ function QuestionsForm({ data, group, ...props }: FormProps & { group: "sharehol
                   : <Input id={field} type={q.type === "date" ? "date" : "text"} inputMode={q.type === "amount" ? "decimal" : q.type === "number" ? "decimal" : undefined}
                     className={q.type === "text" ? undefined : "sm:max-w-48"} placeholder={q.type === "amount" ? "0,00" : undefined} value={String(value)} onChange={(event) => set(q.key, event.target.value)} />}
             {q.hint && <FieldDescription>{q.hint}</FieldDescription>}
-            {proposed !== null && value === "" && <Button type="button" variant="outline" size="sm" className="h-auto min-h-8 w-fit max-w-full whitespace-normal text-left" onClick={() => set(q.key, proposed)}>Aus dem Vorjahr: {String(proposed)}</Button>}
+            {proposed !== null && value === "" && <Button type="button" variant="outline" size="sm" className="h-auto min-h-8 w-fit max-w-full whitespace-normal text-left" onClick={() => set(q.key, proposed)}>{q.key === "tax_number" ? "Übernehmen" : "Aus dem Vorjahr"}: {String(proposed)}</Button>}
             {q.detail && value === true && <div className="flex flex-col gap-2">
               <FieldLabel htmlFor={`${field}-detail`}>{q.detail}</FieldLabel>
               <Textarea id={`${field}-detail`} rows={2} value={String(draft[`${q.key}_detail`])} onChange={(event) => set(`${q.key}_detail`, event.target.value)} />

@@ -1,3 +1,4 @@
+import { taxOfficeNumber } from './tax-number';
 import type { AccountMovement } from '../appropriations/capital-development';
 import { requiredReserve } from '../appropriations/compute';
 import {
@@ -531,7 +532,7 @@ export function composeClosing(facts: ClosingFacts): AnnualClosing {
     city: company.city,
     country: 'Deutschland',
     tax_number: textOf(answers, 'tax_number'),
-    tax_office_number: textOf(answers, 'tax_office_number'),
+    tax_office_number: taxOfficeNumber(answers),
     economic_id: textOf(answers, 'economic_id'),
     business: textOf(answers, 'business'),
   };
