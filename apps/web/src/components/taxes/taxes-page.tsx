@@ -88,7 +88,7 @@ export function TaxesPage({ userId, initialYear, initialTab, initialPeriod, toda
   const onlyStatus = noReturn && !showReturn
   const label = periodLabel(period)
   const year = period.slice(0, 4)
-  const years = useUstvaYears(userId, year)
+  const years = useUstvaYears(year)
   const resource = useUstva(userId, period, method, revision, company !== undefined && tab === "ustva" && !onlyStatus)
   const filings = useFilings(userId, filingsRevision)
   const report = resource.data

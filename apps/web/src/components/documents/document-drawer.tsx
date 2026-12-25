@@ -16,8 +16,10 @@ import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Textarea } from "@/components/ui/textarea"
-import { useSession } from "@/lib/use-session"
-import { confirmDocumentWrite, createDocument, currentDocumentOwner, documentError, documentErrorField, downloadDocument, linkDocument, pendingDocumentDelete, pendingDocumentWrite, readDocument, updateDocument, type DocumentOwner, type DocumentWrite } from "@/lib/document-api"
+import { documentQuery } from "@/lib/queries"
+import { useResourceQuery } from "@/lib/resources"
+import { useOwner } from "@/lib/use-session"
+import { confirmDocumentWrite, createDocument, documentError, documentErrorField, downloadDocument, linkDocument, pendingDocumentDelete, pendingDocumentWrite, updateDocument, type DocumentDeletion, type DocumentOwner, type DocumentWrite } from "@/lib/document-api"
 import { DOCUMENT_CURRENCIES, documentAmountCents, documentAmountInput, documentAmountWire, documentDate, documentFileIssue, documentReadyToBook, documentSize, hasDocumentOriginal, isDocumentDate, MAX_COUNTERPARTY_LENGTH, parseDocumentAmount, type DocumentBooking, type DocumentFields, type DocumentRecord, type DocumentView } from "@/lib/documents"
 import { shortReceiptNumber } from "@/lib/booking-labels"
 import { DocumentLinking, DocumentLinks } from "./document-linking"
@@ -26,6 +28,17 @@ import { DocumentPreview } from "./document-preview"
 
 import { DocumentDelete, type DocumentDeleteGuard } from "./document-delete"
 
+const nobody: DocumentOwner = { userId: "", tenantId: "" }
+/** Open jobs of this sign-in; an unreadable one blocks the receipt. */
+function openWork(owner: DocumentOwner | null): { deletion: DocumentDeletion | null; error: string | null } {
+  try {
+    if (owner) pendingDocumentWrite(owner)
+    return { deletion: owner && pendingDocumentDelete(owner), error: null }
+  } catch (cause) {
+    return { deletion: null, error: documentError(cause) }
+  }
+}
+
 type Guard = { dirty: boolean; busy: boolean; uncertain: boolean }
 export function DocumentDrawer({ documentId, userId, initialView, opener, onClosed, onSaved, onBook }: {
   documentId?: string; userId: string; initialView: DocumentView; opener: HTMLElement; onClosed: () => void; onSaved: (message: string, deletedId?: string) => void; onBook?: (document: DocumentRecord, owner: DocumentOwner) => void
@@ -33,33 +46,20 @@ export function DocumentDrawer({ documentId, userId, initialView, opener, onClos
   const [open, setOpen] = useState(true)
   const [guard, setGuard] = useState<Guard>({ dirty: false, busy: false, uncertain: false })
   const [discard, setDiscard] = useState(false)
-  const [loaded, setLoaded] = useState<{ owner: DocumentOwner; document?: DocumentRecord } | null>(null)
-  const [error, setError] = useState<string | null>(null)
   const [revision, setRevision] = useState(0)
   const deleted = useRef(false)
-  const session = useSession()
-  const liveUser = session.data?.user as { id?: string; tenantId?: string } | undefined
-  // Mount the editor only for the document that was actually loaded. A stale
-  // `loaded` from the previous document would seed the form with old values
-  // and show a false "unsaved description" state.
-  const ready = !!loaded && (documentId ? loaded.document?.id === documentId : !loaded.document)
-  const identityChanged = (!session.isPending && !liveUser) || (!!liveUser && (liveUser.id !== userId || (!!loaded && (liveUser.tenantId !== loaded.owner.tenantId || session.data?.session.id !== loaded.owner.sessionId))))
-  useEffect(() => {
-    const controller = new AbortController()
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30000)])
-    async function load() {
-      try {
-        const owner = await currentDocumentOwner(userId, undefined, signal)
-        const deletion = pendingDocumentDelete(owner)
-        const document = documentId ? deletion?.document.id === documentId ? deletion.document : await readDocument(documentId, owner, signal) : undefined
-        await currentDocumentOwner(userId, owner, signal)
-        pendingDocumentWrite(owner)
-        if (!controller.signal.aborted) { setLoaded({ owner, document }); setError(null) }
-      } catch (error) { if (!controller.signal.aborted) { setLoaded(null); setError(documentError(error)) } }
-    }
-    void load()
-    return () => controller.abort()
-  }, [documentId, userId, revision])
+  const owner = useOwner(userId)
+  const identityChanged = !owner
+  const [work, setWork] = useState(() => openWork(owner))
+  const deletion = work.deletion?.document.id === documentId ? work.deletion : null
+  const detail = useResourceQuery(documentQuery(owner ?? nobody, documentId ?? ""), documentError, { revision, enabled: !!owner && !!documentId && !deletion })
+  const current = deletion?.document ?? detail.data
+  // The editor starts from a confirmed receipt. A later answer replaces it only while nothing is typed or running;
+  // a save compares the receipt with the stored one anyway.
+  const [shown, setDocument] = useState<DocumentRecord | null>(null)
+  if (current && current !== shown && !guard.dirty && !guard.busy && !guard.uncertain) setDocument(current)
+  const error = work.error ?? (shown ? null : detail.error)
+  const loaded = !owner || work.error || (documentId && !shown) ? null : { owner, document: documentId ? shown! : undefined }
   useEffect(() => {
     if (!guard.dirty && !guard.busy && !guard.uncertain) return
     const prevent = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = "" }
@@ -78,8 +78,8 @@ export function DocumentDrawer({ documentId, userId, initialView, opener, onClos
         <DrawerDescription className="sr-only">{loaded?.document?.filename || "Beleg"}</DrawerDescription>
       </DrawerHeader>
       {identityChanged ? <div className="flex flex-1 flex-col gap-4 p-4 sm:p-6"><Alert variant="destructive"><AlertTitle>Konto gewechselt</AlertTitle><AlertDescription>Der Beleg ist ausgeblendet. Öffne die Seite im ursprünglichen Konto erneut.</AlertDescription></Alert><Button type="button" variant="outline" onClick={close}>Schließen</Button></div>
-        : ready ? <DocumentEditor key={`${loaded.owner.tenantId}:${loaded.owner.userId}:${loaded.owner.sessionId}:${documentId ?? "new"}:${revision}`} initial={loaded.document} owner={loaded.owner} initialView={initialView} onGuard={setGuard} onClose={close} onBook={onBook && ((document) => { setOpen(false); onBook(document, loaded.owner) })} onSaved={(message) => { setOpen(false); onSaved(message) }} onDeleted={(message) => { deleted.current = true; setOpen(false); onSaved(message, documentId) }} />
-          : <><div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-4 sm:p-6">{error ? <Alert variant="destructive"><AlertTitle>Beleg nicht geladen</AlertTitle><AlertDescription>{error}<Button type="button" variant="outline" onClick={() => { setError(null); setRevision((value) => value + 1) }}>Erneut laden</Button></AlertDescription></Alert> : <div role="status" aria-label="Beleg wird geladen" className="flex flex-col gap-6"><Skeleton className="h-10 w-2/3" /><Skeleton className="h-40 w-full" /><Skeleton className="h-28 w-full" /></div>}</div><Separator /><DrawerFooter className="flex-row justify-end p-4 sm:px-6"><Button variant="outline" onClick={close}>Schließen</Button></DrawerFooter></>}
+        : loaded ? <DocumentEditor key={`${loaded.owner.tenantId}:${loaded.owner.userId}:${loaded.owner.sessionId}:${documentId ?? "new"}:${loaded.document?.updated_at ?? ""}:${revision}`} initial={loaded.document} owner={loaded.owner} initialView={initialView} onGuard={setGuard} onClose={close} onBook={onBook && ((document) => { setOpen(false); onBook(document, loaded.owner) })} onSaved={(message) => { setOpen(false); onSaved(message) }} onDeleted={(message) => { deleted.current = true; setOpen(false); onSaved(message, documentId) }} />
+          : <><div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-4 sm:p-6">{error ? <Alert variant="destructive"><AlertTitle>Beleg nicht geladen</AlertTitle><AlertDescription>{error}<Button type="button" variant="outline" onClick={() => { setWork(openWork(owner)); setRevision((value) => value + 1) }}>Erneut laden</Button></AlertDescription></Alert> : <div role="status" aria-label="Beleg wird geladen" className="flex flex-col gap-6"><Skeleton className="h-10 w-2/3" /><Skeleton className="h-40 w-full" /><Skeleton className="h-28 w-full" /></div>}</div><Separator /><DrawerFooter className="flex-row justify-end p-4 sm:px-6"><Button variant="outline" onClick={close}>Schließen</Button></DrawerFooter></>}
       <AlertDialog open={discard} onOpenChange={setDiscard}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>{guard.uncertain ? "Ungeklärten Auftrag schließen?" : "Änderungen verwerfen?"}</AlertDialogTitle><AlertDialogDescription>{guard.uncertain ? "Der Auftrag ist vielleicht schon gespeichert. Er bleibt in diesem Browser gesperrt, bis du den gespeicherten Stand geprüft hast." : "Deine Eingaben gehen verloren. Gespeicherte Belege bleiben unverändert."}</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Weiter bearbeiten</AlertDialogCancel><AlertDialogAction variant="destructive" onClick={() => { setDiscard(false); setOpen(false) }}>{guard.uncertain ? "Trotzdem schließen" : "Verwerfen"}</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
     </DrawerContent>
   </Drawer>

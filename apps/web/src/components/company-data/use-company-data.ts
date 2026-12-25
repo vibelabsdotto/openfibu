@@ -1,4 +1,4 @@
-import { useResource } from "@/lib/resources"
+import { useResourceQuery, type ResourceQuery } from "@/lib/resources"
 import {useQueryClient} from "@tanstack/react-query"
 import { currentInvoiceOwner, invoiceRequest, type InvoiceOwner } from "@/lib/invoice-api";
 import { confirmedRead } from "@/lib/session-check";
@@ -91,20 +91,14 @@ function productRow(product: Product): CompanyDataRow {
   };
 }
 
-/** Keep confirmed rows during a refresh so Drawer return-focus targets survive. */
-export function useCompanyData(
-  kind: "contacts" | "products",
-  userId: string,
-  revision: number,
-  expectedOwner: InvoiceOwner,
-) {
-  const client = useQueryClient()
-  const key = ["company",expectedOwner,kind]
-  const result = useResource(key,revision,true,async signal=>{
-    let owner = expectedOwner;
+/** The whole address book or price list, checked row by row. */
+export const companyList = (kind: "contacts" | "products", owned: InvoiceOwner): ResourceQuery<CompanyDataRow[]> => ({
+  queryKey: ["company", owned, kind === "contacts" ? "/v1/contacts" : "/v1/articles"],
+  load: async (signal) => {
+    let owner = owned;
     async function ownedRead<T>(path: string): Promise<T> {
       const read = invoiceRequest<T>(path, { signal: signal });
-      const check = currentInvoiceOwner(userId, owner);
+      const check = currentInvoiceOwner(owned.userId, owner);
       const value = await confirmedRead(read, check);
       owner = await check;
       signal.throwIfAborted();
@@ -140,9 +134,16 @@ export function useCompanyData(
         }
         if (rows.some((row) => row.archived === true)) throw new Error(loadFailed);
         return rows
-  },()=>loadFailed)
+  },
+})
+
+/** Keep confirmed rows during a refresh so Drawer return-focus targets survive. */
+export function useCompanyData(kind: "contacts" | "products", revision: number, owner: InvoiceOwner) {
+  const client = useQueryClient()
+  const query = companyList(kind, owner)
+  const result = useResourceQuery(query, () => loadFailed, { revision })
   return {
     rows:result.data ?? [], error:result.error, loading:result.loading, refreshing:result.refreshing,
-    removeRow:(id:string)=>client.setQueryData<CompanyDataRow[]>(key,old=>old?.filter(row=>row.id!==id)),
+    removeRow:(id:string)=>client.setQueryData<CompanyDataRow[]>(query.queryKey,old=>old?.filter(row=>row.id!==id)),
   }
 }

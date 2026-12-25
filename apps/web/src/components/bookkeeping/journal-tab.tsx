@@ -1,7 +1,12 @@
-import { lazy } from "react"
+import { onDemand } from "@/lib/on-demand"
 import {useListFilters,useFilters} from "@/lib/navigation"
 
-import { Fragment, useCallback, useMemo, useRef, useState } from "react"
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { cn } from "cn"
+import { useQueryClient } from "@tanstack/react-query"
+import { bookkeepingQuery, journalEntryPath, journalPath, periodOverviewPath } from "@/lib/queries"
+import { preload } from "@/lib/resources"
+import { usePeek } from "@/lib/use-peek"
 import Link from "@/lib/navigation"
 import { useTable } from "@tanstack/react-table"
 import { ListFilterIcon, LockIcon, LockKeyholeIcon, LockOpenIcon, PlusIcon, SearchIcon, XIcon } from "lucide-react"
@@ -18,9 +23,9 @@ import { accountText, lifecycleLabels, originLabels, pendingPosting, validJourna
 import { BookkeepingPagination, BookkeepingSelect, ResourceState } from "./bookkeeping-shared"
 import { JournalTaxCatalogContext, JournalTableContext, journalColumns, journalFeatures, type JournalSort } from "./journal-columns"
 import { OverlaySuspense } from "@/components/overlay-suspense"
-const JournalDrawer=lazy(()=>import("./journal-drawer").then(module=>({default:module.JournalDrawer})))
-const BookingCreateDrawer=lazy(()=>import("./booking-create-drawer").then(module=>({default:module.BookingCreateDrawer})))
-const PostingDialog=lazy(()=>import("./posting-dialog").then(module=>({default:module.PostingDialog})))
+const JournalDrawer=onDemand(() => import("./journal-drawer").then((module) => module.JournalDrawer))
+const BookingCreateDrawer=onDemand(() => import("./booking-create-drawer").then((module) => module.BookingCreateDrawer))
+const PostingDialog=onDemand(() => import("./posting-dialog").then((module) => module.PostingDialog))
 import { formatMonth } from "@/lib/format"
 import { monthsPath, parsePeriodOverview, type PeriodOverview } from "@/lib/periods"
 
@@ -54,22 +59,23 @@ export function JournalTab({ owner, initialBooking = null }: { owner: Bookkeepin
   const hasPending = () => { try { return !!pendingPosting(owner) } catch { return true } }
   const [pending, setPending] = useState(hasPending)
   const changed = useRef(false)
-  const query = new URLSearchParams({ page: String(pagination.pageIndex + 1), limit: String(pagination.pageSize), sort, direction })
-  query.set("archived", "false")
-  for (const field of ["search", "lifecycle", "origin", "coa"] as const) if (filters[field] && filters[field] !== "all") query.set(field, filters[field])
-  if (filters.year !== "all") { query.set("from", `${filters.year}-01-01`); query.set("to", `${filters.year}-12-31`) }
-  if (filters.from) query.set("from", filters.from)
-  if (filters.to) query.set("to", filters.to)
+  const path = (page: number) => journalPath({ page, limit: pagination.pageSize, sort, direction, filters })
   const invalidDates = !!filters.from && !!filters.to && filters.from > filters.to
-  const resource = useBookkeepingResource<JournalList>(owner, invalidDates ? null : `/v1/bookings/journal?${query}`, revision)
+  const resource = useBookkeepingResource<JournalList>(owner, invalidDates ? null : path(pagination.pageIndex + 1), revision, { keep: true })
   const accounts = useBookkeepingResource<BookkeepingAccount[]>(owner, expanded ? "/v1/skr?framework=04" : null)
   const catalog = useTaxCaseCatalog(owner.userId, owner, revision)
-  const overview = useBookkeepingResource<unknown>(owner, "/v1/periods/overview", revision)
+  const overview = useBookkeepingResource<unknown>(owner, periodOverviewPath, revision)
   const months = useMemo(() => { try { return overview.data ? new Map(parsePeriodOverview(overview.data).map((row) => [row.period, row])) : null } catch { return null } }, [overview.data])
   const data = resource.data
-  const valid = !!data && Array.isArray(data.items) && data.items.every(validJournal) && Number.isSafeInteger(data.total) && data.total >= data.items.length && data.page === pagination.pageIndex + 1 && data.page_size === pagination.pageSize && Array.isArray(data.years) && new Set(data.items.map((row) => row.id)).size === data.items.length
+  const valid = !!data && Array.isArray(data.items) && data.items.every(validJournal) && Number.isSafeInteger(data.total) && data.total >= data.items.length && (resource.previous || (data.page === pagination.pageIndex + 1 && data.page_size === pagination.pageSize)) && Array.isArray(data.years) && new Set(data.items.map((row) => row.id)).size === data.items.length
   const archiveMatches = valid && data.items.every((row) => !row.archived)
   const rows = archiveMatches ? data.items : []
+  const client = useQueryClient()
+  const nextPage = valid && !resource.previous && data.page * data.page_size < data.total ? path(data.page + 1) : null
+  useEffect(() => {
+    if (nextPage) preload(client, bookkeepingQuery(owner, nextPage))
+  }, [client, owner, nextPage])
+  const peek = usePeek("[data-booking-id]", (row) => preload(client, bookkeepingQuery(owner, journalEntryPath(row.dataset.bookingId!))))
   const open = useCallback((id: string, opener: HTMLElement) => setSelection({ id, opener }), [])
   const refresh = useCallback(() => { setRevision((value) => value + 1) }, [])
   const columns = useMemo(() => journalColumns({ onOpen: open, owner, onRemoved: refresh }), [open, owner, refresh])
@@ -116,7 +122,7 @@ export function JournalTab({ owner, initialBooking = null }: { owner: Bookkeepin
       emptyTitle={filtered ? "Keine Buchungen für diese Filter" : "Noch keine Buchungen"}
       emptyDescription={filtered ? "Ändere Suche oder Filter. Umsätze erscheinen hier erst, wenn sie kontiert sind, auch als Entwurf." : "Buchungen entstehen, wenn du Rechnungen stellst oder Umsätze und Belege buchst. Du kannst sie auch selbst anlegen."}
       emptyAction={filtered ? <Button variant="outline" onClick={reset}>Filter zurücksetzen</Button> : <Button variant="outline" onClick={(event) => setCreating(event.currentTarget)}><PlusIcon data-icon="inline-start" />Buchung anlegen</Button>}>
-      <JournalTaxCatalogContext.Provider value={catalog.data}><JournalTableContext.Provider value={controls}><div className="min-w-0 overflow-x-auto rounded-xl border bg-background"><Table aria-label="Buchungsjournal"><TableHeader>{table.getHeaderGroups().map((group) => <TableRow key={group.id}>{group.headers.map((header) => <TableHead key={header.id} scope="col" className={header.column.columnDef.meta?.className} aria-sort={header.column.id === sort ? direction === "asc" ? "ascending" : "descending" : undefined}><table.FlexRender header={header} /></TableHead>)}</TableRow>)}</TableHeader><TableBody>{table.getRowModel().rows.map((row, index, all) => { const period = row.original.booking_date.slice(0, 7); const head = sort === "booking_date" && (index === 0 || all[index - 1].original.booking_date.slice(0, 7) !== period); return <Fragment key={row.id}>{head && <MonthHeader period={period} info={months?.get(period)} colSpan={columns.length} />}<TableRow data-booking-id={row.id} className="cursor-pointer [&>td]:align-top" onClick={(event) => {
+      <JournalTaxCatalogContext.Provider value={catalog.data}><JournalTableContext.Provider value={controls}><div className="min-w-0 overflow-x-auto rounded-xl border bg-background"><Table aria-label="Buchungsjournal" aria-busy={resource.refreshing} className={cn(resource.previous && "opacity-60")}><TableHeader>{table.getHeaderGroups().map((group) => <TableRow key={group.id}>{group.headers.map((header) => <TableHead key={header.id} scope="col" className={header.column.columnDef.meta?.className} aria-sort={header.column.id === sort ? direction === "asc" ? "ascending" : "descending" : undefined}><table.FlexRender header={header} /></TableHead>)}</TableRow>)}</TableHeader><TableBody {...peek}>{table.getRowModel().rows.map((row, index, all) => { const period = row.original.booking_date.slice(0, 7); const head = sort === "booking_date" && (index === 0 || all[index - 1].original.booking_date.slice(0, 7) !== period); return <Fragment key={row.id}>{head && <MonthHeader period={period} info={months?.get(period)} colSpan={columns.length} />}<TableRow data-booking-id={row.id} className="cursor-pointer [&>td]:align-top" onClick={(event) => {
         const target = event.target
         if (!(target instanceof Element)) return
         const control = target.closest('button, a, input, select, textarea, label, summary, [role], [tabindex], [contenteditable]:not([contenteditable="false"])')

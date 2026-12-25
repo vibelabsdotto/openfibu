@@ -1,64 +1,47 @@
 "use client"
 
-import { useCallback, useEffect, useRef, useState } from "react"
-import { BankingApiError, bankingError, bankingInvalidationEvent, bankingRequest, currentBankingOwner, invalidateBanking, type BankingOwner, type BankingStatus } from "@/lib/banking-api"
-import { confirmedRead } from "@/lib/session-check"
+import { useQuery } from "@tanstack/react-query"
+import { useCallback, useEffect, useState } from "react"
+import { BankingApiError, bankingError, bankingInvalidationEvent, invalidateBanking, type BankingStatus } from "@/lib/banking-api"
+import { bankingStatusQuery } from "@/lib/queries"
+import { queryOptions } from "@/lib/resources"
+import { useOwner, type SessionOwner } from "@/lib/use-session"
 
-export function useBankingAccess(userId: string) {
-  const [state, setState] = useState<{ status: BankingStatus | null; owner: BankingOwner | null; loading: boolean; error: string | null; invalidated: boolean }>({ status: null, owner: null, loading: true, error: null, invalidated: false })
-  const [revision, setRevision] = useState(0)
-  const expected = useRef<BankingOwner | null>(null)
-  const refresh = useCallback(() => setRevision((value) => value + 1), [])
+const nobody = { userId: "", tenantId: "", sessionId: "" }
+export type BankingAccess = { status: BankingStatus | null; owner: SessionOwner | null; loading: boolean; error: string | null; invalidated: boolean; refresh: () => void }
+
+/** Who may manage the bank access. The sign-in behind it is checked again every 30 seconds and whenever the window comes back. */
+export function useBankingAccess(userId: string): BankingAccess {
+  const owner = useOwner(userId)
+  const [invalidated, setInvalidated] = useState(false)
+  const { data, error, isPending, refetch } = useQuery({
+    ...queryOptions(bankingStatusQuery(owner ?? nobody)),
+    enabled: !!owner && !invalidated && !import.meta.env.SSR,
+    refetchInterval: 30_000,
+    refetchIntervalInBackground: true,
+    refetchOnWindowFocus: "always",
+  })
+  // A previously opened bank form must not retain secrets when session
+  // verification stops working, even during a network outage.
+  const lost = !!error && !!data
+  useEffect(() => { if (lost) invalidateBanking() }, [lost])
   useEffect(() => {
-    const controller = new AbortController()
-    let checking = false
-    let invalidated = false
-    const invalidate = () => {
-      invalidated = true
-      controller.abort()
-      expected.current = null
-      setState({ status: null, owner: null, loading: false, error: null, invalidated: true })
-    }
+    const invalidate = () => setInvalidated(true)
     const channel = typeof BroadcastChannel !== "undefined" ? new BroadcastChannel("va-banking-session") : null
     if (channel) channel.onmessage = () => invalidateBanking()
-    async function check() {
-      if (checking || invalidated || controller.signal.aborted) return
-      checking = true
-      try {
-        // Read only: dispatch the status first and confirm the owner right after it.
-        const read = bankingRequest<BankingStatus>("/v1/banking/status", { signal: controller.signal })
-        const check = currentBankingOwner(userId, expected.current ?? undefined, controller.signal)
-        const status = await confirmedRead(read, check)
-        const owner = await check
-        controller.signal.throwIfAborted()
-        if (typeof status.configured !== "boolean" || typeof status.can_manage !== "boolean") throw new Error("Die Bankberechtigung konnte nicht bestätigt werden.")
-        expected.current = owner
-        setState({ status, owner, loading: false, error: null, invalidated: false })
-      } catch (cause) {
-        if (!controller.signal.aborted) {
-          // A previously opened bank form must not retain secrets when session
-          // verification stops working, even during a network outage.
-          if (expected.current) invalidateBanking()
-          else setState({ status: null, owner: null, loading: false, error: cause instanceof BankingApiError && cause.status === 404 ? "Bankabruf ist auf diesem Server nicht eingerichtet." : bankingError(cause), invalidated: false })
-        }
-      } finally { checking = false }
-    }
-    const visible = () => { if (document.visibilityState === "visible") void check() }
     window.addEventListener(bankingInvalidationEvent, invalidate)
-    window.addEventListener("focus", visible)
     window.addEventListener("pagehide", invalidate)
-    document.addEventListener("visibilitychange", visible)
-    const timer = window.setInterval(() => void check(), 30_000)
-    void check()
     return () => {
-      controller.abort()
-      clearInterval(timer)
       channel?.close()
       window.removeEventListener(bankingInvalidationEvent, invalidate)
-      window.removeEventListener("focus", visible)
       window.removeEventListener("pagehide", invalidate)
-      document.removeEventListener("visibilitychange", visible)
     }
-  }, [userId, revision])
-  return { ...state, refresh }
+  }, [])
+  const refresh = useCallback(() => { void refetch() }, [refetch])
+  if (invalidated) return { status: null, owner: null, loading: false, error: null, invalidated, refresh }
+  return {
+    status: error ? null : (data ?? null), owner, loading: !!owner && isPending, invalidated, refresh,
+    error: !owner ? "Die Anmeldung hat sich geändert. Bitte die Seite neu öffnen."
+      : !error ? null : error instanceof BankingApiError && error.status === 404 ? "Bankabruf ist auf diesem Server nicht eingerichtet." : bankingError(error),
+  }
 }

@@ -2,6 +2,7 @@ import { createFileRoute, Outlet, redirect, useRouter } from "@tanstack/react-ro
 import { useEffect, useRef, useState } from "react"
 import { AppSidebar } from "@/components/app-sidebar"
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar"
+import { affects, readPath } from "@/lib/changes"
 import { berlinToday, onboardingState, reloadSession, sessionCheck } from "@/lib/session"
 import { forgetSignIn, learnSignIn, signInChangedEvent } from "@/lib/sign-in"
 import { usePathname } from "@/lib/navigation"
@@ -55,8 +56,8 @@ function App() {
       void reloadSession(router)
     }
     const change = (event: Event) => {
-      const groups: string[] = (event as CustomEvent).detail
-      void queryClient.invalidateQueries({ predicate: (q) => groups.includes(String(q.queryKey[0])) })
+      const written: string = (event as CustomEvent).detail
+      void queryClient.invalidateQueries({ predicate: ({ queryKey }) => affects(written, readPath(queryKey) ?? "") })
     }
     window.addEventListener("openfibu:change", change)
     const channel = typeof BroadcastChannel !== "undefined" ? new BroadcastChannel("va-banking-session") : null

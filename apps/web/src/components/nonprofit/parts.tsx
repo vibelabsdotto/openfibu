@@ -96,7 +96,7 @@ export function CheckField({ label, checked, onChange, disabled }: { label: Reac
 /** Existing contact; the chosen one is handed over whole, so name and address can be prefilled. */
 export function ContactField({ owner, label, value, onChange, hint }: { owner: BookkeepingOwner; label: string; value: string | null; onChange: (contact: InvoiceContact | null) => void; hint?: ReactNode }) {
   const id = useId()
-  const contacts = useResource(["bookkeeping", owner, "contacts"], 0, true, loadContacts, bookkeepingError)
+  const contacts = useResource(["bookkeeping", owner, "/v1/contacts"], 0, true, loadContacts, bookkeepingError)
   const items = contacts.data ?? []
   return <Field data-invalid={!!contacts.error || undefined}>
     <FieldLabel htmlFor={id}>{label}</FieldLabel>

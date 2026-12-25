@@ -23,6 +23,7 @@ import { AssetSchedule } from "./asset-schedule"
 import { AssetWriteNotice, useAssetWrite } from "./asset-write"
 import { BookkeepingDrawer, BookkeepingDrawerActions, ResourceState } from "./bookkeeping-shared"
 import { SourceLinks } from "./bookkeeping-sources"
+import { assetPath as assetDetailPath } from "@/lib/queries"
 import { useBookkeepingResource } from "./use-bookkeeping-resource"
 import { RecordRemoval } from "./record-removal"
 
@@ -34,7 +35,7 @@ function AssetDrawerContent({ owner, assetId, opener, onClosed, onSaved }: Props
   const [revision, setRevision] = useState(0)
   const [dirty, setDirty] = useState(false)
   const [removed, setRemoved] = useState(false)
-  const resource = useBookkeepingResource<AssetDetail>(owner, `/v1/assets/${encodeURIComponent(assetId)}`, revision)
+  const resource = useBookkeepingResource<AssetDetail>(owner, assetDetailPath(assetId), revision)
   const write = useAssetWrite(owner, `asset:${assetId}`)
   function saved(title: string) {
     write.confirmed(); setDirty(false); setRevision((value) => value + 1)

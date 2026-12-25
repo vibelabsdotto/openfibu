@@ -15,6 +15,7 @@ import { toast } from "@/components/ui/toast"
 import { BookingSphere } from "@/components/nonprofit/sphere-field"
 import { bookkeepingIssue, lifecycleLabels, originLabels, ownerKey, validJournal, type BookkeepingAccount, type BookkeepingOwner, type BookkeepingSource, type JournalDetail } from "@/lib/bookkeeping-api"
 import { bookingText, postingKindLabel } from "@/lib/booking-labels"
+import { journalEntryPath } from "@/lib/queries"
 import { formatDate, formatDateTime, formatMinor, formatMonth } from "@/lib/format"
 import { berlinMonth, monthsPath, parsePeriod } from "@/lib/periods"
 import { BookkeepingDrawer, ResourceState } from "./bookkeeping-shared"
@@ -68,7 +69,7 @@ function JournalDrawerContent({ owner, bookingId, opener, onClosed, onSaved }: P
   const [revision, setRevision] = useState(0)
   const [removed, setRemoved] = useState(false)
   const [reverse, setReverse] = useState<{ opener: HTMLElement; row: JournalDetail } | null>(null)
-  const resource = useBookkeepingResource<JournalDetail>(owner, `/v1/bookings/journal/${encodeURIComponent(bookingId)}`, revision)
+  const resource = useBookkeepingResource<JournalDetail>(owner, journalEntryPath(bookingId), revision)
   const periods = useBookkeepingResource<unknown[]>(owner, "/v1/periods", revision)
   const catalog = useTaxCaseCatalog(owner.userId, owner, revision)
   const row = resource.data

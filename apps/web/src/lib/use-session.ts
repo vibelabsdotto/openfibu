@@ -1,8 +1,7 @@
-import { createContext, useContext } from "react"
-import { authClient } from "@/lib/auth-client"
+import { createContext, useContext, useMemo } from "react"
 import type { CheckedSession } from "@/lib/server-auth"
 
-/** Sign-in the server already confirmed for this page. */
+/** Sign-in the server confirmed. `_app` checks it again on every page change and starts over when it changed. */
 export const CheckedSessionContext = createContext<CheckedSession | null>(null)
 
 type LiveSession = {
@@ -13,15 +12,21 @@ type LiveSession = {
   isPending: boolean
 }
 
-/**
- * The live session of this browser. Until its first answer arrives, the one the
- * server confirmed for this page counts, so pages do not wait for a second check.
- * A 401 empties the session. Any other failed check keeps the last answer.
- */
+/** The sign-in of this page. Every request carries it, and the gateway refuses it for any other session. */
 export function useSession(): LiveSession {
-  const { data, isPending } = authClient.useSession()
   const checked = useContext(CheckedSessionContext)
-  if (data || !isPending || !checked) return { data, isPending }
-  const { user, owner } = checked
-  return { data: { user: { ...user, tenantId: owner.tenantId }, session: { id: owner.sessionId } }, isPending: false }
+  return useMemo(() => ({
+    data: checked && { user: { ...checked.user, tenantId: checked.owner.tenantId }, session: { id: checked.owner.sessionId } },
+    isPending: false,
+  }), [checked])
+}
+
+export type SessionOwner = { userId: string; tenantId: string; sessionId: string }
+/** The confirmed owner of all data on this page; the same object as long as the sign-in stays the same. */
+export function useOwner(expectedUserId: string): SessionOwner | null {
+  const { userId, tenantId, sessionId } = useContext(CheckedSessionContext)?.owner ?? {}
+  return useMemo(
+    () => (userId && tenantId && sessionId && userId === expectedUserId ? { userId, tenantId, sessionId } : null),
+    [userId, tenantId, sessionId, expectedUserId],
+  )
 }

@@ -1,7 +1,6 @@
 import { apiFetch } from "@/lib/changes"
-import { useResource } from "@/lib/resources"
+import { fixedCatalogue, useResource, useResourceQuery, type ResourceQuery } from "@/lib/resources"
 import {confirmedRead} from "@/lib/session-check"
-import { useEffect, useState } from "react"
 import { useSession } from "@/lib/use-session"
 import { currentDocumentOwner } from "@/lib/document-api"
 import { fetchUstvaYears, parseUstvaReport, ustvaUnavailableMessage, type TaxMethod } from "@/lib/ustva"
@@ -12,7 +11,7 @@ export function useUstva(userId: string, period: string, method: TaxMethod, revi
   const identity = `${user?.id ?? ""}:${user?.tenantId ?? ""}:${session.data?.session.id ?? ""}`
   const authorized = user?.id === userId && !!user?.tenantId && !!session.data?.session.id
 
-  const result = useResource(["tax",identity,period,method],revision,authorized && enabled,async signal=>{
+  const result = useResource(["tax",identity,period,method,"/v1/ustva/preview"],revision,authorized && enabled,async signal=>{
         const response = await confirmedRead(apiFetch(`/v1/ustva/preview?${new URLSearchParams({ month: period, method })}`, {
           method: "GET", credentials: "same-origin", mode: "same-origin", cache: "no-store", redirect: "error", signal,
         }),currentDocumentOwner(userId,{userId,tenantId:user!.tenantId!},signal))
@@ -29,13 +28,9 @@ export function useUstva(userId: string, period: string, method: TaxMethod, revi
   return {...result,identity}
 }
 
+const ustvaYears: ResourceQuery<string[]> = { queryKey: ["tax", "/v1/ustva/cases"], load: fetchUstvaYears, staleTime: fixedCatalogue }
 /** Formularjahre aus `GET /v1/ustva/cases`. Bis zur Antwort nur das Jahr des gewählten Zeitraums. */
-export function useUstvaYears(userId: string, year: string): string[] {
-  const [supported, setSupported] = useState<string[] | null>(null)
-  useEffect(() => {
-    const controller = new AbortController()
-    fetchUstvaYears(controller.signal).then(setSupported, () => undefined)
-    return () => controller.abort()
-  }, [userId])
-  return [...new Set([...(supported ?? []), year])].sort()
+export function useUstvaYears(year: string): string[] {
+  const { data } = useResourceQuery(ustvaYears, String)
+  return [...new Set([...(data ?? []), year])].sort()
 }

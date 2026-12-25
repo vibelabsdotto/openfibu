@@ -1,4 +1,5 @@
-import { lazy, Suspense } from "react"
+import { onDemand } from "@/lib/on-demand"
+import { Suspense } from "react"
 import { useResource } from "@/lib/resources"
 import {confirmedRead} from "@/lib/session-check"
 import {useRouter} from "@tanstack/react-router"
@@ -26,14 +27,14 @@ import { formatDateTime } from "@/lib/format"
 import { RefreshButton } from "@/components/refresh-button"
 import { OverlaySuspense } from "@/components/overlay-suspense"
 import { BankingRowMenu } from "./banking-row-menu"
-const BankingSettings = lazy(() => import("./banking-settings").then(module => ({default: module.BankingSettings})))
+const BankingSettings = onDemand(() => import("./banking-settings").then((module) => module.BankingSettings))
 import {
   bankingConfigurationMessage, bankingError, bankingRequest, currentBankingOwner,
   type BankConnection, type BankingOwner, type BankingStatus, type ImportSummary, type PageResult,
 } from "@/lib/banking-api"
-const BankingOperationDialog = lazy(() => import("./banking-operation-dialog").then(module => ({default: module.BankingOperationDialog})))
+const BankingOperationDialog = onDemand(() => import("./banking-operation-dialog").then((module) => module.BankingOperationDialog))
 import { ImportPreview, formatBankDate, importStatusLabels, type ImportFilters } from "./import-preview"
-const TransactionDrawer = lazy(() => import("./transaction-drawer").then(module => ({default: module.TransactionDrawer})))
+const TransactionDrawer = onDemand(() => import("./transaction-drawer").then((module) => module.TransactionDrawer))
 import { StatementUpload } from "./statement-upload"
 import { TransactionsTable } from "./transactions-table"
 import { useBankingAccess } from "./use-banking-access"

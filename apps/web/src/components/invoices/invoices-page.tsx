@@ -1,4 +1,5 @@
-import { lazy, Suspense } from "react"
+import { onDemand } from "@/lib/on-demand"
+import { Suspense } from "react"
 import { OverlaySuspense } from "@/components/overlay-suspense"
 
 import { useCallback, useEffect, useMemo, useState } from "react"
@@ -64,10 +65,10 @@ import { toast } from "@/components/ui/toast"
 import { useInvoiceList } from "./use-invoice-list"
 import { invoiceError, invoiceRequest, type InvoiceOwner } from "@/lib/invoice-api"
 import { RemovalRecovery } from "@/components/removal/removal-workflow"
-const InvoiceDrawer = lazy(() => import("./invoice-drawer").then(module => ({default: module.InvoiceDrawer})))
-const QuoteEditor = lazy(() => import("./quote-editor").then(module => ({default: module.QuoteEditor})))
-const TemplatesTab = lazy(() => import("./templates-tab").then(module => ({default: module.TemplatesTab})))
-const RemindersTab = lazy(() => import("./reminders-tab").then(module => ({default: module.RemindersTab})))
+const InvoiceDrawer = onDemand(() => import("./invoice-drawer").then((module) => module.InvoiceDrawer))
+const QuoteEditor = onDemand(() => import("./quote-editor").then((module) => module.QuoteEditor))
+const TemplatesTab = onDemand(() => import("./templates-tab").then((module) => module.TemplatesTab))
+const RemindersTab = onDemand(() => import("./reminders-tab").then((module) => module.RemindersTab))
 import { TaxSupplementBulk } from "./tax-supplement-bulk"
 import {
   invoiceStatusFilters,

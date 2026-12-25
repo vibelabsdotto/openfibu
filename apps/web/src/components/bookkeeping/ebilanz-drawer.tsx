@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query"
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react"
 import { ChevronRightIcon, DownloadIcon } from "lucide-react"
 import { BookkeepingDrawer, ResourceState } from "@/components/bookkeeping/bookkeeping-shared"
@@ -11,14 +12,18 @@ import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { closingFileUrl, draftFileUrl, type YearKey } from "@/lib/annual-closing"
-import { checkEBilanz, clearEBilanz, readEBilanz, sendEBilanz, type EBilanzReportKey, type EBilanzRow, type EBilanzTransmission, type EBilanzYear } from "@/lib/ebilanz"
+import type { BookkeepingOwner } from "@/lib/bookkeeping-api"
+import { ebilanzQuery } from "@/lib/closing-queries"
+import { queryOptions } from "@/lib/resources"
+import { checkEBilanz, clearEBilanz, sendEBilanz, type EBilanzReportKey, type EBilanzRow, type EBilanzTransmission, type EBilanzYear } from "@/lib/ebilanz"
 import { formatDate, formatDateTime, formatMinor } from "@/lib/format"
 
 const message = (cause: unknown) => (cause instanceof Error ? cause.message : "Das hat nicht geklappt. Lade neu und prüfe den Stand.")
 type Closing = { id: string; version: number; signed: boolean }
 
 /** What the E-Bilanz says, whether it is right, and the way to send it. */
-export function EBilanzDrawer({ yearKey, report, closing, opener, onClosed, onSent }: {
+export function EBilanzDrawer({ owner, yearKey, report, closing, opener, onClosed, onSent }: {
+  owner: BookkeepingOwner
   yearKey: YearKey
   report: EBilanzReportKey
   /** The version that counts, null while nothing current is frozen. */
@@ -27,11 +32,10 @@ export function EBilanzDrawer({ yearKey, report, closing, opener, onClosed, onSe
   onClosed: () => void
   onSent: () => void
 }) {
-  const [data, setData] = useState<EBilanzYear | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const { data = null, error: failed, refetch } = useQuery(queryOptions(ebilanzQuery(owner, yearKey, report)))
+  const error = failed && message(failed)
   const [busy, setBusy] = useState(false)
-  const load = useCallback(() => readEBilanz(yearKey, report).then((next) => { setData(next); setError(null) }).catch((cause) => setError(message(cause))), [yearKey, report])
-  useEffect(() => { void load() }, [load])
+  const load = useCallback(async () => { await refetch({ cancelRefetch: false }) }, [refetch])
   const title = report === "opening" ? `E-Bilanz der Eröffnungsbilanz ${yearKey.year}` : `E-Bilanz ${yearKey.year}`
   return <BookkeepingDrawer title={title} description="Vorschau, Prüfung und Versand der E-Bilanz" opener={opener} onClosed={onClosed} busy={busy}>
     <ResourceState loading={!data && !error} error={data ? null : error} empty={false} onRetry={() => void load()} emptyTitle="" emptyDescription="">

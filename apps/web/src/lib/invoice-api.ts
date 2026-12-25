@@ -1,6 +1,5 @@
 import {apiFetch} from "./changes"
-import { useMemo } from "react"
-import { useSession } from "@/lib/use-session"
+import { useOwner } from "@/lib/use-session"
 import { readAuthSession } from "@/lib/sign-in"
 import {
   documentSettingsForm,
@@ -127,15 +126,7 @@ export type InvoiceOwner = { userId: string; tenantId: string; sessionId?: strin
 
 /** Stable identity for page state and removal commands; same-session refetches keep it mounted. */
 export function useInvoiceOwner(expectedUserId: string) {
-  const session = useSession()
-  const user = session.data?.user as { id?: string; tenantId?: string; disabled?: boolean } | undefined
-  const userId = user?.id
-  const tenantId = user?.tenantId
-  const sessionId = session.data?.session?.id
-  const allowed = !user?.disabled && userId === expectedUserId
-  const owner = useMemo(() => allowed && userId && tenantId && sessionId
-    ? { userId, tenantId, sessionId } : null, [allowed, userId, tenantId, sessionId])
-  return { owner, loading: session.isPending }
+  return { owner: useOwner(expectedUserId), loading: false }
 }
 export async function currentInvoiceOwner(
   expectedUserId: string,

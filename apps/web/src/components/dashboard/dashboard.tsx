@@ -1,13 +1,13 @@
-import { lazy } from "react"
 
+import { onDemand } from "@/lib/on-demand"
 import { useState } from "react"
 import { useIsFetching, useQueryClient } from "@tanstack/react-query"
 import { FilePlus2Icon, UploadIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { toast } from "@/components/ui/toast"
 import { RefreshButton } from "@/components/refresh-button"
-const InvoiceDrawer = lazy(() => import("@/components/invoices/invoice-drawer").then(module => ({default: module.InvoiceDrawer})))
-const DocumentDrawer = lazy(() => import("@/components/documents/document-drawer").then(module => ({default: module.DocumentDrawer})))
+const InvoiceDrawer = onDemand(() => import("@/components/invoices/invoice-drawer").then((module) => module.InvoiceDrawer))
+const DocumentDrawer = onDemand(() => import("@/components/documents/document-drawer").then((module) => module.DocumentDrawer))
 import { OverlaySuspense } from "@/components/overlay-suspense"
 import { FinancialOverview } from "./financial-overview"
 import { CustomerRanking, OutstandingInvoices } from "./invoice-cards"
@@ -16,6 +16,8 @@ import { NextDeadlines } from "@/components/taxes/deadlines"
 import { BankOverview } from "./bank-cards"
 import { LegalFormHint } from "./legal-form-hint"
 import { SetupChecklist, WorkQueue } from "./work-queue"
+import { readPath } from "@/lib/changes"
+import { invoicesPath, worklistPath } from "@/lib/queries"
 import { useCompanyForm } from "@/lib/company-form"
 import type { DashboardWorklist } from "./dashboard-worklist"
 import type { InvoiceSummary } from "./invoice-summary"
@@ -41,13 +43,13 @@ export function Dashboard({
     opener: HTMLElement
   } | null>(null)
   const worklist = useDashboardResource<DashboardWorklist>(
-    "/v1/dashboard/worklist",
+    worklistPath,
     revision,
   )
 
   function refresh() {
     setRevision((value) => value + 1)
-    void client.invalidateQueries({ predicate: (query) => query.queryKey[0] === "dashboard" && query.queryKey[2] === "invoices" })
+    void client.invalidateQueries({ predicate: (query) => readPath(query.queryKey) === invoicesPath("invoice") })
   }
 
   function saved(message: string) {

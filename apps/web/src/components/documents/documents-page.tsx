@@ -1,5 +1,5 @@
+import { onDemand } from "@/lib/on-demand"
 import { useFilters } from "@/lib/navigation"
-import { lazy } from "react"
 
 import {useQueryClient} from "@tanstack/react-query"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
@@ -53,19 +53,19 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { toast } from "@/components/ui/toast"
-import { useSession } from "@/lib/use-session"
 import {
   documentError,
   downloadDocument,
-  listDocuments,
   pendingDocumentDelete,
   type DocumentDeletion,
   type DocumentOwner,
 } from "@/lib/document-api"
 import type { BookkeepingOwner } from "@/lib/bookkeeping-api"
+import { documentsQuery } from "@/lib/queries"
+import { useResourceQuery } from "@/lib/resources"
 import { type DocumentRecord, type DocumentView } from "@/lib/documents"
-const BookingCreateDrawer = lazy(() => import("@/components/bookkeeping/booking-create-drawer").then(module => ({default: module.BookingCreateDrawer})))
-const DocumentDrawer = lazy(() => import("./document-drawer").then(module => ({default: module.DocumentDrawer})))
+const BookingCreateDrawer = onDemand(() => import("@/components/bookkeeping/booking-create-drawer").then((module) => module.BookingCreateDrawer))
+const DocumentDrawer = onDemand(() => import("./document-drawer").then((module) => module.DocumentDrawer))
 import { RefreshButton } from "@/components/refresh-button"
 import { OverlaySuspense } from "@/components/overlay-suspense"
 import { DocumentDelete, type DocumentDeleteGuard } from "./document-delete"
@@ -92,54 +92,30 @@ type DocumentSelection = {
   ownerKey: string
 }
 type ReceiptBooking = { receipt: DocumentRecord; owner: BookkeepingOwner; opener: HTMLElement }
-type DocumentResource = {
-  revision: number
-  owner: DocumentOwner | null
-  documents: DocumentRecord[]
-  error: string | null
-  deletion: DocumentDeletion | null
-}
 function ownerKey(owner: DocumentOwner | null) {
   return owner ? JSON.stringify([owner.userId, owner.tenantId]) : ""
 }
 
-export function DocumentsPage({ userId }: { userId: string }) {
-  const session = useSession()
-  const liveUser = session.data?.user as
-    | { id?: string; tenantId?: string; disabled?: boolean }
-    | undefined
-  const sessionStatus =
-    session.isPending && !liveUser
-      ? "pending"
-      : liveUser?.id === userId && liveUser.tenantId && !liveUser.disabled
-        ? "ready"
-        : "invalid"
-  const sessionOwnerKey =
-    liveUser?.id && liveUser.tenantId
-      ? ownerKey({ userId: liveUser.id, tenantId: liveUser.tenantId })
-      : ""
-  // Better Auth broadcasts logout and session changes. Unmount the complete
-  // owner workspace immediately, including its rows, Drawer and requests.
-  return (
-    <DocumentsWorkspace
-      key={JSON.stringify([userId, sessionOwnerKey, session.data?.session.id, sessionStatus])}
-      userId={userId}
-      sessionOwnerKey={sessionOwnerKey}
-      sessionStatus={sessionStatus}
-    />
-  )
+export function DocumentsPage({ owner }: { owner: DocumentOwner }) {
+  // A changed user, tenant or session drops the rows, the open receipt and running downloads.
+  return <DocumentsWorkspace key={JSON.stringify([owner.userId, owner.tenantId, owner.sessionId])} owner={owner} />
+}
+/** An open delete of this sign-in; unreadable storage counts as an error of the list. */
+function readDeletion(owner: DocumentOwner): { deletion: DocumentDeletion | null; error: string | null } {
+  try {
+    return { deletion: pendingDocumentDelete(owner), error: null }
+  } catch (cause) {
+    return { deletion: null, error: documentError(cause) }
+  }
 }
 
-function DocumentsWorkspace({ userId, sessionOwnerKey, sessionStatus }: {
-  userId: string
-  sessionOwnerKey: string
-  sessionStatus: "pending" | "ready" | "invalid"
-}) {
+function DocumentsWorkspace({ owner }: { owner: DocumentOwner }) {
   const [revision, setRevision] = useState(0)
-
   const client = useQueryClient()
+  const resource = useResourceQuery(documentsQuery(owner), documentError, { revision })
+  const [{ deletion, error: storageError }, setDeletion] = useState(() => readDeletion(owner))
+  const userId = owner.userId
   const urlFilters = useFilters()
-  const [resource, setResource] = useState<DocumentResource | null>(null)
   const [selection, setSelection] = useState<DocumentSelection | null>(null)
   const [booking, setBooking] = useState<ReceiptBooking | null>(null)
   // Opens once the receipt drawer has closed, so both never compete for the focus.
@@ -147,71 +123,19 @@ function DocumentsWorkspace({ userId, sessionOwnerKey, sessionStatus }: {
   const [deleteSelection, setDeleteSelection] = useState<{ document: DocumentRecord; opener: HTMLElement; owner: DocumentOwner } | null>(null)
   const [downloadError, setDownloadError] = useState<string | null>(null)
   const [downloadingId, setDownloadingId] = useState<string | null>(null)
-  const confirmedOwner = useRef<DocumentOwner | null>(null)
   const downloadRequest = useRef<AbortController | null>(null)
   const downloads = useRef(new Map<string, ReturnType<typeof setTimeout>>())
   const createButton = useRef<HTMLButtonElement>(null)
-  const loading = sessionStatus === "pending" || (sessionStatus === "ready" && resource?.revision !== revision)
-  const error = sessionStatus === "invalid"
-    ? "Konto oder Sitzung geändert. Bitte lade die Seite neu oder melde dich erneut an."
-    : loading ? null : resource?.error
-  const allDocuments = resource?.documents ?? emptyDocuments
+  const loading = resource.loading || resource.refreshing
+  const error = storageError ?? resource.error
+  const allDocuments = resource.data?.documents ?? emptyDocuments
   const documents = useMemo(() => allDocuments.filter((document) => !document.archived && document.kind === "document"), [allDocuments])
-  const currentOwnerKey = ownerKey(resource?.owner ?? null)
-
-  useEffect(() => {
-    if (sessionStatus !== "ready") return
-    const controller = new AbortController()
-    const timeout = setTimeout(() => controller.abort(), 30000)
-    let active = true
-    async function load() {
-      try {
-        const result = await client.fetchQuery({queryKey:["documents",sessionOwnerKey],staleTime:revision ? 0 : 20000,queryFn:({signal})=>listDocuments(userId,signal)})
-        if (!active || controller.signal.aborted) return
-        if (ownerKey(result.owner) !== sessionOwnerKey)
-          throw new Error("Du bist inzwischen mit einem anderen Konto angemeldet. Bitte lade die Seite neu.")
-        if (ownerKey(confirmedOwner.current) !== ownerKey(result.owner)) {
-          setSelection(null)
-          setDownloadError(null)
-          setDownloadingId(null)
-          downloadRequest.current?.abort()
-          downloadRequest.current = null
-        }
-        // Keep the owner object stable across a confirmed same-owner refresh.
-        const owner =
-          ownerKey(confirmedOwner.current) === ownerKey(result.owner)
-            ? confirmedOwner.current!
-            : result.owner
-        confirmedOwner.current = owner
-        setResource({ revision, owner, documents: result.documents, error: null, deletion: pendingDocumentDelete(owner) })
-      } catch (error) {
-        if (!active) return
-        confirmedOwner.current = null
-        downloadRequest.current?.abort()
-        downloadRequest.current = null
-        setDownloadingId(null)
-        setDownloadError(null)
-        setSelection(null)
-        setResource({
-          revision,
-          owner: null,
-          documents: emptyDocuments,
-          deletion: null,
-          error: controller.signal.aborted
-            ? "Die Belege konnten nicht rechtzeitig geladen werden. Bitte versuche es erneut."
-            : documentError(error),
-        })
-      } finally {
-        clearTimeout(timeout)
-      }
-    }
-    void load()
-    return () => {
-      active = false
-      controller.abort()
-      clearTimeout(timeout)
-    }
-  }, [client, revision, userId, sessionOwnerKey, sessionStatus])
+  const currentOwnerKey = ownerKey(owner)
+  const forget = useCallback((id: string) => {
+    client.setQueryData<{ owner: DocumentOwner; documents: DocumentRecord[] }>(documentsQuery(owner).queryKey, (current) =>
+      current && { ...current, documents: current.documents.filter((document) => document.id !== id) })
+    setDeletion({ deletion: null, error: null })
+  }, [client, owner])
 
   useEffect(() => {
     const urls = downloads.current
@@ -227,14 +151,12 @@ function DocumentsWorkspace({ userId, sessionOwnerKey, sessionStatus }: {
   }, [currentOwnerKey])
 
   const openDocument = useCallback<OpenDocument>((id, view, opener) => {
-    if (!confirmedOwner.current) return
     setDownloadError(null)
-    setSelection({ id, view, opener, ownerKey: ownerKey(confirmedOwner.current) })
-  }, [])
+    setSelection({ id, view, opener, ownerKey: ownerKey(owner) })
+  }, [owner])
 
   const startDownload = useCallback((id: string) => {
-    const owner = confirmedOwner.current
-    if (!owner || downloadRequest.current) return
+    if (downloadRequest.current) return
     const controller = new AbortController()
     downloadRequest.current = controller
     setDownloadError(null)
@@ -246,8 +168,7 @@ function DocumentsWorkspace({ userId, sessionOwnerKey, sessionStatus }: {
         const result = await downloadDocument(id, owner, controller.signal)
         if (
           controller.signal.aborted ||
-          downloadRequest.current !== controller ||
-          ownerKey(confirmedOwner.current) !== ownerKey(owner)
+          downloadRequest.current !== controller
         ) return
         const url = URL.createObjectURL(result.blob)
         const cleanup = setTimeout(() => {
@@ -266,8 +187,7 @@ function DocumentsWorkspace({ userId, sessionOwnerKey, sessionStatus }: {
         }
       } catch (error) {
         if (
-          downloadRequest.current === controller &&
-          ownerKey(confirmedOwner.current) === ownerKey(owner)
+          downloadRequest.current === controller
         ) {
           setDownloadError(
             controller.signal.aborted
@@ -284,21 +204,17 @@ function DocumentsWorkspace({ userId, sessionOwnerKey, sessionStatus }: {
       }
     }
     void download()
-  }, [])
+  }, [owner])
 
   const openDelete = useCallback<DeleteDocument>((document, opener) => {
-    const owner = confirmedOwner.current
-    if (owner) setDeleteSelection({ document, opener, owner })
-  }, [])
+    setDeleteSelection({ document, opener, owner })
+  }, [owner])
   const openBooking = useCallback<BookDocument>((receipt, opener) => {
-    const { userId: user, tenantId, sessionId } = confirmedOwner.current ?? {}
-    if (user && tenantId && sessionId) setBooking({ receipt, owner: { userId: user, tenantId, sessionId }, opener })
-  }, [])
+    if (owner.sessionId) setBooking({ receipt, owner: { ...owner, sessionId: owner.sessionId }, opener })
+  }, [owner])
   const updateDeleteGuard = useCallback((guard: DocumentDeleteGuard) => {
-    if (!guard.uncertain || !confirmedOwner.current) return
-    const deletion = pendingDocumentDelete(confirmedOwner.current)
-    setResource((current) => current ? { ...current, deletion } : current)
-  }, [])
+    if (guard.uncertain) setDeletion(readDeletion(owner))
+  }, [owner])
   const columns = useMemo(
     // The column factory stores event handlers; it never invokes them in render.
     // eslint-disable-next-line react-hooks/refs
@@ -364,25 +280,21 @@ function DocumentsWorkspace({ userId, sessionOwnerKey, sessionStatus }: {
     table.setPageIndex(0)
   }
   function refresh() {
-    if (sessionStatus === "invalid") {
-      window.location.reload()
-      return
-    }
     setDownloadError(null)
+    setDeletion(readDeletion(owner))
     setRevision((value) => value + 1)
   }
   function createDocument(opener: HTMLElement) {
-    if (!confirmedOwner.current) return
     setDownloadError(null)
     setSelection({
       view: "data",
       opener,
-      ownerKey: ownerKey(confirmedOwner.current),
+      ownerKey: currentOwnerKey,
     })
   }
   function saved(message: string, deletedId?: string) {
-    if (!selection || selection.ownerKey !== ownerKey(confirmedOwner.current)) return
-    if (deletedId) setResource((current) => current ? { ...current, documents: current.documents.filter((document) => document.id !== deletedId), deletion: null } : current)
+    if (!selection || selection.ownerKey !== currentOwnerKey) return
+    if (deletedId) forget(deletedId)
     toast.add({ title: message, type: "success", priority: "low", timeout: 5000 })
     refresh()
   }
@@ -400,7 +312,7 @@ function DocumentsWorkspace({ userId, sessionOwnerKey, sessionStatus }: {
         onClosed={() => setDeleteSelection(null)}
         finalFocus={() => deleteSelection.opener.isConnected ? deleteSelection.opener : createButton.current}
         onDeleted={() => {
-          setResource((current) => current ? { ...current, documents: current.documents.filter((document) => document.id !== deleteSelection.document.id), deletion: null } : current)
+          forget(deleteSelection.document.id)
           toast.add({ title: "Beleg gelöscht", type: "success", timeout: 5000 })
           setRevision((value) => value + 1)
         }}
@@ -416,15 +328,15 @@ function DocumentsWorkspace({ userId, sessionOwnerKey, sessionStatus }: {
           ref={createButton}
           id="create-document"
           className="w-fit shrink-0"
-          disabled={!resource?.owner || !!resource.deletion}
-          title={resource?.deletion ? "Prüfe zuerst den offenen Löschauftrag" : undefined}
+          disabled={!!deletion}
+          title={deletion ? "Prüfe zuerst den offenen Löschauftrag" : undefined}
           onClick={(event) => createDocument(event.currentTarget)}
         >
           <UploadIcon data-icon="inline-start" />
           Beleg hochladen
         </Button>
       </header>
-      {resource?.deletion && <Alert variant="destructive"><AlertTitle>Löschung noch nicht bestätigt</AlertTitle><AlertDescription><p className="break-all">Beleg {resource.deletion.document.number}, {resource.deletion.document.filename}</p><p>Die Löschung kann schon ausgeführt sein. Prüfe den Status, statt erneut zu löschen.</p><Button variant="outline" className="h-auto min-h-8 w-fit whitespace-normal" onClick={(event) => openDocument(resource.deletion!.document.id, "data", event.currentTarget)}>Löschstatus prüfen</Button></AlertDescription></Alert>}
+      {deletion && <Alert variant="destructive"><AlertTitle>Löschung noch nicht bestätigt</AlertTitle><AlertDescription><p className="break-all">Beleg {deletion.document.number}, {deletion.document.filename}</p><p>Die Löschung kann schon ausgeführt sein. Prüfe den Status, statt erneut zu löschen.</p><Button variant="outline" className="h-auto min-h-8 w-fit whitespace-normal" onClick={(event) => openDocument(deletion!.document.id, "data", event.currentTarget)}>Löschstatus prüfen</Button></AlertDescription></Alert>}
       <section aria-label="Belegübersicht" className="flex min-w-0 flex-col gap-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
           <InputGroup className="min-w-0 sm:max-w-sm sm:flex-1">
@@ -529,7 +441,7 @@ function DocumentsWorkspace({ userId, sessionOwnerKey, sessionStatus }: {
                 <Button variant="outline" onClick={resetFilters}>Filter zurücksetzen</Button>
               ) : (
                 <Button
-                  disabled={!resource?.owner || !!resource.deletion}
+                  disabled={!!deletion}
                   onClick={(event) => createDocument(createButton.current ?? event.currentTarget)}
                 >
                   <UploadIcon data-icon="inline-start" />
