@@ -67,7 +67,7 @@ export function fintsProvider(
       {
         name: 'bank_url',
         label: 'FinTS-Adresse der Bank',
-        hint: 'Steht auf der Hilfeseite deiner Bank und beginnt mit https://.',
+        hint: 'Suche in der Hilfe deiner Bank nach „FinTS PIN/TAN“ oder „HBCI-Server“. Die Login-Seite passt hier nicht.',
       },
     ],
     credentials: [

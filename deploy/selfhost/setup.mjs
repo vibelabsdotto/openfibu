@@ -21,7 +21,7 @@ const OPTIONS = `
 # SES_REGION=
 # SES_FROM=
 
-# Umsätze von der Bank abrufen (FinTS), Nummer von fints.org.
+# Umsätze von Banken mit FinTS abrufen, Nummer von fints.org.
 # FINTS_PRODUCT_ID=
 
 # Mit Google anmelden.
