@@ -153,6 +153,8 @@ function camtDocument(bytes: Buffer): { header: Obj; reports: unknown[] } {
     parseAttributeValue: false,
     trimValues: true,
     processEntities: true,
+    // Numeric characters such as &#252;.
+    htmlEntities: true,
     allowBooleanAttributes: false,
   });
   let root: Obj;
@@ -205,22 +207,8 @@ export function parseCamt(
       if (!['BOOK', 'PDNG', 'INFO'].includes(status)) fail('fints_parse_error');
       const details = list(e.NtryDtls).flatMap((v) => list(obj(v).TxDtls));
       // One Ntry is one booked bank movement. Never repeat its aggregate amount
-      // for each TxDtls. Preserve all descriptions and verify explicit totals.
-      const detailMoney = details.map(
-        (d) => at(d, 'AmtDtls.TxAmt.Amt') ?? obj(d).Amt,
-      );
-      if (details.length > 1 && detailMoney.some((v) => v !== undefined)) {
-        if (detailMoney.some((v) => v === undefined)) fail('fints_parse_error');
-        const totals = detailMoney.map((v, i) =>
-          signedXml(v, obj(details[i]).CdtDbtInd ?? e.CdtDbtInd),
-        );
-        if (
-          totals.some((v) => v.currency !== money.currency) ||
-          totals.reduce((n, v) => n + scaled(v.amount), 0n) !==
-            scaled(money.amount)
-        )
-          fail('fints_parse_error');
-      }
+      // for each TxDtls. Their amounts can differ from it, with a fee or in
+      // another currency; the booked amount counts.
       const party = text(e.CdtDbtInd) === 'DBIT' ? 'Cdtr' : 'Dbtr';
       const names = details.map(
         (d) =>
@@ -237,8 +225,11 @@ export function parseCamt(
         ...details.map((d) => text(obj(d).AddtlTxInf)),
         text(e.AddtlNtryInf),
       );
+      // BookgDt is optional as long as the movement is only announced.
+      const day = status === 'BOOK' ? e.BookgDt : (e.BookgDt ?? e.ValDt);
+      if (status !== 'BOOK' && day === undefined) continue;
       const row = base(source, rows.length);
-      row.booking_date = xmlDate(e.BookgDt);
+      row.booking_date = xmlDate(day);
       row.value_date = e.ValDt === undefined ? null : xmlDate(e.ValDt);
       row.amount_eur = money.amount;
       row.currency = money.currency;
