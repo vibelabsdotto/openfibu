@@ -1,4 +1,5 @@
 import { sql } from 'drizzle-orm';
+import { bookingStatesSql } from '../bookings/booking-states';
 import type { DbExecutor } from '../common/audit';
 import { tenantId } from '../common/tenant';
 import type { FiscalYear } from '../legal-forms/profile';
@@ -18,7 +19,7 @@ export async function closingLiveSources<T>(
   const until = range.to;
   const result = await tx.execute(sql`SELECT jsonb_build_object(
   'bookings', COALESCE((SELECT jsonb_agg(journal_booking_json(b) ORDER BY b.id) FROM bookings b WHERE b.tenant_id=${tenant} AND b.type='entry' AND b.booking_date<=${until}::date AND b.status IN ('posted','reversed')), '[]'::jsonb),
-  'drafts', COALESCE((SELECT jsonb_agg(journal_booking_json(b) ORDER BY b.id) FROM bookings b WHERE b.tenant_id=${tenant} AND b.type='entry' AND b.booking_date<=${until}::date AND b.status='draft' AND NOT va_workflow_is_removed(b.tenant_id,'booking',b.id)), '[]'::jsonb),
+  'drafts', COALESCE((SELECT jsonb_agg(journal_booking_json(b) ORDER BY b.id) FROM bookings b WHERE b.tenant_id=${tenant} AND b.type='entry' AND b.booking_date<=${until}::date AND b.status='draft' AND ${workflowRecordFilter('booking', sql`b.id`)}), '[]'::jsonb),
   'accounts', COALESCE((SELECT jsonb_agg(to_jsonb(c) ORDER BY c.id) FROM chart_of_accounts c WHERE c.tenant_id=${tenant}), '[]'::jsonb),
   'assets', COALESCE((SELECT jsonb_agg(to_jsonb(a) ORDER BY a.id) FROM assets a WHERE a.tenant_id=${tenant} AND a.acquired_at<=${until}::date), '[]'::jsonb),
   'depreciations', COALESCE((SELECT jsonb_agg(to_jsonb(d) ORDER BY d.asset_id,d.year,d.part) FROM asset_depreciations d JOIN assets a ON a.tenant_id=d.tenant_id AND a.id=d.asset_id WHERE d.tenant_id=${tenant} AND (d.year<${range.year} OR (d.year=${range.year} AND d.part<=${range.part ?? 0})) AND a.acquired_at<=${until}::date), '[]'::jsonb),
@@ -43,27 +44,28 @@ export async function closingCaptureSources<T>(
     LEFT JOIN LATERAL (SELECT a.after->>'booking_date' AS business_date FROM audit_events a
       WHERE a.tenant_id=b.tenant_id AND a.entity_id=b.id AND a.action='booking.db.insert'
       ORDER BY a.occurred_at,a.id LIMIT 1) cap ON true
-    WHERE b.tenant_id=${tenant} AND NOT va_workflow_is_removed(b.tenant_id,'booking',b.id) AND (COALESCE(cap.business_date,b.booking_date::text)<=${until}::text
+    WHERE b.tenant_id=${tenant} AND ${workflowRecordFilter('booking', sql`b.id`)} AND (COALESCE(cap.business_date,b.booking_date::text)<=${until}::text
       OR (b.type='entry' AND b.booking_date<=${until}::date AND b.status IN ('draft','posted','reversed')))
   ), allocation_family AS (
-    SELECT e.id,e.reversed_by FROM bookings e WHERE e.tenant_id=${tenant} AND NOT va_workflow_is_removed(e.tenant_id,'booking',e.id) AND e.parent_booking_id IN (SELECT id FROM relevant WHERE type='bank')
+    SELECT e.id,e.reversed_by FROM bookings e WHERE e.tenant_id=${tenant} AND ${workflowRecordFilter('booking', sql`e.id`)} AND e.parent_booking_id IN (SELECT id FROM relevant WHERE type='bank')
     UNION
     SELECT r.id,r.reversed_by FROM bookings r JOIN allocation_family f ON r.id=f.reversed_by WHERE r.tenant_id=${tenant}
+  ), states AS MATERIALIZED (
+    SELECT * FROM ${bookingStatesSql(tenantId(), sql`SELECT id FROM relevant`, until)} s
   )
   SELECT jsonb_build_object(
     'lifecycle_version','bank-source-v2',
     'bank_accounts',COALESCE((SELECT jsonb_agg(to_jsonb(a) ORDER BY a.id) FROM bank_accounts a WHERE a.tenant_id=${tenant}),'[]'::jsonb),
     'allocation_inputs',COALESCE((SELECT jsonb_agg(to_jsonb(e) ORDER BY e.id) FROM bookings e WHERE e.tenant_id=${tenant} AND
       e.id IN (SELECT id FROM allocation_family)),'[]'::jsonb),
-    'bank_lifecycles',COALESCE((SELECT jsonb_agg(jsonb_build_object('booking_id',b.id)||booking_bank_lifecycle(b,${until}::date) ORDER BY b.id)
-      FROM bookings b JOIN relevant r ON r.id=b.id WHERE b.type='bank'),'[]'::jsonb),
+    'bank_lifecycles',COALESCE((SELECT jsonb_agg(jsonb_build_object('booking_id',l.id,'allocation_status',l.allocation_status,'journal_status',l.journal_status) ORDER BY l.id)
+      FROM states l WHERE l.allocation_status IS NOT NULL),'[]'::jsonb),
     'bookings',COALESCE((SELECT jsonb_agg(journal_booking_json(b) ORDER BY b.id) FROM relevant b),'[]'::jsonb),
     'policies',COALESCE((SELECT jsonb_agg(to_jsonb(p) ORDER BY p.created_at,p.id) FROM booking_capture_policies p WHERE p.tenant_id=${tenant}),'[]'::jsonb),
     'reviews',COALESCE((SELECT jsonb_agg(to_jsonb(e)-'content_base64' ORDER BY e.reviewed_at,e.id)
       FROM booking_evidence e WHERE e.tenant_id=${tenant} AND e.booking_id IN (SELECT id FROM relevant)),'[]'::jsonb),
-    'approval_blocking_ids',COALESCE((SELECT jsonb_agg(b.id ORDER BY b.id) FROM bookings b JOIN relevant r ON r.id=b.id
-      WHERE (b.type='entry' AND b.status IN ('draft')) OR booking_evidence_status(b)='missing' OR
-        (b.type='bank' AND booking_bank_lifecycle(b,${until}::date)->>'journal_status'<>'posted')),'[]'::jsonb)) as capture`);
+    'approval_blocking_ids',COALESCE((SELECT jsonb_agg(b.id ORDER BY b.id) FROM relevant b JOIN states s ON s.id=b.id
+      WHERE (b.type='entry' AND b.status IN ('draft')) OR s.evidence_status='missing' OR s.journal_status<>'posted'),'[]'::jsonb)) as capture`);
   return (result.rows[0] as { capture: T }).capture;
 }
 

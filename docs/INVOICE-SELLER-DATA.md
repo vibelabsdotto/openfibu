@@ -40,7 +40,7 @@ Der Summenblock enthält den Nettobetrag, genau eine Umsatzsteuerzeile je Steuer
 
 Unternehmens-, Kontakt-/Register- und Bankangaben stehen in drei Spalten am unteren Seitenrand, auf jeder Seite wiederholt. Der Renderer misst die Fußzeile vor dem Hauptinhalt und reserviert deren Platz auch für Notizen, Summen und Seitenumbrüche. Lange reguläre Angaben vergrößern die Fußzeile. Außergewöhnlich lange Spalten werden vollständig in einem bezeichneten Anhang ausgegeben; die Fußzeile verweist auf dessen Seite. Es werden keine Pflichtangaben abgeschnitten.
 
-Ein Firmenlogo wird über den Firmenkontakt hochgeladen, nicht über eine frei abrufbare URL oder einen lokalen Dateipfad. Unterstützt sind PNG und JPEG. Der bestehende lokale/R2-Speicher bleibt privat und mandantengebunden. Der Verkäufer-Snapshot übernimmt die Logo-Referenz als `logo_path`; der Renderer erhält geprüfte Bildbytes. Ersetzte Logos ändern keine vorhandenen Snapshots oder eingebetteten PDF-Originale. Legacy-Pfadwerte werden nicht als frei lesbare Dateireferenzen interpretiert.
+Ein Firmenlogo wird über den Firmenkontakt hochgeladen, nicht über eine frei abrufbare URL oder einen lokalen Dateipfad. Unterstützt sind PNG und JPEG. Der bestehende lokale/R2-Speicher bleibt privat und mandantengebunden. Der Verkäufer-Snapshot übernimmt die Logo-Referenz als `logo_path`; der Renderer erhält geprüfte Bildbytes. Ersetzte Logos ändern keine vorhandenen Snapshots oder eingebetteten PDF-Originale. Legacy-Pfadwerte werden nicht als frei lesbare Dateireferenzen interpretiert. In die PDF kommt ein PNG-Logo in der Größe, in der es gedruckt wird (600 dpi). Das hochgeladene Original bleibt unverändert.
 
 ### Upload und Betrieb
 

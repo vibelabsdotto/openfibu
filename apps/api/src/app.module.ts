@@ -43,12 +43,13 @@ import { StatsModule } from './stats/stats.module';
 import { TokensController } from './tokens/tokens.controller';
 import { UsersModule } from './users/users.module';
 import { UstvaModule } from './ustva/ustva.module';
+import { ReadCacheInterceptor } from './common/read-cache.interceptor';
 import { TenantInterceptor } from './common/tenant.interceptor';
 
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
-    ThrottlerModule.forRoot([{ ttl: 60_000, limit: 100 }]),
+    ThrottlerModule.forRoot([{ ttl: 60_000, limit: 600 }]),
     DatabaseModule,
     ArticlesModule,
     AssetCategoriesModule,
@@ -100,6 +101,8 @@ import { TenantInterceptor } from './common/tenant.interceptor';
     { provide: APP_GUARD, useClass: ThrottlerGuard },
     // Mandantenkontext pro Request (P0-01) — läuft nach dem Guard.
     { provide: APP_INTERCEPTOR, useClass: TenantInterceptor },
+    // Innerhalb des Mandantenkontexts: gleiche Lesezugriffe aus dem Speicher.
+    { provide: APP_INTERCEPTOR, useClass: ReadCacheInterceptor },
   ],
 })
 export class AppModule {}

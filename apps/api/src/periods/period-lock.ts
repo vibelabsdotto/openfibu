@@ -7,6 +7,7 @@ import {
   addOriginalEvidence,
   evidenceReadyAtPosting,
 } from '../common/booking-evidence';
+import { bankLifecycleSql } from '../bookings/booking-states';
 import {
   finishPostingTaxComponents,
   inspectPosting,
@@ -120,12 +121,21 @@ export async function inspectPeriodLock(
   // Bank heads are sources and never posted. Their original review is written
   // by this lock when a valid bank original is linked; otherwise the head
   // blocks the lock exactly as booking controls report it.
-  const banks =
-    await tx.execute(sql`select b.id from bookings b where b.tenant_id=${tenant}
-    and b.type='bank' and ${workflowRecordFilter('booking', sql`b.id`)}
-    and to_char(b.booking_date,'YYYY-MM')=${period}
-    and booking_evidence_status(b)='missing' order by b.id`);
-  const bankIds = (banks.rows as { id: string }[]).map((row) => row.id);
+  const banks = await tx.execute(
+    sql`select l.id,l.evidence_status,l.allocation_status from ${bankLifecycleSql(
+      tenant,
+      sql`select b.id from bookings b where b.tenant_id=${tenant} and b.type='bank'
+        and ${workflowRecordFilter('booking', sql`b.id`)} and to_char(b.booking_date,'YYYY-MM')=${period}`,
+    )} l where l.evidence_status='missing' or l.allocation_status<>'complete' order by l.id`,
+  );
+  const bankRows = banks.rows as Array<{
+    id: string;
+    evidence_status: string;
+    allocation_status: string;
+  }>;
+  const bankIds = bankRows
+    .filter((row) => row.evidence_status === 'missing')
+    .map((row) => row.id);
   const ready = await evidenceReadyAtPosting(tx, tenant, bankIds);
   const bank_evidence = bankIds
     .filter((id) => ready.has(id))
@@ -139,12 +149,9 @@ export async function inspectPeriodLock(
     });
   // Same allocation state booking controls report as bank_allocation_incomplete:
   // an unassigned or partial bank head could not be booked after the lock.
-  const unallocated =
-    await tx.execute(sql`select b.id from bookings b where b.tenant_id=${tenant}
-    and b.type='bank' and ${workflowRecordFilter('booking', sql`b.id`)}
-    and to_char(b.booking_date,'YYYY-MM')=${period}
-    and booking_bank_lifecycle(b)->>'allocation_status' is distinct from 'complete' order by b.id`);
-  for (const row of unallocated.rows as { id: string }[])
+  for (const row of bankRows.filter(
+    ({ allocation_status }) => allocation_status !== 'complete',
+  ))
     blocking_issues.push({
       id: row.id,
       code: 'bank_allocation_incomplete',

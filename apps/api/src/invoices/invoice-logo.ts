@@ -10,6 +10,8 @@ import { basename, join, resolve } from 'node:path';
 import { crc32, inflateSync } from 'node:zlib';
 import { PNG } from 'pngjs';
 import { tenantId } from '../common/tenant';
+import { resize } from '../contacts/logo-scale';
+import { LOGO_BOX } from './invoice-pdf';
 import {
   putDocumentOriginal,
   readDocumentOriginal,
@@ -155,6 +157,36 @@ function validatePng(bytes: Buffer) {
   for (let row = 0; row < height; row++) {
     if (raw[row * rowLength] > 4) throw invalidImage();
   }
+}
+
+/** A logo prints at 600 dots per inch, more than any office printer shows. A
+ * larger image only makes every invoice heavier. */
+const LOGO_DOTS_PER_POINT = 600 / 72;
+
+/** The decoder copy of a PNG in the size the invoice prints it. */
+function pngForInvoice(bytes: Buffer): Buffer {
+  const clean = pngForRendering(bytes);
+  const width = clean.readUInt32BE(16);
+  const height = clean.readUInt32BE(20);
+  const scale = Math.min(
+    (LOGO_BOX[0] * LOGO_DOTS_PER_POINT) / width,
+    (LOGO_BOX[1] * LOGO_DOTS_PER_POINT) / height,
+  );
+  if (scale >= 1) return clean;
+  const small = resize(
+    PNG.sync.read(clean, { checkCRC: true }),
+    Math.max(1, Math.round(width * scale)),
+    Math.max(1, Math.round(height * scale)),
+  );
+  let opaque = true;
+  for (let i = 3; opaque && i < small.data.length; i += 4)
+    opaque = small.data[i] === 255;
+  return PNG.sync.write(small as PNG, {
+    colorType: opaque ? 2 : 6,
+    inputColorType: 6,
+    inputHasAlpha: true,
+    bitDepth: 8,
+  });
 }
 
 /** Drop text metadata only from the decoder copy; keep stored originals intact.
@@ -371,20 +403,33 @@ export async function loadInvoiceLogoOriginal(
   }
 }
 
+/** Print copies of the last used logos. A reference names one tenant and one
+ * hash, so what it stands for never changes. */
+const printCopies = new Map<string, Buffer>();
+const PRINT_COPIES = 50;
+
 /** Decoder transformations belong only to rendering, never original downloads.
  * Invalid configured logos abort generation rather than silently disappearing. */
 export async function loadInvoiceLogo(
   snapshot: Record<string, unknown>,
 ): Promise<Buffer | undefined> {
+  const key = `${tenantId()} ${String(snapshot.logo_path)}`;
+  const known = printCopies.get(key);
+  if (known) return known;
   const original = await loadInvoiceLogoOriginal(snapshot);
   if (!original) return undefined;
+  let copy: Buffer;
   try {
-    return original.mime === 'image/png'
-      ? pngForRendering(original.bytes)
-      : original.bytes;
+    copy =
+      original.mime === 'image/png'
+        ? pngForInvoice(original.bytes)
+        : original.bytes;
   } catch {
     throw new UnprocessableEntityException({
       error: 'invoice_logo_unavailable',
     });
   }
+  if (printCopies.size >= PRINT_COPIES) printCopies.clear();
+  printCopies.set(key, copy);
+  return copy;
 }

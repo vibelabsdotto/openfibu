@@ -52,7 +52,22 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
         'DATABASE_URL must be set (e.g. postgres://postgres@localhost:55436/vibeaccounting_dev) — see apps/api/.env.example',
       );
     }
-    this.pool = new Pool({ connectionString: databaseUrl });
+    this.pool = new Pool({
+      // `options` in the URL replaces the one below: join them there. The
+      // operator's own setting comes last and wins.
+      connectionString: databaseUrl.replace(
+        /([?&]options=)/,
+        '$1-c%20jit%3Doff%20',
+      ),
+      // A page loads about ten views at once and each asks several questions.
+      max: 20,
+      // Opening a connection costs more than most queries.
+      idleTimeoutMillis: 300_000,
+      keepAlive: true,
+      // Compiling a long query takes 500 ms, running it 50 ms. The server
+      // decides by a cost estimate that shifts with the table statistics.
+      options: '-c jit=off',
+    });
     this.pool.on('error', () => {
       // Driver errors may contain credentials or application rows.
       this.logger.error('database_pool_error');
@@ -243,6 +258,44 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     const id = randomUUID();
     await db.insert(tenants).values({ id, name: 'OpenFibu' });
     return id;
+  }
+
+  /** Runs two reads of one read-only repeatable-read transaction at the same
+   * time: the second gets its own connection on the same snapshot. If none is
+   * free they run one after the other, because a request that holds one
+   * connection must not wait for another. */
+  async readTogether<A, B>(
+    tx: DbExecutor,
+    first: (db: DbExecutor) => Promise<A>,
+    second: (db: DbExecutor) => Promise<B>,
+  ): Promise<[A, B]> {
+    const { pool } = this;
+    const free =
+      !pool.waitingCount &&
+      (pool.idleCount > 0 || pool.totalCount < pool.options.max);
+    const client = free ? await pool.connect().catch(() => null) : null;
+    if (!client) return [await first(tx), await second(tx)];
+    let clean = false;
+    try {
+      const { rows } = await tx.execute(
+        sql`select pg_export_snapshot() as snapshot`,
+      );
+      const { snapshot } = rows[0] as { snapshot: string };
+      await client.query(
+        `begin isolation level repeatable read read only; set transaction snapshot ${client.escapeLiteral(snapshot)}`,
+      );
+      const [a, b] = await Promise.allSettled([
+        first(tx),
+        second(drizzle(client, { schema: databaseSchema })),
+      ]);
+      await client.query('commit');
+      clean = true;
+      if (a.status === 'rejected') throw a.reason;
+      if (b.status === 'rejected') throw b.reason;
+      return [a.value, b.value];
+    } finally {
+      client.release(!clean);
+    }
   }
 
   /**

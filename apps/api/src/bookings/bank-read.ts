@@ -14,6 +14,7 @@ import {
 } from '../common/workflow-removal';
 import { readTaxFields } from '../ustva/tax-source';
 import type { TaxFields } from '../common/tax-cases';
+import { bankLifecycleSql, evidenceStepsSql } from './booking-states';
 import {
   bankAccountSql,
   draftTaxPlanSql,
@@ -328,9 +329,8 @@ const isoDay = (value: Date | string): string =>
  *   One recursion carries both, `retained` marks the allocation subset. Like
  *   the SQL function (drizzle/0075), completeness counts the reserved draft
  *   tax legs (`projected.tax_effect`), never for the journal status.
- * - Evidence: `booking_evidence_status`, evaluated once per needed booking
- *   (bank rows and posted/reversed family rows). The stored original is
- *   decoded and hashed only for candidates that pass every other check.
+ * - Evidence: `evidenceStepsSql`, once for the bank rows and the
+ *   posted/reversed family rows.
  *
  * `page` yields `(id, ord)` of bookings of this tenant; output is in `ord`.
  */
@@ -394,25 +394,10 @@ function bankRowsSql(
       coalesce(sum(tax_effect),0) as tax_effect,
       bool_and(jsonb_array_length(tax_plan->'blocking_issues')=0) as tax_valid
     from projected group by bank_id,root_id
-  ), evidence_target as materialized (
-    select x.id,x.type='entry' and booking_evidence_generated(x) as generated,x
-    from bookings x where x.tenant_id=${tenant}
-      and x.id in (select id from bank union select id from evaluated where posted_status)
-  ), evidence as materialized (
-    select e.booking_id,e.kind,e.reviewed_at
-      from evidence_target t join booking_evidence e on e.tenant_id=(t.x).tenant_id and e.booking_id=t.id
-      where not t.generated and e.kind in ('original','internal_exception')
-        and e.booking_snapshot=booking_evidence_snapshot(t.x)
-        and exists(select 1 from documents d join booking_documents l on l.tenant_id=d.tenant_id and l.document_id=d.id
-          where d.tenant_id=e.tenant_id and d.id=e.document_id and l.booking_id=e.booking_id
-            and d.content_sha256=e.document_sha256 and d.bytes=e.document_bytes and d.path<>'')
-  ), evidence_status as materialized (
-    select t.id,case when t.generated then 'generated_source' else coalesce((
-      select case v.kind when 'original' then 'verified_original' else 'internal_exception' end
-      from evidence v where v.booking_id=t.id
-      order by case v.kind when 'internal_exception' then 0 else 1 end,v.reviewed_at desc limit 1),'missing') end as status
-    from evidence_target t
-  ), life_roots as (
+  ), ${evidenceStepsSql(
+    tenant,
+    sql`select id from bank union select id from evaluated where posted_status`,
+  )}, life_roots as (
     select v.bank_id,v.root_id,coalesce(sum(v.effect+v.tax_effect),0) as effect,
       coalesce(sum(v.effect) filter(where v.valid and v.posted),0) as posted_effect,
       coalesce(bool_and(v.valid),true) as valid,coalesce(bool_and(v.valid and v.posted),true) as posted
@@ -583,17 +568,17 @@ function filters(tenant: string, q: BankQueryValues): SQL[] {
   if (q.to) conditions.push(sql`b.booking_date<=${q.to}`);
   if (q.bankAccount)
     conditions.push(sql`b.bank_account_id=${q.bankAccount}::uuid`);
+  const states: SQL[] = [];
   if (q.allocation === 'open')
+    states.push(sql`l.allocation_status<>'complete'`);
+  else if (q.allocation) states.push(sql`l.allocation_status=${q.allocation}`);
+  if (q.journal) states.push(sql`l.journal_status=${q.journal}`);
+  if (states.length)
     conditions.push(
-      sql`booking_bank_lifecycle(b)->>'allocation_status'<>'complete'`,
-    );
-  else if (q.allocation)
-    conditions.push(
-      sql`booking_bank_lifecycle(b)->>'allocation_status'=${q.allocation}`,
-    );
-  if (q.journal)
-    conditions.push(
-      sql`booking_bank_lifecycle(b)->>'journal_status'=${q.journal}`,
+      sql`b.id in (select l.id from ${bankLifecycleSql(
+        tenant,
+        sql`select h.id from bookings h where h.tenant_id=${tenant} and h.type='bank'`,
+      )} l where ${sql.join(states, sql` and `)})`,
     );
   if (q.documents === 'present') conditions.push(bankHasDocumentsSql(sql`b`));
   if (q.documents === 'missing')

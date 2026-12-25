@@ -158,6 +158,9 @@ export function lines(
   });
 }
 
+/** Room for the seller logo in points. */
+export const LOGO_BOX: [number, number] = [130, 36];
+
 /** Pure PDF renderer. Logo bytes must have been validated by the storage boundary. */
 export function renderInvoicePdf(
   invoice: PdfInvoiceShape,
@@ -344,7 +347,7 @@ export function renderInvoicePdf(
       // Small seller logo above the right-hand company address.
       if (logo)
         doc.image(logo, 415, 36, {
-          fit: [130, 36],
+          fit: LOGO_BOX,
           // PDFKit aligns at the given top coordinate when valign is unset.
           align: 'right',
         });

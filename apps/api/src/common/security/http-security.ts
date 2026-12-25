@@ -2,6 +2,7 @@ import type { Express, RequestHandler } from 'express';
 import { json } from 'express';
 import helmet from 'helmet';
 import { Logger } from '@nestjs/common';
+import { compressResponses } from '../http-compression';
 import { OriginGuardMiddleware } from './origin-guard';
 import {
   AuthRateLimiter,
@@ -29,6 +30,7 @@ export function configureHttpSecurity(
   );
   app.disable('x-powered-by');
   app.use(helmet({ contentSecurityPolicy: false }));
+  app.use(compressResponses);
   const originGuard = new OriginGuardMiddleware(options.allowedOrigins);
   app.use((req, res, next) => {
     const isAuth = /^\/api\/auth(?:\/|$)/i.test(req.path);
