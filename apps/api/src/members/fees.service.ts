@@ -1020,9 +1020,12 @@ export class FeesService {
       income = s.erloese.total;
       expenses = s.aufwendungen.total;
     } else {
-      const { totals } = await this.euer.getEuer(y);
-      income = totals.einnahmen;
-      expenses = totals.ausgaben;
+      // Expenses carry a minus here; VAT and the like are in `sonstige`.
+      const { totals, sonstige } = await this.euer.getEuer(y);
+      const other = (sign: 1 | -1) =>
+        sonstige.reduce((n, l) => n + Math.max(0, sign * l.amount), 0);
+      income = totals.einnahmen + other(1);
+      expenses = -totals.ausgaben + other(-1);
     }
     const result = income - expenses;
     const allowance = toMinor(state.form.corporate_tax_allowance);

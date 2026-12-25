@@ -23,7 +23,12 @@ const TARGET = 'postgres://postgres@127.0.0.1:55436/vibeaccounting_dev';
  * and SQL, in a test-owned schema. */
 describe('nonprofit and members on PostgreSQL', () => {
   const schema = 'members_' + randomUUID().replaceAll('-', '');
-  const [club, coop, weg] = [randomUUID(), randomUUID(), randomUUID()];
+  const [club, coop, weg, city] = [
+    randomUUID(),
+    randomUUID(),
+    randomUUID(),
+    randomUUID(),
+  ];
   let admin: DatabaseService;
   let db: DatabaseService;
   let forms: LegalFormsService;
@@ -90,7 +95,7 @@ describe('nonprofit and members on PostgreSQL', () => {
           .replace(/(?<![\w"])public\./g, `"${schema}".`)
           .replaceAll("search_path TO 'public'", `search_path TO '${schema}'`),
       );
-    for (const tenant of [club, coop, weg])
+    for (const tenant of [club, coop, weg, city])
       await db.pool.query(
         'INSERT INTO tenants(id,name) VALUES($1::uuid,$1::text)',
         [tenant],
@@ -423,6 +428,28 @@ describe('nonprofit and members on PostgreSQL', () => {
       expect(await code(community.void(budget.id, 'Neuer Beschluss'))).toBe(
         'plan_in_use',
       );
+    });
+  });
+
+  it('subtracts the expenses of a public business', async () => {
+    await as(city, async () => {
+      await forms.save({
+        valid_from: '2026-01-01',
+        legal_form: 'public_foundation',
+        profit_method: 'euer',
+      });
+      const cent = (euros: number) => euros * 10_000;
+      jest.spyOn(EuerService.prototype, 'getEuer').mockResolvedValueOnce({
+        totals: { einnahmen: cent(10_000), ausgaben: cent(-6000) },
+        sonstige: [{ amount: cent(1900) }, { amount: cent(-1000) }],
+      } as Awaited<ReturnType<EuerService['getEuer']>>);
+      expect(await fees.publicBusiness(2026)).toMatchObject({
+        income: 11_900,
+        expenses: 7000,
+        result: 4900,
+        allowance_used: 4900,
+        remaining: 0,
+      });
     });
   });
 });
