@@ -353,6 +353,10 @@ function OwnerBankSettings({ userId, owner, status }: { userId: string; owner: B
           owner={owner}
           connection={operation}
           onClose={close}
+          onCredentials={() => {
+            setOperation(null)
+            setCredentials({ connection: operation, action: "store" })
+          }}
           onSuccess={(connection) => {
             update(connection)
             close()

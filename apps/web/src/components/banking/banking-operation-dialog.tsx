@@ -39,12 +39,15 @@ export function BankingOperationDialog({
   owner,
   connection,
   onClose,
+  onCredentials,
   onSuccess,
 }: {
   userId: string
   owner: BankingOwner
   connection: BankConnection
   onClose: () => void
+  /** The bank may have refused the stored access data; this leads to the form that replaces it. */
+  onCredentials: () => void
   onSuccess: (saved: BankConnection) => void
 }) {
   const [operation, setOperation] = useState<BankOperation | null>(null)
@@ -245,18 +248,23 @@ export function BankingOperationDialog({
               <AlertDescription>
                 <p>{failure ?? error}</p>
                 {ended || !operation ? (
-                  <Button
-                    variant="outline"
-                    className="w-fit"
-                    onClick={() => {
-                      setOperation(null)
-                      setError(null)
-                      setBusy(true)
-                      setAttempt((value) => value + 1)
-                    }}
-                  >
-                    Noch einmal versuchen
-                  </Button>
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      variant="outline"
+                      className="w-fit"
+                      onClick={() => {
+                        setOperation(null)
+                        setError(null)
+                        setBusy(true)
+                        setAttempt((value) => value + 1)
+                      }}
+                    >
+                      Noch einmal versuchen
+                    </Button>
+                    <Button variant="outline" className="w-fit" onClick={onCredentials}>
+                      Zugangsdaten ersetzen
+                    </Button>
+                  </div>
                 ) : (
                   <Button variant="outline" className="w-fit" disabled={busy} onClick={() => void request()}>
                     Stand prüfen
