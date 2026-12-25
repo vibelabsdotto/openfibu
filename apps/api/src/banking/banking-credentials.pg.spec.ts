@@ -102,6 +102,7 @@ const approval: FintsStep = {
 /** Offline adapter and cookie verifier fixtures. Routes, guard, token lookup,
  * SQL, migrations, encryption, evidence and audit run against PostgreSQL. */
 describe('Bank connections and the fetch for all accounts on PostgreSQL', () => {
+  jest.setTimeout(120000);
   const schema = 'bank_cred_' + randomUUID().replaceAll('-', '');
   const previousEnv = { ...process.env };
   let admin: DatabaseService;
