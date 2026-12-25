@@ -164,6 +164,8 @@ function sendErrorMessage(error: unknown): string {
         return "Als Kleinunternehmer geht die Rechnung nur in EUR und mit 0 % auf allen Positionen. Bei Kunden im Ausland muss der Ort der Leistung Deutschland sein."
       case "small_business_profile_required":
         return "Zum Leistungsdatum ist dein Unternehmen nicht als Kleinunternehmer hinterlegt. Bitte Datum oder Unternehmen prüfen."
+      case "small_business_taxed_line":
+        return "Laut Unternehmensprofil bist du Kleinunternehmer. Setze die Umsatzsteuer der Positionen auf 0 %."
       case "small_business_abroad_unsupported":
         return "Als Kleinunternehmer gehen Dienstleistungen an Firmen im Ausland noch nicht."
       case "small_business_monthly_services_unsupported":
