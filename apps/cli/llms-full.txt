@@ -2745,10 +2745,6 @@ Optionen:
   --max <decimal>
   --limit <integer>
   --page <integer>
-  --sort <string>
-  --order <string>: asc|desc
-  --search <string>
-  --filters <json>
   --include-counter <boolean-string>: true|false
   --archived <boolean-string>: true|false
 Beispiel:
@@ -3164,10 +3160,6 @@ Optionen:
   --max <decimal>
   --limit <integer>
   --page <integer>
-  --sort <string>
-  --order <string>: asc|desc
-  --search <string>
-  --filters <json>
   --include-counter <boolean-string>: true|false
   --archived <boolean-string>: true|false
 Beispiel:

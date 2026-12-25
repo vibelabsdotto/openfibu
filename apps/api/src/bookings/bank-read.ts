@@ -236,7 +236,7 @@ function choice<T extends string>(
   if (!options.includes(result as T)) invalid(field);
   return result as T;
 }
-function positiveInteger(
+export function positiveInteger(
   value: unknown,
   field: string,
   fallback: number,

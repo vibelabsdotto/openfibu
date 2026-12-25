@@ -17,7 +17,7 @@ import type { Response } from 'express';
 import { isUUID } from 'class-validator';
 import { Auth } from '../auth/auth.decorator';
 import type { AuthContext } from '../auth/auth.types';
-import { BookingsService } from './bookings.service';
+import { BookingsService, type BookingListQuery } from './bookings.service';
 import type { JournalQuery } from './journal-read';
 import type { BankTransactionQuery } from './bank-read';
 import { offeredCases } from '../common/capital-cases';
@@ -86,34 +86,8 @@ export class BookingsController {
   }
 
   @Get()
-  list(
-    @Query('type') type?: string,
-    @Query('from') from?: string,
-    @Query('to') to?: string,
-    @Query('coa') coa?: string,
-    @Query('contact') contact?: string,
-    @Query('currency') currency?: string,
-    @Query('min') min?: string,
-    @Query('max') max?: string,
-    @Query('include_counter') include_counter?: string,
-    @Query('archived') archived?: string,
-    @Query('page') page?: string,
-    @Query('limit') limit?: string,
-  ) {
-    return this.bookings.list({
-      type,
-      from,
-      to,
-      coa,
-      contact,
-      currency,
-      min,
-      max,
-      include_counter,
-      archived,
-      page,
-      limit,
-    });
+  list(@Query() query: BookingListQuery) {
+    return this.bookings.list(query);
   }
 
   /**
