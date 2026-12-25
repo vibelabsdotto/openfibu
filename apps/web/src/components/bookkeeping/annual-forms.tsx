@@ -387,8 +387,20 @@ function EvidenceForm({ data, pack, owner, ...props }: FormProps & { owner: Book
   const [reference, setReference] = useState("")
   // A second try after a failed second step must not upload the file again.
   const uploaded = useRef<{ file: File; date: string; id: string } | null>(null)
+  // An E-Bilanz that already arrived belongs to the version it was sent with.
+  const [sent, setSent] = useState<{ id: string; version: number } | null>(null)
+  const report = pack?.key === "ebilanz" ? "annual" : pack?.key === "opening_ebilanz" ? "opening" : null
+  useEffect(() => {
+    if (!report) return
+    let active = true
+    readEBilanz(keyOf(data), report).then(({ transmissions }) => {
+      const open = transmissions.find((t) => !t.test && !t.recorded && t.report === report && (t.state === "accepted" || t.state === "unclear"))
+      if (active && open) setSent({ id: open.closing_id, version: open.closing_version })
+    }).catch(() => undefined)
+    return () => { active = false }
+  }, [data, report])
   async function save() {
-    const closing = data.closing
+    const closing = pack && sent ? sent : data.closing
     if (!closing) return "Halte zuerst einen Stand fest."
     if (!file) return "Bitte eine Datei auswählen."
     const issue = documentFileIssue(file)
@@ -404,6 +416,7 @@ function EvidenceForm({ data, pack, owner, ...props }: FormProps & { owner: Book
   return <FormDrawer {...props} title={pack ? `${pack.title}: Einreichung festhalten` : `${signed} ablegen`} description="Nachweis hochladen."
     dirty={!!file || !!reference} save={save} saved={pack ? `${pack.title} festgehalten` : `${signed} abgelegt`} action={pack ? "Einreichung festhalten" : "Ablegen"}>
     <p className="text-sm text-muted-foreground">{pack ? "Danach sind die eingereichten Dateien eingefroren. Eine Korrektur wird eine neue Version." : "Danach kannst du die Unterlagen einreichen."}</p>
+    {pack && sent && sent.id !== data.closing?.id && <p className="text-sm">Das gilt für Version {sent.version}. Sie ist schon gesendet.</p>}
     <FieldGroup className="gap-5">
       <Field>
         <FieldLabel htmlFor={`${id}-file`}>{pack ? "Übertragungsprotokoll oder Bestätigung" : `${signed} mit Unterschrift`}</FieldLabel>

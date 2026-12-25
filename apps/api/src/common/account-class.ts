@@ -55,6 +55,7 @@ const re = /^(\d{1,5})$/;
 /** Klassifikation nach Kontonummer (string, führende Nullen optional). */
 export function classifyAccount(
   number: string | null | undefined,
+  withPartners = false,
 ): AccountClass {
   if (!number || !re.test(number)) {
     return { kind: 'neutral', gruppe: 'unbekannt' };
@@ -100,11 +101,13 @@ export function classifyAccount(
     case 2:
       // Gesellschafterdarlehen der Vollhafter (2020–2029) und Teilhafter
       // (2070–2079) sowie die Privatkonten der Teilhafter (2500–2799) weist
-      // der SKR04 2026 als Fremdkapital aus.
+      // der SKR04 2026 als Fremdkapital aus. Ohne Unternehmensform bleiben sie
+      // wie bisher Eigenkapital.
       if (
-        (within >= 20 && within <= 29) ||
-        (within >= 70 && within <= 79) ||
-        (within >= 500 && within <= 799)
+        withPartners &&
+        ((within >= 20 && within <= 29) ||
+          (within >= 70 && within <= 79) ||
+          (within >= 500 && within <= 799))
       ) {
         return { kind: 'passiva', gruppe: 'fremdkapital', klasse };
       }

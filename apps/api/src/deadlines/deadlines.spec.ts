@@ -1,5 +1,6 @@
 import { easterSunday, holidayName, nextWorkingDay } from './holidays';
 import {
+  closingDates,
   computeDeadlines,
   type DeadlineInput,
   type DeadlineProfile,
@@ -73,6 +74,34 @@ describe('working days', () => {
 });
 
 describe('deadlines', () => {
+  it('gives the longer time for the returns of 2023 and 2024', () => {
+    const due = (year: number, over: Partial<DeadlineProfile>) =>
+      dates(
+        compute(over, `${year + 1}-01-01`, `${year + 3}-01-01`, {
+          today: '2026-01-15',
+        }),
+        'corporate_tax_return',
+      ).find((d) => d[0] === String(year));
+    expect(due(2023, {})?.[1]).toBe('2024-08-31');
+    expect(due(2024, {})?.[1]).toBe('2025-07-31');
+    expect(due(2023, { tax_advisor: true })?.[1]).toBe('2025-05-31');
+    expect(due(2024, { tax_advisor: true })?.[1]).toBe('2026-04-30');
+    expect(due(2025, { tax_advisor: true })?.[1]).toBe('2027-02-28');
+  });
+
+  it('finds the VAT return due before a late fiscal year ends', () => {
+    const found = closingDates(
+      {
+        today: '2027-01-15',
+        profiles: [profile({ fiscal_year_start_month: 12 })],
+        state: 'NW',
+      },
+      { year: 2026, to: '2026-11-30' },
+      { vat: { year: 2025 } },
+    );
+    expect(found.vat.date).toBe('2026-07-31');
+  });
+
   it('moves the VAT return and keeps the special prepayment on the statutory day', () => {
     const list = compute(
       { vat_period: 'monthly', vat_extension: true },

@@ -105,7 +105,7 @@ export function MonthsTab({ owner, month, onMonth }: { owner: BookkeepingOwner; 
           <TableBody>{visible.map((row) => <MonthRow key={row.period} owner={owner} row={row} revision={revision} filings={reports.filings} onOpen={open} />)}</TableBody>
         </Table>
       </div>
-      <p className="text-xs text-muted-foreground">Summe ist das Buchungsvolumen nach Buchungsdatum. Die Zahllast stammt aus der Vorschau der Voranmeldung und rechnet Entwürfe mit ein.</p>
+      <p className="text-xs text-muted-foreground">Summe ist das Buchungsvolumen nach Buchungsdatum: alle Beträge ohne Vorzeichen, Stornos zählen mit. Die Zahllast stammt aus der Vorschau der Voranmeldung und rechnet Entwürfe mit ein.</p>
     </ResourceState>
     {selected && panel?.period === selected.period && (panel.unlock
       ? <PeriodUnlockDrawer key={selected.period} owner={owner} period={selected.period} history={selected.history} note={selected.note} opener={fallback()} onClosed={closed} onSaved={() => {}} />

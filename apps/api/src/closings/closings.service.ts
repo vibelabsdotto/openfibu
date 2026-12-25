@@ -41,6 +41,7 @@ import {
   ENTRY_GROUPS,
   entriesFor,
 } from '../annual-accounts/cash-profit';
+import { sentElsewhere } from '../annual-accounts/packages';
 import { ericSetup } from '../ebilanz/eric';
 import { closingFacts, type AnnualClosing } from '../annual-accounts/closing';
 import { writeAudit, type DbExecutor } from '../common/audit';
@@ -492,6 +493,7 @@ export class ClosingsService {
       const version = taxonomyFor(annual.period.from, annual.period.to);
       const positions = version && taxonomy(version).positions;
       const { ebilanz, opening_ebilanz, ...rest } = annual;
+      const sending = ericSetup().missing.length === 0;
       const summary = (e: AnnualClosing['ebilanz']) => ({
         taxonomy: e.taxonomy,
         positions: e.positions,
@@ -500,10 +502,11 @@ export class ClosingsService {
       return {
         ...rest,
         ...common,
+        packages: sending ? rest.packages : sentElsewhere(rest.packages),
         ebilanz: summary(ebilanz),
         opening_ebilanz: opening_ebilanz && summary(opening_ebilanz),
         /** The E-Bilanz can be sent from here. */
-        ebilanz_sending: ericSetup().missing.length === 0,
+        ebilanz_sending: sending,
         /** Choices for accounts without a position of the E-Bilanz. */
         position_options: ebilanz.issues
           .filter((i) => i.code === 'account_without_position')
@@ -575,6 +578,8 @@ export class ClosingsService {
     id: string,
     key: string,
     submittedOn: string,
+    /** Asked before a transmission, not after it. */
+    sending = false,
   ) {
     const identity = await this.getFrom(tx, id);
     await this.lock(tx, identity.year);
@@ -584,7 +589,10 @@ export class ClosingsService {
     const refuse = (error: string, message: string, extra = {}) => {
       throw new ConflictException({ error, message, ...extra });
     };
-    if ((await this.latest(tx, closing))?.id !== id)
+    // What already is at the tax office can be recorded, whatever happened to
+    // the books or the versions since then.
+    const arrived = !sending && (await this.transmitted(tx, closing, key));
+    if (!arrived && (await this.latest(tx, closing))?.id !== id)
       refuse(
         'closing_stale',
         'Es gibt einen neueren Stand. Bitte dort eintragen.',
@@ -597,7 +605,8 @@ export class ClosingsService {
         `Zuerst: ${signature(annual)?.title ?? 'Stand neu festhalten'}.`,
       );
     // A signature was only possible on a complete, unchanged version.
-    if (signature(annual) === null) await this.assertCurrent(tx, closing);
+    if (!arrived && signature(annual) === null)
+      await this.assertCurrent(tx, closing);
     if (!pack.ready)
       refuse(
         'closing_package_not_ready',
@@ -622,10 +631,29 @@ export class ClosingsService {
       );
     return { closing, annual, pack, earlier };
   }
+  /** This version went to the tax office from here: accepted, or the answer
+   * got lost. */
+  private async transmitted(
+    tx: DbExecutor,
+    closing: ClosingRecord,
+    key: string,
+  ) {
+    const report = { ebilanz: 'annual', opening_ebilanz: 'opening' }[key];
+    if (!report) return false;
+    const found = await tx.execute(
+      sql`select 1 from (select distinct on (data->>'id') data from closing_inputs
+          where tenant_id=${tenantId()} and year=${closing.year} and part=${partOf(closing)}
+            and kind='ebilanz_transmission'
+          order by data->>'id', version desc) i
+        where i.data->>'closing_id'=${closing.id} and i.data->>'report'=${report}
+          and i.data->>'test'='false' and i.data->>'state' in ('accepted','unclear') limit 1`,
+    );
+    return found.rows.length > 0;
+  }
   /** Same check as submit, before something is really sent. */
   async assertSubmittable(tx: DbExecutor, id: string, key: string) {
     this.owner();
-    await this.submittable(tx, id, key, today());
+    await this.submittable(tx, id, key, today(), true);
   }
   /** Records what was handed in. `sent`: files of an own transmission. */
   async submit(
@@ -887,7 +915,7 @@ export class ClosingsService {
         number: c.number,
         name: c.name,
         framework: c.framework,
-        ...classifyAccount(c.number),
+        ...classifyAccount(c.number, Boolean(annual)),
       })),
     };
     const blockers: Blocker[] = [

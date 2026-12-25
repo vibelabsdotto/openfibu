@@ -477,6 +477,7 @@ export function openingEBilanz(input: {
   company: EBilanzCompany;
   sender: EBilanzPerson | null;
   mapping: MappingOptions;
+  corrected?: boolean;
 }): EBilanzFiles {
   const issues = companyIssues(input.company).filter(
     // The tax office number is enough as long as there is no tax number yet.
@@ -571,7 +572,7 @@ export function openingEBilanz(input: {
     section('report', [
       'reportType=S',
       'reportStatus=E',
-      'revisionStatus=E',
+      `revisionStatus=${input.corrected ? 'B' : 'E'}`,
       'reportElements=-GuV,-GuVMicroBilG,-B,-SGE,KS,-STU,EB,-EV,-SGEP,-KKE,-BAL,-SGEB,-BVV,-SA,-AV',
       'statementType=EB',
       'statementTypeTax=-GHB',

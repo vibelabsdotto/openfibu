@@ -1,7 +1,7 @@
 import type { AnnualStatements } from '../annual-accounts/statements';
 import {
   corporateTaxes,
-  MINIMUM_TRADE_TAX_RATE,
+  minimumTradeTaxRate,
   type TaxMissing,
   type TaxResult,
   type TaxStatements,
@@ -160,7 +160,20 @@ export function taxForecast(input: ForecastInput): Forecast {
   const rate =
     profile.trade_tax_rate === null
       ? null
-      : Math.max(profile.trade_tax_rate, MINIMUM_TRADE_TAX_RATE);
+      : Math.max(profile.trade_tax_rate, minimumTradeTaxRate(input.year));
+
+  // § 15 Abs. 1 Satz 1 Nr. 2 EStG: what the partners get for their work is
+  // part of the trade income. As in the closing.
+  const remuneration =
+    tax.income_tax === 'partners'
+      ? statements.income
+          .flatMap((line) =>
+            line.accounts
+              .filter((a) => a.number === '6028')
+              .map((a) => -line.sign * a.amount),
+          )
+          .reduce((a, b) => a + b, 0) || 0
+      : 0;
 
   const run = (extra: number) =>
     corporateTaxes({
@@ -182,6 +195,15 @@ export function taxForecast(input: ForecastInput): Forecast {
           label: 'Erwartet bis Jahresende und nicht abziehbar',
           amount: extra + input.not_deductible,
         },
+        ...(remuneration
+          ? [
+              {
+                label:
+                  'Vergütungen an Mitunternehmer (§ 15 Abs. 1 Satz 1 Nr. 2 EStG)',
+                amount: remuneration,
+              },
+            ]
+          : []),
         ...(separate?.depreciation
           ? [
               {
@@ -243,7 +265,20 @@ export function taxForecast(input: ForecastInput): Forecast {
   ];
   if (profile.trade_tax_rate !== null && profile.trade_tax_rate !== rate)
     assumptions.push(
-      `Der Hebesatz beträgt mindestens ${MINIMUM_TRADE_TAX_RATE} Prozent (§ 16 Abs. 4 GewStG).`,
+      `Der Hebesatz beträgt mindestens ${minimumTradeTaxRate(input.year)} Prozent (§ 16 Abs. 4 GewStG).`,
+    );
+  if (
+    trade &&
+    tax.income_tax === 'partners' &&
+    form.no_natural_full_partner &&
+    profile.activity !== 'commercial'
+  )
+    assumptions.push(
+      'Gerechnet als gewerblich geprägte Gesellschaft (§ 15 Abs. 3 Nr. 2 EStG). Das gilt nicht, wenn ein Kommanditist die Geschäfte führt.',
+    );
+  if (remuneration)
+    assumptions.push(
+      'Vergütungen an Mitunternehmer zählen bei der Gewerbesteuer mit. In den Gewinnanteilen sind sie nicht enthalten.',
     );
   if (separate) assumptions.push(...separate.assumptions);
   else if (tax.trade_tax === 'economic_only')

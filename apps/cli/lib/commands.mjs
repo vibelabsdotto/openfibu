@@ -198,7 +198,7 @@ export const COMMAND_FLAGS = {
   setup: [...GLOBAL_FLAGS, "display-name", "entity-type", "legal-name", "tax-id", "tax-number", "first-name", "last-name", "email", "phone", "website", "street", "zip", "city", "country", "address-kind", "bank-name", "iban", "bic", "holder", "receipt-prefix", "receipt-letter", "categories", "skip-categories", "skip-bank", "skip-range"]
 };
 
-for (const key of ["bookings", "documents", "accounts", "skr", "contacts", "articles", "invoices", "quotes", "assets", "categories", "category list", "reminders", "open-items"]) {
+for (const key of ["documents", "accounts", "skr", "contacts", "articles", "invoices", "quotes", "assets", "categories", "category list", "reminders", "open-items"]) {
   COMMAND_FLAGS[key] = [...new Set([...COMMAND_FLAGS[key], ...LIST_FLAGS])];
 }
 for (const key of ["contact add", "contact update"]) COMMAND_FLAGS[key].push("addresses", "types", "roles", "role", "logo-path");
@@ -283,7 +283,11 @@ export async function cmdBookings(args, ctx) {
     },
     token: key
   });
-  const { rows, total } = asList(data, "bookings");
+  const { rows } = asList(data, "bookings");
+  // The list carries no total. A full page may continue, also for --json readers.
+  const page = Number(flag(args, "page") ?? 1);
+  if (rows.length === Number(flag(args, "limit") ?? 50))
+    console.error(`Hinweis: Seite ${page} ist voll. Weitere Buchungen mit --page ${page + 1}, je Seite höchstens --limit 100.`);
   if (ctx.json) return emit(ctx, "", data);
   if (rows.length === 0) return console.log("Keine Buchungen gefunden.");
   console.log(
@@ -302,7 +306,7 @@ export async function cmdBookings(args, ctx) {
       ["id", "date", "type", "amount", ...Object.keys(bookingTaxFields({})), "status", "lifecycle", "Zuordnung", "Journal", "doc", "notes"]
     )
   );
-  console.log(`\n${rows.length}/${total} Buchung(en) auf ${url}`);
+  console.log(`\n${rows.length} Buchung(en) auf ${url}`);
 }
 
 export const BOOKING_HELP = `openfibu booking — show | add | update | entry add | journal | journal show | tax-cases | rm | reverse | link-doc | unlink-doc | suggest

@@ -4,7 +4,7 @@ import {
   ServiceUnavailableException,
   UnprocessableEntityException,
 } from '@nestjs/common';
-import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { crc32, inflateSync } from 'node:zlib';
@@ -246,25 +246,18 @@ function validateJpeg(bytes: Buffer) {
   throw invalidImage();
 }
 
-function signature(encoded: string): Buffer {
-  const secret = process.env.BETTER_AUTH_SECRET;
-  if (!secret || secret.length < 32)
-    throw new Error('Logo signing is not configured');
-  // Domain separation prevents using an auth token as a logo reference.
-  return createHmac('sha256', secret)
-    .update(prefix + encoded)
-    .digest();
-}
 function parseReference(ref: string, tenant: string): LogoReference {
   try {
     if (ref.length > 1024 || !ref.startsWith(prefix)) throw invalidReference();
-    const parts = ref.slice(prefix.length).split('.');
-    const [encoded, mac] = parts;
+    // Older references end in an HMAC made with BETTER_AUTH_SECRET. It is not
+    // checked: issued invoices must stay readable after that secret changes.
+    // Only the upload route assigns references; tenant and SHA-256 below keep
+    // out foreign and exchanged files.
+    const [encoded, mac, ...rest] = ref.slice(prefix.length).split('.');
     if (
-      parts.length !== 2 ||
+      rest.length ||
       !/^[A-Za-z0-9_-]+$/.test(encoded) ||
-      !digest.test(mac) ||
-      !timingSafeEqual(signature(encoded), Buffer.from(mac, 'hex'))
+      (mac !== undefined && !digest.test(mac))
     )
       throw invalidReference();
     const value = JSON.parse(
@@ -321,7 +314,6 @@ export async function storeInvoiceLogo(
     throw invalidImage();
   }
   try {
-    signature(''); // Fail before writing if signing is unavailable.
     const path = await putDocumentOriginal(bytes, tenant);
     const config = validateDocumentStorageConfig();
     const ref: LogoReference = {
@@ -345,15 +337,14 @@ export async function storeInvoiceLogo(
       INVOICE_LOGO_MAX_BYTES,
     );
     if (!verified.equals(bytes)) throw new Error('Logo readback mismatch');
-    const encoded = Buffer.from(JSON.stringify(ref)).toString('base64url');
-    return prefix + encoded + '.' + signature(encoded).toString('hex');
+    return prefix + Buffer.from(JSON.stringify(ref)).toString('base64url');
   } catch {
     throw new ServiceUnavailableException({ error: 'logo_upload_failed' });
   }
 }
 
 /** Shared original reader for downloads and rendering. Legacy paths/URLs are
- * inert. A configured v1 logo must pass tenant, signature, image and hash checks;
+ * inert. A configured v1 logo must pass tenant, image and hash checks;
  * return its exact stored bytes, never a decoder-specific representation. */
 export async function loadInvoiceLogoOriginal(
   snapshot: Record<string, unknown>,

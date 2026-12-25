@@ -67,6 +67,7 @@ import { journalDetail, journalList, type JournalQuery } from './journal-read';
 import {
   bankTransactionDetail,
   bankTransactionList,
+  positiveInteger,
   type BankTransactionQuery,
 } from './bank-read';
 import {
@@ -222,6 +223,20 @@ export interface BookingListQuery {
   page?: string | number;
   limit?: string | number;
 }
+const BOOKING_LIST_FIELDS: ReadonlySet<string> = new Set([
+  'archived',
+  'type',
+  'from',
+  'to',
+  'coa',
+  'contact',
+  'currency',
+  'min',
+  'max',
+  'include_counter',
+  'page',
+  'limit',
+]);
 
 export interface SuggestShape extends TaxFields {
   bank_id: string;
@@ -837,6 +852,13 @@ export class BookingsService {
   ): Promise<RetainedBookingShape[]> {
     const { type, from, to, coa, contact, currency, min, max } = query;
     const tid = tenantId();
+    // The answer is a bare array without a total: a caller must learn from an
+    // error, not from missing rows, that a filter or page size does not apply.
+    for (const field of Object.keys(query))
+      if (!BOOKING_LIST_FIELDS.has(field))
+        throw new BadRequestException({ error: 'bad_request', field });
+    const limit = positiveInteger(query.limit, 'limit', 50, 100);
+    const page = positiveInteger(query.page, 'page', 1, 2147483647);
     if (
       query.archived !== undefined &&
       !['true', 'false'].includes(query.archived)
@@ -886,11 +908,9 @@ export class BookingsService {
       conditions.length > 0
         ? sql`where ${sql.join(conditions, sql` and `)}`
         : sql``;
-    const limit = Math.min(100, Math.max(1, Number(query.limit ?? 50) || 50));
-    const page = Math.max(1, Number(query.page ?? 1) || 1);
     const offset = (page - 1) * limit;
     const result = await tx.execute(
-      sql`select bookings.*, ARRAY(select c.id from bookings c where c.tenant_id=bookings.tenant_id and c.tax_source_booking_id=bookings.id and ${workflowRecordFilter('booking', sql`c.id`)} order by c.id) as tax_component_ids, booking_bank_lifecycle(bookings) as bank_lifecycle, ${capitalDisplayProjection} from bookings ${where} order by booking_date desc, created_at desc limit ${limit} offset ${offset}`,
+      sql`select bookings.*, ARRAY(select c.id from bookings c where c.tenant_id=bookings.tenant_id and c.tax_source_booking_id=bookings.id and ${workflowRecordFilter('booking', sql`c.id`)} order by c.id) as tax_component_ids, booking_bank_lifecycle(bookings) as bank_lifecycle, ${capitalDisplayProjection} from bookings ${where} order by booking_date desc, created_at desc, id desc limit ${limit} offset ${offset}`,
     );
     const rows = result.rows as BookingRow[];
     if (rows.length === 0) return [];
@@ -1430,10 +1450,10 @@ export class BookingsService {
     id: string,
     actor: string,
     reason: string,
+    day = todayIso(),
   ): Promise<string> {
     if (reason.trim().length < 10)
       throw new BadRequestException({ error: 'reversal_reason_required' });
-    const day = todayIso();
     const header = await this.fetchHeader(id, tx, true);
     if (!header) throw new NotFoundException({ error: 'not_found' });
     if (header.status !== 'posted') {

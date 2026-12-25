@@ -315,6 +315,29 @@ describe('appropriation of corporations', () => {
     expect(p.figures.carry_after).toBe(eur(10999.99));
   });
 
+  it('pays the holders of the shares on the day of the resolution', () => {
+    const p = propose(
+      facts({
+        capital: 'share_capital',
+        result: eur(1000),
+        partners: [
+          partner('Alt', 'shareholder', 0, {
+            share_parts: 25_000,
+            left_on: '2027-02-28',
+          }),
+          partner('Neu', 'shareholder', 1, {
+            share_parts: 25_000,
+            joined_on: '2027-03-01',
+          }),
+        ],
+      }),
+      request({ distribution: eur(1000), resolved_on: '2027-06-30' }),
+    );
+    expect(p.distribution.recipients.map((r) => [r.name, r.gross])).toEqual([
+      ['Neu', eur(1000)],
+    ]);
+  });
+
   it('withholds church tax and lowers the capital gains tax with it', () => {
     const ask = (church_tax: AppropriationRequest['church_tax']) =>
       propose(

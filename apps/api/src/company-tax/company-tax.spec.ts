@@ -244,17 +244,34 @@ describe('tax forecast', () => {
     ).toBe(eur(14_000));
   });
 
-  it('raises a lower municipal rate to the legal minimum', () => {
-    const low = forecast('gmbh', 'commercial', 10_000, {
-      profile: {
-        activity: 'commercial',
-        charitable: false,
-        trade_tax_rate: 200,
-        profit_method: 'balance',
-      },
-    });
-    // 350 x 280 %.
-    expect(low.trade_tax).toBe(eur(980));
+  it('raises a lower municipal rate to the legal minimum of the year', () => {
+    const low = (year: number) =>
+      forecast('gmbh', 'commercial', 10_000, {
+        year,
+        profile: {
+          activity: 'commercial',
+          charitable: false,
+          trade_tax_rate: 250,
+          profit_method: 'balance',
+        },
+      }).trade_tax;
+    // 350 x 250 %, from 2027 on 350 x 280 % (§ 36 Abs. 5b GewStG).
+    expect(low(2026)).toBe(eur(875));
+    expect(low(2027)).toBe(eur(980));
+  });
+
+  it('taxes a GmbH & Co. KG that only manages assets as a trade', () => {
+    const trade = (key: string) =>
+      forecast(key, 'asset_management', 100_000).trade_tax;
+    expect(trade('gmbh_co_kg')).toBe(eur(10_568));
+    expect(trade('stiftung_co_kg')).toBeNull();
+    expect(trade('kg')).toBeNull();
+  });
+
+  it('counts what partners get for their work as trade income', () => {
+    const f = forecast('kg', 'commercial', 160_000, {}, [['6028', 60_000]]);
+    expect(f.profit).toBe(eur(100_000));
+    expect(f.trade_tax).toBe(forecast('kg', 'commercial', 160_000).trade_tax);
   });
 
   it('adds booked taxes back and sets aside the rest', () => {

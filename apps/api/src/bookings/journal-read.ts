@@ -775,7 +775,7 @@ export async function journalDetail(
     'invoice-advance-settlement',
   ].includes(row.posting_kind);
   const hasInvoiceOriginal = advance
-    ? (await ordinaryAdvanceEvidence(tx, tenant, id)).has(id)
+    ? (await ordinaryAdvanceEvidence(tx, tenant, [id])).has(id)
     : bundle?.has_invoice_original;
   if (flags.evidence_status === 'missing' && advance && hasInvoiceOriginal)
     flags.evidence_status = 'generated_source';

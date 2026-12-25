@@ -317,4 +317,16 @@ describe('bank allocation with draft manual VAT splits on PostgreSQL', () => {
       journal_status: 'posted',
     });
   });
+
+  it('answers for a month with more than 100 bank rows', async () => {
+    const first = await bank('-1.00', '2026-08-03');
+    await db.pool.query(
+      `insert into bookings(id,tenant_id,type,booking_date,coa_id,amount,currency,notes,posting_kind,tax_model_version,tax_rule_version)
+       select gen_random_uuid(),tenant_id,type,booking_date,coa_id,amount,currency,'Kopie '||n,posting_kind,tax_model_version,tax_rule_version
+       from bookings, generate_series(1,100) n where id=$1`,
+      [first],
+    );
+    expect(await allocationBlockers('2026-08')).toHaveLength(101);
+    await api('get', '/v1/bookings/controls').expect(200);
+  });
 });

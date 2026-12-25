@@ -331,8 +331,8 @@ export class AnnualService {
           and ${workflowRecordFilter('booking', sql`b.id`)}`,
     );
     const [used] = await rows(
-      sql`select coalesce(sum(b.amount) filter (where c.number like '29%'),0) as other_reserves,
-          coalesce(sum(b.amount) filter (where c.number not like '29%'),0) as distribution
+      sql`select coalesce(sum(b.amount) filter (where c.number between '2930' and '2969'),0) as other_reserves,
+          coalesce(sum(b.amount) filter (where c.number not between '2930' and '2969'),0) as distribution
         from profit_appropriations a
         join profit_appropriation_bookings l on l.tenant_id=a.tenant_id and l.appropriation_id=a.id
         join bookings b on b.tenant_id=l.tenant_id and b.id=l.booking_id
@@ -350,7 +350,8 @@ export class AnnualService {
         and period between ${from.slice(0, 7)} and ${to.slice(0, 7)} order by period`,
     );
     const [archived] = await rows(
-      sql`select c.snapshot->'annual'->'statements' as statements from closing_records c
+      sql`select c.snapshot->'annual'->'statements' as statements,
+          c.snapshot->'annual'->'size'->>'class' as size_class from closing_records c
         where c.tenant_id=${tid} and c.year=${previousRange?.year ?? 0}
           and c.part=${previousRange ? partOf(previousRange) : 0}
           and c.snapshot->>'artifact_type'='annual-close'
@@ -424,7 +425,10 @@ export class AnnualService {
       ),
       share_capital:
         profile.share_capital === null ? null : toMinor(profile.share_capital),
-      stored_size: profile.size_class,
+      // § 267 Abs. 4 HGB: the class that applied last year.
+      stored_size:
+        profile.size_class ??
+        ((archived?.size_class as ClosingFacts['stored_size']) || null),
       balances,
       previous_balances: previousBalances,
       opening_day: openingDay,

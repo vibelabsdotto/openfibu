@@ -137,9 +137,13 @@ export function closingDates(
   /** Calendar year of the VAT return, if it is another one. */
   links?: { vat: { year: number } | null },
 ) {
+  const vatYear = links ? links.vat?.year : range.year;
+  // The VAT return of a calendar year that ended before the fiscal year can be
+  // due before the last day of the fiscal year.
+  const from = `${vatYear ?? range.year}-12-31`;
   const all = computeDeadlines(
     { ...input, recapitulative_quarters: [], distributions: [] },
-    range.to,
+    from < range.to ? from : range.to,
     `${range.year + 3}-12-31`,
   );
   const pick = (key: string, period: string) => {
@@ -160,14 +164,21 @@ export function closingDates(
     ),
     ...only('owner_tax', pick('income_tax_return', String(range.year))),
     trade_tax: pick('trade_tax_return', String(range.year)),
-    vat: pick(
-      'vat_annual_return',
-      String(links ? links.vat?.year : range.year),
-    ),
+    vat: pick('vat_annual_return', String(vatYear)),
     publication: pick('closing_publication', range.to),
   };
 }
 export type ClosingDates = ReturnType<typeof closingDates>;
+
+/** Art. 97 § 36 Abs. 3 EGAO: longer time for the returns of 2023 and 2024.
+ * Months without an adviser, and the days with one. */
+const LONGER: Record<
+  number,
+  { months: number; advised: string; advised_farm: string }
+> = {
+  2023: { months: 8, advised: '2025-05-31', advised_farm: '2025-10-31' },
+  2024: { months: 7, advised: '2026-04-30', advised_farm: '2026-09-30' },
+};
 
 const PREPAID = 'Nur, wenn ein Bescheid Vorauszahlungen festsetzt.';
 
@@ -251,13 +262,16 @@ export function computeDeadlines(
     for (let month = 1; month <= 12; month++) {
       const end = endOfMonthAfter(`${year}-${pad(month)}-01`, 0);
       const at = stateOn(profiles, end);
-      const months = at?.profile.vat_period === 'quarterly' ? 3 : 1;
-      if (ended && ended <= endOfMonthAfter(end, -months)) continue;
+      const over = (months: number) =>
+        ended !== null && ended <= endOfMonthAfter(end, -months);
       if (!at || !at.form.vat || at.profile.vat_status !== 'regular') continue;
       const { vat_period, vat_extension } = at.profile;
       const quarter = month / 3;
       const quarterly = vat_period === 'quarterly' && month % 3 === 0;
-      if (vat_period === 'monthly' || quarterly)
+      if (
+        (vat_period === 'monthly' || quarterly) &&
+        !over(vat_period === 'quarterly' ? 3 : 1)
+      )
         add({
           key: 'vat_return',
           period: quarterly ? `${year}-Q${quarter}` : end.slice(0, 7),
@@ -277,6 +291,7 @@ export function computeDeadlines(
         });
       if (
         month % 3 === 0 &&
+        !over(3) &&
         input.recapitulative_quarters.includes(`${year}-Q${quarter}`)
       )
         add({
@@ -359,7 +374,9 @@ export function computeDeadlines(
     const at = stateOn(profiles, `${year}-12-31`);
     if (!at) return;
     const { profile, form, tax } = at;
-    let due = `${year + 1}-07-31`;
+    const longer = LONGER[year];
+    const months = longer?.months ?? 7;
+    let due = endOfMonthAfter(`${year}-12-31`, months);
     let basis = '§ 149 Abs. 2 AO';
     let note: string | null = null;
     // § 149 Abs. 2 Satz 2 AO: agriculture with its own fiscal year.
@@ -372,15 +389,15 @@ export function computeDeadlines(
             )
         : undefined;
     if (farmYear) {
-      const later = endOfMonthAfter(farmYear.to, 7);
+      const later = endOfMonthAfter(farmYear.to, months);
       if (later > due) due = later;
     }
     if (profile.tax_advisor) {
       basis = '§ 149 Abs. 3 AO';
       note = 'Frist mit Steuerberatung.';
       due = farmYear
-        ? `${year + 2}-07-31`
-        : endOfMonthAfter(`${year + 2}-02-01`, 0);
+        ? (longer?.advised_farm ?? `${year + 2}-07-31`)
+        : (longer?.advised ?? endOfMonthAfter(`${year + 2}-02-01`, 0));
     }
     const annual = (
       key: string,
@@ -469,9 +486,9 @@ export function computeDeadlines(
         'Gewerbesteuererklärung',
         '§ 14a GewStG, § 25 GewStDV',
         personal
-          ? 'Nur bei mehr als 24.500 € Gewerbeertrag oder auf Aufforderung.'
+          ? 'Nur bei mehr als 24.500 € Gewerbeertrag, bei festgestelltem Verlustvortrag oder auf Aufforderung.'
           : tax.trade_tax_allowance > 0
-            ? 'Nur für einen wirtschaftlichen Betrieb mit mehr als 5.000 € Gewerbeertrag oder auf Aufforderung.'
+            ? 'Nur für einen wirtschaftlichen Betrieb mit mehr als 5.000 € Gewerbeertrag, bei festgestelltem Verlustvortrag oder auf Aufforderung.'
             : null,
       );
   }

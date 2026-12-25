@@ -1013,7 +1013,13 @@ function remunerationGap(
   const booked = facts.balances
     .filter((a) => a.number === '6028')
     .reduce((sum, a) => sum + a.closing - a.opening, 0);
-  const split = partners.reduce((sum, p) => sum + p.remuneration, 0);
+  // The split carries on the fiscal years before in the same assessment.
+  const split =
+    partners.reduce((sum, p) => sum + p.remuneration, 0) -
+    (facts.earlier?.partner_income ?? []).reduce(
+      (sum, p) => sum + p.remuneration,
+      0,
+    );
   return booked === split
     ? []
     : [

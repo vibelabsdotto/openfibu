@@ -256,9 +256,10 @@ export function reportFromClosing(
       form_group: status?.form_group ?? 'corporation',
       kind: statementKind(c, opening),
       revision:
-        !opening &&
-        (c.ebilanz_form?.corrected ||
-          files.ini.includes('\r\nrevisionStatus=B\r\n'))
+        (opening
+          ? c.ebilanz_form?.opening_corrected
+          : c.ebilanz_form?.corrected) ||
+        files.ini.includes('\r\nrevisionStatus=B\r\n')
           ? 'corrected'
           : 'first',
       standard: commercial ? 'commercial' : 'uniform',

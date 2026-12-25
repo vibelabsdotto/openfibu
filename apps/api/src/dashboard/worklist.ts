@@ -135,14 +135,17 @@ export async function readDashboardWorklist(
   const [bank, drafts, locks, filing, activity, policy, setup] =
     await Promise.all([
       db.execute<Record<string, unknown>>(
-        sql`select count(*)::int as total,
-            count(*) filter (where l->>'allocation_status' = 'unassigned')::int as unassigned,
-            count(*) filter (where l->>'allocation_status' = 'partial')::int as partial
-          from (select booking_bank_lifecycle(b) as l from bookings b
+        // Materialized, otherwise every reference to l computes it again.
+        sql`with heads as materialized (
+            select booking_bank_lifecycle(b)->>'allocation_status' as allocation from bookings b
             where b.tenant_id = ${tid} and b.type = 'bank'
               and b.parent_booking_id is null and b.reversal_of is null
               and b.reversed_by is null and b.status <> 'reversed'
-              and ${workflowRecordFilter('booking', sql`b.id`)}) s`,
+              and ${workflowRecordFilter('booking', sql`b.id`)})
+          select count(*)::int as total,
+            count(*) filter (where allocation = 'unassigned')::int as unassigned,
+            count(*) filter (where allocation = 'partial')::int as partial
+          from heads`,
       ),
       db.execute<{ period: string; drafts: number }>(
         sql`select to_char(b.booking_date, 'YYYY-MM') as period, count(*)::int as drafts

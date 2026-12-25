@@ -248,6 +248,8 @@ export interface AnnualClosing {
     annual: FormReport;
     opening: FormReport | null;
     corrected: boolean;
+    /** The opening balance sheet was handed in before. */
+    opening_corrected?: boolean;
   };
   packages: SubmissionPackage[];
   /** Every point of the accounts themselves is settled. */
@@ -388,38 +390,6 @@ export function composeClosing(facts: ClosingFacts): AnnualClosing {
   }
 
   const remuneration = booked(6028);
-  const context: QuestionContext = {
-    traits,
-    partners: facts.owners,
-    partner_remuneration: remuneration !== 0,
-    size: size?.class ?? null,
-    taxable_business: businessTaxed(facts.charity),
-    founding_year: firstAssessment,
-    loss: statements.equity.net_income < 0,
-    donations: booked(6391, 6393) + booked(6395, 6398) !== 0,
-    capital_yields_tax: booked(7630) + booked(7633) !== 0,
-    property_tax: booked(7680) !== 0,
-    movable_rent:
-      booked(6498) + booked(6560) + booked(6833, 6836) + booked(6838, 6840) !==
-      0,
-    capital_reserve_added: reserveAdded !== 0,
-    ambiguous_accounts: ambiguous,
-    closing_provision:
-      accountAmount(facts.balances, 3095, 3095, 'opening') !== 0,
-    vat_periods_missing:
-      facts.vat_status === 'regular' && facts.vat
-        ? facts.vat.advance_missing
-        : [],
-    vat_special_prepayment:
-      facts.vat_status === 'regular' &&
-      facts.vat !== null &&
-      facts.vat_special_prepayment,
-  };
-  const questions = questionsFor(context, answers).map(({ when, ...q }) => {
-    void when;
-    return { ...q, answered: answered(q, answers) };
-  });
-
   const decisions: Record<string, 'deductible' | 'not_deductible'> = {};
   for (const number of ambiguous) {
     const value = answers[`account_${number}`];
@@ -478,6 +448,38 @@ export function composeClosing(facts: ClosingFacts): AnnualClosing {
     charity: facts.charity,
     earlier,
   });
+  const context: QuestionContext = {
+    traits,
+    partners: facts.owners,
+    partner_remuneration: remuneration !== 0,
+    size: size?.class ?? null,
+    taxable_business: businessTaxed(facts.charity),
+    founding_year: firstAssessment,
+    loss: computed.corporate.loss_of_year > 0,
+    donations: booked(6391, 6393) + booked(6395, 6398) !== 0,
+    capital_yields_tax: booked(7630) + booked(7633) !== 0,
+    property_tax: booked(7680) !== 0,
+    movable_rent:
+      booked(6498) + booked(6560) + booked(6833, 6836) + booked(6838, 6840) !==
+      0,
+    capital_reserve_added: reserveAdded !== 0,
+    ambiguous_accounts: ambiguous,
+    closing_provision:
+      accountAmount(facts.balances, 3095, 3095, 'opening') !== 0,
+    vat_periods_missing:
+      facts.vat_status === 'regular' && facts.vat
+        ? facts.vat.advance_missing
+        : [],
+    vat_special_prepayment:
+      facts.vat_status === 'regular' &&
+      facts.vat !== null &&
+      facts.vat_special_prepayment,
+  };
+  const questions = questionsFor(context, answers).map(({ when, ...q }) => {
+    void when;
+    return { ...q, answered: answered(q, answers) };
+  });
+
   const unsupported: TaxMissing[] = [];
   const rejects = (code: string, message: string) =>
     unsupported.push({ code, message });
@@ -581,6 +583,7 @@ export function composeClosing(facts: ClosingFacts): AnnualClosing {
           deviations: true,
         })
       : null;
+  const openingCorrected = facts.submitted.includes('opening_ebilanz');
   const opening = firstKind
     ? facts.opening_day &&
       openingEBilanz({
@@ -590,6 +593,7 @@ export function composeClosing(facts: ClosingFacts): AnnualClosing {
         company: eCompany,
         sender,
         mapping,
+        corrected: openingCorrected,
       })
     : (openingForm?.files ?? null);
   const annualForm = firstKind
@@ -630,6 +634,7 @@ export function composeClosing(facts: ClosingFacts): AnnualClosing {
         annual: annualForm.report,
         opening: openingForm?.report ?? null,
         corrected: facts.submitted.includes('ebilanz'),
+        ...(openingCorrected ? { opening_corrected: true } : {}),
       }
     : undefined;
 

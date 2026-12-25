@@ -67,7 +67,9 @@ export function vatPeriodCheck(input: {
   if (founder && !exception)
     return result(
       'monthly',
-      'Im Jahr der Gründung und im Jahr danach ist es immer der Monat.',
+      year > FOUNDER_EXCEPTION.to
+        ? `Für Gründer war die monatliche Pflicht bis ${FOUNDER_EXCEPTION.to} ausgesetzt. Ab ${FOUNDER_EXCEPTION.to + 1} gilt sie wieder, im Gründungsjahr und im Jahr danach.`
+        : 'Im Jahr der Gründung und im Jahr danach ist es immer der Monat.',
     );
   if (foundedYear === year)
     return result(

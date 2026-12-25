@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { type DbExecutor, writeAudit } from '../common/audit';
 import { workflowRecordFilter } from '../common/workflow-removal';
 import {
-  addBookingEvidence,
+  addOriginalEvidence,
   evidenceReadyAtPosting,
 } from '../common/booking-evidence';
 import {
@@ -300,14 +300,12 @@ export async function commitPeriodLock(
   // Existing tax legs may be in a later batch than their source.
   for (const batch of inspection.inspections)
     await finishPostingTaxComponents(tx, tenant, batch, actor);
-  for (const item of inspection.preview.bank_evidence)
-    await addBookingEvidence(
-      tx,
-      item.booking_id,
-      tenant,
-      { kind: 'original', document_id: item.document_id },
-      actor,
-    );
+  await addOriginalEvidence(
+    tx,
+    tenant,
+    inspection.preview.bank_evidence,
+    actor,
+  );
   await tx.execute(sql`insert into accounting_periods(tenant_id,period,locked,locked_at,locked_by,note)
     values(${tenant},${period},true,now(),${actor},${input.note ?? ''})
     on conflict(tenant_id,period) do update set locked=true,locked_at=now(),locked_by=${actor},note=${input.note ?? ''}`);

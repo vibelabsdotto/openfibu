@@ -528,6 +528,11 @@ function mixed(
         : `Offene Handelsgesellschaft, in der nur Gesellschaften wie eine ${fullName} voll haften.`,
     closing: CLOSING_264A,
     no_natural_full_partner: true,
+    // § 15 Abs. 3 Nr. 2 EStG: with only corporations liable every activity is
+    // a trade. A cooperative or a foundation is no corporation in this sense.
+    ...(['eG', 'Stiftung'].includes(full)
+      ? {}
+      : { trade_tax: 'always' as const }),
     letterhead: LETTER_264A,
   };
 }

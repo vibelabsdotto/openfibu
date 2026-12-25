@@ -124,6 +124,21 @@ export function workflowRecordFilter(
   return archived ? removed : sql`not (${removed})`;
 }
 
+/** The bookings among `ids` that were taken out of active work. */
+export async function removedBookings(
+  tx: DbExecutor,
+  tenant: string,
+  ids: readonly string[],
+): Promise<Set<string>> {
+  if (!ids.length) return new Set();
+  const result =
+    await tx.execute(sql`select wr.entity_id from workflow_removals wr where wr.tenant_id=${tenant}
+    and wr.entity_kind='booking' and wr.restored_at is null and wr.entity_id=any(${textArray(ids)}::uuid[])`);
+  return new Set(
+    (result.rows as Array<{ entity_id: string }>).map((row) => row.entity_id),
+  );
+}
+
 function assertId(id: string): void {
   if (
     !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)

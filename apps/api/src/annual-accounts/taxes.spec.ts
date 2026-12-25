@@ -37,6 +37,26 @@ const input = (
 });
 
 describe('corporate and trade tax', () => {
+  it('reports a carryback above the loss instead of failing', () => {
+    const run = (loss: number, corporate_loss_carryback: number) =>
+      corporateTaxes(
+        input([account('6815', loss)], {
+          founding_year: false,
+          corporate_loss_carryforward: 0,
+          corporate_loss_carryback: toMinor(corporate_loss_carryback),
+        }),
+      );
+    const open = (r: ReturnType<typeof run>) =>
+      r.missing.some((m) => m.code === 'corporate_loss_carryback');
+    expect(open(run(500, 500))).toBe(false);
+    expect(open(run(500, 600))).toBe(true);
+    expect(run(500, 600).corporate.loss_carryforward).toBe(0);
+    // § 10d Abs. 1 EStG: at most 1,000,000.
+    const large = run(2_000_000, 1_500_000);
+    expect(open(large)).toBe(true);
+    expect(large.corporate.loss_carryforward).toBe(toMinor(1_000_000));
+  });
+
   it('computes a founding year with add-backs by hand', () => {
     // Revenue 20,000; costs 7,000; meals 70 + 30; prepaid corporate tax 500,
     // surcharge 27.50, trade tax 600. Result 11,772.50.

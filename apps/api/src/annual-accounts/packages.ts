@@ -56,6 +56,28 @@ const ELSTER =
   'https://www.elster.de/eportal/formulare-leistungen/alleformulare';
 const CERTIFICATE = 'ELSTER-Zertifikat';
 
+/** The E-Bilanz packages of a server that cannot send: the file goes out with
+ * another program. */
+export const sentElsewhere = (
+  packages: readonly SubmissionPackage[],
+): SubmissionPackage[] =>
+  packages.map((p) =>
+    p.key === 'ebilanz' || p.key === 'opening_ebilanz'
+      ? {
+          ...p,
+          place: 'ein eigenes Programm oder die Steuerberatung',
+          access: 'Richtet sich nach dem Programm.',
+          cost: 'Je nach Anbieter.',
+          steps: [
+            'Vorschau ansehen: Bilanz, GuV und Konten müssen stimmen.',
+            'Die XBRL-Datei herunterladen. Dieser Server kann sie nicht selbst senden.',
+            'Mit einem Programm senden, das E-Bilanzen übermittelt, oder der Steuerberatung geben.',
+            'Das Protokoll der Übermittlung hier ablegen.',
+          ],
+        }
+      : p,
+  );
+
 export function buildPackages(input: {
   period: FormPeriod;
   form_sets: readonly FormSet[];

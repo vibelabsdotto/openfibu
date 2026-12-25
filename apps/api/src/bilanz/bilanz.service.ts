@@ -370,6 +370,13 @@ export class BilanzService {
     return { sums, names, coaRows, skippedForeign };
   }
 
+  private async hasProfile(): Promise<boolean> {
+    const res = await this.db.execute(
+      sql`select 1 from company_profiles where tenant_id = ${tenantId()} limit 1`,
+    );
+    return res.rows.length > 0;
+  }
+
   private async susaWithMeta(
     from?: string,
     to?: string,
@@ -386,10 +393,11 @@ export class BilanzService {
         if (!names.has(n)) names.set(n, str(c.name, `Konto ${n}`));
       }
     }
+    const withPartners = await this.hasProfile();
     const accounts = [...numbers]
       .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
       .map((number) => {
-        const cls = classifyAccount(number);
+        const cls = classifyAccount(number, withPartners);
         const s = sums.get(number) ?? { soll: 0, haben: 0 };
         return {
           number,
@@ -452,11 +460,12 @@ export class BilanzService {
   private async trialBalancePreview(asOf: string) {
     const { sums, names, skippedForeign, draftIds, draftIssues } =
       await this.sideSumsWithPostings(undefined, asOf, true);
+    const withPartners = await this.hasProfile();
     const draftSources = new Set<string>();
     const accounts: SusaAccount[] = [...names.keys()]
       .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
       .map((number) => {
-        const cls = classifyAccount(number);
+        const cls = classifyAccount(number, withPartners);
         let soll = 0;
         let haben = 0;
         for (const p of sums.get(number) ?? []) {

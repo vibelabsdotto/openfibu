@@ -42,3 +42,27 @@ export async function writeAudit(
         ${after === null ? null : JSON.stringify(after)}::jsonb, clock_timestamp())`,
   );
 }
+
+/** Many events in one statement, in the given order. */
+export async function writeAudits(
+  exec: DbExecutor,
+  inputs: readonly AuditInput[],
+): Promise<void> {
+  if (!inputs.length) return;
+  const rows = inputs.map((input) => ({
+    id: randomUUID(),
+    actor: input.actor,
+    action: input.action,
+    entity: input.entity,
+    entity_id: input.entityId ?? null,
+    reason: input.reason ?? '',
+    before: input.before ?? null,
+    after: input.after ?? null,
+  }));
+  await exec.execute(
+    sql`insert into audit_events (id, tenant_id, actor, action, entity, entity_id, reason, before, after, occurred_at)
+      select r.id, ${tenantId()}, r.actor, r.action, r.entity, r.entity_id, r.reason, r.before, r.after, clock_timestamp()
+      from jsonb_to_recordset(${JSON.stringify(rows)}::jsonb)
+        as r(id uuid, actor text, action text, entity text, entity_id uuid, reason text, before jsonb, after jsonb)`,
+  );
+}

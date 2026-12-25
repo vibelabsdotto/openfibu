@@ -8,7 +8,7 @@ import {
   separateIncome,
   withTaxes,
 } from '../annual-accounts/separate-income';
-import { annualStatements } from '../annual-accounts/statements';
+import { annualStatements, sizeAtDate } from '../annual-accounts/statements';
 import { BilanzService } from '../bilanz/bilanz.service';
 import { SMALL_BUSINESS_LEGAL_BASIS } from '../common/tax-cases';
 import { tenantId } from '../common/tenant';
@@ -24,6 +24,7 @@ import {
   addDays,
   fiscalYearAt,
   fiscalYears,
+  previousFiscalYear,
   profileAt,
   sphereScheme,
   taxProperties,
@@ -195,18 +196,10 @@ export class CompanyTaxService {
       await this.figures(year - 1),
     ];
     const range = fiscalYearAt(context.profiles, date);
-    const balance = context.form.closing.size_classes
-      ? annualStatements(
-          (
-            await this.bilanz.trialBalance(range?.to ?? date, true)
-          ).accounts.map((a) => ({
-            number: a.number,
-            name: a.name,
-            opening: 0,
-            closing: a.balance,
-          })),
-        ).totals.size_total
-      : 0;
+    const size =
+      context.form.closing.size_classes && range
+        ? await this.sizeFigures(range)
+        : { total: 0, revenue: 0 };
     return {
       date,
       profile: true as const,
@@ -215,12 +208,50 @@ export class CompanyTaxService {
         ...context,
         current,
         previous,
-        balance_total: fromMinor(balance),
+        balance_total: fromMinor(size.total),
+        fiscal_revenue: fromMinor(size.revenue),
         economic_receipts: context.profile.charitable
           ? await this.economicReceipts(year)
           : null,
       }),
     };
+  }
+
+  /** Balance sheet total and revenue of a fiscal year, § 267 HGB. */
+  private async sizeFigures(range: { from: string; to: string }) {
+    const { opening, closing } = await this.period(range.from, range.to);
+    return {
+      total: annualStatements(
+        closing.map((a) => ({
+          number: a.number,
+          name: a.name,
+          opening: 0,
+          closing: a.balance,
+        })),
+      ).totals.size_total,
+      revenue: results(movements(opening, closing)).revenue,
+    };
+  }
+
+  /** § 267 Abs. 4 HGB: micro or small when the last two finished fiscal years
+   * were, whatever the number of employees is; otherwise null. */
+  async smallSize(date = today()): Promise<'micro' | 'small' | null> {
+    const context = await this.context(date);
+    if (!context?.form.closing.size_classes) return null;
+    const now = fiscalYearAt(context.profiles, date);
+    const last = now && previousFiscalYear(context.profiles, now);
+    if (!last) return null;
+    const before = previousFiscalYear(context.profiles, last);
+    const classes = [];
+    for (const range of before ? [last, before] : [last]) {
+      const size = sizeAtDate({
+        ...(await this.sizeFigures(range)),
+        employees: Infinity,
+      });
+      if (size === 'medium' || size === 'large') return null;
+      classes.push(size);
+    }
+    return classes.includes('small') ? 'small' : 'micro';
   }
 
   /** § 64 Abs. 3 AO: receipts including VAT of bookings assigned to the
