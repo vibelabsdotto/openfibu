@@ -251,13 +251,16 @@ export function computeDeadlines(
     for (let month = 1; month <= 12; month++) {
       const end = endOfMonthAfter(`${year}-${pad(month)}-01`, 0);
       const at = stateOn(profiles, end);
-      const months = at?.profile.vat_period === 'quarterly' ? 3 : 1;
-      if (ended && ended <= endOfMonthAfter(end, -months)) continue;
+      const over = (months: number) =>
+        ended !== null && ended <= endOfMonthAfter(end, -months);
       if (!at || !at.form.vat || at.profile.vat_status !== 'regular') continue;
       const { vat_period, vat_extension } = at.profile;
       const quarter = month / 3;
       const quarterly = vat_period === 'quarterly' && month % 3 === 0;
-      if (vat_period === 'monthly' || quarterly)
+      if (
+        (vat_period === 'monthly' || quarterly) &&
+        !over(vat_period === 'quarterly' ? 3 : 1)
+      )
         add({
           key: 'vat_return',
           period: quarterly ? `${year}-Q${quarter}` : end.slice(0, 7),
@@ -277,6 +280,7 @@ export function computeDeadlines(
         });
       if (
         month % 3 === 0 &&
+        !over(3) &&
         input.recapitulative_quarters.includes(`${year}-Q${quarter}`)
       )
         add({
