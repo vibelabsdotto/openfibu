@@ -211,7 +211,8 @@ export class AppropriationsService {
       const facts = sizeFacts(previous.statements);
       computed = sizeClass(sizeFacts(current), {
         facts,
-        applied: sizeAtDate(facts),
+        // The class that applied then, as kept with the closing of that year.
+        applied: (await this.closedSize(before)) ?? sizeAtDate(facts),
       });
     } else computed = sizeClass(sizeFacts(current), null);
     const stored = company.profile.size_class;
@@ -220,6 +221,21 @@ export class AppropriationsService {
       source: stored ? ('profile' as const) : ('computed' as const),
       computed,
     };
+  }
+
+  private async closedSize(year: FiscalYear): Promise<SizeClass | null> {
+    const res = await this.database.db.execute<{ size: SizeClass | null }>(
+      sql`select c.snapshot->'annual'->'size'->>'class' as size
+        from closing_records c
+        where c.tenant_id = ${tenantId()} and c.year = ${year.year}
+          and c.part = ${year.part ?? 0}
+          and c.snapshot->>'artifact_type' = 'annual-close'
+          and not exists (select 1 from closing_events e
+            where e.tenant_id = c.tenant_id and e.closing_id = c.id
+              and e.type = 'rejected')
+        order by c.version desc limit 1`,
+    );
+    return res.rows[0]?.size ?? null;
   }
 
   /** Development of the capital accounts per owner or partner. */

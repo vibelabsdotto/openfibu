@@ -350,7 +350,8 @@ export class AnnualService {
         and period between ${from.slice(0, 7)} and ${to.slice(0, 7)} order by period`,
     );
     const [archived] = await rows(
-      sql`select c.snapshot->'annual'->'statements' as statements from closing_records c
+      sql`select c.snapshot->'annual'->'statements' as statements,
+          c.snapshot->'annual'->'size'->>'class' as size_class from closing_records c
         where c.tenant_id=${tid} and c.year=${previousRange?.year ?? 0}
           and c.part=${previousRange ? partOf(previousRange) : 0}
           and c.snapshot->>'artifact_type'='annual-close'
@@ -424,7 +425,10 @@ export class AnnualService {
       ),
       share_capital:
         profile.share_capital === null ? null : toMinor(profile.share_capital),
-      stored_size: profile.size_class,
+      // § 267 Abs. 4 HGB: the class that applied last year.
+      stored_size:
+        profile.size_class ??
+        ((archived?.size_class as ClosingFacts['stored_size']) || null),
       balances,
       previous_balances: previousBalances,
       opening_day: openingDay,
