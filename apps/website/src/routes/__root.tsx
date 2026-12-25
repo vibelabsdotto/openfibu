@@ -45,6 +45,9 @@ function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
               <a href="/#ablauf" className={buttonVariants({ variant: "ghost", className: "max-sm:hidden" })}>
                 Ablauf
               </a>
+              <a href="/#rechtsformen" className={buttonVariants({ variant: "ghost", className: "max-sm:hidden" })}>
+                Rechtsformen
+              </a>
               <a href="/#umfang" className={buttonVariants({ variant: "ghost", className: "max-sm:hidden" })}>
                 Umfang
               </a>

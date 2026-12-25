@@ -1,15 +1,23 @@
+import type { FormPage } from "@/lib/legal-forms";
 import { site, blogUrl, blogDescription, postImage, type Post } from "@/lib/blog";
 
-export function Metadata({ page, post }: { page: "home" | "404" | "blog" | "post"; post?: Post }) {
-  const main = page === "home" || page === "404";
-  const url = main ? site : (post?.url ?? blogUrl);
-  const title = main ? "OpenFibu" : (post?.seoTitle ?? post?.title ?? "Blog");
-  const description = main ? "Deine Buchhaltung wird delegierbar." : post ? post.description : blogDescription;
+type MetadataProps =
+  | { page: "home" | "404" | "blog"; post?: undefined; form?: undefined }
+  | { page: "post"; post: Post; form?: undefined }
+  | { page: "form"; form: FormPage; post?: undefined };
+
+export function Metadata({ page, post, form }: MetadataProps) {
+  const main = page === "home" || page === "404" || page === "form";
+  const url = form ? `${site}/${form.slug}` : main ? site : (post?.url ?? blogUrl);
+  const seoTitle = form?.seoTitle ?? post?.seoTitle;
+  const title = seoTitle ?? (main ? "OpenFibu" : (post?.title ?? "Blog"));
+  const description =
+    form?.description ?? (main ? "Deine Buchhaltung wird delegierbar." : post ? post.description : blogDescription);
   const image = postImage(post);
 
   return (
     <>
-      <title>{main || post?.seoTitle ? title : title + " | OpenFibu"}</title>
+      <title>{main || seoTitle ? title : title + " | OpenFibu"}</title>
       {description && <meta name="description" content={description} />}
       {page === "404" ? <meta name="robots" content="noindex" /> : <link rel="canonical" href={url} />}
       {page === "blog" && <link rel="alternate" type="application/rss+xml" href={blogUrl + "/rss.xml"} />}

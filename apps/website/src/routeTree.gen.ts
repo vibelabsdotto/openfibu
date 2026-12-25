@@ -5,6 +5,9 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as R404RouteImport } from './routes/404'
+import { Route as BuchhaltungVereinRouteImport } from './routes/buchhaltung-verein'
+import { Route as EuerEinzelunternehmenGbrRouteImport } from './routes/euer-einzelunternehmen-gbr'
+import { Route as JahresabschlussUgGmbhRouteImport } from './routes/jahresabschluss-ug-gmbh'
 import { Route as SitemapDotxmlRouteImport } from './routes/sitemap[.]xml'
 import { Route as BlogIndexRouteImport } from './routes/blog.index'
 import { Route as BlogSlugRouteImport } from './routes/blog.$slug'
@@ -18,6 +21,22 @@ const IndexRoute = IndexRouteImport.update({
 const R404Route = R404RouteImport.update({
   id: '/404',
   path: '/404',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const BuchhaltungVereinRoute = BuchhaltungVereinRouteImport.update({
+  id: '/buchhaltung-verein',
+  path: '/buchhaltung-verein',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const EuerEinzelunternehmenGbrRoute =
+  EuerEinzelunternehmenGbrRouteImport.update({
+    id: '/euer-einzelunternehmen-gbr',
+    path: '/euer-einzelunternehmen-gbr',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const JahresabschlussUgGmbhRoute = JahresabschlussUgGmbhRouteImport.update({
+  id: '/jahresabschluss-ug-gmbh',
+  path: '/jahresabschluss-ug-gmbh',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SitemapDotxmlRoute = SitemapDotxmlRouteImport.update({
@@ -44,6 +63,9 @@ const BlogRssDotxmlRoute = BlogRssDotxmlRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/404': typeof R404Route
+  '/buchhaltung-verein': typeof BuchhaltungVereinRoute
+  '/euer-einzelunternehmen-gbr': typeof EuerEinzelunternehmenGbrRoute
+  '/jahresabschluss-ug-gmbh': typeof JahresabschlussUgGmbhRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/blog/$slug': typeof BlogSlugRoute
   '/blog/rss.xml': typeof BlogRssDotxmlRoute
@@ -52,6 +74,9 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/404': typeof R404Route
+  '/buchhaltung-verein': typeof BuchhaltungVereinRoute
+  '/euer-einzelunternehmen-gbr': typeof EuerEinzelunternehmenGbrRoute
+  '/jahresabschluss-ug-gmbh': typeof JahresabschlussUgGmbhRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/blog/$slug': typeof BlogSlugRoute
   '/blog/rss.xml': typeof BlogRssDotxmlRoute
@@ -61,6 +86,9 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/404': typeof R404Route
+  '/buchhaltung-verein': typeof BuchhaltungVereinRoute
+  '/euer-einzelunternehmen-gbr': typeof EuerEinzelunternehmenGbrRoute
+  '/jahresabschluss-ug-gmbh': typeof JahresabschlussUgGmbhRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/blog/$slug': typeof BlogSlugRoute
   '/blog/rss.xml': typeof BlogRssDotxmlRoute
@@ -69,13 +97,33 @@ export interface FileRoutesById {
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
-    '/' | '/404' | '/sitemap.xml' | '/blog/$slug' | '/blog/rss.xml' | '/blog/'
+    | '/'
+    | '/404'
+    | '/buchhaltung-verein'
+    | '/euer-einzelunternehmen-gbr'
+    | '/jahresabschluss-ug-gmbh'
+    | '/sitemap.xml'
+    | '/blog/$slug'
+    | '/blog/rss.xml'
+    | '/blog/'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/404' | '/sitemap.xml' | '/blog/$slug' | '/blog/rss.xml' | '/blog'
+  to:
+    | '/'
+    | '/404'
+    | '/buchhaltung-verein'
+    | '/euer-einzelunternehmen-gbr'
+    | '/jahresabschluss-ug-gmbh'
+    | '/sitemap.xml'
+    | '/blog/$slug'
+    | '/blog/rss.xml'
+    | '/blog'
   id:
     | '__root__'
     | '/'
     | '/404'
+    | '/buchhaltung-verein'
+    | '/euer-einzelunternehmen-gbr'
+    | '/jahresabschluss-ug-gmbh'
     | '/sitemap.xml'
     | '/blog/$slug'
     | '/blog/rss.xml'
@@ -85,6 +133,9 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   R404Route: typeof R404Route
+  BuchhaltungVereinRoute: typeof BuchhaltungVereinRoute
+  EuerEinzelunternehmenGbrRoute: typeof EuerEinzelunternehmenGbrRoute
+  JahresabschlussUgGmbhRoute: typeof JahresabschlussUgGmbhRoute
   SitemapDotxmlRoute: typeof SitemapDotxmlRoute
   BlogSlugRoute: typeof BlogSlugRoute
   BlogRssDotxmlRoute: typeof BlogRssDotxmlRoute
@@ -105,6 +156,27 @@ declare module '@tanstack/react-router' {
       path: '/404'
       fullPath: '/404'
       preLoaderRoute: typeof R404RouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/buchhaltung-verein': {
+      id: '/buchhaltung-verein'
+      path: '/buchhaltung-verein'
+      fullPath: '/buchhaltung-verein'
+      preLoaderRoute: typeof BuchhaltungVereinRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/euer-einzelunternehmen-gbr': {
+      id: '/euer-einzelunternehmen-gbr'
+      path: '/euer-einzelunternehmen-gbr'
+      fullPath: '/euer-einzelunternehmen-gbr'
+      preLoaderRoute: typeof EuerEinzelunternehmenGbrRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/jahresabschluss-ug-gmbh': {
+      id: '/jahresabschluss-ug-gmbh'
+      path: '/jahresabschluss-ug-gmbh'
+      fullPath: '/jahresabschluss-ug-gmbh'
+      preLoaderRoute: typeof JahresabschlussUgGmbhRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/sitemap.xml': {
@@ -141,6 +213,9 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   R404Route: R404Route,
+  BuchhaltungVereinRoute: BuchhaltungVereinRoute,
+  EuerEinzelunternehmenGbrRoute: EuerEinzelunternehmenGbrRoute,
+  JahresabschlussUgGmbhRoute: JahresabschlussUgGmbhRoute,
   SitemapDotxmlRoute: SitemapDotxmlRoute,
   BlogSlugRoute: BlogSlugRoute,
   BlogRssDotxmlRoute: BlogRssDotxmlRoute,
