@@ -5,11 +5,9 @@ import {
   randomBytes,
 } from 'node:crypto';
 
-/** Server-held FinTS access values. Never part of a DTO, log, audit or export. */
-export interface FintsCredentials {
-  user_id: string;
-  pin: string;
-}
+/** Server-held bank access values, named by the provider: login and PIN or an
+ * API key. Never part of a DTO, log, audit or export. */
+export type BankCredentials = Record<string, string>;
 export interface SealedCredentials {
   key_id: string;
   sealed: string;
@@ -53,16 +51,14 @@ export function sealCredentials(
   key: Extract<CredentialKey, { ok: true }>,
   tenantId: string,
   connectionId: string,
-  credentials: FintsCredentials,
+  credentials: BankCredentials,
 ): SealedCredentials {
   const iv = randomBytes(IV_BYTES);
   const cipher = createCipheriv('aes-256-gcm', key.key, iv, {
     authTagLength: TAG_BYTES,
   });
   cipher.setAAD(context(tenantId, connectionId));
-  const plain = Buffer.from(
-    JSON.stringify({ user_id: credentials.user_id, pin: credentials.pin }),
-  );
+  const plain = Buffer.from(JSON.stringify(credentials));
   const body = Buffer.concat([cipher.update(plain), cipher.final()]);
   plain.fill(0);
   const tag = cipher.getAuthTag();
@@ -94,7 +90,7 @@ export function openCredentials(
   tenantId: string,
   connectionId: string,
   stored: SealedCredentials,
-): FintsCredentials {
+): BankCredentials {
   if (!key.ok) throw new CredentialsUnavailable(key.reason);
   if (stored.key_id !== key.id)
     throw new CredentialsUnavailable('fints_credentials_key_changed');
@@ -117,14 +113,10 @@ export function openCredentials(
   }
   try {
     const value = JSON.parse(plain.toString('utf8')) as Record<string, unknown>;
-    if (
-      typeof value.user_id !== 'string' ||
-      typeof value.pin !== 'string' ||
-      !value.user_id ||
-      !value.pin
-    )
+    const entries = Object.entries(value);
+    if (!entries.length || entries.some(([, v]) => typeof v !== 'string' || !v))
       throw new CredentialsUnavailable('fints_credentials_unreadable');
-    return { user_id: value.user_id, pin: value.pin };
+    return value as BankCredentials;
   } catch (error) {
     if (error instanceof CredentialsUnavailable) throw error;
     throw new CredentialsUnavailable('fints_credentials_unreadable');

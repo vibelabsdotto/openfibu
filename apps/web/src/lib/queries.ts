@@ -1,7 +1,7 @@
 import { validBankDetail, validBankList, type BankAccountOption, type BankSuggestion, type BankTransactionDetail, type BankTransactionList } from "@/lib/bank-transactions"
-import { bankingRequest, currentBankingOwner, loadBankConnections, type BankConnection, type BankingOwner, type BankingStatus } from "@/lib/banking-api"
+import { bankingRequest, currentBankingOwner, loadBankConnections, type BankConnection, type BankingOwner, type BankingStatus, type BankSync } from "@/lib/banking-api"
 import { BookkeepingUiError, bookkeepingRequest, type BookkeepingOwner } from "@/lib/bookkeeping-api"
-import { apiFetch } from "@/lib/changes"
+import { apiFetch, bankSyncPath } from "@/lib/changes"
 import { listDocumentBookings, listDocuments, readDocument, type DocumentOwner } from "@/lib/document-api"
 import type { DocumentBooking, DocumentRecord } from "@/lib/documents"
 import { currentInvoiceOwner, invoiceRequest, loadContacts, type InvoiceOwner } from "@/lib/invoice-api"
@@ -166,10 +166,20 @@ export const bankingStatusQuery = (owner: BankingOwner): ResourceQuery<BankingSt
   },
 })
 
-/** Name, bank and accounts of each access. PIN and TAN are never part of it. */
+/** Name, bank and accounts of each access. Access data is never part of it. */
 export const bankConnectionsQuery = (owner: BankingOwner): ResourceQuery<BankConnection[]> => ({
   queryKey: ["bank", owner, "/v1/banking/connections"],
   load: (signal) => loadBankConnections(signal, () => currentBankingOwner(owner.userId, owner, signal)),
+})
+
+/** Every bank account with the state of the latest fetch. */
+export const bankSyncQuery = (owner: BankingOwner): ResourceQuery<BankSync> => ({
+  queryKey: ["bank", owner, bankSyncPath],
+  load: async (signal) => {
+    const view = await confirmedRead(bankingRequest<BankSync>(bankSyncPath, { signal }), currentBankingOwner(owner.userId, owner, signal))
+    if (!Array.isArray(view.accounts)) throw new Error("Die Konten konnten nicht vollständig gelesen werden.")
+    return view
+  },
 })
 
 export type JournalQuery = { page?: number; limit?: number; sort?: string; direction?: string; filters?: Record<string, string> }

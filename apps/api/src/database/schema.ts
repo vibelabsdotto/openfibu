@@ -143,7 +143,8 @@ export const tenantSettings = pgTable('tenant_settings', {
     .defaultNow(),
 });
 
-// Bank connection metadata. Vivid API keys and FinTS sessions are never persisted.
+// Bank connection metadata. Bank sessions are never persisted; logins, PINs and
+// API keys only encrypted in bank_connection_credentials.
 // Immutable source/history triggers and evidence FK deferral are in migration 0041.
 export const bankConnections = pgTable(
   'bank_connections',
@@ -199,7 +200,7 @@ export const bankConnections = pgTable(
   ],
 );
 
-// Optional stored FinTS access for agent-triggered syncs. Only AES-256-GCM
+// Stored bank access (FinTS login and PIN, Vivid API key). Only AES-256-GCM
 // ciphertext; the key lives in server env (FINTS_CREDENTIALS_KEY), never here.
 // Excluded from backup/Z3 like api_tokens.
 export const bankConnectionCredentials = pgTable(

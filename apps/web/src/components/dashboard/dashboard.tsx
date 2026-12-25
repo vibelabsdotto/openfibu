@@ -5,6 +5,7 @@ import { useIsFetching, useQueryClient } from "@tanstack/react-query"
 import { FilePlus2Icon, UploadIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { toast } from "@/components/ui/toast"
+import { BankSyncButton } from "@/components/banking/bank-sync"
 import { RefreshButton } from "@/components/refresh-button"
 const InvoiceDrawer = onDemand(() => import("@/components/invoices/invoice-drawer").then((module) => module.InvoiceDrawer))
 const DocumentDrawer = onDemand(() => import("@/components/documents/document-drawer").then((module) => module.DocumentDrawer))
@@ -19,6 +20,7 @@ import { SetupChecklist, WorkQueue } from "./work-queue"
 import { readPath } from "@/lib/changes"
 import { invoicesPath, worklistPath } from "@/lib/queries"
 import { useCompanyForm } from "@/lib/company-form"
+import { useSession, useSignedIn } from "@/lib/use-session"
 import type { DashboardWorklist } from "./dashboard-worklist"
 import type { InvoiceSummary } from "./invoice-summary"
 import {
@@ -36,6 +38,8 @@ export function Dashboard({
   invoices: DashboardResource<InvoiceSummary[]>
 }) {
   const client = useQueryClient()
+  const owner = useSignedIn()
+  const canFetch = useSession().data?.user.role === "owner"
   const [revision, setRevision] = useState(0)
   const refreshing = useIsFetching({ queryKey: ["dashboard"] }) > 0
   const [creation, setCreation] = useState<{
@@ -70,8 +74,9 @@ export function Dashboard({
         <div
           aria-label="Schnellaktionen"
           role="group"
-          className="col-span-2 grid grid-cols-2 gap-2 sm:flex sm:justify-end lg:col-span-1"
+          className="col-span-2 grid grid-cols-2 gap-2 sm:flex sm:justify-end lg:col-span-1 [&>:first-child:nth-last-child(3)]:max-sm:col-span-2"
         >
+          {canFetch && <BankSyncButton owner={owner} variant="outline" />}
           <Button
             id="dashboard-create-document"
             variant="outline"

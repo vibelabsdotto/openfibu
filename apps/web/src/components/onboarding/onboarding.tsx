@@ -347,7 +347,7 @@ function Done({ result, form, heading }: { result: Result; form: LegalForm | und
     ...(result.accounts_created.length ? [["Konten", `${result.accounts_created.length} passende Konten angelegt`]] : []),
   ]
   const next = [
-    { icon: LandmarkIcon, title: "Bank verbinden", text: "Umsätze kommen dann von selbst.", href: "/transactions?tab=connections" },
+    { icon: LandmarkIcon, title: "Bank verbinden", text: "Danach holst du alle Umsätze mit einem Klick.", href: "/transactions?tab=connections" },
     { icon: ReceiptIcon, title: "Rechnung schreiben", text: "Deine Angaben stehen schon drin.", href: "/invoices" },
     { icon: UploadIcon, title: "Beleg hochladen", text: "Foto oder PDF genügt.", href: "/documents" },
   ]

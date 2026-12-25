@@ -3,13 +3,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { createHash } from 'node:crypto';
 import type { FintsAccount, FintsTransaction } from './fints/types';
-import type {
-  CommitInput,
-  ConnectionInput,
-  CredentialsInput,
-  MappingInput,
-  StartInput,
-} from './banking.types';
+import type { CommitInput, MappingInput, SyncInput } from './banking.types';
 import { toMinor } from '../money';
 
 export function fail(
@@ -77,44 +71,31 @@ export function ids(value: unknown, max = 10000): asserts value is string[] {
     fail('invalid_selection');
   for (const id of value) uuid(id);
 }
-export function connectionInput(
-  value: unknown,
-): asserts value is ConnectionInput {
-  fields(value, ['name', 'bank_id', 'bank_url', 'user_id']);
-  text(value.name);
-  text(value.user_id, 128);
-  text(value.bank_url, 2048);
-  if (typeof value.bank_id !== 'string' || !/^\d{8}$/.test(value.bank_id))
-    fail('invalid_bank_id');
+/** Reads exactly the given text fields of a request, nothing else. */
+export function values(
+  input: unknown,
+  names: string[],
+): Record<string, string> {
+  fields(input, names);
+  for (const name of names) text(input[name], name === 'bank_url' ? 2048 : 512);
+  return input as Record<string, string>;
 }
-export function startInput(value: unknown): asserts value is StartInput {
-  fields(value, ['action', 'pin', 'account_ids', 'from', 'to']);
-  if (value.pin !== undefined) text(value.pin, 128);
-  if (!['connect', 'sync'].includes(value.action as string))
-    fail('invalid_action');
-  if (value.action === 'sync') {
+export function startInput(
+  value: unknown,
+): asserts value is { action: 'connect' } {
+  fields(value, ['action']);
+  if (value.action !== 'connect') fail('invalid_action');
+}
+export function syncInput(value: unknown): asserts value is SyncInput {
+  fields(value, ['from', 'to', 'account_ids', 'preview']);
+  if (value.account_ids !== undefined) {
     ids(value.account_ids, 50);
     if (!value.account_ids.length) fail('account_selection_required');
-    validDate(value.from);
-    validDate(value.to);
-    if (
-      value.from > value.to ||
-      Date.parse(value.to) - Date.parse(value.from) > 366 * 86400000
-    )
-      fail('invalid_date_range');
-  } else if (
-    value.account_ids !== undefined ||
-    value.from !== undefined ||
-    value.to !== undefined
-  )
+  }
+  if (value.preview !== undefined && typeof value.preview !== 'boolean')
     fail('invalid_fields');
-}
-export function credentialsInput(
-  value: unknown,
-): asserts value is CredentialsInput {
-  fields(value, ['user_id', 'pin']);
-  text(value.user_id, 128);
-  text(value.pin, 128);
+  if (value.from !== undefined) validDate(value.from);
+  if (value.to !== undefined) validDate(value.to);
 }
 export function mappingInput(value: unknown): asserts value is MappingInput {
   fields(value, ['operation_id', 'accounts']);

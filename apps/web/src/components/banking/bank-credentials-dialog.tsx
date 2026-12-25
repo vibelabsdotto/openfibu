@@ -11,28 +11,29 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field"
-import { Input } from "@/components/ui/input"
+import { FieldGroup } from "@/components/ui/field"
 import {
+  bankFieldIssues,
+  bankFieldValues,
   bankingError,
   bankingInvalidationEvent,
   bankingRequest,
   currentBankingOwner,
   BankingApiError,
   type BankConnection,
+  type BankField,
   type BankingOwner,
 } from "@/lib/banking-api"
+import { BankFields } from "./bank-fields"
 
 export type CredentialAction = "store" | "delete"
 
-/**
- * Write-only FinTS-Zugangsdaten. Die API gibt Anmeldename und PIN nie zurück;
- * der Dialog bestätigt nur „hinterlegt“ und den Zeitpunkt aus dem Rücklesen.
- */
+/** Access data goes in and never comes back: the dialog only confirms that it is stored, and since when. */
 export function BankCredentialsDialog({
   userId,
   owner,
   connection,
+  fields,
   action,
   onClose,
   onSaved,
@@ -40,12 +41,13 @@ export function BankCredentialsDialog({
   userId: string
   owner: BankingOwner
   connection: BankConnection
+  /** What this bank asks for. */
+  fields: BankField[]
   action: CredentialAction
   onClose: () => void
   onSaved: (saved: BankConnection) => void
 }) {
-  const [login, setLogin] = useState("")
-  const [pin, setPin] = useState("")
+  const [values, setValues] = useState<Record<string, string>>({})
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [attempted, setAttempted] = useState(false)
@@ -56,8 +58,7 @@ export function BankCredentialsDialog({
     controller.current = current
     const abort = () => {
       current.abort()
-      setLogin("")
-      setPin("")
+      setValues({})
     }
     window.addEventListener(bankingInvalidationEvent, abort)
     return () => {
@@ -65,24 +66,23 @@ export function BankCredentialsDialog({
       window.removeEventListener(bankingInvalidationEvent, abort)
     }
   }, [])
+  const missing = action === "store" && Object.keys(bankFieldIssues(fields, values)).length > 0
   const replacing = !!connection.credentials?.stored
   function close() {
     controller.current?.abort()
-    setLogin("")
-    setPin("")
     onClose()
   }
   async function save(event?: React.FormEvent<HTMLFormElement>) {
     event?.preventDefault()
-    if (lock.current || attempted || !controller.current || (action === "store" && (!login.trim() || !pin))) return
-    const body = action === "store" ? { user_id: login.trim(), pin } : undefined
+    if (lock.current || attempted || !controller.current || missing) return
+    const body = action === "store" ? bankFieldValues(fields, values) : undefined
     lock.current = true
     setBusy(true)
     setError(null)
     setAttempted(true)
     const signal = controller.current.signal
     let sent = false
-    setPin("")
+    setValues((old) => Object.fromEntries(Object.entries(old).filter(([name]) => !fields.some((field) => field.secret && field.name === name))))
     try {
       await currentBankingOwner(userId, owner, signal)
       signal.throwIfAborted()
@@ -130,14 +130,14 @@ export function BankCredentialsDialog({
       ? {
           title: "Zugangsdaten löschen?",
           description:
-            "Anmeldename und PIN werden vom Server gelöscht. Abrufe per CLI oder Agent sind danach nicht mehr möglich. In der Web-App kannst du weiter mit PIN-Eingabe abrufen, sobald du die Zugangsdaten neu hinterlegt hast.",
+            "Sie werden vom Server gelöscht. Konten und Umsätze bleiben. Neue Umsätze kommen erst wieder, wenn du die Zugangsdaten neu einträgst.",
           confirm: "Zugangsdaten endgültig löschen",
         }
       : {
-          title: replacing ? "Zugangsdaten ersetzen" : "Zugangsdaten hinterlegen",
+          title: replacing ? "Zugangsdaten ersetzen" : "Zugangsdaten eintragen",
           description:
-            "Damit kann ein Agent mit API-Token Umsätze abrufen, ohne Anmeldename oder PIN zu sehen. Beides wird verschlüsselt auf dem Server gespeichert und nie wieder angezeigt, auch nicht dir. Freigaben bestätigst du weiter in deiner Banking-App.",
-          confirm: replacing ? "Zugangsdaten ersetzen" : "Zugangsdaten verschlüsselt speichern",
+            "Damit ruft OpenFibu die Umsätze ab. Sie werden verschlüsselt gespeichert und nie wieder angezeigt, auch nicht dir oder einem Agenten.",
+          confirm: replacing ? "Zugangsdaten ersetzen" : "Zugangsdaten speichern",
         }
   return (
     <AlertDialog
@@ -173,38 +173,13 @@ export function BankCredentialsDialog({
         {action === "store" && (
           <form id="bank-credentials" onSubmit={(event) => void save(event)} autoComplete="off">
             <FieldGroup>
-              <Field>
-                <FieldLabel htmlFor="bank-credentials-login">Anmeldename</FieldLabel>
-                <Input
-                  id="bank-credentials-login"
-                  value={login}
-                  maxLength={128}
-                  autoComplete="off"
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  disabled={busy || attempted}
-                  onChange={(event) => setLogin(event.target.value)}
-                />
-                <FieldDescription>Deine Onlinebanking-Kennung.</FieldDescription>
-              </Field>
-              <Field>
-                <FieldLabel htmlFor="bank-credentials-pin">PIN</FieldLabel>
-                <Input
-                  id="bank-credentials-pin"
-                  type="password"
-                  value={pin}
-                  maxLength={128}
-                  autoComplete="new-password"
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  disabled={busy || attempted}
-                  onChange={(event) => setPin(event.target.value)}
-                />
-                <FieldDescription>
-                  Nach dem Speichern ist das Feld leer. Die PIN lässt sich nicht wieder anzeigen, nur ersetzen oder
-                  löschen.
-                </FieldDescription>
-              </Field>
+              <BankFields
+                id="bank-credentials"
+                fields={fields}
+                values={values}
+                disabled={busy || attempted}
+                onChange={(name, value) => setValues((old) => ({ ...old, [name]: value }))}
+              />
             </FieldGroup>
           </form>
         )}
@@ -217,9 +192,9 @@ export function BankCredentialsDialog({
               type="submit"
               form="bank-credentials"
               className="h-auto whitespace-normal"
-              disabled={busy || attempted || !login.trim() || !pin}
+              disabled={busy || attempted || missing}
             >
-              {busy ? "Wird verschlüsselt gespeichert …" : copy.confirm}
+              {busy ? "Wird gespeichert …" : copy.confirm}
             </Button>
           ) : (
             <Button

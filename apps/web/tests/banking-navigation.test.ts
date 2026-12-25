@@ -20,8 +20,8 @@ function render(element: React.ReactElement) {
 }
 const owner = { userId: "fixture-owner", tenantId: "fixture-tenant", sessionId: "fixture-session" }
 const session = { user: { id: owner.userId, name: "Fixture", email: "fixture@example.com", role: "owner" }, scope: "fixture", stamp: "fixture", owner }
-const status: BankingStatus = { configured: false, can_manage: true, reason: "fints_product_id_missing", product_version: "0.1.0", pin_storage: "memory_only" }
-const connection: BankConnection = { id: "fixture-connection", name: "Offline-Fixturebank", bank_id: "12345678", bank_url: "https://bank.example/fints", user_id_hint: "", status: "connected", selected_tan_method_id: null, selected_tan_media_name: null, last_sync_at: null, accounts: [] }
+const status: BankingStatus = { configured: false, can_manage: true, reason: "fints_product_id_missing", product_version: "0.1.0", credential_storage: { available: true, reason: null }, banks: [] }
+const connection: BankConnection = { id: "fixture-connection", name: "Offline-Fixturebank", bank: "fints", bank_id: "12345678", bank_url: "https://bank.example/fints", user_id_hint: "", status: "connected", selected_tan_method_id: 900, selected_tan_media_name: null, last_sync_at: null, accounts: [] }
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -37,7 +37,7 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 describe("Bank navigation preserves real link semantics", () => {
   it.each([
-    { page: "settings", name: "Umsätze abrufen", href: "/transactions?tab=import" },
+    { page: "settings", name: "Zu den Umsätzen", href: "/transactions?tab=import" },
   ])("renders the $page navigation as a focusable link without Base UI errors", async ({ page, name, href }) => {
     render(page === "transactions"
       ? createElement(TransactionsPage, { userId: owner.userId, today: "2026-09-13" })
@@ -75,8 +75,8 @@ describe("Local connection management without FinTS product configuration", () =
     fireEvent.click(await screen.findByRole("button", { name: `Aktionen für ${connection.name}` }))
     const button = await screen.findByRole("menuitem", { name: label })
     expect(button.getAttribute("aria-disabled")).not.toBe("true")
-    expect(screen.getByRole("menuitem", { name: "Verbindung und Konten mit neuer PIN prüfen" }).getAttribute("aria-disabled")).toBe("true")
-    expect(screen.getByRole("button", { name: "Bank hinzufügen" }).hasAttribute("disabled")).toBe(true)
+    expect(screen.getByRole("menuitem", { name: "Konten neu auswählen" }).getAttribute("aria-disabled")).toBe("true")
+    expect(screen.getByRole("button", { name: "Bank verbinden" }).hasAttribute("disabled")).toBe(true)
     fireEvent.click(button)
     await screen.findByRole("alertdialog")
     expect(vi.mocked(bankingRequest).mock.calls.filter(([, options]) => options?.method === "PATCH" || options?.method === "DELETE")).toHaveLength(0)

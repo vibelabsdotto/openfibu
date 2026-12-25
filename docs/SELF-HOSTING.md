@@ -64,11 +64,13 @@ Alles außer den Funktionen in dieser Tabelle. Trage die Werte in `.env` ein und
 | Funktion | Werte in `.env` | Ohne diese Werte |
 | --- | --- | --- |
 | Rechnungen und Mahnungen per E-Mail senden, Passwort per E-Mail zurücksetzen (Amazon SES) | `SES_ACCESS_KEY_ID`, `SES_SECRET_ACCESS_KEY`, `SES_REGION`, `SES_FROM`, alle vier | PDF herunterladen und selbst senden |
-| Umsätze von der Bank abrufen, siehe [Bankabruf](BANKING-FINTS.md) | `FINTS_PRODUCT_ID`, kostenlos bei der [FinTS-Leitstelle](https://www.fints.org/de/hersteller/produktregistrierung) | Kontoauszug als Datei importieren |
+| Umsätze von Banken mit FinTS abrufen, siehe [Bankabruf](BANKING-FINTS.md) | `FINTS_PRODUCT_ID`, kostenlos bei der [FinTS-Leitstelle](https://www.fints.org/de/hersteller/produktregistrierung) | Vivid geht auch so, für andere Banken Kontoauszug als Datei hochladen |
 | E-Bilanz prüfen und an ELSTER senden | `ERIC_DIR`, `ELSTER_MANUFACTURER_ID`, siehe unten | Datei der E-Bilanz herunterladen |
 | Mit Google anmelden | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Mit E-Mail und Passwort anmelden |
 | Belege bei Cloudflare R2 speichern | `DOCUMENT_STORAGE=r2` und die vier Werte `R2_…` | Belege liegen auf deinem Rechner im Docker-Volume `openfibu_documents` |
 | Links auf Impressum und Datenschutz | `IMPRINT_URL`, `PRIVACY_URL` | Keine Links |
+
+**Banken verbinden:** Das geht in der App unter Einstellungen, Bankzugänge. Die Zugangsdaten liegen verschlüsselt mit `FINTS_CREDENTIALS_KEY`, den `setup` erzeugt. Für Vivid brauchst du dort einen API-Schlüssel. Beschränkst du ihn auf IP-Adressen, trage die öffentliche IP-Adresse deines Servers ein. Ältere Installationen riefen Vivid über `openfibu bank vivid` ab. Diesen Befehl gibt es nicht mehr: Trage den Schlüssel einmal am vorhandenen Bankzugang ein und ersetze geplante Aufrufe durch `openfibu bank sync`.
 
 Entscheide dich vor dem ersten Beleg für den Speicherort. Vorhandene Belege ziehen beim Umschalten nicht um.
 

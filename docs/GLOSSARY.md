@@ -42,7 +42,7 @@ Typische Angaben:
 - Verwendungszweck
 - Bankreferenz
 
-Banktransaktionen können über eine Bank-API, Open Banking, Kontoauszüge, CSV, MT940 oder CAMT erfasst werden. Eine vorgemerkte oder lediglich angekündigte Bewegung ist noch keine bestätigte Kontobewegung. Importvorschau und ausdrückliche Übernahme bleiben getrennt.
+Banktransaktionen können über eine Bank-API, Open Banking, Kontoauszüge, CSV, MT940 oder CAMT erfasst werden. Eine vorgemerkte oder lediglich angekündigte Bewegung ist noch keine bestätigte Kontobewegung. Ein Abruf übernimmt eindeutige neue Umsätze direkt. Unklare Umsätze und Kontoauszüge aus Dateien werden erst nach ausdrücklicher Bestätigung übernommen.
 
 Die Banktransaktion belegt zunächst den Geldfluss. Sie bestimmt nicht automatisch den Geschäftsvorfall, das passende Buchungskonto oder die Steuerbehandlung. Der Name eines Zahlungsempfängers ist keine ausreichende Kontierung.
 
@@ -77,7 +77,7 @@ Dateiformat und fachliche Rolle sind getrennt. XML kann eine Rechnung, einen Ban
 
 ## Bankimport-Nachweis
 
-Ein Bankimport-Nachweis ist die gespeicherte Originalquelle eines Bankabrufs oder Imports. Beim FinTS-Abruf sind das derzeit CAMT-XML oder MT940-Daten. Diese Quelle bleibt mit Prüfsumme, Importlauf und den daraus gelesenen Banktransaktionen verbunden.
+Ein Bankimport-Nachweis ist die gespeicherte Originalquelle eines Bankabrufs oder Imports. Beim Abruf sind das je nach Bank CAMT-XML, MT940-Daten oder die JSON-Antwort der Bank-API. Diese Quelle bleibt mit Prüfsumme, Importlauf und den daraus gelesenen Banktransaktionen verbunden.
 
 Der Nachweis dient der Herkunfts- und Integritätsprüfung. Er ist kein zusätzlich zu kontierender Geschäftsvorfall und keine Eingangsrechnung. Eine Quelldatei kann mehrere Banktransaktionen enthalten. Ein Importlauf kann mehrere Quelldateien enthalten.
 

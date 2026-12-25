@@ -1,6 +1,6 @@
 # Banking document API
 
-Import `DocumentsService` through the existing `DocumentsModule`. Methods use the current tenant context and require owner role. Banking remains responsible for owner authorization, including scoped tokens for imported Vivid pages.
+Import `DocumentsService` through the existing `DocumentsModule`. Methods use the current tenant context and require owner role. Banking remains responsible for owner authorization.
 
 ```ts
 import type { PoolClient } from 'pg';

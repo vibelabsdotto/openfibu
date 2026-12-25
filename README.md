@@ -26,7 +26,7 @@ Eigene Domain, E-Mail, Bankabruf, Aktualisieren und Sichern: [docs/SELF-HOSTING.
 
 - **Rechnungen und Angebote:** Entwurf, PDF, ZUGFeRD und XRechnung, Zahlungen, Korrekturen, Mahnungen
 - **Belege:** Original hochladen, unverändert archivieren, mit Buchungen verknüpfen
-- **Bankumsätze:** Abruf per FinTS oder Import, Vorschau vor der Übernahme, Erkennung von Duplikaten
+- **Bankumsätze:** ein Abruf für alle Konten (FinTS und Vivid) oder Kontoauszug als Datei, Erkennung von Duplikaten
 - **Buchhaltung:** Journal nach SKR04, Anlagen mit Abschreibung, Monatssperre, Storno statt Überschreiben
 - **Jahresabschluss:** Schritt für Schritt nach deiner Rechtsform mit Bilanz und GuV oder EÜR, Unterlagen als PDF, Ausfüllhilfen für die Steuererklärungen, Datei für die E-Bilanz
 - **Auswertungen:** EÜR, UStVA-Vorschau mit ELSTER-XML zum Import, Zusammenfassende Meldung, Z3-Export
@@ -88,14 +88,14 @@ Einige technische Namen (`vibeaccounting_*`, `va_`) stammen aus einem früheren 
 
 ## Bankkonto anbinden
 
-OpenFibu spricht über FinTS direkt mit deiner Bank, ohne Server dazwischen. Ob FinTS und PIN/TAN freigeschaltet sind, hängt von der Bank ab.
+OpenFibu spricht direkt mit deiner Bank, ohne Server dazwischen: über FinTS mit den meisten deutschen Banken und über einen API-Schlüssel mit Vivid. Ob FinTS freigeschaltet ist, hängt von der Bank ab.
 
-1. **Produkt registrieren:** Registriere deine Installation bei der [FinTS-Leitstelle](https://www.fints.org/de/hersteller/produktregistrierung) und trage die Nummer als `FINTS_PRODUCT_ID` in `.env` ein.
+1. **Nur für FinTS, Produkt registrieren:** Registriere deine Installation bei der [FinTS-Leitstelle](https://www.fints.org/de/hersteller/produktregistrierung) und trage die Nummer als `FINTS_PRODUCT_ID` in `.env` ein.
 2. **Eine API-Instanz betreiben:** Im Schnellstart ist das so. Laufende Bankdialoge liegen im Arbeitsspeicher.
-3. **Bank verbinden:** unter Einstellungen → Bankverbindungen. PIN nur eingeben, wenn die angezeigte Bankadresse stimmt.
-4. **Umsätze abrufen:** Konten und Zeitraum wählen, in der Bank freigeben, Vorschau prüfen, übernehmen.
+3. **Bank verbinden:** unter Einstellungen → Bankzugänge. PIN nur eingeben, wenn die angezeigte Bankadresse stimmt.
+4. **Umsätze abrufen:** ein Klick für alle Konten. Verlangt die Bank eine Freigabe, bestätigst du sie in der Banking-App. Neue Umsätze werden übernommen, unklare zeigt OpenFibu zur Prüfung.
 
-OpenFibu überweist nichts und schreibt nichts automatisch fest. TANs werden nie gespeichert, die PIN nur auf ausdrücklichen Wunsch und verschlüsselt. Details: [docs/BANKING-FINTS.md](docs/BANKING-FINTS.md).
+OpenFibu überweist nichts und schreibt nichts automatisch fest. TANs werden nie gespeichert, Zugangsdaten nur verschlüsselt. Details: [docs/BANKING-FINTS.md](docs/BANKING-FINTS.md).
 
 ## Prüfen
 

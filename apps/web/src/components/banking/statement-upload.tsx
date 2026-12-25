@@ -47,7 +47,7 @@ export function StatementUpload({ owner, onPreview }: { owner: BankingOwner; onP
 
   return (
     <Card className="min-w-0">
-      <CardHeader><CardTitle>Kontoauszug hochladen</CardTitle><CardDescription>Ohne Bankzugang: Lade den Auszug aus deinem Online-Banking als Datei hoch.</CardDescription></CardHeader>
+      <CardHeader><CardTitle>Kontoauszug hochladen</CardTitle><CardDescription>Für Konten ohne Bankzugang: Lade den Auszug aus deinem Online-Banking als Datei hoch.</CardDescription></CardHeader>
       <CardContent>
         <form id="statement-upload-form" onSubmit={upload} noValidate>
           <FieldGroup><Field data-invalid={!!error}>

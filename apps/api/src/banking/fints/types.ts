@@ -1,4 +1,5 @@
-/** Internal boundary. Never serialize FintsStep or FintsSession wholesale to HTTP. */
+/** Internal boundary shared by every bank provider. Never serialize FintsStep or
+ * FintsSession wholesale to HTTP. */
 export interface FintsAccount {
   account_key: string;
   account_number: string;
@@ -26,12 +27,14 @@ export interface FintsTransaction {
   source_key: string;
   source_index: number;
   booked: boolean;
+  /** Only for banks whose record ID survives corrections of all other fields. */
+  fingerprint?: string;
 }
 
 export interface FintsSource {
   source_key: string;
   account_key: string;
-  format: 'camt' | 'mt940';
+  format: 'camt' | 'mt940' | 'vivid';
   bytes: Buffer;
 }
 
@@ -58,6 +61,9 @@ export interface FintsStep {
   accounts?: FintsAccount[];
   balances?: FintsBalance[];
   transactions?: FintsTransaction[];
+  /** First booking day, when the bank reported late movements before the
+   * requested period. */
+  from?: string;
   sources?: FintsSource[];
   /** Only persist a validated allowlisted subset; never return in a public DTO. */
   banking_information?: Record<string, unknown>;

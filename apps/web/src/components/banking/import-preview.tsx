@@ -764,7 +764,7 @@ export function ImportPreview({
                     {detail.status === "committed"
                       ? "Die ausgewählten Umsätze sind übernommen. Das bestätigt keine Journalbuchung. Aus diesem Import ist keine weitere Übernahme möglich."
                       : detail.status === "discarded"
-                        ? "Aus diesem Abruf wird nichts übernommen. Bankoriginal und Zeilen bleiben gespeichert. Für neue Umsätze startest du einen neuen Abruf."
+                        ? "Aus diesem Abruf wird nichts mehr übernommen. Bankoriginal und Zeilen bleiben gespeichert. Für neue Umsätze startest du einen neuen Abruf."
                         : "Dieser Import kann nicht übernommen werden. Starte bei Bedarf einen neuen Bankabruf."}
                   </AlertDescription>
                 </Alert>
@@ -923,7 +923,7 @@ export function ImportPreview({
                   <AlertDialogDescription>
                     {nothingNew
                       ? "Die Vorschau enthält nichts Neues. "
-                      : "Aus dieser Vorschau wird dann nichts übernommen. "}
+                      : "Die offenen Umsätze daraus werden dann nicht übernommen. "}
                     Bankoriginal und Vorschauzeilen bleiben gespeichert, gelöscht wird nichts. Für neue Umsätze startest
                     du später einen neuen Abruf.
                   </AlertDialogDescription>
