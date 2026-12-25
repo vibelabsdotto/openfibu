@@ -107,6 +107,7 @@ export type Invoice = ArchiveMetadata & {
   id: string
   document_type: "invoice" | "quote"
   number: string | null
+  created_at?: string
   status: InvoiceStatus
   contact_id: string | null
   seller_contact_id?: string | null

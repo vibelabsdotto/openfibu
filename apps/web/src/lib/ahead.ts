@@ -209,7 +209,7 @@ export function invoiceDraftAhead({ userId, tenantId }: Tenant, row: Partial<Inv
       if (id) return list.map((item) => item.id === id ? { ...item, ...row } : item)
       return [{
         id: aheadId(), document_type: "invoice", number: null, status: "draft", contact_id: null, buyer_snapshot: {}, seller_snapshot: {},
-        issue_date: null, due_date: null, notes: "", net_total: null, tax_total: null, gross_total: null, remaining: null, paid_sum: 0, items: [], can_delete: false, ...row,
+        issue_date: null, due_date: null, notes: "", net_total: null, tax_total: null, gross_total: null, remaining: null, paid_sum: 0, items: [], can_delete: false, created_at: new Date().toISOString(), ...row,
       } satisfies Invoice, ...list]
     },
   }
