@@ -137,9 +137,13 @@ export function closingDates(
   /** Calendar year of the VAT return, if it is another one. */
   links?: { vat: { year: number } | null },
 ) {
+  const vatYear = links ? links.vat?.year : range.year;
+  // The VAT return of a calendar year that ended before the fiscal year can be
+  // due before the last day of the fiscal year.
+  const from = `${vatYear ?? range.year}-12-31`;
   const all = computeDeadlines(
     { ...input, recapitulative_quarters: [], distributions: [] },
-    range.to,
+    from < range.to ? from : range.to,
     `${range.year + 3}-12-31`,
   );
   const pick = (key: string, period: string) => {
@@ -160,10 +164,7 @@ export function closingDates(
     ),
     ...only('owner_tax', pick('income_tax_return', String(range.year))),
     trade_tax: pick('trade_tax_return', String(range.year)),
-    vat: pick(
-      'vat_annual_return',
-      String(links ? links.vat?.year : range.year),
-    ),
+    vat: pick('vat_annual_return', String(vatYear)),
     publication: pick('closing_publication', range.to),
   };
 }
