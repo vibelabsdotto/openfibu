@@ -12,7 +12,7 @@ const connection: BankConnection = { id: "test-connection", name: "Fixturebank",
 const step = (state: BankOperation["state"], extra: Partial<BankOperation> = {}): BankOperation => ({ id: "test-operation", connection_id: connection.id, action: "connect", state, expires_at: new Date(Date.now() + 600_000).toISOString(), ...extra })
 function mount() {
   const onClose = vi.fn(); const onSuccess = vi.fn()
-  const view = render(createElement(BankingOperationDialog, { userId: owner.userId, owner, connection, onClose, onSuccess }))
+  const view = render(createElement(BankingOperationDialog, { userId: owner.userId, owner, connection, onClose, onCredentials: vi.fn(), onSuccess }))
   return { ...view, onClose, onSuccess }
 }
 beforeEach(() => {
