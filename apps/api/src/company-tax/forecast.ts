@@ -243,7 +243,20 @@ export function taxForecast(input: ForecastInput): Forecast {
   ];
   if (profile.trade_tax_rate !== null && profile.trade_tax_rate !== rate)
     assumptions.push(
-      `Der Hebesatz beträgt mindestens ${MINIMUM_TRADE_TAX_RATE} Prozent (§ 16 Abs. 4 GewStG).`,
+      `Der Hebesatz beträgt mindestens ${minimumTradeTaxRate(input.year)} Prozent (§ 16 Abs. 4 GewStG).`,
+    );
+  if (
+    trade &&
+    tax.income_tax === 'partners' &&
+    form.no_natural_full_partner &&
+    profile.activity !== 'commercial'
+  )
+    assumptions.push(
+      'Gerechnet als gewerblich geprägte Gesellschaft (§ 15 Abs. 3 Nr. 2 EStG). Das gilt nicht, wenn ein Kommanditist die Geschäfte führt.',
+    );
+  if (remuneration)
+    assumptions.push(
+      'Vergütungen an Mitunternehmer zählen bei der Gewerbesteuer mit. In den Gewinnanteilen sind sie nicht enthalten.',
     );
   if (separate) assumptions.push(...separate.assumptions);
   else if (tax.trade_tax === 'economic_only')
