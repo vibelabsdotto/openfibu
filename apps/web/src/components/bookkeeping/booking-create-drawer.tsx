@@ -7,7 +7,6 @@ import { TaxCatalogState } from "@/components/taxes/tax-details"
 import { useTaxCaseCatalog } from "@/components/taxes/use-tax-case-catalog"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
-import { Combobox, ComboboxContent, ComboboxEmpty, ComboboxInput, ComboboxItem, ComboboxList } from "@/components/ui/combobox"
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldLegend, FieldSeparator, FieldSet } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
@@ -15,12 +14,13 @@ import { Textarea } from "@/components/ui/textarea"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { rationalePayload } from "@/lib/bank-transactions"
 import { amountWire, findCreated, parseGross, splitGross, type BookingPayload } from "@/lib/booking-draft"
-import { accountText, BookkeepingApiError, bookkeepingId, bookkeepingRequest, BookkeepingUiError, readJournal, validJournal, type BookkeepingAccount, type BookkeepingOwner, type JournalList } from "@/lib/bookkeeping-api"
+import { BookkeepingApiError, bookkeepingId, bookkeepingRequest, BookkeepingUiError, readJournal, validJournal, type BookkeepingAccount, type BookkeepingOwner, type JournalList } from "@/lib/bookkeeping-api"
 import { useCompanyForm } from "@/lib/company-form"
 import { documentAmountInput, documentTitle, firstLine, type DocumentRecord } from "@/lib/documents"
 import { formatMoney, isIsoDate } from "@/lib/invoices"
 import type { Sphere } from "@/lib/nonprofit"
 import { useCompanyVat } from "@/lib/use-company-vat"
+import { AccountField } from "./account-field"
 import { BookkeepingDrawer } from "./bookkeeping-shared"
 import { useBookkeepingResource } from "./use-bookkeeping-resource"
 
@@ -44,20 +44,6 @@ function initialForm(receipt?: DocumentRecord): Form {
     ...emptyTaxInput, taxCategory: "domestic-purchase", kind: "expense", debitId: "", creditId: "", payment: "",
     amount: parseGross(amount) ? amount : "", bookingDate: receipt?.date ?? "", notes: text, rationale: "", sphere: "",
   }
-}
-
-function AccountField({ label, description, accounts, value, disabled, onChange }: { label: string; description?: string; accounts: BookkeepingAccount[]; value: string; disabled: boolean; onChange: (id: string) => void }) {
-  const id = useId()
-  return <Field>
-    <FieldLabel htmlFor={id}>{label}</FieldLabel>
-    <Combobox items={accounts} value={accounts.find((account) => account.id === value) ?? null} disabled={disabled} onValueChange={(next) => onChange(next?.id ?? "")}
-      itemToStringValue={(account) => account?.id ?? ""} itemToStringLabel={accountText} isItemEqualToValue={(a, b) => a?.id === b?.id}
-      filter={(account, query) => accountText(account).toLocaleLowerCase("de-DE").includes(query.trim().toLocaleLowerCase("de-DE"))}>
-      <ComboboxInput id={id} placeholder="Name oder Nummer suchen" disabled={disabled} showClear />
-      <ComboboxContent><ComboboxEmpty>Kein Konto gefunden.</ComboboxEmpty><ComboboxList>{(account: BookkeepingAccount) => <ComboboxItem key={account.id} value={account}><span className="min-w-0 whitespace-normal break-words">{accountText(account)}</span></ComboboxItem>}</ComboboxList></ComboboxContent>
-    </Combobox>
-    {description && <FieldDescription>{description}</FieldDescription>}
-  </Field>
 }
 
 function Toggle<T extends string>({ label, options, value, disabled, description, onChange }: { label: string; options: { value: T; label: string }[]; value: T | ""; disabled: boolean; description?: string; onChange: (value: T) => void }) {
@@ -196,7 +182,7 @@ export function BookingCreateDrawer({ owner, receipt, opener, onSaved, onClosed 
       <Toggle label="Was buchst du?" value={form.kind} disabled={disabled} options={[{ value: "expense", label: "Ausgabe" }, { value: "free", label: "Andere Buchung" }]} onChange={changeKind} />
       <FieldSet className="min-w-0">
         <FieldLegend>Konten und Betrag</FieldLegend>
-        <FieldGroup className="grid gap-4 @md/field-group:grid-cols-2">
+        <FieldGroup className="grid grid-cols-1 gap-4 @md/field-group:grid-cols-2">
           {expense ? <>
             <AccountField label="Wofür?" description="Konto für die Ausgabe, etwa Bürobedarf oder Miete." accounts={accounts.filter((account) => expenseAccount.test(account.number))} value={form.debitId} disabled={accountsBlocked} onChange={(debitId) => change({ debitId })} />
             <div className="flex min-w-0 flex-col gap-4">
