@@ -30,7 +30,7 @@ export function LegalFormPage({ form }: { form: FormPage }) {
       <section aria-labelledby="titel" className="pt-16 pb-20 sm:pt-24 sm:pb-28">
         <div className={container}>
           <div className="flex max-w-3xl flex-col items-start gap-8">
-            <h1 id="titel" className="text-4xl font-semibold tracking-[-0.03em] text-balance sm:text-6xl">
+            <h1 id="titel" className="text-[clamp(1.75rem,9vw,2.25rem)] leading-[1.12] font-semibold tracking-[-0.03em] text-balance sm:text-6xl">
               {form.title}
             </h1>
             <p className="max-w-2xl text-lg text-pretty text-muted-foreground sm:text-xl">{form.lede}</p>
