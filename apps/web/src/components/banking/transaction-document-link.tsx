@@ -18,6 +18,7 @@ import { toast } from "@/components/ui/toast"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { confirmDocumentWrite, createDocument, documentError, linkDocument, listDocuments, pendingDocumentWrite, type DocumentWrite } from "@/lib/document-api"
 import { documentAmountLabel, documentDate, documentFileIssue, firstLine, hasDocumentOriginal, isDocumentDate, type DocumentRecord } from "@/lib/documents"
+import { shortReceiptNumber } from "@/lib/booking-labels"
 import { rankReceiptCandidates, receiptFacts, type BankTransactionDetail, type ReceiptFit } from "@/lib/bank-transactions"
 import { counterpartyLabel } from "@/lib/banking-display"
 import { type BookkeepingOwner } from "@/lib/bookkeeping-api"
@@ -196,9 +197,9 @@ export function TransactionDocumentLink({ owner, row, opener, finalFocus, onSave
       <Button variant="outline" className="w-fit" disabled={busy} onClick={recover}>{busy && <Spinner data-icon="inline-start" />}Gespeicherten Stand prüfen</Button>
     </AlertDescription></Alert>}
     {error && <Alert variant="destructive"><AlertTitle>Nicht zugeordnet</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>}
-    <ToggleGroup aria-label="Beleg wählen" variant="outline" spacing={0} data-horizontal="" value={[mode]} disabled={busy} onValueChange={(value: string[]) => { if (value[0] === "upload" || value[0] === "existing") { setMode(value[0]); setError(null) } }}>
-      <ToggleGroupItem value="upload" className="text-muted-foreground aria-pressed:text-foreground">Neuen Beleg hochladen</ToggleGroupItem>
-      <ToggleGroupItem value="existing" className="text-muted-foreground aria-pressed:text-foreground">Vorhandenen wählen{candidates.length ? ` (${candidates.length})` : ""}</ToggleGroupItem>
+    <ToggleGroup aria-label="Beleg wählen" className="max-w-full max-sm:w-full" variant="outline" spacing={0} data-horizontal="" value={[mode]} disabled={busy} onValueChange={(value: string[]) => { if (value[0] === "upload" || value[0] === "existing") { setMode(value[0]); setError(null) } }}>
+      <ToggleGroupItem value="upload" className="text-muted-foreground aria-pressed:text-foreground max-sm:flex-1">Neuer Beleg</ToggleGroupItem>
+      <ToggleGroupItem value="existing" className="text-muted-foreground aria-pressed:text-foreground max-sm:flex-1">Vorhandener Beleg{candidates.length ? ` (${candidates.length})` : ""}</ToggleGroupItem>
     </ToggleGroup>
     {mode === "upload" ? <FieldGroup>
       <DocumentFileField id="transaction-document-file" file={file} issue={issues.file} disabled={busy || blocked} inputRef={input} onChoose={choose} onClear={clearFile} />
@@ -230,7 +231,7 @@ export function TransactionDocumentLink({ owner, row, opener, finalFocus, onSave
                   <div className="flex w-full min-w-0 items-start justify-between gap-3 py-1">
                     <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                       <span className="truncate">{facts.counterparty || firstLine(doc.info) || doc.filename}</span>
-                      <span className="truncate text-xs text-muted-foreground">Beleg {doc.number}, {documentDate(doc.date)}</span>
+                      <span className="truncate text-xs text-muted-foreground">Beleg {shortReceiptNumber(doc.number)}, {documentDate(doc.date)}</span>
                     </div>
                     <div className="flex shrink-0 flex-col items-end gap-1">
                       {total && !match?.amountMatch && !match?.amountNear && <span className="text-xs tabular-nums text-muted-foreground">{total}</span>}

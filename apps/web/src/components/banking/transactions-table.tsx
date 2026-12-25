@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useState } from "react"
 import { cn } from "cn"
 import { RefreshButton } from "@/components/refresh-button"
 import { ArrowDownIcon, ArrowUpIcon, ArrowUpDownIcon, ChevronLeftIcon, ChevronRightIcon, FileCheckIcon, FileUpIcon, ListFilterIcon, PaperclipIcon, SearchIcon, XIcon } from "lucide-react"
+import { shortReceiptNumber } from "@/lib/booking-labels"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -201,14 +202,14 @@ export function TransactionsTable({ today, owner, onOpenDetail, revision: extern
                   {row.archived && <Badge variant="outline">Zurückgenommen</Badge>}
                 </span>
                 <div className="flex max-w-full flex-col gap-1 pt-1 md:hidden">
-                  {receipts[0] ? <span className="flex items-center gap-1 text-xs"><PaperclipIcon className="size-3.5 text-muted-foreground" />Beleg {receipts[0].number || receipts[0].filename}</span> : documented ? <span className="text-xs text-muted-foreground">Beleg vorhanden</span> : !row.archived && <Button variant="outline" size="xs" className="w-fit" onClick={(event) => onOpenDetail(row.id, event.currentTarget, "document")}><FileUpIcon data-icon="inline-start" />Beleg zuordnen</Button>}
+                  {receipts[0] ? <span className="flex items-center gap-1 text-xs"><PaperclipIcon className="size-3.5 text-muted-foreground" />Beleg {shortReceiptNumber(receipts[0].number) || receipts[0].filename}</span> : documented ? <span className="text-xs text-muted-foreground">Beleg vorhanden</span> : !row.archived && <Button variant="outline" size="xs" className="w-fit" onClick={(event) => onOpenDetail(row.id, event.currentTarget, "document")}><FileUpIcon data-icon="inline-start" />Beleg zuordnen</Button>}
                 </div>
                 <div className="pt-1 xl:hidden">{status}</div>
                 </div>
               </TableCell>
               <TableCell className="hidden tabular-nums lg:table-cell">{formatDate(row.booking_date)}</TableCell>
               <TableCell className={cn("whitespace-normal break-words pr-4 text-right font-medium tabular-nums", amountClass(row.amount))}>{formatAmount(row)}</TableCell>
-              <TableCell className="hidden min-w-0 md:table-cell">{receipts[0] ? <Button variant="link" className="h-auto max-w-full justify-start gap-1 p-0 text-left text-xs" aria-label="Verknüpfte Belege anzeigen" onClick={(event) => onOpenDetail(row.id, event.currentTarget)}><PaperclipIcon data-icon="inline-start" /><span className="truncate">{receipts[0].number || receipts[0].filename}</span>{receipts.length > 1 && <Badge variant="secondary">+{receipts.length - 1}</Badge>}</Button>
+              <TableCell className="hidden min-w-0 md:table-cell">{receipts[0] ? <Button variant="link" className="h-auto max-w-full justify-start gap-1 p-0 text-left text-xs" aria-label="Verknüpfte Belege anzeigen" onClick={(event) => onOpenDetail(row.id, event.currentTarget)}><PaperclipIcon data-icon="inline-start" /><span className="truncate">{shortReceiptNumber(receipts[0].number) || receipts[0].filename}</span>{receipts.length > 1 && <Badge variant="secondary">+{receipts.length - 1}</Badge>}</Button>
                 : documented ? <span className="text-xs text-muted-foreground">Beleg vorhanden</span>
                 : row.archived ? <span className="text-xs text-muted-foreground">Kein Beleg</span>
                   : <Button variant="outline" size="xs" onClick={(event) => onOpenDetail(row.id, event.currentTarget, "document")}><FileUpIcon data-icon="inline-start" />Beleg zuordnen</Button>}</TableCell>

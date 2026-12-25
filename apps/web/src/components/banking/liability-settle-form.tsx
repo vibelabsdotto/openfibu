@@ -20,7 +20,7 @@ import {
 } from "@/lib/bank-transactions"
 import { BookkeepingApiError, BookkeepingUiError, bookkeepingError, bookkeepingId, bookkeepingRequest, currentBookkeepingOwner, type BookkeepingOwner } from "@/lib/bookkeeping-api"
 import { counterpartyLabel } from "@/lib/banking-display"
-import { bookingText } from "@/lib/booking-labels"
+import { bookingText, shortReceiptNumber } from "@/lib/booking-labels"
 import { formatDate } from "@/lib/format"
 import { formatMoney } from "@/lib/invoices"
 import { taxRecord } from "@/lib/tax-model"
@@ -46,7 +46,7 @@ function validPending(value: unknown, bankId: string): value is Pending {
 }
 
 export function liabilityLabel(item: Pick<LiabilitySettlement, "document_number">) {
-  return item.document_number ? `Beleg ${item.document_number}` : "Beleg ohne Nummer"
+  return item.document_number ? `Beleg ${shortReceiptNumber(item.document_number)}` : "Beleg ohne Nummer"
 }
 
 type Account = { id: string; number: string; name: string }

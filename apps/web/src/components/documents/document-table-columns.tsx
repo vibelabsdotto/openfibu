@@ -18,6 +18,7 @@ import {
   ArrowDownIcon,
   ArrowUpDownIcon,
   ArrowUpIcon,
+  BookOpenIcon,
   DownloadIcon,
   EyeIcon,
   LinkIcon,
@@ -44,11 +45,13 @@ import {
   documentDeleteBlockReason,
   documentLinkKind,
   documentLinkTitle,
+  documentReadyToBook,
   firstLine,
   hasDocumentOriginal,
   type DocumentRecord,
   type DocumentView,
 } from "@/lib/documents"
+import { shortReceiptNumber } from "@/lib/booking-labels"
 
 type DocumentColumnMeta = {
   headerClassName?: string
@@ -73,6 +76,7 @@ export type OpenDocument = (
   opener: HTMLElement,
 ) => void
 export type DeleteDocument = (document: DocumentRecord, opener: HTMLElement) => void
+export type BookDocument = (document: DocumentRecord, opener: HTMLElement) => void
 const columnHelper = createColumnHelper<DocumentTableFeatures, DocumentRecord>()
 const germanCollator = new Intl.Collator("de-DE", {
   numeric: true,
@@ -153,12 +157,14 @@ function DocumentActions({
   onDownload,
   downloadingId,
   onDelete,
+  onBook,
 }: {
   document: DocumentRecord
   onOpen: OpenDocument
   onDownload: (id: string) => void
   downloadingId: string | null
   onDelete: DeleteDocument
+  onBook: BookDocument
 }) {
   const trigger = useRef<HTMLButtonElement>(null)
   const handingOff = useRef(false)
@@ -230,6 +236,17 @@ function DocumentActions({
               <PencilIcon />
               {document.archived ? "Ansehen" : "Öffnen"}
             </DropdownMenuItem>
+            {documentReadyToBook(document) && <DropdownMenuItem
+              onClick={() => {
+                if (trigger.current) {
+                  handingOff.current = true
+                  onBook(document, trigger.current)
+                }
+              }}
+            >
+              <BookOpenIcon />
+              Buchen
+            </DropdownMenuItem>}
             <DropdownMenuItem
               className="sm:hidden"
               disabled={!hasOriginal}
@@ -285,6 +302,7 @@ export function documentTableColumns(
   onDownload: (id: string) => void,
   downloadingId: string | null,
   onDelete: DeleteDocument,
+  onBook: BookDocument,
   kind: DocumentRecord["kind"] = "document",
 ) {
   return columnHelper.columns([
@@ -310,7 +328,7 @@ export function documentTableColumns(
           .includes(value.trim().toLocaleLowerCase("de-DE")),
       cell: ({ row }) => {
         const document = row.original
-        const label = document.kind === "bank_source" ? `Bankimport vom ${documentDate(document.date)}` : document.number || "Beleg ohne Nummer"
+        const label = document.kind === "bank_source" ? `Bankimport vom ${documentDate(document.date)}` : shortReceiptNumber(document.number) || "Beleg ohne Nummer"
         // Mobil steht die Gegenpartei als Titel vorn, die Belegnummer rückt darunter.
         const party = document.kind === "bank_source" ? "" : document.counterparty
         return (
@@ -458,6 +476,7 @@ export function documentTableColumns(
           onDownload={onDownload}
           downloadingId={downloadingId}
           onDelete={onDelete}
+          onBook={onBook}
         />
       ),
     }),

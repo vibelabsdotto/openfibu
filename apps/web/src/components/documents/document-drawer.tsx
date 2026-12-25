@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
-import { ArrowLeftIcon, ChevronRightIcon, DownloadIcon, LinkIcon } from "lucide-react"
+import { ArrowLeftIcon, BookOpenIcon, ChevronRightIcon, DownloadIcon, LinkIcon } from "lucide-react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
@@ -18,7 +18,8 @@ import { Spinner } from "@/components/ui/spinner"
 import { Textarea } from "@/components/ui/textarea"
 import { useSession } from "@/lib/use-session"
 import { confirmDocumentWrite, createDocument, currentDocumentOwner, documentError, documentErrorField, downloadDocument, linkDocument, pendingDocumentDelete, pendingDocumentWrite, readDocument, updateDocument, type DocumentOwner, type DocumentWrite } from "@/lib/document-api"
-import { DOCUMENT_CURRENCIES, documentAmountCents, documentAmountInput, documentAmountWire, documentDate, documentFileIssue, documentSize, hasDocumentOriginal, isDocumentDate, MAX_COUNTERPARTY_LENGTH, parseDocumentAmount, type DocumentBooking, type DocumentFields, type DocumentRecord, type DocumentView } from "@/lib/documents"
+import { DOCUMENT_CURRENCIES, documentAmountCents, documentAmountInput, documentAmountWire, documentDate, documentFileIssue, documentReadyToBook, documentSize, hasDocumentOriginal, isDocumentDate, MAX_COUNTERPARTY_LENGTH, parseDocumentAmount, type DocumentBooking, type DocumentFields, type DocumentRecord, type DocumentView } from "@/lib/documents"
+import { shortReceiptNumber } from "@/lib/booking-labels"
 import { DocumentLinking, DocumentLinks } from "./document-linking"
 import { DocumentFileField } from "./document-file-field"
 import { DocumentPreview } from "./document-preview"
@@ -73,7 +74,7 @@ export function DocumentDrawer({ documentId, userId, initialView, opener, onClos
   return <Drawer open={open} swipeDirection="right" onOpenChange={(next, details) => { if (!next) { details.cancel(); close() } }} onOpenChangeComplete={(next) => { if (!next) onClosed() }}>
     <DrawerContent className="h-dvh w-full max-w-full sm:w-[min(54rem,calc(100vw-3rem))] motion-reduce:transition-none" finalFocus={() => !deleted.current && opener.isConnected ? opener : document.getElementById("create-document")}>
       <DrawerHeader className="gap-2 p-4 pb-2 sm:p-6 sm:pb-2">
-        <DrawerTitle className="break-words">{loaded?.document?.kind === "bank_source" ? "Bankimport-Nachweis" : documentId ? loaded?.document?.number ? `Beleg ${loaded.document.number}` : "Beleg" : "Beleg hochladen"}</DrawerTitle>
+        <DrawerTitle className="break-words">{loaded?.document?.kind === "bank_source" ? "Bankimport-Nachweis" : documentId ? loaded?.document?.number ? `Beleg ${shortReceiptNumber(loaded.document.number)}` : "Beleg" : "Beleg hochladen"}</DrawerTitle>
         <DrawerDescription className="sr-only">{loaded?.document?.filename || "Beleg"}</DrawerDescription>
       </DrawerHeader>
       {identityChanged ? <div className="flex flex-1 flex-col gap-4 p-4 sm:p-6"><Alert variant="destructive"><AlertTitle>Konto gewechselt</AlertTitle><AlertDescription>Der Beleg ist ausgeblendet. Öffne die Seite im ursprünglichen Konto erneut.</AlertDescription></Alert><Button type="button" variant="outline" onClick={close}>Schließen</Button></div>
@@ -117,8 +118,7 @@ function DocumentEditor({ initial, owner, initialView, onGuard, onClose, onSaved
   const currencies = [...new Set([...DOCUMENT_CURRENCIES, ...(current?.currency ? [current.currency] : [])])].map((value) => ({ value, label: value }))
   const actionBusy = busy || deletion.busy
   const locked = actionBusy || !!pending || deletion.uncertain || archived
-  // Only an unlinked receipt with its original: everything else is linked, not booked twice.
-  const book = onBook && current && !bankSource && !locked && hasDocumentOriginal(current) && !current.links.length ? () => onBook(current) : undefined
+  const book = onBook && current && !locked && documentReadyToBook(current) ? () => onBook(current) : undefined
   useEffect(() => { onGuard({ dirty, busy: actionBusy, uncertain: !!pending || deletion.uncertain }) }, [dirty, actionBusy, pending, deletion.uncertain, onGuard])
   useEffect(() => {
     const urls = downloads.current
@@ -223,7 +223,7 @@ function DocumentEditor({ initial, owner, initialView, onGuard, onClose, onSaved
       setIssues(next)
       if (next.file || next.date || !file) { setView("data"); return }
       const fields: Partial<DocumentFields> = { counterparty, total_amount_eur: documentAmountWire(amountCents ?? null), currency }
-      void run((signal) => createDocument(file, date, info, owner, signal, fields), (saved) => saved.number ? `Beleg ${saved.number} hochgeladen` : "Beleg hochgeladen")
+      void run((signal) => createDocument(file, date, info, owner, signal, fields), (saved) => saved.number ? `Beleg ${shortReceiptNumber(saved.number)} hochgeladen` : "Beleg hochgeladen")
     }
   }
   function clearFile() {
@@ -283,6 +283,7 @@ function DocumentEditor({ initial, owner, initialView, onGuard, onClose, onSaved
       {initial && hasDocumentOriginal(initial) && view !== "link" && <Button type="button" variant="outline" disabled={actionBusy || deletion.uncertain} onClick={() => void download()}><DownloadIcon data-icon="inline-start" />Herunterladen</Button>}
       {initial && !bankSource && !archived && view === "preview" && <Button type="button" variant="outline" disabled={locked || !hasDocumentOriginal(initial)} onClick={() => setView("link")}><LinkIcon data-icon="inline-start" />Verknüpfen</Button>}
       <Button type="button" variant="outline" disabled={actionBusy} onClick={onClose}>{dirty ? "Abbrechen" : "Schließen"}</Button>
+      {book && !dirty && view !== "link" && <Button type="button" className="sm:hidden" onClick={book}><BookOpenIcon data-icon="inline-start" />Buchen</Button>}
       {!archived && (!initial || dirty || busy || view === "link") && <Button type="submit" disabled={locked || (view === "link" ? !selected || !initial || !hasDocumentOriginal(initial) : !!initial && !dirty)}>{busy ? <Spinner data-icon="inline-start" /> : view === "link" ? <LinkIcon data-icon="inline-start" /> : null}{busy ? "Wird gespeichert …" : view === "link" ? "Verknüpfen" : initial ? "Angaben speichern" : "Beleg hochladen"}</Button>}
     </DrawerFooter>
   </form>
