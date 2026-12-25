@@ -10,6 +10,7 @@ import { type DbExecutor, writeAudit } from '../common/audit';
 import type { CaseProfile } from '../common/capital-cases';
 import { masterdataWrite } from '../common/masterdata-history';
 import { currentTenant, tenantId } from '../common/tenant';
+import { workflowRecordFilter } from '../common/workflow-removal';
 import { DatabaseService } from '../database/database.service';
 import { fromMinor, toMinor } from '../money';
 import {
@@ -370,6 +371,7 @@ export class LegalFormsService {
         left join company_details d on d.tenant_id = c.tenant_id
           and d.contact_id = c.id
         where c.tenant_id = ${tenantId()}
+          and ${workflowRecordFilter('contact', sql`c.id`)}
         order by c.created_at asc limit 1`,
     );
     const name = (res.rows as { name: string }[])[0]?.name;
