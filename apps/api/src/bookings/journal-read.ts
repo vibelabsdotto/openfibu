@@ -486,6 +486,26 @@ async function sourceBundles(
   );
 }
 
+/** IDs of the documents behind active entries, the same as in `documents` of
+ * their journal rows. */
+export async function journalDocumentIds(
+  tx: Pick<DbExecutor, 'execute'>,
+  tenant: string,
+  ids: string[],
+): Promise<Map<string, string[]>> {
+  if (!ids.length) return new Map();
+  const result = await tx.execute(sql`with recursive ${sourceCtes(tenant, ids)}
+    select n.booking_id,array_agg(distinct d.id)::text[] as documents
+    from source_nodes n join documents d on n.kind='document' and d.id=n.id and d.tenant_id=${tenant}
+    where ${workflowRecordFilter('booking', sql`n.booking_id`)}
+    group by n.booking_id`);
+  return new Map(
+    (result.rows as Array<{ booking_id: string; documents: string[] }>).map(
+      (row) => [row.booking_id, row.documents],
+    ),
+  );
+}
+
 async function storedRows(
   tx: DbExecutor,
   tenant: string,

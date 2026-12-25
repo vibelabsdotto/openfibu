@@ -16,7 +16,7 @@ import {
   evidenceStatusSql,
   type BankLifecycle,
 } from '../bookings/booking-states';
-import { journalRows } from '../bookings/journal-read';
+import { journalDocumentIds } from '../bookings/journal-read';
 
 export interface BookingEvidenceDb {
   execute(query: unknown): Promise<{ rows: unknown[] }>;
@@ -364,26 +364,17 @@ export async function evidenceReadyAtPosting(
 ): Promise<Map<string, string>> {
   const ready = new Map<string, string>();
   if (!ids.length) return ready;
-  // `journalRows` takes at most 100 IDs; a month can hold more bank rows.
-  for (let i = 0; i < ids.length; i += 100) {
-    const batch = ids.slice(i, i + 100);
-    // Journal rows exist for entries only; bank heads carry their bank
-    // original as directly linked document.
-    const origins = new Map(
-      (await journalRows(tx, tenant, batch)).map((row) => [
-        row.id,
-        row.documents.map((d) => d.id),
-      ]),
-    );
-    const checks = await inspectBookingEvidences(
-      tx,
-      tenant,
-      new Map(batch.map((id) => [id, origins.get(id) ?? []])),
-    );
-    for (const [id, check] of checks)
-      if (check.status === 'original_available' && check.record_document_id)
-        ready.set(id, check.record_document_id);
-  }
+  // Only entries have journal documents; bank heads carry their bank original
+  // as directly linked document.
+  const origins = await journalDocumentIds(tx, tenant, ids);
+  const checks = await inspectBookingEvidences(
+    tx,
+    tenant,
+    new Map(ids.map((id) => [id, origins.get(id) ?? []])),
+  );
+  for (const [id, check] of checks)
+    if (check.status === 'original_available' && check.record_document_id)
+      ready.set(id, check.record_document_id);
   return ready;
 }
 
