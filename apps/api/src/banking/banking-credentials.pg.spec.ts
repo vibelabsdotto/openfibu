@@ -2,7 +2,7 @@ import { INestApplication, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -21,7 +21,11 @@ import { FlatErrorFilter } from '../common/flat-error.filter';
 import { runWithTenant } from '../common/tenant';
 import type { InvoicesService } from '../invoices/invoices.service';
 import { BankingStore } from './banking.store';
-import { BankingService } from './banking.service';
+import { BankingService, berlinDay } from './banking.service';
+import { BankSyncService } from './banking.sync';
+import { fintsProvider } from './banking.providers';
+import { vividProvider } from './vivid';
+import { BilanzService } from '../bilanz/bilanz.service';
 import { BankingController } from './banking.controller';
 import type { BankingAdapter, Operation } from './banking.types';
 import type { FintsAccount, FintsStep, FintsTransaction } from './fints/types';
@@ -30,6 +34,11 @@ import { devTestDatabaseUrl } from '../database/testing/dev-database';
 // Sentinels: none of these may appear in any response, row, audit or log.
 const LOGIN = 'Sentinel-Login-7Q4';
 const PIN = 'Sentinel-Pin-93X';
+const VIVID_KEY = 'vivid_sk_v1_Sentinel-Key-5TT';
+
+const daysAgo = (days: number) =>
+  berlinDay(new Date(Date.now() - days * 86400000));
+const DAY = daysAgo(1);
 
 const account: FintsAccount = {
   account_key: 'synthetic-account-key',
@@ -48,8 +57,8 @@ const mt940 = Buffer.from(
 );
 const transaction: FintsTransaction = {
   account_key: account.account_key,
-  booking_date: '2026-09-02',
-  value_date: '2026-09-02',
+  booking_date: DAY,
+  value_date: DAY,
   amount_eur: '1.00',
   currency: 'EUR',
   counterparty_name: 'Synthetic sender',
@@ -77,7 +86,7 @@ const preview = (): FintsStep => ({
       account_key: account.account_key,
       amount_eur: '1.00',
       currency: 'EUR',
-      as_of: '2026-09-02T12:00:00Z',
+      as_of: DAY + 'T12:00:00Z',
     },
   ],
 });
@@ -92,7 +101,7 @@ const approval: FintsStep = {
 
 /** Offline adapter and cookie verifier fixtures. Routes, guard, token lookup,
  * SQL, migrations, encryption, evidence and audit run against PostgreSQL. */
-describe('Stored FinTS credentials and agent-triggered sync on PostgreSQL', () => {
+describe('Bank connections and the fetch for all accounts on PostgreSQL', () => {
   const schema = 'bank_cred_' + randomUUID().replaceAll('-', '');
   const previousEnv = { ...process.env };
   let admin: DatabaseService;
@@ -168,7 +177,14 @@ describe('Stored FinTS credentials and agent-triggered sync on PostgreSQL', () =
     process.env.UPLOAD_DIR = directory;
     const docs = new DocumentsService(db);
     const store = new BankingStore(db, docs);
-    service = new BankingService(store, config, adapter, invoices);
+    const providers = [fintsProvider(config, adapter), vividProvider];
+    service = new BankingService(store, config, providers, invoices);
+    const collective = new BankSyncService(
+      service,
+      store,
+      new BilanzService(db),
+      providers,
+    );
     const provider = {
       api: {
         getSession: async ({
@@ -205,6 +221,7 @@ describe('Stored FinTS credentials and agent-triggered sync on PostgreSQL', () =
       controllers: [BankingController],
       providers: [
         { provide: BankingService, useValue: service },
+        { provide: BankSyncService, useValue: collective },
         { provide: AuthService, useValue: authService },
         AuthRateLimiter,
         { provide: APP_GUARD, useClass: AuthGuard },
@@ -289,12 +306,13 @@ describe('Stored FinTS credentials and agent-triggered sync on PostgreSQL', () =
         name: 'Synthetic FYRST',
         bank_id: '12030000',
         bank_url: 'https://bank.invalid/fints',
-        user_id: 'interactive-login',
+        user_id: LOGIN,
+        pin: PIN,
       }),
     );
     const op = (
       await asSession('post', `/connections/${c.id}/operations`)
-        .send({ action: 'connect', pin: 'interactive-pin' })
+        .send({ action: 'connect' })
         .expect(202)
     ).body as Operation;
     await settle(op.id, asSession);
@@ -334,7 +352,41 @@ describe('Stored FinTS credentials and agent-triggered sync on PostgreSQL', () =
     ]);
     expect(dump).not.toContain(LOGIN);
     expect(dump).not.toContain(PIN);
+    expect(dump).not.toContain(VIVID_KEY);
   }
+  type Account = {
+    id: string;
+    name: string;
+    state: string;
+    from: string;
+    gap: unknown;
+    new: number;
+    duplicate: number;
+    review: number;
+    balance_eur: string | null;
+    difference_eur: string | null;
+    import_id: string | null;
+    operation: { id: string; state: string } | null;
+    error: { code: string; message: string } | null;
+  };
+  type Sync = { id: string; state: string; accounts: Account[] };
+  /** Starts the one fetch and waits until no bank is working any more. */
+  async function fetchAll(body: object = {}): Promise<Sync> {
+    let run = (await asToken('post', '/sync').send(body).expect(202))
+      .body as Sync;
+    for (let i = 0; i < 400 && run.state === 'running'; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      run = (await asToken('get', '/sync').expect(200)).body as Sync;
+    }
+    return run;
+  }
+  const heads = async () =>
+    (
+      await db.pool.query(
+        "SELECT count(*)::int AS n FROM bookings WHERE tenant_id=$1 AND type='bank'",
+        [owner.tenantId],
+      )
+    ).rows[0].n as number;
 
   beforeEach(async () => {
     owner = await identity();
@@ -354,128 +406,207 @@ describe('Stored FinTS credentials and agent-triggered sync on PostgreSQL', () =
       .mockResolvedValue({ connect, sync, continue: continuation, close });
   });
 
-  it('isolates Vivid sources, serializes parallel commits and never matches invoices', async () => {
-    const bankId = randomUUID();
-    const accountId = randomUUID();
-    const iban = account.iban;
-    await db.pool.query(
-      "INSERT INTO bank_accounts(id,tenant_id,name,iban) VALUES($1,$2,'Synthetic EUR',$3)",
-      [bankId, owner.tenantId, iban],
-    );
-    const record = {
-      id: 'one',
-      account_id: accountId,
+  describe('one fetch for all accounts', () => {
+    const vividAccount = randomUUID();
+    const vividIban = 'DE89370400440532013000';
+    const payment = {
+      id: 'vivid-one',
+      account_id: vividAccount,
       account_type: 'current',
       state: 'completed',
       currency: 'EUR',
-      amount: '-12.3456',
-      show_at: '2026-03-31T23:11:00Z',
-      reference: 'fixture',
+      amount: '-12.34',
+      show_at: DAY + 'T10:00:00Z',
+      created_at: DAY + 'T10:00:00Z',
+      updated_at: DAY + 'T10:00:00Z',
+      reference: 'Synthetic order',
     };
-    const first =
-      ' ' +
-      JSON.stringify({
-        transactions: [record, { ...record, id: 'pending', state: 'pending' }],
-        next_cursor: 'opaque',
-      }) +
-      '\n';
-    const second = JSON.stringify({
-      transactions: [record, { ...record, id: 'two' }],
-      next_cursor: null,
+    let vivid: jest.SpiedFunction<typeof fetch>;
+    let rows: object[];
+    const answer = (body: object, status = 200) =>
+      Promise.resolve(new Response(JSON.stringify(body), { status }));
+
+    beforeEach(() => {
+      rows = [payment, { ...payment, id: 'held', state: 'pending' }];
+      vivid = jest.spyOn(globalThis, 'fetch').mockImplementation((url, init) =>
+        (url as string).endsWith('/accounts/current/list')
+          ? answer({
+              accounts: [
+                {
+                  id: vividAccount,
+                  name: 'Vivid EUR',
+                  currency: 'EUR',
+                  state: 'active',
+                  balance: { available: '87.66', pending: null },
+                  account_details: [{ iban: vividIban, type: 'local' }],
+                },
+              ],
+            })
+          : answer({
+              transactions: (init!.body as string).includes('"state":"pending"')
+                ? [{ ...payment, state: 'pending', amount: '-20.00' }]
+                : rows,
+              next_cursor: null,
+            }),
+      );
     });
-    const body = {
-      bank_account_id: bankId,
-      account_id: accountId,
-      iban,
-      pages: [first, second],
-    };
-    const route = '/imports/vivid';
-    await asToken('post', route, await apiToken(owner, ['read']))
-      .send(body)
-      .expect(403);
-    await asToken('post', route)
-      .send({ ...body, iban: 'DE00111111111111111111' })
-      .expect(409);
-    await asToken('post', route, await apiToken(await identity()))
-      .send(body)
-      .expect(409);
-    const match = jest
-      .spyOn(invoices, 'applyImportedPaymentMatches')
-      .mockClear();
-    const stage = async (data = body) =>
-      (await asToken('post', route).send(data).expect(201)).body as {
-        id: string;
-        version: number;
-        provider: string;
-        items: {
-          id: string;
-          status: string;
-          amount: number;
-          booking_date: string;
-        }[];
-      };
-    const [a, b] = await Promise.all([stage(), stage()]);
-    expect(a.provider).toBe('vivid');
-    expect(a.items).toHaveLength(2);
-    for (const item of a.items)
-      expect(item).toMatchObject({
-        status: 'new',
-        amount: -123456,
-        booking_date: '2026-04-01',
+    afterEach(() => vivid.mockRestore());
+
+    /** What the earlier import on the command line left behind: a linked
+     * account that was never marked as fetchable, and no key. */
+    async function vividConnection() {
+      const id = randomUUID();
+      const bank = randomUUID();
+      await db.pool.query(
+        "INSERT INTO bank_accounts(id,tenant_id,name,iban) VALUES($1,$2,'Vivid',$3)",
+        [bank, owner.tenantId, vividIban],
+      );
+      await db.pool.query(
+        "INSERT INTO bank_connections(id,tenant_id,name,bank_id,bank_url,status) VALUES($1,$2,'Vivid Business','vivid','https://api.prime.vivid.money/sme-integration/api/v1','connected')",
+        [id, owner.tenantId],
+      );
+      await db.pool.query(
+        "INSERT INTO bank_account_links(id,tenant_id,connection_id,bank_account_id,account_key,account_identity,iban,name) VALUES($1,$2,$3,$4,$5,'legacy',$6,'Vivid Business')",
+        [randomUUID(), owner.tenantId, id, bank, vividAccount, vividIban],
+      );
+      return id;
+    }
+    const byName = (run: Sync, name: string) =>
+      run.accounts.find((a) => a.name === name)!;
+
+    it('takes over the other bank when one fails, and keeps the Vivid key out of every answer and log', async () => {
+      await linkedConnection();
+      const id = await vividConnection();
+      expect(byName(await fetchAll(), 'Vivid')).toMatchObject({
+        state: 'setup_required',
+        error: { code: 'credentials_missing' },
       });
-    expect(
-      (await asToken('get', '/connections').expect(200)).body.items,
-    ).toHaveLength(0);
-    const sources = await db.pool.query(
-      'SELECT s.sha256,d.original_format FROM bank_sources s JOIN documents d ON d.id=s.document_id WHERE s.run_id=$1 ORDER BY s.source_key',
-      [a.id],
-    );
-    expect(sources.rows).toEqual(
-      body.pages.map((raw) => ({
-        sha256: createHash('sha256').update(raw).digest('hex'),
-        original_format: 'vivid',
-      })),
-    );
-    const heads = async () =>
-      (
-        await db.pool.query(
-          'SELECT type,status,amount::text FROM bookings WHERE tenant_id=$1',
-          [owner.tenantId],
-        )
-      ).rows;
-    expect(await heads()).toEqual([]);
-    const commit = (run: typeof a) =>
-      asToken('post', '/imports/' + run.id + '/commit').send({
-        version: run.version,
-        transaction_ids: run.items.map((i) => i.id),
+      expect(vivid).not.toHaveBeenCalled();
+      // Adding Vivid again continues the known connection.
+      const added = await asSession('post', '/connections')
+        .send({ bank: 'vivid', name: 'Vivid', api_key: VIVID_KEY })
+        .expect(201);
+      expect(added.body).toMatchObject({
+        id,
+        bank: 'vivid',
+        credentials: { stored: true },
       });
-    await db.pool.query("UPDATE bank_accounts SET iban='' WHERE id=$1", [
-      bankId,
-    ]);
-    await commit(a).expect(409);
-    expect(await heads()).toEqual([]);
-    await db.pool.query('UPDATE bank_accounts SET iban=$1 WHERE id=$2', [
-      iban,
-      bankId,
-    ]);
-    const results = await Promise.all([commit(a), commit(b)]);
-    expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
-    await commit(results[0].status === 200 ? a : b).expect(200);
-    const again = await stage({
-      ...body,
-      pages: [
-        JSON.stringify({
-          transactions: [{ ...record, reference: 'updated' }],
-          next_cursor: null,
-        }),
-      ],
+      sync.mockRejectedValueOnce(
+        Object.assign(new Error('x'), { code: 'fints_bank_rejected' }),
+      );
+      const before = await heads();
+      const run = await fetchAll();
+      expect(run.state).toBe('incomplete');
+      expect(byName(run, 'Bank')).toMatchObject({
+        state: 'failed',
+        error: { code: 'fints_bank_rejected' },
+      });
+      expect(byName(run, 'Vivid')).toMatchObject({
+        state: 'done',
+        new: 1,
+        // 87.66 available plus 20.00 on hold.
+        balance_eur: '107.66',
+        error: null,
+      });
+      expect(await heads()).toBe(before + 1);
+      expect(vivid.mock.calls[0][1]?.headers).toMatchObject({
+        Authorization: VIVID_KEY,
+      });
+      const again = await fetchAll();
+      expect(again.state).toBe('completed');
+      expect(byName(again, 'Vivid')).toMatchObject({ new: 0, duplicate: 1 });
+      expect(await heads()).toBe(before + 1);
+
+      vivid.mockImplementation(() =>
+        answer(
+          { errors: [{ code: 'address_not_allowed', message: VIVID_KEY }] },
+          401,
+        ),
+      );
+      const refused = await fetchAll();
+      // An answer that repeats the key is not even read for its code.
+      expect(byName(refused, 'Vivid').state).toBe('failed');
+      vivid.mockImplementation(() =>
+        answer({ errors: [{ code: 'address_not_allowed' }] }, 401),
+      );
+      const blocked = await fetchAll();
+      expect(byName(blocked, 'Vivid').error).toMatchObject({
+        code: 'vivid_address_not_allowed',
+        message: expect.stringContaining('IP-Adresse'),
+      });
+      for (const res of [
+        added,
+        await asSession('get', '/connections').expect(200),
+        await asSession('get', '/status').expect(200),
+        await asSession('get', '/sync').expect(200),
+      ])
+        expect(res.text).not.toContain(VIVID_KEY);
+      await secretFree();
     });
-    expect(again.items.map((i) => i.status)).toEqual(['duplicate']);
-    expect(await heads()).toEqual(
-      Array(2).fill({ type: 'bank', status: 'draft', amount: '-123456' }),
-    );
-    expect(match).not.toHaveBeenCalled();
-    expect(create).not.toHaveBeenCalled();
+
+    it('takes over one bank while another waits for the approval, and never runs twice', async () => {
+      await linkedConnection();
+      await vividConnection();
+      await asSession('post', '/connections')
+        .send({ bank: 'vivid', name: 'Vivid', api_key: VIVID_KEY })
+        .expect(201);
+      sync.mockResolvedValueOnce(approval);
+      const waiting = await fetchAll();
+      expect(waiting.state).toBe('waiting');
+      expect(byName(waiting, 'Vivid')).toMatchObject({ state: 'done', new: 1 });
+      expect(byName(waiting, 'Bank')).toMatchObject({
+        state: 'waiting',
+        operation: { state: 'approval_pending' },
+      });
+      expect(await heads()).toBe(1);
+      const second = (await asToken('post', '/sync').send({}).expect(202))
+        .body as Sync;
+      expect(second.id).toBe(waiting.id);
+      expect(sync).toHaveBeenCalledTimes(1);
+      // The server notices the approval without any further request.
+      await new Promise((resolve) => setTimeout(resolve, 1300));
+      const done = (await asToken('get', '/sync').expect(200)).body as Sync;
+      expect(done).toMatchObject({ id: waiting.id, state: 'completed' });
+      expect(continuation).toHaveBeenCalledTimes(1);
+      expect(await heads()).toBe(2);
+    });
+
+    it('fetches an abandoned preview again and books it once', async () => {
+      await linkedConnection();
+      const old = daysAgo(40);
+      nextSync = preview();
+      nextSync.transactions = [{ ...transaction, booking_date: old }];
+      const seen = await fetchAll({ preview: true, from: daysAgo(45) });
+      expect(byName(seen, 'Bank')).toMatchObject({ state: 'done', new: 1 });
+      expect(await heads()).toBe(0);
+      const taken = await fetchAll();
+      expect(byName(taken, 'Bank')).toMatchObject({ from: old, new: 1 });
+      expect(await heads()).toBe(1);
+      // Nothing is left behind now, so the next fetch starts near today.
+      nextSync = preview();
+      nextSync.transactions = [];
+      expect(byName(await fetchAll(), 'Bank')).toMatchObject({
+        from: daysAgo(3),
+        new: 0,
+      });
+      expect(await heads()).toBe(1);
+    });
+
+    it('books two equal payments of one day with their own references, and only once', async () => {
+      await linkedConnection();
+      nextSync = preview();
+      nextSync.transactions = [
+        transaction,
+        { ...transaction, bank_reference: 'SYNTHETIC-REF-2', source_index: 1 },
+      ];
+      expect(byName(await fetchAll(), 'Bank')).toMatchObject({ new: 2 });
+      expect(await heads()).toBe(2);
+      expect(byName(await fetchAll(), 'Bank')).toMatchObject({
+        new: 0,
+        duplicate: 2,
+      });
+      expect(await heads()).toBe(2);
+    });
   });
 
   describe('uploaded CAMT statements', () => {
@@ -516,13 +647,6 @@ describe('Stored FinTS credentials and agent-triggered sync on PostgreSQL', () =
           .map((item) => item.id),
       });
     const statuses = (run: Detail) => run.items.map((item) => item.status);
-    const heads = async () =>
-      (
-        await db.pool.query(
-          'SELECT count(*)::int AS n FROM bookings WHERE tenant_id=$1',
-          [owner.tenantId],
-        )
-      ).rows[0].n as number;
     const bankAccount = async (iban = 'DE02 1203 0000 0000 2020 51') => {
       const id = randomUUID();
       await db.pool.query(
@@ -576,28 +700,14 @@ describe('Stored FinTS credentials and agent-triggered sync on PostgreSQL', () =
 
     it('asks before booking a movement the online fetch already delivered in other words', async () => {
       const c = await linkedConnection();
-      const op = (
-        await asSession('post', `/connections/${c.id}/operations`)
-          .send({
-            action: 'sync',
-            pin: 'interactive-pin',
-            account_ids: [c.accounts[0].id],
-            from: '2026-09-01',
-            to: '2026-09-02',
-          })
-          .expect(202)
-      ).body as Operation;
-      const online = (await settle(op.id, asSession)) as { import_id: string };
-      await commit(
-        (await asToken('get', `/imports/${online.import_id}`).expect(200))
-          .body as Detail,
-      ).expect(200);
+      await fetchAll();
+      expect(await heads()).toBe(1);
       const before = await db.pool.query(
         'SELECT last_sync_at FROM bank_connections WHERE id=$1',
         [c.id],
       );
       const run = await stage(
-        statement(entry('2026-09-02', '1.00', 'OTHER', 'Anderer Text')),
+        statement(entry(DAY, '1.00', 'OTHER', 'Anderer Text')),
       );
       expect(run.items[0]).toMatchObject({
         status: 'review',
@@ -613,19 +723,20 @@ describe('Stored FinTS credentials and agent-triggered sync on PostgreSQL', () =
     it('hands the account over to a later online connection', async () => {
       const bankId = await bankAccount();
       await commit(
-        await stage(statement(entry('2026-09-02', '1.00', 'X', 'Auszug'))),
+        await stage(statement(entry(DAY, '1.00', 'X', 'Auszug'))),
       ).expect(200);
       const c = await runWithTenant(owner, () =>
         service.create(owner, {
           name: 'Synthetic FYRST',
           bank_id: '12030000',
           bank_url: 'https://bank.invalid/fints',
-          user_id: 'interactive-login',
+          user_id: LOGIN,
+          pin: PIN,
         }),
       );
       const connected = (
         await asSession('post', `/connections/${c.id}/operations`)
-          .send({ action: 'connect', pin: 'interactive-pin' })
+          .send({ action: 'connect' })
           .expect(202)
       ).body as Operation;
       await settle(connected.id, asSession);
@@ -637,20 +748,8 @@ describe('Stored FinTS credentials and agent-triggered sync on PostgreSQL', () =
       expect(
         (await map({ name: 'Zweites Konto' }).expect(409)).body.error,
       ).toBe('existing_bank_account_required');
-      const mapped = (await map({ bank_account_id: bankId }).expect(200))
-        .body as { accounts: { id: string }[] };
-      const op = (
-        await asSession('post', `/connections/${c.id}/operations`)
-          .send({
-            action: 'sync',
-            pin: 'interactive-pin',
-            account_ids: [mapped.accounts[0].id],
-            from: '2026-09-01',
-            to: '2026-09-02',
-          })
-          .expect(202)
-      ).body as Operation;
-      const online = (await settle(op.id, asSession)) as { import_id: string };
+      await map({ bank_account_id: bankId }).expect(200);
+      const online = (await fetchAll()).accounts[0];
       const detail = (
         await asToken('get', `/imports/${online.import_id}`).expect(200)
       ).body as Detail;
@@ -660,9 +759,7 @@ describe('Stored FinTS credentials and agent-triggered sync on PostgreSQL', () =
       });
       // Files keep working on the account the bank connection now owns.
       expect(
-        statuses(
-          await stage(statement(entry('2026-09-02', '1.00', 'X', 'Auszug'))),
-        ),
+        statuses(await stage(statement(entry(DAY, '1.00', 'X', 'Auszug')))),
       ).toEqual(['duplicate']);
     });
 
@@ -807,157 +904,63 @@ describe('Stored FinTS credentials and agent-triggered sync on PostgreSQL', () =
     expect(actions.map((a) => a.action).sort()).toEqual([
       'banking.credentials.delete',
       'banking.credentials.store',
+      'banking.credentials.store',
     ]);
   });
 
-  it('lets a token sync with stored credentials, wait for app approval and commit idempotently', async () => {
+  it('limits tokens to the fetch, its approval and commit', async () => {
     const c = await linkedConnection();
-    await asSession('put', `/connections/${c.id}/credentials`)
-      .send({ user_id: LOGIN, pin: PIN })
-      .expect(200);
     create.mockClear();
-    sync.mockImplementationOnce(() => Promise.resolve(approval));
-    const body = {
-      action: 'sync',
-      account_ids: c.accounts.map((a) => a.id),
-      from: '2026-09-01',
-      to: '2026-09-03',
-    };
-
-    const started = (
-      await asToken('post', `/connections/${c.id}/operations`)
-        .send(body)
-        .expect(202)
-    ).body as Operation;
+    sync.mockResolvedValueOnce({
+      state: 'tan_required',
+      challenge: { text: 'Code', decoupled: false, retry_after_ms: 0 },
+    });
+    const waiting = await fetchAll();
     // The bank dialog received the decrypted values; the agent never did.
     expect(create.mock.calls[0][0]).toMatchObject({ user_id: LOGIN, pin: PIN });
-    const pending = await settle(started.id);
-    expect(pending.state).toBe('approval_pending');
-    expect(pending.challenge?.decoupled).toBe(true);
-    // Neither a TAN from a token nor another principal's view of the dialog.
+    const { operation } = waiting.accounts[0];
     expect(
       (
-        await asToken('post', `/operations/${started.id}/continue`)
+        await asToken('post', `/operations/${operation!.id}/continue`)
           .send({ tan: '123456' })
           .expect(403)
       ).body.error,
     ).toBe('session_required');
-    await asSession('get', `/operations/${started.id}`).expect(404);
-    await new Promise((resolve) => setTimeout(resolve, 1050));
-    await asToken('post', `/operations/${started.id}/continue`)
-      .send({})
+    // Another owner session of the same company may answer the bank.
+    await asSession('post', `/operations/${operation!.id}/continue`)
+      .send({ tan: '123456' })
       .expect(200);
-    const ready = await settle(started.id);
-    expect(ready.state).toBe('preview_ready');
-
-    const detail = (
-      await asToken('get', `/imports/${ready.import_id}`).expect(200)
-    ).body as { version: number; items: { id: string; status: string }[] };
-    expect(detail.items.map((i) => i.status)).toEqual(['new']);
-    const commit = {
-      version: detail.version,
-      transaction_ids: detail.items.map((i) => i.id),
-    };
-    const first = (
-      await asToken('post', `/imports/${ready.import_id}/commit`)
-        .send(commit)
-        .expect(200)
-    ).body as { status: string; counts: { imported: number } };
-    expect(first.status).toBe('committed');
-    expect(first.counts.imported).toBe(1);
-    const replay = (
-      await asToken('post', `/imports/${ready.import_id}/commit`)
-        .send(commit)
-        .expect(200)
-    ).body as typeof first;
-    expect(replay.counts).toEqual(first.counts);
-    const heads = async () =>
-      (
-        await db.pool.query(
-          "SELECT count(*)::int AS n FROM bookings WHERE tenant_id=$1 AND type='bank'",
-          [owner.tenantId],
-        )
-      ).rows[0].n as number;
+    await settle(operation!.id);
     expect(await heads()).toBe(1);
     const audit = (
       await db.pool.query(
-        "SELECT after FROM audit_events WHERE action='banking.import.commit' AND entity_id=$1",
-        [ready.import_id],
+        "SELECT after FROM audit_events WHERE action='banking.import.commit' AND tenant_id=$1",
+        [owner.tenantId],
       )
     ).rows as { after: Record<string, unknown> }[];
     expect(audit).toHaveLength(1);
-    expect(audit[0].after.via).toBe('token');
-
-    // Same window again: the existing dedupe marks the movement as duplicate.
-    const again = (
-      await asToken('post', `/connections/${c.id}/operations`)
-        .send(body)
-        .expect(202)
-    ).body as Operation;
-    const second = await settle(again.id);
-    expect(second.state).toBe('preview_ready');
-    const repeat = (
-      await asToken('get', `/imports/${second.import_id}`).expect(200)
-    ).body as { items: { status: string }[] };
-    expect(repeat.items.map((i) => i.status)).toEqual(['duplicate']);
-    expect(await heads()).toBe(1);
     await secretFree();
-  });
 
-  it('limits tokens to sync, polling and commit', async () => {
-    const c = await linkedConnection();
-    const sync = {
-      action: 'sync',
-      account_ids: c.accounts.map((a) => a.id),
-      from: '2026-09-01',
-      to: '2026-09-03',
-    };
-    expect(
-      (
-        await asToken('post', `/connections/${c.id}/operations`)
-          .send(sync)
-          .expect(409)
-      ).body.error,
-    ).toBe('credentials_missing');
-    await asSession('put', `/connections/${c.id}/credentials`)
-      .send({ user_id: LOGIN, pin: PIN })
-      .expect(200);
     await asToken('post', `/connections/${c.id}/operations`)
       .send({ action: 'connect' })
       .expect(403);
-    expect(
-      (
-        await asToken('post', `/connections/${c.id}/operations`)
-          .send({ ...sync, pin: 'x' })
-          .expect(422)
-      ).body.error,
-    ).toBe('pin_not_accepted');
     await asToken('patch', `/connections/${c.id}`)
       .send({ reset_tan: true })
       .expect(403);
     await asToken('delete', `/connections/${c.id}`).expect(403);
     await asToken('post', '/connections')
-      .send({
-        name: 'x',
-        bank_id: '12030000',
-        bank_url: 'https://bank.invalid/fints',
-        user_id: 'x',
-      })
+      .send({ bank: 'vivid', name: 'x', api_key: 'x' })
       .expect(403);
     const readOnly = await apiToken(owner, ['read']);
     expect(
-      (
-        await asToken('post', `/connections/${c.id}/operations`, readOnly)
-          .send(sync)
-          .expect(403)
-      ).body.error,
+      (await asToken('post', '/sync', readOnly).send({}).expect(403)).body
+        .error,
     ).toBe('insufficient_scope');
     await db.pool.query(
       'UPDATE api_tokens SET revoked_at=now() WHERE tenant_id=$1',
       [owner.tenantId],
     );
     await asToken('get', '/connections').expect(401);
-    expect(create).toHaveBeenCalledTimes(1); // only the interactive connect
   });
 
   it('refuses to store credentials without a server key', async () => {

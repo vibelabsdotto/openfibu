@@ -18,6 +18,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
 import type { AuthenticatedRequest } from '../auth/auth.types';
 import { BankingService } from './banking.service';
+import { BankSyncService } from './banking.sync';
 import { BankingErrorFilter, BankingNoStore } from './banking.http';
 import { BANK_SOURCE_MAX_BYTES } from '../documents/bank-source';
 
@@ -25,9 +26,21 @@ import { BANK_SOURCE_MAX_BYTES } from '../documents/bank-source';
 @UseFilters(BankingErrorFilter)
 @UseInterceptors(BankingNoStore)
 export class BankingController {
-  constructor(private readonly banking: BankingService) {}
+  constructor(
+    private readonly banking: BankingService,
+    private readonly sync: BankSyncService,
+  ) {}
   @Get('status') status(@Req() r: AuthenticatedRequest) {
     return this.banking.status(r.auth!);
+  }
+  @Get('sync') syncState(@Req() r: AuthenticatedRequest) {
+    return this.sync.view(r.auth!);
+  }
+  @Post('sync') @HttpCode(202) syncAll(
+    @Req() r: AuthenticatedRequest,
+    @Body() input: unknown,
+  ) {
+    return this.sync.start(r.auth!, input);
   }
   @Get('connections') connections(
     @Req() r: AuthenticatedRequest,
@@ -105,12 +118,6 @@ export class BankingController {
     @Body() input: unknown,
   ) {
     return this.banking.accounts(r.auth!, id, input);
-  }
-  @Post('imports/vivid') vivid(
-    @Req() r: AuthenticatedRequest,
-    @Body() input: unknown,
-  ) {
-    return this.banking.vivid(r.auth!, input);
   }
   @Post('imports/file')
   @UseInterceptors(

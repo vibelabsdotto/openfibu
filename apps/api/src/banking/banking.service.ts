@@ -11,7 +11,6 @@ import type { AuthContext } from '../auth/auth.types';
 import { InvoicesService } from '../invoices/invoices.service';
 import type { FintsAccount, FintsSession, FintsStep } from './fints/types';
 import { parseStatementFile } from './statement-file';
-import { parseVivid } from './vivid';
 import { BankingStore } from './banking.store';
 import { bankingErrorCode } from './banking.diagnostics';
 import { fintsDiagnostic } from './fints/errors';
@@ -20,20 +19,18 @@ import {
   credentialKey,
   openCredentials,
   sealCredentials,
+  type BankCredentials,
 } from './banking.credentials';
+import { BANK_PROVIDERS, type BankProvider } from './banking.providers';
 import {
-  FINTS_ADAPTER,
   bankingInformation,
   type BankingAccess,
-  type BankingAdapter,
   type LinkRow,
   type Operation,
   type OperationState,
 } from './banking.types';
 import {
   commitInput,
-  connectionInput,
-  credentialsInput,
   fail,
   fields,
   mappingInput,
@@ -43,9 +40,13 @@ import {
   startInput,
   text,
   uuid,
+  values,
 } from './banking.validation';
 
 const TTL = 10 * 60 * 1000;
+const berlin = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Berlin' });
+/** Bank days are German days. */
+export const berlinDay = (at: Date) => berlin.format(at);
 type DiagnosticStage =
   | OperationState
   | 'create_client'
@@ -54,6 +55,7 @@ type DiagnosticStage =
   | 'sync'
   | 'apply_result'
   | 'store_preview'
+  | 'take_over'
   | 'map_accounts'
   | 'record_failure'
   | 'dispatch_cleanup';
@@ -64,24 +66,40 @@ const terminal = new Set<OperationState>([
   'cancelled',
   'preview_ready',
 ]);
+/** One bank's part of a collective fetch. */
+export interface BankFetch {
+  connection_id: string;
+  link_ids: string[];
+  from: string;
+  to: string;
+  preview: boolean;
+  /** Accounts whose movements are complete once this fetch is stored. */
+  complete: string[];
+}
+/** Read-only state of a running or finished fetch. Never contains secrets. */
+export interface FetchResult {
+  readonly view: Operation;
+  /** Per bank account, known as soon as the fetch is finished. */
+  readonly counts?: Map<string, { new: number; duplicate: number }>;
+}
 interface Dialog {
   view: Operation;
+  counts?: Map<string, { new: number; duplicate: number }>;
+  fetch?: BankFetch;
+  provider: BankProvider;
   stage: DiagnosticStage;
   tenant: string;
-  user: string;
-  /** `session:<id>` or `token:<id>`; only the starting principal may continue. */
+  /** `session:<id>`; only the starting session may continue connecting. */
   principal: string;
   access: BankingAccess;
   client?: FintsSession;
   abort: AbortController;
   timer?: NodeJS.Timeout;
+  poll?: NodeJS.Timeout;
   cleanup?: NodeJS.Timeout;
   busy: boolean;
-  pollAt: number;
   polls: number;
   links: LinkRow[];
-  from?: string;
-  to?: string;
   method?: number;
   media?: string;
   bankingInformation?: { systemId: string };
@@ -98,7 +116,7 @@ export class BankingService implements OnModuleDestroy {
   constructor(
     private readonly store: BankingStore,
     private readonly config: ConfigService,
-    @Inject(FINTS_ADAPTER) private readonly adapter: BankingAdapter,
+    @Inject(BANK_PROVIDERS) private readonly providers: BankProvider[],
     private readonly invoices: InvoicesService,
   ) {}
 
@@ -135,13 +153,21 @@ export class BankingService implements OnModuleDestroy {
     d.stage = stage;
     this.diagnostic(d, 'banking.operation_step');
   }
+  /** Applies to every bank: dialogs live in one process, access values are
+   * stored encrypted only. */
   private reason(): string | null {
     if (this.config.get<string>('FINTS_API_REPLICAS', '1') !== '1')
       return 'fints_single_process_required';
-    const product = this.config.get<string>('FINTS_PRODUCT_ID', '');
-    if (!/^[A-Za-z0-9]{1,25}$/.test(product)) return 'fints_product_id_missing';
-    if (this.version === 'unknown') return 'fints_product_version_missing';
-    return null;
+    const key = this.credentialKey();
+    return key.ok ? null : key.reason;
+  }
+  private provider(bankId: string): BankProvider {
+    const provider = this.providers.find((p) => p.serves(bankId));
+    if (!provider) return fail('invalid_bank', 409);
+    return provider;
+  }
+  private named<T extends { bank_id: string }>(connection: T) {
+    return { ...connection, bank: this.provider(connection.bank_id).id };
   }
   private credentialKey() {
     return credentialKey(this.config.get<string>('FINTS_CREDENTIALS_KEY'));
@@ -151,10 +177,14 @@ export class BankingService implements OnModuleDestroy {
       ? 'token:' + auth.tokenId
       : 'session:' + auth.sessionId;
   }
-  private configured() {
-    const reason = this.reason();
+  private configured(provider: BankProvider) {
+    const reason = this.reason() ?? provider.unavailable();
     if (reason)
-      fail(reason, 503, 'Banking ist auf dieser Instanz nicht eingerichtet.');
+      fail(
+        reason,
+        503,
+        'Dieser Bankzugang ist auf dieser Instanz nicht eingerichtet.',
+      );
   }
   async status(auth: AuthContext) {
     const canManage = await this.store.authorize(
@@ -164,50 +194,84 @@ export class BankingService implements OnModuleDestroy {
       'agent',
     );
     const key = this.credentialKey();
+    const banks = this.providers.map((provider) => {
+      const reason = this.reason() ?? provider.unavailable();
+      return {
+        id: provider.id,
+        name: provider.name,
+        description: provider.description,
+        available: !reason,
+        reason,
+        address: provider.address,
+        credentials: provider.credentials,
+      };
+    });
+    const configured = banks.some((bank) => bank.available);
     return {
-      configured: !this.reason(),
+      configured,
       can_manage: canManage,
-      reason: this.reason(),
+      reason: configured ? null : banks[0].reason,
       product_version: this.version,
-      // An interactively typed PIN stays in dialog memory only.
-      pin_storage: 'memory_only' as const,
       credential_storage: {
         available: key.ok,
         reason: key.ok ? null : key.reason,
       },
+      banks,
     };
   }
   async connections(auth: AuthContext, query: Record<string, unknown>) {
     await this.store.authorize(auth, true, undefined, 'agent');
     const p = pagination(query);
-    return this.store.listConnections(auth, p.limit, p.offset);
+    const { items, total } = await this.store.listConnections(
+      auth,
+      p.limit,
+      p.offset,
+    );
+    return { items: items.map((c) => this.named(c)), total };
   }
   async connection(auth: AuthContext, id: string) {
     await this.store.authorize(auth);
     uuid(id);
-    return this.store.connectionDto(auth, id);
+    return this.named(await this.store.connectionDto(auth, id));
   }
+  /** Address and access in one step: `bank`, `name` and the provider's fields. */
   async create(auth: AuthContext, input: unknown) {
     await this.store.authorize(auth);
-    this.configured();
-    connectionInput(input);
-    let endpoint: string;
-    try {
-      endpoint = await this.adapter.validateEndpoint(input.bank_url);
-    } catch {
-      fail(
-        'invalid_bank_endpoint',
-        422,
-        'Bitte eine öffentliche HTTPS-Bankadresse ohne Weiterleitung angeben.',
+    const { bank = 'fints', ...body } = (input ?? {}) as { bank?: unknown };
+    const provider = this.providers.find((p) => p.id === bank);
+    if (!provider) return fail('invalid_bank');
+    this.configured(provider);
+    const names = (list: { name: string }[]) => list.map((f) => f.name);
+    const address = names(provider.address);
+    const given = values(body, [
+      'name',
+      ...address,
+      ...names(provider.credentials),
+    ]);
+    text(given.name);
+    const pick = (list: string[]) =>
+      Object.fromEntries(list.map((name) => [name, given[name]]));
+    const target = await provider.locate(pick(address));
+    const credentials = pick(names(provider.credentials));
+    return this.named(
+      await this.store.create(
+        auth,
+        { name: given.name, ...target },
+        (id) => this.seal(auth, id, credentials),
+        given.user_id,
+        (id) => this.idle(auth, id),
+      ),
+    );
+  }
+  private seal(auth: AuthContext, id: string, credentials: BankCredentials) {
+    const key = this.credentialKey();
+    if (!key.ok)
+      return fail(
+        key.reason,
+        503,
+        'Auf diesem Server ist kein Schlüssel für Bankzugangsdaten eingerichtet.',
       );
-    }
-    if (endpoint !== input.bank_url)
-      fail(
-        'bank_endpoint_confirmation_required',
-        422,
-        'Bitte die vollständige Bankadresse ausdrücklich bestätigen.',
-      );
-    return this.store.create(auth, input);
+    return sealCredentials(key, auth.tenantId, id, credentials);
   }
   private key(auth: AuthContext, id: string) {
     return auth.tenantId + ':' + id;
@@ -242,8 +306,10 @@ export class BankingService implements OnModuleDestroy {
     if (input.reset_tan !== undefined && typeof input.reset_tan !== 'boolean')
       fail('invalid_fields');
     const update = input as { name?: string; reset_tan?: boolean };
-    return this.mutation(auth, id, () =>
-      this.store.patch(auth, id, update, () => this.idle(auth, id)),
+    return this.named(
+      await this.mutation(auth, id, () =>
+        this.store.patch(auth, id, update, () => this.idle(auth, id)),
+      ),
     );
   }
   async disconnect(auth: AuthContext, id: string) {
@@ -262,35 +328,40 @@ export class BankingService implements OnModuleDestroy {
   async putCredentials(auth: AuthContext, id: string, input: unknown) {
     await this.store.authorize(auth);
     uuid(id);
-    credentialsInput(input);
-    const key = this.credentialKey();
-    if (!key.ok)
-      fail(
-        key.reason,
-        503,
-        'Auf diesem Server ist kein Schlüssel für Bankzugangsdaten eingerichtet.',
-      );
-    const value = { user_id: input.user_id, pin: input.pin };
-    return this.mutation(auth, id, () =>
-      this.store.storeCredentials(
-        auth,
-        id,
-        () => sealCredentials(key, auth.tenantId, id, value),
-        () => this.idle(auth, id),
+    const { bank_id } = await this.store.connection(auth, id);
+    const credentials = values(
+      input,
+      this.provider(bank_id).credentials.map((f) => f.name),
+    );
+    return this.named(
+      await this.mutation(auth, id, () =>
+        this.store.storeCredentials(
+          auth,
+          id,
+          () => this.seal(auth, id, credentials),
+          () => this.idle(auth, id),
+        ),
       ),
     );
   }
   async deleteCredentials(auth: AuthContext, id: string) {
     await this.store.authorize(auth);
     uuid(id);
-    return this.mutation(auth, id, () =>
-      this.store.deleteCredentials(auth, id, () => this.idle(auth, id)),
+    return this.named(
+      await this.mutation(auth, id, () =>
+        this.store.deleteCredentials(auth, id, () => this.idle(auth, id)),
+      ),
     );
   }
   /** Decrypts inside the API process only; the values go to the bank dialog. */
   private async storedCredentials(auth: AuthContext, id: string) {
     const stored = await this.store.sealedCredentials(auth, id);
-    if (!stored) return undefined;
+    if (!stored)
+      return fail(
+        'credentials_missing',
+        409,
+        'Für diesen Bankzugang sind keine Zugangsdaten hinterlegt. Der Inhaber trägt sie in der Web-App unter Einstellungen, Bankzugänge ein.',
+      );
     try {
       return openCredentials(this.credentialKey(), auth.tenantId, id, stored);
     } catch (error) {
@@ -330,6 +401,7 @@ export class BankingService implements OnModuleDestroy {
     d.media = undefined;
     d.method = undefined;
     d.bankingInformation = undefined;
+    if (d.poll) clearTimeout(d.poll);
     // close is best effort and only called by active actions/lifecycle timers, never GET.
     if (client)
       void Promise.resolve()
@@ -410,8 +482,8 @@ export class BankingService implements OnModuleDestroy {
       );
     if (
       d.tenant !== auth.tenantId ||
-      d.user !== auth.userId ||
-      d.principal !== this.principal(auth)
+      // A fetch belongs to the company: every owner may give the approval.
+      (!d.fetch && d.principal !== this.principal(auth))
     )
       fail('not_found', 404);
     return d;
@@ -433,25 +505,19 @@ export class BankingService implements OnModuleDestroy {
       };
     return this.dto(d);
   }
+  /** Asks the bank for its accounts. Web session of the owner only. */
   async start(auth: AuthContext, id: string, input: unknown) {
-    await this.store.authorize(auth, true, undefined, 'agent');
-    this.configured();
+    await this.store.authorize(auth);
     uuid(id);
     startInput(input);
-    if (auth.via === 'token') {
-      if (input.action !== 'sync')
-        fail(
-          'session_required',
-          403,
-          'Einrichtung und Kontenzuordnung laufen nur in der Web-App. API-Tokens dürfen Umsätze abrufen.',
-        );
-      if (input.pin !== undefined)
-        fail(
-          'pin_not_accepted',
-          422,
-          'API-Tokens senden keine PIN. Der Abruf verwendet die hinterlegten Zugangsdaten.',
-        );
-    }
+    return this.dto(await this.open(auth, id));
+  }
+  /** One bank of the collective fetch. Stored access, no request in between. */
+  async fetch(auth: AuthContext, fetch: BankFetch): Promise<FetchResult> {
+    await this.store.authorize(auth, true, undefined, 'agent');
+    return this.open(auth, fetch.connection_id, fetch);
+  }
+  private async open(auth: AuthContext, id: string, fetch?: BankFetch) {
     if (this.operations.size >= 1000) fail('banking_capacity_reached', 409);
     const key = this.key(auth, id);
     if (this.mutating.has(key)) fail('connection_busy', 409);
@@ -461,43 +527,24 @@ export class BankingService implements OnModuleDestroy {
     this.active.set(key, operationId);
     try {
       const c = await this.store.connection(auth, id);
+      const provider = this.provider(c.bank_id);
+      this.configured(provider);
       if (c.status === 'disconnected')
         fail(
           'connection_reauthentication_required',
           409,
-          'Bitte eine neue Verbindung anlegen und das erhaltene Fachkonto zuordnen.',
+          'Dieser Bankzugang ist getrennt. Bitte die Bank neu verbinden.',
         );
-      // Decrypt only when the request lacks a PIN or the login moved into the
-      // encrypted record; an interactive PIN with a known login needs neither.
-      const stored =
-        input.pin === undefined || !c.user_id
-          ? await this.storedCredentials(auth, id)
-          : undefined;
-      const login = c.user_id ?? stored?.user_id;
-      const pin = input.pin ?? stored?.pin;
-      if (!login || !pin)
-        fail(
-          input.pin === undefined
-            ? 'credentials_missing'
-            : 'connection_reauthentication_required',
-          409,
-          input.pin === undefined
-            ? 'Für diesen Bankzugang sind keine FinTS-Zugangsdaten hinterlegt. Der Inhaber trägt sie in der Web-App unter Einstellungen, Bankzugänge ein.'
-            : 'Bitte eine neue Verbindung anlegen und das erhaltene Fachkonto zuordnen.',
-        );
+      const credentials = await this.storedCredentials(auth, id);
+      if (provider.credentials.some((f) => !credentials[f.name]))
+        fail('fints_credentials_unreadable', 409);
       const links = await this.store.links(auth, id);
-      const selected =
-        input.action === 'sync'
-          ? input.account_ids!.map((a) => {
-              const l = links.find((l) => l.id === a);
-              if (!l) fail('not_found', 404);
-              if (!l.can_sync || l.currency !== 'EUR')
-                fail('account_not_supported', 422);
-              return l;
-            })
-          : [];
-      if (input.action === 'sync' && c.status !== 'connected')
-        fail('connection_not_connected', 409);
+      const selected = (fetch?.link_ids ?? []).map((link) => {
+        const l = links.find((l) => l.id === link);
+        if (!l) return fail('account_mapping_changed', 409);
+        return l;
+      });
+      const ibans = await this.store.knownIbans(auth);
       if (this.active.get(key) !== operationId)
         fail('operation_cancelled', 409);
       const d: Dialog = {
@@ -505,38 +552,32 @@ export class BankingService implements OnModuleDestroy {
         view: {
           id: operationId,
           connection_id: id,
-          action: input.action,
+          action: fetch ? 'sync' : 'connect',
           state: 'running',
           expires_at: new Date(Date.now() + TTL).toISOString(),
         },
+        fetch,
+        provider,
         tenant: auth.tenantId,
-        user: auth.userId!,
         principal: this.principal(auth),
-        access: auth.via === 'token' ? 'agent' : 'session',
+        access: fetch ? 'agent' : 'session',
         abort: new AbortController(),
         busy: true,
-        pollAt: 0,
         polls: 0,
         links: selected,
-        from: input.from,
-        to: input.to,
-        secrets: new Set([pin, login]),
+        secrets: new Set(Object.values(credentials)),
         method: c.selected_tan_method_id ?? undefined,
         media: c.selected_tan_media_name ?? undefined,
         bankingInformation: bankingInformation(c.banking_info),
       };
-      const dialog = d;
       this.operations.set(operationId, d);
-      d.timer = setTimeout(() => this.finish(dialog, 'expired'), TTL);
+      d.timer = setTimeout(() => this.finish(d, 'expired'), TTL);
       d.timer.unref();
-      return this.dispatch(auth, d, 'create_client', async () => {
-        const client = await this.adapter.create({
-          bank_id: c.bank_id,
-          bank_url: c.bank_url,
-          user_id: login,
-          pin,
-          product_id: this.config.get<string>('FINTS_PRODUCT_ID')!,
-          product_version: this.version,
+      this.dispatch(auth, d, 'create_client', async () => {
+        const client = await provider.open({
+          connection: c,
+          credentials,
+          ibans,
           banking_information: d.bankingInformation,
           tan_method_id: d.method,
           tan_media_name: d.media,
@@ -549,16 +590,17 @@ export class BankingService implements OnModuleDestroy {
         d.client = client;
         this.assertActive(d);
         // Client creation can involve DNS/import work. Recheck revocation before
-        // sending the PIN, as well as again before applying the bank result.
+        // sending the access, as well as again before applying the bank result.
         this.stage(d, 'authorize');
         await this.store.authorize(auth, true, undefined, d.access);
         this.assertActive(d);
-        this.stage(d, input.action);
-        const step = await (input.action === 'connect'
-          ? client.connect()
-          : client.sync(selected.map(publicAccount), input.from!, input.to!));
+        this.stage(d, d.view.action);
+        const step = await (fetch
+          ? client.sync(selected.map(publicAccount), fetch.from, fetch.to)
+          : client.connect());
         await this.apply(auth, d, step);
       });
+      return d;
     } catch (error) {
       if (this.active.get(key) === operationId) this.active.delete(key);
       throw error;
@@ -589,32 +631,27 @@ export class BankingService implements OnModuleDestroy {
             : undefined
         : undefined;
     const messages: Record<string, string> = {
-      fints_unsupported_challenge:
-        'Dieses optische Freigabeverfahren wird nicht unterstützt. Bitte ein anderes TAN-Verfahren wählen.',
-      fints_bank_rejected:
-        'Die Bank hat den Vorgang abgewiesen. Bitte Zugang und Freigabe prüfen. Es erfolgt kein automatischer Wiederholungsversuch.',
-      fints_tan_media_unavailable:
-        'Das benötigte TAN-Medium ist nicht verfügbar. Bitte die TAN-Auswahl zurücksetzen.',
-      fints_poll_limit:
-        'Die Bankfreigabe wurde nicht rechtzeitig bestätigt. Bitte einen neuen Vorgang starten.',
+      ...d.provider.messages,
       bank_source_validator_unavailable:
         'Die Prüfung der Bankoriginale ist auf dieser Instanz nicht verfügbar.',
       bank_source_invalid:
         'Die Bankoriginale sind unvollständig oder haben ein nicht unterstütztes Format.',
       bank_source_storage_failed:
         'Das Bankoriginal konnte nicht sicher archiviert werden. Es wurden keine Umsätze übernommen.',
+      approval_poll_limit:
+        'Die Freigabe kam nicht rechtzeitig. Rufe die Umsätze noch einmal ab.',
       session_expired: 'Die Web-Sitzung ist abgelaufen. Bitte erneut anmelden.',
       token_invalid: 'Der API-Token ist nicht mehr gültig.',
     };
     if (typeof code === 'string' && Object.hasOwn(messages, code))
       failure = { code, message: messages[code] };
-    if (d.view.action === 'sync' && d.from && d.to) {
+    if (d.fetch) {
       try {
         await this.store.recordFailure(
           auth,
           d.view.connection_id,
-          d.from,
-          d.to,
+          d.fetch.from,
+          d.fetch.to,
           d.access,
         );
       } catch (historyError) {
@@ -699,7 +736,6 @@ export class BankingService implements OnModuleDestroy {
             : 0;
         if (!Number.isFinite(delay) || delay > 120000)
           fail('bank_challenge_invalid', 409);
-        d.pollAt = Date.now() + delay;
         d.view = {
           ...base,
           state: step.state,
@@ -709,6 +745,7 @@ export class BankingService implements OnModuleDestroy {
             retry_after_ms: delay,
           },
         };
+        if (step.state === 'approval_pending') this.watch(auth, d, delay);
         break;
       }
       case 'accounts_available':
@@ -727,20 +764,34 @@ export class BankingService implements OnModuleDestroy {
         };
         break;
       case 'preview_ready': {
-        if (d.view.action !== 'sync') fail('bank_result_invalid', 409);
+        const { fetch } = d;
+        if (!fetch) return fail('bank_result_invalid', 409);
         this.stage(d, 'store_preview');
         const importId = await this.store.preview(
           auth,
           d.view.connection_id,
           d.links,
-          d.from!,
-          d.to!,
+          fetch.from,
+          fetch.to,
           { ...step, banking_information: d.bankingInformation },
           () => this.assertActive(d),
-          d.access,
+          {
+            links: fetch.complete,
+            until:
+              fetch.to >= berlinDay(new Date())
+                ? new Date()
+                : new Date(fetch.to + 'T12:00Z'),
+          },
         );
+        // Stored now. From here the approval period no longer matters.
+        if (d.timer) clearTimeout(d.timer);
         if (importId) {
           d.view.import_id = importId;
+          if (!fetch.preview) {
+            this.stage(d, 'take_over');
+            await this.takeOver(auth, importId);
+          }
+          d.counts = await this.counts(auth, importId, fetch.preview);
           this.finish(d, 'preview_ready');
         } else {
           d.view = { ...base, state: 'running' };
@@ -755,11 +806,54 @@ export class BankingService implements OnModuleDestroy {
     if (!terminal.has(d.view.state))
       this.diagnostic(d, 'banking.operation_step');
   }
+  /** Unmistakable movements go straight into the books. Everything else stays
+   * open in this import until the owner decides. */
+  private async takeOver(auth: AuthContext, importId: string) {
+    const { version, items } = await this.store.importDetail(auth, importId);
+    const transaction_ids = items
+      .filter((item) => item.status === 'new')
+      .map((item) => item.id);
+    await this.store.commit(
+      auth,
+      importId,
+      { version, transaction_ids },
+      'agent',
+      true,
+    );
+    await this.matchPayments(auth, importId);
+  }
+  private async counts(auth: AuthContext, importId: string, preview: boolean) {
+    const counts = new Map<string, { new: number; duplicate: number }>();
+    const { items } = await this.store.importDetail(auth, importId);
+    for (const item of items) {
+      const count = counts.get(item.bank_account_id) ?? {
+        new: 0,
+        duplicate: 0,
+      };
+      if (item.status === (preview ? 'new' : 'imported')) count.new++;
+      if (item.status === 'duplicate') count.duplicate++;
+      counts.set(item.bank_account_id, count);
+    }
+    return counts;
+  }
+  /** The server itself asks the bank whether the approval arrived, so a fetch
+   * finishes even when nobody has the page open. */
+  private watch(auth: AuthContext, d: Dialog, delay: number) {
+    d.poll = setTimeout(() => {
+      if (d.busy || d.view.state !== 'approval_pending') return;
+      const { challenge } = d.view;
+      this.dispatch(auth, d, 'approval_pending', async () => {
+        if (++d.polls > 60) fail('approval_poll_limit', 409);
+        await this.apply(auth, d, await d.client!.continue({}));
+      });
+      // Still the same question to the owner while the server looks again.
+      d.view = { ...d.view, state: 'approval_pending', challenge };
+    }, delay);
+    d.poll.unref();
+  }
   async continue(auth: AuthContext, id: string, input: unknown) {
     const d = await this.owned(auth, id);
-    this.configured();
     this.assertActive(d);
-    if (d.busy) fail('operation_busy', 409);
     fields(input, ['tan_method_id', 'tan_media_name', 'tan']);
     const keys = Object.keys(input);
     if (auth.via === 'token' && keys.includes('tan'))
@@ -768,6 +862,8 @@ export class BankingService implements OnModuleDestroy {
         403,
         'Eine TAN wird nur in der Web-App eingegeben. API-Tokens warten auf die App-Freigabe.',
       );
+    if (d.view.state === 'approval_pending' && !keys.length) return this.dto(d);
+    if (d.busy) fail('operation_busy', 409);
     switch (d.view.state) {
       case 'select_tan_method':
         if (
@@ -788,12 +884,6 @@ export class BankingService implements OnModuleDestroy {
       case 'tan_required':
         if (keys.length !== 1 || keys[0] !== 'tan') fail('tan_required');
         text(input.tan, 128);
-        break;
-      case 'approval_pending':
-        if (keys.length || Date.now() < d.pollAt)
-          fail('approval_poll_too_early', 409);
-        if (d.polls >= 60) fail('approval_poll_limit', 409);
-        d.polls++;
         break;
       default:
         fail('invalid_continuation', 409);
@@ -840,7 +930,7 @@ export class BankingService implements OnModuleDestroy {
         ),
       );
       this.finish(d, 'completed');
-      return result;
+      return this.named(result);
     } catch (error) {
       this.diagnostic(d, 'banking.persistence_failed', error);
       throw error;
@@ -890,15 +980,6 @@ export class BankingService implements OnModuleDestroy {
     uuid(id);
     return this.store.restoreBooking(auth, id);
   }
-  async vivid(auth: AuthContext, input: unknown) {
-    await this.store.authorize(auth, true, undefined, 'agent');
-    const batch = parseVivid(input);
-    if (!batch.transactions.length)
-      return { status: 'no_transactions', items: [] };
-    const id = await this.store.previewVivid(auth, batch);
-    if (!id) fail('bank_result_incomplete', 409);
-    return this.store.importDetail(auth, id);
-  }
   /** `accountName` creates the bank account when the file's IBAN is new. */
   async statementFile(
     auth: AuthContext,
@@ -925,23 +1006,25 @@ export class BankingService implements OnModuleDestroy {
     uuid(id);
     commitInput(input);
     const detail = await this.store.commit(auth, id, input, 'agent');
-    if (detail.provider === 'vivid') return { ...detail, payment_matches: [] };
-    // Eindeutige Rechnungszahlungen nach dem Import über den bestehenden
-    // Zahlungsvertrag zuordnen; Vorschläge und Fehler nur zurückmelden.
-    // Der Import ist bereits festgeschrieben; ein Zuordnungsfehler darf ihn
-    // nicht als fehlgeschlagen erscheinen lassen.
+    return { ...detail, ...(await this.matchPayments(auth, id)) };
+  }
+  /** Eindeutige Rechnungszahlungen nach dem Import über den bestehenden
+   * Zahlungsvertrag zuordnen, für jede Bank gleich. Der Import ist bereits
+   * festgeschrieben; ein Zuordnungsfehler darf ihn nicht als fehlgeschlagen
+   * erscheinen lassen. */
+  private async matchPayments(auth: AuthContext, id: string) {
     try {
-      const payment_matches = await this.invoices.applyImportedPaymentMatches(
-        await this.store.importedBookingIds(auth, id),
-        auth.email,
-        auth,
-      );
-      return { ...detail, payment_matches };
+      return {
+        payment_matches: await this.invoices.applyImportedPaymentMatches(
+          await this.store.importedBookingIds(auth, id),
+          auth.email,
+          auth,
+        ),
+      };
     } catch {
       return {
-        ...detail,
         payment_matches: [],
-        payment_matches_error: 'payment_matching_failed',
+        payment_matches_error: 'payment_matching_failed' as const,
       };
     }
   }

@@ -5,8 +5,7 @@ import type {
   FintsSessionOptions,
 } from './fints/types';
 
-export const FINTS_ADAPTER = Symbol('FINTS_ADAPTER');
-/** `agent`: an owner API token may run this step (sync and import only). */
+/** `agent`: an owner API token may run this step (fetch and import only). */
 export type BankingAccess = 'session' | 'agent';
 /** Matches the adapter's systemId contract. Never retain nested FinTS config. */
 export function bankingInformation(
@@ -30,19 +29,14 @@ export interface ConnectionInput {
   name: string;
   bank_id: string;
   bank_url: string;
-  user_id: string;
 }
-export interface StartInput {
-  action: 'connect' | 'sync';
-  /** Omitted: use the connection's stored encrypted credentials. */
-  pin?: string;
-  account_ids?: string[];
+export interface SyncInput {
+  /** Omitted: every account continues where its last fetch ended. */
   from?: string;
   to?: string;
-}
-export interface CredentialsInput {
-  user_id: string;
-  pin: string;
+  account_ids?: string[];
+  /** Only look: nothing is taken over. */
+  preview?: boolean;
 }
 export interface MappingInput {
   operation_id: string;
@@ -150,4 +144,27 @@ export interface TransactionRow {
   source_key: string;
   document_id: string;
   sha256: string;
+}
+/** One bank account with everything the collective fetch needs to know. */
+export interface SyncAccountRow {
+  id: string;
+  name: string;
+  iban: string;
+  skr_account: string;
+  link_id: string | null;
+  connection_id: string | null;
+  connection_name: string | null;
+  bank_id: string | null;
+  online: boolean;
+  stored: boolean;
+  last_sync_at: Date | null;
+  balance_eur: string | null;
+  balance_as_of: Date | null;
+  /** Last fetch of any connection this account ever had. */
+  covered_at: Date | null;
+  last_booking_date: Date | string | null;
+  /** Days with movements that were fetched but never taken over. */
+  open_days: string[];
+  review_count: number;
+  review_import_id: string | null;
 }
