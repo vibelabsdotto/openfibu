@@ -437,7 +437,11 @@ export class AnnualService {
         hasShares(traits)
           ? partners.filter((p) => p.role === 'shareholder')
           : isDirect(traits)
-            ? everyone.filter((p) => owners.some((o) => o.id === p.id))
+            ? everyone.filter((p) =>
+                [...owners, ...(earlier?.partner_income ?? [])].some(
+                  (o) => o.id === p.id,
+                ),
+              )
             : [],
         profile,
       ),

@@ -841,4 +841,42 @@ describe('shares of the result', () => {
       ['gone', eur(250), 0],
     ]);
   });
+
+  it('keeps the share of a partner who left in an earlier year of the same tax year', () => {
+    const before = (id: string, share: number) => ({
+      id,
+      name: id,
+      role: 'limited_partner',
+      share: eur(share),
+      special: 0,
+      remuneration: 0,
+      total: eur(share),
+      trade_base: eur(10),
+    });
+    const income = partnerIncome(
+      {
+        corporate: { income: eur(16000) },
+        trade: { base_amount: eur(35) },
+      } as Parameters<typeof partnerIncome>[0],
+      [
+        {
+          id: 'stays',
+          name: 'stays',
+          role: 'limited_partner',
+          share_parts: null,
+          contribution: eur(1000),
+          loss_participation: true,
+        },
+      ],
+      {},
+      {
+        result: { income: eur(10000) },
+        partner_income: [before('stays', 7000), before('gone', 3000)],
+      } as Parameters<typeof partnerIncome>[3],
+    );
+    expect(income.map((p) => [p.id, p.total, p.trade_base])).toEqual([
+      ['stays', eur(13000), eur(35)],
+      ['gone', eur(3000), 0],
+    ]);
+  });
 });

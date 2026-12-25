@@ -393,7 +393,11 @@ export function partnerIncome(
   // § 35 Abs. 2 Satz 2 EStG: by the general key, without advance shares, and
   // only for partners at the end of the period (BFH 14.1.2016, IV R 5/14).
   const base = splitByWeights(fullCents(taxes.trade.base_amount), weights);
-  return owners.map((o, i) => {
+  // Who left in an earlier fiscal year of the same assessment keeps its part.
+  const gone = (earlier?.partner_income ?? [])
+    .filter((p) => !owners.some((o) => o.id === p.id))
+    .map((p) => ({ ...p, trade_base: 0 }));
+  const now = owners.map((o, i) => {
     const before = earlier?.partner_income.find((p) => p.id === o.id);
     return {
       id: o.id,
@@ -407,6 +411,7 @@ export function partnerIncome(
       trade_base: base[i].amount,
     };
   });
+  return [...now, ...gone];
 }
 
 /** Splits full cents like the given amounts, which can have both signs. The
