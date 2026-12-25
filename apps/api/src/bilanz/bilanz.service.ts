@@ -118,7 +118,17 @@ const importDirectionsSql = (tenant: string) =>
 
 @Injectable()
 export class BilanzService {
+  /** Answers that stay the same, kept only inside one transaction. */
+  private kept?: { coa?: CoaRow[]; profile?: boolean };
+
   constructor(private readonly databaseService: DatabaseService) {}
+
+  /** For several balances of one transaction that does not change accounts. */
+  static onSnapshot(database: DatabaseService): BilanzService {
+    const service = new BilanzService(database);
+    service.kept = {};
+    return service;
+  }
 
   private get db() {
     return this.databaseService.db;
@@ -346,9 +356,11 @@ export class BilanzService {
   }
 
   private async coa(): Promise<CoaRow[]> {
+    if (this.kept?.coa) return this.kept.coa;
     const res = await this.db.execute<CoaRow>(
       sql`select id, number, name from chart_of_accounts where tenant_id = ${tenantId()} order by number asc`,
     );
+    if (this.kept) this.kept.coa = res.rows;
     return res.rows;
   }
 
@@ -406,9 +418,11 @@ export class BilanzService {
   }
 
   private async hasProfile(): Promise<boolean> {
+    if (this.kept?.profile !== undefined) return this.kept.profile;
     const res = await this.db.execute(
       sql`select 1 from company_profiles where tenant_id = ${tenantId()} limit 1`,
     );
+    if (this.kept) this.kept.profile = res.rows.length > 0;
     return res.rows.length > 0;
   }
 

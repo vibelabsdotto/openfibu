@@ -224,6 +224,7 @@ export class AnnualService {
         profile,
         form,
         beforeVersion,
+        () => Promise.resolve(null),
       );
       return {
         supported: true,
@@ -279,35 +280,38 @@ export class AnnualService {
     const part = partOf(range);
     const prefix = closingPrefix(range);
     const links = yearLinks(profiles, range);
-    const bilanz = new BilanzService(this.adapter(tx));
-    const { base, traits, everyone, partners, inputs } = await this.base(
-      tx,
-      range,
-      profiles,
-      profile,
-      form,
-      beforeVersion,
-    );
-    const foundingYear = base.period.founding_year;
+    const bilanz = BilanzService.onSnapshot(this.adapter(tx));
+    const foundingYear = profile.founded_on === from;
     const previousRange = foundingYear
       ? null
       : previousFiscalYear(profiles, range);
-
-    const trial = await bilanz.trialBalance(to);
-    const opening = await bilanz.trialBalance(addDays(from, -1));
+    const { base, traits, everyone, partners, inputs, beside } =
+      await this.base(
+        tx,
+        range,
+        profiles,
+        profile,
+        form,
+        beforeVersion,
+        async () => ({
+          trial: await bilanz.trialBalance(to),
+          opening: await bilanz.trialBalance(addDays(from, -1)),
+          previous:
+            previousRange &&
+            (await bilanz.trialBalance(addDays(previousRange.from, -1))),
+          founding: foundingYear ? await bilanz.trialBalance(from) : null,
+        }),
+      );
+    const { trial, opening, previous, founding } = beside;
     const balances = merge(trial.accounts, opening.accounts);
-    const previousBalances = previousRange
-      ? merge(
-          opening.accounts,
-          (await bilanz.trialBalance(addDays(previousRange.from, -1))).accounts,
-        )
-      : null;
+    const previousBalances =
+      previous && merge(opening.accounts, previous.accounts);
     // The first day of the company, or the day before its winding up began.
     const windingUp =
       links.liquidation?.own_years === true && links.liquidation.begins;
     const openingDay =
-      foundingYear || windingUp
-        ? (foundingYear ? await bilanz.trialBalance(from) : opening).accounts
+      founding || windingUp
+        ? (founding ?? opening).accounts
             .filter((a) => a.balance !== 0)
             .map(({ number, name, balance }) => ({ number, name, balance }))
         : null;
@@ -530,14 +534,16 @@ export class AnnualService {
     });
   }
 
-  /** What every closing needs, with or without a balance sheet. */
-  private async base(
+  /** What every closing needs, with or without a balance sheet. `readBeside`
+   * is read while the controls run, the longest question of all. */
+  private async base<T>(
     tx: DbExecutor,
     range: FiscalYear,
     profiles: CompanyProfile[],
     profile: CompanyProfile,
     form: LegalForm,
     beforeVersion: number,
+    readBeside: () => Promise<T>,
   ) {
     const tid = tenantId();
     const { year, from, to } = range;
@@ -563,11 +569,14 @@ export class AnnualService {
     const inputs = await this.inputs(tx, range);
     const links = yearLinks(profiles, range);
     const part = partOf(range);
-    const readVat = () => this.vat(tx, ustva, profile, links.vat);
+    const readFigures = async () => ({
+      vat: await this.vat(tx, ustva, profile, links.vat),
+      beside: await readBeside(),
+    });
     const readControls = (db: DbExecutor) => bookingControls(db, tid, to);
-    const [vat, controls] = this.reading.has(tx)
-      ? await this.database.readTogether(tx, readVat, readControls)
-      : [await readVat(), await readControls(tx)];
+    const [{ vat, beside }, controls] = this.reading.has(tx)
+      ? await this.database.readTogether(tx, readFigures, readControls)
+      : [await readFigures(), await readControls(tx)];
     const rows = async (query: ReturnType<typeof sql>) =>
       (await tx.execute(query)).rows as Row[];
     const drafts = await rows(
@@ -669,7 +678,7 @@ export class AnnualService {
       })),
       submitted: submitted.map((s) => String(s.kind)),
     };
-    return { base, traits, everyone, partners, inputs };
+    return { base, traits, everyone, partners, inputs, beside };
   }
 
   private async company(
