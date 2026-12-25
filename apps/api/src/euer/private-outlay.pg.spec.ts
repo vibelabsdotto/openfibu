@@ -42,14 +42,21 @@ run('private outlay in cash accounting', () => {
       '1401',
       '1406',
       '1407',
+      '1460',
       '1800',
+      '2010',
       '2100',
+      '2130',
       '2180',
       '3300',
+      '3510',
       '3801',
       '3806',
       '3837',
+      '4400',
+      '4640',
       '6815',
+      '10001',
     ]) {
       accounts[number] = randomUUID();
       await db.pool.query(
@@ -135,6 +142,19 @@ run('private outlay in cash accounting', () => {
     tax_amount_eur: '1.60',
     input_tax_deduction: 'deductible',
   };
+  const sale = {
+    tax_category: 'domestic-sale',
+    tax_subcase: 'ordinary',
+    tax_rate_status: 'known',
+    tax_rate: 19,
+    tax_amount_eur: '19.00',
+    input_tax_deduction: 'not-applicable',
+  };
+  const payment = {
+    posting_kind: 'payment',
+    tax_rate_status: 'not-applicable',
+    input_tax_deduction: 'not-applicable',
+  };
   const capital = (tax_subcase: string) => ({
     tax_category: 'non-taxable-outside-exchange',
     tax_subcase,
@@ -177,18 +197,37 @@ run('private outlay in cash accounting', () => {
     expect(report.totals.ergebnis).toBe(-999 * CENT);
   });
 
-  it('names a payment whose expense was booked without money', async () => {
+  it('counts bookings on other accounts of the owner and in transit once', async () => {
+    const { post, totals } = await company('sole_trader', 'euer', 'regular');
+    await post('6815', '2010', '8.39', purchase);
+    await post('6815', '1460', '8.39', purchase);
+    await post('1460', '1800', '9.99', payment);
+    await post('2100', '4400', '100.00', sale);
+    // Private use has its own entry in the closing and is no payment.
+    await post('2130', '4640', '100.00', sale);
+    expect((await totals()).lines).toEqual({
+      '6815': -1678,
+      '1406': -320,
+      '4400': 10000,
+      '3806': 1900,
+    });
+  });
+
+  it('names a payment whose income or expense was booked without money', async () => {
     const { as, post } = await company('sole_trader', 'euer', 'regular');
     await post('6815', '3300', '8.39', purchase);
-    const id = await post('3300', '1800', '9.99', {
-      posting_kind: 'payment',
-      tax_rate_status: 'not-applicable',
-      input_tax_deduction: 'not-applicable',
-    });
+    await post('6815', '3510', '8.39', purchase);
+    await post('10001', '4400', '100.00', sale);
+    const ids = [
+      await post('3300', '1800', '9.99', payment),
+      await post('3510', '1800', '9.99', payment),
+      await post('1800', '10001', '119.00', payment),
+    ];
     const report = await as(() => euer.getEuer(2026));
-    expect(report.blocking_issues).toEqual([
-      { id, reason: 'euer_payable_payment' },
-    ]);
+    expect(report.blocking_issues.map((i) => i.id).sort()).toEqual(ids.sort());
+    expect(new Set(report.blocking_issues.map((i) => i.reason))).toEqual(
+      new Set(['euer_payable_payment']),
+    );
   });
 
   it('leaves a company with a balance sheet unchanged', async () => {

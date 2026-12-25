@@ -131,7 +131,7 @@ export function taxCategoryText(category: string | null | undefined, catalog: Ta
 export const taxModelIssueLabels: Record<string, string> = {
   tax_case_unknown: "Der Steuerfall ist noch ungeklärt. Im Ursprungsablauf ausdrücklich zuordnen.",
   tax_rate_unknown: "Der Steuersatz ist noch ungeklärt. Nicht als Nullsteuersatz verwenden.",
-  euer_payable_payment: "Die Zahlung steht auf einem Konto für Verbindlichkeiten, die Ausgabe dazu fehlt in der EÜR. Storniere beide Buchungen und buche die Zahlung direkt auf das Konto der Ausgabe.",
+  euer_payable_payment: "Die Zahlung steht auf einem Konto für Forderungen oder Verbindlichkeiten. Die Einnahme oder Ausgabe dazu fehlt in der EÜR. Storniere beide Buchungen und buche die Zahlung direkt auf das Konto der Einnahme oder Ausgabe.",
   input_tax_deduction_unknown: "Die Vorsteuerbehandlung ist noch ungeklärt.",
   input_tax_apportionment_evidence_required: "Für die Aufteilung fehlen bestätigter Anteil, Berechnungsgrundlage oder Begründung.",
   input_tax_deduction_percent_mismatch: "Der bestätigte Vorsteueranteil passt nicht zur gewählten Abzugsbehandlung.",
