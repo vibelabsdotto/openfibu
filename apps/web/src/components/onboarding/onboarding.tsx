@@ -15,7 +15,7 @@ import {
 } from "@/components/company-data/profile-sections"
 import { OpenFibuLogo } from "@/components/openfibu-logo"
 import {
-  changeLegalForm, companyFromContact, companyRequest, CompanySetupError, defaultValidFrom, emptyCompany, emptyProfile, managedByPartners, newPartner,
+  changeLegalForm, companyFromContact, companyRequest, CompanySetupError, completeDate, defaultValidFrom, emptyCompany, emptyProfile, managedByPartners, newPartner,
   parseNumber, partnerIssues, partnerPayload, previewProfile, profilePayload, setupRoles, TAX_NUMBER, useCompanyProfile, useLegalForms, useProfileDefaults, VAT_ID,
   type CompanyForm, type PartnerForm, type ProfileForm,
 } from "@/lib/company-setup"
@@ -153,6 +153,7 @@ function Wizard({ storageKey, catalogue, state, contact, today }: { storageKey: 
   function localIssues(): Record<string, string> {
     const found: Record<string, string> = {}
     if (step === "company" && !company.name.trim()) found.name = "Bitte einen Namen angeben."
+    if (step === "company" && profile.founded_on && !completeDate(profile.founded_on)) found.founded_on = "Bitte ein vollständiges Datum angeben."
     if (step === "vat" && form?.vat_default === null && !profile.vat_status) found.vat_status = "Bitte eine Antwort wählen."
     if (step === "tax") {
       if (company.tax_number.trim() && !TAX_NUMBER.test(company.tax_number.trim())) found.tax_number = "Format 123/456/78901 oder 13 Ziffern."
