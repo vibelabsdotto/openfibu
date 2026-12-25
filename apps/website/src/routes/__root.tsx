@@ -1,5 +1,6 @@
 import { openPanelInit, openPanelScript } from "@/lib/openpanel";
 import { buttonVariants } from "@/components/ui/button";
+import { cn } from "cn";
 import { githubUrl } from "@/lib/github";
 import { LogoMark } from "@/components/landing/logo";
 import { createRootRoute } from "@tanstack/react-router";
@@ -62,7 +63,7 @@ function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
                 href={githubUrl}
                 data-track="cta_click"
                 data-placement="nav"
-                className={buttonVariants({ variant: "outline" })}
+                className={cn(buttonVariants({ variant: "outline" }), "ml-1")}
               >
                 GitHub
               </a>
