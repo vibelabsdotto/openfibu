@@ -1,7 +1,7 @@
 import {apiFetch} from "./changes"
 import { readAuthSession } from "@/lib/sign-in"
 import { confirmedRead } from "@/lib/session-check"
-import { sameTaxFields, taxModelIssueLabels, validTaxFields, type TaxFields } from "@/lib/tax-model"
+import { taxModelIssueLabels, validTaxFields, type TaxFields } from "@/lib/tax-model"
 
 export type JournalGeneration = { journal_draft_version?: string | null; journal_group_id?: string | null }
 export function validJournalGeneration(row: JournalGeneration) {
@@ -205,13 +205,6 @@ export function storePosting(owner: BookkeepingOwner, intent: PostingIntent | nu
 export async function confirmPosting(owner: BookkeepingOwner, intent: PostingIntent, signal: AbortSignal) {
   const result = await bookkeepingRequest<PostingResult | null>(owner, `/v1/bookings/posting/${encodeURIComponent(intent.idempotency_key)}`, signal)
   if (result?.posted !== true || !sameIds(result.ids, intent.ids)) throw new BookkeepingUiError("Noch kein bestätigter Abschluss. Der ursprüngliche Auftrag kann noch laufen. Erneut prüfen oder ausschließlich denselben idempotenten Auftrag fortsetzen.")
-  const rows = await Promise.all(intent.ids.map((id) => readJournal(owner, id, signal)))
-  for (const row of rows) {
-    const before = intent.items.find((item) => item.id === row.id)
-    if (!before || row.lifecycle !== "posted" || !row.posted_at || row.amount !== before.amount || row.tax_amount !== before.tax_amount || row.currency !== before.currency || row.booking_date !== before.booking_date || row.tax_date !== before.tax_date || row.document_number !== before.document_number || row.notes !== before.notes || row.debit_account?.id !== before.debit_account?.id || row.credit_account?.id !== before.credit_account?.id || !sameTaxFields(row, before) || row.effective_tax_category !== before.effective_tax_category || row.capital_classification_id !== before.capital_classification_id || row.contact?.id !== before.contact?.id || !sameIds(row.sources.map((item) => `${item.kind}:${item.id}`), before.sources.map((item) => `${item.kind}:${item.id}`)) || row.reversal_of !== before.reversal_of || !sameIds(row.documents.map((item) => item.id), before.documents.map((item) => item.id)))
-      throw new BookkeepingUiError("Das Journal bestätigt den Auftrag nicht vollständig. Nicht erneut festschreiben; die konkreten Buchungen prüfen.")
-  }
   await currentBookkeepingOwner(owner.userId, owner, signal)
   storePosting(owner, null)
-  return rows
 }

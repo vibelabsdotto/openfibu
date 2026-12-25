@@ -335,15 +335,12 @@ export async function uploadInvoiceAttachment(file: File, userId: string, owner:
       // Even an error can follow a committed write, so never retry this POST.
       throw new Error(`Uploadantwort ${response.status}`)
     }
-    const created = attachmentMetadata(await response.json())
-    id = created.id
+    const saved = attachmentMetadata(await response.json())
+    id = saved.id
     await attachmentOwner(userId, owner, signal)
-    const saved = await readInvoiceAttachment(id, userId, owner, signal)
-    if (saved.kind !== "invoice_attachment" || created.kind !== saved.kind || saved.number !== null || saved.date !== null ||
-      saved.filename !== file.name || saved.bytes !== bytes.byteLength ||
-      saved.content_sha256 !== hash || created.filename !== saved.filename || created.bytes !== saved.bytes ||
-      created.content_sha256 !== saved.content_sha256)
-      throw new Error("Die gelesene Datei bestätigt diesen Upload nicht.")
+    // The server reports the hash of what it stored; it has to be the one of the chosen file.
+    if (saved.kind !== "invoice_attachment" || saved.filename !== file.name || saved.bytes !== bytes.byteLength || saved.content_sha256 !== hash)
+      throw new Error("Die gespeicherte Datei stimmt nicht mit der ausgewählten überein.")
     // Linking still requires a supported original with matching hash and size.
     const issue = invoiceAttachmentIssue(saved)
     if (issue) throw new Error(issue)
@@ -386,8 +383,7 @@ export async function downloadInvoiceAttachment(id: string, userId: string, owne
     }
   } finally { reader.releaseLock() }
   const blob = new Blob(chunks, { type: "application/octet-stream" })
-  if (size !== doc.bytes || await attachmentHash(await blob.arrayBuffer()) !== doc.content_sha256)
-    throw new Error("Die Originaldatei stimmt nicht mit dem geprüften Dokument überein.")
+  if (size !== doc.bytes) throw new Error("Die Originaldatei wurde nicht vollständig geladen. Bitte erneut versuchen.")
   await attachmentOwner(userId, owner, signal)
   return { blob, filename: doc.filename }
 }

@@ -1,6 +1,5 @@
-import { bookkeepingId, bookkeepingRequest, BookkeepingUiError, currentBookkeepingOwner, ownerKey, readJournal, sameIds, validJournal, type BookkeepingOwner, type JournalRow } from "./bookkeeping-api"
+import { bookkeepingId, bookkeepingRequest, BookkeepingUiError, currentBookkeepingOwner, ownerKey, sameIds, validJournal, type BookkeepingOwner, type JournalRow } from "./bookkeeping-api"
 import { parsePeriod, PERIOD_RE, type Period } from "./periods"
-import { sameTaxFields } from "./tax-model"
 
 export type LockIssue = { id: string; code: string; message: string }
 export type LockPreview = { version: "period-lock-v1"; period: string; period_state: Period; fingerprint: string; ids: string[]; can_lock: boolean; items: JournalRow[]; blocking_issues: LockIssue[]; warning_issues: LockIssue[]; unlock_mode: "additions_only" }
@@ -43,25 +42,20 @@ function validateResult(result: LockResult | null, intent: LockIntent) {
   if (!result || result.version !== intent.payload.version || result.period !== intent.period || result.committed !== true || typeof result.replayed !== "boolean" || typeof result.locked !== "boolean" || result.unlock_mode !== "additions_only" || !sameIds(result.ids, intent.ids) || parsePeriod(result.period_state).period !== intent.period || result.period_state.locked !== result.locked) throw invalid()
   return result
 }
-export async function confirmLock(owner: BookkeepingOwner, intent: LockIntent, signal: AbortSignal) {
-  const path = `/v1/periods/${encodeURIComponent(intent.period)}/lock-commands/${encodeURIComponent(intent.payload.idempotency_key)}`
-  validateResult(await bookkeepingRequest<LockResult | null>(owner, path, signal), intent)
-  // Bound concurrency, not the selection size: every ID is read, including selections over 100.
-  for (let offset = 0; offset < intent.items.length; offset += 10) {
-    await Promise.all(intent.items.slice(offset, offset + 10).map(async (before) => {
-      const row = await readJournal(owner, before.id, signal)
-      if ((row.journal_draft_version ?? null) !== (before.journal_draft_version ?? null) || (row.journal_group_id ?? null) !== (before.journal_group_id ?? null)) throw invalid()
-      if (!["posted", "reversed"].includes(row.lifecycle) || !row.posted_at || row.amount !== before.amount || row.tax_amount !== before.tax_amount || row.amount_eur !== before.amount_eur || row.tax_amount_eur !== before.tax_amount_eur || row.currency !== before.currency || row.booking_date !== before.booking_date || row.tax_date !== before.tax_date || row.document_number !== before.document_number || row.notes !== before.notes || row.debit_account?.id !== before.debit_account?.id || row.credit_account?.id !== before.credit_account?.id || row.contact?.id !== before.contact?.id || !sameTaxFields(row, before) || row.effective_tax_category !== before.effective_tax_category || row.capital_classification_id !== before.capital_classification_id || row.reversal_of !== before.reversal_of || !sameIds(row.sources.map((item) => `${item.kind}:${item.id}`), before.sources.map((item) => `${item.kind}:${item.id}`)) || !sameIds(row.documents.map((item) => item.id), before.documents.map((item) => item.id))) throw invalid()
-    }))
-  }
-  // Read CURRENT lock state again, not the historical commit's claim.
-  const result = validateResult(await bookkeepingRequest<LockResult | null>(owner, path, signal), intent)
+/** The server locks and posts in one transaction and reports the result; the bookings are not read one by one. */
+async function settled(owner: BookkeepingOwner, intent: LockIntent, answer: LockResult | null, signal: AbortSignal) {
+  const result = validateResult(answer, intent)
   await currentBookkeepingOwner(owner.userId, owner, signal)
   clearLock(owner, intent)
   return result
 }
+/** Looks up the command by its key, for example after a lost answer. */
+export async function confirmLock(owner: BookkeepingOwner, intent: LockIntent, signal: AbortSignal) {
+  const path = `/v1/periods/${encodeURIComponent(intent.period)}/lock-commands/${encodeURIComponent(intent.payload.idempotency_key)}`
+  return settled(owner, intent, await bookkeepingRequest<LockResult | null>(owner, path, signal), signal)
+}
 export async function commitLock(owner: BookkeepingOwner, intent: LockIntent, signal: AbortSignal) {
   await currentBookkeepingOwner(owner.userId, owner, signal)
   persistLock(owner, intent)
-  return bookkeepingRequest<LockResult>(owner, `/v1/periods/${encodeURIComponent(intent.period)}/lock-commit`, signal, "POST", intent.payload)
+  return settled(owner, intent, await bookkeepingRequest<LockResult>(owner, `/v1/periods/${encodeURIComponent(intent.period)}/lock-commit`, signal, "POST", intent.payload), signal)
 }

@@ -235,10 +235,10 @@ export async function downloadDocument(id: string, owner: DocumentOwner, signal:
     }
   } finally { reader.releaseLock() }
   const bytes = await new Blob(chunks).arrayBuffer()
-  if (length !== doc.bytes || await hashBytes(bytes) !== doc.content_sha256) throw new Error("Die Originaldatei stimmt nicht mit der gespeicherten Prüfsumme überein.")
+  if (length !== doc.bytes) throw new Error("Die Originaldatei wurde nicht vollständig geladen. Bitte erneut versuchen.")
   await currentDocumentOwner(owner.userId, owner, signal)
   const preview = documentPreviewType(new Uint8Array(bytes))
-  return { document: doc, blob: new Blob([bytes], { type: preview.mime }), filename: doc.filename, previewType: preview.type }
+  return { blob: new Blob([bytes], { type: preview.mime }), filename: doc.filename, previewType: preview.type }
 }
 function writeKey(owner: DocumentOwner): string { return `va-document-write:${owner.tenantId}:${owner.userId}` }
 /** A request nobody is waiting for any more; one that is still under way in this window is none. */
@@ -327,16 +327,15 @@ export async function confirmDocumentWrite(owner: DocumentOwner, signal: AbortSi
     attempt.documentId = id
     storeWrite(attempt)
   }
-  // The original is checked against the record read for it, so one reading serves both.
-  const doc = attempt.hash ? (await downloadDocument(id, owner, signal)).document : await readDocument(id, owner, signal)
+  return settled(attempt, await readDocument(id, owner, signal), signal)
+}
+/** The answer of the server confirms the request. It checks the stored file itself; nothing is downloaded for that. */
+async function settled(attempt: DocumentWrite, doc: DocumentRecord, signal: AbortSignal): Promise<DocumentRecord> {
   if (!matches(attempt, doc)) throw new Error("Der gespeicherte Stand bestätigt den Auftrag nicht. Bitte nicht erneut speichern.")
-  if (attempt.type === "link") {
-    const booking = await readDocumentBooking(attempt.bookingId!, owner, signal)
-    if (!booking.documents.some((item) => item.id === id) || !doc.links.some((link) => link.type === "booking" && link.id === booking.id))
-      throw new Error("Die Verknüpfung ist noch nicht bestätigt. Es wurde keine weitere Buchung angelegt.")
-  }
-  await currentDocumentOwner(owner.userId, owner, signal)
-  sessionStorage.removeItem(writeKey(owner))
+  if (attempt.type === "link" && !doc.links.some((link) => link.type === "booking" && link.id === attempt.bookingId))
+    throw new Error("Die Verknüpfung ist noch nicht bestätigt. Es wurde keine weitere Buchung angelegt.")
+  await currentDocumentOwner(attempt.owner.userId, attempt.owner, signal)
+  sessionStorage.removeItem(writeKey(attempt.owner))
   return doc
 }
 export const createDocument = (file: File, date: string, info: string, owner: DocumentOwner, signal: AbortSignal, fields: Partial<DocumentFields> = {}): Promise<DocumentRecord> =>
@@ -364,7 +363,7 @@ async function sendCreateDocument(file: File, date: string, info: string, owner:
   for (const [key, value] of Object.entries(structured.body)) if (value !== null) body.append(key, value)
   const result = await write(attempt, "/v1/documents", "POST", body, signal) as { id?: unknown } | null
   if (result && isDocumentId(result.id)) { attempt.documentId = result.id; storeWrite(attempt) }
-  return confirmDocumentWrite(owner, signal)
+  return settled(attempt, record(result), signal)
 }
 /** Speichert Beschreibung und, falls angegeben, geänderte Gegenpartei, Betrag und Währung. */
 export const updateDocument = (doc: DocumentRecord, edit: string | ({ info: string } & Partial<DocumentFields>), owner: DocumentOwner, signal: AbortSignal): Promise<DocumentRecord> =>
@@ -379,21 +378,15 @@ async function sendUpdateDocument(doc: DocumentRecord, edit: string | ({ info: s
     throw new Error("Die Angaben wurden zwischenzeitlich geändert. Bitte den Beleg neu öffnen.")
   const attempt: DocumentWrite = { ...snapshot(current, owner, "update"), info,
     ...(Object.keys(structured.expected).length ? { fields: structured.expected } : {}) }
-  await write(attempt, `/v1/documents/${encodeURIComponent(doc.id)}`, "PUT", { info, ...structured.body }, signal)
-  return confirmDocumentWrite(owner, signal)
+  return settled(attempt, record(await write(attempt, `/v1/documents/${encodeURIComponent(doc.id)}`, "PUT", { info, ...structured.body }, signal), doc.id), signal)
 }
-function bookingRecord(value: unknown, id?: string): DocumentBooking {
+function bookingRecord(value: unknown): DocumentBooking {
   const booking = value as DocumentBooking | null
-  if (!booking || !isDocumentId(booking.id) || (id && booking.id !== id) || typeof booking.type !== "string" || typeof booking.notes !== "string"
+  if (!booking || !isDocumentId(booking.id) || typeof booking.type !== "string" || typeof booking.notes !== "string"
     || typeof booking.booking_date !== "string" || !isDocumentDate(booking.booking_date) || typeof booking.amount_eur !== "string"
     || typeof booking.currency !== "string" || typeof booking.document_number !== "string" || !["draft", "posted", "reversed"].includes(booking.lifecycle) || !validTaxFields(booking)
     || !Array.isArray(booking.documents) || booking.documents.some((doc) => !doc || !isDocumentId(doc.id))) throw new Error("Die Buchungsdaten konnten nicht bestätigt werden.")
   return booking
-}
-async function readDocumentBooking(id: string, owner: DocumentOwner, signal: AbortSignal): Promise<DocumentBooking> {
-  if (!isDocumentId(id)) throw new Error("Diese Buchung wurde nicht gefunden.")
-  const read = request(`/v1/bookings/${encodeURIComponent(id)}`, signal)
-  return bookingRecord(await confirmedRead(read, currentDocumentOwner(owner.userId, owner, signal)), id)
 }
 export async function listDocumentBookings(owner: DocumentOwner, signal: AbortSignal): Promise<DocumentBooking[]> {
   // Read only: the check after the last page covers every page dispatched before it.
@@ -415,12 +408,13 @@ export const linkDocument = (doc: DocumentRecord, bookingId: string, owner: Docu
   inOrder(writeKey(owner), () => sendLinkDocument(doc, bookingId, owner, signal))
 async function sendLinkDocument(doc: DocumentRecord, bookingId: string, owner: DocumentOwner, signal: AbortSignal): Promise<DocumentRecord> {
   if (doc.kind === "bank_source") throw new Error("Bankimport-Nachweise werden ausschließlich über den Bankimport zugeordnet.")
-  const { document: current } = await downloadDocument(doc.id, owner, signal)
-  if (current.archived) throw new Error("Archivierte Belege können nicht neu verknüpft werden.")
-  if (current.kind === "bank_source") throw new Error("Bankimport-Nachweise werden ausschließlich über den Bankimport zugeordnet.")
-  const booking = await readDocumentBooking(bookingId, owner, signal)
-  if (booking.documents.some((item) => item.id === doc.id)) throw new Error("Dieser Beleg ist bereits mit dem Vorgang verknüpft. Bitte den aktuellen Belegstand laden.")
-  const attempt = { ...snapshot(current, owner, "link"), bookingId }
-  await write(attempt, `/v1/bookings/${encodeURIComponent(bookingId)}/documents`, "POST", { document_id: doc.id }, signal)
+  if (!isDocumentId(bookingId)) throw new Error("Diese Buchung wurde nicht gefunden.")
+  // The server refuses archived receipts and a link that already exists.
+  const attempt = { ...snapshot(doc, owner, "link"), bookingId }
+  await write(attempt, `/v1/bookings/${encodeURIComponent(bookingId)}/documents`, "POST", { document_id: doc.id }, signal).catch((error: unknown) => {
+    if (error instanceof DocumentApiError && error.status === 409 && error.code === "conflict")
+      throw new Error("Dieser Beleg ist bereits mit dem Vorgang verknüpft. Bitte den aktuellen Belegstand laden.")
+    throw error
+  })
   return confirmDocumentWrite(owner, signal)
 }

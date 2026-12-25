@@ -74,7 +74,7 @@ export function PostingDialog({ owner, ids, opener, onClosed, onSaved }: { owner
     succeeded.current = true
     setPending(null); setOpen(false)
     toast.add({
-      title: "Buchungen festgeschrieben und zurückgelesen",
+      title: "Buchungen festgeschrieben",
       type: "success",
       timeout: 8000,
     })
@@ -104,7 +104,8 @@ export function PostingDialog({ owner, ids, opener, onClosed, onSaved }: { owner
       throw cause
     }
     if (response.posted !== true || !sameIds(response.ids, intent.ids)) throw new BookkeepingUiError("Die Schreibantwort bestätigt den Umfang nicht. Nur den gespeicherten Auftrag prüfen.")
-    await confirmPosting(owner, intent, signal)
+    await currentBookkeepingOwner(owner.userId, owner, signal)
+    storePosting(owner, null)
     return null
   }
   const items = pending?.items ?? preview?.items ?? []

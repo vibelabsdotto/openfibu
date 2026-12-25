@@ -68,7 +68,7 @@ export function PeriodLockDialog({ owner, period, opener, onClosed, onSaved, his
   }, [pending, busy])
   function completed(result: LockResult) {
     setPending(null); setOpen(false)
-    toast.add({ title: result.locked ? `${periodLabel(result.period)} gesperrt` : "Auftrag bestätigt, Monat inzwischen wieder offen", description: result.locked ? "Die Buchungen sind festgeschrieben und zurückgelesen." : "Die früher festgeschriebenen Buchungen bleiben unveränderbar. Dieser Auftrag sperrt den Monat nicht erneut.", type: "success" })
+    toast.add({ title: result.locked ? `${periodLabel(result.period)} gesperrt` : "Auftrag bestätigt, Monat inzwischen wieder offen", description: result.locked ? "Die Buchungen sind festgeschrieben." : "Die früher festgeschriebenen Buchungen bleiben unveränderbar. Dieser Auftrag sperrt den Monat nicht erneut.", type: "success" })
     onSaved()
   }
   async function run(intent: LockIntent, write: boolean, fresh = false) {
@@ -85,7 +85,7 @@ export function PeriodLockDialog({ owner, period, opener, onClosed, onSaved, his
           try { const result = await confirmLock(owner, intent, signal()); if (!controller.signal.aborted) completed(result); return }
           catch { await currentBookkeepingOwner(owner.userId, owner, signal()) }
         }
-        try { await commitLock(owner, intent, signal()) }
+        try { const result = await commitLock(owner, intent, signal()); if (!controller.signal.aborted) completed(result); return }
         catch (cause) {
           // Only a first, definitive validation rejection permits a new review.
           if (fresh && cause instanceof BookkeepingApiError && cause.status === 409 && ["period_lock_changed", "period_lock_blocked"].includes(cause.code)) {
