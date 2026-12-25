@@ -63,6 +63,7 @@ import { EMPTY, formatAmount, formatDateTime } from "@/lib/format"
 import { BankCredentialsDialog, type CredentialAction } from "./bank-credentials-dialog"
 import { BankingOperationDialog } from "./banking-operation-dialog"
 import { NewBankConnection } from "./new-bank-connection"
+import { SetupGuideLink } from "@/components/setup-guide-link"
 import { useBankingAccess } from "./use-banking-access"
 
 type ManageAction = "rename" | "reset" | "disconnect"
@@ -857,6 +858,7 @@ function NotConfigured({ reason }: { reason: string | null }) {
     <Alert role="status">
       <AlertTitle>{bankingConfigurationMessage(reason)}</AlertTitle>
       <AlertDescription>
+        <p>Kontoauszüge kannst du trotzdem als Datei hochladen. <SetupGuideLink /></p>
         <p>Bestehende Bankzugänge kannst du weiter umbenennen, zurücksetzen oder trennen.</p>
         {detail && (
           <Collapsible>

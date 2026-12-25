@@ -3,6 +3,7 @@
 import { useRef, useState, type FormEvent } from "react"
 import Link from "@/lib/navigation"
 import { cn } from "cn"
+import { SetupGuideLink } from "@/components/setup-guide-link"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
@@ -237,7 +238,7 @@ export function ResetUnavailable() {
       description="Auf diesem Server ist das Zurücksetzen per E-Mail nicht eingerichtet."
     >
       <p className="text-sm text-muted-foreground">
-        OpenFibu kann dir deshalb keinen Link schicken. Wende dich an den Inhaber deines Unternehmens.
+        OpenFibu kann dir deshalb keinen Link schicken. Wer OpenFibu bei euch betreibt, kann den E-Mail-Versand einrichten. <SetupGuideLink />
       </p>
     </ResetCard>
   )

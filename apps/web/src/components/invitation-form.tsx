@@ -3,6 +3,7 @@
 import { useRef, useState, type FormEvent } from "react"
 import Link from "@/lib/navigation"
 import { cn } from "cn"
+import { authClient } from "@/lib/auth-client"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
@@ -96,9 +97,13 @@ export function InvitationForm({ code, className, ...props }: React.ComponentPro
         setError(UNCONFIRMED_ERROR)
         return
       }
+      // Straight into the app, a new company continues with its setup there.
+      // Without a sign-in the login page takes over.
+      const signedIn = await authClient.signIn.email({ email: result.email, password }).catch(() => null)
       form.reset()
       data.delete("token")
       data.delete("password")
+      if (signedIn?.data?.user) { window.location.replace("/"); return }
       setEmail(result.email)
     } catch {
       // A lost response can follow a committed redemption. Never retry this write automatically.
