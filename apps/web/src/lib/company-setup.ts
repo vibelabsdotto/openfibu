@@ -47,6 +47,8 @@ export type PartnerForm = {
   key: string
   role: PartnerRole
   name: string
+  /** Address for the tax return; drafts saved earlier do not have it. */
+  contact_id?: string | null
   natural_person: boolean
   managing: boolean
   contribution: string
@@ -191,7 +193,7 @@ export function newPartner(form: LegalForm, role: PartnerRole): PartnerForm {
 }
 export function partnerForm(partner: CompanyPartner): PartnerForm {
   return {
-    key: partner.id, role: partner.role, name: partner.name, natural_person: partner.natural_person, managing: partner.managing,
+    key: partner.id, role: partner.role, name: partner.name, contact_id: partner.contact_id, natural_person: partner.natural_person, managing: partner.managing,
     contribution: partner.contribution ? numberText(partner.contribution) : "", liability_amount: numberText(partner.liability_amount),
     share_parts: numberText(partner.share_parts), share_count: numberText(partner.share_count), unit_label: partner.unit_label,
     joined_on: partner.joined_on ?? "", left_on: partner.left_on ?? "",
@@ -199,7 +201,7 @@ export function partnerForm(partner: CompanyPartner): PartnerForm {
 }
 export function partnerPayload(partner: PartnerForm) {
   return {
-    role: partner.role, name: partner.name.trim(), natural_person: partner.natural_person, managing: partner.managing,
+    role: partner.role, name: partner.name.trim(), contact_id: partner.contact_id ?? null, natural_person: partner.natural_person, managing: partner.managing,
     contribution: numberOrNull(partner.contribution) ?? 0, liability_amount: numberOrNull(partner.liability_amount),
     share_parts: numberOrNull(partner.share_parts), share_count: numberOrNull(partner.share_count),
     unit_label: partner.unit_label, joined_on: partner.joined_on || null, left_on: partner.left_on || null,

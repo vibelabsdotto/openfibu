@@ -285,6 +285,10 @@ export const yearNote = (
         `Die Zeilen stammen aus dem Formular ${formYear}. Für ${year} sind sie noch nicht abgeglichen. Bitte die Bezeichnung im Formular ${form} vergleichen.`,
       ];
 
+const addressNote = (name: string) => ({
+  note: `Die Anschrift von ${name} fehlt. Wähle in den Einstellungen unter Unternehmen bei ${name} einen Kontakt mit Anschrift.`,
+});
+
 export const sheetIssues = (sheets: readonly FormSheet[]): TaxMissing[] =>
   sheets
     .filter((s) => s.needed)
@@ -408,6 +412,7 @@ export function profitAssessmentForm(input: FormInput): FormSet {
                 `${p.name}: Anschrift`,
                 address?.address ?? null,
                 'Stammdaten',
+                address?.address ? {} : addressNote(p.name),
               ),
               row(null, `${p.name}: Anteil am Gewinn`, p.share, 'Verteilung'),
               row(
@@ -652,9 +657,7 @@ export function corporateTaxForm(input: FormInput): FormSet {
                   'Anteilseigner: Name und Anschrift',
                   p.address ? `${p.name}, ${p.address}` : null,
                   'Stammdaten',
-                  p.address
-                    ? {}
-                    : { note: `Die Anschrift von ${p.name} fehlt.` },
+                  p.address ? {} : addressNote(p.name),
                 ),
                 row(
                   'ab 22',
