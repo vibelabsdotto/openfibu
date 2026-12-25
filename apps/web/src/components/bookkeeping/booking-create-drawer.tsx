@@ -182,7 +182,7 @@ export function BookingCreateDrawer({ owner, receipt, opener, onSaved, onClosed 
       <Toggle label="Was buchst du?" value={form.kind} disabled={disabled} options={[{ value: "expense", label: "Ausgabe" }, { value: "free", label: "Andere Buchung" }]} onChange={changeKind} />
       <FieldSet className="min-w-0">
         <FieldLegend>Konten und Betrag</FieldLegend>
-        <FieldGroup className="grid gap-4 @md/field-group:grid-cols-2">
+        <FieldGroup className="grid grid-cols-1 gap-4 @md/field-group:grid-cols-2">
           {expense ? <>
             <AccountField label="Wofür?" description="Konto für die Ausgabe, etwa Bürobedarf oder Miete." accounts={accounts.filter((account) => expenseAccount.test(account.number))} value={form.debitId} disabled={accountsBlocked} onChange={(debitId) => change({ debitId })} />
             <div className="flex min-w-0 flex-col gap-4">

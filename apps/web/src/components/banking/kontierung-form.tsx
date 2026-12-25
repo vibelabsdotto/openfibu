@@ -267,7 +267,7 @@ export function KontierungForm({ owner, row, suggestion, opener, onSaved, onClos
       <FieldGroup>
         <FieldSet className="min-w-0">
           <FieldLegend>Konten und Betrag</FieldLegend>
-          <FieldGroup className="grid gap-4 @md/field-group:grid-cols-2">
+          <FieldGroup className="grid grid-cols-1 gap-4 @md/field-group:grid-cols-2">
             <AccountField label="Sollkonto" description={row.amount > 0 ? "Zufluss: Bankkonto im Soll." : "Konto des Geschäftsvorfalls."} accounts={accounts.data ?? []} value={form.coaId} disabled={accountsBlocked} onChange={(coaId) => change({ coaId })} />
             <AccountField label="Habenkonto" description={row.amount < 0 ? "Abfluss: Bankkonto im Haben." : "Konto des Geschäftsvorfalls."} accounts={accounts.data ?? []} value={form.counterCoaId} disabled={accountsBlocked} onChange={(counterCoaId) => change({ counterCoaId })} />
             <Field><FieldLabel htmlFor="kontierung-amount">Betrag vom Umsatz (EUR)</FieldLabel><Input id="kontierung-amount" disabled={disabled} inputMode="decimal" value={form.amount} onChange={(event) => change({ amount: event.target.value })} /><FieldDescription>{postingKind === "payment" ? "" : "Brutto wie auf dem Konto, die Steuer wird herausgerechnet. "}Noch offen: {formatMoney(Math.abs(row.remainder), row.currency)}.</FieldDescription></Field>
