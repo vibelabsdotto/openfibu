@@ -70,7 +70,7 @@ export type ProfilePreview = {
 }
 export type ProfileDefaults = ProfilePreview["profile"]
 
-export const TAX_NUMBER = /^(?:\d{2,3}\/\d{3}\/\d{4,5}|\d{13})$/
+export const TAX_NUMBER = /^(?:\d{2,3}[/ ]\d{3,4}[/ ]\d{4,5}|\d{13})$/
 export const VAT_ID = /^DE\d{9}$/
 
 export const emptyProfile: ProfileForm = {
