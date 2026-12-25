@@ -5,7 +5,7 @@ import {
 } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { createHash } from 'node:crypto';
-import { type DbExecutor, writeAudit, writeAudits } from '../common/audit';
+import { type DbExecutor, writeAudits } from '../common/audit';
 import {
   assertWorkflowRecordActive,
   removedBookings,
@@ -457,14 +457,16 @@ export async function writePosting(
     from bookings r where r.tenant_id=${tenant} and r.id=any(${idArray(inspection.preview.ids)})
     and r.reversal_of=o.id and o.tenant_id=r.tenant_id and o.status='posted' and o.reversed_by is null
     returning o.id,r.id as reversal_id`);
-  for (const row of reversals.rows as { id: string; reversal_id: string }[])
-    await writeAudit(tx, {
+  await writeAudits(
+    tx,
+    (reversals.rows as { id: string; reversal_id: string }[]).map((row) => ({
       actor,
       action: 'booking.reverse',
       entity: 'booking',
       entityId: row.id,
       after: { status: 'reversed', reversed_by: row.reversal_id },
-    });
+    })),
+  );
   if (!deferTaxComponents)
     await finishPostingTaxComponents(tx, tenant, inspection, actor);
   await writeAudits(

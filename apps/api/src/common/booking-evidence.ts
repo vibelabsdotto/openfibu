@@ -272,33 +272,44 @@ export async function addBookingEvidence(
         error: 'booking_internal_evidence_no_vat',
       });
   }
-  const [row] = await storeEvidence(tx, tenant, [bookingId], input, actor);
+  const [row] = await storeEvidence(
+    tx,
+    tenant,
+    [{ booking_id: bookingId, document_id: input.document_id }],
+    input,
+    actor,
+  );
   return row;
 }
 
-/** Links one original to bookings and stores its review for each. The
- * caller holds the tenant lock and the booking rows. */
+/** Links originals to bookings and stores a review for each pair. The caller
+ * holds the tenant lock and the booking rows. */
 async function storeEvidence(
   tx: BookingEvidenceDb,
   tenant: string,
-  bookingIds: readonly string[],
-  input: BookingEvidenceInput,
+  items: ReadonlyArray<{ booking_id: string; document_id: string }>,
+  input: Omit<BookingEvidenceInput, 'document_id'>,
   actor: string,
 ): Promise<Array<Record<string, unknown>>> {
-  const result = await tx.execute(
-    sql`select * from documents where tenant_id=${tenant} and id=${input.document_id} for share`,
+  const documentIds = [...new Set(items.map((item) => item.document_id))];
+  const documents = await tx.execute(
+    sql`select * from documents where tenant_id=${tenant} and id=any(${textArray(documentIds)}::uuid[]) order by id for share`,
   );
-  const doc = result.rows[0] as DocumentRow | undefined;
-  if (!doc) throw new NotFoundException({ error: 'not_found' });
-  assertDocumentReady(doc);
+  if (documents.rows.length !== documentIds.length)
+    throw new NotFoundException({ error: 'not_found' });
+  for (const doc of documents.rows as DocumentRow[]) assertDocumentReady(doc);
+  const bookings = textArray(items.map((item) => item.booking_id));
+  const originals = textArray(items.map((item) => item.document_id));
   await tx.execute(
-    sql`insert into booking_documents(tenant_id,booking_id,document_id) select ${tenant},id,${doc.id} from unnest(${textArray(bookingIds)}::uuid[]) as x(id) on conflict do nothing`,
+    sql`insert into booking_documents(tenant_id,booking_id,document_id) select ${tenant},x.booking_id,x.document_id
+      from unnest(${bookings}::uuid[],${originals}::uuid[]) as x(booking_id,document_id) on conflict do nothing`,
   );
   const inserted =
     await tx.execute(sql`insert into booking_evidence(id,tenant_id,booking_id,kind,document_id,document_sha256,document_bytes,booking_snapshot,reason,no_input_vat,reviewed_by)
-    select x.id,${tenant},b.id,${input.kind},${doc.id},${doc.content_sha256},${Number(doc.bytes)},booking_evidence_snapshot(b),${input.reason ?? ''},${input.no_input_vat ?? false},${actor}
-    from unnest(${textArray(bookingIds.map(() => randomUUID()))}::uuid[],${textArray(bookingIds)}::uuid[]) as x(id,booking_id)
+    select x.id,${tenant},b.id,${input.kind},d.id,d.content_sha256,d.bytes,booking_evidence_snapshot(b),${input.reason ?? ''},${input.no_input_vat ?? false},${actor}
+    from unnest(${textArray(items.map(() => randomUUID()))}::uuid[],${bookings}::uuid[],${originals}::uuid[]) as x(id,booking_id,document_id)
       join bookings b on b.tenant_id=${tenant} and b.id=x.booking_id
+      join documents d on d.tenant_id=${tenant} and d.id=x.document_id
     returning id,tenant_id,booking_id,kind,document_id,document_sha256,document_bytes,booking_snapshot,reason,no_input_vat,reviewed_by,reviewed_at`);
   return inserted.rows as Array<Record<string, unknown>>;
 }
@@ -317,20 +328,7 @@ export async function addOriginalEvidence(
   );
   if (found.rows.length !== items.length)
     throw new NotFoundException({ error: 'not_found' });
-  const byDocument = new Map<string, string[]>();
-  for (const item of items)
-    byDocument.set(item.document_id, [
-      ...(byDocument.get(item.document_id) ?? []),
-      item.booking_id,
-    ]);
-  for (const [document_id, bookingIds] of byDocument)
-    await storeEvidence(
-      tx,
-      tenant,
-      bookingIds,
-      { kind: 'original', document_id },
-      actor,
-    );
+  await storeEvidence(tx, tenant, items, { kind: 'original' }, actor);
 }
 
 export async function assertBookingEvidence(
