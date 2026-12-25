@@ -915,7 +915,7 @@ export class ClosingsService {
         number: c.number,
         name: c.name,
         framework: c.framework,
-        ...classifyAccount(c.number),
+        ...classifyAccount(c.number, Boolean(annual)),
       })),
     };
     const blockers: Blocker[] = [
