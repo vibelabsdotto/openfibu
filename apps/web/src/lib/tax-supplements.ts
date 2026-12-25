@@ -1,3 +1,4 @@
+import { apiFetch } from "@/lib/changes"
 import {
   currentInvoiceOwner,
   InvoiceApiError,
@@ -570,7 +571,7 @@ export async function checkTaxSupplementDraft(invoice: Invoice, owner: InvoiceOw
 async function pdfResponse(path: string, owner: InvoiceOwner, signal: AbortSignal, expectedHash?: string): Promise<Blob> {
   await checkOwner(owner, signal)
   try {
-    const response = await fetch(path, { credentials: "same-origin", mode: "same-origin", cache: "no-store", redirect: "error", signal })
+    const response = await apiFetch(path, { credentials: "same-origin", mode: "same-origin", cache: "no-store", redirect: "error", signal })
     if (!response.ok) throw new InvoiceApiError(response.status, "tax_supplement_pdf_failed", [])
     if (response.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/pdf") throw badRead()
     if (expectedHash !== undefined && response.headers.get("X-Content-SHA256") !== expectedHash) throw badRead()

@@ -1,5 +1,5 @@
 import {apiFetch} from "./changes"
-import { readAuthSession } from "@/lib/auth-session"
+import { readAuthSession } from "@/lib/sign-in"
 import { confirmedRead } from "@/lib/session-check"
 import { sameTaxFields, taxModelIssueLabels, validTaxFields, type TaxFields } from "@/lib/tax-model"
 
@@ -137,7 +137,7 @@ export async function bookkeepingRequest<T>(owner: BookkeepingOwner, path: strin
   if (method === "GET") {
     // Read: dispatch first, confirm the owner right after it in parallel. The
     // check is never older than the read; a changed owner still rejects it.
-    const read = fetch(path, { method, signal, credentials: "same-origin", mode: "same-origin", redirect: "error", cache: "no-store" }).then(async (response) => {
+    const read = apiFetch(path, { method, signal, credentials: "same-origin", mode: "same-origin", redirect: "error", cache: "no-store" }).then(async (response) => {
       if (!response.ok) {
         const data = await response.json().catch(() => null)
         throw new BookkeepingApiError(response.status, typeof data?.error === "string" ? data.error : "request_failed", errorDetail(data))

@@ -32,7 +32,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 import { toast } from "@/components/ui/toast"
 import { useSession } from "@/lib/use-session"
-import { readAuthSession } from "@/lib/auth-session"
+import { readAuthSession } from "@/lib/sign-in"
 import { formatDate, formatDateTime } from "@/lib/format"
 
 type TokenMeta = {
@@ -189,7 +189,7 @@ function TokenSettingsForm({ identity, className, ...props }: React.ComponentPro
 
   async function loadTokens(signal: AbortSignal): Promise<TokenMeta[] | null> {
     const timeout = AbortSignal.any([signal, AbortSignal.timeout(10_000)])
-    const response = await fetch("/v1/tokens", {
+    const response = await apiFetch("/v1/tokens", {
       credentials: "same-origin",
       cache: "no-store",
       redirect: "error",

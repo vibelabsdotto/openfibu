@@ -1,9 +1,12 @@
 import { getRequestHeader } from "@tanstack/react-start/server"
+import { signInStamp } from "../../sign-in-stamp.mjs"
 
 export type SessionUser = { id: string; email: string; name: string; role?: string }
 export type CheckedSession = {
   user: SessionUser
   scope: string
+  /** Names the session cookie; the browser sends it along, see `lib/sign-in.ts`. */
+  stamp: string
   owner: { userId: string; tenantId: string; sessionId: string }
 }
 
@@ -40,6 +43,7 @@ export async function getSession(): Promise<CheckedSession | null> {
       return null
     return {
       owner: { userId: user.id, tenantId: user.tenantId, sessionId: data.session.id },
+      stamp: signInStamp(cookie),
       scope: JSON.stringify([user.id, user.tenantId, data.session.id]),
       user: {
         id: user.id,

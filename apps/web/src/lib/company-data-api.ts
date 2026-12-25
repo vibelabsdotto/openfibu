@@ -112,7 +112,7 @@ export async function prepareCompanyLogo(file: File) {
 export async function readCompanyLogo(id: string, owner: CompanyDataOwner, signal: AbortSignal) {
   if (!isCompanyDataId(id)) throw new Error("Die Kontakt-ID ist ungültig.")
   await ownerCheck(owner, signal)
-  const response = await fetch(`/v1/contacts/${encodeURIComponent(id)}/logo`, {
+  const response = await apiFetch(`/v1/contacts/${encodeURIComponent(id)}/logo`, {
     credentials: "same-origin", mode: "same-origin", cache: "no-store", redirect: "error", signal,
   })
   if (!response.ok) throw new CompanyDataApiError(response.status, response.status === 404 || response.status === 422 ? "logo_not_available" : "request_failed")

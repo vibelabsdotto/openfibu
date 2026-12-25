@@ -1,5 +1,6 @@
 "use client"
 
+import { apiFetch } from "@/lib/changes"
 import { useEffect, useRef, useState } from "react"
 import { MailPlusIcon, UsersIcon } from "lucide-react"
 import { cn } from "cn"
@@ -125,7 +126,7 @@ function UserManagement({ currentUserId }: { currentUserId: string }) {
 
   useEffect(() => {
     const controller = new AbortController()
-    fetch("/v1/users", { credentials: "same-origin", cache: "no-store", redirect: "error", signal: controller.signal })
+    apiFetch("/v1/users", { credentials: "same-origin", cache: "no-store", redirect: "error", signal: controller.signal })
       .then(async (response) => (response.ok ? parseUsers(await response.json().catch(() => null)) : null))
       .then((list) => {
         if (controller.signal.aborted) return
@@ -145,7 +146,7 @@ function UserManagement({ currentUserId }: { currentUserId: string }) {
     setUpdating(true)
     setUpdateError(null)
     try {
-      const response = await fetch(`/v1/users/${encodeURIComponent(target.id)}`, {
+      const response = await apiFetch(`/v1/users/${encodeURIComponent(target.id)}`, {
         method: "PATCH",
         credentials: "same-origin",
         cache: "no-store",
@@ -319,7 +320,7 @@ function InviteDrawer({ open, onOpenChange, opener, onInvited }: {
     setEmailError(null)
     setError(null)
     try {
-      const response = await fetch("/v1/users/invite", {
+      const response = await apiFetch("/v1/users/invite", {
         method: "POST",
         credentials: "same-origin",
         cache: "no-store",

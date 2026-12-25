@@ -64,3 +64,47 @@ it("closes the API stream when the browser cancels", async () => {
   await response.body?.cancel()
   await promise
 })
+it("answers a page only for the sign-in it was opened with", async () => {
+  const reached: http.IncomingHttpHeaders[] = []
+  const url = await setup((req, res) => {
+    reached.push(req.headers)
+    res.writeHead(200, { "Content-Type": "application/json", "x-openfibu-sign-in": "from-the-api" }).end('{"ok":true}')
+  })
+  const cookie = "theme=dark; __Secure-better-auth.session_token=first.sig"
+  const read = (headers: Record<string, string>, method = "GET") => fetch(url + "/v1/invoices", { method, headers })
+  const stamp = (await read({ cookie })).headers.get("x-openfibu-sign-in")!
+  expect(stamp).not.toContain("first")
+  expect(stamp).toBe((await read({ cookie: "__Secure-better-auth.session_token=first.sig; theme=light" })).headers.get("x-openfibu-sign-in"))
+  expect((await read({ cookie, "x-openfibu-sign-in": stamp })).status).toBe(200)
+  // The API keeps deciding by the cookie alone.
+  expect(reached.every((headers) => !("x-openfibu-sign-in" in headers))).toBe(true)
+
+  reached.length = 0
+  const other = cookie.replace("first", "second")
+  for (const headers of [{ cookie: other }, { cookie: "theme=dark" }, {}] as Record<string, string>[])
+    for (const method of ["GET", "POST"]) {
+      const response = await read({ ...headers, "x-openfibu-sign-in": stamp }, method)
+      expect(response.status).toBe(409)
+      expect(await response.json()).toEqual({ error: "sign_in_changed" })
+      expect(response.headers.get("x-openfibu-sign-in")).not.toBe(stamp)
+    }
+  expect(reached).toEqual([])
+  expect((await read({})).headers.has("x-openfibu-sign-in")).toBe(false)
+})
+it("compresses lists, not files, and keeps the version of an answer", async () => {
+  const list = JSON.stringify(Array.from({ length: 500 }, (_, id) => ({ id })))
+  const pdf = Buffer.alloc(5000, 65)
+  const url = await setup((req, res) => {
+    if (req.url === "/v1/pdf") return res.writeHead(200, { "Content-Type": "application/pdf", "Content-Length": pdf.length }).end(pdf)
+    if (req.headers["if-none-match"] === '"a"') return res.writeHead(304, { ETag: '"a"' }).end()
+    res.writeHead(200, { "Content-Type": "application/json", "Content-Length": list.length, ETag: '"a"' }).end(list)
+  })
+  const answer = await fetch(url + "/v1/list")
+  expect(answer.headers.get("content-encoding")).toBeTruthy()
+  expect(answer.headers.get("etag")).toBe('"a"')
+  expect(await answer.text()).toBe(list)
+  expect((await fetch(url + "/v1/list", { headers: { "if-none-match": '"a"' } })).status).toBe(304)
+  const file = await fetch(url + "/v1/pdf")
+  expect(file.headers.get("content-encoding")).toBeNull()
+  expect(file.headers.get("content-length")).toBe("5000")
+})

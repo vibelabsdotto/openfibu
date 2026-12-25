@@ -1,11 +1,13 @@
+import { signedFetch } from "@/lib/sign-in"
+
 /** A check without writing changes nothing for other views. */
 const dryRun = (body: RequestInit["body"]) => typeof body === "string" && body.includes('"dry_run":true')
 
 // Notify mounted views even after a lost response. Verification GETs stay uncached.
-export async function apiFetch(path: string, options: RequestInit) {
+export async function apiFetch(path: string, options: RequestInit = {}) {
   const method = options.method ?? "GET"
   try {
-    return await fetch(path, options)
+    return await signedFetch(path, options)
   } finally {
     if (method !== "GET" && !dryRun(options.body) && !path.includes("/operations") && typeof window !== "undefined") {
       const area = path.split("/")[2]

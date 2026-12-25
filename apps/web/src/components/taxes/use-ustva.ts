@@ -1,3 +1,4 @@
+import { apiFetch } from "@/lib/changes"
 import { useResource } from "@/lib/resources"
 import {confirmedRead} from "@/lib/session-check"
 import { useEffect, useState } from "react"
@@ -12,7 +13,7 @@ export function useUstva(userId: string, period: string, method: TaxMethod, revi
   const authorized = user?.id === userId && !!user?.tenantId && !!session.data?.session.id
 
   const result = useResource(["tax",identity,period,method],revision,authorized && enabled,async signal=>{
-        const response = await confirmedRead(fetch(`/v1/ustva/preview?${new URLSearchParams({ month: period, method })}`, {
+        const response = await confirmedRead(apiFetch(`/v1/ustva/preview?${new URLSearchParams({ month: period, method })}`, {
           method: "GET", credentials: "same-origin", mode: "same-origin", cache: "no-store", redirect: "error", signal,
         }),currentDocumentOwner(userId,{userId,tenantId:user!.tenantId!},signal))
         if (response.status === 401) throw new Error("Deine Sitzung ist abgelaufen. Bitte erneut anmelden.")

@@ -1,5 +1,6 @@
 "use client"
 
+import { apiFetch } from "@/lib/changes"
 import { useEffect, useState } from "react"
 import { cn } from "cn"
 import { Alert, AlertDescription } from "@/components/ui/alert"
@@ -51,7 +52,7 @@ export function OpenInvitations({ revision }: { revision: number }) {
 
   useEffect(() => {
     const controller = new AbortController()
-    fetch("/v1/users/invitations", { credentials: "same-origin", cache: "no-store", redirect: "error", signal: controller.signal })
+    apiFetch("/v1/users/invitations", { credentials: "same-origin", cache: "no-store", redirect: "error", signal: controller.signal })
       .then(async (response) => (response.ok ? parseInvitations(await response.json().catch(() => null)) : null))
       .then((list) => {
         if (controller.signal.aborted) return
@@ -71,7 +72,7 @@ export function OpenInvitations({ revision }: { revision: number }) {
     setRevoking(true)
     setRevokeError(null)
     try {
-      const response = await fetch(`/v1/users/invitations/${encodeURIComponent(target.id)}`, {
+      const response = await apiFetch(`/v1/users/invitations/${encodeURIComponent(target.id)}`, {
         method: "DELETE",
         credentials: "same-origin",
         cache: "no-store",

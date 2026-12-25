@@ -1,3 +1,4 @@
+import { apiFetch } from "@/lib/changes"
 import { confirmedRead } from "@/lib/session-check"
 import { currentBankingOwner } from "@/lib/banking-api"
 import { getRouteApi } from "@tanstack/react-router"
@@ -16,7 +17,7 @@ export function useDashboardResource<T>(path: string, revision: number): Dashboa
     revision,
     true,
     async (signal) => {
-      const pending = fetch(path, { credentials: "same-origin", cache: "no-store", redirect: "error", signal })
+      const pending = apiFetch(path, { credentials: "same-origin", cache: "no-store", redirect: "error", signal })
       const response = path.startsWith("/v1/bank")
         ? await confirmedRead(pending, currentBankingOwner(session.user.id, session.owner, signal))
         : await pending

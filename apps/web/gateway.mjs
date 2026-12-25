@@ -1,6 +1,7 @@
 import http from "node:http"
 import https from "node:https"
 import compression from "compression"
+import { signInHeader, signInStamp } from "./sign-in-stamp.mjs"
 
 const compress = compression()
 const security = {
@@ -38,6 +39,16 @@ function endToEnd(headers) {
 function proxy(req, res, origin) {
   const target = new URL(origin)
   const headers = endToEnd(req.headers)
+  // A page names the sign-in it was opened with. Another session cookie gets no
+  // data and writes nothing; an answer names the sign-in it was given to.
+  const signIn = signInStamp(req.headers.cookie)
+  const expected = headers[signInHeader]
+  delete headers[signInHeader]
+  if (expected !== undefined && expected !== signIn) {
+    req.resume()
+    res.writeHead(409, { "content-type": "application/json", [signInHeader]: signIn }).end('{"error":"sign_in_changed"}')
+    return
+  }
   headers.host = target.host
   const ip = req.socket.remoteAddress
   if (ip) {
@@ -60,7 +71,8 @@ function proxy(req, res, origin) {
         return
       }
     }
-    res.writeHead(response.statusCode, { ...outgoing, ...security })
+    delete outgoing[signInHeader]
+    res.writeHead(response.statusCode, { ...outgoing, ...security, ...(signIn && { [signInHeader]: signIn }) })
     response.on("error", () => res.destroy())
     res.on("close", () => response.destroy())
     response.pipe(res)
@@ -94,7 +106,9 @@ export function gateway(origin = apiOrigin()) {
         .catch(fail)
       return
     }
-    if (/^\/(api\/auth|v1)(\/|$)/.test(path)) return proxy(req, res, origin)
+    if (/^\/api\/auth(\/|$)/.test(path)) return proxy(req, res, origin)
+    // Lists shrink to about a tenth. Files stay as they are, their type decides.
+    if (/^\/v1(\/|$)/.test(path)) return compress(req, res, () => proxy(req, res, origin))
     compress(req, res, next)
   }
 }

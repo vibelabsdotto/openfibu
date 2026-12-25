@@ -1,7 +1,7 @@
 import {apiFetch} from "./changes"
 import { useMemo } from "react"
 import { useSession } from "@/lib/use-session"
-import { readAuthSession } from "@/lib/auth-session"
+import { readAuthSession } from "@/lib/sign-in"
 import {
   documentSettingsForm,
   isInvoiceDocumentId,
@@ -349,7 +349,7 @@ export async function uploadInvoiceAttachment(file: File, userId: string, owner:
   body.append("file", file, file.name)
   let id: string | undefined
   try {
-    const response = await fetch("/v1/invoices/attachments", {
+    const response = await apiFetch("/v1/invoices/attachments", {
       method: "POST", body, credentials: "same-origin", mode: "same-origin",
       cache: "no-store", redirect: "error", signal,
     })
@@ -384,7 +384,7 @@ export async function downloadInvoiceAttachment(id: string, userId: string, owne
   const doc = await readInvoiceAttachment(id, userId, owner, signal)
   const issue = invoiceAttachmentIssue(doc)
   if (issue) throw new Error(issue)
-  const response = await fetch(`/v1/documents/${encodeURIComponent(id)}/file`, {
+  const response = await apiFetch(`/v1/documents/${encodeURIComponent(id)}/file`, {
     credentials: "same-origin", mode: "same-origin", cache: "no-store", redirect: "error", signal,
   })
   if (!response.ok) throw new InvoiceApiError(response.status, "attachment_download_failed", [])

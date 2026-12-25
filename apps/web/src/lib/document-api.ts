@@ -1,5 +1,5 @@
 import {apiFetch} from "./changes"
-import { readAuthSession } from "@/lib/auth-session"
+import { readAuthSession } from "@/lib/sign-in"
 import { confirmedRead } from "@/lib/session-check"
 import { validTaxFields } from "@/lib/tax-model"
 import { documentAmountCents, documentAmountWire, documentDeleteBlockReason, documentDeletionReason, documentFileIssue, isDocumentCurrency, isDocumentDate, isDocumentId, MAX_COUNTERPARTY_LENGTH, parseDocumentAmount, type DocumentBooking, type DocumentFields, type DocumentRecord } from "@/lib/documents"
@@ -211,7 +211,7 @@ export async function downloadDocument(id: string, owner: DocumentOwner, signal:
   const doc = await readDocument(id, owner, signal)
   if (!doc.filename || !doc.content_sha256 || doc.bytes < 1 || doc.bytes > MAX_ORIGINAL_BYTES)
     throw new Error("Für diesen Beleg ist kein lesbares, prüfbares Original vorhanden.")
-  const response = await fetch(`/v1/documents/${encodeURIComponent(id)}/file`, {
+  const response = await apiFetch(`/v1/documents/${encodeURIComponent(id)}/file`, {
     credentials: "same-origin", mode: "same-origin", cache: "no-store", redirect: "error", signal,
   })
   if (!response.ok) throw new DocumentApiError(response.status, (await response.json().catch(() => ({}))).error ?? "download_failed")

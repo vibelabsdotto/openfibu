@@ -1,5 +1,5 @@
 import {apiFetch} from "./changes"
-import { readAuthSession } from "@/lib/auth-session"
+import { readAuthSession } from "@/lib/sign-in"
 import { confirmedRead } from "@/lib/session-check"
 export type PageResult<T> = { items: T[]; total: number }
 export type BankingStatus = { configured: boolean; can_manage: boolean; reason: string | null; product_version: string; pin_storage: "memory_only"; credential_storage?: { available: boolean; reason: string | null } }
