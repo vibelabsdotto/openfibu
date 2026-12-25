@@ -154,6 +154,47 @@ describe('tax forecast', () => {
     });
   };
 
+  it('taxes the kinds of income of an association like its closing', () => {
+    const interest = {
+      key: 'income_capital',
+      label: '',
+      amount: eur(1_400),
+      basis: '',
+    };
+    const run = (business: number) =>
+      forecast('ev', 'nonprofit', 99_000, {
+        profile: {
+          activity: 'nonprofit',
+          charitable: false,
+          trade_tax_rate: 410,
+          profit_method: 'euer',
+        },
+        separate: {
+          business: business > 0,
+          statements: {
+            income: [],
+            totals: { revenue: 0 },
+            equity: { net_income: eur(business) },
+          },
+          other_income: [interest],
+          depreciation: 0,
+          creditable_tax: null,
+          creditable_solidarity: null,
+          missing: [],
+          assumptions: [],
+        },
+      });
+    const f = run(20_000);
+    expect([f.profit, f.corporate_tax, f.solidarity, f.trade_tax]).toEqual([
+      eur(21_400),
+      eur(2_460),
+      eur(135.3),
+      eur(2_152.5),
+    ]);
+    expect(run(0).trade_tax).toBeNull();
+    expect(run(0).corporate_tax).toBe(0);
+  });
+
   it('has no trade tax allowance for corporations and one for persons', () => {
     // 50,000: corporate tax 7,500, surcharge 412.50, trade 1,750 x 400 %.
     const gmbh = forecast('gmbh', 'commercial', 50_000);

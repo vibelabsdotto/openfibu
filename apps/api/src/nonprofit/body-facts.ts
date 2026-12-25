@@ -47,6 +47,8 @@ export async function bodyFacts(
   facts: BodyFacts;
   business: Set<string>;
   unsupported: number;
+  /** Bookings that already have a sphere. */
+  assigned: number;
 }> {
   const profile = profileAt(profiles, range.to)!;
   const rule = profileForm(profile)!.separate_income!;
@@ -101,6 +103,7 @@ export async function bodyFacts(
       facts.filter((f) => f.sphere === 'business').map((f) => f.id),
     ),
     unsupported: unsupported.length,
+    assigned: facts.filter((f) => f.sphere).length,
     facts: {
       members: rule.members,
       registered: rule.economic_purpose,

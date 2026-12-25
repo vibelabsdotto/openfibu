@@ -4,6 +4,8 @@ import {
   MINIMUM_TRADE_TAX_RATE,
   type TaxMissing,
   type TaxResult,
+  type TaxStatements,
+  type TaxStep,
 } from '../annual-accounts/taxes';
 import type {
   CompanyPartner,
@@ -36,6 +38,18 @@ export interface ForecastInput {
   trade_loss_carryforward: number | null;
   /** Rents and interest that count for trade tax, on top of the accounts. */
   not_deductible: number;
+  /** An association or foundation that is not charitable with sorted bookings:
+   * only its business and the other kinds of income count, as in the closing. */
+  separate?: {
+    business: boolean;
+    statements: TaxStatements;
+    other_income: readonly TaxStep[];
+    depreciation: number;
+    creditable_tax: number | null;
+    creditable_solidarity: number | null;
+    missing: TaxMissing[];
+    assumptions: string[];
+  } | null;
   partners: ReadonlyArray<
     Pick<
       CompanyPartner,
@@ -115,7 +129,8 @@ const TAX_STEPS = [
 ];
 
 export function taxForecast(input: ForecastInput): Forecast {
-  const { profile, form, tax, statements } = input;
+  const { profile, form, tax, separate } = input;
+  const statements: TaxStatements = separate?.statements ?? input.statements;
   const base: Forecast = {
     year: input.year,
     profit: statements.equity.net_income,
@@ -139,7 +154,9 @@ export function taxForecast(input: ForecastInput): Forecast {
         'Gemeinnützige zahlen nur für einen wirtschaftlichen Betrieb über 50.000 € Einnahmen (§ 64 Abs. 3 AO).',
     };
   const corporate = tax.income_tax === 'corporate';
-  const trade = tax.trade_tax !== 'no';
+  const noBusiness =
+    !!separate && !separate.business && input.expected_profit === null;
+  const trade = tax.trade_tax !== 'no' && !noBusiness;
   const rate =
     profile.trade_tax_rate === null
       ? null
@@ -150,13 +167,14 @@ export function taxForecast(input: ForecastInput): Forecast {
       year: input.year,
       founding_year: input.founding_year,
       statements,
-      trade_tax_rate: rate,
+      trade_tax_rate: noBusiness ? 0 : rate,
+      other_income: separate?.other_income,
       corporate_tax_allowance: toMinor(tax.corporate_tax_allowance),
       trade_tax_allowance: toMinor(tax.trade_tax_allowance),
       corporate_loss_carryforward: corporate
         ? input.corporate_loss_carryforward
         : 0,
-      trade_loss_carryforward: input.trade_loss_carryforward,
+      trade_loss_carryforward: noBusiness ? 0 : input.trade_loss_carryforward,
       corporate_loss_carryback: 0,
       hidden_distributions: 0,
       balance_adjustments: [
@@ -164,12 +182,21 @@ export function taxForecast(input: ForecastInput): Forecast {
           label: 'Erwartet bis Jahresende und nicht abziehbar',
           amount: extra + input.not_deductible,
         },
+        ...(separate?.depreciation
+          ? [
+              {
+                label: 'Abschreibung des Betriebs',
+                amount: -separate.depreciation,
+              },
+            ]
+          : []),
       ],
       confirmed_donations: 0,
       corporate_donation_carryforward: 0,
       trade_donation_carryforward: 0,
-      creditable_capital_yields_tax: null,
-      creditable_capital_yields_solidarity: null,
+      creditable_capital_yields_tax: separate?.creditable_tax ?? null,
+      creditable_capital_yields_solidarity:
+        separate?.creditable_solidarity ?? null,
       ambiguous_accounts: {},
       electric_rent: null,
       own_property_tax: null,
@@ -179,7 +206,8 @@ export function taxForecast(input: ForecastInput): Forecast {
   const bookedTaxes = first.bridge
     .filter((s) => TAX_STEPS.includes(s.key))
     .reduce((a, s) => a + s.amount, 0);
-  const soFar = statements.equity.net_income + bookedTaxes;
+  const soFar =
+    statements.equity.net_income + bookedTaxes - (separate?.depreciation ?? 0);
   const profit = input.expected_profit ?? soFar;
   const result = profit === soFar ? first : run(profit - soFar);
 
@@ -206,7 +234,7 @@ export function taxForecast(input: ForecastInput): Forecast {
             : []),
         ]
       : []),
-    ...(profile.profit_method === 'balance'
+    ...(profile.profit_method === 'balance' || separate
       ? []
       : [
           'Offene Rechnungen zählen schon mit, auch wenn sie noch nicht bezahlt sind.',
@@ -217,28 +245,41 @@ export function taxForecast(input: ForecastInput): Forecast {
     assumptions.push(
       `Der Hebesatz beträgt mindestens ${MINIMUM_TRADE_TAX_RATE} Prozent (§ 16 Abs. 4 GewStG).`,
     );
-  if (tax.trade_tax === 'economic_only')
+  if (separate) assumptions.push(...separate.assumptions);
+  else if (tax.trade_tax === 'economic_only')
     assumptions.push(
       'Das ganze Ergebnis zählt hier als wirtschaftlicher Betrieb.',
+      ...(form.separate_income && profile.profit_method !== 'balance'
+        ? [
+            'Ordne deine Buchungen den Bereichen zu. Dann bleiben Beiträge außen vor.',
+          ]
+        : []),
     );
   if (form.capital === 'share_capital_with_partners')
     assumptions.push(
       'Der Gewinnanteil der persönlich haftenden Gesellschafter ist nicht abgezogen (§ 9 Abs. 1 Nr. 1 KStG).',
     );
   // Notices for the corporate tax mean nothing where only trade tax applies.
-  const missing = result.missing.filter(
-    (m) => corporate || !m.code.startsWith('corporate_'),
-  );
+  const missing = [
+    ...(separate?.missing ?? []),
+    ...result.missing.filter(
+      (m) =>
+        (corporate || !m.code.startsWith('corporate_')) &&
+        (!noBusiness || !m.code.startsWith('trade_')),
+    ),
+  ];
   const book = [
     ...(corporate ? [result.to_book.corporate, result.to_book.solidarity] : []),
     result.to_book.trade,
   ];
   return {
     ...base,
-    profit,
+    // With several kinds of income their sum, not only the business.
+    profit:
+      profit + (separate?.other_income ?? []).reduce((a, s) => a + s.amount, 0),
     corporate_tax: corporate ? result.corporate.tax : null,
     solidarity: corporate ? result.solidarity.tax : null,
-    trade_tax: result.trade.tax,
+    trade_tax: noBusiness ? null : result.trade.tax,
     booked: bookedTaxes,
     set_aside: book.some((v) => v === null)
       ? null

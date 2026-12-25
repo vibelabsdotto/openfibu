@@ -1,26 +1,42 @@
 import { Injectable } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
+import { cashStatements } from '../annual-accounts/cash-profit';
+import { amountOf, type Answers } from '../annual-accounts/questions';
+import {
+  NO_BUSINESS,
+  refusals,
+  separateIncome,
+  withTaxes,
+} from '../annual-accounts/separate-income';
 import { annualStatements } from '../annual-accounts/statements';
 import { BilanzService } from '../bilanz/bilanz.service';
 import { SMALL_BUSINESS_LEGAL_BASIS } from '../common/tax-cases';
 import { tenantId } from '../common/tenant';
 import { workflowRecordFilter } from '../common/workflow-removal';
 import { DatabaseService } from '../database/database.service';
-import { LegalFormsService, today } from '../legal-forms/legal-forms.service';
+import { EuerService } from '../euer/euer.service';
+import {
+  type CompanyProfile,
+  LegalFormsService,
+  today,
+} from '../legal-forms/legal-forms.service';
 import {
   addDays,
   fiscalYearAt,
   fiscalYears,
   profileAt,
+  sphereScheme,
   taxProperties,
 } from '../legal-forms/profile';
 import { profileForm } from '../legal-forms/catalogue';
 import { fromMinor, toMinor } from '../money';
+import { bodyFacts } from '../nonprofit/body-facts';
+import { SpheresService } from '../nonprofit/spheres.service';
 import { USTVA_FORM_YEARS } from '../ustva/form-years';
 import { UstvaService } from '../ustva/ustva.service';
 import type { ForecastQueryDto } from './dto';
 import { movements, results } from './figures';
-import { type Forecast, taxForecast } from './forecast';
+import { type Forecast, type ForecastInput, taxForecast } from './forecast';
 import { companyLimits, smallBusinessState, type YearFigures } from './limits';
 import { readCashTurnover } from './turnover';
 import { vatPeriodCheck, type VatPeriodCheck } from './vat-period';
@@ -235,6 +251,81 @@ export class CompanyTaxService {
       : fromMinor(Number(row?.gross ?? 0));
   }
 
+  /** The kinds of income of an association or foundation that is not
+   * charitable, worked out like in its closing; null while no booking has a
+   * sphere. */
+  private async separate(
+    profiles: CompanyProfile[],
+    year: number,
+    depreciation: boolean,
+  ): Promise<{
+    income: NonNullable<ForecastInput['separate']>;
+    answers: Answers;
+    unclear_drafts: number;
+  } | null> {
+    const spheres = new SpheresService(
+      this.database,
+      this.legalForms,
+      this.bilanz,
+    );
+    const { facts, business, assigned } = await bodyFacts(
+      spheres,
+      this.bilanz,
+      profiles,
+      spheres.range(profiles, year),
+    );
+    if (!assigned) return null;
+    const saved = await this.database.db.execute<{ data: Answers }>(
+      sql`select data from closing_inputs where tenant_id=${tenantId()}
+        and year=${year} and part=0 and kind='answers' order by version desc limit 1`,
+    );
+    const answers = saved.rows[0]?.data ?? {};
+    const own = facts.business
+      ? await new EuerService(this.database, this.legalForms).getEuer(
+          year,
+          business,
+          true,
+        )
+      : null;
+    const { steps, missing } = separateIncome(facts, answers);
+    const share = amountOf(answers, 'business_depreciation');
+    return {
+      answers,
+      unclear_drafts: new Set(own?.blocking_issues.map((i) => i.id)).size,
+      income: {
+        business: facts.business,
+        statements: withTaxes(
+          own
+            ? cashStatements(
+                [...own.einnahmen, ...own.ausgaben, ...own.sonstige],
+                own.form ?? { lines: [] },
+              )
+            : NO_BUSINESS,
+          facts.taxes,
+        ),
+        other_income: steps,
+        depreciation: share ?? 0,
+        creditable_tax: amountOf(answers, 'creditable_capital_yields_tax'),
+        creditable_solidarity: amountOf(
+          answers,
+          'creditable_capital_yields_solidarity',
+        ),
+        missing: [
+          ...refusals(answers, new Set(Object.keys(answers))),
+          ...missing,
+        ],
+        assumptions: [
+          'Gerechnet nach Bereichen. Beiträge und Ausgaben für die Satzung zählen nicht.',
+          ...(own && depreciation && share === null
+            ? [
+                'Die Abschreibung des Betriebs fehlt noch. Sie kommt aus dem Jahresabschluss.',
+              ]
+            : []),
+        ],
+      },
+    };
+  }
+
   async forecast(query: ForecastQueryDto) {
     const now = today();
     const profiles = await this.legalForms.profiles();
@@ -253,10 +344,24 @@ export class CompanyTaxService {
     const before = new Map(opening.map((a) => [a.number, a.balance]));
     const eur = (value: number | undefined) =>
       value === undefined ? null : toMinor(value);
+    const separate =
+      sphereScheme(context.profile) === 'separate_income' &&
+      range.from === `${year}-01-01`
+        ? await this.separate(
+            profiles,
+            year,
+            movements(opening, closing).some(
+              (a) => /^62[2-6]\d$/.test(a.number) && a.amount !== 0,
+            ),
+          )
+        : null;
+    const known = (key: string) =>
+      separate ? amountOf(separate.answers, key) : null;
     const forecast = taxForecast({
       year,
       founding_year: context.profile.founded_on === range.from,
-      unclear_drafts,
+      unclear_drafts: separate?.unclear_drafts ?? unclear_drafts,
+      separate: separate?.income,
       profile: context.profile,
       form: context.form,
       tax: context.tax,
@@ -269,8 +374,11 @@ export class CompanyTaxService {
         })),
       ),
       expected_profit: eur(query.expected_profit),
-      corporate_loss_carryforward: eur(query.corporate_loss_carryforward),
-      trade_loss_carryforward: eur(query.trade_loss_carryforward),
+      corporate_loss_carryforward:
+        eur(query.corporate_loss_carryforward) ??
+        known('corporate_loss_carryforward'),
+      trade_loss_carryforward:
+        eur(query.trade_loss_carryforward) ?? known('trade_loss_carryforward'),
       not_deductible: eur(query.not_deductible) ?? 0,
       partners: (await this.legalForms.partners()).filter(
         (p) => !p.left_on || p.left_on >= range.to,
@@ -282,7 +390,11 @@ export class CompanyTaxService {
       from: range.from,
       to: range.to,
       income_tax: context.tax.income_tax,
-      trade_tax_applies: context.tax.trade_tax !== 'no',
+      // Only a business of such a body pays trade tax.
+      trade_tax_applies:
+        context.tax.trade_tax !== 'no' &&
+        (!separate || forecast.trade_tax !== null),
+      ...(separate ? { by_income: true as const } : {}),
       trade_tax_rate: context.profile.trade_tax_rate,
       municipality: context.profile.municipality,
       includes_drafts: true,

@@ -107,10 +107,12 @@ export class EuerService {
   ) {}
 
   /** `only`: the bookings of one sphere of a charitable body. Monthly services
-   * have no sphere and are left out then. */
+   * have no sphere and are left out then. `drafts`: count drafts as well, for
+   * a forecast. */
   async getEuer(
     year: number,
     only?: ReadonlySet<string>,
+    drafts = false,
   ): Promise<{
     year: number;
     annual_accounts: false;
@@ -175,7 +177,7 @@ export class EuerService {
       LEFT JOIN asset_disposals ad ON ad.tenant_id=b.tenant_id AND b.id IN (ad.depreciation_booking_id,ad.residual_booking_id)
       LEFT JOIN documents adoc ON adoc.tenant_id=ad.tenant_id AND adoc.id=ad.document_id
       WHERE b.tenant_id = ${tenant} AND b.type = 'entry'
-        AND b.status IN ('posted', 'reversed')
+        AND b.status IN ('posted', 'reversed'${drafts ? sql`, 'draft'` : sql``})
         AND b.booking_date >= ${`${year}-01-01`} AND b.booking_date <= ${`${year}-12-31`}`);
     const coaRes = await this.database.db.execute<CoaRow>(
       sql`SELECT id, number, name FROM chart_of_accounts WHERE tenant_id = ${tenant}`,
