@@ -1,6 +1,6 @@
 "use client"
 
-import { Fragment, useEffect, useState } from "react"
+import { Fragment, useState } from "react"
 import Link from "@/lib/navigation"
 import { cn } from "cn"
 import { AlertCircleIcon, ChevronLeftIcon, ChevronRightIcon, InfoIcon, RefreshCwIcon } from "lucide-react"
@@ -17,7 +17,9 @@ import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, Table
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { bookkeepingIssue, type BookkeepingOwner } from "@/lib/bookkeeping-api"
 import { formatDate, formatMinor } from "@/lib/format"
-import { readEuer, taxReportError, type EuerForm, type EuerReport } from "@/lib/tax-reports"
+import { useResourceQuery } from "@/lib/resources"
+import { euerQuery } from "@/lib/tax-queries"
+import { taxReportError, type EuerForm, type EuerReport } from "@/lib/tax-reports"
 import { ReportSession } from "./report-session"
 import { profitMethodText, type ActiveForm } from "@/lib/company-form"
 
@@ -51,7 +53,7 @@ function EuerView({ owner, initialYear, company }: { owner: BookkeepingOwner; in
         </CardAction>
         {!validYear && <FieldError id="euer-year-error" className="col-span-full">Gib ein Jahr mit vier Ziffern ein, zum Beispiel {initialYear}.</FieldError>}
       </CardHeader>
-      {validYear && <EuerResult key={`${year}:${revision}`} owner={owner} year={Number(year)} onRetry={() => setRevision((value) => value + 1)} />}
+      {validYear && <EuerResult key={year} owner={owner} year={Number(year)} revision={revision} onRetry={() => setRevision((value) => value + 1)} />}
     </Card>
   </section>
 }
@@ -93,22 +95,11 @@ function OfficialLines({ report, form }: { report: EuerReport; form: EuerForm })
   </div>
 }
 
-function EuerResult({ owner, year, onRetry }: { owner: BookkeepingOwner; year: number; onRetry: () => void }) {
-  const [result, setResult] = useState<{ report?: EuerReport; error?: string } | null>(null)
-  useEffect(() => {
-    const controller = new AbortController()
-    const timeout = setTimeout(() => controller.abort(), 20000)
-    let active = true
-    readEuer(owner, year, controller.signal).then((report) => {
-      if (active) setResult({ report })
-    }).catch((error: unknown) => {
-      if (active) setResult({ error: taxReportError(error) })
-    }).finally(() => clearTimeout(timeout))
-    return () => { active = false; clearTimeout(timeout); controller.abort() }
-  }, [owner, year])
-  if (!result) return <CardContent role="status" aria-label={`EÜR ${year} wird geladen`} className="flex flex-col gap-3 py-4"><Skeleton className="h-10 w-full" /><Skeleton className="h-48 w-full" /></CardContent>
-  if (!result.report) return <CardContent className="py-4"><Alert variant="destructive"><AlertCircleIcon /><AlertTitle>EÜR nicht verfügbar</AlertTitle><AlertDescription>{result.error}<Button variant="outline" className="mt-2 w-fit" onClick={onRetry}>Erneut versuchen</Button></AlertDescription></Alert></CardContent>
-  const report = result.report
+function EuerResult({ owner, year, revision, onRetry }: { owner: BookkeepingOwner; year: number; revision: number; onRetry: () => void }) {
+  const result = useResourceQuery(euerQuery(owner, year), taxReportError, { revision })
+  if (result.loading) return <CardContent role="status" aria-label={`EÜR ${year} wird geladen`} className="flex flex-col gap-3 py-4"><Skeleton className="h-10 w-full" /><Skeleton className="h-48 w-full" /></CardContent>
+  if (!result.data) return <CardContent className="py-4"><Alert variant="destructive"><AlertCircleIcon /><AlertTitle>EÜR nicht verfügbar</AlertTitle><AlertDescription>{result.error}<Button variant="outline" className="mt-2 w-fit" onClick={onRetry}>Erneut versuchen</Button></AlertDescription></Alert></CardContent>
+  const report = result.data
   const groups = [
     { key: "einnahmen", label: "Betriebseinnahmen", lines: report.einnahmen },
     { key: "ausgaben", label: "Betriebsausgaben", lines: report.ausgaben },

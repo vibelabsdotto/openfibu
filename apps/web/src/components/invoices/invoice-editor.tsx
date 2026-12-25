@@ -50,13 +50,14 @@ import {
   InvoiceApiError,
   invoiceError,
   invoiceRequest,
-  loadContacts,
-  loadIssuedInvoices,
   readAttempt,
   readConfirmedDraft,
   type DraftAttempt,
   type InvoiceOwner,
 } from "@/lib/invoice-api";
+
+import { contactsQuery, invoiceList, invoicesPath } from "@/lib/queries";
+import { useResourceQuery } from "@/lib/resources";
 
 export type EditorGuard = { dirty: boolean; locked: boolean };
 export type InvoiceEditorView = "data" | "preview";
@@ -124,11 +125,12 @@ function InvoiceForm({
     attachmentLock.current = value;
     setAttachmentsBusy(value);
   }, []);
-  const [contacts, setContacts] = useState<InvoiceContact[] | null>(null);
-  const [contactsError, setContactsError] = useState<string | null>(null);
-  const [revision, setRevision] = useState(0);
+  const contactList = useResourceQuery(contactsQuery(owner), invoiceError);
+  const { data: contacts, error: contactsError } = contactList;
   // Newest issued invoice of the chosen customer, for "Positionen übernehmen".
-  const [previous, setPrevious] = useState<{ contactId: string; invoice: Invoice | null } | null>(null);
+  const issued = useResourceQuery(invoiceList(invoicesPath("invoice"), owner), invoiceError, {
+    enabled: !!form.contact_id && (!initial?.status || initial.status === "draft"),
+  });
   const lock = useRef(false);
   const feedback = useRef<HTMLDivElement>(null);
   const dirty = JSON.stringify(form) !== JSON.stringify(original);
@@ -165,8 +167,8 @@ function InvoiceForm({
     : form;
   const seller = sellers.find((contact) => contact.id === effectiveForm.seller_contact_id);
   const profileGaps = sellerProfileGaps(seller, sellers.length);
-  const lastInvoice =
-    form.contact_id && previous?.contactId === form.contact_id ? previous.invoice : null;
+  // Only a suggestion; without it the editor works as before.
+  const lastInvoice = issued.data?.find((row) => row.contact_id === form.contact_id && row.status !== "draft") ?? null;
   const showLastInvoice =
     !!lastInvoice && !disabled && form.items.every(isUntouchedItem);
 
@@ -183,41 +185,8 @@ function InvoiceForm({
     return () => window.removeEventListener("beforeunload", prevent);
   }, [dirty, uncertain, busy, attachmentsBusy]);
   useEffect(() => {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 15000);
-    let active = true;
-    loadContacts(controller.signal)
-      .then((value) => {
-        if (active) {
-          setContacts(value);
-          setContactsError(null);
-        }
-      })
-      .catch((error) => {
-        if (active) setContactsError(invoiceError(error));
-      })
-      .finally(() => clearTimeout(timeout));
-    return () => {
-      active = false;
-      clearTimeout(timeout);
-      controller.abort();
-    };
-  }, [revision]);
-  useEffect(() => {
     if (error) feedback.current?.focus();
   }, [error]);
-  useEffect(() => {
-    const contactId = form.contact_id;
-    if (!contactId || initial?.status && initial.status !== "draft") return;
-    const controller = new AbortController();
-    loadIssuedInvoices(contactId, controller.signal)
-      .then((rows) => setPrevious({ contactId, invoice: rows[0] ?? null }))
-      .catch(() => {
-        // Only a suggestion; without it the editor works as before.
-        if (!controller.signal.aborted) setPrevious({ contactId, invoice: null });
-      });
-    return () => controller.abort();
-  }, [form.contact_id, initial?.status]);
 
   function remember(value: DraftAttempt | null) {
     if (value) sessionStorage.setItem(key, JSON.stringify(value));
@@ -420,7 +389,7 @@ function InvoiceForm({
                   type="button"
                   variant="outline"
                   size="sm"
-                  onClick={() => setRevision((value) => value + 1)}
+                  onClick={contactList.reload}
                 >
                   Erneut laden
                 </Button>

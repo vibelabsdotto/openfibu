@@ -16,7 +16,9 @@ import { Spinner } from "@/components/ui/spinner"
 import { Textarea } from "@/components/ui/textarea"
 import { toast } from "@/components/ui/toast"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
-import { confirmDocumentWrite, createDocument, documentError, linkDocument, listDocuments, pendingDocumentWrite, type DocumentWrite } from "@/lib/document-api"
+import { documentsQuery } from "@/lib/queries"
+import { useResourceQuery } from "@/lib/resources"
+import { confirmDocumentWrite, createDocument, documentError, linkDocument, pendingDocumentWrite, type DocumentWrite } from "@/lib/document-api"
 import { documentAmountLabel, documentDate, documentFileIssue, firstLine, hasDocumentOriginal, isDocumentDate, type DocumentRecord } from "@/lib/documents"
 import { shortReceiptNumber } from "@/lib/booking-labels"
 import { rankReceiptCandidates, receiptFacts, type BankTransactionDetail, type ReceiptFit } from "@/lib/bank-transactions"
@@ -58,8 +60,8 @@ export function TransactionDocumentLink({ owner, row, opener, finalFocus, onSave
   onClosed: () => void
 }) {
   const [mode, setMode] = useState<Mode>("upload")
-  const [docs, setDocs] = useState<{ list?: DocumentRecord[]; error?: string }>({})
-  const [revision, setRevision] = useState(0)
+  const docs = useResourceQuery(documentsQuery(owner), documentError)
+  const documents = docs.data?.documents
   const [selected, setSelected] = useState<DocumentRecord | null>(null)
   const [file, setFile] = useState<File | null>(null)
   const [fileVersion, setFileVersion] = useState(0)
@@ -71,22 +73,11 @@ export function TransactionDocumentLink({ owner, row, opener, finalFocus, onSave
   const [pending, setPending] = useState(() => readPending(owner))
   const action = useRef<AbortController | null>(null)
   const input = useRef<HTMLInputElement>(null)
-  const { userId, tenantId } = owner
 
-  useEffect(() => {
-    const controller = new AbortController()
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30000)])
-    void listDocuments(userId, signal).then((result) => {
-      if (controller.signal.aborted) return
-      if (result.owner.userId !== userId || result.owner.tenantId !== tenantId) throw new Error("Konto oder Unternehmen gewechselt. Bitte die Seite neu laden.")
-      setDocs({ list: result.documents })
-    }).catch((cause) => { if (!controller.signal.aborted) setDocs({ error: documentError(cause) }) })
-    return () => controller.abort()
-  }, [userId, tenantId, revision])
   useEffect(() => () => action.current?.abort(), [])
 
   // Passende zuerst: gleicher Betrag, dann nahe Beträge (nur gleiche Währung), sonst Gegenpartei und Datum.
-  const ranked = rankReceiptCandidates((docs.list ?? [])
+  const ranked = rankReceiptCandidates((documents ?? [])
     .filter((doc) => doc.kind === "document" && !doc.archived && hasDocumentOriginal(doc) && !doc.links.some((link) => link.type === "booking" && link.id === row.id)),
   { amount: row.amount, date: row.booking_date, counterparty: counterpartyLabel(row), currency: row.currency })
   const fits = new Map<string, Fit>(ranked.map((entry) => [entry.doc.id, entry]))
@@ -155,7 +146,7 @@ export function TransactionDocumentLink({ owner, row, opener, finalFocus, onSave
       clearFile()
       setDate("")
       setInfo("")
-      setRevision((value) => value + 1)
+      docs.reload()
     })
   }
 
@@ -174,7 +165,7 @@ export function TransactionDocumentLink({ owner, row, opener, finalFocus, onSave
         onSaved()
       } else {
         toast.add({ title: "Gespeicherten Stand bestätigt", type: "success", timeout: 5000 })
-        setRevision((value) => value + 1)
+        docs.reload()
       }
     }).catch((cause) => { if (!controller.signal.aborted) setError(documentError(cause)) })
       .finally(() => {
@@ -217,7 +208,7 @@ export function TransactionDocumentLink({ owner, row, opener, finalFocus, onSave
       <Field>
         <FieldLabel htmlFor="transaction-document-select">Beleg</FieldLabel>
         <FieldDescription>Belege mit gleichem oder nahem Betrag stehen oben. Belege in anderer Währung ordnet die Liste nach Datum.</FieldDescription>
-        {!docs.list && !docs.error ? <Skeleton className="h-10 w-full" /> : docs.error ? <Alert variant="destructive"><AlertTitle>Belege nicht geladen</AlertTitle><AlertDescription>{docs.error}<Button variant="outline" className="w-fit" onClick={() => { setDocs({}); setRevision((value) => value + 1) }}>Erneut laden</Button></AlertDescription></Alert>
+        {docs.loading ? <Skeleton className="h-10 w-full" /> : docs.error ? <Alert variant="destructive"><AlertTitle>Belege nicht geladen</AlertTitle><AlertDescription>{docs.error}<Button variant="outline" className="w-fit" onClick={docs.reload}>Erneut laden</Button></AlertDescription></Alert>
           : !candidates.length ? <p className="text-sm text-muted-foreground">Keine passenden Belege vorhanden. Lade den Beleg neu hoch.</p>
             : <Combobox items={candidates} value={selected} disabled={busy || blocked} onValueChange={(value) => { setSelected(value); setError(null) }}
               itemToStringValue={(doc) => doc.id} itemToStringLabel={(doc) => `${doc.number} ${receiptFacts(doc).counterparty || firstLine(doc.info) || doc.filename}`} isItemEqualToValue={(a, b) => a.id === b.id}

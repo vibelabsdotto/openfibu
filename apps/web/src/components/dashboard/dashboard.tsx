@@ -1,5 +1,5 @@
 
-import { onDemand } from "@/lib/on-demand"
+import { onDemand, useQuietWork } from "@/lib/on-demand"
 import { useState } from "react"
 import { useIsFetching, useQueryClient } from "@tanstack/react-query"
 import { FilePlus2Icon, UploadIcon } from "lucide-react"
@@ -57,6 +57,7 @@ export function Dashboard({
     refresh()
   }
 
+  useQuietWork([InvoiceDrawer.preload, DocumentDrawer.preload])
   const taxFree = !!useCompanyForm(userId)?.taxFree
   const common = { today, revision, retry: refresh, worklist }
   const invoiceProps = { today, retry: refresh, resource: invoices }

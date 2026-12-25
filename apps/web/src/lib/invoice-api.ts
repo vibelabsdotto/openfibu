@@ -110,18 +110,6 @@ export async function loadContacts(
  * Issued invoices of one customer, newest first (server order: issue date,
  * then number). Read-only; used for format and item suggestions.
  */
-export async function loadIssuedInvoices(
-  contactId: string,
-  signal: AbortSignal,
-): Promise<Invoice[]> {
-  const rows = await invoiceRequest<Invoice[]>("/v1/invoices?type=invoice", { signal })
-  if (!Array.isArray(rows))
-    throw new Error("Die Rechnungsliste konnte nicht bestätigt werden.")
-  return rows.filter((row) =>
-    row.contact_id === contactId && row.document_type === "invoice" &&
-    row.status !== "draft" && !row.archived)
-}
-
 export type InvoiceOwner = { userId: string; tenantId: string; sessionId?: string }
 
 /** Stable identity for page state and removal commands; same-session refetches keep it mounted. */

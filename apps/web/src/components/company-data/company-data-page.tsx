@@ -1,4 +1,8 @@
-import { onDemand } from "@/lib/on-demand"
+import { useQueryClient } from "@tanstack/react-query"
+import { companyRecordQuery } from "@/lib/company-data-api"
+import { preload } from "@/lib/resources"
+import { usePeek } from "@/lib/use-peek"
+import { onDemand, useQuietWork } from "@/lib/on-demand"
 import { useFilters } from "@/lib/navigation"
 
 import { useCallback, useState } from "react";
@@ -46,6 +50,13 @@ export function CompanyDataPage({ userId, owner, initialTab }: { userId: string;
     refresh(area);
   }
   function finalFocus() { return document.getElementById("company-data-list-focus"); }
+  const client = useQueryClient()
+  useQuietWork([ContactDrawer.preload, ProductDrawer.preload])
+  const peek = usePeek("[data-company-id]", ({ dataset }) => {
+    const product = tab === "products"
+    void (product ? ProductDrawer : ContactDrawer).preload()
+    preload(client, companyRecordQuery(product ? "articles" : "contacts", owner, dataset.companyId!))
+  })
   const currentArea = areas.find((area) => area.value === tab)!;
   return (
     <div className="mx-auto flex w-full max-w-7xl flex-col gap-6 p-4 md:p-8">
@@ -81,7 +92,7 @@ export function CompanyDataPage({ userId, owner, initialTab }: { userId: string;
         {areas.map((area) => {
           const resource = area.value === "products" ? products : contacts;
           return (
-            <TabsContent key={area.value} value={area.value} keepMounted className="flex min-w-0 flex-col gap-4 [[hidden]]:hidden">
+            <TabsContent key={area.value} value={area.value} keepMounted className="flex min-w-0 flex-col gap-4 [[hidden]]:hidden" {...peek}>
               {resource.error ? (
                 <Alert variant="destructive">
                   <AlertTitle>{area.label} nicht geladen</AlertTitle>

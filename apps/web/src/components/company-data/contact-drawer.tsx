@@ -19,7 +19,7 @@ import {
   sameCompanyData, type CompanyDetailField, type Contact, type ContactAddress, type ContactForm,
 } from "@/lib/company-data"
 import { EditorCountry, EditorInput } from "./editor-fields"
-import { useEditorSession, type EditorSession } from "./editor-session"
+import { useEditorSession, useNewerRecord, type EditorSession } from "./editor-session"
 import { CompanyRemoval, EditorDrawer, EditorFeedback, EditorFooter, EditorLoading, type EditorActions } from "./editor-shell"
 
 // IBAN/BIC of a customer has no reader; stored values stay in the payload but are not shown.
@@ -51,6 +51,7 @@ function ContactFields({ session, onGuard, onClose, onSaved, onRemoved, finalFoc
   const issues = contactIssues(form)
   const company = form.entity_type === "company"
   const [moreOpen, setMoreOpen] = useState(() => firmFields.some((field) => form.company_details[field]))
+  useNewerRecord(session, !dirty && !locked)
   useEffect(() => { onGuard({ dirty, locked: session.busy, uncertain: session.uncertain }) }, [dirty, session.busy, session.uncertain, onGuard])
   function update<K extends keyof ContactForm>(field: K, value: ContactForm[K]) { setForm((current) => ({ ...current, [field]: value })) }
   function updateAddress(id: string, field: keyof ContactAddress, value: string) {

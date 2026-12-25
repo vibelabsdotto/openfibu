@@ -1,5 +1,6 @@
-import { keepPreviousData, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query"
+import { keepPreviousData, useQuery, type QueryClient } from "@tanstack/react-query"
 import { useEffect, useRef, useState } from "react"
+import { apiFetch } from "@/lib/changes"
 
 /** One read: a fixed key per sign-in and address, and how to load and check it. */
 export type ResourceQuery<T> = {
@@ -23,9 +24,23 @@ export const queryOptions = <T,>({ queryKey, load, staleTime }: ResourceQuery<T>
   },
   ...(staleTime === undefined ? {} : { staleTime }),
 })
+/** A list of the settings, checked by `parse`; null means the answer does not fit. */
+export async function readList<T>(path: string, signal: AbortSignal, parse: (value: unknown) => T[] | null): Promise<T[]> {
+  const response = await apiFetch(path, { credentials: "same-origin", cache: "no-store", redirect: "error", signal })
+  const list = response.ok ? parse(await response.json()) : null
+  if (!list) throw new Error("not_loaded")
+  return list
+}
 /** Reads ahead without waiting. A failure is left to the view, which reads again. */
 export function preload(client: QueryClient, ...queries: ResourceQuery<unknown>[]) {
   if (!import.meta.env.SSR) for (const query of queries) void client.prefetchQuery(queryOptions(query))
+}
+
+/** Reads ahead what only follows from the answer of another read. */
+export function preloadThen<T>(client: QueryClient, query: ResourceQuery<T>, next: (data: T) => ResourceQuery<unknown>[]) {
+  if (!import.meta.env.SSR)
+    // The view asks again and shows what went wrong.
+    client.fetchQuery(queryOptions(query)).then((data) => preload(client, ...next(data)), () => undefined)
 }
 
 /** A write has already started the new read when a view counts its revision up afterwards. */
@@ -58,6 +73,7 @@ export function useResource<T>(
     refreshing: enabled && isFetching && !isPending,
     /** The shown data still belongs to the previous page or filter. */
     previous: enabled && isPlaceholderData,
+    reload: () => void refetch(),
   }
 }
 export function useResourceQuery<T>(
@@ -69,29 +85,31 @@ export function useResourceQuery<T>(
 }
 
 /**
- * What a form starts with: one current answer, kept until `revision` asks for a
- * new one. Later answers never replace what is being edited. An answer read
- * ahead is there in the first frame.
+ * What a form starts with. It opens with the known answer, and later answers
+ * never replace what is being edited: `newer` says there is one, and the form
+ * takes it over with `adopt` while nothing was typed.
  */
-export function useOpened<T>(query: ResourceQuery<T>, enabled: boolean, revision = 0) {
-  const client = useQueryClient()
-  const [answer, setAnswer] = useState<{ revision: number; data?: T; error?: unknown } | null>(() => {
-    const known = client.getQueryState<T>(query.queryKey)
-    const current = enabled && known?.status === "success" && !known.isInvalidated && Date.now() - known.dataUpdatedAt < 20_000
-    return current ? { revision, data: known.data } : null
-  })
-  const latest = useRef(query)
-  useEffect(() => { latest.current = query })
-  const due = enabled && answer?.revision !== revision
-  useEffect(() => {
-    if (!due) return
-    let active = true
-    client.fetchQuery({ ...queryOptions(latest.current), ...(revision ? { staleTime: 0 } : {}) }).then(
-      (data) => { if (active) setAnswer({ revision, data }) },
-      (error: unknown) => { if (active) setAnswer({ revision, error }) },
-    )
-    return () => { active = false }
-  }, [client, due, revision])
-  const current = due ? null : answer
-  return { data: current?.data ?? null, error: current?.error ?? null, loading: due }
+export function useOpened<T>(query: ResourceQuery<T>, enabled = true) {
+  const { data, error, refetch } = useQuery({ ...queryOptions(query), enabled: enabled && !import.meta.env.SSR })
+  const [opened, setOpened] = useState<{ data?: T; version: number }>({ data, version: 0 })
+  const [reloading, setReloading] = useState(false)
+  const waiting = opened.data === undefined && !reloading
+  if (waiting && data !== undefined && !error) setOpened({ data, version: opened.version })
+  const adopt = (next = data) => setOpened((old) => ({ data: next, version: old.version + 1 }))
+  return {
+    data: opened.data ?? null,
+    /** Counts up when the form starts again with another answer. */
+    version: opened.version,
+    newer: opened.data !== undefined && data !== undefined && data !== opened.data,
+    error: waiting ? error : null,
+    adopt,
+    /** Drops what is open and starts with the saved state. */
+    reload: async () => {
+      setReloading(true)
+      setOpened((old) => ({ version: old.version }))
+      const next = await refetch()
+      if (next.data !== undefined && !next.error) adopt(next.data)
+      setReloading(false)
+    },
+  }
 }

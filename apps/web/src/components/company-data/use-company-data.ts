@@ -1,8 +1,8 @@
 import { useResourceQuery, type ResourceQuery } from "@/lib/resources"
-import {useQueryClient} from "@tanstack/react-query"
+import { useQueryClient, type QueryClient } from "@tanstack/react-query"
 import { currentInvoiceOwner, invoiceRequest, type InvoiceOwner } from "@/lib/invoice-api";
 import { confirmedRead } from "@/lib/session-check";
-import { formatUnitPrice, type Contact, type Product } from "@/lib/company-data";
+import { formatUnitPrice, type CompanyDataKind, type CompanyDataRecord, type Contact, type Product } from "@/lib/company-data";
 import type { CompanyDataRow } from "./company-data-table";
 
 const loadFailed = "Liste konnte nicht geladen werden. Erneut versuchen.";
@@ -136,6 +136,14 @@ export const companyList = (kind: "contacts" | "products", owned: InvoiceOwner):
         return rows
   },
 })
+
+/** The list shows a saved entry right away; the next read confirms it. */
+export function showSavedRecord(client: QueryClient, kind: CompanyDataKind, owner: InvoiceOwner, saved: CompanyDataRecord) {
+  if ("entity_type" in saved && saved.types.includes("own")) return
+  const row = "entity_type" in saved ? contactRow(saved) : productRow(saved)
+  client.setQueryData<CompanyDataRow[]>(companyList(kind === "contacts" ? "contacts" : "products", owner).queryKey, (rows) =>
+    !rows ? rows : rows.some((old) => old.id === row.id) ? rows.map((old) => (old.id === row.id ? row : old)) : [row, ...rows])
+}
 
 /** Keep confirmed rows during a refresh so Drawer return-focus targets survive. */
 export function useCompanyData(kind: "contacts" | "products", revision: number, owner: InvoiceOwner) {

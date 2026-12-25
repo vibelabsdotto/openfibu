@@ -1,6 +1,5 @@
 "use client"
 
-import { useMemo } from "react"
 import Link from "@/lib/navigation"
 import { cn } from "cn"
 import { Badge } from "@/components/ui/badge"
@@ -16,7 +15,9 @@ import {
 } from "@/components/ui/card"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { formatMinor } from "@/lib/format"
-import { kz83, parseUstvaReport, taxIssueLabel, ustvaNotes, type UstvaReport } from "@/lib/ustva"
+import { kz83, taxIssueLabel, ustvaNotes, type UstvaReport } from "@/lib/ustva"
+import { useUstva } from "@/components/taxes/use-ustva"
+import { useSignedIn } from "@/lib/use-session"
 import { NoData, ResourceContent } from "./dashboard-parts"
 import { draftsLabel, MONTHS_HREF, sumMoney } from "./dashboard-format"
 import { SmallBusinessNumbers } from "@/components/taxes/limits"
@@ -53,7 +54,7 @@ export function TaxOverview({
   const period = relevantPeriod(worklist.data, today)
   const ustva = worklist.data?.ustva
   const method = ustva?.method ?? "soll"
-  const years = useMemo(() => formYears(worklist.data), [worklist.data])
+  const years = formYears(worklist.data)
   const supported = !years || years.includes(period.slice(0, 4))
   if (ustva?.profile && !ustva.required) return <NoReturn revision={revision} retry={retry} />
   return (
@@ -142,20 +143,11 @@ function TaxNumbers({
   revision: number
   retry: () => void
 }) {
-  const raw = useDashboardResource<unknown>(
-    `/v1/ustva/preview?month=${period}&method=${method}`,
-    revision,
-  )
-  const { data: rawData, error: rawError, loading } = raw
   // Same reader as the tax page, so both show the same Kz 83.
-  const resource = useMemo((): DashboardResource<UstvaReport> => {
-    if (loading || rawError || !rawData) return { data: null, error: rawError, loading }
-    try {
-      return { data: parseUstvaReport(rawData, period, method, years ?? undefined), error: null, loading: false }
-    } catch (error) {
-      return { data: null, loading: false, error: error instanceof Error ? error.message : "Die Daten sind unvollständig." }
-    }
-  }, [rawData, rawError, loading, period, method, years])
+  const report = useUstva(useSignedIn().userId, period, method, revision)
+  const known = !years || years.includes(period.slice(0, 4))
+  const resource: DashboardResource<UstvaReport> = known || !report.data ? report
+    : { data: null, loading: false, error: "Die Umsatzsteuerberechnung enthält unvollständige oder widersprüchliche Daten. Bitte neu laden." }
   return (
     <ResourceContent resource={resource} retry={retry}>
       {(data) => {

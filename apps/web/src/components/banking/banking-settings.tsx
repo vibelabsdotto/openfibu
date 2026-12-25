@@ -45,6 +45,9 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { toast } from "@/components/ui/toast"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { bankConnectionsQuery } from "@/lib/queries"
+import { queryOptions } from "@/lib/resources"
 import { useSession } from "@/lib/use-session"
 import {
   bankingConfigurationDetail,
@@ -54,7 +57,6 @@ import {
   bankingRequest,
   currentBankingOwner,
   endpointHost,
-  loadBankConnections,
   type BankConnection,
   type BankingOwner,
   type BankingStatus,
@@ -162,14 +164,17 @@ function BankingSettingsContent({ userId }: { userId: string }) {
 }
 
 function OwnerBankSettings({ userId, owner, status }: { userId: string; owner: BankingOwner; status: BankingStatus }) {
-  const [connections, setConnections] = useState<BankConnection[] | null>(null)
-  const [revision, setRevision] = useState(0)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
+  const client = useQueryClient()
+  const query = bankConnectionsQuery(owner)
+  const saved = useQuery({ ...queryOptions(query), enabled: !import.meta.env.SSR })
+  const connections = saved.data ?? null
+  // The list stays in view while it is read again; changes wait for the confirmed state.
+  const loading = saved.isFetching
+  const error = saved.error ? bankingError(saved.error) : null
   const [createConfirmed, setCreateConfirmed] = useState("")
   const [done, setDone] = useState<BankConnection | null>(null)
   function update(saved: BankConnection) {
-    setConnections((old) => [saved, ...(old ?? []).filter((item) => item.id !== saved.id)])
+    client.setQueryData<BankConnection[]>(query.queryKey, (old) => [saved, ...(old ?? []).filter((item) => item.id !== saved.id)])
   }
   const [create, setCreate] = useState(false)
   const [operation, setOperation] = useState<BankConnection | null>(null)
@@ -179,11 +184,8 @@ function OwnerBankSettings({ userId, owner, status }: { userId: string; owner: B
   const opener = useRef<HTMLElement | null>(null)
   const refocus = useRef(false)
   useEffect(() => {
-    const controller = new AbortController()
     const invalidate = () => {
-      controller.abort()
       setDone(null)
-      setConnections(null)
       setCreate(false)
       setOperation(null)
       setManage(null)
@@ -191,44 +193,22 @@ function OwnerBankSettings({ userId, owner, status }: { userId: string; owner: B
       setInvalidated(true)
     }
     window.addEventListener(bankingInvalidationEvent, invalidate)
-    async function load() {
-      setLoading(true)
-      try {
-        // Read only: each page settles with an owner check dispatched right after it.
-        const data = await loadBankConnections(controller.signal, () =>
-          currentBankingOwner(userId, owner, controller.signal),
-        )
-        controller.signal.throwIfAborted()
-        setConnections(data)
-        setError(null)
-      } catch (cause) {
-        if (!controller.signal.aborted) setError(bankingError(cause))
-      } finally {
-        if (!controller.signal.aborted) {
-          setLoading(false)
-          // The opener can be disabled while the list reloads; return focus once it is usable again.
-          if (refocus.current) {
-            refocus.current = false
-            requestAnimationFrame(() => {
-              if (document.activeElement === document.body || document.activeElement?.id === "bank-connections")
-                focusOpener()
-            })
-          }
-        }
-      }
-    }
-    void load()
-    return () => {
-      controller.abort()
-      window.removeEventListener(bankingInvalidationEvent, invalidate)
-    }
-  }, [userId, owner, revision])
+    return () => window.removeEventListener(bankingInvalidationEvent, invalidate)
+  }, [])
   function focusOpener() {
     const current = opener.current
     const target =
       current?.isConnected && !current.matches(":disabled") ? current : document.getElementById("bank-connections")
     target?.focus()
   }
+  useEffect(() => {
+    // The opener can be disabled while the list reloads; return focus once it is usable again.
+    if (loading || !refocus.current) return
+    refocus.current = false
+    requestAnimationFrame(() => {
+      if (document.activeElement === document.body || document.activeElement?.id === "bank-connections") focusOpener()
+    })
+  }, [loading])
   function close() {
     setCreateConfirmed("")
     setCreate(false)
@@ -283,7 +263,7 @@ function OwnerBankSettings({ userId, owner, status }: { userId: string; owner: B
                     size="icon"
                     aria-label="Neu laden"
                     disabled={loading}
-                    onClick={() => setRevision((value) => value + 1)}
+                    onClick={() => void saved.refetch()}
                   />
                 }
               >

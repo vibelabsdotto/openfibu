@@ -1,9 +1,9 @@
 import { validBankDetail, validBankList, type BankAccountOption, type BankSuggestion, type BankTransactionDetail, type BankTransactionList } from "@/lib/bank-transactions"
-import { bankingRequest, currentBankingOwner, type BankingOwner, type BankingStatus } from "@/lib/banking-api"
+import { bankingRequest, currentBankingOwner, loadBankConnections, type BankConnection, type BankingOwner, type BankingStatus } from "@/lib/banking-api"
 import { BookkeepingUiError, bookkeepingRequest, type BookkeepingOwner } from "@/lib/bookkeeping-api"
 import { apiFetch } from "@/lib/changes"
-import { listDocuments, readDocument, type DocumentOwner } from "@/lib/document-api"
-import type { DocumentRecord } from "@/lib/documents"
+import { listDocumentBookings, listDocuments, readDocument, type DocumentOwner } from "@/lib/document-api"
+import type { DocumentBooking, DocumentRecord } from "@/lib/documents"
 import { currentInvoiceOwner, invoiceRequest, loadContacts, type InvoiceOwner } from "@/lib/invoice-api"
 import type { Invoice, InvoiceContact } from "@/lib/invoices"
 import { rarelyChanged, type ResourceQuery } from "@/lib/resources"
@@ -99,6 +99,12 @@ export const documentQuery = (owner: DocumentOwner, id: string): ResourceQuery<D
   load: (signal) => readDocument(id, owner, signal),
 })
 
+/** Every booking and bank row a document can belong to. */
+export const documentBookingsQuery = (owner: DocumentOwner): ResourceQuery<DocumentBooking[]> => ({
+  queryKey: ["documents", owner, "/v1/bookings?include_counter=true"],
+  load: (signal) => listDocumentBookings(owner, signal),
+})
+
 export type TransactionFilters = Record<"search" | "bankAccount" | "from" | "to" | "allocation" | "journal" | "documents" | "archive", string>
 export const allTransactions: TransactionFilters = {
   search: "", bankAccount: "all", from: "", to: "",
@@ -160,6 +166,12 @@ export const bankingStatusQuery = (owner: BankingOwner): ResourceQuery<BankingSt
   },
 })
 
+/** Name, bank and accounts of each access. PIN and TAN are never part of it. */
+export const bankConnectionsQuery = (owner: BankingOwner): ResourceQuery<BankConnection[]> => ({
+  queryKey: ["bank", owner, "/v1/banking/connections"],
+  load: (signal) => loadBankConnections(signal, () => currentBankingOwner(owner.userId, owner, signal)),
+})
+
 export type JournalQuery = { page?: number; limit?: number; sort?: string; direction?: string; filters?: Record<string, string> }
 export function journalPath({ page = 1, limit = 25, sort = "booking_date", direction = "desc", filters = {} }: JournalQuery = {}) {
   const query = new URLSearchParams({ page: String(page), limit: String(limit), sort, direction })
@@ -172,6 +184,8 @@ export function journalPath({ page = 1, limit = 25, sort = "booking_date", direc
 }
 export const journalEntryPath = (id: string) => `/v1/bookings/journal/${encodeURIComponent(id)}`
 export const periodOverviewPath = "/v1/periods/overview"
+export const monthTaxPath = (period: string) => `/v1/ustva/preview?month=${encodeURIComponent(period)}`
+export const lockPreviewPath = (period: string) => `/v1/periods/${encodeURIComponent(period)}/lock-preview`
 export function assetsPath({ year, search = "", page = 1, limit = 25, status = "all" }: { year: number; search?: string; page?: number; limit?: number; status?: string }) {
   const params = new URLSearchParams({ year: String(year), search, page: String(page), limit: String(limit) })
   params.set("archived", "false")

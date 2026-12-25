@@ -1,4 +1,4 @@
-import { onDemand } from "@/lib/on-demand"
+import { onDemand, useQuietWork } from "@/lib/on-demand"
 import { useFilters } from "@/lib/navigation"
 
 import {useQueryClient} from "@tanstack/react-query"
@@ -61,8 +61,9 @@ import {
   type DocumentOwner,
 } from "@/lib/document-api"
 import type { BookkeepingOwner } from "@/lib/bookkeeping-api"
-import { documentsQuery } from "@/lib/queries"
-import { useResourceQuery } from "@/lib/resources"
+import { documentBookingsQuery, documentQuery, documentsQuery } from "@/lib/queries"
+import { preload, useResourceQuery } from "@/lib/resources"
+import { usePeek } from "@/lib/use-peek"
 import { type DocumentRecord, type DocumentView } from "@/lib/documents"
 const BookingCreateDrawer = onDemand(() => import("@/components/bookkeeping/booking-create-drawer").then((module) => module.BookingCreateDrawer))
 const DocumentDrawer = onDemand(() => import("./document-drawer").then((module) => module.DocumentDrawer))
@@ -215,6 +216,11 @@ function DocumentsWorkspace({ owner }: { owner: DocumentOwner }) {
   const updateDeleteGuard = useCallback((guard: DocumentDeleteGuard) => {
     if (guard.uncertain) setDeletion(readDeletion(owner))
   }, [owner])
+  useQuietWork([DocumentDrawer.preload, BookingCreateDrawer.preload, () => preload(client, documentBookingsQuery(owner))])
+  const peek = usePeek("[data-document-id]", ({ dataset }) => {
+    void DocumentDrawer.preload()
+    preload(client, documentQuery(owner, dataset.documentId!))
+  })
   const columns = useMemo(
     // The column factory stores event handlers; it never invokes them in render.
     // eslint-disable-next-line react-hooks/refs
@@ -476,10 +482,11 @@ function DocumentsWorkspace({ owner }: { owner: DocumentOwner }) {
                     </TableRow>
                   ))}
                 </TableHeader>
-                <TableBody>
+                <TableBody {...peek}>
                   {rows.map((row) => (
                     <TableRow
                       key={row.id}
+                      data-document-id={row.id}
                       className="cursor-pointer"
                       onClick={(event) => {
                         const target = event.target

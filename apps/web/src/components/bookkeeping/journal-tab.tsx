@@ -23,8 +23,8 @@ import { accountText, lifecycleLabels, originLabels, pendingPosting, validJourna
 import { BookkeepingPagination, BookkeepingSelect, ResourceState } from "./bookkeeping-shared"
 import { JournalTaxCatalogContext, JournalTableContext, journalColumns, journalFeatures, type JournalSort } from "./journal-columns"
 import { OverlaySuspense } from "@/components/overlay-suspense"
-const JournalDrawer=onDemand(() => import("./journal-drawer").then((module) => module.JournalDrawer))
-const BookingCreateDrawer=onDemand(() => import("./booking-create-drawer").then((module) => module.BookingCreateDrawer))
+export const JournalDrawer=onDemand(() => import("./journal-drawer").then((module) => module.JournalDrawer))
+export const BookingCreateDrawer=onDemand(() => import("./booking-create-drawer").then((module) => module.BookingCreateDrawer))
 const PostingDialog=onDemand(() => import("./posting-dialog").then((module) => module.PostingDialog))
 import { formatMonth } from "@/lib/format"
 import { monthsPath, parsePeriodOverview, type PeriodOverview } from "@/lib/periods"

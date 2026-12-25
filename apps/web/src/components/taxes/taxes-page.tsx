@@ -15,9 +15,10 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { RefreshButton } from "@/components/refresh-button"
 import { formatDate, formatMinor } from "@/lib/format"
 import { filingState, filingSubmittedAt, kz83, type TaxMethod } from "@/lib/ustva"
-import { periodEnd, profileAt, vatMethodLabels, vatPeriodLabels } from "@/lib/company-tax"
+import { periodEnd, vatMethodLabels, vatPeriodLabels } from "@/lib/company-tax"
 import { reportsOf, useCompanyForm } from "@/lib/company-form"
 import { useCompanyProfile } from "@/lib/company-setup"
+import { returnStart } from "@/lib/tax-queries"
 import { AppropriationSection } from "./appropriation-section"
 import { BalanceSection } from "./balance-section"
 import { CapitalAccountsSection } from "./capital-accounts-section"
@@ -47,14 +48,6 @@ function periodLabel(period: string) {
   return `${quarter ? quarters[Number(quarter[1]) - 1] : months[Number(period.slice(5, 7)) - 1]} ${period.slice(0, 4)}`
 }
 
-/** Ended period that has to be reported next. Only 2026 has a checked form. */
-function lastEndedPeriod(today: string, monthly: boolean) {
-  const month = today < "2026-02-01" ? 1 : today >= "2027-01-01" ? 13 : Number(today.slice(5, 7))
-  return monthly
-    ? `2026-${String(Math.max(1, month - 1)).padStart(2, "0")}`
-    : `2026-Q${Math.max(1, Math.ceil(month / 3) - 1)}`
-}
-
 export function TaxesPage({ userId, initialYear, initialTab, initialPeriod, today }: { userId: string; initialYear: number; initialTab: ReportTab; initialPeriod: string | null; today: string }) {
   const urlFilters=useFilters()
   const [chosenTab, setTab] = useState<ReportTab>(initialTab)
@@ -71,12 +64,7 @@ export function TaxesPage({ userId, initialYear, initialTab, initialPeriod, toda
   // A link to a report the company does not have opens the one it has instead.
   const tab = shows[chosenTab] ? chosenTab : chosenTab === "balance" && shows.euer ? "euer" : chosenTab === "euer" && shows.balance ? "balance" : tabs[0]
   const profiles = company?.state.profiles ?? []
-  // Without a profile: accrual basis and quarters, as an assumption. A period
-  // before the first state uses that state, the page says from when it applies.
-  const date = periodEnd(chosenPeriod ?? lastEndedPeriod(today, false))
-  const profile = profileAt(profiles, date) ?? profiles.reduce<(typeof profiles)[number] | null>((first, item) => !first || item.valid_from < first.valid_from ? item : first, null)
-  const base = { method: profile?.vat_method ?? "soll", frequency: profile?.vat_period === "monthly" ? "month" : "quarter" } as const
-  const period = chosenPeriod ?? lastEndedPeriod(today, base.frequency === "month")
+  const { profile, base, period } = returnStart(profiles, today, chosenPeriod)
   const method = chosenMethod ?? base.method
   const [filingsRevision, setFilingsRevision] = useState(0)
   const [review, setReview] = useState<{ key: string; opener: HTMLElement } | null>(null)

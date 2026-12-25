@@ -22,6 +22,11 @@ export function useSession(): LiveSession {
 }
 
 export type SessionOwner = { userId: string; tenantId: string; sessionId: string }
+/** The confirmed sign-in of this page. Only inside `_app`, where there always is one. */
+export function useSignedIn(): SessionOwner {
+  const { userId, tenantId, sessionId } = useContext(CheckedSessionContext)?.owner ?? { userId: "", tenantId: "", sessionId: "" }
+  return useMemo(() => ({ userId, tenantId, sessionId }), [userId, tenantId, sessionId])
+}
 /** The confirmed owner of all data on this page; the same object as long as the sign-in stays the same. */
 export function useOwner(expectedUserId: string): SessionOwner | null {
   const { userId, tenantId, sessionId } = useContext(CheckedSessionContext)?.owner ?? {}

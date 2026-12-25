@@ -1,4 +1,4 @@
-import { onDemand } from "@/lib/on-demand"
+import { onDemand, useQuietWork } from "@/lib/on-demand"
 import { Suspense } from "react"
 import { OverlaySuspense } from "@/components/overlay-suspense"
 
@@ -77,6 +77,11 @@ import {
   type CopyInvoice,
 } from "./invoice-table-columns"
 import { type Invoice } from "@/lib/invoices"
+import { useQueryClient } from "@tanstack/react-query"
+import { dueRemindersQuery, remindersQuery, templatesQuery } from "@/lib/invoice-queries"
+import { contactsQuery, invoiceList, invoiceQuery, invoicesPath } from "@/lib/queries"
+import { preload } from "@/lib/resources"
+import { usePeek } from "@/lib/use-peek"
 import { copyFailure, copyOnce, type PendingCopies } from "@/lib/invoice-duplicate"
 
 const pageSize = 25
@@ -250,6 +255,19 @@ export function InvoicesPage({ userId, today, owner }: { userId: string; today: 
       toast.add({ title: "Gespeichert", type: "success", priority: "low", timeout: 5000 })
     setRevision((value) => value + 1)
   }
+  const client = useQueryClient()
+  useQuietWork([InvoiceDrawer.preload, TemplatesTab.preload, RemindersTab.preload, QuoteEditor.preload,
+    () => preload(client, contactsQuery(owner), invoiceList(invoicesPath("quote"), owner))])
+  const peek = usePeek("[data-invoice-id]", (row) => {
+    void InvoiceDrawer.preload()
+    preload(client, invoiceQuery(owner, row.dataset.invoiceId!), remindersQuery(owner, row.dataset.invoiceId!))
+  })
+  const ahead: Record<string, () => void> = {
+    quotes: () => preload(client, invoiceList(invoicesPath("quote"), owner)),
+    templates: () => { void TemplatesTab.preload(); preload(client, templatesQuery(owner), contactsQuery(owner)) },
+    reminders: () => { void RemindersTab.preload(); preload(client, dueRemindersQuery(owner), remindersQuery(owner)) },
+  }
+  const peekTab = usePeek("[data-tab]", (element) => ahead[element.dataset.tab!]?.())
   function finalFocus() { return document.getElementById("invoice-list-focus") }
   return (
     <div className="mx-auto flex w-full max-w-7xl flex-col gap-6 p-4 md:p-8">
@@ -284,9 +302,10 @@ export function InvoicesPage({ userId, today, owner }: { userId: string; today: 
             variant="line"
             className="w-max justify-start gap-4 px-0"
             aria-label="Rechnungsbereiche"
+            {...peekTab}
           >
             {invoiceTabs.map((item) => (
-              <TabsTrigger key={item.value} value={item.value}>
+              <TabsTrigger key={item.value} value={item.value} data-tab={item.value}>
                 {item.label}
               </TabsTrigger>
             ))}
@@ -461,10 +480,11 @@ export function InvoicesPage({ userId, today, owner }: { userId: string; today: 
                       </TableRow>
                     ))}
                   </TableHeader>
-                  <TableBody>
+                  <TableBody {...peek}>
                     {rows.map((row) => (
                       <TableRow
                         key={row.id}
+                        data-invoice-id={row.id}
                         className="cursor-pointer"
                         onClick={(event) => {
                           const target = event.target

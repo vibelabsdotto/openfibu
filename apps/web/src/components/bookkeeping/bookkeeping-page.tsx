@@ -2,8 +2,9 @@ import { onDemand, useQuietWork } from "@/lib/on-demand"
 import { useQueryClient } from "@tanstack/react-query"
 import { filingsQuery } from "@/components/taxes/use-filings"
 import { annualYearQuery } from "@/lib/closing-queries"
-import { assetsPath, bookkeepingQuery, journalPath, periodOverviewPath } from "@/lib/queries"
-import { preload } from "@/lib/resources"
+import { assetsPath, bookkeepingQuery, journalPath, lockPreviewPath, monthTaxPath, periodOverviewPath } from "@/lib/queries"
+import { berlinMonth, parsePeriodOverview } from "@/lib/periods"
+import { preload, queryOptions } from "@/lib/resources"
 import { usePeek } from "@/lib/use-peek"
 import { Suspense, useState } from "react"
 import { ClientOnly, useRouter } from "@tanstack/react-router"
@@ -14,7 +15,7 @@ import { type BookkeepingOwner } from "@/lib/bookkeeping-api"
 const AssetsTab = onDemand(() => import("./assets-tab").then((module) => module.AssetsTab))
 const ClosingTab = onDemand(() => import("./annual-closing").then((module) => module.ClosingTab))
 const MonthsTab = onDemand(() => import("./months-tab").then((module) => module.MonthsTab))
-import { JournalTab } from "./journal-tab"
+import { BookingCreateDrawer, JournalDrawer, JournalTab } from "./journal-tab"
 
 const tabLoading = (
   <div role="status" className="flex flex-col gap-3 rounded-xl border bg-background p-4">
@@ -52,7 +53,17 @@ export function BookkeepingPage({ owner, year }: { owner: BookkeepingOwner; year
     assets: () => { preload(client, bookkeepingQuery(owner, assetsPath({ year }))); return AssetsTab.preload() },
     closing: () => { preload(client, annualYearQuery(owner, null)); return ClosingTab.preload() },
   }
-  useQuietWork([ahead.months, ahead.assets, ahead.closing])
+  // The tax figures of each month are separate reads. One at a time is enough here.
+  async function monthFigures() {
+    const today = berlinMonth()
+    const months = parsePeriodOverview(await client.fetchQuery(queryOptions(bookkeepingQuery<unknown>(owner, periodOverviewPath))))
+      .filter((row) => row.period <= today && row.draft_count + row.posted_count + row.reversed_count > 0).slice(0, 12)
+    for (const row of months) {
+      await client.prefetchQuery(queryOptions(bookkeepingQuery(owner, monthTaxPath(row.period))))
+      if (!row.locked && row.draft_count > 0) await client.prefetchQuery(queryOptions(bookkeepingQuery(owner, lockPreviewPath(row.period))))
+    }
+  }
+  useQuietWork([JournalDrawer.preload, ahead.months, ahead.assets, ahead.closing, BookingCreateDrawer.preload, monthFigures])
   const peek = usePeek("[data-tab]", (element) => void ahead[element.dataset.tab!]?.())
   return (
     <div className="mx-auto flex w-full max-w-7xl flex-col gap-6 p-4 md:p-8">

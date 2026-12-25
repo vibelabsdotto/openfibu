@@ -1,5 +1,6 @@
 import {apiFetch} from "./changes"
 import { currentInvoiceOwner, type InvoiceOwner } from "@/lib/invoice-api"
+import type { ResourceQuery } from "@/lib/resources"
 import { confirmedRead } from "@/lib/session-check"
 import {
   isCompanyDataId, validateCompanyData,
@@ -64,6 +65,16 @@ export async function readCompanyData(kind: CompanyDataKind, id: string, owner: 
   const read = request(`/v1/${kind}/${encodeURIComponent(id)}`, signal)
   return validateCompanyData(kind, await confirmedRead(read, ownerCheck(owner, signal)), id)
 }
+
+/** One contact or product as a form opens it. */
+export const companyRecordQuery = (kind: CompanyDataKind, owner: CompanyDataOwner, id: string): ResourceQuery<CompanyDataRecord> => ({
+  queryKey: ["company", owner, `/v1/${kind}/${encodeURIComponent(id)}`],
+  load: (signal) => readCompanyData(kind, id, owner, signal),
+})
+export const companyLogoQuery = (owner: CompanyDataOwner, id: string, reference: string): ResourceQuery<Blob> => ({
+  queryKey: ["company", owner, reference, `/v1/contacts/${encodeURIComponent(id)}/logo`],
+  load: (signal) => readCompanyLogo(id, owner, signal),
+})
 
 /** The API guards both writes. A create carries the form's retry key: sending
  * it again returns the entry created first. An update carries the version the

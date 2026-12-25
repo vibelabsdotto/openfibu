@@ -1,11 +1,13 @@
 "use client"
 
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useEffect, useMemo, useRef } from "react"
+import { useQuery } from "@tanstack/react-query"
+import { queryOptions, rarelyChanged } from "@/lib/resources"
 import { ImageIcon, UploadIcon, XIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { FieldDescription, FieldLegend, FieldSet } from "@/components/ui/field"
 import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@/components/ui/item"
-import { CompanyDataApiError, companyDataError, readCompanyLogo, type CompanyDataOwner } from "@/lib/company-data-api"
+import { CompanyDataApiError, companyDataError, companyLogoQuery, type CompanyDataOwner } from "@/lib/company-data-api"
 import type { Contact } from "@/lib/company-data"
 
 const formats = "PNG oder JPEG. Größere PNGs verkleinert die App."
@@ -28,40 +30,25 @@ export function EditorLogo({ contact, owner, disabled, dirty, file, onFileChange
   /** Reports whether the stored logo file could be read. */
   onAvailable?: (state: LogoState) => void
 }) {
-  const [preview, setPreview] = useState<{ url: string; id: string; reference: string } | null>(null)
-  const [error, setError] = useState<{ message: string; state: LogoState } | null>(null)
   const input = useRef<HTMLInputElement>(null)
   const id = contact?.id
   const reference = contact?.company_details?.logo_path ?? ""
   const canUpload = contact?.entity_type === "company" && contact.types.includes("own")
-  useEffect(() => {
-    if (!id || !reference) return
-    const controller = new AbortController()
-    let active = true
-    let objectUrl: string | undefined
-    readCompanyLogo(id, owner, AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]))
-      .then((blob) => {
-        if (!active) return
-        objectUrl = URL.createObjectURL(blob)
-        setPreview({ url: objectUrl, id, reference })
-        setError(null)
-        onAvailable?.("ok")
-      }).catch((cause) => {
-        if (!active) return
-        const state = logoState(cause)
-        setError({ message: companyDataError(cause), state })
-        onAvailable?.(state)
-      })
-    return () => { active = false; controller.abort(); if (objectUrl) URL.revokeObjectURL(objectUrl) }
-  }, [id, reference, owner, onAvailable])
-  const current = preview && preview.id === id && preview.reference === reference ? preview : null
+  const { data: blob, error: failure } = useQuery({
+    ...queryOptions(companyLogoQuery(owner, id ?? "", reference)), staleTime: rarelyChanged, enabled: !!id && !!reference,
+  })
+  const state: LogoState | null = failure ? logoState(failure) : blob ? "ok" : null
+  useEffect(() => { if (state) onAvailable?.(state) }, [state, onAvailable])
+  const stored = useMemo(() => blob ? URL.createObjectURL(blob) : null, [blob])
+  useEffect(() => () => { if (stored) URL.revokeObjectURL(stored) }, [stored])
+  const current = failure ? null : stored
   // Show the chosen file itself, not the stored logo it would replace.
   const selected = useMemo(() => file ? URL.createObjectURL(file) : null, [file])
   useEffect(() => () => { if (selected) URL.revokeObjectURL(selected) }, [selected])
   const blocked = disabled || dirty
   // A stored reference without a readable file is a missing logo, not two states.
-  const missing = !!reference && !current && error?.state === "unreadable"
-  const unchecked = !!reference && !current && error?.state === "unknown"
+  const missing = !!reference && !current && state === "unreadable"
+  const unchecked = !!reference && !current && state === "unknown"
   return <FieldSet disabled={disabled}>
     <FieldLegend>Logo</FieldLegend>
     <FieldDescription>Erscheint oben rechts auf deinen Rechnungs-PDFs.</FieldDescription>
@@ -70,7 +57,7 @@ export function EditorLogo({ contact, owner, disabled, dirty, file, onFileChange
         {selected
           ? <img src={selected} alt="Ausgewähltes Logo" width={240} height={120} className="size-full object-contain object-left" />
           : current
-          ? <img src={current.url} alt={`Gespeichertes Logo von ${contact?.display_name ?? "Unternehmen"}`} width={240} height={120} className="size-full object-contain object-left" />
+          ? <img src={current} alt={`Gespeichertes Logo von ${contact?.display_name ?? "Unternehmen"}`} width={240} height={120} className="size-full object-contain object-left" />
           : <ImageIcon className="mx-auto text-muted-foreground" aria-hidden />}
       </ItemMedia>
       <ItemContent className="min-w-48">
@@ -80,7 +67,7 @@ export function EditorLogo({ contact, owner, disabled, dirty, file, onFileChange
             : file ? "Lade das Logo hoch oder verwirf die Auswahl, bevor du weitere Angaben speicherst."
             : dirty ? "Speichere zuerst deine Änderungen, dann kannst du das Logo hochladen."
             : missing ? `Ohne lesbares Logo lässt sich keine Rechnung ausstellen. Bitte neu hochladen. ${formats}`
-            : unchecked ? `${error?.message} Lade die Seite neu, um das Logo zu prüfen.`
+            : unchecked ? `${companyDataError(failure)} Lade die Seite neu, um das Logo zu prüfen.`
             : formats}
         </ItemDescription>
         {uploadError && <ItemDescription role="alert" className="text-destructive">{uploadError}{retry && " Erneut hochladen speichert dasselbe Bild noch einmal."}</ItemDescription>}

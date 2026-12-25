@@ -1,4 +1,4 @@
-import { onDemand } from "@/lib/on-demand"
+import { onDemand, useQuietWork } from "@/lib/on-demand"
 import { Suspense } from "react"
 import { useResource } from "@/lib/resources"
 import {confirmedRead} from "@/lib/session-check"
@@ -101,6 +101,7 @@ export function TransactionsPage({ userId, today }: { userId: string; today: str
     const text = query.toString()
     void router.navigate({href:text ? `${pathname}?${text}` : pathname,replace:true,resetScroll:false})
   }
+  useQuietWork([TransactionDrawer.preload])
   const setTab = (value: string) => navigate({ tab: value === "transactions" ? null : value, id: null, import: null,connection:null })
   const [selection, setSelection] = useState<{ id: string; opener: HTMLElement; ownerKey: string; intent?: "document" } | null>(null)
   // Ein Link aus dem Drawer auf einen anderen Tab (etwa „Zum Bankabruf“) schließt den Drawer.

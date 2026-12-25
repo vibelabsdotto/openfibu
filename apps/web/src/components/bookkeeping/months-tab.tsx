@@ -18,6 +18,7 @@ import { ResourceState } from "./bookkeeping-shared"
 import { useMonthTax } from "./month-figures"
 import { PeriodLockDialog } from "./period-lock-dialog"
 import { PeriodUnlockDrawer } from "./period-unlock-drawer"
+import { lockPreviewPath, periodOverviewPath } from "@/lib/queries"
 import { useBookkeepingResource } from "./use-bookkeeping-resource"
 
 const bookings = (row: PeriodOverview) => row.draft_count + row.posted_count + row.reversed_count
@@ -43,7 +44,7 @@ function MonthRow({ owner, row, revision, filings, onOpen }: { owner: Bookkeepin
   const hasBookings = bookings(row) > 0
   const filing = reported(filings, row.period)
   const { tax, loading } = useMonthTax(owner, hasBookings ? row.period : null, revision)
-  const preview = useBookkeepingResource<LockPreview>(owner, !row.locked && row.draft_count > 0 ? `/v1/periods/${encodeURIComponent(row.period)}/lock-preview` : null, revision)
+  const preview = useBookkeepingResource<LockPreview>(owner, !row.locked && row.draft_count > 0 ? lockPreviewPath(row.period) : null, revision)
   const blockers = Array.isArray(preview.data?.blocking_issues) ? preview.data.blocking_issues.length : null
   const latest = row.history[0]
   const remark = latest?.reason ? `${latest.action === "unlock" ? "Entsperrt" : "Gesperrt"}: ${latest.reason}` : row.note
@@ -66,7 +67,7 @@ function MonthRow({ owner, row, revision, filings, onOpen }: { owner: Bookkeepin
     <TableCell className="hidden text-right tabular-nums sm:table-cell">{row.draft_count || EMPTY}</TableCell>
     <TableCell className="hidden text-right tabular-nums md:table-cell">{row.posted_count + row.reversed_count || EMPTY}</TableCell>
     <TableCell className="hidden text-right tabular-nums md:table-cell">{hasBookings ? formatMinor(row.total_amount) : EMPTY}</TableCell>
-    <TableCell className="text-right tabular-nums">{!hasBookings ? EMPTY : tax ? <span className="flex flex-col items-end">{formatMinor(tax.due)}{tax.draftCount > 0 && <span className="text-xs text-muted-foreground">davon {formatMinor(tax.draftDue)} aus Entwürfen</span>}</span> : loading ? <Skeleton className="ml-auto h-4 w-20" /> : EMPTY}</TableCell>
+    <TableCell className="text-right tabular-nums">{!hasBookings ? EMPTY : tax ? <span className="flex flex-col items-end">{formatMinor(tax.due)}{tax.draftCount > 0 && <span className="text-xs text-muted-foreground">davon {formatMinor(tax.draftDue)} aus Entwürfen</span>}</span> : loading ? <span className="flex flex-col items-end"><Skeleton className="my-0.5 h-4 w-20" />{row.draft_count > 0 && <Skeleton className="my-0.5 h-3 w-48" />}</span> : EMPTY}</TableCell>
     <TableCell className="hidden text-right md:table-cell">{row.locked || row.draft_count === 0 ? EMPTY : blockers === null ? preview.loading ? <Skeleton className="ml-auto h-4 w-8" /> : EMPTY : blockers > 0 ? <Badge variant="destructive">{blockers}</Badge> : <span className="text-muted-foreground">Keine</span>}</TableCell>
   </TableRow>
 }
@@ -75,7 +76,7 @@ function MonthRow({ owner, row, revision, filings, onOpen }: { owner: Bookkeepin
 export function MonthsTab({ owner, month, onMonth }: { owner: BookkeepingOwner; month: string | null; onMonth: (period: string | null) => void }) {
   const [revision, setRevision] = useState(0)
   const [opener, setOpener] = useState<HTMLElement | null>(null)
-  const resource = useBookkeepingResource<unknown>(owner, "/v1/periods/overview", revision)
+  const resource = useBookkeepingResource<unknown>(owner, periodOverviewPath, revision)
   const reports = useFilings(owner.userId, revision)
   let rows: PeriodOverview[] | null = null
   let parseError: string | null = null

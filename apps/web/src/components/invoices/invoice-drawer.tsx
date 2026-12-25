@@ -768,8 +768,8 @@ export function InvoiceDrawer({
                 <InvoiceOptionalSection title="Gespeicherte Angaben" summary="Anschriften, Steuernummern, Zahlungsziel und Texte wie im Original" forceOpen={false}>
                   <InvoiceRetainedDetails invoice={invoice} />
                 </InvoiceOptionalSection>
-                {invoice.document_type === "invoice" && invoice.status !== "draft" && (
-                  <InvoiceReminderHistory invoiceId={invoice.id} revision={reminderRevision} onSentCount={setRemindersSent} />
+                {owner && invoice.document_type === "invoice" && invoice.status !== "draft" && (
+                  <InvoiceReminderHistory owner={owner} invoiceId={invoice.id} revision={reminderRevision} onSentCount={setRemindersSent} />
                 )}
                 {invoice.document_type === "invoice" && invoice.status !== "draft" && <>
                   <TaxSupplementPanel

@@ -15,7 +15,9 @@ import { rankReceiptCandidates, receiptFacts, type BankTransactionDetail, type B
 import { counterpartyLabel } from "@/lib/banking-display"
 import { type BookkeepingOwner } from "@/lib/bookkeeping-api"
 import { bookingText } from "@/lib/booking-labels"
-import { confirmDocumentWrite, documentError, linkDocument, listDocuments, pendingDocumentWrite, type DocumentWrite } from "@/lib/document-api"
+import { documentsQuery } from "@/lib/queries"
+import { useResourceQuery } from "@/lib/resources"
+import { confirmDocumentWrite, documentError, linkDocument, pendingDocumentWrite, type DocumentWrite } from "@/lib/document-api"
 import { documentAmountLabel, documentDate, firstLine, hasDocumentOriginal, type DocumentRecord } from "@/lib/documents"
 import { formatDate } from "@/lib/format"
 import { formatMoney } from "@/lib/invoices"
@@ -57,31 +59,20 @@ export function PaymentDocumentForm({ owner, row, opener, onSaved, onClosed }: {
   const payments = paymentsWithoutReceipt(row)
   const [entryId, setEntryId] = useState<string | null>(null)
   const entry = payments.find((item) => item.id === (entryId ?? (payments.length === 1 ? payments[0].id : null))) ?? null
-  const [docs, setDocs] = useState<{ list?: DocumentRecord[]; error?: string }>({})
-  const [revision, setRevision] = useState(0)
+  const docs = useResourceQuery(documentsQuery(owner), documentError)
+  const documents = docs.data?.documents
   const [docId, setDocId] = useState<string | null>(null)
   const [showAll, setShowAll] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [pending, setPending] = useState(() => readPending(owner))
   const action = useRef<AbortController | null>(null)
-  const { userId, tenantId } = owner
 
-  useEffect(() => {
-    const controller = new AbortController()
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30000)])
-    void listDocuments(userId, signal).then((result) => {
-      if (controller.signal.aborted) return
-      if (result.owner.userId !== userId || result.owner.tenantId !== tenantId) throw new Error("Konto oder Unternehmen gewechselt. Bitte die Seite neu laden.")
-      setDocs({ list: result.documents })
-    }).catch((cause) => { if (!controller.signal.aborted) setDocs({ error: documentError(cause) }) })
-    return () => controller.abort()
-  }, [userId, tenantId, revision])
   useEffect(() => () => action.current?.abort(), [])
 
   // Passende zuerst: Belegbetrag zur Zahlung (nur gleiche Währung), dann Gegenpartei und Datum.
   const target = { amount: entry?.amount ?? row.amount, date: row.booking_date, counterparty: counterpartyLabel(row), currency: entry?.currency ?? row.currency }
-  const candidates = (docs.list ?? []).filter((doc) => doc.kind === "document" && !doc.archived && hasDocumentOriginal(doc) && !(entry && doc.links.some((link) => link.type === "booking" && link.id === entry.id)))
+  const candidates = (documents ?? []).filter((doc) => doc.kind === "document" && !doc.archived && hasDocumentOriginal(doc) && !(entry && doc.links.some((link) => link.type === "booking" && link.id === entry.id)))
   // Ohne Belegbeträge zählt zusätzlich: Eine Rechnung, die schon an ihrer
   // Aufwandsbuchung hängt, ist eher die gesuchte als ein loser Zahlungsbeleg.
   const byFit = rankReceiptCandidates(candidates, target)
@@ -128,7 +119,7 @@ export function PaymentDocumentForm({ owner, row, opener, onSaved, onClosed }: {
         onSaved()
       } else {
         toast.add({ title: "Gespeicherten Stand bestätigt", type: "success", timeout: 5000 })
-        setRevision((value) => value + 1)
+        docs.reload()
       }
     })
   }
@@ -160,8 +151,8 @@ export function PaymentDocumentForm({ owner, row, opener, onSaved, onClosed }: {
       <FieldSet>
         <FieldLegend variant="label">Rechnungsbeleg</FieldLegend>
         <FieldDescription>Belege mit gleichem oder nahem Betrag stehen oben, Belege in anderer Währung nach Datum. Es entsteht keine neue Buchung.</FieldDescription>
-        {!docs.list && !docs.error ? <Skeleton className="h-24 w-full" />
-          : docs.error ? <Alert variant="destructive"><AlertTitle>Belege nicht geladen</AlertTitle><AlertDescription>{docs.error}<Button variant="outline" className="w-fit" onClick={() => { setDocs({}); setRevision((value) => value + 1) }}>Erneut laden</Button></AlertDescription></Alert>
+        {docs.loading ? <Skeleton className="h-24 w-full" />
+          : docs.error ? <Alert variant="destructive"><AlertTitle>Belege nicht geladen</AlertTitle><AlertDescription>{docs.error}<Button variant="outline" className="w-fit" onClick={docs.reload}>Erneut laden</Button></AlertDescription></Alert>
             : !ranked.length ? <p className="text-sm text-muted-foreground">Keine Belege vorhanden. Lade die Rechnung unter Belege hoch.</p>
               : <RadioGroup value={docId ?? ""} onValueChange={(next) => { setDocId(String(next)); setError(null) }} disabled={busy || blocked || !entry}>
                 {listed.map((fit) => {

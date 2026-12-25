@@ -61,32 +61,43 @@ function useIsApplePlatform() {
   )
 }
 
-/** Loads the code of the main pages once the open page has its data, so a click only waits for data. */
-function useIdlePages() {
+/**
+ * Gets the main pages ready, code and data, one after another while nothing
+ * else loads. A write makes some of the data outdated: it is read again soon
+ * after, so a click shows the new state and not the old one first.
+ */
+function useIdlePages(hrefs: string) {
   const router = useRouter()
   const queryClient = useQueryClient()
   React.useEffect(() => {
-    const pages = navigation.map((item) => router.routesByPath[item.href])
-    let stopped = false
-    const next = async () => {
-      while (!stopped && pages.length) {
-        await new Promise((resolve) => setTimeout(resolve, 100))
-        // A chunk that fails here is requested again by the click.
-        if (!queryClient.isFetching()) await router.loadRouteChunk(pages.shift()!)?.catch(() => undefined)
-      }
+    let waiting: string[] = []
+    let timer: ReturnType<typeof setTimeout>
+    const step = async () => {
+      // What fails here is requested again by the click.
+      if (!queryClient.isFetching()) await router.preloadRoute({ to: waiting.shift() as "/" }).catch(() => undefined)
+      if (waiting.length) timer = setTimeout(step, 100)
     }
-    if (document.readyState === "complete") void next()
-    else window.addEventListener("load", next, { once: true })
+    const start = (delay: number) => {
+      clearTimeout(timer)
+      waiting = hrefs.split(" ")
+      timer = setTimeout(step, delay)
+    }
+    const first = () => start(100)
+    const again = () => start(1000)
+    if (document.readyState === "complete") first()
+    else window.addEventListener("load", first, { once: true })
+    window.addEventListener("openfibu:change", again)
     return () => {
-      stopped = true
-      window.removeEventListener("load", next)
+      waiting = []
+      clearTimeout(timer)
+      window.removeEventListener("load", first)
+      window.removeEventListener("openfibu:change", again)
     }
-  }, [router, queryClient])
+  }, [router, queryClient, hrefs])
 }
 
 export function AppSidebar({ user, ...props }: React.ComponentProps<typeof Sidebar> & { user: SessionUser }) {
   const pathname = usePathname()
-  useIdlePages()
   const company = useCompanyForm(user.id)
   const items = [
     ...navigation,
@@ -96,6 +107,7 @@ export function AppSidebar({ user, ...props }: React.ComponentProps<typeof Sideb
     ...(company?.memberRole ? [{ href: "/members", label: company.memberRole.label_plural, icon: UsersIcon }] : []),
     ...(company?.publicBody ? [{ href: "/public-business", label: "Betrieb", icon: LandmarkIcon }] : []),
   ]
+  useIdlePages([...new Set(items.map((item) => item.href)), "/settings/company"].join(" "))
   const { state, isMobile, openMobile, setOpenMobile } = useSidebar()
   const apple = useIsApplePlatform()
   const collapsed = !isMobile && state === "collapsed"
