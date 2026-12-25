@@ -9,7 +9,8 @@ import {
   type TaxIssue,
 } from '../common/tax-cases';
 import { tenantId } from '../common/tenant';
-import { inspectNoVatPurchase, taxComponentsValid } from './no-vat-purchase';
+import { textArray } from '../common/sql-arrays';
+import { inspectNoVatPurchases, taxComponentsValid } from './no-vat-purchase';
 import {
   assertWorkflowRecordActive,
   workflowRecordFilter,
@@ -56,16 +57,20 @@ const blocked = (error: string, blocking_issues?: TaxIssue[]): never => {
   });
 };
 
-async function readSource(tx: DbExecutor, tenant: string, id: string) {
+async function readSources(
+  tx: DbExecutor,
+  tenant: string,
+  ids: readonly string[],
+) {
   const result =
     await tx.execute(sql`select b.*,a.number as coa_number,a.framework as coa_framework,
     c.number as counter_coa_number,c.framework as counter_coa_framework
     from bookings b left join chart_of_accounts a on a.tenant_id=b.tenant_id and a.id=b.coa_id
     left join chart_of_accounts c on c.tenant_id=b.tenant_id and c.id=b.counter_coa_id
-    where b.tenant_id=${tenant} and b.id=${id}::uuid`);
-  const row = result.rows[0] as Source | undefined;
-  if (!row) throw new NotFoundException({ error: 'not_found' });
-  return row;
+    where b.tenant_id=${tenant} and b.id=any(${textArray(ids)}::uuid[])`);
+  if (result.rows.length !== ids.length)
+    throw new NotFoundException({ error: 'not_found' });
+  return result.rows as Source[];
 }
 
 /** Read-only, no locks and no guessed accounts. Only the persisted same-tenant
@@ -78,60 +83,91 @@ export async function inspectTaxComponents(
   source: Source,
 ): Promise<TaxComponentInspection> {
   await assertWorkflowRecordActive(tx, 'booking', source.id);
-  const row = await readSource(tx, tenant, source.id);
-  if (row.posting_kind === 'manual-tax' || row.tax_source_booking_id != null)
-    return {
-      components: [],
-      blocking_issues: [
-        {
-          code: 'tax_component_source_invalid',
-          message:
-            'Eine Steuerkomponente darf nicht selbst als Nettoquelle festgeschrieben werden.',
-        },
-      ],
-    };
-  if (
-    !['manual', 'import'].includes(String(row.posting_kind)) ||
-    !CORE.has(String(row.tax_category))
-  )
-    return { components: [], blocking_issues: [] };
-  const fields = {
-    ...row,
-    amount: Number(row.amount),
-    tax_amount: Number(row.tax_amount),
-    tax_rate: nullableNumber(row.tax_rate),
-    input_tax_deduction_percent: nullableNumber(
-      row.input_tax_deduction_percent,
-    ),
-    booking_date: day(row.booking_date),
-    tax_date: row.tax_date == null ? null : day(row.tax_date),
-  } as unknown as TaxCaseRow; // Raw SQL fields are validated by taxCaseIssues below.
-  const noVat = await inspectNoVatPurchase(tx, tenant, row);
-  if (noVat) return noVat;
-  const blocking_issues = taxCaseIssues(fields, 'posting');
+  const [inspection] = (
+    await inspectActiveTaxComponents(tx, tenant, [source.id])
+  ).values();
+  return inspection;
+}
+
+/** The same decision for many bookings the caller already knows to be active. */
+export async function inspectActiveTaxComponents(
+  tx: DbExecutor,
+  tenant: string,
+  ids: readonly string[],
+): Promise<Map<string, TaxComponentInspection>> {
+  const inspections = new Map<string, TaxComponentInspection>();
+  if (!ids.length) return inspections;
+  const rows: Source[] = [];
+  for (const row of await readSources(tx, tenant, ids)) {
+    if (row.posting_kind === 'manual-tax' || row.tax_source_booking_id != null)
+      inspections.set(row.id, {
+        components: [],
+        blocking_issues: [
+          {
+            code: 'tax_component_source_invalid',
+            message:
+              'Eine Steuerkomponente darf nicht selbst als Nettoquelle festgeschrieben werden.',
+          },
+        ],
+      });
+    else if (
+      !['manual', 'import'].includes(String(row.posting_kind)) ||
+      !CORE.has(String(row.tax_category))
+    )
+      inspections.set(row.id, { components: [], blocking_issues: [] });
+    else rows.push(row);
+  }
+  const noVat = await inspectNoVatPurchases(tx, tenant, rows);
+  const planned = rows.filter((row, index) => {
+    const plan = noVat[index];
+    if (plan) inspections.set(row.id, plan);
+    return !plan;
+  });
+  if (!planned.length) return inspections;
   // The SQL calculator is also used by the deferred guard, so account direction,
   // minor-unit rounding and component cardinality cannot diverge between writers.
   const result =
-    await tx.execute(sql`select booking_tax_component_plan(b) as plan
-    from bookings b where b.tenant_id=${tenant} and b.id=${source.id}::uuid`);
-  const plan = (result.rows[0] as { plan: TaxComponentInspection } | undefined)
-    ?.plan;
-  if (!plan) throw new NotFoundException({ error: 'not_found' });
-  for (const issue of plan.blocking_issues)
-    if (!blocking_issues.some((existing) => existing.code === issue.code))
-      blocking_issues.push(issue);
-  if (
-    plan.components.some((component) => !Number.isSafeInteger(component.amount))
-  )
-    blocking_issues.push({
-      code: 'unsafe_money_amount',
-      message:
-        'Der Steuerkomponentenbetrag ist keine sichere Minor-Unit-Ganzzahl.',
+    await tx.execute(sql`select b.id,booking_tax_component_plan(b) as plan
+    from bookings b where b.tenant_id=${tenant} and b.id=any(${textArray(planned.map((row) => row.id))}::uuid[])`);
+  const plans = new Map(
+    (result.rows as Array<{ id: string; plan: TaxComponentInspection }>).map(
+      ({ id, plan }) => [id, plan],
+    ),
+  );
+  for (const row of planned) {
+    const fields = {
+      ...row,
+      amount: Number(row.amount),
+      tax_amount: Number(row.tax_amount),
+      tax_rate: nullableNumber(row.tax_rate),
+      input_tax_deduction_percent: nullableNumber(
+        row.input_tax_deduction_percent,
+      ),
+      booking_date: day(row.booking_date),
+      tax_date: row.tax_date == null ? null : day(row.tax_date),
+    } as unknown as TaxCaseRow; // Raw SQL fields are validated by taxCaseIssues below.
+    const blocking_issues = taxCaseIssues(fields, 'posting');
+    const plan = plans.get(row.id);
+    if (!plan) throw new NotFoundException({ error: 'not_found' });
+    for (const issue of plan.blocking_issues)
+      if (!blocking_issues.some((existing) => existing.code === issue.code))
+        blocking_issues.push(issue);
+    if (
+      plan.components.some(
+        (component) => !Number.isSafeInteger(component.amount),
+      )
+    )
+      blocking_issues.push({
+        code: 'unsafe_money_amount',
+        message:
+          'Der Steuerkomponentenbetrag ist keine sichere Minor-Unit-Ganzzahl.',
+      });
+    inspections.set(row.id, {
+      components: blocking_issues.length ? [] : plan.components,
+      blocking_issues,
     });
-  return {
-    components: blocking_issues.length ? [] : plan.components,
-    blocking_issues,
-  };
+  }
+  return inspections;
 }
 
 /** Preview-only: accept a draft source whose lock-time component plan is clean.
@@ -220,7 +256,7 @@ export async function writeTaxComponents(
   await tx.execute(
     sql`select id from bookings where tenant_id=${tenant} and id=${sourceId}::uuid for update`,
   );
-  const source = await readSource(tx, tenant, sourceId);
+  const [source] = await readSources(tx, tenant, [sourceId]);
   const inspection = await inspectTaxComponents(tx, tenant, source);
   if (inspection.blocking_issues.length)
     blocked('tax_components_blocked', inspection.blocking_issues);

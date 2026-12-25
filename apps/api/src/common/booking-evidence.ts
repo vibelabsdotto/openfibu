@@ -9,6 +9,7 @@ import { sql } from 'drizzle-orm';
 import { createHash, randomUUID } from 'node:crypto';
 import { readDocumentOriginal } from '../documents/document-storage';
 import { currentTenant } from './tenant';
+import { textArray } from './sql-arrays';
 import { ordinaryAdvanceEvidence } from './invoice-source-evidence';
 import { journalRows } from '../bookings/journal-read';
 
@@ -85,43 +86,81 @@ export async function inspectBookingEvidence(
   tenant: string,
   originDocumentIds: string[] = [],
 ): Promise<BookingEvidenceInspection> {
+  const found = await inspectBookingEvidences(
+    tx,
+    tenant,
+    new Map([[bookingId, originDocumentIds]]),
+  );
+  return found.get(bookingId)!;
+}
+
+/** Same decision for many bookings (id to origin document IDs) in four queries.
+ * `readable` remembers which originals passed the byte check, so a statement
+ * shared by many bank rows is read once. */
+export async function inspectBookingEvidences(
+  tx: BookingEvidenceDb,
+  tenant: string,
+  requests: ReadonlyMap<string, readonly string[]>,
+  readable = new Map<string, boolean>(),
+): Promise<Map<string, BookingEvidenceInspection>> {
+  const inspections = new Map<string, BookingEvidenceInspection>();
+  const ids = [...requests.keys()];
+  if (!ids.length) return inspections;
+  const selected = sql`${textArray(ids)}::uuid[]`;
   const state =
-    await tx.execute(sql`select booking_evidence_status(b) as status,
-    booking_evidence_snapshot(b) as snapshot from bookings b where tenant_id=${tenant} and id=${bookingId}`);
-  const row = state.rows[0] as
-    { status: string; snapshot: unknown } | undefined;
-  if (!row) throw new NotFoundException({ error: 'not_found' });
-  if (
-    row.status === 'missing' &&
-    (await ordinaryAdvanceEvidence(tx, tenant, bookingId)).has(bookingId)
-  )
-    row.status = 'generated_source';
+    await tx.execute(sql`select b.id,booking_evidence_status(b) as status,
+    booking_evidence_snapshot(b) as snapshot from bookings b where tenant_id=${tenant} and id=any(${selected})`);
+  const states = new Map(
+    (
+      state.rows as Array<{ id: string; status: string; snapshot: unknown }>
+    ).map(({ id, ...row }) => [id, row]),
+  );
+  const missing = [...states].flatMap(([id, row]) =>
+    row.status === 'missing' ? [id] : [],
+  );
+  if (missing.length)
+    for (const id of (
+      await ordinaryAdvanceEvidence(tx, tenant, missing)
+    ).keys())
+      states.get(id)!.status = 'generated_source';
   const reviewRows =
-    await tx.execute(sql`select id,kind,document_id,document_sha256,document_bytes,
+    await tx.execute(sql`select booking_id,id,kind,document_id,document_sha256,document_bytes,
     booking_snapshot,reason,no_input_vat,reviewed_by,reviewed_at from booking_evidence
-    where tenant_id=${tenant} and booking_id=${bookingId} order by id`);
-  const reviews = reviewRows.rows;
-  const documents =
-    await tx.execute(sql`select d.id,d.path,d.content_sha256,d.bytes,
+    where tenant_id=${tenant} and booking_id=any(${selected}) order by id`);
+  const reviews = new Map<string, unknown[]>();
+  for (const { booking_id, ...review } of reviewRows.rows as Array<
+    Record<string, unknown> & { booking_id: string }
+  >)
+    reviews.set(booking_id, [...(reviews.get(booking_id) ?? []), review]);
+  const origins = [...requests].flatMap(([id, documents]) =>
+    documents.map((document) => [id, document]),
+  );
+  const documentRows = await tx.execute(sql`with wanted as (
+      select booking_id,document_id from booking_documents
+        where tenant_id=${tenant} and booking_id=any(${selected})
+      union select * from unnest(${textArray(origins.map(([id]) => id))}::uuid[],${textArray(origins.map(([, document]) => document))}::uuid[]))
+    select w.booking_id,d.id,d.path,d.content_sha256,d.bytes,
     exists(select 1 from booking_evidence e join bookings b on b.tenant_id=e.tenant_id and b.id=e.booking_id
-      where e.tenant_id=${tenant} and e.booking_id=${bookingId} and e.document_id=d.id
+      where e.tenant_id=${tenant} and e.booking_id=w.booking_id and e.document_id=d.id
       and e.kind in ('original','internal_exception') and e.booking_snapshot=booking_evidence_snapshot(b)
       and booking_evidence_valid(e)) as reviewed,
     exists(select 1 from booking_evidence e where e.tenant_id=${tenant}
       and e.document_id=d.id and e.kind='internal_exception') as internal
-    from documents d where d.tenant_id=${tenant} and d.kind<>'invoice_attachment' and (
-      exists(select 1 from booking_documents l where l.tenant_id=d.tenant_id and l.document_id=d.id and l.booking_id=${bookingId})
-      or d.id=any(ARRAY[${sql.join(
-        originDocumentIds.map((id) => sql`${id}::uuid`),
-        sql`, `,
-      )}]::uuid[]))
+    from wanted w join documents d on d.tenant_id=${tenant} and d.id=w.document_id
+      and d.kind<>'invoice_attachment'
     order by d.id`);
-  const originals: BookingEvidenceInspection['originals'] = [];
-  let reviewed = false;
-  let candidate: string | null = null;
-  for (const doc of documents.rows as Array<
-    DocumentRow & { reviewed: boolean; internal: boolean }
+  const documents = new Map<
+    string,
+    Array<DocumentRow & { reviewed: boolean; internal: boolean }>
+  >();
+  for (const doc of documentRows.rows as Array<
+    DocumentRow & { booking_id: string; reviewed: boolean; internal: boolean }
   >) {
+    documents.set(doc.booking_id, [
+      ...(documents.get(doc.booking_id) ?? []),
+      doc,
+    ]);
+    if (readable.has(doc.id)) continue;
     let valid = false;
     try {
       await readBookingOriginal(doc, tenant);
@@ -129,24 +168,41 @@ export async function inspectBookingEvidence(
     } catch (error) {
       if (!(error instanceof ConflictException)) throw error;
     }
-    originals.push({
-      id: doc.id,
-      hash: doc.content_sha256,
-      bytes: Number(doc.bytes),
-      valid,
-    });
-    if (valid && doc.reviewed) reviewed = true;
-    if (valid && !doc.internal && candidate === null) candidate = doc.id;
+    readable.set(doc.id, valid);
   }
-  if (row.status === 'generated_source' || reviewed)
-    return { ...row, record_document_id: null, originals, reviews };
-  return {
-    ...row,
-    status: candidate ? 'original_available' : 'missing',
-    record_document_id: candidate,
-    originals,
-    reviews,
-  };
+  for (const requested of ids) {
+    const id = requested.toLowerCase();
+    const row = states.get(id);
+    if (!row) throw new NotFoundException({ error: 'not_found' });
+    const linked = (documents.get(id) ?? []).map((doc) => ({
+      ...doc,
+      valid: readable.get(doc.id) === true,
+    }));
+    const shared = {
+      ...row,
+      originals: linked.map((doc) => ({
+        id: doc.id,
+        hash: doc.content_sha256,
+        bytes: Number(doc.bytes),
+        valid: doc.valid,
+      })),
+      reviews: reviews.get(id) ?? [],
+    };
+    const candidate =
+      linked.find((doc) => doc.valid && !doc.internal)?.id ?? null;
+    inspections.set(
+      requested,
+      row.status === 'generated_source' ||
+        linked.some((doc) => doc.valid && doc.reviewed)
+        ? { ...shared, record_document_id: null }
+        : {
+            ...shared,
+            status: candidate ? 'original_available' : 'missing',
+            record_document_id: candidate,
+          },
+    );
+  }
+  return inspections;
 }
 export interface BookingCapturePolicy extends BookingCapturePolicyInput {
   id: string;
@@ -282,23 +338,27 @@ export async function evidenceReadyAtPosting(
 ): Promise<Map<string, string>> {
   const ready = new Map<string, string>();
   if (!ids.length) return ready;
-  // Journal rows exist for entries only; bank heads carry their bank original
-  // as directly linked document.
-  const origins = new Map(
-    (await journalRows(tx, tenant, ids)).map((row) => [
-      row.id,
-      row.documents.map((d) => d.id),
-    ]),
-  );
-  for (const id of ids) {
-    const check = await inspectBookingEvidence(
-      tx,
-      id,
-      tenant,
-      origins.get(id) ?? [],
+  const readable = new Map<string, boolean>();
+  // `journalRows` takes at most 100 IDs; a month can hold more bank rows.
+  for (let i = 0; i < ids.length; i += 100) {
+    const batch = ids.slice(i, i + 100);
+    // Journal rows exist for entries only; bank heads carry their bank
+    // original as directly linked document.
+    const origins = new Map(
+      (await journalRows(tx, tenant, batch)).map((row) => [
+        row.id,
+        row.documents.map((d) => d.id),
+      ]),
     );
-    if (check.status === 'original_available' && check.record_document_id)
-      ready.set(id, check.record_document_id);
+    const checks = await inspectBookingEvidences(
+      tx,
+      tenant,
+      new Map(batch.map((id) => [id, origins.get(id) ?? []])),
+      readable,
+    );
+    for (const [id, check] of checks)
+      if (check.status === 'original_available' && check.record_document_id)
+        ready.set(id, check.record_document_id);
   }
   return ready;
 }

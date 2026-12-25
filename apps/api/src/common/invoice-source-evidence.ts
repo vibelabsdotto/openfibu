@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import { createHash } from 'node:crypto';
 import type { BookingEvidenceDb } from './booking-evidence';
+import { textArray } from './sql-arrays';
 import {
   EU_REVERSE_CHARGE,
   isEuReverseCharge,
@@ -56,7 +57,7 @@ export interface OrdinaryAdvanceEvidence {
 export async function ordinaryAdvanceEvidence(
   tx: BookingEvidenceDb,
   tenant: string,
-  bookingId: string | null = null,
+  bookingIds: readonly string[] | null = null,
 ): Promise<Map<string, OrdinaryAdvanceEvidence>> {
   const result =
     await tx.execute(sql`select b.id as booking_id,b.invoice_id,b.invoice_payment_id,to_jsonb(i) as original
@@ -64,7 +65,7 @@ export async function ordinaryAdvanceEvidence(
     join invoices i on i.tenant_id=b.tenant_id and i.id=b.invoice_id and i.status<>'draft'
     join invoice_payments p on p.tenant_id=b.tenant_id and p.id=b.invoice_payment_id and p.invoice_id=b.invoice_id
     join invoice_items item on item.tenant_id=b.tenant_id and item.invoice_id=b.invoice_id and item.id::text=b.tax_context->'invoice_service'->>'item_id'
-    where b.tenant_id=${tenant} and (${bookingId}::uuid is null or b.id=${bookingId}::uuid)
+    where b.tenant_id=${tenant} ${bookingIds ? sql`and b.id=any(${textArray(bookingIds)}::uuid[])` : sql``}
       and b.posting_kind in ('invoice-advance','invoice-advance-settlement','invoice-advance-vat')
       and b.tax_context->'invoice_service'->>'version'='ordinary-service-v1'
       and b.journal_draft_version='period-lock-v1' and b.reversal_of is null

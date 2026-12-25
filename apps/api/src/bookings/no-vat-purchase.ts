@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
 import type { DbExecutor } from '../common/audit';
-import { inspectBookingEvidence } from '../common/booking-evidence';
+import { inspectBookingEvidences } from '../common/booking-evidence';
 import {
   isNoVatPurchaseFields,
   isNoVatPurchaseRuleRow,
@@ -45,11 +45,21 @@ export async function inspectNoVatPurchase(
   tenant: string,
   row: Record<string, unknown>,
 ): Promise<NoVatPurchasePlan | null> {
-  if (!eligible(row)) return null;
-  return noVatPurchasePlan(
-    tenant,
-    row,
-    await readNoVatLookups(tx, tenant, [row]),
+  const [plan] = await inspectNoVatPurchases(tx, tenant, [row]);
+  return plan;
+}
+
+/** Plans in the order of `rows`; null for a row outside the no-VAT rule. */
+export async function inspectNoVatPurchases(
+  tx: DbExecutor,
+  tenant: string,
+  rows: ReadonlyArray<Record<string, unknown>>,
+): Promise<Array<NoVatPurchasePlan | null>> {
+  const selected = rows.filter(eligible);
+  if (!selected.length) return rows.map(() => null);
+  const lookups = await readNoVatLookups(tx, tenant, selected);
+  return rows.map((row) =>
+    eligible(row) ? noVatPurchasePlan(tenant, row, lookups) : null,
   );
 }
 
@@ -229,19 +239,31 @@ export async function taxComponentsValid(
   tenant: string,
   id: string,
 ): Promise<boolean> {
+  return (await validTaxComponents(tx, tenant, [id])).has(id.toLowerCase());
+}
+
+async function validTaxComponents(
+  tx: DbExecutor,
+  tenant: string,
+  ids: readonly string[],
+): Promise<Set<string>> {
   const found =
     await tx.execute(sql`select b.*,booking_tax_components_valid(b) as valid
-    from bookings b where b.tenant_id=${tenant} and b.id=${id}::uuid`);
-  const row = found.rows[0] as Record<string, unknown> | undefined;
-  if (!row) return false;
-  const plan = await inspectNoVatPurchase(tx, tenant, row);
-  if (!plan) return row.valid === true;
-  return (
-    plan.blocking_issues.length === 0 &&
-    (['posted', 'reversed'].includes(String(row.status)) ||
-      (row.status === 'draft' &&
-        row.journal_draft_version === 'period-lock-v1' &&
-        row.journal_group_id != null))
+    from bookings b where b.tenant_id=${tenant} and b.id=any(${textArray(ids)}::uuid[])`);
+  const rows = found.rows as Array<Record<string, unknown> & { id: string }>;
+  const plans = await inspectNoVatPurchases(tx, tenant, rows);
+  return new Set(
+    rows.flatMap((row, index) => {
+      const plan = plans[index];
+      const valid = plan
+        ? plan.blocking_issues.length === 0 &&
+          (['posted', 'reversed'].includes(String(row.status)) ||
+            (row.status === 'draft' &&
+              row.journal_draft_version === 'period-lock-v1' &&
+              row.journal_group_id != null))
+        : row.valid === true;
+      return valid ? [row.id] : [];
+    }),
   );
 }
 
@@ -251,13 +273,28 @@ export async function resolveNoVatComponentValidity(
   tenant: string,
   rows: Record<string, unknown>[],
 ): Promise<void> {
-  for (const row of rows) {
-    if (noVatRuleRow(row) && typeof row.id === 'string') {
-      row.tax_components_valid = await taxComponentsValid(tx, tenant, row.id);
-      if (['posted', 'reversed'].includes(String(row.status))) {
-        const evidence = await inspectBookingEvidence(tx, row.id, tenant);
-        if (evidence.status === 'missing') row.tax_components_valid = false;
-      }
-    }
-  }
+  const selected = rows.filter(
+    (row): row is Record<string, unknown> & { id: string } =>
+      noVatRuleRow(row) && typeof row.id === 'string',
+  );
+  if (!selected.length) return;
+  const valid = await validTaxComponents(
+    tx,
+    tenant,
+    selected.map((row) => row.id),
+  );
+  const evidence = await inspectBookingEvidences(
+    tx,
+    tenant,
+    new Map(
+      selected.flatMap((row) =>
+        ['posted', 'reversed'].includes(String(row.status))
+          ? [[row.id, []] as [string, string[]]]
+          : [],
+      ),
+    ),
+  );
+  for (const row of selected)
+    row.tax_components_valid =
+      valid.has(row.id) && evidence.get(row.id)?.status !== 'missing';
 }
