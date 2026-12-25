@@ -87,12 +87,12 @@ export function BookingCreateDrawer({ owner, receipt, opener, onSaved, onClosed 
   const byNumber = (number: string) => accounts.find((account) => account.number === number)
   const byId = (id: string) => accounts.find((account) => account.id === id)
 
-  // Cash accounting counts bank and cash movements only, so it offers no payable and no private outlay.
+  // Cash accounting counts a payment, so it offers no payable. Private money of a sole owner counts as paid (2180).
   const cashBasis = !!company && company.profile.profit_method !== "balance"
   const capital = company?.form.capital
   const selfAccount = byNumber(capital === "owner" ? "2180" : capital === "share_capital" || capital === "share_capital_with_partners" ? "3510" : "")
   const banks = accounts.filter((account) => bankAccount.test(account.number))
-  const available: Record<Payment, boolean> = { open: !cashBasis && !!byNumber("3300"), self: !cashBasis && !!selfAccount, bank: banks.length > 0, cash: !!byNumber("1600"), other: true }
+  const available: Record<Payment, boolean> = { open: !cashBasis && !!byNumber("3300"), self: !!selfAccount && (!cashBasis || (capital === "owner" && company.profile.profit_method === "euer")), bank: banks.length > 0, cash: !!byNumber("1600"), other: true }
   const payments = (Object.keys(paymentLabels) as Payment[]).filter((value) => available[value])
   const payment: Payment | "" = form.payment && available[form.payment] ? form.payment : form.payment || !available.open || !company ? "" : "open"
   const expense = form.kind === "expense"
@@ -180,9 +180,9 @@ export function BookingCreateDrawer({ owner, receipt, opener, onSaved, onClosed 
 
   const accountsBlocked = disabled || resource.loading || !!resource.error
   const paymentHint = payment === "open" ? "Steht als Verbindlichkeit. Kommt der Umsatz von der Bank, gleichst du sie dort aus."
-    : payment === "self" ? capital === "owner" ? "Aus eigener Tasche bezahlt. Gilt als Privateinlage." : "Von einem Gesellschafter bezahlt. Das Unternehmen schuldet ihm den Betrag."
+    : payment === "self" ? capital === "owner" ? "Aus eigener Tasche bezahlt. Gilt als Privateinlage. Holst du dir das Geld zurück, ist das eine Privatentnahme und keine zweite Ausgabe." : "Von einem Gesellschafter bezahlt. Das Unternehmen schuldet ihm den Betrag."
       : payment === "bank" ? "Nur wählen, wenn dieser Umsatz nicht über den Bankabruf kommt. Sonst zählt er doppelt."
-        : payment === "other" && cashBasis ? "In der EÜR zählen nur Buchungen über ein Bank- oder Kassenkonto." : undefined
+        : payment === "other" && cashBasis ? "In der EÜR zählen nur Buchungen über Bank, Kasse oder Privateinlage." : undefined
   return <BookkeepingDrawer title={receipt ? "Beleg buchen" : "Buchung anlegen"} description={receipt ? documentTitle(receipt) : "Neue Buchung ohne Bankumsatz"} opener={opener} onClosed={onClosed} busy={busy}
     dirty={!!attempt || JSON.stringify(form) !== JSON.stringify(initial)} discardText={attempt ? unresolved : "Deine Eingaben gehen verloren. Es wurde nichts gebucht."}
     finalFocus={() => opener.isConnected ? opener : document.getElementById("bookkeeping-title") ?? document.getElementById("create-document")}
@@ -211,7 +211,7 @@ export function BookingCreateDrawer({ owner, receipt, opener, onSaved, onClosed 
           <Field data-invalid={gross === undefined || undefined}><FieldLabel htmlFor="booking-create-amount">{includesVat || expense ? "Betrag laut Beleg, brutto (EUR)" : "Betrag (EUR)"}</FieldLabel>
             <Input id="booking-create-amount" inputMode="decimal" autoComplete="off" className="tabular-nums" placeholder="0,00" disabled={disabled} aria-invalid={gross === undefined} value={form.amount} onChange={(event) => change({ amount: event.target.value })} />
             {gross === undefined ? <FieldError>{problem}</FieldError> : split && <FieldDescription className="tabular-nums">Netto {formatMoney(split.net)}, Umsatzsteuer {formatMoney(split.tax)}.</FieldDescription>}</Field>
-          <Field><FieldLabel htmlFor="booking-create-date">Buchungsdatum</FieldLabel><Input id="booking-create-date" type="date" disabled={disabled} value={form.bookingDate} onChange={(event) => change({ bookingDate: event.target.value })} />{receipt?.date && receipt.date === form.bookingDate && <FieldDescription>Vom Beleg übernommen.</FieldDescription>}</Field>
+          <Field><FieldLabel htmlFor="booking-create-date">Buchungsdatum</FieldLabel><Input id="booking-create-date" type="date" disabled={disabled} value={form.bookingDate} onChange={(event) => change({ bookingDate: event.target.value })} />{cashBasis && expense ? <FieldDescription>Für die EÜR zählt der Tag, an dem du bezahlt hast.</FieldDescription> : receipt?.date && receipt.date === form.bookingDate && <FieldDescription>Vom Beleg übernommen.</FieldDescription>}</Field>
         </FieldGroup>
       </FieldSet>
       <FieldSeparator />
