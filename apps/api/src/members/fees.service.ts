@@ -744,6 +744,11 @@ export class FeesService {
       for (const item of items) {
         const amount = Number(item.amount);
         if (amount === 0) continue;
+        if ((await this.liveBookings(tx, item, true)).length)
+          throw new ConflictException({
+            error: 'payment_partly_reversed',
+            message: `Von der alten Zahlung von ${item.name} ist noch ein Teil gebucht. Storniere zuerst alle Buchungen mit der Belegnummer ${itemNumber(item)}.`,
+          });
         const common = {
           debit: account,
           date,
