@@ -317,7 +317,7 @@ Usage:
                               [--contact <id>] [--category <id>] [--doc-number <v>]
                               [--iban <v>] [--currency EUR] [--notes <buchungstext>]
                               [--rationale <herleitung>] [--status draft]
-                              [--sphere ideal|assets|purpose|business] (gemeinnützig)
+                              [--sphere ideal|assets|purpose|business] (Vereine und Stiftungen, purpose nur gemeinnützig)
                               (standardmäßig draft, auch mit beiden Konten)
   --notes ist der Buchungstext: kurz und lesbar, höchstens etwa 60 Zeichen mit
   Leerzeichen. Kursrechnung, Rechtsgrundlage und Begründung gehören in --rationale.

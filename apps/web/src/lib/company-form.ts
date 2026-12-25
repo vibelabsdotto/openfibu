@@ -1,11 +1,14 @@
 import { useCompanyProfile, useLegalForms } from "./company-setup"
 import type { CompanyProfile, CompanyProfileState, LegalForm } from "./legal-forms"
+import { separateSpheres, SPHERES, type SphereOption } from "./nonprofit"
 
 export type ActiveForm = {
   state: CompanyProfileState
   profile: CompanyProfile
   form: LegalForm
   charitable: boolean
+  /** Areas a booking can belong to; null: this company has none. */
+  spheres: readonly SphereOption[] | null
   /** Donation receipts without the rest of the rules for charitable bodies. */
   donations: boolean
   memberRole: LegalForm["partner_roles"][number] | null
@@ -31,6 +34,8 @@ export function useCompanyForm(userId: string): ActiveForm | null | undefined {
     profile,
     form,
     charitable: profile.charitable,
+    spheres: profile.charitable ? SPHERES
+      : form.separate_income && profile.profit_method !== "balance" ? separateSpheres(form.separate_income.members) : null,
     donations: !profile.charitable && !!form.donation_issuer && !["body", "foundation"].includes(form.donation_issuer),
     memberRole: form.partner_roles.find((role) => role.role === "member" || role.role === "unit_owner") ?? null,
     publicBody: form.capital === "public",

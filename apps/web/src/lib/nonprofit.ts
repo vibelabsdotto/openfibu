@@ -9,7 +9,13 @@ export const SPHERES = [
   { value: "business", label: "Wirtschaftlicher Geschäftsbetrieb" },
 ] as const
 export type Sphere = (typeof SPHERES)[number]["value"]
-export const sphereLabel = (sphere: Sphere | null) => SPHERES.find((item) => item.value === sphere)?.label ?? "Ohne Bereich"
+export type SphereOption = { value: Sphere; label: string }
+/** Associations and foundations that are not charitable; the same three keys as in the API. */
+export const separateSpheres = (members: boolean): readonly SphereOption[] => [
+  { value: "ideal", label: members ? "Mitglieder und Satzung" : "Stiftungszweck" },
+  { value: "assets", label: "Vermögensverwaltung" },
+  { value: "business", label: "Wirtschaftlicher Betrieb" },
+]
 
 export type SphereBookings = {
   year: number; from: string; to: string
@@ -33,7 +39,9 @@ export type SphereReport = {
   unassigned: SphereBlock & { count: number }
   total: Totals & { previous: Totals }
   other_flows: number
-  limits: { business_income: Limit; total_income: Limit }
+  /** null: not charitable, no limits apply. */
+  limits: { business_income: Limit; total_income: Limit } | null
+  members?: boolean
   assets: {
     as_of: string; net: number; reserves: number; missing_count: number
     groups: { key: string; label: string; total: number; rows: { account: string; name: string; amount: number }[] }[]

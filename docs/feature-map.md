@@ -8,7 +8,7 @@ Stand: abgeleitet aus `apps/web/src/routes`, `apps/web/src/components`, `apps/ap
 
 ## Web-App (`apps/web`, Paket `@openfibu/web`)
 
-Seitenleiste: Übersicht, Rechnungen, Belege, Umsätze, Buchhaltung, Steuern, Kontakte, je nach Rechtsform Gemeinnützigkeit, Mitglieder oder Eigentümer, Betrieb; unten Einstellungen (`/settings/company`) und Benutzermenü.
+Seitenleiste: Übersicht, Rechnungen, Belege, Umsätze, Buchhaltung, Steuern, Kontakte, je nach Rechtsform Gemeinnützigkeit oder Bereiche, Mitglieder oder Eigentümer, Betrieb; unten Einstellungen (`/settings/company`) und Benutzermenü.
 
 ### Übersicht
 
@@ -56,7 +56,7 @@ Seitenleiste: Übersicht, Rechnungen, Belege, Umsätze, Buchhaltung, Steuern, Ko
 | Buchung anlegen, stornieren, entfernen | `posting-dialog.tsx`, `booking-reverse-drawer.tsx`, `record-removal.tsx` | Login, Schreibrecht | Neue Buchung erscheint im Journal; Storno erzeugt Gegenbuchung statt Änderung |
 | Monatsübersicht (`?tab=months`) mit Periodensperre | `months-tab.tsx`, `period-lock-dialog.tsx`, `period-unlock-drawer.tsx` | Login, Admin für Sperren | Gesperrter Monat lehnt Schreiben ab; Entsperren verlangt Grund |
 | Anlagen und Abschreibung (`?tab=assets`) | `assets-tab.tsx`, `asset-create-drawer.tsx`, `asset-schedule.tsx` | Login, Schreibrecht | Anlage mit Abschreibungsplan sichtbar; Plan stimmt mit `openfibu --json assets` überein |
-| Jahresabschluss (`?tab=closing&year=YYYY`) | `annual-closing.tsx`, `annual-forms.tsx`, `closings-section.tsx` | Login, Schreiben Inhaber | Arbeitsliste nennt offene Punkte mit Weg dorthin; Vorschlag wird Entwurf; Stand festhalten, unterschriebenes PDF und Einreichung je Mappe ablegen; danach ändert sich der Stand nicht mehr. Jede Form mit Bilanz, Unterlagen und Mappen je Form; enden zwei Geschäftsjahre im Jahr, steht eine Auswahl darüber (`ends_on`). Ohne Bilanz (EÜR, Verein, WEG) dieselbe Seite mit eigenen Fragen, Ausfüllblatt je Vordruck und ohne Buchungsvorschläge. Ohne Unternehmensprofil nur die Liste der Abschlussstände |
+| Jahresabschluss (`?tab=closing&year=YYYY`) | `annual-closing.tsx`, `annual-forms.tsx`, `closings-section.tsx` | Login, Schreiben Inhaber | Arbeitsliste nennt offene Punkte mit Weg dorthin; Vorschlag wird Entwurf; Stand festhalten, unterschriebenes PDF und Einreichung je Mappe ablegen; danach ändert sich der Stand nicht mehr. Jede Form mit Bilanz, Unterlagen und Mappen je Form; enden zwei Geschäftsjahre im Jahr, steht eine Auswahl darüber (`ends_on`). Ohne Bilanz (EÜR, Verein und Stiftung mit und ohne Gemeinnützigkeit, WEG) dieselbe Seite mit eigenen Fragen, Ausfüllblatt je Vordruck und ohne Buchungsvorschläge. Ohne Unternehmensprofil nur die Liste der Abschlussstände |
 | E-Bilanz (`?tab=closing`, Karte E-Bilanz, „Ansehen und senden“) | `ebilanz-drawer.tsx` | Login, Senden nur Inhaber in der Web-Session | Vorschau zeigt Bilanz, GuV und Konten wie der Abschluss; Datei lässt sich laden; ohne ERiC steht kurz da, was fehlt; Prüfen und Testsendung erzeugen keine Einreichung; echt senden fragt nach und legt Protokoll und Einreichung ab; unklar sperrt weiteres Senden bis zur Klärung |
 
 ### Steuern
@@ -80,8 +80,8 @@ Seitenleiste: Übersicht, Rechnungen, Belege, Umsätze, Buchhaltung, Steuern, Ko
 
 | Feature | Ort | Zugang | Abnahmekriterium |
 | --- | --- | --- | --- |
-| Bereiche zuordnen (einzeln, gesammelt, Vorschläge) | `/nonprofit`, Tab Bereiche, `components/nonprofit/spheres-tab.tsx` | Login, nur bei gemeinnützigem Profil | Zähler „ohne Bereich“ sinkt nach dem Zuordnen; `openfibu sphere bookings` zeigt dieselbe Zahl |
-| Bericht je Bereich mit Vorjahr, Grenzen, Vermögen, CSV und PDF | Tab Bericht, `sphere-report-tab.tsx` | Login | Summen stimmen mit `openfibu sphere report`; PDF öffnet |
+| Bereiche zuordnen (einzeln, gesammelt, Vorschläge) | `/nonprofit`, Tab Bereiche, `components/nonprofit/spheres-tab.tsx` | Login, Verein oder Stiftung (ohne Gemeinnützigkeit drei Bereiche, nur ohne Bilanz) | Zähler „ohne Bereich“ sinkt nach dem Zuordnen; `openfibu sphere bookings` zeigt dieselbe Zahl |
+| Bericht je Bereich mit Vorjahr, Vermögen, CSV und PDF, gemeinnützig auch Grenzen | Tab Bericht, `sphere-report-tab.tsx` | Login | Summen stimmen mit `openfibu sphere report`; PDF öffnet |
 | Rücklagen und Mittelverwendung | Tab Rücklagen, `reserves-tab.tsx` | Login, Schreiben Inhaber | Freie Rücklage über dem Höchstbetrag wird abgelehnt |
 | Spendenbestätigungen | Tab Spenden, `receipts-tab.tsx` | Login, Schreiben Inhaber | Ausstellen vergibt eine Nummer, PDF bleibt gleich, Ungültig machen lässt das Doppel stehen; ohne gültigen Bescheid gesperrt |
 

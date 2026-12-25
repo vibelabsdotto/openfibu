@@ -40,6 +40,8 @@ export type CompanyVat = {
 export type TaxForecast = {
   year: number; profile: boolean; from?: string; to?: string
   income_tax?: "owner" | "partners" | "corporate" | "none"
+  /** Worked out by kind of income: an association or foundation with sorted bookings. */
+  by_income?: true
   trade_tax_applies?: boolean; trade_tax_rate?: number | null; municipality?: string
   forecast: {
     profit: number; corporate_tax: number | null; solidarity: number | null; trade_tax: number | null

@@ -6,7 +6,7 @@ export const COMPANY_TAX_HELP = `deadlines liest die Termine, die nach dem Firme
 deadline done hakt einen Termin ab, deadline reopen nimmt das zurück (PUT /v1/deadlines/done). --key und --period unverändert aus deadlines --json übernehmen, --note ist frei. Eine Voranmeldung gilt auch ohne Haken als erledigt, wenn ihre Übermittlung in der Abgabeakte steht (done.source filing). Abhaken übermittelt nichts. Nur Inhaber, Token-Scopes write und admin.
 tax vat liest die Umsatzsteuer nach Profil am Stichtag (GET /v1/company-tax/vat): Status, Soll oder Ist, Voranmeldungszeitraum, Vorgaben für neue Vorgänge (defaults), Stand der Kleinunternehmer-Grenzen und Hinweise, wenn der Zeitraum nicht mehr passt (period_checks). defaults.sale enthält die Steuerfelder für einen Erlös auf 4185.
 tax limits liest die Grenzen, die für die Rechtsform gelten (GET /v1/company-tax/limits), level ok, near oder over.
-tax forecast schätzt Körperschaftsteuer, Solidaritätszuschlag und Gewerbesteuer des Jahres (GET /v1/company-tax/forecast) und nennt den Betrag zum Zurücklegen (set_aside). Einkommensteuer wird nicht geschätzt, partners zeigt den Anteil je Person. --expected-profit ist das Ergebnis des ganzen Jahres vor Steuern in EUR, bei Verlust negativ; dazu --corporate-loss-carryforward, --trade-loss-carryforward und --not-deductible. missing und assumptions nennen offene Punkte und Annahmen.
+tax forecast schätzt Körperschaftsteuer, Solidaritätszuschlag und Gewerbesteuer des Jahres (GET /v1/company-tax/forecast) und nennt den Betrag zum Zurücklegen (set_aside). Einkommensteuer wird nicht geschätzt, partners zeigt den Anteil je Person. --expected-profit ist das Ergebnis des ganzen Jahres vor Steuern in EUR, bei Verlust negativ (Vereine und Stiftungen mit zugeordneten Bereichen: nur das des Betriebs); dazu --corporate-loss-carryforward, --trade-loss-carryforward und --not-deductible. missing und assumptions nennen offene Punkte und Annahmen.
 Ohne Rechtsform im Firmenprofil antworten alle mit profile false. Beträge in EUR. Alles außer deadline done und deadline reopen schreibt nichts.`;
 
 const read = { tokenScopes: ['read'] };
@@ -34,7 +34,7 @@ function text(command, data) {
   if (command === 'tax forecast' && data.forecast) {
     const f = data.forecast;
     return [
-      `Steuervorschau ${data.year}`, `Ergebnis vor Steuern: ${eur(f.profit)}`,
+      `Steuervorschau ${data.year}`, `${data.by_income ? 'Einkünfte' : 'Ergebnis vor Steuern'}: ${eur(f.profit)}`,
       ...(f.reason ? [f.reason] : [
         ...(data.income_tax === 'corporate' ? [`Körperschaftsteuer: ${eur(f.corporate_tax)}`, `Solidaritätszuschlag: ${eur(f.solidarity)}`] : []),
         ...(data.trade_tax_applies ? [`Gewerbesteuer: ${eur(f.trade_tax)}`] : []),

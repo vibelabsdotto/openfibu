@@ -369,6 +369,8 @@ openfibu plan resolve --id '<id>' --resolved-on 2026-11-20
 openfibu public-business --year 2026
 ```
 
+Vereine und Stiftungen ohne Gemeinnützigkeit haben ohne Bilanz drei Bereiche: `ideal`, `assets` und `business`. Zinsen gehören dort auf 7100, Miete auf 4860, einbehaltene Steuer auf 7630 und 7633. Der Abschluss läuft wie bei allen über `openfibu closing year`.
+
 Beiträge, Spenden, Zuschüsse und Hausgeld ohne Gegenleistung haben den Unterfall `member-contribution` (Haben 4090 bis 4095, Steuer 0). `--sphere` setzt den Bereich schon bei `booking add` und `booking entry add`.
 
 ### Sonstige nicht steuerbare Vorgänge
