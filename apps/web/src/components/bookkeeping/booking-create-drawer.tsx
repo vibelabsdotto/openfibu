@@ -30,8 +30,8 @@ type Form = TaxInput & { kind: Kind; debitId: string; creditId: string; payment:
 type Attempt = { payload: BookingPayload; amount: bigint; tax: bigint | null; known: string[] }
 export type CreatedBooking = { id: string; hint: string | null }
 
-/** Accounts a purchase may debit (server rule for domestic purchases). */
-const expenseAccount = /^(?:0\d{3}|1[01]\d{2}|[56]\d{3}|7[0-6]\d{2})$/
+/** Accounts a purchase may debit under the server rule, without the income accounts 70xx and 71xx. */
+const expenseAccount = /^(?:0\d{3}|1[01]\d{2}|[56]\d{3}|7[2-6]\d{2})$/
 const bankAccount = /^18\d{2}$/
 const paymentLabels: Record<Payment, string> = { open: "Noch offen", self: "Selbst ausgelegt", bank: "Bankkonto", cash: "Kasse", other: "Anderes Konto" }
 const unresolved = "Die Buchung kann schon gespeichert sein. Prüfe den gespeicherten Stand, bevor du sie noch einmal anlegst."
@@ -137,7 +137,8 @@ export function BookingCreateDrawer({ owner, receipt, opener, onSaved, onClosed 
     // The booking exists from here on; a failed read only costs the hint.
     const detail = await readJournal(owner, id, requestSignal(signal)).catch(() => null)
     signal.throwIfAborted()
-    const issue = detail?.issues[0]
+    // A freshly linked original is checked when the month is locked; that is no task for the user.
+    const issue = detail?.issues.find((item) => item.code !== "booking_evidence_review_required")
     onSaved({ id, hint: issue ? issueText(issue.message) : null })
   }
   function save() {
@@ -204,12 +205,13 @@ export function BookingCreateDrawer({ owner, receipt, opener, onSaved, onClosed 
             </div>
           </> : <>
             <AccountField label="Sollkonto" accounts={accounts} value={form.debitId} disabled={accountsBlocked} onChange={(debitId) => change({ debitId })} />
-            <AccountField label="Habenkonto" description="Ein Bankkonto nur wählen, wenn der Umsatz nicht über den Bankabruf kommt." accounts={accounts} value={form.creditId} disabled={accountsBlocked} onChange={(creditId) => change({ creditId })} />
+            <AccountField label="Habenkonto" accounts={accounts} value={form.creditId} disabled={accountsBlocked} onChange={(creditId) => change({ creditId })} />
+            <FieldDescription className="@md/field-group:col-span-2">Ein Bankkonto nur wählen, wenn der Umsatz nicht über den Bankabruf kommt.</FieldDescription>
           </>}
           <Field data-invalid={gross === undefined || undefined}><FieldLabel htmlFor="booking-create-amount">{includesVat || expense ? "Betrag laut Beleg, brutto (EUR)" : "Betrag (EUR)"}</FieldLabel>
             <Input id="booking-create-amount" inputMode="decimal" autoComplete="off" className="tabular-nums" placeholder="0,00" disabled={disabled} aria-invalid={gross === undefined} value={form.amount} onChange={(event) => change({ amount: event.target.value })} />
             {gross === undefined ? <FieldError>{problem}</FieldError> : split && <FieldDescription className="tabular-nums">Netto {formatMoney(split.net)}, Umsatzsteuer {formatMoney(split.tax)}.</FieldDescription>}</Field>
-          <Field><FieldLabel htmlFor="booking-create-date">Buchungsdatum</FieldLabel><Input id="booking-create-date" type="date" disabled={disabled} value={form.bookingDate} onChange={(event) => change({ bookingDate: event.target.value })} />{receipt && <FieldDescription>Vom Beleg übernommen.</FieldDescription>}</Field>
+          <Field><FieldLabel htmlFor="booking-create-date">Buchungsdatum</FieldLabel><Input id="booking-create-date" type="date" disabled={disabled} value={form.bookingDate} onChange={(event) => change({ bookingDate: event.target.value })} />{receipt?.date && receipt.date === form.bookingDate && <FieldDescription>Vom Beleg übernommen.</FieldDescription>}</Field>
         </FieldGroup>
       </FieldSet>
       <FieldSeparator />

@@ -654,7 +654,7 @@ function DocumentsWorkspace({ userId, sessionOwnerKey, sessionStatus }: {
             onClosed={() => setBooking(null)}
             onSaved={({ hint }) => {
               setBooking(null)
-              toast.add({ title: "Als Entwurf gebucht", description: hint ?? undefined, type: "success", timeout: 8000 })
+              toast.add({ title: "Als Entwurf gebucht", description: hint ?? "Die Buchung wird festgeschrieben, wenn du ihren Monat sperrst.", type: "success", timeout: 8000 })
               refresh()
             }}
           />
