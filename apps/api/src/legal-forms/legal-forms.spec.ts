@@ -195,7 +195,9 @@ describe('accounts', () => {
     });
     expect(full.variable?.number).toBe('2013');
     expect(classifyAccount(full.variable?.number).gruppe).toBe('eigenkapital');
-    expect(classifyAccount(full.loan?.number).gruppe).toBe('fremdkapital');
+    expect(classifyAccount(full.loan?.number, true).gruppe).toBe(
+      'fremdkapital',
+    );
     const limited = partnerAccounts({
       role: 'limited_partner',
       name: 'B',
@@ -204,7 +206,7 @@ describe('accounts', () => {
     });
     expect(limited.fixed?.number).toBe('2085');
     for (const purpose of ['loan', 'withdrawal', 'contribution'] as const)
-      expect(classifyAccount(limited[purpose]?.number).gruppe).toBe(
+      expect(classifyAccount(limited[purpose]?.number, true).gruppe).toBe(
         'fremdkapital',
       );
     expect(classifyAccount('2061').gruppe).toBe('eigenkapital');
