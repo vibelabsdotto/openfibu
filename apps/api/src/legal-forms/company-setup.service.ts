@@ -7,6 +7,7 @@ import { ContactsService } from '../contacts/contacts.service';
 import { DatabaseService } from '../database/database.service';
 import type { CompanySetupDto, SetupCompanyDto } from './dto';
 import { type CompanyProfile, LegalFormsService } from './legal-forms.service';
+import { registerText } from './letterhead';
 
 /**
  * First setup of a company: profile, own company and partners in one
@@ -91,16 +92,11 @@ export class CompanySetupService {
     const current = await this.contacts.ownCompany(tx);
     const stored = current?.company_details ?? {};
     const text = (value: unknown) => (typeof value === 'string' ? value : '');
-    const register =
-      profile.register_type && profile.register_number
-        ? [
-            profile.register_court,
-            profile.register_type,
-            profile.register_number,
-          ]
-            .filter(Boolean)
-            .join(' ')
-        : '';
+    const register = registerText(
+      profile.register_type,
+      profile.register_court,
+      profile.register_number,
+    );
     const values = {
       entity_type: 'company',
       display_name: dto.name,
