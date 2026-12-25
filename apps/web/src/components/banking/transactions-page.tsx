@@ -235,8 +235,13 @@ function OwnerTransactions({ userId, owner, status, today, linkedImport, onLinke
     setOperation({ connection, sync: { account_ids: [...accountIds], from, to } })
   }
 
+  // Without a bank connection the statement file is the only way in. The key keeps a chosen file when the card moves.
+  const uploadFirst = !status.configured || connections.data?.total === 0
+  const statementUpload = <StatementUpload key="statement-upload" owner={owner} onPreview={(id, opener) => { openPreview(id, opener); setRevision((value) => value + 1) }} />
+
   return (
     <div className="flex min-w-0 flex-col gap-8">
+      {uploadFirst && statementUpload}
       {!status.configured && (
         <Alert role="status"><AlertTitle>Bankabruf noch nicht freigeschaltet</AlertTitle><AlertDescription>{bankingConfigurationMessage(status.reason)} Gespeicherte Importe und offene Vorschauen kannst du weiter öffnen.</AlertDescription></Alert>
       )}
@@ -298,7 +303,7 @@ function OwnerTransactions({ userId, owner, status, today, linkedImport, onLinke
         </CardFooter>
       </Card>
       {connectionPages > 1 && <div className="flex flex-wrap items-center justify-end gap-2"><span className="text-sm text-muted-foreground">Bankzugänge, Seite {connectionPage} von {connectionPages}</span><Button variant="outline" disabled={connections.loading || connectionPage <= 1} onClick={() => { setConnectionId(null); setAccountIds(null); setFrom(null); setConnectionPage((value) => value - 1) }}>Zurück</Button><Button variant="outline" disabled={connections.loading || connectionPage >= connectionPages} onClick={() => { setConnectionId(null); setAccountIds(null); setFrom(null); setConnectionPage((value) => value + 1) }}>Weiter</Button></div>}
-      <StatementUpload owner={owner} onPreview={(id, opener) => { openPreview(id, opener); setRevision((value) => value + 1) }} />
+      {!uploadFirst && statementUpload}
       <section aria-labelledby="import-history-title" className="flex min-w-0 flex-col gap-4">
         <RemovalRecovery resource="banking/imports" owner={owner} onRemoved={() => { setRevision((value) => value + 1); onCommitted() }} finalFocus={() => document.getElementById("import-history-title")} />
         <div className="flex flex-wrap items-end justify-between gap-3">
