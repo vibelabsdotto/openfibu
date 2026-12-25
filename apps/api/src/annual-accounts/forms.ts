@@ -285,9 +285,9 @@ export const yearNote = (
         `Die Zeilen stammen aus dem Formular ${formYear}. Für ${year} sind sie noch nicht abgeglichen. Bitte die Bezeichnung im Formular ${form} vergleichen.`,
       ];
 
-const addressNote = (name: string) => ({
-  note: `Die Anschrift von ${name} fehlt. Wähle in den Einstellungen unter Unternehmen bei ${name} einen Kontakt mit Anschrift.`,
-});
+const ADDRESS_HINT =
+  'Wähle in den Einstellungen unter Unternehmen einen Kontakt mit Anschrift für';
+const addressNote = (name: string) => ({ note: `${ADDRESS_HINT} ${name}.` });
 
 export const sheetIssues = (sheets: readonly FormSheet[]): TaxMissing[] =>
   sheets
@@ -297,7 +297,7 @@ export const sheetIssues = (sheets: readonly FormSheet[]): TaxMissing[] =>
         .filter((l) => l.status === 'missing')
         .map((l) => ({
           code: 'form_line_missing',
-          message: `${s.part}${l.line ? `, Zeile ${l.line}` : ''}: ${l.label} fehlt.`,
+          message: `${s.part}${l.line ? `, Zeile ${l.line}` : ''}: ${l.label} fehlt.${l.note?.startsWith(ADDRESS_HINT) ? ` ${l.note}` : ''}`,
         })),
     );
 
