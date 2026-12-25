@@ -248,6 +248,8 @@ export interface AnnualClosing {
     annual: FormReport;
     opening: FormReport | null;
     corrected: boolean;
+    /** The opening balance sheet was handed in before. */
+    opening_corrected?: boolean;
   };
   packages: SubmissionPackage[];
   /** Every point of the accounts themselves is settled. */
@@ -581,6 +583,7 @@ export function composeClosing(facts: ClosingFacts): AnnualClosing {
           deviations: true,
         })
       : null;
+  const openingCorrected = facts.submitted.includes('opening_ebilanz');
   const opening = firstKind
     ? facts.opening_day &&
       openingEBilanz({
@@ -590,6 +593,7 @@ export function composeClosing(facts: ClosingFacts): AnnualClosing {
         company: eCompany,
         sender,
         mapping,
+        corrected: openingCorrected,
       })
     : (openingForm?.files ?? null);
   const annualForm = firstKind
@@ -630,6 +634,7 @@ export function composeClosing(facts: ClosingFacts): AnnualClosing {
         annual: annualForm.report,
         opening: openingForm?.report ?? null,
         corrected: facts.submitted.includes('ebilanz'),
+        ...(openingCorrected ? { opening_corrected: true } : {}),
       }
     : undefined;
 
