@@ -1538,6 +1538,10 @@ export class InvoicesService {
       tx,
       header.document_type === 'quote' ? 'quote' : 'invoice',
     );
+    // The company data can be completed after the draft was made.
+    const letterhead = await new LegalFormsService(
+      this.databaseService,
+    ).letterhead(header.seller_snapshot, todayIso(), tx);
     const frozen = {
       ...header,
       number,
@@ -1545,6 +1549,9 @@ export class InvoicesService {
       seller_snapshot: {
         ...header.seller_snapshot,
         tax_method: taxMethod(header),
+        ...(letterhead?.lines.length
+          ? { letterhead: letterhead.lines.join('\n') }
+          : {}),
       },
     };
     const shape = this.mapHeader(frozen);
