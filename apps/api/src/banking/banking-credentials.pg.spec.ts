@@ -533,6 +533,13 @@ describe('Stored FinTS credentials and agent-triggered sync on PostgreSQL', () =
       return id;
     };
 
+    beforeEach(() =>
+      db.pool.query(
+        "INSERT INTO chart_of_accounts(id,tenant_id,framework,number,name) VALUES($1,$2,'04','1800','Bank')",
+        [randomUUID(), owner.tenantId],
+      ),
+    );
+
     it('imports the same file only once, also when two previews were open', async () => {
       await bankAccount();
       const first = await stage(file);
@@ -675,10 +682,20 @@ describe('Stored FinTS credentials and agent-triggered sync on PostgreSQL', () =
         ),
       ).toEqual(['duplicate', 'duplicate', 'duplicate']);
       const accounts = await db.pool.query(
-        'SELECT name,iban FROM bank_accounts WHERE tenant_id=$1 AND NOT is_cash',
+        'SELECT name,iban,skr_account FROM bank_accounts WHERE tenant_id=$1 AND NOT is_cash',
         [owner.tenantId],
       );
-      expect(accounts.rows).toEqual([{ name: 'Hausbank', iban: account.iban }]);
+      // Without a ledger account nobody could book the imported transactions.
+      expect(accounts.rows).toEqual([
+        { name: 'Hausbank', iban: account.iban, skr_account: '1800' },
+      ]);
+      expect(
+        (
+          await upload(file.replace(account.iban, 'DE89370400440532013000'))
+            .field('account_name', 'Zweitbank')
+            .expect(422)
+        ).body.error,
+      ).toBe('statement_ledger_account_missing');
     });
 
     it('explains files it cannot assign or read and stores nothing', async () => {

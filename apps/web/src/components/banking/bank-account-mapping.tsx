@@ -302,7 +302,8 @@ export function BankAccountMapping({
                             onChange={(event) => update(account.account_key, { skr: event.target.value })}
                           />
                           <FieldDescription>
-                            Nur ein Bankkonto deines Kontenrahmens, kein Erlös- oder Aufwandskonto.
+                            Nur ein Bankkonto deines Kontenrahmens, kein Erlös- oder Aufwandskonto. Leer heißt: das
+                            nächste freie ab 1800.
                           </FieldDescription>
                         </Field>
                       </>

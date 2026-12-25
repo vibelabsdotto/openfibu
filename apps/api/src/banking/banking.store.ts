@@ -533,7 +533,7 @@ export class BankingStore {
           )
             fail('invalid_skr_account');
           await tx.execute(
-            sql`INSERT INTO bank_accounts(id,tenant_id,name,holder,iban,bic,bank_name,skr_account,is_cash) VALUES(${bankId},${auth.tenantId},${selected.name?.trim() || a.name || a.iban || a.account_number},${a.holder},${a.iban},${a.bic},${connection.name},${selected.skr_account ?? ''},false)`,
+            sql`INSERT INTO bank_accounts(id,tenant_id,name,holder,iban,bic,bank_name,skr_account,is_cash) VALUES(${bankId},${auth.tenantId},${selected.name?.trim() || a.name || a.iban || a.account_number},${a.holder},${a.iban},${a.bic},${connection.name},${selected.skr_account || ((await this.freeBankLedger(tx, auth)) ?? '')},false)`,
           );
         }
         if (assigned.has(bankId)) fail('bank_account_already_linked', 409);
@@ -681,6 +681,18 @@ export class BankingStore {
     return keys;
   }
 
+  /** Erstes SKR04-Bankkonto (1800 bis 1889), das noch kein Bankkonto des Mandanten verwendet. */
+  private async freeBankLedger(tx: DbExecutor, auth: AuthContext) {
+    const free = (
+      await tx.execute(sql`SELECT c.number FROM chart_of_accounts c
+      WHERE c.tenant_id=${auth.tenantId} AND c.framework='04' AND c.number BETWEEN '1800' AND '1889'
+        AND length(c.number)=4 AND ${workflowRecordFilter('skr', sql`c.id`)}
+        AND NOT EXISTS(SELECT 1 FROM bank_accounts a WHERE a.tenant_id=c.tenant_id AND a.skr_account=c.number)
+      ORDER BY c.number LIMIT 1`)
+    ).rows as { number: string }[];
+    return free[0]?.number;
+  }
+
   private async fileTarget(
     tx: DbExecutor,
     auth: AuthContext,
@@ -688,13 +700,13 @@ export class BankingStore {
     accountName?: string,
   ) {
     const accounts = (
-      await tx.execute(sql`SELECT a.id,a.name FROM bank_accounts a
+      await tx.execute(sql`SELECT a.id,a.name,a.skr_account FROM bank_accounts a
       WHERE a.tenant_id=${auth.tenantId} AND NOT a.is_cash
         AND upper(regexp_replace(a.iban, '[[:space:]]', '', 'g'))=${file.iban}
         AND ${workflowRecordFilter('bank_account', sql`a.id`)} FOR UPDATE`)
-    ).rows as { id: string; name: string }[];
+    ).rows as { id: string; name: string; skr_account: string }[];
     if (!accounts.length && accountName) {
-      const created = { id: randomUUID(), name: accountName };
+      const created = { id: randomUUID(), name: accountName, skr_account: '' };
       await tx.execute(
         sql`INSERT INTO bank_accounts(id,tenant_id,name,iban) VALUES(${created.id},${auth.tenantId},${created.name},${file.iban})`,
       );
@@ -711,6 +723,18 @@ export class BankingStore {
           : `Zu diesem Auszug gibt es noch kein Bankkonto mit der IBAN ${file.iban}. Gib einen Namen an, um es anzulegen.`,
       );
     const account = accounts[0];
+    if (!account.skr_account) {
+      const ledger = await this.freeBankLedger(tx, auth);
+      if (!ledger)
+        fail(
+          'statement_ledger_account_missing',
+          422,
+          'Im Kontenrahmen ist kein Bankkonto von 1800 bis 1889 mehr frei. Lege dort zuerst ein weiteres an.',
+        );
+      await tx.execute(
+        sql`UPDATE bank_accounts SET skr_account=${ledger} WHERE tenant_id=${auth.tenantId} AND id=${account.id}`,
+      );
+    }
     const active = (
       await tx.execute(sql`SELECT l.*,c.bank_id FROM bank_account_links l
       JOIN bank_connections c ON c.tenant_id=l.tenant_id AND c.id=l.connection_id

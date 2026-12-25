@@ -60,7 +60,7 @@ Connection:
 - `GET /v1/banking/operations/:id` → Operation, ohne Bankwirkung.
 - `POST /v1/banking/operations/:id/continue` mit genau einer zum Zustand passenden Auswahl `{tan_method_id:number}` oder `{tan_media_name:string}` oder `{tan:string}`. Decoupled-Polling mit `{}` frühestens nach `retry_after_ms`, serialisiert und an Versuchslimits gebunden. → HTTP 200 mit Operation im Zustand `running`, ohne auf Bank-I/O zu warten. Fortschritt per GET lesen, keine POST-Wiederholung während `running`. Das Bank-Polling-Limit blockiert keine schreibfreien GET-Statusabfragen.
 - `POST /v1/banking/operations/:id/cancel` → Operation mit `cancelled`, temporäre Geheimnisse verwerfen.
-- `PUT /v1/banking/connections/:id/accounts` mit `{operation_id:string,accounts:{account_key:string,bank_account_id?:string,name?:string,skr_account?:string}[]}` → Connection. Die Konten müssen aus dem angegebenen eigenen `accounts_available`-Vorgang stammen. Bestehenden Nicht-Kassen-Kontenstamm zuordnen oder nach geprüfter Identität anlegen. Pro Fachkonto höchstens eine aktive FinTS-Zuordnung. Erfolgreicher Connect erst nach Rücklesen bestätigen.
+- `PUT /v1/banking/connections/:id/accounts` mit `{operation_id:string,accounts:{account_key:string,bank_account_id?:string,name?:string,skr_account?:string}[]}` → Connection. Die Konten müssen aus dem angegebenen eigenen `accounts_available`-Vorgang stammen. Bestehenden Nicht-Kassen-Kontenstamm zuordnen oder nach geprüfter Identität anlegen, ohne `skr_account` mit dem ersten freien Konto von 1800 bis 1889. Pro Fachkonto höchstens eine aktive FinTS-Zuordnung. Erfolgreicher Connect erst nach Rücklesen bestätigen.
 
 Operation:
 
