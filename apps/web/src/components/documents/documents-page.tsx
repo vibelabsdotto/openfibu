@@ -72,6 +72,7 @@ import { DocumentDelete, type DocumentDeleteGuard } from "./document-delete"
 import {
   documentTableColumns,
   documentTableFeatures,
+  type BookDocument,
   type OpenDocument,
   type DeleteDocument,
 } from "./document-table-columns"
@@ -289,6 +290,10 @@ function DocumentsWorkspace({ userId, sessionOwnerKey, sessionStatus }: {
     const owner = confirmedOwner.current
     if (owner) setDeleteSelection({ document, opener, owner })
   }, [])
+  const openBooking = useCallback<BookDocument>((receipt, opener) => {
+    const { userId: user, tenantId, sessionId } = confirmedOwner.current ?? {}
+    if (user && tenantId && sessionId) setBooking({ receipt, owner: { userId: user, tenantId, sessionId }, opener })
+  }, [])
   const updateDeleteGuard = useCallback((guard: DocumentDeleteGuard) => {
     if (!guard.uncertain || !confirmedOwner.current) return
     const deletion = pendingDocumentDelete(confirmedOwner.current)
@@ -297,8 +302,8 @@ function DocumentsWorkspace({ userId, sessionOwnerKey, sessionStatus }: {
   const columns = useMemo(
     // The column factory stores event handlers; it never invokes them in render.
     // eslint-disable-next-line react-hooks/refs
-    () => documentTableColumns(openDocument, startDownload, downloadingId, openDelete),
-    [openDocument, startDownload, downloadingId, openDelete],
+    () => documentTableColumns(openDocument, startDownload, downloadingId, openDelete, openBooking),
+    [openDocument, startDownload, downloadingId, openDelete, openBooking],
   )
   const table = useTable({
     features: documentTableFeatures,
