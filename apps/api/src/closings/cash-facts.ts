@@ -76,7 +76,7 @@ interface CashInput {
  * case and are listed with the bookings as well. */
 const EUER_ISSUES: Record<string, string> = {
   tax_component_provenance_invalid:
-    'Die Steuerzeilen einer Buchung passen nicht zu ihrem Steuerfall.',
+    'Bei einer Buchung passen die Steuerzeilen nicht oder der Beleg lässt sich nicht öffnen.',
   euer_reverse_charge_non_deductible_cash_allocation_unsupported:
     'Eine Buchung mit Reverse Charge ohne vollen Vorsteuerabzug fehlt in der EÜR.',
   asset_disposal_source_evidence_invalid:
