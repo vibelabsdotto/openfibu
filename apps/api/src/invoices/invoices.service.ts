@@ -855,6 +855,18 @@ function escXml(s: string): string {
     .replace(/"/g, '&quot;');
 }
 
+/** Responses never carry the archived PDF and XML (several MB of base64). The
+ * download routes serve them hash-checked. */
+export type InvoiceResponse = Omit<
+  InvoiceShape,
+  'finalized_xml' | 'finalized_pdf_b64'
+>;
+function withoutOriginals(shape: InvoiceShape): InvoiceResponse {
+  const { finalized_xml: _xml, finalized_pdf_b64: _pdf, ...response } = shape;
+  void [_xml, _pdf];
+  return response;
+}
+
 /** Header columns except the archived PDF/XML originals (multi-MB base64). */
 const INVOICE_COLUMNS_WITHOUT_ORIGINALS = sql.join(
   Object.values(getTableColumns(invoicesTable))
@@ -889,7 +901,7 @@ export class InvoicesService {
     type?: string;
     overdue?: string | boolean;
     archived?: string | boolean;
-  }): Promise<InvoiceShape[]> {
+  }): Promise<InvoiceResponse[]> {
     const type = (query.type ?? 'invoice').trim() || 'invoice';
     if (!['invoice', 'quote'].includes(type)) {
       throw new BadRequestException({ error: 'bad_request' });
@@ -927,26 +939,11 @@ export class InvoicesService {
       false,
       false,
     );
-    // List entries never carry archived PDF/XML originals; the detail and
-    // the dedicated download routes still serve them hash-checked.
-    return shapes.map((shape) => {
-      const entry: Partial<InvoiceShape> = { ...shape };
-      delete entry.finalized_xml;
-      delete entry.finalized_pdf_b64;
-      return entry as InvoiceShape;
-    });
+    return shapes.map(withoutOriginals);
   }
 
-  async get(
-    id: string,
-    exec: DbExecutor = this.db,
-    options: { originals?: boolean } = {},
-  ): Promise<InvoiceShape> {
-    const [shape] = await this.readShapes(
-      [id],
-      exec,
-      options.originals ?? true,
-    );
+  async get(id: string, exec: DbExecutor = this.db): Promise<InvoiceResponse> {
+    const [shape] = await this.readShapes([id], exec, false);
     if (shape.status === 'draft')
       shape.letterhead_missing =
         (
@@ -956,6 +953,15 @@ export class InvoicesService {
             exec,
           )
         )?.missing ?? [];
+    return withoutOriginals(shape);
+  }
+
+  /** The invoice with its archived PDF and XML, for the download routes. */
+  private async withOriginals(
+    id: string,
+    exec: DbExecutor,
+  ): Promise<InvoiceShape> {
+    const [shape] = await this.readShapes([id], exec, true);
     return shape;
   }
 
@@ -1103,7 +1109,7 @@ export class InvoicesService {
     dto: CreateInvoiceDto,
     actor: string,
     forcedType?: string,
-  ): Promise<InvoiceShape> {
+  ): Promise<InvoiceResponse> {
     const documentType = forcedType ?? dto.document_type ?? 'invoice';
     if (!['invoice', 'quote'].includes(documentType)) {
       throw new BadRequestException({ error: 'bad_request' });
@@ -1180,7 +1186,7 @@ export class InvoicesService {
     id: string,
     dto: UpdateInvoiceDto,
     actor: string,
-  ): Promise<InvoiceShape> {
+  ): Promise<InvoiceResponse> {
     const current = await this.loadHeader(id);
     // Reject unsupported quote fields before any lock or status branch.
     if (current.document_type === 'quote') this.quoteSettings(dto);
@@ -1309,7 +1315,7 @@ export class InvoicesService {
     actor: string,
     dto: FinalizeInvoiceDto = {},
     auth?: AuthContext,
-  ): Promise<InvoiceShape> {
+  ): Promise<InvoiceResponse> {
     if (dto.force !== undefined && typeof dto.force !== 'boolean')
       throw new BadRequestException({ error: 'invalid_force' });
     if (dto.force === true) {
@@ -1922,7 +1928,7 @@ export class InvoicesService {
     auth?: AuthContext,
   ): Promise<{
     payment: Record<string, unknown>;
-    invoice: InvoiceShape;
+    invoice: InvoiceResponse;
     settlement: {
       bank_booked: boolean;
       groups: number;
@@ -2287,7 +2293,7 @@ export class InvoicesService {
     };
   }
 
-  async convertToInvoice(id: string, actor: string): Promise<InvoiceShape> {
+  async convertToInvoice(id: string, actor: string): Promise<InvoiceResponse> {
     const invoiceId = await this.databaseService.transaction(async (tx) => {
       const header = await this.lockHeader(tx, id);
       if (header.document_type !== 'quote')
@@ -2620,7 +2626,7 @@ export class InvoicesService {
     id: string,
     exec: DbExecutor = this.db,
   ): Promise<{ filename: string; buffer: Buffer }> {
-    const invoice = await this.get(id, exec);
+    const invoice = await this.withOriginals(id, exec);
     const filename = `${invoice.document_type === 'quote' ? 'Angebot' : 'Rechnung'}-${invoice.number}.pdf`;
     if (invoice.status === 'draft')
       return {
@@ -2641,7 +2647,7 @@ export class InvoicesService {
     id: string,
     exec: DbExecutor = this.db,
   ): Promise<{ filename: string; buffer: Buffer }> {
-    const invoice = await this.get(id, exec);
+    const invoice = await this.withOriginals(id, exec);
     if (invoice.document_type === 'quote')
       throw new BadRequestException({ error: 'zugferd_invoice_only' });
     const filename = `Rechnung-${invoice.number}.pdf`;
@@ -2665,7 +2671,7 @@ export class InvoicesService {
   }
 
   async getZugferdXml(id: string, exec: DbExecutor = this.db): Promise<string> {
-    const invoice = await this.get(id, exec);
+    const invoice = await this.withOriginals(id, exec);
     if (invoice.document_type === 'quote')
       throw new BadRequestException({ error: 'zugferd_invoice_only' });
     if (invoice.status === 'draft') {
@@ -2685,7 +2691,7 @@ export class InvoicesService {
   }
 
   async getXrechnung(id: string, exec: DbExecutor = this.db): Promise<string> {
-    const invoice = await this.get(id, exec);
+    const invoice = await this.withOriginals(id, exec);
     if (invoice.document_type === 'quote')
       throw new BadRequestException({ error: 'xrechnung_invoice_only' });
     // A draft's stored format is only its default; both previews stay available.
