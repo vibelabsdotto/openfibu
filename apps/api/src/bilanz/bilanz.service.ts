@@ -728,6 +728,38 @@ export class BilanzService {
     return { sums, names, skippedForeign, draftIds, draftIssues };
   }
 
+  /** Every posting per account from the beginning until `to`. One read for
+   * opening and closing balances, results and partner accounts. */
+  async accountPostings(
+    to: string,
+    options: { includeDrafts?: boolean; exec?: DbExecutor } = {},
+  ): Promise<{
+    postings: Map<string, Posting[]>;
+    names: Map<string, string>;
+    skipped_foreign: number;
+    draft_issues: DraftIssue[];
+  }> {
+    const { exec, includeDrafts = false } = options;
+    if (exec) {
+      // Same snapshot as the caller, e.g. before writing its bookings.
+      const adapter = new Proxy(this.databaseService, {
+        get(_target, key) {
+          if (key === 'db') return exec;
+          throw new Error('account_postings_requires_transaction_adapter');
+        },
+      });
+      return new BilanzService(adapter).accountPostings(to, { includeDrafts });
+    }
+    const { sums, names, skippedForeign, draftIssues } =
+      await this.sideSumsWithPostings(undefined, to, includeDrafts);
+    return {
+      postings: sums,
+      names,
+      skipped_foreign: skippedForeign,
+      draft_issues: draftIssues,
+    };
+  }
+
   async pnlMovements(
     from: string,
     to: string,

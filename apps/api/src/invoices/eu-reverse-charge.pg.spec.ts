@@ -6,6 +6,8 @@ import type { AuthContext } from '../auth/auth.types';
 import { runWithTenant } from '../common/tenant';
 import { DatabaseService } from '../database/database.service';
 import { loadMigrationLineages } from '../database/migration-lineage';
+import { EuerService } from '../euer/euer.service';
+import { LegalFormsService } from '../legal-forms/legal-forms.service';
 import { UstvaService } from '../ustva/ustva.service';
 import { zmReport } from '../ustva/zm';
 import { REVERSE_CHARGE_STATEMENT } from './eu-reverse-charge';
@@ -260,6 +262,19 @@ describe('EU reverse-charge invoice on PostgreSQL', () => {
     const ist = await as(() => ustva.preview('2026-Q4', 'ist', true));
     expect(ist.blocking_issues).toEqual([]);
     expect(ist.kz21_eu_b2b_service_basis).toBe(3102500);
+
+    // The cash statement takes the payment on the revenue account.
+    await db.pool.query(
+      "UPDATE bookings SET status='posted' WHERE invoice_id=$1",
+      [created.id],
+    );
+    const euer = await as(() =>
+      new EuerService(db, new LegalFormsService(db)).getEuer(2026),
+    );
+    expect(euer.blocking_issues).toEqual([]);
+    expect(euer.einnahmen).toEqual([
+      expect.objectContaining({ account: '4336', amount: 3102500 }),
+    ]);
   });
 
   it('sperrt Storno und Gutschrift einer Reverse-Charge-Rechnung ausdrücklich', async () => {

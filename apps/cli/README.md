@@ -190,6 +190,21 @@ Firma und Person werden bei `contact add` und `contact update` verschachtelt ges
 
 Achtung bei anderen `contact update`-Aufträgen: Mit einem Firmenfeld wird `company_details` vollständig ersetzt; mit einem Personenfeld wird `person_details` vollständig ersetzt. Ausgelassene Detailwerte werden gelöscht bzw. auf Standardwerte zurückgesetzt. Alle zu erhaltenden Steuer-, Bank- und übrigen Detailwerte ausdrücklich mitsenden. Ein bereits gespeichertes Logo erhält die API bei Firmenupdates ohne `logo_path`. Ohne Details-Flags bleibt das jeweilige Objekt unverändert. Vorher `contact show '<kontakt-id>' --json` prüfen und nachher erneut rücklesen; parallele Änderungen vermeiden. Die CLI führt kein automatisches GET/Merge/PUT aus.
 
+### Unternehmensform und Beteiligte
+
+```sh
+openfibu legal-forms --json
+openfibu company profile --json
+# Vorschau, schreibt nichts:
+openfibu company profile set --valid-from 2026-01-01 --legal-form ug --share-capital 1000 --dry-run
+# Danach denselben Befehl ohne --dry-run. Beteiligte einzeln:
+openfibu company partner add --role shareholder --name "Beispiel Person" --contribution 1000
+# Leeres Unternehmen in einem Schritt:
+openfibu company setup --file einrichtung.json
+```
+
+Regeln, Vorschläge und nötige Konten kommen aus der API. Ein Wechsel der Form ist ein neuer Stand mit neuem `--valid-from`.
+
 ### Firmenlogo hochladen
 
 ```sh
@@ -218,6 +233,8 @@ Anlagekonten und rechtliche Eignung sind explizite Eingaben für `asset add`: `-
 - `document add <datei> --date YYYY-MM-DD` lädt Originalbytes hoch. Ohne Datum verwendet die CLI das lokale heutige Datum. `document download --id <id> --out <datei>` verwendet `/:id/file`, nicht die Metadatenroute.
 - `invoice update` und `quote update` unterstützen Positionen, Snapshots, Lieferdatum, Käuferreferenz und Status. EUR-Werte und Positionsmengen bleiben Dezimalstrings. Finalisierung, Zahlung, Versand und Original-PDF/XML sind eigene Befehle.
 - `report` deckt SuSa, Kontenblatt, Bilanz, GuV, gesetzliche Rücklage, Kontennachweis und Anlagenverzeichnis ab. `report account-statement --format csv` verlangt `--out`. EÜR, Dashboard, offene Posten und UStVA-Vorschau bleiben separate Berichte.
+- `report statements --year YYYY` liest Bilanz und GuV in der Gliederung der Rechtsform, `report capital-accounts --year YYYY [--format csv --out <datei>]` die Kapitalkonten je Person.
+- `appropriation preview --year YYYY` prüft die Ergebnisverwendung ohne zu schreiben. `appropriation add` bucht dieselben Angaben mit `--expected-fingerprint` und `--idempotency-key`, `appropriation reverse <id> --reason` nimmt alles zurück. `appropriations --year YYYY` listet sie.
 - `export z3` speichert das vollständige GoBD-JSON-Bundle samt Manifest und Teilen.
 
 `commands --json` zeigt den CLI-Befehlskatalog. Listen reichen `--page`, `--limit`, `--sort`, `--order`, `--search`, `--filters` weiter. Ob die API diese Optionen ausführt, muss am jeweiligen Endpunkt geprüft werden. Die CLI erfindet keine Paging-Ergebnisse und lädt nicht implizit alle Seiten.
@@ -331,6 +348,29 @@ openfibu booking entry add --id '<bankkopf-id>' --amount '<belegte-differenz-eur
 
 Ein Kursgewinn bucht Soll Bank an Haben 4840. Ein Bank-Split muss dieselbe Richtung wie die Kontobewegung haben (`bank_direction_mismatch`). Ein Gewinn bei einer ausgehenden Zahlung oder ein Verlust bei einem Zahlungseingang wird deshalb ohne Bankkopf gegen das Personen- oder Verbindlichkeitskonto gebucht, zum Beispiel Soll 3300 an Haben 4840. Gegenkonto darf Bank (18xx), Geldtransit 1360, Verrechnung 1460, Verbindlichkeiten 3300 oder ein Personenkonto sein. Die Kursdifferenz erscheint nicht in der UStVA. Andere Steuerfälle auf 4840/6880 werden mit `exchange_difference_account_reserved` abgelehnt.
 
+### Verein, Stiftung, Genossenschaft, WEG und öffentliche Hand
+
+Welche Befehle etwas liefern, entscheidet das Unternehmensprofil. Ohne passende Rechtsform antwortet der Server mit 409.
+
+```sh
+openfibu sphere bookings --sphere unassigned            # Buchungen ohne Bereich, mit Vorschlag
+openfibu sphere assign --booking-ids '<id>,<id>' --sphere purpose
+openfibu sphere report --year 2026 --format pdf --out ./kassenbericht.pdf
+openfibu reserve add --year 2026 --kind free --amount 1200
+openfibu donation candidates --year 2026
+openfibu donation add --file ./spende.json              # Entwurf
+openfibu donation issue --id '<id>'                     # Nummer, Inhalt und PDF stehen fest
+openfibu fee add --kind membership --from 2026-01-01 --to 2026-12-31 --due-on 2026-01-31
+openfibu fee post --id '<id>'
+openfibu fee pay --id '<id>' --item-ids '<id>' --coa-id '<bankkonto-id>' --paid-on 2026-02-01
+openfibu plan proposal --kind budget --year 2027
+openfibu plan add --kind budget --year 2027 --file ./plan.json
+openfibu plan resolve --id '<id>' --resolved-on 2026-11-20
+openfibu public-business --year 2026
+```
+
+Beiträge, Spenden, Zuschüsse und Hausgeld ohne Gegenleistung haben den Unterfall `member-contribution` (Haben 4090 bis 4095, Steuer 0). `--sphere` setzt den Bereich schon bei `booking add` und `booking entry add`.
+
 ### Sonstige nicht steuerbare Vorgänge
 
 Geld ohne Leistungsaustausch, etwa eine Testüberweisung zur Kontoverifizierung, echter Schadensersatz oder eine Erstattung ohne Leistungsbezug, ist `non-taxable-outside-exchange` mit `tax_subcase: 'other-non-exchange'`. Pflicht ist `tax_context.reason`, eine Begründung von mindestens 10 Zeichen, warum kein Leistungsaustausch vorliegt. Ohne sie lehnt die API das Schreiben mit 422 `other_non_exchange_reason_required` ab. Platzhalter, kein Auftrag für Testbuchungen oder Produktion:
@@ -384,7 +424,30 @@ Nach Commit liest die CLI `GET /v1/periods/:period/lock-commands/:key`, prüft V
 
 Alle neuen Journalbuchungen aus Rechnungen, Zahlungen, Korrekturen, Erstattungen, Monatsleistungen, Anlagen und Gegenbuchungen bleiben bis zur Periodensperre Entwürfe. Generierte Quellbuchungen bleiben geschützt, nicht frei editierbar. Historische Antworten und Versionen bleiben unverändert; aus einer erfolgreichen Quelloperation folgt keine Festschreibung. Periodensperre ist kein Jahresabschluss, keine Einreichung oder Bestätigung rechtlicher Vollständigkeit.
 
+## Jahresabschluss
+
+Für Kapitalgesellschaften mit Bilanz und Geschäftsjahr ab Januar. `next` nennt immer den nächsten Schritt.
+
+```sh
+openfibu closing year --year 2026 --json
+openfibu closing questions --year 2026
+openfibu closing answer --year 2026 --answers '{"employees":0,"gifts":false}'
+openfibu closing input --year 2026 --kind deferrals --data '{"items":[]}'
+openfibu closing item --year 2026 --key bank --status done --fingerprint <aus closing year>
+openfibu closing proposals --year 2026
+openfibu closing book --year 2026 --key <vorschlag>
+openfibu closing add --year 2026 --reason "Jahresabschluss"
+openfibu closing file <id> --name jahresabschluss.pdf --out jahresabschluss.pdf
+openfibu closing event add <id> --type approved_preparation --document-id <unterschriebenes-pdf> --reference "JA 2026" --note "Unterschrieben"
+openfibu closing submit <id> --package corporate_tax --submitted-on 2027-03-12 --document-id <protokoll>
+openfibu closing submissions --year 2026
+```
+
+`closing book` legt nur einen Entwurf an. Festgeschrieben wird mit `period preview` und `period lock`. Beträge in `--answers` und `--data` sind EUR, Beträge in der Ausgabe Minor-Units. Eine leere Liste heißt: es gibt keine. Vor `submission_ready: true` ist nichts zum Einreichen bereit. Eine Korrektur ist ein neuer Stand mit `--replaces-id`; danach alle nötigen Mappen erneut festhalten. Die CLI sendet nichts an Behörden. `closing --help` erklärt jeden Schritt.
+
 ## Abschlussvorbereitung
+
+Ohne geführten Abschluss, zum Beispiel ohne Unternehmensprofil:
 
 ```sh
 openfibu closecalc --year 2025 --json

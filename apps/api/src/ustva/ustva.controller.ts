@@ -29,6 +29,7 @@ export class UstvaController {
 
   /**
    * Arbeitsnachweis je Kalendermonat (`?month=YYYY-MM&method=soll|ist`).
+   * Ohne `method` gilt das Unternehmensprofil, ohne Profil `soll`.
    * Keine ELSTER-Abgabe — dafür `snapshot_hash` zur Ablage bei der
    * externen Meldung aufbewahren.
    */
@@ -52,7 +53,11 @@ export class UstvaController {
   ) {
     // Die Vorschau bezieht aktive Entwürfe ein und weist sie getrennt aus.
     // official_form ist eine abgeleitete Sicht und nicht Teil des Fingerprints.
-    const sums = await this.ustva.preview(month, method ?? 'soll', true);
+    const sums = await this.ustva.preview(
+      month,
+      method ?? (await this.ustva.defaultMethod(month)),
+      true,
+    );
     // source_labels: Anzeigeangaben je Quelle, ebenfalls außerhalb des Fingerprints.
     const source_labels = await this.ustva.sourceLabels(
       sums.source_rows.map((row) => row.id),
@@ -89,7 +94,11 @@ export class UstvaController {
   ): Promise<void> {
     if ((format ?? 'elster-xml') !== 'elster-xml')
       throw new BadRequestException({ error: 'unsupported_format' });
-    const sums = await this.ustva.preview(month, method ?? 'soll', true);
+    const sums = await this.ustva.preview(
+      month,
+      method ?? (await this.ustva.defaultMethod(month)),
+      true,
+    );
     const form = ustvaOfficialForm2026(sums);
     if (!form)
       throw new ConflictException({ error: 'official_form_unavailable' });

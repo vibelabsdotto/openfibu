@@ -4,6 +4,7 @@ import { useEffect, useState } from "react"
 import { ChevronDownIcon, LightbulbIcon, RefreshCwIcon } from "lucide-react"
 import { BookkeepingDrawer, BookkeepingSelect } from "@/components/bookkeeping/bookkeeping-shared"
 import { useBookkeepingResource } from "@/components/bookkeeping/use-bookkeeping-resource"
+import { SphereSelect } from "@/components/nonprofit/sphere-field"
 import { TaxCaseSummary, TaxCatalogState } from "@/components/taxes/tax-details"
 import { useTaxCaseCatalog } from "@/components/taxes/use-tax-case-catalog"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -19,14 +20,16 @@ import { Textarea } from "@/components/ui/textarea"
 import { toast } from "@/components/ui/toast"
 import { RATIONALE_MAX, rationalePayload, validBankDetail, validKontierungDraft, validKontierungPreview, validRationale, type BankSuggestion, type BankTransactionDetail, type KontierungDraft, type KontierungPayload, type KontierungPreview } from "@/lib/bank-transactions"
 import { BookkeepingApiError, BookkeepingUiError, bookkeepingError, bookkeepingId, bookkeepingRequest, currentBookkeepingOwner, type BookkeepingOwner } from "@/lib/bookkeeping-api"
+import type { Sphere } from "@/lib/nonprofit"
 import { formatDate } from "@/lib/format"
 import { formatMoney, isIsoDate, minorInput, parseMinor } from "@/lib/invoices"
 import { isPurchaseWithoutVat, sameTaxFields, taxRecord } from "@/lib/tax-model"
+import { useCompanyVat } from "@/lib/use-company-vat"
 import { deriveTax, emptyTaxInput, isPaymentPair, issueText, KontierungTaxFields, taxInputFromFields, type DerivedTax, type TaxInput } from "./kontierung-tax-fields"
 import { allocationAvailable, assertCommand, clearCommand, commandStorageKey, confirmKontierung, freeze, readCommand, requestSignal, storeCommand, useBankCommand } from "./transaction-commands"
 
 type PostingKind = "manual" | "payment"
-type FormValues = TaxInput & { coaId: string; counterCoaId: string; amount: string; bookingDate: string; documentId: string; notes: string; rationale: string; postingKind: PostingKind }
+type FormValues = TaxInput & { coaId: string; counterCoaId: string; amount: string; bookingDate: string; documentId: string; notes: string; rationale: string; sphere: Sphere | ""; postingKind: PostingKind }
 type Account = { id: string; number: string; name: string }
 type PreviewResult = { key: string; nonce: number; payload: KontierungPayload; preview: KontierungPreview } | { key: string; nonce: number; error: string }
 type Pending = { payload: KontierungPayload; draft: KontierungDraft; source: BankTransactionDetail; bank_effect: number; expected_fingerprint: string; idempotency_key: string }
@@ -44,7 +47,7 @@ function initialForm(row: BankTransactionDetail): FormValues {
   return {
     ...emptyTaxInput,
     coaId: row.amount > 0 ? row.bank_coa_id ?? "" : "", counterCoaId: row.amount < 0 ? row.bank_coa_id ?? "" : "",
-    amount: minorInput(Math.abs(row.remainder)).replace(/(,\d{2})0{1,2}$/, "$1"), bookingDate: row.booking_date, documentId: "", notes: "", rationale: "", postingKind: "manual",
+    amount: minorInput(Math.abs(row.remainder)).replace(/(,\d{2})0{1,2}$/, "$1"), bookingDate: row.booking_date, documentId: "", notes: "", rationale: "", sphere: "", postingKind: "manual",
   }
 }
 type Prepared = { payload: KontierungPayload } | { missing: string[] } | { error: string }
@@ -97,6 +100,7 @@ export function KontierungForm({ owner, row, suggestion, opener, onSaved, onClos
   const [replayAllowed, setReplayAllowed] = useState(false)
   const { busy, error, setError, run } = useBankCommand(owner)
   const catalog = useTaxCaseCatalog(owner.userId, owner, revision)
+  const { smallBusiness, vat } = useCompanyVat()
   const accounts = useBookkeepingResource<Account[]>(owner, "/v1/skr?framework=04", revision)
   const key = commandStorageKey("kontierung", owner, row.id)
   const available = allocationAvailable(row)
@@ -145,10 +149,17 @@ export function KontierungForm({ owner, row, suggestion, opener, onSaved, onClos
   const shown = previewKey && result && "preview" in result ? result : null
   const current = fresh && "preview" in fresh ? fresh : null
 
+  /** § 15 Abs. 2 Satz 1 Nr. 1, § 19 Abs. 1 UStG: no input tax for a small business. A default, still editable. */
+  function smallBusinessTax(patch: Partial<FormValues>): Partial<FormValues> {
+    if (!smallBusiness || !patch.taxCategory) return {}
+    if (patch.taxCategory !== "small-business-sale") return { deduction: "not-deductible" }
+    const sale = vat?.defaults?.sale
+    return sale ? { ...taxInputFromFields(sale, catalog.data), taxDate: patch.taxDate ?? form.taxDate } : {}
+  }
   function change(patch: Partial<FormValues>) {
     if (pending || !storageReady) return
     setError(null)
-    setForm((before) => ({ ...before, ...patch }))
+    setForm((before) => ({ ...before, ...patch, ...smallBusinessTax(patch) }))
   }
   function applySuggestion() {
     if (!suggestion || suggestion.missing) return
@@ -202,7 +213,7 @@ export function KontierungForm({ owner, row, suggestion, opener, onSaved, onClos
       const existing = readCommand(key, (value): value is Pending => validPending(value, row.id))
       if (existing) { setPending(existing); if (!await confirm(existing, signal)) throw new BookkeepingUiError(unresolved); return }
       // Die Herleitung ändert die Vorschau nicht; sie geht erst mit dem Speichern mit und gehört zum Wiederholungsschlüssel.
-      const intent = freeze(structuredClone({ payload: { ...submitted.payload, ...rationalePayload(form.rationale) }, draft: submitted.preview.draft!, source: row, bank_effect: submitted.preview.effect.bank_effect, expected_fingerprint: submitted.preview.fingerprint, idempotency_key: crypto.randomUUID() }))
+      const intent = freeze(structuredClone({ payload: { ...submitted.payload, ...rationalePayload(form.rationale), ...(form.sphere ? { sphere: form.sphere } : {}) }, draft: submitted.preview.draft!, source: row, bank_effect: submitted.preview.effect.bank_effect, expected_fingerprint: submitted.preview.fingerprint, idempotency_key: crypto.randomUUID() }))
       setPending(intent); setReplayAllowed(false)
       storeCommand(key, intent)
       await send(intent, signal, true)
@@ -271,6 +282,7 @@ export function KontierungForm({ owner, row, suggestion, opener, onSaved, onClos
           <FieldGroup>
             <Field><FieldLabel>Beleg</FieldLabel><BookkeepingSelect label="Beleg" value={form.documentId} disabled={disabled || row.documents.length === 0} options={[{ value: "", label: row.documents.length ? "Kein Beleg ausgewählt" : "Kein Beleg zugeordnet" }, ...row.documents.map((doc) => ({ value: doc.id, label: `${doc.number || "Ohne Nummer"}, ${doc.filename}` }))]} onChange={(documentId) => change({ documentId })} />{row.documents.length > 0 && <FieldDescription>Zur Wahl stehen die Belege dieses Umsatzes.</FieldDescription>}</Field>
             <Field><FieldLabel htmlFor="kontierung-notes">Buchungstext</FieldLabel><Textarea id="kontierung-notes" rows={2} disabled={disabled} value={form.notes} onChange={(event) => change({ notes: event.target.value })} /><FieldDescription>Kurz und lesbar, etwa „Hosting September“. Steht im Journal.</FieldDescription></Field>
+            <SphereSelect owner={owner} value={form.sphere} disabled={disabled} onChange={(sphere) => change({ sphere })} />
             <RationaleField id="kontierung-rationale" value={form.rationale} disabled={disabled} onChange={(rationale) => change({ rationale })} />
           </FieldGroup>
         </FieldSet>

@@ -20,7 +20,7 @@ export type MonthTax = {
 const inputFields = ["kz66_input_tax", "kz61_input_eu_acquisition", "kz62_input_eu_import", "kz67_input_rc"]
 const int = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) ? value : null
 
-/** Month figures from the existing UStVA preview (Sollversteuerung, includes drafts). */
+/** Month figures from the existing UStVA preview (method of the company profile, includes drafts). */
 export function monthTax(raw: UstvaMonthRaw | null): MonthTax | null {
   if (!raw) return null
   const journalDue = int(raw.kz83_balance)
@@ -35,6 +35,6 @@ export function monthTax(raw: UstvaMonthRaw | null): MonthTax | null {
 }
 
 export function useMonthTax(owner: BookkeepingOwner, period: string | null, revision = 0) {
-  const resource = useBookkeepingResource<UstvaMonthRaw>(owner, period ? `/v1/ustva/preview?month=${encodeURIComponent(period)}&method=soll` : null, revision)
+  const resource = useBookkeepingResource<UstvaMonthRaw>(owner, period ? `/v1/ustva/preview?month=${encodeURIComponent(period)}` : null, revision)
   return { tax: monthTax(resource.data), loading: resource.loading, error: resource.error }
 }

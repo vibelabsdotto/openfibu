@@ -5,7 +5,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { type BookkeepingOwner } from "@/lib/bookkeeping-api"
 const AssetsTab = lazy(() => import("./assets-tab").then((module) => ({ default: module.AssetsTab })))
-const ClosingsSection = lazy(() => import("./closings-section").then((module) => ({ default: module.ClosingsSection })))
+const ClosingTab = lazy(() => import("./annual-closing").then((module) => ({ default: module.ClosingTab })))
 const MonthsTab = lazy(() => import("./months-tab").then((module) => ({ default: module.MonthsTab })))
 import { JournalTab } from "./journal-tab"
 
@@ -76,7 +76,7 @@ export function BookkeepingPage({ owner, year }: { owner: BookkeepingOwner; year
         </TabsContent>
         <TabsContent value="closing" className="min-w-0">
           <Suspense fallback={tabLoading}>
-            <ClosingsSection />
+            <ClosingTab owner={owner} />
           </Suspense>
         </TabsContent>
       </Tabs>

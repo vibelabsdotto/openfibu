@@ -115,6 +115,41 @@ Rechnungsbetrag, bereits buchhalterisch realisierter Betrag und Zahlungsstand si
 
 **Festschreibung** übernimmt einen geprüften Buchungsentwurf unveränderbar ins Journal. Historische Buchungen werden über den vorgesehenen Storno- oder Korrekturweg berichtigt, nicht durch heimliches Überschreiben.
 
+## Unternehmensprofil und Beteiligte
+
+**Unternehmensform** (Rechtsform) ist ein Eintrag im Katalog der API mit Eigenschaften wie Register, Kapital, Steuern und Fristen. **Unternehmensprofil** ist der Stand des eigenen Unternehmens ab einem Datum („gilt ab“). Eine Änderung ist ein neuer Stand und deutet frühere Vorgänge nicht um.
+
+**Tätigkeit** (Gewerbe, freier Beruf, Vermögensverwaltung …) ist unabhängig von der Form und entscheidet zum Beispiel über die Gewerbesteuer. **Beteiligte** sind Inhaber, Gesellschafter, Mitglieder, Wohnungseigentümer oder stille Beteiligte. **Vollhafter** haften unbegrenzt, **Kommanditisten** nur mit ihrer Haftsumme. **Rumpfjahr** ist ein Geschäftsjahr mit weniger als zwölf Monaten.
+
+**Einrichtung** ist der geführte Ablauf nach der ersten Anmeldung. Er speichert Unternehmensprofil, Firmenprofil und Beteiligte zusammen. **Firmenprofil** ist der eigene Kontakt mit Name, Anschrift und Steuernummern, der auf Rechnungen steht.
+
+**Mandant** ist ein Unternehmen mit eigenen Daten auf einem Server. **Selbst gehostet** heißt ein Mandant je Server, **gehostet** ein Mandant je Registrierung.
+
+## Jahresabschluss, Stand, Mappe und Einreichung
+
+- **Stand:** festgehaltene Version des Jahresabschlusses mit allen Zahlen, Antworten und Unterlagen. Sie ändert sich nicht mehr. Ändern sich danach Buchungen oder Antworten, gilt sie nicht mehr und eine neue Version ist nötig.
+- **Buchungsvorschlag:** berechnete Abschlussbuchung, zum Beispiel Rückstellung, Steuern oder Rücklage. Er ist erst nach Auftrag ein Entwurf und erst nach der Periodensperre festgeschrieben.
+- **Mappe:** alles, was ein Empfänger braucht, mit Ort, Frist, Zugang und Schritten.
+- **Einreichung:** Vermerk, dass eine Mappe außerhalb von OpenFibu abgegeben wurde, mit Datum, Beleg und den eingereichten Dateien. Sie ist keine Bestätigung der Behörde.
+
+**Kapitalkonto** zeigt, was einer Person am Unternehmen gehört: Einlagen, Entnahmen und Ergebnisanteil. Das **Verrechnungskonto** eines Kommanditisten ist davon getrennt und eine Schuld der Gesellschaft. **Einlage** und **Entnahme** sind keine Umsätze.
+
+**Ergebnisverwendung** ist die Entscheidung, was mit dem Gewinn oder Verlust eines Geschäftsjahres geschieht: Rücklage, Anteile der Gesellschafter, Ausschüttung oder Vortrag. Sie besteht aus mehreren Buchungen und wird nur als Ganzes gebucht und storniert. Der **Beschluss** ist ihr Beleg. Ein Vorschlag ist noch keine Verwendung.
+
+**Termin** ist eine gesetzliche Frist, die aus Profil und Zeitraum folgt. Abhaken ist eine eigene Notiz und keine Übermittlung an ein Amt. **Voranmeldungszeitraum** ist der Monat oder das Vierteljahr der Umsatzsteuervoranmeldung.
+
+**Kleinunternehmer** ist ein Umsatzsteuerstatus nach § 19 UStG und keine Unternehmensform. **Grenze** ist ein Schwellenwert, ab dem eine andere Regel gilt. **Steuervorschau** ist eine Schätzung aus den Buchungen und keine Steuererklärung.
+
+## Gemeinnützigkeit, Mitglieder und WEG
+
+**Bereich** ordnet Einnahmen und Ausgaben gemeinnütziger Organisationen zu: ideeller Bereich, Vermögensverwaltung, Zweckbetrieb oder wirtschaftlicher Geschäftsbetrieb. Er ist weder Konto noch Kategorie noch Steuerfall. **Rücklage nach § 62 AO** hält Mittel fest, die nicht zeitnah verwendet werden müssen; sie ist eine Nebenrechnung und keine Buchung.
+
+**Zuwendungsbestätigung** ist die amtliche Spendenquittung. Einmal ausgestellt, bleibt sie unverändert und kann nur **ungültig** werden.
+
+**Beitragslauf** berechnet Beiträge oder Hausgeld für alle Mitglieder oder Eigentümer eines Zeitraums. **Fällig** heißt: Der Betrag ist offen. Erst die Zahlung ist Geldeingang.
+
+**Wirtschaftsplan** legt die Vorschüsse eines Jahres fest, die **Jahresabrechnung** die Abweichung davon: **Nachschuss** oder Guthaben. **Verteilschlüssel** ist der Maßstab je Kostenart. Der **Vermögensbericht** zeigt Erhaltungsrücklage und Vermögen zum Jahresende.
+
 ## Zusammenspiel
 
 Es gibt keine verbindliche Reihenfolge für die Erfassung in der Software. Häufig liegt zunächst eine Rechnung vor, später die Zahlung. Die Banktransaktion kann aber auch vor dem zugehörigen Beleg importiert werden.

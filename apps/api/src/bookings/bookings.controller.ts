@@ -20,7 +20,9 @@ import type { AuthContext } from '../auth/auth.types';
 import { BookingsService } from './bookings.service';
 import type { JournalQuery } from './journal-read';
 import type { BankTransactionQuery } from './bank-read';
+import { offeredCases } from '../common/capital-cases';
 import { TAX_CASES, TAX_MODEL_VERSION } from '../common/tax-cases';
+import { LegalFormsService } from '../legal-forms/legal-forms.service';
 import {
   CapitalClassificationDto,
   BookingEvidenceDto,
@@ -39,11 +41,18 @@ import {
 
 @Controller('v1/bookings')
 export class BookingsController {
-  constructor(private readonly bookings: BookingsService) {}
+  constructor(
+    private readonly bookings: BookingsService,
+    private readonly legalForms: LegalFormsService,
+  ) {}
 
+  /** `offered` is false for cases that do not fit the legal form of today. */
   @Get('tax-cases')
-  taxCases() {
-    return { model_version: TAX_MODEL_VERSION, cases: TAX_CASES };
+  async taxCases() {
+    return {
+      model_version: TAX_MODEL_VERSION,
+      cases: offeredCases(TAX_CASES, await this.legalForms.caseProfile()),
+    };
   }
 
   @Get('journal')

@@ -2,13 +2,10 @@ import { createFileRoute, Outlet, redirect, useRouter } from "@tanstack/react-ro
 import { useEffect, useRef } from "react"
 import { AppSidebar } from "@/components/app-sidebar"
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar"
-import { reloadSession, sessionCheck } from "@/lib/session"
+import { berlinToday, onboardingState, reloadSession, sessionCheck } from "@/lib/session"
 import { usePathname } from "@/lib/navigation"
 import { CheckedSessionContext } from "@/lib/use-session"
 import ErrorPage from "@/components/error-page"
-
-const berlinToday = () =>
-  new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Berlin", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date())
 
 export const Route = createFileRoute("/_app")({
   beforeLoad: async ({ context, cause }) => {
@@ -22,6 +19,8 @@ export const Route = createFileRoute("/_app")({
       if (unavailable) throw new Error("Anmeldung konnte nicht geprüft werden.")
       throw redirect({ to: "/sign-in" })
     }
+    // Once per sign-in: the owner of an empty company starts with the setup.
+    if (session.user.role === "owner" && (await onboardingState()).due) throw redirect({ to: "/onboarding" })
     if (!import.meta.env.SSR && cause !== "preload")
       context.verified.current = session
     return { session, today: berlinToday() }

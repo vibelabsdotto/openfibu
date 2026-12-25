@@ -3,7 +3,9 @@ import { PERIOD_HELP } from './period-commands.mjs';
 import { SETTLE_HELP } from './settle-commands.mjs';
 import { TAX_SUPPLEMENT_BATCH_HELP } from './tax-supplement-commands.mjs';
 import { REMINDER_HELP } from './reminder-commands.mjs';
+import { ANNUAL_CLOSING_HELP, ANNUAL_CLOSING_ROUTES } from './annual-closing-commands.mjs';
 import { OVERVIEW_HELP, PREVIEW_HELP } from './overview-commands.mjs';
+import { COMPANY_TAX_HELP, COMPANY_TAX_ROUTES } from './company-tax-commands.mjs';
 import { ARTICLE_ADD_HELP, BOOKING_STATUS_HELP, COMMAND_FLAGS, CONTACT_DETAILS_HELP } from './commands.mjs';
 import { EXTRA_ROUTES, extraFlags } from './extra-commands.mjs';
 import { BOOLEAN_FLAGS } from './args.mjs';
@@ -14,7 +16,10 @@ import { INVOICE_REQUIRED_FIELDS_HELP } from './invoice-inputs.mjs';
 import { MONTHLY_SERVICE_HELP, MONTHLY_PAYMENT_FLAGS } from './invoice-monthly-commands.mjs';
 import { WORKFLOW_REMOVAL_HELP } from './workflow-removal.mjs';
 import { ADMIN_HELP } from './admin-commands.mjs';
+import { COMPANY_HELP, COMPANY_ROUTES } from './company-commands.mjs';
 import { BANK_HELP, BANK_ROUTES } from './bank-commands.mjs';
+import { APPROPRIATION_HELP, STATEMENTS_HELP } from './appropriation-commands.mjs';
+import { NONPROFIT_HELP, NONPROFIT_ROUTES } from './nonprofit-commands.mjs';
 
 export const VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 export const GLOBAL_FLAGS = ['instance', 'context', 'json', 'help', 'h', 'debug', 'timeout-ms', 'version'];
@@ -24,7 +29,7 @@ export const LOCAL_FLAGS = {
   commands: [], version: [], 'completion bash': [], 'completion zsh': [], 'docs llms': ['full'], doctor: [],
   'context add': ['url', 'scope'], 'context list': ['scope'], 'context use': ['scope'], 'context show': ['scope'], 'context remove': ['scope'],
 };
-const LIST_ALIASES = { booking: 'bookings', document: 'documents', account: 'accounts', contact: 'contacts', category: 'categories', article: 'articles', invoice: 'invoices', quote: 'quotes', reminder: 'reminders', asset: 'assets', skr: 'skr', filing: 'filings', closing: 'closings', 'asset-category': 'asset-categories', period: 'periods', user: 'users', invitation: 'invitations', token: 'tokens', 'number-range': 'number-ranges' };
+const LIST_ALIASES = { booking: 'bookings', document: 'documents', account: 'accounts', contact: 'contacts', category: 'categories', article: 'articles', invoice: 'invoices', quote: 'quotes', reminder: 'reminders', asset: 'assets', skr: 'skr', filing: 'filings', closing: 'closings', appropriation: 'appropriations', 'asset-category': 'asset-categories', period: 'periods', user: 'users', invitation: 'invitations', token: 'tokens', 'number-range': 'number-ranges' };
 export function aliasesFor(handlers) {
   const aliases = { 'invoice-template list': 'invoice-templates', 'invoice-template list-drafts': 'invoice-template drafts', 'reminder add': 'reminder mark', 'tokens ls': 'tokens', 'tokens create': 'token create', 'tokens revoke': 'token revoke' };
   for (const [noun, target] of Object.entries(LIST_ALIASES)) aliases[`${noun} list`] = target;
@@ -53,6 +58,7 @@ const CHOICES = {
   'booking:type': ['bank', 'entry'], 'booking:status': ['draft'],
   'booking:tax-rate-status': TAX_RATE_STATUSES, 'booking:input-tax-deduction': INPUT_TAX_DEDUCTIONS, 'booking:posting-kind': ['manual', 'payment'],
   'booking:lifecycle': BOOKING_LIFECYCLES,
+  'report statements:layout': ['statutory', 'full'],
   'booking journal:origin': ['manual', 'invoice', 'payment', 'asset', 'import', 'correction', 'other'],
   'booking journal:sort': ['booking_date', 'amount', 'document_number'], 'booking journal:direction': ['asc', 'desc'],
   'contact:type': ['customer', 'supplier', 'own', 'insurance', 'other'],
@@ -72,6 +78,9 @@ const CHOICES = {
   'closing event add:type': ['approved_preparation', 'rejected'], 'invoice refund add:kind': ['consideration', 'overpayment'],
   'asset dispose:kind': ['scrapping', 'invoiced-sale'], 'booking evidence add:kind': ['original', 'internal_exception', 'capture_review'],
   'report account-statement:format': ['json', 'csv'], 'ustva:method': ['soll', 'ist'], 'ustva export:format': ['elster-xml'], 'zm export:format': ['elster-csv'], 'ustva export:tax-state': ['SN'],
+  'reserve add:kind': ['project', 'replacement', 'free', 'shareholding', 'assets', 'foundation'], 'fee:kind': ['membership', 'housing'], 'plan:kind': ['budget', 'statement'], 'plans:kind': ['budget', 'statement'], 'donations:status': ['draft', 'issued', 'void'],
+  'sphere report:format': ['json', 'csv', 'pdf'], 'plan show:format': ['json', 'csv', 'pdf'],
+  'sphere assign:sphere': ['ideal', 'assets', 'purpose', 'business', 'none'], 'booking:sphere': ['ideal', 'assets', 'purpose', 'business'],
   'reminder:level': ['1', '2', '3'], 'dashboard:basis': ['journal', 'bank'], 'user:role': ['member', 'owner'],
   'invoice tax-supplement batch finalize:kind': ['tax_number', 'vat_id'], 'invoice tax-supplement batch finalize:number-assignment-confirmed': ['true'],
 };
@@ -153,6 +162,13 @@ const NOTES = {
   'reminder preview': REMINDER_HELP,
   'reminder send': REMINDER_HELP,
   'reminder mark': REMINDER_HELP,
+  'report statements': STATEMENTS_HELP,
+  'report capital-accounts': STATEMENTS_HELP,
+  appropriations: APPROPRIATION_HELP,
+  'appropriation show': APPROPRIATION_HELP,
+  'appropriation preview': APPROPRIATION_HELP,
+  'appropriation add': APPROPRIATION_HELP,
+  'appropriation reverse': APPROPRIATION_HELP,
   'period overview': OVERVIEW_HELP,
   'dashboard worklist': OVERVIEW_HELP,
   'invoice preview': PREVIEW_HELP,
@@ -184,7 +200,7 @@ const NOTES = {
   'booking capture-policy add': CAPTURE_POLICY_HELP,
   'booking capture-policy': 'Liest die aktuelle optionale interne Erfassungsrichtlinie oder null. Kein Pflicht-Setup für Bankimport, Festschreibung oder UStVA. Token-Scope read erforderlich. Keine Richtlinie wird angelegt.',
   'ustva export': 'GET /v1/ustva/export, ausschließlich lesend. Schreibt die Werte aus official_form der UStVA-Vorschau als ELSTER-XML (Anmeldungssteuern, ISO-8859-15) für Mein ELSTER → Datenübernahme → XML-Import. Keine Übermittlung, kein ERiC, keine eigene Berechnung. Kz 83 steht standardmäßig nicht in der Datei, ELSTER rechnet sie; vor dem Absenden mit official_form Kz 83 abgleichen. --include-kz83 schreibt sie ausdrücklich mit; ELSTER übernimmt sie dann ins manuelle Feld und überschreibt die eigene Berechnung. --month YYYY-MM oder YYYY-Q1..Q4 eines Jahres aus supported_years (ustva cases), Zeitraum 01–12 bzw. 41–44. --tax-state ist optional: ohne Angabe leitet die API das Steuernummernschema aus Steuernummer und PLZ des eigenen Firmenkontakts ab; unterstützt ist derzeit nur SN (Sachsen, 2FF/BBB/UUUUP → 32FF0BBBUUUUP), sonst tax_state_unsupported. Steuernummer, Name, Anschrift, Telefon und E-Mail stammen aus dem eigenen Firmenkontakt; gibt es mehrere eigene Firmen, ist --company-id Pflicht (Fehler own_company_ambiguous nennt die Kandidaten). Spätere Jahre ohne amtlichen Vordruck: 409 official_form_unavailable, die CLI zeigt message und supported_years der API. Gesperrte Vorschau (blocked) wird nie exportiert. Enthält die Vorschau Entwürfe, nur mit --allow-drafts. Berichtigte Anmeldung (Kz 10) nur mit --corrected. Nicht modellierte Kennzahlen (not_modelled) sind nie enthalten und vor dem Import gesondert zu prüfen. Datei vor dem Absenden im ELSTER-Formular mit official_form abgleichen.',
-  'ustva preview': 'GET /v1/ustva/preview, ausschließlich lesend. Centgenaue Rechenvorschau samt Entwürfen und zusätzlich official_form: abgeleitete Werte des Vordrucks USt 1 A 2026. Bemessungsgrundlagen in vollen Euro ohne Cent (abgeschnitten), Steuer und Vorsteuer mit Cent. Die Steuer zu Kz 81/86/89/93 rechnet das Formular aus der vollen-Euro-Grundlage, Kz 36/47/85/98/66/61/62/67 stammen centgenau aus dem Journal. kz83_difference_to_journal zeigt die Abweichung zur Rechenvorschau. Kz 21 (nicht steuerbare sonstige Leistungen nach § 18b Satz 1 Nr. 2, Steuerfall eu-b2b-service) steht in volle Euro im Formular. Nicht modellierte Kennzahlen stehen in not_modelled (u. a. Kz 39, 45, 48). Bleibt Vorschau ohne Übermittlung, Zahllastfestsetzung oder ELSTER-Annahme; maßgeblich ist ein Stand ohne Entwürfe und ohne blocked. --month YYYY-MM oder YYYY-Q1..Q4 eines Jahres aus supported_years (ustva cases). Für spätere Jahre antwortet die API 409 official_form_unavailable mit reason, year, supported_years und message; die CLI gibt message und supported_years aus.',
+  'ustva preview': 'GET /v1/ustva/preview, ausschließlich lesend. Centgenaue Rechenvorschau samt Entwürfen und zusätzlich official_form: abgeleitete Werte des Vordrucks USt 1 A 2026. Bemessungsgrundlagen in vollen Euro ohne Cent (abgeschnitten), Steuer und Vorsteuer mit Cent. Die Steuer zu Kz 81/86/89/93 rechnet das Formular aus der vollen-Euro-Grundlage, Kz 36/47/85/98/66/61/62/67 stammen centgenau aus dem Journal. kz83_difference_to_journal zeigt die Abweichung zur Rechenvorschau. Kz 21 (nicht steuerbare sonstige Leistungen nach § 18b Satz 1 Nr. 2, Steuerfall eu-b2b-service) steht in volle Euro im Formular. Nicht modellierte Kennzahlen stehen in not_modelled (u. a. Kz 39, 45, 48). Bleibt Vorschau ohne Übermittlung, Zahllastfestsetzung oder ELSTER-Annahme; maßgeblich ist ein Stand ohne Entwürfe und ohne blocked. Ohne --method gilt die Methode aus dem Firmenprofil, ohne Profil soll. Den Voranmeldungszeitraum zeigt tax vat. --month YYYY-MM oder YYYY-Q1..Q4 eines Jahres aus supported_years (ustva cases). Für spätere Jahre antwortet die API 409 official_form_unavailable mit reason, year, supported_years und message; die CLI gibt message und supported_years aus.',
   'zm preview': 'GET /v1/zm/preview, ausschließlich lesend. Zusammenfassende Meldung (§ 18a UStG) aus derselben Journal-Berechnung wie ustva preview, samt Entwürfen. lines: je USt-IdNr. des Leistungsempfängers (tax_context.vat_id) die Summe der Bemessungsgrundlagen in ganzen Euro (value, Cent abgeschnitten), journal_minor centgenau, art_der_leistung S und kennzeichen_sonstige_leistung 1, source_ids. Enthalten ist nur der Steuerfall eu-b2b-service; innergemeinschaftliche Lieferungen und Dreiecksgeschäfte werden nicht gemeldet. total.journal_minor entspricht ustva_kz21_journal_minor, sonst blocked mit zm_ustva_kz21_mismatch. blocked und blocking_reasons übernehmen alle Blocker der UStVA-Berechnung, blocking_issues zeigt die der ZM-Quellen. --period YYYY-Q1..Q4 oder YYYY-MM eines Jahres aus supported_years (ustva cases). Keine Übermittlung an das BZSt.',
   'zm export': 'GET /v1/zm/export, ausschließlich lesend. Schreibt die Zeilen aus zm preview als ELSTER-CSV (UTF-8, #v3.0/#ve3.2.1, Spalten USt-IdNr.,Summe (Euro),Art der Leistung) für den CSV-Import der ZM in Mein ELSTER. Gesperrte Stände (blocked) nie; Entwürfe nur mit --allow-drafts. --period YYYY-Q1..Q4 oder YYYY-MM. Keine Übermittlung.',
   'filing show': 'GET /v1/filings/:id, ausschließlich lesend. Gespeicherter Snapshot unverändert, official_form wird beim Lesen aus dem Snapshot abgeleitet und ist für Snapshots ohne Schema 2026 null.',
@@ -236,7 +252,7 @@ const NOTES = {
   'invoice correction add': 'Korrektur und tatsächliche Geldrückzahlung sind getrennte Vorgänge.',
   'invoice correction send': 'Versendet den archivierten Stornobeleg über Amazon SES: PDF (bei ZUGFeRD das Hybrid-PDF mit Storno-CII), bei XRechnung zusätzlich das Storno-XML. Eigener ausdrücklicher Auftrag mit --confirm-send und eigener UUID. Ohne --to geht er an die Käuferadresse der Rechnung; freie Empfänger nur Owner mit EMAIL_ALLOW_FREE_RECIPIENTS. Derselbe Schlüssel sendet nie erneut; sending und unknown sperren neue Schlüssel. Danach invoice correction show <invoice-id> --json lesen (send_attempts, delivery_status). Provider-Annahme ist kein Zustellnachweis. Die Ersatzrechnung wird getrennt mit invoice send versendet.',
   'invoice refund add': 'Erfasst belegte Geldrückzahlung. Idempotenzschlüssel unverändert wiederverwenden; keine blinden Wiederholungen.',
-  'closing add': 'Speichert unveränderbaren Abschlussvorbereitungsstand, keinen abgeschlossenen HGB-Abschluss und keine Behördenannahme.',
+  'closing add': 'Hält den Stand des Geschäftsjahres unveränderbar fest. Mit passender Unternehmensform samt geführtem Abschluss, sonst nur als Vorbereitung. Keine Behördenannahme.',
   'closing calculate': 'Liest mehrere Berichte separat. Kein atomarer Snapshot und keine Festschreibung.',
   closecalc: 'Liest mehrere Berichte separat, nicht atomar; keine Paketfreigabe und keine Festschreibung.',
   'context add': 'Speichert nur URL, niemals Token. Name pro Scope eindeutig. Änderungen verlangen --scope local|global.',
@@ -246,11 +262,21 @@ const NOTES = {
 for (const command of [...Object.keys(COMMAND_FLAGS), ...Object.keys(EXTRA_ROUTES)]) {
   if (command.endsWith(' rm')) NOTES[command] = WORKFLOW_REMOVAL_HELP;
 }
+for (const command of Object.keys(ANNUAL_CLOSING_ROUTES)) {
+  NOTES[command] = ANNUAL_CLOSING_HELP;
+}
+for (const command of Object.keys(COMPANY_TAX_ROUTES)) NOTES[command] = COMPANY_TAX_HELP;
 for (const command of Object.keys(BANK_ROUTES)) {
   NOTES[command] = BANK_HELP;
 }
+for (const command of Object.keys(COMPANY_ROUTES)) {
+  NOTES[command] = COMPANY_HELP;
+}
+for (const command of Object.keys(NONPROFIT_ROUTES)) {
+  NOTES[command] = NONPROFIT_HELP;
+}
 const INTEGERS = new Set(['wait', 'page', 'limit', 'timeout-ms', 'year', 'current', 'level', 'expires-in-days', 'due-within-days', 'general-capture-days', 'draft-post-days', 'expected-version']);
-const DECIMALS = new Set(['amount', 'cost', 'net-price', 'tax-rate', 'tax-amount', 'min', 'max', 'useful-life', 'declining-rate', 'input-tax-deduction-percent']);
+const DECIMALS = new Set(['amount', 'cost', 'net-price', 'tax-rate', 'tax-amount', 'min', 'max', 'expected-profit', 'corporate-loss-carryforward', 'trade-loss-carryforward', 'not-deductible', 'useful-life', 'declining-rate', 'input-tax-deduction-percent']);
 const JSON_FLAGS = new Set(['scopes', 'document-settings', 'items', 'addresses', 'types', 'roles', 'filters', 'seller-snapshot', 'buyer-snapshot', 'decisions', 'cash-coa-ids', 'from-invoice-json', 'payment-terms', 'template-periods', 'service-periods', 'monthly-services', 'command', 'evidence', 'allocations', 'tax-context']);
 const BOOLEAN_VALUES = new Set(['recipient-consent', 'number-assignment-confirmed', 'finalization-confirmed', 'active', 'archived', 'is-default', 'show-in-menu', 'movable-asset', 'independently-usable', 'disabled', 'no-input-vat', 'include-counter', 'overdue']);
 const WRITE_FREE_POST = 'schreibfreie Vorschau; der API-Guard verlangt für jeden POST Token-Scope write';
@@ -268,6 +294,7 @@ function routePermissions(canonical, spec) {
   if (spec.public || !path) return undefined;
   if (/^\/v1\/(?:periods|export)(?:\/|$)/.test(path)) return { role: 'owner', tokenScopes: [writing ? 'write' : 'read', 'admin'] };
   if (writing && /^\/v1\/(?:filings|closings)(?:\/|$)/.test(path)) return { role: 'owner', tokenScopes: ['write', 'admin'] };
+  if (writing && /^\/v1\/(?:charitable-reserves|donation-receipts|fee-runs|community-plans)(?:\/|$)/.test(path)) return { role: 'owner', tokenScopes: ['write', 'admin'] };
   if (writing && spec.readOnly) return { tokenScopes: ['write'], note: WRITE_FREE_POST };
   return undefined;
 }
@@ -278,15 +305,15 @@ const EMAIL_TO_COMMANDS = ['invoice send', 'invoice correction send', 'invoice t
 function option(name, command, spec, required) {
   const group = command.split(' ')[0];
   const noun = Object.entries(LIST_ALIASES).find(([, plural]) => plural === group)?.[0] ?? group;
-  const choices = CHOICES[`${command}:${name}`] ?? CHOICES[`${noun}:${name}`] ?? ENUMS[name] ?? (BOOLEAN_VALUES.has(name) ? ['true', 'false'] : undefined);
+  const choices = spec.choices?.[name] ?? CHOICES[`${command}:${name}`] ?? CHOICES[`${noun}:${name}`] ?? ENUMS[name] ?? (BOOLEAN_VALUES.has(name) ? ['true', 'false'] : undefined);
   const versionHash = command === 'article update' && name === 'expected-version';
-  const type = BOOLEAN_FLAGS.has(name) ? 'boolean' : name === 'email' || (EMAIL_TO_COMMANDS.includes(command) && name === 'to') ? 'email' : ['cc', 'bcc'].includes(name) && ['invoice send', 'invoice correction send', 'invoice tax-supplement send'].includes(command) ? 'email' : name === 'expected-updated-at' ? 'datetime' : versionHash ? 'string' : INTEGERS.has(name) || spec.integers?.includes(name) ? 'integer' : DECIMALS.has(name) ? 'decimal' : JSON_FLAGS.has(name) ? 'json' : BOOLEAN_VALUES.has(name) || spec.booleans?.includes(name) ? 'boolean-string' : ['url', 'instance'].includes(name) ? 'url' : ['file', 'out', 'token-file', 'password-file', 'logo-path'].includes(name) ? 'path' : /^(?:date|from|to|as-of|service-period-start|service-period-end)$|(?:-at|-date|-until)$/.test(name) ? 'date' : 'string';
-  const nullable = (noun === 'booking' && ['tax-category', 'tax-subcase', 'tax-rate', 'input-tax-deduction-percent', 'input-tax-deduction-basis', 'input-tax-deduction-reason'].includes(name)) || (['invoice add', 'invoice update'].includes(command) && ['delivery-date', 'service-period-start', 'service-period-end'].includes(name));
+  const type = spec.types?.[name] ? spec.types[name] : BOOLEAN_FLAGS.has(name) ? 'boolean' : name === 'email' || (EMAIL_TO_COMMANDS.includes(command) && name === 'to') ? 'email' : ['cc', 'bcc'].includes(name) && ['invoice send', 'invoice correction send', 'invoice tax-supplement send'].includes(command) ? 'email' : name === 'expected-updated-at' ? 'datetime' : versionHash ? 'string' : INTEGERS.has(name) || spec.integers?.includes(name) ? 'integer' : DECIMALS.has(name) || spec.decimals?.includes(name) ? 'decimal' : JSON_FLAGS.has(name) || spec.json?.includes(name) ? 'json' : BOOLEAN_VALUES.has(name) || spec.booleans?.includes(name) ? 'boolean-string' : ['url', 'instance'].includes(name) ? 'url' : ['file', 'out', 'token-file', 'password-file', 'logo-path'].includes(name) ? 'path' : /^(?:date|from|to|as-of|service-period-start|service-period-end)$|(?:-at|-date|-until)$/.test(name) ? 'date' : 'string';
+  const nullable = spec.nullable?.includes(name) || (noun === 'booking' && ['tax-category', 'tax-subcase', 'tax-rate', 'input-tax-deduction-percent', 'input-tax-deduction-basis', 'input-tax-deduction-reason'].includes(name)) || (['invoice add', 'invoice update'].includes(command) && ['delivery-date', 'service-period-start', 'service-period-end'].includes(name));
   const taxSupplementConstraints = !command.startsWith('invoice tax-supplement ') ? {} :
     ['id', 'draft-id', 'supplement-id', 'idempotency-key'].includes(name) ? { format: 'uuid' } :
     name === 'reason' ? { minLength: 10, maxLength: 2000 } :
     name === 'expected-version' ? { minimum: 1, maximum: Number.MAX_SAFE_INTEGER } : {};
-  return { name, type, ...taxSupplementConstraints, ...(versionHash ? { pattern: '^[0-9a-f]{32}$' } : {}), ...(name === 'expected-snapshot-hash' ? { pattern: '^[0-9a-f]{64}$' } : {}), ...(name === 'cancel-reason' ? { maxLength: 2000 } : {}), ...(nullable ? { nullable: true, nullLiteral: 'null' } : {}), ...(['tax-category', 'tax-subcase'].includes(name) ? { valuesFrom: 'booking tax-cases --json' } : {}), ...(name === 'input-tax-deduction-percent' ? { minimum: 0, maximum: 100 } : {}), required: required.includes(name), repeatable: name === 'item' || (['cc', 'bcc'].includes(name) && ['invoice send', 'invoice correction send', 'invoice tax-supplement send'].includes(command)) || (command.startsWith('contact ') && ['type', 'role'].includes(name)), ...(choices ? { enum: choices } : {}), ...(name === 'timeout-ms' || name === 'page' || name === 'limit' ? { minimum: 1, ...(name === 'limit' ? { maximum: 100 } : {}) } : {}), ...(['token', 'token-file', 'token-stdin', 'password-file'].includes(name) ? { sensitive: true } : {}) };
+  return { name, type, ...taxSupplementConstraints, ...(versionHash ? { pattern: '^[0-9a-f]{32}$' } : {}), ...(name === 'expected-snapshot-hash' ? { pattern: '^[0-9a-f]{64}$' } : {}), ...(name === 'cancel-reason' ? { maxLength: 2000 } : {}), ...(nullable ? { nullable: true, nullLiteral: 'null' } : {}), ...(spec.valuesFrom?.[name] ? { valuesFrom: spec.valuesFrom[name] } : {}), ...(['tax-category', 'tax-subcase'].includes(name) ? { valuesFrom: 'booking tax-cases --json' } : {}), ...(name === 'input-tax-deduction-percent' ? { minimum: 0, maximum: 100 } : {}), required: required.includes(name), repeatable: name === 'item' || (['cc', 'bcc'].includes(name) && ['invoice send', 'invoice correction send', 'invoice tax-supplement send'].includes(command)) || (command.startsWith('contact ') && ['type', 'role'].includes(name)), ...(choices ? { enum: choices } : {}), ...(name === 'timeout-ms' || name === 'page' || name === 'limit' ? { minimum: 1, ...(name === 'limit' ? { maximum: 100 } : {}) } : {}), ...(['token', 'token-file', 'token-stdin', 'password-file'].includes(name) ? { sensitive: true } : {}) };
 }
 function sample(o, command) {
   if (o.enum) return o.enum[0];
@@ -345,7 +372,7 @@ export function buildCatalog(handlers, aliases) {
     if (spec.download || ['invoice pdf', 'invoice xml'].includes(canonical)) effect = 'download';
     if (spec.optionalDownload) effect = 'read-or-download';
     if (Object.hasOwn(LOCAL_FLAGS, canonical)) effect = ['config set', 'auth login', 'auth logout', 'context add', 'context use', 'context remove'].includes(canonical) ? 'local-write' : ['health', 'auth whoami', 'doctor'].includes(canonical) ? 'read' : 'local-read';
-    const positionals = canonical === 'config set' ? [{ name: 'key', required: true, enum: ['instance'] }, { name: 'url', required: true }] : canonical.startsWith('context ') && canonical !== 'context list' ? [{ name: 'name', required: canonical !== 'context show' }] : flags.includes('id') ? [{ name: 'id', required: false, alternativeTo: 'id' }] : flags.includes('file') ? [{ name: 'file', required: false, alternativeTo: 'file' }] : [];
+    const positionals = canonical === 'config set' ? [{ name: 'key', required: true, enum: ['instance'] }, { name: 'url', required: true }] : canonical.startsWith('context ') && canonical !== 'context list' ? [{ name: 'name', required: canonical !== 'context show' }] : flags.includes('id') ? [{ name: 'id', required: false, alternativeTo: 'id' }] : flags.includes('closing-id') ? [{ name: 'closing-id', required: false, alternativeTo: 'closing-id' }] : flags.includes('file') ? [{ name: 'file', required: false, alternativeTo: 'file' }] : [];
     const exampleOptions = options.filter((o) => o.required);
     if (canonical === 'invoice-template add') for (const field of ['contact-id', 'payment-terms', 'items']) exampleOptions.push(options.find((o) => o.name === field));
     if (['invoice update', 'quote update'].includes(canonical)) exampleOptions.push(options.find((o) => o.name === 'expected-version'));
@@ -378,7 +405,7 @@ export function llmsDocs(catalog, full = false) {
   const intro = `# OpenFibu Agent-CLI\n\nDeutschsprachige Buchhaltung. Plain ESM, Node >=22, keine externen Laufzeitabhängigkeiten.\n\n## Verbindliche Regeln\n\n- Tests ausschließlich lokal auf http://localhost:3020, niemals auf Produktion. Produktion nur für ausdrücklich beauftragte echte beleggestützte Vorgänge.\n- Vor jedem Schreibauftrag Ziel mit context show oder doctor --json prüfen. Keine Testbuchungen oder erfundenen Belege, Beträge, Identitäten, Scopes oder Behördenannahmen.\n- --json liefert rohe API-Daten auf stdout. Fehler als JSON auf stderr, Exit 1. Erfolg nicht aus leerem stdout ableiten.\n- EUR als Dezimalstrings übergeben; API-Minor-Units haben SCALE=4. Keine clientseitige Buchhaltungslogik erfinden.\n- Vollständige IDs unverändert verwenden. Bei paginierten Listen --page und --limit verwenden, maximal 100. invoice tax-supplement list liefert dagegen das vollständige Array ohne Paging-Optionen.\n- Vor Mutation präzise Blatthilfe lesen: openfibu invoice refund add --help. commands --json enthält Typen, Pflichtfelder, Bedingungen, Aliase und Wirkungen.\n- write ändert Daten; download schreibt lokale Dateien; conditional-write kann schreiben. Import ohne --commit ist Vorschau. Keine blinden Wiederholungen nach Transportfehlern.\n- Tokens niemals ausgeben oder in Befehlszeilen/Logs kopieren. auth login --token-stdin oder --token-file verwenden. Tokenformat exakt va_ plus 48 kleine Hexzeichen. Genau ein LF/CRLF am Ende der Pipe/Datei erlaubt.\n- Kontextdateien enthalten ausschließlich URLs, niemals Tokens. context add dev --url http://localhost:3020 --scope local; context use dev --scope local. Änderungen verlangen explizites local/global.\n- Auswahl: --instance > ACCOUNTING_INSTANCE > lokale Auswahl > globale Auswahl. --context ist explizite Auswahl vor Umgebung; gemeinsam mit --instance verboten. Gleiche Namen: lokal vor global, --scope bei context show überschreibt dies. Aktive Kontexte werden nur in ihrem eigenen Scope aufgelöst.\n- context use ersetzt die bisherige Instanz im gleichen Scope. Gleichzeitiges instance/context in einer Datei ist ein Fehler, kein stiller Fallback. Entfernen löscht keine Tokens. Tokenauflösung bleibt hostbasiert, lokal vor global.\n- doctor liest nur /health und /v1/stats. 401 ungültig, 403 fehlende Berechtigung, Netzwerkfehler unbestimmt. Keine erfundenen Token-Scopes oder Benutzeridentitäten. --debug enthält nur sichere Transportdiagnose auf stderr; --timeout-ms setzt eine positive Millisekundenfrist.\n- Rechnungsfinalisierung, Versand, Zahlung, Storno, Korrektur und Rückzahlung sind verschiedene Vorgänge. Abschlussvorbereitung ist kein fertiger HGB-Abschluss und keine Steuerübermittlung.\n- Token-Scopes: GET braucht read, jeder POST, PUT, PATCH und DELETE braucht write, auch schreibfreie Vorschauen per POST. Monatssperre, Monatsübersicht und Z3-Export verlangen Inhaber und zusätzlich admin. Benutzer, Einladungen und Token-Anlage gehen per CLI mit dem Token eines Inhabers mit admin, dazu read zum Lesen und write für Änderungen. Ein neuer Token bekommt höchstens die Scopes und die Laufzeit des aufrufenden Tokens. Einladungstoken und neuer API-Token erscheinen genau einmal auf stdout. Passwörter, Sessions und Bankzugänge bleiben in der Inhaber-Web-Session. Die Blatthilfe nennt die Berechtigung je Befehl.\n- Neue Rechnungsentwürfe haben das Format ZUGFeRD; PDF und XRechnung sind beim finalize/send wählbar. Positions- und Gesamtrabatte sind unterstützt.\n\n## Einstieg\n\nopenfibu --version\nopenfibu commands --json\nopenfibu context list --json\nopenfibu doctor --json\nopenfibu completion bash\nopenfibu completion zsh\nopenfibu docs llms --full\n`;
   const bookingNotes = `\n## Bankquelle, Zuordnung und Journal\n\n${BOOKING_STATUS_HELP}\n\n## Optionale historische Erfassungskontrollen\n\n${BOOKING_CONTROLS_HELP}\n\n## Steuerfälle, Vorsteuer und Stammkapital\n\n${BOOKING_TAX_HELP}\n\n## Offene Verbindlichkeit ausgleichen\n\n${SETTLE_HELP}\n\n## Periodensperre\n\n${PERIOD_HELP}\n`;
   const invoiceNotes = `\n## Verkäuferstammdaten\n\n${CONTACT_DETAILS_HELP}\n\n${NOTES['invoice add']}\n\n## Rechnungsvorlagen\n\n${INVOICE_TEMPLATE_HELP}\n\n## Monatsleistungen und belegte Ereignisse\n\n${MONTHLY_SERVICE_HELP}\n\n## PDF-Rechnungen und Steuernummer-Ergänzungen\n\n${INVOICE_PDF_HELP}\n\n${TAX_SUPPLEMENT_HELP}\n`;
-  const workflowNotes = `\n## Mahnen\n\n${REMINDER_HELP}\n\n## Steuerergänzung als Sammelaktion\n\n${TAX_SUPPLEMENT_BATCH_HELP}\n\n## Vorschauen und Übersichten\n\n${PREVIEW_HELP}\n\n${OVERVIEW_HELP}\n`;
+  const workflowNotes = `\n## Jahresabschluss\n\n${ANNUAL_CLOSING_HELP}\n\n## Mahnen\n\n${REMINDER_HELP}\n\n## Steuerergänzung als Sammelaktion\n\n${TAX_SUPPLEMENT_BATCH_HELP}\n\n## Vorschauen und Übersichten\n\n${PREVIEW_HELP}\n\n${OVERVIEW_HELP}\n\n## Unternehmensform und Beteiligte\n\n${COMPANY_HELP}\n\n## Verein, Stiftung, Genossenschaft, WEG und öffentliche Hand\n\n${NONPROFIT_HELP}\n\n## Termine, Grenzen und Steuervorschau\n\n${COMPANY_TAX_HELP}\n`;
   return full ? `${intro}${bookingNotes}${invoiceNotes}${workflowNotes}\n## Vollständiger Befehlskatalog\n\n${catalog.commands.map((c) => `### ${c.name}\n\n${leafHelp(c)}\n`).join('\n')}` : `${intro}${bookingNotes}${invoiceNotes}${workflowNotes}`;
 }
 

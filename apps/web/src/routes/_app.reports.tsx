@@ -1,13 +1,4 @@
-import { TaxesPage, type ReportTab } from "@/components/taxes/taxes-page"
-
-const reportTabs: readonly ReportTab[] = ["ustva", "balance", "euer", "z3"]
-
-/** Letztes abgeschlossenes Quartal 2026, das ist der Zeitraum, der als Nächstes zu melden ist. */
-function defaultPeriod(today: string) {
-  if (today < "2026-04-01") return "2026-Q1"
-  if (today >= "2027-01-01") return "2026-Q4"
-  return `2026-Q${Math.ceil(Number(today.slice(5, 7)) / 3) - 1}`
-}
+import { reportTabs, TaxesPage, type ReportTab } from "@/components/taxes/taxes-page"
 
 import { createFileRoute, redirect } from "@tanstack/react-router"
 export const Route = createFileRoute("/_app/reports")({
@@ -29,13 +20,14 @@ function Page() {
   const tab: ReportTab = reportTabs.includes(tabParam as ReportTab) ? (tabParam as ReportTab) : "ustva"
   const periodParam = typeof params.period === "string" ? params.period : ""
   // Jedes Jahr ist wählbar; gesperrte Formularjahre zeigen den Grund der API.
-  const period = /^20\d{2}-(0[1-9]|1[0-2]|Q[1-4])$/.test(periodParam) ? periodParam : defaultPeriod(today)
+  const period = /^20\d{2}-(0[1-9]|1[0-2]|Q[1-4])$/.test(periodParam) ? periodParam : null
   return (
     <TaxesPage
       userId={session.user.id}
       initialYear={Number(today.slice(0, 4))}
       initialTab={tab}
       initialPeriod={period}
+      today={today}
     />
   )
 }

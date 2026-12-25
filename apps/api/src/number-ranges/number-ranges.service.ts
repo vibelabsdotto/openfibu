@@ -50,7 +50,12 @@ export interface NumberRangeRow {
 const str = (v: string | null | undefined, fallback = ''): string =>
   v === null || v === undefined ? fallback : String(v);
 
-export const NUMBER_RANGE_KINDS = ['invoice', 'quote', 'receipt'] as const;
+export const NUMBER_RANGE_KINDS = [
+  'invoice',
+  'quote',
+  'receipt',
+  'donation',
+] as const;
 
 /**
  * Format `YY[Buchstabe][Praefix]###` (CONTRACT §2, z. B. `26R001`):

@@ -24,6 +24,7 @@ import {
 } from '../invoices/monthly-lifecycle';
 import { readMonthlyLedger } from '../invoices/monthly-services/persistence';
 import { supplementAccepted } from '../invoices/tax-completion-query';
+import { letterDetails } from '../legal-forms/legal-forms.service';
 import { toEur } from '../money';
 import type { SendReminderDto } from './dto';
 
@@ -253,7 +254,7 @@ export async function composeReminderEmail(
     '',
     'Falls Sie inzwischen gezahlt haben oder Einwände bestehen, kontaktieren Sie uns bitte zur Klärung.',
     '',
-    seller,
+    seller + (await letterDetails(tx, invoice.seller_snapshot ?? {})),
   ].join('\n');
   const message: EmailMessage = {
     ...recipients,

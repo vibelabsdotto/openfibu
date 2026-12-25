@@ -86,6 +86,11 @@ export function MonthsTab({ owner, month, onMonth }: { owner: BookkeepingOwner; 
   const visible = (rows ?? []).filter((row) => row.period <= current || bookings(row) > 0)
   const next = [...visible].filter((row) => !row.locked && row.period < current && bookings(row) > 0).sort((a, b) => a.period.localeCompare(b.period))[0]
   const selected = month && PERIOD_RE.test(month) && rows ? rows.find((row) => row.period === month) ?? emptyMonth(month) : null
+  // The panel is chosen when a month opens: locking refreshes the overview while
+  // the lock dialog still reads its result back.
+  const [panel, setPanel] = useState<{ period: string; unlock: boolean } | null>(null)
+  if (selected && panel?.period !== selected.period) setPanel({ period: selected.period, unlock: selected.locked && recovery !== selected.period })
+  if (!month && panel) setPanel(null)
   function open(period: string, element: HTMLElement) { setOpener(element); onMonth(period) }
   function closed() { setOpener(null); onMonth(null); setRevision((value) => value + 1) }
   const fallback = () => opener ?? document.getElementById("bookkeeping-title") ?? document.body
@@ -100,9 +105,9 @@ export function MonthsTab({ owner, month, onMonth }: { owner: BookkeepingOwner; 
           <TableBody>{visible.map((row) => <MonthRow key={row.period} owner={owner} row={row} revision={revision} filings={reports.filings} onOpen={open} />)}</TableBody>
         </Table>
       </div>
-      <p className="text-xs text-muted-foreground">Summe ist das Buchungsvolumen nach Buchungsdatum. Die Zahllast stammt aus der UStVA-Vorschau mit Sollversteuerung und rechnet Entwürfe mit ein.</p>
+      <p className="text-xs text-muted-foreground">Summe ist das Buchungsvolumen nach Buchungsdatum. Die Zahllast stammt aus der Vorschau der Voranmeldung und rechnet Entwürfe mit ein.</p>
     </ResourceState>
-    {selected && (selected.locked
+    {selected && panel?.period === selected.period && (panel.unlock
       ? <PeriodUnlockDrawer key={selected.period} owner={owner} period={selected.period} history={selected.history} note={selected.note} opener={fallback()} onClosed={closed} onSaved={() => {}} />
       : <PeriodLockDialog key={selected.period} owner={owner} period={selected.period} history={selected.history} opener={fallback()} onClosed={closed} onSaved={() => {}} />)}
   </div>

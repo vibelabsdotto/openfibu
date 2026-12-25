@@ -45,7 +45,7 @@ function Page() {
             </CardContent>
           </Card>
         )}
-        {status?.registrationOpen && (
+        {(status?.registrationOpen || status?.companySignUp) && (
           <Link href="/sign-up" className={cn(buttonVariants({ variant: "outline" }), "w-full")}>
             Registrieren
           </Link>

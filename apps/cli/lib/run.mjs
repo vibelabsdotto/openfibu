@@ -10,10 +10,14 @@ import { INVOICE_TEMPLATE_HELP } from './invoice-template-commands.mjs';
 import { requiredFieldLines } from './invoice-inputs.mjs';
 import { MONTHLY_SERVICE_HELP } from './invoice-monthly-commands.mjs';
 import { REMINDER_HELP } from './reminder-commands.mjs';
+import { NONPROFIT_HELP } from './nonprofit-commands.mjs';
 import { PERIOD_HELP } from './period-commands.mjs';
+import { ANNUAL_CLOSING_HELP } from './annual-closing-commands.mjs';
 import { OVERVIEW_HELP } from './overview-commands.mjs';
 import { ADMIN_HELP } from './admin-commands.mjs';
+import { COMPANY_HELP } from './company-commands.mjs';
 import { BANK_HELP } from './bank-commands.mjs';
+import { APPROPRIATION_HELP, STATEMENTS_HELP } from './appropriation-commands.mjs';
 
 export const HANDLERS = {
   bookings: C.cmdBookings,
@@ -63,14 +67,20 @@ const HELP = { booking: C.BOOKING_HELP, document: C.DOCUMENT_HELP, account: C.AC
 HELP['booking journal'] = CATALOG.commands.find((command) => command.name === 'booking journal').summary;
 HELP['invoice tax-supplement'] = `${INVOICE_PDF_HELP}\n\n${TAX_SUPPLEMENT_HELP}`;
 HELP['invoice tax-supplement draft'] = TAX_SUPPLEMENT_DRAFT_HELP;
-HELP.closing = CLOSING_HELP;
+HELP.closing = `${ANNUAL_CLOSING_HELP}\n\n${CLOSING_HELP}`;
 HELP.bank = BANK_HELP;
+HELP.company = COMPANY_HELP;
+HELP['legal-forms'] = COMPANY_HELP;
+HELP.appropriation = APPROPRIATION_HELP;
+HELP.appropriations = APPROPRIATION_HELP;
+HELP.report = STATEMENTS_HELP;
 HELP['bank import'] = BANK_HELP;
 HELP['invoice-template'] = INVOICE_TEMPLATE_HELP;
 HELP['invoice service-event'] = MONTHLY_SERVICE_HELP;
 HELP.closings = CLOSING_HELP;
 HELP.closecalc = CLOSING_HELP;
 HELP.reminder = `${C.REMINDERS_HELP}\n\n${REMINDER_HELP}`;
+for (const group of ['sphere', 'reserve', 'donation', 'fee', 'plan']) HELP[group] = NONPROFIT_HELP;
 HELP.period = `${PERIOD_HELP}\n${OVERVIEW_HELP}`;
 HELP.dashboard = `${CATALOG.commands.find((command) => command.name === 'dashboard').summary}\n${OVERVIEW_HELP}`;
 // Options the API rejects for this command; refuse before sending anything.

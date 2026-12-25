@@ -13,6 +13,12 @@ import {
   type WorkflowEntityKind,
 } from '../../common/workflow-removal';
 import { invoiceTaxMethod } from '../monthly-lifecycle';
+import { withVatProfile } from '../small-business';
+import {
+  LegalFormsService,
+  today,
+} from '../../legal-forms/legal-forms.service';
+import { profileAt } from '../../legal-forms/profile';
 import {
   invoiceDocumentIds,
   prepareInvoiceAttachments,
@@ -196,6 +202,11 @@ export class RequiredFieldsStore {
     } else seller = uuid(selectedSeller, 'seller_contact_id', stage);
     const sellerSnapshot = await this.party(tx, seller, 'own', lock);
     if (!sellerSnapshot) fail(stage, 'seller_contact_id', 'unavailable');
+    const letterhead = await new LegalFormsService(
+      this.database as DatabaseService,
+    ).letterhead(sellerSnapshot, today(), tx);
+    if (letterhead?.lines.length)
+      sellerSnapshot.letterhead = letterhead.lines.join('\n');
     return {
       customer_id: contact as string,
       customer,
@@ -448,6 +459,17 @@ export class RequiredFieldsStore {
         sql`INSERT INTO invoice_items(id,tenant_id,invoice_id,position,article_id,description,name,discount,quantity,unit,net_price,tax_rate,tax_exemption_reason,service_period_start,service_period_end) VALUES(${randomUUID()},${tenantId()},${id},${position + 1},${item.article_id},${item.description},${item.name ?? null},${item.discount ? JSON.stringify(item.discount) : null},${item.quantity},${item.unit},${item.net_price},${item.tax_rate},${item.tax_exemption_reason ?? null},${item.service_period_start ?? null},${item.service_period_end ?? null})`,
       );
   }
+  /** New drafts start with the VAT status and method of the company profile;
+   * without a profile, and in stored drafts, nothing changes. */
+  async withProfile(tx: DbExecutor, fields: PreparedDraft) {
+    const profiles = await new LegalFormsService(
+      this.database as DatabaseService,
+    ).profiles(tx);
+    return withVatProfile(
+      fields,
+      profileAt(profiles, fields.issue_date ?? today()),
+    );
+  }
   private async insertDraft(
     tx: DbExecutor,
     fields: PreparedDraft,
@@ -456,6 +478,7 @@ export class RequiredFieldsStore {
     source?: { id: string; month: string },
     attachments: AttachmentLink[] = [],
   ): Promise<Record<string, unknown>> {
+    fields = await this.withProfile(tx, fields);
     if (fields.seller_contact_id)
       fields.seller_snapshot = {
         ...fields.seller_snapshot,
@@ -546,7 +569,7 @@ export class RequiredFieldsStore {
     // mergeDraftUpdate retains the draft's accounting tax method in both paths.
     const fields = previous
       ? mergeDraftUpdate(previous, input, context)
-      : prepareDraft(input, context);
+      : await this.withProfile(this.database.db, prepareDraft(input, context));
     await this.articles(this.database.db, fields.items, 'draft');
     await prepareInvoiceAttachments(
       this.database.db,

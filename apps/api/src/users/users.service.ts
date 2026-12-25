@@ -22,6 +22,7 @@ import type { AuthContext } from '../auth/auth.types';
 import { viaMeta } from '../auth/auth.service';
 import type { FirstOwnerInvitation } from '../auth/provision-owner';
 import { passwordResetConfig } from './password-reset-mail';
+import { hostedSignUpEnabled } from './hosted-sign-up';
 
 export interface UserShape {
   id: string;
@@ -205,7 +206,7 @@ export interface PublicAccountBody {
 
 /** Same email validation, name handling and 12..128 password policy as the
  * reviewed invitation-redemption and operator-provisioning paths. */
-function publicAccountInput(raw: PublicAccountBody): {
+export function publicAccountInput(raw: PublicAccountBody): {
   email: string;
   name: string;
   password: string;
@@ -584,22 +585,26 @@ export class UsersService {
 
   /** GET /v1/users/status — public. Exposes only booleans: whether the
    * first owner can still be bootstrapped, whether the owner opened
-   * public registration and whether password reset by mail is available.
+   * public registration, whether password reset by mail is available and
+   * whether a sign-up creates its own company (hosted operation).
    * Never user lists, emails or counts. */
   async publicStatus(): Promise<{
     firstUserAvailable: boolean;
     registrationOpen: boolean;
     passwordReset: boolean;
+    companySignUp: boolean;
   }> {
     // Same condition as the Better Auth reset handler (auth.ts).
     const passwordReset =
       passwordResetConfig(process.env.BETTER_AUTH_URL) !== null;
+    const companySignUp = hostedSignUpEnabled();
     const tenantId = await this.seededTenantId(this.databaseService.db);
     if (!tenantId)
       return {
         firstUserAvailable: false,
         registrationOpen: false,
         passwordReset,
+        companySignUp,
       };
     const users = await this.databaseService.db.execute(
       sql`select 1 from "user" where tenant_id = ${tenantId} limit 1`,
@@ -612,6 +617,7 @@ export class UsersService {
       firstUserAvailable: users.rows.length === 0,
       registrationOpen: row?.registration_open === true,
       passwordReset,
+      companySignUp,
     };
   }
 
@@ -619,28 +625,29 @@ export class UsersService {
    * and local credential issuer as invitation redemption, same duplicate
    * email rejection, same audit conventions. Caller holds the tenant lock
    * and has rechecked the precondition under it. */
-  private async createPublicUser(
+  async createPublicUser(
     tx: DbExecutor,
     input: {
       tenantId: string;
       email: string;
       name: string;
-      password: string;
+      passwordHash: string;
+      emailVerified?: boolean;
       role: 'owner' | 'member';
       reason: string;
-      action: 'user.bootstrap_owner' | 'user.registered_public';
+      action:
+        'user.bootstrap_owner' | 'user.registered_public' | 'user.signed_up';
     },
   ): Promise<UserShape> {
-    const { tenantId, email, name, password, role, reason, action } = input;
+    const { tenantId, email, name, passwordHash, role, reason, action } = input;
     const duplicate = await tx.execute(
       sql`select id from "user" where lower(email) = ${email}`,
     );
     if (duplicate.rows[0])
       throw new ConflictException({ error: 'user_exists' });
     const id = randomUUID();
-    const passwordHash = await hashPassword(password);
     await tx.execute(sql`insert into "user" (id, name, email, email_verified, tenant_id, role, disabled, created_at, updated_at)
-      values (${id}, ${name}, ${email}, false, ${tenantId}, ${role}, false, now(), now())`);
+      values (${id}, ${name}, ${email}, ${input.emailVerified ?? false}, ${tenantId}, ${role}, false, now(), now())`);
     await tx.execute(sql`insert into account (id, issuer, account_id, provider_id, user_id, password, created_at, updated_at)
       values (${randomUUID()}, ${createLocalAccountIssuer('credential')}, ${id}, 'credential', ${id}, ${passwordHash}, now(), now())`);
     await runWithTenant({ tenantId, email, role }, () =>
@@ -680,7 +687,7 @@ export class UsersService {
         tenantId,
         email,
         name,
-        password,
+        passwordHash: await hashPassword(password),
         role: 'owner',
         reason: 'public-bootstrap',
         action: 'user.bootstrap_owner',
@@ -707,7 +714,7 @@ export class UsersService {
         tenantId,
         email,
         name,
-        password,
+        passwordHash: await hashPassword(password),
         role: 'member',
         reason: 'public-registration',
         action: 'user.registered_public',

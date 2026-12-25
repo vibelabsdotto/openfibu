@@ -136,6 +136,8 @@ export type Invoice = ArchiveMetadata & {
   invoice_format?: InvoiceFormat
   pdf_business_case?: "domestic-standard" | "eu-reverse-charge" | null
   pdf_recipient_consent?: boolean
+  /** Drafts only: details letters of this legal form need (GmbHG, HGB, AktG). */
+  letterhead_missing?: { field: string; message: string }[]
   pending_tax?: {
     mode?: "owner_force"
     override_reason_code?: "missing_seller_tax_id"
@@ -533,8 +535,11 @@ export function isZeroTaxRegime(settings?: DocumentSettings | null) {
   return !!settings?.tax_regime && settings.tax_regime !== "domestic" && settings.tax_regime !== "oss"
 }
 
+/** § 34a UStDV; same sentence as in the API. */
+export const SMALL_BUSINESS_REASON = "Steuerfrei nach § 19 UStG (Kleinunternehmer)."
+
 const regimeReasons: Partial<Record<NonNullable<DocumentSettings["tax_regime"]>, string>> = {
-  small_business: "Gemäß § 19 UStG wird keine Umsatzsteuer berechnet.",
+  small_business: SMALL_BUSINESS_REASON,
   reverse_charge: "Steuerschuldnerschaft des Leistungsempfängers.",
   reverse_charge_eu: "Steuerschuldnerschaft des Leistungsempfängers.",
   intra_community: "Steuerfreie innergemeinschaftliche Lieferung.",

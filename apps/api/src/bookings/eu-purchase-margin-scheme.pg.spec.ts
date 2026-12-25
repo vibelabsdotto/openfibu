@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import request from 'supertest';
 
+import { LegalFormsService } from '../legal-forms/legal-forms.service';
 import { DatabaseService } from '../database/database.service';
 import { loadMigrationLineages } from '../database/migration-lineage';
 import { DocumentsService } from '../documents/documents.service';
@@ -123,7 +124,11 @@ describe('EU purchase under the margin scheme on PostgreSQL', () => {
     const module = await Test.createTestingModule({
       controllers: [BookingsController, UstvaController],
       providers: [
-        { provide: BookingsService, useValue: new BookingsService(db) },
+        {
+          provide: BookingsService,
+          useValue: new BookingsService(db, new LegalFormsService(db)),
+        },
+        { provide: LegalFormsService, useValue: new LegalFormsService(db) },
         { provide: UstvaService, useValue: new UstvaService(db) },
         { provide: AuthService, useValue: authService },
         AuthRateLimiter,

@@ -4,8 +4,8 @@ import {
   assertPdfScope,
   berlinDate,
   EU_REVERSE_CHARGE,
-  SMALL_INVOICE_GROSS,
   allowsMissingBuyer,
+  pdfTransitionApplies,
   verifiedInvoicePdf,
   type PdfInvoiceSource,
 } from './pdf-invoice-policy';
@@ -80,7 +80,7 @@ export function assertCompletedPdfScope(
   )
     throw new BadRequestException({ error: 'unsupported_pdf_business_case' });
   if (
-    Number(source.gross_total) > SMALL_INVOICE_GROSS &&
+    pdfTransitionApplies(source) &&
     (source.issue_date < '2025-01-01' ||
       source.issue_date > '2026-12-31' ||
       items.some(

@@ -478,6 +478,8 @@ export function aggregateUstva(
       r.tax_category !== 'non-taxable-outside-exchange' &&
       r.tax_category !== 'non-taxable-payroll' &&
       r.tax_category !== 'eu-purchase-margin-scheme' &&
+      // § 19 UStG: no line in the advance return.
+      r.tax_category !== 'small-business-sale' &&
       (euService
         ? isEuB2bServiceSupply(r)
         : kind === 'manual' ||

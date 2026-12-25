@@ -1,5 +1,11 @@
 import { BadRequestException } from '@nestjs/common';
 import { multiply, roundMinor, taxFromGross, taxFromNet } from '../money';
+import {
+  CAPITAL_CASES,
+  capitalCase,
+  isOwnerSettlementAccount,
+  PARTNER_REMUNERATION,
+} from './capital-cases';
 
 export const TAX_MODEL_VERSION = 'datev-v1';
 export const TAX_RULE_VERSION = 'datev-v1-2026.1';
@@ -227,6 +233,9 @@ const EU_B2B_SERVICE_RELEASE: Partial<TaxCase> = {
     'DATEV-Kontenrahmen SKR 04: 4336 Erlöse aus im anderen EU-Land steuerpflichtigen sonstigen Leistungen, für die der Leistungsempfänger die Umsatzsteuer schuldet',
   ],
 };
+/** Domestic supply of a small business. Tax-free, no input tax deduction and
+ * not part of the advance return; revenue SKR04 4185 only. */
+export const SMALL_BUSINESS_LEGAL_BASIS = '§ 19 Abs. 1 UStG';
 const incoming = (legalBasis: string): Partial<TaxCase> => ({
   allowed_rates: [7, 19],
   rate_statuses: ['known'],
@@ -330,12 +339,21 @@ export const TAX_CASES: TaxCase[] = [
     ],
     required_fields: [
       'tax_subcase',
-      ...context(
-        'legal_basis',
-        'tax_profile_id',
-        'tax_profile_valid_from',
-        'tax_profile_valid_to',
-      ),
+      ...context('legal_basis', 'tax_profile_id', 'tax_profile_valid_from'),
+    ],
+    support: { ...CORE_SUPPORT },
+    blocking_reason: null,
+    context_defaults: { legal_basis: SMALL_BUSINESS_LEGAL_BASIS },
+    field_hints: {
+      'tax_context.tax_profile_id':
+        'id des Unternehmensprofils mit vat_status small_business (GET /v1/company-tax/vat, defaults.sale).',
+      'tax_context.tax_profile_valid_from': 'valid_from dieses Profils.',
+      'tax_context.legal_basis': 'Muss § 19 UStG nennen.',
+    },
+    sources: [
+      SOURCE,
+      'UStG § 19 Abs. 1, UStDV § 34a',
+      'DATEV-Kontenrahmen SKR 04: 4185 Erlöse als Kleinunternehmer nach § 19 Abs. 1 UStG',
     ],
   }),
   entry('eu-supply', 'Innergemeinschaftliche Lieferung', {
@@ -1118,9 +1136,18 @@ export const TAX_CASES: TaxCase[] = [
           'Verrechnung von Forderung und Verbindlichkeit gegenüber dem Gesellschafter',
         ),
         sub(
+          'closing-entry',
+          'Abschlussbuchung: Steuern, Rückstellung, Abgrenzung oder Rücklage',
+        ),
+        sub(
           'other-non-exchange',
           'Sonstiger nicht steuerbarer Vorgang ohne Leistungsaustausch',
           context('reason'),
+        ),
+        ...CAPITAL_CASES.map((c) => sub(c.id, c.label)),
+        sub(
+          'member-contribution',
+          'Mitgliedsbeitrag, Spende, Zuschuss oder Hausgeld ohne Gegenleistung',
         ),
       ],
       required_fields: ['tax_subcase'],
@@ -1144,6 +1171,7 @@ export const TAX_CASES: TaxCase[] = [
           'payroll-accrual',
           'Lohn- und Gehaltsabrechnung (Aufwand an Verbindlichkeit)',
         ),
+        sub(PARTNER_REMUNERATION.id, PARTNER_REMUNERATION.label),
       ],
       required_fields: ['tax_subcase'],
       support: { ...CORE_SUPPORT },
@@ -1739,12 +1767,17 @@ function bank(number: string | null | undefined, framework: string): boolean {
 /** SKR04 balance accounts settled by a pure bank payment, besides transit,
  * clearing, capital and payables: receivable from and liability to the GmbH
  * shareholder (1307, 3510), payroll liabilities (3720 net pay, 3730 wage and
- * church tax incl. solidarity surcharge, 3740 social security) and VAT
- * prepayments (3820). DATEV-Kontenrahmen SKR 04, Art.-Nr. 11175. The tax
+ * church tax incl. solidarity surcharge, 3740 social security), VAT
+ * prepayments (3820), and income taxes against their provision or refund claim
+ * (3035, 3040, 1435, 1450). DATEV-Kontenrahmen SKR 04, Art.-Nr. 11175. The tax
  * effect lies in the booking that created the item, never in its settlement.
  */
 export const SETTLEMENT_ACCOUNTS_SKR04 = [
   '1307',
+  '1435',
+  '1450',
+  '3035',
+  '3040',
   '3510',
   '3720',
   '3730',
@@ -1770,7 +1803,8 @@ function paymentPair(row: TaxCaseRow): boolean {
       bank(number, framework) ||
       (framework === '04'
         ? ['1298', '1360', '1460', '3300'].includes(number) ||
-          SETTLEMENT_SKR04.has(number)
+          SETTLEMENT_SKR04.has(number) ||
+          isOwnerSettlementAccount(number)
         : ['1360'].includes(number)));
   return (
     (bank(row.coa_number, framework) && counterpart(row.counter_coa_number)) ||
@@ -1809,6 +1843,72 @@ function otherNonExchangePair(row: TaxCaseRow): boolean {
       counterpart(row.coa_number)) ||
     (expense.includes(row.coa_number ?? '') &&
       counterpart(row.counter_coa_number))
+  );
+}
+/** Year-end entries without money and without a supply, DATEV SKR04: income
+ * taxes against provisions or refund claims, provisions against expenses,
+ * deferrals against expenses or revenue (VAT stays with the invoice), and
+ * appropriation of the result against reserves. Never a bank or a personal
+ * account, never revenue against anything but the deferral 3900.
+ */
+const CLOSING_PAIRS_SKR04: ReadonlyArray<
+  readonly [readonly [number, number][], readonly [number, number][]]
+> = [
+  [
+    [[7600, 7649]],
+    [
+      [3020, 3060],
+      [1434, 1435],
+      [1450, 1450],
+    ],
+  ],
+  [[[6000, 6969]], [[3070, 3099]]],
+  [[[1900, 1940]], [[5000, 6969]]],
+  [[[3900, 3900]], [[4000, 4999]]],
+  [
+    [[7730, 7780]],
+    [
+      [2920, 2928],
+      [2930, 2966],
+    ],
+  ],
+];
+function closingPair(row: TaxCaseRow): boolean {
+  if (!sameFramework(row, '04')) return false;
+  const within = (
+    number: string | null | undefined,
+    ranges: readonly [number, number][],
+  ) =>
+    typeof number === 'string' &&
+    /^\d{4}$/.test(number) &&
+    ranges.some(([from, to]) => Number(number) >= from && Number(number) <= to);
+  return CLOSING_PAIRS_SKR04.some(
+    ([a, b]) =>
+      (within(row.coa_number, a) && within(row.counter_coa_number, b)) ||
+      (within(row.coa_number, b) && within(row.counter_coa_number, a)),
+  );
+}
+/** Income without a supply in return: genuine membership fees, donations,
+ * grants (Abschn. 1.4 and 10.2 UStAE) and payments of co-owners to their
+ * community. Accounts are created with the legal form (legal-forms/accounts). */
+export const MEMBER_CONTRIBUTION_SKR04 = [
+  '4090',
+  '4091',
+  '4092',
+  '4093',
+  '4094',
+  '4095',
+] as const;
+function memberContributionPair(row: TaxCaseRow): boolean {
+  const debit = row.coa_number ?? '';
+  const credit: string = row.counter_coa_number ?? '';
+  return (
+    sameFramework(row, '04') &&
+    (MEMBER_CONTRIBUTION_SKR04 as readonly string[]).includes(credit) &&
+    (bank(debit, '04') ||
+      /^16[0-2]\d$/.test(debit) ||
+      ['1360', '1460'].includes(debit) ||
+      /^[1-9]\d{4}$/.test(debit))
   );
 }
 /** Payroll accrual, DATEV SKR04 (Art.-Nr. 11175): Gehälter, Geschäftsführer-
@@ -1900,7 +2000,11 @@ function commercialAccountPair(row: TaxCaseRow, sale: boolean): boolean {
 }
 
 /** Released cases whose revenue account is credited (Erlöse). */
-const OUTGOING_CASES = new Set(['domestic-sale', 'eu-b2b-service']);
+const OUTGOING_CASES = new Set([
+  'domestic-sale',
+  'eu-b2b-service',
+  'small-business-sale',
+]);
 /** VAT-ID prefix per member state; Greece uses EL, not its ISO code. */
 export const vatIdPrefix = (country: string): string =>
   country === 'GR' ? 'EL' : country;
@@ -1998,6 +2102,60 @@ function euB2bServiceIssues(row: TaxCaseRow, fields: TaxFields): TaxIssue[] {
   if (row.amount === 0 || (row.amount < 0 && !text(row.reversal_of)))
     add(
       'eu_b2b_service_reversal_reference_required',
+      'Ein negativer Erlös benötigt den belegten Stornobezug; ein Nullbetrag ist keine Leistung.',
+    );
+  return issues;
+}
+
+export const SMALL_BUSINESS_REVENUE: Record<string, string> = {
+  '04': '4185',
+};
+/** Small business sale (§ 19 Abs. 1 UStG): the consideration is the revenue,
+ * credited to 4185 against a balance account, without any tax. */
+function smallBusinessIssues(row: TaxCaseRow, fields: TaxFields): TaxIssue[] {
+  const issues: TaxIssue[] = [];
+  const add = (code: string, message: string) => issues.push({ code, message });
+  if (fields.tax_subcase === 'eu-abroad')
+    add(
+      'tax_subcase_capture_only',
+      'Die Kleinunternehmerregelung in einem anderen EU-Staat (§ 19a UStG) kann noch nicht gebucht werden.',
+    );
+  const revenue = SMALL_BUSINESS_REVENUE[row.coa_framework ?? ''];
+  // As above: the invoice writer checks its legs before accounts are resolved.
+  const accounts =
+    row.posting_kind === 'manual' ||
+    row.coa_number != null ||
+    row.counter_coa_number != null;
+  if (
+    row.type !== 'entry' ||
+    !EU_B2B_SERVICE_KINDS.has(row.posting_kind) ||
+    row.currency !== 'EUR' ||
+    fields.tax_rate_status !== 'not-applicable' ||
+    fields.input_tax_deduction !== 'not-applicable' ||
+    row.tax_amount !== 0 ||
+    (accounts &&
+      (!revenue ||
+        !sameFramework(row, row.coa_framework ?? '') ||
+        row.coa_number === revenue ||
+        (row.counter_coa_number === revenue) ===
+          (row.posting_kind === 'invoice-payment')))
+  )
+    add(
+      'invalid_small_business_sale',
+      'Ein Kleinunternehmerumsatz erfordert eine Buchung in EUR ohne Umsatzsteuer: Soll Bank/Forderung an Haben 4185, Steuersatz und Vorsteuerabzug nicht anwendbar, Steuer 0.',
+    );
+  const legal = fields.tax_context.legal_basis;
+  if (
+    typeof legal === 'string' &&
+    !/§19(?!\d|a(?!bs))/.test(legal.replace(/\s/g, '').toLowerCase())
+  )
+    add(
+      'small_business_legal_basis_mismatch',
+      'Die Rechtsgrundlage muss § 19 UStG nennen.',
+    );
+  if (row.amount === 0 || (row.amount < 0 && !text(row.reversal_of)))
+    add(
+      'small_business_reversal_reference_required',
       'Ein negativer Erlös benötigt den belegten Stornobezug; ein Nullbetrag ist keine Leistung.',
     );
   return issues;
@@ -2252,6 +2410,55 @@ export function taxCaseIssues(row: TaxCaseRow, step: TaxStep): TaxIssue[] {
         );
       return issues;
     }
+    const capital = capitalCase(fields.tax_subcase);
+    if (capital) {
+      if (
+        !nonTaxable ||
+        row.posting_kind !== 'manual' ||
+        !sameFramework(row, '04') ||
+        !capital.pair(row.coa_number ?? '', row.counter_coa_number ?? '')
+      )
+        add(
+          'invalid_capital_booking',
+          `${capital.label}: ${capital.message} Manuelle EUR-Buchung im SKR04 ohne Umsatzsteuer.`,
+        );
+      if (row.amount === 0 || (row.amount < 0 && !text(row.reversal_of)))
+        add(
+          'capital_reversal_reference_required',
+          'Ein negativer Betrag benötigt den belegten Stornobezug; ein Nullbetrag ist kein Vorgang.',
+        );
+      return issues;
+    }
+    if (fields.tax_subcase === 'member-contribution') {
+      if (
+        !nonTaxable ||
+        row.posting_kind !== 'manual' ||
+        !memberContributionPair(row)
+      )
+        add(
+          'invalid_member_contribution',
+          `Beiträge, Spenden, Zuschüsse und Hausgeld erfordern eine manuelle EUR-Buchung im SKR04: Soll Bank, Kasse, Geldtransit 1360, Verrechnung 1460 oder Personenkonto an Haben ${MEMBER_CONTRIBUTION_SKR04.join(', ')}, ohne Umsatzsteuer.`,
+        );
+      if (row.amount === 0 || (row.amount < 0 && !text(row.reversal_of)))
+        add(
+          'member_contribution_reversal_reference_required',
+          'Ein negativer Betrag benötigt den belegten Stornobezug; ein Nullbetrag ist kein Vorgang.',
+        );
+      return issues;
+    }
+    if (fields.tax_subcase === 'closing-entry') {
+      if (!nonTaxable || row.posting_kind !== 'manual' || !closingPair(row))
+        add(
+          'invalid_closing_entry',
+          'Eine Abschlussbuchung erfordert eine manuelle EUR-Buchung im SKR04 ohne Umsatzsteuer: Ertragsteuern gegen Steuerrückstellung (3020–3060) oder Erstattung (1434, 1435, 1450), Aufwand gegen Rückstellung (3070–3099), Aufwand gegen aktive Abgrenzung (1900), Erlös gegen passive Abgrenzung (3900) oder Rücklagen gegen 7730–7780. Bank- und Personenkonten sind ausgeschlossen.',
+        );
+      if (row.amount === 0 || (row.amount < 0 && !text(row.reversal_of)))
+        add(
+          'closing_entry_reversal_reference_required',
+          'Ein negativer Betrag benötigt den belegten Stornobezug; ein Nullbetrag ist keine Abschlussbuchung.',
+        );
+      return issues;
+    }
     if (fields.tax_subcase === 'shareholder-clearing') {
       // Offsetting the shareholder's debt against the company's debt to him.
       // Bank settlements of 1307/3510 stay pure payments (SETTLEMENT_SKR04).
@@ -2299,15 +2506,17 @@ export function taxCaseIssues(row: TaxCaseRow, step: TaxStep): TaxIssue[] {
     // security is a pure payment (SETTLEMENT_SKR04), without a tax case.
     const debit = row.coa_number ?? '',
       credit = row.counter_coa_number ?? '';
-    const accrual =
-      (PAYROLL_EXPENSE_SKR04.includes(debit) &&
-        PAYROLL_LIABILITY_SKR04.includes(credit)) ||
-      (debit === PAYROLL_SOCIAL_EXPENSE_SKR04 && credit === '3740');
+    const remuneration = fields.tax_subcase === PARTNER_REMUNERATION.id;
+    const accrual = remuneration
+      ? PARTNER_REMUNERATION.pair(debit, credit)
+      : (PAYROLL_EXPENSE_SKR04.includes(debit) &&
+          PAYROLL_LIABILITY_SKR04.includes(credit)) ||
+        (debit === PAYROLL_SOCIAL_EXPENSE_SKR04 && credit === '3740');
     if (
       row.type !== 'entry' ||
       row.posting_kind !== 'manual' ||
       row.currency !== 'EUR' ||
-      fields.tax_subcase !== 'payroll-accrual' ||
+      (!remuneration && fields.tax_subcase !== 'payroll-accrual') ||
       fields.tax_rate_status !== 'not-applicable' ||
       fields.input_tax_deduction !== 'not-applicable' ||
       row.tax_amount !== 0 ||
@@ -2316,7 +2525,9 @@ export function taxCaseIssues(row: TaxCaseRow, step: TaxStep): TaxIssue[] {
     )
       add(
         'invalid_payroll_accrual',
-        'Lohn- und Gehaltsaufwand erfordert eine manuelle EUR-Buchung im SKR04: Soll 6020, 6024 oder 6027 an Haben 3720, 3730 oder 3740, beziehungsweise Soll 6110 an Haben 3740, ohne Umsatzsteuer. Auszahlung und Abführung sind die Rolle payment ohne Steuerfall.',
+        remuneration
+          ? 'Die Vergütung an einen Mitunternehmer erfordert eine manuelle EUR-Buchung im SKR04: Soll 6028 an Haben Kapital-, Privat- oder Verrechnungskonto des Gesellschafters, Verbindlichkeit oder Bank, ohne Umsatzsteuer.'
+          : 'Lohn- und Gehaltsaufwand erfordert eine manuelle EUR-Buchung im SKR04: Soll 6020, 6024 oder 6027 an Haben 3720, 3730 oder 3740, beziehungsweise Soll 6110 an Haben 3740, ohne Umsatzsteuer. Auszahlung und Abführung sind die Rolle payment ohne Steuerfall.',
       );
     if (row.amount === 0 || (row.amount < 0 && !text(row.reversal_of)))
       add(
@@ -2550,6 +2761,8 @@ export function taxCaseIssues(row: TaxCaseRow, step: TaxStep): TaxIssue[] {
   }
   if (selected.id === 'eu-b2b-service')
     issues.push(...euB2bServiceIssues(row, fields));
+  if (selected.id === 'small-business-sale')
+    issues.push(...smallBusinessIssues(row, fields));
   if (
     typeof ctx.tax_profile_valid_from === 'string' &&
     dateValid(effectiveDate) &&

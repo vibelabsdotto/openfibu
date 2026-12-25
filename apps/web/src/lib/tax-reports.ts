@@ -1,6 +1,16 @@
 import { BookkeepingApiError, BookkeepingUiError, bookkeepingRequest, type BookkeepingOwner } from "@/lib/bookkeeping-api"
 
 export type EuerLine = { account: string; name: string; amount: number; amount_eur: string }
+export type EuerFormLine = {
+  line: number; code: string; title: string; section: "income" | "expense"
+  amount: number; not_deductible: number; accounts: string[]
+}
+/** Lines of the official form; only with a profile and a checked form year. */
+export type EuerForm = {
+  year: number; source: { title: string; url: string }
+  lines: EuerFormLine[]; open: EuerLine[]
+  income: number; expenses: number; result: number; notes: string[]
+}
 export type EuerReport = {
   year: number
   annual_accounts: false
@@ -13,6 +23,9 @@ export type EuerReport = {
   ausgaben: EuerLine[]
   sonstige: EuerLine[]
   totals: { einnahmen: number; ausgaben: number; ergebnis: number }
+  form?: EuerForm | null
+  partners?: { id: string; name: string; amount: number }[]
+  ten_day_rule?: { booking_id: string; date: string; amount: number; belongs_to: number; message: string }[]
 }
 
 export function taxReportError(error: unknown): string {

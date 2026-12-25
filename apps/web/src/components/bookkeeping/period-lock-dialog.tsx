@@ -136,7 +136,7 @@ export function PeriodLockDialog({ owner, period, opener, onClosed, onSaved, his
             <CollapsibleContent className="flex flex-col gap-2 px-3 pb-3 text-sm text-muted-foreground">
               <p>Dazu gehören alle Entwürfe mit Buchungs- oder Steuerdatum in diesem Monat. Zusammengehörige Buchungszeilen und nötige Stornoursprünge kommen vollständig hinzu, auch aus anderen Monaten.</p>
               <p>Festgeschriebene Buchungen lassen sich danach nicht mehr ändern oder löschen, nur stornieren. Entsperren erlaubt später Ergänzungen.</p>
-              <p>Die Umsatzsteuerzahlen stammen aus der UStVA-Vorschau mit Sollversteuerung. Das Sperren ist kein Jahresabschluss.</p>
+              <p>Die Umsatzsteuerzahlen stammen aus der Vorschau der Voranmeldung. Das Sperren ist kein Jahresabschluss.</p>
             </CollapsibleContent>
           </Collapsible>
           {items.length ? <BookingItemsTable label={`Buchungen für ${periodLabel(target)}`} items={items} issues={preview ? [...preview.blocking_issues, ...preview.warning_issues] : []} onOpen={(id, element) => setEntry({ id, opener: element })} />

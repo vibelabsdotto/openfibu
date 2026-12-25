@@ -1,4 +1,6 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
+import { LegalFormsService } from '../legal-forms/legal-forms.service';
+import { explainingProfile } from '../legal-forms/profile';
 import { sql, type SQLWrapper } from 'drizzle-orm';
 import { resolveNoVatComponentValidity } from '../bookings/no-vat-purchase';
 import { resolveDraftComponentValidity } from '../bookings/tax-components';
@@ -126,6 +128,19 @@ export class UstvaService {
       email: text(r.email),
       tax_number: text(r.tax_number),
     };
+  }
+
+  /** Soll oder Ist laut Unternehmensprofil am Ende des Zeitraums; ohne Profil
+   * weiterhin `soll`. */
+  async defaultMethod(period: string): Promise<'soll' | 'ist'> {
+    const profiles = await new LegalFormsService(
+      this.databaseService,
+    ).profiles();
+    const quarter = /-Q([1-4])$/.exec(period ?? '')?.[1];
+    const end = quarter
+      ? `${period.slice(0, 5)}${String(Number(quarter) * 3).padStart(2, '0')}-31`
+      : `${period}-31`;
+    return explainingProfile(profiles, end)?.vat_method ?? 'soll';
   }
 
   /**

@@ -1,5 +1,6 @@
 "use client"
 
+import { useCompanyVat } from "@/lib/use-company-vat"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { CalendarPlusIcon } from "lucide-react"
 
@@ -42,6 +43,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { clearlyRejected, type InvoiceOwner } from "@/lib/invoice-api"
 import {
   blankItem,
+  SMALL_BUSINESS_REASON,
   minorInput,
   parseMinor,
   type FieldIssue,
@@ -91,8 +93,8 @@ function periodOf(row: TemplateRow): PeriodMeta {
   }
 }
 
-function blankRow(): TemplateRow {
-  return { ...blankItem(), ...defaultPeriod }
+function blankRow(smallBusiness: boolean): TemplateRow {
+  return { ...blankItem(), ...(smallBusiness ? { tax_rate: "0" } : {}), ...defaultPeriod }
 }
 
 /** "100.0000" → "100", "12.5000" → "12.5": gleicher Wert, lesbarer im Feld. */
@@ -180,7 +182,13 @@ const mappedItemPath =
 
 type ServerField = { path: string; message: string }
 
-export function InvoiceTemplateForm({
+export function InvoiceTemplateForm(props: Omit<Parameters<typeof TemplateForm>[0], "smallBusiness">) {
+  const { loading, smallBusiness } = useCompanyVat()
+  return !props.initial && loading ? null : <TemplateForm {...props} smallBusiness={smallBusiness} />
+}
+
+function TemplateForm({
+  smallBusiness,
   owner,
   customers,
   initial,
@@ -188,6 +196,7 @@ export function InvoiceTemplateForm({
   onSaved,
   onClose,
 }: {
+  smallBusiness: boolean
   owner: InvoiceOwner
   customers: InvoiceContact[]
   initial?: InvoiceTemplate | null
@@ -205,8 +214,10 @@ export function InvoiceTemplateForm({
   // Shared payment editor; the mapping keeps stored template terms unchanged.
   const [terms, setTerms] = useState<TemplateTermsForm>(() => templateTermsForm(editing?.payment_terms))
   const [items, setItems] = useState<TemplateRow[]>(() =>
-    editing && editing.items.length ? rowsFromTemplate(editing) : [blankRow()],
+    editing && editing.items.length ? rowsFromTemplate(editing) : [blankRow(smallBusiness)],
   )
+  // Older templates with a rate keep it until someone changes it.
+  const noVat = smallBusiness && items.every((item) => item.tax_rate === "0")
   const [busy, setBusy] = useState(false)
   // One key per opened form. Renewed only after a clear rejection.
   const [createKey, setCreateKey] = useState(() => crypto.randomUUID())
@@ -307,7 +318,7 @@ export function InvoiceTemplateForm({
     items.forEach((row, index) => {
       const base = `items.${index}`
       const title = (row.name ?? "").trim()
-      const exemption = row.tax_exemption_reason.trim()
+      const exemption = row.tax_exemption_reason.trim() || (noVat ? SMALL_BUSINESS_REASON : "")
       if (!row.description.trim() && !title)
         errors[`${base}.name`] = "Leistung angeben."
       if (!row.quantity.trim()) errors[`${base}.quantity`] = "Menge fehlt."
@@ -516,6 +527,7 @@ export function InvoiceTemplateForm({
               issues={issues}
               disabled={locked}
               hidden={["discount", "service_period"]}
+              {...(noVat ? { settings: { tax_regime: "small_business" as const, tax_exemption_reason: SMALL_BUSINESS_REASON } } : {})}
               renderItemExtras={(item, index) => {
                 // The shared fields hand back our own rows; look up by key so the period meta is current.
                 const row: TemplateRow = items.find((entry) => entry.key === item.key) ?? item

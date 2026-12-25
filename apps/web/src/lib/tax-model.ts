@@ -17,7 +17,7 @@ export type TaxFields = {
   posting_kind: string
 }
 export type TaxCaseSupport = { capture: boolean; posting: boolean; correction: boolean; ustva: boolean; datev: boolean }
-export type TaxSubcase = { id: string; label: string; required_fields?: string[]; support?: TaxCaseSupport; blocking_reason?: string | null }
+export type TaxSubcase = { id: string; label: string; required_fields?: string[]; support?: TaxCaseSupport; blocking_reason?: string | null; offered?: boolean }
 export type TaxCase = {
   id: string
   label: string
@@ -31,6 +31,8 @@ export type TaxCase = {
   blocking_reason: string | null
   /** Suggested values for required context fields; never sent unless chosen. */
   context_defaults?: Record<string, string>
+  /** false: does not fit the legal form; only shown where already stored. */
+  offered?: boolean
 }
 export type TaxCaseCatalog = { model_version: "datev-v1"; cases: TaxCase[] }
 export const taxSupportLabels: Record<keyof TaxCaseSupport, string> = {
@@ -152,6 +154,10 @@ export const taxModelIssueLabels: Record<string, string> = {
   exchange_difference_reversal_reference_required: "Eine negative Kursdifferenz braucht den belegten Stornobezug.",
   invalid_shareholder_clearing: "Die Gesellschafter-Verrechnung braucht eine manuelle EUR-Buchung im SKR04 zwischen 3510 und 1307, ohne Umsatzsteuer. Bankzahlungen sind reine Zahlungen.",
   shareholder_clearing_reversal_reference_required: "Eine negative Gesellschafter-Verrechnung braucht den belegten Stornobezug.",
+  invalid_capital_booking: "Die Konten passen nicht zur Einlage, Entnahme oder Ergebnisverwendung. Kapitalkonto und Geldkonto prüfen, ohne Umsatzsteuer.",
+  capital_reversal_reference_required: "Ein negativer Betrag braucht den belegten Stornobezug. Ein Nullbetrag ist kein Vorgang.",
+  invalid_closing_entry: "Die Konten passen nicht zu einer Abschlussbuchung. Rückstellung, Abgrenzung oder Rücklage prüfen, ohne Bank- und Personenkonten.",
+  closing_entry_reversal_reference_required: "Ein negativer Betrag braucht den belegten Stornobezug. Ein Nullbetrag ist keine Abschlussbuchung.",
   invalid_other_non_exchange: "Der sonstige nicht steuerbare Vorgang braucht eine manuelle EUR-Buchung im SKR04: Bank, Geldtransit, Verrechnung oder Personenkonto an 4830, 4835, 4837, 4839 oder 4970, beziehungsweise 6300 an eines dieser Konten, ohne Umsatzsteuer.",
   other_non_exchange_reason_required: "Die Begründung, warum kein Leistungsaustausch vorliegt, fehlt.",
   other_non_exchange_reason_too_short: "Die Begründung ist zu kurz (mindestens 10 Zeichen).",

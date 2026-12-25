@@ -213,141 +213,167 @@ export class ContactsService {
   async create(
     dto: CreateContactDto,
   ): Promise<ContactShape & { replayed: boolean }> {
+    return masterdataWrite(this.databaseService, (exec) =>
+      this.createIn(exec, dto),
+    );
+  }
+
+  /** The caller holds the tenant lock (masterdataWrite). */
+  async createIn(
+    exec: DbExecutor,
+    dto: CreateContactDto,
+  ): Promise<ContactShape & { replayed: boolean }> {
     this.assertLogoAssignment(dto.company_details?.logo_path);
-    return masterdataWrite(this.databaseService, async (exec) => {
-      // Checked under the tenant lock, before any other rule: a retry of a
-      // landed create returns that contact instead of creating or rejecting.
-      if (dto.idempotency_key) {
-        const prior = await exec.execute(
-          sql`select id from contacts where tenant_id = ${tenantId()} and idempotency_key = ${dto.idempotency_key}`,
-        );
-        const priorId = (prior.rows as { id: string }[])[0]?.id;
-        // A permanently deleted contact keeps its key only in the audit trail.
-        if (!priorId)
-          await assertKeyNotDeleted(exec, 'contact', dto.idempotency_key);
-        if (priorId) {
-          const saved = await this.get(priorId, exec);
-          // The contact of this key was removed since: never hand it back as
-          // created, and never create a second one under the same key.
-          if (saved.archived) throw idempotencyKeyUsed('contact', priorId);
-          if (!contactMatches(dto, saved))
-            throw new ConflictException({
-              error: 'idempotency_conflict',
-              id: priorId,
-              message:
-                'Mit diesem Schlüssel wurde schon ein Kontakt mit anderen Angaben angelegt.',
-            });
-          return { ...saved, replayed: true };
-        }
-      }
-      const entityType = dto.entity_type ?? 'company';
-      if (!['company', 'person'].includes(entityType)) {
-        throw new BadRequestException({ error: 'bad_request' });
-      }
-      assertTypes(dto.types);
-      if (dto.types?.includes('own')) await this.assertNoOtherOwn(exec);
-      const id = randomUUID();
-      await exec.execute(
-        sql`insert into contacts (id, tenant_id, entity_type, display_name, abbreviation, email, phone, website, notes, idempotency_key)
-        values (${id}, ${tenantId()}, ${entityType}, ${dto.display_name}, ${dto.abbreviation ?? ''}, ${dto.email ?? ''}, ${dto.phone ?? ''}, ${dto.website ?? ''}, ${dto.notes ?? ''}, ${dto.idempotency_key ?? null})`,
+    // Checked under the tenant lock, before any other rule: a retry of a
+    // landed create returns that contact instead of creating or rejecting.
+    if (dto.idempotency_key) {
+      const prior = await exec.execute(
+        sql`select id from contacts where tenant_id = ${tenantId()} and idempotency_key = ${dto.idempotency_key}`,
       );
-      await this.replaceAddresses(id, dto.addresses, exec);
-      await this.upsertDetails(
-        id,
-        entityType,
-        dto.company_details,
-        dto.person_details,
-        exec,
-      );
-      await this.replaceLinks(id, dto.types ?? [], exec);
-      await this.replaceRoles(id, dto.roles ?? [], exec);
-      return { ...(await this.get(id, exec)), replayed: false };
-    });
+      const priorId = (prior.rows as { id: string }[])[0]?.id;
+      // A permanently deleted contact keeps its key only in the audit trail.
+      if (!priorId)
+        await assertKeyNotDeleted(exec, 'contact', dto.idempotency_key);
+      if (priorId) {
+        const saved = await this.get(priorId, exec);
+        // The contact of this key was removed since: never hand it back as
+        // created, and never create a second one under the same key.
+        if (saved.archived) throw idempotencyKeyUsed('contact', priorId);
+        if (!contactMatches(dto, saved))
+          throw new ConflictException({
+            error: 'idempotency_conflict',
+            id: priorId,
+            message:
+              'Mit diesem Schlüssel wurde schon ein Kontakt mit anderen Angaben angelegt.',
+          });
+        return { ...saved, replayed: true };
+      }
+    }
+    const entityType = dto.entity_type ?? 'company';
+    if (!['company', 'person'].includes(entityType)) {
+      throw new BadRequestException({ error: 'bad_request' });
+    }
+    assertTypes(dto.types);
+    if (dto.types?.includes('own')) await this.assertNoOtherOwn(exec);
+    const id = randomUUID();
+    await exec.execute(
+      sql`insert into contacts (id, tenant_id, entity_type, display_name, abbreviation, email, phone, website, notes, idempotency_key)
+      values (${id}, ${tenantId()}, ${entityType}, ${dto.display_name}, ${dto.abbreviation ?? ''}, ${dto.email ?? ''}, ${dto.phone ?? ''}, ${dto.website ?? ''}, ${dto.notes ?? ''}, ${dto.idempotency_key ?? null})`,
+    );
+    await this.replaceAddresses(id, dto.addresses, exec);
+    await this.upsertDetails(
+      id,
+      entityType,
+      dto.company_details,
+      dto.person_details,
+      exec,
+    );
+    await this.replaceLinks(id, dto.types ?? [], exec);
+    await this.replaceRoles(id, dto.roles ?? [], exec);
+    return { ...(await this.get(id, exec)), replayed: false };
   }
 
   async update(
     id: string,
     dto: UpdateContactDto,
   ): Promise<ContactShape & { replayed: boolean }> {
-    return masterdataWrite(this.databaseService, async (exec) => {
-      await assertWorkflowRecordActive(exec, 'contact', id);
-      const current = await this.get(id, exec);
-      if (
-        dto.expected_updated_at !== undefined &&
-        !sameInstant(dto.expected_updated_at, current.updated_at)
-      ) {
-        // The stored state already is the requested one: a retry of this write.
-        if (contactMatches(dto, current, current))
-          return { ...current, replayed: true };
-        throw new ConflictException({
-          error: 'stale_record',
-          updated_at: current.updated_at,
-          message:
-            'Der Kontakt wurde inzwischen geändert. Lade ihn neu und speichere dann erneut.',
-        });
-      }
-      this.assertLogoAssignment(
-        dto.company_details?.logo_path,
-        current.company_details?.logo_path,
-      );
-      const entityType = dto.entity_type ?? current.entity_type;
-      if (!['company', 'person'].includes(entityType)) {
-        throw new BadRequestException({ error: 'bad_request' });
-      }
-      assertTypes(dto.types);
-      if (dto.types?.includes('own') && !current.types.includes('own'))
-        await this.assertNoOtherOwn(exec, id);
+    return masterdataWrite(this.databaseService, (exec) =>
+      this.updateIn(exec, id, dto),
+    );
+  }
+
+  /** The caller holds the tenant lock (masterdataWrite). */
+  async updateIn(
+    exec: DbExecutor,
+    id: string,
+    dto: UpdateContactDto,
+  ): Promise<ContactShape & { replayed: boolean }> {
+    await assertWorkflowRecordActive(exec, 'contact', id);
+    const current = await this.get(id, exec);
+    if (
+      dto.expected_updated_at !== undefined &&
+      !sameInstant(dto.expected_updated_at, current.updated_at)
+    ) {
+      // The stored state already is the requested one: a retry of this write.
+      if (contactMatches(dto, current, current))
+        return { ...current, replayed: true };
+      throw new ConflictException({
+        error: 'stale_record',
+        updated_at: current.updated_at,
+        message:
+          'Der Kontakt wurde inzwischen geändert. Lade ihn neu und speichere dann erneut.',
+      });
+    }
+    this.assertLogoAssignment(
+      dto.company_details?.logo_path,
+      current.company_details?.logo_path,
+    );
+    const entityType = dto.entity_type ?? current.entity_type;
+    if (!['company', 'person'].includes(entityType)) {
+      throw new BadRequestException({ error: 'bad_request' });
+    }
+    assertTypes(dto.types);
+    if (dto.types?.includes('own') && !current.types.includes('own'))
+      await this.assertNoOtherOwn(exec, id);
+    await exec.execute(
+      sql`update contacts set entity_type = ${entityType},
+      display_name = ${dto.display_name ?? current.display_name},
+      abbreviation = ${dto.abbreviation ?? current.abbreviation},
+      email = ${dto.email ?? current.email}, phone = ${dto.phone ?? current.phone},
+      website = ${dto.website ?? current.website}, notes = ${dto.notes ?? current.notes},
+      updated_at = now() where id = ${id} and tenant_id = ${tenantId()}`,
+    );
+    if (dto.addresses !== undefined) {
       await exec.execute(
-        sql`update contacts set entity_type = ${entityType},
-        display_name = ${dto.display_name ?? current.display_name},
-        abbreviation = ${dto.abbreviation ?? current.abbreviation},
-        email = ${dto.email ?? current.email}, phone = ${dto.phone ?? current.phone},
-        website = ${dto.website ?? current.website}, notes = ${dto.notes ?? current.notes},
-        updated_at = now() where id = ${id} and tenant_id = ${tenantId()}`,
+        sql`delete from contact_addresses where contact_id = ${id} and tenant_id = ${tenantId()}`,
       );
-      if (dto.addresses !== undefined) {
-        await exec.execute(
-          sql`delete from contact_addresses where contact_id = ${id} and tenant_id = ${tenantId()}`,
-        );
-        await this.replaceAddresses(id, dto.addresses, exec);
-      }
-      if (
-        dto.company_details !== undefined ||
-        dto.person_details !== undefined
-      ) {
-        await exec.execute(
-          sql`delete from company_details where contact_id = ${id} and tenant_id = ${tenantId()}`,
-        );
-        await exec.execute(
-          sql`delete from person_details where contact_id = ${id} and tenant_id = ${tenantId()}`,
-        );
-        await this.upsertDetails(
-          id,
-          entityType,
-          dto.company_details === undefined
-            ? undefined
-            : {
-                ...dto.company_details,
-                logo_path:
-                  dto.company_details.logo_path ??
-                  (typeof current.company_details?.logo_path === 'string'
-                    ? current.company_details.logo_path
-                    : ''),
-              },
-          dto.person_details,
-          exec,
-        );
-      }
-      if (dto.types !== undefined) await this.replaceLinks(id, dto.types, exec);
-      if (dto.roles !== undefined) await this.replaceRoles(id, dto.roles, exec);
-      return { ...(await this.get(id, exec)), replayed: false };
-    });
+      await this.replaceAddresses(id, dto.addresses, exec);
+    }
+    if (dto.company_details !== undefined || dto.person_details !== undefined) {
+      await exec.execute(
+        sql`delete from company_details where contact_id = ${id} and tenant_id = ${tenantId()}`,
+      );
+      await exec.execute(
+        sql`delete from person_details where contact_id = ${id} and tenant_id = ${tenantId()}`,
+      );
+      await this.upsertDetails(
+        id,
+        entityType,
+        dto.company_details === undefined
+          ? undefined
+          : {
+              ...dto.company_details,
+              logo_path:
+                dto.company_details.logo_path ??
+                (typeof current.company_details?.logo_path === 'string'
+                  ? current.company_details.logo_path
+                  : ''),
+            },
+        dto.person_details,
+        exec,
+      );
+    }
+    if (dto.types !== undefined) await this.replaceLinks(id, dto.types, exec);
+    if (dto.roles !== undefined) await this.replaceRoles(id, dto.roles, exec);
+    return { ...(await this.get(id, exec)), replayed: false };
   }
 
   async remove(id: string) {
     return masterdataWrite(this.databaseService, (exec) =>
       removeWorkflowRecord(exec, 'contact', id, currentTenant().email),
     );
+  }
+
+  /** The own company invoices take as sender: the oldest active one. */
+  async ownCompany(exec: DbExecutor): Promise<ContactShape | null> {
+    const res = await exec.execute(
+      sql`select c.id from contacts c
+        join contact_type_links l on l.contact_id = c.id and l.type = 'own' and l.tenant_id = c.tenant_id
+        where c.tenant_id = ${tenantId()} and ${workflowRecordFilter('contact', sql`c.id`)}
+        order by c.created_at, c.id limit 1`,
+    );
+    const id = (res.rows as { id: string }[])[0]?.id;
+    return id ? this.get(id, exec) : null;
   }
 
   /** One company profile per tenant. Legacy duplicates stay readable and

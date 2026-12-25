@@ -11,6 +11,7 @@ import {
   workflowRecordFilter,
 } from '../common/workflow-removal';
 import { readBookingOriginal } from '../common/booking-evidence';
+import { caseIssue } from '../common/capital-cases';
 import { taxCaseIssues, type TaxFields } from '../common/tax-cases';
 import { formatDe, taxFromNet, toEur, toMinor } from '../money';
 import { taxInput } from './tax-input';
@@ -635,6 +636,8 @@ export async function kontierungPreview(
   tx: DbExecutor,
   tenant: string,
   input: KontierungPreviewInput,
+  /** Legal form of a date; null: no profile, every case is allowed. */
+  caseProfile: (date: string) => Promise<Parameters<typeof caseIssue>[1]>,
 ): Promise<KontierungPreview> {
   if (
     !input ||
@@ -846,6 +849,8 @@ export async function kontierungPreview(
     });
   if (debit) draft.coa_id = debit.id;
   if (credit) draft.counter_coa_id = credit.id;
+  const refused = caseIssue(draft, await caseProfile(draft.booking_date));
+  if (refused) blocking_issues.push(refused);
   const effect = await projectedBankEffect(tx, tenant, {
     ...draft,
     bank_coa_id: bank.bank_coa_id,

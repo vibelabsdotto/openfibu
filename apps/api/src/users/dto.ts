@@ -49,6 +49,13 @@ export class PublicAccountDto {
   password!: string;
 }
 
+/** Bestätigungslink einer Registrierung mit eigenem Unternehmen. */
+export class ConfirmSignUpDto {
+  @IsString()
+  @Matches(/^vas_[0-9a-f]{64}$/)
+  token!: string;
+}
+
 /** Öffentliche Registrierung öffnen/schließen (nur Owner-Session). */
 export class RegistrationPolicyDto {
   @IsBoolean()

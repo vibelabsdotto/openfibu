@@ -12,6 +12,7 @@ import {
   LandmarkIcon,
   ReceiptIcon,
   ArrowLeftRightIcon,
+  GaugeIcon,
 } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import {
@@ -33,10 +34,11 @@ import {
 } from "@/components/ui/item"
 import { formatDate, formatMinor, formatMonth } from "@/lib/format"
 import { ResourceContent } from "./dashboard-parts"
-import { draftsLabel, quarterLabel, sumMoney } from "./dashboard-format"
+import { vatPeriodLabel, type CompanyLimits, type CompanyVat } from "@/lib/company-tax"
+import { draftsLabel, sumMoney } from "./dashboard-format"
 import type { DashboardWorklist } from "./dashboard-worklist"
 import { openStatuses, type InvoiceSummary } from "./invoice-summary"
-import type { DashboardResource } from "./use-dashboard-resource"
+import { useDashboardResource, type DashboardResource } from "./use-dashboard-resource"
 
 type Task = {
   id: string
@@ -53,6 +55,8 @@ function buildTasks(
   worklist: DashboardWorklist,
   invoices: InvoiceSummary[] | null,
   today: string,
+  limits: CompanyLimits | null,
+  vat: CompanyVat | null,
 ): Task[] {
   const tasks: Task[] = []
   const bank = worklist.bank_transactions
@@ -101,12 +105,12 @@ function buildTasks(
       urgent: true,
     })
   const ustva = worklist.ustva
-  if (ustva.supported && !ustva.filed && ustva.has_activity)
+  if (ustva.required && ustva.supported && !ustva.filed && ustva.has_activity)
     tasks.push({
       id: "ustva",
       icon: FileTextIcon,
       count: 1,
-      title: `Voranmeldung ${quarterLabel(ustva.period)}`,
+      title: `Voranmeldung ${vatPeriodLabel(ustva.period)}`,
       detail:
         ustva.due_date < today
           ? `Fällig seit ${formatDate(ustva.due_date)}, noch nicht als übermittelt erfasst`
@@ -115,6 +119,29 @@ function buildTasks(
       action: "Öffnen",
       urgent: ustva.due_date < today,
     })
+  for (const check of vat?.period_checks ?? [])
+    if (check.hint)
+      tasks.push({
+        id: `vat-period-${check.year}`,
+        icon: CalendarCheckIcon,
+        count: 1,
+        title: `Voranmeldung ${check.year} prüfen`,
+        detail: check.hint,
+        href: "/settings/company",
+        action: "Prüfen",
+      })
+  for (const limit of limits?.limits ?? [])
+    if (limit.level !== "ok")
+      tasks.push({
+        id: `limit-${limit.key}`,
+        icon: GaugeIcon,
+        count: 1,
+        title: `${limit.title}: Grenze ${limit.level === "over" ? "überschritten" : "bald erreicht"}`,
+        detail: limit.message,
+        href: "/reports?tab=forecast",
+        action: "Ansehen",
+        urgent: limit.level === "over",
+      })
   return tasks
 }
 
@@ -122,13 +149,18 @@ export function WorkQueue({
   worklist,
   invoices,
   today,
+  revision,
   retry,
 }: {
   worklist: DashboardResource<DashboardWorklist>
   invoices: DashboardResource<InvoiceSummary[]>
   today: string
+  revision: number
   retry: () => void
 }) {
+  // Extra hints: without them the list still stands.
+  const limits = useDashboardResource<CompanyLimits>("/v1/company-tax/limits", revision)
+  const vat = useDashboardResource<CompanyVat>("/v1/company-tax/vat", revision)
   return (
     <Card className="min-w-0 [--card-spacing:--spacing(6)]">
       <CardHeader>
@@ -139,7 +171,7 @@ export function WorkQueue({
       <CardContent>
         <ResourceContent resource={worklist} retry={retry}>
           {(data) => {
-            const tasks = buildTasks(data, invoices.data, today)
+            const tasks = buildTasks(data, invoices.data, today, limits.data, vat.data)
             if (!tasks.length)
               return (
                 <p className="text-sm text-muted-foreground">

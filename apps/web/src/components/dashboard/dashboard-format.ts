@@ -14,12 +14,6 @@ export function decimalToMinor(value: string | null | undefined): number | null 
   return Number.isSafeInteger(minor) ? minor : null
 }
 
-/** "2026-Q3" → "3. Quartal 2026". */
-export function quarterLabel(period: string): string {
-  const match = /^(\d{4})-Q([1-4])$/.exec(period)
-  return match ? `${match[2]}. Quartal ${match[1]}` : period
-}
-
 export function draftsLabel(count: number): string {
   return count === 1 ? "1 Entwurf" : `${count} Entwürfe`
 }

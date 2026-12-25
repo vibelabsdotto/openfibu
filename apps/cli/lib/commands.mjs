@@ -131,7 +131,7 @@ export const COMMAND_FLAGS = {
   health: GLOBAL_FLAGS,
   bookings: [...GLOBAL_FLAGS, "type", "from", "to", "coa", "contact", "currency", "min", "max", "limit", "page"],
   "booking show": [...GLOBAL_FLAGS, "id"],
-  "booking add": [...GLOBAL_FLAGS, "type", "date", "amount", "tax-date", "tax-rate", "tax-amount", "currency", "coa", "counter-coa", "contact", "category", "doc-number", "document-number", "iban", "notes", "rationale", "status"],
+  "booking add": [...GLOBAL_FLAGS, "type", "date", "amount", "tax-date", "tax-rate", "tax-amount", "currency", "coa", "counter-coa", "contact", "category", "doc-number", "document-number", "iban", "notes", "rationale", "status", "sphere"],
   "booking update": [...GLOBAL_FLAGS, "id", "type", "date", "amount", "tax-date", "tax-rate", "tax-amount", "currency", "coa", "counter-coa", "contact", "category", "doc-number", "document-number", "iban", "notes", "rationale", "status"],
   "booking rm": [...GLOBAL_FLAGS, "id"],
   "booking reverse": [...GLOBAL_FLAGS, "id", "reason"],
@@ -317,6 +317,7 @@ Usage:
                               [--contact <id>] [--category <id>] [--doc-number <v>]
                               [--iban <v>] [--currency EUR] [--notes <buchungstext>]
                               [--rationale <herleitung>] [--status draft]
+                              [--sphere ideal|assets|purpose|business] (gemeinnützig)
                               (standardmäßig draft, auch mit beiden Konten)
   --notes ist der Buchungstext: kurz und lesbar, höchstens etwa 60 Zeichen mit
   Leerzeichen. Kursrechnung, Rechtsgrundlage und Begründung gehören in --rationale.
@@ -351,7 +352,8 @@ const BOOKING_FIELDS = [
   ["iban", "foreign_iban"],
   ["notes", "notes"],
   ["rationale", "rationale"],
-  ["status", "status"]
+  ["status", "status"],
+  ["sphere", "sphere"]
 ];
 
 /** Stored tax date, or the derived one marked as not stored. */
@@ -1625,6 +1627,13 @@ export async function cmdEuer(args, ctx) {
         ),
       );
     }
+    if (e.form) {
+      out.push(`\n${e.form.source.title}:`);
+      out.push(table(e.form.lines.map((l) => ({ zeile: String(l.line), bezeichnung: l.title, betrag: eurCell(l, "amount_eur", "amount") })), ["zeile", "bezeichnung", "betrag"]));
+      for (const l of e.form.open) out.push(`Keine Zeile: ${l.account} ${l.name}, ${eurCell(l, "amount_eur", "amount")}`);
+      out.push(...e.form.notes);
+    }
+    for (const note of e.ten_day_rule ?? []) out.push(`${note.date}, ${eurCell(note, "amount_eur", "amount")}: ${note.message}`);
     console.log(out.join("\n"));
     return;
   }

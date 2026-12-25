@@ -2,6 +2,8 @@
 export type RegistrationStatus = {
   firstUserAvailable: boolean
   registrationOpen: boolean
+  /** Hosted operation: a sign-up creates its own company. */
+  companySignUp: boolean
   /** Mail is configured, so "Passwort vergessen?" can send a link. */
   passwordReset: boolean
 }
@@ -23,6 +25,7 @@ export async function loadRegistrationStatus(): Promise<RegistrationStatus | nul
     return {
       firstUserAvailable: value.firstUserAvailable,
       registrationOpen: value.registrationOpen,
+      companySignUp: value.companySignUp === true,
       // Older APIs omit the field: no reset link then.
       passwordReset: value.passwordReset === true,
     }

@@ -58,8 +58,8 @@ const INK = '#16232e';
 const MUTED = '#4a5a66';
 const RULE = '#dfe4e7';
 
-const FONT_REGULAR = 'InvoiceSans';
-const FONT_BOLD = 'InvoiceSans-Bold';
+export const FONT_REGULAR = 'InvoiceSans';
+export const FONT_BOLD = 'InvoiceSans-Bold';
 /**
  * Eingebettete Fonts (Liberation Sans, OFL-1.1, metrikkompatibel zu
  * Arial/Helvetica): PDF/A-3 verlangt eingebettete Fonts, Base-14-Helvetica
@@ -77,7 +77,7 @@ function invoiceFontPaths(): { regular: string; bold: string } {
   }
   throw new Error('invoice font assets missing (apps/api/assets/fonts)');
 }
-function registerInvoiceFonts(doc: PDFKit.PDFDocument): void {
+export function registerInvoiceFonts(doc: PDFKit.PDFDocument): void {
   const { regular, bold } = invoiceFontPaths();
   doc.registerFont(FONT_REGULAR, regular);
   doc.registerFont(FONT_BOLD, bold);
@@ -127,7 +127,11 @@ function title(invoice: PdfInvoiceShape): string {
     : `${kind} ${invoice.number}`;
 }
 /** Pre-wrap all cells so PDFKit cannot advance only one column to another page. */
-function lines(doc: PDFKit.PDFDocument, text: string, width: number): string[] {
+export function lines(
+  doc: PDFKit.PDFDocument,
+  text: string,
+  width: number,
+): string[] {
   return text.split(/\r?\n/).flatMap((paragraph) => {
     const result: string[] = [];
     let line = '';
@@ -223,6 +227,7 @@ export function renderInvoicePdf(
         .join(' ');
       const labelled = (label: string, text: string) =>
         text ? `${label}: ${text}` : '';
+      const letterhead = value(seller, 'letterhead');
       const footerColumns = [
         {
           heading: t('Unternehmen', 'Company'),
@@ -230,14 +235,20 @@ export function renderInvoicePdf(
             sellerName,
             value(seller, 'street'),
             sellerCity,
-            labelled(
-              t('Geschäftsführer', 'Managing director'),
-              value(seller, 'managing_director'),
-            ),
-            labelled(
-              t('Sitz', 'Registered office'),
-              value(seller, 'registered_office'),
-            ),
+            // With a company profile the details of its legal form are frozen
+            // in one block; older snapshots keep their single fields.
+            ...(letterhead
+              ? [letterhead]
+              : [
+                  labelled(
+                    t('Geschäftsführer', 'Managing director'),
+                    value(seller, 'managing_director'),
+                  ),
+                  labelled(
+                    t('Sitz', 'Registered office'),
+                    value(seller, 'registered_office'),
+                  ),
+                ]),
           ]
             .filter(Boolean)
             .join('\n'),
@@ -248,10 +259,12 @@ export function renderInvoicePdf(
             value(seller, 'email'),
             value(seller, 'phone'),
             value(seller, 'website'),
-            labelled(
-              t('Handelsregister', 'Commercial register'),
-              value(seller, 'commercial_register'),
-            ),
+            letterhead
+              ? ''
+              : labelled(
+                  t('Handelsregister', 'Commercial register'),
+                  value(seller, 'commercial_register'),
+                ),
             labelled(
               t('USt-IdNr.', 'VAT ID'),
               value(seller, 'tax_id', 'vat_id'),
@@ -709,10 +722,13 @@ export function renderInvoicePdf(
       }
       summary.push(
         [t('Nettobetrag', 'Net amount'), money(netTotal)],
-        ...taxGroups.map((g) => [
-          `${t('Umsatzsteuer', 'VAT')} ${number(String(g.rate))} %${taxGroups.length > 1 ? ` ${t('auf', 'on')} ${money(g.net)}` : ''}`,
-          money(g.tax),
-        ]),
+        // § 34a Satz 1 Nr. 4 UStDV: one sum, no tax line.
+        ...(settings.tax_regime === 'small_business' ? [] : taxGroups).map(
+          (g) => [
+            `${t('Umsatzsteuer', 'VAT')} ${number(String(g.rate))} %${taxGroups.length > 1 ? ` ${t('auf', 'on')} ${money(g.net)}` : ''}`,
+            money(g.tax),
+          ],
+        ),
       );
       const summaryX = 150;
       const summaryLabelWidth = 195;
@@ -842,7 +858,13 @@ export function renderInvoicePdf(
       };
       // Plain domestic VAT is internal bookkeeping; only special regimes
       // carry a statutory hint for the recipient.
-      if (settings.tax_regime && settings.tax_regime !== 'domestic') {
+      // § 34a UStDV: the reference to the exemption is the reason itself.
+      const smallBusiness = settings.tax_regime === 'small_business';
+      if (
+        settings.tax_regime &&
+        settings.tax_regime !== 'domestic' &&
+        !(smallBusiness && settings.tax_exemption_reason && language !== 'en')
+      ) {
         flow(
           `${t('Steuerregelung', 'Tax treatment')}: ${regimes[settings.tax_regime]}`,
           9,
@@ -857,7 +879,9 @@ export function renderInvoicePdf(
         )
       ) {
         flow(
-          `${t('Steuerbefreiungsgrund', 'Tax exemption reason')}: ${settings.tax_exemption_reason}`,
+          smallBusiness
+            ? settings.tax_exemption_reason
+            : `${t('Steuerbefreiungsgrund', 'Tax exemption reason')}: ${settings.tax_exemption_reason}`,
           9,
         );
         space(8);

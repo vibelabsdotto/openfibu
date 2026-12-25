@@ -276,7 +276,6 @@ function ProfileFields({ session, onSaved }: { session: EditorSession; onSaved: 
                 {input("tax_number", { placeholder: "123/456/78901", issue: formatIssue("tax_number") })}
                 {input("tax_id", { placeholder: "DE123456789", issue: formatIssue("tax_id") })}
               </FieldGroup>
-              <FieldDescription>Annahme: Sollversteuerung, vierteljährlich. Steuerprofil folgt.</FieldDescription>
             </FieldSet>
             <FieldSeparator />
             <FieldSet disabled={locked}>

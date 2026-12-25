@@ -18,6 +18,8 @@ import { DrawerFooter } from "@/components/ui/drawer";
 import { FieldGroup, FieldSet } from "@/components/ui/field";
 import { Separator } from "@/components/ui/separator";
 import { Spinner } from "@/components/ui/spinner";
+import { Skeleton } from "@/components/ui/skeleton";
+import { useCompanyVat } from "@/lib/use-company-vat";
 import { PillTabsContent } from "@/components/ui/pill-tabs";
 import { InvoiceItemsFields } from "./invoice-fields";
 import { InvoiceRecipientFields } from "./invoice-recipient-fields";
@@ -29,8 +31,10 @@ import {
   InvoiceInformationFields,
 } from "./invoice-document-fields";
 import {
+  changeTaxRegime,
   draftForm,
   draftPayload,
+  isZeroTaxRegime,
   InvoiceFieldError,
   minorInput,
   previewTotals,
@@ -56,7 +60,15 @@ import {
 
 export type EditorGuard = { dirty: boolean; locked: boolean };
 export type InvoiceEditorView = "data" | "preview";
-export function InvoiceEditor({
+/** A new invoice starts with the VAT rule of the company; saved ones keep theirs. */
+export function InvoiceEditor(props: Omit<Parameters<typeof InvoiceForm>[0], "smallBusiness">) {
+  const { loading, smallBusiness } = useCompanyVat();
+  if (!props.initial && loading)
+    return <div role="status" aria-label="Rechnung wird vorbereitet" className="flex flex-col gap-4 p-4 sm:p-6"><Skeleton className="h-10 w-full" /><Skeleton className="h-40 w-full" /></div>;
+  return <InvoiceForm {...props} smallBusiness={smallBusiness} />;
+}
+
+function InvoiceForm({
   initial,
   userId,
   owner,
@@ -69,7 +81,9 @@ export function InvoiceEditor({
   onViewChange,
   footerActions,
   onSendRequested,
+  smallBusiness,
 }: {
+  smallBusiness: boolean;
   initial?: Invoice;
   userId: string;
   owner: InvoiceOwner;
@@ -96,7 +110,8 @@ export function InvoiceEditor({
       return { attempt: null, error: invoiceError(error) };
     }
   });
-  const [original] = useState(() => draftForm(initial));
+  const [original] = useState(() =>
+    !initial && smallBusiness ? changeTaxRegime(draftForm(), "small_business") : draftForm(initial));
   const [form, setForm] = useState(recovery.attempt?.form ?? original);
   const [attempt, setAttempt] = useState(recovery.attempt);
   const [error, setError] = useState<string | null>(recovery.error);
@@ -428,6 +443,17 @@ export function InvoiceEditor({
               </AlertDescription>
             </Alert>
           )}
+          {!!initial?.letterhead_missing?.length && (
+            <Alert role="note">
+              <AlertTitle>Angaben für die Fußzeile fehlen</AlertTitle>
+              <AlertDescription>
+                <ul>{initial.letterhead_missing.map((entry) => <li key={entry.field}>{entry.message}</li>)}</ul>
+                <Link href="/settings/company" className="underline underline-offset-4">
+                  Unternehmen ergänzen
+                </Link>
+              </AlertDescription>
+            </Alert>
+          )}
           <PillTabsContent value="data" keepMounted hidden={view === "preview"}>
             <FieldSet
               disabled={disabled || attachmentsBusy}
@@ -466,7 +492,10 @@ export function InvoiceEditor({
                       onClick={() =>
                         setForm((current) => ({
                           ...current,
-                          items: lastInvoice.items.map(copyItem),
+                          items: lastInvoice.items.map((item) => ({
+                            ...copyItem(item),
+                            ...(isZeroTaxRegime(current.document_settings) ? { tax_rate: "0" } : {}),
+                          })),
                           // Same totals as the last invoice: its total discount comes along.
                           document_settings: lastInvoice.document_settings?.discount
                             ? { ...current.document_settings, discount: structuredClone(lastInvoice.document_settings.discount) }
