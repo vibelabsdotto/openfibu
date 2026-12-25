@@ -331,8 +331,8 @@ export class AnnualService {
           and ${workflowRecordFilter('booking', sql`b.id`)}`,
     );
     const [used] = await rows(
-      sql`select coalesce(sum(b.amount) filter (where c.number like '29%'),0) as other_reserves,
-          coalesce(sum(b.amount) filter (where c.number not like '29%'),0) as distribution
+      sql`select coalesce(sum(b.amount) filter (where c.number between '2930' and '2969'),0) as other_reserves,
+          coalesce(sum(b.amount) filter (where c.number not between '2930' and '2969'),0) as distribution
         from profit_appropriations a
         join profit_appropriation_bookings l on l.tenant_id=a.tenant_id and l.appropriation_id=a.id
         join bookings b on b.tenant_id=l.tenant_id and b.id=l.booking_id
