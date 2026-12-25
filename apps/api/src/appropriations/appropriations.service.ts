@@ -25,6 +25,7 @@ import {
 import { DatabaseService } from '../database/database.service';
 import {
   pickFiscalYear,
+  fiscalYearAt,
   previousFiscalYear,
   type FiscalYear,
   profileAt,
@@ -410,7 +411,10 @@ export class AppropriationsService {
         code: 'account_missing',
         message: `Diese Konten fehlen noch: ${accounts.missing.join(', ')}. Speichere das Unternehmensprofil erneut, dann werden sie angelegt.`,
       });
-    const locked = await this.lockedMonths(exec, proposal.bookings);
+    const locked = await this.lockedMonths(
+      exec,
+      proposal.bookings.map((b) => b.date),
+    );
     if (locked.length > 0)
       blockers.push({
         code: 'period_locked',
@@ -573,8 +577,9 @@ export class AppropriationsService {
     return this.record(id);
   }
 
-  /** Drafts disappear, posted lines get a reversal draft of today. The record
-   * and its figures stay readable. */
+  /** Drafts disappear, posted lines get a reversal draft. Lines of a finished
+   * fiscal year are reversed on their own day, so that its result is free
+   * again and the following year stays as it is. */
   async reverse(id: string, reason: string) {
     const actor = currentTenant().email;
     await masterdataWrite(this.database, async (tx) => {
@@ -606,7 +611,7 @@ export class AppropriationsService {
         });
       const linked = (
         await tx.execute(
-          sql`select b.id, b.status, l.partner_id, l.purpose
+          sql`select b.id, b.status, b.booking_date::text, l.partner_id, l.purpose
             from profit_appropriation_bookings l
             join bookings b on b.tenant_id = l.tenant_id and b.id = l.booking_id
             where l.tenant_id = ${tenantId()} and l.appropriation_id = ${id}
@@ -615,9 +620,24 @@ export class AppropriationsService {
       ).rows as {
         id: string;
         status: string;
+        booking_date: string;
         partner_id: string | null;
         purpose: string;
       }[];
+      const current = fiscalYearAt(await this.legalForms.profiles(tx), today());
+      const dayOf = (date: string) =>
+        current && date < current.from ? date : today();
+      const locked = await this.lockedMonths(
+        tx,
+        linked
+          .filter((b) => b.status !== 'draft')
+          .map((b) => dayOf(b.booking_date)),
+      );
+      if (locked.length > 0)
+        throw new ConflictException({
+          error: 'appropriation_month_locked',
+          message: `Der Monat ${locked.join(', ')} ist gesperrt. Entsperre ihn, dann kannst du stornieren.`,
+        });
       const reversal = randomUUID();
       await tx.execute(
         sql`insert into profit_appropriations (id, tenant_id, fiscal_year, fiscal_year_part, kind, status,
@@ -645,6 +665,7 @@ export class AppropriationsService {
           booking.id,
           actor,
           reason,
+          dayOf(booking.booking_date),
         );
         await this.link(
           tx,
@@ -888,9 +909,9 @@ export class AppropriationsService {
 
   private async lockedMonths(
     exec: DbExecutor,
-    bookings: readonly PlannedBooking[],
+    days: readonly string[],
   ): Promise<string[]> {
-    const months = new Set(bookings.map((b) => b.date.slice(0, 7)));
+    const months = new Set(days.map((day) => day.slice(0, 7)));
     const res = await exec.execute(
       sql`select period from accounting_periods
         where tenant_id = ${tenantId()} and locked order by period`,

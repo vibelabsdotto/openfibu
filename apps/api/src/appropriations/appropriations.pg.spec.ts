@@ -11,6 +11,7 @@ import { DocumentsService } from '../documents/documents.service';
 import { LegalFormsService } from '../legal-forms/legal-forms.service';
 import { toMinor } from '../money';
 import { commitPeriodLock, inspectPeriodLock } from '../periods/period-lock';
+import { PeriodsService } from '../periods/periods.service';
 import { AppropriationsService } from './appropriations.service';
 import type { AppropriationPreviewDto } from './dto';
 
@@ -323,12 +324,24 @@ describe('appropriation of the result on PostgreSQL', () => {
           ),
         ),
       ).toBe('use_appropriation_reversal');
-      // Posted lines stay and get a reversal draft of today.
+      // Posted lines stay. Their reversal belongs to the same fiscal year, so
+      // the locked month has to be opened first.
+      expect(
+        await code(service.reverse(annual.id, 'Beschluss aufgehoben')),
+      ).toBe('appropriation_month_locked');
+      await new PeriodsService(db).unlock(
+        '2026-11',
+        'x@synthetic.invalid',
+        'Beschluss aufgehoben',
+      );
       const reversed = await service.reverse(annual.id, 'Beschluss aufgehoben');
       expect(reversed.bookings.map((b) => [b.status, b.amount])).toEqual([
         ['posted', toMinor(250)],
         ['draft', toMinor(-250)],
       ]);
+      expect((await service.preview({ year: 2026 })).reserves[0].add).toBe(
+        toMinor(250),
+      );
       expect((await service.list({ year: 2026 })).data).toHaveLength(2);
     });
   });

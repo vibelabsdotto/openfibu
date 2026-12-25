@@ -1450,10 +1450,10 @@ export class BookingsService {
     id: string,
     actor: string,
     reason: string,
+    day = todayIso(),
   ): Promise<string> {
     if (reason.trim().length < 10)
       throw new BadRequestException({ error: 'reversal_reason_required' });
-    const day = todayIso();
     const header = await this.fetchHeader(id, tx, true);
     if (!header) throw new NotFoundException({ error: 'not_found' });
     if (header.status !== 'posted') {
