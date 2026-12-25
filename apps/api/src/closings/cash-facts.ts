@@ -184,7 +184,7 @@ export async function cashFacts(input: CashInput): Promise<CashFacts> {
     ...shared,
     company_issues: [
       ...shared.company_issues.filter(
-        (i) => !separate || taxable || !TRADE_TAX_FACTS.has(i.code),
+        (i) => !part || taxable || !TRADE_TAX_FACTS.has(i.code),
       ),
       ...(taxable && !own
         ? [
