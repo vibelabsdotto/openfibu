@@ -465,6 +465,7 @@ function InvoiceForm({
                 issues={issues}
                 disabled={disabled}
                 loading={!contacts}
+                homeCountry={contactRecipient(seller).country}
               />
               {showLastInvoice && lastInvoice && (
                 <Alert role="note">

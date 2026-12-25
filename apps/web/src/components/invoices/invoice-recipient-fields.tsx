@@ -41,6 +41,7 @@ export function InvoiceRecipientFields({
   issues,
   disabled,
   loading,
+  homeCountry,
 }: {
   form: DraftForm;
   onChange: (form: DraftForm) => void;
@@ -48,6 +49,8 @@ export function InvoiceRecipientFields({
   issues: FieldIssue[];
   disabled: boolean;
   loading: boolean;
+  /** Country of the own company, preset for an address typed in directly. */
+  homeCountry: string;
 }) {
   const selected = contacts.find((contact) => contact.id === form.contact_id);
   const recipient = form.recipient ?? contactRecipient(selected);
@@ -57,7 +60,10 @@ export function InvoiceRecipientFields({
     && ["domestic", "small_business"].includes(form.document_settings.tax_regime ?? "domestic")
     && totals !== null && totals.gross <= BigInt(250) * BigInt(10000);
   function update(key: keyof InvoiceRecipient, value: string) {
-    onChange({ ...form, recipient: { ...recipient, [key]: value } });
+    const started = form.recipient || selected
+      ? recipient
+      : { ...recipient, country: recipient.country || homeCountry };
+    onChange({ ...form, recipient: { ...started, [key]: value } });
   }
   return (
     <FieldSet disabled={disabled} className="@container/recipient min-w-0">

@@ -397,6 +397,16 @@ export function renderInvoicePdf(
         'display_name',
       );
       const addressee = value(buyer, 'name');
+      // Domestic mail carries no country; abroad the name reads better than its code.
+      const country = value(buyer, 'country');
+      const countryLine =
+        !country || country === (value(seller, 'country') || 'DE')
+          ? ''
+          : /^[A-Z]{2}$/.test(country)
+            ? (new Intl.DisplayNames([language], { type: 'region' }).of(
+                country,
+              ) ?? country)
+            : country;
       const identity = (text: string) => text.replace(/\s+/g, ' ').trim();
       doc.fillColor(INK);
       flow(recipient, 10.5, 280, LEFT, 14, true);
@@ -408,7 +418,7 @@ export function renderInvoicePdf(
           [value(buyer, 'zip', 'postal_code'), value(buyer, 'city')]
             .filter(Boolean)
             .join(' '),
-          value(buyer, 'country'),
+          countryLine,
           // § 14a Abs. 1 UStG: the recipient's VAT ID under reverse charge.
           invoice.document_settings?.tax_regime === 'reverse_charge_eu'
             ? `${t('USt-IdNr.', 'VAT ID')}: ${value(buyer, 'tax_id')}`
