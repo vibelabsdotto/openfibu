@@ -25,6 +25,7 @@ import {
   type CashYear,
 } from "@/lib/annual-closing"
 import type { BookkeepingOwner } from "@/lib/bookkeeping-api"
+import { parseNumber } from "@/lib/company-setup"
 import { createDocument } from "@/lib/document-api"
 import { documentFileIssue } from "@/lib/documents"
 import { readEBilanz, type PositionOption } from "@/lib/ebilanz"
@@ -101,7 +102,7 @@ type Draft = Record<string, string | boolean>
 
 function answerText(question: AnnualQuestion, value: AnswerValue | undefined): string | boolean {
   if (value === undefined) return ""
-  return question.type === "amount" && typeof value === "number" ? euroText(value) : typeof value === "number" ? String(value) : value
+  return question.type === "amount" && typeof value === "number" ? euroText(value) : typeof value === "number" ? String(value).replace(".", ",") : value
 }
 
 function QuestionsForm({ data, group, ...props }: FormProps & { group: "shareholders" | "other" | "all" }) {
@@ -130,8 +131,8 @@ function QuestionsForm({ data, group, ...props }: FormProps & { group: "sharehol
         if (amount === null) return `${question.label}: Bitte einen Betrag wie 1.234,50 eintragen.`
         answers[key] = amount
       } else if (typeof value === "string" && question?.type === "number") {
-        const number = Number(value.replace(",", "."))
-        if (!Number.isFinite(number)) return `${question.label}: Bitte eine Zahl eintragen.`
+        const number = parseNumber(value)
+        if (number === null) return `${question.label}: Bitte eine Zahl eintragen.`
         answers[key] = number
       } else answers[key] = typeof value === "string" ? value.trim() : value
     }

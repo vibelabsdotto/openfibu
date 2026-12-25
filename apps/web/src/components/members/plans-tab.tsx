@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button"
 import { FieldGroup, FieldLegend, FieldSet } from "@/components/ui/field"
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import type { BookkeepingOwner } from "@/lib/bookkeeping-api"
+import { parseNumber } from "@/lib/company-setup"
 import { formatAmount, formatDate } from "@/lib/format"
 import { euroInput, parseEuro, type DistributionKey, type Plan, type PlanKind, type PlanProposal, type PlanSummary } from "@/lib/nonprofit"
 
@@ -60,7 +61,6 @@ function StartDrawer({ kind, year, opener, onStart, onClosed }: { kind: PlanKind
 }
 type Position = { id: string; cost: string; amount: string; key: DistributionKey; values: Record<string, string>; fromReserve: boolean; tax: string; rate: string }
 type Asset = { id: string; label: string; amount: string }
-const number = (text: string) => /^\d+([.,]\d+)?$/.test(text.trim()) ? Number(text.trim().replace(",", ".")) : null
 /** Loads the starting values first; the form itself never reloads while typing. */
 function PlanEditor(props: Editing & { owner: BookkeepingOwner; onClosed: () => void }) {
   const { owner, kind, year, plan, opener, onClosed } = props
@@ -86,13 +86,13 @@ function PlanForm({ owner, kind, year, plan, start, opener, onClosed }: Editing 
   const { busy, error, write } = useWrite(owner)
   const statement = kind === "statement"
   const change = (id: string, patch: Partial<Position>) => setPositions(positions.map((item) => item.id === id ? { ...item, ...patch } : item))
-  const ready = positions.every((item) => item.cost.trim() && parseEuro(item.amount) !== null && (!withVat || !item.tax || parseEuro(item.tax) !== null) && (item.key !== "usage" || item.fromReserve || units.every((unit) => !item.values[unit.key] || number(item.values[unit.key]) !== null)))
+  const ready = positions.every((item) => item.cost.trim() && parseEuro(item.amount) !== null && (!withVat || !item.tax || parseEuro(item.tax) !== null) && (item.key !== "usage" || item.fromReserve || units.every((unit) => !item.values[unit.key] || parseNumber(item.values[unit.key]) !== null)))
     && (parseEuro(reserve || "0") ?? -1) >= 0 && parseEuro(opening || "0") !== null && assets.every((item) => item.label.trim() && (!item.amount || parseEuro(item.amount) !== null))
   const total = positions.reduce((sum, item) => sum + (item.fromReserve ? 0 : parseEuro(item.amount) ?? 0), 0)
   async function save() {
     const body = {
       positions: positions.map((item) => ({ cost_type: item.cost.trim(), amount: parseEuro(item.amount), distribution_key: item.key,
-        ...(item.key === "usage" ? { values: Object.fromEntries(units.map((unit) => [unit.key, number(item.values[unit.key] ?? "") ?? 0])) } : {}), ...(statement && item.fromReserve ? { from_reserve: true } : {}),
+        ...(item.key === "usage" ? { values: Object.fromEntries(units.map((unit) => [unit.key, parseNumber(item.values[unit.key] ?? "") ?? 0])) } : {}), ...(statement && item.fromReserve ? { from_reserve: true } : {}),
         ...(withVat && !item.fromReserve ? { input_tax: parseEuro(item.tax || "0"), tax_rate: Number(item.rate) } : {}) })),
       reserve_amount: parseEuro(reserve || "0"), note: note.trim(),
       ...(statement ? { reserve_opening: parseEuro(opening || "0"), other_assets: assets.map((item) => ({ label: item.label.trim(), amount: parseEuro(item.amount) })) } : {}),
@@ -117,7 +117,7 @@ function PlanForm({ owner, kind, year, plan, start, opener, onClosed }: Editing 
           <TextField label="Davon Umsatzsteuer" inputMode="decimal" value={item.tax} invalid={!!item.tax && parseEuro(item.tax) === null} onChange={(tax) => change(item.id, { tax })} hint="Laut Rechnungen, leer: keine" />
           <SelectField label="Steuersatz im Hausgeld" value={item.rate} options={[{ value: "19", label: "19 %" }, { value: "7", label: "7 %" }]} onChange={(rate) => change(item.id, { rate })} />
         </div>}
-        {item.key === "usage" && !item.fromReserve && <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">{units.map((unit) => <TextField key={unit.key} label={unit.unit_label || unit.name} inputMode="decimal" value={item.values[unit.key] ?? ""} invalid={!!item.values[unit.key] && number(item.values[unit.key]) === null} onChange={(value) => change(item.id, { values: { ...item.values, [unit.key]: value } })} />)}</div>}
+        {item.key === "usage" && !item.fromReserve && <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">{units.map((unit) => <TextField key={unit.key} label={unit.unit_label || unit.name} inputMode="decimal" value={item.values[unit.key] ?? ""} invalid={!!item.values[unit.key] && parseNumber(item.values[unit.key]) === null} onChange={(value) => change(item.id, { values: { ...item.values, [unit.key]: value } })} />)}</div>}
         <div className="flex flex-wrap items-center justify-between gap-2">
           {statement ? <div><CheckField label="Aus der Erhaltungsrücklage bezahlt" checked={item.fromReserve} onChange={(fromReserve) => change(item.id, { fromReserve })} /></div> : <span />}
           <Button size="sm" variant="ghost" onClick={() => setPositions(positions.filter((other) => other.id !== item.id))}><XIcon data-icon="inline-start" />Entfernen</Button>
